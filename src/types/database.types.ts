@@ -4101,6 +4101,7 @@ export type Database = {
         Args: { p_banner_id: string; p_direcao: string; p_position: string };
         Returns: string;
       };
+      nivel_do_banco: { Args: never; Returns: number };
       nome_publico_de: { Args: { p_nome: string }; Returns: string };
       normalize_banners_atomic: {
         Args: {

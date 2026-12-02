@@ -110,6 +110,14 @@ import { STATUS_DA_CONTESTACAO } from "../_shared/contestacao.ts";
 // (cofre em app_settings) ou a da plataforma (env) — quem decide, e quem
 // fecha a porta quando não dá para decidir com segurança, é este módulo.
 import { resolverCredenciaisMp } from "../_shared/credenciais-mp.ts";
+// 02/12/2026: a rodada também pergunta ao MP se a chave da loja ainda vale e avisa a lojista
+// (decisão e regras no cabeçalho do módulo; a rodada só embrulha o passo).
+import {
+  conferirAChaveDaLoja,
+  type DepsDaChecagemDaChave,
+  ORCAMENTO_DA_CHECAGEM_MS,
+  TEXTO_DA_ETAPA,
+} from "../_shared/checagem-da-chave-mp.ts";
 import {
   aplicarDiagnosticoDoPost,
   autorizacaoPeloBanco,
@@ -532,6 +540,8 @@ type DepsDaReconciliacao = {
   orcamentoDoCicloMs?: number;
   // lote-792: o e-mail à visitante cancelada (o teste injeta; ausente = SMTP real).
   avisoDoVisitante?: DepsDoAvisoDoVisitante;
+  // 02/12/2026: a checagem da chave do MP (os testes injetam pergunta, relógio e tetos).
+  checagemDaChave?: DepsDaChecagemDaChave;
 };
 
 const MINUTO_MS = 60_000;
@@ -1508,9 +1518,11 @@ async function handler(req: Request, deps: DepsDaReconciliacao = {}): Promise<Re
   // pedido sem mudar resposta nenhuma.
   const tempoDecorrido = () => agora() - inicioDoCiclo;
   let tokenMp: string | null = null;
+  let origemDaCredencial: string | null = null;
   try {
     const credenciaisMp = await resolverCredenciaisMp(supabase);
     tokenMp = credenciaisMp.token;
+    origemDaCredencial = credenciaisMp.origem;
     if (!tokenMp) {
       console.error(
         `reconciliar-pagamentos: sem credencial do Mercado Pago (origem: ${credenciaisMp.origem}, motivo: ${credenciaisMp.motivo ?? "sem_token"})`,
@@ -2083,6 +2095,37 @@ async function handler(req: Request, deps: DepsDaReconciliacao = {}): Promise<Re
     }
   }
 
+  // 02/12/2026 — CHECAGEM DA CHAVE DO MP: o ÚLTIMO passo antes de gravar a saúde da rodada. Pergunta
+  // ao MP (`GET /users/me`) se a chave da lojista ainda vale; só 401/403 duas vezes seguidas vira
+  // "recusada" e então (e só então) acrescenta a falha na etapa "pagamentos" abaixo. Só usa a SOBRA do
+  // orçamento (perguntas + contador + push) e corre contra um teto próprio. NUNCA muda a contagem de
+  // pedidos nem a resposta: try próprio, e qualquer erro/prazo vira "não recusada" (a rodada responde
+  // idêntica a sem checagem). Loja sem chave / chave que não decifra / chave da plataforma não são
+  // perguntadas (o que a rodada já faz com elas não muda).
+  let chaveRecusada = false;
+  const orcamentoDaChecagemMs = deps.checagemDaChave?.orcamentoMs ?? ORCAMENTO_DA_CHECAGEM_MS;
+  if (!deps.checagemDaChave?.desligada && tempoRestanteDaRodada() >= ORCAMENTO_DA_CHECAGEM_MS) {
+    try {
+      const checagem = await comTempoLimite(
+        conferirAChaveDaLoja({
+          supabase,
+          origem: origemDaCredencial,
+          token: tokenMp,
+          fetchImpl: deps.fetchImpl,
+          deps: deps.checagemDaChave,
+          enviarPushContado: deps.enviarPushContado ??
+            ((a) => dispararPushContadoReal({ ...a, rotulo: "reconciliar-pagamentos", logsSemDetalhes: true })),
+          rotulo: "reconciliar-pagamentos",
+        }),
+        orcamentoDaChecagemMs,
+      );
+      if (checagem === undefined) console.warn("reconciliar-pagamentos: prazo da checagem da chave esgotado");
+      chaveRecusada = checagem?.estado === "recusada";
+    } catch {
+      console.error("reconciliar-pagamentos: checagem da chave do Mercado Pago falhou (não fatal)");
+    }
+  }
+
   // INVARIANTE (não quebrar): confirmados + ignorados + falhas === verificados.
   // Todo `continue` e todo fim de iteração do loop acima incrementa
   // exatamente um dos três — inclusive o status que o MP devolve fora do
@@ -2099,6 +2142,7 @@ async function handler(req: Request, deps: DepsDaReconciliacao = {}): Promise<Re
     pagamentos: resumirEtapa(
       pagamentos.verificados, pagamentos.falhas,
       erroDaFilaDePagamentos ?? erroDeCredencial ??
+        (chaveRecusada ? TEXTO_DA_ETAPA : undefined) ??
         (todasConsultasFalharam ? "Todas as consultas de pagamentos ao Mercado Pago falharam." : undefined),
     ),
     cancelamentos: resumirEtapa(cancelamentos.candidatos, cancelamentos.falhas, erroDosCancelamentos),

@@ -2438,6 +2438,8 @@ export const CONSULTAS_DE_ROL_FECHADO = new Set([
   "245b-antes-os-avisos-da-cliente-nao-afirmam-base-vigente",
   "246a-conferir-o-aviso-em-massa-nao-conta-a-equipe-aplicado",
   "246b-antes-o-aviso-em-massa-nao-conta-a-equipe-base-vigente",
+  "247a-conferir-o-banco-diz-o-seu-nivel-aplicado",
+  "247b-antes-o-banco-diz-o-seu-nivel-ausente",
 ]);
 
 /** Lê a linha VEREDITO-CONSULTA que scripts/publicacao/conferir-banco.cjs imprime. */
@@ -3011,14 +3013,43 @@ export function classificarFuncao(baixados, esperadosSha, esperadosBase) {
 // ------------------------------------------------------------------ etapa 3: paralelo e nova tentativa
 
 /**
- * Quantas lojas a etapa 3 lê ao mesmo tempo. Cada loja custa ~16 comandos
+ * Quantas lojas a etapa 3 lê ao mesmo tempo. Cada loja custa ~17 comandos
  * (link, migration list, functions list e um download por function), e em
  * série 60 lojas levavam 1 a 2 horas de ensaio (auditoria de escala, 25/11/2026,
- * item B6). 4 é o teto: cada leitura já vai à API do Supabase e do GitHub, e
- * subir sem medir só troca lentidão por erro 429. `deps.lojasEmParalelo` só
- * pode DIMINUIR este número (os testes usam 1 para comparar com o serial).
+ * item B6; com 300 lojas, 75 a 150 min em 4 por vez, medido em 01/12/2026).
+ *
+ * 8 (era 4 até 01/12/2026). A base: o limite da Management API do Supabase
+ * (120 requisições/min) vale POR USUÁRIO, POR PROJETO e POR ENDPOINT, e cada
+ * loja é um projeto; então ler 8 lojas juntas não divide o limite de nenhuma
+ * delas (https://supabase.com/docs/guides/platform/management-api). O único
+ * limite compartilhado é o do GitHub (5.000 requisições/h por usuário, 100
+ * simultâneas; 1 `gh run view --log` por loja por migration nova), e 8 está
+ * longe dele. É um PASSO MEDIDO, não um chute: a próxima subida (12?) só vem
+ * depois de medir um ensaio real (as linhas de progresso mostram o tempo de
+ * cada loja) sem nenhum HTTP 429. `deps.lojasEmParalelo` só pode DIMINUIR este
+ * número (os testes usam 1 para comparar com o serial).
  */
-export const PRONTIDAO_LOJAS_EM_PARALELO = 4;
+export const PRONTIDAO_LOJAS_EM_PARALELO = 8;
+
+/**
+ * A linha de progresso de UMA loja da prontidão, para o STDERR (nunca o
+ * stdout nem o JSON, que outros scripts leem): `prontidão <n>/<total> <ref>
+ * ok|BLOQUEIO em <s>s`. O identificador é só o ref do projeto (o mesmo que o
+ * relatório já mostra) e qualquer caractere fora de [A-Za-z0-9_-] vira `?`:
+ * o ref vem do inventário, e nada dele pode dobrar a linha nem mandar
+ * controle de terminal. `ok|BLOQUEIO` repete o critério do laço do relatório
+ * (problema ou function NAO_PRONTA; sem canal = bloqueio); a linha só INFORMA,
+ * quem bloqueia de verdade é aquele laço. `indice` conta de 0.
+ */
+export function linhaDeProgressoDaProntidao({ indice, total, ref, pront, ms }) {
+  const bloqueia =
+    !pront ||
+    pront.problemas.length > 0 ||
+    pront.funcoes.some((f) => f.estado === "NAO_PRONTA");
+  const id = String(ref ?? "").replace(/[^A-Za-z0-9_-]/g, "?");
+  const segundos = (Number.isFinite(ms) && ms > 0 ? ms / 1000 : 0).toFixed(1);
+  return `prontidão ${indice + 1}/${total} ${id} ${bloqueia ? "BLOQUEIO" : "ok"} em ${segundos}s`;
+}
 
 /** Espera antes da única nova tentativa: o tempo de a rede/API respirar. */
 const ESPERA_DA_NOVA_TENTATIVA_MS = 2000;
@@ -3901,22 +3932,51 @@ export async function publicarRelease(opcoes, deps) {
       ? Number(deps.lojasEmParalelo)
       : PRONTIDAO_LOJAS_EM_PARALELO,
   );
+  // Progresso (stderr, via deps.progresso): UMA linha por loja lida, na ordem
+  // em que TERMINAM (n/total sobe de 1 até o total). Só informa: o destino que
+  // falhar nunca muda o que o portão decide, e a loja só-front não conta.
+  const totalComProntidao = lojas.filter((l) => !semBackend.has(l.ref)).length;
+  const relogioMs =
+    typeof deps.relogioMs === "function" ? deps.relogioMs : Date.now;
+  let terminadas = 0;
+  const avisarProgresso = (loja, pront, inicio) => {
+    const indice = terminadas++;
+    if (typeof deps.progresso !== "function") return;
+    try {
+      deps.progresso(
+        linhaDeProgressoDaProntidao({
+          indice,
+          total: totalComProntidao,
+          ref: loja.ref,
+          pront,
+          ms: relogioMs() - inicio,
+        }),
+      );
+    } catch {
+      // a linha de progresso nunca bloqueia nem libera a release
+    }
+  };
   const prontidoes = await mapearEmParalelo(
     lojas,
     limiteDeLojas,
     async (loja) => {
-      const canal = semBackend.has(loja.ref) ? null : canais.canais[loja.ref];
-      if (!canal) return null;
-      return prontidaoDaLoja(loja, canal, {
-        sha,
-        deps: depsDaProntidao,
-        requeridas,
-        funcoesDoSha,
-        verifyJwt,
-        canais,
-        agora,
-        topo,
-      });
+      if (semBackend.has(loja.ref)) return null;
+      const inicio = relogioMs();
+      const canal = canais.canais[loja.ref];
+      const pront = canal
+        ? await prontidaoDaLoja(loja, canal, {
+            sha,
+            deps: depsDaProntidao,
+            requeridas,
+            funcoesDoSha,
+            verifyJwt,
+            canais,
+            agora,
+            topo,
+          })
+        : null;
+      avisarProgresso(loja, pront, inicio);
+      return pront;
     },
   );
   for (const [indice, loja] of lojas.entries()) {
@@ -4576,6 +4636,11 @@ export function dependenciasReais({ rodarGh, rodarSupabase } = {}) {
     politica,
     canais,
     fetchImpl: fetch,
+    // Progresso da prontidão por loja: só o STDERR (o stdout é o relatório e
+    // o `--json` é o que outros scripts leem).
+    progresso: (linha) => {
+      process.stderr.write(`${linha}\n`);
+    },
     // Só leitura, chave publicável, 5 s, no máximo 1 nova tentativa.
     sondarBanco: (supabaseUrl, chave) => sondarBancoDaLoja(supabaseUrl, chave),
     vercelApi: executor,

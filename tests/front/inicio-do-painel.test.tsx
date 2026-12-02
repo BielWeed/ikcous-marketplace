@@ -290,9 +290,17 @@ describe("Início do painel", () => {
     );
     expect(gerenciar?.getAttribute("target")).toBe("_blank");
     expect(gerenciar?.getAttribute("rel")).toContain("noopener");
-    expect(
-      hospedeiro.querySelector('a[href="https://wa.me/5511987654321"]'),
-    ).not.toBeNull();
+    // O suporte abre a conversa dizendo qual loja chama: nome da configuração
+    // e o endereço que o navegador abriu (o dono atende todas num WhatsApp só).
+    const suporte = hospedeiro.querySelector<HTMLAnchorElement>(
+      'a[href^="https://wa.me/5511987654321"]',
+    );
+    expect(suporte).not.toBeNull();
+    expect(suporte?.getAttribute("href")).toBe(
+      `https://wa.me/5511987654321?text=${encodeURIComponent(
+        `Olá! Sou da loja Loja do Gabriel (${window.location.host}) e preciso de ajuda com: `,
+      )}`,
+    );
   });
 
   // Suspensa com o dia da pausa já passado: antes de 27/11/2026 o cartão

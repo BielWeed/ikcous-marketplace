@@ -28,6 +28,11 @@
  *     recusada por "um segredo por loja".
  *  6. O SQL da caderneta (frota_lojas) só é GERADO, com ON CONFLICT (id) DO NOTHING.
  *  7. CRLF é preservado.
+ *  8. O ENDEREÇO DE RESERVA (A10, 01/12/2026): o canal novo declara o seu
+ *     `enderecoDeReserva` (<slug>.vercel.app, o que o passo `endereco` reserva)
+ *     e o MESMO endereço entra em politica.json (`enderecosDeReserva`), sem
+ *     duplicar na segunda rodada; o resultado passa pelo tests/frota_reserva_test.ts
+ *     de verdade (uma cópia dele roda na árvore temporária).
  */
 import { createRequire } from "node:module";
 import { parse } from "https://deno.land/std@0.177.0/encoding/yaml.ts";
@@ -36,7 +41,9 @@ import {
   assert,
   assertEquals,
   assertStringIncludes,
+  assertThrows,
 } from "https://deno.land/std@0.177.0/testing/asserts.ts";
+import * as cadastro from "../scripts/frota/cadastro-da-loja.mjs";
 import { REFS_PROTEGIDOS } from "../scripts/frota/nova-loja.mjs";
 import { lerCanais } from "../scripts/frota/publicar-release.mjs";
 
@@ -97,6 +104,9 @@ const NOME_NOVO = "Loja da Ana";
 // teto de 100 segredos do repositório por volta da loja nº 90).
 const SEGREDO_DA_ORG = "SUPABASE_ACCESS_TOKEN_LOJAS";
 const SEGREDO_DERIVADO = "SUPABASE_ACCESS_TOKEN_LOJA_DA_ANA";
+// O endereço de reserva da loja nova: <slug>.vercel.app, o mesmo que o passo
+// `endereco` do nova-loja.mjs reserva na Vercel (dominioDaLoja).
+const ENDERECO_NOVO = `${NOVA}.vercel.app`;
 const CHAVE_PUBLICA = "sb_publishable_exemplo-de-teste_123";
 const REF_SAVY = "gnjsrucsmjkajijrakzr";
 const REF_CAF = "cafkrminfnokvgjqtkle";
@@ -276,6 +286,7 @@ Deno.test("com --aplicar: a loja entra em lojas.json, canais e nos 8 workflows, 
       nome: NOME_NOVO,
       migrations: NOVA,
       functions: NOVA,
+      enderecoDeReserva: ENDERECO_NOVO,
       projetosNoMesmoBanco: [],
       functionsPublicaveis: savy.functionsPublicaveis,
     });
@@ -349,9 +360,10 @@ Deno.test("as lojas que já existem ficam byte a byte iguais: o diff fora da loj
       [
         "scripts/frota/canais-de-backend.json",
         "scripts/frota/lojas.json",
+        "scripts/frota/politica.json",
         ...WORKFLOWS_POR_LOJA.map((n) => `.github/workflows/${n}`),
       ].sort(),
-      "só os dois cadastros e os workflows por loja podem mudar",
+      "só os dois cadastros, a reserva da política e os workflows por loja podem mudar",
     );
 
     // lojas.json e canais: UM trecho inserido, que não cita loja existente
@@ -359,10 +371,25 @@ Deno.test("as lojas que já existem ficam byte a byte iguais: o diff fora da loj
     for (const rel of [
       "scripts/frota/lojas.json",
       "scripts/frota/canais-de-backend.json",
+      "scripts/frota/politica.json",
     ]) {
       const ins = trechoInserido(antes[rel], depois[rel]);
       for (const x of [...existentes, REF_CAF, REF_SAVY, "IKCOUS", "Savy"])
         assert(!ins.includes(`"${x}"`), `${rel}: o trecho novo cita ${x}`);
+      if (rel.endsWith("politica.json")) {
+        // a política ganha UM endereço, no fim da lista, e mais nada
+        assertEquals(ins.trim().replace(/^,\s*/, ""), `"${ENDERECO_NOVO}"`);
+        const pa = JSON.parse(antes[rel]);
+        const pd = JSON.parse(depois[rel]);
+        assertEquals(pd.enderecosDeReserva, [
+          ...pa.enderecosDeReserva,
+          ENDERECO_NOVO,
+        ]);
+        for (const k of Object.keys(pa))
+          if (k !== "enderecosDeReserva")
+            assertEquals(JSON.stringify(pd[k]), JSON.stringify(pa[k]), k);
+        continue;
+      }
       const a = JSON.parse(antes[rel]);
       const d = JSON.parse(depois[rel]);
       const mapaA = a.lojas ?? a.canais;
@@ -376,22 +403,20 @@ Deno.test("as lojas que já existem ficam byte a byte iguais: o diff fora da loj
     }
 
     // o canal novo tem o MESMO texto (formato do biome) que o da Savy, trocando
-    // só nome, alvo e projetosNoMesmoBanco (que na Savy já é []), e SEM a linha
-    // do enderecoDeReserva: o endereço da Savy é dela (tests/frota_reserva_test.ts
-    // reprova endereço declarado por dois canais), e o cadastro não escreve o
-    // endereço da loja nova (nem a reserva em politica.json)
+    // só nome, alvo e o endereço de reserva: o da Savy é dela
+    // (tests/frota_reserva_test.ts reprova endereço declarado por dois canais),
+    // o da loja nova é o dela (<slug>.vercel.app)
     const canaisTxt = depois["scripts/frota/canais-de-backend.json"];
     const bloco = (ref: string) => {
       const ini = canaisTxt.indexOf(`    "${ref}": {`);
       return canaisTxt.slice(ini, canaisTxt.indexOf("\n    }", ini) + 6);
     };
-    const linhaDaReservaDaSavy = /\r?\n {6}"enderecoDeReserva": "[^"]*",/;
+    const linhaDaReservaDaSavy = /(\r?\n {6}"enderecoDeReserva": )"[^"]*",/;
     assert(linhaDaReservaDaSavy.test(bloco(REF_SAVY)), bloco(REF_SAVY));
-    assert(!bloco(REF_NOVA).includes("enderecoDeReserva"), bloco(REF_NOVA));
     assertEquals(
       bloco(REF_NOVA),
       bloco(REF_SAVY)
-        .replace(linhaDaReservaDaSavy, "")
+        .replace(linhaDaReservaDaSavy, `$1"${ENDERECO_NOVO}",`)
         .replace(REF_SAVY, REF_NOVA)
         .replace('"nome": "Savy"', `"nome": "${NOME_NOVO}"`)
         .replaceAll('"savy"', `"${NOVA}"`),
@@ -475,9 +500,13 @@ Deno.test("campo que o cadastro não conhece, nas lojas que já existem, sai byt
         ref,
       );
     assert(!Object.hasOwn(d.canais[REF_NOVA], "campoFuturo"));
+    // a política só ganha o endereço da loja nova (a reserva, A10)
     assertEquals(
-      depois["scripts/frota/politica.json"],
-      antes["scripts/frota/politica.json"],
+      JSON.parse(depois["scripts/frota/politica.json"]).enderecosDeReserva,
+      [
+        ...JSON.parse(antes["scripts/frota/politica.json"]).enderecosDeReserva,
+        ENDERECO_NOVO,
+      ],
     );
 
     // e a segunda rodada continua sem mudar nada
@@ -937,6 +966,7 @@ Deno.test("CRLF é preservado nos dois cadastros e nos workflows", async () => {
     const crlf = [
       "scripts/frota/lojas.json",
       "scripts/frota/canais-de-backend.json",
+      "scripts/frota/politica.json",
       ".github/workflows/medir-auth-da-loja.yml",
     ];
     for (const rel of crlf)
@@ -951,7 +981,356 @@ Deno.test("CRLF é preservado nos dois cadastros e nos workflows", async () => {
       assertStringIncludes(t, NOVA, rel);
       assert(!/[^\r]\n/.test(t), `${rel}: LF solto depois do cadastro`);
     }
-    const lf = ler(raiz, "scripts/frota/politica.json");
+    assertStringIncludes(
+      ler(raiz, "scripts/frota/politica.json"),
+      ENDERECO_NOVO,
+    );
+    // arquivo LF continua LF
+    const lf = ler(raiz, "scripts/frota/org-central.json");
     assert(!lf.includes("\r"), "arquivo LF ganhou CR");
   });
+});
+
+// ---------------------------------------------------------------------------
+// 8. O endereço de reserva (A10, 01/12/2026)
+// ---------------------------------------------------------------------------
+// Antes: o canal nascia sem `enderecoDeReserva` e nada editava politica.json, e o
+// tests/frota_reserva_test.ts reprovava o PR de cadastro (check "Testes (Deno —
+// edge + unit)") até alguém editar dois arquivos à mão. Agora o cadastro gera os
+// dois, e o teste de verdade (uma cópia dele, rodando na árvore temporária)
+// passa.
+const REL_POLITICA = "scripts/frota/politica.json";
+const REL_CANAIS = "scripts/frota/canais-de-backend.json";
+
+/** Roda uma CÓPIA do tests/frota_reserva_test.ts de verdade sobre a árvore. */
+async function reservaDeVerdade(raiz: string) {
+  const destino = join(raiz, "tests/frota_reserva_test.ts");
+  Deno.mkdirSync(join(destino, ".."), { recursive: true });
+  Deno.copyFileSync(join(RAIZ, "tests/frota_reserva_test.ts"), destino);
+  const r = await new Deno.Command(Deno.execPath(), {
+    args: ["test", "--allow-read", "--no-check", "--no-lock", destino],
+    cwd: raiz,
+    stdout: "piped",
+    stderr: "piped",
+  }).output();
+  return { codigo: r.code, saida: dec.decode(r.stdout) + dec.decode(r.stderr) };
+}
+
+const lerJsonDe = (raiz: string, rel: string) => JSON.parse(ler(raiz, rel));
+const escreverJsonEm = (raiz: string, rel: string, v: unknown) =>
+  Deno.writeTextFileSync(join(raiz, rel), `${JSON.stringify(v, null, 2)}\n`);
+
+Deno.test("reserva: o canal novo e a política ganham o MESMO endereço <slug>.vercel.app, e o frota_reserva_test de verdade passa (e reprova sem um dos dois)", async () => {
+  await noArvoreOriginal(async (raiz) => {
+    // controle: a árvore de hoje passa no teste de verdade
+    const hoje = await reservaDeVerdade(raiz);
+    assertEquals(hoje.codigo, 0, hoje.saida);
+
+    const r = await cadastrar(raiz, [...ARGS_NOVA, "--aplicar"]);
+    assertEquals(r.codigo, 0, r.saida);
+    assertEquals(
+      lerJsonDe(raiz, REL_CANAIS).canais[REF_NOVA].enderecoDeReserva,
+      ENDERECO_NOVO,
+    );
+    const reserva = lerJsonDe(raiz, REL_POLITICA).enderecosDeReserva;
+    assertEquals(reserva.at(-1), ENDERECO_NOVO);
+    assertEquals(reserva.filter((x: string) => x === ENDERECO_NOVO).length, 1);
+    assertStringIncludes(r.saida, `reserva ${ENDERECO_NOVO}`);
+
+    const depois = await reservaDeVerdade(raiz);
+    assertEquals(depois.codigo, 0, depois.saida);
+
+    // controles negativos: o teste copiado de fato enxerga cada metade
+    const semPolitica = lerJsonDe(raiz, REL_POLITICA);
+    semPolitica.enderecosDeReserva = semPolitica.enderecosDeReserva.filter(
+      (x: string) => x !== ENDERECO_NOVO,
+    );
+    escreverJsonEm(raiz, REL_POLITICA, semPolitica);
+    const a = await reservaDeVerdade(raiz);
+    assert(
+      a.codigo !== 0,
+      "sem a entrada da política o teste deveria reprovar",
+    );
+    assertStringIncludes(a.saida, ENDERECO_NOVO);
+  });
+  await noArvoreOriginal(async (raiz) => {
+    await cadastrar(raiz, [...ARGS_NOVA, "--aplicar"]);
+    const canais = lerJsonDe(raiz, REL_CANAIS);
+    Reflect.deleteProperty(canais.canais[REF_NOVA], "enderecoDeReserva");
+    escreverJsonEm(raiz, REL_CANAIS, canais);
+    const b = await reservaDeVerdade(raiz);
+    assert(b.codigo !== 0, "sem o endereço do canal o teste deveria reprovar");
+    assertStringIncludes(b.saida, REF_NOVA);
+  });
+});
+
+Deno.test("reserva: o ensaio mostra a mudança da política e não grava; --dominio próprio não muda o endereço de reserva", async () => {
+  await noArvoreOriginal(async (raiz) => {
+    const antes = fotografia(raiz);
+    const ensaio = await cadastrar(raiz, ARGS_NOVA);
+    assertEquals(ensaio.codigo, 0, ensaio.saida);
+    assertStringIncludes(ensaio.saida, `--- ${REL_POLITICA}`);
+    assertStringIncludes(ensaio.saida, `+    "${ENDERECO_NOVO}"`);
+    assertEquals(fotografia(raiz), antes, "o ensaio escreveu na árvore");
+
+    // o domínio público da caderneta pode ser outro; o endereço que o CI
+    // confere é sempre o alias <slug>.vercel.app que o passo `endereco` reserva
+    const r = await cadastrar(raiz, [
+      ...ARGS_NOVA,
+      "--dominio",
+      "https://loja.daana.com.br",
+      "--aplicar",
+    ]);
+    assertEquals(r.codigo, 0, r.saida);
+    assertEquals(
+      lerJsonDe(raiz, REL_CANAIS).canais[REF_NOVA].enderecoDeReserva,
+      ENDERECO_NOVO,
+    );
+    assertEquals(
+      lerJsonDe(raiz, REL_POLITICA).enderecosDeReserva.at(-1),
+      ENDERECO_NOVO,
+    );
+    assert(
+      !ler(raiz, REL_POLITICA).includes("daana.com.br"),
+      "o domínio público entrou na reserva",
+    );
+  });
+});
+
+Deno.test("reserva: a segunda rodada não duplica o endereço, e o cadastro interrompido (só a política, ou só o canal) converge", async () => {
+  await noArvoreOriginal(async (raiz) => {
+    for (const _ of [1, 2, 3])
+      assertEquals(
+        (await cadastrar(raiz, [...ARGS_NOVA, "--aplicar"])).codigo,
+        0,
+      );
+    const lista = lerJsonDe(raiz, REL_POLITICA).enderecosDeReserva;
+    assertEquals(lista.filter((x: string) => x === ENDERECO_NOVO).length, 1);
+  });
+  await noArvoreOriginal(async (referencia) => {
+    const original = fotografia(referencia);
+    await cadastrar(referencia, [...ARGS_NOVA, "--aplicar"]);
+    const fim = fotografia(referencia);
+    for (const restaurar of [
+      // parou antes da política (ela é gravada por último)
+      (rel: string) => rel === REL_POLITICA,
+      // a política já tinha o endereço, mas o canal não
+      (rel: string) => rel === REL_CANAIS,
+    ]) {
+      await noArvoreOriginal(async (raiz) => {
+        await cadastrar(raiz, [...ARGS_NOVA, "--aplicar"]);
+        for (const rel of Object.keys(original))
+          if (restaurar(rel))
+            Deno.writeFileSync(
+              join(raiz, rel),
+              Uint8Array.from(original[rel], (c) => c.charCodeAt(0)),
+            );
+        const r = await cadastrar(raiz, [...ARGS_NOVA, "--aplicar"]);
+        assertEquals(r.codigo, 0, r.saida);
+        assertEquals(fotografia(raiz), fim);
+      });
+    }
+  });
+});
+
+Deno.test("reserva: a segunda loja nova ganha o endereço dela, ao lado do da primeira", async () => {
+  await noArvoreOriginal(async (raiz) => {
+    await cadastrar(raiz, [...ARGS_NOVA, "--aplicar"]);
+    const r = await cadastrar(raiz, [...ARGS_SEGUNDA, "--aplicar"]);
+    assertEquals(r.codigo, 0, r.saida);
+    assertEquals(lerJsonDe(raiz, REL_POLITICA).enderecosDeReserva.slice(-2), [
+      ENDERECO_NOVO,
+      `${SEGUNDA}.vercel.app`,
+    ]);
+    const v = await reservaDeVerdade(raiz);
+    assertEquals(v.codigo, 0, v.saida);
+  });
+});
+
+Deno.test("reserva: recusa (sem escrever) o endereço que já é de outra loja, a política sem lista e o endereço fora do formato", async () => {
+  const semEscrever = async (
+    raiz: string,
+    args: string[],
+    codigo: number,
+    espera: string,
+  ) => {
+    const antes = fotografia(raiz);
+    for (const extra of [[], ["--aplicar"]]) {
+      const r = await cadastrar(raiz, [...args, ...extra]);
+      assertEquals(r.codigo, codigo, `${args.join(" ")}: ${r.saida}`);
+      assertStringIncludes(r.saida, espera);
+      assertEquals(fotografia(raiz), antes, `${args.join(" ")}: escreveu`);
+    }
+  };
+  await noArvoreOriginal(async (raiz) => {
+    // o nome da loja nova cai no endereço da IKCOUS e no da Savy
+    await semEscrever(
+      raiz,
+      ["--loja", "ickous-marketplace", "--projeto", REF_NOVA, "--nome", "X"],
+      1,
+      "já é de outra loja",
+    );
+    await semEscrever(
+      raiz,
+      ["--loja", "savycollection", "--projeto", REF_NOVA, "--nome", "X"],
+      1,
+      "já é de outra loja",
+    );
+    // nome que termina em hífen: o host não é um endereço válido
+    await semEscrever(
+      raiz,
+      ["--loja", "loja-da-ana-", "--projeto", REF_NOVA, "--nome", "X"],
+      2,
+      "endereço de reserva",
+    );
+  });
+  await noArvoreOriginal(async (raiz) => {
+    // outro canal já declara o endereço
+    const canais = lerJsonDe(raiz, REL_CANAIS);
+    canais.canais[REF_SAVY].enderecoDeReserva = ENDERECO_NOVO;
+    escreverJsonEm(raiz, REL_CANAIS, canais);
+    const politica = lerJsonDe(raiz, REL_POLITICA);
+    politica.enderecosDeReserva[1] = ENDERECO_NOVO;
+    escreverJsonEm(raiz, REL_POLITICA, politica);
+    await semEscrever(raiz, ARGS_NOVA, 1, "já é de outra loja");
+  });
+  await noArvoreOriginal(async (raiz) => {
+    // o endereço é um dos esperados (manutenção/redirecionamento) da política
+    const politica = lerJsonDe(raiz, REL_POLITICA);
+    politica.enderecosEsperados.push({
+      dominio: ENDERECO_NOVO,
+      estado: "manutencao",
+    });
+    escreverJsonEm(raiz, REL_POLITICA, politica);
+    await semEscrever(raiz, ARGS_NOVA, 1, "já é de outra loja");
+  });
+  for (const torta of [undefined, "texto", { a: 1 }]) {
+    await noArvoreOriginal(async (raiz) => {
+      const politica = lerJsonDe(raiz, REL_POLITICA);
+      if (torta === undefined)
+        Reflect.deleteProperty(politica, "enderecosDeReserva");
+      else politica.enderecosDeReserva = torta;
+      escreverJsonEm(raiz, REL_POLITICA, politica);
+      await semEscrever(raiz, ARGS_NOVA, 1, "enderecosDeReserva");
+    });
+  }
+});
+
+Deno.test("reserva: loja já cadastrada com outro ref continua recusada, e a política não muda", async () => {
+  await noArvoreOriginal(async (raiz) => {
+    await cadastrar(raiz, [...ARGS_NOVA, "--aplicar"]);
+    const depois = fotografia(raiz);
+    const r = await cadastrar(raiz, [
+      "--loja",
+      NOVA,
+      "--projeto",
+      "zzzzzzzzzzzzzzzzzzzz",
+      "--nome",
+      NOME_NOVO,
+      "--aplicar",
+    ]);
+    assertEquals(r.codigo, 1, r.saida);
+    assertStringIncludes(r.saida, "outro ref");
+    assertEquals(fotografia(raiz), depois);
+  });
+});
+
+Deno.test("inserirItemNaLista: acrescenta ao fim da lista da RAIZ, no formato do biome, sem tocar o resto", () => {
+  const politica = Deno.readTextFileSync(join(RAIZ, REL_POLITICA));
+  const novo = cadastro.inserirItemNaLista(
+    politica,
+    "enderecosDeReserva",
+    "nova.vercel.app",
+  );
+  const a = JSON.parse(politica);
+  const d = JSON.parse(novo);
+  assertEquals(d.enderecosDeReserva, [
+    ...a.enderecosDeReserva,
+    "nova.vercel.app",
+  ]);
+  // a lista de dentro de _comentario (mesmo nome de chave) fica intacta
+  assertEquals(d._comentario, a._comentario);
+  assertEquals(trechoInserido(politica, novo), ',\n    "nova.vercel.app"');
+
+  // CRLF
+  const crlf = politica.replace(/\n/g, "\r\n");
+  const novoCrlf = cadastro.inserirItemNaLista(
+    crlf,
+    "enderecosDeReserva",
+    "nova.vercel.app",
+  );
+  assertEquals(novoCrlf, novo.replace(/\n/g, "\r\n"));
+
+  // cabe numa linha: continua numa linha
+  assertEquals(
+    cadastro.inserirItemNaLista('{\n  "x": ["a"]\n}\n', "x", "b"),
+    '{\n  "x": ["a", "b"]\n}\n',
+  );
+  // lista vazia
+  assertEquals(
+    cadastro.inserirItemNaLista('{\n  "x": []\n}\n', "x", "b"),
+    '{\n  "x": ["b"]\n}\n',
+  );
+  // estoura 80 colunas: vira uma lista por linha
+  const longo = "a".repeat(40);
+  assertEquals(
+    cadastro.inserirItemNaLista(
+      `{\n  "x": ["${longo}"]\n}\n`,
+      "x",
+      `${longo}b`,
+    ),
+    `{\n  "x": [\n    "${longo}",\n    "${longo}b"\n  ]\n}\n`,
+  );
+});
+
+Deno.test("inserirItemNaLista: chave ausente, que não é lista ou só aninhada recusa", () => {
+  for (const texto of [
+    '{\n  "y": []\n}\n',
+    '{\n  "x": {}\n}\n',
+    '{\n  "x": "a"\n}\n',
+    '{\n  "y": { "x": [] }\n}\n',
+    '{\n  "x": [],\n  "x": []\n}\n',
+  ])
+    assertThrows(
+      () => cadastro.inserirItemNaLista(texto, "x", "b"),
+      cadastro.Recusa,
+      undefined,
+      texto,
+    );
+});
+
+Deno.test("inserirItemNaLista: a vírgula que segue a lista conta nas 80 colunas (a última chave não tem vírgula)", () => {
+  const a = "a".repeat(32);
+  const b = "b".repeat(33);
+  // linha da chave (7) + lista numa linha (73) = 80: cabe sem vírgula depois
+  assertEquals(
+    cadastro.inserirItemNaLista(`{\n  "x": ["${a}"]\n}\n`, "x", b),
+    `{\n  "x": ["${a}", "${b}"]\n}\n`,
+  );
+  // com outra chave depois (a vírgula faz 81): uma por linha
+  assertEquals(
+    cadastro.inserirItemNaLista(`{\n  "x": ["${a}"],\n  "y": 1\n}\n`, "x", b),
+    `{\n  "x": [\n    "${a}",\n    "${b}"\n  ],\n  "y": 1\n}\n`,
+  );
+});
+
+Deno.test("inserirItemNaLista: lista que não começa na linha da chave, ou com item que não é texto, recusa", () => {
+  for (const texto of ['{\n  "x":\n  ["a"]\n}\n', '{\n  "x": [1]\n}\n'])
+    assertThrows(
+      () => cadastro.inserirItemNaLista(texto, "x", "b"),
+      cadastro.Recusa,
+      undefined,
+      texto,
+    );
+});
+
+Deno.test("o endereço de reserva é o dominioDaLoja do nova-loja.mjs (<slug>.vercel.app): a derivação não diverge da do passo `endereco`", () => {
+  assertEquals(cadastro.enderecoDeReservaDaLoja("loja-da-ana"), ENDERECO_NOVO);
+  const novaLoja = Deno.readTextFileSync(
+    join(RAIZ, "scripts/frota/nova-loja.mjs"),
+  );
+  assert(
+    novaLoja.includes("const dominioDaLoja = (slug) => `${slug}.vercel.app`;"),
+    "o dominioDaLoja do nova-loja.mjs mudou: a reserva do cadastro (enderecoDeReservaDaLoja) tem de acompanhar",
+  );
 });

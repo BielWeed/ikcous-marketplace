@@ -444,6 +444,8 @@ on:
       - "scripts/publicacao/consultas/245b-antes-os-avisos-da-cliente-nao-afirmam-base-vigente.sql"
       - "scripts/publicacao/consultas/246a-conferir-o-aviso-em-massa-nao-conta-a-equipe-aplicado.sql"
       - "scripts/publicacao/consultas/246b-antes-o-aviso-em-massa-nao-conta-a-equipe-base-vigente.sql"
+      - "scripts/publicacao/consultas/247a-conferir-o-banco-diz-o-seu-nivel-aplicado.sql"
+      - "scripts/publicacao/consultas/247b-antes-o-banco-diz-o-seu-nivel-ausente.sql"
       - "scripts/publicacao/consultas/144a-conferir-o-item-que-nao-veio-pode-ser-devolvido-de-novo-aplicado.sql"
       - "scripts/publicacao/consultas/144b-antes-o-item-que-nao-veio-pode-ser-devolvido-de-novo-base-vigente.sql"
       - "scripts/publicacao/consultas/129b-antes-o-cancelamento-e-o-avanco-conferem-base-vigente.sql"
@@ -862,6 +864,8 @@ on:
       - "scripts/publicacao/consultas/245b-antes-os-avisos-da-cliente-nao-afirmam-base-vigente.sql"
       - "scripts/publicacao/consultas/246a-conferir-o-aviso-em-massa-nao-conta-a-equipe-aplicado.sql"
       - "scripts/publicacao/consultas/246b-antes-o-aviso-em-massa-nao-conta-a-equipe-base-vigente.sql"
+      - "scripts/publicacao/consultas/247a-conferir-o-banco-diz-o-seu-nivel-aplicado.sql"
+      - "scripts/publicacao/consultas/247b-antes-o-banco-diz-o-seu-nivel-ausente.sql"
       - "scripts/publicacao/consultas/144a-conferir-o-item-que-nao-veio-pode-ser-devolvido-de-novo-aplicado.sql"
       - "scripts/publicacao/consultas/144b-antes-o-item-que-nao-veio-pode-ser-devolvido-de-novo-base-vigente.sql"
       - "scripts/publicacao/consultas/129b-antes-o-cancelamento-e-o-avanco-conferem-base-vigente.sql"
@@ -889,10 +893,13 @@ env:
   # Mesma versão do ci.yml e do db-ci.yml (produção roda Node 24.x).
   NODE_VERSION: "24"
 
+# Interruptor de runner (01/12/2026): `runs-on` le a variavel de repositorio CI_RUNNER e cai em
+# `ubuntu-latest` se ela nao existir. Explicacao completa em ci.yml; teste em
+# tests/ci_interruptor_de_runner_test.ts. Este workflow nao usa segredo.
 jobs:
   contrato-dinheiro:
     name: Invariantes de dinheiro (Postgres efêmero) — bloqueante
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     # BLOQUEANTE (sem continue-on-error): prova de dinheiro vermelha barra o PR.
     # 30 min: com as provas dos lotes 229b/231/233/234 o job passou a gastar ~15 min e o teto antigo (15) cancelava
     # a rodada no meio (27/10/2026, PR 1186: "cancelled" aos 15m0s, sem nenhuma prova vermelha). Teto de pior caso, nao meta.
@@ -1101,6 +1108,13 @@ jobs:
       - name: Prova viva o aviso em massa so chega ao segmento escolhido
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/o-aviso-em-massa-so-chega-ao-segmento-escolhido-viva.cjs
+      # Migration 20261694000000 (o banco diz o seu nivel): public.nivel_do_banco() devolve o MAIOR numero de migration do ledger (14 digitos),
+      # ignora linha torta, NULL sem linha; anon e authenticated executam e nao escrevem, PUBLIC e service_role nao; SECURITY DEFINER
+      # le o ledger que o papel de fora nao le; search_path vazio (nem operador sombra desvia); reaplicar 2x (LF e CRLF) nao muda nada;
+      # rollback remove (e recusa corpo alheio); pre-voo recusa ledger sem version em texto; mutantes; fichas 247a/247b. CLONE proprio.
+      - name: Prova viva o banco diz o seu nivel
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/o-banco-diz-o-seu-nivel-viva.cjs
       - name: Prova viva a compra so vende variacao ativa de produto ativo
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/a-compra-so-vende-variacao-ativa-de-produto-ativo-viva.cjs
@@ -2937,7 +2951,7 @@ jobs:
 
   provas-informacionais:
     name: Provas vivas que não são dinheiro (informacionais)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     # INFORMACIONAL: não barra o PR, mas o vermelho continua visível no run.
     continue-on-error: true
     timeout-minutes: 10

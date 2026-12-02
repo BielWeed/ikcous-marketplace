@@ -48,3 +48,65 @@ export function linkWhatsappDoClienteDoBalcao(
     (nacional.length === 11 && nacional[2] === "9");
   return completo ? `https://wa.me/55${nacional}` : null;
 }
+
+/** Letras do nome da loja que entram na mensagem do suporte (o resto é cortado). */
+export const MAXIMO_DO_NOME_NO_SUPORTE = 60;
+/** Endereço maior que isto some da mensagem: cortado ao meio, apontaria para outra loja. */
+const MAXIMO_DO_ENDERECO_NO_SUPORTE = 100;
+/** Folga para o link do WhatsApp (o limite prático gira em torno de 2000). */
+const MAXIMO_DO_LINK_DO_SUPORTE = 1500;
+
+const MENSAGEM_GENERICA_DO_SUPORTE = "Olá! Preciso de ajuda com a minha loja: ";
+
+/**
+ * Texto de uma linha só: sem controle, sem espaço repetido e sem "letra solta"
+ * de emoji (substituto órfão), que faria `encodeURIComponent` lançar.
+ */
+function textoDeUmaLinha(valor: string | null | undefined): string {
+  return (valor ?? "")
+    .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/g, "")
+    .replace(/(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "")
+    .replace(/[\p{Cc}\s]+/gu, " ")
+    .trim();
+}
+
+/**
+ * Link do botão "Suporte pelo WhatsApp" do painel da lojista: o MESMO número
+ * de `linkWhatsappDoCliente`, com a conversa já aberta dizendo de qual loja
+ * vem o chamado (o dono atende centenas de lojas num WhatsApp só).
+ *
+ * Só nome e endereço (domínio) da loja entram no texto — nunca dado de
+ * cliente. Nome ausente ou em branco cai para o endereço; sem os dois, uma
+ * mensagem genérica válida. O nome é cortado em `MAXIMO_DO_NOME_NO_SUPORTE`
+ * letras (por letra inteira: emoji não é partido ao meio) e o link final
+ * nunca passa de `MAXIMO_DO_LINK_DO_SUPORTE`.
+ */
+export function linkDeSuporteWhatsappDaLoja(
+  telefone: string | null | undefined,
+  loja?: { nome?: string | null; endereco?: string | null } | null,
+): string | null {
+  const base = linkWhatsappDoCliente(telefone);
+  if (!base) return null;
+
+  const nome = Array.from(textoDeUmaLinha(loja?.nome))
+    .slice(0, MAXIMO_DO_NOME_NO_SUPORTE)
+    .join("")
+    .trim();
+  const enderecoLimpo = textoDeUmaLinha(loja?.endereco).replace(/ /g, "");
+  const endereco =
+    enderecoLimpo.length <= MAXIMO_DO_ENDERECO_NO_SUPORTE ? enderecoLimpo : "";
+
+  let texto = MENSAGEM_GENERICA_DO_SUPORTE;
+  if (nome && endereco) {
+    texto = `Olá! Sou da loja ${nome} (${endereco}) e preciso de ajuda com: `;
+  } else if (nome) {
+    texto = `Olá! Sou da loja ${nome} e preciso de ajuda com: `;
+  } else if (endereco) {
+    texto = `Olá! Sou da loja do endereço ${endereco} e preciso de ajuda com: `;
+  }
+
+  const link = `${base}?text=${encodeURIComponent(texto)}`;
+  return link.length <= MAXIMO_DO_LINK_DO_SUPORTE
+    ? link
+    : `${base}?text=${encodeURIComponent(MENSAGEM_GENERICA_DO_SUPORTE)}`;
+}

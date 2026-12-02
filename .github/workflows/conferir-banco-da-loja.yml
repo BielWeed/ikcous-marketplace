@@ -514,6 +514,8 @@ on:
           - 245b-antes-os-avisos-da-cliente-nao-afirmam-base-vigente
           - 246a-conferir-o-aviso-em-massa-nao-conta-a-equipe-aplicado
           - 246b-antes-o-aviso-em-massa-nao-conta-a-equipe-base-vigente
+          - 247a-conferir-o-banco-diz-o-seu-nivel-aplicado
+          - 247b-antes-o-banco-diz-o-seu-nivel-ausente
           - backups
       projeto:
         description: "Projeto de destino: o nome EXATO de uma loja de scripts/frota/lojas.json (hoje loja, sandbox, ikcous-publicada ou savy); todas as lojas assinantes exigem expected_sha; nome desconhecido e recusado antes de qualquer segredo — achado da rodada 2"
@@ -580,9 +582,9 @@ jobs:
               fi ;;
           esac
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: "20"
 
@@ -683,9 +685,9 @@ jobs:
               fi ;;
           esac
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: "20"
 
@@ -722,8 +724,8 @@ jobs:
       group: verificar-pagamentos-ikcous-dek
       cancel-in-progress: false
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: "20"
       - name: Conferir banco original sem alterar dados
@@ -739,8 +741,8 @@ jobs:
       group: verificar-pagamentos-ikcous-caf
       cancel-in-progress: false
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: "20"
       - name: Conferir banco do site publicado sem alterar dados
