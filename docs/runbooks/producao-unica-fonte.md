@@ -2405,8 +2405,23 @@ O cadastro de UMA vez, na entrada do cliente:
    `consulta=149a-conferir-o-cadastro-cria-o-perfil-em-toda-loja-aplicado` e `expected_sha` completo;
    esperado: 6 linhas, todas `ok = true` (so catalogo e uma contagem, nenhum dado de pessoa).
    `401/403` ali = token errado ou sem acesso: PARE, nao tente outro segredo.
-3. uma linha em `scripts/frota/canais-de-backend.json`. Se for loja de TESTE, a linha vai em
-   `scripts/frota/politica.json` (`lojasSemBackendGerenciado`).
+3. uma linha em `scripts/frota/canais-de-backend.json`. Isto vale so para loja ASSINANTE. Loja de
+   TESTE nao entra no caminho de atualizacao: o que a protege da frota e o REF do projeto dela na
+   constante `REFS_DE_LOJA_DE_TESTE` (`scripts/frota/publicar-release.mjs:178`), que a funcao
+   `ehLojaDeTeste` le (`:195`); NAO a ponha em `canais-de-backend.json` (`lerCanais` LANCA se o
+   canal for de loja de teste, `:1391`) nem decida pelo nome (o nome nao decide mais nada).
+   Com o ref na constante, o inventario recusa a loja como `LOJA_DE_TESTE`
+   (`scripts/frota/orquestrador/inventario.mjs:61`) e o job recusa o ref do banco e o das functions
+   (`scripts/frota/orquestrador/transporte-local.mjs:186` e `:528`, que juntam a constante a IKCOUS
+   e a Savy em `REFS_NUNCA_TOCADAS`). Ressalva: nao existe campo `"teste": true` no cadastro.
+   Uma loja de teste que nao esta em `scripts/frota/lojas.json` ja fica de fora da frota por nao
+   estar la; quem a cadastra la com nome generico PRECISA acrescentar o ref do banco (e, se for
+   outro, o das functions) em `REFS_DE_LOJA_DE_TESTE`, com revisao; senao nada na frota a recusa
+   como loja de teste. `scripts/frota/politica.json` (`lojasSemBackendGerenciado`) NAO decide
+   "loja de teste" (nao alimenta `ehLojaDeTeste`): hoje serve so as sentinelas de ensaio
+   `ikcous-sentinela-N`, que entram ali por `cadastro-da-loja.mjs --ensaio`
+   (`scripts/frota/cadastro-da-loja.mjs:79-84`, `:161-163`) e saem da conferencia do portao
+   (`scripts/frota/publicar-release.mjs:4185`).
 4. **Reconciliacao de pagamentos (sem isto o pagamento cujo aviso se perdeu nao e achado):** no Vault
    do banco da loja crie `reconciliacao_url` (endereco da function `reconciliar-pagamentos` DESSA loja)
    e `reconciliacao_secret`; instale o MESMO valor do segredo como `RECONCILIACAO_SECRET` nas
