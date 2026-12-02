@@ -3237,7 +3237,9 @@ const AppContent = () => {
                   Não conseguimos carregar este produto
                 </h2>
                 <p className="max-w-[260px] text-sm leading-relaxed text-zinc-500">
-                  Confira sua internet e tente de novo.
+                  {navigator.onLine === false
+                    ? "Confira sua internet e tente de novo."
+                    : "A loja não respondeu agora. Tente de novo em instantes."}
                 </p>
                 <button
                   type="button"

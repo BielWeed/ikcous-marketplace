@@ -25,11 +25,14 @@ import {
   VALIDADE_MINUTOS,
   dependenciasDoComando,
   executar,
+  lerEstadoLocalDaLoja,
   lerReleaseEmProducao,
   literal,
   sqlDaPorta,
   sqlDeVer,
 } from "../scripts/frota/estado-da-loja.mjs";
+import { SIM, criarEstadoEmArquivo } from "../scripts/frota/nova-loja.mjs";
+import { REFS_NUNCA_TOCADAS } from "../scripts/frota/orquestrador/transporte-local.mjs";
 import {
   arquivosEsperados,
   contextoDaRelease,
@@ -177,7 +180,7 @@ function depsDaRelease(ajuste = {}) {
             ]
           : [],
       logDoRun: async () =>
-        `VEREDITO-CONSULTA consulta=${LOTE_A} ref=${REF} sha=${RUN_SHA} linhas=4 ok_false=0 ok_nao_booleano=0\n`,
+        `VEREDITO-CONSULTA consulta=${LOTE_A} ref=${estado.refDaProva ?? REF} sha=${RUN_SHA} linhas=4 ok_false=0 ok_nao_booleano=0\n`,
     },
   };
 }
@@ -189,16 +192,26 @@ function deps({
   producao = SHA_B,
   release = {},
   reserva = null,
+  // O que o estado local do nova-loja diz desta loja: null = loja SEM estado local (as antigas: IKCOUS, Savy, as de teste); um Error
+  // = leitura que falha. `estadoLido` guarda os ids pedidos (fora de `lidas`, que vários testes comparam por inteiro).
+  estadoLocal = null,
 } = {}) {
   const lidas = { producao: 0, release: 0 };
+  const estadoLido = [];
   const r = depsDaRelease(release);
   return {
     lidas,
+    estadoLido,
     chamadas: r.chamadas,
     d: {
       politica,
       canais,
       agora: () => AGORA,
+      lerEstadoNovaLoja: async (loja) => {
+        estadoLido.push(loja);
+        if (estadoLocal instanceof Error) throw estadoLocal;
+        return estadoLocal;
+      },
       lerReleaseEmProducao: async () => {
         lidas.producao++;
         if (producao instanceof Error) throw producao;
@@ -1929,4 +1942,459 @@ Deno.test("política SEM o bloco reservaDaCaderneta: erro de configuração (1),
     dMudar(reservaDuble(), politicaReserva(null)),
   );
   assertEquals(nulo.codigo, 0);
+});
+
+// ---------------------------------------------------------------- 02/12: o --acordar só acorda loja nova com banco, segredos e login conferidos
+// A caça de 02/12 (achado 3) provou que o --acordar conferia migrations, objetos e functions, mas não os passos `segredos`, `login`
+// e `banco` do nova-loja: a loja subia sem MP_CHAVES_ENCRYPTION_KEY e sem a reconciliação (Pix com aviso perdido nunca virava pedido
+// pago). Regra: loja COM estado local do nova-loja (<pasta>/<loja>.json) e algum desses três diferente de SIM = recusa, ANTES de ler
+// a rede. Loja SEM estado local (as antigas) segue como sempre. Estado ilegível = recusa (falha fechada). Saída explícita:
+// --sem-conferir-passos "<por que>", que vai para o motivo gravado no histórico da caderneta.
+
+const EM = "2026-12-02T10:00:00.000Z";
+/** O estado local de uma loja nova; `passos` troca o veredito de cada passo (um passo ausente = nunca rodou). */
+const estadoNovo = (passos = {}) => {
+  const todos = { banco: SIM, segredos: SIM, login: SIM, ...passos };
+  const saida = {};
+  for (const [nome, veredito] of Object.entries(todos))
+    if (veredito !== undefined) saida[nome] = { veredito, em: EM };
+  return { versao: 1, slug: LOJA, passos: saida };
+};
+const doPassoPendente = (nome) => [
+  "RECUSADO",
+  LOJA,
+  nome,
+  `node scripts/frota/nova-loja.mjs conferir --loja ${LOJA} --aplicar`,
+  "--sem-conferir-passos",
+];
+
+for (const passo of ["segredos", "login", "banco"]) {
+  Deno.test(`loja nova com ${passo} NÃO: --acordar recusa (1), diz o passo e o comando de conferir, sem SQL e sem ler a rede`, async () => {
+    const { d, lidas, estadoLido } = deps({
+      estadoLocal: estadoNovo({ [passo]: "NÃO" }),
+    });
+    const r = await executar(ACORDAR, d);
+    assertEquals(r.codigo, 1, r.erros.join("\n"));
+    assertEquals(r.saida, []);
+    assert(!temPorta(r));
+    const texto = r.erros.join("\n");
+    for (const t of doPassoPendente(passo)) assertStringIncludes(texto, t);
+    // só o passo pendente é citado como pendente (os outros dois estão SIM)
+    for (const outro of ["segredos", "login", "banco"].filter(
+      (x) => x !== passo,
+    ))
+      assert(!texto.includes(`- ${outro}:`), `${outro} aparece: ${texto}`);
+    assertEquals(estadoLido, [LOJA]);
+    assertEquals(
+      lidas,
+      { producao: 0, release: 0 },
+      "a checagem é local e vem antes da rede",
+    );
+  });
+}
+
+Deno.test("loja nova com segredos que NUNCA rodou (passo ausente) ou INCERTO: recusa, e cada um diz o seu estado", async () => {
+  const ausente = await executar(
+    ACORDAR,
+    deps({ estadoLocal: estadoNovo({ segredos: undefined }) }).d,
+  );
+  assertEquals(ausente.codigo, 1, ausente.erros.join("\n"));
+  assertStringIncludes(ausente.erros.join("\n"), "- segredos: ainda não rodou");
+  const incerto = await executar(
+    ACORDAR,
+    deps({ estadoLocal: estadoNovo({ login: "INCERTO" }) }).d,
+  );
+  assertEquals(incerto.codigo, 1, incerto.erros.join("\n"));
+  assertStringIncludes(incerto.erros.join("\n"), "- login: INCERTO");
+});
+
+Deno.test("loja nova com os três passos pendentes: a recusa lista os três, e a mensagem explica a saída para quem montou a loja em OUTRO PC", async () => {
+  const r = await executar(
+    ACORDAR,
+    deps({
+      estadoLocal: estadoNovo({
+        banco: undefined,
+        segredos: "NÃO",
+        login: "INCERTO",
+      }),
+    }).d,
+  );
+  assertEquals(r.codigo, 1);
+  const texto = r.erros.join("\n");
+  for (const t of ["- banco:", "- segredos:", "- login:", "OUTRO PC"])
+    assertStringIncludes(texto, t);
+  // o que cada falta custa, em palavras simples
+  assertStringIncludes(texto, "Pix");
+});
+
+Deno.test("loja nova com banco, segredos e login SIM: acorda como sempre (UMA chamada da porta, prontidão lida)", async () => {
+  const { d, lidas, estadoLido } = deps({ estadoLocal: estadoNovo() });
+  const r = await executar(ACORDAR, d);
+  assertEquals(r.codigo, 0, r.erros.join("\n"));
+  assertEquals(r.saida, [
+    `select * from public.frota_mudar_estado(p_id => '${LOJA}', p_ref => '${REF}', p_de => 'adormecida', p_para => 'ativa', p_sha => '${SHA_B}', p_base => '${SHA_A}', p_motivo => '${MOTIVO}', p_confirmacao => null, p_valido_ate => '${VALIDO_ATE}'::timestamptz);`,
+  ]);
+  assertEquals(lidas, { producao: 1, release: 1 });
+  assertEquals(estadoLido, [LOJA]);
+});
+
+Deno.test("loja nova: outros passos do nova-loja pendentes (marca, functions...) NÃO barram o --acordar; só banco, segredos e login contam", async () => {
+  const e = estadoNovo();
+  e.passos.functions = { veredito: "NÃO", em: EM };
+  e.passos["criar-dona"] = { veredito: "INCERTO", em: EM };
+  const r = await executar(ACORDAR, deps({ estadoLocal: e }).d);
+  assertEquals(r.codigo, 0, r.erros.join("\n"));
+});
+
+Deno.test("loja ANTIGA sem estado local (IKCOUS dev, Savy-like, de teste): o --acordar sai IGUAL a hoje, byte a byte, e a única leitura nova é a do estado", async () => {
+  const antes = deps();
+  const rAntes = await executar(ACORDAR, antes.d); // estadoLocal null = sem estado
+  assertEquals(rAntes.codigo, 0, rAntes.erros.join("\n"));
+  assertEquals(antes.estadoLido, [LOJA]);
+  assertEquals(antes.lidas, { producao: 1, release: 1 });
+  assertEquals(rAntes.saida, [
+    `select * from public.frota_mudar_estado(p_id => '${LOJA}', p_ref => '${REF}', p_de => 'adormecida', p_para => 'ativa', p_sha => '${SHA_B}', p_base => '${SHA_A}', p_motivo => '${MOTIVO}', p_confirmacao => null, p_valido_ate => '${VALIDO_ATE}'::timestamptz);`,
+  ]);
+  // e as mesmas conferências de antes continuam valendo: sem estado local, o banco atrasado ainda barra
+  const atrasada = await executar(
+    ACORDAR,
+    deps({ release: { ledger: [M1], evidencia: false } }).d,
+  );
+  assertEquals(atrasada.codigo, 1);
+  assertStringIncludes(atrasada.erros.join("\n"), "NÃO PRONTA");
+});
+
+Deno.test("lojas de TESTE de REFS_NUNCA_TOCADAS (Almeida, Brand Meliz, Space) sem estado local: o --acordar delas sai como hoje", async () => {
+  const nunca = new Set(politicaBase().lojasQueNuncaDormem.map((l) => l.ref));
+  const refsDeTeste = Object.keys(REFS_NUNCA_TOCADAS).filter(
+    (r) => !nunca.has(r),
+  );
+  assert(refsDeTeste.length >= 3, "a lista fixa deve ter as 3 lojas de teste");
+  for (const ref of refsDeTeste) {
+    const canais = canaisBase();
+    canais.canais[ref] = canais.canais[REF];
+    const { d, estadoLido } = deps({ canais, release: { refDaProva: ref } });
+    const r = await executar(
+      ACORDAR.map((x) => (x === REF ? ref : x)),
+      d,
+    );
+    assertEquals(r.codigo, 0, `${ref}: ${r.erros.join("\n")}`);
+    assertEquals(estadoLido, [LOJA]);
+    assert(temPorta(r));
+  }
+});
+
+Deno.test("estado local ILEGÍVEL (a leitura lança) ou torto (formato fora do esperado): recusa (1) com mensagem clara, nunca acorda (falha fechada)", async () => {
+  const lancando = deps({
+    estadoLocal: new Error(
+      "Estado: o arquivo X\\loja-teste.json não está no formato esperado. Confira (ou apague, se a loja ainda não tem projeto) e rode de novo.",
+    ),
+  });
+  const r = await executar(ACORDAR, lancando.d);
+  assertEquals(r.codigo, 1, r.erros.join("\n"));
+  assertEquals(r.saida, []);
+  assertEquals(lancando.lidas, { producao: 0, release: 0 });
+  const texto = r.erros.join("\n");
+  for (const t of [
+    "RECUSADO",
+    "estado local",
+    LOJA,
+    "não está no formato esperado",
+    "--sem-conferir-passos",
+  ])
+    assertStringIncludes(texto, t);
+  // leitura que devolve lixo: texto, número, lista, objeto sem `passos`, `passos` que não é objeto, e undefined (nunca é "sem estado")
+  for (const lixo of [
+    "SIM",
+    7,
+    [],
+    {},
+    { versao: 1, slug: LOJA },
+    { versao: 1, slug: LOJA, passos: null },
+    { versao: 1, slug: LOJA, passos: [] },
+  ]) {
+    const { d, lidas } = deps({ estadoLocal: lixo });
+    const x = await executar(ACORDAR, d);
+    assertEquals(x.codigo, 1, `${JSON.stringify(lixo)}: ${x.erros.join("\n")}`);
+    assertEquals(x.saida, []);
+    assertStringIncludes(x.erros.join("\n"), "RECUSADO");
+    assertEquals(lidas, { producao: 0, release: 0 });
+  }
+  // `undefined` também (a leitura "não achou" é null; undefined é leitor quebrado e nunca vale como "sem estado")
+  const { d: semResposta } = deps();
+  semResposta.lerEstadoNovaLoja = async () => undefined;
+  const u = await executar(ACORDAR, semResposta);
+  assertEquals(u.codigo, 1, u.erros.join("\n"));
+  assertEquals(u.saida, []);
+});
+
+Deno.test("o passo com veredito torto no estado (não é exatamente SIM): conta como pendente", async () => {
+  for (const torto of ["sim", " SIM", "SIM ", "Sim", true, null, 1, {}]) {
+    const e = estadoNovo();
+    e.passos.segredos = { veredito: torto, em: EM };
+    const r = await executar(ACORDAR, deps({ estadoLocal: e }).d);
+    assertEquals(
+      r.codigo,
+      1,
+      `${JSON.stringify(torto)}: ${r.erros.join("\n")}`,
+    );
+    assertStringIncludes(r.erros.join("\n"), "- segredos:");
+  }
+});
+
+Deno.test("dependências SEM o leitor do estado local: o --acordar recusa (nunca presume 'loja antiga')", async () => {
+  const { d } = deps();
+  d.lerEstadoNovaLoja = undefined;
+  const r = await executar(ACORDAR, d);
+  assertEquals(r.codigo, 1, r.erros.join("\n"));
+  assertEquals(r.saida, []);
+  assertStringIncludes(r.erros.join("\n"), "estado local");
+});
+
+Deno.test('saída explícita --sem-conferir-passos "<por que>": acorda loja nova incompleta SEM ler o estado, e o motivo do pulo vai gravado no motivo da porta', async () => {
+  const razao = "loja montada em outro PC, conferida la";
+  const { d, estadoLido, lidas } = deps({
+    estadoLocal: estadoNovo({ segredos: "NÃO" }),
+  });
+  const r = await executar([...ACORDAR, "--sem-conferir-passos", razao], d);
+  assertEquals(r.codigo, 0, r.erros.join("\n"));
+  assertEquals(estadoLido, [], "com a saída explícita o estado nem é lido");
+  assertEquals(
+    lidas,
+    { producao: 1, release: 1 },
+    "as conferências de banco continuam",
+  );
+  const motivoGravado = `${MOTIVO} (sem conferir os passos do nova-loja: ${razao})`;
+  assertEquals(r.saida, [
+    `select * from public.frota_mudar_estado(p_id => '${LOJA}', p_ref => '${REF}', p_de => 'adormecida', p_para => 'ativa', p_sha => '${SHA_B}', p_base => '${SHA_A}', p_motivo => '${motivoGravado}', p_confirmacao => null, p_valido_ate => '${VALIDO_ATE}'::timestamptz);`,
+  ]);
+  const texto = r.erros.join("\n");
+  assertStringIncludes(texto, "AVISO");
+  assertStringIncludes(texto, razao);
+  // também resolve o estado ilegível
+  const torto = await executar(
+    [...ACORDAR, "--sem-conferir-passos", razao],
+    deps({ estadoLocal: new Error("Estado: ilegível") }).d,
+  );
+  assertEquals(torto.codigo, 0, torto.erros.join("\n"));
+});
+
+Deno.test("a saída explícita NÃO pula o resto: banco atrasado continua barrando mesmo com --sem-conferir-passos", async () => {
+  const { d } = deps({ release: { ledger: [M1], evidencia: false } });
+  const r = await executar(
+    [...ACORDAR, "--sem-conferir-passos", "montada em outro PC"],
+    d,
+  );
+  assertEquals(r.codigo, 1);
+  assert(!temPorta(r));
+  assertStringIncludes(r.erros.join("\n"), "NÃO PRONTA");
+});
+
+for (const [nome, argv] of [
+  ["sem o motivo do pulo", [...ACORDAR, "--sem-conferir-passos"]],
+  ["motivo do pulo curto", [...ACORDAR, "--sem-conferir-passos", "ok"]],
+  [
+    "motivo do pulo com aspas",
+    [...ACORDAR, "--sem-conferir-passos", "x'; drop table y; --"],
+  ],
+  [
+    "motivo + pulo passam de 200 caracteres (a caderneta recusaria)",
+    [...ACORDAR, "--sem-conferir-passos", "a".repeat(120)],
+  ],
+  [
+    "repetido",
+    [
+      ...ACORDAR,
+      "--sem-conferir-passos",
+      "outro pc",
+      "--sem-conferir-passos",
+      "outro pc",
+    ],
+  ],
+  ["adormecer não aceita", [...ADORMECER, "--sem-conferir-passos", "outro pc"]],
+  ["encerrar não aceita", [...ENCERRAR, "--sem-conferir-passos", "outro pc"]],
+  [
+    "--depois-de-acordar não aceita",
+    [
+      "--depois-de-acordar",
+      "--loja",
+      LOJA,
+      "--ref",
+      REF,
+      "--sha",
+      SHA_B,
+      "--base",
+      SHA_A,
+      "--sem-conferir-passos",
+      "outro pc",
+    ],
+  ],
+]) {
+  Deno.test(`--sem-conferir-passos (${nome}): uso errado (2), sem SQL e sem rede`, async () => {
+    const { d, lidas, estadoLido } = deps();
+    const r = await executar(argv, d);
+    assertEquals(r.codigo, 2, r.erros.join("\n"));
+    assertEquals(r.saida, []);
+    assertEquals(lidas, { producao: 0, release: 0 });
+    assertEquals(estadoLido, []);
+  });
+}
+
+Deno.test("--sem-conferir-passos com motivo + pulo em EXATAMENTE 200 caracteres passa (limite da caderneta)", async () => {
+  const sufixo = " (sem conferir os passos do nova-loja: )";
+  const razao = "a".repeat(200 - MOTIVO.length - sufixo.length);
+  const r = await executar(
+    [...ACORDAR, "--sem-conferir-passos", razao],
+    deps().d,
+  );
+  assertEquals(r.codigo, 0, r.erros.join("\n"));
+  const motivo = /p_motivo => '([^']*)'/.exec(r.saida[0])[1];
+  assertEquals(motivo.length, 200);
+});
+
+Deno.test("REABRIR uma encerrada (--confirmar) também passa pela conferência dos passos", async () => {
+  const reabrir = [...ACORDAR, "--confirmar", `REABRIR ${LOJA}`];
+  const barrada = await executar(
+    reabrir,
+    deps({ estadoLocal: estadoNovo({ login: "NÃO" }) }).d,
+  );
+  assertEquals(barrada.codigo, 1, barrada.erros.join("\n"));
+  assertStringIncludes(barrada.erros.join("\n"), "- login:");
+  const ok = await executar(reabrir, deps({ estadoLocal: estadoNovo() }).d);
+  assertEquals(ok.codigo, 0, ok.erros.join("\n"));
+});
+
+Deno.test("só o --acordar lê o estado local: adormecer, encerrar, --depois-de-acordar, --depois-de-mudar e --ver não o leem nem são barrados por ele", async () => {
+  const depois = [
+    "--depois-de-acordar",
+    "--loja",
+    LOJA,
+    "--ref",
+    REF,
+    "--sha",
+    SHA_B,
+    "--base",
+    SHA_A,
+  ];
+  for (const argv of [ADORMECER, ENCERRAR, depois, ["--ver"]]) {
+    const { d, estadoLido } = deps({
+      estadoLocal: estadoNovo({ segredos: "NÃO", login: "NÃO", banco: "NÃO" }),
+    });
+    const r = await executar(argv, d);
+    assertEquals(r.codigo, 0, `${argv[0]}: ${r.erros.join("\n")}`);
+    assertEquals(estadoLido, [], argv[0]);
+  }
+});
+
+Deno.test("IKCOUS e Savy continuam recusadas pela política ANTES de qualquer leitura (o estado local nem é lido)", async () => {
+  for (const ref of [CAF, SAVY]) {
+    const { d, estadoLido, lidas } = deps({ estadoLocal: estadoNovo() });
+    const r = await executar(
+      ACORDAR.map((x) => (x === REF ? ref : x)),
+      d,
+    );
+    assertEquals(r.codigo, 1);
+    assertStringIncludes(r.erros.join("\n"), "nunca dorme");
+    assertEquals(estadoLido, []);
+    assertEquals(lidas, { producao: 0, release: 0 });
+  }
+});
+
+// ---- o leitor REAL do estado local (o mesmo arquivo que o nova-loja grava), numa pasta temporária: nunca a do dono
+
+async function pastaTemporaria() {
+  return await Deno.makeTempDir({ prefix: "estado-da-loja-teste-" });
+}
+
+Deno.test("lerEstadoLocalDaLoja: arquivo gravado pelo PRÓPRIO nova-loja (o veredito SIM é o do nova-loja) é lido e libera o --acordar", async () => {
+  const pasta = await pastaTemporaria();
+  try {
+    await criarEstadoEmArquivo({ pasta }).gravar(LOJA, estadoNovo());
+    const lido = await lerEstadoLocalDaLoja(LOJA, { pasta });
+    assertEquals(lido.passos.segredos.veredito, SIM);
+    const dc = dependenciasDoComando({ pastaDoEstado: pasta });
+    const { d } = deps();
+    d.lerEstadoNovaLoja = dc.lerEstadoNovaLoja;
+    const r = await executar(ACORDAR, d);
+    assertEquals(r.codigo, 0, r.erros.join("\n"));
+    // e com o segredos NÃO gravado pelo nova-loja, o mesmo caminho real recusa
+    await criarEstadoEmArquivo({ pasta }).gravar(
+      LOJA,
+      estadoNovo({ segredos: "NÃO" }),
+    );
+    const r2 = await executar(ACORDAR, d);
+    assertEquals(r2.codigo, 1, r2.erros.join("\n"));
+    assertStringIncludes(r2.erros.join("\n"), "- segredos: NÃO");
+  } finally {
+    await Deno.remove(pasta, { recursive: true });
+  }
+});
+
+Deno.test("lerEstadoLocalDaLoja: SEM arquivo da loja = sem estado local (null); pasta que nem existe também", async () => {
+  const pasta = await pastaTemporaria();
+  try {
+    assertEquals(await lerEstadoLocalDaLoja(LOJA, { pasta }), null);
+    // outra loja com estado não conta para esta
+    await criarEstadoEmArquivo({ pasta }).gravar("outra-loja", {
+      ...estadoNovo(),
+      slug: "outra-loja",
+    });
+    assertEquals(await lerEstadoLocalDaLoja(LOJA, { pasta }), null);
+    assertEquals(
+      await lerEstadoLocalDaLoja(LOJA, { pasta: `${pasta}\\nao-existe` }),
+      null,
+    );
+  } finally {
+    await Deno.remove(pasta, { recursive: true });
+  }
+});
+
+Deno.test("lerEstadoLocalDaLoja: arquivo TORTO (json quebrado, campo fora da lista, loja de outro nome) LANÇA — nunca vira 'sem estado'", async () => {
+  const pasta = await pastaTemporaria();
+  try {
+    for (const conteudo of [
+      "{ isto não é json",
+      "",
+      JSON.stringify({ versao: 1, slug: LOJA, passos: {}, extra: 1 }),
+      JSON.stringify({ versao: 1, slug: "outra", passos: {} }),
+      JSON.stringify({
+        versao: 1,
+        slug: LOJA,
+        passos: { segredos: { veredito: "TALVEZ", em: EM } },
+      }),
+      "null",
+    ]) {
+      await Deno.writeTextFile(`${pasta}/${LOJA}.json`, conteudo);
+      await assertRejects(
+        () => lerEstadoLocalDaLoja(LOJA, { pasta }),
+        Error,
+        "formato",
+      );
+      // e o comando inteiro recusa, com a saída explícita na mensagem
+      const dc = dependenciasDoComando({ pastaDoEstado: pasta });
+      const { d } = deps();
+      d.lerEstadoNovaLoja = dc.lerEstadoNovaLoja;
+      const r = await executar(ACORDAR, d);
+      assertEquals(r.codigo, 1, `${conteudo}: ${r.erros.join("\n")}`);
+      assertStringIncludes(r.erros.join("\n"), "--sem-conferir-passos");
+    }
+  } finally {
+    await Deno.remove(pasta, { recursive: true });
+  }
+});
+
+Deno.test("lerEstadoLocalDaLoja: id que o nova-loja nunca cria (fora de RE_PROJETO) = sem estado local, sem tocar no disco; máquina sem LOCALAPPDATA idem", async () => {
+  // pasta que NÃO existe e é inválida de propósito: se tocasse no disco, lançaria
+  for (const id of ["a".repeat(50), "1loja", "x", "loja_x", "LOJA"]) {
+    assertEquals(
+      await lerEstadoLocalDaLoja(id, { pasta: "relativa/invalida" }),
+      null,
+      id,
+    );
+  }
+  assertEquals(await lerEstadoLocalDaLoja(LOJA, { env: {} }), null);
+  assertEquals(
+    await lerEstadoLocalDaLoja(LOJA, { env: { LOCALAPPDATA: "relativo" } }),
+    null,
+  );
 });

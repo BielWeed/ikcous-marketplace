@@ -250,6 +250,13 @@ migration nova desde a release em que ela dormiu (`--base`) e functions iguais �
 - **Não pronta:** NÃO imprime a instrução. Imprime o motivo e os comandos de conserto **só daquela
   loja** (`gh workflow run ...`), um passo por vez. Rode o primeiro, espere terminar
   (`gh run watch <id>`) e rode o `--acordar` de novo. Repita até sair a instrução.
+- **Loja nova com passo do `nova-loja` pendente (desde 02/12/2026):** antes de olhar a rede, se este PC
+  tem o andamento local da loja (`%LOCALAPPDATA%\ikcous\frota\nova-loja\<id>.json`), o `--acordar`
+  exige `banco`, `segredos` e `login` com SIM nele; senão recusa e diz qual passo falta e o comando
+  de conferir (`node scripts/frota/nova-loja.mjs conferir --loja <id> --aplicar`). Sem o arquivo da
+  loja (as antigas) nada muda; arquivo ilegível recusa. Montou a loja em outro PC? Confira lá e
+  repita com `--sem-conferir-passos "<por que>"` (o porquê entra no motivo gravado no histórico).
+  Detalhes em [ligar-loja-nova.md](ligar-loja-nova.md#o-que-cada-passo-confere-sozinho-antes-de-mexer).
 - Sem canal de backend em `scripts/frota/canais-de-backend.json`, a loja não acorda: cadastre o
   canal antes.
 

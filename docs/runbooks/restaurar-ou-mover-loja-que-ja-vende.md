@@ -375,7 +375,7 @@ a tela de chaves e o endereço de avisos que ela mostra são os do projeto a que
 chave iria para o projeto **antigo**, o "Testar conexão" ficaria verde e o projeto novo continuaria com
 a chave ilegível.
 
-**E o código do app também guarda o ref da Savy:** `src/lib/imageUrl.ts:39-41` lista os projetos que
+**E o código do app também guarda o ref da Savy:** `src/lib/imageUrl.ts:51-53` lista os projetos que
 transformam foto (`ORIGENS_QUE_TRANSFORMAM`) com o ref da Savy **escrito no código**. Um ref novo não
 está nessa lista: mudar isso exige **editar o arquivo e publicar uma release**.
 
@@ -1046,7 +1046,7 @@ atuais no projeto antigo antes**) e medir como em
    **antigo**, a vitrine continua puxando a foto do projeto **antigo**, que "funciona" só enquanto ele
    existir. Se aparecer o ref antigo: **decisão do programador** (este roteiro não traz procedimento
    nem SQL para isso), e **não reabra** a loja antes dela.
-6. **Transformação de imagem:** `src/lib/imageUrl.ts:39-41` guarda o ref da **Savy escrito no código**
+6. **Transformação de imagem:** `src/lib/imageUrl.ts:51-53` guarda o ref da **Savy escrito no código**
    (`ORIGENS_QUE_TRANSFORMAM`). Um ref novo **não** está na lista: se a loja movida dependia dessa
    transformação, trocar exige **editar o arquivo e publicar uma release** (pelo que o comentário do
    arquivo descreve, sem a transformação as fotos caem para as cópias reduzidas ou para o original; não

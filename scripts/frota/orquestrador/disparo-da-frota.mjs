@@ -49,14 +49,19 @@
  * Código de saída que não se lê = INCERTO (3), nunca PRONTA.
  *
  * O 0 TAMBÉM PROVA AS LOJAS: o diário do artefato tem de ter um passo concluído
- * com SUCESSO (o último que valeu) em CADA loja que o orquestrador entregou ao
- * job (`refsDoJob`). Loja que falta ou cujo último passo não foi sucesso = INCERTO
- * (3, motivo LOJAS_SEM_PROVA), nunca 0: o job saiu verde, então não há prova de
- * que parou, só de que não provou a loja (a escolha é a mesma do artefato que
- * não vale). Limite conhecido: loja já na versão, que o job não precisou tocar
- * nem conferir, também cai aqui (o diário só guarda disparos). Rodar o MESMO
- * comando de novo daria o mesmo 3 para sempre: o dono confere com `--sem-job`
- * (o caminho antigo as confere pela prontidão e devolve 0 sem disparar nada).
+ * com SUCESSO (o último que valeu) em CADA loja COM TRABALHO que o orquestrador
+ * entregou ao job (`refsAProvar`, o subconjunto de `refsDoJob` que o ensaio de
+ * antes do disparo mostrou pedindo a release). Loja que falta ou cujo último
+ * passo não foi sucesso = INCERTO (3, motivo LOJAS_SEM_PROVA), nunca 0: o job
+ * saiu verde, então não há prova de que parou, só de que não provou a loja (a
+ * escolha é a mesma do artefato que não vale). O diário só guarda disparos, e
+ * a loja que NÃO precisava de passo (já na versão, ou adormecida por decisão)
+ * não tem linha nele: por isso ela fica FORA de `refsAProvar` — sem isso, toda
+ * release com uma loja assim terminaria em 3 (02/12/2026). A dispensa vale só
+ * para a AUSÊNCIA: se o job tocou numa loja dispensada, o último passo dela
+ * continua tendo de ser sucesso. Sem `refsAProvar`, a prova é de TODAS as de
+ * `refsDoJob` (a falha segura). A ficha de cada loja é lida de qualquer jeito
+ * pelo portão do passo 4 (publicar-release.mjs, prontidão de todas as `lojas`).
  *
  * COMO O CÓDIGO DO JOB SE LÊ: a API do GitHub não devolve o código de saída; o
  * `gh run view --log-failed` o traz por passo ("job<TAB>passo<TAB>hora …##[error]
@@ -653,6 +658,22 @@ const listaDeRefsValida = (refs) =>
   refs.every((r) => typeof r === "string");
 
 /**
+ * As lojas que o diário tem de provar: `refsAProvar`, ou todas as de `refsDoJob`
+ * quando ele não vem (a falha segura). Pode ser VAZIA (nenhuma loja tinha
+ * trabalho), mas só de textos que estão em `refsDoJob`: qualquer outra coisa
+ * (não é lista, ref que o job não recebeu) = null, e quem chama recusa.
+ * `refsDoJob` já passou por listaDeRefsValida.
+ */
+function refsAProvarDe(refsDoJob, refsAProvar) {
+  if (refsAProvar === undefined) return refsDoJob;
+  const entregues = new Set(refsDoJob);
+  return Array.isArray(refsAProvar) &&
+    refsAProvar.every((r) => typeof r === "string" && entregues.has(r))
+    ? refsAProvar
+    : null;
+}
+
+/**
  * Das lojas que o orquestrador entregou ao job (`refsDoJob`), quais o diário do
  * artefato NÃO prova. O diário só guarda disparos por loja (o resumo por loja
  * não vai no artefato), então "provada" = tem ao menos um disparo que deixou
@@ -660,9 +681,19 @@ const listaDeRefsValida = (refs) =>
  * `ausentes`: nenhum disparo que valha (a loja nem entrou no diário);
  * `naoProntas`: o último passo dela não foi SUCESSO. Diário torto = todas
  * ausentes. Função pura.
+ *
+ * `refsAProvar` (padrão: todas as de `refsDoJob`) são as que TÊM de aparecer no
+ * diário. As outras (já na versão, adormecidas por decisão) não têm trabalho e
+ * por isso não têm linha: a AUSÊNCIA delas não é falta; mas se o job tocou
+ * nelas, o último passo continua tendo de ser sucesso (`naoProntas`).
  */
-export function lojasSemProvaNoDiario(diario, refsDoJob) {
+export function lojasSemProvaNoDiario(
+  diario,
+  refsDoJob,
+  refsAProvar = refsDoJob,
+) {
   const lojas = ehObjeto(diario?.lojas) ? diario.lojas : {};
+  const obrigatorias = new Set(refsAProvar);
   const ausentes = [];
   const naoProntas = [];
   for (const ref of refsDoJob) {
@@ -671,7 +702,7 @@ export function lojasSemProvaNoDiario(diario, refsDoJob) {
         ? lojas[ref].disparos.filter((d) => ehObjeto(d) && !semEfeito(d))
         : [];
     if (disparos.length === 0) {
-      ausentes.push(ref);
+      if (obrigatorias.has(ref)) ausentes.push(ref);
       continue;
     }
     const ultimo = disparos[disparos.length - 1];
@@ -690,9 +721,10 @@ export function lojasSemProvaNoDiario(diario, refsDoJob) {
  * topo, nome exato do artefato, manifesto e hashes). Aqui se confere o que ele
  * não decide: que o run que ele escolheu É o que este processo disparou, que o
  * diário veio, é desta versão, não tem pendência E PROVA cada loja que o
- * orquestrador entregou ao job (`refsDoJob`, lojasSemProvaNoDiario): o job
- * pode terminar verde deixando uma de fora (lista da org ao vivo cortada, loja
- * fora do ar). Sem a lista das lojas não se compara nada, e então não vale.
+ * orquestrador entregou ao job E que tinha trabalho (`refsAProvar`, padrão
+ * todas as de `refsDoJob`; lojasSemProvaNoDiario): o job pode terminar verde
+ * deixando uma de fora (lista da org ao vivo cortada, loja fora do ar). Sem a
+ * lista das lojas não se compara nada, e então não vale.
  * → { ok, diario, motivo }.
  */
 export async function conferirArtefato({
@@ -705,9 +737,12 @@ export async function conferirArtefato({
   arvoreIgual,
   relogio,
   refsDoJob,
+  refsAProvar,
 }) {
   if (!listaDeRefsValida(refsDoJob))
     return { ok: false, motivo: "SEM_LISTA_DAS_LOJAS" };
+  const aProvar = refsAProvarDe(refsDoJob, refsAProvar);
+  if (aProvar === null) return { ok: false, motivo: "LISTA_A_PROVAR_INVALIDA" };
   let r;
   try {
     r = await carregar({
@@ -736,7 +771,7 @@ export async function conferirArtefato({
   const pendentes = pendentesDoDiarioDoJob(r.diario);
   if (pendentes.length)
     return { ok: false, motivo: "PENDENCIA_NO_DIARIO", pendentes };
-  const faltas = lojasSemProvaNoDiario(r.diario, refsDoJob);
+  const faltas = lojasSemProvaNoDiario(r.diario, refsDoJob, aProvar);
   if (faltas.ausentes.length || faltas.naoProntas.length)
     return { ok: false, motivo: "LOJAS_SEM_PROVA", ...faltas };
   return { ok: true, diario: r.diario, runId };
@@ -774,8 +809,10 @@ function resumoDoDiario(diario) {
  * release muda), depoisDoCanario, emVoo (null = 5), resolucoes (texto validado
  * ou null), canarioProva (número ou null), diarioEstado (o diário DESTA
  * execução, onde está a prova do canário), refsDoJob (os refs das lojas da org
- * que o orquestrador entregou ao job: o diário do artefato tem de prová-las) e
- * quantas (só para a mensagem; o padrão é o tamanho de refsDoJob),
+ * que o orquestrador entregou ao job), refsAProvar (o subconjunto delas que
+ * tinha trabalho: o diário do artefato tem de prová-las; sem ele, todas as de
+ * refsDoJob; pode ser vazio) e quantas (só para a mensagem; o padrão é o
+ * tamanho de refsDoJob),
  * api, lerRun, relogio, rodarGh, portao ({ topoDoRamo, arvoreIgual }),
  * carregarLivroDaFrota (o da T9) e log. → { estado, motivo, runId, linhas,
  * diario? }. Não lança por causa do GitHub: o que não se lê vira INCERTO.
@@ -811,6 +848,13 @@ export async function levarAsLojasDaOrgPeloJob(c) {
   if (!listaDeRefsValida(c.refsDoJob))
     return resultado(E.USO, "SEM_LISTA_DAS_LOJAS", [
       "Faltou a lista das lojas entregues ao frota.yml: sem ela o diário do job não tem contra o que ser conferido, e o orquestrador não dispara o que não sabe provar. Nada foi disparado.",
+    ]);
+
+  // 1c. as que o diário tem de provar: subconjunto das entregues (ou todas)
+  const aProvar = refsAProvarDe(c.refsDoJob, c.refsAProvar);
+  if (aProvar === null)
+    return resultado(E.USO, "LISTA_A_PROVAR_INVALIDA", [
+      "A lista das lojas que o diário do job tem de provar não é uma lista de refs que estejam entre as entregues ao frota.yml: sem ela não se sabe contra o que conferir o resultado. Nada foi disparado.",
     ]);
 
   // 2. as entradas (nenhuma é digitada pelo orquestrador: `resolucoes` só da flag)
@@ -941,13 +985,14 @@ export async function levarAsLojasDaOrgPeloJob(c) {
       arvoreIgual: c.portao.arvoreIgual,
       relogio: c.relogio,
       refsDoJob: c.refsDoJob,
+      refsAProvar: aProvar,
     });
     if (!a.ok && a.motivo === "LOJAS_SEM_PROVA")
       return resultado(
         E.INCERTO,
         "LOJAS_SEM_PROVA",
         [
-          `O frota.yml terminou verde (run ${d.runId}) e o artefato é válido, mas o diário dele NÃO prova ${a.ausentes.length + a.naoProntas.length} das ${c.refsDoJob.length} loja(s) entregues a ele: ${[...listaCortada("sem nenhum passo no diário", a.ausentes), ...listaCortada("com o último passo sem sucesso", a.naoProntas)].join("; ")}.`,
+          `O frota.yml terminou verde (run ${d.runId}) e o artefato é válido, mas o diário dele NÃO prova ${a.ausentes.length + a.naoProntas.length} das ${aProvar.length === c.refsDoJob.length ? `${c.refsDoJob.length} loja(s) entregues a ele` : `${aProvar.length} loja(s) que tinham trabalho a fazer (as outras ${c.refsDoJob.length - aProvar.length} das ${c.refsDoJob.length} entregues já estavam na versão ou fora do ar e não entram nesta conta)`}: ${[...listaCortada("sem nenhum passo no diário", a.ausentes), ...listaCortada("com o último passo sem sucesso", a.naoProntas)].join("; ")}.`,
           "Essas lojas podem estar na versão anterior (o job as deixou de fora: lista da org ao vivo cortada, loja fora do ar) ou num meio-termo: ninguém provou. NÃO promova.",
           "Conferir o resumo do job (aba Summary do run). Se essas lojas já estavam na versão antes do job (`--sem-job` ou workflows manuais), confira com `--sem-job`: o caminho antigo as confere pela prontidão e devolve 0 sem disparar nada; o portão do passo 4 lê a ficha de cada loja por conta própria. Escolhi INCERTO (3), nunca PRONTA (0), porque o job saiu verde: não há prova de que parou, só de que não provou.",
           SEM_PROMOVER,
