@@ -1726,6 +1726,65 @@ Deno.test("dependenciasReais({ frota }): junta o livro do frota.yml (git de verd
   });
 });
 
+/** Conferir lido e sentinelas (api …/runs?per_page=1) chamadas, no gh do cenário. */
+const leiturasDeConferir = (gh) => ({
+  listas: gh.chamadas.filter(
+    (x) =>
+      x.args[0] === "run" && x.args[1] === "list" && x.args.includes(CONFERIR),
+  ).length,
+  sentinelas: gh.chamadas.filter(
+    (x) => x.args[0] === "api" && /\/runs\?per_page=1$/.test(x.args[1]),
+  ).length,
+});
+
+Deno.test("PC: criarFonteDaFrota RELÊ a lista de runs aos 60 s e nunca chama a sentinela da cota (essa conferência é só do job)", async () => {
+  const c = cenario();
+  const relogio = { t: AGORA, agora: () => relogio.t };
+  const fonte = fonteDe(c, { relogio });
+  await fonte.listarRuns(CONFERIR, {});
+  relogio.t += 59_999;
+  await fonte.listarRuns(CONFERIR, {});
+  assertEquals(leiturasDeConferir(c.gh).listas, 1);
+  relogio.t += 1;
+  await fonte.listarRuns(CONFERIR, {});
+  assertEquals(leiturasDeConferir(c.gh).listas, 2, "aos 60 s relê");
+  relogio.t += 15 * MIN;
+  await fonte.listarRuns(CONFERIR, {});
+  assertEquals(leiturasDeConferir(c.gh).listas, 3);
+  assertEquals(leiturasDeConferir(c.gh).sentinelas, 0);
+});
+
+Deno.test("PC: dependenciasReais({ frota }) RELÊ a lista de runs aos 60 s (sem sentinela)", async () => {
+  const head = await commitDeHead();
+  const livro = livroComProva({ headSha: head });
+  const run = runRest(R, T0 - 30 * MIN, { head_sha: head });
+  const artefato = artefatoRest(R, {
+    name: nomeDe(head, R),
+    workflow_run: { id: R, head_branch: RAMO, head_sha: head },
+  });
+  await comPathDaVercel(async () => {
+    const gh = ghFalso({
+      runs: [run],
+      topo: head,
+      artefatos: { [R]: [artefato] },
+      arquivos: { [nomeDe(head, R)]: arquivosDoArtefato({ sha: head, livro }) },
+      listas: { [CONFERIR]: [], [APLICAR]: [] },
+    });
+    const relogio = { t: AGORA, agora: () => relogio.t };
+    const reais = dependenciasReais({
+      rodarGh: gh.rodarGh,
+      frota: { sha: head, relogio },
+    });
+    await reais.listarRuns(CONFERIR, {});
+    relogio.t += 61_000;
+    await reais.listarRuns(CONFERIR, {});
+    relogio.t += 15 * MIN;
+    await reais.listarRuns(CONFERIR, {});
+    assertEquals(leiturasDeConferir(gh).listas, 3);
+    assertEquals(leiturasDeConferir(gh).sentinelas, 0);
+  });
+});
+
 Deno.test("dependenciasReais({ frota }): artefato de outro ramo = nenhuma prova virtual (a lista só traz o que o GitHub tem)", async () => {
   const head = await commitDeHead();
   const livro = livroComProva({ headSha: head });
