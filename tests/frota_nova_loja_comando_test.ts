@@ -20,7 +20,8 @@
  *  - código e token nunca aparecem na saída;
  *  - o refresh novo é gravado no cofre ANTES de o access token ser usado, e
  *    uma rodada renova uma vez só;
- *  - o limite de 2 projetos grátis vira mensagem em português (é POR PESSOA);
+ *  - o limite de projetos grátis vira mensagem em português que aponta a organização
+ *    central e o dono (a lojista não tem conta no Supabase);
  *  - banco chama o instalador e só diz SIM com a fila inteira no ledger e a
  *    marca concluída; ficha confere store_config id=1 e gera (sem executar)
  *    o SQL de frota_lojas e a entrada de lojas.json.
@@ -1161,7 +1162,7 @@ for (const fatal of ["INIT_FAILED", "REMOVED"]) {
   });
 }
 
-Deno.test("criar-projeto: limite de projetos grátis vira mensagem POR PESSOA em português", async () => {
+Deno.test("criar-projeto: limite de projetos grátis aponta a organização central e o dono, nunca a lojista", async () => {
   const amb = await ambiente({
     apiOpcoes: {
       postProjeto: () =>
@@ -1174,9 +1175,12 @@ Deno.test("criar-projeto: limite de projetos grátis vira mensagem POR PESSOA em
   await conectar(amb);
   const r = await executarPasso(pedido("criar-projeto"), amb.deps);
   assertEquals(r.veredito, "NÃO");
-  assertStringIncludes(r.mensagem, "POR PESSOA");
-  assertStringIncludes(r.mensagem, "pausar");
+  assertStringIncludes(r.mensagem, "organização central");
+  assertStringIncludes(r.mensagem, "o dono");
   assert(!r.mensagem.includes("fulana"), "não ecoa o nome da conta");
+  for (const velho of ["POR PESSOA", "pausar", "outro e-mail", "conta da lojista"]) {
+    assert(!r.mensagem.includes(velho), `ainda diz o texto do modelo antigo: ${velho}`);
+  }
 });
 
 Deno.test("criar-projeto (lote 566): HTTP 402 aponta a organização CENTRAL e o dono, nunca a lojista (que não tem conta no Supabase)", async () => {

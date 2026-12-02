@@ -1646,7 +1646,7 @@ async function esperarAtivo(gestao, ref, org, d) {
 }
 
 const MENSAGEM_LIMITE =
-  "PARAR: o Supabase recusou criar o projeto porque a conta da lojista já tem 2 projetos grátis ATIVOS. Esse limite é POR PESSOA (conta todas as organizações em que ela é dona ou administradora), não por organização. O que a lojista faz: no painel do Supabase, pausar (ou apagar, se não usa mais) um projeto grátis que já tem — projeto pausado não conta —, ou criar a loja com outra conta, de outro e-mail. Depois rode criar-projeto de novo.";
+  "PARAR: o Supabase recusou criar o projeto por causa do limite de projetos do plano. Isso quer dizer que a organização central da IKCOUS deixou de ser Pro, ou que a fatura dela está atrasada. Quem resolve é o dono, no painel da organização central (Billing): a lojista não tem conta no Supabase e não tem nada a fazer. Nenhum projeto foi criado. Depois que o dono resolver, rode criar-projeto de novo.";
 
 /** Depois que o POST do projeto saiu, o estado local que não grava NÃO prova
  * que "nada mudou" (achado da revisão do C1): o projeto pode ter nascido, e
