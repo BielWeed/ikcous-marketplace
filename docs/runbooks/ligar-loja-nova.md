@@ -429,6 +429,28 @@ Rodar de novo não duplica nada, e o comando recusa (sem gravar) um endereço qu
 manda gravar um segredo por loja no GitHub, e no modelo central o segredo é um só, o da
 organização.
 
+#### Como a loja nasce na caderneta: EM PREPARO, nunca ativa (decisão de 02/12/2026)
+
+O SQL da caderneta que o `cadastro-da-loja.mjs` imprime faz a loja **nascer adormecida**, com o
+motivo "loja nova em preparo". É uma transação só: `BEGIN`, o `INSERT` (como ativa, porque o
+banco recusa loja que já nasce adormecida), a porta `frota_mudar_estado` de ativa para adormecida, e
+`COMMIT`. Rode **o script inteiro numa chamada**, do `BEGIN` ao `COMMIT`. Adormecida, a loja conta
+como vista pelo portão de publicação e **não trava a atualização das outras lojas** enquanto o
+banco, as functions e a lojista não ficam prontos.
+
+- **Precisa do `--sha`:** a release que a produção serve agora (`codeSha` do `version.json`), 40
+  letras e números minúsculos. Ela vira a base para acordar a loja. Sem `--sha` (ou sem
+  `--chave-publica`) o comando imprime "PENDENTE" e **nenhum SQL**: nunca sai só o `INSERT`, que
+  deixaria a loja ativa. No lote, um `--sha` só vale para todas.
+- **Repetir não faz mal:** o `INSERT` não tem `ON CONFLICT` de propósito. Rodar o script de uma loja
+  que já existe dá o erro `23505` e **nada muda** (a loja que já estava no ar não é posta para
+  dormir). Nesse caso pare e confira com a consulta que o comando imprime.
+- **A única saída de "em preparo" é `estado-da-loja.mjs --acordar`**, que confere a prontidão da loja
+  contra a release no ar. Este comando nunca ativa uma loja.
+- **Não use o SQL de caderneta do passo 4 (`ficha`)**: aquele é o antigo, insere a loja já ativa e
+  travaria o portão até ela ficar pronta. Use o do `cadastro-da-loja.mjs` (a tarefa de reescrever o
+  roteiro troca o passo 4).
+
 #### Cadastrar várias lojas num PR só
 
 > **NÃO VERIFICADO EM LOJA REAL.** Testado só em cópia da árvore, com lojas inventadas
@@ -450,7 +472,7 @@ organização.
 2. **Ensaio primeiro** (não grava nada; mostra o diff dos arquivos e o SQL da caderneta de TODAS):
 
    ```powershell
-   node scripts/frota/cadastro-da-loja.mjs --lote "$env:TEMP\lote.json"
+   node scripts/frota/cadastro-da-loja.mjs --lote "$env:TEMP\lote.json" --sha <40 letras e números da release no ar>
    ```
 
 3. **Leia e só então grave**, com o mesmo comando mais `--aplicar`. Os arquivos são gravados uma vez
@@ -459,7 +481,9 @@ organização.
    arquivo de lote** completa. Não complete loja a loja: com o lote parado no meio, o modo de uma
    loja só recusa por "fora de sincronia".
 4. **Um PR só** (revisão Opus, como no comando de uma loja só). O SQL da caderneta de cada loja
-   continua sendo rodado pela sessão, depois.
+   continua sendo rodado pela sessão, depois: **um script por loja** (cada um com o seu
+   `BEGIN`/`COMMIT`; N lojas = N transações), todas nascem em preparo, e uma que já existe falha
+   sozinha com `23505` sem desfazer as outras.
 
 **Recusa total.** Se **uma** entrada estiver errada (formato, slug ou ref repetido, domínio
 repetido, ref do banco da IKCOUS ou da Savy, loja já cadastrada com outros dados, workflows fora de

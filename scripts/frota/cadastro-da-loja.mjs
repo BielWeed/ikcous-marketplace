@@ -21,15 +21,30 @@
  *      scripts/frota/politica.json (a que o CI sem --vercel confere). É
  *      <slug>.vercel.app, o alias que o passo `endereco` do nova-loja.mjs
  *      reserva na Vercel (dominioDaLoja), seja qual for o --dominio público;
- *   5. o SQL da linha em public.frota_lojas (a caderneta, no banco antigo) —
- *      só IMPRESSO, nunca executado: quem roda é a sessão, pelo MCP, como em
+ *   5. o SQL da linha em public.frota_lojas (a caderneta) — só IMPRESSO, nunca
+ *      executado: quem roda é a sessão, pelo MCP, como em
  *      scripts/frota/estado-da-loja.mjs. Domínio padrão <slug>.vercel.app
- *      (decisão S3 do L4b), ou o --dominio.
+ *      (decisão S3 do L4b), ou o --dominio. A loja NASCE EM PREPARO (decisão de
+ *      02/12/2026): o script é UMA transação (BEGIN; INSERT sem ON CONFLICT;
+ *      frota_mudar_estado ativa -> adormecida com o --sha e o motivo "loja nova em
+ *      preparo"; COMMIT), porque o gatilho do banco recusa loja que já NASCE
+ *      adormecida e o portão de publicação trava toda a frota por uma loja ATIVA
+ *      ainda não pronta. Adormecida, a loja conta como vista e não trava nada; a
+ *      única saída para ativa é `estado-da-loja.mjs --acordar` (confere a
+ *      prontidão), nunca este comando. SEM `ON CONFLICT`: repetir o script de uma
+ *      loja que já existe estoura 23505 e desfaz tudo (a loja que já estava no
+ *      ar NÃO é posta para dormir). Sem --sha ou sem --chave-publica o SQL fica
+ *      PENDENTE: nunca sai só o INSERT, que deixaria a loja ativa.
  *
  * Uso:
  *   node scripts/frota/cadastro-da-loja.mjs --loja <slug> --projeto <ref> --nome "<apelido>"
- *        [--dominio https://<host>] [--chave-publica sb_publishable_...] [--ensaio] [--aplicar]
- *   node scripts/frota/cadastro-da-loja.mjs --lote <arquivo.json> [--aplicar]
+ *        [--dominio https://<host>] [--chave-publica sb_publishable_...] [--sha <40hex>]
+ *        [--ensaio] [--aplicar]
+ *   node scripts/frota/cadastro-da-loja.mjs --lote <arquivo.json> [--sha <40hex>] [--aplicar]
+ *
+ * --sha é a release que a produção serve AGORA (o codeSha do version.json; o mesmo
+ * valor que `estado-da-loja.mjs --adormecer` confere): vira a base para acordar a
+ * loja depois. Uma só para o lote inteiro. 40 hex minúsculos.
  *
  * Sem --aplicar é ENSAIO: mostra o diff de cada arquivo e o SQL, e não grava
  * nenhum byte. Com --aplicar grava, nesta ordem: lojas.json, workflows,
@@ -95,7 +110,10 @@
  * cadastrada IDÊNTICA é pulada (rodar o mesmo lote de novo não muda um byte). Uso
  * errado (saída 2): arquivo ilegível, que não é JSON, de chave repetida, que não é
  * lista, vazio, ou com mais de LIMITE_DO_LOTE lojas; --lote junto de --loja,
- * --projeto, --nome, --dominio, --chave-publica ou --ensaio. Parou no meio da
+ * --projeto, --nome, --dominio, --chave-publica ou --ensaio (o --sha é do lote
+ * inteiro e vale junto). O SQL da caderneta sai por loja, UMA TRANSAÇÃO por loja
+ * (N lojas = N INSERT + N portas, cada par num BEGIN/COMMIT próprio): uma loja
+ * que já existe falha sozinha (23505) sem desfazer as outras. Parou no meio da
  * gravação: a rodada seguinte converge (os workflows aceitam o cadastro de hoje, o
  * de antes e o de depois do lote). Desfazer = reverter o commit.
  *
@@ -127,6 +145,11 @@ const REL_CANAIS = "scripts/frota/canais-de-backend.json";
 const REL_POLITICA = "scripts/frota/politica.json";
 const DIR_WORKFLOWS = path.join(RAIZ, ".github", "workflows");
 
+/** O sha da release: o CHECK de public.frota_estado_historico.sha (40 hex minúsculos). */
+const RE_SHA = /^[0-9a-f]{40}$/;
+/** O motivo da porta de toda loja que nasce em preparo (a 20261470 só exige texto de 1 a 200 caracteres). */
+export const MOTIVO_EM_PREPARO = "por cadastro-da-loja: loja nova em preparo";
+
 /** O mesmo CHECK de public.frota_lojas.dominio_publico (migration 20261141000000). */
 const RE_DOMINIO =
   // eslint-disable-next-line security/detect-unsafe-regex -- é o CHECK da tabela, ancorado; só lê o host de um argumento de linha de comando, já limitado pelo parser de URL.
@@ -147,6 +170,7 @@ const OPCOES = new Set([
   "--nome",
   "--dominio",
   "--chave-publica",
+  "--sha",
   "--lote",
 ]);
 const EXIGIDAS = ["loja", "projeto", "nome"];
@@ -178,6 +202,10 @@ export function lerArgumentos(argv) {
       v[nome] = valor;
     } else throw new UsoErrado(`argumento desconhecido: ${x}`);
   }
+  if (Object.hasOwn(v, "sha") && !RE_SHA.test(v.sha))
+    throw new UsoErrado(
+      "--sha: 40 caracteres hexadecimais minúsculos (a release que a produção serve agora)",
+    );
   if (Object.hasOwn(v, "lote")) {
     const misturado = [
       ...POR_LOJA.filter((k) => Object.hasOwn(v, k)).map((k) => `--${k}`),
@@ -1287,8 +1315,26 @@ export function diffDeLinhas(antes, depois) {
 
 const literal = (s) => `'${String(s).replaceAll("'", "''")}'`;
 
-/** O SQL da linha da loja em public.frota_lojas (a caderneta). Só texto: nunca executado aqui. */
-export function sqlDaCaderneta({ slug, nome, dominio, ref, chavePublica }) {
+/**
+ * O SQL da loja nova na caderneta: ela NASCE EM PREPARO (estado adormecida). Só texto: nunca executado aqui.
+ * Devolve { script, insert, adormecer, conferir }; `script` é o que a sessão roda, UMA transação:
+ *   BEGIN; INSERT (sem ON CONFLICT: loja que já existe estoura 23505 e nada muda); a porta ativa -> adormecida; COMMIT;
+ * O gatilho do banco recusa loja que nasce fora de ativa (20261470), então o INSERT é ativa e a porta a adormece na
+ * mesma transação: ninguém de fora enxerga o meio do caminho. `sha` é obrigatório (40 hex): sem ele o script não existe,
+ * porque só o INSERT deixaria a loja ATIVA e o portão a cobraria pronta.
+ */
+export function sqlDaCaderneta({
+  slug,
+  nome,
+  dominio,
+  ref,
+  chavePublica,
+  sha,
+}) {
+  if (typeof sha !== "string" || !RE_SHA.test(sha))
+    throw new UsoErrado(
+      "sha: 40 caracteres hexadecimais minúsculos (a release que a produção serve agora); sem ele a loja não pode nascer em preparo",
+    );
   const valores = [
     slug,
     nome,
@@ -1299,38 +1345,54 @@ export function sqlDaCaderneta({ slug, nome, dominio, ref, chavePublica }) {
   ].map(literal);
   const insert = [
     "INSERT INTO public.frota_lojas (id, nome, dominio_publico, project_ref, supabase_url, publishable_key, ativa)",
-    `VALUES (${valores.join(", ")}, true)`,
-    "ON CONFLICT (id) DO NOTHING;",
+    `VALUES (${valores.join(", ")}, true);`,
   ].join("\n");
-  const conferir = `SELECT id, nome, dominio_publico, project_ref, supabase_url, estado FROM public.frota_lojas WHERE id = ${literal(slug)} OR project_ref = ${literal(ref)} OR dominio_publico = ${literal(dominio)};`;
-  return { insert, conferir };
+  const adormecer = `SELECT * FROM public.frota_mudar_estado(p_id => ${literal(slug)}, p_ref => ${literal(ref)}, p_de => 'ativa', p_para => 'adormecida', p_sha => ${literal(sha)}, p_base => NULL, p_motivo => ${literal(MOTIVO_EM_PREPARO)}, p_confirmacao => NULL, p_valido_ate => clock_timestamp() + interval '30 minutes');`;
+  const script = ["BEGIN;", insert, adormecer, "COMMIT;"].join("\n");
+  const conferir = `SELECT id, nome, dominio_publico, project_ref, supabase_url, estado, estado_sha FROM public.frota_lojas WHERE id = ${literal(slug)} OR project_ref = ${literal(ref)} OR dominio_publico = ${literal(dominio)};`;
+  return { script, insert, adormecer, conferir };
 }
 
-function textoDoSql(pedido) {
-  if (pedido.chavePublica === undefined)
+function textoDoSql(pedido, sha) {
+  const falta = [
+    ...(pedido.chavePublica === undefined
+      ? [
+          "--chave-publica (a chave pública sb_publishable_… do projeto da loja, coluna publishable_key NOT NULL)",
+        ]
+      : []),
+    ...(sha === undefined
+      ? [
+          "--sha (a release que a produção serve agora, 40 hex: a porta grava essa base para acordar a loja)",
+        ]
+      : []),
+  ];
+  if (falta.length > 0)
     return [
       "",
-      "SQL da caderneta (public.frota_lojas): PENDENTE — falta --chave-publica (a chave pública sb_publishable_… do projeto da loja, coluna publishable_key NOT NULL). Rode de novo com ela para imprimir o INSERT.",
+      `SQL da caderneta (public.frota_lojas): PENDENTE — falta ${falta.join(" e ")}. Rode de novo com ${falta.length > 1 ? "eles" : "ele"} para imprimir o script. (Nunca sai só o INSERT: a loja nasceria ativa e o portão a cobraria pronta.)`,
     ];
-  const { insert, conferir } = sqlDaCaderneta(pedido);
+  const { script, conferir } = sqlDaCaderneta({ ...pedido, sha });
   return [
     "",
     "SQL da caderneta (public.frota_lojas, no banco da caderneta, pelo MCP; este comando NÃO o executa).",
-    "Nasce estado = ativa (o padrão; o gatilho recusa outro estado no INSERT). Uma instrução só:",
+    "A loja nasce EM PREPARO (estado adormecida): o INSERT é ativa (o gatilho recusa outro estado no INSERT) e a porta frota_mudar_estado a adormece NA MESMA transação. Rode TUDO numa chamada só, do BEGIN ao COMMIT:",
     "",
-    insert,
+    script,
     "",
-    "Conferência depois (só leitura; esperado: UMA linha, com estes valores e estado ativa; outra linha = id, ref ou domínio já usados por outra loja, PARE):",
+    "Se o erro for 23505 (chave repetida), a loja, o ref ou o domínio JÁ existem na caderneta: NADA foi gravado e a linha que já estava lá NÃO mudou (o INSERT não engole o conflito de propósito). PARE e confira com a consulta abaixo. Qualquer outro erro também desfaz tudo.",
+    "Conferência depois (só leitura; esperado: UMA linha, com estes valores, estado adormecida e estado_sha = o --sha; outra linha = id, ref ou domínio já usados por outra loja, PARE):",
     "",
     conferir,
+    "",
+    "Fica assim: a loja NÃO está no portão. A única saída de em preparo é `node scripts/frota/estado-da-loja.mjs --acordar` (confere a prontidão da loja contra a release no ar e só então imprime a ordem), nunca este comando.",
   ];
 }
 
 const USO = [
   "Uso:",
   '  node scripts/frota/cadastro-da-loja.mjs --loja <slug> --projeto <ref> --nome "<apelido>"',
-  "       [--dominio https://<host>] [--chave-publica sb_publishable_...] [--ensaio] [--aplicar]",
-  "  node scripts/frota/cadastro-da-loja.mjs --lote <arquivo.json> [--aplicar]",
+  "       [--dominio https://<host>] [--chave-publica sb_publishable_...] [--sha <40hex>] [--ensaio] [--aplicar]",
+  "  node scripts/frota/cadastro-da-loja.mjs --lote <arquivo.json> [--sha <40hex>] [--aplicar]",
   `       (várias lojas de uma vez: uma lista de até ${LIMITE_DO_LOTE} {loja, projeto, nome, dominio?, chavePublica?, ensaio?})`,
 ].join("\n");
 
@@ -1397,7 +1459,7 @@ function executarLote(args, raiz) {
     saida.push(
       "",
       `=== SQL da caderneta: ${e.pedido.slug}`,
-      ...textoDoSql(e.pedido),
+      ...textoDoSql(e.pedido, args.sha),
     );
   saida.push(
     "",
@@ -1464,7 +1526,7 @@ export function executar(argv, raiz = RAIZ) {
       );
     }
   }
-  saida.push(...textoDoSql(pedido));
+  saida.push(...textoDoSql(pedido, args.sha));
   saida.push(
     "",
     `Depois: nenhum segredo novo por loja no GitHub: a loja usa o da org central, ${pedido.entrada.segredoDoToken}, o mesmo de toda loja nova (o dono o cria uma vez só, com o token de gestão da org; o valor nunca passa por aqui); se ainda não existe, crie agora: receita "O token dos workflows e a prova do escopo" de docs/runbooks/org-central-supabase.md; sem ele, a loja não recebe versão e o workflow para com erro claro. PR com revisão Opus (mexe em credencial e no portão de publicação).`,

@@ -2072,6 +2072,14 @@ jobs:
       - name: Prova viva da porta do estado da loja (migration 20261470000000)
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/a-loja-muda-de-estado-so-pela-porta-viva.cjs
+      # O SQL que scripts/frota/cadastro-da-loja.mjs IMPRIME para a caderneta (sem migration nova): a loja nasce EM PREPARO (decisao de
+      # 02/12/2026). O script nao e digitado na prova: vem do gerador (sqlDaCaderneta e a saida real do --lote) e roda inteiro, numa chamada,
+      # como o MCP. Loja nova adormecida com o rastro "loja nova em preparo"; repetir o cadastro de loja ja ativa estoura 23505 e ela continua
+      # ativa; ref da IKCOUS/Savy recusado e nada fica; lote de 3 (uma ja existente falha sozinha); observador nunca ve a loja ativa;
+      # 6 mutantes do script. CLONE proprio.
+      - name: Prova viva do cadastro da loja nova nascendo em preparo (cadastro-da-loja.mjs)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/o-cadastro-da-loja-nasce-em-preparo-viva.cjs
       # Migration 20261480000000 (a caderneta fecha para o service_role): REVOKE ALL em frota_lojas e frota_segredo FROM service_role, e
       # nada mais. Antes o service_role tinha arwdDxtm nas duas (default privilege do schema public); depois SELECT/INSERT/UPDATE/DELETE
       # como service_role recebem 42501, anon e authenticated continuam sem nada e o anon ainda resolve a loja pelas duas portas;

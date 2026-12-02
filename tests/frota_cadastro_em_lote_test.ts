@@ -70,6 +70,8 @@ const ARQUIVOS_COPIADOS = [
 ];
 
 const CHAVE_PUBLICA = "sb_publishable_exemplo-de-teste_123";
+// A release que a produção serve (o --sha do lote: a mesma para todas as lojas).
+const SHA_NO_AR = "0123456789abcdef0123456789abcdef01234567";
 // As lojas INVENTADAS: slug, ref e nome que não existem em lugar nenhum.
 const A = {
   loja: "loja-da-ana",
@@ -326,7 +328,7 @@ Deno.test("lote com CRLF nos arquivos: o fim de linha é preservado e o resultad
 Deno.test("sem --aplicar é ensaio: mostra o diff dos arquivos e o SQL de TODAS as lojas e não grava nenhum byte", async () => {
   await noArvoreOriginal(async (raiz) => {
     const antes = fotografia(raiz);
-    const r = await emLote(raiz, [A, B, C], []);
+    const r = await emLote(raiz, [A, B, C], ["--sha", SHA_NO_AR]);
     assertEquals(r.codigo, 0, r.saida);
     assertEquals(fotografia(raiz), antes, "o ensaio escreveu");
     assertStringIncludes(r.saida, "ENSAIO: nada foi gravado");
@@ -337,9 +339,75 @@ Deno.test("sem --aplicar é ensaio: mostra o diff dos arquivos e o SQL de TODAS 
     for (const e of [A, B, C]) assertStringIncludes(r.saida, e.loja);
     // o SQL da caderneta: o de quem tem chave pública sai; o de quem não tem fica pendente
     assertStringIncludes(r.saida, "INSERT INTO public.frota_lojas");
-    assertStringIncludes(r.saida, "ON CONFLICT (id) DO NOTHING");
+    assert(!r.saida.includes("ON CONFLICT"), r.saida);
     assertStringIncludes(r.saida, "'bia.exemplo.com.br'");
     assertStringIncludes(r.saida, "PENDENTE");
+  });
+});
+
+/** Os scripts BEGIN...COMMIT da saída, por loja (a ordem do lote). */
+function scriptsDaSaida(saida: string): Map<string, string> {
+  const porLoja = new Map<string, string>();
+  for (const bloco of saida.split("=== SQL da caderneta: ").slice(1)) {
+    const slug = bloco.split("\n")[0];
+    const m = bloco.match(/^BEGIN;\n[\s\S]*?^COMMIT;$/m);
+    if (m) porLoja.set(slug, m[0]);
+  }
+  return porLoja;
+}
+
+Deno.test("lote: CADA loja nasce em preparo na sua própria transação — N lojas = N INSERT, N portas, N BEGIN/COMMIT, a mesma release em todas", async () => {
+  await noArvoreOriginal(async (raiz) => {
+    const lote = [{ ...A, chavePublica: CHAVE_PUBLICA }, B, C];
+    const r = await emLote(raiz, lote, ["--sha", SHA_NO_AR]);
+    assertEquals(r.codigo, 0, r.saida);
+    const scripts = scriptsDaSaida(r.saida);
+    assertEquals([...scripts.keys()], [A.loja, B.loja, C.loja]);
+    for (const e of lote) {
+      const script = scripts.get(e.loja) as string;
+      // uma transação por loja: cada bloco abre, grava UMA linha, adormece UMA vez e fecha
+      for (const t of [
+        "BEGIN;",
+        "INSERT INTO",
+        "frota_mudar_estado(",
+        "COMMIT;",
+      ])
+        assertEquals(script.split(t).length - 1, 1, `${e.loja}: ${t}`);
+      assertStringIncludes(script, `VALUES ('${e.loja}', `);
+      assertStringIncludes(
+        script,
+        `p_id => '${e.loja}', p_ref => '${e.projeto}'`,
+      );
+      assertStringIncludes(script, `p_sha => '${SHA_NO_AR}'`);
+      assertStringIncludes(
+        script,
+        "p_motivo => 'por cadastro-da-loja: loja nova em preparo'",
+      );
+      assert(!script.includes("ON CONFLICT"), script);
+    }
+    // o total: nada de loja ativa sobrando
+    assertEquals(r.saida.split("INSERT INTO public.frota_lojas").length - 1, 3);
+    assertEquals(r.saida.split("frota_mudar_estado(").length - 1, 3);
+    assertEquals(r.saida.split("\nBEGIN;").length - 1, 3);
+    assertEquals(r.saida.split("\nCOMMIT;").length - 1, 3);
+  });
+});
+
+Deno.test("lote sem --sha: nenhum INSERT sai (pendente em todas as lojas); --sha torto = uso errado e nada gravado", async () => {
+  await noArvoreOriginal(async (raiz) => {
+    const antes = fotografia(raiz);
+    const r = await emLote(raiz, [B, C], []);
+    assertEquals(r.codigo, 0, r.saida);
+    assert(!r.saida.includes("INSERT INTO"), r.saida);
+    assert(!r.saida.includes("frota_mudar_estado"), r.saida);
+    assertEquals(r.saida.split("PENDENTE").length - 1, 2);
+    assertStringIncludes(r.saida, "--sha");
+    assertEquals(fotografia(raiz), antes);
+    for (const sha of ["abc", "A".repeat(40)]) {
+      const t = await emLote(raiz, [B], ["--sha", sha, "--aplicar"]);
+      assertEquals(t.codigo, 2, `${sha}: ${t.saida}`);
+      assertEquals(fotografia(raiz), antes);
+    }
   });
 });
 
