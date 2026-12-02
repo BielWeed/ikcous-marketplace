@@ -214,6 +214,8 @@ export const COMO_RECUPERAR = {
 /** Os tetos da quarentena quando a chave falta ou está torta (e o que o arquivo traz hoje). */
 const TETO_DE_LOJAS_PADRAO = 3;
 const TETO_PERCENTUAL_PADRAO = 5;
+/** O maior tetoDeLojas que se aceita: sem limite de cima, 1e300 desligaria o teto. */
+export const TETO_DE_LOJAS_MAXIMO = 1000;
 
 /**
  * A chave `quarentena` do politica.json (LOTE Q, 02/12/2026): se a frota passa
@@ -222,7 +224,7 @@ const TETO_PERCENTUAL_PADRAO = 5;
  * comportamento de hoje (a 1ª loja que não fica PRONTA fecha tudo).
  *
  * FALHA PARA O LADO DE HOJE: chave ausente, torta, `ativa` que não é booleano,
- * `tetoDeLojas` que não é inteiro >= 1 ou `tetoPercentual` que não é número em
+ * `tetoDeLojas` que não é inteiro de 1 a 1000 ou `tetoPercentual` que não é número em
  * (0,100] viram `ativa:false` (com os tetos padrão) e um `aviso` em português.
  * Nunca devolve `ativa:true` a partir de uma chave que não deu para entender.
  * Pura: não lê arquivo nem escreve nada (o aviso é quem chama que mostra).
@@ -246,8 +248,14 @@ export function normalizarQuarentena(bruto) {
   const problemas = [];
   if (typeof bruto.ativa !== "boolean")
     problemas.push("`ativa` precisa ser true ou false");
-  if (!Number.isInteger(bruto.tetoDeLojas) || bruto.tetoDeLojas < 1)
-    problemas.push("`tetoDeLojas` precisa ser um inteiro >= 1");
+  if (
+    !Number.isInteger(bruto.tetoDeLojas) ||
+    bruto.tetoDeLojas < 1 ||
+    bruto.tetoDeLojas > TETO_DE_LOJAS_MAXIMO
+  )
+    problemas.push(
+      `\`tetoDeLojas\` precisa ser um inteiro de 1 a ${TETO_DE_LOJAS_MAXIMO}`,
+    );
   if (
     typeof bruto.tetoPercentual !== "number" ||
     !Number.isFinite(bruto.tetoPercentual) ||

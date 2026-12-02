@@ -144,6 +144,11 @@ Deno.test("tetoDeLojas: só inteiro >= 1; o resto desliga a quarentena, mesmo co
     undefined,
     true,
     [3],
+    // sem limite de cima, 1e300 desligaria o teto: acima de 1000 é torto
+    1001,
+    10_000,
+    1e300,
+    Number.MAX_SAFE_INTEGER,
   ]) {
     const { politica, avisos } = lerCom({
       ativa: true,
