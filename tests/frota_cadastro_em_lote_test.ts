@@ -673,6 +673,36 @@ Deno.test("limite de tamanho: 51 entradas são recusadas com mensagem clara, sem
   });
 });
 
+Deno.test("limite de bytes do arquivo: 257 KB é recusado (saída 2, nada gravado), mesmo sendo um lote válido; 256 KB ainda é lido", async () => {
+  // um lote VÁLIDO de uma loja, só engordado com espaços: sem o limite, entraria
+  const engordado = (kb: number) => {
+    const base = JSON.stringify([A]);
+    return base + " ".repeat(kb * 1024 - base.length);
+  };
+  await noArvoreOriginal(async (raiz) => {
+    const antes = fotografia(raiz);
+    const grande = await emLote(raiz, engordado(257));
+    assertEquals(grande.codigo, 2, grande.saida);
+    assertStringIncludes(grande.saida, "USO ERRADO");
+    assertStringIncludes(grande.saida, "256 KB");
+    assertEquals(fotografia(raiz), antes);
+    const naBorda = await emLote(raiz, engordado(256), []);
+    assertEquals(naBorda.codigo, 0, naBorda.saida);
+  });
+});
+
+Deno.test("nome de campo com cara de segredo nunca é repetido na saída (sai \"(nome omitido)\")", async () => {
+  await noArvoreOriginal(async (raiz) => {
+    const antes = fotografia(raiz);
+    const r = await emLote(raiz, [{ ...A, SenhaForte99: "x" }]);
+    assertEquals(r.codigo, 1, r.saida);
+    assertStringIncludes(r.saida, "cara de segredo");
+    assertStringIncludes(r.saida, "(nome omitido)");
+    assert(!r.saida.includes("SenhaForte99"), "repetiu o nome do campo");
+    assertEquals(fotografia(raiz), antes);
+  });
+});
+
 Deno.test("campo desconhecido é recusado; campo com cara de segredo é recusado SEM repetir o valor, no nome do campo e no valor", async () => {
   await noArvoreOriginal(async (raiz) => {
     const antes = fotografia(raiz);
