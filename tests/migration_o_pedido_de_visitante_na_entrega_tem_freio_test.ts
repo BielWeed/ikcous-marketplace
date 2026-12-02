@@ -268,10 +268,18 @@ Deno.test("394: a vigente e' a ultima redefinicao de v23 e v24 da arvore; db-app
     // A 20261399997000 (o pedido guarda quem vai receber) sucede a 397 nas DUAS (uma chave a mais na copia do endereco).
     const SUCESSORA_QUEM_RECEBE =
       "20261399997000_o_pedido_guarda_quem_vai_receber.sql";
+    // A 20261696000000 (o pedido sem item e recusado) sucede a 3997 nas DUAS (uma guarda a mais, antes de ler o carrinho).
+    const SUCESSORA_SEM_ITEM = "20261696000000_pedido_sem_item_e_recusado.sql";
     const esperado =
       fn === V23
-        ? [nome, SUCESSORA_V23, SUCESSORA_DO_CUPOM, SUCESSORA_QUEM_RECEBE]
-        : [nome, SUCESSORA_DO_CUPOM, SUCESSORA_QUEM_RECEBE];
+        ? [
+            nome,
+            SUCESSORA_V23,
+            SUCESSORA_DO_CUPOM,
+            SUCESSORA_QUEM_RECEBE,
+            SUCESSORA_SEM_ITEM,
+          ]
+        : [nome, SUCESSORA_DO_CUPOM, SUCESSORA_QUEM_RECEBE, SUCESSORA_SEM_ITEM];
     assert.deepEqual(
       fontes.slice(-esperado.length),
       esperado,

@@ -60,6 +60,7 @@ import {
 } from "@/lib/religar-fila-offline";
 import { sessaoAindaEhDoDono } from "@/lib/sessao-ainda-e-do-dono";
 import { supabase } from "@/lib/supabase";
+import { ehTempoEsgotadoDoBanco } from "@/lib/tempo-esgotado-do-banco";
 import {
   PRAZO_DA_TRAVA_DA_FILA_MS,
   comTravaEntreAbas,
@@ -196,6 +197,9 @@ async function callRpcWithRetry<T>(
         }
       }
 
+      // Banco que cortou a consulta por tempo: repetir só piora loja grande.
+      if (ehTempoEsgotadoDoBanco(lastError)) break;
+
       if (
         i < retries &&
         (!lastError.status ||
@@ -208,6 +212,7 @@ async function callRpcWithRetry<T>(
       }
     } catch (err: any) {
       lastError = err;
+      if (ehTempoEsgotadoDoBanco(err)) break;
       if (i < retries) {
         await new Promise((resolve) => setTimeout(resolve, delay * 2 ** i));
       } else {

@@ -268,6 +268,10 @@ const SUCESSORAS = [
     consulta:
       "248a-conferir-a-saude-da-loja-conta-os-aparelhos-do-aviso-aplicado",
   },
+  {
+    versao: "20261696000000",
+    consulta: "249a-conferir-o-pedido-sem-item-e-recusado-aplicado",
+  },
 ];
 const lerBruto = (n) =>
   Deno.readTextFileSync(new URL(`supabase/migrations/${n}`, DIR));

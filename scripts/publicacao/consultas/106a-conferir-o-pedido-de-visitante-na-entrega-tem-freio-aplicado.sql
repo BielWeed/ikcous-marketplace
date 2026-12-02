@@ -30,7 +30,8 @@ WITH alvo(nome, assinatura) AS (
          -- A 20261394200000 (a v23 recusa o pagamento pelo app: o mesmo corpo mais o trecho 0-ter) sucede a v23: aceita os dois corpos EXATOS;
          -- normaliza ao esperado desta migration. O `vivo` mostra o esperado.
          -- A 20261399997000 (o pedido guarda quem vai receber: o mesmo corpo com uma chave a mais na copia do endereco) sucede este corpo: aceita tambem o corpo dela.
-         COALESCE((SELECT CASE WHEN m IN ('89c99662346d47a4d6b3d13612ca4acb', '86a30fe3502bbafd1a507ce03189bc2d', '54b591dc09d67f1abbc9ab3ba5f62f5e', 'a20220f6946409590654938f96b12a27') THEN '89c99662346d47a4d6b3d13612ca4acb' ELSE m END
+         -- A 20261696000000 (o pedido sem item e recusado: o mesmo corpo mais a guarda 0-ter-bis) sucede o corpo da 20261399997000: aceita tambem o corpo dela.
+         COALESCE((SELECT CASE WHEN m IN ('89c99662346d47a4d6b3d13612ca4acb', '86a30fe3502bbafd1a507ce03189bc2d', '54b591dc09d67f1abbc9ab3ba5f62f5e', 'a20220f6946409590654938f96b12a27', 'f80deb8867edcfb4c504759c491bb8e3') THEN '89c99662346d47a4d6b3d13612ca4acb' ELSE m END
                      FROM fn WHERE nome = 'create_marketplace_order_v23'), 'AUSENTE')
   UNION ALL
   SELECT 'create_marketplace_order_v23: o corpo traz o freio do visitante (uma vez)', 'sim',
@@ -51,7 +52,8 @@ WITH alvo(nome, assinatura) AS (
          -- A 20261397000000 (o desconto do cupom e' arredondado ao centavo: o mesmo corpo com UMA linha trocada) sucede a v24: aceita os dois
          -- corpos EXATOS; normaliza ao esperado desta migration. O `vivo` mostra o esperado.
          -- A 20261399997000 (o pedido guarda quem vai receber: o mesmo corpo com uma chave a mais na copia do endereco) sucede este corpo: aceita tambem o corpo dela.
-         COALESCE((SELECT CASE WHEN m IN ('36c80a107f3ed16853c1c5b2b0cbc911', '541a210e52ea22fe67e35f2bdd9ef444', '3e711f7cc9c94894a21024b34d0ed3b4') THEN '36c80a107f3ed16853c1c5b2b0cbc911' ELSE m END
+         -- A 20261696000000 (o pedido sem item e recusado: o mesmo corpo mais a guarda 0-ter-bis) sucede o corpo da 20261399997000: aceita tambem o corpo dela.
+         COALESCE((SELECT CASE WHEN m IN ('36c80a107f3ed16853c1c5b2b0cbc911', '541a210e52ea22fe67e35f2bdd9ef444', '3e711f7cc9c94894a21024b34d0ed3b4', 'ecbd3b1cd9f120cf28b156572092a129') THEN '36c80a107f3ed16853c1c5b2b0cbc911' ELSE m END
                      FROM fn WHERE nome = 'create_marketplace_order_v24'), 'AUSENTE')
   UNION ALL
   SELECT 'create_marketplace_order_v24: o corpo traz o freio do visitante (uma vez)', 'sim',
