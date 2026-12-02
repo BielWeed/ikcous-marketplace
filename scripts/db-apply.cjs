@@ -505,6 +505,28 @@ const VERIFICACOES = {
       ],
     },
   ],
+  // 20261704000000: a conta com 3 pedidos pelo app sem pagar espera 24 h. UMA funcao nova de gatilho BEFORE INSERT em marketplace_orders (a v24
+  // nao e redefinida): conta os pedidos online da conta nas ultimas 24 h que terminaram sem nunca serem pagos e, com 3, recusa o proximo (P0001,
+  // DETAIL proprio, hora de liberacao em Brasilia). A ficha 257a confere o corpo exato (md5), os atributos, a ACL e o gatilho; a prova viva mede.
+  "20261704000000_a_conta_com_tres_pedidos_pelo_app_sem_pagar_espera.sql": [
+    {
+      funcao: "a_conta_nao_acumula_pedido_pelo_app_sem_pagar",
+      esperado: [
+        { texto: "c_limite CONSTANT integer := 3;", vezes: 1 },
+        { texto: "c_janela_horas CONSTANT integer := 24;", vezes: 1 },
+        {
+          texto: "PERFORM pg_catalog.pg_advisory_xact_lock(",
+          vezes: 1,
+        },
+        { texto: "AND h.created_by = o.user_id", vezes: 1 },
+        { texto: "AND o.paid_at IS NULL", vezes: 1 },
+        {
+          texto: "DETAIL = 'pedido_pelo_app_limite_sem_pagar:",
+          vezes: 1,
+        },
+      ],
+    },
+  ],
   // 20261694000000: o banco diz o seu nivel. UMA funcao nova, so leitura: o maior numero de migration (14 digitos) do ledger. A ficha 247a
   // confere o corpo exato (md5), os atributos (STABLE, SECURITY DEFINER, search_path vazio) e a ACL (anon e authenticated); a prova viva mede.
   "20261694000000_o_banco_diz_o_seu_nivel.sql": [

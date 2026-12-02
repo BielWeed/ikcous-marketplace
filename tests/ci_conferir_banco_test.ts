@@ -18574,6 +18574,8 @@ Deno.test("194a/194b — registradas no menu do conferir-banco-da-loja, nos dois
     "250a-conferir-a-devolucao-inteira-devolve-o-que-foi-pago-aplicado",
     // 20261700000000: o comprovante aguenta o dia forte (a 251; o teto da loja sobe de 40 para 150 e mora numa funcao so).
     "251a-conferir-o-comprovante-aguenta-o-dia-forte-aplicado",
+    // 20261704000000: a conta com 3 pedidos pelo app sem pagar espera 24 h (a 257; gatilho BEFORE INSERT em marketplace_orders).
+    "257a-conferir-a-conta-com-tres-pedidos-pelo-app-sem-pagar-espera-aplicado",
   ];
   assertEquals(
     canais.provasDeObjetos
