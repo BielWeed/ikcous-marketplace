@@ -22,6 +22,13 @@
  *  RASTREIO   v2: so conta tentativa quando o trio confere, e sem o trio a resposta e a mesma; um codigo de outro
  *             pedido com o mesmo e-mail nao atrapalha o do cliente; o limite de 5 continua para quem tem o
  *             trio. v1: a mesma de antes, sem `restantes`.
+ *  TRIO       as travas do trio que o corpo vigente de generate_order_otp_v2 e get_orders_by_otp_v2 ja tinha
+ *             e nenhum teste fixava (5 provas; cada uma traz um CONTROLE que passa): FRAGMENTO (gerar e
+ *             rastreio) o final do id com 5 a 1 caractere recusa como pedido inexistente, sem codigo, sem vaga
+ *             e sem tentativa, e com 6 o mesmo trio entra; DOIS CANAIS (so em gerar) e-mail ou WhatsApp vazio,
+ *             so com espacos ou nulo recusa e nao gera codigo, mesmo com pedido sem aquele canal; TRIO
+ *             AMBIGUO (gerar e rastreio) dois pedidos com o mesmo e-mail, WhatsApp e final de id recusam em
+ *             vez de escolher um, e um fragmento maior desfaz.
  *  MIGRATION  reaplicar e' o mesmo estado; o pre-voo (e o do rollback) recusa corpo desconhecido; o
  *             rollback devolve os tres corpos de antes (md5) e, com eles, os defeitos voltam (CONTROLE);
  *             privilegios das pecas novas.
