@@ -123,7 +123,8 @@ import {
   type DepsDaVarredura,
   ORCAMENTO_DA_VARREDURA_MS,
   varrerOMercadoPago,
-} from "../_shared/varredura-do-mercado-pago.ts";import {
+} from "../_shared/varredura-do-mercado-pago.ts";
+import { anotarPagamentoSemRegistro, tipoDoDesfechoSemRegistro } from "../_shared/pagamento-sem-registro.ts";import {
   aplicarDiagnosticoDoPost,
   autorizacaoPeloBanco,
   cicloSemEnvioPorPrevoo,
@@ -1444,6 +1445,22 @@ async function reconciliarFilaDePagamentos(
             candidato.order_id,
             resultado,
           );
+          // 02/12/2026: além do log, ANOTA o dinheiro que o MP aprovou e o app não conhece
+          // (`pagamentos_sem_registro`, origem 'reconciliacao'). SEM aviso: o aviso é da varredura horária e do
+          // webhook (chave única por cobrança). Nunca lança, nunca muda `ignorados` nem a resposta; a função
+          // SQL pode ainda não existir (PGRST202) e então só o código vai ao log.
+          const tipoSemRegistro = tipoDoDesfechoSemRegistro({ statusMapeado, resultado });
+          if (tipoSemRegistro !== null) {
+            await anotarPagamentoSemRegistro({
+              supabase,
+              tipo: tipoSemRegistro,
+              pedidoId: candidato.order_id,
+              mpId: candidato.gateway_payment_id,
+              valor: valorAprovado,
+              origem: "reconciliacao",
+              rotulo: "reconciliar-pagamentos",
+            });
+          }
         }
         ignorados++;
       }
