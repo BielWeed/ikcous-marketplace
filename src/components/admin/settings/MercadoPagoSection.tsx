@@ -37,6 +37,7 @@ import {
   AVISO_CHAVES_DE_TESTE,
   AVISO_CHAVE_DE_TESTE_EM_MODO_DE_TESTE,
   AVISO_MODO_DE_TESTE_EM_PRODUCAO,
+  CONFERIR_CHAVE_PIX,
   PASSOS_DO_GUIA,
   RECADO_DE_SEGURANCA,
   montarPromptParaAgenteMp,
@@ -1239,6 +1240,30 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
                   Salve para testar
                 </span>
               )}
+            </div>
+
+            {/* Chave Pix da conta (02/12/2026): o teste acima só prova as
+                chaves (`GET /users/me`) e nenhuma chamada de leitura prova a
+                chave Pix — então o texto diz isso e ensina onde conferir. Só
+                texto, sem botão: o teste segue como era. */}
+            <div
+              data-conferir-chave-pix=""
+              className="space-y-1.5 rounded-lg border border-admin-border bg-zinc-950/60 p-3"
+            >
+              <p className="text-xs font-bold text-white">
+                {CONFERIR_CHAVE_PIX.titulo}
+              </p>
+              <p className="text-[11px] leading-relaxed text-zinc-400">
+                {CONFERIR_CHAVE_PIX.aviso}
+              </p>
+              <ol className="list-decimal space-y-1 pl-5 text-[11px] leading-relaxed text-zinc-400">
+                {CONFERIR_CHAVE_PIX.passos.map((passo) => (
+                  <li key={passo}>{passo}</li>
+                ))}
+              </ol>
+              <p className="text-[11px] leading-relaxed text-zinc-500">
+                {CONFERIR_CHAVE_PIX.seJaTem}
+              </p>
             </div>
 
             <p className="flex items-start gap-1.5 text-[11px] leading-relaxed text-zinc-500">

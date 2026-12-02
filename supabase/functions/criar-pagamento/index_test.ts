@@ -2790,6 +2790,18 @@ Deno.test("toda recusa (status >= 400) da criar-pagamento leva 'terminal' ou est
         "nada; a frase diz como testar e o retry é seguro",
     ],
     [
+      // Conta do MP sem chave Pix (02/12/2026): o MP recusou a REQUISIÇÃO do
+      // PIX (400, "Collector user without key enabled for QR render") sem criar
+      // nada. 502 sem terminal, de propósito: o mesmo 13253 já apareceu numa
+      // conta que tinha chave e sumiu sozinho, e o retry funciona quando a
+      // lojista cadastra a chave. Leva `codigo: "pix-indisponivel-na-loja"`
+      // (aditivo) e a frase não afirma a causa.
+      "MENSAGEM_PIX_INDISPONIVEL_NA_LOJA",
+      "o MP recusou a criação do PIX (conta possivelmente sem chave Pix) " +
+        "sem criar nada; a causa pode ser passageira ou a lojista pode " +
+        "cadastrar a chave, e o retry é seguro",
+    ],
+    [
       "Há um pagamento com cartão em análise para este pedido.",
       "o desfecho do cartão chega em minutos pelo webhook: aprovado, o " +
         "retry devolve 'pago'; recusado, a vaga é liberada e o PIX sai",
@@ -3190,7 +3202,12 @@ Deno.test("toda recusa (status >= 400) da criar-pagamento leva 'terminal' ou est
   // 70, não mais 69: LOTE-708 (29/11/2026) — o 400 NÃO terminal
   // `validacaoPix.erro` (e-mail/documento malformado no corpo do PIX, na
   // lista de recuperáveis, acima). 69 + 1 = 70.
-  assertEquals(achados, 70);
+  //
+  // 71, não mais 70: conta do MP sem chave Pix (02/12/2026) — o 502 NÃO
+  // terminal `MENSAGEM_PIX_INDISPONIVEL_NA_LOJA` (na lista de recuperáveis,
+  // acima), de UM ponto só (`respostaPixIndisponivelNaLoja`), só no PIX.
+  // 70 + 1 = 71.
+  assertEquals(achados, 71);
 });
 
 // Achado B3 (revisão do checkout front, 26/09/2026), ampliado na 6ª, na 7ª e
