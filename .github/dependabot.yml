@@ -15,6 +15,10 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    # Sem rebase automático: cada rebase do Dependabot dispara o CI inteiro de
+    # novo (~145 min de job por PR) e ele rebaseia a cada merge na base. Quando
+    # um PR dele precisar de rebase, comentar `@dependabot rebase` nele.
+    rebase-strategy: "disabled"
     commit-message:
       prefix: "chore(deps)"
     # Atualizações que a triagem de 14/10/2026 MEDIU como quebradoras. Cada linha
@@ -72,5 +76,7 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    # Mesmo motivo do npm acima.
+    rebase-strategy: "disabled"
     commit-message:
       prefix: "chore(deps)"

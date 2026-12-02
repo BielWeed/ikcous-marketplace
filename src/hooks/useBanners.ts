@@ -1,6 +1,7 @@
 import { useAuth } from "@/hooks/useAuth";
 import { useSyncListener } from "@/hooks/useDataVault";
 import { useTelaDeComputador } from "@/hooks/useTelaDeComputador";
+import { rotaDoBackupDaArte } from "@/lib/backup-da-arte-do-banner";
 import {
   acompanharBannersDoRealtime,
   bannersEmCache,
@@ -386,6 +387,37 @@ export function useBanners(adminMode = false) {
       );
     }
   }, []);
+
+  // Arte que SAI de um banner (banner excluído, ou arte trocada ao editar):
+  // guarda uma cópia em `backup/` ANTES de apagar, como o produto faz. A cópia
+  // que falha (erro ou exceção) SEGURA o apagar: sobrar um arquivo custa
+  // espaço, apagar sem cópia custa a arte da lojista. Quem decide se a arte
+  // ainda é usada por outro banner é de quem chama (`imagemDoBannerEmUso`).
+  // O envio que a lojista cancelou segue em `deleteStorageFileByUrl`: aquela
+  // arte nunca foi de banner nenhum.
+  const apagarArteGuardandoCopia = useCallback(
+    async (imageUrl: string) => {
+      const rota = rotaDoBackupDaArte(imageUrl, Date.now());
+      if (rota.tipo === "backup") return;
+      if (rota.tipo === "copiar") {
+        try {
+          const { error } = await supabase.storage
+            .from("banners")
+            .copy(rota.origem, rota.destino);
+          if (error) throw error;
+        } catch (err) {
+          console.warn(
+            "[useBanners] Sem cópia de segurança da arte; o arquivo fica onde está:",
+            rota.origem,
+            err,
+          );
+          return;
+        }
+      }
+      await deleteStorageFileByUrl(imageUrl);
+    },
+    [deleteStorageFileByUrl],
+  );
 
   // Load from DataVault on mount (instant, <5ms)
   useEffect(() => {
@@ -961,7 +993,7 @@ export function useBanners(adminMode = false) {
       if (oldBanner) {
         for (const url of imagensDoBanner(oldBanner)) {
           if (!imagemDoBannerEmUso(url, updated)) {
-            deleteStorageFileByUrl(url).catch(() => {});
+            apagarArteGuardandoCopia(url).catch(() => {});
           }
         }
       }
@@ -1172,7 +1204,7 @@ export function useBanners(adminMode = false) {
       let updated = banners.filter((b) => b.id !== id);
       for (const url of imagensDoBanner(deletedBanner ?? { imageUrl })) {
         if (!imagemDoBannerEmUso(url, updated)) {
-          deleteStorageFileByUrl(url).catch(() => {});
+          apagarArteGuardandoCopia(url).catch(() => {});
         }
       }
       if (deletedBanner) {

@@ -26,6 +26,10 @@ import {
   digitosDoTelefoneDoCampo,
 } from "@/lib/telefone-br";
 import {
+  MENSAGEM_SENHA_LONGA,
+  senhaPassaDoTetoDoServidor,
+} from "@/lib/teto-da-senha";
+import {
   PREDEFINED_AVATARS,
   compressImage,
   getPredefinedAvatarSvg,
@@ -1025,6 +1029,14 @@ export function AccountSettingsView() {
     // Mesma regra do GoTrue (8) — ver conserto irmão em AuthView.tsx.
     if (passwordData.newPassword.length < 8) {
       toast.error("A senha deve ter pelo menos 8 caracteres");
+      return;
+    }
+
+    // E o teto do servidor: mais de 72 BYTES (acento conta 2) volta 400. Aqui
+    // o aviso é toast, como o do mínimo logo acima (a tela não tem mensagem
+    // fixa embaixo do campo).
+    if (senhaPassaDoTetoDoServidor(passwordData.newPassword)) {
+      toast.error(MENSAGEM_SENHA_LONGA);
       return;
     }
 

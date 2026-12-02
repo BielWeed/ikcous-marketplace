@@ -248,7 +248,10 @@ module.exports = [
     // a releitura por campo e a regra de conflito da fila offline (src/lib/conflito-da-edicao-offline.ts)
     // entram no pedaco do painel de produtos. Proximo 1 kB para o ruido de hash dos chunks. Nenhum codigo
     // cortado. Regra do dono: o teto sobe, nada foi trocado por algo mais arriscado.
-    limit: "719 kB",
+    // 02/12/2026 (trem 1, banner que guarda a arte): 719 -> 720 kB. Medido 718,72 kB com todas as pecas
+    // do trem juntas (folga de 0,28 kB, menos que o ruido de hash dos chunks). Nenhum codigo cortado.
+    // Regra do dono: o teto sobe, nada foi trocado por algo mais arriscado.
+    limit: "720 kB",
     webpack: false,
     // Sem medida de TEMPO: o plugin `@size-limit/time` (que rodava o bundle em
     // Chrome headless e puxava o `extract-zip`) saiu das dependencias, entao

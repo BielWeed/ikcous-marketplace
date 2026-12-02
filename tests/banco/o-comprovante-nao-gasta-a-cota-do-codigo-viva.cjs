@@ -12,6 +12,10 @@ const {
   ROL_FECHADO_POR_CONSULTA,
 } = require("../../scripts/publicacao/conferir-banco.cjs");
 
+const {
+  desfazerOComprovanteAguentaODiaForteNaTransacao,
+} = require("./o-comprovante-aguenta-o-dia-forte-posterior.cjs");
+
 const RAIZ = path.resolve(__dirname, "../..");
 const F = "20261672000000_o_comprovante_nao_gasta_a_cota_do_codigo.sql";
 const A = "225a-conferir-o-comprovante-nao-gasta-a-cota-do-codigo-aplicado";
@@ -145,6 +149,9 @@ async function main() {
           consulta,
         );
       }
+      // A 20261700000000 (o comprovante aguenta o dia forte) sucede os dois corpos desta migration: sai ANTES, senao o rollback
+      // da 1672 recusa (o corpo vivo nao e o dela). So se no ar; repetir e' no-op.
+      await desfazerOComprovanteAguentaODiaForteNaTransacao(c);
       await c.query(ler(`supabase/migrations/rollback-manual-${F}`));
       await verificarFichas(c, 1, 3);
       const antes = await md5DaEmissao(c);
