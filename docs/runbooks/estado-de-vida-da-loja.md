@@ -316,6 +316,28 @@ curl.exe -sI "https://<domínio da loja>/"
 
 Se vier diferente depois de 2 minutos, rode o `--ver` e confira o estado gravado.
 
+### O link "Fale com a IKCOUS para reabrir"
+
+A página de loja adormecida ou encerrada diz "É a dona desta loja? Fale com a IKCOUS para reabrir". Essa
+frase fala com a **dona** que não pagou (não com a cliente da loja) e só vira link se a variável
+`IKCOUS_LINK_ACORDAR` estiver cadastrada no projeto da Vercel (ambiente Production):
+
+- **O valor** é um endereço `https:` completo (por exemplo, o do WhatsApp de suporte da IKCOUS).
+  `http:`, `javascript:` e qualquer coisa que não seja um endereço válido são ignorados: a frase sai
+  **sem link**, sem erro nenhum. Variável ausente ou vazia dá o mesmo resultado.
+- **Quando vale.** Variável da Vercel só vale no **próximo deployment**: mudar o valor não muda a loja
+  que já está no ar. Cadastre a variável **antes** de gerar o candidato da release (ou faça um novo deploy).
+- **O que a variável não faz.** Não muda a tela "Loja em manutenção" (essa é a que a própria lojista
+  liga, e o botão "Falar com a loja" dela usa o WhatsApp cadastrado pela lojista, nada a ver com esta variável).
+- **Conferir no ar** (numa loja adormecida de teste, depois dos 60 s acima):
+
+```powershell
+curl.exe -s "https://<domínio da loja adormecida>/" | findstr /i href
+```
+
+Com a variável certa, aparece um `<a href="https://...">Fale com a IKCOUS para reabrir</a>`. Sem nenhum
+`href` com o endereço, a variável não está valendo naquele deployment.
+
 ## Banco pausado pelo Supabase
 
 Isto **não** é o estado `adormecida` de cima (que é decisão nossa, na caderneta). Aqui quem desligou foi

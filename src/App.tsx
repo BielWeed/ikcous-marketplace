@@ -3487,7 +3487,7 @@ const AppContent = () => {
         typeof destino !== "string" ||
         !destino.startsWith("admin")
       ) {
-        return <MaintenanceView />;
+        return <MaintenanceView whatsappDaLoja={config.whatsappNumber} />;
       }
     }
 

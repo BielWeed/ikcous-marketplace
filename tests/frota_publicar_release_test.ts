@@ -4197,6 +4197,7 @@ Deno.test("lote 20261203000000 — o canais-de-backend.json real o declara como 
     "247a-conferir-o-banco-diz-o-seu-nivel-aplicado",
     "248a-conferir-a-saude-da-loja-conta-os-aparelhos-do-aviso-aplicado",
     "249a-conferir-o-pedido-sem-item-e-recusado-aplicado",
+    "250a-conferir-a-devolucao-inteira-devolve-o-que-foi-pago-aplicado",
     // 156a (20261404000000) fica de fora de proposito: a 404 esta em migrationsForaDaRelease
     // e nao tem lote no canais; a consulta segue no menu para quando ela for aplicada a parte.
   ]);

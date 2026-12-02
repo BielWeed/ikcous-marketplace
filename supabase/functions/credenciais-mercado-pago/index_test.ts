@@ -1016,9 +1016,10 @@ Deno.test("credenciais-mercado-pago", async (t) => {
         });
     }
 
-    for (const publica of [
-        PUBLICA_UUID,
-        "TEST-ABCDEF01-2345-4567-8ABC-DEF012345678",
+    for (const [publica, token] of [
+        [PUBLICA_UUID, TOKEN_FALSO],
+        // Public Key TEST- com token APP_USR- não é recusada (direção não provada inválida)
+        ["TEST-ABCDEF01-2345-4567-8ABC-DEF012345678", TOKEN_FALSO],
     ]) {
         await t.step(`salvar aceita UUID com prefixo ${publica.split("-")[0]}`, async () => {
             const desfazerEnv = prepararEnv();
@@ -1028,6 +1029,7 @@ Deno.test("credenciais-mercado-pago", async (t) => {
                 const resposta = await chamar(cliente, {
                     ...TRES_CHAVES,
                     public_key: publica,
+                    access_token: token,
                 }, buscar);
                 assertEquals(resposta.status, 200);
                 assertEquals(estado.loja.mp_public_key, publica);
@@ -2566,8 +2568,11 @@ Deno.test("credenciais-mercado-pago", async (t) => {
     const AVISO_CHAVES_DE_TESTE = `${AVISO_BASE_DE_TESTE} O PIX fica desligado até lá.`;
     const AVISO_SANDBOX_DECLARADO =
         "Chave de TESTE: o PIX não vai receber dinheiro de verdade.";
+    // Par de teste inteiro (TEST-/TEST-): o `salvar` recusa Public Key que não é
+    // TEST- com token TEST- (02/12/2026).
     const TRES_CHAVES_COM_TOKEN_DE_TESTE = {
         ...TRES_CHAVES,
+        public_key: "TEST-00000000-0000-4000-8000-000000000002",
         access_token: "TEST-token-falso-de-teste-5555",
     };
 

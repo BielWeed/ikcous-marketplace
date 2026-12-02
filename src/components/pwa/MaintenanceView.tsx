@@ -1,6 +1,13 @@
+import { BotaoWhatsapp } from "@/components/ui/custom/BotaoWhatsapp";
 import { useVoltaDaManutencao } from "@/hooks/useVoltaDaManutencao";
+import { abrirWhatsapp } from "@/lib/abrir-whatsapp";
+import { lojaTemWhatsapp } from "@/lib/loja-tem-whatsapp";
 import { recarregarComPaginaNova } from "@/lib/volta-da-manutencao";
+import { linkWhatsappDoCliente } from "@/lib/whatsapp-do-cliente";
 import { useState } from "react";
+
+const MENSAGEM_PARA_A_LOJA =
+  "Olá! A loja está em manutenção e preciso de ajuda com o meu pedido.";
 
 /**
  * Tela "Loja em manutenção". Mora FORA do App.tsx de propósito: ela tem
@@ -15,10 +22,22 @@ import { useState } from "react";
  *
  * Cores: tokens do tema (foreground, muted), nunca branco/zinc fixos — a loja de
  * tema claro (o padrão) tinha título branco sobre branco e o botão invisível.
+ *
+ * "Falar com a loja": o número chega por PARÂMETRO (esta tela não lê o contexto
+ * da loja: o `useStore` lança fora do provedor e ela renderiza sem ele em
+ * testes). Só aparece quando o número passa pela mesma régua do painel
+ * (`lojaTemWhatsapp`); sem número válido a tela é a de sempre.
  */
-export function MaintenanceView() {
+export function MaintenanceView({
+  whatsappDaLoja,
+}: {
+  whatsappDaLoja?: string | null;
+}) {
   useVoltaDaManutencao();
   const [tentando, setTentando] = useState(false);
+  const linkDaLoja = lojaTemWhatsapp(whatsappDaLoja)
+    ? linkWhatsappDoCliente(whatsappDaLoja)
+    : null;
 
   const tentarDeNovo = async () => {
     if (tentando) return;
@@ -86,6 +105,19 @@ export function MaintenanceView() {
       >
         {tentando ? "Verificando..." : "Tentar de novo"}
       </button>
+
+      {linkDaLoja && (
+        <BotaoWhatsapp
+          onClick={() =>
+            abrirWhatsapp(
+              `${linkDaLoja}?text=${encodeURIComponent(MENSAGEM_PARA_A_LOJA)}`,
+            )
+          }
+          className="mt-3 max-w-xs"
+        >
+          Falar com a loja
+        </BotaoWhatsapp>
+      )}
     </div>
   );
 }

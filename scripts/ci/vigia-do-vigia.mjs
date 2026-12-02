@@ -3,8 +3,9 @@
 // e decide VERDE, VERMELHO ou DESLIGADO. Quem roda é
 // .github/workflows/vigia-do-vigia.yml; o teste é tests/ci_vigia_do_vigia_test.ts.
 //
-// Contrato esperado (ainda nascendo, por isso a leitura tolera campos a mais):
-//   { "vigia": { "idadeSegundos": N }, "aviso": { "estado": "ok|quebrado|desligado" } }
+// Contrato REAL (obterSaudePublica em gestao-assinantes-web/src/worker/avisos.mjs;
+// a leitura tolera campos a mais):
+//   { "ultimaRodadaHaSegundos": N | null, "aviso": "ligado|falhando|sem_chaves|sem_inscricao" }
 //
 // FALHA FECHADA: resposta ausente, torta ou fora do contrato é VERMELHO. O
 // único verde "sem prova" é o DESLIGADO (URL ainda não configurada), e ele diz
@@ -17,6 +18,19 @@ import { fileURLToPath } from "node:url";
 
 /** Passou disto (2 h) sem uma rodada nova, o vigia está parado. */
 export const LIMITE_IDADE_SEGUNDOS = 7200;
+
+/**
+ * O `aviso` da gestão é TEXTO (estadoDoAviso em avisos.mjs). `falhando` é o único
+ * que derruba; `sem_chaves` e `sem_inscricao` são o aviso ainda não armado pelo
+ * dono, não uma queda do vigia. Um Map, e não um objeto: "constructor" não pode
+ * virar estado válido por herança.
+ */
+const ESTADO_DO_AVISO = new Map([
+  ["ligado", "ok"],
+  ["falhando", "quebrado"],
+  ["sem_chaves", "desligado"],
+  ["sem_inscricao", "desligado"],
+]);
 
 const verde = (frase) => ({ veredito: "verde", frase });
 const vermelho = (frase) => ({ veredito: "vermelho", frase });
@@ -61,16 +75,17 @@ export function decidir({ urlConfigurada, corpo }) {
     return ilegivel("o formato não é o esperado");
   }
 
-  const idade = dados.vigia?.idadeSegundos;
+  // `null` é o vigia que nunca rodou: não prova vida, então é vermelho também.
+  const idade = dados.ultimaRodadaHaSegundos;
   if (typeof idade !== "number" || !Number.isFinite(idade) || idade < 0) {
-    return ilegivel("falta a idade da última rodada do vigia");
+    return ilegivel("o vigia nunca rodou ou falta a idade da última rodada");
   }
-  const estadoBruto = dados.aviso?.estado;
+  const estadoBruto = dados.aviso;
   if (typeof estadoBruto !== "string") {
     return ilegivel("falta o estado do aviso");
   }
-  const estado = estadoBruto.trim().toLowerCase();
-  if (!["ok", "quebrado", "desligado"].includes(estado)) {
+  const estado = ESTADO_DO_AVISO.get(estadoBruto.trim().toLowerCase());
+  if (estado === undefined) {
     return ilegivel("o estado do aviso é desconhecido");
   }
 
@@ -89,7 +104,7 @@ export function decidir({ urlConfigurada, corpo }) {
 
   const aviso =
     estado === "desligado"
-      ? " O aviso ao celular está desligado de propósito."
+      ? " O aviso ao celular ainda não foi armado (sem chaves ou sem aparelho)."
       : "";
   return verde(`Tudo certo: o vigia rodou há ${quanto(idade)}.${aviso}`);
 }

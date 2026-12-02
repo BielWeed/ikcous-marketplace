@@ -18552,6 +18552,8 @@ Deno.test("194a/194b — registradas no menu do conferir-banco-da-loja, nos dois
     "248a-conferir-a-saude-da-loja-conta-os-aparelhos-do-aviso-aplicado",
     // 20261696000000: o pedido sem item e recusado (a 249; v23 e v24 ganham UMA guarda, sem objeto novo).
     "249a-conferir-o-pedido-sem-item-e-recusado-aplicado",
+    // 20261698000000: a devolucao inteira devolve o que foi pago (a 250; solicitar_devolucao fecha o centavo do cupom do pedido inteiro).
+    "250a-conferir-a-devolucao-inteira-devolve-o-que-foi-pago-aplicado",
   ];
   assertEquals(
     canais.provasDeObjetos

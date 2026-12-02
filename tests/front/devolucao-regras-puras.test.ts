@@ -439,6 +439,46 @@ describe("mensagens de erro", () => {
     expect(mensagemDoErro(null, "genérica")).toBe("genérica");
   });
 
+  it("função ausente no banco (PGRST202/42883): frase de atualização em andamento; sem o código do banco continua a genérica", () => {
+    const frase =
+      "A devolução ainda não está ativada nesta loja (atualização em andamento). Nada foi registrado. Tente de novo em alguns minutos.";
+    expect(
+      mensagemDoErro(
+        {
+          message:
+            "Could not find the function public.solicitar_estorno_com_estado_visto in the schema cache",
+          code: "PGRST202",
+        },
+        "x",
+      ),
+    ).toBe(frase);
+    expect(
+      mensagemDoErro(
+        {
+          message: "function public.alguma_rpc(uuid) does not exist",
+          code: "42883",
+        },
+        "x",
+      ),
+    ).toBe(frase);
+    // Só o código, sem texto: ainda é a função que falta.
+    expect(mensagemDoErro({ message: "?", code: "PGRST202" }, "x")).toBe(frase);
+    // Sem o código do banco, a mensagem em inglês cai na genérica da ação.
+    expect(
+      mensagemDoErro(
+        { message: "Could not find the function public.x in the schema cache" },
+        "genérica",
+      ),
+    ).toBe("genérica");
+    // Outros códigos não mudam: sessão e frase escrita à mão seguem como antes.
+    expect(
+      mensagemDoErro({ message: "JWT expired", code: "PGRST301" }, "x"),
+    ).toContain("Sua sessão venceu");
+    expect(
+      mensagemDoErro({ message: "Valor invalido.", code: "22023" }, "x"),
+    ).toBe("Valor invalido.");
+  });
+
   it("erro de sessão/permissão do banco vira frase em português (nunca JWT/RLS cru)", () => {
     const frases = [
       mensagemDoErro({ message: "JWT expired", code: "PGRST301" }, "x"),

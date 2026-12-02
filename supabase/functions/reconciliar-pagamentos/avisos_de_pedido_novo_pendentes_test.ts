@@ -110,9 +110,20 @@ async function rodar(
               agora = AGORA + (opcoes.msGastosAntesDoPasso ?? 0);
               const offset = Number(filtros.get("offset") ?? 0);
               const limite = filtros.get("limit");
-              const ordenados = [...pedidos].sort((a, b) =>
-                Date.parse(a.created_at) - Date.parse(b.created_at) || a.id.localeCompare(b.id)
-              );
+              // O banco só ordena como a URL manda (`order=created_at.asc,id.asc`):
+              // sem `order`, devolve na ordem em que as linhas estão guardadas.
+              const ordem = filtros.getAll("order").flatMap((o) => o.split(",")).map((termo) => {
+                const [coluna, sentido] = termo.split(".");
+                if (coluna !== "created_at" && coluna !== "id") throw new Error(`ordem não simulada: ${termo}`);
+                return { coluna, desc: sentido === "desc" };
+              });
+              const ordenados = [...pedidos].sort((a, b) => {
+                for (const { coluna, desc } of ordem) {
+                  const c = coluna === "id" ? a.id.localeCompare(b.id) : Date.parse(a.created_at) - Date.parse(b.created_at);
+                  if (c !== 0) return desc ? -c : c;
+                }
+                return 0;
+              });
               return Response.json(
                 ordenados.filter((p) => passaNosFiltros(filtros, p))
                   .slice(offset, limite === null ? undefined : offset + Number(limite))
@@ -299,6 +310,20 @@ Deno.test("(f) teto de 20 reavisos por rodada, sem deixar os já entregues ocupa
     avisos: Object.fromEntries(entregues.map(({ id }) => [`pedido_novo:${id}`, true])),
   });
   assertEquals(r.tentados, pendentes.slice(0, 20).map(({ id }) => id));
+  assertEquals(r.reservas.length, 20);
+});
+
+Deno.test("(f) com mais de 20 sem aviso, os 20 MAIS ANTIGOS entram: a ordem da busca vem do pedido ao banco", async () => {
+  // 25 pedidos, um por minuto, GUARDADOS do mais novo para o mais antigo: só o
+  // `order=created_at.asc` da busca faz o banco entregar os antigos primeiro
+  // (perto de sair da janela de 24 h, são os que não podem ficar sem aviso).
+  const pedidos = Array.from({ length: 25 }, (_, i) =>
+    pedido(`p-${String(i).padStart(2, "0")}`, {
+      created_at: new Date(Date.parse("2026-11-29T09:00:00Z") + i * 60_000).toISOString(),
+    })
+  ).reverse();
+  const r = await rodar(pedidos);
+  assertEquals(r.tentados, Array.from({ length: 20 }, (_, i) => `p-${String(i).padStart(2, "0")}`));
   assertEquals(r.reservas.length, 20);
 });
 
