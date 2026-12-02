@@ -5,7 +5,8 @@
  * nova-loja.mjs — o comando ASSISTIDO que abre uma loja nova passo a passo
  * (plano nova-loja de 26/11/2026, tarefas C1, C2 e C3; o desenho vem do L4b).
  * Nesta versão: abrir, receber, endereco, criar-projeto, banco, ficha,
- * dominio, segredos, functions, login, primeira-admin, definir-dono, trocar-dono (uma
+ * dominio, segredos, functions, login, criar-dona, primeira-admin, definir-dono,
+ * trocar-dono (uma
  * fase só, pelo acesso da org central, com a dupla confirmação; A15) e
  * conferir. cadastro, marca e chave-do-plano têm o nome
  * guardado e recusam (NÃO, sem rede): dependem de a release alcançar loja
@@ -26,6 +27,8 @@
  *   login          (login-da-loja-nova.mjs, B4: domínio <slug>.vercel.app)
  *   marca          (pendente)
  *   chave-do-plano (pendente)
+ *   criar-dona     (a conta da dona, já confirmada, com SENHA PROVISÓRIA que aparece
+ *                   uma vez só, na tela; o e-mail pela ENTRADA, duas vezes)
  *   primeira-admin (o e-mail da administradora pela ENTRADA, nunca por argumento)
  *   definir-dono   (a administradora única vira a dona; só loja do nova-loja)
  *   trocar-dono    (o e-mail da nova dona, o nome da loja e as 2 primeiras
@@ -79,6 +82,15 @@
  *    ramo da release, o commitAprovado do functions), lidas DO COMMIT e nunca
  *    da pasta (lote 573): checkout de outra branch, topo ilegível ou git que
  *    não lê = NÃO antes de qualquer pedido ao Supabase, sem gravar nada;
+ *  - criar-dona (decisão do sócio, 01/12/2026; scripts/frota/criar-dona.mjs):
+ *    o e-mail de confirmação não chega à dona, então o dono cria a conta dela
+ *    JÁ CONFIRMADA pelo Auth da loja (email_confirm = true) com senha
+ *    provisória forte, que aparece UMA vez só na tela interativa (telaDoDono,
+ *    o stderr de um terminal) e nunca na saída, no estado, em erro ou em
+ *    log; a chave de serviço sai do reveal=true da gestão e só vive na
+ *    memória. Conta que já existe = NÃO sem alterar nada (nem senha, nem
+ *    confirmação). Mesmas recusas de loja do definir-dono (IKCOUS, Savy,
+ *    legados). O estado guarda só o veredito, e só quando houve escrita;
  *  - primeira-admin chama o primeira-admin.mjs (B3) com o acesso OAuth desta
  *    rodada: o e-mail entra pela entrada e só vai ao banco (nunca ao estado, à
  *    saída nem à mensagem); a transação do B3 tem o SET LOCAL ROLE postgres
@@ -168,6 +180,7 @@ import {
   pastaPadraoDoCofreDoBanco,
 } from "./cofre-local.mjs";
 import { resolverCliVercel } from "./conferir-frota.mjs";
+import { criarDona } from "./criar-dona.mjs";
 import {
   Recusa as RecusaDoCommit,
   commitAprovado,
@@ -231,6 +244,7 @@ export const PASSOS = Object.freeze([
   "login",
   "marca",
   "chave-do-plano",
+  "criar-dona",
   "primeira-admin",
   "definir-dono",
   "trocar-dono",
@@ -274,7 +288,11 @@ export const LOJAS_LEGADAS = Object.freeze(["loja", "sandbox"]);
 const recusaDoLegado = (nome, passo = "definir-dono") =>
   `a loja ${textoSeguro(nome, 40)} é um alvo legado de teste (classe legado em lojas.json): o ${passo} nunca roda nele, só em loja aberta pelo nova-loja. Nada foi feito.`;
 /** Os passos que mexem na dona: as mesmas recusas (IKCOUS, Savy, legado). */
-const PASSOS_DA_DONA = Object.freeze(["definir-dono", "trocar-dono"]);
+const PASSOS_DA_DONA = Object.freeze([
+  "criar-dona",
+  "definir-dono",
+  "trocar-dono",
+]);
 export const SIM = "SIM";
 export const NAO = "NÃO";
 export const INCERTO = "INCERTO";
@@ -354,6 +372,8 @@ export const CAMPOS_DO_ESTADO = Object.freeze({
   segredos: Object.freeze({}),
   functions: Object.freeze({}),
   login: Object.freeze({}),
+  // só o veredito: nem o e-mail nem a senha provisória entram aqui
+  "criar-dona": Object.freeze({}),
   // só o veredito: o e-mail NUNCA entra aqui
   "primeira-admin": Object.freeze({}),
   // só o veredito: nem o id da dona entra aqui
@@ -1390,6 +1410,7 @@ const PASSOS_QUE_ESCREVEM = Object.freeze([
   "segredos",
   "functions",
   "login",
+  "criar-dona",
   "primeira-admin",
   "definir-dono",
   "trocar-dono",
@@ -2310,6 +2331,53 @@ async function passoLogin(pedido, d) {
     resultado(veredito, resumoDoB4(linhas)),
     repetir,
   );
+}
+
+// ─── criar-dona ─────────────────────────────────────────────────────────────
+
+/** A tela do dono: o ÚNICO lugar onde a senha provisória aparece. É o stderr
+ * de um terminal interativo (stdin e stderr em terminal): com `2>`, `|` ou
+ * entrada redirecionada o passo para antes de criar. O stdout (`d.saida.out`,
+ * que se captura com facilidade) nunca leva a senha. */
+export function telaDoDonoReal() {
+  return {
+    get interativa() {
+      return process.stdin.isTTY === true && process.stderr.isTTY === true;
+    },
+    escrever: (texto) => {
+      process.stderr.write(texto);
+    },
+  };
+}
+
+const NAO_REPETIR_A_DONA =
+  "Não repita criar-dona se a conta já foi criada: ele recusa (a conta existe) e nada é alterado. Siga para primeira-admin.";
+
+async function passoCriarDona(pedido, d) {
+  const { slug } = pedido;
+  const pre = await preDoDono(d, slug, "", "criar-dona");
+  if (pre.r) return pre.r;
+  const { gestao } = contexto(pedido, d);
+  const jaCriadaAntes =
+    (await d.estado.ler(slug))?.passos?.["criar-dona"]?.veredito === SIM;
+  const r = await criarDona({
+    gestao,
+    ref: pre.ref,
+    slug,
+    lerEntrada: (pergunta) => d.lerEntrada(pergunta),
+    fetch: d.fetch,
+    aleatorio: d.aleatorio,
+    gerarSenha: d.gerarSenha,
+    tela: d.telaDoDono,
+    mascarar: mascararEmail,
+    jaCriadaAntes,
+  });
+  const veredito = VEREDITOS.has(r?.veredito) ? r.veredito : INCERTO;
+  const final = resultado(veredito, String(r?.mensagem ?? ""));
+  // recusa sem efeito (conta existente, e-mails diferentes, chave ilegível...)
+  // nunca mexe no estado: um SIM de antes não pode virar NÃO
+  if (r?.mudou !== true) return final;
+  return await fecharPasso(d, slug, "criar-dona", final, NAO_REPETIR_A_DONA);
 }
 
 // ─── primeira-admin ─────────────────────────────────────────────────────────
@@ -4110,6 +4178,15 @@ async function ensaio(pedido, d) {
       `${ENSAIO} leria store_config id = 1 (só leitura); com o domínio vazio, mandaria UM UPDATE que só grava ${dominioDaLoja(slug)} se continuar vazio, e releria. Domínio igual = SIM sem gravar; outro domínio = NÃO, sem sobrescrever.`,
     );
   }
+  if (passo === "criar-dona") {
+    // nem o e-mail é pedido: sem --aplicar não há o que fazer com ele
+    const pre = await preDoDono(d, slug, `${ENSAIO} `, "criar-dona");
+    if (pre.r) return pre.r;
+    return resultado(
+      INCERTO,
+      `${ENSAIO} exigiria um terminal interativo, pediria o e-mail da dona DUAS vezes pela entrada (divergente = NÃO) e leria (só leitura) se o projeto ${pre.ref} já tem conta com esse e-mail (se tiver, PARA sem alterar nada); depois leria a chave de serviço da loja pela autorização da org (só na memória), criaria a conta JÁ CONFIRMADA no Auth da loja com uma senha provisória forte, conferiria por releitura e mostraria a senha UMA vez, só na tela, dentro do texto pronto do WhatsApp (nunca na saída, no estado nem em log).`,
+    );
+  }
   if (passo === "primeira-admin") {
     // nem o e-mail é pedido: sem --aplicar não há o que fazer com ele
     if (passos.banco?.veredito !== SIM)
@@ -4182,6 +4259,7 @@ const EXECUTORES = Object.freeze({
   segredos: passoSegredos,
   functions: passoFunctions,
   login: passoLogin,
+  "criar-dona": passoCriarDona,
   "primeira-admin": passoPrimeiraAdmin,
   "definir-dono": passoDefinirDono,
   "trocar-dono": passoTrocarDono,
@@ -4225,6 +4303,7 @@ function completar(deps) {
     pasta: pastaPadraoDoCofreDoBanco(),
   });
   d.estado ??= criarEstadoEmArquivo();
+  d.telaDoDono ??= telaDoDonoReal();
   d.git ??= gitReal();
   // d.baixarFuncao fica SEM padrão aqui: sem ele, o functions-da-loja nunca
   // dá uma function no ar como igual ao commit (republica com --aplicar;
