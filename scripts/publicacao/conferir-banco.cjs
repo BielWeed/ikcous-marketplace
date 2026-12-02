@@ -4122,6 +4122,17 @@ const ROL_DA_246 = [
   "get_segmented_push_count: EXECUTE authenticated e service_role, sem PUBLIC ou anon",
 ];
 
+// Lote 247 (20261694000000, o banco diz o seu nivel: nasce public.nivel_do_banco(), o maior numero de migration do ledger, lido pelo
+// porteiro com a chave publica). Somente catalogo: nenhuma le linha do ledger e nenhuma chama a funcao. A 247a espera a funcao com o
+// corpo desta (md5), os atributos e a ACL; a 247b, a funcao AUSENTE (ou com o corpo desta, reaplicacao). Rol de 5, o mesmo nas duas.
+const ROL_DA_247 = [
+  "controle: funcoes de public visiveis a este papel",
+  "nivel_do_banco: corpo exato (md5)",
+  "nivel_do_banco: assinatura e atributos conhecidos (plpgsql, SECURITY DEFINER, STABLE, search_path vazio, bigint, uma so)",
+  "nivel_do_banco: EXECUTE anon e authenticated, sem PUBLIC nem service_role",
+  "o ledger supabase_migrations.schema_migrations tem a coluna version em texto",
+];
+
 const ROL_FECHADO_POR_CONSULTA = {
   "234a-conferir-visitante-sem-confirmacao-vence-aplicado": ROL_DA_234,
   "234b-antes-visitante-sem-confirmacao-vence-base-vigente": ROL_DA_234,
@@ -4170,6 +4181,8 @@ const ROL_FECHADO_POR_CONSULTA = {
     ...ROL_DA_246,
     "inscricoes push de contas com papel de equipe em profiles nesta loja (saem das campanhas)",
   ],
+  "247a-conferir-o-banco-diz-o-seu-nivel-aplicado": ROL_DA_247,
+  "247b-antes-o-banco-diz-o-seu-nivel-ausente": ROL_DA_247,
   "230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado": ROL_DA_230,
   "230b-antes-o-estorno-concluido-avisa-a-cliente-base-vigente": ROL_DA_230,
   "232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado":
