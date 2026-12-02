@@ -198,13 +198,35 @@ Cada item abaixo é uma armadilha que o Supabase **não avisa**, porque ela é d
   (`supabase/functions/reconciliar-pagamentos/index.ts:1593-1630`). Efeito no **Caminho 1**: um pedido de
   estorno que estava **pendente no backup** e foi **concluído na lacuna** volta como pendente, e a rotina
   **tenta de novo sozinha**, assim que a loja volta. Há **duas proteções**, lidas no código (não vistas
-  rodando): (1) a chave de idempotência enviada ao Mercado Pago é o próprio `order_refunds.id`
-  (`supabase/functions/_shared/estorno.ts:540`), então repetir o pedido com a mesma chave não paga duas
-  vezes; **mas essa chave só vale 24 horas no Mercado Pago** (`_shared/estorno.ts:2001-2005`); (2) antes de
-  pedir, a rotina lê da order os reembolsos que o Mercado Pago já fez e não pede o que já saiu
-  (`reconciliar-pagamentos/index.ts:1665-1673`; no reenvio, `_shared/estorno.ts:1998-2010`). Por isso, com
-  lacuna maior que 24 horas, quem segura é a proteção (2). Nada disso repõe um estorno que **nasceu depois
-  do backup**: a linha nem existe no banco restaurado, e a rotina não a conhece.
+  rodando), e **nenhuma cobre todos os casos**:
+  - (1) a chave de idempotência enviada ao Mercado Pago é o próprio `order_refunds.id`
+    (`supabase/functions/_shared/estorno.ts:540`), então repetir o pedido com a mesma chave não paga duas
+    vezes; **mas essa chave só vale 24 horas no Mercado Pago**, contadas do pedido original
+    (`_shared/estorno.ts:2001-2005`).
+  - (2) a rotina lê da order os reembolsos que o Mercado Pago já fez e não pede o que já saiu
+    (`reconciliar-pagamentos/index.ts:1665-1673`; no executor, `_shared/estorno.ts:2144-2180`).
+    **Ela só roda para pagamento com número no formato "order"**: o código a põe dentro de
+    `if (!idEhClassico(...))`, e `idEhClassico` quer dizer "só dígitos"
+    (`supabase/functions/_shared/mercadopago.ts:116-118`). Vale para pagamentos feitos pela Orders API
+    (todo PIX e cartão desde 26/09/2026, segundo a coordenação do projeto; **a data eu não verifiquei**).
+    **Num pagamento antigo, de número só com dígitos, a proteção (2) não existe.**
+  - A conferência que o código faz antes de **reenviar** (`_shared/estorno.ts:1998-2010`, chamada em
+    `:2132`) só vale para linha que **já teve envio**: carimbo de POST autorizado, id do Mercado Pago ou
+    `tentativas > 1` (`:191-197` e `:215-217`). Uma linha que **nunca tinha sido enviada** no backup **não
+    é conferida** antes do primeiro envio.
+  - **O cenário que escapa** *(lido, não visto)*: pagamento **antigo** (número só com dígitos), devolução
+    **parcial** em `solicitado` no backup (sem carimbo, `tentativas` 0), **concluída na lacuna** há mais de
+    24 horas. Depois de restaurar, a rotina marca `tentativas = 1`, a linha "nunca teve envio", nada é
+    conferido e o pedido de devolução sai com uma chave que o Mercado Pago já esqueceu: **devolução em
+    dobro**. Alcance estreito, mas é dinheiro.
+  - **A autorização antes do envio também não segura esse caso.** A função `autorizar_post_do_estorno`
+    (versão vigente: `supabase/migrations/20261241000000_o_reembolso_em_duvida_prende_o_saldo.sql:711-799`)
+    calcula o saldo só com o banco restaurado, `total − valor_estornado − outras linhas em voo` (`:772`), e
+    **não pergunta ao Mercado Pago**. Como o `valor_estornado` restaurado não conhece a devolução feita na
+    lacuna, ela **aprova** (conclusão tirada de ler o SQL; **não rodei**).
+  - Por isso o Passo 1.4 manda **cruzar as linhas pendentes do banco restaurado com as saídas do Mercado
+    Pago antes de confiar na rotina**. Nada disso repõe um estorno que **nasceu depois do backup**: a
+    linha nem existe no banco restaurado, e a rotina não a conhece.
 
 **Conclusão:** depois de restaurar, **o passo de conferir o painel do Mercado Pago é obrigatório e
 manual, nos dois sentidos (o que entrou e o que saiu).** Ele está em [A lista dos pagamentos do período](#a-lista-dos-pagamentos-do-período--a-peça-mais-importante).
@@ -423,6 +445,11 @@ e o resultado é pagar duas vezes a mesma devolução.
      frase escrita ao lado** ("Mercado Pago: nenhuma devolução nem contestação entre T0 e T1").
    - **Não devolva de novo** nada que apareça nesta lista, e não mande o item para ninguém enviar: ele
      vai para o **grupo 4** da Parte 2.
+   - **Esta lista tem um segundo uso:** no Caminho 1, o programador a cruza (data, valor, referência;
+     **sem nome, e-mail nem CPF**) com os pedidos de devolução que ficaram **pendentes** no banco
+     restaurado, para que a rotina automática não os envie de novo
+     ([Passo 1.4](#passo-14--religar-a-manutenção-programador)). Por isso a **referência** de cada saída
+     importa: sem ela o cruzamento fica só por valor e horário.
 
 **Se aparecer diferente:**
 
@@ -479,11 +506,17 @@ mostrando `status` (os valores possíveis são `pending`, `processing`, `shippin
 número da etiqueta de frete comprada no Melhor Envio, mesma tabela:
 `supabase/migrations/20261080000000_a_etiqueta_do_envio_nasce_da_api.sql:50`).
 **Por que `shipping_label_id` entra, e `tracking_code` e `status` não bastam:** a compra da etiqueta grava
-**só** `shipping_label_id` no pedido (de vazio para preenchido) e **não muda o `status`**
-(`supabase/functions/melhor-envio-etiqueta/index.ts:3044-3048`); o `tracking_code` só chega depois, numa
-consulta de rastreio (`:2559-2568`). Se a etiqueta foi comprada na lacuna, o banco restaurado volta com
-`shipping_label_id` vazio e **nada mais** diferente: a lojista gera outra etiqueta e **paga o frete duas
-vezes**.
+`shipping_label_id` no pedido (de vazio para preenchido) e **não muda o `status`**
+(`supabase/functions/melhor-envio-etiqueta/index.ts:3044-3048`). O `tracking_code` **pode vir junto**, se o
+Melhor Envio já o tiver na geração (`:3304-3337`: a própria geração busca o rastreio e o grava se o
+pedido estiver sem nenhum), **ou só depois**, na consulta de rastreio (`:2559-2568`). Por isso a
+diferença que sempre existe é o `shipping_label_id`, e só ele garante o aviso. Se a etiqueta foi comprada
+na lacuna, o banco restaurado volta com `shipping_label_id` vazio: a lojista gera outra etiqueta e **paga
+o frete duas vezes**. **Cuidado com a leitura:** o `shipping_label_id` é gravado **antes** do pagamento
+da etiqueta, como trava contra compra dupla; se o Melhor Envio responde com clareza que não pagou, ele
+volta a vazio, e se a resposta é incerta ele **fica preenchido** (`:3035-3048`, `:3087-3112` e o
+cabeçalho, `:34-46`). Então "preenchido" quer dizer **"pode ter sido paga"**, não "foi paga": a
+conferência é no painel do Melhor Envio.
 **Não confie só na `updated_at`:** a função que muda o estado do pedido a carimba
 (`update_order_status_atomic`, `supabase/migrations/20260806000000_baseline_do_schema_vivo.sql:3466` e
 `:3528`), mas **não li todos os caminhos que mexem no pedido** *(não verificado)*. Por isso o programador
@@ -511,7 +544,8 @@ Depois ele cruza com a sua lista do Mercado Pago (Parte 1) e entrega **quatro gr
 4. **Estornado, contestado ou mudado de estado na lacuna: NÃO ENVIAR, NÃO ESTORNAR DE NOVO, o dono
    decide.** Entra aqui todo pedido que: (a) aparece na lista de saídas do Mercado Pago (Parte 1, passo 7)
    ou na Lista 2; (b) tem linha em `order_refunds` ou em `contestacoes_decisao_final` no banco de agora e
-   **não tem a mesma linha** no restaurado; (c) tem `status`, `payment_status`, `valor_estornado`,
+   **não tem a mesma linha** no restaurado; (b2) tem, no banco **restaurado**, linha de `order_refunds` em
+   `solicitado` ou `em_processamento` cuja saída **já aparece** no Mercado Pago (Passo 1.4); (c) tem `status`, `payment_status`, `valor_estornado`,
    `tracking_code` ou `shipping_label_id` **diferente** entre o banco de agora e o restaurado (por exemplo, "enviado" ou
    "cancelado" lá e "em preparo" aqui), **menos** quando a única diferença é "estava aguardando e foi
    pago" (isso é o grupo 2). **Pedido com etiqueta comprada na lacuna** (`shipping_label_id` preenchido no banco de agora e vazio no
@@ -520,8 +554,8 @@ Depois ele cruza com a sua lista do Mercado Pago (Parte 1) e entrega **quatro gr
    segunda, **cancelam a duplicada** *(o cancelamento e o reembolso do frete são regras do Melhor Envio:
    não visto)*. **Se um pedido cai no grupo 4 e em outro grupo, vale o 4:** nada de
    confirmar nem enviar até o dono decidir. Até o dono decidir, o pedido fica **parado**: ninguém o
-   despacha e ninguém devolve o valor. **O programador não grava nada para "consertar":** nem a linha do
-   estorno, nem o estado do pedido (decisão do dono, por um caminho da casa).
+   despacha e ninguém devolve o valor. **O programador não grava nada por conta própria para "consertar":** nem a linha do
+   estorno, nem o estado do pedido. O que for gravado é decisão do dono, **por um caminho da casa**.
 
 **Registro:** guarde a lista final **fora do repositório** (ela tem valor e horário de cliente real).
 
@@ -646,6 +680,31 @@ ligado). O projeto **fica inacessível** durante a operação (`Backups`, docume
 
 O banco voltou ao que era no backup, então a manutenção do Passo 0.2 **foi desfeita**.
 **PEÇA AO PROGRAMADOR:** ligar `store_config.manutencao = true` de novo e provar com a vitrine.
+
+**Logo em seguida, no mesmo passo: os estornos pendentes do banco restaurado (programador, só
+leitura).** O "despertador" volta junto com o banco, e a fila de estornos pendentes roda **na primeira
+passada** (de 10 em 10 minutos), sem esperar a loja abrir e sem olhar a manutenção (item A, "dinheiro
+que SAIU"). Então, **o mais cedo possível depois do Passo 1.3**, e **antes de reabrir a loja**:
+
+1. O programador lista as linhas de `order_refunds` do banco **restaurado** com `status` `solicitado` ou
+   `em_processamento` e `solicitado_por` diferente de `sistema` (a rotina ignora as `sistema`), mostrando
+   `id`, `order_id`, `amount`, `created_at`, `tentativas`, `post_autorizado_em` (vazio ou preenchido) e
+   `mp_refund_id` (vazio ou preenchido). **Sem nome, e-mail nem CPF.** (Colunas:
+   `supabase/migrations/2026110000000_o_estorno_nasce_no_ledger.sql:53-70`;
+   `post_autorizado_em` e `criada_sob_autorizacao`:
+   `supabase/migrations/20261196000000_a_contestacao_decide_sob_a_trava_do_pedido.sql:342` e `:350`.)
+2. Cruza com a **lista de saídas do Mercado Pago** (Parte 1, passo 7): data, valor e referência.
+3. **Linha cuja saída já aparece no Mercado Pago = grupo 4.** O dono decide; o programador conclui a
+   linha **com ele**, pelo caminho da casa (a função `concluir_estorno`, que o código usa para concluir:
+   `supabase/migrations/20261689000000_a_devolucao_em_duas_partes_fecha_o_pedido.sql:152`; **não li o corpo
+   dela**), **nunca editando a linha à mão e nunca deixando a rotina reenviar**.
+4. **A janela de risco existe e este roteiro não a fecha.** A rotina pode rodar **antes** de a lista ficar
+   pronta. Eu **não achei, no código, uma forma de segurar a rotina nessa janela sem escrever no banco**
+   *(não visto)*. Como segurar é decisão técnica do programador com o dono, e uma lacuna do código vira
+   tarefa separada, **não é passo do dono**. Se a lojista disser que **não** havia devolução pendente no
+   backup, o risco é menor (só linhas pendentes entram nessa fila).
+- **Deu certo se:** o programador entrega a lista (mesmo vazia, com a frase escrita) e cada linha que já
+  saiu no Mercado Pago está no grupo 4, **antes** de o dono liberar a reabertura.
 
 ### Passo 1.5 — Migrations (programador)
 
@@ -1149,7 +1208,9 @@ confere no painel). Antes de desfazer, o programador anota os add-ons do projeto
       tem pedido".
 - [ ] **Estornados, contestados ou mudados na lacuna (o que SAIU, grupo 4):** a lista de saídas do
       Mercado Pago (Parte 1, passo 7, **mesmo vazia, com a frase escrita**) e a comparação do programador
-      entre o banco de agora e o restaurado (Parte 2) foram feitas, e **o dono decidiu** o que fazer com
+      entre o banco de agora e o restaurado (Parte 2) foram feitas, **no Caminho 1 o programador cruzou
+      as linhas pendentes de `order_refunds` do banco restaurado com essas saídas** (Passo 1.4), e **o dono
+      decidiu** o que fazer com
       cada pedido do grupo 4. Até lá, **nenhum** deles foi enviado nem estornado de novo, e **a lojista
       confirma por escrito** que não despachou nenhum.
 - [ ] **Reconciliação:** a saúde da loja diz que rodou nos últimos 15 minutos (item E).
@@ -1220,7 +1281,11 @@ depois da reabertura é **acompanhado pelo programador**, até virar "pago".
   banco voltar no tempo (inferência do código); se todo caminho que muda um pedido carimba `updated_at`
   (só li a função `update_order_status_atomic`); se a inscrição nova da administradora de fato grava uma
   linha nova em `push_subscriptions` (só li a criação da tabela); e o texto real do relatório do `segredos-da-loja` num banco restaurado (lido no
-  código, nunca rodado). **Nenhuma consulta SQL foi escrita nem rodada**: este roteiro só diz o que
+  código, nunca rodado); se a conferência "só dígitos" do estorno (`idEhClassico`) cobre **todos** os
+  pagamentos antigos e desde quando a Orders API vale para todo PIX e cartão (a data de 26/09/2026 é da
+  coordenação, não conferi); se existe forma de segurar a fila de estornos na janela entre a restauração e
+  a lista do Passo 1.4 **sem escrever no banco**; e o corpo da função `concluir_estorno` (só li onde ela
+  nasce). **Nenhuma consulta SQL foi escrita nem rodada**: este roteiro só diz o que
   listar.
 - **Ensaio pendente:** o próprio `COFRE-DAS-LOJAS.md` diz que **a restauração completa num projeto
   novo ainda não foi ensaiada**. Este roteiro também não. **Primeiro ensaio: sempre num projeto
