@@ -1,0 +1,79 @@
+# Situação da frota: um QUADRO (tabela no resumo do run) de quais lojas estão
+# com o front ATRÁS, EM DIA ou SEM RESPOSTA / FORA DO AR POR DECISÃO, em 1 a 3
+# minutos e sem o PC do dono. Só LEITURA: abre /version.json e / de cada
+# endereço da lista de reserva da política, com a mesma sonda do workflow
+# "Conferir frota" (scripts/frota/conferir-frota.mjs); a lógica do quadro mora
+# em scripts/frota/situacao-da-frota.mjs.
+#
+# INFORMATIVO: este quadro NÃO libera release; o portão de release é outro.
+# Ele não importa nem chama o portão de publicação e nunca falha por loja
+# atrás: só falha se não conseguir ler a lista de lojas.
+#
+# ONDE CLICAR: Actions -> "Situação da frota" -> Run workflow. O campo `sha` é
+# opcional (SHA completo, 40 hex): com ele "atrás" = diferente desse SHA; sem
+# ele, "atrás" = diferente do que a loja IKCOUS (o canário) serve agora, e por
+# isso o quadro NÃO detecta frota inteira velha (o canário velho deixa todos
+# "em dia"). Para ter certeza de uma release, informe o `sha`.
+#
+# O QUE NÃO CONFERE: banco de cada loja, edge functions e a tela do celular do
+# cliente (service worker). Endereço fora da lista de reserva também não entra
+# (aqui não há --vercel: o CLI da Vercel só existe na máquina do dono). Tudo
+# isso vem escrito no fim do quadro.
+#
+# SEM AGENDAMENTO: não há `schedule:` de propósito (cada rodada gasta minutos
+# do plano do repositório privado, e o quadro é para olhar sob demanda).
+#
+# SEGURANÇA: nenhum segredo, nenhuma escrita (contents: read), nada instalado
+# (sem npm). A entrada chega ao shell por variável de ambiente, nunca
+# interpolada no script. Ações fixadas por SHA (mesmos pins dos outros
+# workflows do repositório).
+name: Situação da frota
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "SHA completo (40 hex) da release de referência (opcional; sem ele vale o que a loja IKCOUS serve)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: situacao-da-frota
+  cancel-in-progress: false
+
+jobs:
+  situacao:
+    name: Quadro da situação da frota
+    runs-on: ubuntu-latest
+    # A lista de reserva é curta (poucos endereços); 15 min cobrem folgado até
+    # endereços que não respondem (cada um custa ~52 s por vaga, 6 vagas).
+    timeout-minutes: 15
+    steps:
+      - name: Valida o SHA (se informado) antes de qualquer requisição
+        env:
+          SHA: ${{ inputs.sha }}
+        run: |
+          if [ -n "${SHA//[[:space:]]/}" ] && ! [[ "$SHA" =~ ^[a-fA-F0-9]{40}$ ]]; then
+            echo "::error::sha, se informado, precisa ter exatamente 40 caracteres hexadecimais"; exit 1
+          fi
+
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "20"
+
+      - name: Monta o quadro
+        env:
+          SHA: ${{ inputs.sha }}
+        run: |
+          args=()
+          if [ -n "${SHA//[[:space:]]/}" ]; then
+            args+=(--sha "$SHA")
+          fi
+          node scripts/frota/situacao-da-frota.mjs "${args[@]}"
