@@ -4,6 +4,9 @@ import type { Order } from "@/types";
 const HORA_MS = 60 * 60 * 1000;
 const JANELA_MS = 72 * HORA_MS;
 export const LIMITE_DE_VAGAS_DE_VISITANTE = 10;
+// Pedido de CONTA (user_id não nulo) na entrega/retirada que a lojista não
+// aceitou: o banco o cancela em 7 dias (migration 1703); o de visitante, em 72 h.
+export const DIAS_PARA_VENCER_PEDIDO_DE_CONTA = 7;
 
 type PedidoParaVaga = Pick<Order, "userId" | "status" | "createdAt"> & {
   paymentMethod: Order["paymentMethod"] | null;
