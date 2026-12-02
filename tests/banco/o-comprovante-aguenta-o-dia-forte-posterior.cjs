@@ -51,6 +51,7 @@ const ler = (arquivo) =>
 
 /** Desfaz a 20261700000000 na transação aberta, se o corpo dela está no ar; repetir é no-op. Devolve true se desfez. */
 async function desfazerOComprovanteAguentaODiaForteNaTransacao(c) {
+  // eslint-disable-next-line security/detect-object-injection -- a chave e' a constante fechada ASSINATURA_CONFIRMACAO, nunca entrada de fora
   const [, novoConfirmacao] = CORPOS[ASSINATURA_CONFIRMACAO];
   if (
     (await c.query(hashVivo, [ASSINATURA_CONFIRMACAO])).rows[0]?.h !==

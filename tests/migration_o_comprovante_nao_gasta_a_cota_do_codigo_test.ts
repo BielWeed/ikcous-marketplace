@@ -151,7 +151,10 @@ Deno.test("fichas conferem hashes da migration, do rollback e do codigo inaltera
         ([funcao, definicao]) =>
           [
             funcao,
-            [hash(definicao), ...(sucessoraDa1700[funcao] ? [sucessoraDa1700[funcao]] : [])].sort(),
+            [
+              hash(definicao),
+              ...(sucessoraDa1700[funcao] ? [sucessoraDa1700[funcao]] : []),
+            ].sort(),
           ] as const,
       ),
     ];

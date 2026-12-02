@@ -456,7 +456,10 @@ const VERIFICACOES = {
     {
       funcao: "teto_diario_do_comprovante_na_loja",
       esperado: [
-        { texto: "v_teto_do_comprovante_na_loja CONSTANT integer := 150;", vezes: 1 },
+        {
+          texto: "v_teto_do_comprovante_na_loja CONSTANT integer := 150;",
+          vezes: 1,
+        },
         { texto: "RETURN v_teto_do_comprovante_na_loja;", vezes: 1 },
       ],
     },
@@ -469,7 +472,8 @@ const VERIFICACOES = {
           vezes: 1,
         },
         {
-          texto: "CASE WHEN v_pago THEN NULL ELSE v_teto_do_comprovante_na_loja END",
+          texto:
+            "CASE WHEN v_pago THEN NULL ELSE v_teto_do_comprovante_na_loja END",
           vezes: 1,
         },
       ],
@@ -494,7 +498,8 @@ const VERIFICACOES = {
       esperado: [
         { texto: "WHERE c.chave = 'comprovante:loja'", vezes: 1 },
         {
-          texto: "RETURN v_soma >= public.teto_diario_do_comprovante_na_loja();",
+          texto:
+            "RETURN v_soma >= public.teto_diario_do_comprovante_na_loja();",
           vezes: 1,
         },
       ],
