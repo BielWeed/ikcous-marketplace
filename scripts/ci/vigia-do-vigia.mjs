@@ -134,7 +134,7 @@ export function decidir({ urlConfigurada, corpo, avisoArmado = false }) {
   } else if (estado === "sem_aparelho") {
     // Só chega aqui sem armar: o job não cobra o celular até o dono declarar que armou.
     aviso =
-      " O aviso ao celular ainda não foi armado (sem aparelho). Depois de ativar os avisos no painel da gestão, crie a variável do repositório GESTAO_AVISO_ARMADO com o valor 1 para que a perda do aparelho fique vermelha.";
+      " O aviso ao celular ainda não foi armado (sem aparelho). Depois de ativar os avisos no painel da gestão, no GitHub, em Settings > Secrets and variables > Actions > aba Variables > New repository variable, crie GESTAO_AVISO_ARMADO com o valor 1 para que a perda do aparelho fique vermelha.";
   }
   return verde(`Tudo certo: o vigia rodou há ${quanto(idade)}.${aviso}`);
 }

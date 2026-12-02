@@ -2321,8 +2321,16 @@ parcial). O ramo padrao do GitHub hoje e `claude/app-major-upgrade-wmc8x2` (nao 
 olha se o vigia do app de gestao esta vivo (ultima rodada com menos de 2 horas) e se o aviso ao
 celular do dono funciona, e fica vermelho se nao. Ele so liga com a variavel `GESTAO_URL_PUBLICA`
 preenchida (vazia, sai verde dizendo "desligado"); nao conferi se ela esta preenchida. Passo do
-dono, depois de ativar os avisos no painel da gestao no celular dele: criar a variavel do
-repositorio `GESTAO_AVISO_ARMADO` = `1`. Com ela, o estado `sem_inscricao` (celular trocado ou app
+dono, depois de ativar os avisos no painel da gestao no celular dele, armar o vigia assim:
+
+1. No GitHub, abra o repositorio `BielWeed/ikcous-marketplace`.
+2. Va em Settings > Secrets and variables > Actions.
+3. Abra a aba **Variables** e clique em **New repository variable**.
+4. Em Name, escreva `GESTAO_AVISO_ARMADO`; em Value, escreva `1`; clique em **Add variable**.
+
+Para desligar depois: apagar a variavel (mesma aba Variables, botao de lixeira ao lado dela).
+
+Com ela, o estado `sem_inscricao` (celular trocado ou app
 limpo: a gestao apaga a inscricao e nenhum alerta chega mais) fica **vermelho**; sem ela continua
 verde ("aviso ainda nao armado"), porque a gestao nao diz se ja houve aparelho antes. Rearmar:
 abrir o painel da gestao no celular e tocar para ativar os avisos.
