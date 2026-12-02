@@ -24,6 +24,7 @@ import { handler, htmlDoAvisoDePagamentoAtrasado } from "./index.ts";
 import { FakeTime } from "jsr:@std/testing@1.0.21/time";
 import {
   MOTIVO_LINHA_INCERTA,
+  MOTIVO_REEMBOLSO_DO_MP_SEM_REGISTRO,
   MOTIVO_REENVIO_SEM_CONSULTA,
   MOTIVO_SALDO_MUDOU_ANTES_DO_POST,
   MOTIVO_SALDO_NAO_COBRE_MAIS,
@@ -2349,6 +2350,94 @@ Deno.test("R8 - linha solicitado de pedido PIX (gateway_payment_id de ORDER) -> 
   assertEquals(mp.chamadas[1].chave, "r8");
   assertEquals(registro.chamadasConcluirEstorno.length, 1);
   assertEquals(registro.chamadasConcluirEstorno[0].args.p_refund_id, "r8");
+});
+
+// =============================================================================
+// R8-A1 — o robô liga a conferência dos reembolsos que o MP já fez (A1 da caça
+// de 02/12/2026, a "lacuna de reembolso"): a lojista devolveu R$ 40 no PAINEL do
+// MP e o aviso (webhook) ainda não chegou. Se o robô passasse ao executor só o
+// id da transação (`consultarTransacaoDaOrder`), o POST de R$ 40 sairia: R$ 80.
+// =============================================================================
+
+function cenarioDeOrderComReembolsoDoPainel(valorDoPainel: string) {
+  const registro = {
+    chamadasConfirmar: [] as Array<{ args: Record<string, unknown> }>,
+    chamouCandidatos: false,
+    chamadasConcluirEstorno: [] as Array<{ args: Record<string, unknown> }>,
+    atualizacoesOrderRefunds: [] as Array<
+      { id: string; valores: Record<string, unknown>; statusFiltro: string[] }
+    >,
+  };
+  const pedido = pedidoFrescoPara({
+    gateway_payment_id: "ORD01ABCDEFOLUIMWQKDXYZ01",
+    total: 100,
+    valor_estornado: 0,
+  });
+  const supabase = clienteFalso({
+    candidatos: [],
+    registro,
+    refundsPendentes: [
+      { id: "r8a", order_id: pedido.id, amount: 40, status: "solicitado", tentativas: 0, mp_refund_id: null },
+    ],
+    resolverPedidoFresco: (orderId) => (orderId === pedido.id ? pedido : null),
+  });
+  const mp = fetchDubleReconciliacao([
+    {
+      metodo: "GET",
+      trecho: "/v1/orders/ORD01ABCDEFOLUIMWQKDXYZ01",
+      status: 200,
+      corpo: {
+        id: "ORD01ABCDEFOLUIMWQKDXYZ01",
+        status: "processed",
+        status_detail: "partially_refunded",
+        transactions: {
+          payments: [{ id: "PAY_X", status: "processed" }],
+          refunds: [{ id: "REF-PAINEL", transaction_id: "PAY_X", amount: valorDoPainel, status: "processed" }],
+        },
+      },
+    },
+    {
+      metodo: "POST",
+      trecho: "/v1/orders/ORD01ABCDEFOLUIMWQKDXYZ01/refund",
+      status: 201,
+      corpo: { id: "REFUND_NOVO", status: "refunded" },
+    },
+  ]);
+  return { registro, supabase, mp };
+}
+
+Deno.test("R8-A1 - robô: linha solicitado de PIX com R$ 40 já devolvidos no painel do MP e o ledger em R$ 0 -> ZERO POST, adiada, a tentativa NÃO conta", async () => {
+  const { registro, supabase, mp } = cenarioDeOrderComReembolsoDoPainel("40.00");
+
+  const resposta = await handler(requisicaoComSegredo(SEGREDO), { supabase, fetchImpl: mp.f });
+  const corpo = await resposta.json();
+
+  assertEquals(resposta.status, 200);
+  assertEquals(corpo.estornos, { vistos: 1, concluidos: 0, adiados: 1, falhos: 0 });
+  assertEquals(mp.chamadas.map((c) => c.metodo), ["GET"], "só a consulta da order: nenhum POST de reembolso");
+  assertEquals(registro.chamadasConcluirEstorno.length, 0);
+  assertEquals(
+    registro.atualizacoesOrderRefunds.some((a) => a.id === "r8a" && a.valores.ultimo_erro === MOTIVO_REEMBOLSO_DO_MP_SEM_REGISTRO),
+    true,
+    "o motivo leigo vai para a linha",
+  );
+  // A marca deste ciclo (tentativas 1) é desfeita: nada saiu, a linha não anda para o teto.
+  const desfeito = registro.atualizacoesOrderRefunds.find(
+    (a) => a.id === "r8a" && "tentativas" in a.valores && !("status" in a.valores) && !("ultimo_erro" in a.valores),
+  );
+  assertEquals(desfeito?.valores, { tentativas: 0 });
+});
+
+Deno.test("R8-A1b - robô: R$ 70 já devolvidos no painel + R$ 40 passam do total -> `recusado` da casa, ZERO POST", async () => {
+  const { registro, supabase, mp } = cenarioDeOrderComReembolsoDoPainel("70.00");
+
+  const corpo = await (await handler(requisicaoComSegredo(SEGREDO), { supabase, fetchImpl: mp.f })).json();
+
+  assertEquals(corpo.estornos, { vistos: 1, concluidos: 0, adiados: 0, falhos: 1 });
+  assertEquals(mp.chamadas.map((c) => c.metodo), ["GET"]);
+  const terminal = registro.atualizacoesOrderRefunds.find((a) => a.id === "r8a" && a.valores.status === "recusado");
+  assertEquals(terminal?.valores.ultimo_erro, MOTIVO_SALDO_NAO_COBRE_MAIS);
+  assertEquals((terminal as { filtroIs?: unknown } | undefined)?.filtroIs, ["post_autorizado_em", null]);
 });
 
 // =============================================================================
