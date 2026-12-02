@@ -110,6 +110,7 @@ function corposDeFuncao(sql) {
     .replace(/\r\n/g, "\n")
     .replace(/^-- INICIO DO ROLLBACK\n[\s\S]*?^-- FIM DO ROLLBACK/gm, "");
   const corpos = new Map();
+  const deCabecalhoEmComentario = new Map();
   // Literais dentro da função de propósito: `new RegExp` acorda o
   // security/detect-non-literal-regexp, e um literal reavaliado a cada chamada
   // já nasce com `lastIndex` zerado.
@@ -128,18 +129,36 @@ function corposDeFuncao(sql) {
       const fim = texto.indexOf(abre[0], inicio);
       if (fim !== -1) {
         const lista = corpos.get(cabecalho[1]) ?? [];
+        const deComentario = deCabecalhoEmComentario.get(cabecalho[1]) ?? [];
         // Do CABEÇALHO até o fechamento da dollar-quote — o mesmo recorte que
         // `pg_get_functiondef` devolve, e que é o que a ferramenta compara.
         // Ver o comentário de corpoDaMigration: medir só o miolo faria esta
         // régua discordar da ferramenta em marcador que toca a assinatura.
         lista.push(texto.slice(cabecalho.index, fim + abre[0].length));
         corpos.set(cabecalho[1], lista);
+        // O cabecalho dessa "definicao" esta numa linha de COMENTARIO (`--`)? Entao e' prosa da migration, nao codigo.
+        const inicioDaLinha = texto.lastIndexOf("\n", cabecalho.index) + 1;
+        deComentario.push(
+          texto.slice(inicioDaLinha, cabecalho.index).includes("--"),
+        );
+        deCabecalhoEmComentario.set(cabecalho[1], deComentario);
         // Retoma DEPOIS do corpo: um `CREATE OR REPLACE FUNCTION` citado
         // dentro do próprio corpo não pode virar uma segunda definição.
         abertura.lastIndex = fim + abre[0].length;
       }
     }
     cabecalho = abertura.exec(texto);
+  }
+  // O cabecalho de uma migration descreve "CREATE OR REPLACE FUNCTION x()" em prosa (20261694000000, linha 17). A varredura acima toma a
+  // prosa por definicao e, se houver um bloco `$label$` antes do codigo (o pre-voo), o span da prosa fecha ANTES do CREATE de verdade,
+  // e a mesma funcao aparece duas vezes. Quando EXISTE uma definicao em codigo da mesma funcao, a de comentario e' descartada. Quando a
+  // prosa e' a unica "definicao" (20261163000000: o span dela engole o codigo), segue como antes: o mapa dessa entrada foi calibrado
+  // assim e nao e' esta varredura que o muda.
+  for (const [nome, lista] of corpos) {
+    const flags = deCabecalhoEmComentario.get(nome);
+    if (flags.some((deComentario) => !deComentario)) {
+      corpos.set(nome, lista.filter((_, i) => !flags[i]));
+    }
   }
   return corpos;
 }
@@ -263,6 +282,36 @@ $$;
 // divergiu" é indistinguível de um extrator que devolve corpo vazio (ou o
 // arquivo inteiro) para tudo.
 // --------------------------------------------------------------------------
+
+Deno.test("o extrator ignora CREATE FUNCTION citado em COMENTARIO fora de corpo (cabecalho de migration)", () => {
+  // O cabecalho de uma migration descreve "CREATE OR REPLACE FUNCTION x()" em prosa (20261694000000 faz isso na linha 17). Sem esta
+  // guarda o extrator conta a prosa como uma SEGUNDA definicao de x e o teste grande reprova uma migration correta: o que define uma
+  // funcao e' o CODIGO, nao o comentario que a descreve.
+  const sql = `-- Migration X
+--   2. CREATE OR REPLACE FUNCTION public.nova() RETURNS bigint: plpgsql, STABLE
+DO $preflight$
+BEGIN
+  PERFORM 1;
+END $preflight$;
+
+CREATE OR REPLACE FUNCTION public.nova()
+RETURNS bigint LANGUAGE plpgsql AS $nova$
+BEGIN
+  -- CREATE OR REPLACE FUNCTION public.nova() citado dentro do corpo
+  RETURN 1;
+END;
+$nova$;
+`;
+  const corpos = corposDeFuncao(sql);
+  assertEquals([...corpos.keys()], ["nova"]);
+  assertEquals(corpos.get("nova").length, 1);
+  // E a unica definicao e' a de CODIGO, com o corpo dela (nao o do bloco de pre-voo).
+  assertStringIncludes(corpos.get("nova")[0], "RETURN 1;");
+  assert(
+    !corpos.get("nova")[0].includes("PERFORM 1;"),
+    "o extrator tomou o bloco de pre-voo como corpo da funcao",
+  );
+});
 
 Deno.test("o extrator de corpo entende os dollar-quotes do Postgres", async (t) => {
   const sintetico = corposDeFuncao(SQL_SINTETICO);
