@@ -2450,6 +2450,8 @@ Deno.test("sondarEndereco: as amostras de '/' vao com Sec-Fetch-Dest: document e
     assertEquals(p.headers, {
       "sec-fetch-dest": "document",
       "sec-fetch-mode": "navigate",
+      // Sinal para o contador de visitas ignorar a sonda (02/12/2026).
+      "x-purpose": "preview",
     });
   assertEquals(
     pedidos.find((p) => p.caminho === "/version.json")?.headers,
