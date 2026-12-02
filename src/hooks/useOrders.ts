@@ -6142,12 +6142,13 @@ export function useOrders(
       //
       // Agora quem envia é a edge function, e ela responde. `true` aqui passa
       // a significar "o e-mail saiu", que é o que a tela sempre afirmou.
-      // Sem prometer "minutos": o teto de envios (5 por pedido, 10 por
-      // e-mail, 40 por loja, em janela de 24 h) volta da edge como a mesma
+      // Sem prometer "minutos": o teto de envios (2 por pedido de visitante,
+      // 5 por pedido de conta, 10 por e-mail, 40 por loja, em janela de 24 h;
+      // migration 20261680000000) volta da edge como a mesma
       // falha de uma pane de e-mail, e a tela não os distingue. Tentar de novo
       // em minutos não resolve o teto, que pode durar até 24 horas.
       const NAO_ENVIOU =
-        "Não conseguimos enviar seu código agora. Tente de novo mais tarde. Se já pediu vários códigos hoje, o limite do dia pode levar até 24 horas para liberar: fale com a loja.";
+        "Não conseguimos enviar seu código agora. Tente de novo mais tarde, sem pressa: um pedido feito sem conta tem só 2 envios por dia, e uma falha como esta pode ter gastado um deles. Se já usou os envios de hoje, o limite do dia pode levar até 24 horas para liberar: fale com a loja.";
       // Mensagem única para "pedido não existe", "e-mail não bate" e
       // "fragmento curto demais": distinguir os três diria a quem está
       // adivinhando qual metade ele já acertou (AUTH-010, #118).
