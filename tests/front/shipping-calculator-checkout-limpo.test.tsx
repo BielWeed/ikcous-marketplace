@@ -316,7 +316,8 @@ describe("ShippingCalculator — PASSO A2: Entrega e frete mais limpa no checkou
     expect(verOutras?.className).not.toContain("text-zinc-400");
     expect(verOutras?.className).not.toContain("text-[10px]");
 
-    // Carrinho: o botão antigo, intocado.
+    // Carrinho: o botão antigo no tamanho e no alvo; só a cor passou a
+    // medir 4,5:1 (caça de acessibilidade 02/12/2026).
     act(() => {
       raiz.unmount();
     });
@@ -324,7 +325,8 @@ describe("ShippingCalculator — PASSO A2: Entrega e frete mais limpa no checkou
     await montar(undefined);
     const antigo = botaoDe("Ver outras opções");
     expect(antigo?.className).toContain("text-[10px]");
-    expect(antigo?.className).toContain("text-zinc-400");
+    expect(antigo?.className).toContain("text-zinc-600");
+    expect(antigo?.className).not.toContain("text-zinc-400");
   });
 
   it("CARRINHO (sem modoResumo) não muda: cartão marcado segue com a cor da marca e o cabeçalho segue 'Entrega para <apelido>'", async () => {

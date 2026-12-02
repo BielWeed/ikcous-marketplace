@@ -58,7 +58,7 @@ Quando a chave deixa de valer, o Mercado Pago recusa toda cobrança nova. Result
 | Quem | O que acontece |
 |---|---|
 | Cliente que tenta pagar | Vê "O pagamento pelo app está indisponível nesta loja agora. Fale com a loja para concluir o pedido." Nada é cobrado. |
-| Lojista | O painel dela **continua verde** ("Conectado!", com a data do último teste que ela mesma fez): o verde não é refeito sozinho. **Na loja cuja função publicada já tem a checagem da chave (#2358)**, depois de 3 rodadas seguidas recusadas (cerca de 30 min) os administradores recebem o push "Pagamento pelo app parado", no máximo 1 push entregue por dia (se não chegar a nenhum aparelho, tenta de novo a cada rodada; salvo se a gravação da confirmação falhar: aí a reserva vence em 2 min e a próxima rodada pode repetir, `aviso-ao-lojista.ts:139`). **Onde a checagem não está no ar, ninguém avisa.** `> ⚠ NÃO VERIFICADO no ar`. |
+| Lojista | O painel dela **continua verde** ("Conectado!", com a data do último teste que ela mesma fez) **só por 7 dias**: o verde não é refeito sozinho, e passados 7 dias a caixa vira cinza, com ícone de relógio e o texto "Testado em DD/MM; toque em Testar conexão para conferir de novo" (`MercadoPagoSection.tsx:220`, `:836-841`, `:1000`). **Na loja cuja função publicada já tem a checagem da chave (#2358)**, depois de 3 rodadas seguidas recusadas (cerca de 30 min) os administradores recebem o push "Pagamento pelo app parado", no máximo 1 push entregue por dia (se não chegar a nenhum aparelho, tenta de novo a cada rodada; salvo se a gravação da confirmação falhar: aí a reserva vence em 2 min e a próxima rodada pode repetir, `aviso-ao-lojista.ts:139`). **Onde a checagem não está no ar, ninguém avisa.** `> ⚠ NÃO VERIFICADO no ar`. |
 | Dono | O vigia da gestão é de **outro repositório** e não foi verificado aqui. Pelo código desta base, a etapa "pagamentos" da conferência fica com falha a cada rodada recusada, que é o sinal que o vigia lê (passo 3.4). `> ⚠ NÃO VERIFICADO aqui (outro repositório)`. |
 | Venda | Perdida até alguém agir. Com a checagem no ar: cerca de 30 min até o push à lojista, mais o tempo dela. Sem a checagem: por tempo indefinido, até alguém reclamar. |
 
@@ -76,7 +76,11 @@ Qualquer um destes sinais, na loja que reclama:
 - Os pedidos da loja pararam de chegar como pagos, e ficam em "aguardando" até expirar.
 - O painel de Ajustes > Mercado Pago mostra caixa verde "Conectado!" **mas** a cliente não paga.
   Isso **não** prova que está tudo certo: o verde é a lembrança do último teste manual, não uma
-  checagem de agora.
+  checagem de agora. Esse verde só dura 7 dias (`VALIDADE_DO_TESTE_MS`,
+  `MercadoPagoSection.tsx:220`): depois disso a caixa fica cinza, com ícone de relógio e "Testado em
+  DD/MM; toque em Testar conexão para conferir de novo" (`:836-841`, `:1000`); o "Último teste" sai
+  no fuso de São Paulo. **Pista:** "está cinza mas a lojista não mexeu em nada" = o cinza só diz
+  que o teste é antigo (passou de 7 dias); não diz se a chave ainda vale: toque em Testar conexão.
 
 O que a cliente vê, em detalhe (pelo código):
 
@@ -184,19 +188,39 @@ conferência roda a cada 10 minutos. Como ler:
 | Tudo nulo | A conferência nunca registrou nada nesta loja. |
 | "Última rodada" velha (mais de 60 minutos) | A conferência parou (outra causa, não é a chave). |
 | `degradado = true` e rodadas seguidas subindo | Alguma etapa está falhando. **Pode** ser chave recusada, **mas** a leitura pública **não diz qual etapa** (de propósito). |
-| `degradado = false` | **Não prova** que a chave está boa. A checagem roda mesmo com a fila de conferência vazia, mas só roda se sobrarem 17 s no orçamento da rodada, só pergunta a chave **da lojista** (a chave da plataforma não é perguntada e não marca nada; loja sem chave ou com chave ilegível também não é perguntada, mas essa já fica `degradado = true` pelo motivo "Credencial indisponível", abaixo) e "não sei" (tempo esgotado, 429, 5xx, rede) **não marca nada**. Além disso só vale onde a função publicada tem a #2358. |
+| `degradado = false` | **Não prova** que a chave está boa. A checagem roda mesmo com a fila de conferência vazia, mas só roda se sobrarem 17 s no orçamento da rodada, só pergunta a chave **da lojista** (a chave da plataforma não é perguntada e não marca nada; loja sem chave ou com chave ilegível também não é perguntada, mas em regra essa já fica `degradado = true` pelo motivo "Credencial indisponível", abaixo; a única exceção é a loja sem chave que não vende online, ver a regra exata logo depois da lista de motivos) e "não sei" (tempo esgotado, 429, 5xx, rede) **não marca nada**. Além disso só vale onde a função publicada tem a #2358. |
 
 A etapa "pagamentos" fica com falha por qualquer um destes motivos (o texto entre aspas é o que
 vai para a tabela e para os logs):
 
 - **a fila não pôde ser lida:** "Erro ao buscar candidatos." (`erroDaFilaDePagamentos`);
 - **a chave da loja não existe ou não decifra:** "Credencial do Mercado Pago indisponível."
-  (`erroDeCredencial`; ao consultar cada pedido sem chave, a consulta é pulada e conta como falha);
+  (`erroDeCredencial`; ao consultar cada pedido sem chave, a consulta é pulada e conta como falha;
+  **exceção** logo abaixo da lista);
 - **o Mercado Pago recusou a chave:** "O Mercado Pago recusou a chave da loja." (`TEXTO_DA_ETAPA`),
   só depois de 401/403 **duas vezes seguidas** na mesma rodada;
 - **todas as consultas ao Mercado Pago falharam** (com pedido na fila);
 - **qualquer consulta da fila falhou** (basta uma: `resumirEtapa` marca `ok: falhas === 0`), ou
 - **deu erro ao processar um pedido** (a exceção entra na mesma contagem de falhas).
+
+**Exceção à falta de chave (#2391, `reconciliar-pagamentos/index.ts:2152-2182`, variável
+`faltaDeChaveQueNaoSeAplica`; as condições `pagamento_online` e contestações estão em `:2164-2182`):** loja sem chave **não** fica sempre `degradado = true`. A falta de chave
+deixa de contar como falha (nas etapas "pagamentos", "estornos" e "contestacoes") só quando **tudo**
+isto vale ao mesmo tempo:
+
+- não há nenhuma chave, nem da lojista nem da plataforma: o motivo é `ambiente_sem_token`, e **não**
+  "chave que não decifra" (loja com chave ilegível continua `degradado = true`);
+- a fila de pagamentos veio sem erro e vazia (nenhum pedido verificado nem adiado por tempo);
+- a fila de estornos veio sem erro e vazia (nenhum estorno visto nem adiado por tempo);
+- a ficha da loja LÊ `pagamento_online = false` (ausente, ilegível, não booleana, leitura que lança ou
+  estoura o prazo: o alarme segue);
+- a contagem de contestações presas (`order_refunds` com `solicitado_por = 'sistema'` e
+  `status = 'em_processamento'`) é exatamente 0 (erro, prazo ou resposta ilegível: o alarme segue).
+
+Se **qualquer** uma falhar, vale o texto de sempre: "Credencial do Mercado Pago indisponível."
+(o texto nasce em `:1536`; `:2188` é onde a exceção o tira ou o deixa valer). Isso só tira a falta de chave; se outra etapa (por exemplo "cancelamentos") falhar,
+`degradado` continua `true` (`:2201`). Pedido esperando pagamento sem chave segue contando como falha
+de verdade.
 
 Qual etapa falhou só está na tabela, para o dono do banco, ou nos logs da função
 `reconciliar-pagamentos` (procure as frases do passo 3.2).
@@ -456,12 +480,17 @@ O que ela faz, pelo código:
 - **Não pausa** o pagamento por conta própria.
 - Só pergunta a chave da lojista (origem "lojista"). A chave da plataforma não é perguntada e não
   marca nada (`checagem-da-chave-mp.ts:242`). Loja sem chave ou com chave ilegível também não é
-  perguntada (`:237-240`), mas **já fica degradada** por outro caminho: sem token, a rodada põe
-  "Credencial do Mercado Pago indisponível." na etapa "pagamentos"
-  (`reconciliar-pagamentos/index.ts:1534` e `:2144`).
+  perguntada (`:237-240`), mas em regra **já fica degradada** por outro caminho: sem token, a rodada
+  põe "Credencial do Mercado Pago indisponível." na etapa "pagamentos"
+  (`reconciliar-pagamentos/index.ts:1536` e `:2193`). **Exceção (#2391,
+  `reconciliar-pagamentos/index.ts:2152-2182`):** com `ambiente_sem_token`, `pagamento_online = false`,
+  as filas de pagamentos e de estornos vazias e nenhuma contestação presa, a falta de chave não marca
+  falha e `degradado` fica `false` (regra completa no passo 3.1, logo depois da lista de motivos).
 - Só roda se sobrarem **17 segundos** do orçamento da rodada (perguntas 12 s + aviso 5 s); senão a
   rodada fica como era, sem checagem.
-- O **painel da lojista continua verde**: nada refaz o "Último teste" sozinho.
+- O **painel da lojista não é refeito**: nada refaz o "Último teste" sozinho. Ele fica verde por 7
+  dias; depois a caixa vira cinza (relógio, "Testado em DD/MM; toque em Testar conexão para conferir
+  de novo"), só por exibição, sem consultar o Mercado Pago (`MercadoPagoSection.tsx:220`, `:836-841`).
 
 O que muda neste roteiro:
 
