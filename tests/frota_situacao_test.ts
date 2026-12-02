@@ -28,6 +28,7 @@ import {
 import { lerPolitica } from "../scripts/frota/conferir-frota.mjs";
 import {
   AVISO_INFORMATIVO,
+  AVISO_NAO_LIDOS,
   classificarSituacao,
   escolherReferencia,
   limparTextoDaRede,
@@ -525,7 +526,10 @@ Deno.test("main: escreve o mesmo quadro em stdout e no GITHUB_STEP_SUMMARY, e re
     const gravado = await Deno.readTextFile(resumo);
     assertEquals(a.codigo, 0);
     assertStringIncludes(gravado, AVISO_INFORMATIVO);
-    assertEquals(gravado.trim(), a.saida.trim());
+    // o resumo é o quadro; o stdout é o quadro + o aviso fixo de NÃO LIDOS
+    // (o mundo base tem um endereço morto), que NÃO vai para o resumo
+    assertEquals(gravado.trim(), a.saida.replace(AVISO_NAO_LIDOS, "").trim());
+    assert(!gravado.includes("::warning::"));
     // segunda rodada: mesma saída
     const resumo2 = join(dir, "resumo2.md");
     const b = await rodarMain([], deps, { GITHUB_STEP_SUMMARY: resumo2 });
@@ -768,11 +772,18 @@ Deno.test("texto hostil vindo da rede não chega cru ao resumo nem ao stdout (ve
     );
     assertEquals(r.codigo, 0);
     const gravado = await Deno.readTextFile(resumo);
-    assertLimpo(r.saida, "stdout");
+    // A única linha com "::" que o stdout pode ter é o aviso FIXO de NÃO LIDOS
+    // (texto nosso, exatamente uma vez, e nunca no resumo do run).
+    const linhasDoLog = r.saida.split("\n");
+    assertEquals(linhasDoLog.filter((l) => l === AVISO_NAO_LIDOS).length, 1);
+    const saidaSemAviso = linhasDoLog
+      .filter((l) => l !== AVISO_NAO_LIDOS)
+      .join("\n");
+    assertLimpo(saidaSemAviso, "stdout");
     assertLimpo(gravado, "resumo");
     assertLimpo(r.erro, "stderr");
     // cada linha do que foi pro log começa com texto nosso, nunca com "::"
-    for (const linha of r.saida.split("\n"))
+    for (const linha of saidaSemAviso.split("\n"))
       assert(!linha.trimStart().startsWith("::"), linha);
     // o "Front" do codeVersion hostil é "?" e a linha continua sendo uma linha de tabela
     const linhaSavy = r.saida.split("\n").find((l) => l.includes(D_SAVY));
@@ -1135,4 +1146,79 @@ Deno.test("montarQuadro: última barreira — mesmo texto cru em loja/estado/fro
   // a linha da tabela continua sendo UMA linha com 3 células
   const linhaDaTabela = q.split("\n").find((l) => l.startsWith("| x"));
   assert(linhaDaTabela?.endsWith(" |"), linhaDaTabela);
+});
+
+// ------------------------------------------------------------------ NÃO LIDOS (T1)
+
+/** Política só com os endereços pedidos (todos como loja, sem papel declarado). */
+const politicaCom = (...dominios) =>
+  politica({ enderecosEsperados: [], enderecosDeReserva: dominios });
+
+const linhasComWarning = (saida) =>
+  saida.split("\n").filter((l) => l.includes("::warning::"));
+
+Deno.test("NÃO LIDOS: 3 endereços com 1 sem resposta abrem com a contagem antes da 1ª tabela e dão UM ::warning:: de texto fixo", async () => {
+  const mundo = mundoBase();
+  // a causa do erro vem da rede e é hostil: não pode aparecer no aviso
+  mundo[D_MORTO] = { erroDeRede: "EVIL::error::boom" };
+  const r = await rodarMain([], {
+    fetchImpl: fetchDe(mundo),
+    lerPolitica: () => politicaCom(D_IKCOUS, D_SAVY, D_MORTO),
+    refCanario: REF_IKCOUS,
+  });
+  assertEquals(r.codigo, 0, "o exit code segue 0");
+  const iLinha = r.saida.indexOf("Endereços: 3 · lidos: 2 · NÃO LIDOS: 1");
+  const iTabela = r.saida.indexOf("| Loja |");
+  assert(iLinha >= 0, `sem a linha de contagem:\n${r.saida.slice(0, 400)}`);
+  assert(iTabela > iLinha, "a contagem vem antes da primeira tabela");
+  const avisos = linhasComWarning(r.saida);
+  assertEquals(avisos.length, 1, avisos.join(" // "));
+  assertEquals(avisos[0], AVISO_NAO_LIDOS);
+  assert(avisos[0].startsWith("::warning::"));
+  for (const vindoDaRede of [D_MORTO, "EVIL", "boom", "fetch failed"])
+    assert(!avisos[0].includes(vindoDaRede), avisos[0]);
+});
+
+Deno.test("NÃO LIDOS (controle): todos lidos não dão aviso e a linha mostra zero", async () => {
+  const r = await rodarMain([], {
+    fetchImpl: fetchDe(mundoBase()),
+    lerPolitica: () => politicaCom(D_IKCOUS, D_SAVY),
+    refCanario: REF_IKCOUS,
+  });
+  assertEquals(r.codigo, 0);
+  assertStringIncludes(r.saida, "Endereços: 2 · lidos: 2 · NÃO LIDOS: 0");
+  assertEquals(linhasComWarning(r.saida).length, 0);
+});
+
+Deno.test("NÃO LIDOS: loja adormecida ou encerrada por decisão NÃO conta", async () => {
+  const r = await rodarMain([], {
+    fetchImpl: fetchDe(mundoBase()),
+    lerPolitica: () => politicaCom(D_IKCOUS, D_ADORMECIDA, D_ENCERRADA),
+    refCanario: REF_IKCOUS,
+  });
+  assertStringIncludes(r.saida, "Endereços: 3 · lidos: 3 · NÃO LIDOS: 0");
+  assertEquals(linhasComWarning(r.saida).length, 0);
+});
+
+Deno.test("NÃO LIDOS: 'version.json não lido' conta, e 'sem resposta' só vale no COMEÇO do estado", async () => {
+  const mundo = mundoBase();
+  mundo[D_SAVY] = loja(SHA_NOVO, REF_SAVY, "Savy", { semVersao: true });
+  const r = await rodarSituacao(mundo, {}, politicaCom(D_IKCOUS, D_SAVY));
+  assert(ler(r, D_SAVY).estado.startsWith("version.json não lido"));
+  assertStringIncludes(r.quadro, "Endereços: 2 · lidos: 1 · NÃO LIDOS: 1");
+  assertEquals(r.naoLidos, 1);
+  // o critério é o COMEÇO do estado (contrato da tarefa): domínio próprio que
+  // não respondeu 308 traz "sem resposta" só no meio do texto e não entra
+  const mundo2 = mundoBase();
+  mundo2[D_PROPRIO] = { derruba: true };
+  const pol = politica({
+    enderecosEsperados: [
+      { dominio: D_PROPRIO, estado: "redirecionamento", para: D_IKCOUS },
+    ],
+    enderecosDeReserva: [D_IKCOUS],
+  });
+  const r2 = await rodarSituacao(mundo2, {}, pol);
+  assertStringIncludes(ler(r2, D_PROPRIO).estado, "sem resposta");
+  assert(!ler(r2, D_PROPRIO).estado.startsWith("sem resposta"));
+  assertEquals(r2.naoLidos, 0);
 });

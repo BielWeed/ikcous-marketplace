@@ -62,6 +62,14 @@ const require = createRequire(import.meta.url);
 export const AVISO_INFORMATIVO =
   "INFORMATIVO: este quadro NÃO libera release; o portão de release é outro.";
 
+/**
+ * O ÚNICO `::warning::` do quadro: texto FIXO, nada vindo da rede. Sai quando
+ * há endereço NÃO LIDO (sem resposta ou sem version.json): é incerteza, nunca
+ * "em dia".
+ */
+export const AVISO_NAO_LIDOS =
+  "::warning::Situação da frota: há endereços NÃO LIDOS (sem resposta ou sem version.json). Isso é incerteza, não é 'em dia'. Veja a linha NÃO LIDOS no topo do quadro.";
+
 const RE_SHA = /^[0-9a-f]{40}$/;
 /** A chave da loja canário no cadastro (scripts/frota/lojas.json). */
 const CHAVE_DO_CANARIO = "ikcous-publicada";
@@ -271,6 +279,14 @@ export function classificarSituacao(
   return linha("em-dia", "em dia");
 }
 
+/**
+ * A linha NÃO foi lida? É quando o estado começa por "sem resposta:" ou por
+ * "version.json não lido": nada foi observado do endereço. Loja adormecida ou
+ * encerrada por decisão foi lida (o porteiro respondeu) e NÃO conta.
+ */
+export const naoFoiLida = (linha) =>
+  /^(sem resposta:|version\.json não lido)/.test(String(linha?.estado ?? ""));
+
 function tabela(linhas) {
   if (!linhas.length) return ["(nenhuma)", ""];
   return [
@@ -292,12 +308,16 @@ function descreverReferencia(referencia) {
 }
 
 /** O quadro em markdown. Sempre abre com o rótulo e fecha com o que não foi conferido. */
-export function montarQuadro({ linhas, referencia, inventario }) {
+export function montarQuadro({ linhas, referencia }) {
+  const naoLidos = linhas.filter(naoFoiLida).length;
   const out = [AVISO_INFORMATIVO, "", "# Situação da frota", ""];
-  out.push(descreverReferencia(referencia), "");
-  const n = inventario?.dominios?.length ?? linhas.length;
   out.push(
-    `Endereços lidos: ${n}. Inventário: PARCIAL — a lista de reserva da política, sem a Vercel; NÃO é a frota inteira.`,
+    `Endereços: ${linhas.length} · lidos: ${linhas.length - naoLidos} · NÃO LIDOS: ${naoLidos}`,
+    "",
+  );
+  out.push(descreverReferencia(referencia), "");
+  out.push(
+    "Inventário: PARCIAL — a lista de reserva da política, sem a Vercel; NÃO é a frota inteira.",
     "",
   );
   for (const grupo of ["atras", "em-dia", "sem-resposta"]) {
@@ -348,7 +368,8 @@ export async function situacaoDaFrota(politica, opcoes = {}) {
     linhas,
     referencia,
     inventario: { origem: inventario.origem, dominios: inventario.dominios },
-    quadro: montarQuadro({ linhas, referencia, inventario }),
+    naoLidos: linhas.filter(naoFoiLida).length,
+    quadro: montarQuadro({ linhas, referencia }),
   };
 }
 
@@ -423,6 +444,8 @@ export async function main(
     return 1;
   }
   console.log(resultado.quadro);
+  // Texto FIXO (nada da rede): o runner mostra UM aviso no topo do run.
+  if (resultado.naoLidos > 0) console.log(AVISO_NAO_LIDOS);
   if (env.GITHUB_STEP_SUMMARY) {
     try {
       appendFileSync(env.GITHUB_STEP_SUMMARY, `${resultado.quadro}\n`);
