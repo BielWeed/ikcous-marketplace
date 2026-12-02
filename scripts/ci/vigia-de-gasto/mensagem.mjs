@@ -15,6 +15,8 @@
 //  - listas são cortadas (a issue do GitHub aceita 65.536 caracteres; 300 lojas
 //    com adicional não podem estourá-la).
 
+import { BYTES_POR_GB, LIMITES } from "./regras.mjs";
+
 /* eslint-disable security/detect-object-injection -- as chaves vêm de constantes e de refs/dias já validados pelo próprio módulo (RE_REF, AAAA-MM-DD), nunca de entrada solta. */
 const MAXIMO_NA_LISTA = 5;
 const MAXIMO_DE_ADICIONAIS = 10;
@@ -33,7 +35,9 @@ function numero(valor, casas) {
 }
 export const formatarUsd = (valor) => `US$ ${numero(valor, 2)}`;
 export const formatarGb = (gb) => `${numero(gb, 1)} GB`;
-const gbDeBytes = (bytes) => bytes / 1e9;
+const gbDeBytes = (bytes) => bytes / BYTES_POR_GB;
+/** Número das regras no texto: inteiro sem casa, decimal com vírgula. */
+const enxuto = (n) => String(n).replace(".", ",");
 
 const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
 
@@ -79,14 +83,53 @@ function frasesDasCulpadas(culpadas, rotulos) {
   return `Lojas que mais puxaram saída de dados: ${itens.join(", ")}.`;
 }
 
+/**
+ * O status vem de fora (da coleta, que o copia da resposta): só vale como código
+ * de HTTP (inteiro de 100 a 599). Texto, objeto e número fora disso são "sem
+ * resposta", nunca entram no texto da issue.
+ */
+function codigoHttp(valor) {
+  const n = Number(valor);
+  return Number.isInteger(n) && n >= 100 && n <= 599 ? n : null;
+}
+
+// O sinal "saida-sem-bytes" é gerado pela coleta (leitura.mjs) e entra na lista de
+// falhas com esta etapa: tem frase própria, não é uma leitura HTTP que falhou.
+const ETAPA_SAIDA_SEM_BYTES = "saida-sem-bytes";
+
+/** Por que a coleta nem chegou a ler (motivo é de uma lista fechada, nunca texto de fora). */
+const FRASES_DA_COLETA = {
+  "sem-token":
+    "O segredo SUPABASE_ACCESS_TOKEN_VIGIA não está configurado neste repositório (ou está vazio). Sem ele o vigia não lê nada.",
+  org: "O arquivo da organização (org-central.json) não tem o endereço (slug) da organização do Supabase.",
+  projetos:
+    "Não consegui ler a lista de projetos da organização (a resposta veio com erro ou incompleta).",
+  inesperado: "A coleta parou por um erro inesperado.",
+};
+
+function fraseDaColeta(motivo) {
+  return typeof motivo === "string" && Object.hasOwn(FRASES_DA_COLETA, motivo)
+    ? FRASES_DA_COLETA[motivo]
+    : "A coleta não conseguiu rodar.";
+}
+
 function frasesDoCego(motivos) {
   const frases = [];
   const por = (tipo) => motivos.filter((m) => m.tipo === tipo);
-  const falhas = por("falha-de-leitura");
+  for (const m of por("coleta-falhou")) frases.push(fraseDaColeta(m.motivo));
+  const falhas = por("falha-de-leitura").filter(
+    (f) => f.etapa !== ETAPA_SAIDA_SEM_BYTES,
+  );
+  if (por("falha-de-leitura").length > falhas.length) {
+    frases.push(
+      "Todas as lojas com visitas vieram com 0 bytes de saída de dados nos logs: o formato dos logs pode ter mudado, e a saída de dados medida está subestimada.",
+    );
+  }
   if (falhas.length > 0) {
     const porStatus = new Map();
     for (const f of falhas) {
-      const chave = f.status ? `HTTP ${f.status}` : "sem resposta";
+      const codigo = codigoHttp(f.status);
+      const chave = codigo === null ? "sem resposta" : `HTTP ${codigo}`;
       porStatus.set(chave, (porStatus.get(chave) ?? 0) + 1);
     }
     const detalhe = [...porStatus]
@@ -141,14 +184,14 @@ function descreverAlarme(a, rotulos) {
   if (a.regra === "ritmo" && a.motivo === "pico") {
     return [
       `Supabase: a saída de dados de ontem foi de ${formatarGb(a.saidaOntemGb)}, bem acima do normal`,
-      `A saída de dados (o que as lojas enviaram para quem as usa) de ontem foi de ${formatarGb(a.saidaOntemGb)}. O normal é até ${formatarGb(a.limiarGb)}: 3 vezes a mediana dos 14 dias anteriores (${formatarGb(a.medianaGb)}), ou 10 GB no mínimo.`,
+      `A saída de dados (o que as lojas enviaram para quem as usa) de ontem foi de ${formatarGb(a.saidaOntemGb)}. O normal é até ${formatarGb(a.limiarGb)}: ${enxuto(LIMITES.fatorDoRitmo)} vezes a mediana dos ${enxuto(LIMITES.diasDaMediana)} dias anteriores (${formatarGb(a.medianaGb)}), ou ${enxuto(LIMITES.pisoDoRitmoGb)} GB no mínimo.`,
       frasesDasCulpadas(a.culpadas, rotulos),
     ].filter(Boolean);
   }
   if (a.regra === "ritmo") {
     return [
       `Supabase: no ritmo dos últimos dias o gasto extra do mês chega a ${formatarUsd(a.extraProjetadoUsd)} (alarme de ${formatarUsd(a.limiteUsd)})`,
-      `Se o uso dos últimos 3 dias continuar pelos ${plural(a.diasQueFaltam, "dia que falta", "dias que faltam")} do ciclo, o gasto extra estimado chega a ${formatarUsd(a.extraProjetadoUsd)}, acima do alarme de ${formatarUsd(a.limiteUsd)}.`,
+      `Se o uso dos últimos ${enxuto(LIMITES.diasDaProjecao)} dias continuar pelos ${plural(a.diasQueFaltam, "dia que falta", "dias que faltam")} do ciclo, o gasto extra estimado chega a ${formatarUsd(a.extraProjetadoUsd)}, acima do alarme de ${formatarUsd(a.limiteUsd)}.`,
       frasesDasCulpadas(a.culpadas, rotulos),
     ].filter(Boolean);
   }

@@ -201,6 +201,33 @@ export function lerLogsDeSaida(corpo) {
 }
 
 /**
+ * O SINAL de que o campo de tamanho sumiu dos logs. `lerLogsDeSaida` conta zero
+ * quando `bytes` não vem (a estimativa é um piso), e isso é certo para UMA loja
+ * (uma resposta sem corpo tem tamanho zero), mas suspeito para todas: se TODAS as
+ * lojas que tiveram visitas somam zero byte, o mais provável é que o Supabase
+ * mudou o formato dos logs, e o vigia daria verde medindo nada.
+ *
+ * @param saidas `[{ ref, bytesComCache, bytesSemCache, pedidos }]`, uma por loja
+ *   (o que `lerLogsDeSaida` devolve, com o `ref`).
+ * @returns `{ ref: null, etapa: "saida-sem-bytes", status: null }`, uma entrada
+ *   pronta para a lista `falhas` das regras (cego), ou `null` se não há sinal.
+ *   Loja sem visitas não conta como "com tráfego"; se ninguém teve visita não há
+ *   o que dizer sobre bytes (`null`).
+ */
+export function sinalDeSaidaSemBytes(saidas) {
+  if (!Array.isArray(saidas)) {
+    throw new TypeError("`saidas` tem de ser uma lista");
+  }
+  const comVisitas = saidas.filter((s) => s.pedidos > 0);
+  const todasSemBytes =
+    comVisitas.length > 0 &&
+    comVisitas.every((s) => s.bytesSemCache + s.bytesComCache === 0);
+  return todasSemBytes
+    ? { ref: null, etapa: "saida-sem-bytes", status: null }
+    : null;
+}
+
+/**
  * A contagem de chamadas de função de UM dia de UM projeto: uma linha com
  * `chamadas`. Uma contagem sempre devolve uma linha; sem linha (ou com mais de
  * uma) a consulta não fez o que se pensava, e isso é erro, não zero.

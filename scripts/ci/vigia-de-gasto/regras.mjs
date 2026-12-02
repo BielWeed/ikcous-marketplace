@@ -307,11 +307,6 @@ function numeroOu(valor, padrao, nome) {
   return v;
 }
 
-function leituraFalhou(status) {
-  const deuCerto = Number.isInteger(status) && status >= 200 && status < 300;
-  return !deuCerto;
-}
-
 function ehEsperado(adicional, esperado) {
   return (
     adicional?.tipo === TIPO_COMPUTACAO &&
@@ -343,7 +338,8 @@ const totalDoDia = (lojas) => soma([...lojas.values()].map(somaDaLoja));
  *    storageBytes } } }`. Toda loja ativa tem registro (com zeros) em cada dia.
  *  - `projetos`: `[{ ref, discoGb? }]`, a lista das lojas da org (dá o N).
  *  - `adicionais`: `{ [ref]: [{ tipo, id, nome, preco }] }` (leitura.mjs).
- *  - `falhas`: `[{ ref, etapa, status }]` das leituras que não deram 2xx.
+ *  - `falhas`: `[{ ref, etapa, status }]` das leituras que não deram certo; TODA
+ *    entrada conta como falha, qualquer que seja o `status` (null = sem resposta).
  *  - `esperado?`: `{ computacao: [ids] }`; `ciclo?`: `{ inicio, fim }` (fim
  *    exclusivo; o padrão é o mês civil de ontem, mas o Supabase cobra pelo ciclo
  *    da assinatura); `desde?`: o primeiro dia em que há dado esperado (padrão: o
@@ -603,8 +599,11 @@ export function avaliar(entrada) {
   // --- regra 4: vigia cego ---
   const motivos = [];
   if (nLojas === 0) motivos.push({ tipo: "sem-lojas" });
+  // O dia fechado (ontem) é SEMPRE esperado: um `desde` depois dele (ou fora do
+  // ciclo) não o dispensa, senão uma loja sem nenhum dia no estado viraria verde.
+  const primeiroEsperado = desde > ciclo.inicio ? desde : ciclo.inicio;
   for (const dia of diasEntre(
-    desde > ciclo.inicio ? desde : ciclo.inicio,
+    primeiroEsperado > ontem ? ontem : primeiroEsperado,
     ontem,
   )) {
     if (!dias.has(dia)) motivos.push({ tipo: "dia-faltando", dia });
@@ -615,15 +614,18 @@ export function avaliar(entrada) {
         motivos.push({ tipo: "sem-registro-do-dia", ref });
     }
   }
+  // TODA entrada de `falhas` é uma falha: quem põe a entrada na lista está dizendo
+  // que a leitura não deu certo, e o `status` é só informação (um 2xx ali é uma
+  // resposta que a coleta não conseguiu entender, não "tudo bem"). Entrada que
+  // nem é objeto também vale: lista torta não pode virar silêncio.
   for (const f of falhas) {
-    if (ehObjeto(f) && leituraFalhou(f.status)) {
-      motivos.push({
-        tipo: "falha-de-leitura",
-        ref: f.ref ?? null,
-        etapa: f.etapa ?? null,
-        status: f.status ?? null,
-      });
-    }
+    const entrada = ehObjeto(f) ? f : {};
+    motivos.push({
+      tipo: "falha-de-leitura",
+      ref: entrada.ref ?? null,
+      etapa: entrada.etapa ?? null,
+      status: entrada.status ?? null,
+    });
   }
   for (const ref of refs) {
     const jaFalhou = falhas.some(

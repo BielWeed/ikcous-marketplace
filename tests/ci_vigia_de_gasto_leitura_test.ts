@@ -30,6 +30,7 @@ import {
   assert,
   assertEquals,
   assertNotMatch,
+  assertThrows,
 } from "https://deno.land/std@0.177.0/testing/asserts.ts";
 
 const RAIZ = fromFileUrl(new URL("..", import.meta.url));
@@ -381,6 +382,64 @@ caso(
   },
 );
 
+// ---------- saída de dados sem bytes ----------
+
+caso(
+  "saída sem bytes: lojas COM visitas e zero byte em todas é sinal de cegueira",
+  ({ sinalDeSaidaSemBytes, lerLogsDeSaida }) => {
+    const loja = (ref, bytesSemCache, bytesComCache, pedidos) => ({
+      ref,
+      bytesSemCache,
+      bytesComCache,
+      pedidos,
+    });
+    const SINAL = { ref: null, etapa: "saida-sem-bytes", status: null };
+    const A = "aaaaaaaaaaaaaaaaaaaa";
+    const B = "bbbbbbbbbbbbbbbbbbbb";
+    // todas com visitas e sem um byte: o campo de tamanho sumiu dos logs
+    assertEquals(
+      sinalDeSaidaSemBytes([loja(A, 0, 0, 10), loja(B, 0, 0, 500)]),
+      SINAL,
+    );
+    assertEquals(sinalDeSaidaSemBytes([loja(A, 0, 0, 1)]), SINAL);
+    // basta uma loja com bytes (sem cache OU com cache) para o formato estar vivo
+    assertEquals(
+      sinalDeSaidaSemBytes([loja(A, 0, 0, 10), loja(B, 5, 0, 500)]),
+      null,
+    );
+    assertEquals(sinalDeSaidaSemBytes([loja(A, 0, 7, 10)]), null);
+    // loja sem visita não conta como "com tráfego": as que têm visita é que decidem
+    assertEquals(
+      sinalDeSaidaSemBytes([loja(A, 0, 0, 0), loja(B, 0, 0, 3)]),
+      SINAL,
+    );
+    assertEquals(
+      sinalDeSaidaSemBytes([loja(A, 0, 0, 0), loja(B, 9, 0, 3)]),
+      null,
+    );
+    // ninguém teve visita (ou nenhuma loja): não há o que dizer sobre bytes
+    assertEquals(sinalDeSaidaSemBytes([loja(A, 0, 0, 0)]), null);
+    assertEquals(sinalDeSaidaSemBytes([]), null);
+    // o caso do revisor: `bytes` ausente ou null vira zero na leitura, com visitas
+    for (const linha of [
+      { cf_cache_status: "MISS", pedidos: "5" },
+      { cf_cache_status: "MISS", bytes: null, pedidos: 5 },
+    ]) {
+      const lida = lerLogsDeSaida({ result: [linha] });
+      assertEquals(lida.erro, undefined);
+      assertEquals(sinalDeSaidaSemBytes([{ ref: A, ...lida }]), SINAL);
+    }
+    // lista que não é lista é erro de quem chama
+    for (const ruim of [null, undefined, "x", {}]) {
+      assertThrows(
+        () => sinalDeSaidaSemBytes(ruim),
+        TypeError,
+        "`saidas` tem de ser uma lista",
+      );
+    }
+  },
+);
+
 // ---------- o módulo de verdade ----------
 
 const real = await import(toFileUrl(MODULO).href);
@@ -516,6 +575,36 @@ const MUTANTES: Array<[string, string, string, string]> = [
     "if (vistos.has(p.ref))",
     "if (false)",
     "projetos: juntar páginas confere o total",
+  ],
+  [
+    "sinal de bytes: basta UMA loja sem bytes (some no lugar de every)",
+    "comVisitas.every(",
+    "comVisitas.some(",
+    "saída sem bytes: lojas COM visitas e zero byte em todas é sinal de cegueira",
+  ],
+  [
+    "sinal de bytes: ninguém com visita também dá sinal",
+    "comVisitas.length > 0 &&",
+    "",
+    "saída sem bytes: lojas COM visitas e zero byte em todas é sinal de cegueira",
+  ],
+  [
+    "sinal de bytes: loja sem visita passa a contar como com tráfego",
+    "(s) => s.pedidos > 0",
+    "(s) => s.pedidos >= 0",
+    "saída sem bytes: lojas COM visitas e zero byte em todas é sinal de cegueira",
+  ],
+  [
+    "sinal de bytes: só os bytes sem cache contam",
+    "s.bytesSemCache + s.bytesComCache === 0",
+    "s.bytesSemCache === 0",
+    "saída sem bytes: lojas COM visitas e zero byte em todas é sinal de cegueira",
+  ],
+  [
+    "sinal de bytes: lista torta aceita",
+    "if (!Array.isArray(saidas)) {",
+    "if (false) {",
+    "saída sem bytes: lojas COM visitas e zero byte em todas é sinal de cegueira",
   ],
 ];
 

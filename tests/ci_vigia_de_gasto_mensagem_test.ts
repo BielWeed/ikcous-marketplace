@@ -357,6 +357,184 @@ caso(
   },
 );
 caso(
+  "vigia cego: o status vindo da API entra limpo (número de HTTP ou 'sem resposta')",
+  ({ formatarResultado }) => {
+    // o status é dado de fora: texto, objeto e número fora de HTTP não passam crus
+    const hostis = [
+      "401 @dono",
+      "<b>x</b>",
+      "200\n- injetado",
+      "99999",
+      1.5,
+      {},
+      [],
+      true,
+      "abc",
+    ];
+    const falhas = [
+      ...hostis.map((status) => ({ ref: A, etapa: "logs", status })),
+      { ref: B, etapa: "logs", status: "429" },
+      { ref: B, etapa: "addons", status: 503 },
+    ];
+    const m = formatarResultado(avaliar(dezembro({ refs: [A, B], falhas })));
+    assertNotMatch(m.corpoDaIssue, /@dono|<b>|injetado|99999/);
+    assertStringIncludes(
+      m.corpoDaIssue,
+      `${hostis.length + 2} leituras falharam (HTTP 429: 1, HTTP 503: 1, sem resposta: ${hostis.length}).`,
+    );
+  },
+);
+caso(
+  "ritmo: o texto diz os limites das regras (3 vezes, 14 dias, 10 GB, 3 dias)",
+  ({ formatarResultado }) => {
+    const e = dezembro({ ultimoDia: { [A]: reg(20 * GB) } });
+    const pico = formatarResultado(avaliar(e));
+    assertStringIncludes(
+      pico.corpoDaIssue,
+      "3 vezes a mediana dos 14 dias anteriores (0,0 GB), ou 10 GB no mínimo",
+    );
+    const projecao = formatarResultado({
+      veredito: "vermelho",
+      hoje: "2026-11-11",
+      ontem: "2026-11-10",
+      ciclo: { inicio: "2026-11-01", fim: "2026-12-01" },
+      nLojas: 1,
+      limiteUsd: 2,
+      extra: { totalUsd: 0, itens: [], naoMedidos: [] },
+      saida: null,
+      alarmes: [
+        {
+          regra: "ritmo",
+          motivo: "projecao",
+          nivel: "vermelho",
+          extraProjetadoUsd: 3,
+          limiteUsd: 2,
+          diasQueFaltam: 20,
+          culpadas: [],
+        },
+      ],
+    });
+    assertStringIncludes(projecao.corpoDaIssue, "uso dos últimos 3 dias");
+  },
+);
+caso(
+  "ritmo: os números do texto vêm das constantes das regras, não do texto",
+  async (_modulo, arquivo) => {
+    // o mesmo módulo, ao lado de um regras.mjs de constantes DIFERENTES
+    const dir = Deno.makeTempDirSync({ prefix: "vigia-gasto-constantes-" });
+    Deno.copyFileSync(arquivo, join(dir, "mensagem.mjs"));
+    Deno.writeTextFileSync(
+      join(dir, "regras.mjs"),
+      "export const BYTES_POR_GB = 1000;\n" +
+        "export const LIMITES = Object.freeze({ fatorDoRitmo: 5, pisoDoRitmoGb: 20, diasDaMediana: 7, diasDaProjecao: 2 });\n",
+    );
+    const { formatarResultado } = await import(
+      toFileUrl(join(dir, "mensagem.mjs")).href
+    );
+    const resultado = (alarme) => ({
+      veredito: "vermelho",
+      hoje: "2026-11-11",
+      ontem: "2026-11-10",
+      ciclo: { inicio: "2026-11-01", fim: "2026-12-01" },
+      nLojas: 1,
+      limiteUsd: 2,
+      extra: { totalUsd: 0, itens: [], naoMedidos: [] },
+      saida: null,
+      alarmes: [alarme],
+    });
+    const pico = formatarResultado(
+      resultado({
+        regra: "ritmo",
+        motivo: "pico",
+        nivel: "vermelho",
+        saidaOntemGb: 22,
+        medianaGb: 4,
+        limiarGb: 20,
+        culpadas: [{ ref: A, bytes: 3000 }],
+      }),
+    );
+    assertStringIncludes(
+      pico.corpoDaIssue,
+      "5 vezes a mediana dos 7 dias anteriores (4,0 GB), ou 20 GB no mínimo",
+    );
+    assertStringIncludes(pico.corpoDaIssue, `${A} (3,0 GB)`);
+    const projecao = formatarResultado(
+      resultado({
+        regra: "ritmo",
+        motivo: "projecao",
+        nivel: "vermelho",
+        extraProjetadoUsd: 3,
+        limiteUsd: 2,
+        diasQueFaltam: 20,
+        culpadas: [],
+      }),
+    );
+    assertStringIncludes(projecao.corpoDaIssue, "uso dos últimos 2 dias");
+  },
+);
+caso(
+  "vigia cego: saída sem bytes tem frase própria e não é contada como leitura que falhou",
+  ({ formatarResultado }) => {
+    const sozinha = formatarResultado(
+      avaliar(
+        dezembro({
+          falhas: [{ ref: null, etapa: "saida-sem-bytes", status: null }],
+        }),
+      ),
+    );
+    assertStringIncludes(sozinha.corpoDaIssue, "0 bytes de saída de dados");
+    assertNotMatch(sozinha.corpoDaIssue, /leitura(s)? falh/);
+    const junto = formatarResultado(
+      avaliar(
+        dezembro({
+          falhas: [
+            { ref: A, etapa: "logs", status: 401 },
+            { ref: null, etapa: "saida-sem-bytes", status: null },
+          ],
+        }),
+      ),
+    );
+    assertStringIncludes(junto.corpoDaIssue, "1 leitura falhou (HTTP 401: 1).");
+    assertStringIncludes(junto.corpoDaIssue, "0 bytes de saída de dados");
+  },
+);
+caso(
+  "vigia cego: a coleta que não rodou diz o motivo por frase fixa, nunca texto de fora",
+  ({ formatarResultado }) => {
+    const cego = (motivo) => ({
+      veredito: "vermelho",
+      hoje: "2026-12-15",
+      ontem: "2026-12-14",
+      ciclo: { inicio: "2026-12-01", fim: "2027-01-01" },
+      nLojas: 0,
+      limiteUsd: 0,
+      extra: null,
+      saida: null,
+      alarmes: [
+        {
+          regra: "cego",
+          nivel: "vermelho",
+          motivos: [{ tipo: "coleta-falhou", motivo }],
+        },
+      ],
+    });
+    const semToken = formatarResultado(cego("sem-token"));
+    assertEquals(semToken.titulo, "Supabase: o vigia de gasto ficou cego");
+    assertStringIncludes(semToken.corpoDaIssue, "SUPABASE_ACCESS_TOKEN_VIGIA");
+    assertStringIncludes(
+      formatarResultado(cego("projetos")).corpoDaIssue,
+      "lista de projetos",
+    );
+    for (const ruim of ["<script>@dono</script>", "constructor", "__proto__"]) {
+      const hostil = formatarResultado(cego(ruim));
+      assertNotMatch(hostil.corpoDaIssue, /<script>|@dono|constructor|object/);
+      assertStringIncludes(hostil.corpoDaIssue, "A coleta não conseguiu rodar");
+    }
+    const naoTexto = formatarResultado(cego({ toString: () => "@dono" }));
+    assertNotMatch(naoTexto.corpoDaIssue, /@dono/);
+  },
+);
+caso(
   "prioridade do título: dinheiro, depois ritmo, depois adicional, depois cego",
   ({ formatarResultado }) => {
     const todos = dezembro({
@@ -553,7 +731,9 @@ caso("não altera o resultado que recebeu", ({ formatarResultado }) => {
 const real = await import(toFileUrl(MODULO).href);
 
 for (const [nome, fn] of CASOS) {
-  Deno.test(`vigia de gasto, mensagem: ${nome}`, SEM_SANITIZAR, () => fn(real));
+  Deno.test(`vigia de gasto, mensagem: ${nome}`, SEM_SANITIZAR, () =>
+    fn(real, MODULO),
+  );
 }
 
 // ---------- mutantes ----------
@@ -570,7 +750,9 @@ async function carregarMutante(velho: string, novo: string, nome: string) {
   const dir = Deno.makeTempDirSync({ prefix: "vigia-gasto-mensagem-mutante-" });
   const arq = join(dir, "mensagem.mjs");
   Deno.writeTextFileSync(arq, src.replace(velho, novo));
-  return await import(toFileUrl(arq).href);
+  // a mensagem importa as constantes das regras: o mutante precisa do vizinho
+  Deno.copyFileSync(REGRAS, join(dir, "regras.mjs"));
+  return { modulo: await import(toFileUrl(arq).href), arq };
 }
 
 /** [nome, trecho original, trecho mutado, caso que TEM de reprovar] */
@@ -623,6 +805,60 @@ const MUTANTES: Array<[string, string, string, string]> = [
     "`${n} ${varios}`",
     "uma loja: 'loja' no singular",
   ],
+  [
+    "status da API entra cru",
+    "return Number.isInteger(n) && n >= 100 && n <= 599 ? n : null;",
+    "return valor;",
+    "vigia cego: o status vindo da API entra limpo (número de HTTP ou 'sem resposta')",
+  ],
+  [
+    "status fora de HTTP aceito (só inteiro)",
+    "Number.isInteger(n) && n >= 100 && n <= 599",
+    "Number.isFinite(n) && n >= 100 && n <= 99999",
+    "vigia cego: o status vindo da API entra limpo (número de HTTP ou 'sem resposta')",
+  ],
+  [
+    "o texto fixa '3 vezes' à mão",
+    "${enxuto(LIMITES.fatorDoRitmo)} vezes",
+    "3 vezes",
+    "ritmo: os números do texto vêm das constantes das regras, não do texto",
+  ],
+  [
+    "o texto fixa '14 dias' à mão",
+    "${enxuto(LIMITES.diasDaMediana)} dias anteriores",
+    "14 dias anteriores",
+    "ritmo: os números do texto vêm das constantes das regras, não do texto",
+  ],
+  [
+    "o texto fixa '10 GB' à mão",
+    "${enxuto(LIMITES.pisoDoRitmoGb)} GB no mínimo",
+    "10 GB no mínimo",
+    "ritmo: os números do texto vêm das constantes das regras, não do texto",
+  ],
+  [
+    "o texto fixa 'últimos 3 dias' à mão",
+    "últimos ${enxuto(LIMITES.diasDaProjecao)} dias",
+    "últimos 3 dias",
+    "ritmo: os números do texto vêm das constantes das regras, não do texto",
+  ],
+  [
+    "o GB usa 1e9 à mão",
+    "bytes / BYTES_POR_GB",
+    "bytes / 1e9",
+    "ritmo: os números do texto vêm das constantes das regras, não do texto",
+  ],
+  [
+    "saída sem bytes volta a ser contada como leitura que falhou",
+    "(f) => f.etapa !== ETAPA_SAIDA_SEM_BYTES,",
+    "() => true,",
+    "vigia cego: saída sem bytes tem frase própria e não é contada como leitura que falhou",
+  ],
+  [
+    "motivo da coleta de fora ecoado no texto",
+    '? FRASES_DA_COLETA[motivo]\n    : "A coleta não conseguiu rodar.";',
+    "? FRASES_DA_COLETA[motivo]\n    : String(motivo);",
+    "vigia cego: a coleta que não rodou diz o motivo por frase fixa, nunca texto de fora",
+  ],
 ];
 
 for (const [nome, velho, novo, casoQueDeveCair] of MUTANTES) {
@@ -634,11 +870,11 @@ for (const [nome, velho, novo, casoQueDeveCair] of MUTANTES) {
         CASOS.some(([n]) => n === casoQueDeveCair),
         `o caso "${casoQueDeveCair}" não existe`,
       );
-      const mutante = await carregarMutante(velho, novo, nome);
+      const { modulo, arq } = await carregarMutante(velho, novo, nome);
       const falhou = [];
       for (const [n, fn] of CASOS) {
         try {
-          fn(mutante);
+          await fn(modulo, arq);
         } catch {
           falhou.push(n);
         }

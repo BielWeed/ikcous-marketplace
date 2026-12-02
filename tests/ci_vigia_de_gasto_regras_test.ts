@@ -865,6 +865,86 @@ caso(
     );
   },
 );
+caso(
+  "cego: `desde` depois de ontem NÃO dispensa o dado de ontem",
+  ({ avaliar }) => {
+    // sem nenhum dia no estado: o dia fechado é exigido e a falta é dita
+    for (const desde of ["2026-12-11", "2026-12-15", "2027-02-01"]) {
+      const e = { ...saudavel(), desde, estado: { dias: {} } };
+      const r = avaliar(e);
+      assertEquals(r.veredito, "vermelho", `desde ${desde}`);
+      const m = regra(r, "cego")[0].motivos.filter(
+        (x) => x.tipo === "dia-faltando",
+      );
+      assertEquals(
+        m.map((x) => x.dia),
+        ["2026-12-10"],
+        `desde ${desde}: só ontem é exigido`,
+      );
+    }
+    // com o dia de ontem no estado, `desde` no futuro não acusa nada
+    assertEquals(
+      avaliar({ ...saudavel(), desde: "2026-12-11" }).veredito,
+      "verde",
+    );
+    // dias antigos, mas sem ontem: falta ontem
+    const sem = saudavel();
+    Reflect.deleteProperty(sem.estado.dias, "2026-12-10");
+    assertEquals(avaliar({ ...sem, desde: "2026-12-15" }).veredito, "vermelho");
+  },
+);
+caso(
+  "cego: toda entrada de `falhas` é falha, até com status 2xx",
+  ({ avaliar }) => {
+    for (const etapa of ["addons", "logs", "funcoes"]) {
+      for (const status of [200, 201, 204, 299]) {
+        const r = avaliar(comFalha({ ref: A, etapa, status }));
+        assertEquals(r.veredito, "vermelho", `${etapa} ${status}`);
+        const m = regra(r, "cego")[0].motivos.find(
+          (x) => x.tipo === "falha-de-leitura",
+        );
+        assertEquals([m.ref, m.etapa, m.status], [A, etapa, status]);
+      }
+    }
+    // loja sem adicionais E com "falha" 2xx dos adicionais: nenhum dos dois some
+    const e = comFalha({ ref: A, etapa: "addons", status: 200 });
+    e.adicionais = {};
+    const r = avaliar(e);
+    assertEquals(r.veredito, "vermelho");
+    assert(motivos(r).includes("falha-de-leitura"), motivos(r).join());
+  },
+);
+caso(
+  "cego: entrada de `falhas` que não é objeto também conta",
+  ({ avaliar }) => {
+    for (const ruim of [null, "falhou", 42, [], undefined]) {
+      const r = avaliar({ ...saudavel(), falhas: [ruim] });
+      assertEquals(r.veredito, "vermelho", String(ruim));
+      const m = regra(r, "cego")[0].motivos.find(
+        (x) => x.tipo === "falha-de-leitura",
+      );
+      assertEquals([m.ref, m.etapa, m.status], [null, null, null]);
+    }
+  },
+);
+caso(
+  "cego: falha de outra loja ou de outra etapa não esconde o adicional que falta",
+  ({ avaliar }) => {
+    const e = saudavel({ refs: [A, B] });
+    Reflect.deleteProperty(e.adicionais, A);
+    e.falhas = [
+      { ref: B, etapa: "addons", status: 503 },
+      { ref: A, etapa: "logs", status: 503 },
+    ];
+    const sem = regra(avaliar(e), "cego")[0].motivos.filter(
+      (x) => x.tipo === "sem-adicionais",
+    );
+    assertEquals(
+      sem.map((x) => x.ref),
+      [A],
+    );
+  },
+);
 caso("cego: projeto da lista sem registro no dia de ontem", ({ avaliar }) => {
   const e = saudavel({ refs: [A, B] });
   Reflect.deleteProperty(e.estado.dias["2026-12-10"].lojas, B);
@@ -1154,27 +1234,51 @@ const MUTANTES: Array<[string, string, string, string]> = [
   ],
   [
     "4xx deixa de ser falha de leitura (401 e 403 passam como ok)",
-    "status >= 200 && status < 300;",
-    "status >= 200 && status < 500;",
+    "for (const f of falhas) {",
+    "for (const f of falhas.filter((x) => !(x?.status >= 400 && x?.status < 500))) {",
     "cego: 401, 403, 429 e 5xx deixam o vigia cego (vermelho)",
   ],
   [
     "5xx deixa de ser falha de leitura",
-    "status >= 200 && status < 300;",
-    "status >= 200 && status < 600;",
+    "for (const f of falhas) {",
+    "for (const f of falhas.filter((x) => !(x?.status >= 500 && x?.status < 600))) {",
     "cego: 401, 403, 429 e 5xx deixam o vigia cego (vermelho)",
   ],
   [
     "429 deixa de ser falha de leitura",
-    "status >= 200 && status < 300;",
-    "status >= 200 && (status < 300 || status === 429);",
+    "for (const f of falhas) {",
+    "for (const f of falhas.filter((x) => x?.status !== 429)) {",
     "cego: 401, 403, 429 e 5xx deixam o vigia cego (vermelho)",
   ],
   [
     "falha de leitura ignorada",
-    "return !deuCerto;",
-    "return false;",
+    "for (const f of falhas) {",
+    "for (const f of []) {",
     "cego: 401, 403, 429 e 5xx deixam o vigia cego (vermelho)",
+  ],
+  [
+    "entrada de falhas com status 2xx deixa de ser falha",
+    "for (const f of falhas) {",
+    "for (const f of falhas.filter((x) => !(x?.status >= 200 && x?.status < 300))) {",
+    "cego: toda entrada de `falhas` é falha, até com status 2xx",
+  ],
+  [
+    "entrada de falhas que não é objeto é ignorada",
+    "for (const f of falhas) {",
+    "for (const f of falhas.filter(ehObjeto)) {",
+    "cego: entrada de `falhas` que não é objeto também conta",
+  ],
+  [
+    "qualquer falha de qualquer loja esconde o adicional que falta",
+    '(f) => ehObjeto(f) && f.ref === ref && f.etapa === "addons",',
+    "(f) => ehObjeto(f),",
+    "cego: falha de outra loja ou de outra etapa não esconde o adicional que falta",
+  ],
+  [
+    "`desde` depois de ontem dispensa o dado de ontem",
+    "primeiroEsperado > ontem ? ontem : primeiroEsperado,",
+    "primeiroEsperado,",
+    "cego: `desde` depois de ontem NÃO dispensa o dado de ontem",
   ],
   [
     "dia faltando ignorado",
