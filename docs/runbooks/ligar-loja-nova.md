@@ -66,7 +66,9 @@ Nada disso o script faz por você. Os itens 1 a 3 são os passos **0c, 0d e 0e**
    responde NÃO.
 3. **0e — o token por organização:** o segredo `SUPABASE_ACCESS_TOKEN_LOJAS` no GitHub, gerado em
    Account > Access Tokens **só para a organização "IKCOUS Lojas"** e gravado com
-   `gh secret set SUPABASE_ACCESS_TOKEN_LOJAS`, e o workflow `medir-token-da-org.yml` **verde**
+   `gh secret set SUPABASE_ACCESS_TOKEN_LOJAS --env cofre-das-lojas` (o ambiente `cofre-das-lojas`,
+   que o `frota.yml` lê, precisa existir antes; e o `medir-token-da-org.yml` ainda lê o segredo do
+   repositório, então a receita grava os dois), e o workflow `medir-token-da-org.yml` **verde**
    ([receita](org-central-supabase.md#o-token-dos-workflows-e-a-prova-do-escopo)). As permissões
    do token ainda saem do ensaio M3 do plano: **até o M3, não gere o token**. O `nova-loja` não
    usa esse token (ele usa a autorização do 0d): o token é dos workflows do GitHub, ou seja, do
