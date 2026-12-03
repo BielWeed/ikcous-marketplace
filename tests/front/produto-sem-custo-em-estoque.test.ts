@@ -25,8 +25,27 @@ describe("produtoSemCustoEmEstoque: a mesma regra do selo, no banco e na lista",
 
   it("custo 0 (brinde de propósito) NÃO entra: sem custo medido é outra coisa", () => {
     expect(produtoSemCustoEmEstoque(linha({ custo: 0 }))).toBe(false);
+    expect(produtoSemCustoEmEstoque(linha({ custo: -0 }))).toBe(false);
     expect(produtoSemCustoEmEstoque(linha({ custo: "0" }))).toBe(false);
+    expect(produtoSemCustoEmEstoque(linha({ custo: "0.00" }))).toBe(false);
   });
+
+  it.each([
+    ["string vazia", ""],
+    ["só espaços", "   "],
+    ["texto inválido", "abc"],
+    ["NaN", Number.NaN],
+    ["Infinity", Number.POSITIVE_INFINITY],
+    ["-Infinity", Number.NEGATIVE_INFINITY],
+    ["booleano false", false],
+    ["array vazio", []],
+    ["objeto vazio", {}],
+  ])(
+    "custo corrompido ou em branco (%s) entra na lista sem custo, nunca vira brinde 0",
+    (_rotulo, custo) => {
+      expect(produtoSemCustoEmEstoque(linha({ custo }))).toBe(true);
+    },
+  );
 
   it("custo cadastrado não entra", () => {
     expect(produtoSemCustoEmEstoque(linha({ custo: 4.5 }))).toBe(false);

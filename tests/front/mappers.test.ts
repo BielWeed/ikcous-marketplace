@@ -226,6 +226,141 @@ describe("mapProductFromDB", () => {
     // `?? ` e não `||`: custo 0 é um valor legítimo (brinde, amostra) e não
     // pode virar "sem custo informado".
     expect(mapProductFromDB({ ...LINHA_ADMIN, custo: 0 }).costPrice).toBe(0);
+    expect(
+      Object.is(mapProductFromDB({ ...LINHA_ADMIN, custo: -0 }).costPrice, 0),
+    ).toBe(true);
+    expect(mapProductFromDB({ ...LINHA_ADMIN, custo: "0" }).costPrice).toBe(0);
+    expect(mapProductFromDB({ ...LINHA_ADMIN, custo: "0.00" }).costPrice).toBe(
+      0,
+    );
+    expect(
+      mapProductFromDB({ ...LINHA_ADMIN, custo: " 31.50 " }).costPrice,
+    ).toBe(31.5);
+  });
+
+  it.each([
+    ["string vazia (nunca brinde falso 0)", ""],
+    ["só espaços (nunca brinde falso 0)", "   "],
+    ["texto não numérico (nunca NaN)", "abc"],
+    ["NaN", Number.NaN],
+    ["Infinity", Number.POSITIVE_INFINITY],
+    ["-Infinity", Number.NEGATIVE_INFINITY],
+    ["string Infinity", "Infinity"],
+    ["string -Infinity", "-Infinity"],
+    ["booleano false (nunca 0)", false],
+    ["booleano true (nunca 1)", true],
+    ["array vazio (nunca 0)", []],
+    ["array com número", [5]],
+    ["objeto vazio", {}],
+  ])("custo inválido (%s) vira undefined", (_rotulo, bruto) => {
+    expect(
+      mapProductFromDB({ ...LINHA_ADMIN, custo: bruto }).costPrice,
+    ).toBeUndefined();
+  });
+
+  it.each([
+    ["string vazia", ""],
+    ["só espaços", "   "],
+    ["texto não numérico", "abc"],
+    ["NaN", Number.NaN],
+    ["Infinity", Number.POSITIVE_INFINITY],
+    ["-Infinity", Number.NEGATIVE_INFINITY],
+    ["booleano false", false],
+    ["booleano true", true],
+    ["array vazio", []],
+    ["objeto vazio", {}],
+  ])(
+    "dimensões inválidas (%s) viram undefined em vez de 0 ou NaN",
+    (_rotulo, bruto) => {
+      const produto = mapProductFromDB({
+        ...LINHA_VIEW_PUBLICA,
+        peso_kg: bruto,
+        largura_cm: bruto,
+        altura_cm: bruto,
+        comprimento_cm: bruto,
+      });
+      expect(produto.weightKg).toBeUndefined();
+      expect(produto.widthCm).toBeUndefined();
+      expect(produto.heightCm).toBeUndefined();
+      expect(produto.lengthCm).toBeUndefined();
+    },
+  );
+
+  it("dimensões zero e em texto numérico são preservadas (normalizando -0 para 0)", () => {
+    const produto = mapProductFromDB({
+      ...LINHA_VIEW_PUBLICA,
+      peso_kg: -0,
+      largura_cm: "0",
+      altura_cm: "0.00",
+      comprimento_cm: "15.5",
+    });
+    expect(Object.is(produto.weightKg, 0)).toBe(true);
+    expect(produto.widthCm).toBe(0);
+    expect(produto.heightCm).toBe(0);
+    expect(produto.lengthCm).toBe(15.5);
+  });
+
+  it.each([
+    ["string vazia", ""],
+    ["só espaços", "   "],
+    ["texto não numérico", "abc"],
+    ["NaN", Number.NaN],
+    ["Infinity", Number.POSITIVE_INFINITY],
+    ["-Infinity", Number.NEGATIVE_INFINITY],
+    ["string Infinity", "Infinity"],
+    ["zero em string", "0"],
+    ["zero decimal em string", "0.00"],
+    ["negativo", -10],
+    ["booleano true", true],
+    ["array numérico", [99]],
+    ["objeto vazio", {}],
+  ])("preco_original inválido (%s) vira undefined", (_rotulo, bruto) => {
+    expect(
+      mapProductFromDB({ ...LINHA_VIEW_PUBLICA, preco_original: bruto })
+        .originalPrice,
+    ).toBeUndefined();
+  });
+
+  it.each([
+    ["string vazia", ""],
+    ["só espaços", "   "],
+    ["texto não numérico", "abc"],
+    ["NaN", Number.NaN],
+    ["Infinity", Number.POSITIVE_INFINITY],
+    ["-Infinity", Number.NEGATIVE_INFINITY],
+    ["string Infinity", "Infinity"],
+    ["booleano true", true],
+    ["array numérico", [5]],
+    ["objeto vazio", {}],
+  ])(
+    "preço e estoque inválidos (%s) caem em 0 (nunca NaN, Infinity ou coerção de objeto)",
+    (_rotulo, bruto) => {
+      const produto = mapProductFromDB({
+        ...LINHA_VIEW_PUBLICA,
+        preco_venda: bruto,
+        estoque: bruto,
+        estoque_minimo: bruto,
+      });
+      expect(produto.price).toBe(0);
+      expect(produto.stock).toBe(0);
+      expect(produto.estoqueMinimo).toBeNull();
+    },
+  );
+
+  it("variante ativa com stock_increment não-finito soma 0 em vez de corromper o estoque", () => {
+    const produto = mapProductFromDB({
+      ...LINHA_VIEW_PUBLICA,
+      estoque: 12,
+      product_variants: [
+        {
+          ...variante({ id: "var-1" }),
+          stock_increment: Number.POSITIVE_INFINITY,
+        },
+        { ...variante({ id: "var-2" }), stock_increment: "abc" },
+        { ...variante({ id: "var-3" }), stock_increment: 4 },
+      ],
+    });
+    expect(produto.stock).toBe(4);
   });
 
   it("produto sem imagem nenhuma cai no placeholder", () => {
