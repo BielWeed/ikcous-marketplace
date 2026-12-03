@@ -2689,7 +2689,7 @@ O cadastro de UMA vez, na entrada do cliente:
    `apelido`, `segredoDoToken: "SUPABASE_ACCESS_TOKEN_LOJAS"` e `functionsNomeadas: true`, a decisão
    de segurança de a loja receber as oito functions nomeadas de `publicar-functions.yml`). Caso
    edite manualmente, rode `node scripts/frota/lojas-nos-workflows.cjs --escrever`: ele regrava SÓ os
-   blocos `LOJAS-SEGREDO*`, `LOJAS-OPCOES*` e `LOJAS-GRUPO-DO-BANCO` dos workflows. Para o segredo
+   blocos `LOJAS-SEGREDO*` e `LOJAS-GRUPO-DO-BANCO` dos workflows. Para o segredo
    da org central, grava uma linha de tamanho fixo com a guarda positiva
    `steps.loja.outputs.segredo == 'SUPABASE_ACCESS_TOKEN_LOJAS' && secrets.SUPABASE_ACCESS_TOKEN_LOJAS || ''`
    (ou `steps.alvo.outputs.segredo == ...` na cadeia `LOJAS-SEGREDO-UNICO` de `publicar-functions.yml`),
@@ -2697,9 +2697,9 @@ O cadastro de UMA vez, na entrada do cliente:
    (o GitHub só entrega ao job os segredos escritos por extenso no YAML; `secrets[format(...)]`
    entregaria TODOS os segredos do repositório ao job). Nao ha mais lista fixa nem ramo por loja em `aplicar-migrations.yml`,
    `conferir-banco-da-loja.yml`, `publicar-functions.yml`, `instalar-chave-da-loja.yml`,
-   `medir-auth-da-loja.yml`, `ativar-email-do-login.yml`, `ativar-google-do-login.yml` nem em
-   `scripts/publicacao/*.cjs`: o menu do input `projeto` (choice) tambem e GERADO do cadastro pelo
-   mesmo comando (o GitHub recusa no disparo um nome fora do menu), um passo recusa "loja desconhecida"
+   `medir-auth-da-loja.yml`, `ativar-email-do-login.yml`, `ativar-google-do-login.yml`, `login-da-loja.yml`,
+   `objetos-da-frota.yml` nem em `scripts/publicacao/*.cjs`: o input `projeto` e `type: string` (sem
+   `choice`/`options`, para escalar a 300+ lojas), um passo recusa "loja desconhecida"
    tudo que nao esteja no cadastro, ANTES de qualquer segredo, e as travas (ref fixo, segredo
    proprio, `expected_sha`, 401/403 PARAM, ledger recusado) valem para toda entrada `assinante`.
    O teste `tests/frota_lojas_test.ts` barra o commit se o YAML ficar fora de sincronia com o

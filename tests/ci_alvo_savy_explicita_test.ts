@@ -27,6 +27,7 @@
  *    topo e o gate de transporte valem para `savy` (o mesmo código, ref da Savy).
  */
 import { createRequire } from "node:module";
+import { parse } from "https://deno.land/std@0.177.0/encoding/yaml.ts";
 import { fromFileUrl, join } from "https://deno.land/std@0.177.0/path/mod.ts";
 import {
   assert,
@@ -119,16 +120,26 @@ const WORKFLOWS: [string, string, string][] = [
 ];
 
 for (const [nome, caminho, job] of WORKFLOWS) {
-  Deno.test(`${nome}: a opção savy existe depois de ikcous-publicada (loja e sandbox não mudam) e a descrição diz que é a loja cliente explícita`, async () => {
+  Deno.test(`${nome}: projeto é string validado por lojas.json (com savy assinante, default loja e sem options) e a descrição cita savy e expected_sha`, async () => {
     const yaml = await Deno.readTextFile(caminho);
-    // 25/11/2026: o menu (choice) é GERADO de scripts/frota/lojas.json (bloco
-    // LOJAS-OPCOES; savy continua uma loja assinante do cadastro, com as mesmas
-    // travas); sem os comentários do marcador, é byte a byte o de antes.
-    assertStringIncludes(
-      semComentarios(yaml),
-      "type: choice\n        default: loja\n        options:\n          - loja\n          - sandbox\n          - ikcous-publicada\n          - savy\n",
-    );
-    assertStringIncludes(yaml, "# LOJAS-OPCOES-INICIO");
+    // T46-07: `projeto` é `type: string` (sem `choice`/`options`, para escalar a
+    // 300+ lojas); `savy` continua uma loja assinante do cadastro, validada por
+    // `lojas.cjs validar` antes de qualquer segredo.
+    const doc = parse(yaml);
+    const inputs = (doc.on ?? doc[true]).workflow_dispatch.inputs;
+    assertEquals(inputs.projeto.type, "string");
+    assertEquals(inputs.projeto.required, false);
+    assertEquals(inputs.projeto.default, "loja");
+    assert(!Object.hasOwn(inputs.projeto, "options"));
+    assert(!yaml.includes("LOJAS-OPCOES"));
+    assertStringIncludes(yaml, "scripts/frota/lojas.cjs validar");
+    const {
+      carregarLojas,
+      lojaDoProjeto,
+    } = require("../scripts/frota/lojas.cjs");
+    const savy = lojaDoProjeto("savy", carregarLojas());
+    assertEquals(savy?.classe, "assinante");
+    assertEquals(savy?.ref, REF_SAVY);
     const iProjeto = yaml.indexOf("\n      projeto:");
     assert(iProjeto >= 0, "falta o input projeto");
     const descricao = yaml.slice(iProjeto, iProjeto + 600);

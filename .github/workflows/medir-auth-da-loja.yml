@@ -13,7 +13,7 @@
 # o cabeçalho dele diz a fonte da API e cada trava. Nenhuma chamada de escrita
 # existe no script, e o corpo cru da resposta nunca vai para o log.
 #
-# PROJETO: menu fechado (choice) GERADO de scripts/frota/lojas.json e VALIDADO de novo contra ele (só lojas
+# PROJETO: chave de loja assinante (string) validada contra scripts/frota/lojas.json (só lojas
 # assinantes; "loja desconhecida" ANTES de qualquer segredo). Nunca um ref de texto
 # livre: o ref é resolvido DENTRO do script por `resolverRef`, o mesmo de
 # conferir-banco, a partir do mesmo cadastro.
@@ -45,15 +45,10 @@ on:
   workflow_dispatch:
     inputs:
       projeto:
-        description: "Loja a medir: o nome EXATO de uma loja assinante de scripts/frota/lojas.json (ex.: ikcous-publicada ou savy); loja desconhecida e recusada antes de qualquer segredo"
+        description: "Chave de loja assinante em scripts/frota/lojas.json (ex.: ikcous-publicada, savy); loja desconhecida ou nao assinante e recusada antes de qualquer segredo"
         required: true
-        type: choice
+        type: string
         default: savy
-        options:
-          # LOJAS-OPCOES-ASSINANTES-INICIO (gerado de scripts/frota/lojas.json por scripts/frota/lojas-nos-workflows.cjs --escrever; nao editar a mao)
-          - ikcous-publicada
-          - savy
-          # LOJAS-OPCOES-ASSINANTES-FIM
       expected_sha:
         description: "OBRIGATORIO: o SHA completo (40 hex) do commit deste run (igual ao GITHUB_SHA)"
         required: true

@@ -14219,7 +14219,7 @@ const DO_RUN = { ymlDoRun: WF_REAL, lojasDoRun: LOJAS_REAL };
 
 Deno.test("C6 controle: o gerador de fato muda o workflow ao cadastrar uma loja (senão o teste não prova nada)", () => {
   assert(WF_COM_UMA_NOVA !== WF_REAL);
-  assertStringIncludes(WF_COM_UMA_NOVA, "- loja-nova");
+  assert(!WF_COM_UMA_NOVA.includes("- loja-nova"));
   assertStringIncludes(WF_COM_UMA_NOVA, "SUPABASE_ACCESS_TOKEN_NOVA");
   // o workflow real já é o que o gerador escreve para o cadastro real
   assertEquals(gerado(WF_REAL, LOJAS_REAL), WF_REAL);
@@ -14268,6 +14268,48 @@ Deno.test("C6: várias lojas novas de uma vez — vale", () => {
   );
 });
 
+Deno.test("C6: lojas na org central (1ª adiciona linha fixa da org; 2ª mantém workflow byte a byte igual) — a prova continua valendo", () => {
+  const lojas1 = cadastroCom((l) => {
+    l["loja-org-1"] = lojaNova(
+      "Org 1",
+      "m".repeat(20),
+      "SUPABASE_ACCESS_TOKEN_LOJAS",
+    );
+  });
+  const wf1 = gerado(WF_REAL, lojas1);
+  assertEquals(
+    workflowSoGanhouLojas({
+      ...DO_RUN,
+      ymlDoTopo: wf1,
+      lojasDoTopo: lojas1,
+    }),
+    { ok: true, motivo: null },
+  );
+  const lojas2 = cadastroCom((l) => {
+    l["loja-org-1"] = lojaNova(
+      "Org 1",
+      "m".repeat(20),
+      "SUPABASE_ACCESS_TOKEN_LOJAS",
+    );
+    l["loja-org-2"] = lojaNova(
+      "Org 2",
+      "p".repeat(20),
+      "SUPABASE_ACCESS_TOKEN_LOJAS",
+    );
+  });
+  const wf2 = gerado(wf1, lojas2);
+  assertEquals(wf2, wf1, "2ª loja da org não muda o workflow");
+  assertEquals(
+    workflowSoGanhouLojas({
+      ymlDoRun: wf1,
+      lojasDoRun: lojas1,
+      ymlDoTopo: wf2,
+      lojasDoTopo: lojas2,
+    }),
+    { ok: true, motivo: null },
+  );
+});
+
 Deno.test("C6: QUALQUER outra linha do workflow mudada invalida — com ou sem loja nova junto", () => {
   const alvo = "run: node scripts/publicacao/conferir-banco.cjs";
   assertStringIncludes(WF_REAL, alvo);
@@ -14278,8 +14320,8 @@ Deno.test("C6: QUALQUER outra linha do workflow mudada invalida — com ou sem l
     // uma linha a mais, fora dos blocos, logo depois de um marcador FIM
     [
       WF_COM_UMA_NOVA.replace(
-        "# LOJAS-OPCOES-FIM",
-        "# LOJAS-OPCOES-FIM\n          - loja-de-fora-do-bloco",
+        "# LOJAS-SEGREDOS-FIM",
+        "# LOJAS-SEGREDOS-FIM\n          EXTRA_FORA_DO_BLOCO: x",
       ),
       LOJAS_COM_UMA_NOVA,
     ],
@@ -14332,17 +14374,17 @@ Deno.test("C6: texto à mão DENTRO de um bloco gerado (no topo ou no run) inval
   });
   assertEquals(topo.ok, false);
   assertStringIncludes(topo.motivo, "não é o que o gerador escreve");
-  // um nome que não é de loja no menu
-  const menu = workflowSoGanhouLojas({
+  // linha adulterada dentro do bloco LOJAS-GRUPO-DO-BANCO
+  const grupo = workflowSoGanhouLojas({
     ...DO_RUN,
     ymlDoTopo: WF_COM_UMA_NOVA.replace(
-      "- loja-nova",
-      "- loja-nova\n          - qualquer coisa",
+      "# LOJAS-GRUPO-DO-BANCO-FIM",
+      "      # extra-a-mao\n      # LOJAS-GRUPO-DO-BANCO-FIM",
     ),
     lojasDoTopo: LOJAS_COM_UMA_NOVA,
   });
-  assertEquals(menu.ok, false);
-  assertStringIncludes(menu.motivo, "não é o que o gerador escreve");
+  assertEquals(grupo.ok, false);
+  assertStringIncludes(grupo.motivo, "não é o que o gerador escreve");
   // no run
   const run = workflowSoGanhouLojas({
     ymlDoRun: intruso(WF_REAL),
@@ -14367,7 +14409,14 @@ Deno.test("C6: arquivo ausente, cadastro ilegível ou inválido nos dois lados: 
     { lojasDoTopo: "{ não é json" },
     { lojasDoRun: '{"lojas": {}}' },
     // bloco sem o marcador FIM: o gerador recusa
-    { ymlDoTopo: WF_COM_UMA_NOVA.replace("# LOJAS-OPCOES-FIM", "# fim") },
+    { ymlDoTopo: WF_COM_UMA_NOVA.replace("# LOJAS-SEGREDOS-FIM", "# fim") },
+    // marcador LOJAS-OPCOES* antigo reintroduzido: o gerador falha fechado
+    {
+      ymlDoTopo: WF_COM_UMA_NOVA.replace(
+        "default: loja",
+        "default: loja\n        # LOJAS-OPCOES-INICIO\n        # LOJAS-OPCOES-FIM",
+      ),
+    },
   ]) {
     const r = workflowSoGanhouLojas({ ...base, ...troca });
     assertEquals(r.ok, false, JSON.stringify(Object.keys(troca)));

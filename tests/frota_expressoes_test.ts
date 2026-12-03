@@ -20,10 +20,12 @@
  *     cresce em LINHAS, uma por loja, nunca numa linha só).
  */
 import { createRequire } from "node:module";
+import { parse } from "https://deno.land/std@0.177.0/encoding/yaml.ts";
 import { fromFileUrl, join } from "https://deno.land/std@0.177.0/path/mod.ts";
 import {
   assert,
   assertEquals,
+  assertThrows,
 } from "https://deno.land/std@0.177.0/testing/asserts.ts";
 import {
   cadastroSintetico,
@@ -137,10 +139,13 @@ Deno.test("controle: o cadastro sintético tem 300 lojas válidas no tamanho má
     Object.values(CADASTRO_REAL.lojas).map((l) => l.ref),
   );
   assert(lojas.every((l) => !refsReais.has(l.ref)));
-  // o menu de pelo menos um workflow ganhou as 300 (o gerador rodou de fato)
+  // os blocos de segredo de pelo menos um workflow ganharam as 300 (o gerador rodou de fato)
   const algum = workflows().some((n) => {
     const t = gerador.sincronizar(textoDe(n), CADASTRO_300);
-    return lojas.every((l) => t.includes(`- ${l.projeto}`));
+    return (
+      lojas.every((l) => t.includes(l.segredoDoToken)) &&
+      lojas.every((l) => !t.includes(`- ${l.projeto}`))
+    );
   });
   assert(algum, "nenhum workflow recebeu as 300 lojas");
 });
@@ -285,3 +290,115 @@ Deno.test("org central: as expressões de segredo são IDÊNTICAS com 2 e com 30
 /** Só os blocos LOJAS-SEGREDOS do texto. */
 const blocosDeSegredos = (texto: string) =>
   blocos(texto).filter((b) => b.nome === "LOJAS-SEGREDOS");
+
+// ---------------------------------------------------------------------------
+// 6. T46-07 (escala 300 lojas): nenhum workflow lista lojas em `type: choice`
+//    nem gera blocos `LOJAS-OPCOES*` — `inputs.projeto` é `type: string` sem
+//    `options`, validado em tempo de execução por `lojas.cjs validar`.
+// ---------------------------------------------------------------------------
+const TETO_OPCOES_CHOICE = 25;
+/** Única exceção de `choice` acima do teto: lista de consultas SQL (não cresce com loja). */
+const CHOICES_FORA_DO_TETO = new Set(["conferir-banco-da-loja.yml:consulta"]);
+
+const inputsDoWorkflow = (doc: any): Record<string, any> =>
+  (doc?.on ?? doc?.[true])?.workflow_dispatch?.inputs ?? {};
+
+Deno.test("T46-07: nenhum workflow usa `type: choice` nem `options:` em `inputs.projeto`, nem blocos `LOJAS-OPCOES*`", () => {
+  // O gerador não expõe mais blocos LOJAS-OPCOES* e falha fechado se algum reaparecer
+  for (const chave of Object.keys(gerador.BLOCOS)) {
+    assert(
+      !chave.startsWith("LOJAS-OPCOES"),
+      `gerador.BLOCOS ainda gera ${chave}`,
+    );
+  }
+  assertThrows(
+    () =>
+      gerador.sincronizar(
+        "          # LOJAS-OPCOES-INICIO\n          - savy\n          # LOJAS-OPCOES-FIM\n",
+        CADASTRO_REAL,
+      ),
+    Error,
+    "bloco desconhecido",
+  );
+
+  let workflowsComProjeto = 0;
+  for (const n of workflows()) {
+    const texto = textoDe(n);
+    assert(
+      !texto.includes("LOJAS-OPCOES"),
+      `${n}: ainda contém marcador LOJAS-OPCOES`,
+    );
+    const doc = parse(texto);
+    const inputs = inputsDoWorkflow(doc);
+    if (Object.hasOwn(inputs, "projeto")) {
+      workflowsComProjeto++;
+      assertEquals(
+        inputs.projeto.type,
+        "string",
+        `${n}: inputs.projeto deve ser type: string (nunca choice com lista de lojas)`,
+      );
+      assert(
+        !Object.hasOwn(inputs.projeto, "options"),
+        `${n}: inputs.projeto não pode declarar options (GitHub Actions rejeita options em type: string)`,
+      );
+    }
+    for (const [nomeInput, def] of Object.entries(inputs)) {
+      if (def?.type !== "choice") continue;
+      const chave = `${n}:${nomeInput}`;
+      const opcoes = Array.isArray(def.options) ? def.options : [];
+      if (!CHOICES_FORA_DO_TETO.has(chave)) {
+        assert(
+          opcoes.length <= TETO_OPCOES_CHOICE,
+          `${chave}: choice com ${opcoes.length} opções (teto ${TETO_OPCOES_CHOICE})`,
+        );
+      }
+      // Nenhum choice (nem mesmo consulta) pode conter chaves de lojas geradas
+      for (const loja of Object.keys(CADASTRO_REAL.lojas)) {
+        assert(
+          !opcoes.includes(loja),
+          `${chave}: choice ainda lista loja "${loja}"`,
+        );
+      }
+    }
+  }
+  assertEquals(
+    workflowsComProjeto,
+    9,
+    "esperados exatamente 9 workflows com inputs.projeto",
+  );
+});
+
+Deno.test("T46-07: regeneração simulada para 300 lojas produz YAML válido sem `choice`/`options` em `projeto`, e workflows da org central ficam byte a byte idênticos de 2 a 300 lojas", () => {
+  const lojas300 = Object.keys(CADASTRO_300.lojas);
+  let workflowsComProjeto = 0;
+  for (const n of workflows()) {
+    const original = textoDe(n);
+    const com300 = gerador.sincronizar(original, CADASTRO_300);
+    const doc300 = parse(com300);
+    const inputs300 = inputsDoWorkflow(doc300);
+    if (Object.hasOwn(inputs300, "projeto")) {
+      workflowsComProjeto++;
+      assertEquals(inputs300.projeto.type, "string", `${n} (300 lojas)`);
+      assert(!Object.hasOwn(inputs300.projeto, "options"), `${n} (300 lojas)`);
+    }
+    // Nenhum choice em nenhum workflow recebe lojas sintéticas ao regerar com 300 lojas
+    for (const [nomeInput, def] of Object.entries(inputs300)) {
+      if (def?.type !== "choice") continue;
+      const opcoes = new Set(Array.isArray(def.options) ? def.options : []);
+      assert(
+        lojas300.every((l) => !opcoes.has(l)),
+        `${n}:${nomeInput}: choice cresceu com lojas sintéticas`,
+      );
+    }
+    // Na org central: 2 lojas vs 300 lojas gera o workflow BYTE A BYTE idêntico
+    const com2Org = gerador.sincronizar(original, CADASTRO_2_NA_ORG);
+    const com300Org = gerador.sincronizar(original, CADASTRO_300_NA_ORG);
+    parse(com300Org);
+    assertEquals(
+      com300Org,
+      com2Org,
+      `${n}: workflow cresceu entre 2 e 300 lojas na org central`,
+    );
+  }
+  assertEquals(workflowsComProjeto, 9);
+});

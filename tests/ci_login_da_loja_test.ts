@@ -538,8 +538,10 @@ Deno.test("workflow: só dispatch, contents:read, SHA e ação antes do checkout
   assertEquals(Object.keys(doc.on), ["workflow_dispatch"]);
   const inputs = doc.on.workflow_dispatch.inputs;
   assertEquals(Object.keys(inputs).sort(), ["acao", "expected_sha", "projeto"]);
-  assertEquals(inputs.projeto.type, "choice");
-  assertEquals(inputs.projeto.options, assinantesDoCadastro());
+  assertEquals(inputs.projeto.type, "string");
+  assertEquals(inputs.projeto.required, true);
+  assert(!Object.hasOwn(inputs.projeto, "options"));
+  assert(assinantesDoCadastro().includes(inputs.projeto.default));
   assertEquals(inputs.acao.type, "choice");
   assertEquals(inputs.acao.options, ["conferir", "acertar"]);
   assertEquals(inputs.acao.default, "conferir");
@@ -586,6 +588,23 @@ Deno.test("workflow: só dispatch, contents:read, SHA e ação antes do checkout
   );
   const ultimo = passos.at(-1);
   assert(iCadastro > 0 && iCadastro < passos.length - 1);
+  for (const [proj, esperado] of [
+    ["savy", 0],
+    ["ikcous-publicada", 0],
+    ["loja", 1],
+    ["sandbox", 1],
+    ["loja-desconhecida", 1],
+    ["", 1],
+  ] as const) {
+    const v = await new Deno.Command("bash", {
+      args: ["-c", passos[iCadastro].run],
+      cwd: RAIZ,
+      env: { PATH: Deno.env.get("PATH") ?? "", PROJETO: proj },
+      stdout: "piped",
+      stderr: "piped",
+    }).output();
+    assertEquals(v.code, esperado, `validar ${JSON.stringify(proj)}`);
+  }
   assertEquals(ultimo.run, "node scripts/publicacao/login-da-loja.cjs");
   assertEquals(
     passos.filter((p) => JSON.stringify(p).includes("secrets.")).length,

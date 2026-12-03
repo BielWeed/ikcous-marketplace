@@ -2019,20 +2019,27 @@ Deno.test("o workflow, do jeito que está no arquivo", async (t) => {
   );
 
   await t.step(
-    "`projeto` é choice fechado loja/sandbox (gerado de scripts/frota/lojas.json) — nunca mais projeto_ref de texto livre (achado #1, rodada 2)",
+    "`projeto` é string (sem choice/options) com default loja e validado contra scripts/frota/lojas.json — nunca mais projeto_ref de texto livre (achado #1, rodada 2)",
     () => {
       assert(
         !yaml.includes("projeto_ref:"),
         "o workflow ainda declara o input projeto_ref (texto livre)",
       );
       assertStringIncludes(yaml, "projeto:");
-      // 25/11/2026: o menu é GERADO do cadastro (bloco LOJAS-OPCOES); o passo
-      // "Confere a loja no cadastro" recusa "loja desconhecida" ANTES de qualquer
-      // segredo, e o ref continua resolvido por `resolverRef` (mesmo cadastro).
+      // T46-07: `projeto` é `type: string` (sem `choice`/`options`, para escalar
+      // a 300+ lojas); o passo "Confere a loja no cadastro" recusa "loja
+      // desconhecida" ANTES de qualquer segredo, e o ref continua resolvido por
+      // `resolverRef` (mesmo cadastro).
+      const blocoProjeto = semComentarios(yaml).match(
+        /\n {6}projeto:\n([\s\S]*?)\n {6}expected_sha:/,
+      )?.[1];
+      assert(blocoProjeto, "bloco do input projeto não encontrado");
       assertStringIncludes(
-        semComentarios(yaml),
-        "type: choice\n        default: loja\n        options:\n          - loja\n          - sandbox",
+        blocoProjeto,
+        "required: false\n        type: string\n        default: loja",
       );
+      assert(!blocoProjeto.includes("options:"));
+      assert(!yaml.includes("LOJAS-OPCOES"));
       assertStringIncludes(yaml, "scripts/frota/lojas.cjs validar");
     },
   );

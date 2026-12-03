@@ -16,7 +16,7 @@ run-name: "aplicar em ${{ inputs.projeto }}: ${{ inputs.migracoes }}"
 # webhook mudando pedido enquanto roda não entram na comparação; o que mudou
 # fora do snapshot aparece como ATIVIDADE CONCORRENTE (informativo).
 #
-# ALVO: menu fechado (choice) GERADO de scripts/frota/lojas.json e VALIDADO de novo contra ele ("loja desconhecida"
+# ALVO: chave de loja (string) validada contra scripts/frota/lojas.json ("loja desconhecida"
 # antes de qualquer segredo): hoje loja (default), sandbox, ikcous-publicada ou
 # savy; uma loja assinante nova é uma entrada no cadastro. As assinantes (hoje as
 # duas últimas) são as LOJAS EXPLÍCITAS, com as mesmas travas. ikcous-publicada (a CAF): ref fixo
@@ -70,17 +70,10 @@ on:
         required: false
         default: ""
       projeto:
-        description: "Projeto de destino: o nome EXATO de uma loja de scripts/frota/lojas.json (hoje loja, sandbox, ikcous-publicada ou savy); todas as lojas assinantes exigem expected_sha; nome desconhecido e recusado antes de qualquer segredo — achado da revisão de risco do conferir-banco-da-loja, rodada 2"
+        description: "Chave da loja em scripts/frota/lojas.json (ex.: loja, sandbox, ikcous-publicada, savy); todas as lojas assinantes exigem expected_sha; chave desconhecida e recusada antes de qualquer segredo"
         required: false
-        type: choice
+        type: string
         default: loja
-        options:
-          # LOJAS-OPCOES-INICIO (gerado de scripts/frota/lojas.json por scripts/frota/lojas-nos-workflows.cjs --escrever; nao editar a mao)
-          - loja
-          - sandbox
-          - ikcous-publicada
-          - savy
-          # LOJAS-OPCOES-FIM
       expected_sha:
         description: "So para loja assinante (todas menos loja e sandbox): o SHA completo (40 hex) do commit deste run (igual ao GITHUB_SHA); vazio em loja e sandbox"
         required: false

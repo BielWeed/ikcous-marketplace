@@ -587,11 +587,13 @@ Deno.test("workflow: SHA antes dos segredos, alvos/turmas fechados, tokens condi
     "projeto",
     "turma",
   ]);
-  // 25/11/2026: o menu (choice) é GERADO de scripts/frota/lojas.json (bloco
-  // LOJAS-OPCOES-ASSINANTES): o mesmo de antes; o passo "Confere a loja no
-  // cadastro" recusa de novo a desconhecida/não assinante antes do segredo.
-  assertEquals(inputs.projeto.type, "choice");
-  assertEquals(inputs.projeto.options, assinantesDoCadastro());
+  // T46-07: `projeto` é `type: string` obrigatório (sem `choice`/`options`, para
+  // escalar a 300+ lojas); o passo "Confere a loja no cadastro" recusa
+  // desconhecida/não assinante ANTES do segredo.
+  assertEquals(inputs.projeto.type, "string");
+  assertEquals(inputs.projeto.required, true);
+  assert(!Object.hasOwn(inputs.projeto, "options"));
+  assert(assinantesDoCadastro().includes(inputs.projeto.default));
   assertEquals(inputs.acao.options, ["medir", "ativar", "desativar"]);
   assertEquals(inputs.turma.options, [
     "turma-1",

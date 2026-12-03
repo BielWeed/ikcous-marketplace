@@ -722,11 +722,13 @@ Deno.test("workflow: dispatch fechado, SHA antes de checkout, ações pinadas e 
   assertEquals(Object.keys(doc.on ?? {}), ["workflow_dispatch"]);
   const inputs = doc.on.workflow_dispatch.inputs;
   assertEquals(Object.keys(inputs).sort(), ["acao", "expected_sha", "projeto"]);
-  // 25/11/2026: o menu (choice) é GERADO de scripts/frota/lojas.json (bloco
-  // LOJAS-OPCOES-ASSINANTES): o mesmo de antes; o passo "Confere a loja no
-  // cadastro" recusa de novo a desconhecida/não assinante antes do segredo.
-  assertEquals(inputs.projeto.type, "choice");
-  assertEquals(inputs.projeto.options, assinantesDoCadastro());
+  // T46-07: `projeto` é `type: string` obrigatório (sem `choice`/`options`, para
+  // escalar a 300+ lojas); o passo "Confere a loja no cadastro" recusa
+  // desconhecida/não assinante ANTES do segredo.
+  assertEquals(inputs.projeto.type, "string");
+  assertEquals(inputs.projeto.required, true);
+  assert(!Object.hasOwn(inputs.projeto, "options"));
+  assert(assinantesDoCadastro().includes(inputs.projeto.default));
   assertEquals(inputs.acao.options, [
     "medir",
     "preparar",

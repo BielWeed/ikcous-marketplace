@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { createRequire } from "node:module";
+import { parse } from "https://deno.land/std@0.177.0/encoding/yaml.ts";
 import { fromFileUrl } from "https://deno.land/std@0.177.0/path/mod.ts";
 /**
  * O workflow "Publicar edge functions (Supabase)" só publica o que foi pedido,
@@ -226,32 +227,24 @@ Deno.test("o workflow de publicação, do jeito que está no arquivo", async (t)
   );
 
   await t.step(
-    "os destinos são fechados pelo cadastro de lojas (CAF, Savy, sandbox e loja hoje): menu gerado dele e validação de novo",
+    "os destinos são fechados pelo cadastro de lojas (CAF, Savy, sandbox e loja hoje): projeto é string obrigatório validado por lojas.cjs validar",
     async () => {
-      // 25/11/2026: o ref de cada destino saiu do YAML e mora em
-      // scripts/frota/lojas.json; o menu (choice) é GERADO do mesmo cadastro
-      // (bloco LOJAS-OPCOES-ASSINANTES-PRIMEIRO: as lojas no ar primeiro) e o
-      // passo "Resolve o projeto" recusa de novo o que não está lá ("loja
-      // desconhecida") ANTES de qualquer segredo. Os refs de cada destino são
-      // provados rodando o bloco (abaixo, em "o bloco de validação, rodado de
-      // verdade").
+      // T46-07: o ref de cada destino mora em scripts/frota/lojas.json;
+      // `projeto` é `type: string` obrigatório (sem `choice`/`options`, para
+      // escalar a 300+ lojas) e o passo "Resolve o projeto" recusa tudo que não
+      // está lá ("loja desconhecida") ANTES de qualquer segredo. Os refs de cada
+      // destino são provados rodando o bloco (abaixo, em "o bloco de validação,
+      // rodado de verdade").
       assert(!/\n\s+(loja|savy|sandbox)\) REF=/.test(yaml));
       assert(!yaml.includes("ikcous-publicada) REF="));
-      // (`yaml` aqui já vem sem comentários)
-      // assinantes primeiro (na ordem do cadastro), loja e sandbox no fim
-      const opcoes = [
-        ...assinantesDoCadastro().map((l) => l.projeto),
-        "loja",
-        "sandbox",
-      ];
-      assertStringIncludes(
-        yaml,
-        `type: choice\n        default: ikcous-publicada\n        options:\n${opcoes.map((o) => `          - ${o}\n`).join("")}`,
-      );
-      assertStringIncludes(
-        lerWorkflow(),
-        "# LOJAS-OPCOES-ASSINANTES-PRIMEIRO-INICIO",
-      );
+      const cru = lerWorkflow();
+      const doc = parse(cru);
+      const projeto = (doc.on ?? doc[true]).workflow_dispatch.inputs.projeto;
+      assertEquals(projeto.type, "string");
+      assertEquals(projeto.required, true);
+      assertEquals(projeto.default, "ikcous-publicada");
+      assert(!Object.hasOwn(projeto, "options"));
+      assert(!cru.includes("LOJAS-OPCOES"));
       assertStringIncludes(
         yaml,
         'node scripts/frota/lojas.cjs validar "$PROJETO"',

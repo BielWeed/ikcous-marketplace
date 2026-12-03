@@ -229,12 +229,21 @@ async function verificarWorkflow(yamlCru: string) {
   // entradas: projeto FECHADO e expected_sha exigido
   const entradas = gatilhos.workflow_dispatch.inputs;
   assertEquals(Object.keys(entradas).sort(), ["expected_sha", "projeto"]);
-  // 25/11/2026: o menu (choice) é GERADO de scripts/frota/lojas.json (bloco
-  // LOJAS-OPCOES-ASSINANTES), o mesmo de antes; o passo "Confere a loja no
-  // cadastro" recusa de novo a não assinante ANTES do segredo.
-  assertEquals(entradas.projeto.type, "choice", "projeto é escolha fechada");
-  assertEquals(entradas.projeto.options, assinantesDoCadastro());
+  // T46-07: `projeto` é `type: string` obrigatório (sem `choice`/`options`, para
+  // escalar a 300+ lojas); o passo "Confere a loja no cadastro" recusa
+  // desconhecida ou não assinante ANTES do segredo.
+  assertEquals(
+    entradas.projeto.type,
+    "string",
+    "projeto é string validado por lojas.cjs",
+  );
+  assert(!Object.hasOwn(entradas.projeto, "options"), "projeto sem options");
+  assert(!yaml.includes("LOJAS-OPCOES"), "sem bloco LOJAS-OPCOES");
   assertEquals(entradas.projeto.required, true);
+  assert(
+    assinantesDoCadastro().includes(entradas.projeto.default),
+    `default de projeto fora das assinantes: ${entradas.projeto.default}`,
+  );
   assertEquals(
     entradas.expected_sha.required,
     true,
@@ -1113,11 +1122,20 @@ Deno.test({
         /\non:\n/,
         "\non:\n  pull_request_target:\n    branches: [main]\n",
       ),
-      "projeto em texto livre": mutar(real, /type: choice/, "type: string"),
-      "opção a mais no projeto (loja)": mutar(
+      "projeto volta a choice com options": mutar(
         real,
-        /(\n\s+- savy\n)/,
-        "$1          - loja\n",
+        /(projeto:[\s\S]*?)type: string/,
+        "$1type: choice\n        options:\n          - savy",
+      ),
+      "projeto opcional (required false)": mutar(
+        real,
+        /(projeto:[\s\S]*?required: )true/,
+        "$1false",
+      ),
+      "default legado no projeto (loja)": mutar(
+        real,
+        /(projeto:[\s\S]*?default: )savy/,
+        "$1loja",
       ),
       "sem o passo que confere a loja no cadastro": mutar(
         real,

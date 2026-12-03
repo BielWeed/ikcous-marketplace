@@ -89,24 +89,15 @@ on:
         type: string
       projeto:
         description: >-
-          Destino fechado, o nome EXATO de uma loja de scripts/frota/lojas.json:
-          ikcous-publicada (CAF, a loja principal no ar), savy (GNJ),
-          sandbox (lof...) ou loja (DEK, projeto antigo, sem loja no ar), ou uma
-          loja assinante cadastrada depois; nome desconhecido e recusado
+          Chave da loja em scripts/frota/lojas.json (ex.: ikcous-publicada,
+          savy, sandbox ou loja); chave desconhecida e recusada antes de qualquer segredo
         required: true
-        type: choice
+        type: string
         # 03/10/2026: o padrão era `loja` (DEK), que a loja principal deixou de usar —
         # quem disparasse sem escolher publicaria no banco errado. O padrão agora é o
         # destino que está no ar, e ele é o mais travado (só as cinco financeiras e
         # as oito nomeadas, e expected_sha): esquecer de escolher vira recusa, nunca deploy no lugar errado.
         default: ikcous-publicada
-        options:
-          # LOJAS-OPCOES-ASSINANTES-PRIMEIRO-INICIO (gerado de scripts/frota/lojas.json por scripts/frota/lojas-nos-workflows.cjs --escrever; nao editar a mao)
-          - ikcous-publicada
-          - savy
-          - loja
-          - sandbox
-          # LOJAS-OPCOES-ASSINANTES-PRIMEIRO-FIM
       expected_sha:
         description: >-
           IKCOUS publicada e Savy: SHA completo do commit aprovado, igual ao SHA deste run

@@ -26,6 +26,7 @@
  * arquivo real apodrecesse (mesmo raciocínio de
  * tests/ci_publicar_functions_test.ts).
  */
+import { parse } from "https://deno.land/std@0.177.0/encoding/yaml.ts";
 import { fromFileUrl } from "https://deno.land/std@0.177.0/path/mod.ts";
 import {
   assert,
@@ -183,18 +184,18 @@ Deno.test("aplicar-migrations.yml — input projeto (achado #1, rodada 2)", asyn
   );
 
   await t.step(
-    "`projeto` é choice fechado (loja/sandbox primeiro), gerado do cadastro e validado de novo",
+    "`projeto` é string (sem choice/options) com default loja e validado contra lojas.json antes de qualquer segredo",
     () => {
-      // 25/11/2026: o menu é GERADO de scripts/frota/lojas.json (bloco
-      // LOJAS-OPCOES); o cadastro é conferido de novo no passo "Confere a loja
-      // no cadastro" ANTES do segredo e no próprio node -e.
-      assertStringIncludes(yaml, "projeto:");
-      assertStringIncludes(yaml, "type: choice");
-      assertStringIncludes(
-        yaml.replace(/^\s*# LOJAS-OPCOES-INICIO.*\r?\n/m, ""),
-        "options:\n          - loja\n          - sandbox",
-      );
-      assertStringIncludes(yaml, "default: loja");
+      // T46-07: `projeto` é `type: string` (sem `options:`), validado no 1º
+      // passo por regex e no passo "Confere a loja no cadastro" por `lojas.cjs validar`
+      // ANTES de qualquer segredo e de novo em aplicar-migrations.cjs.
+      const doc = parse(yaml);
+      const projeto = (doc.on ?? doc[true]).workflow_dispatch.inputs.projeto;
+      assertEquals(projeto.type, "string");
+      assertEquals(projeto.required, false);
+      assertEquals(projeto.default, "loja");
+      assert(!Object.hasOwn(projeto, "options"));
+      assert(!yaml.includes("LOJAS-OPCOES"));
       assertStringIncludes(yaml, "scripts/frota/lojas.cjs validar");
     },
   );
