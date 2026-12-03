@@ -185,6 +185,7 @@ vi.mock("@/lib/supabase", () => ({
 import { useQuestions } from "@/hooks/useQuestions";
 import { useReviews } from "@/hooks/useReviews";
 import { esquecerAvaliacoesGuardadas } from "@/lib/cache-de-avaliacoes";
+import { criarThrottleLeadingTrailing } from "@/lib/throttle-realtime";
 
 // @ts-expect-error flag interna do React, sem tipo público.
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -301,6 +302,12 @@ describe("Lote C — throttle leading+trailing 1000 ms no Realtime", () => {
     });
     expect(aoMudar).toHaveBeenCalledTimes(2);
     expect(estadoBc.enviadas).toHaveLength(2);
+    // Mesmo productId coalescido via combinarPendente preserva productId e último payload.
+    expect(estadoBc.enviadas[1].mensagem).toEqual({
+      type: "questions_change",
+      productId: "prod-1",
+      payload: { eventType: "INSERT", new: { id: "q6" } },
+    });
 
     // Sem novos eventos após o trailing, não dispara novamente.
     act(() => {
@@ -340,6 +347,12 @@ describe("Lote C — throttle leading+trailing 1000 ms no Realtime", () => {
     });
     expect(aoMudar).toHaveBeenCalledTimes(2);
     expect(estadoBc.enviadas).toHaveLength(2);
+    // Perguntas diferentes (q2..q6) coalescidas em answers viram sinal genérico
+    // via combinarPendente (sem prender em um único questionId).
+    expect(estadoBc.enviadas[1].mensagem).toEqual({
+      type: "questions_change",
+      productId: undefined,
+    });
   });
 
   it("subscribeToQuestions (líder): cleanup antes dos 1000 ms cancela timer trailing pendente", async () => {
@@ -357,11 +370,13 @@ describe("Lote C — throttle leading+trailing 1000 ms no Realtime", () => {
       ouvinteQuestions?.cb({ eventType: "INSERT", new: { id: "q2" } });
     });
     expect(aoMudar).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
 
-    // Desmonta antes de completar 1000 ms.
+    // Desmonta antes de completar 1000 ms: deve zerar timers pendentes.
     await act(async () => {
       raiz.unmount();
     });
+    expect(vi.getTimerCount()).toBe(0);
     raiz = createRoot(hospedeiro);
 
     act(() => {
@@ -470,10 +485,12 @@ describe("Lote C — throttle leading+trailing 1000 ms no Realtime", () => {
       ouvinteReviews.cb({ eventType: "UPDATE" });
     });
     expect(aoMudar).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
 
     await act(async () => {
       raiz.unmount();
     });
+    expect(vi.getTimerCount()).toBe(0);
     raiz = createRoot(hospedeiro);
 
     act(() => {
@@ -526,6 +543,66 @@ describe("Lote C — throttle leading+trailing 1000 ms no Realtime", () => {
       vi.advanceTimersByTime(1000);
     });
     expect(aoMudarPainel).toHaveBeenCalledTimes(2);
+  });
+
+  it("criarThrottleLeadingTrailing: reentrância síncrona em executar vai para trailing e cancelar dentro de executar zera timers", () => {
+    const chamadas: string[] = [];
+    let throttleReentrante: ReturnType<
+      typeof criarThrottleLeadingTrailing<[string]>
+    > | null = null;
+    throttleReentrante = criarThrottleLeadingTrailing<[string]>((evento) => {
+      chamadas.push(evento);
+      if (evento === "e1") {
+        throttleReentrante?.disparar("e1-reentrante");
+      } else if (evento === "e1-reentrante") {
+        throttleReentrante?.disparar("e2-reentrante");
+      }
+    }, 1000);
+
+    // Leading: e1 executa imediatamente; chamada reentrante fica retida no trailing.
+    throttleReentrante.disparar("e1");
+    expect(chamadas).toEqual(["e1"]);
+    expect(vi.getTimerCount()).toBe(1);
+
+    // Trailing 1 (t=1000): executa e1-reentrante; nova reentrância fica retida para t=2000.
+    vi.advanceTimersByTime(1000);
+    expect(chamadas).toEqual(["e1", "e1-reentrante"]);
+    expect(vi.getTimerCount()).toBe(1);
+
+    // Trailing 2 (t=2000): executa e2-reentrante e abre cooldown sem pendência.
+    vi.advanceTimersByTime(1000);
+    expect(chamadas).toEqual(["e1", "e1-reentrante", "e2-reentrante"]);
+    throttleReentrante.cancelar();
+    expect(vi.getTimerCount()).toBe(0);
+
+    // cancelar() chamado DENTRO do callback (leading e trailing) limpa o timer recém-agendado.
+    let chamadasCancel = 0;
+    let throttleCancelLeading: ReturnType<
+      typeof criarThrottleLeadingTrailing<[]>
+    > | null = null;
+    throttleCancelLeading = criarThrottleLeadingTrailing(() => {
+      chamadasCancel += 1;
+      throttleCancelLeading?.cancelar();
+    }, 1000);
+    throttleCancelLeading.disparar();
+    expect(chamadasCancel).toBe(1);
+    expect(vi.getTimerCount()).toBe(0);
+
+    let chamadasCancelTrailing = 0;
+    let throttleCancelTrailing: ReturnType<
+      typeof criarThrottleLeadingTrailing<[string]>
+    > | null = null;
+    throttleCancelTrailing = criarThrottleLeadingTrailing<[string]>((ev) => {
+      chamadasCancelTrailing += 1;
+      if (ev === "segundo") {
+        throttleCancelTrailing?.cancelar();
+      }
+    }, 1000);
+    throttleCancelTrailing.disparar("primeiro");
+    throttleCancelTrailing.disparar("segundo");
+    vi.advanceTimersByTime(1000);
+    expect(chamadasCancelTrailing).toBe(2);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });
 

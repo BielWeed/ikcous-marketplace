@@ -29,10 +29,8 @@ export function criarThrottleLeadingTrailing<TArgs extends unknown[]>(
       const proxArgs = argsPendentes as TArgs;
       pendente = false;
       argsPendentes = null;
+      agendar();
       executar(...proxArgs);
-      if (!cancelado) {
-        agendar();
-      }
     }, intervaloMs);
   };
 
@@ -42,10 +40,8 @@ export function criarThrottleLeadingTrailing<TArgs extends unknown[]>(
       if (timer === null) {
         pendente = false;
         argsPendentes = null;
+        agendar();
         executar(...args);
-        if (!cancelado) {
-          agendar();
-        }
         return;
       }
       if (!pendente || argsPendentes === null) {
