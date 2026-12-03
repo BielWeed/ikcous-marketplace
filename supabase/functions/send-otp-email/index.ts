@@ -36,6 +36,8 @@
 import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { comTempoLimite, resolverRemetente } from "../_shared/email-da-loja.ts";
+import { codigoSeguroDoErro } from "../_shared/erro-seguro.ts";
+import { lerJsonLimitado } from "../_shared/ler-json-limitado.ts";
 import { escaparHtml } from "../_shared/pedido.ts";
 import { enviarEmail } from "../_shared/smtp.ts";
 // PEDIDO-07 (INFRA-260, #126): mesma migração que webhook-mercadopago,
@@ -63,6 +65,10 @@ export function mascarar(email: string): string {
 
 const NOME_PADRAO_DA_LOJA = "Nossa loja";
 const BANCO_MS = 700;
+/** Teto de bytes do corpo JSON recebido de fora (proteção contra OOM/CPU). */
+const LIMITE_CORPO_BYTES = 16 * 1024;
+/** Teto de espera pela RPC generate_order_otp_v2 antes de falhar fechado. */
+export const TEMPO_LIMITE_RPC_MS = 5_000;
 /** Orçamento TOTAL do envio SMTP do OTP (conexão, saudação, login e envio). */
 export const ORCAMENTO_DO_ENVIO_MS = 10_000;
 
@@ -113,9 +119,11 @@ export function montarResposta(desfecho): Response {
     ? 200
     : desfecho.motivo === "envio_falhou" || desfecho.motivo === "sem_remetente"
       ? 502
-      : desfecho.motivo === "pedido_invalido"
-        ? 400
-        : 200;
+      : desfecho.motivo === "payload_grande"
+        ? 413
+        : desfecho.motivo === "pedido_invalido"
+          ? 400
+          : 200;
   return new Response(JSON.stringify(desfecho), {
     status,
     headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -165,13 +173,22 @@ export async function handler(
     enviarEmail?: typeof enviarEmail;
     /** Só o teste encurta; em produção vale `ORCAMENTO_DO_ENVIO_MS`. */
     orcamentoDoEnvioMs?: number;
+    /** Só o teste encurta; em produção vale `TEMPO_LIMITE_RPC_MS`. */
+    tempoLimiteRpcMs?: number;
   } = {},
 ): Promise<Response> {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
 
-  const corpo = await req.json().catch(() => null);
+  const leitura = await lerJsonLimitado(req, LIMITE_CORPO_BYTES);
+  if (!leitura.ok) {
+    if (leitura.erro === "payload_grande") {
+      return montarResposta({ ok: false, motivo: "payload_grande" });
+    }
+    return montarResposta({ ok: false, motivo: "pedido_invalido" });
+  }
+  const corpo = leitura.dados as Record<string, unknown> | null;
   const email = corpo?.email;
   const whatsapp = corpo?.whatsapp;
   const orderFragment = corpo?.orderFragment;
@@ -209,14 +226,28 @@ export async function handler(
     return montarResposta({ ok: false, motivo: "sem_remetente" });
   }
 
-  const { data, error } = await supabase.rpc("generate_order_otp_v2", {
-    p_email: email,
-    p_whatsapp: whatsapp,
-    p_order_fragment: orderFragment,
-  });
+  let data: any;
+  let error: any;
+  try {
+    const resultadoRpc = await comTempoLimite(
+      Promise.resolve(
+        supabase.rpc("generate_order_otp_v2", {
+          p_email: email,
+          p_whatsapp: whatsapp,
+          p_order_fragment: orderFragment,
+        }),
+      ),
+      deps.tempoLimiteRpcMs ?? TEMPO_LIMITE_RPC_MS,
+    );
+    data = resultadoRpc?.data;
+    error = resultadoRpc?.error;
+  } catch (erro) {
+    console.error("send-otp-email: RPC falhou:", codigoSeguroDoErro(erro));
+    return montarResposta({ ok: false, motivo: "envio_falhou" });
+  }
 
   if (error) {
-    console.error("send-otp-email: RPC falhou:", error.message);
+    console.error("send-otp-email: RPC falhou:", codigoSeguroDoErro(error));
     return montarResposta({ ok: false, motivo: "envio_falhou" });
   }
 

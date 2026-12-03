@@ -1596,7 +1596,9 @@ Deno.test("corpo sem data.id -> 400, sem tocar MP nem banco", async () => {
   };
   const registro = { chamadasRpc: [] };
   const supabase = clienteFalso({ rpcResultado: "pago", registro });
-  const req = requisicao({});
+  // A porta barata de `x-signature` agora barra sem-assinatura antes de ler o corpo;
+  // um cabeçalho com formato válido permite alcançar a validação de `data.id` (400).
+  const req = requisicao({}, { "x-signature": `ts=1700000000,v1=${"a".repeat(64)}` });
 
   const resposta = await handler(req, { supabase, fetchImpl });
 
