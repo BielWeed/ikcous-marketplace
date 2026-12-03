@@ -68,6 +68,10 @@ import {
 import { gerarUuidV4 } from "@/lib/uuid-v4";
 import type { Product, ProductVariant } from "@/types";
 import type { Database } from "@/types/database.types";
+import {
+  lerGeracaoDosCachesDeAdmin,
+  registrarLimpadorDeCachesDeAdmin,
+} from "@/utils/admin-cache-generation";
 import { LIMIAR_PADRAO_DE_ESTOQUE } from "@/utils/avisos-do-lojista";
 import { produtoSemCustoEmEstoque } from "@/utils/produtos-sem-custo";
 import { TruthGate } from "@/utils/truth_gate";
@@ -235,6 +239,13 @@ let cachedAdminProductsTamanho = -1;
 // leitura que saiu antes dela pode chegar depois e desfaria o que foi gravado:
 // ao aplicar, `loadProducts` compara com o valor de quando partiu.
 let versaoDaLista = 0;
+
+registrarLimpadorDeCachesDeAdmin(() => {
+  cachedAdminProducts = null;
+  cachedAdminProductsTotal = 0;
+  cachedAdminProductsPagina = -1;
+  cachedAdminProductsTamanho = -1;
+});
 
 const COLUNAS_DO_PRODUTO_EXCLUIDO = "id, deleted_at, imagem_urls, imagem_url";
 type ProdutoExcluido = Pick<
@@ -1458,14 +1469,16 @@ export function useProducts({
     catalogoErro,
     fetchProducts: refreshContext,
   } = useStore();
-  const [localProducts, setLocalProducts] = useState<Product[]>(() => {
-    return !autoFetch && cachedAdminProducts ? cachedAdminProducts : [];
-  });
-  const [loading, setLoading] = useState(false);
   // L10 — `user?.id` é o uid de GUARDAR a fila offline (continua certo no
   // tablet offline; `supabase.auth.getSession()` não serviria: sem rede e com
   // o token vencido devolve sessão nula).
   const { isAdmin, user } = useAuth();
+  const [localProducts, setLocalProducts] = useState<Product[]>(() => {
+    return !autoFetch && isAdmin && cachedAdminProducts
+      ? cachedAdminProducts
+      : [];
+  });
+  const [loading, setLoading] = useState(false);
   useEffect(() => {
     const userId = user?.id;
     if (!userId) return;
@@ -1652,6 +1665,7 @@ export function useProducts({
 
       const loadId = ++lastLoadId.current;
       const versaoNaPartida = versaoDaLista;
+      const geracaoAdmin = lerGeracaoDosCachesDeAdmin();
 
       try {
         if (!filters?.silent) {
@@ -1766,6 +1780,10 @@ export function useProducts({
           count = fetchCount;
         }
 
+        if (isAdmin && geracaoAdmin !== lerGeracaoDosCachesDeAdmin()) {
+          return null;
+        }
+
         if (data) {
           if (loadId !== lastLoadId.current) return null;
           // Uma gravação mexeu na lista com esta leitura no ar: a resposta pode
@@ -1805,7 +1823,8 @@ export function useProducts({
         if (
           err?.name === "AbortError" ||
           err?.message === "Fetch is aborted" ||
-          err?.message?.includes("aborted")
+          err?.message?.includes("aborted") ||
+          (isAdmin && geracaoAdmin !== lerGeracaoDosCachesDeAdmin())
         ) {
           return null;
         }
@@ -1827,6 +1846,7 @@ export function useProducts({
             !!filters?.search ||
             filtrou(filters?.category);
           if (
+            isAdmin &&
             cachedAdminProducts &&
             !pediuFiltro &&
             page === cachedAdminProductsPagina &&

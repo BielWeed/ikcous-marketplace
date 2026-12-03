@@ -1,10 +1,12 @@
 import { TelaDeVerificacaoFalhou } from "@/components/layouts/TelaDeVerificacaoFalhou";
 import { aoVoltarAAba } from "@/lib/atualizar-ao-voltar-a-aba";
+import { esquecerCofreDeQuemSaiu } from "@/lib/cofre-de-quem-saiu";
 import {
   aguardarComPrazo,
   erroDeConsultaSemResposta,
 } from "@/lib/prazo-da-requisicao";
 import { supabase } from "@/lib/supabase";
+import { limparCachesDeAdmin } from "@/utils/admin_cache";
 import React from "react";
 import { toast } from "sonner";
 
@@ -114,7 +116,19 @@ export function AdminAreaGate({ fallback, ...props }: AdminAreaGateProps) {
         // A porta antiga continua exigindo um sim. A consulta do cargo atual
         // só veta com um não explícito, mesmo se o token ainda disser admin.
         const revogado = data ? await cargoFoiRevogado() : false;
-        if (vivo) setEstado(data && !revogado ? "liberado" : "negado");
+        if (!vivo) return;
+        if (data && !revogado) {
+          setEstado("liberado");
+          return;
+        }
+        // Limpa os caches em memória do painel; só esquece o cofre local de
+        // lojista quando houve revogação real do cargo (no `data === false`
+        // inicial de cliente comum, preserva o catálogo público offline).
+        limparCachesDeAdmin();
+        if (revogado) {
+          esquecerCofreDeQuemSaiu(true);
+        }
+        setEstado("negado");
       } catch (err) {
         if (!vivo) return;
         console.error("[AdminAreaGate] Admin verification error:", err);
@@ -133,7 +147,10 @@ export function AdminAreaGate({ fallback, ...props }: AdminAreaGateProps) {
     let vivo = true;
     const parar = aoVoltarAAba(async () => {
       const revogado = await cargoFoiRevogado();
-      if (vivo && revogado) setEstado("negado");
+      if (!vivo || !revogado) return;
+      limparCachesDeAdmin();
+      esquecerCofreDeQuemSaiu(true);
+      setEstado("negado");
     });
     return () => {
       vivo = false;
@@ -145,8 +162,10 @@ export function AdminAreaGate({ fallback, ...props }: AdminAreaGateProps) {
     if (estado !== "negado") return;
     // Navegação do próprio app, não `window.location.href`: sem recarregar a
     // página, o aviso tem tempo de aparecer e nada em andamento é perdido.
+    // Bypass do `isAdminDirty`: o painel já foi desmontado e o ex-admin não
+    // pode ficar preso no diálogo "Alterações Não Salvas".
     toast.error("Acesso restrito a administradores.");
-    onNavigate("home");
+    onNavigate("home", undefined, true);
   }, [estado, onNavigate]);
 
   if (estado === "liberado") {
@@ -161,7 +180,7 @@ export function AdminAreaGate({ fallback, ...props }: AdminAreaGateProps) {
     return (
       <TelaDeVerificacaoFalhou
         onTentarDeNovo={() => setTentativa((t) => t + 1)}
-        onVoltar={() => onNavigate("home")}
+        onVoltar={() => onNavigate("home", undefined, true)}
       />
     );
   }
