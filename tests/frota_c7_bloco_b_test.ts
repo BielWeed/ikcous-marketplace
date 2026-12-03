@@ -44,14 +44,21 @@ import {
   assertEquals,
   assertStringIncludes,
 } from "https://deno.land/std@0.177.0/testing/asserts.ts";
+import { conferirFrota } from "../scripts/frota/conferir-frota.mjs";
 import { avaliarEnsaio } from "../scripts/frota/orquestrador/frota.mjs";
 import { montarInventario } from "../scripts/frota/orquestrador/inventario.mjs";
 import {
+  CODIGO_INCERTO,
   arquivosEsperados,
+  cadernetaForaDepoisDoPromote,
   contextoDaRelease,
+  incertezaDepoisDoPromote,
+  motivoDoBancoForaAntes,
+  problemasAntesDoPromote,
   prontidaoDaLoja,
   publicarRelease,
   resumoEmJson,
+  sondarBancoDaLoja,
 } from "../scripts/frota/publicar-release.mjs";
 
 const SHA = "a1580759629ae0568f76923a0daff6287a21f780";
@@ -1249,4 +1256,1389 @@ Deno.test("B9: avaliarEnsaio lê ensaio real de publicarRelease com codigo 0, bl
   assert(
     contraditorio.problemas.some((p) => p.includes("pronto e traz bloqueio")),
   );
+});
+
+// ============================================================================
+// B6 (B-F3) — bancoFora com exigência vazia + quarentena ligada (4 elos)
+// ============================================================================
+
+function sondaBancoFora(dominio, sha = BASE, { caderneta = "hit" } = {}) {
+  const amostra = {
+    status: 503,
+    caderneta,
+    porteiro: "banco-indisponivel",
+    estado: null,
+    refPorteiro: null,
+    refs: [],
+  };
+  return {
+    dominio,
+    ...(sha !== null ? { versao: { codeSha: sha } } : {}),
+    amostras: [amostra, amostra, amostra],
+    ficha: { ...amostra, estavel: true },
+  };
+}
+
+/**
+ * Monta cenário completo para B6 (bancoFora antes e depois do promote), com
+ * suporte opcional à reserva da caderneta (Elo 3) e pós-promote realista (Elo 4).
+ */
+function montarCenarioBancoFora(opcoes = {}) {
+  const {
+    refsBancoFora = new Set([LOJA_A]),
+    dominiosBancoForaExtras = [], // [{ dominio, sha?, caderneta?, achadosAntes? }]
+    refsSumidos = new Set(), // lojas sumidas sem bancoFora
+    shaBancoFora = new Map(), // ref -> sha | null
+    cadernetaBancoFora = new Map(), // ref -> "hit" | "reserva"
+    achadosExtrasAntes = new Map(), // dominio -> achado[]
+    posBancoVoltou = new Set(), // refs cujo banco voltou 200 depois do promote
+    posBancoForaNovos = new Set(), // refs que estavam 200 antes e caem 503 depois
+    posBancoForaModo = "banco-indisponivel", // "banco-indisponivel" | "endereco-antigo" | "loja-trocada" | "sumiu-dominio"
+    sondarBanco = undefined,
+    reservaConfigurada = false,
+    reservaNaStore = undefined, // null | doc v1 (se undefined e configurada, monta com todas)
+    reservaFalhaLeitura = null,
+    sondasExtras = [], // sondas arbitrárias (ex: endereço indeterminado extra)
+    ...resto
+  } = opcoes;
+
+  const base = montarCenario(resto);
+  const { politica, deps } = base;
+  const lojasExtras = resto.lojasExtras ?? [
+    { ref: LOJA_A, nome: "Loja Comum A", projeto: "loja-a" },
+  ];
+  const lojasAdormecidas = resto.lojasAdormecidas ?? [];
+  const lojasDeTeste = resto.lojasDeTeste ?? [];
+  const todas = [
+    { ref: CAF, nome: "IKCOUS", dominio: "ickous-marketplace.vercel.app" },
+    { ref: SAVY, nome: "Savy", dominio: "savycollection.vercel.app" },
+    ...lojasExtras.map((l) => ({
+      ref: l.ref,
+      nome: l.nome,
+      dominio: `${l.projeto}.vercel.app`,
+    })),
+    ...lojasDeTeste.map((t) => ({
+      ref: t.ref,
+      nome: t.nome,
+      dominio: `${t.projeto}.vercel.app`,
+    })),
+  ];
+
+  const sondas = [];
+  const resultadosAntes = [];
+  const shasPorRef = resto.shasPorRef ?? {};
+  for (const l of todas) {
+    if (refsSumidos.has(l.ref)) continue;
+    if (refsBancoFora.has(l.ref)) {
+      const sha = shaBancoFora.has(l.ref) ? shaBancoFora.get(l.ref) : BASE;
+      const cad = cadernetaBancoFora.get(l.ref) ?? "hit";
+      sondas.push(sondaBancoFora(l.dominio, sha, { caderneta: cad }));
+      const achados = [
+        ...(cad === "reserva"
+          ? [{ classe: "CADERNETA_NA_RESERVA", motivo: "abriu pela reserva" }]
+          : []),
+        { classe: "BANCO_INDISPONIVEL", motivo: "banco fora do ar" },
+        ...(sha && sha !== SHA
+          ? [{ classe: "ENDERECO_ANTIGO", motivo: "serve versão antiga" }]
+          : []),
+        ...(achadosExtrasAntes.get(l.dominio) ?? []),
+      ];
+      resultadosAntes.push({
+        dominio: l.dominio,
+        classe:
+          cad === "reserva"
+            ? "CADERNETA_NA_RESERVA"
+            : sha && sha !== SHA
+              ? "ENDERECO_ANTIGO"
+              : "BANCO_INDISPONIVEL",
+        achados,
+        ...(sha ? { versao: { codeSha: sha } } : {}),
+      });
+      continue;
+    }
+    const shas = shasPorRef[l.ref] ?? [BASE];
+    for (const [idx, s] of shas.entries()) {
+      const dom = idx === 0 ? l.dominio : `alias-${idx}-${l.dominio}`;
+      sondas.push(sondaAtiva(dom, l.ref, l.nome, s));
+      resultadosAntes.push({
+        dominio: dom,
+        classe: "ENDERECO_ANTIGO",
+        achados: [{ classe: "ENDERECO_ANTIGO", motivo: "serve versão antiga" }],
+        versao: { codeSha: s },
+      });
+    }
+  }
+  for (const extra of dominiosBancoForaExtras) {
+    const sha = Object.hasOwn(extra, "sha") ? extra.sha : BASE;
+    const cad = extra.caderneta ?? "hit";
+    sondas.push(sondaBancoFora(extra.dominio, sha, { caderneta: cad }));
+    resultadosAntes.push({
+      dominio: extra.dominio,
+      classe: sha && sha !== SHA ? "ENDERECO_ANTIGO" : "BANCO_INDISPONIVEL",
+      achados: [
+        { classe: "BANCO_INDISPONIVEL", motivo: "banco fora do ar" },
+        ...(sha && sha !== SHA
+          ? [{ classe: "ENDERECO_ANTIGO", motivo: "serve versão antiga" }]
+          : []),
+        ...(extra.achadosAntes ?? []),
+      ],
+      ...(sha ? { versao: { codeSha: sha } } : {}),
+    });
+  }
+  for (const d of lojasAdormecidas) {
+    const dom = `${d.projeto}.vercel.app`;
+    sondas.push(sondaAdormecida(dom, d.ref));
+    resultadosAntes.push({
+      dominio: dom,
+      classe: "ADORMECIDA",
+      achados: [{ classe: "ADORMECIDA", motivo: "adormecida" }],
+    });
+  }
+  for (const sx of sondasExtras) {
+    sondas.push(sx);
+    resultadosAntes.push({
+      dominio: sx.dominio,
+      classe: "ENDERECO_ANTIGO",
+      achados: [{ classe: "ENDERECO_ANTIGO", motivo: "serve versão antiga" }],
+      versao: { codeSha: BASE },
+    });
+  }
+
+  const chamadasReserva = [];
+  const esperas = [];
+  let naStore = null;
+  if (reservaConfigurada) {
+    politica.projetoVercel = {
+      id: "prj_X",
+      time: "team_TesteC7",
+      escopo: "time-x",
+    };
+    politica.reservaDaCaderneta = {
+      globalConfigId: "ecfg_c7b3teste123",
+      chave: "reserva_v1",
+    };
+    if (reservaNaStore !== undefined) {
+      naStore = reservaNaStore;
+    } else {
+      const hosts = {};
+      for (const l of todas) {
+        hosts[l.dominio] = {
+          u: `https://${l.ref}.supabase.co`,
+          k: chaveSintetica(l.ref),
+        };
+      }
+      naStore = {
+        v: 1,
+        gerada_em: new Date(AGORA - 3600_000).toISOString(),
+        sha: BASE,
+        hosts,
+      };
+    }
+    deps.fetchImpl = async (url) => {
+      const u = new URL(url);
+      if (u.pathname === "/") {
+        return new Response("<html></html>", {
+          status: 503,
+          headers: {
+            "x-ikcous-porteiro": "sem-loja",
+            "x-ikcous-caderneta": "miss",
+            "x-ikcous-reserva": "ligada",
+          },
+        });
+      }
+      return new Response(versaoJson(SHA, "1.5.262"), { status: 200 });
+    };
+    deps.reservaApi = {
+      get: async (caminho) => {
+        chamadasReserva.push(["GET", caminho]);
+        if (reservaFalhaLeitura) throw new Error(reservaFalhaLeitura);
+        return naStore === null ? null : { key: "reserva_v1", value: naStore };
+      },
+      patch: async (caminho, corpo) => {
+        chamadasReserva.push(["PATCH", caminho, corpo]);
+        naStore = corpo.items[0].value;
+        return {};
+      },
+    };
+    deps.esperar = async (ms) => {
+      esperas.push(ms);
+    };
+  }
+
+  deps.inventariar = async () => ({
+    origem: "vercel",
+    completo: true,
+    motivoParcial: null,
+    dominios: sondas.map((s) => s.dominio),
+    vercel: { ok: true, producaoOficial: DPL_ANTERIOR },
+    sondas,
+  });
+
+  const chamadasConferir = [];
+  deps.conferirFrota = async (_p, _sha, inventarioPronto, opts = {}) => {
+    chamadasConferir.push({ antes: Boolean(inventarioPronto), opts });
+    if (inventarioPronto) {
+      return {
+        ok: false,
+        resultados: resultadosAntes,
+        relatorio: "(antes)",
+      };
+    }
+    const resultadosDepois = [];
+    const lojasNaoSondadas = [];
+    const dominiosNaoSondados = [];
+    for (const l of todas) {
+      if (refsSumidos.has(l.ref)) continue;
+      const aindaFora =
+        (refsBancoFora.has(l.ref) && !posBancoVoltou.has(l.ref)) ||
+        posBancoForaNovos.has(l.ref);
+      if (aindaFora) {
+        if (refsBancoFora.has(l.ref) && posBancoForaModo === "sumiu-dominio") {
+          dominiosNaoSondados.push(l.dominio);
+          lojasNaoSondadas.push({ ref: l.ref, nome: l.nome });
+          continue;
+        }
+        if (
+          refsBancoFora.has(l.ref) &&
+          posBancoForaModo === "endereco-antigo"
+        ) {
+          resultadosDepois.push({
+            dominio: l.dominio,
+            classe: "ENDERECO_ANTIGO",
+            achados: [
+              { classe: "BANCO_INDISPONIVEL", motivo: "banco fora do ar" },
+              { classe: "ENDERECO_ANTIGO", motivo: "ainda serve BASE" },
+            ],
+            deploymentId: DPL,
+          });
+          lojasNaoSondadas.push({ ref: l.ref, nome: l.nome });
+          continue;
+        }
+        if (refsBancoFora.has(l.ref) && posBancoForaModo === "loja-trocada") {
+          resultadosDepois.push({
+            dominio: l.dominio,
+            classe: "LOJA_TROCADA",
+            achados: [{ classe: "LOJA_TROCADA", motivo: "isolamento falhou" }],
+            deploymentId: DPL,
+          });
+          continue;
+        }
+        resultadosDepois.push({
+          dominio: l.dominio,
+          classe: "BANCO_INDISPONIVEL",
+          achados: [{ classe: "BANCO_INDISPONIVEL", motivo: "banco fora" }],
+          deploymentId: DPL,
+        });
+        lojasNaoSondadas.push({ ref: l.ref, nome: l.nome });
+        continue;
+      }
+      resultadosDepois.push({
+        dominio: l.dominio,
+        classe: "OK",
+        achados: [],
+        deploymentId: DPL,
+      });
+    }
+    const temFalha =
+      lojasNaoSondadas.length > 0 ||
+      dominiosNaoSondados.length > 0 ||
+      resultadosDepois.some((r) => r.classe !== "OK");
+    return {
+      ok: !temFalha,
+      resultados: resultadosDepois,
+      relatorio: "(depois)",
+      vercel: { ok: true, producaoOficial: DPL },
+      inventario: { completo: true },
+      cobertura: { lojasNaoSondadas, dominiosNaoSondados },
+    };
+  };
+
+  if (sondarBanco !== undefined) deps.sondarBanco = sondarBanco;
+
+  return {
+    ...base,
+    chamadasReserva,
+    esperas,
+    chamadasConferir,
+    obterStore: () => naStore,
+  };
+}
+
+Deno.test("B6 (unit): motivoDoBancoForaAntes mantém texto original por padrão, adapta quando pulada e explica recusa quando bloqueada", () => {
+  const dom = "loja-a.vercel.app";
+  const padrao = motivoDoBancoForaAntes(dom);
+  assertStringIncludes(
+    padrao,
+    `o banco da loja em ${dom} está fora do ar (pausado pelo Supabase ou incidente)`,
+  );
+  assertStringIncludes(
+    padrao,
+    "A loja NÃO é pulada: ela voltaria com o front novo sobre o banco velho.",
+  );
+  assertStringIncludes(padrao, '"Restore project"');
+  assertStringIncludes(padrao, "node scripts/frota/acordar-projeto.mjs");
+  assertStringIncludes(
+    padrao,
+    "node scripts/frota/estado-da-loja.mjs --adormecer",
+  );
+  assertEquals(motivoDoBancoForaAntes(dom, { pulada: false }), padrao);
+
+  const pulada = motivoDoBancoForaAntes(dom, { pulada: true });
+  assertStringIncludes(pulada, `o banco da loja em ${dom} está fora do ar`);
+  assertStringIncludes(pulada, "Loja pulada nesta versão");
+  assertStringIncludes(pulada, "não exige nada novo");
+  assert(!pulada.includes("NÃO é pulada"), pulada);
+
+  const recusada = motivoDoBancoForaAntes(dom, {
+    pulada: false,
+    motivoDaRecusa: "é loja protegida (canário ou lojasQueNuncaDormem)",
+  });
+  assertStringIncludes(
+    recusada,
+    "A loja NÃO é pulada (é loja protegida (canário ou lojasQueNuncaDormem)).",
+  );
+  assert(!recusada.includes("front novo sobre o banco velho"), recusada);
+  assertStringIncludes(recusada, '"Restore project"');
+});
+
+Deno.test("B6 (unit): problemasAntesDoPromote aceita BANCO_INDISPONIVEL só nos domínios permitidos e mantém bloqueio em qualquer outro achado ou entrada torta", () => {
+  const res = (dominio, achados, extra = {}) => ({
+    dominio,
+    classe: achados[0]?.classe ?? "BANCO_INDISPONIVEL",
+    achados,
+    versao: { codeSha: BASE },
+    ...extra,
+  });
+  const conf = {
+    resultados: [
+      res("loja-a.vercel.app", [
+        { classe: "BANCO_INDISPONIVEL", motivo: "banco fora" },
+        { classe: "ENDERECO_ANTIGO", motivo: "serve BASE" },
+      ]),
+      res("savycollection.vercel.app", [
+        { classe: "BANCO_INDISPONIVEL", motivo: "banco fora" },
+      ]),
+    ],
+  };
+
+  // Sem opção: os dois bloqueiam (comportamento de hoje)
+  assertEquals(problemasAntesDoPromote(conf, SHA).length, 2);
+
+  // Allowlist só para loja-a: loja-a passa, savy continua bloqueando
+  const p = problemasAntesDoPromote(conf, SHA, {
+    aceitarBancoForaEm: new Set(["loja-a.vercel.app"]),
+  });
+  assertEquals(p.length, 1, JSON.stringify(p));
+  assertStringIncludes(p[0], "savycollection.vercel.app: BANCO_INDISPONIVEL");
+
+  // Achado vazio com classe BANCO_INDISPONIVEL: só passa se na allowlist
+  const semAchados = {
+    resultados: [
+      { dominio: "loja-a.vercel.app", classe: "BANCO_INDISPONIVEL" },
+    ],
+  };
+  assertEquals(problemasAntesDoPromote(semAchados, SHA).length, 1);
+  assertEquals(
+    problemasAntesDoPromote(semAchados, SHA, {
+      aceitarBancoForaEm: ["loja-a.vercel.app"],
+    }),
+    [],
+  );
+
+  // Qualquer outro achado no MESMO domínio (CADERNETA_NA_RESERVA, LOJA_TROCADA,
+  // INALCANCAVEL, CANONICO_INVALIDO, ESTADO_INESPERADO, BUILD_DIVERGENTE no SHA)
+  // CONTINUA bloqueando mesmo com o domínio na allowlist!
+  for (const extraAchado of [
+    { classe: "CADERNETA_NA_RESERVA", motivo: "reserva" },
+    { classe: "LOJA_TROCADA", motivo: "outro ref" },
+    { classe: "INALCANCAVEL", motivo: "version.json 500" },
+    { classe: "CANONICO_INVALIDO", motivo: "redirect errado" },
+    { classe: "ESTADO_INESPERADO", motivo: "http 500" },
+  ]) {
+    const r = problemasAntesDoPromote(
+      {
+        resultados: [
+          res("loja-a.vercel.app", [
+            { classe: "BANCO_INDISPONIVEL", motivo: "banco fora" },
+            extraAchado,
+          ]),
+        ],
+      },
+      SHA,
+      { aceitarBancoForaEm: new Set(["loja-a.vercel.app"]) },
+    );
+    assertEquals(r.length, 1, `${extraAchado.classe}: ${JSON.stringify(r)}`);
+    assertStringIncludes(r[0], extraAchado.classe);
+  }
+
+  // Entrada torta em aceitarBancoForaEm -> falha fechada (bloqueia tudo)
+  for (const torta of [true, "loja-a.vercel.app", 123, { a: 1 }]) {
+    const r = problemasAntesDoPromote(conf, SHA, {
+      aceitarBancoForaEm: torta,
+    });
+    assertEquals(r.length, 2, `torta=${JSON.stringify(torta)}`);
+  }
+});
+
+Deno.test("B6 (unit): incertezaDepoisDoPromote e cadernetaForaDepoisDoPromote reconhecem loja que já estava bancoFora antes do promote sem afrouxar outras falhas", () => {
+  const pos = (
+    resultados,
+    lojasNaoSondadas = [],
+    dominiosNaoSondados = [],
+  ) => ({
+    ok: false,
+    resultados,
+    vercel: { ok: true },
+    inventario: { completo: true },
+    cobertura: { lojasNaoSondadas, dominiosNaoSondados },
+  });
+  const lojasAntes = [
+    { ref: CAF, titulo: "IKCOUS", dominios: ["ickous-marketplace.vercel.app"] },
+    { ref: SAVY, titulo: "Savy", dominios: ["savycollection.vercel.app"] },
+  ];
+  const bancoForaAntes = [
+    { ref: LOJA_A, titulo: "Loja Comum A", dominios: ["loja-a.vercel.app"] },
+  ];
+  const posLojaA = pos(
+    [
+      {
+        dominio: "loja-a.vercel.app",
+        classe: "BANCO_INDISPONIVEL",
+        achados: [{ classe: "BANCO_INDISPONIVEL", motivo: "banco fora" }],
+        deploymentId: DPL,
+      },
+    ],
+    [{ ref: LOJA_A, nome: "Loja Comum A" }],
+  );
+
+  // Sem bancoForaAntes: continua null (invariante existente preservado)
+  assertEquals(incertezaDepoisDoPromote(posLojaA, DPL, lojasAntes), null);
+
+  // Com bancoForaAntes: devolve bancoFora (não null!)
+  assertEquals(
+    incertezaDepoisDoPromote(posLojaA, DPL, lojasAntes, bancoForaAntes),
+    { semResposta: [], bancoFora: ["loja-a.vercel.app"] },
+  );
+
+  // Se outra loja sumiu (CAF) sem bancoFora dela: volta null
+  const sumiuCaf = pos(posLojaA.resultados, [
+    { ref: LOJA_A, nome: "Loja Comum A" },
+    { ref: CAF, nome: "IKCOUS" },
+  ]);
+  assertEquals(
+    incertezaDepoisDoPromote(sumiuCaf, DPL, lojasAntes, bancoForaAntes),
+    null,
+  );
+
+  // Se loja-a.vercel.app sumiu do inventário: volta null
+  const sumiuDom = pos([], [{ ref: LOJA_A }], ["loja-a.vercel.app"]);
+  assertEquals(
+    incertezaDepoisDoPromote(sumiuDom, DPL, lojasAntes, bancoForaAntes),
+    null,
+  );
+
+  // cadernetaForaDepoisDoPromote: caderneta na reserva em CAF + bancoFora em LOJA_A (já fora antes)
+  const posCad = pos(
+    [
+      {
+        dominio: "ickous-marketplace.vercel.app",
+        classe: "CADERNETA_NA_RESERVA",
+        achados: [{ classe: "CADERNETA_NA_RESERVA", motivo: "reserva" }],
+        ficha: { refs: [CAF] },
+        deploymentId: DPL,
+      },
+      {
+        dominio: "loja-a.vercel.app",
+        classe: "BANCO_INDISPONIVEL",
+        achados: [{ classe: "BANCO_INDISPONIVEL", motivo: "banco fora" }],
+        deploymentId: DPL,
+      },
+    ],
+    [{ ref: LOJA_A, nome: "Loja Comum A" }],
+  );
+  assertEquals(cadernetaForaDepoisDoPromote(posCad, DPL, lojasAntes), null);
+  assertEquals(
+    cadernetaForaDepoisDoPromote(posCad, DPL, lojasAntes, bancoForaAntes),
+    {
+      naReserva: ["ickous-marketplace.vercel.app"],
+      bancoFora: ["loja-a.vercel.app"],
+    },
+  );
+});
+
+Deno.test("B6 (Elo 1+2+4): loja comum com bancoFora + exigência vazia + quarentena ligada -> ensaio 0 (avisos/relatório/JSON) e promote cai em INCERTO (código 3) sem rollback", async () => {
+  const { deps, chamadas, chamadasConferir } = montarCenarioBancoFora();
+
+  // 1. Ensaio (sem --promover): código 0, loja em avisos, seção de puladas antes da seção 4
+  const ensaio = await publicarRelease(
+    { sha: SHA, deploymentId: DPL, promover: false },
+    deps,
+  );
+  assertEquals(ensaio.codigo, 0, ensaio.relatorio);
+  assertEquals(ensaio.bloqueios, []);
+  assertEquals(ensaio.avisos.length, 1);
+  assertEquals(ensaio.avisos[0].ref, LOJA_A);
+  assertEquals(ensaio.avisos[0].nome, "Loja Comum A");
+  assertStringIncludes(ensaio.avisos[0].motivo, "loja-a.vercel.app");
+  assertStringIncludes(ensaio.avisos[0].motivo, "Loja pulada nesta versão");
+  assertEquals(chamadas.promover, []);
+  const posPuladas = ensaio.relatorio.indexOf(
+    "## Lojas puladas nesta versão (continuam como estão; consertar depois)",
+  );
+  const posPronto = ensaio.relatorio.indexOf("## 4. PRONTO");
+  assert(posPuladas >= 0 && posPronto > posPuladas, ensaio.relatorio);
+
+  const jsonTexto = resumoEmJson(ensaio, "2026-12-03T12:00:00.000Z");
+  const json = JSON.parse(jsonTexto);
+  assertEquals(json.puladas.length, 1);
+  assertEquals(json.puladas[0].ref, LOJA_A);
+  assert(!jsonTexto.includes("sb_publishable_"));
+
+  // 2. Promote (--promover): promove 1 vez e pós-promote com LOJA_A ainda 503
+  //    cai em INCERTO (código 3), SEM FALHOU e SEM vercel rollback!
+  const pub = await publicarRelease(
+    { sha: SHA, deploymentId: DPL, promover: true },
+    deps,
+  );
+  assertEquals(chamadas.promover, [DPL]);
+  assertEquals(pub.codigo, CODIGO_INCERTO, pub.relatorio);
+  assertEquals(pub.bloqueios, []);
+  assertEquals(pub.avisos.length, 1);
+  assertStringIncludes(pub.relatorio, "**INCERTO.**");
+  assertStringIncludes(
+    pub.relatorio,
+    `a loja Loja Comum A (${LOJA_A}) está com o banco fora do ar em loja-a.vercel.app`,
+  );
+  assertStringIncludes(pub.relatorio, "antes do promote");
+  assert(!pub.relatorio.includes("**FALHOU.**"), pub.relatorio);
+  assert(!pub.relatorio.includes("vercel rollback"), pub.relatorio);
+  assert(!pub.relatorio.includes("confirmou o banco fora: ."), pub.relatorio);
+  // dominiosDeLojasAntes passado à conferência pós-promote inclui o domínio bancoFora pulado
+  const posCall = chamadasConferir.find((c) => !c.antes);
+  assert(
+    posCall?.opts?.dominiosDeLojasAntes?.includes("loja-a.vercel.app"),
+    JSON.stringify(posCall),
+  );
+});
+
+Deno.test("B6 (Elo 4 bordas pós-promote): banco volta (0), outra loja cai com banco 200 (FALHOU+rollback), outra loja cai com banco 540 (INCERTO), ou bancoFora serve SHA velho/some (FALHOU+rollback)", async () => {
+  // 1. Banco da loja pulada volta durante o promote -> código 0
+  {
+    const { deps, chamadas } = montarCenarioBancoFora({
+      posBancoVoltou: new Set([LOJA_A]),
+    });
+    const r = await publicarRelease(
+      { sha: SHA, deploymentId: DPL, promover: true },
+      deps,
+    );
+    assertEquals(chamadas.promover, [DPL]);
+    assertEquals(r.codigo, 0, r.relatorio);
+    assertEquals(r.bloqueios, []);
+    assertEquals(r.avisos.length, 1);
+  }
+
+  // 2. LOJA_A já era bancoFora antes, MAS SAVY (que estava 200 antes!) cai para
+  //    503 depois do promote com banco respondendo 200 (bug do front novo!) -> FALHOU + rollback!
+  {
+    const pedidosSonda = [];
+    const { deps, chamadas } = montarCenarioBancoFora({
+      posBancoForaNovos: new Set([SAVY]),
+      sondarBanco: (url, chave) =>
+        sondarBancoDaLoja(url, chave, {
+          timeoutMs: 50,
+          fetchImpl: async (u) => {
+            pedidosSonda.push(u);
+            return new Response("[]", { status: 200 });
+          },
+        }),
+    });
+    const r = await publicarRelease(
+      { sha: SHA, deploymentId: DPL, promover: true },
+      deps,
+    );
+    assertEquals(chamadas.promover, [DPL]);
+    assertEquals(r.codigo, 1, r.relatorio);
+    assertStringIncludes(r.relatorio, "**FALHOU.**");
+    assertStringIncludes(r.relatorio, `vercel rollback ${DPL_ANTERIOR} --yes`);
+    assert(!r.relatorio.includes("**INCERTO.**"), r.relatorio);
+    assert(
+      pedidosSonda.some((u) => u.includes(SAVY)),
+      JSON.stringify(pedidosSonda),
+    );
+  }
+
+  // 3. LOJA_A já era bancoFora antes E SAVY cai depois com sonda direta 540 (pausada) -> INCERTO (3), sem rollback
+  {
+    const { deps, chamadas } = montarCenarioBancoFora({
+      posBancoForaNovos: new Set([SAVY]),
+      sondarBanco: (url, chave) =>
+        sondarBancoDaLoja(url, chave, {
+          timeoutMs: 50,
+          fetchImpl: async () => new Response("[]", { status: 540 }),
+        }),
+    });
+    const r = await publicarRelease(
+      { sha: SHA, deploymentId: DPL, promover: true },
+      deps,
+    );
+    assertEquals(chamadas.promover, [DPL]);
+    assertEquals(r.codigo, CODIGO_INCERTO, r.relatorio);
+    assertStringIncludes(r.relatorio, "**INCERTO.**");
+    assertStringIncludes(r.relatorio, "HTTP 540");
+    assertStringIncludes(r.relatorio, "antes do promote");
+    assert(!r.relatorio.includes("vercel rollback"), r.relatorio);
+  }
+
+  // 4. Pós-promote com ENDERECO_ANTIGO, LOJA_TROCADA ou domínio sumido em LOJA_A -> FALHOU + rollback!
+  for (const modo of ["endereco-antigo", "loja-trocada", "sumiu-dominio"]) {
+    const { deps, chamadas } = montarCenarioBancoFora({
+      posBancoForaModo: modo,
+    });
+    const r = await publicarRelease(
+      { sha: SHA, deploymentId: DPL, promover: true },
+      deps,
+    );
+    assertEquals(chamadas.promover, [DPL]);
+    assertEquals(r.codigo, 1, `modo=${modo}\n${r.relatorio}`);
+    assertStringIncludes(r.relatorio, "**FALHOU.**", `modo=${modo}`);
+    assertStringIncludes(
+      r.relatorio,
+      `vercel rollback ${DPL_ANTERIOR} --yes`,
+      `modo=${modo}`,
+    );
+    assert(!r.relatorio.includes("**INCERTO.**"), `modo=${modo}`);
+  }
+});
+
+Deno.test("B6 (Elo 1+2 controles de bloqueio): exigência não vazia, quarentena desligada/torta, Savy, IKCOUS, canário, domínio não mapeado, SHA diferente, CADERNETA_NA_RESERVA, duplicado e outra loja sumida", async () => {
+  // 1. Com exigência (1 migration nova) -> bloqueia com o TEXTO DE HOJE!
+  {
+    const { deps, chamadas } = montarCenarioBancoFora({
+      migrationsSha: [
+        "20261190000000_init.sql",
+        "20261192000000_cupons.sql",
+        "20261701000000_nova.sql",
+      ],
+      arvoreShaExtra: {
+        "supabase/migrations/20261701000000_nova.sql":
+          "CREATE TABLE t3 (id int);\n",
+      },
+    });
+    const r = await publicarRelease(
+      { sha: SHA, deploymentId: DPL, promover: true },
+      deps,
+    );
+    assertEquals(r.codigo, 1);
+    assertEquals(r.avisos, []);
+    assertEquals(chamadas.promover, []);
+    assert(
+      r.bloqueios.some((b) =>
+        b.motivo.includes(
+          "A loja NÃO é pulada: ela voltaria com o front novo sobre o banco velho.",
+        ),
+      ),
+      JSON.stringify(r.bloqueios),
+    );
+  }
+
+  // 2. Quarentena desligada / ausente / torta -> bloqueia com o texto de hoje
+  for (const q of [
+    { ativa: false, tetoDeLojas: 3, tetoPercentual: 5 },
+    undefined,
+    { ativa: true, tetoDeLojas: 0, tetoPercentual: 5 },
+  ]) {
+    const { deps, chamadas } = montarCenarioBancoFora({ quarentena: q });
+    const r = await publicarRelease(
+      { sha: SHA, deploymentId: DPL, promover: true },
+      deps,
+    );
+    assertEquals(r.codigo, 1, `q=${JSON.stringify(q)}`);
+    assertEquals(r.avisos, []);
+    assertEquals(chamadas.promover, []);
+    assert(
+      r.bloqueios.some((b) =>
+        b.motivo.includes(
+          "A loja NÃO é pulada: ela voltaria com o front novo sobre o banco velho.",
+        ),
+      ),
+    );
+  }
+
+  // 3. Savy (lojasQueNuncaDormem) com bancoFora + exigência vazia -> BLOQUEIA sempre
+  {
+    const { deps, chamadas } = montarCenarioBancoFora({
+      refsBancoFora: new Set([SAVY]),
+    });
+    const r = await publicarRelease(
+      { sha: SHA, deploymentId: DPL, promover: true },
+      deps,
+    );
+    assertEquals(r.codigo, 1);
+    assertEquals(r.avisos, []);
+    assertEquals(chamadas.promover, []);
+    assert(
+      r.bloqueios.some(
+        (b) =>
+          b.alvo.includes("savycollection.vercel.app") &&
+          b.motivo.includes("NÃO é pulada"),
+      ),
+      JSON.stringify(r.bloqueios),
+    );
+  }
+
+  // 4. IKCOUS (canário + lojasQueNuncaDormem) com bancoFora -> BLOQUEIA sempre
+  {
+    const { deps, chamadas } = montarCenarioBancoFora({
+      refsBancoFora: new Set([CAF]),
+    });
+    const r = await publicarRelease(
+      { sha: SHA, deploymentId: DPL, promover: true },
+      deps,
+    );
+    assertEquals(r.codigo, 1);
+    assertEquals(r.avisos, []);
+    assertEquals(chamadas.promover, []);
+  }
+
+  // 5. Canário customizado (fora de lojasQueNuncaDormem) com bancoFora -> BLOQUEIA
+  {
+    const { deps, chamadas } = montarCenarioBancoFora({
+      incluirCanarioEmCaf: false,
+      lojasExtras: [
+        {
+          ref: LOJA_A,
+          nome: "Canario Custom",
+          projeto: "loja-a",
+          canario: true,
+        },
+      ],
+      refsBancoFora: new Set([LOJA_A]),
+    });
+    const r = await publicarRelease(
+      { sha: SHA, deploymentId: DPL, promover: true },
+      deps,
+    );
+    assertEquals(r.codigo, 1);
+    assertEquals(r.avisos, []);
+    assertEquals(chamadas.promover, []);
+  }
+
+  // 6. Savy responde 200 no alias padrão MAS um domínio extra (ex: savycollection.com.br)
+  //    responde 503 banco-indisponivel -> NÃO mapeado -> BLOQUEIA (falha fechada!)
+  {
+    const { deps, chamadas } = montarCenarioBancoFora({
+      refsBancoFora: new Set(),
+      dominiosBancoForaExtras: [{ dominio: "savycollection.com.br" }],
+    });
+    const r = await publicarRelease(
+      { sha: SHA, deploymentId: DPL, promover: true },
+      deps,
+    );
+    assertEquals(r.codigo, 1);
+    assertEquals(r.avisos, []);
+    assertEquals(chamadas.promover, []);
+    assert(
+      r.bloqueios.some((b) => b.alvo.includes("savycollection.com.br")),
+      JSON.stringify(r.bloqueios),
+    );
+  }
+
+  // 7. Domínio bancoFora serve SHA diferente de baseDaFrota (OUTRO) ou sem version.json -> BLOQUEIA
+  for (const shaDom of [OUTRO, null]) {
+    const { deps, chamadas } = montarCenarioBancoFora({
+      shaBancoFora: new Map([[LOJA_A, shaDom]]),
+    });
+    const r = await publicarRelease(
+      { sha: SHA, deploymentId: DPL, promover: true },
+      deps,
+    );
+    assertEquals(r.codigo, 1, `shaDom=${String(shaDom)}`);
+    assertEquals(r.avisos, []);
+    assertEquals(chamadas.promover, []);
+  }
+
+  // 8. bancoFora junto de CADERNETA_NA_RESERVA (caderneta central caindo) ou LOJA_TROCADA -> BLOQUEIA
+  for (const ajuste of [
+    { cadernetaBancoFora: new Map([[LOJA_A, "reserva"]]) },
+    {
+      achadosExtrasAntes: new Map([
+        [
+          "loja-a.vercel.app",
+          [{ classe: "LOJA_TROCADA", motivo: "isolamento quebrado" }],
+        ],
+      ]),
+    },
+  ]) {
+    const { deps, chamadas } = montarCenarioBancoFora(ajuste);
+    const r = await publicarRelease(
+      { sha: SHA, deploymentId: DPL, promover: true },
+      deps,
+    );
+    assertEquals(r.codigo, 1);
+    assertEquals(r.avisos, []);
+    assertEquals(chamadas.promover, []);
+  }
+
+  // 9. Dois canais declarando o mesmo enderecoDeReserva -> ambíguo -> BLOQUEIA
+  {
+    const LOJA_B = refSintetico(60);
+    const { deps, chamadas } = montarCenarioBancoFora({
+      lojasExtras: [
+        { ref: LOJA_A, nome: "Loja A", projeto: "loja-a" },
+        { ref: LOJA_B, nome: "Loja B", projeto: "loja-a" },
+      ],
+      refsBancoFora: new Set([LOJA_A]),
+    });
+    const r = await publicarRelease(
+      { sha: SHA, deploymentId: DPL, promover: true },
+      deps,
+    );
+    assertEquals(r.codigo, 1);
+    assertEquals(r.avisos, []);
+    assertEquals(chamadas.promover, []);
+  }
+
+  // 10. LOJA_A responde ativa em um endereço E bancoFora no enderecoDeReserva -> contraditório -> BLOQUEIA
+  {
+    const { deps, chamadas } = montarCenarioBancoFora({
+      refsBancoFora: new Set(),
+      lojasExtras: [{ ref: LOJA_A, nome: "Loja A", projeto: "loja-a" }],
+      sondasExtras: [],
+      dominiosBancoForaExtras: [{ dominio: "loja-a.vercel.app" }],
+    });
+    // Ajusta o endereço ativo da LOJA_A para um domínio customizado para que
+    // loja-a.vercel.app fique só no bancoFora e LOJA_A já esteja em refsSondados
+    const invOrig = deps.inventariar;
+    deps.inventariar = async () => {
+      const inv = await invOrig();
+      const filtradas = inv.sondas.map((s) =>
+        s.dominio === "loja-a.vercel.app" && s.ficha?.status === 200
+          ? { ...s, dominio: "loja-a-custom.com.br" }
+          : s,
+      );
+      return {
+        ...inv,
+        dominios: filtradas.map((s) => s.dominio),
+        sondas: filtradas,
+      };
+    };
+    const r = await publicarRelease(
+      { sha: SHA, deploymentId: DPL, promover: true },
+      deps,
+    );
+    assertEquals(r.codigo, 1);
+    assertEquals(r.avisos, []);
+    assertEquals(chamadas.promover, []);
+  }
+
+  // 11. LOJA_A está em bancoFora (pulada), MAS outra loja LOJA_B sumiu sem bancoFora -> BLOQUEIA por LOJA_B!
+  {
+    const LOJA_B = refSintetico(61);
+    const { deps, chamadas } = montarCenarioBancoFora({
+      lojasExtras: [
+        { ref: LOJA_A, nome: "Loja Comum A", projeto: "loja-a" },
+        { ref: LOJA_B, nome: "Loja Sumida B", projeto: "loja-b" },
+      ],
+      refsBancoFora: new Set([LOJA_A]),
+      refsSumidos: new Set([LOJA_B]),
+    });
+    const r = await publicarRelease(
+      { sha: SHA, deploymentId: DPL, promover: true },
+      deps,
+    );
+    assertEquals(r.codigo, 1);
+    assertEquals(chamadas.promover, []);
+    assert(
+      r.bloqueios.some(
+        (b) =>
+          b.motivo.includes("Loja Sumida B") &&
+          b.motivo.includes("não foi sondada"),
+      ),
+      JSON.stringify(r.bloqueios),
+    );
+  }
+});
+
+Deno.test("B6 (Elo 3 passoDaReserva): reserva configurada preserva entrada atual sem gravar (ensaio e promote) e falha fechado se store vazia, domínio ausente, ref trocado, nova loja ou outro indeterminado", async () => {
+  // 1. Reserva atual já tem CAF, SAVY e LOJA_A válidos -> ensaio 0 e promote 3 (INCERTO), ZERO PATCH!
+  {
+    const { deps, chamadas, chamadasReserva, esperas, obterStore } =
+      montarCenarioBancoFora({
+        reservaConfigurada: true,
+      });
+    const ensaio = await publicarRelease(
+      { sha: SHA, deploymentId: DPL, promover: false },
+      deps,
+    );
+    assertEquals(ensaio.codigo, 0, ensaio.relatorio);
+    assertEquals(ensaio.bloqueios, []);
+    assertEquals(ensaio.avisos.length, 1);
+    assertEquals(
+      chamadasReserva.filter(([m]) => m === "PATCH").length,
+      0,
+      "ensaio nunca grava",
+    );
+    assertStringIncludes(ensaio.relatorio, "Preservada sem gravar");
+
+    const pub = await publicarRelease(
+      { sha: SHA, deploymentId: DPL, promover: true },
+      deps,
+    );
+    assertEquals(pub.codigo, CODIGO_INCERTO, pub.relatorio);
+    assertEquals(chamadas.promover, [DPL]);
+    assertEquals(
+      chamadasReserva.filter(([m]) => m === "PATCH").length,
+      0,
+      "promote NÃO pode sobrescrever nem encolher a reserva enquanto há bancoFora",
+    );
+    assertEquals(esperas, []);
+    assert(
+      Object.hasOwn(obterStore().hosts, "loja-a.vercel.app"),
+      "loja-a.vercel.app permanece preservada na store",
+    );
+  }
+
+  // 2. Store vazia (null) -> BLOQUEIA no ensaio e no promote, ZERO PATCH
+  for (const promover of [false, true]) {
+    const { deps, chamadas, chamadasReserva } = montarCenarioBancoFora({
+      reservaConfigurada: true,
+      reservaNaStore: null,
+    });
+    const r = await publicarRelease(
+      { sha: SHA, deploymentId: DPL, promover },
+      deps,
+    );
+    assertEquals(r.codigo, 1, `promover=${promover}\n${r.relatorio}`);
+    assertEquals(chamadas.promover, []);
+    assertEquals(chamadasReserva.filter(([m]) => m === "PATCH").length, 0);
+  }
+
+  // 3. Reserva atual NÃO tem loja-a.vercel.app -> BLOQUEIA, ZERO PATCH
+  {
+    const { deps, chamadas, chamadasReserva } = montarCenarioBancoFora({
+      reservaConfigurada: true,
+      reservaNaStore: {
+        v: 1,
+        gerada_em: new Date(AGORA - 3600_000).toISOString(),
+        sha: BASE,
+        hosts: {
+          "ickous-marketplace.vercel.app": {
+            u: `https://${CAF}.supabase.co`,
+            k: chaveSintetica(CAF),
+          },
+          "savycollection.vercel.app": {
+            u: `https://${SAVY}.supabase.co`,
+            k: chaveSintetica(SAVY),
+          },
+        },
+      },
+    });
+    const r = await publicarRelease(
+      { sha: SHA, deploymentId: DPL, promover: true },
+      deps,
+    );
+    assertEquals(r.codigo, 1, r.relatorio);
+    assertEquals(chamadas.promover, []);
+    assertEquals(chamadasReserva.filter(([m]) => m === "PATCH").length, 0);
+  }
+
+  // 4. Reserva atual tem loja-a.vercel.app apontando para OUTRO ref (SAVY!) -> BLOQUEIA, ZERO PATCH
+  {
+    const { deps, chamadas, chamadasReserva } = montarCenarioBancoFora({
+      reservaConfigurada: true,
+      reservaNaStore: {
+        v: 1,
+        gerada_em: new Date(AGORA - 3600_000).toISOString(),
+        sha: BASE,
+        hosts: {
+          "ickous-marketplace.vercel.app": {
+            u: `https://${CAF}.supabase.co`,
+            k: chaveSintetica(CAF),
+          },
+          "savycollection.vercel.app": {
+            u: `https://${SAVY}.supabase.co`,
+            k: chaveSintetica(SAVY),
+          },
+          "loja-a.vercel.app": {
+            u: `https://${SAVY}.supabase.co`,
+            k: chaveSintetica(SAVY),
+          },
+        },
+      },
+    });
+    const r = await publicarRelease(
+      { sha: SHA, deploymentId: DPL, promover: true },
+      deps,
+    );
+    assertEquals(r.codigo, 1, r.relatorio);
+    assertEquals(chamadas.promover, []);
+    assertEquals(chamadasReserva.filter(([m]) => m === "PATCH").length, 0);
+  }
+
+  // 5. Uma nova loja ativa entrou (lista mudou!) enquanto LOJA_A está bancoFora -> BLOQUEIA, ZERO PATCH
+  {
+    const LOJA_NOVA = refSintetico(62);
+    const { deps, chamadas, chamadasReserva } = montarCenarioBancoFora({
+      lojasExtras: [
+        { ref: LOJA_A, nome: "Loja Comum A", projeto: "loja-a" },
+        { ref: LOJA_NOVA, nome: "Loja Nova", projeto: "loja-nova" },
+      ],
+      refsBancoFora: new Set([LOJA_A]),
+      reservaConfigurada: true,
+      reservaNaStore: {
+        v: 1,
+        gerada_em: new Date(AGORA - 3600_000).toISOString(),
+        sha: BASE,
+        hosts: {
+          "ickous-marketplace.vercel.app": {
+            u: `https://${CAF}.supabase.co`,
+            k: chaveSintetica(CAF),
+          },
+          "savycollection.vercel.app": {
+            u: `https://${SAVY}.supabase.co`,
+            k: chaveSintetica(SAVY),
+          },
+          "loja-a.vercel.app": {
+            u: `https://${LOJA_A}.supabase.co`,
+            k: chaveSintetica(LOJA_A),
+          },
+        },
+      },
+    });
+    const r = await publicarRelease(
+      { sha: SHA, deploymentId: DPL, promover: true },
+      deps,
+    );
+    assertEquals(r.codigo, 1, r.relatorio);
+    assertEquals(chamadas.promover, []);
+    assertEquals(chamadasReserva.filter(([m]) => m === "PATCH").length, 0);
+  }
+
+  // 6. Outro endereço indeterminado (além do bancoFora) OU falha na leitura da store -> BLOQUEIA, ZERO PATCH
+  {
+    const { deps, chamadas, chamadasReserva } = montarCenarioBancoFora({
+      reservaConfigurada: true,
+      sondasExtras: [
+        {
+          dominio: "instavel.vercel.app",
+          chavePublica: chaveSintetica(CAF),
+          versao: { codeSha: BASE },
+          ficha: {
+            status: 200,
+            caderneta: "hit",
+            titulo: "IKCOUS",
+            refs: [CAF],
+            estavel: undefined,
+          },
+        },
+      ],
+    });
+    const r = await publicarRelease(
+      { sha: SHA, deploymentId: DPL, promover: true },
+      deps,
+    );
+    assertEquals(r.codigo, 1, r.relatorio);
+    assertEquals(chamadas.promover, []);
+    assertEquals(chamadasReserva.filter(([m]) => m === "PATCH").length, 0);
+  }
+  {
+    const { deps, chamadas, chamadasReserva } = montarCenarioBancoFora({
+      reservaConfigurada: true,
+      reservaFalhaLeitura: "store fora do ar",
+    });
+    const r = await publicarRelease(
+      { sha: SHA, deploymentId: DPL, promover: true },
+      deps,
+    );
+    assertEquals(r.codigo, 1, r.relatorio);
+    assertEquals(chamadas.promover, []);
+    assertEquals(chamadasReserva.filter(([m]) => m === "PATCH").length, 0);
+  }
+});
+
+Deno.test("B6+B7 (teto compartilhado): bancoFora soma com falhasDeLeitura no mesmo teto, denominador conta ativas + bancoFora (sem adormecidas nem teste) e estouro devolve todos para bloqueios", async () => {
+  const dezoito = Array.from({ length: 18 }, (_, i) => ({
+    ref: refSintetico(i),
+    nome: `Loja ${i + 1}`,
+    projeto: `loja-${i + 1}`,
+  }));
+
+  // 20 lojas ativas: 3 bancoFora -> passa (teto 3)
+  {
+    const { deps } = montarCenarioBancoFora({
+      lojasExtras: dezoito,
+      refsBancoFora: new Set([dezoito[0].ref, dezoito[1].ref, dezoito[2].ref]),
+    });
+    const r = await publicarRelease(
+      { sha: SHA, deploymentId: DPL, promover: false },
+      deps,
+    );
+    assertEquals(r.codigo, 0, r.relatorio);
+    assertEquals(r.bloqueios, []);
+    assertEquals(r.avisos.length, 3);
+  }
+
+  // 20 lojas ativas: 4 bancoFora -> estoura teto (4 > 3), volta tudo para bloqueios + teto global
+  {
+    const { deps, chamadas } = montarCenarioBancoFora({
+      lojasExtras: dezoito,
+      refsBancoFora: new Set([
+        dezoito[0].ref,
+        dezoito[1].ref,
+        dezoito[2].ref,
+        dezoito[3].ref,
+      ]),
+    });
+    const r = await publicarRelease(
+      { sha: SHA, deploymentId: DPL, promover: true },
+      deps,
+    );
+    assertEquals(r.codigo, 1);
+    assertEquals(chamadas.promover, []);
+    assertEquals(r.avisos, []);
+    assert(
+      r.bloqueios.some(
+        (b) =>
+          b.motivo.includes("lojas puladas demais") &&
+          b.motivo.includes("4 de 20 lojas ativas, teto 3"),
+      ),
+      JSON.stringify(r.bloqueios),
+    );
+    assert(
+      r.bloqueios.some((b) => b.alvo === "banco da loja em loja-1.vercel.app"),
+      JSON.stringify(r.bloqueios),
+    );
+    assert(!r.relatorio.includes("Lojas puladas nesta versão"));
+  }
+
+  // Misto em 20 ativas: 2 bancoFora + 1 falhaLedger = 3 -> passa; 2 bancoFora + 2 falhaLedger = 4 -> estoura!
+  {
+    const { deps } = montarCenarioBancoFora({
+      lojasExtras: dezoito,
+      refsBancoFora: new Set([dezoito[0].ref, dezoito[1].ref]),
+      falhaLedger: new Set([dezoito[2].ref]),
+    });
+    const r3 = await publicarRelease(
+      { sha: SHA, deploymentId: DPL, promover: false },
+      deps,
+    );
+    assertEquals(r3.codigo, 0, r3.relatorio);
+    assertEquals(r3.avisos.length, 3);
+  }
+  {
+    const { deps, chamadas } = montarCenarioBancoFora({
+      lojasExtras: dezoito,
+      refsBancoFora: new Set([dezoito[0].ref, dezoito[1].ref]),
+      falhaLedger: new Set([dezoito[2].ref, dezoito[3].ref]),
+    });
+    const r4 = await publicarRelease(
+      { sha: SHA, deploymentId: DPL, promover: true },
+      deps,
+    );
+    assertEquals(r4.codigo, 1);
+    assertEquals(chamadas.promover, []);
+    assertEquals(r4.avisos, []);
+    assert(
+      r4.bloqueios.some((b) => b.alvo === "banco da loja em loja-1.vercel.app"),
+    );
+    assert(r4.bloqueios.some((b) => b.ref === dezoito[2].ref));
+    assert(
+      r4.bloqueios.some((b) =>
+        b.motivo.includes("4 de 20 lojas ativas, teto 3"),
+      ),
+    );
+  }
+
+  // 101 ativas (CAF + SAVY + 99) + 60 adormecidas + 5 teste:
+  // 6 bancoFora -> denominador é 101 (teto 6), NÃO 95 (teto 5) e NÃO 166 (teto 9)!
+  const noventaENove = Array.from({ length: 99 }, (_, i) => ({
+    ref: refSintetico(i),
+    nome: `Cem ${i + 1}`,
+    projeto: `cem-${i + 1}`,
+  }));
+  const sessentaDormindo = Array.from({ length: 60 }, (_, i) => ({
+    ref: refSintetico(110 + i),
+    nome: `Dormindo ${i + 1}`,
+    projeto: `dormindo-${i + 1}`,
+  }));
+  const cincoTeste = Array.from({ length: 5 }, (_, i) => ({
+    ref: refSintetico(180 + i),
+    nome: `Teste ${i + 1}`,
+    projeto: `teste-${i + 1}`,
+  }));
+  {
+    const { deps } = montarCenarioBancoFora({
+      lojasExtras: noventaENove,
+      lojasAdormecidas: sessentaDormindo,
+      lojasDeTeste: cincoTeste,
+      refsBancoFora: new Set(noventaENove.slice(0, 6).map((l) => l.ref)),
+    });
+    const r6 = await publicarRelease(
+      { sha: SHA, deploymentId: DPL, promover: false },
+      deps,
+    );
+    assertEquals(r6.codigo, 0, r6.relatorio);
+    assertEquals(r6.avisos.length, 6);
+  }
+  {
+    const { deps } = montarCenarioBancoFora({
+      lojasExtras: noventaENove,
+      lojasAdormecidas: sessentaDormindo,
+      lojasDeTeste: cincoTeste,
+      refsBancoFora: new Set(noventaENove.slice(0, 7).map((l) => l.ref)),
+    });
+    const r7 = await publicarRelease(
+      { sha: SHA, deploymentId: DPL, promover: false },
+      deps,
+    );
+    assertEquals(r7.codigo, 1);
+    assertEquals(r7.avisos, []);
+    assert(
+      r7.bloqueios.some((b) =>
+        b.motivo.includes("7 de 101 lojas ativas, teto 6"),
+      ),
+      JSON.stringify(r7.bloqueios),
+    );
+  }
+});
+
+Deno.test("B6 (integração com conferirFrota REAL): ensaio 0 e promote código 3 (INCERTO, sem rollback) sem divergência de contrato", async () => {
+  const { deps, chamadas } = montarCenario();
+  const dominios = [
+    "ickous-marketplace.vercel.app",
+    "savycollection.vercel.app",
+    "loja-a.vercel.app",
+  ];
+  let promovido = false;
+  const montarInv = (shaAtual, dplAtual) => ({
+    origem: "vercel",
+    completo: true,
+    motivoParcial: null,
+    dominios,
+    vercel: {
+      ok: true,
+      producaoOficial: dplAtual,
+      porDominio: Object.fromEntries(
+        dominios.map((d) => [d, { deploymentId: dplAtual }]),
+      ),
+    },
+    sondas: [
+      {
+        dominio: "ickous-marketplace.vercel.app",
+        chavePublica: chaveSintetica(CAF),
+        versao: JSON.parse(versaoJson(shaAtual, "1.5.262")),
+        ficha: {
+          status: 200,
+          caderneta: "hit",
+          porteiro: "ok",
+          titulo: "IKCOUS",
+          refs: [CAF],
+          publicUrl: "https://ickous-marketplace.vercel.app",
+          estavel: true,
+        },
+        amostras: [
+          {
+            status: 200,
+            caderneta: "hit",
+            porteiro: "ok",
+            titulo: "IKCOUS",
+            refs: [CAF],
+          },
+        ],
+      },
+      {
+        dominio: "savycollection.vercel.app",
+        chavePublica: chaveSintetica(SAVY),
+        versao: JSON.parse(versaoJson(shaAtual, "1.5.262")),
+        ficha: {
+          status: 200,
+          caderneta: "hit",
+          porteiro: "ok",
+          titulo: "Savy",
+          refs: [SAVY],
+          publicUrl: "https://savycollection.vercel.app",
+          estavel: true,
+        },
+        amostras: [
+          {
+            status: 200,
+            caderneta: "hit",
+            porteiro: "ok",
+            titulo: "Savy",
+            refs: [SAVY],
+          },
+        ],
+      },
+      {
+        dominio: "loja-a.vercel.app",
+        versao: JSON.parse(versaoJson(shaAtual, "1.5.262")),
+        ficha: {
+          status: 503,
+          caderneta: "hit",
+          porteiro: "banco-indisponivel",
+          estado: null,
+          refPorteiro: null,
+          refs: [],
+          estavel: true,
+        },
+        amostras: [
+          {
+            status: 503,
+            caderneta: "hit",
+            porteiro: "banco-indisponivel",
+            estado: null,
+            refPorteiro: null,
+            refs: [],
+          },
+        ],
+      },
+    ],
+  });
+
+  deps.inventariar = async () => montarInv(BASE, DPL_ANTERIOR);
+  deps.promover = async (id) => {
+    chamadas.promover.push(id);
+    promovido = true;
+  };
+  deps.conferirFrota = (politica, sha, inventarioPronto, opts = {}) =>
+    conferirFrota(politica, {
+      sha,
+      pedirVercel: true,
+      inventarioPronto:
+        inventarioPronto ??
+        montarInv(promovido ? SHA : BASE, promovido ? DPL : DPL_ANTERIOR),
+      lojasObrigatorias: opts.lojasObrigatorias ?? [],
+      dominiosDeLojasAntes: opts.dominiosDeLojasAntes ?? [],
+      fetchImpl: async (url) => {
+        if (String(url).includes(CAF))
+          return new Response(JSON.stringify([{ store_name: "IKCOUS" }]), {
+            status: 200,
+          });
+        if (String(url).includes(SAVY))
+          return new Response(JSON.stringify([{ store_name: "Savy" }]), {
+            status: 200,
+          });
+        return new Response("[]", { status: 540 });
+      },
+    });
+
+  const ensaio = await publicarRelease(
+    { sha: SHA, deploymentId: DPL, promover: false },
+    deps,
+  );
+  assertEquals(ensaio.codigo, 0, ensaio.relatorio);
+  assertEquals(ensaio.bloqueios, []);
+  assertEquals(ensaio.avisos.length, 1);
+  assertEquals(ensaio.avisos[0].ref, LOJA_A);
+
+  const pub = await publicarRelease(
+    { sha: SHA, deploymentId: DPL, promover: true },
+    deps,
+  );
+  assertEquals(chamadas.promover, [DPL]);
+  assertEquals(pub.codigo, CODIGO_INCERTO, pub.relatorio);
+  assertEquals(pub.bloqueios, []);
+  assertStringIncludes(pub.relatorio, "**INCERTO.**");
+  assert(!pub.relatorio.includes("**FALHOU.**"), pub.relatorio);
+  assert(!pub.relatorio.includes("vercel rollback"), pub.relatorio);
 });
