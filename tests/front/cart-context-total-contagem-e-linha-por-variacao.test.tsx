@@ -222,7 +222,25 @@ describe("CartContext — total, contagem e linha por variação", () => {
       const p = produto("a", 10, 50, [
         variacao("a", "v1", { priceOverride: 7 }),
       ]);
-      await adicionar(p, 2, "some");
+      // Linha já estava no carrinho quando a variação saiu do cadastro:
+      // hidrata pelo localStorage antes de montar o CartProvider.
+      localStorage.setItem(
+        "marketplace_cart_v1",
+        JSON.stringify([
+          { product: p, quantity: 2, variantId: "some", lastModifiedAt: 1 },
+        ]),
+      );
+      await act(async () => {
+        raiz.unmount();
+      });
+      raiz = createRoot(hospedeiro);
+      await act(async () => {
+        raiz.render(
+          <CartProvider>
+            <Sonda onEstado={(c) => (atual = c)} />
+          </CartProvider>,
+        );
+      });
 
       expect(atual.cart).toHaveLength(1);
       expect(atual.cartTotal).toBe(20);
