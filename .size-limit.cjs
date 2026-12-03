@@ -268,7 +268,12 @@ module.exports = [
     // soma as blindagens de View Transitions/historico/preload no App, folha/share em ProductView,
     // UserProfileView, useQuestions, useOnlineStatus e upload de capa/avatar. 724 kB deixa ~1,32 kB de
     // folga acima do ruido de brotli/hash no Linux CI. Nenhum codigo cortado. Regra do dono: o teto sobe.
-    limit: "724 kB",
+    // 03/12/2026 (trem 9 + escala 300, 14 pecas): 724 -> 726 kB. O build local (fixture) do trem inteiro
+    // mediu 724,33 kB (332 B acima de 724 kB; painel 642 kB, 1 kB acima de 641 kB): soma as blindagens de
+    // ProfileView/useBanners/FavoritesContext, o modo passivo do useOnlineStatus, comparador do StoreContext,
+    // throttle/LRU de perguntas/avaliacoes e pool de estornos. 726 kB deixa ~1,67 kB de folga acima do ruido
+    // de brotli/hash no Linux CI. Nenhum codigo cortado. Regra do dono: o teto sobe.
+    limit: "726 kB",
     webpack: false,
     // Sem medida de TEMPO: o plugin `@size-limit/time` (que rodava o bundle em
     // Chrome headless e puxava o `extract-zip`) saiu das dependencias, entao
@@ -492,7 +497,11 @@ module.exports = [
     // pelas travas reais de concorrencia, rollback e fail-closed em 12 arquivos do painel nas pecas 1, 5
     // e 6 (hooks de fornecedores/cupons/banners/analytics, push, frete, devolucao e horario). Vitrine
     // segue em 722 kB (medida 721,32 kB). Proximo 1 kB. Nenhum codigo cortado. Regra do dono: o teto sobe.
-    limit: "641 kB",
+    // 03/12/2026 (trem 9 + escala 300, 14 pecas): 641 -> 644 kB. O build local (fixture) do trem inteiro
+    // mediu 642 kB (1 kB acima de 641 kB): soma as blindagens de AdminUserDetailView, AdminBannersView,
+    // AdminShippingView, TransportadorasCard, paginacao de cupons e teto de recebimentos por marcar. 644 kB
+    // deixa ~2 kB de margem para hash/brotli no Linux CI. Nenhum codigo cortado. Regra do dono: o teto sobe.
+    limit: "644 kB",
     webpack: false,
   },
   { path: `${output}/assets/*.css`, limit: "100 kB", webpack: false },
