@@ -138,8 +138,19 @@ export class DataVault {
 
         request.onsuccess = () => {
           const db = request.result;
-          // Limpa eventual listener `pagehide` de uma instância anterior antes
-          // de registrar outro (ex.: dois `open` em corrida após `onblocked`).
+          // Se já existe uma instância viva (ex.: dois `open` em corrida após
+          // `onblocked`), fecha imediatamente a conexão redundante e preserva
+          // o singleton ativo — zero handles IDB órfãos e zero listeners extras.
+          if (_instance && !_instance.isClosed()) {
+            try {
+              db.close();
+            } catch {
+              // ignorar erro ao fechar conexão redundante
+            }
+            resolve(_instance);
+            return;
+          }
+          // Limpeza defensiva caso uma instância já fechada ainda guardasse listener.
           _instance?._limparPageHide?.();
 
           // A instância DESTA conexão — `onversionchange` e `pagehide` abaixo

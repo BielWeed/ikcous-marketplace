@@ -223,35 +223,76 @@ describe("DataVault — ciclo de vida com pagehide e limpeza de listeners", () =
     expect(removidos).toEqual(adicionados);
   });
 
-  it("onsuccess subsequente limpa qualquer listener pagehide anterior antes de registrar outro", async () => {
-    abrirAutomaticamente = false;
-    const addSpy = vi.spyOn(window, "addEventListener");
-    const removeSpy = vi.spyOn(window, "removeEventListener");
+  it.each([
+    {
+      descricao:
+        "1º pedido vence e retry + 2º chamador chegam depois ([0]->[1])",
+      ordem: "0->1" as const,
+    },
+    {
+      descricao:
+        "retry vence e 1º pedido + 2º chamador chegam depois ([1]->[0])",
+      ordem: "1->0" as const,
+    },
+  ])(
+    "corrida pós-onblocked ($descricao): fecha conexões redundantes, preserva o singleton e registra só 1 listener pagehide",
+    async ({ ordem }) => {
+      abrirAutomaticamente = false;
+      const addSpy = vi.spyOn(window, "addEventListener");
+      const removeSpy = vi.spyOn(window, "removeEventListener");
 
-    // 1º open fica bloqueado (onblocked) e dispara retry (2º open); depois
-    // ambos concluem com onsuccess sem destroy() intermediário.
-    const promessa = DataVault.init(1, 0);
-    expect(pedidos).toHaveLength(1);
-    pedidos[0].onblocked?.();
+      // 1º open fica bloqueado (onblocked) e dispara retry (2º open); antes
+      // de qualquer onsuccess, um 2º chamador inicia novo open (3º pedido).
+      const promessa1 = DataVault.init(1, 0);
+      expect(pedidos).toHaveLength(1);
+      pedidos[0].onblocked?.();
 
-    // Aguarda o retry agendar e abrir o 2º pedido.
-    await vi.waitFor(() => {
-      expect(pedidos).toHaveLength(2);
-    });
+      // Aguarda o retry agendar e abrir o 2º pedido.
+      await vi.waitFor(() => {
+        expect(pedidos).toHaveLength(2);
+      });
 
-    pedidos[0].onsuccess?.();
-    pedidos[1].onsuccess?.();
-    await promessa;
+      const promessa2 = DataVault.init(0, 0);
+      expect(pedidos).toHaveLength(3);
 
-    const adicionados = listenersDe(addSpy, "pagehide");
-    expect(adicionados).toHaveLength(2);
-    // O 1º listener foi removido antes do 2º ser registrado.
-    expect(listenersDe(removeSpy, "pagehide")).toEqual([adicionados[0]]);
+      const pedidoVencedor = ordem === "0->1" ? pedidos[0] : pedidos[1];
+      const pedidoPerdedor = ordem === "0->1" ? pedidos[1] : pedidos[0];
+      const conexaoVencedora = ordem === "0->1" ? conexoes[0] : conexoes[1];
+      const conexaoPerdedora = ordem === "0->1" ? conexoes[1] : conexoes[0];
 
-    // Ao disparar pagehide, apenas o 2º listener dispara e se remove.
-    window.dispatchEvent(new Event("pagehide"));
-    expect(conexoes[0].close).not.toHaveBeenCalled();
-    expect(conexoes[1].close).toHaveBeenCalledTimes(1);
-    expect(listenersDe(removeSpy, "pagehide")).toEqual(adicionados);
-  });
+      pedidoVencedor.onsuccess?.();
+      pedidoPerdedor.onsuccess?.();
+      pedidos[2].onsuccess?.();
+
+      const [instancia1, instancia2] = await Promise.all([
+        promessa1,
+        promessa2,
+      ]);
+
+      // Ambos os chamadores (e uma nova chamada a init) recebem o MESMO singleton vivo.
+      expect(instancia2).toBe(instancia1);
+      expect(await DataVault.init()).toBe(instancia1);
+      expect(instancia1.isClosed()).toBe(false);
+
+      // As conexões redundantes foram fechadas imediatamente no onsuccess;
+      // a conexão vencedora permanece aberta até o pagehide.
+      expect(conexaoVencedora.close).not.toHaveBeenCalled();
+      expect(conexaoPerdedora.close).toHaveBeenCalledTimes(1);
+      expect(conexoes[2].close).toHaveBeenCalledTimes(1);
+
+      // Apenas 1 listener pagehide foi registrado em window (nenhum duplicado).
+      const adicionados = listenersDe(addSpy, "pagehide");
+      expect(adicionados).toHaveLength(1);
+      expect(listenersDe(removeSpy, "pagehide")).toHaveLength(0);
+
+      // No pagehide, a conexão ativa fecha 1x e o único listener é removido:
+      // todas as conexões ficam fechadas (0 handles abertos) e 0 listeners ativos.
+      window.dispatchEvent(new Event("pagehide"));
+      expect(instancia1.isClosed()).toBe(true);
+      expect(conexaoVencedora.close).toHaveBeenCalledTimes(1);
+      expect(conexaoPerdedora.close).toHaveBeenCalledTimes(1);
+      expect(conexoes[2].close).toHaveBeenCalledTimes(1);
+      expect(listenersDe(removeSpy, "pagehide")).toEqual(adicionados);
+    },
+  );
 });
