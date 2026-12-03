@@ -24,6 +24,7 @@
  * nenhum supabase/gh. O disco é uma pasta temporária (a cópia da pasta
  * supabase/ de cada deploy). Os "tokens" daqui são inventados.
  */
+import { Buffer } from "node:buffer";
 import { EventEmitter } from "node:events";
 import * as fs from "node:fs";
 import { createRequire } from "node:module";
@@ -1847,6 +1848,247 @@ Deno.test("contrato: o dispararRun e o esperarRun de verdade conversam com o tra
     relogio: m.relogio,
   });
   assertEquals([w.estado, w.motivo, w.http], ["INCERTO", "API_RECUSOU", 404]);
+});
+
+// ------------------------------------------------ limpeza ao encerrar o run
+
+Deno.test("limpeza ao fechar (sucesso e erro): remove workdir do disco, esvazia partes e preserva lerRun", async () => {
+  for (const [rotulo, codigo, conclusaoEsperada] of [
+    ["sucesso", 0, "success"],
+    ["erro", 1, "failure"],
+  ]) {
+    const m = montar();
+    const id = (await disparar(m.t, FUNCTIONS, functionsEm("loja-norte"))).corpo
+      .workflow_run_id;
+    const c = m.spawn.chamadas[0];
+    const wd = path.join(m.pasta, "passos", String(id), "workdir");
+    assert(
+      fs.existsSync(wd),
+      `${rotulo}: workdir existe enquanto o filho está vivo`,
+    );
+    c.filho.escrever("chunk-1\n");
+    c.filho.escrever("chunk-2\n", "stderr");
+
+    const origConcat = Buffer.concat;
+    let partesVistas = null;
+    let tamanhoNoConcat = 0;
+    Buffer.concat = (lista, total) => {
+      partesVistas = lista;
+      tamanhoNoConcat = lista.length;
+      return origConcat(lista, total);
+    };
+    try {
+      c.filho.terminar(codigo);
+      await escoar();
+    } finally {
+      Buffer.concat = origConcat;
+    }
+
+    assert(
+      !fs.existsSync(wd),
+      `${rotulo}: workdir foi removido do disco após aoFechar`,
+    );
+    assert(
+      tamanhoNoConcat >= 2,
+      `${rotulo}: Buffer.concat leu os pedaços antes de esvaziar`,
+    );
+    assertEquals(
+      partesVistas.length,
+      0,
+      `${rotulo}: e.partes foi esvaziado após aoFechar`,
+    );
+    // dado tardio depois de fechado não volta a encher e.partes
+    c.filho.escrever("tardio\n");
+    assertEquals(partesVistas.length, 0);
+    // lerRun e GET seguem lendo o resultado intacto (e permanece no Map runs)
+    const lido = await m.t.lerRun(id);
+    assertEquals(lido.status, "completed", rotulo);
+    assertEquals(lido.conclusion, conclusaoEsperada, rotulo);
+    const get = await m.t.api({
+      metodo: "GET",
+      caminho: `repos/${REPO_DA_FROTA}/actions/runs/${id}`,
+    });
+    assertEquals(get.status, 200);
+    assertEquals(get.corpo.conclusion, conclusaoEsperada);
+  }
+});
+
+Deno.test("limpeza ao fechar (deixarEmAndamento e deixarIncerto): limpa workdir e partes sem perder lerRun", async () => {
+  const removidos = [];
+  const fsEspiao = {
+    ...fs,
+    rmSync(caminho, opcoes) {
+      removidos.push({ caminho, opcoes });
+      return fs.rmSync(caminho, opcoes);
+    },
+  };
+  const m = montar({ fs: fsEspiao });
+
+  // 1) apply morto por sinal alheio -> ramo deixarEmAndamento
+  const idAndamento = (await disparar(m.t, APLICAR, aplicarEm("loja-norte")))
+    .corpo.workflow_run_id;
+  m.spawn.chamadas[0].filho.escrever("parcial-apply\n");
+  m.spawn.chamadas[0].filho.terminar(null, "SIGTERM");
+  await escoar();
+  assert(
+    removidos.some(
+      (r) =>
+        r.caminho ===
+          path.join(m.pasta, "passos", String(idAndamento), "workdir") &&
+        r.opcoes?.recursive === true &&
+        r.opcoes?.force === true,
+    ),
+    "deixarEmAndamento chama rmSync best-effort",
+  );
+  assertEquals((await m.t.lerRun(idAndamento)).status, "in_progress");
+
+  // 2) apply com evento 'error' + saída 0 -> ramo deixarIncerto direto em aoFechar
+  const idIncertoErro = (await disparar(m.t, APLICAR, aplicarEm("loja-sul")))
+    .corpo.workflow_run_id;
+  const f2 = m.spawn.chamadas[1].filho;
+  f2.escrever("erro-e-zero\n");
+  f2.emit("error", new Error("EPIPE"));
+  f2.terminar(0);
+  await escoar();
+  assert(
+    removidos.some(
+      (r) =>
+        r.caminho ===
+        path.join(m.pasta, "passos", String(idIncertoErro), "workdir"),
+    ),
+    "deixarIncerto (error+0) chama rmSync best-effort",
+  );
+  assertEquals((await m.t.lerRun(idIncertoErro)).status, "in_progress");
+
+  // 3) apply saída 0 com token vazado -> ramo deixarIncerto dentro de concluir
+  const idIncertoLog = (await disparar(m.t, APLICAR, aplicarEm("loja-norte")))
+    .corpo.workflow_run_id;
+  const f3 = m.spawn.chamadas[2].filho;
+  f3.escrever(`eco ${TOKEN}\n`);
+  const origConcat = Buffer.concat;
+  let partesVistas = null;
+  Buffer.concat = (lista, total) => {
+    partesVistas = lista;
+    return origConcat(lista, total);
+  };
+  try {
+    f3.terminar(0);
+    await escoar();
+  } finally {
+    Buffer.concat = origConcat;
+  }
+  assertEquals(
+    partesVistas.length,
+    0,
+    "deixarIncerto (log recusado) esvazia e.partes",
+  );
+  assertEquals((await m.t.lerRun(idIncertoLog)).status, "in_progress");
+});
+
+Deno.test("limpeza no encerrar() (normal e fallback quando filho ignora SIGKILL): remove workdir, esvazia partes e preserva lerRun", async () => {
+  // Caso A: filho fecha após SIGKILL
+  const m1 = montar();
+  const id1 = (await disparar(m1.t, FUNCTIONS, functionsEm("loja-norte"))).corpo
+    .workflow_run_id;
+  const wd1 = path.join(m1.pasta, "passos", String(id1), "workdir");
+  assert(fs.existsSync(wd1));
+  m1.spawn.chamadas[0].filho.escrever("parcial-kill\n");
+  const p1 = m1.t.encerrar({ motivo: "FIM", esperaMs: 0 });
+  await m1.relogio.avancar(0);
+  assertEquals(m1.mortes.length, 1, "encerrar mandou SIGKILL no filho");
+  m1.spawn.chamadas[0].filho.terminar(null, "SIGKILL");
+  await p1;
+  assert(!fs.existsSync(wd1), "workdir removido após encerrar normal");
+  assertEquals((await m1.t.lerRun(id1)).conclusion, "cancelled");
+
+  // Caso B: filho NÃO fecha após SIGKILL (cai no fallback de encerrar)
+  const m2 = montar();
+  const id2 = (await disparar(m2.t, FUNCTIONS, functionsEm("loja-sul"))).corpo
+    .workflow_run_id;
+  const wd2 = path.join(m2.pasta, "passos", String(id2), "workdir");
+  assert(fs.existsSync(wd2));
+  m2.spawn.chamadas[0].filho.escrever("parcial-travado\n");
+
+  const origConcat = Buffer.concat;
+  let partesVistas = null;
+  let tamanhoNoConcat = 0;
+  Buffer.concat = (lista, total) => {
+    partesVistas = lista;
+    tamanhoNoConcat = lista.length;
+    return origConcat(lista, total);
+  };
+  try {
+    const p2 = m2.t.encerrar({ motivo: "FIM", esperaMs: 0 });
+    await m2.relogio.avancar(0);
+    assertEquals(
+      m2.mortes.length,
+      1,
+      "encerrar mandou SIGKILL no filho travado",
+    );
+    // avança ESPERA_DEPOIS_DO_KILL_MS (10 s) sem o filho emitir close
+    await m2.relogio.avancar(10_000);
+    await p2;
+  } finally {
+    Buffer.concat = origConcat;
+  }
+  assert(
+    !fs.existsSync(wd2),
+    "workdir removido mesmo no fallback de encerrar()",
+  );
+  assert(tamanhoNoConcat >= 1);
+  assertEquals(
+    partesVistas.length,
+    0,
+    "e.partes esvaziado no fallback de encerrar()",
+  );
+  assertEquals((await m2.t.lerRun(id2)).conclusion, "cancelled");
+});
+
+Deno.test("limpeza best-effort: erro EBUSY em fs.rmSync (ou fs sem rmSync) não derruba aoFechar", async () => {
+  // 1) rmSync lança EBUSY
+  let tentativas = 0;
+  const fsComEbusy = {
+    ...fs,
+    rmSync() {
+      tentativas++;
+      throw Object.assign(new Error("EBUSY: resource busy or locked"), {
+        code: "EBUSY",
+      });
+    },
+  };
+  const m = montar({ fs: fsComEbusy });
+  const id = (await disparar(m.t, FUNCTIONS, functionsEm("loja-norte"))).corpo
+    .workflow_run_id;
+  m.spawn.chamadas[0].filho.escrever("ok\n");
+  const origConcat = Buffer.concat;
+  let partesVistas = null;
+  Buffer.concat = (lista, total) => {
+    partesVistas = lista;
+    return origConcat(lista, total);
+  };
+  try {
+    m.spawn.chamadas[0].filho.terminar(0);
+    await escoar();
+  } finally {
+    Buffer.concat = origConcat;
+  }
+  assertEquals(tentativas, 1, "tentou apagar o workdir");
+  assertEquals(
+    partesVistas.length,
+    0,
+    "e.partes foi esvaziado mesmo com EBUSY",
+  );
+  assertEquals((await m.t.lerRun(id)).conclusion, "success");
+  assertEquals(m.t.emAndamento(), 0);
+
+  // 2) fs stub sem rmSync (optional chaining)
+  const { rmSync: _ignorar, ...fsSemRmSync } = fs;
+  const m2 = montar({ fs: fsSemRmSync });
+  const id2 = (await disparar(m2.t, FUNCTIONS, functionsEm("loja-sul"))).corpo
+    .workflow_run_id;
+  m2.spawn.chamadas[0].filho.terminar(0);
+  await escoar();
+  assertEquals((await m2.t.lerRun(id2)).conclusion, "success");
 });
 
 // ------------------------------------------------------------- construção
