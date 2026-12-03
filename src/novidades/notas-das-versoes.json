@@ -1,4 +1,23 @@
 {
+  "1.5.263": {
+    "titulo": "Origem do reembolso no painel, varredura do Mercado Pago e pedidos sem aceite com prazo de 7 dias",
+    "novidades": [
+      "Ao registrar um reembolso feito por fora, o painel pergunta como você devolveu o dinheiro (caixa/espécie, Pix ou transferência, maquininha ou Mercado Pago) e avisa na ficha se houver risco de pagamento em dobro.",
+      "Uma conferência automática de hora em hora verifica o Mercado Pago, anota e avisa uma vez se algum pagamento aprovado ficou sem registro na loja.",
+      "Pedidos de clientes com conta para pagar na entrega ou retirada sem aceite passam a vencer sozinhos em 7 dias (devolvendo estoque e cupom), e contas com 3 pedidos pelo app sem pagamento nas últimas 24 horas aguardam liberação antes de fazer outro pedido online.",
+      "Em Ajustes, o painel avisa quando a loja atinge o limite diário de comprovantes por e-mail, e quem compra sem conta pode tocar em \"Tentar enviar de novo\" se o envio do comprovante falhar."
+    ],
+    "correcoes": [
+      "Trocar a senha encerra as sessões abertas em outros aparelhos, e celulares com o relógio adiantado não escondem o aviso de pedido aguardando pagamento nem derrubam o acesso.",
+      "Pedidos, devoluções e financeiro no painel ficaram protegidos contra toques repetidos, falhas de conexão e perda de textos recém-digitados.",
+      "Carrinho, finalização da compra, cupons, busca e troca de conta no app e no painel não misturam mais rascunhos, avisos ou dados antigos quando a pessoa sai ou troca de conta.",
+      "Frete, etiquetas, e-mails e a integração com o Mercado Pago tratam melhor instabilidades temporárias e respostas lentas."
+    ],
+    "melhorias": [
+      "Após a confirmação do pagamento, o envio do comprovante por e-mail e o aviso no aparelho rodam ao mesmo tempo para chegar mais rápido.",
+      "Lojas com muitos produtos, pedidos, cupons e clientes ficam mais leves e estáveis no dia a dia, e a gestão consegue acompanhar há quantos dias um pedido de privacidade aguarda resposta."
+    ]
+  },
   "1.5.262": {
     "titulo": "Pedidos visíveis no Perfil, comprovante por e-mail até 150 por dia e trava contra toque duplo",
     "novidades": [
