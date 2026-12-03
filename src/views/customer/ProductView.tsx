@@ -113,6 +113,26 @@ function painelDaAba(tabId: "description" | "reviews" | "questions"): string {
   }
 }
 
+function fotoDaCorNoModelo(
+  modelo: ReturnType<typeof criarEixosDaVariacao>,
+  escolha: Record<string, string>,
+): string | undefined {
+  const escolhido = new Map(Object.entries(escolha));
+  return modelo.grupos.flatMap((g) =>
+    g.linhas.filter(
+      (l) =>
+        l.variante.imageUrl &&
+        g.eixos
+          .filter(eixoEhCor)
+          .some(
+            (e) =>
+              escolhido.has(e.nome) &&
+              l.valores.at(e.indice) === escolhido.get(e.nome),
+          ),
+    ),
+  )[0]?.variante.imageUrl;
+}
+
 interface ProductViewProps {
   product: Product;
   isFavorite: boolean;
@@ -617,9 +637,13 @@ export const ProductView = React.memo(function ProductView({
   const soEmAnalise = !temPublicadas && reviews.length > 0;
   const notaComVirgula = averageRating.toFixed(1).replace(".", ",");
 
-  const { fileiras, variante } = fileirasDeVariacao(
-    product.variants,
-    selectedVariants,
+  const modeloDeEixos = useMemo(
+    () => criarEixosDaVariacao(product.variants ?? []),
+    [product.variants],
+  );
+  const { fileiras, variante } = useMemo(
+    () => fileirasDeVariacao(product.variants, selectedVariants),
+    [product.variants, selectedVariants],
   );
   const variantGroups = Object.fromEntries(
     fileiras.map((f) => [f.nome, f.valores]),
@@ -634,22 +658,32 @@ export const ProductView = React.memo(function ProductView({
   useEffect(() => {
     if (!faltaAlgo) setTentouSemEscolher(false);
   }, [faltaAlgo]);
-  const legadoIndependente =
-    new Set(product.variants?.filter((v) => v.active).map((v) => v.name)).size >
-    1;
-  const variantesDoLegado = (escolha: Record<string, string>) =>
-    Object.entries(escolha)
-      .map(([name, value]) =>
-        product.variants?.find(
-          (v) => v.active && v.name === name && v.value === value,
-        ),
-      )
-      .filter((v): v is ProductVariant => !!v);
-  const selectedVariantObjects = legadoIndependente
-    ? variantesDoLegado(selectedVariants)
-    : variante
-      ? [variante]
-      : [];
+  const legadoIndependente = useMemo(
+    () =>
+      new Set(product.variants?.filter((v) => v.active).map((v) => v.name))
+        .size > 1,
+    [product.variants],
+  );
+  const variantesDoLegado = useCallback(
+    (escolha: Record<string, string>) =>
+      Object.entries(escolha)
+        .map(([name, value]) =>
+          product.variants?.find(
+            (v) => v.active && v.name === name && v.value === value,
+          ),
+        )
+        .filter((v): v is ProductVariant => !!v),
+    [product.variants],
+  );
+  const selectedVariantObjects = useMemo(
+    () =>
+      legadoIndependente
+        ? variantesDoLegado(selectedVariants)
+        : variante
+          ? [variante]
+          : [],
+    [legadoIndependente, selectedVariants, variante, variantesDoLegado],
+  );
 
   // Laudo 31/08 (menor E): `||` tratava o override ZERO como ausência — o
   // preço exibido de uma variação-brinde era o do produto. `??` só cai no
@@ -702,25 +736,40 @@ export const ProductView = React.memo(function ProductView({
   const variantesDaEscolha = (
     escolha: Record<string, string>,
   ): ProductVariant[] => {
+    if (escolha === selectedVariants) return selectedVariantObjects;
     if (legadoIndependente) return variantesDoLegado(escolha);
     const escolhida = fileirasDeVariacao(product.variants, escolha).variante;
     return escolhida ? [escolhida] : [];
   };
   const estoqueDaEscolha = (escolha: Record<string, string>): number => {
     if (Object.keys(variantGroups).length === 0) return product.stock;
-    const escolhidas = variantesDaEscolha(escolha);
-    if (escolhidas.length > 0) {
-      return Math.min(...escolhidas.map((v) => v.stockIncrement || 0));
+    let fileirasDaEscolha: typeof fileiras;
+    if (legadoIndependente) {
+      const escolhidas = variantesDaEscolha(escolha);
+      if (escolhidas.length > 0) {
+        return Math.min(...escolhidas.map((v) => v.stockIncrement || 0));
+      }
+      fileirasDaEscolha =
+        escolha === selectedVariants
+          ? fileiras
+          : fileirasDeVariacao(product.variants, escolha).fileiras;
+    } else {
+      const resolvido =
+        escolha === selectedVariants
+          ? { fileiras, variante }
+          : fileirasDeVariacao(product.variants, escolha);
+      if (resolvido.variante) {
+        return resolvido.variante.stockIncrement || 0;
+      }
+      fileirasDaEscolha = resolvido.fileiras;
     }
     // Escolha PARCIAL (só o tamanho, sem a cor): cada valor marcado já traz o
     // estoque das combinações que ainda cabem; vale o menor deles. Só sem
     // nenhuma marcação vale o total do produto.
-    const marcados = fileirasDeVariacao(
-      product.variants,
-      escolha,
-    ).fileiras.flatMap((f) =>
+    const escolhidos = new Map(Object.entries(escolha));
+    const marcados = fileirasDaEscolha.flatMap((f) =>
       f.valores
-        .filter((v) => v.valor === escolha[f.nome])
+        .filter((v) => v.valor === escolhidos.get(f.nome))
         .map((v) => v.estoque),
     );
     return marcados.length > 0 ? Math.min(...marcados) : product.stock;
@@ -731,26 +780,21 @@ export const ProductView = React.memo(function ProductView({
   // a primeira linha ativa com foto cujo valor no eixo de cor bate com a
   // escolha. A foto da cor costuma estar numa linha só da grade. Mesma regra
   // do card da vitrine (`fotoDaCor` do ProductCard).
-  const fotoDaCorEscolhida = (escolha: Record<string, string>) => {
-    const escolhido = new Map(Object.entries(escolha));
-    return criarEixosDaVariacao(product.variants ?? []).grupos.flatMap((g) =>
-      g.linhas.filter(
-        (l) =>
-          l.variante.imageUrl &&
-          g.eixos
-            .filter(eixoEhCor)
-            .some(
-              (e) =>
-                escolhido.has(e.nome) &&
-                l.valores[e.indice] === escolhido.get(e.nome),
-            ),
-      ),
-    )[0]?.variante.imageUrl;
-  };
+  const fotoDaCorEscolhida = (escolha: Record<string, string>) =>
+    fotoDaCorNoModelo(modeloDeEixos, escolha);
+  const fotosApontadasPelaSelecao = useMemo(() => {
+    const dasLinhas = selectedVariantObjects
+      .map((v) => v.imageUrl)
+      .filter((url): url is string => !!url);
+    if (dasLinhas.length > 0) return dasLinhas;
+    const daCor = fotoDaCorNoModelo(modeloDeEixos, selectedVariants);
+    return daCor ? [daCor] : [];
+  }, [modeloDeEixos, selectedVariantObjects, selectedVariants]);
   // A foto que a escolha aponta: a da variação escolhida e, sem ela, a da cor.
   const fotosQueAEscolhaAponta = (
     escolha: Record<string, string>,
   ): string[] => {
+    if (escolha === selectedVariants) return fotosApontadasPelaSelecao;
     const dasLinhas = variantesDaEscolha(escolha)
       .map((v) => v.imageUrl)
       .filter((url): url is string => !!url);
@@ -759,21 +803,34 @@ export const ProductView = React.memo(function ProductView({
     return daCor ? [daCor] : [];
   };
 
+  const fotosReais = useMemo(
+    () => soFotosReais(product.images),
+    [product.images],
+  );
   // As fotos da galeria: as do produto e, se uma variação escolhida aponta
   // uma foto que o produto não tem mais, essa foto no fim. A variação com
   // foto NÃO esconde as outras -- só leva a galeria até a dela.
-  const fotosDaEscolha = (escolha: Record<string, string>): string[] => {
-    const doProduto = soFotosReais(product.images);
-    const extras = fotosQueAEscolhaAponta(escolha).filter(
-      (url) => !doProduto.includes(url),
+  const fotosDaGaleria = useMemo(() => {
+    const extras = fotosApontadasPelaSelecao.filter(
+      (url) => !fotosReais.includes(url),
     );
-    return [...doProduto, ...new Set(extras)];
+    return [...fotosReais, ...new Set(extras)];
+  }, [fotosApontadasPelaSelecao, fotosReais]);
+  const fotosDaEscolha = (escolha: Record<string, string>): string[] => {
+    if (escolha === selectedVariants) return fotosDaGaleria;
+    const extras = fotosQueAEscolhaAponta(escolha).filter(
+      (url) => !fotosReais.includes(url),
+    );
+    return [...fotosReais, ...new Set(extras)];
   };
-  const fotosDaGaleria = fotosDaEscolha(selectedVariants);
   // Onde a galeria para para uma escolha (-1: a escolha não aponta foto).
   const posicaoDaFotoDaEscolha = (escolha: Record<string, string>) => {
-    const foto = fotosQueAEscolhaAponta(escolha)[0];
-    return foto ? fotosDaEscolha(escolha).indexOf(foto) : -1;
+    const apontadas = fotosQueAEscolhaAponta(escolha);
+    const foto = apontadas[0];
+    if (!foto) return -1;
+    if (escolha === selectedVariants) return fotosDaGaleria.indexOf(foto);
+    const extras = apontadas.filter((url) => !fotosReais.includes(url));
+    return [...fotosReais, ...new Set(extras)].indexOf(foto);
   };
   // Opção única já marcada ao abrir: a galeria nasce na foto dela.
   const [currentImageIndex, setCurrentImageIndex] = useState(() =>
@@ -860,7 +917,7 @@ export const ProductView = React.memo(function ProductView({
     const posicao = fotosDaEscolha(proxima).indexOf(fotoAtual);
     if (posicao >= 0) setCurrentImageIndex(posicao);
   };
-  const variantImage = fotosQueAEscolhaAponta(selectedVariants)[0];
+  const variantImage = fotosApontadasPelaSelecao[0];
   const fotoDaMiniatura = soFotosReais([
     variantImage,
     ...(product.images ?? []),
@@ -898,8 +955,12 @@ export const ProductView = React.memo(function ProductView({
   // Cadastro antigo com grupos separados (Cor e Tamanho): se UM grupo não tem
   // nenhuma opção com estoque, nenhuma combinação se compra, mesmo que o
   // outro grupo tenha unidades. Mesma conta de `disponivel` das fileiras.
-  const grupoSemEstoque = fileirasDeVariacao(product.variants).fileiras.some(
-    (f) => f.valores.every((v) => !v.disponivel),
+  const grupoSemEstoque = useMemo(
+    () =>
+      fileirasDeVariacao(product.variants).fileiras.some((f) =>
+        f.valores.every((v) => !v.disponivel),
+      ),
+    [product.variants],
   );
   // Pausado pela lojista com a ficha aberta: nada de compra.
   const produtoPausado = product.isActive === false;
@@ -1122,8 +1183,6 @@ export const ProductView = React.memo(function ProductView({
     const url = `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
     abrirWhatsapp(url);
   };
-
-  const fotosReais = soFotosReais(product.images);
 
   // Schema.org JSON-LD
   const structuredData = {
