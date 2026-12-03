@@ -443,4 +443,55 @@ Deno.test("sanitizarEndpointNoTexto: substitui todas as ocorrencias e trata bord
   assertEquals(sanitizarEndpointNoTexto("sem endpoint aqui", ENDPOINT_SECRETO_PUSH), "sem endpoint aqui");
   assertEquals(sanitizarEndpointNoTexto("", ENDPOINT_SECRETO_PUSH), "");
   assertEquals(sanitizarEndpointNoTexto("texto intacto", ""), "texto intacto");
+  // URL só de origem com barra final não sofre dupla substituição ao normalizar sem barra.
+  assertEquals(
+    sanitizarEndpointNoTexto("erro em https://push.example/ e https://push.example", "https://push.example/"),
+    "erro em https://push.example/… e https://push.example/…",
+  );
+});
+
+Deno.test("sanitizarEndpointNoTexto e enviarParaInscritos: URL normalizada pelo fetch (host maiusculo, :443, espacos, x/../TOKEN) NAO vaza o token", async () => {
+  const urlNormalizada = `https://fcm.googleapis.com/fcm/send/${TOKEN_SECRETO_PUSH}`;
+  const resumidoEsperado = endpointResumido(urlNormalizada);
+  const variantes: Array<[string, string]> = [
+    ["host maiusculo", `https://FCM.GOOGLEAPIS.COM/fcm/send/${TOKEN_SECRETO_PUSH}`],
+    ["porta padrao :443", `https://fcm.googleapis.com:443/fcm/send/${TOKEN_SECRETO_PUSH}`],
+    ["espacos nas pontas", `  https://fcm.googleapis.com/fcm/send/${TOKEN_SECRETO_PUSH}  `],
+    ["dot-segment x/../TOKEN", `https://fcm.googleapis.com/fcm/send/x/../${TOKEN_SECRETO_PUSH}`],
+    ["combinado", `  https://FCM.GOOGLEAPIS.COM:443/fcm/send/x/../${TOKEN_SECRETO_PUSH}  `],
+    ["hash removido pelo fetch", `https://fcm.googleapis.com/fcm/send/${TOKEN_SECRETO_PUSH}#frag`],
+  ];
+
+  for (const [rotulo, endpointVariante] of variantes) {
+    const mensagemDeRede = `error sending request for url (${urlNormalizada})`;
+    const sanitizado = sanitizarEndpointNoTexto(mensagemDeRede, endpointVariante);
+    assertEquals(sanitizado.includes(TOKEN_SECRETO_PUSH), false, `${rotulo} vazou em sanitizarEndpointNoTexto: ${sanitizado}`);
+    assertEquals(sanitizado, `error sending request for url (${resumidoEsperado})`, rotulo);
+
+    const logs: unknown[][] = [];
+    const consoleError = console.error;
+    console.error = (...args: unknown[]) => { logs.push(args); };
+    try {
+      const itens = await enviarParaInscritos({
+        servidor: {
+          subscribe: () => ({
+            pushTextMessage: () => Promise.reject(new TypeError(mensagemDeRede)),
+          }),
+        },
+        inscricoes: [{ endpoint: endpointVariante, p256dh: "x", auth: "y" }],
+        mensagem: "{}",
+        rotulo: "send-push",
+      });
+      assertEquals(itens[0].ok, false, rotulo);
+    } finally {
+      console.error = consoleError;
+    }
+
+    assertEquals(logs.length, 1, rotulo);
+    const texto = inspecionarArgs(logs[0]);
+    assertEquals(texto.includes(TOKEN_SECRETO_PUSH), false, `${rotulo} vazou token no console.error: ${texto}`);
+    const resumo = logs[0][1] as Record<string, unknown>;
+    assertEquals(resumo.endpoint, resumidoEsperado, rotulo);
+    assertEquals(resumo.detalhe, `error sending request for url (${resumidoEsperado})`, rotulo);
+  }
 });

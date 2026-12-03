@@ -266,6 +266,10 @@ const EMAILS_INVALIDOS: Array<[string, string]> = [
   ["LF injection", "a@b.com\nBcc: outro@exemplo.com"],
   ["DEL 0x7f", "a@b.com\u007f"],
   ["acima de 254 caracteres", `${"a".repeat(249)}@b.com`],
+  ["dois pontos no dominio (sintaxe de grupo)", "a@b.com:c.com"],
+  ["sintaxe de grupo RFC 5322", "grupo:vitima@exemplo.com"],
+  ["comentario com parenteses", "a(x)@b.com"],
+  ["domain-literal com colchetes", "a@[127.0.0.1]"],
 ];
 
 for (const [rotulo, emailInvalido] of EMAILS_INVALIDOS) {
@@ -290,7 +294,18 @@ for (const [rotulo, emailInvalido] of EMAILS_INVALIDOS) {
 }
 
 Deno.test("destinatario: customer_data.email corrompido cai no e-mail valido da conta do user_id", async () => {
-  for (const corrompido of ["a@b.com, c@d.com", "Ana <a@b.com>", "sem-arroba", "a@b.com\r\nBcc: x@y.com"]) {
+  for (
+    const corrompido of [
+      "a@b.com, c@d.com",
+      "Ana <a@b.com>",
+      "sem-arroba",
+      "a@b.com\r\nBcc: x@y.com",
+      "a@b.com:c.com",
+      "grupo:vitima@exemplo.com",
+      "a(x)@b.com",
+      "a@[127.0.0.1]",
+    ]
+  ) {
     const banco = bancoFalso({
       pedidos: [{
         ...pedido(PEDIDO_A, USUARIO_A, null),
@@ -331,6 +346,7 @@ Deno.test("destinatario CONTROLE positivo: +tag, subdominio, .photography e teto
   for (
     const valido of [
       "ana+compras@exemplo.com",
+      "Nome.Sobrenome+tag-1@Sub-Loja.Exemplo.COM.BR",
       "cliente@sub.loja.exemplo.com.br",
       "contato@estudio.photography",
       noTeto254,
@@ -374,6 +390,10 @@ Deno.test("ehDestinatarioUnicoValido: bordas diretas (vazio, 254 vs 255, pontos 
       "a@b.",
       "a@b..com",
       "a@@b.com",
+      "a@b.com:c.com",
+      "grupo:vitima@exemplo.com",
+      "a(x)@b.com",
+      "a@[127.0.0.1]",
     ]
   ) {
     assertEquals(ehDestinatarioUnicoValido(invalido), false, JSON.stringify(invalido));

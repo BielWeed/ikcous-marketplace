@@ -122,7 +122,7 @@ export function emailDoCliente(
   return String(emailDaConta ?? "").trim();
 }
 
-const PARTE_DE_DESTINATARIO = /^[^\s@<>,;"\\]+$/;
+const PARTE_DE_DESTINATARIO = /^[^\s@<>,;"\\:()[\]]+$/;
 
 /**
  * Aceita apenas UM endereço de destinatário simples (sem lista por vírgula,

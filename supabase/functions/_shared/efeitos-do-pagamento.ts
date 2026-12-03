@@ -56,6 +56,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { avisarAdminUmaVez, dispararPushContadoReal } from "./aviso-ao-lojista.ts";
 import {
   devolverReserva,
+  ehDestinatarioUnicoValido,
   enviarComprovantePedido,
   lerEmailDaConta,
   ORCAMENTO_DO_ENVIO_MS,
@@ -414,10 +415,12 @@ export async function dispararAvisoDePagamentoAtrasadoReal(args: {
       return;
     }
     const linha = pedido as Record<string, unknown>;
-    let destinatario = String(
+    const emailDoPedido = String(
       linha.customer_data ? (linha.customer_data as Record<string, unknown>).email ?? "" : "",
     ).trim();
-    if (!destinatario && linha.user_id) {
+    const emailDoPedidoValido = ehDestinatarioUnicoValido(emailDoPedido);
+    let destinatario = emailDoPedidoValido ? emailDoPedido : "";
+    if (!emailDoPedidoValido && linha.user_id) {
       // Duas tentativas, como o comprovante. Falha de LEITURA não é "sem e-mail":
       // para ANTES de reservar (a reserva fica livre para a reentrega do webhook)
       // e o log não mente dizendo que o pedido não tem e-mail.
@@ -428,7 +431,7 @@ export async function dispararAvisoDePagamentoAtrasadoReal(args: {
       }
       destinatario = String(conta.email ?? "").trim();
     }
-    if (!destinatario) {
+    if (!ehDestinatarioUnicoValido(destinatario)) {
       console.warn("efeitos-do-pagamento: pedido pago_apos_expirar sem e-mail de cliente", orderId);
       return;
     }

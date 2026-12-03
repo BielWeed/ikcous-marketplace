@@ -164,10 +164,25 @@ export function endpointResumido(endpoint: string): string {
   }
 }
 
+function substituirFormas(
+  texto: string,
+  formas: string[],
+  substituto: string,
+): string {
+  if (!texto || formas.length === 0) return texto;
+  const [forma, ...restantes] = formas;
+  return texto
+    .split(forma)
+    .map((trecho) => substituirFormas(trecho, restantes, substituto))
+    .join(substituto);
+}
+
 /**
- * Substitui qualquer ocorrência literal do endpoint de push (URL com token de
- * dispositivo) pelo formato encurtado, evitando que mensagens de rede ou
- * `statusText` do provedor publiquem o token inteiro no log.
+ * Substitui qualquer ocorrência do endpoint de push (tanto a forma literal
+ * quanto a forma canônica produzida por `new URL`/`fetch`: host minúsculo,
+ * sem porta padrão `:443`, sem espaços nas pontas, `..` resolvido, sem `#hash`
+ * e forma decodificada de `%XX`) pelo formato encurtado, evitando que mensagens
+ * de rede ou `statusText` do provedor publiquem o token inteiro no log.
  */
 export function sanitizarEndpointNoTexto(
   texto: string,
@@ -175,7 +190,32 @@ export function sanitizarEndpointNoTexto(
 ): string {
   const valor = String(texto ?? "");
   if (!valor || typeof endpoint !== "string" || !endpoint) return valor;
-  return valor.replaceAll(endpoint, endpointResumido(endpoint));
+  const limpo = endpoint.trim();
+  if (!limpo) return valor;
+  const resumido = endpointResumido(endpoint);
+  const candidatos = new Set<string>([limpo]);
+  try {
+    const url = new URL(endpoint);
+    candidatos.add(url.href);
+    if (url.hash) candidatos.add(url.href.slice(0, -url.hash.length));
+    if (url.pathname !== "/") {
+      candidatos.add(`${url.origin}${url.pathname}`);
+    } else if (!url.search && !url.hash) {
+      candidatos.add(url.origin);
+    }
+    for (const candidata of [url.href, limpo]) {
+      try {
+        const decodificada = decodeURIComponent(candidata);
+        if (decodificada) candidatos.add(decodificada);
+      } catch {
+        // percent-encoding incompleto: segue com as demais formas
+      }
+    }
+  } catch {
+    // endpoint não parseável como URL: substitui apenas a forma literal
+  }
+  const formas = [...candidatos].sort((a, b) => b.length - a.length);
+  return substituirFormas(valor, formas, resumido);
 }
 
 // Frase fixa que o painel reconhece como envio sem confirmação, não recusa.
