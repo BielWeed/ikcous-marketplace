@@ -294,61 +294,256 @@ describe("ProfileView — blindagem contra desmontagem, StrictMode e troca de co
       expect(erroConsole).not.toHaveBeenCalled();
     });
 
-    it("unmount durante compressão não chama updateProfile, não exibe toast e limpa operacao-sensivel", async () => {
-      const compressao = adiar<string>();
-      u.comprimir.mockReturnValueOnce(compressao.promessa);
-      const leitor = await iniciarUpload(u);
+    it("unmount durante compressão (resolve e rejeição) não chama updateProfile, não exibe toast e limpa operacao-sensivel", async () => {
+      for (const desfecho of ["resolve", "reject"] as const) {
+        vi.clearAllMocks();
+        autenticacao.user = CONTA_A;
+        const compressao = adiar<string>();
+        u.comprimir.mockReturnValueOnce(compressao.promessa);
+        const leitor = await iniciarUpload(u);
+        const erroConsole = vi
+          .spyOn(console, "error")
+          .mockImplementation(() => {});
+
+        let leitura!: Promise<void>;
+        await act(async () => {
+          leitura = leitor.onload!({ target: { result: BASE64 } });
+        });
+        expect(u.comprimir).toHaveBeenCalledTimes(1);
+
+        act(() => raiz.unmount());
+
+        await act(async () => {
+          if (desfecho === "resolve") compressao.resolver(COMPRIMIDA);
+          else compressao.rejeitar(new Error("falha compressao"));
+          await leitura;
+        });
+
+        expect(updateProfile).not.toHaveBeenCalled();
+        esperarSemToast();
+        expect(erroConsole).not.toHaveBeenCalled();
+        expect(haOperacaoSensivel()).toBe(false);
+        erroConsole.mockRestore();
+        raiz = createRoot(hospedeiro);
+      }
+    });
+
+    it("unmount durante updateProfile descarta sucesso e rejeição sem toast e limpa operacao-sensivel", async () => {
+      for (const desfecho of ["resolve", "reject"] as const) {
+        vi.clearAllMocks();
+        autenticacao.user = CONTA_A;
+        const gravacao = adiar<boolean>();
+        updateProfile.mockReturnValueOnce(gravacao.promessa);
+        const leitor = await iniciarUpload(u);
+        const erroConsole = vi
+          .spyOn(console, "error")
+          .mockImplementation(() => {});
+
+        let leitura!: Promise<void>;
+        await act(async () => {
+          leitura = leitor.onload!({ target: { result: BASE64 } });
+        });
+        expect(updateProfile).toHaveBeenCalledExactlyOnceWith(
+          { [u.campo]: COMPRIMIDA },
+          "conta-a",
+        );
+
+        act(() => raiz.unmount());
+
+        await act(async () => {
+          if (desfecho === "resolve") gravacao.resolver(true);
+          else gravacao.rejeitar(new Error("falha de rede"));
+          await leitura;
+        });
+
+        esperarSemToast();
+        expect(erroConsole).not.toHaveBeenCalled();
+        expect(haOperacaoSensivel()).toBe(false);
+        erroConsole.mockRestore();
+        raiz = createRoot(hospedeiro);
+      }
+    });
+
+    it("troca de conta durante compressão rejeitada descarta erro sem toast nem destravar conta B", async () => {
+      const compressaoA = adiar<string>();
+      u.comprimir.mockReturnValueOnce(compressaoA.promessa);
+      const leitorA = await iniciarUpload(u);
       const erroConsole = vi
         .spyOn(console, "error")
         .mockImplementation(() => {});
-
-      let leitura!: Promise<void>;
+      let envioA!: Promise<void>;
       await act(async () => {
-        leitura = leitor.onload!({ target: { result: BASE64 } });
-      });
-      expect(u.comprimir).toHaveBeenCalledTimes(1);
-
-      act(() => raiz.unmount());
-
-      await act(async () => {
-        compressao.resolver(COMPRIMIDA);
-        await leitura;
+        envioA = leitorA.onload!({ target: { result: BASE64 } });
       });
 
-      expect(updateProfile).not.toHaveBeenCalled();
+      autenticacao.user = CONTA_B;
+      await renderizar();
+
+      const gravacaoB = adiar<boolean>();
+      updateProfile.mockReturnValueOnce(gravacaoB.promessa);
+      u.comprimir.mockResolvedValueOnce(COMPRIMIDA);
+      const leitorB = await iniciarUpload(u);
+      let envioB!: Promise<void>;
+      await act(async () => {
+        envioB = leitorB.onload!({ target: { result: BASE64 } });
+      });
+
+      await act(async () => {
+        compressaoA.rejeitar(new Error("falha compressao A"));
+        await envioA;
+      });
       esperarSemToast();
       expect(erroConsole).not.toHaveBeenCalled();
-      expect(haOperacaoSensivel()).toBe(false);
+      expect(
+        (document.getElementById(u.inputId) as HTMLInputElement).disabled,
+      ).toBe(true);
+
+      await act(async () => {
+        gravacaoB.resolver(true);
+        await envioB;
+      });
+      expect(toast.success).toHaveBeenCalledExactlyOnceWith(u.sucesso);
     });
 
-    it("unmount durante updateProfile descarta sucesso/rejeição sem toast e limpa operacao-sensivel", async () => {
-      const gravacao = adiar<boolean>();
-      updateProfile.mockReturnValueOnce(gravacao.promessa);
-      const leitor = await iniciarUpload(u);
+    it("troca de conta durante updateProfile rejeitado descarta erro sem toast nem destravar conta B", async () => {
+      const gravacaoA = adiar<boolean>();
+      updateProfile.mockReturnValueOnce(gravacaoA.promessa);
+      const leitorA = await iniciarUpload(u);
       const erroConsole = vi
         .spyOn(console, "error")
         .mockImplementation(() => {});
-
-      let leitura!: Promise<void>;
+      let envioA!: Promise<void>;
       await act(async () => {
-        leitura = leitor.onload!({ target: { result: BASE64 } });
-      });
-      expect(updateProfile).toHaveBeenCalledExactlyOnceWith(
-        { [u.campo]: COMPRIMIDA },
-        "conta-a",
-      );
-
-      act(() => raiz.unmount());
-
-      await act(async () => {
-        gravacao.resolver(true);
-        await leitura;
+        envioA = leitorA.onload!({ target: { result: BASE64 } });
       });
 
+      autenticacao.user = CONTA_B;
+      await renderizar();
+
+      const gravacaoB = adiar<boolean>();
+      updateProfile.mockReturnValueOnce(gravacaoB.promessa);
+      const leitorB = await iniciarUpload(u);
+      let envioB!: Promise<void>;
+      await act(async () => {
+        envioB = leitorB.onload!({ target: { result: BASE64 } });
+      });
+
+      await act(async () => {
+        gravacaoA.rejeitar(new Error("falha rede A"));
+        await envioA;
+      });
       esperarSemToast();
       expect(erroConsole).not.toHaveBeenCalled();
-      expect(haOperacaoSensivel()).toBe(false);
+      expect(
+        (document.getElementById(u.inputId) as HTMLInputElement).disabled,
+      ).toBe(true);
+
+      await act(async () => {
+        gravacaoB.resolver(true);
+        await envioB;
+      });
+      expect(toast.success).toHaveBeenCalledExactlyOnceWith(u.sucesso);
     });
+
+    it.each([
+      ["A -> B -> A", CONTA_B],
+      ["A -> null -> A", null],
+    ] as const)(
+      "bug ABA (%s): envio antigo #1 de A (após compressão e updateProfile, resolve/reject) não afeta operação #2 de A",
+      async (_rotulo, intermediario) => {
+        const compressao1 = adiar<string>();
+        u.comprimir.mockReturnValueOnce(compressao1.promessa);
+        const leitor1 = await iniciarUpload(u);
+        let envio1!: Promise<void>;
+        await act(async () => {
+          envio1 = leitor1.onload!({ target: { result: BASE64 } });
+        });
+
+        // A sai para intermediário (B ou null) e volta para A sem desmontar.
+        autenticacao.user = intermediario;
+        await renderizar();
+        autenticacao.user = CONTA_A;
+        await renderizar();
+
+        // Inicia operação #2 de A.
+        const gravacao2 = adiar<boolean>();
+        u.comprimir.mockResolvedValueOnce(COMPRIMIDA);
+        updateProfile.mockReturnValueOnce(gravacao2.promessa);
+        const leitor2 = await iniciarUpload(u);
+        let envio2!: Promise<void>;
+        await act(async () => {
+          envio2 = leitor2.onload!({ target: { result: BASE64 } });
+        });
+        expect(updateProfile).toHaveBeenCalledTimes(1);
+        expect(
+          (document.getElementById(u.inputId) as HTMLInputElement).disabled,
+        ).toBe(true);
+
+        // Compressão antiga #1 resolve tarde: NÃO pode chamar updateProfile nem destravar #2.
+        await act(async () => {
+          compressao1.resolver(COMPRIMIDA);
+          await envio1;
+        });
+        expect(updateProfile).toHaveBeenCalledTimes(1);
+        esperarSemToast();
+        expect(document.querySelector("[role=dialog]")).not.toBeNull();
+        expect(
+          (document.getElementById(u.inputId) as HTMLInputElement).disabled,
+        ).toBe(true);
+
+        // Agora também testa promessa #1 em voo no updateProfile (rejeição) com ABA.
+        await act(async () => {
+          gravacao2.resolver(true);
+          await envio2;
+        });
+        expect(toast.success).toHaveBeenCalledTimes(1);
+        vi.mocked(toast.success).mockClear();
+
+        const gravacao3 = adiar<boolean>();
+        u.comprimir.mockResolvedValueOnce(COMPRIMIDA);
+        updateProfile.mockReturnValueOnce(gravacao3.promessa);
+        const leitor3 = await iniciarUpload(u);
+        let envio3!: Promise<void>;
+        await act(async () => {
+          envio3 = leitor3.onload!({ target: { result: BASE64 } });
+        });
+
+        autenticacao.user = intermediario;
+        await renderizar();
+        autenticacao.user = CONTA_A;
+        await renderizar();
+
+        const gravacao4 = adiar<boolean>();
+        u.comprimir.mockResolvedValueOnce(COMPRIMIDA);
+        updateProfile.mockReturnValueOnce(gravacao4.promessa);
+        const leitor4 = await iniciarUpload(u);
+        let envio4!: Promise<void>;
+        await act(async () => {
+          envio4 = leitor4.onload!({ target: { result: BASE64 } });
+        });
+
+        const erroConsole = vi
+          .spyOn(console, "error")
+          .mockImplementation(() => {});
+        await act(async () => {
+          gravacao3.rejeitar(new Error("falha antiga A"));
+          await envio3;
+        });
+        esperarSemToast();
+        expect(erroConsole).not.toHaveBeenCalled();
+        expect(document.querySelector("[role=dialog]")).not.toBeNull();
+        expect(
+          (document.getElementById(u.inputId) as HTMLInputElement).disabled,
+        ).toBe(true);
+
+        await act(async () => {
+          gravacao4.resolver(true);
+          await envio4;
+        });
+        expect(toast.success).toHaveBeenCalledExactlyOnceWith(u.sucesso);
+        expect(document.querySelector("[role=dialog]")).toBeNull();
+      },
+    );
 
     it("troca de conta durante FileReader aborta leitor, descarta erro/leitura tardia e mantém conta B livre", async () => {
       const leitor = await iniciarUpload(u);
@@ -437,6 +632,57 @@ describe("ProfileView — blindagem contra desmontagem, StrictMode e troca de co
     });
   });
 
+  it("uploads simultâneos de avatar e capa na mesma conta não abortam o leitor um do outro", async () => {
+    const [avatarSpec, coverSpec] = uploads;
+    const gravacaoAvatar = adiar<boolean>();
+    const gravacaoCapa = adiar<boolean>();
+
+    const leitorAvatar = await iniciarUpload(avatarSpec);
+    await act(async () => {
+      document
+        .querySelector("[role=dialog]")
+        ?.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+        );
+    });
+
+    const leitorCapa = await iniciarUpload(coverSpec);
+    expect(leitorAvatar.abort).not.toHaveBeenCalled();
+    expect(leitorCapa.abort).not.toHaveBeenCalled();
+
+    updateProfile
+      .mockReturnValueOnce(gravacaoAvatar.promessa)
+      .mockReturnValueOnce(gravacaoCapa.promessa);
+
+    let envioAvatar!: Promise<void>;
+    let envioCapa!: Promise<void>;
+    await act(async () => {
+      envioAvatar = leitorAvatar.onload!({ target: { result: BASE64 } });
+      envioCapa = leitorCapa.onload!({ target: { result: BASE64 } });
+    });
+
+    expect(updateProfile).toHaveBeenCalledTimes(2);
+    expect(updateProfile).toHaveBeenNthCalledWith(
+      1,
+      { avatar_url: COMPRIMIDA },
+      "conta-a",
+    );
+    expect(updateProfile).toHaveBeenNthCalledWith(
+      2,
+      { cover_url: COMPRIMIDA },
+      "conta-a",
+    );
+
+    await act(async () => {
+      gravacaoAvatar.resolver(true);
+      gravacaoCapa.resolver(true);
+      await Promise.all([envioAvatar, envioCapa]);
+    });
+
+    expect(toast.success).toHaveBeenCalledWith(avatarSpec.sucesso);
+    expect(toast.success).toHaveBeenCalledWith(coverSpec.sucesso);
+  });
+
   describe.each(acoesDiretas)("$nome", (acao) => {
     async function acionar() {
       await abrirModal(acao.abrir, acao.aba);
@@ -494,6 +740,51 @@ describe("ProfileView — blindagem contra desmontagem, StrictMode e troca de co
       expect(document.querySelector("[role=dialog]")).not.toBeNull();
       expect(haOperacaoSensivel()).toBe(false);
     });
+
+    it.each([
+      ["A -> B -> A", CONTA_B],
+      ["A -> null -> A", null],
+    ] as const)(
+      "bug ABA (%s): resposta tardia #1 de A (resolve/reject) não destrava nem fecha modal de operação #2 de A",
+      async (_rotulo, intermediario) => {
+        const p1 = adiar<boolean>();
+        updateProfile.mockReturnValueOnce(p1.promessa);
+        await renderizar();
+        await acionar();
+
+        autenticacao.user = intermediario;
+        await renderizar();
+        autenticacao.user = CONTA_A;
+        await renderizar();
+
+        const p2 = adiar<boolean>();
+        updateProfile.mockReturnValueOnce(p2.promessa);
+        await acionar();
+
+        const btn2 = () =>
+          acao.seletorBotao
+            ? document.querySelector<HTMLButtonElement>(acao.seletorBotao)!
+            : botaoDoDialogo(acao.textoBotao)!;
+        expect(btn2().disabled).toBe(true);
+
+        const erroConsole = vi
+          .spyOn(console, "error")
+          .mockImplementation(() => {});
+        await act(async () => {
+          p1.rejeitar(new Error("erro tardio A1"));
+        });
+        esperarSemToast();
+        expect(erroConsole).not.toHaveBeenCalled();
+        expect(document.querySelector("[role=dialog]")).not.toBeNull();
+        expect(btn2().disabled).toBe(true);
+
+        await act(async () => {
+          p2.resolver(true);
+        });
+        expect(toast.success).toHaveBeenCalledExactlyOnceWith(acao.sucesso);
+        expect(document.querySelector("[role=dialog]")).toBeNull();
+      },
+    );
   });
 
   describe("encerrarSessao", () => {
@@ -512,25 +803,32 @@ describe("ProfileView — blindagem contra desmontagem, StrictMode e troca de co
       });
     }
 
-    it("unmount durante logout pendente (resolve/reject) finaliza sem erro", async () => {
-      const p = adiar<void>();
-      logout.mockReturnValueOnce(p.promessa);
-      await renderizar();
-      await clicarSimSair();
-      expect(logout).toHaveBeenCalledTimes(1);
+    it("unmount durante logout pendente (resolve e reject) finaliza sem erro nem log", async () => {
+      for (const desfecho of ["resolve", "reject"] as const) {
+        vi.clearAllMocks();
+        autenticacao.user = CONTA_A;
+        const p = adiar<void>();
+        logout.mockReturnValueOnce(p.promessa);
+        await renderizar();
+        await clicarSimSair();
+        expect(logout).toHaveBeenCalledTimes(1);
 
-      const erroConsole = vi
-        .spyOn(console, "error")
-        .mockImplementation(() => {});
-      act(() => raiz.unmount());
+        const erroConsole = vi
+          .spyOn(console, "error")
+          .mockImplementation(() => {});
+        act(() => raiz.unmount());
 
-      await act(async () => {
-        p.resolver(undefined);
-      });
-      expect(erroConsole).not.toHaveBeenCalled();
+        await act(async () => {
+          if (desfecho === "resolve") p.resolver(undefined);
+          else p.rejeitar(new Error("falha logout unmount"));
+        });
+        expect(erroConsole).not.toHaveBeenCalled();
+        erroConsole.mockRestore();
+        raiz = createRoot(hospedeiro);
+      }
     });
 
-    it("troca de conta durante logout de A não destrava botão 'Saindo…' de B", async () => {
+    it("troca de conta durante logout de A (resolve e reject) não loga erro nem destrava botão 'Saindo…' de B", async () => {
       const logoutA = adiar<void>();
       logout.mockReturnValueOnce(logoutA.promessa);
       await renderizar();
@@ -549,9 +847,13 @@ describe("ProfileView — blindagem contra desmontagem, StrictMode e troca de co
         ) as HTMLButtonElement | undefined;
       expect(botaoSaindoB()?.disabled).toBe(true);
 
+      const erroConsole = vi
+        .spyOn(console, "error")
+        .mockImplementation(() => {});
       await act(async () => {
-        logoutA.resolver(undefined);
+        logoutA.rejeitar(new Error("falha logout A"));
       });
+      expect(erroConsole).not.toHaveBeenCalled();
       expect(botaoSaindoB()?.disabled).toBe(true);
 
       await act(async () => {
@@ -563,5 +865,51 @@ describe("ProfileView — blindagem contra desmontagem, StrictMode e troca de co
         )?.disabled,
       ).toBe(false);
     });
+
+    it.each([
+      ["A -> B -> A", CONTA_B],
+      ["A -> null -> A", null],
+    ] as const)(
+      "bug ABA (%s): logout antigo #1 de A rejeitando tarde não loga erro nem destrava saída #2 de A",
+      async (_rotulo, intermediario) => {
+        const logout1 = adiar<void>();
+        logout.mockReturnValueOnce(logout1.promessa);
+        await renderizar();
+        await clicarSimSair();
+
+        autenticacao.user = intermediario;
+        await renderizar();
+        autenticacao.user = CONTA_A;
+        await renderizar();
+
+        const logout2 = adiar<void>();
+        logout.mockReturnValueOnce(logout2.promessa);
+        await clicarSimSair();
+
+        const botaoSaindo2 = () =>
+          [...hospedeiro.querySelectorAll("button")].find((b) =>
+            b.textContent?.includes("Saindo"),
+          ) as HTMLButtonElement | undefined;
+        expect(botaoSaindo2()?.disabled).toBe(true);
+
+        const erroConsole = vi
+          .spyOn(console, "error")
+          .mockImplementation(() => {});
+        await act(async () => {
+          logout1.rejeitar(new Error("falha antiga logout A"));
+        });
+        expect(erroConsole).not.toHaveBeenCalled();
+        expect(botaoSaindo2()?.disabled).toBe(true);
+
+        await act(async () => {
+          logout2.resolver(undefined);
+        });
+        expect(
+          [...hospedeiro.querySelectorAll("button")].find((b) =>
+            b.textContent?.includes("Encerrar sessão"),
+          )?.disabled,
+        ).toBe(false);
+      },
+    );
   });
 });

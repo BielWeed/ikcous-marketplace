@@ -192,17 +192,23 @@ export function ProfileView({
   } = useAddresses();
   const { orders, fetchUserOrders, ordersLoadError } = useOrders(true, false);
   const montadoRef = useRef(true);
-  const readerRef = useRef<FileReader | null>(null);
+  const avatarReaderRef = useRef<FileReader | null>(null);
+  const coverReaderRef = useRef<FileReader | null>(null);
   const contaAtualIdRef = useRef<string | undefined>(user?.id);
-  const contaAindaAtiva = (contaDonaId: string | undefined) =>
-    montadoRef.current && contaAtualIdRef.current === contaDonaId;
+  const geracaoSessaoRef = useRef(0);
+  const contaAindaAtiva = (contaDonaId: string | undefined, geracao: number) =>
+    montadoRef.current &&
+    contaAtualIdRef.current === contaDonaId &&
+    geracaoSessaoRef.current === geracao;
 
   useEffect(() => {
     montadoRef.current = true;
     return () => {
       montadoRef.current = false;
-      readerRef.current?.abort?.();
-      readerRef.current = null;
+      avatarReaderRef.current?.abort?.();
+      avatarReaderRef.current = null;
+      coverReaderRef.current?.abort?.();
+      coverReaderRef.current = null;
     };
   }, []);
 
@@ -213,7 +219,8 @@ export function ProfileView({
   const saidaEmCursoRef = useRef(false);
   const encerrarSessao = async () => {
     if (saidaEmCursoRef.current) return;
-    const contaDonaId = contaAtualIdRef.current;
+    const contaDonaId = user?.id;
+    const geracao = geracaoSessaoRef.current;
     saidaEmCursoRef.current = true;
     setSaindo(true);
     try {
@@ -221,13 +228,13 @@ export function ProfileView({
     } catch (err) {
       // `logout` não costuma lançar (a falha do servidor vira toast lá dentro);
       // se lançar, que não vire erro solto do clique.
-      if (montadoRef.current) {
+      if (contaAindaAtiva(contaDonaId, geracao)) {
         console.error("[Profile] Erro ao encerrar a sessão:", err);
       }
     } finally {
       // Normalmente a tela sai de cena com a sessão; se continuar montada
-      // na mesma conta (a saída falhou), o botão volta a servir.
-      if (contaAindaAtiva(contaDonaId)) {
+      // na mesma conta e geração (a saída falhou), o botão volta a servir.
+      if (contaAindaAtiva(contaDonaId, geracao)) {
         saidaEmCursoRef.current = false;
         setSaindo(false);
       }
@@ -260,9 +267,12 @@ export function ProfileView({
     const contaAnterior = contaAtualIdRef.current;
     contaAtualIdRef.current = user?.id;
     if (contaAnterior !== user?.id) {
+      geracaoSessaoRef.current += 1;
       // O envio antigo não pode abortar nem travar os controles da conta nova.
-      readerRef.current?.abort?.();
-      readerRef.current = null;
+      avatarReaderRef.current?.abort?.();
+      avatarReaderRef.current = null;
+      coverReaderRef.current?.abort?.();
+      coverReaderRef.current = null;
       atualizandoAvatarRef.current = false;
       atualizandoCapaRef.current = false;
       saidaEmCursoRef.current = false;
@@ -288,6 +298,7 @@ export function ProfileView({
   const handleSelectPredefinedAvatar = async (avatar: any) => {
     if (atualizandoAvatarRef.current) return;
     const contaDonaId = user?.id;
+    const geracao = geracaoSessaoRef.current;
     atualizandoAvatarRef.current = true;
     setIsUpdatingAvatar(true);
     haptic.light();
@@ -299,18 +310,18 @@ export function ProfileView({
         avatar.end,
       );
       const success = await updateProfile({ avatar_url: svgUrl }, contaDonaId);
-      if (!contaAindaAtiva(contaDonaId)) return;
+      if (!contaAindaAtiva(contaDonaId, geracao)) return;
       if (success) {
         toast.success("Avatar atualizado com sucesso!");
         setIsAvatarModalOpen(false);
       }
     } catch (error) {
-      if (!contaAindaAtiva(contaDonaId)) return;
+      if (!contaAindaAtiva(contaDonaId, geracao)) return;
       console.error("Error setting avatar:", error);
       toast.error("Erro ao salvar avatar.");
     } finally {
       desmarcar();
-      if (contaAindaAtiva(contaDonaId)) {
+      if (contaAindaAtiva(contaDonaId, geracao)) {
         atualizandoAvatarRef.current = false;
         setIsUpdatingAvatar(false);
       }
@@ -319,6 +330,7 @@ export function ProfileView({
 
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const contaDonaId = user?.id;
+    const geracao = geracaoSessaoRef.current;
     const file = e.target.files?.[0];
     // Sem zerar, escolher a MESMA foto de novo não dispara nada.
     e.target.value = "";
@@ -333,13 +345,15 @@ export function ProfileView({
     atualizandoAvatarRef.current = true;
     setIsUpdatingAvatar(true);
     haptic.light();
+    let reader: FileReader | null = null;
     try {
-      readerRef.current?.abort?.();
-      const reader = new FileReader();
-      readerRef.current = reader;
-      reader.onload = async (event) => {
-        if (readerRef.current === reader) readerRef.current = null;
-        if (!contaAindaAtiva(contaDonaId)) return;
+      avatarReaderRef.current?.abort?.();
+      const leitor = new FileReader();
+      reader = leitor;
+      avatarReaderRef.current = leitor;
+      leitor.onload = async (event) => {
+        if (avatarReaderRef.current === leitor) avatarReaderRef.current = null;
+        if (!contaAindaAtiva(contaDonaId, geracao)) return;
         const base64 = event.target?.result as string;
         if (!base64) {
           toast.error("Erro ao ler a imagem.");
@@ -351,47 +365,49 @@ export function ProfileView({
         const desmarcar = marcarOperacaoSensivel("foto-de-perfil");
         try {
           const compressed = await compressImage(base64, 200, 200);
-          if (!contaAindaAtiva(contaDonaId)) return;
+          if (!contaAindaAtiva(contaDonaId, geracao)) return;
           const success = await updateProfile(
             { avatar_url: compressed },
             contaDonaId,
           );
-          if (!contaAindaAtiva(contaDonaId)) return;
+          if (!contaAindaAtiva(contaDonaId, geracao)) return;
           if (success) {
             toast.success("Foto de perfil atualizada!");
             setIsAvatarModalOpen(false);
           }
         } catch (error) {
-          if (!contaAindaAtiva(contaDonaId)) return;
+          if (!contaAindaAtiva(contaDonaId, geracao)) return;
           console.error("Error uploading photo:", error);
           toast.error(
             mensagemDaFalhaDeImagem(error, "Erro ao processar foto."),
           );
         } finally {
           desmarcar();
-          if (contaAindaAtiva(contaDonaId)) {
+          if (contaAindaAtiva(contaDonaId, geracao)) {
             atualizandoAvatarRef.current = false;
             setIsUpdatingAvatar(false);
           }
         }
       };
-      reader.onerror = () => {
-        if (readerRef.current === reader) readerRef.current = null;
-        if (!contaAindaAtiva(contaDonaId)) return;
+      leitor.onerror = () => {
+        if (avatarReaderRef.current === leitor) avatarReaderRef.current = null;
+        if (!contaAindaAtiva(contaDonaId, geracao)) return;
         toast.error("Erro ao ler o arquivo.");
         atualizandoAvatarRef.current = false;
         setIsUpdatingAvatar(false);
       };
-      reader.onabort = () => {
-        if (readerRef.current === reader) readerRef.current = null;
-        if (!contaAindaAtiva(contaDonaId)) return;
+      leitor.onabort = () => {
+        if (avatarReaderRef.current === leitor) avatarReaderRef.current = null;
+        if (!contaAindaAtiva(contaDonaId, geracao)) return;
         atualizandoAvatarRef.current = false;
         setIsUpdatingAvatar(false);
       };
-      reader.readAsDataURL(file);
+      leitor.readAsDataURL(file);
     } catch (error) {
-      readerRef.current = null;
-      if (!contaAindaAtiva(contaDonaId)) return;
+      if (reader && avatarReaderRef.current === reader) {
+        avatarReaderRef.current = null;
+      }
+      if (!contaAindaAtiva(contaDonaId, geracao)) return;
       console.error("Error uploading photo:", error);
       toast.error("Erro ao processar foto.");
       atualizandoAvatarRef.current = false;
@@ -402,6 +418,7 @@ export function ProfileView({
   const handleRemoveAvatar = async () => {
     if (atualizandoAvatarRef.current) return;
     const contaDonaId = user?.id;
+    const geracao = geracaoSessaoRef.current;
     atualizandoAvatarRef.current = true;
     setIsUpdatingAvatar(true);
     haptic.light();
@@ -411,18 +428,18 @@ export function ProfileView({
         { avatar_url: "REMOVE" },
         contaDonaId,
       );
-      if (!contaAindaAtiva(contaDonaId)) return;
+      if (!contaAindaAtiva(contaDonaId, geracao)) return;
       if (success) {
         toast.success("Foto de perfil removida.");
         setIsAvatarModalOpen(false);
       }
     } catch (error) {
-      if (!contaAindaAtiva(contaDonaId)) return;
+      if (!contaAindaAtiva(contaDonaId, geracao)) return;
       console.error("Error removing avatar:", error);
       toast.error("Erro ao remover avatar.");
     } finally {
       desmarcar();
-      if (contaAindaAtiva(contaDonaId)) {
+      if (contaAindaAtiva(contaDonaId, geracao)) {
         atualizandoAvatarRef.current = false;
         setIsUpdatingAvatar(false);
       }
@@ -432,6 +449,7 @@ export function ProfileView({
   const handleSelectPredefinedCover = async (cover: any) => {
     if (atualizandoCapaRef.current) return;
     const contaDonaId = user?.id;
+    const geracao = geracaoSessaoRef.current;
     atualizandoCapaRef.current = true;
     setIsUpdatingCover(true);
     haptic.light();
@@ -442,17 +460,17 @@ export function ProfileView({
         cover.patternType,
       );
       const success = await updateProfile({ cover_url: svgUrl }, contaDonaId);
-      if (!contaAindaAtiva(contaDonaId)) return;
+      if (!contaAindaAtiva(contaDonaId, geracao)) return;
       if (success) {
         toast.success("Capa de perfil atualizada!");
         setIsCoverModalOpen(false);
       }
     } catch (error) {
-      if (!contaAindaAtiva(contaDonaId)) return;
+      if (!contaAindaAtiva(contaDonaId, geracao)) return;
       console.error("Error setting cover:", error);
       toast.error("Erro ao salvar capa.");
     } finally {
-      if (contaAindaAtiva(contaDonaId)) {
+      if (contaAindaAtiva(contaDonaId, geracao)) {
         atualizandoCapaRef.current = false;
         setIsUpdatingCover(false);
       }
@@ -461,6 +479,7 @@ export function ProfileView({
 
   const handleCoverUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const contaDonaId = user?.id;
+    const geracao = geracaoSessaoRef.current;
     const file = e.target.files?.[0];
     // Sem zerar, escolher a MESMA foto de novo não dispara nada.
     e.target.value = "";
@@ -475,13 +494,15 @@ export function ProfileView({
     atualizandoCapaRef.current = true;
     setIsUpdatingCover(true);
     haptic.light();
+    let reader: FileReader | null = null;
     try {
-      readerRef.current?.abort?.();
-      const reader = new FileReader();
-      readerRef.current = reader;
-      reader.onload = async (event) => {
-        if (readerRef.current === reader) readerRef.current = null;
-        if (!contaAindaAtiva(contaDonaId)) return;
+      coverReaderRef.current?.abort?.();
+      const leitor = new FileReader();
+      reader = leitor;
+      coverReaderRef.current = leitor;
+      leitor.onload = async (event) => {
+        if (coverReaderRef.current === leitor) coverReaderRef.current = null;
+        if (!contaAindaAtiva(contaDonaId, geracao)) return;
         const base64 = event.target?.result as string;
         if (!base64) {
           toast.error("Erro ao ler imagem.");
@@ -492,46 +513,48 @@ export function ProfileView({
 
         try {
           const compressed = await compressCoverImage(base64);
-          if (!contaAindaAtiva(contaDonaId)) return;
+          if (!contaAindaAtiva(contaDonaId, geracao)) return;
           const success = await updateProfile(
             { cover_url: compressed },
             contaDonaId,
           );
-          if (!contaAindaAtiva(contaDonaId)) return;
+          if (!contaAindaAtiva(contaDonaId, geracao)) return;
           if (success) {
             toast.success("Capa de perfil personalizada atualizada!");
             setIsCoverModalOpen(false);
           }
         } catch (error) {
-          if (!contaAindaAtiva(contaDonaId)) return;
+          if (!contaAindaAtiva(contaDonaId, geracao)) return;
           console.error("Error uploading cover:", error);
           toast.error(
             mensagemDaFalhaDeImagem(error, "Erro ao processar imagem."),
           );
         } finally {
-          if (contaAindaAtiva(contaDonaId)) {
+          if (contaAindaAtiva(contaDonaId, geracao)) {
             atualizandoCapaRef.current = false;
             setIsUpdatingCover(false);
           }
         }
       };
-      reader.onerror = () => {
-        if (readerRef.current === reader) readerRef.current = null;
-        if (!contaAindaAtiva(contaDonaId)) return;
+      leitor.onerror = () => {
+        if (coverReaderRef.current === leitor) coverReaderRef.current = null;
+        if (!contaAindaAtiva(contaDonaId, geracao)) return;
         toast.error("Erro ao ler arquivo.");
         atualizandoCapaRef.current = false;
         setIsUpdatingCover(false);
       };
-      reader.onabort = () => {
-        if (readerRef.current === reader) readerRef.current = null;
-        if (!contaAindaAtiva(contaDonaId)) return;
+      leitor.onabort = () => {
+        if (coverReaderRef.current === leitor) coverReaderRef.current = null;
+        if (!contaAindaAtiva(contaDonaId, geracao)) return;
         atualizandoCapaRef.current = false;
         setIsUpdatingCover(false);
       };
-      reader.readAsDataURL(file);
+      leitor.readAsDataURL(file);
     } catch (error) {
-      readerRef.current = null;
-      if (!contaAindaAtiva(contaDonaId)) return;
+      if (reader && coverReaderRef.current === reader) {
+        coverReaderRef.current = null;
+      }
+      if (!contaAindaAtiva(contaDonaId, geracao)) return;
       console.error("Error uploading cover:", error);
       toast.error("Erro ao processar imagem.");
       atualizandoCapaRef.current = false;
@@ -542,22 +565,23 @@ export function ProfileView({
   const handleRemoveCover = async () => {
     if (atualizandoCapaRef.current) return;
     const contaDonaId = user?.id;
+    const geracao = geracaoSessaoRef.current;
     atualizandoCapaRef.current = true;
     setIsUpdatingCover(true);
     haptic.light();
     try {
       const success = await updateProfile({ cover_url: "REMOVE" }, contaDonaId);
-      if (!contaAindaAtiva(contaDonaId)) return;
+      if (!contaAindaAtiva(contaDonaId, geracao)) return;
       if (success) {
         toast.success("Capa de perfil removida.");
         setIsCoverModalOpen(false);
       }
     } catch (error) {
-      if (!contaAindaAtiva(contaDonaId)) return;
+      if (!contaAindaAtiva(contaDonaId, geracao)) return;
       console.error("Error removing cover:", error);
       toast.error("Erro ao remover capa.");
     } finally {
-      if (contaAindaAtiva(contaDonaId)) {
+      if (contaAindaAtiva(contaDonaId, geracao)) {
         atualizandoCapaRef.current = false;
         setIsUpdatingCover(false);
       }
