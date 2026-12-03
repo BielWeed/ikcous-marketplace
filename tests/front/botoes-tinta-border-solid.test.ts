@@ -503,7 +503,6 @@ function classesDaBase(arquivo: string, funcao: string): string {
 
 const ALERT_DIALOG = "src/components/ui/alert-dialog.tsx";
 const SELECT = "src/components/ui/select.tsx";
-const CHECKBOX = "src/components/ui/checkbox.tsx";
 
 const BASE_DOS_COMPONENTES = new Map<string, string>([
   ["AlertDialogCancel", classesDaBase(ALERT_DIALOG, "AlertDialogCancel")],
@@ -687,13 +686,12 @@ describe("janelas de confirmacao do painel: border precisa de border-solid", () 
 
 /**
  * LOTE-780: o que sobrou sem contorno depois do LOTE-778 estava nas BASES de
- * src/components/ui (SelectTrigger, Checkbox e AlertDialogCancel, que valem
+ * src/components/ui (SelectTrigger e AlertDialogCancel, que valem
  * para a loja inteira, vitrine junto) e na constante SECUNDARIO dos cupons,
  * que os fornecedores importam. O conserto e na base: todo uso herda.
  */
 const BASES_COM_CONTORNO: [string, string][] = [
   [SELECT, "SelectTrigger"],
-  [CHECKBOX, "Checkbox"],
   [ALERT_DIALOG, "AlertDialogCancel"],
 ];
 

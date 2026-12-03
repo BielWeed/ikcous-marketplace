@@ -347,14 +347,14 @@ jobs:
           # extrai este bloco e mede se o secretlint É CHAMADO em cada caso.
           LISTA="${RUNNER_TEMP:-/tmp}/arquivos-do-diff.txt"
           ERRO="${RUNNER_TEMP:-/tmp}/erro-do-diff.txt"
-          if ! git diff --name-only --diff-filter=ACMR "$BASE_SHA" "$HEAD_SHA" > "$LISTA" 2> "$ERRO"; then
+          if ! git -c core.quotePath=false diff -z --name-only --diff-filter=ACMR "$BASE_SHA" "$HEAD_SHA" > "$LISTA" 2> "$ERRO"; then
             echo "O git diff falhou — não há lista de arquivos confiável:"
             cat "$ERRO"
             echo "Varrendo o repositório inteiro em vez de aprovar sem varrer."
             npm run secretlint
             exit 0
           fi
-          mapfile -t ARQUIVOS < "$LISTA"
+          mapfile -d '' -t ARQUIVOS < "$LISTA"
           if [ "${#ARQUIVOS[@]}" -eq 0 ]; then
             echo "Nenhum arquivo alterado (o git diff rodou e voltou vazio)."
             exit 0
@@ -362,7 +362,7 @@ jobs:
           printf 'Varrendo %d arquivo(s).\n' "${#ARQUIVOS[@]}"
           # O secretlint mascara o valor do segredo por padrão. Não acrescente
           # --no-maskSecrets: isso imprimiria a credencial no log público do job.
-          npx secretlint --secretlintignore .secretlintignore "${ARQUIVOS[@]}"
+          npx secretlint --secretlintignore .secretlintignore -- "${ARQUIVOS[@]}"
 
   lint:
     name: Catraca de lint

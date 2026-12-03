@@ -492,6 +492,8 @@ export async function atualizarFrota({
   ensaio: modoDoEnsaio,
   canarioProvado,
   loginConferido,
+  aoConcluirLoja,
+  devePararExterno,
 }) {
   exigir(
     modoDoEnsaio === undefined || modoDoEnsaio === "externo",
@@ -535,6 +537,14 @@ export async function atualizarFrota({
     comandoDeResolver === undefined || typeof comandoDeResolver === "function",
     "comandoDeResolver, se vier, é uma função",
   );
+  exigir(
+    aoConcluirLoja === undefined || typeof aoConcluirLoja === "function",
+    "aoConcluirLoja, se vier, é uma função",
+  );
+  exigir(
+    devePararExterno === undefined || typeof devePararExterno === "function",
+    "devePararExterno, se vier, é uma função",
+  );
   // UM orçamento de disparos e UM disjuntor para a frota inteira
   const ritmoDaFrota =
     ritmo ??
@@ -542,7 +552,7 @@ export async function atualizarFrota({
       relogio,
       jaDisparados: disparosDaUltimaHora(diario.estado(), relogio.agora()),
     });
-  const disjuntorDaFrota = disjuntor ?? criarDisjuntor();
+  const disjuntorDaFrota = disjuntor ?? criarDisjuntor({ relogio });
 
   const { sha } = release;
   const linhaDoResolver =
@@ -805,12 +815,72 @@ export async function atualizarFrota({
       problemas: ["o canário não pode rodar (loja de teste ou fora do ar)"],
     });
 
+  const parouExterno = () => {
+    if (!devePararExterno) return false;
+    try {
+      return Boolean(devePararExterno());
+    } catch {
+      // falha fechada: erro no sinalizador externo para de abrir lojas novas
+      return true;
+    }
+  };
+  let fechada = false;
+  let primeira = null;
+  const quarentenaLigada = quarentenaDaPolitica(politica);
+  /** As lojas que pararam e a frota deixou para trás (só com a quarentena ligada). */
+  const emQuarentena = [];
+  /** As paradas, na forma que o disjuntor geral lê (uma por loja em quarentena). */
+  const paradasDoDisjuntor = [];
+  /** O motivo do disjuntor que FECHOU a janela, ou null. */
+  let disjuntorGeral = null;
+  let concluidas = 0;
+  const totalAtivas = (!externo && canario ? 1 : 0) + fila.length;
+  /** Notifica o observador (progresso/checkpoint); erro nunca derruba a frota. */
+  const notificarConclusao = async (l, r) => {
+    concluidas += 1;
+    if (!aoConcluirLoja) return;
+    const indice = concluidas;
+    const lojaResumo = {
+      ref: l.ref,
+      titulo: l.titulo,
+      canario: l.canario === true,
+      estado: r.estado,
+      motivo: r.motivo ?? null,
+      detalhe: r.detalhe ?? null,
+      versao: versaoDa(l.ref, r),
+      passos: r.passos ?? [],
+      resolver: resolverDa(l.ref),
+    };
+    const parcial = resposta("EM_ANDAMENTO", {
+      ensaio: resumoDoEnsaio,
+      parada: primeira
+        ? comParada(primeira)
+        : l.ref === inventario.canario && r.estado !== "PRONTA"
+          ? comParada(r)
+          : null,
+      ...(quarentenaLigada
+        ? { quarentena: [...emQuarentena], disjuntorGeral }
+        : {}),
+    });
+    try {
+      await aoConcluirLoja({
+        indice,
+        total: totalAtivas,
+        loja: lojaResumo,
+        parcial,
+      });
+    } catch {
+      // observador externo (checkpoint/log) nunca derruba a frota
+    }
+  };
+
   // 3. o canário, SOZINHO, até PRONTA — no ensaio externo ele já foi (a
   // prova), e NÃO é publicado de novo
   const rc = externo
     ? canarioJaPublicado
-    : await rodarUma(canario, () => false);
+    : await rodarUma(canario, parouExterno);
   if (canario) registro.set(canario.ref, rc);
+  if (!externo && canario) await notificarConclusao(canario, rc);
   if (rc.estado !== "PRONTA")
     return resposta(
       rc.estado === "PAUSA_POS_CANARIO" ? "PAUSA_POS_CANARIO" : "CANARIO_PAROU",
@@ -840,16 +910,7 @@ export async function atualizarFrota({
   // 4. a janela: até `emVoo` lojas; a 1ª que não fica PRONTA fecha tudo — ou,
   // com a quarentena ligada, a que para por causa LOCAL e cabe no disjuntor
   // geral fica de lado e a frota segue
-  let fechada = false;
-  let primeira = null;
-  const deveParar = () => fechada;
-  const quarentenaLigada = quarentenaDaPolitica(politica);
-  /** As lojas que pararam e a frota deixou para trás (só com a quarentena ligada). */
-  const emQuarentena = [];
-  /** As paradas, na forma que o disjuntor geral lê (uma por loja em quarentena). */
-  const paradasDoDisjuntor = [];
-  /** O motivo do disjuntor que FECHOU a janela, ou null. */
-  let disjuntorGeral = null;
+  const deveParar = () => fechada || parouExterno();
   /**
    * A loja `l` parou com `r`: a frota SEGUE sem ela? Só com a quarentena
    * ligada, só para PARADA, e só se o disjuntor geral disser `aberto: false`
@@ -909,17 +970,19 @@ export async function atualizarFrota({
     return false;
   };
   const trabalhar = async () => {
-    while (!fechada && fila.length) {
+    while (!fechada && !parouExterno() && fila.length) {
       const l = fila.shift();
       const r = await rodarUma(l, deveParar);
       registro.set(l.ref, r);
       if (r.estado !== "PRONTA") {
-        // com a janela já fechada (esta loja só terminou o passo em curso) não
-        // há o que decidir: só a 1ª parada que fechou fica em `primeira`
-        if (!fechada && seguePelaQuarentena(l, r)) continue;
-        fechada = true;
-        primeira ??= r;
+        // com a janela já fechada (ou parada externa), não consulta quarentena:
+        // só a 1ª parada que fechou fica em `primeira`
+        if (parouExterno() || fechada || !seguePelaQuarentena(l, r)) {
+          fechada = true;
+          primeira ??= r;
+        }
       }
+      await notificarConclusao(l, r);
     }
   };
   await Promise.all(

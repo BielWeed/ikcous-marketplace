@@ -51,6 +51,7 @@ import {
   criarExecutorVercel,
   inventariar,
   lerPolitica,
+  lojaForaDoAr,
 } from "./conferir-frota.mjs";
 import {
   classificarEndereco,
@@ -73,6 +74,7 @@ const AVISO_DE_PROGRESSO_A_CADA = 30;
 
 const CADERNETAS_ESPERAVEIS = new Set(["hit", "reserva"]);
 const RE_REF = /^[a-z0-9]{20}$/;
+const RE_REF_LOJA = /^[a-z]{20}$/;
 // A mesma régua de `palavraCurta` da sonda: o que fugir dela é fora do contrato.
 const PALAVRA_CURTA = /^[a-z][a-z-]{0,31}$/;
 const SO_LETRA_DIGITO_HIFEN = /^[a-z0-9-]+$/;
@@ -139,12 +141,35 @@ export function urlDoCandidato(texto) {
 
 // ------------------------------------------------------------------ inventário
 
+/** Valida politica.lojasQueNuncaDormem quando há alguma loja fora do ar. */
+function refsQueNuncaDormem(politica) {
+  const lista = politica?.lojasQueNuncaDormem;
+  if (!Array.isArray(lista) || lista.length === 0)
+    return {
+      erro: "há loja fora do ar e politica.json não tem lojasQueNuncaDormem (ou está vazia): sem a lista não há como provar que não é a IKCOUS ou a Savy",
+    };
+  const refs = new Set();
+  for (const item of lista) {
+    if (
+      !ehObjeto(item) ||
+      typeof item.ref !== "string" ||
+      !RE_REF_LOJA.test(item.ref)
+    )
+      return {
+        erro: "há loja fora do ar e politica.json lojasQueNuncaDormem tem entrada inválida (esperados objetos com ref de 20 letras minúsculas)",
+      };
+    refs.add(item.ref);
+  }
+  return { refs };
+}
+
 /**
  * As lojas a sondar, a partir do inventário do conferir-frota: [{host, ref}]
  * em ordem, só o que `classificarEndereco` deixa entrar na reserva. Junto:
  *   invalidos  — hosts fora da régua da sonda (recusam ANTES de sondar);
  *   problemas  — o que impede o SIM mesmo com toda sonda boa (inventário
- *                parcial, endereço indeterminado, loja obrigatória ausente).
+ *                parcial, endereço indeterminado, loja obrigatória ausente,
+ *                loja de lojasQueNuncaDormem fora do ar ou estado contraditório).
  */
 export function alvosDoInventario(inventario, politica, lojasObrigatorias) {
   const problemas = [];
@@ -159,22 +184,84 @@ export function alvosDoInventario(inventario, politica, lojasObrigatorias) {
     problemas.push(
       `o endereço ${dominio} deu resultado indeterminado no inventário (${motivo}): sem o ref de produção, não há com o que comparar`,
     );
+  const esperados = new Set(
+    (politica?.enderecosEsperados ?? []).map((e) => e?.dominio),
+  );
+  const previews = (politica?.aliasesDePreview ?? []).map(
+    // eslint-disable-next-line security/detect-non-literal-regexp -- padrões da política versionada no repositório (aliasesDePreview), revisados por PR.
+    (padrao) => new RegExp(padrao),
+  );
   const alvos = [];
   const invalidos = [];
   const vistos = new Set();
+  const paradas = new Map();
   for (const sonda of inventario?.sondas ?? []) {
     const c = classificarEndereco(sonda, politica);
-    if (c.tipo !== "entra") continue;
-    const host = sonda.dominio;
-    if (vistos.has(host)) continue;
-    vistos.add(host);
-    if (!hostSondavel(host)) invalidos.push(String(host));
-    else alvos.push({ host, ref: c.ref });
+    if (c.tipo === "entra") {
+      const host = sonda.dominio;
+      if (vistos.has(host)) continue;
+      vistos.add(host);
+      if (!hostSondavel(host)) invalidos.push(String(host));
+      else alvos.push({ host, ref: c.ref });
+      continue;
+    }
+    const dominio = String(sonda?.dominio ?? "");
+    if (esperados.has(dominio) || previews.some((re) => re.test(dominio)))
+      continue;
+    const fora = lojaForaDoAr(sonda);
+    if (!fora) continue;
+    if (!paradas.has(fora.ref))
+      paradas.set(fora.ref, {
+        ref: fora.ref,
+        estados: new Set(),
+        dominios: [],
+      });
+    const parada = paradas.get(fora.ref);
+    parada.estados.add(fora.estado);
+    if (!parada.dominios.includes(dominio)) parada.dominios.push(dominio);
   }
   alvos.sort((a, b) => (a.host < b.host ? -1 : a.host > b.host ? 1 : 0));
-  const refs = new Set(alvos.map((a) => a.ref));
+  const refs = new Set();
+  const dominiosPorRef = new Map();
+  for (const a of alvos) {
+    refs.add(a.ref);
+    if (!dominiosPorRef.has(a.ref)) dominiosPorRef.set(a.ref, []);
+    dominiosPorRef.get(a.ref).push(a.host);
+  }
+  const dispensadas = new Set();
+  if (paradas.size > 0) {
+    const nuncaDormem = refsQueNuncaDormem(politica);
+    if (nuncaDormem.erro) problemas.push(nuncaDormem.erro);
+    const refsNuncaDormem = nuncaDormem.refs ?? null;
+    const ordenadas = [...paradas.values()].sort((a, b) =>
+      a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0,
+    );
+    for (const p of ordenadas) {
+      p.dominios.sort();
+      const estadosOrdenados = [...p.estados].sort();
+      if (p.estados.size > 1)
+        problemas.push(
+          `a loja ${p.ref} responde ${estadosOrdenados.join(" e ")} em endereços diferentes (${p.dominios.join(", ")}): conferir frota_lojas.estado`,
+        );
+      if (refs.has(p.ref))
+        problemas.push(
+          `a loja ${p.ref} está ativa em ${dominiosPorRef.get(p.ref).join(", ")} e ${estadosOrdenados.join("/")} em ${p.dominios.join(", ")}: conferir frota_lojas.estado`,
+        );
+      if (refsNuncaDormem?.has(p.ref))
+        problemas.push(
+          `a loja ${p.ref} está em politica.json lojasQueNuncaDormem e respondeu ${estadosOrdenados.join("/")} em ${p.dominios.join(", ")}: acordar no cadastro (frota_lojas.estado) antes de provar o candidato`,
+        );
+      if (
+        refsNuncaDormem !== null &&
+        !refsNuncaDormem.has(p.ref) &&
+        p.estados.size === 1 &&
+        !refs.has(p.ref)
+      )
+        dispensadas.add(p.ref);
+    }
+  }
   for (const { ref, nome } of lojasObrigatorias ?? [])
-    if (!refs.has(ref))
+    if (!refs.has(ref) && !dispensadas.has(ref))
       problemas.push(
         `a loja obrigatória ${nome ?? ref} (${ref}, canais-de-backend.json) não tem endereço com ficha hit estável no inventário`,
       );

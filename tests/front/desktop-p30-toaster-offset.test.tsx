@@ -13,9 +13,6 @@ vi.mock("sonner", () => ({
     return null;
   },
 }));
-vi.mock("next-themes", () => ({
-  useTheme: () => ({ theme: "system" }),
-}));
 
 import { Toaster } from "@/components/ui/sonner";
 
@@ -79,6 +76,7 @@ describe("P30 — offset público do Sonner só no computador", () => {
       });
       expect(props.position).toBe("top-center");
       expect(props.duration).toBe(4500);
+      expect(props.theme).toBe("system");
       // Literal de className da base 251753360, gerado por gera-literais.cjs.
       expect(classesDoCelular(props.className ?? "")).toBe("toaster group");
     },
@@ -103,10 +101,15 @@ describe("P30 — offset público do Sonner só no computador", () => {
     largura = 1440;
     act(() =>
       root.render(
-        createElement(Toaster, { offset: 40, position: "bottom-right" }),
+        createElement(Toaster, {
+          offset: 40,
+          position: "bottom-right",
+          theme: "dark",
+        }),
       ),
     );
     expect(propsAtuais().offset).toBe(40);
     expect(propsAtuais().position).toBe("bottom-right");
+    expect(propsAtuais().theme).toBe("dark");
   });
 });

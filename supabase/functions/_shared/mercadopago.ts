@@ -65,7 +65,9 @@ export async function fetchComTempo(
   });
   try {
     return await Promise.race([prazo, (async () => {
-      const resposta = await buscar(url, { ...init, signal: controle.signal });
+      // `redirect: "manual"` DEPOIS de `...init` para impedir que qualquer
+      // 3xx redirecione a requisição levando `Authorization: Bearer <token>`.
+      const resposta = await buscar(url, { ...init, redirect: "manual", signal: controle.signal });
       // EST-EDGE-DIN-1 (16/10/2026): o prazo cobre TAMBÉM o corpo. Antes o
       // timer era desarmado assim que os cabeçalhos chegavam, e um 200 que
       // nunca entregava o corpo deixava `json()` pendurado para sempre

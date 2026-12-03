@@ -242,13 +242,19 @@ export function validarOrigemEFrete(originCep: string | null | undefined): strin
  * tanto a rejeição quanto o `{ error }` que o PostgREST devolve sem rejeitar.
  */
 function fireAndForget(query: PromiseLike<unknown>, label: string): void {
-    Promise.resolve(query).then(
+    const tarefa = Promise.resolve(query).then(
         (result) => {
             const error = (result as { error?: unknown } | null)?.error
             if (error) console.error(label, error)
         },
         (err) => console.error(label, err),
     )
+    try {
+        const runtime = (globalThis as { EdgeRuntime?: { waitUntil?: (p: Promise<unknown>) => void } }).EdgeRuntime
+        runtime?.waitUntil?.(tarefa)
+    } catch (err) {
+        console.error(label, err)
+    }
 }
 
 /**

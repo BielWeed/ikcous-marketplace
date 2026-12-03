@@ -255,4 +255,30 @@ describe("botão reenviar comprovante na ficha do pedido", () => {
     expect(reenviarComprovante).toHaveBeenCalledTimes(2);
     expect(toastSuccess).toHaveBeenCalledTimes(1);
   });
+
+  it("duplo clique síncrono no mesmo act em reenviar comprovante dispara 1 única chamada", async () => {
+    let terminar!: (desfecho: { ok: boolean }) => void;
+    reenviarComprovante.mockReturnValue(
+      new Promise((resolve) => {
+        terminar = resolve;
+      }),
+    );
+    await montarFicha();
+
+    const botao = acharBotaoReenvio();
+    expect(botao).not.toBeNull();
+
+    await act(async () => {
+      botao?.click();
+      botao?.click();
+      for (let i = 0; i < 5; i++) await Promise.resolve();
+    });
+
+    expect(reenviarComprovante).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      terminar({ ok: true });
+    });
+    expect(toastSuccess).toHaveBeenCalledTimes(1);
+  });
 });

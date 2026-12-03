@@ -609,7 +609,6 @@ export type View =
   | "referral"
   | "account-settings"
   | "notifications"
-  | "order-success"
   | "admin"
   | "product-detail"
   | "address-form"

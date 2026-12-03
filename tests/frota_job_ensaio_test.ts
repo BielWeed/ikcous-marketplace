@@ -779,3 +779,184 @@ Deno.test("D5: enderecoDeSondagem devolve o domínio só quando está na reserva
     null,
   );
 });
+
+// ------------------------------------------------------------ Escala 300: guarda sistêmica por teto
+
+function refSintetico(i) {
+  const letra = (n) => String.fromCharCode(97 + n);
+  return `lojasinteticajobzz${letra(Math.floor(i / 26))}${letra(i % 26)}`;
+}
+
+/** Monta uma frota sintética de `n` lojas no job, deixando `fora` sem resposta e `adormecidas` paradas por decisão. */
+function montarFrota({
+  n,
+  fora = 0,
+  adormecidas = 0,
+  quarentena,
+  tetoDeLojas,
+  tetoPercentual,
+}) {
+  const refs = Array.from({ length: n }, (_, i) => refSintetico(i));
+  const canais = {
+    canais: {
+      [CAN]: canal("Canario", { canario: true }),
+      ...Object.fromEntries(refs.map((r, i) => [r, canal(`Loja${i}`)])),
+    },
+  };
+  const inventario = {
+    ...INVENTARIO,
+    lojas: refs.map((r) => lojaDoJobEm(canais, r)),
+  };
+  const politica = {
+    ...POLITICA,
+    enderecosDeReserva: [
+      "canario.vercel.app",
+      ...refs.map((r) => canais.canais[r].enderecoDeReserva),
+    ],
+    ...(quarentena !== undefined ? { quarentena } : {}),
+  };
+  const sondas = [sonda("canario.vercel.app", CAN)];
+  for (let i = 0; i < n; i += 1) {
+    const dom = canais.canais[refs[i]].enderecoDeReserva;
+    if (i < fora) continue;
+    if (i < fora + adormecidas) sondas.push(sondaAdormecida(dom, refs[i]));
+    else sondas.push(sonda(dom, refs[i]));
+  }
+  const resultado = montar({
+    sondagem: sondagemDe(sondas),
+    canais,
+    inventario,
+    politica,
+    ...(tetoDeLojas !== undefined ? { tetoDeLojas } : {}),
+    ...(tetoPercentual !== undefined ? { tetoPercentual } : {}),
+  });
+  return { resultado, inventario, refs };
+}
+
+Deno.test("escala 300: 299 de 300 lojas de fora bloqueia o ensaio (teto sistêmico 15); 15 de fora segue verde, 16 bloqueia", () => {
+  const ok15 = montarFrota({ n: 300, fora: 15 });
+  assertEquals(ok15.resultado.ensaio.codigo, 0);
+  assertEquals(ok15.resultado.ensaio.bloqueios, []);
+  assertEquals(ok15.resultado.lojasDeFora.length, 15);
+  assertEquals(
+    avaliarEnsaio(ok15.resultado.ensaio, ok15.inventario).verde,
+    true,
+  );
+
+  for (const fora of [16, 299]) {
+    const barrado = montarFrota({ n: 300, fora });
+    exigirVermelho(barrado.resultado, barrado.inventario);
+    assertEquals(barrado.resultado.lojasDeFora.length, fora);
+    const texto = textoDosBloqueios(barrado.resultado);
+    assertStringIncludes(texto, `${fora} de 300`);
+    assertStringIncludes(texto, "teto sistêmico de 15");
+    assert(!/parcial/i.test(texto), `não pode usar 'parcial': ${texto}`);
+  }
+});
+
+Deno.test("escala 300: 20 lojas — 3 de fora segue verde, 4 bloqueia (mesmo sem quarentena na política ou com quarentena desligada)", () => {
+  for (const quarentena of [
+    undefined,
+    { ativa: false, tetoDeLojas: 3, tetoPercentual: 5 },
+    { ativa: true, tetoDeLojas: 3, tetoPercentual: 5 },
+    "torta",
+  ]) {
+    const ok3 = montarFrota({ n: 20, fora: 3, quarentena });
+    assertEquals(ok3.resultado.ensaio.codigo, 0);
+    assertEquals(ok3.resultado.ensaio.bloqueios, []);
+
+    const barrado4 = montarFrota({ n: 20, fora: 4, quarentena });
+    exigirVermelho(barrado4.resultado, barrado4.inventario);
+    assertStringIncludes(textoDosBloqueios(barrado4.resultado), "4 de 20");
+    assertStringIncludes(
+      textoDosBloqueios(barrado4.resultado),
+      "teto sistêmico de 3",
+    );
+  }
+});
+
+Deno.test("escala 300: adormecidas por decisão não inflam o denominador (100 lojas, 60 adormecidas -> 40 ativas, teto 3)", () => {
+  const comDormindo = montarFrota({ n: 100, fora: 4, adormecidas: 60 });
+  exigirVermelho(comDormindo.resultado, comDormindo.inventario);
+  assertStringIncludes(textoDosBloqueios(comDormindo.resultado), "4 de 40");
+  assertStringIncludes(
+    textoDosBloqueios(comDormindo.resultado),
+    "teto sistêmico de 3",
+  );
+
+  // controle: com as 60 acordadas, 100 ativas -> teto 5 -> 4 de fora segue verde
+  const acordadas = montarFrota({ n: 100, fora: 4, adormecidas: 0 });
+  assertEquals(acordadas.resultado.ensaio.codigo, 0);
+  assertEquals(acordadas.resultado.ensaio.bloqueios, []);
+
+  // 5 lojas: 1 adormecida + 4 de fora -> não é 100% de lojasDoJob (4 < 5), mas
+  // passa do teto de 3 sobre as 4 ativas -> bloqueia mesmo assim
+  const todasAtivasFora = montarFrota({ n: 5, fora: 4, adormecidas: 1 });
+  exigirVermelho(todasAtivasFora.resultado, todasAtivasFora.inventario);
+  assertStringIncludes(
+    textoDosBloqueios(todasAtivasFora.resultado),
+    "4 de 4 lojas ativas",
+  );
+  assertStringIncludes(
+    textoDosBloqueios(todasAtivasFora.resultado),
+    "teto sistêmico de 3",
+  );
+
+  // borda do arredondamento para cima: 101 ativas -> ceil(5.05) = 6 (6 ok, 7 bloqueia)
+  const ok101 = montarFrota({ n: 101, fora: 6 });
+  assertEquals(ok101.resultado.ensaio.codigo, 0);
+  const barrado101 = montarFrota({ n: 101, fora: 7 });
+  exigirVermelho(barrado101.resultado, barrado101.inventario);
+  assertStringIncludes(
+    textoDosBloqueios(barrado101.resultado),
+    "teto sistêmico de 6",
+  );
+});
+
+Deno.test("escala 300: respeita tetoDeLojas/tetoPercentual da politica.quarentena ou passados por opção, e lança se opção vier inválida", () => {
+  const daPolitica = montarFrota({
+    n: 20,
+    fora: 2,
+    quarentena: { ativa: false, tetoDeLojas: 1, tetoPercentual: 5 },
+  });
+  exigirVermelho(daPolitica.resultado, daPolitica.inventario);
+  assertStringIncludes(
+    textoDosBloqueios(daPolitica.resultado),
+    "teto sistêmico de 1",
+  );
+
+  const porOpcaoOk = montarFrota({
+    n: 20,
+    fora: 2,
+    tetoDeLojas: 2,
+    tetoPercentual: 5,
+  });
+  assertEquals(porOpcaoOk.resultado.ensaio.codigo, 0);
+
+  const porOpcaoBarrado = montarFrota({
+    n: 20,
+    fora: 3,
+    tetoDeLojas: 2,
+    tetoPercentual: 5,
+  });
+  exigirVermelho(porOpcaoBarrado.resultado, porOpcaoBarrado.inventario);
+  assertStringIncludes(
+    textoDosBloqueios(porOpcaoBarrado.resultado),
+    "teto sistêmico de 2",
+  );
+
+  for (const ruim of [
+    { tetoDeLojas: 0 },
+    { tetoDeLojas: -1 },
+    { tetoDeLojas: 1.5 },
+    { tetoDeLojas: "3" },
+    { tetoDeLojas: 1001 },
+    { tetoPercentual: 0 },
+    { tetoPercentual: -5 },
+    { tetoPercentual: 101 },
+    { tetoPercentual: Number.NaN },
+    { tetoPercentual: "5" },
+  ]) {
+    assertThrows(() => montar(ruim), Error, "ensaio-do-job");
+  }
+});

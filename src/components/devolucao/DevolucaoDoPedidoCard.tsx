@@ -8,7 +8,7 @@ import {
   Truck,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import {
@@ -147,6 +147,7 @@ export function DevolucaoDoPedidoCard({
 }: DevolucaoDoPedidoCardProps) {
   const [codigo, setCodigo] = useState("");
   const [enviando, setEnviando] = useState<"cancelar" | "envio" | null>(null);
+  const enviandoRef = useRef(false);
   // `statusNoEnvio`: o status do cartão quando o rastreio foi recusado. Se a
   // releitura trouxe outro, a recusa só dizia que o cartão estava velho.
   const [erro, setErro] = useState<{
@@ -230,15 +231,20 @@ export function DevolucaoDoPedidoCard({
     setConfirmandoCancelar(false);
     // A ficha pode reler com o vínculo já preso depois que a confirmação abriu:
     // o servidor recusaria, então nem chama.
-    if (enviando || !acoes.includes("cancelar")) return;
+    if (enviandoRef.current || enviando || !acoes.includes("cancelar")) return;
+    enviandoRef.current = true;
     setEnviando("cancelar");
     setErro(null);
-    const r = await onCancelar(atual.id);
-    setEnviando(null);
-    if (r.ok) {
-      setCodigo("");
-      toast.success("Devolução cancelada.");
-    } else setErro({ texto: r.erro });
+    try {
+      const r = await onCancelar(atual.id);
+      if (r.ok) {
+        setCodigo("");
+        toast.success("Devolução cancelada.");
+      } else setErro({ texto: r.erro });
+    } finally {
+      enviandoRef.current = false;
+      setEnviando(null);
+    }
   }
 
   // Na etiqueta reversa o código de postagem JÁ É o rastreio: "Já postei"
@@ -259,7 +265,7 @@ export function DevolucaoDoPedidoCard({
   }, [recargaBloqueada]);
 
   async function informarEnvio() {
-    if (enviando) return;
+    if (enviandoRef.current || enviando) return;
     // Sem espaços (inclusive do meio): a RPC só aceita letras, números e hífen.
     const codigoFinal = codigoDaEtiqueta ?? normalizarCodigoDeRastreio(codigo);
     if (codigoFinal.length < 5) {
@@ -268,19 +274,24 @@ export function DevolucaoDoPedidoCard({
       });
       return;
     }
+    enviandoRef.current = true;
     setEnviando("envio");
     setErro(null);
-    const r = await onInformarEnvio(atual.id, codigoFinal);
-    setEnviando(null);
-    if (r.ok) {
-      setCodigo("");
-      // Nada avisa a loja por conta própria: ela vê a devolução "A caminho" na
-      // lista de Devoluções do painel. A frase não promete mais que isso.
-      toast.success(
-        "Pronto! Registramos o envio. A loja acompanha pela lista de Devoluções do painel.",
-      );
-    } else {
-      setErro({ texto: r.erro, statusNoEnvio: atual.status });
+    try {
+      const r = await onInformarEnvio(atual.id, codigoFinal);
+      if (r.ok) {
+        setCodigo("");
+        // Nada avisa a loja por conta própria: ela vê a devolução "A caminho" na
+        // lista de Devoluções do painel. A frase não promete mais que isso.
+        toast.success(
+          "Pronto! Registramos o envio. A loja acompanha pela lista de Devoluções do painel.",
+        );
+      } else {
+        setErro({ texto: r.erro, statusNoEnvio: atual.status });
+      }
+    } finally {
+      enviandoRef.current = false;
+      setEnviando(null);
     }
   }
 
@@ -640,6 +651,7 @@ export function DevolucaoDoPedidoCard({
             </AlertDialogCancel>
             <AlertDialogAction
               className="min-h-11 bg-red-600 text-white hover:bg-red-700"
+              disabled={enviando !== null}
               onClick={() => void cancelar()}
             >
               Sim, cancelar

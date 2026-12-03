@@ -432,3 +432,105 @@ Deno.test("achado 1: a loja que NÃO é a da parada mas tem disparo a destravar 
     p.limpar();
   }
 });
+
+// ------------- Escala 300 (A4): refsParaGravar O(1) para checkpoints
+
+Deno.test("A4: refsParaGravar: [] grava só resumo.json e resumo.md (2 arquivos), com EM_ANDAMENTO e Rodar de novo", () => {
+  const p = pastas();
+  try {
+    const r = { ...resultadoDividido(), estado: "EM_ANDAMENTO", parada: null };
+    const gravado = gravarResumo({
+      pasta: p.saida,
+      resultado: r,
+      retomada: RETOMADA,
+      raizDoRepo: p.raiz,
+      agora: () => Date.parse("2026-12-03T12:00:00Z"),
+      refsParaGravar: [],
+    });
+    const nomes = fs.readdirSync(p.saida).sort();
+    assertEquals(nomes, [ARQUIVO_DO_RESUMO_JSON, ARQUIVO_DO_RESUMO_MD].sort());
+    assertEquals(gravado.arquivos.length, 2);
+    const md = fs.readFileSync(
+      path.join(p.saida, ARQUIVO_DO_RESUMO_MD),
+      "utf8",
+    );
+    assertStringIncludes(md, "**Estado: EM_ANDAMENTO**");
+    assertStringIncludes(md, "## Rodar de novo");
+    assertStringIncludes(md, RETOMADA);
+    const json = JSON.parse(
+      fs.readFileSync(path.join(p.saida, ARQUIVO_DO_RESUMO_JSON), "utf8"),
+    );
+    assertEquals(json.estado, "EM_ANDAMENTO");
+    assertEquals(json.lojas.length, 4);
+  } finally {
+    p.limpar();
+  }
+});
+
+Deno.test("A4: refsParaGravar: [ref] (e Set / duplicado) grava só 3 arquivos e preserva loja-*.md anteriores", () => {
+  const p = pastas();
+  try {
+    // 1ª loja concluída: grava resumo.json, resumo.md e loja-C.md (3 arquivos)
+    const g1 = gravarResumo({
+      pasta: p.saida,
+      resultado: resultadoDividido(),
+      retomada: RETOMADA,
+      raizDoRepo: p.raiz,
+      refsParaGravar: [C, C],
+    });
+    assertEquals(g1.arquivos.length, 3);
+    assertEquals(
+      fs.readdirSync(p.saida).sort(),
+      [`loja-${C}.md`, ARQUIVO_DO_RESUMO_JSON, ARQUIVO_DO_RESUMO_MD].sort(),
+    );
+
+    // 2ª loja concluída (via Set): grava só 3 arquivos (reaproveita loja-C.md no disco)
+    const g2 = gravarResumo({
+      pasta: p.saida,
+      resultado: resultadoDividido(),
+      retomada: RETOMADA,
+      raizDoRepo: p.raiz,
+      refsParaGravar: new Set([L2]),
+    });
+    assertEquals(g2.arquivos.length, 3);
+    assert(g2.arquivos.some((c) => c.endsWith(`loja-${L2}.md`)));
+    assert(!g2.arquivos.some((c) => c.endsWith(`loja-${C}.md`)));
+    assertEquals(
+      fs.readdirSync(p.saida).sort(),
+      [
+        `loja-${C}.md`,
+        `loja-${L2}.md`,
+        ARQUIVO_DO_RESUMO_JSON,
+        ARQUIVO_DO_RESUMO_MD,
+      ].sort(),
+    );
+  } finally {
+    p.limpar();
+  }
+});
+
+Deno.test("A4: refsParaGravar inválido (null, texto, ref fora do formato) recusa ANTES de gravar qualquer arquivo", () => {
+  for (const invalido of [null, "canario", 42, {}, ["../../fora"], ["CURTO"]]) {
+    const p = pastas();
+    try {
+      assertThrows(
+        () =>
+          gravarResumo({
+            pasta: p.saida,
+            resultado: resultadoDividido(),
+            raizDoRepo: p.raiz,
+            refsParaGravar: invalido,
+          }),
+        Error,
+        "resumo",
+        JSON.stringify(invalido),
+      );
+      assert(
+        !fs.existsSync(p.saida) || fs.readdirSync(p.saida).length === 0,
+        `gravou com ${JSON.stringify(invalido)}`,
+      );
+    } finally {
+      p.limpar();
+    }
+  }
+});

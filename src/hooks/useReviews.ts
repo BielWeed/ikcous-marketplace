@@ -25,6 +25,10 @@ import {
   ehConsultaSemResposta,
   erroDeConsultaSemResposta,
 } from "@/lib/prazo-da-requisicao";
+import {
+  abrirAposSaidaDoCanal,
+  registrarSaidaDoCanal,
+} from "@/lib/realtime-saidas";
 import { supabase } from "@/lib/supabase";
 import { TETO_DA_RESPOSTA_DA_LOJA } from "@/lib/teto-da-resposta-da-loja";
 import { prepararTextoDeBuscaDoPainel } from "@/lib/texto-de-busca-do-painel";
@@ -1229,102 +1233,130 @@ export function useReviews() {
       ) {
         return assinarEnquantoVisivel((reabertura) => {
           const nomeDoCanal = "reviews_all_painel";
+          let encerrado = false;
+          let canalDoPainel: ReturnType<typeof supabase.channel> | null = null;
           const reler = () => {
+            if (encerrado) return;
             if (onChange) {
               onChange();
             } else {
               getAllReviews(0, 20, { silent: true });
             }
           };
-          const canalDoPainel = supabase
-            .channel(nomeDoCanal)
-            .on(
-              "postgres_changes",
-              { event: "*", schema: "public", table: "reviews" },
-              reler,
-            )
-            .subscribe(
-              aoMudarOStatusDoCanalDoPainel(nomeDoCanal, reler, reabertura),
-            );
+          abrirAposSaidaDoCanal(
+            nomeDoCanal,
+            () => !encerrado,
+            () => {
+              const novoCanal = supabase
+                .channel(nomeDoCanal)
+                .on(
+                  "postgres_changes",
+                  { event: "*", schema: "public", table: "reviews" },
+                  reler,
+                );
+              novoCanal.subscribe(
+                aoMudarOStatusDoCanalDoPainel(nomeDoCanal, reler, reabertura),
+              );
+              canalDoPainel = novoCanal;
+            },
+          );
           return () => {
-            supabase.removeChannel(canalDoPainel).catch(() => {});
+            encerrado = true;
+            if (canalDoPainel) {
+              void registrarSaidaDoCanal(nomeDoCanal, canalDoPainel);
+              canalDoPainel = null;
+            }
           };
         });
       }
 
-      let channel: any = null;
+      let encerrado = false;
+      let channel: ReturnType<typeof supabase.channel> | null = null;
       let listener: any = null;
 
       if (isLeader) {
-        console.log(
-          `[Realtime-Reviews] Leader tab subscribing to: ${channelId}`,
-        );
-        channel = supabase.channel(channelId).on(
-          "postgres_changes",
-          {
-            event: "*",
-            schema: "public",
-            table: "reviews",
-            ...(productId ? { filter: `product_id=eq.${productId}` } : {}),
-          },
-          (payload) => {
-            console.log("[Realtime-Reviews] Review change:", payload.eventType);
-            bc?.postMessage({ type: "reviews_change", productId, payload });
-            if (onChange) {
-              onChange();
-            } else if (productId) {
-              getReviewsByProduct(productId);
-            } else {
-              getAllReviews(0, 20, { silent: true });
-            }
-          },
-        );
+        abrirAposSaidaDoCanal(
+          channelId,
+          () => !encerrado,
+          () => {
+            console.log(
+              `[Realtime-Reviews] Leader tab subscribing to: ${channelId}`,
+            );
+            const novoCanal = supabase.channel(channelId).on(
+              "postgres_changes",
+              {
+                event: "*",
+                schema: "public",
+                table: "reviews",
+                ...(productId ? { filter: `product_id=eq.${productId}` } : {}),
+              },
+              (payload) => {
+                if (encerrado) return;
+                console.log(
+                  "[Realtime-Reviews] Review change:",
+                  payload.eventType,
+                );
+                bc?.postMessage({ type: "reviews_change", productId, payload });
+                if (onChange) {
+                  onChange();
+                } else if (productId) {
+                  getReviewsByProduct(productId);
+                } else {
+                  getAllReviews(0, 20, { silent: true });
+                }
+              },
+            );
 
-        // Só o socket cai e volta (a rede segue): a avaliação que entrou no
-        // intervalo não chega por evento. Voltando de uma queda, relê UMA vez
-        // e avisa as outras abas; a 1ª confirmação não relê (já foi lida).
-        let caiu = false;
-        channel.subscribe((status: any, err?: any) => {
-          if (status !== "SUBSCRIBED") caiu = true;
-          if (status === "SUBSCRIBED") {
-            console.log("[Realtime-Reviews] Active: %s", channelId);
-            if (caiu) {
-              caiu = false;
-              bc?.postMessage({ type: "reviews_change", productId });
-              if (onChange) {
-                onChange();
-              } else if (productId) {
-                getReviewsByProduct(productId);
-              } else {
-                getAllReviews(0, 20, { silent: true });
+            // Só o socket cai e volta (a rede segue): a avaliação que entrou no
+            // intervalo não chega por evento. Voltando de uma queda, relê UMA vez
+            // e avisa as outras abas; a 1ª confirmação não relê (já foi lida).
+            let caiu = false;
+            novoCanal.subscribe((status: any, err?: any) => {
+              if (encerrado) return;
+              if (status !== "SUBSCRIBED") caiu = true;
+              if (status === "SUBSCRIBED") {
+                console.log("[Realtime-Reviews] Active: %s", channelId);
+                if (caiu) {
+                  caiu = false;
+                  bc?.postMessage({ type: "reviews_change", productId });
+                  if (onChange) {
+                    onChange();
+                  } else if (productId) {
+                    getReviewsByProduct(productId);
+                  } else {
+                    getAllReviews(0, 20, { silent: true });
+                  }
+                }
+              } else if (status === "CHANNEL_ERROR") {
+                const errMessage =
+                  err?.message || (typeof err === "string" ? err : "");
+                const isNormalClose =
+                  errMessage.includes("1000") || errMessage.includes("normal");
+                const isAbnormalClose =
+                  errMessage.includes("1006") ||
+                  errMessage.includes("abnormal");
+                if (isNormalClose) {
+                  console.log(
+                    "[Realtime-Reviews] Channel closed normally in %s (socket closed: 1000)",
+                    channelId,
+                  );
+                } else if (isAbnormalClose) {
+                  console.warn(
+                    "[Realtime-Reviews] Channel closed abnormally in %s (socket closed: 1006). SDK will auto-reconnect.",
+                    channelId,
+                  );
+                } else {
+                  console.error(
+                    "[Realtime-Reviews] Error in %s:",
+                    channelId,
+                    err?.message || err,
+                  );
+                }
               }
-            }
-          } else if (status === "CHANNEL_ERROR") {
-            const errMessage =
-              err?.message || (typeof err === "string" ? err : "");
-            const isNormalClose =
-              errMessage.includes("1000") || errMessage.includes("normal");
-            const isAbnormalClose =
-              errMessage.includes("1006") || errMessage.includes("abnormal");
-            if (isNormalClose) {
-              console.log(
-                "[Realtime-Reviews] Channel closed normally in %s (socket closed: 1000)",
-                channelId,
-              );
-            } else if (isAbnormalClose) {
-              console.warn(
-                "[Realtime-Reviews] Channel closed abnormally in %s (socket closed: 1006). SDK will auto-reconnect.",
-                channelId,
-              );
-            } else {
-              console.error(
-                "[Realtime-Reviews] Error in %s:",
-                channelId,
-                err?.message || err,
-              );
-            }
-          }
-        });
+            });
+            channel = novoCanal;
+          },
+        );
       } else {
         console.log(
           "[Realtime-Reviews] Secondary tab listening via BroadcastChannel: %s",
@@ -1357,9 +1389,11 @@ export function useReviews() {
       }
 
       return () => {
+        encerrado = true;
         if (channel) {
           console.log(`[Realtime-Reviews] Cleaning up channel: ${channelId}`);
-          supabase.removeChannel(channel).catch(() => {});
+          void registrarSaidaDoCanal(channelId, channel);
+          channel = null;
         }
         if (listener && bc) {
           console.log(

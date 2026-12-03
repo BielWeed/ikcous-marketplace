@@ -101,6 +101,7 @@ import { precoDeVitrine } from "@/lib/preco-de-vitrine";
 import {
   AVISO_ESTOQUE_NAO_RESTAURADO,
   AVISO_PRODUTO_ALTERADO_DEPOIS,
+  aoDescartarRascunhoDoProduto,
   apagarRascunhoDoProdutoPelaChave,
   avisoDeVariacoesAlteradasEmOutroAparelho,
   chaveDoRascunhoDoProduto,
@@ -1061,6 +1062,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
   });
 
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const salvandoProdutoRef = useRef(false);
   const [showSuccess, setShowSuccess] = useState(false);
   // Um salvar terminou pela metade COM variação nova já gravada e a releitura
   // do banco falhou: o formulário ainda guarda o id provisório (`temp-…`) dela,
@@ -1344,6 +1346,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
   const [isUploadingAdjusted, setIsUploadingAdjusted] = useState(false);
   const [isUploadingImages, setIsUploadingImages] = useState(false);
   const cancelarEnvioRef = useRef<(() => void) | null>(null);
+  const envioDeFotosEmAndamentoRef = useRef(false);
   // "Foto 1 de 3" do lote em andamento, para o aviso do botão desligado.
   const [progressoDoEnvio, setProgressoDoEnvio] = useState<{
     atual: number;
@@ -2799,6 +2802,17 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
   }, [formData.variants, formData.stock]);
 
   const gravarRascunhoPendenteRef = useRef<(() => void) | null>(null);
+  const descartadoAoSairRef = useRef(false);
+
+  useEffect(() => {
+    descartadoAoSairRef.current = false;
+    return aoDescartarRascunhoDoProduto((chave) => {
+      if (chave === chaveDoRascunhoDoProduto(userId, productId)) {
+        descartadoAoSairRef.current = true;
+        gravarRascunhoPendenteRef.current = null;
+      }
+    });
+  }, [userId, productId]);
 
   // Draft auto-save on changes
   //
@@ -2838,6 +2852,9 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
 
     gravarRascunhoPendenteRef.current = () => {
       gravarRascunhoPendenteRef.current = null;
+      // "Descartar e Sair" já apagou o rascunho desta tela antes do desmonte:
+      // nunca regravar ao sair.
+      if (descartadoAoSairRef.current) return;
       // Produto novo já criado (grade não gravou): o rascunho já foi para a
       // chave de edição dele, e esta chave NÃO pode ser recriada.
       if (!productId && produtoNovoJaCriadoRef.current) return;
@@ -2930,7 +2947,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
 
   const processAndUploadImages = useCallback(
     async (arquivos: File[]) => {
-      if (arquivos.length === 0 || cancelarEnvioRef.current) return;
+      if (arquivos.length === 0 || envioDeFotosEmAndamentoRef.current) return;
 
       // O tamanho conta por foto ORIGINAL; o total não, porque cada uma é
       // reduzida antes de subir. A quantidade entra até o máximo de fotos da galeria.
@@ -2954,21 +2971,23 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
         return;
       }
 
-      setIsUploadingImages(true);
-      setImageUploadStep("compressing");
-      setProgressoDoEnvio({ atual: 1, total: files.length });
-      const loadingToast = toast.loading(
-        `Comprimindo ${files.length} ${files.length === 1 ? "imagem" : "imagens"}...`,
-      );
-      const falhas: FotoComFalha[] = [];
-      let enviadas = 0;
-      let sobras = 0;
-      let envioCancelado = false;
-      // Fotos que o aparelho não abriu: já têm o próprio aviso vermelho, mas
-      // não são "falha de envio" (não adianta tentar de novo a mesma foto).
-      let ilegiveis = 0;
-      const fim = marcarOperacaoSensivel("upload-de-foto-do-produto");
+      envioDeFotosEmAndamentoRef.current = true;
+      let fim: (() => void) | undefined;
       try {
+        setIsUploadingImages(true);
+        setImageUploadStep("compressing");
+        setProgressoDoEnvio({ atual: 1, total: files.length });
+        const loadingToast = toast.loading(
+          `Comprimindo ${files.length} ${files.length === 1 ? "imagem" : "imagens"}...`,
+        );
+        const falhas: FotoComFalha[] = [];
+        let enviadas = 0;
+        let sobras = 0;
+        let envioCancelado = false;
+        // Fotos que o aparelho não abriu: já têm o próprio aviso vermelho, mas
+        // não são "falha de envio" (não adianta tentar de novo a mesma foto).
+        let ilegiveis = 0;
+        fim = marcarOperacaoSensivel("upload-de-foto-do-produto");
         // Uma foto por vez; se a rede falha, o restante fica para tentar de
         // novo, sem acumular um prazo de espera por foto.
         for (const [indice, file] of files.entries()) {
@@ -3108,7 +3127,8 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
           );
         }
       } finally {
-        fim();
+        fim?.();
+        envioDeFotosEmAndamentoRef.current = false;
         // Sempre volta ao normal -- é isto que garante que o botão nunca
         // fica preso por um envio que acabou (ou estourou).
         setIsUploadingImages(false);
@@ -3122,7 +3142,14 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
   const tentarFotoDeNovo = useCallback(
     async (id: string) => {
       const falha = fotosComFalha.find((f) => f.id === id);
-      if (!falha || isOffline) return;
+      if (
+        !falha ||
+        isOffline ||
+        envioDeFotosEmAndamentoRef.current ||
+        ajusteEmAndamentoRef.current
+      ) {
+        return;
+      }
       if (formData.images.length >= MAXIMO_DE_FOTOS_DO_PRODUTO) {
         // Mesma regra do envio: não some com a foto da lista sem ela caber.
         toast.error(
@@ -3961,6 +3988,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
     // botão ainda mostra "Salvo" — sem checar showSuccess aqui, um segundo
     // clique nessa janela reentrava e criava um produto duplicado.
     if (
+      salvandoProdutoRef.current ||
       isSubmitting ||
       showSuccess ||
       precisaRecarregar ||
@@ -4060,739 +4088,759 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
     // no cadastro: se ele confirmar depois da saída, o rascunho permitiria
     // publicar o mesmo produto de novo.
     if (productId) gravarRascunhoPendenteRef.current?.();
+    salvandoProdutoRef.current = true;
     setIsSubmitting(true);
-    // Quem tocou em Salvar. Depois de qualquer espera (a conferência dos
-    // códigos abaixo), só se grava se a conta viva ainda é esta.
-    const contaQueComecouOSalvar = idDaContaViva();
-
-    // O campo de preço é uma máscara de centavos: "59" vira R$ 0,59. Produto
-    // NOVO com venda abaixo de R$ 1,00 pergunta antes de gravar (a edição de um
-    // produto salvo não: ali o preço já estava assim). Confirmar vale para este
-    // preço; trocar o preço volta a perguntar. `isSubmitting` segue ligado
-    // enquanto a pergunta está aberta: um segundo toque cai na guarda do topo.
-    const precoDeVenda = Number.parseFloat(formData.price);
-    if (
-      !productId &&
-      precoDeVenda > 0 &&
-      precoDeVenda < 1 &&
-      precoBaixoConfirmadoRef.current !== formData.price
-    ) {
-      const mantem = await confirmarPrecoBaixo({
-        titulo: "O preço está certo?",
-        texto: `O preço está ${reaisComEspacoComum(precoDeVenda)}. Era isso mesmo? Se queria ${reaisComEspacoComum(Math.round(precoDeVenda * 100))}, digite ${Math.round(precoDeVenda * 100) * 100}.`,
-        verbo: "Manter assim",
-        voltar: "Corrigir",
-      });
-      if (!mantem) {
-        setIsSubmitting(false);
-        clearTimeout(focoDoPrecoTimerRef.current);
-        focoDoPrecoTimerRef.current = setTimeout(
-          () => mostrarEFocarCampo("product-sale-price"),
-          300,
-        );
-        return;
-      }
-      precoBaixoConfirmadoRef.current = formData.price;
-    }
-
-    // A grade do rascunho do cadastro pode ter entrado no banco DEPOIS de a
-    // edição abrir (o INSERT que ficou sem resposta gravou atrasado). Inserir de
-    // novo a combinação que o banco já tem põe o dobro à venda (o banco só barra
-    // SKU e código repetidos, não combinação): antes de gravar, relê o produto.
-    // Sem conseguir reler, não grava — repetir a grade é pior que esperar.
-    if (
-      productId &&
-      gradeDoRascunhoPendenteRef.current &&
-      formData.variants.some((v) => v.id.startsWith("temp-"))
-    ) {
-      let doBanco: Product | null = null;
-      try {
-        doBanco = await fetchProduct(productId);
-      } catch (erroDaReleitura) {
-        console.warn(
-          "[AdminProductFormView] Não consegui reler a grade antes de salvar:",
-          erroDaReleitura,
-        );
-        if (!montadoRef.current) return;
-        toast.error(
-          "Não consegui conferir se as variações já estão na loja. Nada foi salvo: confira a conexão e toque em Salvar de novo.",
-        );
-        setIsSubmitting(false);
-        return;
-      }
-      if (!montadoRef.current) return;
-      const idsNaTela = new Set(formData.variants.map((v) => v.id));
-      const novasNoBanco = (doBanco?.variants ?? []).filter(
-        (v) => !idsNaTela.has(v.id) && !deletedVariantIds.includes(v.id),
-      );
-      if (
-        doBanco &&
-        juntarVariacoesDeOutroAparelho(formData.variants, novasNoBanco)
-          .repetidas
-      ) {
-        // Fica a do banco (com o estoque de lá) e a tela passa a mostrá-la;
-        // a base também, para o próximo Salvar não a tratar como mudança.
-        const { stock, variants } = camposDoFormularioDoProduto(doBanco);
-        pularOfertaDeRascunhoRef.current = true;
-        setCurrentProduct(doBanco);
-        setInitialData((base) => ({ ...base, stock, variants }));
-        // Pelo formulário de AGORA: o que ela digitou durante a releitura fica.
-        setFormData((atual) =>
-          formComVariacoes(
-            atual,
-            juntarVariacoesDeOutroAparelho(atual.variants, novasNoBanco)
-              .variants,
-          ),
-        );
-        setChaveDasVariacoes((chave) => chave + 1);
-        toast.warning(AVISO_VARIACOES_JA_SALVAS);
-        setIsSubmitting(false);
-        return;
-      }
-    }
-
-    // Ressalva da revisão da C5.2: o salvar ESPERA a checagem de duplicidade.
-    // Sem este trecho, um clique durante uma checagem em voo (o blur do campo
-    // acabou de disparar a RPC) gravava antes do veredito chegar. A checagem
-    // aqui é nova — não lê o estado que o blur escreveu — e cobre o produto
-    // e cada variação com código. O `isSubmitting` já está true: re-cliques
-    // caem na guarda acima enquanto se espera. Falha de rede NÃO bloqueia
-    // (conferirCodigoNoBanco devolve "" sem veredito); a colisão real que
-    // escapar vira 23505 traduzido pela C5.1.
-    const codigoDoProdutoNoSubmit = normalizarCodigoBarras(
-      formData.codigoBarras,
-    );
-    // Só os códigos de variação NOVOS ou TROCADOS precisam de conferência: o
-    // que já está salvo é do próprio registro. Salvar anterior que gravou pela
-    // metade deixa `initialData` atrás do banco -- aí confere tudo.
-    const codigoSalvoDaVariacao = new Map(
-      initialData.variants.map((v) => [
-        v.id,
-        normalizarCodigoBarras(v.codigoBarras || ""),
-      ]),
-    );
-    const conferirTodos = !productId || salvarAnteriorGravouProdutoRef.current;
-    const aConferir: Array<{
-      alvo: "produto" | "variacao";
-      codigo: string;
-      id?: string;
-    }> = [];
-    if (codigoDoProdutoNoSubmit) {
-      aConferir.push({ alvo: "produto", codigo: codigoDoProdutoNoSubmit });
-    }
-    for (const variante of formData.variants) {
-      const codigoDaVariante = normalizarCodigoBarras(
-        variante.codigoBarras || "",
-      );
-      if (!codigoDaVariante) continue;
-      if (
-        !conferirTodos &&
-        codigoSalvoDaVariacao.get(variante.id) === codigoDaVariante
-      ) {
-        continue;
-      }
-      aConferir.push({
-        alvo: "variacao",
-        codigo: codigoDaVariante,
-        id: variante.id,
-      });
-    }
-    // Em paralelo; a primeira recusa NA ORDEM da tela (produto, depois cada
-    // variação) é a que a lojista lê, como era quando a fila era em série.
-    const mensagens = await Promise.all(
-      aConferir.map((c) =>
-        conferirCodigoNoBanco(
-          c.codigo,
-          c.alvo,
-          c.id,
-          PRAZO_DO_CODIGO_NO_SALVAR_MS,
-        ),
-      ),
-    );
-    // A conta mudou (outra aba entrou em outra conta, ou saiu) enquanto o banco
-    // conferia: o hook gravaria com a sessão de AGORA uma edição que a conta
-    // anterior começou. Nada é gravado; ela confere a conta e salva de novo.
-    if (idDaContaViva() !== contaQueComecouOSalvar) {
-      toast.error(
-        "A conta do painel mudou enquanto você salvava. Nada foi salvo. Confira em qual conta você está e salve de novo.",
-      );
-      setIsSubmitting(false);
-      return;
-    }
-    const recusa = mensagens.find((m) => m);
-    if (recusa) {
-      toast.error(recusa);
-      setIsSubmitting(false);
-      return;
-    }
-
-    // O que o formulário grava no produto (campo vazio = `null`, medidas com
-    // entrega local = `undefined`: ver `dadosDoProdutoDoFormulario`).
-    const { dados: dadosDoFormulario, estoque: pStock } =
-      dadosDoProdutoDoFormulario(formData, {
-        promocaoLigada: isPromoActive,
-        entregaLocal: isLocalShipping,
-      });
-    const productData = { ...dadosDoFormulario, variants: formData.variants };
-
-    const fim = marcarOperacaoSensivel("salvar-produto");
-    let conferiaPrecoComGrade = false;
+    let salvouComSucesso = false;
     try {
-      if (productId) {
-        // 1. Atualizar produto principal. O estoque só vai se a lojista mexeu
-        // nele (ou nas variações que o compõem); senão fica o do banco.
-        const mexeuNoEstoqueDoProduto = estoqueDoProdutoFoiMexido(
-          formData,
-          initialData,
-        );
-        // Uma variação desligada também tem estoque próprio: ela não entra
-        // na soma do produto, mas não pode sobrescrever uma edição mais nova.
-        const mexeuNoEstoque =
-          mexeuNoEstoqueDoProduto ||
-          variacoesSoComEstoqueMexido(
-            formData.variants,
-            initialData.variants,
-          ).some((v) => "stockIncrement" in v);
-        // SÓ O QUE MUDOU (ver `campos-mexidos-do-produto.ts`): duas pessoas no
-        // mesmo produto não podem desfazer o preço, o "ativo" e as fotos uma da
-        // outra com a cópia velha de cada campo que a tela leu ao abrir. Depois
-        // de um salvar que gravou o produto e terminou pela metade, a
-        // comparação com a abertura não vale mais (o banco já tem outro valor
-        // que a tela não registrou): aí manda tudo, como antes.
-        const mandarTudo = salvarAnteriorGravouProdutoRef.current;
-        const variantesAMandar = mandarTudo
-          ? formData.variants
-          : variacoesQueMudaram(formData.variants, initialData.variants);
-        // Produto antigo gravado com o marcador "Sem Imagem" NA FRENTE de fotos
-        // reais: o formulário já o tirou da tela, e qualquer salvar o tira do
-        // banco (a vitrine mostra `images[0]`). Produto sem foto nenhuma não
-        // entra: o marcador ali é só o da exibição, o banco está vazio.
-        const fotosDoBanco: unknown = currentProduct?.images;
-        const bancoTemMarcadorNaFrenteDeFotos =
-          Array.isArray(fotosDoBanco) &&
-          soFotosReais(fotosDoBanco).length > 0 &&
-          soFotosReais(fotosDoBanco).length !== fotosDoBanco.length;
-        const camposQueMudaramNaTela = mandarTudo
-          ? dadosDoFormulario
-          : camposQueMudaram(
-              dadosDoFormulario,
-              dadosDoProdutoDoFormulario(initialData, {
-                promocaoLigada:
-                  (numeroOpcionalDoCampo(initialData.originalPrice) ?? 0) > 0,
-                entregaLocal: isLocalShipping,
-              }).dados,
-            );
-        const camposDoProduto = bancoTemMarcadorNaFrenteDeFotos
-          ? { ...camposQueMudaramNaTela, images: dadosDoFormulario.images }
-          : camposQueMudaramNaTela;
-        const variantsWithSanitizedSku = variacoesSoComEstoqueMexido(
-          variantesAMandar,
-          initialData.variants,
-        ).map((v) => ({
-          ...v,
-          sku: v.sku
-            ? v.sku.trim().toUpperCase().replace(/\s+/g, "-")
-            : undefined,
-          codigoBarras: v.codigoBarras
-            ? normalizarCodigoBarras(v.codigoBarras)
-            : undefined,
-        }));
-        // A sonda de rede (`isOffline`) pode dizer "fora" por até 15 s com
-        // o navegador online. Nesse caso, produto e grade ainda devem ser
-        // gravados juntos, sem passar pelo caminho de requisições separadas.
-        const salvarEmTransacao =
-          navigator.onLine &&
-          (formData.variants.length > 0 || deletedVariantIds.length > 0);
-        // Trocar o VALOR de uma opção gravada ("M" -> "GG") cria opção nova;
-        // só a grafia segue na mesma linha (ver `troca-de-valor-da-variacao.ts`).
-        // Só no salvar em transação: é a RPC que apaga ANTES de gravar a grade e
-        // devolve a antiga vendida em `recusadas` sem derrubar o resto.
-        const troca = salvarEmTransacao
-          ? trocasDeValorComoOpcaoNova(
-              variantsWithSanitizedSku,
-              formData.variants,
-              initialData.variants,
-            )
-          : {
-              variantes: variantsWithSanitizedSku,
-              apagar: [] as string[],
-              trocas: [] as TrocaDeValor[],
-            };
-        const updates = {
-          ...camposDoProduto,
-          variants: productData.variants,
-          ...(mexeuNoEstoqueDoProduto ? { stock: Math.max(0, pStock) } : {}),
-        };
-        // Um UPDATE sem coluna nenhuma não é um pedido válido: sem campo mudado
-        // (e sem estoque), o caminho de duas etapas nem chama o banco.
-        const haCampoParaGravar =
-          Object.keys(camposDoProduto).length > 0 || mexeuNoEstoqueDoProduto;
-        // A lista de fotos vai INTEIRA, então salvá-la com a cópia velha apaga a
-        // foto que outro aparelho acabou de pôr: mexer nas fotos confere a
-        // versão como o estoque (recusa e recarrega em vez de apagar).
-        const mexeuNasFotos = camposDoProduto.images !== undefined;
-        // A variação existente também vai inteira: até trocar só o código de
-        // barras pode devolver o preço próprio antigo de outro aparelho.
-        const mexeuNaGradeExistente = variantesAMandar.some(
-          (v) => !v.id.startsWith("temp-"),
-        );
-        // Excluir variação também confere: outro aparelho pode ter ligado a
-        // que esta tela vai apagar, com estoque novo (o gatilho do banco avança
-        // a versão do produto a cada mudança de variação).
-        const excluiuVariacao = deletedVariantIds.length > 0;
-        const conferirPreco =
-          navigator.onLine &&
-          (camposDoProduto.price !== undefined ||
-            camposDoProduto.costPrice !== undefined ||
-            camposDoProduto.originalPrice !== undefined);
-        conferiaPrecoComGrade = salvarEmTransacao && conferirPreco;
-        const conferencia =
-          conferirPreco ||
-          mexeuNoEstoque ||
-          mexeuNasFotos ||
-          mexeuNaGradeExistente ||
-          excluiuVariacao
-            ? {
-                baseUpdatedAt: conferirPreco
-                  ? versaoDosPrecosRef.current
-                  : currentProduct?.updatedAt,
-              }
-            : undefined;
-        let naoApagadas: string[] = [];
-        let produtoSalvo: Product | undefined | null;
-        if (salvarEmTransacao) {
-          const retorno = await salvarProdutoComGrade(productId, updates, {
-            ...conferencia,
-            variantes: troca.variantes,
-            apagar: [...deletedVariantIds, ...troca.apagar],
-          });
-          if (!retorno) {
-            setIsSubmitting(false);
-            return;
-          }
-          produtoSalvo = retorno.produto;
-          naoApagadas = retorno.recusadas;
-        } else if (haCampoParaGravar) {
-          produtoSalvo = await updateProduct(productId, updates, conferencia);
-          if (produtoSalvo === undefined) {
-            // O hook já avisou a recusa. Sem gravação, o rascunho e a tela ficam.
-            setIsSubmitting(false);
-            return;
-          }
-          salvarAnteriorGravouProdutoRef.current = true;
-        }
-        // O produto já foi gravado mesmo se a grade falhar depois. A próxima
-        // tentativa deve usar a versão devolvida pelo banco, não a da abertura.
-        if (produtoSalvo) setCurrentProduct(produtoSalvo);
+      // Quem tocou em Salvar. Depois de qualquer espera (a conferência dos
+      // códigos abaixo), só se grava se a conta viva ainda é esta.
+      const contaQueComecouOSalvar = idDaContaViva();
 
-        // 2. Deletar variantes que foram excluídas localmente — UMA por vez: o
-        // banco recusa apagar variação que já está num pedido (23503), e num
-        // lote só a vendida seguraria as que podiam sair. A recusa não pode
-        // impedir o passo 3: o produto já foi gravado e perder aqui o estoque e
-        // o preço das outras variações era o salvar pela metade.
-        if (!salvarEmTransacao && deletedVariantIds.length > 0) {
-          try {
-            await deleteVariants(deletedVariantIds);
-          } catch (erroAoApagar) {
-            // O hook já avisou o motivo (toast) e diz quais ficaram no banco
-            // (`recusadas`); sem essa lista, nenhuma pode ser dada como apagada.
-            console.warn(
-              "[AdminProductFormView] Variação não apagada:",
-              erroAoApagar,
-            );
-            const recusadas = (erroAoApagar as { recusadas?: unknown })
-              ?.recusadas;
-            naoApagadas = Array.isArray(recusadas)
-              ? recusadas.map(String)
-              : [...deletedVariantIds];
-          }
-        }
-        let formAposRecusas = formData;
-        if (deletedVariantIds.length > 0) {
-          // As apagadas de verdade saem da fila; as recusadas voltam para a
-          // lista (para a lojista poder DESLIGAR a variação) e também saem dela.
-          setDeletedVariantIds([]);
-        }
-        // A antiga de uma troca de valor que o banco recusou apagar (já tem
-        // venda) NÃO é exclusão que falhou: ficou guardada desligada, como
-        // pedido. Ela tem a frase própria, e a linha dela já está na tela.
-        const trocasGuardadas = troca.trocas.filter((t) =>
-          naoApagadas.includes(t.idAntigo),
-        );
-        const idsDasTrocas = new Set(troca.trocas.map((t) => t.idAntigo));
-        const exclusoesRecusadas = naoApagadas.filter(
-          (id) => !idsDasTrocas.has(id),
-        );
-        const devolvidas = initialData.variants.filter((v) =>
-          exclusoesRecusadas.includes(v.id),
-        );
-        if (devolvidas.length > 0) {
-          formAposRecusas = formComVariacoes(formData, [
-            ...formData.variants,
-            ...devolvidas,
-          ]);
-          setFormData(formAposRecusas);
-        }
-
-        // Só o caminho antigo (offline) grava a grade separadamente.
-        // Online, produto, exclusões e grade já foram gravados pela RPC.
-        if (!salvarEmTransacao && variantsWithSanitizedSku.length > 0) {
-          await upsertVariants(productId, variantsWithSanitizedSku);
-        }
-
-        // O resto foi salvo, mas alguma variação não pôde ser excluída: dizer
-        // qual, e NÃO sair para a lista como se tudo tivesse dado certo. O
-        // formulário passa a ser o que está no banco (recusadas de volta).
-        if (naoApagadas.length > 0) {
-          // A variação NOVA deste salvar já foi inserida e ganhou id de
-          // verdade, mas o formulário ainda a guarda com o id provisório
-          // (`temp-…`): um segundo Salvar a inseriria de novo (duas linhas no
-          // banco, o dobro à venda). Por isso o formulário RELÊ o banco.
-          let doBanco: Product | null = null;
-          try {
-            doBanco = await fetchProduct(productId);
-          } catch (erroDaReleitura) {
-            console.warn(
-              "[AdminProductFormView] Não consegui reler o produto:",
-              erroDaReleitura,
-            );
-          }
-          if (doBanco) {
-            const campos = camposDoFormularioDoProduto(doBanco);
-            setFormData(campos);
-            setInitialData(campos);
-            setCurrentProduct(doBanco);
-            versaoDosPrecosRef.current = doBanco.updatedAt;
-            setIsPromoActive(!!doBanco.originalPrice);
-          } else if (
-            formData.variants.some((v) => v.id.startsWith("temp-")) ||
-            // A opção nova da troca também foi inserida, com id que a tela não
-            // tem: salvar de novo regravaria a linha antiga com o valor novo.
-            troca.trocas.length > 0
-          ) {
-            setPrecisaRecarregar(true);
-            toast.error(
-              "As variações novas já foram gravadas, mas não consegui reler o produto. Recarregue a tela antes de salvar de novo: salvar agora repetiria essas variações.",
-              { duration: 30000 },
-            );
-          } else {
-            setInitialData(formAposRecusas);
-          }
-          // O rascunho só sai DEPOIS da releitura e do formulário já trocado: o
-          // salvamento automático agendado antes não pode regravá-lo, no meio da
-          // espera, com a variação nova ainda como `temp-…` (restaurá-lo
-          // inseriria a variação de novo).
-          const chaveDoRascunho = chaveDoRascunhoDoProduto(userId, productId);
-          if (chaveDoRascunho) {
-            apagarRascunhoDoProdutoPelaChave(chaveDoRascunho);
-          }
-          for (const guardada of trocasGuardadas) {
-            toast.warning(fraseDaTrocaGuardada(guardada), { duration: 15000 });
-          }
-          if (exclusoesRecusadas.length > 0) {
-            const quais =
-              devolvidas.length > 0
-                ? devolvidas.map((v) => `${v.name}: ${v.value}`).join(", ")
-                : "uma variação";
-            toast.error(textoVariacoesNaoExcluidas(quais, devolvidas.length), {
-              duration: 15000,
-            });
-          }
+      // O campo de preço é uma máscara de centavos: "59" vira R$ 0,59. Produto
+      // NOVO com venda abaixo de R$ 1,00 pergunta antes de gravar (a edição de um
+      // produto salvo não: ali o preço já estava assim). Confirmar vale para este
+      // preço; trocar o preço volta a perguntar. `isSubmitting` segue ligado
+      // enquanto a pergunta está aberta: um segundo toque cai na guarda do topo.
+      const precoDeVenda = Number.parseFloat(formData.price);
+      if (
+        !productId &&
+        precoDeVenda > 0 &&
+        precoDeVenda < 1 &&
+        precoBaixoConfirmadoRef.current !== formData.price
+      ) {
+        const mantem = await confirmarPrecoBaixo({
+          titulo: "O preço está certo?",
+          texto: `O preço está ${reaisComEspacoComum(precoDeVenda)}. Era isso mesmo? Se queria ${reaisComEspacoComum(Math.round(precoDeVenda * 100))}, digite ${Math.round(precoDeVenda * 100) * 100}.`,
+          verbo: "Manter assim",
+          voltar: "Corrigir",
+        });
+        if (!mantem) {
           setIsSubmitting(false);
+          clearTimeout(focoDoPrecoTimerRef.current);
+          focoDoPrecoTimerRef.current = setTimeout(
+            () => mostrarEFocarCampo("product-sale-price"),
+            300,
+          );
           return;
         }
+        precoBaixoConfirmadoRef.current = formData.price;
+      }
 
-        // Gravar a grade também muda a versão do produto pelo gatilho. Não
-        // guardar a versão anterior à grade como base do próximo salvar.
-        if (
-          !salvarEmTransacao &&
-          (formData.variants.length > 0 || deletedVariantIds.length > 0)
-        ) {
-          try {
-            const relido = await fetchProduct(productId);
-            if (relido) setCurrentProduct(relido);
-            else setCurrentProduct({ ...produtoSalvo, updatedAt: undefined });
-          } catch {
-            setCurrentProduct({ ...produtoSalvo, updatedAt: undefined });
-          }
-        }
-      } else {
-        // Este formulário já criou o produto e a ida para a edição não
-        // aconteceu (o App descarta uma navegação a menos de 400 ms de outra).
-        // Um segundo addProduct seria a cópia que a trava existe para impedir.
-        if (produtoNovoJaCriadoRef.current) {
+      // A grade do rascunho do cadastro pode ter entrado no banco DEPOIS de a
+      // edição abrir (o INSERT que ficou sem resposta gravou atrasado). Inserir de
+      // novo a combinação que o banco já tem põe o dobro à venda (o banco só barra
+      // SKU e código repetidos, não combinação): antes de gravar, relê o produto.
+      // Sem conseguir reler, não grava — repetir a grade é pior que esperar.
+      if (
+        productId &&
+        gradeDoRascunhoPendenteRef.current &&
+        formData.variants.some((v) => v.id.startsWith("temp-"))
+      ) {
+        let doBanco: Product | null = null;
+        try {
+          doBanco = await fetchProduct(productId);
+        } catch (erroDaReleitura) {
+          console.warn(
+            "[AdminProductFormView] Não consegui reler a grade antes de salvar:",
+            erroDaReleitura,
+          );
+          if (!montadoRef.current) return;
           toast.error(
-            "Este produto já foi criado. Abra-o na lista de produtos para terminar a edição.",
+            "Não consegui conferir se as variações já estão na loja. Nada foi salvo: confira a conexão e toque em Salvar de novo.",
           );
           setIsSubmitting(false);
           return;
         }
-        const variantsWithSanitizedSku = formData.variants.map((v) => ({
-          ...v,
-          sku: v.sku
-            ? v.sku.trim().toUpperCase().replace(/\s+/g, "-")
-            : undefined,
-          codigoBarras: v.codigoBarras
-            ? normalizarCodigoBarras(v.codigoBarras)
-            : undefined,
-        }));
-        idDoProdutoNovoRef.current ??= gerarUuidV4();
-        const criado = await addProduct(
-          {
-            ...productData,
-            stock: Math.max(0, pStock),
-            sold: 0,
-            variants: variantsWithSanitizedSku,
-          },
-          { idDoFormulario: idDoProdutoNovoRef.current },
+        if (!montadoRef.current) return;
+        const idsNaTela = new Set(formData.variants.map((v) => v.id));
+        const novasNoBanco = (doBanco?.variants ?? []).filter(
+          (v) => !idsNaTela.has(v.id) && !deletedVariantIds.includes(v.id),
         );
-        if (criado) {
-          // Trava o auto-save antes de tirar o rascunho de "Novo produto".
-          produtoNovoJaCriadoRef.current = true;
-          // A lista abre na página 1, sem filtro, para mostrar a nova ficha.
-          avisarProdutoNovoCadastrado();
-        }
-
-        // A grade pode estar pendente, ou o reenvio só confirmou o primeiro
-        // INSERT. Leve o rascunho à edição: não diga "Salvo" sobre as mudanças
-        // feitas para o reenvio, nem deixe esses dados em "Novo produto".
         if (
-          criado &&
-          (criado.variantesNaoSalvas ||
-            criado.ativacaoNaoConfirmada ||
-            criado.recuperadoAposConflito)
+          doBanco &&
+          juntarVariacoesDeOutroAparelho(formData.variants, novasNoBanco)
+            .repetidas
         ) {
-          try {
-            const chaveDeEdicao = chaveDoRascunhoDoProduto(userId, criado.id);
-            if (chaveDeEdicao) {
-              localStorage.setItem(
-                chaveDeEdicao,
-                serializarRascunhoDoProduto({
-                  ...formData,
-                  variacoesPendentes:
-                    !!criado.variantesNaoSalvas || formData.variants.length > 0,
-                }),
-              );
-            }
-          } catch (erroDeCota) {
-            // Sem rascunho a lojista perde só a digitação da grade; com a chave
-            // de produto novo de pé ela criaria a cópia. Apagar vence.
-            console.warn(
-              "[AdminProductFormView] Não consegui guardar o rascunho de edição:",
-              erroDeCota,
-            );
-          }
-          const chaveDoNovo = chaveDoRascunhoDoProduto(userId);
-          if (chaveDoNovo) apagarRascunhoDoProdutoPelaChave(chaveDoNovo);
-          const grade = criado.variantesNaoSalvas;
-          const abrirEdicao = () =>
-            onNavigate("admin-product-form", criado.id, true);
+          // Fica a do banco (com o estoque de lá) e a tela passa a mostrá-la;
+          // a base também, para o próximo Salvar não a tratar como mudança.
+          const { stock, variants } = camposDoFormularioDoProduto(doBanco);
+          pularOfertaDeRascunhoRef.current = true;
+          setCurrentProduct(doBanco);
+          setInitialData((base) => ({ ...base, stock, variants }));
+          // Pelo formulário de AGORA: o que ela digitou durante a releitura fica.
+          setFormData((atual) =>
+            formComVariacoes(
+              atual,
+              juntarVariacoesDeOutroAparelho(atual.variants, novasNoBanco)
+                .variants,
+            ),
+          );
+          setChaveDasVariacoes((chave) => chave + 1);
+          toast.warning(AVISO_VARIACOES_JA_SALVAS);
           setIsSubmitting(false);
-          onSetDirty?.(false);
-          if (criado.ativacaoNaoConfirmada) {
-            toast.error(
-              criado.ativacaoNaoConfirmada.semResposta
-                ? "As variações foram salvas, mas a rede não confirmou se o produto foi ativado."
-                : "As variações foram salvas, mas o produto ficou desligado.",
-              {
-                description:
-                  'Na ficha, ligue "Aparece na loja" se estiver desligado e toque em Salvar. Não precisa criar outro produto.',
-                duration: 30000,
-                action: {
-                  label: "Tentar de novo",
-                  onClick: () => {
-                    if (
-                      montadoRef.current &&
-                      idDaContaViva() === contaQueComecouOSalvar
-                    )
-                      abrirEdicao();
-                  },
-                },
-              },
-            );
-            return;
-          }
-          // Sem resposta da rede o hook já avisou para conferir a grade.
-          if (grade && !grade.semResposta) {
-            toast.error(
-              `O produto foi criado, mas as variações NÃO foram salvas.${
-                grade.motivo ? ` ${grade.motivo}` : ""
-              } Ele está desligado. Você está na edição dele: corrija e toque em Salvar para tentar de novo -- isso atualiza este produto, não cria outro.`,
-              { duration: 30000 },
-            );
-          } else if (!grade && criado.recuperadoAposConflito) {
-            toast.info("O produto já foi criado. Confira os dados na edição.");
-          }
-          abrirEdicao();
           return;
         }
       }
 
-      if (!montadoRef.current) return;
-      setIsSubmitting(false);
-      setShowSuccess(true);
-      // Achado da re-revisão da #98: iguala formData/initialData depois de
-      // publicar, para o auto-save já agendado (efeito acima) encontrar
-      // isDirty=false e não regravar a chave que a linha abaixo acabou de
-      // remover — sem isto, o timer pendente na última edição publica o
-      // rascunho de volta ~1s depois.
-      setInitialData(formData);
-      const chaveParaApagar = chaveDoRascunhoDoProduto(userId, productId);
-      if (chaveParaApagar) apagarRascunhoDoProdutoPelaChave(chaveParaApagar);
-
-      // #98 (ADMIN-060): guardado em ref e cancelado no unmount (efeito
-      // logo abaixo) — sem isto, sair da tela na janela de "Salvo" ainda
-      // deixava esta navegação disparar 1,5s depois, com o componente já
-      // desmontado.
-      successTimerRef.current = setTimeout(() => {
-        successTimerRef.current = null;
-        onSetDirty?.(false);
-        onNavigate("admin-products", undefined, true);
-      }, 1500);
-    } catch (error) {
-      if ((error as { gradeGravada?: boolean })?.gradeGravada) {
-        setPrecisaRecarregar(true);
-        const chaveDoRascunho = chaveDoRascunhoDoProduto(userId, productId);
-        if (chaveDoRascunho) apagarRascunhoDoProdutoPelaChave(chaveDoRascunho);
+      // Ressalva da revisão da C5.2: o salvar ESPERA a checagem de duplicidade.
+      // Sem este trecho, um clique durante uma checagem em voo (o blur do campo
+      // acabou de disparar a RPC) gravava antes do veredito chegar. A checagem
+      // aqui é nova — não lê o estado que o blur escreveu — e cobre o produto
+      // e cada variação com código. O `isSubmitting` já está true: re-cliques
+      // caem na guarda acima enquanto se espera. Falha de rede NÃO bloqueia
+      // (conferirCodigoNoBanco devolve "" sem veredito); a colisão real que
+      // escapar vira 23505 traduzido pela C5.1.
+      const codigoDoProdutoNoSubmit = normalizarCodigoBarras(
+        formData.codigoBarras,
+      );
+      // Só os códigos de variação NOVOS ou TROCADOS precisam de conferência: o
+      // que já está salvo é do próprio registro. Salvar anterior que gravou pela
+      // metade deixa `initialData` atrás do banco -- aí confere tudo.
+      const codigoSalvoDaVariacao = new Map(
+        initialData.variants.map((v) => [
+          v.id,
+          normalizarCodigoBarras(v.codigoBarras || ""),
+        ]),
+      );
+      const conferirTodos =
+        !productId || salvarAnteriorGravouProdutoRef.current;
+      const aConferir: Array<{
+        alvo: "produto" | "variacao";
+        codigo: string;
+        id?: string;
+      }> = [];
+      if (codigoDoProdutoNoSubmit) {
+        aConferir.push({ alvo: "produto", codigo: codigoDoProdutoNoSubmit });
       }
-      const atual = (error as { produtoAtual?: Product })?.produtoAtual;
-      if (atual) {
-        const {
-          stock,
-          variants,
-          images: fotosDoBanco,
-          price,
-          costPrice,
-          originalPrice,
-        } = camposDoFormularioDoProduto(atual);
-        // A junção abaixo mantém o preço próprio que ela editou mesmo quando
-        // outro aparelho gravou outro: o segundo salvar o gravaria por cima sem
-        // ela ver. Confirma antes, também quando ela só mexeu na grade.
-        const precosDaGrade = precosDaGradeEmConflito(
-          formData.variants,
-          initialData.variants,
-          variants,
+      for (const variante of formData.variants) {
+        const codigoDaVariante = normalizarCodigoBarras(
+          variante.codigoBarras || "",
         );
-        // Na recuperação do estoque, pode usar a versão que recarregou o
-        // estoque se os três preços que a lojista viu ao abrir ainda valem.
-        // Uma recusa de preço por si só não revalida a edição.
+        if (!codigoDaVariante) continue;
         if (
-          (conferiaPrecoComGrade && atual.updatedAt) ||
-          precosDaGrade.length > 0
+          !conferirTodos &&
+          codigoSalvoDaVariacao.get(variante.id) === codigoDaVariante
         ) {
-          setConflitoDePrecosComGrade({
+          continue;
+        }
+        aConferir.push({
+          alvo: "variacao",
+          codigo: codigoDaVariante,
+          id: variante.id,
+        });
+      }
+      // Em paralelo; a primeira recusa NA ORDEM da tela (produto, depois cada
+      // variação) é a que a lojista lê, como era quando a fila era em série.
+      const mensagens = await Promise.all(
+        aConferir.map((c) =>
+          conferirCodigoNoBanco(
+            c.codigo,
+            c.alvo,
+            c.id,
+            PRAZO_DO_CODIGO_NO_SALVAR_MS,
+          ),
+        ),
+      );
+      // A conta mudou (outra aba entrou em outra conta, ou saiu) enquanto o banco
+      // conferia: o hook gravaria com a sessão de AGORA uma edição que a conta
+      // anterior começou. Nada é gravado; ela confere a conta e salva de novo.
+      if (idDaContaViva() !== contaQueComecouOSalvar) {
+        toast.error(
+          "A conta do painel mudou enquanto você salvava. Nada foi salvo. Confira em qual conta você está e salve de novo.",
+        );
+        setIsSubmitting(false);
+        return;
+      }
+      const recusa = mensagens.find((m) => m);
+      if (recusa) {
+        toast.error(recusa);
+        setIsSubmitting(false);
+        return;
+      }
+
+      // O que o formulário grava no produto (campo vazio = `null`, medidas com
+      // entrega local = `undefined`: ver `dadosDoProdutoDoFormulario`).
+      const { dados: dadosDoFormulario, estoque: pStock } =
+        dadosDoProdutoDoFormulario(formData, {
+          promocaoLigada: isPromoActive,
+          entregaLocal: isLocalShipping,
+        });
+      const productData = { ...dadosDoFormulario, variants: formData.variants };
+
+      const fim = marcarOperacaoSensivel("salvar-produto");
+      let conferiaPrecoComGrade = false;
+      try {
+        if (productId) {
+          // 1. Atualizar produto principal. O estoque só vai se a lojista mexeu
+          // nele (ou nas variações que o compõem); senão fica o do banco.
+          const mexeuNoEstoqueDoProduto = estoqueDoProdutoFoiMexido(
+            formData,
+            initialData,
+          );
+          // Uma variação desligada também tem estoque próprio: ela não entra
+          // na soma do produto, mas não pode sobrescrever uma edição mais nova.
+          const mexeuNoEstoque =
+            mexeuNoEstoqueDoProduto ||
+            variacoesSoComEstoqueMexido(
+              formData.variants,
+              initialData.variants,
+            ).some((v) => "stockIncrement" in v);
+          // SÓ O QUE MUDOU (ver `campos-mexidos-do-produto.ts`): duas pessoas no
+          // mesmo produto não podem desfazer o preço, o "ativo" e as fotos uma da
+          // outra com a cópia velha de cada campo que a tela leu ao abrir. Depois
+          // de um salvar que gravou o produto e terminou pela metade, a
+          // comparação com a abertura não vale mais (o banco já tem outro valor
+          // que a tela não registrou): aí manda tudo, como antes.
+          const mandarTudo = salvarAnteriorGravouProdutoRef.current;
+          const variantesAMandar = mandarTudo
+            ? formData.variants
+            : variacoesQueMudaram(formData.variants, initialData.variants);
+          // Produto antigo gravado com o marcador "Sem Imagem" NA FRENTE de fotos
+          // reais: o formulário já o tirou da tela, e qualquer salvar o tira do
+          // banco (a vitrine mostra `images[0]`). Produto sem foto nenhuma não
+          // entra: o marcador ali é só o da exibição, o banco está vazio.
+          const fotosDoBanco: unknown = currentProduct?.images;
+          const bancoTemMarcadorNaFrenteDeFotos =
+            Array.isArray(fotosDoBanco) &&
+            soFotosReais(fotosDoBanco).length > 0 &&
+            soFotosReais(fotosDoBanco).length !== fotosDoBanco.length;
+          const camposQueMudaramNaTela = mandarTudo
+            ? dadosDoFormulario
+            : camposQueMudaram(
+                dadosDoFormulario,
+                dadosDoProdutoDoFormulario(initialData, {
+                  promocaoLigada:
+                    (numeroOpcionalDoCampo(initialData.originalPrice) ?? 0) > 0,
+                  entregaLocal: isLocalShipping,
+                }).dados,
+              );
+          const camposDoProduto = bancoTemMarcadorNaFrenteDeFotos
+            ? { ...camposQueMudaramNaTela, images: dadosDoFormulario.images }
+            : camposQueMudaramNaTela;
+          const variantsWithSanitizedSku = variacoesSoComEstoqueMexido(
+            variantesAMandar,
+            initialData.variants,
+          ).map((v) => ({
+            ...v,
+            sku: v.sku
+              ? v.sku.trim().toUpperCase().replace(/\s+/g, "-")
+              : undefined,
+            codigoBarras: v.codigoBarras
+              ? normalizarCodigoBarras(v.codigoBarras)
+              : undefined,
+          }));
+          // A sonda de rede (`isOffline`) pode dizer "fora" por até 15 s com
+          // o navegador online. Nesse caso, produto e grade ainda devem ser
+          // gravados juntos, sem passar pelo caminho de requisições separadas.
+          const salvarEmTransacao =
+            navigator.onLine &&
+            (formData.variants.length > 0 || deletedVariantIds.length > 0);
+          // Trocar o VALOR de uma opção gravada ("M" -> "GG") cria opção nova;
+          // só a grafia segue na mesma linha (ver `troca-de-valor-da-variacao.ts`).
+          // Só no salvar em transação: é a RPC que apaga ANTES de gravar a grade e
+          // devolve a antiga vendida em `recusadas` sem derrubar o resto.
+          const troca = salvarEmTransacao
+            ? trocasDeValorComoOpcaoNova(
+                variantsWithSanitizedSku,
+                formData.variants,
+                initialData.variants,
+              )
+            : {
+                variantes: variantsWithSanitizedSku,
+                apagar: [] as string[],
+                trocas: [] as TrocaDeValor[],
+              };
+          const updates = {
+            ...camposDoProduto,
+            variants: productData.variants,
+            ...(mexeuNoEstoqueDoProduto ? { stock: Math.max(0, pStock) } : {}),
+          };
+          // Um UPDATE sem coluna nenhuma não é um pedido válido: sem campo mudado
+          // (e sem estoque), o caminho de duas etapas nem chama o banco.
+          const haCampoParaGravar =
+            Object.keys(camposDoProduto).length > 0 || mexeuNoEstoqueDoProduto;
+          // A lista de fotos vai INTEIRA, então salvá-la com a cópia velha apaga a
+          // foto que outro aparelho acabou de pôr: mexer nas fotos confere a
+          // versão como o estoque (recusa e recarrega em vez de apagar).
+          const mexeuNasFotos = camposDoProduto.images !== undefined;
+          // A variação existente também vai inteira: até trocar só o código de
+          // barras pode devolver o preço próprio antigo de outro aparelho.
+          const mexeuNaGradeExistente = variantesAMandar.some(
+            (v) => !v.id.startsWith("temp-"),
+          );
+          // Excluir variação também confere: outro aparelho pode ter ligado a
+          // que esta tela vai apagar, com estoque novo (o gatilho do banco avança
+          // a versão do produto a cada mudança de variação).
+          const excluiuVariacao = deletedVariantIds.length > 0;
+          const conferirPreco =
+            navigator.onLine &&
+            (camposDoProduto.price !== undefined ||
+              camposDoProduto.costPrice !== undefined ||
+              camposDoProduto.originalPrice !== undefined);
+          conferiaPrecoComGrade = salvarEmTransacao && conferirPreco;
+          const conferencia =
+            conferirPreco ||
+            mexeuNoEstoque ||
+            mexeuNasFotos ||
+            mexeuNaGradeExistente ||
+            excluiuVariacao
+              ? {
+                  baseUpdatedAt: conferirPreco
+                    ? versaoDosPrecosRef.current
+                    : currentProduct?.updatedAt,
+                }
+              : undefined;
+          let naoApagadas: string[] = [];
+          let produtoSalvo: Product | undefined | null;
+          if (salvarEmTransacao) {
+            const retorno = await salvarProdutoComGrade(productId, updates, {
+              ...conferencia,
+              variantes: troca.variantes,
+              apagar: [...deletedVariantIds, ...troca.apagar],
+            });
+            if (!retorno) {
+              setIsSubmitting(false);
+              return;
+            }
+            produtoSalvo = retorno.produto;
+            naoApagadas = retorno.recusadas;
+          } else if (haCampoParaGravar) {
+            produtoSalvo = await updateProduct(productId, updates, conferencia);
+            if (produtoSalvo === undefined) {
+              // O hook já avisou a recusa. Sem gravação, o rascunho e a tela ficam.
+              setIsSubmitting(false);
+              return;
+            }
+            salvarAnteriorGravouProdutoRef.current = true;
+          }
+          // O produto já foi gravado mesmo se a grade falhar depois. A próxima
+          // tentativa deve usar a versão devolvida pelo banco, não a da abertura.
+          if (produtoSalvo) setCurrentProduct(produtoSalvo);
+
+          // 2. Deletar variantes que foram excluídas localmente — UMA por vez: o
+          // banco recusa apagar variação que já está num pedido (23503), e num
+          // lote só a vendida seguraria as que podiam sair. A recusa não pode
+          // impedir o passo 3: o produto já foi gravado e perder aqui o estoque e
+          // o preço das outras variações era o salvar pela metade.
+          if (!salvarEmTransacao && deletedVariantIds.length > 0) {
+            try {
+              await deleteVariants(deletedVariantIds);
+            } catch (erroAoApagar) {
+              // O hook já avisou o motivo (toast) e diz quais ficaram no banco
+              // (`recusadas`); sem essa lista, nenhuma pode ser dada como apagada.
+              console.warn(
+                "[AdminProductFormView] Variação não apagada:",
+                erroAoApagar,
+              );
+              const recusadas = (erroAoApagar as { recusadas?: unknown })
+                ?.recusadas;
+              naoApagadas = Array.isArray(recusadas)
+                ? recusadas.map(String)
+                : [...deletedVariantIds];
+            }
+          }
+          let formAposRecusas = formData;
+          if (deletedVariantIds.length > 0) {
+            // As apagadas de verdade saem da fila; as recusadas voltam para a
+            // lista (para a lojista poder DESLIGAR a variação) e também saem dela.
+            setDeletedVariantIds([]);
+          }
+          // A antiga de uma troca de valor que o banco recusou apagar (já tem
+          // venda) NÃO é exclusão que falhou: ficou guardada desligada, como
+          // pedido. Ela tem a frase própria, e a linha dela já está na tela.
+          const trocasGuardadas = troca.trocas.filter((t) =>
+            naoApagadas.includes(t.idAntigo),
+          );
+          const idsDasTrocas = new Set(troca.trocas.map((t) => t.idAntigo));
+          const exclusoesRecusadas = naoApagadas.filter(
+            (id) => !idsDasTrocas.has(id),
+          );
+          const devolvidas = initialData.variants.filter((v) =>
+            exclusoesRecusadas.includes(v.id),
+          );
+          if (devolvidas.length > 0) {
+            formAposRecusas = formComVariacoes(formData, [
+              ...formData.variants,
+              ...devolvidas,
+            ]);
+            setFormData(formAposRecusas);
+          }
+
+          // Só o caminho antigo (offline) grava a grade separadamente.
+          // Online, produto, exclusões e grade já foram gravados pela RPC.
+          if (!salvarEmTransacao && variantsWithSanitizedSku.length > 0) {
+            await upsertVariants(productId, variantsWithSanitizedSku);
+          }
+
+          // O resto foi salvo, mas alguma variação não pôde ser excluída: dizer
+          // qual, e NÃO sair para a lista como se tudo tivesse dado certo. O
+          // formulário passa a ser o que está no banco (recusadas de volta).
+          if (naoApagadas.length > 0) {
+            // A variação NOVA deste salvar já foi inserida e ganhou id de
+            // verdade, mas o formulário ainda a guarda com o id provisório
+            // (`temp-…`): um segundo Salvar a inseriria de novo (duas linhas no
+            // banco, o dobro à venda). Por isso o formulário RELÊ o banco.
+            let doBanco: Product | null = null;
+            try {
+              doBanco = await fetchProduct(productId);
+            } catch (erroDaReleitura) {
+              console.warn(
+                "[AdminProductFormView] Não consegui reler o produto:",
+                erroDaReleitura,
+              );
+            }
+            if (doBanco) {
+              const campos = camposDoFormularioDoProduto(doBanco);
+              setFormData(campos);
+              setInitialData(campos);
+              setCurrentProduct(doBanco);
+              versaoDosPrecosRef.current = doBanco.updatedAt;
+              setIsPromoActive(!!doBanco.originalPrice);
+            } else if (
+              formData.variants.some((v) => v.id.startsWith("temp-")) ||
+              // A opção nova da troca também foi inserida, com id que a tela não
+              // tem: salvar de novo regravaria a linha antiga com o valor novo.
+              troca.trocas.length > 0
+            ) {
+              setPrecisaRecarregar(true);
+              toast.error(
+                "As variações novas já foram gravadas, mas não consegui reler o produto. Recarregue a tela antes de salvar de novo: salvar agora repetiria essas variações.",
+                { duration: 30000 },
+              );
+            } else {
+              setInitialData(formAposRecusas);
+            }
+            // O rascunho só sai DEPOIS da releitura e do formulário já trocado: o
+            // salvamento automático agendado antes não pode regravá-lo, no meio da
+            // espera, com a variação nova ainda como `temp-…` (restaurá-lo
+            // inseriria a variação de novo).
+            const chaveDoRascunho = chaveDoRascunhoDoProduto(userId, productId);
+            if (chaveDoRascunho) {
+              apagarRascunhoDoProdutoPelaChave(chaveDoRascunho);
+            }
+            for (const guardada of trocasGuardadas) {
+              toast.warning(fraseDaTrocaGuardada(guardada), {
+                duration: 15000,
+              });
+            }
+            if (exclusoesRecusadas.length > 0) {
+              const quais =
+                devolvidas.length > 0
+                  ? devolvidas.map((v) => `${v.name}: ${v.value}`).join(", ")
+                  : "uma variação";
+              toast.error(
+                textoVariacoesNaoExcluidas(quais, devolvidas.length),
+                {
+                  duration: 15000,
+                },
+              );
+            }
+            setIsSubmitting(false);
+            return;
+          }
+
+          // Gravar a grade também muda a versão do produto pelo gatilho. Não
+          // guardar a versão anterior à grade como base do próximo salvar.
+          if (
+            !salvarEmTransacao &&
+            (formData.variants.length > 0 || deletedVariantIds.length > 0)
+          ) {
+            try {
+              const relido = await fetchProduct(productId);
+              if (relido) setCurrentProduct(relido);
+              else setCurrentProduct({ ...produtoSalvo, updatedAt: undefined });
+            } catch {
+              setCurrentProduct({ ...produtoSalvo, updatedAt: undefined });
+            }
+          }
+        } else {
+          // Este formulário já criou o produto e a ida para a edição não
+          // aconteceu (o App descarta uma navegação a menos de 400 ms de outra).
+          // Um segundo addProduct seria a cópia que a trava existe para impedir.
+          if (produtoNovoJaCriadoRef.current) {
+            toast.error(
+              "Este produto já foi criado. Abra-o na lista de produtos para terminar a edição.",
+            );
+            setIsSubmitting(false);
+            return;
+          }
+          const variantsWithSanitizedSku = formData.variants.map((v) => ({
+            ...v,
+            sku: v.sku
+              ? v.sku.trim().toUpperCase().replace(/\s+/g, "-")
+              : undefined,
+            codigoBarras: v.codigoBarras
+              ? normalizarCodigoBarras(v.codigoBarras)
+              : undefined,
+          }));
+          idDoProdutoNovoRef.current ??= gerarUuidV4();
+          const criado = await addProduct(
+            {
+              ...productData,
+              stock: Math.max(0, pStock),
+              sold: 0,
+              variants: variantsWithSanitizedSku,
+            },
+            { idDoFormulario: idDoProdutoNovoRef.current },
+          );
+          if (criado) {
+            // Trava o auto-save antes de tirar o rascunho de "Novo produto".
+            produtoNovoJaCriadoRef.current = true;
+            // A lista abre na página 1, sem filtro, para mostrar a nova ficha.
+            avisarProdutoNovoCadastrado();
+          }
+
+          // A grade pode estar pendente, ou o reenvio só confirmou o primeiro
+          // INSERT. Leve o rascunho à edição: não diga "Salvo" sobre as mudanças
+          // feitas para o reenvio, nem deixe esses dados em "Novo produto".
+          if (
+            criado &&
+            (criado.variantesNaoSalvas ||
+              criado.ativacaoNaoConfirmada ||
+              criado.recuperadoAposConflito)
+          ) {
+            try {
+              const chaveDeEdicao = chaveDoRascunhoDoProduto(userId, criado.id);
+              if (chaveDeEdicao) {
+                localStorage.setItem(
+                  chaveDeEdicao,
+                  serializarRascunhoDoProduto({
+                    ...formData,
+                    variacoesPendentes:
+                      !!criado.variantesNaoSalvas ||
+                      formData.variants.length > 0,
+                  }),
+                );
+              }
+            } catch (erroDeCota) {
+              // Sem rascunho a lojista perde só a digitação da grade; com a chave
+              // de produto novo de pé ela criaria a cópia. Apagar vence.
+              console.warn(
+                "[AdminProductFormView] Não consegui guardar o rascunho de edição:",
+                erroDeCota,
+              );
+            }
+            const chaveDoNovo = chaveDoRascunhoDoProduto(userId);
+            if (chaveDoNovo) apagarRascunhoDoProdutoPelaChave(chaveDoNovo);
+            const grade = criado.variantesNaoSalvas;
+            const abrirEdicao = () =>
+              onNavigate("admin-product-form", criado.id, true);
+            setIsSubmitting(false);
+            onSetDirty?.(false);
+            if (criado.ativacaoNaoConfirmada) {
+              toast.error(
+                criado.ativacaoNaoConfirmada.semResposta
+                  ? "As variações foram salvas, mas a rede não confirmou se o produto foi ativado."
+                  : "As variações foram salvas, mas o produto ficou desligado.",
+                {
+                  description:
+                    'Na ficha, ligue "Aparece na loja" se estiver desligado e toque em Salvar. Não precisa criar outro produto.',
+                  duration: 30000,
+                  action: {
+                    label: "Tentar de novo",
+                    onClick: () => {
+                      if (
+                        montadoRef.current &&
+                        idDaContaViva() === contaQueComecouOSalvar
+                      )
+                        abrirEdicao();
+                    },
+                  },
+                },
+              );
+              return;
+            }
+            // Sem resposta da rede o hook já avisou para conferir a grade.
+            if (grade && !grade.semResposta) {
+              toast.error(
+                `O produto foi criado, mas as variações NÃO foram salvas.${
+                  grade.motivo ? ` ${grade.motivo}` : ""
+                } Ele está desligado. Você está na edição dele: corrija e toque em Salvar para tentar de novo -- isso atualiza este produto, não cria outro.`,
+                { duration: 30000 },
+              );
+            } else if (!grade && criado.recuperadoAposConflito) {
+              toast.info(
+                "O produto já foi criado. Confira os dados na edição.",
+              );
+            }
+            abrirEdicao();
+            return;
+          }
+        }
+
+        if (!montadoRef.current) return;
+        salvouComSucesso = true;
+        setIsSubmitting(false);
+        setShowSuccess(true);
+        // Achado da re-revisão da #98: iguala formData/initialData depois de
+        // publicar, para o auto-save já agendado (efeito acima) encontrar
+        // isDirty=false e não regravar a chave que a linha abaixo acabou de
+        // remover — sem isto, o timer pendente na última edição publica o
+        // rascunho de volta ~1s depois.
+        setInitialData(formData);
+        const chaveParaApagar = chaveDoRascunhoDoProduto(userId, productId);
+        if (chaveParaApagar) apagarRascunhoDoProdutoPelaChave(chaveParaApagar);
+
+        // #98 (ADMIN-060): guardado em ref e cancelado no unmount (efeito
+        // logo abaixo) — sem isto, sair da tela na janela de "Salvo" ainda
+        // deixava esta navegação disparar 1,5s depois, com o componente já
+        // desmontado.
+        successTimerRef.current = setTimeout(() => {
+          successTimerRef.current = null;
+          onSetDirty?.(false);
+          onNavigate("admin-products", undefined, true);
+        }, 1500);
+      } catch (error) {
+        if ((error as { gradeGravada?: boolean })?.gradeGravada) {
+          setPrecisaRecarregar(true);
+          const chaveDoRascunho = chaveDoRascunhoDoProduto(userId, productId);
+          if (chaveDoRascunho)
+            apagarRascunhoDoProdutoPelaChave(chaveDoRascunho);
+        }
+        const atual = (error as { produtoAtual?: Product })?.produtoAtual;
+        if (atual) {
+          const {
+            stock,
+            variants,
+            images: fotosDoBanco,
             price,
             costPrice,
             originalPrice,
-            updatedAt: atual.updatedAt,
-            grade: precosDaGrade,
+          } = camposDoFormularioDoProduto(atual);
+          // A junção abaixo mantém o preço próprio que ela editou mesmo quando
+          // outro aparelho gravou outro: o segundo salvar o gravaria por cima sem
+          // ela ver. Confirma antes, também quando ela só mexeu na grade.
+          const precosDaGrade = precosDaGradeEmConflito(
+            formData.variants,
+            initialData.variants,
+            variants,
+          );
+          // Na recuperação do estoque, pode usar a versão que recarregou o
+          // estoque se os três preços que a lojista viu ao abrir ainda valem.
+          // Uma recusa de preço por si só não revalida a edição.
+          if (
+            (conferiaPrecoComGrade && atual.updatedAt) ||
+            precosDaGrade.length > 0
+          ) {
+            setConflitoDePrecosComGrade({
+              price,
+              costPrice,
+              originalPrice,
+              updatedAt: atual.updatedAt,
+              grade: precosDaGrade,
+            });
+          } else if (
+            !conferiaPrecoComGrade &&
+            estoqueDoProdutoFoiMexido(formData, initialData) &&
+            price === initialData.price &&
+            costPrice === initialData.costPrice &&
+            originalPrice === initialData.originalPrice
+          ) {
+            versaoDosPrecosRef.current = atual.updatedAt;
+          }
+          // Troca o produto-base: o efeito do rascunho rodaria de novo e
+          // ofereceria restaurar o que a lojista já tem na tela.
+          pularOfertaDeRascunhoRef.current = true;
+          // As fotos seguem o mesmo caminho do estoque: o produto-base passa a ser
+          // o do banco de agora, e o formulário junta a lista dela com a do outro
+          // aparelho (ver `fotosAposConflito`).
+          const images = fotosAposConflito(
+            formData.images,
+            initialData.images,
+            fotosDoBanco,
+          );
+          setCurrentProduct(atual);
+          setInitialData({
+            ...initialData,
+            stock,
+            variants,
+            images: fotosDoBanco,
           });
-        } else if (
-          !conferiaPrecoComGrade &&
-          estoqueDoProdutoFoiMexido(formData, initialData) &&
-          price === initialData.price &&
-          costPrice === initialData.costPrice &&
-          originalPrice === initialData.originalPrice
-        ) {
-          versaoDosPrecosRef.current = atual.updatedAt;
-        }
-        // Troca o produto-base: o efeito do rascunho rodaria de novo e
-        // ofereceria restaurar o que a lojista já tem na tela.
-        pularOfertaDeRascunhoRef.current = true;
-        // As fotos seguem o mesmo caminho do estoque: o produto-base passa a ser
-        // o do banco de agora, e o formulário junta a lista dela com a do outro
-        // aparelho (ver `fotosAposConflito`).
-        const images = fotosAposConflito(
-          formData.images,
-          initialData.images,
-          fotosDoBanco,
-        );
-        setCurrentProduct(atual);
-        setInitialData({
-          ...initialData,
-          stock,
-          variants,
-          images: fotosDoBanco,
-        });
-        // Variação que OUTRO aparelho criou nesse meio-tempo volta ao
-        // formulário (a menos que a lojista a tenha excluído aqui). Se ficasse
-        // de fora, "base − formulário" deixaria de ser só o que ela excluiu, e
-        // o rascunho gravado a seguir faria Restaurar + Salvar apagá-la
-        // (ver `variacoesExcluidasNoRascunho`).
-        const idsNoFormulario = new Set(formData.variants.map((v) => v.id));
-        // A excluída aqui que o outro aparelho MEXEU (ligou, mudou estoque...)
-        // sai da fila e volta à lista com os dados novos: com a base já em
-        // dia, o próximo Salvar a apagaria sem a lojista ter visto a mudança.
-        // A que ninguém mexeu segue na fila (exclusão intencional).
-        const aberturaPorId = new Map(
-          initialData.variants.map((v) => [v.id, v]),
-        );
-        const voltaramDaExclusao = variants.filter((hoje) => {
-          const antes = aberturaPorId.get(hoje.id);
-          return (
-            deletedVariantIds.includes(hoje.id) &&
-            antes !== undefined &&
-            variacaoMudou(hoje, antes)
+          // Variação que OUTRO aparelho criou nesse meio-tempo volta ao
+          // formulário (a menos que a lojista a tenha excluído aqui). Se ficasse
+          // de fora, "base − formulário" deixaria de ser só o que ela excluiu, e
+          // o rascunho gravado a seguir faria Restaurar + Salvar apagá-la
+          // (ver `variacoesExcluidasNoRascunho`).
+          const idsNoFormulario = new Set(formData.variants.map((v) => v.id));
+          // A excluída aqui que o outro aparelho MEXEU (ligou, mudou estoque...)
+          // sai da fila e volta à lista com os dados novos: com a base já em
+          // dia, o próximo Salvar a apagaria sem a lojista ter visto a mudança.
+          // A que ninguém mexeu segue na fila (exclusão intencional).
+          const aberturaPorId = new Map(
+            initialData.variants.map((v) => [v.id, v]),
           );
-        });
-        const idsQueVoltaram = new Set(voltaramDaExclusao.map((v) => v.id));
-        if (idsQueVoltaram.size > 0) {
-          setDeletedVariantIds((fila) =>
-            fila.filter((id) => !idsQueVoltaram.has(id)),
+          const voltaramDaExclusao = variants.filter((hoje) => {
+            const antes = aberturaPorId.get(hoje.id);
+            return (
+              deletedVariantIds.includes(hoje.id) &&
+              antes !== undefined &&
+              variacaoMudou(hoje, antes)
+            );
+          });
+          const idsQueVoltaram = new Set(voltaramDaExclusao.map((v) => v.id));
+          if (idsQueVoltaram.size > 0) {
+            setDeletedVariantIds((fila) =>
+              fila.filter((id) => !idsQueVoltaram.has(id)),
+            );
+          }
+          const idsExcluidosAqui = new Set(
+            deletedVariantIds.filter((id) => !idsQueVoltaram.has(id)),
           );
+          const gradeMesclada = variacoesAposConflito(
+            formData.variants,
+            initialData.variants,
+            variants,
+            estoqueQueAPrimeiraVariacaoHerda({ stock, variants }),
+          );
+          const mescladasPorId = new Map(gradeMesclada.map((v) => [v.id, v]));
+          const criadasEmOutroAparelho = variants
+            .filter(
+              (v) => !idsNoFormulario.has(v.id) && !idsExcluidosAqui.has(v.id),
+            )
+            // A nova pode trazer o preço digitado que precisa de confirmação.
+            .map((v) => mescladasPorId.get(v.id) ?? v);
+          // A troca já está no banco. A junção não a refaz; só resta avisar
+          // quando a antiga foi guardada para os pedidos.
+          const trocasJaFeitas = trocasJaGravadasNoBanco(
+            formData.variants,
+            initialData.variants,
+            variants,
+          );
+          const gradeRecarregada = juntarVariacoesDeOutroAparelho(
+            // As novas do banco entram pelo juntador para manter a conferência
+            // de combinação repetida e respeitar as exclusões feitas aqui.
+            gradeMesclada.filter((v) => idsNoFormulario.has(v.id)),
+            criadasEmOutroAparelho,
+          );
+          setFormData(
+            formComVariacoes(
+              { ...formData, stock, variants, images },
+              gradeRecarregada.variants,
+            ),
+          );
+          if (gradeRecarregada.repetidas) {
+            toast.warning(AVISO_COMBINACAO_JA_CRIADA);
+          }
+          const avisoDasVoltadas =
+            avisoDeVariacoesAlteradasEmOutroAparelho(voltaramDaExclusao);
+          if (avisoDasVoltadas) toast.warning(avisoDasVoltadas);
+          for (const feita of trocasJaFeitas) {
+            toast.warning(fraseDaTrocaGuardada(feita), { duration: 15000 });
+          }
         }
-        const idsExcluidosAqui = new Set(
-          deletedVariantIds.filter((id) => !idsQueVoltaram.has(id)),
-        );
-        const gradeMesclada = variacoesAposConflito(
-          formData.variants,
-          initialData.variants,
-          variants,
-          estoqueQueAPrimeiraVariacaoHerda({ stock, variants }),
-        );
-        const mescladasPorId = new Map(gradeMesclada.map((v) => [v.id, v]));
-        const criadasEmOutroAparelho = variants
-          .filter(
-            (v) => !idsNoFormulario.has(v.id) && !idsExcluidosAqui.has(v.id),
-          )
-          // A nova pode trazer o preço digitado que precisa de confirmação.
-          .map((v) => mescladasPorId.get(v.id) ?? v);
-        // A troca já está no banco. A junção não a refaz; só resta avisar
-        // quando a antiga foi guardada para os pedidos.
-        const trocasJaFeitas = trocasJaGravadasNoBanco(
-          formData.variants,
-          initialData.variants,
-          variants,
-        );
-        const gradeRecarregada = juntarVariacoesDeOutroAparelho(
-          // As novas do banco entram pelo juntador para manter a conferência
-          // de combinação repetida e respeitar as exclusões feitas aqui.
-          gradeMesclada.filter((v) => idsNoFormulario.has(v.id)),
-          criadasEmOutroAparelho,
-        );
-        setFormData(
-          formComVariacoes(
-            { ...formData, stock, variants, images },
-            gradeRecarregada.variants,
-          ),
-        );
-        if (gradeRecarregada.repetidas) {
-          toast.warning(AVISO_COMBINACAO_JA_CRIADA);
-        }
-        const avisoDasVoltadas =
-          avisoDeVariacoesAlteradasEmOutroAparelho(voltaramDaExclusao);
-        if (avisoDasVoltadas) toast.warning(avisoDasVoltadas);
-        for (const feita of trocasJaFeitas) {
-          toast.warning(fraseDaTrocaGuardada(feita), { duration: 15000 });
-        }
+        setIsSubmitting(false);
+        console.error("Erro ao salvar produto:", error);
+        // Laudo 0109 (A12): o toast ficou no hook (useProducts traduz o erro
+        // com mensagemAmigavelErroProduto e já avisou) — a tela não repete
+        // com um aviso genérico por cima (era o "dois toasts empilhados").
+      } finally {
+        fim();
       }
-      setIsSubmitting(false);
-      console.error("Erro ao salvar produto:", error);
-      // Laudo 0109 (A12): o toast ficou no hook (useProducts traduz o erro
-      // com mensagemAmigavelErroProduto e já avisou) — a tela não repete
-      // com um aviso genérico por cima (era o "dois toasts empilhados").
     } finally {
-      fim();
+      if (!salvouComSucesso) {
+        salvandoProdutoRef.current = false;
+        if (montadoRef.current) setIsSubmitting(false);
+      }
     }
   };
 

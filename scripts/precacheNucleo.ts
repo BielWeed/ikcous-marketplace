@@ -67,7 +67,6 @@ export const ROTAS_DA_LOJA: readonly string[] = [
   "src/views/customer/HomeView.tsx",
   "src/views/customer/NotificationsView.tsx",
   "src/views/customer/OrderDetailsView.tsx",
-  "src/views/customer/OrderSuccessView.tsx",
   "src/views/customer/PoliticaDaLojaView.tsx",
   "src/views/customer/ProductView.tsx",
   "src/views/customer/ProfileView.tsx",
