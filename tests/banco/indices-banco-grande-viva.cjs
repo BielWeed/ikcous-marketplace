@@ -351,24 +351,35 @@ provar(
     const mutantesMig = [
       {
         nome: "devolucoes sem INCLUDE",
-        de: "ON public.devolucoes (order_id) INCLUDE (valor_reembolso)",
-        para: "ON public.devolucoes (order_id)",
+        de: "CREATE INDEX IF NOT EXISTS idx_devolucoes_reembolso_manual_concluida\n  ON public.devolucoes (order_id) INCLUDE (valor_reembolso)",
+        para: "CREATE INDEX IF NOT EXISTS idx_devolucoes_reembolso_manual_concluida\n  ON public.devolucoes (order_id)",
         erro: /B2_POSVOO_DIVERGENTE: public\.idx_devolucoes_reembolso_manual_concluida/,
       },
       {
         nome: "historico sem NULLS LAST",
-        de: "ON public.marketplace_order_history (order_id, created_at DESC NULLS LAST)",
-        para: "ON public.marketplace_order_history (order_id, created_at DESC)",
+        de: "CREATE INDEX IF NOT EXISTS idx_order_history_cancelado_por_pedido\n  ON public.marketplace_order_history (order_id, created_at DESC NULLS LAST)",
+        para: "CREATE INDEX IF NOT EXISTS idx_order_history_cancelado_por_pedido\n  ON public.marketplace_order_history (order_id, created_at DESC)",
         erro: /B2_POSVOO_DIVERGENTE: public\.idx_order_history_cancelado_por_pedido/,
       },
       {
         nome: "CONCURRENTLY proibido em transacao",
-        de: "CREATE INDEX IF NOT EXISTS idx_reviews_status_pendente",
-        para: "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_reviews_status_pendente",
+        de: "CREATE INDEX IF NOT EXISTS idx_reviews_status_pendente\n  ON public.reviews (created_at DESC)",
+        para: "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_reviews_status_pendente\n  ON public.reviews (created_at DESC)",
         erro: { code: "25001" },
       },
     ];
     for (const m of mutantesMig) {
+      assert.equal(
+        MIGRATION.split(m.de).length - 1,
+        1,
+        `${m.nome}: deve atingir exatamente 1 ocorrencia na DDL`,
+      );
+      const pos = MIGRATION.indexOf(m.de);
+      assert.equal(
+        pos === 0 || MIGRATION.slice(pos - 1, pos) === "\n",
+        true,
+        `${m.nome}: ocorrencia deve comecar na coluna 1 da DDL (fora de comentario)`,
+      );
       const mut = MIGRATION.replace(m.de, () => m.para);
       assert.notEqual(mut, MIGRATION, m.nome);
       await emTransacao(c, async () => {
