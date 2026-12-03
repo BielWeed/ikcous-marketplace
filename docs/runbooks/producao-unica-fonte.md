@@ -3131,6 +3131,23 @@ O cadastro de UMA vez, na entrada do cliente:
   (`migrationsForaDaRelease`) ate a lojista corrigir o valor. Os mesmos alvos e parametros da 45m, uma loja por
   execucao. So contagens, nenhum dado de linha. Nao e portao.
 
+## Dinheiro aprovado no Mercado Pago que o app nao conhece (`20261701000000`)
+
+- **O que e:** a migration `20261701000000` cria a tabela fechada `pagamentos_sem_registro` (uma linha por cobranca do
+  Mercado Pago, chave `mp_id`; sem dado de cliente) e a porta `anotar_pagamento_sem_registro`, que so o `service_role`
+  executa. Aditiva: so objetos novos, a tabela nasce vazia. A tabela guarda o que as edges `webhook-mercadopago` e
+  `reconciliar-pagamentos` viram e o app nao tinha (pagamento aprovado sem pedido, sem a cobranca gravada, ainda nao
+  confirmado ou em pedido encerrado, e devolucao desconhecida). Ela so ANOTA: nada confirma, cria, cancela ou devolve.
+- **Ordem:** o banco de cada loja ANTES das edges do PR #2428 (ficha `252b` positiva, apply pelo
+  `aplicar-migrations.yml`, ficha `252a` positiva). Ao contrario nada quebra: a edge que chama a porta ausente recebe
+  `PGRST202`, loga so o codigo e responde como antes.
+- **Ler as pendencias (somente leitura, so com o papel dono, no editor SQL do projeto; nenhum papel de aplicacao le a tabela):**
+  `SELECT tipo, mp_id, pedido_id, valor, vezes, primeira_vez_em FROM public.pagamentos_sem_registro WHERE resolvida_em IS NULL ORDER BY primeira_vez_em;`
+  Cada linha pede CONFERENCIA no painel do Mercado Pago (pode ser de outro canal da mesma conta); a linha nao prova que o
+  dinheiro e desta loja nem pede nenhuma acao automatica.
+- **Rollback:** o comum (`rollback-manual-20261701000000_...`) tira so a funcao e mantem a tabela e as anotacoes. O
+  destrutivo apaga a tabela: so com o dono, so depois do comum, e RECUSA com pendencia aberta (`resolvida_em` nulo).
+
 ## Fora da release, de proposito
 
 - `20261201000000` so entra depois das edges novas e de >= 15 min de escoamento com 1 ciclo do

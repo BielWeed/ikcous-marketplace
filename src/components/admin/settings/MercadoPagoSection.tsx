@@ -470,6 +470,12 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
   // `geracaoDaConfigRef` no StoreContext.
   const geracaoRef = useRef(0);
 
+  // Trava síncrona compartilhada entre salvar, testarConexao e
+  // pausarOuRetomar: fecha cliques simultâneos no mesmo tick antes de o React
+  // re-renderizar os estados `salvando`/`testando`/`alternandoPix`. Só liga
+  // após todos os early returns de validação e sempre solta no `finally`.
+  const operacaoEmVooRef = useRef(false);
+
   const ler = useCallback(async () => {
     geracaoRef.current += 1;
     setCarregando(true);
@@ -549,14 +555,22 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
 
   const salvar = async () => {
     if (troca.travado) return;
+    // Não salva no meio de outra operação (salvar/testar/pausar/retomar).
+    if (
+      operacaoEmVooRef.current ||
+      salvando ||
+      testando ||
+      alternandoPix ||
+      carregando
+    ) {
+      return;
+    }
     if (isOffline) {
       toast.error("Sem conexão com a internet", {
         description: "Você precisa estar online para salvar.",
       });
       return;
     }
-    // Não salva no meio de um pausar/retomar (as duas gravações correm juntas).
-    if (salvando || alternandoPix) return;
     const chavePublica = publicKey.trim();
     const tokenSecreto = accessToken.trim();
     if (!chavePublica) {
@@ -578,10 +592,11 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
       return;
     }
 
+    operacaoEmVooRef.current = true;
     geracaoRef.current += 1;
     setSalvando(true);
-    haptic.medium();
     try {
+      haptic.medium();
       // Segredo vazio NÃO vai na carga: servidor interpreta ausência como
       // "mantém a salva" — o campo vazio nunca apaga chave de verdade.
       const corpo: Record<string, unknown> = {
@@ -637,6 +652,7 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
       );
       if (err instanceof PrazoEsgotado) void reler();
     } finally {
+      operacaoEmVooRef.current = false;
       setSalvando(false);
     }
   };
@@ -675,16 +691,26 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
   };
 
   const testarConexao = async () => {
+    if (
+      operacaoEmVooRef.current ||
+      testando ||
+      salvando ||
+      alternandoPix ||
+      carregando
+    ) {
+      return;
+    }
     if (isOffline) {
       toast.error("Sem conexão com a internet");
       return;
     }
-    if (testando || alternandoPix || dirty || !config.configurado) return;
+    if (dirty || !config.configurado) return;
 
+    operacaoEmVooRef.current = true;
     geracaoRef.current += 1;
     setTestando(true);
-    haptic.light();
     try {
+      haptic.light();
       const { data, error } = await chamarEdge(
         { acao: "testar" },
         PRAZO_DE_GRAVAR_MS,
@@ -732,6 +758,7 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
       );
       if (err instanceof PrazoEsgotado) void reler();
     } finally {
+      operacaoEmVooRef.current = false;
       setTestando(false);
     }
   };
@@ -743,6 +770,17 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
    * estiver inteira — o recado dele vai para a tela como veio.
    */
   const pausarOuRetomar = async (retomar: boolean) => {
+    // Nunca pausa/retoma no meio de um teste ou de um salvar: as gravações
+    // do servidor correm juntas, e a pausa perderia a corrida.
+    if (
+      operacaoEmVooRef.current ||
+      alternandoPix ||
+      carregando ||
+      testando ||
+      salvando
+    ) {
+      return;
+    }
     if (isOffline) {
       toast.error("Sem conexão com a internet", {
         description:
@@ -750,17 +788,15 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
       });
       return;
     }
-    // Nunca pausa/retoma no meio de um teste ou de um salvar: as gravações
-    // do servidor correm juntas, e a pausa perderia a corrida.
-    if (alternandoPix || carregando || testando || salvando) return;
 
+    operacaoEmVooRef.current = true;
     geracaoRef.current += 1;
     setAlternandoPix(true);
     setAvisoPix(null);
     setEcoDaVitrine(false);
     setConfirmandoPausa(false);
-    haptic.medium();
     try {
+      haptic.medium();
       const { data, error } = await chamarEdge(
         { acao: retomar ? "ligar_pix" : "desligar_pix" },
         PRAZO_DE_GRAVAR_MS,
@@ -781,6 +817,7 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
       );
       if (err instanceof PrazoEsgotado) void reler();
     } finally {
+      operacaoEmVooRef.current = false;
       setAlternandoPix(false);
     }
   };
@@ -793,6 +830,15 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
    * sempre. O aviso nunca bloqueia — pausar é o lado seguro.
    */
   const pedirPausa = () => {
+    if (
+      operacaoEmVooRef.current ||
+      alternandoPix ||
+      carregando ||
+      testando ||
+      salvando
+    ) {
+      return;
+    }
     if (transportadoraVende) {
       setConfirmandoPausa(true);
       return;
@@ -947,6 +993,7 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
   // e o do aviso âmbar): testar coisa diferente do que está salvo enganaria.
   const testeBloqueado =
     testando ||
+    salvando ||
     carregando ||
     isOffline ||
     alternandoPix ||
@@ -1242,6 +1289,7 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
                 type="button"
                 disabled={
                   salvando ||
+                  testando ||
                   carregando ||
                   isOffline ||
                   alternandoPix ||

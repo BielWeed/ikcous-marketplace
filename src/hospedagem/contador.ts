@@ -12,6 +12,7 @@
 //
 // PRIVACIDADE: a saida e' so o canal (uma de 4 classes de pessoa, ou `previa`).
 // Nunca o hostname do referer, nunca o user-agent, nunca a URL.
+import { cabecalhosPostgrest } from "./cabecalhosPostgrest";
 
 export type CanalDePessoa =
   | "direto"
@@ -272,6 +273,9 @@ export async function registrarEntrada(
       if (relogio() < silenciadoAte) return;
       deps.silencio.delete(conexao.supabaseUrl);
     }
+    const cabecalhos = cabecalhosPostgrest(conexao.publishableKey, {
+      "content-type": "application/json",
+    });
     // A corrida (e nao so o `signal`) garante o prazo mesmo se o `fetch` ignorar
     // o aborto: a promessa devolvida resolve em 1,5 s de qualquer jeito.
     const prazo = new Promise<null>((resolver) => {
@@ -285,11 +289,7 @@ export async function registrarEntrada(
       resposta = await Promise.race([
         deps.fetchImpl(`${conexao.supabaseUrl}/rest/v1/rpc/contar_entrada`, {
           method: "POST",
-          headers: {
-            "content-type": "application/json",
-            apikey: conexao.publishableKey,
-            Authorization: `Bearer ${conexao.publishableKey}`,
-          },
+          headers: cabecalhos,
           body: JSON.stringify({ p_canal: canal }),
           signal: controller.signal,
           redirect: "error",

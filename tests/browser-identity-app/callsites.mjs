@@ -100,7 +100,8 @@ export function readCallsites(workerCode, entryCode) {
   );
   for (const matches of branches.values())
     assert.equal(matches.length, 1, "UNIQUE_SW_FETCH_BRANCH");
-  const warmers = [];
+  const warmMessages = [];
+  const clientWarmedCaches = [];
   visit(
     parse(entryCode, {
       ecmaVersion: "latest",
@@ -109,97 +110,40 @@ export function readCallsites(workerCode, entryCode) {
     }),
     (node, ancestors) => {
       if (
-        !call(node, "catch") ||
-        node.arguments.length !== 1 ||
-        node.arguments[0].type !== "ArrowFunctionExpression" ||
-        node.arguments[0].params.length ||
-        !literal(node.arguments[0].body, null) ||
-        !call(node.callee.object, "then")
-      )
-        return;
-      const then = node.callee.object;
-      const fetch = then.callee.object;
+        call(node, "open") &&
+        node.callee.object.type === "Identifier" &&
+        node.callee.object.name === "caches" &&
+        literal(node.arguments[0], "warmed-routes")
+      ) {
+        clientWarmedCaches.push(location(node));
+      }
       if (
-        !isFetch(fetch) ||
-        fetch.arguments.length !== 2 ||
-        !call(fetch.arguments[0], "toString") ||
-        fetch.arguments[0].arguments.length ||
-        fetch.arguments[1].type !== "ObjectExpression" ||
-        fetch.arguments[1].properties.length !== 1 ||
-        !property(fetch.arguments[1].properties[0], "cache", "reload")
+        !call(node, "postMessage") ||
+        node.arguments.length !== 1 ||
+        node.arguments[0].type !== "ObjectExpression" ||
+        !node.arguments[0].properties.some((q) =>
+          property(q, "type", "WARM_CACHE"),
+        )
       )
         return;
-      const handler = then.arguments[0];
-      if (then.arguments.length !== 1 || handler?.params?.length !== 1) return;
-      const response = handler.params[0].name;
       const owner = ancestors.findLast(
         (n) =>
           [
             "ArrowFunctionExpression",
             "FunctionExpression",
             "FunctionDeclaration",
-          ].includes(n.type) &&
-          n.async &&
-          contains(
-            n.body,
-            (p) =>
-              call(p, "postMessage") &&
-              p.start < fetch.start &&
-              p.arguments.length === 1 &&
-              p.arguments[0].type === "ObjectExpression" &&
-              p.arguments[0].properties.some((q) =>
-                property(q, "type", "WARM_CACHE"),
-              ),
-          ),
+          ].includes(n.type) && n.async,
       );
       if (!owner) return;
-      const cacheBindings = [];
-      visit(owner.body, (n) => {
-        const value =
-          n.type === "VariableDeclarator" && n.init?.type === "AwaitExpression"
-            ? n.init.argument
-            : null;
-        if (
-          n.id?.type === "Identifier" &&
-          call(value, "open") &&
-          value.callee.object.name === "caches" &&
-          n.start < fetch.start &&
-          literal(value.arguments[0], "warmed-routes")
-        )
-          cacheBindings.push(n.id.name);
-      });
-      if (cacheBindings.length !== 1) return;
-      const guardedPut = contains(handler.body, (n) => {
-        const condition =
-          n.type === "IfStatement"
-            ? n.test
-            : n.type === "LogicalExpression" && n.operator === "&&"
-              ? n.left
-              : null;
-        const consequent = n.type === "IfStatement" ? n.consequent : n.right;
-        return (
-          member(condition, "ok") &&
-          condition.object.name === response &&
-          contains(
-            consequent,
-            (p) =>
-              call(p, "put") &&
-              p.callee.object.name === cacheBindings[0] &&
-              p.arguments.length === 2 &&
-              p.arguments[1].type === "Identifier" &&
-              p.arguments[1].name === response,
-          )
-        );
-      });
-      if (!guardedPut) return;
-      warmers.push(location(fetch));
+      warmMessages.push(location(node));
     },
   );
-  assert.equal(warmers.length, 1, "UNIQUE_WARM_CACHE_FETCH");
+  assert.equal(warmMessages.length, 1, "UNIQUE_WARM_CACHE_MESSAGE");
+  assert.equal(clientWarmedCaches.length, 0, "FORBIDDEN_CLIENT_WARMED_ROUTES");
   return {
     logo: branches.get("[SW] Supabase image fetch failed:")[0],
     root: branches.get("[SW] Fetch failed for:")[0],
-    warmer: warmers[0],
+    warmer: null,
   };
 }
 
@@ -232,10 +176,12 @@ export async function artifactCallsites(artifact, origin) {
       logo: { url: `${origin}/sw.js`, ...result.logo },
       root: { url: `${origin}/sw.js`, ...result.root },
     },
-    warmer: {
-      url: `${origin}/${entries[0]}`,
-      sha256: hash(entry),
-      ...result.warmer,
-    },
+    warmer: result.warmer
+      ? {
+          url: `${origin}/${entries[0]}`,
+          sha256: hash(entry),
+          ...result.warmer,
+        }
+      : null,
   };
 }

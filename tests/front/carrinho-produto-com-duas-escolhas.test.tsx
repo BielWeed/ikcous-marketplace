@@ -646,9 +646,9 @@ describe("escolhas do item: chave, estoque, assinatura e observação do pedido"
         [{ ...outra([M], 2), product: { ...p, id: "p2" } }],
       ),
     ).toBe(4);
-    // Sem variação (ou com id desconhecido): o estoque do produto.
+    // Sem variação: estoque do produto. Com grade e id desconhecido: 0.
     expect(estoqueDaLinha(p)).toBe(p.stock);
-    expect(estoqueDaLinha(p, "id-que-nao-existe")).toBe(p.stock);
+    expect(estoqueDaLinha(p, "id-que-nao-existe")).toBe(0);
   });
 
   it("a assinatura de idempotência separa Azul-P de Azul-M (senão a retentativa devolve o pedido da outra)", () => {

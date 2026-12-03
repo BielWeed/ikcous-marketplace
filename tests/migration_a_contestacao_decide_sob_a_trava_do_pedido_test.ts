@@ -801,6 +801,8 @@ Deno.test("rpc-ci: no job do dinheiro TODAS as provas rodam mesmo depois de uma 
     "tests/banco/o-comprovante-nao-gasta-a-cota-do-codigo-viva.cjs",
     // 20261700000000: o teto diario do comprovante da loja vem de uma funcao so e a lojista e avisada.
     "tests/banco/o-comprovante-aguenta-o-dia-forte-viva.cjs",
+    // 20261701000000: o dinheiro sem registro fica anotado (tabela fechada + porta so do service_role; nova/repetida, recusas, duas conexoes, reaplicar, rollbacks, pre-voo, mutantes e fichas 252a/252b).
+    "tests/banco/o-dinheiro-sem-registro-fica-anotado-viva.cjs",
     // 20261673000000: primeiro código, tetos mantidos e portão 226a/226b.
     "tests/banco/primeiro-codigo-do-pedido-viva.cjs",
     "tests/banco/origem-da-devolucao-viva.cjs",

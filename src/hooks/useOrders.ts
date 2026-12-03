@@ -655,14 +655,38 @@ export function mesclarFilaOfflineAposPassada(
 // sob um Web Lock por dono da fila (`comTravaEntreAbas`): a aba que não o
 // consegue sai sem avisar — a passada em curso já leva a fila inteira, e a
 // segunda passada (item que entrou durante a primeira) acontece DENTRO do mesmo
-// lock. O que entrar durante a segunda agenda outra rodada. O lock vence em
-// `PRAZO_DA_TRAVA_DA_FILA_MS` (2 min): a RPC e a releitura
-// daqui não têm prazo próprio, e uma passada pendurada não pode segurar a fila
-// de TODAS as abas do usuário (depois do prazo, raras vezes, duas passadas
-// coexistem — `avancar_status_do_pedido` com `p_status_esperado` deixa só uma
-// valer). Sem `navigator.locks`, vale só a passada em voo da aba.
-let sincronizacaoEmVoo: { userId: string; promise: Promise<boolean> } | null =
-  null;
+// lock. O que entrar durante a segunda agenda outra rodada. A sessão, a
+// releitura e as RPCs têm prazo próprio (`aguardarComPrazo`), e uma fila longa
+// para cooperativamente antes do vencimento da trava salvando o progresso para
+// a próxima rodada. O lock de `PRAZO_DA_TRAVA_DA_FILA_MS` (2 min) segue como
+// teto de segurança caso uma operação isolada cruze o prazo (nesse caso, raras
+// vezes, duas passadas coexistem — `avancar_status_do_pedido` com
+// `p_status_esperado` deixa só uma valer). Sem `navigator.locks`, vale só a
+// passada em voo da aba.
+const MARGEM_PARADA_COOPERATIVA_MS = 30_000;
+
+type ControleDaTravaDaFila = {
+  ativa: () => boolean;
+  substituida: () => boolean;
+  tempoRestanteMs: () => number;
+};
+
+const CONTROLE_DA_TRAVA_SEMPRE_ATIVO: ControleDaTravaDaFila = {
+  ativa: () => true,
+  substituida: () => false,
+  tempoRestanteMs: () => PRAZO_DA_TRAVA_DA_FILA_MS,
+};
+
+let sincronizacaoEmVoo: {
+  userId: string;
+  desde: number;
+  promise: Promise<boolean>;
+} | null = null;
+
+// Passada efetivamente em EXECUÇÃO por dono (preenchida dentro do callback do
+// lock, não na fila de espera): evita que uma troca rápida `A -> B -> A`
+// invalide a passada saudável de `A` enquanto `A2` ainda espera atrás de `B`.
+const passadaEmExecucaoPorUsuario = new Map<string, { desde: number }>();
 
 // Mudanças da fila cujo aviso à cliente já saiu nesta aba (dono, pedido,
 // carimbo e destino do item). A garantia principal é do banco: a gravação
@@ -677,27 +701,74 @@ function syncOfflineOrderUpdates(
   silenciosa = false,
   agendarContinuacao?: () => void,
 ): Promise<boolean> {
-  if (sincronizacaoEmVoo?.userId === userId) return sincronizacaoEmVoo.promise;
-  const anterior = sincronizacaoEmVoo?.promise.catch(() => false);
+  const agora = Date.now();
+  const emVooAtiva =
+    sincronizacaoEmVoo !== null &&
+    agora - sincronizacaoEmVoo.desde < PRAZO_DA_TRAVA_DA_FILA_MS
+      ? sincronizacaoEmVoo
+      : null;
+  if (emVooAtiva?.userId === userId) return emVooAtiva.promise;
+  const restanteAnterior = emVooAtiva
+    ? Math.max(0, PRAZO_DA_TRAVA_DA_FILA_MS - (agora - emVooAtiva.desde))
+    : 0;
+  const anterior = emVooAtiva
+    ? aguardarComPrazo(
+        emVooAtiva.promise.catch(() => false),
+        restanteAnterior,
+        () => erroDeConsultaSemResposta(),
+      ).catch(() => false)
+    : undefined;
+  const entrada: {
+    userId: string;
+    desde: number;
+    promise: Promise<boolean>;
+  } = {
+    userId,
+    desde: agora,
+    promise: Promise.resolve(false),
+  };
+  sincronizacaoEmVoo = entrada;
   const passada = () =>
     comTravaEntreAbas(
       `ikcous-fila-pedidos:${userId}`,
       false,
-      () =>
-        processarFilaOfflineDePedidos(
-          userId,
-          false,
-          silenciosa,
-          agendarContinuacao,
-        ),
+      async () => {
+        const inicio = Date.now();
+        entrada.desde = inicio;
+        const minhaMarca = { desde: inicio };
+        passadaEmExecucaoPorUsuario.set(userId, minhaMarca);
+        const controleDaTrava: ControleDaTravaDaFila = {
+          ativa: () =>
+            passadaEmExecucaoPorUsuario.get(userId) === minhaMarca &&
+            Date.now() - inicio < PRAZO_DA_TRAVA_DA_FILA_MS,
+          substituida: () =>
+            passadaEmExecucaoPorUsuario.get(userId) !== minhaMarca,
+          tempoRestanteMs: () =>
+            PRAZO_DA_TRAVA_DA_FILA_MS - (Date.now() - inicio),
+        };
+        try {
+          return await processarFilaOfflineDePedidos(
+            userId,
+            false,
+            silenciosa,
+            agendarContinuacao,
+            undefined,
+            controleDaTrava,
+          );
+        } finally {
+          if (passadaEmExecucaoPorUsuario.get(userId) === minhaMarca) {
+            passadaEmExecucaoPorUsuario.delete(userId);
+          }
+        }
+      },
       PRAZO_DA_TRAVA_DA_FILA_MS,
     );
   const promise: Promise<boolean> = (
     anterior ? anterior.then(passada) : passada()
   ).finally(() => {
-    if (sincronizacaoEmVoo?.promise === promise) sincronizacaoEmVoo = null;
+    if (sincronizacaoEmVoo === entrada) sincronizacaoEmVoo = null;
   });
-  sincronizacaoEmVoo = { userId, promise };
+  entrada.promise = promise;
   return promise;
 }
 
@@ -730,15 +801,34 @@ async function processarFilaOfflineDePedidos(
   silenciosa = false,
   agendarContinuacao?: () => void,
   falhasAdiadas?: ReadonlyMap<string, number>,
+  controleDaTrava: ControleDaTravaDaFila = CONTROLE_DA_TRAVA_SEMPRE_ATIVO,
 ): Promise<boolean> {
   const chaveDaFila = chaveDoUsuario(CHAVE_BASE_DA_FILA_DE_PEDIDOS, userId);
-  if (!segundaPassada) paradasPelaRede.delete(chaveDaFila);
-  falhasPassageirasDaFila.delete(chaveDaFila);
+  if (!segundaPassada) {
+    paradasPelaRede.delete(chaveDaFila);
+    falhasPassageirasDaFila.delete(chaveDaFila);
+  }
   if (typeof window === "undefined" || !navigator.onLine) return false;
   // Declarado fora do try: se o storage falhar na ESCRITA, depois das RPCs, o
   // catch precisa resolver ESTE toast em vez de deixá-lo "Sincronizando…".
   let toastId: string | number | undefined;
-  const paradaPelaRedeNaSessao = () => paradasPelaRede.add(chaveDaFila);
+  let concluida = false;
+  const passadaAindaAtiva = controleDaTrava.ativa;
+  const paradaPelaRedeNaSessao = () => {
+    if (!concluida && passadaAindaAtiva()) paradasPelaRede.add(chaveDaFila);
+  };
+  const conferirSessaoDaFila = async () => {
+    try {
+      return await aguardarComPrazo(
+        Promise.resolve(sessaoAindaEhDoDono(userId, paradaPelaRedeNaSessao)),
+        PRAZO_DA_RELEITURA_DE_STATUS_MS,
+        () => erroDeConsultaSemResposta(),
+      );
+    } catch {
+      paradaPelaRedeNaSessao();
+      return false;
+    }
+  };
 
   try {
     // A leitura vive dentro do try: storage bloqueado (SecurityError) é
@@ -781,6 +871,8 @@ async function processarFilaOfflineDePedidos(
     let conflitosDeStatus = 0;
     let cancelamentosSemEtapa = 0;
     let interrompida = false;
+    let expirou = false;
+    let paradaCooperativa = false;
     if (!silenciosa) {
       toastId = toast.loading(
         queue.length === 1
@@ -790,6 +882,20 @@ async function processarFilaOfflineDePedidos(
     }
 
     for (const [indice, item] of queue.entries()) {
+      if (!passadaAindaAtiva()) {
+        expirou = true;
+        break;
+      }
+      if (
+        indice > 0 &&
+        controleDaTrava.tempoRestanteMs() < MARGEM_PARADA_COOPERATIVA_MS
+      ) {
+        // Para cooperativamente ainda sob a trava ativa: grava o progresso dos
+        // itens já sincronizados no storage e passa o restante à próxima rodada.
+        paradaCooperativa = true;
+        remainingQueue.push(...queue.slice(indice));
+        break;
+      }
       const { orderId, status, notes } = item;
       let esperado = item.statusEsperado;
       // Da releitura abaixo: a quem avisar quando a gravação for aceita.
@@ -816,7 +922,12 @@ async function processarFilaOfflineDePedidos(
       // conta saiu no meio da passada, a releitura (sem login) falharia e o
       // item viraria "falha transitória": aviso falso para quem vier depois.
       // Aqui a passada só encerra, sem gravar fora da fila do dono nem avisar.
-      if (!(await sessaoAindaEhDoDono(userId, paradaPelaRedeNaSessao))) {
+      const sessaoAntesDaReleitura = await conferirSessaoDaFila();
+      if (!passadaAindaAtiva()) {
+        expirou = true;
+        break;
+      }
+      if (!sessaoAntesDaReleitura) {
         interrompida = true;
         remainingQueue.push(...queue.slice(indice));
         break;
@@ -846,13 +957,24 @@ async function processarFilaOfflineDePedidos(
           // Junto da etapa vêm o dono do pedido e o retrato da retirada: é o
           // que o aviso à cliente precisa, lido do banco na hora (a tela de
           // pedidos pode nem estar aberta, nem ter este pedido carregado).
-          const { data: linhaAtual, error: erroReleitura } = await supabase
-            .from("marketplace_orders")
-            .select(
-              "status, user_id, endereco_de_retirada:customer_data->pickup_address",
-            )
-            .eq("id", orderId)
-            .single();
+          const { data: linhaAtual, error: erroReleitura } =
+            await aguardarComPrazo(
+              Promise.resolve(
+                supabase
+                  .from("marketplace_orders")
+                  .select(
+                    "status, user_id, endereco_de_retirada:customer_data->pickup_address",
+                  )
+                  .eq("id", orderId)
+                  .single(),
+              ),
+              PRAZO_DA_RELEITURA_DE_STATUS_MS,
+              () => erroDeConsultaSemResposta(),
+            );
+          if (!passadaAindaAtiva()) {
+            expirou = true;
+            break;
+          }
 
           if (erroReleitura) throw erroReleitura;
 
@@ -888,6 +1010,10 @@ async function processarFilaOfflineDePedidos(
               }) !== "",
           };
         } catch (err) {
+          if (!passadaAindaAtiva()) {
+            expirou = true;
+            break;
+          }
           // "Não sei" nunca vira "pode avançar" (mesma regra do L-9 em
           // `updateOrderStatus`): sem confirmar o status atual, o item
           // volta para a fila e tenta de novo na próxima reconexão, em vez
@@ -910,22 +1036,37 @@ async function processarFilaOfflineDePedidos(
       // meio. Se a sessão já não é a dele, o envio NÃO sai: a passada
       // encerra, o que já saiu é tirado da fila DELE (abaixo, mesma
       // mescla), o resto continua lá, e nada é gravado em outra chave.
-      if (!(await sessaoAindaEhDoDono(userId, paradaPelaRedeNaSessao))) {
+      const sessaoAntesDaRpc = await conferirSessaoDaFila();
+      if (!passadaAindaAtiva()) {
+        expirou = true;
+        break;
+      }
+      if (!sessaoAntesDaRpc) {
         interrompida = true;
         remainingQueue.push(...queue.slice(indice));
         break;
       }
 
       try {
-        const { data: linhaGravada, error } =
-          status !== "cancelled"
-            ? await supabase.rpc("avancar_status_do_pedido", {
-                p_order_id: orderId,
-                p_status_esperado: esperado as string,
-                p_new_status: status,
-                p_notes: notes || null,
-              })
-            : await cancelarPedidoDoPainel(orderId, esperado as string, notes);
+        const { data: linhaGravada, error } = await aguardarComPrazo(
+          Promise.resolve(
+            status !== "cancelled"
+              ? supabase.rpc("avancar_status_do_pedido", {
+                  p_order_id: orderId,
+                  p_status_esperado: esperado as string,
+                  p_new_status: status,
+                  p_notes: notes || null,
+                })
+              : cancelarPedidoDoPainel(orderId, esperado as string, notes),
+          ),
+          PRAZO_DO_AVANCO_DE_STATUS_MS,
+          () =>
+            erroDeConsultaSemResposta(MENSAGEM_AVANCO_DE_STATUS_SEM_RESPOSTA),
+        );
+        if (!passadaAindaAtiva()) {
+          expirou = true;
+          break;
+        }
 
         if (error) throw error;
         syncedAny = true;
@@ -956,6 +1097,10 @@ async function processarFilaOfflineDePedidos(
           );
         }
       } catch (err) {
+        if (!passadaAindaAtiva()) {
+          expirou = true;
+          break;
+        }
         if (erroDeSincronizacaoEhTerminal(err)) {
           if (
             typeof err === "object" &&
@@ -981,9 +1126,20 @@ async function processarFilaOfflineDePedidos(
       }
     }
 
+    if (expirou || !passadaAindaAtiva()) {
+      if (!controleDaTrava.substituida() && navigator.onLine) {
+        falhasPassageirasDaFila.add(chaveDaFila);
+      }
+      if (toastId !== undefined && typeof toast.dismiss === "function") {
+        toast.dismiss(toastId);
+      }
+      return false;
+    }
+
     let filaFresca: unknown = null;
     try {
-      filaFresca = JSON.parse(localStorage.getItem(chaveDaFila) ?? "null");
+      const bruto = localStorage.getItem(chaveDaFila);
+      filaFresca = bruto === null ? [] : JSON.parse(bruto);
     } catch {
       // A reserva em memória conserva as falhas se o storage foi corrompido.
     }
@@ -1009,8 +1165,12 @@ async function processarFilaOfflineDePedidos(
     const temFalhaPendente = final.some((item) =>
       aguardaRecuo(item.orderId, item.timestamp ?? Number.NEGATIVE_INFINITY),
     );
-    if (!interrompida && temFalhaPendente) {
-      falhasPassageirasDaFila.add(chaveDaFila);
+    if (!interrompida) {
+      if (temFalhaPendente) {
+        falhasPassageirasDaFila.add(chaveDaFila);
+      } else if (segundaPassada) {
+        falhasPassageirasDaFila.delete(chaveDaFila);
+      }
     }
 
     if (interrompida) {
@@ -1024,7 +1184,7 @@ async function processarFilaOfflineDePedidos(
 
     const avisoReconfirmar =
       "Não foi possível conferir a etapa de um cancelamento offline. Abra o pedido e confirme o cancelamento novamente.";
-    if (falhasTransitorias > 0) {
+    if (falhasTransitorias > 0 && temFalhaPendente) {
       toast.error(
         `Falha ao sincronizar ${pluralizar(falhasTransitorias, "alteração de pedido", "alterações de pedidos")}. Tentando novamente mais tarde.${
           descartesTerminais > 0
@@ -1045,10 +1205,18 @@ async function processarFilaOfflineDePedidos(
         { id: toastId },
       );
     } else if (final.length === 0) {
-      toast.success(
-        "Todas as atualizações de status de pedidos foram sincronizadas!",
-        { id: toastId },
-      );
+      if (syncedAny) {
+        toast.success(
+          "Todas as atualizações de status de pedidos foram sincronizadas!",
+          { id: toastId },
+        );
+      } else if (toastId !== undefined && typeof toast.dismiss === "function") {
+        toast.dismiss(toastId);
+      }
+    } else if (paradaCooperativa) {
+      if (toastId !== undefined && typeof toast.dismiss === "function") {
+        toast.dismiss(toastId);
+      }
     } else {
       toast.info(
         temFalhaPendente
@@ -1067,20 +1235,44 @@ async function processarFilaOfflineDePedidos(
       );
     });
     const filaAvancou = syncedAny || descartesTerminais > 0;
-    if (!segundaPassada && temItemNovo && navigator.onLine) {
+    if (paradaCooperativa) {
+      if (final.length > 0 && navigator.onLine) {
+        if (filaAvancou && !temFalhaPendente && agendarContinuacao) {
+          agendarContinuacao();
+        } else {
+          falhasPassageirasDaFila.add(chaveDaFila);
+        }
+      }
+      return filaAvancou;
+    }
+    if (
+      !segundaPassada &&
+      temItemNovo &&
+      navigator.onLine &&
+      controleDaTrava.tempoRestanteMs() >= MARGEM_PARADA_COOPERATIVA_MS
+    ) {
       const sincronizouNaSegunda = await processarFilaOfflineDePedidos(
         userId,
         true,
         silenciosa,
         agendarContinuacao,
         falhasDaRodada,
+        controleDaTrava,
       );
       return sincronizouNaSegunda || filaAvancou;
     }
     // Mantém o limite de duas passadas por trava. Se outra edição entrou na
-    // segunda, ela vai numa nova rodada (ou na retentativa por falha).
+    // segunda (ou não há margem segura de trava para abrir a segunda), ela vai
+    // numa nova rodada (ou na retentativa por falha).
     if (temItemNovo && !temFalhaPendente && navigator.onLine) {
-      agendarContinuacao?.();
+      if (agendarContinuacao) {
+        agendarContinuacao();
+      } else if (
+        !segundaPassada &&
+        controleDaTrava.tempoRestanteMs() < MARGEM_PARADA_COOPERATIVA_MS
+      ) {
+        falhasPassageirasDaFila.add(chaveDaFila);
+      }
     }
 
     return filaAvancou;
@@ -1090,12 +1282,18 @@ async function processarFilaOfflineDePedidos(
     // resolve-o com a falha. A fila antiga continua no storage e é refeita
     // na próxima tentativa; nunca se declara "sincronizado" nem se recarrega.
     if (toastId !== undefined) {
-      toast.error(
-        "Não foi possível salvar a fila de pedidos offline neste dispositivo. Tentando novamente mais tarde.",
-        { id: toastId },
-      );
+      if (passadaAindaAtiva()) {
+        toast.error(
+          "Não foi possível salvar a fila de pedidos offline neste dispositivo. Tentando novamente mais tarde.",
+          { id: toastId },
+        );
+      } else if (typeof toast.dismiss === "function") {
+        toast.dismiss(toastId);
+      }
     }
     return false;
+  } finally {
+    concluida = true;
   }
 }
 

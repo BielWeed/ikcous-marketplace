@@ -216,4 +216,48 @@ describe("resolverConexao — caminho (b), o ambiente do próprio projeto", () =
     );
     expect(resultado.conexao?.publishableKey).toBe("sb_publishable_do_projeto");
   });
+
+  it("remove barra(s) final(is) em IKCOUS_FROTA_URL, VITE_SUPABASE_URL (doProjeto) e hit da caderneta", async () => {
+    const urlsRecebidasPelaCaderneta: string[] = [];
+    const caderneta: ResolverLojaNaCaderneta = async (_host, url) => {
+      urlsRecebidasPelaCaderneta.push(url);
+      return {
+        tipo: "hit",
+        conexao: {
+          supabaseUrl: "https://frota-encontrou.supabase.co///",
+          publishableKey: "sb_publishable_da_frota",
+          origem: "caderneta",
+        },
+      };
+    };
+
+    const peloHit = await resolverConexao(
+      "loja-a.exemplo",
+      {
+        ...AMBIENTE_FROTA_COMPLETO,
+        IKCOUS_FROTA_URL: "https://principal.supabase.co///",
+      },
+      caderneta,
+    );
+    expect(urlsRecebidasPelaCaderneta).toEqual([
+      "https://principal.supabase.co",
+    ]);
+    expect(peloHit.conexao?.supabaseUrl).toBe(
+      "https://frota-encontrou.supabase.co",
+    );
+
+    const peloProjeto = await resolverConexao("loja-a.exemplo", {
+      VITE_SUPABASE_URL: "https://projeto-proprio.supabase.co/",
+      VITE_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_do_projeto",
+    });
+    expect(peloProjeto.conexao?.supabaseUrl).toBe(
+      "https://projeto-proprio.supabase.co",
+    );
+
+    const soBarrasNoProjeto = await resolverConexao("loja-a.exemplo", {
+      VITE_SUPABASE_URL: "///",
+      VITE_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_do_projeto",
+    });
+    expect(soBarrasNoProjeto).toEqual({ conexao: null, caderneta: "ausente" });
+  });
 });

@@ -41,14 +41,44 @@ interface EsperandoFalso {
   postMessage: ReturnType<typeof vi.fn>;
 }
 
+interface InstalandoFalso {
+  state: string;
+  addEventListener?: ReturnType<typeof vi.fn>;
+  removeEventListener?: ReturnType<typeof vi.fn>;
+}
+
 interface SwFalso {
   registro: {
     waiting: EsperandoFalso | null;
+    installing?: InstalandoFalso | null;
     update: ReturnType<typeof vi.fn>;
   };
   /** Dispara o controllerchange, como o navegador quando o novo assume. */
   assumir: () => void;
   ouvintes: Set<() => void>;
+}
+
+const PRAZO_INSTALACAO_DO_SW_MS = 4500;
+
+function criarInstalando(estadoInicial = "installing") {
+  const ouvintes = new Set<() => void>();
+  const worker: InstalandoFalso = {
+    state: estadoInicial,
+    addEventListener: vi.fn((tipo: string, fn: () => void) => {
+      if (tipo === "statechange") ouvintes.add(fn);
+    }),
+    removeEventListener: vi.fn((tipo: string, fn: () => void) => {
+      if (tipo === "statechange") ouvintes.delete(fn);
+    }),
+  };
+  return {
+    worker,
+    ouvintes,
+    mudarEstado(novoEstado: string) {
+      worker.state = novoEstado;
+      for (const fn of [...ouvintes]) fn();
+    },
+  };
 }
 
 const reloadEspiao = vi.fn();
@@ -336,5 +366,117 @@ describe("Tentar de novo — antes de recarregar, tenta o service worker novo", 
       sessionStorage.getItem("pwa_aba_falhou_recargas") ?? "{}",
     ) as { count: number };
     expect(estado.count).toBe(1);
+  });
+
+  it("update() resolve com installing: aguarda statechange para installed + waiting e envia SKIP_WAITING", async () => {
+    const instalando = criarInstalando("installing");
+    const { postMessage } = instalarSw({
+      comWaiting: false,
+      update: async () => {
+        sw.registro.installing = instalando.worker;
+      },
+    });
+
+    const tentativa = tentarDeNovoAbaQueNaoBaixou();
+    await vi.advanceTimersByTimeAsync(100);
+
+    expect(sw.registro.update).toHaveBeenCalledTimes(1);
+    expect(instalando.ouvintes.size).toBe(1);
+    expect(postMessage).not.toHaveBeenCalled();
+    expect(reloadEspiao).not.toHaveBeenCalled();
+
+    sw.registro.installing = null;
+    sw.registro.waiting = { postMessage };
+    instalando.mudarEstado("installed");
+    await vi.advanceTimersByTimeAsync(PRAZO_DA_PAGINA_SAIR_MS + 50);
+    await tentativa;
+
+    expect(instalando.ouvintes.size).toBe(0);
+    expect(postMessage).toHaveBeenCalledWith({ type: "SKIP_WAITING" });
+    expect(reloadEspiao).toHaveBeenCalledTimes(1);
+  });
+
+  it("installing vira redundant: cai imediatamente no reload seco sem esperar o timeout de 4,5s e limpa listener", async () => {
+    const instalando = criarInstalando("installing");
+    const { postMessage } = instalarSw({
+      comWaiting: false,
+      update: async () => {
+        sw.registro.installing = instalando.worker;
+      },
+    });
+
+    const tentativa = tentarDeNovoAbaQueNaoBaixou();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(instalando.ouvintes.size).toBe(1);
+    expect(reloadEspiao).not.toHaveBeenCalled();
+
+    sw.registro.installing = null;
+    instalando.mudarEstado("redundant");
+    await vi.advanceTimersByTimeAsync(50);
+
+    // Já recarregou muito antes dos 4500ms do timeout de instalação.
+    expect(instalando.ouvintes.size).toBe(0);
+    expect(postMessage).not.toHaveBeenCalled();
+    expect(reloadEspiao).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(PRAZO_DA_PAGINA_SAIR_MS + 50);
+    await tentativa;
+  });
+
+  it("installing pendurado respeita o timeout de 4,5s, limpa listener e cai no reload seco", async () => {
+    const instalando = criarInstalando("installing");
+    const { postMessage } = instalarSw({
+      comWaiting: false,
+      update: async () => {
+        sw.registro.installing = instalando.worker;
+      },
+    });
+
+    const tentativa = tentarDeNovoAbaQueNaoBaixou();
+    await vi.advanceTimersByTimeAsync(PRAZO_INSTALACAO_DO_SW_MS - 100);
+    expect(instalando.ouvintes.size).toBe(1);
+    expect(reloadEspiao).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(200);
+    expect(instalando.ouvintes.size).toBe(0);
+    expect(postMessage).not.toHaveBeenCalled();
+    expect(reloadEspiao).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(PRAZO_DA_PAGINA_SAIR_MS + 50);
+    await tentativa;
+  });
+
+  it("signal.abort() durante installing encerra imediatamente, limpa listener e NÃO ativa nem recarrega", async () => {
+    const instalando = criarInstalando("installing");
+    const { postMessage } = instalarSw({
+      comWaiting: false,
+      update: async () => {
+        sw.registro.installing = instalando.worker;
+      },
+    });
+    const controle = new AbortController();
+
+    const tentativa = tentarDeNovoAbaQueNaoBaixou(controle.signal);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(instalando.ouvintes.size).toBe(1);
+
+    controle.abort();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(instalando.ouvintes.size).toBe(0);
+
+    // Mesmo que o worker termine de instalar depois, não ativa nem recarrega.
+    sw.registro.waiting = { postMessage };
+    instalando.mudarEstado("installed");
+    await vi.advanceTimersByTimeAsync(
+      PRAZO_DA_PAGINA_SAIR_MS +
+        PRAZO_CICLO_DO_SW_MS +
+        PRAZO_INSTALACAO_DO_SW_MS,
+    );
+    const resultado = await tentativa;
+
+    expect(resultado).toBe("pagina-ficou");
+    expect(postMessage).not.toHaveBeenCalled();
+    expect(reloadEspiao).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

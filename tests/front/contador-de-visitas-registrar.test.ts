@@ -61,12 +61,49 @@ describe("registrarEntrada -- o pedido que sai", () => {
     expect(init.headers).toEqual({
       "content-type": "application/json",
       apikey: "sb_publishable_a",
-      Authorization: "Bearer sb_publishable_a",
     });
+    expect(new Headers(init.headers).get("authorization")).toBeNull();
     expect(init.body).toBe('{"p_canal":"whatsapp"}');
     expect(init.redirect).toBe("error");
     expect(init.credentials).toBe("omit");
     expect(init.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it("com chave anon-jwt legada, envia apikey E Authorization Bearer", async () => {
+    const anonJwt = `eyJhbGciOiJIUzI1NiJ9.${Buffer.from(
+      JSON.stringify({ role: "anon" }),
+    ).toString("base64url")}.assinatura`;
+    const fetchDuble = fetchQueResponde(204);
+    await registrarEntrada(
+      { ...CONEXAO_A, publishableKey: anonJwt },
+      "direto",
+      deps(fetchDuble as unknown as typeof fetch),
+    );
+    expect(fetchDuble).toHaveBeenCalledTimes(1);
+    const [, init] = fetchDuble.mock.calls[0] as unknown as [
+      string,
+      RequestInit,
+    ];
+    expect(init.headers).toEqual({
+      "content-type": "application/json",
+      apikey: anonJwt,
+      Authorization: `Bearer ${anonJwt}`,
+    });
+  });
+
+  it("com chave nao-publica (sb_secret_), nao chama fetch, nao lança e nao deixa timer pendurado", async () => {
+    const fetchDuble = fetchQueResponde(204);
+    const silencio = new Map<string, number>();
+    await expect(
+      registrarEntrada(
+        { ...CONEXAO_A, publishableKey: "sb_secret_curta" },
+        "direto",
+        deps(fetchDuble as unknown as typeof fetch, undefined, silencio),
+      ),
+    ).resolves.toBeUndefined();
+    expect(fetchDuble).not.toHaveBeenCalled();
+    expect(silencio.size).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it.each([

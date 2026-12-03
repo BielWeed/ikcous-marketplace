@@ -10,6 +10,8 @@
 //     guardada 30 s, leituras simultâneas viram uma;
 //   - o token da conexão nunca sai em erro nem em log.
 // Tokens, ids, domínios e refs são INVENTADOS (repositório público).
+import path from "node:path";
+import ts from "typescript";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { createClient, get } = vi.hoisted(() => {
@@ -329,6 +331,43 @@ describe("leitor da reserva — a leitura", () => {
     expect(await motivoDaRecusa(leitor()())).toBeInstanceOf(Error);
   });
 
+  it("alterna sucesso -> falha (com o mesmo motivo no cache) -> sucesso sem misturar ramos do cache", async () => {
+    silenciarLog();
+    vi.useFakeTimers();
+    const ler = leitor();
+
+    // 1. Leitura boa entra em cache por 5 min.
+    get.mockResolvedValueOnce(RESERVA);
+    expect(await ler()).toEqual(RESERVA);
+    await vi.advanceTimersByTimeAsync(CACHE_RESERVA_BOA_MS - 1);
+    expect(await ler()).toEqual(RESERVA);
+    expect(get).toHaveBeenCalledTimes(1);
+
+    // 2. Cache bom expira -> falha por chave ausente entra em cache por 30 s
+    //    e preserva o motivo exato tanto na 1a recusa quanto na leitura cacheada.
+    await vi.advanceTimersByTimeAsync(2);
+    get.mockResolvedValueOnce(undefined);
+    const primeiraFalha = await motivoDaRecusa(ler());
+    expect(primeiraFalha).toBeInstanceOf(Error);
+    expect((primeiraFalha as Error).message).toBe(
+      "reserva da caderneta indisponivel: ausente",
+    );
+    await vi.advanceTimersByTimeAsync(CACHE_RESERVA_FALHA_MS - 1);
+    const falhaDoCache = await motivoDaRecusa(ler());
+    expect(falhaDoCache).toBeInstanceOf(Error);
+    expect((falhaDoCache as Error).message).toBe(
+      "reserva da caderneta indisponivel: ausente",
+    );
+    expect(get).toHaveBeenCalledTimes(2);
+
+    // 3. Cache de falha expira -> leitura boa recupera e volta a ser servida do cache.
+    await vi.advanceTimersByTimeAsync(2);
+    get.mockResolvedValueOnce(RESERVA);
+    expect(await ler()).toEqual(RESERVA);
+    expect(await ler()).toEqual(RESERVA);
+    expect(get).toHaveBeenCalledTimes(3);
+  });
+
   it("o token NÃO aparece em erro nenhum, nem no log", async () => {
     const log = silenciarLog();
     vi.useFakeTimers();
@@ -602,5 +641,42 @@ describe("middleware real com o leitor ligado", () => {
     expect(deVolta.headers.get("x-ikcous-caderneta")).toBe("hit");
     expect(await deVolta.text()).toContain("Banco Novo Inventado");
     expect(get.mock.calls.length).toBe(leiturasAntes);
+  });
+});
+
+describe("leitor da reserva — tipagem compatível com o build da Vercel", () => {
+  it("compila sem erro TS usando as opções do tsconfig.json da raiz (strictNullChecks: false)", () => {
+    const raiz = path.resolve(import.meta.dirname, "../..");
+    const arquivo = path.resolve(raiz, "src/hospedagem/leitorDaReserva.ts");
+    const lido = ts.readConfigFile(
+      path.resolve(raiz, "tsconfig.json"),
+      ts.sys.readFile,
+    );
+    expect(lido.error).toBeUndefined();
+    const convertido = ts.convertCompilerOptionsFromJson(
+      (lido.config as { compilerOptions?: unknown }).compilerOptions ?? {},
+      raiz,
+    );
+    expect(convertido.errors).toEqual([]);
+    const programa = ts.createProgram([arquivo], {
+      ...convertido.options,
+      noEmit: true,
+    });
+    const diagnosticos = ts
+      .getPreEmitDiagnostics(programa)
+      .filter(
+        (d) =>
+          d.file &&
+          path.resolve(d.file.fileName).toLowerCase() === arquivo.toLowerCase(),
+      )
+      .map((d) => {
+        const pos =
+          d.file && d.start !== undefined
+            ? d.file.getLineAndCharacterOfPosition(d.start)
+            : null;
+        const local = pos ? `:${pos.line + 1}:${pos.character + 1}` : "";
+        return `TS${d.code}${local}: ${ts.flattenDiagnosticMessageText(d.messageText, "\n")}`;
+      });
+    expect(diagnosticos).toEqual([]);
   });
 });
