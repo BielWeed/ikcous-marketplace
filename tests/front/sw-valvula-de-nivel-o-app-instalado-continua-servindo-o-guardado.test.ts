@@ -533,20 +533,20 @@ describe("assets e chamadas ao banco, com a válvula fechada", () => {
       });
     const m = montar(async () => doServidor(), {
       guardadas: {
-        "/assets/index-abc123.js": new Response(JS_GUARDADO, {
+        "/silent-guardian.js": new Response(JS_GUARDADO, {
           headers: { "content-type": "text/javascript" },
         }),
       },
     });
     await import("@/sw/sw");
 
-    const { resposta } = await pedir(m, `${ORIGEM}/assets/index-abc123.js`);
+    const { resposta } = await pedir(m, `${ORIGEM}/silent-guardian.js`);
 
     expect(await resposta?.text()).toBe(JS_GUARDADO); // serve o guardado...
-    // A regravação é promessa solta (o ramo não usa `waitUntil`): espera-se.
+    // A regravação em segundo plano atualiza o asset sem hash sem olhar o banco.
     await vi.waitFor(() => expect(m.gravacoes.length).toBe(1));
     expect(m.gravacoes).toEqual([
-      { url: `${ORIGEM}/assets/index-abc123.js`, status: 200 },
+      { url: `${ORIGEM}/silent-guardian.js`, status: 200 },
     ]); // ...e regrava com o que o servidor tem agora
     expect(m.porteiroFetch).not.toHaveBeenCalled();
   });

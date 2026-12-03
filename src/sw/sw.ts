@@ -69,6 +69,15 @@ const getVersion = () => {
 const CACHE_NAME = `app-cache-${getVersion()}`;
 const IMAGE_CACHE_NAME = "supabase-images-cache";
 const MAX_IMAGE_ENTRIES = 100;
+const MAX_HTML_ENTRIES = 30;
+const ACCEPT_IMAGEM = "image/avif,image/webp,*/*;q=0.8";
+const PARAMETROS_EFEMEROS_DE_CAMPANHA: ReadonlySet<string> = new Set([
+  "fbclid",
+  "gclid",
+  "igshid",
+  "mc_cid",
+  "mc_eid",
+]);
 
 /**
  * Apaga da gaveta de imagens tudo que não é arquivo PÚBLICO do Storage (R12,
@@ -166,8 +175,97 @@ function temHashNoNome(caminho: string): boolean {
   return caminho.startsWith("/assets/");
 }
 
+function ehBundleVersionado(caminho: string): boolean {
+  return temHashNoNome(caminho) && /\.(?:js|css)$/i.test(caminho);
+}
+
+function ehHtml(resposta: Response | undefined): boolean {
+  return (resposta?.headers?.get("content-type") ?? "")
+    .toLowerCase()
+    .includes("text/html");
+}
+
 function ehPagina(caminho: string): boolean {
   return /\.html?$/i.test(caminho);
+}
+
+/** Prefere o cache desta versão antes de cair para a varredura global (que
+ * pode encontrar uma cópia de versão anterior enquanto ela ainda existe). */
+function matchPreferindoAtual(
+  alvo: Request | string,
+): Promise<Response | undefined> {
+  return caches
+    .match(alvo, { cacheName: CACHE_NAME })
+    .then((atual) => atual ?? caches.match(alvo));
+}
+
+function ehParametroEfemero(
+  pathname: string,
+  nome: string,
+  valor: string,
+): boolean {
+  const chave = nome.toLowerCase();
+  if (
+    PARAMETROS_EFEMEROS_DE_CAMPANHA.has(chave) ||
+    /^utm_[a-z0-9_]+$/i.test(chave)
+  ) {
+    return true;
+  }
+  return (
+    pathname === "/" && chave === "source" && valor.toLowerCase() === "pwa"
+  );
+}
+
+/**
+ * Normaliza a chave de cache de navegação removendo apenas parâmetros efêmeros
+ * de campanha (`utm_*`, `fbclid`, `gclid`, `igshid`, `mc_cid`, `mc_eid`) e
+ * `source=pwa` na raiz `"/"`. Parâmetros funcionais (`category`, `id`, `origem`,
+ * etc.) permanecem intactos; o `fetch(event.request)` continua usando o pedido
+ * original para preservar a contagem de visitas/origem no porteiro.
+ */
+function chaveDeNavegacao(request: Request): Request {
+  try {
+    const url = new URL(request.url);
+    if (!url.search) return request;
+    const filtrados = new URLSearchParams();
+    let alterou = false;
+    for (const [nome, valor] of url.searchParams.entries()) {
+      if (ehParametroEfemero(url.pathname, nome, valor)) {
+        alterou = true;
+      } else {
+        filtrados.append(nome, valor);
+      }
+    }
+    if (!alterou) return request;
+    const novaBusca = filtrados.toString();
+    url.search = novaBusca ? `?${novaBusca}` : "";
+    return new Request(url.href);
+  } catch {
+    return request;
+  }
+}
+
+function ehRotaHtmlProtegida(chave: Request): boolean {
+  try {
+    const u = new URL(chave.url);
+    if (u.pathname === "/") return u.search === "";
+    return u.pathname === "/index.html" || u.pathname === "/offline.html";
+  } catch {
+    return false;
+  }
+}
+
+/** Best-effort: pede ao navegador para verificar se há SW novo (defesa em
+ * profundidade quando um bundle versionado em `/assets/*.js|css` volta 404 ou
+ * HTML em cache miss). Nunca rejeita. */
+function acionarUpdateDoSw(): Promise<void> {
+  try {
+    return Promise.resolve(sw.registration?.update?.())
+      .then(() => undefined)
+      .catch(() => {});
+  } catch {
+    return Promise.resolve();
+  }
 }
 
 /** Os caches de OUTRA versão do app neste aparelho (numa atualização, o da
@@ -736,7 +834,7 @@ function respostaEmManutencao(): Response {
  */
 async function paginaSemInternet(): Promise<Response | null> {
   try {
-    const pagina = await caches.match("/offline.html");
+    const pagina = await matchPreferindoAtual("/offline.html");
     return pagina?.ok ? pagina : null;
   } catch (e) {
     console.warn("[SW] Falha ao ler a página offline do cache:", e);
@@ -753,11 +851,14 @@ async function paginaSemInternet(): Promise<Response | null> {
 async function paginaGuardadaParaNavegacao(
   request: Request,
 ): Promise<Response | null> {
-  const exata = await caches.match(request);
+  const chave = chaveDeNavegacao(request);
+  const exata = await matchPreferindoAtual(chave);
   if (exata) return exata;
-  const indice = await caches.match("/index.html");
+  const indice =
+    (await caches.match("/index.html", { cacheName: CACHE_NAME })) ??
+    (await caches.match("/index.html"));
   if (indice && (await respostaTemFichaDaLoja(indice))) return indice;
-  const raiz = await caches.match("/");
+  const raiz = await matchPreferindoAtual("/");
   if (raiz && (await respostaTemFichaDaLoja(raiz))) return raiz;
   return null;
 }
@@ -944,10 +1045,11 @@ sw.addEventListener("fetch", (event: any) => {
   // update do SW — a revalidação em segundo plano não contorna o aviso.
   if (event.request.mode === "navigate") {
     completarOAppEmSegundoPlano(event);
+    const chaveNav = chaveDeNavegacao(event.request);
     // A busca global pode achar uma versão antiga antes da ativa.
     const paginaExata = caches
-      .match(event.request, { cacheName: CACHE_NAME })
-      .then((atual) => atual ?? caches.match(event.request));
+      .match(chaveNav, { cacheName: CACHE_NAME })
+      .then((atual) => atual ?? caches.match(chaveNav));
     event.respondWith(
       paginaExata.then((cached) => {
         if (cached) {
@@ -968,7 +1070,14 @@ sw.addEventListener("fetch", (event: any) => {
                     await Promise.allSettled(
                       nomes.map(async (nome) => {
                         const cache = await caches.open(nome);
-                        await cache.delete(event.request);
+                        if (chaveNav.url !== event.request.url) {
+                          await Promise.allSettled([
+                            cache.delete(chaveNav),
+                            cache.delete(event.request),
+                          ]);
+                        } else {
+                          await cache.delete(chaveNav);
+                        }
                       }),
                     );
                   });
@@ -991,9 +1100,10 @@ sw.addEventListener("fetch", (event: any) => {
                     return navegacaoPodeGuardar(copy)
                       .then((pode) => {
                         if (!pode) return;
-                        return caches
-                          .open(CACHE_NAME)
-                          .then((cache) => cache.put(event.request, copy));
+                        return caches.open(CACHE_NAME).then(async (cache) => {
+                          await cache.put(chaveNav, copy);
+                          await limparHtmlAntigoDoCache(cache);
+                        });
                       })
                       .catch((err) =>
                         console.warn(
@@ -1043,9 +1153,10 @@ sw.addEventListener("fetch", (event: any) => {
               const gravacao = navegacaoPodeGuardar(copy)
                 .then((pode) => {
                   if (!pode) return;
-                  return caches
-                    .open(CACHE_NAME)
-                    .then((cache) => cache.put(event.request, copy));
+                  return caches.open(CACHE_NAME).then(async (cache) => {
+                    await cache.put(chaveNav, copy);
+                    await limparHtmlAntigoDoCache(cache);
+                  });
                 })
                 .catch((err) =>
                   console.warn(
@@ -1069,7 +1180,7 @@ sw.addEventListener("fetch", (event: any) => {
           // "sem internet" (o `.catch` abaixo) seria mentira.
           if (ehFalhaPassageiraDoPorteiro(response)) {
             try {
-              const guardada = await paginaGuardadaParaNavegacao(event.request);
+              const guardada = await paginaGuardadaParaNavegacao(chaveNav);
               if (guardada) return guardada;
             } catch (e) {
               console.warn("[SW] Falha ao ler o app guardado:", e);
@@ -1077,21 +1188,19 @@ sw.addEventListener("fetch", (event: any) => {
           }
           return response;
         });
-        return redeOuAppGuardado(rede, event.request, event).catch(
-          async (err) => {
-            console.log(
-              "[SW] Navigation fetch failed, attempting cache/SPA fallback:",
-              err,
-            );
-            const guardada = await paginaGuardadaParaNavegacao(event.request);
-            if (guardada) return guardada;
-            // Chegou até aqui por REDE FORA DO AR (o `fetch` lançou) e
-            // nenhuma página guardada serve: a cliente está sem
-            // internet, não a loja sem ficha. "Em manutenção" aqui
-            // fazia a cliente achar que a loja fechou.
-            return (await paginaSemInternet()) ?? respostaEmManutencao();
-          },
-        );
+        return redeOuAppGuardado(rede, chaveNav, event).catch(async (err) => {
+          console.log(
+            "[SW] Navigation fetch failed, attempting cache/SPA fallback:",
+            err,
+          );
+          const guardada = await paginaGuardadaParaNavegacao(chaveNav);
+          if (guardada) return guardada;
+          // Chegou até aqui por REDE FORA DO AR (o `fetch` lançou) e
+          // nenhuma página guardada serve: a cliente está sem
+          // internet, não a loja sem ficha. "Em manutenção" aqui
+          // fazia a cliente achar que a loja fechou.
+          return (await paginaSemInternet()) ?? respostaEmManutencao();
+        });
       }),
     );
     return;
@@ -1110,6 +1219,12 @@ sw.addEventListener("fetch", (event: any) => {
     event.respondWith(
       caches.open(IMAGE_CACHE_NAME).then((cache) => {
         return cache.match(event.request).then((cachedResponse) => {
+          if (
+            cachedResponse &&
+            (networkQuality === "slow" || networkQuality === "offline")
+          ) {
+            return cachedResponse;
+          }
           let gravacaoEmSegundoPlano: Promise<unknown> | undefined;
           const fetchPromise = buscarFotoDoStorage(event.request)
             .then((networkResponse) => {
@@ -1162,9 +1277,17 @@ sw.addEventListener("fetch", (event: any) => {
   // e não passa pelo filtro de connect-src do SW.
   if (url.origin !== sw.location.origin) return;
 
-  // 3. STALE-WHILE-REVALIDATE: Assets estáticos (JS, CSS, Imagens)
+  // 3. CACHE-FIRST (/assets/* com hash) / STALE-WHILE-REVALIDATE (demais assets)
   event.respondWith(
-    caches.match(event.request).then((cachedResponse) => {
+    matchPreferindoAtual(event.request).then((cachedResponse) => {
+      if (
+        cachedResponse &&
+        temHashNoNome(url.pathname) &&
+        cachedResponse.ok &&
+        !ehHtml(cachedResponse)
+      ) {
+        return cachedResponse;
+      }
       if (
         cachedResponse &&
         (networkQuality === "slow" || networkQuality === "offline")
@@ -1176,8 +1299,16 @@ sw.addEventListener("fetch", (event: any) => {
         return cachedResponse;
       }
       let gravacaoEmSegundoPlano: Promise<unknown> | undefined;
+      let atualizacaoEmSegundoPlano: Promise<unknown> | undefined;
       const fetchPromise = fetch(event.request)
         .then((networkResponse) => {
+          if (
+            !cachedResponse &&
+            ehBundleVersionado(url.pathname) &&
+            (networkResponse?.status === 404 || ehHtml(networkResponse))
+          ) {
+            atualizacaoEmSegundoPlano = acionarUpdateDoSw();
+          }
           // Só cachear se for uma resposta válida, de sucesso e do tipo basic/cors
           // Evitamos cachear respostas opaque (status 0) que podem estar corrompidas
           if (networkResponse?.status === 200) {
@@ -1188,14 +1319,9 @@ sw.addEventListener("fetch", (event: any) => {
               // um arquivo que não existe mais (chunk de release antiga): guardá-lo
               // trocaria o JavaScript bom pelo HTML. Mesma conferência da instalação
               // (`arquivosQueVieramComoHtml`) e do reparo do precache.
-              const respostaEhHtml = (
-                responseToCache?.headers?.get("content-type") ?? ""
-              )
-                .toLowerCase()
-                .includes("text/html");
               if (
                 responseToCache?.status === 200 &&
-                !respostaEhHtml &&
+                !ehHtml(responseToCache) &&
                 (responseToCache.type === "basic" ||
                   responseToCache.type === "cors")
               ) {
@@ -1226,7 +1352,11 @@ sw.addEventListener("fetch", (event: any) => {
         });
 
       const trabalhoEmSegundoPlano = fetchPromise
-        .then(() => gravacaoEmSegundoPlano)
+        .then(() =>
+          Promise.all([gravacaoEmSegundoPlano, atualizacaoEmSegundoPlano]).then(
+            () => undefined,
+          ),
+        )
         .catch(() => {});
       try {
         event.waitUntil?.(trabalhoEmSegundoPlano);
@@ -1319,17 +1449,29 @@ sw.addEventListener("message", (event: any) => {
         return;
       }
 
+      const opcoesSupabase: RequestInit | undefined = isSupabase
+        ? {
+            mode: "cors",
+            credentials: "omit",
+            headers: { Accept: ACCEPT_IMAGEM },
+          }
+        : undefined;
       const targetCache = isSupabase ? imgCache : appCache;
-      const existing = await targetCache.match(url);
+      const chaveCache = opcoesSupabase
+        ? new Request(url, opcoesSupabase)
+        : url;
+      const existing = await targetCache.match(chaveCache);
       if (existing) return;
 
-      const res = await fetch(url); // ship-safe-ignore
+      const res = opcoesSupabase
+        ? await fetch(url, opcoesSupabase) // ship-safe-ignore
+        : await fetch(url); // ship-safe-ignore
       if (res.ok && res.status === 200) {
         if (!(await aquecimentoPodeGuardar(res))) {
           console.warn("[SW] Página aquecida não guardada:", url);
           return;
         }
-        await targetCache.put(url, res);
+        await targetCache.put(chaveCache, res);
         if (isSupabase) {
           await cleanOldImageCache(imgCache);
         }
@@ -1343,12 +1485,19 @@ sw.addEventListener("message", (event: any) => {
     const urls: string[] = event.data.urls || [];
     console.log("[SW] WARM_CACHE received. Warming:", urls.length, "URLs");
 
+    if (networkQuality === "slow" || networkQuality === "offline") {
+      return;
+    }
+
     const aquecimento = Promise.all([
       caches.open(CACHE_NAME),
       caches.open(IMAGE_CACHE_NAME),
     ])
       .then(async ([appCache, imgCache]) => {
         for (const url of urls) {
+          if (networkQuality === "slow" || networkQuality === "offline") {
+            break;
+          }
           await warmSingleUrl(url, imgCache, appCache);
         }
       })
@@ -1741,17 +1890,87 @@ async function buscarFotoDoStorage(request: Request): Promise<Response> {
   return fetch(request);
 }
 
-async function cleanOldImageCache(cache: Cache) {
-  try {
-    const keys = await cache.keys();
-    if (keys.length > MAX_IMAGE_ENTRIES) {
-      const keysToDelete = keys.slice(0, keys.length - MAX_IMAGE_ENTRIES);
-      for (const key of keysToDelete) {
-        console.log("[SW] Cache limit reached. Deleting old image:", key.url);
-        await cache.delete(key);
-      }
-    }
-  } catch (e) {
-    console.warn("[SW] Image cache cleaning failed:", e);
+let limpandoImagens: Promise<void> | null = null;
+let repetirLimpezaImagens = false;
+
+function cleanOldImageCache(cache: Cache): Promise<void> {
+  if (limpandoImagens) {
+    repetirLimpezaImagens = true;
+    return limpandoImagens;
   }
+  const execucao = (async () => {
+    try {
+      do {
+        repetirLimpezaImagens = false;
+        const keys = await cache.keys();
+        if (keys.length > MAX_IMAGE_ENTRIES) {
+          const keysToDelete = keys.slice(0, keys.length - MAX_IMAGE_ENTRIES);
+          for (const key of keysToDelete) {
+            console.log(
+              "[SW] Cache limit reached. Deleting old image:",
+              key.url,
+            );
+            await cache.delete(key);
+          }
+        }
+      } while (repetirLimpezaImagens);
+    } catch (e) {
+      console.warn("[SW] Image cache cleaning failed:", e);
+    } finally {
+      limpandoImagens = null;
+      repetirLimpezaImagens = false;
+    }
+  })();
+  limpandoImagens = execucao;
+  return execucao;
+}
+
+let limpandoHtml: Promise<void> | null = null;
+let repetirLimpezaHtml = false;
+
+function limparHtmlAntigoDoCache(cache: Cache): Promise<void> {
+  if (limpandoHtml) {
+    repetirLimpezaHtml = true;
+    return limpandoHtml;
+  }
+  const execucao = (async () => {
+    try {
+      do {
+        repetirLimpezaHtml = false;
+        const chaves = await cache.keys();
+        if (chaves.length <= MAX_HTML_ENTRIES) continue;
+        const htmlNavegacao: Request[] = [];
+        for (const chave of chaves) {
+          if (ehRotaHtmlProtegida(chave)) continue;
+          let pathname = "";
+          try {
+            pathname = new URL(chave.url).pathname;
+          } catch {
+            continue;
+          }
+          if (temHashNoNome(pathname)) continue;
+          const guardada = await cache.match(chave);
+          if (ehHtml(guardada)) {
+            htmlNavegacao.push(chave);
+          }
+        }
+        if (htmlNavegacao.length > MAX_HTML_ENTRIES) {
+          const apagar = htmlNavegacao.slice(
+            0,
+            htmlNavegacao.length - MAX_HTML_ENTRIES,
+          );
+          for (const chave of apagar) {
+            await cache.delete(chave);
+          }
+        }
+      } while (repetirLimpezaHtml);
+    } catch (e) {
+      console.warn("[SW] Falha ao limitar entradas HTML no cache:", e);
+    } finally {
+      limpandoHtml = null;
+      repetirLimpezaHtml = false;
+    }
+  })();
+  limpandoHtml = execucao;
+  return execucao;
 }

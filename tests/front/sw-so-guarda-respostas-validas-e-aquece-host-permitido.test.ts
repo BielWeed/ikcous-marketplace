@@ -198,7 +198,9 @@ describe("sem rede — a reserva offline precisa ser uma resposta ok", () => {
 
       const resposta = await navegar();
 
-      expect(cachesFalso.match).toHaveBeenCalledWith("/offline.html");
+      expect(cachesFalso.match).toHaveBeenCalledWith("/offline.html", {
+        cacheName: CACHE_APP,
+      });
       expect(resposta.status).toBe(503);
       expect(resposta.headers.get("x-ikcous-porteiro")).toBe(
         "sem-ficha-no-cache",
@@ -249,7 +251,15 @@ describe("aquecimento — só hosts permitidos e respostas 200 entram no cache",
 
       await aquecer([url]);
 
-      expect(fetchMock).toHaveBeenCalledExactlyOnceWith(url);
+      if (nome === CACHE_IMAGENS) {
+        expect(fetchMock).toHaveBeenCalledExactlyOnceWith(url, {
+          mode: "cors",
+          credentials: "omit",
+          headers: { Accept: "image/avif,image/webp,*/*;q=0.8" },
+        });
+      } else {
+        expect(fetchMock).toHaveBeenCalledExactlyOnceWith(url);
+      }
       expect(gravacoes).toEqual([{ nome, url, status: 200 }]);
       expect(await ler(nome, url)?.text()).toBe("rede-200");
     },
@@ -265,7 +275,15 @@ describe("aquecimento — só hosts permitidos e respostas 200 entram no cache",
 
       await aquecer([url]);
 
-      expect(fetchMock).toHaveBeenCalledExactlyOnceWith(url);
+      if (nome === CACHE_IMAGENS) {
+        expect(fetchMock).toHaveBeenCalledExactlyOnceWith(url, {
+          mode: "cors",
+          credentials: "omit",
+          headers: { Accept: "image/avif,image/webp,*/*;q=0.8" },
+        });
+      } else {
+        expect(fetchMock).toHaveBeenCalledExactlyOnceWith(url);
+      }
       expect(gravacoes).toEqual([]);
       expect(ler(nome, url)).toBeUndefined();
     });
