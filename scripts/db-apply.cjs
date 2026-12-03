@@ -521,6 +521,67 @@ const VERIFICACOES = {
       ],
     },
   ],
+  // 20261703000000: o pedido de CONTA que a loja nao aceitou em 7 dias vence (o visitante segue em 72 h). DUAS funcoes (corpo da 20261681000000): a varredura
+  // (2o laco com os dois prazos) e a reconferencia sob a trava; cada uma com as duas constantes (inicio da regra de conta 2026-12-03 18:00+00 e 7 dias). A
+  // ficha 256a confere os dois corpos (md5), atributos e ACL; a prova viva mede (conta vence, aceito/pago/online/antigo ficam, visitante igual, rollback).
+  "20261703000000_o_pedido_de_conta_sem_aceite_vence_em_7_dias.sql": [
+    {
+      funcao: "expirar_pedidos_vencidos",
+      esperado: [
+        {
+          texto:
+            "v_inicio_da_regra_de_7_dias_para_conta CONSTANT timestamptz := '2026-12-03 18:00:00+00';",
+          vezes: 1,
+        },
+        {
+          texto: "v_dias_para_vencer_pedido_de_conta CONSTANT integer := 7;",
+          vezes: 1,
+        },
+        {
+          texto:
+            "(o.user_id IS NULL AND o.created_at < now() - interval '72 hours')",
+          vezes: 1,
+        },
+        {
+          texto: "AND o.created_at >= v_inicio_da_regra_de_7_dias_para_conta",
+          vezes: 1,
+        },
+        {
+          texto:
+            "o.created_at < now() - make_interval(days => v_dias_para_vencer_pedido_de_conta)",
+          vezes: 1,
+        },
+      ],
+    },
+    {
+      funcao: "pedido__mudar_status_com_etapa",
+      esperado: [
+        {
+          texto:
+            "v_inicio_da_regra_de_7_dias_para_conta CONSTANT timestamptz := '2026-12-03 18:00:00+00';",
+          vezes: 1,
+        },
+        {
+          texto: "v_dias_para_vencer_pedido_de_conta CONSTANT integer := 7;",
+          vezes: 1,
+        },
+        {
+          texto:
+            "OR (v_user_id IS NULL AND v_created_at >= now() - interval '72 hours')",
+          vezes: 1,
+        },
+        {
+          texto: "v_created_at < v_inicio_da_regra_de_7_dias_para_conta",
+          vezes: 1,
+        },
+        {
+          texto:
+            "v_created_at >= now() - make_interval(days => v_dias_para_vencer_pedido_de_conta)",
+          vezes: 1,
+        },
+      ],
+    },
+  ],
   // 20261694000000: o banco diz o seu nivel. UMA funcao nova, so leitura: o maior numero de migration (14 digitos) do ledger. A ficha 247a
   // confere o corpo exato (md5), os atributos (STABLE, SECURITY DEFINER, search_path vazio) e a ACL (anon e authenticated); a prova viva mede.
   "20261694000000_o_banco_diz_o_seu_nivel.sql": [

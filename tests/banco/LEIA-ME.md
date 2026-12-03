@@ -517,6 +517,16 @@ invariantes abaixo são executadas contra o banco que nasceu delas.
   diz `true` só no teto da loja (não no de 10 da cliente), reaplicar, pré-voo, privilégios e rollback byte a byte.
   Quem desfaz a 1700 antes de rollbacks mais antigos usa `o-comprovante-aguenta-o-dia-forte-posterior.cjs`.
   As fichas 251a/251b (rol fechado) confirmam o corpo depois e antes.
+- **o pedido de conta sem aceite vence em 7 dias (`o-pedido-de-conta-sem-aceite-vence-em-7-dias-viva.cjs`, via `rodar-isolado.cjs`)**:
+  a migration `20261703000000` (decisão do sócio de 02/12/2026). O pedido "pagar na entrega/retirada" de CONTA, sem aceite e
+  sem pagamento marcado, vence em 7 dias (cancelado; estoque e cupom voltam), mas só se criado a partir de 2026-12-03 18:00 UTC;
+  o visitante segue em 72 h, sem data. O corte de teste (agora menos 200 h) troca o literal nas funções vivas, então a prova não
+  depende do relógio do CI. Prova: 7 dias e 1 h vence, 7 dias exatos e 6 dias e 23 h não, conta de 73 h não, visitante igual, o
+  limite do corte, aceito/pago/online/cobrança na vaga intactos, 8 mutantes, defesa em profundidade, o teto de 10 pedidos
+  pendentes (v23) conta só visitante, aceite em outra conexão e duas varreduras ao mesmo tempo, reaplicar, pré-voo e rollback byte
+  a byte. A seção "medição" prova a ficha 256m (a medição prévia, só leitura, sem dado pessoal) com números certos no limite.
+  Quem desfaz a 1681 antes de rollbacks mais antigos usa `o-pedido-de-conta-sem-aceite-vence-em-7-dias-posterior.cjs`
+  (já ligado em `visitante-sem-confirmacao-posterior.cjs`). As fichas 256a/256b (rol fechado) confirmam o corpo depois e antes.
 - **teto do pedido de visitante (`teto-de-codigo-do-pedido-visitante-viva.cjs`, via `rodar-isolado.cjs`)**:
   a migration `20261680000000` mantém dois envios em 24 h para pedido sem conta e cinco com conta.
   A prova usa pedidos fictícios e contadores pré-carregados, sem Edge ou SMTP. As fichas 233a/233b

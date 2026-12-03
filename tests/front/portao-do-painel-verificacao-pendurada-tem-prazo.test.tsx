@@ -199,7 +199,7 @@ describe("Portão do painel — verificação pendurada tem prazo", () => {
       await vi.advanceTimersByTimeAsync(0);
     });
 
-    expect(onNavigate).toHaveBeenCalledWith("home");
+    expect(onNavigate).toHaveBeenCalledWith("home", undefined, true);
     expect(String(toastError.mock.calls[0]?.[0])).toMatch(/acesso restrito/i);
     expect(painelAberto()).toBeNull();
   });

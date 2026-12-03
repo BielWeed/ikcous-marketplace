@@ -84,6 +84,10 @@ import {
 import { normalizeText } from "@/lib/utils";
 import { versaoMaisVelhaQueAMemoria } from "@/lib/versao-do-pedido";
 import type { DashboardSummary, Order, OrderStatus } from "@/types";
+import {
+  lerGeracaoDosCachesDeAdmin,
+  registrarLimpadorDeCachesDeAdmin,
+} from "@/utils/admin-cache-generation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
@@ -1300,6 +1304,11 @@ async function processarFilaOfflineDePedidos(
 // Memory cache for Admin Orders (SWR Pattern)
 let cachedAdminOrders: Order[] | null = null;
 let cachedAdminTotalOrders = 0;
+
+registrarLimpadorDeCachesDeAdmin(() => {
+  cachedAdminOrders = null;
+  cachedAdminTotalOrders = 0;
+});
 
 /**
  * CHECKOUT-080 (#213): o conjunto fechado que `criar-pagamento` (edge
@@ -3041,6 +3050,7 @@ export function useOrders(
       // Quem o realtime já tinha inserido quando esta leitura saiu: a resposta
       // o conta; só os que entrarem DEPOIS precisam ser somados ao total.
       const inseridosNoInicio = new Set(idsInseridosPeloRealtimeRef.current);
+      const geracaoAdmin = lerGeracaoDosCachesDeAdmin();
 
       try {
         if (!silent) {
@@ -3072,6 +3082,10 @@ export function useOrders(
           PRAZO_DA_LISTA_DO_PAINEL_MS,
           () => erroDeConsultaSemResposta(),
         );
+
+        if (geracaoAdmin !== lerGeracaoDosCachesDeAdmin()) {
+          return { orders: [], total: 0 };
+        }
 
         if (error) throw error;
 
@@ -3121,7 +3135,8 @@ export function useOrders(
           err?.message?.includes("aborted") ||
           // Consulta já substituída por outra (troca de filtro): o prazo
           // dela estourando não é falha da lista que está na tela.
-          signal.aborted
+          signal.aborted ||
+          geracaoAdmin !== lerGeracaoDosCachesDeAdmin()
         ) {
           return { orders: [], total: 0 };
         }
@@ -3154,7 +3169,11 @@ export function useOrders(
           recarregarAdminDepoisDoVooRef.current = false;
           // O pedido ausente pode vir no retrato antigo. Relê só DEPOIS dele,
           // para a resposta atrasada não sobrescrever a recarga corretiva.
-          if (precisaRecarregar && !signal.aborted) {
+          if (
+            precisaRecarregar &&
+            !signal.aborted &&
+            geracaoAdmin === lerGeracaoDosCachesDeAdmin()
+          ) {
             if (debounceRecarregarInsertRef.current) {
               clearTimeout(debounceRecarregarInsertRef.current);
             }
@@ -5322,9 +5341,11 @@ export function useOrders(
               (geracaoDoPedidoNoRealtimeRef.current.get(orderId) ?? 0) !==
               geracaoAntesDaReleitura;
             if (!chegouMaisNovoDuranteAReleitura) {
-              cachedAdminOrders = (cachedAdminOrders || []).map((o) =>
-                o.id === orderId ? { ...o, status: statusVerdadeiro } : o,
-              );
+              cachedAdminOrders = cachedAdminOrders
+                ? cachedAdminOrders.map((o) =>
+                    o.id === orderId ? { ...o, status: statusVerdadeiro } : o,
+                  )
+                : null;
               setOrders((prev) =>
                 prev.map((o) =>
                   o.id === orderId ? { ...o, status: statusVerdadeiro } : o,
@@ -5396,29 +5417,32 @@ export function useOrders(
           updatedAt: pedidoNaTela.updatedAt,
         };
         atualizacaoOtimistaAplicada = true;
-        cachedAdminOrders = (cachedAdminOrders || []).map((o) => {
-          if (o.id === orderId) {
-            const updatedOrder = Object.assign({}, o);
-            updatedOrder.status = status;
-            // Achado da Task 5 (26/08/2026): sem isto, cancelar pelo painel
-            // um pedido JÁ ENVIADO entrava no cache com
-            // `cancelledAfterShipping: false` até o servidor responder.
-            // Achado da revisão de 26/08/2026 (rodada 4): isto NÃO alimenta
-            // `baldeDeEstorno` — desde o BLOQUEIA 1 da rodada anterior os
-            // dois baldes leem `pedidosCancelados` (a consulta PRÓPRIA, ver
-            // `fetchPedidosCancelados`), nunca `orders`/`cachedAdminOrders`.
-            // A derivação aqui continua certa por manter ESTE campo coerente
-            // nesta fatia de estado enquanto o servidor não responde — só a
-            // razão de existir mudou.
-            updatedOrder.cancelledAfterShipping = derivarCancelledAfterShipping(
-              o.status,
-              status,
-              o.cancelledAfterShipping,
-            );
-            return updatedOrder;
-          }
-          return o;
-        });
+        cachedAdminOrders = cachedAdminOrders
+          ? cachedAdminOrders.map((o) => {
+              if (o.id === orderId) {
+                const updatedOrder = Object.assign({}, o);
+                updatedOrder.status = status;
+                // Achado da Task 5 (26/08/2026): sem isto, cancelar pelo painel
+                // um pedido JÁ ENVIADO entrava no cache com
+                // `cancelledAfterShipping: false` até o servidor responder.
+                // Achado da revisão de 26/08/2026 (rodada 4): isto NÃO alimenta
+                // `baldeDeEstorno` — desde o BLOQUEIA 1 da rodada anterior os
+                // dois baldes leem `pedidosCancelados` (a consulta PRÓPRIA, ver
+                // `fetchPedidosCancelados`), nunca `orders`/`cachedAdminOrders`.
+                // A derivação aqui continua certa por manter ESTE campo coerente
+                // nesta fatia de estado enquanto o servidor não responde — só a
+                // razão de existir mudou.
+                updatedOrder.cancelledAfterShipping =
+                  derivarCancelledAfterShipping(
+                    o.status,
+                    status,
+                    o.cancelledAfterShipping,
+                  );
+                return updatedOrder;
+              }
+              return o;
+            })
+          : null;
 
         setOrders((prev) =>
           prev.map((o) => {
@@ -5707,9 +5731,11 @@ export function useOrders(
             ? data.returned_to_seller_at
             : new Date().toISOString();
 
-        cachedAdminOrders = (cachedAdminOrders || []).map((o) =>
-          o.id === orderId ? { ...o, returnedToSellerAt: returnedAt } : o,
-        );
+        cachedAdminOrders = cachedAdminOrders
+          ? cachedAdminOrders.map((o) =>
+              o.id === orderId ? { ...o, returnedToSellerAt: returnedAt } : o,
+            )
+          : null;
 
         setOrders((prev) =>
           prev.map((o) =>
@@ -5852,13 +5878,15 @@ export function useOrders(
         // A cópia guardada não recebe o evento ao vivo: se a lista da tela
         // já tem versão mais nova, a cópia recebe ESSA, não a resposta antiga.
         const naTela = ordersRef.current.find((o) => o.id === orderId);
-        cachedAdminOrders = (cachedAdminOrders || []).map((o) =>
-          o.id !== orderId
-            ? o
-            : naTela && maisNovo(naTela, naLista)
-              ? naTela
-              : { ...o, ...camposDoRecebimento },
-        );
+        cachedAdminOrders = cachedAdminOrders
+          ? cachedAdminOrders.map((o) =>
+              o.id !== orderId
+                ? o
+                : naTela && maisNovo(naTela, naLista)
+                  ? naTela
+                  : { ...o, ...camposDoRecebimento },
+            )
+          : null;
 
         setOrders((prev) =>
           prev.map((o) =>

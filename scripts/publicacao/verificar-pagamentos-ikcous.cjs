@@ -93,13 +93,14 @@ function hashesEsperados() {
     ),
     "utf8",
   );
-  // A 20261681000000 acrescenta o vencimento da visitante sem mexer na
-  // folga do PIX. O banco recebe este corpo ANTES da prova da release.
+  // A 20261703000000 acrescenta o vencimento em 7 dias do pedido de conta sem
+  // aceite (apos a data de corte) sem mexer na folga do PIX nem nas 72 h da
+  // visitante. O banco recebe este corpo ANTES da prova da release.
   // eslint-disable-next-line security/detect-non-literal-fs-filename -- Caminho fixo do repositorio, sem input externo.
   const migrationExpirar = fs.readFileSync(
     path.join(
       ROOT,
-      "supabase/migrations/20261681000000_visitante_sem_confirmacao_vence.sql",
+      "supabase/migrations/20261703000000_o_pedido_de_conta_sem_aceite_vence_em_7_dias.sql",
     ),
     "utf8",
   );
