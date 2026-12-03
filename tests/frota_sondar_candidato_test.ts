@@ -595,3 +595,256 @@ Deno.test("comando: avisa o tempo estimado antes de começar", async () => {
   assert(c.progresso.length > 0);
   assertStringIncludes(c.progresso[0], "3 endereços");
 });
+
+// ------------------------------------------------------------------ lojas fora do ar (adormecida / encerrada)
+
+function sondaForaDoAr(dominio, ref, estado = "adormecida") {
+  const status = estado === "encerrada" ? 410 : 503;
+  const amostra = {
+    status,
+    caderneta: "hit",
+    porteiro: estado,
+    estado,
+    refPorteiro: ref,
+    refs: [],
+    estavel: true,
+    titulo: null,
+  };
+  return {
+    dominio,
+    versao: null,
+    ficha: amostra,
+    chavePublica: null,
+    errosPagina: [],
+    amostras: [amostra, amostra, amostra],
+  };
+}
+
+const politicaComNuncaDormem = (
+  nuncaDormem = [{ ref: REF_A, nome: "Loja Um" }],
+) => ({
+  ...politicaBase(),
+  lojasQueNuncaDormem: nuncaDormem,
+});
+
+Deno.test("loja obrigatória adormecida (503) ou encerrada (410) fora de lojasQueNuncaDormem é dispensada e permite SIM (0)", async () => {
+  for (const estado of ["adormecida", "encerrada"]) {
+    const inv = inventario([
+      sonda("loja-um.exemplo.test"),
+      sonda("www.loja-um.exemplo.test"),
+      sondaForaDoAr("loja-dois.exemplo.test", REF_B, estado),
+    ]);
+    const politica = politicaComNuncaDormem();
+    const alvos = alvosDoInventario(inv, politica, [
+      { ref: REF_A, nome: "Loja Um" },
+      { ref: REF_B, nome: "Loja Dois" },
+    ]);
+    assertEquals(alvos.problemas, [], estado);
+    assertEquals(
+      alvos.alvos.map((a) => a.host),
+      ["loja-um.exemplo.test", "www.loja-um.exemplo.test"],
+      estado,
+    );
+    const amb = ambiente();
+    const r = await executar(["--candidato", CANDIDATO], {
+      politica,
+      canais: canaisBase(),
+      inventariar: async () => inv,
+      fetchImpl: amb.fetchImpl,
+      esperar: amb.esperar,
+      progresso: () => {},
+    });
+    assertEquals(r.codigo, 0, `${estado}: ${r.erros.join("; ")}`);
+    assertStringIncludes(r.saida.join("\n"), "RESULTADO: SIM");
+    assert(
+      !amb.pedidos.some((p) => p.host === "loja-dois.exemplo.test"),
+      `${estado}: loja fora do ar não deve ser sondada`,
+    );
+  }
+});
+
+Deno.test("loja em lojasQueNuncaDormem respondendo adormecida ou encerrada gera erro em problemas e mantém INCERTO (3)", async () => {
+  for (const estado of ["adormecida", "encerrada"]) {
+    const inv = inventario([
+      sondaForaDoAr("loja-um.exemplo.test", REF_A, estado),
+      sonda("loja-dois.exemplo.test", { refs: [REF_B] }),
+    ]);
+    const politica = politicaComNuncaDormem();
+    const alvos = alvosDoInventario(inv, politica, [
+      { ref: REF_A, nome: "Loja Um" },
+      { ref: REF_B, nome: "Loja Dois" },
+    ]);
+    assert(
+      alvos.problemas.some(
+        (p) => p.includes("lojasQueNuncaDormem") && p.includes(REF_A),
+      ),
+      `${estado}: ${alvos.problemas.join(" | ")}`,
+    );
+    // Não dispensa a loja obrigatória protegida.
+    assert(
+      alvos.problemas.some(
+        (p) => p.includes("loja obrigatória") && p.includes(REF_A),
+      ),
+      `${estado}: ${alvos.problemas.join(" | ")}`,
+    );
+    // Mesmo sem estar na lista de obrigatórias, loja de lojasQueNuncaDormem parada falha fechado.
+    const semObrig = alvosDoInventario(inv, politica, []);
+    assert(
+      semObrig.problemas.some(
+        (p) => p.includes("lojasQueNuncaDormem") && p.includes(REF_A),
+      ),
+      `${estado} sem obrigatórias`,
+    );
+    const amb = ambiente();
+    const r = await executar(["--candidato", CANDIDATO], {
+      politica,
+      canais: canaisBase(),
+      inventariar: async () => inv,
+      fetchImpl: amb.fetchImpl,
+      esperar: amb.esperar,
+      progresso: () => {},
+    });
+    assertEquals(r.codigo, 3, estado);
+    assertStringIncludes(r.saida.join("\n"), "RESULTADO: INCERTO");
+  }
+});
+
+Deno.test("paradas.size > 0 com lojasQueNuncaDormem ausente ou inválida falha fechado e não dispensa nenhuma obrigatória", async () => {
+  const inv = inventario([
+    sonda("loja-um.exemplo.test"),
+    sondaForaDoAr("loja-dois.exemplo.test", REF_B, "adormecida"),
+  ]);
+  const invalidas = [
+    undefined,
+    null,
+    [],
+    "nao-array",
+    [REF_A],
+    [{}],
+    [{ ref: "curto" }],
+    [{ ref: "12345678901234567890" }],
+    [{ ref: REF_A }, { ref: "INVALIDOREFAAAAAAAAA" }],
+  ];
+  for (const lista of invalidas) {
+    const politica =
+      lista === undefined
+        ? politicaBase()
+        : { ...politicaBase(), lojasQueNuncaDormem: lista };
+    const alvos = alvosDoInventario(inv, politica, [
+      { ref: REF_A, nome: "Loja Um" },
+      { ref: REF_B, nome: "Loja Dois" },
+    ]);
+    assert(
+      alvos.problemas.some((p) => p.includes("lojasQueNuncaDormem")),
+      `lista=${JSON.stringify(lista)}: ${alvos.problemas.join(" | ")}`,
+    );
+    assert(
+      alvos.problemas.some(
+        (p) => p.includes("loja obrigatória") && p.includes(REF_B),
+      ),
+      `não deveria dispensar REF_B com lista=${JSON.stringify(lista)}`,
+    );
+    const amb = ambiente();
+    const r = await executar(["--candidato", CANDIDATO], {
+      politica,
+      canais: canaisBase(),
+      inventariar: async () => inv,
+      fetchImpl: amb.fetchImpl,
+      esperar: amb.esperar,
+      progresso: () => {},
+    });
+    assertEquals(r.codigo, 3, `lista=${JSON.stringify(lista)}`);
+  }
+});
+
+Deno.test("contradição entre domínios do mesmo ref (adormecida + encerrada ou ativa + adormecida) gera erro e não dispensa", async () => {
+  const politica = politicaComNuncaDormem();
+
+  // Caso 1: adormecida num domínio e encerrada noutro
+  const invDoisEstados = inventario([
+    sonda("loja-um.exemplo.test"),
+    sondaForaDoAr("loja-dois.exemplo.test", REF_B, "adormecida"),
+    sondaForaDoAr("www.loja-dois.exemplo.test", REF_B, "encerrada"),
+  ]);
+  const a1 = alvosDoInventario(invDoisEstados, politica, [
+    { ref: REF_A, nome: "Loja Um" },
+    { ref: REF_B, nome: "Loja Dois" },
+  ]);
+  assert(
+    a1.problemas.some(
+      (p) =>
+        p.includes(REF_B) &&
+        p.includes("adormecida") &&
+        p.includes("encerrada"),
+    ),
+    a1.problemas.join(" | "),
+  );
+  assert(
+    a1.problemas.some(
+      (p) => p.includes("loja obrigatória") && p.includes(REF_B),
+    ),
+    "não deve dispensar ref com estados contraditórios",
+  );
+  const r1 = await executar(["--candidato", CANDIDATO], {
+    politica,
+    canais: canaisBase(),
+    inventariar: async () => invDoisEstados,
+    fetchImpl: ambiente().fetchImpl,
+    esperar: ambiente().esperar,
+    progresso: () => {},
+  });
+  assertEquals(r1.codigo, 3);
+
+  // Caso 2: ativa num domínio e adormecida noutro
+  const invAtivaEParada = inventario([
+    sonda("loja-um.exemplo.test"),
+    sonda("loja-dois.exemplo.test", { refs: [REF_B] }),
+    sondaForaDoAr("www.loja-dois.exemplo.test", REF_B, "adormecida"),
+  ]);
+  const a2 = alvosDoInventario(invAtivaEParada, politica, [
+    { ref: REF_A, nome: "Loja Um" },
+    { ref: REF_B, nome: "Loja Dois" },
+  ]);
+  assert(
+    a2.problemas.some(
+      (p) =>
+        p.includes(REF_B) &&
+        p.includes("loja-dois.exemplo.test") &&
+        p.includes("www.loja-dois.exemplo.test"),
+    ),
+    a2.problemas.join(" | "),
+  );
+  const r2 = await executar(["--candidato", CANDIDATO], {
+    politica,
+    canais: canaisBase(),
+    inventariar: async () => invAtivaEParada,
+    fetchImpl: ambiente().fetchImpl,
+    esperar: ambiente().esperar,
+    progresso: () => {},
+  });
+  assertEquals(r2.codigo, 3);
+});
+
+Deno.test("enderecosEsperados e aliasesDePreview são respeitados antes de lojaForaDoAr", () => {
+  const politica = {
+    ...politicaBase(),
+    enderecosEsperados: [{ dominio: "esperado.exemplo.test" }],
+    aliasesDePreview: ["^preview-.*\\.exemplo\\.test$"],
+  };
+  const inv = inventario([
+    sonda("loja-um.exemplo.test"),
+    sondaForaDoAr("esperado.exemplo.test", REF_B, "adormecida"),
+    sondaForaDoAr("preview-branch.exemplo.test", REF_B, "adormecida"),
+  ]);
+  const a = alvosDoInventario(inv, politica, [
+    { ref: REF_A, nome: "Loja Um" },
+    { ref: REF_B, nome: "Loja Dois" },
+  ]);
+  // Não entrou em paradas: não reclama de lojasQueNuncaDormem ausente, e NÃO dispensa REF_B.
+  assert(!a.problemas.some((p) => p.includes("lojasQueNuncaDormem")));
+  assert(
+    a.problemas.some(
+      (p) => p.includes("loja obrigatória") && p.includes(REF_B),
+    ),
+  );
+});
