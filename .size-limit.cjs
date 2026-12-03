@@ -285,7 +285,11 @@ module.exports = [
     // 726,82 kB no build local (fixture) — so 1,18 kB abaixo de 728 kB (abaixo da variacao historica
     // de ~1,78 kB do brotli no Linux CI). Teto = 730 kB (folga de 3,18 kB). Nenhum codigo cortado.
     // Regra do dono: o teto sobe.
-    limit: "730 kB",
+    // 03/12/2026 (trem 16 sobre cc3adfd9c: T28-A, T29-A, T29-B, T34-A, T35-B, T40-A na vitrine):
+    // 730 -> 734 kB. A base pos-trem 14/15 ja estava sem folga (~729,1 kB); o trem 16 mediu 730,59 kB
+    // no fixture local (+587 B acima de 730 kB). Teto = 734 kB (folga de 3,41 kB para ruido de
+    // brotli/hash no Linux CI e nota da 1.5.264). Nenhuma protecao cortada. Regra do dono: o teto sobe.
+    limit: "734 kB",
     webpack: false,
     // Sem medida de TEMPO: o plugin `@size-limit/time` (que rodava o bundle em
     // Chrome headless e puxava o `extract-zip`) saiu das dependencias, entao
@@ -524,7 +528,11 @@ module.exports = [
     // (EmailDaLoja/AdminPushView) mediu 646,69 kB no build local (fixture) — so 0,31 kB abaixo de
     // 647 kB (estouraria com a variacao do brotli no Linux CI). Vitrine mediu 728,37 kB e segue em
     // 730 kB. Teto = 650 kB (folga de 3,31 kB). Nenhuma protecao cortada. Regra do dono: o teto sobe.
-    limit: "650 kB",
+    // 03/12/2026 (trem 16 sobre cc3adfd9c: T33-A fatiamento de push + T38-Front-A PDV): 650 -> 654 kB.
+    // A base pos-trem 14/15 ja estava sem folga (~649,6 kB); o trem 16 mediu 650,5 kB no fixture local
+    // (+505 B acima de 650 kB). Teto = 654 kB (folga de 3,5 kB para ruido de brotli/hash no Linux CI e
+    // nota da 1.5.264). Nenhuma protecao cortada. Regra do dono: o teto sobe.
+    limit: "654 kB",
     webpack: false,
   },
   { path: `${output}/assets/*.css`, limit: "100 kB", webpack: false },
