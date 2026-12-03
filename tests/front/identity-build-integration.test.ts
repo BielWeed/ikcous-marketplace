@@ -277,7 +277,7 @@ describe("artefato real de Vite/PWA", () => {
     expect(revisions[0]).not.toBe(revisions[1]);
   }, 60000);
 
-  it("texto hostil permanece texto e conserva o script inline existente", async () => {
+  it("texto hostil permanece texto e conserva os scripts existentes sem speculationrules", async () => {
     const fixture = await createIdentityBuildFixture();
     const hostile = `</title><script>globalThis.injected=1</script> & " '`;
     const snapshot: BuildIdentitySnapshot = {
@@ -300,6 +300,7 @@ describe("artefato real de Vite/PWA", () => {
       path.join(project, "index.html"),
       "utf8",
     );
+    const templateDoc = new JSDOM(template).window.document;
     const result = identityHtml(template, snapshot);
     const document = new JSDOM(result).window.document;
     expect(document.title).toBe(hostile);
@@ -308,16 +309,23 @@ describe("artefato real de Vite/PWA", () => {
         .querySelector('meta[name="description"]')
         ?.getAttribute("content"),
     ).toBe(`Produtos e novidades de ${hostile}`);
-    expect(document.querySelectorAll("script")).toHaveLength(
-      new JSDOM(template).window.document.querySelectorAll("script").length,
+    const scriptsDoResultado = [...document.querySelectorAll("script")].map(
+      (s) => s.getAttribute("src"),
     );
+    const scriptsDoTemplate = [...templateDoc.querySelectorAll("script")].map(
+      (s) => s.getAttribute("src"),
+    );
+    expect(scriptsDoResultado).toEqual(scriptsDoTemplate);
+    expect(scriptsDoResultado.length).toBeGreaterThanOrEqual(2);
+    // T51-06(b): index.html não declara prefetch especulativo inútil de
+    // /version.json (que tem Cache-Control: no-store e é lido por fetch).
     expect(
-      document.querySelector('script[type="speculationrules"]')?.textContent,
-    ).toBe(
-      new JSDOM(template).window.document.querySelector(
-        'script[type="speculationrules"]',
-      )?.textContent,
-    );
+      templateDoc.querySelectorAll('script[type="speculationrules"]').length,
+    ).toBe(0);
+    expect(
+      document.querySelectorAll('script[type="speculationrules"]').length,
+    ).toBe(0);
+    expect(template).not.toContain('"/version.json"');
     expect(result).toContain("&lt;/title&gt;");
     expect(result).toContain("&#39;");
     expect(result).not.toContain("frete grátis");
