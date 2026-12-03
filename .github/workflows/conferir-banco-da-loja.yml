@@ -540,6 +540,8 @@ on:
           - 258b-antes-analise-por-categoria-filtra-pedidos-antes
           - 260a-conferir-indices-banco-grande-aplicado
           - 260b-antes-indices-banco-grande-ausente
+          - 261a-conferir-indices-banco-grande-fase2-aplicado
+          - 261b-antes-indices-banco-grande-fase2-ausente
           - backups
       projeto:
         description: "Projeto de destino: o nome EXATO de uma loja de scripts/frota/lojas.json (hoje loja, sandbox, ikcous-publicada ou savy); todas as lojas assinantes exigem expected_sha; nome desconhecido e recusado antes de qualquer segredo — achado da rodada 2"

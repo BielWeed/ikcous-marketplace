@@ -908,6 +908,8 @@ Deno.test("rpc-ci: no job do dinheiro TODAS as provas rodam mesmo depois de uma 
     "tests/banco/a-loja-grande-nao-trava-o-balcao-viva.cjs",
     // 20261707: indices aditivos puros para banco grande (Grupo 1 escala 300: 7 indices B-tree, 260b antes, apply LF/CRLF idempotente, 260a rol fechado + defeitos, pre-voo B1 nos dois sentidos com SAVEPOINT, rollback 2x + 260b, lock_timeout 5s e EXPLAIN dos 7 indices).
     "tests/banco/indices-banco-grande-viva.cjs",
+    // 20261708: indices aditivos puros para banco grande — Fase 2 (T48-04 + apoio a 1682: 2 indices B-tree, 261b antes, apply LF/CRLF idempotente, 261a rol fechado + defeitos, pre-voo B1 nos dois sentidos com SAVEPOINT, rollback 2x na ordem inversa + 261b, lock_timeout 5s e EXPLAIN dos 2 indices).
+    "tests/banco/indices-banco-grande-fase2-viva.cjs",
     // 20261550: o admin copia e apaga as fotos da loja (politicas SELECT so do admin de agora em products/banners; DELETE RETURNING 1/0; cliente e visitante 0; Public Display convive; reaplicar; rollback; consultas 192a/192b).
     "tests/banco/o-admin-copia-e-apaga-as-fotos-viva.cjs",
     // 20261560: o infinito nao entra no banco (CHECKs novos contra Infinity e -Infinity na taxa local, na variacao e no cupom; todas as portas; sem a 400; NaN segue da 400; linha antiga recusa; mutantes; rollback; consultas 193a/193b).

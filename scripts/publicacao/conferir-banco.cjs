@@ -4292,6 +4292,21 @@ const ROL_DA_260B = [
   "a base que o pre-voo exige: marketplace_orders, marketplace_order_history, devolucoes e reviews com as colunas e tipos lidos",
 ];
 
+// Lote 261 (20261708000000, indices aditivos puros para banco grande — Fase 2 escala 300: T48-04 + apoio a 1682: 1 indice parcial
+// em marketplace_orders (user_id, id) WHERE status = 'delivered' e 1 indice em questions (created_at DESC)). Somente catalogo, sem leitura de linha.
+// A 261a confere os 2 indices validos com a definicao canonica PG 17 (3 linhas); a 261b confere os 2 nomes ausentes e a base do pre-voo (4 linhas).
+const ROL_DA_261A = [
+  "controle: catalogo publico visivel",
+  "idx_marketplace_orders_user_delivered: indice parcial valido em marketplace_orders (user_id, id) WHERE status delivered",
+  "idx_questions_created_at_desc: indice valido em questions (created_at DESC)",
+];
+const ROL_DA_261B = [
+  "controle: catalogo publico visivel",
+  "idx_marketplace_orders_user_delivered: ainda NAO existe (nenhuma relacao com esse nome em public)",
+  "idx_questions_created_at_desc: ainda NAO existe (nenhuma relacao com esse nome em public)",
+  "a base que o pre-voo exige: marketplace_orders e questions com as colunas e tipos lidos",
+];
+
 const ROL_FECHADO_POR_CONSULTA = {
   "234a-conferir-visitante-sem-confirmacao-vence-aplicado": ROL_DA_234,
   "234b-antes-visitante-sem-confirmacao-vence-base-vigente": ROL_DA_234,
@@ -4373,6 +4388,8 @@ const ROL_FECHADO_POR_CONSULTA = {
   "258b-antes-analise-por-categoria-filtra-pedidos-antes": ROL_DA_258,
   "260a-conferir-indices-banco-grande-aplicado": ROL_DA_260A,
   "260b-antes-indices-banco-grande-ausente": ROL_DA_260B,
+  "261a-conferir-indices-banco-grande-fase2-aplicado": ROL_DA_261A,
+  "261b-antes-indices-banco-grande-fase2-ausente": ROL_DA_261B,
   "230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado": ROL_DA_230,
   "230b-antes-o-estorno-concluido-avisa-a-cliente-base-vigente": ROL_DA_230,
   "232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado":
