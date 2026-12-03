@@ -99,4 +99,26 @@ describe("LazyImage — origem sem transformacao", () => {
     expect(imagem()).toBe(primeira);
     expect(imagem().getAttribute("src")).toBe(URL_TRANSFORMAVEL);
   });
+
+  it("ao trocar o src depois de a transformacao falhar, volta a usar a URL transformada para a nova foto", () => {
+    montar(URL_TRANSFORMAVEL);
+    const primeira = imagem();
+    expect(primeira.getAttribute("src")).toContain("/render/image/public/");
+    expect(primeira.getAttribute("srcset")).toContain("/render/image/public/");
+
+    dispararErro(primeira);
+    expect(imagem().getAttribute("src")).toBe(URL_TRANSFORMAVEL);
+    expect(imagem().getAttribute("srcset")).toBeNull();
+
+    const outraTransformavel =
+      "https://gnjsrucsmjkajijrakzr.supabase.co/storage/v1/object/public/produtos/calca.png";
+    montar(outraTransformavel);
+
+    const nova = imagem();
+    expect(nova.getAttribute("src")).toContain("/render/image/public/");
+    expect(nova.getAttribute("src")).toContain("calca.png");
+    expect(nova.getAttribute("srcset")).toContain("/render/image/public/");
+    expect(nova.getAttribute("srcset")).toContain("calca.png");
+    expect(nova.getAttribute("sizes")).toBe("50vw");
+  });
 });

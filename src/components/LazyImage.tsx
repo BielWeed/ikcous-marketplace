@@ -109,6 +109,7 @@ export function LazyImage({
     setSrcVisto(src);
     setHasError(false);
     setIsLoaded(false);
+    setTransformacaoFalhou(false);
     setCiclo(0);
   }
   // Tira o relógio pendente ao trocar de foto e ao sair da tela.

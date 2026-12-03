@@ -210,6 +210,7 @@ describe("redimensionarImagem — WebP e AVIF", () => {
 
     expect(await redimensionarImagem(webp)).toBe(webp);
     expect(await redimensionarImagem(avif)).toBe(avif);
+    expect(decodificados).toBe(0);
     expect(canvasCriado).toBeNull();
   });
 
