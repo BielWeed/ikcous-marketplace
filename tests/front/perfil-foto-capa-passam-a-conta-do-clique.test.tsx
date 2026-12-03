@@ -3,6 +3,7 @@ import { compressImage } from "@/utils/avatars";
 import { compressCoverImage } from "@/utils/covers";
 import { type ReactNode, act } from "react";
 import { type Root, createRoot } from "react-dom/client";
+import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { updateProfile, fetchAddresses, fetchUserOrders, onNavigate } =
@@ -84,6 +85,7 @@ type Leitor = {
   onload: ((evento: { target: { result: string } }) => Promise<void>) | null;
   onerror: (() => void) | null;
   readAsDataURL: ReturnType<typeof vi.fn>;
+  abort: ReturnType<typeof vi.fn>;
 };
 
 const imagens = [
@@ -125,6 +127,7 @@ describe("ProfileView — foto e capa passam a conta do clique", () => {
         onload: null,
         onerror: null,
         readAsDataURL: vi.fn(),
+        abort: vi.fn(),
       };
       leitores.push(leitor);
       return leitor as unknown as FileReader;
@@ -204,16 +207,56 @@ describe("ProfileView — foto e capa passam a conta do clique", () => {
   );
 
   it.each(imagens)(
-    "$nome: mantém o id de A se a conta muda antes da leitura e compressão",
+    "$nome: aborta FileReader e descarta silenciosamente se a conta muda antes da leitura",
     async (imagem) => {
       await selecionarArquivo(imagem);
       usuario = CONTA_B;
       await renderizar();
-      await terminarLeitura(imagem);
+      expect(leitores[0].abort).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        await leitores[0].onload!({ target: { result: BASE64 } });
+      });
+      expect(imagem.comprimir).not.toHaveBeenCalled();
+      expect(updateProfile).not.toHaveBeenCalled();
+      expect(toast.success).not.toHaveBeenCalled();
+      expect(toast.error).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(imagens)(
+    "$nome: passa o id de A ao updateProfile e descarta retorno tardio se a conta muda em voo",
+    async (imagem) => {
+      let resolverGravacao!: (ok: boolean) => void;
+      updateProfile.mockReturnValueOnce(
+        new Promise<boolean>((resolve) => {
+          resolverGravacao = resolve;
+        }),
+      );
+      await selecionarArquivo(imagem);
+      let envio!: Promise<void>;
+      await act(async () => {
+        envio = leitores[0].onload!({ target: { result: BASE64 } });
+      });
+      await act(async () => {
+        resolverCompressao(COMPRIMIDA);
+        await Promise.resolve();
+      });
       expect(updateProfile).toHaveBeenCalledExactlyOnceWith(
         { [imagem.campo]: COMPRIMIDA },
         "conta-a",
       );
+
+      usuario = CONTA_B;
+      await renderizar();
+
+      await act(async () => {
+        resolverGravacao(true);
+        await envio;
+      });
+
+      expect(toast.success).not.toHaveBeenCalled();
+      expect(toast.error).not.toHaveBeenCalled();
+      expect(document.querySelector("[role=dialog]")).not.toBeNull();
     },
   );
 });

@@ -280,6 +280,71 @@ function getServerSnapshot(): Diagnostics {
   return { isOffline: false, latency: 0, quality: "excellent" };
 }
 
+function computeInitialPassiveOffline(): boolean {
+  try {
+    return typeof navigator !== "undefined" && navigator.onLine === false;
+  } catch {
+    return false;
+  }
+}
+
+let passiveOffline: boolean = computeInitialPassiveOffline();
+const passiveListeners = new Set<() => void>();
+
+function publishPassive(next: boolean): void {
+  if (passiveOffline === next) return;
+  passiveOffline = next;
+  for (const listener of passiveListeners) listener();
+}
+
+function handlePassiveOnline(): void {
+  publishPassive(false);
+}
+
+function handlePassiveOffline(): void {
+  publishPassive(true);
+}
+
+function startPassive(): void {
+  if (typeof window === "undefined") return;
+  passiveOffline = computeInitialPassiveOffline();
+  window.addEventListener("online", handlePassiveOnline);
+  window.addEventListener("offline", handlePassiveOffline);
+}
+
+function stopPassive(): void {
+  if (typeof window === "undefined") return;
+  window.removeEventListener("online", handlePassiveOnline);
+  window.removeEventListener("offline", handlePassiveOffline);
+}
+
+function subscribePassive(onStoreChange: () => void): () => void {
+  passiveListeners.add(onStoreChange);
+  if (passiveListeners.size === 1) {
+    startPassive();
+  }
+  return () => {
+    passiveListeners.delete(onStoreChange);
+    if (passiveListeners.size === 0) {
+      stopPassive();
+    }
+  };
+}
+
+function getPassiveOfflineSnapshot(): boolean {
+  return passiveListeners.size > 0
+    ? passiveOffline
+    : computeInitialPassiveOffline();
+}
+
+function getActiveOfflineSnapshot(): boolean {
+  return currentDiagnostics.isOffline;
+}
+
+function getOfflineServerSnapshot(): boolean {
+  return false;
+}
+
 /**
  * useConnectionDiagnostics - Hook para obter dados detalhados da qualidade de conexão.
  * Mede latência (RTT) real contra a API do Supabase e retorna métricas detalhadas.
@@ -292,10 +357,16 @@ export function useConnectionDiagnostics(): Diagnostics {
 }
 
 /**
- * useOnlineStatus - Hook legado para detectar reativamente se a conexão caiu.
- * Mantido para compatibilidade total com os componentes existentes.
+ * useOnlineStatus - Hook para detectar reativamente se a conexão caiu.
+ * Sem opções (ou `{ passivo: false }`), compartilha a sonda ativa de 15s.
+ * Com `{ passivo: true }`, escuta apenas `navigator.onLine` e eventos
+ * `online`/`offline` do navegador, sem disparar `fetch` nem `setInterval`.
  */
-export function useOnlineStatus(): boolean {
-  const { isOffline } = useConnectionDiagnostics();
-  return isOffline;
+export function useOnlineStatus(opcoes?: { passivo?: boolean }): boolean {
+  const passivo = opcoes?.passivo === true;
+  return useSyncExternalStore(
+    passivo ? subscribePassive : subscribe,
+    passivo ? getPassiveOfflineSnapshot : getActiveOfflineSnapshot,
+    getOfflineServerSnapshot,
+  );
 }

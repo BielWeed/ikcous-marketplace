@@ -35,6 +35,7 @@ vi.mock("@/hooks/useAuth", () => ({
 let servidorFalha = true;
 let segurarPrimeiro: (() => void) | null = null;
 let primeiroEmEspera = false;
+let fallbackParcialNoLote = false;
 let chamadasUpsert: { user_id: string; product_id: string }[] = [];
 
 vi.mock("@/lib/supabase", () => ({
@@ -44,9 +45,21 @@ vi.mock("@/lib/supabase", () => ({
         throw new Error(`tabela inesperada no dublê: ${tabela}`);
       }
       return {
-        upsert: (obj: { user_id: string; product_id: string }) => {
-          chamadasUpsert.push({ ...obj });
-          if (primeiroEmEspera && chamadasUpsert.length === 1) {
+        upsert: (
+          entrada:
+            | { user_id: string; product_id: string }
+            | Array<{ user_id: string; product_id: string }>,
+        ) => {
+          const itens = Array.isArray(entrada) ? entrada : [entrada];
+          for (const obj of itens) chamadasUpsert.push({ ...obj });
+          if (Array.isArray(entrada) && fallbackParcialNoLote) {
+            return Promise.resolve({
+              data: null,
+              error: { code: "23503", message: "rejeicao parcial" },
+            });
+          }
+          if (primeiroEmEspera) {
+            primeiroEmEspera = false;
             return new Promise((resolve) => {
               segurarPrimeiro = () => resolve({ data: [{}], error: null });
             });
@@ -125,6 +138,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   servidorFalha = true;
   primeiroEmEspera = false;
+  fallbackParcialNoLote = false;
   segurarPrimeiro = null;
   chamadasUpsert = [];
   usuarioDaVez = null;
@@ -202,6 +216,7 @@ describe("FavoritesContext — retentativa manual da fila (sem evento online)", 
     await flush();
     chamadasUpsert = [];
     primeiroEmEspera = true;
+    fallbackParcialNoLote = true;
     let tentativa: Promise<void> | undefined;
     await act(async () => {
       tentativa = ultimoContexto?.retentarPendentes({ avisarFalha: true });
@@ -216,7 +231,7 @@ describe("FavoritesContext — retentativa manual da fila (sem evento online)", 
     );
   });
 
-  it("espera o primeiro favorito ser salvo antes de mandar o próximo no login", async () => {
+  it("sobe os favoritos locais em 1 lote e so avisa sucesso depois de confirmar", async () => {
     storageFake.setItem(FAVORITES_KEY, JSON.stringify(["p1", "p2", "p3"]));
     const { FavoritesProvider, FavoritesContext } = await import(
       "@/contexts/FavoritesContext"
@@ -238,16 +253,16 @@ describe("FavoritesContext — retentativa manual da fila (sem evento online)", 
       montar();
     });
     await flush();
-    const enviadosAntesDeConfirmar = chamadasUpsert.map((p) => p.product_id);
+    const { toast } = await import("sonner");
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(chamadasUpsert.map((p) => p.product_id)).toEqual(["p1", "p2", "p3"]);
     await act(async () => {
       segurarPrimeiro?.();
     });
     await flush();
-    const { toast } = await import("sonner");
     expect(toast.success).toHaveBeenCalledWith(
       "Seus favoritos locais foram sincronizados!",
     );
-    expect(enviadosAntesDeConfirmar).toEqual(["p1"]);
     expect(chamadasUpsert.map((p) => p.product_id)).toEqual(["p1", "p2", "p3"]);
   });
   it("login com o servidor falhando deixa pendingCount; retentarPendentes() grava de novo e zera a fila", async () => {

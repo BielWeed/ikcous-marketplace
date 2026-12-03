@@ -268,7 +268,19 @@ module.exports = [
     // soma as blindagens de View Transitions/historico/preload no App, folha/share em ProductView,
     // UserProfileView, useQuestions, useOnlineStatus e upload de capa/avatar. 724 kB deixa ~1,32 kB de
     // folga acima do ruido de brotli/hash no Linux CI. Nenhum codigo cortado. Regra do dono: o teto sobe.
-    limit: "724 kB",
+    // 03/12/2026 (Trem Front Hardening sobre app-major-upgrade-wmc8x2, 65ada741): 724 -> 726 kB. O build
+    // local (fixture) do trem integrado mediu 724,05 kB (47 B acima de 724 kB; painel 640,81 kB, folga
+    // 0,19 kB abaixo de 641 kB): soma as blindagens de AuthContext, CartContext, useOrders/useProducts/
+    // useEstornosDoPedido, PrivacidadeEMeusDados, AccountSettingsView, CartView e recuperacao de chunk.
+    // Teto = Math.ceil(724,05) + 1 = 726 kB (folga de 1,95 kB para o ruido de brotli/hash no Linux CI).
+    // Nenhuma protecao de seguranca cortada. Regra do dono: o teto sobe.
+    // 03/12/2026 (trem 9 + escala 300, 14 pecas, combinado com #2452): 726 -> 728 kB. O build local
+    // (fixture) combinado mediu 725,78 kB (so 0,22 kB abaixo de 726 kB; painel 642,22 kB, 1,78 kB abaixo
+    // de 644 kB): soma ProfileView/useBanners/FavoritesContext, modo passivo do useOnlineStatus, comparador
+    // do StoreContext, throttle/LRU de perguntas/avaliacoes e pool de estornos sobre o Trem Front Hardening.
+    // Teto = Math.ceil(725,78) + 2 = 728 kB (folga de 2,22 kB para ruido de brotli/hash no Linux CI).
+    // Nenhum codigo cortado. Regra do dono: o teto sobe.
+    limit: "728 kB",
     webpack: false,
     // Sem medida de TEMPO: o plugin `@size-limit/time` (que rodava o bundle em
     // Chrome headless e puxava o `extract-zip`) saiu das dependencias, entao
@@ -492,7 +504,12 @@ module.exports = [
     // pelas travas reais de concorrencia, rollback e fail-closed em 12 arquivos do painel nas pecas 1, 5
     // e 6 (hooks de fornecedores/cupons/banners/analytics, push, frete, devolucao e horario). Vitrine
     // segue em 722 kB (medida 721,32 kB). Proximo 1 kB. Nenhum codigo cortado. Regra do dono: o teto sobe.
-    limit: "641 kB",
+    // 03/12/2026 (trem 9 + escala 300, 14 pecas, combinado com #2452): 641 -> 644 kB. O build local (fixture)
+    // do trem antes do #2452 mediu 642 kB e o combinado mediu 642,22 kB (1,22 kB acima de 641 kB): soma as
+    // blindagens de AdminUserDetailView, AdminBannersView, AdminShippingView, TransportadorasCard, paginacao de
+    // cupons e teto de recebimentos por marcar. 644 kB deixa 1,78 kB de margem para hash/brotli no Linux CI.
+    // Nenhum codigo cortado. Regra do dono: o teto sobe.
+    limit: "644 kB",
     webpack: false,
   },
   { path: `${output}/assets/*.css`, limit: "100 kB", webpack: false },

@@ -169,6 +169,7 @@ async function notificarOutraAba() {
         new MessageEvent("message", { data: { type: "favorites_update" } }),
       );
     }
+    await vi.advanceTimersByTimeAsync(300);
   });
 }
 async function tocarCoracao() {
@@ -239,8 +240,8 @@ afterEach(() => {
   hospedeiro.remove();
   Reflect.deleteProperty(navigator, "onLine");
   vi.unstubAllGlobals();
-  vi.useRealTimers();
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 it("mantém o favorito quando a remoção não encontra linha e a sessão não é da dona", async () => {
@@ -368,6 +369,10 @@ describe("Favoritos — prazo da rede", () => {
 });
 
 describe("Favoritos — leitura atrasada não desfaz o toque", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  });
+
   it.each([false, true])(
     "preserva adicionar/remover confirmado quando o retrato anterior chega depois (já marcado: %s)",
     async (jaMarcada) => {

@@ -439,6 +439,15 @@ const casos: Caso[] = [
     },
   ],
   [
+    "URL pública com barra final (define público exige origem normalizada sem barra)",
+    "database",
+    "DELIVERY_SHAPE",
+    (c) => {
+      c.envelope.publicDefines.url = `${ORIGEM}/`;
+      c.publicos.url = c.envelope.publicDefines.url;
+    },
+  ],
+  [
     "URL pública com duas barras no fim",
     "database",
     "DELIVERY_SHAPE",
@@ -575,6 +584,15 @@ const casos: Caso[] = [
         { publishable: "outra-chave-sintetica", anon: "" },
         { key: "outra-chave-sintetica" },
       );
+    },
+  ],
+  [
+    "sintético com URL pública com barra final nos defines",
+    "fixture-synthetic",
+    "DELIVERY_SHAPE",
+    (c) => {
+      c.envelope.publicDefines.url = `${ORIGEM}/`;
+      c.publicos.url = c.envelope.publicDefines.url;
     },
   ],
   [

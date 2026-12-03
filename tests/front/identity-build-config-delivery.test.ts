@@ -152,6 +152,45 @@ describe("entrega preparada exposta em plugin.api", () => {
     },
   );
 
+  it("database: VITE_SUPABASE_URL com barra final emite define e publicDefines sem barra", async () => {
+    await databaseTransport();
+    const { plugin, outDir } = make(
+      databaseEnv({
+        VITE_SUPABASE_URL: `${origin}/`,
+        VITE_SUPABASE_PUBLISHABLE_KEY: publishable,
+      }),
+    );
+    const config = await resolve([plugin], outDir);
+    expect(JSON.parse(config.define![PUBLIC_DEFINE_KEYS.url])).toBe(origin);
+    const delivery = plugin.api!.get() as PreparedStoreDelivery;
+    expect(delivery.publicDefines.url).toBe(origin);
+    expect(delivery.connection).toMatchObject({
+      kind: "database",
+      origin,
+    });
+  });
+
+  it("database: plugin posterior reintroduzindo barra final na URL é recusado", async () => {
+    await databaseTransport();
+    const { plugin, outDir } = make(
+      databaseEnv({
+        VITE_SUPABASE_URL: `${origin}/`,
+        VITE_SUPABASE_PUBLISHABLE_KEY: publishable,
+      }),
+    );
+    const late: Plugin = {
+      name: "late-trailing-slash",
+      config: () => ({
+        define: {
+          [PUBLIC_DEFINE_KEYS.url]: JSON.stringify(`${origin}/`),
+        },
+      }),
+    };
+    await expect(resolve([plugin, late], outDir)).rejects.toThrow(
+      /IDENTITY_DELIVERY_CHANGED/,
+    );
+  });
+
   it("database: define sobrescrito por plugin posterior é recusado", async () => {
     await databaseTransport();
     const { plugin, outDir } = make(

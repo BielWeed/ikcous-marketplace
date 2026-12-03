@@ -1175,6 +1175,8 @@ export function useBanners(adminMode = false) {
       return;
     }
 
+    if (activeBannerId === overBannerId) return;
+
     const atuais = bannersRef.current;
     const activeBanner = atuais.find((b) => b.id === activeBannerId);
     const overBanner = atuais.find((b) => b.id === overBannerId);
@@ -1183,6 +1185,14 @@ export function useBanners(adminMode = false) {
 
     const activePosition = activeBanner.position;
     const samePosBanners = atuais.filter((b) => b.position === activePosition);
+    const idsEnvolvidos = Array.from(new Set(samePosBanners.map((b) => b.id)));
+    if (idsEnvolvidos.some((id) => mutacoesEmVooPorIdRef.current.has(id))) {
+      return;
+    }
+    for (const id of idsEnvolvidos) {
+      mutacoesEmVooPorIdRef.current.add(id);
+    }
+
     const posicoesAfetadas = new Set<Banner["position"]>([activePosition]);
     const snapshotDaPosicao = capturarSnapshotDeOrdem(atuais, posicoesAfetadas);
     let newBanners = [...atuais];
@@ -1281,6 +1291,10 @@ export function useBanners(adminMode = false) {
           : "Erro ao reordenar banners.",
       );
       void fetchBanners(false, true, true);
+    } finally {
+      for (const id of idsEnvolvidos) {
+        mutacoesEmVooPorIdRef.current.delete(id);
+      }
     }
   };
 

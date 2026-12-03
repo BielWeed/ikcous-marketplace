@@ -49,7 +49,8 @@ export type StoreConnection =
   | FixtureNoneConnection
   | FixtureSyntheticConnection;
 
-// Valores crus dos três define, como o app os compila ("" = ausente explícito).
+// Valores dos três define, como o app os compila ("" = ausente explícito;
+// `url` sai normalizada sem barra final, igual a `connection.origin` quando presente).
 export interface PublicDefineValues {
   readonly url: string;
   readonly publishable: string;

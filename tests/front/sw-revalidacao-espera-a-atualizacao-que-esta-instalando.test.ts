@@ -17,12 +17,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 type Listener = (event: unknown) => void;
 
 const ORIGEM = "https://loja.exemplo.com";
+const HTML_DA_V2 = `<html><script type="module" src="/assets/index-v2.js"></script></html>`;
+const HTML_DA_V1 = `<html><script type="module" src="/assets/index-v1.js"></script></html>`;
 
-function montar(registration: { waiting: unknown; installing?: unknown }) {
+function montar(
+  registration: { waiting: unknown; installing?: unknown },
+  opcoes?: {
+    precache?: Array<{ url: string }>;
+    htmlDaRede?: string;
+    respostaDaRede?: () => Response;
+  },
+) {
   const listeners = new Map<string, Listener[]>();
   const selfFalso = {
     location: { origin: ORIGEM },
-    __WB_MANIFEST: [],
+    __WB_MANIFEST: opcoes?.precache ?? [],
     addEventListener(tipo: string, fn: Listener) {
       listeners.set(tipo, [...(listeners.get(tipo) ?? []), fn]);
     },
@@ -53,12 +62,13 @@ function montar(registration: { waiting: unknown; installing?: unknown }) {
   vi.stubGlobal("caches", cachesFalso);
   vi.stubGlobal(
     "fetch",
-    vi.fn(
-      async () =>
-        new Response("<html>novo</html>", {
-          status: 200,
-          headers: { "content-type": "text/html" },
-        }),
+    vi.fn(async () =>
+      opcoes?.respostaDaRede
+        ? opcoes.respostaDaRede()
+        : new Response(opcoes?.htmlDaRede ?? "<html>novo</html>", {
+            status: 200,
+            headers: { "content-type": "text/html" },
+          }),
     ),
   );
   vi.stubGlobal(
@@ -123,5 +133,63 @@ describe("sw.ts — a revalidação da navegação respeita a atualização a ca
     await import("@/sw/sw");
     await navegar(listeners);
     expect(put).toHaveBeenCalledTimes(1);
+  });
+
+  it("sem atualização detectada (waiting e installing nulos), HTML da v2 fora do precache v1 NÃO é gravado na revalidação", async () => {
+    const { listeners, put } = montar(
+      { waiting: null, installing: null },
+      {
+        precache: [{ url: "/assets/index-v1.js" }],
+        htmlDaRede: HTML_DA_V2,
+      },
+    );
+    await import("@/sw/sw");
+    await navegar(listeners);
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it("sem atualização detectada, HTML compatível com o precache v1 É gravado na revalidação", async () => {
+    const { listeners, put } = montar(
+      { waiting: null, installing: null },
+      {
+        precache: [{ url: "/assets/index-v1.js" }],
+        htmlDaRede: HTML_DA_V1,
+      },
+    );
+    await import("@/sw/sw");
+    await navegar(listeners);
+    expect(put).toHaveBeenCalledTimes(1);
+  });
+
+  it("falha ao ler o corpo do clone na revalidação falha fechado e não grava", async () => {
+    const { listeners, put } = montar(
+      { waiting: null, installing: null },
+      {
+        precache: [{ url: "/assets/index-v1.js" }],
+        respostaDaRede: () => {
+          const resposta = new Response(HTML_DA_V1, {
+            status: 200,
+            headers: { "content-type": "text/html" },
+          });
+          const cloneOriginal = resposta.clone.bind(resposta);
+          vi.spyOn(resposta, "clone").mockImplementation(() => {
+            const copia = cloneOriginal();
+            const cloneDaCopia = copia.clone.bind(copia);
+            vi.spyOn(copia, "clone").mockImplementation(() => {
+              const paraLeitura = cloneDaCopia();
+              vi.spyOn(paraLeitura, "text").mockRejectedValue(
+                new Error("erro ao ler corpo"),
+              );
+              return paraLeitura;
+            });
+            return copia;
+          });
+          return resposta;
+        },
+      },
+    );
+    await import("@/sw/sw");
+    await navegar(listeners);
+    expect(put).not.toHaveBeenCalled();
   });
 });

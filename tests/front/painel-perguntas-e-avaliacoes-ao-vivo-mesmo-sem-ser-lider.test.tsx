@@ -158,6 +158,7 @@ describe.each(casos)(
     let recarregar: () => void;
 
     beforeEach(() => {
+      vi.useFakeTimers();
       vi.stubGlobal("localStorage", {
         getItem: () => null,
         setItem: () => {},
@@ -186,6 +187,7 @@ describe.each(casos)(
       Reflect.deleteProperty(document, "visibilityState");
       vi.unstubAllGlobals();
       vi.restoreAllMocks();
+      vi.useRealTimers();
     });
 
     async function montar(opcoes?: Opcoes, productId?: string) {
@@ -228,6 +230,9 @@ describe.each(casos)(
       expect(h.ouvintesDoCanalEntreAbas.size).toBe(0);
 
       aviso();
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
 
       expect(aoMudar).toHaveBeenCalledTimes(caso.tabelas.length);
     });
@@ -272,6 +277,9 @@ describe.each(casos)(
       expect(h.canais).toHaveLength(1);
       expect(h.canais[0].nome).toBe(caso.canalDaLider);
       aviso();
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
       expect(aoMudar).toHaveBeenCalledTimes(caso.tabelas.length);
     });
 
