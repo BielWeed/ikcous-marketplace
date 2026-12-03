@@ -1214,8 +1214,8 @@ Deno.test("aliases: acabar exatamente na página 60 (sem next) ainda é lista CO
 Deno.test("aliases: o 'until' da página seguinte é next+1 (o alias que empata com o último não se perde)", async () => {
   const { executor, chamadas } = executorFalso({
     paginas: [
-      { aliases: [aliasOk("a.example.app")], pagination: { next: 1000 } },
-      { aliases: [aliasOk("b.example.app")], pagination: { next: "2000" } },
+      { aliases: [aliasOk("a.example.app")], pagination: { next: 2000 } },
+      { aliases: [aliasOk("b.example.app")], pagination: { next: "1000" } },
       {
         aliases: [aliasOk("c.example.app")],
         pagination: { next: "token-opaco" },
@@ -1225,8 +1225,8 @@ Deno.test("aliases: o 'until' da página seguinte é next+1 (o alias que empata 
   });
   await consultarVercel(POLITICA, [], executor);
   assertEquals(chamadas.paginas.length, 4);
-  assertStringIncludes(chamadas.paginas[1], "&until=1001");
-  assertStringIncludes(chamadas.paginas[2], "&until=2001");
+  assertStringIncludes(chamadas.paginas[1], "&until=2001");
+  assertStringIncludes(chamadas.paginas[2], "&until=1001");
   assertStringIncludes(chamadas.paginas[3], "&until=token-opaco");
   assert(!chamadas.paginas[0].includes("until"));
 });
