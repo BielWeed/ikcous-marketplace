@@ -448,6 +448,9 @@ async function rodar(
     canarioProvado,
     loginConferido,
     politica,
+    disjuntor,
+    aoConcluirLoja,
+    devePararExterno,
   } = {},
 ) {
   const contexto = await contextoDaRelease({
@@ -484,12 +487,15 @@ async function rodar(
     relogio: m.relogio,
     ...(atualizarLoja ? { atualizarLoja } : {}),
     ...(ritmo ? { ritmo } : {}),
+    ...(disjuntor ? { disjuntor } : {}),
     ...(pausarDepoisDoCanario === undefined ? {} : { pausarDepoisDoCanario }),
     ...(comandoDeResolver === undefined ? {} : { comandoDeResolver }),
     ...(modoDoEnsaio === undefined ? {} : { ensaio: modoDoEnsaio }),
     ...(canarioProvado === undefined ? {} : { canarioProvado }),
     ...(loginConferido === undefined ? {} : { loginConferido }),
     ...(politica === undefined ? {} : { politica }),
+    ...(aoConcluirLoja === undefined ? {} : { aoConcluirLoja }),
+    ...(devePararExterno === undefined ? {} : { devePararExterno }),
   });
   return { ...r, chamadasDoEnsaio };
 }
@@ -2224,4 +2230,193 @@ Deno.test("loja de TESTE que o inventário traz com nome limpo: só o REF a entr
     assertEquals(dela.estado, "PRONTA", porque);
     assertEquals(r.estado, "PRONTA", porque);
   }
+});
+
+// ------------- Escala 300 (A3/A4): disjuntor com relógio, aoConcluirLoja e devePararExterno
+
+Deno.test("A4: aoConcluirLoja é chamado a cada loja concluída (inclusive canário) com índice monotônico e parcial EM_ANDAMENTO; erro no callback nunca derruba a frota", async () => {
+  const m = mundo();
+  const { diario } = diarioEm(m);
+  const eventos = [];
+  const r = await rodar(m, {
+    diario,
+    emVoo: 2,
+    aoConcluirLoja: async (ev) => {
+      eventos.push({
+        indice: ev.indice,
+        total: ev.total,
+        ref: ev.loja.ref,
+        estado: ev.loja.estado,
+        estadoParcial: ev.parcial.estado,
+      });
+      // simula disco cheio síncrono/assíncrono na 2ª loja: não pode derrubar a frota
+      if (ev.indice === 2) throw new Error("disco cheio simulado");
+    },
+  });
+  assertEquals(r.estado, "PRONTA");
+  assertEquals(eventos.length, 4);
+  assertEquals(
+    eventos.map((e) => e.indice),
+    [1, 2, 3, 4],
+  );
+  for (const e of eventos) {
+    assertEquals(e.total, 4);
+    assertEquals(e.estado, "PRONTA");
+    assertEquals(e.estadoParcial, "EM_ANDAMENTO");
+  }
+  assertEquals(eventos[0].ref, C.ref, "canário é o 1º a concluir");
+  diario.fechar();
+});
+
+Deno.test("A4: devePararExterno fecha a janela sem abrir novas lojas (e para durante o canário); exceção no callback falha fechada", async () => {
+  // 1) durante a janela (emVoo: 1): após L2 concluir, devePararExterno vira true -> L3 e L4 ficam NAO_ABERTA
+  const m = mundo();
+  const { diario } = diarioEm(m);
+  let parar = false;
+  const abertas = [];
+  const r = await rodar(m, {
+    diario,
+    emVoo: 1,
+    devePararExterno: () => parar,
+    atualizarLoja: async ({ loja }) => {
+      abertas.push(loja.ref);
+      if (loja.ref === L2.ref) parar = true;
+      return { estado: "PRONTA", ref: loja.ref, passos: [] };
+    },
+  });
+  assertEquals(r.estado, "FROTA_DIVIDIDA");
+  assertEquals(abertas, [C.ref, L2.ref]);
+  assertEquals(porRef(r)[L3.ref].estado, "NAO_ABERTA");
+  assertEquals(porRef(r)[L4.ref].estado, "NAO_ABERTA");
+  diario.fechar();
+
+  // 2) devePararExterno lançando exceção falha fechada (para de abrir novas lojas)
+  const m2 = mundo();
+  const d2 = diarioEm(m2);
+  let quebrar = false;
+  const abertas2 = [];
+  const r2 = await rodar(m2, {
+    diario: d2.diario,
+    emVoo: 1,
+    devePararExterno: () => {
+      if (quebrar) throw new Error("erro no sinal");
+      return false;
+    },
+    atualizarLoja: async ({ loja }) => {
+      abertas2.push(loja.ref);
+      if (loja.ref === C.ref) quebrar = true;
+      return { estado: "PRONTA", ref: loja.ref, passos: [] };
+    },
+  });
+  assertEquals(r2.estado, "FROTA_DIVIDIDA");
+  assertEquals(abertas2, [C.ref]);
+  d2.diario.fechar();
+});
+
+Deno.test("A4: aoConcluirLoja ou devePararExterno que não é função recusa ANTES do ensaio", async () => {
+  for (const extra of [{ aoConcluirLoja: 123 }, { devePararExterno: "sim" }]) {
+    const m = mundo();
+    const { diario } = diarioEm(m);
+    await assertRejects(() => rodar(m, { diario, ...extra }), Error);
+    assertEquals(m.eventos, []);
+    diario.fechar();
+  }
+});
+
+Deno.test("A3: frota cria disjuntor ligado ao relógio — queda de 40 s com 3 lojas em voo concorrentes (6+ erros 502) NÃO abre o disjuntor", async () => {
+  const m = mundo({ relogio: relogioVirtual() });
+  const { diario } = diarioEm(m);
+  let janelaQuedaInicio = null;
+  let erros502Injetados = 0;
+  const lerRunOriginal = m.lerRun;
+  m.lerRun = async (id) => {
+    const t = m.relogio.agora();
+    // depois que o canário já concluiu e as 3 lojas abriram, derruba a API por 40 s
+    if (m.applies(C.ref).length >= 1 && m.posts.length >= 6) {
+      janelaQuedaInicio ??= t;
+      if (t < janelaQuedaInicio + 40_000) {
+        erros502Injetados += 1;
+        const e = new Error("HTTP 502: Bad Gateway");
+        e.status = 502;
+        throw e;
+      }
+    }
+    return lerRunOriginal(id);
+  };
+  const r = await rodar(m, { diario, emVoo: 3 });
+  assert(
+    erros502Injetados >= 6,
+    `esperava rajada de >= 6 erros 502 em 40 s, houve ${erros502Injetados}`,
+  );
+  assertEquals(r.estado, "PRONTA", JSON.stringify(r.parada));
+  diario.fechar();
+});
+
+Deno.test("A4: aoConcluirLoja também é chamado para loja que entra em quarentena (não é pulado) e devePararExterno no canário para com CANARIO_PAROU", async () => {
+  // 1) quarentena ligada: L2 para por causa local e segue; aoConcluirLoja recebe TODAS as 4 lojas
+  const m = mundo();
+  const { diario } = diarioEm(m);
+  const politicaBase = lerPolitica();
+  const politica = {
+    ...politicaBase,
+    quarentena: { ativa: true, tetoDeLojas: 3, tetoPercentual: 5 },
+  };
+  const vistos = [];
+  const r = await rodar(m, {
+    diario,
+    emVoo: 1,
+    politica,
+    atualizarLoja: async ({ loja }) =>
+      loja.ref === L2.ref
+        ? {
+            estado: "PARADA",
+            ref: loja.ref,
+            motivo: "RUN_FALHOU",
+            detalhe: "apply falhou",
+            passo: { etapa: "aplicar" },
+            passos: [],
+          }
+        : { estado: "PRONTA", ref: loja.ref, passos: [] },
+    aoConcluirLoja: (ev) => {
+      vistos.push({
+        indice: ev.indice,
+        ref: ev.loja.ref,
+        estado: ev.loja.estado,
+        quarentena: ev.parcial.quarentena?.map((q) => q.ref) ?? [],
+      });
+    },
+  });
+  assertEquals(r.estado, "FROTA_DIVIDIDA");
+  assertEquals(
+    vistos.map((v) => v.ref),
+    [C.ref, L2.ref, L3.ref, L4.ref],
+    "loja em quarentena não pode pular aoConcluirLoja",
+  );
+  assertEquals(vistos[1].quarentena, [L2.ref]);
+  diario.fechar();
+
+  // 2) devePararExterno já ativo durante o canário: canário recebe deveParar() === true e para
+  const m2 = mundo();
+  const d2 = diarioEm(m2);
+  let canarioViuParar = false;
+  const r2 = await rodar(m2, {
+    diario: d2.diario,
+    devePararExterno: () => true,
+    atualizarLoja: async ({ loja, deveParar }) => {
+      if (loja.ref === C.ref) {
+        canarioViuParar = deveParar();
+        return {
+          estado: "PARADA",
+          ref: loja.ref,
+          motivo: "FROTA_PAROU",
+          detalhe: "parada externa",
+          passos: [],
+        };
+      }
+      throw new Error("nenhuma outra loja deveria abrir");
+    },
+  });
+  assertEquals(canarioViuParar, true);
+  assertEquals(r2.estado, "CANARIO_PAROU");
+  d2.diario.fechar();
 });
