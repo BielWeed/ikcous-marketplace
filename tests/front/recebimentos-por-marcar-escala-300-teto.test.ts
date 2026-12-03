@@ -22,23 +22,26 @@ interface ConsultaRegistrada {
   ordens: Array<[string, { ascending: boolean }]>;
   limite: number | null;
   alcance: [number, number] | null;
+  sinal: AbortSignal | undefined;
 }
 
 interface RespostaSimulada {
   data: Linha[] | null;
-  count: number | null;
-  error: Error | null;
+  count?: number | null;
+  error: { message: string } | Error | null;
 }
 
 const mocks = vi.hoisted(() => {
   const estado: {
     consultas: ConsultaRegistrada[];
+    sinaisPolitica: Array<AbortSignal | undefined>;
     responder: (
       consulta: ConsultaRegistrada,
       indice: number,
-    ) => RespostaSimulada;
+    ) => RespostaSimulada | Promise<RespostaSimulada>;
   } = {
     consultas: [],
+    sinaisPolitica: [],
     responder: () => ({ data: [], count: 0, error: null }),
   };
 
@@ -50,6 +53,7 @@ const mocks = vi.hoisted(() => {
       ordens: [],
       limite: null,
       alcance: null,
+      sinal: undefined,
     };
 
     const construtor = {
@@ -72,6 +76,10 @@ const mocks = vi.hoisted(() => {
         registro.alcance = [de, ate];
         return construtor;
       },
+      abortSignal(signal: AbortSignal) {
+        registro.sinal = signal;
+        return construtor;
+      },
       // biome-ignore lint/suspicious/noThenProperty: dublê do query builder thenable do Supabase
       then(
         ok: (resposta: RespostaSimulada) => unknown,
@@ -83,7 +91,9 @@ const mocks = vi.hoisted(() => {
           ordens: [...registro.ordens],
         };
         estado.consultas.push(copia);
-        return Promise.resolve(estado.responder(copia, indice)).then(ok, falha);
+        return Promise.resolve()
+          .then(() => estado.responder(copia, indice))
+          .then(ok, falha);
       },
     };
 
@@ -92,10 +102,18 @@ const mocks = vi.hoisted(() => {
 
   const fromMock = vi.fn((tabela: string) => {
     if (tabela === "politica_devolucao") {
+      let sinalAtual: AbortSignal | undefined;
       const politica = {
         select: () => politica,
         eq: () => politica,
-        maybeSingle: async () => ({ data: null, error: null }),
+        abortSignal: (signal: AbortSignal) => {
+          sinalAtual = signal;
+          return politica;
+        },
+        maybeSingle: async () => {
+          estado.sinaisPolitica.push(sinalAtual);
+          return { data: null, error: null };
+        },
       };
       return politica;
     }
@@ -134,6 +152,7 @@ const faixaDe = (
 
 beforeEach(() => {
   mocks.estado.consultas = [];
+  mocks.estado.sinaisPolitica = [];
   mocks.estado.responder = () => ({ data: [], count: 0, error: null });
 });
 
@@ -220,6 +239,24 @@ describe("contarRecebimentosPorMarcar — blindagem Escala 300", () => {
     await expect(contarRecebimentosPorMarcar()).resolves.toBe(31);
   });
 
+  it("repassa signal via abortSignal para politica_devolucao e consultas de marketplace_orders", async () => {
+    const controller = new AbortController();
+    mocks.estado.responder = (c) =>
+      c.cabeca
+        ? { data: null, count: 10, error: null }
+        : { data: faixaDe(0, 2, brinde), count: null, error: null };
+
+    await expect(
+      contarRecebimentosPorMarcar({ signal: controller.signal }),
+    ).resolves.toBe(8);
+
+    expect(mocks.estado.sinaisPolitica).toEqual([controller.signal]);
+    expect(mocks.estado.consultas).toHaveLength(2);
+    for (const consulta of mocks.estado.consultas) {
+      expect(consulta.sinal).toBe(controller.signal);
+    }
+  });
+
   it("interrupção limpa via AbortSignal: já abortado não consulta o banco e abortado no meio para na página atual", async () => {
     const controllerJaAbortado = new AbortController();
     controllerJaAbortado.abort();
@@ -241,6 +278,91 @@ describe("contarRecebimentosPorMarcar — blindagem Escala 300", () => {
       contarRecebimentosPorMarcar({ signal: controllerNoMeio.signal }),
     ).resolves.toBe(400);
     expect(mocks.estado.consultas.filter((c) => !c.cabeca)).toHaveLength(1);
+  });
+
+  it("trata retorno { error: AbortError } e Promise rejeitada com AbortError sem lançar na consulta head e em página intermediária", async () => {
+    // 1) Retorno PostgREST { error: AbortError } na consulta head com signal abortado.
+    const ctrlHeadErro = new AbortController();
+    mocks.estado.responder = () => {
+      ctrlHeadErro.abort();
+      return {
+        data: null,
+        count: null,
+        error: { message: "AbortError: signal is aborted without reason" },
+      };
+    };
+    await expect(
+      contarRecebimentosPorMarcar({ signal: ctrlHeadErro.signal }),
+    ).resolves.toBe(0);
+
+    // 2) Promise rejeitada com AbortError na consulta head com signal abortado.
+    const ctrlHeadRejeicao = new AbortController();
+    mocks.estado.responder = () => {
+      ctrlHeadRejeicao.abort();
+      return Promise.reject(
+        new DOMException("The operation was aborted.", "AbortError"),
+      );
+    };
+    await expect(
+      contarRecebimentosPorMarcar({ signal: ctrlHeadRejeicao.signal }),
+    ).resolves.toBe(0);
+
+    // 3) Retorno PostgREST { error: AbortError } em página intermediária preserva acumulado sem lançar.
+    const ctrlPaginaErro = new AbortController();
+    mocks.estado.responder = (c) => {
+      if (c.cabeca) return { data: null, count: 500, error: null };
+      if (c.alcance?.[0] === 0) {
+        return { data: faixaDe(0, 100, brinde), count: null, error: null };
+      }
+      ctrlPaginaErro.abort();
+      return {
+        data: null,
+        count: null,
+        error: { message: "AbortError: aborted in flight" },
+      };
+    };
+    await expect(
+      contarRecebimentosPorMarcar({ signal: ctrlPaginaErro.signal }),
+    ).resolves.toBe(400);
+
+    // 4) Promise rejeitada com AbortError em página intermediária preserva acumulado sem lançar.
+    const ctrlPaginaRejeicao = new AbortController();
+    mocks.estado.responder = (c) => {
+      if (c.cabeca) return { data: null, count: 500, error: null };
+      if (c.alcance?.[0] === 0) {
+        return { data: faixaDe(0, 100, brinde), count: null, error: null };
+      }
+      ctrlPaginaRejeicao.abort();
+      return Promise.reject(
+        new DOMException("The operation was aborted.", "AbortError"),
+      );
+    };
+    await expect(
+      contarRecebimentosPorMarcar({ signal: ctrlPaginaRejeicao.signal }),
+    ).resolves.toBe(400);
+  });
+
+  it("erro real com signal não abortado continua lançando normalmente na consulta head e em página intermediária", async () => {
+    const ctrlAtivo = new AbortController();
+    mocks.estado.responder = () => ({
+      data: null,
+      count: null,
+      error: new Error("falha real no head"),
+    });
+    await expect(
+      contarRecebimentosPorMarcar({ signal: ctrlAtivo.signal }),
+    ).rejects.toThrow("falha real no head");
+
+    mocks.estado.responder = (c) => {
+      if (c.cabeca) return { data: null, count: 500, error: null };
+      if (c.alcance?.[0] === 0) {
+        return { data: faixaDe(0, 100, brinde), count: null, error: null };
+      }
+      return Promise.reject(new Error("rede caiu na segunda página"));
+    };
+    await expect(
+      contarRecebimentosPorMarcar({ signal: ctrlAtivo.signal }),
+    ).rejects.toThrow("rede caiu na segunda página");
   });
 
   it("interrupção limpa via deveInterromper para antes da próxima página", async () => {
@@ -306,6 +428,23 @@ describe("buscarRecebimentosPorMarcar — blindagem Escala 300", () => {
     expect(mocks.estado.consultas[19]?.alcance).toEqual([1900, 1999]);
   });
 
+  it("count undefined ou NaN encerra na 1ª consulta com truncou: false sem disparar segunda consulta", async () => {
+    for (const countInvalido of [undefined, Number.NaN]) {
+      mocks.estado.consultas = [];
+      mocks.estado.responder = () => ({
+        data: faixaDe(0, 100, brinde),
+        count: countInvalido,
+        error: null,
+      });
+
+      const resultado = await buscarRecebimentosPorMarcar();
+
+      expect(resultado).toEqual({ recebimentos: [], truncou: false });
+      expect(mocks.estado.consultas).toHaveLength(1);
+      expect(mocks.estado.consultas[0]?.alcance).toBeNull();
+    }
+  });
+
   it("deduplica pedido real repetido por deslocamento entre páginas sem truncar em falso", async () => {
     mocks.estado.responder = (c) => {
       if (c.alcance === null) {
@@ -328,6 +467,79 @@ describe("buscarRecebimentosPorMarcar — blindagem Escala 300", () => {
     expect(resultado.recebimentos).toHaveLength(100);
     expect(resultado.truncou).toBe(false);
     expect(new Set(resultado.recebimentos.map((r) => r.id)).size).toBe(100);
+  });
+
+  it("repassa signal via abortSignal para politica_devolucao e consultas paginadas", async () => {
+    const controller = new AbortController();
+    mocks.estado.responder = (c) =>
+      c.alcance === null
+        ? { data: faixaDe(0, 100, brinde), count: 101, error: null }
+        : { data: [real(100)], count: null, error: null };
+
+    const resultado = await buscarRecebimentosPorMarcar({
+      signal: controller.signal,
+    });
+
+    expect(resultado.recebimentos.map((r) => r.id)).toEqual(["ped-0100"]);
+    expect(resultado.truncou).toBe(false);
+    expect(mocks.estado.sinaisPolitica).toEqual([controller.signal]);
+    expect(mocks.estado.consultas).toHaveLength(2);
+    for (const consulta of mocks.estado.consultas) {
+      expect(consulta.sinal).toBe(controller.signal);
+    }
+  });
+
+  it("trata retorno { error: AbortError } e Promise rejeitada com AbortError sem lançar, enquanto erro real continua lançando", async () => {
+    // 1) Retorno PostgREST { error: AbortError } na 1ª consulta.
+    const ctrlErro = new AbortController();
+    mocks.estado.responder = () => {
+      ctrlErro.abort();
+      return {
+        data: null,
+        count: null,
+        error: { message: "AbortError: aborted" },
+      };
+    };
+    await expect(
+      buscarRecebimentosPorMarcar({ signal: ctrlErro.signal }),
+    ).resolves.toEqual({ recebimentos: [], truncou: false });
+
+    // 2) Promise rejeitada com AbortError em página intermediária preserva recebimentos já lidos.
+    const ctrlRejeicao = new AbortController();
+    mocks.estado.responder = (c) => {
+      if (c.alcance === null) {
+        return {
+          data: [real(1), ...faixaDe(2, 99, brinde)],
+          count: 200,
+          error: null,
+        };
+      }
+      ctrlRejeicao.abort();
+      return Promise.reject(
+        new DOMException("The operation was aborted.", "AbortError"),
+      );
+    };
+    const rRejeicao = await buscarRecebimentosPorMarcar({
+      signal: ctrlRejeicao.signal,
+    });
+    expect(rRejeicao.recebimentos.map((r) => r.id)).toEqual(["ped-0001"]);
+    expect(rRejeicao.truncou).toBe(false);
+
+    // 3) Erro real com signal não abortado continua lançando.
+    const ctrlAtivo = new AbortController();
+    mocks.estado.responder = () => ({
+      data: null,
+      count: null,
+      error: new Error("falha real na lista"),
+    });
+    await expect(
+      buscarRecebimentosPorMarcar({ signal: ctrlAtivo.signal }),
+    ).rejects.toThrow("falha real na lista");
+
+    mocks.estado.responder = () => Promise.reject(new Error("rede caiu"));
+    await expect(
+      buscarRecebimentosPorMarcar({ signal: ctrlAtivo.signal }),
+    ).rejects.toThrow("rede caiu");
   });
 
   it("interrupção limpa via AbortSignal e deveInterromper para antes da próxima página", async () => {

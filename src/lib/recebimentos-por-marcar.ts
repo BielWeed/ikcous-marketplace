@@ -109,16 +109,20 @@ export function inicioDaJanelaDeRecebimento(
  * configuração não é uma fonte de aviso (a falha dela não acende o "não
  * consegui conferir" do sino).
  */
-export async function inicioDaJanelaDoSino(): Promise<string> {
+export async function inicioDaJanelaDoSino(
+  signal?: AbortSignal,
+): Promise<string> {
   let dias = JANELA_DE_RECEBIMENTO_SEM_CONFIGURACAO_DIAS;
   try {
-    const { data } = await supabase
-      .from("politica_devolucao")
-      .select(
-        "prazo_vicio_dias,prazo_troca_dias,prazo_arrependimento_dias,aceita_troca",
-      )
-      .eq("id", 1)
-      .maybeSingle();
+    const { data } = await comSinalDeAborto(
+      supabase
+        .from("politica_devolucao")
+        .select(
+          "prazo_vicio_dias,prazo_troca_dias,prazo_arrependimento_dias,aceita_troca",
+        )
+        .eq("id", 1),
+      signal,
+    ).maybeSingle();
     // O MAIOR prazo que o servidor ainda aceita: defeito, arrependimento e,
     // se a loja aceita troca, o da troca (até 365, pode passar o de defeito).
     const vicio = Number(data?.prazo_vicio_dias) || 0;
@@ -202,14 +206,14 @@ export async function buscarRecebimentosPorMarcar(
   if (leituraInterrompida(opcoes)) {
     return { recebimentos: [], truncou: false };
   }
-  const desde = await inicioDaJanelaDoSino();
+  const desde = await inicioDaJanelaDoSino(opcoes?.signal);
   if (leituraInterrompida(opcoes)) {
     return { recebimentos: [], truncou: false };
   }
   const recebimentos: RecebimentoPorMarcar[] = [];
   const idsVistos = new Set<string>();
   let lidos = 0;
-  let totalDeCandidatos: number | null = null;
+  let totalDeCandidatos: number | null | undefined = null;
   let leuTudo = false;
 
   for (let pagina = 0; pagina < MAX_PAGINAS_RECEBIMENTOS; pagina++) {
@@ -255,7 +259,11 @@ export async function buscarRecebimentosPorMarcar(
       if (leituraInterrompida(opcoes)) {
         return { recebimentos, truncou: false };
       }
-      if (totalDeCandidatos === null || lidos >= totalDeCandidatos) {
+      if (
+        typeof totalDeCandidatos !== "number" ||
+        !Number.isFinite(totalDeCandidatos) ||
+        lidos >= totalDeCandidatos
+      ) {
         leuTudo = true;
         break;
       }
@@ -274,7 +282,7 @@ export async function contarRecebimentosPorMarcar(
   opcoes?: OpcoesDeLeituraDeRecebimentos,
 ): Promise<number> {
   if (leituraInterrompida(opcoes)) return 0;
-  const desde = await inicioDaJanelaDoSino();
+  const desde = await inicioDaJanelaDoSino(opcoes?.signal);
   if (leituraInterrompida(opcoes)) return 0;
 
   let count: number | null = null;
