@@ -116,6 +116,16 @@ export function SearchBar({
       debounceTimerRef.current = null;
     }
   }, []);
+  const marcarEnvioParaHome = useCallback((texto: string) => {
+    const tela = chaveDeTelaRef.current;
+    enviouNaTelaRef.current =
+      nomeTemConteudoVisivel(texto) &&
+      tela !== null &&
+      tela !== "home" &&
+      tela !== "search"
+        ? tela
+        : null;
+  }, []);
   const [fotosComErro, setFotosComErro] = useState<string[]>([]);
   const [localValue, setLocalValue] = useState(value);
   const deferredLocalValue = useDeferredValue(localValue);
@@ -179,11 +189,7 @@ export function SearchBar({
     const timer = setTimeout(() => {
       debounceTimerRef.current = null;
       if (localValue !== value) {
-        if (nomeTemConteudoVisivel(localValue)) {
-          enviouNaTelaRef.current = chaveDeTelaRef.current;
-        } else {
-          enviouNaTelaRef.current = null;
-        }
+        marcarEnvioParaHome(localValue);
         onChange(localValue);
       }
     }, 150);
@@ -195,7 +201,7 @@ export function SearchBar({
         debounceTimerRef.current = null;
       }
     };
-  }, [localValue, onChange, value, cancelarDebounce]);
+  }, [localValue, onChange, value, cancelarDebounce, marcarEnvioParaHome]);
 
   // Ao mudar de tela, descarta o rascunho não enviado e cancela o debounce,
   // exceto quando a própria busca recém-emitida na tela anterior provocou a ida
@@ -205,7 +211,11 @@ export function SearchBar({
     telaAnteriorRef.current = chaveDeTela;
     if (prev === chaveDeTela) return;
 
-    if (chaveDeTela === "home" && enviouNaTelaRef.current === prev) {
+    if (
+      prev !== null &&
+      chaveDeTela === "home" &&
+      enviouNaTelaRef.current === prev
+    ) {
       enviouNaTelaRef.current = null;
       return;
     }
@@ -282,11 +292,7 @@ export function SearchBar({
       setIsOpen(false);
       return;
     }
-    if (nomeTemConteudoVisivel(suggestion)) {
-      enviouNaTelaRef.current = chaveDeTelaRef.current;
-    } else {
-      enviouNaTelaRef.current = null;
-    }
+    marcarEnvioParaHome(suggestion);
     cancelarDebounce();
     setLocalValue(suggestion);
     onChange(suggestion);
@@ -298,11 +304,7 @@ export function SearchBar({
       setIsOpen(false);
     } else if (e.key === "Enter") {
       haptic.light();
-      if (nomeTemConteudoVisivel(localValue)) {
-        enviouNaTelaRef.current = chaveDeTelaRef.current;
-      } else {
-        enviouNaTelaRef.current = null;
-      }
+      marcarEnvioParaHome(localValue);
       cancelarDebounce();
       onChange(localValue);
       setIsOpen(false);
@@ -783,11 +785,7 @@ export function SearchBar({
                 type="button"
                 onClick={() => {
                   haptic.medium();
-                  if (nomeTemConteudoVisivel(localValue)) {
-                    enviouNaTelaRef.current = chaveDeTelaRef.current;
-                  } else {
-                    enviouNaTelaRef.current = null;
-                  }
+                  marcarEnvioParaHome(localValue);
                   cancelarDebounce();
                   onChange(localValue, true);
                   setIsOpen(false);

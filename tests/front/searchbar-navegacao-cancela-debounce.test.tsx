@@ -347,4 +347,87 @@ describe("SearchBar — mudanca de tela cancela debounce pendente", () => {
     await avancar(200);
     expect(onSearch).toHaveBeenLastCalledWith("camiseta");
   });
+
+  it("busca emitida em search + novo rascunho < 150ms + search -> home cancela debounce, restaura value e fecha dropdown", async () => {
+    const onSearch = vi.fn();
+
+    function CascaSearch({ view }: { view: View }) {
+      const [query, setQuery] = useState("");
+      return (
+        <CabecalhoCliente
+          currentView={view}
+          onNavigate={() => {}}
+          searchQuery={query}
+          onSearch={(termo) => {
+            onSearch(termo);
+            setQuery(termo);
+          }}
+          selectedCategory="Todas"
+          onCategorySelect={() => {}}
+          onCategoryChange={() => {}}
+          onOpenNotifications={() => {}}
+        >
+          <SearchBar
+            value={query}
+            onChange={(termo) => {
+              onSearch(termo);
+              setQuery(termo);
+            }}
+          />
+        </CabecalhoCliente>
+      );
+    }
+
+    await act(async () => {
+      raiz.render(<CascaSearch view="search" />);
+    });
+
+    // Emite busca dentro da view "search" (App.handleSearch nao navega para home)
+    await digitar("camis");
+    await avancar(160);
+    expect(onSearch).toHaveBeenCalledTimes(1);
+    expect(onSearch).toHaveBeenLastCalledWith("camis");
+
+    // Digita novo rascunho < 150ms e clica no Logo/Inicio ("search" -> "home")
+    await digitar("camiseta");
+    expect(hospedeiro.textContent).toContain("Camiseta Azul");
+    await avancar(50);
+
+    await act(async () => {
+      raiz.render(<CascaSearch view="home" />);
+    });
+
+    await avancar(200);
+
+    expect(onSearch).toHaveBeenCalledTimes(1);
+    expect(campo().value).toBe("camis");
+    expect(hospedeiro.textContent).not.toContain("Camiseta Azul");
+  });
+
+  it("controle null -> home (sem provider e depois telaAtual='home') cancela debounce, restaura value e fecha dropdown", async () => {
+    const onSearch = vi.fn();
+
+    function SemProvider({ view }: { view?: View }) {
+      const [query] = useState("");
+      return <SearchBar telaAtual={view} value={query} onChange={onSearch} />;
+    }
+
+    await act(async () => {
+      raiz.render(<SemProvider />);
+    });
+
+    await digitar("camiseta");
+    expect(hospedeiro.textContent).toContain("Camiseta Azul");
+    await avancar(50);
+
+    await act(async () => {
+      raiz.render(<SemProvider view="home" />);
+    });
+
+    await avancar(200);
+
+    expect(onSearch).not.toHaveBeenCalled();
+    expect(campo().value).toBe("");
+    expect(hospedeiro.textContent).not.toContain("Camiseta Azul");
+  });
 });
