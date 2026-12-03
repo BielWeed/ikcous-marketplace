@@ -655,17 +655,38 @@ export function mesclarFilaOfflineAposPassada(
 // sob um Web Lock por dono da fila (`comTravaEntreAbas`): a aba que não o
 // consegue sai sem avisar — a passada em curso já leva a fila inteira, e a
 // segunda passada (item que entrou durante a primeira) acontece DENTRO do mesmo
-// lock. O que entrar durante a segunda agenda outra rodada. O lock vence em
-// `PRAZO_DA_TRAVA_DA_FILA_MS` (2 min): a RPC e a releitura
-// daqui não têm prazo próprio, e uma passada pendurada não pode segurar a fila
-// de TODAS as abas do usuário (depois do prazo, raras vezes, duas passadas
-// coexistem — `avancar_status_do_pedido` com `p_status_esperado` deixa só uma
-// valer). Sem `navigator.locks`, vale só a passada em voo da aba.
+// lock. O que entrar durante a segunda agenda outra rodada. A sessão, a
+// releitura e as RPCs têm prazo próprio (`aguardarComPrazo`), e uma fila longa
+// para cooperativamente antes do vencimento da trava salvando o progresso para
+// a próxima rodada. O lock de `PRAZO_DA_TRAVA_DA_FILA_MS` (2 min) segue como
+// teto de segurança caso uma operação isolada cruze o prazo (nesse caso, raras
+// vezes, duas passadas coexistem — `avancar_status_do_pedido` com
+// `p_status_esperado` deixa só uma valer). Sem `navigator.locks`, vale só a
+// passada em voo da aba.
+const MARGEM_PARADA_COOPERATIVA_MS = 30_000;
+
+type ControleDaTravaDaFila = {
+  ativa: () => boolean;
+  substituida: () => boolean;
+  tempoRestanteMs: () => number;
+};
+
+const CONTROLE_DA_TRAVA_SEMPRE_ATIVO: ControleDaTravaDaFila = {
+  ativa: () => true,
+  substituida: () => false,
+  tempoRestanteMs: () => PRAZO_DA_TRAVA_DA_FILA_MS,
+};
+
 let sincronizacaoEmVoo: {
   userId: string;
   desde: number;
   promise: Promise<boolean>;
 } | null = null;
+
+// Passada efetivamente em EXECUÇÃO por dono (preenchida dentro do callback do
+// lock, não na fila de espera): evita que uma troca rápida `A -> B -> A`
+// invalide a passada saudável de `A` enquanto `A2` ainda espera atrás de `B`.
+const passadaEmExecucaoPorUsuario = new Map<string, { desde: number }>();
 
 // Mudanças da fila cujo aviso à cliente já saiu nesta aba (dono, pedido,
 // carimbo e destino do item). A garantia principal é do banco: a gravação
@@ -711,23 +732,34 @@ function syncOfflineOrderUpdates(
     comTravaEntreAbas(
       `ikcous-fila-pedidos:${userId}`,
       false,
-      () => {
+      async () => {
         const inicio = Date.now();
         entrada.desde = inicio;
-        const passadaAindaAtiva = () =>
-          Date.now() - inicio < PRAZO_DA_TRAVA_DA_FILA_MS &&
-          !(
-            sincronizacaoEmVoo?.userId === userId &&
-            sincronizacaoEmVoo !== entrada
+        const minhaMarca = { desde: inicio };
+        passadaEmExecucaoPorUsuario.set(userId, minhaMarca);
+        const controleDaTrava: ControleDaTravaDaFila = {
+          ativa: () =>
+            passadaEmExecucaoPorUsuario.get(userId) === minhaMarca &&
+            Date.now() - inicio < PRAZO_DA_TRAVA_DA_FILA_MS,
+          substituida: () =>
+            passadaEmExecucaoPorUsuario.get(userId) !== minhaMarca,
+          tempoRestanteMs: () =>
+            PRAZO_DA_TRAVA_DA_FILA_MS - (Date.now() - inicio),
+        };
+        try {
+          return await processarFilaOfflineDePedidos(
+            userId,
+            false,
+            silenciosa,
+            agendarContinuacao,
+            undefined,
+            controleDaTrava,
           );
-        return processarFilaOfflineDePedidos(
-          userId,
-          false,
-          silenciosa,
-          agendarContinuacao,
-          undefined,
-          passadaAindaAtiva,
-        );
+        } finally {
+          if (passadaEmExecucaoPorUsuario.get(userId) === minhaMarca) {
+            passadaEmExecucaoPorUsuario.delete(userId);
+          }
+        }
       },
       PRAZO_DA_TRAVA_DA_FILA_MS,
     );
@@ -769,16 +801,19 @@ async function processarFilaOfflineDePedidos(
   silenciosa = false,
   agendarContinuacao?: () => void,
   falhasAdiadas?: ReadonlyMap<string, number>,
-  passadaAindaAtiva: () => boolean = () => true,
+  controleDaTrava: ControleDaTravaDaFila = CONTROLE_DA_TRAVA_SEMPRE_ATIVO,
 ): Promise<boolean> {
   const chaveDaFila = chaveDoUsuario(CHAVE_BASE_DA_FILA_DE_PEDIDOS, userId);
-  if (!segundaPassada) paradasPelaRede.delete(chaveDaFila);
-  falhasPassageirasDaFila.delete(chaveDaFila);
+  if (!segundaPassada) {
+    paradasPelaRede.delete(chaveDaFila);
+    falhasPassageirasDaFila.delete(chaveDaFila);
+  }
   if (typeof window === "undefined" || !navigator.onLine) return false;
   // Declarado fora do try: se o storage falhar na ESCRITA, depois das RPCs, o
   // catch precisa resolver ESTE toast em vez de deixá-lo "Sincronizando…".
   let toastId: string | number | undefined;
   let concluida = false;
+  const passadaAindaAtiva = controleDaTrava.ativa;
   const paradaPelaRedeNaSessao = () => {
     if (!concluida && passadaAindaAtiva()) paradasPelaRede.add(chaveDaFila);
   };
@@ -837,6 +872,7 @@ async function processarFilaOfflineDePedidos(
     let cancelamentosSemEtapa = 0;
     let interrompida = false;
     let expirou = false;
+    let paradaCooperativa = false;
     if (!silenciosa) {
       toastId = toast.loading(
         queue.length === 1
@@ -848,6 +884,16 @@ async function processarFilaOfflineDePedidos(
     for (const [indice, item] of queue.entries()) {
       if (!passadaAindaAtiva()) {
         expirou = true;
+        break;
+      }
+      if (
+        indice > 0 &&
+        controleDaTrava.tempoRestanteMs() < MARGEM_PARADA_COOPERATIVA_MS
+      ) {
+        // Para cooperativamente ainda sob a trava ativa: grava o progresso dos
+        // itens já sincronizados no storage e passa o restante à próxima rodada.
+        paradaCooperativa = true;
+        remainingQueue.push(...queue.slice(indice));
         break;
       }
       const { orderId, status, notes } = item;
@@ -1081,6 +1127,9 @@ async function processarFilaOfflineDePedidos(
     }
 
     if (expirou || !passadaAindaAtiva()) {
+      if (!controleDaTrava.substituida() && navigator.onLine) {
+        falhasPassageirasDaFila.add(chaveDaFila);
+      }
       if (toastId !== undefined && typeof toast.dismiss === "function") {
         toast.dismiss(toastId);
       }
@@ -1116,8 +1165,12 @@ async function processarFilaOfflineDePedidos(
     const temFalhaPendente = final.some((item) =>
       aguardaRecuo(item.orderId, item.timestamp ?? Number.NEGATIVE_INFINITY),
     );
-    if (!interrompida && temFalhaPendente) {
-      falhasPassageirasDaFila.add(chaveDaFila);
+    if (!interrompida) {
+      if (temFalhaPendente) {
+        falhasPassageirasDaFila.add(chaveDaFila);
+      } else if (segundaPassada) {
+        falhasPassageirasDaFila.delete(chaveDaFila);
+      }
     }
 
     if (interrompida) {
@@ -1131,7 +1184,7 @@ async function processarFilaOfflineDePedidos(
 
     const avisoReconfirmar =
       "Não foi possível conferir a etapa de um cancelamento offline. Abra o pedido e confirme o cancelamento novamente.";
-    if (falhasTransitorias > 0) {
+    if (falhasTransitorias > 0 && temFalhaPendente) {
       toast.error(
         `Falha ao sincronizar ${pluralizar(falhasTransitorias, "alteração de pedido", "alterações de pedidos")}. Tentando novamente mais tarde.${
           descartesTerminais > 0
@@ -1152,10 +1205,18 @@ async function processarFilaOfflineDePedidos(
         { id: toastId },
       );
     } else if (final.length === 0) {
-      toast.success(
-        "Todas as atualizações de status de pedidos foram sincronizadas!",
-        { id: toastId },
-      );
+      if (syncedAny) {
+        toast.success(
+          "Todas as atualizações de status de pedidos foram sincronizadas!",
+          { id: toastId },
+        );
+      } else if (toastId !== undefined && typeof toast.dismiss === "function") {
+        toast.dismiss(toastId);
+      }
+    } else if (paradaCooperativa) {
+      if (toastId !== undefined && typeof toast.dismiss === "function") {
+        toast.dismiss(toastId);
+      }
     } else {
       toast.info(
         temFalhaPendente
@@ -1174,21 +1235,44 @@ async function processarFilaOfflineDePedidos(
       );
     });
     const filaAvancou = syncedAny || descartesTerminais > 0;
-    if (!segundaPassada && temItemNovo && navigator.onLine) {
+    if (paradaCooperativa) {
+      if (final.length > 0 && navigator.onLine) {
+        if (filaAvancou && !temFalhaPendente && agendarContinuacao) {
+          agendarContinuacao();
+        } else {
+          falhasPassageirasDaFila.add(chaveDaFila);
+        }
+      }
+      return filaAvancou;
+    }
+    if (
+      !segundaPassada &&
+      temItemNovo &&
+      navigator.onLine &&
+      controleDaTrava.tempoRestanteMs() >= MARGEM_PARADA_COOPERATIVA_MS
+    ) {
       const sincronizouNaSegunda = await processarFilaOfflineDePedidos(
         userId,
         true,
         silenciosa,
         agendarContinuacao,
         falhasDaRodada,
-        passadaAindaAtiva,
+        controleDaTrava,
       );
       return sincronizouNaSegunda || filaAvancou;
     }
     // Mantém o limite de duas passadas por trava. Se outra edição entrou na
-    // segunda, ela vai numa nova rodada (ou na retentativa por falha).
+    // segunda (ou não há margem segura de trava para abrir a segunda), ela vai
+    // numa nova rodada (ou na retentativa por falha).
     if (temItemNovo && !temFalhaPendente && navigator.onLine) {
-      agendarContinuacao?.();
+      if (agendarContinuacao) {
+        agendarContinuacao();
+      } else if (
+        !segundaPassada &&
+        controleDaTrava.tempoRestanteMs() < MARGEM_PARADA_COOPERATIVA_MS
+      ) {
+        falhasPassageirasDaFila.add(chaveDaFila);
+      }
     }
 
     return filaAvancou;

@@ -281,6 +281,20 @@ const ouvintesDaSincronizacao = new Set<(userId: string) => void>();
  * consegue sai sem avisar, igual a esta trava. O lock vence no mesmo prazo.
  * Sem `navigator.locks`, vale só a trava do módulo.
  */
+const MARGEM_PARADA_COOPERATIVA_MS = 30_000;
+
+type ControleDaTravaDaFila = {
+  ativa: () => boolean;
+  substituida: () => boolean;
+  tempoRestanteMs: () => number;
+};
+
+const CONTROLE_DA_TRAVA_SEMPRE_ATIVO: ControleDaTravaDaFila = {
+  ativa: () => true,
+  substituida: () => false,
+  tempoRestanteMs: () => PRAZO_DA_TRAVA_DA_FILA_MS,
+};
+
 const filasEmSincronizacao = new Map<string, { desde: number }>();
 
 async function syncOfflineUpdates(
@@ -294,9 +308,14 @@ async function syncOfflineUpdates(
   }
   const minhaMarca = { desde: Date.now() };
   filasEmSincronizacao.set(userId, minhaMarca);
-  const estaAtiva = () =>
-    filasEmSincronizacao.get(userId) === minhaMarca &&
-    Date.now() - minhaMarca.desde < PRAZO_DA_TRAVA_DA_FILA_MS;
+  const controleDaTrava: ControleDaTravaDaFila = {
+    ativa: () =>
+      filasEmSincronizacao.get(userId) === minhaMarca &&
+      Date.now() - minhaMarca.desde < PRAZO_DA_TRAVA_DA_FILA_MS,
+    substituida: () => filasEmSincronizacao.get(userId) !== minhaMarca,
+    tempoRestanteMs: () =>
+      PRAZO_DA_TRAVA_DA_FILA_MS - (Date.now() - minhaMarca.desde),
+  };
   try {
     return await comTravaEntreAbas(
       `ikcous-fila-produtos:${userId}`,
@@ -306,7 +325,7 @@ async function syncOfflineUpdates(
           userId,
           silenciosa,
           agendarContinuacao,
-          estaAtiva,
+          controleDaTrava,
         ),
       PRAZO_DA_TRAVA_DA_FILA_MS,
     );
@@ -515,7 +534,7 @@ async function sincronizarFilaDoUsuario(
   // "Sincronizando…" a cada tentativa. O resultado (sucesso/falha) é avisado.
   silenciosa = false,
   agendarContinuacao?: () => void,
-  estaAtiva: () => boolean = () => true,
+  controleDaTrava: ControleDaTravaDaFila = CONTROLE_DA_TRAVA_SEMPRE_ATIVO,
 ): Promise<boolean> {
   const chaveDaFila = chaveDoUsuario(CHAVE_BASE_DA_FILA_DE_PRODUTOS, userId);
   paradasPelaRede.delete(chaveDaFila);
@@ -526,6 +545,7 @@ async function sincronizarFilaDoUsuario(
 
   const desmarcar = marcarOperacaoSensivel("fila-offline-de-produtos");
   let concluida = false;
+  const estaAtiva = controleDaTrava.ativa;
   const paradaPelaRedeNaSessao = () => {
     if (!concluida && estaAtiva()) paradasPelaRede.add(chaveDaFila);
   };
@@ -573,6 +593,7 @@ async function sincronizarFilaDoUsuario(
     let syncedCount = 0;
     let interrompida = false;
     let expirou = false;
+    let paradaCooperativa = false;
     let naoTentados: any[] = [];
     const toastId = silenciosa
       ? undefined
@@ -585,6 +606,16 @@ async function sincronizarFilaDoUsuario(
     for (const [indice, item] of queue.entries()) {
       if (!estaAtiva()) {
         expirou = true;
+        break;
+      }
+      if (
+        indice > 0 &&
+        controleDaTrava.tempoRestanteMs() < MARGEM_PARADA_COOPERATIVA_MS
+      ) {
+        // Para cooperativamente ainda sob a trava ativa: grava o progresso dos
+        // produtos já sincronizados no storage e continua na rodada seguinte.
+        paradaCooperativa = true;
+        naoTentados = queue.slice(indice);
         break;
       }
       const { id, updates } = item;
@@ -807,6 +838,9 @@ async function sincronizarFilaDoUsuario(
     }
 
     if (expirou || !estaAtiva()) {
+      if (!controleDaTrava.substituida() && navigator.onLine) {
+        falhasPassageirasDaFila.add(chaveDaFila);
+      }
       if (toastId !== undefined && typeof toast.dismiss === "function") {
         toast.dismiss(toastId);
       }
@@ -927,13 +961,21 @@ async function sincronizarFilaDoUsuario(
       );
     }
 
-    // Se já há retentativa por falha, ela também leva as edições novas.
+    // Se já há retentativa por falha, ela também leva as edições novas e o
+    // restante de uma parada cooperativa.
+    const temRestanteParaContinuar =
+      novos.length > 0 ||
+      (paradaCooperativa && naoTentadosQueSeguem.length > 0);
     if (
-      novos.length > 0 &&
+      temRestanteParaContinuar &&
       remainingQueSeguem.length === 0 &&
       navigator.onLine
     ) {
-      agendarContinuacao?.();
+      if (agendarContinuacao) {
+        agendarContinuacao();
+      } else if (paradaCooperativa) {
+        falhasPassageirasDaFila.add(chaveDaFila);
+      }
     }
     return syncedCount > 0;
   } catch (e) {

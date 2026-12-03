@@ -17,25 +17,39 @@ const servidor = vi.hoisted(() => ({
   status: "pending",
   rpcs: [] as { nome: string; args: Record<string, unknown> }[],
   travarRpc: false,
+  atrasoSessaoMs: 0,
+  atrasoReleituraMs: 0,
   aoReceberRpc: undefined as undefined | (() => void),
 }));
 
 vi.mock("@/lib/supabase", () => ({
   supabase: {
     auth: {
-      getSession: async () => ({
-        data: { session: { user: { id: "lojista-1" } } },
-      }),
+      getSession: async () => {
+        if (servidor.atrasoSessaoMs > 0) {
+          const atraso = servidor.atrasoSessaoMs;
+          await new Promise<void>((resolve) => setTimeout(resolve, atraso));
+        }
+        return {
+          data: { session: { user: { id: "lojista-1" } } },
+        };
+      },
     },
     // Releitura do status antes do avanço (como o banco real: depois do
     // primeiro avanço o pedido já não está em "pending").
     from: () => ({
       select: () => ({
         eq: () => ({
-          single: async () => ({
-            data: { status: servidor.status },
-            error: null,
-          }),
+          single: async () => {
+            if (servidor.atrasoReleituraMs > 0) {
+              const atraso = servidor.atrasoReleituraMs;
+              await new Promise<void>((resolve) => setTimeout(resolve, atraso));
+            }
+            return {
+              data: { status: servidor.status },
+              error: null,
+            };
+          },
         }),
       }),
     }),
@@ -153,6 +167,8 @@ describe("fila offline de pedidos — trava entre abas", () => {
     servidor.status = "pending";
     servidor.rpcs = [];
     servidor.travarRpc = false;
+    servidor.atrasoSessaoMs = 0;
+    servidor.atrasoReleituraMs = 0;
     servidor.aoReceberRpc = undefined;
   });
 
@@ -299,17 +315,18 @@ describe("fila offline de pedidos — trava entre abas", () => {
     expect(localStorage.getItem(CHAVE)).toBeNull();
   });
 
-  it("passada longa travada além de 2 minutos: o lock vence em 2 minutos, outra aba envia e a antiga não ressuscita a fila", async () => {
+  it("passada longa que cruza 2 minutos: o lock vence em 2 minutos, outra aba envia e a antiga não ressuscita a fila", async () => {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     vi.spyOn(console, "error").mockImplementation(() => {});
     const locks = instalarLocksFalsos();
     const abaA = await abrirAba();
     const abaB = await abrirAba();
-    // 10 itens × 15 s de prazo por RPC = 150 s (> 120 s do lock).
+    // 3 itens × 42 s (sessão 9 s + releitura 9 s + sessão2 9 s + RPC 15 s):
+    // 0..42 s, 42..84 s, 3º começa em 84 s (restam 36 s >= 30 s) e cruza 120 s.
     localStorage.setItem(
       CHAVE,
       JSON.stringify(
-        Array.from({ length: 10 }, (_, i) => ({
+        Array.from({ length: 3 }, (_, i) => ({
           orderId: `pedido-${i + 1}`,
           status: "processing",
           statusEsperado: "pending",
@@ -317,21 +334,24 @@ describe("fila offline de pedidos — trava entre abas", () => {
         })),
       ),
     );
+    servidor.atrasoSessaoMs = 9_000;
+    servidor.atrasoReleituraMs = 9_000;
     servidor.travarRpc = true;
     const passadaA = abaA(DONO);
     await vi.advanceTimersByTimeAsync(0);
     expect(locks.presos.size).toBe(1);
-    expect(servidor.rpcs).toHaveLength(1);
 
-    // Dentro dos 2 minutos a outra aba continua sem poder, e sem avisar.
-    await vi.advanceTimersByTimeAsync(60_000);
+    // Aos 119 s o lock ainda pertence à abaA e a outra aba sai sem avisar.
+    await vi.advanceTimersByTimeAsync(119_000);
     expect(locks.presos.size).toBe(1);
     expect(await abaB(DONO)).toBe(false);
     expect(toast.info).not.toHaveBeenCalled();
 
-    // Passado o prazo de 2 minutos o lock é solto e a outra aba assume e envia.
-    await vi.advanceTimersByTimeAsync(61_000);
+    // Aos 120 s o Web Lock vence e a outra aba assume e envia.
+    await vi.advanceTimersByTimeAsync(1_000);
     expect(locks.presos.size).toBe(0);
+    servidor.atrasoSessaoMs = 0;
+    servidor.atrasoReleituraMs = 0;
     servidor.travarRpc = false;
     guardarAvanco();
     expect(await abaB(DONO)).toBe(true);

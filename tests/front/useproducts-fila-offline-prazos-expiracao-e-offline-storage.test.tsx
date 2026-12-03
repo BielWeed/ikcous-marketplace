@@ -28,13 +28,16 @@ const CHAVE = `products_offline_updates_queue:${DONO}`;
 const mock = vi.hoisted(() => ({
   sessaoId: "lojista-1" as string | null,
   travarSessao: false,
+  atrasoSessaoMs: 0,
   travarLeituraConflito: false,
+  atrasoLeituraConflitoMs: 0,
   travarUpdatePrincipal: false,
   travarUpdateConflito: false,
   atrasoUpdateMs: 0,
   forcarVersaoAndada: false,
   erroUpdate: null as unknown,
   updatesProdutos: 0,
+  idsAtualizados: [] as string[],
   updatesViewAdmin: 0,
   leiturasViewAdmin: 0,
   aoAtualizarProduto: null as null | ((id: string) => void),
@@ -93,6 +96,10 @@ vi.mock("@/lib/supabase", () => ({
     auth: {
       getSession: vi.fn(async () => {
         if (mock.travarSessao) return new Promise<never>(() => {});
+        if (mock.atrasoSessaoMs > 0) {
+          const atraso = mock.atrasoSessaoMs;
+          await new Promise<void>((resolve) => setTimeout(resolve, atraso));
+        }
         return {
           data: {
             session: mock.sessaoId ? { user: { id: mock.sessaoId } } : null,
@@ -112,7 +119,7 @@ vi.mock("@/lib/supabase", () => ({
           maybeSingle: () => {
             if (tabela === "vw_produtos_admin") mock.leiturasViewAdmin += 1;
             if (mock.travarLeituraConflito) return new Promise<never>(() => {});
-            return Promise.resolve({
+            const resposta = {
               data: {
                 id: "p1",
                 nome: "Caneca",
@@ -128,7 +135,14 @@ vi.mock("@/lib/supabase", () => ({
                 ultima_atualizacao: VERSAO_NOVA,
               },
               error: null,
-            });
+            };
+            if (mock.atrasoLeituraConflitoMs > 0) {
+              const atraso = mock.atrasoLeituraConflitoMs;
+              return new Promise((resolve) =>
+                setTimeout(() => resolve(resposta), atraso),
+              );
+            }
+            return Promise.resolve(resposta);
           },
         };
         return consulta;
@@ -152,6 +166,7 @@ vi.mock("@/lib/supabase", () => ({
             const id = String(filtros.get("id"));
             const versaoPedida = filtros.get("ultima_atualizacao");
             mock.updatesProdutos += 1;
+            mock.idsAtualizados.push(id);
             mock.aoAtualizarProduto?.(id);
 
             const ehConflito = versaoPedida === VERSAO_NOVA;
@@ -161,27 +176,21 @@ vi.mock("@/lib/supabase", () => ({
             if (ehConflito && mock.travarUpdateConflito) {
               return new Promise<never>(() => {});
             }
+            const respostaFinal = mock.erroUpdate
+              ? { data: null, error: mock.erroUpdate }
+              : !ehConflito && mock.forcarVersaoAndada
+                ? { data: [], error: null }
+                : {
+                    data: [{ id, ultima_atualizacao: VERSAO_NOVA }],
+                    error: null,
+                  };
             if (mock.atrasoUpdateMs > 0) {
               const atraso = mock.atrasoUpdateMs;
               return new Promise((resolve) => {
-                setTimeout(() => {
-                  resolve({
-                    data: [{ id, ultima_atualizacao: VERSAO_NOVA }],
-                    error: mock.erroUpdate,
-                  });
-                }, atraso);
+                setTimeout(() => resolve(respostaFinal), atraso);
               });
             }
-            if (mock.erroUpdate) {
-              return Promise.resolve({ data: null, error: mock.erroUpdate });
-            }
-            if (!ehConflito && mock.forcarVersaoAndada) {
-              return Promise.resolve({ data: [], error: null });
-            }
-            return Promise.resolve({
-              data: [{ id, ultima_atualizacao: VERSAO_NOVA }],
-              error: null,
-            });
+            return Promise.resolve(respostaFinal);
           },
         };
         return consulta;
@@ -206,13 +215,15 @@ function itemProduto(id: string, updates: Partial<Product> = { price: 35 }) {
 
 async function carregarModulo() {
   vi.resetModules();
-  const [modulo, religador] = await Promise.all([
+  const [modulo, religador, recuo] = await Promise.all([
     import("@/hooks/useProducts"),
     import("@/lib/religar-fila-offline"),
+    import("@/lib/recuo-da-fila-offline"),
   ]);
   return {
     ...modulo,
     paradasDaInstancia: religador.paradasPelaRede,
+    falhasDaInstancia: recuo.falhasPassageirasDaFila,
   };
 }
 
@@ -237,13 +248,16 @@ describe("fila offline de produtos — prazos, expiração, mescla e erro no loc
     paradasPelaRede.clear();
     mock.sessaoId = DONO;
     mock.travarSessao = false;
+    mock.atrasoSessaoMs = 0;
     mock.travarLeituraConflito = false;
+    mock.atrasoLeituraConflitoMs = 0;
     mock.travarUpdatePrincipal = false;
     mock.travarUpdateConflito = false;
     mock.atrasoUpdateMs = 0;
     mock.forcarVersaoAndada = false;
     mock.erroUpdate = null;
     mock.updatesProdutos = 0;
+    mock.idsAtualizados = [];
     mock.updatesViewAdmin = 0;
     mock.leiturasViewAdmin = 0;
     mock.aoAtualizarProduto = null;
@@ -381,19 +395,30 @@ describe("fila offline de produtos — prazos, expiração, mescla e erro no loc
   });
 
   it("estaAtiva() impede escrita no storage, novos envios e toasts depois de 120 s", async () => {
-    const { _syncOfflineUpdatesParaTeste } = await carregarModulo();
-    // 8 itens × 18 s = 144 s (> 120 s), sem estourar o prazo de 20 s por item.
-    const itens = Array.from({ length: 8 }, (_, i) =>
-      itemProduto(`p-lento-${i}`),
-    );
+    const { _syncOfflineUpdatesParaTeste, falhasDaInstancia } =
+      await carregarModulo();
+    // 3 itens × 42 s (sessão 12 s + update principal 10 s + releitura 10 s +
+    // update conflito 10 s): 0..42 s, 42..84 s, 3º começa em 84 s (36 s >= 30 s)
+    // e cruza o teto de 120 s em 126 s.
+    const itens = [
+      itemProduto("p-lento-0"),
+      itemProduto("p-lento-1"),
+      itemProduto("p-lento-2"),
+    ];
     localStorage.setItem(CHAVE, JSON.stringify(itens));
-    mock.atrasoUpdateMs = 18_000;
+    mock.forcarVersaoAndada = true;
+    mock.atrasoSessaoMs = 12_000;
+    mock.atrasoUpdateMs = 10_000;
+    mock.atrasoLeituraConflitoMs = 10_000;
 
     const passadaAntiga = _syncOfflineUpdatesParaTeste(DONO);
     await vi.advanceTimersByTimeAsync(PRAZO_DA_TRAVA_DA_FILA_MS);
 
     // Nova passada assume com a fila substituída por um item rápido.
+    mock.forcarVersaoAndada = false;
+    mock.atrasoSessaoMs = 0;
     mock.atrasoUpdateMs = 0;
+    mock.atrasoLeituraConflitoMs = 0;
     localStorage.setItem(CHAVE, JSON.stringify([itemProduto("p-rapido")]));
     vi.mocked(toast.success).mockClear();
     vi.mocked(toast.error).mockClear();
@@ -403,8 +428,8 @@ describe("fila offline de produtos — prazos, expiração, mescla e erro no loc
     expect(localStorage.getItem(CHAVE)).toBeNull();
     expect(toast.success).toHaveBeenCalledTimes(1);
 
-    // A antiga acorda depois do prazo: não envia mais, não mexe no storage,
-    // nem emite toast de sucesso/erro/aviso.
+    // A antiga acorda depois do prazo já substituída: não envia mais, não
+    // mexe no storage, não suja falhasPassageirasDaFila nem emite toast.
     vi.mocked(toast.success).mockClear();
     vi.mocked(toast.error).mockClear();
     vi.mocked(toast.warning).mockClear();
@@ -414,6 +439,7 @@ describe("fila offline de produtos — prazos, expiração, mescla e erro no loc
     expect(await passadaAntiga).toBe(false);
     expect(mock.updatesProdutos).toBe(updatesAposNova);
     expect(localStorage.getItem(CHAVE)).toBeNull();
+    expect(falhasDaInstancia.has(CHAVE)).toBe(false);
     expect(toast.success).not.toHaveBeenCalled();
     expect(toast.error).not.toHaveBeenCalled();
     expect(toast.warning).not.toHaveBeenCalled();
@@ -465,6 +491,100 @@ describe("fila offline de produtos — prazos, expiração, mescla e erro no loc
     await _syncOfflineUpdatesParaTeste(DONO);
 
     expect(JSON.parse(localStorage.getItem(CHAVE) ?? "null")).toEqual([item]);
+  });
+
+  it("parada cooperativa antes de 120 s salva progresso dos produtos gravados e continua automaticamente sem reenviar os concluídos", async () => {
+    const { useProducts } = await carregarModulo();
+    // 8 produtos × 18 s = 144 s (> 120 s); após 6 produtos (108 s, restam
+    // 12 s < 30 s) para cooperativamente, remove os 6 gravados e continua os 2.
+    const itens = Array.from({ length: 8 }, (_, i) =>
+      itemProduto(`p-coop-${i}`),
+    );
+    localStorage.setItem(CHAVE, JSON.stringify(itens));
+    mock.atrasoUpdateMs = 18_000;
+
+    function Sonda() {
+      useProducts({ autoFetch: false });
+      return null;
+    }
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => {
+        root.render(<Sonda />);
+      });
+      // 1 s do agendamento inicial + 108 s dos 6 primeiros produtos.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1_000 + 108_000);
+      });
+      const restantes = JSON.parse(localStorage.getItem(CHAVE) ?? "[]") as {
+        id: string;
+      }[];
+      expect(restantes.map((i) => i.id)).toEqual(["p-coop-6", "p-coop-7"]);
+      expect(mock.idsAtualizados).toEqual(itens.slice(0, 6).map((i) => i.id));
+
+      // Continuação automática em 1 s envia apenas os 2 restantes.
+      mock.atrasoUpdateMs = 0;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1_000);
+      });
+      expect(localStorage.getItem(CHAVE)).toBeNull();
+      expect(mock.idsAtualizados).toEqual(itens.map((i) => i.id));
+      expect(toast.success).toHaveBeenCalledTimes(1);
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
+  });
+
+  it("fallback quando 1 item cruza 120 s em aba única marca falhasPassageirasDaFila e recuo retenta em 30 s", async () => {
+    const { useProducts, falhasDaInstancia } = await carregarModulo();
+    // 3 produtos × 42 s (sessão 12 s + update principal 10 s + releitura 10 s +
+    // update conflito 10 s): 0..42 s, 42..84 s, 3º começa em 84 s (36 s >= 30 s)
+    // e cruza o teto de 120 s em 126 s.
+    const itens = [
+      itemProduto("p-cruza-0"),
+      itemProduto("p-cruza-1"),
+      itemProduto("p-cruza-2"),
+    ];
+    localStorage.setItem(CHAVE, JSON.stringify(itens));
+    mock.forcarVersaoAndada = true;
+    mock.atrasoSessaoMs = 12_000;
+    mock.atrasoUpdateMs = 10_000;
+    mock.atrasoLeituraConflitoMs = 10_000;
+
+    function Sonda() {
+      useProducts({ autoFetch: false });
+      return null;
+    }
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => {
+        root.render(<Sonda />);
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1_000 + 130_000);
+      });
+      expect(falhasDaInstancia.has(CHAVE)).toBe(true);
+      expect(localStorage.getItem(CHAVE)).not.toBeNull();
+
+      // Rede normaliza; recuo de 30 s (+ 1 s da passada) retenta sozinho.
+      mock.forcarVersaoAndada = false;
+      mock.atrasoSessaoMs = 0;
+      mock.atrasoUpdateMs = 0;
+      mock.atrasoLeituraConflitoMs = 0;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(31_000);
+      });
+      expect(localStorage.getItem(CHAVE)).toBeNull();
+      expect(toast.success).toHaveBeenCalledTimes(1);
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
   });
 
   describe("updateProduct offline — valida/grava localStorage antes do otimista e nunca cai no caminho online", () => {

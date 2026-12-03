@@ -20,6 +20,9 @@ const mock = vi.hoisted(() => ({
   payloads: [] as Record<string, unknown>[],
   updates: 0,
   travarEnvio: false,
+  atrasoSessaoMs: 0,
+  forcarVersaoAndada: false,
+  atrasoLeituraConflitoMs: 0,
 }));
 
 vi.mock("@/contexts/StoreContext", () => ({
@@ -46,11 +49,31 @@ vi.mock("sonner", () => ({
 vi.mock("@/lib/supabase", () => ({
   supabase: {
     auth: {
-      getSession: async () => ({
-        data: { session: { user: { id: "lojista-1" } } },
-      }),
+      getSession: async () => {
+        if (mock.atrasoSessaoMs > 0) {
+          const atraso = mock.atrasoSessaoMs;
+          await new Promise<void>((resolve) => setTimeout(resolve, atraso));
+        }
+        return {
+          data: { session: { user: { id: "lojista-1" } } },
+        };
+      },
     },
     from: () => ({
+      select: () => {
+        const consulta = {
+          eq: () => consulta,
+          is: () => consulta,
+          maybeSingle: async () => {
+            if (mock.atrasoLeituraConflitoMs > 0) {
+              const atraso = mock.atrasoLeituraConflitoMs;
+              await new Promise<void>((resolve) => setTimeout(resolve, atraso));
+            }
+            return { data: null, error: { message: "falha transitoria" } };
+          },
+        };
+        return consulta;
+      },
       update: (payload: Record<string, unknown>) => {
         const filters = new Map<string, unknown>();
         const query = {
@@ -62,6 +85,10 @@ vi.mock("@/lib/supabase", () => ({
           select: async () => {
             mock.updates += 1;
             if (mock.travarEnvio) return new Promise<never>(() => {});
+            if (mock.forcarVersaoAndada) {
+              await new Promise<void>((resolve) => setTimeout(resolve, 15_000));
+              return { data: [], error: null };
+            }
             if (filters.get("ultima_atualizacao") !== mock.version) {
               return { data: [], error: null };
             }
@@ -144,6 +171,9 @@ describe("fila offline de produtos — trava entre abas", () => {
     mock.payloads = [];
     mock.updates = 0;
     mock.travarEnvio = false;
+    mock.atrasoSessaoMs = 0;
+    mock.forcarVersaoAndada = false;
+    mock.atrasoLeituraConflitoMs = 0;
   });
 
   afterEach(() => {
@@ -240,17 +270,18 @@ describe("fila offline de produtos — trava entre abas", () => {
     expect(mock.payloads).toEqual([{ estoque: 6 }]);
   });
 
-  it("passada longa travada além de 2 minutos: o lock vence em 2 minutos, outra aba assume e a antiga não ressuscita a fila", async () => {
+  it("passada longa que cruza 2 minutos: o lock vence em 2 minutos, outra aba assume e a antiga não ressuscita a fila", async () => {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     vi.spyOn(console, "error").mockImplementation(() => {});
     const locks = instalarLocksFalsos();
     const abaA = await abrirAba();
     const abaB = await abrirAba();
-    // 8 itens × 20 s de prazo por gravação = 160 s (> 120 s do lock).
+    // 3 itens × 43 s (sessão 14 s + update 0 linhas 15 s + releitura 14 s):
+    // 0..43 s, 43..86 s, 3º começa em 86 s (restam 34 s >= 30 s) e cruza 120 s.
     localStorage.setItem(
       CHAVE,
       JSON.stringify(
-        Array.from({ length: 8 }, (_, i) => ({
+        Array.from({ length: 3 }, (_, i) => ({
           id: `p${i + 1}`,
           productName: `Caneca ${i + 1}`,
           updates: { stock: 6 },
@@ -259,20 +290,24 @@ describe("fila offline de produtos — trava entre abas", () => {
         })),
       ),
     );
-    mock.travarEnvio = true;
+    mock.atrasoSessaoMs = 14_000;
+    mock.forcarVersaoAndada = true;
+    mock.atrasoLeituraConflitoMs = 14_000;
     const passadaA = abaA(DONO);
     await vi.advanceTimersByTimeAsync(0);
     expect(locks.presos.size).toBe(1);
 
-    // Dentro dos 2 minutos a outra aba continua sem poder.
-    await vi.advanceTimersByTimeAsync(60_000);
+    // Aos 119 s o lock ainda pertence à abaA.
+    await vi.advanceTimersByTimeAsync(119_000);
     expect(locks.presos.size).toBe(1);
     expect(await abaB(DONO)).toBe(false);
 
-    // Passado o prazo o lock é liberado e a outra aba leva a edição.
-    await vi.advanceTimersByTimeAsync(61_000);
+    // Aos 120 s o lock vence e a outra aba assume e leva a edição.
+    await vi.advanceTimersByTimeAsync(1_000);
     expect(locks.presos.size).toBe(0);
-    mock.travarEnvio = false;
+    mock.atrasoSessaoMs = 0;
+    mock.forcarVersaoAndada = false;
+    mock.atrasoLeituraConflitoMs = 0;
     guardar(6);
     expect(await abaB(DONO)).toBe(true);
     expect(mock.payloads).toEqual([{ estoque: 6 }]);

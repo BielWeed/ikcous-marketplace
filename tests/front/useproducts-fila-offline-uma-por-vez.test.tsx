@@ -163,12 +163,13 @@ describe("fila offline de produtos — uma sincronização por vez", () => {
   });
 
   it("passada travada de vez (rede que nunca responde) não impede a fila para sempre: a trava vence em 2 minutos", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     try {
       guardar(item("p1", { stock: 6 }));
       mock.travarEnvio = true;
       void _syncOfflineUpdatesParaTeste(DONO); // fica pendurada para sempre
-      await vi.waitFor(() => expect(mock.updates).toBe(1));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(mock.updates).toBe(1);
 
       // Dentro do prazo, quem chega ainda sai sem fazer nada.
       vi.setSystemTime(Date.now() + 60_000);
@@ -181,6 +182,7 @@ describe("fila offline de produtos — uma sincronização por vez", () => {
       expect(await _syncOfflineUpdatesParaTeste(DONO)).toBe(true);
       expect(mock.payloads).toEqual([{ estoque: 6 }]);
     } finally {
+      vi.clearAllTimers();
       vi.useRealTimers();
     }
   });
