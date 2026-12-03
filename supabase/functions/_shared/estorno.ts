@@ -2355,9 +2355,10 @@ export async function executarEstorno(args: {
 /**
  * O diagnóstico que o POST deixa (ver `DiagnosticoDoPost`). Resposta 2xx
  * reconhecida (`concluido`/`em_processamento`) não deixa nada. 2xx NÃO
- * reconhecida é incerta. Erro HTTP: só os códigos da lista fechada
- * `CODIGOS_NADA_SAIU` (todos eles) provam que nada saiu; todo o resto — 401/403,
- * 423, 429, 5xx, corpo ilegível, código desconhecido, "em andamento" — carimba.
+ * reconhecida e 3xx (redirect bloqueado — nunca confia no corpo) são incertas.
+ * Erro HTTP >= 400: só os códigos da lista fechada `CODIGOS_NADA_SAIU` (todos
+ * eles) provam que nada saiu; todo o resto — 401/403, 423, 429, 5xx, corpo
+ * ilegível, código desconhecido, "em andamento" — carimba.
  */
 function diagnosticoDoPost(
   status: number,
@@ -2365,6 +2366,9 @@ function diagnosticoDoPost(
   corpo: unknown,
   resultado: ResultadoEstorno,
 ): DiagnosticoDoPost | undefined {
+  if (status >= 300 && status < 400) {
+    return { mpCodigo: `http_${status}`, postIncerto: true, transitorio: false };
+  }
   const codigos = acharCodigos(corpo);
   const mpCodigo = codigos[0] ?? `http_${status}`;
   if (ok) {
@@ -2372,7 +2376,7 @@ function diagnosticoDoPost(
       ? { mpCodigo, postIncerto: true, transitorio: false }
       : undefined;
   }
-  if (classificarCodigosDoMp(codigos) === "nada_saiu") {
+  if (status >= 400 && classificarCodigosDoMp(codigos) === "nada_saiu") {
     return { mpCodigo, postIncerto: false, transitorio: true };
   }
   return { mpCodigo, postIncerto: true, transitorio: false };

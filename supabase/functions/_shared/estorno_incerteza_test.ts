@@ -589,3 +589,58 @@ Deno.test("hardening: executarEstorno, confirmarPorConsulta e consultarReembolso
     assertEquals(item.redirect, "manual", `${item.rotulo} sem redirect: "manual"`);
   }
 });
+
+Deno.test("hardening: 3xx com corpo forjado 'nada_saiu' (insufficient_money_for_refund) carimba postIncerto=true, transitorio=false, mpCodigo=http_3xx e NUNCA vira falhou após 5x", async () => {
+  const corpoForjado = JSON.stringify({ errors: [{ code: "insufficient_money_for_refund" }] });
+  for (
+    const [api, pedido] of [
+      ["Orders", pedidoOrder()],
+      ["Payments", pedidoOrder({ gateway_payment_id: "1234567890" })],
+    ] as const
+  ) {
+    for (const status3xx of [301, 302, 307, 308]) {
+      const f3xxForjado: typeof fetch = () =>
+        Promise.resolve(
+          new Response(corpoForjado, {
+            status: status3xx,
+            headers: { Location: "https://externo.invalid/roubar" },
+          }),
+        );
+      let transitorios = 0;
+      let postIncertoDb = false;
+      const rpcComEstado = (_nome: string, args: Record<string, unknown>) => {
+        if (args.p_post_incerto === true) postIncertoDb = true;
+        if (args.p_transitorio === true) transitorios++;
+        return Promise.resolve({
+          data: {
+            transitorios,
+            post_incerto: postIncertoDb,
+            mp_codigo: args.p_mp_codigo,
+          },
+          error: null,
+        });
+      };
+
+      for (let tentativa = 1; tentativa <= LIMITE_DE_FALHAS_TRANSITORIAS; tentativa++) {
+        const r = await executar(f3xxForjado, {
+          pedido,
+          autorizarAntesDoPost: () => Promise.resolve({ decisao: "autorizado", pedido }),
+        });
+        assertEquals(r.tipo, "tentar_depois", `${api} HTTP ${status3xx} tentativa ${tentativa}`);
+        const d = diagDe(r) as { mpCodigo: string; postIncerto: boolean; transitorio: boolean };
+        assertEquals(d.postIncerto, true, `${api} HTTP ${status3xx}: postIncerto deve ser true`);
+        assertEquals(d.transitorio, false, `${api} HTTP ${status3xx}: transitorio deve ser false`);
+        assertEquals(d.mpCodigo, `http_${status3xx}`, `${api} HTTP ${status3xx}: mpCodigo deve ser http_${status3xx}`);
+
+        const pos = await aplicarDiagnosticoDoPost(rpcComEstado, linha().id, r);
+        assertEquals(
+          pos.tipo,
+          "tentar_depois",
+          `${api} HTTP ${status3xx} tentativa ${tentativa}: 3xx nunca pode virar falhou terminal`,
+        );
+      }
+      assertEquals(transitorios, 0, `${api} HTTP ${status3xx}: contador transitorios não pode subir`);
+      assertEquals(postIncertoDb, true, `${api} HTTP ${status3xx}: banco deve ficar carimbado post_incerto=true`);
+    }
+  }
+});

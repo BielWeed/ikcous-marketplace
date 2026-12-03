@@ -824,6 +824,7 @@ Deno.test("hardening: timeout de 10 s com AbortController cobre fetchImpl e resp
     // 3) Timer pedido = 10 000 ms em ambas e limpo no finally
     assertEquals(pedidos.map((p) => p.ms), [10000, 10000]);
     for (const p of pedidos) assertEquals(limpos.has(p.id), true, "clearTimeout não foi chamado");
+    assertEquals(logsErro.length, 2);
     assertEquals(logsErro.every((l) => l.includes("AbortError")), true, logsErro.join("\n"));
   } finally {
     globalThis.setTimeout = setTimeoutReal;
