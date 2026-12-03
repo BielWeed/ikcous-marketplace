@@ -10,7 +10,14 @@ import {
   Save,
   Tag,
 } from "lucide-react";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { toast } from "sonner";
 import { CARTAO_AJUSTES, IconeDeAjustes } from "./visual-ajustes";
 
@@ -18,6 +25,7 @@ import {
   LocalBufferedInput,
   LocalBufferedTextarea,
 } from "@/components/admin/LocalBufferedInput";
+import { RascunhosBufferizados } from "@/components/admin/rascunhos-bufferizados";
 import { AcaoDaBarra } from "@/components/layouts/AcaoDaBarra";
 import { Switch } from "@/components/ui/switch";
 import { useStore } from "@/contexts/StoreContext";
@@ -281,9 +289,21 @@ export function PoliticaDeDevolucaoSection({
   // novo o devolve, em vez de apagar o que a loja tinha digitado.
   const enderecoAntesDaCaixaRef = useRef("");
   const ativoRef = useRef(true);
+  const camposPendentesRef = useRef(new Set<string>());
+  const [temRascunhoPendente, setTemRascunhoPendente] = useState(false);
+  const informarRascunho = useCallback((campo: string, pendente: boolean) => {
+    const campos = camposPendentesRef.current;
+    const havia = campos.size > 0;
+    if (pendente) campos.add(campo);
+    else campos.delete(campo);
+    const agora = campos.size > 0;
+    if (havia !== agora) setTemRascunhoPendente(agora);
+  }, []);
 
   const aplicar = useCallback((p: PoliticaDevolucao) => {
     const novo = formDe(p);
+    camposPendentesRef.current.clear();
+    setTemRascunhoPendente(false);
     setSalva(p);
     setForm(novo);
     setMesmoEndereco(novo.endereco_devolucao === "");
@@ -415,11 +435,19 @@ export function PoliticaDeDevolucaoSection({
 
   const sujo =
     !!form && !!salva && JSON.stringify(form) !== JSON.stringify(formDe(salva));
+  const temPendencia = sujo || temRascunhoPendente || salvando;
+  const onDirtyMudouRef = useRef(onDirtyMudou);
+  onDirtyMudouRef.current = onDirtyMudou;
 
-  useEffect(() => {
-    onDirtyMudou?.(sujo || salvando);
-  }, [sujo, salvando, onDirtyMudou]);
-  useEffect(() => () => onDirtyMudou?.(false), [onDirtyMudou]);
+  useLayoutEffect(() => {
+    onDirtyMudou?.(temPendencia);
+  }, [temPendencia, onDirtyMudou]);
+  useLayoutEffect(
+    () => () => {
+      onDirtyMudouRef.current?.(false);
+    },
+    [],
+  );
 
   const mudar = useCallback(
     <K extends keyof FormDaPolitica>(chave: K, valor: FormDaPolitica[K]) => {
@@ -662,338 +690,341 @@ export function PoliticaDeDevolucaoSection({
   ).sort((a, b) => a.localeCompare(b, "pt-BR", { numeric: true }));
 
   return (
-    <fieldset
-      disabled={salvando}
-      className="min-w-0 space-y-7 lg:max-w-3xl"
-      data-testid="politica-devolucao"
-    >
-      <p className="text-[11px] leading-relaxed text-zinc-400">
-        É isto que o cliente lê e o que o app aplica ao pedido de devolução. Os
-        prazos contam da entrega; os mínimos da lei não podem ser reduzidos.
-      </p>
+    <RascunhosBufferizados.Provider value={informarRascunho}>
+      <fieldset
+        disabled={salvando}
+        className="min-w-0 space-y-7 lg:max-w-3xl"
+        data-testid="politica-devolucao"
+      >
+        <p className="text-[11px] leading-relaxed text-zinc-400">
+          É isto que o cliente lê e o que o app aplica ao pedido de devolução.
+          Os prazos contam da entrega; os mínimos da lei não podem ser
+          reduzidos.
+        </p>
 
-      <div className={CAIXA}>
-        <h4 className="flex items-center gap-3 text-base font-bold">
-          <IconeDeAjustes icone={Clock} matiz="rosa" />
-          Prazos (dias após a entrega)
-        </h4>
-        <div className="grid gap-4 [&>div>div>p]:col-span-2 [&>div>div]:contents [&>div]:grid [&>div]:grid-cols-[1fr_76px] [&>div]:items-center [&>div]:gap-3 [&>div]:border-b [&>div]:border-admin-border-strong [&>div]:pb-4">
-          <div>
-            <label htmlFor="politica-arrependimento" className={ROTULO}>
-              Arrependimento
-            </label>
-            <LocalBufferedInput
-              id="politica-arrependimento"
-              type="number"
-              inputMode="numeric"
-              min={MINIMO_ARREPENDIMENTO_DIAS}
-              max={90}
-              value={form.prazo_arrependimento_dias}
-              onFlush={(v) => mudar("prazo_arrependimento_dias", v)}
-              validate={erroDoArrependimento}
-              className={cn(
-                CAMPO,
-                "text-center text-xl font-bold tabular-nums",
-              )}
-            />
+        <div className={CAIXA}>
+          <h4 className="flex items-center gap-3 text-base font-bold">
+            <IconeDeAjustes icone={Clock} matiz="rosa" />
+            Prazos (dias após a entrega)
+          </h4>
+          <div className="grid gap-4 [&>div>div>p]:col-span-2 [&>div>div]:contents [&>div]:grid [&>div]:grid-cols-[1fr_76px] [&>div]:items-center [&>div]:gap-3 [&>div]:border-b [&>div]:border-admin-border-strong [&>div]:pb-4">
+            <div>
+              <label htmlFor="politica-arrependimento" className={ROTULO}>
+                Arrependimento
+              </label>
+              <LocalBufferedInput
+                id="politica-arrependimento"
+                type="number"
+                inputMode="numeric"
+                min={MINIMO_ARREPENDIMENTO_DIAS}
+                max={90}
+                value={form.prazo_arrependimento_dias}
+                onFlush={(v) => mudar("prazo_arrependimento_dias", v)}
+                validate={erroDoArrependimento}
+                className={cn(
+                  CAMPO,
+                  "text-center text-xl font-bold tabular-nums",
+                )}
+              />
+            </div>
+            <div>
+              <label htmlFor="politica-troca" className={ROTULO}>
+                Troca por gosto
+              </label>
+              <LocalBufferedInput
+                id="politica-troca"
+                type="number"
+                inputMode="numeric"
+                min={0}
+                max={365}
+                value={form.prazo_troca_dias}
+                onFlush={(v) => mudar("prazo_troca_dias", v)}
+                validate={erroDaTroca}
+                className={cn(
+                  CAMPO,
+                  "text-center text-xl font-bold tabular-nums",
+                )}
+              />
+            </div>
+            <div>
+              <label htmlFor="politica-vicio" className={ROTULO}>
+                Defeito
+              </label>
+              <LocalBufferedInput
+                id="politica-vicio"
+                type="number"
+                inputMode="numeric"
+                min={MINIMO_VICIO_DIAS}
+                max={365}
+                value={form.prazo_vicio_dias}
+                onFlush={(v) => mudar("prazo_vicio_dias", v)}
+                validate={validarVicio}
+                className={cn(
+                  CAMPO,
+                  "text-center text-xl font-bold tabular-nums",
+                )}
+              />
+            </div>
           </div>
-          <div>
-            <label htmlFor="politica-troca" className={ROTULO}>
-              Troca por gosto
-            </label>
-            <LocalBufferedInput
-              id="politica-troca"
-              type="number"
-              inputMode="numeric"
-              min={0}
-              max={365}
-              value={form.prazo_troca_dias}
-              onFlush={(v) => mudar("prazo_troca_dias", v)}
-              validate={erroDaTroca}
-              className={cn(
-                CAMPO,
-                "text-center text-xl font-bold tabular-nums",
-              )}
+          <p className="text-[11px] leading-relaxed text-zinc-500">
+            Arrependimento: mínimo 7 dias pela lei (compra pela internet),
+            devolvendo o que o cliente pagou pelos itens devolvidos; o frete de
+            ida também volta quando o pedido volta inteiro. Defeito: mínimo 30
+            dias, e nunca menos que o de arrependimento; produto durável tem 90
+            pela lei. Troca por gosto é cortesia da loja — 0 dias desliga.
+          </p>
+        </div>
+
+        <div className={CAIXA}>
+          <h4 className="flex items-center gap-3 text-base font-bold">
+            <IconeDeAjustes icone={Check} matiz="verde" />O que a loja aceita
+          </h4>
+          <LinhaDeInterruptor
+            rotulo="Troca por tamanho ou gosto"
+            ajuda="Fora do arrependimento, o cliente só pode trocar ou pedir vale."
+            ligado={form.aceita_troca}
+            onMudar={(v) => mudar("aceita_troca", v)}
+          />
+          <LinhaDeInterruptor
+            rotulo="Vale-troca"
+            ajuda="O app só registra a escolha. O vale você cria (um cupom, por exemplo) e passa ao cliente."
+            ligado={form.aceita_vale}
+            onMudar={(v) => mudar("aceita_vale", v)}
+          />
+          <LinhaDeInterruptor
+            rotulo="Exigir fotos em caso de defeito"
+            ajuda="O cliente anexa ao menos uma foto do problema."
+            ligado={form.exige_fotos_vicio}
+            onMudar={(v) => mudar("exige_fotos_vicio", v)}
+          />
+        </div>
+
+        <div className={CAIXA}>
+          <h4 className="flex items-center gap-3 text-base font-bold">
+            <IconeDeAjustes icone={RotateCcw} matiz="azul" />
+            Como o produto volta
+          </h4>
+          <p className="text-[11px] font-bold uppercase tracking-widest text-zinc-500">
+            Pedidos locais (entrega da loja, retirada, balcão)
+          </p>
+          {METODOS_LOCAIS.map((m) => (
+            <LinhaDeInterruptor
+              key={m}
+              rotulo={rotuloMetodo(m)}
+              ajuda={explicacaoMetodo(m)}
+              ligado={form.metodos_locais.includes(m)}
+              onMudar={(v) => alternarMetodo("metodos_locais", m, v)}
             />
-          </div>
-          <div>
-            <label htmlFor="politica-vicio" className={ROTULO}>
-              Defeito
-            </label>
-            <LocalBufferedInput
-              id="politica-vicio"
-              type="number"
-              inputMode="numeric"
-              min={MINIMO_VICIO_DIAS}
-              max={365}
-              value={form.prazo_vicio_dias}
-              onFlush={(v) => mudar("prazo_vicio_dias", v)}
-              validate={validarVicio}
-              className={cn(
-                CAMPO,
-                "text-center text-xl font-bold tabular-nums",
-              )}
+          ))}
+          <p className="pt-1 text-[11px] font-bold uppercase tracking-widest text-zinc-500">
+            Pedidos pelos Correios ou transportadora
+          </p>
+          {METODOS_NACIONAIS.map((m) => (
+            <LinhaDeInterruptor
+              key={m}
+              rotulo={rotuloMetodo(m)}
+              ajuda={
+                m === "etiqueta_reversa"
+                  ? "Só aparece quando o pedido saiu por etiqueta do Melhor Envio."
+                  : explicacaoMetodo(m)
+              }
+              ligado={form.metodos_nacionais.includes(m)}
+              onMudar={(v) => alternarMetodo("metodos_nacionais", m, v)}
             />
+          ))}
+          {(form.metodos_locais.length === 0 ||
+            form.metodos_nacionais.length === 0) && (
+            <p className="flex items-start gap-2 text-[11px] leading-relaxed text-orange-300">
+              <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+              Com tudo desligado, o direito do cliente continua: ele ainda pode
+              entregar na loja (pedido local) ou enviar por conta própria
+              (Correios).
+            </p>
+          )}
+          <div>
+            <p className="flex items-center gap-3 text-sm font-bold">
+              <IconeDeAjustes icone={MapPin} matiz="ciano" />
+              Endereço para devolução
+            </p>
+            <label className="flex min-h-11 cursor-pointer items-center gap-3 text-xs font-bold text-zinc-200">
+              <input
+                type="checkbox"
+                checked={mesmoEndereco}
+                onChange={(e) => marcarMesmoEndereco(e.target.checked)}
+                className="size-5 shrink-0 accent-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-admin-gold"
+              />
+              Mesmo endereço da loja
+            </label>
+            {mesmoEndereco ? (
+              <p
+                id={enderecoPendente ? avisoEnderecoId : undefined}
+                role={enderecoPendente ? "alert" : undefined}
+                className="text-[11px] leading-relaxed text-zinc-400"
+              >
+                {enderecoDaLoja ||
+                  avisoEndereco ||
+                  "A loja ainda não tem endereço. Cadastre em Minha loja."}
+              </p>
+            ) : (
+              <>
+                <LocalBufferedInput
+                  id="politica-endereco"
+                  aria-label="Endereço para devolução"
+                  aria-invalid={enderecoPendente || undefined}
+                  aria-describedby={
+                    enderecoPendente ? avisoEnderecoId : undefined
+                  }
+                  value={form.endereco_devolucao}
+                  maxLength={300}
+                  placeholder="Rua, número, bairro e cidade"
+                  onFlush={(v) => mudar("endereco_devolucao", v)}
+                  className={CAMPO}
+                />
+                {enderecoPendente && (
+                  <p
+                    id={avisoEnderecoId}
+                    role="alert"
+                    className="mt-1 text-xs text-red-300"
+                  >
+                    {AVISO_ENDERECO_PENDENTE}
+                  </p>
+                )}
+              </>
+            )}
           </div>
         </div>
-        <p className="text-[11px] leading-relaxed text-zinc-500">
-          Arrependimento: mínimo 7 dias pela lei (compra pela internet),
-          devolvendo o que o cliente pagou pelos itens devolvidos; o frete de
-          ida também volta quando o pedido volta inteiro. Defeito: mínimo 30
-          dias, e nunca menos que o de arrependimento; produto durável tem 90
-          pela lei. Troca por gosto é cortesia da loja — 0 dias desliga.
-        </p>
-      </div>
 
-      <div className={CAIXA}>
-        <h4 className="flex items-center gap-3 text-base font-bold">
-          <IconeDeAjustes icone={Check} matiz="verde" />O que a loja aceita
-        </h4>
-        <LinhaDeInterruptor
-          rotulo="Troca por tamanho ou gosto"
-          ajuda="Fora do arrependimento, o cliente só pode trocar ou pedir vale."
-          ligado={form.aceita_troca}
-          onMudar={(v) => mudar("aceita_troca", v)}
-        />
-        <LinhaDeInterruptor
-          rotulo="Vale-troca"
-          ajuda="O app só registra a escolha. O vale você cria (um cupom, por exemplo) e passa ao cliente."
-          ligado={form.aceita_vale}
-          onMudar={(v) => mudar("aceita_vale", v)}
-        />
-        <LinhaDeInterruptor
-          rotulo="Exigir fotos em caso de defeito"
-          ajuda="O cliente anexa ao menos uma foto do problema."
-          ligado={form.exige_fotos_vicio}
-          onMudar={(v) => mudar("exige_fotos_vicio", v)}
-        />
-      </div>
+        <div className={CAIXA}>
+          <h4 className="flex items-center gap-3 text-base font-bold">
+            <IconeDeAjustes icone={Banknote} matiz="roxo" />
+            Dinheiro e frete
+          </h4>
+          <p className="text-[11px] leading-relaxed text-zinc-500">
+            O reembolso é feito após conferir o produto e concluir a devolução,
+            conforme o meio de pagamento. Passado o prazo do meio de pagamento,
+            a loja combina outra forma com o cliente.
+          </p>
+          <Escolha
+            rotulo="Frete da troca por gosto"
+            valor={form.frete_troca_pago_por}
+            opcoes={[
+              ["cliente", "O cliente paga"],
+              ["loja", "A loja paga"],
+            ]}
+            onMudar={(v) => mudar("frete_troca_pago_por", v)}
+          />
+          <p className="text-[11px] leading-relaxed text-zinc-500">
+            É o que a política avisa ao cliente. O app não cobra esse frete. Se
+            você gerar o código de postagem dos Correios, ele sai do seu saldo
+            no Melhor Envio. O envio do produto novo você combina com o cliente.
+          </p>
+          <p className="text-[11px] leading-relaxed text-zinc-500">
+            No arrependimento e no defeito o frete de volta é sempre da loja (é
+            lei). Se o cliente mesmo enviar, ele paga a postagem e você devolve
+            esse valor por fora, em mãos ou por PIX. O app não soma esse frete
+            no reembolso.
+          </p>
+        </div>
 
-      <div className={CAIXA}>
-        <h4 className="flex items-center gap-3 text-base font-bold">
-          <IconeDeAjustes icone={RotateCcw} matiz="azul" />
-          Como o produto volta
-        </h4>
-        <p className="text-[11px] font-bold uppercase tracking-widest text-zinc-500">
-          Pedidos locais (entrega da loja, retirada, balcão)
-        </p>
-        {METODOS_LOCAIS.map((m) => (
-          <LinhaDeInterruptor
-            key={m}
-            rotulo={rotuloMetodo(m)}
-            ajuda={explicacaoMetodo(m)}
-            ligado={form.metodos_locais.includes(m)}
-            onMudar={(v) => alternarMetodo("metodos_locais", m, v)}
-          />
-        ))}
-        <p className="pt-1 text-[11px] font-bold uppercase tracking-widest text-zinc-500">
-          Pedidos pelos Correios ou transportadora
-        </p>
-        {METODOS_NACIONAIS.map((m) => (
-          <LinhaDeInterruptor
-            key={m}
-            rotulo={rotuloMetodo(m)}
-            ajuda={
-              m === "etiqueta_reversa"
-                ? "Só aparece quando o pedido saiu por etiqueta do Melhor Envio."
-                : explicacaoMetodo(m)
-            }
-            ligado={form.metodos_nacionais.includes(m)}
-            onMudar={(v) => alternarMetodo("metodos_nacionais", m, v)}
-          />
-        ))}
-        {(form.metodos_locais.length === 0 ||
-          form.metodos_nacionais.length === 0) && (
-          <p className="flex items-start gap-2 text-[11px] leading-relaxed text-orange-300">
-            <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
-            Com tudo desligado, o direito do cliente continua: ele ainda pode
-            entregar na loja (pedido local) ou enviar por conta própria
-            (Correios).
-          </p>
-        )}
-        <div>
-          <p className="flex items-center gap-3 text-sm font-bold">
-            <IconeDeAjustes icone={MapPin} matiz="ciano" />
-            Endereço para devolução
-          </p>
-          <label className="flex min-h-11 cursor-pointer items-center gap-3 text-xs font-bold text-zinc-200">
-            <input
-              type="checkbox"
-              checked={mesmoEndereco}
-              onChange={(e) => marcarMesmoEndereco(e.target.checked)}
-              className="size-5 shrink-0 accent-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-admin-gold"
-            />
-            Mesmo endereço da loja
-          </label>
-          {mesmoEndereco ? (
-            <p
-              id={enderecoPendente ? avisoEnderecoId : undefined}
-              role={enderecoPendente ? "alert" : undefined}
-              className="text-[11px] leading-relaxed text-zinc-400"
-            >
-              {enderecoDaLoja ||
-                avisoEndereco ||
-                "A loja ainda não tem endereço. Cadastre em Minha loja."}
+        <div className={CAIXA}>
+          <h4 className="flex items-center gap-3 text-base font-bold">
+            <IconeDeAjustes icone={Tag} matiz="laranja" />
+            Categorias sem troca por gosto
+          </h4>
+          {nomesDasCategorias.length === 0 ? (
+            <p className="text-[11px] text-zinc-500">
+              Nenhuma categoria cadastrada.
             </p>
           ) : (
-            <>
-              <LocalBufferedInput
-                id="politica-endereco"
-                aria-label="Endereço para devolução"
-                aria-invalid={enderecoPendente || undefined}
-                aria-describedby={
-                  enderecoPendente ? avisoEnderecoId : undefined
-                }
-                value={form.endereco_devolucao}
-                maxLength={300}
-                placeholder="Rua, número, bairro e cidade"
-                onFlush={(v) => mudar("endereco_devolucao", v)}
-                className={CAMPO}
-              />
-              {enderecoPendente && (
-                <p
-                  id={avisoEnderecoId}
-                  role="alert"
-                  className="mt-1 text-xs text-red-300"
-                >
-                  {AVISO_ENDERECO_PENDENTE}
+            <div className="flex flex-wrap gap-2">
+              {nomesDasCategorias.map((nome) => {
+                const marcada = form.categorias_sem_troca.some(
+                  (c) => c.toLowerCase() === nome.toLowerCase(),
+                );
+                return (
+                  <button
+                    key={nome}
+                    type="button"
+                    aria-pressed={marcada}
+                    onClick={() => alternarCategoria(nome)}
+                    className={cn(
+                      "min-h-11 rounded-xl border px-3 text-[11px] font-bold transition-colors",
+                      marcada
+                        ? "border-solid border-foreground bg-admin-hover text-foreground"
+                        : "border-admin-border text-zinc-400 hover:text-white",
+                    )}
+                  >
+                    {nome}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          <p className="text-[11px] leading-relaxed text-zinc-500">
+            Ex.: roupa íntima, cosméticos abertos. Defeito e arrependimento
+            continuam valendo — a lei não deixa de fora.
+          </p>
+        </div>
+
+        <div
+          className={`${CAIXA} bg-gradient-to-br from-admin-raised to-admin-surface`}
+        >
+          <h4 className="flex items-center gap-3 text-base font-bold">
+            <IconeDeAjustes icone={FileText} matiz="rosa" />
+            Texto da política
+          </h4>
+          <label htmlFor="politica-texto" className={ROTULO}>
+            Texto da política (o cliente lê antes de confirmar)
+          </label>
+          <LocalBufferedTextarea
+            id="politica-texto"
+            value={form.texto_politica}
+            maxLength={4000}
+            rows={5}
+            onFlush={(v) => mudar("texto_politica", v)}
+            placeholder="Ex.: Aceitamos trocas em até 30 dias, com etiqueta e sem uso."
+            className="min-h-48 w-full rounded-2xl border border-admin-border-strong bg-admin-raised p-4 text-sm leading-relaxed text-white placeholder:text-zinc-400 focus:border-pink-300 focus:outline-none"
+          />
+          <p className="text-right text-[11px] tabular-nums text-zinc-500">
+            {form.texto_politica.length}/4000
+          </p>
+        </div>
+
+        <AcaoDaBarra ativa={ativa} aria-label="Ações da política de devolução">
+          <div className="w-full space-y-2">
+            <button
+              type="button"
+              onClick={() => void salvar()}
+              disabled={
+                !sujo || salvando || temErro || isOffline || enderecoPendente
+              }
+              aria-describedby={enderecoPendente ? avisoEnderecoId : undefined}
+              className="admin-barra-principal ajustes-primario flex min-h-14 w-full items-center justify-center gap-2"
+            >
+              {salvando ? (
+                <Loader2 aria-hidden="true" className="size-4 animate-spin" />
+              ) : (
+                <Save aria-hidden="true" className="size-4" />
+              )}
+              {sujo ? "Salvar política" : "Política salva"}
+            </button>
+            <p role="status" className="text-center text-xs text-zinc-400">
+              {sujo ? "Salve antes de fechar" : "Os prazos contam da entrega"}
+            </p>
+            {!sujo &&
+              salva?.updated_at &&
+              !Number.isNaN(Date.parse(salva.updated_at)) && (
+                <p className="text-center text-xs text-zinc-400">
+                  Salva em{" "}
+                  <time dateTime={salva.updated_at}>
+                    {new Date(salva.updated_at).toLocaleString("pt-BR")}
+                  </time>
                 </p>
               )}
-            </>
-          )}
-        </div>
-      </div>
-
-      <div className={CAIXA}>
-        <h4 className="flex items-center gap-3 text-base font-bold">
-          <IconeDeAjustes icone={Banknote} matiz="roxo" />
-          Dinheiro e frete
-        </h4>
-        <p className="text-[11px] leading-relaxed text-zinc-500">
-          O reembolso é feito após conferir o produto e concluir a devolução,
-          conforme o meio de pagamento. Passado o prazo do meio de pagamento, a
-          loja combina outra forma com o cliente.
-        </p>
-        <Escolha
-          rotulo="Frete da troca por gosto"
-          valor={form.frete_troca_pago_por}
-          opcoes={[
-            ["cliente", "O cliente paga"],
-            ["loja", "A loja paga"],
-          ]}
-          onMudar={(v) => mudar("frete_troca_pago_por", v)}
-        />
-        <p className="text-[11px] leading-relaxed text-zinc-500">
-          É o que a política avisa ao cliente. O app não cobra esse frete. Se
-          você gerar o código de postagem dos Correios, ele sai do seu saldo no
-          Melhor Envio. O envio do produto novo você combina com o cliente.
-        </p>
-        <p className="text-[11px] leading-relaxed text-zinc-500">
-          No arrependimento e no defeito o frete de volta é sempre da loja (é
-          lei). Se o cliente mesmo enviar, ele paga a postagem e você devolve
-          esse valor por fora, em mãos ou por PIX. O app não soma esse frete no
-          reembolso.
-        </p>
-      </div>
-
-      <div className={CAIXA}>
-        <h4 className="flex items-center gap-3 text-base font-bold">
-          <IconeDeAjustes icone={Tag} matiz="laranja" />
-          Categorias sem troca por gosto
-        </h4>
-        {nomesDasCategorias.length === 0 ? (
-          <p className="text-[11px] text-zinc-500">
-            Nenhuma categoria cadastrada.
-          </p>
-        ) : (
-          <div className="flex flex-wrap gap-2">
-            {nomesDasCategorias.map((nome) => {
-              const marcada = form.categorias_sem_troca.some(
-                (c) => c.toLowerCase() === nome.toLowerCase(),
-              );
-              return (
-                <button
-                  key={nome}
-                  type="button"
-                  aria-pressed={marcada}
-                  onClick={() => alternarCategoria(nome)}
-                  className={cn(
-                    "min-h-11 rounded-xl border px-3 text-[11px] font-bold transition-colors",
-                    marcada
-                      ? "border-solid border-foreground bg-admin-hover text-foreground"
-                      : "border-admin-border text-zinc-400 hover:text-white",
-                  )}
-                >
-                  {nome}
-                </button>
-              );
-            })}
           </div>
-        )}
-        <p className="text-[11px] leading-relaxed text-zinc-500">
-          Ex.: roupa íntima, cosméticos abertos. Defeito e arrependimento
-          continuam valendo — a lei não deixa de fora.
-        </p>
-      </div>
-
-      <div
-        className={`${CAIXA} bg-gradient-to-br from-admin-raised to-admin-surface`}
-      >
-        <h4 className="flex items-center gap-3 text-base font-bold">
-          <IconeDeAjustes icone={FileText} matiz="rosa" />
-          Texto da política
-        </h4>
-        <label htmlFor="politica-texto" className={ROTULO}>
-          Texto da política (o cliente lê antes de confirmar)
-        </label>
-        <LocalBufferedTextarea
-          id="politica-texto"
-          value={form.texto_politica}
-          maxLength={4000}
-          rows={5}
-          onFlush={(v) => mudar("texto_politica", v)}
-          placeholder="Ex.: Aceitamos trocas em até 30 dias, com etiqueta e sem uso."
-          className="min-h-48 w-full rounded-2xl border border-admin-border-strong bg-admin-raised p-4 text-sm leading-relaxed text-white placeholder:text-zinc-400 focus:border-pink-300 focus:outline-none"
-        />
-        <p className="text-right text-[11px] tabular-nums text-zinc-500">
-          {form.texto_politica.length}/4000
-        </p>
-      </div>
-
-      <AcaoDaBarra ativa={ativa} aria-label="Ações da política de devolução">
-        <div className="w-full space-y-2">
-          <button
-            type="button"
-            onClick={() => void salvar()}
-            disabled={
-              !sujo || salvando || temErro || isOffline || enderecoPendente
-            }
-            aria-describedby={enderecoPendente ? avisoEnderecoId : undefined}
-            className="admin-barra-principal ajustes-primario flex min-h-14 w-full items-center justify-center gap-2"
-          >
-            {salvando ? (
-              <Loader2 aria-hidden="true" className="size-4 animate-spin" />
-            ) : (
-              <Save aria-hidden="true" className="size-4" />
-            )}
-            {sujo ? "Salvar política" : "Política salva"}
-          </button>
-          <p role="status" className="text-center text-xs text-zinc-400">
-            {sujo ? "Salve antes de fechar" : "Os prazos contam da entrega"}
-          </p>
-          {!sujo &&
-            salva?.updated_at &&
-            !Number.isNaN(Date.parse(salva.updated_at)) && (
-              <p className="text-center text-xs text-zinc-400">
-                Salva em{" "}
-                <time dateTime={salva.updated_at}>
-                  {new Date(salva.updated_at).toLocaleString("pt-BR")}
-                </time>
-              </p>
-            )}
-        </div>
-      </AcaoDaBarra>
-    </fieldset>
+        </AcaoDaBarra>
+      </fieldset>
+    </RascunhosBufferizados.Provider>
   );
 }
 

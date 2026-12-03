@@ -18576,6 +18576,8 @@ Deno.test("194a/194b — registradas no menu do conferir-banco-da-loja, nos dois
     "251a-conferir-o-comprovante-aguenta-o-dia-forte-aplicado",
     // 20261701000000: o dinheiro sem registro fica anotado (a 252; tabela fechada e porta so do service_role, objetos novos).
     "252a-conferir-o-dinheiro-sem-registro-fica-anotado-aplicado",
+    // 20261703000000: o pedido de conta sem aceite vence em 7 dias (a 256; a varredura e a reconferencia ganham o prazo da conta).
+    "256a-conferir-o-pedido-de-conta-sem-aceite-vence-em-7-dias-aplicado",
   ];
   assertEquals(
     canais.provasDeObjetos
@@ -18822,4 +18824,112 @@ Deno.test("259m-medir-devolucoes-por-fora-sem-origem-com-aviso-mp — no menu, U
     ),
     "saida deterministica tipo/objeto/detalhe com collation C",
   );
+});
+
+// 256m (02/12/2026) — MEDICAO do pedido de conta sem aceite, ANTES da migration 20261703000000 (o de conta vence em 7 dias). Rol ABERTO (sem
+// coluna ok, nunca portao): quem le decide pela REGRA DE PARADA escrita no cabecalho da ficha. Le SO pedido e historico de status, e devolve
+// UMA linha de contagens, datas (sem hora) e percentis: nunca id, nome, e-mail, telefone, nota nem valor. Os numeros certos sao provados no
+// banco (tests/banco/o-pedido-de-conta-sem-aceite-vence-em-7-dias-viva.cjs, secao "medicao").
+const NOME_256M = "256m-medir-o-pedido-de-conta-sem-aceite-antes-dos-7-dias";
+
+Deno.test("256m — no menu e nos dois caminhos do rpc-ci, UM SELECT so leitura de rol aberto, so pedido e historico, so agregados, sem dado pessoal, e nunca portao", async () => {
+  const { contarStatements, listarConsultas, ROL_FECHADO_POR_CONSULTA } =
+    require(SCRIPT);
+  const { CONSULTAS_DE_ROL_FECHADO } = await import(
+    new URL("../scripts/frota/publicar-release.mjs", import.meta.url).href
+  );
+  assert(
+    listarConsultas().includes(NOME_256M),
+    `falta a consulta ${NOME_256M}`,
+  );
+  const sql = await Deno.readTextFile(`${CONSULTAS_DIR}/${NOME_256M}.sql`);
+  const limpo = sqlSemComentarios(sql);
+  const estrutura = semLiterais(sql);
+  const yaml = await Deno.readTextFile(WORKFLOW);
+  const rpc = await Deno.readTextFile(`${RAIZ}/.github/workflows/rpc-ci.yml`);
+  assertStringIncludes(yaml, `          - ${NOME_256M}\n`);
+  assertEquals(
+    rpc.split(`"scripts/publicacao/consultas/${NOME_256M}.sql"`).length - 1,
+    2,
+    "nas duas listas de caminhos do rpc-ci",
+  );
+  assertEquals(contarStatements(sql), 1, "exatamente 1 statement");
+  assert(/^\s*WITH\b/i.test(limpo), "comeca por WITH");
+  assert(
+    !/\b(INSERT|UPDATE|DELETE|MERGE|DROP|ALTER|CREATE|TRUNCATE|GRANT|REVOKE|COPY|CALL|DO|SET|BEGIN|COMMIT|INTO|LOCK)\b/i.test(
+      estrutura,
+    ),
+    "palavra de escrita fora de comentario/literal",
+  );
+  assert(
+    !/\b(EXECUTE|query_to_xml\w*|dblink\w*|format|pg_read_file|lo_import)\b/i.test(
+      estrutura,
+    ),
+    "SQL dinamico (ou leitura de arquivo)",
+  );
+  assert(!/\bAS\s+ok\b/i.test(estrutura), "rol aberto: sem coluna ok");
+  assertEquals(
+    Object.entries(ROL_FECHADO_POR_CONSULTA).find(
+      ([n]) => n === NOME_256M,
+    )?.[1],
+    undefined,
+  );
+  assert(!CONSULTAS_DE_ROL_FECHADO.has(NOME_256M), "medicao nao e portao");
+  // Dado lido: so os pedidos e o historico de status deles; nada de item, cliente, cupom, auth nem perfil.
+  assertEquals(
+    [
+      ...new Set(
+        [...estrutura.matchAll(/\b(?:FROM|JOIN)\s+public\.(\w+)/gi)].map(
+          (m) => m[1],
+        ),
+      ),
+    ].sort(),
+    ["marketplace_order_history", "marketplace_orders"],
+  );
+  assert(!/\bauth\./i.test(estrutura), "le auth");
+  // Nenhuma coluna de dado pessoal ou de identificacao e' lida; do pedido so as colunas da regra.
+  assert(
+    !/\b(customer_name|customer_data|customer_email|customer_phone|email|phone|whatsapp|telefone|notes|shipping_address|cpf|cep)\b/i.test(
+      limpo,
+    ),
+    "a ficha toca dado pessoal",
+  );
+  const colunasDoPedido = [
+    ...new Set([...limpo.matchAll(/\bo\.(\w+)/g)].map((m) => m[1])),
+  ].sort();
+  assertEquals(colunasDoPedido, [
+    "created_at",
+    "gateway_payment_id",
+    "id", // so dentro do vinculo com o historico (h.order_id = o.id); nunca na saida
+    "payment_method",
+    "payment_status",
+    "status",
+    "user_id", // so IS NOT NULL: nunca o valor
+  ]);
+  assert(
+    /FROM public\.marketplace_orders o\s+WHERE o\.user_id IS NOT NULL AND o\.payment_method IS DISTINCT FROM 'online'/.test(
+      limpo,
+    ),
+    "o filtro da conta mudou (user_id preenchido, nao online)",
+  );
+  // A SAIDA e' uma linha so, e o SELECT final so projeta as duas colunas de RLS mais os dois blocos de agregados (p.* e a.*).
+  const final = limpo.slice(limpo.lastIndexOf("SELECT row_security_active"));
+  assert(/FROM p CROSS JOIN a;\s*$/.test(final), "a linha final nao e p x a");
+  assertEquals(
+    [...final.matchAll(/AS (\w+)/g)].map((m) => m[1]),
+    ["rls_visivel_pedidos", "rls_visivel_historico"],
+  );
+  // Todo agregado dos blocos p e a e' contagem, data (::date) ou percentil/maximo em dias arredondado: nada de string_agg, array_agg ou jsonb.
+  assert(
+    !/\b(string_agg|array_agg|json_agg|jsonb_agg|to_jsonb|row_to_json)\b/i.test(
+      limpo,
+    ),
+    "agregado que carrega valor de linha",
+  );
+  // A regra de PARADA esta escrita na ficha, na coluna que a prova viva confere.
+  assertStringIncludes(sql, "REGRA DE PARADA");
+  assertStringIncludes(sql, "`entregues_apos_mais_de_7_dias_em_novo`");
+  assertStringIncludes(sql, "MAIOR QUE ZERO na Savy");
+  // O corte da regra e' o mesmo da migration (2026-12-03 18:00 UTC).
+  assertStringIncludes(limpo, "timestamptz '2026-12-03 18:00:00+00'");
 });

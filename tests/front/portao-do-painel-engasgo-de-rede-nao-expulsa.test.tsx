@@ -184,7 +184,7 @@ describe("Portão do painel — engasgo de rede não expulsa ninguém", () => {
     // O portão continua fechando para quem não é admin: este teste é o
     // controle negativo do primeiro. Sem ele, "nunca expulsa" passaria com um
     // portão que simplesmente deixou de proteger o painel.
-    expect(onNavigate).toHaveBeenCalledWith("home");
+    expect(onNavigate).toHaveBeenCalledWith("home", undefined, true);
     // E agora o aviso é entregue de verdade — antes ele morria junto com a
     // página, porque o `window.location.href` corria na frente do toast.
     expect(toastError).toHaveBeenCalledTimes(1);
@@ -213,7 +213,7 @@ describe("Portão do painel — engasgo de rede não expulsa ninguém", () => {
 
     await abrirPortao();
 
-    expect(onNavigate).toHaveBeenCalledWith("home");
+    expect(onNavigate).toHaveBeenCalledWith("home", undefined, true);
     expect(hospedeiro.textContent).not.toContain("PAINEL ABERTO");
   });
 
@@ -225,7 +225,7 @@ describe("Portão do painel — engasgo de rede não expulsa ninguém", () => {
     consultarCargoAtual.mockResolvedValue({ data: false, error: null });
     await voltarAAba();
 
-    expect(onNavigate).toHaveBeenCalledWith("home");
+    expect(onNavigate).toHaveBeenCalledWith("home", undefined, true);
     expect(toastError).toHaveBeenCalledWith(
       "Acesso restrito a administradores.",
     );

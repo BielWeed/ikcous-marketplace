@@ -928,9 +928,11 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   // aviso piscaria um quadro a cada entrada na conta.
   const [contaAberta, setContaAberta] = useState<string | null>(null);
 
-  // Gravação do carrinho no banco: uma por vez (`syncPending`), com o retrato
-  // do último carrinho enviado (`lastSyncedCart`, o JSON inteiro).
+  // Gravação do carrinho no banco: uma por vez (`syncPending`), com dono
+  // único por envio (`gravacaoEmVooRef`) e retrato do último carrinho enviado
+  // (`lastSyncedCart`, o JSON inteiro).
   const syncPending = useRef(false);
+  const gravacaoEmVooRef = useRef<symbol | null>(null);
   const lastSyncedCart = useRef<string>("");
   // Retrato (ver `retratoDoCarrinho`) do último carrinho que o BANCO confirmou
   // ter igual ao daqui: o que este aparelho enviou com sucesso, ou o que leu e
@@ -1528,6 +1530,33 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     await syncFromDBRef.current(true);
   }, [cancelarReleitura]);
 
+  // O carrinho mudou enquanto um sync ainda esperava o servidor: o efeito
+  // de gravação pula (um por vez) e, sem isto, ninguém reagendava ao fim — a
+  // alteração só ia ao banco na próxima mudança do carrinho. O contador
+  // reabre o efeito com o carrinho de agora quando o sync em voo termina.
+  // Declarados ANTES do efeito de troca de conta (evita TDZ) para que a troca
+  // zere reenvio, contagem de falhas e timer pendente da conta anterior.
+  const reenvioDevido = useRef(false);
+  const [reenvio, setReenvio] = useState(0);
+  const pedirReenvioSeDevido = useCallback(() => {
+    if (!reenvioDevido.current) return;
+    reenvioDevido.current = false;
+    setReenvio((n) => n + 1);
+  }, []);
+
+  // Falha da gravação com o navegador ainda online: o evento `online` que
+  // chegou durante a gravação em voo foi ignorado e não vem outro, então a
+  // própria falha reagenda — com espera crescente e teto, para um servidor
+  // fora do ar não virar laço. Sucesso, evento online, troca de conta e
+  // desmonte zeram/cancelam.
+  const falhasSeguidas = useRef(0);
+  const timerDoReenvio = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelarReenvioAgendado = useCallback(() => {
+    if (timerDoReenvio.current === null) return;
+    clearTimeout(timerDoReenvio.current);
+    timerDoReenvio.current = null;
+  }, []);
+
   // Initial Sync from Supabase
   useEffect(() => {
     // Detection of user change: Reset state if the ID changes (null <-> UUID)
@@ -1567,6 +1596,14 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       linhasLidasDoBanco.current = new Map();
       falhasDeLeitura.current = 0;
       cancelarReleitura();
+      // Gravação em voo, retrato gravado e retentativas da conta anterior não
+      // vazam para a próxima conta nem travam o envio dela.
+      gravacaoEmVooRef.current = null;
+      syncPending.current = false;
+      lastSyncedCart.current = "";
+      reenvioDevido.current = false;
+      falhasSeguidas.current = 0;
+      cancelarReenvioAgendado();
       // Conta nova a ler: o carrinho NÃO é "vazio" enquanto a leitura não volta
       // (o `finally` do `syncFromDB`, ou o tempo-limite, desliga de novo).
       if (currentUserId) setIsLoading(true);
@@ -1575,7 +1612,13 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     }
 
     syncFromDB();
-  }, [userId, syncFromDB, setSelectedShippingOption, cancelarReleitura]);
+  }, [
+    userId,
+    syncFromDB,
+    setSelectedShippingOption,
+    cancelarReleitura,
+    cancelarReenvioAgendado,
+  ]);
 
   // Leitura inicial que ainda não teve sucesso: o que sobra de gatilho além da
   // espera crescente é a rede voltar ou o app voltar a ficar visível.
@@ -1733,29 +1776,6 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     };
   }, [userId, isLeader]);
 
-  // O carrinho mudou enquanto um sync ainda esperava o servidor: o efeito
-  // abaixo pula (um por vez) e, sem isto, ninguém reagendava ao fim — a
-  // alteração só ia ao banco na próxima mudança do carrinho. O contador
-  // reabre o efeito com o carrinho de agora quando o sync em voo termina.
-  const reenvioDevido = useRef(false);
-  const [reenvio, setReenvio] = useState(0);
-  const pedirReenvioSeDevido = useCallback(() => {
-    if (!reenvioDevido.current) return;
-    reenvioDevido.current = false;
-    setReenvio((n) => n + 1);
-  }, []);
-
-  // Falha da gravação com o navegador ainda online: o evento `online` que
-  // chegou durante a gravação em voo foi ignorado e não vem outro, então a
-  // própria falha reagenda — com espera crescente e teto, para um servidor
-  // fora do ar não virar laço. Sucesso, evento online e desmonte zeram/cancelam.
-  const falhasSeguidas = useRef(0);
-  const timerDoReenvio = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const cancelarReenvioAgendado = useCallback(() => {
-    if (timerDoReenvio.current === null) return;
-    clearTimeout(timerDoReenvio.current);
-    timerDoReenvio.current = null;
-  }, []);
   const agendarReenvioAposFalha = useCallback(() => {
     falhasSeguidas.current += 1;
     if (falhasSeguidas.current > MAX_REENVIOS_APOS_FALHA) return;
@@ -1781,6 +1801,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     window.addEventListener("online", aoVoltarOnline);
     return () => {
       window.removeEventListener("online", aoVoltarOnline);
+      gravacaoEmVooRef.current = null;
       cancelarReenvioAgendado();
     };
   }, [pedirReenvioSeDevido, cancelarReenvioAgendado]);
@@ -1810,6 +1831,13 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
+      const minhaGravacao = Symbol();
+      const uidDoEnvio = user.id;
+      const aindaEhDona = () =>
+        gravacaoEmVooRef.current === minhaGravacao &&
+        userIdAtualRef.current === uidDoEnvio;
+
+      gravacaoEmVooRef.current = minhaGravacao;
       syncPending.current = true;
       geracaoDaGravacao.current += 1;
       try {
@@ -1817,6 +1845,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         const {
           data: { session },
         } = await supabase.auth.getSession();
+        if (!aindaEhDona()) return;
         if (!session) {
           console.log(
             "[CartContext] Bypassing sync: session not active/ready in client",
@@ -1834,7 +1863,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         // outro usuário (troca de conta entre montar o carrinho e enviá-lo),
         // o carrinho de `user` substituiria o dessa conta no banco.
         const donoDaSessao = session.user?.id;
-        if (donoDaSessao && donoDaSessao !== user.id) {
+        if (donoDaSessao && donoDaSessao !== uidDoEnvio) {
           console.warn(
             "[CartContext] Sync abortado: a sessão ativa é de outro usuário.",
           );
@@ -1845,7 +1874,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
 
         console.log("[CartContext] 📤 Syncing to Supabase...");
         // As lápides que saem com ESTA gravação: o sucesso dela as confirma.
-        const lapidesNoEnvio = loadTombstones(user.id);
+        const lapidesNoEnvio = loadTombstones(uidDoEnvio);
         const itemMap = new Map<string, any>();
         currentCart.forEach((item) => {
           // `cart_items.variant_id` é texto e único por usuário+produto: leva
@@ -1886,19 +1915,19 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
           () => erroDeConsultaSemResposta(),
         );
 
+        if (!aindaEhDona()) return;
         if (syncError) throw syncError;
         lastSyncedCart.current = cartHash;
         // O banco acabou de receber ESTE carrinho (a conta ainda é a mesma).
-        if (userIdAtualRef.current === user.id) {
-          retratoAlinhado.current = retratoDoCarrinho(currentCart);
-          entradasAlinhadas.current = new Set(entradasDoCarrinho(currentCart));
-          guardarConfirmado(user.id, currentCart);
-          confirmarLapides(user.id, lapidesNoEnvio, new Set(itemMap.keys()));
-        }
+        retratoAlinhado.current = retratoDoCarrinho(currentCart);
+        entradasAlinhadas.current = new Set(entradasDoCarrinho(currentCart));
+        guardarConfirmado(uidDoEnvio, currentCart);
+        confirmarLapides(uidDoEnvio, lapidesNoEnvio, new Set(itemMap.keys()));
         falhasSeguidas.current = 0;
         syncPending.current = false;
         pedirReenvioSeDevido();
       } catch (err) {
+        if (!aindaEhDona()) return;
         console.error("[CartContext] ❌ DB Sync Failed:", err);
         syncPending.current = false;
         // Offline, o evento online retoma a gravação que falhou; online, o
@@ -1906,7 +1935,11 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         reenvioDevido.current = true;
         agendarReenvioAposFalha();
       } finally {
-        geracaoDaGravacao.current += 1;
+        if (gravacaoEmVooRef.current === minhaGravacao) {
+          gravacaoEmVooRef.current = null;
+          syncPending.current = false;
+          geracaoDaGravacao.current += 1;
+        }
       }
     },
     [user, authLoading, pedirReenvioSeDevido, agendarReenvioAposFalha],
