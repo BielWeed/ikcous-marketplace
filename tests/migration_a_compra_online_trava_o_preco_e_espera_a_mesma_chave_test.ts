@@ -438,6 +438,7 @@ Deno.test("20261350 publicacao: lote unico de apply normal, DEPOIS da 244, vale 
       "249a-conferir-o-pedido-sem-item-e-recusado-aplicado",
       "250a-conferir-a-devolucao-inteira-devolve-o-que-foi-pago-aplicado",
       "251a-conferir-o-comprovante-aguenta-o-dia-forte-aplicado",
+      "256a-conferir-analise-por-categoria-filtra-pedidos-antes-aplicado",
     ],
     "os lotes posteriores à 81a são anexados no fim, sem reordenar lotes anteriores",
   );

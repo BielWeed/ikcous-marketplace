@@ -4184,6 +4184,16 @@ const ROL_DA_251 = [
   "a tabela dos contadores e reservar_vaga_de_email, como a 20261217000000 deixou",
 ];
 
+// Lote 256 (20261706000000, analise por categoria filtra pedidos antes: get_category_analytics move `pedidos` para antes de `itens`,
+// evitando varrer 100% de marketplace_order_items fora do periodo sem mudar assinatura, ACL nem a invariante do centavo). Somente catalogo;
+// rol fechado de 4 linhas, o mesmo na 256a e na 256b.
+const ROL_DA_256 = [
+  "controle: funcoes de public visiveis a este papel",
+  "get_category_analytics: corpo exato (md5)",
+  "get_category_analytics: assinatura e atributos conhecidos",
+  "get_category_analytics: EXECUTE permitido para authenticated e service_role, sem PUBLIC ou anon",
+];
+
 const ROL_FECHADO_POR_CONSULTA = {
   "234a-conferir-visitante-sem-confirmacao-vence-aplicado": ROL_DA_234,
   "234b-antes-visitante-sem-confirmacao-vence-base-vigente": ROL_DA_234,
@@ -4246,6 +4256,10 @@ const ROL_FECHADO_POR_CONSULTA = {
     ROL_DA_250,
   "251a-conferir-o-comprovante-aguenta-o-dia-forte-aplicado": ROL_DA_251,
   "251b-antes-o-comprovante-aguenta-o-dia-forte-base-vigente": ROL_DA_251,
+  "256a-conferir-analise-por-categoria-filtra-pedidos-antes-aplicado":
+    ROL_DA_256,
+  "256b-antes-analise-por-categoria-filtra-pedidos-antes-base-vigente":
+    ROL_DA_256,
   "230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado": ROL_DA_230,
   "230b-antes-o-estorno-concluido-avisa-a-cliente-base-vigente": ROL_DA_230,
   "232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado":

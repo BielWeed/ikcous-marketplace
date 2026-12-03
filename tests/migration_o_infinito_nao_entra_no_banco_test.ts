@@ -281,6 +281,11 @@ const SUCESSORAS = [
     versao: "20261700000000",
     consulta: "251a-conferir-o-comprovante-aguenta-o-dia-forte-aplicado",
   },
+  {
+    versao: "20261706000000",
+    consulta:
+      "256a-conferir-analise-por-categoria-filtra-pedidos-antes-aplicado",
+  },
 ];
 const lerBruto = (n) =>
   Deno.readTextFileSync(new URL(`supabase/migrations/${n}`, DIR));

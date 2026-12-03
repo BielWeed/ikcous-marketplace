@@ -589,6 +589,8 @@ Deno.test("rpc-ci: no job do dinheiro TODAS as provas rodam mesmo depois de uma 
     "tests/banco/o-relatorio-de-categorias-sem-produto-portao-viva.cjs",
     // 20261620000000: o portao das consultas 198a/198b (a soma das categorias fecha no centavo).
     "tests/banco/a-soma-das-categorias-fecha-no-centavo-portao-viva.cjs",
+    // 20261706000000: o portao das consultas 256a/256b (analise por categoria filtra pedidos antes).
+    "tests/banco/analise-por-categoria-filtra-pedidos-antes-portao-viva.cjs",
     // 20261251: lucro por variante e cobertura do custo do estoque.
     "tests/banco/lucro-do-estoque-viva.cjs",
     // 20261250: faturamento do estoque e compatibilidade dos portões ancestrais.
