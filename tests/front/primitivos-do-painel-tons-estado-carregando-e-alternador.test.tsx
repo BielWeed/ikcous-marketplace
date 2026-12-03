@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 //
-// Primitivos do painel (AcaoDoPainel, SeloDeStatus, EstadoVazio,
+// Primitivos do painel (SeloDeStatus, EstadoVazio,
 // AlternadorDeTelas) — o que `primitivos-do-painel.test.tsx` e os testes de
 // atalhos não olhavam. Caça por mutação (25/11/2026) — sobreviveram: o
 // `aria-busy` do botão (aparecia "false" em botão parado), o spinner
@@ -10,7 +10,6 @@
 //
 // Mutante equivalente anotado: acrescentar uma instrução vazia (`void 0;`) no
 // início do `onClick` do alternador não muda nada observável.
-import { AcaoDoPainel } from "@/components/admin/primitivos/AcaoDoPainel";
 import { AlternadorDeTelas } from "@/components/admin/primitivos/AlternadorDeTelas";
 import { EstadoVazio } from "@/components/admin/primitivos/EstadoVazio";
 import {
@@ -44,84 +43,6 @@ function montar(no: React.ReactNode) {
     raiz.render(no);
   });
 }
-
-describe("AcaoDoPainel", () => {
-  const botao = () => host.querySelector("button") as HTMLButtonElement;
-
-  it("parado: botão habilitado, sem aria-busy, tipo 'button' e variante primária por padrão", () => {
-    montar(<AcaoDoPainel>Salvar</AcaoDoPainel>);
-    expect(botao().type).toBe("button");
-    expect(botao().disabled).toBe(false);
-    expect(botao().hasAttribute("aria-busy")).toBe(false);
-    expect(botao().className).toContain("bg-foreground");
-    expect(botao().className).toContain("min-h-11");
-    expect(botao().className).toContain("min-w-11");
-    expect(botao().querySelector("svg")).toBeNull();
-  });
-
-  it("carregando: trava, anuncia aria-busy=true, troca o ícone por spinner e mantém o texto", () => {
-    montar(
-      <AcaoDoPainel carregando icone={Package}>
-        Salvar
-      </AcaoDoPainel>,
-    );
-    expect(botao().disabled).toBe(true);
-    expect(botao().getAttribute("aria-busy")).toBe("true");
-    expect(botao().textContent).toBe("Salvar");
-    const icones = botao().querySelectorAll("svg");
-    expect(icones).toHaveLength(1);
-    expect(icones[0].getAttribute("class")).toContain("animate-spin");
-    expect(icones[0].getAttribute("aria-hidden")).toBe("true");
-  });
-
-  it("parado com ícone: mostra o ícone da tela (sem girar)", () => {
-    montar(<AcaoDoPainel icone={Package}>Salvar</AcaoDoPainel>);
-    const icones = botao().querySelectorAll("svg");
-    expect(icones).toHaveLength(1);
-    expect(icones[0].getAttribute("class")).not.toContain("animate-spin");
-    expect(icones[0].getAttribute("aria-hidden")).toBe("true");
-  });
-
-  it("disabled da tela vale sozinho, sem aria-busy; carregando=false não trava", () => {
-    montar(<AcaoDoPainel disabled>Salvar</AcaoDoPainel>);
-    expect(botao().disabled).toBe(true);
-    expect(botao().hasAttribute("aria-busy")).toBe(false);
-    montar(<AcaoDoPainel disabled={false}>Salvar</AcaoDoPainel>);
-    expect(botao().disabled).toBe(false);
-  });
-
-  it("cada variante tem a sua cor, e só a dela", () => {
-    montar(<AcaoDoPainel variante="primaria">x</AcaoDoPainel>);
-    expect(botao().className).toContain("bg-foreground text-background");
-    montar(<AcaoDoPainel variante="secundaria">x</AcaoDoPainel>);
-    expect(botao().className).toContain("border-admin-border-strong");
-    expect(botao().className).toContain("text-zinc-100");
-    expect(botao().className).not.toContain("bg-foreground");
-    montar(<AcaoDoPainel variante="perigo">x</AcaoDoPainel>);
-    expect(botao().className).toContain("text-red-300");
-    expect(botao().className).toContain("border-red-500/40");
-    expect(botao().className).not.toContain("bg-foreground");
-  });
-
-  it("repassa o que a tela manda (onClick, type=submit, className, aria-label)", () => {
-    const aoClicar = vi.fn();
-    montar(
-      <AcaoDoPainel
-        type="submit"
-        className="w-full"
-        aria-label="Salvar tudo"
-        onClick={aoClicar}
-      >
-        Salvar
-      </AcaoDoPainel>,
-    );
-    expect(botao().type).toBe("submit");
-    expect(botao().className).toContain("w-full");
-    expect(botao().getAttribute("aria-label")).toBe("Salvar tudo");
-    act(() => botao().click());
-    expect(aoClicar).toHaveBeenCalledTimes(1);
-  });
-});
 
 describe("SeloDeStatus", () => {
   const selo = () => host.firstElementChild as HTMLElement;

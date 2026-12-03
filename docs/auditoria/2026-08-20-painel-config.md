@@ -141,7 +141,7 @@ o inverso do que vai acontecer.
 >
 > Nenhum comportamento mudou — mudou o que a tela **afirma**. As frases saíram dos
 > condicionais dentro do markup e viraram
-> [src/utils/regra-de-frete.ts](../../src/utils/regra-de-frete.ts), que recebe os quatro campos
+> `src/utils/regra-de-frete.ts`, que recebe os quatro campos
 > da regra e devolve o que dizer. A causa era estrutural: cada card olhava só o próprio
 > interruptor, e a regra depende dos dois — nenhum card isolado conseguia dizer a verdade.
 >
@@ -157,7 +157,7 @@ o inverso do que vai acontecer.
 > ou cotação por transportadora ele some — avisar ali seria repetir o defeito, afirmando um
 > efeito que não acontece.
 >
-> Provado por [tests/front/admin-shipping-frases-da-regra.test.ts](../../tests/front/admin-shipping-frases-da-regra.test.ts)
+> Provado por `tests/front/admin-shipping-frases-da-regra.test.ts`
 > (11 casos, incluindo uma varredura dos 24 estados possíveis que reprova qualquer frase
 > prometendo cobrança com a taxa em zero) e
 > [tests/front/admin-shipping-tela-nao-promete-cobranca.test.tsx](../../tests/front/admin-shipping-tela-nao-promete-cobranca.test.tsx)
