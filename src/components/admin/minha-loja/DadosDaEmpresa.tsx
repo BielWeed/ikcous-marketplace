@@ -53,6 +53,15 @@ export const DadosDaEmpresa = memo(function DadosDaEmpresa({
   const [email, setEmail] = useState(baseEmail);
   const [erros, setErros] = useState<ErrosDaIdentidadeLegal>({});
   const [salvando, setSalvando] = useState(false);
+  // Trava síncrona contra duplo clique/chamada dupla no mesmo tick (antes do re-render).
+  const salvandoRef = useRef(false);
+  const montadoRef = useRef(true);
+  useEffect(() => {
+    montadoRef.current = true;
+    return () => {
+      montadoRef.current = false;
+    };
+  }, []);
 
   const campoRazao = useRef<HTMLInputElement>(null);
   const campoDocumento = useRef<HTMLInputElement>(null);
@@ -108,17 +117,19 @@ export const DadosDaEmpresa = memo(function DadosDaEmpresa({
   });
 
   async function salvar(): Promise<boolean> {
+    if (!montadoRef.current) return false;
     if (offline) {
       toast.error("Sem conexão com a internet", {
         description: "Você precisa estar online para salvar os dados.",
       });
       return false;
     }
-    if (salvando) return false;
+    if (salvandoRef.current || salvando) return false;
 
     const conferido = identidadeLegalParaGravar({
       razaoSocial: razao,
-      documento,
+      // Um documento legado intocado não faz parte deste salvamento.
+      documento: documentoMudou ? documento : "",
       // Um e-mail legado intocado não faz parte deste salvamento.
       email: emailMudou ? email : "",
     });
@@ -133,6 +144,7 @@ export const DadosDaEmpresa = memo(function DadosDaEmpresa({
     }
     setErros({});
 
+    salvandoRef.current = true;
     setSalvando(true);
     try {
       // O toast de erro sai de dentro do `updateConfig`; aqui só não se segue em
@@ -149,8 +161,11 @@ export const DadosDaEmpresa = memo(function DadosDaEmpresa({
       if (documentoMudou)
         pacote.storeLegalDocument = valores.storeLegalDocument;
       if (emailMudou) pacote.storeSupportEmail = valores.storeSupportEmail;
-      const salvou = await updateConfig(pacote, { silentSuccess: true });
-      if (!salvou) return false;
+      const salvou = await updateConfig(pacote, {
+        silentSuccess: true,
+        isCurrent: () => montadoRef.current,
+      });
+      if (!montadoRef.current || !salvou) return false;
       // Mostra o que ficou gravado (documento com máscara, espaços aparados).
       if (razaoMudou) setRazao(valores.storeLegalName ?? "");
       if (documentoMudou)
@@ -159,10 +174,13 @@ export const DadosDaEmpresa = memo(function DadosDaEmpresa({
       toast.success("Dados da empresa salvos");
       return true;
     } catch (erro) {
-      toast.error(mensagemDeErroDoPainel(erro, "salvar"));
+      if (montadoRef.current) {
+        toast.error(mensagemDeErroDoPainel(erro, "salvar"));
+      }
       return false;
     } finally {
-      setSalvando(false);
+      salvandoRef.current = false;
+      if (montadoRef.current) setSalvando(false);
     }
   }
 

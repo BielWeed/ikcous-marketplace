@@ -555,7 +555,7 @@ export function SearchBar({
               if (e.detail === 0) fecharEVoltarAoCampo();
               else setIsOpen(false);
             }}
-            className="backdrop-blur-xs fixed inset-x-0 bottom-0 top-[calc(var(--header-height)+var(--safe-area-top))] z-[80] w-full cursor-default border-none bg-black/25 p-0 text-left duration-200 animate-in fade-in"
+            className="backdrop-blur-xs fixed inset-x-0 bottom-0 top-[calc(var(--header-height)+var(--safe-area-top))] z-[80] w-full cursor-default border-none bg-black/25 p-0 text-left duration-200 animate-in fade-in lg:top-[73px]"
           />
 
           {/* Floating Solid White Card directly under Search Input */}

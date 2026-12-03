@@ -183,6 +183,8 @@ const NAO_E_CLASSE = new Set([
   "titulo-cupons",
   "erro-cupom",
   "no-referrer-when-downgrade",
+  // identificador de history.state.modal do painel de resumo, não classe CSS
+  "checkout-summary",
 ]);
 
 /**
