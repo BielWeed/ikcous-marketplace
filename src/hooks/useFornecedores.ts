@@ -81,20 +81,36 @@ function codigoDe(erro: unknown): string | null {
   return typeof code === "string" && code !== "" ? code : null;
 }
 
-function ehErroDePermissaoOuSessao(erro: unknown): boolean {
+function ehErroDePermissaoOuSessao(
+  erro: unknown,
+  statusHttp?: number,
+): boolean {
+  if (statusHttp === 401 || statusHttp === 403) return true;
+  if (typeof erro === "object" && erro !== null) {
+    const { status, message } = erro as { status?: unknown; message?: unknown };
+    if (status === 401 || status === 403) return true;
+    if (typeof message === "string" && /JWT expired/i.test(message))
+      return true;
+  }
   const codigo = codigoDe(erro);
-  // PGRST301 = token inválido; PGRST303 = token vencido (PostgREST 13+).
-  return codigo === "42501" || codigo === "PGRST301" || codigo === "PGRST303";
+  // PGRST301 = token inválido; PGRST302 = assinatura/JWT inválido; PGRST303 = token vencido (PostgREST 13+).
+  return (
+    codigo === "42501" ||
+    codigo === "PGRST301" ||
+    codigo === "PGRST302" ||
+    codigo === "PGRST303"
+  );
 }
 
 /** Traduz a falha do banco/rede numa frase. Nunca devolve o texto cru do servidor. */
-export function mensagemDeErroDosFornecedores(erro: unknown): string {
+export function mensagemDeErroDosFornecedores(
+  erro: unknown,
+  statusHttp?: number,
+): string {
   if (erro instanceof ErroDosFornecedores) return erro.message;
   if (ehConsultaSemResposta(erro)) return MENSAGEM_CONEXAO_LENTA;
+  if (ehErroDePermissaoOuSessao(erro, statusHttp)) return FRASE_SO_ADMIN;
   const codigo = codigoDe(erro);
-  // PGRST301 = token inválido; PGRST303 = token vencido (PostgREST 13+).
-  if (codigo === "42501" || codigo === "PGRST301" || codigo === "PGRST303")
-    return FRASE_SO_ADMIN;
   if (codigo === "PGRST205" || codigo === "42P01") return FRASE_NAO_INSTALADO;
   if (
     codigo === "23514" ||
@@ -199,8 +215,11 @@ export function useFornecedores(ativo: boolean): UseFornecedores {
       (resposta) => {
         if (minha !== geracao.current) return;
         if (resposta.error) {
-          setErro(mensagemDeErroDosFornecedores(resposta.error));
-          if (ehErroDePermissaoOuSessao(resposta.error)) setFornecedores(null);
+          setErro(
+            mensagemDeErroDosFornecedores(resposta.error, resposta.status),
+          );
+          if (ehErroDePermissaoOuSessao(resposta.error, resposta.status))
+            setFornecedores(null);
         } else {
           setErro(null);
           setFornecedores(ordenarFornecedores(lista(resposta.data)));

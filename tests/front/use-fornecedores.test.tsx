@@ -301,15 +301,43 @@ describe("useFornecedores", () => {
   it.each([
     { code: "42501", message: "permission denied for table fornecedores" },
     { code: "PGRST301", message: "JWT invalid" },
+    { code: "PGRST302", message: "JWSError" },
     { code: "PGRST303", message: "JWT expired" },
+    { message: "JWT expired" },
   ])(
-    "erro de permissão/sessão ($code) na recarga limpa a lista para null",
+    "erro de permissão/sessão ($code / $message) na recarga limpa a lista para null",
     async (erroDePermissao) => {
       banco.fila.push({ data: [linha("1", "Alfa")], error: null });
       await montar();
       expect(api.fornecedores).toHaveLength(1);
 
       banco.fila.push({ data: null, error: erroDePermissao });
+      await act(async () => {
+        api.recarregar();
+      });
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 0));
+      });
+      expect(api.fornecedores).toBeNull();
+      expect(api.erro).toBe(
+        "Só o administrador da loja mexe nos fornecedores. Entre de novo com a conta de administrador.",
+      );
+      expect(api.carregando).toBe(false);
+    },
+  );
+
+  it.each([401, 403])(
+    "HTTP %i na recarga (sem .code no error) limpa a lista para null e avisa como sessão/permissão",
+    async (statusHttp) => {
+      banco.fila.push({ data: [linha("1", "Alfa")], error: null });
+      await montar();
+      expect(api.fornecedores).toHaveLength(1);
+
+      banco.fila.push({
+        data: null,
+        error: { message: "Unauthorized" },
+        status: statusHttp,
+      } as Resultado & { status: number });
       await act(async () => {
         api.recarregar();
       });

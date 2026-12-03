@@ -247,6 +247,56 @@ function cofreFechado(vault: DataVault): boolean {
 // opcionais) e leva à forma com hífens.
 const SO_HEX = /^[0-9a-f]+$/;
 
+type SnapshotDeOrdem = Map<string, { order: Banner["order"]; indice: number }>;
+
+function capturarSnapshotDeOrdem(
+  lista: readonly Banner[],
+  posicoes: ReadonlySet<Banner["position"]>,
+): SnapshotDeOrdem {
+  const snap: SnapshotDeOrdem = new Map();
+  for (const pos of posicoes) {
+    let idx = 0;
+    for (const b of lista) {
+      if (b.position === pos) {
+        snap.set(b.id, { order: b.order, indice: idx++ });
+      }
+    }
+  }
+  return snap;
+}
+
+function restaurarOrdemDasPosicoes(
+  listaAtual: readonly Banner[],
+  posicoes: ReadonlySet<Banner["position"]>,
+  snapshot: SnapshotDeOrdem,
+): Banner[] {
+  let resultado = listaAtual.map((b) => {
+    if (!posicoes.has(b.position)) return b;
+    const item = snapshot.get(b.id);
+    return item !== undefined ? { ...b, order: item.order } : b;
+  });
+
+  for (const pos of posicoes) {
+    const ordenados = resultado
+      .filter((b) => b.position === pos)
+      .sort((a, b) => {
+        const diff = (a.order ?? 0) - (b.order ?? 0);
+        if (diff !== 0) return diff;
+        const idxA = snapshot.get(a.id)?.indice;
+        const idxB = snapshot.get(b.id)?.indice;
+        if (idxA !== undefined && idxB !== undefined) return idxA - idxB;
+        if (idxA !== undefined) return -1;
+        if (idxB !== undefined) return 1;
+        return 0;
+      });
+    let cursor = 0;
+    resultado = resultado.map((b) =>
+      b.position === pos ? (ordenados[cursor++] ?? b) : b,
+    );
+  }
+  return resultado;
+}
+
 function idDeProduto(bruto: string): string | undefined {
   let texto = bruto.toLowerCase();
   if (texto.startsWith("{")) texto = texto.slice(1);
@@ -909,44 +959,52 @@ export function useBanners(adminMode = false) {
     if (mutacoesEmVooPorIdRef.current.has(id)) return;
     mutacoesEmVooPorIdRef.current.add(id);
 
-    const atuais = bannersRef.current;
-    const oldBanner = atuais.find((b) => b.id === id);
-    const ordensAnteriores = new Map(atuais.map((b) => [b.id, b.order]));
-    const mudouPosicaoOuOrdem = Boolean(
-      oldBanner &&
-        ((updates.position !== undefined &&
-          updates.position !== oldBanner.position) ||
-          updates.order !== undefined),
-    );
-    const salvoDepoisDoEmpate =
-      !!oldBanner &&
-      (!updates.position || updates.position === oldBanner.position) &&
-      typeof updates.order === "number" &&
-      updates.order > (oldBanner.order ?? 0);
-
-    // Optimistic Update sobre a lista viva em ref (preserva mutações paralelas de outros IDs)
-    let updated = atuais.map((b) => (b.id === id ? { ...b, ...updates } : b));
-
-    if (
-      updates.position &&
-      oldBanner &&
-      updates.position !== oldBanner.position
-    ) {
-      updated = normalizeLocalBannersOrder(oldBanner.position, updated);
-      updated = normalizeLocalBannersOrder(updates.position, updated, id);
-    } else if (updates.order !== undefined && oldBanner) {
-      updated = normalizeLocalBannersOrder(
-        oldBanner.position,
-        updated,
-        id,
-        salvoDepoisDoEmpate,
-      );
-    }
-
-    applyLocalBanners(updated);
+    let oldBanner: Banner | undefined;
+    const posicoesAfetadas = new Set<Banner["position"]>();
+    let snapshotDaPosicao: SnapshotDeOrdem = new Map();
+    let mudouPosicaoOuOrdem = false;
     let salvandoOrdem = false;
 
     try {
+      const atuais = bannersRef.current;
+      oldBanner = atuais.find((b) => b.id === id);
+      mudouPosicaoOuOrdem = Boolean(
+        oldBanner &&
+          ((updates.position !== undefined &&
+            updates.position !== oldBanner.position) ||
+            updates.order !== undefined),
+      );
+      if (oldBanner && mudouPosicaoOuOrdem) {
+        posicoesAfetadas.add(oldBanner.position);
+        if (updates.position) posicoesAfetadas.add(updates.position);
+        snapshotDaPosicao = capturarSnapshotDeOrdem(atuais, posicoesAfetadas);
+      }
+      const salvoDepoisDoEmpate =
+        !!oldBanner &&
+        (!updates.position || updates.position === oldBanner.position) &&
+        typeof updates.order === "number" &&
+        updates.order > (oldBanner.order ?? 0);
+
+      // Optimistic Update sobre a lista viva em ref (preserva mutações paralelas de outros IDs)
+      let updated = atuais.map((b) => (b.id === id ? { ...b, ...updates } : b));
+
+      if (
+        updates.position &&
+        oldBanner &&
+        updates.position !== oldBanner.position
+      ) {
+        updated = normalizeLocalBannersOrder(oldBanner.position, updated);
+        updated = normalizeLocalBannersOrder(updates.position, updated, id);
+      } else if (updates.order !== undefined && oldBanner) {
+        updated = normalizeLocalBannersOrder(
+          oldBanner.position,
+          updated,
+          id,
+          salvoDepoisDoEmpate,
+        );
+      }
+
+      applyLocalBanners(updated);
       const dbUpdates: any = {};
       if (updates.imageUrl !== undefined)
         dbUpdates.image_url = updates.imageUrl;
@@ -1045,20 +1103,17 @@ export function useBanners(adminMode = false) {
         // A gravação principal já foi confirmada; a foto antiga pode ter sido
         // apagada. Desfaz só a arrumação otimista, nunca o conteúdo salvo nem
         // mutações confirmadas de outros banners.
+        const comBannerRevertido = bannersRef.current.map((b) =>
+          b.id === id && oldBanner
+            ? { ...b, order: oldBanner.order, position: oldBanner.position }
+            : b,
+        );
         applyLocalBanners(
-          bannersRef.current.map((b) => {
-            if (b.id === id && oldBanner) {
-              return {
-                ...b,
-                order: oldBanner.order,
-                position: oldBanner.position,
-              };
-            }
-            const ordemAnterior = ordensAnteriores.get(b.id);
-            return ordemAnterior !== undefined
-              ? { ...b, order: ordemAnterior }
-              : b;
-          }),
+          restaurarOrdemDasPosicoes(
+            comBannerRevertido,
+            posicoesAfetadas,
+            snapshotDaPosicao,
+          ),
         );
         toast.error(
           "Não foi possível salvar a nova ordem dos banners. Tente de novo.",
@@ -1074,16 +1129,17 @@ export function useBanners(adminMode = false) {
       }
       // Rollback cirúrgico: restaura só o banner afetado sem desfazer
       // mutações paralelas bem-sucedidas (ou exclusões) de outros banners.
+      const comOldBanner = bannersRef.current.map((b) =>
+        b.id === id && oldBanner ? oldBanner : b,
+      );
       applyLocalBanners(
-        bannersRef.current.map((b) => {
-          if (b.id === id && oldBanner) return oldBanner;
-          if (mudouPosicaoOuOrdem) {
-            const ordemAnterior = ordensAnteriores.get(b.id);
-            if (ordemAnterior !== undefined)
-              return { ...b, order: ordemAnterior };
-          }
-          return b;
-        }),
+        mudouPosicaoOuOrdem
+          ? restaurarOrdemDasPosicoes(
+              comOldBanner,
+              posicoesAfetadas,
+              snapshotDaPosicao,
+            )
+          : comOldBanner,
       );
       // Sem carona: a leitura em voo devolveria o retrato desfeito.
       if (aoFicarSemResposta(error, true)) {
@@ -1125,15 +1181,14 @@ export function useBanners(adminMode = false) {
     if (!activeBanner || !overBanner) return;
     if (activeBanner.position !== overBanner.position) return;
 
-    const ordensAnteriores = new Map(atuais.map((b) => [b.id, b.order]));
+    const activePosition = activeBanner.position;
+    const samePosBanners = atuais.filter((b) => b.position === activePosition);
+    const posicoesAfetadas = new Set<Banner["position"]>([activePosition]);
+    const snapshotDaPosicao = capturarSnapshotDeOrdem(atuais, posicoesAfetadas);
     let newBanners = [...atuais];
 
     try {
       // Resolve clashing orders locally before the optimistic swap
-      const activePosition = activeBanner.position;
-      const samePosBanners = atuais.filter(
-        (b) => b.position === activePosition,
-      );
       const hasOrderCollision = samePosBanners.some((b, idx) => {
         const matchIndex = samePosBanners.findIndex((x) => x.order === b.order);
         return matchIndex !== idx;
@@ -1203,13 +1258,15 @@ export function useBanners(adminMode = false) {
         void fetchBanners(false, true, true);
       }
     } catch (error) {
+      // Rollback restrito à posição ativa: restaura `.order` e ordem relativa
+      // original (inclusive em empate) sem tocar outras posições nem descartar
+      // banners novos.
       applyLocalBanners(
-        bannersRef.current.map((b) => {
-          const ordemAnterior = ordensAnteriores.get(b.id);
-          return ordemAnterior !== undefined
-            ? { ...b, order: ordemAnterior }
-            : b;
-        }),
+        restaurarOrdemDasPosicoes(
+          bannersRef.current,
+          posicoesAfetadas,
+          snapshotDaPosicao,
+        ),
       );
       console.error("Error reordering banners:", error);
       // Sem resposta: o aviso e a releitura já saíram por `aoFicarSemResposta`.

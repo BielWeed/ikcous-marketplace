@@ -49,11 +49,14 @@ vi.mock("@/lib/supabase", () => ({
         };
       },
       delete: () => ({
-        eq: (_col: string, id: string) => ({
-          select: () =>
-            banco.deletePromessas.get(id) ??
-            Promise.resolve({ data: [{ id }], error: null }),
-        }),
+        eq: (_col: string, id: string) => {
+          banco.apagar(id);
+          return {
+            select: () =>
+              banco.deletePromessas.get(id) ??
+              Promise.resolve({ data: [{ id }], error: null }),
+          };
+        },
       }),
     }),
   },
@@ -151,5 +154,82 @@ describe("useCoupons — trava por chave (acao:id / código normalizado)", () =>
       p2.resolver({ data: [{ id: "c2" }], error: null });
       await Promise.all([r1, r1Dup, r2]);
     });
+  });
+
+  it("deleteCoupon concorrente no mesmo id dispara um delete só, mas IDs diferentes rodam em paralelo", async () => {
+    const p1 = adiada();
+    const p2 = adiada();
+    banco.deletePromessas.set("c1", p1.promessa);
+    banco.deletePromessas.set("c2", p2.promessa);
+
+    let d1!: Promise<unknown>;
+    let d1Dup!: Promise<unknown>;
+    let d2!: Promise<unknown>;
+    await act(async () => {
+      d1 = hook.deleteCoupon("c1");
+      d1Dup = hook.deleteCoupon("c1");
+      d2 = hook.deleteCoupon("c2");
+    });
+
+    expect(banco.apagar).toHaveBeenCalledTimes(2);
+    expect(banco.apagar).toHaveBeenNthCalledWith(1, "c1");
+    expect(banco.apagar).toHaveBeenNthCalledWith(2, "c2");
+
+    await act(async () => {
+      p1.resolver({ data: [{ id: "c1" }], error: null });
+      p2.resolver({ data: [{ id: "c2" }], error: null });
+      await Promise.all([d1, d1Dup, d2]);
+    });
+  });
+
+  it("após rejeição em addCoupon, updateCoupon ou deleteCoupon, a chave é liberada no finally", async () => {
+    banco.insertPromessas.push(
+      Promise.resolve({ data: null, error: { message: "falha insert" } }),
+    );
+    const base = {
+      code: "RETRY10",
+      type: "percentage" as const,
+      value: 10,
+      minPurchase: 0,
+      usageLimit: 10,
+      validUntil: undefined,
+      active: true,
+    };
+
+    await act(async () => {
+      await expect(hook.addCoupon(base)).rejects.toBeDefined();
+    });
+    await act(async () => {
+      await hook.addCoupon(base);
+    });
+    expect(banco.insert).toHaveBeenCalledTimes(2);
+
+    banco.updatePromessas.set(
+      "c-err",
+      Promise.resolve({ data: null, error: { message: "falha update" } }),
+    );
+    await act(async () => {
+      await expect(
+        hook.updateCoupon("c-err", { active: false }),
+      ).rejects.toBeDefined();
+    });
+    banco.updatePromessas.delete("c-err");
+    await act(async () => {
+      await hook.updateCoupon("c-err", { active: true });
+    });
+    expect(banco.update).toHaveBeenCalledTimes(2);
+
+    banco.deletePromessas.set(
+      "c-del-err",
+      Promise.resolve({ data: null, error: { message: "falha delete" } }),
+    );
+    await act(async () => {
+      await expect(hook.deleteCoupon("c-del-err")).rejects.toBeDefined();
+    });
+    banco.deletePromessas.delete("c-del-err");
+    await act(async () => {
+      await hook.deleteCoupon("c-del-err");
+    });
+    expect(banco.apagar).toHaveBeenCalledTimes(2);
   });
 });

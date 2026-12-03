@@ -321,10 +321,9 @@ export function useCoupons(autoFetch = false, sondarAlcance = false) {
     mutacoesEmVooRef.current.add(chave);
     // O código já estava na lista antes desta gravação? Então achá-lo depois
     // de uma queda não prova que ESTA gravação o criou.
-    const jaExistiaAntes = coupons.some((c) =>
-      mesmoCodigo(c.code, coupon.code),
-    );
+    let jaExistiaAntes = false;
     try {
+      jaExistiaAntes = coupons.some((c) => mesmoCodigo(c.code, coupon.code));
       const { data, error } = await aguardarGravacaoDoCupom(
         supabase
           .from("coupons")
@@ -416,59 +415,59 @@ export function useCoupons(autoFetch = false, sondarAlcance = false) {
     if (mutacoesEmVooRef.current.has(chave)) return;
     mutacoesEmVooRef.current.add(chave);
 
-    // O estado mostrado só muda depois da confirmação do banco, inclusive
-    // quando o formulário grava as regras e os clientes em duas chamadas.
-    const anterior = coupons.find((c) => c.id === id);
-
-    /*
-      O UPDATE é montado por PRESENÇA DE CHAVE, não por valor (ADMIN-050, #96).
-
-      Antes daqui saía um objeto com as sete chaves sempre presentes. Quem
-      segurava os patches parciais de pé era um acidente: o `JSON.stringify` do
-      supabase-js descarta chave `undefined` antes de virar SQL. O mesmo
-      descarte causava o defeito — apagar a Validade mandava `undefined`, a
-      coluna não ia no UPDATE, a data antiga sobrevivia, e a tela dizia "Cupom
-      atualizado". Depois do vencimento o cupom parava de funcionar no checkout
-      sem explicação.
-
-      Trocar `undefined` por `null` no objeto fixo consertaria isso e quebraria
-      coisa pior: `AdminCouponsView.tsx:564` liga/desliga cupom com
-      `updateCoupon(id, { active })` — um patch de uma chave só. Com `null`
-      forçado, cada clique no interruptor apagaria código, valor e validade.
-
-      Com `in`, as duas intenções param de ser a mesma coisa:
-        chave ausente  -> não mexe nesta coluna
-        chave presente -> grava, e vazio vira NULL de verdade
-    */
-    type CouponUpdate = Database["public"]["Tables"]["coupons"]["Update"];
-    const dbUpdates: CouponUpdate = {};
-    if ("code" in updates) dbUpdates.code = updates.code;
-    if ("type" in updates) dbUpdates.type = updates.type;
-    if ("value" in updates) dbUpdates.value = updates.value;
-    if ("minPurchase" in updates)
-      dbUpdates.min_purchase = updates.minPurchase ?? null;
-    if ("usageLimit" in updates)
-      dbUpdates.usage_limit = updates.usageLimit ?? null;
-    if ("validUntil" in updates)
-      dbUpdates.valid_until = updates.validUntil ?? null;
-    if ("active" in updates) dbUpdates.active = updates.active;
-    // Frente B: o alcance só vai quando MUDOU em relação ao que a tela tinha
-    // — salvar um cupom secreto continua funcionando com o banco de antes da
-    // 20261208000000 (sem a coluna). Voltar de "exclusivo/vitrine" para
-    // "codigo" é mudança e VAI. Cupom que não está na lista carregada tem
-    // anterior desconhecido: o pedido vai como veio (nunca engolir a troca).
-    if ("alcance" in updates && updates.alcance) {
-      const mudou =
-        !anterior || (anterior.alcance ?? "codigo") !== updates.alcance;
-      if (mudou) dbUpdates.alcance = updates.alcance;
-    }
-
     // As regras (primeiro passo) já chegaram ao banco? Se a lista (segundo
     // passo) falhar DEPOIS disso, o cupom está salvo e a lista não: o aviso
     // tem de dizer isso, senão "não foi possível salvar" mente — o cupom pode
     // ter virado "Clientes escolhidos" com a lista de antes (ou vazia).
     let regrasJaGravadas = false;
     try {
+      // O estado mostrado só muda depois da confirmação do banco, inclusive
+      // quando o formulário grava as regras e os clientes em duas chamadas.
+      const anterior = coupons.find((c) => c.id === id);
+
+      /*
+        O UPDATE é montado por PRESENÇA DE CHAVE, não por valor (ADMIN-050, #96).
+
+        Antes daqui saía um objeto com as sete chaves sempre presentes. Quem
+        segurava os patches parciais de pé era um acidente: o `JSON.stringify` do
+        supabase-js descarta chave `undefined` antes de virar SQL. O mesmo
+        descarte causava o defeito — apagar a Validade mandava `undefined`, a
+        coluna não ia no UPDATE, a data antiga sobrevivia, e a tela dizia "Cupom
+        atualizado". Depois do vencimento o cupom parava de funcionar no checkout
+        sem explicação.
+
+        Trocar `undefined` por `null` no objeto fixo consertaria isso e quebraria
+        coisa pior: `AdminCouponsView.tsx:564` liga/desliga cupom com
+        `updateCoupon(id, { active })` — um patch de uma chave só. Com `null`
+        forçado, cada clique no interruptor apagaria código, valor e validade.
+
+        Com `in`, as duas intenções param de ser a mesma coisa:
+          chave ausente  -> não mexe nesta coluna
+          chave presente -> grava, e vazio vira NULL de verdade
+      */
+      type CouponUpdate = Database["public"]["Tables"]["coupons"]["Update"];
+      const dbUpdates: CouponUpdate = {};
+      if ("code" in updates) dbUpdates.code = updates.code;
+      if ("type" in updates) dbUpdates.type = updates.type;
+      if ("value" in updates) dbUpdates.value = updates.value;
+      if ("minPurchase" in updates)
+        dbUpdates.min_purchase = updates.minPurchase ?? null;
+      if ("usageLimit" in updates)
+        dbUpdates.usage_limit = updates.usageLimit ?? null;
+      if ("validUntil" in updates)
+        dbUpdates.valid_until = updates.validUntil ?? null;
+      if ("active" in updates) dbUpdates.active = updates.active;
+      // Frente B: o alcance só vai quando MUDOU em relação ao que a tela tinha
+      // — salvar um cupom secreto continua funcionando com o banco de antes da
+      // 20261208000000 (sem a coluna). Voltar de "exclusivo/vitrine" para
+      // "codigo" é mudança e VAI. Cupom que não está na lista carregada tem
+      // anterior desconhecido: o pedido vai como veio (nunca engolir a troca).
+      if ("alcance" in updates && updates.alcance) {
+        const mudou =
+          !anterior || (anterior.alcance ?? "codigo") !== updates.alcance;
+        if (mudou) dbUpdates.alcance = updates.alcance;
+      }
+
       // Remendo vazio (só a lista de clientes mudou, ou o alcance escolhido já é
       // o do banco): o UPDATE sem coluna não altera linha nenhuma e viraria
       // "Nenhum cupom foi alterado" para uma tela que já está como ela quer.
