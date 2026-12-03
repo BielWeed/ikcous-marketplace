@@ -67,7 +67,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { resolverCliVercel } from "../../conferir-frota.mjs";
-import { dependenciasReais, rodar } from "../../publicar-release.mjs";
+import {
+  comRetentativaNasLeiturasCli,
+  dependenciasReais,
+  rodar,
+} from "../../publicar-release.mjs";
 import { apiPeloGh } from "../disparar.mjs";
 import {
   VIDA_MAXIMA_DA_LISTA_REAL_MS,
@@ -104,6 +108,7 @@ const OPCOES = Object.freeze([
   "executarGhDaApi",
   "orcamento",
   "sobrescritas",
+  "esperaMs",
 ]);
 
 /**
@@ -295,10 +300,18 @@ export function dependenciasDoJob(opcoes = {}) {
     executarGhDaApi,
     orcamento = criarOrcamentoDaApi({ relogio }),
     sobrescritas = {},
+    esperaMs,
   } = opcoes;
 
   // tudo que pode recusar, ANTES de montar qualquer coisa
   exigirToken(tokenDaOrg);
+  if (
+    esperaMs !== undefined &&
+    (typeof esperaMs !== "number" || !Number.isFinite(esperaMs) || esperaMs < 0)
+  )
+    throw new Error(
+      "dependenciasDoJob: esperaMs precisa ser um número finito maior ou igual a zero",
+    );
   const envDoCli = ambienteDasLeiturasDoCli({ tokenDaOrg, base: ambiente });
   const runsDoLivro = runsDoLivroDaProveniencia({ runIdAtual, restauracao });
   for (const [nome, fn] of [
@@ -334,10 +347,15 @@ export function dependenciasDoJob(opcoes = {}) {
     rodarSupabase ?? ((args, opc) => rodar("supabase", args, opc));
   const semOToken = (texto) =>
     typeof texto === "string" ? texto.split(tokenDaOrg).join("***") : texto;
-  const apagarOToken = (e) => {
-    if (e instanceof Error) {
+  const apagarOToken = (e, vistos = new Set()) => {
+    if (typeof e === "string") return semOToken(e);
+    if (e instanceof Error && !vistos.has(e)) {
+      vistos.add(e);
       e.message = semOToken(e.message);
       e.stack = semOToken(e.stack);
+      if (typeof e.stderr === "string") e.stderr = semOToken(e.stderr);
+      if (typeof e.stdout === "string") e.stdout = semOToken(e.stdout);
+      if (e.cause !== undefined) e.cause = apagarOToken(e.cause, vistos);
     }
     return e;
   };
@@ -351,11 +369,14 @@ export function dependenciasDoJob(opcoes = {}) {
       throw apagarOToken(e);
     }
   };
-  const listarSegredos = listarSegredosPeloSupabase({
+  const agoraDaRetentativa =
+    typeof relogio?.agora === "function" ? () => relogio.agora() : undefined;
+  const listarSegredosCru = listarSegredosPeloSupabase({
     comando: "supabase",
     executarArquivo: async (_comando, args, opc) => ({
       stdout: await supabaseDoJob(args, { timeout: opc?.timeout }),
     }),
+    ...(agoraDaRetentativa === undefined ? {} : { agora: agoraDaRetentativa }),
   });
 
   // a `api` (gh api -i) do job: a do gh, embrulhada pelo orçamento
@@ -364,6 +385,38 @@ export function dependenciasDoJob(opcoes = {}) {
   // as dependências do portão (sem rede na montagem; a Vercel é trocada abaixo)
   const base = comACasaDaVercelDeFachada(() =>
     dependenciasReais({ rodarGh: ghDoJob, rodarSupabase: supabaseDoJob }),
+  );
+  // retentativa SOMENTE nas 4 leituras CLI idempotentes do Supabase (com token sempre apagado)
+  const opcoesDeRetentativa = {
+    ...(esperaMs === undefined ? {} : { esperaMs }),
+    ...(typeof relogio?.dormir === "function"
+      ? { dormir: (ms) => relogio.dormir(ms) }
+      : {}),
+    ...(agoraDaRetentativa === undefined ? {} : { agora: agoraDaRetentativa }),
+  };
+  const leiturasCliComRetentativa = comRetentativaNasLeiturasCli(
+    {
+      migrationList: base.migrationList,
+      listarFuncoes: base.listarFuncoes,
+      baixarFuncao: base.baixarFuncao,
+      listarSegredos: listarSegredosCru,
+    },
+    opcoesDeRetentativa,
+  );
+  const protegerToken =
+    (fn) =>
+    async (...args) => {
+      try {
+        return await fn(...args);
+      } catch (e) {
+        throw apagarOToken(e);
+      }
+    };
+  const migrationList = protegerToken(leiturasCliComRetentativa.migrationList);
+  const listarFuncoes = protegerToken(leiturasCliComRetentativa.listarFuncoes);
+  const baixarFuncao = protegerToken(leiturasCliComRetentativa.baixarFuncao);
+  const listarSegredos = protegerToken(
+    leiturasCliComRetentativa.listarSegredos,
   );
 
   // POR ÚLTIMO e ANTES do primeiro `registrar`: o instante em que a fonte nasce
@@ -381,6 +434,9 @@ export function dependenciasDoJob(opcoes = {}) {
   return Object.freeze({
     ...base,
     ...sobrescritas,
+    migrationList,
+    listarFuncoes,
+    baixarFuncao,
     listarRuns: fonte.listarRuns,
     logDoRun: fonte.logDoRun,
     listarSegredos,

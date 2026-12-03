@@ -122,6 +122,9 @@ permissions:
 concurrency:
   group: publicar-functions-${{ inputs.projeto }}
   cancel-in-progress: false
+  # queue: max (não o default "single"): sem isto, um 3º disparo em sequência
+  # cancela silenciosamente o 2º pendente na fila em vez de esperar a vez.
+  queue: max
 
 jobs:
   publicar:

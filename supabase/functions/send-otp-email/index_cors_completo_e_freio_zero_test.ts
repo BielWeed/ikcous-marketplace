@@ -114,12 +114,12 @@ async function comLogs(corpo: () => Promise<unknown>) {
   return saiu.join("\n");
 }
 
-Deno.test("RPC que falha: o log leva o motivo do banco, mas NÃO o e-mail nem o WhatsApp de quem pediu o código", async () => {
+Deno.test("RPC que falha: o log leva o código seguro do banco, mas NÃO a mensagem bruta nem e-mail/WhatsApp de quem pediu o código", async () => {
   let resposta!: Response;
   const logs = await comLogs(async () => {
     resposta = await handler(pedido(), {
       supabase: {
-        rpc: () => Promise.resolve({ data: null, error: { message: "falha simulada da função" } }),
+        rpc: () => Promise.resolve({ data: null, error: { code: "P0001", message: "falha simulada da função" } }),
         from: () => ({ select: () => ({ limit: () => ({ maybeSingle: () => Promise.resolve({ data: null, error: null }) }) }) }),
       },
       resolverRemetente: () => Promise.resolve(REMETENTE),
@@ -127,7 +127,8 @@ Deno.test("RPC que falha: o log leva o motivo do banco, mas NÃO o e-mail nem o 
     });
   });
   assertEquals(resposta.status, 502);
-  assert(logs.includes("send-otp-email: RPC falhou: falha simulada da função"), logs);
+  assert(logs.includes("send-otp-email: RPC falhou: P0001"), logs);
+  assertEquals(logs.includes("falha simulada da função"), false, "o log não pode vazar error.message bruto");
   for (const dado of ["cliente@exemplo.com", "11999999999", "ABC123"]) {
     assertEquals(logs.includes(dado), false, `o log vazou ${dado}`);
   }
