@@ -4,7 +4,7 @@
 // do checkout. Usa store passiva separada (apenas `navigator.onLine` e eventos
 // `online`/`offline` de `window`), com ZERO `fetch` e ZERO `setInterval`.
 
-import type { Address, CartItem } from "@/types";
+import type { Address, CartItem, ShippingOption } from "@/types";
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -246,6 +246,163 @@ describe("useOnlineStatus({ passivo: true }) — modo passivo sem sonda periódi
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
+
+  it("navigator.onLine === undefined (WebView/Node) retorna false (online), nunca falso offline", async () => {
+    const { useOnlineStatus } = await importarHookLimpo();
+
+    function SondaPassiva() {
+      const offline = useOnlineStatus({ passivo: true });
+      return <span data-testid="passivo">{String(offline)}</span>;
+    }
+
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(
+      undefined as unknown as boolean,
+    );
+
+    await act(async () => {
+      raiz.render(<SondaPassiva />);
+    });
+
+    expect(lido("passivo")).toBe("false");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("coexistência ativo + passivo: desmontar em ambas as ordens não afeta timers nem listeners do sobrevivente", async () => {
+    const { useOnlineStatus } = await importarHookLimpo();
+
+    function SondaAtiva() {
+      const offline = useOnlineStatus();
+      return <span data-testid="ativo">{String(offline)}</span>;
+    }
+    function SondaPassiva() {
+      const offline = useOnlineStatus({ passivo: true });
+      return <span data-testid="passivo">{String(offline)}</span>;
+    }
+
+    const fetchMock = vi.fn().mockResolvedValue({ status: 200 } as Response);
+    vi.stubGlobal("fetch", fetchMock);
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    vi.useFakeTimers();
+
+    // Ordem 1: desmonta passivo primeiro -> ativo continua com relógio de 15s e eventos.
+    await act(async () => {
+      raiz.render(
+        <>
+          <SondaAtiva />
+          <SondaPassiva />
+        </>,
+      );
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      raiz.render(<SondaAtiva />);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_000);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      window.dispatchEvent(new Event("offline"));
+    });
+    expect(lido("ativo")).toBe("true");
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(lido("ativo")).toBe("false");
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+
+    // Ordem 2: remonta passivo e desmonta ativo primeiro -> relógio de 15s para, passivo segue ouvindo.
+    await act(async () => {
+      raiz.render(
+        <>
+          <SondaAtiva />
+          <SondaPassiva />
+        </>,
+      );
+    });
+    await act(async () => {
+      raiz.render(<SondaPassiva />);
+    });
+
+    const chamadasAoSairAtivo = fetchMock.mock.calls.length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(chamadasAoSairAtivo);
+
+    await act(async () => {
+      window.dispatchEvent(new Event("offline"));
+    });
+    expect(lido("passivo")).toBe("true");
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(lido("passivo")).toBe("false");
+    expect(fetchMock).toHaveBeenCalledTimes(chamadasAoSairAtivo);
+  });
+
+  it("troca dinâmica passivo: true <-> false no mesmo componente alterna store sem vazar timer ou listener", async () => {
+    const { useOnlineStatus } = await importarHookLimpo();
+
+    function SondaDinamica({ passivo }: { passivo: boolean }) {
+      const offline = useOnlineStatus({ passivo });
+      return <span data-testid="dinamica">{String(offline)}</span>;
+    }
+
+    const fetchMock = vi.fn().mockResolvedValue({ status: 200 } as Response);
+    vi.stubGlobal("fetch", fetchMock);
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    vi.useFakeTimers();
+
+    // Começa passivo: 0 fetch mesmo em 15s.
+    await act(async () => {
+      raiz.render(<SondaDinamica passivo={true} />);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_000);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(0);
+
+    // Troca para ativo: inicia sonda e relógio de 15s.
+    await act(async () => {
+      raiz.render(<SondaDinamica passivo={false} />);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_000);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    // Volta para passivo: desliga relógio ativo, segue reagindo a offline/online com 0 fetches.
+    await act(async () => {
+      raiz.render(<SondaDinamica passivo={true} />);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      window.dispatchEvent(new Event("offline"));
+    });
+    expect(lido("dinamica")).toBe("true");
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(lido("dinamica")).toBe("false");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe("consumidores da vitrine fora do checkout chamam useOnlineStatus({ passivo: true })", () => {
@@ -394,6 +551,135 @@ describe("consumidores da vitrine fora do checkout chamam useOnlineStatus({ pass
     });
 
     expect(chamadas[0]).toEqual([{ passivo: true }]);
+    expect(fetchMock).toHaveBeenCalledTimes(0);
+  });
+
+  it("1º render após transição 1 → 0 lê navigator.onLine fresco: online → offline monta ShippingCalculator com cepDestino sem disparar calculate-shipping", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.useFakeTimers();
+    const { fetchMock } = await prepararSpyDoHook();
+    const invokeMock = vi.fn();
+    vi.doMock("@/lib/supabase", () => ({
+      supabase: { functions: { invoke: invokeMock } },
+    }));
+
+    const { useOnlineStatus } = await import("@/hooks/useOnlineStatus");
+    const { ShippingCalculator } = await import(
+      "@/components/ui/custom/ShippingCalculator"
+    );
+
+    function SondaPassiva() {
+      const offline = useOnlineStatus({ passivo: true });
+      return <span data-testid="passivo">{String(offline)}</span>;
+    }
+
+    // Sessão 1 (online): 0 → 1 → 0 deixa passiveOffline=false no módulo.
+    await act(async () => {
+      raiz.render(<SondaPassiva />);
+    });
+    expect(hospedeiro.textContent).toBe("false");
+    await act(async () => {
+      raiz.unmount();
+    });
+
+    // Sem nenhum assinante ativo, a rede cai sem disparar evento "offline".
+    vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(false);
+
+    // Sessão 2: monta ShippingCalculator JÁ com cepDestino="69000000".
+    raiz = createRoot(hospedeiro);
+    await act(async () => {
+      raiz.render(
+        <ShippingCalculator
+          cart={CARRINHO_EXEMPLO}
+          selectedOption={null}
+          onSelectOption={() => {}}
+          cepDestino="69000000"
+        />,
+      );
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(invokeMock).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledTimes(0);
+    expect(hospedeiro.textContent).toContain("Sem conexão com a internet.");
+  });
+
+  it("1º render após transição 1 → 0 lê navigator.onLine fresco: offline → online monta ShippingCalculator com cepDestino sem erro nem onSelectOption(null)", async () => {
+    vi.useFakeTimers();
+    const { fetchMock } = await prepararSpyDoHook();
+    const invokeMock = vi.fn().mockResolvedValue({
+      data: {
+        options: [
+          {
+            id: "melhorenvio-pac",
+            name: "PAC",
+            price: 19.9,
+            deliveryDays: 5,
+          },
+        ],
+      },
+      error: null,
+    });
+    vi.doMock("@/lib/supabase", () => ({
+      supabase: { functions: { invoke: invokeMock } },
+    }));
+
+    const { useOnlineStatus } = await import("@/hooks/useOnlineStatus");
+    const { ShippingCalculator } = await import(
+      "@/components/ui/custom/ShippingCalculator"
+    );
+
+    function SondaPassiva() {
+      const offline = useOnlineStatus({ passivo: true });
+      return <span data-testid="passivo">{String(offline)}</span>;
+    }
+
+    // Sessão 1 (offline): 0 → 1 → 0 deixa passiveOffline=true no módulo.
+    await act(async () => {
+      raiz.render(<SondaPassiva />);
+    });
+    await act(async () => {
+      window.dispatchEvent(new Event("offline"));
+    });
+    expect(hospedeiro.textContent).toBe("true");
+    await act(async () => {
+      raiz.unmount();
+    });
+
+    // Sem nenhum assinante ativo, navigator.onLine volta para true (sem evento).
+    vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(true);
+
+    const onSelectOption = vi.fn();
+    const selecionadaInicial: ShippingOption = {
+      id: "melhorenvio-pac",
+      name: "PAC",
+      price: 19.9,
+      deliveryDays: 5,
+    };
+
+    // Sessão 2: monta ShippingCalculator JÁ com cepDestino="69000000" e opção escolhida.
+    raiz = createRoot(hospedeiro);
+    await act(async () => {
+      raiz.render(
+        <ShippingCalculator
+          cart={CARRINHO_EXEMPLO}
+          selectedOption={selecionadaInicial}
+          cepDaSelecao="69000000"
+          onSelectOption={onSelectOption}
+          cepDestino="69000000"
+        />,
+      );
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+    expect(onSelectOption).not.toHaveBeenCalledWith(null);
+    expect(hospedeiro.textContent).not.toContain("Sem conexão");
+    expect(hospedeiro.textContent).toContain("PAC");
     expect(fetchMock).toHaveBeenCalledTimes(0);
   });
 });

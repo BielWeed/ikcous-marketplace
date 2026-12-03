@@ -72,6 +72,7 @@ describe("ShippingCalculator — rede lenta ainda cota o frete", () => {
   let status: string[];
 
   beforeEach(() => {
+    vi.resetModules();
     vi.stubEnv("VITE_SUPABASE_URL", "https://exemplo.supabase.co");
     vi.stubEnv("VITE_SUPABASE_ANON_KEY", "chave-de-teste");
     vi.useFakeTimers();
@@ -155,6 +156,7 @@ describe("ShippingCalculator — rede lenta ainda cota o frete", () => {
   });
 
   it("controle: offline real do navegador (navigator.onLine = false + evento offline) — 'Sem conexão' e a função nem é chamada", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
 

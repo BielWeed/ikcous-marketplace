@@ -281,7 +281,11 @@ function getServerSnapshot(): Diagnostics {
 }
 
 function computeInitialPassiveOffline(): boolean {
-  return typeof navigator !== "undefined" ? !navigator.onLine : false;
+  try {
+    return typeof navigator !== "undefined" && navigator.onLine === false;
+  } catch {
+    return false;
+  }
 }
 
 let passiveOffline: boolean = computeInitialPassiveOffline();
@@ -328,7 +332,9 @@ function subscribePassive(onStoreChange: () => void): () => void {
 }
 
 function getPassiveOfflineSnapshot(): boolean {
-  return passiveOffline;
+  return passiveListeners.size > 0
+    ? passiveOffline
+    : computeInitialPassiveOffline();
 }
 
 function getActiveOfflineSnapshot(): boolean {
