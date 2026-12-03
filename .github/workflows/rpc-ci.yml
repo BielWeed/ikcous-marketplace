@@ -472,6 +472,8 @@ on:
       - "scripts/publicacao/consultas/254b-antes-a-gestao-le-ha-quantos-dias-o-pedido-de-privacidade-espera-ausente.sql"
       - "scripts/publicacao/consultas/258a-conferir-analise-por-categoria-filtra-pedidos-antes-aplicado.sql"
       - "scripts/publicacao/consultas/258b-antes-analise-por-categoria-filtra-pedidos-antes.sql"
+      - "scripts/publicacao/consultas/260a-conferir-indices-banco-grande-aplicado.sql"
+      - "scripts/publicacao/consultas/260b-antes-indices-banco-grande-ausente.sql"
       - "scripts/publicacao/consultas/144a-conferir-o-item-que-nao-veio-pode-ser-devolvido-de-novo-aplicado.sql"
       - "scripts/publicacao/consultas/144b-antes-o-item-que-nao-veio-pode-ser-devolvido-de-novo-base-vigente.sql"
       - "scripts/publicacao/consultas/129b-antes-o-cancelamento-e-o-avanco-conferem-base-vigente.sql"
@@ -922,6 +924,8 @@ on:
       - "scripts/publicacao/consultas/254b-antes-a-gestao-le-ha-quantos-dias-o-pedido-de-privacidade-espera-ausente.sql"
       - "scripts/publicacao/consultas/258a-conferir-analise-por-categoria-filtra-pedidos-antes-aplicado.sql"
       - "scripts/publicacao/consultas/258b-antes-analise-por-categoria-filtra-pedidos-antes.sql"
+      - "scripts/publicacao/consultas/260a-conferir-indices-banco-grande-aplicado.sql"
+      - "scripts/publicacao/consultas/260b-antes-indices-banco-grande-ausente.sql"
       - "scripts/publicacao/consultas/144a-conferir-o-item-que-nao-veio-pode-ser-devolvido-de-novo-aplicado.sql"
       - "scripts/publicacao/consultas/144b-antes-o-item-que-nao-veio-pode-ser-devolvido-de-novo-base-vigente.sql"
       - "scripts/publicacao/consultas/129b-antes-o-cancelamento-e-o-avanco-conferem-base-vigente.sql"
@@ -2288,6 +2292,14 @@ jobs:
       - name: Prova viva da loja grande que nao trava o balcao nem os avisos (migration 20261530000000)
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/a-loja-grande-nao-trava-o-balcao-viva.cjs
+      # Migration 20261707000000 (indices aditivos puros para banco grande, Grupo 1 escala 300): 7 indices B-tree
+      # (4 marketplace_orders, 1 marketplace_order_history, 1 covering INCLUDE em devolucoes, 1 reviews), mesma ordem
+      # de locks na migration e no rollback (evita deadlock 40P01 com o checkout). Prova: 260b antes, apply + 2a passada
+      # LF/CRLF idempotente, 260a (rol fechado + defeitos plantados), pre-voo B1 nos dois sentidos com SAVEPOINT,
+      # mutantes, rollback 2x + 260b, lock_timeout 5s com 2 conexoes e EXPLAIN dos 7 indices com massa sintetica. CLONE proprio.
+      - name: Prova viva dos indices para banco grande (migration 20261707000000)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/indices-banco-grande-viva.cjs
       # Migration 20261550000000 (o admin copia e apaga as fotos da loja): as politicas SELECT "Admin Select Access (products|banners)"
       # em storage.objects, so authenticated e so o admin de agora (rls_admin_atual). Admin: DELETE ... RETURNING apaga 1 e a copia acha a
       # origem; CONTROLE sem a politica: 0 e 0 (o defeito da loja nova). Cliente, admin rebaixado e visitante: 0; a foto de devolucao do

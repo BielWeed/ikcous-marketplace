@@ -18602,6 +18602,8 @@ Deno.test("194a/194b — registradas no menu do conferir-banco-da-loja, nos dois
     "254a-conferir-a-gestao-le-ha-quantos-dias-o-pedido-de-privacidade-espera-aplicado",
     // 20261706000000: analise por categoria filtra pedidos antes de ler itens (a 258; preserva a invariante no centavo).
     "258a-conferir-analise-por-categoria-filtra-pedidos-antes-aplicado",
+    // 20261707000000: indices aditivos puros para banco grande (a 260; Grupo 1 escala 300).
+    "260a-conferir-indices-banco-grande-aplicado",
   ];
   assertEquals(
     canais.provasDeObjetos

@@ -305,6 +305,10 @@ const SUCESSORAS = [
     consulta:
       "258a-conferir-analise-por-categoria-filtra-pedidos-antes-aplicado",
   },
+  {
+    versao: "20261707000000",
+    consulta: "260a-conferir-indices-banco-grande-aplicado",
+  },
 ];
 const lerBruto = (n) =>
   Deno.readTextFileSync(new URL(`supabase/migrations/${n}`, DIR));

@@ -2796,6 +2796,8 @@ export const CONSULTAS_DE_ROL_FECHADO = new Set([
   "254b-antes-a-gestao-le-ha-quantos-dias-o-pedido-de-privacidade-espera-ausente",
   "258a-conferir-analise-por-categoria-filtra-pedidos-antes-aplicado",
   "258b-antes-analise-por-categoria-filtra-pedidos-antes",
+  "260a-conferir-indices-banco-grande-aplicado",
+  "260b-antes-indices-banco-grande-ausente",
 ]);
 
 /** Lê a linha VEREDITO-CONSULTA que scripts/publicacao/conferir-banco.cjs imprime. */

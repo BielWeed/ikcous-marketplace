@@ -651,6 +651,7 @@ Deno.test("196a/196b (rol fechado de 10 e 8), canais-de-backend, menu do conferi
     "257a-conferir-a-conta-com-tres-pedidos-pelo-app-sem-pagar-espera-aplicado",
     "254a-conferir-a-gestao-le-ha-quantos-dias-o-pedido-de-privacidade-espera-aplicado",
     "258a-conferir-analise-por-categoria-filtra-pedidos-antes-aplicado",
+    "260a-conferir-indices-banco-grande-aplicado",
   ];
   const lotes = lerCanais().provasDeObjetos;
   assertEquals(
