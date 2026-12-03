@@ -166,6 +166,7 @@ describe("FavoritesContext — saida serializada e estabilidade do canal", () =>
     hospedeiro.remove();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+    vi.useRealTimers();
   });
 
   async function renderizar() {
@@ -180,6 +181,7 @@ describe("FavoritesContext — saida serializada e estabilidade do canal", () =>
   }
 
   it("perder e retomar lideranca antes de confirmarSaidas volta com favorites:<userId> juntado e ouvindo", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     await renderizar();
     const tempoReal = h.tempoReal!;
     expect(tempoReal.juntados("favorites:conta-a")).toHaveLength(1);
@@ -198,6 +200,7 @@ describe("FavoritesContext — saida serializada e estabilidade do canal", () =>
     const leiturasAntes = h.leituras;
     await act(async () => {
       tempoReal.emitir("favorites");
+      await vi.advanceTimersByTimeAsync(300);
     });
     await drenarMicrotasks();
     expect(h.leituras).toBe(leiturasAntes + 1);

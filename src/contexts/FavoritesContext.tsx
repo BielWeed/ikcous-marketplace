@@ -5,6 +5,8 @@ import { useProducts } from "@/hooks/useProducts";
 import { criarCanalDeAbas } from "@/lib/canal-de-abas";
 import {
   aguardarComPrazo,
+  ehConexaoCaiuSemResposta,
+  ehConsultaSemResposta,
   erroDeConsultaSemResposta,
 } from "@/lib/prazo-da-requisicao";
 import {
@@ -27,6 +29,26 @@ import { toast } from "sonner";
 const FAVORITES_KEY = "ikcous_favorites";
 const PRAZO_DA_LEITURA_MS = 15_000;
 const PRAZO_DA_GRAVACAO_MS = 20_000;
+const TAMANHO_LOTE_UPSERT_FAVORITOS = 100;
+const DEBOUNCE_REALTIME_FAVORITOS_MS = 300;
+const MENSAGEM_REDE_OU_TIMEOUT =
+  /\b(timeout|timed?\s*out|network|failed to fetch|load failed|networkerror|econnreset|econnrefused|enotfound|etimedout|sem rede|rede caiu)\b/i;
+
+function ehErroDeTimeoutOuRede(erro: unknown): boolean {
+  if (ehConsultaSemResposta(erro) || ehConexaoCaiuSemResposta(erro)) {
+    return true;
+  }
+  if (typeof erro !== "object" || erro === null) return false;
+  const { code, name, message, status } = erro as {
+    code?: unknown;
+    name?: unknown;
+    message?: unknown;
+    status?: unknown;
+  };
+  if (name === "AbortError" || code === "57014") return true;
+  if (typeof status === "number" && status >= 500) return true;
+  return typeof message === "string" && MENSAGEM_REDE_OU_TIMEOUT.test(message);
+}
 
 // Limita a espera dentro da fila: a próxima escrita pode seguir mesmo sem
 // resposta. A conclusão tardia não executa limpeza de pendências nem rollback.
@@ -528,39 +550,58 @@ export function FavoritesProvider({
   // E drenagem da fila pendente passam por ela, para uma gravação em voo nunca
   // terminar depois de outra do mesmo produto e desfazê-la.
   const gravacoesPorProdutoRef = useRef(new Map<string, Promise<unknown>>());
-  const enfileirarGravacao = useCallback(
-    async <T,>(chave: string, gravar: () => PromiseLike<T>) => {
+  const enfileirarGravacoes = useCallback(
+    async <T,>(
+      chaves: readonly string[],
+      donoDaConta: string | null,
+      gravar: () => PromiseLike<T>,
+    ) => {
       const filas = gravacoesPorProdutoRef.current;
       const gravacoes =
-        user && usuarioAtualIdRef.current === user.id
+        donoDaConta && usuarioAtualIdRef.current === donoDaConta
           ? gravacoesRef.current
           : null;
       if (gravacoes) {
         gravacoes.pendentes++;
         ++rodadaRef.current;
       }
+      const anteriores = chaves
+        .map((chave) => filas.get(chave))
+        .filter((p): p is Promise<unknown> => p !== undefined);
       // Cada produto de cada conta segue a ordem dos toques, inclusive após uma falha.
-      const gravacao = (filas.get(chave) ?? Promise.resolve())
-        .catch(() => {})
-        .then(gravar);
-      filas.set(chave, gravacao);
+      const gravacao = (
+        anteriores.length > 0
+          ? Promise.allSettled(anteriores)
+          : Promise.resolve()
+      ).then(gravar);
+      for (const chave of chaves) {
+        filas.set(chave, gravacao);
+      }
       try {
         const resultado = await gravacao;
-        return { resultado, ultima: filas.get(chave) === gravacao };
+        const ultima = chaves.length === 1 && filas.get(chaves[0]) === gravacao;
+        return { resultado, ultima };
       } finally {
-        if (filas.get(chave) === gravacao) filas.delete(chave);
+        for (const chave of chaves) {
+          if (filas.get(chave) === gravacao) filas.delete(chave);
+        }
         if (gravacoes && gravacoes === gravacoesRef.current) {
           gravacoes.pendentes--;
           ++rodadaRef.current;
           if (gravacoes.pendentes === 0 && gravacoes.reconsultar) {
             gravacoes.reconsultar = false;
             // Deixa o chamador concluir seu rollback antes de aplicar a releitura.
-            void Promise.resolve().then(() => fetchDbFavorites());
+            void Promise.resolve().then(() => fetchDbFavoritesRef.current());
           }
         }
       }
     },
-    [user, fetchDbFavorites],
+    [],
+  );
+  const enfileirarGravacao = useCallback(
+    async <T,>(chave: string, gravar: () => PromiseLike<T>) =>
+      enfileirarGravacoes([chave], user?.id ?? null, gravar),
+    [user?.id, enfileirarGravacoes],
   );
   // Quantas remoções JÁ CONCLUÍDAS (com sucesso) cada produto de cada conta
   // teve. A drenagem anota o número ao entrar na fila e, quando chega a vez
@@ -602,40 +643,105 @@ export function FavoritesProvider({
       }
 
       // O cliente do Supabase não rejeita a promessa em falha
-      // (shouldThrowOnError=false por padrão), então o `{ error }` de cada
-      // upsert precisa ser lido individualmente.
-      // Captura as remoções antes de esperar: retirar um item seguinte durante
-      // a gravação do primeiro também precisa cancelar sua sincronização.
-      const fila = candidatos.map((p) => ({
-        produto: p,
-        remocoesAntes:
-          remocoesConcluidasRef.current.get(`${userId}:${p.id}`) ?? 0,
-      }));
-      const resultados = [];
-      // A confirmação anterior precede a próxima escrita: created_at preserva
-      // a ordem salva pelo visitante, não a velocidade das requisições.
-      for (const { produto: p, remocoesAntes } of fila) {
+      // (shouldThrowOnError=false por padrão), então o `{ error }` do lote
+      // (e do fallback, quando aplicável) precisa ser lido explicitamente.
+      // Deduplica preservando a ordem e captura as remoções antes de esperar:
+      // retirar um item durante a espera cancela sua sincronização.
+      const vistos = new Set<string>();
+      const fila: Array<{
+        produto: Product;
+        chave: string;
+        remocoesAntes: number;
+      }> = [];
+      for (const p of candidatos) {
+        if (vistos.has(p.id)) continue;
+        vistos.add(p.id);
         const chave = `${userId}:${p.id}`;
-        const {
-          resultado: { error },
-        } = await enfileirarGravacao(chave, async () => {
-          // Uma remoção terminou depois de esta drenagem entrar na fila: o
-          // favorito não é mais desejado e já saiu da fila pendente.
-          if (
-            (remocoesConcluidasRef.current.get(chave) ?? 0) !== remocoesAntes
-          ) {
-            return { error: null };
-          }
-          return await aguardarGravacaoDeFavorito(
-            supabase
-              .from("favorites")
-              .upsert(
-                { user_id: userId, product_id: p.id },
-                { onConflict: "user_id,product_id", ignoreDuplicates: true },
-              ),
-          );
+        fila.push({
+          produto: p,
+          chave,
+          remocoesAntes: remocoesConcluidasRef.current.get(chave) ?? 0,
         });
-        resultados.push({ produto: p, error });
+      }
+
+      const resultados: Array<{ produto: Product; error: unknown }> = [];
+      for (let i = 0; i < fila.length; i += TAMANHO_LOTE_UPSERT_FAVORITOS) {
+        const chunk = fila.slice(i, i + TAMANHO_LOTE_UPSERT_FAVORITOS);
+        const { resultado: resultadosChunk } = await enfileirarGravacoes(
+          chunk.map((item) => item.chave),
+          userId,
+          async () => {
+            const ativos: typeof chunk = [];
+            const saida = new Map<string, unknown>();
+
+            for (const item of chunk) {
+              // Uma remoção terminou depois de esta drenagem entrar na fila:
+              // o favorito não é mais desejado e já saiu da fila pendente.
+              if (
+                (remocoesConcluidasRef.current.get(item.chave) ?? 0) !==
+                item.remocoesAntes
+              ) {
+                saida.set(item.produto.id, null);
+              } else {
+                ativos.push(item);
+              }
+            }
+
+            if (ativos.length > 0) {
+              const payload =
+                ativos.length === 1
+                  ? { user_id: userId, product_id: ativos[0].produto.id }
+                  : ativos.map((item) => ({
+                      user_id: userId,
+                      product_id: item.produto.id,
+                    }));
+              const { error } = await aguardarGravacaoDeFavorito(
+                supabase.from("favorites").upsert(payload, {
+                  onConflict: "user_id,product_id",
+                  ignoreDuplicates: true,
+                }),
+              );
+
+              if (
+                !error ||
+                ativos.length === 1 ||
+                ehErroDeTimeoutOuRede(error)
+              ) {
+                for (const item of ativos) {
+                  saida.set(item.produto.id, error ?? null);
+                }
+              } else {
+                // Erro de tabela/RLS/FK num lote com múltiplos itens: isola
+                // item a item para que um produto inválido não bloqueie os demais.
+                for (const item of ativos) {
+                  if (
+                    (remocoesConcluidasRef.current.get(item.chave) ?? 0) !==
+                    item.remocoesAntes
+                  ) {
+                    saida.set(item.produto.id, null);
+                    continue;
+                  }
+                  const { error: erroItem } = await aguardarGravacaoDeFavorito(
+                    supabase.from("favorites").upsert(
+                      { user_id: userId, product_id: item.produto.id },
+                      {
+                        onConflict: "user_id,product_id",
+                        ignoreDuplicates: true,
+                      },
+                    ),
+                  );
+                  saida.set(item.produto.id, erroItem ?? null);
+                }
+              }
+            }
+
+            return chunk.map((item) => ({
+              produto: item.produto,
+              error: saida.get(item.produto.id) ?? null,
+            }));
+          },
+        );
+        resultados.push(...resultadosChunk);
       }
 
       const naoSincronizados = resultados
@@ -678,7 +784,7 @@ export function FavoritesProvider({
         naoSincronizadosIds: naoSincronizados.map((p) => p.id),
       };
     },
-    [enfileirarGravacao],
+    [enfileirarGravacoes],
   );
 
   // 1. Sync Logic: When User logs in, merge Local -> DB
@@ -976,11 +1082,33 @@ export function FavoritesProvider({
     let channel: any = null;
     let bcListener: ((event: MessageEvent) => void) | null = null;
     let cancelado = false;
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+    let avisarAbasNaRajada = false;
     // O `SUBSCRIBED` da PRIMEIRA inscrição não relê (a lista acabou de ser lida);
     // os seguintes são o canal voltando de uma queda, e o que mudou enquanto ele
     // esteve fora não chega por evento nenhum.
     let jaFoiInscrito = false;
     const nomeDoCanal = userId ? `favorites:${userId}` : null;
+
+    const agendarReleituraRealtime = (avisarOutrasAbas: boolean) => {
+      if (cancelado) return;
+      if (avisarOutrasAbas) {
+        avisarAbasNaRajada = true;
+      }
+      if (debounceTimer !== null) {
+        clearTimeout(debounceTimer);
+      }
+      debounceTimer = setTimeout(() => {
+        debounceTimer = null;
+        if (cancelado) return;
+        const avisar = avisarAbasNaRajada;
+        avisarAbasNaRajada = false;
+        void fetchDbFavorites();
+        if (avisar) {
+          bc?.postMessage({ type: "favorites_update" });
+        }
+      }, DEBOUNCE_REALTIME_FAVORITOS_MS);
+    };
 
     if (userId && nomeDoCanal) {
       const donoDoCanal = userId;
@@ -1008,8 +1136,7 @@ export function FavoritesProvider({
                   console.log(
                     "[Favorites-Leader] Favorites change detected in database",
                   );
-                  fetchDbFavorites();
-                  bc?.postMessage({ type: "favorites_update" });
+                  agendarReleituraRealtime(true);
                 },
               )
               .subscribe((status: any, err?: any) => {
@@ -1061,7 +1188,7 @@ export function FavoritesProvider({
               console.log(
                 "[Favorites-Secondary] Favorites update received via BroadcastChannel",
               );
-              fetchDbFavorites();
+              agendarReleituraRealtime(false);
             }
           };
           bc.addEventListener("message", bcListener);
@@ -1071,6 +1198,11 @@ export function FavoritesProvider({
 
     return () => {
       cancelado = true;
+      if (debounceTimer !== null) {
+        clearTimeout(debounceTimer);
+        debounceTimer = null;
+      }
+      avisarAbasNaRajada = false;
       if (channel && nomeDoCanal) {
         void registrarSaidaDoCanal(nomeDoCanal, channel);
         channel = null;
