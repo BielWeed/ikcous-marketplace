@@ -158,6 +158,11 @@ const DA_ENTREGA_NAO_CONFIRMADA = [
   "Esta loja ainda está se preparando para entregar. Escolha outra entrega ou fale com a loja.",
 ];
 
+// 20261704000000: o limite de pedidos pelo app sem pagar por conta (gatilho BEFORE INSERT). O % do RAISE e literal no SQL (numero, horas e hora de liberacao).
+const DO_LIMITE_DE_PEDIDOS_SEM_PAGAR = [
+  "Você já fez % pedidos pelo app nas últimas % horas que não chegaram a ser pagos, e cada um deixa as peças reservadas enquanto espera. Um novo pedido pelo app fica liberado em %. Se precisar antes, fale com a loja.",
+];
+
 const DA_PAUSA_DE_VENDAS = [
   "A loja está em manutenção. Tente de novo mais tarde.",
   "Esta loja não está aceitando pedidos agora.",
@@ -194,6 +199,10 @@ describe("as recusas continuam no corpo mais novo de cada função", () => {
     ["pedido_com_cupom_exige_a_chave_ligada", [DO_GATILHO]],
     ["a_loja_aceita_pedido_novo", DA_PAUSA_DE_VENDAS],
     ["a_loja_so_entrega_na_cidade_o_que_confirmou", DA_ENTREGA_NAO_CONFIRMADA],
+    [
+      "a_conta_nao_acumula_pedido_pelo_app_sem_pagar",
+      DO_LIMITE_DE_PEDIDOS_SEM_PAGAR,
+    ],
   ] as const) {
     const atual = corpoMaisNovo(MIGRATIONS, funcao);
     it(`${funcao}: a definição vigente foi encontrada e tem corpo`, () => {
@@ -219,6 +228,7 @@ describe("as recusas continuam no corpo mais novo de cada função", () => {
   for (const gatilho of [
     "a_loja_aceita_pedido_novo",
     "a_loja_so_entrega_na_cidade_o_que_confirmou",
+    "a_conta_nao_acumula_pedido_pelo_app_sem_pagar",
   ])
     it(`${gatilho}: TODA frase de recusa do corpo vigente tem saída própria, nunca conferir_antes`, () => {
       const atual = corpoMaisNovo(MIGRATIONS, gatilho);

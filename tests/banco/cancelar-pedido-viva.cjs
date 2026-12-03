@@ -169,6 +169,24 @@ async function jwt(cliente, userId, papel) {
   ]);
 }
 
+/** Conta de cliente propria por pedido: evita acumulo da trava de 3 abandonados da 20261704000000 entre subtestes. */
+async function novoCliente(cliente) {
+  const id = novoId("98110000");
+  await cliente.query(
+    `INSERT INTO auth.users (id, email, raw_app_meta_data)
+     VALUES ($1, $2, '{}'::jsonb)
+     ON CONFLICT (id) DO NOTHING`,
+    [id, `cliente-${seq}@cancelar98.teste`],
+  );
+  await cliente.query(
+    `INSERT INTO public.profiles (id, full_name, role)
+     VALUES ($1, 'Cliente 98', 'customer')
+     ON CONFLICT (id) DO NOTHING`,
+    [id],
+  );
+  return id;
+}
+
 /**
  * Pedido com UM item de produto próprio (estoque ESTOQUE_INICIAL) para medir
  * `devolver_estoque` de verdade.
@@ -184,11 +202,12 @@ async function criarPedido(
     total = 100,
     paidAt = null,
     valorEstornado = 0,
-    dono = U_CLIENTE,
+    dono = undefined,
     atualizadoHaMinutos = 0,
     canal = "online",
   } = {},
 ) {
+  const donoId = dono === undefined ? await novoCliente(cliente) : dono;
   const pedidoId = novoId("98aaaaaa");
   const produtoId = novoId("98bbbbbb");
   await cliente.query(
@@ -206,7 +225,7 @@ async function criarPedido(
              now() - make_interval(mins => $11::int))`,
     [
       pedidoId,
-      dono,
+      donoId,
       total,
       status,
       paymentMethod,
@@ -224,7 +243,7 @@ async function criarPedido(
      VALUES ($1, $2, 'Produto 98', $3, 50.00)`,
     [pedidoId, produtoId, QTD],
   );
-  return { pedidoId, produtoId };
+  return { pedidoId, produtoId, dono: donoId };
 }
 
 async function estoque(cliente, produtoId) {
@@ -327,7 +346,7 @@ async function casosDoBypass(cliente, rodada) {
     metodo: "pix",
   });
   await assertRecusaBypass(
-    cancelarPelaPortaDoFront(cliente, U_CLIENTE, pix.pedidoId),
+    cancelarPelaPortaDoFront(cliente, pix.dono, pix.pedidoId),
   );
   await assertRecusaBypass(
     cancelarPelaPortaDoFront(cliente, U_ADMIN, pix.pedidoId),
@@ -366,13 +385,17 @@ PROVAS.push({
       metodo: "debito",
     });
     await assert.rejects(
-      cancelarPelaPortaDoFront(cliente, U_CLIENTE, cartaoCliente.pedidoId),
+      cancelarPelaPortaDoFront(
+        cliente,
+        cartaoCliente.dono,
+        cartaoCliente.pedidoId,
+      ),
       /cobrança no cartão em confirmação com o banco/,
     );
 
     // Online SEM cobrança na vaga: cancela como sempre, estoque volta 1x.
     const semVaga = await criarPedido(cliente, {});
-    await cancelarPelaPortaDoFront(cliente, U_CLIENTE, semVaga.pedidoId);
+    await cancelarPelaPortaDoFront(cliente, semVaga.dono, semVaga.pedidoId);
     assert.equal((await pedido(cliente, semVaga.pedidoId)).status, "cancelled");
     assert.equal(
       await estoque(cliente, semVaga.produtoId),
@@ -400,7 +423,7 @@ PROVAS.push({
       vaga: "ORD98PAGO",
       metodo: "pix",
     });
-    await cancelarPelaPortaDoFront(cliente, U_CLIENTE, pago.pedidoId);
+    await cancelarPelaPortaDoFront(cliente, pago.dono, pago.pedidoId);
     assert.equal((await pedido(cliente, pago.pedidoId)).status, "cancelled");
     assert.deepEqual(
       (await linhasDeEstorno(cliente, pago.pedidoId)).map((l) => [
@@ -430,14 +453,14 @@ PROVAS.push({
   corpo: async (cliente) => {
     // authenticated não executa (ACL).
     const p1 = await criarPedido(cliente, { vaga: "ORD98B1", metodo: "pix" });
-    await logar(cliente, U_CLIENTE);
+    await logar(cliente, p1.dono);
     await cliente.query("BEGIN");
     try {
       await cliente.query("SET LOCAL ROLE authenticated");
       await assert.rejects(
         cliente.query(
           "SELECT public.cancelar_pedido_com_cobranca($1::uuid, $2::uuid, 'ORD98B1', 'aguardando')",
-          [p1.pedidoId, U_CLIENTE],
+          [p1.pedidoId, p1.dono],
         ),
         /permission denied/,
       );
@@ -446,11 +469,11 @@ PROVAS.push({
     }
     // Superusuário SEM role de serviço (o GUC role = none) também não passa
     // pela guarda do corpo.
-    await logar(cliente, U_CLIENTE);
+    await logar(cliente, p1.dono);
     await assert.rejects(
       cliente.query(
         "SELECT public.cancelar_pedido_com_cobranca($1::uuid, $2::uuid, 'ORD98B1', 'aguardando')",
-        [p1.pedidoId, U_CLIENTE],
+        [p1.pedidoId, p1.dono],
       ),
       (e) => e.code === "42501",
     );
@@ -458,7 +481,7 @@ PROVAS.push({
     // CAS: a vaga mudou (outra cobrança gravada) → não cancela.
     const mudou = await cancelarPelaEdge(cliente, {
       id: p1.pedidoId,
-      ator: U_CLIENTE,
+      ator: p1.dono,
       vaga: "ORD98OUTRA",
       pagamento: "aguardando",
     });
@@ -481,7 +504,7 @@ PROVAS.push({
     });
     const r2 = await cancelarPelaEdge(cliente, {
       id: pagoNoMeio.pedidoId,
-      ator: U_CLIENTE,
+      ator: pagoNoMeio.dono,
       vaga: "ORD98B2",
       pagamento: "aguardando",
     });
@@ -516,7 +539,7 @@ PROVAS.push({
     // CAS certo, dono: cancela, estoque volta 1x, histórico grava o ator.
     const ok = await cancelarPelaEdge(cliente, {
       id: p1.pedidoId,
-      ator: U_CLIENTE,
+      ator: p1.dono,
       vaga: "ORD98B1",
       pagamento: "aguardando",
     });
@@ -532,7 +555,7 @@ PROVAS.push({
     assert.deepEqual(hist.rows[0], {
       old_status: "pending",
       new_status: "cancelled",
-      created_by: U_CLIENTE,
+      created_by: p1.dono,
     });
     // A vaga fica com o id anulado (o webhook do cancelamento resolve depois).
     assert.equal(
@@ -543,7 +566,7 @@ PROVAS.push({
     // De novo (duas abas): ja_estava, estoque NÃO volta de novo.
     const deNovo = await cancelarPelaEdge(cliente, {
       id: p1.pedidoId,
-      ator: U_CLIENTE,
+      ator: p1.dono,
       vaga: "ORD98B1",
       pagamento: "aguardando",
     });
@@ -559,7 +582,7 @@ PROVAS.push({
     await assert.rejects(
       cancelarPelaEdge(cliente, {
         id: sentinelaVelho.pedidoId,
-        ator: U_CLIENTE,
+        ator: sentinelaVelho.dono,
         vaga: "verificando:98b:c0:p2:1790000000000",
         pagamento: "aguardando",
       }),
@@ -599,7 +622,7 @@ PROVAS.push({
     const semVaga = await criarPedido(cliente, {});
     const r3 = await cancelarPelaEdge(cliente, {
       id: semVaga.pedidoId,
-      ator: U_CLIENTE,
+      ator: semVaga.dono,
       vaga: null,
       pagamento: "aguardando",
     });
@@ -672,11 +695,11 @@ async function cenarioR11(
     );
   }
   if (porta === "front") {
-    await cancelarPelaPortaDoFront(cliente, U_CLIENTE, p.pedidoId);
+    await cancelarPelaPortaDoFront(cliente, p.dono, p.pedidoId);
   } else {
     const r = await cancelarPelaEdge(cliente, {
       id: p.pedidoId,
-      ator: U_CLIENTE,
+      ator: p.dono,
       vaga,
       pagamento: "pago",
     });
@@ -915,9 +938,9 @@ PROVAS.push({
       await assertRecusaBypass(
         cancelarPelaPortaDoFront(cliente, U_ADMIN, nulo.pedidoId),
       );
-      await jwt(cliente, U_CLIENTE, "customer");
+      await jwt(cliente, nulo.dono, "customer");
       await assertRecusaBypass(
-        cancelarPelaPortaDoFront(cliente, U_CLIENTE, nulo.pedidoId),
+        cancelarPelaPortaDoFront(cliente, nulo.dono, nulo.pedidoId),
       );
       assert.equal((await pedido(cliente, nulo.pedidoId)).status, "pending");
       assert.equal(await estoque(cliente, nulo.produtoId), ESTOQUE_INICIAL);
@@ -926,7 +949,7 @@ PROVAS.push({
       // NULL que a edge leu.
       const r = await cancelarPelaEdge(cliente, {
         id: nulo.pedidoId,
-        ator: U_CLIENTE,
+        ator: nulo.dono,
         vaga: "ORD98NULOCTL",
         pagamento: null,
       });
@@ -938,7 +961,8 @@ PROVAS.push({
 
       // Controle: o DONO cancela o próprio pedido pago pela porta do front.
       const meu = await pagoDeOutro();
-      await cancelarPelaPortaDoFront(cliente, U_CLIENTE, meu.pedidoId);
+      await jwt(cliente, meu.dono, "customer");
+      await cancelarPelaPortaDoFront(cliente, meu.dono, meu.pedidoId);
       assert.equal((await pedido(cliente, meu.pedidoId)).status, "cancelled");
     } finally {
       await jwt(cliente, null);
@@ -1386,7 +1410,7 @@ async function devolucaoRecusada(cliente) {
              'local', 'entrega_na_loja', 'concluida', 30, 30, $4,
              false, current_date + 7, '{}'::jsonb, now())
      RETURNING id`,
-    [`DEV98-${protocolo}`, p.pedidoId, U_CLIENTE, linha.rows[0].id],
+    [`DEV98-${protocolo}`, p.pedidoId, p.dono, linha.rows[0].id],
   );
   return {
     ...p,
@@ -1610,7 +1634,7 @@ PROVAS.push({
         con
           .query(
             "SELECT public.cancelar_pedido_com_cobranca($1::uuid, $2::uuid, 'ORD98CORRIDA1', 'aguardando') AS r",
-            [c1.pedidoId, U_CLIENTE],
+            [c1.pedidoId, c1.dono],
           )
           .then((r) => r.rows[0].r),
       segundo: (con) =>
@@ -1651,7 +1675,7 @@ PROVAS.push({
         con
           .query(
             "SELECT public.cancelar_pedido_com_cobranca($1::uuid, $2::uuid, 'ORD98CORRIDA2', 'aguardando') AS r",
-            [c2.pedidoId, U_CLIENTE],
+            [c2.pedidoId, c2.dono],
           )
           .then((r) => r.rows[0].r),
     });
