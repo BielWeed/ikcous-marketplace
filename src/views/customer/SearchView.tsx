@@ -178,24 +178,30 @@ export const SearchView = React.memo(function SearchView({
   const listaParcial = catalogoParcial === true;
   const listaIncompleta = listaParcial && catalogoErro;
   const [tentandoBusca, setTentandoBusca] = useState(false);
+  const tentandoBuscaRef = useRef(false);
   const tentarBusca = async () => {
-    if (tentandoBusca) return;
+    if (tentandoBuscaRef.current) return;
+    tentandoBuscaRef.current = true;
     setTentandoBusca(true);
     try {
       await fetchProducts();
     } finally {
+      tentandoBuscaRef.current = false;
       setTentandoBusca(false);
     }
   };
   // Toque na faixa de lista incompleta: não troca os resultados por
   // "Carregando busca…" (diferente do "Tentar de novo" de tela sem resultado).
   const [tentandoFaixa, setTentandoFaixa] = useState(false);
+  const tentandoFaixaRef = useRef(false);
   const tentarPelaFaixa = async () => {
-    if (tentandoFaixa) return;
+    if (tentandoFaixaRef.current) return;
+    tentandoFaixaRef.current = true;
     setTentandoFaixa(true);
     try {
       await fetchProducts();
     } finally {
+      tentandoFaixaRef.current = false;
       setTentandoFaixa(false);
     }
   };

@@ -145,11 +145,15 @@ export const HomeView = React.memo(function HomeView({
   // "Tentar de novo" do catálogo: enquanto a consulta roda, o botão avisa e
   // não aceita toque repetido.
   const [tentandoCatalogo, setTentandoCatalogo] = useState(false);
+  const tentandoCatalogoRef = React.useRef(false);
   const tentarCatalogoDeNovo = useCallback(async () => {
+    if (tentandoCatalogoRef.current) return;
+    tentandoCatalogoRef.current = true;
     setTentandoCatalogo(true);
     try {
       await fetchProducts();
     } finally {
+      tentandoCatalogoRef.current = false;
       setTentandoCatalogo(false);
     }
   }, [fetchProducts]);
@@ -197,12 +201,13 @@ export const HomeView = React.memo(function HomeView({
   );
 
   React.useEffect(() => {
-    if (!onHeaderDockChange) return;
+    if (!onHeaderDockChange || !isActive) return;
 
     const sentinel = sentinelRef.current;
     if (!sentinel) return;
 
-    const scrollContainer = sentinel.closest("main") || null;
+    const scrollContainer =
+      sentinel.closest(".admin-tab-pane") || sentinel.closest("main") || null;
     if (!scrollContainer) return;
 
     let isDocked = false;
@@ -230,7 +235,7 @@ export const HomeView = React.memo(function HomeView({
       scrollContainer.removeEventListener("scroll", checkDock);
       globalThis.removeEventListener("resize", checkDock);
     };
-  }, [onHeaderDockChange]);
+  }, [onHeaderDockChange, isActive]);
 
   const topBanners = getBannersByPosition("home_top");
   const middleBanners = getBannersByPosition("home_middle");
