@@ -1,8 +1,12 @@
 import {
+  assert,
   assertEquals,
   assertStringIncludes,
 } from "https://deno.land/std@0.177.0/testing/asserts.ts";
-import { enviarComprovantePedido } from "./comprovante.ts";
+import {
+  ehDestinatarioUnicoValido,
+  enviarComprovantePedido,
+} from "./comprovante.ts";
 
 /**
  * PARA QUEM o comprovante vai — e de quem e' o endereco que ele mostra.
@@ -26,7 +30,7 @@ import { enviarComprovantePedido } from "./comprovante.ts";
  */
 
 const REMETENTE_DE_TESTE = {
-  origem: "ambiente",
+  origem: "ambiente" as const,
   usuario: "loja@exemplo.com",
   senha: "senha-de-teste",
   motivo: null,
@@ -94,11 +98,15 @@ function bancoFalso(opts: {
   const idsDeConta: string[] = [];
   const idsDeEndereco: string[] = [];
   const idsDePedido: string[] = [];
+  const reservas: string[] = [];
   const supabase = {
-    rpc: async (nome: string) => ({
-      data: nome === "reivindicar_email_de_confirmacao" ? true : null,
-      error: null,
-    }),
+    rpc: async (nome: string) => {
+      reservas.push(nome);
+      return {
+        data: nome === "reivindicar_email_de_confirmacao" ? true : null,
+        error: null,
+      };
+    },
     from(tabela: string) {
       return {
         select(_colunas: string) {
@@ -133,7 +141,9 @@ function bancoFalso(opts: {
     },
     auth: {
       admin: {
-        getUserById: async (id: string) => {
+        getUserById: async (
+          id: string,
+        ): Promise<{ data: { user: { email: string | null } | null }; error: { status?: number } | null }> => {
           idsDeConta.push(id);
           if (id in opts.contas) {
             // eslint-disable-next-line security/detect-object-injection -- fixture de teste: coluna/id vem do proprio teste
@@ -146,14 +156,15 @@ function bancoFalso(opts: {
       },
     },
   };
-  return { supabase, idsDeConta, idsDeEndereco, idsDePedido };
+  return { supabase, idsDeConta, idsDeEndereco, idsDePedido, reservas };
 }
 
 async function enviar(banco: ReturnType<typeof bancoFalso>, orderId: string) {
   const envios: Array<{ para: string; html: string }> = [];
+  const avisos: string[] = [];
   const [e, w, l] = [console.error, console.warn, console.log];
   console.error = () => {};
-  console.warn = () => {};
+  console.warn = (...args: unknown[]) => void avisos.push(args.map(String).join(" "));
   console.log = () => {};
   let desfecho;
   try {
@@ -164,13 +175,14 @@ async function enviar(banco: ReturnType<typeof bancoFalso>, orderId: string) {
         resolverRemetente: async () => REMETENTE_DE_TESTE,
         enviarEmail: async (args) => {
           envios.push({ para: args.para, html: args.html });
+          return { origem: "ambiente" };
         },
       },
     });
   } finally {
     [console.error, console.warn, console.log] = [e, w, l];
   }
-  return { desfecho, envios };
+  return { desfecho, envios, avisos };
 }
 
 const CONTAS: Contas = {
@@ -235,4 +247,153 @@ Deno.test("endereco: o pedido B mostra o endereco de B (a escolha segue o pedido
   assertEquals(banco.idsDeEndereco, [ENDERECO_B]);
   assertStringIncludes(r.envios[0].html, "Rua Fixture do Dono B");
   assertEquals(r.envios[0].html.includes("Rua Fixture da Dona A"), false);
+});
+
+// ── Validação de destinatário único antes da reserva ─────────────────────────
+
+const EMAILS_INVALIDOS: Array<[string, string]> = [
+  ["sem arroba", "nao-e-email"],
+  ["sem parte local", "@exemplo.com"],
+  ["sem dominio", "cliente@"],
+  ["dominio sem ponto", "cliente@localhost"],
+  ["lista separada por virgula", "a@b.com, c@d.com"],
+  ["formato nome com angulos", "Ana <a@b.com>"],
+  ["ponto e virgula", "a@b.com;c@d.com"],
+  ["aspas", "\"a\"@b.com"],
+  ["barra invertida", "a\\b@c.com"],
+  ["caractere nulo", "a@b.com\u0000"],
+  ["CRLF injection", "a@b.com\r\nBcc: outro@exemplo.com"],
+  ["LF injection", "a@b.com\nBcc: outro@exemplo.com"],
+  ["DEL 0x7f", "a@b.com\u007f"],
+  ["acima de 254 caracteres", `${"a".repeat(249)}@b.com`],
+];
+
+for (const [rotulo, emailInvalido] of EMAILS_INVALIDOS) {
+  Deno.test(`destinatario invalido (${rotulo}): sem_destinatario ANTES de reservar, sem enviar e sem vazar o valor cru no warning`, async () => {
+    const banco = bancoFalso({
+      pedidos: [{
+        ...pedido(PEDIDO_A, "", null),
+        user_id: null,
+        customer_data: { email: emailInvalido },
+      }],
+      contas: CONTAS,
+    });
+    const r = await enviar(banco, PEDIDO_A);
+    assertEquals(r.desfecho, { ok: false, motivo: "sem_destinatario" });
+    assertEquals(banco.reservas, [], "não deve chamar RPC de reserva para destinatário inválido");
+    assertEquals(r.envios.length, 0);
+    assert(r.avisos.length >= 1, "deve registrar warning de sem destinatário");
+    for (const aviso of r.avisos) {
+      assertEquals(aviso.includes(emailInvalido), false, `warning vazou o valor cru: ${aviso}`);
+    }
+  });
+}
+
+Deno.test("destinatario: customer_data.email corrompido cai no e-mail valido da conta do user_id", async () => {
+  for (const corrompido of ["a@b.com, c@d.com", "Ana <a@b.com>", "sem-arroba", "a@b.com\r\nBcc: x@y.com"]) {
+    const banco = bancoFalso({
+      pedidos: [{
+        ...pedido(PEDIDO_A, USUARIO_A, null),
+        customer_data: { email: corrompido },
+      }],
+      contas: CONTAS,
+    });
+    const r = await enviar(banco, PEDIDO_A);
+    assertEquals(r.desfecho, { ok: true }, corrompido);
+    assertEquals(banco.idsDeConta, [USUARIO_A], corrompido);
+    assertEquals(r.envios.map((x) => x.para), [EMAIL_DO_USUARIO_A], corrompido);
+  }
+});
+
+Deno.test("destinatario: customer_data.email corrompido E e-mail da conta tambem invalido -> sem_destinatario sem reservar", async () => {
+  const emailContaRuim = "conta@a.com, b@c.com";
+  const banco = bancoFalso({
+    pedidos: [{
+      ...pedido(PEDIDO_A, USUARIO_A, null),
+      customer_data: { email: "Ana <invalido@exemplo.com>" },
+    }],
+    contas: { ...CONTAS, [USUARIO_A]: { email: emailContaRuim } },
+  });
+  const r = await enviar(banco, PEDIDO_A);
+  assertEquals(r.desfecho, { ok: false, motivo: "sem_destinatario" });
+  assertEquals(banco.idsDeConta, [USUARIO_A]);
+  assertEquals(banco.reservas, []);
+  assertEquals(r.envios.length, 0);
+  for (const aviso of r.avisos) {
+    assertEquals(aviso.includes(emailContaRuim), false);
+    assertEquals(aviso.includes("invalido@exemplo.com"), false);
+  }
+});
+
+Deno.test("destinatario CONTROLE positivo: +tag, subdominio, .photography e teto de 254 enviam normalmente sem consultar conta", async () => {
+  const noTeto254 = `${"a".repeat(242)}@exemplo.com`;
+  assertEquals(noTeto254.length, 254);
+  for (
+    const valido of [
+      "ana+compras@exemplo.com",
+      "cliente@sub.loja.exemplo.com.br",
+      "contato@estudio.photography",
+      noTeto254,
+    ]
+  ) {
+    const banco = bancoFalso({
+      pedidos: [{
+        ...pedido(PEDIDO_A, USUARIO_A, null),
+        customer_data: { email: valido },
+      }],
+      contas: CONTAS,
+    });
+    const r = await enviar(banco, PEDIDO_A);
+    assertEquals(r.desfecho, { ok: true }, valido);
+    assertEquals(banco.idsDeConta, [], "pedido com e-mail válido não consulta a conta");
+    assertEquals(banco.reservas, ["reivindicar_email_de_confirmacao"]);
+    assertEquals(r.envios.map((x) => x.para), [valido]);
+  }
+});
+
+Deno.test("ehDestinatarioUnicoValido: bordas diretas (vazio, 254 vs 255, pontos invalidos, controles nas pontas)", () => {
+  const noTeto254 = `${"a".repeat(242)}@exemplo.com`;
+  const acima255 = `${"a".repeat(249)}@b.com`;
+  assertEquals(noTeto254.length, 254);
+  assertEquals(acima255.length, 255);
+  assertEquals(ehDestinatarioUnicoValido(noTeto254), true);
+  assertEquals(ehDestinatarioUnicoValido("ana+tag@sub.loja.photography"), true);
+  for (
+    const invalido of [
+      "",
+      "   ",
+      acima255,
+      "a@b.com\r\n",
+      "a@b.com\n",
+      "a@b.com\t",
+      "a@b.com\u0000",
+      "a@b.com\u007f",
+      "a@b.com, c@d.com",
+      "Ana <a@b.com>",
+      "a@.b.com",
+      "a@b.",
+      "a@b..com",
+      "a@@b.com",
+    ]
+  ) {
+    assertEquals(ehDestinatarioUnicoValido(invalido), false, JSON.stringify(invalido));
+  }
+});
+
+Deno.test("destinatario: customer_data.email corrompido + falha (500) na leitura da conta -> envio_falhou sem reservar", async () => {
+  const banco = bancoFalso({
+    pedidos: [{
+      ...pedido(PEDIDO_A, USUARIO_A, null),
+      customer_data: { email: "a@b.com, c@d.com" },
+    }],
+    contas: CONTAS,
+  });
+  banco.supabase.auth.admin.getUserById = async () => ({
+    data: { user: null },
+    error: { status: 500 },
+  });
+  const r = await enviar(banco, PEDIDO_A);
+  assertEquals(r.desfecho, { ok: false, motivo: "envio_falhou" });
+  assertEquals(banco.reservas, []);
+  assertEquals(r.envios.length, 0);
 });

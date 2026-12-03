@@ -122,6 +122,32 @@ export function emailDoCliente(
   return String(emailDaConta ?? "").trim();
 }
 
+const PARTE_DE_DESTINATARIO = /^[^\s@<>,;"\\]+$/;
+
+/**
+ * Aceita apenas UM endereço de destinatário simples (sem lista por vírgula,
+ * sem formato `"Nome <a@b>"`, sem aspas/barra invertida, sem caractere de
+ * controle e dentro do teto de 254 caracteres do RFC 5321). Evita gastar a
+ * reserva única do comprovante ou passar listas/cabeçalhos ao SMTP.
+ */
+export function ehDestinatarioUnicoValido(email: string): boolean {
+  if (typeof email !== "string" || email.length === 0 || email.length > 254) {
+    return false;
+  }
+  for (let i = 0; i < email.length; i++) {
+    const codigo = email.charCodeAt(i);
+    if (codigo < 32 || codigo === 127) return false;
+  }
+  const partes = email.split("@");
+  if (partes.length !== 2) return false;
+  const [local, dominio] = partes;
+  if (!PARTE_DE_DESTINATARIO.test(local) || !PARTE_DE_DESTINATARIO.test(dominio)) {
+    return false;
+  }
+  const rotulos = dominio.split(".");
+  return rotulos.length >= 2 && rotulos.every((rotulo) => rotulo.length > 0);
+}
+
 /**
  * O assunto. Leva o numero do pedido porque e' por ele que a pessoa vai
  * procurar a mensagem depois, na caixa de entrada.
@@ -639,10 +665,12 @@ export async function enviarComprovantePedido(args: {
     return { ok: false, motivo: "pagamento_nao_confirmado" };
   }
 
-  // O e-mail da conta so' e' consultado quando o pedido nao traz um. Uma
+  // O e-mail da conta so' e' consultado quando o pedido nao traz um valido. Uma
   // chamada de admin a menos no caminho do convidado, que e a maioria.
+  const emailDoPedido = emailDoCliente(pedido);
+  const emailDoPedidoValido = ehDestinatarioUnicoValido(emailDoPedido);
   let emailDaConta: string | null = null;
-  if (!emailDoCliente(pedido) && pedido.user_id) {
+  if (!emailDoPedidoValido && pedido.user_id) {
     const conta = await lerEmailDaConta(supabase, String(pedido.user_id));
     // Falha de LEITURA não é "sem e-mail": o e-mail existe, só não foi lido. Para
     // ANTES de reservar — a reserva fica livre para o reenvio — e o log não
@@ -651,11 +679,13 @@ export async function enviarComprovantePedido(args: {
     emailDaConta = conta.email;
   }
 
-  const destinatario = emailDoCliente(pedido, emailDaConta);
-  if (!destinatario) {
-    // Pedido sem e-mail nenhum e caso real: o checkout de convidado nao
-    // exige e-mail. Nao ha falha aqui, so' nao ha para onde mandar — e a
-    // reserva NAO e' gasta, para o dia em que o dado aparecer.
+  const destinatario = emailDoPedidoValido
+    ? emailDoPedido
+    : String(emailDaConta ?? "").trim();
+  if (!ehDestinatarioUnicoValido(destinatario)) {
+    // Pedido sem e-mail valido e caso real: o checkout de convidado nao
+    // exige e-mail, e dado corrompido nao pode gastar a reserva unica nem ir
+    // cru para o log ou SMTP.
     console.warn(
       `comprovante: ${numeroDoPedido(String(pedido.id))} sem e-mail de cliente`,
     );

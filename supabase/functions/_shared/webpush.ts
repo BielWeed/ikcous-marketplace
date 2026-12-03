@@ -164,6 +164,20 @@ export function endpointResumido(endpoint: string): string {
   }
 }
 
+/**
+ * Substitui qualquer ocorrência literal do endpoint de push (URL com token de
+ * dispositivo) pelo formato encurtado, evitando que mensagens de rede ou
+ * `statusText` do provedor publiquem o token inteiro no log.
+ */
+export function sanitizarEndpointNoTexto(
+  texto: string,
+  endpoint: string,
+): string {
+  const valor = String(texto ?? "");
+  if (!valor || typeof endpoint !== "string" || !endpoint) return valor;
+  return valor.replaceAll(endpoint, endpointResumido(endpoint));
+}
+
 // Frase fixa que o painel reconhece como envio sem confirmação, não recusa.
 const MOTIVO_ENVIO_SEM_CONFIRMACAO =
   "Sem resposta do serviço de push dentro do prazo; o aviso pode ter chegado ao aparelho mesmo assim";
@@ -479,7 +493,23 @@ export async function enviarParaInscritos({
       const { motivo, status, inscricaoMorta } = classificarFalha(erro);
       const mensagem = `${rotulo}: falha ao enviar push`;
       if (logsSemDetalhes) console.error(mensagem);
-      else console.error(mensagem, erro, respostaDoErroDePush(erro)?.statusText ?? "");
+      else {
+        const resposta = respostaDoErroDePush(erro);
+        console.error(mensagem, {
+          endpoint: endpointResumido(sub.endpoint),
+          status,
+          statusText: sanitizarEndpointNoTexto(
+            resposta?.statusText ?? "",
+            sub.endpoint,
+          ),
+          nome: erro instanceof Error
+            ? sanitizarEndpointNoTexto(erro.name, sub.endpoint)
+            : typeof erro,
+          detalhe: !resposta && erro instanceof Error
+            ? sanitizarEndpointNoTexto(erro.message, sub.endpoint)
+            : "",
+        });
+      }
       let removida = false;
       if (inscricaoMorta && aoDetectarMorta) {
         try {
