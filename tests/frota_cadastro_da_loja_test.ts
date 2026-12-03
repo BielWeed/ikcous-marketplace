@@ -81,6 +81,7 @@ const ARQUIVOS_COPIADOS = [
   "scripts/frota/conferir-frota.mjs",
   "scripts/frota/primeira-admin.mjs",
   "scripts/frota/criar-dona.mjs",
+  "scripts/frota/redefinir-dona.mjs",
   "scripts/frota/cofre-local.mjs",
   "scripts/frota/acesso-oauth.mjs",
   "scripts/frota/login-da-loja-nova.mjs",
