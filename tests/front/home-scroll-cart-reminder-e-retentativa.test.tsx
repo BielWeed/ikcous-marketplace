@@ -3,7 +3,7 @@
 // HomeView — scroll do CartReminder dentro de `.admin-tab-pane`, reemissão ao
 // voltar (`isActive: true -> false -> true`), fallback para `<main>` e trava
 // síncrona de duplo clique em `tentarCatalogoDeNovo`.
-import { act } from "react";
+import { act, useEffect, useState } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -200,6 +200,119 @@ describe("HomeView — scroll em .admin-tab-pane, retorno isActive e duplo cliqu
     topoDoMarcador = 40;
     renderizar({ onHeaderDockChange, isActive: true });
     expect(avisos).toEqual([true, true]);
+  });
+
+  it("com pai espelhando App.tsx (useEffect([view]) zera isHeaderDocked), voltar à Home já rolada termina com isHeaderDocked === true e cleanup cancela rAF se desativar antes do frame", () => {
+    let topoDoMarcador = 300;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        if (this === paneEl) return { top: 80 } as DOMRect;
+        if (this === mainEl) return { top: 0 } as DOMRect;
+        return { top: topoDoMarcador } as DOMRect;
+      },
+    );
+
+    let proximoId = 1;
+    const quadros = new Map<number, FrameRequestCallback>();
+    const agendarRaf = vi
+      .spyOn(globalThis, "requestAnimationFrame")
+      .mockImplementation((cb: FrameRequestCallback) => {
+        const id = proximoId++;
+        quadros.set(id, cb);
+        return id;
+      });
+    const cancelarRaf = vi
+      .spyOn(globalThis, "cancelAnimationFrame")
+      .mockImplementation((id: number) => {
+        quadros.delete(id);
+      });
+
+    const executarQuadros = () => {
+      const pendentes = Array.from(quadros.entries());
+      quadros.clear();
+      act(() => {
+        for (const [, cb] of pendentes) cb(0);
+      });
+    };
+
+    function PaiComoApp({ view }: { view: "home" | "product" }) {
+      const [isHeaderDocked, setIsHeaderDocked] = useState(false);
+      // Espelha src/App.tsx:928-931: roda DEPOIS do useEffect do filho no mesmo commit.
+      useEffect(() => {
+        setIsHeaderDocked(false);
+      }, [view]);
+      return (
+        <div data-testid="pai-dock" data-docked={String(isHeaderDocked)}>
+          <HomeView
+            products={[produto("a")]}
+            favorites={[]}
+            onToggleFavorite={() => {}}
+            onProductClick={() => {}}
+            onNavigate={() => {}}
+            searchQuery=""
+            selectedCategory="Todas"
+            onCategoryChange={() => {}}
+            sortBy="default"
+            onSortByChange={() => {}}
+            onHeaderDockChange={setIsHeaderDocked}
+            isActive={view === "home"}
+          />
+        </div>
+      );
+    }
+
+    const estadoDocked = () =>
+      paneEl
+        .querySelector('[data-testid="pai-dock"]')
+        ?.getAttribute("data-docked");
+
+    act(() => {
+      raiz.render(<PaiComoApp view="home" />);
+    });
+    expect(estadoDocked()).toBe("false");
+
+    // Rola para baixo na Home -> header acoplado.
+    topoDoMarcador = 40;
+    act(() => {
+      paneEl.dispatchEvent(new Event("scroll"));
+    });
+    expect(estadoDocked()).toBe("true");
+
+    // Sai da Home para produto -> App zera isHeaderDocked.
+    act(() => {
+      raiz.render(<PaiComoApp view="product" />);
+    });
+    expect(estadoDocked()).toBe("false");
+
+    // Volta para a Home ainda rolada: App.useEffect([view]) sobrescreve para false
+    // no mesmo commit, mas o rAF agendado pelo HomeView resgata para true.
+    topoDoMarcador = 40;
+    act(() => {
+      raiz.render(<PaiComoApp view="home" />);
+    });
+    executarQuadros();
+    expect(estadoDocked()).toBe("true");
+
+    // Se sair da Home (ou desmontar) ANTES do rAF disparar, o cleanup cancela o rAF.
+    act(() => {
+      raiz.render(<PaiComoApp view="product" />);
+    });
+    agendarRaf.mockClear();
+    cancelarRaf.mockClear();
+
+    act(() => {
+      raiz.render(<PaiComoApp view="home" />);
+    });
+    expect(agendarRaf).toHaveBeenCalledTimes(1);
+    const idAgendado = agendarRaf.mock.results[0]?.value as number;
+    expect(quadros.has(idAgendado)).toBe(true);
+
+    act(() => {
+      raiz.render(<PaiComoApp view="product" />);
+    });
+    expect(cancelarRaf).toHaveBeenCalledWith(idAgendado);
+    expect(quadros.size).toBe(0);
+    expect(estadoDocked()).toBe("false");
   });
 
   it("sem .admin-tab-pane, mantém fallback para <main>", () => {
