@@ -217,17 +217,18 @@ describe("Avisar clientes — a conclusão só limpa a mensagem enviada", () => 
   });
 
   it("o sucesso do aviso sem aparelho também preserva o modelo novo", async () => {
+    const clienteId = "00000000-0000-4000-8000-000000000001";
     const aviso = adiada<{ error: null }>();
     contarAlcance.mockResolvedValue({ data: 0, error: null });
     registrarAviso.mockReturnValue(aviso.promessa);
     buscarAlvos.mockResolvedValue({ data: [], error: null });
-    await preparar("cliente-1");
+    await preparar(clienteId);
     await act(async () => botao("Enviar agora para").click());
     await confirmarEnvioSePerguntar();
     expect(registrarAviso).toHaveBeenCalledWith(
       expect.objectContaining({
         titulo: MODELOS_DE_CAMPANHA.auth.mensagem.title,
-        usuario_id: "cliente-1",
+        usuario_id: clienteId,
       }),
     );
     await act(async () => botao("Cupom de boas-vindas").click());

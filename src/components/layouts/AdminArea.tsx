@@ -3,6 +3,7 @@ import { LocalErrorBoundary } from "@/components/ui/custom/LocalErrorBoundary";
 import { NOMES_DO_PAINEL, type TelaDoPainel } from "@/config/nomes-do-painel";
 import { useDeferredRender } from "@/hooks/useDeferredRender";
 import { cn } from "@/lib/utils";
+import { uuidDeUsuarioValido } from "@/lib/uuid-valido";
 import type { View } from "@/types";
 import { PreloadedOrLazy, lazyWithPreload } from "@/utils/lazyWithPreload";
 import { AnimatePresence, motion } from "framer-motion";
@@ -933,7 +934,8 @@ export function AdminArea({
                           component={AdminPush}
                           props={{
                             onNavigate: onNavigate,
-                            targetUserId: selectedProductId || undefined,
+                            targetUserId:
+                              uuidDeUsuarioValido(selectedProductId),
                             onSetDirty: setDirtyPara("admin-push"),
                           }}
                         />
