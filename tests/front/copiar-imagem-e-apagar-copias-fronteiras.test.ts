@@ -88,6 +88,17 @@ describe("caminhoDaImagemDoProduto — fronteiras de URL e caminho", () => {
     expect(caminhoDaImagemDoProduto(`${BUCKET}pasta//abc.jpg`)).toBeNull();
     expect(caminhoDaImagemDoProduto(`${BUCKET}pasta/`)).toBeNull();
   });
+
+  it("bloqueia caracteres de controle (\\t, \\n, \\r, %00) que o parser WHATWG URL remove ou preserva", () => {
+    expect(caminhoDaImagemDoProduto(`${BUCKET}pasta/.\t./abc.jpg`)).toBeNull();
+    expect(
+      caminhoDaImagemDoProduto(`${BUCKET}pasta/%2\te%2e/abc.jpg`),
+    ).toBeNull();
+    expect(caminhoDaImagemDoProduto(`${BUCKET}pasta\n/abc.jpg`)).toBeNull();
+    expect(caminhoDaImagemDoProduto(`${BUCKET}pasta\r/abc.jpg`)).toBeNull();
+    expect(caminhoDaImagemDoProduto(`${BUCKET}pasta%00/abc.jpg`)).toBeNull();
+    expect(caminhoDaImagemDoProduto(`${BUCKET}abc.jpg%00`)).toBeNull();
+  });
 });
 
 describe("caminhoDaCopiaSemMarca — nomes sem extensão e pontos em pastas", () => {

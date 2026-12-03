@@ -22,10 +22,18 @@ import { gerarUuidV4 } from "./uuid-v4";
 const HOST_DO_SUPABASE = /^[a-z0-9-]+\.supabase\.co$/;
 const CAMINHO_PRODUTOS = "/storage/v1/object/public/products/";
 
+function temControleOuBarraInvertida(texto: string): boolean {
+  for (let i = 0; i < texto.length; i++) {
+    const code = texto.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f || code === 0x5c) return true;
+  }
+  return false;
+}
+
 /** Caminho do arquivo no bucket `products` atrás da URL — null se a URL
  * não tem arquivo nosso (placeholder, domínio externo, outro bucket). */
 export function caminhoDaImagemDoProduto(url: string): string | null {
-  if (!url || url.includes("\\")) return null;
+  if (!url || temControleOuBarraInvertida(url)) return null;
   if (url.includes("placehold.co") || url.includes("placeholder")) return null;
   if (/(?:\/)(?:\.|%2e){1,2}(?:\/|$)/i.test(url.split(/[?#]/)[0])) return null;
   let alvo: URL;
@@ -54,7 +62,7 @@ export function caminhoDaImagemDoProduto(url: string): string | null {
   }
   if (
     !caminho ||
-    caminho.includes("\\") ||
+    temControleOuBarraInvertida(caminho) ||
     caminho.split("/").some((seg) => seg === "" || seg === "." || seg === "..")
   ) {
     return null;
