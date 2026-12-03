@@ -8,11 +8,11 @@
  *
  *  - os scripts de scripts/publicacao tiram refs, alvos e nomes de segredo daqui
  *    (`refsPorProjeto`, `alvosDasAssinantes`);
- *  - nos workflows, o menu `projeto` (choice) é GERADO deste cadastro por
- *    scripts/frota/lojas-nos-workflows.cjs (o GitHub recusa no disparo um valor
- *    fora do menu) e, de novo, um passo antes de qualquer segredo roda
- *    `node scripts/frota/lojas.cjs validar "$PROJETO"` — recusa com "loja
- *    desconhecida" ANTES de qualquer segredo ser lido (só o último passo vê segredo);
+ *  - nos workflows, o input `projeto` (`type: string`, sem `options:` para
+ *    escalar a 300+ lojas sem estourar o limite de `choice` do GitHub Actions)
+ *    passa por validação de formato no 1º passo e, antes de qualquer segredo,
+ *    por `node scripts/frota/lojas.cjs validar "$PROJETO"` — recusa com "loja
+ *    desconhecida" tudo que não está neste cadastro (só o último passo vê segredo);
  *  - o NOME do segredo de cada loja mora em `segredoDoToken`, validado por regex;
  *    um segredo por loja, salvo o da org central do Supabase
  *    (scripts/frota/org-central.json), que toda loja assinante da org divide.

@@ -256,7 +256,7 @@ Deno.test("sem --aplicar: mostra o diff e o SQL e não escreve nenhum byte", asy
     assertStringIncludes(r.saida, "o workflow para com erro claro");
     assert(!r.saida.includes("criado UMA vez"), "dá o segredo como criado");
     assertStringIncludes(r.saida, `"${REF_NOVA}": {`);
-    assertStringIncludes(r.saida, `- ${NOVA}`);
+    assertStringIncludes(r.saida, `secrets.${SEGREDO_DA_ORG}`);
     assertStringIncludes(r.saida, "INSERT INTO public.frota_lojas");
     assertStringIncludes(r.saida, "ENSAIO");
     assertStringIncludes(r.saida, "--aplicar");
@@ -308,9 +308,16 @@ Deno.test("com --aplicar: a loja entra em lojas.json, canais e nos 8 workflows, 
     for (const nome of WORKFLOWS_POR_LOJA) {
       const texto = ler(raiz, `.github/workflows/${nome}`);
       const doc = parse(texto);
-      const opcoes = (doc.on ?? doc[true]).workflow_dispatch.inputs.projeto
-        .options;
-      assert(opcoes.includes(NOVA), `${nome}: a loja nova não está no menu`);
+      const projeto = (doc.on ?? doc[true]).workflow_dispatch.inputs.projeto;
+      assertEquals(projeto.type, "string", `${nome}: projeto deve ser string`);
+      assert(
+        !Object.hasOwn(projeto, "options"),
+        `${nome}: projeto com options`,
+      );
+      assert(
+        !texto.includes("LOJAS-OPCOES"),
+        `${nome}: ainda tem LOJAS-OPCOES`,
+      );
       assertStringIncludes(texto, `secrets.${SEGREDO_DA_ORG}`, nome);
       assert(!texto.includes(SEGREDO_DERIVADO), `${nome}: segredo derivado`);
       // o segredo da org entra com a guarda POSITIVA de tamanho fixo (o nome
@@ -449,7 +456,6 @@ Deno.test("as lojas que já existem ficam byte a byte iguais: o diff fora da loj
           novas.every(
             (l) =>
               l.includes(SEGREDO_DA_ORG) ||
-              l.trim() === `- ${NOVA}` ||
               (l.includes(GRUPO) && l.includes(`"${NOVA}":"${REF_NOVA}"`)),
           ),
         `${nome}: linhas novas inesperadas:\n${novas.join("\n")}`,
@@ -567,7 +573,7 @@ const ARGS_SEGUNDA = [
   "Loja da Bia",
 ];
 
-Deno.test("a SEGUNDA loja nova divide o segredo da org: não é recusada, o diff dos workflows é só o menu, e as lojas de antes seguem iguais", async () => {
+Deno.test("a SEGUNDA loja nova divide o segredo da org: não é recusada, os workflows ficam byte a byte iguais, e as lojas de antes seguem iguais", async () => {
   await noArvoreOriginal(async (raiz) => {
     const original = fotografia(raiz);
     const r1 = await cadastrar(raiz, [...ARGS_NOVA, "--aplicar"]);
@@ -606,25 +612,18 @@ Deno.test("a SEGUNDA loja nova divide o segredo da org: não é recusada, o diff
       );
     await passaNasGuardas(raiz);
 
-    // workflows: a segunda loja só entra no menu; nenhuma linha de segredo muda
+    // workflows: sem LOJAS-OPCOES e com o segredo da org de tamanho fixo, a
+    // segunda loja da org não muda NENHUM byte em nenhum dos 9 workflows
     for (const nome of WORKFLOWS_POR_LOJA) {
       const rel = `.github/workflows/${nome}`;
-      const a = depois1[rel].split("\n");
-      const n = depois2[rel].split("\n");
-      const novas = n.filter((l) => !a.includes(l));
-      assert(
-        novas.length >= 1 && novas.every((l) => l.trim() === `- ${SEGUNDA}`),
-        `${nome}: linhas novas inesperadas:\n${novas.join("\n")}`,
-      );
       assertEquals(
-        a.filter((l) => !n.includes(l)),
-        [],
-        `${nome}: linhas sumiram`,
+        depois2[rel],
+        depois1[rel],
+        `${nome}: workflow não deve mudar ao cadastrar a 2ª loja da org`,
       );
-      // UMA linha do segredo da org por bloco, a mesma com 1 ou 2 lojas
       const linhasDaOrg = (ls: string[]) =>
         ls.filter((l) => l.includes(SEGREDO_DA_ORG));
-      assertEquals(linhasDaOrg(n), linhasDaOrg(a), nome);
+      assert(linhasDaOrg(depois2[rel].split("\n")).length >= 1, nome);
     }
 
     // e a segunda rodada da segunda loja não muda nada
@@ -907,8 +906,13 @@ Deno.test("recusa quando os workflows já estão fora de sincronia com lojas.jso
   await noArvoreOriginal(async (raiz) => {
     const rel = ".github/workflows/medir-auth-da-loja.yml";
     const texto = ler(raiz, rel);
-    const torto = texto.replace("          - savy\n", "");
-    assert(torto !== texto, "fixture: a linha do menu da savy não foi achada");
+    const linhaSavy =
+      "          SUPABASE_ACCESS_TOKEN_SAVY: ${{ inputs.projeto == 'savy' && secrets.SUPABASE_ACCESS_TOKEN_SAVY || '' }}\n";
+    const torto = texto.replace(linhaSavy, "");
+    assert(
+      torto !== texto,
+      "fixture: a linha de segredo da savy não foi achada",
+    );
     Deno.writeTextFileSync(join(raiz, rel), torto);
     const antes = fotografia(raiz);
     const r = await cadastrar(raiz, [...ARGS_NOVA, "--aplicar"]);
@@ -1113,7 +1117,11 @@ Deno.test("CRLF é preservado nos dois cadastros e nos workflows", async () => {
     assertEquals(r.codigo, 0, r.saida);
     for (const rel of crlf) {
       const t = ler(raiz, rel);
-      assertStringIncludes(t, NOVA, rel);
+      assertStringIncludes(
+        t,
+        rel.endsWith(".yml") ? SEGREDO_DA_ORG : NOVA,
+        rel,
+      );
       assert(!/[^\r]\n/.test(t), `${rel}: LF solto depois do cadastro`);
     }
     assertStringIncludes(

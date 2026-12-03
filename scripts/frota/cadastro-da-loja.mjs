@@ -9,7 +9,7 @@
  *      mesmo para toda loja nova (A9 do plano da org central, 01/12/2026; o
  *      SUPABASE_ACCESS_TOKEN_<SLUG> de antes estourava o teto de 100 segredos
  *      do repositório), functionsNomeadas true: decisão S2 do L4b);
- *   2. .github/workflows/*.yml — os blocos LOJAS-SEGREDO*, LOJAS-OPCOES* e
+ *   2. .github/workflows/*.yml — os blocos LOJAS-SEGREDO* e
  *      LOJAS-GRUPO-DO-BANCO, regravados pelo GERADOR
  *      (scripts/frota/lojas-nos-workflows.cjs), nunca à mão;
  *   3. scripts/frota/canais-de-backend.json — o canal da loja, com a MESMA

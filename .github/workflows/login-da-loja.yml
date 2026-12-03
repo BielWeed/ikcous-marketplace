@@ -11,9 +11,8 @@
 # (ou não tinha nada a gravar), mesmo com veredito NAO na loja recém-nascida,
 # que ainda não tem o Gmail.
 #
-# PROJETO: menu fechado GERADO de scripts/frota/lojas.json (só assinantes) e
-# validado de novo contra ele antes do passo com segredo. O ref é resolvido
-# dentro do script; nunca texto livre.
+# PROJETO: chave de loja assinante (string) validada contra scripts/frota/lojas.json
+# antes do passo com segredo. O ref é resolvido dentro do script; nunca ref livre.
 # CREDENCIAL: nenhuma nova; cada loja vê SÓ o seu segredo de gestão, só no
 # último passo; 401/403 PARAM sem tentar outro.
 # DESFAZER: o log de `acertar` imprime os valores de ANTES (não secretos); o
@@ -31,15 +30,10 @@ on:
   workflow_dispatch:
     inputs:
       projeto:
-        description: "Loja: o nome EXATO de uma loja assinante de scripts/frota/lojas.json (nunca um ref livre); loja desconhecida é recusada antes de qualquer segredo"
+        description: "Chave de loja assinante em scripts/frota/lojas.json (ex.: ikcous-publicada, savy); loja desconhecida ou nao assinante e recusada antes de qualquer segredo"
         required: true
-        type: choice
+        type: string
         default: ikcous-publicada
-        options:
-          # LOJAS-OPCOES-ASSINANTES-INICIO (gerado de scripts/frota/lojas.json por scripts/frota/lojas-nos-workflows.cjs --escrever; nao editar a mao)
-          - ikcous-publicada
-          - savy
-          # LOJAS-OPCOES-ASSINANTES-FIM
       acao:
         description: "conferir (só leitura; verde só com SIM) ou acertar (site_url, lista de endereços e limite de e-mails; depois confere)"
         required: true
