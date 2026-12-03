@@ -244,7 +244,11 @@ export function useCoupons(autoFetch = false, sondarAlcance = false) {
         setErroDaListagem(null);
         return formattedCoupons;
       } catch (error) {
-        if (rodada !== rodadaRef.current) return null;
+        if (
+          rodada !== rodadaRef.current ||
+          geracao !== lerGeracaoDosCachesDeAdmin()
+        )
+          return null;
         console.error("Error fetching coupons:", error);
         setErroDaListagem(
           "Não conseguimos carregar os cupons agora. Seus cupons não sumiram.",
@@ -271,6 +275,12 @@ export function useCoupons(autoFetch = false, sondarAlcance = false) {
       fetchCoupons();
     }
   }, [fetchCoupons, autoFetch]);
+
+  useEffect(() => {
+    return () => {
+      rodadaRef.current += 1;
+    };
+  }, []);
 
   useEffect(() => {
     if (!sondarAlcance) return;

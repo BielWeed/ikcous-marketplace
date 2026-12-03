@@ -118,6 +118,7 @@ describe("Paginação defensiva de cupons (Escala 300)", () => {
     host.remove();
     cache.limparCachesDeAdmin();
     vi.restoreAllMocks();
+    vi.useRealTimers();
   });
 
   it("useCoupons busca todas as páginas (500 + 120 = 620 itens) com desempate por id", async () => {
@@ -308,5 +309,170 @@ describe("Paginação defensiva de cupons (Escala 300)", () => {
 
     expect(h.chamadas).toHaveLength(1);
     expect(cache.cachedCouponsData).toBeNull();
+  });
+
+  it("desmontar com página 1 em voo interrompe antes da página 2 e suprime toast tardio na rejeição", async () => {
+    let resolverPagina1!: (valor: RespostaPagina) => void;
+    let rejeitarPagina1!: (motivo: unknown) => void;
+    const p1Resolve = new Promise<RespostaPagina>((resolve) => {
+      resolverPagina1 = resolve;
+    });
+    const p1Reject = new Promise<RespostaPagina>((_resolve, reject) => {
+      rejeitarPagina1 = reject;
+    });
+
+    h.responder
+      .mockReturnValueOnce(p1Resolve)
+      .mockResolvedValueOnce({ data: gerarCupons(10, 501), error: null });
+
+    let leitura1!: Promise<void>;
+    await act(async () => {
+      leitura1 = hook.refreshCoupons();
+    });
+    act(() => raiz.unmount());
+    await act(async () => {
+      resolverPagina1({ data: gerarCupons(500, 1), error: null });
+      await leitura1;
+    });
+
+    expect(h.chamadas).toHaveLength(1);
+    expect(cache.cachedCouponsData).toBeNull();
+    expect(toast.error).not.toHaveBeenCalled();
+
+    // Remonta e valida também o caminho de rejeição após unmount
+    h.chamadas.length = 0;
+    h.responder.mockReset().mockReturnValueOnce(p1Reject);
+    raiz = createRoot(host);
+    await act(async () => {
+      raiz.render(<Sonda />);
+    });
+
+    let leitura2!: Promise<void>;
+    await act(async () => {
+      leitura2 = hook.refreshCoupons();
+    });
+    act(() => raiz.unmount());
+    await act(async () => {
+      rejeitarPagina1(new Error("rede caiu após unmount"));
+      await leitura2;
+    });
+
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("limparCachesDeAdmin com página 1 em voo suprime toast.error se a página 1 rejeitar", async () => {
+    let rejeitarPagina1!: (motivo: unknown) => void;
+    const p1 = new Promise<RespostaPagina>((_resolve, reject) => {
+      rejeitarPagina1 = reject;
+    });
+    h.responder.mockReturnValueOnce(p1);
+
+    let leitura!: Promise<void>;
+    await act(async () => {
+      leitura = hook.refreshCoupons();
+    });
+    cache.limparCachesDeAdmin();
+    await act(async () => {
+      rejeitarPagina1(new Error("sessão encerrada"));
+      await leitura;
+    });
+
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(hook.erroDaListagem).toBeNull();
+  });
+
+  it("aguardarComPrazo vencendo aos 12 s interrompe lerCuponsEmPaginas antes da página 2", async () => {
+    vi.useFakeTimers();
+    let resolverPagina1!: (valor: RespostaPagina) => void;
+    const p1 = new Promise<RespostaPagina>((resolve) => {
+      resolverPagina1 = resolve;
+    });
+    h.responder
+      .mockReturnValueOnce(p1)
+      .mockResolvedValueOnce({ data: gerarCupons(10, 501), error: null });
+
+    let leitura!: Promise<void>;
+    await act(async () => {
+      leitura = hook.refreshCoupons();
+    });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(12_000);
+      await leitura;
+    });
+
+    expect(toast.error).toHaveBeenCalledTimes(1);
+    expect(hook.erroDaListagem).not.toBeNull();
+
+    // Página 1 resolve tarde (500 itens): encerrado = true impede página 2
+    await act(async () => {
+      resolverPagina1({ data: gerarCupons(500, 1), error: null });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(h.chamadas).toHaveLength(1);
+    expect(cache.cachedCouponsData).toBeNull();
+  });
+
+  it("nova chamada refreshCoupons() interrompe a paginação da rodada anterior antes da página 2", async () => {
+    let resolverAntiga!: (valor: RespostaPagina) => void;
+    const pAntiga = new Promise<RespostaPagina>((resolve) => {
+      resolverAntiga = resolve;
+    });
+    const cupomAtual = gerarCupons(1, 900);
+    h.responder
+      .mockReturnValueOnce(pAntiga)
+      .mockResolvedValueOnce({ data: cupomAtual, error: null })
+      .mockResolvedValueOnce({ data: gerarCupons(10, 501), error: null });
+
+    let rodadaAntiga!: Promise<void>;
+    await act(async () => {
+      rodadaAntiga = hook.refreshCoupons();
+    });
+    await act(async () => {
+      await hook.refreshCoupons();
+    });
+    await act(async () => {
+      resolverAntiga({ data: gerarCupons(500, 1), error: null });
+      await rodadaAntiga;
+    });
+
+    expect(h.chamadas).toHaveLength(2);
+    expect(hook.coupons).toHaveLength(1);
+    expect(hook.coupons[0].id).toBe("cupom-00900");
+    expect(cache.cachedCouponsData).toHaveLength(1);
+    expect(cache.cachedCouponsData?.[0].id).toBe("cupom-00900");
+  });
+
+  it("duas chamadas concorrentes a prefetchCouponsData na mesma geração compartilham leitura e nova após limparCachesDeAdmin inicia outra", async () => {
+    let resolverPagina1!: (valor: RespostaPagina) => void;
+    const p1 = new Promise<RespostaPagina>((resolve) => {
+      resolverPagina1 = resolve;
+    });
+    const cupomPosLimpeza = gerarCupons(1, 777);
+    h.responder
+      .mockReturnValueOnce(p1)
+      .mockResolvedValueOnce({ data: gerarCupons(120, 501), error: null })
+      .mockResolvedValueOnce({ data: cupomPosLimpeza, error: null });
+
+    const promessaA = cache.prefetchCouponsData();
+    const promessaB = cache.prefetchCouponsData();
+
+    expect(promessaB).toBe(promessaA);
+    expect(h.chamadas).toHaveLength(1);
+
+    resolverPagina1({ data: gerarCupons(500, 1), error: null });
+    await Promise.all([promessaA, promessaB]);
+
+    expect(h.chamadas).toHaveLength(2);
+    expect(cache.cachedCouponsData).toHaveLength(620);
+
+    cache.limparCachesDeAdmin();
+    await cache.prefetchCouponsData();
+
+    expect(h.chamadas).toHaveLength(3);
+    expect(cache.cachedCouponsData).toHaveLength(1);
+    expect(cache.cachedCouponsData?.[0].id).toBe("cupom-00777");
   });
 });
