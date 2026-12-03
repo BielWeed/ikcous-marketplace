@@ -687,4 +687,128 @@ describe("T28-01 — canais em background (main.tsx) preservam o veto completo",
 
     desinstalar();
   });
+
+  it("vite:preloadError em tela de compra/PIX pendente NÃO rouba a chave do GlobalErrorBoundary (T28-01)", async () => {
+    const sw = instalarSw({ comWaiting: true });
+    definirAvaliadorDeMomentoSeguro(() => false);
+    guardarPedidoPendenteDoCheckout("u1", UUID_PEDIDO_PIX);
+    const desinstalar = instalarCanaisDeErroChunk();
+    const chaveAtiva = `${CHAVE_RECUPERACAO_CHUNK}:${VERSAO_FALLBACK_DO_APP}`;
+
+    try {
+      const evento = new Event("vite:preloadError", {
+        cancelable: true,
+      }) as Event & { payload?: unknown };
+      evento.payload = new Error(
+        "Failed to fetch dynamically imported module: http://x/assets/Checkout-abc.js",
+      );
+      window.dispatchEvent(evento);
+
+      expect(evento.defaultPrevented).toBe(false);
+      expect(haRecargaPendente()).toBe(true);
+      expect(localStorage.getItem(chaveAtiva)).toBeNull();
+      expect(sw.postMessage).not.toHaveBeenCalled();
+
+      // 1 ms depois o erro relançado pelo Vite alcança o GlobalErrorBoundary.
+      await act(async () => {
+        raiz.render(
+          <GlobalErrorBoundary>
+            <BombaChunk />
+          </GlobalErrorBoundary>,
+        );
+      });
+      await descarregarMicrotarefas();
+
+      expect(sw.postMessage).toHaveBeenCalledWith({ type: "SKIP_WAITING" });
+      expect(reloadEspiao).toHaveBeenCalledTimes(1);
+      expect(localStorage.getItem("pwa_reload_reason")).toBe(
+        "recuperacao-erro-modulo",
+      );
+      expect(localStorage.getItem("pwa_forensics")).toBeNull();
+    } finally {
+      desinstalar();
+    }
+  });
+
+  it("<link> de /assets/ em erro na tela de compra NÃO rouba a chave do GlobalErrorBoundary (T28-01)", async () => {
+    const sw = instalarSw({ comWaiting: true });
+    definirAvaliadorDeMomentoSeguro(() => false);
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: {
+        origin: "http://localhost:3000",
+        href: "http://localhost:3000/checkout?source=pwa",
+        pathname: "/checkout",
+        search: "?source=pwa",
+        reload: reloadEspiao,
+        replace: replaceEspiao,
+      },
+    });
+    const desinstalar = instalarCanaisDeErroChunk();
+    const chaveAtiva = `${CHAVE_RECUPERACAO_CHUNK}:${VERSAO_FALLBACK_DO_APP}`;
+    const link = document.createElement("link");
+    link.setAttribute("rel", "stylesheet");
+    link.setAttribute("href", "/assets/Checkout-abc.css");
+    document.head.appendChild(link);
+
+    try {
+      link.dispatchEvent(new Event("error", { bubbles: false }));
+
+      expect(haRecargaPendente()).toBe(true);
+      expect(localStorage.getItem(chaveAtiva)).toBeNull();
+      expect(sw.postMessage).not.toHaveBeenCalled();
+
+      await act(async () => {
+        raiz.render(
+          <GlobalErrorBoundary>
+            <BombaChunk />
+          </GlobalErrorBoundary>,
+        );
+      });
+      await descarregarMicrotarefas();
+
+      expect(sw.postMessage).toHaveBeenCalledWith({ type: "SKIP_WAITING" });
+      expect(reloadEspiao).toHaveBeenCalledTimes(1);
+      expect(localStorage.getItem("pwa_reload_reason")).toBe(
+        "recuperacao-erro-modulo",
+      );
+    } finally {
+      link.remove();
+      desinstalar();
+    }
+  });
+
+  it("vite:preloadError + GlobalErrorBoundary COM operação sensível em voo continua bloqueando SKIP_WAITING e reload", async () => {
+    const sw = instalarSw({ comWaiting: true });
+    definirAvaliadorDeMomentoSeguro(() => false);
+    desmarcarOperacao = marcarOperacaoSensivel("envio-de-pedido");
+    const desinstalar = instalarCanaisDeErroChunk();
+
+    try {
+      const evento = new Event("vite:preloadError", {
+        cancelable: true,
+      }) as Event & { payload?: unknown };
+      evento.payload = new Error(
+        "Failed to fetch dynamically imported module: http://x/assets/Checkout-abc.js",
+      );
+      window.dispatchEvent(evento);
+
+      expect(evento.defaultPrevented).toBe(false);
+      expect(haRecargaPendente()).toBe(true);
+
+      await act(async () => {
+        raiz.render(
+          <GlobalErrorBoundary>
+            <BombaChunk />
+          </GlobalErrorBoundary>,
+        );
+      });
+      await descarregarMicrotarefas();
+
+      expect(sw.postMessage).not.toHaveBeenCalled();
+      expect(reloadEspiao).not.toHaveBeenCalled();
+    } finally {
+      desinstalar();
+    }
+  });
 });

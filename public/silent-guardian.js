@@ -124,15 +124,18 @@
       }
 
       swAtivo = sw;
+      // Arma o teto de segurança ANTES de getRegistration(): se o subsistema
+      // de SW travar e a Promise nunca resolver, o botão não morre em PWA.
+      prazo = setTimeout(recarregarUmaVez, 1200);
       try {
         Promise.resolve(sw.getRegistration())
           .then((reg) => {
+            if (recarregou) return;
             const waiting = reg?.waiting;
             if (!waiting || typeof waiting.postMessage !== "function") {
               recarregarUmaVez();
               return;
             }
-            prazo = setTimeout(recarregarUmaVez, 1200);
             if (typeof sw.addEventListener === "function") {
               try {
                 sw.addEventListener("controllerchange", aoAssumir, {

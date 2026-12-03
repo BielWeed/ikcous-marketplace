@@ -17,6 +17,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  haRecargaPendente,
+  limparRecargaPendente,
+} from "@/lib/atualizacao/recarga-pendente";
+import { definirAvaliadorDeMomentoSeguro } from "@/lib/atualizacao/veto-de-recarga";
+import {
   CHAVE_RECUPERACAO_CHUNK,
   JANELA_RECUPERACAO_CHUNK_MS,
   instalarCanaisDeErroChunk,
@@ -150,9 +155,13 @@ beforeEach(() => {
   );
   vi.spyOn(console, "warn").mockImplementation(() => {});
   vi.spyOn(console, "error").mockImplementation(() => {});
+  definirAvaliadorDeMomentoSeguro(null);
+  limparRecargaPendente();
 });
 
 afterEach(() => {
+  definirAvaliadorDeMomentoSeguro(null);
+  limparRecargaPendente();
   document.head.innerHTML = "";
   document.body.innerHTML = "";
   vi.useRealTimers();
@@ -472,6 +481,59 @@ describe("instalarCanaisDeErroChunk — dois canais globais, uma chave", () => {
     expect(reloadEspiao).toHaveBeenCalledTimes(1);
     desinstalar();
   });
+
+  it("<link> e <script> de /assets/ OFFLINE não gravam CHAVE_ATIVA, não marcam recargaPendente e não recarregam", async () => {
+    Object.defineProperty(navigator, "onLine", {
+      configurable: true,
+      value: false,
+    });
+    const desinstalar = instalarCanaisDeErroChunk();
+
+    const script = document.createElement("script");
+    script.setAttribute("src", "/assets/foo-123.js");
+    despacharErroDeElemento(script);
+
+    const link = document.createElement("link");
+    link.setAttribute("rel", "stylesheet");
+    link.setAttribute("href", "/assets/bar-456.css");
+    despacharErroDeElemento(link);
+    await drenarTarefas();
+
+    expect(reloadEspiao).not.toHaveBeenCalled();
+    expect(localStorage.getItem(CHAVE_ATIVA)).toBeNull();
+    expect(haRecargaPendente()).toBe(false);
+    desinstalar();
+  });
+
+  it.each(["script", "link", "vite:preloadError"] as const)(
+    "canal '%s' sob veto T28-01 marca recargaPendente SEM consumir CHAVE_ATIVA",
+    async (canal) => {
+      definirAvaliadorDeMomentoSeguro(() => false);
+      const desinstalar = instalarCanaisDeErroChunk();
+
+      if (canal === "script") {
+        const script = document.createElement("script");
+        script.setAttribute("src", "/assets/foo-123.js");
+        despacharErroDeElemento(script);
+      } else if (canal === "link") {
+        const link = document.createElement("link");
+        link.setAttribute("rel", "modulepreload");
+        link.setAttribute("href", "/assets/bar-456.js");
+        despacharErroDeElemento(link);
+      } else {
+        const evento = despacharPreloadError(
+          new Error("Unable to preload CSS for /assets/Checkout-abc.css"),
+        );
+        expect(evento.defaultPrevented).toBe(false);
+      }
+      await drenarTarefas();
+
+      expect(reloadEspiao).not.toHaveBeenCalled();
+      expect(haRecargaPendente()).toBe(true);
+      expect(localStorage.getItem(CHAVE_ATIVA)).toBeNull();
+      desinstalar();
+    },
+  );
 });
 
 describe("recuperarPulsoPerdido — o sentinela subordinado à chave única", () => {

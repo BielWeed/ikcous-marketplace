@@ -917,6 +917,14 @@ function ehErroDeRecursoAsset(alvo: EventTarget | null): boolean {
  * 'unhandledrejection' (import() dinâmico fora do render) e
  * 'vite:preloadError' (sem preventDefault cego). Devolve o desinstalador. */
 export function instalarCanaisDeErroChunk(): () => void {
+  const engajarCanalGlobal = () => {
+    if (!leOnLine()) return;
+    if (!momentoSeguroAgora()) {
+      marcarRecargaPendente();
+      return;
+    }
+    void executarRecuperacaoChunk(reportarErroChunk());
+  };
   const aoErro = (evento: Event) => {
     const mensagem =
       "message" in evento && typeof evento.message === "string"
@@ -925,12 +933,12 @@ export function instalarCanaisDeErroChunk(): () => void {
     if (!ehErroDeChunk(mensagem) && !ehErroDeRecursoAsset(evento.target)) {
       return;
     }
-    void executarRecuperacaoChunk(reportarErroChunk());
+    engajarCanalGlobal();
   };
   const naRejeicao = (evento: PromiseRejectionEvent) => {
     const mensagem = extrairMensagemDeErro(evento.reason);
     if (!ehErroDeChunk(mensagem)) return;
-    void executarRecuperacaoChunk(reportarErroChunk());
+    engajarCanalGlobal();
   };
   const noPreloadError = (evento: Event) => {
     const payload: unknown = (evento as { payload?: unknown }).payload;
@@ -939,7 +947,7 @@ export function instalarCanaisDeErroChunk(): () => void {
     // NUNCA chamar evento.preventDefault() cegamente: quando offline ou com
     // cota esgotada, o erro precisa propagar até LocalErrorBoundary /
     // GlobalErrorBoundary em vez de silenciar o import.
-    void executarRecuperacaoChunk(reportarErroChunk());
+    engajarCanalGlobal();
   };
   window.addEventListener("error", aoErro, true);
   window.addEventListener("unhandledrejection", naRejeicao);

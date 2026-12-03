@@ -555,4 +555,65 @@ describe("silent-guardian.js — app que não abre mostra aviso e botão em vez 
     vi.advanceTimersByTime(5_000);
     expect(recarregar).toHaveBeenCalledTimes(1);
   });
+
+  it("getRegistration() pendente para sempre + clique (e cliques extras) recarrega após 1200 ms exatamente 1 vez", () => {
+    const getRegistration = vi.fn(() => new Promise(() => {}));
+    instalarServiceWorker({ getRegistration });
+
+    rodarGuardian();
+    falharScriptPrincipal();
+
+    const botao = botaoTentarDeNovo();
+    botao?.click();
+    botao?.click();
+    botao?.click();
+
+    // 1 chamada na atualização passiva + 1 chamada no primeiro clique.
+    expect(getRegistration).toHaveBeenCalledTimes(2);
+    vi.advanceTimersByTime(1_199);
+    expect(recarregar).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(1);
+    expect(recarregar).toHaveBeenCalledTimes(1);
+
+    vi.advanceTimersByTime(5_000);
+    expect(recarregar).toHaveBeenCalledTimes(1);
+  });
+
+  it("getRegistration() que resolve COM waiting depois do prazo de 1200 ms não envia SKIP_WAITING nem recarrega 2x", async () => {
+    const postMessage = vi.fn();
+    const addEventListener = vi.fn();
+    let resolverClique!: (valor: unknown) => void;
+    const promessaClique = new Promise((resolve) => {
+      resolverClique = resolve;
+    });
+    const getRegistration = vi
+      .fn()
+      .mockResolvedValueOnce({ update: vi.fn().mockResolvedValue(undefined) })
+      .mockReturnValueOnce(promessaClique);
+
+    instalarServiceWorker({
+      getRegistration,
+      addEventListener,
+      removeEventListener: vi.fn(),
+    });
+
+    rodarGuardian();
+    falharScriptPrincipal();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    botaoTentarDeNovo()?.click();
+    vi.advanceTimersByTime(1_200);
+    expect(recarregar).toHaveBeenCalledTimes(1);
+
+    // O registro chega tarde, depois que o fallback já recarregou.
+    resolverClique({ waiting: { postMessage } });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(postMessage).not.toHaveBeenCalled();
+    expect(addEventListener).not.toHaveBeenCalled();
+    expect(recarregar).toHaveBeenCalledTimes(1);
+  });
 });
