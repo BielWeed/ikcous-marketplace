@@ -22,6 +22,18 @@ const UA_ROBO = "WhatsApp/2.23.20.0 A";
 const UA_NAVEGADOR =
   "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36";
 const UA_WHATSAPP_EMBUTIDO = `${UA_NAVEGADOR} WhatsApp/2.23.20.0`;
+const ID_PRODUTO = "11111111-1111-4111-8111-111111111111";
+const ID_PRODUTO_ALIAS = "99999999-9999-4999-8999-999999999999";
+
+function uuidDe(chave: string): string {
+  const hex = Array.from(chave, (c) =>
+    c.charCodeAt(0).toString(16).padStart(2, "0"),
+  )
+    .join("")
+    .padEnd(32, "0")
+    .slice(0, 32);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+}
 
 // `vi.stubEnv`/`vi.unstubAllEnvs` — mesma convenção do resto do repo
 // (`tests/front/env-publishable-key-com-fallback-para-legada.test.ts` etc.)
@@ -258,7 +270,7 @@ function origemDe(chave: string): string {
   return `https://${`projeto${chave}`.padEnd(20, "a").slice(0, 20)}.supabase.co`;
 }
 
-function robo(host: string, caminho = "/product-detail?id=1") {
+function robo(host: string, caminho = `/product-detail?id=${ID_PRODUTO}`) {
   return new Request(`https://${host}${caminho}`, {
     headers: { "user-agent": UA_ROBO },
   });
@@ -314,7 +326,7 @@ describe("middleware — o ramo de robô nunca pula decidirConcordancia (achado 
     }) as typeof fetch;
 
     const request = new Request(
-      "https://loja-a-central.exemplo/product-detail?id=1",
+      `https://loja-a-central.exemplo/product-detail?id=${ID_PRODUTO}`,
       { headers: { "user-agent": UA_ROBO } },
     );
 
@@ -389,9 +401,12 @@ describe("middleware — o ramo de robô nunca pula decidirConcordancia (achado 
     const respNavegador = await comProcessEnv(env, () =>
       comFetch(fetchDuble, () =>
         middleware(
-          new Request("https://loja-a-central-2.exemplo/product-detail?id=1", {
-            headers: { "user-agent": UA_NAVEGADOR },
-          }),
+          new Request(
+            `https://loja-a-central-2.exemplo/product-detail?id=${ID_PRODUTO}`,
+            {
+              headers: { "user-agent": UA_NAVEGADOR },
+            },
+          ),
         ),
       ),
     );
@@ -401,9 +416,12 @@ describe("middleware — o ramo de robô nunca pula decidirConcordancia (achado 
     const respRobo = await comProcessEnv(env, () =>
       comFetch(fetchDuble, () =>
         middleware(
-          new Request("https://loja-a-central-2.exemplo/product-detail?id=1", {
-            headers: { "user-agent": UA_ROBO },
-          }),
+          new Request(
+            `https://loja-a-central-2.exemplo/product-detail?id=${ID_PRODUTO}`,
+            {
+              headers: { "user-agent": UA_ROBO },
+            },
+          ),
         ),
       ),
     );
@@ -445,9 +463,12 @@ describe("middleware — o ramo de robô nunca pula decidirConcordancia (achado 
       () =>
         comFetch(fetchDuble, () =>
           middleware(
-            new Request("https://loja-projeto.exemplo/product-detail?id=1", {
-              headers: { "user-agent": UA_ROBO },
-            }),
+            new Request(
+              `https://loja-projeto.exemplo/product-detail?id=${ID_PRODUTO}`,
+              {
+                headers: { "user-agent": UA_ROBO },
+              },
+            ),
           ),
         ),
     );
@@ -756,7 +777,7 @@ describe("middleware — o ramo de robô nunca pula decidirConcordancia (achado 
     const navegador = await comProcessEnv(ENV_FROTA, () =>
       comFetch(fetchDuble, () =>
         middleware(
-          new Request(`https://${host}/product-detail?id=1`, {
+          new Request(`https://${host}/product-detail?id=${ID_PRODUTO}`, {
             headers: { "user-agent": UA_NAVEGADOR },
           }),
         ),
@@ -836,7 +857,7 @@ describe("middleware — o ramo de robô nunca pula decidirConcordancia (achado 
       const resp = await comProcessEnv(ENV_FROTA, () =>
         comFetch(fetchDuble, () =>
           middleware(
-            new Request(`https://${host}${caminho}?id=1`, {
+            new Request(`https://${host}${caminho}?id=${ID_PRODUTO}`, {
               headers: { "user-agent": ua, ...secFetch },
             }),
           ),
@@ -910,9 +931,12 @@ describe("middleware — o ramo de robô nunca pula decidirConcordancia (achado 
       () =>
         comFetch(fetchDuble, () =>
           middleware(
-            new Request("https://loja-com-ponto.exemplo./product-detail?id=1", {
-              headers: { "user-agent": UA_ROBO },
-            }),
+            new Request(
+              `https://loja-com-ponto.exemplo./product-detail?id=${ID_PRODUTO}`,
+              {
+                headers: { "user-agent": UA_ROBO },
+              },
+            ),
           ),
         ),
     );
@@ -966,7 +990,7 @@ describe("middleware — o ramo de robô nunca pula decidirConcordancia (achado 
         comFetch(fetchDuble, () =>
           middleware(
             new Request(
-              "https://ickous-marketplace-git-main-abc.vercel.app/product-detail?id=9",
+              `https://ickous-marketplace-git-main-abc.vercel.app/product-detail?id=${ID_PRODUTO_ALIAS}`,
               { headers: { "user-agent": UA_ROBO } },
             ),
           ),
@@ -974,7 +998,7 @@ describe("middleware — o ramo de robô nunca pula decidirConcordancia (achado 
     );
     expect(resp.status).toBe(308);
     expect(resp.headers.get("location")).toBe(
-      "https://ickous-marketplace.vercel.app/product-detail?id=9",
+      `https://ickous-marketplace.vercel.app/product-detail?id=${ID_PRODUTO_ALIAS}`,
     );
     expect(resp.headers.get("cache-control")).toBe("no-store");
     expect(resp.headers.get("x-ikcous-porteiro")).toBe("encaminha");
@@ -1035,7 +1059,7 @@ describe("middleware — o ramo de robô nunca pula decidirConcordancia (achado 
         comFetch(fetchDuble, () =>
           middleware(
             new Request(
-              "https://loja-com-storename.exemplo/product-detail?id=1",
+              `https://loja-com-storename.exemplo/product-detail?id=${ID_PRODUTO}`,
               { headers: { "user-agent": UA_ROBO } },
             ),
           ),
@@ -1098,9 +1122,12 @@ describe("middleware — o ramo de robô nunca pula decidirConcordancia (achado 
       () =>
         comFetch(fetchDuble, () =>
           middleware(
-            new Request("https://loja-hostil.exemplo/product-detail?id=1", {
-              headers: { "user-agent": UA_ROBO },
-            }),
+            new Request(
+              `https://loja-hostil.exemplo/product-detail?id=${ID_PRODUTO}`,
+              {
+                headers: { "user-agent": UA_ROBO },
+              },
+            ),
           ),
         ),
     );
@@ -1159,9 +1186,12 @@ describe("middleware — o ramo de robô nunca pula decidirConcordancia (achado 
       () =>
         comFetch(fetchDuble, () =>
           middleware(
-            new Request("https://loja-sem-foto.exemplo/product-detail?id=1", {
-              headers: { "user-agent": UA_ROBO },
-            }),
+            new Request(
+              `https://loja-sem-foto.exemplo/product-detail?id=${ID_PRODUTO}`,
+              {
+                headers: { "user-agent": UA_ROBO },
+              },
+            ),
           ),
         ),
     );
@@ -1212,9 +1242,12 @@ describe("middleware — prévia do link: descrição resumida e preço com pont
       () =>
         comFetch(fetchDuble, () =>
           middleware(
-            new Request("https://loja-resumo.exemplo/product-detail?id=1", {
-              headers: { "user-agent": UA_ROBO },
-            }),
+            new Request(
+              `https://loja-resumo.exemplo/product-detail?id=${ID_PRODUTO}`,
+              {
+                headers: { "user-agent": UA_ROBO },
+              },
+            ),
           ),
         ),
     );
@@ -1337,7 +1370,7 @@ describe("middleware — prévia do link: preço de vitrine (menor preço das va
             aoPerguntar?.(requestUrl(input));
             return fetchDuble(input, init);
           }) as typeof fetch,
-          () => middleware(robo(host, `/product-detail?id=${chave}`)),
+          () => middleware(robo(host, `/product-detail?id=${uuidDe(chave)}`)),
         ),
       );
       expect(resp.status).toBe(200);
@@ -1368,7 +1401,9 @@ describe("middleware — prévia do link: preço de vitrine (menor preço das va
     const dasVariacoes = perguntas.find(
       (u) => u.pathname === "/rest/v1/product_variants",
     );
-    expect(dasVariacoes?.searchParams.get("product_id")).toBe("eq.p40g90");
+    expect(dasVariacoes?.searchParams.get("product_id")).toBe(
+      `eq.${uuidDe("p40g90")}`,
+    );
     expect(dasVariacoes?.searchParams.get("select")).toBe(
       "name,active,stock_increment,price_override",
     );
@@ -1722,7 +1757,7 @@ describe("middleware — endurecimento da prévia de produto (Bloco A ponto 2 + 
       },
       () =>
         comFetch(espiao, () =>
-          middleware(robo(host, "/product-detail?id=item-nao-uuid")),
+          middleware(robo(host, `/product-detail?id=${ID_PRODUTO}`)),
         ),
     );
     expect(resp.status).toBe(200);
@@ -1748,6 +1783,47 @@ describe("middleware — endurecimento da prévia de produto (Bloco A ponto 2 + 
       expect(h.get("apikey")).toBe("sb_publishable_hard_pub");
       expect(h.get("authorization")).toBeNull();
     }
+  });
+
+  it("id não-UUID (item-nao-uuid) é barrado antes do banco: 0 chamadas a produto/variações e x-ikcous-og: sem-produto", async () => {
+    const host = "loja-hard-nao-uuid.exemplo";
+    const origem = origemDe("hardnu");
+    const chamadas: string[] = [];
+    const fetchDuble = criarFetchDeLojas(
+      [
+        {
+          host,
+          nome: "Loja Hard Nao Uuid",
+          origem,
+          produtos: { tipo: "lista", linhas: [produtoOk] },
+          variacoes: { tipo: "lista", linhas: [] },
+        },
+      ],
+      chamadas,
+    );
+
+    const resp = await comProcessEnv(
+      {
+        ...ENV_LIMPO,
+        VITE_SUPABASE_URL: origem,
+        VITE_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_hard_nu",
+      },
+      () =>
+        comFetch(fetchDuble, () =>
+          middleware(robo(host, "/product-detail?id=item-nao-uuid")),
+        ),
+    );
+    expect(resp.status).toBe(200);
+    expect(resp.headers.get("x-ikcous-og")).toBe("sem-produto");
+    expect(
+      chamadas.filter(
+        (c) =>
+          c.endsWith("/vw_produtos_public") || c.endsWith("/product_variants"),
+      ),
+    ).toEqual([]);
+    const html = await resp.text();
+    expect(html).toContain("<title>Loja Hard Nao Uuid</title>");
+    expect(html).not.toContain("Bolsa Couro");
   });
 
   it("fetches de vw_produtos_public e product_variants com anon-jwt enviam apikey e Authorization Bearer", async () => {
@@ -1811,10 +1887,13 @@ describe("middleware — endurecimento da prévia de produto (Bloco A ponto 2 + 
       const resp = await comProcessEnv(ENV_FROTA, () =>
         comFetch(fetchProibido, () =>
           middleware(
-            new Request("https://loja-metodo.exemplo/product-detail?id=1", {
-              method,
-              headers: { "user-agent": UA_ROBO },
-            }),
+            new Request(
+              `https://loja-metodo.exemplo/product-detail?id=${ID_PRODUTO}`,
+              {
+                method,
+                headers: { "user-agent": UA_ROBO },
+              },
+            ),
           ),
         ),
       );
@@ -1842,7 +1921,7 @@ describe("middleware — endurecimento da prévia de produto (Bloco A ponto 2 + 
     const resp = await comProcessEnv(ENV_FROTA, () =>
       comFetch(fetchDuble, () =>
         middleware(
-          new Request(`https://${host}/product-detail?id=1`, {
+          new Request(`https://${host}/product-detail?id=${ID_PRODUTO}`, {
             method: "HEAD",
             headers: { "user-agent": UA_ROBO },
           }),
