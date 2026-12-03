@@ -259,7 +259,25 @@ export async function handler(req: Request): Promise<Response> {
       throw new ErroPublicoDoEnvio("Unauthorized: Admin access required");
     }
 
-    const payload = await req.json();
+    let raw: unknown;
+    try {
+      raw = await req.json();
+    } catch {
+      raw = null;
+    }
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+      return new Response(
+        JSON.stringify({
+          ok: false,
+          error: "Não foi possível enviar a notificação.",
+        }),
+        {
+          status: 400,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        },
+      );
+    }
+    const payload = raw as Record<string, unknown>;
     const { title, body, url, targetUserId, tokens, data } = payload;
 
     let inscricoes: any[] = [];

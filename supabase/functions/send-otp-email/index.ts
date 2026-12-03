@@ -63,6 +63,8 @@ export function mascarar(email: string): string {
 
 const NOME_PADRAO_DA_LOJA = "Nossa loja";
 const BANCO_MS = 700;
+/** Orçamento TOTAL do envio SMTP do OTP (conexão, saudação, login e envio). */
+export const ORCAMENTO_DO_ENVIO_MS = 10_000;
 
 /**
  * O nome da loja vem do banco (`store_config`), como no e-mail de login
@@ -161,6 +163,8 @@ export async function handler(
     supabase?: any;
     resolverRemetente?: typeof resolverRemetente;
     enviarEmail?: typeof enviarEmail;
+    /** Só o teste encurta; em produção vale `ORCAMENTO_DO_ENVIO_MS`. */
+    orcamentoDoEnvioMs?: number;
   } = {},
 ): Promise<Response> {
   if (req.method === "OPTIONS") {
@@ -232,6 +236,8 @@ export async function handler(
 
   try {
     const loja = await nomeDaLoja(supabase);
+    const prazoFinalMs = performance.now() +
+      (deps.orcamentoDoEnvioMs ?? ORCAMENTO_DO_ENVIO_MS);
     await (deps.enviarEmail ?? enviarEmail)(
       {
         para: data.email,
@@ -239,6 +245,7 @@ export async function handler(
         html: htmlDoCodigo(data.otp_code, loja),
       },
       remetente,
+      { prazoFinalMs },
     );
   } catch (e) {
     // O código já está gravado; não apagamos após uma falha de SMTP.

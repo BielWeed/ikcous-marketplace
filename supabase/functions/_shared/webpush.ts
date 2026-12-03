@@ -164,6 +164,60 @@ export function endpointResumido(endpoint: string): string {
   }
 }
 
+function substituirFormas(
+  texto: string,
+  formas: string[],
+  substituto: string,
+): string {
+  if (!texto || formas.length === 0) return texto;
+  const [forma, ...restantes] = formas;
+  return texto
+    .split(forma)
+    .map((trecho) => substituirFormas(trecho, restantes, substituto))
+    .join(substituto);
+}
+
+/**
+ * Substitui qualquer ocorrência do endpoint de push (tanto a forma literal
+ * quanto a forma canônica produzida por `new URL`/`fetch`: host minúsculo,
+ * sem porta padrão `:443`, sem espaços nas pontas, `..` resolvido, sem `#hash`
+ * e forma decodificada de `%XX`) pelo formato encurtado, evitando que mensagens
+ * de rede ou `statusText` do provedor publiquem o token inteiro no log.
+ */
+export function sanitizarEndpointNoTexto(
+  texto: string,
+  endpoint: string,
+): string {
+  const valor = String(texto ?? "");
+  if (!valor || typeof endpoint !== "string" || !endpoint) return valor;
+  const limpo = endpoint.trim();
+  if (!limpo) return valor;
+  const resumido = endpointResumido(endpoint);
+  const candidatos = new Set<string>([limpo]);
+  try {
+    const url = new URL(endpoint);
+    candidatos.add(url.href);
+    if (url.hash) candidatos.add(url.href.slice(0, -url.hash.length));
+    if (url.pathname !== "/") {
+      candidatos.add(`${url.origin}${url.pathname}`);
+    } else if (!url.search && !url.hash) {
+      candidatos.add(url.origin);
+    }
+    for (const candidata of [url.href, limpo]) {
+      try {
+        const decodificada = decodeURIComponent(candidata);
+        if (decodificada) candidatos.add(decodificada);
+      } catch {
+        // percent-encoding incompleto: segue com as demais formas
+      }
+    }
+  } catch {
+    // endpoint não parseável como URL: substitui apenas a forma literal
+  }
+  const formas = [...candidatos].sort((a, b) => b.length - a.length);
+  return substituirFormas(valor, formas, resumido);
+}
+
 // Frase fixa que o painel reconhece como envio sem confirmação, não recusa.
 const MOTIVO_ENVIO_SEM_CONFIRMACAO =
   "Sem resposta do serviço de push dentro do prazo; o aviso pode ter chegado ao aparelho mesmo assim";
@@ -479,7 +533,23 @@ export async function enviarParaInscritos({
       const { motivo, status, inscricaoMorta } = classificarFalha(erro);
       const mensagem = `${rotulo}: falha ao enviar push`;
       if (logsSemDetalhes) console.error(mensagem);
-      else console.error(mensagem, erro, respostaDoErroDePush(erro)?.statusText ?? "");
+      else {
+        const resposta = respostaDoErroDePush(erro);
+        console.error(mensagem, {
+          endpoint: endpointResumido(sub.endpoint),
+          status,
+          statusText: sanitizarEndpointNoTexto(
+            resposta?.statusText ?? "",
+            sub.endpoint,
+          ),
+          nome: erro instanceof Error
+            ? sanitizarEndpointNoTexto(erro.name, sub.endpoint)
+            : typeof erro,
+          detalhe: !resposta && erro instanceof Error
+            ? sanitizarEndpointNoTexto(erro.message, sub.endpoint)
+            : "",
+        });
+      }
       let removida = false;
       if (inscricaoMorta && aoDetectarMorta) {
         try {
