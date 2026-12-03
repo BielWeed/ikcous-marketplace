@@ -183,6 +183,7 @@ describe("ambiente público igual no preparo e nos leitores vivos", () => {
     "http://abcdefghijklmnopqrst.supabase.co",
     "https://other.invalid",
     `${origin}/path`,
+    `${origin}//`,
     "https://user@abcdefghijklmnopqrst.supabase.co",
   ])("origem inválida segue recusada antes da rede: %s", async (url) => {
     const network = vi.fn();

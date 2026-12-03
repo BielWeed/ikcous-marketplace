@@ -83,6 +83,8 @@ interface LojaDuble {
   readonly contar?: ComoResponde;
   readonly manutencao?: boolean;
   readonly dominioPublico?: string;
+  readonly semProduto?: boolean;
+  readonly indexStatus?: number;
 }
 
 interface Gravacao {
@@ -104,7 +106,13 @@ function criarFetchDeLojas(
 ): typeof fetch {
   return (async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
-    if (url.pathname === "/index.html")
+    if (url.pathname === "/index.html") {
+      const lojaDoHost = lojas.find((l) => l.host === url.hostname);
+      if (
+        lojaDoHost?.indexStatus !== undefined &&
+        lojaDoHost.indexStatus !== 200
+      )
+        return new Response("erro", { status: lojaDoHost.indexStatus });
       return new Response(
         "<!DOCTYPE html><html><head></head><body></body></html>",
         {
@@ -112,6 +120,7 @@ function criarFetchDeLojas(
           headers: { "content-type": "text/html" },
         },
       );
+    }
     if (url.pathname === "/rest/v1/rpc/resolver_loja_com_estado") {
       const corpo = JSON.parse(String(init?.body ?? "{}")) as {
         p_host?: string;
@@ -165,9 +174,19 @@ function criarFetchDeLojas(
       return json([identidadeFixture(loja.nome, loja.origem)]);
     }
     if (url.pathname === "/rest/v1/vw_produtos_public")
-      return json([
-        { nome: "Produto", descricao: "d", preco_venda: 10, imagem_urls: [] },
-      ]);
+      return json(
+        loja.semProduto
+          ? []
+          : [
+              {
+                nome: "Produto",
+                descricao: "d",
+                preco_venda: 10,
+                imagem_urls: [],
+              },
+            ],
+      );
+    if (url.pathname === "/rest/v1/product_variants") return json([]);
     if (url.pathname === "/rest/v1/banners") return json([]);
     throw new Error(`URL não mapeada no dublê: ${url.toString()}`);
   }) as typeof fetch;
@@ -258,13 +277,13 @@ describe("middleware + contador -- ISOLAMENTO entre lojas", () => {
       {
         origem: a.origem,
         apikey: `sb_publishable_${new URL(a.origem).hostname.split(".")[0]}`,
-        authorization: `Bearer sb_publishable_${new URL(a.origem).hostname.split(".")[0]}`,
+        authorization: null,
         canal: "direto",
       },
       {
         origem: b.origem,
         apikey: `sb_publishable_${new URL(b.origem).hostname.split(".")[0]}`,
-        authorization: `Bearer sb_publishable_${new URL(b.origem).hostname.split(".")[0]}`,
+        authorization: null,
         canal: "whatsapp",
       },
     ]);
@@ -541,6 +560,89 @@ describe("middleware + contador -- o que nao grava", () => {
       },
     );
     expect(gravacoes).toEqual([]);
+  });
+
+  it("robo em /product-detail que cai em 503 html-indisponivel NAO grava visita; 200 sem-produto grava", async () => {
+    const quebrada = {
+      host: "html503-a.exemplo",
+      nome: "Loja Quebrada",
+      origem: origemDe("html503A"),
+      semProduto: true,
+      indexStatus: 500,
+    };
+    const ok = {
+      host: "html200-b.exemplo",
+      nome: "Loja Ok",
+      origem: origemDe("html200B"),
+      semProduto: true,
+      indexStatus: 200,
+    };
+    const gravacoes: Gravacao[] = [];
+    const { context, entregues } = contexto();
+    const espiao = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await emProducao(
+        "production",
+        criarFetchDeLojas([quebrada, ok], gravacoes),
+        async () => {
+          const resp503 = await middleware(robo(quebrada.host), context);
+          expect(resp503.status).toBe(503);
+          expect(resp503.headers.get("x-ikcous-porteiro")).toBe(
+            "html-indisponivel",
+          );
+          expect(gravacoes).toEqual([]);
+          expect(context.waitUntil).not.toHaveBeenCalled();
+
+          const resp200 = await middleware(robo(ok.host), context);
+          expect(resp200.status).toBe(200);
+          expect(resp200.headers.get("x-ikcous-og")).toBe("sem-produto");
+          await Promise.all(entregues);
+        },
+      );
+      expect(gravacoes).toHaveLength(1);
+      expect(gravacoes[0]?.origem).toBe(ok.origem);
+      expect(gravacoes[0]?.canal).toBe("previa");
+    } finally {
+      espiao.mockRestore();
+    }
+  });
+
+  it("HEAD e POST em /product-detail com UA de robo em producao NAO gravam visita", async () => {
+    const loja = {
+      host: "headpost-robo.exemplo",
+      nome: "Loja HeadPost",
+      origem: origemDe("headpost"),
+    };
+    const gravacoes: Gravacao[] = [];
+    const { context, entregues } = contexto();
+    await emProducao(
+      "production",
+      criarFetchDeLojas([loja], gravacoes),
+      async () => {
+        const respHead = await middleware(
+          new Request(`https://${loja.host}/product-detail?id=p1`, {
+            method: "HEAD",
+            headers: { "user-agent": "WhatsApp/2.23.20.0 A" },
+          }),
+          context,
+        );
+        expect(respHead.status).toBe(200);
+        expect(respHead.headers.get("x-ikcous-og")).toBe("produto");
+        expect(await respHead.text()).toBe("");
+
+        const respPost = await middleware(
+          new Request(`https://${loja.host}/product-detail?id=p1`, {
+            method: "POST",
+            headers: { "user-agent": "WhatsApp/2.23.20.0 A" },
+          }),
+          context,
+        );
+        expect(respPost.headers.get("x-middleware-next")).toBe("1");
+        await Promise.all(entregues);
+      },
+    );
+    expect(gravacoes).toEqual([]);
+    expect(context.waitUntil).not.toHaveBeenCalled();
   });
 });
 

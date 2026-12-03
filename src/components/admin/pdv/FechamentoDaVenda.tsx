@@ -247,10 +247,17 @@ export function FechamentoDaVenda({
     if (confirmado) limparCupom();
   }
 
+  // Trava síncrona contra duplo toque no mesmo tick (antes de o React
+  // re-renderizar `estado.enviando = true` e desabilitar o botão). Só liga
+  // depois de `if (desabilitado)` para nenhum early return de validação deixar
+  // a ref presa.
+  const registrandoRef = useRef(false);
+
   async function aoClicarRegistrar(): Promise<void> {
-    if (desabilitado) return;
-    despachar({ tipo: "envio_iniciado" });
+    if (desabilitado || registrandoRef.current) return;
+    registrandoRef.current = true;
     try {
+      despachar({ tipo: "envio_iniciado" });
       await aoRegistrarVenda();
     } catch (erro) {
       // Rede caindo, 22023/23505/42501/PGRST202 do servidor — D3 é
@@ -268,6 +275,8 @@ export function FechamentoDaVenda({
         mensagem: falha.mensagem,
         efeito: efeitoDaFalhaNaDuvida(erro),
       });
+    } finally {
+      registrandoRef.current = false;
     }
   }
 

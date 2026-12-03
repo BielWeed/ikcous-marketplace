@@ -328,7 +328,14 @@ Deno.test("verificarRemetente: confere o login com verify() e NAO manda mensagem
   await verificarRemetente(PAINEL, { carregarNodemailer });
   assertEquals(visto.verificou, 1);
   assertEquals(visto.mensagens.length, 0);
-  assertEquals(visto.configs[0].auth, { user: "painel@gmail.com", pass: SENHA_PAINEL });
+  assertEquals(visto.configs, [
+    {
+      host: "smtp.gmail.com",
+      port: 465,
+      secure: true,
+      auth: { user: "painel@gmail.com", pass: SENHA_PAINEL },
+    },
+  ]);
   assertEquals(visto.fechou, 1);
 });
 

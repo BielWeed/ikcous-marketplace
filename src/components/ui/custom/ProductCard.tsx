@@ -174,15 +174,29 @@ export const ProductCard = memo(function ProductCard({
   const fotoDoCardRef = useRef<HTMLDivElement>(null);
   // Timers do fluxo "Salvando... -> Salvo!" (dois setTimeout encadeados, ver
   // handleAddToCartClick/handleAdicionarComOpcoes) -- o card pode desmontar
-  // no MEIO dessa janela (a vitrine repagina, favoritos remove item com
-  // animação, realtime de estoque re-renderiza a lista) e um setState depois
-  // do unmount é o tipo de aviso que este cleanup existe para evitar.
-  const timersRef = useRef<number[]>([]);
+  // ou receber outro produto no MEIO dessa janela (a vitrine repagina,
+  // favoritos remove item com animação, realtime de estoque re-renderiza a
+  // lista) e um setState depois do unmount ou estado preso de outro produto
+  // são evitados aqui.
+  const timersRef = useRef(new Set<ReturnType<typeof setTimeout>>());
+  const [cartStatus, setCartStatus] = useState<"idle" | "loading" | "success">(
+    "idle",
+  );
+  const cartStatusRef = useRef<"idle" | "loading" | "success">("idle");
+  const produtoAnteriorRef = useRef(product.id);
   useEffect(() => {
+    const timers = timersRef.current;
+    if (produtoAnteriorRef.current !== product.id) {
+      produtoAnteriorRef.current = product.id;
+      cartStatusRef.current = "idle";
+      setCartStatus("idle");
+    }
     return () => {
-      timersRef.current.forEach((id) => window.clearTimeout(id));
+      for (const id of timers) clearTimeout(id);
+      timers.clear();
+      cartStatusRef.current = "idle";
     };
-  }, []);
+  }, [product.id]);
   // Foco: o diálogo da folha (Radix) leva o foco para dentro ao abrir e o
   // prende lá (focus trap) -- isso é dele (13/09). A DEVOLUÇÃO ao fechar NÃO
   // é: o Radix só devolve ao `Trigger`, e esta folha abre por ESTADO, sem
@@ -207,10 +221,6 @@ export const ProductCard = memo(function ProductCard({
     : product.freeShipping
       ? "Frete Grátis"
       : null;
-
-  const [cartStatus, setCartStatus] = useState<"idle" | "loading" | "success">(
-    "idle",
-  );
 
   // ── Escolha de opções no próprio card ──────────────────────────────────
   // Mesmas regras da página de produto (ProductView): só variantes ATIVAS
@@ -525,7 +535,7 @@ export const ProductCard = memo(function ProductCard({
     // `disabled`, para o leitor de tela não perder o foco) -- e `aria-disabled`
     // NÃO bloqueia clique. Quem bloqueia é esta guarda: o `disabled` de antes
     // calava TODOS os caminhos abaixo, inclusive o que abre o produto.
-    if (cartStatus !== "idle") return;
+    if (cartStatusRef.current !== "idle") return;
 
     // Card inteligente (folha, 13/09): o botão do card SÓ ABRE a folha — a
     // escolha e o "Adicionar" moram no rodapé dela. O rótulo do botão do
@@ -545,30 +555,33 @@ export const ProductCard = memo(function ProductCard({
       return;
     }
 
-    if (cartStatus !== "idle") return;
-
     // Pede ao carrinho ANTES de comemorar: se nada entrou (estoque no teto),
     // o botão fica como estava e o aviso de estoque do carrinho é a resposta.
     const entrou = onAddToCart?.(product, e);
     if (entrou === 0) return;
 
+    cartStatusRef.current = "loading";
     setCartStatus("loading");
+
+    const idLoading = setTimeout(() => {
+      timersRef.current.delete(idLoading);
+      cartStatusRef.current = "success";
+      setCartStatus("success");
+      const idSuccess = setTimeout(() => {
+        timersRef.current.delete(idSuccess);
+        cartStatusRef.current = "idle";
+        setCartStatus("idle");
+      }, 1500);
+      timersRef.current.add(idSuccess);
+    }, 600);
+    timersRef.current.add(idLoading);
 
     const startEl = (e.currentTarget as HTMLElement) || document.body;
     triggerFlyingCartAnimation(startEl, capaDoProduto);
-
-    const idLoading = window.setTimeout(() => {
-      setCartStatus("success");
-      const idSuccess = window.setTimeout(() => {
-        setCartStatus("idle");
-      }, 1500);
-      timersRef.current.push(idSuccess);
-    }, 600);
-    timersRef.current.push(idLoading);
   };
 
   const handleAdicionarComOpcoes = () => {
-    if (cartStatus !== "idle" || nenhumaOpcaoDisponivel) return;
+    if (cartStatusRef.current !== "idle" || nenhumaOpcaoDisponivel) return;
     if (primeiroEixoPendente) {
       setEixoAberto(primeiroEixoPendente.chave);
       focarEscolhaDaFolha(idDaFolha, primeiroEixoPendente.chave);
@@ -622,6 +635,7 @@ export const ProductCard = memo(function ProductCard({
     // opção -- o aviso de estoque já foi dado pelo carrinho.
     if (entrou === 0) return;
 
+    cartStatusRef.current = "loading";
     setCartStatus("loading");
     // A bolinha NÃO voa agora: com a folha aberta ela cruzaria o conteúdo
     // dela rumo a um carrinho coberto. Fica anotada e sai quando a folha
@@ -634,23 +648,27 @@ export const ProductCard = memo(function ProductCard({
     // fora, Escape e guardião do sheet.tsx seguem intactos). A escolha de
     // variação continua viva no card (reabrir mantém; ver teste irmão), e a
     // quantidade volta a 1 — pedido novo começa do um.
-    const idLoading = window.setTimeout(() => {
+    const idLoading = setTimeout(() => {
+      timersRef.current.delete(idLoading);
+      cartStatusRef.current = "success";
       setCartStatus("success");
       // 700 ms de "Salvo!" visível: o olho registra a confirmação antes da
       // folha deslizar para fora — e é quando ela termina de sair que a
       // bolinha voa (`soltarVooDoCard`).
-      const idFechar = window.setTimeout(() => {
+      const idFechar = setTimeout(() => {
+        timersRef.current.delete(idFechar);
+        cartStatusRef.current = "idle";
         setCartStatus("idle");
         setQuantidade(1);
         setFolhaOpcoesAberta(false);
       }, 700);
-      timersRef.current.push(idFechar);
+      timersRef.current.add(idFechar);
     }, 600);
-    timersRef.current.push(idLoading);
+    timersRef.current.add(idLoading);
   };
 
   const escolherOpcaoDoEixo = (chave: string, valor: string) => {
-    if (cartStatus !== "idle") return;
+    if (cartStatusRef.current !== "idle") return;
     if (escolhasDosEixos.get(chave) === valor) {
       // O marcado só recolhe; todos os demais valores com estoque global
       // continuam tocáveis, mesmo incompatíveis com a combinação atual.

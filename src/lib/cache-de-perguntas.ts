@@ -7,6 +7,21 @@ import {
 const QUESTIONS_CACHE_KEY_PREFIX = PREFIXO_DE_PERGUNTAS;
 const memoryQuestionsCache = new Map<string, Question[]>();
 
+const ehObjeto = (valor: unknown): valor is Record<string, unknown> =>
+  typeof valor === "object" && valor !== null && !Array.isArray(valor);
+
+const ehListaDePerguntas = (valor: unknown): valor is Question[] =>
+  Array.isArray(valor) &&
+  valor.every(
+    (item) =>
+      ehObjeto(item) &&
+      typeof item.id === "string" &&
+      typeof item.question === "string" &&
+      (item.customerName == null || typeof item.customerName === "string") &&
+      Array.isArray(item.answers) &&
+      item.answers.every((r) => ehObjeto(r) && typeof r.answer === "string"),
+  );
+
 // A visão pública não inclui autor nem selo. Cada conta logada tem sua
 // própria cópia; não reutilize a antiga chave compartilhada ":auth".
 const chaveDoCache = (productId: string, conta: string | undefined) =>
@@ -21,14 +36,16 @@ export const getQuestionsCache = (
     return memoryQuestionsCache.get(chave)!;
   }
   if (typeof window !== "undefined") {
+    const chaveCompleta = `${QUESTIONS_CACHE_KEY_PREFIX}${chave}`;
     try {
-      const stored = localStorage.getItem(
-        `${QUESTIONS_CACHE_KEY_PREFIX}${chave}`,
-      );
+      const stored = localStorage.getItem(chaveCompleta);
       if (stored) {
-        const parsed = JSON.parse(stored);
-        memoryQuestionsCache.set(chave, parsed);
-        return parsed;
+        const parsed: unknown = JSON.parse(stored);
+        if (ehListaDePerguntas(parsed)) {
+          memoryQuestionsCache.set(chave, parsed);
+          return parsed;
+        }
+        localStorage.removeItem(chaveCompleta);
       }
     } catch (e) {
       console.error("Failed to parse questions cache", e);

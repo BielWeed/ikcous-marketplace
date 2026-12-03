@@ -53,15 +53,16 @@
  *     `sha_anterior` informado;
  *   - o inventário sem o ref do canário;
  *   - o que o contexto da release trouxe (`problemasDoContexto`);
- *   - a GUARDA SISTÊMICA: o job tem N >= 1 lojas e NENHUMA respondeu (todas
- *     em `lojasDeFora`). Sem ela, uma queda de rede ou de sondagem viraria
- *     "PRONTA, código 0" calada. Job com 0 lojas desde o início não dispara
- *     a guarda. Todas adormecidas por decisão também não: o porteiro
- *     respondeu, a loja está parada de propósito.
+ *   - a GUARDA SISTÊMICA: (a) o job tem N >= 1 lojas e NENHUMA respondeu (todas
+ *     em `lojasDeFora`); ou (b) `lojasDeFora.length` ultrapassa o teto
+ *     sistêmico (coerente com a política de quarentena: `max(tetoDeLojas,
+ *     ceil(tetoPercentual % das lojas ativas do job))`, sempre ativo mesmo com
+ *     `quarentena.ativa: false`; padrão 3 lojas ou 5%). Sem ela, uma queda de
+ *     rede ou de sondagem que derrubasse 299 de 300 lojas viraria "PRONTA,
+ *     código 0" calada. Job com 0 lojas desde o início não dispara a guarda.
+ *     Lojas adormecidas/encerradas por decisão também não contam nem inflam o
+ *     denominador: o porteiro respondeu, a loja está parada de propósito.
  *   - entrada torta LANÇA (o `ensaiar` que lança vira ENSAIO_VERMELHO).
- * LIMIAR PROVISÓRIO: "só quando TODAS ficam de fora" é provisório. A T13 mede
- * com 150–300 lojas se a guarda precisa de um percentual (p. ex. mais de X%
- * de fora = sistêmico).
  *
  * O QUE NÃO ENTRA, DE PROPÓSITO:
  *   - a Savy, a IKCOUS e qualquer loja fora do inventário do job: a sondagem é
@@ -83,9 +84,15 @@
  * sondagem ao vivo.
  */
 
-import { lojaForaDoAr, refDaLojaSondada } from "../../conferir-frota.mjs";
+import {
+  TETO_DE_LOJAS_MAXIMO,
+  lojaForaDoAr,
+  normalizarQuarentena,
+  refDaLojaSondada,
+} from "../../conferir-frota.mjs";
 import { shaAnteriorDaFrota } from "../../orquestrar-release.mjs";
 import { lojasDoInventario } from "../../publicar-release.mjs";
+import { tetoDeParadas } from "../disjuntor-geral.mjs";
 import { chavePublicaValida } from "../prova-de-boot.mjs";
 
 const RE_SHA = /^[0-9a-f]{40}$/;
@@ -180,6 +187,8 @@ export function montarEnsaioDoJob({
   sha,
   shaAnterior,
   problemasDoContexto = [],
+  tetoDeLojas,
+  tetoPercentual,
 }) {
   exigir(RE_SHA.test(String(sha)), "sha precisa ter 40 hex");
   exigir(
@@ -201,6 +210,28 @@ export function montarEnsaioDoJob({
     Array.isArray(problemasDoContexto),
     "problemasDoContexto precisa ser uma lista",
   );
+  if (tetoDeLojas !== undefined) {
+    exigir(
+      Number.isInteger(tetoDeLojas) &&
+        tetoDeLojas >= 1 &&
+        tetoDeLojas <= TETO_DE_LOJAS_MAXIMO,
+      `tetoDeLojas precisa ser um inteiro de 1 a ${TETO_DE_LOJAS_MAXIMO}`,
+    );
+  }
+  if (tetoPercentual !== undefined) {
+    exigir(
+      typeof tetoPercentual === "number" &&
+        Number.isFinite(tetoPercentual) &&
+        tetoPercentual > 0 &&
+        tetoPercentual <= 100,
+      "tetoPercentual precisa ser um número maior que 0 e até 100",
+    );
+  }
+  const baseQuarentena = normalizarQuarentena(politica?.quarentena);
+  const limites = {
+    tetoDeLojas: tetoDeLojas ?? baseQuarentena.tetoDeLojas,
+    tetoPercentual: tetoPercentual ?? baseQuarentena.tetoPercentual,
+  };
 
   const canario =
     typeof inventario.canario === "string" ? inventario.canario : null;
@@ -287,6 +318,7 @@ export function montarEnsaioDoJob({
   const chavesPublicas = new Map();
   const lojasForaDoAr = [];
   const lojasDeFora = [];
+  let adormecidasPorDecisao = 0;
   const deixarDeFora = (l, motivo, dominios = []) => {
     lojasDeFora.push({ ref: l.ref, alvo: nomeDe(l.ref, l.titulo), motivo });
     lojasForaDoAr.push({
@@ -302,8 +334,10 @@ export function montarEnsaioDoJob({
     const paradaPorDecisao = dela.foraDoAr.find((x) => x.ref === l.ref);
     const entrada = dela.lojas.find((x) => x.ref === l.ref);
     if (dela.problemas.length) deixarDeFora(l, dela.problemas.join("; "));
-    else if (paradaPorDecisao) lojasForaDoAr.push(paradaPorDecisao);
-    else if (!entrada)
+    else if (paradaPorDecisao) {
+      adormecidasPorDecisao += 1;
+      lojasForaDoAr.push(paradaPorDecisao);
+    } else if (!entrada)
       deixarDeFora(
         l,
         endereco.problema
@@ -324,12 +358,22 @@ export function montarEnsaioDoJob({
     }
   }
 
-  // 5. a guarda sistêmica: o job TEM lojas e nenhuma respondeu = rede ou
-  // sondagem caída, não "nada a fazer". Limiar provisório (T13 mede).
+  // 5. a guarda sistêmica:
+  //    (a) 100% das lojas do job ficaram de fora = rede ou sondagem caída;
+  //    (b) mais lojas de fora do que o teto sistêmico (coerente com a política
+  //        de quarentena: max(tetoDeLojas, ceil(tetoPercentual % das lojas
+  //        ativas do job)), sempre ativo mesmo com quarentena desligada).
+  const lojasAtivas = lojasDoJob.length - adormecidasPorDecisao;
+  const teto = lojasAtivas > 0 ? tetoDeParadas(limites, lojasAtivas) : 0;
   if (lojasDoJob.length >= 1 && lojasDeFora.length === lojasDoJob.length)
     bloquear(
       ALVO_DO_INVENTARIO,
       `nenhuma loja do job respondeu (${lojasDoJob.length} de ${lojasDoJob.length} ficaram de fora): falha de rede ou de sondagem, não 0 lojas a fazer`,
+    );
+  else if (lojasAtivas >= 1 && lojasDeFora.length > teto)
+    bloquear(
+      ALVO_DO_INVENTARIO,
+      `${lojasDeFora.length} de ${lojasAtivas} lojas ativas do job ficaram de fora (teto sistêmico de ${teto}: ${limites.tetoDeLojas} lojas ou ${limites.tetoPercentual}%): falha de rede ou de sondagem`,
     );
 
   return {

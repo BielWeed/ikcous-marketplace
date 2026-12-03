@@ -575,3 +575,312 @@ Deno.test("nenhuma linha escrita carrega token, refresh nem client_secret (todos
     semSegredo(r.texto);
   }
 });
+
+// -------------------------------------------------------------- org central --
+
+const CHAVE_ORG = "org-ikcous-lojas";
+const SEGREDO_ORG = "SUPABASE_ACCESS_TOKEN_LOJAS";
+const LOJA_DA_ORG = "loja-da-org";
+
+function orgCentralFalsa(extra = {}) {
+  return Object.freeze({
+    slug: "vtwznprwuptaquiysenb",
+    nome: "IKCOUS Lojas",
+    chaveDoCofre: CHAVE_ORG,
+    segredoDoGitHub: SEGREDO_ORG,
+    ...extra,
+  });
+}
+
+function cofreEspiao(base) {
+  const chavesLidas = [];
+  return {
+    chavesLidas,
+    ler: async (slug) => {
+      chavesLidas.push(slug);
+      return await base.ler(slug);
+    },
+    gravar: (slug, txt) => base.gravar(slug, txt),
+    apagar: (slug) => base.apagar(slug),
+    listar: () => base.listar(),
+    travar: (slug) => base.travar(slug),
+  };
+}
+
+async function cofreComChave(chave, registro = {}) {
+  const cofre = criarCofreMemoria();
+  await cofre.gravar(
+    chave,
+    JSON.stringify({
+      versao: 1,
+      clientId: CLIENT_ID,
+      clientSecret: CLIENT_SECRET,
+      redirectUri: REDIRECT,
+      refresh: REFRESH,
+      ...registro,
+    }),
+  );
+  return cofreEspiao(cofre);
+}
+
+const cadastroMisto = () =>
+  validarCadastro({
+    lojas: {
+      loja: {
+        ref: "cafkrminfnokvgjqtkle",
+        classe: "legado",
+        apelido: "loja",
+        segredoDoToken: "SUPABASE_ACCESS_TOKEN",
+        refDasFunctions: "dekxabvqdsuukijblazl",
+      },
+      sandbox: {
+        ref: "lofznuxcvezrhxsgjqyg",
+        classe: "legado",
+        apelido: "sandbox",
+        segredoDoToken: "SUPABASE_ACCESS_TOKEN",
+      },
+      "ikcous-publicada": {
+        ref: "cafkrminfnokvgjqtkle",
+        classe: "assinante",
+        apelido: "CAF",
+        segredoDoToken: "SUPABASE_ACCESS_TOKEN_IKCOUS",
+        functionsNomeadas: true,
+      },
+      savy: {
+        ref: "gnjsrucsmjkajijrakzr",
+        classe: "assinante",
+        apelido: "Savy",
+        segredoDoToken: "SUPABASE_ACCESS_TOKEN_SAVY",
+        functionsNomeadas: true,
+      },
+      [LOJA]: {
+        ref: OUTRO_REF,
+        classe: "assinante",
+        apelido: "Teste",
+        segredoDoToken: "SUPABASE_ACCESS_TOKEN_TESTE",
+        functionsNomeadas: false,
+      },
+      [LOJA_DA_ORG]: {
+        ref: REF,
+        classe: "assinante",
+        apelido: "Loja Org",
+        segredoDoToken: SEGREDO_ORG,
+        functionsNomeadas: false,
+      },
+    },
+  });
+
+Deno.test("executar (org central): loja com SUPABASE_ACCESS_TOKEN_LOJAS renova via org-ikcous-lojas e mantém loja=<slug> nos registros", async () => {
+  const http = httpFalso({
+    status: ["INACTIVE", "COMING_UP", "ACTIVE_HEALTHY"],
+  });
+  const cofre = await cofreComChave(CHAVE_ORG);
+  const linhas = [];
+  const r = await executar(["--loja", LOJA_DA_ORG, "--motivo", MOTIVO], {
+    cadastro: cadastroMisto(),
+    orgCentral: () => orgCentralFalsa(),
+    abrirCofre: () => cofre,
+    http,
+    relogio: relogioFalso(),
+    escrever: (l) => linhas.push(String(l)),
+  });
+  assertEquals(r.codigo, 0, linhas.join("\n"));
+  assertEquals(http.posts(), 1);
+  assertEquals(cofre.chavesLidas, [CHAVE_ORG]);
+  const texto = linhas.join("\n");
+  assertStringIncludes(texto, `loja=${LOJA_DA_ORG}`);
+  assert(
+    !texto.includes(`loja=${CHAVE_ORG}`),
+    "registro trocou loja pela chave do cofre",
+  );
+  semSegredo(texto);
+});
+
+Deno.test("executar (org central): loja da org sem org-ikcous-lojas no cofre NÃO faz fallback para <slug> e cita org-ikcous-lojas + autorizar", async () => {
+  const http = httpFalso({ status: ["INACTIVE"] });
+  // cofre tem entrada antiga sob o slug da loja, mas NÃO tem org-ikcous-lojas
+  const cofre = await cofreComChave(LOJA_DA_ORG);
+  const linhas = [];
+  const r = await executar(["--loja", LOJA_DA_ORG, "--motivo", MOTIVO], {
+    cadastro: cadastroMisto(),
+    orgCentral: () => orgCentralFalsa(),
+    abrirCofre: () => cofre,
+    http,
+    relogio: relogioFalso(),
+    escrever: (l) => linhas.push(String(l)),
+  });
+  assertEquals(r.codigo, 1);
+  assertEquals(http.chamadas.length, 0);
+  assertEquals(cofre.chavesLidas, [CHAVE_ORG]);
+  const texto = linhas.join("\n");
+  assertStringIncludes(texto, CHAVE_ORG);
+  assertStringIncludes(texto, "nova-loja.mjs autorizar");
+  assert(!texto.includes("abrir/receber"));
+  assertStringIncludes(texto, `loja=${LOJA_DA_ORG}`);
+  semSegredo(texto);
+});
+
+Deno.test("executar (org central): loja com segredo próprio (ikcous-publicada, savy, legado, loja-teste) NUNCA faz fallback para org-ikcous-lojas", async () => {
+  for (const loja of ["ikcous-publicada", "savy", "loja", "sandbox", LOJA]) {
+    const http = httpFalso({ status: ["INACTIVE"] });
+    const cofre = await cofreComChave(CHAVE_ORG);
+    const linhas = [];
+    const r = await executar(["--loja", loja, "--motivo", MOTIVO], {
+      cadastro: cadastroMisto(),
+      orgCentral: () => orgCentralFalsa(),
+      abrirCofre: () => cofre,
+      http,
+      relogio: relogioFalso(),
+      escrever: (l) => linhas.push(String(l)),
+    });
+    assertEquals(r.codigo, 1, loja);
+    assertEquals(http.chamadas.length, 0, loja);
+    assertEquals(cofre.chavesLidas, [loja], `${loja} tentou chave indevida`);
+    assert(
+      !cofre.chavesLidas.includes(CHAVE_ORG),
+      `${loja} caiu em org-ikcous-lojas`,
+    );
+    semSegredo(linhas.join("\n"));
+  }
+});
+
+Deno.test("executar (org central): org-central.json ausente/inválido falha fechado (codigo 1) sem abrir cofre nem tocar rede", async () => {
+  const invalidas = [
+    () => {
+      throw new Error("org-central.json inválido: ausente");
+    },
+    () => null,
+    () => ({}),
+    () => ({
+      segredoDoGitHub: "SUPABASE_ACCESS_TOKEN",
+      chaveDoCofre: CHAVE_ORG,
+    }),
+    () => ({
+      segredoDoGitHub: "SUPABASE_ACCESS_TOKEN_IKCOUS",
+      chaveDoCofre: CHAVE_ORG,
+    }),
+    () => ({ segredoDoGitHub: SEGREDO_ORG, chaveDoCofre: "../fora" }),
+  ];
+  for (const orgCentral of invalidas) {
+    const http = httpFalso({ status: ["INACTIVE"] });
+    let abriu = 0;
+    const linhas = [];
+    const r = await executar(["--loja", LOJA_DA_ORG, "--motivo", MOTIVO], {
+      cadastro: cadastroMisto(),
+      orgCentral,
+      abrirCofre: () => {
+        abriu++;
+        return criarCofreMemoria();
+      },
+      http,
+      relogio: relogioFalso(),
+      escrever: (l) => linhas.push(String(l)),
+    });
+    assertEquals(r.codigo, 1);
+    assertEquals(abriu, 0, "abriu o cofre com org-central inválida");
+    assertEquals(http.chamadas.length, 0);
+  }
+});
+
+Deno.test("acordar (org central): canário/Plano B com chaveDoCofre diferente de loja cita chaveDoCofre e nova-loja.mjs autorizar", async () => {
+  // 1. cofre vazio
+  const linhas1 = [];
+  const r1 = await acordar({
+    loja: LOJA_DA_ORG,
+    chaveDoCofre: CHAVE_ORG,
+    ref: REF,
+    motivo: MOTIVO,
+    cofre: criarCofreMemoria(),
+    http: httpFalso({ status: ["INACTIVE"] }),
+    relogio: relogioFalso(),
+    escrever: (l) => linhas1.push(String(l)),
+  });
+  assertEquals(r1.codigo, 1);
+  const t1 = linhas1.join("\n");
+  assertStringIncludes(t1, CHAVE_ORG);
+  assertStringIncludes(t1, "nova-loja.mjs autorizar");
+  assertStringIncludes(t1, `loja=${LOJA_DA_ORG}`);
+  semSegredo(t1);
+
+  // 2. token vazio
+  const linhas2 = [];
+  const r2 = await acordar({
+    loja: LOJA_DA_ORG,
+    chaveDoCofre: CHAVE_ORG,
+    ref: REF,
+    motivo: MOTIVO,
+    cofre: await cofreComChave(CHAVE_ORG),
+    http: httpFalso({
+      token: () => resposta(200, { access_token: "", expires_in: 86400 }),
+      status: ["INACTIVE"],
+    }),
+    relogio: relogioFalso(),
+    escrever: (l) => linhas2.push(String(l)),
+  });
+  assertEquals(r2.codigo, 1);
+  const t2 = linhas2.join("\n");
+  assertStringIncludes(t2, CHAVE_ORG);
+  assertStringIncludes(t2, "nova-loja.mjs autorizar");
+  semSegredo(t2);
+
+  // 3. GET 401
+  const linhas3 = [];
+  const r3 = await acordar({
+    loja: LOJA_DA_ORG,
+    chaveDoCofre: CHAVE_ORG,
+    ref: REF,
+    motivo: MOTIVO,
+    cofre: await cofreComChave(CHAVE_ORG),
+    http: httpFalso({ status: [() => resposta(401, "negado")] }),
+    relogio: relogioFalso(),
+    escrever: (l) => linhas3.push(String(l)),
+  });
+  assertEquals(r3.codigo, 1);
+  const t3 = linhas3.join("\n");
+  assertStringIncludes(t3, CHAVE_ORG);
+  assertStringIncludes(t3, "nova-loja.mjs autorizar");
+  assert(!t3.includes("abrir/receber"));
+  semSegredo(t3);
+
+  // 4. OAuth recusado (400 invalid_grant vindo de acesso-oauth.mjs)
+  const linhas4 = [];
+  const r4 = await acordar({
+    loja: LOJA_DA_ORG,
+    chaveDoCofre: CHAVE_ORG,
+    ref: REF,
+    motivo: MOTIVO,
+    cofre: await cofreComChave(CHAVE_ORG),
+    http: httpFalso({
+      token: () => resposta(400, { error: "invalid_grant" }),
+      status: ["INACTIVE"],
+    }),
+    relogio: relogioFalso(),
+    escrever: (l) => linhas4.push(String(l)),
+  });
+  assertEquals(r4.codigo, 1);
+  const t4 = linhas4.join("\n");
+  assertStringIncludes(t4, CHAVE_ORG);
+  assertStringIncludes(t4, "nova-loja.mjs autorizar");
+  assert(!t4.includes("abrir/receber"));
+  semSegredo(t4);
+});
+
+Deno.test("executar (org central): falha ao abrir o cofre para loja da org cita chave da org e autorizar", async () => {
+  const http = httpFalso({ status: ["INACTIVE"] });
+  const linhas = [];
+  const r = await executar(["--loja", LOJA_DA_ORG, "--motivo", MOTIVO], {
+    cadastro: cadastroMisto(),
+    orgCentral: () => orgCentralFalsa(),
+    abrirCofre: () => {
+      throw new Error("dpapi indisponível");
+    },
+    http,
+    relogio: relogioFalso(),
+    escrever: (l) => linhas.push(String(l)),
+  });
+  assertEquals(r.codigo, 1);
+  assertEquals(http.chamadas.length, 0);
+  const texto = linhas.join("\n");
+  assertStringIncludes(texto, CHAVE_ORG);
+  assertStringIncludes(texto, "nova-loja.mjs autorizar");
+});

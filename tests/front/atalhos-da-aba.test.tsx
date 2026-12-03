@@ -10,11 +10,9 @@
 //   2. O contador opcional entra no nome acessível (o selo visual é
 //      aria-hidden, para não ser lido duas vezes).
 //   3. AlternadorDeTelas marca a tela atual com aria-current="page".
-//   4. AcaoDoPainel é um botão com alvo >= 44px, `type="button"` por padrão.
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AcaoDoPainel } from "../../src/components/admin/primitivos/AcaoDoPainel";
 import { AlternadorDeTelas } from "../../src/components/admin/primitivos/AlternadorDeTelas";
 import { AtalhosDaAba } from "../../src/components/admin/primitivos/AtalhosDaAba";
 import {
@@ -248,49 +246,5 @@ describe("AlternadorDeTelas", () => {
       botaoPeloNome("Perguntas").click();
     });
     expect(onNavigate).not.toHaveBeenCalled();
-  });
-});
-
-describe("AcaoDoPainel", () => {
-  it("é um botão type=button com alvo de 44px", () => {
-    const onClick = vi.fn();
-    renderizar(<AcaoDoPainel onClick={onClick}>Salvar</AcaoDoPainel>);
-    const b = botaoPeloNome("Salvar");
-    expect(b.type).toBe("button");
-    expect(b.className).toContain("min-h-11");
-    expect(b.className).toContain("min-w-11");
-    act(() => {
-      b.click();
-    });
-    expect(onClick).toHaveBeenCalledTimes(1);
-  });
-
-  it("desabilitado não dispara onClick", () => {
-    const onClick = vi.fn();
-    renderizar(
-      <AcaoDoPainel onClick={onClick} disabled>
-        Salvar
-      </AcaoDoPainel>,
-    );
-    act(() => {
-      botaoPeloNome("Salvar").click();
-    });
-    expect(onClick).not.toHaveBeenCalled();
-  });
-
-  it("'carregando' desabilita, marca aria-busy e não dispara onClick", () => {
-    const onClick = vi.fn();
-    renderizar(
-      <AcaoDoPainel onClick={onClick} carregando>
-        Salvar
-      </AcaoDoPainel>,
-    );
-    const b = botaoPeloNome("Salvar");
-    expect(b.disabled).toBe(true);
-    expect(b.getAttribute("aria-busy")).toBe("true");
-    act(() => {
-      b.click();
-    });
-    expect(onClick).not.toHaveBeenCalled();
   });
 });

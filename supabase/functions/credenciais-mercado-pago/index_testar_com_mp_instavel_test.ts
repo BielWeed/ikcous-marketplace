@@ -1082,3 +1082,31 @@ Deno.test("L1: o 'salvar' do mesmo token SEM buscar injetado arma 7 s e 8 s no f
         assertEquals(prazos, [7000, 8000]);
     });
 });
+
+Deno.test("hardening: executarTesteDeConexao envia redirect 'manual' e trata 302 sem seguir nem desligar a loja", async () => {
+    await comAmbiente(async () => {
+        const ctx = await lojaVendendo();
+        const antes = foto(ctx);
+        let initRecebido: RequestInit | undefined;
+        let chamadas = 0;
+        const buscar302 = (_url: string, init?: RequestInit) => {
+            chamadas++;
+            initRecebido = init;
+            return Promise.resolve(
+                new Response("", {
+                    status: 302,
+                    headers: { Location: "https://externo.invalid/roubar-token" },
+                }),
+            );
+        };
+
+        const r = await chamar(ctx, { acao: "testar" }, buscar302);
+        assertEquals(chamadas, 1);
+        assertEquals(initRecebido?.redirect, "manual");
+        assertEquals(r.status, 503);
+        assertEquals(r.corpo, { erro: RECADO_SEM_RESPOSTA });
+        assertEquals(ctx.b.estado.loja.pagamento_online, true);
+        assertEquals(foto(ctx), antes, "302 não desliga a loja nem altera a configuração");
+        semSegredo(JSON.stringify(r.corpo) + r.logs);
+    });
+});

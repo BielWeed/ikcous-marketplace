@@ -31,6 +31,7 @@ import { supabase } from "@/lib/supabase";
 import { taxaDeResposta } from "@/lib/taxa-de-resposta";
 import { TETO_DA_RESPOSTA_DA_LOJA } from "@/lib/teto-da-resposta-da-loja";
 import { prepararTextoDeBuscaDoPainel } from "@/lib/texto-de-busca-do-painel";
+import { criarThrottleLeadingTrailing } from "@/lib/throttle-realtime";
 import { gerarUuidV4 } from "@/lib/uuid-v4";
 import type { Database } from "@/types/database.types";
 import {
@@ -825,7 +826,7 @@ export function useQuestions(produtoDaTela?: string) {
       filter: "all" | "pending" = "all",
       search?: string,
       silent = false,
-    ) => {
+    ): Promise<{ questions: Question[]; total: number; falhou?: boolean }> => {
       if (allQuestionsAbortControllerRef.current) {
         allQuestionsAbortControllerRef.current.abort();
       }
@@ -833,6 +834,10 @@ export function useQuestions(produtoDaTela?: string) {
       allQuestionsAbortControllerRef.current = controlador;
       const signal = controlador.signal;
       const geracao = lerGeracaoDosCachesDeAdmin();
+      const falhaVazia = { questions: [], total: 0, falhou: true };
+      const foiSuperada = () =>
+        signal.aborted ||
+        allQuestionsAbortControllerRef.current !== controlador;
 
       try {
         if (!silent) {
@@ -859,7 +864,9 @@ export function useQuestions(produtoDaTela?: string) {
             erroDeConsultaSemResposta,
           );
 
-          if (geracao !== lerGeracaoDosCachesDeAdmin()) return;
+          if (foiSuperada() || geracao !== lerGeracaoDosCachesDeAdmin()) {
+            return falhaVazia;
+          }
           if (error) throw error;
 
           const rpcData = data as any;
@@ -899,154 +906,182 @@ export function useQuestions(produtoDaTela?: string) {
           return { questions: formatted, total: totalCount };
         }
 
-        // Guest/Non-admin fallback flow (original)
-        let query: any = supabase.from(
-          "vw_questions_with_answers_count" as any,
+        // Guest/Non-admin fallback flow (original) com prazo único e checagem de abort entre etapas.
+        const respostaNaoAdmin = await aguardarComPrazo(
+          (async () => {
+            let query: any = supabase.from(
+              "vw_questions_with_answers_count" as any,
+            );
+
+            if (search) {
+              // Sanitizar a query para remover caracteres que quebram o parser do PostgREST no .or()
+              const sanitizedSearch = search.replace(/[()[\],.:\\]/g, "");
+              const q = `%${sanitizedSearch}%`;
+
+              // Pre-fetch profiles and products matching the search query to bypass PostgREST join OR limitation
+              // Limited to 25 to prevent URL length overflow (HTTP 414) in PostgREST
+              const { data: profiles } = await supabase
+                .from("public_profiles")
+                .select("id")
+                .ilike("nome_publico", q)
+                .limit(25)
+                .abortSignal(signal);
+              if (signal.aborted) return null;
+              const profileIds = profiles?.map((p: any) => p.id) || [];
+              const profileFilter =
+                profileIds.length > 0
+                  ? profileIds
+                  : ["00000000-0000-0000-0000-000000000000"];
+
+              const { data: products } = await supabase
+                .from("vw_produtos_public" as any)
+                .select("id")
+                .ilike("nome", q)
+                .limit(25)
+                .abortSignal(signal);
+              if (signal.aborted) return null;
+              const productIds = products?.map((p: any) => p.id) || [];
+              const productFilter =
+                productIds.length > 0
+                  ? productIds
+                  : ["00000000-0000-0000-0000-000000000000"];
+
+              const selectFields = `
+                  *,
+                  user:public_profiles(nome_publico, avatar_url),
+                  answers:answers(*)
+                `;
+
+              query = query
+                .select(selectFields, { count: "exact" })
+                .or(
+                  `question.ilike.${q},user_id.in.(${profileFilter.join(",")}),product_id.in.(${productFilter.join(",")})`,
+                );
+            } else {
+              const selectFields = `
+                  *,
+                  user:public_profiles(nome_publico, avatar_url),
+                  answers:answers(*)
+                `;
+
+              query = query.select(selectFields, { count: "exact" });
+            }
+
+            if (filter === "pending") {
+              query = query.eq("answers_count", 0);
+            }
+
+            const { data, error, count } = await query
+              .order("created_at", { ascending: false })
+              .range(page * pageSize, (page + 1) * pageSize - 1)
+              .abortSignal(signal);
+
+            if (signal.aborted) return null;
+            if (error) throw error;
+
+            const productMap = new Map<
+              string,
+              { nome: string; imagem_url: string }
+            >();
+            if (data && data.length > 0) {
+              const productIds = Array.from(
+                new Set(data.map((q: any) => q.product_id)),
+              );
+              const { data: prodData } = await supabase
+                .from("vw_produtos_public" as any)
+                .select("id, nome, imagem_url")
+                .in("id", productIds)
+                .abortSignal(signal);
+              if (signal.aborted) return null;
+              if (prodData) {
+                prodData.forEach((p: any) => {
+                  productMap.set(p.id, {
+                    nome: p.nome,
+                    imagem_url: p.imagem_url,
+                  });
+                });
+              }
+            }
+
+            const formatted: Question[] = (data || []).map((item: any) => {
+              const prod = productMap.get(item.product_id);
+              return {
+                id: item.id,
+                userId: item.user_id,
+                productId: item.product_id,
+                productName: prod?.nome || "Produto removido",
+                productImage: prod?.imagem_url,
+                customerName: item.user?.nome_publico || "Usuário Anônimo",
+                customerAvatar: item.user?.avatar_url || undefined,
+                question: item.question,
+                createdAt: item.created_at,
+                answers: (item.answers || [])
+                  .map((ans: any) => ({
+                    id: ans.id,
+                    questionId: ans.question_id,
+                    answer: ans.answer,
+                    createdAt: ans.created_at,
+                  }))
+                  .sort(
+                    (a: any, b: any) =>
+                      new Date(a.createdAt).getTime() -
+                      new Date(b.createdAt).getTime(),
+                  ),
+              };
+            });
+
+            return { formatted, total: count || 0 };
+          })(),
+          PRAZO_DA_CONSULTA_DO_PAINEL_MS,
+          erroDeConsultaSemResposta,
         );
 
-        if (search) {
-          // Sanitizar a query para remover caracteres que quebram o parser do PostgREST no .or()
-          const sanitizedSearch = search.replace(/[()[\],.:\\]/g, "");
-          const q = `%${sanitizedSearch}%`;
-
-          // Pre-fetch profiles and products matching the search query to bypass PostgREST join OR limitation
-          // Limited to 25 to prevent URL length overflow (HTTP 414) in PostgREST
-          const { data: profiles } = await supabase
-            .from("public_profiles")
-            .select("id")
-            .ilike("nome_publico", q)
-            .limit(25)
-            .abortSignal(signal);
-          const profileIds = profiles?.map((p: any) => p.id) || [];
-          const profileFilter =
-            profileIds.length > 0
-              ? profileIds
-              : ["00000000-0000-0000-0000-000000000000"];
-
-          const { data: products } = await supabase
-            .from("vw_produtos_public" as any)
-            .select("id")
-            .ilike("nome", q)
-            .limit(25)
-            .abortSignal(signal);
-          const productIds = products?.map((p: any) => p.id) || [];
-          const productFilter =
-            productIds.length > 0
-              ? productIds
-              : ["00000000-0000-0000-0000-000000000000"];
-
-          const selectFields = `
-                  *,
-                  user:public_profiles(nome_publico, avatar_url),
-                  answers:answers(*)
-                `;
-
-          query = query
-            .select(selectFields, { count: "exact" })
-            .or(
-              `question.ilike.${q},user_id.in.(${profileFilter.join(",")}),product_id.in.(${productFilter.join(",")})`,
-            );
-        } else {
-          const selectFields = `
-                  *,
-                  user:public_profiles(nome_publico, avatar_url),
-                  answers:answers(*)
-                `;
-
-          query = query.select(selectFields, { count: "exact" });
+        if (
+          !respostaNaoAdmin ||
+          foiSuperada() ||
+          geracao !== lerGeracaoDosCachesDeAdmin()
+        ) {
+          return falhaVazia;
         }
 
-        if (filter === "pending") {
-          query = query.eq("answers_count", 0);
-        }
-
-        const { data, error, count } = await query
-          .order("created_at", { ascending: false })
-          .range(page * pageSize, (page + 1) * pageSize - 1)
-          .abortSignal(signal);
-
-        if (error) throw error;
-
-        const productMap = new Map<
-          string,
-          { nome: string; imagem_url: string }
-        >();
-        if (data && data.length > 0) {
-          const productIds = Array.from(
-            new Set(data.map((q: any) => q.product_id)),
-          );
-          const { data: prodData } = await supabase
-            .from("vw_produtos_public" as any)
-            .select("id, nome, imagem_url")
-            .in("id", productIds)
-            .abortSignal(signal);
-          if (prodData) {
-            prodData.forEach((p: any) => {
-              productMap.set(p.id, { nome: p.nome, imagem_url: p.imagem_url });
-            });
-          }
-        }
-
-        const formatted: Question[] = (data || []).map((item: any) => {
-          const prod = productMap.get(item.product_id);
-          return {
-            id: item.id,
-            userId: item.user_id,
-            productId: item.product_id,
-            productName: prod?.nome || "Produto removido",
-            productImage: prod?.imagem_url,
-            customerName: item.user?.nome_publico || "Usuário Anônimo",
-            customerAvatar: item.user?.avatar_url || undefined,
-            question: item.question,
-            createdAt: item.created_at,
-            answers: (item.answers || [])
-              .map((ans: any) => ({
-                id: ans.id,
-                questionId: ans.question_id,
-                answer: ans.answer,
-                createdAt: ans.created_at,
-              }))
-              .sort(
-                (a: any, b: any) =>
-                  new Date(a.createdAt).getTime() -
-                  new Date(b.createdAt).getTime(),
-              ),
-          };
-        });
-
-        setQuestions(formatted);
+        setQuestions(respostaNaoAdmin.formatted);
         setErroDaListagemAdmin(null);
-        return { questions: formatted, total: count || 0 };
+        return {
+          questions: respostaNaoAdmin.formatted,
+          total: respostaNaoAdmin.total,
+        };
       } catch (error: any) {
         if (ehConsultaSemResposta(error)) {
           // Prazo vencido numa carga que a próxima já havia superado: é só
           // cancelamento, quem decide a tela é a nova. Vencido sem ninguém ter
           // superado: cancela a requisição abandonada e segue para o erro.
-          const superada = signal.aborted;
+          const superada = foiSuperada();
           controlador.abort();
-          if (superada) return { questions: [], total: 0, falhou: true };
-        }
-        // Carga cancelada (a próxima já saiu) não é falha: a que a substituiu
-        // é quem decide o que a tela mostra.
-        if (
+          if (superada) return falhaVazia;
+        } else if (
+          // Carga cancelada (a próxima já saiu) não é falha: a que a substituiu
+          // é quem decide o que a tela mostra.
+          foiSuperada() ||
           error?.name === "AbortError" ||
           error?.message === "Fetch is aborted" ||
           error?.message?.includes("aborted")
         ) {
-          return { questions: [], total: 0, falhou: true };
+          return falhaVazia;
         }
         console.error("Error fetching all questions:", error);
         // Releitura de bastidor: a última lista boa continua na tela e no cache.
-        if (silent) return { questions: [], total: 0, falhou: true };
+        if (silent) return falhaVazia;
         toast.error("Erro ao carregar perguntas.");
         // A lista e o cache da leitura anterior saem, para a falha não parecer
         // o resultado de outro filtro/busca (contrato do useReviews).
         setQuestions([]);
         if (isAdmin) setCachedQuestionsData(null);
         setErroDaListagemAdmin("Não foi possível carregar as perguntas.");
-        return { questions: [], total: 0, falhou: true };
+        return falhaVazia;
       } finally {
-        setLoading(false);
+        if (allQuestionsAbortControllerRef.current === controlador) {
+          setLoading(false);
+        }
       }
     },
     [isAdmin],
@@ -1189,6 +1224,7 @@ export function useQuestions(produtoDaTela?: string) {
               getAllQuestions();
             }
           };
+          const throttleReler = criarThrottleLeadingTrailing(reler);
           abrirAposSaidaDoCanal(
             nomeDoCanal,
             () => !encerrado,
@@ -1198,12 +1234,12 @@ export function useQuestions(produtoDaTela?: string) {
                 .on(
                   "postgres_changes",
                   { event: "*", schema: "public", table: "questions" },
-                  reler,
+                  () => throttleReler.disparar(),
                 )
                 .on(
                   "postgres_changes",
                   { event: "*", schema: "public", table: "answers" },
-                  reler,
+                  () => throttleReler.disparar(),
                 );
               novoCanal.subscribe(
                 aoMudarOStatusDoCanalDoPainel(nomeDoCanal, reler, reabertura),
@@ -1213,6 +1249,7 @@ export function useQuestions(produtoDaTela?: string) {
           );
           return () => {
             encerrado = true;
+            throttleReler.cancelar();
             if (canalDoPainel) {
               void registrarSaidaDoCanal(nomeDoCanal, canalDoPainel);
               canalDoPainel = null;
@@ -1224,6 +1261,48 @@ export function useQuestions(produtoDaTela?: string) {
       let encerrado = false;
       let channel: ReturnType<typeof supabase.channel> | null = null;
       let listener: any = null;
+
+      const notificarMudanca = () => {
+        if (encerrado) return;
+        if (onChange) {
+          onChange();
+        } else if (productId) {
+          getQuestionsByProduct(productId);
+        } else {
+          getAllQuestions();
+        }
+      };
+
+      type MensagemBroadcastPerguntas = {
+        type: "questions_change";
+        productId?: string;
+        questionId?: string;
+        perguntaExcluidaId?: string;
+        payload?: unknown;
+      };
+
+      const throttleNotificar = criarThrottleLeadingTrailing(notificarMudanca);
+      const throttleBroadcast = criarThrottleLeadingTrailing<
+        [MensagemBroadcastPerguntas]
+      >(
+        (msg) => {
+          if (encerrado) return;
+          bc?.postMessage(msg);
+        },
+        undefined,
+        ([atual], [proximo]) => {
+          if (
+            atual.productId === proximo.productId &&
+            atual.questionId === proximo.questionId &&
+            !atual.perguntaExcluidaId &&
+            !proximo.perguntaExcluidaId
+          ) {
+            return [proximo];
+          }
+          return [{ type: "questions_change", productId: undefined }];
+        },
+      );
+      const throttleSeguidora = criarThrottleLeadingTrailing(notificarMudanca);
 
       if (isLeader) {
         abrirAposSaidaDoCanal(
@@ -1254,24 +1333,18 @@ export function useQuestions(produtoDaTela?: string) {
                   if (payload.eventType === "DELETE") {
                     // No produto, o ouvinte sem filtro abaixo cuida da exclusão.
                     if (productId) return;
-                    bc?.postMessage({
+                    throttleBroadcast.disparar({
                       type: "questions_change",
                       perguntaExcluidaId: payload.old?.id,
                     });
                   } else {
-                    bc?.postMessage({
+                    throttleBroadcast.disparar({
                       type: "questions_change",
                       productId,
                       payload,
                     });
                   }
-                  if (onChange) {
-                    onChange();
-                  } else if (productId) {
-                    getQuestionsByProduct(productId);
-                  } else {
-                    getAllQuestions();
-                  }
+                  throttleNotificar.disparar();
                 },
               )
               .on(
@@ -1296,7 +1369,7 @@ export function useQuestions(produtoDaTela?: string) {
                     (payload as any).new?.question_id ??
                     (payload as any).old?.question_id ??
                     undefined;
-                  bc?.postMessage({
+                  throttleBroadcast.disparar({
                     type: "questions_change",
                     questionId: questionIdDoEvento,
                     payload,
@@ -1311,13 +1384,7 @@ export function useQuestions(produtoDaTela?: string) {
                   ) {
                     return;
                   }
-                  if (onChange) {
-                    onChange();
-                  } else if (productId) {
-                    getQuestionsByProduct(productId);
-                  } else {
-                    getAllQuestions();
-                  }
+                  throttleNotificar.disparar();
                 },
               );
 
@@ -1356,13 +1423,7 @@ export function useQuestions(produtoDaTela?: string) {
                 if (caiu) {
                   caiu = false;
                   bc?.postMessage({ type: "questions_change", productId });
-                  if (onChange) {
-                    onChange();
-                  } else if (productId) {
-                    getQuestionsByProduct(productId);
-                  } else {
-                    getAllQuestions();
-                  }
+                  notificarMudanca();
                 }
               } else if (status === "CHANNEL_ERROR") {
                 const errMessage =
@@ -1435,13 +1496,7 @@ export function useQuestions(produtoDaTela?: string) {
               console.log(
                 "[Realtime-Questions-Secondary] Received change signal from Leader tab",
               );
-              if (onChange) {
-                onChange();
-              } else if (productId) {
-                getQuestionsByProduct(productId);
-              } else {
-                getAllQuestions();
-              }
+              throttleSeguidora.disparar();
             }
           };
           bc.addEventListener("message", listener);
@@ -1450,6 +1505,9 @@ export function useQuestions(produtoDaTela?: string) {
 
       return () => {
         encerrado = true;
+        throttleNotificar.cancelar();
+        throttleBroadcast.cancelar();
+        throttleSeguidora.cancelar();
         if (channel) {
           console.log(`[Realtime-Questions] Cleaning up channel: ${channelId}`);
           void registrarSaidaDoCanal(channelId, channel);

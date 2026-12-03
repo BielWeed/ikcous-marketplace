@@ -149,6 +149,25 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
   const [copiedField, setCopiedField] = useState<
     "id" | "email" | "whatsapp" | null
   >(null);
+  const copiaTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const montadoRef = useRef(true);
+  const userIdAtualRef = useRef(userId);
+  userIdAtualRef.current = userId;
+
+  const limparCopiaTimer = useCallback(() => {
+    if (copiaTimerRef.current !== null) {
+      clearTimeout(copiaTimerRef.current);
+      copiaTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    montadoRef.current = true;
+    return () => {
+      montadoRef.current = false;
+      limparCopiaTimer();
+    };
+  }, [limparCopiaTimer]);
 
   /*
     Aba "Voz do Cliente": o que ESTE cliente escreveu — avaliações e
@@ -263,14 +282,23 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
     text: string,
     field: "id" | "email" | "whatsapp",
   ) => {
+    const userIdDaCopia = userId;
     haptic.light();
     const label =
       field === "id" ? "ID" : field === "email" ? "E-mail" : "Telefone";
     if (await copiarParaClipboard(text)) {
+      if (!montadoRef.current || userIdDaCopia !== userIdAtualRef.current)
+        return;
+      limparCopiaTimer();
       setCopiedField(field);
       toast.success(`${label} copiado com sucesso!`);
-      setTimeout(() => setCopiedField(null), 2000);
+      copiaTimerRef.current = setTimeout(() => {
+        copiaTimerRef.current = null;
+        setCopiedField(null);
+      }, 2000);
     } else {
+      if (!montadoRef.current || userIdDaCopia !== userIdAtualRef.current)
+        return;
       toast.error("Não foi possível copiar. Copie manualmente.");
     }
   };
@@ -302,6 +330,7 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
         setCartItems([]);
         setCartItemToRemove(null);
         setIdsParaLimpar(null);
+        limparCopiaTimer();
         setCopiedField(null);
       }
       try {
@@ -429,7 +458,7 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
         if (consulta === consultaFicha.current) setLoading(false);
       }
     },
-    [userId, isAdmin],
+    [userId, isAdmin, limparCopiaTimer],
   );
 
   useEffect(() => {
@@ -476,13 +505,20 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
     : "";
 
   const confirmRemoveCartItem = async () => {
+    if (remocaoEmAndamentoRef.current || limpezaEmAndamentoRef.current) return;
     if (!cartItemToRemove || !fichaCarregada || !idCarregado) return;
     const consulta = consultaFicha.current;
+    let consultaDaOperacao = consulta;
     if (isOffline) {
       toast.error("Operação negada: Você está offline.");
       return;
     }
     remocaoEmAndamentoRef.current = true;
+    const relerAposRemocao = () => {
+      const promessa = fetchUserData(true);
+      consultaDaOperacao = consultaFicha.current;
+      return promessa;
+    };
     try {
       const { productId, variantId } = cartItemToRemove;
 
@@ -525,12 +561,12 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
         );
         // Relê mesmo na falha: no caso "já saiu", é isto que tira da tela a
         // linha fantasma. No caso da policy é uma ida à rede a mais, barata.
-        fetchUserData(true);
+        await relerAposRemocao();
         return;
       }
 
       toast.success("Item removido com sucesso!");
-      fetchUserData(true);
+      await relerAposRemocao();
     } catch (err) {
       if (consulta !== consultaFicha.current) return;
       console.error("Error removing cart item:", err);
@@ -538,13 +574,14 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
         // Sem resposta a exclusão PODE ter sido feita: a frase não diz que
         // falhou nem que deu certo, e a releitura mostra o carrinho real.
         toast.error(MENSAGEM_CARRINHO_SEM_RESPOSTA);
-        fetchUserData(true);
+        await relerAposRemocao();
       } else {
         toast.error("Erro ao remover item do carrinho");
       }
     } finally {
       remocaoEmAndamentoRef.current = false;
-      if (consulta === consultaFicha.current) setCartItemToRemove(null);
+      if (consultaDaOperacao === consultaFicha.current)
+        setCartItemToRemove(null);
     }
   };
 
@@ -563,13 +600,8 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
   };
 
   const confirmClearUserCart = async () => {
-    if (
-      !fichaCarregada ||
-      !idCarregado ||
-      !idsParaLimpar?.length ||
-      limpezaEmAndamentoRef.current
-    )
-      return;
+    if (remocaoEmAndamentoRef.current || limpezaEmAndamentoRef.current) return;
+    if (!fichaCarregada || !idCarregado || !idsParaLimpar?.length) return;
     const consulta = consultaFicha.current;
     if (isOffline) {
       toast.error("Operação negada: Você está offline.");

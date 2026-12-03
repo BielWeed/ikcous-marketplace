@@ -299,10 +299,8 @@ describe("produtos vetam atualização nas imagens e na fila offline", () => {
       const envio = adiar<{ data: [{ id: "x" }]; error: null }>();
       rede.update.mockReturnValue(envio.promessa);
       const resultado = _syncOfflineUpdatesParaTeste("lojista-1");
-      await Promise.resolve();
-      await Promise.resolve();
       try {
-        expect(rede.update).toHaveBeenCalledTimes(1);
+        await vi.waitFor(() => expect(rede.update).toHaveBeenCalledTimes(1));
         expect(haOperacaoSensivel()).toBe(true);
         expect(motivosDeOperacaoSensivel()).toEqual([
           "fila-offline-de-produtos",

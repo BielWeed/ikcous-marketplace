@@ -122,7 +122,7 @@ export function bancoDaChecagem(opcoes: OpcoesDoBanco = {}) {
 
   const tabelaNeutra = () => {
     const q: any = {};
-    const encadeados = ["select", "eq", "neq", "in", "is", "lt", "lte", "gt", "gte", "not", "order", "limit", "ilike", "or", "filter", "contains", "update", "insert", "upsert", "delete"];
+    const encadeados = ["select", "eq", "neq", "in", "is", "lt", "lte", "gt", "gte", "not", "order", "limit", "like", "ilike", "or", "filter", "contains", "update", "insert", "upsert", "delete"];
     Object.assign(q, Object.fromEntries(encadeados.map((nome) => [nome, () => q])));
     q.maybeSingle = () => Promise.resolve({ data: null, error: null });
     q.single = () => Promise.resolve({ data: null, error: null });

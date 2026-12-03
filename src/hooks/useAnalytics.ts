@@ -3,6 +3,10 @@ import { invalidarVisaoDoCrm } from "@/lib/cache-da-visao-do-crm";
 import { DataVault } from "@/lib/dataVault";
 import { geracaoDoCofre } from "@/lib/geracao-do-cofre";
 import {
+  INICIO_HISTORICO_CATEGORIAS,
+  fimDoDiaUtcCategorias,
+} from "@/lib/intervalo-categorias";
+import {
   PRAZO_DA_CONSULTA_DO_PAINEL_MS,
   aguardarComPrazo,
   erroDeConsultaSemResposta,
@@ -10,6 +14,8 @@ import {
 import { supabase } from "@/lib/supabase";
 import { ehTempoEsgotadoDoBanco } from "@/lib/tempo-esgotado-do-banco";
 import { useCallback, useEffect, useRef, useState } from "react";
+
+export { INICIO_HISTORICO_CATEGORIAS, fimDoDiaUtcCategorias };
 
 // A RPC `get_admin_analytics_v2` tem `p_limit_days DEFAULT 90`: chamada sem
 // argumento, ela devolve só 90 dias de `revenueHistory` — e o botão "Tudo"
@@ -200,6 +206,7 @@ export function clearAnalyticsCache() {
   invalidarVisaoDoCrm();
   cachedStats = null;
   cachedCategoryData = null;
+  cachedCategoryRange = null;
   lastStatsFetchTime = 0;
   lastCategoryFetchTime = 0;
 }

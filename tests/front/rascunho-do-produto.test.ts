@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   PRAZO_DO_RASCUNHO_DO_PRODUTO_MS,
+  aoDescartarRascunhoDoProduto,
   chaveDoRascunhoDoProduto,
   descartarRascunhoDoProduto,
   estoqueDoRascunhoDifereDoBanco,
@@ -249,7 +250,42 @@ describe("lerRascunhoVigenteDoProduto e descartarRascunhoDoProduto", () => {
 
   it("descartar sem usuário não faz nada (nunca apaga chave de outro)", () => {
     armazem.set("ikcous_product_form_draft_edit_p-1:u1", "{}");
-    descartarRascunhoDoProduto(undefined, "p-1");
-    expect(armazem.size).toBe(1);
+    const ouvinte = vi.fn();
+    const cancelar = aoDescartarRascunhoDoProduto(ouvinte);
+    try {
+      descartarRascunhoDoProduto(undefined, "p-1");
+      expect(armazem.size).toBe(1);
+      expect(ouvinte).not.toHaveBeenCalled();
+    } finally {
+      cancelar();
+    }
+  });
+
+  it("aoDescartarRascunhoDoProduto avisa com a chave, cancela assinatura e isola erro de ouvinte", () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const recebidas: string[] = [];
+    const ouvinteComErro = vi.fn(() => {
+      throw new Error("falha no ouvinte");
+    });
+    const ouvinteBom = vi.fn((chave: string) => {
+      recebidas.push(chave);
+    });
+    const cancelarErro = aoDescartarRascunhoDoProduto(ouvinteComErro);
+    const cancelarBom = aoDescartarRascunhoDoProduto(ouvinteBom);
+    try {
+      armazem.set("ikcous_product_form_draft_edit_p-1:u1", "{}");
+      expect(() => descartarRascunhoDoProduto("u1", "p-1")).not.toThrow();
+      expect(armazem.has("ikcous_product_form_draft_edit_p-1:u1")).toBe(false);
+      expect(ouvinteComErro).toHaveBeenCalledTimes(1);
+      expect(recebidas).toEqual(["ikcous_product_form_draft_edit_p-1:u1"]);
+
+      cancelarBom();
+      descartarRascunhoDoProduto("u1");
+      expect(recebidas).toEqual(["ikcous_product_form_draft_edit_p-1:u1"]);
+    } finally {
+      cancelarErro();
+      cancelarBom();
+      vi.restoreAllMocks();
+    }
   });
 });

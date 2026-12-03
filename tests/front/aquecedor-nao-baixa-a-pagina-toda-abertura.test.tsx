@@ -1,17 +1,18 @@
 // @vitest-environment jsdom
 //
-// Plano "primeira visita leve" (T12, 26/11/2026): cada pedido ao endereço da
-// loja conta na cota mensal da Vercel (plano grátis: estourar pausa o projeto
-// e derruba todas as lojas). Medido na IKCOUS no ar: na SEGUNDA visita o app
-// ainda pedia `/` à rede porque `useCacheWarmer` buscava cada rota crítica
-// com `cache: "reload"` a CADA abertura, mesmo com a cópia já guardada em
-// "warmed-routes".
+// Plano "primeira visita leve" (T12, 26/11/2026) + hardening anti-envenenamento
+// (02/12/2026): o cliente NÃO grava mais `/` em uma gaveta paralela
+// `"warmed-routes"` via `fetch(..., { cache: "reload" })` — esse atalho pulava
+// `aquecimentoPodeGuardar` (que bloqueia HTML novo no cache da versão antiga) e
+// duplicava pedidos à rede. Toda rota crítica é delegada exclusivamente ao
+// `WARM_CACHE` do Service Worker.
 //
-// Duas provas:
-// 1. "warmed-routes" já tem as rotas críticas -> abrir o app não faz NENHUM
-//    fetch à rede para elas (o aviso WARM_CACHE ao SW continua saindo).
-// 2. "warmed-routes" vazio (primeira visita, ou versão nova — o `activate`
-//    do SW apaga essa gaveta) -> busca uma vez só e guarda.
+// Provas:
+// 1. Mesmo sem nada em Cache Storage (primeira visita ou versão nova), o hook
+//    envia `WARM_CACHE` com `["/"]` ao SW, faz 0 `fetch` no cliente e não abre
+//    `"warmed-routes"`.
+// 2. Com `caches.open` indisponível/falhando, o `WARM_CACHE` e o log de forense
+//    continuam funcionando sem depender de gravação paralela no cliente.
 //
 // Andaime: o mesmo de aquecimento-so-guarda-o-que-tem-consumidor.test.tsx
 // (Sonda via useEffect, createRoot + act, requestIdleCallback imediato).
@@ -57,21 +58,6 @@ function storageSimples(): Storage {
   } as Storage;
 }
 
-/** Gaveta "warmed-routes" de mentira: guarda por chave, como o Cache Storage. */
-function gavetaFalsa(inicial: string[]) {
-  const guardadas = new Map<string, Response>(
-    inicial.map((url) => [url, new Response("<html></html>")]),
-  );
-  return {
-    guardadas,
-    match: vi.fn((url: string) => Promise.resolve(guardadas.get(url))),
-    put: vi.fn((url: string, res: Response) => {
-      guardadas.set(url, res);
-      return Promise.resolve();
-    }),
-  };
-}
-
 async function esperarAte(
   condicao: () => boolean,
   { timeoutMs = 2000, passoMs = 10 } = {},
@@ -89,23 +75,12 @@ async function esperarAte(
   }
 }
 
-describe("useCacheWarmer — não baixa a página toda abertura (T12)", () => {
+describe("useCacheWarmer — delega ao WARM_CACHE do SW sem fetch duplicado no cliente", () => {
   let raiz: Root;
   let hospedeiro: HTMLDivElement;
   let postMessage: ReturnType<typeof vi.fn>;
   let fetchDeRede: ReturnType<typeof vi.fn>;
-
-  function prepararGaveta(inicial: string[]) {
-    const gaveta = gavetaFalsa(inicial);
-    vi.stubGlobal("caches", {
-      open: vi.fn((nome: string) =>
-        nome === "warmed-routes"
-          ? Promise.resolve(gaveta)
-          : Promise.reject(new Error(`gaveta inesperada: ${nome}`)),
-      ),
-    } as unknown as CacheStorage);
-    return gaveta;
-  }
+  let cachesOpen: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
     postMessage = vi.fn();
@@ -121,6 +96,13 @@ describe("useCacheWarmer — não baixa a página toda abertura (T12)", () => {
         Promise.resolve(new Response("<html>nova</html>", { status: 200 })),
       );
     vi.stubGlobal("fetch", fetchDeRede);
+    cachesOpen = vi.fn().mockResolvedValue({
+      match: vi.fn().mockResolvedValue(undefined),
+      put: vi.fn().mockResolvedValue(undefined),
+    });
+    vi.stubGlobal("caches", {
+      open: cachesOpen,
+    } as unknown as CacheStorage);
     vi.stubGlobal("requestIdleCallback", (cb: IdleRequestCallback) => {
       cb({ didTimeout: false, timeRemaining: () => 50 } as IdleDeadline);
       return 1;
@@ -153,31 +135,27 @@ describe("useCacheWarmer — não baixa a página toda abertura (T12)", () => {
     await esperarAte(() => localStorage.getItem("pwa_forensics") !== null);
   }
 
-  it("com '/' já guardada em warmed-routes, não pede nada à rede", async () => {
-    const gaveta = prepararGaveta(["/"]);
-
+  it("mesmo sem cache prévio, delega '/' ao WARM_CACHE do SW com 0 fetch e sem abrir warmed-routes", async () => {
     await abrirOAppEEsperarOAquecimento();
 
-    // O SW continua avisado (ele confere a própria gaveta antes de buscar).
+    expect(postMessage).toHaveBeenCalledTimes(1);
     expect(postMessage).toHaveBeenCalledWith({
       type: "WARM_CACHE",
       urls: ["/"],
     });
     expect(fetchDeRede).not.toHaveBeenCalled();
-    expect(gaveta.put).not.toHaveBeenCalled();
+    expect(cachesOpen).not.toHaveBeenCalled();
   });
 
-  it("com warmed-routes vazia, busca '/' uma vez só e guarda", async () => {
-    const gaveta = prepararGaveta([]);
+  it("com Cache Storage indisponível no cliente, ainda envia WARM_CACHE e registra pwa_forensics", async () => {
+    vi.stubGlobal("caches", undefined);
 
     await abrirOAppEEsperarOAquecimento();
 
-    expect(fetchDeRede).toHaveBeenCalledTimes(1);
-    expect(fetchDeRede.mock.calls[0][0]).toBe(
-      new URL("/", window.location.origin).toString(),
-    );
-    expect(gaveta.put).toHaveBeenCalledTimes(1);
-    expect(gaveta.put.mock.calls[0][0]).toBe("/");
-    expect(gaveta.guardadas.has("/")).toBe(true);
+    expect(postMessage).toHaveBeenCalledWith({
+      type: "WARM_CACHE",
+      urls: ["/"],
+    });
+    expect(fetchDeRede).not.toHaveBeenCalled();
   });
 });

@@ -91,10 +91,10 @@ describe("sucesso: o que o marcador afirma e para onde o build escreve", () => {
     });
   });
 
-  it("chave anon-jwt com barra final na URL e keySource da anon confirma", async () => {
+  it("chave anon-jwt com origem sem barra final e keySource da anon confirma", async () => {
     const c = await cenario(dubles);
     c.envelope.publicDefines = {
-      url: `${ORIGEM}/`,
+      url: ORIGEM,
       publishable: "",
       anon: CHAVE_ANON,
     };

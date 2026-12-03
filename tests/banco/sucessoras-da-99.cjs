@@ -258,6 +258,9 @@ const NOMES = [
   // na v24: o `hashVigente` da 1696 e o `hashDesta` da 3997). Nenhuma e dos 42 da 99, mas o rollback da 3997 recusa com o corpo novo no ar: ela cai antes (e, na ordem inversa, primeiro).
   // O preflight dela traz o NOME antes da assinatura (quatro colunas); duas entradas, o rollback-manual dela desfaz as duas de uma vez.
   "20261696000000_pedido_sem_item_e_recusado.sql",
+  // get_category_analytics: 99 -> 409 -> 1620 -> 1706 (o `hashVigente` da 1706 e o `hashDesta` da 1620). O rollback da 1620 recusa com o corpo
+  // novo no ar: ela cai antes (e, na ordem inversa, primeiro).
+  "20261706000000_analise_por_categoria_filtra_pedidos_antes.sql",
 ];
 // Quantos pares (vigente, desta) o preflight de cada migration cita: UM, salvo as que redefinem mais de uma
 // função (a mesma migration vira uma entrada por função; o rollback-manual dela desfaz todas de uma vez).
@@ -510,6 +513,10 @@ async function reaplicarSucessorasDa99(c) {
     MIGRATION_VENCIMENTO_VISITANTE,
   } = require("./visitante-sem-confirmacao-posterior.cjs");
   await c.query(ler(MIGRATION_VENCIMENTO_VISITANTE));
+  // A 1703 (o pedido de conta vence em 7 dias) sucede os dois corpos da 1681 e caiu antes dela: volta por cima (estado da árvore).
+  await require("./o-pedido-de-conta-sem-aceite-vence-em-7-dias-posterior.cjs").reaplicarOPedidoDeContaSemAceiteVenceNaTransacao(
+    c,
+  );
   // A sucessora da 1676 que desfazerSucessorasDa99 tirou antes volta depois dela (estado da árvore).
   await require("./a-categoria-sem-troca-vale-a-da-compra-posterior.cjs").reaplicarCategoriaDaCompraNaTransacao(
     c,

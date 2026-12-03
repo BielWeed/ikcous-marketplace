@@ -121,6 +121,13 @@ import {
   avisarAdminUmaVez as avisarAdminUmaVezCompartilhado,
   dispararPushContadoReal,
 } from "../_shared/aviso-ao-lojista.ts";
+// 02/12/2026: o dinheiro que entrou no MP sem registro no app ganha uma LINHA no banco (além do log e do aviso).
+// Anotar nunca lança e nunca muda a resposta deste webhook.
+import {
+  anotarPagamentoSemRegistro,
+  avisarPagamentoSemRegistro,
+  tipoDoDesfechoSemRegistro,
+} from "../_shared/pagamento-sem-registro.ts";
 import {
   aplicarEfeitosDoPagamentoConfirmado,
   type DepsDosEfeitos,
@@ -1969,20 +1976,27 @@ async function handler(
     statusMapeado = "pago";
   }
 
-  // A1: concluir_estorno fecha atomicamente a reserva nunca confirmada
-  // (paid_at + cancelamento + estoque). Se o ledger não conseguiu concluir
-  // nenhum refund, NÃO cair no confirmar_pagamento legado: ele encerraria a
-  // reserva sem a entrada financeira. 500 conserva o evento para reconsulta.
-  if (corpoConfiavelParaEstorno !== null && statusMapeado === "estornado" && linhaDoPedido &&
-    linhaDoPedido.paid_at === null && linhaDoPedido.status === "pending") {
-    return json({ error: "Estorno ainda não confirmado no ledger." }, 500);
-  }
-
   const brutoTotal = (linhaDoPedido as Record<string, unknown> | null)?.total ??
     (linhaDoPedido as Record<string, unknown> | null)?.total_amount;
   const estadoDoPedido = (linhaDoPedido as Record<string, unknown> | null)?.payment_status;
+  const confirmadoNoBanco = ["pago", "pago_apos_expirar", "estornado"].includes(
+    String(estadoDoPedido ?? ""),
+  );
+  // A1: concluir_estorno fecha atomicamente o pedido nunca confirmado
+  // (paid_at + payment_status='estornado' + cancelamento/estoque em pending).
+  // Se o ledger não conseguiu concluir nenhum refund, NÃO cair no
+  // confirmar_pagamento legado: ele encerraria o pedido sem entrada financeira
+  // em qualquer status. 500 conserva o evento na fila do MP para reconsulta.
+  if (
+    corpoConfiavelParaEstorno !== null && statusMapeado === "estornado" && linhaDoPedido &&
+    linhaDoPedido.paid_at === null &&
+    (!confirmadoNoBanco || (linhaDoPedido.status === "pending" && estadoDoPedido === "estornado"))
+  ) {
+    return json({ error: "Estorno ainda não confirmado no ledger." }, 500);
+  }
+
   const estornoDePedidoConfirmado = statusMapeado === "estornado" && linhaDoPedido &&
-    (linhaDoPedido.paid_at != null || ["pago", "pago_apos_expirar", "estornado"].includes(estadoDoPedido));
+    (linhaDoPedido.paid_at != null || confirmadoNoBanco);
   // L3a-W1: o status agregado não prova refund concluído. Só o ledger altera
   // o pedido, EXCETO a devolução integral COM JUROS: ela excede o principal
   // que cabe no ledger. A prova exige juros conferidos e refunds terminais
@@ -2047,6 +2061,16 @@ async function handler(
         "webhook-mercadopago: pagamento APROVADO SEM pedido correspondente — dinheiro no Mercado Pago, nenhum pedido no banco; o MP não reenvia (200) e ninguém tenta de novo; conferir no painel do MP",
         { orderId, rota, paymentId: idParaRpc },
       );
+      // B8: a linha no banco. O aviso, a chave dele e a resposta abaixo ficam como eram.
+      await anotarPagamentoSemRegistro({
+        supabase,
+        tipo: "aprovado_sem_pedido",
+        pedidoId: orderId,
+        mpId: idParaRpc,
+        valor: valorPagoMp,
+        origem: "webhook",
+        rotulo: "webhook-mercadopago",
+      });
       const valorLegivel = typeof valorPagoMp === "number" && Number.isFinite(valorPagoMp) && valorPagoMp > 0;
       await comTempoLimite(avisarAdminUmaVez({
         supabase,
@@ -2493,6 +2517,31 @@ async function handler(
       "webhook-mercadopago: confirmar_pagamento devolveu resultado inesperado — dinheiro pode ter entrado sem registro",
       { orderId, paymentId: idParaRpc, resultado },
     );
+    // B9: além do log, a linha no banco. Aprovado SÓ anota (o plano não pede aviso novo aqui: a varredura
+    // horária avisa esse dinheiro); estorno que o banco não conhece anota E avisa, uma vez por cobrança.
+    const tipoSemRegistro = tipoDoDesfechoSemRegistro({ statusMapeado, resultado });
+    if (tipoSemRegistro !== null) {
+      await anotarPagamentoSemRegistro({
+        supabase,
+        tipo: tipoSemRegistro,
+        pedidoId: orderId,
+        mpId: idParaRpc,
+        valor: valorPagoMp,
+        origem: "webhook",
+        rotulo: "webhook-mercadopago",
+      });
+      if (tipoSemRegistro === "estorno_sem_registro") {
+        await avisarPagamentoSemRegistro({
+          supabase,
+          enviarPushContado: deps.enviarPushContado ?? disparoPushContadoReal,
+          tipo: tipoSemRegistro,
+          pedidoId: orderId,
+          mpId: idParaRpc,
+          valor: valorPagoMp,
+          rotulo: "webhook-mercadopago",
+        });
+      }
+    }
   } else if (resultado === "ignorado" && statusMapeado === "pago") {
     // Lote A (A5): pagamento APROVADO pelo MP que a RPC recusou aplicar — o
     // pedido já estava 'recusado'/'estornado' (ou NULL histórico) com este
@@ -2509,6 +2558,25 @@ async function handler(
         retorno: resultado,
       },
     );
+    // B10: a linha no banco e UM aviso por cobrança (a reentrega do MP não repete o push).
+    await anotarPagamentoSemRegistro({
+      supabase,
+      tipo: "aprovado_em_pedido_encerrado",
+      pedidoId: orderId,
+      mpId: idParaRpc,
+      valor: valorPagoMp,
+      origem: "webhook",
+      rotulo: "webhook-mercadopago",
+    });
+    await avisarPagamentoSemRegistro({
+      supabase,
+      enviarPushContado: deps.enviarPushContado ?? disparoPushContadoReal,
+      tipo: "aprovado_em_pedido_encerrado",
+      pedidoId: orderId,
+      mpId: idParaRpc,
+      valor: valorPagoMp,
+      rotulo: "webhook-mercadopago",
+    });
   }
 
   return json({ ok: true, resultado }, 200);

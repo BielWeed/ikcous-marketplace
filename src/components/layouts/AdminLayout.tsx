@@ -25,6 +25,10 @@ import { pedirPedidosSemFiltroAntigo } from "@/lib/atalho-do-inicio-para-pedidos
 import { FILTRO_POSTGREST_AVALIACAO_PARA_ATENDER } from "@/lib/avaliacoes-para-atender";
 import { contagemDe, lerListaAdmin } from "@/lib/devolucao";
 import { marcarEscapeSintetico } from "@/lib/escape-sintetico";
+import {
+  INICIO_HISTORICO_CATEGORIAS,
+  fimDoDiaUtcCategorias,
+} from "@/lib/intervalo-categorias";
 import { nomeDaLoja } from "@/lib/nome-da-loja";
 import { pedirNovoBanner } from "@/lib/novo-banner-pendente";
 import { contarPagosDepoisDoCancelamento } from "@/lib/pagos-depois-do-cancelamento";
@@ -692,8 +696,8 @@ export function AdminLayout({
       } else if (view === "admin-crm") {
         fetchExecutiveSummary(false).catch(() => {});
         fetchCategoryAnalytics(
-          "2020-01-01T00:00:00.000Z",
-          new Date().toISOString(),
+          INICIO_HISTORICO_CATEGORIAS,
+          fimDoDiaUtcCategorias(),
           false,
         ).catch(() => {});
       } else if (view === "admin-products") {

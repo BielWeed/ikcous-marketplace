@@ -449,6 +449,22 @@ const VERIFICACOES = {
       ],
     },
   ],
+  // 20261701000000: o dinheiro sem registro fica anotado. UMA funcao NOVA (anotar_pagamento_sem_registro; a tabela pagamentos_sem_registro nasce junto e o apply nao tem como
+  // medir tabela): o upsert por mp_id que devolve nova ou repetida. A ficha 252a confere o corpo exato (md5), os atributos, a ACL e a forma da tabela; a prova viva mede.
+  "20261701000000_o_dinheiro_sem_registro_fica_anotado.sql": [
+    {
+      funcao: "anotar_pagamento_sem_registro",
+      esperado: [
+        { texto: "ON CONFLICT (mp_id) DO UPDATE SET", vezes: 1 },
+        { texto: "valor = COALESCE(EXCLUDED.valor, t.valor),", vezes: 1 },
+        { texto: "RETURNING (xmax = 0) INTO v_nova;", vezes: 1 },
+        {
+          texto: "RETURN CASE WHEN v_nova THEN 'nova' ELSE 'repetida' END;",
+          vezes: 1,
+        },
+      ],
+    },
+  ],
   // 20261700000000: o comprovante aguenta o dia forte. O teto da loja (comprovante de pedido nao pago) sobe de 40 para 150 e mora numa funcao so
   // (teto_diario_do_comprovante_na_loja); as duas reservas (corpo da 20261672000000) leem essa funcao; a pergunta "o teto da loja foi o motivo?"
   // (o_teto_do_comprovante_da_loja_foi_atingido) so le o contador. A ficha 251a confere os quatro corpos (md5), os atributos e a ACL; a prova viva mede.
@@ -505,6 +521,89 @@ const VERIFICACOES = {
       ],
     },
   ],
+  // 20261703000000: o pedido de CONTA que a loja nao aceitou em 7 dias vence (o visitante segue em 72 h). DUAS funcoes (corpo da 20261681000000): a varredura
+  // (2o laco com os dois prazos) e a reconferencia sob a trava; cada uma com as duas constantes (inicio da regra de conta 2026-12-03 18:00+00 e 7 dias). A
+  // ficha 256a confere os dois corpos (md5), atributos e ACL; a prova viva mede (conta vence, aceito/pago/online/antigo ficam, visitante igual, rollback).
+  "20261703000000_o_pedido_de_conta_sem_aceite_vence_em_7_dias.sql": [
+    {
+      funcao: "expirar_pedidos_vencidos",
+      esperado: [
+        {
+          texto:
+            "v_inicio_da_regra_de_7_dias_para_conta CONSTANT timestamptz := '2026-12-03 18:00:00+00';",
+          vezes: 1,
+        },
+        {
+          texto: "v_dias_para_vencer_pedido_de_conta CONSTANT integer := 7;",
+          vezes: 1,
+        },
+        {
+          texto:
+            "(o.user_id IS NULL AND o.created_at < now() - interval '72 hours')",
+          vezes: 1,
+        },
+        {
+          texto: "AND o.created_at >= v_inicio_da_regra_de_7_dias_para_conta",
+          vezes: 1,
+        },
+        {
+          texto:
+            "o.created_at < now() - make_interval(days => v_dias_para_vencer_pedido_de_conta)",
+          vezes: 1,
+        },
+      ],
+    },
+    {
+      funcao: "pedido__mudar_status_com_etapa",
+      esperado: [
+        {
+          texto:
+            "v_inicio_da_regra_de_7_dias_para_conta CONSTANT timestamptz := '2026-12-03 18:00:00+00';",
+          vezes: 1,
+        },
+        {
+          texto: "v_dias_para_vencer_pedido_de_conta CONSTANT integer := 7;",
+          vezes: 1,
+        },
+        {
+          texto:
+            "OR (v_user_id IS NULL AND v_created_at >= now() - interval '72 hours')",
+          vezes: 1,
+        },
+        {
+          texto: "v_created_at < v_inicio_da_regra_de_7_dias_para_conta",
+          vezes: 1,
+        },
+        {
+          texto:
+            "v_created_at >= now() - make_interval(days => v_dias_para_vencer_pedido_de_conta)",
+          vezes: 1,
+        },
+      ],
+    },
+  ],
+  // 20261704000000: a conta com 3 pedidos pelo app sem pagar espera 24 h. UMA funcao nova de gatilho BEFORE INSERT em marketplace_orders (a v24
+  // nao e redefinida): conta os pedidos online da conta nas ultimas 24 h que terminaram sem nunca serem pagos e, com 3, recusa o proximo (P0001,
+  // DETAIL proprio, hora de liberacao em Brasilia). A ficha 257a confere o corpo exato (md5), os atributos, a ACL e o gatilho; a prova viva mede.
+  "20261704000000_a_conta_com_tres_pedidos_pelo_app_sem_pagar_espera.sql": [
+    {
+      funcao: "a_conta_nao_acumula_pedido_pelo_app_sem_pagar",
+      esperado: [
+        { texto: "c_limite CONSTANT integer := 3;", vezes: 1 },
+        { texto: "c_janela_horas CONSTANT integer := 24;", vezes: 1 },
+        {
+          texto: "PERFORM pg_catalog.pg_advisory_xact_lock(",
+          vezes: 1,
+        },
+        { texto: "AND h.created_by = o.user_id", vezes: 1 },
+        { texto: "AND o.paid_at IS NULL", vezes: 1 },
+        {
+          texto: "DETAIL = 'pedido_pelo_app_limite_sem_pagar:",
+          vezes: 1,
+        },
+      ],
+    },
+  ],
   // 20261694000000: o banco diz o seu nivel. UMA funcao nova, so leitura: o maior numero de migration (14 digitos) do ledger. A ficha 247a
   // confere o corpo exato (md5), os atributos (STABLE, SECURITY DEFINER, search_path vazio) e a ACL (anon e authenticated); a prova viva mede.
   "20261694000000_o_banco_diz_o_seu_nivel.sql": [
@@ -537,6 +636,36 @@ const VERIFICACOES = {
       ],
     },
   ],
+  // 20261705000000: a gestao le ha quantos dias o pedido de privacidade espera. UMA funcao NOVA (privacidade_da_loja_para_a_gestao(p_chave text)): a porta com a chave
+  // propria da loja devolve {"dias_do_mais_antigo": N} (idade, em dias completos, do pedido de pedidos_de_privacidade aberto mais antigo; nulo sem pedido). saude_da_loja
+  // NAO muda. A ficha 254a confere o corpo exato (md5), os atributos e a ACL (anon e authenticated); a prova viva mede.
+  "20261705000000_a_gestao_le_ha_quantos_dias_o_pedido_de_privacidade_espera.sql":
+    [
+      {
+        funcao: "privacidade_da_loja_para_a_gestao",
+        esperado: [
+          {
+            texto: "SELECT min(pp.criado_em) INTO v_mais_antigo",
+            vezes: 1,
+          },
+          { texto: "FROM public.pedidos_de_privacidade pp", vezes: 1 },
+          { texto: "WHERE pp.situacao = 'aberto'", vezes: 1 },
+          {
+            texto:
+              "encode(sha256(convert_to(COALESCE(p_chave, ''), 'UTF8')), 'hex')",
+            vezes: 1,
+          },
+          {
+            texto: "RAISE EXCEPTION 'nao_autorizado' USING ERRCODE = '42501'",
+            vezes: 1,
+          },
+          {
+            texto: "jsonb_build_object('dias_do_mais_antigo', v_dias)",
+            vezes: 1,
+          },
+        ],
+      },
+    ],
   // 20261681000000: três corpos; a ficha 234a confere os hashes e o acesso.
   "20261681000000_visitante_sem_confirmacao_vence.sql": [
     {
@@ -2726,6 +2855,34 @@ const VERIFICACOES = {
         ],
       },
     ],
+  // 20261706000000: analise por categoria filtra pedidos antes de ler marketplace_order_items (evita varrer 100% dos itens
+  // fora do periodo antes da window function de fatia). Preserva o maior resto no centavo, o filtro de pagamento e is_admin_atual.
+  "20261706000000_analise_por_categoria_filtra_pedidos_antes.sql": [
+    {
+      funcao: "get_category_analytics",
+      esperado: [
+        {
+          texto:
+            "JOIN public.marketplace_order_items oi ON oi.order_id = pe.id",
+          vezes: 1,
+        },
+        {
+          texto: "CASE WHEN c.fila_do_resto <= c.faltam THEN 1 ELSE 0 END",
+          vezes: 1,
+        },
+        {
+          texto: "ROUND(r.valor_total / r.num_pedidos, 2) AS ticket_medio",
+          vezes: 1,
+        },
+        {
+          texto:
+            "AND (o.payment_status IN ('pago', 'pago_apos_expirar', 'recebido_na_entrega'))",
+          vezes: 1,
+        },
+        { texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 },
+      ],
+    },
+  ],
   "20261412000000_o_crm_ignora_reembolso_integral.sql": [
     {
       funcao: "crm__vendas",
