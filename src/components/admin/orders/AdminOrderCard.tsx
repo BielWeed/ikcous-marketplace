@@ -81,6 +81,7 @@ import { toast } from "sonner";
 
 interface AdminOrderCardProps {
   readonly order: Order;
+  readonly active?: boolean;
   readonly viewMode: "detailed" | "compact";
   readonly onSelect: (order: Order) => void;
   readonly onWhatsApp: (order: Order) => void;
@@ -130,6 +131,7 @@ const ETAPAS: readonly OrderStatus[] = [
 /** Menu e confirmações são apresentação: as escritas continuam nos callbacks da tela. */
 export const AdminOrderCard = memo(function AdminOrderCard({
   order,
+  active = true,
   viewMode,
   onSelect,
   onWhatsApp,
@@ -276,6 +278,7 @@ export const AdminOrderCard = memo(function AdminOrderCard({
   }, [painel, cancelamentoFoto, chaveDoTextoDeCancelar]);
 
   function abrirCancelamento() {
+    if (bloqueado || emVoo.current) return;
     setCancelamentoFoto({
       status: order.status,
       chave: chaveDoTextoDeCancelar,
@@ -323,6 +326,20 @@ export const AdminOrderCard = memo(function AdminOrderCard({
     }
   }
 
+  async function desfazerRecebimento() {
+    if (bloqueado || emVoo.current) return;
+    emVoo.current = true;
+    setProcessando(true);
+    try {
+      await onRegistrarPagamento(order.id, false);
+    } catch {
+      // O hook já traduziu e mostrou o erro. Não duplicar aviso.
+    } finally {
+      emVoo.current = false;
+      setProcessando(false);
+    }
+  }
+
   function confirmarAvanco(receber: boolean) {
     if (!destinoConfirmado) return;
     if (avancoDesatualizado) {
@@ -350,7 +367,7 @@ export const AdminOrderCard = memo(function AdminOrderCard({
   }
 
   function avancar() {
-    if (!proximo || bloqueado) return;
+    if (!proximo || bloqueado || emVoo.current) return;
     setDestinoConfirmado({
       status: proximo,
       statusOrigem: order.status,
@@ -629,7 +646,8 @@ export const AdminOrderCard = memo(function AdminOrderCard({
           <DesfazerRecebimento
             key={order.id}
             order={order}
-            aoDesfazer={() => onRegistrarPagamento(order.id, false)}
+            active={active}
+            aoDesfazer={() => void desfazerRecebimento()}
             disabled={bloqueado}
             className={SECUNDARIO}
           />

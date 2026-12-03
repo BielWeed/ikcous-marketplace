@@ -284,8 +284,23 @@ describe("ficha do pedido — pedido de R$ 0,00 (sem valor a pagar)", () => {
       pedidoFake({ id: "ped-zero", total: 0, status: "shipping" }),
     );
 
-    await clicarAvancar();
-    await clicarAvancar();
+    const botao = botaoComTexto(hospedeiro, "Avançar");
+    expect(botao).toBeTruthy();
+    await act(async () => {
+      // Dois cliques no mesmo tick (antes do re-render): trava síncrona barra o 2º.
+      botao!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      botao!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    // Depois do re-render o botão já fica em "Processando" enquanto grava o
+    // recebimento; novo clique no mesmo botão também é barrado.
+    expect(botao!.textContent).toContain("Processando");
+    await act(async () => {
+      botao!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
     await act(async () => {
       resolver({ payment_status: "recebido_na_entrega" });
       await Promise.resolve();
