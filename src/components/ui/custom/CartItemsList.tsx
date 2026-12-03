@@ -1,7 +1,6 @@
 import { ImagemComFallback } from "@/components/ui/custom/ImagemComFallback";
 import { QuantitySelector } from "@/components/ui/custom/QuantitySelector";
-import { useStore } from "@/contexts/StoreContext";
-import { chaveDaLinha, estoqueDaLinha } from "@/lib/escolhas-do-item";
+import { chaveDaLinha, chaveDoItem, somarUso } from "@/lib/escolhas-do-item";
 import {
   capaDeReservaDoItem,
   fotoDoItemDoCarrinho,
@@ -12,19 +11,133 @@ import { percentualDeDesconto } from "@/lib/percentual-de-desconto";
 import { pluralizar } from "@/lib/pluralizar";
 import { precoVendido } from "@/lib/preco-vendido";
 import { cn, formatCurrency } from "@/lib/utils";
-import type { CartItem } from "@/types";
+import type { CartItem, Product, ProductVariant } from "@/types";
 import { haptic } from "@/utils/haptic";
 import { AnimatePresence, motion } from "framer-motion";
 import { Trash2 } from "lucide-react";
-import { memo } from "react";
+import { memo, useMemo } from "react";
+
+/**
+ * Pré-calcula em O(N) o estoque disponível de cada linha do carrinho
+ * (indexado por `chaveDoItem(item)`), preservando a semântica exata de
+ * `estoqueDaLinha` (`src/lib/escolhas-do-item.ts`):
+ *   - ignora linhas sem `product.id` (localStorage antigo corrompido);
+ *   - sem `variantId`: `product.stock || 0`;
+ *   - `!principal`: `0` quando `product.variants` tem itens, senão `product.stock || 0`;
+ *   - `principal.active === false`: `0`;
+ *   - múltiplas linhas dividindo variação (inclusive em `outrasVariantIds`)
+ *     descontam apenas o uso das OUTRAS chaves do mesmo produto, sem
+ *     auto-desconto na própria chave.
+ */
+export function calcularEstoquePorChave(
+  cart: readonly CartItem[],
+): Map<string, number> {
+  const usoPorProduto = new Map<string, Map<string, number>>();
+  const qtdPorProdutoEChave = new Map<string, Map<string, number>>();
+
+  for (const linha of cart) {
+    if (!linha?.product?.id) continue;
+    const productId = linha.product.id;
+    const chaveLinha = chaveDaLinha(linha);
+    const qtd = Number.isFinite(linha.quantity) ? linha.quantity : 0;
+
+    let qtdsDoProduto = qtdPorProdutoEChave.get(productId);
+    if (!qtdsDoProduto) {
+      qtdsDoProduto = new Map<string, number>();
+      qtdPorProdutoEChave.set(productId, qtdsDoProduto);
+    }
+    qtdsDoProduto.set(chaveLinha, (qtdsDoProduto.get(chaveLinha) ?? 0) + qtd);
+
+    let uso = usoPorProduto.get(productId);
+    if (!uso) {
+      uso = new Map<string, number>();
+      usoPorProduto.set(productId, uso);
+    }
+    somarUso(uso, linha, qtd);
+  }
+
+  const variantesPorProduto = new Map<Product, Map<string, ProductVariant>>();
+  const obterVariantes = (
+    produto: Product,
+  ): Map<string, ProductVariant> | null => {
+    const lista = produto.variants;
+    if (!lista || lista.length === 0) return null;
+    let mapa = variantesPorProduto.get(produto);
+    if (!mapa) {
+      mapa = new Map<string, ProductVariant>();
+      for (const v of lista) {
+        if (!mapa.has(v.id)) mapa.set(v.id, v);
+      }
+      variantesPorProduto.set(produto, mapa);
+    }
+    return mapa;
+  };
+
+  const estoquePorChave = new Map<string, number>();
+
+  for (const item of cart) {
+    if (!item?.product?.id) continue;
+    const chaveUnica = chaveDoItem(item);
+    if (estoquePorChave.has(chaveUnica)) continue;
+
+    if (!item.variantId) {
+      estoquePorChave.set(chaveUnica, item.product.stock || 0);
+      continue;
+    }
+
+    const variantes = obterVariantes(item.product);
+    const principal = variantes?.get(item.variantId);
+    if (!principal) {
+      estoquePorChave.set(chaveUnica, variantes ? 0 : item.product.stock || 0);
+      continue;
+    }
+    if (principal.active === false) {
+      estoquePorChave.set(chaveUnica, 0);
+      continue;
+    }
+
+    const productId = item.product.id;
+    const chaveLinha = chaveDaLinha(item);
+    const usoTotal = usoPorProduto.get(productId);
+    const qtdPropria = qtdPorProdutoEChave.get(productId)?.get(chaveLinha) ?? 0;
+
+    const idsDaLinha = new Set<string>([item.variantId]);
+    if (item.outrasVariantIds) {
+      for (const id of item.outrasVariantIds) {
+        if (id) idsDaLinha.add(id);
+      }
+    }
+
+    const sobra = (id: string, estoque: number): number => {
+      const totalUsado = usoTotal?.get(id) ?? 0;
+      const usadoPorOutras = idsDaLinha.has(id)
+        ? totalUsado - qtdPropria
+        : totalUsado;
+      return estoque - usadoPorOutras;
+    };
+
+    let menor = sobra(principal.id, principal.stockIncrement);
+    if (item.outrasVariantIds) {
+      for (const id of item.outrasVariantIds) {
+        const variacao = variantes?.get(id);
+        const estoque =
+          !variacao || variacao.active === false ? 0 : variacao.stockIncrement;
+        menor = Math.min(menor, sobra(id, estoque));
+      }
+    }
+    estoquePorChave.set(chaveUnica, menor);
+  }
+
+  return estoquePorChave;
+}
 
 interface CartItemCardProps {
   item: CartItem;
-  /** O carrinho todo: o limite da linha desconta o que as OUTRAS linhas do
-   *  mesmo produto já levam da mesma variação. */
-  cart: CartItem[];
-  removingId: string | null;
-  removingIds?: ReadonlySet<string>;
+  /** Quanto ESTA linha pode levar: pré-calculado em O(N) por CartItemsList
+   *  preservando a semântica exata de `estoqueDaLinha`. */
+  estoqueDaEscolha: number;
+  estaRemovendo: boolean;
+  algumRemovendo: boolean;
   onUpdateQuantity: (
     productId: string,
     quantity: number,
@@ -35,37 +148,18 @@ interface CartItemCardProps {
 
 const CartItemCard = memo(function CartItemCard({
   item,
-  cart,
-  removingId,
-  removingIds,
+  estoqueDaEscolha,
+  estaRemovendo,
+  algumRemovendo,
   onUpdateQuantity,
   onRemove,
 }: Readonly<CartItemCardProps>) {
-  // Removed unused config destructuring
-  useStore();
-
   // A identidade da linha: o id da variação, ou `idA~idB` quando o produto de
   // cadastro antigo tem duas escolhas separadas (escolhas-do-item.ts). É ela
   // que remover/mudar quantidade/marcar "removendo" usam -- Azul-P e Azul-M
   // são linhas diferentes.
   // Sem variação segue `undefined`, como as telas sempre repassaram.
   const chaveDaVariacao = chaveDaLinha(item) || undefined;
-
-  // Quanto ESTA linha pode levar: estoque da variação escolhida (menor entre as
-  // escolhas, já descontadas as outras linhas), ou o do produto se não há
-  // variação. Mesma função que o CartContext usa para travar a quantidade.
-  const estoqueDaEscolha = estoqueDaLinha(
-    item.product,
-    item.variantId,
-    item.outrasVariantIds,
-    // Linha sem produto (localStorage antigo) nao tira estoque de ninguem.
-    cart.filter(
-      (linha) =>
-        linha?.product &&
-        (linha.product.id !== item.product.id ||
-          chaveDaLinha(linha) !== chaveDaLinha(item)),
-    ),
-  );
 
   // O carrinho tem que mostrar a mesma coisa que o checkout
   // (CheckoutView.tsx:891): preferir `variantNames`, que ja vem
@@ -115,12 +209,10 @@ const CartItemCard = memo(function CartItemCard({
     : 0;
 
   const itemKey = `${item.product.id}-${chaveDaVariacao || "default"}`;
-  const estaRemovendo =
-    removingId === itemKey || Boolean(removingIds?.has(itemKey));
 
   return (
     <motion.div
-      layout={removingId !== null || Boolean(removingIds?.size)}
+      layout={algumRemovendo}
       initial={{ opacity: 1, height: "auto" }}
       exit={{ opacity: 0, height: 0, marginBottom: 0, overflow: "hidden" }}
       transition={{ duration: 0.3, ease: "easeInOut" }}
@@ -280,6 +372,8 @@ export const CartItemsList = memo(function CartItemsList({
   handleClearCart,
 }: Readonly<CartItemsListProps>) {
   const cartCount = cart.reduce((sum, item) => sum + (item.quantity || 0), 0);
+  const estoquePorChave = useMemo(() => calcularEstoquePorChave(cart), [cart]);
+  const algumRemovendo = removingId !== null || Boolean(removingIds?.size);
 
   return (
     <div>
@@ -311,17 +405,22 @@ export const CartItemsList = memo(function CartItemsList({
         <AnimatePresence mode="popLayout">
           {cart
             .filter((item) => item?.product?.id)
-            .map((item) => (
-              <CartItemCard
-                key={`${item.product.id}-${chaveDaLinha(item) || "default"}`}
-                item={item}
-                cart={cart}
-                removingId={removingId}
-                removingIds={removingIds}
-                onUpdateQuantity={onUpdateQuantity}
-                onRemove={onRemove}
-              />
-            ))}
+            .map((item) => {
+              const itemKey = `${item.product.id}-${chaveDaLinha(item) || "default"}`;
+              const estaRemovendo =
+                removingId === itemKey || Boolean(removingIds?.has(itemKey));
+              return (
+                <CartItemCard
+                  key={itemKey}
+                  item={item}
+                  estoqueDaEscolha={estoquePorChave.get(chaveDoItem(item)) ?? 0}
+                  estaRemovendo={estaRemovendo}
+                  algumRemovendo={algumRemovendo}
+                  onUpdateQuantity={onUpdateQuantity}
+                  onRemove={onRemove}
+                />
+              );
+            })}
         </AnimatePresence>
       </div>
     </div>
