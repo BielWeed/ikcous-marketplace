@@ -1,4 +1,5 @@
 import { cupomDoBanco } from "@/lib/cupom-do-banco";
+import { lerCuponsEmPaginas } from "@/lib/ler-cupons-em-paginas";
 import { supabase } from "@/lib/supabase";
 import {
   avancarGeracaoDosCachesDeAdmin,
@@ -107,10 +108,9 @@ export async function prefetchCouponsData() {
   }
   const geracao = lerGeracaoDosCachesDeAdmin();
   try {
-    const { data, error } = await supabase
-      .from("coupons")
-      .select("*")
-      .order("created_at", { ascending: false });
+    const { data, error } = await lerCuponsEmPaginas({
+      deveInterromper: () => geracao !== lerGeracaoDosCachesDeAdmin(),
+    });
 
     if (!error && data && geracao === lerGeracaoDosCachesDeAdmin()) {
       // PAINEL-12 + frente B: o mapeador único do cupom.
