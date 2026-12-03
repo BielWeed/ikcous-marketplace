@@ -633,12 +633,15 @@ function falhaDeEscrita(erro, arquivo, versao, aplicados, dica) {
       mensagem: `FALHOU em ${arquivo} (código ${codigo}): ${msg}. O banco recusou dentro da transação: nada deste arquivo foi gravado, e os ${aplicados.length} anteriores desta rodada estão no ledger. Corrija e rode de novo: a retomada começa por este arquivo.`,
     };
   }
+  const detalheRepeticao = ehErro429(erro)
+    ? "As tentativas de backoff para HTTP 429 (limite de taxa do gateway) se esgotaram"
+    : "Nada foi repetido";
   return {
     estado: "ESTADO_DESCONHECIDO",
     arquivo,
     codigo: erro?.codigo ?? erro?.tipo ?? "?",
     aplicados,
-    mensagem: `ESTADO DESCONHECIDO: confira o ledger antes de qualquer nova tentativa. ${arquivo} foi enviado e a resposta não veio (${msg}): a transação pode ter comitado ou voltado inteira. ${versao ? `Se a versão ${versao} estiver em supabase_migrations.schema_migrations, comitou; se não estiver, nada dela ficou.` : dica} Nada foi repetido; rodar o instalador de novo relê o ledger e retoma do ponto certo.`,
+    mensagem: `ESTADO DESCONHECIDO: confira o ledger antes de qualquer nova tentativa. ${arquivo} foi enviado e a resposta não veio (${msg}): a transação pode ter comitado ou voltado inteira. ${versao ? `Se a versão ${versao} estiver em supabase_migrations.schema_migrations, comitou; se não estiver, nada dela ficou.` : dica} ${detalheRepeticao}; rodar o instalador de novo relê o ledger e retoma do ponto certo.`,
   };
 }
 
@@ -699,7 +702,13 @@ function cabecalhoRetryAfterDe(erro) {
   return entrada ? entrada[1] : null;
 }
 
-/** Lê `Retry-After` em milissegundos (número finito >= 0), ou null se ausente/inválido. */
+/** A data HTTP do `Retry-After` (IMF-fixdate RFC 9110): só este formato;
+ * o Date.parse do V8 é leniente demais (aceita "-5", "abc 1", "retry 2030"). */
+const RE_DATA_HTTP =
+  /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}:\d{2} GMT$/;
+
+/** Lê `Retry-After` em milissegundos (número finito >= 0), ou null se
+ * ausente, inválido ou HTTP-date no passado (cai no backoff exponencial). */
 function lerRetryAfterMs(erro, agoraEpoch) {
   if (
     typeof erro.retryAfterMs === "number" &&
@@ -728,9 +737,11 @@ function lerRetryAfterMs(erro, agoraEpoch) {
       ? Math.round(segundos * 1000)
       : null;
   }
+  if (!RE_DATA_HTTP.test(texto)) return null;
   const dataMs = Date.parse(texto);
-  if (!Number.isFinite(dataMs)) return null;
-  return Math.max(0, Math.round(dataMs - agoraEpoch()));
+  const agoraMs = agoraEpoch();
+  if (!Number.isFinite(dataMs) || dataMs <= agoraMs) return null;
+  return Math.round(dataMs - agoraMs);
 }
 
 function atrasoDo429Ms(
@@ -750,11 +761,12 @@ function atrasoDo429Ms(
  * O `cliente` com ritmo e backoff controlado em HTTP 429: cada `consultar`
  * espera, se preciso, até `intervaloMs` depois do fim da chamada anterior
  * (com erro ou sem), e repete APENAS HTTP 429 (respeitando `Retry-After`
- * quando presente e finito, limitado a `atrasoMaximo429Ms`, até
- * `maxTentativas429` tentativas totais). Nunca repete 400/401/403/404, 5xx,
- * SQLSTATE, timeout nem erro de rede. Se `cliente` já veio de
- * `clienteComRitmo`, desembrulha o cliente base e preserva o relógio da
- * chamada anterior para nunca multiplicar tentativas (4x4).
+ * quando presente e finito, limitado a `atrasoMaximo429Ms` e nunca abaixo do
+ * piso `intervaloMs`, até `maxTentativas429` tentativas totais). Nunca repete
+ * 400/401/403/404, 5xx, SQLSTATE, timeout nem erro de rede. Se `cliente` já
+ * veio de `clienteComRitmo`, desembrulha o cliente base, preserva o relógio
+ * da chamada anterior e herda as opções omitidas para nunca multiplicar
+ * tentativas (4x4) nem perder a configuração do wrapper interno.
  *
  * `ritmo` (injetável; o teste usa relógio falso):
  *   intervaloMs       inteiro >= 0 (0 = sem espera: banco local, sem limite);
@@ -776,37 +788,63 @@ export function clienteComRitmo(cliente, ritmo = {}) {
       : undefined;
   const clienteBase = anterior ? anterior.clienteBase : cliente;
   const estado = anterior ? anterior.estado : { fimDaAnterior: null };
+  const baseCfg = anterior?.config;
 
   const iv = ritmo?.intervaloMs;
   const intervaloMs =
-    Number.isSafeInteger(iv) && iv >= 0 ? iv : INTERVALO_MINIMO_MS;
+    iv === undefined
+      ? (baseCfg?.intervaloMs ?? INTERVALO_MINIMO_MS)
+      : Number.isSafeInteger(iv) && iv >= 0
+        ? iv
+        : INTERVALO_MINIMO_MS;
   const agora =
     typeof ritmo?.agora === "function"
       ? ritmo.agora
-      : () => globalThis.performance.now();
+      : (baseCfg?.agora ?? (() => globalThis.performance.now()));
   const agoraEpoch =
     typeof ritmo?.agoraEpoch === "function"
       ? ritmo.agoraEpoch
-      : () => Date.now();
+      : (baseCfg?.agoraEpoch ?? (() => Date.now()));
   const esperar =
     typeof ritmo?.esperar === "function"
       ? ritmo.esperar
-      : (ms) => new Promise((ok) => setTimeout(ok, ms));
+      : (baseCfg?.esperar ?? ((ms) => new Promise((ok) => setTimeout(ok, ms))));
   const mt = ritmo?.maxTentativas429;
   const maxTentativas429 =
-    Number.isSafeInteger(mt) && mt >= 1 && mt <= TETO_ABSOLUTO_TENTATIVAS_429
-      ? mt
-      : TETO_TENTATIVAS_429;
+    mt === undefined
+      ? (baseCfg?.maxTentativas429 ?? TETO_TENTATIVAS_429)
+      : Number.isSafeInteger(mt) &&
+          mt >= 1 &&
+          mt <= TETO_ABSOLUTO_TENTATIVAS_429
+        ? mt
+        : TETO_TENTATIVAS_429;
   const am = ritmo?.atrasoMaximo429Ms;
   const atrasoMaximo429Ms =
-    Number.isSafeInteger(am) && am >= 0 && am <= TETO_ABSOLUTO_ATRASO_429_MS
-      ? am
-      : ATRASO_MAXIMO_429_MS;
+    am === undefined
+      ? (baseCfg?.atrasoMaximo429Ms ?? ATRASO_MAXIMO_429_MS)
+      : Number.isSafeInteger(am) && am >= 0 && am <= TETO_ABSOLUTO_ATRASO_429_MS
+        ? am
+        : ATRASO_MAXIMO_429_MS;
   const ab = ritmo?.atrasoBase429Ms;
   const atrasoBase429Ms =
-    Number.isSafeInteger(ab) && ab >= 0 && ab <= atrasoMaximo429Ms
-      ? ab
-      : Math.min(ATRASO_BASE_429_MS, atrasoMaximo429Ms);
+    ab === undefined
+      ? Math.min(
+          baseCfg?.atrasoBase429Ms ?? ATRASO_BASE_429_MS,
+          atrasoMaximo429Ms,
+        )
+      : Number.isSafeInteger(ab) && ab >= 0 && ab <= atrasoMaximo429Ms
+        ? ab
+        : Math.min(ATRASO_BASE_429_MS, atrasoMaximo429Ms);
+
+  const config = {
+    intervaloMs,
+    agora,
+    agoraEpoch,
+    esperar,
+    maxTentativas429,
+    atrasoBase429Ms,
+    atrasoMaximo429Ms,
+  };
 
   const envolvido = {
     async consultar(sql) {
@@ -836,12 +874,13 @@ export function clienteComRitmo(cliente, ritmo = {}) {
             atrasoMaximo429Ms,
             agoraEpoch,
           });
-          if (esperaMs > 0) await esperar(esperaMs);
+          const esperaEfetiva = Math.max(intervaloMs, esperaMs);
+          if (esperaEfetiva > 0) await esperar(esperaEfetiva);
         }
       }
     },
   };
-  ESTADO_DO_RITMO.set(envolvido, { clienteBase, estado });
+  ESTADO_DO_RITMO.set(envolvido, { clienteBase, estado, config });
   return envolvido;
 }
 

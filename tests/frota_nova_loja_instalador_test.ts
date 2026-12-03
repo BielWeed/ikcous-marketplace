@@ -1473,12 +1473,35 @@ Deno.test("BACKOFF 429: respeita cabeçalho Retry-After (segundos, Headers, obje
       erro: erroHttp(429, { headers: { "Retry-After": "9999" } }),
       esperado: 30_000,
     },
-    // HTTP-date no passado -> 0 ms (não espera negativo nem falha)
+    // Retry-After: "0" com intervaloMs: 0 -> 0 ms (banco local)
+    {
+      erro: erroHttp(429, { headers: { "Retry-After": "0" } }),
+      esperado: 0,
+    },
+    // HTTP-date no passado -> cai no backoff exponencial (alinhado a esperar.mjs)
     {
       erro: erroHttp(429, {
         headers: { "Retry-After": "Thu, 03 Dec 2026 09:59:50 GMT" },
       }),
-      esperado: 0,
+      esperado: 1000,
+    },
+    // Strings que Date.parse do V8 aceitaria por leniência -> NÃO são IMF-fixdate;
+    // devem cair no backoff exponencial (1000 ms na 1ª tentativa).
+    {
+      erro: erroHttp(429, { headers: { "Retry-After": "-5" } }),
+      esperado: 1000,
+    },
+    {
+      erro: erroHttp(429, { headers: { "Retry-After": "-1" } }),
+      esperado: 1000,
+    },
+    {
+      erro: erroHttp(429, { headers: { "Retry-After": "abc 1" } }),
+      esperado: 1000,
+    },
+    {
+      erro: erroHttp(429, { headers: { "Retry-After": "retry 2030" } }),
+      esperado: 1000,
     },
     // Retry-After inválido -> cai no backoff exponencial (1000 ms na 1ª tentativa)
     {
@@ -1541,6 +1564,51 @@ Deno.test("BACKOFF 429: 429 persistente para no teto de 4 tentativas (sem loop) 
     doAlvo[3],
     "nada enviado depois do 429 esgotado",
   );
+  assert(
+    !r.mensagem.includes("Nada foi repetido"),
+    `não pode dizer 'Nada foi repetido' após 4 tentativas de 429: ${r.mensagem}`,
+  );
+  assertStringIncludes(r.mensagem, "HTTP 429");
+  assertStringIncludes(r.mensagem, "esgotaram");
+});
+
+Deno.test("BACKOFF 429: piso de ritmo (intervaloMs: 600) nunca é furado por Retry-After '0', menor que 600 ms ou HTTP-date no passado", async () => {
+  const epochFixo = Date.parse("2026-12-03T10:00:00Z");
+  for (const [rotulo, header, esperadas] of [
+    ["Retry-After 0", "0", [600, 600, 600]],
+    ["Retry-After 0.2 (< 600 ms)", "0.2", [600, 600, 600]],
+    [
+      "HTTP-date no passado",
+      "Thu, 03 Dec 2026 09:59:50 GMT",
+      [1000, 2000, 4000],
+    ],
+  ] as const) {
+    const rel = relogioFalso();
+    let chamadas = 0;
+    const cli = clienteComRitmo(
+      {
+        async consultar() {
+          chamadas += 1;
+          throw erroHttp(429, { headers: { "Retry-After": header } });
+        },
+      },
+      {
+        intervaloMs: 600,
+        agora: rel.agora,
+        agoraEpoch: () => epochFixo,
+        esperar: rel.esperar,
+      },
+    );
+    let falhou = false;
+    try {
+      await cli.consultar("SELECT 1;");
+    } catch {
+      falhou = true;
+    }
+    assertEquals(falhou, true, rotulo);
+    assertEquals(chamadas, 4, rotulo);
+    assertEquals(rel.esperas, [...esperadas], rotulo);
+  }
 });
 
 Deno.test("BACKOFF 429: 429 seguido de erro não-429 (403 ou 500) ou erro SQL (tipo:'sql') nunca mascara nem repete o erro real", async () => {
@@ -1642,6 +1710,73 @@ Deno.test("BACKOFF 429: clienteComRitmo aninhado (como nova-loja.mjs passando cl
     "aninhar clienteComRitmo não pode virar 4x4=16",
   );
   assertEquals(rel.esperas, [1000, 2000, 4000]);
+
+  // Quando instalar recebe um cliente JÁ configurado por clienteComRitmo e
+  // omite `opcoes.ritmo`, herda maxTentativas429, intervaloMs, agora e esperar
+  // do wrapper interno (não religa 4 tentativas nem volta a performance.now/setTimeout).
+  const relHerdado = relogioFalso();
+  const bHerdado = bancoFalso({
+    falhas: { [alvo]: { quando: "antes", erro: erro429() } },
+  });
+  const cliSemRetry = clienteComRitmo(bHerdado, {
+    intervaloMs: 0,
+    maxTentativas429: 1,
+    agora: relHerdado.agora,
+    esperar: relHerdado.esperar,
+  });
+  const rHerdado = await instalarDeVerdade(
+    cliSemRetry,
+    planejarInstalacao(VAZIO, REPO),
+    { aplicar: true },
+  );
+  assertEquals(rHerdado.estado, "ESTADO_DESCONHECIDO", rHerdado.mensagem);
+  const doAlvoHerdado = bHerdado.chamadas.filter(
+    (s) => ehEnvelope(s) && s.includes(`'${alvo.split("_")[0]}'`),
+  );
+  assertEquals(
+    doAlvoHerdado.length,
+    1,
+    "deve herdar maxTentativas429: 1 do wrapper interno",
+  );
+  assertEquals(
+    relHerdado.esperas,
+    [],
+    "deve herdar intervaloMs: 0 e relógio injetado do wrapper interno",
+  );
+
+  // Herança parcial com intervaloMs: 600 e relógio injetado: preserva o
+  // intervalo, o relógio `agora` (sem misturar com performance.now) e maxTentativas429: 2.
+  const relParcial = relogioFalso();
+  const bParcial = bancoFalso({
+    falhas: { [alvo]: { quando: "antes", erro: erro429() } },
+  });
+  const cliParcial = clienteComRitmo(bParcial, {
+    intervaloMs: 600,
+    maxTentativas429: 2,
+    agora: relParcial.agora,
+    esperar: relParcial.esperar,
+  });
+  const rParcial = await instalarDeVerdade(
+    cliParcial,
+    planejarInstalacao(VAZIO, REPO),
+    { aplicar: true, ritmo: { atrasoBase429Ms: 900 } },
+  );
+  assertEquals(rParcial.estado, "ESTADO_DESCONHECIDO", rParcial.mensagem);
+  const doAlvoParcial = bParcial.chamadas.filter(
+    (s) => ehEnvelope(s) && s.includes(`'${alvo.split("_")[0]}'`),
+  );
+  assertEquals(
+    doAlvoParcial.length,
+    2,
+    "deve herdar maxTentativas429: 2 quando o 2º wrapper omite esse campo",
+  );
+  // A última espera registrada é o único retry (900 ms >= 600 ms); as anteriores
+  // são o ritmo de 600 ms usando o mesmo `relParcial.agora`.
+  assertEquals(relParcial.esperas.at(-1), 900);
+  assert(
+    relParcial.esperas.slice(0, -1).every((ms) => ms === 600),
+    JSON.stringify(relParcial.esperas),
+  );
 });
 
 Deno.test("BACKOFF 429: opções inválidas caem no padrão seguro (nunca loop infinito nem atraso negativo)", async () => {
