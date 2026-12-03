@@ -20,6 +20,7 @@
  * pela ação normal da edge (`{ refund_id }`) ou pelo cron — com a chave dela.
  */
 
+import { codigoSeguroDoErro } from "./erro-seguro.ts";
 import { type ConsultaDoReembolso, consultarReembolsoDoPedido, type PedidoParaEstorno } from "./estorno.ts";
 
 export type RespostaDaReemissao = { http: number; corpo: Record<string, unknown> };
@@ -49,7 +50,7 @@ export async function reemitirReembolsoDaDevolucao(args: {
     .eq("id", devolucaoId)
     .maybeSingle();
   if (erroDevolucao) {
-    console.error("[reemissao] erro ao ler a devolução:", erroDevolucao);
+    console.error("[reemissao] erro ao ler a devolução:", codigoSeguroDoErro(erroDevolucao));
     return falhaDeLeitura;
   }
   if (!devolucao) return { http: 404, corpo: { erro: "Devolução não encontrada." } };
@@ -60,7 +61,7 @@ export async function reemitirReembolsoDaDevolucao(args: {
     .eq("id", refundEsperado)
     .maybeSingle();
   if (erroLinha) {
-    console.error("[reemissao] erro ao ler a linha de reembolso:", erroLinha);
+    console.error("[reemissao] erro ao ler a linha de reembolso:", codigoSeguroDoErro(erroLinha));
     return falhaDeLeitura;
   }
   if (!linha) return { http: 404, corpo: { erro: "Reembolso não encontrado." } };
@@ -75,7 +76,10 @@ export async function reemitirReembolsoDaDevolucao(args: {
     .eq("id", devolucao.order_id)
     .maybeSingle();
   if (erroPedido || !pedido) {
-    console.error("[reemissao] erro ao ler o pedido:", erroPedido ?? devolucao.order_id);
+    console.error(
+      "[reemissao] erro ao ler o pedido:",
+      erroPedido ? codigoSeguroDoErro(erroPedido) : "nao_encontrado",
+    );
     return falhaDeLeitura;
   }
 
@@ -86,7 +90,7 @@ export async function reemitirReembolsoDaDevolucao(args: {
     .neq("id", refundEsperado)
     .not("mp_refund_id", "is", null);
   if (erroIds) {
-    console.error("[reemissao] erro ao ler os reembolsos já reivindicados:", erroIds);
+    console.error("[reemissao] erro ao ler os reembolsos já reivindicados:", codigoSeguroDoErro(erroIds));
     return falhaDeLeitura;
   }
 
@@ -124,7 +128,7 @@ export async function reemitirReembolsoDaDevolucao(args: {
     if (codigo === "42501") return { http: 403, corpo: { erro: "Não autorizado: apenas administradores reemitem o reembolso." } };
     if (codigo === "P0002") return { http: 404, corpo: { erro: mensagem } };
     if (codigo === "22023") return { http: 409, corpo: { erro: mensagem } };
-    console.error("[reemissao] reemitir_reembolso_da_devolucao falhou:", error);
+    console.error("[reemissao] reemitir_reembolso_da_devolucao falhou:", codigoSeguroDoErro(error));
     return { http: 500, corpo: { erro: "Não consegui reemitir o reembolso agora. Tente novamente em instantes." } };
   }
   if (!data || typeof data !== "object" || typeof (data as Record<string, unknown>).resultado !== "string") {
