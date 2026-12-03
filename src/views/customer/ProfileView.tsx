@@ -226,10 +226,12 @@ export function ProfileView({
   };
   const [isAvatarModalOpen, setIsAvatarModalOpen] = useState(false);
   const [isUpdatingAvatar, setIsUpdatingAvatar] = useState(false);
+  const atualizandoAvatarRef = useRef(false);
   const [modalTab, setModalTab] = useState<"avatars" | "upload">("avatars");
 
   const [isCoverModalOpen, setIsCoverModalOpen] = useState(false);
   const [isUpdatingCover, setIsUpdatingCover] = useState(false);
+  const atualizandoCapaRef = useRef(false);
   const [coverModalTab, setCoverModalTab] = useState<"presets" | "upload">(
     "presets",
   );
@@ -248,6 +250,8 @@ export function ProfileView({
   };
 
   const handleSelectPredefinedAvatar = async (avatar: any) => {
+    if (atualizandoAvatarRef.current) return;
+    atualizandoAvatarRef.current = true;
     setIsUpdatingAvatar(true);
     haptic.light();
     const desmarcar = marcarOperacaoSensivel("foto-de-perfil");
@@ -267,6 +271,7 @@ export function ProfileView({
       toast.error("Erro ao salvar avatar.");
     } finally {
       desmarcar();
+      atualizandoAvatarRef.current = false;
       setIsUpdatingAvatar(false);
     }
   };
@@ -283,6 +288,8 @@ export function ProfileView({
       return;
     }
 
+    if (atualizandoAvatarRef.current) return;
+    atualizandoAvatarRef.current = true;
     setIsUpdatingAvatar(true);
     haptic.light();
     try {
@@ -291,6 +298,7 @@ export function ProfileView({
         const base64 = event.target?.result as string;
         if (!base64) {
           toast.error("Erro ao ler a imagem.");
+          atualizandoAvatarRef.current = false;
           setIsUpdatingAvatar(false);
           return;
         }
@@ -306,30 +314,38 @@ export function ProfileView({
             toast.success("Foto de perfil atualizada!");
             setIsAvatarModalOpen(false);
           }
-          setIsUpdatingAvatar(false);
         } catch (error) {
           console.error("Error uploading photo:", error);
           toast.error(
             mensagemDaFalhaDeImagem(error, "Erro ao processar foto."),
           );
-          setIsUpdatingAvatar(false);
         } finally {
           desmarcar();
+          atualizandoAvatarRef.current = false;
+          setIsUpdatingAvatar(false);
         }
       };
       reader.onerror = () => {
         toast.error("Erro ao ler o arquivo.");
+        atualizandoAvatarRef.current = false;
+        setIsUpdatingAvatar(false);
+      };
+      reader.onabort = () => {
+        atualizandoAvatarRef.current = false;
         setIsUpdatingAvatar(false);
       };
       reader.readAsDataURL(file);
     } catch (error) {
       console.error("Error uploading photo:", error);
       toast.error("Erro ao processar foto.");
+      atualizandoAvatarRef.current = false;
       setIsUpdatingAvatar(false);
     }
   };
 
   const handleRemoveAvatar = async () => {
+    if (atualizandoAvatarRef.current) return;
+    atualizandoAvatarRef.current = true;
     setIsUpdatingAvatar(true);
     haptic.light();
     const desmarcar = marcarOperacaoSensivel("foto-de-perfil");
@@ -344,11 +360,14 @@ export function ProfileView({
       toast.error("Erro ao remover avatar.");
     } finally {
       desmarcar();
+      atualizandoAvatarRef.current = false;
       setIsUpdatingAvatar(false);
     }
   };
 
   const handleSelectPredefinedCover = async (cover: any) => {
+    if (atualizandoCapaRef.current) return;
+    atualizandoCapaRef.current = true;
     setIsUpdatingCover(true);
     haptic.light();
     try {
@@ -366,6 +385,7 @@ export function ProfileView({
       console.error("Error setting cover:", error);
       toast.error("Erro ao salvar capa.");
     } finally {
+      atualizandoCapaRef.current = false;
       setIsUpdatingCover(false);
     }
   };
@@ -382,6 +402,8 @@ export function ProfileView({
       return;
     }
 
+    if (atualizandoCapaRef.current) return;
+    atualizandoCapaRef.current = true;
     setIsUpdatingCover(true);
     haptic.light();
     try {
@@ -390,6 +412,7 @@ export function ProfileView({
         const base64 = event.target?.result as string;
         if (!base64) {
           toast.error("Erro ao ler imagem.");
+          atualizandoCapaRef.current = false;
           setIsUpdatingCover(false);
           return;
         }
@@ -409,22 +432,32 @@ export function ProfileView({
           toast.error(
             mensagemDaFalhaDeImagem(error, "Erro ao processar imagem."),
           );
+        } finally {
+          atualizandoCapaRef.current = false;
+          setIsUpdatingCover(false);
         }
-        setIsUpdatingCover(false);
       };
       reader.onerror = () => {
         toast.error("Erro ao ler arquivo.");
+        atualizandoCapaRef.current = false;
+        setIsUpdatingCover(false);
+      };
+      reader.onabort = () => {
+        atualizandoCapaRef.current = false;
         setIsUpdatingCover(false);
       };
       reader.readAsDataURL(file);
     } catch (error) {
       console.error("Error uploading cover:", error);
       toast.error("Erro ao processar imagem.");
+      atualizandoCapaRef.current = false;
       setIsUpdatingCover(false);
     }
   };
 
   const handleRemoveCover = async () => {
+    if (atualizandoCapaRef.current) return;
+    atualizandoCapaRef.current = true;
     setIsUpdatingCover(true);
     haptic.light();
     try {
@@ -437,6 +470,7 @@ export function ProfileView({
       console.error("Error removing cover:", error);
       toast.error("Erro ao remover capa.");
     } finally {
+      atualizandoCapaRef.current = false;
       setIsUpdatingCover(false);
     }
   };
@@ -693,9 +727,13 @@ export function ProfileView({
           )}
         </motion.div>
 
+        {/* Seções condicionais levam initial/animate próprios: montam após o
+            container pai e, herdando variantes, podem ficar presas em opacity: 0. */}
         {ordersLoadError && orders.length === 0 && (
           <motion.section
             variants={itemVariants}
+            initial="hidden"
+            animate="visible"
             className="space-y-3 rounded-3xl border border-border p-6 lg:col-start-2 lg:min-w-0"
           >
             <p role="status" className="text-sm text-muted-foreground">
@@ -723,6 +761,8 @@ export function ProfileView({
         {activeOrders.length > 0 && (
           <motion.section
             variants={itemVariants}
+            initial="hidden"
+            animate="visible"
             className="lg:col-start-2 lg:min-w-0 lg:rounded-3xl lg:border lg:border-border lg:p-6"
           >
             <div className={CABECALHO}>

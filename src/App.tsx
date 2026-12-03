@@ -331,11 +331,6 @@ const NotificationsView = lazyWithPreload(() =>
     default: m.NotificationsView,
   })),
 );
-const OrderSuccessView = lazyWithPreload(() =>
-  import("@/views/customer/OrderSuccessView").then((m) => ({
-    default: m.OrderSuccessView,
-  })),
-);
 const ProfileView = lazyWithPreload(() =>
   import("@/views/customer/ProfileView").then((m) => ({
     default: m.ProfileView,
@@ -443,7 +438,6 @@ const VIEW_COMPONENTS = {
   login: AuthView,
   favorites: FavoritesView,
   notifications: NotificationsView,
-  "order-success": OrderSuccessView,
   orders: CartView,
   "order-details": OrderDetailsView,
   "recently-viewed": HomeView,
@@ -3353,14 +3347,6 @@ const AppContent = () => {
           />
         );
 
-      case "order-success":
-        return (
-          <PreloadedOrLazy
-            component={OrderSuccessView}
-            props={{ onNavigate: handleNavigate }}
-          />
-        );
-
       case "login":
       case "auth":
         return (
@@ -4084,41 +4070,36 @@ const AppContent = () => {
         </React.Suspense>
       )}
 
-      {!currentView.startsWith("admin") &&
-        currentView !== "order-success" &&
-        !isKeyboardOpen && (
-          <>
-            <React.Suspense fallback={null}>
-              <PushNotificationBanner
-                currentView={currentView}
-                isKeyboardOpen={isKeyboardOpen}
-                onVisibleChange={setConviteVisivel}
-              />
-            </React.Suspense>
-            {/* Fallback com a GEOMETRIA da barra (fixed bottom + 64px +
+      {!currentView.startsWith("admin") && !isKeyboardOpen && (
+        <>
+          <React.Suspense fallback={null}>
+            <PushNotificationBanner
+              currentView={currentView}
+              isKeyboardOpen={isKeyboardOpen}
+              onVisibleChange={setConviteVisivel}
+            />
+          </React.Suspense>
+          {/* Fallback com a GEOMETRIA da barra (fixed bottom + 64px +
                 safe-area + fundo, e as mesmas classes md: da barra real,
                 para o desktop não ver a faixa virar pílula): a barra é
                 fixed e não salta, mas sem reserva o toque no lugar do
                 carrinho cedia no card por baixo durante a janela do chunk
                 (achado b3 do laudo). As classes são cópia literal do
                 <nav> de BottomNav.tsx — se ele mudar, este fallback muda. */}
-            <React.Suspense
-              fallback={
-                <nav
-                  aria-label="Navegação principal"
-                  className="pb-safe fixed inset-x-0 bottom-0 z-[120] flex-shrink-0 border-t border-zinc-100 bg-white/95 shadow-sm backdrop-blur-xl md:bottom-6 md:left-1/2 md:right-auto md:w-full md:max-w-md md:-translate-x-1/2 md:rounded-2xl md:border md:border-zinc-200 md:shadow-md lg:hidden"
-                >
-                  <div className="h-[64px]" />
-                </nav>
-              }
-            >
-              <BottomNav
-                currentView={currentView}
-                onNavigate={handleNavigate}
-              />
-            </React.Suspense>
-          </>
-        )}
+          <React.Suspense
+            fallback={
+              <nav
+                aria-label="Navegação principal"
+                className="pb-safe fixed inset-x-0 bottom-0 z-[120] flex-shrink-0 border-t border-zinc-100 bg-white/95 shadow-sm backdrop-blur-xl md:bottom-6 md:left-1/2 md:right-auto md:w-full md:max-w-md md:-translate-x-1/2 md:rounded-2xl md:border md:border-zinc-200 md:shadow-md lg:hidden"
+              >
+                <div className="h-[64px]" />
+              </nav>
+            }
+          >
+            <BottomNav currentView={currentView} onNavigate={handleNavigate} />
+          </React.Suspense>
+        </>
+      )}
 
       <AlertDialog
         open={!!pendingNavigation}

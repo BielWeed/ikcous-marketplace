@@ -56,13 +56,16 @@ describe("P12 — campanhas push no computador", () => {
     // (useSituacaoDasVendas, só leitura, mais um <p> com ícone: +2 className, 208 -> 210).
     // Nenhum handler nem a lógica de envio mudou; o botão não é travado. O mesmo método
     // reproduz o hash anterior 71609273… no arquivo da base (parent do commit 53ee1ee7b).
+    // PR #2445 / Trem 6 (02/12/2026): trava síncrona de clique duplo no envio da campanha
+    // (useRef); só lógica de proteção contra duplo disparo, as 210 classes continuam iguais.
+    // O mesmo método reproduz o hash anterior 6395a9c3… na base 586a21f10.
     const semComputador = fonte
       .replace(/\s+\b(?:lg|xl|2xl):[^\s"'\x60]+/g, "")
       .replace(/\s+/g, " ")
       .trim();
     expect(fonte.match(/\bclassName=/g)).toHaveLength(210);
     expect(createHash("sha256").update(semComputador).digest("hex")).toBe(
-      "6395a9c38bc973468ac1219178caadb1d6b84a9693e8ab8f5052cebb4e7e462e",
+      "4c647306a43a2b742e6523f7eedf9c7f0ca3f0bedd017f83b869fa386ed731ef",
     );
   });
 

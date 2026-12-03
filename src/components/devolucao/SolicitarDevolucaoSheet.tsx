@@ -891,6 +891,7 @@ function FluxoDaDevolucao({
       elegibilidadeDesatualizada ||
       bloqueioDaDevolucao ||
       enviando ||
+      enviandoRef.current ||
       preparandoRef.current > 0
     )
       return;
@@ -901,8 +902,8 @@ function FluxoDaDevolucao({
       setErro(`Envie no máximo ${MAXIMO_DE_FOTOS} fotos.`);
       return;
     }
-    setEnviando(true);
     enviandoRef.current = true;
+    setEnviando(true);
     setErro(null);
     const caminhos: string[] = [];
     try {

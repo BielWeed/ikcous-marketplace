@@ -1403,7 +1403,7 @@ body.admin-modal-open .active-scroll-container {
   outline-color: hsl(var(--admin-text-soft, 240 6.8% 65.5%));
 }
 .admin-acoes-da-barra button:focus-visible {
-  outline: 2px solid #a5d7e9;
+  outline: 2px solid var(--lit-t-a5d7e9, #a5d7e9);
   outline-offset: 2px;
 }
 .admin-acao-inline {

@@ -152,18 +152,22 @@ export const ProductView = React.memo(function ProductView({
   const [cartStatus, setCartStatus] = useState<"idle" | "loading" | "success">(
     "idle",
   );
+  const cartStatusRef = useRef<"idle" | "loading" | "success">("idle");
   // Relógios do botão Adicionar (750 ms "Adicionando" -> "Adicionado", 1500 ms
-  // -> "Adicionar"). Ficam guardados para serem cancelados ao desmontar: sem
-  // isso, o relógio dispara com a tela já fechada (nos testes, depois do
-  // ambiente desmontado, e derrubava a rodada com "window is not defined").
+  // -> "Adicionar"). Ficam guardados para serem cancelados ao desmontar ou ao
+  // trocar o produto: sem isso, o relógio dispara com a tela já fechada ou
+  // em cima do novo produto.
   const cartStatusTimersRef = useRef(new Set<ReturnType<typeof setTimeout>>());
   useEffect(() => {
     const timers = cartStatusTimersRef.current;
+    cartStatusRef.current = "idle";
+    setCartStatus("idle");
     return () => {
       for (const id of timers) clearTimeout(id);
       timers.clear();
+      cartStatusRef.current = "idle";
     };
-  }, []);
+  }, [product.id]);
   // Plano B do "Compartilhar": se o menu do aparelho falha E a cópia também, o
   // link vai para um campo selecionável da própria página (como o código Pix).
   // No celular o Sonner some e a cápsula do topo só mostra descrição em texto,
@@ -924,9 +928,10 @@ export const ProductView = React.memo(function ProductView({
 
   const handleAddToCart = (e?: React.MouseEvent<HTMLButtonElement>) => {
     if (isOutOfStock) return;
-    if (cartStatus !== "idle") {
+    const statusAtual = cartStatusRef.current;
+    if (statusAtual !== "idle") {
       toast.info(
-        cartStatus === "success"
+        statusAtual === "success"
           ? "Adicionado ao carrinho"
           : "Adicionando ao carrinho",
         {
@@ -994,22 +999,25 @@ export const ProductView = React.memo(function ProductView({
     );
     if (entrou === 0) return;
 
+    cartStatusRef.current = "loading";
     setCartStatus("loading");
-
-    if (e?.currentTarget) {
-      triggerFlyingCartAnimation(e.currentTarget, imgSrc);
-    }
 
     const adicionadoTimerId = setTimeout(() => {
       cartStatusTimersRef.current.delete(adicionadoTimerId);
+      cartStatusRef.current = "success";
       setCartStatus("success");
       const idleTimerId = setTimeout(() => {
         cartStatusTimersRef.current.delete(idleTimerId);
+        cartStatusRef.current = "idle";
         setCartStatus("idle");
       }, 1500);
       cartStatusTimersRef.current.add(idleTimerId);
     }, 750);
     cartStatusTimersRef.current.add(adicionadoTimerId);
+
+    if (e?.currentTarget) {
+      triggerFlyingCartAnimation(e.currentTarget, imgSrc);
+    }
   };
 
   const urlDoProduto = `${globalThis.location?.origin || "https://ickous-marketplace.vercel.app"}/product-detail?id=${encodeURIComponent(product.id)}`;

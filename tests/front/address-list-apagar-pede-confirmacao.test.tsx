@@ -195,6 +195,89 @@ describe.each([
     expect(onDelete).toHaveBeenCalledTimes(1);
     expect(onDelete).toHaveBeenCalledWith("addr-2");
   });
+
+  it("duplo clique síncrono em Apagar no mesmo act com Promise pendente chama onDelete 1x só", async () => {
+    let resolver!: (valor: boolean) => void;
+    const excluir = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolver = resolve;
+        }),
+    );
+    act(() =>
+      raiz.render(
+        <AddressList
+          addresses={[CASA, TRABALHO]}
+          compact={compacto}
+          onDelete={excluir}
+        />,
+      ),
+    );
+    act(() => lixeiras()[0].click());
+    const apagar = botao("Apagar");
+    expect(apagar).toBeDefined();
+
+    await act(async () => {
+      apagar?.click();
+      apagar?.click();
+      await Promise.resolve();
+    });
+
+    expect(excluir).toHaveBeenCalledTimes(1);
+    await act(async () => resolver(true));
+    expect(pergunta()).toBeNull();
+  });
+
+  it("CONTROLE: onDelete síncrono (void) libera a ref na hora e permite segunda exclusão", () => {
+    const excluirSincrono = vi.fn<(id: string) => void>();
+    act(() =>
+      raiz.render(
+        <AddressList
+          addresses={[CASA, TRABALHO]}
+          compact={compacto}
+          onDelete={excluirSincrono}
+        />,
+      ),
+    );
+
+    act(() => lixeiras()[0].click());
+    act(() => botao("Apagar")?.click());
+    expect(excluirSincrono).toHaveBeenCalledTimes(1);
+    expect(pergunta()).toBeNull();
+
+    act(() => lixeiras()[1].click());
+    act(() => botao("Apagar")?.click());
+    expect(excluirSincrono).toHaveBeenCalledTimes(2);
+    expect(excluirSincrono).toHaveBeenLastCalledWith("addr-2");
+  });
+
+  it("CONTROLE: onDelete que lança erro síncrono libera a ref e permite segunda exclusão", () => {
+    const excluirComErro = vi
+      .fn<(id: string) => void>()
+      .mockImplementationOnce(() => {
+        throw new Error("Erro síncrono");
+      })
+      .mockImplementationOnce(() => undefined);
+    act(() =>
+      raiz.render(
+        <AddressList
+          addresses={[CASA, TRABALHO]}
+          compact={compacto}
+          onDelete={excluirComErro}
+        />,
+      ),
+    );
+
+    act(() => lixeiras()[0].click());
+    act(() => botao("Apagar")?.click());
+    expect(excluirComErro).toHaveBeenCalledTimes(1);
+    expect(pergunta()).toBeNull();
+
+    act(() => lixeiras()[1].click());
+    act(() => botao("Apagar")?.click());
+    expect(excluirComErro).toHaveBeenCalledTimes(2);
+    expect(excluirComErro).toHaveBeenLastCalledWith("addr-2");
+  });
 });
 
 describe("AddressList — o que nao muda", () => {
