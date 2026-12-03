@@ -175,7 +175,10 @@ export function criarLeitorDaReserva(
     if (atual !== null) {
       const validade = atual.ok ? CACHE_RESERVA_BOA_MS : CACHE_RESERVA_FALHA_MS;
       if (Date.now() - atual.quando < validade)
-        return atual.ok
+        // Narrowing por `in` (em vez de `atual.ok`) funciona também com
+        // `strictNullChecks: false`, como o `@vercel/node` compila
+        // `middleware.ts` a partir do `tsconfig.json` da raiz.
+        return "reserva" in atual
           ? Promise.resolve(atual.reserva)
           : Promise.reject(falhaDaReserva(atual.motivo));
     }

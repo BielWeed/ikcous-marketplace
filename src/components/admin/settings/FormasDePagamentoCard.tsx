@@ -7,7 +7,7 @@ import {
   PackageCheck,
   XCircle,
 } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { CHAVE_DO_PAINEL } from "@/components/admin/chaveDoPainel";
@@ -125,12 +125,15 @@ export function FormasDePagamentoSection({
   const [salvando, setSalvando] = useState<FormaDePagamentoNaEntrega | null>(
     null,
   );
+  // Trava síncrona contra cliques no mesmo tick em dois switches da entrega
+  // (evita duas chamadas concorrentes com a mesma lista `formasNaEntrega` antiga).
+  const salvandoRef = useRef(false);
 
   const ligada = (forma: FormaDePagamentoNaEntrega) =>
     formasNaEntrega.includes(forma);
 
   async function alternar(forma: FormaDePagamentoNaEntrega, ligar: boolean) {
-    if (somenteLeitura) return;
+    if (somenteLeitura || salvandoRef.current) return;
     // Ordem CANÔNICA sempre, nunca a ordem de clique (mesma fonte que o
     // fallback do checkout usa) — evita que a prioridade de
     // `primeiraFormaDePagamentoDisponivel` dependa de qual switch a lojista
@@ -153,10 +156,11 @@ export function FormasDePagamentoSection({
       return;
     }
 
-    haptic.light();
+    salvandoRef.current = true;
     setSalvando(forma);
     onDirtyMudou?.(true);
     try {
+      haptic.light();
       // ANOTAÇÃO 3 da revisão Opus do commit 085282c3: `silentSuccess`
       // cala o "Configurações salvas" genérico — cada switch já mostra o
       // PRÓPRIO toast de sucesso, mais específico, logo abaixo. Sem isto,
@@ -189,6 +193,7 @@ export function FormasDePagamentoSection({
       console.error(err);
       toast.error("Erro ao atualizar a configuração");
     } finally {
+      salvandoRef.current = false;
       setSalvando(null);
       onDirtyMudou?.(false);
     }
@@ -411,16 +416,29 @@ export function CartaoPeloAppBloco({
   // na hora de cobrar).
   const [confirmada, setConfirmada] = useState<ConfigDoCartao | null>(null);
   const [salvando, setSalvando] = useState(false);
+  // Trava síncrona contra cliques no mesmo tick em Crédito/Débito/Parcelas
+  // (evita duas leituras+gravações concorrentes causando lost-update).
+  const salvandoRef = useRef(false);
+  const geracaoRef = useRef(0);
+  const montadoRef = useRef(true);
   const [avisoDeGravacao, setAvisoDeGravacao] = useState<string | null>(null);
   const idDasParcelas = useId();
   const idDoCredito = useId();
   const idDoDebito = useId();
 
   useEffect(() => {
+    montadoRef.current = true;
+    return () => {
+      montadoRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
     let vivo = true;
+    const geracao = ++geracaoRef.current;
     setLeitura({ estado: "carregando" });
     buscarConfigDoCartao().then((resultado) => {
-      if (!vivo) return;
+      if (!vivo || geracao !== geracaoRef.current) return;
       setLeitura(
         resultado.ok
           ? { estado: "ok", config: resultado.config }
@@ -440,14 +458,17 @@ export function CartaoPeloAppBloco({
    * ler a linha, não grava nada (gravar por cima do que não se viu é o defeito).
    */
   async function salvar(mudanca: Partial<ConfigDoCartao>, sucesso: string) {
+    if (salvandoRef.current) return;
     if (isOffline) {
       toast.error("Você está offline");
       return;
     }
-    haptic.light();
+    salvandoRef.current = true;
+    geracaoRef.current += 1;
     setSalvando(true);
     onDirtyMudou?.(true);
     try {
+      haptic.light();
       // Não compõe os três campos enquanto uma gravação anterior pode chegar.
       const atual = await buscarConfigDoCartao(true);
       if (!atual.ok) {
@@ -458,9 +479,12 @@ export function CartaoPeloAppBloco({
         ...atual.config,
         ...mudanca,
       });
-      setLeitura({ estado: "ok", config: gravada });
-      setConfirmada(gravada);
-      setAvisoDeGravacao(null);
+      geracaoRef.current += 1;
+      if (montadoRef.current) {
+        setLeitura({ estado: "ok", config: gravada });
+        setConfirmada(gravada);
+        setAvisoDeGravacao(null);
+      }
       toast.success(sucesso);
     } catch (err) {
       toast.error(
@@ -469,12 +493,20 @@ export function CartaoPeloAppBloco({
           : "Não foi possível salvar o cartão pelo app. Tente de novo.",
       );
       if (ehConsultaSemResposta(err) && err instanceof Error) {
+        if (!montadoRef.current) return;
         setAvisoDeGravacao(err.message);
         // O valor anterior deixou de ser confirmação. Solta o botão já, e
         // confere o banco sem esperar a resposta da gravação pendurada.
         setLeitura({ estado: "falhou" });
         setConfirmada(null);
+        const geracaoDaReleitura = ++geracaoRef.current;
         buscarConfigDoCartao().then((resultado) => {
+          if (
+            !montadoRef.current ||
+            geracaoDaReleitura !== geracaoRef.current
+          ) {
+            return;
+          }
           if (resultado.ok) {
             setLeitura({ estado: "ok", config: resultado.config });
             setConfirmada(resultado.config);
@@ -482,8 +514,9 @@ export function CartaoPeloAppBloco({
         });
       }
     } finally {
-      setSalvando(false);
+      salvandoRef.current = false;
       onDirtyMudou?.(false);
+      if (montadoRef.current) setSalvando(false);
     }
   }
 

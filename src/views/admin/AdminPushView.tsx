@@ -25,6 +25,7 @@ import { useSituacaoDasVendas } from "@/hooks/usePainelInicio";
 import { usePushNotifications } from "@/hooks/usePushNotifications";
 import { useVOR } from "@/hooks/useVOR";
 import {
+  PASSOS_PARA_INSTALAR_NO_IOS,
   ehAparelhoDaApple,
   estaComoAppInstalado,
   passosParaLiberarOsAvisos,
@@ -589,8 +590,11 @@ export const AdminPushView = memo(function AdminPushView({
   const { confirmar, dialogo } = useConfirmarAcao();
   const { isSupported, permission, subscribe, subscription } =
     usePushNotifications();
+  const naoEstaLigado = !subscription || permission !== "granted";
+  const precisaInstalarNoIos =
+    naoEstaLigado && ehAparelhoDaApple() && !estaComoAppInstalado();
   const precisaLigarAvisos =
-    isSupported && (!subscription || permission !== "granted");
+    !precisaInstalarNoIos && isSupported && naoEstaLigado;
   const { recordAction } = useVOR();
   const [segment, setSegment] = useState("all");
   // O quinto contador (achado do revisor sobre a correção do quarto, em
@@ -2535,7 +2539,9 @@ export const AdminPushView = memo(function AdminPushView({
             onde o rascunho vive. */}
         {/* Sem a chave de avisos de compras (escondida), o bloco só existe
             quando o botão de teste aparece — nunca um "Ajustes" vazio. */}
-        {(MOSTRAR_AVISOS_DE_COMPRAS || precisaLigarAvisos) && (
+        {(MOSTRAR_AVISOS_DE_COMPRAS ||
+          precisaLigarAvisos ||
+          precisaInstalarNoIos) && (
           <SecaoColapsavel
             titulo="Ajustes"
             descricao={
@@ -2638,7 +2644,24 @@ export const AdminPushView = memo(function AdminPushView({
               {/* Liga os avisos NESTE aparelho (só inscreve — não manda aviso
                 de teste; quem manda é o cartão do Início). Some depois de
                 ligado, na mesma condição `isSupported && !subscription`. */}
-              {precisaLigarAvisos &&
+              {precisaInstalarNoIos ? (
+                <div className="space-y-1 rounded-xl border border-admin-border bg-zinc-900/40 p-3">
+                  <p className="text-xs font-bold text-white">
+                    Instalar no iOS
+                  </p>
+                  <p className="mt-1 text-xs leading-relaxed text-zinc-200">
+                    Sem isso, a loja só vê o pedido quando você abre o painel.
+                    No iPhone e no iPad o aviso só chega com o app instalado na
+                    Tela de Início:
+                  </p>
+                  <ol className="list-inside list-decimal space-y-1 text-xs text-zinc-200">
+                    {PASSOS_PARA_INSTALAR_NO_IOS.map((passo) => (
+                      <li key={passo}>{passo}</li>
+                    ))}
+                  </ol>
+                </div>
+              ) : (
+                precisaLigarAvisos &&
                 (permission === "denied" ? (
                   <div className="space-y-1 rounded-xl border border-admin-border bg-zinc-900/40 p-3">
                     <p className="text-xs font-bold text-white">
@@ -2673,7 +2696,8 @@ export const AdminPushView = memo(function AdminPushView({
                       ? "Ligando..."
                       : "Ligar avisos neste aparelho"}
                   </button>
-                ))}
+                ))
+              )}
             </div>
           </SecaoColapsavel>
         )}

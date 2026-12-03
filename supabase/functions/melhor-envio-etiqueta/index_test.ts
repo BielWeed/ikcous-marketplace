@@ -5557,3 +5557,199 @@ Deno.test("handler - CONTROLE dos itens: leitura OK que volta VAZIA segue sendo 
         assertEquals(base.registro.reivindicacoes.length, 0)
     })
 })
+
+// ── Hardening: redirect: 'manual', 3xx no checkout de ida e PII em erro/log ──
+
+Deno.test("hardening: buscarComTempo impõe redirect 'manual' (mesmo se init pedir 'follow') e devolve 302 sem seguir", async () => {
+    let initRecebido: RequestInit | undefined
+    let chamadas = 0
+    const buscar = (async (_url: any, init?: RequestInit) => {
+        chamadas++
+        initRecebido = init
+        return new Response('', {
+            status: 302,
+            headers: { Location: 'https://externo.invalid/roubar-token' },
+        })
+    }) as typeof fetch
+
+    const res = await buscarComTempo(
+        buscar,
+        'https://melhorenvio.com.br/api/v2/me/shipment/checkout',
+        { method: 'POST', redirect: 'follow' },
+        1000,
+    )
+    assertEquals(chamadas, 1)
+    assertEquals(initRecebido?.redirect, 'manual')
+    assertEquals(res.status, 302)
+    assertEquals(res.headers.get('location'), 'https://externo.invalid/roubar-token')
+})
+
+for (const status3xx of [302, 307]) {
+    Deno.test(`hardening: checkout de ida HTTP ${status3xx} envia redirect 'manual' e vira estado INDETERMINADO (mantém vínculo, não libera, não remove carrinho)`, async () => {
+        await comEnvAdmin(async () => {
+            const supa = clienteFalso({ pedido: PEDIDO_FELIZ })
+            const me = buscarMeFalso()
+            const redirectsVistos: Array<RequestRedirect | undefined> = []
+            const buscar = (async (input: any, init?: RequestInit) => {
+                redirectsVistos.push(init?.redirect)
+                const url = String(input instanceof Request ? input.url : input)
+                if (url.endsWith('/api/v2/me/shipment/checkout')) {
+                    return new Response('', {
+                        status: status3xx,
+                        headers: { Location: 'https://externo.invalid/roubar-token' },
+                    })
+                }
+                return await me.buscar(input, init)
+            }) as typeof fetch
+
+            let res!: Response
+            await comConsoleErrorCapturado(async () => {
+                res = await comAdminFalso(() => handler(requisicaoGerar(), { supabase: supa.cliente, buscar }))
+            })
+            assertEquals(res.status, 502)
+            const corpo = await res.json()
+            assertEquals(corpo.resgate, true)
+            assertEquals(corpo.label_id, LABEL_ID)
+            // Vínculo permanece intacto (nunca libera em 3xx ambíguo!) e nada é removido do carrinho
+            assertEquals(supa.registro.liberacoes.length, 0)
+            assertEquals(supa.registro.pedidoAtual.shipping_label_id, LABEL_ID)
+            assertEquals(me.registro.remocoes, 0)
+            const evento = supa.registro.eventos.find((e: any) => e.payload?.etapa === 'checkout_indeterminado')
+            assertEquals(!!evento, true)
+            assertEquals(evento.payload.pago_confirmado, false)
+            assertEquals(String(evento.error_message).includes(`HTTP ${status3xx}`), true)
+            assertEquals(redirectsVistos.length >= 3, true)
+            for (const r of redirectsVistos) assertEquals(r, 'manual')
+        })
+    })
+}
+
+Deno.test("hardening PII: exceção em checkoutResponse.json() e generate com CPF, e-mail, telefone, endereço e URL interna não vaza em evento.error_message nem em console.error (e preserva 'Compra CONFIRMADA')", async () => {
+    const DADOS_SENSIVEIS = [
+        '529.982.247-25',
+        '52998224725',
+        'sigilo.cliente@exemplo.test',
+        '(34) 99876-5432',
+        '34998765432',
+        'Rua das Acácias, 742',
+        'https://interno.svc.local/secret?key=abc',
+    ]
+    const TEXTO_VENENOSO =
+        `falha para ${DADOS_SENSIVEIS.join(' | ')}`
+
+    const conferirSemVazamento = (textos: string[], contexto: string) => {
+        const combinado = textos.join('\n')
+        for (const sensivel of DADOS_SENSIVEIS) {
+            assertEquals(
+                combinado.includes(sensivel),
+                false,
+                `${contexto}: vazou dado sensível (${sensivel}) em: ${combinado}`,
+            )
+        }
+    }
+
+    await comEnvAdmin(async () => {
+        // Caso 1: checkoutResponse.json() lança SyntaxError com corpo cru cheio de PII (antes de pagoConfirmado)
+        const supa1 = clienteFalso({ pedido: PEDIDO_FELIZ })
+        const me1 = buscarMeFalso()
+        const buscarJsonQuebrado = (async (input: any, init?: RequestInit) => {
+            const url = String(input instanceof Request ? input.url : input)
+            if (url.endsWith('/api/v2/me/shipment/checkout')) {
+                // Corpo não-JSON: `checkoutResponse.json()` lança SyntaxError citando o começo do texto!
+                return new Response(TEXTO_VENENOSO, { status: 200 })
+            }
+            return await me1.buscar(input, init)
+        }) as typeof fetch
+        let res1!: Response
+        const logs1 = await comConsoleErrorCapturado(async () => {
+            res1 = await comAdminFalso(() => handler(requisicaoGerar(), { supabase: supa1.cliente, buscar: buscarJsonQuebrado }))
+        })
+        assertEquals(res1.status, 502)
+        const ev1 = supa1.registro.eventos.find((e: any) => e.payload?.etapa === 'checkout_indeterminado')
+        assertEquals(ev1.payload.pago_confirmado, false)
+        assertEquals(
+            String(ev1.error_message),
+            'Falha indeterminada no checkout/geração da etiqueta: SyntaxError',
+        )
+        conferirSemVazamento([String(ev1.error_message), ...logs1], 'checkoutResponse.json()')
+
+        // Caso 2: generate lança Error com PII DEPOIS de compra confirmada -> preserva prefixo 'Compra CONFIRMADA'
+        const supa2 = clienteFalso({ pedido: PEDIDO_FELIZ })
+        const me2 = buscarMeFalso()
+        const buscarGenerateErro = (async (input: any, init?: RequestInit) => {
+            const url = String(input instanceof Request ? input.url : input)
+            if (url.endsWith('/api/v2/me/shipment/generate')) {
+                throw new TypeError(TEXTO_VENENOSO)
+            }
+            return await me2.buscar(input, init)
+        }) as typeof fetch
+        let res2!: Response
+        const logs2 = await comConsoleErrorCapturado(async () => {
+            res2 = await comAdminFalso(() => handler(requisicaoGerar(), { supabase: supa2.cliente, buscar: buscarGenerateErro }))
+        })
+        assertEquals(res2.status, 502)
+        const ev2 = supa2.registro.eventos.find((e: any) => e.payload?.etapa === 'checkout_indeterminado')
+        assertEquals(ev2.payload.pago_confirmado, true)
+        assertEquals(
+            String(ev2.error_message).startsWith('Compra CONFIRMADA'),
+            true,
+            `contrato src/lib/elegibilidade-da-etiqueta.ts:383 quebrado: ${String(ev2.error_message)}`,
+        )
+        assertEquals(
+            String(ev2.error_message),
+            'Compra CONFIRMADA no Melhor Envio, falha na finalização: TypeError',
+        )
+        conferirSemVazamento([String(ev2.error_message), ...logs2], 'generate TypeError')
+
+        // Caso 3: generate estoura AbortError -> 'tempo esgotado' + prefixo 'Compra CONFIRMADA'
+        const supa3 = clienteFalso({ pedido: PEDIDO_FELIZ })
+        const me3 = buscarMeFalso()
+        const buscarGenerateAbort = (async (input: any, init?: RequestInit) => {
+            const url = String(input instanceof Request ? input.url : input)
+            if (url.endsWith('/api/v2/me/shipment/generate')) {
+                throw new DOMException(TEXTO_VENENOSO, 'AbortError')
+            }
+            return await me3.buscar(input, init)
+        }) as typeof fetch
+        const logs3 = await comConsoleErrorCapturado(async () => {
+            await comAdminFalso(() => handler(requisicaoGerar(), { supabase: supa3.cliente, buscar: buscarGenerateAbort }))
+        })
+        const ev3 = supa3.registro.eventos.find((e: any) => e.payload?.etapa === 'checkout_indeterminado')
+        assertEquals(ev3.payload.pago_confirmado, true)
+        assertEquals(
+            String(ev3.error_message),
+            'Compra CONFIRMADA no Melhor Envio, falha na finalização: tempo esgotado',
+        )
+        conferirSemVazamento([String(ev3.error_message), ...logs3], 'generate AbortError')
+
+        // Caso 4: print e tracking falham (suave) com PII + erro de topo -> nenhum log vaza PII
+        const supa4 = clienteFalso({ pedido: PEDIDO_FELIZ })
+        const me4 = buscarMeFalso()
+        const buscarSuavesComPii = (async (input: any, init?: RequestInit) => {
+            const url = String(input instanceof Request ? input.url : input)
+            if (url.endsWith('/api/v2/me/shipment/print') || url.endsWith('/api/v2/me/shipment/tracking')) {
+                throw new Error(TEXTO_VENENOSO)
+            }
+            return await me4.buscar(input, init)
+        }) as typeof fetch
+        const logs4 = await comConsoleErrorCapturado(async () => {
+            const r4 = await comAdminFalso(() => handler(requisicaoGerar(), { supabase: supa4.cliente, buscar: buscarSuavesComPii }))
+            assertEquals(r4.status, 200)
+        })
+        conferirSemVazamento(logs4, 'print/tracking suaves')
+
+        const logs5 = await comConsoleErrorCapturado(async () => {
+            const r5 = await comAdminFalso(() =>
+                handler(requisicaoGerar(), {
+                    supabase: {
+                        from: () => {
+                            throw new Error(TEXTO_VENENOSO)
+                        },
+                    } as any,
+                    buscar: me4.buscar,
+                }))
+            assertEquals(r5.status, 500)
+        })
+        conferirSemVazamento(logs5, 'erro de topo')
+    })
+})

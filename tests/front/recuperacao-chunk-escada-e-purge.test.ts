@@ -30,22 +30,62 @@ import {
 
 // Mesmo literal do PRAZO_CICLO_DO_SW_MS no módulo, duplicado de propósito.
 const PRAZO_CICLO_DO_SW_MS = 2500;
+// Mesmo literal do PRAZO_UPDATE_DO_SW_MS no módulo, duplicado de propósito.
+const PRAZO_UPDATE_DO_SW_MS = 3000;
+// Mesmo literal do PRAZO_INSTALACAO_DO_SW_MS no módulo, duplicado de propósito.
+const PRAZO_INSTALACAO_DO_SW_MS = 4500;
 // Mesmo literal do PRAZO do deleteDatabase no módulo, duplicado de propósito.
 const PRAZO_DELETE_DATABASE_MS = 4000;
 
 type Espiao = ReturnType<typeof vi.fn>;
 
+interface InstalandoFalso {
+  state: string;
+  addEventListener?: Espiao;
+  removeEventListener?: Espiao;
+}
+
 interface RegistroFalso {
   waiting: { postMessage: Espiao } | null;
+  installing?: InstalandoFalso | null;
   unregister: Espiao;
   update: Espiao;
 }
 
-function criarRegistroFalso(opcoes?: { comWaiting?: boolean }): RegistroFalso {
+function criarInstalandoFalso(estadoInicial = "installing") {
+  const ouvintes = new Set<() => void>();
+  const worker: InstalandoFalso = {
+    state: estadoInicial,
+    addEventListener: vi.fn((tipo: string, fn: () => void) => {
+      if (tipo === "statechange") ouvintes.add(fn);
+    }),
+    removeEventListener: vi.fn((tipo: string, fn: () => void) => {
+      if (tipo === "statechange") ouvintes.delete(fn);
+    }),
+  };
+  return {
+    worker,
+    ouvintes,
+    mudarEstado(novoEstado: string) {
+      worker.state = novoEstado;
+      for (const fn of [...ouvintes]) fn();
+    },
+  };
+}
+
+function criarRegistroFalso(opcoes?: {
+  comWaiting?: boolean;
+  installing?: InstalandoFalso | null;
+  update?: () => Promise<void>;
+}): RegistroFalso {
   return {
     waiting: opcoes?.comWaiting ? { postMessage: vi.fn() } : null,
+    installing: opcoes?.installing ?? null,
     unregister: vi.fn(async () => true),
-    update: vi.fn(async () => undefined),
+    update: vi.fn(async () => {
+      if (opcoes?.update) return opcoes.update();
+      return undefined;
+    }),
   };
 }
 
@@ -210,6 +250,159 @@ describe("a escada — degraus 1+2: ciclo natural do service worker", () => {
     expect(reloadEspiao).toHaveBeenCalledTimes(1);
     expect(registro.unregister).not.toHaveBeenCalled();
   });
+
+  it("update() resolve com registro.installing: aguarda statechange para installed e envia SKIP_WAITING", async () => {
+    vi.useFakeTimers();
+    const instalando = criarInstalandoFalso("installing");
+    const postMessage = vi.fn();
+    const registro = criarRegistroFalso({
+      comWaiting: false,
+      update: async () => {
+        registro.installing = instalando.worker;
+      },
+    });
+    const sw = instalarServiceWorkerFalso([registro]);
+
+    const promessa = executarRecuperacaoChunk({
+      dono: true,
+      acao: "ciclo-sw",
+    });
+    await vi.advanceTimersByTimeAsync(100);
+
+    // Ainda instalando: NÃO recarregou seco nem enviou SKIP_WAITING antes da hora.
+    expect(registro.update).toHaveBeenCalledTimes(1);
+    expect(instalando.ouvintes.size).toBe(1);
+    expect(postMessage).not.toHaveBeenCalled();
+    expect(reloadEspiao).not.toHaveBeenCalled();
+
+    // Instalação conclui: vira installed e entra em waiting.
+    registro.installing = null;
+    registro.waiting = { postMessage };
+    instalando.mudarEstado("installed");
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(instalando.ouvintes.size).toBe(0);
+    expect(postMessage).toHaveBeenCalledWith({ type: "SKIP_WAITING" });
+
+    const assinatura = sw.addEventListener.mock.calls.find(
+      ([evento]) => evento === "controllerchange",
+    );
+    expect(assinatura).toBeDefined();
+    (assinatura?.at(1) as () => void)();
+
+    expect(await promessa).toBe("recarregou");
+    expect(reloadEspiao).toHaveBeenCalledTimes(1);
+    expect(registro.unregister).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("installing que vira redundant cai imediatamente no reload seco sem esperar timeout e limpa listener", async () => {
+    vi.useFakeTimers();
+    const instalando = criarInstalandoFalso("installing");
+    const registro = criarRegistroFalso({
+      comWaiting: false,
+      update: async () => {
+        registro.installing = instalando.worker;
+      },
+    });
+    instalarServiceWorkerFalso([registro]);
+
+    const promessa = executarRecuperacaoChunk({
+      dono: true,
+      acao: "ciclo-sw",
+    });
+    await vi.advanceTimersByTimeAsync(50);
+    expect(instalando.ouvintes.size).toBe(1);
+    expect(reloadEspiao).not.toHaveBeenCalled();
+
+    registro.installing = null;
+    instalando.mudarEstado("redundant");
+    // Muito antes de PRAZO_INSTALACAO_DO_SW_MS (4500ms): já cai no fallback.
+    await vi.advanceTimersByTimeAsync(10);
+
+    expect(await promessa).toBe("recarregou");
+    expect(reloadEspiao).toHaveBeenCalledTimes(1);
+    expect(instalando.ouvintes.size).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("installing pendurado respeita o timeout, limpa listener e cai no reload seco", async () => {
+    vi.useFakeTimers();
+    const instalando = criarInstalandoFalso("installing");
+    const registro = criarRegistroFalso({
+      comWaiting: false,
+      update: async () => {
+        registro.installing = instalando.worker;
+      },
+    });
+    instalarServiceWorkerFalso([registro]);
+
+    const promessa = executarRecuperacaoChunk({
+      dono: true,
+      acao: "ciclo-sw",
+    });
+    await vi.advanceTimersByTimeAsync(PRAZO_INSTALACAO_DO_SW_MS - 100);
+    expect(reloadEspiao).not.toHaveBeenCalled();
+    expect(instalando.ouvintes.size).toBe(1);
+
+    await vi.advanceTimersByTimeAsync(200);
+
+    expect(await promessa).toBe("recarregou");
+    expect(reloadEspiao).toHaveBeenCalledTimes(1);
+    expect(instalando.ouvintes.size).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("update() pendurado no ciclo do chunk respeita o timeout de 3s e cai no reload seco", async () => {
+    vi.useFakeTimers();
+    const registro = criarRegistroFalso({
+      comWaiting: false,
+      update: () => new Promise(() => {}),
+    });
+    instalarServiceWorkerFalso([registro]);
+
+    const promessa = executarRecuperacaoChunk({
+      dono: true,
+      acao: "ciclo-sw",
+    });
+    await vi.advanceTimersByTimeAsync(PRAZO_UPDATE_DO_SW_MS - 100);
+    expect(reloadEspiao).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(200);
+
+    expect(await promessa).toBe("recarregou");
+    expect(reloadEspiao).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each([
+    ["mock mínimo sem addEventListener", { state: "installing" }],
+    ["estado já terminal (redundant)", { state: "redundant" }],
+    ["estado já terminal (activated)", { state: "activated" }],
+    ["estado já terminal (installed)", { state: "installed" }],
+  ])(
+    "installing com %s sai imediatamente com 0 timers sobrando",
+    async (_nome, installing) => {
+      vi.useFakeTimers();
+      const registro = criarRegistroFalso({
+        comWaiting: false,
+        update: async () => {
+          registro.installing = installing;
+        },
+      });
+      instalarServiceWorkerFalso([registro]);
+
+      const promessa = executarRecuperacaoChunk({
+        dono: true,
+        acao: "ciclo-sw",
+      });
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(await promessa).toBe("recarregou");
+      expect(reloadEspiao).toHaveBeenCalledTimes(1);
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
 });
 
 describe("a escada — degrau 3: purge seletivo, só com rede verificada", () => {

@@ -163,6 +163,14 @@
       "porque": "necessária: o app de gestão do dono grava o cartão da assinatura da loja com a chave pública da loja e a chave PRÓPRIA da loja (p_chave); anon e authenticated. Autentica ANTES de olhar os dados (SHA-256 da chave contra o hash guardado; sem chave definida, chave errada, nula ou vazia = a mesma exceção nao_autorizado), lista branca de 10 campos + pausa_em opcional (ausente grava NULL; 20261590000000; recursos e observacao nunca), dados mais velhos ignorados, p_simular não grava; service_role e PUBLIC não executam. A tabela do hash (assinatura_da_loja_chave) é selada para todo papel de aplicação e definir_chave é só do service_role (classe fechada, fora desta lista)."
     },
     {
+      "funcao": "public.privacidade_da_loja_para_a_gestao(p_chave text)",
+      "executa": ["anon", "authenticated"],
+      "tipo": "leitura",
+      "secdef": true,
+      "situacao": "necessaria",
+      "porque": "necessária: o app de gestão do dono lê, 1x por dia, há quantos dias o pedido de privacidade aberto mais antigo da loja espera (20261705000000), com a chave pública da loja e a chave PRÓPRIA da loja (p_chave, a mesma da porta única do plano). Autentica ANTES de ler qualquer pedido (SHA-256 da chave contra o hash guardado; sem chave definida, chave errada, nula ou vazia = a mesma exceção nao_autorizado, 42501); devolve só {dias_do_mais_antigo: inteiro ou nulo}, nunca contagem nem dado da cliente; anon e authenticated sem a chave não leem nada; service_role e PUBLIC não executam. Por isso o número NÃO está em saude_da_loja (leitura pública)."
+    },
+    {
       "funcao": "public.assinatura_da_loja_ler()",
       "executa": ["authenticated"],
       "tipo": "leitura",

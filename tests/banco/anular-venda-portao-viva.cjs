@@ -81,6 +81,9 @@ const { falhar, lerDatabaseUrlEfemera } = require("./efemero.cjs");
 const {
   MIGRATION_VENCIMENTO_VISITANTE,
 } = require("./visitante-sem-confirmacao-posterior.cjs");
+const {
+  O_PEDIDO_DE_CONTA_SEM_ACEITE_VENCE,
+} = require("./o-pedido-de-conta-sem-aceite-vence-em-7-dias-posterior.cjs");
 
 const REPO = path.resolve(__dirname, "..", "..");
 process.chdir(REPO);
@@ -657,14 +660,16 @@ async function main() {
   const pre = `pv_${SUF}_pre`.slice(0, 60);
   // A 11b fotografa a rotina de status anterior à retirada pronta e à etapa
   // confirmada. Sem a rotina com etapa da 4057, o pré-voo da 1681 deve recusar;
-  // ela fica só na árvore inteira (cheio), não nesta base histórica.
+  // a 1703 sucede os dois corpos da 1681, então ambas ficam só na árvore
+  // inteira (cheio), não nesta base histórica.
   await montarBase(
     pre,
     (f) =>
       f !== ARQUIVO &&
       !f.startsWith("20261405600000_") &&
       !f.startsWith("20261405700000_") &&
-      f !== MIGRATION_VENCIMENTO_VISITANTE,
+      f !== MIGRATION_VENCIMENTO_VISITANTE &&
+      f !== O_PEDIDO_DE_CONTA_SEM_ACEITE_VENCE.nome,
   );
   {
     const sonda = await usar(pre, async (c) => ({

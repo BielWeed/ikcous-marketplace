@@ -4184,6 +4184,59 @@ const ROL_DA_251 = [
   "a tabela dos contadores e reservar_vaga_de_email, como a 20261217000000 deixou",
 ];
 
+// Lote 252 (20261701000000, o dinheiro sem registro fica anotado: a tabela fechada pagamentos_sem_registro e a porta da edge
+// anotar_pagamento_sem_registro so do service_role). So objetos NOVOS, sem corpo anterior. Somente catalogo: nenhuma le linha da tabela e nenhuma
+// chama a porta. A 252a prova o estado novo (6 itens); a 252b prova os dois objetos ausentes e os papeis que o pre-voo exige (4 itens).
+const ROL_DA_252A = [
+  "controle: catalogo publico visivel",
+  "pagamentos_sem_registro: tabela comum com as 9 colunas, a chave (mp_id) e os 5 CHECKs desta migration, sem default",
+  "pagamentos_sem_registro: RLS ligada sem FORCE e sem politica; nenhum privilegio de tabela nem de coluna para PUBLIC, anon, authenticated e service_role",
+  "anotar_pagamento_sem_registro: uma so, com o corpo desta migration (md5), plpgsql, SECURITY DEFINER, VOLATILE, search_path fixo, (text, uuid, text, numeric, text) devolve text",
+  "anotar_pagamento_sem_registro: EXECUTE so do service_role (PUBLIC, anon e authenticated nao)",
+  "a funcao tem o mesmo dono da tabela",
+];
+const ROL_DA_252B = [
+  "controle: catalogo publico visivel",
+  "pagamentos_sem_registro: a tabela ainda NAO existe",
+  "anotar_pagamento_sem_registro: ainda NAO existe (nenhuma funcao com esse nome em public)",
+  "os papeis anon, authenticated e service_role existem (a base que o pre-voo exige)",
+];
+
+// Lote 256 (20261703000000, o pedido de conta sem aceite vence em 7 dias: expirar_pedidos_vencidos e pedido__mudar_status_com_etapa trocam o corpo da
+// 20261681000000). Somente catalogo: nenhuma le pedido nem chama funcao (chamar a varredura cancelaria pedido). A 256a espera os dois corpos desta
+// (md5); a 256b, os dois da 20261681000000. Rol de 4, o mesmo nas duas.
+const ROL_DA_256 = [
+  "controle: funcoes de public visiveis a este papel",
+  "expirar_pedidos_vencidos: corpo exato (md5)",
+  "pedido__mudar_status_com_etapa: corpo exato (md5)",
+  "as duas funcoes: uma so cada, atributos (plpgsql, SECURITY DEFINER, VOLATILE, search_path=public) e EXECUTE sem anon, authenticated nem PUBLIC (a pedido__mudar_status_com_etapa tambem sem service_role)",
+];
+
+// Lote 257 (20261704000000, a conta com 3 pedidos pelo app sem pagar espera 24 h: a funcao do gatilho BEFORE INSERT de marketplace_orders e o
+// gatilho tr_pedido_pelo_app_sem_pagar_tem_limite). Somente catalogo: nenhuma le pedido, conta ou cliente e nenhuma chama funcao. A 257a espera
+// o corpo desta (md5), os atributos, o EXECUTE so do dono e o gatilho com a definicao exata; a 257b, os dois AUSENTES e as premissas do pre-voo.
+// Rol de 6, o mesmo nas duas.
+const ROL_DA_257 = [
+  "controle: funcoes de public visiveis a este papel",
+  "a_conta_nao_acumula_pedido_pelo_app_sem_pagar: corpo exato (md5)",
+  "a_conta_nao_acumula_pedido_pelo_app_sem_pagar: uma so, SECURITY DEFINER plpgsql VOLATILE, search_path fixo, retorno trigger e EXECUTE so do dono",
+  "tr_pedido_pelo_app_sem_pagar_tem_limite: ligado em marketplace_orders com a definicao exata",
+  "marketplace_orders e marketplace_order_history: as colunas que a regra le, nos tipos esperados",
+  "create_marketplace_order_v24: existe, uma so",
+];
+
+// Lote 254 (20261705000000, a gestao le ha quantos dias o pedido de privacidade espera: UMA funcao NOVA, privacidade_da_loja_para_a_gestao(p_chave text); saude_da_loja()
+// NAO muda). A 254a e a 254b sao so catalogo, com as MESMAS 6 linhas (controle; corpo exato (md5), atributos e ACL da funcao nova; as duas tabelas que ela le; e a leitura
+// publica sem privacidade_dias). Nao leem o hash da chave nem pedido de privacidade e nao chamam funcao nenhuma (a porta pede a chave da loja, que a ficha nao tem).
+const ROL_DA_254 = [
+  "controle: funcoes de public visiveis a este papel",
+  "privacidade_da_loja_para_a_gestao: corpo exato (md5)",
+  "privacidade_da_loja_para_a_gestao: assinatura e atributos conhecidos (plpgsql, SECURITY DEFINER, STABLE, search_path=public, pg_temp, p_chave text, jsonb, uma so)",
+  "privacidade_da_loja_para_a_gestao: EXECUTE anon e authenticated, sem PUBLIC nem service_role",
+  "as tabelas que ela le: assinatura_da_loja_chave (forma da 20261399998000) e pedidos_de_privacidade (situacao, criado_em)",
+  "saude_da_loja: a leitura publica nao expoe privacidade_dias (corpo da 20261695000000 antes; sem a palavra depois)",
+];
+
 // Lote 258 (20261706000000, analise por categoria filtra pedidos antes: get_category_analytics move `pedidos` para antes de `itens`,
 // evitando varrer 100% de marketplace_order_items fora do periodo sem mudar assinatura, ACL nem a invariante do centavo). Somente catalogo;
 // rol fechado de 4 linhas, o mesmo na 258a e na 258b.
@@ -4256,6 +4309,20 @@ const ROL_FECHADO_POR_CONSULTA = {
     ROL_DA_250,
   "251a-conferir-o-comprovante-aguenta-o-dia-forte-aplicado": ROL_DA_251,
   "251b-antes-o-comprovante-aguenta-o-dia-forte-base-vigente": ROL_DA_251,
+  "252a-conferir-o-dinheiro-sem-registro-fica-anotado-aplicado": ROL_DA_252A,
+  "252b-antes-o-dinheiro-sem-registro-fica-anotado-ausente": ROL_DA_252B,
+  "256a-conferir-o-pedido-de-conta-sem-aceite-vence-em-7-dias-aplicado":
+    ROL_DA_256,
+  "256b-antes-o-pedido-de-conta-sem-aceite-vence-em-7-dias-base-vigente":
+    ROL_DA_256,
+  "257a-conferir-a-conta-com-tres-pedidos-pelo-app-sem-pagar-espera-aplicado":
+    ROL_DA_257,
+  "257b-antes-a-conta-com-tres-pedidos-pelo-app-sem-pagar-espera-base-vigente":
+    ROL_DA_257,
+  "254a-conferir-a-gestao-le-ha-quantos-dias-o-pedido-de-privacidade-espera-aplicado":
+    ROL_DA_254,
+  "254b-antes-a-gestao-le-ha-quantos-dias-o-pedido-de-privacidade-espera-ausente":
+    ROL_DA_254,
   "258a-conferir-analise-por-categoria-filtra-pedidos-antes-aplicado":
     ROL_DA_258,
   "258b-antes-analise-por-categoria-filtra-pedidos-antes": ROL_DA_258,

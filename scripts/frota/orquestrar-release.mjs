@@ -839,6 +839,61 @@ export async function orquestrarRelease(a, deps) {
     }
 
     // ---------------------------------------------------- a frota
+    const retomadaInicial = linhaDeRetomada(a, {
+      depoisDoCanario:
+        a.depoisDoCanario === true || canarioJaConferido(diario.estado().frota),
+      comJob,
+    });
+    const resultadoInicial = {
+      estado: "EM_ANDAMENTO",
+      sha,
+      emVoo: a.emVoo,
+      canario: inventarioAntigo.canario ?? null,
+      ensaio: null,
+      parada: null,
+      problemas: [],
+      recusadas: inventarioAntigo.recusadas ?? [],
+      lojas: (inventarioAntigo.lojas ?? []).map((l) => ({
+        ref: l.ref,
+        titulo: l.titulo,
+        canario: l.canario === true,
+        estado: "NAO_ABERTA",
+        motivo: null,
+        detalhe: null,
+        versao: "ANTERIOR",
+        passos: [],
+      })),
+    };
+    try {
+      gravarResumo({
+        pasta: a.saida,
+        resultado: comJob
+          ? comNotaDoJob(resultadoInicial, lojasDoJob.length)
+          : resultadoInicial,
+        retomada: retomadaInicial,
+        refsParaGravar: [],
+      });
+    } catch {
+      // falha ao gravar checkpoint inicial não interrompe a frota
+    }
+    const aoConcluirLoja = ({ indice, total, loja, parcial }) => {
+      const resumoMotivo = loja.motivo ? ` ${loja.motivo}` : "";
+      log(
+        `[${indice}/${total}] ${loja.titulo ?? loja.ref} (${loja.ref}): ${loja.estado}${resumoMotivo} (${loja.versao})`,
+      );
+      try {
+        gravarResumo({
+          pasta: a.saida,
+          resultado: comJob
+            ? comNotaDoJob(parcial, lojasDoJob.length)
+            : parcial,
+          retomada: retomadaInicial,
+          refsParaGravar: [loja.ref],
+        });
+      } catch {
+        // falha ao gravar checkpoint intermediário não interrompe a frota
+      }
+    };
     let resultado;
     try {
       resultado = await deps.atualizarFrota({
@@ -857,6 +912,10 @@ export async function orquestrarRelease(a, deps) {
         comandoDeResolver: (id) => linhaDeResolver(a, id),
         // a quarentena e as lojas que nunca dormem (desligada = a 1ª parada fecha)
         politica: portao.politica,
+        aoConcluirLoja,
+        ...(typeof deps.devePararExterno === "function"
+          ? { devePararExterno: deps.devePararExterno }
+          : {}),
       });
     } catch (e) {
       return sair(
@@ -910,6 +969,16 @@ export async function orquestrarRelease(a, deps) {
         `O frota.yml das ${lojasDoJob.length} loja(s) da org NÃO foi disparado: ele só sai com o canário e as lojas do caminho antigo PRONTA, sem pausa do login e sem disparo sem desfecho.`,
       );
       return { codigo, resultado };
+    }
+    if (
+      typeof deps.devePararExterno === "function" &&
+      deps.devePararExterno() === true
+    ) {
+      log(
+        `Execução interrompida por sinal: o frota.yml das ${lojasDoJob.length} loja(s) da org NÃO foi disparado.`,
+      );
+      log(`Rodar de novo: ${retomada}`);
+      return { codigo: CODIGO.PARADA, resultado };
     }
 
     // ---------------------------------------------------- UM frota.yml (T10)
@@ -1280,6 +1349,9 @@ export function dependenciasDaFrota(
 /**
  * O comando. `fabricarDeps` só é chamado DEPOIS dos argumentos válidos
  * (argumento errado nunca monta dependência nem toca a rede).
+ * Em execução da frota (`!a.resolver`), instala `SIGINT` e `SIGTERM` limpos
+ * que sinalizam parada graciosa (`devePararExterno`) e são removidos no
+ * `finally` sem deixar listener pendurado.
  */
 export async function main(
   argv = process.argv.slice(2),
@@ -1288,6 +1360,7 @@ export async function main(
     raizDoRepo = RAIZ,
     log = (l) => console.log(l),
     erro = (l) => console.error(l),
+    processo = process,
   } = {},
 ) {
   let a;
@@ -1297,11 +1370,58 @@ export async function main(
     erro(`${e.message}\n${USO}`);
     return CODIGO.USO;
   }
-  const deps = { ...fabricarDeps(a), log };
-  const r = a.resolver
-    ? await resolverDisparo(a, deps)
-    : await orquestrarRelease(a, deps);
-  return r.codigo;
+  if (a.resolver) {
+    const deps = { ...fabricarDeps(a), log };
+    const r = await resolverDisparo(a, deps);
+    return r.codigo;
+  }
+  let interrompido = false;
+  const registrados = [];
+  const removerSinais = () => {
+    const remover = processo?.off ?? processo?.removeListener;
+    if (typeof remover !== "function") {
+      registrados.length = 0;
+      return;
+    }
+    while (registrados.length) {
+      const [sinal, ouvinte] = registrados.pop();
+      try {
+        remover.call(processo, sinal, ouvinte);
+      } catch {
+        /* ambiente sem suporte ao sinal */
+      }
+    }
+  };
+  if (typeof processo?.on === "function") {
+    for (const sinal of ["SIGINT", "SIGTERM"]) {
+      const ouvinte = () => {
+        if (interrompido) return;
+        interrompido = true;
+        removerSinais();
+        log(
+          `Sinal ${sinal} recebido: parando com segurança (nenhuma loja nova abre; as em voo terminam o passo atual e o resumo será gravado).`,
+        );
+      };
+      try {
+        processo.on(sinal, ouvinte);
+        registrados.push([sinal, ouvinte]);
+      } catch {
+        /* ambiente sem suporte ao sinal */
+      }
+    }
+  }
+  try {
+    const depsBase = fabricarDeps(a);
+    const externoDaDep = depsBase.devePararExterno;
+    const devePararExterno = () =>
+      interrompido ||
+      (typeof externoDaDep === "function" && externoDaDep() === true);
+    const deps = { ...depsBase, log, devePararExterno };
+    const r = await orquestrarRelease(a, deps);
+    return r.codigo;
+  } finally {
+    removerSinais();
+  }
 }
 
 if (

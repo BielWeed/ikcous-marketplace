@@ -110,7 +110,7 @@ export const AddressList = memo(function AddressList({
   // `true` = SEM internet (o nome do hook engana). Sem rede o embed do Google
   // mostra a tela de erro do navegador dentro do cartão; o endereço já está em
   // texto logo acima, então só o aviso ocupa o lugar do mapa.
-  const semInternet = useOnlineStatus();
+  const semInternet = useOnlineStatus({ passivo: true });
   // O endereço cuja lixeira foi tocada, enquanto a pergunta está aberta.
   const [apagando, setApagando] = useState<Address | null>(null);
   const [excluindo, setExcluindo] = useState(false);

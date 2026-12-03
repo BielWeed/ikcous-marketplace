@@ -215,7 +215,7 @@ function validarFicha(textoBruto: string | null): FichaDaLoja {
   // há navegador aqui além de `document`), a checagem não se aplica.
   if (
     typeof location !== "undefined" &&
-    ficha.host !== location.hostname.toLowerCase()
+    ficha.host !== location.hostname.toLowerCase().replace(/\.+$/, "")
   ) {
     invalida();
   }

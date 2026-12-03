@@ -282,6 +282,25 @@ const SUCESSORAS = [
     consulta: "251a-conferir-o-comprovante-aguenta-o-dia-forte-aplicado",
   },
   {
+    versao: "20261701000000",
+    consulta: "252a-conferir-o-dinheiro-sem-registro-fica-anotado-aplicado",
+  },
+  {
+    versao: "20261703000000",
+    consulta:
+      "256a-conferir-o-pedido-de-conta-sem-aceite-vence-em-7-dias-aplicado",
+  },
+  {
+    versao: "20261704000000",
+    consulta:
+      "257a-conferir-a-conta-com-tres-pedidos-pelo-app-sem-pagar-espera-aplicado",
+  },
+  {
+    versao: "20261705000000",
+    consulta:
+      "254a-conferir-a-gestao-le-ha-quantos-dias-o-pedido-de-privacidade-espera-aplicado",
+  },
+  {
     versao: "20261706000000",
     consulta:
       "258a-conferir-analise-por-categoria-filtra-pedidos-antes-aplicado",

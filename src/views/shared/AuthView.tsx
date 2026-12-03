@@ -1320,6 +1320,8 @@ export function AuthView({
                 viewMode === "signup" ||
                 viewMode === "forgot") && (
                 <motion.div
+                  initial={reduzirMovimento ? false : "hidden"}
+                  animate="visible"
                   variants={reduzirMovimento ? {} : itemVariants}
                   className="space-y-2"
                 >
@@ -1393,6 +1395,8 @@ export function AuthView({
                 viewMode === "signup" ||
                 viewMode === "new-password") && (
                 <motion.div
+                  initial={reduzirMovimento ? false : "hidden"}
+                  animate="visible"
                   variants={reduzirMovimento ? {} : itemVariants}
                   className="space-y-2"
                 >

@@ -1,4 +1,21 @@
 {
+  "1.5.262": {
+    "titulo": "Pedidos visíveis no Perfil, comprovante por e-mail até 150 por dia e trava contra toque duplo",
+    "novidades": [
+      "Quando a loja tem WhatsApp cadastrado, a tela de manutenção e a vitrine sem produtos mostram o botão para falar direto com ela.",
+      "Em lojas grandes, se a rede falhar ao carregar os produtos, a vitrine e a Busca avisam e continuam de onde pararam; quem compra sem conta ganha o link \"Não sei meu CEP\".",
+      "O limite diário de comprovantes por e-mail sobe de 40 para 150 por loja, e o painel envia uma notificação no aparelho se o e-mail da loja falhar ou atingir esse limite."
+    ],
+    "correcoes": [
+      "No Perfil da cliente, os pedidos em andamento e o aviso de erro ao carregar pedidos não ficam mais invisíveis.",
+      "Na devolução do pedido inteiro com cupom, o valor devolvido passa a bater com o total pago pelos itens, e a ficha do pedido mostra 7 dias quando o pedido com conta vence sem aceite.",
+      "A edição de produto feita sem internet não some se houver uma venda antes da conexão voltar, e toques duplos rápidos no carrinho, frete, perfil, devolução, cupons, banners ou avisos não repetem a ação.",
+      "Aparelho com o relógio atrasado renova o acesso sem derrubar a conta, entrar com o Google pede para escolher a conta e a página do produto escreve quando o item entrou no carrinho."
+    ],
+    "melhorias": [
+      "Textos pequenos da loja, botões de carrinho e temas do painel ganham mais contraste, o logo enviado pelo iPhone fica mais leve e as telas ao vivo voltam a conectar após quedas rápidas de rede."
+    ]
+  },
   "1.5.261": {
     "titulo": "Suporte que diz de qual loja vem, avisos do Mercado Pago mais certos e reembolso que não devolve em dobro",
     "novidades": [

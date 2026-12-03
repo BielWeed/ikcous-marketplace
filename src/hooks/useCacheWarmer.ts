@@ -9,9 +9,10 @@ const IDLE_TIMEOUT = 2000; // ms before starting warm
 const CRITICAL_URLS = ["/"];
 
 /**
- * useCacheWarmer v15.0
- * Pre-warms critical routes using requestIdleCallback when browser is idle.
- * Signals the SW to add them to the 'warmed-routes' cache.
+ * useCacheWarmer v15.1
+ * Pre-warms critical routes and thumbnails using requestIdleCallback when browser is idle.
+ * Delegates exclusively to the active Service Worker (`WARM_CACHE`), which validates
+ * HTML against the active precache manifest before writing to cache.
  */
 export function useCacheWarmer() {
   useEffect(() => {
@@ -67,50 +68,12 @@ export function useCacheWarmer() {
           ? [...CRITICAL_URLS]
           : [...CRITICAL_URLS, ...productUrls];
 
+        // Delega exclusivamente ao SW (`WARM_CACHE`): lá o HTML passa por
+        // `aquecimentoPodeGuardar` (sem atualização pendente e só arquivos do
+        // precache desta versão), evitando gravar página de deploy novo em
+        // cache paralelo sem validação (`warmed-routes`) e zerando fetch
+        // duplicado no cliente.
         reg.active.postMessage({ type: "WARM_CACHE", urls });
-
-        // Also cache directly from client side as fallback for critical routes
-        const cache = await caches.open("warmed-routes");
-        // Plano "primeira visita leve" (T12): cada pedido ao endereço da loja
-        // conta na cota mensal da Vercel, e buscar `/` com `cache: "reload"`
-        // a CADA abertura gastava um pedido só para regravar o que já estava
-        // aqui. Só busca a rota que falta na gaveta. Ela não envelhece entre
-        // versões: o `activate` do SW apaga "warmed-routes" (sw.ts,
-        // `purgarCachesAntigos`), então versão nova busca uma vez de novo.
-        // Falha ao ler a gaveta cai no comportamento antigo (busca).
-        const faltando = (
-          await Promise.all(
-            CRITICAL_URLS.map((url) =>
-              // Promise.resolve().then: erro síncrono de match também cai na busca.
-              Promise.resolve()
-                .then(() => cache.match(url))
-                .then((guardada) => (guardada ? null : url))
-                .catch(() => url),
-            ),
-          )
-        ).filter((url): url is string => url !== null);
-        await Promise.all(
-          faltando.map((url) => {
-            try {
-              const parsedUrl = new URL(url, window.location.origin);
-              if (parsedUrl.origin !== window.location.origin) {
-                console.warn(
-                  "[CacheWarmer] Blocked external URL warming:",
-                  url,
-                );
-                return Promise.resolve();
-              }
-              return fetch(parsedUrl.toString(), { cache: "reload" })
-                .then((res) => {
-                  if (res.ok) cache.put(url, res);
-                })
-                .catch(() => null);
-            } catch (e) {
-              console.error("[CacheWarmer] Invalid URL:", url, e);
-              return Promise.resolve();
-            }
-          }),
-        );
 
         // Log to forensics
         const logs = JSON.parse(localStorage.getItem("pwa_forensics") || "[]");

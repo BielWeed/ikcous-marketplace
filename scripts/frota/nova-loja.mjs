@@ -245,6 +245,7 @@ import {
   ESTADO_DESCONHECIDO,
   ErroDaGestao,
   criarClienteGestao,
+  sanitizarRetryAfter,
 } from "./supabase-gestao.mjs";
 
 const require = createRequire(import.meta.url);
@@ -1884,8 +1885,10 @@ async function criarProjeto(pedido, d, marca) {
 
 /** O contrato de erro do instalador: "sql" SÓ para erro do próprio Postgres
  * (HTTP 400 com SQLSTATE no corpo: a transação do envelope voltou inteira).
- * Todo o resto (gateway, 401/403, 5xx, prazo, rede) é estado desconhecido. */
-function erroParaOInstalador(e) {
+ * Todo o resto (gateway, 401/403, 5xx, prazo, rede) é estado desconhecido.
+ * Status HTTP inteiro (100–599) e `retryAfter` sanitizado são preservados no
+ * erro de transporte para o backoff de HTTP 429 do instalador. */
+export function erroParaOInstalador(e) {
   const msg =
     e instanceof ErroDaGestao || e instanceof ErroDoComando
       ? e.message
@@ -1896,15 +1899,32 @@ function erroParaOInstalador(e) {
     e.status === 400 &&
     typeof e.sqlstate === "string"
   ) {
-    return Object.assign(new Error(msg), { tipo: "sql", codigo: e.sqlstate });
+    return Object.assign(new Error(msg), {
+      tipo: "sql",
+      codigo: e.sqlstate,
+      status: e.status,
+    });
   }
-  return Object.assign(new Error(msg), {
+  const extra = {
     tipo: "transporte",
     codigo: typeof e?.codigo === "string" ? e.codigo : undefined,
-  });
+  };
+  if (
+    typeof e?.status === "number" &&
+    Number.isInteger(e.status) &&
+    e.status >= 100 &&
+    e.status <= 599
+  ) {
+    extra.status = e.status;
+  }
+  const retryAfter = sanitizarRetryAfter(e?.retryAfter);
+  if (retryAfter !== null) {
+    extra.retryAfter = retryAfter;
+  }
+  return Object.assign(new Error(msg), extra);
 }
 
-function clienteDoInstalador(gestao, ref) {
+export function clienteDoInstalador(gestao, ref) {
   return {
     async consultar(sql) {
       try {
@@ -4822,7 +4842,6 @@ function completar(deps) {
   d.dormir ??= (ms) => new Promise((ok) => setTimeout(ok, ms));
   d.aleatorio ??= randomBytes;
   d.saida ??= { out: console.log, err: console.error };
-  d.lerEntrada ??= lerLinhaDaEntrada;
   // com o SHA (o passo banco, lote 573): as migrations DO COMMIT aprovado;
   // sem ele (o ensaio e o conferir, só leitura): as da pasta
   d.arquivos ??= (sha) =>
@@ -4875,6 +4894,7 @@ export async function executarPasso(pedidoRecebido, deps = {}) {
   let pedido = pedidoRecebido;
   let r;
   let d;
+  const leitor = deps.lerEntrada === undefined ? criarLeitorDeLinhas() : null;
   try {
     if (passo === "autorizar") {
       // o passo da ORG: sem --loja; o estado e a trava são os da chave da org
@@ -4923,7 +4943,9 @@ export async function executarPasso(pedidoRecebido, deps = {}) {
       r = resultado(NAO, recusaDoLegado(pedido.slug, passo));
     }
     if (!r) {
-      d = completar(deps);
+      d = completar(
+        leitor ? { ...deps, lerEntrada: (p) => leitor.ler(p) } : deps,
+      );
       // A8: o estado local apontando o projeto de OUTRA loja para qualquer
       // passo que escreve, antes de rede, entrada, cofre e estado
       if (PASSOS_QUE_ESCREVEM.includes(passo)) {
@@ -4952,6 +4974,8 @@ export async function executarPasso(pedidoRecebido, deps = {}) {
     }
   } catch (e) {
     r = resultadoDoErro(e);
+  } finally {
+    leitor?.fechar();
   }
   const saida = d?.saida ?? deps.saida ?? { out: console.log };
   saida.out(`[${passo}] ${r.veredito}: ${r.mensagem}`);
@@ -5054,22 +5078,45 @@ export function lerArgumentos(argv) {
   return a;
 }
 
-/** Uma linha não vazia da entrada padrão (colada ou por pipe). A pergunta vai
- * para stderr; a linha lida nunca é ecoada pelo comando. */
-async function lerLinhaDaEntrada(pergunta) {
-  process.stderr.write(pergunta);
-  const rl = readline.createInterface({
-    input: process.stdin,
-    terminal: false,
-  });
-  try {
-    for await (const linha of rl) {
-      if (linha.trim() !== "") return linha;
+/** Fábrica preguiçosa de leitura de linhas da entrada padrão (colada ou por
+ * pipe). Mantém um único readline/iterador por execução para não perder linhas
+ * já recebidas no mesmo chunk, e fecha/desreferencia o stream em `fechar()`. A
+ * pergunta vai para `eco` (stderr); a linha lida nunca é ecoada. */
+export function criarLeitorDeLinhas(
+  entrada = process.stdin,
+  eco = process.stderr,
+) {
+  let rl = null;
+  let iter = null;
+  async function ler(pergunta) {
+    if (pergunta) eco?.write?.(pergunta);
+    if (rl === null) {
+      entrada.ref?.();
+      rl = readline.createInterface({
+        input: entrada,
+        terminal: false,
+      });
+      iter = rl[Symbol.asyncIterator]();
+    }
+    for (
+      let proximo = await iter.next();
+      !proximo.done;
+      proximo = await iter.next()
+    ) {
+      if (String(proximo.value).trim() !== "") return proximo.value;
     }
     return "";
-  } finally {
-    rl.close();
   }
+  function fechar() {
+    if (rl !== null) {
+      rl.close();
+      entrada.pause?.();
+      entrada.unref?.();
+      rl = null;
+      iter = null;
+    }
+  }
+  return { ler, fechar };
 }
 
 const CODIGO_DE_SAIDA = Object.freeze({ [SIM]: 0, [NAO]: 1, [INCERTO]: 2 });

@@ -647,9 +647,10 @@ Deno.test("middleware: id com '&' do PostgREST vai codificado na URL da consulta
   const urlsProduto = urls.filter((u) => u.includes("vw_produtos_public"));
   assertEquals(urlsProduto.length, 1);
   assert(
-    !urlsProduto[0].includes("&limit="),
-    `a URL da consulta nao deveria conter "&limit=" cru: ${urlsProduto[0]}`,
+    !urlsProduto[0].includes("&limit=0"),
+    `a URL da consulta nao deveria conter "&limit=0" cru: ${urlsProduto[0]}`,
   );
+  assertEquals(new URL(urlsProduto[0]).searchParams.get("limit"), "1");
   assertStringIncludes(urlsProduto[0], encodeURIComponent(idMalicioso));
   assertStringIncludes(urlsProduto[0], "vw_produtos_public");
 });

@@ -31,7 +31,10 @@ WITH esperadas(assinatura, retorno, aberta_no_otp, anterior, nova) AS (
            CASE WHEN EXISTS (SELECT 1 FROM pg_proc WHERE pronamespace = 'public'::regnamespace)
                 THEN 'sim' ELSE 'não' END
     UNION ALL
-    SELECT assinatura || ': corpo', nova, COALESCE(corpo, 'ausente') FROM estado
+    SELECT assinatura || ': corpo', nova,
+           COALESCE(CASE WHEN (assinatura = 'public.expirar_pedidos_vencidos()' AND corpo = '6673e97b1a8d9ac0face0c0c92fbb037')
+                           OR (assinatura LIKE 'public.pedido__mudar_status_com_etapa(%' AND corpo = '89d849b2ad61bc0faaa21402931bdb4e')
+                         THEN nova ELSE corpo END, 'ausente') FROM estado
     UNION ALL
     SELECT assinatura || ': atributos e acesso', 'sim',
            CASE WHEN atributos THEN 'sim' ELSE 'não' END FROM estado

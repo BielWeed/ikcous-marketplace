@@ -211,6 +211,9 @@ export function PrivacidadeEMeusDados({
   const [erroDoEmail, setErroDoEmail] = useState<string | null>(null);
   const [falha, setFalha] = useState<string | null>(null);
   const campoDoEmail = useRef<HTMLInputElement>(null);
+  // Trava síncrona contra duplo clique / duplo submit no mesmo tick (antes do
+  // re-render de `ocupada`), sem alterar o contrato de `usePedidosDePrivacidade`.
+  const confirmandoRef = useRef(false);
   // Só "o que a exclusão apaga" abre sozinha: é a pergunta que a cliente mais traz.
   const [abertas, setAbertas] = useState<Record<LinhaDaSanfona, boolean>>({
     guarda: false,
@@ -254,7 +257,7 @@ export function PrivacidadeEMeusDados({
   }
 
   function fechar() {
-    if (ocupada) return;
+    if (ocupada || confirmandoRef.current) return;
     setDialogo(null);
     setFalha(null);
     setErroDoEmail(null);
@@ -264,25 +267,36 @@ export function PrivacidadeEMeusDados({
   // ficam). Com o pedido sendo gravado `fechar` não faz nada: `false` devolve a
   // entrada que o Voltar consumiu, e a pergunta segue na tela.
   useVoltarFechaAFolha(dialogo !== null, () => {
-    if (ocupada) return false;
+    if (ocupada || confirmandoRef.current) return false;
     fechar();
     return true;
   });
 
   async function confirmarExclusao() {
-    setFalha(null);
-    const resultado = await pedir("excluir_conta");
-    if (resultado.ok) {
-      setDialogo(null);
+    if (confirmandoRef.current || ocupada || dialogo !== "excluir_conta") {
       return;
     }
-    setFalha(TEXTO_DA_FALHA[resultado.falha]);
-    // Já havia um aberto: a lista foi relida e a tela já o mostra.
-    if (resultado.falha === "ja_existe") setDialogo(null);
+    confirmandoRef.current = true;
+    setFalha(null);
+    try {
+      const resultado = await pedir("excluir_conta");
+      if (resultado.ok) {
+        setFalha(null);
+        setDialogo(null);
+        return;
+      }
+      setFalha(TEXTO_DA_FALHA[resultado.falha]);
+      // Já havia um aberto: a lista foi relida e a tela já o mostra.
+      if (resultado.falha === "ja_existe") setDialogo(null);
+    } finally {
+      confirmandoRef.current = false;
+    }
   }
 
   async function confirmarEmail() {
-    if (ocupada || dialogo !== "corrigir_email") return;
+    if (confirmandoRef.current || ocupada || dialogo !== "corrigir_email") {
+      return;
+    }
     setFalha(null);
     const conferido = validarEmailNovo(emailDigitado, emailAtual);
     if (!conferido.ok) {
@@ -290,14 +304,20 @@ export function PrivacidadeEMeusDados({
       campoDoEmail.current?.focus();
       return;
     }
+    confirmandoRef.current = true;
     setErroDoEmail(null);
-    const resultado = await pedir("corrigir_email", conferido.email);
-    if (resultado.ok) {
-      setDialogo(null);
-      return;
+    try {
+      const resultado = await pedir("corrigir_email", conferido.email);
+      if (resultado.ok) {
+        setFalha(null);
+        setDialogo(null);
+        return;
+      }
+      setFalha(TEXTO_DA_FALHA[resultado.falha]);
+      if (resultado.falha === "ja_existe") setDialogo(null);
+    } finally {
+      confirmandoRef.current = false;
     }
-    setFalha(TEXTO_DA_FALHA[resultado.falha]);
-    if (resultado.falha === "ja_existe") setDialogo(null);
   }
 
   return (

@@ -1243,3 +1243,196 @@ Deno.test("T6n: provaDoApply é exportada e devolve o MESMO que o --resolver lê
   assertStringIncludes(log, recusada.prova.estado);
   assertEquals(disparosDoCanario(saidaSem)[0].resolucao, undefined);
 });
+
+// ------------- Escala 300 (A4): checkpoint EM_ANDAMENTO, progresso [k/N] e SIGINT/SIGTERM
+
+Deno.test("A4: grava checkpoint inicial EM_ANDAMENTO (só 2 arquivos, com Rodar de novo) ANTES da frota e sobrevive se a frota lançar", async () => {
+  const saida = pastaFora();
+  let arquivosNoInicio = null;
+  let estadoNoInicio = null;
+  let mdNoInicio = null;
+  const { deps } = depsDe();
+  deps.atualizarFrota = async () => {
+    arquivosNoInicio = fs.readdirSync(saida).sort();
+    estadoNoInicio = JSON.parse(
+      fs.readFileSync(path.join(saida, "resumo.json"), "utf8"),
+    ).estado;
+    mdNoInicio = fs.readFileSync(path.join(saida, "resumo.md"), "utf8");
+    throw new Error("queda simulada no meio");
+  };
+  const r = await orquestrarRelease(argumentos(saida), deps);
+  assertEquals(r.codigo, CODIGO.INCERTO);
+  assertEquals(
+    arquivosNoInicio,
+    ["diario.json", "resumo.json", "resumo.md", "trava.json"].sort(),
+    "checkpoint inicial grava só resumo.json e resumo.md (0 loja-*.md)",
+  );
+  assertEquals(estadoNoInicio, "EM_ANDAMENTO");
+  assertStringIncludes(mdNoInicio, "**Estado: EM_ANDAMENTO**");
+  assertStringIncludes(mdNoInicio, "## Rodar de novo");
+  assertStringIncludes(mdNoInicio, `--saida "${saida}"`);
+  assert(
+    !fs.existsSync(path.join(saida, "trava.json")),
+    "trava solta após erro",
+  );
+});
+
+Deno.test("A4: aoConcluirLoja imprime [k/N] sem o caminho a.saida, sem duplicar Rodar de novo, e atualiza checkpoint O(1) por loja", async () => {
+  const saida = pastaFora();
+  let arquivosAposPrimeira = null;
+  const { deps, reg } = depsDe();
+  deps.atualizarFrota = async (args) => {
+    assertEquals(typeof args.aoConcluirLoja, "function");
+    await args.aoConcluirLoja({
+      indice: 1,
+      total: 2,
+      loja: {
+        ref: C,
+        titulo: "Canario",
+        canario: true,
+        estado: "PRONTA",
+        motivo: null,
+        detalhe: null,
+        versao: "RELEASE",
+        passos: [],
+      },
+      parcial: {
+        ...resultadoDe("FROTA_DIVIDIDA"),
+        estado: "EM_ANDAMENTO",
+        parada: null,
+      },
+    });
+    arquivosAposPrimeira = fs.readdirSync(saida).sort();
+    return resultadoDe("PRONTA");
+  };
+  const r = await orquestrarRelease(argumentos(saida), deps);
+  assertEquals(r.codigo, CODIGO.PRONTA);
+  // após 1ª loja: só loja-C.md nasceu, loja-L2.md ainda NÃO foi gravado
+  assert(arquivosAposPrimeira.includes(`loja-${C}.md`));
+  assert(!arquivosAposPrimeira.includes(`loja-${L2}.md`));
+  const linhaProgresso = reg.log.find((l) => l.startsWith("[1/2]"));
+  assert(linhaProgresso, `sem linha [1/2] no log: ${reg.log.join(" | ")}`);
+  assertStringIncludes(linhaProgresso, C);
+  assertStringIncludes(linhaProgresso, "PRONTA");
+  assert(
+    !linhaProgresso.includes(saida),
+    "linha de progresso NUNCA inclui a.saida (preserva semCaminho)",
+  );
+  assertEquals(
+    reg.log.filter((l) => l.startsWith("Rodar de novo:")).length,
+    0,
+    "execução PRONTA não imprime Rodar de novo no log",
+  );
+});
+
+Deno.test("A4: main() registra SIGINT/SIGTERM, ativa devePararExterno ao receber sinal e remove TODOS os listeners no finally (normal e exceção)", async () => {
+  for (const sinal of ["SIGINT", "SIGTERM"]) {
+    const ouvintes = new Map();
+    const processoFalso = {
+      on: (ev, fn) => {
+        if (!ouvintes.has(ev)) ouvintes.set(ev, new Set());
+        ouvintes.get(ev).add(fn);
+      },
+      off: (ev, fn) => {
+        ouvintes.get(ev)?.delete(fn);
+      },
+      emitir: (ev) => {
+        for (const fn of [...(ouvintes.get(ev) ?? [])]) fn();
+      },
+    };
+    const saida = pastaFora();
+    const { deps, reg } = depsDe({ resultado: resultadoDe("FROTA_DIVIDIDA") });
+    let viuAntes = null;
+    let viuDepois = null;
+    deps.atualizarFrota = async (args) => {
+      assertEquals(typeof args.devePararExterno, "function");
+      viuAntes = args.devePararExterno();
+      processoFalso.emitir(sinal);
+      viuDepois = args.devePararExterno();
+      return resultadoDe("FROTA_DIVIDIDA");
+    };
+    const codigo = await main(
+      ["--sha", SHA, "--deployment", DPL, "--saida", saida],
+      {
+        fabricarDeps: () => deps,
+        log: deps.log,
+        erro: (l) => reg.log.push(l),
+        processo: processoFalso,
+      },
+    );
+    assertEquals(codigo, CODIGO.PARADA, sinal);
+    assertEquals(viuAntes, false, sinal);
+    assertEquals(viuDepois, true, sinal);
+    assertEquals(
+      ouvintes.get("SIGINT")?.size ?? 0,
+      0,
+      `${sinal}: vazou SIGINT`,
+    );
+    assertEquals(
+      ouvintes.get("SIGTERM")?.size ?? 0,
+      0,
+      `${sinal}: vazou SIGTERM`,
+    );
+    assert(
+      !fs.existsSync(path.join(saida, "trava.json")),
+      `${sinal}: trava solta`,
+    );
+  }
+
+  // exceção dentro de fabricarDeps/orquestrarRelease também limpa os listeners no finally
+  const ouvintesErro = new Map();
+  const processoErro = {
+    on: (ev, fn) => {
+      if (!ouvintesErro.has(ev)) ouvintesErro.set(ev, new Set());
+      ouvintesErro.get(ev).add(fn);
+    },
+    off: (ev, fn) => {
+      ouvintesErro.get(ev)?.delete(fn);
+    },
+  };
+  await assertRejects(
+    () =>
+      main(["--sha", SHA, "--deployment", DPL, "--saida", pastaFora()], {
+        fabricarDeps: () => {
+          throw new Error("boom");
+        },
+        log: () => {},
+        erro: () => {},
+        processo: processoErro,
+      }),
+    Error,
+    "boom",
+  );
+  assertEquals(ouvintesErro.get("SIGINT")?.size ?? 0, 0);
+  assertEquals(ouvintesErro.get("SIGTERM")?.size ?? 0, 0);
+});
+
+Deno.test("A4: sinal recebido durante a frota antiga com lojas da org (comJob) impede o disparo do frota.yml", async () => {
+  const saida = pastaFora();
+  const { deps, reg } = depsDe({ resultado: resultadoDe("PRONTA") });
+  const J1 = "lojajoblojajoblojaja";
+  let interrompido = false;
+  deps.inventario = () => ({
+    ...INVENTARIO,
+    lojas: [
+      ...INVENTARIO.lojas,
+      { ref: J1, projeto: "loja-job", titulo: "Loja Job", canario: false },
+    ],
+  });
+  deps.lojasDoJob = async () => [J1];
+  deps.rodarGh = async () => {
+    throw new Error("não deveria chamar gh após sinal");
+  };
+  deps.carregarLivroDaFrota = async () => {
+    throw new Error("não deveria carregar livro após sinal");
+  };
+  deps.devePararExterno = () => interrompido;
+  deps.atualizarFrota = async () => {
+    interrompido = true;
+    return resultadoDe("PRONTA");
+  };
+  const r = await orquestrarRelease(argumentos(saida), deps);
+  assertEquals(r.codigo, CODIGO.PARADA);
+  assertStringIncludes(reg.log.join("\n"), "interrompida por sinal");
+  assertEquals(reg.log.filter((l) => l.startsWith("Rodar de novo:")).length, 1);
+});

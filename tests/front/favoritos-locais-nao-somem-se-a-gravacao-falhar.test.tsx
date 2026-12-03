@@ -62,7 +62,10 @@ vi.mock("@/hooks/useAuth", () => ({
 }));
 
 // product_id -> resultado do upsert. `undefined` = sucesso ({ error: null }).
-let resultadoPorProduto: Record<string, { message: string } | undefined> = {};
+let resultadoPorProduto: Record<
+  string,
+  { code?: string; message: string } | undefined
+> = {};
 const chamadasUpsert: string[] = [];
 
 vi.mock("@/lib/supabase", () => ({
@@ -72,12 +75,28 @@ vi.mock("@/lib/supabase", () => ({
         throw new Error(`tabela inesperada no dublê: ${tabela}`);
       }
       return {
-        upsert: (obj: { user_id: string; product_id: string }) => {
-          chamadasUpsert.push(obj.product_id);
-          const erro = resultadoPorProduto[obj.product_id];
+        upsert: (
+          entrada:
+            | { user_id: string; product_id: string }
+            | Array<{ user_id: string; product_id: string }>,
+        ) => {
+          const itens = Array.isArray(entrada) ? entrada : [entrada];
+          for (const obj of itens) chamadasUpsert.push(obj.product_id);
+          const erros = itens
+            .map((obj) => resultadoPorProduto[obj.product_id])
+            .filter(Boolean);
+          if (erros.length === 0) {
+            return Promise.resolve({ data: [{}], error: null });
+          }
+          // Falha parcial de item (ex.: FK inválida) dispara fallback item a item;
+          // falha total de rede mantém erro de rede sem multiplicar chamadas.
+          const erro =
+            Array.isArray(entrada) && erros.length < itens.length
+              ? { code: "23503", message: "foreign key violation" }
+              : erros[0]!;
           return Promise.resolve({
-            data: erro ? null : [{}],
-            error: erro ?? null,
+            data: null,
+            error: erro,
           });
         },
         select: () => ({
@@ -213,7 +232,7 @@ describe("FavoritesContext — sync local->servidor não apaga o que não gravou
 
     const { toast } = await renderizarComLocaisPreExistentes(["p1", "p2"]);
 
-    expect(chamadasUpsert.sort()).toEqual(["p1", "p2"]);
+    expect(new Set(chamadasUpsert)).toEqual(new Set(["p1", "p2"]));
 
     // A chave anônima muda de dono no login, sempre — não fica retendo
     // nada, sincronizado ou não.

@@ -1909,6 +1909,10 @@ export const OrderDetail = memo(function OrderDetail({
   const salvamentoNotasRef = useRef(0);
   const encerrarEsperaDaNotaRef = useRef<(() => void) | null>(null);
   const salvamentoRastreioRef = useRef(0);
+  const salvamentoRastreioEmVooRef = useRef<{
+    pedidoId: string;
+    salvamento: number;
+  } | null>(null);
 
   // Ao fechar a ficha, invalida as respostas antes que possam mudar o
   // carimbo compartilhado. Só a espera da tela acaba, não a gravação.
@@ -2277,6 +2281,7 @@ export const OrderDetail = memo(function OrderDetail({
     salvamentoNotasRef.current++;
     encerrarEsperaDaNotaRef.current?.();
     salvamentoRastreioRef.current++;
+    salvamentoRastreioEmVooRef.current = null;
   }, [order.id]);
 
   const itemsSerialized = JSON.stringify(
@@ -2552,6 +2557,14 @@ export const OrderDetail = memo(function OrderDetail({
   };
 
   const handleSaveTracking = async () => {
+    const emVoo = salvamentoRastreioEmVooRef.current;
+    if (
+      emVoo !== null &&
+      emVoo.pedidoId === order.id &&
+      emVoo.salvamento === salvamentoRastreioRef.current
+    ) {
+      return;
+    }
     const pedidoId = order.id;
     const codigo = normalizarCodigoDeRastreio(trackingValue);
     if (codigoDeRastreioPareceLink(codigo)) {
@@ -2565,6 +2578,7 @@ export const OrderDetail = memo(function OrderDetail({
       return;
     }
     const salvamento = ++salvamentoRastreioRef.current;
+    salvamentoRastreioEmVooRef.current = { pedidoId, salvamento };
     const vigente = () =>
       orderIdAtualRef.current === pedidoId &&
       salvamentoRastreioRef.current === salvamento;
@@ -2670,6 +2684,9 @@ export const OrderDetail = memo(function OrderDetail({
       }
       toast.error("Erro ao salvar código de rastreio.");
     } finally {
+      if (salvamentoRastreioEmVooRef.current?.salvamento === salvamento) {
+        salvamentoRastreioEmVooRef.current = null;
+      }
       if (vigente()) setIsSavingTracking(false);
     }
   };
