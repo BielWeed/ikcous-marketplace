@@ -51,7 +51,7 @@
 --
 -- 5. FORA DO ESCOPO
 --
---   - Nenhum indice novo e criado aqui (os indices aditivos ficam na 20261705).
+--   - Nenhum indice novo e criado aqui (os indices aditivos ficam na 20261707).
 --   - Nenhuma alteracao em get_admin_orders_paged, frontend, tipos ou ACL.
 --   - Nenhum backfill ou escrita de dado.
 --
@@ -63,8 +63,8 @@
 --
 -- 7. FICHA DE VERIFICACAO POS-APLICACAO
 --
---   - Antes: scripts/publicacao/consultas/256b-antes-analise-por-categoria-filtra-pedidos-antes-base-vigente.sql
---   - Depois: scripts/publicacao/consultas/256a-conferir-analise-por-categoria-filtra-pedidos-antes-aplicado.sql
+--   - Antes: scripts/publicacao/consultas/258b-antes-analise-por-categoria-filtra-pedidos-antes.sql
+--   - Depois: scripts/publicacao/consultas/258a-conferir-analise-por-categoria-filtra-pedidos-antes-aplicado.sql
 --   - Manual: SELECT md5(replace(prosrc, chr(13), '')) FROM pg_catalog.pg_proc
 --             WHERE oid = to_regprocedure('public.get_category_analytics(timestamp with time zone,timestamp with time zone)');
 --             -- esperado: 5dc6dc21398fa35958d1e663e7acbcf7

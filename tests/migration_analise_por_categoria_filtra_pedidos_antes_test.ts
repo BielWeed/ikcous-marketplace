@@ -28,10 +28,9 @@ const NOME = "20261706000000_analise_por_categoria_filtra_pedidos_antes.sql";
 const ROLLBACK = `rollback-manual-${NOME}`;
 const ANTERIOR =
   "20261620000000_a_soma_das_categorias_fecha_com_o_faturamento_no_centavo.sql";
-const A256 =
-  "256a-conferir-analise-por-categoria-filtra-pedidos-antes-aplicado";
-const B256 =
-  "256b-antes-analise-por-categoria-filtra-pedidos-antes-base-vigente";
+const A258 =
+  "258a-conferir-analise-por-categoria-filtra-pedidos-antes-aplicado";
+const B258 = "258b-antes-analise-por-categoria-filtra-pedidos-antes";
 const SIG =
   "public.get_category_analytics(timestamp with time zone,timestamp with time zone)";
 const H_ANTES = "a332d6b7c4ab58425c60343883d873d6";
@@ -259,12 +258,12 @@ Deno.test("1706: pre-voo, pos-voo, timeouts locais, sem DDL/DML/GRANT/REVOKE/IND
     "cabecalho deve declarar dados existentes",
   );
   assert.ok(
-    /20261705/.test(mig),
+    /20261707/.test(mig),
     "cabecalho deve declarar fora do escopo (indices)",
   );
 });
 
-Deno.test("1706: consultas 256a/256b (rol fechado de 4 linhas, so catalogo, LF puro) e sucessoras 8e/164a/198a", async () => {
+Deno.test("1706: consultas 258a/258b (rol fechado de 4 linhas, so catalogo, LF puro) e sucessoras 8e/164a/198a", async () => {
   const { CONSULTAS_DE_ROL_FECHADO } = await import(
     "../scripts/frota/publicar-release.mjs"
   );
@@ -277,7 +276,7 @@ Deno.test("1706: consultas 256a/256b (rol fechado de 4 linhas, so catalogo, LF p
   const menu = ler(".github/workflows/conferir-banco-da-loja.yml");
   const rpc = ler(".github/workflows/rpc-ci.yml");
 
-  for (const consulta of [A256, B256]) {
+  for (const consulta of [A258, B258]) {
     const bruto = lerBruto(`scripts/publicacao/consultas/${consulta}.sql`);
     assert.ok(!bruto.includes("\r"), `${consulta}: LF puro`);
     assert.ok(listarConsultas().includes(consulta), `falta ${consulta}`);
@@ -329,20 +328,20 @@ Deno.test("1706: consultas 256a/256b (rol fechado de 4 linhas, so catalogo, LF p
     assert.ok(vTrunc.includes("rol=invalido"), vTrunc);
   }
 
-  const sqlA = ler(`scripts/publicacao/consultas/${A256}.sql`)
+  const sqlA = ler(`scripts/publicacao/consultas/${A258}.sql`)
     .split("\n")
     .filter((l) => !/^\s*--/.test(l))
     .join("\n");
-  const sqlB = ler(`scripts/publicacao/consultas/${B256}.sql`)
+  const sqlB = ler(`scripts/publicacao/consultas/${B258}.sql`)
     .split("\n")
     .filter((l) => !/^\s*--/.test(l))
     .join("\n");
 
-  assert.ok(sqlA.includes(`'${H_DESTA}'`), "256a exige hash novo");
-  assert.ok(!sqlA.includes(`'${H_ANTES}'`), "256a recusa hash antigo da 1620");
+  assert.ok(sqlA.includes(`'${H_DESTA}'`), "258a exige hash novo");
+  assert.ok(!sqlA.includes(`'${H_ANTES}'`), "258a recusa hash antigo da 1620");
   assert.ok(
     sqlB.includes(`fn.h IN ('${H_ANTES}', '${H_DESTA}')`),
-    "256b aceita vigente da 1620 ou desta (idempotente)",
+    "258b aceita vigente da 1620 ou desta (idempotente)",
   );
 
   // Consultas ancestrais aceitam o corpo novo como sucessor.
@@ -416,19 +415,19 @@ Deno.test("1706: cadeia completa de sucessoras, db-apply, canais-de-backend, rpc
     ),
   );
 
-  // canais-de-backend registra o lote 256a/256b.
+  // canais-de-backend registra o lote 258a/258b.
   const canais = JSON.parse(ler("scripts/frota/canais-de-backend.json"));
   const lotes = canais.provasDeObjetos.filter(
-    (p: { consulta: string }) => p.consulta === A256,
+    (p: { consulta: string }) => p.consulta === A258,
   );
   assert.equal(lotes.length, 1);
   assert.deepEqual(lotes[0].versoes, ["20261706000000"]);
-  assert.equal(lotes[0].ausenciaConfirmadaPor, B256);
+  assert.equal(lotes[0].ausenciaConfirmadaPor, B258);
   for (const chave of ["backfillLedger", "nuncaAplicar", "soNosRefs"]) {
-    assert.ok(!(chave in lotes[0]), `${chave} nao se aplica ao lote 256a`);
+    assert.ok(!(chave in lotes[0]), `${chave} nao se aplica ao lote 258a`);
   }
 
-  // rpc-ci roda a prova viva do portao 256a/256b.
+  // rpc-ci roda a prova viva do portao 258a/258b.
   const rpc = ler(".github/workflows/rpc-ci.yml");
   assert.ok(
     rpc.includes(
@@ -449,7 +448,7 @@ Deno.test("1706: a prova viva do portao popula SQL[A198] e SQL[A164] antes de co
   const viva = ler(
     "tests/banco/analise-por-categoria-filtra-pedidos-antes-portao-viva.cjs",
   );
-  // criarBancada popula H.SQL somente com [a, b] (256a/256b): qualquer consulta
+  // criarBancada popula H.SQL somente com [a, b] (258a/258b): qualquer consulta
   // ancestral chamada via consulta(c, nome) precisa ter SQL[nome] carregado antes.
   assert.ok(
     /\bSQL,\s/.test(viva),

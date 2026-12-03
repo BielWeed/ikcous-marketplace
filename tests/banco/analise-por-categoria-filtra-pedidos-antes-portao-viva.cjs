@@ -1,13 +1,13 @@
 "use strict";
 /**
- * Prova VIVA das consultas 256a/256b (analise por categoria filtra pedidos antes: get_category_analytics com o CTE
+ * Prova VIVA das consultas 258a/258b (analise por categoria filtra pedidos antes: get_category_analytics com o CTE
  * `pedidos` antes de `itens`), com a migration 20261706000000 real. Mesmo molde do portao 198
  * (a-soma-das-categorias-fecha-no-centavo-portao-viva.cjs, conferencia-de-banco-comum.cjs): a base nasce do zero com SO
- * as migrations anteriores (a 20261620000000 no ar); a 256b (antes) fica POSITIVA e a 256a reprova SO o corpo; aplica a
- * 20261706000000 e a 256a fica POSITIVA nas 4 linhas (e a 198a e a 164a seguem positivas como ancestrais).
+ * as migrations anteriores (a 20261620000000 no ar); a 258b (antes) fica POSITIVA e a 258a reprova SO o corpo; aplica a
+ * 20261706000000 e a 258a fica POSITIVA nas 4 linhas (e a 198a e a 164a seguem positivas como ancestrais).
  *
- * Desenho da 256b (o mesmo da 198b): ela aceita o corpo VIGENTE (o da 1620) e tambem o NOVO, para uma reaplicacao
- * idempotente. Por isso, DEPOIS da migration, a 256b tambem fica POSITIVA.
+ * Desenho da 258b (o mesmo da 198b): ela aceita o corpo VIGENTE (o da 1620) e tambem o NOVO, para uma reaplicacao
+ * idempotente. Por isso, DEPOIS da migration, a 258b tambem fica POSITIVA.
  *
  * Depois, UM estrago por vez (cada um num savepoint) e SO a(s) linha(s) certa(s) vira `nao`: corpo com outro texto,
  * sobrecarga, SECURITY INVOKER, STABLE/IMMUTABLE, STRICT, search_path trocado/sem fixo/com configuracao a mais, funcao
@@ -24,8 +24,8 @@ const path = require("node:path");
 const { criarBancada } = require("./conferencia-de-banco-comum.cjs");
 const { estragosDeFuncao } = require("./conferencia-de-funcao-estragos.cjs");
 
-const A = "256a-conferir-analise-por-categoria-filtra-pedidos-antes-aplicado";
-const B = "256b-antes-analise-por-categoria-filtra-pedidos-antes-base-vigente";
+const A = "258a-conferir-analise-por-categoria-filtra-pedidos-antes-aplicado";
+const B = "258b-antes-analise-por-categoria-filtra-pedidos-antes";
 const A198 = "198a-conferir-a-soma-das-categorias-fecha-no-centavo-aplicado";
 const A164 = "164a-conferir-o-relatorio-de-categorias-sem-produto-aplicado";
 const ARQUIVO = "20261706000000_analise_por_categoria_filtra_pedidos_antes.sql";
@@ -43,20 +43,20 @@ const ROLLBACK_SQL = fs.readFileSync(
 );
 const FN =
   "public.get_category_analytics(timestamp with time zone,timestamp with time zone)";
-const U_CLI = "d2560000-0000-4000-8000-000000000001";
-const PEDIDO = "d2560000-0000-4000-8000-000000000002";
+const U_CLI = "d2580000-0000-4000-8000-000000000001";
+const PEDIDO = "d2580000-0000-4000-8000-000000000002";
 const PRODUTOS = [
-  ["d2560000-0000-4000-8000-000000000011", "Categoria A portao 256"],
-  ["d2560000-0000-4000-8000-000000000012", "Categoria B portao 256"],
-  ["d2560000-0000-4000-8000-000000000013", "Categoria C portao 256"],
+  ["d2580000-0000-4000-8000-000000000011", "Categoria A portao 258"],
+  ["d2580000-0000-4000-8000-000000000012", "Categoria B portao 258"],
+  ["d2580000-0000-4000-8000-000000000013", "Categoria C portao 258"],
 ];
 
 const { rodarProva } = criarBancada({
-  prefixo: "p256",
+  prefixo: "p258",
   arquivo: ARQUIVO,
   a: A,
   b: B,
-  titulo: "Portao da analise por categoria filtra pedidos antes (256a/256b)",
+  titulo: "Portao da analise por categoria filtra pedidos antes (258a/258b)",
 });
 
 rodarProva(async (H) => {
@@ -136,13 +136,13 @@ rodarProva(async (H) => {
     acl: item(A, "get_category_analytics: EXECUTE permitido"),
   };
   for (const [k, v] of Object.entries(i)) {
-    assert.equal(item(B, v.slice(0, 36)), v, `${k}: a 256b tem o mesmo rol`);
+    assert.equal(item(B, v.slice(0, 36)), v, `${k}: a 258b tem o mesmo rol`);
   }
 
   const antes = await montarBase();
   await usar(antes, async (c) => {
     await c.query(
-      "INSERT INTO auth.users (id, email, raw_app_meta_data) VALUES ($1::uuid, 'cliente@portao256.teste', '{}'::jsonb)",
+      "INSERT INTO auth.users (id, email, raw_app_meta_data) VALUES ($1::uuid, 'cliente@portao258.teste', '{}'::jsonb)",
       [U_CLI],
     );
     await c.query(
@@ -153,18 +153,18 @@ rodarProva(async (H) => {
       `INSERT INTO public.marketplace_orders
          (id,user_id,customer_name,customer_data,total,subtotal,shipping,status,canal,payment_method,payment_status,paid_at,
           pagamento_recebido_em,gateway_payment_id,valor_estornado)
-       VALUES ($1,$2,'Fixture 256','{}',10,3,7,'delivered','online','online','pago',now(),now(),'ORD256',0)`,
+       VALUES ($1,$2,'Fixture 258','{}',10,3,7,'delivered','online','online','pago',now(),now(),'ORD258',0)`,
       [PEDIDO, U_CLI],
     );
     for (const [produto, categoria] of PRODUTOS) {
       await c.query(
         `INSERT INTO public.produtos (id, nome, categoria, preco_venda, custo, estoque, ativo)
-         VALUES ($1, 'Produto prova 256', $2, 1, 0, 10, true)`,
+         VALUES ($1, 'Produto prova 258', $2, 1, 0, 10, true)`,
         [produto, categoria],
       );
       await c.query(
         `INSERT INTO public.marketplace_order_items (order_id, product_id, product_name, quantity, price)
-         VALUES ($1, $2, 'Produto prova 256', 1, 1)`,
+         VALUES ($1, $2, 'Produto prova 258', 1, 1)`,
         [PEDIDO, produto],
       );
     }
@@ -203,10 +203,10 @@ rodarProva(async (H) => {
     authCom: null,
     servicoCom: null,
     dono: [],
-    prefixoPapel: "p256",
+    prefixoPapel: "p258",
   });
 
-  // ---------- ANTES: 256b positiva; 256a reprova so o corpo ----------
+  // ---------- ANTES: 258b positiva; 258a reprova so o corpo ----------
   await usar(antes, (c) =>
     emTransacao(c, async () => {
       await consulta(c, B);
@@ -222,7 +222,7 @@ rodarProva(async (H) => {
     }),
   );
   marcar(
-    "256b positiva (4 linhas) e 256a reprova SO o corpo na base criada com as migrations anteriores a 20261706000000",
+    "258b positiva (4 linhas) e 258a reprova SO o corpo na base criada com as migrations anteriores a 20261706000000",
   );
 
   // ---------- DEPOIS ----------
@@ -238,7 +238,7 @@ rodarProva(async (H) => {
       await consulta(c, A198);
       await consulta(c, A164);
       marcar(
-        "256a positiva (4 linhas), 256b positiva (reaplicacao idempotente), e ancestrais 198a e 164a positivas com a 1706 no ar",
+        "258a positiva (4 linhas), 258b positiva (reaplicacao idempotente), e ancestrais 198a e 164a positivas com a 1706 no ar",
       );
       assert.deepEqual(await dadosDoPedido(c), antesDaMigration);
       marcar(
@@ -250,14 +250,14 @@ rodarProva(async (H) => {
       await consulta(c, A);
       assert.deepEqual(await dadosDoPedido(c), antesDaMigration);
       marcar(
-        "reaplicar a 20261706000000 (LF e CRLF) deixa a 256a positiva e os dados intactos (idempotente)",
+        "reaplicar a 20261706000000 (LF e CRLF) deixa a 258a positiva e os dados intactos (idempotente)",
       );
       for (const [rotulo, sql, itens] of comuns) {
         await sabotar(c, rotulo, A, sql, itens);
       }
       await sabotar(
         c,
-        "corpo de get_category_analytics com outro texto, visto pela 256b depois da migration",
+        "corpo de get_category_analytics com outro texto, visto pela 258b depois da migration",
         B,
         (cc) => trocarCorpo(cc, FN),
         [i.corpo],
@@ -276,7 +276,7 @@ rodarProva(async (H) => {
       await consulta(c, A, [i.corpo]);
       assert.deepEqual(await dadosDoPedido(c), antesDaMigration);
       marcar(
-        "rollback-manual da 20261706000000 (LF e CRLF) devolve a 1620 (256b e 198a positivas, 256a reprova so o corpo) com dados intactos",
+        "rollback-manual da 20261706000000 (LF e CRLF) devolve a 1620 (258b e 198a positivas, 258a reprova so o corpo) com dados intactos",
       );
     }),
   );

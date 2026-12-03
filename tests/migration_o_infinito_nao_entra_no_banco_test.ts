@@ -284,7 +284,7 @@ const SUCESSORAS = [
   {
     versao: "20261706000000",
     consulta:
-      "256a-conferir-analise-por-categoria-filtra-pedidos-antes-aplicado",
+      "258a-conferir-analise-por-categoria-filtra-pedidos-antes-aplicado",
   },
 ];
 const lerBruto = (n) =>
