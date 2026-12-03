@@ -101,7 +101,12 @@ export function AdminFreeShippingCardView({
       onSetDirtyRef.current?.(false);
     }
   }, [active, dirty]);
-  useEffect(() => () => onSetDirtyRef.current?.(false), []);
+  useEffect(
+    () => () => {
+      if (wasActiveRef.current) onSetDirtyRef.current?.(false);
+    },
+    [],
+  );
 
   async function salvar() {
     if (

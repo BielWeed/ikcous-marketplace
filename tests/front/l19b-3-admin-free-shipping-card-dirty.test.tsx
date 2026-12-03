@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { AdminFreeShippingCardView } from "@/views/admin/AdminFreeShippingCardView";
-import { act } from "react";
+import { StrictMode, act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -79,12 +79,13 @@ describe("AdminFreeShippingCardView — limpeza de onSetDirty sem armadilha de i
     expect(dirty2).not.toHaveBeenCalled();
   });
 
-  it("quando active vira false com edição pendente, limpa com onSetDirty(false) (e montar inativo não chama)", () => {
+  it("quando active vira false com edição pendente, limpa com onSetDirty(false) (e montar inativo não chama nem no unmount)", () => {
     const dirtyInativo = vi.fn();
     montar(false, dirtyInativo);
     expect(dirtyInativo).not.toHaveBeenCalled();
 
     act(() => root.unmount());
+    expect(dirtyInativo).not.toHaveBeenCalled();
     root = createRoot(container);
 
     const dirty = vi.fn();
@@ -97,6 +98,24 @@ describe("AdminFreeShippingCardView — limpeza de onSetDirty sem armadilha de i
 
     expect(dirty).toHaveBeenCalledTimes(1);
     expect(dirty).toHaveBeenCalledWith(false);
+  });
+
+  it("sob StrictMode com active=false não dispara onSetDirty no ciclo simulado nem no unmount", () => {
+    const dirtyStrictInativo = vi.fn();
+    act(() =>
+      root.render(
+        <StrictMode>
+          <AdminFreeShippingCardView
+            active={false}
+            onSetDirty={dirtyStrictInativo}
+          />
+        </StrictMode>,
+      ),
+    );
+    expect(dirtyStrictInativo).not.toHaveBeenCalled();
+
+    act(() => root.unmount());
+    expect(dirtyStrictInativo).not.toHaveBeenCalled();
   });
 
   it("ao desmontar após troca de identidade de onSetDirty, chama a última callback com false", () => {
