@@ -102,7 +102,7 @@ function responder(q) {
     return JSON.stringify([{ linhas: linhasDoLedger(), presentes }]);
   }
   if (q.includes("ikcous.sonda1")) return SONDA;
-  if (q.includes("txid_current_if_assigned")) return '[{"pid":123,"txid":null}]';
+  if (q.includes("txid_current_if_assigned")) return cenario === "resposta-aninhada" ? '[[],[{"pid":123,"txid":null}]]' : '[{"pid":123,"txid":null}]';
   if (q.includes("marketplace_orders where status")) return '[{"pedidos":3,"cancelados":0}]';
   if (q.startsWith("BEGIN ISOLATION LEVEL REPEATABLE READ;\n")) {
     if (cenario === "apply-cai") throw new Error("a conexao caiu depois do envio");
@@ -139,7 +139,7 @@ function responder(q) {
     envelopesComitados += 1;
     // OUTRA aplicação grava uma linha no ledger logo depois do 1º COMMIT.
     if (cenario === "intercalada" && envelopesComitados === 1) outrasLinhas += 1;
-    return FP_OK;
+    return cenario === "resposta-aninhada" ? JSON.stringify([[], JSON.parse(FP_OK)]) : FP_OK;
   }
   if (q.startsWith("BEGIN;\n")) {
     if (q.startsWith(PROVA_TRANCADA)) {
@@ -148,8 +148,8 @@ function responder(q) {
     }
     return "[]";
   }
-  if (q.includes("query_to_xml")) return '[{"tabela":"marketplace_orders","linhas_agora":3}]';
-  if (q.includes("has_function_privilege")) return '[{"paged8":true,"venda":true}]';
+  if (q.includes("query_to_xml")) return cenario === "resposta-aninhada" ? '[[],[{"tabela":"marketplace_orders","linhas_agora":3}]]' : '[{"tabela":"marketplace_orders","linhas_agora":3}]';
+  if (q.includes("has_function_privilege")) return cenario === "resposta-aninhada" ? '[[],[{"paged8":true,"venda":true}]]' : '[{"paged8":true,"venda":true}]';
   throw new Error("consulta inesperada no fetch falso: " + q.slice(0, 80));
 }
 globalThis.fetch = async (url, init) => {
@@ -723,6 +723,69 @@ Deno.test("aplicar-migrations.yml: o passo de apply chama o arquivo, sem node -e
   }
 });
 
+Deno.test("linhasDaResposta: achata respostas aninhadas multi-statement [[{...}]] e preserva array plano, [] e nulos sem retornar undefined", async () => {
+  const script = await Deno.readTextFile(SCRIPT);
+  const ini = script.indexOf("ENVELOPE_INICIO");
+  const fim = script.indexOf("ENVELOPE_FIM");
+  assert(ini > 0 && fim > ini, "marcadores ENVELOPE_* ausentes no script");
+  const trecho = script.slice(ini, fim).split("\n").slice(1).join("\n");
+  const { linhasDaResposta } = new Function(
+    "fs",
+    "require",
+    "console",
+    `${trecho}\nreturn { linhasDaResposta };`,
+  )({}, () => ({}), { log() {}, error() {} }) as {
+    linhasDaResposta: (texto: unknown) => Array<Record<string, unknown>>;
+  };
+
+  // Array plano tradicional
+  const plano = linhasDaResposta('[{"venda":true}]');
+  assertEquals(plano, [{ venda: true }]);
+  assertEquals(plano[0]?.venda, true);
+
+  // Resposta aninhada multi-statement [[{...}]]
+  const aninhado = linhasDaResposta('[[{"venda":true}]]');
+  assertEquals(aninhado, [{ venda: true }]);
+  assertEquals(aninhado[0]?.venda, true);
+
+  // Multiplos statements com resultados vazios intercalados
+  const multi = linhasDaResposta(
+    '[[],[{"tabela":"marketplace_orders"}],[{"tabela":"produtos"}]]',
+  );
+  assertEquals(multi, [
+    { tabela: "marketplace_orders" },
+    { tabela: "produtos" },
+  ]);
+
+  // Vazios, nao-array, JSON invalido e nulos nunca retornam undefined
+  for (const entrada of [
+    "[]",
+    "[[]]",
+    "null",
+    "{}",
+    '"ok"',
+    "nao-json",
+    null,
+    undefined,
+  ]) {
+    const r = linhasDaResposta(entrada);
+    assert(r !== undefined, `retornou undefined para ${String(entrada)}`);
+    assertEquals(r, [], `entrada=${String(entrada)}`);
+  }
+
+  // Integracao real no node com respostas multi-statement aninhadas [[], [{...}]]
+  const r = await rodarScript({
+    projeto: "loja",
+    migracoes: M201,
+    cenario: "resposta-aninhada",
+  });
+  assertEquals(r.codigo, 0, r.texto);
+  assertStringIncludes(r.stdout, `FP_ANTES  ${M201} marketplace_orders`);
+  assertStringIncludes(r.stdout, `FP_DEPOIS ${M201} marketplace_orders`);
+  assertStringIncludes(r.stdout, "marketplace_orders linhas_agora=3");
+  assertStringIncludes(r.stdout, "FIM: tudo aplicado e verificado.");
+});
+
 // ---------------------------------------------------------------------------
 // CONTROLE da mudança de lugar (af36f9a56 → arquivo).
 // ---------------------------------------------------------------------------
@@ -779,6 +842,10 @@ const SUBSTITUICOES_DA_TRAVA: [string, string][] = [
   [
     "await provaDoArquivo(sql, arquivo, 'BEGIN;\\n' + TRANCA_O_LEDGER + '\\n' + corpo + '\\n'",
     "await sql('prova ' + arquivo, 'BEGIN;\\n' + corpo + '\\n'",
+  ],
+  [
+    "return Array.isArray(l) ? l.flat() : [];",
+    "return Array.isArray(l) ? l : [];",
   ],
 ];
 /** O que os blocos da trava TÊM de conter, exatamente uma vez cada: a tranca

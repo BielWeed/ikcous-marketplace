@@ -507,7 +507,7 @@ const path = require("node:path");
   function linhasDaResposta(texto) {
     try {
       const l = JSON.parse(texto);
-      return Array.isArray(l) ? l : [];
+      return Array.isArray(l) ? l.flat() : [];
     } catch (e) {
       return [];
     }
