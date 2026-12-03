@@ -520,10 +520,11 @@ async function avisarDevolucoesQueNaoCabem(args: {
 // Os 115 s são o orçamento de admissão dos laços, descontados 5 s para
 // arranque/resposta. Os limites de início são 45 s para pagamentos e 70 s
 // para estornos; esses limites não cancelam itens já em andamento.
-// Os 30 s reservados para contestações servem só para a etapa final começar.
-// Ela reconsulta até 10 pedidos em sequência, com até dois GETs ao MP
-// de 15 s cada por pedido (order + caso), sem teto próprio de término.
-// Assim, o ciclo pode durar além da espera do pg_net.
+// Os 30 s reservados para contestações permitem iniciar a etapa final, que
+// agora tem orçamento próprio de admissão (`ORCAMENTO_DA_RECONSULTA_MS`, 25 s)
+// composto com `tempoRestanteDaRodada` (reservando o teto do batimento) e
+// teto de 5 s por aviso ao admin, garantindo progresso em ao menos 1 pedido
+// (um item já em andamento não é cancelado).
 // https://supabase.com/docs/guides/functions/limits
 const ORCAMENTO_TOTAL_MS = 120_000 - 5_000;
 const RESERVA_DAS_CONTESTACOES_MS = 2 * TEMPO_LIMITE_MS;
@@ -2025,6 +2026,9 @@ async function handler(req: Request, deps: DepsDaReconciliacao = {}): Promise<Re
   // falha aqui não apaga o resultado dos pagamentos nem dos estornos acima.
   // Sem token (credencial do lojista ilegível) não consulta o MP com a chave
   // errada — a mesma falha FECHADA dos dois passos anteriores.
+  const tempoRestanteDaRodada = () =>
+    ORCAMENTO_TOTAL_MS - tempoDecorrido() - (deps.tetoDoBatimentoMs ?? TETO_DO_PUSH_MS);
+
   let contestacoes: ResumoDaReconsulta = { vistas: 0, reconsultadas: 0, emAberto: 0, resolvidasAntes: 0, conservadas: 0, falhas: 0 };
   let erroDasContestacoes: string | undefined;
   if (tokenMp) {
@@ -2043,6 +2047,8 @@ async function handler(req: Request, deps: DepsDaReconciliacao = {}): Promise<Re
             aviso,
             rotulo: "reconciliar-pagamentos",
           }),
+        agora,
+        tempoRestante: tempoRestanteDaRodada,
         rotulo: "reconciliar-pagamentos",
       });
     } catch (erro) {
@@ -2054,8 +2060,6 @@ async function handler(req: Request, deps: DepsDaReconciliacao = {}): Promise<Re
   // E-mail é efeito auxiliar: fica depois das filas críticas e não altera o
   // batimento delas. Usa só o tempo que sobrou, preservando o teto do batimento.
   const tetoDoEmailMs = deps.tetoDoEmailMs ?? TETO_DO_EMAIL_MS;
-  const tempoRestanteDaRodada = () =>
-    ORCAMENTO_TOTAL_MS - tempoDecorrido() - (deps.tetoDoBatimentoMs ?? TETO_DO_PUSH_MS);
   const esperaDosComprovantesMs = Math.min(
     tetoDoEmailMs + FOLGA_PARA_BUSCAR_COMPROVANTES_MS,
     tempoRestanteDaRodada(),
