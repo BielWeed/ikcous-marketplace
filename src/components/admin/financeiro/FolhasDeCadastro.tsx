@@ -1,5 +1,5 @@
 import { Check, Landmark, Lock, Tags } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { LocalBufferedInput } from "@/components/admin/LocalBufferedInput";
 import { CHAVE_DO_PAINEL } from "@/components/admin/chaveDoPainel";
@@ -158,7 +158,7 @@ export function ContaFolha({
   const sistema = conta?.sistema ?? false;
 
   const sujo = JSON.stringify(form) !== JSON.stringify(inicial);
-  useEffect(() => {
+  useLayoutEffect(() => {
     aoMudarSujo(sujo);
   }, [sujo, aoMudarSujo]);
 
@@ -378,7 +378,7 @@ export function CategoriaFolha({
   const naturezaTravada = categoria !== null;
 
   const sujo = JSON.stringify(form) !== JSON.stringify(inicial);
-  useEffect(() => {
+  useLayoutEffect(() => {
     aoMudarSujo(sujo);
   }, [sujo, aoMudarSujo]);
 

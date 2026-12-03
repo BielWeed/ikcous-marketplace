@@ -592,6 +592,7 @@ export function OrderDetailsView({
   }, [order?.items, rotulosDasVariacoes]);
   const [loading, setLoading] = useState(true);
   const [relendoPedido, setRelendoPedido] = useState(false);
+  const relendoPedidoRef = useRef(false);
   const [isCancelling, setIsCancelling] = useState(false);
   // Espelho de `isCancelling` para o efeito que acompanha a lista (ele não
   // pode depender do estado: religar o efeito ao terminar o cancelamento
@@ -601,6 +602,7 @@ export function OrderDetailsView({
   // durava (o efeito que acompanha a lista a guarda aqui em vez de aplicar).
   const emitidoDuranteOCancelamentoRef = useRef<Order | null>(null);
   const [copiedTracking, setCopiedTracking] = useState(false);
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [reviewedProductIds, setReviewedProductIds] = useState<Set<string>>(
     new Set(),
   );
@@ -880,8 +882,19 @@ export function OrderDetailsView({
   const orderIdAtualRef = useRef<string | null>(orderId);
   useEffect(() => {
     orderIdAtualRef.current = orderId;
+    relendoPedidoRef.current = false;
+    setRelendoPedido(false);
+    setCopiedTracking(false);
+    if (copiedTimerRef.current !== null) {
+      clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = null;
+    }
     return () => {
       orderIdAtualRef.current = null;
+      if (copiedTimerRef.current !== null) {
+        clearTimeout(copiedTimerRef.current);
+        copiedTimerRef.current = null;
+      }
     };
   }, [orderId]);
 
@@ -1153,7 +1166,9 @@ export function OrderDetailsView({
 
   const handleCopyTracking = async () => {
     if (!codigoDeRastreio) return;
+    const idDaCopia = orderId;
     const ok = await copiarParaClipboard(codigoDeRastreio);
+    if (orderIdAtualRef.current !== idDaCopia) return;
     if (!ok) {
       toast.error(
         "Não foi possível copiar. Selecione o texto e copie manualmente.",
@@ -1163,7 +1178,15 @@ export function OrderDetailsView({
     setCopiedTracking(true);
     toast.success("Código de rastreio copiado!");
     haptic.light();
-    globalThis.setTimeout(() => setCopiedTracking(false), 2000);
+    if (copiedTimerRef.current !== null) {
+      clearTimeout(copiedTimerRef.current);
+    }
+    copiedTimerRef.current = globalThis.setTimeout(() => {
+      copiedTimerRef.current = null;
+      if (orderIdAtualRef.current === idDaCopia) {
+        setCopiedTracking(false);
+      }
+    }, 2000);
   };
 
   // O ÚNICO montador do link do WhatsApp da loja nesta tela: o "Falar com a
@@ -1651,12 +1674,17 @@ export function OrderDetailsView({
             <button
               type="button"
               onClick={async () => {
-                if (relendoPedido) return;
+                if (relendoPedidoRef.current || relendoPedido) return;
+                const idDaReleitura = orderId;
+                relendoPedidoRef.current = true;
                 setRelendoPedido(true);
                 try {
                   await loadOrder();
                 } finally {
-                  setRelendoPedido(false);
+                  if (orderIdAtualRef.current === idDaReleitura) {
+                    relendoPedidoRef.current = false;
+                    setRelendoPedido(false);
+                  }
                 }
               }}
               disabled={relendoPedido}
