@@ -4,6 +4,7 @@ import {
   formasPagamentoNaEntregaValidas,
 } from "@/lib/formas-de-pagamento-na-entrega";
 import { limparTelefoneBrasileiro } from "@/lib/telefone-br";
+import { removerSurrogatesOrfaos } from "@/lib/whatsapp-do-cliente";
 
 // A LOJA NOVA SÓ VENDE O QUE CONFIRMOU (28/11/2026, migration 20261655000000).
 // Enquanto a lojista não toca "Está certo" no cartão "Loja pronta" (datas da
@@ -131,10 +132,11 @@ export function mensagemDoCarrinhoNoWhatsapp(
   itens: readonly ItemDoPedidoPeloWhatsapp[],
 ): string {
   if (itens.length === 0) return "Olá! Quero fazer um pedido.";
-  const linhas = itens.map(
-    (i) =>
-      `- ${i.quantidade}x ${i.nome}${i.variacao ? ` (${i.variacao})` : ""}`,
-  );
+  const linhas = itens.map((i) => {
+    const nome = removerSurrogatesOrfaos(i.nome);
+    const variacao = i.variacao ? removerSurrogatesOrfaos(i.variacao) : "";
+    return `- ${i.quantidade}x ${nome}${variacao ? ` (${variacao})` : ""}`;
+  });
   return `Olá! Quero fazer um pedido:\n${linhas.join("\n")}`;
 }
 
@@ -152,12 +154,14 @@ export function linkDoPedidoPeloWhatsapp(
   if (fone.length === 11 || fone.length === 10) fone = `55${fone}`;
   const prefixo = `https://wa.me/${fone}?text=`;
   const cabe = (texto: string) =>
-    prefixo.length + encodeURIComponent(texto).length <= LIMITE_DO_LINK;
+    prefixo.length +
+      encodeURIComponent(removerSurrogatesOrfaos(texto)).length <=
+    LIMITE_DO_LINK;
   const completa = mensagemDoCarrinhoNoWhatsapp(itens);
   const mensagem = cabe(completa)
     ? completa
     : mensagemDoCarrinhoQueCabe(itens, cabe);
-  return `${prefixo}${encodeURIComponent(mensagem)}`;
+  return `${prefixo}${encodeURIComponent(removerSurrogatesOrfaos(mensagem))}`;
 }
 
 // A mesma régua dos outros links de WhatsApp da casa (`contato.ts`,
@@ -182,8 +186,10 @@ function mensagemDoCarrinhoQueCabe(
   // inteira. 100 letras codificadas ficam bem abaixo do limite.
   const resumidos = itens.slice(0, 1).map((i) => ({
     ...i,
-    nome: cortarTexto(i.nome, 100),
-    variacao: i.variacao ? cortarTexto(i.variacao, 60) : i.variacao,
+    nome: cortarTexto(removerSurrogatesOrfaos(i.nome), 100),
+    variacao: i.variacao
+      ? cortarTexto(removerSurrogatesOrfaos(i.variacao), 60)
+      : i.variacao,
   }));
   const base = mensagemDoCarrinhoNoWhatsapp(resumidos);
   return itens.length > 1 ? `${base}\n${fecho(itens.length - 1)}` : base;

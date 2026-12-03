@@ -260,4 +260,96 @@ describe("mensagemDoStatusNoWhatsapp", () => {
 `),
     ).toBe(true);
   });
+
+  describe("blindagem contra surrogates UTF-16 órfãos", () => {
+    it("endereço e horário com surrogates órfãos não lançam URIError nem acusam resumo falso", () => {
+      const mensagem = mensagemDoStatusNoWhatsapp({
+        ...retiradaPronta,
+        nomeDoCliente: "Ana\uD83D 👋",
+        nomeDaLoja: "Savy\uDC00 🛍️",
+        enderecoDeRetirada: "Rua das Flores, 42\uD83D\nPerto da praça 🎉",
+        horarioDeAtendimento: "Seg a sex \uD83C9h–18h \uDFFF👋",
+      });
+      expect(() => encodeURIComponent(mensagem)).not.toThrow();
+      expect(mensagem).toContain("Olá Ana 👋!\n\n");
+      expect(mensagem).toContain(
+        "Retire em: Rua das Flores, 42\nPerto da praça 🎉\n",
+      );
+      expect(mensagem).not.toContain("endereço resumido");
+      expect(mensagem).toContain("Horário: Seg a sex 9h–18h 👋\n");
+      expect(mensagem).toContain("Obrigado por comprar na Savy 🛍️!");
+    });
+
+    it("campos compostos apenas por surrogates órfãos caem nos fallbacks seguros", () => {
+      const mensagem = mensagemDoStatusNoWhatsapp({
+        ...retiradaPronta,
+        nomeDoCliente: "\uD83D",
+        nomeDaLoja: "\uDC00\uD83C",
+        enderecoDeRetirada: "  \uD83D  ",
+        horarioDeAtendimento: "\uDE00",
+      });
+      expect(() => encodeURIComponent(mensagem)).not.toThrow();
+      expect(mensagem.startsWith("Olá Cliente!\n\n")).toBe(true);
+      expect(mensagem).not.toContain("Retire em:");
+      expect(mensagem).not.toContain("Horário:");
+      expect(mensagem).toContain(
+        "Confirme o horário de retirada com a loja antes de vir.\n",
+      );
+      expect(mensagem).toContain(
+        `Obrigado por comprar na ${branding.appName}!`,
+      );
+    });
+
+    it("endereço longo com surrogates órfãos e emojis na fronteira trunca sem partir par substituto", () => {
+      const endereco = `${"😀".repeat(40)}\uD83D${"👩🏽\u200d🍳".repeat(30)}\uDC00`;
+      const mensagem = mensagemDoStatusNoWhatsapp({
+        ...retiradaPronta,
+        enderecoDeRetirada: endereco,
+        horarioDeAtendimento,
+      });
+      expect(() => encodeURIComponent(mensagem)).not.toThrow();
+      const linha = mensagem.match(/Retire em: (.*)\n/)?.[1] ?? "";
+      expect(linha.endsWith("…")).toBe(true);
+      expect(encodeURIComponent(linha).length).toBeLessThanOrEqual(950);
+      expect(mensagem).toContain("(endereço resumido — confirme com a loja)\n");
+      expect(
+        new URL(
+          `https://wa.me/5534999999999?text=${encodeURIComponent(mensagem)}`,
+        ).searchParams.get("text"),
+      ).toBe(mensagem);
+    });
+
+    it("surrogate órfão no número do pedido ou rótulo nunca quebra encodeURIComponent no chamador", () => {
+      const mensagem = mensagemDoStatusNoWhatsapp({
+        ...base,
+        numeroDoPedido: "A1\uD83DB2",
+        rotuloDoStatus: "A caminho \uDC00🎉",
+      });
+      expect(() => encodeURIComponent(mensagem)).not.toThrow();
+      expect(mensagem).toContain("Seu pedido #A1B2 foi atualizado.\n");
+      expect(mensagem).toContain("Status: A caminho 🎉\n");
+    });
+
+    it("endereço acima de 300 caracteres com surrogate órfão não falha no loop por caractere", () => {
+      const endereco = `Rua \uD83D${"das Flores ".repeat(30)}${"😀".repeat(20)}`;
+      expect(endereco.length).toBeGreaterThan(300);
+      const mensagem = mensagemDoStatusNoWhatsapp({
+        ...retiradaPronta,
+        enderecoDeRetirada: endereco,
+        horarioDeAtendimento,
+      });
+      expect(() => encodeURIComponent(mensagem)).not.toThrow();
+      expect(mensagem).toContain("(endereço resumido — confirme com a loja)\n");
+    });
+
+    it("horário com surrogate órfão sem endereço não lança URIError na checagem de tamanho", () => {
+      const mensagem = mensagemDoStatusNoWhatsapp({
+        ...retiradaPronta,
+        enderecoDeRetirada: null,
+        horarioDeAtendimento: "Seg a sex 9h–18h \uD83D👋",
+      });
+      expect(() => encodeURIComponent(mensagem)).not.toThrow();
+      expect(mensagem).toContain("Horário: Seg a sex 9h–18h 👋\n");
+    });
+  });
 });
