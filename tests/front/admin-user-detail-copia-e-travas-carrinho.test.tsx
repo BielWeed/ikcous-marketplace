@@ -375,19 +375,25 @@ describe("AdminUserDetailView — timer de cópia e travas mútuas do carrinho",
     });
     expect(mocks.apagar).toHaveBeenCalledTimes(1);
 
-    // Enquanto a remoção ainda não respondeu, abre "Limpar Carrinho" e confirma.
-    await clicarBotaoLimparNaPagina();
-    const confirmarLimpeza = botaoNoPortal("Limpar Carrinho");
-    await act(async () => {
-      confirmarLimpeza.click();
-    });
+    // Enquanto a remoção ainda não respondeu, o diálogo permanece aberto e
+    // desabilitado, e o botão "Limpar Carrinho" da página fica bloqueado.
+    expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
+    expect(botaoNoPortal("Removendo…").disabled).toBe(true);
+    expect(botaoNoPortal("Cancelar").disabled).toBe(true);
+    const botaoLimpar = [...hospedeiro.querySelectorAll("button")].find(
+      (b) => b.textContent?.trim() === "Limpar Carrinho",
+    ) as HTMLButtonElement;
+    expect(botaoLimpar.disabled).toBe(true);
 
+    await clicarBotaoLimparNaPagina();
+    expect(document.body.textContent).not.toContain("Limpar Carrinho?");
     expect(mocks.apagar).toHaveBeenCalledTimes(1);
 
     await act(async () => {
       exclusao.resolver({ data: [{ id: "linha-1" }], error: null });
       await vi.advanceTimersByTimeAsync(0);
     });
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
   });
 
   it("exclusão mútua: confirmRemoveCartItem é bloqueada enquanto confirmClearUserCart está em voo", async () => {
@@ -404,19 +410,21 @@ describe("AdminUserDetailView — timer de cópia e travas mútuas do carrinho",
     });
     expect(mocks.apagar).toHaveBeenCalledTimes(1);
 
-    // Enquanto a limpeza ainda não respondeu, tenta remover um item.
+    // Enquanto a limpeza ainda não respondeu, a lixeira fica desabilitada e
+    // tentar remover um item não abre o diálogo nem envia outro DELETE.
+    const lixeira = hospedeiro.querySelector<HTMLButtonElement>(
+      'button[title="Remover do Carrinho"]',
+    );
+    expect(lixeira?.disabled).toBe(true);
     await clicarLixeira();
-    const confirmarRemocao = botaoNoPortal("Remover Item");
-    await act(async () => {
-      confirmarRemocao.click();
-    });
-
+    expect(document.body.textContent).not.toContain("Remover Item?");
     expect(mocks.apagar).toHaveBeenCalledTimes(1);
 
     await act(async () => {
       limpeza.resolver({ data: [{ id: "linha-1" }], error: null });
       await vi.advanceTimersByTimeAsync(0);
     });
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
   });
 
   it("remocaoEmAndamentoRef permanece ativa até fetchUserData(true) resolver e libera após concluir", async () => {
@@ -453,20 +461,26 @@ describe("AdminUserDetailView — timer de cópia e travas mútuas do carrinho",
     });
     expect(mocks.rpc).toHaveBeenCalledTimes(2);
 
-    // 2) confirmClearUserCart NÃO pode disparar por cima da releitura em voo.
+    // 2) diálogo segue aberto/travado e "Limpar Carrinho" segue bloqueado por cima da releitura em voo.
+    expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
+    expect(botaoNoPortal("Removendo…").disabled).toBe(true);
+    const botaoLimpar = [...hospedeiro.querySelectorAll("button")].find(
+      (b) => b.textContent?.trim() === "Limpar Carrinho",
+    ) as HTMLButtonElement;
+    expect(botaoLimpar.disabled).toBe(true);
     await clicarBotaoLimparNaPagina();
-    await act(async () => {
-      botaoNoPortal("Limpar Carrinho").click();
-    });
     expect(mocks.apagar).toHaveBeenCalledTimes(1);
 
-    // Releitura termina -> remocaoEmAndamentoRef solta.
+    // Releitura termina -> diálogo fecha e remocaoEmAndamentoRef solta.
     await act(async () => {
       releitura.resolver(criarFicha("cliente-1"));
       await vi.advanceTimersByTimeAsync(0);
     });
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(botaoLimpar.disabled).toBe(false);
 
     // Prova que a trava foi liberada após a releitura concluir: agora "Limpar Carrinho" prossegue.
+    await clicarBotaoLimparNaPagina();
     await act(async () => {
       botaoNoPortal("Limpar Carrinho").click();
       await vi.advanceTimersByTimeAsync(0);
