@@ -949,6 +949,25 @@ export const RealtimeSyncEngine = {
             await vault.deleteById(config.store, deleteId);
             await vault.setLastSync(config.store);
 
+            // Ao excluir um produto (DELETE real ou soft-delete), limpa também
+            // as variantes filhas órfãs no cofre — mesmo comportamento do catchUp.
+            if (config.store === "products") {
+              const productVariants = await vault.getByIndex<any>(
+                "product_variants",
+                "by_product_id",
+                deleteId,
+              );
+              let variantesApagadas = 0;
+              for (const v of productVariants) {
+                if (!v?.id) continue;
+                await vault.deleteById("product_variants", v.id);
+                variantesApagadas += 1;
+              }
+              if (variantesApagadas > 0) {
+                await vault.setLastSync("product_variants");
+              }
+            }
+
             // Special handling for deleting a variant
             if (config.store === "product_variants" && productId) {
               const product = await vault.mutate<Product>(

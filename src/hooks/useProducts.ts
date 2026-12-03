@@ -555,6 +555,9 @@ async function sincronizarFilaDoUsuario(
   if (!queueStr) return false;
 
   const desmarcar = marcarOperacaoSensivel("fila-offline-de-produtos");
+  // Declarado fora do try: se o storage falhar na ESCRITA, depois dos envios,
+  // o catch precisa resolver ESTE toast em vez de deixá-lo "Sincronizando…".
+  let toastId: string | number | undefined;
   let concluida = false;
   const estaAtiva = controleDaTrava.ativa;
   const paradaPelaRedeNaSessao = () => {
@@ -606,13 +609,13 @@ async function sincronizarFilaDoUsuario(
     let expirou = false;
     let paradaCooperativa = false;
     let naoTentados: any[] = [];
-    const toastId = silenciosa
-      ? undefined
-      : toast.loading(
-          queue.length === 1
-            ? "Sincronizando 1 atualização pendente offline..."
-            : `Sincronizando ${queue.length} atualizações pendentes offline...`,
-        );
+    if (!silenciosa) {
+      toastId = toast.loading(
+        queue.length === 1
+          ? "Sincronizando 1 atualização pendente offline..."
+          : `Sincronizando ${queue.length} atualizações pendentes offline...`,
+      );
+    }
 
     for (const [indice, item] of queue.entries()) {
       if (!estaAtiva()) {
@@ -991,6 +994,19 @@ async function sincronizarFilaDoUsuario(
     return syncedCount > 0;
   } catch (e) {
     console.error("[Offline Sync] Error parsing offline updates queue:", e);
+    // Falha depois do toast de carregamento (escrita da fila no storage):
+    // resolve-o com a falha. A fila antiga continua no storage e é refeita
+    // na próxima tentativa; nunca se declara "sincronizado" nem se recarrega.
+    if (toastId !== undefined) {
+      if (estaAtiva()) {
+        toast.error(
+          "Não foi possível salvar a fila de produtos offline neste dispositivo. Tentando novamente mais tarde.",
+          { id: toastId },
+        );
+      } else if (typeof toast.dismiss === "function") {
+        toast.dismiss(toastId);
+      }
+    }
     return false;
   } finally {
     concluida = true;
