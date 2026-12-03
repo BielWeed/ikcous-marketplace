@@ -213,28 +213,77 @@ describe("fila offline de produtos — trava entre abas", () => {
     expect(mock.payloads).toEqual([{ estoque: 6 }, { estoque: 4 }]);
   });
 
-  it("passada travada de vez: o lock vence em 2 minutos e outra aba assume", async () => {
+  it("envio único travado estoura o prazo da gravação (20 s) e libera o lock antes dos 2 minutos", async () => {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.spyOn(console, "error").mockImplementation(() => {});
     const locks = instalarLocksFalsos();
     const abaA = await abrirAba();
     const abaB = await abrirAba();
     guardar(6);
     mock.travarEnvio = true;
-    void abaA(DONO); // fica pendurada para sempre
+    const passadaA = abaA(DONO);
     await vi.advanceTimersByTimeAsync(0);
     expect(locks.presos.size).toBe(1);
 
-    // Dentro do prazo a outra aba continua sem poder.
-    await vi.advanceTimersByTimeAsync(60_000);
+    // Antes do prazo da gravação (20 s) a outra aba continua sem poder.
+    await vi.advanceTimersByTimeAsync(10_000);
     expect(await abaB(DONO)).toBe(false);
     expect(mock.updates).toBe(1);
 
-    // Passado o prazo o lock é liberado e a outra aba leva a edição.
-    mock.travarEnvio = false;
-    await vi.advanceTimersByTimeAsync(61_000);
+    // Aos 20 s a gravação estoura, solta o lock e a outra aba leva a edição.
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await passadaA).toBe(false);
     expect(locks.presos.size).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+    mock.travarEnvio = false;
     expect(await abaB(DONO)).toBe(true);
     expect(mock.payloads).toEqual([{ estoque: 6 }]);
+  });
+
+  it("passada longa travada além de 2 minutos: o lock vence em 2 minutos, outra aba assume e a antiga não ressuscita a fila", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const locks = instalarLocksFalsos();
+    const abaA = await abrirAba();
+    const abaB = await abrirAba();
+    // 8 itens × 20 s de prazo por gravação = 160 s (> 120 s do lock).
+    localStorage.setItem(
+      CHAVE,
+      JSON.stringify(
+        Array.from({ length: 8 }, (_, i) => ({
+          id: `p${i + 1}`,
+          productName: `Caneca ${i + 1}`,
+          updates: { stock: 6 },
+          timestamp: Date.now(),
+          baseUpdatedAt: BASE,
+        })),
+      ),
+    );
+    mock.travarEnvio = true;
+    const passadaA = abaA(DONO);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(locks.presos.size).toBe(1);
+
+    // Dentro dos 2 minutos a outra aba continua sem poder.
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(locks.presos.size).toBe(1);
+    expect(await abaB(DONO)).toBe(false);
+
+    // Passado o prazo o lock é liberado e a outra aba leva a edição.
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(locks.presos.size).toBe(0);
+    mock.travarEnvio = false;
+    guardar(6);
+    expect(await abaB(DONO)).toBe(true);
+    expect(mock.payloads).toEqual([{ estoque: 6 }]);
+    expect(localStorage.getItem(CHAVE)).toBeNull();
+
+    // O timer do último envio em voo da abaA encerra sem timers sobrando e
+    // sem sobrescrever a fila já esvaziada.
+    await vi.advanceTimersByTimeAsync(25_000);
+    expect(await passadaA).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(localStorage.getItem(CHAVE)).toBeNull();
   });
 
   it("navegador sem navigator.locks: vale a trava do módulo, como antes", async () => {

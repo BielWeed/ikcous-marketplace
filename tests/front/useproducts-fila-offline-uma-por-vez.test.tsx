@@ -168,8 +168,7 @@ describe("fila offline de produtos — uma sincronização por vez", () => {
       guardar(item("p1", { stock: 6 }));
       mock.travarEnvio = true;
       void _syncOfflineUpdatesParaTeste(DONO); // fica pendurada para sempre
-      await Promise.resolve();
-      await Promise.resolve();
+      await vi.waitFor(() => expect(mock.updates).toBe(1));
 
       // Dentro do prazo, quem chega ainda sai sem fazer nada.
       vi.setSystemTime(Date.now() + 60_000);

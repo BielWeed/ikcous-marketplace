@@ -294,11 +294,20 @@ async function syncOfflineUpdates(
   }
   const minhaMarca = { desde: Date.now() };
   filasEmSincronizacao.set(userId, minhaMarca);
+  const estaAtiva = () =>
+    filasEmSincronizacao.get(userId) === minhaMarca &&
+    Date.now() - minhaMarca.desde < PRAZO_DA_TRAVA_DA_FILA_MS;
   try {
     return await comTravaEntreAbas(
       `ikcous-fila-produtos:${userId}`,
       false,
-      () => sincronizarFilaDoUsuario(userId, silenciosa, agendarContinuacao),
+      () =>
+        sincronizarFilaDoUsuario(
+          userId,
+          silenciosa,
+          agendarContinuacao,
+          estaAtiva,
+        ),
       PRAZO_DA_TRAVA_DA_FILA_MS,
     );
   } finally {
@@ -356,28 +365,39 @@ type DesfechoDaVersaoQueMudou =
  * intervalo dá 0 linhas e a leitura é refeita. Com conflito (ou valores que
  * já não combinam com o produto), NADA é gravado.
  */
-async function aplicarEdicaoSobreAVersaoAtual(item: {
-  id: string;
-  updates: Partial<Product>;
-  baseCampos?: Record<string, unknown>;
-}): Promise<DesfechoDaVersaoQueMudou> {
+async function aplicarEdicaoSobreAVersaoAtual(
+  item: {
+    id: string;
+    updates: Partial<Product>;
+    baseCampos?: Record<string, unknown>;
+  },
+  estaAtiva: () => boolean = () => true,
+): Promise<DesfechoDaVersaoQueMudou> {
   for (
     let tentativa = 0;
     tentativa < TENTATIVAS_SOBRE_A_VERSAO_LIDA;
     tentativa++
   ) {
+    if (!estaAtiva()) return { tipo: "corrida" };
     // A LEITURA sai da view do admin, não de `produtos`: `authenticated` não lê
     // a coluna `custo` da tabela (migrations 20261070 e 20261160), então
     // `select *` ali dá 42501 -- que `erroDoBancoEhPermanente` tomaria por "sem
     // permissão" e jogaria a edição fora. A view mostra o custo ao admin (o
     // TruthGate abaixo confere preço contra custo) e traz `deleted_at` e
     // `ultima_atualizacao`. A GRAVAÇÃO segue em `produtos`.
-    const { data: linha, error: erroDeLeitura } = await supabase
-      .from("vw_produtos_admin")
-      .select("*")
-      .eq("id", item.id)
-      .is("deleted_at", null)
-      .maybeSingle();
+    const { data: linha, error: erroDeLeitura } = await aguardarComPrazo(
+      Promise.resolve(
+        supabase
+          .from("vw_produtos_admin")
+          .select("*")
+          .eq("id", item.id)
+          .is("deleted_at", null)
+          .maybeSingle(),
+      ),
+      PRAZO_DE_LER_O_PRODUTO_MS,
+      () => erroDeConsultaSemResposta(MENSAGEM_PRODUTO_LEITURA_SEM_RESPOSTA),
+    );
+    if (!estaAtiva()) return { tipo: "corrida" };
     if (erroDeLeitura) throw erroDeLeitura;
     if (!linha) return { tipo: "excluido" };
     // Sem versão lida não há trava para o UPDATE (a view tipa a coluna como
@@ -417,13 +437,20 @@ async function aplicarEdicaoSobreAVersaoAtual(item: {
       };
     }
 
-    const { data, error } = await supabase
-      .from("produtos")
-      .update(atualizacoesDoProdutoParaBanco(item.updates))
-      .eq("id", item.id)
-      .eq("ultima_atualizacao", versaoLida)
-      .is("deleted_at", null)
-      .select("id, ultima_atualizacao");
+    const { data, error } = await aguardarComPrazo(
+      Promise.resolve(
+        supabase
+          .from("produtos")
+          .update(atualizacoesDoProdutoParaBanco(item.updates))
+          .eq("id", item.id)
+          .eq("ultima_atualizacao", versaoLida)
+          .is("deleted_at", null)
+          .select("id, ultima_atualizacao"),
+      ),
+      PRAZO_DE_GRAVAR_O_PRODUTO_MS,
+      () => erroDeConsultaSemResposta(MENSAGEM_PRODUTO_EDICAO_SEM_RESPOSTA),
+    );
+    if (!estaAtiva()) return { tipo: "corrida" };
     if (error) throw error;
     if (data?.length) {
       return {
@@ -488,6 +515,7 @@ async function sincronizarFilaDoUsuario(
   // "Sincronizando…" a cada tentativa. O resultado (sucesso/falha) é avisado.
   silenciosa = false,
   agendarContinuacao?: () => void,
+  estaAtiva: () => boolean = () => true,
 ): Promise<boolean> {
   const chaveDaFila = chaveDoUsuario(CHAVE_BASE_DA_FILA_DE_PRODUTOS, userId);
   paradasPelaRede.delete(chaveDaFila);
@@ -497,6 +525,10 @@ async function sincronizarFilaDoUsuario(
   if (!queueStr) return false;
 
   const desmarcar = marcarOperacaoSensivel("fila-offline-de-produtos");
+  let concluida = false;
+  const paradaPelaRedeNaSessao = () => {
+    if (!concluida && estaAtiva()) paradasPelaRede.add(chaveDaFila);
+  };
   try {
     const filaBruta = JSON.parse(queueStr);
     if (!Array.isArray(filaBruta) || filaBruta.length === 0) return false;
@@ -540,6 +572,7 @@ async function sincronizarFilaDoUsuario(
     let conflitos = 0;
     let syncedCount = 0;
     let interrompida = false;
+    let expirou = false;
     let naoTentados: any[] = [];
     const toastId = silenciosa
       ? undefined
@@ -550,6 +583,10 @@ async function sincronizarFilaDoUsuario(
         );
 
     for (const [indice, item] of queue.entries()) {
+      if (!estaAtiva()) {
+        expirou = true;
+        break;
+      }
       const { id, updates } = item;
 
       // Já marcada em outra passada: não relê nem regrava; o aviso fixo volta
@@ -592,11 +629,19 @@ async function sincronizarFilaDoUsuario(
       // no meio (tablet de balcão). Se já não é a dele, o envio NÃO sai: o
       // resto fica na fila dele (entra na fila final abaixo, sem contar como
       // falha) e nada é gravado em outra chave.
-      if (
-        !(await sessaoAindaEhDoDono(userId, () =>
-          paradasPelaRede.add(chaveDaFila),
-        ))
-      ) {
+      const sessaoValida = await aguardarComPrazo(
+        Promise.resolve(sessaoAindaEhDoDono(userId, paradaPelaRedeNaSessao)),
+        PRAZO_DE_LER_O_PRODUTO_MS,
+        () => erroDeConsultaSemResposta(),
+      ).catch(() => {
+        paradaPelaRedeNaSessao();
+        return false;
+      });
+      if (!estaAtiva()) {
+        expirou = true;
+        break;
+      }
+      if (!sessaoValida) {
         interrompida = true;
         naoTentados = queue.slice(indice);
         break;
@@ -664,13 +709,23 @@ async function sincronizarFilaDoUsuario(
         // Compara e grava na mesma operação: uma leitura antes do UPDATE
         // deixaria outra aba alterar o produto no intervalo. Não converte a
         // data para ISO/Date: isso perderia os microssegundos do Postgres.
-        const { data, error } = await supabase
-          .from("produtos")
-          .update(dbUpdates)
-          .eq("id", id)
-          .eq("ultima_atualizacao", item.baseUpdatedAt)
-          .is("deleted_at", null)
-          .select("id, ultima_atualizacao");
+        const { data, error } = await aguardarComPrazo(
+          Promise.resolve(
+            supabase
+              .from("produtos")
+              .update(dbUpdates)
+              .eq("id", id)
+              .eq("ultima_atualizacao", item.baseUpdatedAt)
+              .is("deleted_at", null)
+              .select("id, ultima_atualizacao"),
+          ),
+          PRAZO_DE_GRAVAR_O_PRODUTO_MS,
+          () => erroDeConsultaSemResposta(MENSAGEM_PRODUTO_EDICAO_SEM_RESPOSTA),
+        );
+        if (!estaAtiva()) {
+          expirou = true;
+          break;
+        }
 
         if (error) throw error;
         let novaVersao: unknown = (
@@ -680,7 +735,14 @@ async function sincronizarFilaDoUsuario(
           // A versão andou (uma venda, outra aba): confere campo a campo em
           // vez de descartar a digitação por causa de um campo que ela não
           // mexeu.
-          const desfecho = await aplicarEdicaoSobreAVersaoAtual(item);
+          const desfecho = await aplicarEdicaoSobreAVersaoAtual(
+            item,
+            estaAtiva,
+          );
+          if (!estaAtiva()) {
+            expirou = true;
+            break;
+          }
           if (desfecho.tipo === "excluido") {
             conflitos += 1;
             toast.warning(
@@ -724,6 +786,10 @@ async function sincronizarFilaDoUsuario(
           versoesDestaPassada.set(id, novaVersao);
         }
       } catch (err) {
+        if (!estaAtiva()) {
+          expirou = true;
+          break;
+        }
         console.error("[Offline Sync] Failed to sync product %s:", id, err);
         if (erroDoBancoEhPermanente(err)) {
           // O banco recusou o VALOR (unicidade, nulo, check, chave) ou a
@@ -740,6 +806,13 @@ async function sincronizarFilaDoUsuario(
       }
     }
 
+    if (expirou || !estaAtiva()) {
+      if (toastId !== undefined && typeof toast.dismiss === "function") {
+        toast.dismiss(toastId);
+      }
+      return false;
+    }
+
     // Edição enfileirada DURANTE o sync (a conexão oscilou e o lojista mexeu
     // em outro produto) não está em `queue`: relê a fila fresca e preserva o
     // que é novo ou foi reeditado depois do envio, em vez de apagá-lo.
@@ -749,7 +822,8 @@ async function sincronizarFilaDoUsuario(
     let filaFresca: any[] = [];
     let filaFrescaLegivel = false;
     try {
-      const bruta = JSON.parse(localStorage.getItem(chaveDaFila) || "[]");
+      const bruto = localStorage.getItem(chaveDaFila);
+      const bruta = bruto === null ? [] : JSON.parse(bruto);
       if (Array.isArray(bruta)) {
         filaFresca = bruta;
         filaFrescaLegivel = true;
@@ -757,13 +831,20 @@ async function sincronizarFilaDoUsuario(
     } catch {
       filaFresca = [];
     }
-    // "Descartar edição" pode ter sido tocado DURANTE a passada: o item marcado
-    // já não está na fila fresca e não volta pela cópia que esta passada tem em
-    // `emConflito`. Fila ilegível não prova descarte: nesse caso ficam todos.
+    // "Descartar edição" ou outra aba pode ter removido itens DURANTE a
+    // passada: o item que já saiu da fila fresca não volta por `emConflito`,
+    // `remainingQueue` nem `naoTentados`. Fila ilegível não prova remoção:
+    // nesse caso ficam todos.
     const idsNaFilaFresca = new Set(filaFresca.map((i: any) => i?.id));
     const emConflitoQueSegue = filaFrescaLegivel
       ? emConflito.filter((i: any) => idsNaFilaFresca.has(i.id))
       : emConflito;
+    const remainingQueSeguem = filaFrescaLegivel
+      ? remainingQueue.filter((i: any) => idsNaFilaFresca.has(i.id))
+      : remainingQueue;
+    const naoTentadosQueSeguem = filaFrescaLegivel
+      ? naoTentados.filter((i: any) => idsNaFilaFresca.has(i.id))
+      : naoTentados;
     // Reedição de um produto que ESTA passada acabou de gravar: a primeira
     // gravação já mudou a versão no servidor, e a reedição (que já leva os
     // campos da primeira, fundidos) guarda a base antiga. Sem avançá-la, a
@@ -782,21 +863,25 @@ async function sincronizarFilaDoUsuario(
     // fila do dono como o que falhou volta: sem eles, `idsEnviados` os daria
     // por enviados. Fora isso, a conta é a de sempre.
     const filaFinal = [
-      ...[...remainingQueue, ...naoTentados, ...emConflitoQueSegue].filter(
-        (i: any) => !idsNovos.has(i.id),
-      ),
+      ...[
+        ...remainingQueSeguem,
+        ...naoTentadosQueSeguem,
+        ...emConflitoQueSegue,
+      ].filter((i: any) => !idsNovos.has(i.id)),
       ...novos,
     ];
 
     if (filaFinal.length > 0) {
       localStorage.setItem(chaveDaFila, JSON.stringify(filaFinal));
+    } else {
+      localStorage.removeItem(chaveDaFila);
     }
     // Item devolvido por falha (servidor 500, estouro de tempo): o hook marca
     // nova passada (`criarRecuoDaFila`) -- com a rede estável nenhum `online`
     // novo viria. Só DEPOIS de a fila final estar gravada; passada
     // interrompida (conta trocada, rede ao ler a sessão) tem os seus próprios
     // caminhos. A versão-base (`baseUpdatedAt`) segue valendo em cada envio.
-    if (!interrompida && remainingQueue.length > 0) {
+    if (!interrompida && remainingQueSeguem.length > 0) {
       falhasPassageirasDaFila.add(chaveDaFila);
     }
     if (interrompida) {
@@ -812,17 +897,19 @@ async function sincronizarFilaDoUsuario(
       }
       return syncedCount > 0;
     }
-    if (remainingQueue.length > 0) {
+    if (remainingQueSeguem.length > 0) {
       toast.error(
-        `Falha ao sincronizar ${remainingQueue.length} ${remainingQueue.length === 1 ? "alteração" : "alterações"}. Tentando novamente mais tarde.`,
+        `Falha ao sincronizar ${remainingQueSeguem.length} ${remainingQueSeguem.length === 1 ? "alteração" : "alterações"}. Tentando novamente mais tarde.`,
         { id: toastId },
       );
     } else {
-      if (filaFinal.length === 0) {
-        localStorage.removeItem(chaveDaFila);
-      }
       if (syncedCount > 0) clearAnalyticsCache();
-      if (filaFinal.length > 0 || discarded.length > 0 || conflitos > 0) {
+      if (
+        filaFinal.length > 0 ||
+        discarded.length > 0 ||
+        conflitos > 0 ||
+        syncedCount === 0
+      ) {
         if (toastId !== undefined) toast.dismiss(toastId);
       } else {
         toast.success(
@@ -841,7 +928,11 @@ async function sincronizarFilaDoUsuario(
     }
 
     // Se já há retentativa por falha, ela também leva as edições novas.
-    if (novos.length > 0 && remainingQueue.length === 0 && navigator.onLine) {
+    if (
+      novos.length > 0 &&
+      remainingQueSeguem.length === 0 &&
+      navigator.onLine
+    ) {
       agendarContinuacao?.();
     }
     return syncedCount > 0;
@@ -849,6 +940,7 @@ async function sincronizarFilaDoUsuario(
     console.error("[Offline Sync] Error parsing offline updates queue:", e);
     return false;
   } finally {
+    concluida = true;
     desmarcar();
   }
 }
@@ -2310,23 +2402,19 @@ export function useProducts({
         }
 
         try {
-          if (optimisticProduct) {
-            versaoDaLista++;
-            cachedAdminProducts = (cachedAdminProducts || []).map((p) =>
-              p.id === id ? optimisticProduct : p,
-            );
-            setLocalProducts((prev) =>
-              prev.map((p) => (p.id === id ? optimisticProduct : p)),
-            );
-          }
-
           // A fila lida e reescrita é a do USUÁRIO que grava: juntar as
           // alterações do mesmo produto acontece dentro dela, e o que outro
           // usuário deixou pendente nem é lido (não vaza para este item).
-          const queueStr = localStorage.getItem(chaveDaFila) || "[]";
-          const queue = JSON.parse(queueStr);
-          const cleanQueue = queue.filter((item: any) => item.id !== id);
-          const existingItem = queue.find((item: any) => item.id === id);
+          // Valida e grava no storage ANTES da mutação otimista: se a fila
+          // estiver corrompida ou a cota estourar, a tela não mente que salvou
+          // e não cai no caminho online estando sem rede.
+          const queueStr = localStorage.getItem(chaveDaFila);
+          const queue = queueStr === null ? [] : JSON.parse(queueStr);
+          if (!Array.isArray(queue)) {
+            throw new Error("Fila offline de produtos inválida.");
+          }
+          const cleanQueue = queue.filter((item: any) => item?.id !== id);
+          const existingItem = queue.find((item: any) => item?.id === id);
           const mergedUpdates = existingItem
             ? { ...existingItem.updates, ...updates }
             : updates;
@@ -2354,6 +2442,16 @@ export function useProducts({
           });
           localStorage.setItem(chaveDaFila, JSON.stringify(cleanQueue));
 
+          if (optimisticProduct) {
+            versaoDaLista++;
+            cachedAdminProducts = (cachedAdminProducts || []).map((p) =>
+              p.id === id ? optimisticProduct : p,
+            );
+            setLocalProducts((prev) =>
+              prev.map((p) => (p.id === id ? optimisticProduct : p)),
+            );
+          }
+
           toast.info("Alteração guardada offline.", {
             description:
               "Será sincronizada com o servidor quando reestabelecer conexão.",
@@ -2362,6 +2460,10 @@ export function useProducts({
           return optimisticProduct;
         } catch (err) {
           console.error("[useProducts] Error queuing offline update:", err);
+          toast.error(
+            "Não foi possível guardar a alteração offline neste aparelho. Tente novamente com conexão.",
+          );
+          return undefined;
         }
       }
 

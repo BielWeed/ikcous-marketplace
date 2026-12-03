@@ -268,32 +268,81 @@ describe("fila offline de pedidos — trava entre abas", () => {
     expect(localStorage.getItem(CHAVE)).toBeNull();
   });
 
-  it("passada travada de vez (RPC que nunca responde): o lock vence em 2 minutos e outra aba envia", async () => {
+  it("RPC única travada estoura o prazo da RPC (15 s) e libera o lock antes dos 2 minutos", async () => {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.spyOn(console, "error").mockImplementation(() => {});
     const locks = instalarLocksFalsos();
     const abaA = await abrirAba();
     const abaB = await abrirAba();
     guardarAvanco();
     servidor.travarRpc = true;
-    void abaA(DONO); // rede de socket meio aberto: a RPC nunca volta
+    const passadaA = abaA(DONO);
     await vi.advanceTimersByTimeAsync(0);
     expect(locks.presos.size).toBe(1);
     expect(servidor.rpcs).toHaveLength(1);
 
-    // Dentro do prazo a outra aba continua sem poder, e sem avisar.
-    await vi.advanceTimersByTimeAsync(60_000);
+    // Antes do prazo da RPC (15 s) a outra aba continua sem poder, sem avisar.
+    await vi.advanceTimersByTimeAsync(10_000);
     expect(await abaB(DONO)).toBe(false);
     expect(servidor.rpcs).toHaveLength(1);
     expect(toast.info).not.toHaveBeenCalled();
 
-    // Passado o prazo o lock é solto, sem timer sobrando, e a outra aba envia.
-    servidor.travarRpc = false;
-    await vi.advanceTimersByTimeAsync(61_000);
+    // Aos 15 s a RPC estoura, solta o lock sem timer sobrando, e a outra aba envia.
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await passadaA).toBe(false);
     expect(locks.presos.size).toBe(0);
     expect(vi.getTimerCount()).toBe(0);
+    servidor.travarRpc = false;
     expect(await abaB(DONO)).toBe(true);
     expect(servidor.rpcs).toHaveLength(2);
     expect(servidor.status).toBe("processing");
+    expect(localStorage.getItem(CHAVE)).toBeNull();
+  });
+
+  it("passada longa travada além de 2 minutos: o lock vence em 2 minutos, outra aba envia e a antiga não ressuscita a fila", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const locks = instalarLocksFalsos();
+    const abaA = await abrirAba();
+    const abaB = await abrirAba();
+    // 10 itens × 15 s de prazo por RPC = 150 s (> 120 s do lock).
+    localStorage.setItem(
+      CHAVE,
+      JSON.stringify(
+        Array.from({ length: 10 }, (_, i) => ({
+          orderId: `pedido-${i + 1}`,
+          status: "processing",
+          statusEsperado: "pending",
+          timestamp: Date.now(),
+        })),
+      ),
+    );
+    servidor.travarRpc = true;
+    const passadaA = abaA(DONO);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(locks.presos.size).toBe(1);
+    expect(servidor.rpcs).toHaveLength(1);
+
+    // Dentro dos 2 minutos a outra aba continua sem poder, e sem avisar.
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(locks.presos.size).toBe(1);
+    expect(await abaB(DONO)).toBe(false);
+    expect(toast.info).not.toHaveBeenCalled();
+
+    // Passado o prazo de 2 minutos o lock é solto e a outra aba assume e envia.
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(locks.presos.size).toBe(0);
+    servidor.travarRpc = false;
+    guardarAvanco();
+    expect(await abaB(DONO)).toBe(true);
+    expect(servidor.status).toBe("processing");
+    expect(localStorage.getItem(CHAVE)).toBeNull();
+
+    // O timer da última RPC em voo da abaA encerra sem timers sobrando e sem
+    // reescrever o storage já esvaziado pela abaB.
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(await passadaA).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
     expect(localStorage.getItem(CHAVE)).toBeNull();
   });
 
