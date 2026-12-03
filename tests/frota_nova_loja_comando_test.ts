@@ -6344,6 +6344,7 @@ Deno.test("executarPasso (node real): criar-dona sem deps.lerEntrada lê 2 linha
       { passo: "criar-dona", slug: "loja-nova", aplicar: true },
       {
         cofre: criarCofreMemoria(),
+        cofreDoBanco: criarCofreMemoria(),
         estado,
         lojasBrutas: () => (${JSON.stringify(LOJAS_BRUTAS)}),
         canaisBrutos: () => ({
@@ -6486,6 +6487,7 @@ Deno.test("executarPasso (node real): exceção após leitura fecha o leitor no 
       },
       {
         cofre: cofreQueFalha,
+        cofreDoBanco: cofreQueFalha,
         estado,
         saida: { out: () => {}, err: () => {} },
       },
