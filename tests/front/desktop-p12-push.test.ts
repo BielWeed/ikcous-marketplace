@@ -68,13 +68,16 @@ describe("P12 — campanhas push no computador", () => {
     // descarte no unmount), throttle de 1500ms em remedirAoVoltar, e botao "Mudar para todos
     // os clientes" desabilitado durante loading; as 214 classes ficam iguais. O mesmo metodo
     // reproduz o hash anterior 5baf3c6a… na base 5b6a50786.
+    // Trem 16 / T33-A (03/12/2026): fatiamento do envio de push em lotes seguros (<= 200 tokens
+    // e <= 180 KB UTF-8) e validacao de UUID do destinatario; so logica de envio, as 214 classes
+    // permanecem identicas. O mesmo metodo reproduz o hash anterior 683008ce… na base cc3adfd9c.
     const semComputador = fonte
       .replace(/\s+\b(?:lg|xl|2xl):[^\s"'\x60]+/g, "")
       .replace(/\s+/g, " ")
       .trim();
     expect(fonte.match(/\bclassName=/g)).toHaveLength(214);
     expect(createHash("sha256").update(semComputador).digest("hex")).toBe(
-      "683008ce7db86cc3f3decc21d3a87b20fa1c2d996417c2dc8969ce8b13f7c558",
+      "cd2e4081c69f7c7f898cfa5b1f84f41c0926fe21f04989ad4edbeb0e3f8c45e2",
     );
   });
 
