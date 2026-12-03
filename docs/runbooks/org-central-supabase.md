@@ -80,10 +80,9 @@ O slug não mudou com o nome: continua `vtwznprwuptaquiysenb`.
    - **Deu certo se:** o time mostra "Pro" e o projeto `ickous-marketplace` continua na lista.
    - **Se aparecer diferente:** se a tela mandar **criar um time novo** ou mover o projeto,
      **pare**. Mover o projeto troca o id dele, e isso quebra o inventário da frota.
-5. **O slug da organização (eu) — feito em 01/12/2026.** O slug `vtwznprwuptaquiysenb` está
-   gravado em `scripts/frota/org-central.json` (passo 7 do plano). Enquanto esse PR não entra na
-   base, o `criar-projeto` e o `medir-token-da-org.yml` da base continuam respondendo que a
-   organização ainda não existe.
+5. **O slug da organização (eu) — feito em 01/12/2026.** O slug `vtwznprwuptaquiysenb` já está
+   gravado em `scripts/frota/org-central.json` na base (passo 7 do plano), então o `criar-projeto` e
+   o `medir-token-da-org.yml` da base já reconhecem a organização central.
 6. **A autorização (você, uma vez) — próximo passo, o 8 do plano.** O OAuth App tem de ter
    **escrita** (o da prova anterior era só leitura). É o `autorizar` do
    [ligar-loja-nova.md](ligar-loja-nova.md#autorizar--a-autorização-da-organização-no-terminal-do-dono):

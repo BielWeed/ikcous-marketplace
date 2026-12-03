@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import {
   type ReactNode,
+  useCallback,
   useEffect,
   useId,
   useMemo,
@@ -26,6 +27,7 @@ import {
   PecaEntregueNaTroca,
   type PecaEscolhidaNaTroca,
 } from "@/components/admin/devolucoes/PecaEntregueNaTroca";
+import { RascunhosBufferizados } from "@/components/admin/rascunhos-bufferizados";
 import { Switch } from "@/components/ui/switch";
 import type { FichaDaDevolucao } from "@/hooks/useDevolucoesAdmin";
 import { useRotulosDasVariacoes } from "@/hooks/useRotulosDasVariacoes";
@@ -57,6 +59,8 @@ import type {
   ItemDevolvido,
   ResolucaoDevolucao,
 } from "@/types/devolucao";
+
+import { FolhaDaOrigemDoReembolso } from "./FolhaDaOrigemDoReembolso";
 
 type Modo = "aprovar" | "recusar" | "concluir" | "reprovar" | null;
 
@@ -289,6 +293,9 @@ export function AcoesDaDevolucao({
   const [valorDigitado, setValorDigitado] = useState<string | null>(null);
   const valor = valorDigitado ?? valorPadrao;
   const [observacao, setObservacao] = useState("");
+  const [conclusaoPorFora, setConclusaoPorFora] = useState<
+    Parameters<FichaDaDevolucao["concluir"]>[0] | null
+  >(null);
   // Na troca, as peças que a loja entrega (saem do estoque ao concluir, 20261683000000).
   const [pecasEntregues, setPecasEntregues] = useState<
     readonly PecaEscolhidaNaTroca[]
@@ -316,6 +323,18 @@ export function AcoesDaDevolucao({
   const marcarRecebidaRef = useRef<HTMLButtonElement>(null);
   const devolverFoco = useRef<"etiqueta" | "recebida" | null>(null);
   const [rodadaDoFoco, setRodadaDoFoco] = useState(0);
+  const camposBufferizadosRef = useRef(new Set<string>());
+  const [temRascunhoBufferizado, setTemRascunhoBufferizado] = useState(false);
+  const informarRascunho = useCallback((campo: string, pendente: boolean) => {
+    const campos = camposBufferizadosRef.current;
+    const havia = campos.size > 0;
+    if (pendente) campos.add(campo);
+    else campos.delete(campo);
+    const agora = campos.size > 0;
+    if (havia !== agora) {
+      setTemRascunhoBufferizado(agora);
+    }
+  }, []);
   const ocupado = ficha.emVoo !== null;
 
   function cancelarConfirmacao() {
@@ -352,6 +371,7 @@ export function AcoesDaDevolucao({
   }, [confirmando, ocupado, rodadaDoFoco]);
 
   const sujo =
+    temRascunhoBufferizado ||
     mensagem.trim() !== "" ||
     coletaEm !== "" ||
     motivo.trim() !== "" ||
@@ -534,14 +554,7 @@ export function AcoesDaDevolucao({
       setErro("Escolha a peça que a cliente leva na troca.");
       return;
     }
-    if (resolucao === "reembolso") {
-      const texto = pagoPeloApp(detalhe)
-        ? `Devolver ${formatarReais(valorNumero)} ao cliente pelo Mercado Pago? O dinheiro sai da sua conta do Mercado Pago e não dá para desfazer. Se o pagamento tiver mais de 180 dias, o Mercado Pago não devolve: o app só registra e você devolve em mãos ou por PIX.`
-        : `Registrar o reembolso de ${formatarReais(valorNumero)}? Este pedido não foi pago pelo app: você devolve o dinheiro ao cliente em mãos ou por PIX.`;
-      if (!globalThis.confirm(texto)) return;
-    }
-    setErro(null);
-    await ficha.concluir({
+    const conclusao = {
       resolucao,
       itens: itens.map((i) => ({
         item_id: i.item_id,
@@ -561,7 +574,21 @@ export function AcoesDaDevolucao({
             })),
           }
         : {}),
-    });
+    };
+    if (resolucao === "reembolso") {
+      const peloApp = pagoPeloApp(detalhe);
+      if (detalhe.pedido && !peloApp) {
+        setErro(null);
+        setConclusaoPorFora(conclusao);
+        return;
+      }
+      const texto = peloApp
+        ? `Devolver ${formatarReais(valorNumero)} ao cliente pelo Mercado Pago? O dinheiro sai da sua conta do Mercado Pago e não dá para desfazer. Se o pagamento tiver mais de 180 dias, o Mercado Pago não devolve: o app só registra e você devolve em mãos ou por PIX.`
+        : `Registrar o reembolso de ${formatarReais(valorNumero)}? Confira a forma de devolução do dinheiro antes de confirmar.`;
+      if (!globalThis.confirm(texto)) return;
+    }
+    setErro(null);
+    await ficha.concluir(conclusao);
   }
 
   async function liberarVinculoPreso() {
@@ -582,611 +609,629 @@ export function AcoesDaDevolucao({
     ficha.emVoo === qual ? <Loader2 className="size-4 animate-spin" /> : null;
 
   return (
-    <section
-      data-testid="acoes-devolucao"
-      className="space-y-4 rounded-2xl border border-admin-gold/20 bg-zinc-950/40 p-4 shadow-2xl backdrop-blur-2xl sm:p-6"
-    >
-      <h3 className="text-[11px] font-black uppercase tracking-[0.2em] text-admin-gold">
-        Próximo passo
-      </h3>
+    <RascunhosBufferizados.Provider value={informarRascunho}>
+      <section
+        data-testid="acoes-devolucao"
+        className="space-y-4 rounded-2xl border border-admin-gold/20 bg-zinc-950/40 p-4 shadow-2xl backdrop-blur-2xl sm:p-6"
+      >
+        <h3 className="text-[11px] font-black uppercase tracking-[0.2em] text-admin-gold">
+          Próximo passo
+        </h3>
 
-      {detalhe.status === "solicitada" && (
-        <>
-          <p className="text-xs leading-relaxed text-zinc-400">
-            O cliente espera a sua resposta. Aprovar envia as instruções; a
-            recusa precisa de motivo — ele fica registrado e o cliente vê.
-          </p>
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              aria-pressed={modo === "aprovar"}
-              onClick={() => escolherModo("aprovar")}
-              className={cn(
-                BOTAO_SECUNDARIO,
-                modo === "aprovar" &&
-                  "border-solid border-foreground text-foreground",
-              )}
-            >
-              <Check className="size-4" />
-              Aprovar
-            </button>
-            <button
-              type="button"
-              aria-pressed={modo === "recusar"}
-              onClick={() => escolherModo("recusar")}
-              className={cn(
-                BOTAO_PERIGO,
-                modo === "recusar" && "border-red-400/60",
-              )}
-            >
-              <X className="size-4" />
-              Recusar
-            </button>
-          </div>
+        {detalhe.status === "solicitada" && (
+          <>
+            <p className="text-xs leading-relaxed text-zinc-400">
+              O cliente espera a sua resposta. Aprovar envia as instruções; a
+              recusa precisa de motivo — ele fica registrado e o cliente vê.
+            </p>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                aria-pressed={modo === "aprovar"}
+                onClick={() => escolherModo("aprovar")}
+                className={cn(
+                  BOTAO_SECUNDARIO,
+                  modo === "aprovar" &&
+                    "border-solid border-foreground text-foreground",
+                )}
+              >
+                <Check className="size-4" />
+                Aprovar
+              </button>
+              <button
+                type="button"
+                aria-pressed={modo === "recusar"}
+                onClick={() => escolherModo("recusar")}
+                className={cn(
+                  BOTAO_PERIGO,
+                  modo === "recusar" && "border-red-400/60",
+                )}
+              >
+                <X className="size-4" />
+                Recusar
+              </button>
+            </div>
 
-          {modo === "aprovar" && (
-            <div className="space-y-3">
-              <div>
-                <label htmlFor="devolucao-mensagem" className={ROTULO}>
-                  Instruções para o cliente (opcional)
-                </label>
-                <LocalBufferedTextarea
-                  id="devolucao-mensagem"
-                  value={mensagem}
-                  onFlush={setMensagem}
-                  maxLength={1000}
-                  rows={3}
-                  placeholder="Ex.: embale com a etiqueta e traga a nota fiscal."
-                  className={CAMPO}
-                />
-              </div>
-              {detalhe.metodo_retorno === "coleta" && (
+            {modo === "aprovar" && (
+              <div className="space-y-3">
                 <div>
-                  <label htmlFor="devolucao-coleta" className={ROTULO}>
-                    Dia e hora da coleta (horário de Brasília)
+                  <label htmlFor="devolucao-mensagem" className={ROTULO}>
+                    Instruções para o cliente (opcional)
                   </label>
-                  <LocalBufferedInput
-                    id="devolucao-coleta"
-                    type="datetime-local"
-                    value={coletaEm}
-                    onFlush={setColetaEm}
-                    className={cn(CAMPO, "h-11 py-0")}
+                  <LocalBufferedTextarea
+                    id="devolucao-mensagem"
+                    value={mensagem}
+                    onFlush={setMensagem}
+                    maxLength={1000}
+                    rows={3}
+                    placeholder="Ex.: embale com a etiqueta e traga a nota fiscal."
+                    className={CAMPO}
                   />
                 </div>
-              )}
-              <button
-                type="button"
-                disabled={ocupado}
-                onClick={() => void aprovar()}
-                className={cn(BOTAO_PRINCIPAL, "w-full")}
-              >
-                {girando("decidir")}
-                Confirmar aprovação
-              </button>
-            </div>
-          )}
-
-          {modo === "recusar" && (
-            <div className="space-y-3">
-              <div>
-                <label htmlFor="devolucao-recusa" className={ROTULO}>
-                  Motivo da recusa (o cliente vê)
-                </label>
-                <LocalBufferedTextarea
-                  id="devolucao-recusa"
-                  value={motivo}
-                  onFlush={setMotivo}
-                  maxLength={1000}
-                  rows={3}
-                  placeholder="Ex.: o produto foi personalizado sob encomenda."
-                  className={CAMPO}
-                />
+                {detalhe.metodo_retorno === "coleta" && (
+                  <div>
+                    <label htmlFor="devolucao-coleta" className={ROTULO}>
+                      Dia e hora da coleta (horário de Brasília)
+                    </label>
+                    <LocalBufferedInput
+                      id="devolucao-coleta"
+                      type="datetime-local"
+                      value={coletaEm}
+                      onFlush={setColetaEm}
+                      className={cn(CAMPO, "h-11 py-0")}
+                    />
+                  </div>
+                )}
+                <button
+                  type="button"
+                  disabled={ocupado}
+                  onClick={() => void aprovar()}
+                  className={cn(BOTAO_PRINCIPAL, "w-full")}
+                >
+                  {girando("decidir")}
+                  Confirmar aprovação
+                </button>
               </div>
-              <button
-                type="button"
-                disabled={ocupado}
-                onClick={() => void recusar()}
-                className={cn(BOTAO_PERIGO, "w-full")}
-              >
-                {girando("decidir")}
-                Recusar devolução
-              </button>
-            </div>
-          )}
-        </>
-      )}
+            )}
 
-      {(detalhe.status === "aprovada" || detalhe.status === "em_transito") && (
-        <div className="space-y-3">
-          {acoes.includes("gerar_etiqueta") && (
-            <div className="space-y-2 rounded-xl border border-admin-border bg-zinc-950/40 p-3">
-              <p className="text-xs leading-relaxed text-zinc-400">
-                {detalhe.codigo_postagem
-                  ? // Achado A2: código já existe, só falta a DC-e (R6) — a
-                    // edge trata este caminho sem cobrar de novo.
-                    "O código de postagem já saiu, mas a declaração de conteúdo (DC-e) não veio do Melhor Envio ainda. Busque de novo: não gera compra nova."
-                  : "O pedido saiu por etiqueta do Melhor Envio: gere o código de postagem reversa. O cliente leva o pacote a uma agência dos Correios com ele."}
-              </p>
-              {confirmando === "etiqueta" ? (
+            {modo === "recusar" && (
+              <div className="space-y-3">
+                <div>
+                  <label htmlFor="devolucao-recusa" className={ROTULO}>
+                    Motivo da recusa (o cliente vê)
+                  </label>
+                  <LocalBufferedTextarea
+                    id="devolucao-recusa"
+                    value={motivo}
+                    onFlush={setMotivo}
+                    maxLength={1000}
+                    rows={3}
+                    placeholder="Ex.: o produto foi personalizado sob encomenda."
+                    className={CAMPO}
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={ocupado}
+                  onClick={() => void recusar()}
+                  className={cn(BOTAO_PERIGO, "w-full")}
+                >
+                  {girando("decidir")}
+                  Recusar devolução
+                </button>
+              </div>
+            )}
+          </>
+        )}
+
+        {(detalhe.status === "aprovada" ||
+          detalhe.status === "em_transito") && (
+          <div className="space-y-3">
+            {acoes.includes("gerar_etiqueta") && (
+              <div className="space-y-2 rounded-xl border border-admin-border bg-zinc-950/40 p-3">
+                <p className="text-xs leading-relaxed text-zinc-400">
+                  {detalhe.codigo_postagem
+                    ? // Achado A2: código já existe, só falta a DC-e (R6) — a
+                      // edge trata este caminho sem cobrar de novo.
+                      "O código de postagem já saiu, mas a declaração de conteúdo (DC-e) não veio do Melhor Envio ainda. Busque de novo: não gera compra nova."
+                    : "O pedido saiu por etiqueta do Melhor Envio: gere o código de postagem reversa. O cliente leva o pacote a uma agência dos Correios com ele."}
+                </p>
+                {confirmando === "etiqueta" ? (
+                  <ConfirmacaoDaAcao
+                    testId="confirmar-etiqueta-reversa"
+                    aviso="A etiqueta é comprada com o saldo da SUA conta no Melhor Envio."
+                    rotuloConfirmar="Confirmar e gerar"
+                    ocupado={ocupado}
+                    carregando={girando("etiqueta")}
+                    onConfirmar={() =>
+                      void confirmarAcao(ficha.gerarEtiquetaReversa)
+                    }
+                    onCancelar={cancelarConfirmacao}
+                  />
+                ) : (
+                  <button
+                    ref={detalhe.codigo_postagem ? undefined : gerarCodigoRef}
+                    type="button"
+                    disabled={ocupado}
+                    onClick={() => {
+                      // Só quem COMPRA pede confirmação: com o código já gravado
+                      // o botão apenas busca a DC-e e "não gera compra nova".
+                      if (detalhe.codigo_postagem) {
+                        void ficha.gerarEtiquetaReversa();
+                      } else {
+                        setConfirmando("etiqueta");
+                      }
+                    }}
+                    className={cn(BOTAO_PRINCIPAL, "w-full")}
+                  >
+                    {girando("etiqueta") ?? <Tag className="size-4" />}
+                    {detalhe.codigo_postagem
+                      ? "Buscar DC-e / conferir código"
+                      : "Gerar código de postagem"}
+                  </button>
+                )}
+                {/* A recusa fica aqui até a próxima tentativa: o toast some
+                  enquanto a lojista confere o carrinho do Melhor Envio. */}
+                {ficha.avisoDaEtiqueta && (
+                  <div
+                    role="alert"
+                    data-testid="aviso-da-etiqueta-reversa"
+                    className="space-y-1"
+                  >
+                    <p className="flex items-start gap-2 text-xs font-bold leading-relaxed text-red-300">
+                      <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+                      {ficha.avisoDaEtiqueta.titulo}
+                    </p>
+                    {ficha.avisoDaEtiqueta.detalhe && (
+                      <p className="break-words pl-5 text-[11px] leading-relaxed text-zinc-400">
+                        Detalhe do Melhor Envio: {ficha.avisoDaEtiqueta.detalhe}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {acoes.includes("marcar_em_transito") && (
+              <div className="space-y-2">
+                <label htmlFor="devolucao-rastreio" className={ROTULO}>
+                  Código de rastreio (opcional)
+                </label>
+                <div className="flex gap-2">
+                  <div className="min-w-0 flex-1">
+                    <LocalBufferedInput
+                      id="devolucao-rastreio"
+                      value={codigo}
+                      onFlush={(v) => {
+                        // Sair do campo sem mexer devolve o padrão (não "trava"
+                        // o vazio): o código gerado depois ainda preenche.
+                        const digitado = v.toUpperCase();
+                        setCodigoDigitado(
+                          digitado === codigoPadrao ? null : digitado,
+                        );
+                      }}
+                      maxLength={40}
+                      autoComplete="off"
+                      placeholder="AB123456789BR"
+                      className={cn(CAMPO, "h-11 py-0 font-mono uppercase")}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    disabled={ocupado}
+                    onClick={() => void ficha.marcarEmTransito(codigo)}
+                    className={cn(BOTAO_SECUNDARIO, "shrink-0")}
+                  >
+                    {girando("registrar") ?? <Truck className="size-4" />}
+                    Marcar a caminho
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {acoes.includes("marcar_recebida") &&
+              (confirmando === "recebida" ? (
                 <ConfirmacaoDaAcao
-                  testId="confirmar-etiqueta-reversa"
-                  aviso="A etiqueta é comprada com o saldo da SUA conta no Melhor Envio."
-                  rotuloConfirmar="Confirmar e gerar"
+                  testId="confirmar-recebida"
+                  aviso="Confirma que o produto já chegou na loja? Depois disso a devolução vai para a conferência dos itens e não volta para “a caminho”."
+                  rotuloConfirmar="Confirmar recebimento"
                   ocupado={ocupado}
-                  carregando={girando("etiqueta")}
-                  onConfirmar={() =>
-                    void confirmarAcao(ficha.gerarEtiquetaReversa)
-                  }
+                  carregando={girando("registrar")}
+                  onConfirmar={() => void confirmarAcao(ficha.marcarRecebida)}
                   onCancelar={cancelarConfirmacao}
                 />
               ) : (
                 <button
-                  ref={detalhe.codigo_postagem ? undefined : gerarCodigoRef}
+                  ref={marcarRecebidaRef}
                   type="button"
                   disabled={ocupado}
-                  onClick={() => {
-                    // Só quem COMPRA pede confirmação: com o código já gravado
-                    // o botão apenas busca a DC-e e "não gera compra nova".
-                    if (detalhe.codigo_postagem) {
-                      void ficha.gerarEtiquetaReversa();
-                    } else {
-                      setConfirmando("etiqueta");
-                    }
-                  }}
+                  onClick={() => setConfirmando("recebida")}
                   className={cn(BOTAO_PRINCIPAL, "w-full")}
                 >
-                  {girando("etiqueta") ?? <Tag className="size-4" />}
-                  {detalhe.codigo_postagem
-                    ? "Buscar DC-e / conferir código"
-                    : "Gerar código de postagem"}
+                  {girando("registrar") ?? <PackageCheck className="size-4" />}
+                  Marcar como recebida
                 </button>
-              )}
-              {/* A recusa fica aqui até a próxima tentativa: o toast some
-                  enquanto a lojista confere o carrinho do Melhor Envio. */}
-              {ficha.avisoDaEtiqueta && (
-                <div
-                  role="alert"
-                  data-testid="aviso-da-etiqueta-reversa"
-                  className="space-y-1"
-                >
-                  <p className="flex items-start gap-2 text-xs font-bold leading-relaxed text-red-300">
-                    <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
-                    {ficha.avisoDaEtiqueta.titulo}
+              ))}
+          </div>
+        )}
+
+        {podeLiberarVinculoReverso(detalhe) && (
+          <div
+            data-testid="liberar-vinculo-reverso"
+            className="space-y-3 rounded-xl border border-amber-500/30 bg-amber-500/5 p-3"
+          >
+            <p className="text-xs leading-relaxed text-zinc-300">
+              O vínculo desta devolução com o envio reverso no Melhor Envio (id{" "}
+              <span className="font-mono text-amber-300">
+                {detalhe.me_reverse_id}
+              </span>
+              ) está preso sem código de postagem — o cliente não consegue
+              cancelar sozinho enquanto isso durar.
+            </p>
+            <p className="text-xs font-bold leading-relaxed text-amber-200">
+              Antes de liberar: abra "Meus envios" na conta do Melhor Envio da
+              loja e procure esse id.{" "}
+              <span className="font-black">
+                Se ele aparecer como PAGO, NÃO libere aqui
+              </span>{" "}
+              — cancele o envio direto no Melhor Envio. Soltar um vínculo que já
+              foi pago pode abrir uma SEGUNDA compra na próxima vez que o código
+              for gerado; a checagem em "Meus envios" é a única proteção (a RPC
+              também recusa sozinha se o pagamento já tiver sido confirmado, mas
+              nem sempre há esse marcador gravado).
+            </p>
+            <label className="flex min-h-11 items-start gap-2 text-[11px] font-bold text-zinc-300">
+              <input
+                type="checkbox"
+                checked={confirmado}
+                onChange={(e) =>
+                  setConfirmadoPara(
+                    e.target.checked ? detalhe.me_reverse_id : null,
+                  )
+                }
+                className="mt-0.5 size-5 shrink-0 accent-foreground"
+              />
+              Conferi em Meus envios que este envio NÃO foi pago.
+            </label>
+            <button
+              type="button"
+              disabled={ocupado || !confirmado}
+              onClick={() => void liberarVinculoPreso()}
+              className={cn(BOTAO_SECUNDARIO, "w-full")}
+            >
+              {girando("liberar_vinculo") ?? <Unlock className="size-4" />}
+              Liberar vínculo preso
+            </button>
+          </div>
+        )}
+
+        {detalhe.status === "recebida" && (
+          <>
+            <p className="text-xs leading-relaxed text-zinc-400">
+              Confira cada item. O que voltou em condição de venda pode voltar
+              ao estoque; a resolução fecha a devolução.
+            </p>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                aria-pressed={modo === "concluir"}
+                onClick={() => escolherModo("concluir")}
+                className={cn(
+                  BOTAO_SECUNDARIO,
+                  modo === "concluir" &&
+                    "border-solid border-foreground text-foreground",
+                )}
+              >
+                <Check className="size-4" />
+                Concluir
+              </button>
+              <button
+                type="button"
+                aria-pressed={modo === "reprovar"}
+                onClick={() => escolherModo("reprovar")}
+                className={cn(
+                  BOTAO_PERIGO,
+                  modo === "reprovar" && "border-red-400/60",
+                )}
+              >
+                <X className="size-4" />
+                Reprovar
+              </button>
+            </div>
+
+            {modo === "concluir" && (
+              <div className="space-y-4" data-testid="form-concluir">
+                {detalhe.itens.map((item) => {
+                  const i = inspecao.get(item.id);
+                  return (
+                    <div
+                      key={item.id}
+                      className="space-y-2 rounded-xl border border-admin-border bg-zinc-950/40 p-3"
+                    >
+                      <p className="truncate text-xs font-bold text-white">
+                        {item.quantidade}× {item.product_name || "Produto"}
+                      </p>
+                      {item.variant_id &&
+                        rotulosDasVariacoes[
+                          item.order_item_id || item.variant_id
+                        ] && (
+                          <p
+                            data-testid="variacao-do-item-a-conferir"
+                            className="break-words text-[11px] text-zinc-400"
+                          >
+                            {
+                              rotulosDasVariacoes[
+                                item.order_item_id || item.variant_id
+                              ]
+                            }
+                          </p>
+                        )}
+                      <div
+                        role="group"
+                        aria-label={`Condição de ${nomeComVariacao(item, rotulosDasVariacoes, "item")}`}
+                        className="grid grid-cols-2 gap-1.5 sm:grid-cols-4"
+                      >
+                        {CONDICOES.map((c) => (
+                          <button
+                            key={c}
+                            type="button"
+                            aria-pressed={i?.condicao === c}
+                            onClick={() => mudarCondicao(item.id, c)}
+                            className={cn(
+                              "min-h-11 rounded-lg border px-2 text-[11px] font-bold transition-colors",
+                              i?.condicao === c
+                                ? "border-solid border-foreground bg-admin-hover text-foreground"
+                                : "border-admin-border text-zinc-400 hover:text-white",
+                            )}
+                          >
+                            {rotuloCondicao(c)}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="flex min-h-11 items-center justify-between gap-3">
+                        <label
+                          htmlFor={`${idDoReestoque}-${item.id}`}
+                          className="flex min-h-11 flex-1 cursor-pointer items-center text-[11px] text-zinc-400"
+                        >
+                          Voltar ao estoque
+                          {item.reestocado_em
+                            ? esperaTamanho?.(item)
+                              ? ` (${TEXTO_ITEM_ESPERANDO_TAMANHO})`
+                              : " (já voltou)"
+                            : ""}
+                        </label>
+                        <Switch
+                          id={`${idDoReestoque}-${item.id}`}
+                          checked={!!i?.reestocar && i?.condicao !== "ausente"}
+                          disabled={!i?.condicao || i.condicao === "ausente"}
+                          aria-label={`Voltar ${nomeComVariacao(item, rotulosDasVariacoes, "item")} ao estoque`}
+                          onCheckedChange={(v) => mudarReestoque(item.id, v)}
+                          className={CHAVE_DO_PAINEL}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+
+                <fieldset>
+                  <legend className={ROTULO}>Resolução</legend>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {resolucoes.map((r) => (
+                      <button
+                        key={r}
+                        type="button"
+                        aria-pressed={resolucao === r}
+                        onClick={() => {
+                          setErro(null);
+                          setResolucao(r);
+                        }}
+                        className={cn(
+                          "min-h-11 rounded-lg border px-2 text-[11px] font-bold transition-colors",
+                          resolucao === r
+                            ? "border-solid border-foreground bg-admin-hover text-foreground"
+                            : "border-admin-border text-zinc-400 hover:text-white",
+                        )}
+                      >
+                        {rotuloResolucao(r)}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="mt-1.5 text-[11px] text-zinc-500">
+                    O cliente pediu:{" "}
+                    {rotuloResolucao(detalhe.resolucao_desejada)}
                   </p>
-                  {ficha.avisoDaEtiqueta.detalhe && (
-                    <p className="break-words pl-5 text-[11px] leading-relaxed text-zinc-400">
-                      Detalhe do Melhor Envio: {ficha.avisoDaEtiqueta.detalhe}
+                  {resolucao === "vale" && (
+                    <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-500">
+                      Ao concluir, crie o vale (um cupom, por exemplo) e mande
+                      ao cliente. O app não cria sozinho.
                     </p>
                   )}
-                </div>
-              )}
-            </div>
-          )}
+                </fieldset>
 
-          {acoes.includes("marcar_em_transito") && (
-            <div className="space-y-2">
-              <label htmlFor="devolucao-rastreio" className={ROTULO}>
-                Código de rastreio (opcional)
-              </label>
-              <div className="flex gap-2">
-                <div className="min-w-0 flex-1">
-                  <LocalBufferedInput
-                    id="devolucao-rastreio"
-                    value={codigo}
-                    onFlush={(v) => {
-                      // Sair do campo sem mexer devolve o padrão (não "trava"
-                      // o vazio): o código gerado depois ainda preenche.
-                      const digitado = v.toUpperCase();
-                      setCodigoDigitado(
-                        digitado === codigoPadrao ? null : digitado,
-                      );
-                    }}
-                    maxLength={40}
-                    autoComplete="off"
-                    placeholder="AB123456789BR"
-                    className={cn(CAMPO, "h-11 py-0 font-mono uppercase")}
+                {resolucao === "troca" &&
+                  (nenhumaPecaVoltou ? (
+                    <p
+                      id={idDaTrocaSemPeca}
+                      data-testid="troca-sem-peca-que-voltou"
+                      className="flex items-start gap-2 text-xs font-medium leading-snug text-amber-400"
+                    >
+                      <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+                      {TROCA_SEM_PECA_QUE_VOLTOU}
+                    </p>
+                  ) : (
+                    <div className="space-y-1.5">
+                      <RascunhosBufferizados.Provider value={null}>
+                        <PecaEntregueNaTroca
+                          itens={itensQueVoltaram}
+                          valorDevolvido={
+                            (centavosDosItens - centavosAusentes) / 100
+                          }
+                          escolhidas={pecasEntregues}
+                          onEscolher={(pecas) => {
+                            setErro(null);
+                            setPecasEntregues(pecas);
+                          }}
+                          ocupado={ocupado}
+                        />
+                      </RascunhosBufferizados.Provider>
+                      {avisoDosItensForaDoValor(true)}
+                    </div>
+                  ))}
+
+                {/* Vale: sem campo (o app não emite o vale), mas com o número
+                  para o cupom — a MESMA conta do reembolso sugerido: desconta
+                  o "Não veio", soma o frete de ida só se tudo voltou e para no
+                  saldo do pedido. */}
+                {resolucao === "vale" && (
+                  <div className="space-y-1.5">
+                    <p
+                      data-testid="valor-sugerido-do-vale"
+                      className="text-[11px] leading-relaxed text-zinc-500"
+                    >
+                      <span className="font-bold text-white">
+                        Valor sugerido do vale:{" "}
+                        <span className="tabular-nums">
+                          {formatarReais(Number(valorPadrao))}
+                        </span>
+                      </span>
+                      {!limitadoAoSaldo &&
+                        freteIncluido > 0 &&
+                        ` (itens + frete de ida ${formatarReais(freteIncluido / 100)})`}
+                      .
+                      {limitadoAoSaldo &&
+                        ` O valor sugerido é o que ainda pode ser devolvido deste pedido (${formatarReais(disponivel ?? 0)}).`}
+                    </p>
+                    {avisoDosItensForaDoValor(false)}
+                  </div>
+                )}
+
+                {resolucao === "reembolso" && (
+                  <div className="space-y-1.5">
+                    <label htmlFor="devolucao-valor" className={ROTULO}>
+                      Valor do reembolso
+                    </label>
+                    <LocalBufferedInput
+                      id="devolucao-valor"
+                      mask="currency"
+                      inputMode="numeric"
+                      value={valor}
+                      onInput={() => {
+                        editouValor.current = true;
+                      }}
+                      onFlush={(v) => {
+                        if (editouValor.current) setValorDigitado(v);
+                      }}
+                      normalizarAoSair={(texto) => {
+                        if (editouValor.current) return texto;
+                        // O saldo pode chegar enquanto o campo está em foco.
+                        return formatarReais(Number(valorPadrao)).replace(
+                          /^R\$\s*/,
+                          "",
+                        );
+                      }}
+                      className={cn(CAMPO, "h-11 py-0 tabular-nums")}
+                    />
+                    <p className="text-[11px] leading-relaxed text-zinc-500">
+                      Itens {formatarReais(detalhe.valor_itens)}
+                      {valorDigitado === null &&
+                        freteIncluido > 0 &&
+                        ` + frete de ida ${formatarReais(freteIncluido / 100)} (o pedido inteiro foi reembolsado)`}
+                      .{" "}
+                      {pagoPeloApp(detalhe)
+                        ? "O dinheiro volta ao cliente pelo Mercado Pago (PIX ou cartão) se o pagamento tiver até 180 dias; depois disso você devolve em mãos ou por PIX e o app registra a saída."
+                        : "Pedido pago fora do app: devolva o dinheiro à cliente antes de concluir. O app só registra a saída."}
+                      {limitadoAoSaldo &&
+                        ` O valor sugerido é o que ainda pode ser devolvido deste pedido (${formatarReais(disponivel ?? 0)}).`}
+                    </p>
+                    {avisoDosItensForaDoValor(false)}
+                  </div>
+                )}
+
+                <div>
+                  <label htmlFor="devolucao-observacao" className={ROTULO}>
+                    Observação da inspeção (opcional)
+                  </label>
+                  <LocalBufferedTextarea
+                    id="devolucao-observacao"
+                    value={observacao}
+                    onFlush={setObservacao}
+                    maxLength={1000}
+                    rows={2}
+                    className={CAMPO}
+                  />
+                </div>
+
+                <button
+                  type="button"
+                  disabled={
+                    ocupado || (resolucao === "troca" && nenhumaPecaVoltou)
+                  }
+                  aria-describedby={
+                    resolucao === "troca" && nenhumaPecaVoltou
+                      ? idDaTrocaSemPeca
+                      : undefined
+                  }
+                  onClick={() => void concluir()}
+                  className={cn(BOTAO_PRINCIPAL, "w-full")}
+                >
+                  {girando("concluir")}
+                  Concluir devolução
+                </button>
+              </div>
+            )}
+
+            {modo === "reprovar" && (
+              <div className="space-y-3">
+                <div>
+                  <label htmlFor="devolucao-reprovar" className={ROTULO}>
+                    Por que o produto não foi aceito (o cliente vê)
+                  </label>
+                  <LocalBufferedTextarea
+                    id="devolucao-reprovar"
+                    value={motivo}
+                    onFlush={setMotivo}
+                    maxLength={1000}
+                    rows={3}
+                    placeholder="Ex.: o produto voltou com sinais de uso e sem etiqueta."
+                    className={CAMPO}
                   />
                 </div>
                 <button
                   type="button"
                   disabled={ocupado}
-                  onClick={() => void ficha.marcarEmTransito(codigo)}
-                  className={cn(BOTAO_SECUNDARIO, "shrink-0")}
+                  onClick={() => void reprovar()}
+                  className={cn(BOTAO_PERIGO, "w-full")}
                 >
-                  {girando("registrar") ?? <Truck className="size-4" />}
-                  Marcar a caminho
+                  {girando("reprovar")}
+                  Reprovar na inspeção
                 </button>
               </div>
-            </div>
-          )}
+            )}
+          </>
+        )}
 
-          {acoes.includes("marcar_recebida") &&
-            (confirmando === "recebida" ? (
-              <ConfirmacaoDaAcao
-                testId="confirmar-recebida"
-                aviso="Confirma que o produto já chegou na loja? Depois disso a devolução vai para a conferência dos itens e não volta para “a caminho”."
-                rotuloConfirmar="Confirmar recebimento"
-                ocupado={ocupado}
-                carregando={girando("registrar")}
-                onConfirmar={() => void confirmarAcao(ficha.marcarRecebida)}
-                onCancelar={cancelarConfirmacao}
-              />
-            ) : (
-              <button
-                ref={marcarRecebidaRef}
-                type="button"
-                disabled={ocupado}
-                onClick={() => setConfirmando("recebida")}
-                className={cn(BOTAO_PRINCIPAL, "w-full")}
-              >
-                {girando("registrar") ?? <PackageCheck className="size-4" />}
-                Marcar como recebida
-              </button>
-            ))}
-        </div>
-      )}
+        {conclusaoPorFora && conclusaoPorFora.valorReembolso !== null && (
+          <FolhaDaOrigemDoReembolso
+            valor={conclusaoPorFora.valorReembolso}
+            pedidoId={detalhe.order_id}
+            cliente={detalhe.pedido?.customer_name}
+            onFechar={() => setConclusaoPorFora(null)}
+            onEscolher={(origemSaida) =>
+              ficha.concluir({ ...conclusaoPorFora, origemSaida })
+            }
+          />
+        )}
 
-      {podeLiberarVinculoReverso(detalhe) && (
-        <div
-          data-testid="liberar-vinculo-reverso"
-          className="space-y-3 rounded-xl border border-amber-500/30 bg-amber-500/5 p-3"
-        >
-          <p className="text-xs leading-relaxed text-zinc-300">
-            O vínculo desta devolução com o envio reverso no Melhor Envio (id{" "}
-            <span className="font-mono text-amber-300">
-              {detalhe.me_reverse_id}
-            </span>
-            ) está preso sem código de postagem — o cliente não consegue
-            cancelar sozinho enquanto isso durar.
-          </p>
-          <p className="text-xs font-bold leading-relaxed text-amber-200">
-            Antes de liberar: abra "Meus envios" na conta do Melhor Envio da
-            loja e procure esse id.{" "}
-            <span className="font-black">
-              Se ele aparecer como PAGO, NÃO libere aqui
-            </span>{" "}
-            — cancele o envio direto no Melhor Envio. Soltar um vínculo que já
-            foi pago pode abrir uma SEGUNDA compra na próxima vez que o código
-            for gerado; a checagem em "Meus envios" é a única proteção (a RPC
-            também recusa sozinha se o pagamento já tiver sido confirmado, mas
-            nem sempre há esse marcador gravado).
-          </p>
-          <label className="flex min-h-11 items-start gap-2 text-[11px] font-bold text-zinc-300">
-            <input
-              type="checkbox"
-              checked={confirmado}
-              onChange={(e) =>
-                setConfirmadoPara(
-                  e.target.checked ? detalhe.me_reverse_id : null,
-                )
-              }
-              className="mt-0.5 size-5 shrink-0 accent-foreground"
-            />
-            Conferi em Meus envios que este envio NÃO foi pago.
-          </label>
-          <button
-            type="button"
-            disabled={ocupado || !confirmado}
-            onClick={() => void liberarVinculoPreso()}
-            className={cn(BOTAO_SECUNDARIO, "w-full")}
+        {erro && (
+          <p
+            role="alert"
+            className="flex items-start gap-2 text-xs font-bold text-red-300"
           >
-            {girando("liberar_vinculo") ?? <Unlock className="size-4" />}
-            Liberar vínculo preso
-          </button>
-        </div>
-      )}
-
-      {detalhe.status === "recebida" && (
-        <>
-          <p className="text-xs leading-relaxed text-zinc-400">
-            Confira cada item. O que voltou em condição de venda pode voltar ao
-            estoque; a resolução fecha a devolução.
+            <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+            {erro}
           </p>
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              aria-pressed={modo === "concluir"}
-              onClick={() => escolherModo("concluir")}
-              className={cn(
-                BOTAO_SECUNDARIO,
-                modo === "concluir" &&
-                  "border-solid border-foreground text-foreground",
-              )}
-            >
-              <Check className="size-4" />
-              Concluir
-            </button>
-            <button
-              type="button"
-              aria-pressed={modo === "reprovar"}
-              onClick={() => escolherModo("reprovar")}
-              className={cn(
-                BOTAO_PERIGO,
-                modo === "reprovar" && "border-red-400/60",
-              )}
-            >
-              <X className="size-4" />
-              Reprovar
-            </button>
-          </div>
-
-          {modo === "concluir" && (
-            <div className="space-y-4" data-testid="form-concluir">
-              {detalhe.itens.map((item) => {
-                const i = inspecao.get(item.id);
-                return (
-                  <div
-                    key={item.id}
-                    className="space-y-2 rounded-xl border border-admin-border bg-zinc-950/40 p-3"
-                  >
-                    <p className="truncate text-xs font-bold text-white">
-                      {item.quantidade}× {item.product_name || "Produto"}
-                    </p>
-                    {item.variant_id &&
-                      rotulosDasVariacoes[
-                        item.order_item_id || item.variant_id
-                      ] && (
-                        <p
-                          data-testid="variacao-do-item-a-conferir"
-                          className="break-words text-[11px] text-zinc-400"
-                        >
-                          {
-                            rotulosDasVariacoes[
-                              item.order_item_id || item.variant_id
-                            ]
-                          }
-                        </p>
-                      )}
-                    <div
-                      role="group"
-                      aria-label={`Condição de ${nomeComVariacao(item, rotulosDasVariacoes, "item")}`}
-                      className="grid grid-cols-2 gap-1.5 sm:grid-cols-4"
-                    >
-                      {CONDICOES.map((c) => (
-                        <button
-                          key={c}
-                          type="button"
-                          aria-pressed={i?.condicao === c}
-                          onClick={() => mudarCondicao(item.id, c)}
-                          className={cn(
-                            "min-h-11 rounded-lg border px-2 text-[11px] font-bold transition-colors",
-                            i?.condicao === c
-                              ? "border-solid border-foreground bg-admin-hover text-foreground"
-                              : "border-admin-border text-zinc-400 hover:text-white",
-                          )}
-                        >
-                          {rotuloCondicao(c)}
-                        </button>
-                      ))}
-                    </div>
-                    <div className="flex min-h-11 items-center justify-between gap-3">
-                      <label
-                        htmlFor={`${idDoReestoque}-${item.id}`}
-                        className="flex min-h-11 flex-1 cursor-pointer items-center text-[11px] text-zinc-400"
-                      >
-                        Voltar ao estoque
-                        {item.reestocado_em
-                          ? esperaTamanho?.(item)
-                            ? ` (${TEXTO_ITEM_ESPERANDO_TAMANHO})`
-                            : " (já voltou)"
-                          : ""}
-                      </label>
-                      <Switch
-                        id={`${idDoReestoque}-${item.id}`}
-                        checked={!!i?.reestocar && i?.condicao !== "ausente"}
-                        disabled={!i?.condicao || i.condicao === "ausente"}
-                        aria-label={`Voltar ${nomeComVariacao(item, rotulosDasVariacoes, "item")} ao estoque`}
-                        onCheckedChange={(v) => mudarReestoque(item.id, v)}
-                        className={CHAVE_DO_PAINEL}
-                      />
-                    </div>
-                  </div>
-                );
-              })}
-
-              <fieldset>
-                <legend className={ROTULO}>Resolução</legend>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {resolucoes.map((r) => (
-                    <button
-                      key={r}
-                      type="button"
-                      aria-pressed={resolucao === r}
-                      onClick={() => {
-                        setErro(null);
-                        setResolucao(r);
-                      }}
-                      className={cn(
-                        "min-h-11 rounded-lg border px-2 text-[11px] font-bold transition-colors",
-                        resolucao === r
-                          ? "border-solid border-foreground bg-admin-hover text-foreground"
-                          : "border-admin-border text-zinc-400 hover:text-white",
-                      )}
-                    >
-                      {rotuloResolucao(r)}
-                    </button>
-                  ))}
-                </div>
-                <p className="mt-1.5 text-[11px] text-zinc-500">
-                  O cliente pediu: {rotuloResolucao(detalhe.resolucao_desejada)}
-                </p>
-                {resolucao === "vale" && (
-                  <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-500">
-                    Ao concluir, crie o vale (um cupom, por exemplo) e mande ao
-                    cliente. O app não cria sozinho.
-                  </p>
-                )}
-              </fieldset>
-
-              {resolucao === "troca" &&
-                (nenhumaPecaVoltou ? (
-                  <p
-                    id={idDaTrocaSemPeca}
-                    data-testid="troca-sem-peca-que-voltou"
-                    className="flex items-start gap-2 text-xs font-medium leading-snug text-amber-400"
-                  >
-                    <AlertTriangle className="mt-0.5 size-4 shrink-0" />
-                    {TROCA_SEM_PECA_QUE_VOLTOU}
-                  </p>
-                ) : (
-                  <div className="space-y-1.5">
-                    <PecaEntregueNaTroca
-                      itens={itensQueVoltaram}
-                      valorDevolvido={
-                        (centavosDosItens - centavosAusentes) / 100
-                      }
-                      escolhidas={pecasEntregues}
-                      onEscolher={(pecas) => {
-                        setErro(null);
-                        setPecasEntregues(pecas);
-                      }}
-                      ocupado={ocupado}
-                    />
-                    {avisoDosItensForaDoValor(true)}
-                  </div>
-                ))}
-
-              {/* Vale: sem campo (o app não emite o vale), mas com o número
-                  para o cupom — a MESMA conta do reembolso sugerido: desconta
-                  o "Não veio", soma o frete de ida só se tudo voltou e para no
-                  saldo do pedido. */}
-              {resolucao === "vale" && (
-                <div className="space-y-1.5">
-                  <p
-                    data-testid="valor-sugerido-do-vale"
-                    className="text-[11px] leading-relaxed text-zinc-500"
-                  >
-                    <span className="font-bold text-white">
-                      Valor sugerido do vale:{" "}
-                      <span className="tabular-nums">
-                        {formatarReais(Number(valorPadrao))}
-                      </span>
-                    </span>
-                    {!limitadoAoSaldo &&
-                      freteIncluido > 0 &&
-                      ` (itens + frete de ida ${formatarReais(freteIncluido / 100)})`}
-                    .
-                    {limitadoAoSaldo &&
-                      ` O valor sugerido é o que ainda pode ser devolvido deste pedido (${formatarReais(disponivel ?? 0)}).`}
-                  </p>
-                  {avisoDosItensForaDoValor(false)}
-                </div>
-              )}
-
-              {resolucao === "reembolso" && (
-                <div className="space-y-1.5">
-                  <label htmlFor="devolucao-valor" className={ROTULO}>
-                    Valor do reembolso
-                  </label>
-                  <LocalBufferedInput
-                    id="devolucao-valor"
-                    mask="currency"
-                    inputMode="numeric"
-                    value={valor}
-                    onInput={() => {
-                      editouValor.current = true;
-                    }}
-                    onFlush={(v) => {
-                      if (editouValor.current) setValorDigitado(v);
-                    }}
-                    normalizarAoSair={(texto) => {
-                      if (editouValor.current) return texto;
-                      // O saldo pode chegar enquanto o campo está em foco.
-                      return formatarReais(Number(valorPadrao)).replace(
-                        /^R\$\s*/,
-                        "",
-                      );
-                    }}
-                    className={cn(CAMPO, "h-11 py-0 tabular-nums")}
-                  />
-                  <p className="text-[11px] leading-relaxed text-zinc-500">
-                    Itens {formatarReais(detalhe.valor_itens)}
-                    {valorDigitado === null &&
-                      freteIncluido > 0 &&
-                      ` + frete de ida ${formatarReais(freteIncluido / 100)} (o pedido inteiro foi reembolsado)`}
-                    .{" "}
-                    {pagoPeloApp(detalhe)
-                      ? "O dinheiro volta ao cliente pelo Mercado Pago (PIX ou cartão) se o pagamento tiver até 180 dias; depois disso você devolve em mãos ou por PIX e o app registra a saída."
-                      : "Pedido pago fora do app: você devolve em mãos ou por PIX e o app registra a saída."}
-                    {limitadoAoSaldo &&
-                      ` O valor sugerido é o que ainda pode ser devolvido deste pedido (${formatarReais(disponivel ?? 0)}).`}
-                  </p>
-                  {avisoDosItensForaDoValor(false)}
-                </div>
-              )}
-
-              <div>
-                <label htmlFor="devolucao-observacao" className={ROTULO}>
-                  Observação da inspeção (opcional)
-                </label>
-                <LocalBufferedTextarea
-                  id="devolucao-observacao"
-                  value={observacao}
-                  onFlush={setObservacao}
-                  maxLength={1000}
-                  rows={2}
-                  className={CAMPO}
-                />
-              </div>
-
-              <button
-                type="button"
-                disabled={
-                  ocupado || (resolucao === "troca" && nenhumaPecaVoltou)
-                }
-                aria-describedby={
-                  resolucao === "troca" && nenhumaPecaVoltou
-                    ? idDaTrocaSemPeca
-                    : undefined
-                }
-                onClick={() => void concluir()}
-                className={cn(BOTAO_PRINCIPAL, "w-full")}
-              >
-                {girando("concluir")}
-                Concluir devolução
-              </button>
-            </div>
-          )}
-
-          {modo === "reprovar" && (
-            <div className="space-y-3">
-              <div>
-                <label htmlFor="devolucao-reprovar" className={ROTULO}>
-                  Por que o produto não foi aceito (o cliente vê)
-                </label>
-                <LocalBufferedTextarea
-                  id="devolucao-reprovar"
-                  value={motivo}
-                  onFlush={setMotivo}
-                  maxLength={1000}
-                  rows={3}
-                  placeholder="Ex.: o produto voltou com sinais de uso e sem etiqueta."
-                  className={CAMPO}
-                />
-              </div>
-              <button
-                type="button"
-                disabled={ocupado}
-                onClick={() => void reprovar()}
-                className={cn(BOTAO_PERIGO, "w-full")}
-              >
-                {girando("reprovar")}
-                Reprovar na inspeção
-              </button>
-            </div>
-          )}
-        </>
-      )}
-
-      {erro && (
-        <p
-          role="alert"
-          className="flex items-start gap-2 text-xs font-bold text-red-300"
-        >
-          <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
-          {erro}
-        </p>
-      )}
-    </section>
+        )}
+      </section>
+    </RascunhosBufferizados.Provider>
   );
 }

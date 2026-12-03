@@ -13,6 +13,10 @@ import {
 } from "@/lib/prazo-da-requisicao";
 import { supabase } from "@/lib/supabase";
 import { ehTempoEsgotadoDoBanco } from "@/lib/tempo-esgotado-do-banco";
+import {
+  lerGeracaoDosCachesDeAdmin,
+  registrarLimpadorDeCachesDeAdmin,
+} from "@/utils/admin-cache-generation";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 export { INICIO_HISTORICO_CATEGORIAS, fimDoDiaUtcCategorias };
@@ -211,6 +215,21 @@ export function clearAnalyticsCache() {
   lastCategoryFetchTime = 0;
 }
 
+function limparCacheDeAnalyticsNaSaida() {
+  // Diferente de `clearAnalyticsCache()`, avança o contador SEM igualar
+  // `ultimaChamadaExecutivaNaLimpeza`: consulta em voo da sessão anterior é
+  // descartada e NÃO dispara releitura automática.
+  ultimaChamadaExecutiva++;
+  ultimaChamadaDeCategorias++;
+  cachedStats = null;
+  cachedCategoryData = null;
+  cachedCategoryRange = null;
+  lastStatsFetchTime = 0;
+  lastCategoryFetchTime = 0;
+}
+
+registrarLimpadorDeCachesDeAdmin(limparCacheDeAnalyticsNaSaida);
+
 /**
  * Traduz um erro bruto do banco/rede para a frase que a lojista lê no painel.
  *
@@ -285,8 +304,12 @@ export function useAnalytics() {
   // que caía no empty state "Sem Dados Registrados" mesmo quando a consulta
   // tinha quebrado, não devolvido zero linhas.
   const [categoryError, setCategoryError] = useState<string | null>(null);
-  const [stats, setStats] = useState<DashboardStats | null>(cachedStats);
-  const [categoryData, setCategoryData] = useState<any>(cachedCategoryData);
+  const [stats, setStats] = useState<DashboardStats | null>(() =>
+    isAdmin ? cachedStats : null,
+  );
+  const [categoryData, setCategoryData] = useState<any>(() =>
+    isAdmin ? cachedCategoryData : null,
+  );
   // Consultas de categorias desta instância em andamento: o "carregando" só
   // desliga quando NENHUMA resta. Depender de "esta ficou atrasada" não basta --
   // a limpeza do cache atrasa a consulta sem haver outra mais nova, e o
@@ -295,11 +318,27 @@ export function useAnalytics() {
   const resumoEmVoo = useRef(0);
 
   useEffect(() => {
+    if (!isAdmin) {
+      setStats(null);
+      setCategoryData(null);
+      return;
+    }
+    if (cachedStats) setStats(cachedStats);
+    if (cachedCategoryData) setCategoryData(cachedCategoryData);
     // Load from DataVault if memory cache is empty
     if (!cachedStats || !cachedCategoryData) {
+      let cancelado = false;
+      const geracaoAdmin = lerGeracaoDosCachesDeAdmin();
+      const geracaoCofre = geracaoDoCofre();
+      const hidratacaoValida = () =>
+        !cancelado &&
+        geracaoAdmin === lerGeracaoDosCachesDeAdmin() &&
+        geracaoCofre === geracaoDoCofre();
+
       const loadCachedData = async () => {
         try {
           const vault = await DataVault.init();
+          if (!hidratacaoValida()) return;
           if (!cachedStats) {
             const localStats = await vault.getById<{
               id: string;
@@ -307,6 +346,7 @@ export function useAnalytics() {
             }>("store_config", "admin_dashboard_stats");
             // A RPC pode ter terminado enquanto o disco era lido. Nesse
             // caso o snapshot novo em memória vence a hidratação antiga.
+            if (!hidratacaoValida()) return;
             if (localStats?.data && !cachedStats) {
               cachedStats = localStats.data;
               setStats(cachedStats);
@@ -318,6 +358,7 @@ export function useAnalytics() {
               id: string;
               data: any;
             }>("store_config", "admin_category_data");
+            if (!hidratacaoValida()) return;
             if (localCategory?.data && !cachedCategoryData) {
               cachedCategoryData = localCategory.data;
               setCategoryData(cachedCategoryData);
@@ -331,11 +372,15 @@ export function useAnalytics() {
           );
         }
       };
-      loadCachedData();
+      void loadCachedData();
+      return () => {
+        cancelado = true;
+      };
     }
-  }, []);
+  }, [isAdmin]);
 
   useEffect(() => {
+    if (!isAdmin) return;
     const handleStats = (e: Event) => {
       setStats((e as CustomEvent).detail);
     };
@@ -350,7 +395,7 @@ export function useAnalytics() {
       window.removeEventListener(STATS_EVENT, handleStats);
       window.removeEventListener(CATEGORY_EVENT, handleCategory);
     };
-  }, []);
+  }, [isAdmin]);
 
   const fetchExecutiveSummary = useCallback(
     // `releituraAposLimpeza` é interno: marca a leitura refeita (no máximo uma).
@@ -367,6 +412,7 @@ export function useAnalytics() {
 
       // A espera pela sessão também tem prazo, antes de iniciar a consulta.
       const consultaAnterior = ultimaChamadaExecutiva;
+      const geracaoAdmin = lerGeracaoDosCachesDeAdmin();
       let sessao;
       try {
         const resposta = await aguardarComPrazo(
@@ -376,9 +422,15 @@ export function useAnalytics() {
         );
         sessao = resposta.data.session;
       } catch (err) {
-        if (consultaAnterior === ultimaChamadaExecutiva) {
+        if (
+          consultaAnterior === ultimaChamadaExecutiva &&
+          geracaoAdmin === lerGeracaoDosCachesDeAdmin()
+        ) {
           setError(mensagemParaLojista(err, "carregar o resumo do painel"));
         }
+        return null;
+      }
+      if (geracaoAdmin !== lerGeracaoDosCachesDeAdmin()) {
         return null;
       }
       if (!sessao) {
@@ -439,10 +491,16 @@ export function useAnalytics() {
               // Persist in DataVault
               DataVault.init()
                 .then((vault) => {
-                  if (geracaoDoCofre() !== geracao) return;
+                  if (
+                    chamadaFicouAtrasada() ||
+                    geracaoDoCofre() !== geracao ||
+                    lerGeracaoDosCachesDeAdmin() !== geracaoAdmin
+                  ) {
+                    return;
+                  }
                   vault.put("store_config", {
                     id: "admin_dashboard_stats",
-                    data: cachedStats,
+                    data,
                   });
                 })
                 .catch(() => {});
@@ -486,17 +544,22 @@ export function useAnalytics() {
         if (chamadaFicouAtrasada()) {
           // Descartada pela LIMPEZA (nenhuma consulta nova saiu depois dela) e
           // sem dado em cache: ninguém mais leria, `stats` seguiria nulo e os
-          // efeitos que dependem dele não rodariam de novo. Lê UMA vez.
+          // efeitos que dependem dele não rodariam de novo. Lê UMA vez — mas
+          // só na MESMA geração de sessão admin (um `clearAnalyticsCache()`
+          // disparado por mutação em voo pós-logout não pode reabrir a busca
+          // com a closure antiga `isAdmin === true`).
           if (
             !releituraAposLimpeza &&
             !cachedStats &&
+            geracaoAdmin === lerGeracaoDosCachesDeAdmin() &&
             ultimaChamadaExecutiva === ultimaChamadaExecutivaNaLimpeza
           ) {
             return await buscarResumo(forceRefresh, true);
           }
           return data as any as DashboardStats;
         }
-        cachedStats = data as any as DashboardStats;
+        const statsNovos = data as any as DashboardStats;
+        cachedStats = statsNovos;
         lastStatsFetchTime = Date.now();
         setStats(cachedStats);
         broadcastStats(cachedStats);
@@ -504,10 +567,16 @@ export function useAnalytics() {
         // Persist in DataVault
         DataVault.init()
           .then((vault) => {
-            if (geracaoDoCofre() !== geracao) return;
+            if (
+              chamadaFicouAtrasada() ||
+              geracaoDoCofre() !== geracao ||
+              lerGeracaoDosCachesDeAdmin() !== geracaoAdmin
+            ) {
+              return;
+            }
             vault.put("store_config", {
               id: "admin_dashboard_stats",
-              data: cachedStats,
+              data: statsNovos,
             });
           })
           .catch(() => {});
@@ -528,6 +597,12 @@ export function useAnalytics() {
   );
 
   const fetchRetentionAnalytics = useCallback(async () => {
+    if (!isAdmin) {
+      console.warn(
+        "[useAnalytics] fetchRetentionAnalytics bypassed: user is not admin",
+      );
+      return null;
+    }
     try {
       // Verify active session before calling RPC to avoid transient auth errors
       const {
@@ -549,12 +624,19 @@ export function useAnalytics() {
       console.error("Error fetching retention analytics:", err);
       return null;
     }
-  }, []);
+  }, [isAdmin]);
 
   const fetchCategoryAnalytics = useCallback(
     async (start: string, end: string, forceRefresh = false) => {
+      if (!isAdmin) {
+        console.warn(
+          "[useAnalytics] fetchCategoryAnalytics bypassed: user is not admin",
+        );
+        return null;
+      }
       // A espera pela sessão também tem prazo, antes de iniciar a consulta.
       const consultaAnterior = ultimaChamadaDeCategorias;
+      const geracaoAdmin = lerGeracaoDosCachesDeAdmin();
       let sessao;
       try {
         const resposta = await aguardarComPrazo(
@@ -564,11 +646,17 @@ export function useAnalytics() {
         );
         sessao = resposta.data.session;
       } catch (err) {
-        if (consultaAnterior === ultimaChamadaDeCategorias) {
+        if (
+          consultaAnterior === ultimaChamadaDeCategorias &&
+          geracaoAdmin === lerGeracaoDosCachesDeAdmin()
+        ) {
           setCategoryError(
             mensagemParaLojista(err, "carregar os dados de categorias"),
           );
         }
+        return null;
+      }
+      if (geracaoAdmin !== lerGeracaoDosCachesDeAdmin()) {
         return null;
       }
       if (!sessao) {
@@ -635,8 +723,13 @@ export function useAnalytics() {
               // Persist in DataVault
               DataVault.init()
                 .then((vault) => {
-                  if (chamadaFicouAtrasada()) return;
-                  if (geracaoDoCofre() !== geracao) return;
+                  if (
+                    chamadaFicouAtrasada() ||
+                    geracaoDoCofre() !== geracao ||
+                    lerGeracaoDosCachesDeAdmin() !== geracaoAdmin
+                  ) {
+                    return;
+                  }
                   vault.put("store_config", {
                     id: "admin_category_data",
                     data,
@@ -676,8 +769,13 @@ export function useAnalytics() {
         // Persist in DataVault
         DataVault.init()
           .then((vault) => {
-            if (chamadaFicouAtrasada()) return;
-            if (geracaoDoCofre() !== geracao) return;
+            if (
+              chamadaFicouAtrasada() ||
+              geracaoDoCofre() !== geracao ||
+              lerGeracaoDosCachesDeAdmin() !== geracaoAdmin
+            ) {
+              return;
+            }
             vault.put("store_config", {
               id: "admin_category_data",
               data,
@@ -698,7 +796,7 @@ export function useAnalytics() {
         if (categoriasEmVoo.current === 0) setCategoryLoading(false);
       }
     },
-    [],
+    [isAdmin],
   );
 
   return {

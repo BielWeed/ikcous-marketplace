@@ -59,6 +59,7 @@ const STATUS_VAZIO: StatusDoEmail = {
   origem: "nenhuma",
   cofrePronto: true,
   registroIlegivel: false,
+  tetoComprovantesAtingido: false,
   falha: null,
 };
 const STATUS_SALVO: StatusDoEmail = {

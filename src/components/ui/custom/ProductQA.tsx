@@ -132,8 +132,16 @@ export function ProductQA({
     }
   };
 
+  const respostaEmVooRef = useRef(false);
+  const [enviandoResposta, setEnviandoResposta] = useState(false);
+
   const handleReply = async (q: Question) => {
-    if (edicao?.id !== q.id || !nomeTemConteudoVisivel(replyText)) return;
+    if (
+      edicao?.id !== q.id ||
+      !nomeTemConteudoVisivel(replyText) ||
+      respostaEmVooRef.current
+    )
+      return;
     let versaoVista = edicao.versaoVista;
     if (edicao.conflito) {
       // Um novo clique só confirma a versão que já apareceu na tela. Se a
@@ -150,38 +158,49 @@ export function ProductQA({
       versaoVista = atual;
     }
 
-    const versaoEnviada = respostaVersaoRef.current;
-    let conflito = false;
-    const respondida = await addAnswer(
-      {
-        questionId: q.id,
-        answer: replyText.trim(),
-        versaoVista: versaoVista && {
-          id: versaoVista.id,
-          createdAt: versaoVista.createdAt,
-          answer: versaoVista.answer,
+    respostaEmVooRef.current = true;
+    setEnviandoResposta(true);
+    try {
+      const versaoEnviada = respostaVersaoRef.current;
+      let conflito = false;
+      const respondida = await addAnswer(
+        {
+          questionId: q.id,
+          answer: replyText.trim(),
+          versaoVista: versaoVista && {
+            id: versaoVista.id,
+            createdAt: versaoVista.createdAt,
+            answer: versaoVista.answer,
+          },
         },
-      },
-      {
-        onConflict: () => {
-          conflito = true;
+        {
+          onConflict: () => {
+            conflito = true;
+          },
         },
-      },
-    );
-
-    if (conflito) {
-      setEdicao((aberta) =>
-        aberta === edicao ? { ...edicao, versaoVista, conflito: true } : aberta,
       );
-      void getQuestionsByProduct(productId, { silencioso: true });
-      return;
+
+      if (conflito) {
+        setEdicao((aberta) =>
+          aberta === edicao
+            ? { ...edicao, versaoVista, conflito: true }
+            : aberta,
+        );
+        void getQuestionsByProduct(productId, { silencioso: true });
+        return;
+      }
+      if (respondida && respostaVersaoRef.current === versaoEnviada) {
+        respostaVersaoRef.current += 1;
+        setReplyText("");
+        setEdicao(null);
+      }
+      void getQuestionsByProduct(productId);
+    } catch (erro) {
+      console.error("[ProductQA] Falha ao enviar resposta:", erro);
+    } finally {
+      respostaEmVooRef.current = false;
+      setEnviandoResposta(false);
     }
-    if (respondida && respostaVersaoRef.current === versaoEnviada) {
-      respostaVersaoRef.current += 1;
-      setReplyText("");
-      setEdicao(null);
-    }
-    void getQuestionsByProduct(productId);
   };
 
   const openReplyBox = (q: Question) => {
@@ -539,8 +558,10 @@ export function ProductQA({
                           onClick={() => handleReply(q)}
                           disabled={
                             !nomeTemConteudoVisivel(replyText) ||
-                            replyText.length > TETO_DA_RESPOSTA_DA_LOJA
+                            replyText.length > TETO_DA_RESPOSTA_DA_LOJA ||
+                            enviandoResposta
                           }
+                          aria-busy={enviandoResposta}
                           title={
                             q.answers.length > 0
                               ? "Salvar edição"

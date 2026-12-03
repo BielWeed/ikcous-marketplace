@@ -18,6 +18,8 @@ import {
 } from "lucide-react";
 import { memo, useEffect, useRef, useState } from "react";
 import {
+  AVISO_TETO_COMPROVANTES_DETALHE,
+  AVISO_TETO_COMPROVANTES_TITULO,
   ESPERA_DEPOIS_DE_SALVAR_SEGUNDOS,
   MENSAGEM_DO_TESTE_OK,
   MENSAGEM_SEM_COFRE,
@@ -373,6 +375,22 @@ export const EmailDaLojaSection = memo(function EmailDaLojaSection({
           <span className="min-w-0">{saude}</span>
         </p>
       )}
+
+      {status.tetoComprovantesAtingido &&
+        status.origem !== "nenhuma" &&
+        !saude && (
+          <div
+            role="status"
+            data-teto-comprovantes=""
+            className="space-y-1 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs leading-relaxed text-amber-300"
+          >
+            <p className="flex items-center gap-1.5 font-bold">
+              <AlertCircle aria-hidden="true" className="size-4 shrink-0" />
+              <span className="min-w-0">{AVISO_TETO_COMPROVANTES_TITULO}</span>
+            </p>
+            <p className="min-w-0">{AVISO_TETO_COMPROVANTES_DETALHE}</p>
+          </div>
+        )}
 
       {status.registroIlegivel && (
         <p className="rounded-lg border border-orange-500/30 bg-orange-500/10 p-2.5 text-xs leading-relaxed text-orange-300">

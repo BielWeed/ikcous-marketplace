@@ -27,6 +27,7 @@
 :where(html.admin-mode[data-admin-tema]) .bg-zinc-500:where(:not([data-tema-fixo], [data-tema-fixo] *)){background-color:hsl(var(--admin-border-strong))}
 :where(html.admin-mode[data-admin-tema]) .bg-zinc-500\/10:where(:not([data-tema-fixo], [data-tema-fixo] *)){background-color:hsl(var(--admin-border-strong) / 0.1)}
 :where(html.admin-mode[data-admin-tema]) .bg-zinc-600:where(:not([data-tema-fixo], [data-tema-fixo] *)){background-color:hsl(var(--admin-border-strong))}
+:where(html.admin-mode[data-admin-tema]) .bg-zinc-700:where(:not([data-tema-fixo], [data-tema-fixo] *)){background-color:hsl(var(--admin-hover))}
 :where(html.admin-mode[data-admin-tema]) .bg-zinc-700\/80:where(:not([data-tema-fixo], [data-tema-fixo] *)){background-color:hsl(var(--admin-hover) / 0.8)}
 :where(html.admin-mode[data-admin-tema]) .bg-zinc-800:where(:not([data-tema-fixo], [data-tema-fixo] *)){background-color:hsl(var(--admin-raised))}
 :where(html.admin-mode[data-admin-tema]) .bg-zinc-800\/40:where(:not([data-tema-fixo], [data-tema-fixo] *)){background-color:hsl(var(--admin-raised) / 0.4)}
@@ -194,6 +195,7 @@
 :where(html.admin-mode[data-admin-tema="claro"]) .focus\:border-teal-300:focus:where(:not([data-tema-fixo], [data-tema-fixo] *)){border-color:#0d9488}
 :where(html.admin-mode[data-admin-tema="claro"]) .focus\:border-violet-300:focus:where(:not([data-tema-fixo], [data-tema-fixo] *)){border-color:#7c3aed}
 :where(html.admin-mode[data-admin-tema]) .focus\:text-white:focus:where(:not([data-tema-fixo], [data-tema-fixo] *)){color:hsl(var(--admin-text))}
+:where(html.admin-mode[data-admin-tema="claro"]) .focus-visible\:outline-amber-300:focus-visible:where(:not([data-tema-fixo], [data-tema-fixo] *)){outline-color:#d97706}
 :where(html.admin-mode[data-admin-tema="claro"]) .focus-visible\:outline-sky-300:focus-visible:where(:not([data-tema-fixo], [data-tema-fixo] *)){outline-color:#0284c7}
 :where(html.admin-mode[data-admin-tema="claro"]) .focus-visible\:ring-red-300:focus-visible:where(:not([data-tema-fixo], [data-tema-fixo] *)){--tw-ring-color:#dc2626}
 :where(html.admin-mode[data-admin-tema="claro"]) .focus-visible\:ring-sky-300:focus-visible:where(:not([data-tema-fixo], [data-tema-fixo] *)){--tw-ring-color:#0284c7}

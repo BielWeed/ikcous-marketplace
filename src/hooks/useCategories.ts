@@ -375,13 +375,14 @@ export function useCategories() {
   }, [fetchCategories]);
 
   useEffect(() => {
-    const hasCache = categories.length > 0;
-    if (!hasCache) {
+    if (globalCategoriesCache === null) {
       fetchCategories(false);
+    } else if (categoriesFetchPromise) {
+      fetchCategories(true, false);
     } else if (Date.now() - lastCategoriesFetchTime > FETCH_THROTTLE) {
       fetchCategories(true, true);
     }
-  }, [fetchCategories, categories.length]);
+  }, [fetchCategories]);
 
   // Outra tela renomeou, escondeu ou apagou uma categoria: relê já.
   useEffect(() => {

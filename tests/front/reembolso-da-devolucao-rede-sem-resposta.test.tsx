@@ -147,7 +147,7 @@ afterEach(() => {
 
 const texto = () => (hospedeiro.textContent ?? "").replace(/\s+/g, " ");
 const botao = (alvo: string) =>
-  Array.from(hospedeiro.querySelectorAll("button")).find((b) =>
+  Array.from(document.querySelectorAll("button")).find((b) =>
     (b.textContent ?? "").includes(alvo),
   ) as HTMLButtonElement;
 
@@ -247,6 +247,7 @@ describe("reembolso da devolução com rede conectada e sem resposta", () => {
     );
 
     await clicar("Já devolvi por fora");
+    await clicar("PIX ou transferência");
     expect(botao("Já devolvi por fora").disabled).toBe(true);
     expect(aoMudar).not.toHaveBeenCalled();
 
@@ -268,6 +269,7 @@ describe("reembolso da devolução com rede conectada e sem resposta", () => {
     );
 
     await clicar("Já devolvi por fora");
+    await clicar("PIX ou transferência");
     await avancar(0);
 
     expect(toast.success).toHaveBeenCalledTimes(1);

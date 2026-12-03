@@ -118,8 +118,16 @@ import {
 } from "react";
 import { toast } from "sonner";
 import "@/components/admin/products/catalogo-produtos.css";
+import {
+  lerGeracaoDosCachesDeAdmin,
+  registrarLimpadorDeCachesDeAdmin,
+} from "@/utils/admin-cache-generation";
 
 let cachedProductsTotal = 0;
+
+registrarLimpadorDeCachesDeAdmin(() => {
+  cachedProductsTotal = 0;
+});
 
 /** Lucro em reais, igual ao resto do painel: "R$ 300,00" ou, negativo,
  * "−R$ 300,00" (menos de verdade, antes do R$; nunca "R$ -300,00"). */
@@ -432,10 +440,12 @@ export const AdminProductsView = memo(function AdminProductsView({
     async (pageToFetch: number, silenciosa = false) => {
       if (!catalogoMontado.current) return;
       const geracao = ++geracaoDaRecarga.current;
+      const geracaoAdmin = lerGeracaoDosCachesDeAdmin();
       const versaoDosFiltros = versaoDosFiltrosRef.current;
       const leituraSuperada = () =>
         !catalogoMontado.current ||
         geracao !== geracaoDaRecarga.current ||
+        geracaoAdmin !== lerGeracaoDosCachesDeAdmin() ||
         versaoDosFiltrosRef.current !== versaoDosFiltros;
       cargaEmAndamento.current = Date.now();
       try {

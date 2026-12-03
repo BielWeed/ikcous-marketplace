@@ -233,13 +233,30 @@ export async function handler(
     }
     // A MESMA definição de quem envia (um lugar só): `origem` sai do resolvedor.
     const remetente = await resolverRemetente(supabase, { env });
-    let saude: SaudeDoEnvio | null = null;
-    try {
-      saude = await lerSaudeDoEnvio(supabase);
-    } catch {
-      saude = null;
-    }
-    const cofrePronto = (await chaveDeCifra(env).catch(() => null)) !== null;
+    const [saude, cofrePronto, tetoComprovantesAtingido] = await Promise.all([
+      (async (): Promise<SaudeDoEnvio | null> => {
+        try {
+          return await lerSaudeDoEnvio(supabase);
+        } catch {
+          return null;
+        }
+      })(),
+      chaveDeCifra(env).then((chave) => chave !== null).catch(() => false),
+      (async (): Promise<boolean> => {
+        if (typeof supabase?.rpc !== "function") return false;
+        try {
+          const resposta = await comTempoLimite(
+            Promise.resolve(
+              supabase.rpc("o_teto_do_comprovante_da_loja_foi_atingido"),
+            ),
+            3_000,
+          );
+          return !resposta?.error && resposta?.data === true;
+        } catch {
+          return false;
+        }
+      })(),
+    ]);
     return {
       usuario: registro?.usuario ?? null,
       senha_guardada: registro !== null,
@@ -249,6 +266,7 @@ export async function handler(
       painel_legivel: remetente.origem === "painel",
       cofre_pronto: cofrePronto,
       problema,
+      teto_comprovantes_atingido: tetoComprovantesAtingido,
       saude: saude
         ? {
           ultimo_envio_ok_em: saude.ultimo_envio_ok_em,

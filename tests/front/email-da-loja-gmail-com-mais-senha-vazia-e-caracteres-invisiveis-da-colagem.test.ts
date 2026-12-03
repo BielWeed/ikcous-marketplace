@@ -146,6 +146,7 @@ describe("textoDaSaudeDoEnvio: motivo de falha que a tela não conhece", () => {
       origem: "painel",
       cofrePronto: true,
       registroIlegivel: false,
+      tetoComprovantesAtingido: false,
       falha: {
         em: null,
         // Um motivo novo do servidor que esta versão da tela não conhece.

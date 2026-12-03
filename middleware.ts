@@ -1,5 +1,9 @@
 import { cabecalhosPostgrest } from "./src/hospedagem/cabecalhosPostgrest";
-import { PRAZO_MS } from "./src/hospedagem/compartilhamento";
+import {
+  CORPO_MAXIMO,
+  PRAZO_MS,
+  idValido,
+} from "./src/hospedagem/compartilhamento";
 import {
   classificarEntrada,
   registrarEntrada,
@@ -23,6 +27,7 @@ import type {
 import {
   atenderPorteiro,
   documentoDaLoja,
+  lerCorpoComTeto,
   marcarVersaoDaCaderneta,
   obterFichaValidada,
   respostaManutencao,
@@ -126,8 +131,10 @@ const cacheSemLoja = new Map<string, EntradaCacheSemLoja>();
 const resolucoesEmVoo = new Map<string, ResolucaoEmVoo>();
 
 // Ids públicos do sitemap por loja (10 min frescos, 1h de stale-if-error,
-// chave = `host|supabaseUrl` da ficha): ver `CACHE_MAPA_FRESCO_MS` no porteiro.
+// chave = `host|supabaseUrl` da ficha) e buscas dele em voo (pedidos
+// simultâneos esperam a mesma leitura): ver `CACHE_MAPA_FRESCO_MS` no porteiro.
 const cacheMapaDoSite = new Map<string, EntradaCacheMapa>();
+const mapaEmVoo = new Map<string, Promise<readonly string[]>>();
 
 // Banners do topo por loja (15 s; falha 10 s), para o cartaz pré-impresso da
 // 1ª visita: ver `CACHE_CARTAZ_FRESCO_MS` no porteiro. Chave `host|supabaseUrl`.
@@ -440,6 +447,18 @@ async function comPrazoDaPrevia<T>(
   }
 }
 
+// Lê JSON sob teto de bytes (mesma defesa de `lerConfiguracaoPublica` e do
+// Worker da Cloudflare): cancela o stream assim que estourar `maxBytes`, sem
+// materializar um corpo gigante na memória da borda.
+async function lerJsonComTeto(
+  resposta: Response,
+  signal: AbortSignal,
+  maxBytes: number,
+): Promise<unknown> {
+  const texto = await lerCorpoComTeto(resposta, signal, maxBytes);
+  return JSON.parse(texto);
+}
+
 export default async function middleware(
   request: Request,
   context?: ContextoDaBorda,
@@ -573,8 +592,9 @@ export default async function middleware(
           request,
           ficha,
           estadoCaderneta,
-          { fetchImpl: fetch },
+          { fetchImpl: fetch, cacheIndexHtml, indexHtmlEmVoo },
           { "x-ikcous-og": "sem-produto" },
+          { deploy: process.env.VERCEL_DEPLOYMENT_ID },
         );
       } catch (error) {
         console.error("[Middleware] Error serving store document:", error);
@@ -582,7 +602,7 @@ export default async function middleware(
       }
     };
 
-    if (productId) {
+    if (idValido(productId)) {
       try {
         // Causa 2 (medida): o papel anônimo NÃO tem SELECT na tabela
         // `produtos` (42501 permission denied) — o caminho público de
@@ -609,7 +629,7 @@ export default async function middleware(
                 },
               );
               return respostaVariacoes.ok
-                ? await respostaVariacoes.json()
+                ? await lerJsonComTeto(respostaVariacoes, signal, CORPO_MAXIMO)
                 : null;
             });
           } catch (error) {
@@ -628,7 +648,9 @@ export default async function middleware(
                 credentials: "omit",
               },
             );
-            return response.ok ? await response.json() : null;
+            return response.ok
+              ? await lerJsonComTeto(response, signal, CORPO_MAXIMO)
+              : null;
           });
         const [products, variacoes] = await Promise.all([
           lerProduto(),
@@ -767,6 +789,7 @@ export default async function middleware(
     resolucoesEmVoo,
     waitUntil,
     cacheMapa: cacheMapaDoSite,
+    mapaEmVoo,
     cacheCartaz: cacheCartazDaLoja,
     cacheIndexHtml,
     indexHtmlEmVoo,
