@@ -650,29 +650,133 @@ function falhaDeEscrita(erro, arquivo, versao, aplicados, dica) {
  * (https://supabase.com/docs/reference/api/introduction, "Rate limits",
  * conferido em 26/11/2026). A fila inteira são ~290 pedidos ao MESMO
  * database/query, e um banco vazio aplica cada um em milissegundos: sem ritmo,
- * o 121º toma 429. A doc NÃO diz que o 429 é recusado antes de executar, então
- * um 429 num envelope continua sendo ESTADO DESCONHECIDO (como qualquer
- * resposta do gateway) e nunca se repete sozinho: o jeito é não chegar ao
- * limite. Entre o FIM de uma resposta e o envio seguinte passam ao menos
- * INTERVALO_MINIMO_MS; como cada pedido chega ao servidor antes da própria
- * resposta, chegam no máximo ~100 em qualquer janela de 60 s, com folga para
- * as leituras de quem chama.
+ * o 121º toma 429. Entre o FIM de uma resposta e o envio seguinte passam ao
+ * menos INTERVALO_MINIMO_MS; como cada pedido chega ao servidor antes da
+ * própria resposta, chegam no máximo ~100 em qualquer janela de 60 s, com
+ * folga para as leituras de quem chama.
+ *
+ * BACKOFF EM HTTP 429: se ainda assim o rate limiter do gateway devolver 429
+ * Too Many Requests (que rejeita no gateway ANTES de encaminhar o SQL ao
+ * Postgres — e, além disso, todo envelope tem INSERT no ledger SEM ON CONFLICT
+ * dentro da mesma transação), `clienteComRitmo` repete com backoff controlado
+ * até `TETO_TENTATIVAS_429` tentativas totais, respeitando `Retry-After` quando
+ * presente e finito (com teto de `ATRASO_MAXIMO_429_MS` por tentativa). Erros
+ * 4xx reais (400/401/403/404), 5xx, SQLSTATE (`tipo: "sql"`), rede e timeout
+ * NUNCA recebem repetição: propagam imediatamente.
  */
 export const INTERVALO_MINIMO_MS = 600;
+export const TETO_TENTATIVAS_429 = 4;
+export const ATRASO_BASE_429_MS = 1_000;
+export const ATRASO_MAXIMO_429_MS = 30_000;
+const TETO_ABSOLUTO_TENTATIVAS_429 = 10;
+const TETO_ABSOLUTO_ATRASO_429_MS = 120_000;
+
+/** Estado compartilhado por wrapper de `clienteComRitmo` para impedir
+ * empilhamento de loops de retry quando o cliente já envolvido (ex.: em
+ * `nova-loja.mjs`) é repassado a `instalar()`. */
+const ESTADO_DO_RITMO = new WeakMap();
+
+/** Só HTTP 429 de transporte/gateway; erro do Postgres (`tipo: "sql"`) e outros
+ * status HTTP (400/401/403/404/5xx) nunca são tratados como 429. */
+function ehErro429(erro) {
+  if (erro === null || typeof erro !== "object") return false;
+  if (erro.tipo === "sql") return false;
+  const status = erro.status ?? erro.statusCode;
+  if (status !== undefined && status !== null) return status === 429;
+  return /\bHTTP\s+429\b/i.test(String(erro.message ?? ""));
+}
+
+function cabecalhoRetryAfterDe(erro) {
+  if (erro.retryAfter !== undefined && erro.retryAfter !== null) {
+    return erro.retryAfter;
+  }
+  const h = erro.headers;
+  if (h === null || typeof h !== "object") return null;
+  if (typeof h.get === "function") return h.get("retry-after");
+  const entrada = Object.entries(h).find(
+    ([chave]) => chave.toLowerCase() === "retry-after",
+  );
+  return entrada ? entrada[1] : null;
+}
+
+/** Lê `Retry-After` em milissegundos (número finito >= 0), ou null se ausente/inválido. */
+function lerRetryAfterMs(erro, agoraEpoch) {
+  if (
+    typeof erro.retryAfterMs === "number" &&
+    Number.isFinite(erro.retryAfterMs) &&
+    erro.retryAfterMs >= 0
+  ) {
+    return Math.round(erro.retryAfterMs);
+  }
+  const bruto = cabecalhoRetryAfterDe(erro);
+  if (bruto === null || bruto === undefined) return null;
+  if (typeof bruto === "number") {
+    return Number.isFinite(bruto) && bruto >= 0
+      ? Math.round(bruto * 1000)
+      : null;
+  }
+  if (typeof bruto !== "string") return null;
+  const texto = bruto.trim();
+  if (texto === "") return null;
+  const partes = texto.split(".");
+  if (
+    partes.length <= 2 &&
+    partes.every((p) => p.length > 0 && /^\d+$/.test(p))
+  ) {
+    const segundos = Number(texto);
+    return Number.isFinite(segundos) && segundos >= 0
+      ? Math.round(segundos * 1000)
+      : null;
+  }
+  const dataMs = Date.parse(texto);
+  if (!Number.isFinite(dataMs)) return null;
+  return Math.max(0, Math.round(dataMs - agoraEpoch()));
+}
+
+function atrasoDo429Ms(
+  erro,
+  tentativa,
+  { atrasoBase429Ms, atrasoMaximo429Ms, agoraEpoch },
+) {
+  const doCabecalho = lerRetryAfterMs(erro, agoraEpoch);
+  if (doCabecalho !== null) {
+    return Math.min(atrasoMaximo429Ms, Math.max(0, doCabecalho));
+  }
+  const exponencial = atrasoBase429Ms * 2 ** (tentativa - 1);
+  return Math.min(atrasoMaximo429Ms, Math.max(0, exponencial));
+}
 
 /**
- * O `cliente` com ritmo: cada `consultar` espera, se preciso, até
- * `intervaloMs` depois do fim da chamada anterior (com erro ou sem). Nunca
- * repete nada. `ritmo` (injetável; o teste usa relógio falso):
- *   intervaloMs  inteiro >= 0 (0 = sem espera: banco local, sem limite);
- *                qualquer outro valor vale INTERVALO_MINIMO_MS (torto nunca
- *                fica mais rápido);
- *   agora        () => ms (padrão: performance.now, que não anda para trás);
- *   esperar      (ms) => Promise (padrão: setTimeout).
- * A espera nunca passa de `intervaloMs`: um relógio que volta para trás não
- * trava a instalação.
+ * O `cliente` com ritmo e backoff controlado em HTTP 429: cada `consultar`
+ * espera, se preciso, até `intervaloMs` depois do fim da chamada anterior
+ * (com erro ou sem), e repete APENAS HTTP 429 (respeitando `Retry-After`
+ * quando presente e finito, limitado a `atrasoMaximo429Ms`, até
+ * `maxTentativas429` tentativas totais). Nunca repete 400/401/403/404, 5xx,
+ * SQLSTATE, timeout nem erro de rede. Se `cliente` já veio de
+ * `clienteComRitmo`, desembrulha o cliente base e preserva o relógio da
+ * chamada anterior para nunca multiplicar tentativas (4x4).
+ *
+ * `ritmo` (injetável; o teste usa relógio falso):
+ *   intervaloMs       inteiro >= 0 (0 = sem espera: banco local, sem limite);
+ *                     qualquer outro valor vale INTERVALO_MINIMO_MS (torto
+ *                     nunca fica mais rápido);
+ *   agora             () => ms (padrão: performance.now, que não anda para trás);
+ *   agoraEpoch        () => ms epoch para Retry-After HTTP-date (padrão: Date.now);
+ *   esperar           (ms) => Promise (padrão: setTimeout);
+ *   maxTentativas429  inteiro em [1, 10] (padrão: TETO_TENTATIVAS_429 = 4);
+ *   atrasoBase429Ms   inteiro >= 0 (padrão: ATRASO_BASE_429_MS = 1000);
+ *   atrasoMaximo429Ms inteiro em [0, 120000] (padrão: ATRASO_MAXIMO_429_MS = 30000).
+ * A espera de ritmo nunca passa de `intervaloMs`: um relógio que volta para
+ * trás não trava a instalação.
  */
 export function clienteComRitmo(cliente, ritmo = {}) {
+  const anterior =
+    cliente !== null && typeof cliente === "object"
+      ? ESTADO_DO_RITMO.get(cliente)
+      : undefined;
+  const clienteBase = anterior ? anterior.clienteBase : cliente;
+  const estado = anterior ? anterior.estado : { fimDaAnterior: null };
+
   const iv = ritmo?.intervaloMs;
   const intervaloMs =
     Number.isSafeInteger(iv) && iv >= 0 ? iv : INTERVALO_MINIMO_MS;
@@ -680,27 +784,65 @@ export function clienteComRitmo(cliente, ritmo = {}) {
     typeof ritmo?.agora === "function"
       ? ritmo.agora
       : () => globalThis.performance.now();
+  const agoraEpoch =
+    typeof ritmo?.agoraEpoch === "function"
+      ? ritmo.agoraEpoch
+      : () => Date.now();
   const esperar =
     typeof ritmo?.esperar === "function"
       ? ritmo.esperar
       : (ms) => new Promise((ok) => setTimeout(ok, ms));
-  let fimDaAnterior = null;
-  return {
+  const mt = ritmo?.maxTentativas429;
+  const maxTentativas429 =
+    Number.isSafeInteger(mt) && mt >= 1 && mt <= TETO_ABSOLUTO_TENTATIVAS_429
+      ? mt
+      : TETO_TENTATIVAS_429;
+  const am = ritmo?.atrasoMaximo429Ms;
+  const atrasoMaximo429Ms =
+    Number.isSafeInteger(am) && am >= 0 && am <= TETO_ABSOLUTO_ATRASO_429_MS
+      ? am
+      : ATRASO_MAXIMO_429_MS;
+  const ab = ritmo?.atrasoBase429Ms;
+  const atrasoBase429Ms =
+    Number.isSafeInteger(ab) && ab >= 0 && ab <= atrasoMaximo429Ms
+      ? ab
+      : Math.min(ATRASO_BASE_429_MS, atrasoMaximo429Ms);
+
+  const envolvido = {
     async consultar(sql) {
-      if (fimDaAnterior !== null && intervaloMs > 0) {
-        const falta = Math.min(
-          intervaloMs,
-          fimDaAnterior + intervaloMs - agora(),
-        );
-        if (falta > 0) await esperar(falta);
-      }
-      try {
-        return await cliente.consultar(sql);
-      } finally {
-        fimDaAnterior = agora();
+      for (let tentativa = 1; tentativa <= maxTentativas429; tentativa += 1) {
+        if (
+          tentativa === 1 &&
+          estado.fimDaAnterior !== null &&
+          intervaloMs > 0
+        ) {
+          const falta = Math.min(
+            intervaloMs,
+            estado.fimDaAnterior + intervaloMs - agora(),
+          );
+          if (falta > 0) await esperar(falta);
+        }
+        try {
+          const resposta = await clienteBase.consultar(sql);
+          estado.fimDaAnterior = agora();
+          return resposta;
+        } catch (erro) {
+          estado.fimDaAnterior = agora();
+          if (!ehErro429(erro) || tentativa >= maxTentativas429) {
+            throw erro;
+          }
+          const esperaMs = atrasoDo429Ms(erro, tentativa, {
+            atrasoBase429Ms,
+            atrasoMaximo429Ms,
+            agoraEpoch,
+          });
+          if (esperaMs > 0) await esperar(esperaMs);
+        }
       }
     },
   };
+  ESTADO_DO_RITMO.set(envolvido, { clienteBase, estado });
+  return envolvido;
 }
 
 /** Lê a conferência dos privilégios padrão (SÓ leitura). Resposta fora do

@@ -50,6 +50,7 @@ import {
   SQL_PRIVILEGIOS,
   arquivosDoCommit,
   arquivosDoRepo,
+  clienteComRitmo,
   ddlDoLedger,
   envelopeDoArquivo,
   instalar as instalarDeVerdade,
@@ -1382,12 +1383,25 @@ Deno.test("RITMO: entre o FIM de uma resposta e o envio seguinte passam ao menos
   );
 });
 
-Deno.test("RITMO: o 429 NÃO se repete (a doc não garante que ele chega antes de executar), nem o 500: ESTADO DESCONHECIDO e nada depois dele", async () => {
+const erroHttp = (status: number, extra: Record<string, unknown> = {}) =>
+  Object.assign(
+    new Error(
+      `Gestão Supabase: POST /v1/projects/{ref}/database/query respondeu HTTP ${status}.`,
+    ),
+    { tipo: "transporte", codigo: "HTTP", status, ...extra },
+  );
+
+Deno.test("RITMO: erros 4xx reais (400/401/403/404) e 5xx (500/502/503) NÃO se repetem: ESTADO DESCONHECIDO e nada depois dele", async () => {
   const alvo = EM_ORDEM[2];
   for (const falha of [
-    { quando: "antes", erro: erro429() },
+    { quando: "antes", erro: erroHttp(400) },
+    { quando: "antes", erro: erroHttp(401) },
+    { quando: "antes", erro: erroHttp(403) },
+    { quando: "antes", erro: erroHttp(404) },
     { quando: "antes", erro: erro500() },
     { quando: "depois", erro: erro500() },
+    { quando: "antes", erro: erroHttp(502) },
+    { quando: "antes", erro: erroHttp(503) },
   ]) {
     const rel = relogioFalso();
     const b = bancoFalso({ falhas: { [alvo]: falha } });
@@ -1406,6 +1420,348 @@ Deno.test("RITMO: o 429 NÃO se repete (a doc não garante que ele chega antes d
     assertEquals(b.chamadas.at(-1), doAlvo[0], `${caso}: nada depois dele`);
     assertStringIncludes(r.mensagem, "Nada foi repetido");
   }
+});
+
+Deno.test("BACKOFF 429: 429 transitório (até 3 vezes seguidas) repete com backoff exponencial (1s, 2s, 4s) no relógio injetado e conclui OK", async () => {
+  const alvo = EM_ORDEM[2];
+  const rel = relogioFalso();
+  const b = bancoFalso();
+  const consultarOriginal = b.consultar;
+  let falhasNoAlvo = 0;
+  b.consultar = async (sql) => {
+    if (ehEnvelope(sql) && sql.includes(`'${alvo.split("_")[0]}'`)) {
+      if (falhasNoAlvo < 3) {
+        falhasNoAlvo += 1;
+        throw erro429();
+      }
+    }
+    return await consultarOriginal(sql);
+  };
+  const r = await instalarDeVerdade(b, planejarInstalacao(VAZIO, REPO), {
+    aplicar: true,
+    ritmo: { intervaloMs: 0, agora: rel.agora, esperar: rel.esperar },
+  });
+  assertEquals(r.estado, "OK", r.mensagem);
+  assertEquals(falhasNoAlvo, 3);
+  assertEquals(rel.esperas, [1000, 2000, 4000]);
+  assertEquals(r.aplicados, EM_ORDEM);
+  assertEquals(b.marca, "concluida");
+});
+
+Deno.test("BACKOFF 429: respeita cabeçalho Retry-After (segundos, Headers, objeto plano, retryAfterMs e HTTP-date) com teto máximo", async () => {
+  const rel = relogioFalso();
+  const epochFixo = Date.parse("2026-12-03T10:00:00Z");
+  const casos = [
+    {
+      erro: erroHttp(429, { headers: new Headers({ "Retry-After": "5" }) }),
+      esperado: 5000,
+    },
+    {
+      erro: erroHttp(429, { headers: { "retry-after": "3" } }),
+      esperado: 3000,
+    },
+    { erro: erroHttp(429, { retryAfter: 4 }), esperado: 4000 },
+    { erro: erroHttp(429, { retryAfterMs: 2500 }), esperado: 2500 },
+    {
+      erro: erroHttp(429, {
+        headers: { "Retry-After": "Thu, 03 Dec 2026 10:00:07 GMT" },
+      }),
+      esperado: 7000,
+    },
+    // teto máximo: Retry-After gigante nunca trava a instalação
+    {
+      erro: erroHttp(429, { headers: { "Retry-After": "9999" } }),
+      esperado: 30_000,
+    },
+    // HTTP-date no passado -> 0 ms (não espera negativo nem falha)
+    {
+      erro: erroHttp(429, {
+        headers: { "Retry-After": "Thu, 03 Dec 2026 09:59:50 GMT" },
+      }),
+      esperado: 0,
+    },
+    // Retry-After inválido -> cai no backoff exponencial (1000 ms na 1ª tentativa)
+    {
+      erro: erroHttp(429, { headers: { "Retry-After": "lixo" } }),
+      esperado: 1000,
+    },
+    {
+      erro: erroHttp(429, { retryAfter: Number.POSITIVE_INFINITY }),
+      esperado: 1000,
+    },
+    { erro: erroHttp(429, { retryAfter: -5 }), esperado: 1000 },
+  ];
+  for (const { erro, esperado } of casos) {
+    const esperas: number[] = [];
+    let chamadas = 0;
+    const cli = clienteComRitmo(
+      {
+        async consultar() {
+          chamadas += 1;
+          if (chamadas === 1) throw erro;
+          return [{ ok: true }];
+        },
+      },
+      {
+        intervaloMs: 0,
+        agora: rel.agora,
+        agoraEpoch: () => epochFixo,
+        esperar: async (ms) => {
+          esperas.push(ms);
+        },
+      },
+    );
+    const res = await cli.consultar("SELECT 1;");
+    assertEquals(res, [{ ok: true }]);
+    assertEquals(chamadas, 2);
+    assertEquals(esperas, esperado > 0 ? [esperado] : []);
+  }
+});
+
+Deno.test("BACKOFF 429: 429 persistente para no teto de 4 tentativas (sem loop) e devolve ESTADO_DESCONHECIDO sem avançar", async () => {
+  const alvo = EM_ORDEM[2];
+  const rel = relogioFalso();
+  const b = bancoFalso({
+    falhas: { [alvo]: { quando: "antes", erro: erro429() } },
+  });
+  const r = await instalarDeVerdade(b, planejarInstalacao(VAZIO, REPO), {
+    aplicar: true,
+    ritmo: { intervaloMs: 0, agora: rel.agora, esperar: rel.esperar },
+  });
+  assertEquals(r.estado, "ESTADO_DESCONHECIDO", r.mensagem);
+  assertEquals(r.arquivo, alvo);
+  assertEquals(r.aplicados, EM_ORDEM.slice(0, 2));
+  const doAlvo = b.chamadas.filter(
+    (s) => ehEnvelope(s) && s.includes(`'${alvo.split("_")[0]}'`),
+  );
+  assertEquals(doAlvo.length, 4, "1 tentativa inicial + 3 retries = 4");
+  assertEquals(rel.esperas, [1000, 2000, 4000]);
+  assertEquals(
+    b.chamadas.at(-1),
+    doAlvo[3],
+    "nada enviado depois do 429 esgotado",
+  );
+});
+
+Deno.test("BACKOFF 429: 429 seguido de erro não-429 (403 ou 500) ou erro SQL (tipo:'sql') nunca mascara nem repete o erro real", async () => {
+  for (const segundoErro of [
+    erroHttp(403),
+    erro500(),
+    Object.assign(new Error("ERROR: 23505 HTTP 429"), {
+      tipo: "sql",
+      codigo: "23505",
+      status: 429,
+    }),
+  ]) {
+    const esperas: number[] = [];
+    let chamadas = 0;
+    const cli = clienteComRitmo(
+      {
+        async consultar() {
+          chamadas += 1;
+          if (chamadas === 1) throw erro429();
+          throw segundoErro;
+        },
+      },
+      {
+        intervaloMs: 0,
+        esperar: async (ms) => {
+          esperas.push(ms);
+        },
+      },
+    );
+    let capturado: unknown = null;
+    try {
+      await cli.consultar("SELECT 1;");
+    } catch (e) {
+      capturado = e;
+    }
+    assertEquals(capturado, segundoErro);
+    assertEquals(
+      chamadas,
+      2,
+      "parou imediatamente no erro real da 2ª tentativa",
+    );
+    assertEquals(esperas, [1000]);
+  }
+
+  // Erro SQL na 1ª tentativa (mesmo com texto 'HTTP 429') nunca faz retry
+  let chamadasSql = 0;
+  const esperasSql: number[] = [];
+  const cliSql = clienteComRitmo(
+    {
+      async consultar() {
+        chamadasSql += 1;
+        throw Object.assign(new Error("HTTP 429 literal no SQL"), {
+          tipo: "sql",
+          codigo: "22P02",
+        });
+      },
+    },
+    {
+      intervaloMs: 0,
+      esperar: async (ms) => {
+        esperasSql.push(ms);
+      },
+    },
+  );
+  let erroSql: unknown = null;
+  try {
+    await cliSql.consultar("SELECT 1;");
+  } catch (e) {
+    erroSql = e;
+  }
+  assertEquals((erroSql as { codigo?: string })?.codigo, "22P02");
+  assertEquals(chamadasSql, 1);
+  assertEquals(esperasSql, []);
+});
+
+Deno.test("BACKOFF 429: clienteComRitmo aninhado (como nova-loja.mjs passando cliente para instalar) NÃO multiplica tentativas (4, nunca 16)", async () => {
+  const alvo = EM_ORDEM[1];
+  const rel = relogioFalso();
+  const b = bancoFalso({
+    falhas: { [alvo]: { quando: "antes", erro: erro429() } },
+  });
+  const ritmo = { intervaloMs: 0, agora: rel.agora, esperar: rel.esperar };
+  const envolvido = clienteComRitmo(b, ritmo);
+  const r = await instalarDeVerdade(
+    envolvido,
+    planejarInstalacao(VAZIO, REPO),
+    {
+      aplicar: true,
+      ritmo,
+    },
+  );
+  assertEquals(r.estado, "ESTADO_DESCONHECIDO", r.mensagem);
+  const doAlvo = b.chamadas.filter(
+    (s) => ehEnvelope(s) && s.includes(`'${alvo.split("_")[0]}'`),
+  );
+  assertEquals(
+    doAlvo.length,
+    4,
+    "aninhar clienteComRitmo não pode virar 4x4=16",
+  );
+  assertEquals(rel.esperas, [1000, 2000, 4000]);
+});
+
+Deno.test("BACKOFF 429: opções inválidas caem no padrão seguro (nunca loop infinito nem atraso negativo)", async () => {
+  for (const opcoesRuins of [
+    { maxTentativas429: 0, atrasoBase429Ms: -1, atrasoMaximo429Ms: -5 },
+    {
+      maxTentativas429: 999,
+      atrasoBase429Ms: Number.NaN,
+      atrasoMaximo429Ms: Number.POSITIVE_INFINITY,
+    },
+    { maxTentativas429: "4", atrasoBase429Ms: "100", atrasoMaximo429Ms: null },
+  ]) {
+    const esperas: number[] = [];
+    let chamadas = 0;
+    const cli = clienteComRitmo(
+      {
+        async consultar() {
+          chamadas += 1;
+          throw erro429();
+        },
+      },
+      {
+        intervaloMs: 0,
+        ...opcoesRuins,
+        esperar: async (ms) => {
+          esperas.push(ms);
+        },
+      },
+    );
+    let falhou = false;
+    try {
+      await cli.consultar("SELECT 1;");
+    } catch {
+      falhou = true;
+    }
+    assertEquals(falhou, true);
+    assertEquals(chamadas, 4);
+    assertEquals(esperas, [1000, 2000, 4000]);
+  }
+});
+
+Deno.test("BACKOFF 429: 429 em leitura (lerEstado) recupera se transitório e falha na fase 'leitura' sem escrever se esgotar; maxTentativas429:1 desliga retry", async () => {
+  // Transitório na leitura inicial -> recupera e instala OK
+  const rel1 = relogioFalso();
+  const b1 = bancoFalso();
+  const orig1 = b1.consultar;
+  let falhouLeitura = 0;
+  b1.consultar = async (sql) => {
+    if (sql === SQL_ESTADO && falhouLeitura < 2) {
+      falhouLeitura += 1;
+      throw erro429();
+    }
+    return await orig1(sql);
+  };
+  const r1 = await instalarDeVerdade(b1, planejarInstalacao(VAZIO, REPO), {
+    aplicar: true,
+    ritmo: { intervaloMs: 0, agora: rel1.agora, esperar: rel1.esperar },
+  });
+  assertEquals(r1.estado, "OK", r1.mensagem);
+  assertEquals(rel1.esperas, [1000, 2000]);
+
+  // Persistente na leitura inicial -> FALHOU fase leitura, zero escrita
+  const rel2 = relogioFalso();
+  const b2 = bancoFalso();
+  let tentativasLeitura = 0;
+  b2.consultar = async () => {
+    tentativasLeitura += 1;
+    throw erro429();
+  };
+  const r2 = await instalarDeVerdade(b2, planejarInstalacao(VAZIO, REPO), {
+    aplicar: true,
+    ritmo: { intervaloMs: 0, agora: rel2.agora, esperar: rel2.esperar },
+  });
+  assertEquals(r2.estado, "FALHOU");
+  assertEquals(r2.fase, "leitura");
+  assertEquals(tentativasLeitura, 4);
+  assertEquals(r2.aplicados, []);
+
+  // maxTentativas429: 1 desliga explicitamente a repetição; com intervaloMs: 600
+  // e retry normal, backoff de 429 não soma +600 ms na repetição mas mantém o
+  // ritmo de 600 ms na consulta seguinte.
+  const rel3 = relogioFalso();
+  let c3 = 0;
+  const cliSemRetry = clienteComRitmo(
+    {
+      async consultar() {
+        c3 += 1;
+        throw erro429();
+      },
+    },
+    { maxTentativas429: 1, agora: rel3.agora, esperar: rel3.esperar },
+  );
+  let falhou3 = false;
+  try {
+    await cliSemRetry.consultar("SELECT 1;");
+  } catch {
+    falhou3 = true;
+  }
+  assertEquals(falhou3, true);
+  assertEquals(c3, 1);
+  assertEquals(rel3.esperas, []);
+
+  const rel4 = relogioFalso();
+  let c4 = 0;
+  const cliRitmoEBackoff = clienteComRitmo(
+    {
+      async consultar() {
+        c4 += 1;
+        if (c4 === 1)
+          throw erroHttp(429, { headers: { "Retry-After": " 1.5 " } });
+        return [{ ok: c4 }];
+      },
+    },
+    { intervaloMs: 600, agora: rel4.agora, esperar: rel4.esperar },
+  );
+  await cliRitmoEBackoff.consultar("SELECT 1;");
+  await cliRitmoEBackoff.consultar("SELECT 2;");
+  // 1ª chamada: 429 -> espera 1500 ms (Retry-After) -> 2ª tentativa ok;
+  // 2ª chamada: espera 600 ms (ritmo) -> ok.
+  assertEquals(rel4.esperas, [1500, 600]);
 });
 
 Deno.test("RITMO: relógio que volta para trás espera no máximo 600 ms; ritmo torto nunca fica MAIS RÁPIDO; intervaloMs 0 = sem espera (banco local)", async () => {
