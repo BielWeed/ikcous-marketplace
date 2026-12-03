@@ -71,6 +71,14 @@ export const JANELA_DE_RECEBIMENTO_SEM_CONFIGURACAO_DIAS = 365;
 /** Teto da lista do sino: a tela é "o que falta fazer", não um relatório. */
 export const TETO_DE_RECEBIMENTOS = 100;
 
+/** Teto defensivo de páginas por leitura (Escala 300): evita laço ilimitado em lojas grandes. */
+export const MAX_PAGINAS_RECEBIMENTOS = 20;
+
+export interface OpcoesDeLeituraDeRecebimentos {
+  signal?: AbortSignal;
+  deveInterromper?: () => boolean;
+}
+
 /** O `.or(...)` do PostgREST de "não é pago pelo site" (`null` ou diferente de online). */
 export const FILTRO_POSTGREST_PAGAMENTO_NA_ENTREGA =
   "payment_method.is.null,payment_method.neq.online";
@@ -159,51 +167,133 @@ function recebimentoSemValorAPagar(pedido: {
   });
 }
 
-export async function buscarRecebimentosPorMarcar(): Promise<{
+function leituraInterrompida(opcoes?: OpcoesDeLeituraDeRecebimentos): boolean {
+  return Boolean(opcoes?.signal?.aborted || opcoes?.deveInterromper?.());
+}
+
+function comSinalDeAborto<T>(consulta: T, signal?: AbortSignal): T {
+  if (
+    signal &&
+    typeof consulta === "object" &&
+    consulta !== null &&
+    "abortSignal" in consulta &&
+    typeof (consulta as { abortSignal?: unknown }).abortSignal === "function"
+  ) {
+    return (consulta as { abortSignal: (s: AbortSignal) => T }).abortSignal(
+      signal,
+    );
+  }
+  return consulta;
+}
+
+function idNaoVisto(idsVistos: Set<string>, id: unknown): boolean {
+  if (typeof id !== "string" || id.length === 0) return true;
+  if (idsVistos.has(id)) return false;
+  idsVistos.add(id);
+  return true;
+}
+
+export async function buscarRecebimentosPorMarcar(
+  opcoes?: OpcoesDeLeituraDeRecebimentos,
+): Promise<{
   recebimentos: RecebimentoPorMarcar[];
   truncou: boolean;
 }> {
+  if (leituraInterrompida(opcoes)) {
+    return { recebimentos: [], truncou: false };
+  }
   const desde = await inicioDaJanelaDoSino();
+  if (leituraInterrompida(opcoes)) {
+    return { recebimentos: [], truncou: false };
+  }
   const recebimentos: RecebimentoPorMarcar[] = [];
+  const idsVistos = new Set<string>();
   let lidos = 0;
   let totalDeCandidatos: number | null = null;
+  let leuTudo = false;
 
-  do {
-    const consulta = consultaDeRecebimentos(
-      desde,
-      `id, customer_name, updated_at, ${COLUNAS_DOS_VALORES}`,
-      lidos === 0 ? { count: "exact" } : undefined,
-    )
-      .order("updated_at", { ascending: false })
-      .order("id", { ascending: true });
-    const { data, count, error } = await (lidos === 0
-      ? consulta.limit(TETO_DE_RECEBIMENTOS)
-      : consulta.range(lidos, lidos + TETO_DE_RECEBIMENTOS - 1));
-
-    if (error) throw error;
-    if (!data?.length) break;
-    if (lidos === 0) totalDeCandidatos = count;
-    lidos += data.length;
-    for (const pedido of data) {
-      if (recebimentoSemValorAPagar(pedido)) continue;
-      // Só sinaliza corte se encontrou mais um aviso real, não só um brinde.
-      if (recebimentos.length === TETO_DE_RECEBIMENTOS) {
-        return { recebimentos, truncou: true };
-      }
-      recebimentos.push(pedido);
+  for (let pagina = 0; pagina < MAX_PAGINAS_RECEBIMENTOS; pagina++) {
+    if (leituraInterrompida(opcoes)) {
+      return { recebimentos, truncou: false };
     }
-  } while (totalDeCandidatos !== null && lidos < totalDeCandidatos);
+    try {
+      const consulta = consultaDeRecebimentos(
+        desde,
+        `id, customer_name, updated_at, ${COLUNAS_DOS_VALORES}`,
+        lidos === 0 ? { count: "exact" } : undefined,
+      )
+        .order("updated_at", { ascending: false })
+        .order("id", { ascending: true });
+      const { data, count, error } = await comSinalDeAborto(
+        lidos === 0
+          ? consulta.limit(TETO_DE_RECEBIMENTOS)
+          : consulta.range(lidos, lidos + TETO_DE_RECEBIMENTOS - 1),
+        opcoes?.signal,
+      );
 
-  return { recebimentos, truncou: false };
+      if (error) {
+        if (leituraInterrompida(opcoes)) {
+          return { recebimentos, truncou: false };
+        }
+        throw error;
+      }
+      if (!data?.length) {
+        leuTudo = true;
+        break;
+      }
+      if (lidos === 0) totalDeCandidatos = count;
+      lidos += data.length;
+      for (const pedido of data) {
+        if (!idNaoVisto(idsVistos, pedido.id)) continue;
+        if (recebimentoSemValorAPagar(pedido)) continue;
+        // Só sinaliza corte se encontrou mais um aviso real, não só um brinde.
+        if (recebimentos.length === TETO_DE_RECEBIMENTOS) {
+          return { recebimentos, truncou: true };
+        }
+        recebimentos.push(pedido);
+      }
+      if (leituraInterrompida(opcoes)) {
+        return { recebimentos, truncou: false };
+      }
+      if (totalDeCandidatos === null || lidos >= totalDeCandidatos) {
+        leuTudo = true;
+        break;
+      }
+    } catch (erro) {
+      if (leituraInterrompida(opcoes)) {
+        return { recebimentos, truncou: false };
+      }
+      throw erro;
+    }
+  }
+
+  return { recebimentos, truncou: !leuTudo };
 }
 
-export async function contarRecebimentosPorMarcar(): Promise<number> {
+export async function contarRecebimentosPorMarcar(
+  opcoes?: OpcoesDeLeituraDeRecebimentos,
+): Promise<number> {
+  if (leituraInterrompida(opcoes)) return 0;
   const desde = await inicioDaJanelaDoSino();
-  const { count, error } = await consultaDeRecebimentos(desde, "id", {
-    count: "exact",
-    head: true,
-  });
-  if (error) throw error;
+  if (leituraInterrompida(opcoes)) return 0;
+
+  let count: number | null = null;
+  try {
+    const resposta = await comSinalDeAborto(
+      consultaDeRecebimentos(desde, "id", {
+        count: "exact",
+        head: true,
+      }),
+      opcoes?.signal,
+    );
+    if (leituraInterrompida(opcoes)) return 0;
+    if (resposta.error) throw resposta.error;
+    count = resposta.count;
+  } catch (erro) {
+    if (leituraInterrompida(opcoes)) return 0;
+    throw erro;
+  }
+
   if (count === null) throw new Error("Contagem de recebimentos indisponível");
   if (count === 0) return 0;
 
@@ -211,20 +301,42 @@ export async function contarRecebimentosPorMarcar(): Promise<number> {
   // é zero precisam da conferência; não transfere os demais pedidos ao sino.
   let brindes = 0;
   let lidos = 0;
-  while (lidos < count) {
-    const candidatos = await consultaDeRecebimentos(desde, COLUNAS_DOS_VALORES)
-      .eq("total", 0)
-      .order("id", { ascending: true })
-      .range(lidos, lidos + TETO_DE_RECEBIMENTOS - 1);
-    if (candidatos.error) throw candidatos.error;
-    if (!candidatos.data)
-      throw new Error("Leitura de recebimentos indisponível");
+  const idsVistos = new Set<string>();
+  for (
+    let pagina = 0;
+    pagina < MAX_PAGINAS_RECEBIMENTOS && lidos < count;
+    pagina++
+  ) {
+    if (leituraInterrompida(opcoes)) break;
+    try {
+      const consulta = consultaDeRecebimentos(
+        desde,
+        `id, ${COLUNAS_DOS_VALORES}`,
+      )
+        .eq("total", 0)
+        .order("id", { ascending: true })
+        .range(lidos, lidos + TETO_DE_RECEBIMENTOS - 1);
+      const candidatos = await comSinalDeAborto(consulta, opcoes?.signal);
+      if (candidatos.error) {
+        if (leituraInterrompida(opcoes)) break;
+        throw candidatos.error;
+      }
+      if (!candidatos.data) {
+        if (leituraInterrompida(opcoes)) break;
+        throw new Error("Leitura de recebimentos indisponível");
+      }
 
-    for (const pedido of candidatos.data) {
-      if (recebimentoSemValorAPagar(pedido)) brindes++;
+      for (const pedido of candidatos.data) {
+        if (!idNaoVisto(idsVistos, (pedido as { id?: unknown }).id)) continue;
+        if (recebimentoSemValorAPagar(pedido)) brindes++;
+      }
+      lidos += candidatos.data.length;
+      if (candidatos.data.length < TETO_DE_RECEBIMENTOS) break;
+      if (leituraInterrompida(opcoes)) break;
+    } catch (erro) {
+      if (leituraInterrompida(opcoes)) break;
+      throw erro;
     }
-    lidos += candidatos.data.length;
-    if (candidatos.data.length < TETO_DE_RECEBIMENTOS) break;
   }
   // Uma alteração entre as leituras não pode produzir crachá negativo.
   return Math.max(0, count - brindes);
