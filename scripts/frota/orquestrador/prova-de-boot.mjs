@@ -62,6 +62,12 @@
  */
 
 import { execFile } from "node:child_process";
+import {
+  TETO_ESPERA_RETENTATIVA_MS,
+  extrairRetryAfterDeTexto,
+  falhaDeComandoEhTransitoria,
+  lerRetryAfterMsDeErro,
+} from "../publicar-release.mjs";
 
 /** Toda chamada inofensiva: POST com JSON quebrado. */
 export const PEDIDO_INOFENSIVO = Object.freeze({
@@ -253,9 +259,19 @@ export function nomesDosSegredos(texto) {
 /** execFile como promessa, SEM shell: → { stdout }. */
 function executarArquivoReal(comando, args, opcoes) {
   return new Promise((ok, falhou) => {
-    execFile(comando, args, opcoes, (erro, stdout) => {
-      if (erro) falhou(erro);
-      else ok({ stdout });
+    execFile(comando, args, opcoes, (erro, stdout, stderr) => {
+      if (erro) {
+        if (falhaDeComandoEhTransitoria(erro, stderr)) {
+          erro.transitorio = true;
+          const retryAfterMs = extrairRetryAfterDeTexto(String(stderr || ""));
+          if (retryAfterMs !== null)
+            erro.retryAfterMs = Math.min(
+              TETO_ESPERA_RETENTATIVA_MS,
+              retryAfterMs,
+            );
+        }
+        falhou(erro);
+      } else ok({ stdout });
     });
   });
 }
@@ -271,6 +287,7 @@ export function listarSegredosPeloSupabase({
   comando = "supabase",
   executarArquivo = executarArquivoReal,
   timeoutMs = PRAZO_DA_LISTA_DE_SEGREDOS_MS,
+  agora = Date.now,
 } = {}) {
   return async ({ ref }) => {
     if (!RE_REF.test(String(ref)))
@@ -292,9 +309,19 @@ export function listarSegredosPeloSupabase({
         typeof e?.code === "number" || /^[A-Z]+$/.test(String(e?.code))
           ? e.code
           : "?";
-      throw new Error(
+      const falha = new Error(
         `supabase secrets list falhou (código ${codigo}${e?.killed ? ", prazo" : ""})`,
       );
+      if (e?.transitorio === true) {
+        falha.transitorio = true;
+        const retryAfterMs = lerRetryAfterMsDeErro(e, agora);
+        if (retryAfterMs !== null)
+          falha.retryAfterMs = Math.min(
+            TETO_ESPERA_RETENTATIVA_MS,
+            retryAfterMs,
+          );
+      }
+      throw falha;
     }
     return nomesDosSegredos(r?.stdout);
   };

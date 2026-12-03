@@ -1355,3 +1355,346 @@ Deno.test("anotarPublicacao: version 0 vale (a primeira versão de uma function 
   );
   diario.fechar();
 });
+
+// ------------- escala 300+ lojas (03/12): cópia estrutural rasa, delta de segredo e JSON compacto
+
+Deno.test("escala 300+: diário grava em JSON compacto (sem pretty-print) mantendo VERSAO_DO_DIARIO=1 e retomada intacta", () => {
+  const dir = pasta();
+  const vivos = new Set();
+  const { diario } = abrir(dir, 100, vivos);
+  const id = diario.anotarDisparo(REF, {
+    etapa: "aplicar",
+    consulta: "235a-x",
+    disparo: APLICAR,
+  });
+  diario.anotarRun(id, 42);
+  diario.anotarFim(id, { estado: "SUCESSO", conclusao: "success" });
+  const cru = Deno.readTextFileSync(path.join(dir, ARQUIVO_DO_DIARIO));
+  assert(
+    !cru.includes("\n  "),
+    "o diário em disco deve ser JSON compacto (sem indentação pretty-print)",
+  );
+  const parsed = JSON.parse(cru);
+  assertEquals(parsed.versao, 1);
+  assertEquals(parsed.lojas[REF].disparos[0].runId, 42);
+  diario.fechar();
+  vivos.delete(100);
+  const retomado = abrir(dir, 200, vivos);
+  assertEquals(retomado.retomada, true);
+  assertEquals(retomado.diario.estado(), parsed);
+  retomado.diario.fechar();
+});
+
+Deno.test("escala 300+: abrirDiario valida segredos no arquivo existente do disco (recusa DIARIO_ILEGIVEL, solta trava e não sobrescreve)", () => {
+  const casos = [
+    {
+      versao: 1,
+      sha: SHA,
+      iniciadoEm: new Date(T0).toISOString(),
+      atualizadoEm: new Date(T0).toISOString(),
+      lojas: {
+        [REF]: {
+          disparos: [
+            {
+              id: `${REF}#1`,
+              inputs: { token: "segredo-adulterado" },
+            },
+          ],
+        },
+      },
+    },
+    {
+      versao: 1,
+      sha: SHA,
+      iniciadoEm: new Date(T0).toISOString(),
+      atualizadoEm: new Date(T0).toISOString(),
+      lojas: {
+        [REF]: {
+          disparos: [
+            {
+              id: `${REF}#1`,
+              motivo: `vazou ghp_${"A".repeat(36)}`,
+            },
+          ],
+        },
+      },
+    },
+  ];
+  for (const adulterado of casos) {
+    const dir = pasta();
+    const conteudo = JSON.stringify(adulterado);
+    Deno.writeTextFileSync(path.join(dir, ARQUIVO_DO_DIARIO), conteudo);
+    assertEquals(
+      codigoDe(() => abrir(dir, 100, new Set())),
+      "DIARIO_ILEGIVEL",
+    );
+    assertEquals(
+      Deno.readTextFileSync(path.join(dir, ARQUIVO_DO_DIARIO)),
+      conteudo,
+      "não sobrescreveu o arquivo",
+    );
+    assertEquals(
+      existe(dir, ARQUIVO_DA_TRAVA),
+      false,
+      "soltou a trava ao recusar diário com segredo",
+    );
+  }
+});
+
+Deno.test("escala 300+: cópia rasa preserva imutabilidade de estado em recusa de segredo, erro de I/O e mutação externa", () => {
+  const dir = pasta();
+  const vivos = new Set();
+  let falharRename = false;
+  const fsControlado = {
+    ...fsReal,
+    renameSync: (de, para) => {
+      if (falharRename && String(para).endsWith(ARQUIVO_DO_DIARIO))
+        throw Object.assign(new Error("disco cheio"), { code: "ENOSPC" });
+      return fsReal.renameSync(de, para);
+    },
+  };
+  const { diario } = abrir(dir, 100, vivos, { fs: fsControlado });
+  const inputsExternos = { ...CONFERIR.inputs };
+  const id1 = diario.anotarDisparo(REF, {
+    etapa: "conferir",
+    consulta: "235a-x",
+    disparo: { ...CONFERIR, inputs: inputsExternos },
+  });
+  // mutar inputsExternos ou o retorno de estado() NÃO pode contaminar o diário interno
+  inputsExternos.projeto = "mutado-fora";
+  const copiaEstado = diario.estado();
+  copiaEstado.lojas[REF].disparos[0].situacao = "CORROMPIDO";
+  assertEquals(diario.estado().lojas[REF].disparos[0].inputs.projeto, "savy");
+  assertEquals(diario.estado().lojas[REF].disparos[0].situacao, "DISPARANDO");
+
+  // falha de I/O em anotarRun, anotarFim e anotarFrota deixa estado em memória E disco intactos
+  const snapshotAntesIo = JSON.stringify(diario.estado());
+  const discoAntesIo = Deno.readTextFileSync(path.join(dir, ARQUIVO_DO_DIARIO));
+  falharRename = true;
+  assertThrows(() => diario.anotarRun(id1, 55), Error, "disco cheio");
+  assertEquals(JSON.stringify(diario.estado()), snapshotAntesIo);
+  assertEquals(
+    Deno.readTextFileSync(path.join(dir, ARQUIVO_DO_DIARIO)),
+    discoAntesIo,
+  );
+  assertThrows(
+    () => diario.anotarFim(id1, { estado: "FALHOU" }),
+    Error,
+    "disco cheio",
+  );
+  assertEquals(JSON.stringify(diario.estado()), snapshotAntesIo);
+  assertThrows(() => diario.anotarFrota("PRONTA"), Error, "disco cheio");
+  assertEquals(JSON.stringify(diario.estado()), snapshotAntesIo);
+  falharRename = false;
+
+  // recusa por segredo em anotarFim (motivo com segredo) deixa estado e disco intactos
+  diario.anotarRun(id1, 55);
+  const snapshotAntesSeg = JSON.stringify(diario.estado());
+  const discoAntesSeg = Deno.readTextFileSync(
+    path.join(dir, ARQUIVO_DO_DIARIO),
+  );
+  assertThrows(
+    () =>
+      diario.anotarFim(id1, {
+        estado: "FALHOU",
+        motivo: `falhou com sbp_${"0".repeat(40)}`,
+      }),
+    Error,
+    "segredo",
+  );
+  assertEquals(JSON.stringify(diario.estado()), snapshotAntesSeg);
+  assertEquals(
+    Deno.readTextFileSync(path.join(dir, ARQUIVO_DO_DIARIO)),
+    discoAntesSeg,
+  );
+  diario.fechar();
+});
+
+Deno.test("escala 300+: 320 lojas em sequência (960 mutações) sem degradação quadrática e recusa de segredo na última preserva as 320 anteriores", () => {
+  // fs em memória para isolar o custo de CPU/memória do diario.mjs do I/O do disco
+  const arquivos = new Map();
+  let proximoFd = 1;
+  const fds = new Map();
+  const fsMem = {
+    mkdirSync: () => {},
+    readdirSync: (p) => {
+      const prefixo = `${p}${path.sep}`;
+      return [...arquivos.keys()]
+        .filter((k) => k.startsWith(prefixo))
+        .map((k) => k.slice(prefixo.length));
+    },
+    existsSync: (p) => arquivos.has(p),
+    readFileSync: (p) => {
+      if (!arquivos.has(p))
+        throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+      return arquivos.get(p);
+    },
+    openSync: (p) => {
+      const fd = proximoFd++;
+      fds.set(fd, { caminho: p, pedacos: [] });
+      return fd;
+    },
+    writeSync: (fd, texto) => {
+      fds.get(fd).pedacos.push(String(texto));
+    },
+    fsyncSync: () => {},
+    closeSync: (fd) => {
+      const reg = fds.get(fd);
+      arquivos.set(reg.caminho, reg.pedacos.join(""));
+      fds.delete(fd);
+    },
+    linkSync: (de, para) => {
+      if (arquivos.has(para))
+        throw Object.assign(new Error("EEXIST"), { code: "EEXIST" });
+      arquivos.set(para, arquivos.get(de));
+    },
+    renameSync: (de, para) => {
+      arquivos.set(para, arquivos.get(de));
+      arquivos.delete(de);
+    },
+    unlinkSync: (p) => {
+      arquivos.delete(p);
+    },
+  };
+
+  const refDe = (i) =>
+    `${"a".repeat(17)}${String.fromCharCode(97 + Math.floor(i / 676))}${String.fromCharCode(97 + Math.floor((i % 676) / 26))}${String.fromCharCode(97 + (i % 26))}`;
+
+  const dir = path.join("/virtual", "diario-escala-320-mem");
+  const { diario } = abrirDiario({
+    pasta: dir,
+    sha: SHA,
+    pid: 100,
+    host: HOST,
+    processoVivo: () => false,
+    relogio: { agora: () => T0 },
+    fs: fsMem,
+  });
+
+  const inicio = performance.now();
+  for (let i = 0; i < 320; i++) {
+    const ref = refDe(i);
+    const id = diario.anotarDisparo(ref, {
+      etapa: "aplicar",
+      consulta: "235a-x",
+      disparo: {
+        ...APLICAR,
+        inputs: { ...APLICAR.inputs, projeto: `loja-${i}` },
+      },
+    });
+    diario.anotarRun(id, 10_000 + i);
+    diario.anotarFim(id, { estado: "SUCESSO", conclusao: "success" });
+  }
+  const duracaoMs = performance.now() - inicio;
+  // 960 escritas em 320 lojas sem structuredClone/exigirSemSegredo/stringify O(N²)
+  assert(
+    duracaoMs < 2000,
+    `960 mutações em 320 lojas levaram ${Math.round(duracaoMs)}ms (limite 2000ms)`,
+  );
+
+  const antesRecusa = arquivos.get(path.join(dir, ARQUIVO_DO_DIARIO));
+  const refExtra = refDe(321);
+  assertThrows(
+    () =>
+      diario.anotarDisparo(refExtra, {
+        etapa: "aplicar",
+        consulta: "235a-x",
+        disparo: {
+          ...APLICAR,
+          inputs: { ...APLICAR.inputs, token: "nao-entra" },
+        },
+      }),
+    Error,
+    "segredo",
+  );
+  assertEquals(
+    arquivos.get(path.join(dir, ARQUIVO_DO_DIARIO)),
+    antesRecusa,
+    "recusa de segredo na loja 321 não alterou o arquivo",
+  );
+  assertEquals(Object.keys(diario.estado().lojas).length, 320);
+  const parsed = JSON.parse(antesRecusa);
+  assertEquals(Object.keys(parsed.lojas).length, 320);
+  assertEquals(parsed.lojas[refDe(319)].disparos[0].runId, 10_319);
+  diario.fechar();
+});
+
+Deno.test("escala 300+: diário legado em pretty-print abre normalmente, regrava compacto (menor) e recusa de segredo em anotarPublicacao/resolverDisparo preserva estado", () => {
+  const dir = pasta();
+  const vivos = new Set();
+  const legado = {
+    versao: 1,
+    sha: SHA,
+    iniciadoEm: new Date(T0).toISOString(),
+    atualizadoEm: new Date(T0).toISOString(),
+    lojas: {
+      [REF]: {
+        disparos: [
+          {
+            id: `${REF}#1`,
+            etapa: "publicar-functions",
+            consulta: null,
+            workflow: "publicar-functions.yml",
+            ref: "claude/app-major-upgrade-wmc8x2",
+            inputs: {
+              projeto: "savy",
+              functions: "criar-pagamento,send-push",
+              expected_sha: SHA,
+            },
+            situacao: "TERMINOU",
+            runId: 123,
+            disparadoEm: new Date(T0).toISOString(),
+            terminouEm: new Date(T0).toISOString(),
+            resultado: {
+              estado: "SUCESSO",
+              motivo: null,
+              conclusao: "success",
+            },
+          },
+        ],
+      },
+    },
+  };
+  const textoPretty = `${JSON.stringify(legado, null, 2)}\n`;
+  Deno.writeTextFileSync(path.join(dir, ARQUIVO_DO_DIARIO), textoPretty);
+
+  const { diario, retomada } = abrir(dir, 100, vivos);
+  assertEquals(retomada, true);
+  assertEquals(diario.estado().lojas[REF].disparos[0].runId, 123);
+
+  // recusa de segredo em anotarPublicacao (updatedAt com segredo) não muta estado nem grava
+  const antes = JSON.stringify(diario.estado());
+  assertThrows(
+    () =>
+      diario.anotarPublicacao(`${REF}#1`, {
+        funcao: "criar-pagamento",
+        version: 2,
+        updatedAt: `sbp_${"1".repeat(40)}`,
+      }),
+    Error,
+    "segredo",
+  );
+  assertEquals(JSON.stringify(diario.estado()), antes);
+
+  // gravação válida em lote converte o arquivo legado para compacto (menor que pretty-print)
+  diario.anotarPublicacao(`${REF}#1`, {
+    funcao: "criar-pagamento",
+    version: 2,
+    updatedAt: T0,
+  });
+  const textoCompacto = Deno.readTextFileSync(
+    path.join(dir, ARQUIVO_DO_DIARIO),
+  );
+  assert(!textoCompacto.includes("\n  "));
+  assert(
+    textoCompacto.length < textoPretty.length,
+    `compacto (${textoCompacto.length}B) deve ser menor que pretty-print legado (${textoPretty.length}B)`,
+  );
+  assertEquals(
+    JSON.parse(textoCompacto).lojas[REF].disparos[0].publicacoes[
+      "criar-pagamento"
+    ].version,
+    2,
+  );
+  diario.fechar();
+});

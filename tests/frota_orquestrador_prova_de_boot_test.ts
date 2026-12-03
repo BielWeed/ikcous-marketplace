@@ -1015,3 +1015,31 @@ Deno.test("achado 3: nomesDosSegredos aceita a lista do CLI (também embrulhada 
     assert(!String(erro.message).includes(DIGEST), erro.message);
   }
 });
+
+Deno.test("escala 300: listarSegredosPeloSupabase preserva transitorio=true e retryAfterMs sanitizado sem vazar digest, e não marca erro não-transitório", async () => {
+  const listarTransitorio = listarSegredosPeloSupabase({
+    executarArquivo: async () => {
+      throw Object.assign(
+        new Error(`HTTP 429; Retry-After: 5; digest=${DIGEST}`),
+        { code: 1, transitorio: true },
+      );
+    },
+  });
+  const e1 = await assertRejects(() => listarTransitorio({ ref: REF }), Error);
+  assertEquals(e1.transitorio, true);
+  assertEquals(e1.retryAfterMs, 5000);
+  assert(!String(e1.message).includes(DIGEST), "digest não pode vazar");
+
+  const listarNaoTransitorio = listarSegredosPeloSupabase({
+    executarArquivo: async () => {
+      throw Object.assign(new Error(`HTTP 401; digest=${DIGEST}`), { code: 1 });
+    },
+  });
+  const e2 = await assertRejects(
+    () => listarNaoTransitorio({ ref: REF }),
+    Error,
+  );
+  assertEquals(e2.transitorio, undefined);
+  assertEquals(e2.retryAfterMs, undefined);
+  assert(!String(e2.message).includes(DIGEST));
+});

@@ -986,3 +986,287 @@ Deno.test("montar não faz chamada nenhuma: gh, CLI, api e fetch ficam zerados a
   assertEquals(api.chamadas.length, 0);
   assertEquals(fetches, 0);
 });
+
+// ============================================================ retentativa nas leituras CLI (escala 300)
+
+Deno.test("retentativa CLI: erro transitório (429/502/ECONNRESET/503) na 1ª tentativa de migrationList, listarFuncoes, baixarFuncao e listarSegredos retenta 1x com env exato e vence", async () => {
+  const errosTransitorios = [
+    Object.assign(new Error("supabase link falhou: HTTP 429: rate limit"), {
+      transitorio: true,
+    }),
+    Object.assign(
+      new Error("supabase functions falhou: HTTP 502: Bad Gateway"),
+      {
+        transitorio: true,
+      },
+    ),
+    Object.assign(new Error("supabase functions falhou: ECONNRESET"), {
+      transitorio: true,
+    }),
+    Object.assign(new Error("supabase secrets falhou: HTTP 503: unavailable"), {
+      transitorio: true,
+    }),
+  ];
+
+  // 1) migrationList: link falha transitório na 1ª vez, passa na 2ª
+  let tentativas = 0;
+  const cli1 = cliFalso({
+    falhar: (args) => {
+      if (args[0] === "link" && ++tentativas === 1) return errosTransitorios[0];
+      return null;
+    },
+  });
+  const m1 = montar({ cli: cli1, opcoes: { esperaMs: 0 } });
+  await m1.deps.migrationList(REF);
+  assertEquals(tentativas, 2);
+  assertEquals(
+    cli1.chamadas.map((c) => c.args.slice(0, 2).join(" ")),
+    ["link --project-ref", "link --project-ref", "migration list"],
+  );
+  for (const { opcoes } of cli1.chamadas) {
+    assertEquals(Object.keys(opcoes.env).sort(), [
+      "HOME",
+      "PATH",
+      "SUPABASE_ACCESS_TOKEN",
+    ]);
+    assertEquals(opcoes.env.SUPABASE_ACCESS_TOKEN, TOKEN);
+  }
+
+  // 2) listarFuncoes: 502 transitório na 1ª, passa na 2ª
+  tentativas = 0;
+  const cli2 = cliFalso({
+    falhar: () => (++tentativas === 1 ? errosTransitorios[1] : null),
+  });
+  const m2 = montar({ cli: cli2, opcoes: { esperaMs: 0 } });
+  assertEquals(await m2.deps.listarFuncoes(REF), []);
+  assertEquals(tentativas, 2);
+
+  // 3) baixarFuncao: ECONNRESET transitório na 1ª, passa na 2ª
+  tentativas = 0;
+  const cli3 = cliFalso({
+    falhar: () => (++tentativas === 1 ? errosTransitorios[2] : null),
+  });
+  const m3 = montar({ cli: cli3, opcoes: { esperaMs: 0 } });
+  assertEquals(await m3.deps.baixarFuncao(REF, "send-otp-email"), []);
+  assertEquals(tentativas, 2);
+
+  // 4) listarSegredos: 503 transitório na 1ª, passa na 2ª
+  tentativas = 0;
+  const cli4 = cliFalso({
+    falhar: () => (++tentativas === 1 ? errosTransitorios[3] : null),
+  });
+  const m4 = montar({ cli: cli4, opcoes: { esperaMs: 0 } });
+  assertEquals(await m4.deps.listarSegredos({ ref: REF }), [
+    "SEND_EMAIL_HOOK_SECRET",
+  ]);
+  assertEquals(tentativas, 2);
+});
+
+Deno.test("retentativa CLI: erro transitório PERSISTENTE faz exatamente 2 tentativas e apaga o token em message, stack, cause e util.inspect", async () => {
+  const criarErroComToken = () => {
+    const e = Object.assign(
+      new Error(`supabase falhou: HTTP 502 com token ${TOKEN}`),
+      {
+        transitorio: true,
+        stderr: `HTTP 502 token=${TOKEN}`,
+      },
+    );
+    e.stack = `${e.stack}\n    at cli (token=${TOKEN})`;
+    return e;
+  };
+  const casos = [
+    ["migrationList", (d) => d.migrationList(REF)],
+    ["listarFuncoes", (d) => d.listarFuncoes(REF)],
+    ["baixarFuncao", (d) => d.baixarFuncao(REF, "send-otp-email")],
+    ["listarSegredos", (d) => d.listarSegredos({ ref: REF })],
+  ];
+  for (const [nome, chamar] of casos) {
+    const cli = cliFalso({ falhar: criarErroComToken });
+    const { deps } = montar({ cli, opcoes: { esperaMs: 0 } });
+    const e = await assertRejects(() => chamar(deps), Error);
+    assertEquals(cli.chamadas.length, 2, `${nome}: exatamente 2 tentativas`);
+    assert(
+      e.message.includes("nova tentativa"),
+      `${nome}: aviso de nova tentativa`,
+    );
+    assert(!e.message.includes(TOKEN), `${nome}: token vazou em message`);
+    assert(!String(e.stack).includes(TOKEN), `${nome}: token vazou em stack`);
+    assert(!inspect(e).includes(TOKEN), `${nome}: token vazou em util.inspect`);
+    assert(!String(e).includes(TOKEN), `${nome}: token vazou em String(e)`);
+    if (e.cause) {
+      assert(
+        !inspect(e.cause).includes(TOKEN),
+        `${nome}: token vazou em e.cause`,
+      );
+    }
+  }
+});
+
+Deno.test("retentativa CLI: erro NÃO-transitório (401/403/404, saída malformada, transitorio não booleano) falha na 1ª tentativa sem retentar nem dormir", async () => {
+  const esperas = [];
+  const relogio = {
+    t: T0,
+    agora: () => relogio.t,
+    dormir: (ms) => esperas.push(ms),
+  };
+  const naoTransitorios = [
+    new Error("supabase falhou: HTTP 401: Invalid access token"),
+    new Error("supabase falhou: HTTP 403: Forbidden"),
+    new Error("supabase falhou: HTTP 404: Project not found"),
+    Object.assign(new Error("supabase falhou: transitorio string"), {
+      transitorio: "true",
+    }),
+  ];
+  for (const erro of naoTransitorios) {
+    for (const [nome, chamar] of [
+      ["migrationList", (d) => d.migrationList(REF)],
+      ["listarFuncoes", (d) => d.listarFuncoes(REF)],
+      ["baixarFuncao", (d) => d.baixarFuncao(REF, "send-otp-email")],
+      ["listarSegredos", (d) => d.listarSegredos({ ref: REF })],
+    ]) {
+      const cli = cliFalso({ falhar: () => erro });
+      const { deps } = montar({ relogio, cli, opcoes: { esperaMs: 100 } });
+      await assertRejects(() => chamar(deps), Error);
+      assertEquals(
+        cli.chamadas.length,
+        1,
+        `${nome} (${erro.message}): não devia retentar`,
+      );
+    }
+  }
+  // saída malformada em listarFuncoes e listarSegredos: 1 chamada só
+  let chamadasFuncoes = 0;
+  const mFuncoes = montar({
+    relogio,
+    cli: {
+      chamadas: [],
+      rodarSupabase: async () => {
+        chamadasFuncoes++;
+        return "nao e json";
+      },
+    },
+    opcoes: { esperaMs: 100 },
+  });
+  await assertRejects(() => mFuncoes.deps.listarFuncoes(REF), Error);
+  assertEquals(chamadasFuncoes, 1);
+
+  let chamadasSegredos = 0;
+  const mSegredos = montar({
+    relogio,
+    cli: {
+      chamadas: [],
+      rodarSupabase: async () => {
+        chamadasSegredos++;
+        return "nao e lista de segredos";
+      },
+    },
+    opcoes: { esperaMs: 100 },
+  });
+  await assertRejects(() => mSegredos.deps.listarSegredos({ ref: REF }), Error);
+  assertEquals(chamadasSegredos, 1);
+  assertEquals(esperas, [], "não dormiu em erro não-transitório");
+});
+
+Deno.test("retentativa CLI: respeita Retry-After (segundos e data HTTP) sem nunca dormir acima do teto de 30s; Retry-After inválido cai na espera base", async () => {
+  const rodarCaso = async (erro, esperaMs = 0) => {
+    const esperas = [];
+    const relogio = {
+      t: T0,
+      agora: () => relogio.t,
+      dormir: async (ms) => {
+        esperas.push(ms);
+        relogio.t += ms;
+      },
+    };
+    let n = 0;
+    const cli = cliFalso({
+      falhar: () => (++n === 1 ? erro : null),
+    });
+    const { deps } = montar({ relogio, cli, opcoes: { esperaMs } });
+    assertEquals(await deps.listarFuncoes(REF), []);
+    assertEquals(n, 2);
+    return esperas;
+  };
+
+  // Retry-After: 5 segundos na mensagem
+  assertEquals(
+    await rodarCaso(
+      Object.assign(new Error("HTTP 429 Too Many Requests; Retry-After: 5"), {
+        transitorio: true,
+      }),
+    ),
+    [5000],
+  );
+  // Retry-After muito alto (120s) clampa no teto seguro de 30s
+  assertEquals(
+    await rodarCaso(
+      Object.assign(new Error("HTTP 429 Too Many Requests"), {
+        transitorio: true,
+        retryAfter: "120",
+      }),
+    ),
+    [30_000],
+  );
+  // Retry-After em data HTTP válida (+7s a partir de T0)
+  const daqui7s = new Date(T0 + 7000).toUTCString();
+  assertEquals(
+    await rodarCaso(
+      Object.assign(new Error("HTTP 429 Too Many Requests"), {
+        transitorio: true,
+        retryAfter: daqui7s,
+      }),
+    ),
+    [7000],
+  );
+  // Retry-After inválido / negativo / no passado cai na espera base (250ms)
+  for (const ruim of ["abc", "-10", new Date(T0 - 5000).toUTCString()]) {
+    assertEquals(
+      await rodarCaso(
+        Object.assign(new Error("HTTP 429 Too Many Requests"), {
+          transitorio: true,
+          retryAfter: ruim,
+        }),
+        250,
+      ),
+      [250],
+      `Retry-After inválido: ${ruim}`,
+    );
+  }
+  // listarSegredos também preserva Retry-After (sanitizado) e respeita teto
+  const esperasSegredos = [];
+  const relogioSeg = {
+    t: T0,
+    agora: () => relogioSeg.t,
+    dormir: async (ms) => {
+      esperasSegredos.push(ms);
+    },
+  };
+  let nSeg = 0;
+  const cliSeg = cliFalso({
+    falhar: () =>
+      ++nSeg === 1
+        ? Object.assign(new Error("HTTP 429; Retry-After: 4"), {
+            transitorio: true,
+          })
+        : null,
+  });
+  const mSeg = montar({
+    relogio: relogioSeg,
+    cli: cliSeg,
+    opcoes: { esperaMs: 0 },
+  });
+  assertEquals(await mSeg.deps.listarSegredos({ ref: REF }), [
+    "SEND_EMAIL_HOOK_SECRET",
+  ]);
+  assertEquals(nSeg, 2);
+  assertEquals(esperasSegredos, [4000]);
+
+  // esperaMs inválido recusa na montagem
+  for (const ruim of [-1, Number.NaN, Number.POSITIVE_INFINITY, "10"]) {
+    assertThrows(
+      () => montar({ opcoes: { esperaMs: ruim } }),
+      Error,
+      "esperaMs",
+    );
+  }
+});
