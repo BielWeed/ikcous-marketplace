@@ -343,15 +343,18 @@ Deno.test("variante: margem depende do custo do pai", async (t) => {
     assertEquals(violacoes(barata, undefined, "variant"), []);
   });
 
-  await t.step("override numérico em string também gera aviso de margem", () => {
-    assert(
-      temWarningDePrejuizo(
-        { ...VARIANTE_OK, priceOverride: "10" },
-        { costPrice: 20 },
-        "variant",
-      ),
-    );
-  });
+  await t.step(
+    "override numérico em string também gera aviso de margem",
+    () => {
+      assert(
+        temWarningDePrejuizo(
+          { ...VARIANTE_OK, priceOverride: "10" },
+          { costPrice: 20 },
+          "variant",
+        ),
+      );
+    },
+  );
 });
 
 Deno.test("variante: priceOverride exige número finito >= 0 quando informado (permite null/undefined)", async (t) => {
