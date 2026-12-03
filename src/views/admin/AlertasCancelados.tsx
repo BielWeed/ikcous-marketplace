@@ -525,7 +525,7 @@ export function AlertasCancelados({
                           setPerguntaAberta(true);
                         }}
                         disabled={confirmandoRetornoId === pedido.id}
-                        className="h-11 shrink-0 rounded-xl border-solid border-emerald-500/30 bg-emerald-500/10 px-4 text-[11px] font-black uppercase tracking-widest text-emerald-500 transition-all hover:bg-emerald-500 hover:text-black disabled:opacity-50"
+                        className="h-11 shrink-0 rounded-xl border-solid border-emerald-500/30 bg-emerald-500/10 px-4 text-[11px] font-black uppercase tracking-widest text-emerald-300 transition-all hover:bg-emerald-500 hover:text-black disabled:opacity-50"
                       >
                         {confirmandoRetornoId === pedido.id
                           ? "Confirmando..."
