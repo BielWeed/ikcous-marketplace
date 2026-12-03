@@ -161,6 +161,50 @@ describe("AdminBannersView — temRascunhoPendente, limpeza no fechamento e unmo
     expect(onSetDirty).toHaveBeenLastCalledWith(true);
   });
 
+  it("marca onSetDirty(true) antes dos 200ms ao digitar título em banner de modelo pronto", async () => {
+    const { AdminBannersView } = await import("@/views/admin/AdminBannersView");
+    const onSetDirty = vi.fn<(dirty: boolean) => void>();
+
+    await act(async () => {
+      raiz.render(
+        <AdminBannersView
+          onNavigate={vi.fn()}
+          active={true}
+          onSetDirty={onSetDirty}
+        />,
+      );
+    });
+
+    await abrirNovoBannerPelaBarra();
+    for (const texto of [
+      "Modelo pronto",
+      "Destaque",
+      "Usar o modelo Destaque",
+    ]) {
+      const botao = [...document.querySelectorAll("button")].find(
+        (b) => b.textContent?.trim() === texto,
+      );
+      expect(botao, texto).toBeTruthy();
+      await act(async () => {
+        botao?.click();
+      });
+    }
+
+    vi.useFakeTimers();
+    onSetDirty.mockClear();
+
+    const campoTitulo = document.querySelector(
+      "#banner-title",
+    ) as HTMLInputElement;
+    expect(campoTitulo).toBeTruthy();
+    digitar(campoTitulo, "Liquida");
+
+    act(() => {
+      vi.advanceTimersByTime(50);
+    });
+    expect(onSetDirty).toHaveBeenLastCalledWith(true);
+  });
+
   it("limpa camposPendentes ao fechar e não vaza pendência da IA na abertura seguinte", async () => {
     const { AdminBannersView } = await import("@/views/admin/AdminBannersView");
     const onSetDirty = vi.fn<(dirty: boolean) => void>();

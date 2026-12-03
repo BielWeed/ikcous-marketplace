@@ -204,6 +204,9 @@ describe("AdminAboutStoreView — boot frio, troca real de conta e unmount", () 
       shareText: "Confira",
       storeAddress: null,
       storeDescription: "<p>Texto salvo</p>",
+      storeLegalName: "Empresa Salva",
+      storeLegalDocument: "",
+      storeSupportEmail: "salvo@loja.test",
     };
     pararABuscaDeCep();
     hospedeiro = document.createElement("div");
@@ -288,6 +291,67 @@ describe("AdminAboutStoreView — boot frio, troca real de conta e unmount", () 
       );
     });
     expect(descricaoEl().value).toBe("Texto salvo");
+    expect(onSetDirty).toHaveBeenLastCalledWith(false);
+  });
+
+  it("Bloco 6 (DadosDaEmpresa): boot frio preserva edição; troca real A -> B e saída A -> '' limpam campos e dirty", async () => {
+    const { AdminAboutStoreView } = await import(
+      "@/views/admin/AdminAboutStoreView"
+    );
+    const onSetDirty = vi.fn<(dirty: boolean) => void>();
+
+    await act(async () => {
+      raiz.render(
+        <AdminAboutStoreView onNavigate={vi.fn()} onSetDirty={onSetDirty} />,
+      );
+    });
+
+    const razaoEl = () =>
+      hospedeiro.querySelector("#empresa-razao-social") as HTMLInputElement;
+    const documentoEl = () =>
+      hospedeiro.querySelector("#empresa-documento") as HTMLInputElement;
+    const emailEl = () =>
+      hospedeiro.querySelector("#empresa-email") as HTMLInputElement;
+
+    digitarInput(razaoEl(), "Empresa Digitada Rascunho");
+    digitarInput(documentoEl(), "12345678000195");
+    digitarInput(emailEl(), "rascunho@loja.test");
+    expect(onSetDirty).toHaveBeenLastCalledWith(true);
+
+    // Boot frio ("" -> "admin-1"): NÃO deve remontar DadosDaEmpresa nem apagar a digitação
+    usuarioAtual = "admin-1";
+    await act(async () => {
+      raiz.render(
+        <AdminAboutStoreView onNavigate={vi.fn()} onSetDirty={onSetDirty} />,
+      );
+    });
+    expect(razaoEl().value).toBe("Empresa Digitada Rascunho");
+    expect(documentoEl().value).toBe("12.345.678/0001-95");
+    expect(emailEl().value).toBe("rascunho@loja.test");
+    expect(onSetDirty).toHaveBeenLastCalledWith(true);
+
+    // Troca real ("admin-1" -> "admin-2"): remonta DadosDaEmpresa e limpa empresaPendente
+    usuarioAtual = "admin-2";
+    await act(async () => {
+      raiz.render(
+        <AdminAboutStoreView onNavigate={vi.fn()} onSetDirty={onSetDirty} />,
+      );
+    });
+    expect(razaoEl().value).toBe("Empresa Salva");
+    expect(documentoEl().value).toBe("");
+    expect(emailEl().value).toBe("salvo@loja.test");
+    expect(onSetDirty).toHaveBeenLastCalledWith(false);
+
+    // Saída da conta ("admin-2" -> "") também limpa DadosDaEmpresa
+    digitarInput(emailEl(), "outro@loja.test");
+    expect(onSetDirty).toHaveBeenLastCalledWith(true);
+    usuarioAtual = "";
+    await act(async () => {
+      raiz.render(
+        <AdminAboutStoreView onNavigate={vi.fn()} onSetDirty={onSetDirty} />,
+      );
+    });
+    expect(emailEl().value).toBe("salvo@loja.test");
     expect(onSetDirty).toHaveBeenLastCalledWith(false);
   });
 

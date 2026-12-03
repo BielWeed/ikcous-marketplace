@@ -767,6 +767,7 @@ export const AdminAboutStoreView = memo(function AdminAboutStoreView({
           descricao="Razão social, CNPJ ou CPF e e-mail de atendimento. Quem compra lê nos Termos, na Política de Privacidade e no rodapé do app. Em branco, nada aparece."
         >
           <DadosDaEmpresa
+            key={geracaoDaConta}
             onRegistrarSalvamento={registrarEmpresa}
             onDirtyChange={setEmpresaPendente}
           />
