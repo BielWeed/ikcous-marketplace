@@ -198,12 +198,14 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
   const [perguntas, setPerguntas] = useState<PerguntaDaFicha[]>([]);
   const [vozCarregando, setVozCarregando] = useState(true);
   const [vozErro, setVozErro] = useState<string | null>(null);
+  const vozCarregadaRef = useRef(false);
 
   const carregarVoz = useCallback(
     async (silenciosa?: boolean) => {
       if (!isAdmin) return;
       const consulta = ++consultaVoz.current;
       if (!silenciosa) {
+        vozCarregadaRef.current = false;
         setVozCarregando(true);
         setVozErro(null);
         setAvaliacoes([]);
@@ -232,6 +234,7 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
         if (resReviews.error) throw resReviews.error;
         if (resQuestions.error) throw resQuestions.error;
 
+        vozCarregadaRef.current = true;
         setVozErro(null);
         setAvaliacoes(
           ((resReviews.data ?? []) as any[]).map((item) => ({
@@ -276,7 +279,7 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
           "[AdminUserDetail] Erro ao carregar voz do cliente:",
           err,
         );
-        if (!silenciosa) {
+        if (!silenciosa || !vozCarregadaRef.current) {
           setVozErro("Não foi possível carregar o que este cliente escreveu.");
         }
       } finally {
@@ -288,6 +291,7 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
 
   useEffect(() => {
     const controle = consultaVoz;
+    vozCarregadaRef.current = false;
     carregarVoz();
     return () => {
       controle.current++;
@@ -499,10 +503,7 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
   // fora. Resposta atrasada não grava por cima: `consultaFicha` (acima).
   useRevalidarAoVoltar(
     fichaCarregada && !isOffline,
-    () => {
-      void fetchUserData(true);
-      void carregarVoz(true);
-    },
+    () => Promise.all([fetchUserData(true), carregarVoz(true)]),
     () =>
       !cartItemToRemove &&
       !idsParaLimpar &&

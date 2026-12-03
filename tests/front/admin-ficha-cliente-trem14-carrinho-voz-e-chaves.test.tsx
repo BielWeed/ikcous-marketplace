@@ -544,4 +544,103 @@ describe("AdminUserDetailView — contrato de remoção, token entre clientes, v
     });
     expect(hospedeiro.textContent).toContain("Nada Escrito Ainda");
   });
+
+  it("falha da revalidação silenciosa durante retry da Voz mantém erro e Tentar novamente (nunca 'Nada Escrito Ainda')", async () => {
+    mocks.voz.mockResolvedValueOnce({
+      data: null,
+      error: { message: "falha inicial" },
+    });
+    mocks.voz.mockResolvedValueOnce({ data: [], error: null });
+
+    await abrirFicha("A");
+    await abrirAba("Voz");
+    expect(hospedeiro.textContent).toContain(
+      "Não conseguimos carregar o que este cliente escreveu.",
+    );
+
+    // Inicia retry ("Tentar novamente") que fica pendente na rede.
+    const retryPendente = adiar();
+    mocks.voz.mockReturnValue(retryPendente.promessa);
+    const tentar = [...hospedeiro.querySelectorAll("button")].find(
+      (b) => b.textContent?.trim() === "Tentar novamente",
+    );
+    expect(tentar).toBeDefined();
+    await act(async () => {
+      tentar?.click();
+    });
+
+    // Enquanto o retry está em voo, voltar ao app dispara `carregarVoz(true)`
+    // que cancela o retry e falha: como a Voz nunca carregou, o erro e o botão
+    // "Tentar novamente" precisam aparecer (nunca "Nada Escrito Ainda").
+    mocks.voz.mockResolvedValue({
+      data: null,
+      error: { message: "falha na volta" },
+    });
+    vi.setSystemTime(Date.now() + 30_000);
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      await esperar();
+    });
+
+    expect(hospedeiro.textContent).toContain(
+      "Não conseguimos carregar o que este cliente escreveu.",
+    );
+    expect(hospedeiro.textContent).not.toContain("Nada Escrito Ainda");
+    const tentarDeNovo = [...hospedeiro.querySelectorAll("button")].find(
+      (b) => b.textContent?.trim() === "Tentar novamente",
+    );
+    expect(tentarDeNovo).toBeDefined();
+  });
+
+  it("useRevalidarAoVoltar mantém trava emVoo ativa até fetchUserData(true) e carregarVoz(true) terminarem", async () => {
+    await abrirFicha("A");
+    expect(mocks.rpc).toHaveBeenCalledTimes(1);
+    expect(mocks.voz).toHaveBeenCalledTimes(2);
+
+    // 1ª volta ao app: fetchUserData(true) resolve rápido, mas carregarVoz(true)
+    // continua pendente. `emVoo` de useRevalidarAoVoltar precisa segurar novas
+    // voltas até ambas terminarem.
+    const vozReviewsPendente = adiar();
+    const vozQuestionsPendente = adiar();
+    mocks.voz.mockImplementation((tabela: string) =>
+      tabela === "reviews"
+        ? vozReviewsPendente.promessa
+        : vozQuestionsPendente.promessa,
+    );
+
+    vi.setSystemTime(Date.now() + 30_000);
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      await esperar();
+    });
+    expect(mocks.rpc).toHaveBeenCalledTimes(2);
+    expect(mocks.voz).toHaveBeenCalledTimes(4);
+
+    // Mesmo passando mais 30 s, enquanto carregarVoz(true) segue pendente,
+    // `emVoo` bloqueia uma nova revalidação concorrente.
+    vi.setSystemTime(Date.now() + 30_000);
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+      document.dispatchEvent(new Event("visibilitychange"));
+      await esperar();
+    });
+    expect(mocks.rpc).toHaveBeenCalledTimes(2);
+    expect(mocks.voz).toHaveBeenCalledTimes(4);
+
+    // Quando carregarVoz(true) conclui, `emVoo` solta e a próxima volta relê.
+    mocks.voz.mockResolvedValue({ data: [], error: null });
+    await act(async () => {
+      vozReviewsPendente.resolver({ data: [], error: null });
+      vozQuestionsPendente.resolver({ data: [], error: null });
+      await esperar();
+    });
+
+    vi.setSystemTime(Date.now() + 30_000);
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      await esperar();
+    });
+    expect(mocks.rpc).toHaveBeenCalledTimes(3);
+    expect(mocks.voz).toHaveBeenCalledTimes(6);
+  });
 });
