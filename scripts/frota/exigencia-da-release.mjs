@@ -19,6 +19,12 @@ const RE_SHA = /^[0-9a-f]{40}$/;
 const RE_MIGRATION = /^(\d{13,14})_[^/]+\.sql$/;
 const RE_VERSAO = /^\d{13,14}$/;
 const RE_FUNCAO = /^[a-z0-9][a-z0-9_-]*$/;
+/**
+ * Tamanho máximo de cada lote passado a `deps.arvoreIgual(base, sha, lote)`
+ * para não estourar o limite de 32.767 caracteres do `CreateProcessW` no
+ * Windows quando o repositório passar de ~410 migrations.
+ */
+const LOTE_ARVORE_IGUAL = 100;
 
 const ehObjetoSimples = (valor) => {
   if (valor === null || typeof valor !== "object" || Array.isArray(valor))
@@ -404,9 +410,14 @@ async function verificarConteudoMigrations({
       "supabase/migrations",
     ]);
     if (pastaIgual === true) return [];
-    const exigidasIguais = await deps.arvoreIgual(base, sha, caminhosExigidos);
-    if (exigidasIguais === true) return [];
-    return ["conteúdo de migration exigida alterado entre base e sha"];
+    for (let i = 0; i < caminhosExigidos.length; i += LOTE_ARVORE_IGUAL) {
+      const lote = caminhosExigidos.slice(i, i + LOTE_ARVORE_IGUAL);
+      const exigidasIguais = await deps.arvoreIgual(base, sha, lote);
+      if (exigidasIguais !== true) {
+        return ["conteúdo de migration exigida alterado entre base e sha"];
+      }
+    }
+    return [];
   }
   const leituras = await Promise.all(
     caminhosExigidos.map(async (c) => ({

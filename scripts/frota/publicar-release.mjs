@@ -116,12 +116,25 @@ import {
   inventariar,
   lerPolitica,
   lojaForaDoAr,
+  normalizarQuarentena,
   problemasDoContrato,
   problemasLojasNaoSondadas,
   refDaLojaSondada,
   resolverCliVercel,
   validarVersao,
 } from "./conferir-frota.mjs";
+import {
+  arquivosEsperados,
+  baseUnicaDaFrota,
+  exigenciaDaRelease,
+  importsRelativos,
+  migrationsDaRelease,
+  verifyJwtDoConfig,
+} from "./exigencia-da-release.mjs";
+import {
+  refsProtegidosDe,
+  tetoDeParadas,
+} from "./orquestrador/disjuntor-geral.mjs";
 import { REPO_DA_FROTA } from "./orquestrador/esperar.mjs";
 import {
   configDaReserva,
@@ -136,6 +149,13 @@ import {
   problemasDaReserva,
   problemasDosIndeterminados,
 } from "./reserva-da-caderneta.mjs";
+
+export {
+  arquivosEsperados,
+  importsRelativos,
+  migrationsDaRelease,
+  verifyJwtDoConfig,
+};
 
 const require = createRequire(import.meta.url);
 const {
@@ -2232,18 +2252,7 @@ export function cadernetaForaDepoisDoPromote(
 }
 
 // ------------------------------------------------------------------ etapa 3: migrations
-
-export function migrationsDaRelease(nomesDeArquivo, politica) {
-  const fora = new Set(
-    (politica.migrationsForaDaRelease ?? []).map((m) => m.versao),
-  );
-  const versoes = [];
-  for (const nome of nomesDeArquivo) {
-    const m = RE_MIGRATION.exec(nome);
-    if (m && !fora.has(m[1])) versoes.push(m[1]);
-  }
-  return [...new Set(versoes)].sort();
-}
+// (`migrationsDaRelease` vem de `./exigencia-da-release.mjs` e é re-exportada no topo.)
 
 /**
  * Devolve as versões REMOTAS (ledger) da saída de `supabase migration list`.
@@ -3165,63 +3174,8 @@ export function decidirLote({
 }
 
 // ------------------------------------------------------------------ etapa 3: functions
-
-/** verify_jwt esperado por function, lido do config.toml do SHA (padrão do Supabase: true). */
-export function verifyJwtDoConfig(toml) {
-  const mapa = {};
-  let atual = null;
-  for (const linha of String(toml ?? "").split(/\r?\n/)) {
-    const cab = /^\s*\[functions\."?([a-z0-9_-]+)"?\]\s*$/.exec(linha);
-    if (cab) {
-      atual = cab[1];
-      continue;
-    }
-    if (/^\s*\[/.test(linha)) {
-      atual = null;
-      continue;
-    }
-    const v = /^\s*verify_jwt\s*=\s*(true|false)\s*$/.exec(linha);
-    if (atual && v) mapa[atual] = v[1] === "true";
-  }
-  return mapa;
-}
-
-/** Especificadores relativos importados/reexportados por um arquivo TS/JS. */
-export function importsRelativos(fonte) {
-  const especs = new Set();
-  const re =
-    // eslint-disable-next-line security/detect-unsafe-regex -- roda só sobre o código das functions do próprio repositório no SHA da release (texto versionado e limitado), nunca sobre entrada externa.
-    /(?:\bimport\s+(?:[^'"`;]*?\s+from\s+)?|\bexport\s+[^'"`;]*?\s+from\s+|\bimport\s*\(\s*)["']([^"']+)["']/g;
-  for (const m of String(fonte ?? "").matchAll(re)) {
-    if (m[1].startsWith("./") || m[1].startsWith("../")) especs.add(m[1]);
-  }
-  return [...especs];
-}
-
-/**
- * Conjunto de arquivos que o pacote de uma function deve ter num SHA:
- * supabase/functions/<nome>/index.ts e tudo o que ele importa por caminho
- * relativo, transitivo. Map caminho → conteúdo (null = importado mas ausente).
- */
-export function arquivosEsperados(nome, ler) {
-  const raiz = `supabase/functions/${nome}/index.ts`;
-  const vistos = new Map();
-  const fila = [raiz];
-  while (fila.length) {
-    const atual = fila.shift();
-    if (vistos.has(atual)) continue;
-    const conteudo = ler(atual);
-    vistos.set(atual, conteudo);
-    if (conteudo === null || !/\.(ts|tsx|js|mjs)$/.test(atual)) continue;
-    for (const espec of importsRelativos(conteudo)) {
-      const destino = path.posix.normalize(
-        path.posix.join(path.posix.dirname(atual), espec),
-      );
-      if (destino.startsWith("supabase/functions/")) fila.push(destino);
-    }
-  }
-  return vistos;
-}
+// (`verifyJwtDoConfig`, `importsRelativos` e `arquivosEsperados` vêm de
+// `./exigencia-da-release.mjs` e são re-exportados no topo.)
 
 /**
  * Compara o pacote baixado do ar com o conjunto esperado no SHA e na base.
@@ -3458,6 +3412,7 @@ export async function prontidaoDaLoja(loja, canal, ctx) {
     lotes: [],
     funcoes: [],
     problemas: [],
+    falhasDeLeitura: [],
     bancoPronto: false,
   };
   if (partes) r.partes = partes;
@@ -3474,7 +3429,9 @@ export async function prontidaoDaLoja(loja, canal, ctx) {
     r.faltamMigrations = requeridas.filter((v) => !aplicadas.has(v));
     r.ledgerLido = true;
   } catch (e) {
-    r.problemas.push(`ledger não lido: ${e.message}`);
+    const msg = `ledger não lido: ${e.message}`;
+    r.problemas.push(msg);
+    r.falhasDeLeitura.push(msg);
   }
   // As NOVAS (ausentes do SHA que a loja serve) exigem prova de objetos fresca.
   let novas = requeridas;
@@ -3487,9 +3444,9 @@ export async function prontidaoDaLoja(loja, canal, ctx) {
       );
       novas = requeridas.filter((v) => !naBase.has(v));
     } catch (e) {
-      r.problemas.push(
-        `migrations da base ${base.slice(0, 8)} não lidas: ${e.message}`,
-      );
+      const msg = `migrations da base ${base.slice(0, 8)} não lidas: ${e.message}`;
+      r.problemas.push(msg);
+      r.falhasDeLeitura.push(msg);
     }
   }
   // Lote com `soNosRefs` só existe para esses refs (o 60-66 é só da CAF: a Savy
@@ -3574,7 +3531,9 @@ export async function prontidaoDaLoja(loja, canal, ctx) {
   try {
     noAr = await deps.listarFuncoes(loja.ref);
   } catch (e) {
-    r.problemas.push(`functions não listadas: ${e.message}`);
+    const msg = `functions não listadas: ${e.message}`;
+    r.problemas.push(msg);
+    r.falhasDeLeitura.push(msg);
     return r;
   }
   const porNome = new Map(noAr.map((f) => [f.slug, f]));
@@ -3623,11 +3582,14 @@ export async function prontidaoDaLoja(loja, canal, ctx) {
         ]),
       );
     } catch (e) {
+      const motivo = `download falhou: ${e.message}`;
       r.funcoes.push({
         nome,
         estado: "NAO_PRONTA",
-        motivo: `download falhou: ${e.message}`,
+        motivo,
+        falhaDeLeitura: true,
       });
+      r.falhasDeLeitura.push(`function ${nome}: ${motivo}`);
       continue;
     }
     const c = classificarFuncao(baixados, esperadosSha, esperadosBase);
@@ -3914,7 +3876,13 @@ export function comandoDeConferirLogin(canal, ctx) {
  * leituras de antes. `problemas`: o topo não lido (o chamador o trata como
  * bloqueio); qualquer outra falha de leitura sobe como exceção.
  */
-export async function contextoDaRelease({ sha, politica, canais, deps }) {
+export async function contextoDaRelease({
+  sha,
+  politica,
+  canais,
+  deps,
+  base = null,
+}) {
   const problemas = [];
   const requeridas = migrationsDaRelease(
     await deps.listarMigrationsNoSha(sha),
@@ -3975,6 +3943,15 @@ export async function contextoDaRelease({ sha, politica, canais, deps }) {
         "supabase/config.toml",
       ])
     : false;
+  // C7 Bloco B (B3): calcula a exigência de backend contra a base única da
+  // frota uma única vez. Sem `base`, falha fechada sem leituras extras.
+  const exigencia = await exigenciaDaRelease({
+    base,
+    sha,
+    politica,
+    canais,
+    deps,
+  });
   const ctxConserto = {
     ramo,
     topo,
@@ -3991,6 +3968,7 @@ export async function contextoDaRelease({ sha, politica, canais, deps }) {
     topo,
     topoBancoIgual,
     topoFunctionsIgual,
+    exigencia,
     ctxConserto,
     problemas,
   };
@@ -4275,6 +4253,7 @@ export async function publicarRelease(opcoes, deps) {
   linhas.push("");
 
   // 3. prontidão
+  const baseDaFrota = baseUnicaDaFrota(lojas);
   const {
     requeridas,
     funcoesDoSha,
@@ -4283,9 +4262,16 @@ export async function publicarRelease(opcoes, deps) {
     topo,
     topoBancoIgual,
     topoFunctionsIgual,
+    exigencia,
     ctxConserto,
     problemas: problemasDoContexto,
-  } = await contextoDaRelease({ sha, politica, canais, deps });
+  } = await contextoDaRelease({
+    sha,
+    politica,
+    canais,
+    deps,
+    base: baseDaFrota,
+  });
   bloqueios.push(...problemasDoContexto);
   const sobreOTopo = topo
     ? ` (migrations/consultas ${topoBancoIgual ? "iguais" : "DIFERENTES"} e functions ${topoFunctionsIgual ? "iguais" : "DIFERENTES"} às da release)`
@@ -4297,6 +4283,31 @@ export async function publicarRelease(opcoes, deps) {
     "",
   );
   const consertos = [];
+  const avisos = [];
+  const puladasPendentes = [];
+  // C7 Bloco B (B5): quarentena na troca do site — falha fechada se a chave
+  // estiver desligada/torta, se a exigência não for vazia, ou se não der para
+  // provar quem são o canário e as lojas que nunca dormem (IKCOUS/Savy).
+  const quarentena = normalizarQuarentena(politica?.quarentena);
+  const refsProtegidos = refsProtegidosDe(politica);
+  const canaisEntries = Object.entries(canais?.canais ?? {});
+  const canariosDosCanais = canaisEntries
+    .filter(([, c]) => c?.canario === true)
+    .map(([ref]) => ref);
+  const canarioValido =
+    canaisEntries.every(
+      ([, c]) => c?.canario === undefined || typeof c?.canario === "boolean",
+    ) &&
+    canariosDosCanais.length === 1 &&
+    RE_REF.test(canariosDosCanais[0]);
+  const protegidas =
+    refsProtegidos.length > 0 && canarioValido
+      ? new Set([...refsProtegidos, canariosDosCanais[0]])
+      : null;
+  const quarentenaPodePular =
+    quarentena.ativa === true &&
+    exigencia.vazia === true &&
+    protegidas !== null;
   // Duas fases, para o resultado ser IGUAL ao do laço em série de antes:
   //  (1) as leituras de cada loja (rede, CLI) rodam em paralelo, até
   //      PRONTIDAO_LOJAS_EM_PARALELO por vez, e não mexem em nada compartilhado
@@ -4395,20 +4406,68 @@ export async function publicarRelease(opcoes, deps) {
     // `origem: "prontidao"` + `ref`: o bloqueio é do banco/functions DESTA
     // loja (o que o orquestrador da frota anda); o resto bloqueia a frota toda
     const daProntidao = { ref: loja.ref, origem: "prontidao" };
-    for (const p of pront.problemas)
-      bloqueios.push({
+    const bloqueiosDaLoja = [
+      ...pront.problemas.map((p) => ({
         alvo: `${loja.titulo} (${loja.ref})`,
         motivo: p,
         ...daProntidao,
-      });
-    for (const f of naoProntas)
-      bloqueios.push({
+      })),
+      ...naoProntas.map((f) => ({
         alvo: `${loja.titulo} (${loja.ref})`,
         motivo: `function ${f.nome}: ${f.motivo}`,
         ...daProntidao,
+      })),
+    ];
+    const consertosDaLoja = comandosDeConserto(loja, pront, canal, ctxConserto);
+    const falhasDeLeituraSet = new Set(pront.falhasDeLeitura ?? []);
+    const soFalhaDeLeitura =
+      bloqueiosDaLoja.length > 0 &&
+      falhasDeLeituraSet.size > 0 &&
+      pront.faltamMigrations.length === 0 &&
+      pront.lotes.every((l) => l.decisao?.acao === "NADA") &&
+      pront.problemas.every((p) => falhasDeLeituraSet.has(p)) &&
+      naoProntas.every((f) => f.falhaDeLeitura === true);
+    if (quarentenaPodePular && !protegidas.has(loja.ref) && soFalhaDeLeitura) {
+      avisos.push({
+        ref: loja.ref,
+        nome: canal.nome || loja.titulo || loja.ref,
+        motivo: bloqueiosDaLoja.map((b) => b.motivo).join("; "),
       });
-    const c = comandosDeConserto(loja, pront, canal, ctxConserto);
-    if (c.length) consertos.push(...c, "");
+      puladasPendentes.push({ bloqueiosDaLoja, consertosDaLoja });
+      continue;
+    }
+    bloqueios.push(...bloqueiosDaLoja);
+    if (consertosDaLoja.length) consertos.push(...consertosDaLoja, "");
+  }
+  // C7 Bloco B (B7): teto também na troca do site (denominador = lojas ativas
+  // assinantes, sem adormecidas nem lojas de teste). Acima do teto, todos os
+  // avisos voltam a ser bloqueios + bloqueio global.
+  if (avisos.length) {
+    const teto = tetoDeParadas(quarentena, totalComProntidao);
+    if (totalComProntidao < 1 || avisos.length > teto) {
+      const totalPuladas = avisos.length;
+      for (const p of puladasPendentes) {
+        bloqueios.push(...p.bloqueiosDaLoja);
+        if (p.consertosDaLoja.length) consertos.push(...p.consertosDaLoja, "");
+      }
+      bloqueios.push({
+        alvo: "quarentena",
+        motivo: `lojas puladas demais: problema da ferramenta ou da versão (${totalPuladas} de ${totalComProntidao} lojas ativas, teto ${teto})`,
+      });
+      avisos.length = 0;
+    }
+  }
+  // C7 Bloco B (B8): seção nova antes da seção 4, só quando há lojas puladas.
+  if (avisos.length) {
+    linhas.push(
+      "## Lojas puladas nesta versão (continuam como estão; consertar depois)",
+      "",
+      "| Loja | Ref | Motivo |",
+      "|---|---|---|",
+    );
+    for (const a of avisos)
+      linhas.push(`| ${celula(a.nome)} | ${a.ref} | ${celula(a.motivo)} |`);
+    linhas.push("");
   }
   // Sem bloqueio, o único conserto possível é o de function que FALTA numa loja
   // e que a release não mudou (não bloqueia): os comandos saem aqui, porque a
@@ -4475,6 +4534,7 @@ export async function publicarRelease(opcoes, deps) {
       codigo: 1,
       relatorio: linhas.join("\n"),
       bloqueios,
+      avisos,
       notasDaVersao,
       consertos,
       lojas,
@@ -4495,6 +4555,7 @@ export async function publicarRelease(opcoes, deps) {
       codigo: 0,
       relatorio: linhas.join("\n"),
       bloqueios,
+      avisos,
       notasDaVersao,
       lojas,
       lojasForaDoAr: foraDoAr,
@@ -4517,6 +4578,7 @@ export async function publicarRelease(opcoes, deps) {
       codigo: 1,
       relatorio: linhas.join("\n"),
       bloqueios: [{ alvo: "promote", motivo: e.message }],
+      avisos,
       notasDaVersao,
       lojas,
       lojasForaDoAr: foraDoAr,
@@ -4705,6 +4767,7 @@ export async function publicarRelease(opcoes, deps) {
     codigo,
     relatorio: linhas.join("\n"),
     bloqueios: bloqueiosDepois,
+    avisos,
     notasDaVersao,
     lojas,
     lojasForaDoAr: foraDoAr,
@@ -5597,6 +5660,9 @@ export function resumoEmJson(r, geradoEm) {
       geradoEm,
       codigo: r.codigo,
       bloqueios: r.bloqueios,
+      puladas: Array.isArray(r.avisos)
+        ? r.avisos.map(({ ref, nome, motivo }) => ({ ref, nome, motivo }))
+        : [],
       notasDaVersao: r.notasDaVersao,
       lojas: r.lojas,
       lojasForaDoAr: r.lojasForaDoAr ?? [],

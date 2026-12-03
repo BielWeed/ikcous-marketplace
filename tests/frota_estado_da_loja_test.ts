@@ -1113,19 +1113,26 @@ Deno.test("prontidaoDaLoja {partes:['banco']}: o banco sai IGUAL ao padrão, sem
       nome,
     );
     assert(padrao.lidasDeFunctions.listarFuncoes > 0, nome);
-    const { funcoes, problemas, partes, ...banco } = soBanco.pront;
+    const { funcoes, problemas, falhasDeLeitura, partes, ...banco } =
+      soBanco.pront;
     const {
       funcoes: fPadrao,
       problemas: pPadrao,
+      falhasDeLeitura: flPadrao,
       ...bancoPadrao
     } = padrao.pront;
     assertEquals(banco, bancoPadrao, nome);
     assertEquals(partes, ["banco"], nome);
     assertEquals(funcoes, [], nome);
-    // os problemas do banco são os mesmos, na mesma ordem; só os de functions somem
+    // os problemas e falhas de leitura do banco são os mesmos, na mesma ordem; só os de functions somem
     assertEquals(
       problemas,
       pPadrao.filter((p) => !p.startsWith("functions não listadas")),
+      nome,
+    );
+    assertEquals(
+      falhasDeLeitura,
+      flPadrao.filter((p) => !p.startsWith("functions não listadas")),
       nome,
     );
     assert(fPadrao.length > 0 || pPadrao.length > problemas.length, nome);

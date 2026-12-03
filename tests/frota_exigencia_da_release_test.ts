@@ -23,6 +23,7 @@
 import {
   assert,
   assertEquals,
+  assertStrictEquals,
   assertStringIncludes,
   assertThrows,
 } from "https://deno.land/std@0.177.0/testing/asserts.ts";
@@ -37,6 +38,7 @@ import {
 } from "../scripts/frota/exigencia-da-release.mjs";
 import {
   arquivosEsperados as arquivosEsperadosPortao,
+  importsRelativos as importsRelativosPortao,
   migrationsDaRelease as migrationsDaReleasePortao,
   verifyJwtDoConfig as verifyJwtDoConfigPortao,
 } from "../scripts/frota/publicar-release.mjs";
@@ -986,4 +988,115 @@ Deno.test("classificarExigencia falha fechada em entradas tortas (Map, pacote co
   assertEquals(importsRelativos('import "./a.ts"; import "https://x/y.ts";'), [
     "./a.ts",
   ]);
+});
+
+Deno.test("ANTES DE CRESCER #1: arvoreIgual fatia caminhosExigidos em lotes de 100 e para no primeiro lote !== true", async () => {
+  const gerarMigrations = (n) =>
+    Array.from(
+      { length: n },
+      (_, i) => `${String(20261000000000 + i).padStart(14, "0")}_mig_${i}.sql`,
+    );
+
+  // 250 migrations exigidas: pasta retorna false (ex.: rollback-manual alterado),
+  // lotes devem sair em 100 + 100 + 50 (nunca > 100 num mesmo processo git no Windows).
+  const mig250 = gerarMigrations(250);
+  const chamadas250 = [];
+  const r250 = await exigenciaDaRelease({
+    base: BASE,
+    sha: SHA,
+    canais: CANAIS_REAIS,
+    deps: criarDeps({
+      migrationsBase: mig250,
+      migrationsSha: mig250,
+      arvoreIgual: async (_a, _b, caminhos) => {
+        chamadas250.push([...caminhos]);
+        if (caminhos.length === 1 && caminhos[0] === "supabase/migrations")
+          return false;
+        return true;
+      },
+    }),
+  });
+  assertEquals(r250, { vazia: true, itens: [] });
+  assertEquals(
+    chamadas250.map((c) => c.length),
+    [1, 100, 100, 50],
+  );
+  const cobertos = chamadas250.slice(1).flat();
+  assertEquals(
+    cobertos,
+    mig250.map((m) => `supabase/migrations/${m}`),
+  );
+
+  // Curto-circuito: lote 1 (2º lote) retorna false -> NÃO chama o lote 2.
+  const chamadasCurto = [];
+  const rCurto = await exigenciaDaRelease({
+    base: BASE,
+    sha: SHA,
+    canais: CANAIS_REAIS,
+    deps: criarDeps({
+      migrationsBase: mig250,
+      migrationsSha: mig250,
+      arvoreIgual: async (_a, _b, caminhos) => {
+        chamadasCurto.push([...caminhos]);
+        if (chamadasCurto.length === 1) return false; // pasta
+        if (chamadasCurto.length === 2) return true; // lote 0 (100)
+        return false; // lote 1 (100) -> deve parar aqui
+      },
+    }),
+  });
+  assertEquals(rCurto.vazia, false);
+  assertEquals(
+    chamadasCurto.map((c) => c.length),
+    [1, 100, 100],
+  );
+
+  // Falha fechada: lote retornando undefined (não === true) para imediatamente.
+  const chamadasIndef = [];
+  const rIndef = await exigenciaDaRelease({
+    base: BASE,
+    sha: SHA,
+    canais: CANAIS_REAIS,
+    deps: criarDeps({
+      migrationsBase: gerarMigrations(150),
+      migrationsSha: gerarMigrations(150),
+      arvoreIgual: async (_a, _b, caminhos) => {
+        chamadasIndef.push(caminhos.length);
+        if (chamadasIndef.length === 1) return false;
+        return undefined;
+      },
+    }),
+  });
+  assertEquals(rIndef.vazia, false);
+  assertEquals(chamadasIndef, [1, 100]);
+
+  // Fronteira exata: 100 -> 1 lote (100); 101 -> 2 lotes (100, 1).
+  for (const [qtd, esperado] of [
+    [100, [1, 100]],
+    [101, [1, 100, 1]],
+  ]) {
+    const migN = gerarMigrations(qtd);
+    const tamanhos = [];
+    const rN = await exigenciaDaRelease({
+      base: BASE,
+      sha: SHA,
+      canais: CANAIS_REAIS,
+      deps: criarDeps({
+        migrationsBase: migN,
+        migrationsSha: migN,
+        arvoreIgual: async (_a, _b, caminhos) => {
+          tamanhos.push(caminhos.length);
+          return tamanhos.length > 1;
+        },
+      }),
+    });
+    assertEquals(rN, { vazia: true, itens: [] });
+    assertEquals(tamanhos, esperado);
+  }
+});
+
+Deno.test("ANOTADO #2: publicar-release.mjs reutiliza os 4 helpers compartilhados de exigencia-da-release.mjs sem duplicação", () => {
+  assertStrictEquals(migrationsDaReleasePortao, migrationsDaRelease);
+  assertStrictEquals(verifyJwtDoConfigPortao, verifyJwtDoConfig);
+  assertStrictEquals(importsRelativosPortao, importsRelativos);
+  assertStrictEquals(arquivosEsperadosPortao, arquivosEsperados);
 });
