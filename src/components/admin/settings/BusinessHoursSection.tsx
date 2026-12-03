@@ -49,6 +49,7 @@ const BusinessHoursEditor = memo(function BusinessHoursEditor({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(false);
   const lifecycle = useRef({ mounted: true, active, serial: 0 });
+  const savingSerialRef = useRef<number | null>(null);
   if (lifecycle.current.active && !active) lifecycle.current.serial++;
   lifecycle.current.active = active;
   useEffect(() => {
@@ -84,9 +85,17 @@ const BusinessHoursEditor = memo(function BusinessHoursEditor({
   });
 
   async function save(): Promise<boolean> {
-    if (saving || !active || horarioInvalido) return false;
     const life = lifecycle.current;
+    if (
+      saving ||
+      !active ||
+      horarioInvalido ||
+      savingSerialRef.current === life.serial
+    ) {
+      return false;
+    }
     const serial = ++life.serial;
+    savingSerialRef.current = serial;
     const isCurrent = () =>
       life.mounted && life.active && life.serial === serial;
     setSaving(true);
@@ -109,7 +118,10 @@ const BusinessHoursEditor = memo(function BusinessHoursEditor({
       if (isCurrent()) setError(true);
       return false;
     } finally {
-      if (isCurrent()) setSaving(false);
+      if (isCurrent()) {
+        savingSerialRef.current = null;
+        setSaving(false);
+      }
     }
   }
   return (
@@ -148,7 +160,7 @@ const BusinessHoursEditor = memo(function BusinessHoursEditor({
         {!onRegistrarSalvamento && (
           <button
             type="button"
-            disabled={saving || !active || !dirty}
+            disabled={saving || !active || !dirty || horarioInvalido}
             onClick={() => void save()}
             className="min-h-11 rounded-xl bg-foreground px-4 font-black text-background disabled:opacity-40"
           >
