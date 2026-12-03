@@ -516,6 +516,7 @@ export const TransportadorasSection = memo(function TransportadorasSection({
     ReadonlySet<ProvedorFrete>
   >(() => new Set());
   const salvandoLigadosRef = useRef(false);
+  const provedoresEmOperacaoRef = useRef<Set<ProvedorFrete>>(new Set());
   const ligadosSalvosRef = useRef<ReadonlySet<ProvedorFrete>>(new Set());
   const iniciouLeituraRef = useRef(false);
   // PR #637: a recusa do "Salvar provedores" fica ESCRITA no bloco até a
@@ -839,6 +840,7 @@ export const TransportadorasSection = memo(function TransportadorasSection({
 
   const testarProvedor = useCallback(
     async (provider: ProvedorFrete) => {
+      if (desabilitado || provedoresEmOperacaoRef.current.has(provider)) return;
       const r = rascunhoDoProvider(provider);
       const digitada = r.tokenDigitado.trim();
       const temChaveSalva = provedoresSalvos.get(provider)?.tem_chave ?? false;
@@ -858,43 +860,45 @@ export const TransportadorasSection = memo(function TransportadorasSection({
           return;
         }
       }
-      atualizarRascunho(provider, { testando: true, resultadoTeste: null });
-      haptic.light();
+      provedoresEmOperacaoRef.current.add(provider);
+      try {
+        atualizarRascunho(provider, { testando: true, resultadoTeste: null });
+        haptic.light();
 
-      const servicos =
-        r.servicosSelecionados && r.servicosSelecionados.size > 0
-          ? Array.from(r.servicosSelecionados)
-          : undefined;
+        const servicos =
+          r.servicosSelecionados && r.servicosSelecionados.size > 0
+            ? Array.from(r.servicosSelecionados)
+            : undefined;
 
-      const corpoCredenciais =
-        provider === "frenet"
-          ? { token: digitada }
+        const corpoCredenciais =
+          provider === "frenet"
+            ? { token: digitada }
+            : {
+                token: digitada,
+                sandbox: sandboxAtual(provider),
+                ...(PROVEDORES_COM_EMAIL_EM_CONSULTA.has(provider) &&
+                emailDoTeste
+                  ? { contact_email: emailDoTeste }
+                  : {}),
+              };
+
+        const corpo = digitada
+          ? {
+              action: "test_credentials",
+              provider,
+              credentials: corpoCredenciais,
+              ...(servicos ? { servicos } : {}),
+            }
           : {
-              token: digitada,
-              sandbox: sandboxAtual(provider),
+              action: "test_credentials",
+              provider,
+              usarCredencialSalva: true,
               ...(PROVEDORES_COM_EMAIL_EM_CONSULTA.has(provider) && emailDoTeste
-                ? { contact_email: emailDoTeste }
+                ? { credentials: { contact_email: emailDoTeste } }
                 : {}),
+              ...(servicos ? { servicos } : {}),
             };
 
-      const corpo = digitada
-        ? {
-            action: "test_credentials",
-            provider,
-            credentials: corpoCredenciais,
-            ...(servicos ? { servicos } : {}),
-          }
-        : {
-            action: "test_credentials",
-            provider,
-            usarCredencialSalva: true,
-            ...(PROVEDORES_COM_EMAIL_EM_CONSULTA.has(provider) && emailDoTeste
-              ? { credentials: { contact_email: emailDoTeste } }
-              : {}),
-            ...(servicos ? { servicos } : {}),
-          };
-
-      try {
         const { data, error } = await chamarEdgeDeFrete(corpo);
         if (error) throw error;
         registrarServicosQueNaoCotaram(provider, data?.servicosTestados);
@@ -933,13 +937,22 @@ export const TransportadorasSection = memo(function TransportadorasSection({
           },
         });
         toast.error("Erro ao testar credenciais");
+      } finally {
+        provedoresEmOperacaoRef.current.delete(provider);
       }
     },
-    [rascunhoDoProvider, provedoresSalvos, sandboxAtual, atualizarRascunho],
+    [
+      desabilitado,
+      rascunhoDoProvider,
+      provedoresSalvos,
+      sandboxAtual,
+      atualizarRascunho,
+    ],
   );
 
   const salvarProvedor = useCallback(
     async (provider: ProvedorFrete) => {
+      if (desabilitado || provedoresEmOperacaoRef.current.has(provider)) return;
       const r = rascunhoDoProvider(provider);
       const digitada = r.tokenDigitado.trim();
       const temChaveSalva = provedoresSalvos.get(provider)?.tem_chave ?? false;
@@ -1001,31 +1014,32 @@ export const TransportadorasSection = memo(function TransportadorasSection({
         return;
       }
 
-      atualizarRascunho(provider, { salvando: true });
-      haptic.medium();
-
-      const corpo: Record<string, unknown> = {
-        action: "save_credentials",
-        provider,
-      };
-      if (digitada) corpo.token = digitada;
-      if (provider !== "frenet") corpo.sandbox = sandboxAtual(provider);
-      // Vazio para o ME = `emailValido` fica `null` e o campo nem entra no
-      // corpo — o servidor mantém o que já tinha. Para a SuperFrete
-      // `emailValido` nunca chega aqui nulo (bloqueou acima).
-      if (emailValido) corpo.contact_email = emailValido;
-      // Ajuste do dono (rodada 4, 23/09/2026): o controle de seguro saiu
-      // da interface — a tela NUNCA envia "sem_seguro", sempre
-      // "valor_dos_produtos" (mesmo quando a config lida já veio
-      // "sem_seguro" por fora do painel: o próximo salvar corrige,
-      // porque manda o valor EXPLÍCITO em vez de omitir — omitir faria a
-      // edge preservar o "sem_seguro" já gravado por herança).
-      if (provider === "melhor_envio") corpo.seguro = "valor_dos_produtos";
-      if (r.servicosMexeu && r.servicosSelecionados) {
-        corpo.servicos = Array.from(r.servicosSelecionados);
-      }
-
+      provedoresEmOperacaoRef.current.add(provider);
       try {
+        atualizarRascunho(provider, { salvando: true });
+        haptic.medium();
+
+        const corpo: Record<string, unknown> = {
+          action: "save_credentials",
+          provider,
+        };
+        if (digitada) corpo.token = digitada;
+        if (provider !== "frenet") corpo.sandbox = sandboxAtual(provider);
+        // Vazio para o ME = `emailValido` fica `null` e o campo nem entra no
+        // corpo — o servidor mantém o que já tinha. Para a SuperFrete
+        // `emailValido` nunca chega aqui nulo (bloqueou acima).
+        if (emailValido) corpo.contact_email = emailValido;
+        // Ajuste do dono (rodada 4, 23/09/2026): o controle de seguro saiu
+        // da interface — a tela NUNCA envia "sem_seguro", sempre
+        // "valor_dos_produtos" (mesmo quando a config lida já veio
+        // "sem_seguro" por fora do painel: o próximo salvar corrige,
+        // porque manda o valor EXPLÍCITO em vez de omitir — omitir faria a
+        // edge preservar o "sem_seguro" já gravado por herança).
+        if (provider === "melhor_envio") corpo.seguro = "valor_dos_produtos";
+        if (r.servicosMexeu && r.servicosSelecionados) {
+          corpo.servicos = Array.from(r.servicosSelecionados);
+        }
+
         const { data, error } = await chamarEdgeDeFrete(corpo);
         if (error) throw error;
         if (!data?.success) {
@@ -1095,9 +1109,12 @@ export const TransportadorasSection = memo(function TransportadorasSection({
           }),
         });
         atualizarRascunho(provider, { salvando: false });
+      } finally {
+        provedoresEmOperacaoRef.current.delete(provider);
       }
     },
     [
+      desabilitado,
       rascunhoDoProvider,
       provedoresSalvos,
       sandboxAtual,
@@ -1552,6 +1569,7 @@ function CartaoDoProvedor({
               type="button"
               disabled={
                 rascunho.testando ||
+                rascunho.salvando ||
                 rascunho.carregandoServicos ||
                 (!rascunho.tokenDigitado.trim() && !temChave)
               }

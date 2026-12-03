@@ -15,7 +15,7 @@ import { nomesDasCopias } from "@/lib/piramide-da-foto-nomes";
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const NOME_DA_COPIA = new RegExp(
-  `_copia_${UUID}(?:-v[wj])?\\.[A-Za-z0-9]{2,5}$`,
+  `_copia_${UUID}(?:(?:-v[wj])?\\.[A-Za-z0-9]{2,5})?$`,
 );
 
 function caminhoDaCopiaDaLoja(origem: string, copia: string): string | null {

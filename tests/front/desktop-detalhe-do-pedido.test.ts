@@ -139,7 +139,7 @@ describe("detalhe do pedido no computador — P10", () => {
     }
   });
 
-  it("preserva a assinatura das 164 classes de celular, incluindo classes condicionais", () => {
+  it("preserva a assinatura das 165 classes de celular, incluindo classes condicionais", () => {
     const arvore = ts.createSourceFile(
       "OrderDetailsView.tsx",
       fonte,
@@ -164,7 +164,7 @@ describe("detalhe do pedido no computador — P10", () => {
       ts.forEachChild(no, visitar);
     }
     visitar(arvore);
-    expect(classes).toHaveLength(164);
+    expect(classes).toHaveLength(165);
     // + 1.5.218 (19/11/2026): saem 2 `line-clamp-2` (código livre e nome do item: texto
     // longo fica completo) e entra 1 parágrafo novo (orientação de devolução ou troca
     // para quem não entrou na conta). Total 162 -> 163; nenhuma outra classe antiga mudou.
@@ -177,8 +177,10 @@ describe("detalhe do pedido no computador — P10", () => {
     // "group flex flex-wrap items-center gap-x-3.5 gap-y-1"; na coluna `min-w-0` vira
     // `min-w-24`; o total ganha `ml-auto`; entra 1 className novo, "whitespace-nowrap",
     // no preço unitário. Total 163 -> 164; nenhuma outra classe antiga mudou.
+    // + linha do tempo do cartão de topo (02/12/2026): entra 1 className novo, "sr-only",
+    // com o estado de cada etapa para leitor de tela. Total 164 -> 165; nenhuma outra mudou.
     expect(
       createHash("sha256").update(JSON.stringify(classes)).digest("hex"),
-    ).toBe("7bde6e92a2699aa1b2b24ec55a6e93db581078014a55a3f4d54b569dba6a504e");
+    ).toBe("1b4b0605f058bad6f797660000ba94d3eef042755b17795a46aac6924e0b80fc");
   });
 });

@@ -257,7 +257,9 @@ export async function chamarComTempo(
     try {
         let resposta: Response
         try {
-            resposta = await globalThis.fetch(url, { ...init, signal: controle.signal })
+            // `redirect: 'manual'` DEPOIS de `...init` impede encaminhar
+            // `Authorization` ou `token` (Frenet) em respostas 3xx.
+            resposta = await globalThis.fetch(url, { ...init, redirect: 'manual', signal: controle.signal })
         } catch (erro) {
             const nome = (erro as { name?: unknown } | null)?.name === 'AbortError' ? 'tempo esgotado' : 'falha de rede'
             throw new FalhaDoProvedor('indisponivel', `${nome}: ${textoSemSegredo((erro as Error)?.message ?? erro)}`)

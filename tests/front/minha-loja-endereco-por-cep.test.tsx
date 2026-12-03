@@ -251,6 +251,49 @@ describe("EnderecoDaLoja — preenche pelo CEP", () => {
     expect(campo("endereco-uf").value).toBe("SP");
   });
 
+  it("CEP que não existe, com endereço salvo: diz que o que estava preenchido foi mantido", async () => {
+    await montar({
+      originCep: "01310-100",
+      storeAddress:
+        "Avenida Paulista, 1578 — Bela Vista, São Paulo/SP — CEP 01310-100",
+      storeCity: "São Paulo",
+      storeState: "SP",
+    });
+    await digitarOCep("99999999");
+
+    expect(hospedeiro.textContent).toContain(
+      "CEP não encontrado. Confira os números; o que estava preenchido foi mantido.",
+    );
+    expect(hospedeiro.textContent).not.toContain("preencha rua e cidade");
+  });
+
+  it("CEP que não existe, sem endereço salvo: não fala em 'mantido' e manda preencher rua e cidade", async () => {
+    await montar();
+    await digitarOCep("99999999");
+
+    expect(hospedeiro.textContent).toContain(
+      "CEP não encontrado. Se o CEP está certo, preencha rua e cidade abaixo.",
+    );
+    expect(hospedeiro.textContent).not.toContain("foi mantido");
+    // a promessa é verdadeira: os campos estão na tela e aceitam digitação
+    expect(campo("endereco-rua")).not.toBeNull();
+    expect(campo("endereco-cidade")).not.toBeNull();
+    expect(campo("endereco-rua").disabled).toBe(false);
+    expect(campo("endereco-cidade").disabled).toBe(false);
+  });
+
+  it("CEP que não existe, sem endereço salvo mas com rua já digitada: diz que o que estava preenchido foi mantido", async () => {
+    await montar();
+    await digitar("endereco-rua", "Rua das Flores");
+    await digitarOCep("99999999");
+
+    expect(hospedeiro.textContent).toContain(
+      "o que estava preenchido foi mantido",
+    );
+    expect(hospedeiro.textContent).not.toContain("preencha rua e cidade");
+    expect(campo("endereco-rua").value).toBe("Rua das Flores");
+  });
+
   it("avisa, sempre, que as etiquetas do Melhor Envio saem do endereço da conta", async () => {
     await montar();
     expect(hospedeiro.textContent).toContain(

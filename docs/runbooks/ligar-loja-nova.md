@@ -236,6 +236,9 @@ cria a conta; o `primeira-admin` e o `definir-dono` vêm depois dela).
 
 O comando **obriga** só a ordem desta tabela. O resto da ordem do roteiro (por exemplo, o
 `endereco-livre` primeiro) é recomendação: nada impede de rodar fora dela, e fora dela dá prejuízo.
+**Exceção, desde 02/12/2026: a última etapa, o `estado-da-loja --acordar`, não é recomendação.** Numa
+loja que o `nova-loja` montou neste PC, ela **recusa** enquanto `banco`, `segredos` e `login` não
+estiverem SIM (o veredito de cada um no andamento local; veja a linha do `estado-da-loja --acordar` na tabela).
 
 | Passo | Só roda se... |
 |---|---|
@@ -247,8 +250,36 @@ O comando **obriga** só a ordem desta tabela. O resto da ordem do roteiro (por 
 | `dominio` | `ficha` deu SIM |
 | `functions` | `criar-projeto` deu SIM, o checkout está no topo da release, e a loja já está no `lojas.json` e no `canais-de-backend.json` **do commit** |
 | `login` | `criar-projeto` deu SIM |
-| `criar-dona`, `definir-dono`, `trocar-dono` | `criar-projeto` e `banco` deram SIM, e a loja **não** é IKCOUS, Savy nem alvo legado |
+| `criar-dona`, `definir-dono`, `trocar-dono` | `criar-projeto` deu SIM e `banco` deu SIM **no andamento deste PC** (ou, se esse andamento sumiu e a loja já está no `lojas.json` com o **mesmo** projeto, o próprio banco prova a instalação: ver "E se o andamento sumir", abaixo), e a loja **não** é IKCOUS, Savy nem alvo legado |
+| `estado-da-loja --acordar` (não é passo do `nova-loja`) | O que o próprio comando já conferia (migrations, objetos e functions contra a release no ar) **e**, se este PC tem o andamento local da loja (`%LOCALAPPDATA%\ikcous\frota\nova-loja\<slug>.json`), `banco`, `segredos` e `login` com **SIM** nele. Sem o arquivo da loja (as lojas antigas: IKCOUS, Savy e as de teste), nada muda. Arquivo ilegível ou torto também recusa. Veja a recusa e a saída logo abaixo da tabela |
 | `conferir` | nada (lê o que houver; sem projeto, tudo vira NÃO) |
+
+**A recusa do `--acordar` (02/12/2026, achado 3 da caça "loja nova pagou e ficou sem loja").** Antes
+desta regra, uma loja nova podia ser acordada sem os `segredos` (sem a chave que guarda as credenciais
+do Mercado Pago e sem a reconciliação: a lojista via "indisponível" ao salvar as chaves, e um Pix com
+aviso perdido nunca virava pedido pago) e sem o `login`. Agora o `estado-da-loja --acordar` recusa,
+**sem ler a rede**, com uma linha por passo pendente (`- segredos: NÃO`, `- login: ainda não rodou`...)
+e o comando para rodar e para conferir (`node scripts/frota/nova-loja.mjs conferir --loja <slug>
+--aplicar`). Só `banco`, `segredos` e `login` contam; os outros passos (`functions`, `marca`,
+`criar-dona`...) continuam vindo depois, como antes.
+
+- **"Tem andamento local" quer dizer só uma coisa:** o arquivo `<slug>.json` existe na pasta do
+  `nova-loja` **deste PC**. Sem o arquivo (ou sem a pasta, ou com um nome que o `nova-loja` nunca
+  cria) a loja é tratada como antiga e o `--acordar` sai como sempre.
+- **Arquivo que existe e não abre** (JSON quebrado, campo fora da lista, loja de outro nome) **recusa**:
+  nunca vale como "sem andamento". Arrume o arquivo que a mensagem cita.
+- **O andamento é por PC.** Se a loja foi montada em **outro PC** (por exemplo, o roteiro da dona sem
+  PC) e o `--acordar` roda neste, ou se o arquivo daqui está atrasado em relação ao que foi feito
+  lá, a recusa não pode travar para sempre. A saída: confira a loja onde ela foi montada
+  (`nova-loja conferir --loja <slug> --aplicar`) e repita o `--acordar` com
+  `--sem-conferir-passos "<por que>"`. O porquê é obrigatório (3 a 200 caracteres) e **é gravado no
+  motivo da instrução**, que vai para o histórico da caderneta (`frota_estado_historico`); por isso o
+  `--motivo` e o porquê juntos têm de caber em 200 caracteres. Essa saída pula **só** esta
+  conferência dos três passos; banco atrasado, prova de objetos e functions continuam barrando.
+- **Limite que continua:** se a loja nova foi montada em outro PC e **este** PC nunca teve o arquivo
+  dela, não há como saber daqui que ela é nova, e o `--acordar` segue como nas lojas antigas. Por
+  isso o `conferir` (que lê o banco e as functions de verdade) continua sendo o passo de verdade
+  antes de acordar: rode-o no PC que montou a loja.
 
 ### Abrir o terminal no lugar certo
 
@@ -288,13 +319,41 @@ O comando **obriga** só a ordem desta tabela. O resto da ordem do roteiro (por 
 
 | Pasta | O que tem | Segredo? |
 |---|---|---|
-| `$env:LOCALAPPDATA\ikcous\frota\nova-loja\<slug>.json` | o andamento de cada loja: qual passo deu SIM, o ref do projeto | não |
+| `$env:LOCALAPPDATA\ikcous\frota\nova-loja\<slug>.json` | o andamento de cada loja: qual passo deu SIM, o ref do projeto. **Só existe neste PC e nenhum backup o leva** (o `backup-do-cofre.mjs` guarda só os dois cofres cifrados) | não |
 | `$env:LOCALAPPDATA\ikcous\frota\nova-loja\org-ikcous-lojas.json` | o andamento da autorização da organização | não |
 | `$env:LOCALAPPDATA\ikcous\frota\acesso\org-ikcous-lojas.dpapi` | o client secret e a autorização da organização, cifrados pelo Windows | **sim** |
 | `$env:LOCALAPPDATA\ikcous\frota\banco\<slug>.dpapi` | a senha do banco de cada loja, cifrada pelo Windows | **sim** |
 
 Os arquivos `.dpapi` só abrem com a mesma conta do Windows, neste PC. Não copie, não mande, não
 abra. O backup deles é o `scripts/frota/backup-do-cofre.mjs`.
+
+**E se o andamento sumir** (PC trocado ou formatado): o `<slug>.json` não tem backup, mas não é
+preciso refazer a loja. Refazer só a linha do andamento é o `criar-projeto`, mas **não o rode direto
+com `--aplicar`**: ele só reencontra o projeto se ele ainda se chama `ikcous-<slug>` na organização
+central; se o nome não bater (por exemplo, o projeto foi renomeado no painel do Supabase), ele
+**cria um projeto novo, que é cobrado por hora**, e o projeto antigo fica esquecido. Faça nesta ordem:
+1. Rode primeiro o ensaio, sem `--aplicar` (não vai à rede, não grava nada):
+   `node scripts/frota/nova-loja.mjs criar-projeto --loja <slug>`. Num PC sem andamento a frase diz
+   que o comando "procuraria o projeto `ikcous-<slug>` pelo nome e, se não houver, criaria". **O
+   ensaio não olha o Supabase**: ele não diz se o projeto existe, só qual nome procuraria. Quem
+   confere é você, no passo 2.
+2. No painel da organização central, ache o projeto com **exatamente** esse nome e confira que o
+   código dele (o `ref`, que aparece no endereço da página do projeto) é o `ref` que o
+   `scripts/frota/lojas.json` registra para a loja.
+3. Só se o nome existir e o `ref` for o do `lojas.json`, rode com `--aplicar`. Ele acha o projeto
+   pelo nome e refaz só a linha do andamento.
+4. Se não achar um projeto com esse nome, ou o `ref` for outro: **pare, não rode `--aplicar`**. Rodar
+   criaria um segundo projeto pago. O que se faz é devolver ao projeto existente o nome
+   `ikcous-<slug>` no painel (decisão do dono) e repetir o roteiro.
+
+Para `criar-dona`, `definir-dono` e `trocar-dono`, se a loja
+**já está no `lojas.json` com o mesmo projeto**, o comando lê o banco dela, só leitura, e aceita a
+instalação concluída (marca de instalação concluída e registro de migrations com versões) no lugar
+do `banco` SIM do andamento. Ele recusa, dizendo o motivo, quando o projeto do andamento não é o
+que o `lojas.json` registra para a loja, quando a loja não está no `lojas.json`, quando o banco não
+responde ou quando a instalação não está concluída: na dúvida, nunca assume que está tudo certo.
+Atenção: essa prova vale **só** para esses três comandos; os outros passos que pedem `banco` SIM
+(`ficha`, `segredos`, `primeira-admin`) continuam pedindo o andamento deste PC.
 
 ---
 
@@ -1128,8 +1187,9 @@ nova dona. Por isso ela **nunca** sai de uma mensagem solta.
 6. **Guarde o pedido escrito e a confirmação.** O banco não registra a troca em lugar nenhum: o
    `cargo_log` só registra mudança de cargo feita pelo painel.
 
-**O comando, no terminal do dono.** Precisa de `criar-projeto` e `banco` com SIM, e nunca roda na
-IKCOUS nem na Savy. Primeiro o ensaio:
+**O comando, no terminal do dono.** Precisa de `criar-projeto` e `banco` com SIM no andamento do PC
+(ou da prova do banco descrita em "E se o andamento sumir", no começo deste roteiro), e nunca roda na IKCOUS nem
+na Savy. Primeiro o ensaio:
 
 ```powershell
 node scripts/frota/nova-loja.mjs trocar-dono --loja <slug>

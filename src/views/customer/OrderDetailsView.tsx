@@ -1201,8 +1201,11 @@ export function OrderDetailsView({
   // os desfechos dela viram frases honestas: enviado de novo, já tinha
   // saido, loja sem e-mail configurado, ou falha de agora.
   const [isResendingReceipt, setIsResendingReceipt] = useState(false);
+  const reenviandoComprovanteRef = useRef(false);
   const handleResendReceipt = async () => {
-    if (!order || isResendingReceipt) return;
+    if (!order || reenviandoComprovanteRef.current || isResendingReceipt)
+      return;
+    reenviandoComprovanteRef.current = true;
     setIsResendingReceipt(true);
     try {
       const desfecho = await reenviarComprovante(order.id);
@@ -1230,6 +1233,7 @@ export function OrderDetailsView({
         );
       }
     } finally {
+      reenviandoComprovanteRef.current = false;
       setIsResendingReceipt(false);
     }
   };
@@ -1791,6 +1795,13 @@ export function OrderDetailsView({
                             step.status === "delivered"
                           ? RETIRADO_NA_LOJA.label
                           : step.label}
+                    </span>
+                    <span className="sr-only">
+                      {isPast
+                        ? "etapa concluída"
+                        : isCurrent
+                          ? "etapa atual"
+                          : "etapa ainda não alcançada"}
                     </span>
                   </div>
                 );

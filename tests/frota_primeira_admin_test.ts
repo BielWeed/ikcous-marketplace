@@ -25,10 +25,15 @@ import {
   assertStringIncludes,
   assertThrows,
 } from "https://deno.land/std@0.177.0/testing/asserts.ts";
+import { URL_TOKEN } from "../scripts/frota/acesso-oauth.mjs";
+import { criarCofreMemoria } from "../scripts/frota/cofre-local.mjs";
 import {
+  AlvoProtegido,
   decidir,
   executar,
   literalDoEmail,
+  obterTokenDoCofre,
+  resolverChaveDoCofre,
   sqlDaPromocao,
   sqlDoDiagnostico,
 } from "../scripts/frota/primeira-admin.mjs";
@@ -590,4 +595,422 @@ Deno.test("decidir: só a linha exata do diagnóstico decide algo", () => {
   assertEquals(decidir(null).tipo, "incerto");
   assertEquals(decidir([{ ...diag(), admins: -1 }]).tipo, "incerto");
   assertEquals(decidir([{ ...diag(), admins: 1.5 }]).tipo, "incerto");
+});
+
+// ------------------------------------ guarda de alvo protegido e org central --
+
+const CADASTRO_INVENTADO = {
+  lojas: {
+    "ikcous-publicada": {
+      classe: "assinante",
+      ref: "pppppppppppppppppppa",
+      segredoDoToken: "SUPABASE_ACCESS_TOKEN_IKCOUS",
+    },
+    savy: {
+      classe: "assinante",
+      ref: "pppppppppppppppppppb",
+      segredoDoToken: "SUPABASE_ACCESS_TOKEN_SAVY",
+    },
+    loja: {
+      classe: "legado",
+      ref: "pppppppppppppppppppa",
+      refDasFunctions: "llllllllllllllllllla",
+      segredoDoToken: "SUPABASE_ACCESS_TOKEN",
+    },
+    sandbox: {
+      classe: "legado",
+      ref: "lllllllllllllllllllb",
+      segredoDoToken: "SUPABASE_ACCESS_TOKEN",
+    },
+    "outro-legado": {
+      classe: "legado",
+      ref: "llllllllllllllllllld",
+      segredoDoToken: "SUPABASE_ACCESS_TOKEN",
+    },
+    "loja-da-org": {
+      classe: "assinante",
+      ref: REF,
+      segredoDoToken: "SUPABASE_ACCESS_TOKEN_LOJAS",
+    },
+    "loja-propria": {
+      classe: "assinante",
+      ref: "rrrrrrrrrrrrrrrrrrrr",
+      segredoDoToken: "SUPABASE_ACCESS_TOKEN_PROPRIA",
+    },
+  },
+};
+
+Deno.test("executar: recusa REFS_PROTEGIDOS, LOJAS_PROTEGIDAS, LOJAS_LEGADAS e legado ANTES de ler stdin ou abrir cofre", async () => {
+  const bloqueados = [
+    ["--projeto", "cafkrminfnokvgjqtkle", "--loja", "qualquer-coisa"],
+    ["--projeto", "gnjsrucsmjkajijrakzr", "--loja", "qualquer-coisa"],
+    ["--projeto", REF, "--loja", "ikcous-publicada"],
+    ["--projeto", REF, "--loja", "savy"],
+    ["--projeto", REF, "--loja", "loja"],
+    ["--projeto", REF, "--loja", "sandbox"],
+    ["--projeto", "pppppppppppppppppppa", "--loja", "qualquer-coisa"],
+    ["--projeto", "pppppppppppppppppppb", "--loja", "qualquer-coisa"],
+    ["--projeto", "llllllllllllllllllla", "--loja", "qualquer-coisa"],
+    ["--projeto", "llllllllllllllllllld", "--loja", "qualquer-coisa"],
+    ["--projeto", REF, "--loja", "outro-legado"],
+  ];
+  for (const argv of bloqueados) {
+    const f = fetchFalso(resposta(201, [diag()]));
+    let leu = 0;
+    let pediuToken = 0;
+    const r = await executar([...argv, "--aplicar"], {
+      fetch: f,
+      cadastro: CADASTRO_INVENTADO,
+      lerEntrada: async () => {
+        leu++;
+        return `${EMAIL}\n`;
+      },
+      obterToken: async () => {
+        pediuToken++;
+        return TOKEN;
+      },
+    });
+    assertEquals(r.codigo, 1, `${argv.join(" ")}: ${r.saida.join("\n")}`);
+    assertMatch(veredito(r), /^VEREDITO: NÃO\b/);
+    assertEquals(leu, 0, `${argv.join(" ")} leu stdin`);
+    assertEquals(pediuToken, 0, `${argv.join(" ")} pediu token/cofre`);
+    assertEquals(f.chamadas.length, 0, `${argv.join(" ")} tocou a rede`);
+    assertSemVazamento(r);
+  }
+});
+
+Deno.test("executar: lojas.json ou org-central.json inválido falha fechado (INCERTO) ANTES de ler stdin ou abrir cofre", async () => {
+  const invalidos = [
+    { cadastro: null },
+    { cadastro: { lojas: {} } },
+    {
+      cadastro: () => {
+        throw new Error("lojas.json quebrado");
+      },
+    },
+    { cadastro: CADASTRO_INVENTADO, orgCentral: null },
+    {
+      cadastro: CADASTRO_INVENTADO,
+      orgCentral: () => {
+        throw new Error("org-central.json quebrado");
+      },
+    },
+    {
+      cadastro: CADASTRO_INVENTADO,
+      orgCentral: {
+        chaveDoCofre: "org-ikcous-lojas",
+        segredoDoGitHub: "SUPABASE_ACCESS_TOKEN",
+      },
+    },
+  ];
+  for (const extra of invalidos) {
+    const f = fetchFalso(resposta(201, [diag()]));
+    let leu = 0;
+    let pediuToken = 0;
+    const r = await executar([...ARGV, "--aplicar"], {
+      fetch: f,
+      ...extra,
+      lerEntrada: async () => {
+        leu++;
+        return `${EMAIL}\n`;
+      },
+      obterToken: async () => {
+        pediuToken++;
+        return TOKEN;
+      },
+    });
+    assertEquals(r.codigo, 2, r.saida.join("\n"));
+    assertMatch(veredito(r), /^VEREDITO: INCERTO\b/);
+    assertEquals(leu, 0);
+    assertEquals(pediuToken, 0);
+    assertEquals(f.chamadas.length, 0);
+    assertSemVazamento(r);
+  }
+});
+
+const CHAVE_ORG = "org-ikcous-lojas";
+const CLIENT_ID_TESTE = "b5f97263-0000-4000-8000-000000000000";
+const CLIENT_SECRET_TESTE = "sba_SEGREDO_APP_FALSO_admin_123";
+const REFRESH_TESTE = "refresh-FALSO-admin-0123456789";
+
+function orgCentralTeste(extra = {}) {
+  return Object.freeze({
+    slug: "vtwznprwuptaquiysenb",
+    nome: "IKCOUS Lojas",
+    chaveDoCofre: CHAVE_ORG,
+    segredoDoGitHub: "SUPABASE_ACCESS_TOKEN_LOJAS",
+    ...extra,
+  });
+}
+
+async function cofreMemoriaEspiao(chave) {
+  const base = criarCofreMemoria();
+  if (chave) {
+    await base.gravar(
+      chave,
+      JSON.stringify({
+        versao: 1,
+        clientId: CLIENT_ID_TESTE,
+        clientSecret: CLIENT_SECRET_TESTE,
+        redirectUri: "https://gestao.exemplo.test/autorizado",
+        refresh: REFRESH_TESTE,
+      }),
+    );
+  }
+  const chavesLidas = [];
+  return {
+    chavesLidas,
+    ler: async (slug) => {
+      chavesLidas.push(slug);
+      return await base.ler(slug);
+    },
+    gravar: (slug, txt) => base.gravar(slug, txt),
+    apagar: (slug) => base.apagar(slug),
+    listar: () => base.listar(),
+    travar: (slug) => base.travar(slug),
+  };
+}
+
+Deno.test("resolverChaveDoCofre: determinística (org central, nova fora de lojas.json, segredo próprio) e recusa protegidas mesmo sem lojas.json", async () => {
+  const org = orgCentralTeste();
+  assertEquals(
+    await resolverChaveDoCofre({
+      projeto: REF,
+      loja: "loja-da-org",
+      cadastro: CADASTRO_INVENTADO,
+      orgCentral: org,
+    }),
+    CHAVE_ORG,
+  );
+  assertEquals(
+    await resolverChaveDoCofre({
+      projeto: REF,
+      loja: "loja-em-preparo",
+      cadastro: CADASTRO_INVENTADO,
+      orgCentral: org,
+    }),
+    CHAVE_ORG,
+  );
+  assertEquals(
+    await resolverChaveDoCofre({
+      projeto: "rrrrrrrrrrrrrrrrrrrr",
+      loja: "loja-propria",
+      cadastro: CADASTRO_INVENTADO,
+      orgCentral: org,
+    }),
+    "loja-propria",
+  );
+  for (const par of [
+    { projeto: "cafkrminfnokvgjqtkle", loja: "qualquer-coisa" },
+    { projeto: "gnjsrucsmjkajijrakzr", loja: "qualquer-coisa" },
+    { projeto: REF, loja: "ikcous-publicada" },
+    { projeto: REF, loja: "savy" },
+    { projeto: REF, loja: "loja" },
+    { projeto: REF, loja: "sandbox" },
+  ]) {
+    let erro;
+    try {
+      await resolverChaveDoCofre({ ...par, cadastro: null, orgCentral: null });
+    } catch (e) {
+      erro = e;
+    }
+    assert(
+      erro instanceof AlvoProtegido,
+      `${JSON.stringify(par)} não deu AlvoProtegido`,
+    );
+  }
+  let erroOrg;
+  try {
+    await resolverChaveDoCofre({
+      projeto: REF,
+      loja: "loja-em-preparo",
+      cadastro: CADASTRO_INVENTADO,
+      orgCentral: orgCentralTeste({
+        segredoDoGitHub: "SUPABASE_ACCESS_TOKEN_SAVY",
+      }),
+    });
+  } catch (e) {
+    erroOrg = e;
+  }
+  assert(erroOrg, "aceitou segredo próprio da Savy como orgCentral");
+});
+
+Deno.test("obterTokenDoCofre: sem fallback silencioso (org central vs segredo próprio) e recusa protegidas ANTES de abrir o cofre", async () => {
+  const org = orgCentralTeste();
+  const fetchToken = async (url) => {
+    assertEquals(String(url), URL_TOKEN);
+    return resposta(200, { access_token: TOKEN, expires_in: 86400 });
+  };
+
+  // 1. loja cadastrada na org central lê SOMENTE org-ikcous-lojas
+  const c1 = await cofreMemoriaEspiao(CHAVE_ORG);
+  assertEquals(
+    await obterTokenDoCofre({
+      projeto: REF,
+      loja: "loja-da-org",
+      abrirCofre: () => c1,
+      fetch: fetchToken,
+      cadastro: CADASTRO_INVENTADO,
+      orgCentral: org,
+    }),
+    TOKEN,
+  );
+  assertEquals(c1.chavesLidas, [CHAVE_ORG]);
+
+  // 2. loja nova fora de lojas.json lê SOMENTE org-ikcous-lojas
+  const c2 = await cofreMemoriaEspiao(CHAVE_ORG);
+  assertEquals(
+    await obterTokenDoCofre({
+      projeto: REF,
+      loja: "loja-em-preparo",
+      abrirCofre: () => c2,
+      fetch: fetchToken,
+      cadastro: CADASTRO_INVENTADO,
+      orgCentral: org,
+    }),
+    TOKEN,
+  );
+  assertEquals(c2.chavesLidas, [CHAVE_ORG]);
+
+  // 3. loja da org sem org-ikcous-lojas (mesmo com <slug> no cofre) NÃO faz fallback
+  const c3 = await cofreMemoriaEspiao("loja-da-org");
+  let chamadas3 = 0;
+  let erro3;
+  try {
+    await obterTokenDoCofre({
+      projeto: REF,
+      loja: "loja-da-org",
+      abrirCofre: () => c3,
+      fetch: async () => {
+        chamadas3++;
+        return resposta(200, { access_token: TOKEN, expires_in: 86400 });
+      },
+      cadastro: CADASTRO_INVENTADO,
+      orgCentral: org,
+    });
+  } catch (e) {
+    erro3 = e;
+  }
+  assert(erro3, "fez fallback indevido da org para <slug>");
+  assertEquals(c3.chavesLidas, [CHAVE_ORG]);
+  assertEquals(chamadas3, 0);
+
+  // 4. loja com segredo próprio sem <slug> (mesmo com org-ikcous-lojas no cofre) NÃO faz fallback
+  const c4 = await cofreMemoriaEspiao(CHAVE_ORG);
+  let chamadas4 = 0;
+  let erro4;
+  try {
+    await obterTokenDoCofre({
+      projeto: "rrrrrrrrrrrrrrrrrrrr",
+      loja: "loja-propria",
+      abrirCofre: () => c4,
+      fetch: async () => {
+        chamadas4++;
+        return resposta(200, { access_token: TOKEN, expires_in: 86400 });
+      },
+      cadastro: CADASTRO_INVENTADO,
+      orgCentral: org,
+    });
+  } catch (e) {
+    erro4 = e;
+  }
+  assert(erro4, "loja própria caiu em org-ikcous-lojas");
+  assertEquals(c4.chavesLidas, ["loja-propria"]);
+  assertEquals(chamadas4, 0);
+
+  // 5. protegida/legada recusa ANTES de abrir o cofre
+  for (const par of [
+    { projeto: "cafkrminfnokvgjqtkle", loja: "qualquer-coisa" },
+    { projeto: "gnjsrucsmjkajijrakzr", loja: "qualquer-coisa" },
+    { projeto: REF, loja: "ikcous-publicada" },
+    { projeto: REF, loja: "savy" },
+    { projeto: REF, loja: "outro-legado" },
+  ]) {
+    let abriu = 0;
+    let erro;
+    try {
+      await obterTokenDoCofre({
+        ...par,
+        abrirCofre: () => {
+          abriu++;
+          return criarCofreMemoria();
+        },
+        fetch: fetchToken,
+        cadastro: CADASTRO_INVENTADO,
+        orgCentral: org,
+      });
+    } catch (e) {
+      erro = e;
+    }
+    assert(erro instanceof AlvoProtegido, JSON.stringify(par));
+    assertEquals(abriu, 0, `${JSON.stringify(par)} abriu o cofre`);
+  }
+});
+
+Deno.test("executar (cofre em memória, sem obterToken): loja nova usa org-ikcous-lojas (SIM) e loja própria nunca cai em org-ikcous-lojas", async () => {
+  const org = orgCentralTeste();
+
+  // 1. loja nova em preparo renova pela chave org-ikcous-lojas e promove com SIM sem vazar segredos
+  const cofre1 = await cofreMemoriaEspiao(CHAVE_ORG);
+  const fBanco1 = fetchFalso(
+    resposta(201, [diag()]),
+    resposta(201, [{ resultado: PROMOVIDA }]),
+  );
+  const fetchMisto1 = async (url, init) => {
+    if (String(url) === URL_TOKEN) {
+      return resposta(200, { access_token: TOKEN, expires_in: 86400 });
+    }
+    return await fBanco1(url, init);
+  };
+  const r1 = await executar(
+    ["--projeto", REF, "--loja", "loja-em-preparo", "--aplicar"],
+    {
+      lerEntrada: async () => `${EMAIL}\n`,
+      abrirCofre: () => cofre1,
+      fetch: fetchMisto1,
+      cadastro: CADASTRO_INVENTADO,
+      orgCentral: org,
+      prazoMs: 2_000,
+    },
+  );
+  assertEquals(r1.codigo, 0, [...r1.erros, ...r1.saida].join("\n"));
+  assertMatch(veredito(r1), /^VEREDITO: SIM\b/);
+  assertEquals(cofre1.chavesLidas, [CHAVE_ORG]);
+  assertEquals(fBanco1.chamadas.length, 2);
+  assertSemVazamento(r1);
+  const tudo1 = [...r1.saida, ...r1.erros].join("\n");
+  for (const s of [REFRESH_TESTE, CLIENT_SECRET_TESTE]) {
+    assert(!tudo1.includes(s), "vazou segredo do cofre");
+  }
+
+  // 2. loja com segredo próprio sem <slug> no cofre (mesmo com org-ikcous-lojas) falha sem tocar o banco
+  const cofre2 = await cofreMemoriaEspiao(CHAVE_ORG);
+  const fBanco2 = fetchFalso();
+  const r2 = await executar(
+    [
+      "--projeto",
+      "rrrrrrrrrrrrrrrrrrrr",
+      "--loja",
+      "loja-propria",
+      "--aplicar",
+    ],
+    {
+      lerEntrada: async () => `${EMAIL}\n`,
+      abrirCofre: () => cofre2,
+      fetch: async (url, init) => {
+        if (String(url) === URL_TOKEN) {
+          return resposta(200, { access_token: TOKEN, expires_in: 86400 });
+        }
+        return await fBanco2(url, init);
+      },
+      cadastro: CADASTRO_INVENTADO,
+      orgCentral: org,
+      prazoMs: 2_000,
+    },
+  );
+  assertEquals(r2.codigo, 2, [...r2.erros, ...r2.saida].join("\n"));
+  assertMatch(veredito(r2), /^VEREDITO: INCERTO\b/);
+  assertEquals(cofre2.chavesLidas, ["loja-propria"]);
+  assertEquals(fBanco2.chamadas.length, 0);
+  assertSemVazamento(r2);
 });

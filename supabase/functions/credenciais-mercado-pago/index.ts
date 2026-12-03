@@ -591,6 +591,7 @@ async function executarTesteDeConexao(
     try {
         const resposta = await buscar(`${BASE_URL_PADRAO}/users/me`, {
             headers: { Authorization: `Bearer ${token}` },
+            redirect: "manual",
         }, tempoMs);
         if (resposta.status === 200) {
             // 200 com corpo que NÃO é JSON (proxy, página de erro, corpo
@@ -1239,17 +1240,21 @@ export async function handler(
         );
     }
 
-    let body: {
+    let raw: unknown;
+    try {
+        raw = await req.json();
+    } catch {
+        return json({ erro: "Corpo inválido: esperado JSON." }, 400);
+    }
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+        return json({ erro: "Corpo inválido: esperado JSON." }, 400);
+    }
+    const body = raw as {
         acao?: unknown;
         public_key?: unknown;
         access_token?: unknown;
         webhook_secret?: unknown;
     };
-    try {
-        body = await req.json();
-    } catch {
-        return json({ erro: "Corpo inválido: esperado JSON." }, 400);
-    }
 
     // Porta de admin ANTES de qualquer leitura/escrita — dinheiro.
     const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";

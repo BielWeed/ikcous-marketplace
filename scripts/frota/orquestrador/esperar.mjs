@@ -15,7 +15,9 @@
  *   INCERTO  não dá para saber, e o orquestrador também PARA:
  *            PRAZO      o prazo da etapa acabou com o run ainda rodando (ele
  *                       pode terminar depois; um apply pode ter gravado);
- *            DISJUNTOR  a API do GitHub falhou (5xx ou rede) 3 vezes seguidas;
+ *            DISJUNTOR  a API do GitHub falhou (5xx ou rede) de forma
+ *                       contínua por >= 60 s e 2 sondas de recuperação
+ *                       seguidas falharam (~3 min contínuos);
  *            API_RECUSOU 401/403/404/422: insistir não muda a resposta
  *                       (o 403/429 de LIMITE do GitHub não entra aqui: é
  *                       passageiro, espera o retry-after/reset e consulta
@@ -27,9 +29,12 @@
  * `run` é o último estado VISTO (null se nenhuma leitura deu certo).
  *
  * O DISJUNTOR pode ser compartilhado entre várias esperas (a janela de lojas
- * do orquestrador): falhas de esperas diferentes somam, qualquer leitura boa
- * zera a conta, e depois de aberto nenhuma espera consulta a API de novo —
- * quem fecha é um humano, rodando o orquestrador outra vez.
+ * do orquestrador): falhas de esperas diferentes somam, mas rajadas curtas
+ * (< 60 s desde a 1ª falha) não abrem o disjuntor. Após >= 3 falhas seguidas
+ * durante >= 60 s contínuos ele entra em MEIO_ABERTO (cooldown de 60 s, 1
+ * sonda por vez); se a sonda dá certo ele fecha sozinho, e após 2 sondas
+ * falhas trava em ABERTO definitivo — quem fecha é um humano, rodando o
+ * orquestrador outra vez.
  *
  * Nada aqui dispara, cancela ou repete run: lerRunPeloGh só roda
  * `gh run view <id> --json …`.
@@ -49,7 +54,7 @@ export const INTERVALO_MS = 20_000;
 /**
  * Prazo de cada etapa, do início da espera. Medido na 1.5.254 (29/11/2026):
  * conferir ~15–25 s, aplicar ~40 s, publicar uma function ~40–80 s. O prazo é
- * o tempo-limite do job (conferir 10 min, publicar 15 min; o aplicar não tem)
+ * o tempo-limite do job (conferir 10 min, aplicar 25 min, publicar 15 min)
  * mais a fila do grupo de concorrência do banco da loja.
  */
 export const PRAZOS_POR_ETAPA_MS = Object.freeze({
@@ -58,6 +63,12 @@ export const PRAZOS_POR_ETAPA_MS = Object.freeze({
   functions: 25 * 60_000,
 });
 export const ERROS_SEGUIDOS_PARA_ABRIR = 3;
+/** Duração mínima contínua de falhas (desde a 1ª falha) antes de entrar em MEIO_ABERTO. */
+export const JANELA_MINIMA_DISJUNTOR_MS = 60_000;
+/** Espera (cooldown) em MEIO_ABERTO entre sondas únicas de recuperação. */
+export const ESPERA_REABERTURA_DISJUNTOR_MS = 60_000;
+/** Quantas sondas falhas seguidas em MEIO_ABERTO travam em ABERTO definitivo (~3 min). */
+export const SONDAS_MEIO_ABERTO_PARA_TRAVAR = 2;
 /** Conclusões do GitHub que querem dizer "terminou e não deu certo". */
 const CONCLUSOES_DE_FALHA = new Set([
   "failure",
@@ -73,22 +84,139 @@ const CAMPOS_DO_RUN =
   "databaseId,status,conclusion,createdAt,updatedAt,headSha,displayTitle,url";
 
 /**
- * O disjuntor: `falhou()` a cada erro passageiro (5xx, rede), `deuCerto()` a
- * cada leitura boa (zera a conta enquanto fechado), `aberto()`.
+ * O disjuntor compartilhado entre esperas da frota:
+ *   FECHADO     — normal; falhas 5xx/rede somam, mas só entram em MEIO_ABERTO
+ *                 com `>= limite` falhas seguidas E `>= janelaMinimaMs`
+ *                 contínuos desde `primeiraFalhaEm` (protegido contra salto de
+ *                 relógio para trás; nunca `ultimaBoaEm`).
+ *   MEIO_ABERTO — cooldown de `esperaReaberturaMs` + 1 sonda por vez
+ *                 (`sondaEmVoo` liberado no `finally`); sucesso fecha de volta
+ *                 para FECHADO; `sondasParaTravar` sondas falhas travam em
+ *                 ABERTO definitivo (~3 min contínuos).
+ *   ABERTO      — travado definitivo (`aberto() === true`); `deuCerto()` não
+ *                 o fecha mais (quem fecha é um humano rodando de novo).
+ *
+ * Mantém `aberto()`, `falhou()`, `deuCerto()`, `situacao()`, `tentarConsultar()`
+ * e `liberarSonda()`.
  */
-export function criarDisjuntor({ limite = ERROS_SEGUIDOS_PARA_ABRIR } = {}) {
+export function criarDisjuntor({
+  limite = ERROS_SEGUIDOS_PARA_ABRIR,
+  janelaMinimaMs = JANELA_MINIMA_DISJUNTOR_MS,
+  esperaReaberturaMs = ESPERA_REABERTURA_DISJUNTOR_MS,
+  sondasParaTravar = SONDAS_MEIO_ABERTO_PARA_TRAVAR,
+  relogio,
+} = {}) {
+  const temRelogioProprio = typeof relogio?.agora === "function";
+  const lerAgora = (agoraMs) =>
+    temRelogioProprio
+      ? relogio.agora()
+      : Number.isFinite(agoraMs)
+        ? agoraMs
+        : RELOGIO_REAL.agora();
+  let estado = "FECHADO";
   let seguidos = 0;
-  let aberto = false;
+  let primeiraFalhaEm = null;
+  let proximaSondaEm = null;
+  let sondasFalhas = 0;
+  let sondaEmVoo = false;
+  let sondaAtual = 0;
+
+  const protegerCooldown = (t) => {
+    // salto de relógio para trás (NTP): o cooldown nunca passa de esperaReaberturaMs
+    if (proximaSondaEm !== null && proximaSondaEm - t > esperaReaberturaMs)
+      proximaSondaEm = t + esperaReaberturaMs;
+  };
+
   return {
-    falhou() {
-      seguidos += 1;
-      if (seguidos >= limite) aberto = true;
+    tentarConsultar(agoraMs) {
+      if (estado === "ABERTO")
+        return { acao: "BLOQUEADO", sonda: false, esperarMs: 0 };
+      if (estado === "FECHADO")
+        return { acao: "CONSULTAR", sonda: false, esperarMs: 0 };
+      const t = lerAgora(agoraMs);
+      protegerCooldown(t);
+      if (sondaEmVoo)
+        return {
+          acao: "ESPERAR",
+          sonda: false,
+          esperarMs: Math.max(
+            1,
+            Math.min(INTERVALO_MS, esperaReaberturaMs || INTERVALO_MS),
+          ),
+        };
+      if (proximaSondaEm !== null && t < proximaSondaEm)
+        return {
+          acao: "ESPERAR",
+          sonda: false,
+          esperarMs: Math.max(1, proximaSondaEm - t),
+        };
+      sondaEmVoo = true;
+      const idDaSonda = ++sondaAtual;
+      return {
+        acao: "SONDAR",
+        sonda: true,
+        esperarMs: 0,
+        liberar() {
+          if (sondaAtual === idDaSonda) sondaEmVoo = false;
+        },
+      };
     },
-    // zera a conta; o aberto não fecha por aqui
+    liberarSonda() {
+      sondaEmVoo = false;
+    },
+    falhou(agoraMs, { sonda } = {}) {
+      if (estado === "ABERTO") return;
+      const t = lerAgora(agoraMs);
+      if (estado === "FECHADO") {
+        seguidos += 1;
+        // mede duração a partir da 1ª falha contínua (reancora se o relógio recuar)
+        if (primeiraFalhaEm === null || t < primeiraFalhaEm)
+          primeiraFalhaEm = t;
+        if (seguidos >= limite && t - primeiraFalhaEm >= janelaMinimaMs) {
+          if (sondasParaTravar <= 0) {
+            estado = "ABERTO";
+            proximaSondaEm = null;
+          } else {
+            estado = "MEIO_ABERTO";
+            sondasFalhas = 0;
+            proximaSondaEm = t + esperaReaberturaMs;
+          }
+          sondaEmVoo = false;
+        }
+        return;
+      }
+      // estado === "MEIO_ABERTO"
+      protegerCooldown(t);
+      // falha atrasada de consulta iniciada ainda em FECHADO não queima cota de sondas
+      if (sonda === false) return;
+      if (
+        sonda === true ||
+        sondaEmVoo ||
+        proximaSondaEm === null ||
+        t >= proximaSondaEm
+      ) {
+        sondaEmVoo = false;
+        sondasFalhas += 1;
+        if (sondasFalhas >= sondasParaTravar) {
+          estado = "ABERTO";
+          proximaSondaEm = null;
+        } else {
+          proximaSondaEm = t + esperaReaberturaMs;
+        }
+      }
+    },
+    // zera a conta e fecha MEIO_ABERTO; o ABERTO definitivo não fecha por aqui
     deuCerto() {
+      if (estado === "ABERTO") return;
+      estado = "FECHADO";
       seguidos = 0;
+      primeiraFalhaEm = null;
+      proximaSondaEm = null;
+      sondasFalhas = 0;
+      sondaEmVoo = false;
     },
-    aberto: () => aberto,
+    aberto: () => estado === "ABERTO",
+    situacao: () => estado,
   };
 }
 
@@ -161,7 +289,7 @@ export async function esperarRun({
   etapa,
   lerRun,
   relogio,
-  disjuntor = criarDisjuntor(),
+  disjuntor,
   prazoMs,
 }) {
   if (!Number.isSafeInteger(id) || id <= 0)
@@ -173,6 +301,7 @@ export async function esperarRun({
   const prazo = prazoMs ?? PRAZOS_POR_ETAPA_MS[etapa];
   if (!Number.isFinite(prazo) || prazo <= 0)
     throw new Error(`prazo inválido: ${String(prazoMs)}`);
+  const disjuntorAtivo = disjuntor ?? criarDisjuntor({ relogio });
   const inicio = relogio.agora();
   const fim = inicio + prazo;
   let ultimo = null;
@@ -187,7 +316,21 @@ export async function esperarRun({
     sair({ estado: "INCERTO", motivo, ...extra });
 
   for (;;) {
-    if (disjuntor.aberto()) return incerto("DISJUNTOR");
+    if (disjuntorAtivo.aberto()) return incerto("DISJUNTOR");
+    const agoraAntes = relogio.agora();
+    const temPortao = typeof disjuntorAtivo.tentarConsultar === "function";
+    const decisao = temPortao
+      ? disjuntorAtivo.tentarConsultar(agoraAntes)
+      : { acao: "CONSULTAR", sonda: false, esperarMs: 0 };
+    if (decisao.acao === "BLOQUEADO") return incerto("DISJUNTOR");
+    if (decisao.acao === "ESPERAR") {
+      if (agoraAntes >= fim) return incerto("PRAZO");
+      const sono = Math.min(Math.max(1, decisao.esperarMs), fim - agoraAntes);
+      if (!(sono > 0)) return incerto("PRAZO");
+      await relogio.dormir(sono);
+      continue;
+    }
+    const ehSonda = decisao.sonda === true;
     consultas += 1;
     let lido;
     let esperaDoLimite = 0;
@@ -204,15 +347,23 @@ export async function esperarRun({
       if (limite) {
         esperaDoLimite = limite.esperarMs;
       } else if (http === null || http >= 500) {
-        disjuntor.falhou();
-        if (disjuntor.aberto()) return incerto("DISJUNTOR");
+        if (temPortao)
+          disjuntorAtivo.falhou(relogio.agora(), { sonda: ehSonda });
+        else disjuntorAtivo.falhou();
+        if (disjuntorAtivo.aberto()) return incerto("DISJUNTOR");
       } else {
         return incerto("API_RECUSOU", { http });
       }
       lido = undefined;
+    } finally {
+      if (ehSonda) {
+        if (typeof decisao.liberar === "function") decisao.liberar();
+        else if (typeof disjuntorAtivo.liberarSonda === "function")
+          disjuntorAtivo.liberarSonda();
+      }
     }
     if (lido !== undefined) {
-      disjuntor.deuCerto();
+      disjuntorAtivo.deuCerto();
       if (lido?.databaseId !== id) return incerto("OUTRO_RUN");
       ultimo = lido;
       if (lido.status === "completed") {
@@ -229,9 +380,19 @@ export async function esperarRun({
     // se a espera passa do prazo, o "não sei" é agora, não depois de dormir
     if (agora + esperaDoLimite > fim)
       return incerto("LIMITE", { esperarMs: esperaDoLimite });
-    await relogio.dormir(
-      Math.min(Math.max(INTERVALO_MS, esperaDoLimite), fim - agora),
-    );
+    // se entrou ou seguiu em MEIO_ABERTO por falha 5xx/rede, volta ao topo
+    // para dormir exatamente o cooldown (sem picar 20 s + 40 s)
+    if (
+      lido === undefined &&
+      esperaDoLimite === 0 &&
+      temPortao &&
+      typeof disjuntorAtivo.situacao === "function" &&
+      disjuntorAtivo.situacao() === "MEIO_ABERTO"
+    )
+      continue;
+    const sono = Math.min(Math.max(INTERVALO_MS, esperaDoLimite), fim - agora);
+    if (!(sono > 0)) return incerto("PRAZO");
+    await relogio.dormir(sono);
   }
 }
 

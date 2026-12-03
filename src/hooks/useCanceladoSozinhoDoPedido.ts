@@ -13,8 +13,9 @@ interface Prova {
 
 /**
  * Na ficha do pedido da lojista (lote-792): este pedido CANCELADO foi
- * cancelado sozinho pelo banco porque ninguém o aceitou em 72 h (pedido de
- * visitante sem pagamento pelo app)? A regra é a mesma da tela da cliente
+ * cancelado sozinho pelo banco porque ninguém o aceitou a tempo (72 h se é de
+ * visitante, 7 dias se é de conta; a nota é a mesma, e o prazo da frase sai do
+ * `userId` do pedido, na ficha)? A regra é a mesma da tela da cliente
  * (`get_orders_by_otp_v2`): vale a ÚLTIMA linha 'cancelled' do histórico, sem
  * autor e com a nota do sistema — reativado e cancelado de novo pela loja é
  * cancelamento da loja.

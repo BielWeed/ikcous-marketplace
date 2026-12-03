@@ -215,12 +215,25 @@ async function verificarWorkflow(yamlCru: string) {
   const doc = parse(yamlCru);
 
   const gatilhos = doc.on ?? doc[true];
-  assertEquals(Object.keys(gatilhos), ["workflow_dispatch"], "só dispatch");
+  assertEquals(
+    Object.keys(gatilhos).sort(),
+    ["schedule", "workflow_dispatch"],
+    "só schedule semanal e dispatch",
+  );
+  assert(
+    Array.isArray(gatilhos.schedule) && gatilhos.schedule.length === 1,
+    "schedule com exatamente um agendamento semanal",
+  );
+  const cron = String(gatilhos.schedule[0]?.cron ?? "");
+  assertEquals(
+    cron,
+    "0 7 * * 1",
+    "agendamento semanal em horário calmo (segunda-feira 07:00 UTC)",
+  );
   for (const proibido of [
     "pull_request_target",
     "pull_request",
     "push:",
-    "schedule",
     "workflow_run",
     "issue_comment",
     "workflow_call",
@@ -228,6 +241,11 @@ async function verificarWorkflow(yamlCru: string) {
     assert(!yaml.includes(proibido), `gatilho proibido: ${proibido}`);
   }
   assertEquals(doc.permissions, { contents: "read" }, "permissões mínimas");
+  assertEquals(
+    doc.concurrency,
+    { group: "medir-token-da-org", "cancel-in-progress": false },
+    "concorrência preservada",
+  );
   assert(!yaml.includes("continue-on-error"), "sem continue-on-error");
   assert(!/^\s*env:/m.test(yaml.split(/^jobs:/m)[0]), "sem env de topo");
 
@@ -240,9 +258,15 @@ async function verificarWorkflow(yamlCru: string) {
   assert(job.env === undefined, "sem env de job (o segredo fica num passo só)");
   const passos = job.steps;
 
-  // PRIMEIRO passo: confere o sha, sem `uses`, sem rede, sem segredo
+  // PRIMEIRO passo: confere o sha fora do schedule (falha fechada: workflow_dispatch
+  // e qualquer outro evento exigem expected_sha), sem `uses`, sem rede, sem segredo
   const primeiro = passos[0];
   assert(primeiro.run && !primeiro.uses, "o 1º passo é a conferência do sha");
+  assertEquals(
+    primeiro.if,
+    "github.event_name != 'schedule'",
+    "só o schedule (ramo padrão, sem inputs) pula a conferência de expected_sha",
+  );
   assertEquals(primeiro.env, { EXPECTED_SHA: "${{ inputs.expected_sha }}" });
   assert(!/curl|fetch|api\.supabase/.test(primeiro.run), "sem rede antes");
   assert(!JSON.stringify(primeiro).includes("secrets."), "sem segredo");
@@ -563,7 +587,7 @@ const FONTE_SCRIPT = () => Deno.readTextFileSync(SCRIPT);
 const FONTE_WORKFLOW = () => Deno.readTextFileSync(WORKFLOW);
 
 Deno.test({
-  name: "o workflow: dispatch só, expected_sha no 1º passo, o segredo da org num passo só, sem imprimir ambiente",
+  name: "o workflow: schedule semanal + dispatch, expected_sha no 1º passo fora do schedule, o segredo da org num passo só, sem imprimir ambiente",
   ...SEM_SANITIZAR,
   fn: async () => {
     await verificarWorkflow(FONTE_WORKFLOW());
@@ -784,6 +808,26 @@ Deno.test({
         real,
         linhaDoSegredo,
         `${SEGREDO_DA_ORG}: \${{ secrets.SUPABASE_ACCESS_TOKEN_IKCOUS }}`,
+      ),
+      "sem agendamento semanal (schedule)": mutar(
+        real,
+        '  schedule:\n    # Semanal em horário calmo: segunda-feira 07:00 UTC (04:00 BRT).\n    # O agendamento só dispara a partir do ramo padrão do GitHub.\n    - cron: "0 7 * * 1"\n',
+        "",
+      ),
+      "cron frequente demais (diário)": mutar(
+        real,
+        'cron: "0 7 * * 1"',
+        'cron: "0 7 * * *"',
+      ),
+      "sem condição if no 1º passo (quebraria o schedule)": mutar(
+        real,
+        "        if: github.event_name != 'schedule'\n",
+        "",
+      ),
+      "desligar conferência de expected_sha (if: false)": mutar(
+        real,
+        "        if: github.event_name != 'schedule'",
+        "        if: false",
       ),
     };
     for (const [nome, mutante] of Object.entries(mutantes)) {

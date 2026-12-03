@@ -449,6 +449,22 @@ const VERIFICACOES = {
       ],
     },
   ],
+  // 20261701000000: o dinheiro sem registro fica anotado. UMA funcao NOVA (anotar_pagamento_sem_registro; a tabela pagamentos_sem_registro nasce junto e o apply nao tem como
+  // medir tabela): o upsert por mp_id que devolve nova ou repetida. A ficha 252a confere o corpo exato (md5), os atributos, a ACL e a forma da tabela; a prova viva mede.
+  "20261701000000_o_dinheiro_sem_registro_fica_anotado.sql": [
+    {
+      funcao: "anotar_pagamento_sem_registro",
+      esperado: [
+        { texto: "ON CONFLICT (mp_id) DO UPDATE SET", vezes: 1 },
+        { texto: "valor = COALESCE(EXCLUDED.valor, t.valor),", vezes: 1 },
+        { texto: "RETURNING (xmax = 0) INTO v_nova;", vezes: 1 },
+        {
+          texto: "RETURN CASE WHEN v_nova THEN 'nova' ELSE 'repetida' END;",
+          vezes: 1,
+        },
+      ],
+    },
+  ],
   // 20261700000000: o comprovante aguenta o dia forte. O teto da loja (comprovante de pedido nao pago) sobe de 40 para 150 e mora numa funcao so
   // (teto_diario_do_comprovante_na_loja); as duas reservas (corpo da 20261672000000) leem essa funcao; a pergunta "o teto da loja foi o motivo?"
   // (o_teto_do_comprovante_da_loja_foi_atingido) so le o contador. A ficha 251a confere os quatro corpos (md5), os atributos e a ACL; a prova viva mede.
@@ -500,6 +516,67 @@ const VERIFICACOES = {
         {
           texto:
             "RETURN v_soma >= public.teto_diario_do_comprovante_na_loja();",
+          vezes: 1,
+        },
+      ],
+    },
+  ],
+  // 20261703000000: o pedido de CONTA que a loja nao aceitou em 7 dias vence (o visitante segue em 72 h). DUAS funcoes (corpo da 20261681000000): a varredura
+  // (2o laco com os dois prazos) e a reconferencia sob a trava; cada uma com as duas constantes (inicio da regra de conta 2026-12-03 18:00+00 e 7 dias). A
+  // ficha 256a confere os dois corpos (md5), atributos e ACL; a prova viva mede (conta vence, aceito/pago/online/antigo ficam, visitante igual, rollback).
+  "20261703000000_o_pedido_de_conta_sem_aceite_vence_em_7_dias.sql": [
+    {
+      funcao: "expirar_pedidos_vencidos",
+      esperado: [
+        {
+          texto:
+            "v_inicio_da_regra_de_7_dias_para_conta CONSTANT timestamptz := '2026-12-03 18:00:00+00';",
+          vezes: 1,
+        },
+        {
+          texto: "v_dias_para_vencer_pedido_de_conta CONSTANT integer := 7;",
+          vezes: 1,
+        },
+        {
+          texto:
+            "(o.user_id IS NULL AND o.created_at < now() - interval '72 hours')",
+          vezes: 1,
+        },
+        {
+          texto: "AND o.created_at >= v_inicio_da_regra_de_7_dias_para_conta",
+          vezes: 1,
+        },
+        {
+          texto:
+            "o.created_at < now() - make_interval(days => v_dias_para_vencer_pedido_de_conta)",
+          vezes: 1,
+        },
+      ],
+    },
+    {
+      funcao: "pedido__mudar_status_com_etapa",
+      esperado: [
+        {
+          texto:
+            "v_inicio_da_regra_de_7_dias_para_conta CONSTANT timestamptz := '2026-12-03 18:00:00+00';",
+          vezes: 1,
+        },
+        {
+          texto: "v_dias_para_vencer_pedido_de_conta CONSTANT integer := 7;",
+          vezes: 1,
+        },
+        {
+          texto:
+            "OR (v_user_id IS NULL AND v_created_at >= now() - interval '72 hours')",
+          vezes: 1,
+        },
+        {
+          texto: "v_created_at < v_inicio_da_regra_de_7_dias_para_conta",
+          vezes: 1,
+        },
+        {
+          texto:
+            "v_created_at >= now() - make_interval(days => v_dias_para_vencer_pedido_de_conta)",
           vezes: 1,
         },
       ],

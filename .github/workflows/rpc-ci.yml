@@ -459,6 +459,11 @@ on:
       - "scripts/publicacao/consultas/250b-antes-a-devolucao-inteira-devolve-o-que-foi-pago-base-vigente.sql"
       - "scripts/publicacao/consultas/251a-conferir-o-comprovante-aguenta-o-dia-forte-aplicado.sql"
       - "scripts/publicacao/consultas/251b-antes-o-comprovante-aguenta-o-dia-forte-base-vigente.sql"
+      - "scripts/publicacao/consultas/252a-conferir-o-dinheiro-sem-registro-fica-anotado-aplicado.sql"
+      - "scripts/publicacao/consultas/252b-antes-o-dinheiro-sem-registro-fica-anotado-ausente.sql"
+      - "scripts/publicacao/consultas/256a-conferir-o-pedido-de-conta-sem-aceite-vence-em-7-dias-aplicado.sql"
+      - "scripts/publicacao/consultas/256b-antes-o-pedido-de-conta-sem-aceite-vence-em-7-dias-base-vigente.sql"
+      - "scripts/publicacao/consultas/256m-medir-o-pedido-de-conta-sem-aceite-antes-dos-7-dias.sql"
       - "scripts/publicacao/consultas/257a-conferir-a-conta-com-tres-pedidos-pelo-app-sem-pagar-espera-aplicado.sql"
       - "scripts/publicacao/consultas/257b-antes-a-conta-com-tres-pedidos-pelo-app-sem-pagar-espera-base-vigente.sql"
       - "scripts/publicacao/consultas/257m-medir-pedidos-pelo-app-sem-pagar-por-conta-90-dias.sql"
@@ -900,6 +905,11 @@ on:
       - "scripts/publicacao/consultas/250b-antes-a-devolucao-inteira-devolve-o-que-foi-pago-base-vigente.sql"
       - "scripts/publicacao/consultas/251a-conferir-o-comprovante-aguenta-o-dia-forte-aplicado.sql"
       - "scripts/publicacao/consultas/251b-antes-o-comprovante-aguenta-o-dia-forte-base-vigente.sql"
+      - "scripts/publicacao/consultas/252a-conferir-o-dinheiro-sem-registro-fica-anotado-aplicado.sql"
+      - "scripts/publicacao/consultas/252b-antes-o-dinheiro-sem-registro-fica-anotado-ausente.sql"
+      - "scripts/publicacao/consultas/256a-conferir-o-pedido-de-conta-sem-aceite-vence-em-7-dias-aplicado.sql"
+      - "scripts/publicacao/consultas/256b-antes-o-pedido-de-conta-sem-aceite-vence-em-7-dias-base-vigente.sql"
+      - "scripts/publicacao/consultas/256m-medir-o-pedido-de-conta-sem-aceite-antes-dos-7-dias.sql"
       - "scripts/publicacao/consultas/257a-conferir-a-conta-com-tres-pedidos-pelo-app-sem-pagar-espera-aplicado.sql"
       - "scripts/publicacao/consultas/257b-antes-a-conta-com-tres-pedidos-pelo-app-sem-pagar-espera-base-vigente.sql"
       - "scripts/publicacao/consultas/257m-medir-pedidos-pelo-app-sem-pagar-por-conta-90-dias.sql"
@@ -1896,6 +1906,20 @@ jobs:
       - name: Prova viva do comprovante que aguenta o dia forte (20261700000000)
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/o-comprovante-aguenta-o-dia-forte-viva.cjs
+      # 20261701000000 (o dinheiro sem registro fica anotado): a tabela pagamentos_sem_registro (uma linha por cobranca, chave mp_id; RLS sem politica, nada para
+      # ninguem de aplicacao) e a porta anotar_pagamento_sem_registro (so service_role). nova na 1a vez e repetida nas seguintes (vezes soma, o tipo se atualiza, valor e
+      # pedido ficam quando o novo vem nulo, origem e resolvida_em nunca mudam), as recusas 22023 e os CHECKs sem gravar, duas conexoes na mesma cobranca (uma nova e uma
+      # repetida, vezes = 2), reaplicar 3x (LF e CRLF) com linhas antigas, rollback comum mantem a tabela e o destrutivo exige APAGAR e recusa pendencia aberta, pre-voo
+      # recusa estado divergente, sem COMMIT escondido, o pos-voo nao deixa linha de prova, fichas 252a/252b EXECUTADAS com defeitos plantados e mutantes. CLONE proprio.
+      - name: Prova viva do dinheiro sem registro que fica anotado (20261701000000)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/o-dinheiro-sem-registro-fica-anotado-viva.cjs
+      # 20261703000000 (o pedido de conta sem aceite vence em 7 dias): conta com mais de 7 dias vence (estoque e cupom voltam uma vez), 6 d 23 h e 7 d exatos nao; aceito, pago,
+      # online, com cobranca e anterior ao corte de 03/12 nao; visitante segue em 72 h; o teto de 10 de visitante nao conta conta; corte e prazo sabotados (8 mutantes), rollback byte
+      # a byte, pre-voo, fichas 256a/256b, aceite em outra conexao e duas varreduras. O corte de teste (agora - 200 h) torna a prova independente do relogio. CLONE proprio.
+      - name: Prova viva do pedido de conta sem aceite que vence em 7 dias (20261703000000)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/o-pedido-de-conta-sem-aceite-vence-em-7-dias-viva.cjs
       # 20261704000000 (a conta com 3 pedidos pelo app sem pagar espera 24 h): gatilho BEFORE INSERT em marketplace_orders (a v24 nao e redefinida). O limite
       # (3 vencidos, 3 cancelados pela propria cliente), o que nao conta (pago com atraso, pago e cancelado pela loja, cancelado pela loja, aberto), a janela de
       # 24 h e a data de liberacao em Brasilia, outra conta, pagar na entrega, repetir o envio, a corrida de duas conexoes, permissoes, pre-voo, rollback,

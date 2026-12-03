@@ -25,6 +25,7 @@ import { useSituacaoDasVendas } from "@/hooks/usePainelInicio";
 import { usePushNotifications } from "@/hooks/usePushNotifications";
 import { useVOR } from "@/hooks/useVOR";
 import {
+  PASSOS_PARA_INSTALAR_NO_IOS,
   ehAparelhoDaApple,
   estaComoAppInstalado,
   passosParaLiberarOsAvisos,
@@ -537,6 +538,8 @@ export const AdminPushView = memo(function AdminPushView({
   };
   const [loading, setLoading] = useState(false);
   const envioEmAndamento = useRef(false);
+  const ligandoAvisosRef = useRef(false);
+  const [ligandoAvisos, setLigandoAvisos] = useState(false);
   const [continuacao, setContinuacao] = useState<ContinuacaoDePush | null>(
     null,
   );
@@ -587,6 +590,11 @@ export const AdminPushView = memo(function AdminPushView({
   const { confirmar, dialogo } = useConfirmarAcao();
   const { isSupported, permission, subscribe, subscription } =
     usePushNotifications();
+  const naoEstaLigado = !subscription || permission !== "granted";
+  const precisaInstalarNoIos =
+    naoEstaLigado && ehAparelhoDaApple() && !estaComoAppInstalado();
+  const precisaLigarAvisos =
+    !precisaInstalarNoIos && isSupported && naoEstaLigado;
   const { recordAction } = useVOR();
   const [segment, setSegment] = useState("all");
   // O quinto contador (achado do revisor sobre a correção do quarto, em
@@ -1022,6 +1030,7 @@ export const AdminPushView = memo(function AdminPushView({
   }, [rascunhoPendente, onSetDirty]);
 
   const handleTestSubscription = async () => {
+    if (ligandoAvisosRef.current) return;
     if (isOffline) {
       toast.error("Você está offline", {
         description:
@@ -1029,6 +1038,8 @@ export const AdminPushView = memo(function AdminPushView({
       });
       return;
     }
+    ligandoAvisosRef.current = true;
+    setLigandoAvisos(true);
     try {
       // `subscribe()` devolve `undefined` sem lançar quando a conta mudou no
       // meio do toque: nada foi inscrito, então nada a atualizar. O botão
@@ -1038,6 +1049,9 @@ export const AdminPushView = memo(function AdminPushView({
       fetchSubscribers();
     } catch {
       // Error handled in hook
+    } finally {
+      ligandoAvisosRef.current = false;
+      setLigandoAvisos(false);
     }
   };
 
@@ -2525,7 +2539,9 @@ export const AdminPushView = memo(function AdminPushView({
             onde o rascunho vive. */}
         {/* Sem a chave de avisos de compras (escondida), o bloco só existe
             quando o botão de teste aparece — nunca um "Ajustes" vazio. */}
-        {(MOSTRAR_AVISOS_DE_COMPRAS || (isSupported && !subscription)) && (
+        {(MOSTRAR_AVISOS_DE_COMPRAS ||
+          precisaLigarAvisos ||
+          precisaInstalarNoIos) && (
           <SecaoColapsavel
             titulo="Ajustes"
             descricao={
@@ -2628,8 +2644,24 @@ export const AdminPushView = memo(function AdminPushView({
               {/* Liga os avisos NESTE aparelho (só inscreve — não manda aviso
                 de teste; quem manda é o cartão do Início). Some depois de
                 ligado, na mesma condição `isSupported && !subscription`. */}
-              {isSupported &&
-                !subscription &&
+              {precisaInstalarNoIos ? (
+                <div className="space-y-1 rounded-xl border border-admin-border bg-zinc-900/40 p-3">
+                  <p className="text-xs font-bold text-white">
+                    Instalar no iOS
+                  </p>
+                  <p className="mt-1 text-xs leading-relaxed text-zinc-200">
+                    Sem isso, a loja só vê o pedido quando você abre o painel.
+                    No iPhone e no iPad o aviso só chega com o app instalado na
+                    Tela de Início:
+                  </p>
+                  <ol className="list-inside list-decimal space-y-1 text-xs text-zinc-200">
+                    {PASSOS_PARA_INSTALAR_NO_IOS.map((passo) => (
+                      <li key={passo}>{passo}</li>
+                    ))}
+                  </ol>
+                </div>
+              ) : (
+                precisaLigarAvisos &&
                 (permission === "denied" ? (
                   <div className="space-y-1 rounded-xl border border-admin-border bg-zinc-900/40 p-3">
                     <p className="text-xs font-bold text-white">
@@ -2653,14 +2685,19 @@ export const AdminPushView = memo(function AdminPushView({
                   </div>
                 ) : (
                   <button
+                    type="button"
                     onClick={handleTestSubscription}
-                    disabled={isOffline}
+                    disabled={isOffline || ligandoAvisos}
+                    aria-busy={ligandoAvisos}
                     className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-solid border-admin-border bg-white/5 min-h-12 py-2 text-xs font-bold uppercase tracking-wider text-zinc-300 hover:bg-white/10 motion-safe:active:scale-95 disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     <Zap className="size-3 text-zinc-300" />
-                    Ligar avisos neste aparelho
+                    {ligandoAvisos
+                      ? "Ligando..."
+                      : "Ligar avisos neste aparelho"}
                   </button>
-                ))}
+                ))
+              )}
             </div>
           </SecaoColapsavel>
         )}

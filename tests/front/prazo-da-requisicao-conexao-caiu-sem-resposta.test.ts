@@ -36,6 +36,10 @@ describe("ehConexaoCaiuSemResposta", () => {
       quedaDoPostgrest("NetworkError when attempting to fetch resource."),
     ],
     [
+      "WebView antigo / React Native: Network request failed",
+      quedaDoPostgrest("Network request failed"),
+    ],
+    [
       "PostgrestError de transporte",
       new PostgrestError({
         message: "TypeError: Load failed",
@@ -73,6 +77,16 @@ describe("ehConexaoCaiuSemResposta", () => {
       { message: "TypeError: Failed to fetch", code: "23505" },
     ],
     ["código ausente (TypeError cru)", new TypeError("Failed to fetch")],
+    // TypeError comum do app (não é rede): a expressão não pode ficar larga a
+    // ponto de tratar qualquer "TypeError: ...error..." como queda de conexão.
+    [
+      "TypeError comum com 'error' no texto",
+      { message: "TypeError: error.map is not a function", code: "" },
+    ],
+    [
+      "TypeError comum sem relação com rede",
+      { message: "TypeError: Cannot read properties of undefined", code: "" },
+    ],
     ["recusa do banco", { message: "duplicate key", code: "23505" }],
     [
       "cancelada pelo app (AbortError)",

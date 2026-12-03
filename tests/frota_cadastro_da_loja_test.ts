@@ -72,7 +72,10 @@ const ARQUIVOS_COPIADOS = [
   "scripts/frota/supabase-gestao.mjs",
   "scripts/frota/segredos-da-loja.mjs",
   "scripts/frota/publicar-release.mjs",
-  // o publicar-release importa a reserva da caderneta (passo 4b)
+  // o publicar-release importa a exigência da release e o disjuntor geral (C7 B-F2),
+  // além da reserva da caderneta (passo 4b)
+  "scripts/frota/exigencia-da-release.mjs",
+  "scripts/frota/orquestrador/disjuntor-geral.mjs",
   "scripts/frota/reserva-da-caderneta.mjs",
   "scripts/frota/orquestrador/esperar.mjs",
   "scripts/frota/conferir-frota.mjs",

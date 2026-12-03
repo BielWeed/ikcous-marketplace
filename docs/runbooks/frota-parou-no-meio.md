@@ -717,7 +717,9 @@ anterior (`copiar-banco.mjs`), ela é o que sobra.
 O workflow (apply, conferir ou publicar function) parou logo no começo com uma frase como: **"sem
 acesso legítimo à <loja> por SUPABASE_ACCESS_TOKEN_<NOME> — bloqueio concreto"**. É a API de gestão do
 Supabase recusando o token daquela loja (HTTP 401 ou 403). O workflow **nunca tenta outro segredo
-nem outro alvo** (`aplicar-migrations.yml:213-217`; o `conferir-banco-da-loja.yml` declara a mesma regra num comentário, linha 611; no `publicar-functions.yml` não achei essa frase, então não afirmo que valha lá). No
+nem outro alvo** (`scripts/publicacao/aplicar-migrations.cjs:74-76,96-98` e
+`scripts/frota/lojas.cjs:263-265`; o `conferir-banco-da-loja.yml` declara a mesma regra num
+comentário em `:634-636`; no `publicar-functions.yml` não achei essa frase, então não afirmo que valha lá). No
 orquestrador, o run termina vermelho e a loja para em `RUN_FALHOU` (e `FALHA_ANTERIOR` na vez
 seguinte).
 
@@ -1258,17 +1260,23 @@ tem modo de volta: a busca por `rollback` em `scripts/frota/orquestrar-release.m
      gh workflow run publicar-functions.yml --repo BielWeed/ikcous-marketplace --ref claude/app-major-upgrade-wmc8x2 -f projeto=<nome da loja no lojas.json> -f functions=<nome da function, ou cobranca> -f expected_sha=<sha40 do commit de reversão, topo da base>
      ```
 
-     `cobranca` são as cinco functions do Mercado Pago (`publicar-functions.yml:151-153`). Nas lojas
-     assinantes, `expected_sha` tem de ser o SHA completo e igual ao do run, senão o run para no primeiro passo
-     (`publicar-functions.yml:146-149`). O run publica uma function de cada vez (`:313-320` e `:399-406`); lojas
-     diferentes têm filas separadas e podem andar juntas (`:114-116`). **Depois de cada loja**, confira o que
+     `cobranca` são as cinco functions do Mercado Pago (`publicar-functions.yml:85-87` e
+     `scripts/publicacao/publicar-functions-da-loja.sh:73-75`). Nas lojas assinantes,
+     `expected_sha` tem de ser o SHA completo e igual ao do run, senão o run para no primeiro passo
+     (`scripts/publicacao/publicar-functions-da-loja.sh:68-72`, chamado por
+     `publicar-functions.yml:145`). O run publica uma function de cada vez
+     (`publicar-functions.yml:229-234` em `loja`/`sandbox`,
+     `scripts/publicacao/publicar-functions-da-loja.sh:160-164` nas assinantes via
+     `publicar-functions.yml:260` e `publicar-functions.yml:333-338` na IKCOUS publicada); lojas
+     diferentes têm filas separadas e podem andar juntas (`publicar-functions.yml:122-124`). **Depois de cada loja**, confira o que
      ficou no ar. Há dois jeitos. (a) O ensaio (Situação 1, passo 2): veja `functions: ... em dia`. **Atenção:** o
      ensaio é `publicar-release.mjs --sha <sha> --deployment <dpl_...>` e só roda com um **candidato** `READY`
      cujo `version.json` traga aquele SHA (`publicar-release.mjs:1490-1517`); para o SHA do commit de reversão esse
      candidato ainda não existe, então **antes** do ensaio é preciso construí-lo (Situação 2, passo 4). (b) Sem
      candidato: abra o resumo do run no GitHub e leia a lista "Lista o que ficou publicado"
-     (`publicar-functions.yml:323` e `:338`; na IKCOUS publicada o passo se chama "Lista o que ficou publicado na
-     IKCOUS publicada", `:409`). O disparo à mão **não faz a prova de boot**, que é do orquestrador
+     (`publicar-functions.yml:262`, `scripts/publicacao/publicar-functions-da-loja.sh:168-178` via
+     `publicar-functions.yml:277-284`; na IKCOUS publicada o passo se chama "Lista o que ficou publicado na
+     IKCOUS publicada", `publicar-functions.yml:340`). O disparo à mão **não faz a prova de boot**, que é do orquestrador
      (`producao-unica-fonte.md:128-133`).
    - **Pelo orquestrador**, tratando a reversão como uma release nova: candidato do SHA novo na sua
      máquina, depois `orquestrar-release.mjs --sha <sha do commit de reversão> --deployment <dpl_novo>
@@ -1319,14 +1327,14 @@ gh workflow run aplicar-migrations.yml --repo BielWeed/ikcous-marketplace --ref 
 ```
 
 - É o comando da Situação 4, "Passos — banco", passo 3, e **todos os avisos dela valem**: um arquivo por
-  disparo (uma lista mista é recusada, `aplicar-migrations.yml:493`); só versão de **14 dígitos**
-  (`:477`); não rode o `rollback-manual-destrutivo-*`; e rollback de banco **nunca na primeira vez sozinho**.
+  disparo (uma lista mista é recusada, `scripts/publicacao/aplicar-migrations.cjs:591-594`); só versão de **14 dígitos**
+  (`scripts/publicacao/aplicar-migrations.cjs:576-577`); não rode o `rollback-manual-destrutivo-*`; e rollback de banco **nunca na primeira vez sozinho**.
 - **O orquestrador não faz isto.** Não há modo de volta nele (o único `rollback` do orquestrador é um comentário
   em `frota.mjs:473`).
 - **Sugestão** (não está escrita em outro roteiro): comece pela IKCOUS, que é a loja canário da frota (dicionário),
   confira, e só então siga para as outras.
 - **O efeito colateral que fica:** o rollback **apaga a linha da versão no ledger** da loja
-  (`aplicar-migrations.yml:35`). A loja volta a parecer atrasada e **trava as releases seguintes** até você decidir
+  (`aplicar-migrations.yml:35`, `scripts/publicacao/aplicar-migrations.cjs:200-201`). A loja volta a parecer atrasada e **trava as releases seguintes** até você decidir
   (Situação 4, "Cuidado — o efeito completo").
 
 **Quanto demora (aritmética, não medido).** São **N arquivos × 150 lojas** disparos. Com N = 3, são **450
@@ -1556,7 +1564,7 @@ Linhas da base `c5a1623c9` (conferidas de novo na revisão; a base andou até `b
 | Resumo: versões RELEASE, PARCIAL, ANTERIOR e o que cada uma quer dizer | `orquestrador/resumo.mjs:12` a `:14`, `:53` a `:60`, `:170` a `:246` |
 | Portão: o que bloqueia o promote; o candidato precisa servir o SHA da release; leitura de 8 lojas por vez | `scripts/frota/publicar-release.mjs:48` a `:57`, `:1515`, `:3030`, `:3912` a `:4098` |
 | Decisão por lote (aplicar só com ausência provada; contradição; lote histórico; backfill) | `scripts/frota/publicar-release.mjs:2780` a `:2912` |
-| Workflows: `expected_sha` igual ao commit do run (primeiro passo); fila por banco; recusa de versão já no ledger; nome de rollback aceito; registro do ledger na mesma transação | `.github/workflows/aplicar-migrations.yml:117` a `:133`, `:104` a `:112`, `:477`, `:548`, `:32` a `:35`; `conferir-banco-da-loja.yml:560` a `:584` |
+| Workflows: `expected_sha` igual ao commit do run (primeiro passo); fila por banco; recusa de versão já no ledger; nome de rollback aceito; registro do ledger na mesma transação | `.github/workflows/aplicar-migrations.yml:123-139`, `:110-118`, `:32-35`; `scripts/publicacao/aplicar-migrations.cjs:643-652`, `:576-577`, `:198-205`; `conferir-banco-da-loja.yml:577-593`, `:693-709` |
 | O portão não lê `store_config.manutencao`; não existe `--urgente` | busca por "manuten" e "urgente" em `scripts/frota/publicar-release.mjs`, `conferir-frota.mjs`, `orquestrar-release.mjs`, `orquestrador/*.mjs` (só aparecem a "manutenção" do porteiro e comentários) |
 | Rollback do site, das functions e do banco; versão de 13 dígitos; `vercel alias set` nunca | `docs/runbooks/producao-unica-fonte.md:2576` a `:2595` |
 | Rollback destrutivo: só depois do comum, com `SET LOCAL ... = 'APAGAR'`, fora do workflow | `docs/runbooks/producao-unica-fonte.md:1909` a `:1917`; `supabase/migrations/rollback-manual-destrutivo-20261242000000_*.sql` (cabeçalho); `supabase/migrations/rollback-manual-destrutivo-20261600000000_*.sql` |
@@ -1568,7 +1576,7 @@ Linhas da base `c5a1623c9` (conferidas de novo na revisão; a base andou até `b
 | `migrationsForaDaRelease` (404 e 407 mexem em permissão) fora da conta do portão | `scripts/frota/politica.json:20-50`; `scripts/frota/publicar-release.mjs:1997`; `supabase/migrations/20261407000000_chaves_de_frete_so_o_servidor.sql`; `docs/runbooks/producao-unica-fonte.md`, seção "Fora da release, de propósito" |
 | Rollback comum que apaga tabela ou coluna; o envelope recusa `DROP TABLE` e `DROP COLUMN` de objeto existente | `supabase/migrations/rollback-manual-20261177000000_*.sql:56-60`, `rollback-manual-20261141000000_*.sql:59-60`; `scripts/publicacao/impressao-digital.sql` (cabeçalho) |
 | Motivos da etapa de functions e da prova de boot | `scripts/frota/orquestrador/loja.mjs:72-86`; `scripts/frota/orquestrador/prova-de-boot.mjs:24-47` |
-| Token recusado (401/403): o workflow para sem tentar outro segredo | `.github/workflows/aplicar-migrations.yml:213-217`; `scripts/frota/lojas.cjs:244-246` |
+| Token recusado (401/403): o workflow para sem tentar outro segredo | `scripts/publicacao/aplicar-migrations.cjs:74-76,96-98`; `scripts/frota/lojas.cjs:263-265` |
 | Sem tratamento de `Ctrl+C` no orquestrador | busca por `SIGINT` e `process.on(` em `scripts/frota/orquestrar-release.mjs` e `orquestrador/*.mjs` (nenhuma ocorrência) |
 | Roteiro de manutenção corrigido (PR #2353, juntado) | `docs/runbooks/modo-manutencao-da-loja.md` (seção "Correção urgente com loja atrasada (passo a passo)") |
 
@@ -1578,20 +1586,20 @@ Linhas da base `c5a1623c9` (conferidas de novo na revisão; a base andou até `b
 |---|---|
 | Ordem da subida banco → functions → site; um projeto Vercel serve todas as lojas; o agente não roda `vercel rollback` | `docs/runbooks/producao-unica-fonte.md:22-26`, `:37-39`, `:72`, `:211`, `:233`, `:2019` |
 | Site antes do banco ao desfazer (quatro lotes; a generalização é inferência); exceção: no lote `20261209`/`20261210` as functions `criar-pagamento` e `webhook-mercadopago` sobem antes do banco | `docs/runbooks/producao-unica-fonte.md:2695`, `:2711`, `:2788`, `:1803-1808`; exceção em `:211-214` |
-| O ensaio exige candidato `READY` que sirva o SHA; o resumo do run lista o que ficou publicado; até 10 lojas em voo | `scripts/frota/publicar-release.mjs:65`, `:1490-1517`; `.github/workflows/publicar-functions.yml:323`, `:338`, `:409`; `scripts/frota/orquestrar-release.mjs:21` |
+| O ensaio exige candidato `READY` que sirva o SHA; o resumo do run lista o que ficou publicado; até 10 lojas em voo | `scripts/frota/publicar-release.mjs:65`, `:1490-1517`; `.github/workflows/publicar-functions.yml:262`, `:277`, `:340`; `scripts/publicacao/publicar-functions-da-loja.sh:168-178`; `scripts/frota/orquestrar-release.mjs:21` |
 | O orquestrador leva só banco e functions e nunca promove; sem `SIGINT`/`process.on(` em `scripts/frota/` | `scripts/frota/orquestrar-release.mjs:3-4`, `:16-18`; busca em `scripts/frota/` sem ocorrência |
 | O checkout cria o pagamento pela function `criar-pagamento` | `src/hooks/useOrders.ts:5996-6004` |
 | `version.json` traz `codeVersion` e `codeSha`; o inventário do `--vercel` é a lista de aliases do projeto | `scripts/frota/conferir-frota.mjs:17-19`, `:279-293` |
 | Volta do site: painel (Production Deployment, Instant Rollback, Continue, Confirm Rollback), Hobby só volta um passo, alias personalizado, um rollback por vez (3 min), depois do rollback a atribuição automática de domínios fica desligada | `https://vercel.com/docs/instant-rollback` (página de 07/07/2026) e `https://vercel.com/docs/cli/rollback` (17/03/2026), lidas em 02/12/2026 |
 | Volta das functions: commit novo na base, não o workflow no SHA antigo; o "comando de volta" cria `volta-functions/<sha12>` | `producao-unica-fonte.md:222-225`, `:264-266`, `:2591-2593`; `scripts/frota/orquestrador/functions.mjs:133-162` (ramo na `:143`) |
-| Workflow de functions: só `workflow_dispatch`; `expected_sha` igual ao do run; fila por loja; deploy de uma function por vez; `cobranca` | `.github/workflows/publicar-functions.yml:13-14`, `:72-73`, `:114-116`, `:146-153`, `:313-320`, `:399-406` |
+| Workflow de functions: só `workflow_dispatch`; `expected_sha` igual ao do run; fila por loja; deploy de uma function por vez; `cobranca` | `.github/workflows/publicar-functions.yml:80`, `:85-87`, `:122-124`, `:145`, `:229-234`, `:260`, `:333-338`; `scripts/publicacao/publicar-functions-da-loja.sh:68-75`, `:160-164` |
 | Cofre das lojas: o `frota.yml` usa o environment `cofre-das-lojas` e só roda no ramo base; o `publicar-functions.yml` da base não cita environment e só oferece `ikcous-publicada`, `savy`, `loja`, `sandbox`; a exigência do environment no `publicar-functions.yml` existia na branch `claude/cofre-das-lojas` e não está na base | `.github/workflows/frota.yml:142`, `:162`; busca de `environment` em `.github/workflows/publicar-functions.yml` e `aplicar-migrations.yml`: nenhuma ocorrência; `.github/workflows/publicar-functions.yml:104-109` (lista de lojas) |
 | Parar o job: a tag `frota-parar-<12 primeiros do sha>` é lida **no GitHub** (lista de tags pela API), no máximo uma vez a cada 60 s; achada, fecha a janela com o motivo `SINAL_DE_PARAR` (nenhuma loja nova abre, as em voo param antes do próximo passo); o topo da base que muda fecha a janela com `RAMO_ANDOU`; `em_voo` padrão 5, de 1 a 10; run do job não se cancela | `scripts/frota/orquestrador/job/janela.mjs:11-14`, `:22`, `:80`, `:114-118`, `:296-304`; `scripts/frota/frota-no-job.mjs:1483-1502`; `.github/workflows/frota.yml:64-67`, `:113-128`; `docs/runbooks/producao-unica-fonte.md:284-306` |
 | O job aplica e publica **por dentro**, sem abrir runs de `aplicar-migrations.yml` nem `publicar-functions.yml`; por isso "nenhum run novo" não prova que parou | `scripts/frota/orquestrador/transporte-local.mjs:1-13`; `scripts/frota/orquestrador/evidencia-combinada.mjs:1-12` |
 | O resumo do job (Summary do run e `resumo.md` do job) agrupa as lojas em paradas, fora do ensaio, NAO_ABERTA, fora do ar e PRONTA; RELEASE, PARCIAL e ANTERIOR são do `resumo.md` do orquestrador do PC | `scripts/frota/frota-no-job.mjs:1821-1827`, `:1870-1895`; `scripts/frota/orquestrador/resumo.mjs:13`, `:35`, `:179` |
 | Quem vai pelo job: o canário, a IKCOUS, a Savy e as lojas de teste nunca; o `resumo.md` do PC não cobre as da organização (o desfecho delas é `frota-job.md`); hoje nenhuma loja do cadastro usa o segredo da organização central (as quatro entradas de `lojas.json`: `loja`, `sandbox`, `ikcous-publicada`, `savy`) | `scripts/frota/orquestrar-release.mjs:397-440`, `:639-660`; `scripts/frota/orquestrador/transporte-local.mjs:185-191`; `scripts/frota/lojas.json`; `scripts/frota/org-central.json` |
-| Trava mútua (já na base): `aplicar-migrations.yml`, `publicar-functions.yml` e `conferir-banco-da-loja.yml` recusam começar com `frota.yml` em andamento ou na fila, só em loja da organização central | `scripts/frota/orquestrador/trava-mutua.mjs:1-31`; `.github/workflows/aplicar-migrations.yml:164-170`; `.github/workflows/publicar-functions.yml:153-158`; `.github/workflows/conferir-banco-da-loja.yml:612-617`, `:729` |
-| Banco: nome `rollback-manual-<14 dígitos>_...`, lista mista recusada, o rollback apaga a linha do ledger; o orquestrador só tem um comentário sobre voltar | `.github/workflows/aplicar-migrations.yml:35`, `:477`, `:493`; `scripts/frota/orquestrador/frota.mjs:473` |
+| Trava mútua (já na base): `aplicar-migrations.yml`, `publicar-functions.yml` e `conferir-banco-da-loja.yml` recusam começar com `frota.yml` em andamento ou na fila, só em loja da organização central | `scripts/frota/orquestrador/trava-mutua.mjs:1-31`; `.github/workflows/aplicar-migrations.yml:166-170`; `.github/workflows/publicar-functions.yml:154-158`; `.github/workflows/conferir-banco-da-loja.yml:616-620`, `:728-732` |
+| Banco: nome `rollback-manual-<14 dígitos>_...`, lista mista recusada, o rollback apaga a linha do ledger; o orquestrador só tem um comentário sobre voltar | `.github/workflows/aplicar-migrations.yml:35`; `scripts/publicacao/aplicar-migrations.cjs:200-201`, `:576-577`, `:591-594`; `scripts/frota/orquestrador/frota.mjs:473` |
 | Tempos medidos de um disparo (aplicar ~40 s, function ~40 a 80 s); limite de 30/min e 400/h do orquestrador; 80/min e 500/h do GitHub (comentário) | `scripts/frota/orquestrador/esperar.mjs:50-54`; `scripts/frota/orquestrador/disparar.mjs:52`, `:68-69` |
 | Válvula de nível: desligada por padrão, interruptor por loja em `IKCOUS_VALVULA_DE_NIVEL`, 503 "Loja em atualização", nível do banco = maior versão do ledger, nível exigido = migration mais nova da release | `src/hospedagem/valvula-de-nivel.ts:1-10`, `:34-45`, `:103-140`; `src/hospedagem/porteiro.ts:202`, `:1363`, `:1521-1527`, `:1566-1580`; `supabase/migrations/20261694000000_o_banco_diz_o_seu_nivel.sql:17-19`, `:124-128`; `scripts/frota/nivel-exigido.mjs:4-9` |
 | Cliente em tela de compra: telas que bloqueiam, "bloqueios vencem sempre", checagem a cada 20 min, `!==` | `src/lib/atualizacao/momento-seguro.ts:21`, `:25-27`, `:36-44`, `:85-86`, `:87-92` (outros bloqueios), `:96-98`; `src/hooks/useUpdateCheck.ts:161-163`, `:172`, `:176`, `:187-196`, `:220-221` |

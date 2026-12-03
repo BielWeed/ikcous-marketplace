@@ -569,6 +569,43 @@ describe("CSV de todos os pedidos do filtro", () => {
     expect(chamadasExportacao()).toHaveLength(52);
   });
 
+  it.each([
+    ["lotes de 10", (i: number) => Math.floor(i / 10)],
+    [
+      "lotes alternados de 99 e 1",
+      (i: number) => 2 * Math.floor(i / 100) + (i % 100 === 99 ? 1 : 0),
+    ],
+  ] as const)(
+    "aceita 5000 pedidos em %s, sem repetir nem pular pedidos",
+    async (_, lote) => {
+      // Ordem da RPC: data decrescente e, no empate, id decrescente.
+      const pedidos = Array.from({ length: 5000 }, (_, i) => ({
+        ...pedido(5000 - i),
+        created_at: new Date(
+          Date.UTC(2026, 8, 1, 12) - lote(i) * 1000,
+        ).toISOString(),
+      }));
+      exportacao = async (args) => {
+        const fim = String(args.p_end_date ?? "");
+        const ateOFim = fim
+          ? pedidos.filter((p) => p.created_at <= fim)
+          : pedidos;
+        const tamanho = Number(args.p_page_size);
+        const inicio = Number(args.p_page) * tamanho;
+        return resposta(
+          ateOFim.slice(inicio, inicio + tamanho),
+          ateOFim.length,
+        );
+      };
+      await act(async () => {
+        raiz.render(<AlvoHook />);
+      });
+
+      const todos = await hook.buscarPedidosDoFiltroParaExportar({});
+      expect(todos.map(({ id }) => id)).toEqual(pedidos.map(({ id }) => id));
+    },
+  );
+
   it("interrompe no teto de páginas quando a RPC nunca completa a contagem", async () => {
     // Cada chamada traz UM pedido novo e a contagem nunca fecha.
     let chamada = 0;
@@ -582,9 +619,8 @@ describe("CSV de todos os pedidos do filtro", () => {
     await expect(hook.buscarPedidosDoFiltroParaExportar({})).rejects.toThrow(
       /incompleta/i,
     );
-    // Teto: ceil(5000 / 99) + 2 — a chave inclusiva relê o último de cada
-    // página (cada página depois da 1ª rende no máximo 99 novos) e a última
-    // página cheia pede mais uma para conferir o fim.
-    expect(chamadasExportacao()).toHaveLength(53);
+    // Mesmo com algum progresso, respostas inconsistentes não podem
+    // deixar a exportação girando sem limite.
+    expect(chamadasExportacao()).toHaveLength(102);
   });
 });

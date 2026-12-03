@@ -30,7 +30,7 @@ import {
   Truck,
   WifiOff,
 } from "lucide-react";
-import { type ReactNode, memo, useState } from "react";
+import { type ReactNode, memo, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 function FotoDaListaDePedidos({
@@ -378,6 +378,19 @@ export const OrderList = memo(function OrderList({
   whatsappDaLoja,
 }: Readonly<OrderListProps>) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const montadoRef = useRef(true);
+
+  useEffect(() => {
+    montadoRef.current = true;
+    return () => {
+      montadoRef.current = false;
+      if (copiedTimerRef.current !== null) {
+        clearTimeout(copiedTimerRef.current);
+        copiedTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // Brief "o app não mente quando copia" (08/09/2026): copiava sem
   // await/catch e já comemorava ("Copiado!" + toast) mesmo quando a cópia
@@ -390,6 +403,7 @@ export const OrderList = memo(function OrderList({
   // caracteres que ele nunca viu.
   const copyToClipboard = async (orderId: string) => {
     const ok = await copiarParaClipboard(numeroDoPedido(orderId));
+    if (!montadoRef.current) return;
     if (!ok) {
       toast.error(
         "Não foi possível copiar. Selecione o texto e copie manualmente.",
@@ -398,8 +412,14 @@ export const OrderList = memo(function OrderList({
     }
     setCopiedId(orderId);
     toast.success("Número do pedido copiado");
-    setTimeout(() => {
-      setCopiedId(null);
+    if (copiedTimerRef.current !== null) {
+      clearTimeout(copiedTimerRef.current);
+    }
+    copiedTimerRef.current = setTimeout(() => {
+      copiedTimerRef.current = null;
+      if (montadoRef.current) {
+        setCopiedId(null);
+      }
     }, 2000);
   };
 

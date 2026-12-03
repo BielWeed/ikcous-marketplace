@@ -119,6 +119,22 @@ describe("erroDeSenhaLongaDoServidor — a rede de segurança do tradutor", () =
     ).toBe(false);
   });
 
+  it("400 com 'longer' mas SEM 'than' (outra frase de tamanho) NÃO é reconhecido", () => {
+    expect(
+      erroDeSenhaLongaDoServidor({
+        status: 400,
+        code: "validation_failed",
+        message: "Request took longer to process",
+      }),
+    ).toBe(false);
+    expect(
+      erroDeSenhaLongaDoServidor({
+        status: 400,
+        message: "Email is longer",
+      }),
+    ).toBe(false);
+  });
+
   it("outro status com a mesma frase e sem o código validation_failed NÃO é reconhecido", () => {
     expect(
       erroDeSenhaLongaDoServidor({

@@ -286,6 +286,11 @@ describe("useOrders — recarrega a lista quando o canal volta depois de uma que
     await avisar("SUBSCRIBED");
     expect(aoReconciliar).toHaveBeenCalledTimes(1);
     await avisar("CLOSED");
+    // CLOSED invalida o canal morto; o timer de handleReconnect recria o canal
+    // novo (e atualiza `canal.aviso`) antes de o novo SUBSCRIBED chegar.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2500);
+    });
     await avisar("SUBSCRIBED");
     expect(aoReconciliar).toHaveBeenCalledTimes(2);
   });
@@ -354,8 +359,16 @@ describe("useOrders — recarrega a lista quando o canal volta depois de uma que
   it("queda (CLOSED) seguida de SUBSCRIBED também recarrega uma vez", async () => {
     await avisar("SUBSCRIBED");
     await avisar("CLOSED");
+    // CLOSED invalida o canal morto; o timer de handleReconnect recarrega e
+    // recria o canal novo (atualizando `canal.aviso`), e o SUBSCRIBED dele
+    // reconcilia exatamente mais uma vez.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2500);
+    });
+    const aposTimer = chamadasFrom.marketplaceOrders;
+    expect(aposTimer).toBe(contagem + 1);
     await avisar("SUBSCRIBED");
-    expect(chamadasFrom.marketplaceOrders).toBe(contagem + 1);
+    expect(chamadasFrom.marketplaceOrders).toBe(aposTimer + 1);
   });
 
   it("o caso do defeito: a recarga do handleReconnect vem ANTES do SUBSCRIBED e não basta", async () => {

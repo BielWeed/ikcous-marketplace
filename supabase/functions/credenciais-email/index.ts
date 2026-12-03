@@ -330,7 +330,12 @@ export async function handler(
         reserva: null,
       };
       try {
-        await comTempoLimite(verificar(remetente), tempoDoEnvioMs);
+        await comTempoLimite(
+          verificar(remetente, {
+            prazoFinalMs: performance.now() + tempoDoEnvioMs,
+          }),
+          tempoDoEnvioMs,
+        );
       } catch (erro) {
         // Só a causa, em palavra fixa: o erro do SMTP carrega a configuração.
         const motivo: MotivoDaFalha = erro instanceof Error &&
@@ -396,6 +401,7 @@ export async function handler(
               html: htmlDoTeste(),
             },
             remetente,
+            { prazoFinalMs: performance.now() + tempoDoEnvioMs },
           ),
           tempoDoEnvioMs,
         );

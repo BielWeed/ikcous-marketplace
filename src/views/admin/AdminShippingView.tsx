@@ -1065,6 +1065,10 @@ export const AdminShippingView = memo(function AdminShippingView({
       (Number.isNaN(formData.localDeliveryFee) ||
         formData.localDeliveryFee < 0);
     const taxaGravada = Number(config?.localDeliveryFee ?? 10);
+    // Centavos inteiros e teto da coluna numeric(10,2): mesmo valor enviado e gravado.
+    const taxaAjustada = valorDeFreteEmCentavos(
+      Math.max(0, formData.localDeliveryFee),
+    );
     const regrasParaGravar: Partial<StoreConfig> = {
       ...(mexeu.gratis
         ? { freeShippingMin: valorDoPreset(formData.preset, acimaDeAjustado) }
@@ -1074,10 +1078,7 @@ export const AdminShippingView = memo(function AdminShippingView({
         : {}),
       ...(mexeu.taxa && !taxaDescartada
         ? {
-            // Centavos inteiros: "7.556" gravava fração de centavo.
-            localDeliveryFee: valorDeFreteEmCentavos(
-              Math.max(0, formData.localDeliveryFee),
-            ),
+            localDeliveryFee: taxaAjustada,
           }
         : {}),
       ...(mexeu.alcance ? { localCepRange: alcance } : {}),
@@ -1221,8 +1222,8 @@ export const AdminShippingView = memo(function AdminShippingView({
           ...(mexeu.cobertura
             ? { shippingCoverage: formData.shippingCoverage }
             : {}),
-          ...(mexeu.taxa
-            ? { localDeliveryFee: formData.localDeliveryFee }
+          ...(mexeu.taxa && !taxaDescartada
+            ? { localDeliveryFee: taxaAjustada }
             : {}),
           ...(mexeu.alcance ? { localCepRange: alcance } : {}),
           ...(mexeu.modo ? { modo: formData.modo } : {}),
@@ -1285,6 +1286,20 @@ export const AdminShippingView = memo(function AdminShippingView({
         setFormData((prev) =>
           prev.acimaDe === formData.acimaDe
             ? { ...prev, acimaDe: acimaDeAjustado }
+            : prev,
+        );
+      }
+      if (
+        gravaRegras &&
+        mexeu.taxa &&
+        !taxaDescartada &&
+        taxaAjustada !== formData.localDeliveryFee
+      ) {
+        // O valor arredondado/limitado é o que ficou gravado: o campo o acompanha,
+        // mas preserva edições feitas durante o await e não toca em negativo descartado.
+        setFormData((prev) =>
+          Object.is(prev.localDeliveryFee, formData.localDeliveryFee)
+            ? { ...prev, localDeliveryFee: taxaAjustada }
             : prev,
         );
       }

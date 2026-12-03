@@ -416,9 +416,17 @@ export function NotificationProvider({
     [user, invalidarConsultasEmVoo],
   );
 
+  // Uma marcação "todas como lidas" por vez para cada conta: a chave por conta
+  // impede que um pedido pendurado de A bloqueie B na troca direta de conta,
+  // e o símbolo garante que uma liberação tardia nunca apague uma nova rodada.
+  const marcandoTodasPorContaRef = useRef(new Map<string, symbol>());
+
   const markAllAsRead = useCallback(async () => {
     if (!user) return;
     const donoDaOperacao = user.id;
+    if (marcandoTodasPorContaRef.current.has(donoDaOperacao)) return;
+    const operacaoToken = Symbol();
+    marcandoTodasPorContaRef.current.set(donoDaOperacao, operacaoToken);
     const idsNaoLidos = new Set(
       notifications.filter((n) => !n.read).map((n) => n.id),
     );
@@ -487,6 +495,12 @@ export function NotificationProvider({
           ? "Não deu para marcar agora. Tente de novo."
           : "Não conseguimos marcar os avisos como lidos. Tente de novo.",
       );
+    } finally {
+      if (
+        marcandoTodasPorContaRef.current.get(donoDaOperacao) === operacaoToken
+      ) {
+        marcandoTodasPorContaRef.current.delete(donoDaOperacao);
+      }
     }
   }, [user, notifications, invalidarConsultasEmVoo]);
 

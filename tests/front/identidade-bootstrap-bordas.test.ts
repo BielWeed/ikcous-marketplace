@@ -335,6 +335,63 @@ describe("principal: recusas antes de tocar qualquer coisa", () => {
     expect(r.texto).toContain("<url-mascarada>");
     expect(r.texto).not.toContain("SENHA");
   });
+
+  it.each([
+    [["sb", "secret", "ficticia_para_teste"].join("_")],
+    [
+      [
+        Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString(
+          "base64url",
+        ),
+        Buffer.from(JSON.stringify({ role: "service_role" })).toString(
+          "base64url",
+        ),
+        "assinaturaFicticia",
+      ].join("."),
+    ],
+  ])(
+    "modo --loja recusa VITE_SUPABASE_ANON_KEY privilegiada (%s) antes de tocar banco ou storage",
+    async (chaveRuim) => {
+      const { kitRoot, valores } = await kitSintetico("ikcous");
+      const s = servidorFalso(linhaNula);
+      const r = await rodar(
+        argvLegado(kitRoot, valores, [
+          "--aplicar",
+          "--saida",
+          path.join(dir, "out.json"),
+        ]),
+        envLegado({ VITE_SUPABASE_ANON_KEY: chaveRuim }),
+        comServidor(s),
+      );
+      expect(r.exit).toBe(CODIGOS_DE_SAIDA.entrada);
+      expect(r.texto).toContain(
+        "VITE_SUPABASE_ANON_KEY invalida: use a chave publica deste projeto",
+      );
+      expect(r.texto).not.toContain(chaveRuim);
+      expect(s.chamadas).toEqual([]);
+    },
+  );
+
+  it("--alvo-novo preserva precedência: erro de conferirAlvoNovo vem antes de assertPublicSupabaseKey", async () => {
+    const argvErrado = [
+      "--kit",
+      path.join("inexistente", "kit"),
+      "--alvo-novo",
+      "loja-ensaio",
+      "--ref",
+      "bcdefghijklmnopqrstu",
+      "--dominio",
+      DOMINIO,
+      "--valores",
+      path.join("inexistente", "v.json"),
+    ];
+    const r = await rodar(
+      argvErrado,
+      envNovo({ VITE_SUPABASE_ANON_KEY: "sb_secret_nao_publica" }),
+    );
+    expect(r.exit).toBe(CODIGOS_DE_SAIDA.entrada);
+    expect(r.texto).toContain("projetos diferentes");
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -381,6 +438,119 @@ describe("principal: tradução do erro em código de saída e em mensagem", () 
     expect(r.exit).not.toBe(CODIGOS_DE_SAIDA.ok);
     expect(r.texto).toContain("inesperado:");
     expect(r.texto).toContain("estourou de um jeito imprevisto");
+  });
+
+  it("mascarar oculta JWT, sb_secret_, sb_publishable_, Bearer e SUPABASE_SERVICE_ROLE_KEY sem destruir sha256 nem revisao", async () => {
+    const jwtFalso = [
+      Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString(
+        "base64url",
+      ),
+      Buffer.from(JSON.stringify({ role: "service_role" })).toString(
+        "base64url",
+      ),
+      "assinaturaFicticia123",
+    ].join(".");
+    const secretFalso = ["sb", "secret", "ficticia_987654321"].join("_");
+    const pubFalso = ["sb", "publishable", "ficticia_123456"].join("_");
+    const bearerFalso = "tokenBearerFicticio999";
+    const serviceEnvFalso = "valor_service_role_ficticio";
+    const sha64 =
+      "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    const r = await desfazerComErroNaGravacao(
+      new Error(
+        `url=${URL_DE_BANCO_FALSA} jwt=${jwtFalso} sec=${secretFalso} pub=${pubFalso} auth='Bearer ${bearerFalso}' env=SUPABASE_SERVICE_ROLE_KEY=${serviceEnvFalso} sha=${sha64}`,
+      ),
+    );
+    expect(r.exit).toBe(CODIGOS_DE_SAIDA.inesperado);
+    expect(r.texto).toContain("<url-mascarada>");
+    expect(r.texto).toContain(sha64);
+    expect(r.texto).toContain("'Bearer <segredo-mascarado>'");
+    expect(r.texto).not.toContain("SENHA");
+    expect(r.texto).not.toContain(jwtFalso);
+    expect(r.texto).not.toContain(secretFalso);
+    expect(r.texto).not.toContain(pubFalso);
+    expect(r.texto).not.toContain(bearerFalso);
+    expect(r.texto).not.toContain(serviceEnvFalso);
+
+    const rev32 = "rev_1234567890abcdef1234567890abcdef";
+    const rBoot = await desfazerComErroNaGravacao(
+      new BootstrapError("CONFLITO", `revisao ${rev32} e sha ${sha64}`),
+    );
+    expect(rBoot.exit).toBe(CODIGOS_DE_SAIDA.conflito);
+    expect(rBoot.texto).toContain(`CONFLITO: revisao ${rev32} e sha ${sha64}`);
+  });
+
+  it("mascarar tambem oculta SUPABASE_SERVICE_ROLE_KEY literal do ambiente em erro inesperado do alvo novo", async () => {
+    const { kitRoot, valores } = await kitSintetico("loja-ensaio");
+    const s = servidorFalso(linhaNula);
+    const fetchImpl = vi.fn(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const req = new Request(input, init);
+        const url = new URL(req.url);
+        if (
+          url.pathname === "/rest/v1/v_store_config" &&
+          url.searchParams.get("select") === "dominio_publico"
+        ) {
+          return Response.json([{ dominio_publico: DOMINIO }]);
+        }
+        if (url.pathname === "/rest/v1/rpc/read_store_identity") {
+          return Response.json(await s.banco.ler());
+        }
+        return s.fetchImpl(input, init);
+      },
+    );
+    const originalReadFile = fs.readFile;
+    const vistos = new Set<string>();
+    vi.spyOn(fs, "readFile").mockImplementation((async (
+      alvo: unknown,
+      ...resto: unknown[]
+    ) => {
+      if (
+        typeof alvo === "string" &&
+        alvo.includes(`${path.sep}objetos${path.sep}`)
+      ) {
+        if (vistos.has(alvo)) {
+          throw new Error(`falha interna ao ler com ${CHAVE_SERVICO}`);
+        }
+        vistos.add(alvo);
+      }
+      return (originalReadFile as (...a: unknown[]) => Promise<unknown>).call(
+        fs,
+        alvo,
+        ...resto,
+      );
+    }) as never);
+    const r = await rodar(
+      [
+        "--kit",
+        kitRoot,
+        "--alvo-novo",
+        "loja-ensaio",
+        "--ref",
+        REF_NOVA,
+        "--dominio",
+        DOMINIO,
+        "--valores",
+        valores,
+        "--aplicar",
+        "--saida",
+        path.join(dir, "erro-inesperado.json"),
+      ],
+      envNovo(),
+      {
+        fetchImpl,
+        portaBanco: () => {
+          throw new Error("nao usado");
+        },
+        portaStorage: () => {
+          throw new Error("nao usado");
+        },
+      },
+    );
+    expect(r.exit).toBe(CODIGOS_DE_SAIDA.inesperado);
+    expect(r.texto).toContain("inesperado:");
+    expect(r.texto).not.toContain(CHAVE_SERVICO);
   });
 });
 
@@ -533,6 +703,82 @@ describe("principal: --saida, modo e --subidos", () => {
         "arquivo --subidos ilegivel: sem permissao para ler",
       );
       expect(r.texto).not.toContain(arquivo);
+    });
+
+    it.each([[null], [123], ["texto"], [[]]])(
+      "JSON %j sem objeto válido recusa como entrada (5), sem TypeError",
+      async (conteudo) => {
+        const arquivo = path.join(dir, "nulo.json");
+        await fs.writeFile(arquivo, JSON.stringify(conteudo));
+        const { r, s } = await desfazerCom(arquivo);
+        expect(r.exit).toBe(CODIGOS_DE_SAIDA.entrada);
+        expect(r.texto).toContain(
+          'arquivo --subidos ilegivel: falta campo "subidos" (array)',
+        );
+        expect(r.texto).not.toContain("inesperado");
+        expect(r.texto).not.toContain("TypeError");
+        expect(s.chamadas).not.toContain("gravar");
+      },
+    );
+  });
+
+  describe("--valores ilegível", () => {
+    async function rodarComValores(valoresPath: string) {
+      const { kitRoot } = await kitSintetico("ikcous");
+      const s = servidorFalso(linhaNula);
+      const r = await rodar(
+        argvLegado(kitRoot, valoresPath),
+        envLegado(),
+        comServidor(s),
+      );
+      return { r, s };
+    }
+
+    it("arquivo que não existe: exit ENTRADA (5), sem stack nem caminho", async () => {
+      const valoresInexistente = path.join(dir, "valores-ausente.json");
+      const { r, s } = await rodarComValores(valoresInexistente);
+      expect(r.exit).toBe(CODIGOS_DE_SAIDA.entrada);
+      expect(r.texto).toContain(
+        "arquivo --valores ilegivel: arquivo nao encontrado",
+      );
+      expect(r.texto).not.toContain("inesperado");
+      expect(r.texto).not.toContain(dir);
+      expect(s.chamadas).toEqual([]);
+    });
+
+    it("JSON quebrado: exit ENTRADA (5), sem stack", async () => {
+      const arquivo = path.join(dir, "valores-quebrado.json");
+      await fs.writeFile(arquivo, "{ nao e json");
+      const { r, s } = await rodarComValores(arquivo);
+      expect(r.exit).toBe(CODIGOS_DE_SAIDA.entrada);
+      expect(r.texto).toContain("arquivo --valores ilegivel: JSON invalido");
+      expect(r.texto).not.toContain("inesperado");
+      expect(s.chamadas).toEqual([]);
+    });
+
+    it("sem permissão para ler (EACCES): mensagem própria, sem ecoar caminho", async () => {
+      const arquivo = path.join(dir, "valores-negado.json");
+      await fs.writeFile(arquivo, JSON.stringify(valoresBase));
+      const original = fs.readFile;
+      vi.spyOn(fs, "readFile").mockImplementation((async (
+        alvo: unknown,
+        ...resto: unknown[]
+      ) => {
+        if (alvo === arquivo)
+          throw Object.assign(new Error("negado"), { code: "EACCES" });
+        return (original as (...a: unknown[]) => Promise<unknown>).call(
+          fs,
+          alvo,
+          ...resto,
+        );
+      }) as never);
+      const { r, s } = await rodarComValores(arquivo);
+      expect(r.exit).toBe(CODIGOS_DE_SAIDA.entrada);
+      expect(r.texto).toContain(
+        "arquivo --valores ilegivel: sem permissao para ler",
+      );
+      expect(r.texto).not.toContain(arquivo);
+      expect(s.chamadas).toEqual([]);
     });
   });
 });

@@ -18574,6 +18574,10 @@ Deno.test("194a/194b — registradas no menu do conferir-banco-da-loja, nos dois
     "250a-conferir-a-devolucao-inteira-devolve-o-que-foi-pago-aplicado",
     // 20261700000000: o comprovante aguenta o dia forte (a 251; o teto da loja sobe de 40 para 150 e mora numa funcao so).
     "251a-conferir-o-comprovante-aguenta-o-dia-forte-aplicado",
+    // 20261701000000: o dinheiro sem registro fica anotado (a 252; tabela fechada e porta so do service_role, objetos novos).
+    "252a-conferir-o-dinheiro-sem-registro-fica-anotado-aplicado",
+    // 20261703000000: o pedido de conta sem aceite vence em 7 dias (a 256; a varredura e a reconferencia ganham o prazo da conta).
+    "256a-conferir-o-pedido-de-conta-sem-aceite-vence-em-7-dias-aplicado",
     // 20261704000000: a conta com 3 pedidos pelo app sem pagar espera 24 h (a 257; gatilho BEFORE INSERT em marketplace_orders).
     "257a-conferir-a-conta-com-tres-pedidos-pelo-app-sem-pagar-espera-aplicado",
   ];
@@ -18691,4 +18695,243 @@ Deno.test("196m-medir-quem-cria-pedido — no menu e nos dois caminhos do rpc-ci
     /ORDER BY ordem, objeto COLLATE "C";\s*$/.test(limpo),
     "ordem deterministica (collation C)",
   );
+});
+
+// 259m (02/12/2026) — MEDICAO, so leitura, das devolucoes por fora sem origem gravada + aviso/estorno do Mercado Pago
+// (decisao do socio/dono ao fechar #2134 e concluir #2187: contar registros antigos sem origem + aviso MP na Savy e na
+// IKCOUS). Rol ABERTO (sem coluna ok, nunca portao): so contagens agregadas, nenhum id, nome, email, cpf ou valor.
+const NOME_259M = "259m-medir-devolucoes-por-fora-sem-origem-com-aviso-mp";
+
+Deno.test("259m-medir-devolucoes-por-fora-sem-origem-com-aviso-mp — no menu, UM SELECT so leitura de rol aberto, so contagens agregadas sem PII nem valor, e nunca portao", async () => {
+  const { contarStatements, listarConsultas, ROL_FECHADO_POR_CONSULTA } =
+    require(SCRIPT);
+  const { CONSULTAS_DE_ROL_FECHADO } = await import(
+    new URL("../scripts/frota/publicar-release.mjs", import.meta.url).href
+  );
+  assert(
+    listarConsultas().includes(NOME_259M),
+    `falta a consulta ${NOME_259M}`,
+  );
+  const yaml = await Deno.readTextFile(WORKFLOW);
+  assertStringIncludes(yaml, `          - ${NOME_259M}\n`);
+  const sql = await Deno.readTextFile(`${CONSULTAS_DIR}/${NOME_259M}.sql`);
+  const limpo = sqlSemComentarios(sql);
+  const estrutura = semLiterais(sql);
+
+  assertEquals(contarStatements(sql), 1, "exatamente 1 statement");
+  assert(/^\s*WITH\b/i.test(limpo), "comeca por WITH");
+  assert(
+    !/\b(INSERT|UPDATE|DELETE|MERGE|DROP|ALTER|CREATE|TRUNCATE|GRANT|REVOKE|COPY|CALL|DO|SET|BEGIN|COMMIT|INTO|LOCK)\b/i.test(
+      estrutura,
+    ),
+    "palavra de escrita fora de comentario/literal",
+  );
+  assert(
+    !/\b(EXECUTE|query_to_xml\w*|dblink\w*|format|pg_read_file|lo_import)\b/i.test(
+      estrutura,
+    ),
+    "SQL dinamico (ou leitura de arquivo)",
+  );
+  assert(!/\bAS\s+ok\b/i.test(estrutura), "rol aberto: sem coluna ok");
+  assertEquals(
+    Object.entries(ROL_FECHADO_POR_CONSULTA).find(
+      ([n]) => n === NOME_259M,
+    )?.[1],
+    undefined,
+  );
+  assert(!CONSULTAS_DE_ROL_FECHADO.has(NOME_259M), "medicao nao e portao");
+
+  // Tabelas lidas: apenas as 4 tabelas de devolucao/estorno/pedido (e catalogo pg_*).
+  assertEquals(
+    [
+      ...new Set(
+        [...estrutura.matchAll(/\b(?:FROM|JOIN)\s+public\.(\w+)/gi)].map(
+          (m) => m[1],
+        ),
+      ),
+    ].sort(),
+    [
+      "devolucao_conferencia_mp",
+      "devolucoes",
+      "marketplace_orders",
+      "order_refunds",
+    ],
+  );
+  assert(!/\bauth\./i.test(estrutura), "nao le auth");
+
+  // Zero PII, zero texto livre e zero valor monetario em reais no resultado.
+  assert(
+    !/\b(email|customer_\w+|full_name|nome|cpf|phone|telefone|whatsapp|endereco\w*|address\w*|user_id|motivo|ultimo_erro|protocolo|observacao\w*|mensagem\w*|codigo_rastreio|fotos|gateway_payment_id|total|amount|valor_reembolso|valor_estornado)\b/i.test(
+      estrutura,
+    ),
+    "toca coluna de pessoa, texto livre ou valor monetario",
+  );
+  assert(!/\bd\.detalhe\b/i.test(estrutura), "le texto livre da devolucao");
+  assert(
+    !/\bSELECT\s+\*/i.test(estrutura) && !/\bSELECT\s+\w+\.\*/i.test(estrutura),
+    "proibido SELECT *",
+  );
+
+  // Guarda no bloco final `r`: nenhum identificador individual sai no log.
+  const blocoR = estrutura.slice(
+    estrutura.indexOf("r (ordem, tipo, objeto, detalhe) AS ("),
+  );
+  assert(blocoR.length > 100, "nao achei o bloco final r");
+  const semCountEstrela = blocoR.replace(/count\(\*\)/gi, "count()");
+  assert(
+    !/\b(?:id|order_id|refund_id|devolucao_id|mp_refund_id|\w+_id)\b/i.test(
+      semCountEstrela,
+    ),
+    "identificador individual aparece no bloco final r",
+  );
+  assert(
+    !/\*/.test(semCountEstrela),
+    "coringa (* ou x.*) no bloco final r devolveria linhas inteiras",
+  );
+  assert(
+    !/\b(?:string_agg|array_agg|json\w*|jsonb\w*|to_json\w*|row_to_json|xmlagg)\s*\(/i.test(
+      semCountEstrela,
+    ),
+    "agregador que junta valores individuais em lista no bloco final r",
+  );
+
+  // Cobre visibilidade (RLS), schema da 20261675 e os recortes de devolucao por fora + aviso MP + estorno manual.
+  assertStringIncludes(limpo, "row_security_active('public.devolucoes')");
+  assertStringIncludes(
+    limpo,
+    "row_security_active('public.devolucao_conferencia_mp')",
+  );
+  assertStringIncludes(limpo, "row_security_active('public.order_refunds')");
+  assertStringIncludes(
+    limpo,
+    "row_security_active('public.marketplace_orders')",
+  );
+  assertStringIncludes(limpo, "origem_saida");
+  assertStringIncludes(limpo, "estorno_manual_origem_saida");
+  assertStringIncludes(limpo, "devolucao_conferencia_mp");
+  assertStringIncludes(limpo, "reembolso_manual");
+  assertStringIncludes(limpo, "'mp_nao_conferido'");
+  assertStringIncludes(limpo, "'possivel_pagamento_em_dobro'");
+  for (const tipo of [
+    "controle",
+    "devolucoes_por_fora",
+    "conferencia_mp",
+    "estornos_manuais_pedido",
+  ]) {
+    assertStringIncludes(limpo, `'${tipo}'`, `falta o tipo ${tipo}`);
+  }
+  assert(
+    /SELECT\s+tipo,\s+objeto,\s+detalhe\s+FROM r\s+ORDER BY ordem, objeto COLLATE "C";\s*$/.test(
+      limpo,
+    ),
+    "saida deterministica tipo/objeto/detalhe com collation C",
+  );
+});
+
+// 256m (02/12/2026) — MEDICAO do pedido de conta sem aceite, ANTES da migration 20261703000000 (o de conta vence em 7 dias). Rol ABERTO (sem
+// coluna ok, nunca portao): quem le decide pela REGRA DE PARADA escrita no cabecalho da ficha. Le SO pedido e historico de status, e devolve
+// UMA linha de contagens, datas (sem hora) e percentis: nunca id, nome, e-mail, telefone, nota nem valor. Os numeros certos sao provados no
+// banco (tests/banco/o-pedido-de-conta-sem-aceite-vence-em-7-dias-viva.cjs, secao "medicao").
+const NOME_256M = "256m-medir-o-pedido-de-conta-sem-aceite-antes-dos-7-dias";
+
+Deno.test("256m — no menu e nos dois caminhos do rpc-ci, UM SELECT so leitura de rol aberto, so pedido e historico, so agregados, sem dado pessoal, e nunca portao", async () => {
+  const { contarStatements, listarConsultas, ROL_FECHADO_POR_CONSULTA } =
+    require(SCRIPT);
+  const { CONSULTAS_DE_ROL_FECHADO } = await import(
+    new URL("../scripts/frota/publicar-release.mjs", import.meta.url).href
+  );
+  assert(
+    listarConsultas().includes(NOME_256M),
+    `falta a consulta ${NOME_256M}`,
+  );
+  const sql = await Deno.readTextFile(`${CONSULTAS_DIR}/${NOME_256M}.sql`);
+  const limpo = sqlSemComentarios(sql);
+  const estrutura = semLiterais(sql);
+  const yaml = await Deno.readTextFile(WORKFLOW);
+  const rpc = await Deno.readTextFile(`${RAIZ}/.github/workflows/rpc-ci.yml`);
+  assertStringIncludes(yaml, `          - ${NOME_256M}\n`);
+  assertEquals(
+    rpc.split(`"scripts/publicacao/consultas/${NOME_256M}.sql"`).length - 1,
+    2,
+    "nas duas listas de caminhos do rpc-ci",
+  );
+  assertEquals(contarStatements(sql), 1, "exatamente 1 statement");
+  assert(/^\s*WITH\b/i.test(limpo), "comeca por WITH");
+  assert(
+    !/\b(INSERT|UPDATE|DELETE|MERGE|DROP|ALTER|CREATE|TRUNCATE|GRANT|REVOKE|COPY|CALL|DO|SET|BEGIN|COMMIT|INTO|LOCK)\b/i.test(
+      estrutura,
+    ),
+    "palavra de escrita fora de comentario/literal",
+  );
+  assert(
+    !/\b(EXECUTE|query_to_xml\w*|dblink\w*|format|pg_read_file|lo_import)\b/i.test(
+      estrutura,
+    ),
+    "SQL dinamico (ou leitura de arquivo)",
+  );
+  assert(!/\bAS\s+ok\b/i.test(estrutura), "rol aberto: sem coluna ok");
+  assertEquals(
+    Object.entries(ROL_FECHADO_POR_CONSULTA).find(
+      ([n]) => n === NOME_256M,
+    )?.[1],
+    undefined,
+  );
+  assert(!CONSULTAS_DE_ROL_FECHADO.has(NOME_256M), "medicao nao e portao");
+  // Dado lido: so os pedidos e o historico de status deles; nada de item, cliente, cupom, auth nem perfil.
+  assertEquals(
+    [
+      ...new Set(
+        [...estrutura.matchAll(/\b(?:FROM|JOIN)\s+public\.(\w+)/gi)].map(
+          (m) => m[1],
+        ),
+      ),
+    ].sort(),
+    ["marketplace_order_history", "marketplace_orders"],
+  );
+  assert(!/\bauth\./i.test(estrutura), "le auth");
+  // Nenhuma coluna de dado pessoal ou de identificacao e' lida; do pedido so as colunas da regra.
+  assert(
+    !/\b(customer_name|customer_data|customer_email|customer_phone|email|phone|whatsapp|telefone|notes|shipping_address|cpf|cep)\b/i.test(
+      limpo,
+    ),
+    "a ficha toca dado pessoal",
+  );
+  const colunasDoPedido = [
+    ...new Set([...limpo.matchAll(/\bo\.(\w+)/g)].map((m) => m[1])),
+  ].sort();
+  assertEquals(colunasDoPedido, [
+    "created_at",
+    "gateway_payment_id",
+    "id", // so dentro do vinculo com o historico (h.order_id = o.id); nunca na saida
+    "payment_method",
+    "payment_status",
+    "status",
+    "user_id", // so IS NOT NULL: nunca o valor
+  ]);
+  assert(
+    /FROM public\.marketplace_orders o\s+WHERE o\.user_id IS NOT NULL AND o\.payment_method IS DISTINCT FROM 'online'/.test(
+      limpo,
+    ),
+    "o filtro da conta mudou (user_id preenchido, nao online)",
+  );
+  // A SAIDA e' uma linha so, e o SELECT final so projeta as duas colunas de RLS mais os dois blocos de agregados (p.* e a.*).
+  const final = limpo.slice(limpo.lastIndexOf("SELECT row_security_active"));
+  assert(/FROM p CROSS JOIN a;\s*$/.test(final), "a linha final nao e p x a");
+  assertEquals(
+    [...final.matchAll(/AS (\w+)/g)].map((m) => m[1]),
+    ["rls_visivel_pedidos", "rls_visivel_historico"],
+  );
+  // Todo agregado dos blocos p e a e' contagem, data (::date) ou percentil/maximo em dias arredondado: nada de string_agg, array_agg ou jsonb.
+  assert(
+    !/\b(string_agg|array_agg|json_agg|jsonb_agg|to_jsonb|row_to_json)\b/i.test(
+      limpo,
+    ),
+    "agregado que carrega valor de linha",
+  );
+  // A regra de PARADA esta escrita na ficha, na coluna que a prova viva confere.
+  assertStringIncludes(sql, "REGRA DE PARADA");
+  assertStringIncludes(sql, "`entregues_apos_mais_de_7_dias_em_novo`");
+  assertStringIncludes(sql, "MAIOR QUE ZERO na Savy");
+  // O corte da regra e' o mesmo da migration (2026-12-03 18:00 UTC).
+  assertStringIncludes(limpo, "timestamptz '2026-12-03 18:00:00+00'");
 });

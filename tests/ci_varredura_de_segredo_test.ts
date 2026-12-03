@@ -1,5 +1,5 @@
-import { fromFileUrl } from "https://deno.land/std@0.177.0/path/mod.ts";
 // @ts-nocheck
+import { fromFileUrl } from "https://deno.land/std@0.177.0/path/mod.ts";
 /**
  * O job "Varredura de segredo" do CI varre mesmo — .github/workflows/ci.yml
  *
@@ -80,7 +80,7 @@ function blocoRunDoStep(yaml: string, nomeDoStep: string): string {
 async function prepararSandbox(): Promise<string> {
   const dir = await Deno.makeTempDir({ prefix: "ci_segredo_" });
   const stub = (nome: string) =>
-    `#!/usr/bin/env bash\nprintf '%s %s\\n' "${nome}" "$*" >> "$CHAMADAS"\nexit 0\n`;
+    `#!/usr/bin/env bash\nprintf '%s' "${nome}" >> "$CHAMADAS"\nfor a in "$@"; do printf '\\t%s' "$a" >> "$CHAMADAS"; done\nprintf '\\n' >> "$CHAMADAS"\nexit 0\n`;
   for (const nome of ["npm", "npx"]) {
     const caminho = `${dir}/${nome}`;
     await Deno.writeTextFile(caminho, stub(nome));
@@ -95,7 +95,17 @@ async function prepararSandbox(): Promise<string> {
  */
 async function rodarBloco(
   bloco: string,
-  { baseSha, headSha, arquivosNoCommit = true },
+  {
+    baseSha,
+    headSha,
+    arquivosNoCommit = true,
+    arquivos = ["novo.txt"],
+  }: {
+    baseSha: string;
+    headSha: string;
+    arquivosNoCommit?: boolean;
+    arquivos?: string[];
+  },
 ) {
   const sandbox = await prepararSandbox();
   const repo = `${sandbox}/repo`;
@@ -123,9 +133,11 @@ async function rodarBloco(
 
   let head = base;
   if (arquivosNoCommit) {
-    await Deno.writeTextFile(`${repo}/novo.txt`, "conteudo novo\n");
-    await git("add", "novo.txt");
-    await git("commit", "-q", "-m", "novo", "--", "novo.txt");
+    for (const arquivo of arquivos) {
+      await Deno.writeTextFile(`${repo}/${arquivo}`, `conteudo ${arquivo}\n`);
+      await git("add", "--", arquivo);
+    }
+    await git("commit", "-q", "-m", "novo", "--", ...arquivos);
     head = new TextDecoder()
       .decode((await git("rev-parse", "HEAD")).stdout)
       .trim();
@@ -214,6 +226,37 @@ Deno.test("o passo de varredura de segredo nunca aprova sem varrer", async (t) =
   );
 
   await t.step(
+    "arquivos com acento, espaço e hífen inicial chegam inteiros e após `--` no secretlint",
+    async () => {
+      const arquivos = [
+        "cupons-relê.txt",
+        "pasta com espaco.txt",
+        "-traco.txt",
+      ];
+      const r = await rodarBloco(BLOCO, {
+        baseSha: "REAL",
+        headSha: "REAL",
+        arquivos,
+      });
+      assertEquals(r.code, 0, r.stderr);
+      const args = r.chamadas.split("\t");
+      assertEquals(args.at(0), "npx");
+      const iSep = args.indexOf("--");
+      assert(
+        iSep >= 0,
+        `faltou separador '--' antes dos arquivos: ${r.chamadas}`,
+      );
+      for (const arq of arquivos) {
+        const idx = args.indexOf(arq);
+        assert(
+          idx > iSep,
+          `arquivo '${arq}' ausente, escapado ou antes de '--' (iSep=${iSep}, idx=${idx}): ${r.chamadas}`,
+        );
+      }
+    },
+  );
+
+  await t.step(
     "CONTROLE: diff que rodou e voltou vazio pode sair 0 sem varrer",
     async () => {
       // Este é o único caso legítimo de não varrer, e ele precisa continuar
@@ -251,4 +294,14 @@ Deno.test("o passo de varredura de segredo nunca aprova sem varrer", async (t) =
       assertStringIncludes(BLOCO, "process substitution");
     },
   );
+});
+
+Deno.test("o passo de varredura de segredo trava core.quotePath=false, diff -z, mapfile -d '' -t e -- antes dos arquivos", () => {
+  const codigo = BLOCO.split("\n")
+    .filter((l) => !l.trim().startsWith("#"))
+    .join("\n");
+  assertStringIncludes(codigo, "core.quotePath=false");
+  assertStringIncludes(codigo, "diff -z");
+  assertStringIncludes(codigo, "mapfile -d '' -t");
+  assertStringIncludes(codigo, '-- "${ARQUIVOS[@]}"');
 });
