@@ -83,20 +83,21 @@ let _initPromise: Promise<DataVault> | null = null;
 
 export class DataVault {
   private db: IDBDatabase;
-  // dataVault-129: marcada quando `onversionchange` fecha ESTA conexão
-  // (outra aba subiu o DATA_VAULT_VERSION). Quem já segurou a instância
-  // (o RealtimeSyncEngine a captura em start() e guarda por closure)
-  // consulta `isClosed()` para REABRIR o singleton em vez de escrever na
-  // conexão morta (InvalidStateError, só console) ou ler `[]` do getAll —
-  // que o catchUp leria como "cofre vazio" e reconciliaria o catálogo
-  // inteiro, a cada foco da aba, para sempre.
+  // dataVault-129: marcada quando `onversionchange`, `pagehide` ou `destroy()`
+  // fecha ESTA conexão. Quem já segurou a instância (o RealtimeSyncEngine a
+  // captura em start() e guarda por closure) consulta `isClosed()` para
+  // REABRIR o singleton em vez de escrever na conexão morta
+  // (InvalidStateError, só console) ou ler `[]` do getAll — que o catchUp
+  // leria como "cofre vazio" e reconciliaria o catálogo inteiro, a cada foco
+  // da aba, para sempre.
   private _fechada = false;
+  private _limparPageHide: (() => void) | null = null;
 
   private constructor(db: IDBDatabase) {
     this.db = db;
   }
 
-  /** A conexão desta instância foi fechada por um versionchange de outra aba? */
+  /** A conexão desta instância foi fechada (`onversionchange`, `pagehide` ou `destroy`)? */
   isClosed(): boolean {
     return this._fechada;
   }
@@ -137,53 +138,68 @@ export class DataVault {
 
         request.onsuccess = () => {
           const db = request.result;
-          // A instância DESTA conexão — o onversionchange abaixo precisa
-          // distinguir "a instância viva é a minha" de "o singleton já foi
-          // reaberto por outra rodada": marcar a instância ERRADA apagaria
-          // uma conexão saudável.
-          let instanciaDestaConexao: DataVault | null = null;
+          // Limpa eventual listener `pagehide` de uma instância anterior antes
+          // de registrar outro (ex.: dois `open` em corrida após `onblocked`).
+          _instance?._limparPageHide?.();
+
+          // A instância DESTA conexão — `onversionchange` e `pagehide` abaixo
+          // precisam distinguir "a instância viva é a minha" de "o singleton
+          // já foi reaberto por outra rodada": soltar o singleton ERRADO
+          // derrubaria uma conexão saudável.
+          const instanciaDestaConexao = new DataVault(db);
 
           // Handle version change from another tab
           db.onversionchange = () => {
+            instanciaDestaConexao._limparPageHide?.();
             db.close();
             // dataVault-129: marca ANTES de soltar o singleton — quem já
             // capturou a instância só descobre a morte consultando-a.
-            if (_instance !== null && _instance === instanciaDestaConexao) {
-              _instance._fechada = true;
+            instanciaDestaConexao._fechada = true;
+            if (_instance === instanciaDestaConexao) {
+              _instance = null;
+              _initPromise = null;
             }
-            _instance = null;
-            _initPromise = null;
             console.warn(
               "[DataVault] Database version changed in another tab. Closing connection.",
             );
           };
 
-          // Register cleanup on tab close to avoid blocking other connections/reloads
+          // Register cleanup on pagehide (confiável no mobile/iOS, preserva
+          // bfcache e evita fechar a conexão quando a pessoa cancela a saída
+          // num diálogo de `beforeunload` de formulário sujo).
           if (typeof window !== "undefined") {
             const cleanClose = () => {
+              instanciaDestaConexao._limparPageHide?.();
               try {
                 db.close();
-                console.log("[DataVault] Connection closed cleanly on unload.");
+                console.log(
+                  "[DataVault] Connection closed cleanly on pagehide.",
+                );
               } catch {
                 // ignore
               }
-              // `beforeunload` também dispara quando a pessoa CANCELA a saída
-              // no diálogo de alterações não salvas: a página segue viva e o
-              // singleton ficaria apontando para esta conexão morta — `init()`
-              // a devolveria e `getAll()` leria `[]` como "cofre vazio". Marca
-              // a instância como fechada e solta o singleton, como o
-              // `onversionchange`: quem a segura reabre, o próximo `init()`
-              // abre uma conexão nova.
-              if (_instance !== null && _instance === instanciaDestaConexao) {
-                _instance._fechada = true;
+              // Marca a instância como fechada e solta o singleton para que,
+              // se a página voltar do bfcache (`pageshow` ou próxima interação),
+              // quem segura a referência reabra e o próximo `init()` abra uma
+              // conexão nova.
+              instanciaDestaConexao._fechada = true;
+              if (_instance === instanciaDestaConexao) {
                 _instance = null;
                 _initPromise = null;
               }
             };
-            window.addEventListener("beforeunload", cleanClose);
+            const removerPageHide = () => {
+              if (typeof window !== "undefined") {
+                window.removeEventListener("pagehide", cleanClose);
+              }
+              if (instanciaDestaConexao._limparPageHide === removerPageHide) {
+                instanciaDestaConexao._limparPageHide = null;
+              }
+            };
+            instanciaDestaConexao._limparPageHide = removerPageHide;
+            window.addEventListener("pagehide", cleanClose);
           }
 
-          instanciaDestaConexao = new DataVault(db);
           _instance = instanciaDestaConexao;
           console.log(
             "[DataVault] Ready (v%s, stores: %s)",
@@ -243,6 +259,8 @@ export class DataVault {
    */
   static destroy(): void {
     if (_instance) {
+      _instance._limparPageHide?.();
+      _instance._fechada = true;
       _instance.db.close();
       _instance = null;
       _initPromise = null;
