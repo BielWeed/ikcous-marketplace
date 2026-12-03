@@ -417,4 +417,114 @@ describe("CartView — Finalizar relê preço e estoque antes de abrir o checkou
     expect(renovar).toHaveBeenCalledTimes(1);
     expect(onNavigate).not.toHaveBeenCalled();
   });
+
+  function aba(id: "tab-cart" | "tab-orders"): HTMLButtonElement {
+    const el = document.getElementById(id);
+    if (!el) throw new Error(`aba "#${id}" não encontrada`);
+    return el as HTMLButtonElement;
+  }
+
+  it("(a) clicar Finalizar -> #tab-orders (isActive=true) -> releitura termina sem navegar para checkout", async () => {
+    const terminar = releituraManual();
+    await montar(true);
+
+    await tocar(BOTOES.resumo);
+    expect(renovar).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      aba("tab-orders").click();
+      await Promise.resolve();
+    });
+    onNavigate.mockClear();
+
+    await act(async () => {
+      terminar();
+      await Promise.resolve();
+    });
+    await escoar();
+
+    expect(onNavigate).not.toHaveBeenCalledWith("checkout");
+    expect(onNavigate).not.toHaveBeenCalled();
+  });
+
+  it("(b) volta rápida #tab-orders -> #tab-cart antes da promessa resolver libera o botão e a promessa velha NÃO navega para checkout", async () => {
+    const terminar = releituraManual();
+    await montar(true);
+
+    await tocar(BOTOES.barra);
+    expect(
+      botao("Conferindo preços e estoque…").getAttribute("aria-busy"),
+    ).toBe("true");
+
+    await act(async () => {
+      aba("tab-orders").click();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      aba("tab-cart").click();
+      await Promise.resolve();
+    });
+    onNavigate.mockClear();
+
+    // O botão voltou ao estado livre imediatamente ao retornar para #tab-cart.
+    const finalizar = botao(BOTOES.barra);
+    expect(finalizar.getAttribute("aria-busy")).not.toBe("true");
+    expect(finalizar.textContent?.trim()).toBe(BOTOES.barra);
+
+    // Promessa #1 (anterior à saída para #tab-orders) resolve agora: é ignorada.
+    await act(async () => {
+      terminar();
+      await Promise.resolve();
+    });
+    await escoar();
+
+    expect(onNavigate).not.toHaveBeenCalledWith("checkout");
+  });
+
+  it("(c) nova tentativa após volta rápida ignora promessa #1 e só navega na #2", async () => {
+    const resolvers: Array<() => void> = [];
+    renovar.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          resolvers.push(resolve);
+        }),
+    );
+    await montar(true);
+
+    // Tentativa #1 -> vai para #tab-orders -> volta para #tab-cart.
+    await tocar(BOTOES.barra);
+    await act(async () => {
+      aba("tab-orders").click();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      aba("tab-cart").click();
+      await Promise.resolve();
+    });
+    onNavigate.mockClear();
+
+    // Tentativa #2 após volta rápida.
+    await tocar(BOTOES.barra);
+    expect(renovar).toHaveBeenCalledTimes(2);
+    expect(resolvers).toHaveLength(2);
+
+    // Promessa #1 resolve primeiro: NÃO pode navegar para checkout.
+    await act(async () => {
+      resolvers[0]();
+      await Promise.resolve();
+    });
+    await escoar();
+    expect(onNavigate).not.toHaveBeenCalledWith("checkout");
+    expect(
+      botao("Conferindo preços e estoque…").getAttribute("aria-busy"),
+    ).toBe("true");
+
+    // Promessa #2 resolve: agora sim navega uma única vez para checkout.
+    await act(async () => {
+      resolvers[1]();
+      await Promise.resolve();
+    });
+    await escoar();
+    expect(onNavigate).toHaveBeenCalledExactlyOnceWith("checkout");
+  });
 });
