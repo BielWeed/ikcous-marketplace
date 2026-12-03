@@ -61,8 +61,8 @@ vi.mock("@/components/ui/alert-dialog", () => ({
     open?: boolean;
     children: ReactNode;
   }) => (open === false ? null : <div>{children}</div>),
-  // `DesfazerRecebimento` (que a ficha monta depois do "Recebi") usa o
-  // AlertDialog sem `open` (não controlado): aqui ele fica sempre aberto.
+  // `DesfazerRecebimento` (que a ficha monta depois do "Recebi") controla
+  // `open` a partir do clique no botão "Desfazer".
   AlertDialogTrigger: ({ children }: { children: ReactNode }) => (
     <>{children}</>
   ),
@@ -289,6 +289,7 @@ describe("AdminOrdersView — Recebi na ficha aberta por link", () => {
     await marcarComoRecebido();
     expect(hospedeiro.textContent).toContain("Recebido na entrega");
 
+    await act(async () => botao("Desfazer")?.click());
     await act(async () => botao("Desfazer recebimento")?.click());
     await assentar();
 
