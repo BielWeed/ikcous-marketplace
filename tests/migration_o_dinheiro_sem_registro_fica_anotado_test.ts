@@ -402,7 +402,7 @@ Deno.test("252a/252b: rol fechado (6 e 4 linhas) igual aos rotulos do SQL, UM st
   assertEquals(hashes, [MD5_FN], "252a: o md5 da unica funcao desta migration");
 });
 
-Deno.test("lote de UMA migration em provasDeObjetos (252a depois, 252b antes) por ultimo, menu do conferir-banco-da-loja, os dois caminhos do rpc-ci, portao de rol fechado, a prova viva no job do dinheiro e o mapa do db-apply", async () => {
+Deno.test("lote de UMA migration em provasDeObjetos (252a depois, 252b antes) depois do lote da 20261700000000, menu do conferir-banco-da-loja, os dois caminhos do rpc-ci, portao de rol fechado, a prova viva no job do dinheiro e o mapa do db-apply", async () => {
   const canais = JSON.parse(
     await Deno.readTextFile(`${RAIZ}/scripts/frota/canais-de-backend.json`),
   );
@@ -420,10 +420,14 @@ Deno.test("lote de UMA migration em provasDeObjetos (252a depois, 252b antes) po
       !("aplicarSozinho" in lotes[0]),
     "apply normal: nada de marca de apply sozinho nem de ledger",
   );
-  assertEquals(
-    canais.provasDeObjetos.at(-1).consulta,
-    A252,
-    "anexado por ultimo (depois do lote da 20261700000000)",
+  const i251 = canais.provasDeObjetos.findIndex(
+    (l) =>
+      l.consulta === "251a-conferir-o-comprovante-aguenta-o-dia-forte-aplicado",
+  );
+  const i252 = canais.provasDeObjetos.findIndex((l) => l.consulta === A252);
+  assert(
+    i251 >= 0 && i252 > i251,
+    "anexado depois do lote da 20261700000000",
   );
   const { CONSULTAS_DE_ROL_FECHADO } = await import(
     new URL("../scripts/frota/publicar-release.mjs", import.meta.url).href
