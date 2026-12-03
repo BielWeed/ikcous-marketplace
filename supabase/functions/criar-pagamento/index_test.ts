@@ -15054,3 +15054,43 @@ for (const [rotulo, corpoBruto] of [
     assertEquals(chamadasDeRede, 0);
   });
 }
+
+Deno.test("hardening: criação de cartão com 302 não segue redirect (redirect: 'manual') e preserva sentinela na vaga", async () => {
+  Deno.env.set("MP_ACCESS_TOKEN", "token-de-teste");
+  Deno.env.set("MP_CHAVES_ENCRYPTION_KEY", CHAVE_CIFRA_TESTE);
+  Deno.env.delete("MP_SANDBOX_PAYER_EMAIL");
+  const db = bancoComEstado(pedidoBase({ user_id: DONO_LOGADO, tentativas_de_pagamento: 0 }));
+  let initRecebido: RequestInit | undefined;
+  let chamadasPost = 0;
+  const fetch302: typeof fetch = (url, init) => {
+    if (init?.method === "POST" && String(url).endsWith("/v1/orders")) {
+      chamadasPost++;
+      initRecebido = init;
+      return Promise.resolve(
+        new Response("", {
+          status: 302,
+          headers: { Location: "https://externo.invalid/roubar-token" },
+        }),
+      );
+    }
+    return Promise.resolve(new Response("{}", { status: 404 }));
+  };
+
+  const r = await emSilencio(() =>
+    handler(
+      requisicao(corpoCartao({ token: TOKEN_CARTAO }), montarToken(DONO_LOGADO)),
+      { supabase: db, fetchImpl: fetch302, alertarAdminCartaoOrfao: async () => {} },
+    )
+  );
+  const corpo = await r.json();
+
+  assertEquals(chamadasPost, 1);
+  assertEquals(initRecebido?.redirect, "manual");
+  assertEquals(r.status, 502);
+  assertEquals(corpo.cartaoEmAnalise, true);
+  assertEquals(
+    db.linha.gateway_payment_id?.startsWith("verificando:"),
+    true,
+    `302 na criação de cartão deve preservar o sentinela na vaga, veio: ${String(db.linha.gateway_payment_id)}`,
+  );
+});

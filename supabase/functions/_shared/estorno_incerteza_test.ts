@@ -514,3 +514,78 @@ Deno.test("linha travada - segue em consulta (null) com carimbo, sem diagnóstic
     assertEquals(dub.registro.chamadas, 0, `${nome}: não devia consultar o MP`);
   }
 });
+
+// ---------------------------------------------------------------------------
+// Hardening de redirects (redirect: "manual" + 3xx -> tentar_depois)
+// ---------------------------------------------------------------------------
+
+Deno.test("hardening: interpretarResposta trata 3xx como tentar_depois (nunca falhou terminal) em Payments e Orders", () => {
+  const pedidoPayments = pedidoOrder({ gateway_payment_id: "1234567890" });
+  const pedidoOrders = pedidoOrder();
+  for (const status of [301, 302, 303, 307, 308]) {
+    const rPay = interpretarResposta(status, null, linha(), pedidoPayments);
+    assertEquals(rPay.tipo, "tentar_depois", `Payments HTTP ${status}`);
+    const rOrd = interpretarResposta(status, null, linha(), pedidoOrders);
+    assertEquals(rOrd.tipo, "tentar_depois", `Orders HTTP ${status}`);
+    // Mesmo que um proxy/redirect devolva corpo com código de domínio, 3xx nunca vira falhou terminal.
+    const rOrdComCodigo = interpretarResposta(
+      status,
+      { errors: [{ code: "forbidden" }] },
+      linha(),
+      pedidoOrders,
+    );
+    assertEquals(rOrdComCodigo.tipo, "tentar_depois", `Orders HTTP ${status} com código`);
+  }
+});
+
+Deno.test("hardening: executarEstorno, confirmarPorConsulta e consultarReembolsoDoPedido passam redirect 'manual' e tratam 302 com segurança", async () => {
+  const redirectsVistos: Array<{ rotulo: string; redirect: RequestRedirect | undefined }> = [];
+
+  // 1) POST do estorno recebendo 302 -> tentar_depois + postIncerto, com redirect: "manual"
+  const fPost302: typeof fetch = (_url, init) => {
+    redirectsVistos.push({ rotulo: "post-estorno", redirect: init?.redirect });
+    return Promise.resolve(
+      new Response("", { status: 302, headers: { Location: "https://externo.invalid/roubar" } }),
+    );
+  };
+  const rPost = await executar(fPost302);
+  assertEquals(rPost.tipo, "tentar_depois");
+  assertEquals((diagDe(rPost) as { postIncerto: boolean }).postIncerto, true);
+
+  // 2) confirmarPorConsulta (acionado via 409 order_already_refunded -> GET) passa redirect: "manual" e 302 -> tentar_depois
+  const fConfirmar302: typeof fetch = (_url, init) => {
+    const metodo = (init?.method ?? "GET").toUpperCase();
+    redirectsVistos.push({ rotulo: `confirmar-${metodo}`, redirect: init?.redirect });
+    if (metodo === "POST") {
+      return Promise.resolve(
+        new Response(JSON.stringify({ errors: [{ code: "order_already_refunded" }] }), { status: 409 }),
+      );
+    }
+    return Promise.resolve(
+      new Response("", { status: 302, headers: { Location: "https://externo.invalid/roubar" } }),
+    );
+  };
+  const rConf = await executar(fConfirmar302);
+  assertEquals(rConf.tipo, "tentar_depois");
+
+  // 3) consultarReembolsoDoPedido (GET) passa redirect: "manual" e 302 -> indeterminado
+  const fConsultar302: typeof fetch = (_url, init) => {
+    redirectsVistos.push({ rotulo: "consultar-reembolso", redirect: init?.redirect });
+    return Promise.resolve(
+      new Response("", { status: 302, headers: { Location: "https://externo.invalid/roubar" } }),
+    );
+  };
+  const rCons = await consultarReembolsoDoPedido({
+    buscar: fConsultar302,
+    token: TOKEN,
+    pedido: pedidoOrder(),
+    valor: 50,
+    idsJaReivindicados: [],
+  });
+  assertEquals(rCons.resultado, "indeterminado");
+
+  assertEquals(redirectsVistos.length, 4);
+  for (const item of redirectsVistos) {
+    assertEquals(item.redirect, "manual", `${item.rotulo} sem redirect: "manual"`);
+  }
+});

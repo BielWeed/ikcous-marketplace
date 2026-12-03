@@ -800,7 +800,7 @@ function interpretarPayments(
     };
   }
 
-  if (status === 429 || status === 408 || status >= 500) {
+  if ((status >= 300 && status < 400) || status === 429 || status === 408 || status >= 500) {
     return {
       tipo: "tentar_depois",
       motivo: "o Mercado Pago está ocupado ou instável agora",
@@ -896,6 +896,13 @@ function interpretarOrders(
   linha: LinhaEstorno,
   idsJaReivindicados: string[] = [],
 ): ResultadoEstorno {
+  if (status >= 300 && status < 400) {
+    return {
+      tipo: "tentar_depois",
+      motivo: "o Mercado Pago está ocupado ou instável agora",
+    };
+  }
+
   const c = comoObjeto(corpo);
   const codigo = acharCodigo(corpo);
 
@@ -1008,6 +1015,8 @@ function interpretarOrders(
     };
   }
 
+  // 3xx já retornou tentar_depois no início de interpretarOrders (antes do
+  // switch de códigos, para nenhum redirect forjado virar falhou terminal).
   if (status === 429 || status === 408 || status >= 500) {
     return {
       tipo: "tentar_depois",
@@ -1537,6 +1546,7 @@ export async function confirmarPorConsulta(args: {
     resposta = await buscar(url, {
       method: "GET",
       headers: { Authorization: `Bearer ${token}` },
+      redirect: "manual",
     });
   } catch (err) {
     // M2 do laudo: falha de rede some em silêncio sem log — o padrão da
@@ -1630,7 +1640,11 @@ export async function consultarReembolsoDoPedido(args: {
 
   let corpo: Record<string, unknown>;
   try {
-    const resposta = await buscar(url, { method: "GET", headers: { Authorization: `Bearer ${token}` } });
+    const resposta = await buscar(url, {
+      method: "GET",
+      headers: { Authorization: `Bearer ${token}` },
+      redirect: "manual",
+    });
     if (resposta.status !== 200) {
       console.error("estorno: consulta do reembolso recusada", resposta.status);
       return indeterminado("o Mercado Pago não respondeu a consulta");
@@ -2256,6 +2270,7 @@ export async function executarEstorno(args: {
       method: "POST",
       headers: { ...req.headers, Authorization: `Bearer ${token}` },
       body: JSON.stringify(req.body),
+      redirect: "manual",
     });
   } catch (err) {
     // M2 do laudo: sem log, falha de rede some — o padrão da casa

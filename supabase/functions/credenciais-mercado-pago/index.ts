@@ -591,6 +591,7 @@ async function executarTesteDeConexao(
     try {
         const resposta = await buscar(`${BASE_URL_PADRAO}/users/me`, {
             headers: { Authorization: `Bearer ${token}` },
+            redirect: "manual",
         }, tempoMs);
         if (resposta.status === 200) {
             // 200 com corpo que NÃO é JSON (proxy, página de erro, corpo

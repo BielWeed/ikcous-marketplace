@@ -677,3 +677,157 @@ Deno.test("o log não traz telefone, nome, chave nem o retorno da Evolution, em 
   assertEquals(tudo.includes(CHAVE_DA_EVOLUTION), false, tudo);
   assertEquals(tudo.includes("Bad Request"), false, tudo);
 });
+
+// ---------------------------------------------------------------------------
+// Hardening: redirect 'manual', timeout (10 s) com AbortController e escape de instancia
+// ---------------------------------------------------------------------------
+
+Deno.test("hardening: envia redirect 'manual', signal AbortSignal e trata 302 como 502 sem seguir", async () => {
+  let initRecebido: RequestInit | undefined;
+  let chamadas = 0;
+  const fetch302: typeof fetch = (_url, init) => {
+    chamadas++;
+    initRecebido = init;
+    return Promise.resolve(
+      new Response("", {
+        status: 302,
+        headers: { Location: "https://externo.invalid/roubar-apikey" },
+      }),
+    );
+  };
+
+  const res = await processar(
+    requisicao(`Bearer ${CHAVE_DE_SERVICO}`, { order_id: ID_REAL }),
+    {
+      supabase: bancoFalso(),
+      chavesDeServico: [CHAVE_DE_SERVICO],
+      fetchImpl: fetch302,
+      configDaEvolution: configInjetada,
+    },
+  );
+  const corpo = await res.json();
+
+  assertEquals(chamadas, 1);
+  assertEquals(initRecebido?.redirect, "manual");
+  assertEquals(initRecebido?.signal instanceof AbortSignal, true);
+  assertEquals(res.status, 502);
+  assertEquals(corpo.success, false);
+});
+
+Deno.test("hardening: escapa config.instancia com encodeURIComponent na URL da Evolution", async () => {
+  const { chamadas, fetchImpl } = evolutionFalsa();
+  const instanciaMaliciosa = "loja/../../admin?x=1#frag";
+
+  const res = await processar(
+    requisicao(`Bearer ${CHAVE_DE_SERVICO}`, { order_id: ID_REAL }),
+    {
+      supabase: bancoFalso(),
+      chavesDeServico: [CHAVE_DE_SERVICO],
+      fetchImpl,
+      configDaEvolution: () =>
+        Promise.resolve({
+          url: URL_DA_EVOLUTION,
+          chave: CHAVE_DA_EVOLUTION,
+          instancia: instanciaMaliciosa,
+        }),
+    },
+  );
+
+  assertEquals(res.status, 200);
+  assertEquals(chamadas.length, 1);
+  assertEquals(
+    chamadas[0].url,
+    `${URL_DA_EVOLUTION}/message/sendText/${encodeURIComponent(instanciaMaliciosa)}`,
+  );
+});
+
+Deno.test("hardening: timeout de 10 s com AbortController cobre fetchImpl e response.text(), limpa timer no finally e loga AbortError", async () => {
+  const setTimeoutReal = globalThis.setTimeout.bind(globalThis);
+  const clearTimeoutReal = globalThis.clearTimeout.bind(globalThis);
+  const PENDURADO = Symbol("pendurado");
+  const comPrazo = async <T>(p: Promise<T>, ms = 400): Promise<T | typeof PENDURADO> => {
+    let id: ReturnType<typeof setTimeout> | undefined;
+    const t = new Promise<typeof PENDURADO>((resolve) => {
+      id = setTimeoutReal(() => resolve(PENDURADO), ms);
+    });
+    try {
+      return await Promise.race([p, t]);
+    } finally {
+      clearTimeoutReal(id);
+    }
+  };
+
+  const pedidos: Array<{ id: unknown; ms: number }> = [];
+  const limpos = new Set<unknown>();
+  const logsErro: string[] = [];
+  const originalError = console.error;
+  console.error = (...args: unknown[]) => void logsErro.push(args.map(String).join(" "));
+  globalThis.setTimeout = ((fn: any, ms?: number, ...resto: any[]) => {
+    const pedido = Number(ms ?? 0);
+    const id = setTimeoutReal(fn, pedido >= 5000 ? 25 : pedido, ...resto);
+    if (pedido >= 5000) pedidos.push({ id, ms: pedido });
+    return id;
+  }) as any;
+  globalThis.clearTimeout = ((id: any) => {
+    limpos.add(id);
+    return clearTimeoutReal(id);
+  }) as any;
+
+  try {
+    // 1) fetchImpl pendurado: só termina quando o signal aborta
+    let sinalFetch: AbortSignal | undefined;
+    const fetchPendurado: typeof fetch = (_url, init) => {
+      sinalFetch = init?.signal ?? undefined;
+      return new Promise((_, reject) => {
+        if (!sinalFetch) return;
+        if (sinalFetch.aborted) return reject(sinalFetch.reason);
+        sinalFetch.addEventListener("abort", () => reject(sinalFetch!.reason), { once: true });
+      });
+    };
+    const r1 = await comPrazo(
+      processar(requisicao(`Bearer ${CHAVE_DE_SERVICO}`, { order_id: ID_REAL }), {
+        supabase: bancoFalso(),
+        chavesDeServico: [CHAVE_DE_SERVICO],
+        fetchImpl: fetchPendurado,
+        configDaEvolution: configInjetada,
+      }),
+    );
+    assertEquals(r1 !== PENDURADO, true, "fetchImpl pendurado não foi abortado pelo timeout");
+    assertEquals((r1 as Response).status, 500);
+    assertEquals(sinalFetch?.aborted, true);
+
+    // 2) response.text() pendurado depois de cabeçalhos 200
+    let sinalCorpo: AbortSignal | undefined;
+    const fetchCorpoPendurado: typeof fetch = (_url, init) => {
+      sinalCorpo = init?.signal ?? undefined;
+      const stream = new ReadableStream({
+        start(ctrl) {
+          if (!sinalCorpo) return;
+          if (sinalCorpo.aborted) return ctrl.error(sinalCorpo.reason);
+          sinalCorpo.addEventListener("abort", () => ctrl.error(sinalCorpo!.reason), { once: true });
+        },
+      });
+      return Promise.resolve(new Response(stream, { status: 200 }));
+    };
+    const r2 = await comPrazo(
+      processar(requisicao(`Bearer ${CHAVE_DE_SERVICO}`, { order_id: ID_REAL }), {
+        supabase: bancoFalso(),
+        chavesDeServico: [CHAVE_DE_SERVICO],
+        fetchImpl: fetchCorpoPendurado,
+        configDaEvolution: configInjetada,
+      }),
+    );
+    assertEquals(r2 !== PENDURADO, true, "response.text() pendurado não foi abortado pelo timeout");
+    assertEquals((r2 as Response).status, 500);
+    assertEquals(sinalCorpo?.aborted, true);
+
+    // 3) Timer pedido = 10 000 ms em ambas e limpo no finally
+    assertEquals(pedidos.map((p) => p.ms), [10000, 10000]);
+    for (const p of pedidos) assertEquals(limpos.has(p.id), true, "clearTimeout não foi chamado");
+    assertEquals(logsErro.every((l) => l.includes("AbortError")), true, logsErro.join("\n"));
+  } finally {
+    globalThis.setTimeout = setTimeoutReal;
+    globalThis.clearTimeout = clearTimeoutReal;
+    console.error = originalError;
+  }
+});
