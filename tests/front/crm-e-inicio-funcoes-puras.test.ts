@@ -769,6 +769,15 @@ describe("segmentos RFM e WhatsApp", () => {
     );
   });
 
+  it("mensagemDoSegmento remove surrogate órfão da loja e garante encodeURIComponent seguro", () => {
+    const mensagem = mensagemDoSegmento("novos", {
+      nome: "Ana\uD83D",
+      loja: "Loja \uD83D🎉\uDC00",
+    });
+    expect(() => encodeURIComponent(mensagem)).not.toThrow();
+    expect(mensagem).toMatch(/^Oi, Ana! Aqui é da Loja 🎉\./);
+  });
+
   it("o texto usa o primeiro nome e a loja, e nunca promete desconto que não existe", () => {
     expect(
       mensagemDoSegmento("novos", { nome: "Ana Maria Souza", loja: "Loja X" }),

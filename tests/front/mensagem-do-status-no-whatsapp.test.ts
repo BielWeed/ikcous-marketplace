@@ -351,5 +351,24 @@ describe("mensagemDoStatusNoWhatsapp", () => {
       expect(() => encodeURIComponent(mensagem)).not.toThrow();
       expect(mensagem).toContain("Horário: Seg a sex 9h–18h 👋\n");
     });
+
+    it("código de rastreio com surrogate órfão não lança URIError e monta o link válido", () => {
+      const mensagem = mensagemDoStatusNoWhatsapp({
+        ...base,
+        codigoDeRastreio: "AB123456789BR\uD83D",
+      });
+      expect(() => encodeURIComponent(mensagem)).not.toThrow();
+      expect(mensagem).toContain("Código de rastreio: AB123456789BR\n");
+      expect(mensagem).toContain(
+        "Acompanhe a entrega: https://www.melhorrastreio.com.br/rastreio/AB123456789BR\n",
+      );
+
+      const soOrfao = mensagemDoStatusNoWhatsapp({
+        ...base,
+        codigoDeRastreio: "\uD83D",
+      });
+      expect(() => encodeURIComponent(soOrfao)).not.toThrow();
+      expect(soOrfao).toBe(mensagemDoStatusNoWhatsapp(base));
+    });
   });
 });

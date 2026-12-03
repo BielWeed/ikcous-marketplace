@@ -104,7 +104,9 @@ export function mensagemDoStatusNoWhatsapp({
   enderecoDeRetirada,
   horarioDeAtendimento,
 }: DadosDaMensagem): string {
-  const codigo = normalizarCodigoDeRastreio(codigoDeRastreio ?? "");
+  const codigo = normalizarCodigoDeRastreio(
+    removerSurrogatesOrfaos(codigoDeRastreio ?? ""),
+  );
   const link =
     status === "shipping" && !retiradaNaLoja
       ? linkDeRastreioDeCodigoValido(codigo)

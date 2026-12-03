@@ -636,9 +636,10 @@ export function mensagemDoSegmento(
   }: { nome: string | null; loja: string; valorEmAberto?: number | null },
 ): string {
   const quem = primeiroNome(nome);
+  const lojaLimpa = removerSurrogatesOrfaos(loja);
   const oi = quem
-    ? `Oi, ${quem}! Aqui é da ${loja}.`
-    : `Oi! Aqui é da ${loja}.`;
+    ? `Oi, ${quem}! Aqui é da ${lojaLimpa}.`
+    : `Oi! Aqui é da ${lojaLimpa}.`;
   switch (segmento) {
     case "campeoes":
     case "leais":
