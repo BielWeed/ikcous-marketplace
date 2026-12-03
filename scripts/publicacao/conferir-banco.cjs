@@ -4307,6 +4307,24 @@ const ROL_DA_261B = [
   "a base que o pre-voo exige: marketplace_orders e questions com as colunas e tipos lidos",
 ];
 
+// Lote 262 (20261709000000, Escala 300 — T48-01: encapsula auth.uid() em (SELECT auth.uid()) na policy RLS
+// order_refunds_cliente_le via ALTER POLICY sem DROP POLICY). Somente catalogo, sem leitura de linha nem ledger.
+// A 262a confere a policy encapsulada e zero policies em public com auth.uid() nu (5 linhas); a 262b confere o estado vigente pre-1709 (5 linhas).
+const ROL_DA_262A = [
+  "controle: catalogo publico visivel",
+  "public.order_refunds: tabela com RLS ligada e sem FORCE",
+  "order_refunds_cliente_le: SELECT permissiva para authenticated com WITH CHECK nulo",
+  "order_refunds_cliente_le: USING encapsula (SELECT auth.uid()) (InitPlan da 20261709000000)",
+  "schema public: zero policies RLS vivas com auth.uid() nu fora de subselect",
+];
+const ROL_DA_262B = [
+  "controle: catalogo publico visivel",
+  "public.order_refunds: tabela com RLS ligada, sem FORCE e colunas do pre-voo",
+  "order_refunds_cliente_le: existe como SELECT permissiva para authenticated e WITH CHECK nulo",
+  "order_refunds_cliente_le: USING no estado vigente anterior a 20261709000000 (auth.uid() nu, ainda nao aplicada)",
+  "order_refunds: exatamente as duas policies conhecidas (order_refunds_admin_all e order_refunds_cliente_le)",
+];
+
 const ROL_FECHADO_POR_CONSULTA = {
   "234a-conferir-visitante-sem-confirmacao-vence-aplicado": ROL_DA_234,
   "234b-antes-visitante-sem-confirmacao-vence-base-vigente": ROL_DA_234,
@@ -4390,6 +4408,8 @@ const ROL_FECHADO_POR_CONSULTA = {
   "260b-antes-indices-banco-grande-ausente": ROL_DA_260B,
   "261a-conferir-indices-banco-grande-fase2-aplicado": ROL_DA_261A,
   "261b-antes-indices-banco-grande-fase2-ausente": ROL_DA_261B,
+  "262a-conferir-order-refunds-rls-initplan-aplicado": ROL_DA_262A,
+  "262b-antes-order-refunds-rls-initplan-base-vigente": ROL_DA_262B,
   "230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado": ROL_DA_230,
   "230b-antes-o-estorno-concluido-avisa-a-cliente-base-vigente": ROL_DA_230,
   "232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado":

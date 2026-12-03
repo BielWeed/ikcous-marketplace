@@ -4215,6 +4215,7 @@ Deno.test("lote 20261203000000 — o canais-de-backend.json real o declara como 
     "258a-conferir-analise-por-categoria-filtra-pedidos-antes-aplicado",
     "260a-conferir-indices-banco-grande-aplicado",
     "261a-conferir-indices-banco-grande-fase2-aplicado",
+    "262a-conferir-order-refunds-rls-initplan-aplicado",
     // 156a (20261404000000) fica de fora de proposito: a 404 esta em migrationsForaDaRelease
     // e nao tem lote no canais; a consulta segue no menu para quando ela for aplicada a parte.
   ]);
