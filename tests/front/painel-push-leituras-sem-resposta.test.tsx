@@ -158,7 +158,7 @@ it("produtos sem resposta liberam o destino e oferecem nova tentativa após 20 s
 
 it("nome sem resposta deixa de dizer Carregando após 20 s", async () => {
   h.perfil.mockReturnValue(new Promise(() => {}));
-  await montar("cliente-1");
+  await montar("00000000-0000-4000-8000-000000000001");
   expect(tela.textContent).toContain("Cliente: Carregando...");
   await passar();
   expect(tela.textContent).not.toContain("Cliente: Carregando...");

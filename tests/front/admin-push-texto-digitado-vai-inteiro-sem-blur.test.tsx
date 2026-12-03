@@ -105,6 +105,8 @@ vi.mock("@/lib/supabase", () => ({
   },
 }));
 
+const CLIENTE_ID = "00000000-0000-4000-8000-000000000001";
+
 describe("Avisar clientes — o que está na tela é o que sai, sem depender de blur", () => {
   let raiz: Root;
   let hospedeiro: HTMLDivElement;
@@ -115,7 +117,7 @@ describe("Avisar clientes — o que está na tela é o que sai, sem depender de 
     buscarAlvos.mockResolvedValue({
       data: [
         {
-          user_id: "cliente-1",
+          user_id: CLIENTE_ID,
           endpoint: "https://push.example/1",
           p256dh: "p1",
           auth: "a1",
@@ -179,7 +181,7 @@ describe("Avisar clientes — o que está na tela é o que sai, sem depender de 
     const { AdminPushView } = await import("@/views/admin/AdminPushView");
     await act(async () => {
       raiz.render(
-        <AdminPushView onNavigate={vi.fn()} targetUserId="cliente-1" />,
+        <AdminPushView onNavigate={vi.fn()} targetUserId={CLIENTE_ID} />,
       );
     });
     const modelo = [...hospedeiro.querySelectorAll("button")].find((b) =>

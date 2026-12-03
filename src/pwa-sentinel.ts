@@ -20,6 +20,8 @@ import { gravaMotivoDeRecarga } from "@/lib/motivo-de-recarga";
 import {
   assumirServiceWorkerNovoERecarregar,
   pedirRecargaSubordinada,
+  podePedirRecargaSubordinada,
+  verificarRedeDeVerdade,
 } from "@/lib/recuperacao-chunk";
 
 /** Prazo para o waiting pronto assumir antes de recorrer ao desregistro.
@@ -33,18 +35,58 @@ export async function recuperarPulsoPerdido(
 ): Promise<void> {
   // Não ativa nem desregistra o worker durante uma gravação sensível.
   if (!momentoSeguroAgora()) return;
-  if (!pedirRecargaSubordinada()) {
+  // Checagem somente-leitura: evita sondar a rede ou tocar no SW quando a
+  // janela/teto compartilhado já está fechado, SEM queimar orçamento offline.
+  if (!podePedirRecargaSubordinada()) {
     console.warn(
       "[PWA Sentinel] Recuperação recente já engajada pela chave única; sentinel não intervém agora.",
     );
     return;
   }
 
+  // Com waiting pronto, reservamos a tentativa na chave única antes de enviar
+  // SKIP_WAITING (check-and-set síncrono contra corrida com ChunkLoadError).
+  // Sem waiting, NÃO consumimos orçamento antes de provar a rede: ticks
+  // offline repetidos não podem esgotar a versão.
+  let reservado = false;
+  if (registros.some((registro) => Boolean(registro?.waiting))) {
+    if (!pedirRecargaSubordinada()) {
+      console.warn(
+        "[PWA Sentinel] Recuperação recente já engajada pela chave única; sentinel não intervém agora.",
+      );
+      return;
+    }
+    reservado = true;
+  }
+
   const assumiu = await assumirServiceWorkerNovoERecarregar({
     motivo: "recuperacao-sentinela",
     prazoMs: PRAZO_ASSUMIR_SW_MS,
   });
-  if (assumiu) return;
+  if (assumiu) {
+    if (!reservado) pedirRecargaSubordinada();
+    return;
+  }
+  if (!momentoSeguroAgora()) return;
+
+  // Nunca desregistrar o SW sem rede verificada por conteúdo (/version.json):
+  // offline ou em portal cativo, destruir o SW derruba o modo offline e joga
+  // a cliente na tela de erro do navegador (mesmo invariante da issue #92).
+  if (!(await verificarRedeDeVerdade())) {
+    console.warn(
+      "[PWA Sentinel] Rede não verificada; preservando o Service Worker offline.",
+    );
+    return;
+  }
+  // A sonda de rede pode ter atravessado o início de uma operação sensível ou
+  // outro canal (ChunkLoadError) pode ter engajado a chave única no intervalo.
+  if (!momentoSeguroAgora()) return;
+  if (!reservado && !pedirRecargaSubordinada()) {
+    console.warn(
+      "[PWA Sentinel] Recuperação recente já engajada pela chave única; sentinel não intervém agora.",
+    );
+    return;
+  }
 
   for (const registro of registros) {
     // A consulta do waiting e cada desregistro podem ter atravessado uma RPC.

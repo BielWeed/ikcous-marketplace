@@ -498,7 +498,9 @@ describe("AdminPushView — corridas, throttle ao voltar e abort de produtos", (
       estado.alcanceFila = alcanceResolvers;
       estado.produtosModo = "pendurado";
 
-      await abrirTela({ targetUserId: "cliente-alvo" });
+      await abrirTela({
+        targetUserId: "00000000-0000-4000-8000-000000000002",
+      });
 
       expect(estado.produtosChamadas).toHaveLength(1);
       expect(historicoResolvers).toHaveLength(1);
@@ -611,7 +613,10 @@ describe("AdminPushView — corridas, throttle ao voltar e abort de produtos", (
       estado.targetsFila = alvosResolvers;
       estado.aparelhosPadrao = 0;
 
-      await abrirTela({ onNavigate, targetUserId: "cliente-1" });
+      await abrirTela({
+        onNavigate,
+        targetUserId: "00000000-0000-4000-8000-000000000001",
+      });
       await preencherMensagem();
 
       const botaoMudar = botaoPorTexto("Mudar para todos os clientes")!;

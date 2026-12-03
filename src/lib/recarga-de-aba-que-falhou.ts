@@ -27,6 +27,7 @@
  *     mais não conserta (e o laço seria pior); a tela pede para fechar e
  *     abrir o app, sem prometer rede.
  */
+import { haOperacaoSensivel } from "@/lib/atualizacao/operacao-sensivel";
 import { gravaMotivoDeRecarga } from "@/lib/motivo-de-recarga";
 import {
   recuperarPorCicloDoSW,
@@ -105,12 +106,25 @@ export async function tentarDeNovoAbaQueNaoBaixou(
   const temRede = await verificarRedeDeVerdade();
   if (signal?.aborted) return "pagina-ficou";
   if (!temRede) return "sem-rede";
+  // Operação sensível em voo (envio de pedido/pagamento, gravação, upload)
+  // não pode ser interrompida pela recarga — nem consome a guarda de laço.
+  if (haOperacaoSensivel()) return "pagina-ficou";
   if (!reservarRecargaDeAbaQueFalhou()) return "esgotado";
-  const assumiu = await recuperarPorCicloDoSW(signal);
+  // A própria aba falhou ao montar e a cliente pediu explicitamente "Tentar de
+  // novo": ignora o veto passivo de tela (TELAS_DE_COMPRA / PIX pendente), mas
+  // preserva 100% `haOperacaoSensivel()`.
+  const assumiu = await recuperarPorCicloDoSW(signal, {
+    ignorarVetoDeTela: true,
+  });
   if (signal?.aborted) return "pagina-ficou";
   if (!assumiu) {
+    // Se uma operação sensível começou durante o ciclo do SW, não recarrega e
+    // destrava o botão imediatamente (sem esperar PRAZO_DA_PAGINA_SAIR_MS).
+    if (haOperacaoSensivel()) return "pagina-ficou";
     gravaMotivoDeRecarga("recuperacao-erro-modulo");
     window.location.reload();
+  } else if (haOperacaoSensivel()) {
+    return "pagina-ficou";
   }
   await new Promise<void>((resolve) =>
     setTimeout(resolve, PRAZO_DA_PAGINA_SAIR_MS),

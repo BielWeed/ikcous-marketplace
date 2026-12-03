@@ -8,7 +8,10 @@ const B = "0.0.0-compat-b";
 const LEGADO = "pwa_chunk_recovery";
 const NOVO_A = `${LEGADO}:${A}`;
 const NOVO_B = `${LEGADO}:${B}`;
-type Modulo = typeof import("@/lib/recuperacao-chunk");
+type Modulo = Pick<
+  typeof import("@/lib/recuperacao-chunk"),
+  "reportarErroChunk" | "pedirRecargaSubordinada"
+>;
 type Canal = "R" | "S";
 let mapa: Map<string, string>;
 let falhaGet: string | undefined;

@@ -38,6 +38,8 @@
  * fallback offline do sw.ts vira 503 "Loja em manutenção" — violação do
  * aceite 7), localStorage (a lista branca já protege o que importa).
  */
+import { haOperacaoSensivel } from "@/lib/atualizacao/operacao-sensivel";
+import { marcarRecargaPendente } from "@/lib/atualizacao/recarga-pendente";
 import {
   momentoSeguroAgora,
   recarregarSeSeguro,
@@ -110,6 +112,34 @@ export type ResultadoDaRecuperacao =
   | "purgou"
   | "sem-rede-verificada"
   | "recusado";
+
+export interface OpcoesDeVetoDeRecuperacao {
+  /** Quando `true`, ignora o veto passivo de tela (`TELAS_DE_COMPRA`,
+   * `pedidoPendenteDoCheckout`, `adminDirty`), mas CONTINUA vetando se houver
+   * `haOperacaoSensivel()` em voo (gravação de venda, envio de pedido, upload).
+   * Usado apenas quando a tela já morreu (GlobalErrorBoundary) ou no clique
+   * explícito em "Tentar de novo" de uma aba que falhou ao montar. */
+  ignorarVetoDeTela?: boolean;
+}
+
+function momentoPermiteRecuperacao(ignorarVetoDeTela?: boolean): boolean {
+  return ignorarVetoDeTela ? !haOperacaoSensivel() : momentoSeguroAgora();
+}
+
+function executarRecargaComVeto(
+  recarregar: () => void,
+  ignorarVetoDeTela?: boolean,
+): boolean {
+  if (!ignorarVetoDeTela) {
+    return recarregarSeSeguro(recarregar);
+  }
+  if (!haOperacaoSensivel()) {
+    recarregar();
+    return true;
+  }
+  marcarRecargaPendente();
+  return false;
+}
 
 interface EstadoRecuperacao {
   versao: string;
@@ -193,26 +223,37 @@ function gravarEstado(estado: EstadoRecuperacao): void {
   localStorage.setItem(CHAVE_RECUPERACAO_DA_VERSAO, JSON.stringify(estado));
 }
 
+function lerEstadoVigente(): EstadoRecuperacao {
+  const novo = lerEstadoDaVersao();
+  const legado = lerEstadoLegado();
+  const compativel = legado?.versao === VERSAO_DO_APP ? legado : null;
+  return {
+    versao: VERSAO_DO_APP,
+    count: Math.max(novo?.count ?? 0, compativel?.count ?? 0),
+    lastAt: Math.max(novo?.lastAt ?? 0, compativel?.lastAt ?? 0),
+  };
+}
+
+function engajamentoDisponivel(
+  vigente: EstadoRecuperacao,
+  agora: number,
+): boolean {
+  return !(
+    (vigente.count > 0 &&
+      agora - vigente.lastAt < JANELA_RECUPERACAO_CHUNK_MS) ||
+    vigente.count + 1 > MAX_ENGAJAMENTOS_POR_VERSAO
+  );
+}
+
 /** Relê as duas fontes em CADA decisão: um escritor antigo pode ter avançado.
  * O legado nunca é alterado. Máximos independentes preservam tanto o teto como
  * a janela, mesmo quando a maior contagem e o último instante vêm de fontes
  * diferentes. Isto não é transação entre abas; o escritor antigo não lê a
  * chave nova e não há teto conjunto retroativo entre antigo e novo. */
 function reservarEngajamento(agora: number): number | null {
-  const novo = lerEstadoDaVersao();
-  const legado = lerEstadoLegado();
-  const compativel = legado?.versao === VERSAO_DO_APP ? legado : null;
-  const vigente = {
-    versao: VERSAO_DO_APP,
-    count: Math.max(novo?.count ?? 0, compativel?.count ?? 0),
-    lastAt: Math.max(novo?.lastAt ?? 0, compativel?.lastAt ?? 0),
-  };
+  const vigente = lerEstadoVigente();
 
-  if (
-    (vigente.count > 0 &&
-      agora - vigente.lastAt < JANELA_RECUPERACAO_CHUNK_MS) ||
-    vigente.count + 1 > MAX_ENGAJAMENTOS_POR_VERSAO
-  ) {
+  if (!engajamentoDisponivel(vigente, agora)) {
     // Importar também ao recusar: B pode sobrescrever o legado depois.
     gravarEstado(vigente);
     return null;
@@ -255,6 +296,20 @@ export function reportarErroChunk(
     // Storage indisponível: não dá para saber o que já foi tentado — falha
     // fechado, sem recarga automática (mesma decisão do boundary antigo).
     return { dono: false, acao: "recusar" };
+  }
+}
+
+/** Checagem SOMENTE-LEITURA do orçamento compartilhado: devolve `true` se uma
+ * tentativa subordinada seria aceita agora, SEM gravar nem consumir orçamento.
+ * Permite ao sentinela recusar antes da sonda de rede sem queimar tentativas
+ * quando o dispositivo está offline. Storage indisponível falha fechado. */
+export function podePedirRecargaSubordinada(
+  agora: number = Date.now(),
+): boolean {
+  try {
+    return engajamentoDisponivel(lerEstadoVigente(), agora);
+  } catch {
+    return false;
   }
 }
 
@@ -310,6 +365,7 @@ export async function assumirServiceWorkerNovoERecarregar(opcoes: {
   motivo: MotivoDeRecarga;
   prazoMs: number;
   signal?: AbortSignal;
+  ignorarVetoDeTela?: boolean;
 }): Promise<boolean> {
   if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) {
     return false;
@@ -321,7 +377,11 @@ export async function assumirServiceWorkerNovoERecarregar(opcoes: {
     return false;
   }
   const esperando = registro?.waiting;
-  if (opcoes.signal?.aborted || !esperando || !momentoSeguroAgora())
+  if (
+    opcoes.signal?.aborted ||
+    !esperando ||
+    !momentoPermiteRecuperacao(opcoes.ignorarVetoDeTela)
+  )
     return false;
 
   return new Promise<boolean>((resolve) => {
@@ -347,10 +407,10 @@ export async function assumirServiceWorkerNovoERecarregar(opcoes: {
         encerrar(false);
         return;
       }
-      recarregarSeSeguro(() => {
+      executarRecargaComVeto(() => {
         gravaMotivoDeRecarga(opcoes.motivo);
         window.location.reload();
-      });
+      }, opcoes.ignorarVetoDeTela);
       // Mesmo vetada, a recarga já tem dono: o gate. Sem desregistro de reserva.
       encerrar(true);
     };
@@ -447,8 +507,15 @@ function esperarInstalacaoDoServiceWorker(
  * extra antes de `assumirServiceWorkerNovoERecarregar`. */
 export async function recuperarPorCicloDoSW(
   signal?: AbortSignal,
+  opcoes?: OpcoesDeVetoDeRecuperacao,
 ): Promise<boolean> {
-  if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) {
+  const ignorarVetoDeTela = opcoes?.ignorarVetoDeTela;
+  if (
+    typeof navigator === "undefined" ||
+    !("serviceWorker" in navigator) ||
+    signal?.aborted ||
+    !momentoPermiteRecuperacao(ignorarVetoDeTela)
+  ) {
     return false;
   }
   let registro: ServiceWorkerRegistration | undefined = undefined;
@@ -457,7 +524,13 @@ export async function recuperarPorCicloDoSW(
   } catch {
     return false;
   }
-  if (!registro || signal?.aborted) return false;
+  if (
+    !registro ||
+    signal?.aborted ||
+    !momentoPermiteRecuperacao(ignorarVetoDeTela)
+  ) {
+    return false;
+  }
   if (!registro.waiting) {
     if (typeof registro.update === "function") {
       let prazo: ReturnType<typeof setTimeout> | undefined = undefined;
@@ -498,7 +571,11 @@ export async function recuperarPorCicloDoSW(
         }
       }
     }
-    if (!registro.waiting && !signal?.aborted) {
+    if (
+      !registro.waiting &&
+      !signal?.aborted &&
+      momentoPermiteRecuperacao(ignorarVetoDeTela)
+    ) {
       const instalando = registro.installing;
       if (
         instalando &&
@@ -511,11 +588,14 @@ export async function recuperarPorCicloDoSW(
       }
     }
   }
-  if (signal?.aborted) return false;
+  if (signal?.aborted || !momentoPermiteRecuperacao(ignorarVetoDeTela)) {
+    return false;
+  }
   return assumirServiceWorkerNovoERecarregar({
     motivo: "recuperacao-erro-modulo",
     prazoMs: PRAZO_CICLO_DO_SW_MS,
     signal,
+    ignorarVetoDeTela,
   });
 }
 
@@ -714,6 +794,7 @@ export function navegarPreservandoEndereco(): void {
  * NADA — é aqui que a corrida entre canais termina. */
 export async function executarRecuperacaoChunk(
   decisao: DecisaoDeRecuperacao,
+  opcoes?: OpcoesDeVetoDeRecuperacao,
 ): Promise<ResultadoDaRecuperacao> {
   if (
     !decisao.dono ||
@@ -723,18 +804,22 @@ export async function executarRecuperacaoChunk(
     return "recusado";
   }
 
+  const ignorarVetoDeTela = opcoes?.ignorarVetoDeTela;
+
   if (decisao.acao === "ciclo-sw") {
     // Degraus 1+2: o ciclo natural primeiro — no caso clássico pós-deploy
     // (aba antiga pedindo chunk velho já deletado) o reload seco sozinho faz
     // LAÇO: o SW velho re-serva o HTML velho do cache e o mesmo chunk 404
     // volta. Quem cura é o SW novo assumindo.
-    const assumiu = await recuperarPorCicloDoSW();
+    const assumiu = await recuperarPorCicloDoSW(undefined, {
+      ignorarVetoDeTela,
+    });
     if (assumiu) return "recarregou";
     // Degrau 1 na terra: sem SW para assumir, um reload seco, uma vez.
-    return recarregarSeSeguro(() => {
+    return executarRecargaComVeto(() => {
       gravaMotivoDeRecarga("recuperacao-erro-modulo");
       window.location.reload();
-    })
+    }, ignorarVetoDeTela)
       ? "recarregou"
       : "recusado";
   }
@@ -743,13 +828,13 @@ export async function executarRecuperacaoChunk(
   if (!(await verificarRedeDeVerdade())) {
     return "sem-rede-verificada";
   }
-  if (!momentoSeguroAgora()) return "recusado";
+  if (!momentoPermiteRecuperacao(ignorarVetoDeTela)) return "recusado";
   await derrubarServiceWorkers();
   await apagarCachesDoApp();
-  return recarregarSeSeguro(() => {
+  return executarRecargaComVeto(() => {
     gravaMotivoDeRecarga("recuperacao-erro-modulo");
     navegarPreservandoEndereco();
-  })
+  }, ignorarVetoDeTela)
     ? "purgou"
     : "recusado";
 }

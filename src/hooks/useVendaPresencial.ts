@@ -262,10 +262,20 @@ export interface PecaDaDiferenca {
   readonly quantidade: number;
 }
 
+/** O desfecho de TELA da última falha do envio — mora no estado da máquina
+ * (não em estado local do fechamento) para sobreviver a "Voltar à venda" e
+ * voltar ao fechamento sem reabilitar uma chave já queimada (23505) nem
+ * apagar o aviso de sessão vencida (42501/PGRST301). É só de sessão: nunca
+ * vai ao rascunho em `localStorage`. */
+export interface FalhaDoEnvioDaVenda {
+  readonly podeTentarDeNovo: boolean;
+  readonly precisaEntrarDeNovo: boolean;
+}
+
 /** O estado inteiro do caixa — é exatamente isto que o rascunho grava (menos
- * `recibo`/`enviando`/`erro`, que são de SESSÃO — com uma exceção: a incerteza
- * de rede do envio ("pode ter sido gravada") volta como `erro`; ver
- * `serializarRascunho`). */
+ * `recibo`/`enviando`/`erro`/`falhaDoEnvio`, que são de SESSÃO — com uma
+ * exceção: a incerteza de rede do envio ("pode ter sido gravada") volta como
+ * `erro`; ver `serializarRascunho`). */
 export interface EstadoDaVenda {
   readonly etapa: EtapaDaVenda;
   readonly itens: readonly ItemDoCupom[];
@@ -292,6 +302,7 @@ export interface EstadoDaVenda {
   readonly aviso: AvisoDaVenda | null;
   readonly enviando: boolean;
   readonly erro: string | null;
+  readonly falhaDoEnvio: FalhaDoEnvioDaVenda | null;
   /** A DÚVIDA do envio, PEGAJOSA: `true` desde que uma tentativa com a chave
    * deste cupom perdeu a resposta (rede, prazo, queda de conexão) — a venda pode
    * já estar no banco. Só cai por uma resposta DEFINITIVA com a MESMA chave: o
@@ -369,6 +380,10 @@ export type AcaoDaVenda =
       readonly tipo: "envio_falhou";
       readonly mensagem: string;
       readonly efeito: EfeitoDaFalhaNaDuvida;
+      /** Opcional para compatibilidade com chamadores existentes; padrão `true`. */
+      readonly podeTentarDeNovo?: boolean;
+      /** Opcional para compatibilidade com chamadores existentes; padrão `false`. */
+      readonly precisaEntrarDeNovo?: boolean;
     }
   | {
       readonly tipo: "precos_atualizados";
@@ -452,6 +467,7 @@ export function estadoInicialDaVenda(
     aviso: null,
     enviando: false,
     erro: null,
+    falhaDoEnvio: null,
     talvezGravada: false,
     recibo: null,
   };
@@ -806,10 +822,26 @@ function entrarItemNoCupom(
     ...estado,
     itens,
     aviso: null,
+    erro: erroQueSobreviveAoCupom(estado),
+    falhaDoEnvio: null,
     ultimaEntrada: codigoQueEntrou
       ? { chave: item.chave, codigo: codigoQueEntrou, em }
       : estado.ultimaEntrada,
   };
+}
+
+function mesmoCliente(a: ClienteDaVenda, b: ClienteDaVenda): boolean {
+  if (a.tipo !== b.tipo) return false;
+  if (a.tipo === "sem_cliente") return true;
+  if (a.tipo === "cadastrado" && b.tipo === "cadastrado") {
+    return (
+      a.userId === b.userId && a.nome === b.nome && a.whatsapp === b.whatsapp
+    );
+  }
+  if (a.tipo === "avulso" && b.tipo === "avulso") {
+    return a.nome === b.nome && a.whatsapp === b.whatsapp;
+  }
+  return false;
 }
 
 /** Item vindo da LISTA da aba Buscar: se a mesma peça já está no cupom, quem
@@ -1068,6 +1100,7 @@ export function reducerDaVenda(
           aviso: null,
           // O cupom mudou de verdade: o erro da recusa antiga não vale mais.
           erro: erroQueSobreviveAoCupom(estado),
+          falhaDoEnvio: null,
           ultimaEntrada:
             estado.ultimaEntrada?.chave === acao.chave
               ? null
@@ -1098,6 +1131,7 @@ export function reducerDaVenda(
         ),
         aviso: null,
         erro: erroQueSobreviveAoCupom(estado),
+        falhaDoEnvio: null,
       };
     }
 
@@ -1105,12 +1139,14 @@ export function reducerDaVenda(
       // Mesmo motivo do `-1` acima: tirar item tem de limpar um aviso de
       // estoque que não faz mais sentido depois que a folga voltou, e
       // liberar a `ultimaEntrada` do item removido da janela de 1,5s de
-      // `deveIgnorarLeitura` (achado ANOTADO).
+      // `deveIgnorarLeitura` (achado ANOTADO). Chave ausente é no-op.
+      if (!estado.itens.some((i) => i.chave === acao.chave)) return estado;
       return {
         ...estado,
         itens: estado.itens.filter((i) => i.chave !== acao.chave),
         aviso: null,
         erro: erroQueSobreviveAoCupom(estado),
+        falhaDoEnvio: null,
         ultimaEntrada:
           estado.ultimaEntrada?.chave === acao.chave
             ? null
@@ -1136,6 +1172,7 @@ export function reducerDaVenda(
         aviso: null,
         recibo: null,
         erro: null,
+        falhaDoEnvio: null,
         // A chave gira: a dúvida era da chave velha.
         talvezGravada: false,
         // Achado ANOTADO: era o único campo de sessão que sobrevivia à
@@ -1148,13 +1185,33 @@ export function reducerDaVenda(
       };
 
     case "cliente_definido":
-      return { ...estado, cliente: acao.cliente };
+      if (mesmoCliente(estado.cliente, acao.cliente)) return estado;
+      return {
+        ...estado,
+        cliente: acao.cliente,
+        erro: erroQueSobreviveAoCupom(estado),
+        falhaDoEnvio: null,
+      };
 
     case "pagamento_escolhido":
-      return { ...estado, pagamento: acao.pagamento };
+      return {
+        ...estado,
+        pagamento: acao.pagamento,
+        falhaDoEnvio:
+          acao.pagamento !== estado.pagamento ? null : estado.falhaDoEnvio,
+      };
 
-    case "desconto_alterado":
-      return { ...estado, desconto: acao.valor, motivoDoDesconto: acao.motivo };
+    case "desconto_alterado": {
+      const valorMudou =
+        Math.round(acao.valor * 100) !== Math.round(estado.desconto * 100);
+      const motivoMudou = acao.motivo !== estado.motivoDoDesconto;
+      return {
+        ...estado,
+        desconto: acao.valor,
+        motivoDoDesconto: acao.motivo,
+        falhaDoEnvio: valorMudou || motivoMudou ? null : estado.falhaDoEnvio,
+      };
+    }
 
     case "etapa_pedida":
       // Pedido inválido devolve o estado como está, sem erro: a tela não
@@ -1205,13 +1262,17 @@ export function reducerDaVenda(
     }
 
     case "envio_iniciado":
-      return { ...estado, enviando: true, erro: null };
+      return { ...estado, enviando: true, erro: null, falhaDoEnvio: null };
 
     case "envio_falhou":
       return {
         ...estado,
         enviando: false,
         erro: acao.mensagem,
+        falhaDoEnvio: {
+          podeTentarDeNovo: acao.podeTentarDeNovo ?? true,
+          precisaEntrarDeNovo: acao.precisaEntrarDeNovo ?? false,
+        },
         // `mantem` é o caso que importa: a falha passageira NÃO apaga a dúvida
         // deixada por uma resposta perdida antes, com a mesma chave.
         talvezGravada:
@@ -1227,6 +1288,7 @@ export function reducerDaVenda(
         ...estado,
         enviando: false,
         erro: null,
+        falhaDoEnvio: null,
         // O recibo É a resposta definitiva: a venda existe e está na tela.
         talvezGravada: false,
         recibo: acao.recibo.jaExistia
@@ -1274,6 +1336,7 @@ export function reducerDaVenda(
         aviso: null,
         recibo: null,
         erro: null,
+        falhaDoEnvio: null,
         talvezGravada: false,
         enviando: false,
       };
@@ -1311,6 +1374,7 @@ export function reducerDaVenda(
         aviso: null,
         recibo: null,
         erro: null,
+        falhaDoEnvio: null,
         talvezGravada: false,
         enviando: false,
       };
@@ -1337,11 +1401,11 @@ export const CHAVE_DO_RASCUNHO_DA_VENDA = "admin_pdv_venda_draft";
 
 type EstadoPersistidoNoRascunho = Omit<
   EstadoDaVenda,
-  "recibo" | "enviando" | "erro" | "talvezGravada"
+  "recibo" | "enviando" | "erro" | "falhaDoEnvio" | "talvezGravada"
 >;
 
 /**
- * `recibo`, `enviando` e `erro` são de SESSÃO, não da venda em si: gravá-los
+ * `recibo`, `enviando`, `erro` e `falhaDoEnvio` são de SESSÃO, não da venda em si: gravá-los
  * faria um F5 depois de uma venda registrada reabrir a tela de recibo como
  * se a venda ainda estivesse em curso (risco medido na tarefa).
  *
@@ -1363,6 +1427,7 @@ export function serializarRascunho(
     recibo: _recibo,
     enviando,
     erro,
+    falhaDoEnvio: _falhaDoEnvio,
     talvezGravada,
     ...persistido
   } = estado;
@@ -1504,10 +1569,12 @@ export function lerRascunhoComIdade(
     const {
       salvoEm: carimbo,
       talvezGravada,
+      falhaDoEnvio: _falhaDoEnvioDoDisco,
       ...persistido
     } = objeto as typeof objeto & {
       salvoEm?: unknown;
       talvezGravada?: unknown;
+      falhaDoEnvio?: unknown;
     };
     const salvoEm = lerCarimbo(carimbo);
     const velho = rascunhoEstaVelho(salvoEm, agora);
@@ -1518,6 +1585,7 @@ export function lerRascunhoComIdade(
       // Só o fato `true` exato volta, e volta como a constante do código —
       // nunca texto lido do disco.
       erro: talvezGravada === true ? MENSAGEM_DE_REDE_DA_VENDA : null,
+      falhaDoEnvio: null,
       talvezGravada: talvezGravada === true,
     };
     const etapaConhecida = ETAPAS_DA_VENDA.includes(restaurado.etapa)

@@ -382,10 +382,11 @@ describe("Avisar clientes: gravacoes do envio sem resposta", () => {
   });
 
   it("cliente especifico sem aparelho, aviso sem resposta: a frase diz que pode ter sido registrado e o texto fica na tela", async () => {
+    const clienteId = "00000000-0000-4000-8000-000000000001";
     estado.aparelhosDoCliente = [
-      { user_id: "cliente-1", endpoint: "e1", p256dh: "p", auth: "a" },
+      { user_id: clienteId, endpoint: "e1", p256dh: "p", auth: "a" },
     ];
-    await abrirTela("cliente-1");
+    await abrirTela(clienteId);
     await escrever("Oferta", "Corre que acaba hoje");
     // O aparelho some entre a medicao e o clique: cai no caminho do aviso so
     // dentro do app, cujo INSERT nunca responde.
@@ -413,10 +414,11 @@ describe("Avisar clientes: gravacoes do envio sem resposta", () => {
   });
 
   it("cliente especifico sem aparelho, aviso recusado pelo banco (nao e prazo): segue a frase de sempre", async () => {
+    const clienteId = "00000000-0000-4000-8000-000000000001";
     estado.aparelhosDoCliente = [
-      { user_id: "cliente-1", endpoint: "e1", p256dh: "p", auth: "a" },
+      { user_id: clienteId, endpoint: "e1", p256dh: "p", auth: "a" },
     ];
-    await abrirTela("cliente-1");
+    await abrirTela(clienteId);
     await escrever("Oferta", "Corre que acaba hoje");
     estado.aparelhosDoCliente = [];
     estado.pendurar = "avisoRecusado";

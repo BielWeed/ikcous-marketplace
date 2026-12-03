@@ -18,7 +18,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   CHAVE_RECUPERACAO_CHUNK,
+  JANELA_RECUPERACAO_CHUNK_MS,
   instalarCanaisDeErroChunk,
+  reportarErroChunk,
 } from "@/lib/recuperacao-chunk";
 import { recuperarPulsoPerdido } from "@/pwa-sentinel";
 
@@ -261,7 +263,8 @@ describe("recuperarPulsoPerdido — o sentinela subordinado à chave única", ()
     expect(registro.unregister).not.toHaveBeenCalled();
   });
 
-  it("sem waiting: desregistra e recarrega (o último recurso de sempre)", async () => {
+  it("sem waiting e com rede verificada: desregistra e recarrega (o último recurso de sempre)", async () => {
+    instalarSondaDeRede(true);
     const registro = criarRegistro(false);
     instalarServiceWorkerFalso([registro]);
 
@@ -271,6 +274,135 @@ describe("recuperarPulsoPerdido — o sentinela subordinado à chave única", ()
 
     expect(registro.unregister).toHaveBeenCalledTimes(1);
     expect(reloadEspiao).toHaveBeenCalledTimes(1);
+  });
+
+  it("sem waiting e com PORTAL CATIVO (200 text/html): NÃO desregistra o SW offline nem recarrega", async () => {
+    instalarSondaDeRede(false);
+    const registro = criarRegistro(false);
+    instalarServiceWorkerFalso([registro]);
+
+    await recuperarPulsoPerdido([
+      registro as unknown as ServiceWorkerRegistration,
+    ]);
+
+    expect(registro.unregister).not.toHaveBeenCalled();
+    expect(reloadEspiao).not.toHaveBeenCalled();
+  });
+
+  it("sem waiting e OFFLINE (fetch rejeita): NÃO desregistra o SW offline nem recarrega", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new TypeError("Failed to fetch");
+      }),
+    );
+    const registro = criarRegistro(false);
+    instalarServiceWorkerFalso([registro]);
+
+    await recuperarPulsoPerdido([
+      registro as unknown as ServiceWorkerRegistration,
+    ]);
+
+    expect(registro.unregister).not.toHaveBeenCalled();
+    expect(reloadEspiao).not.toHaveBeenCalled();
+  });
+
+  it("2+ ticks offline e portal cativo NÃO queimam o orçamento compartilhado: ao voltar online, sentinela e reportarErroChunk() funcionam", async () => {
+    vi.useFakeTimers();
+    const T0 = 1_700_000_000_000;
+    vi.setSystemTime(T0);
+    const registro = criarRegistro(false);
+    instalarServiceWorkerFalso([registro]);
+
+    // Tick 1 offline (0s)
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new TypeError("Failed to fetch");
+      }),
+    );
+    await recuperarPulsoPerdido([
+      registro as unknown as ServiceWorkerRegistration,
+    ]);
+
+    // Tick 2 em portal cativo (30s depois — fora da janela de 15s)
+    vi.setSystemTime(T0 + 30_000);
+    instalarSondaDeRede(false);
+    await recuperarPulsoPerdido([
+      registro as unknown as ServiceWorkerRegistration,
+    ]);
+
+    // Tick 3 offline (60s depois)
+    vi.setSystemTime(T0 + 60_000);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new TypeError("Failed to fetch");
+      }),
+    );
+    await recuperarPulsoPerdido([
+      registro as unknown as ServiceWorkerRegistration,
+    ]);
+
+    // Zero tentativas gastas offline/cativo: nada gravado na chave compartilhada.
+    expect(registro.unregister).not.toHaveBeenCalled();
+    expect(reloadEspiao).not.toHaveBeenCalled();
+    expect(localStorage.getItem(CHAVE_ATIVA)).toBeNull();
+
+    // A internet volta (90s): o sentinela recupera normalmente (1ª tentativa)...
+    vi.setSystemTime(T0 + 90_000);
+    instalarSondaDeRede(true);
+    await recuperarPulsoPerdido([
+      registro as unknown as ServiceWorkerRegistration,
+    ]);
+    expect(registro.unregister).toHaveBeenCalledTimes(1);
+    expect(reloadEspiao).toHaveBeenCalledTimes(1);
+
+    // ...e reportarErroChunk() continua com a 2ª tentativa viva depois da janela!
+    expect(
+      reportarErroChunk(T0 + 90_000 + JANELA_RECUPERACAO_CHUNK_MS, true),
+    ).toEqual({
+      dono: true,
+      acao: "purge",
+    });
+  });
+
+  it("sem waiting: se ChunkLoadError engaja enquanto a sonda de rede do sentinela está em voo, sentinela NÃO desregistra por cima", async () => {
+    const registro = criarRegistro(false);
+    instalarServiceWorkerFalso([registro]);
+    const { promise: respostaSonda, resolve: resolverSonda } =
+      Promise.withResolvers<Response>();
+    const { promise: iniciouSonda, resolve: marcarInicioSonda } =
+      Promise.withResolvers<void>();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => {
+        marcarInicioSonda();
+        return respostaSonda;
+      }),
+    );
+
+    const promessa = recuperarPulsoPerdido([
+      registro as unknown as ServiceWorkerRegistration,
+    ]);
+    await iniciouSonda;
+
+    // Enquanto a sonda estava em voo, o canal de chunk assumiu a chave única.
+    expect(reportarErroChunk(Date.now(), true)).toEqual({
+      dono: true,
+      acao: "ciclo-sw",
+    });
+
+    resolverSonda(
+      new Response(JSON.stringify({ version: "1.0.0-x" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+    await promessa;
+
+    expect(registro.unregister).not.toHaveBeenCalled();
+    expect(reloadEspiao).not.toHaveBeenCalled();
   });
 
   it("recuperação de chunk engajada há 5s: o sentinela NÃO atira por cima (aceite 1)", async () => {

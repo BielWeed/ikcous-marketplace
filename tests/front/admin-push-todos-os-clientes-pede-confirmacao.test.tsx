@@ -568,7 +568,7 @@ describe("AdminPushView — enviar para TODOS os clientes pede confirmação", (
 
   it("cliente específico (vindo da ficha): envia direto, sem a pergunta extra", async () => {
     estadoDoBanco.alvosDoClienteEspecifico = [alvo(9)];
-    await abrirTela("cliente-9");
+    await abrirTela("00000000-0000-4000-8000-000000000009");
     await preencherMensagem("Chegou novidade", "Confere lá na loja!");
 
     await tocarEnviar();

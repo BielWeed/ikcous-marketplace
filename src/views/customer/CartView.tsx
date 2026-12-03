@@ -926,17 +926,18 @@ function ConteudoDoCarrinho({
   const subtotal = useMemo(
     () =>
       cart.reduce((sum, item) => {
-        if (!item?.product?.price) return sum;
+        if (!item?.product) return sum;
         // Laudo 31/08 (menor E): regra única do preço em preco-vendido.ts —
         // `||` cobrava o preço cheio de variação com override ZERO.
-        return (
-          sum +
-          precoVendido(
-            item.product,
-            item.product.variants?.find((v) => v.id === item.variantId),
-          ) *
-            (item.quantity || 0)
+        // T29-01: produto com `price: 0` e variação com `priceOverride > 0`
+        // precisa somar normalmente; dado corrompido sem número finito
+        // (`undefined`, `NaN`, `Infinity`) fica fora da soma.
+        const preco = precoVendido(
+          item.product,
+          item.product.variants?.find((v) => v.id === item.variantId),
         );
+        if (!Number.isFinite(preco)) return sum;
+        return sum + preco * (item.quantity || 0);
       }, 0),
     [cart],
   );
@@ -1103,11 +1104,11 @@ function ConteudoDoCarrinho({
   // abrir (o botão "Esvaziar carrinho") e o devolvemos em `onCloseAutoFocus`.
   const focoAoEsvaziarRef = useRef<HTMLElement | null>(null);
   const confirmouEsvaziarRef = useRef(false);
-  const handleClearCart = () => {
+  const handleClearCart = useCallback(() => {
     const ativo = document.activeElement;
     focoAoEsvaziarRef.current = ativo instanceof HTMLElement ? ativo : null;
     setConfirmandoEsvaziar(true);
-  };
+  }, []);
 
   const regiaoDoCarrinhoRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -1189,6 +1190,11 @@ function ConteudoDoCarrinho({
     );
   }, [cart]);
 
+  const cartRef = useRef(cart);
+  useLayoutEffect(() => {
+    cartRef.current = cart;
+  }, [cart]);
+
   const handleRemove = useCallback(
     (productId: string, variantId?: string) => {
       const key = `${productId}-${variantId || "default"}`;
@@ -1198,7 +1204,7 @@ function ConteudoDoCarrinho({
         focoAoRemoverRef.current = {
           origem: ativo,
           chave: key,
-          indice: cart
+          indice: cartRef.current
             .filter((item) => item?.product?.id)
             .findIndex(
               (item) =>
@@ -1230,7 +1236,7 @@ function ConteudoDoCarrinho({
       }, 300);
       timersDeRemocaoRef.current.set(key, { timer, productId, variantId });
     },
-    [cart, propOnRemove, removeFromCart],
+    [propOnRemove, removeFromCart],
   );
   function navegarAbasPeloTeclado(evento: KeyboardEvent<HTMLButtonElement>) {
     if (evento.altKey || evento.ctrlKey || evento.metaKey || evento.shiftKey)
