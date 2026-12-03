@@ -66,16 +66,38 @@ const ANTES_DE_VALOR_DE_FORA =
   /(?:\bacima\s+de\s*|\bdesconto\s+de\s*|\bcupom(?:\sde\sdesconto)?(?:\sde)?\s*[:\-–]?\s*|\bfrete(?:\sfixo)?(?:\sde)?\s*[:\-–]?\s*)$/i;
 const DEPOIS_DE_VALOR_DE_FORA = /^\s*(?:OFF\b|de\s+desconto\b)/i;
 
+function ehMilharPor(texto: string, separador: "," | "."): boolean {
+  const grupos = texto.split(separador);
+  return (
+    grupos.length > 1 &&
+    /^\d{1,3}$/.test(grupos[0]) &&
+    grupos.slice(1).every((grupo) => /^\d{3}$/.test(grupo))
+  );
+}
+
 /**
- * "1.234,56" -> 123456; "70" -> 7000; "70.00" -> 7000; "70.50" -> 7050 (ponto
- * com exatamente dois dígitos depois e sem vírgula é a vírgula dos centavos);
- * "1.299" -> 129900 (três dígitos depois do ponto é milhar).
+ * "1.234,56" -> 123456; "70" -> 7000; "70.5" -> 7050; "70.50" -> 7050 (ponto
+ * com 1 ou 2 dígitos depois e sem vírgula é a vírgula dos centavos);
+ * "1,234.56" e "1.234.56" -> 123456; "1.299" e "1.234.567" -> milhar BR.
  */
 function centavosDe(numero: string): number {
   const limpo = numero.replace(/[.,]+$/, "");
-  const decimalComPonto = /^(\d+)\.(\d{2})$/.exec(limpo);
-  if (decimalComPonto) {
-    return Number(decimalComPonto[1]) * 100 + Number(decimalComPonto[2]);
+  const ultimoPonto = limpo.lastIndexOf(".");
+  if (ultimoPonto > 0) {
+    const antesDoPonto = limpo.slice(0, ultimoPonto);
+    const depoisDoPonto = limpo.slice(ultimoPonto + 1);
+    if (/^\d{1,2}$/.test(depoisDoPonto)) {
+      const centavos = Number(depoisDoPonto.padEnd(2, "0"));
+      if (/^\d+$/.test(antesDoPonto)) {
+        return Number(antesDoPonto) * 100 + centavos;
+      }
+      if (ehMilharPor(antesDoPonto, ",")) {
+        return Number(antesDoPonto.replaceAll(",", "")) * 100 + centavos;
+      }
+      if (ehMilharPor(antesDoPonto, ".")) {
+        return Number(antesDoPonto.replaceAll(".", "")) * 100 + centavos;
+      }
+    }
   }
   const [inteiroBruto, fracaoBruta = ""] = limpo.split(",");
   const grupos = inteiroBruto.split(".");

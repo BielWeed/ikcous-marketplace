@@ -203,4 +203,38 @@ describe("linkDoPedidoPeloWhatsapp", () => {
       decodeURIComponent(link.split("?text=")[1] ?? ""),
     ).not.toThrow();
   });
+
+  it("surrogates UTF-16 órfãos em nome e variação não lançam URIError e preservam emojis e quebras de linha", () => {
+    const itens = [
+      {
+        nome: "Vestido\uD83D 🎉",
+        variacao: "Cor: Azul\uDC00 🛍️",
+        quantidade: 2,
+      },
+      { nome: "\uD83C\uD83D👋 Blusa\uDFFF", variacao: "\uD83D", quantidade: 1 },
+    ];
+    expect(() => linkDoPedidoPeloWhatsapp("11912345678", itens)).not.toThrow();
+    const link = linkDoPedidoPeloWhatsapp("11912345678", itens);
+    expect(decodeURIComponent(link.split("?text=")[1] ?? "")).toBe(
+      "Olá! Quero fazer um pedido:\n- 2x Vestido 🎉 (Cor: Azul 🛍️)\n- 1x 👋 Blusa",
+    );
+  });
+
+  it("carrinho grande com surrogates órfãos e emojis no corte nunca lança URIError nem parte par substituto", () => {
+    const itens = [
+      {
+        nome: `${"Vestido 😀\uD83D".repeat(120)}\uDC00`,
+        variacao: `${"Tam 🛍️\uD83C".repeat(40)}`,
+        quantidade: 1,
+      },
+      item(2, "Brinco \uD83D🎉"),
+    ];
+    expect(() => linkDoPedidoPeloWhatsapp("11912345678", itens)).not.toThrow();
+    const link = linkDoPedidoPeloWhatsapp("11912345678", itens);
+    expect(link.length).toBeLessThanOrEqual(1800);
+    const decodificado = decodeURIComponent(link.split("?text=")[1] ?? "");
+    expect(decodificado).toContain("Olá! Quero fazer um pedido:\n- 1x ");
+    expect(decodificado).toContain("…e mais 1 item");
+    expect(() => encodeURIComponent(decodificado)).not.toThrow();
+  });
 });

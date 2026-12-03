@@ -4,6 +4,7 @@ import {
   produtosEmCsv,
 } from "@/lib/exportar-produtos-planilha";
 import { mapProductFromDB } from "@/lib/mappers";
+import { gerarXlsx } from "@/lib/planilha-xlsx";
 import type { Product, ProductVariant } from "@/types";
 import { describe, expect, it } from "vitest";
 
@@ -372,5 +373,161 @@ describe("planilha de produtos", () => {
       "Atualizado em": "15/11/2026 09:00",
     });
     expect(r).not.toHaveProperty("Marca");
+  });
+
+  describe("blindagem contra números não-finitos (NaN e ±Infinity)", () => {
+    it.each([
+      ["NaN", Number.NaN],
+      ["Infinity", Number.POSITIVE_INFINITY],
+      ["-Infinity", Number.NEGATIVE_INFINITY],
+    ])(
+      "campos numéricos corrompidos (%s) viram célula vazia, não quebram gerarXlsx nem vazam para o CSV",
+      (_rotulo, invalido) => {
+        const corrompido = produto({
+          price: invalido,
+          originalPrice: invalido,
+          costPrice: invalido,
+          stock: invalido,
+          estoqueMinimo: invalido,
+          weightKg: invalido,
+          widthCm: invalido,
+          heightCm: invalido,
+          lengthCm: invalido,
+        });
+        const r = registro(corrompido);
+        expect(r).toMatchObject({
+          Status: "Esgotado",
+          "Preço (R$)": "",
+          "Preço original (R$)": "",
+          "Custo (R$)": "",
+          "Lucro por unidade (R$)": "",
+          "Margem (%)": "",
+          Estoque: "",
+          "Peso (kg)": "",
+          "Largura (cm)": "",
+          "Altura (cm)": "",
+          "Comprimento (cm)": "",
+          "Estoque mínimo": "",
+        });
+        expect(() =>
+          gerarXlsx(linhasDosProdutos([corrompido], true, "xlsx")),
+        ).not.toThrow();
+        const csv = produtosEmCsv([corrompido], true);
+        expect(csv).not.toContain("NaN");
+        expect(csv).not.toContain("Infinity");
+      },
+    );
+
+    it.each([
+      ["custo NaN com preço válido", { price: 80, costPrice: Number.NaN }],
+      [
+        "custo Infinity com preço válido",
+        { price: 80, costPrice: Number.POSITIVE_INFINITY },
+      ],
+      ["preço NaN com custo válido", { price: Number.NaN, costPrice: 30 }],
+      [
+        "preço -Infinity com custo válido",
+        { price: Number.NEGATIVE_INFINITY, costPrice: 30 },
+      ],
+    ])(
+      "%s deixa lucro e margem vazios, mantém XLSX válido e CSV limpo",
+      (_rotulo, parcial) => {
+        const p = produto(parcial);
+        const r = registro(p);
+        expect(r["Lucro por unidade (R$)"]).toBe("");
+        expect(r["Margem (%)"]).toBe("");
+        expect(() =>
+          gerarXlsx(linhasDosProdutos([p], true, "xlsx")),
+        ).not.toThrow();
+        const csv = produtosEmCsv([p], true);
+        expect(csv).not.toContain("NaN");
+        expect(csv).not.toContain("Infinity");
+      },
+    );
+
+    it("variante com priceOverride ou stockIncrement não-finito não derruba XLSX nem vaza no CSV", () => {
+      const p = produto({
+        variants: [
+          variante({
+            priceOverride: Number.NaN,
+            stockIncrement: Number.POSITIVE_INFINITY,
+          }),
+        ],
+      });
+      const r = registro(p);
+      expect(r["Preço (R$)"]).toBe("");
+      expect(r["Lucro por unidade (R$)"]).toBe("");
+      expect(r["Margem (%)"]).toBe("");
+      expect(r.Estoque).toBe("");
+      expect(() =>
+        gerarXlsx(linhasDosProdutos([p], true, "xlsx")),
+      ).not.toThrow();
+      const csv = produtosEmCsv([p], true);
+      expect(csv).not.toContain("NaN");
+      expect(csv).not.toContain("Infinity");
+    });
+
+    it("overflow aritmético em lucro/margem e -0 não produzem Infinity nem '-0,00'", () => {
+      const extremo = produto({ price: 1e308, costPrice: -1e308 });
+      const margemExtrema = produto({ price: 1e-307, costPrice: 1e308 });
+      const menosZero = produto({
+        price: 10,
+        costPrice: 10.001,
+        stock: -0,
+        weightKg: -0,
+        estoqueMinimo: -0,
+      });
+      expect(registro(extremo)["Lucro por unidade (R$)"]).toBe("");
+      expect(registro(extremo)["Margem (%)"]).toBe("");
+      expect(registro(margemExtrema)["Margem (%)"]).toBe("");
+      expect(() =>
+        gerarXlsx(
+          linhasDosProdutos([extremo, margemExtrema, menosZero], true, "xlsx"),
+        ),
+      ).not.toThrow();
+      const rZero = registro(menosZero);
+      expect(Object.is(rZero["Lucro por unidade (R$)"], 0)).toBe(true);
+      expect(Object.is(rZero.Estoque, 0)).toBe(true);
+      expect(Object.is(rZero["Peso (kg)"], 0)).toBe(true);
+      expect(Object.is(rZero["Estoque mínimo"], 0)).toBe(true);
+      const csv = produtosEmCsv([extremo, margemExtrema, menosZero], true);
+      expect(csv).not.toContain("Infinity");
+      expect(csv).not.toContain("NaN");
+      expect(csv).not.toContain("-0,00");
+      expect(csv).not.toContain(";-0;");
+    });
+
+    it("preserva 0 legítimo (incluindo costPrice: 0) no XLSX e no CSV", () => {
+      const brinde = produto({
+        price: 0,
+        costPrice: 0,
+        stock: 0,
+        weightKg: 0,
+        widthCm: 0,
+        heightCm: 0,
+        lengthCm: 0,
+        estoqueMinimo: 0,
+        originalPrice: null,
+        description: "",
+      });
+      const r = registro(brinde);
+      expect(r).toMatchObject({
+        "Preço (R$)": 0,
+        "Custo (R$)": 0,
+        "Lucro por unidade (R$)": 0,
+        "Margem (%)": "",
+        Estoque: 0,
+        "Peso (kg)": 0,
+        "Largura (cm)": 0,
+        "Altura (cm)": 0,
+        "Comprimento (cm)": 0,
+        "Estoque mínimo": 0,
+      });
+      expect(() =>
+        gerarXlsx(linhasDosProdutos([brinde], true, "xlsx")),
+      ).not.toThrow();
+      const csv = produtosEmCsv([brinde], true);
+      expect(csv).toContain('0,00;"";0,00;0,00;"";0;');
+    });
   });
 });

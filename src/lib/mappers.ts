@@ -54,14 +54,31 @@ function extractProductImages(row: any): string[] {
   return ["https://placehold.co/600x400?text=Sem+Imagem"];
 }
 
+/**
+ * Converte número ou texto numérico em número finito (normalizando -0 para 0).
+ * Rejeita null/undefined, texto vazio ou só de espaços, NaN, ±Infinity,
+ * booleanos, arrays e objetos para evitar coerções silenciosas como Number("") === 0.
+ */
+function parseNumeroFinito(valor: unknown): number | undefined {
+  if (typeof valor === "number") {
+    if (!Number.isFinite(valor)) return undefined;
+    return valor === 0 ? 0 : valor;
+  }
+  if (typeof valor === "string") {
+    if (valor.trim() === "") return undefined;
+    const n = Number(valor);
+    if (!Number.isFinite(n)) return undefined;
+    return n === 0 ? 0 : n;
+  }
+  return undefined;
+}
+
 function extractProductDimensions(row: any) {
-  const parseDim = (val: any) =>
-    val !== undefined && val !== null ? Number(val) : undefined;
   return {
-    weightKg: parseDim(row.peso_kg),
-    widthCm: parseDim(row.largura_cm),
-    heightCm: parseDim(row.altura_cm),
-    lengthCm: parseDim(row.comprimento_cm),
+    weightKg: parseNumeroFinito(row.peso_kg),
+    widthCm: parseNumeroFinito(row.largura_cm),
+    heightCm: parseNumeroFinito(row.altura_cm),
+    lengthCm: parseNumeroFinito(row.comprimento_cm),
   };
 }
 
@@ -76,14 +93,12 @@ export function mapProductFromDB(
 
     // Support both Table (nome, preco_venda, etc) and View (name, price, etc)
     const name = row.nome || row.name || "Produto sem nome";
-    const price = Number(row.preco_venda || row.price) || 0;
+    const price =
+      parseNumeroFinito(row.preco_venda) ?? parseNumeroFinito(row.price) ?? 0;
     const description = row.descricao || row.description || "";
     const rawCusto = row.custo ?? row.cost_price;
-    const costPrice =
-      rawCusto !== null && rawCusto !== undefined
-        ? Number(rawCusto)
-        : undefined;
-    const stock = Number(row.estoque ?? row.stock ?? 0);
+    const costPrice = parseNumeroFinito(rawCusto);
+    const stock = parseNumeroFinito(row.estoque ?? row.stock) ?? 0;
 
     const images = extractProductImages(row);
     const category = row.categoria || row.category || "Geral";
@@ -108,10 +123,17 @@ export function mapProductFromDB(
       row.product_variants.some((v: any) => v.active)
         ? row.product_variants.reduce(
             (acc: number, v: any) =>
-              acc + (v.active ? Number(v.stock_increment) || 0 : 0),
+              acc +
+              (v.active ? (parseNumeroFinito(v.stock_increment) ?? 0) : 0),
             0,
           )
         : stock;
+
+    const parsedOriginalPrice = parseNumeroFinito(row.preco_original);
+    const originalPrice =
+      parsedOriginalPrice !== undefined && parsedOriginalPrice > 0
+        ? parsedOriginalPrice
+        : undefined;
 
     return {
       id: row.id,
@@ -119,16 +141,11 @@ export function mapProductFromDB(
       description,
       price,
       costPrice,
-      originalPrice: row.preco_original
-        ? Number(row.preco_original)
-        : undefined,
+      originalPrice,
       images,
       category,
       stock: variantStock,
-      estoqueMinimo:
-        row.estoque_minimo === undefined
-          ? null
-          : (row.estoque_minimo as number | null),
+      estoqueMinimo: parseNumeroFinito(row.estoque_minimo) ?? null,
       sold: Number(row.sold) || 0,
       isActive,
       isBestseller,
@@ -181,6 +198,20 @@ export function mapProductFromDB(
   }
 }
 
+function parsePriceOverride(valor: unknown): number | undefined {
+  if (typeof valor === "number") {
+    if (!Number.isFinite(valor) || valor < 0) return undefined;
+    return valor === 0 ? 0 : valor;
+  }
+  if (typeof valor === "string") {
+    if (valor.trim() === "") return undefined;
+    const n = Number(valor);
+    if (!Number.isFinite(n) || n < 0) return undefined;
+    return n === 0 ? 0 : n;
+  }
+  return undefined;
+}
+
 /**
  * Maps a database variant row to the application ProductVariant interface
  */
@@ -197,9 +228,9 @@ export function mapVariantFromDB(row: VariantRow): ProductVariant {
     // `? :` tratava override ZERO como ausência — o zero do banco virava
     // undefined ANTES de chegar a `precoVendido`, e a variação-brinde volta
     // a ser exibida pelo preço cheio depois de qualquer recarga. Só
-    // null/undefined (coluna vazia) é ausência de verdade.
-    priceOverride:
-      row.price_override == null ? undefined : Number(row.price_override),
+    // null/undefined, texto vazio/inválido ou número negativo/não-finito é
+    // ausência de verdade; 0 e "0" continuam sendo brinde válido.
+    priceOverride: parsePriceOverride(row.price_override),
     active: row.active ?? true,
     imageUrl: (row as any).image_url || undefined,
   };
