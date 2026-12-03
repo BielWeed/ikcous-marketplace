@@ -747,9 +747,9 @@ describe("middleware — o ramo de robô nunca pula decidirConcordancia (achado 
     expect(html).not.toContain(MARCA_DO_BUILD);
     expect(html).not.toContain("<script");
     expect(resp.headers.get("vary")).toBe(
-      "user-agent, sec-fetch-dest, sec-fetch-mode",
+      "host, user-agent, sec-fetch-dest, sec-fetch-mode",
     );
-    expect(resp.headers.get("cache-control")).toBeNull();
+    expect(resp.headers.get("cache-control")).toBe("no-store");
     // Prévia de produto não depende do documento do build.
     expect(chamadas).not.toContain(`${host}/index.html`);
 
@@ -1675,5 +1675,245 @@ describe("middleware — prévia do link: esgotado e título sem preço", () => 
     expect(await tituloDe("sempreco", { estoque: 5, preco_venda: 0 })).toBe(
       "Saia Midi | Loja Estoque",
     );
+  });
+});
+
+describe("middleware — endurecimento da prévia de produto (Bloco A ponto 2 + Bloco C)", () => {
+  const produtoOk = {
+    nome: "Bolsa Couro",
+    descricao: "Bolsa linda",
+    preco_venda: 199.9,
+    imagem_url: "https://cdn.exemplo.com/bolsa.jpg",
+    imagem_urls: [],
+  };
+
+  it("fetches de vw_produtos_public e product_variants: publishable só apikey (sem Authorization), redirect=error, credentials=omit e limit=1", async () => {
+    const host = "loja-hard-pub.exemplo";
+    const origem = origemDe("hardpub");
+    const registros: Array<{ url: URL; init: RequestInit }> = [];
+    const baseFetch = criarFetchDeLojas(
+      [
+        {
+          host,
+          nome: "Loja Hard Pub",
+          origem,
+          produtos: { tipo: "lista", linhas: [produtoOk] },
+          variacoes: { tipo: "lista", linhas: [] },
+        },
+      ],
+      [],
+    );
+    const espiao: typeof fetch = (async (input, init) => {
+      const u = requestUrl(input);
+      if (
+        u.pathname === "/rest/v1/vw_produtos_public" ||
+        u.pathname === "/rest/v1/product_variants"
+      ) {
+        registros.push({ url: u, init: init ?? {} });
+      }
+      return baseFetch(input, init);
+    }) as typeof fetch;
+
+    const resp = await comProcessEnv(
+      {
+        ...ENV_LIMPO,
+        VITE_SUPABASE_URL: origem,
+        VITE_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_hard_pub",
+      },
+      () =>
+        comFetch(espiao, () =>
+          middleware(robo(host, "/product-detail?id=item-nao-uuid")),
+        ),
+    );
+    expect(resp.status).toBe(200);
+    expect(resp.headers.get("x-ikcous-og")).toBe("produto");
+    expect(resp.headers.get("cache-control")).toBe("no-store");
+    expect(resp.headers.get("vary")).toBe(
+      "host, user-agent, sec-fetch-dest, sec-fetch-mode",
+    );
+    expect(registros).toHaveLength(2);
+    const prod = registros.find(
+      (r) => r.url.pathname === "/rest/v1/vw_produtos_public",
+    );
+    const vars = registros.find(
+      (r) => r.url.pathname === "/rest/v1/product_variants",
+    );
+    expect(prod).toBeDefined();
+    expect(vars).toBeDefined();
+    expect(prod?.url.searchParams.get("limit")).toBe("1");
+    for (const reg of [prod, vars]) {
+      expect(reg?.init.redirect).toBe("error");
+      expect(reg?.init.credentials).toBe("omit");
+      const h = new Headers(reg?.init.headers);
+      expect(h.get("apikey")).toBe("sb_publishable_hard_pub");
+      expect(h.get("authorization")).toBeNull();
+    }
+  });
+
+  it("fetches de vw_produtos_public e product_variants com anon-jwt enviam apikey e Authorization Bearer", async () => {
+    const anonJwt = `eyJhbGciOiJIUzI1NiJ9.${Buffer.from(
+      JSON.stringify({ role: "anon" }),
+    ).toString("base64url")}.assinatura`;
+    const host = "loja-hard-jwt.exemplo";
+    const origem = origemDe("hardjwt");
+    const registros: Array<{ url: URL; init: RequestInit }> = [];
+    const baseFetch = criarFetchDeLojas(
+      [
+        {
+          host,
+          nome: "Loja Hard Jwt",
+          origem,
+          produtos: { tipo: "lista", linhas: [produtoOk] },
+          variacoes: { tipo: "lista", linhas: [] },
+        },
+      ],
+      [],
+    );
+    const espiao: typeof fetch = (async (input, init) => {
+      const u = requestUrl(input);
+      if (
+        u.pathname === "/rest/v1/vw_produtos_public" ||
+        u.pathname === "/rest/v1/product_variants"
+      ) {
+        registros.push({ url: u, init: init ?? {} });
+      }
+      return baseFetch(input, init);
+    }) as typeof fetch;
+
+    const resp = await comProcessEnv(
+      {
+        ...ENV_LIMPO,
+        VITE_SUPABASE_URL: origem,
+        VITE_SUPABASE_ANON_KEY: anonJwt,
+      },
+      () => comFetch(espiao, () => middleware(robo(host))),
+    );
+    expect(resp.status).toBe(200);
+    expect(registros).toHaveLength(2);
+    for (const reg of registros) {
+      const h = new Headers(reg.init.headers);
+      expect(h.get("apikey")).toBe(anonJwt);
+      expect(h.get("authorization")).toBe(`Bearer ${anonJwt}`);
+    }
+  });
+
+  it.each(["POST", "PUT", "DELETE"] as const)(
+    "%s /product-detail com UA de robô faz passthrough sem consultar caderneta nem banco",
+    async (method) => {
+      const chamadas: string[] = [];
+      const fetchProibido: typeof fetch = (async (input) => {
+        chamadas.push(String(input));
+        throw new Error(
+          "não deveria chamar fetch para método fora de GET/HEAD",
+        );
+      }) as typeof fetch;
+
+      const resp = await comProcessEnv(ENV_FROTA, () =>
+        comFetch(fetchProibido, () =>
+          middleware(
+            new Request("https://loja-metodo.exemplo/product-detail?id=1", {
+              method,
+              headers: { "user-agent": UA_ROBO },
+            }),
+          ),
+        ),
+      );
+      expect(resp.headers.get("x-middleware-next")).toBe("1");
+      expect(resp.headers.get("x-ikcous-og")).toBeNull();
+      expect(chamadas).toEqual([]);
+    },
+  );
+
+  it("HEAD /product-detail com UA de robô devolve 200 com cabeçalhos de prévia e corpo vazio", async () => {
+    const host = "loja-head-robo.exemplo";
+    const origem = origemDe("headrobo");
+    const fetchDuble = criarFetchDeLojas(
+      [
+        {
+          host,
+          nome: "Loja Head",
+          origem,
+          produtos: { tipo: "lista", linhas: [produtoOk] },
+        },
+      ],
+      [],
+    );
+
+    const resp = await comProcessEnv(ENV_FROTA, () =>
+      comFetch(fetchDuble, () =>
+        middleware(
+          new Request(`https://${host}/product-detail?id=1`, {
+            method: "HEAD",
+            headers: { "user-agent": UA_ROBO },
+          }),
+        ),
+      ),
+    );
+    expect(resp.status).toBe(200);
+    expect(resp.headers.get("x-ikcous-og")).toBe("produto");
+    expect(resp.headers.get("cache-control")).toBe("no-store");
+    expect(resp.headers.get("vary")).toBe(
+      "host, user-agent, sec-fetch-dest, sec-fetch-mode",
+    );
+    expect(await resp.text()).toBe("");
+  });
+
+  it("comPrazoDaPrevia: leitura que rejeita tarde após timeout não gera unhandledRejection", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const rejeicoesNaoTratadas: unknown[] = [];
+    const ouvir = (motivo: unknown) => rejeicoesNaoTratadas.push(motivo);
+    process.on("unhandledRejection", ouvir);
+    const espiaoErro = vi.spyOn(console, "error").mockImplementation(() => {});
+    const host = "loja-rejeita-tarde.exemplo";
+    const origem = origemDe("rejtarde");
+    let rejeitarProduto!: (e: Error) => void;
+    const baseFetch = criarFetchDeLojas(
+      [
+        {
+          host,
+          nome: "Loja Rejeita Tarde",
+          origem,
+          produtos: { tipo: "lista", linhas: [] },
+        },
+      ],
+      [],
+    );
+    const fetchTardio: typeof fetch = (async (input, init) => {
+      const u = requestUrl(input);
+      if (u.pathname === "/rest/v1/vw_produtos_public") {
+        return new Promise<Response>((_resolve, reject) => {
+          rejeitarProduto = reject;
+        });
+      }
+      return baseFetch(input, init);
+    }) as typeof fetch;
+
+    try {
+      let resposta: Response | undefined;
+      void comProcessEnv(ENV_FROTA, () =>
+        comFetch(fetchTardio, () => middleware(robo(host))),
+      ).then((r) => {
+        resposta = r;
+      });
+      const limite = Date.now() + 4_000;
+      while (!rejeitarProduto && Date.now() < limite) {
+        await new Promise((r) => setImmediate(r));
+      }
+      expect(rejeitarProduto).toBeDefined();
+      await vi.advanceTimersByTimeAsync(PRAZO_MS);
+      const limiteResp = Date.now() + 4_000;
+      while (!resposta && Date.now() < limiteResp) {
+        await new Promise((r) => setImmediate(r));
+      }
+      expect(resposta?.status).toBe(200);
+      expect(resposta?.headers.get("x-ikcous-og")).toBe("sem-produto");
+      rejeitarProduto(new DOMException("Aborted late", "AbortError"));
+      await new Promise((r) => setImmediate(r));
+      expect(rejeicoesNaoTratadas).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+      espiaoErro.mockRestore();
+      process.off("unhandledRejection", ouvir);
+    }
   });
 });

@@ -1,10 +1,10 @@
 // A implementação REAL de `ResolverLojaNaCaderneta` mora em `middleware.ts`
 // (nunca em `src/hospedagem/porteiro.ts`, que só recebe a função injetada —
 // ver o comentário lá). Rodada B (11/09/2026, brief T3b item 1): convenção
-// de chamada nova — `apikey`/`Authorization` levam `IKCOUS_FROTA_APIKEY`
-// (a chave PÚBLICA do projeto da PRINCIPAL), o segredo (`IKCOUS_FROTA_CHAVE`)
-// viaja SÓ no corpo JSON como `p_chave`, por `POST`, NUNCA em cabeçalho nem
-// em URL. Este arquivo testa `resolverNaCaderneta` isolado, com
+// de chamada nova — `apikey` leva `IKCOUS_FROTA_APIKEY` (chave PÚBLICA do
+// projeto da PRINCIPAL; `Authorization: Bearer` só entra quando for `anon-jwt`
+// legado), e o segredo (`IKCOUS_FROTA_CHAVE`) viaja SÓ no corpo JSON como
+// `p_chave`, por `POST`, NUNCA em cabeçalho nem em URL. Este arquivo testa `resolverNaCaderneta` isolado, com
 // `globalThis.fetch` substituído (nunca rede de verdade) — os testes
 // obrigatórios (i)-(iv) do brief.
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -75,8 +75,267 @@ describe("resolverNaCaderneta — convenção de chamada (teste obrigatório i)"
     );
     expect(cabecalhos).not.toContain(SEGREDO);
     expect(cabecalhos).toContain(APIKEY_PRINCIPAL);
+    expect(new Headers(chamada.init.headers).get("apikey")).toBe(
+      APIKEY_PRINCIPAL,
+    );
+    expect(new Headers(chamada.init.headers).get("authorization")).toBeNull();
     expect(String(chamada.init.body)).toContain(SEGREDO);
     expect(String(chamada.init.body)).toContain('"p_chave"');
+  });
+
+  it("com anon-jwt legado, envia apikey e Authorization Bearer; com chave nao-publica (sb_secret_), devolve erro sem chamar fetch", async () => {
+    const anonJwt = `eyJhbGciOiJIUzI1NiJ9.${Buffer.from(
+      JSON.stringify({ role: "anon" }),
+    ).toString("base64url")}.assinatura`;
+    const chamadas: RequestInit[] = [];
+    const fetchDuble: typeof fetch = (async (_input, init) => {
+      chamadas.push(init ?? {});
+      return new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    const resultadoAnon = await comFetch(fetchDuble, () =>
+      resolverNaCaderneta("loja-a.exemplo", FROTA_URL, anonJwt, SEGREDO),
+    );
+    expect(resultadoAnon).toEqual({ tipo: "miss" });
+    expect(chamadas).toHaveLength(1);
+    const h = new Headers(chamadas[0].headers);
+    expect(h.get("apikey")).toBe(anonJwt);
+    expect(h.get("authorization")).toBe(`Bearer ${anonJwt}`);
+
+    const resultadoSecreta = await comFetch(fetchDuble, () =>
+      resolverNaCaderneta(
+        "loja-a.exemplo",
+        FROTA_URL,
+        "sb_secret_curta",
+        SEGREDO,
+      ),
+    );
+    expect(resultadoSecreta).toEqual({ tipo: "erro" });
+    expect(chamadas).toHaveLength(1);
+  });
+
+  it("normaliza barra(s) final(is) em frotaUrl (sem //rest/v1)", async () => {
+    const urls: string[] = [];
+    const fetchDuble: typeof fetch = (async (input) => {
+      urls.push(String(input instanceof Request ? input.url : input));
+      return new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    await comFetch(fetchDuble, () =>
+      resolverNaCaderneta(
+        "loja-a.exemplo",
+        `${FROTA_URL}///`,
+        APIKEY_PRINCIPAL,
+        SEGREDO,
+      ),
+    );
+    expect(urls).toEqual([`${FROTA_URL}/rest/v1/rpc/resolver_loja_com_estado`]);
+  });
+});
+
+describe("resolverNaCaderneta — prazo real com Promise.race (mesmo com fetch ignorando AbortSignal)", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("fetch que nunca resolve e ignora AbortSignal na RPC nova -> aborta e devolve { tipo: 'erro' } em 5 s, sem timers sobrando", async () => {
+    vi.useFakeTimers();
+    let sinal: AbortSignal | undefined;
+    const fetchPendurado: typeof fetch = ((_input, init) => {
+      sinal = init?.signal ?? undefined;
+      return new Promise<Response>(() => {});
+    }) as typeof fetch;
+
+    let terminou = false;
+    const promessa = comFetch(fetchPendurado, () =>
+      resolverNaCaderneta(
+        "loja-a.exemplo",
+        FROTA_URL,
+        APIKEY_PRINCIPAL,
+        SEGREDO,
+      ),
+    ).then((r) => {
+      terminou = true;
+      return r;
+    });
+
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(terminou).toBe(false);
+    expect(sinal?.aborted).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(promessa).resolves.toStrictEqual({ tipo: "erro" });
+    expect(sinal?.aborted).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("response.json() que nunca resolve -> aborta e devolve { tipo: 'erro' } no prazo", async () => {
+    vi.useFakeTimers();
+    let sinal: AbortSignal | undefined;
+    const fetchJsonPendurado: typeof fetch = (async (_input, init) => {
+      sinal = init?.signal ?? undefined;
+      return {
+        ok: true,
+        status: 200,
+        json: () => new Promise<unknown>(() => {}),
+      } as unknown as Response;
+    }) as typeof fetch;
+
+    const promessa = comFetch(fetchJsonPendurado, () =>
+      resolverNaCaderneta(
+        "loja-a.exemplo",
+        FROTA_URL,
+        APIKEY_PRINCIPAL,
+        SEGREDO,
+      ),
+    );
+
+    await vi.advanceTimersByTimeAsync(5_000);
+    await expect(promessa).resolves.toStrictEqual({ tipo: "erro" });
+    expect(sinal?.aborted).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("timeout durante fallback na RPC antiga (pelaReserva === true) preserva versao: 1", async () => {
+    vi.useFakeTimers();
+    let chamadas = 0;
+    let sinal: AbortSignal | undefined;
+    const fetchReservaPendurada: typeof fetch = (async (_input, init) => {
+      chamadas += 1;
+      sinal = init?.signal ?? undefined;
+      if (chamadas === 1) {
+        return new Response(JSON.stringify({ code: "PGRST202" }), {
+          status: 404,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Promise<Response>(() => {});
+    }) as typeof fetch;
+
+    const promessa = comFetch(fetchReservaPendurada, () =>
+      resolverNaCaderneta(
+        "loja-a.exemplo",
+        FROTA_URL,
+        APIKEY_PRINCIPAL,
+        SEGREDO,
+      ),
+    );
+
+    await vi.advanceTimersByTimeAsync(5_000);
+    await expect(promessa).resolves.toStrictEqual({
+      tipo: "erro",
+      versao: 1,
+    });
+    expect(chamadas).toBe(2);
+    expect(sinal?.aborted).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("timeout durante antiga.json() pendurado na RPC reserva preserva versao: 1", async () => {
+    vi.useFakeTimers();
+    let chamadas = 0;
+    let sinal: AbortSignal | undefined;
+    const fetchJsonReservaPendurado: typeof fetch = (async (_input, init) => {
+      chamadas += 1;
+      sinal = init?.signal ?? undefined;
+      if (chamadas === 1) {
+        return new Response(JSON.stringify({ code: "PGRST202" }), {
+          status: 404,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: () => new Promise<unknown>(() => {}),
+      } as unknown as Response;
+    }) as typeof fetch;
+
+    const promessa = comFetch(fetchJsonReservaPendurado, () =>
+      resolverNaCaderneta(
+        "loja-a.exemplo",
+        FROTA_URL,
+        APIKEY_PRINCIPAL,
+        SEGREDO,
+      ),
+    );
+
+    await vi.advanceTimersByTimeAsync(5_000);
+    await expect(promessa).resolves.toStrictEqual({
+      tipo: "erro",
+      versao: 1,
+    });
+    expect(chamadas).toBe(2);
+    expect(sinal?.aborted).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("fetch que rejeita tarde apos aborto ou resolve tarde 404 PGRST202 nao gera unhandledRejection nem chama RPC antiga", async () => {
+    vi.useFakeTimers();
+    const rejeicoesNaoTratadas: unknown[] = [];
+    const ouvir = (motivo: unknown) => rejeicoesNaoTratadas.push(motivo);
+    process.on("unhandledRejection", ouvir);
+    try {
+      let liberarPrimeira!: (r: Response) => void;
+      let chamadas = 0;
+      const fetchAtrasado: typeof fetch = ((_input) => {
+        chamadas += 1;
+        return new Promise<Response>((resolve) => {
+          liberarPrimeira = resolve;
+        });
+      }) as typeof fetch;
+
+      const p1 = comFetch(fetchAtrasado, () =>
+        resolverNaCaderneta(
+          "loja-a.exemplo",
+          FROTA_URL,
+          APIKEY_PRINCIPAL,
+          SEGREDO,
+        ),
+      );
+      await vi.advanceTimersByTimeAsync(5_000);
+      await expect(p1).resolves.toStrictEqual({ tipo: "erro" });
+      // Resolve tarde com PGRST202: nao pode disparar a 2a RPC nem rejeitar.
+      liberarPrimeira(
+        new Response(JSON.stringify({ code: "PGRST202" }), {
+          status: 404,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(chamadas).toBe(1);
+
+      let rejeitarTarde!: (e: Error) => void;
+      const fetchQueRejeitaTarde: typeof fetch = (() => {
+        return new Promise<Response>((_resolve, reject) => {
+          rejeitarTarde = reject;
+        });
+      }) as typeof fetch;
+
+      const p2 = comFetch(fetchQueRejeitaTarde, () =>
+        resolverNaCaderneta(
+          "loja-a.exemplo",
+          FROTA_URL,
+          APIKEY_PRINCIPAL,
+          SEGREDO,
+        ),
+      );
+      await vi.advanceTimersByTimeAsync(5_000);
+      await expect(p2).resolves.toStrictEqual({ tipo: "erro" });
+      rejeitarTarde(new DOMException("Aborted", "AbortError"));
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(rejeicoesNaoTratadas).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", ouvir);
+    }
   });
 });
 
