@@ -50,6 +50,25 @@ describe("lerEmPaginas — cancelamento via AbortSignal", () => {
     expect(resultado.error).toBe(motivo);
   });
 
+  it("abortado durante página incompleta devolve { data: null, error } sem entregar dados parciais", async () => {
+    const controller = new AbortController();
+    const motivo = new Error("abortado na pagina parcial");
+
+    const resultado = await lerEmPaginas(
+      async () => {
+        controller.abort(motivo);
+        return {
+          data: [{ id: "p1" }, { id: "p2" }],
+          error: null,
+        };
+      },
+      { signal: controller.signal },
+    );
+
+    expect(resultado.data).toBeNull();
+    expect(resultado.error).toBe(motivo);
+  });
+
   it("sem opcoes mantém a leitura multipágina inalterada", async () => {
     const pedidos: Array<[number, number]> = [];
     const { data, error } = await lerEmPaginas(async (de, ate) => {

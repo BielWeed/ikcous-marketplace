@@ -9,14 +9,18 @@ import { confirmarEnvioSePerguntar } from "./confirma-envio-para-todos";
 
 type RespostaTabela<T = unknown> = { data: T | null; error: unknown };
 type RespostaContagem = { data: number | null; error: unknown };
+type EntradaFila<T> = {
+  resolver: (r: T) => void;
+  rejeitar: (err: unknown) => void;
+};
 
 const estado = vi.hoisted(() => ({
   historicoFila: null as Array<
-    (r: RespostaTabela<Record<string, unknown>[]>) => void
+    EntradaFila<RespostaTabela<Record<string, unknown>[]>>
   > | null,
-  segmentoFila: new Map<string, Array<(r: RespostaContagem) => void>>(),
-  aparelhosFila: null as Array<(r: RespostaContagem) => void> | null,
-  alcanceFila: null as Array<(r: RespostaContagem) => void> | null,
+  segmentoFila: new Map<string, Array<EntradaFila<RespostaContagem>>>(),
+  aparelhosFila: null as Array<EntradaFila<RespostaContagem>> | null,
+  alcanceFila: null as Array<EntradaFila<RespostaContagem>> | null,
   produtosModo: "imediato" as "imediato" | "pendurado",
   produtosChamadas: [] as Array<{
     de: number;
@@ -139,8 +143,11 @@ vi.mock("@/lib/supabase", () => ({
                   if (estado.historicoFila) {
                     return new Promise<
                       RespostaTabela<Record<string, unknown>[]>
-                    >((resolve) => {
-                      estado.historicoFila!.push(resolve);
+                    >((resolve, reject) => {
+                      estado.historicoFila!.push({
+                        resolver: resolve,
+                        rejeitar: reject,
+                      });
                     });
                   }
                   return Promise.resolve({ data: [], error: null });
@@ -190,16 +197,19 @@ vi.mock("@/lib/supabase", () => ({
         );
         if (seg === "all") {
           if (estado.aparelhosFila) {
-            return new Promise<RespostaContagem>((resolve) => {
-              estado.aparelhosFila!.push(resolve);
+            return new Promise<RespostaContagem>((resolve, reject) => {
+              estado.aparelhosFila!.push({
+                resolver: resolve,
+                rejeitar: reject,
+              });
             });
           }
           return Promise.resolve({ data: estado.aparelhosPadrao, error: null });
         }
         const filaSegmento = estado.segmentoFila.get(seg);
         if (filaSegmento) {
-          return new Promise<RespostaContagem>((resolve) => {
-            filaSegmento.push(resolve);
+          return new Promise<RespostaContagem>((resolve, reject) => {
+            filaSegmento.push({ resolver: resolve, rejeitar: reject });
           });
         }
         if (
@@ -208,8 +218,8 @@ vi.mock("@/lib/supabase", () => ({
           seg !== "inactive" &&
           seg !== "new"
         ) {
-          return new Promise<RespostaContagem>((resolve) => {
-            estado.alcanceFila!.push(resolve);
+          return new Promise<RespostaContagem>((resolve, reject) => {
+            estado.alcanceFila!.push({ resolver: resolve, rejeitar: reject });
           });
         }
         return Promise.resolve({ data: 2, error: null });
@@ -370,9 +380,9 @@ describe("AdminPushView — corridas, throttle ao voltar e abort de produtos", (
 
   describe("1. corridas em fetchSegmentCounts, fetchHistory e unmount", () => {
     it("fetchSegmentCounts: resposta atrasada (#1=0) apos #2=3 nao sobrescreve os chips", async () => {
-      const vipResolvers: Array<(r: RespostaContagem) => void> = [];
-      const inactiveResolvers: Array<(r: RespostaContagem) => void> = [];
-      const newResolvers: Array<(r: RespostaContagem) => void> = [];
+      const vipResolvers: Array<EntradaFila<RespostaContagem>> = [];
+      const inactiveResolvers: Array<EntradaFila<RespostaContagem>> = [];
+      const newResolvers: Array<EntradaFila<RespostaContagem>> = [];
       estado.segmentoFila = new Map([
         ["vip", vipResolvers],
         ["inactive", inactiveResolvers],
@@ -381,8 +391,8 @@ describe("AdminPushView — corridas, throttle ao voltar e abort de produtos", (
       await abrirTela();
 
       await act(async () => {
-        inactiveResolvers[0]?.({ data: 0, error: null });
-        newResolvers[0]?.({ data: 0, error: null });
+        inactiveResolvers[0]?.resolver({ data: 0, error: null });
+        newResolvers[0]?.resolver({ data: 0, error: null });
         await esperar(20);
       });
       expect(vipResolvers).toHaveLength(1);
@@ -394,15 +404,15 @@ describe("AdminPushView — corridas, throttle ao voltar e abort de produtos", (
       expect(vipResolvers).toHaveLength(2);
 
       await act(async () => {
-        vipResolvers[1]({ data: 3, error: null });
-        inactiveResolvers[1]?.({ data: 1, error: null });
-        newResolvers[1]?.({ data: 1, error: null });
+        vipResolvers[1].resolver({ data: 3, error: null });
+        inactiveResolvers[1]?.resolver({ data: 1, error: null });
+        newResolvers[1]?.resolver({ data: 1, error: null });
         await esperar(20);
       });
       expect(numeroDoChip(chipDeSegmento("Gastaram R$ 150+"))).toBe("3");
 
       await act(async () => {
-        vipResolvers[0]({ data: 0, error: null });
+        vipResolvers[0].resolver({ data: 0, error: null });
         await esperar(20);
       });
 
@@ -412,7 +422,7 @@ describe("AdminPushView — corridas, throttle ao voltar e abort de produtos", (
 
     it("fetchHistory: resposta com falha/antiga (#1) apos #2 bem-sucedida nao marca falha nem sobrescreve", async () => {
       const historicoResolvers: Array<
-        (r: RespostaTabela<Record<string, unknown>[]>) => void
+        EntradaFila<RespostaTabela<Record<string, unknown>[]>>
       > = [];
       estado.historicoFila = historicoResolvers;
       await abrirTela();
@@ -435,7 +445,7 @@ describe("AdminPushView — corridas, throttle ao voltar e abort de produtos", (
       expect(historicoResolvers).toHaveLength(2);
 
       await act(async () => {
-        historicoResolvers[1]({
+        historicoResolvers[1].resolver({
           data: [
             {
               id: "h-novo",
@@ -453,7 +463,7 @@ describe("AdminPushView — corridas, throttle ao voltar e abort de produtos", (
       expect(hospedeiro.textContent).toContain("Campanha Nova #2");
 
       await act(async () => {
-        historicoResolvers[0]({
+        historicoResolvers[0].resolver({
           data: null,
           error: { message: "timeout antigo" },
         });
@@ -465,23 +475,25 @@ describe("AdminPushView — corridas, throttle ao voltar e abort de produtos", (
       );
     });
 
-    it("unmount descarta respostas e erros em voo de produtos, aparelhos, historico, segmentos e alcance", async () => {
+    it("unmount descarta respostas e rejeicoes em voo de produtos, aparelhos, historico, segmentos e alcance", async () => {
       const consoleError = vi
         .spyOn(console, "error")
         .mockImplementation(() => {});
       const historicoResolvers: Array<
-        (r: RespostaTabela<Record<string, unknown>[]>) => void
+        EntradaFila<RespostaTabela<Record<string, unknown>[]>>
       > = [];
-      const aparelhosResolvers: Array<(r: RespostaContagem) => void> = [];
-      const vipResolvers: Array<(r: RespostaContagem) => void> = [];
-      const alcanceResolvers: Array<(r: RespostaContagem) => void> = [];
+      const aparelhosResolvers: Array<EntradaFila<RespostaContagem>> = [];
+      const vipResolvers: Array<EntradaFila<RespostaContagem>> = [];
+      const inactiveResolvers: Array<EntradaFila<RespostaContagem>> = [];
+      const newResolvers: Array<EntradaFila<RespostaContagem>> = [];
+      const alcanceResolvers: Array<EntradaFila<RespostaContagem>> = [];
 
       estado.historicoFila = historicoResolvers;
       estado.aparelhosFila = aparelhosResolvers;
       estado.segmentoFila = new Map([
         ["vip", vipResolvers],
-        ["inactive", []],
-        ["new", []],
+        ["inactive", inactiveResolvers],
+        ["new", newResolvers],
       ]);
       estado.alcanceFila = alcanceResolvers;
       estado.produtosModo = "pendurado";
@@ -489,6 +501,13 @@ describe("AdminPushView — corridas, throttle ao voltar e abort de produtos", (
       await abrirTela({ targetUserId: "cliente-alvo" });
 
       expect(estado.produtosChamadas).toHaveLength(1);
+      expect(historicoResolvers).toHaveLength(1);
+      expect(aparelhosResolvers).toHaveLength(1);
+      expect(vipResolvers).toHaveLength(1);
+      expect(inactiveResolvers).toHaveLength(1);
+      expect(newResolvers).toHaveLength(1);
+      expect(alcanceResolvers).toHaveLength(1);
+
       const signalProdutos = estado.produtosChamadas[0].signal;
       expect(signalProdutos).toBeDefined();
       expect(signalProdutos!.aborted).toBe(false);
@@ -500,23 +519,19 @@ describe("AdminPushView — corridas, throttle ao voltar e abort de produtos", (
       expect(signalProdutos!.aborted).toBe(true);
 
       await act(async () => {
-        estado.produtosChamadas[0].resolver({
-          data: new Array(TAMANHO_DA_PAGINA).fill({
-            id: "p1",
-            nome: "Produto",
-          }),
-          error: null,
-        });
-        historicoResolvers[0]?.({
-          data: null,
-          error: { message: "erro apos unmount" },
-        });
-        aparelhosResolvers[0]?.({ data: 9, error: null });
-        vipResolvers[0]?.({ data: null, error: new Error("erro segmento") });
-        alcanceResolvers[0]?.({
-          data: null,
-          error: new Error("erro alcance"),
-        });
+        inactiveResolvers[0].resolver({ data: 0, error: null });
+        newResolvers[0].resolver({ data: 0, error: null });
+        estado.produtosChamadas[0].rejeitar(
+          new Error("erro produtos apos unmount"),
+        );
+        historicoResolvers[0].rejeitar(
+          new Error("erro historico apos unmount"),
+        );
+        aparelhosResolvers[0].rejeitar(
+          new Error("erro aparelhos apos unmount"),
+        );
+        vipResolvers[0].rejeitar(new Error("erro segmento apos unmount"));
+        alcanceResolvers[0].rejeitar(new Error("erro alcance apos unmount"));
         await esperar(30);
       });
 
@@ -623,7 +638,7 @@ describe("AdminPushView — corridas, throttle ao voltar e abort de produtos", (
   });
 
   describe("4. loadProducts multipagina com abort e timeout de 20s", () => {
-    it("timeout de 20s na pagina 1 aborta signal, nao pede pagina 2, mostra erroProdutos e desliga loadingProducts", async () => {
+    it("timeout de 20s na pagina 1 aborta signal, nao pede pagina 2, mostra erroProdutos e desliga loadingProducts; Tentar de novo com pagina 1 antiga ainda pendente nao sofre interferencia", async () => {
       const consoleError = vi
         .spyOn(console, "error")
         .mockImplementation(() => {});
@@ -658,28 +673,37 @@ describe("AdminPushView — corridas, throttle ao voltar e abort de produtos", (
         "Não deu para carregar os produtos.",
       );
       expect(seletorDestino().disabled).toBe(false);
+      expect(consoleError).toHaveBeenCalledTimes(1);
+      consoleError.mockClear();
       const tentarDeNovo = botaoPorTexto("Tentar de novo");
       expect(tentarDeNovo).toBeDefined();
       expect(tentarDeNovo!.disabled).toBe(false);
 
-      await act(async () => {
-        chamada1.resolver({
-          data: Array.from({ length: TAMANHO_DA_PAGINA }, (_, i) => ({
-            id: `p-${i}`,
-            nome: `Produto ${i}`,
-          })),
-          error: null,
-        });
-        await vi.advanceTimersByTimeAsync(20);
-      });
-      expect(estado.produtosChamadas).toHaveLength(1);
-
+      // Dispara "Tentar de novo" ANTES de chamada1 resolver/rejeitar
       await act(async () => {
         tentarDeNovo!.click();
       });
       expect(estado.produtosChamadas).toHaveLength(2);
       const chamada2Pag1 = estado.produtosChamadas[1];
       expect(chamada2Pag1.signal?.aborted).toBe(false);
+      expect(seletorDestino().disabled).toBe(true);
+
+      // Agora a pagina 1 antiga resolve cheia: nao pede pagina 2 nem desliga loading da rodada #2
+      await act(async () => {
+        chamada1.resolver({
+          data: Array.from({ length: TAMANHO_DA_PAGINA }, (_, i) => ({
+            id: `p-velho-${i}`,
+            nome: `Produto Velho ${i}`,
+          })),
+          error: null,
+        });
+        await vi.advanceTimersByTimeAsync(20);
+      });
+      expect(estado.produtosChamadas).toHaveLength(2);
+      expect(seletorDestino().disabled).toBe(true);
+      expect(hospedeiro.textContent).not.toContain(
+        "Não deu para carregar os produtos.",
+      );
 
       await act(async () => {
         chamada2Pag1.resolver({
@@ -705,7 +729,88 @@ describe("AdminPushView — corridas, throttle ao voltar e abort de produtos", (
         "Não deu para carregar os produtos.",
       );
       expect(seletorDestino().disabled).toBe(false);
-      consoleError.mockRestore();
+      expect(consoleError).not.toHaveBeenCalled();
+    });
+
+    it("dupla/tripla invocacao concorrente de Tentar de novo aborta rodada anterior, descarta retorno/rejeicao obsoletos e preserva signal da rodada ativa", async () => {
+      const consoleError = vi
+        .spyOn(console, "error")
+        .mockImplementation(() => {});
+      estado.produtosModo = "pendurado";
+
+      const { AdminPushView } = await import("@/views/admin/AdminPushView");
+      await act(async () => {
+        raiz.render(<AdminPushView onNavigate={vi.fn()} />);
+      });
+      await act(async () => {
+        botaoPorTexto("Ao tocar na mensagem")?.click();
+      });
+
+      // Falha inicial para exibir "Tentar de novo"
+      expect(estado.produtosChamadas).toHaveLength(1);
+      await act(async () => {
+        estado.produtosChamadas[0].resolver({
+          data: null,
+          error: { message: "falha inicial" },
+        });
+        await esperar(20);
+      });
+
+      const tentarDeNovo = botaoPorTexto("Tentar de novo")!;
+      expect(tentarDeNovo).toBeDefined();
+      expect(tentarDeNovo.disabled).toBe(false);
+
+      // Cliques sincronos no mesmo act antes do re-render desabilitar o botao
+      await act(async () => {
+        tentarDeNovo.click();
+        tentarDeNovo.click();
+        tentarDeNovo.click();
+      });
+      expect(estado.produtosChamadas).toHaveLength(4);
+
+      const chamadaA = estado.produtosChamadas[1];
+      const chamadaB = estado.produtosChamadas[2];
+      const chamadaC = estado.produtosChamadas[3];
+
+      expect(chamadaA.signal?.aborted).toBe(true);
+      expect(chamadaB.signal?.aborted).toBe(true);
+      expect(chamadaC.signal?.aborted).toBe(false);
+
+      const seletorDestino = () =>
+        hospedeiro.querySelector<HTMLSelectElement>('select[name="destType"]')!;
+      expect(seletorDestino().disabled).toBe(true);
+
+      // Rodada obsoleta A resolve com erro (prova guard pos-await e finally)
+      await act(async () => {
+        chamadaA.resolver({
+          data: null,
+          error: { message: "erro atrasado A" },
+        });
+        await esperar(20);
+      });
+      expect(estado.produtosChamadas).toHaveLength(4);
+      expect(hospedeiro.textContent).not.toContain(
+        "Não deu para carregar os produtos.",
+      );
+      expect(seletorDestino().disabled).toBe(true);
+
+      // Rodada obsoleta B rejeita (prova guard no catch, sem console.error, sem erroProdutos, sem apagar ref ativa)
+      await act(async () => {
+        chamadaB.rejeitar(new Error("rejeicao atrasada B"));
+        await esperar(20);
+      });
+      expect(estado.produtosChamadas).toHaveLength(4);
+      expect(consoleError).not.toHaveBeenCalled();
+      expect(hospedeiro.textContent).not.toContain(
+        "Não deu para carregar os produtos.",
+      );
+      expect(seletorDestino().disabled).toBe(true);
+
+      // Unmount ainda aborta a rodada ativa C (prova que A/B nao limparam produtosAbortRef.current)
+      await act(async () => {
+        raiz.unmount();
+      });
+      expect(chamadaC.signal?.aborted).toBe(true);
     });
 
     it("unmount durante pagina 1 aborta signal e nao pede pagina 2", async () => {
