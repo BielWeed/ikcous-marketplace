@@ -75,10 +75,18 @@ function releaseChecking(gen: number): void {
   if (checkingGen === gen) checkingGen = null;
 }
 
+function clearRetryTimeout(): void {
+  if (retryTimeoutId !== null) {
+    clearTimeout(retryTimeoutId);
+    retryTimeoutId = null;
+  }
+}
+
 async function verifyConnection(gen: number, isRetry = false): Promise<void> {
   if (gen !== generation) return;
   if (checkingGen !== null) return;
   checkingGen = gen;
+  clearRetryTimeout();
 
   if (!navigator.onLine) {
     publish({ isOffline: true, latency: 0, quality: "offline" });
@@ -142,6 +150,7 @@ async function verifyConnection(gen: number, isRetry = false): Promise<void> {
     // falha persistir na confirmação.
     if (isGatewayError && !isRetry) {
       releaseChecking(gen);
+      clearRetryTimeout();
       retryTimeoutId = setTimeout(() => {
         retryTimeoutId = null;
         verifyConnection(gen, true);
@@ -160,11 +169,13 @@ async function verifyConnection(gen: number, isRetry = false): Promise<void> {
       quality = "good";
     }
 
+    clearRetryTimeout();
     publish({ isOffline, latency, quality });
   } catch {
     if (gen !== generation) return;
     if (!isRetry) {
       releaseChecking(gen);
+      clearRetryTimeout();
       retryTimeoutId = setTimeout(() => {
         retryTimeoutId = null;
         verifyConnection(gen, true);
@@ -196,6 +207,7 @@ function handleOnline(): void {
 }
 
 function handleOffline(): void {
+  clearRetryTimeout();
   publish({ isOffline: true, latency: 0, quality: "offline" });
 }
 
@@ -247,10 +259,7 @@ function stop(): void {
     clearInterval(heartbeatId);
     heartbeatId = null;
   }
-  if (retryTimeoutId !== null) {
-    clearTimeout(retryTimeoutId);
-    retryTimeoutId = null;
-  }
+  clearRetryTimeout();
   if (sondaEmVoo !== null) {
     // A geração já foi invalidada acima: o `catch` da sonda abortada vira
     // no-op e o `finally` dela limpa o prazo.
