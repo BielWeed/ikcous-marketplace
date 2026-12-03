@@ -425,10 +425,7 @@ Deno.test("lote de UMA migration em provasDeObjetos (252a depois, 252b antes) de
       l.consulta === "251a-conferir-o-comprovante-aguenta-o-dia-forte-aplicado",
   );
   const i252 = canais.provasDeObjetos.findIndex((l) => l.consulta === A252);
-  assert(
-    i251 >= 0 && i252 > i251,
-    "anexado depois do lote da 20261700000000",
-  );
+  assert(i251 >= 0 && i252 > i251, "anexado depois do lote da 20261700000000");
   const { CONSULTAS_DE_ROL_FECHADO } = await import(
     new URL("../scripts/frota/publicar-release.mjs", import.meta.url).href
   );
