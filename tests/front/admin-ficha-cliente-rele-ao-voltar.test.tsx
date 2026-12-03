@@ -275,8 +275,14 @@ describe("AdminUserDetailView — a ficha relê ao voltar ao app", () => {
     await act(async () => {
       confirmar.click();
     });
-    // A ação do diálogo fecha a janela no clique: a remoção segue em voo.
-    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+    // O diálogo permanece aberto e travado enquanto a remoção segue em voo.
+    expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
+    const acaoEmVoo = [
+      ...document.querySelectorAll<HTMLButtonElement>(
+        '[role="alertdialog"] button',
+      ),
+    ].find((b) => b.textContent?.trim() === "Removendo…");
+    expect(acaoEmVoo?.disabled).toBe(true);
 
     passar(30_000);
     await voltarAoApp();
@@ -286,6 +292,7 @@ describe("AdminUserDetailView — a ficha relê ao voltar ao app", () => {
       remocao.resolver({ data: [{ id: "linha-1" }], error: null });
       await esperar(50);
     });
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
     expect(toast.success).toHaveBeenCalledWith("Item removido com sucesso!");
     // A única releitura é a da própria remoção.
     expect(mocks.rpc).toHaveBeenCalledTimes(2);

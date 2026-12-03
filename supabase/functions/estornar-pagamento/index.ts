@@ -76,6 +76,7 @@ import { reemitirReembolsoDaDevolucao } from "../_shared/reemissao-do-reembolso.
 // A regra do admin de AGORA mora num lugar só (a mesma de is_admin_atual(),
 // 20261197000000) — a ação `cancelar` da criar-pagamento usa a mesma.
 import { adminAtualDaSessao } from "../_shared/admin-atual.ts"
+import { codigoSeguroDoErro, identificadorSeguroDeLog } from "../_shared/erro-seguro.ts"
 
 const corsHeaders = {
     'Access-Control-Allow-Origin': '*',
@@ -248,7 +249,7 @@ export async function handler(req: Request, deps: EstornoDeps = {}): Promise<Res
             .eq('id', refundId)
             .maybeSingle()
         if (erroLinha) {
-            console.error('[estornar-pagamento] Erro ao ler a linha:', erroLinha)
+            console.error('[estornar-pagamento] Erro ao ler a linha:', codigoSeguroDoErro(erroLinha))
             return json({ erro: 'Não consegui ler a devolução agora. Tente novamente em instantes.' }, 500)
         }
         if (!linha) {
@@ -293,7 +294,10 @@ export async function handler(req: Request, deps: EstornoDeps = {}): Promise<Res
             .eq('id', linha.order_id)
             .maybeSingle()
         if (erroPedido || !pedido) {
-            console.error('[estornar-pagamento] Pedido da devolução não carregou:', erroPedido ?? linha.order_id)
+            console.error(
+                '[estornar-pagamento] Pedido da devolução não carregou:',
+                erroPedido ? codigoSeguroDoErro(erroPedido) : 'nao_encontrado',
+            )
             return json({ erro: 'Não consegui ler o pedido desta devolução agora. Tente novamente em instantes.' }, 500)
         }
 
@@ -312,7 +316,7 @@ export async function handler(req: Request, deps: EstornoDeps = {}): Promise<Res
             .neq('id', refundId)
             .not('mp_refund_id', 'is', null)
         if (erroIdsReivindicados) {
-            console.error('[estornar-pagamento] Erro ao ler ids já reivindicados:', erroIdsReivindicados)
+            console.error('[estornar-pagamento] Erro ao ler ids já reivindicados:', codigoSeguroDoErro(erroIdsReivindicados))
             return json({ erro: 'Não consegui ler a devolução agora. Tente novamente em instantes.' }, 500)
         }
         const idsJaReivindicados = (linhasReivindicadas ?? [])
@@ -379,7 +383,7 @@ export async function handler(req: Request, deps: EstornoDeps = {}): Promise<Res
             .neq('solicitado_por', 'sistema')
             .select()
         if (erroMarca) {
-            console.error('[estornar-pagamento] Erro ao marcar a linha:', erroMarca)
+            console.error('[estornar-pagamento] Erro ao marcar a linha:', codigoSeguroDoErro(erroMarca))
             return json({ erro: 'Não consegui marcar a devolução agora. Tente novamente em instantes.' }, 500)
         }
         if (!Array.isArray(marcada) || marcada.length === 0) {
@@ -497,7 +501,7 @@ export async function handler(req: Request, deps: EstornoDeps = {}): Promise<Res
                 // cron/webhook completam pela MESMA RPC (idempotente, P13).
                 // Mentir "concluído" sem gravação é pior que admitir "ainda
                 // não terminei de registrar".
-                console.error('[estornar-pagamento] concluir_estorno falhou (cron completa):', erroConcluir)
+                console.error('[estornar-pagamento] concluir_estorno falhou (cron completa):', codigoSeguroDoErro(erroConcluir))
                 return json({ status: 'em_processamento', texto: TEXTO_EM_PROCESSAMENTO }, 202)
             }
             const valor = Number(resultado.valor ?? linha.amount)
@@ -528,7 +532,7 @@ export async function handler(req: Request, deps: EstornoDeps = {}): Promise<Res
                 })
                 .eq('id', refundId)
                 .in('status', ['em_processamento'])
-            if (erroDiag) console.error('[estornar-pagamento] Falha ao gravar diagnóstico do MP (suave):', erroDiag)
+            if (erroDiag) console.error('[estornar-pagamento] Falha ao gravar diagnóstico do MP (suave):', codigoSeguroDoErro(erroDiag))
             return json({ status: 'em_processamento', texto: TEXTO_EM_PROCESSAMENTO }, 202)
         }
 
@@ -546,7 +550,7 @@ export async function handler(req: Request, deps: EstornoDeps = {}): Promise<Res
                 })
                 .eq('id', refundId)
                 .in('status', ['em_processamento'])
-            if (erroAdio) console.error('[estornar-pagamento] Falha ao gravar o adiamento (suave):', erroAdio)
+            if (erroAdio) console.error('[estornar-pagamento] Falha ao gravar o adiamento (suave):', codigoSeguroDoErro(erroAdio))
             // P1 do Codex no #888: o clique parou só na consulta antes do
             // reenvio (nada saiu) — a marca deste clique não conta. Volta
             // `tentativas` ao valor lido, CONDICIONADO ao que a marca gravou
@@ -560,7 +564,7 @@ export async function handler(req: Request, deps: EstornoDeps = {}): Promise<Res
                     .eq('id', refundId)
                     .in('status', ['em_processamento'])
                     .eq('tentativas', tentativaAnterior + 1)
-                if (erroDesfazer) console.error('[estornar-pagamento] Falha ao desfazer a tentativa sem envio (suave):', erroDesfazer)
+                if (erroDesfazer) console.error('[estornar-pagamento] Falha ao desfazer a tentativa sem envio (suave):', codigoSeguroDoErro(erroDesfazer))
             }
             return json({ status: 'em_processamento', texto: TEXTO_EM_PROCESSAMENTO }, 202)
         }
@@ -586,7 +590,7 @@ export async function handler(req: Request, deps: EstornoDeps = {}): Promise<Res
             if (resultado.tipo === 'recusado') terminal = terminal.is('post_autorizado_em', null)
             const { data: fim, error: erroFim } = await terminal.select()
             if (erroFim) {
-                console.error('[estornar-pagamento] Falha ao gravar o desfecho:', erroFim)
+                console.error('[estornar-pagamento] Falha ao gravar o desfecho:', codigoSeguroDoErro(erroFim))
                 return json({ erro: 'A devolução terminou, mas o registro falhou. Atualize a página para ver o estado real.' }, 500)
             }
             if (!Array.isArray(fim) || fim.length === 0) {
@@ -603,7 +607,7 @@ export async function handler(req: Request, deps: EstornoDeps = {}): Promise<Res
                 if (erroReleitura) {
                     // Sem isto, `status: null` teria dois significados (linha sumiu
                     // × não consegui ler) e nenhum rastro no log (laudo rodada 3).
-                    console.error('[estornar-pagamento] Erro ao reler a linha para o 409:', erroReleitura)
+                    console.error('[estornar-pagamento] Erro ao reler a linha para o 409:', codigoSeguroDoErro(erroReleitura))
                 }
                 return json({ erro: 'estorno_ja_tratado', status: linhaAtual?.status ?? null }, 409)
             }
@@ -619,10 +623,13 @@ export async function handler(req: Request, deps: EstornoDeps = {}): Promise<Res
 
         // Resultado fora da união tipada — executor novo com forma nova:
         // falha alto, nunca silenciosamente "ok".
-        console.error('[estornar-pagamento] Resultado desconhecido do executor:', resultado)
+        console.error(
+            '[estornar-pagamento] Resultado desconhecido do executor:',
+            identificadorSeguroDeLog((resultado as { tipo?: unknown } | null)?.tipo),
+        )
         return json({ erro: 'Resposta inesperada do executor da devolução.' }, 500)
     } catch (err) {
-        console.error('[estornar-pagamento] Erro de topo:', err)
+        console.error('[estornar-pagamento] Erro de topo:', codigoSeguroDoErro(err))
         return json({ erro: 'Não foi possível processar a devolução agora. Tente novamente em instantes.' }, 500)
     }
 }
@@ -687,7 +694,7 @@ async function reemitir(
         })
         return json(resposta.corpo, resposta.http)
     } catch (err) {
-        console.error('[estornar-pagamento] Erro de topo ao reemitir:', err)
+        console.error('[estornar-pagamento] Erro de topo ao reemitir:', codigoSeguroDoErro(err))
         return json({ erro: 'Não foi possível reemitir o reembolso agora. Tente novamente em instantes.' }, 500)
     }
 }

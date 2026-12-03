@@ -2794,6 +2794,10 @@ export const CONSULTAS_DE_ROL_FECHADO = new Set([
   "257b-antes-a-conta-com-tres-pedidos-pelo-app-sem-pagar-espera-base-vigente",
   "254a-conferir-a-gestao-le-ha-quantos-dias-o-pedido-de-privacidade-espera-aplicado",
   "254b-antes-a-gestao-le-ha-quantos-dias-o-pedido-de-privacidade-espera-ausente",
+  "258a-conferir-analise-por-categoria-filtra-pedidos-antes-aplicado",
+  "258b-antes-analise-por-categoria-filtra-pedidos-antes",
+  "260a-conferir-indices-banco-grande-aplicado",
+  "260b-antes-indices-banco-grande-ausente",
 ]);
 
 /** Lê a linha VEREDITO-CONSULTA que scripts/publicacao/conferir-banco.cjs imprime. */
@@ -3357,6 +3361,86 @@ export function linhaDeProgressoDaProntidao({ indice, total, ref, pront, ms }) {
 /** Espera antes da única nova tentativa: o tempo de a rede/API respirar. */
 const ESPERA_DA_NOVA_TENTATIVA_MS = 2000;
 
+/** Teto seguro para a espera de retentativa (inclusive com Retry-After). */
+export const TETO_ESPERA_RETENTATIVA_MS = 30_000;
+
+/** A data HTTP do `Retry-After` (IMF-fixdate RFC 9110); o Date.parse do V8 é leniente demais. */
+const RE_DATA_HTTP_RETRY_AFTER =
+  /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}:\d{2} GMT$/;
+
+/** `Retry-After` em segundos ou data HTTP encontrado em stderr/mensagem de CLI. */
+const RE_RETRY_AFTER_DATA_NO_TEXTO =
+  /\bretry-after[ \t]*[:=][ \t]*((?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}:\d{2} GMT)/i;
+const RE_RETRY_AFTER_TOKEN_NO_TEXTO =
+  /\bretry-after[ \t]*[:=][ \t]*([^\s,;]{1,32})/i;
+
+/** Converte um valor de `Retry-After` (segundos ou IMF-fixdate) em ms >= 0, ou null. */
+function interpretarRetryAfterMs(valor, agora = Date.now) {
+  if (valor === null || valor === undefined) return null;
+  if (typeof valor === "number")
+    return Number.isFinite(valor) && valor >= 0
+      ? Math.round(valor * 1000)
+      : null;
+  if (typeof valor !== "string") return null;
+  const texto = valor.trim();
+  if (texto === "") return null;
+  const partes = texto.split(".");
+  if (
+    partes.length <= 2 &&
+    partes.every((p) => p.length > 0 && /^\d+$/.test(p))
+  ) {
+    const segundos = Number(texto);
+    return Number.isFinite(segundos) && segundos >= 0
+      ? Math.round(segundos * 1000)
+      : null;
+  }
+  if (!RE_DATA_HTTP_RETRY_AFTER.test(texto)) return null;
+  const alvoMs = Date.parse(texto);
+  const agoraMs = typeof agora === "function" ? agora() : Date.now();
+  if (
+    !Number.isFinite(alvoMs) ||
+    !Number.isFinite(agoraMs) ||
+    alvoMs <= agoraMs
+  )
+    return null;
+  return Math.round(alvoMs - agoraMs);
+}
+
+/** Extrai `Retry-After` de um texto (stderr/mensagem) em ms >= 0, ou null. */
+export function extrairRetryAfterDeTexto(texto, agora = Date.now) {
+  if (typeof texto !== "string" || texto === "") return null;
+  const mData = RE_RETRY_AFTER_DATA_NO_TEXTO.exec(texto);
+  if (mData) return interpretarRetryAfterMs(mData[1], agora);
+  const mTok = RE_RETRY_AFTER_TOKEN_NO_TEXTO.exec(texto);
+  if (mTok) return interpretarRetryAfterMs(mTok[1], agora);
+  return null;
+}
+
+/** Lê `Retry-After` de um erro (`retryAfterMs`, `retryAfter`, `headers` ou `message`). */
+export function lerRetryAfterMsDeErro(erro, agora = Date.now) {
+  if (!erro || typeof erro !== "object") return null;
+  if (
+    typeof erro.retryAfterMs === "number" &&
+    Number.isFinite(erro.retryAfterMs) &&
+    erro.retryAfterMs >= 0
+  )
+    return Math.round(erro.retryAfterMs);
+  if (erro.retryAfter !== undefined && erro.retryAfter !== null)
+    return interpretarRetryAfterMs(erro.retryAfter, agora);
+  const h = erro.headers;
+  if (h && typeof h === "object") {
+    const bruto =
+      typeof h.get === "function"
+        ? h.get("retry-after")
+        : Object.entries(h).find(
+            ([k]) => k.toLowerCase() === "retry-after",
+          )?.[1];
+    if (bruto !== undefined && bruto !== null)
+      return interpretarRetryAfterMs(bruto, agora);
+  }
+  return extrairRetryAfterDeTexto(erro.message, agora);
+}
+
 /**
  * Roda `fn(item, indice)` sobre a lista com no máximo `limite` ao mesmo tempo e
  * devolve os resultados NA ORDEM DA ENTRADA (nunca na ordem em que terminam).
@@ -3416,20 +3500,42 @@ export function falhaDeComandoEhTransitoria(erro, stderr) {
 
 /**
  * Roda `fn` e, SÓ se ela falhar com a marca `transitorio === true` (posta por
- * `rodar` quando a falha foi de rede/tempo), repete UMA vez. A segunda falha
- * sobe com o aviso de que já houve nova tentativa (e sem a marca: ninguém acima
- * repete de novo). Erro sem a marca sobe na hora, sem repetir.
- * Só envolve LEITURAS: repetir uma delas não muda nada em lugar nenhum.
+ * `rodar` quando a falha foi de rede/tempo), repete UMA vez. Respeita
+ * `Retry-After` quando presente, limitado a `tetoEsperaMs` (30 s por padrão).
+ * A segunda falha sobe com o aviso de que já houve nova tentativa (e sem a
+ * marca: ninguém acima repete de novo). Erro sem a marca sobe na hora, sem
+ * repetir. Só envolve LEITURAS: repetir uma delas não muda nada em lugar nenhum.
  */
 export async function comUmaRetentativa(
   fn,
-  { esperaMs = ESPERA_DA_NOVA_TENTATIVA_MS } = {},
+  {
+    esperaMs = ESPERA_DA_NOVA_TENTATIVA_MS,
+    tetoEsperaMs = TETO_ESPERA_RETENTATIVA_MS,
+    dormir,
+    agora = Date.now,
+  } = {},
 ) {
   try {
     return await fn();
   } catch (e) {
     if (e?.transitorio !== true) throw e;
-    if (esperaMs > 0) await new Promise((r) => setTimeout(r, esperaMs));
+    const teto =
+      Number.isFinite(tetoEsperaMs) && tetoEsperaMs >= 0
+        ? tetoEsperaMs
+        : TETO_ESPERA_RETENTATIVA_MS;
+    const base =
+      Number.isFinite(esperaMs) && esperaMs >= 0
+        ? Math.min(esperaMs, teto)
+        : Math.min(ESPERA_DA_NOVA_TENTATIVA_MS, teto);
+    const retryAfterMs = lerRetryAfterMsDeErro(e, agora);
+    const quantoEsperar =
+      retryAfterMs === null
+        ? base
+        : Math.min(teto, Math.max(base, retryAfterMs));
+    if (quantoEsperar > 0) {
+      if (typeof dormir === "function") await dormir(quantoEsperar);
+      else await new Promise((r) => setTimeout(r, quantoEsperar));
+    }
     try {
       return await fn();
     } catch (e2) {
@@ -3441,13 +3547,63 @@ export async function comUmaRetentativa(
   }
 }
 
+/** Marca de função já embrulhada por retentativa (evita retentativa dupla 2×2). */
+const JA_COM_RETENTATIVA = Symbol("comRetentativa");
+
+/** As 4 leituras idempotentes do CLI do Supabase que admitem retentativa. */
+const LEITURAS_CLI_IDEMPOTENTES = Object.freeze([
+  "migrationList",
+  "listarFuncoes",
+  "baixarFuncao",
+  "listarSegredos",
+]);
+
+function envolverComRetentativa(f, contexto, opcoes) {
+  if (typeof f !== "function" || f[JA_COM_RETENTATIVA] === true) return f;
+  const embrulhada = (...args) =>
+    comUmaRetentativa(() => f.apply(contexto, args), opcoes);
+  embrulhada[JA_COM_RETENTATIVA] = true;
+  return embrulhada;
+}
+
+/**
+ * Envolve SOMENTE as leituras CLI idempotentes (`migrationList`,
+ * `listarFuncoes`, `baixarFuncao`, `listarSegredos`) presentes como funções em
+ * `deps`. Idempotente (não embrulha duas vezes) e devolve o próprio `deps` se
+ * nenhuma dessas chaves for função a embrulhar.
+ */
+export function comRetentativaNasLeiturasCli(deps, opcoes = {}) {
+  if (!deps || typeof deps !== "object") return deps;
+  const esperaMs = opcoes.esperaMs ?? deps.esperaDeRetentativaMs;
+  const cfg = {
+    ...(esperaMs === undefined ? {} : { esperaMs }),
+    ...(opcoes.tetoEsperaMs === undefined
+      ? {}
+      : { tetoEsperaMs: opcoes.tetoEsperaMs }),
+    ...(opcoes.dormir === undefined ? {} : { dormir: opcoes.dormir }),
+    ...(opcoes.agora === undefined ? {} : { agora: opcoes.agora }),
+  };
+  let mudou = false;
+  const trocas = {};
+  for (const chave of LEITURAS_CLI_IDEMPOTENTES) {
+    const original = deps[chave];
+    const embrulhada = envolverComRetentativa(original, deps, cfg);
+    if (embrulhada !== original) {
+      trocas[chave] = embrulhada;
+      mudou = true;
+    }
+  }
+  return mudou ? { ...deps, ...trocas } : deps;
+}
+
 /** As leituras por loja (CLI do Supabase e do GitHub) ganham a nova tentativa. */
 function comRetentativaNasLeituras(deps) {
-  const esperaMs = deps.esperaDeRetentativaMs;
-  const envolver = (f) =>
-    typeof f === "function"
-      ? (...args) => comUmaRetentativa(() => f.apply(deps, args), { esperaMs })
-      : f;
+  const cfg = {
+    ...(deps.esperaDeRetentativaMs === undefined
+      ? {}
+      : { esperaMs: deps.esperaDeRetentativaMs }),
+  };
+  const envolver = (f) => envolverComRetentativa(f, deps, cfg);
   return {
     ...deps,
     migrationList: envolver(deps.migrationList),
@@ -5304,8 +5460,15 @@ export function rodar(comando, args, opcoes = {}) {
             `${path.basename(comando)} ${args[0]} falhou${linha ? `: ${linha.slice(0, 200)}` : ""}`,
           );
           // rede/tempo esgotado: `comUmaRetentativa` repete UMA vez as leituras
-          if (falhaDeComandoEhTransitoria(erro, stderr))
+          if (falhaDeComandoEhTransitoria(erro, stderr)) {
             falha.transitorio = true;
+            const retryAfterMs = extrairRetryAfterDeTexto(String(stderr || ""));
+            if (retryAfterMs !== null)
+              falha.retryAfterMs = Math.min(
+                TETO_ESPERA_RETENTATIVA_MS,
+                retryAfterMs,
+              );
+          }
           reject(falha);
           return;
         }

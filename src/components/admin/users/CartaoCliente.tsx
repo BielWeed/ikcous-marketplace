@@ -112,6 +112,7 @@ function IdentidadeCliente({
 
 export const CartaoCliente = memo(function CartaoCliente({
   customer,
+  active = true,
   detalhado = false,
   onNavigate,
   onPrefetch,
@@ -119,6 +120,7 @@ export const CartaoCliente = memo(function CartaoCliente({
   onCargoIncerto,
 }: {
   readonly customer: Customer;
+  readonly active?: boolean;
   readonly detalhado?: boolean;
   readonly onNavigate: (view: View, id?: string) => void;
   readonly onPrefetch: () => void;
@@ -132,7 +134,31 @@ export const CartaoCliente = memo(function CartaoCliente({
   // folha fecha primeiro e só depois ela abre (uma camada por vez).
   const [acaoPendente, setAcaoPendente] = useState<AcaoDeCargo | null>(null);
   const [confirmacaoAberta, setConfirmacaoAberta] = useState(false);
+  const [confirmacaoEmVoo, setConfirmacaoEmVoo] = useState(false);
+  const confirmacaoEmVooRef = useRef(false);
+  const [ativoAnterior, setAtivoAnterior] = useState(active);
   const gatilhoRef = useRef<HTMLButtonElement>(null);
+
+  // Ao sair da aba (`active: true -> false`), fecha a folha e a confirmação
+  // ociosa para não ficarem abertas sobre outra aba nem reabrirem ao voltar.
+  // A transição (em vez de travar `!active` na montagem) espelha
+  // `DesfazerRecebimento.tsx`. Com a gravação em voo, a confirmação segue aberta.
+  const desativou = ativoAnterior !== active && !active;
+  if (ativoAnterior !== active) {
+    setAtivoAnterior(active);
+  }
+  if (desativou && menuAberto) {
+    setMenuAberto(false);
+  }
+  if (
+    desativou &&
+    !confirmacaoEmVoo &&
+    (confirmacaoAberta || acaoPendente !== null)
+  ) {
+    setConfirmacaoAberta(false);
+    setAcaoPendente(null);
+  }
+
   useEffect(() => {
     if (acaoPendente && !menuAberto) setConfirmacaoAberta(true);
   }, [acaoPendente, menuAberto]);
@@ -143,6 +169,10 @@ export const CartaoCliente = memo(function CartaoCliente({
   const fecharConfirmacao = () => {
     setConfirmacaoAberta(false);
     setAcaoPendente(null);
+  };
+  const atualizarEmVoo = (emVoo: boolean) => {
+    confirmacaoEmVooRef.current = emVoo;
+    setConfirmacaoEmVoo(emVoo);
   };
   const abrir = (view: View) => {
     setMenuAberto(false);
@@ -291,6 +321,15 @@ export const CartaoCliente = memo(function CartaoCliente({
           aberta={menuAberto}
           aoMudar={setMenuAberto}
           titulo="Gestão de Cliente"
+          aoVoltarEmCamadaSeguinte={
+            acaoPendente !== null
+              ? () => {
+                  if (confirmacaoEmVooRef.current) return false;
+                  fecharConfirmacao();
+                  return true;
+                }
+              : undefined
+          }
           gatilho={
             <button
               ref={gatilhoRef}
@@ -359,6 +398,8 @@ export const CartaoCliente = memo(function CartaoCliente({
           aoConcluir={(id, cargo) => onCargoMudou?.(id, cargo)}
           aoFicarIncerto={() => onCargoIncerto?.()}
           retornoDoFoco={gatilhoRef}
+          aoMudarEmVoo={atualizarEmVoo}
+          gerenciarVoltar={false}
         />
       </div>
     </div>

@@ -143,6 +143,7 @@ export function useStoreIdentityEditor(active = true) {
   const operation = useRef<{
     controller: AbortController;
     kind: Phase;
+    fromPhase: Phase;
     id: number;
   } | null>(null);
   const generation = useRef({ value: 0 });
@@ -166,19 +167,28 @@ export function useStoreIdentityEditor(active = true) {
       previous?.controller.abort();
       if (previous) {
         const old = model.current;
-        model.current =
+        if (
           previous.kind === "saving" ||
-          (previous.kind === "checking" && old.intent)
-            ? { ...old, phase: "pending", message: pendingMessage }
-            : {
-                ...old,
-                phase: old.draft
-                  ? old.current
-                    ? "conflict"
-                    : "editing"
-                  : "idle",
-                progress: undefined,
-              };
+          (previous.kind === "checking" && previous.fromPhase === "pending")
+        ) {
+          model.current = { ...old, phase: "pending", message: pendingMessage };
+        } else if (
+          previous.kind === "checking" &&
+          previous.fromPhase === "conflict"
+        ) {
+          model.current = {
+            ...old,
+            phase: "conflict",
+            message: conflictMessage,
+            progress: undefined,
+          };
+        } else {
+          model.current = {
+            ...old,
+            phase: old.draft ? (old.current ? "conflict" : "editing") : "idle",
+            progress: undefined,
+          };
+        }
       }
     };
   }, [scope, active]);
@@ -200,6 +210,7 @@ export function useStoreIdentityEditor(active = true) {
     const op = {
       controller: new AbortController(),
       kind,
+      fromPhase: model.current.phase,
       id: ++generation.current.value,
     };
     operation.current = op;

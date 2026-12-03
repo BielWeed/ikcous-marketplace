@@ -242,24 +242,31 @@ async function tentarNativo(
   Ctor: ConstrutorDeBarcodeDetector,
   formatosPedidos: readonly FormatoDeLeitura[],
 ): Promise<NativoEscolhido | null> {
-  let suportados: readonly string[];
   try {
-    suportados = await Ctor.getSupportedFormats();
+    const suportados = await Ctor.getSupportedFormats();
+    if (!Array.isArray(suportados)) {
+      return null;
+    }
+
+    const intersecao = formatosPedidos.filter((formato) =>
+      suportados.includes(formato),
+    );
+    if (!intersecao.includes("ean_13") || !intersecao.includes("code_128")) {
+      return null;
+    }
+
+    // `formats` vazio ou com "unknown" faz o construtor lançar TypeError
+    // (spec WICG) — a checagem acima já garante uma interseção não vazia e
+    // sem "unknown" (não está em `FormatoDeLeitura`). Cobrir o `new Ctor`
+    // também garante degradação limpa para ZXing se o navegador falhar na
+    // instanciação.
+    return {
+      detector: new Ctor({ formats: intersecao }),
+      formatos: intersecao,
+    };
   } catch {
     return null;
   }
-
-  const intersecao = formatosPedidos.filter((formato) =>
-    suportados.includes(formato),
-  );
-  if (!intersecao.includes("ean_13") || !intersecao.includes("code_128")) {
-    return null;
-  }
-
-  // `formats` vazio ou com "unknown" faz o construtor lançar TypeError
-  // (spec WICG) — a checagem acima já garante uma interseção não vazia e
-  // sem "unknown" (não está em `FormatoDeLeitura`).
-  return { detector: new Ctor({ formats: intersecao }), formatos: intersecao };
 }
 
 function criarDecodificadorNativo(escolhido: NativoEscolhido): Decodificador {

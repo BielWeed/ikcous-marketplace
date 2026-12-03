@@ -195,6 +195,16 @@ export const AdminCustomersView = memo(function AdminCustomersView({
   // lista, para a falha não parecer o resultado de outra busca.
   const [chaveComErro, setChaveComErro] = useState<string | null>(null);
   const [showHelpModal, setShowHelpModal] = useState(false);
+  const estaAtiva = active !== false;
+  const [ativaAnterior, setAtivaAnterior] = useState(estaAtiva);
+  // Na transição `active: true -> false`, fecha a folha de ajuda para não ficar
+  // aberta sobre outra aba nem reabrir ao voltar (padrão DesfazerRecebimento).
+  if (ativaAnterior !== estaAtiva) {
+    setAtivaAnterior(estaAtiva);
+    if (!estaAtiva && showHelpModal) {
+      setShowHelpModal(false);
+    }
+  }
   const [searchTerm, setSearchTerm] = useState<string>(
     CONSULTA_INICIAL_DE_CLIENTES.p_search,
   );
@@ -331,12 +341,14 @@ export const AdminCustomersView = memo(function AdminCustomersView({
           const stats = data.stats;
           const maxPage = Math.max(0, Math.ceil(totalCount / PAGE_SIZE) - 1);
           // A página deixou de existir: o efeito relê a última válida, sem
-          // guardar o vazio como se a loja não tivesse clientes.
+          // guardar o vazio como se a loja não tivesse clientes. Invalida esta
+          // rodada para o `finally` não soltar `loading` antes da releitura.
           if (
             customersList.length === 0 &&
             totalCount > 0 &&
             pageToFetch > maxPage
           ) {
+            rodadaRef.current += 1;
             setPage(maxPage);
             return;
           }
@@ -572,15 +584,23 @@ export const AdminCustomersView = memo(function AdminCustomersView({
   const jaClicouEmAlgumCabecalhoRef = useRef(false);
 
   const handleSort = (field: keyof Customer) => {
+    const proximaDirecao =
+      jaClicouEmAlgumCabecalhoRef.current && sortField === field
+        ? sortDirection === "asc"
+          ? "desc"
+          : "asc"
+        : (DIRECAO_PADRAO_POR_CAMPO.get(field) ?? "asc");
+    jaClicouEmAlgumCabecalhoRef.current = true;
+    if (page === 0 && sortField === field && sortDirection === proximaDirecao) {
+      return;
+    }
+    rodadaRef.current += 1;
+    setLoading(true);
+    setChaveComErro(null);
     setPage(0);
     shouldScrollToTop.current = true;
-    if (jaClicouEmAlgumCabecalhoRef.current && sortField === field) {
-      setSortDirection(sortDirection === "asc" ? "desc" : "asc");
-    } else {
-      setSortField(field);
-      setSortDirection(DIRECAO_PADRAO_POR_CAMPO.get(field) ?? "asc");
-    }
-    jaClicouEmAlgumCabecalhoRef.current = true;
+    setSortField(field);
+    setSortDirection(proximaDirecao);
   };
   const renderSkeletons = () => (
     <div aria-label="Carregando clientes" className="space-y-3">
@@ -609,7 +629,15 @@ export const AdminCustomersView = memo(function AdminCustomersView({
   const temBuscaOuOrdenacao =
     temBusca || sortField !== "total_spent" || sortDirection !== "desc";
   const limparBuscaEOrdenacao = () => {
+    const mudouTermo = termoAceitoRef.current !== "";
+    const mudouOrdemOuPagina =
+      sortField !== "total_spent" || sortDirection !== "desc" || page !== 0;
     aceitarTermoDeBusca("");
+    if (!mudouTermo && mudouOrdemOuPagina) {
+      rodadaRef.current += 1;
+      setLoading(true);
+      setChaveComErro(null);
+    }
     setSortField("total_spent");
     setSortDirection("desc");
     setPage(0);
@@ -720,6 +748,16 @@ export const AdminCustomersView = memo(function AdminCustomersView({
               cor: o.cor,
               selecionada: sortField === o.campo && sortDirection === o.direcao,
               onClick: () => {
+                if (
+                  page === 0 &&
+                  sortField === o.campo &&
+                  sortDirection === o.direcao
+                ) {
+                  return;
+                }
+                rodadaRef.current += 1;
+                setLoading(true);
+                setChaveComErro(null);
                 setSortField(o.campo);
                 setSortDirection(o.direcao);
                 setPage(0);
@@ -904,6 +942,7 @@ export const AdminCustomersView = memo(function AdminCustomersView({
                             detalhado
                             key={customer.id}
                             customer={customer}
+                            active={active}
                             onNavigate={handleLocalNavigate}
                             onPrefetch={handlePrefetchUserDetail}
                             onCargoMudou={handleCargoMudou}
@@ -918,6 +957,7 @@ export const AdminCustomersView = memo(function AdminCustomersView({
                         <CartaoCliente
                           key={customer.id}
                           customer={customer}
+                          active={active}
                           onNavigate={handleLocalNavigate}
                           onPrefetch={handlePrefetchUserDetail}
                           onCargoMudou={handleCargoMudou}
@@ -939,6 +979,10 @@ export const AdminCustomersView = memo(function AdminCustomersView({
               totalItens={totalExibido}
               itensPorPagina={PAGE_SIZE}
               aoMudar={(nova) => {
+                if (nova === page) return;
+                rodadaRef.current += 1;
+                setLoading(true);
+                setChaveComErro(null);
                 setPage(nova);
                 shouldScrollToTop.current = true;
               }}

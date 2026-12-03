@@ -263,3 +263,136 @@ export async function verificarRemetente(remetente, deps?): Promise<void> {
     transporter.verify()
   );
 }
+
+/**
+ * Abre UMA sessao SMTP reutilizavel (`pool: true`, 1 conexao, sem requeue)
+ * para enviar mais de uma mensagem em sequencia (ex.: `email_change` com
+ * confirmacao dupla no `auth-send-email`), pagando TCP+TLS+AUTH uma unica vez.
+ *
+ * Quem chama E' responsavel por chamar `fechar()` em `finally` — o transporte
+ * pooled mantem o socket aberto ate `close()`. `maxRequeues: 0` impede que o
+ * pool reenvie sozinho quando o prazo absoluto derruba o socket.
+ */
+export async function abrirSessaoSmtp(
+  remetente,
+  deps?,
+): Promise<{
+  enviar: (
+    mensagem: { para: string; assunto: string; html: string; texto?: string },
+  ) => Promise<{ origem: string }>;
+  fechar: () => void;
+}> {
+  conferirRemetente(remetente);
+  const sockets = new Set();
+  let relogio;
+  let transporter;
+  let encerrada = false;
+  const prazo = deps?.prazoFinalMs;
+  const erroDePrazo = () =>
+    Object.assign(new Error("SMTP: prazo esgotado"), { code: "ETIMEDOUT" });
+  const restante = () => {
+    const ms = msAtePrazo(prazo);
+    if (ms === 0) throw erroDePrazo();
+    return ms;
+  };
+  const fechar = () => {
+    if (encerrada) return;
+    encerrada = true;
+    clearTimeout(relogio);
+    relogio = undefined;
+    for (const s of sockets) {
+      try {
+        s.destroy();
+      } catch {
+        // ja fechado
+      }
+    }
+    sockets.clear();
+    try {
+      transporter?.close?.();
+    } catch {
+      // ja fechado
+    }
+  };
+  const destruirSocketsPorPrazo = () => {
+    relogio = undefined;
+    for (const s of sockets) {
+      try {
+        s.destroy(erroDePrazo());
+      } catch {
+        // ja fechado
+      }
+    }
+  };
+  const opcoesDaSessao = () => ({
+    pool: true,
+    maxConnections: 1,
+    maxMessages: 10,
+    maxRequeues: 0,
+    ...(prazo === undefined ? {} : {
+      connectionTimeout: restante(),
+      greetingTimeout: restante(),
+      socketTimeout: restante(),
+      dnsTimeout: restante(),
+      getSocket(opcoes, callback) {
+        let devolveu = false;
+        const devolver = (erro, resultado?) => {
+          if (devolveu) return;
+          devolveu = true;
+          callback(erro, resultado);
+        };
+        try {
+          if (encerrada) throw erroDePrazo();
+          const ms = restante();
+          const socket = connect({ host: opcoes.host, port: opcoes.port });
+          sockets.add(socket);
+          socket.once("close", () => sockets.delete(socket));
+          if (relogio === undefined) {
+            relogio = setTimeout(destruirSocketsPorPrazo, ms);
+          }
+          socket.once("error", (erro) => devolver(erro));
+          socket.once("connect", () => devolver(null, { connection: socket }));
+        } catch (erro) {
+          devolver(erro);
+        }
+      },
+    }),
+  });
+  try {
+    // Reconfere o prazo DEPOIS do import tardio: nunca inicia operacao atrasada.
+    transporter = await abrirTransporte(remetente, deps, opcoesDaSessao);
+  } catch (e) {
+    fechar();
+    throw new ErroDeEnvio(e);
+  }
+  return {
+    async enviar(mensagem) {
+      if (!mensagem?.para) {
+        throw new Error("SMTP: destinatario vazio");
+      }
+      if (encerrada) {
+        throw new ErroDeEnvio(
+          Object.assign(new Error("SMTP: sessao encerrada"), {
+            code: "ECONNECTION",
+          }),
+        );
+      }
+      if (prazo !== undefined && msAtePrazo(prazo) === 0) {
+        throw new ErroDeEnvio(erroDePrazo());
+      }
+      try {
+        await transporter.sendMail({
+          from: remetente.usuario,
+          to: mensagem.para,
+          subject: mensagem.assunto,
+          html: mensagem.html,
+          ...(mensagem.texto === undefined ? {} : { text: mensagem.texto }),
+        });
+        return { origem: remetente.origem };
+      } catch (e) {
+        throw new ErroDeEnvio(e);
+      }
+    },
+    fechar,
+  };
+}

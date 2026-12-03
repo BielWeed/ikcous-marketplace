@@ -536,6 +536,10 @@ on:
           - 257n-medir-login-anonimo-e-pedidos-de-conta-anonima
           - 254a-conferir-a-gestao-le-ha-quantos-dias-o-pedido-de-privacidade-espera-aplicado
           - 254b-antes-a-gestao-le-ha-quantos-dias-o-pedido-de-privacidade-espera-ausente
+          - 258a-conferir-analise-por-categoria-filtra-pedidos-antes-aplicado
+          - 258b-antes-analise-por-categoria-filtra-pedidos-antes
+          - 260a-conferir-indices-banco-grande-aplicado
+          - 260b-antes-indices-banco-grande-ausente
           - backups
       projeto:
         description: "Projeto de destino: o nome EXATO de uma loja de scripts/frota/lojas.json (hoje loja, sandbox, ikcous-publicada ou savy); todas as lojas assinantes exigem expected_sha; nome desconhecido e recusado antes de qualquer segredo — achado da rodada 2"

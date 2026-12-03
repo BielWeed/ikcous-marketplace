@@ -322,6 +322,13 @@ function mundo(opcoes = {}) {
       chamadas.push(pedido);
       const outra = opcoes.resposta?.(pedido.funcao);
       if (outra) return outra;
+      if (pedido.funcao === F2) {
+        return {
+          status: 401,
+          headers: new Map([["content-type", "application/json"]]),
+          corpo: JSON.stringify({ error: "Assinatura inválida." }),
+        };
+      }
       return {
         status: 400,
         headers: new Map([["content-type", "application/json"]]),

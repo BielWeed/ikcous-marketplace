@@ -304,8 +304,20 @@ Deno.test("198a/198b — rol fechado, um statement so de catalogo, md5 do pre-vo
   const sqlB = sqlSemComentarios(
     await Deno.readTextFile(`${CONSULTAS_DIR}/${B198}.sql`),
   );
-  // A 198a aceita SO o corpo desta; a 198b, o vigente OU o desta (reaplicacao idempotente).
-  assertStringIncludes(sqlA, `COALESCE(fn.h = '${desta}', false)`);
+  // A 198a aceita o corpo desta (1620) e o da sucessora 20261706000000; a 198b, o vigente (1409) OU o desta (reaplicacao idempotente).
+  const mig1706 = await Deno.readTextFile(
+    `${MIGRATIONS_DIR}/20261706000000_analise_por_categoria_filtra_pedidos_antes.sql`,
+  );
+  const par1706 =
+    /\('public\.get_category_analytics\([^)]*\)', '([0-9a-f]{32})', '([0-9a-f]{32})'\)/.exec(
+      mig1706,
+    );
+  assert(par1706, "o pre-voo da 20261706000000 nao cita (vigente, desta)");
+  const desta1706 = par1706[2];
+  assertStringIncludes(
+    sqlA,
+    `COALESCE(fn.h IN ('${desta}', '${desta1706}'), false)`,
+  );
   assert(!sqlA.includes(vigente), "a 198a nao pode aceitar o corpo da 1409");
   assertStringIncludes(sqlB, `fn.h IN ('${vigente}', '${desta}')`);
   assertStringIncludes(
@@ -4311,6 +4323,12 @@ Deno.test("8a/8e — os md5 embutidos batem com o que as migrations 92..202 dest
           fn: "get_category_analytics",
           h: "a332d6b7c4ab58425c60343883d873d6",
           versao: "20261620000000",
+        },
+        // 03/12/2026: analise por categoria filtra pedidos antes de ler itens (99 -> 409 -> 1620 -> 1706).
+        {
+          fn: "get_category_analytics",
+          h: "5dc6dc21398fa35958d1e663e7acbcf7",
+          versao: "20261706000000",
         },
         // 01/12/2026 (lote 800): o aviso em massa nao conta a equipe da loja (as duas funcoes do push sucedem a 99; hash recalculado do arquivo).
         ...(await Promise.all(
@@ -18583,6 +18601,10 @@ Deno.test("194a/194b — registradas no menu do conferir-banco-da-loja, nos dois
     "257a-conferir-a-conta-com-tres-pedidos-pelo-app-sem-pagar-espera-aplicado",
     // 20261705000000: a gestao le ha quantos dias o pedido de privacidade espera (a 254; funcao NOVA com a chave da loja; saude_da_loja nao muda).
     "254a-conferir-a-gestao-le-ha-quantos-dias-o-pedido-de-privacidade-espera-aplicado",
+    // 20261706000000: analise por categoria filtra pedidos antes de ler itens (a 258; preserva a invariante no centavo).
+    "258a-conferir-analise-por-categoria-filtra-pedidos-antes-aplicado",
+    // 20261707000000: indices aditivos puros para banco grande (a 260; Grupo 1 escala 300).
+    "260a-conferir-indices-banco-grande-aplicado",
   ];
   assertEquals(
     canais.provasDeObjetos

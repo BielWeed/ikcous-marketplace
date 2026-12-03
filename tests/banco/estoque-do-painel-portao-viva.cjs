@@ -1714,6 +1714,12 @@ async function main() {
         "20261696000000_pedido_sem_item_e_recusado.sql",
         "public.create_marketplace_order_v24(jsonb, numeric, numeric, text, uuid, text, text, text, text, jsonb, text, text, uuid)",
       ],
+      // A 20261706000000 (analise por categoria filtra pedidos antes) sucede a 1620 em get_category_analytics;
+      // a 17a nao le get_category_analytics. Fica no fim: a lista comparada vem ordenada pelo nome.
+      [
+        "20261706000000_analise_por_categoria_filtra_pedidos_antes.sql",
+        "public.get_category_analytics(timestamp with time zone,timestamp with time zone)",
+      ],
     ],
     "as migrations posteriores ao lote 17 mudaram: reveja esta prova e a 17a",
   );

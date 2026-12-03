@@ -17,6 +17,7 @@ export function FolhaClientes({
   gatilho,
   children,
   ajuda = false,
+  aoVoltarEmCamadaSeguinte,
 }: {
   readonly aberta: boolean;
   readonly aoMudar: (aberta: boolean) => void;
@@ -24,6 +25,8 @@ export function FolhaClientes({
   readonly gatilho: ReactElement;
   readonly children: ReactNode;
   readonly ajuda?: boolean;
+  /** Presente enquanto a confirmação aberta a partir da folha ocupa a mesma entrada de histórico. */
+  readonly aoVoltarEmCamadaSeguinte?: () => unknown;
 }) {
   useEffect(() => {
     if (!aberta) return;
@@ -31,9 +34,14 @@ export function FolhaClientes({
     return () => document.body.classList.remove("admin-modal-open");
   }, [aberta]);
 
-  // O Voltar do aparelho fecha só a folha, em vez de tirar a lojista da tela de
-  // Clientes (a folha não tinha entrada no histórico).
-  useVoltarFechaAFolha(aberta, () => aoMudar(false));
+  // O Voltar do aparelho fecha só a folha (ou a confirmação aberta a partir
+  // dela, mantendo a MESMA entrada no histórico para evitar corrida com o
+  // `history.back()` assíncrono — mesmo molde de BarraDeBusca.tsx).
+  useVoltarFechaAFolha(aberta || !!aoVoltarEmCamadaSeguinte, () => {
+    if (aoVoltarEmCamadaSeguinte) return aoVoltarEmCamadaSeguinte();
+    aoMudar(false);
+    return true;
+  });
 
   return (
     <Dialog.Root open={aberta} onOpenChange={aoMudar}>

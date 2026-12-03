@@ -73,6 +73,11 @@ export function IdentitySettingsSection({
   const [alsoOpening, setAlsoOpening] = useState(false);
   const [discardRequested, setDiscardRequested] = useState(false);
   useEffect(() => {
+    if (!editor.dirty || !active || editor.phase !== "editing") {
+      setDiscardRequested(false);
+    }
+  }, [editor.dirty, active, editor.phase]);
+  useEffect(() => {
     onDirtyChange?.(editor.dirty);
   }, [editor.dirty, onDirtyChange]);
   useLayoutEffect(() => {
@@ -508,39 +513,42 @@ export function IdentitySettingsSection({
           </Button>
         )}
       </div>
-      {discardRequested && editor.phase === "editing" && (
-        <div
-          role="group"
-          aria-label="Descartar rascunho de identidade"
-          className="space-y-3 rounded-2xl border border-amber-400/30 bg-amber-400/5 p-4"
-        >
-          <p>
-            Descartar as alterações deste rascunho? Os arquivos enviados
-            permanecem guardados.
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              type="button"
-              className="min-h-11"
-              disabled={editor.locked}
-              onClick={() => {
-                editor.discard();
-                setDiscardRequested(false);
-              }}
-            >
-              Sim, descartar rascunho
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              className="min-h-11 border-solid"
-              onClick={() => setDiscardRequested(false)}
-            >
-              Continuar editando
-            </Button>
+      {discardRequested &&
+        editor.phase === "editing" &&
+        editor.dirty &&
+        active && (
+          <div
+            role="group"
+            aria-label="Descartar rascunho de identidade"
+            className="space-y-3 rounded-2xl border border-amber-400/30 bg-amber-400/5 p-4"
+          >
+            <p>
+              Descartar as alterações deste rascunho? Os arquivos enviados
+              permanecem guardados.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                className="min-h-11"
+                disabled={editor.locked}
+                onClick={() => {
+                  editor.discard();
+                  setDiscardRequested(false);
+                }}
+              >
+                Sim, descartar rascunho
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                className="min-h-11 border-solid"
+                onClick={() => setDiscardRequested(false)}
+              >
+                Continuar editando
+              </Button>
+            </div>
           </div>
-        </div>
-      )}
+        )}
     </div>
   );
 }

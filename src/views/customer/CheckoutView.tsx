@@ -1015,6 +1015,7 @@ const AVISO_CUPOM_SEM_CONFERENCIA =
 interface GatilhoDoResumoDoPedidoProps {
   readonly cart: CartItem[];
   readonly isOpen: boolean;
+  readonly disabled?: boolean;
   readonly onToggle: () => void;
   readonly triggerRef: React.Ref<HTMLButtonElement>;
   // Achado 3 do bloqueante (12/09/2026): true enquanto a cápsula de aviso
@@ -1038,6 +1039,7 @@ interface GatilhoDoResumoDoPedidoProps {
 function GatilhoDoResumoDoPedido({
   cart,
   isOpen,
+  disabled = false,
   onToggle,
   triggerRef,
   compacto,
@@ -1076,7 +1078,9 @@ function GatilhoDoResumoDoPedido({
     <button
       type="button"
       ref={triggerRef}
+      disabled={disabled}
       onClick={() => {
+        if (disabled) return;
         haptic.light();
         onToggle();
       }}
@@ -3598,6 +3602,10 @@ export function CheckoutViewDaConta({
   // campo que a pessoa acabou de tocar. Esta bandeira avisa o efeito de
   // foco para não brigar com o teclado do celular.
   const fechandoPorFocoDoFormularioRef = useRef(false);
+  // Evita disparar dois `history.back()` na mesma interação de fechamento do
+  // resumo (ex.: duplo clique na setinha/Escape ou `pointerdown` seguido de
+  // resize `<1024px -> >=1024px` antes do `popstate` do primeiro retorno).
+  const fechamentoDoResumoNoHistoricoPendenteRef = useRef(false);
 
   // O Header (lazy) expõe `HEADER_CENTER_SLOT_ID` só quando não há busca —
   // pode ainda não estar no DOM no primeiro render deste componente (chunk
@@ -3733,21 +3741,20 @@ export function CheckoutViewDaConta({
     }
   }, [isAddressModalOpen]);
 
-  // Mesmo mecanismo acima, para o painel de resumo do pedido — sem isto o
-  // voltar do Android sairia da tela de checkout (apagando o que o cliente
-  // já digitou) em vez de só fechar o painel.
-  useEffect(() => {
-    if (isSummaryPanelOpen && !hasPushedSummaryPanelState.current) {
-      globalThis.history.pushState(
-        { modal: "checkout-summary" },
-        "",
-        globalThis.location.pathname,
-      );
-      hasPushedSummaryPanelState.current = true;
-    } else if (!isSummaryPanelOpen) {
-      hasPushedSummaryPanelState.current = false;
+  const painelDeResumoAberto = isSummaryPanelOpen && !telaDeComputador;
+
+  const fecharPainelDeResumoPeloUsuario = useCallback(() => {
+    if (fechamentoDoResumoNoHistoricoPendenteRef.current) return;
+    if (
+      hasPushedSummaryPanelState.current &&
+      globalThis.history.state?.modal === "checkout-summary"
+    ) {
+      fechamentoDoResumoNoHistoricoPendenteRef.current = true;
+      globalThis.history.back();
+    } else {
+      setIsSummaryPanelOpen(false);
     }
-  }, [isSummaryPanelOpen]);
+  }, []);
 
   // Voltar durante o ENVIO (caça 7, 26/10/2026): sem isto o Voltar do celular
   // desmontava a tela com o pedido a caminho, a resposta de sucesso era
@@ -3761,19 +3768,102 @@ export function CheckoutViewDaConta({
   // Cartão no ar (caça "voltar do navegador", 27/11/2026): a mesma guarda.
   // Sem ela o Voltar cairia na entrada ANTES do checkout (o carrinho), e a
   // sincronização da URL levaria a cliente para lá mesmo com o Voltar retido.
+  //
+  // Roda ANTES do efeito do painel de resumo para reaproveitar via
+  // `replaceState` uma eventual entrada `{ modal: "checkout-summary" }` no
+  // topo quando o envio começa com o painel ainda aberto, sem empilhar lixo
+  // extra nem disparar `history.back()` assíncrono contra o override do envio.
   const envioOuCartaoNoAr = isSubmitting || cartaoNoAr || isCancelandoPedido;
   useEffect(() => {
     if (envioOuCartaoNoAr && !hasPushedEnvioState.current) {
-      globalThis.history.pushState(
-        { modal: "checkout-enviando" },
-        "",
-        globalThis.location.pathname,
-      );
+      if (
+        hasPushedSummaryPanelState.current &&
+        !fechamentoDoResumoNoHistoricoPendenteRef.current &&
+        globalThis.history.state?.modal === "checkout-summary"
+      ) {
+        globalThis.history.replaceState(
+          { modal: "checkout-enviando" },
+          "",
+          globalThis.location.pathname,
+        );
+        hasPushedSummaryPanelState.current = false;
+      } else {
+        globalThis.history.pushState(
+          { modal: "checkout-enviando" },
+          "",
+          globalThis.location.pathname,
+        );
+      }
       hasPushedEnvioState.current = true;
     } else if (!envioOuCartaoNoAr) {
       hasPushedEnvioState.current = false;
     }
   }, [envioOuCartaoNoAr]);
+
+  // Mesmo mecanismo acima, para o painel de resumo do pedido — sem isto o
+  // voltar do Android sairia da tela de checkout (apagando o que o cliente
+  // já digitou) em vez de só fechar o painel. Ao cruzar `<1024px -> >=1024px`
+  // ou fechar programaticamente, fecha o estado e consome limpo eventual
+  // entrada `{ modal: "checkout-summary" }` no topo sem deixá-la órfã.
+  useEffect(() => {
+    if (telaDeComputador && isSummaryPanelOpen) {
+      setIsSummaryPanelOpen(false);
+    }
+    if (
+      painelDeResumoAberto &&
+      !envioOuCartaoNoAr &&
+      !showSuccess &&
+      !aguardandoPagamento
+    ) {
+      fechamentoDoResumoNoHistoricoPendenteRef.current = false;
+      if (!hasPushedSummaryPanelState.current) {
+        globalThis.history.pushState(
+          { modal: "checkout-summary" },
+          "",
+          globalThis.location.pathname,
+        );
+        hasPushedSummaryPanelState.current = true;
+      }
+      return;
+    }
+    if (hasPushedSummaryPanelState.current) {
+      hasPushedSummaryPanelState.current = false;
+      if (
+        !fechamentoDoResumoNoHistoricoPendenteRef.current &&
+        globalThis.history.state?.modal === "checkout-summary"
+      ) {
+        if (
+          isAddressModalOpen ||
+          envioOuCartaoNoAr ||
+          showSuccess ||
+          aguardandoPagamento
+        ) {
+          // Outro override de Voltar já assumiu: `history.back()` dispararia
+          // o override errado via `popstate`. `replaceState` remove o marcador
+          // `modal` do topo sem disparar `popstate`.
+          globalThis.history.replaceState(
+            null,
+            "",
+            globalThis.location.pathname,
+          );
+        } else {
+          fechamentoDoResumoNoHistoricoPendenteRef.current = true;
+          globalThis.history.back();
+        }
+      }
+    }
+    if (!isSummaryPanelOpen) {
+      fechamentoDoResumoNoHistoricoPendenteRef.current = false;
+    }
+  }, [
+    painelDeResumoAberto,
+    telaDeComputador,
+    isSummaryPanelOpen,
+    isAddressModalOpen,
+    envioOuCartaoNoAr,
+    showSuccess,
+    aguardandoPagamento,
+  ]);
 
   // Navegar durante o ENVIO (caça 8, 03/11/2026): o Voltar já era retido acima,
   // mas a barra de baixo e o cabeçalho passam por `handleNavigate` (App.tsx), que
@@ -3809,7 +3899,9 @@ export function CheckoutViewDaConta({
     // tela mostra esse erro, e "continua reservado" contradiria a tela.
     erroPagamento?.categoria !== "terminal";
 
-  // Handle back button override for address modal
+  // Handle back button override for address modal, payment/submission guards,
+  // and mobile summary panel (payment/submission guards always take precedence
+  // over `isSummaryPanelOpen`, and the summary panel only overrides on mobile).
   useEffect(() => {
     if (isAddressModalOpen) {
       onSetBackOverride(() => () => {
@@ -3820,8 +3912,6 @@ export function CheckoutViewDaConta({
         setIsAddressModalOpen(false);
         setEditingAddressId(null);
       });
-    } else if (isSummaryPanelOpen) {
-      onSetBackOverride(() => () => setIsSummaryPanelOpen(false));
     } else if (cartaoNoAr) {
       // Cartão sendo cobrado (caça "voltar do navegador", 27/11/2026): ANTES
       // do ramo de aguardando pagamento, que levaria ao Início e descartaria a
@@ -3845,6 +3935,17 @@ export function CheckoutViewDaConta({
         );
         toast.info(AVISO_CANCELAMENTO_DO_CHECKOUT_EM_CURSO);
       });
+    } else if (isSubmitting) {
+      onSetBackOverride(() => () => {
+        // O Voltar já gastou a entrada de guarda: devolve-a, para o próximo
+        // toque também ser retido em vez de sair da tela.
+        globalThis.history.pushState(
+          { modal: "checkout-enviando" },
+          "",
+          globalThis.location.pathname,
+        );
+        toast.info(AVISO_ENVIO_DO_CHECKOUT_EM_CURSO);
+      });
     } else if (showSuccess || aguardandoPagamento) {
       // Sucesso ou aguardando pagamento: o pedido já foi criado e o carrinho
       // já foi limpo — não existe formulário para o botão voltar recuperar.
@@ -3860,17 +3961,8 @@ export function CheckoutViewDaConta({
         }
         onNavigate("home");
       });
-    } else if (isSubmitting) {
-      onSetBackOverride(() => () => {
-        // O Voltar já gastou a entrada de guarda: devolve-a, para o próximo
-        // toque também ser retido em vez de sair da tela.
-        globalThis.history.pushState(
-          { modal: "checkout-enviando" },
-          "",
-          globalThis.location.pathname,
-        );
-        toast.info(AVISO_ENVIO_DO_CHECKOUT_EM_CURSO);
-      });
+    } else if (painelDeResumoAberto) {
+      onSetBackOverride(() => () => setIsSummaryPanelOpen(false));
     } else {
       onSetBackOverride(null);
     }
@@ -3878,7 +3970,7 @@ export function CheckoutViewDaConta({
     return () => onSetBackOverride(null);
   }, [
     isAddressModalOpen,
-    isSummaryPanelOpen,
+    painelDeResumoAberto,
     cartaoNoAr,
     isCancelandoPedido,
     showSuccess,
@@ -3893,15 +3985,15 @@ export function CheckoutViewDaConta({
   // Escape. Mesmo caminho da setinha e do fundo (achado 5): `history.back()`
   // consome a entrada empurrada acima e deixa o `popstate` fechar o painel.
   useEffect(() => {
-    if (!isSummaryPanelOpen) return;
+    if (!painelDeResumoAberto) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        globalThis.history.back();
+        fecharPainelDeResumoPeloUsuario();
       }
     };
     globalThis.addEventListener("keydown", handleKeyDown);
     return () => globalThis.removeEventListener("keydown", handleKeyDown);
-  }, [isSummaryPanelOpen]);
+  }, [painelDeResumoAberto, fecharPainelDeResumoPeloUsuario]);
 
   // Achado 2 do BLOQUEANTE (12/09/2026): o fundo com `onClick` (removido
   // acima) comia o toque inteiro — a pessoa precisava tocar DUAS vezes para
@@ -3916,7 +4008,7 @@ export function CheckoutViewDaConta({
   // chamariam `history.back()` na mesma interação e consumiriam uma
   // entrada de histórico A MAIS.
   useEffect(() => {
-    if (!isSummaryPanelOpen) return;
+    if (!painelDeResumoAberto) return;
     const handlePointerDown = (event: PointerEvent) => {
       const alvo = event.target as Node | null;
       if (!alvo) return;
@@ -3925,7 +4017,7 @@ export function CheckoutViewDaConta({
       if (dentroDoPainel || dentroDoGatilho) return;
       if (fechandoPorFocoDoFormularioRef.current) return;
       fechandoPorFocoDoFormularioRef.current = true;
-      globalThis.history.back();
+      fecharPainelDeResumoPeloUsuario();
     };
     document.addEventListener("pointerdown", handlePointerDown, {
       capture: true,
@@ -3934,14 +4026,14 @@ export function CheckoutViewDaConta({
       document.removeEventListener("pointerdown", handlePointerDown, {
         capture: true,
       });
-  }, [isSummaryPanelOpen]);
+  }, [painelDeResumoAberto, fecharPainelDeResumoPeloUsuario]);
 
   // Achado 8 da revisão: mover o foco para dentro do painel ao abrir, e
   // devolvê-lo ao botão do total ao fechar — sem isto quem navega por
   // teclado ficava preso no formulário atrás do fundo. `wasOpenRef` evita
   // "devolver" o foco na montagem, quando o painel nunca esteve aberto.
   useEffect(() => {
-    if (isSummaryPanelOpen) {
+    if (painelDeResumoAberto) {
       summaryPanelWasOpenRef.current = true;
       summaryPanelRef.current?.focus();
     } else if (summaryPanelWasOpenRef.current) {
@@ -3951,11 +4043,11 @@ export function CheckoutViewDaConta({
       // teclado do celular fecha e reabre sozinho a cada toque.
       if (fechandoPorFocoDoFormularioRef.current) {
         fechandoPorFocoDoFormularioRef.current = false;
-      } else {
+      } else if (!telaDeComputador) {
         summaryPanelTriggerRef.current?.focus();
       }
     }
-  }, [isSummaryPanelOpen]);
+  }, [painelDeResumoAberto, telaDeComputador]);
 
   // Guest checkout enabled - no redirect
   useEffect(() => {
@@ -5487,6 +5579,7 @@ export function CheckoutViewDaConta({
     const data = form.getValues();
 
     setIsSubmitting(true);
+    setIsSummaryPanelOpen(false);
 
     // Trava de rede, mesmo espírito da trava de frete logo abaixo: o
     // `disabled` do botão já impede o clique de mouse/toque quando
@@ -6118,7 +6211,18 @@ export function CheckoutViewDaConta({
       // carrinho que acabou de ser limpo, e o primeiro "voltar" naquela
       // tela fechava um painel invisível em vez de agir pelo ramo de
       // `showSuccess || aguardandoPagamento`.
+      // Trem 14 Lote 4A: se a entrada `{ modal: "checkout-summary" }` ainda
+      // estiver no topo (ex.: resposta imediata antes do commit de
+      // `isSubmitting`), limpa via `replaceState` sem disparar `popstate`
+      // contra o override da tela de sucesso/pagamento.
       setIsSummaryPanelOpen(false);
+      if (
+        hasPushedSummaryPanelState.current &&
+        globalThis.history.state?.modal === "checkout-summary"
+      ) {
+        hasPushedSummaryPanelState.current = false;
+        globalThis.history.replaceState(null, "", globalThis.location.pathname);
+      }
     };
     try {
       const order = await aguardarComPrazo(
@@ -6440,6 +6544,7 @@ export function CheckoutViewDaConta({
     if (!travaDeEnvioRef.current.tentarEntrar()) return;
     setRecusaDoUltimoClique(null);
     setIsSubmitting(true);
+    setIsSummaryPanelOpen(false);
     // A TELA não basta (caça 28/11/2026): o token que vai na RPC é o da sessão
     // do aparelho AGORA. Outra aba que entrou numa conta enquanto a leitura
     // desta espera a trava dela (segundos, com rede lenta) faria o reenvio
@@ -7974,11 +8079,14 @@ export function CheckoutViewDaConta({
           Header (lazy) montou e expôs `HEADER_CENTER_SLOT_ID`; até lá, ou se
           o carrinho estiver vazio, o gatilho não porta nada em lugar
           nenhum. */}
-      {headerSlotEl &&
+      {!telaDeComputador &&
+        headerSlotEl &&
+        headerSlotEl.isConnected &&
         createPortal(
           <GatilhoDoResumoDoPedido
             cart={cart}
             isOpen={isSummaryPanelOpen}
+            disabled={isSubmitting}
             // Achado 1 do BLOQUEANTE (12/09/2026): fechar ("ver menos") tinha
             // um `setState` direto por baixo do mesmo botão que abre — dois
             // caminhos diferentes para o MESMO painel. Abrir empurra uma
@@ -7990,11 +8098,14 @@ export function CheckoutViewDaConta({
             // é o MESMO caminho que a setinha, o Escape e o toque fora já
             // usam — só abrir continua sendo `setState` direto (não existe
             // entrada para consumir antes de abrir).
-            onToggle={() =>
-              isSummaryPanelOpen
-                ? globalThis.history.back()
-                : setIsSummaryPanelOpen(true)
-            }
+            onToggle={() => {
+              if (isSubmitting) return;
+              if (isSummaryPanelOpen) {
+                fecharPainelDeResumoPeloUsuario();
+              } else {
+                setIsSummaryPanelOpen(true);
+              }
+            }}
             triggerRef={summaryPanelTriggerRef}
             compacto={avisoDoHeaderAtivo}
           />,
@@ -8031,9 +8142,12 @@ export function CheckoutViewDaConta({
             // painel empurrou), jogando a pessoa para fora da tela de
             // checkout. Fica só para o caso que o toque não cobre: foco por
             // TECLADO (Tab), sem pointerdown nenhum.
-            if (isSummaryPanelOpen && !fechandoPorFocoDoFormularioRef.current) {
+            if (
+              painelDeResumoAberto &&
+              !fechandoPorFocoDoFormularioRef.current
+            ) {
               fechandoPorFocoDoFormularioRef.current = true;
-              globalThis.history.back();
+              fecharPainelDeResumoPeloUsuario();
             }
           }}
         >
@@ -9479,7 +9593,7 @@ export function CheckoutViewDaConta({
                 visualmente o gatilho "ver mais"/"ver menos" que mora DENTRO
                 do header. */}
             <AnimatePresence>
-              {isSummaryPanelOpen && (
+              {painelDeResumoAberto && (
                 <motion.div
                   key="checkout-summary-backdrop"
                   initial={{ opacity: 0 }}
@@ -9550,7 +9664,7 @@ export function CheckoutViewDaConta({
                         // Mesmo motivo do fundo: consumir a entrada do
                         // histórico via `history.back()`, não fechar
                         // direto pelo estado.
-                        onClick={() => globalThis.history.back()}
+                        onClick={fecharPainelDeResumoPeloUsuario}
                         aria-label="Fechar resumo do pedido"
                         // `after:-inset-2` amplia a área de toque para
                         // 44px (28px do ícone + 16px) sem mudar o visual
