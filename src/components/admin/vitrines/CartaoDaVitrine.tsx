@@ -342,7 +342,7 @@ export function CartaoDaVitrine({
             </button>
           </div>
         </div>
-        <div className="relative -mb-1.5 ml-7 mt-1.5 flex flex-wrap items-center gap-1 text-xs font-semibold text-zinc-300 xl:col-span-2 xl:row-start-4">
+        <div className="pointer-events-none relative -mb-1.5 ml-7 mt-1.5 flex flex-wrap items-center gap-1 text-xs font-semibold text-zinc-300 xl:col-span-2 xl:row-start-4">
           Layout
           {OPCOES_DE_LAYOUT.map(({ layout, nome, icone }) => {
             const marcado = normalizarLayoutDeOfertas(secao.layout) === layout;
@@ -354,7 +354,7 @@ export function CartaoDaVitrine({
                 aria-pressed={marcado}
                 disabled={travado}
                 onClick={() => aoAlterarLayout(secao.id, layout)}
-                className="h-11 disabled:opacity-50"
+                className="pointer-events-auto h-11 disabled:opacity-50"
               >
                 <span
                   className={cn(

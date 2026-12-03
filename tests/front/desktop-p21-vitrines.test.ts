@@ -74,7 +74,10 @@ describe("P21 — Vitrines no computador", () => {
       // (trilho branco ligado, bolinha branca: sumia) pela chave do painel,
       // `cn(CHAVE_DO_PAINEL, "pointer-events-auto")` — muda celular de
       // proposito. Antes: 10872ae9…4089d (ainda 36 className).
-      "9a80405b13fa837bd1995d543c5807f54d9b882866bc96533d4530ddbbf3e05f",
+      // 03/12/2026 (Trem 14, 7B): linha de Layout em CartaoDaVitrine ganhou
+      // `pointer-events-none` no wrapper e `pointer-events-auto` nos botoes.
+      // Antes: 9a80405b13fa837bd1995d543c5807f54d9b882866bc96533d4530ddbbf3e05f.
+      "003140e664730f7869260a4cae1d37e1f79771c81fbb30fd7bc4d36ba838dfa9",
     ],
   ] as const)(
     "preserva todas as classes de celular e tablet (%#)",

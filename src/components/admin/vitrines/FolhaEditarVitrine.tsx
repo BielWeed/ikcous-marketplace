@@ -5,7 +5,7 @@ import { nomeTemConteudoVisivel } from "@/lib/nome-visivel";
 import { cn, formatCurrency, normalizeText } from "@/lib/utils";
 import type { Product } from "@/types";
 import { Hand, Search, Sparkles, Tag, Trash2, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { FolhaInferior } from "./FolhaInferior";
 import { QUANTIDADE_PADRAO, type SecaoDaHome, tipoDaVitrine } from "./tipos";
@@ -63,17 +63,39 @@ export function FolhaEditarVitrine({
   const maximo = secao.maxItems ?? QUANTIDADE_PADRAO;
   const { rotulo } = tipoDaVitrine(secao);
 
+  const produtosNormalizados = useMemo(
+    () =>
+      produtos.map((produto) => ({
+        produto,
+        nomeNorm: normalizeText(produto.name),
+        catNorm: normalizeText(produto.category),
+      })),
+    [produtos],
+  );
+
+  const posicaoPorId = useMemo(() => {
+    const mapa = new Map<string, number>();
+    idsEmExibicao.forEach((id, indice) => {
+      if (!mapa.has(id)) mapa.set(id, indice);
+    });
+    return mapa;
+  }, [idsEmExibicao]);
+
   // Escolhidos primeiro, na ordem em que aparecem na loja; depois o resto.
   // A busca ignora acento ("alianca" acha "Aliança"), como a busca da loja.
   const lista = useMemo(() => {
-    let candidatos = produtos;
+    let candidatos: readonly Product[];
     if (busca.trim()) {
       const q = normalizeText(busca);
-      candidatos = produtos.filter(
-        (p) =>
-          normalizeText(p.name).includes(q) ||
-          normalizeText(p.category).includes(q),
-      );
+      const filtrados: Product[] = [];
+      for (const item of produtosNormalizados) {
+        if (item.nomeNorm.includes(q) || item.catNorm.includes(q)) {
+          filtrados.push(item.produto);
+        }
+      }
+      candidatos = filtrados;
+    } else {
+      candidatos = produtos;
     }
     const porId = new Map(candidatos.map((p) => [p.id, p]));
     const escolhidos: Product[] = [];
@@ -81,9 +103,12 @@ export function FolhaEditarVitrine({
       const p = porId.get(id);
       if (p) escolhidos.push(p);
     }
-    const emExibicao = new Set(idsEmExibicao);
-    return [...escolhidos, ...candidatos.filter((p) => !emExibicao.has(p.id))];
-  }, [produtos, busca, idsEmExibicao]);
+    const restantes: Product[] = [];
+    for (const p of candidatos) {
+      if (!posicaoPorId.has(p.id)) restantes.push(p);
+    }
+    return [...escolhidos, ...restantes];
+  }, [produtos, produtosNormalizados, busca, idsEmExibicao, posicaoPorId]);
 
   const idDoCampoDeNome = `vitrine-title-${secao.id}`;
 
@@ -96,16 +121,60 @@ export function FolhaEditarVitrine({
   // (e avisar) uma segunda vez. Só o toque seguinte tenta de novo.
   const resultadoSemUso = useRef<boolean | null>(null);
   const [falhouNome, setFalhouNome] = useState(false);
+  const [tituloAnterior, setTituloAnterior] = useState(secao.title);
+  if (tituloAnterior !== secao.title) {
+    setTituloAnterior(secao.title);
+    setFalhouNome(false);
+  }
+  const tituloAnteriorRef = useRef(secao.title);
+  useEffect(() => {
+    if (tituloAnteriorRef.current === secao.title) return;
+    tituloAnteriorRef.current = secao.title;
+    nomePendente.current = null;
+    resultadoSemUso.current = null;
+  }, [secao.title]);
+
   // Muda quando o nome fica vazio: o campo volta a mostrar o nome gravado.
   const [chaveDoCampo, setChaveDoCampo] = useState(0);
   const [salvando, setSalvando] = useState(false);
   const aberta = useRef(true);
+  const descartandoRef = useRef(!emCena);
+  useLayoutEffect(() => {
+    descartandoRef.current = !emCena;
+  }, [emCena]);
+  useEffect(() => {
+    if (!emCena) return;
+    const aoPressionar = (evento: Event) => {
+      const alvo = evento.target;
+      if (!(alvo instanceof Element)) return;
+      if (
+        alvo.closest(
+          '[data-folha-inferior] [aria-label="Fechar"], [data-folha-inferior] [data-testid="folha-alca"], [data-slot="sheet-overlay"]',
+        )
+      ) {
+        descartandoRef.current = true;
+      } else if (alvo.closest("[data-folha-inferior]")) {
+        descartandoRef.current = false;
+      }
+    };
+    document.addEventListener("pointerdown", aoPressionar, true);
+    document.addEventListener("mousedown", aoPressionar, true);
+    return () => {
+      document.removeEventListener("pointerdown", aoPressionar, true);
+      document.removeEventListener("mousedown", aoPressionar, true);
+    };
+  }, [emCena]);
   useEffect(() => {
     aberta.current = true;
     return () => {
       aberta.current = false;
     };
   }, []);
+
+  const fecharDescartando = () => {
+    descartandoRef.current = true;
+    aoFechar();
+  };
 
   const gravarNome = (titulo: string): Promise<boolean> => {
     nomePendente.current = titulo;
@@ -158,7 +227,7 @@ export function FolhaEditarVitrine({
           ? `${rotulo} · ${posicao}ª da lista`
           : `${rotulo} · oculta da loja`
       }
-      aoFechar={aoFechar}
+      aoFechar={fecharDescartando}
       aoRestaurarFoco={aoRestaurarFoco}
       aberta={emCena}
       rodape={
@@ -166,8 +235,9 @@ export function FolhaEditarVitrine({
           {aoPedirExclusao ? (
             <button
               type="button"
+              disabled={travado || salvando}
               onClick={aoPedirExclusao}
-              className="flex h-12 items-center gap-2 rounded-[14px] bg-rose-500/10 px-4 text-sm font-semibold text-rose-400 transition-colors hover:bg-rose-500/20"
+              className="flex h-12 items-center gap-2 rounded-[14px] bg-rose-500/10 px-4 text-sm font-semibold text-rose-400 transition-colors hover:bg-rose-500/20 disabled:opacity-50"
             >
               <Trash2 className="size-4" />
               Excluir
@@ -202,10 +272,15 @@ export function FolhaEditarVitrine({
         // Nome vazio nunca sobe (apagar para digitar outro é normal); ao sair
         // do campo vazio, avisa e devolve o nome que já estava gravado.
         onFlush={(titulo) => {
+          if (!emCena || descartandoRef.current) return;
           if (nomeTemConteudoVisivel(titulo)) void gravarNome(titulo);
         }}
         onBlur={(evento) => {
+          if (!emCena || descartandoRef.current) return;
           if (nomeTemConteudoVisivel(evento.target.value)) return;
+          nomePendente.current = null;
+          resultadoSemUso.current = null;
+          setFalhouNome(false);
           toast.error("Informe um título para a vitrine");
           setChaveDoCampo((chave) => chave + 1);
         }}
@@ -337,7 +412,7 @@ export function FolhaEditarVitrine({
           ) : null
         ) : (
           lista.slice(0, limite).map((produto) => {
-            const posicaoNaVitrine = idsEmExibicao.indexOf(produto.id);
+            const posicaoNaVitrine = posicaoPorId.get(produto.id) ?? -1;
             const marcado = posicaoNaVitrine !== -1;
             return (
               <button

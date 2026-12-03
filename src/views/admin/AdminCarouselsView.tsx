@@ -32,10 +32,12 @@ import { useFocoAposExcluir } from "@/hooks/useFocoAposExcluir";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
 import { useProducts } from "@/hooks/useProducts";
 import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
-import type { LayoutDeOfertas } from "@/lib/layout-de-ofertas";
+import {
+  type LayoutDeOfertas,
+  normalizarLayoutDeOfertas,
+} from "@/lib/layout-de-ofertas";
 import { nomeTemConteudoVisivel } from "@/lib/nome-visivel";
 import {
-  type FaixaAutomatica,
   destaquesDaVitrine,
   foraDaFaixaAutomatica,
   fraseDoQueFicouFora,
@@ -240,6 +242,7 @@ export const AdminCarouselsView = memo(function AdminCarouselsView({
   const gravacaoEmAndamentoRef = useRef<{
     chave: string;
     promessa: Promise<boolean>;
+    renomeandoSectionId?: string;
   } | null>(null);
   const [ordemArrastada, setOrdemArrastada] = useState<SecaoDaHome[] | null>(
     null,
@@ -269,6 +272,7 @@ export const AdminCarouselsView = memo(function AdminCarouselsView({
   const handleUpdateHomeSections = (
     updated: typeof homeSections,
     showToast = false,
+    renomeandoSectionId?: string,
   ): Promise<boolean> => {
     // Última defesa: com a leitura da loja falha `updated` nasce da lista de
     // fábrica e gravaria por cima das vitrines reais.
@@ -321,7 +325,11 @@ export const AdminCarouselsView = memo(function AdminCarouselsView({
         setSalvandoVitrines(false);
       }
     });
-    gravacaoEmAndamentoRef.current = { chave, promessa };
+    gravacaoEmAndamentoRef.current = {
+      chave,
+      promessa,
+      renomeandoSectionId,
+    };
     return promessa;
   };
 
@@ -352,9 +360,10 @@ export const AdminCarouselsView = memo(function AdminCarouselsView({
     }
     // O campo de nome grava ao sair dele, mesmo sem ter mudado nada: sem este
     // corte, abrir e fechar o painel regravava a vitrine (e, sem internet,
-    // reclamava de uma edição que ninguém fez).
+    // reclamava de uma edição que ninguém fez). Quando outra gravação de outro
+    // campo está em voo, `title === newTitle` continua sendo um no-op.
     if (
-      !gravacaoEmAndamentoRef.current &&
+      gravacaoEmAndamentoRef.current?.renomeandoSectionId !== sectionId &&
       homeSections.find((s) => s.id === sectionId)?.title === newTitle
     ) {
       return true;
@@ -368,7 +377,7 @@ export const AdminCarouselsView = memo(function AdminCarouselsView({
     const updated = homeSections.map((s) =>
       s.id === sectionId ? { ...s, title: newTitle } : s,
     );
-    return handleUpdateHomeSections(updated, false);
+    return handleUpdateHomeSections(updated, false, sectionId);
   };
 
   // A loja corta a vitrine em `maximo` DEPOIS de tirar os pausados: o que passa
@@ -381,7 +390,7 @@ export const AdminCarouselsView = memo(function AdminCarouselsView({
   };
 
   const handleUpdateMaxItems = (sectionId: string, maxItems: number) => {
-    if (configFalhou) return;
+    if (gravacaoEmAndamentoRef.current || configFalhou) return;
     const atual = homeSections.find((s) => s.id === sectionId);
     if ((atual?.maxItems ?? QUANTIDADE_PADRAO) === maxItems) {
       return;
@@ -404,7 +413,9 @@ export const AdminCarouselsView = memo(function AdminCarouselsView({
   };
 
   const handleUpdateLayout = (sectionId: string, layout: LayoutDeOfertas) => {
-    if (configFalhou) return;
+    if (gravacaoEmAndamentoRef.current || configFalhou) return;
+    const atual = homeSections.find((s) => s.id === sectionId);
+    if (normalizarLayoutDeOfertas(atual?.layout) === layout) return;
     if (isOffline) {
       toast.error("Sem conexão", { description: "Você precisa estar online." });
       return;
@@ -571,11 +582,33 @@ export const AdminCarouselsView = memo(function AdminCarouselsView({
   // três erros `react-hooks/preserve-manual-memoization`, que travavam o hook
   // de pre-commit para qualquer um que tocasse nesta tela. Mover é reordenação
   // pura: nenhuma dependência mudou.
-  const previewProducts = useMemo(() => {
-    const map: Record<string, typeof products> = {};
+  const catalogoParaVitrines = useMemo(() => {
     // Só o que a loja mostra: produto pausado não conta nem aparece aqui.
     const aVenda = produtosAVenda(products);
     const productMap = new Map(aVenda.map((p) => [p.id, p]));
+    return {
+      aVenda,
+      productMap,
+      faixas: {
+        offers: ofertasDaVitrine(aVenda),
+        bestsellers: destaquesDaVitrine(aVenda),
+        lancamentos: lancamentosDaVitrine(aVenda),
+      },
+      fora: {
+        offers: fraseDoQueFicouFora(foraDaFaixaAutomatica("ofertas", aVenda)),
+        bestsellers: fraseDoQueFicouFora(
+          foraDaFaixaAutomatica("destaques", aVenda),
+        ),
+        lancamentos: fraseDoQueFicouFora(
+          foraDaFaixaAutomatica("lancamentos", aVenda),
+        ),
+      },
+    };
+  }, [products]);
+
+  const previewProducts = useMemo(() => {
+    const map: Record<string, typeof products> = {};
+    const { productMap, faixas } = catalogoParaVitrines;
 
     homeSections.forEach((sec) => {
       const max = sec.maxItems ?? QUANTIDADE_PADRAO;
@@ -586,68 +619,68 @@ export const AdminCarouselsView = memo(function AdminCarouselsView({
           .filter((p): p is (typeof products)[0] => Boolean(p))
           .slice(0, max);
       } else if (sec.id === "offers") {
-        map[sec.id] = ofertasDaVitrine(aVenda).slice(0, max);
+        map[sec.id] = faixas.offers.slice(0, max);
       } else if (sec.id === "bestsellers") {
-        map[sec.id] = destaquesDaVitrine(aVenda).slice(0, max);
+        map[sec.id] = faixas.bestsellers.slice(0, max);
       } else {
         // new_arrivals or default custom — a MESMA regra da loja
         // (lancamentosDaVitrine, src/lib/vitrine-do-painel.ts): só produto à
         // venda e com foto, mais novo primeiro. Item 15 do laudo de 29/08: o
         // preview ordenava só por data e a lojista montava a vitrine vendo uma
         // ordem que a loja não mostrava.
-        map[sec.id] = lancamentosDaVitrine(aVenda).slice(0, max);
+        map[sec.id] = faixas.lancamentos.slice(0, max);
       }
     });
 
     return map;
-  }, [homeSections, products]);
+  }, [homeSections, catalogoParaVitrines]);
 
   // "Ficaram de fora desta faixa: 2 esgotados, 1 sem foto": só nas vitrines
   // AUTOMÁTICAS (a escolhida à mão mostra tudo o que a lojista escolheu). Sem
   // este aviso o destaque que esgota some e a lojista acha que o app quebrou.
   const foraDasFaixas = useMemo(() => {
     const map: Record<string, string | null> = {};
-    const aVenda = produtosAVenda(products);
+    const { fora } = catalogoParaVitrines;
     homeSections.forEach((sec) => {
       if (sec.productIds && sec.productIds.length > 0) return;
-      const faixa: FaixaAutomatica =
+      map[sec.id] =
         sec.id === "offers"
-          ? "ofertas"
+          ? fora.offers
           : sec.id === "bestsellers"
-            ? "destaques"
-            : "lancamentos";
-      map[sec.id] = fraseDoQueFicouFora(foraDaFaixaAutomatica(faixa, aVenda));
+            ? fora.bestsellers
+            : fora.lancamentos;
     });
     return map;
-  }, [homeSections, products]);
+  }, [homeSections, catalogoParaVitrines]);
 
   const handleToggleProductInCuration = async (
     sectionId: string,
     productId: string,
   ) => {
-    if (configFalhou) return;
+    if (gravacaoEmAndamentoRef.current || configFalhou) return;
+    const atual = homeSections.find((sec) => sec.id === sectionId);
+    if (!atual) return;
+    const eraManual = (atual.productIds?.length ?? 0) > 0;
+    // A lista gravada fica CRUA: o catálogo desta tela pode ser parcial (cai
+    // na vista pública, sem pausados, se a consulta do painel falhar) e podar
+    // aqui apagaria produto pausado da vitrine para sempre. Id de produto
+    // excluído na lista é inofensivo — a loja já o ignora; só a CONTAGEM e a
+    // numeração mostradas ao lojista passam por `soOsQueExistem`.
+    const initialIds = eraManual
+      ? (atual.productIds ?? [])
+      : (previewProducts[atual.id] || []).map((p) => p.id);
+    const exists = initialIds.includes(productId);
+    const newIds = exists
+      ? initialIds.filter((id) => id !== productId)
+      : [...initialIds, productId];
+    if (!eraManual && newIds.length === 0) return;
     if (isOffline) {
       toast.error("Sem conexão com a internet");
       return;
     }
-    const updated = homeSections.map((sec) => {
-      if (sec.id !== sectionId) return sec;
-      // A lista gravada fica CRUA: o catálogo desta tela pode ser parcial (cai
-      // na vista pública, sem pausados, se a consulta do painel falhar) e podar
-      // aqui apagaria produto pausado da vitrine para sempre. Id de produto
-      // excluído na lista é inofensivo — a loja já o ignora; só a CONTAGEM e a
-      // numeração mostradas ao lojista passam por `soOsQueExistem`.
-      const initialIds =
-        sec.productIds && sec.productIds.length > 0
-          ? sec.productIds
-          : (previewProducts[sec.id] || []).map((p) => p.id);
-
-      const exists = initialIds.includes(productId);
-      const newIds = exists
-        ? initialIds.filter((id) => id !== productId)
-        : [...initialIds, productId];
-      return { ...sec, productIds: newIds };
-    });
+    const updated = homeSections.map((sec) =>
+      sec.id === sectionId ? { ...sec, productIds: newIds } : sec,
+    );
     const nova = updated.find((sec) => sec.id === sectionId);
     // A pergunta "voltar ao automático?" olha o que a lojista VÊ, não a lista
     // crua: se só sobrou id de produto excluído, gravar essa lista faria a
@@ -657,8 +690,7 @@ export const AdminCarouselsView = memo(function AdminCarouselsView({
     if (
       nova?.productIds &&
       soOsQueExistem(nova.productIds, idsDoCatalogo).length === 0 &&
-      (homeSections.find((sec) => sec.id === sectionId)?.productIds?.length ??
-        0) > 0
+      eraManual
     ) {
       setVitrineParaAutomatico(sectionId);
       setEditingSectionId(null);
@@ -696,7 +728,7 @@ export const AdminCarouselsView = memo(function AdminCarouselsView({
    * e pôr a partir dali.
    */
   const handleEscolherManualmente = async (sectionId: string) => {
-    if (configFalhou) return;
+    if (gravacaoEmAndamentoRef.current || configFalhou) return;
     const atual = homeSections.find((s) => s.id === sectionId);
     if (!atual || (atual.productIds?.length ?? 0) > 0) return;
     const idsHoje = (previewProducts[sectionId] || []).map((p) => p.id);
@@ -796,13 +828,13 @@ export const AdminCarouselsView = memo(function AdminCarouselsView({
   }, [folhaAberta]);
 
   const idsEmExibicaoNaEdicao = useMemo(() => {
-    if (!secaoEmEdicao) return [];
-    if (secaoEmEdicao.productIds && secaoEmEdicao.productIds.length > 0) {
-      return soOsQueExistem(secaoEmEdicao.productIds, idsDoCatalogo);
+    if (!secaoExibida) return [];
+    if (secaoExibida.productIds && secaoExibida.productIds.length > 0) {
+      return soOsQueExistem(secaoExibida.productIds, idsDoCatalogo);
     }
     // Modo automático: os que aparecem são os calculados em previewProducts
-    return (previewProducts[secaoEmEdicao.id] || []).map((p) => p.id);
-  }, [secaoEmEdicao, previewProducts, idsDoCatalogo]);
+    return (previewProducts[secaoExibida.id] || []).map((p) => p.id);
+  }, [secaoExibida, previewProducts, idsDoCatalogo]);
 
   // O que o diálogo "Voltar ao automático?" diz que será removido: só os
   // produtos que a lojista vê (o id de produto excluído não conta).
