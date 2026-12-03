@@ -1,7 +1,14 @@
 // @vitest-environment jsdom
 // O módulo virtual do PWA não resolve neste runner (ver use-update-check-contrato).
-// Executa o efeito REAL lido do fonte, sem copiar seu corpo nem alterar produção.
-import { afterEach, expect, it, vi } from "vitest";
+// Executa o efeito REAL lido do fonte, sem copiar seu corpo nem alterar produção,
+// conectado ao helper REAL de `@/lib/atualizacao/throttle-checagem`.
+import {
+  CHAVE_ULTIMA_CHECAGEM_ATUALIZACAO,
+  INTERVALO_CHECAGEM_ATUALIZACAO_MS,
+  PISO_CHECAGEM_VISIBILIDADE_MS,
+  reservarJanelaDeChecagem,
+} from "@/lib/atualizacao/throttle-checagem";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const fontes = import.meta.glob<string>("/src/hooks/useUpdateCheck.ts", {
   query: "?raw",
@@ -16,20 +23,24 @@ const fimDoEfeito =
   "  }, [registration, fetchServerVersion, SAFE_APP_VERSION]);";
 const fim = fonte.indexOf(fimDoEfeito, inicio);
 
+beforeEach(() => {
+  localStorage.clear();
+});
+
 afterEach(() => {
+  localStorage.clear();
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
-it("não consulta versão nem SW em 20 minutos escondida; consulta ao voltar e no próximo intervalo visível", async () => {
+function montarOculto(versaoDoServidor: string | null) {
   expect(inicio).toBeGreaterThan(0);
   expect(fim).toBeGreaterThan(inicio);
   const efeito = fonte.slice(inicio, fim + fimDoEfeito.length);
-  vi.useFakeTimers();
   const visibilidade = vi
     .spyOn(document, "visibilityState", "get")
     .mockReturnValue("hidden");
-  const lerVersao = vi.fn(async () => "0.0.0-dev");
+  const lerVersao = vi.fn(async () => versaoDoServidor);
   const atualizar = vi.fn(async () => {});
   let limpar: (() => void) | undefined;
   const executar = new Function(
@@ -38,6 +49,9 @@ it("não consulta versão nem SW em 20 minutos escondida; consulta ao voltar e n
     "fetchServerVersion",
     "SAFE_APP_VERSION",
     "setNewVersion",
+    "INTERVALO_CHECAGEM_ATUALIZACAO_MS",
+    "PISO_CHECAGEM_VISIBILIDADE_MS",
+    "reservarJanelaDeChecagem",
     efeito,
   );
   executar(
@@ -46,13 +60,24 @@ it("não consulta versão nem SW em 20 minutos escondida; consulta ao voltar e n
     },
     { update: atualizar },
     lerVersao,
-    "0.0.0-dev",
+    "1.5.264",
     vi.fn(),
+    INTERVALO_CHECAGEM_ATUALIZACAO_MS,
+    PISO_CHECAGEM_VISIBILIDADE_MS,
+    reservarJanelaDeChecagem,
   );
+  return { visibilidade, lerVersao, atualizar, limpar: () => limpar?.() };
+}
+
+it("não consulta versão nem SW (nem grava localStorage) em 20 minutos escondida; com versão nova, consulta ao voltar e no próximo intervalo visível", async () => {
+  vi.useFakeTimers();
+  const { visibilidade, lerVersao, atualizar, limpar } =
+    montarOculto("1.5.265");
   try {
     await vi.advanceTimersByTimeAsync(1_200_000);
     expect(lerVersao).not.toHaveBeenCalled();
     expect(atualizar).not.toHaveBeenCalled();
+    expect(localStorage.getItem(CHAVE_ULTIMA_CHECAGEM_ATUALIZACAO)).toBeNull();
 
     visibilidade.mockReturnValue("visible");
     document.dispatchEvent(new Event("visibilitychange"));
@@ -64,10 +89,36 @@ it("não consulta versão nem SW em 20 minutos escondida; consulta ao voltar e n
     expect(lerVersao).toHaveBeenCalledTimes(2);
     expect(atualizar).toHaveBeenCalledTimes(2);
   } finally {
-    limpar?.();
+    limpar();
   }
   document.dispatchEvent(new Event("visibilitychange"));
   await vi.advanceTimersByTimeAsync(1_200_000);
   expect(lerVersao).toHaveBeenCalledTimes(2);
   expect(atualizar).toHaveBeenCalledTimes(2);
+});
+
+it("ao voltar para a aba visível, pula registration.update() quando a versão do servidor é igual à local ou null", async () => {
+  vi.useFakeTimers();
+  const igual = montarOculto("1.5.264");
+  try {
+    igual.visibilidade.mockReturnValue("visible");
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(igual.lerVersao).toHaveBeenCalledTimes(1);
+    expect(igual.atualizar).not.toHaveBeenCalled();
+  } finally {
+    igual.limpar();
+  }
+
+  localStorage.clear();
+  const nulo = montarOculto(null);
+  try {
+    nulo.visibilidade.mockReturnValue("visible");
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(nulo.lerVersao).toHaveBeenCalledTimes(1);
+    expect(nulo.atualizar).not.toHaveBeenCalled();
+  } finally {
+    nulo.limpar();
+  }
 });

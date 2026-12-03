@@ -4,6 +4,11 @@ import { autorizarPurgaObrigatoria } from "@/lib/atualizacao/autorizar-purga";
 import { marcarRecargaPendente } from "@/lib/atualizacao/recarga-pendente";
 import { redeVerificadaParaPurga } from "@/lib/atualizacao/rede-para-purga";
 import {
+  INTERVALO_CHECAGEM_ATUALIZACAO_MS,
+  PISO_CHECAGEM_VISIBILIDADE_MS,
+  reservarJanelaDeChecagem,
+} from "@/lib/atualizacao/throttle-checagem";
+import {
   momentoSeguroAgora,
   recarregarSeSeguro,
 } from "@/lib/atualizacao/veto-de-recarga";
@@ -148,7 +153,7 @@ export function useUpdateCheck() {
   useEffect(() => {
     if (!registration) return;
 
-    // Cada rodada são 2 pedidos à CDN (/version.json + o sw.js do
+    // Cada rodada podia custar 2 pedidos à CDN (/version.json + o sw.js do
     // registration.update()). A cada 3 min, um painel aberto 8 h/dia gastava
     // ~9.600 pedidos/mês (medido em 26/11/2026) — com 60 lojas, mais da metade
     // do limite mensal do plano Hobby da Vercel só com painéis abertos. Esta
@@ -156,20 +161,25 @@ export function useUpdateCheck() {
     // canal ao vivo (useRealtimeUpdate, `deploy-ping`) não tem emissor hoje.
     // 20 min é a troca consciente: custo de CDN contra até 20 min de atraso
     // para um painel aberto perceber a versão nova; a volta à aba confere na
-    // hora. As constantes moram DENTRO do efeito de propósito: os testes
-    // executam este bloco lido do fonte, sem o resto do módulo.
-    const INTERVALO_DA_CHECAGEM_MS = 20 * 60 * 1000;
-    // Troca rápida de aba não repete a checagem (vale para o intervalo também).
-    const PISO_ENTRE_CHECAGENS_MS = 60 * 1000;
+    // hora (piso de 60 s). Agora `registration.update()` só roda quando o
+    // servidor devolve uma versão legível DIFERENTE da local (corta 50% dos
+    // pedidos à CDN quando nada mudou ou em falha/manutenção), e o carimbo em
+    // localStorage (`pwa_last_update_check_at`) deduplica abas abertas dentro
+    // do piso sem depender de aba líder.
     let ultimaChecagemEm = Number.NEGATIVE_INFINITY;
 
-    const checkUpdateNow = async () => {
+    const checkUpdateNow = async (pisoMs = PISO_CHECAGEM_VISIBILIDADE_MS) => {
       if (document.visibilityState === "hidden") return;
       const agora = Date.now();
-      const idade = agora - ultimaChecagemEm;
-      // Relógio que andou para trás (idade negativa) não prova checagem
-      // recente: confere, senão o piso pularia tudo por horas.
-      if (idade >= 0 && idade < PISO_ENTRE_CHECAGENS_MS) return;
+      if (
+        !reservarJanelaDeChecagem({
+          agora,
+          pisoMs,
+          ultimaEmMemoria: ultimaChecagemEm,
+        })
+      ) {
+        return;
+      }
       ultimaChecagemEm = agora;
       console.log("[PWA] Checking for updates...");
       const ver = await fetchServerVersion();
@@ -178,18 +188,22 @@ export function useUpdateCheck() {
           `[PWA] Server version (${ver}) differs from local (${SAFE_APP_VERSION}). Updating SW.`,
         );
         setNewVersion(ver);
+        try {
+          await registration.update();
+        } catch (err) {
+          console.error("[PWA] Failed to check for SW update:", err);
+        }
       }
-      registration.update().catch((err) => {
-        console.error("[PWA] Failed to check for SW update:", err);
-      });
     };
 
-    const intervalId = setInterval(checkUpdateNow, INTERVALO_DA_CHECAGEM_MS);
+    const intervalId = setInterval(() => {
+      void checkUpdateNow(INTERVALO_CHECAGEM_ATUALIZACAO_MS);
+    }, INTERVALO_CHECAGEM_ATUALIZACAO_MS);
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === "visible") {
         console.log("[PWA] App became visible. Checking SW update...");
-        checkUpdateNow();
+        void checkUpdateNow(PISO_CHECAGEM_VISIBILIDADE_MS);
       }
     };
 

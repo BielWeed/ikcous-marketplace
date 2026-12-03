@@ -20,6 +20,7 @@ const dependencias = import.meta.glob(
     "/src/lib/atualizacao/autorizar-purga.ts",
     "/src/lib/atualizacao/recarga-pendente.ts",
     "/src/lib/atualizacao/rede-para-purga.ts",
+    "/src/lib/atualizacao/throttle-checagem.ts",
     "/src/lib/atualizacao/veto-de-recarga.ts",
     "/src/lib/localStoragePurgeWhitelist.ts",
     "/src/lib/motivo-de-recarga.ts",
@@ -324,12 +325,26 @@ describe("useUpdateCheck — limites da versão mínima e da trava", () => {
     describe("ao voltar para o app (aba visível de novo)", () => {
       const registro = () => ({ update: vi.fn(async () => {}) });
 
-      async function voltarParaOApp(local: string, versaoDoServidor: string) {
+      async function voltarParaOApp(
+        local: string,
+        versaoDoServidor: string | null,
+        opcoes: { respostaHtml?: boolean } = {},
+      ) {
         const { estado, capturadas } = await renderizar(
           local,
           "1.5.208",
-          versaoDoServidor,
+          versaoDoServidor ?? "1.5.208",
         );
+        if (versaoDoServidor === null) {
+          buscar.mockImplementation(async () =>
+            opcoes.respostaHtml
+              ? new Response("<html>manutencao</html>", {
+                  status: 200,
+                  headers: { "content-type": "text/html" },
+                })
+              : Promise.reject(new TypeError("Failed to fetch")),
+          );
+        }
         const sw = registro();
         await act(async () => capturadas.opcoes?.onRegisteredSW?.("sw.js", sw));
         vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
@@ -349,13 +364,98 @@ describe("useUpdateCheck — limites da versão mínima e da trava", () => {
         expect(sw.update).toHaveBeenCalledTimes(1);
       });
 
-      it("servidor com a MESMA versão deste aparelho não avisa nada, mas ainda confere o service worker", async () => {
+      it("servidor com a MESMA versão deste aparelho não avisa nada e NÃO chama registration.update()", async () => {
         const { estado, sw } = await voltarParaOApp(
           "1.5.300-sha.local",
           "1.5.300-sha.local",
         );
         expect(estado().newVersion).toBeNull();
+        expect(sw.update).not.toHaveBeenCalled();
+      });
+
+      it("servidor indisponível ou em manutenção (ver === null) não avisa e NÃO chama registration.update()", async () => {
+        const { estado, sw } = await voltarParaOApp("1.5.300-sha.local", null);
+        expect(estado().newVersion).toBeNull();
+        expect(sw.update).not.toHaveBeenCalled();
+      });
+
+      it("servidor respondendo HTML de manutenção (ver === null) NÃO chama registration.update()", async () => {
+        const { estado, sw } = await voltarParaOApp("1.5.300-sha.local", null, {
+          respostaHtml: true,
+        });
+        expect(estado().newVersion).toBeNull();
+        expect(sw.update).not.toHaveBeenCalled();
+      });
+
+      it("checkUpdate manual continua chamando registration.update() mesmo quando o servidor devolve a mesma versão ou null", async () => {
+        const { estado, capturadas } = await renderizar(
+          "1.5.300-sha.local",
+          "1.5.208",
+          "1.5.300-sha.local",
+        );
+        const sw = registro();
+        await act(async () => capturadas.opcoes?.onRegisteredSW?.("sw.js", sw));
+
+        await act(async () => estado().checkUpdate());
+        expect(estado().newVersion).toBeNull();
         expect(sw.update).toHaveBeenCalledTimes(1);
+
+        buscar.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+        await act(async () => estado().checkUpdate());
+        expect(sw.update).toHaveBeenCalledTimes(2);
+      });
+
+      it("segunda aba voltando dentro do piso (pwa_last_update_check_at recente no localStorage) não repete /version.json", async () => {
+        localStorage.setItem(
+          "pwa_last_update_check_at",
+          String(Date.now() - 15_000),
+        );
+        const { estado, sw } = await voltarParaOApp(
+          "1.5.300-sha.local",
+          "1.5.301-sha.nova",
+        );
+        expect(buscar).not.toHaveBeenCalled();
+        expect(estado().newVersion).toBeNull();
+        expect(sw.update).not.toHaveBeenCalled();
+      });
+
+      it("localStorage bloqueado com SecurityError cai no fallback em memória sem quebrar", async () => {
+        vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+          throw new DOMException("Blocked", "SecurityError");
+        });
+        vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+          throw new DOMException("Blocked", "SecurityError");
+        });
+        const { estado, sw } = await voltarParaOApp(
+          "1.5.300-sha.local",
+          "1.5.301-sha.nova",
+        );
+        expect(buscar).toHaveBeenCalledTimes(1);
+        expect(estado().newVersion).toBe("1.5.301-sha.nova");
+        expect(sw.update).toHaveBeenCalledTimes(1);
+
+        // Segunda volta imediata na mesma aba: fallback em memória bloqueia.
+        await act(async () => {
+          document.dispatchEvent(new Event("visibilitychange"));
+          await new Promise((resolver) => setTimeout(resolver, 0));
+        });
+        expect(buscar).toHaveBeenCalledTimes(1);
+      });
+
+      it("relógio que recuou (pwa_last_update_check_at no futuro) não trava a checagem e regrava o carimbo atual", async () => {
+        const futuro = Date.now() + 2 * 60 * 60 * 1000;
+        localStorage.setItem("pwa_last_update_check_at", String(futuro));
+        const { estado, sw } = await voltarParaOApp(
+          "1.5.300-sha.local",
+          "1.5.301-sha.nova",
+        );
+        expect(buscar).toHaveBeenCalledTimes(1);
+        expect(estado().newVersion).toBe("1.5.301-sha.nova");
+        expect(sw.update).toHaveBeenCalledTimes(1);
+        const regravado = Number(
+          localStorage.getItem("pwa_last_update_check_at"),
+        );
+        expect(regravado).toBeLessThan(futuro);
       });
     });
 
