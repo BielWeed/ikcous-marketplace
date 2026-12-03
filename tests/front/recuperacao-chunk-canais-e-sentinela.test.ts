@@ -297,7 +297,6 @@ describe("instalarCanaisDeErroChunk — dois canais globais, uma chave", () => {
   });
 
   it.each([
-    ["modulepreload", "/assets/bar-456.js"],
     ["stylesheet", "/assets/estilo-789.css"],
     ["alternate stylesheet", `${ORIGEM_PADRAO}/assets/tema-001.css`],
   ])(
@@ -316,7 +315,7 @@ describe("instalarCanaisDeErroChunk — dois canais globais, uma chave", () => {
     },
   );
 
-  it("ignora script de terceiro, <img>, <link rel='icon'>, caminho fora de /assets/ e path traversal", async () => {
+  it("ignora script de terceiro, <img>, <link rel='icon'|'modulepreload'>, caminho fora de /assets/ e path traversal", async () => {
     const desinstalar = instalarCanaisDeErroChunk();
 
     const criarElemento = (
@@ -342,6 +341,14 @@ describe("instalarCanaisDeErroChunk — dois canais globais, uma chave", () => {
       criarElemento("script", { src: "" }),
       criarElemento("img", { src: "/assets/logo-123.png" }),
       criarElemento("link", { rel: "icon", href: "/assets/favicon.ico" }),
+      // `<link rel="modulepreload">` é dica especulativa injetada pelo
+      // `__vitePreload` sem aguardar load/error; falha real do módulo já é
+      // capturada por `<script>`, `vite:preloadError`, `unhandledrejection` ou
+      // ErrorBoundary.
+      criarElemento("link", {
+        rel: "modulepreload",
+        href: "/assets/bar-456.js",
+      }),
       criarElemento("link", {
         rel: "stylesheet",
         href: "https://fonts.googleapis.com/assets/font.css",
@@ -517,8 +524,8 @@ describe("instalarCanaisDeErroChunk — dois canais globais, uma chave", () => {
         despacharErroDeElemento(script);
       } else if (canal === "link") {
         const link = document.createElement("link");
-        link.setAttribute("rel", "modulepreload");
-        link.setAttribute("href", "/assets/bar-456.js");
+        link.setAttribute("rel", "stylesheet");
+        link.setAttribute("href", "/assets/bar-456.css");
         despacharErroDeElemento(link);
       } else {
         const evento = despacharPreloadError(
