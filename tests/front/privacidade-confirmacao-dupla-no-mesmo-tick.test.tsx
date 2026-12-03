@@ -264,6 +264,21 @@ describe("PrivacidadeEMeusDados — trava síncrona contra confirmação dupla n
     expect(dialogo()).not.toBeNull();
   });
 
+  it("popstate (Voltar do celular) no mesmo tick do envio não fecha o diálogo enquanto o pedido está em voo", async () => {
+    single.mockReturnValue(new Promise(() => {}));
+    await montar();
+    act(() => botao("Pedir exclusão da minha conta")?.click());
+    const confirmar = botao("Sim, pedir exclusão", dialogo()!);
+
+    await act(async () => {
+      confirmar!.click();
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+
+    expect(insert).toHaveBeenCalledTimes(1);
+    expect(dialogo()).not.toBeNull();
+  });
+
   it("controle: duplicado real do banco (23505) continua fechando o diálogo e exibindo o aviso", async () => {
     single.mockResolvedValueOnce({
       data: null,

@@ -634,4 +634,100 @@ describe("useEstornosDoPedido — desmontagem e troca de orderId", () => {
     });
     expect(atual.enviando).toBe(false);
   });
+
+  it("ciclo A -> B (leitura pendente enquanto estorno de A termina) -> A não ressuscita saldo velho de A", async () => {
+    const portaRpcA = pendurada<{ data: unknown; error: unknown }>();
+    const portaSaldoB = pendurada<{ data: unknown; error: unknown }>();
+    const portaSaldoA2 = pendurada<{ data: unknown; error: unknown }>();
+    let leiturasA = 0;
+
+    h.responderSaldo = (id) => {
+      if (id === "ped-A") {
+        leiturasA += 1;
+        if (leiturasA === 1) {
+          return Promise.resolve({ data: criarSaldo(100), error: null });
+        }
+        return portaSaldoA2.promessa;
+      }
+      return portaSaldoB.promessa;
+    };
+    h.responderRpc = () => portaRpcA.promessa;
+
+    await renderizar("ped-A");
+    expect(atual.pedidoCarregado).toBe(true);
+    expect(atual.disponivel).toBe(100);
+
+    // Estorno de R$ 50 inicia em A e a tela troca para B (cuja leitura fica pendente).
+    let promessaA!: Promise<void>;
+    act(() => {
+      promessaA = atual.solicitarEstorno({
+        amount: 50,
+        motivo: "",
+        quantidadeVista: 0,
+      });
+    });
+
+    await renderizar("ped-B");
+    expect(atual.pedidoCarregado).toBe(false);
+
+    // Estorno de A conclui no servidor enquanto a tela está em B.
+    await act(async () => {
+      portaRpcA.resolver({ data: { refund_id: "r-A-50" }, error: null });
+      await promessaA;
+    });
+
+    // Volta para A com a 2ª leitura em voo: não pode ressuscitar o saldo velho R$ 100!
+    await renderizar("ped-A");
+    expect(atual.pedidoCarregado).toBe(false);
+    expect(atual.disponivel).toBe(0);
+    expect(atual.carregando).toBe(true);
+
+    // Quando a 2ª leitura de A responde, mostra o saldo real pós-estorno (R$ 50).
+    await act(async () => {
+      portaSaldoA2.resolver({ data: criarSaldo(50), error: null });
+    });
+    expect(atual.pedidoCarregado).toBe(true);
+    expect(atual.disponivel).toBe(50);
+    expect(atual.carregando).toBe(false);
+  });
+
+  it("ciclo A (falha -> erro=true) -> B (sucesso) -> A (nova leitura em voo) não mostra erro fantasma em A", async () => {
+    const portaSaldoA2 = pendurada<{ data: unknown; error: unknown }>();
+    let leiturasA = 0;
+
+    h.responderSaldo = (id) => {
+      if (id === "ped-A") {
+        leiturasA += 1;
+        if (leiturasA === 1) {
+          return Promise.resolve({
+            data: null,
+            error: { message: "falhou A" },
+          });
+        }
+        return portaSaldoA2.promessa;
+      }
+      return Promise.resolve({ data: criarSaldo(60), error: null });
+    };
+
+    await renderizar("ped-A");
+    expect(atual.erro).toBe(true);
+
+    await renderizar("ped-B");
+    expect(atual.erro).toBe(false);
+    expect(atual.pedidoCarregado).toBe(true);
+    expect(atual.disponivel).toBe(60);
+
+    // Volta para A com a nova leitura em voo: erro da visita anterior não pode reaparecer.
+    await renderizar("ped-A");
+    expect(atual.erro).toBe(false);
+    expect(atual.pedidoCarregado).toBe(false);
+    expect(atual.carregando).toBe(true);
+
+    await act(async () => {
+      portaSaldoA2.resolver({ data: criarSaldo(100), error: null });
+    });
+    expect(atual.erro).toBe(false);
+    expect(atual.pedidoCarregado).toBe(true);
+    expect(atual.disponivel).toBe(100);
+  });
 });

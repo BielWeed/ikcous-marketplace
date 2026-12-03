@@ -258,6 +258,8 @@ export function useEstornosDoPedido(
       orderIdAtualRef.current === orderId &&
       rodada === rodadaRef.current;
     const fotoDaLeitura = fotoDoPedidoRef.current;
+    setDadosDoPedido((atual) => (atual?.orderId === orderId ? atual : null));
+    setErroDoPedido((atual) => (atual === orderId ? atual : null));
     setCarregando(true);
     try {
       // Prazo: rede "pendurada" conecta e nao responde. Sem ele a leitura
@@ -300,7 +302,7 @@ export function useEstornosDoPedido(
         detalhes: (respostaLinhas.data ?? []) as unknown as DetalheDaLinha[],
         saldo: lido,
       });
-      setErroDoPedido((atual) => (atual === orderId ? null : atual));
+      setErroDoPedido(null);
       return true;
     } catch {
       if (!valeAinda()) return false;
