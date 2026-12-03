@@ -62,16 +62,73 @@ const { rodarProva } = criarBancada({
 rodarProva(async (H) => {
   const {
     MIGRATION,
+    SQL,
     usar,
     criar,
     montarBase,
     emTransacao,
+    isolado,
     consulta,
     item,
     sabotar,
     trocarCorpo,
     marcar,
   } = H;
+  for (const extra of [A198, A164]) {
+    // eslint-disable-next-line security/detect-non-literal-fs-filename, security/detect-object-injection -- Nomes literais de consultas ancestrais do repositorio.
+    SQL[extra] = fs.readFileSync(
+      path.join(
+        __dirname,
+        "..",
+        "..",
+        "scripts",
+        "publicacao",
+        "consultas",
+        `${extra}.sql`,
+      ),
+      "utf8",
+    );
+  }
+
+  /** Sabota o corpo vivo e exige que o pre-voo recuse com B1_BASELINE_DIVERGENT sem escrever. */
+  async function recusarSemEscrever(c, sqlAlvo, rotulo) {
+    await isolado(c, async () => {
+      await trocarCorpo(c, FN);
+      const lerHash = async () =>
+        (
+          await c.query(
+            "SELECT md5(replace(prosrc, chr(13), '')) AS h FROM pg_catalog.pg_proc WHERE oid = to_regprocedure($1)",
+            [FN],
+          )
+        ).rows[0].h;
+      const hashSabotado = await lerHash();
+      let erroRecebido = null;
+      await c.query("SAVEPOINT recusa_preflight");
+      try {
+        await c.query(sqlAlvo);
+      } catch (erro) {
+        erroRecebido = erro;
+        await c.query("ROLLBACK TO SAVEPOINT recusa_preflight");
+      } finally {
+        await c.query("RELEASE SAVEPOINT recusa_preflight");
+      }
+      assert.ok(
+        erroRecebido,
+        `${rotulo}: esperava B1_BASELINE_DIVERGENT mas aplicou`,
+      );
+      assert.match(
+        erroRecebido.message,
+        /B1_BASELINE_DIVERGENT/,
+        `${rotulo}: erro inesperado (${erroRecebido.message})`,
+      );
+      assert.equal(
+        await lerHash(),
+        hashSabotado,
+        `${rotulo}: corpo mudou apesar da recusa`,
+      );
+    });
+    marcar(rotulo);
+  }
   const i = {
     controle: item(A, "controle: funcoes de public"),
     corpo: item(A, "get_category_analytics: corpo exato"),
@@ -157,6 +214,11 @@ rodarProva(async (H) => {
       for (const [rotulo, sql, itens] of comuns) {
         await sabotar(c, rotulo, B, sql, itens);
       }
+      await recusarSemEscrever(
+        c,
+        MIGRATION,
+        "pre-voo da 20261706000000 recusa corpo desconhecido com B1_BASELINE_DIVERGENT sem escrever",
+      );
     }),
   );
   marcar(
@@ -184,9 +246,11 @@ rodarProva(async (H) => {
       );
       await c.query(MIGRATION);
       await consulta(c, A);
+      await c.query(MIGRATION.replace(/\r?\n/g, "\r\n"));
+      await consulta(c, A);
       assert.deepEqual(await dadosDoPedido(c), antesDaMigration);
       marcar(
-        "reaplicar a 20261706000000 deixa a 256a positiva e os dados intactos (idempotente)",
+        "reaplicar a 20261706000000 (LF e CRLF) deixa a 256a positiva e os dados intactos (idempotente)",
       );
       for (const [rotulo, sql, itens] of comuns) {
         await sabotar(c, rotulo, A, sql, itens);
@@ -198,13 +262,21 @@ rodarProva(async (H) => {
         (cc) => trocarCorpo(cc, FN),
         [i.corpo],
       );
+      await recusarSemEscrever(
+        c,
+        ROLLBACK_SQL,
+        "pre-voo do rollback-manual da 20261706000000 recusa corpo desconhecido com B1_BASELINE_DIVERGENT sem escrever",
+      );
       await c.query(ROLLBACK_SQL);
       await consulta(c, B);
       await consulta(c, A, [i.corpo]);
       await consulta(c, A198);
+      await c.query(ROLLBACK_SQL.replace(/\r?\n/g, "\r\n"));
+      await consulta(c, B);
+      await consulta(c, A, [i.corpo]);
       assert.deepEqual(await dadosDoPedido(c), antesDaMigration);
       marcar(
-        "rollback-manual da 20261706000000 devolve a 1620 (256b e 198a positivas, 256a reprova so o corpo) com dados intactos",
+        "rollback-manual da 20261706000000 (LF e CRLF) devolve a 1620 (256b e 198a positivas, 256a reprova so o corpo) com dados intactos",
       );
     }),
   );

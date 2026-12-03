@@ -444,3 +444,50 @@ Deno.test("1706: cadeia completa de sucessoras, db-apply, canais-de-backend, rpc
   );
   assert.ok(mTs && Number(mTs[1]) >= 20261706000000, `nivelTs=${mTs?.[1]}`);
 });
+
+Deno.test("1706: a prova viva do portao popula SQL[A198] e SQL[A164] antes de consulta(), cobre B1_BASELINE_DIVERGENT e CRLF", () => {
+  const viva = ler(
+    "tests/banco/analise-por-categoria-filtra-pedidos-antes-portao-viva.cjs",
+  );
+  // criarBancada popula H.SQL somente com [a, b] (256a/256b): qualquer consulta
+  // ancestral chamada via consulta(c, nome) precisa ter SQL[nome] carregado antes.
+  assert.ok(
+    /\bSQL,\s/.test(viva),
+    "a prova viva precisa desestruturar SQL de H",
+  );
+  assert.ok(
+    viva.includes("SQL[A198]") ||
+      (viva.includes("[A198, A164]") && viva.includes("SQL[extra]")),
+    "a prova viva precisa popular SQL[A198] e SQL[A164] em H.SQL",
+  );
+  assert.ok(
+    viva.includes('"scripts",\n') || viva.includes('"consultas"'),
+    "as consultas ancestrais devem ser lidas de scripts/publicacao/consultas/",
+  );
+  const idxCarga =
+    viva.indexOf("SQL[A198]") >= 0
+      ? viva.indexOf("SQL[A198]")
+      : viva.indexOf("SQL[extra]");
+  const idxUso198 = viva.indexOf("consulta(c, A198)");
+  const idxUso164 = viva.indexOf("consulta(c, A164)");
+  assert.ok(
+    idxCarga > 0 && idxUso198 > idxCarga && idxUso164 > idxCarga,
+    "SQL[A198] e SQL[A164] precisam ser carregados ANTES das chamadas consulta(c, A198/A164)",
+  );
+
+  // Casos negativos de pre-voo (MIGRATION e ROLLBACK_SQL) e reaplicacao com CRLF.
+  assert.ok(
+    viva.includes("B1_BASELINE_DIVERGENT"),
+    "a prova viva deve exercitar a recusa B1_BASELINE_DIVERGENT",
+  );
+  assert.ok(
+    /recusarSemEscrever\(\s*c,\s*MIGRATION,/.test(viva) &&
+      /recusarSemEscrever\(\s*c,\s*ROLLBACK_SQL,/.test(viva),
+    "a prova viva deve provar recusa B1_BASELINE_DIVERGENT na migration e no rollback sem escrever",
+  );
+  assert.ok(
+    viva.includes('MIGRATION.replace(/\\r?\\n/g, "\\r\\n")') &&
+      viva.includes('ROLLBACK_SQL.replace(/\\r?\\n/g, "\\r\\n")'),
+    "a prova viva deve cobrir reaplicacao com CRLF na migration e no rollback",
+  );
+});
