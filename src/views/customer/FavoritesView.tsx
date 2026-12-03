@@ -1,4 +1,5 @@
 import { GRADE_DE_PRODUTOS_NO_COMPUTADOR } from "@/components/desktop/medidas";
+import { FaixaDeCatalogoParcial } from "@/components/ui/custom/FaixaDeCatalogoParcial";
 import { ProductCard } from "@/components/ui/custom/ProductCard";
 import { useStore } from "@/contexts/StoreContext";
 import { useFavorites } from "@/hooks/useFavorites";
@@ -35,9 +36,8 @@ interface FavoritesViewProps {
   onProductClick: (productId: string) => void;
   onNavigate: (view: View) => void;
   selectedProductId?: string;
-  /** Mantida por compatibilidade com o App. Desde 22/10/2026 a ação "Ver mais
-   * produtos" mora no fim da lista (não é mais um botão fixo por cima dela),
-   * então não há nada a esconder quando a aba fica inativa. */
+  /** Controla se a aba está visível: inativa desliga os listeners globais de
+   * rolagem/teclado/resize dos atalhos de categoria, evitando reflow em aba oculta. */
   isActive?: boolean;
   /** O carrinho do App (mesma função que a Home recebe). Sem ela os cards
    * ficam sem como adicionar: viram "Ver produto" em vez de fingir que
@@ -179,6 +179,7 @@ export const FavoritesView = React.memo(function FavoritesView({
   onProductClick,
   onNavigate,
   selectedProductId,
+  isActive = true,
   onAddToCart,
 }: FavoritesViewProps) {
   const {
@@ -314,7 +315,7 @@ export const FavoritesView = React.memo(function FavoritesView({
   // última (seções curtas no fim nunca chegariam ao topo). A rolagem pode ser
   // da janela ou de um contêiner: o `capture` pega as duas.
   useEffect(() => {
-    if (!mostrarAtalhos) return;
+    if (!mostrarAtalhos || !isActive) return;
     let quadro = 0;
     let pendente = false;
     const calcular = (alvo: EventTarget | null) => {
@@ -435,7 +436,7 @@ export const FavoritesView = React.memo(function FavoritesView({
       liberar();
       travarRef.current = null;
     };
-  }, [mostrarAtalhos, chaveDasSecoes]);
+  }, [mostrarAtalhos, chaveDasSecoes, isActive]);
 
   const irParaSecao = (nome: string, indice: number) => {
     setCategoriaAtiva(nome);
@@ -791,6 +792,17 @@ export const FavoritesView = React.memo(function FavoritesView({
         quantidade={pendingCount ?? 0}
         onTentarAgora={() => retentarPendentes({ avisarFalha: true })}
       />
+      {catalogoParcial === true &&
+        catalogoErro === true &&
+        (!loadingProducts || tentandoCatalogo) && (
+          <FaixaDeCatalogoParcial
+            tentando={tentandoCatalogo || loadingProducts}
+            onTentarDeNovo={() => {
+              void tentarCatalogoDeNovo();
+            }}
+            className="mx-4 mb-3 lg:mx-0"
+          />
+        )}
 
       {/* A releitura falhou DEPOIS de a lista carregar: o contexto mantém a
        * lista antiga e só grava `erro`. Sem este recado, a lista velha parecia

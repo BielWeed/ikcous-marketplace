@@ -1083,38 +1083,44 @@ export function OrderDetailsView({
         // catálogo) não tem como ser avaliado e não entra na consulta. Sem
         // nenhum item avaliável não há o que conferir: zera o conjunto e o
         // aviso de falha em vez de consultar uma lista vazia.
-        const productIds = order.items
-          .map((item) => item.productId)
-          .filter(Boolean);
+        const productIds = Array.from(
+          new Set(order.items.map((item) => item.productId).filter(Boolean)),
+        );
         if (productIds.length === 0) {
           setReviewedProductIds(new Set());
           setConferenciaFalhou(false);
           return;
         }
-        const { data, error } = await aguardarComPrazo(
-          Promise.resolve(
-            supabase
-              .from("reviews" as any)
-              .select("product_id")
-              .eq("user_id", contaDona.id)
-              .in("product_id", productIds),
-          ),
-          15000,
-          erroDeConsultaSemResposta,
-        );
+        const avaliados: string[] = [];
+        // Cem ids por endereço, sem ultrapassar o limite do gateway.
+        for (let i = 0; i < productIds.length; i += 100) {
+          const lote = productIds.slice(i, i + 100);
+          const { data, error } = await aguardarComPrazo(
+            Promise.resolve(
+              supabase
+                .from("reviews" as any)
+                .select("product_id")
+                .eq("user_id", contaDona.id)
+                .in("product_id", lote),
+            ),
+            15000,
+            erroDeConsultaSemResposta,
+          );
+
+          if (cancelado) return;
+          if (error || !data) {
+            setConferenciaFalhou(true);
+            return;
+          }
+          for (const r of data as unknown as Array<{ product_id: string }>) {
+            avaliados.push(r.product_id);
+          }
+        }
 
         if (cancelado) return;
-        if (!error && data) {
-          const reviewedSet = new Set<string>(
-            data.map((r: any) => r.product_id),
-          );
-          setReviewedProductIds(
-            (atuais) => new Set([...atuais, ...reviewedSet]),
-          );
-          setConferenciaFalhou(false);
-        } else {
-          setConferenciaFalhou(true);
-        }
+        const reviewedSet = new Set<string>(avaliados);
+        setReviewedProductIds((atuais) => new Set([...atuais, ...reviewedSet]));
+        setConferenciaFalhou(false);
       } catch (e) {
         if (!cancelado) {
           console.error("Failed to check existing reviews:", e);
