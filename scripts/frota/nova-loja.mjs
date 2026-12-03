@@ -4822,7 +4822,6 @@ function completar(deps) {
   d.dormir ??= (ms) => new Promise((ok) => setTimeout(ok, ms));
   d.aleatorio ??= randomBytes;
   d.saida ??= { out: console.log, err: console.error };
-  d.lerEntrada ??= lerLinhaDaEntrada;
   // com o SHA (o passo banco, lote 573): as migrations DO COMMIT aprovado;
   // sem ele (o ensaio e o conferir, só leitura): as da pasta
   d.arquivos ??= (sha) =>
@@ -4875,6 +4874,7 @@ export async function executarPasso(pedidoRecebido, deps = {}) {
   let pedido = pedidoRecebido;
   let r;
   let d;
+  const leitor = deps.lerEntrada === undefined ? criarLeitorDeLinhas() : null;
   try {
     if (passo === "autorizar") {
       // o passo da ORG: sem --loja; o estado e a trava são os da chave da org
@@ -4923,7 +4923,9 @@ export async function executarPasso(pedidoRecebido, deps = {}) {
       r = resultado(NAO, recusaDoLegado(pedido.slug, passo));
     }
     if (!r) {
-      d = completar(deps);
+      d = completar(
+        leitor ? { ...deps, lerEntrada: (p) => leitor.ler(p) } : deps,
+      );
       // A8: o estado local apontando o projeto de OUTRA loja para qualquer
       // passo que escreve, antes de rede, entrada, cofre e estado
       if (PASSOS_QUE_ESCREVEM.includes(passo)) {
@@ -4952,6 +4954,8 @@ export async function executarPasso(pedidoRecebido, deps = {}) {
     }
   } catch (e) {
     r = resultadoDoErro(e);
+  } finally {
+    leitor?.fechar();
   }
   const saida = d?.saida ?? deps.saida ?? { out: console.log };
   saida.out(`[${passo}] ${r.veredito}: ${r.mensagem}`);
@@ -5054,22 +5058,45 @@ export function lerArgumentos(argv) {
   return a;
 }
 
-/** Uma linha não vazia da entrada padrão (colada ou por pipe). A pergunta vai
- * para stderr; a linha lida nunca é ecoada pelo comando. */
-async function lerLinhaDaEntrada(pergunta) {
-  process.stderr.write(pergunta);
-  const rl = readline.createInterface({
-    input: process.stdin,
-    terminal: false,
-  });
-  try {
-    for await (const linha of rl) {
-      if (linha.trim() !== "") return linha;
+/** Fábrica preguiçosa de leitura de linhas da entrada padrão (colada ou por
+ * pipe). Mantém um único readline/iterador por execução para não perder linhas
+ * já recebidas no mesmo chunk, e fecha/desreferencia o stream em `fechar()`. A
+ * pergunta vai para `eco` (stderr); a linha lida nunca é ecoada. */
+export function criarLeitorDeLinhas(
+  entrada = process.stdin,
+  eco = process.stderr,
+) {
+  let rl = null;
+  let iter = null;
+  async function ler(pergunta) {
+    if (pergunta) eco?.write?.(pergunta);
+    if (rl === null) {
+      entrada.ref?.();
+      rl = readline.createInterface({
+        input: entrada,
+        terminal: false,
+      });
+      iter = rl[Symbol.asyncIterator]();
+    }
+    for (
+      let proximo = await iter.next();
+      !proximo.done;
+      proximo = await iter.next()
+    ) {
+      if (String(proximo.value).trim() !== "") return proximo.value;
     }
     return "";
-  } finally {
-    rl.close();
   }
+  function fechar() {
+    if (rl !== null) {
+      rl.close();
+      entrada.pause?.();
+      entrada.unref?.();
+      rl = null;
+      iter = null;
+    }
+  }
+  return { ler, fechar };
 }
 
 const CODIGO_DE_SAIDA = Object.freeze({ [SIM]: 0, [NAO]: 1, [INCERTO]: 2 });

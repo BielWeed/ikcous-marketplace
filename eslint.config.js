@@ -90,6 +90,7 @@ export default defineConfig([
           "max-w-\\(--skeleton-width\\)",
           "max-w-(--skeleton-width)",
           "toaster",
+          "scrollbar-hide",
           "text-red-450",
           "text-red-650",
         ],

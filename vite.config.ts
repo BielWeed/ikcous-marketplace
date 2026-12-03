@@ -307,7 +307,7 @@ export default defineConfig(async (context): Promise<UserConfig> => {
               /\/src\/components\/admin\/(AdminPageHeader|AdminHelpModal)\.tsx$/.test(
                 normalizedId,
               ) ||
-              /\/src\/components\/admin\/primitivos\/(AcaoDoPainel|AlternadorDeTelas|AtalhosDaAba|EsqueletoDaLista|EstadoVazio|FolhaDoPainel|SecaoRecolhivel|SeloDeStatus)\.tsx$/.test(
+              /\/src\/components\/admin\/primitivos\/(AlternadorDeTelas|AtalhosDaAba|EsqueletoDaLista|EstadoVazio|FolhaDoPainel|SecaoRecolhivel|SeloDeStatus)\.tsx$/.test(
                 normalizedId,
               ) ||
               /\/src\/components\/ui\/(select|tabs|badge|card|dropdown-menu)\.tsx$/.test(
@@ -341,29 +341,18 @@ export default defineConfig(async (context): Promise<UserConfig> => {
                 return "leitor-zxing";
               }
               if (
-                normalizedId.includes("react-router-dom") ||
-                normalizedId.includes("@remix-run/router")
-              ) {
-                return "vendor-router";
-              }
-              if (
                 normalizedId.includes("embla-carousel-react") ||
                 normalizedId.includes("embla-carousel")
               ) {
                 return "vendor-carousel";
               }
-              if (
-                normalizedId.includes("react-day-picker") ||
-                normalizedId.includes("date-fns")
-              ) {
+              if (normalizedId.includes("date-fns")) {
                 return "vendor-date";
               }
               if (
                 normalizedId.includes("clsx") ||
                 normalizedId.includes("tailwind-merge") ||
                 normalizedId.includes("class-variance-authority") ||
-                normalizedId.includes("vaul") ||
-                normalizedId.includes("cmdk") ||
                 normalizedId.includes("sonner") ||
                 normalizedId.includes("canvas-confetti")
               ) {
@@ -375,9 +364,6 @@ export default defineConfig(async (context): Promise<UserConfig> => {
                 // cliente da vitrine (modulepreload no index.html). Este
                 // vendor já é estático na entrada: zero requisição nova.
                 return "vendor-inicio";
-              }
-              if (normalizedId.includes("react-resizable-panels")) {
-                return "vendor-panels";
               }
               if (normalizedId.includes("lucide-react")) {
                 return "vendor-inicio";

@@ -32,6 +32,7 @@
 import { createHmac } from "node:crypto";
 import { open } from "node:fs/promises";
 import { createRequire } from "node:module";
+import { PassThrough } from "node:stream";
 import { fromFileUrl, join } from "https://deno.land/std@0.177.0/path/mod.ts";
 import {
   assert,
@@ -64,6 +65,7 @@ import {
   SQL_DONO_EXISTE,
   SQL_FICHA,
   criarEstadoEmArquivo,
+  criarLeitorDeLinhas,
   decidirTroca,
   executarPasso,
   lerArgumentos,
@@ -6268,4 +6270,241 @@ Deno.test("endereco: o REPETIR_O_ENDERECO diz a verdade (não promete SIM sem re
   assertStringIncludes(r.mensagem, "NÃO desfaz uma reserva de rodada anterior");
   assertStringIncludes(r.mensagem, "já acordou");
   assert(!r.mensagem.includes("é seguro"), r.mensagem);
+});
+
+// ─── leitor de linhas da entrada (pipe multi-linha + saída limpa com stdin aberto)
+
+async function rodarFilhoNodeComStdinAberto(
+  script,
+  bytesNoStdin,
+  prazoMs = 5000,
+) {
+  const filho = new Deno.Command("node", {
+    args: ["--input-type=module", "-e", script],
+    stdin: "piped",
+    stdout: "piped",
+    stderr: "piped",
+  }).spawn();
+  const writer = filho.stdin.getWriter();
+  await writer.write(new TextEncoder().encode(bytesNoStdin));
+  // Mantém stdin ABERTO de propósito (sem close/end) até o filho terminar.
+  let expirou = false;
+  let timer;
+  const saida = await Promise.race([
+    filho.output(),
+    new Promise((resolve) => {
+      timer = setTimeout(() => {
+        expirou = true;
+        try {
+          filho.kill();
+        } catch {
+          // processo já encerrou
+        }
+        resolve(null);
+      }, prazoMs);
+    }),
+  ]);
+  clearTimeout(timer);
+  try {
+    await writer.close();
+  } catch {
+    // o filho já saiu ou fechou o pipe
+  }
+  if (expirou || saida === null) {
+    return { expirou: true, code: -1, stdout: "", stderr: "" };
+  }
+  const dec = new TextDecoder();
+  return {
+    expirou: false,
+    code: saida.code,
+    stdout: dec.decode(saida.stdout),
+    stderr: dec.decode(saida.stderr),
+  };
+}
+
+Deno.test("executarPasso (node real): criar-dona sem deps.lerEntrada lê 2 linhas num único chunk de pipe (com vazia no meio) e sai code 0 mesmo com stdin aberto", async () => {
+  const urlNovaLoja = new URL("../scripts/frota/nova-loja.mjs", import.meta.url)
+    .href;
+  const urlCofre = new URL("../scripts/frota/cofre-local.mjs", import.meta.url)
+    .href;
+  const script = `
+    import { executarPasso } from ${JSON.stringify(urlNovaLoja)};
+    import { criarCofreMemoria } from ${JSON.stringify(urlCofre)};
+    const estado = {
+      ler: async () => ({
+        passos: {
+          "criar-projeto": { veredito: "SIM", ref: "refdalojanovaaaaaaaa" },
+          banco: { veredito: "SIM" },
+        },
+      }),
+      gravar: async () => {},
+      travar: async () => async () => {},
+    };
+    const r = await executarPasso(
+      { passo: "criar-dona", slug: "loja-nova", aplicar: true },
+      {
+        cofre: criarCofreMemoria(),
+        cofreDoBanco: criarCofreMemoria(),
+        estado,
+        lojasBrutas: () => (${JSON.stringify(LOJAS_BRUTAS)}),
+        canaisBrutos: () => ({
+          canais: {
+            ${JSON.stringify(REF_IKCOUS)}: { nome: "IKCOUS" },
+            ${JSON.stringify(REF_SAVY)}: { nome: "Savy" },
+          },
+        }),
+        politica: () => ({
+          lojasQueNuncaDormem: [
+            { ref: ${JSON.stringify(REF_IKCOUS)}, nome: "IKCOUS" },
+            { ref: ${JSON.stringify(REF_SAVY)}, nome: "Savy" },
+          ],
+        }),
+        telaDoDono: { interativa: true, escrever: () => {} },
+        fetch: async () => new Response("{}", { status: 200 }),
+        saida: { out: () => {}, err: () => {} },
+      },
+    );
+    process.stdout.write(JSON.stringify(r));
+  `;
+  const res = await rodarFilhoNodeComStdinAberto(
+    script,
+    "primeira.dona@exemplo.test\n\n   \nsegunda.dona@exemplo.test\n",
+  );
+  assert(
+    !res.expirou,
+    `filho node ficou pendurado com stdin aberto: ${res.stderr}`,
+  );
+  assertEquals(res.code, 0, res.stderr);
+  const r = JSON.parse(res.stdout);
+  assertEquals(r.veredito, "NÃO", r.mensagem);
+  assertStringIncludes(r.mensagem, "não são iguais");
+});
+
+Deno.test("criarLeitorDeLinhas: 3 leituras sequenciais em pipe num único chunk (com linhas vazias no meio), EOF precoce e fábrica preguiçosa", async () => {
+  // 1) 3 leituras sequenciais num único chunk, com linhas vazias/espaços e CRLF
+  const pipe = new PassThrough();
+  const ecoEscrito = [];
+  const eco = { write: (texto) => ecoEscrito.push(texto) };
+  const leitor = criarLeitorDeLinhas(pipe, eco);
+  pipe.end("primeira\n\n   \nsegunda\r\nterceira\n");
+
+  assertEquals(await leitor.ler("P1: "), "primeira");
+  assertEquals(await leitor.ler("P2: "), "segunda");
+  assertEquals(await leitor.ler("P3: "), "terceira");
+  assertEquals(await leitor.ler("P4: "), "");
+  assertEquals(ecoEscrito, ["P1: ", "P2: ", "P3: ", "P4: "]);
+  leitor.fechar();
+  leitor.fechar();
+
+  // 2) EOF precoce: menos linhas que o pedido devolve "" sem lançar
+  const pipeCurto = new PassThrough();
+  const leitorCurto = criarLeitorDeLinhas(pipeCurto, { write: () => {} });
+  pipeCurto.end("\n  \nsomente-uma\n");
+  assertEquals(await leitorCurto.ler("A: "), "somente-uma");
+  assertEquals(await leitorCurto.ler("B: "), "");
+  assertEquals(await leitorCurto.ler("C: "), "");
+  leitorCurto.fechar();
+
+  // 3) Preguiçosa: fechar() sem nunca chamar ler() não toca a entrada nem o eco
+  let tocouEntrada = false;
+  let tocouEco = false;
+  const entradaFalsa = {
+    ref: () => {
+      tocouEntrada = true;
+    },
+    pause: () => {
+      tocouEntrada = true;
+    },
+    unref: () => {
+      tocouEntrada = true;
+    },
+  };
+  const leitorOcioso = criarLeitorDeLinhas(entradaFalsa, {
+    write: () => {
+      tocouEco = true;
+    },
+  });
+  leitorOcioso.fechar();
+  assertEquals(tocouEntrada, false);
+  assertEquals(tocouEco, false);
+});
+
+Deno.test("criarLeitorDeLinhas (node real): 3 leituras sequenciais num único chunk com stdin mantido aberto sai code 0 após fechar()", async () => {
+  const urlNovaLoja = new URL("../scripts/frota/nova-loja.mjs", import.meta.url)
+    .href;
+  const script = `
+    import { criarLeitorDeLinhas } from ${JSON.stringify(urlNovaLoja)};
+    const leitor = criarLeitorDeLinhas();
+    const lidas = [
+      await leitor.ler("L1: "),
+      await leitor.ler("L2: "),
+      await leitor.ler("L3: "),
+    ];
+    leitor.fechar();
+    process.stdout.write(JSON.stringify(lidas));
+  `;
+  const res = await rodarFilhoNodeComStdinAberto(
+    script,
+    "linha-um\n\nlinha-dois\r\n   \nlinha-tres\n",
+  );
+  assert(
+    !res.expirou,
+    `filho node ficou pendurado após fechar(): ${res.stderr}`,
+  );
+  assertEquals(res.code, 0, res.stderr);
+  assertEquals(JSON.parse(res.stdout), [
+    "linha-um",
+    "linha-dois",
+    "linha-tres",
+  ]);
+  assertStringIncludes(res.stderr, "L1: L2: L3: ");
+});
+
+Deno.test("executarPasso (node real): exceção após leitura fecha o leitor no finally e sai code 0 mesmo com stdin aberto", async () => {
+  const urlNovaLoja = new URL("../scripts/frota/nova-loja.mjs", import.meta.url)
+    .href;
+  const script = `
+    import { executarPasso } from ${JSON.stringify(urlNovaLoja)};
+    const cofreQueFalha = {
+      ler: async () => null,
+      gravar: async () => {
+        throw new Error("falha simulada no cofre");
+      },
+      apagar: async () => {},
+      travar: async () => async () => {},
+    };
+    const estado = {
+      ler: async () => null,
+      gravar: async () => {},
+      travar: async () => async () => {},
+    };
+    const r = await executarPasso(
+      {
+        passo: "autorizar",
+        aplicar: true,
+        clientId: "b5f97263-0000-4000-8000-000000000000",
+        redirect: "https://gestao.exemplo.test/autorizado",
+      },
+      {
+        cofre: cofreQueFalha,
+        cofreDoBanco: cofreQueFalha,
+        estado,
+        saida: { out: () => {}, err: () => {} },
+      },
+    );
+    process.stdout.write(JSON.stringify(r));
+  `;
+  const res = await rodarFilhoNodeComStdinAberto(
+    script,
+    "sba_segredo_inventado_para_teste_123\n",
+  );
+  assert(
+    !res.expirou,
+    `filho node ficou pendurado após exceção: ${res.stderr}`,
+  );
+  assertEquals(res.code, 0, res.stderr);
+  assertStringIncludes(res.stderr, "client_secret");
+  const r = JSON.parse(res.stdout);
+  assertEquals(r.veredito, "INCERTO", r.mensagem);
+  assertStringIncludes(r.mensagem, "o cofre não gravou");
 });
