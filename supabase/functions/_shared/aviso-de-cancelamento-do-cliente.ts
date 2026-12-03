@@ -56,6 +56,7 @@
  * Quem chama trata a falha deste módulo em try próprio: o aviso é um efeito, e
  * uma falha aqui nunca pode atrapalhar pagamento nem estorno.
  */
+import { codigoSeguroDoErro } from "./erro-seguro.ts";
 import { etiquetasCanceladasNoHistorico } from "./etiqueta-cancelada-no-historico.ts";
 import { formatarBRL, numeroDoPedido } from "./pedido.ts";
 
@@ -206,7 +207,7 @@ async function lerEtiquetasCanceladas(
     }
   } catch (erro) {
     console.error(`${rotulo}: leitura do histórico de envio falhou; o aviso mantém a frase da etiqueta`, {
-      erro: erro?.message ?? String(erro),
+      erro: codigoSeguroDoErro(erro),
     });
   }
   return porPedido;
@@ -290,7 +291,10 @@ export async function avisarCancelamentosDoCliente(args: {
       );
       resumo.avisados++;
     } catch (erro) {
-      console.error(`${rotulo}: aviso de cancelamento do cliente falhou`, { historico: linha.id, erro });
+      console.error(`${rotulo}: aviso de cancelamento do cliente falhou`, {
+        historico: linha.id,
+        erro: codigoSeguroDoErro(erro),
+      });
       resumo.falhas++;
     }
   }

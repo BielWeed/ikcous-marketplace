@@ -116,6 +116,7 @@ import {
   registrarContestacaoConhecida,
   STATUS_DA_CONTESTACAO,
 } from "./contestacao.ts";
+import { codigoSeguroDoErro } from "./erro-seguro.ts";
 import type { PedidoParaEstorno } from "./estorno.ts";
 import { consultarOrder, idEhClassico, vagaEmVerificacao } from "./mercadopago.ts";
 import { comTempoLimite } from "./webpush.ts";
@@ -189,7 +190,7 @@ function avisarComTeto(
           return true;
         } catch (erro) {
           console.error(`${rotulo}: ${contexto} falhou`, {
-            nome: erro instanceof Error ? erro.name : typeof erro,
+            erro: codigoSeguroDoErro(erro),
           });
           return false;
         }
@@ -276,7 +277,7 @@ function criarReconsultor(args: {
       } catch (erro) {
         console.error(
           `${rotulo}: não consegui renovar updated_at da reserva de contestação (volta no próximo ciclo)`,
-          { id, erro },
+          { id, erro: codigoSeguroDoErro(erro) },
         );
       }
     }
@@ -331,7 +332,7 @@ function criarReconsultor(args: {
       try {
         await avisar(`contestacao_indefinida:${orderId}:${motivo}`, avisoContestacaoParaConferir(orderId));
       } catch (erro) {
-        console.error(`${rotulo}: aviso da contestação presa falhou`, { orderId, erro });
+        console.error(`${rotulo}: aviso da contestação presa falhou`, { orderId, erro: codigoSeguroDoErro(erro) });
       }
       await girar(ids);
       return "conservada";
@@ -555,7 +556,7 @@ export async function reconsultarContestacoesPresas(args: {
     } catch (erro) {
       // Um pedido não custa a vez do seguinte. Só a falha no GET da order
       // tenta carimbar a linha antes de chegar aqui.
-      console.error(`${rotulo}: reconsulta da contestação presa falhou`, { orderId, erro });
+      console.error(`${rotulo}: reconsulta da contestação presa falhou`, { orderId, erro: codigoSeguroDoErro(erro) });
       resumo.falhas++;
     }
   }

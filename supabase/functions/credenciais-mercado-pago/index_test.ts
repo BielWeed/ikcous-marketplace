@@ -851,11 +851,11 @@ Deno.test("credenciais-mercado-pago", async (t) => {
             assertEquals(resposta.status, 503);
             const corpo = await resposta.json();
             assertEquals(corpo.conectado, undefined);
-            // A causa técnica (nome do erro e texto) sai da tela mas continua
-            // nos registros do servidor, que é onde quem mantém a loja olha.
+            // T43-05: a causa técnica vai para os registros do servidor de forma
+            // fechada (código/nome seguro do erro, nunca err.message bruto nem token).
             const logDaCausa = errosNoConsole.join("\n");
             assertEquals(logDaCausa.includes("TypeError"), true);
-            assertEquals(logDaCausa.includes("falha de rede simulada"), true);
+            assertEquals(logDaCausa.includes("falha de rede simulada"), false);
             assertEquals(logDaCausa.includes(TOKEN_FALSO), false);
             // O recado diz QUEM falhou (o Mercado Pago não foi alcançado, não
             // a internet do lojista) e que o pagamento ficou como estava, em

@@ -131,6 +131,8 @@ import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { adminAtualDaSessao } from "../_shared/admin-atual.ts";
 import { conferirDono, lerDonoDaLoja } from "../_shared/dono-da-loja.ts";
+import { codigoSeguroDoErro } from "../_shared/erro-seguro.ts";
+import { lerJsonLimitado } from "../_shared/ler-json-limitado.ts";
 import { BASE_URL_PADRAO, fetchComTempo } from "../_shared/mercadopago.ts";
 import {
     chaveDeCifra,
@@ -162,6 +164,43 @@ const corsHeaders = {
  * só pega erro de colar pela metade; a validade é do teste de conexão.
  */
 const FORMATO_ACCESS_TOKEN = /^(APP_USR|TEST)-[A-Za-z0-9_-]{10,}$/;
+
+/** Teto streaming de leitura do corpo HTTP (32 KiB) — sobra folga para as chaves. */
+const LIMITE_CORPO_BYTES = 32 * 1024;
+/** Teto explícito de comprimento dos segredos recebidos no `salvar`. */
+const COMPRIMENTO_MAXIMO_SEGREDO = 1024;
+/** Prazo máximo de cada chamada PostgREST/RPC desta function (evita isolado pendurado). */
+const TEMPO_LIMITE_DB_MS = 4_000;
+/** Menor orçamento restante aceito antes de iniciar uma chamada ao Mercado Pago. */
+const PRAZO_MINIMO_PRIMEIRA_CHAMADA_MS = 2_000;
+
+/**
+ * Impõe prazo máximo a uma chamada assíncrona, limpando o timer no `finally`
+ * (sem vazamento), absorvendo eventual rejeição tardia após o estouro e
+ * opcionalmente disparando `aoEstourar` (ex.: abortar `AbortController`).
+ */
+function comTempoLimite<T>(
+    promessa: PromiseLike<T>,
+    ms: number,
+    aoEstourar?: () => void,
+): Promise<T> {
+    let relogio: ReturnType<typeof setTimeout> | undefined;
+    const alvo = Promise.resolve(promessa);
+    alvo.catch(() => {});
+    const estouro = new Promise<never>((_, rejeitar) => {
+        relogio = setTimeout(() => {
+            rejeitar(new Error("tempo_esgotado"));
+            try {
+                aoEstourar?.();
+            } catch {
+                // aborto melhor-esforço
+            }
+        }, ms);
+    });
+    return Promise.race([alvo, estouro]).finally(() => {
+        clearTimeout(relogio);
+    });
+}
 
 // O formato do registro e o de UltimoTeste moram no módulo compartilhado
 // (quem cobra precisa do MESMO formato que esta tela grava); seguem saindo
@@ -294,11 +333,13 @@ async function uidDoAdmin(
     authHeader: string | null,
     supabaseUrl: string,
     serviceRoleKey: string,
+    fetchImpl?: typeof fetch,
 ): Promise<string | null> {
     return await adminAtualDaSessao(authHeader, {
         url: supabaseUrl,
         chavePublica: readKey("SUPABASE_PUBLISHABLE_KEYS", "SUPABASE_ANON_KEY"),
         chaveDeServico: serviceRoleKey,
+        fetchImpl,
         rotulo: "[credenciais-mp]",
     });
 }
@@ -327,30 +368,56 @@ function comPontoFinal(frase: string): string {
 
 // ── app_settings (via supabase client injetável) ─────────────────────────
 
-async function gravarRegistro(supabase: any, registro: Registro): Promise<void> {
-    const { error } = await supabase
-        .from("app_settings")
-        .upsert(
-            {
-                key: CHAVE_SETTINGS,
-                value: JSON.stringify(registro),
-                updated_at: new Date().toISOString(),
-            },
-            { onConflict: "key" },
+async function gravarRegistro(
+    supabase: any,
+    registro: Registro,
+    tempoMs: number = TEMPO_LIMITE_DB_MS,
+): Promise<void> {
+    const { error } = await comTempoLimite<{ error?: { code?: unknown } | null }>(
+        supabase
+            .from("app_settings")
+            .upsert(
+                {
+                    key: CHAVE_SETTINGS,
+                    value: JSON.stringify(registro),
+                    updated_at: new Date().toISOString(),
+                },
+                { onConflict: "key" },
+            ),
+        tempoMs,
+    );
+    if (error) {
+        throw Object.assign(
+            new Error("storage_escrita"),
+            typeof error?.code === "string" ? { code: error.code } : {},
         );
-    if (error) throw new Error(`storage_escrita: ${error.message}`);
+    }
 }
 
 // ── store_config: a ficha que o checkout do cliente lê (linha única id = 1) ─
 
 /** Lê a ficha da loja. Erro de banco vira `storage_` — o catch traduz. */
-async function lerFichaDaLoja(supabase: any): Promise<FichaDaLoja> {
-    const { data, error } = await supabase
-        .from("store_config")
-        .select("pagamento_online, mp_public_key")
-        .eq("id", 1)
-        .maybeSingle();
-    if (error) throw new Error(`storage_leitura_loja: ${error.message}`);
+async function lerFichaDaLoja(
+    supabase: any,
+    tempoMs: number = TEMPO_LIMITE_DB_MS,
+): Promise<FichaDaLoja> {
+    const { data, error } = await comTempoLimite<{
+        data?: { pagamento_online?: unknown; mp_public_key?: string | null } | null;
+        error?: { code?: unknown } | null;
+    }>(
+        supabase
+            .from("store_config")
+            .select("pagamento_online, mp_public_key")
+            .eq("id", 1)
+            .maybeSingle(),
+        tempoMs,
+    );
+    if (error) {
+        throw Object.assign(
+            new Error("storage_leitura_loja"),
+            typeof error?.code === "string" ? { code: error.code } : {},
+        );
+    }
     return {
         pagamento_online: data?.pagamento_online === true,
         mp_public_key: data?.mp_public_key ?? null,
@@ -390,17 +457,33 @@ const FICHA_NAO_EXISTE = "a ficha da loja (store_config id=1) não existe";
  */
 const LOJA_SEM_FORMA_DE_PAGAMENTO = "LOJA_SEM_FORMA_DE_PAGAMENTO";
 
+function codigoSeguroDaRecusaDaFicha(recusa: string): string {
+    if (recusa === FICHA_NAO_EXISTE) return "ficha_inexistente";
+    if (recusa === LOJA_SEM_FORMA_DE_PAGAMENTO) return LOJA_SEM_FORMA_DE_PAGAMENTO;
+    if (recusa === "tempo_esgotado") return "tempo_esgotado";
+    return "recusado";
+}
+
 async function escreverNaFichaDaLoja(
     supabase: any,
     campos: Partial<FichaDaLoja>,
+    tempoMs: number = TEMPO_LIMITE_DB_MS,
 ): Promise<string | null> {
-    const { data, error } = await supabase
-        .from("store_config")
-        .update(campos)
-        .eq("id", 1)
-        .select("id");
-    if (error) return String(error.message ?? "recusado");
-    if (!Array.isArray(data) || data.length === 0) {
+    let resposta: { data?: unknown; error?: { message?: unknown } | null };
+    try {
+        resposta = await comTempoLimite(
+            supabase
+                .from("store_config")
+                .update(campos)
+                .eq("id", 1)
+                .select("id"),
+            tempoMs,
+        );
+    } catch (err) {
+        return codigoSeguroDoErro(err);
+    }
+    if (resposta.error) return String(resposta.error.message ?? "recusado");
+    if (!Array.isArray(resposta.data) || resposta.data.length === 0) {
         return FICHA_NAO_EXISTE;
     }
     return null;
@@ -600,7 +683,10 @@ async function executarTesteDeConexao(
             // segue valendo como conectado.
             const dados = await resposta.json().catch(() => SEM_JSON);
             if (dados === SEM_JSON) {
-                throw new Error("resposta 200 do Mercado Pago sem JSON legível");
+                throw Object.assign(
+                    new Error("resposta 200 do Mercado Pago sem JSON legível"),
+                    { code: "resposta_sem_json" },
+                );
             }
             conectado = true;
             // `GET /users/me` do MP (medido 25/09/2026) não devolve
@@ -640,17 +726,13 @@ async function executarTesteDeConexao(
                 "O Mercado Pago não respondeu como esperado agora. Tente de novo em instantes.";
         }
     } catch (err) {
-        // A causa vai para os Registros da function: sem isto a tela
-        // dizia "confira a internet" e o log ficava mudo, impossível
-        // separar DNS, TLS, tempo esgotado ou versão publicada errada.
-        // Quem não alcançou o Mercado Pago foi ESTE servidor, não o
-        // navegador do lojista — a frase agora diz isso.
-        const causa = err instanceof Error
-            ? `${err.name}: ${err.message}`
-            : String(err);
+        // A causa vai para os Registros da function de forma fechada (só o
+        // código/nome seguro, nunca err.message nem payload bruto que possa
+        // ecoar token). Quem não alcançou o Mercado Pago foi ESTE servidor,
+        // não o navegador do lojista — a frase agora diz isso.
         console.error(
             "[credenciais-mp] teste de conexão: a chamada a api.mercadopago.com falhou:",
-            causa,
+            codigoSeguroDoErro(err),
         );
         semResposta = true;
         // Sem nome de erro nem de function na tela: a lojista não tem onde abrir
@@ -753,22 +835,38 @@ async function testarConfirmandoARecusa(
     buscar: BuscarNoMp,
     esperar: (ms: number) => Promise<void>,
     relogio: () => number,
+    orcamentoMs: number = ORCAMENTO_DO_TESTAR_MS,
 ): Promise<ResultadoDoTeste> {
     const inicio = relogio();
+    const limiteOrcamento = Number.isFinite(orcamentoMs) ? orcamentoMs : 0;
+    if (limiteOrcamento < PRAZO_MINIMO_PRIMEIRA_CHAMADA_MS) {
+        return {
+            ultimoTeste: {
+                quando: new Date().toISOString(),
+                conectado: false,
+                mensagem:
+                    "Não consegui falar com o Mercado Pago agora. Tente de novo em instantes.",
+                ambiente: null,
+                conta: null,
+                conta_id: null,
+            },
+            semResposta: true,
+        };
+    }
     const primeiro = await executarTesteDeConexao(
         token,
         buscar,
-        PRAZO_DA_PRIMEIRA_TENTATIVA_MS,
+        Math.min(PRAZO_DA_PRIMEIRA_TENTATIVA_MS, limiteOrcamento),
     );
     if (primeiro.ultimoTeste.conectado || primeiro.semResposta) return primeiro;
     // Sem tempo para confirmar: a recusa não foi confirmada, então é "não sei"
     // (e nem se espera à toa).
     const semTempo = { ...primeiro, semResposta: true };
-    const sobraAntesDaEspera = ORCAMENTO_DO_TESTAR_MS - (relogio() - inicio) -
-        ESPERA_ENTRE_RECUSAS_MS;
+    const sobraAntesDaEspera = limiteOrcamento -
+        Math.max(0, relogio() - inicio) - ESPERA_ENTRE_RECUSAS_MS;
     if (sobraAntesDaEspera < PRAZO_MINIMO_DA_CONFERENCIA_MS) return semTempo;
     await esperar(ESPERA_ENTRE_RECUSAS_MS);
-    const sobra = ORCAMENTO_DO_TESTAR_MS - (relogio() - inicio);
+    const sobra = limiteOrcamento - Math.max(0, relogio() - inicio);
     if (sobra < PRAZO_MINIMO_DA_CONFERENCIA_MS) return semTempo;
     return await executarTesteDeConexao(
         token,
@@ -846,7 +944,11 @@ async function recusaDaTrocaDeConta(
         tokenNovo: string;
         testeDaChaveAntiga: UltimoTeste | null | undefined;
         tokenAntigo: string | null;
-        buscar: (url: string, init?: RequestInit) => Promise<Response>;
+        buscar: BuscarNoMp;
+        esperar: (ms: number) => Promise<void>;
+        relogio: () => number;
+        orcamentoRestanteMs: () => number;
+        tempoLimiteDbMs: number;
     },
 ): Promise<Response | null> {
     const contaNova = args.testeDaChaveNova?.conectado === true
@@ -867,11 +969,31 @@ async function recusaDaTrocaDeConta(
         return null;
     }
 
-    const { data: fila, error } = await supabase.rpc("pagamentos_a_reconciliar");
+    let fila: unknown;
+    let error: unknown;
+    try {
+        const respostaFila = await comTempoLimite<{ data?: unknown; error?: unknown }>(
+            supabase.rpc("pagamentos_a_reconciliar"),
+            args.tempoLimiteDbMs,
+        );
+        fila = respostaFila?.data;
+        error = respostaFila?.error;
+    } catch (err) {
+        console.error(
+            "[credenciais-mp] troca de conta: a fila de pagamentos em aberto não pôde ser lida:",
+            codigoSeguroDoErro(err),
+        );
+        return json(
+            {
+                erro: "Não consegui conferir agora se há pedidos aguardando pagamento na conta atual do Mercado Pago, então nada foi alterado. Tente de novo em instantes.",
+            },
+            503,
+        );
+    }
     if (error || !Array.isArray(fila)) {
         console.error(
             "[credenciais-mp] troca de conta: a fila de pagamentos em aberto não pôde ser lida:",
-            error?.message ?? "resposta sem lista",
+            error ? codigoSeguroDoErro(error) : "resposta_sem_lista",
         );
         return json(
             {
@@ -893,12 +1015,18 @@ async function recusaDaTrocaDeConta(
         );
         return null;
     } else {
-        const { ultimoTeste: antigo, semResposta } = await executarTesteDeConexao(
+        // Confirmação dupla de 401/403 dentro do orçamento restante do `salvar`:
+        // um 401/403 isolado do MP nunca libera troca de conta com PIX aberto, e
+        // orçamento insuficiente falha fechado (`semResposta: true` -> 409).
+        const { ultimoTeste: antigo, semResposta } = await testarConfirmandoARecusa(
             args.tokenAntigo,
             args.buscar,
+            args.esperar,
+            args.relogio,
+            args.orcamentoRestanteMs(),
         );
         if (!antigo.conectado && !semResposta) {
-            // 401/403: o MP recusou a chave antiga — ela está morta.
+            // 401/403 confirmado duas vezes: o MP recusou a chave antiga — ela está morta.
             console.warn(
                 `[credenciais-mp] troca de conta liberada com ${fila.length} pedido(s) em aberto: o Mercado Pago recusou o token antigo`,
             );
@@ -1065,8 +1193,9 @@ async function reconciliarFicha(
     supabase: any,
     registro: RegistroComPix,
     modoDeTesteDeclarado: boolean,
+    tempoLimiteDbMs: number = TEMPO_LIMITE_DB_MS,
 ): Promise<Reconciliacao> {
-    const fichaAntes = await lerFichaDaLoja(supabase);
+    const fichaAntes = await lerFichaDaLoja(supabase, tempoLimiteDbMs);
     const { alvo } = estadoDesejado(registro, modoDeTesteDeclarado);
     const campos = camposDaFicha(alvo, registro, fichaAntes);
     if (!campos) {
@@ -1077,7 +1206,11 @@ async function reconciliarFicha(
             recusa: null,
         };
     }
-    const recusa = await escreverNaFichaDaLoja(supabase, campos);
+    const recusa = await escreverNaFichaDaLoja(
+        supabase,
+        campos,
+        tempoLimiteDbMs,
+    );
     if (recusa) {
         return {
             ficha: fichaAntes,
@@ -1107,6 +1240,7 @@ async function carimbarLigacao(
     registro: RegistroComPix,
     uidAdmin: string,
     avisos: string[],
+    tempoLimiteDbMs: number = TEMPO_LIMITE_DB_MS,
 ): Promise<RegistroComPix> {
     const agora = new Date().toISOString();
     const carimbado: RegistroComPix = {
@@ -1116,12 +1250,12 @@ async function carimbarLigacao(
         atualizado_em: agora,
     };
     try {
-        await gravarRegistro(supabase, carimbado);
+        await gravarRegistro(supabase, carimbado, tempoLimiteDbMs);
         return carimbado;
     } catch (err) {
         console.error(
             "[credenciais-mp] PIX ligado, mas o carimbo de auditoria falhou:",
-            err instanceof Error ? err.message : err,
+            codigoSeguroDoErro(err),
         );
         avisos.push(
             "O PIX está ligado, mas não consegui registrar quem ligou; tente salvar de novo mais tarde.",
@@ -1197,6 +1331,10 @@ function juntarAvisos(avisos: string[]): { aviso?: string } {
  */
 export type CredenciaisDeps = {
     supabase?: any;
+    /** Devolve o uid do admin de AGORA, ou null (costura de teste). */
+    adminAtual?: (authorization: string | null) => Promise<string | null>;
+    /** Só para a porta real de admin (`adminAtualDaSessao`): o fetch do Auth/PostgREST. */
+    fetchImpl?: typeof fetch;
     buscar?: BuscarNoMp;
     /** Relógio em ms (padrão: Date.now) — o orçamento de tempo do "Testar conexão" o lê. */
     relogio?: () => number;
@@ -1208,6 +1346,8 @@ export type CredenciaisDeps = {
     donoAtual?: () => Promise<string | null>;
     /** Espera entre as duas tentativas do "Testar conexão" (padrão: setTimeout; teste: instantânea). */
     esperar?: (ms: number) => Promise<void>;
+    /** Só o teste encurta; em produção vale `TEMPO_LIMITE_DB_MS` (4 s). */
+    tempoLimiteDbMs?: number;
 };
 
 const MENSAGEM_SEM_CONFERIR_O_DONO =
@@ -1240,12 +1380,68 @@ export async function handler(
         );
     }
 
-    let raw: unknown;
+    const tempoLimiteDbMs = deps.tempoLimiteDbMs ?? TEMPO_LIMITE_DB_MS;
+
+    // Porta de admin ANTES de ler o corpo HTTP, banco ou MP — dinheiro.
+    const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
+    const serviceRoleKey = readKey(
+        "SUPABASE_SECRET_KEYS",
+        "SUPABASE_SERVICE_ROLE_KEY",
+    );
+    const controleAuth = new AbortController();
+    const fetchAuth: typeof fetch = (input, init) => {
+        const base = deps.fetchImpl ?? globalThis.fetch;
+        const sinalExterno = init?.signal;
+        if (!sinalExterno) {
+            return base(input, { ...init, signal: controleAuth.signal });
+        }
+        const propagarAborto = () => controleAuth.abort();
+        if (sinalExterno.aborted) {
+            controleAuth.abort();
+        } else {
+            sinalExterno.addEventListener("abort", propagarAborto, { once: true });
+        }
+        return Promise.resolve(base(input, { ...init, signal: controleAuth.signal }))
+            .finally(() => sinalExterno.removeEventListener("abort", propagarAborto));
+    };
+    const adminAtual = deps.adminAtual ??
+        ((authorization: string | null) =>
+            uidDoAdmin(authorization, supabaseUrl, serviceRoleKey, fetchAuth));
+    let uidAdmin: string | null;
     try {
-        raw = await req.json();
-    } catch {
+        uidAdmin = await comTempoLimite(
+            Promise.resolve().then(() => adminAtual(req.headers.get("Authorization"))),
+            tempoLimiteDbMs,
+            () => controleAuth.abort(),
+        );
+    } catch (err) {
+        console.error(
+            "[credenciais-mp] falha ao verificar admin:",
+            codigoSeguroDoErro(err),
+        );
+        return json(
+            { erro: "Serviço temporariamente indisponível. Tente de novo em instantes." },
+            503,
+        );
+    }
+    if (!uidAdmin) {
+        return json(
+            { erro: "Não autorizado: só o dono da loja mexe nas chaves de pagamento." },
+            401,
+        );
+    }
+
+    const leitura = await lerJsonLimitado(req, LIMITE_CORPO_BYTES);
+    if (!leitura.ok) {
+        if (leitura.erro === "payload_grande") {
+            return json(
+                { erro: "Corpo grande demais. Envie apenas as chaves necessárias." },
+                413,
+            );
+        }
         return json({ erro: "Corpo inválido: esperado JSON." }, 400);
     }
+    const raw = leitura.dados;
     if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
         return json({ erro: "Corpo inválido: esperado JSON." }, 400);
     }
@@ -1256,25 +1452,28 @@ export async function handler(
         webhook_secret?: unknown;
     };
 
-    // Porta de admin ANTES de qualquer leitura/escrita — dinheiro.
-    const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
-    const serviceRoleKey = readKey(
-        "SUPABASE_SECRET_KEYS",
-        "SUPABASE_SERVICE_ROLE_KEY",
-    );
-    const uidAdmin = await uidDoAdmin(
-        req.headers.get("Authorization"),
-        supabaseUrl,
-        serviceRoleKey,
-    );
-    if (!uidAdmin) {
-        return json(
-            { erro: "Não autorizado: só o dono da loja mexe nas chaves de pagamento." },
-            401,
-        );
+    let supabase: any;
+    if (deps.supabase) {
+        supabase = deps.supabase;
+    } else {
+        try {
+            supabase = createClient(supabaseUrl, serviceRoleKey);
+        } catch (err) {
+            console.error(
+                "[credenciais-mp] falha ao criar o client do Supabase:",
+                codigoSeguroDoErro(err),
+            );
+            return json(
+                { erro: "Serviço temporariamente indisponível. Tente de novo em instantes." },
+                503,
+            );
+        }
     }
 
-    const supabase = deps.supabase ?? createClient(supabaseUrl, serviceRoleKey);
+    const lerRegistroComPrazo = (cliente: any): Promise<RegistroComPix | null> =>
+        comTempoLimite(lerRegistroMp(cliente), tempoLimiteDbMs) as Promise<
+            RegistroComPix | null
+        >;
 
     // Porta do DONO (24/11/2026): quem MUDA as chaves é só o dono da loja —
     // um administrador nomeado que trocasse o Access Token desviaria as vendas
@@ -1282,9 +1481,10 @@ export async function handler(
     // nova ou desconhecida nasce restrita. Roda antes de qualquer leitura de
     // chave, escrita na ficha ou chamada ao Mercado Pago.
     if (!ACOES_ABERTAS_AO_ADMIN.has(body.acao)) {
+        const leitorDoDono = deps.donoAtual ?? (() => lerDonoDaLoja(supabase));
         const permissao = await conferirDono(
             uidAdmin,
-            deps.donoAtual ?? (() => lerDonoDaLoja(supabase)),
+            () => comTempoLimite(Promise.resolve().then(leitorDoDono), tempoLimiteDbMs),
             "[credenciais-mp]",
         );
         if (permissao === "so_o_dono") {
@@ -1319,10 +1519,8 @@ export async function handler(
         // SÓ leitura: nunca liga nem desliga nada (loja que já existia com o
         // estado antigo só muda quando o lojista salva, testa ou pausa).
         if (body.acao === "ler") {
-            const registro = await lerRegistroMp(
-                supabase,
-            ) as RegistroComPix | null;
-            const ficha = await lerFichaDaLoja(supabase);
+            const registro = await lerRegistroComPrazo(supabase);
+            const ficha = await lerFichaDaLoja(supabase, tempoLimiteDbMs);
             return json(
                 {
                     ...respostaLer(registro, ficha, modoDeTesteDeclarado),
@@ -1340,12 +1538,37 @@ export async function handler(
         // ── salvar: valida, testa NA HORA se a credencial mudou, cifra e grava;
         // segredo vazio = mantém o salvo ────────────────────────────────────
         if (body.acao === "salvar") {
-            const publicKey = String(body.public_key ?? "").trim();
-            const accessToken = String(body.access_token ?? "").trim();
-            const webhookSecret = String(body.webhook_secret ?? "").trim();
+            if (
+                (body.public_key !== undefined && body.public_key !== null &&
+                    typeof body.public_key !== "string") ||
+                (body.access_token !== undefined && body.access_token !== null &&
+                    typeof body.access_token !== "string") ||
+                (body.webhook_secret !== undefined && body.webhook_secret !== null &&
+                    typeof body.webhook_secret !== "string")
+            ) {
+                return json(
+                    { erro: "As chaves do Mercado Pago precisam ser texto." },
+                    400,
+                );
+            }
+            const publicKey = (body.public_key ?? "").trim();
+            const accessToken = (body.access_token ?? "").trim();
+            const webhookSecret = (body.webhook_secret ?? "").trim();
 
             if (!publicKey) {
                 return json({ erro: "Cole a Public Key do Mercado Pago." }, 400);
+            }
+            if (accessToken.length > COMPRIMENTO_MAXIMO_SEGREDO) {
+                return json(
+                    { erro: "O Access Token é longo demais. Confira se colou apenas a chave." },
+                    400,
+                );
+            }
+            if (webhookSecret.length > COMPRIMENTO_MAXIMO_SEGREDO) {
+                return json(
+                    { erro: "A chave de notificações é longa demais. Confira se colou apenas a chave." },
+                    400,
+                );
             }
             if (publicKey === accessToken) {
                 return json({ erro: ERRO_CHAVE_PUBLICA_IGUAL_AO_TOKEN_MP }, 400);
@@ -1363,9 +1586,7 @@ export async function handler(
                 );
             }
 
-            const registroAntigo = await lerRegistroMp(
-                supabase,
-            ) as RegistroComPix | null;
+            const registroAntigo = await lerRegistroComPrazo(supabase);
             const chave = await chaveDeCifra();
             // Confere o segredo anterior mesmo quando veio um substituto:
             // nenhum dos dois pode ir para a ficha pública como Public Key.
@@ -1421,6 +1642,20 @@ export async function handler(
                 trocouChaveDeNotificacoes;
             const agora = new Date().toISOString();
 
+            // Orçamento compartilhado único do `salvar` (14 s, sempre abaixo dos
+            // 20 s de MercadoPagoSection.tsx): cobre o teste do token novo +
+            // conferência da fila + eventual confirmação dupla do token antigo
+            // em `recusaDaTrocaDeConta`.
+            const relogio = deps.relogio ?? Date.now;
+            const esperar = deps.esperar ?? esperarMs;
+            const inicioDoSalvar = relogio();
+            const orcamentoRestanteMs = () =>
+                Math.max(
+                    0,
+                    ORCAMENTO_DO_TESTAR_MS -
+                        Math.max(0, relogio() - inicioDoSalvar),
+                );
+
             // O TESTE VEM ANTES DE QUALQUER ESCRITA (30/09/2026): o resultado
             // decide se o pagamento pelo app fica ligado com a credencial
             // nova. Token novo em claro se veio; senão o salvo, decifrado.
@@ -1444,14 +1679,14 @@ export async function handler(
                 } else {
                     // T1 (02/12/2026): a mesma régua do "Testar conexão" — só
                     // 401/403 DUAS vezes seguidas (~3 s entre elas, orçamento
-                    // total de 14 s) vale como chave recusada. Uma recusa
-                    // isolada do Mercado Pago desligava loja boa. O teste de
-                    // fora (`recusaDaTrocaDeConta`) segue com o dele.
+                    // compartilhado de 14 s) vale como chave recusada. Uma recusa
+                    // isolada do Mercado Pago desligava loja boa.
                     const resultado = await testarConfirmandoARecusa(
                         tokenDoTeste,
                         buscar,
-                        deps.esperar ?? esperarMs,
-                        deps.relogio ?? Date.now,
+                        esperar,
+                        relogio,
+                        orcamentoRestanteMs(),
                     );
                     ultimoTeste = resultado.ultimoTeste;
                     testeSemResposta = resultado.semResposta;
@@ -1499,6 +1734,10 @@ export async function handler(
                     testeDaChaveAntiga: registroAntigo.ultimo_teste,
                     tokenAntigo: tokenSalvo,
                     buscar,
+                    esperar,
+                    relogio,
+                    orcamentoRestanteMs,
+                    tempoLimiteDbMs,
                 });
                 if (recusaDaTroca) return recusaDaTroca;
             }
@@ -1508,9 +1747,7 @@ export async function handler(
             // é de ANTES do teste — gravá-lo de volta apagaria a pausa e a
             // reconciliação religaria a loja. Pausa e carimbo vêm da leitura
             // FRESCA, imediatamente antes de montar o que vai ser gravado.
-            const registroFresco = await lerRegistroMp(
-                supabase,
-            ) as RegistroComPix | null;
+            const registroFresco = await lerRegistroComPrazo(supabase);
             // T2 (02/12/2026), a mesma comparação do `testar` (A2): se as
             // CREDENCIAIS (token+iv, Public Key, chave de notificações) já não
             // são as que este salvar leu, OUTRO admin (ou outra aba) salvou
@@ -1577,7 +1814,7 @@ export async function handler(
                 registro,
                 modoDeTesteDeclarado,
             );
-            const fichaAntes = await lerFichaDaLoja(supabase);
+            const fichaAntes = await lerFichaDaLoja(supabase, tempoLimiteDbMs);
             const mudarPagamento = credencialMudou &&
                 alvo !== fichaAntes.pagamento_online;
             if (mudarPagamento && alvo) {
@@ -1603,11 +1840,11 @@ export async function handler(
             const recusa = await escreverNaFichaDaLoja(supabase, {
                 mp_public_key: publicKey,
                 ...(mudarPagamento ? { pagamento_online: alvo } : {}),
-            });
+            }, tempoLimiteDbMs);
             if (recusa) {
                 console.error(
                     "[credenciais-mp] ficha da loja recusou a Public Key:",
-                    recusa,
+                    codigoSeguroDaRecusaDaFicha(recusa),
                 );
                 // B2 (revisão do desenho, 25/09/2026): a troca de credencial
                 // que não passa no teste desliga o pagamento no MESMO update
@@ -1643,7 +1880,7 @@ export async function handler(
                 );
             }
             try {
-                await gravarRegistro(supabase, registro);
+                await gravarRegistro(supabase, registro, tempoLimiteDbMs);
             } catch (err) {
                 // A ficha JÁ gravou (linha acima) e o registro que a sustenta
                 // NÃO gravou: ficaria a Public Key nova (e/ou o
@@ -1671,13 +1908,17 @@ export async function handler(
                 if (Object.keys(campos).length === 0) throw err;
                 console.error(
                     "[credenciais-mp] gravarRegistro falhou depois de a ficha gravar; devolvendo a ficha ao que era:",
-                    err instanceof Error ? err.message : err,
+                    codigoSeguroDoErro(err),
                 );
-                const desfez = await escreverNaFichaDaLoja(supabase, campos);
+                const desfez = await escreverNaFichaDaLoja(
+                    supabase,
+                    campos,
+                    tempoLimiteDbMs,
+                );
                 if (desfez) {
                     console.error(
                         "[credenciais-mp] a reversão da ficha também falhou:",
-                        desfez,
+                        codigoSeguroDaRecusaDaFicha(desfez),
                     );
                     return json(
                         {
@@ -1696,7 +1937,7 @@ export async function handler(
                 );
             }
 
-            const ficha = await lerFichaDaLoja(supabase);
+            const ficha = await lerFichaDaLoja(supabase, tempoLimiteDbMs);
             // Só ACRESCENTA campos (a tela de Ajustes já consome o resto):
             // desligar calado seria o lojista descobrindo pelo cliente.
             const avisos: string[] = [];
@@ -1751,9 +1992,7 @@ export async function handler(
         // e RECONCILIA a ficha com o resultado: liga se tudo passou e o
         // lojista não pausou; desliga se o teste falhou.
         if (body.acao === "testar") {
-            const registro = await lerRegistroMp(
-                supabase,
-            ) as RegistroComPix | null;
+            const registro = await lerRegistroComPrazo(supabase);
             if (!registro?.token_cifrado) {
                 return json(
                     { erro: "Salve o Access Token antes de testar a conexão." },
@@ -1805,9 +2044,7 @@ export async function handler(
             // ou outra aba salvou): o resultado é da chave ANTIGA, então não é
             // gravado — gravar por cima apagaria a chave nova (loja sem
             // pagamento) e ainda daria "teste verde" a uma chave não provada.
-            const registroFresco = await lerRegistroMp(
-                supabase,
-            ) as RegistroComPix | null;
+            const registroFresco = await lerRegistroComPrazo(supabase);
             if (!registroFresco || !mesmasCredenciais(registro, registroFresco)) {
                 console.warn(
                     "[credenciais-mp] testar: as chaves mudaram durante o teste; o resultado não foi gravado",
@@ -1827,7 +2064,7 @@ export async function handler(
                 ultimo_teste: ultimoTeste,
                 atualizado_em: ultimoTeste.quando,
             };
-            await gravarRegistro(supabase, registroAtual);
+            await gravarRegistro(supabase, registroAtual, tempoLimiteDbMs);
 
             const avisos: string[] = [];
             const avisoDeAmbiente = avisoDoAmbiente(
@@ -1847,6 +2084,7 @@ export async function handler(
                 supabase,
                 registroAtual,
                 modoDeTesteDeclarado,
+                tempoLimiteDbMs,
             );
             if (
                 avisoDeAmbiente &&
@@ -1861,7 +2099,7 @@ export async function handler(
                 // estava e o recado diz o que fazer.
                 console.error(
                     "[credenciais-mp] ficha da loja recusou a reconciliação depois do teste:",
-                    reconciliacao.recusa,
+                    codigoSeguroDaRecusaDaFicha(reconciliacao.recusa),
                 );
                 if (chaveDeTeste) {
                     // Não deu para desligar: o aviso NÃO pode dizer que o PIX
@@ -1895,6 +2133,7 @@ export async function handler(
                     registroAtual,
                     uidAdmin,
                     avisos,
+                    tempoLimiteDbMs,
                 );
             } else if (reconciliacao.desligouAgora && !chaveDeTeste) {
                 // (Chave de TESTE desligou? O aviso lá em cima já diz.)
@@ -1929,9 +2168,7 @@ export async function handler(
         // com o recado do que falta e NADA gravado — vitrine com PIX que o
         // Mercado Pago recusa é cliente travado no fim da compra.
         if (body.acao === "ligar_pix") {
-            const registro = await lerRegistroMp(
-                supabase,
-            ) as RegistroComPix | null;
+            const registro = await lerRegistroComPrazo(supabase);
             const faltas = faltasParaReceber(registro, modoDeTesteDeclarado);
             if (!registro || faltas.length > 0) {
                 return json({ erro: recadoDaFalta(faltas[0] ?? "teste") }, 409);
@@ -1954,7 +2191,7 @@ export async function handler(
                     pausado_por: null,
                     atualizado_em: new Date().toISOString(),
                 };
-                await gravarRegistro(supabase, registroAtual);
+                await gravarRegistro(supabase, registroAtual, tempoLimiteDbMs);
             }
 
             // Ligar leva a Public Key no MESMO update: a ficha nunca fica
@@ -1964,11 +2201,12 @@ export async function handler(
                 supabase,
                 registroAtual,
                 modoDeTesteDeclarado,
+                tempoLimiteDbMs,
             );
             if (reconciliacao.recusa) {
                 console.error(
                     "[credenciais-mp] ficha da loja recusou ligar o PIX:",
-                    reconciliacao.recusa,
+                    codigoSeguroDaRecusaDaFicha(reconciliacao.recusa),
                 );
                 return json(
                     {
@@ -1989,7 +2227,13 @@ export async function handler(
             if (avisoDeAmbiente) avisos.push(avisoDeAmbiente);
             const agora = new Date().toISOString();
             if (reconciliacao.ligouAgora) {
-                await carimbarLigacao(supabase, registroAtual, uidAdmin, avisos);
+                await carimbarLigacao(
+                    supabase,
+                    registroAtual,
+                    uidAdmin,
+                    avisos,
+                    tempoLimiteDbMs,
+                );
             }
             return json(
                 {
@@ -2018,11 +2262,11 @@ export async function handler(
         if (body.acao === "desligar_pix") {
             const recusa = await escreverNaFichaDaLoja(supabase, {
                 pagamento_online: false,
-            });
+            }, tempoLimiteDbMs);
             if (recusa) {
                 console.error(
                     "[credenciais-mp] ficha da loja recusou desligar o PIX:",
-                    recusa,
+                    codigoSeguroDaRecusaDaFicha(recusa),
                 );
                 // Formas de pagamento por loja (25/09/2026): desligar o PIX
                 // numa loja SEM nenhuma forma "na entrega" deixaria a loja
@@ -2045,9 +2289,7 @@ export async function handler(
             // onde gravar a pausa — e nem o que o automático religasse.
             let registroPausado: RegistroComPix | null = null;
             try {
-                const registro = await lerRegistroMp(
-                    supabase,
-                ) as RegistroComPix | null;
+                const registro = await lerRegistroComPrazo(supabase);
                 if (registro) {
                     const agora = new Date().toISOString();
                     registroPausado = {
@@ -2057,12 +2299,12 @@ export async function handler(
                         pausado_por: uidAdmin,
                         atualizado_em: agora,
                     };
-                    await gravarRegistro(supabase, registroPausado);
+                    await gravarRegistro(supabase, registroPausado, tempoLimiteDbMs);
                 }
             } catch (err) {
                 console.error(
                     "[credenciais-mp] pagamento desligado, mas a pausa não ficou registrada:",
-                    err instanceof Error ? err.message : err,
+                    codigoSeguroDoErro(err),
                 );
                 return json(
                     {
@@ -2092,10 +2334,10 @@ export async function handler(
             400,
         );
     } catch (err) {
-        // Nada do corpo da requisição entra aqui — só a falha estrutural.
+        // Nada do corpo da requisição entra aqui — só o código seguro da falha.
         console.error(
             "[credenciais-mp] Falha interna:",
-            err instanceof Error ? err.message : err,
+            codigoSeguroDoErro(err),
         );
         const mensagem = String(
             err instanceof Error ? err.message : "",

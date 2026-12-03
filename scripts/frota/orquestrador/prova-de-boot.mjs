@@ -84,7 +84,8 @@ export const ESPERA_DOS_LOGS_MS = 15_000;
  * campo sozinho não separa) e um trecho do index.ts que a produz — o teste
  * confere que o trecho continua lá. As com verify_jwt = true recebem a chave
  * pública, que não é sessão: as que conferem o admin antes do corpo
- * (credenciais-email, send-push) recusam por isso, e a recusa é delas.
+ * (credenciais-mercado-pago, credenciais-email, send-push) recusam por isso, e
+ * a recusa é delas.
  */
 export const CHAMADAS_INOFENSIVAS = Object.freeze({
   "criar-pagamento": Object.freeze({
@@ -119,10 +120,12 @@ export const CHAMADAS_INOFENSIVAS = Object.freeze({
     noCodigo:
       "json({ erro: 'Corpo inválido: esperado JSON { refund_id }.' }, 400)",
   }),
+  // confere o admin antes do corpo: 401 { erro }
   "credenciais-mercado-pago": Object.freeze({
-    status: [400],
+    status: [401],
     campo: "erro",
-    noCodigo: 'json({ erro: "Corpo inválido: esperado JSON." }, 400)',
+    noCodigo:
+      '{ erro: "Não autorizado: só o dono da loja mexe nas chaves de pagamento." }',
   }),
   "send-order-confirmation": Object.freeze({
     status: [400],
