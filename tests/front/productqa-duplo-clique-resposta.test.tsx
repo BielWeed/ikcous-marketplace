@@ -181,7 +181,6 @@ describe("ProductQA — trava sincrona de duplo clique ao responder", () => {
     const novaResposta: Answer = {
       id: "ans-outra",
       questionId: "q-1",
-      userId: "staff-2",
       answer: "Resposta de outro atendente",
       createdAt: "2026-10-01T09:05:00Z",
     };
