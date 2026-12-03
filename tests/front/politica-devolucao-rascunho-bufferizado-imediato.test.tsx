@@ -241,29 +241,13 @@ describe("PoliticaDeDevolucaoSection — RascunhosBufferizados imediato (<200ms)
   ])(
     "campo #%s liga onDirtyMudou(true) em <200ms mantendo o botão Salvar política puro",
     async (campoId) => {
-      await montarSecao();
       if (campoId === "politica-endereco") {
-        const caixa = [
-          ...hospedeiro.querySelectorAll("input[type='checkbox']"),
-        ].find((el) =>
-          el.closest("label")?.textContent?.includes("Mesmo endereço da loja"),
-        ) as HTMLInputElement | undefined;
-        expect(caixa).toBeTruthy();
-        await act(async () => {
-          caixa!.click();
-        });
-        await act(async () => {
-          await vi.advanceTimersByTimeAsync(250);
-        });
-        // Volta a simular loja já com endereço salvo diferente para testar rascunho puro no campo:
         maybeSingle.mockResolvedValueOnce({
           data: { ...LINHA, endereco_devolucao: "Rua Antiga, 10" },
           error: null,
         });
-        act(() => raiz.unmount());
-        raiz = createRoot(hospedeiro);
-        await montarSecao();
       }
+      await montarSecao();
 
       onDirtyMudou.mockClear();
       const valor =
@@ -289,7 +273,7 @@ describe("PoliticaDeDevolucaoSection — RascunhosBufferizados imediato (<200ms)
     },
   );
 
-  it("zero flicker onDirtyMudou(false) no flush de 200ms e no blur", async () => {
+  it("zero flicker onDirtyMudou(false) no flush de 200ms", async () => {
     await montarSecao();
     onDirtyMudou.mockClear();
 
@@ -306,21 +290,34 @@ describe("PoliticaDeDevolucaoSection — RascunhosBufferizados imediato (<200ms)
       onDirtyMudou.mock.calls.slice(inicioFlush).map(([sujo]) => sujo),
     ).not.toContain(false);
     expect(botaoPorTexto(hospedeiro, "Salvar política")?.disabled).toBe(false);
+    expect(onDirtyMudou).toHaveBeenLastCalledWith(true);
+  });
 
-    // Blur em outro campo antes de 200ms: zero falso false.
+  it("blur antes de 200ms partindo da seção limpa não pisca onDirtyMudou(false)", async () => {
+    await montarSecao();
+    onDirtyMudou.mockClear();
+
+    let campoTexto!: HTMLInputElement | HTMLTextAreaElement;
     await act(async () => {
-      const campoTexto = digitarSemFlush(
+      campoTexto = digitarSemFlush(
         hospedeiro,
         "politica-texto",
         "Texto atualizado",
       );
-      const inicioBlur = onDirtyMudou.mock.calls.length;
-      campoTexto.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
-      expect(
-        onDirtyMudou.mock.calls.slice(inicioBlur).map(([sujo]) => sujo),
-      ).not.toContain(false);
     });
     expect(onDirtyMudou).toHaveBeenLastCalledWith(true);
+    expect(botaoPorTexto(hospedeiro, "Política salva")?.disabled).toBe(true);
+
+    const inicioBlur = onDirtyMudou.mock.calls.length;
+    await act(async () => {
+      campoTexto.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    });
+    const chamadasNoBlur = onDirtyMudou.mock.calls
+      .slice(inicioBlur)
+      .map(([sujo]) => sujo);
+    expect(chamadasNoBlur).not.toContain(false);
+    expect(onDirtyMudou).toHaveBeenLastCalledWith(true);
+    expect(botaoPorTexto(hospedeiro, "Salvar política")?.disabled).toBe(false);
   });
 
   it("AdminSettingsView: digitar <200ms bloqueia colapso de SecaoColapsavel/GrupoDeAjustes via comPendencia sem flicker no flush", async () => {

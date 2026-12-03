@@ -436,11 +436,18 @@ export function PoliticaDeDevolucaoSection({
   const sujo =
     !!form && !!salva && JSON.stringify(form) !== JSON.stringify(formDe(salva));
   const temPendencia = sujo || temRascunhoPendente || salvando;
+  const onDirtyMudouRef = useRef(onDirtyMudou);
+  onDirtyMudouRef.current = onDirtyMudou;
 
   useLayoutEffect(() => {
     onDirtyMudou?.(temPendencia);
   }, [temPendencia, onDirtyMudou]);
-  useEffect(() => () => onDirtyMudou?.(false), [onDirtyMudou]);
+  useLayoutEffect(
+    () => () => {
+      onDirtyMudouRef.current?.(false);
+    },
+    [],
+  );
 
   const mudar = useCallback(
     <K extends keyof FormDaPolitica>(chave: K, valor: FormDaPolitica[K]) => {

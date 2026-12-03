@@ -164,7 +164,7 @@ describe("AdminProductFormView — RascunhosBufferizados imediato (<200ms) e zer
     vi.useRealTimers();
   });
 
-  it("campo principal (#product-name) liga onSetDirty(true) em <200ms e não pisca false no flush nem no blur", async () => {
+  it("campo principal (#product-name) liga onSetDirty(true) em <200ms e não pisca false no flush", async () => {
     await montar();
     onSetDirty.mockClear();
 
@@ -181,18 +181,27 @@ describe("AdminProductFormView — RascunhosBufferizados imediato (<200ms) e zer
       .slice(inicioFlush)
       .map(([dirty]) => dirty);
     expect(chamadasNoFlush).not.toContain(false);
+    expect(onSetDirty).toHaveBeenLastCalledWith(true);
+  });
 
-    // Segundo campo com blur antes de 200ms: também nunca pisca false.
+  it("blur antes de 200ms partindo de formulário limpo não pisca onSetDirty(false)", async () => {
+    await montar();
+    onSetDirty.mockClear();
+
+    let desc!: HTMLInputElement | HTMLTextAreaElement;
     await act(async () => {
-      const desc = digitarSemFlush("product-description", "Aço inox");
-      expect(onSetDirty).toHaveBeenLastCalledWith(true);
-      const inicioBlur = onSetDirty.mock.calls.length;
-      desc.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
-      const chamadasNoBlur = onSetDirty.mock.calls
-        .slice(inicioBlur)
-        .map(([dirty]) => dirty);
-      expect(chamadasNoBlur).not.toContain(false);
+      desc = digitarSemFlush("product-description", "Aço inox");
     });
+    expect(onSetDirty).toHaveBeenLastCalledWith(true);
+
+    const inicioBlur = onSetDirty.mock.calls.length;
+    await act(async () => {
+      desc.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    });
+    const chamadasNoBlur = onSetDirty.mock.calls
+      .slice(inicioBlur)
+      .map(([dirty]) => dirty);
+    expect(chamadasNoBlur).not.toContain(false);
     expect(onSetDirty).toHaveBeenLastCalledWith(true);
   });
 
@@ -244,11 +253,10 @@ describe("AdminProductFormView — RascunhosBufferizados imediato (<200ms) e zer
       cancelar!.click();
     });
     const descartar = botaoPorTexto("Descartar");
-    if (descartar) {
-      await act(async () => {
-        descartar.click();
-      });
-    }
+    expect(descartar).toBeTruthy();
+    await act(async () => {
+      descartar!.click();
+    });
     expect(onSetDirty).toHaveBeenLastCalledWith(false);
   });
 
