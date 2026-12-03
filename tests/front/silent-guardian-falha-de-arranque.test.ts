@@ -69,11 +69,24 @@ function botaoTentarDeNovo(): HTMLButtonElement | null {
 
 describe("silent-guardian.js — app que não abre mostra aviso e botão em vez da rodinha", () => {
   let recarregar: ReturnType<typeof vi.fn>;
+  let swDescritorOriginal: PropertyDescriptor | undefined;
+
+  function instalarServiceWorker(valor: unknown) {
+    Object.defineProperty(navigator, "serviceWorker", {
+      configurable: true,
+      writable: true,
+      value: valor,
+    });
+  }
 
   beforeEach(() => {
     vi.useFakeTimers();
     registrados = [];
     globaisAntes.clear();
+    swDescritorOriginal = Object.getOwnPropertyDescriptor(
+      navigator,
+      "serviceWorker",
+    );
     for (const chave of [
       "removeSilentGuardianLoader",
       "guardianProgressInterval",
@@ -91,6 +104,11 @@ describe("silent-guardian.js — app que não abre mostra aviso e botão em vez 
       alvo.removeEventListener(
         ...(args as [string, EventListenerOrEventListenerObject, boolean?]),
       );
+    }
+    if (swDescritorOriginal) {
+      Object.defineProperty(navigator, "serviceWorker", swDescritorOriginal);
+    } else {
+      Reflect.deleteProperty(navigator, "serviceWorker");
     }
     vi.restoreAllMocks();
     vi.clearAllTimers();
@@ -251,5 +269,290 @@ describe("silent-guardian.js — app que não abre mostra aviso e botão em vez 
       true,
     );
     expect(document.getElementById("silent-guardian-loader")).not.toBeNull();
+  });
+
+  it("mostrarFalhaDeArranque dispara getRegistration().then(reg => reg.update()) passivamente sem recarregar sozinho", async () => {
+    const update = vi.fn().mockResolvedValue(undefined);
+    const getRegistration = vi.fn().mockResolvedValue({ update });
+    instalarServiceWorker({ getRegistration });
+
+    rodarGuardian();
+    falharScriptPrincipal();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(getRegistration).toHaveBeenCalledTimes(1);
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(recarregar).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["sem serviceWorker", () => instalarServiceWorker(undefined)],
+    [
+      "getter de serviceWorker lança SecurityError",
+      () => {
+        Object.defineProperty(navigator, "serviceWorker", {
+          configurable: true,
+          get() {
+            throw new DOMException("Blocked", "SecurityError");
+          },
+        });
+      },
+    ],
+    [
+      "getRegistration rejeita",
+      () =>
+        instalarServiceWorker({
+          getRegistration: vi.fn().mockRejectedValue(new Error("sw offline")),
+        }),
+    ],
+    [
+      "reg.update rejeita",
+      () =>
+        instalarServiceWorker({
+          getRegistration: vi.fn().mockResolvedValue({
+            update: vi.fn().mockRejectedValue(new Error("update falhou")),
+          }),
+        }),
+    ],
+  ])(
+    "atualização passiva na falha de arranque é best-effort (%s): aviso aparece sem erro e botão segue recarregando",
+    async (_cenario, preparar) => {
+      preparar();
+      rodarGuardian();
+
+      expect(() => falharScriptPrincipal()).not.toThrow();
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(document.getElementById("root")?.textContent).toContain(FRASE);
+      expect(botaoTentarDeNovo()).not.toBeNull();
+      expect(recarregar).not.toHaveBeenCalled();
+
+      botaoTentarDeNovo()?.click();
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(recarregar).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("app ligado: erro de script e prazo de 20 s não disparam getRegistration() nem update()", async () => {
+    const update = vi.fn().mockResolvedValue(undefined);
+    const getRegistration = vi.fn().mockResolvedValue({ update });
+    instalarServiceWorker({ getRegistration });
+    (globalThis as Record<string, unknown>).removeSilentGuardianLoader =
+      () => {};
+
+    rodarGuardian();
+    falharScriptPrincipal();
+    vi.advanceTimersByTime(25_000);
+    await Promise.resolve();
+
+    expect(getRegistration).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("clique com reg.waiting envia SKIP_WAITING e recarrega exatamente 1 vez no controllerchange", async () => {
+    const eventos = new EventTarget();
+    const postMessage = vi.fn();
+    const addEventListener = vi.fn(
+      (
+        tipo: string,
+        ouvinte: EventListenerOrEventListenerObject,
+        opcoes?: boolean | AddEventListenerOptions,
+      ) => eventos.addEventListener(tipo, ouvinte, opcoes),
+    );
+    const removeEventListener = vi.fn(
+      (
+        tipo: string,
+        ouvinte: EventListenerOrEventListenerObject,
+        opcoes?: boolean | EventListenerOptions,
+      ) => eventos.removeEventListener(tipo, ouvinte, opcoes),
+    );
+    const getRegistration = vi.fn().mockResolvedValue({
+      update: vi.fn().mockResolvedValue(undefined),
+      waiting: { postMessage },
+    });
+    instalarServiceWorker({
+      getRegistration,
+      addEventListener,
+      removeEventListener,
+    });
+
+    rodarGuardian();
+    falharScriptPrincipal();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    botaoTentarDeNovo()?.click();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(postMessage).toHaveBeenCalledTimes(1);
+    expect(postMessage).toHaveBeenCalledWith({ type: "SKIP_WAITING" });
+    expect(addEventListener).toHaveBeenCalledWith(
+      "controllerchange",
+      expect.any(Function),
+      { once: true },
+    );
+    expect(recarregar).not.toHaveBeenCalled();
+
+    eventos.dispatchEvent(new Event("controllerchange"));
+    expect(recarregar).toHaveBeenCalledTimes(1);
+
+    // Timeout posterior e segundo controllerchange não recarregam novamente.
+    vi.advanceTimersByTime(5_000);
+    eventos.dispatchEvent(new Event("controllerchange"));
+    expect(recarregar).toHaveBeenCalledTimes(1);
+  });
+
+  it("clique com reg.waiting usa fallback de ~1200 ms quando controllerchange não chega (e não recarrega 2x se chegar depois)", async () => {
+    const eventos = new EventTarget();
+    const postMessage = vi.fn();
+    const removeEventListener = vi.fn(
+      (tipo: string, ouvinte: EventListenerOrEventListenerObject) =>
+        eventos.removeEventListener(tipo, ouvinte),
+    );
+    instalarServiceWorker({
+      getRegistration: vi.fn().mockResolvedValue({
+        update: vi.fn().mockResolvedValue(undefined),
+        waiting: { postMessage },
+      }),
+      addEventListener: (
+        tipo: string,
+        ouvinte: EventListenerOrEventListenerObject,
+        opcoes?: boolean | AddEventListenerOptions,
+      ) => eventos.addEventListener(tipo, ouvinte, opcoes),
+      removeEventListener,
+    });
+
+    rodarGuardian();
+    falharScriptPrincipal();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    botaoTentarDeNovo()?.click();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(postMessage).toHaveBeenCalledWith({ type: "SKIP_WAITING" });
+    vi.advanceTimersByTime(1_199);
+    expect(recarregar).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(1);
+    expect(recarregar).toHaveBeenCalledTimes(1);
+    expect(removeEventListener).toHaveBeenCalledWith(
+      "controllerchange",
+      expect.any(Function),
+    );
+
+    // controllerchange tardio não dispara segundo reload.
+    eventos.dispatchEvent(new Event("controllerchange"));
+    expect(recarregar).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [
+      "sem waiting",
+      () => ({
+        getRegistration: vi.fn().mockResolvedValue({
+          update: vi.fn().mockResolvedValue(undefined),
+          waiting: null,
+        }),
+      }),
+    ],
+    [
+      "registro undefined",
+      () => ({
+        getRegistration: vi.fn().mockResolvedValue(undefined),
+      }),
+    ],
+    [
+      "postMessage lança erro síncrono",
+      () => ({
+        getRegistration: vi.fn().mockResolvedValue({
+          update: vi.fn().mockResolvedValue(undefined),
+          waiting: {
+            postMessage: vi.fn(() => {
+              throw new Error("worker morto");
+            }),
+          },
+        }),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      }),
+    ],
+  ])(
+    "clique com SW (%s) recarrega imediatamente 1 vez sem esperar 1200 ms",
+    async (_cenario, criarSw) => {
+      instalarServiceWorker(criarSw());
+      rodarGuardian();
+      falharScriptPrincipal();
+      await Promise.resolve();
+      await Promise.resolve();
+
+      botaoTentarDeNovo()?.click();
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(recarregar).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(5_000);
+      expect(recarregar).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("cliques duplos rápidos durante a espera de SKIP_WAITING disparam 1 postMessage e 1 reload", async () => {
+    const eventos = new EventTarget();
+    const postMessage = vi.fn();
+    let resolverReg!: (valor: unknown) => void;
+    const promessaClique = new Promise((resolve) => {
+      resolverReg = resolve;
+    });
+    const getRegistration = vi
+      .fn()
+      // 1ª chamada: atualização passiva em mostrarFalhaDeArranque
+      .mockResolvedValueOnce({ update: vi.fn().mockResolvedValue(undefined) })
+      // 2ª chamada: clique no botão (pendente enquanto a pessoa clica várias vezes)
+      .mockReturnValueOnce(promessaClique);
+
+    instalarServiceWorker({
+      getRegistration,
+      addEventListener: (
+        tipo: string,
+        ouvinte: EventListenerOrEventListenerObject,
+        opcoes?: boolean | AddEventListenerOptions,
+      ) => eventos.addEventListener(tipo, ouvinte, opcoes),
+      removeEventListener: (
+        tipo: string,
+        ouvinte: EventListenerOrEventListenerObject,
+      ) => eventos.removeEventListener(tipo, ouvinte),
+    });
+
+    rodarGuardian();
+    falharScriptPrincipal();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const botao = botaoTentarDeNovo();
+    botao?.click();
+    botao?.click();
+    botao?.click();
+
+    resolverReg({ waiting: { postMessage } });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // Mais cliques enquanto aguarda controllerchange.
+    botao?.click();
+    botao?.click();
+
+    expect(getRegistration).toHaveBeenCalledTimes(2);
+    expect(postMessage).toHaveBeenCalledTimes(1);
+    expect(recarregar).not.toHaveBeenCalled();
+
+    eventos.dispatchEvent(new Event("controllerchange"));
+    vi.advanceTimersByTime(5_000);
+    expect(recarregar).toHaveBeenCalledTimes(1);
   });
 });

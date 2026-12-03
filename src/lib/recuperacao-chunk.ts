@@ -841,31 +841,112 @@ export async function executarRecuperacaoChunk(
 
 // ─── Os canais globais (main.tsx) ────────────────────────────────────────────
 
+function extrairMensagemDeErro(motivo: unknown): string {
+  if (motivo instanceof Error) return motivo.message;
+  if (typeof motivo === "string") return motivo;
+  return "";
+}
+
+function ehUrlDeAssetDaMesmaOrigem(urlBruta: string | null): boolean {
+  if (!urlBruta) return false;
+  const limpa = urlBruta.trim();
+  if (!limpa) return false;
+  try {
+    const loc = window.location;
+    const origem =
+      typeof loc?.origin === "string" &&
+      loc.origin.length > 0 &&
+      loc.origin !== "null"
+        ? loc.origin
+        : null;
+    if (!origem) return false;
+    const base =
+      typeof loc.href === "string" && loc.href.length > 0
+        ? loc.href
+        : `${origem}${typeof loc.pathname === "string" ? loc.pathname : "/"}`;
+    const resolvida = new URL(limpa, base);
+    return (
+      resolvida.origin === origem &&
+      resolvida.pathname.startsWith("/assets/") &&
+      resolvida.pathname.length > "/assets/".length
+    );
+  } catch {
+    return false;
+  }
+}
+
+function ehErroDeRecursoAsset(alvo: EventTarget | null): boolean {
+  if (!alvo || typeof alvo !== "object") return false;
+  const elemento = alvo as {
+    tagName?: unknown;
+    src?: unknown;
+    href?: unknown;
+    rel?: unknown;
+    getAttribute?: (nome: string) => string | null;
+  };
+  const tag =
+    typeof elemento.tagName === "string" ? elemento.tagName.toUpperCase() : "";
+  if (tag === "SCRIPT") {
+    const url =
+      (typeof elemento.getAttribute === "function"
+        ? elemento.getAttribute("src")
+        : null) ?? (typeof elemento.src === "string" ? elemento.src : null);
+    return ehUrlDeAssetDaMesmaOrigem(url);
+  }
+  if (tag === "LINK") {
+    const relBruto =
+      (typeof elemento.getAttribute === "function"
+        ? elemento.getAttribute("rel")
+        : null) ?? (typeof elemento.rel === "string" ? elemento.rel : "");
+    const rels = relBruto.trim().toLowerCase().split(/\s+/);
+    if (!rels.includes("stylesheet") && !rels.includes("modulepreload")) {
+      return false;
+    }
+    const url =
+      (typeof elemento.getAttribute === "function"
+        ? elemento.getAttribute("href")
+        : null) ?? (typeof elemento.href === "string" ? elemento.href : null);
+    return ehUrlDeAssetDaMesmaOrigem(url);
+  }
+  return false;
+}
+
 /** Registra UMA vez — no main.tsx, chunk inicial, nunca lazy: se o chunk que
- * falhar for o do próprio mecanismo, ninguém o recupera. Cobre 'error'
- * (script/resource) e 'unhandledrejection' (import() dinâmico fora do
- * render — a forma canônica do Vite, que ninguém escutava). Devolve o
- * desinstalador. */
+ * falhar for o do próprio mecanismo, ninguém o recupera. Cobre 'error' na
+ * fase de captura (script/link de /assets/ same-origin e mensagens de chunk),
+ * 'unhandledrejection' (import() dinâmico fora do render) e
+ * 'vite:preloadError' (sem preventDefault cego). Devolve o desinstalador. */
 export function instalarCanaisDeErroChunk(): () => void {
-  const aoErro = (evento: ErrorEvent) => {
-    if (!ehErroDeChunk(evento.message)) return;
+  const aoErro = (evento: Event) => {
+    const mensagem =
+      "message" in evento && typeof evento.message === "string"
+        ? evento.message
+        : "";
+    if (!ehErroDeChunk(mensagem) && !ehErroDeRecursoAsset(evento.target)) {
+      return;
+    }
     void executarRecuperacaoChunk(reportarErroChunk());
   };
   const naRejeicao = (evento: PromiseRejectionEvent) => {
-    const motivo: unknown = evento.reason;
-    const mensagem =
-      motivo instanceof Error
-        ? motivo.message
-        : typeof motivo === "string"
-          ? motivo
-          : "";
+    const mensagem = extrairMensagemDeErro(evento.reason);
     if (!ehErroDeChunk(mensagem)) return;
     void executarRecuperacaoChunk(reportarErroChunk());
   };
-  window.addEventListener("error", aoErro);
+  const noPreloadError = (evento: Event) => {
+    const payload: unknown = (evento as { payload?: unknown }).payload;
+    const mensagem = extrairMensagemDeErro(payload);
+    if (!ehErroDeChunk(mensagem)) return;
+    // NUNCA chamar evento.preventDefault() cegamente: quando offline ou com
+    // cota esgotada, o erro precisa propagar até LocalErrorBoundary /
+    // GlobalErrorBoundary em vez de silenciar o import.
+    void executarRecuperacaoChunk(reportarErroChunk());
+  };
+  window.addEventListener("error", aoErro, true);
   window.addEventListener("unhandledrejection", naRejeicao);
+  window.addEventListener("vite:preloadError", noPreloadError);
   return () => {
-    window.removeEventListener("error", aoErro);
+    window.removeEventListener("error", aoErro, true);
     window.removeEventListener("unhandledrejection", naRejeicao);
+    window.removeEventListener("vite:preloadError", noPreloadError);
   };
 }

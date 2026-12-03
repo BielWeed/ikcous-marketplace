@@ -48,6 +48,21 @@
     }
     document.getElementById("silent-guardian-loader")?.remove();
 
+    // Atualiza o registro do SW de forma passiva (sem reload automático)
+    // para que o navegador já descubra uma versão nova enquanto a pessoa lê
+    // a mensagem de falha de arranque.
+    try {
+      const swPassivo =
+        typeof navigator !== "undefined" ? navigator.serviceWorker : null;
+      if (swPassivo && typeof swPassivo.getRegistration === "function") {
+        Promise.resolve(swPassivo.getRegistration())
+          .then((reg) => reg?.update?.())
+          .catch(() => {});
+      }
+    } catch {
+      // Melhor esforço: falha no SW nunca impede o aviso de aparecer.
+    }
+
     const aviso = document.createElement("div");
     aviso.setAttribute("role", "alert");
     aviso.style.cssText =
@@ -68,8 +83,77 @@
       "padding:14px 28px;border:0;border-radius:14px;background:#18181b;" +
       "color:#fafafa;font-size:15px;font-weight:700;cursor:pointer";
     botao.textContent = "Tentar de novo";
+    let tentandoRecarregar = false;
     botao.addEventListener("click", () => {
-      globalThis.location.reload();
+      if (tentandoRecarregar) return;
+      tentandoRecarregar = true;
+
+      let recarregou = false;
+      let prazo = null;
+      let swAtivo = null;
+      const aoAssumir = () => {
+        recarregarUmaVez();
+      };
+      const recarregarUmaVez = () => {
+        if (recarregou) return;
+        recarregou = true;
+        if (prazo !== null) {
+          clearTimeout(prazo);
+          prazo = null;
+        }
+        if (swAtivo && typeof swAtivo.removeEventListener === "function") {
+          try {
+            swAtivo.removeEventListener("controllerchange", aoAssumir);
+          } catch {
+            // Sem removeEventListener: o reload encerra a página.
+          }
+        }
+        globalThis.location.reload();
+      };
+
+      let sw = null;
+      try {
+        sw = typeof navigator !== "undefined" ? navigator.serviceWorker : null;
+      } catch {
+        sw = null;
+      }
+
+      if (!sw || typeof sw.getRegistration !== "function") {
+        recarregarUmaVez();
+        return;
+      }
+
+      swAtivo = sw;
+      try {
+        Promise.resolve(sw.getRegistration())
+          .then((reg) => {
+            const waiting = reg?.waiting;
+            if (!waiting || typeof waiting.postMessage !== "function") {
+              recarregarUmaVez();
+              return;
+            }
+            prazo = setTimeout(recarregarUmaVez, 1200);
+            if (typeof sw.addEventListener === "function") {
+              try {
+                sw.addEventListener("controllerchange", aoAssumir, {
+                  once: true,
+                });
+              } catch {
+                // Sem ouvinte: o prazo curto de segurança recarrega.
+              }
+            }
+            try {
+              waiting.postMessage({ type: "SKIP_WAITING" });
+            } catch {
+              recarregarUmaVez();
+            }
+          })
+          .catch(() => {
+            recarregarUmaVez();
+          });
+      } catch {
+        recarregarUmaVez();
+      }
     });
 
     aviso.append(frase, botao);
