@@ -5,50 +5,85 @@
  * serve (C7 Bloco B: B1 `exigenciaDaRelease` + B2 `baseUnicaDaFrota`).
  *
  * FALHA FECHADA: qualquer entrada ausente/inválida (`base` null ou torta,
- * `sha` inválido, `canais`/`deps` tortos, erro de leitura ou arquivo ausente)
- * devolve `{ vazia: false, itens: [...] }` em `exigenciaDaRelease` e `null` em
- * `baseUnicaDaFrota`. Módulo 100% puro e sem estado global: não depende de
- * `publicar-release.mjs` para evitar ciclo quando o portão o importar.
+ * `sha` inválido, `canais`/`politica`/`deps` tortos, versão duplicada ou
+ * renomeada, conteúdo de migration alterado, erro de leitura ou arquivo
+ * ausente) devolve `{ vazia: false, itens: [...] }` em `exigenciaDaRelease` e
+ * `null` em `baseUnicaDaFrota`. Módulo 100% puro e sem estado global: não
+ * depende de `publicar-release.mjs` para evitar ciclo quando o portão o
+ * importar.
  */
 
 import path from "node:path";
 
 const RE_SHA = /^[0-9a-f]{40}$/;
 const RE_MIGRATION = /^(\d{13,14})_[^/]+\.sql$/;
+const RE_VERSAO = /^\d{13,14}$/;
 const RE_FUNCAO = /^[a-z0-9][a-z0-9_-]*$/;
 
-const ehObjetoSimples = (valor) =>
-  valor !== null && typeof valor === "object" && !Array.isArray(valor);
+const ehObjetoSimples = (valor) => {
+  if (valor === null || typeof valor !== "object" || Array.isArray(valor))
+    return false;
+  const proto = Object.getPrototypeOf(valor);
+  return proto === Object.prototype || proto === null;
+};
 
 const normalizar = (texto) =>
   texto === null || texto === undefined
     ? null
     : String(texto).replace(/\r\n/g, "\n");
 
+function validarListaDeStrings(valor, nome) {
+  if (!Array.isArray(valor) || valor.some((x) => typeof x !== "string"))
+    return `${nome} inválido`;
+  return null;
+}
+
+/**
+ * Mapeia `versao -> nomeCompleto` para as migrations exigidas pela release,
+ * preservando nomes completos e registrando versões duplicadas.
+ */
+export function mapearMigrationsDaRelease(nomesDeArquivo, politica = {}) {
+  if (!Array.isArray(nomesDeArquivo))
+    throw new Error("nomesDeArquivo precisa ser uma lista");
+  if (!ehObjetoSimples(politica)) throw new Error("politica inválida");
+  const fora = new Set();
+  const listaFora = politica.migrationsForaDaRelease ?? [];
+  if (!Array.isArray(listaFora))
+    throw new Error("migrationsForaDaRelease precisa ser uma lista");
+  for (const item of listaFora) {
+    const versao = typeof item === "string" ? item : item?.versao;
+    if (typeof versao !== "string" || !RE_VERSAO.test(versao))
+      throw new Error("migrationsForaDaRelease contém versão inválida");
+    fora.add(versao);
+  }
+  const arquivoPorVersao = new Map();
+  const duplicadas = new Map();
+  for (const nome of nomesDeArquivo) {
+    if (typeof nome !== "string") throw new Error("nome de migration inválido");
+    const m = RE_MIGRATION.exec(nome);
+    if (!m || fora.has(m[1])) continue;
+    const versao = m[1];
+    if (arquivoPorVersao.has(versao)) {
+      const lista = duplicadas.get(versao) ?? [arquivoPorVersao.get(versao)];
+      lista.push(nome);
+      duplicadas.set(versao, lista);
+      continue;
+    }
+    arquivoPorVersao.set(versao, nome);
+  }
+  return {
+    versoes: [...arquivoPorVersao.keys()].sort(),
+    arquivoPorVersao,
+    duplicadas,
+  };
+}
+
 /**
  * Versões de migration exigidas pela release (mesma régua de
  * `migrationsDaRelease` em `publicar-release.mjs`).
  */
 export function migrationsDaRelease(nomesDeArquivo, politica = {}) {
-  if (!Array.isArray(nomesDeArquivo))
-    throw new Error("nomesDeArquivo precisa ser uma lista");
-  const fora = new Set();
-  const listaFora = politica?.migrationsForaDaRelease ?? [];
-  if (!Array.isArray(listaFora))
-    throw new Error("migrationsForaDaRelease precisa ser uma lista");
-  for (const item of listaFora) {
-    const versao = typeof item === "string" ? item : item?.versao;
-    if (typeof versao !== "string" || !/^\d{13,14}$/.test(versao))
-      throw new Error("migrationsForaDaRelease contém versão inválida");
-    fora.add(versao);
-  }
-  const versoes = [];
-  for (const nome of nomesDeArquivo) {
-    if (typeof nome !== "string") throw new Error("nome de migration inválido");
-    const m = RE_MIGRATION.exec(nome);
-    if (m && !fora.has(m[1])) versoes.push(m[1]);
-  }
-  return [...new Set(versoes)].sort();
+  return mapearMigrationsDaRelease(nomesDeArquivo, politica).versoes;
 }
 
 /**
@@ -139,33 +174,37 @@ async function arquivosEsperadosAsync(nome, ler) {
   return vistos;
 }
 
-function validarListaDeStrings(valor, nome) {
-  if (!Array.isArray(valor) || valor.some((x) => typeof x !== "string"))
-    return `${nome} inválido`;
-  return null;
-}
-
 function compararPacoteDaFuncao(nome, espSha, espBase) {
   if (!(espSha instanceof Map) || !(espBase instanceof Map))
     return [`function ${nome}: mapa de arquivos inválido`];
   if (espSha.size === 0 || espBase.size === 0)
     return [`function ${nome}: pacote vazio`];
   const itens = [];
-  const caminhos = [...new Set([...espSha.keys(), ...espBase.keys()])].sort();
+  const chaves = [...new Set([...espSha.keys(), ...espBase.keys()])];
+  const caminhos = [];
+  for (const c of chaves) {
+    if (typeof c !== "string" || c.length === 0) {
+      itens.push(`function ${nome}: caminho inválido no pacote`);
+      continue;
+    }
+    caminhos.push(c);
+  }
+  caminhos.sort();
   for (const c of caminhos) {
-    const brutoSha = espSha.has(c) ? espSha.get(c) : undefined;
-    const brutoBase = espBase.has(c) ? espBase.get(c) : undefined;
-    if (brutoSha === null) {
-      itens.push(`function ${nome}: arquivo ausente no sha (${c})`);
+    const temSha = espSha.has(c);
+    const temBase = espBase.has(c);
+    const brutoSha = temSha ? espSha.get(c) : undefined;
+    const brutoBase = temBase ? espBase.get(c) : undefined;
+    if (temSha && typeof brutoSha !== "string") {
+      itens.push(`function ${nome}: arquivo inválido/ausente no sha (${c})`);
       continue;
     }
-    if (brutoBase === null) {
-      itens.push(`function ${nome}: arquivo ausente na base (${c})`);
+    if (temBase && typeof brutoBase !== "string") {
+      itens.push(`function ${nome}: arquivo inválido/ausente na base (${c})`);
       continue;
     }
-    const vSha = brutoSha === undefined ? null : normalizar(brutoSha);
-    const vBase = brutoBase === undefined ? null : normalizar(brutoBase);
-    if (vSha !== vBase) itens.push(`function ${nome}: ${c} alterado`);
+    if (!temSha || !temBase || normalizar(brutoSha) !== normalizar(brutoBase))
+      itens.push(`function ${nome}: ${c} alterado`);
   }
   return itens;
 }
@@ -183,6 +222,8 @@ export function classificarExigencia(entrada) {
     sha,
     migrationsDaVersao,
     migrationsDaBase,
+    arquivosPorVersaoSha,
+    arquivosPorVersaoBase,
     funcoesDaVersao,
     funcoesDaBase,
     verifyJwtDaVersao,
@@ -199,6 +240,16 @@ export function classificarExigencia(entrada) {
   if (errMigV) return { vazia: false, itens: [errMigV] };
   const errMigB = validarListaDeStrings(migrationsDaBase, "migrationsDaBase");
   if (errMigB) return { vazia: false, itens: [errMigB] };
+  if (
+    arquivosPorVersaoSha !== undefined &&
+    !(arquivosPorVersaoSha instanceof Map)
+  )
+    return { vazia: false, itens: ["arquivosPorVersaoSha inválido"] };
+  if (
+    arquivosPorVersaoBase !== undefined &&
+    !(arquivosPorVersaoBase instanceof Map)
+  )
+    return { vazia: false, itens: ["arquivosPorVersaoBase inválido"] };
   if (!(funcoesDaVersao instanceof Map) || !(funcoesDaBase instanceof Map))
     return { vazia: false, itens: ["mapa de functions inválido"] };
   if (!ehObjetoSimples(verifyJwtDaVersao) || !ehObjetoSimples(verifyJwtDaBase))
@@ -213,10 +264,32 @@ export function classificarExigencia(entrada) {
   for (const v of [...setBase].sort()) {
     if (!setVersao.has(v)) itens.push(`migration removida: ${v}`);
   }
+  if (arquivosPorVersaoSha && arquivosPorVersaoBase) {
+    for (const v of [...setVersao].sort()) {
+      if (!setBase.has(v)) continue;
+      const nomeSha = arquivosPorVersaoSha.get(v);
+      const nomeBase = arquivosPorVersaoBase.get(v);
+      if (nomeSha !== nomeBase)
+        itens.push(`migration renomeada (${v}): ${nomeBase} -> ${nomeSha}`);
+    }
+  }
 
-  const nomes = [
+  const chavesFn = [
     ...new Set([...funcoesDaVersao.keys(), ...funcoesDaBase.keys()]),
-  ].sort();
+  ];
+  const nomes = [];
+  for (const nome of chavesFn) {
+    if (
+      typeof nome !== "string" ||
+      !RE_FUNCAO.test(nome) ||
+      nome === "_shared"
+    ) {
+      itens.push(`function com nome inválido: ${String(nome)}`);
+      continue;
+    }
+    nomes.push(nome);
+  }
+  nomes.sort();
   for (const nome of nomes) {
     if (!funcoesDaBase.has(nome)) {
       itens.push(`function nova: ${nome}`);
@@ -255,25 +328,38 @@ export function classificarExigencia(entrada) {
   return { vazia: itens.length === 0, itens };
 }
 
-function validarEntradaExigencia(entrada) {
-  if (!ehObjetoSimples(entrada)) return "entrada inválida";
-  const { base, sha, canais, politica, deps } = entrada;
-  if (typeof base !== "string" || !RE_SHA.test(base))
-    return "base ausente ou inválida (esperado SHA-1 de 40 hex)";
-  if (typeof sha !== "string" || !RE_SHA.test(sha))
-    return "sha da release ausente ou inválido (esperado SHA-1 de 40 hex)";
-  if (!ehObjetoSimples(canais)) return "canais inválidos";
+function validarCanais(canais, rotulo) {
+  if (!ehObjetoSimples(canais)) return `${rotulo} inválidos`;
   if (canais.funcoesNaoPublicadas !== undefined) {
     const errNao = validarListaDeStrings(
       canais.funcoesNaoPublicadas,
-      "canais.funcoesNaoPublicadas",
+      `${rotulo}.funcoesNaoPublicadas`,
     );
     if (errNao) return errNao;
   }
   if (canais.canais !== undefined && !ehObjetoSimples(canais.canais))
-    return "canais.canais inválido";
+    return `${rotulo}.canais inválido`;
+  return null;
+}
+
+function validarEntradaExigencia(entrada) {
+  if (!ehObjetoSimples(entrada)) return "entrada inválida";
+  const { base, sha, canais, canaisDaBase, politica, politicaDaBase, deps } =
+    entrada;
+  if (typeof base !== "string" || !RE_SHA.test(base))
+    return "base ausente ou inválida (esperado SHA-1 de 40 hex)";
+  if (typeof sha !== "string" || !RE_SHA.test(sha))
+    return "sha da release ausente ou inválido (esperado SHA-1 de 40 hex)";
+  const errCanais = validarCanais(canais, "canais");
+  if (errCanais) return errCanais;
+  if (canaisDaBase !== undefined) {
+    const errCanaisBase = validarCanais(canaisDaBase, "canaisDaBase");
+    if (errCanaisBase) return errCanaisBase;
+  }
   if (politica !== undefined && !ehObjetoSimples(politica))
     return "politica inválida";
+  if (politicaDaBase !== undefined && !ehObjetoSimples(politicaDaBase))
+    return "politicaDaBase inválida";
   if (
     !ehObjetoSimples(deps) ||
     typeof deps.listarMigrationsNoSha !== "function" ||
@@ -281,7 +367,67 @@ function validarEntradaExigencia(entrada) {
     typeof deps.lerArquivoNoSha !== "function"
   )
     return "deps incompleto (exige listarMigrationsNoSha, listarFuncoesNoSha, lerArquivoNoSha)";
+  if (deps.arvoreIgual !== undefined && typeof deps.arvoreIgual !== "function")
+    return "deps.arvoreIgual inválido";
   return null;
+}
+
+async function lerJsonObjetoNoSha(lerNoSha, shaAlvo, caminho) {
+  const texto = await lerNoSha(shaAlvo, caminho);
+  if (typeof texto !== "string")
+    throw new Error(`${caminho} não lido em ${shaAlvo.slice(0, 8)}`);
+  const parsed = JSON.parse(texto);
+  if (!ehObjetoSimples(parsed))
+    throw new Error(`${caminho} inválido em ${shaAlvo.slice(0, 8)}`);
+  return parsed;
+}
+
+async function verificarConteudoMigrations({
+  base,
+  sha,
+  migSha,
+  migBase,
+  deps,
+  lerNoSha,
+}) {
+  const comuns = migSha.versoes.filter(
+    (v) =>
+      migBase.arquivoPorVersao.has(v) &&
+      migSha.arquivoPorVersao.get(v) === migBase.arquivoPorVersao.get(v),
+  );
+  if (comuns.length === 0) return [];
+  const caminhosExigidos = comuns.map(
+    (v) => `supabase/migrations/${migSha.arquivoPorVersao.get(v)}`,
+  );
+  if (typeof deps.arvoreIgual === "function") {
+    const pastaIgual = await deps.arvoreIgual(base, sha, [
+      "supabase/migrations",
+    ]);
+    if (pastaIgual === true) return [];
+    const exigidasIguais = await deps.arvoreIgual(base, sha, caminhosExigidos);
+    if (exigidasIguais === true) return [];
+    return ["conteúdo de migration exigida alterado entre base e sha"];
+  }
+  const leituras = await Promise.all(
+    caminhosExigidos.map(async (c) => ({
+      c,
+      conteudoSha: await lerNoSha(sha, c),
+      conteudoBase: await lerNoSha(base, c),
+    })),
+  );
+  const itens = [];
+  for (const { c, conteudoSha, conteudoBase } of leituras) {
+    if (typeof conteudoSha !== "string") {
+      itens.push(`migration não lida no sha: ${c}`);
+      continue;
+    }
+    if (typeof conteudoBase !== "string") {
+      itens.push(`migration não lida na base: ${c}`);
+      continue;
+    }
+    if (conteudoSha !== conteudoBase) itens.push(`migration alterada: ${c}`);
+  }
+  return itens;
 }
 
 /**
@@ -294,17 +440,77 @@ export async function exigenciaDaRelease(entrada) {
   const erroEntrada = validarEntradaExigencia(entrada);
   if (erroEntrada) return { vazia: false, itens: [erroEntrada] };
 
-  const { base, sha, canais, politica = {}, deps } = entrada;
+  const { base, sha, canais, canaisDaBase, politica, politicaDaBase, deps } =
+    entrada;
+  const cacheLeitura = new Map();
+  const lerNoSha = (shaAlvo, caminho) => {
+    const chave = `${shaAlvo}:${caminho}`;
+    if (cacheLeitura.has(chave)) return cacheLeitura.get(chave);
+    const p = Promise.resolve().then(() =>
+      deps.lerArquivoNoSha(shaAlvo, caminho),
+    );
+    cacheLeitura.set(chave, p);
+    return p;
+  };
+
   try {
-    const [listaMigSha, listaMigBase, listaFnSha, listaFnBase] =
-      await Promise.all([
-        deps.listarMigrationsNoSha(sha),
-        deps.listarMigrationsNoSha(base),
-        deps.listarFuncoesNoSha(sha),
-        deps.listarFuncoesNoSha(base),
-      ]);
-    const migrationsDaVersao = migrationsDaRelease(listaMigSha, politica);
-    const migrationsDaBase = migrationsDaRelease(listaMigBase, politica);
+    const [
+      listaMigSha,
+      listaMigBase,
+      listaFnSha,
+      listaFnBase,
+      tomlSha,
+      tomlBase,
+      politicaSha,
+      politicaBase,
+      canaisBase,
+    ] = await Promise.all([
+      deps.listarMigrationsNoSha(sha),
+      deps.listarMigrationsNoSha(base),
+      deps.listarFuncoesNoSha(sha),
+      deps.listarFuncoesNoSha(base),
+      lerNoSha(sha, "supabase/config.toml"),
+      lerNoSha(base, "supabase/config.toml"),
+      politica !== undefined
+        ? politica
+        : lerJsonObjetoNoSha(lerNoSha, sha, "scripts/frota/politica.json"),
+      politicaDaBase !== undefined
+        ? politicaDaBase
+        : lerJsonObjetoNoSha(lerNoSha, base, "scripts/frota/politica.json"),
+      canaisDaBase !== undefined
+        ? canaisDaBase
+        : lerJsonObjetoNoSha(
+            lerNoSha,
+            base,
+            "scripts/frota/canais-de-backend.json",
+          ),
+    ]);
+
+    const errCanaisBase = validarCanais(canaisBase, "canaisDaBase");
+    if (errCanaisBase) return { vazia: false, itens: [errCanaisBase] };
+
+    if (typeof tomlSha !== "string")
+      return { vazia: false, itens: ["supabase/config.toml não lido no sha"] };
+    if (typeof tomlBase !== "string")
+      return {
+        vazia: false,
+        itens: ["supabase/config.toml não lido na base"],
+      };
+
+    const migSha = mapearMigrationsDaRelease(listaMigSha, politicaSha);
+    const migBase = mapearMigrationsDaRelease(listaMigBase, politicaBase);
+
+    const itensDuplicadas = [];
+    for (const [versao, arquivos] of migSha.duplicadas) {
+      itensDuplicadas.push(
+        `migration duplicada no sha (${versao}): ${arquivos.join(", ")}`,
+      );
+    }
+    for (const [versao, arquivos] of migBase.duplicadas) {
+      itensDuplicadas.push(
+        `migration duplicada na base (${versao}): ${arquivos.join(", ")}`,
+      );
+    }
 
     const errFnSha = validarListaDeStrings(
       listaFnSha,
@@ -317,18 +523,9 @@ export async function exigenciaDaRelease(entrada) {
     );
     if (errFnBase) return { vazia: false, itens: [errFnBase] };
 
-    const tomlSha = await deps.lerArquivoNoSha(sha, "supabase/config.toml");
-    if (typeof tomlSha !== "string")
-      return { vazia: false, itens: ["supabase/config.toml não lido no sha"] };
-    const tomlBase = await deps.lerArquivoNoSha(base, "supabase/config.toml");
-    if (typeof tomlBase !== "string")
-      return {
-        vazia: false,
-        itens: ["supabase/config.toml não lido na base"],
-      };
-
-    const naoPublicadas = new Set(canais.funcoesNaoPublicadas ?? []);
-    const filtrarFuncoes = (lista) =>
+    const naoPublicadasSha = new Set(canais.funcoesNaoPublicadas ?? []);
+    const naoPublicadasBase = new Set(canaisBase.funcoesNaoPublicadas ?? []);
+    const filtrarFuncoes = (lista, naoPublicadas) =>
       [
         ...new Set(
           lista.filter(
@@ -337,36 +534,47 @@ export async function exigenciaDaRelease(entrada) {
           ),
         ),
       ].sort();
-    const fnSha = filtrarFuncoes(listaFnSha);
-    const fnBase = filtrarFuncoes(listaFnBase);
+    const fnSha = filtrarFuncoes(listaFnSha, naoPublicadasSha);
+    const fnBase = filtrarFuncoes(listaFnBase, naoPublicadasBase);
 
-    const funcoesDaVersao = new Map();
-    for (const nome of fnSha) {
-      funcoesDaVersao.set(
-        nome,
-        await arquivosEsperadosAsync(nome, (c) => deps.lerArquivoNoSha(sha, c)),
-      );
-    }
-    const funcoesDaBase = new Map();
-    for (const nome of fnBase) {
-      funcoesDaBase.set(
-        nome,
-        await arquivosEsperadosAsync(nome, (c) =>
-          deps.lerArquivoNoSha(base, c),
-        ),
-      );
-    }
+    const [pacotesSha, pacotesBase, itensConteudoMig] = await Promise.all([
+      Promise.all(
+        fnSha.map(async (nome) => [
+          nome,
+          await arquivosEsperadosAsync(nome, (c) => lerNoSha(sha, c)),
+        ]),
+      ),
+      Promise.all(
+        fnBase.map(async (nome) => [
+          nome,
+          await arquivosEsperadosAsync(nome, (c) => lerNoSha(base, c)),
+        ]),
+      ),
+      verificarConteudoMigrations({
+        base,
+        sha,
+        migSha,
+        migBase,
+        deps,
+        lerNoSha,
+      }),
+    ]);
 
-    return classificarExigencia({
+    const resultado = classificarExigencia({
       base,
       sha,
-      migrationsDaVersao,
-      migrationsDaBase,
-      funcoesDaVersao,
-      funcoesDaBase,
+      migrationsDaVersao: migSha.versoes,
+      migrationsDaBase: migBase.versoes,
+      arquivosPorVersaoSha: migSha.arquivoPorVersao,
+      arquivosPorVersaoBase: migBase.arquivoPorVersao,
+      funcoesDaVersao: new Map(pacotesSha),
+      funcoesDaBase: new Map(pacotesBase),
       verifyJwtDaVersao: verifyJwtDoConfig(tomlSha),
       verifyJwtDaBase: verifyJwtDoConfig(tomlBase),
     });
+
+    const itens = [...itensDuplicadas, ...resultado.itens, ...itensConteudoMig];
+    return { vazia: itens.length === 0, itens };
   } catch (e) {
     return {
       vazia: false,

@@ -5,14 +5,18 @@
  *
  * O QUE ESTES TESTES MEDEM (todas as dependências são dublês; nenhuma rede, CLI nem git real):
  *  - release só de front/docs/testes (migrations, config.toml e código/imports transitivos iguais): vazia === true;
- *  - mudança em supabase/migrations/ (nova ou removida): vazia === false;
- *  - mudança direta em edge function publicável (index.ts ou relativo local): vazia === false;
+ *  - mudança em supabase/migrations/ (nova, removida, renomeada, duplicada ou conteúdo alterado): vazia === false;
+ *  - mudança em rollback-manual-*.sql, _arquivadas/ ou migrationsForaDaRelease (igual em base e sha): vazia === true;
+ *  - migration saindo de politica.migrationsForaDaRelease ou function saindo de canais.funcoesNaoPublicadas entre base e sha: vazia === false;
+ *  - mudança direta em edge function publicável (index.ts, helper relativo, import adicionado/removido ou nova/removida function): vazia === false;
  *  - mudança transitiva em supabase/functions/_shared/ importado por function publicável: vazia === false;
  *  - mudança apenas em *_test.ts dentro de supabase/functions/ ou em send-order-whatsapp
  *    (não publicável segundo o contrato real de canais-de-backend.json): vazia === true;
  *  - mudança em supabase/config.toml (verify_jwt) de function publicável: vazia === false;
- *  - falha fechada (nunca lança, sempre vazia === false) quando base é null/inválida,
- *    sha é inválido, canais/deps são inválidos ou deps falha/retorna null;
+ *  - falha fechada (nunca lança, sempre vazia === false) quando base/sha/canais/politica/deps são inválidos
+ *    (inclusive Map/Date no lugar de objeto simples, valor não-string em Map de pacote, nome de function inválido),
+ *    deps falha ou arquivo obrigatório (config.toml, politica.json, canais-de-backend.json, migration) falta;
+ *  - cache de lerArquivoNoSha por execução de exigenciaDaRelease;
  *  - baseUnicaDaFrota(lojas): retorna o SHA quando todas as lojas ativas servem o mesmo SHA;
  *    retorna null em divergência, loja com 2 SHAs, loja sem SHA, SHA inválido ou lista vazia.
  */
@@ -20,6 +24,7 @@ import {
   assert,
   assertEquals,
   assertStringIncludes,
+  assertThrows,
 } from "https://deno.land/std@0.177.0/testing/asserts.ts";
 import {
   arquivosEsperados,
@@ -42,14 +47,25 @@ const OUTRO = "b".repeat(40);
 const CAF = "cafkrminfnokvgjqtkle";
 const SAVY = "gnjsrucsmjkajijrakzr";
 
-const CANAIS_REAIS = JSON.parse(
-  Deno.readTextFileSync(
-    new URL("../scripts/frota/canais-de-backend.json", import.meta.url),
-  ),
+const CANAIS_REAIS_TEXTO = Deno.readTextFileSync(
+  new URL("../scripts/frota/canais-de-backend.json", import.meta.url),
 );
+const CANAIS_REAIS = JSON.parse(CANAIS_REAIS_TEXTO);
+const POLITICA_REAL_TEXTO = Deno.readTextFileSync(
+  new URL("../scripts/frota/politica.json", import.meta.url),
+);
+const POLITICA_REAL = JSON.parse(POLITICA_REAL_TEXTO);
 
 function arvoreBasePadrao() {
   return {
+    "scripts/frota/politica.json": JSON.stringify({
+      migrationsForaDaRelease: [],
+    }),
+    "scripts/frota/canais-de-backend.json": CANAIS_REAIS_TEXTO,
+    "supabase/migrations/20261190000000_init.sql":
+      "CREATE TABLE t1 (id int);\n",
+    "supabase/migrations/20261192000000_cupons.sql":
+      "CREATE TABLE t2 (id int);\n",
     "supabase/config.toml": [
       'project_id = "cafkrminfnokvgjqtkle"',
       '[functions."criar-pagamento"]',
@@ -102,6 +118,7 @@ function criarDeps({
   ],
   arvoreBase = arvoreBasePadrao(),
   arvoreSha = arvoreBasePadrao(),
+  arvoreIgual = undefined,
 } = {}) {
   const porSha = {
     [BASE]: {
@@ -119,6 +136,7 @@ function criarDeps({
     listarMigrationsNoSha: async (s) => porSha[s]?.migrations ?? [],
     listarFuncoesNoSha: async (s) => porSha[s]?.funcoes ?? [],
     lerArquivoNoSha: (s, caminho) => porSha[s]?.arquivos?.[caminho] ?? null,
+    ...(arvoreIgual !== undefined ? { arvoreIgual } : {}),
   };
 }
 
@@ -183,7 +201,10 @@ Deno.test("diferença apenas de CRLF vs LF ou comentário/project_id no config.t
   assertEquals(r, { vazia: true, itens: [] });
 });
 
-Deno.test("mudança em supabase/migrations/ (nova ou removida) -> vazia: false", async () => {
+Deno.test("mudança em supabase/migrations/ (nova, removida, conteúdo editado, duplicada, renomeada) -> vazia: false", async () => {
+  const arvoreComNova = clonarArvore(arvoreBasePadrao());
+  arvoreComNova["supabase/migrations/20261701000000_nova.sql"] =
+    "CREATE TABLE t3 (id int);\n";
   const comNova = await exigenciaDaRelease({
     base: BASE,
     sha: SHA,
@@ -194,6 +215,7 @@ Deno.test("mudança em supabase/migrations/ (nova ou removida) -> vazia: false",
         "20261192000000_cupons.sql",
         "20261701000000_nova.sql",
       ],
+      arvoreSha: arvoreComNova,
     }),
   });
   assertEquals(comNova.vazia, false);
@@ -209,9 +231,235 @@ Deno.test("mudança em supabase/migrations/ (nova ou removida) -> vazia: false",
   });
   assertEquals(comRemovida.vazia, false);
   assert(comRemovida.itens.some((i) => i.includes("20261192000000")));
+
+  // Conteúdo editado em migration existente (sem arvoreIgual) -> vazia: false
+  const arvoreEditada = clonarArvore(arvoreBasePadrao());
+  arvoreEditada["supabase/migrations/20261192000000_cupons.sql"] =
+    "CREATE TABLE t2 (id bigint);\n";
+  const comEditada = await exigenciaDaRelease({
+    base: BASE,
+    sha: SHA,
+    canais: CANAIS_REAIS,
+    deps: criarDeps({ arvoreSha: arvoreEditada }),
+  });
+  assertEquals(comEditada.vazia, false);
+  assert(comEditada.itens.some((i) => i.includes("20261192000000_cupons.sql")));
+
+  // Conteúdo editado detectado via arvoreIgual -> vazia: false
+  const comArvoreIgualFalse = await exigenciaDaRelease({
+    base: BASE,
+    sha: SHA,
+    canais: CANAIS_REAIS,
+    deps: criarDeps({
+      arvoreIgual: async () => false,
+    }),
+  });
+  assertEquals(comArvoreIgualFalse.vazia, false);
+  assert(comArvoreIgualFalse.itens.length > 0);
+
+  // Versão duplicada (dois arquivos com o mesmo prefixo numérico) -> vazia: false
+  const comDuplicada = await exigenciaDaRelease({
+    base: BASE,
+    sha: SHA,
+    canais: CANAIS_REAIS,
+    deps: criarDeps({
+      migrationsSha: [
+        "20261190000000_init.sql",
+        "20261192000000_cupons.sql",
+        "20261192000000_cupons_v2.sql",
+      ],
+    }),
+  });
+  assertEquals(comDuplicada.vazia, false);
+  assert(comDuplicada.itens.some((i) => i.includes("20261192000000")));
+
+  // Renomeação mantendo o mesmo prefixo numérico -> vazia: false
+  const arvoreRenomeada = clonarArvore(arvoreBasePadrao());
+  arvoreRenomeada["supabase/migrations/20261192000000_cupons_renomeada.sql"] =
+    arvoreRenomeada["supabase/migrations/20261192000000_cupons.sql"];
+  const comRenomeada = await exigenciaDaRelease({
+    base: BASE,
+    sha: SHA,
+    canais: CANAIS_REAIS,
+    deps: criarDeps({
+      migrationsSha: [
+        "20261190000000_init.sql",
+        "20261192000000_cupons_renomeada.sql",
+      ],
+      arvoreSha: arvoreRenomeada,
+    }),
+  });
+  assertEquals(comRenomeada.vazia, false);
+  assert(comRenomeada.itens.some((i) => i.includes("20261192000000")));
 });
 
-Deno.test("mudança direta em edge function publicável (index.ts, helper relativo ou nova function) -> vazia: false", async () => {
+Deno.test("rollback-manual, _arquivadas e migrationsForaDaRelease editados sem mexer em exigida -> vazia: true", async () => {
+  const arvoreBase = clonarArvore(arvoreBasePadrao());
+  const arvoreSha = clonarArvore(arvoreBasePadrao());
+  arvoreBase["scripts/frota/politica.json"] = POLITICA_REAL_TEXTO;
+  arvoreSha["scripts/frota/politica.json"] = POLITICA_REAL_TEXTO;
+  arvoreBase["supabase/migrations/rollback-manual-20261192000000_cupons.sql"] =
+    "DROP TABLE t2;\n";
+  arvoreSha["supabase/migrations/rollback-manual-20261192000000_cupons.sql"] =
+    "DROP TABLE IF EXISTS t2;\n";
+  arvoreBase["supabase/migrations/20261201000000_fora.sql"] = "-- antigo\n";
+  arvoreSha["supabase/migrations/20261201000000_fora.sql"] = "-- novo\n";
+
+  const chamadasArvoreIgual = [];
+  const r = await exigenciaDaRelease({
+    base: BASE,
+    sha: SHA,
+    canais: CANAIS_REAIS,
+    politica: POLITICA_REAL,
+    deps: criarDeps({
+      migrationsBase: [
+        "20261190000000_init.sql",
+        "20261192000000_cupons.sql",
+        "20261201000000_fora.sql",
+        "rollback-manual-20261192000000_cupons.sql",
+        "_arquivadas",
+      ],
+      migrationsSha: [
+        "20261190000000_init.sql",
+        "20261192000000_cupons.sql",
+        "20261201000000_fora.sql",
+        "rollback-manual-20261192000000_cupons.sql",
+        "_arquivadas",
+      ],
+      arvoreBase,
+      arvoreSha,
+      arvoreIgual: async (_b, _s, caminhos) => {
+        chamadasArvoreIgual.push(caminhos);
+        // A pasta inteira difere (rollback/fora), mas os caminhos exatos exigidos são iguais
+        if (caminhos.length === 1 && caminhos[0] === "supabase/migrations")
+          return false;
+        return true;
+      },
+    }),
+  });
+  assertEquals(r, { vazia: true, itens: [] });
+  assertEquals(chamadasArvoreIgual, [
+    ["supabase/migrations"],
+    [
+      "supabase/migrations/20261190000000_init.sql",
+      "supabase/migrations/20261192000000_cupons.sql",
+    ],
+  ]);
+
+  // Sem arvoreIgual também não dá falso positivo para rollback-manual/_arquivadas/migrationsForaDaRelease
+  const rSemArvore = await exigenciaDaRelease({
+    base: BASE,
+    sha: SHA,
+    canais: CANAIS_REAIS,
+    politica: POLITICA_REAL,
+    deps: criarDeps({
+      migrationsBase: [
+        "20261190000000_init.sql",
+        "20261192000000_cupons.sql",
+        "20261201000000_fora.sql",
+        "rollback-manual-20261192000000_cupons.sql",
+        "_arquivadas",
+      ],
+      migrationsSha: [
+        "20261190000000_init.sql",
+        "20261192000000_cupons.sql",
+        "20261201000000_fora.sql",
+        "rollback-manual-20261192000000_cupons.sql",
+        "_arquivadas",
+      ],
+      arvoreBase,
+      arvoreSha,
+    }),
+  });
+  assertEquals(rSemArvore, { vazia: true, itens: [] });
+});
+
+Deno.test("migration saindo de migrationsForaDaRelease ou function saindo de funcoesNaoPublicadas entre base e sha -> vazia: false", async () => {
+  // Migration estava em migrationsForaDaRelease na base e passou a ser exigida no sha
+  const arvoreBaseMigFora = clonarArvore(arvoreBasePadrao());
+  arvoreBaseMigFora["scripts/frota/politica.json"] = JSON.stringify({
+    migrationsForaDaRelease: [{ versao: "20261201000000" }],
+  });
+  arvoreBaseMigFora["supabase/migrations/20261201000000_promovida.sql"] =
+    "-- sql\n";
+  const arvoreShaMigPromovida = clonarArvore(arvoreBasePadrao());
+  arvoreShaMigPromovida["scripts/frota/politica.json"] = JSON.stringify({
+    migrationsForaDaRelease: [],
+  });
+  arvoreShaMigPromovida["supabase/migrations/20261201000000_promovida.sql"] =
+    "-- sql\n";
+
+  const rMig = await exigenciaDaRelease({
+    base: BASE,
+    sha: SHA,
+    canais: CANAIS_REAIS,
+    deps: criarDeps({
+      migrationsBase: [
+        "20261190000000_init.sql",
+        "20261192000000_cupons.sql",
+        "20261201000000_promovida.sql",
+      ],
+      migrationsSha: [
+        "20261190000000_init.sql",
+        "20261192000000_cupons.sql",
+        "20261201000000_promovida.sql",
+      ],
+      arvoreBase: arvoreBaseMigFora,
+      arvoreSha: arvoreShaMigPromovida,
+    }),
+  });
+  assertEquals(rMig.vazia, false);
+  assert(rMig.itens.some((i) => i.includes("20261201000000")));
+
+  // Function estava em funcoesNaoPublicadas na base e virou publicável no sha
+  const canaisBase = {
+    ...CANAIS_REAIS,
+    funcoesNaoPublicadas: ["send-order-whatsapp", "webhook-mercadopago"],
+  };
+  const arvoreBaseFnFora = clonarArvore(arvoreBasePadrao());
+  arvoreBaseFnFora["scripts/frota/canais-de-backend.json"] =
+    JSON.stringify(canaisBase);
+
+  const rFn = await exigenciaDaRelease({
+    base: BASE,
+    sha: SHA,
+    canais: CANAIS_REAIS,
+    deps: criarDeps({
+      arvoreBase: arvoreBaseFnFora,
+    }),
+  });
+  assertEquals(rFn.vazia, false);
+  assert(rFn.itens.some((i) => i.includes("webhook-mercadopago")));
+
+  // politicaDaBase e canaisDaBase opcionais também funcionam
+  const rComParam = await exigenciaDaRelease({
+    base: BASE,
+    sha: SHA,
+    canais: CANAIS_REAIS,
+    politica: { migrationsForaDaRelease: [] },
+    politicaDaBase: { migrationsForaDaRelease: [{ versao: "20261201000000" }] },
+    canaisDaBase: canaisBase,
+    deps: criarDeps({
+      migrationsBase: [
+        "20261190000000_init.sql",
+        "20261192000000_cupons.sql",
+        "20261201000000_promovida.sql",
+      ],
+      migrationsSha: [
+        "20261190000000_init.sql",
+        "20261192000000_cupons.sql",
+        "20261201000000_promovida.sql",
+      ],
+      arvoreBase: arvoreBaseMigFora,
+      arvoreSha: arvoreShaMigPromovida,
+    }),
+  });
+  assertEquals(rComParam.vazia, false);
+  assert(rComParam.itens.some((i) => i.includes("20261201000000")));
+  assert(rComParam.itens.some((i) => i.includes("webhook-mercadopago")));
+});
+
+Deno.test("mudança direta em edge function publicável (index.ts, helper, import adicionado/removido, nova ou removida) -> vazia: false", async () => {
   const arvIndex = clonarArvore(arvoreBasePadrao());
   arvIndex["supabase/functions/webhook-mercadopago/index.ts"] =
     "export const wh = 2;\n";
@@ -236,6 +484,33 @@ Deno.test("mudança direta em edge function publicável (index.ts, helper relati
   assertEquals(rHelper.vazia, false);
   assert(rHelper.itens.some((i) => i.includes("criar-pagamento")));
 
+  // Import relativo/_shared adicionado no sha
+  const arvImportAdd = clonarArvore(arvoreBasePadrao());
+  arvImportAdd["supabase/functions/webhook-mercadopago/index.ts"] =
+    'import "../_shared/b.ts";\nexport const wh = 1;\n';
+  const rImportAdd = await exigenciaDaRelease({
+    base: BASE,
+    sha: SHA,
+    canais: CANAIS_REAIS,
+    deps: criarDeps({ arvoreSha: arvImportAdd }),
+  });
+  assertEquals(rImportAdd.vazia, false);
+  assert(rImportAdd.itens.some((i) => i.includes("webhook-mercadopago")));
+
+  // Import relativo/_shared removido no sha
+  const arvImportRem = clonarArvore(arvoreBasePadrao());
+  arvImportRem["supabase/functions/criar-pagamento/helper.ts"] =
+    "export const helper = () => 1;\n";
+  const rImportRem = await exigenciaDaRelease({
+    base: BASE,
+    sha: SHA,
+    canais: CANAIS_REAIS,
+    deps: criarDeps({ arvoreSha: arvImportRem }),
+  });
+  assertEquals(rImportRem.vazia, false);
+  assert(rImportRem.itens.some((i) => i.includes("_shared/b.ts")));
+
+  // Function nova adicionada no sha
   const arvNova = clonarArvore(arvoreBasePadrao());
   arvNova["supabase/functions/nova-funcao/index.ts"] = "export const n = 1;\n";
   const rNova = await exigenciaDaRelease({
@@ -255,6 +530,18 @@ Deno.test("mudança direta em edge function publicável (index.ts, helper relati
   });
   assertEquals(rNova.vazia, false);
   assert(rNova.itens.some((i) => i.includes("nova-funcao")));
+
+  // Function publicável removida no sha
+  const rRemovida = await exigenciaDaRelease({
+    base: BASE,
+    sha: SHA,
+    canais: CANAIS_REAIS,
+    deps: criarDeps({
+      funcoesSha: ["_shared", "criar-pagamento", "send-order-whatsapp"],
+    }),
+  });
+  assertEquals(rRemovida.vazia, false);
+  assert(rRemovida.itens.some((i) => i.includes("webhook-mercadopago")));
 });
 
 Deno.test("mudança transitiva em supabase/functions/_shared/ importado por function publicável -> vazia: false", async () => {
@@ -332,7 +619,34 @@ Deno.test("mudança em supabase/config.toml (verify_jwt) de function publicável
   assert(rOmitida.itens.some((i) => i.includes("webhook-mercadopago")));
 });
 
-Deno.test("falha fechada: base null/inválida, sha inválido, canais/deps inválidos ou erro de leitura -> vazia: false", async () => {
+Deno.test("cache local em exigenciaDaRelease lê cada arquivo do SHA uma única vez", async () => {
+  const leituras = new Map();
+  // criar-pagamento importa _shared/a.ts e helper.ts; webhook-mercadopago também importa _shared/a.ts
+  const arvore = arvoreBasePadrao();
+  arvore["supabase/functions/webhook-mercadopago/index.ts"] =
+    'import "../_shared/a.ts";\nexport const wh = 1;\n';
+  const depsShared = {
+    ...criarDeps({ arvoreBase: arvore, arvoreSha: arvore }),
+    lerArquivoNoSha: (s, caminho) => {
+      const k = `${s}:${caminho}`;
+      leituras.set(k, (leituras.get(k) ?? 0) + 1);
+      return arvore[caminho] ?? null;
+    },
+  };
+  const r = await exigenciaDaRelease({
+    base: BASE,
+    sha: SHA,
+    canais: CANAIS_REAIS,
+    deps: depsShared,
+  });
+  assertEquals(r, { vazia: true, itens: [] });
+  assertEquals(leituras.get(`${SHA}:supabase/functions/_shared/a.ts`), 1);
+  assertEquals(leituras.get(`${SHA}:supabase/functions/_shared/sub/c.ts`), 1);
+  assertEquals(leituras.get(`${BASE}:supabase/config.toml`), 1);
+  assertEquals(leituras.get(`${SHA}:supabase/config.toml`), 1);
+});
+
+Deno.test("falha fechada: entradas tortas (Map, Date, política/canais inválidos), config.toml ausente, migration ilegível ou erro de leitura -> vazia: false", async () => {
   for (const baseRuim of [null, undefined, "", "abc", "A".repeat(40), 123]) {
     const r = await exigenciaDaRelease({
       base: baseRuim,
@@ -350,10 +664,39 @@ Deno.test("falha fechada: base null/inválida, sha inválido, canais/deps invál
     {},
     { base: BASE, sha: "invalido", canais: CANAIS_REAIS, deps: criarDeps() },
     { base: BASE, sha: SHA, canais: null, deps: criarDeps() },
+    { base: BASE, sha: SHA, canais: new Map(), deps: criarDeps() },
     {
       base: BASE,
       sha: SHA,
       canais: { funcoesNaoPublicadas: "nao-lista" },
+      deps: criarDeps(),
+    },
+    {
+      base: BASE,
+      sha: SHA,
+      canais: CANAIS_REAIS,
+      politica: new Map(),
+      deps: criarDeps(),
+    },
+    {
+      base: BASE,
+      sha: SHA,
+      canais: CANAIS_REAIS,
+      politica: "invalida",
+      deps: criarDeps(),
+    },
+    {
+      base: BASE,
+      sha: SHA,
+      canais: CANAIS_REAIS,
+      politicaDaBase: new Date(),
+      deps: criarDeps(),
+    },
+    {
+      base: BASE,
+      sha: SHA,
+      canais: CANAIS_REAIS,
+      canaisDaBase: new Map(),
       deps: criarDeps(),
     },
     { base: BASE, sha: SHA, canais: CANAIS_REAIS, deps: null },
@@ -405,17 +748,61 @@ Deno.test("falha fechada: base null/inválida, sha inválido, canais/deps invál
   assertEquals(rLerErro.vazia, false);
   assertStringIncludes(rLerErro.itens[0], "blob ilegível");
 
-  // supabase/config.toml ausente (null) na base -> falha fechada
+  // supabase/config.toml ausente na base ou no sha -> falha fechada
   const arvoreSemToml = clonarArvore(arvoreBasePadrao());
   arvoreSemToml["supabase/config.toml"] = undefined;
-  const rSemToml = await exigenciaDaRelease({
+  const rSemTomlBase = await exigenciaDaRelease({
     base: BASE,
     sha: SHA,
     canais: CANAIS_REAIS,
     deps: criarDeps({ arvoreBase: arvoreSemToml }),
   });
-  assertEquals(rSemToml.vazia, false);
-  assert(rSemToml.itens.some((i) => i.includes("config.toml")));
+  assertEquals(rSemTomlBase.vazia, false);
+  assert(rSemTomlBase.itens.some((i) => i.includes("config.toml")));
+
+  const rSemTomlSha = await exigenciaDaRelease({
+    base: BASE,
+    sha: SHA,
+    canais: CANAIS_REAIS,
+    deps: criarDeps({ arvoreSha: arvoreSemToml }),
+  });
+  assertEquals(rSemTomlSha.vazia, false);
+  assert(rSemTomlSha.itens.some((i) => i.includes("config.toml")));
+
+  // politica.json ou canais-de-backend.json ausentes ou inválidos na base -> falha fechada
+  const arvoreSemPoliticaBase = clonarArvore(arvoreBasePadrao());
+  arvoreSemPoliticaBase["scripts/frota/politica.json"] = "{json quebrado";
+  const rPolBaseRuim = await exigenciaDaRelease({
+    base: BASE,
+    sha: SHA,
+    canais: CANAIS_REAIS,
+    deps: criarDeps({ arvoreBase: arvoreSemPoliticaBase }),
+  });
+  assertEquals(rPolBaseRuim.vazia, false);
+
+  const arvoreSemCanaisBase = clonarArvore(arvoreBasePadrao());
+  arvoreSemCanaisBase["scripts/frota/canais-de-backend.json"] = undefined;
+  const rCanaisBaseRuim = await exigenciaDaRelease({
+    base: BASE,
+    sha: SHA,
+    canais: CANAIS_REAIS,
+    deps: criarDeps({ arvoreBase: arvoreSemCanaisBase }),
+  });
+  assertEquals(rCanaisBaseRuim.vazia, false);
+
+  // Migration exigida sem conteúdo legível (sem arvoreIgual) -> falha fechada
+  const arvoreSemSql = clonarArvore(arvoreBasePadrao());
+  arvoreSemSql["supabase/migrations/20261192000000_cupons.sql"] = undefined;
+  const rSqlAusente = await exigenciaDaRelease({
+    base: BASE,
+    sha: SHA,
+    canais: CANAIS_REAIS,
+    deps: criarDeps({ arvoreSha: arvoreSemSql }),
+  });
+  assertEquals(rSqlAusente.vazia, false);
+  assert(
+    rSqlAusente.itens.some((i) => i.includes("20261192000000_cupons.sql")),
+  );
 
   // Import relativo quebrado (null) no sha -> falha fechada
   const arvoreImportQuebrado = clonarArvore(arvoreBasePadrao());
@@ -471,13 +858,14 @@ Deno.test("baseUnicaDaFrota: 1 SHA igual -> retorna SHA; divergência, sem SHA, 
   );
   assertEquals(baseUnicaDaFrota([{ ref: CAF }]), null);
 
-  // SHA inválido
+  // SHA inválido e elemento não-objeto-simples
   assertEquals(baseUnicaDaFrota([{ ref: CAF, shasServidos: ["abc"] }]), null);
   assertEquals(
     baseUnicaDaFrota([{ ref: CAF, shasServidos: ["A".repeat(40)] }]),
     null,
   );
   assertEquals(baseUnicaDaFrota([{ ref: CAF, shasServidos: [null] }]), null);
+  assertEquals(baseUnicaDaFrota([new Map()]), null);
 
   // Lista vazia ou inválida
   assertEquals(baseUnicaDaFrota([]), null);
@@ -485,10 +873,11 @@ Deno.test("baseUnicaDaFrota: 1 SHA igual -> retorna SHA; divergência, sem SHA, 
   assertEquals(baseUnicaDaFrota(undefined), null);
 });
 
-// ------------------------------------------------------------------ helpers puros e paridade com publicar-release.mjs
+// ------------------------------------------------------------------ helpers puros, entradas tortas e paridade com publicar-release.mjs
 
-Deno.test("classificarExigencia falha fechada em entradas tortas e concorda com helpers do portão", () => {
+Deno.test("classificarExigencia falha fechada em entradas tortas (Map, pacote com undefined/123, nome inválido) e concorda com o portão", () => {
   assertEquals(classificarExigencia(null).vazia, false);
+  assertEquals(classificarExigencia(new Map()).vazia, false);
   assertEquals(
     classificarExigencia({
       base: null,
@@ -515,16 +904,74 @@ Deno.test("classificarExigencia falha fechada em entradas tortas e concorda com 
     }).vazia,
     false,
   );
+  // Map no lugar de objeto simples em verifyJwt
+  assertEquals(
+    classificarExigencia({
+      base: BASE,
+      sha: SHA,
+      migrationsDaVersao: [],
+      migrationsDaBase: [],
+      funcoesDaVersao: new Map(),
+      funcoesDaBase: new Map(),
+      verifyJwtDaVersao: new Map(),
+      verifyJwtDaBase: {},
+    }).vazia,
+    false,
+  );
 
-  const toml =
-    '[functions."criar-pagamento"]\nverify_jwt = true\n[functions.webhook-mercadopago]\nverify_jwt = false\n';
-  assertEquals(verifyJwtDoConfig(toml), verifyJwtDoConfigPortao(toml));
+  // Valor undefined ou numérico dentro do Map do pacote -> falha fechada!
+  for (const valorRuim of [undefined, null, 123, {}]) {
+    const pkgRuim = new Map([
+      ["supabase/functions/criar-pagamento/index.ts", valorRuim],
+    ]);
+    const r = classificarExigencia({
+      base: BASE,
+      sha: SHA,
+      migrationsDaVersao: [],
+      migrationsDaBase: [],
+      funcoesDaVersao: new Map([["criar-pagamento", pkgRuim]]),
+      funcoesDaBase: new Map([["criar-pagamento", pkgRuim]]),
+      verifyJwtDaVersao: {},
+      verifyJwtDaBase: {},
+    });
+    assertEquals(
+      r.vazia,
+      false,
+      `valor ${String(valorRuim)} no Map do pacote deveria bloquear`,
+    );
+  }
 
+  // Chave inválida no Map de funções -> falha fechada!
+  const pkgValido = new Map([
+    ["supabase/functions/criar-pagamento/index.ts", "x"],
+  ]);
+  assertEquals(
+    classificarExigencia({
+      base: BASE,
+      sha: SHA,
+      migrationsDaVersao: [],
+      migrationsDaBase: [],
+      funcoesDaVersao: new Map([["../invalida", pkgValido]]),
+      funcoesDaBase: new Map([["../invalida", pkgValido]]),
+      verifyJwtDaVersao: {},
+      verifyJwtDaBase: {},
+    }).vazia,
+    false,
+  );
+
+  // migrationsDaRelease(lista, null) lança "politica inválida"
   const listaMig = [
     "20261190000000_a.sql",
     "20261201000000_fora.sql",
     "rollback-manual-20261190000000_a.sql",
   ];
+  assertThrows(() => migrationsDaRelease(listaMig, null));
+  assertThrows(() => migrationsDaRelease(listaMig, []));
+
+  const toml =
+    '[functions."criar-pagamento"]\nverify_jwt = true\n[functions.webhook-mercadopago]\nverify_jwt = false\n';
+  assertEquals(verifyJwtDoConfig(toml), verifyJwtDoConfigPortao(toml));
+
   const pol = { migrationsForaDaRelease: [{ versao: "20261201000000" }] };
   assertEquals(
     migrationsDaRelease(listaMig, pol),
