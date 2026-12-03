@@ -1021,9 +1021,11 @@ export const AdminBannersView = memo(function AdminBannersView({
   const [perguntandoDescarte, setPerguntandoDescarte] = useState(false);
   const perguntaDeDescarteRef = useRef<HTMLDivElement>(null);
   const camposPendentes = useRef(new Set<string>());
+  const [temRascunhoPendente, setTemRascunhoPendente] = useState(false);
   const informarRascunho = useCallback((campo: string, pendente: boolean) => {
     if (pendente) camposPendentes.current.add(campo);
     else camposPendentes.current.delete(campo);
+    setTemRascunhoPendente(camposPendentes.current.size > 0);
   }, []);
   // O que se digita/escolhe na tela da IA entra na mesma conta do editor.
   const informarTelaDaIa = useCallback(
@@ -1673,6 +1675,8 @@ export const AdminBannersView = memo(function AdminBannersView({
   useEffect(() => {
     if (!active) {
       geracaoDoEditor.current += 1;
+      camposPendentes.current.clear();
+      setTemRascunhoPendente(false);
       setIsDialogOpen(false);
       setPerguntandoDescarte(false);
       setShowHelpModal(false);
@@ -1839,11 +1843,15 @@ export const AdminBannersView = memo(function AdminBannersView({
     };
   }, [formData.imageUrl]);
 
+  const onSetDirtyRef = useRef(onSetDirty);
+  useLayoutEffect(() => {
+    onSetDirtyRef.current = onSetDirty;
+  });
+
   // Controlar estado dirty do formulário para evitar descarte involuntário
   useEffect(() => {
-    if (!onSetDirty) return;
     if (!isDialogOpen) {
-      onSetDirty(false);
+      onSetDirtyRef.current?.(false);
       return;
     }
 
@@ -1857,8 +1865,10 @@ export const AdminBannersView = memo(function AdminBannersView({
       ...defaultBannerFor(defaultPosition, defaultOrder),
     };
 
-    onSetDirty(
-      edicaoPendenteAposSalvar || isBannerFormDirty(formData, initial),
+    onSetDirtyRef.current?.(
+      temRascunhoPendente ||
+        edicaoPendenteAposSalvar ||
+        isBannerFormDirty(formData, initial),
     );
   }, [
     isDialogOpen,
@@ -1866,9 +1876,11 @@ export const AdminBannersView = memo(function AdminBannersView({
     editingBanner,
     banners,
     selectedTab,
-    onSetDirty,
     edicaoPendenteAposSalvar,
+    temRascunhoPendente,
   ]);
+
+  useEffect(() => () => onSetDirtyRef.current?.(false), []);
 
   // State to manage draft recovery
   const [draftToRecover, setDraftToRecover] = useState<RascunhoDoBanner | null>(
@@ -1971,6 +1983,8 @@ export const AdminBannersView = memo(function AdminBannersView({
 
   const handleOpenDialog = (banner?: Banner) => {
     geracaoDoEditor.current += 1;
+    camposPendentes.current.clear();
+    setTemRascunhoPendente(false);
     imagemEnviadaNaoSalvaRef.current = null;
     imagemDesktopEnviadaNaoSalvaRef.current = null;
     setCampoDeImagem("imageUrl");
@@ -2089,6 +2103,8 @@ export const AdminBannersView = memo(function AdminBannersView({
       // falha ele segue aberto com o toast de erro e o lojista decide.
       if (isSubmittingRef.current) return;
       efetuouFechamentoRef.current = true;
+      camposPendentes.current.clear();
+      setTemRascunhoPendente(false);
       setPerguntandoDescarte(false);
       geracaoDoEditor.current += 1;
       setUploading(false);
@@ -2600,6 +2616,8 @@ export const AdminBannersView = memo(function AdminBannersView({
       }
       isSavedRef.current = true;
       geracaoDoEditor.current += 1;
+      camposPendentes.current.clear();
+      setTemRascunhoPendente(false);
       setEdicaoPendenteAposSalvar(false);
       // Depois de o banner estar salvo: apagar o rascunho nunca vira "erro ao
       // salvar" (o armazenamento pode estar bloqueado).
