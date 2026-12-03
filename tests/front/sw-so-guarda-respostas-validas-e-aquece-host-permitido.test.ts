@@ -255,7 +255,7 @@ describe("aquecimento — só hosts permitidos e respostas 200 entram no cache",
         expect(fetchMock).toHaveBeenCalledExactlyOnceWith(url, {
           mode: "cors",
           credentials: "omit",
-          headers: { Accept: "image/avif,image/webp,*/*;q=0.8" },
+          headers: { Accept: "image/webp,*/*;q=0.8" },
         });
       } else {
         expect(fetchMock).toHaveBeenCalledExactlyOnceWith(url);
@@ -279,7 +279,7 @@ describe("aquecimento — só hosts permitidos e respostas 200 entram no cache",
         expect(fetchMock).toHaveBeenCalledExactlyOnceWith(url, {
           mode: "cors",
           credentials: "omit",
-          headers: { Accept: "image/avif,image/webp,*/*;q=0.8" },
+          headers: { Accept: "image/webp,*/*;q=0.8" },
         });
       } else {
         expect(fetchMock).toHaveBeenCalledExactlyOnceWith(url);

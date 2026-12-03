@@ -70,7 +70,9 @@ const CACHE_NAME = `app-cache-${getVersion()}`;
 const IMAGE_CACHE_NAME = "supabase-images-cache";
 const MAX_IMAGE_ENTRIES = 100;
 const MAX_HTML_ENTRIES = 30;
-const ACCEPT_IMAGEM = "image/avif,image/webp,*/*;q=0.8";
+// Sem `image/avif`: iOS/Safari < 16 (também suportado em `sinalComPrazo`) não
+// decodifica AVIF; WebP é suportado pelo imgproxy do Supabase e desde iOS 14.
+const ACCEPT_IMAGEM = "image/webp,*/*;q=0.8";
 const PARAMETROS_EFEMEROS_DE_CAMPANHA: ReadonlySet<string> = new Set([
   "fbclid",
   "gclid",
@@ -193,10 +195,14 @@ function ehPagina(caminho: string): boolean {
  * pode encontrar uma cópia de versão anterior enquanto ela ainda existe). */
 function matchPreferindoAtual(
   alvo: Request | string,
+  opcoes?: CacheQueryOptions,
 ): Promise<Response | undefined> {
   return caches
-    .match(alvo, { cacheName: CACHE_NAME })
-    .then((atual) => atual ?? caches.match(alvo));
+    .match(alvo, { ...opcoes, cacheName: CACHE_NAME })
+    .then(
+      (atual) =>
+        atual ?? (opcoes ? caches.match(alvo, opcoes) : caches.match(alvo)),
+    );
 }
 
 function ehParametroEfemero(
@@ -219,26 +225,31 @@ function ehParametroEfemero(
 /**
  * Normaliza a chave de cache de navegação removendo apenas parâmetros efêmeros
  * de campanha (`utm_*`, `fbclid`, `gclid`, `igshid`, `mc_cid`, `mc_eid`) e
- * `source=pwa` na raiz `"/"`. Parâmetros funcionais (`category`, `id`, `origem`,
- * etc.) permanecem intactos; o `fetch(event.request)` continua usando o pedido
- * original para preservar a contagem de visitas/origem no porteiro.
+ * `source=pwa` na raiz `"/"`, e retornando SEMPRE `new Request(url.href)` sem
+ * cabeçalhos (como `Save-Data` ou `Sec-Fetch-*`) para alinhar com o `/`
+ * guardado no `install` sob `Vary: host, sec-fetch-dest, sec-fetch-mode,
+ * save-data` do porteiro. Parâmetros funcionais (`category`, `id`, `origem`,
+ * etc.) permanecem intactos; o `fetch(event.request)` e
+ * `completarOAppEmSegundoPlano(event)` continuam usando o pedido original.
  */
 function chaveDeNavegacao(request: Request): Request {
   try {
     const url = new URL(request.url);
-    if (!url.search) return request;
-    const filtrados = new URLSearchParams();
-    let alterou = false;
-    for (const [nome, valor] of url.searchParams.entries()) {
-      if (ehParametroEfemero(url.pathname, nome, valor)) {
-        alterou = true;
-      } else {
-        filtrados.append(nome, valor);
+    if (url.search) {
+      const filtrados = new URLSearchParams();
+      let alterou = false;
+      for (const [nome, valor] of url.searchParams.entries()) {
+        if (ehParametroEfemero(url.pathname, nome, valor)) {
+          alterou = true;
+        } else {
+          filtrados.append(nome, valor);
+        }
+      }
+      if (alterou) {
+        const novaBusca = filtrados.toString();
+        url.search = novaBusca ? `?${novaBusca}` : "";
       }
     }
-    if (!alterou) return request;
-    const novaBusca = filtrados.toString();
-    url.search = novaBusca ? `?${novaBusca}` : "";
     return new Request(url.href);
   } catch {
     return request;
@@ -852,13 +863,17 @@ async function paginaGuardadaParaNavegacao(
   request: Request,
 ): Promise<Response | null> {
   const chave = chaveDeNavegacao(request);
-  const exata = await matchPreferindoAtual(chave);
+  const exata = await matchPreferindoAtual(chave, { ignoreVary: true });
   if (exata) return exata;
   const indice =
-    (await caches.match("/index.html", { cacheName: CACHE_NAME })) ??
-    (await caches.match("/index.html"));
+    (await caches.match("/index.html", {
+      cacheName: CACHE_NAME,
+      ignoreVary: true,
+    })) ??
+    (await caches.match("/index.html")) ??
+    (await caches.match("/index.html", { ignoreVary: true }));
   if (indice && (await respostaTemFichaDaLoja(indice))) return indice;
-  const raiz = await matchPreferindoAtual("/");
+  const raiz = await matchPreferindoAtual("/", { ignoreVary: true });
   if (raiz && (await respostaTemFichaDaLoja(raiz))) return raiz;
   return null;
 }
@@ -1046,10 +1061,12 @@ sw.addEventListener("fetch", (event: any) => {
   if (event.request.mode === "navigate") {
     completarOAppEmSegundoPlano(event);
     const chaveNav = chaveDeNavegacao(event.request);
-    // A busca global pode achar uma versão antiga antes da ativa.
+    // A busca global pode achar uma versão antiga antes da ativa; `ignoreVary`
+    // garante HIT também sobre entradas legadas gravadas com `Save-Data: on`
+    // ou `Sec-Fetch-*` sob `Vary` do porteiro (Cache Storage já é por origem).
     const paginaExata = caches
-      .match(chaveNav, { cacheName: CACHE_NAME })
-      .then((atual) => atual ?? caches.match(chaveNav));
+      .match(chaveNav, { cacheName: CACHE_NAME, ignoreVary: true })
+      .then((atual) => atual ?? caches.match(chaveNav, { ignoreVary: true }));
     event.respondWith(
       paginaExata.then((cached) => {
         if (cached) {
@@ -1072,11 +1089,11 @@ sw.addEventListener("fetch", (event: any) => {
                         const cache = await caches.open(nome);
                         if (chaveNav.url !== event.request.url) {
                           await Promise.allSettled([
-                            cache.delete(chaveNav),
-                            cache.delete(event.request),
+                            cache.delete(chaveNav, { ignoreVary: true }),
+                            cache.delete(event.request, { ignoreVary: true }),
                           ]);
                         } else {
-                          await cache.delete(chaveNav);
+                          await cache.delete(chaveNav, { ignoreVary: true });
                         }
                       }),
                     );
@@ -1102,7 +1119,9 @@ sw.addEventListener("fetch", (event: any) => {
                         if (!pode) return;
                         return caches.open(CACHE_NAME).then(async (cache) => {
                           await cache.put(chaveNav, copy);
-                          await limparHtmlAntigoDoCache(cache);
+                          if (!ehRotaHtmlProtegida(chaveNav)) {
+                            await limparHtmlAntigoDoCache(cache);
+                          }
                         });
                       })
                       .catch((err) =>
@@ -1155,7 +1174,9 @@ sw.addEventListener("fetch", (event: any) => {
                   if (!pode) return;
                   return caches.open(CACHE_NAME).then(async (cache) => {
                     await cache.put(chaveNav, copy);
-                    await limparHtmlAntigoDoCache(cache);
+                    if (!ehRotaHtmlProtegida(chaveNav)) {
+                      await limparHtmlAntigoDoCache(cache);
+                    }
                   });
                 })
                 .catch((err) =>
@@ -1218,48 +1239,55 @@ sw.addEventListener("fetch", (event: any) => {
 
     event.respondWith(
       caches.open(IMAGE_CACHE_NAME).then((cache) => {
-        return cache.match(event.request).then((cachedResponse) => {
-          if (
-            cachedResponse &&
-            (networkQuality === "slow" || networkQuality === "offline")
-          ) {
-            return cachedResponse;
-          }
-          let gravacaoEmSegundoPlano: Promise<unknown> | undefined;
-          const fetchPromise = buscarFotoDoStorage(event.request)
-            .then((networkResponse) => {
-              if (networkResponse?.status === 200) {
-                const responseToCache = networkResponse.clone();
-                // O .catch do fetchPromise (abaixo) não cobre este put: ele é
-                // promessa separada para não atrasar a entrega da imagem, mas
-                // segue presa ao `waitUntil` abaixo junto com a limpeza.
-                gravacaoEmSegundoPlano = cache
-                  .put(event.request, responseToCache)
-                  .catch((err: unknown) =>
-                    console.warn("[SW] Failed to cache Supabase image:", err),
-                  )
-                  .then(() => cleanOldImageCache(cache));
-              }
-              return networkResponse;
-            })
-            .catch((err) => {
-              console.warn("[SW] Supabase image fetch failed:", err);
-              if (cachedResponse) return cachedResponse;
-              throw err;
-            });
-          // No miss com erro de rede, `fetchPromise` relança para o `respondWith`
-          // propagar ao navegador; o `waitUntil` engole a rejeição para nunca
-          // gerar `unhandledRejection` dentro do SW.
-          const trabalhoEmSegundoPlano = fetchPromise
-            .then(() => gravacaoEmSegundoPlano)
-            .catch(() => {});
-          try {
-            event.waitUntil?.(trabalhoEmSegundoPlano);
-          } catch {
-            // A atualização segue mesmo sem prolongar a vida do SW.
-          }
-          return cachedResponse || fetchPromise;
-        });
+        // Gaveta contém apenas arquivos públicos do Storage sem Authorization
+        // neste aparelho: `ignoreVary` evita MISS sob `Vary: Accept` entre
+        // `WARM_CACHE` e o header `Accept` próprio de cada navegador em `<img>`,
+        // e gravar sob `new Request(url)` (headers vazios) sobrescreve sem duplicar.
+        const chaveFoto = new Request(event.request.url);
+        return cache
+          .match(chaveFoto, { ignoreVary: true })
+          .then((cachedResponse) => {
+            if (
+              cachedResponse &&
+              (networkQuality === "slow" || networkQuality === "offline")
+            ) {
+              return cachedResponse;
+            }
+            let gravacaoEmSegundoPlano: Promise<unknown> | undefined;
+            const fetchPromise = buscarFotoDoStorage(event.request)
+              .then((networkResponse) => {
+                if (networkResponse?.status === 200) {
+                  const responseToCache = networkResponse.clone();
+                  // O .catch do fetchPromise (abaixo) não cobre este put: ele é
+                  // promessa separada para não atrasar a entrega da imagem, mas
+                  // segue presa ao `waitUntil` abaixo junto com a limpeza.
+                  gravacaoEmSegundoPlano = cache
+                    .put(chaveFoto, responseToCache)
+                    .catch((err: unknown) =>
+                      console.warn("[SW] Failed to cache Supabase image:", err),
+                    )
+                    .then(() => cleanOldImageCache(cache));
+                }
+                return networkResponse;
+              })
+              .catch((err) => {
+                console.warn("[SW] Supabase image fetch failed:", err);
+                if (cachedResponse) return cachedResponse;
+                throw err;
+              });
+            // No miss com erro de rede, `fetchPromise` relança para o `respondWith`
+            // propagar ao navegador; o `waitUntil` engole a rejeição para nunca
+            // gerar `unhandledRejection` dentro do SW.
+            const trabalhoEmSegundoPlano = fetchPromise
+              .then(() => gravacaoEmSegundoPlano)
+              .catch(() => {});
+            try {
+              event.waitUntil?.(trabalhoEmSegundoPlano);
+            } catch {
+              // A atualização segue mesmo sem prolongar a vida do SW.
+            }
+            return cachedResponse || fetchPromise;
+          });
       }),
     );
     return;
@@ -1457,10 +1485,9 @@ sw.addEventListener("message", (event: any) => {
           }
         : undefined;
       const targetCache = isSupabase ? imgCache : appCache;
-      const chaveCache = opcoesSupabase
-        ? new Request(url, opcoesSupabase)
-        : url;
-      const existing = await targetCache.match(chaveCache);
+      const existing = isSupabase
+        ? await targetCache.match(url, { ignoreVary: true })
+        : await targetCache.match(url);
       if (existing) return;
 
       const res = opcoesSupabase
@@ -1471,7 +1498,7 @@ sw.addEventListener("message", (event: any) => {
           console.warn("[SW] Página aquecida não guardada:", url);
           return;
         }
-        await targetCache.put(chaveCache, res);
+        await targetCache.put(url, res);
         if (isSupabase) {
           await cleanOldImageCache(imgCache);
         }

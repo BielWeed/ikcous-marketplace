@@ -179,7 +179,7 @@ describe("service worker — aquecimento do cache (WARM_CACHE)", () => {
         expect(sw.fetchMock).toHaveBeenCalledExactlyOnceWith(url, {
           mode: "cors",
           credentials: "omit",
-          headers: { Accept: "image/avif,image/webp,*/*;q=0.8" },
+          headers: { Accept: "image/webp,*/*;q=0.8" },
         });
         expect(sw.gravacoes).toEqual([{ nome: CACHE_IMAGENS, url }]);
       },

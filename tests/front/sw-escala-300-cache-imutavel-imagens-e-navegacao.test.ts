@@ -24,7 +24,10 @@ const CACHE_ANTIGO = "app-cache-2.9.9";
 const CACHE_IMAGENS = "supabase-images-cache";
 const SUPA = "https://exemplo.supabase.co";
 const FOTO_RENDER = `${SUPA}/storage/v1/render/image/public/products/bolsa.jpg?width=320&quality=75`;
-const ACCEPT_IMAGEM = "image/avif,image/webp,*/*;q=0.8";
+const ACCEPT_IMAGEM = "image/webp,*/*;q=0.8";
+const ACCEPT_CHROME_IMG =
+  "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8";
+const VARY_PORTEIRO = "host, sec-fetch-dest, sec-fetch-mode, save-data";
 
 class RespostaBasica extends Response {
   override get type(): ResponseType {
@@ -37,10 +40,14 @@ class RespostaBasica extends Response {
   }
 }
 
-function respostaCors(corpo: string, status = 200): Response {
+function respostaCors(
+  corpo: string,
+  status = 200,
+  cabecalhosExtras?: Record<string, string>,
+): Response {
   const r = new Response(corpo, {
     status,
-    headers: { "content-type": "image/webp" },
+    headers: { "content-type": "image/webp", ...cabecalhosExtras },
   });
   Object.defineProperty(r, "type", { value: "cors" });
   const clonar = r.clone.bind(r);
@@ -54,7 +61,11 @@ function respostaCors(corpo: string, status = 200): Response {
   return r;
 }
 
-function html(corpo: string, comFicha = true): Response {
+function html(
+  corpo: string,
+  comFicha = true,
+  cabecalhosExtras?: Record<string, string>,
+): Response {
   const head = comFicha
     ? '<script type="application/json" id="ikcous-loja">{}</script>'
     : "";
@@ -62,7 +73,10 @@ function html(corpo: string, comFicha = true): Response {
     `<!doctype html><html><head>${head}</head><body>${corpo}</body></html>`,
     {
       status: 200,
-      headers: { "content-type": "text/html; charset=utf-8" },
+      headers: {
+        "content-type": "text/html; charset=utf-8",
+        ...cabecalhosExtras,
+      },
     },
   );
 }
@@ -102,8 +116,35 @@ async function proximoTurno() {
 
 type EntradaCache = { req: Request; res: Response };
 
+/**
+ * Simula a correspondência de `Vary` da spec W3C do Cache Storage:
+ * sem `ignoreVary: true`, cada cabeçalho listado em `Vary` da resposta guardada
+ * tem de bater entre o Request de consulta e o Request guardado.
+ */
+function casaComVary(
+  consulta: Request,
+  guardado: EntradaCache,
+  ignoreVary?: boolean,
+): boolean {
+  if (ignoreVary) return true;
+  const vary = guardado.res.headers.get("vary");
+  if (!vary) return true;
+  for (const campo of vary.split(",")) {
+    const nome = campo.trim().toLowerCase();
+    if (!nome) continue;
+    if (nome === "*") return false;
+    if (
+      (consulta.headers.get(nome) ?? null) !==
+      (guardado.req.headers.get(nome) ?? null)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function criarCaches() {
-  const gavetas = new Map<string, Map<string, EntradaCache>>();
+  const gavetas = new Map<string, EntradaCache[]>();
   const chamadasKeys = new Map<string, number>();
   const chamadasDelete: Array<{ nome: string; url: string }> = [];
   const chaveUrl = (chave: Chave) =>
@@ -114,7 +155,7 @@ function criarCaches() {
   const gaveta = (nome: string) => {
     let g = gavetas.get(nome);
     if (!g) {
-      g = new Map();
+      g = [];
       gavetas.set(nome, g);
     }
     return g;
@@ -127,14 +168,56 @@ function criarCaches() {
     | ((nome: string, url: string) => Promise<boolean> | undefined)
     | null = null;
 
+  const buscarNaLista = (
+    lista: EntradaCache[] | undefined,
+    chave: Chave,
+    ignoreVary?: boolean,
+  ): EntradaCache | undefined => {
+    if (!lista) return undefined;
+    const req = paraRequest(chave);
+    const url = chaveUrl(req);
+    return lista.find(
+      (e) => chaveUrl(e.req) === url && casaComVary(req, e, ignoreVary),
+    );
+  };
+
+  const gravarNaLista = (
+    nome: string,
+    chave: Chave,
+    resposta: Response,
+  ): void => {
+    const req = paraRequest(chave);
+    const url = chaveUrl(req);
+    const restantes = gaveta(nome).filter(
+      (e) => !(chaveUrl(e.req) === url && casaComVary(req, e, false)),
+    );
+    // Spec W3C Cache.put: substitui apenas entradas que casam com `Vary`;
+    // se `Vary` divergir, cria uma segunda entrada duplicada.
+    restantes.push({ req, res: resposta.clone() });
+    gavetas.set(nome, restantes);
+  };
+
+  const removerDaLista = (
+    nome: string,
+    chave: Chave,
+    ignoreVary?: boolean,
+  ): boolean => {
+    const req = paraRequest(chave);
+    const url = chaveUrl(req);
+    const lista = gaveta(nome);
+    const restantes = lista.filter(
+      (e) => !(chaveUrl(e.req) === url && casaComVary(req, e, ignoreVary)),
+    );
+    gavetas.set(nome, restantes);
+    return restantes.length < lista.length;
+  };
+
   const cachesFalso = {
     open: vi.fn(async (nome: string) => ({
-      match: async (chave: Chave) =>
-        gaveta(nome).get(chaveUrl(chave))?.res.clone(),
+      match: async (chave: Chave, opcoes?: { ignoreVary?: boolean }) =>
+        buscarNaLista(gaveta(nome), chave, opcoes?.ignoreVary)?.res.clone(),
       put: async (chave: Chave, resposta: Response) => {
-        const req = paraRequest(chave);
-        const url = chaveUrl(req);
-        gaveta(nome).set(url, { req, res: resposta.clone() });
+        gravarNaLista(nome, chave, resposta);
       },
       keys: async () => {
         chamadasKeys.set(nome, (chamadasKeys.get(nome) ?? 0) + 1);
@@ -145,32 +228,41 @@ function criarCaches() {
             if (lista) return lista;
           }
         }
-        return [...gaveta(nome).values()].map((e) => e.req);
+        return gaveta(nome).map((e) => e.req);
       },
-      delete: async (chave: Chave) => {
+      delete: async (chave: Chave, opcoes?: { ignoreVary?: boolean }) => {
         const url = chaveUrl(chave);
         chamadasDelete.push({ nome, url });
         if (interceptarDelete) {
           const custom = interceptarDelete(nome, url);
           if (custom) {
             const apagou = await custom;
-            if (apagou) gaveta(nome).delete(url);
+            if (apagou) removerDaLista(nome, chave, opcoes?.ignoreVary);
             return apagou;
           }
         }
-        return gaveta(nome).delete(url);
+        return removerDaLista(nome, chave, opcoes?.ignoreVary);
       },
     })),
-    match: vi.fn(async (chave: Chave, opcoes?: { cacheName?: string }) => {
-      if (opcoes?.cacheName) {
-        return gavetas.get(opcoes.cacheName)?.get(chaveUrl(chave))?.res.clone();
-      }
-      for (const g of gavetas.values()) {
-        const achada = g.get(chaveUrl(chave));
-        if (achada) return achada.res.clone();
-      }
-      return undefined;
-    }),
+    match: vi.fn(
+      async (
+        chave: Chave,
+        opcoes?: { cacheName?: string; ignoreVary?: boolean },
+      ) => {
+        if (opcoes?.cacheName) {
+          return buscarNaLista(
+            gavetas.get(opcoes.cacheName),
+            chave,
+            opcoes.ignoreVary,
+          )?.res.clone();
+        }
+        for (const lista of gavetas.values()) {
+          const achada = buscarNaLista(lista, chave, opcoes?.ignoreVary);
+          if (achada) return achada.res.clone();
+        }
+        return undefined;
+      },
+    ),
     keys: vi.fn(async () => [...gavetas.keys()]),
     has: vi.fn(async (nome: string) => gavetas.has(nome)),
     delete: vi.fn(async (nome: string) => gavetas.delete(nome)),
@@ -181,14 +273,22 @@ function criarCaches() {
     chamadasKeys: (nome: string) => chamadasKeys.get(nome) ?? 0,
     chamadasDelete,
     preencher: (nome: string, chave: Chave, resposta: Response) => {
-      const req = paraRequest(chave);
-      gaveta(nome).set(chaveUrl(req), { req, res: resposta.clone() });
+      gravarNaLista(nome, chave, resposta);
     },
-    chaves: (nome: string) => [...gaveta(nome).keys()],
-    entrada: (nome: string, chave: Chave) => gaveta(nome).get(chaveUrl(chave)),
-    guardada: (nome: string, chave: Chave) => gaveta(nome).has(chaveUrl(chave)),
+    chaves: (nome: string) => gaveta(nome).map((e) => chaveUrl(e.req)),
+    contagemUrl: (nome: string, chave: Chave) => {
+      const url = chaveUrl(chave);
+      return gaveta(nome).filter((e) => chaveUrl(e.req) === url).length;
+    },
+    entrada: (nome: string, chave: Chave) =>
+      gaveta(nome).find((e) => chaveUrl(e.req) === chaveUrl(chave)),
+    guardada: (nome: string, chave: Chave) =>
+      gaveta(nome).some((e) => chaveUrl(e.req) === chaveUrl(chave)),
     lerTexto: async (nome: string, chave: Chave) =>
-      gaveta(nome).get(chaveUrl(chave))?.res.clone().text(),
+      gaveta(nome)
+        .find((e) => chaveUrl(e.req) === chaveUrl(chave))
+        ?.res.clone()
+        .text(),
     aoListarChaves: (
       fn: ((nome: string) => Promise<Request[] | undefined> | undefined) | null,
     ) => {
@@ -266,11 +366,14 @@ async function importarSw(opcoes?: {
     return { resposta, waitUntil, esperas };
   }
 
-  async function navegar(caminhoOuUrl: string) {
+  async function navegar(
+    caminhoOuUrl: string,
+    headers?: Record<string, string>,
+  ) {
     const url = caminhoOuUrl.startsWith("http")
       ? caminhoOuUrl
       : `${ORIGEM}${caminhoOuUrl}`;
-    const request = new Request(url);
+    const request = new Request(url, headers ? { headers } : undefined);
     Object.defineProperty(request, "mode", { value: "navigate" });
     const respondWith = vi.fn<(p: Promise<Response>) => void>();
     const waitUntil = vi.fn<(p: Promise<unknown>) => void>();
@@ -843,9 +946,12 @@ describe("T51-05 — imagens públicas do Supabase Storage (slow/offline, coales
     expect(fetchMock.mock.calls[0][0]).toBe(primeiraFoto);
   });
 
-  it("WARM_CACHE para Supabase envia Accept alinhado com <img>, mode cors, credentials omit e grava Request com Accept", async () => {
-    const { caches, fetchMock, aoReceberMensagem } = await importarSw();
-    fetchMock.mockResolvedValue(respostaCors("webp-bytes"));
+  it("WARM_CACHE para Supabase envia Accept WebP (sem AVIF), mode cors, credentials omit, e sob Vary: Accept casa com <img> Chrome em slow/offline e fast sem duplicar", async () => {
+    const { caches, fetchMock, aoReceberMensagem, avisarQualidade, pedir } =
+      await importarSw();
+    fetchMock.mockResolvedValue(
+      respostaCors("webp-aquecida", 200, { vary: "Accept" }),
+    );
 
     const waitUntil = vi.fn<(p: Promise<unknown>) => void>();
     aoReceberMensagem({
@@ -854,14 +960,95 @@ describe("T51-05 — imagens públicas do Supabase Storage (slow/offline, coales
     });
     await Promise.all(waitUntil.mock.calls.map(([p]) => p));
 
+    // Sem `image/avif` (compatibilidade com iOS/Safari < 16).
     expect(fetchMock).toHaveBeenCalledExactlyOnceWith(FOTO_RENDER, {
       mode: "cors",
       credentials: "omit",
       headers: { Accept: ACCEPT_IMAGEM },
     });
-    const gravada = caches.entrada(CACHE_IMAGENS, FOTO_RENDER);
-    expect(gravada).toBeDefined();
-    expect(gravada?.req.headers.get("accept")).toBe(ACCEPT_IMAGEM);
+    expect(ACCEPT_IMAGEM).not.toContain("image/avif");
+    expect(caches.contagemUrl(CACHE_IMAGENS, FOTO_RENDER)).toBe(1);
+
+    // <img> real do Chrome envia Accept diferente; em slow/offline precisa dar HIT (zero fetch).
+    fetchMock.mockClear();
+    avisarQualidade("slow");
+    const hitLento = await pedir(FOTO_RENDER, {
+      mode: "cors",
+      headers: { Accept: ACCEPT_CHROME_IMG },
+    });
+    expect(await hitLento.resposta.text()).toBe("webp-aquecida");
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(hitLento.waitUntil).not.toHaveBeenCalled();
+
+    avisarQualidade("offline");
+    const hitOffline = await pedir(FOTO_RENDER, {
+      mode: "cors",
+      headers: { Accept: ACCEPT_CHROME_IMG },
+    });
+    expect(await hitOffline.resposta.text()).toBe("webp-aquecida");
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(hitOffline.waitUntil).not.toHaveBeenCalled();
+
+    // Em rede fast: dá HIT imediato e revalida sobrescrevendo sem duplicar a entrada.
+    avisarQualidade("fast");
+    fetchMock.mockResolvedValue(
+      respostaCors("webp-revalidada", 200, { vary: "Accept" }),
+    );
+    const hitRapido = await pedir(FOTO_RENDER, {
+      mode: "cors",
+      headers: { Accept: ACCEPT_CHROME_IMG },
+    });
+    expect(await hitRapido.resposta.text()).toBe("webp-aquecida");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(caches.contagemUrl(CACHE_IMAGENS, FOTO_RENDER)).toBe(1);
+    expect(await caches.lerTexto(CACHE_IMAGENS, FOTO_RENDER)).toBe(
+      "webp-revalidada",
+    );
+
+    // WARM_CACHE repetido com a foto já guardada (Vary: Accept) não refaz fetch.
+    fetchMock.mockClear();
+    const waitWarm2 = vi.fn<(p: Promise<unknown>) => void>();
+    aoReceberMensagem({
+      data: { type: "WARM_CACHE", urls: [FOTO_RENDER] },
+      waitUntil: waitWarm2,
+    });
+    await Promise.all(waitWarm2.mock.calls.map(([p]) => p));
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(caches.contagemUrl(CACHE_IMAGENS, FOTO_RENDER)).toBe(1);
+  });
+
+  it("R12 preservada sob Vary: Accept — pedido com Authorization ou URL assinada continua fora de IMAGE_CACHE_NAME", async () => {
+    const { caches, fetchMock, aoBuscar } = await importarSw();
+    caches.preencher(
+      CACHE_IMAGENS,
+      FOTO_RENDER,
+      respostaCors("publica", 200, { vary: "Accept" }),
+    );
+    const respondWithAuth = vi.fn();
+    aoBuscar({
+      request: new Request(FOTO_RENDER, {
+        mode: "cors",
+        headers: {
+          Accept: ACCEPT_CHROME_IMG,
+          Authorization: "Bearer segredo",
+        },
+      }),
+      respondWith: respondWithAuth,
+      waitUntil: vi.fn(),
+    });
+    expect(respondWithAuth).not.toHaveBeenCalled();
+
+    const respondWithSign = vi.fn();
+    aoBuscar({
+      request: new Request(
+        `${SUPA}/storage/v1/object/sign/devolucoes/a.jpg?token=xyz`,
+        { mode: "cors", headers: { Accept: ACCEPT_CHROME_IMG } },
+      ),
+      respondWith: respondWithSign,
+      waitUntil: vi.fn(),
+    });
+    expect(respondWithSign).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });
 
@@ -953,6 +1140,127 @@ describe("T51-07 — chave canônica de navegação + teto FIFO de 30 entradas H
 
     expect(caches.guardada(CACHE_ATUAL, "/")).toBe(false);
     expect(caches.guardada(CACHE_ANTIGO, "/?utm_source=ig")).toBe(false);
+  });
+
+  it("Vary: save-data do porteiro — visita em '/' com Save-Data: on seguida de '/?source=pwa' dá HIT sem duplicar entrada no cache", async () => {
+    const { caches, fetchMock, navegar } = await importarSw();
+    fetchMock
+      .mockResolvedValueOnce(
+        html("home-primeira", true, { vary: VARY_PORTEIRO }),
+      )
+      .mockResolvedValueOnce(
+        html("home-revalidada", true, { vary: VARY_PORTEIRO }),
+      );
+
+    // 1ª visita em "/" com Economia de Dados ligada no Chrome Android.
+    const primeira = await navegar("/", {
+      "save-data": "on",
+      "sec-fetch-mode": "navigate",
+      "sec-fetch-dest": "document",
+    });
+    expect(await primeira.resposta.text()).toContain("home-primeira");
+    expect(caches.contagemUrl(CACHE_ATUAL, "/")).toBe(1);
+
+    // 2ª visita em "/?source=pwa" (também com Save-Data: on): HIT imediato na "/", sem duplicar!
+    const segunda = await navegar("/?source=pwa", {
+      "save-data": "on",
+      "sec-fetch-mode": "navigate",
+      "sec-fetch-dest": "document",
+    });
+    expect(await segunda.resposta.text()).toContain("home-primeira");
+    expect(caches.contagemUrl(CACHE_ATUAL, "/")).toBe(1);
+    expect(await caches.lerTexto(CACHE_ATUAL, "/")).toContain(
+      "home-revalidada",
+    );
+    // O fetch ao porteiro preserva o pedido original (URL e Save-Data intactos).
+    const segundoPedido = fetchMock.mock.calls[1][0] as Request;
+    expect(segundoPedido.url).toBe(`${ORIGEM}/?source=pwa`);
+    expect(segundoPedido.headers.get("save-data")).toBe("on");
+  });
+
+  it("Vary: save-data do porteiro — '/' guardada pelo install (headers vazios) dá HIT quando cliente navega em '/' com Save-Data: on", async () => {
+    const { caches, fetchMock, navegar } = await importarSw();
+    caches.preencher(
+      CACHE_ATUAL,
+      "/",
+      html("home-do-install", true, { vary: VARY_PORTEIRO }),
+    );
+    fetchMock.mockResolvedValue(
+      html("home-atualizada", true, { vary: VARY_PORTEIRO }),
+    );
+
+    const { resposta } = await navegar("/", {
+      "save-data": "on",
+      "sec-fetch-mode": "navigate",
+      "sec-fetch-dest": "document",
+    });
+
+    expect(await resposta.text()).toContain("home-do-install");
+    expect(caches.contagemUrl(CACHE_ATUAL, "/")).toBe(1);
+    expect(await caches.lerTexto(CACHE_ATUAL, "/")).toContain(
+      "home-atualizada",
+    );
+  });
+
+  it.each(["sem-loja", "discorda"] as const)(
+    "Vary: save-data — recusa duradoura (%s) apaga entrada legada gravada sob Save-Data: on em '/'",
+    async (motivo) => {
+      const { caches, fetchMock, navegar } = await importarSw();
+      // Entrada legada gravada por versão anterior do SW usando `event.request` com Save-Data: on.
+      const chaveLegada = new Request(`${ORIGEM}/`, {
+        headers: {
+          "save-data": "on",
+          "sec-fetch-mode": "navigate",
+          "sec-fetch-dest": "document",
+        },
+      });
+      caches.preencher(
+        CACHE_ATUAL,
+        chaveLegada,
+        html("vitrine-legada-save-data", true, { vary: VARY_PORTEIRO }),
+      );
+      // Mesmo existindo também uma entrada "/" limpa (headers vazios), o delete
+      // com `ignoreVary: true` precisa remover AMBAS — nunca deixar a legada viva.
+      caches.preencher(
+        CACHE_ATUAL,
+        "/",
+        html("vitrine-limpa", true, { vary: VARY_PORTEIRO }),
+      );
+      expect(caches.contagemUrl(CACHE_ATUAL, "/")).toBe(2);
+      fetchMock.mockResolvedValue(respostaManutencao(motivo, "ausente"));
+
+      // 1ª abertura: HIT em "/" e revalidação vê o 503 duradouro.
+      const primeira = await navegar("/?source=pwa");
+      expect(await primeira.resposta.text()).toContain("vitrine-");
+      // Tanto a entrada limpa quanto a entrada legada sob Save-Data: on somem.
+      expect(caches.contagemUrl(CACHE_ATUAL, "/")).toBe(0);
+
+      // 2ª abertura: recebe o 503 de manutenção, nunca a vitrine legada.
+      const segunda = await navegar("/", { "save-data": "on" });
+      expect(segunda.resposta.status).toBe(503);
+      expect(segunda.resposta.headers.get("x-ikcous-porteiro")).toBe(motivo);
+    },
+  );
+
+  it("otimização: revalidar rota protegida '/' (ou '/?source=pwa') não dispara poda FIFO (zero cache.keys() em CACHE_ATUAL)", async () => {
+    const { caches, fetchMock, navegar } = await importarSw();
+    caches.preencher(CACHE_ATUAL, "/", html("home-v1"));
+    for (let i = 1; i <= 30; i++) {
+      caches.preencher(CACHE_ATUAL, `/item/${i}`, html(`item-${i}`));
+    }
+    fetchMock.mockResolvedValue(html("home-v2"));
+
+    await navegar("/?source=pwa");
+
+    expect(await caches.lerTexto(CACHE_ATUAL, "/")).toContain("home-v2");
+    expect(caches.chamadasKeys(CACHE_ATUAL)).toBe(0);
+
+    // Controle: navegar em rota não protegida continua disparando a poda FIFO.
+    fetchMock.mockResolvedValue(html("item-31"));
+    await navegar("/item/31");
+    expect(caches.chamadasKeys(CACHE_ATUAL)).toBe(1);
+    expect(caches.guardada(CACHE_ATUAL, "/item/1")).toBe(false);
+    expect(caches.guardada(CACHE_ATUAL, "/item/31")).toBe(true);
   });
 
   it("teto FIFO MAX_HTML_ENTRIES = 30 poda as rotas HTML mais antigas preservando '/', '/index.html', '/offline.html' e todos os não-HTML", async () => {

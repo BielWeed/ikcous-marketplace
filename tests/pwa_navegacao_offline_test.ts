@@ -28,7 +28,9 @@ Deno.test("SW - o ramo de navegacao procura o cache ANTES de falar com a rede", 
   assert(inicio > -1, "ramo de navegacao sumiu do sw.ts");
   const fim = sw.indexOf("// Se for Supabase");
   const trecho = norm(sw.slice(inicio, fim));
-  const posCache = trecho.indexOf("caches.match(chaveNav)");
+  const posCache = trecho.indexOf(
+    "caches.match(chaveNav, { ignoreVary: true })",
+  );
   const posRede = trecho.indexOf("fetch(event.request)");
   assert(posCache > -1, "navegacao deixou de olhar o cache");
   assert(posRede > -1, "navegacao deixou de falar com a rede");
