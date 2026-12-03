@@ -182,42 +182,60 @@ export const compressImage = (
 ): Promise<string> => {
   return new Promise((resolve, reject) => {
     const img = new Image();
-    img.src = base64Str;
     img.onload = () => {
-      const canvas = document.createElement("canvas");
-      let width = img.width;
-      let height = img.height;
-
-      if (width > height) {
-        if (width > maxWidth) {
-          height = Math.round((height * maxWidth) / width);
-          width = maxWidth;
+      try {
+        if (img.width <= 0 || img.height <= 0) {
+          reject(new Error(IMAGEM_ILEGIVEL));
+          return;
         }
-      } else {
-        if (height > maxHeight) {
-          width = Math.round((width * maxHeight) / height);
-          height = maxHeight;
-        }
-      }
+        const canvas = document.createElement("canvas");
+        let width = img.width;
+        let height = img.height;
 
-      canvas.width = width;
-      canvas.height = height;
-      const ctx = canvas.getContext("2d");
-      // JPEG nao tem canal alfa: sem isto, a area transparente de um PNG
-      // (logo, figurinha) e composta sobre PRETO no toDataURL abaixo, e a
-      // foto de perfil "aparece corrompida" com fundo preto onde era
-      // transparente. Pintar branco ANTES de desenhar mantem o tipo
-      // image/jpeg que o resto do app (upload, updateProfile, exibicao) ja
-      // espera.
-      if (ctx) {
+        if (width > height) {
+          if (width > maxWidth) {
+            height = Math.round((height * maxWidth) / width);
+            width = maxWidth;
+          }
+        } else {
+          if (height > maxHeight) {
+            width = Math.round((width * maxHeight) / height);
+            height = maxHeight;
+          }
+        }
+
+        width = Math.max(1, width);
+        height = Math.max(1, height);
+
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          reject(new Error(IMAGEM_ILEGIVEL));
+          return;
+        }
+        // JPEG nao tem canal alfa: sem isto, a area transparente de um PNG
+        // (logo, figurinha) e composta sobre PRETO no toDataURL abaixo, e a
+        // foto de perfil "aparece corrompida" com fundo preto onde era
+        // transparente. Pintar branco ANTES de desenhar mantem o tipo
+        // image/jpeg que o resto do app (upload, updateProfile, exibicao) ja
+        // espera.
         ctx.fillStyle = "#FFFFFF";
         ctx.fillRect(0, 0, width, height);
+        ctx.drawImage(img, 0, 0, width, height);
+        const out = canvas.toDataURL("image/jpeg", 0.8); // 80% quality
+        if (!out.startsWith("data:image/jpeg")) {
+          reject(new Error(IMAGEM_ILEGIVEL));
+          return;
+        }
+        resolve(out);
+      } catch {
+        reject(new Error(IMAGEM_ILEGIVEL));
       }
-      ctx?.drawImage(img, 0, 0, width, height);
-      resolve(canvas.toDataURL("image/jpeg", 0.8)); // 80% quality
     };
     img.onerror = () => {
       reject(new Error(IMAGEM_ILEGIVEL));
     };
+    img.src = base64Str;
   });
 };

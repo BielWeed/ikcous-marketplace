@@ -326,7 +326,7 @@ Deno.test("registro: depois do lote da 20261500000000, menu do conferir-banco-da
   );
 });
 
-Deno.test("textos: o instalador nao diz mais que 10 migrations semeiam a ficha; o runbook troca o INSERT manual pela migration e mantem so o UPDATE do dominio_publico", async () => {
+Deno.test("textos: o instalador nao diz mais que 10 migrations semeiam a ficha; o runbook troca o INSERT/SQL Editor manuais pela migration e pelo comando nova-loja dominio", async () => {
   const instalador = await Deno.readTextFile(
     `${RAIZ}/scripts/frota/instalador-banco.mjs`,
   );
@@ -342,6 +342,18 @@ Deno.test("textos: o instalador nao diz mais que 10 migrations semeiam a ficha; 
   assertStringIncludes(runbook, VERSAO);
   assertStringIncludes(
     runbook,
+    "node scripts/frota/nova-loja.mjs dominio --loja <slug> --aplicar",
+  );
+  assert(
+    !runbook.includes("UPDATE public.store_config SET dominio_publico ="),
+    "o runbook nao manda mais gravar dominio_publico manualmente pelo SQL Editor",
+  );
+  const novaLoja = (
+    await Deno.readTextFile(`${RAIZ}/scripts/frota/nova-loja.mjs`)
+  ).replace(/\r/g, "");
+  assertStringIncludes(
+    novaLoja,
     "UPDATE public.store_config SET dominio_publico =",
   );
+  assertStringIncludes(novaLoja, "WHERE id = 1 AND dominio_publico IS NULL;");
 });

@@ -184,25 +184,28 @@ negam ao agente `vercel deploy/promote/rollback/alias` e `supabase db push`.)
      loja nova depois dos 270 min; o prazo interno para terminar de gravar e 315 min. Sem `--em-voo`, o job anda ate 5 lojas ao mesmo
      tempo (o numero medido para os 2 nucleos do runner) e o caminho antigo ate 10; com
      `--em-voo N`, o N vale para os dois.
-   - **Antes do primeiro uso, e antes de o `frota.yml` ser juntado na base: parte do DONO** (a hub
-     nunca digita segredo):
-     1. Criar o environment `cofre-das-lojas` restrito ao ramo `claude/app-major-upgrade-wmc8x2`.
-        No GitHub: repositorio, Settings, Environments, New environment, nome `cofre-das-lojas`; em
-        "Deployment branches and tags" escolha "Selected branches and tags" e adicione so esse
-        ramo. Ordem importa: se o `frota.yml` citar um environment que nao existe, o GitHub o CRIA
-        sozinho, sem protecao nenhuma.
-     2. Gravar o token da org dentro desse environment, no terminal do dono (o comando pergunta o
-        valor; nao o escreva em arquivo nem o cole em conversa):
+   - **Setup e segredo da org central (parte do DONO**; a hub nunca digita segredo): o
+     `.github/workflows/frota.yml` já está na base (restrito ao ramo
+     `claude/app-major-upgrade-wmc8x2` e usando o environment `cofre-das-lojas`) e
+     `scripts/frota/org-central.json` já traz `"slug": "vtwznprwuptaquiysenb"` (`null` só
+     se a organização central for desfeita). Para gravar ou renovar o token da org:
+     1. Garantir que o environment `cofre-das-lojas` existe restrito ao ramo
+        `claude/app-major-upgrade-wmc8x2` (GitHub → Settings → Environments → `cofre-das-lojas` →
+        "Selected branches and tags"). Ordem importa: se o `frota.yml` rodar apontando para um
+        environment que não existe, o GitHub o CRIA sozinho sem proteção.
+     2. Gravar o token da org no terminal do dono (o comando pergunta o valor; não o escreva em
+        arquivo nem o cole em conversa). **Atenção:** o `frota.yml` lê `SUPABASE_ACCESS_TOKEN_LOJAS`
+        do environment `cofre-das-lojas`, mas os workflows por loja (`aplicar-migrations.yml`,
+        `publicar-functions.yml`, `conferir-banco-da-loja.yml`) e `medir-token-da-org.yml` leem o
+        mesmo segredo do **repositório** (sem environment):
 
         ```powershell
         gh secret set SUPABASE_ACCESS_TOKEN_LOJAS --env cofre-das-lojas --repo BielWeed/ikcous-marketplace
+        gh secret set SUPABASE_ACCESS_TOKEN_LOJAS --repo BielWeed/ikcous-marketplace
         ```
 
-        A copia do mesmo nome no nivel do repositorio so sai quando todo workflow que a le (hoje
-        `medir-token-da-org.yml`) ja ler do environment: decisao do dono, nao automatica.
-     3. A org central precisa de `slug` em `scripts/frota/org-central.json`. Hoje e `null`, e
-        `null` = a lista das lojas da org vem VAZIA = todas as lojas seguem pelo caminho antigo
-        (o comando anda como sempre, sem disparar `frota.yml`).
+        A cópia no nível do repositório só sai quando todos os workflows que a leem passarem a
+        ler do environment (decisão do dono, não automática).
    - **Acompanhar.** O comando imprime `frota.yml disparado: run <id>` e espera o job ate 330 min
      (deixe a janela aberta). Para olhar o job: `gh run watch <id> --repo BielWeed/ikcous-marketplace`.
      Se a janela fechar, o run continua no GitHub: espere ele terminar e rode o comando de novo (ele
@@ -321,9 +324,9 @@ negam ao agente `vercel deploy/promote/rollback/alias` e `supabase db push`.)
      vale se a ultima publicacao de functions dele for desta versao: depois de desfazer, o
      `frota.yml` seguinte recusa a prova (falso alarme aceito de proposito).
    - **Nada manual por cima do job.** Enquanto um `frota.yml` esta em andamento ou na fila,
-     nenhum `aplicar-migrations.yml`, `publicar-functions.yml` nem o job `ledger` do
-     `conferir-banco-da-loja.yml` de loja da org comeca: eles recusam (trava mutua). E o
-     `frota.yml` recusa comecar com um deles em andamento. Motivo: um apply de fora no meio
+     nenhum `aplicar-migrations.yml`, `publicar-functions.yml` nem `conferir-banco-da-loja.yml`
+     (jobs `conferir` — inclusive sendo somente leitura — e `ledger`) de loja da org comeca: eles
+     recusam (trava mutua). E o `frota.yml` recusa comecar com um deles em andamento. Motivo: um apply de fora no meio
      desmancharia a conta do job (apply posterior vence a prova). O orquestrador tambem nao
      dispara um segundo `frota.yml` por cima de outro.
    - **Segure o topo do ramo.** O `frota.yml` roda no topo do ramo base e confere, a cada loja, que
@@ -2676,16 +2679,23 @@ O cadastro de UMA vez, na entrada do cliente:
 
 1. projeto Supabase da loja com a cadeia de migrations inteira; linha em `frota_lojas`;
    dominio no projeto Vercel;
-2. segredo do token da conta dela no repositorio (o dono grava, com o NOME
-   `SUPABASE_ACCESS_TOKEN_<LOJA>`, em maiusculas) e **UMA entrada** em `scripts/frota/lojas.json`
-   (desde 25/11/2026 a lista de lojas e DADO: `ref` de 20 letras minusculas, `classe: "assinante"`,
-   `apelido`, `segredoDoToken` com o nome do segredo e `functionsNomeadas`, a decisao de seguranca
-   de a loja receber as oito functions nomeadas de `publicar-functions.yml`; copie a entrada da
-   Savy e troque os valores). Depois rode `node scripts/frota/lojas-nos-workflows.cjs --escrever`:
-   ele regrava SO os blocos `LOJAS-SEGREDO*` e `LOJAS-OPCOES*` dos workflows com o nome novo no menu `projeto` e a linha de env do segredo novo, sempre
-   com a guarda `inputs.projeto == '<loja>' && secrets.<NOME> || ''` (o GitHub so entrega ao job os
-   segredos escritos por extenso no YAML; `secrets[format(...)]` entregaria TODOS os segredos do
-   repositorio ao job). Nao ha mais lista fixa nem ramo por loja em `aplicar-migrations.yml`,
+2. segredo da org central no repositório (`SUPABASE_ACCESS_TOKEN_LOJAS`, definido em
+   `scripts/frota/org-central.json` — todas as lojas assinantes novas dividem esse segredo único
+   em vez de criar um `SUPABASE_ACCESS_TOKEN_<LOJA>` por loja, o que estouraria o teto de 100
+   segredos do repositório; apenas as antigas `ikcous-publicada` e `savy` mantêm segredos próprios)
+   e **UMA entrada** em `scripts/frota/lojas.json` (preferencialmente gerada junto com workflows,
+   canal e política via `node scripts/frota/cadastro-da-loja.mjs --loja <slug> --projeto <ref> --nome "<apelido>" ... --aplicar`;
+   desde 25/11/2026 a lista de lojas é DADO: `ref` de 20 letras minúsculas, `classe: "assinante"`,
+   `apelido`, `segredoDoToken: "SUPABASE_ACCESS_TOKEN_LOJAS"` e `functionsNomeadas: true`, a decisão
+   de segurança de a loja receber as oito functions nomeadas de `publicar-functions.yml`). Caso
+   edite manualmente, rode `node scripts/frota/lojas-nos-workflows.cjs --escrever`: ele regrava SÓ os
+   blocos `LOJAS-SEGREDO*`, `LOJAS-OPCOES*` e `LOJAS-GRUPO-DO-BANCO` dos workflows. Para o segredo
+   da org central, grava uma linha de tamanho fixo com a guarda positiva
+   `steps.loja.outputs.segredo == 'SUPABASE_ACCESS_TOKEN_LOJAS' && secrets.SUPABASE_ACCESS_TOKEN_LOJAS || ''`
+   (ou `steps.alvo.outputs.segredo == ...` na cadeia `LOJAS-SEGREDO-UNICO` de `publicar-functions.yml`),
+   e para lojas com segredo próprio mantém `inputs.projeto == '<loja>' && secrets.<NOME> || ''`
+   (o GitHub só entrega ao job os segredos escritos por extenso no YAML; `secrets[format(...)]`
+   entregaria TODOS os segredos do repositório ao job). Nao ha mais lista fixa nem ramo por loja em `aplicar-migrations.yml`,
    `conferir-banco-da-loja.yml`, `publicar-functions.yml`, `instalar-chave-da-loja.yml`,
    `medir-auth-da-loja.yml`, `ativar-email-do-login.yml`, `ativar-google-do-login.yml` nem em
    `scripts/publicacao/*.cjs`: o menu do input `projeto` (choice) tambem e GERADO do cadastro pelo
@@ -2745,13 +2755,15 @@ O cadastro de UMA vez, na entrada do cliente:
    workflow aceita toda loja assinante do `scripts/frota/lojas.json` (passo 2): nao ha lista a editar.
    **Antes do primeiro acesso — o dominio da ficha (NÃO ENSAIADO em loja nova):** a ficha
    `public.store_config` com `id = 1` ja nasce da migration `20261540000000` (vem na fila do
-   instalador, com os valores padrao e `dominio_publico` vazio). Falta so gravar o dominio canonico
-   da loja, pelo SQL Editor do projeto Supabase da loja (que roda como dono do banco; pelo app ou
-   pela API a gravacao e recusada com `DOMINIO_PUBLICO_SO_MUDA_PELA_FROTA`):
-   `UPDATE public.store_config SET dominio_publico = '<dominio da loja, minusculo, sem https://>' WHERE id = 1;`
-   A resposta tem de ser `UPDATE 1`. `UPDATE 0` = a ficha nao existe, ou seja, a `20261540000000`
-   nao rodou nesse banco: pare e confira o ledger antes de qualquer outra coisa (nao crie a linha a
-   mao). Confira que a leitura anonima de `public.v_store_config` para `id = 1` responde HTTP 200
+   instalador, com os valores padrao e `dominio_publico` vazio). Pelo app ou pela API comum a
+   gravacao e recusada com `DOMINIO_PUBLICO_SO_MUDA_PELA_FROTA`. Grave o dominio pelo comando
+   assistido da frota (`scripts/frota/nova-loja.mjs:24`, conforme
+   [ligar-loja-nova.md](ligar-loja-nova.md#passo-5--dominio)) — **não** grave pelo SQL Editor:
+   `node scripts/frota/nova-loja.mjs dominio --loja <slug> --aplicar`
+   Ele grava `<slug>.vercel.app` quando `dominio_publico` esta vazio (nunca sobrescreve um dominio
+   existente) e rele depois. Se responder `a ficha (public.store_config id = 1) não existe` (ou
+   faltar a `ficha` com SIM), a `20261540000000` nao rodou nesse banco: pare e confira o ledger
+   antes de qualquer outra coisa (nao crie a linha a mao). Confira que a leitura anonima de `public.v_store_config` para `id = 1` responde HTTP 200
    com uma unica ficha e o dominio da loja certa. Isso prova so a ficha: **sem marca valida, a
    vitrine e o Cadastro continuam em manutencao (HTTP 503)**. Se a ficha falhar, pare: nao abra
    excecao no porteiro.
