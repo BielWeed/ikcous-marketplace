@@ -18614,6 +18614,8 @@ Deno.test("194a/194b — registradas no menu do conferir-banco-da-loja, nos dois
     "260a-conferir-indices-banco-grande-aplicado",
     // 20261708000000: indices aditivos puros para banco grande — Fase 2 (a 261; T48-04 + apoio a 1682).
     "261a-conferir-indices-banco-grande-fase2-aplicado",
+    // 20261709000000: encapsula auth.uid() em (SELECT auth.uid()) em order_refunds_cliente_le (a 262; T48-01).
+    "262a-conferir-order-refunds-rls-initplan-aplicado",
   ];
   assertEquals(
     canais.provasDeObjetos

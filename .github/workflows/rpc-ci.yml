@@ -476,6 +476,8 @@ on:
       - "scripts/publicacao/consultas/260b-antes-indices-banco-grande-ausente.sql"
       - "scripts/publicacao/consultas/261a-conferir-indices-banco-grande-fase2-aplicado.sql"
       - "scripts/publicacao/consultas/261b-antes-indices-banco-grande-fase2-ausente.sql"
+      - "scripts/publicacao/consultas/262a-conferir-order-refunds-rls-initplan-aplicado.sql"
+      - "scripts/publicacao/consultas/262b-antes-order-refunds-rls-initplan-base-vigente.sql"
       - "scripts/publicacao/consultas/144a-conferir-o-item-que-nao-veio-pode-ser-devolvido-de-novo-aplicado.sql"
       - "scripts/publicacao/consultas/144b-antes-o-item-que-nao-veio-pode-ser-devolvido-de-novo-base-vigente.sql"
       - "scripts/publicacao/consultas/129b-antes-o-cancelamento-e-o-avanco-conferem-base-vigente.sql"
@@ -930,6 +932,8 @@ on:
       - "scripts/publicacao/consultas/260b-antes-indices-banco-grande-ausente.sql"
       - "scripts/publicacao/consultas/261a-conferir-indices-banco-grande-fase2-aplicado.sql"
       - "scripts/publicacao/consultas/261b-antes-indices-banco-grande-fase2-ausente.sql"
+      - "scripts/publicacao/consultas/262a-conferir-order-refunds-rls-initplan-aplicado.sql"
+      - "scripts/publicacao/consultas/262b-antes-order-refunds-rls-initplan-base-vigente.sql"
       - "scripts/publicacao/consultas/144a-conferir-o-item-que-nao-veio-pode-ser-devolvido-de-novo-aplicado.sql"
       - "scripts/publicacao/consultas/144b-antes-o-item-que-nao-veio-pode-ser-devolvido-de-novo-base-vigente.sql"
       - "scripts/publicacao/consultas/129b-antes-o-cancelamento-e-o-avanco-conferem-base-vigente.sql"
@@ -2313,6 +2317,14 @@ jobs:
       - name: Prova viva dos indices para banco grande — Fase 2 (migration 20261708000000)
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/indices-banco-grande-fase2-viva.cjs
+      # Migration 20261709000000 (Escala 300 — T48-01: fecha a ultima policy RLS viva em public com auth.uid() nu):
+      # ALTER POLICY order_refunds_cliente_le ON public.order_refunds encapsulando (SELECT auth.uid()) sem DROP POLICY.
+      # Prova: 262a/262b rol fechado + defeitos (inclusive auth.uid() nu em outra tabela), apply LF/CRLF idempotente,
+      # matriz real de isolamento cliente A/B/C/sem-uid/admin/anon/DML antes/depois/pos-rollback, pre-voo/pos-voo B1/B2,
+      # rollback 2x, lock_timeout 5s com 2 conexoes e EXPLAIN comprovando InitPlan. CLONE proprio.
+      - name: Prova viva de order_refunds_cliente_le com (SELECT auth.uid()) InitPlan (migration 20261709000000)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/order-refunds-rls-initplan-viva.cjs
       # Migration 20261550000000 (o admin copia e apaga as fotos da loja): as politicas SELECT "Admin Select Access (products|banners)"
       # em storage.objects, so authenticated e so o admin de agora (rls_admin_atual). Admin: DELETE ... RETURNING apaga 1 e a copia acha a
       # origem; CONTROLE sem a politica: 0 e 0 (o defeito da loja nova). Cliente, admin rebaixado e visitante: 0; a foto de devolucao do

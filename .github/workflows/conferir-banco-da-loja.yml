@@ -542,6 +542,8 @@ on:
           - 260b-antes-indices-banco-grande-ausente
           - 261a-conferir-indices-banco-grande-fase2-aplicado
           - 261b-antes-indices-banco-grande-fase2-ausente
+          - 262a-conferir-order-refunds-rls-initplan-aplicado
+          - 262b-antes-order-refunds-rls-initplan-base-vigente
           - backups
       projeto:
         description: "Chave da loja em scripts/frota/lojas.json (ex.: loja, sandbox, ikcous-publicada, savy); todas as lojas assinantes exigem expected_sha; chave desconhecida e recusada antes de qualquer segredo"

@@ -2800,6 +2800,8 @@ export const CONSULTAS_DE_ROL_FECHADO = new Set([
   "260b-antes-indices-banco-grande-ausente",
   "261a-conferir-indices-banco-grande-fase2-aplicado",
   "261b-antes-indices-banco-grande-fase2-ausente",
+  "262a-conferir-order-refunds-rls-initplan-aplicado",
+  "262b-antes-order-refunds-rls-initplan-base-vigente",
 ]);
 
 /** Lê a linha VEREDITO-CONSULTA que scripts/publicacao/conferir-banco.cjs imprime. */

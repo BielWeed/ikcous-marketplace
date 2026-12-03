@@ -653,6 +653,7 @@ Deno.test("196a/196b (rol fechado de 10 e 8), canais-de-backend, menu do conferi
     "258a-conferir-analise-por-categoria-filtra-pedidos-antes-aplicado",
     "260a-conferir-indices-banco-grande-aplicado",
     "261a-conferir-indices-banco-grande-fase2-aplicado",
+    "262a-conferir-order-refunds-rls-initplan-aplicado",
   ];
   const lotes = lerCanais().provasDeObjetos;
   assertEquals(
