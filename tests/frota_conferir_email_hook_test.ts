@@ -100,6 +100,7 @@ function criarMockApi(cenariosPorRef, { onCall = null } = {}) {
         cenario.configAuth ??
         jsonResp(200, {
           hook_send_email_enabled: true,
+          hook_send_email_uri: `https://${ref}.supabase.co/functions/v1/auth-send-email`,
           smtp_pass: "SENHA_SMTP_SECRETA_NAO_VAZAR",
           hook_send_email_secrets: "HASH_SECRETO_DO_HOOK_NAO_VAZAR",
         })
@@ -130,6 +131,7 @@ function criarMockApi(cenariosPorRef, { onCall = null } = {}) {
         cenario.secrets ??
         jsonResp(200, [
           { name: "SMTP_USER", value: "VALOR_SECRETO_SMTP_NAO_VAZAR" },
+          { name: "SMTP_PASSWORD", value: "VALOR_SENHA_SMTP_NAO_VAZAR" },
           {
             name: "SEND_EMAIL_HOOK_SECRET",
             value: "v1,whsec_SECRETO_NAO_VAZAR",
@@ -275,23 +277,36 @@ Deno.test("Grupo 1 — Controle sem --email-hook: 0 chamadas à Management API e
   assertEquals(chamadasApi.length, 0);
 });
 
-Deno.test("Grupo 2 — 3 caminhos saudáveis (Gmail ligado, SMTP_USER, em preparo)", async () => {
+Deno.test("Grupo 2 — 3 caminhos saudáveis (Gmail ligado, SMTP_USER+SMTP_PASSWORD, em preparo)", async () => {
   const l1 = lojaFake(1, "SUPABASE_ACCESS_TOKEN_LOJAS");
   const l2 = lojaFake(2, "SUPABASE_ACCESS_TOKEN_LOJAS");
   const l3 = lojaFake(3, "SUPABASE_ACCESS_TOKEN_LOJAS");
   const env = { SUPABASE_ACCESS_TOKEN_LOJAS: "tk-org-teste" };
+  const uriDe = (ref) =>
+    `https://${ref}.supabase.co/functions/v1/auth-send-email`;
 
   const { fetchImpl, chamadas } = criarMockApi({
     [l1.ref]: {
-      configAuth: jsonResp(200, { hook_send_email_enabled: true }),
+      configAuth: jsonResp(200, {
+        hook_send_email_enabled: true,
+        hook_send_email_uri: uriDe(l1.ref),
+        hook_send_email_secrets: "hash-hook-l1",
+      }),
       query: jsonResp(201, [
         { dominio_publico: "loja1.com", gmail_cadastrado: true },
       ]),
     },
     [l2.ref]: {
-      configAuth: jsonResp(200, { hook_send_email_enabled: true }),
+      configAuth: jsonResp(200, {
+        hook_send_email_enabled: true,
+        hook_send_email_uri: uriDe(l2.ref),
+        hook_send_email_secrets: "hash-hook-l2",
+      }),
       query: jsonResp(200, [{ gmail_cadastrado: false }]),
-      secrets: jsonResp(200, [{ name: "SMTP_USER", value: "nao-deve-vazar" }]),
+      secrets: jsonResp(200, [
+        { name: "SMTP_USER", value: "nao-deve-vazar" },
+        { name: "SMTP_PASSWORD", value: "senha-nao-deve-vazar" },
+      ]),
     },
     [l3.ref]: {
       configAuth: jsonResp(200, { hook_send_email_enabled: false }),
@@ -341,15 +356,26 @@ Deno.test("Grupo 2 — 3 caminhos saudáveis (Gmail ligado, SMTP_USER, em prepar
   }
 });
 
-Deno.test("Grupo 3 — Alertas (a) GMAIL_SALVO_HOOK_DESLIGADO (false e null), (b) HOOK_LIGADO_SEM_REMETENTE e (c) AUTH_SEND_EMAIL_INVALIDA (4 subcasos)", async () => {
+Deno.test("Grupo 3 — Alertas (a) GMAIL_SALVO_HOOK_DESLIGADO (false e null), (b) HOOK_LIGADO_SEM_REMETENTE (sem ambos, só SMTP_USER, só SMTP_PASSWORD) e (c) AUTH_SEND_EMAIL_INVALIDA (função + URI + hook_send_email_secrets)", async () => {
   const lA1 = lojaFake(1);
   const lA2 = lojaFake(2);
   const lB = lojaFake(3);
+  const lBUserSemPass = lojaFake(8);
+  const lBPassSemUser = lojaFake(9);
   const lC1 = lojaFake(4);
   const lC2 = lojaFake(5);
   const lC3 = lojaFake(6);
   const lC4 = lojaFake(7);
+  const lCUriDivergente = lojaFake(10);
+  const lCUriVazia = lojaFake(11);
+  const lCSecretNull = lojaFake(12);
+  const lCSecretVazio = lojaFake(13);
   const env = { SUPABASE_ACCESS_TOKEN_LOJAS: "tk-org" };
+  const cfgOk = (ref) => ({
+    hook_send_email_enabled: true,
+    hook_send_email_uri: `https://${ref}.supabase.co/functions/v1/auth-send-email`,
+    hook_send_email_secrets: "HASH_HOOK_OK_NAO_VAZAR",
+  });
 
   const { fetchImpl } = criarMockApi({
     // (a1) hook false + gmail true
@@ -362,13 +388,25 @@ Deno.test("Grupo 3 — Alertas (a) GMAIL_SALVO_HOOK_DESLIGADO (false e null), (b
       configAuth: jsonResp(200, { hook_send_email_enabled: null }),
       query: jsonResp(201, [{ gmail_cadastrado: true }]),
     },
-    // (b) hook true + gmail false + /secrets sem SMTP_USER
+    // (b1) hook true + gmail false + /secrets sem SMTP_USER nem SMTP_PASSWORD
     [lB.ref]: {
-      configAuth: jsonResp(200, { hook_send_email_enabled: true }),
+      configAuth: jsonResp(200, cfgOk(lB.ref)),
       query: jsonResp(201, [{ gmail_cadastrado: false }]),
       secrets: jsonResp(200, [
         { name: "SEND_EMAIL_HOOK_SECRET", value: "v1,whsec_x" },
       ]),
+    },
+    // (b2) mutante: SMTP_USER sem SMTP_PASSWORD
+    [lBUserSemPass.ref]: {
+      configAuth: jsonResp(200, cfgOk(lBUserSemPass.ref)),
+      query: jsonResp(201, [{ gmail_cadastrado: false }]),
+      secrets: jsonResp(200, [{ name: "SMTP_USER", value: "user@x" }]),
+    },
+    // (b3) mutante: SMTP_PASSWORD sem SMTP_USER
+    [lBPassSemUser.ref]: {
+      configAuth: jsonResp(200, cfgOk(lBPassSemUser.ref)),
+      query: jsonResp(201, [{ gmail_cadastrado: false }]),
+      secrets: jsonResp(200, [{ name: "SMTP_PASSWORD", value: "pass-x" }]),
     },
     // (c1) auth-send-email ausente
     [lC1.ref]: {
@@ -376,10 +414,14 @@ Deno.test("Grupo 3 — Alertas (a) GMAIL_SALVO_HOOK_DESLIGADO (false e null), (b
         { slug: "outra-fn", status: "ACTIVE", verify_jwt: false },
       ]),
     },
-    // (c2) status REMOVED
+    // (c2) status REMOVED com tentativa de injeção \r\n::error::
     [lC2.ref]: {
       functions: jsonResp(200, [
-        { slug: "auth-send-email", status: "REMOVED", verify_jwt: false },
+        {
+          slug: "auth-send-email",
+          status: "REMOVED\r\n::error::injetado",
+          verify_jwt: false,
+        },
       ]),
     },
     // (c3) verify_jwt true
@@ -392,11 +434,58 @@ Deno.test("Grupo 3 — Alertas (a) GMAIL_SALVO_HOOK_DESLIGADO (false e null), (b
     [lC4.ref]: {
       functions: jsonResp(200, [{ slug: "auth-send-email", status: "ACTIVE" }]),
     },
+    // (c5) hook ligado com hook_send_email_uri divergente
+    [lCUriDivergente.ref]: {
+      configAuth: jsonResp(200, {
+        hook_send_email_enabled: true,
+        hook_send_email_uri:
+          "https://evil.example/functions/v1/auth-send-email",
+        hook_send_email_secrets: "HASH_HOOK_OK",
+      }),
+    },
+    // (c6) hook ligado com hook_send_email_uri vazia
+    [lCUriVazia.ref]: {
+      configAuth: jsonResp(200, {
+        hook_send_email_enabled: true,
+        hook_send_email_uri: "",
+        hook_send_email_secrets: "HASH_HOOK_OK",
+      }),
+    },
+    // (c7) hook ligado com hook_send_email_secrets null
+    [lCSecretNull.ref]: {
+      configAuth: jsonResp(200, {
+        hook_send_email_enabled: true,
+        hook_send_email_uri: `https://${lCSecretNull.ref}.supabase.co/functions/v1/auth-send-email`,
+        hook_send_email_secrets: null,
+      }),
+    },
+    // (c8) hook ligado com hook_send_email_secrets vazio
+    [lCSecretVazio.ref]: {
+      configAuth: jsonResp(200, {
+        hook_send_email_enabled: true,
+        hook_send_email_uri: `https://${lCSecretVazio.ref}.supabase.co/functions/v1/auth-send-email`,
+        hook_send_email_secrets: "   ",
+      }),
+    },
   });
 
   const res = await conferirEmailHookDaFrota({
     env,
-    lojas: [lA1, lA2, lB, lC1, lC2, lC3, lC4],
+    lojas: [
+      lA1,
+      lA2,
+      lB,
+      lBUserSemPass,
+      lBPassSemUser,
+      lC1,
+      lC2,
+      lC3,
+      lC4,
+      lCUriDivergente,
+      lCUriVazia,
+      lCSecretNull,
+      lCSecretVazio,
+    ],
     fetchImpl,
     esperar: () => Promise.resolve(),
   });
@@ -414,17 +503,38 @@ Deno.test("Grupo 3 — Alertas (a) GMAIL_SALVO_HOOK_DESLIGADO (false e null), (b
     porProjeto[lA2.projeto].alertas.map((a) => a.codigo),
     [ALERTAS_EMAIL_HOOK.GMAIL_SALVO_HOOK_DESLIGADO],
   );
-  assertEquals(
-    porProjeto[lB.projeto].alertas.map((a) => a.codigo),
-    [ALERTAS_EMAIL_HOOK.HOOK_LIGADO_SEM_REMETENTE],
-  );
-  for (const lojaC of [lC1, lC2, lC3, lC4]) {
+  for (const lojaB of [lB, lBUserSemPass, lBPassSemUser]) {
+    assertEquals(
+      porProjeto[lojaB.projeto].alertas.map((a) => a.codigo),
+      [ALERTAS_EMAIL_HOOK.HOOK_LIGADO_SEM_REMETENTE],
+      lojaB.projeto,
+    );
+  }
+  for (const lojaC of [
+    lC1,
+    lC2,
+    lC3,
+    lC4,
+    lCUriDivergente,
+    lCUriVazia,
+    lCSecretNull,
+    lCSecretVazio,
+  ]) {
     assertEquals(
       porProjeto[lojaC.projeto].alertas.map((a) => a.codigo),
       [ALERTAS_EMAIL_HOOK.AUTH_SEND_EMAIL_INVALIDA],
       lojaC.projeto,
     );
   }
+  assert(!res.relatorio.includes("\r"), "relatório não pode conter CR");
+  assert(
+    !res.relatorio.includes("::error::"),
+    "relatório não pode conter ::error::",
+  );
+  assert(
+    !res.relatorio.includes("https://evil.example"),
+    "URI divergente crua não pode vazar",
+  );
 });
 
 Deno.test("Grupo 4 — Múltiplos alertas + lote de 12 lojas (concorrência <= 6, tokens próprios, zero vazamento)", async () => {
@@ -465,12 +575,17 @@ Deno.test("Grupo 4 — Múltiplos alertas + lote de 12 lojas (concorrência <= 6
         query: jsonResp(201, [{ gmail_cadastrado: true }]),
       };
     } else if (i === 3) {
-      // Loja 4: hook ligado + sem gmail + com SMTP_USER
+      // Loja 4: hook ligado + sem gmail + com SMTP_USER e SMTP_PASSWORD
       cenarios[l.ref] = {
-        configAuth: jsonResp(200, { hook_send_email_enabled: true }),
+        configAuth: jsonResp(200, {
+          hook_send_email_enabled: true,
+          hook_send_email_uri: `https://${l.ref}.supabase.co/functions/v1/auth-send-email`,
+          hook_send_email_secrets: "HASH_SECRETO_L4_NAO_VAZAR",
+        }),
         query: jsonResp(201, [{ gmail_cadastrado: false }]),
         secrets: jsonResp(200, [
           { name: "SMTP_USER", value: "SEGREDO_VALOR_SMTP_USER" },
+          { name: "SMTP_PASSWORD", value: "SEGREDO_VALOR_SMTP_PASSWORD" },
         ]),
       };
     } else {
@@ -538,10 +653,13 @@ Deno.test("Grupo 4 — Múltiplos alertas + lote de 12 lojas (concorrência <= 6
     "SENHA_SMTP_SECRETA_NAO_VAZAR",
     "HASH_SECRETO_DO_HOOK_NAO_VAZAR",
     "VALOR_SECRETO_SMTP_NAO_VAZAR",
+    "VALOR_SENHA_SMTP_NAO_VAZAR",
     "SEGREDO_SMTP_PASS_VAZADO",
     "SEGREDO_HOOK_HASH_VAZADO",
     "SEGREDO_VALOR_SMTP_NAO_VAZAR",
     "SEGREDO_VALOR_SMTP_USER",
+    "SEGREDO_VALOR_SMTP_PASSWORD",
+    "HASH_SECRETO_L4_NAO_VAZAR",
   ]) {
     assert(!serializado.includes(segredo), `vazou segredo: ${segredo}`);
   }
@@ -550,6 +668,7 @@ Deno.test("Grupo 4 — Múltiplos alertas + lote de 12 lojas (concorrência <= 6
 Deno.test("Grupo 5 — Falha fechada: SEM_TOKEN, SEM_ACESSO (401/403 sem retry/fallback), LEITURA_FALHOU (corpo nunca vaza), ref inválido, redirect:error e retry 429/5xx", async () => {
   const lSemToken = lojaFake(1, "SUPABASE_ACCESS_TOKEN_EXCLUSIVO_AUSENTE");
   const lTokenVazio = lojaFake(9, "SUPABASE_ACCESS_TOKEN_VAZIO");
+  const lTokenComBom = lojaFake(11, "SUPABASE_ACCESS_TOKEN_BOM");
   const l401 = lojaFake(2, "SUPABASE_ACCESS_TOKEN_LOJAS");
   const l403 = lojaFake(3, "SUPABASE_ACCESS_TOKEN_EXCLUSIVO_403");
   const lCorpoRuim = lojaFake(4, "SUPABASE_ACCESS_TOKEN_LOJAS");
@@ -557,18 +676,22 @@ Deno.test("Grupo 5 — Falha fechada: SEM_TOKEN, SEM_ACESSO (401/403 sem retry/f
   const lTimeout = lojaFake(6, "SUPABASE_ACCESS_TOKEN_LOJAS");
   const lRetryOk = lojaFake(7, "SUPABASE_ACCESS_TOKEN_LOJAS");
   const l500Persistente = lojaFake(10, "SUPABASE_ACCESS_TOKEN_LOJAS");
+  const lRetryInvalido = lojaFake(12, "SUPABASE_ACCESS_TOKEN_LOJAS");
   const lRefInvalido = { ...lojaFake(8), ref: "../invalido" };
 
   const env = {
     SUPABASE_ACCESS_TOKEN_LOJAS: "tk-org-principal",
     SUPABASE_ACCESS_TOKEN_EXCLUSIVO_403: "tk-exclusivo-403",
     SUPABASE_ACCESS_TOKEN_VAZIO: "   ",
+    SUPABASE_ACCESS_TOKEN_BOM: "\uFEFFtk-com-bom ",
     SUPABASE_ACCESS_TOKEN_RESERVA: "tk-outro-nunca-tentar",
   };
 
   let tentativasRetryOk = 0;
+  let tentativasRetryInvalido = 0;
   let tentativas500 = 0;
   const esperasRegistradas = [];
+  const esperasRetryInvalido = [];
   const chamadasAuthPorRef = { [l401.ref]: 0, [l403.ref]: 0 };
 
   const { fetchImpl, chamadas } = criarMockApi({
@@ -604,7 +727,27 @@ Deno.test("Grupo 5 — Falha fechada: SEM_TOKEN, SEM_ACESSO (401/403 sem retry/f
         if (tentativasRetryOk === 2) {
           return jsonResp(503, "indisponivel");
         }
-        return jsonResp(200, { hook_send_email_enabled: true });
+        return jsonResp(200, {
+          hook_send_email_enabled: true,
+          hook_send_email_uri: `https://${lRetryOk.ref}.supabase.co/functions/v1/auth-send-email`,
+          hook_send_email_secrets: "HASH_RETRY_OK",
+        });
+      },
+    },
+    [lRetryInvalido.ref]: {
+      configAuth: () => {
+        tentativasRetryInvalido++;
+        if (tentativasRetryInvalido === 1) {
+          return jsonResp(429, "rate limit", { "retry-after": "-5" });
+        }
+        if (tentativasRetryInvalido === 2) {
+          return jsonResp(429, "rate limit", { "retry-after": "abc 1" });
+        }
+        return jsonResp(200, {
+          hook_send_email_enabled: true,
+          hook_send_email_uri: `https://${lRetryInvalido.ref}.supabase.co/functions/v1/auth-send-email`,
+          hook_send_email_secrets: "HASH_RETRY_INV_OK",
+        });
       },
     },
     [l500Persistente.ref]: {
@@ -623,6 +766,7 @@ Deno.test("Grupo 5 — Falha fechada: SEM_TOKEN, SEM_ACESSO (401/403 sem retry/f
     lojas: [
       lSemToken,
       lTokenVazio,
+      lTokenComBom,
       l401,
       l403,
       lCorpoRuim,
@@ -641,24 +785,61 @@ Deno.test("Grupo 5 — Falha fechada: SEM_TOKEN, SEM_ACESSO (401/403 sem retry/f
     },
   });
 
+  // Retry-After inválido ("-5", "abc 1") NÃO pode virar 0 ms (deve usar backoff padrão)
+  const resRetryInvalido = await conferirEmailHookDaFrota({
+    env,
+    lojas: [lRetryInvalido],
+    fetchImpl,
+    concorrencia: Number.NaN,
+    timeoutMs: 25,
+    esperasDeNovaTentativaMs: [150, 350],
+    esperar: (ms) => {
+      esperasRetryInvalido.push(ms);
+      return Promise.resolve();
+    },
+  });
+  assertEquals(resRetryInvalido.ok, true);
+  assertEquals(esperasRetryInvalido, [150, 350]);
+
+  // Retry-After em formato IMF-fixdate estrito respeita diferença até o futuro
+  let tentativasImf = 0;
+  const esperasImf = [];
+  const agoraFixo = Date.parse("Thu, 03 Dec 2026 09:00:00 GMT");
+  const resImf = await conferirEmailHookDaFrota({
+    env,
+    lojas: [lRetryInvalido],
+    fetchImpl: async (url, init) => {
+      if (String(url).includes("/config/auth") && tentativasImf++ === 0) {
+        return jsonResp(429, "rate limit", {
+          "retry-after": "Thu, 03 Dec 2026 09:00:04 GMT",
+        });
+      }
+      return await fetchImpl(url, init);
+    },
+    agora: () => agoraFixo,
+    esperasDeNovaTentativaMs: [150, 350],
+    esperar: (ms) => {
+      esperasImf.push(ms);
+      return Promise.resolve();
+    },
+  });
+  assertEquals(resImf.ok, true);
+  assertEquals(esperasImf, [4000]);
+
   assertEquals(res.ok, false);
   const porProjeto = Object.fromEntries(
     res.resultados.map((r) => [r.projeto, r]),
   );
 
-  // SEM_TOKEN: 0 chamadas (ausente e vazio)
-  assertEquals(porProjeto[lSemToken.projeto].estado, "SEM_TOKEN");
-  assertEquals(porProjeto[lSemToken.projeto].ok, false);
-  assertEquals(porProjeto[lTokenVazio.projeto].estado, "SEM_TOKEN");
-  assertEquals(porProjeto[lTokenVazio.projeto].ok, false);
-  assertEquals(
-    chamadas.filter((c) => c.pathname.includes(lSemToken.ref)).length,
-    0,
-  );
-  assertEquals(
-    chamadas.filter((c) => c.pathname.includes(lTokenVazio.ref)).length,
-    0,
-  );
+  // SEM_TOKEN: 0 chamadas (ausente, vazio e com BOM/espaço)
+  for (const lojaSemTk of [lSemToken, lTokenVazio, lTokenComBom]) {
+    assertEquals(porProjeto[lojaSemTk.projeto].estado, "SEM_TOKEN");
+    assertEquals(porProjeto[lojaSemTk.projeto].ok, false);
+    assertEquals(
+      chamadas.filter((c) => c.pathname.includes(lojaSemTk.ref)).length,
+      0,
+    );
+  }
 
   // 500 persistente: esgota retries e falha fechado sem vazar corpo
   assertEquals(porProjeto[l500Persistente.projeto].estado, "LEITURA_FALHOU");
@@ -771,7 +952,117 @@ Deno.test("Grupo 6 — Integração conferirFrota + main(['--sha', SHA, '--email
     assertEquals(chamadasApi.filter((u) => u.includes(REF_SAVY)).length, 0);
   }
 
-  // Caso C: alerta na CAF -> exit 1
+  // Caso C: loja em lojasQueNuncaDormem (Savy) fora do ar na frota NÃO é ignorada no email-hook
+  {
+    const { fetchImpl, chamadasApi } = criarFetchFrota({
+      savyForaDoAr: true,
+      apiPorRef: {
+        [REF_CAF]: {},
+        [REF_SAVY]: {},
+      },
+    });
+    const res = await conferirFrota(POLITICA, {
+      sha: SHA,
+      emailHook: true,
+      env: {
+        SUPABASE_ACCESS_TOKEN_IKCOUS: "tk-caf-integracao",
+        SUPABASE_ACCESS_TOKEN_SAVY: "tk-savy-integracao",
+      },
+      fetchImpl,
+      esperar: () => Promise.resolve(),
+    });
+    assertEquals(res.ok, false);
+    const savyRes = res.emailHook.resultados.find((r) => r.ref === REF_SAVY);
+    assertEquals(savyRes.estado, "OK");
+    assert(chamadasApi.some((u) => u.includes(REF_SAVY)));
+  }
+
+  // Caso D: loja multi-domínio (1 domínio adormecido + 1 domínio ativo) NÃO é ignorada
+  {
+    const REF_MULTI = "multidominioabaaaaaa";
+    const versao = {
+      version: `1.5.262-sha.${SHA.slice(0, 7)}-identity.${IDENT}`,
+      codeVersion: "1.5.262",
+      codeSha: SHA,
+      identityRevision: IDENT,
+      source: "database",
+      promotable: true,
+    };
+    const fichaMulti = `<!doctype html><html><head><title>Multi</title><script type="application/json" id="ikcous-loja">${JSON.stringify(
+      {
+        schemaVersion: 2,
+        identidade: { publicUrl: "https://multi-ativo.vercel.app" },
+        conexao: {
+          supabaseUrl: `https://${REF_MULTI}.supabase.co`,
+          publishableKey: `pk_${REF_MULTI}`,
+        },
+      },
+    )}</script></head><body><script src="https://${REF_MULTI}.supabase.co/x.js"></script></body></html>`;
+    const mockMultiApi = criarMockApi({ [REF_MULTI]: {} });
+    const chamadasMultiApi = [];
+    const fetchMulti = async (url, init = {}) => {
+      const u = new URL(String(url));
+      if (u.hostname === "api.supabase.com") {
+        chamadasMultiApi.push(String(url));
+        return await mockMultiApi.fetchImpl(url, init);
+      }
+      if (u.pathname === "/version.json") return jsonResp(200, versao);
+      if (u.hostname === "multi-dormindo.vercel.app") {
+        return new Response("<html><title>Adormecida</title></html>", {
+          status: 503,
+          headers: {
+            "content-type": "text/html",
+            "x-ikcous-caderneta": "hit",
+            "x-ikcous-porteiro": "adormecida",
+            "x-ikcous-estado": "adormecida",
+            "x-ikcous-ref": REF_MULTI,
+          },
+        });
+      }
+      if (u.hostname === "multi-ativo.vercel.app") {
+        return new Response(fichaMulti, {
+          status: 200,
+          headers: {
+            "content-type": "text/html",
+            "x-ikcous-caderneta": "hit",
+            "x-ikcous-porteiro": "ok",
+          },
+        });
+      }
+      return jsonResp(404, { error: "nao encontrado" });
+    };
+    const politicaMulti = {
+      ...POLITICA,
+      lojasQueNuncaDormem: [],
+      enderecosEsperados: [],
+      enderecosDeReserva: [
+        "multi-dormindo.vercel.app",
+        "multi-ativo.vercel.app",
+      ],
+    };
+    const res = await conferirFrota(politicaMulti, {
+      sha: SHA,
+      emailHook: true,
+      env: { SUPABASE_ACCESS_TOKEN_LOJAS: "tk-multi" },
+      lojasEmailHook: [
+        {
+          projeto: "multi",
+          apelido: "Multi",
+          ref: REF_MULTI,
+          classe: "assinante",
+          segredoDoToken: "SUPABASE_ACCESS_TOKEN_LOJAS",
+          functionsNomeadas: true,
+        },
+      ],
+      fetchImpl: fetchMulti,
+      esperar: () => Promise.resolve(),
+    });
+    const multiRes = res.emailHook.resultados.find((r) => r.ref === REF_MULTI);
+    assertEquals(multiRes.estado, "OK");
+    assert(chamadasMultiApi.some((u) => u.includes(REF_MULTI)));
+  }
+
+  // Caso E: alerta na CAF -> exit 1
   {
     const { fetchImpl } = criarFetchFrota({
       apiPorRef: {
@@ -802,17 +1093,23 @@ Deno.test("Grupo 6 — Integração conferirFrota + main(['--sha', SHA, '--email
   }
 });
 
-Deno.test("Grupo 7 — Standalone mainEmailHook e lojas reais de lojas.cjs", async () => {
+Deno.test("Grupo 7 — Standalone mainEmailHook, lista vazia falha fechado, CLI --help/inválido sai 2 sem rede e lojas reais de lojas.cjs", async () => {
   const reais = assinantes(carregarLojas());
   assert(reais.length >= 2);
-  const { fetchImpl } = criarMockApi({
+  const { fetchImpl, chamadas } = criarMockApi({
     [REF_CAF]: {},
     [REF_SAVY]: {},
   });
   const logs = [];
   const antes = console.log;
+  const antesErr = console.error;
   console.log = (...a) => logs.push(a.join(" "));
+  console.error = (...a) => logs.push(a.join(" "));
   let codigo;
+  let codigoHelp;
+  let codigoArgInvalido;
+  let codigoVazio;
+  let resVazio;
   try {
     codigo = await mainEmailHook(
       [],
@@ -822,10 +1119,30 @@ Deno.test("Grupo 7 — Standalone mainEmailHook e lojas reais de lojas.cjs", asy
       },
       { fetchImpl, esperar: () => Promise.resolve() },
     );
+    const chamadasAntesCli = chamadas.length;
+    codigoHelp = await mainEmailHook(["--help"], {}, { fetchImpl });
+    codigoArgInvalido = await mainEmailHook(
+      ["--desconhecido"],
+      {},
+      { fetchImpl },
+    );
+    assertEquals(
+      chamadas.length,
+      chamadasAntesCli,
+      "--help/arg inválido não pode tocar rede",
+    );
+
+    resVazio = await conferirEmailHookDaFrota({ lojas: [], fetchImpl });
+    codigoVazio = await mainEmailHook([], {}, { lojas: [], fetchImpl });
   } finally {
     console.log = antes;
+    console.error = antesErr;
   }
   assertEquals(codigo, 0);
+  assertEquals(codigoHelp, 2);
+  assertEquals(codigoArgInvalido, 2);
+  assertEquals(resVazio.ok, false);
+  assertEquals(codigoVazio, 1);
   const saida = logs.join("\n");
   assertStringIncludes(saida, "auth-send-email");
   assert(!saida.includes("tk-caf-standalone"));

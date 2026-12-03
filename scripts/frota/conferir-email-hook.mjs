@@ -43,6 +43,8 @@ const MAX_RETRY_AFTER_MS = 30_000;
 const MAX_RETRY_AFTER = 64;
 const MAX_RETRY_AFTER_BRUTO = 256;
 const RE_RETRY_AFTER = /^[\x20-\x7e]+$/;
+const RE_DATA_HTTP =
+  /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}:\d{2} GMT$/;
 
 export const ALERTAS_EMAIL_HOOK = Object.freeze({
   GMAIL_SALVO_HOOK_DESLIGADO: "GMAIL_SALVO_HOOK_DESLIGADO",
@@ -75,9 +77,11 @@ function calcularEsperaRetryMs(retryAfterBruto, esperaPadraoMs, agoraMs) {
     if (/^\d+$/.test(limpo)) {
       return Math.min(Number(limpo) * 1000, MAX_RETRY_AFTER_MS);
     }
-    const timestamp = Date.parse(limpo);
-    if (Number.isFinite(timestamp)) {
-      return Math.min(Math.max(0, timestamp - agoraMs), MAX_RETRY_AFTER_MS);
+    if (RE_DATA_HTTP.test(limpo)) {
+      const timestamp = Date.parse(limpo);
+      if (Number.isFinite(timestamp) && timestamp > agoraMs) {
+        return Math.min(timestamp - agoraMs, MAX_RETRY_AFTER_MS);
+      }
     }
   }
   return esperaPadraoMs;
@@ -85,9 +89,13 @@ function calcularEsperaRetryMs(retryAfterBruto, esperaPadraoMs, agoraMs) {
 
 async function emLotes(itens, concorrencia, fn) {
   if (itens.length === 0) return [];
+  const limite =
+    Number.isInteger(concorrencia) && concorrencia >= 1
+      ? concorrencia
+      : CONCORRENCIA_EMAIL_HOOK;
   const resultados = new Array(itens.length);
   let proximo = 0;
-  const trabalhadores = Math.max(1, Math.min(concorrencia, itens.length));
+  const trabalhadores = Math.min(limite, itens.length);
   const trabalhador = async () => {
     while (proximo < itens.length) {
       const i = proximo++;
@@ -233,6 +241,7 @@ function falhaDaLoja(base, estado, erro) {
     hookEnabled: null,
     gmailCadastrado: null,
     temSmtpUser: null,
+    temSmtpPassword: null,
     funcao: null,
     alertas: [],
     erro,
@@ -285,6 +294,7 @@ export async function conferirEmailHookDaLoja(loja, opcoes = {}) {
       hookEnabled: null,
       gmailCadastrado: null,
       temSmtpUser: null,
+      temSmtpPassword: null,
       funcao: null,
       alertas: [],
       erro: null,
@@ -303,13 +313,14 @@ export async function conferirEmailHookDaLoja(loja, opcoes = {}) {
     env && typeof env === "object" ? Reflect.get(env, segredoBruto) : undefined;
   if (
     typeof token !== "string" ||
-    token.trim() === "" ||
-    /[\r\n]/.test(token)
+    token.length === 0 ||
+    token.length > 4096 ||
+    !/^[\x21-\x7e]+$/.test(token)
   ) {
     return falhaDaLoja(
       base,
       "SEM_TOKEN",
-      `segredo ${segredoBruto} ausente no ambiente`,
+      `segredo ${segredoBruto} ausente ou fora do formato esperado no ambiente`,
     );
   }
 
@@ -328,7 +339,7 @@ export async function conferirEmailHookDaLoja(loja, opcoes = {}) {
       agora,
     });
 
-  // 1) GET /v1/projects/{ref}/config/auth -> só `hook_send_email_enabled`
+  // 1) GET /v1/projects/{ref}/config/auth -> hook_send_email_enabled, uri e secrets (só presença)
   const respConfig = await chamar("/config/auth");
   if (!respConfig.ok) {
     return falhaDaLoja(base, respConfig.tipo, respConfig.motivo);
@@ -337,15 +348,26 @@ export async function conferirEmailHookDaLoja(loja, opcoes = {}) {
   if (
     !ehObjeto(config) ||
     (typeof config.hook_send_email_enabled !== "boolean" &&
-      config.hook_send_email_enabled !== null)
+      config.hook_send_email_enabled !== null) ||
+    (config.hook_send_email_uri !== undefined &&
+      config.hook_send_email_uri !== null &&
+      typeof config.hook_send_email_uri !== "string") ||
+    (config.hook_send_email_secrets !== undefined &&
+      config.hook_send_email_secrets !== null &&
+      typeof config.hook_send_email_secrets !== "string")
   ) {
     return falhaDaLoja(
       base,
       "LEITURA_FALHOU",
-      "GET /config/auth retornou formato inesperado para hook_send_email_enabled",
+      "GET /config/auth retornou formato inesperado para campos do hook",
     );
   }
   const hookEnabled = config.hook_send_email_enabled;
+  const uriEsperada = `https://${refBruto}.supabase.co/functions/v1/auth-send-email`;
+  const hookUriValida = config.hook_send_email_uri === uriEsperada;
+  const hookSecretPresente =
+    typeof config.hook_send_email_secrets === "string" &&
+    config.hook_send_email_secrets.trim() !== "";
 
   // 2) GET /v1/projects/{ref}/functions -> `auth-send-email`
   const respFuncs = await chamar("/functions");
@@ -366,7 +388,9 @@ export async function conferirEmailHookDaLoja(loja, opcoes = {}) {
     ? {
         encontrada: true,
         status:
-          typeof fnEncontrada.status === "string" ? fnEncontrada.status : null,
+          typeof fnEncontrada.status === "string"
+            ? textoSeguro(fnEncontrada.status, 40)
+            : null,
         verifyJwt:
           fnEncontrada.verify_jwt === true || fnEncontrada.verify_jwt === false
             ? fnEncontrada.verify_jwt
@@ -398,6 +422,7 @@ export async function conferirEmailHookDaLoja(loja, opcoes = {}) {
 
   // 4) GET /v1/projects/{ref}/secrets -> só quando hook ligado e sem Gmail
   let temSmtpUser = null;
+  let temSmtpPassword = null;
   if (hookEnabled === true && gmailCadastrado === false) {
     const respSecrets = await chamar("/secrets");
     if (!respSecrets.ok) {
@@ -414,6 +439,7 @@ export async function conferirEmailHookDaLoja(loja, opcoes = {}) {
       );
     }
     temSmtpUser = respSecrets.dados.some((s) => s.name === "SMTP_USER");
+    temSmtpPassword = respSecrets.dados.some((s) => s.name === "SMTP_PASSWORD");
   }
 
   const alertas = [];
@@ -424,30 +450,48 @@ export async function conferirEmailHookDaLoja(loja, opcoes = {}) {
         "Gmail salvo em app_settings.email_da_loja, mas hook_send_email_enabled não está ligado no Auth",
     });
   }
-  if (
-    hookEnabled === true &&
-    gmailCadastrado === false &&
-    temSmtpUser === false
-  ) {
+  const temSmtpAmbiente = temSmtpUser === true && temSmtpPassword === true;
+  if (hookEnabled === true && gmailCadastrado === false && !temSmtpAmbiente) {
+    const faltando = [
+      ...(temSmtpUser ? [] : ["SMTP_USER"]),
+      ...(temSmtpPassword ? [] : ["SMTP_PASSWORD"]),
+    ];
     alertas.push({
       codigo: ALERTAS_EMAIL_HOOK.HOOK_LIGADO_SEM_REMETENTE,
-      motivo:
-        "Send Email Hook ligado sem Gmail salvo no painel e sem SMTP_USER nos secrets",
+      motivo: `Send Email Hook ligado sem Gmail salvo no painel e sem ${faltando.join(" e ")} nos secrets`,
     });
   }
-  if (
-    !funcao.encontrada ||
-    funcao.status !== "ACTIVE" ||
-    funcao.verifyJwt !== false
-  ) {
-    const motivoFn = !funcao.encontrada
-      ? "função auth-send-email ausente no projeto"
-      : funcao.status !== "ACTIVE"
-        ? `função auth-send-email com status ${textoSeguro(funcao.status ?? "ausente")} (esperado ACTIVE)`
-        : `função auth-send-email com verify_jwt=${String(funcao.verifyJwt)} (esperado false)`;
+  const motivosFnInvalida = [];
+  if (!funcao.encontrada) {
+    motivosFnInvalida.push("função auth-send-email ausente no projeto");
+  } else {
+    if (funcao.status !== "ACTIVE") {
+      motivosFnInvalida.push(
+        `função auth-send-email com status ${funcao.status ?? "ausente"} (esperado ACTIVE)`,
+      );
+    }
+    if (funcao.verifyJwt !== false) {
+      motivosFnInvalida.push(
+        `função auth-send-email com verify_jwt=${String(funcao.verifyJwt)} (esperado false)`,
+      );
+    }
+  }
+  if (hookEnabled === true) {
+    if (!hookUriValida) {
+      motivosFnInvalida.push(
+        "hook_send_email_uri ausente ou diferente da função auth-send-email desta loja",
+      );
+    }
+    if (!hookSecretPresente) {
+      motivosFnInvalida.push(
+        "hook_send_email_secrets ausente no Auth com o hook ligado",
+      );
+    }
+  }
+  if (motivosFnInvalida.length > 0) {
     alertas.push({
       codigo: ALERTAS_EMAIL_HOOK.AUTH_SEND_EMAIL_INVALIDA,
-      motivo: motivoFn,
+      motivo: motivosFnInvalida.join("; "),
     });
   }
 
@@ -459,6 +503,7 @@ export async function conferirEmailHookDaLoja(loja, opcoes = {}) {
     hookEnabled,
     gmailCadastrado,
     temSmtpUser,
+    temSmtpPassword,
     funcao,
     alertas,
     erro: null,
@@ -468,7 +513,9 @@ export async function conferirEmailHookDaLoja(loja, opcoes = {}) {
 const celula = (s) =>
   String(s ?? "")
     .replaceAll("|", "\\|")
-    .replaceAll("\n", " ");
+    .replaceAll("\r", " ")
+    .replaceAll("\n", " ")
+    .replaceAll("::", ": :");
 
 export function montarRelatorioEmailHook(resultado) {
   const linhas = ["## Hook auth-send-email da frota", ""];
@@ -478,15 +525,22 @@ export function montarRelatorioEmailHook(resultado) {
       `${resultado.comAlertaCount} com alerta, ${resultado.comFalhaDeLeituraCount} falha(s) de leitura).`,
     "",
   );
+  if (resultado.totalLojas === 0) {
+    linhas.push("- Nenhuma loja assinante informada (falha fechada).", "");
+    return linhas.join("\n");
+  }
   linhas.push(
-    "| Loja | Ref | Estado | Hook | Gmail | SMTP_USER | auth-send-email | Detalhe |",
+    "| Loja | Ref | Estado | Hook | Gmail | SMTP env | auth-send-email | Detalhe |",
   );
   linhas.push("|---|---|---|---|---|---|---|---|");
   for (const r of resultado.resultados) {
     const hookTxt = r.hookEnabled === null ? "-" : String(r.hookEnabled);
     const gmailTxt =
       r.gmailCadastrado === null ? "-" : String(r.gmailCadastrado);
-    const smtpTxt = r.temSmtpUser === null ? "-" : String(r.temSmtpUser);
+    const smtpTxt =
+      r.temSmtpUser === null && r.temSmtpPassword === null
+        ? "-"
+        : `user=${String(r.temSmtpUser)}/pass=${String(r.temSmtpPassword)}`;
     const fnTxt = !r.funcao
       ? "-"
       : !r.funcao.encontrada
@@ -536,7 +590,7 @@ export async function conferirEmailHookDaFrota(opcoes = {}) {
     }),
   );
 
-  const ok = resultados.every((r) => r.ok === true);
+  const ok = resultados.length > 0 && resultados.every((r) => r.ok === true);
   const okCount = resultados.filter((r) => r.estado === "OK").length;
   const ignoradasCount = resultados.filter(
     (r) => r.estado === "IGNORADA_FORA_DO_AR",
@@ -564,11 +618,29 @@ export async function conferirEmailHookDaFrota(opcoes = {}) {
   };
 }
 
+const USO = "Uso: node scripts/frota/conferir-email-hook.mjs";
+
+function lerArgumentos(argv) {
+  const lista = Array.isArray(argv) ? argv : [];
+  for (const a of lista) {
+    if (a === "--help" || a === "-h") {
+      throw new Error("ajuda solicitada");
+    }
+    throw new Error(`argumento desconhecido: ${textoSeguro(a, 40)}`);
+  }
+}
+
 export async function main(
-  _argv = process.argv.slice(2),
+  argv = process.argv.slice(2),
   env = process.env,
   deps = {},
 ) {
+  try {
+    lerArgumentos(argv);
+  } catch (e) {
+    console.error(`${e.message}\n${USO}`);
+    return 2;
+  }
   const resultado = await conferirEmailHookDaFrota({
     env,
     ...(deps.lojas ? { lojas: deps.lojas } : {}),

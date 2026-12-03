@@ -2303,8 +2303,24 @@ export async function conferirFrota(politica, opcoes = {}) {
     const { conferirEmailHookDaFrota } = await import(
       "./conferir-email-hook.mjs"
     );
+    const refsNuncaDormem = new Set(
+      (politica.lojasQueNuncaDormem ?? []).map((l) => l.ref),
+    );
+    const refsAtivos = new Set(
+      resultados
+        .filter((r) => !declarados.has(r.dominio))
+        .map((r) => refDaLojaSondada(r.ficha))
+        .filter(Boolean),
+    );
     const refsIgnorados = new Set(
-      resultados.filter((r) => r.foraDoAr?.ref).map((r) => r.foraDoAr.ref),
+      resultados
+        .filter(
+          (r) =>
+            r.foraDoAr?.ref &&
+            !refsNuncaDormem.has(r.foraDoAr.ref) &&
+            !refsAtivos.has(r.foraDoAr.ref),
+        )
+        .map((r) => r.foraDoAr.ref),
     );
     emailHookResultado = await conferirEmailHookDaFrota({
       env: opcoes.env ?? {},
