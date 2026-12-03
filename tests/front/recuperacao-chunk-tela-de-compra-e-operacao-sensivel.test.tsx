@@ -98,6 +98,12 @@ interface SwControlado {
   postMessage: ReturnType<typeof vi.fn>;
   unregister: ReturnType<typeof vi.fn>;
   update: ReturnType<typeof vi.fn>;
+  registro: {
+    waiting: { postMessage: ReturnType<typeof vi.fn> } | null;
+    installing: null;
+    unregister: ReturnType<typeof vi.fn>;
+    update: ReturnType<typeof vi.fn>;
+  };
   assumir: () => void;
   ouvintes: Set<() => void>;
 }
@@ -105,7 +111,8 @@ interface SwControlado {
 function instalarSw(opcoes?: {
   comWaiting?: boolean;
   assumeAoPedir?: boolean;
-  update?: () => Promise<void>;
+  update?: (registro: SwControlado["registro"]) => Promise<void>;
+  aoConsultarRegistro?: () => void;
 }): SwControlado {
   const ouvintes = new Set<() => void>();
   const postMessage = vi.fn(() => {
@@ -114,20 +121,24 @@ function instalarSw(opcoes?: {
     }
   });
   const unregister = vi.fn(async () => true);
-  const update = vi.fn(async () => {
-    if (opcoes?.update) return opcoes.update();
-    return undefined;
-  });
-  const registro = {
+  const registro: SwControlado["registro"] = {
     waiting: (opcoes?.comWaiting ?? true) ? { postMessage } : null,
     installing: null,
     unregister,
-    update,
+    update: vi.fn(),
   };
+  const update = vi.fn(async () => {
+    if (opcoes?.update) return opcoes.update(registro);
+    return undefined;
+  });
+  registro.update = update;
   Object.defineProperty(navigator, "serviceWorker", {
     configurable: true,
     value: {
-      getRegistration: vi.fn(async () => registro),
+      getRegistration: vi.fn(async () => {
+        opcoes?.aoConsultarRegistro?.();
+        return registro;
+      }),
       getRegistrations: vi.fn(async () => [registro]),
       addEventListener: (_tipo: string, fn: () => void) => ouvintes.add(fn),
       removeEventListener: (_tipo: string, fn: () => void) =>
@@ -138,6 +149,7 @@ function instalarSw(opcoes?: {
     postMessage,
     unregister,
     update,
+    registro,
     assumir: () => {
       for (const ouvinte of [...ouvintes]) ouvinte();
     },
@@ -306,24 +318,30 @@ describe("T28-01 — LocalErrorBoundary em tela de compra (ex.: CartView)", () =
     expect(reloadEspiao).toHaveBeenCalledTimes(1);
   });
 
-  it("operação sensível que começa DURANTE update() do SW impede tanto SKIP_WAITING quanto reload seco", async () => {
+  it("operação sensível que começa DURANTE update() do SW (com waiting chegando) impede SKIP_WAITING/reload e destrava o botão na hora (sem esperar 3,5 s)", async () => {
     vi.useFakeTimers();
     const sw = instalarSw({
       comWaiting: false,
-      update: async () => {
+      update: async (registro) => {
+        // Popula waiting real para provar que SKIP_WAITING foi vetado (não vácuo).
+        registro.waiting = { postMessage: sw.postMessage };
         desmarcarOperacao = marcarOperacaoSensivel("envio-de-pedido");
       },
     });
 
     const tentativa = tentarDeNovoAbaQueNaoBaixou();
-    await vi.advanceTimersByTimeAsync(
-      PRAZO_DA_PAGINA_SAIR_MS + PRAZO_CICLO_DO_SW_MS + 500,
-    );
-    await tentativa;
+    // Avança só 0 ms (drena microtarefas) — NÃO pode ficar preso 3,5 s em PRAZO_DA_PAGINA_SAIR_MS!
+    await vi.advanceTimersByTimeAsync(0);
+    const resultado = await Promise.race([
+      tentativa,
+      Promise.resolve("travou-no-prazo" as const),
+    ]);
 
+    expect(resultado).toBe("pagina-ficou");
     expect(sw.update).toHaveBeenCalledTimes(1);
     expect(sw.postMessage).not.toHaveBeenCalled();
     expect(reloadEspiao).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
   });
 });
 
@@ -604,6 +622,65 @@ describe("T28-01 — canais em background (main.tsx) preservam o veto completo",
     await new Promise((resolve) => setTimeout(resolve, 0));
     await new Promise((resolve) => setTimeout(resolve, 0));
 
+    expect(sw.postMessage).not.toHaveBeenCalled();
+    expect(reloadEspiao).not.toHaveBeenCalled();
+    expect(haRecargaPendente()).toBe(true);
+
+    desinstalar();
+  });
+
+  it("GlobalErrorBoundary sem waiting sob operação sensível em voo NÃO dispara registro.update()", async () => {
+    const sw = instalarSw({ comWaiting: false });
+    desmarcarOperacao = marcarOperacaoSensivel("envio-de-pedido");
+
+    await act(async () => {
+      raiz.render(
+        <GlobalErrorBoundary>
+          <BombaChunk />
+        </GlobalErrorBoundary>,
+      );
+    });
+    await descarregarMicrotarefas();
+
+    expect(sw.update).not.toHaveBeenCalled();
+    expect(sw.postMessage).not.toHaveBeenCalled();
+    expect(reloadEspiao).not.toHaveBeenCalled();
+  });
+
+  it("GlobalErrorBoundary sem waiting: operação sensível iniciada durante getRegistration() também impede registro.update()", async () => {
+    const sw = instalarSw({
+      comWaiting: false,
+      aoConsultarRegistro: () => {
+        desmarcarOperacao = marcarOperacaoSensivel("envio-de-pedido");
+      },
+    });
+
+    await act(async () => {
+      raiz.render(
+        <GlobalErrorBoundary>
+          <BombaChunk />
+        </GlobalErrorBoundary>,
+      );
+    });
+    await descarregarMicrotarefas();
+
+    expect(sw.update).not.toHaveBeenCalled();
+    expect(sw.postMessage).not.toHaveBeenCalled();
+    expect(reloadEspiao).not.toHaveBeenCalled();
+  });
+
+  it("canal em background (main.tsx) sem waiting durante tela de compra NÃO dispara registro.update()", async () => {
+    const sw = instalarSw({ comWaiting: false });
+    definirAvaliadorDeMomentoSeguro(() => false);
+    const desinstalar = instalarCanaisDeErroChunk();
+
+    window.dispatchEvent(
+      new ErrorEvent("error", { message: "Loading chunk 9 failed" }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(sw.update).not.toHaveBeenCalled();
     expect(sw.postMessage).not.toHaveBeenCalled();
     expect(reloadEspiao).not.toHaveBeenCalled();
     expect(haRecargaPendente()).toBe(true);

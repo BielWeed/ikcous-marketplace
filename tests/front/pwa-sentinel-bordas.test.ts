@@ -25,6 +25,7 @@ const aposta = vi.hoisted(() => ({
 // sentinela, vetos-de-atualizacao). Aqui ela é só o "alarme" a observar.
 vi.mock("@/lib/recuperacao-chunk", () => ({
   assumirServiceWorkerNovoERecarregar: aposta.assumir,
+  podePedirRecargaSubordinada: () => true,
   pedirRecargaSubordinada: () => true,
   verificarRedeDeVerdade: aposta.verificarRede,
 }));

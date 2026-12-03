@@ -117,9 +117,14 @@ export async function tentarDeNovoAbaQueNaoBaixou(
     ignorarVetoDeTela: true,
   });
   if (signal?.aborted) return "pagina-ficou";
-  if (!assumiu && !haOperacaoSensivel()) {
+  if (!assumiu) {
+    // Se uma operação sensível começou durante o ciclo do SW, não recarrega e
+    // destrava o botão imediatamente (sem esperar PRAZO_DA_PAGINA_SAIR_MS).
+    if (haOperacaoSensivel()) return "pagina-ficou";
     gravaMotivoDeRecarga("recuperacao-erro-modulo");
     window.location.reload();
+  } else if (haOperacaoSensivel()) {
+    return "pagina-ficou";
   }
   await new Promise<void>((resolve) =>
     setTimeout(resolve, PRAZO_DA_PAGINA_SAIR_MS),

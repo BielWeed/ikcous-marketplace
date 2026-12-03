@@ -7,9 +7,10 @@
  * assumir (update + SKIP_WAITING + recarga no controllerchange).
  *
  * Os casos que doem: sem service worker novo a recarga seca de sempre continua;
- * update que pendura não prende o botão; momento inseguro (compra em andamento)
- * não ativa versão nova; e a guarda de laço / a sonda de rede vêm antes de
- * qualquer mexida no service worker.
+ * update que pendura não prende o botão; tela de compra sem operação sensível
+ * ativa a versão nova (evitando reload seco em laço), enquanto operação
+ * sensível em voo bloqueia tanto o SKIP_WAITING quanto o reload; e a guarda de
+ * laço / a sonda de rede vêm antes de qualquer mexida no service worker.
  */
 import { marcarOperacaoSensivel } from "@/lib/atualizacao/operacao-sensivel";
 import { definirAvaliadorDeMomentoSeguro } from "@/lib/atualizacao/veto-de-recarga";

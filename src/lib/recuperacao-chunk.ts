@@ -223,26 +223,37 @@ function gravarEstado(estado: EstadoRecuperacao): void {
   localStorage.setItem(CHAVE_RECUPERACAO_DA_VERSAO, JSON.stringify(estado));
 }
 
+function lerEstadoVigente(): EstadoRecuperacao {
+  const novo = lerEstadoDaVersao();
+  const legado = lerEstadoLegado();
+  const compativel = legado?.versao === VERSAO_DO_APP ? legado : null;
+  return {
+    versao: VERSAO_DO_APP,
+    count: Math.max(novo?.count ?? 0, compativel?.count ?? 0),
+    lastAt: Math.max(novo?.lastAt ?? 0, compativel?.lastAt ?? 0),
+  };
+}
+
+function engajamentoDisponivel(
+  vigente: EstadoRecuperacao,
+  agora: number,
+): boolean {
+  return !(
+    (vigente.count > 0 &&
+      agora - vigente.lastAt < JANELA_RECUPERACAO_CHUNK_MS) ||
+    vigente.count + 1 > MAX_ENGAJAMENTOS_POR_VERSAO
+  );
+}
+
 /** Relê as duas fontes em CADA decisão: um escritor antigo pode ter avançado.
  * O legado nunca é alterado. Máximos independentes preservam tanto o teto como
  * a janela, mesmo quando a maior contagem e o último instante vêm de fontes
  * diferentes. Isto não é transação entre abas; o escritor antigo não lê a
  * chave nova e não há teto conjunto retroativo entre antigo e novo. */
 function reservarEngajamento(agora: number): number | null {
-  const novo = lerEstadoDaVersao();
-  const legado = lerEstadoLegado();
-  const compativel = legado?.versao === VERSAO_DO_APP ? legado : null;
-  const vigente = {
-    versao: VERSAO_DO_APP,
-    count: Math.max(novo?.count ?? 0, compativel?.count ?? 0),
-    lastAt: Math.max(novo?.lastAt ?? 0, compativel?.lastAt ?? 0),
-  };
+  const vigente = lerEstadoVigente();
 
-  if (
-    (vigente.count > 0 &&
-      agora - vigente.lastAt < JANELA_RECUPERACAO_CHUNK_MS) ||
-    vigente.count + 1 > MAX_ENGAJAMENTOS_POR_VERSAO
-  ) {
+  if (!engajamentoDisponivel(vigente, agora)) {
     // Importar também ao recusar: B pode sobrescrever o legado depois.
     gravarEstado(vigente);
     return null;
@@ -285,6 +296,20 @@ export function reportarErroChunk(
     // Storage indisponível: não dá para saber o que já foi tentado — falha
     // fechado, sem recarga automática (mesma decisão do boundary antigo).
     return { dono: false, acao: "recusar" };
+  }
+}
+
+/** Checagem SOMENTE-LEITURA do orçamento compartilhado: devolve `true` se uma
+ * tentativa subordinada seria aceita agora, SEM gravar nem consumir orçamento.
+ * Permite ao sentinela recusar antes da sonda de rede sem queimar tentativas
+ * quando o dispositivo está offline. Storage indisponível falha fechado. */
+export function podePedirRecargaSubordinada(
+  agora: number = Date.now(),
+): boolean {
+  try {
+    return engajamentoDisponivel(lerEstadoVigente(), agora);
+  } catch {
+    return false;
   }
 }
 
@@ -484,7 +509,13 @@ export async function recuperarPorCicloDoSW(
   signal?: AbortSignal,
   opcoes?: OpcoesDeVetoDeRecuperacao,
 ): Promise<boolean> {
-  if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) {
+  const ignorarVetoDeTela = opcoes?.ignorarVetoDeTela;
+  if (
+    typeof navigator === "undefined" ||
+    !("serviceWorker" in navigator) ||
+    signal?.aborted ||
+    !momentoPermiteRecuperacao(ignorarVetoDeTela)
+  ) {
     return false;
   }
   let registro: ServiceWorkerRegistration | undefined = undefined;
@@ -493,7 +524,13 @@ export async function recuperarPorCicloDoSW(
   } catch {
     return false;
   }
-  if (!registro || signal?.aborted) return false;
+  if (
+    !registro ||
+    signal?.aborted ||
+    !momentoPermiteRecuperacao(ignorarVetoDeTela)
+  ) {
+    return false;
+  }
   if (!registro.waiting) {
     if (typeof registro.update === "function") {
       let prazo: ReturnType<typeof setTimeout> | undefined = undefined;
@@ -534,7 +571,11 @@ export async function recuperarPorCicloDoSW(
         }
       }
     }
-    if (!registro.waiting && !signal?.aborted) {
+    if (
+      !registro.waiting &&
+      !signal?.aborted &&
+      momentoPermiteRecuperacao(ignorarVetoDeTela)
+    ) {
       const instalando = registro.installing;
       if (
         instalando &&
@@ -547,12 +588,14 @@ export async function recuperarPorCicloDoSW(
       }
     }
   }
-  if (signal?.aborted) return false;
+  if (signal?.aborted || !momentoPermiteRecuperacao(ignorarVetoDeTela)) {
+    return false;
+  }
   return assumirServiceWorkerNovoERecarregar({
     motivo: "recuperacao-erro-modulo",
     prazoMs: PRAZO_CICLO_DO_SW_MS,
     signal,
-    ignorarVetoDeTela: opcoes?.ignorarVetoDeTela,
+    ignorarVetoDeTela,
   });
 }
 
