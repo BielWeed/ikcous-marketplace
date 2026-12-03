@@ -39,6 +39,7 @@ describe("lerStatusDoEmail: resposta que não é um objeto", () => {
       origem: "nenhuma",
       cofrePronto: false,
       registroIlegivel: false,
+      tetoComprovantesAtingido: false,
       falha: null,
     });
   });

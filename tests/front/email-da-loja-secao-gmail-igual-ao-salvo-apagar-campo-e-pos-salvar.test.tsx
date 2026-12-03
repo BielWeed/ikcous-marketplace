@@ -51,6 +51,7 @@ const STATUS_SALVO: StatusDoEmail = {
   origem: "painel",
   cofrePronto: true,
   registroIlegivel: false,
+  tetoComprovantesAtingido: false,
   falha: null,
 };
 

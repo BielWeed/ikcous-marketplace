@@ -240,6 +240,20 @@ export async function handler(
       saude = null;
     }
     const cofrePronto = (await chaveDeCifra(env).catch(() => null)) !== null;
+    let tetoComprovantesAtingido = false;
+    if (typeof supabase?.rpc === "function") {
+      try {
+        const resposta = await comTempoLimite(
+          Promise.resolve(
+            supabase.rpc("o_teto_do_comprovante_da_loja_foi_atingido"),
+          ),
+          3_000,
+        );
+        tetoComprovantesAtingido = !resposta?.error && resposta?.data === true;
+      } catch {
+        tetoComprovantesAtingido = false;
+      }
+    }
     return {
       usuario: registro?.usuario ?? null,
       senha_guardada: registro !== null,
@@ -249,6 +263,7 @@ export async function handler(
       painel_legivel: remetente.origem === "painel",
       cofre_pronto: cofrePronto,
       problema,
+      teto_comprovantes_atingido: tetoComprovantesAtingido,
       saude: saude
         ? {
           ultimo_envio_ok_em: saude.ultimo_envio_ok_em,
