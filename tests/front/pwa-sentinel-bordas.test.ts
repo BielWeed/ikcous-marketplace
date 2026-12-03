@@ -18,6 +18,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const aposta = vi.hoisted(() => ({
   assumir: vi.fn(async (_opcoes: unknown) => true),
+  verificarRede: vi.fn(async () => true),
 }));
 
 // A recuperação em si já tem testes próprios (recuperacao-chunk-canais-e-
@@ -25,6 +26,7 @@ const aposta = vi.hoisted(() => ({
 vi.mock("@/lib/recuperacao-chunk", () => ({
   assumirServiceWorkerNovoERecarregar: aposta.assumir,
   pedirRecargaSubordinada: () => true,
+  verificarRedeDeVerdade: aposta.verificarRede,
 }));
 vi.mock("@/lib/atualizacao/veto-de-recarga", () => ({
   momentoSeguroAgora: () => true,

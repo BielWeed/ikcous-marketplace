@@ -41,6 +41,19 @@ function instalarSW(comWaiting = true) {
   };
 }
 
+function instalarRedeVerificada() {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      async () =>
+        new Response(JSON.stringify({ version: "1.5.32" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+    ),
+  );
+}
+
 beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(1000);
@@ -123,12 +136,16 @@ describe("sentinela e ciclo do worker respeitam o veto compartilhado", () => {
   });
 
   it("operação iniciada durante o desregistro veta a recarga final do sentinela", async () => {
+    instalarRedeVerificada();
     const { registro, registros } = instalarSW(false);
     const desregistro = adiar<boolean>();
-    registro.unregister.mockReturnValue(desregistro.promessa);
+    const entrouNoDesregistro = adiar<void>();
+    registro.unregister.mockImplementation(() => {
+      entrouNoDesregistro.resolver();
+      return desregistro.promessa;
+    });
     const resultado = recuperarPulsoPerdido(registros);
-    await Promise.resolve();
-    await Promise.resolve();
+    await entrouNoDesregistro.promessa;
     expect(registro.unregister).toHaveBeenCalledOnce();
     desmarcar = marcarOperacaoSensivel("gravacao-teste");
     desregistro.resolver(true);
@@ -137,7 +154,32 @@ describe("sentinela e ciclo do worker respeitam o veto compartilhado", () => {
     expect(haRecargaPendente()).toBe(true);
   });
 
+  it("operação iniciada durante a sonda de rede impede o desregistro e a recarga do sentinela", async () => {
+    const { registro, registros } = instalarSW(false);
+    const sonda = adiar<Response>();
+    const iniciouSonda = adiar<void>();
+    const buscar = vi.fn(() => {
+      iniciouSonda.resolver();
+      return sonda.promessa;
+    });
+    vi.stubGlobal("fetch", buscar);
+    const resultado = recuperarPulsoPerdido(registros);
+    await Promise.race([iniciouSonda.promessa, resultado]);
+    expect(buscar).toHaveBeenCalledTimes(1);
+    desmarcar = marcarOperacaoSensivel("gravacao-teste");
+    sonda.resolver(
+      new Response(JSON.stringify({ version: "1.5.32" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+    await resultado;
+    expect(registro.unregister).not.toHaveBeenCalled();
+    expect(reload).not.toHaveBeenCalled();
+  });
+
   it("sem veto e sem waiting mantém desregistro e uma única recarga", async () => {
+    instalarRedeVerificada();
     const { registro, registros } = instalarSW(false);
     await recuperarPulsoPerdido(registros);
     expect(registro.unregister).toHaveBeenCalledOnce();

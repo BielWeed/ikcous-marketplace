@@ -11,6 +11,7 @@
  * não ativa versão nova; e a guarda de laço / a sonda de rede vêm antes de
  * qualquer mexida no service worker.
  */
+import { marcarOperacaoSensivel } from "@/lib/atualizacao/operacao-sensivel";
 import { definirAvaliadorDeMomentoSeguro } from "@/lib/atualizacao/veto-de-recarga";
 import {
   PRAZO_DA_PAGINA_SAIR_MS,
@@ -313,14 +314,29 @@ describe("Tentar de novo — antes de recarregar, tenta o service worker novo", 
     expect(sw.ouvintes.size).toBe(0); // não deixa ouvinte pendurado
   });
 
-  it("compra em andamento (momento inseguro): NÃO ativa a versão nova, só o reload de sempre", async () => {
+  it("tela de compra (avaliador vetando sem operação sensível): ativa a versão nova e recarrega no controllerchange", async () => {
     const { postMessage } = instalarSw({ comWaiting: true });
     definirAvaliadorDeMomentoSeguro(() => false);
 
     await tocar();
 
-    expect(postMessage).not.toHaveBeenCalled();
+    expect(postMessage).toHaveBeenCalledWith({ type: "SKIP_WAITING" });
     expect(reloadEspiao).toHaveBeenCalledTimes(1);
+  });
+
+  it("operação sensível em voo: NÃO ativa a versão nova, NÃO recarrega e NÃO gasta a guarda de laço", async () => {
+    const { postMessage } = instalarSw({ comWaiting: true });
+    const desmarcar = marcarOperacaoSensivel("gravacao-teste");
+    try {
+      const resultado = await tocar();
+
+      expect(resultado).toBe("pagina-ficou");
+      expect(postMessage).not.toHaveBeenCalled();
+      expect(reloadEspiao).not.toHaveBeenCalled();
+      expect(sessionStorage.getItem("pwa_aba_falhou_recargas")).toBeNull();
+    } finally {
+      desmarcar();
+    }
   });
 
   it("sem service worker no navegador: reload seco, como antes", async () => {

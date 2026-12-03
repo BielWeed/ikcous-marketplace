@@ -20,6 +20,7 @@ import { gravaMotivoDeRecarga } from "@/lib/motivo-de-recarga";
 import {
   assumirServiceWorkerNovoERecarregar,
   pedirRecargaSubordinada,
+  verificarRedeDeVerdade,
 } from "@/lib/recuperacao-chunk";
 
 /** Prazo para o waiting pronto assumir antes de recorrer ao desregistro.
@@ -45,6 +46,18 @@ export async function recuperarPulsoPerdido(
     prazoMs: PRAZO_ASSUMIR_SW_MS,
   });
   if (assumiu) return;
+
+  // Nunca desregistrar o SW sem rede verificada por conteúdo (/version.json):
+  // offline ou em portal cativo, destruir o SW derruba o modo offline e joga
+  // a cliente na tela de erro do navegador (mesmo invariante da issue #92).
+  if (!(await verificarRedeDeVerdade())) {
+    console.warn(
+      "[PWA Sentinel] Rede não verificada; preservando o Service Worker offline.",
+    );
+    return;
+  }
+  // A sonda de rede pode ter atravessado o início de uma operação sensível.
+  if (!momentoSeguroAgora()) return;
 
   for (const registro of registros) {
     // A consulta do waiting e cada desregistro podem ter atravessado uma RPC.

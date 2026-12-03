@@ -261,7 +261,8 @@ describe("recuperarPulsoPerdido — o sentinela subordinado à chave única", ()
     expect(registro.unregister).not.toHaveBeenCalled();
   });
 
-  it("sem waiting: desregistra e recarrega (o último recurso de sempre)", async () => {
+  it("sem waiting e com rede verificada: desregistra e recarrega (o último recurso de sempre)", async () => {
+    instalarSondaDeRede(true);
     const registro = criarRegistro(false);
     instalarServiceWorkerFalso([registro]);
 
@@ -271,6 +272,37 @@ describe("recuperarPulsoPerdido — o sentinela subordinado à chave única", ()
 
     expect(registro.unregister).toHaveBeenCalledTimes(1);
     expect(reloadEspiao).toHaveBeenCalledTimes(1);
+  });
+
+  it("sem waiting e com PORTAL CATIVO (200 text/html): NÃO desregistra o SW offline nem recarrega", async () => {
+    instalarSondaDeRede(false);
+    const registro = criarRegistro(false);
+    instalarServiceWorkerFalso([registro]);
+
+    await recuperarPulsoPerdido([
+      registro as unknown as ServiceWorkerRegistration,
+    ]);
+
+    expect(registro.unregister).not.toHaveBeenCalled();
+    expect(reloadEspiao).not.toHaveBeenCalled();
+  });
+
+  it("sem waiting e OFFLINE (fetch rejeita): NÃO desregistra o SW offline nem recarrega", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new TypeError("Failed to fetch");
+      }),
+    );
+    const registro = criarRegistro(false);
+    instalarServiceWorkerFalso([registro]);
+
+    await recuperarPulsoPerdido([
+      registro as unknown as ServiceWorkerRegistration,
+    ]);
+
+    expect(registro.unregister).not.toHaveBeenCalled();
+    expect(reloadEspiao).not.toHaveBeenCalled();
   });
 
   it("recuperação de chunk engajada há 5s: o sentinela NÃO atira por cima (aceite 1)", async () => {
