@@ -78,32 +78,97 @@ export interface ResumoDasAvaliacoes {
 // antes da rede, e sem ele a nota piscaria a das 20 guardadas. É contagem de
 // avaliações PUBLICADAS (o que qualquer visitante vê), não dado de quem está
 // logado: não precisa sumir no logout.
+//
+// T53-04: TTL curto (60 s) evita 5 queries HTTP `count: "exact", head: true`
+// repetidas em "Ver mais avaliações", remontagem e volta à aba do visitante,
+// preservando invalidação explícita em mutações/Realtime e mudança de geração
+// ou perfil anônimo/logado.
 const LIMITE_RESUMO_CACHE = 50;
-const resumoDoBancoPorProduto = new Map<string, ResumoDasAvaliacoes>();
+const TTL_RESUMO_MS = 60_000;
+
+interface EntradaResumoDoBanco {
+  resumo: ResumoDasAvaliacoes;
+  atualizadoEm: number | null;
+  geracao: number;
+  anonimo: boolean;
+}
+
+const resumoDoBancoPorProduto = new Map<string, EntradaResumoDoBanco>();
+let versaoDeInvalidacaoDoResumo = 0;
 
 const lerResumoDoBanco = (
   productId: string,
-): ResumoDasAvaliacoes | undefined => {
-  const resumo = resumoDoBancoPorProduto.get(productId);
-  if (resumo) {
+): EntradaResumoDoBanco | undefined => {
+  const entrada = resumoDoBancoPorProduto.get(productId);
+  if (entrada) {
     resumoDoBancoPorProduto.delete(productId);
-    resumoDoBancoPorProduto.set(productId, resumo);
+    resumoDoBancoPorProduto.set(productId, entrada);
   }
-  return resumo;
+  return entrada;
 };
 
 const gravarResumoDoBanco = (
   productId: string,
-  resumo: ResumoDasAvaliacoes,
+  entrada: EntradaResumoDoBanco,
 ) => {
   if (resumoDoBancoPorProduto.has(productId)) {
     resumoDoBancoPorProduto.delete(productId);
   }
-  resumoDoBancoPorProduto.set(productId, resumo);
+  resumoDoBancoPorProduto.set(productId, entrada);
   while (resumoDoBancoPorProduto.size > LIMITE_RESUMO_CACHE) {
     const maisAntigo = resumoDoBancoPorProduto.keys().next().value;
     if (maisAntigo === undefined) break;
     resumoDoBancoPorProduto.delete(maisAntigo);
+  }
+};
+
+const invalidarResumoDoBanco = (productId?: string) => {
+  versaoDeInvalidacaoDoResumo += 1;
+  if (productId) {
+    const entrada = resumoDoBancoPorProduto.get(productId);
+    if (entrada) entrada.atualizadoEm = null;
+    return;
+  }
+  for (const entrada of resumoDoBancoPorProduto.values()) {
+    entrada.atualizadoEm = null;
+  }
+};
+
+const extrairProductIdDoPayload = (payload: unknown): string | undefined => {
+  if (typeof payload !== "object" || payload === null) return undefined;
+  const registro = payload as {
+    new?: { product_id?: unknown };
+    old?: { product_id?: unknown };
+  };
+  if (typeof registro.new?.product_id === "string" && registro.new.product_id) {
+    return registro.new.product_id;
+  }
+  if (typeof registro.old?.product_id === "string" && registro.old.product_id) {
+    return registro.old.product_id;
+  }
+  return undefined;
+};
+
+const invalidarResumoDasLinhas = (linhas: unknown) => {
+  if (!Array.isArray(linhas) || linhas.length === 0) {
+    invalidarResumoDoBanco();
+    return;
+  }
+  const productIds: string[] = [];
+  for (const linha of linhas) {
+    if (typeof linha !== "object" || linha === null) {
+      invalidarResumoDoBanco();
+      return;
+    }
+    const pid = (linha as { product_id?: unknown }).product_id;
+    if (typeof pid !== "string" || pid.length === 0) {
+      invalidarResumoDoBanco();
+      return;
+    }
+    productIds.push(pid);
+  }
+  for (const pid of productIds) {
+    invalidarResumoDoBanco(pid);
   }
 };
 
@@ -315,7 +380,7 @@ export function useReviews() {
         // Lista guardada cheia, sem resumo conhecido: pode haver mais no
         // banco. Até a rede responder, a tela usa os números do catálogo.
         setResumoDasAvaliacoes(
-          lerResumoDoBanco(productId) ??
+          lerResumoDoBanco(productId)?.resumo ??
             (cached.length >= AVALIACOES_POR_LEITURA
               ? { productId, temMais: true, porNota: null }
               : null),
@@ -364,28 +429,59 @@ export function useReviews() {
 
         const temMais = data.length > limite;
         let porNota: number[] | null = null;
+        let veioDaRede = false;
+        let versaoAntesDaContagem = versaoDeInvalidacaoDoResumo;
         if (temMais) {
-          // Falha aqui não derruba a lista, que já chegou: a tela cai nos
-          // números do catálogo em vez de mostrar a nota das 20.
-          try {
-            porNota = await contarPublicadasPorNota(productId, anonimo);
-          } catch (erroDaContagem) {
-            if (atual())
-              console.error("Error counting reviews:", erroDaContagem);
+          const entrada = lerResumoDoBanco(productId);
+          const agora = Date.now();
+          const ttlValido =
+            entrada !== undefined &&
+            entrada.resumo.porNota !== null &&
+            entrada.atualizadoEm !== null &&
+            entrada.geracao === geracaoAtualDoCache() &&
+            entrada.anonimo === anonimo &&
+            agora >= entrada.atualizadoEm &&
+            agora - entrada.atualizadoEm < TTL_RESUMO_MS;
+
+          if (ttlValido) {
+            porNota = entrada.resumo.porNota;
+          } else {
+            versaoAntesDaContagem = versaoDeInvalidacaoDoResumo;
+            // Falha aqui não derruba a lista, que já chegou: a tela cai nos
+            // números do catálogo em vez de mostrar a nota das 20.
+            try {
+              porNota = await contarPublicadasPorNota(productId, anonimo);
+              veioDaRede = true;
+            } catch (erroDaContagem) {
+              if (atual())
+                console.error("Error counting reviews:", erroDaContagem);
+            }
+            if (!atual()) return;
           }
-          if (!atual()) return;
         }
         // A contagem que falha numa releitura (o "Ver mais", por exemplo) não
         // apaga as barras: vale a última contagem certa do mesmo produto. Sem
         // nenhuma guardada (primeira carga), segue vazia e a tela usa o catálogo.
         if (temMais && !porNota) {
-          porNota = resumoDoBancoPorProduto.get(productId)?.porNota ?? null;
+          porNota =
+            resumoDoBancoPorProduto.get(productId)?.resumo.porNota ?? null;
         }
         const resumo: ResumoDasAvaliacoes | null = temMais
           ? { productId, temMais, porNota }
           : null;
-        if (resumo?.porNota) gravarResumoDoBanco(productId, resumo);
-        else if (!resumo) resumoDoBancoPorProduto.delete(productId);
+        if (resumo?.porNota && veioDaRede) {
+          gravarResumoDoBanco(productId, {
+            resumo,
+            atualizadoEm:
+              versaoDeInvalidacaoDoResumo === versaoAntesDaContagem
+                ? Date.now()
+                : null,
+            geracao,
+            anonimo,
+          });
+        } else if (!resumo) {
+          resumoDoBancoPorProduto.delete(productId);
+        }
 
         const formattedReviews: Review[] = data
           .slice(0, limite)
@@ -609,6 +705,7 @@ export function useReviews() {
 
         if (error) throw error;
 
+        invalidarResumoDoBanco(review.productId);
         toast.success(mensagemDeAvaliacaoRecebida);
 
         // Refresh reviews, em segundo plano e sem aviso de erro: a avaliação
@@ -645,6 +742,7 @@ export function useReviews() {
             // ReviewForm usa a confirmação para fechar a folha e marcar o item
             // como Avaliado no pedido, sem permitir reenviar o mesmo rascunho.
             if (!erroDaConferencia && conferida) {
+              invalidarResumoDoBanco(review.productId);
               toast.success(
                 "Já existe uma avaliação sua para este produto. Não conseguimos confirmar este envio.",
               );
@@ -1025,7 +1123,7 @@ export function useReviews() {
                 .from("reviews" as any)
                 .delete()
                 .eq("id", reviewId)
-                .select("id"),
+                .select("id, product_id"),
             ),
             PRAZO_DAS_ACOES_DO_PEDIDO_MS,
             () => erroDeConsultaSemResposta(),
@@ -1039,6 +1137,7 @@ export function useReviews() {
             return null;
           }
 
+          invalidarResumoDasLinhas(apagadas);
           setAdminReviews((prev) => prev.filter((r) => r.id !== reviewId));
           // O sino do painel conta avaliações sem resposta e não tem canal.
           window.dispatchEvent(new Event("admin:recontar-avisos"));
@@ -1079,14 +1178,14 @@ export function useReviews() {
         return false;
       }
       try {
-        // `.select("id")`: 0 linhas publicadas (política de acesso) vem como sucesso.
+        // `.select("id, product_id")`: 0 linhas publicadas (política de acesso) vem como sucesso.
         const { data: publicadas, error } = await aguardarComPrazo(
           Promise.resolve(
             supabase
               .from("reviews" as any)
               .update({ status: "publicada" })
               .eq("id", reviewId)
-              .select("id"),
+              .select("id, product_id"),
           ),
           PRAZO_DAS_ACOES_DO_PEDIDO_MS,
           () => erroDeConsultaSemResposta(),
@@ -1096,6 +1195,7 @@ export function useReviews() {
         if (!publicadas?.length)
           throw new Error("Nenhuma avaliação publicada.");
 
+        invalidarResumoDasLinhas(publicadas);
         setAdminReviews((prev) =>
           prev.map((r) =>
             r.id === reviewId ? { ...r, status: "publicada" as const } : r,
@@ -1271,7 +1371,17 @@ export function useReviews() {
               getAllReviews(0, 20, { silent: true });
             }
           };
-          const throttleReler = criarThrottleLeadingTrailing(reler);
+          const throttleReler = criarThrottleLeadingTrailing<
+            [string | undefined]
+          >(
+            (alvo) => {
+              if (encerrado) return;
+              invalidarResumoDoBanco(alvo);
+              reler();
+            },
+            undefined,
+            ([atual], [proximo]) => [atual === proximo ? atual : undefined],
+          );
           abrirAposSaidaDoCanal(
             nomeDoCanal,
             () => !encerrado,
@@ -1281,10 +1391,22 @@ export function useReviews() {
                 .on(
                   "postgres_changes",
                   { event: "*", schema: "public", table: "reviews" },
-                  () => throttleReler.disparar(),
+                  (payload) => {
+                    if (encerrado) return;
+                    const alvo = extrairProductIdDoPayload(payload);
+                    invalidarResumoDoBanco(alvo);
+                    throttleReler.disparar(alvo);
+                  },
                 );
               novoCanal.subscribe(
-                aoMudarOStatusDoCanalDoPainel(nomeDoCanal, reler, reabertura),
+                aoMudarOStatusDoCanalDoPainel(
+                  nomeDoCanal,
+                  () => {
+                    invalidarResumoDoBanco();
+                    reler();
+                  },
+                  reabertura,
+                ),
               );
               canalDoPainel = novoCanal;
             },
@@ -1315,14 +1437,32 @@ export function useReviews() {
         }
       };
 
-      const throttleEvento = criarThrottleLeadingTrailing(
-        (payload: unknown) => {
+      const throttleEvento = criarThrottleLeadingTrailing<
+        [unknown, string | undefined]
+      >(
+        (payload, alvoInvalidacao) => {
           if (encerrado) return;
+          invalidarResumoDoBanco(alvoInvalidacao);
           bc?.postMessage({ type: "reviews_change", productId, payload });
           notificarMudanca();
         },
+        undefined,
+        ([, alvoAtual], [proxPayload, proxAlvo]) => [
+          proxPayload,
+          alvoAtual === proxAlvo ? alvoAtual : undefined,
+        ],
       );
-      const throttleSeguidora = criarThrottleLeadingTrailing(notificarMudanca);
+      const throttleSeguidora = criarThrottleLeadingTrailing<
+        [string | undefined]
+      >(
+        (alvo) => {
+          if (encerrado) return;
+          invalidarResumoDoBanco(alvo);
+          notificarMudanca();
+        },
+        undefined,
+        ([atual], [proximo]) => [atual === proximo ? atual : undefined],
+      );
 
       if (isLeader) {
         abrirAposSaidaDoCanal(
@@ -1346,7 +1486,9 @@ export function useReviews() {
                   "[Realtime-Reviews] Review change:",
                   payload.eventType,
                 );
-                throttleEvento.disparar(payload);
+                const alvo = productId ?? extrairProductIdDoPayload(payload);
+                invalidarResumoDoBanco(alvo);
+                throttleEvento.disparar(payload, alvo);
               },
             );
 
@@ -1361,6 +1503,7 @@ export function useReviews() {
                 console.log("[Realtime-Reviews] Active: %s", channelId);
                 if (caiu) {
                   caiu = false;
+                  invalidarResumoDoBanco(productId);
                   bc?.postMessage({ type: "reviews_change", productId });
                   notificarMudanca();
                 }
@@ -1401,18 +1544,21 @@ export function useReviews() {
         );
         if (bc) {
           listener = (event: MessageEvent) => {
+            if (event.data?.type !== "reviews_change") return;
+            const produtoDoAviso =
+              typeof event.data?.productId === "string"
+                ? event.data.productId
+                : extrairProductIdDoPayload(event.data?.payload);
+            invalidarResumoDoBanco(produtoDoAviso);
             // Sem produto = painel (todas as avaliações): aceita o aviso de
             // QUALQUER produto, porque o líder pode ser a aba de um produto e
             // o aviso dele carrega só o id desse produto. Com produto, só o
             // aviso do próprio produto acorda a página.
-            if (
-              event.data?.type === "reviews_change" &&
-              (!productId || event.data?.productId === productId)
-            ) {
+            if (!productId || event.data?.productId === productId) {
               console.log(
                 "[Realtime-Reviews-Secondary] Received change signal from Leader tab",
               );
-              throttleSeguidora.disparar();
+              throttleSeguidora.disparar(productId ?? produtoDoAviso);
             }
           };
           bc.addEventListener("message", listener);

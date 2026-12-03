@@ -17,11 +17,25 @@ import { useCallback, useEffect, useRef, useState } from "react";
 // carrinho sem escolha. Prefixo novo = nenhuma cópia antiga é servida (as
 // chaves velhas ficam órfãs no aparelho, sem ninguém que as leia).
 const RECS_CACHE_KEY_PREFIX = PREFIXO_DE_RECOMENDACOES;
+const LIMITE_EM_MEMORIA = 50;
 const memoryRecsCache = new Map<string, Product[]>();
+
+const gravarRecsNaMemoria = (productId: string, lista: Product[]) => {
+  memoryRecsCache.delete(productId);
+  memoryRecsCache.set(productId, lista);
+  while (memoryRecsCache.size > LIMITE_EM_MEMORIA) {
+    const maisAntiga = memoryRecsCache.keys().next().value;
+    if (maisAntiga === undefined) break;
+    memoryRecsCache.delete(maisAntiga);
+  }
+};
 
 const getRecsCache = (productId: string): Product[] | null => {
   if (memoryRecsCache.has(productId)) {
-    return memoryRecsCache.get(productId)!;
+    const lista = memoryRecsCache.get(productId) as Product[];
+    memoryRecsCache.delete(productId);
+    memoryRecsCache.set(productId, lista);
+    return lista;
   }
   if (typeof window !== "undefined") {
     try {
@@ -30,7 +44,7 @@ const getRecsCache = (productId: string): Product[] | null => {
       );
       if (stored) {
         const parsed = JSON.parse(stored);
-        memoryRecsCache.set(productId, parsed);
+        gravarRecsNaMemoria(productId, parsed);
         return parsed;
       }
     } catch (e) {
@@ -58,7 +72,7 @@ const updateRecsCache = (productId: string, newRecs: Product[]) => {
     }
     return;
   }
-  memoryRecsCache.set(productId, newRecs);
+  gravarRecsNaMemoria(productId, newRecs);
   if (typeof window !== "undefined") {
     try {
       // Com teto (as últimas cópias) e liberando espaço se o aparelho encher.
