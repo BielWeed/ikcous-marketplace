@@ -263,7 +263,12 @@ module.exports = [
     // soma a faixa/retomada de catalogo parcial (#2398) com a fila de saidas e reconexao realtime
     // (realtime-saidas, realtimeSyncEngine e hooks compartilhados). 722 kB deixa 0,94 kB de folga para
     // ruido de brotli/hash no CI. Nenhum codigo cortado. Regra do dono: o teto sobe.
-    limit: "722 kB",
+    // 03/12/2026 (trem 8, blindagens de navegacao, produto, perfil e perguntas): 722 -> 724 kB. O build local
+    // (fixture) do lote combinado mediu 722,68 kB (679 B acima de 722 kB; painel 640,5 kB, folga 0,5 kB):
+    // soma as blindagens de View Transitions/historico/preload no App, folha/share em ProductView,
+    // UserProfileView, useQuestions, useOnlineStatus e upload de capa/avatar. 724 kB deixa ~1,32 kB de
+    // folga acima do ruido de brotli/hash no Linux CI. Nenhum codigo cortado. Regra do dono: o teto sobe.
+    limit: "724 kB",
     webpack: false,
     // Sem medida de TEMPO: o plugin `@size-limit/time` (que rodava o bundle em
     // Chrome headless e puxava o `extract-zip`) saiu das dependencias, entao
