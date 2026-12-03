@@ -33,28 +33,67 @@ const TAMANHO_LOTE_UPSERT_FAVORITOS = 100;
 const DEBOUNCE_REALTIME_FAVORITOS_MS = 300;
 const MENSAGEM_REDE_OU_TIMEOUT =
   /\b(timeout|timed?\s*out|network|failed to fetch|load failed|networkerror|econnreset|econnrefused|enotfound|etimedout|sem rede|rede caiu)\b/i;
+const CODIGOS_SEM_FALLBACK = new Set([
+  "57014",
+  "53300",
+  "53400",
+  "PGRST000",
+  "PGRST001",
+  "PGRST002",
+  "PGRST003",
+  "PGRST301",
+  "42501",
+]);
 
-function ehErroDeTimeoutOuRede(erro: unknown): boolean {
+function naoDeveFazerFallbackItemAItem(
+  erro: unknown,
+  status?: number,
+): boolean {
+  if (
+    typeof status === "number" &&
+    (status >= 500 || status === 429 || status === 401 || status === 403)
+  ) {
+    return true;
+  }
   if (ehConsultaSemResposta(erro) || ehConexaoCaiuSemResposta(erro)) {
     return true;
   }
   if (typeof erro !== "object" || erro === null) return false;
-  const { code, name, message, status } = erro as {
+  const {
+    code,
+    name,
+    message,
+    status: statusInterno,
+  } = erro as {
     code?: unknown;
     name?: unknown;
     message?: unknown;
     status?: unknown;
   };
-  if (name === "AbortError" || code === "57014") return true;
-  if (typeof status === "number" && status >= 500) return true;
+  if (
+    typeof statusInterno === "number" &&
+    (statusInterno >= 500 ||
+      statusInterno === 429 ||
+      statusInterno === 401 ||
+      statusInterno === 403)
+  ) {
+    return true;
+  }
+  if (name === "AbortError") return true;
+  if (
+    typeof code === "string" &&
+    CODIGOS_SEM_FALLBACK.has(code.toUpperCase())
+  ) {
+    return true;
+  }
   return typeof message === "string" && MENSAGEM_REDE_OU_TIMEOUT.test(message);
 }
 
 // Limita a espera dentro da fila: a próxima escrita pode seguir mesmo sem
 // resposta. A conclusão tardia não executa limpeza de pendências nem rollback.
 async function aguardarGravacaoDeFavorito<T>(
-  requisicao: PromiseLike<{ error: unknown; data?: T }>,
-): Promise<{ error: unknown; data?: T }> {
+  requisicao: PromiseLike<{ error: unknown; data?: T; status?: number }>,
+): Promise<{ error: unknown; data?: T; status?: number }> {
   try {
     return await aguardarComPrazo(
       Promise.resolve(requisicao),
@@ -695,7 +734,7 @@ export function FavoritesProvider({
                       user_id: userId,
                       product_id: item.produto.id,
                     }));
-              const { error } = await aguardarGravacaoDeFavorito(
+              const { error, status } = await aguardarGravacaoDeFavorito(
                 supabase.from("favorites").upsert(payload, {
                   onConflict: "user_id,product_id",
                   ignoreDuplicates: true,
@@ -705,15 +744,16 @@ export function FavoritesProvider({
               if (
                 !error ||
                 ativos.length === 1 ||
-                ehErroDeTimeoutOuRede(error)
+                naoDeveFazerFallbackItemAItem(error, status)
               ) {
                 for (const item of ativos) {
                   saida.set(item.produto.id, error ?? null);
                 }
               } else {
-                // Erro de tabela/RLS/FK num lote com múltiplos itens: isola
-                // item a item para que um produto inválido não bloqueie os demais.
-                for (const item of ativos) {
+                // Erro isolado de item (ex.: FK inválida) num lote com múltiplos
+                // itens: isola item a item, mas interrompe na hora se surgir
+                // erro de infra/sessão no meio.
+                for (const [j, item] of ativos.entries()) {
                   if (
                     (remocoesConcluidasRef.current.get(item.chave) ?? 0) !==
                     item.remocoesAntes
@@ -721,15 +761,32 @@ export function FavoritesProvider({
                     saida.set(item.produto.id, null);
                     continue;
                   }
-                  const { error: erroItem } = await aguardarGravacaoDeFavorito(
-                    supabase.from("favorites").upsert(
-                      { user_id: userId, product_id: item.produto.id },
-                      {
-                        onConflict: "user_id,product_id",
-                        ignoreDuplicates: true,
-                      },
-                    ),
-                  );
+                  const { error: erroItem, status: statusItem } =
+                    await aguardarGravacaoDeFavorito(
+                      supabase.from("favorites").upsert(
+                        { user_id: userId, product_id: item.produto.id },
+                        {
+                          onConflict: "user_id,product_id",
+                          ignoreDuplicates: true,
+                        },
+                      ),
+                    );
+                  if (
+                    erroItem &&
+                    naoDeveFazerFallbackItemAItem(erroItem, statusItem)
+                  ) {
+                    for (const restante of ativos.slice(j)) {
+                      if (
+                        (remocoesConcluidasRef.current.get(restante.chave) ??
+                          0) !== restante.remocoesAntes
+                      ) {
+                        saida.set(restante.produto.id, null);
+                      } else {
+                        saida.set(restante.produto.id, erroItem);
+                      }
+                    }
+                    break;
+                  }
                   saida.set(item.produto.id, erroItem ?? null);
                 }
               }

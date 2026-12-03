@@ -21,7 +21,7 @@ const h = vi.hoisted(() => ({
     | ((
         payload: unknown,
         opcoes?: unknown,
-      ) => Promise<{ data?: unknown; error: unknown }>),
+      ) => Promise<{ data?: unknown; error: unknown; status?: number }>),
   tempoReal: null as null | ReturnType<
     typeof import("./fixtures/tempo-real-fiel").criarTempoRealFiel
   >,
@@ -261,7 +261,7 @@ describe("FavoritesContext — blindagem Escala 300", () => {
     expect(ultimoContexto?.pendingCount).toBe(0);
   });
 
-  it("fallback item-a-item quando erro do lote for FK/RLS (nao timeout nem rede) salva os validos e retem apenas o invalido", async () => {
+  it("fallback item-a-item quando erro do lote for FK invalida (23503) salva os validos e retem apenas o invalido", async () => {
     const cincoIds = ["p1", "p2", "p3", "p4", "p5"];
     storageMap.set(FAVORITES_KEY, JSON.stringify(cincoIds));
 
@@ -302,6 +302,115 @@ describe("FavoritesContext — blindagem Escala 300", () => {
     ) as Product[];
     expect(pendentes.map((p) => p.id)).toEqual(["p3"]);
     expect(ultimoContexto?.pendingCount).toBe(1);
+  });
+
+  it.each([
+    {
+      rotulo: "503 PGRST002",
+      resposta: {
+        data: null,
+        error: { code: "PGRST002", message: "Service Unavailable" },
+        status: 503,
+      },
+    },
+    {
+      rotulo: "502 Bad Gateway",
+      resposta: {
+        data: null,
+        error: { code: "", message: "Bad Gateway" },
+        status: 502,
+      },
+    },
+    {
+      rotulo: "429 Too Many Requests",
+      resposta: {
+        data: null,
+        error: { code: "", message: "Too Many Requests" },
+        status: 429,
+      },
+    },
+    {
+      rotulo: "401 PGRST301",
+      resposta: {
+        data: null,
+        error: { code: "PGRST301", message: "JWT expired" },
+        status: 401,
+      },
+    },
+    {
+      rotulo: "403 42501 RLS",
+      resposta: {
+        data: null,
+        error: {
+          code: "42501",
+          message: "new row violates row-level security policy",
+        },
+        status: 403,
+      },
+    },
+  ])(
+    "erro de infra/sessao no lote ($rotulo com status externo do PostgREST) NAO amplifica em fallback item-a-item",
+    async ({ rotulo, resposta }) => {
+      const dezIds = Array.from({ length: 10 }, (_, i) => `p${i + 1}`);
+      storageMap.set(FAVORITES_KEY, JSON.stringify(dezIds));
+      h.upsertImpl = async () => resposta;
+
+      await renderizar();
+
+      const uid = `conta-${rotulo.replace(/[^a-z0-9]/gi, "-")}`;
+      h.user = { id: uid, email: `${uid}@example.com` };
+      await renderizar();
+
+      expect(h.upsertChamadas).toHaveLength(1);
+      const pendentes = JSON.parse(
+        storageMap.get(pendingKeyDe(uid)) ?? "[]",
+      ) as Product[];
+      expect(pendentes.map((p) => p.id)).toEqual(dezIds);
+    },
+  );
+
+  it("interrompe o fallback item-a-item se der erro de infra/sessao no meio e preserva os restantes na fila", async () => {
+    const cincoIds = ["p1", "p2", "p3", "p4", "p5"];
+    storageMap.set(FAVORITES_KEY, JSON.stringify(cincoIds));
+
+    h.upsertImpl = async (payload) => {
+      if (Array.isArray(payload)) {
+        return {
+          data: null,
+          error: {
+            code: "23503",
+            message:
+              'insert or update on table "favorites" violates foreign key constraint',
+          },
+          status: 409,
+        };
+      }
+      const item = payload as { user_id: string; product_id: string };
+      if (item.product_id === "p1") {
+        return { data: [{}], error: null, status: 201 };
+      }
+      if (item.product_id === "p2") {
+        return {
+          data: null,
+          error: { code: "PGRST002", message: "Service Unavailable" },
+          status: 503,
+        };
+      }
+      throw new Error(`Nao deveria tentar ${item.product_id} apos 503 em p2`);
+    };
+
+    await renderizar();
+
+    h.user = { id: "conta-break", email: "break@example.com" };
+    await renderizar();
+
+    // 1 chamada de lote + p1 (ok) + p2 (503) -> break antes de p3..p5
+    expect(h.upsertChamadas).toHaveLength(3);
+    const pendentes = JSON.parse(
+      storageMap.get(pendingKeyDe("conta-break")) ?? "[]",
+    ) as Product[];
+    expect(pendentes.map((p) => p.id)).toEqual(["p2", "p3", "p4", "p5"]);
+    expect(ultimoContexto?.pendingCount).toBe(4);
   });
 
   it("erro de rede no lote NAO multiplica em fallback item-a-item", async () => {

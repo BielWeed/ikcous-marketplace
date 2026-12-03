@@ -244,6 +244,7 @@ describe("FavoritesContext — saida serializada e estabilidade do canal", () =>
   });
 
   it("listener do BroadcastChannel guardado apos desmontar ignora mensagem tardia", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     h.lider = false;
     await renderizar();
     const bc = h.bcInstancias.at(-1)!;
@@ -256,7 +257,9 @@ describe("FavoritesContext — saida serializada e estabilidade do canal", () =>
     const leiturasAntes = h.leituras;
     await act(async () => {
       listener({ data: { type: "favorites_update" } } as MessageEvent);
+      await vi.advanceTimersByTimeAsync(500);
     });
+    await drenarMicrotasks();
     expect(h.leituras).toBe(leiturasAntes);
     raiz = createRoot(hospedeiro);
   });

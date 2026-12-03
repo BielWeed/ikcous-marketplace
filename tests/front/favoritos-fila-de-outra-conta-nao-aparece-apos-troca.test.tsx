@@ -54,11 +54,12 @@ vi.mock("@/hooks/useAuth", () => ({
 // Upsert de `pAP` fica retido ate `liberarUpsertDeA` — resolve com o `erro`
 // escolhido pelo teste (`null` = o servidor aceitou).
 let chamadasUpsert: { user_id: string; product_id: string }[] = [];
-let liberarUpsertDeA: ((erro: { message: string } | null) => void) | null =
-  null;
+let liberarUpsertDeA:
+  | ((erro: { code?: string; message: string } | null) => void)
+  | null = null;
 // `false` = o upsert de `pAP` responde na hora com `erroImediatoDeA`.
 let retendoUpsertDeA = true;
-let erroImediatoDeA: { message: string } | null = null;
+let erroImediatoDeA: { code?: string; message: string } | null = null;
 // `select` de B retido ate `liberarSelectDeB` (janela do "carregando" de B).
 let segurarSelectDeB = false;
 let liberarSelectDeB: (() => void) | null = null;
@@ -376,9 +377,9 @@ describe("FavoritesContext — a fila de A que termina de drenar depois da troca
       [],
     );
 
-    // pAQ sincroniza na hora; pAP (retido) falha por ultimo.
+    // pAQ sincroniza na hora; pAP (retido) falha por rejeicao de item (FK).
     await act(async () => {
-      liberarUpsertDeA?.({ message: "rede caiu" });
+      liberarUpsertDeA?.({ code: "23503", message: "item rejeitado" });
     });
     await flush();
 
