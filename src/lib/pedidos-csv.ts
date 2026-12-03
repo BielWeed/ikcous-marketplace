@@ -48,6 +48,15 @@ export function escaparCampo(valor: string): string {
   return /[;"\r\n]/.test(seguro) ? `"${seguro.replaceAll('"', '""')}"` : seguro;
 }
 
+/** Valor em reais para a planilha ("100,00"). Valor não-finito ou ausente
+ * (cache antigo) sai vazio em vez de "NaN", "Infinity" ou TypeError;
+ * negativos finitos seguem como vieram para a planilha não esconder dado ruim. */
+function formatarValorCsv(valor: number): string {
+  if (typeof valor !== "number" || !Number.isFinite(valor)) return "";
+  const texto = valor.toFixed(2).replace(".", ",");
+  return texto === "-0,00" ? "0,00" : texto;
+}
+
 function colunasDeEstorno({
   total,
   valorEstornado,
@@ -56,6 +65,8 @@ function colunasDeEstorno({
   // Um pagamento estornado pode ter acumulado zero (ex.: cartão financiado).
   // O recibo diz "Estornado", mas não imprime um valor de reembolso nesse caso.
   if (
+    typeof total !== "number" ||
+    !Number.isFinite(total) ||
     typeof valorEstornado !== "number" ||
     !Number.isFinite(valorEstornado) ||
     valorEstornado < 0 ||
@@ -66,10 +77,14 @@ function colunasDeEstorno({
 
   // Como no recibo, limita o valor exibido ao total e faz a conta em centavos.
   const totalEmCentavos = Math.max(0, Math.round(total * 100));
-  const estornoEmCentavos = Math.min(
-    Math.round(valorEstornado * 100),
-    totalEmCentavos,
-  );
+  const estornoBrutoEmCentavos = Math.round(valorEstornado * 100);
+  if (
+    !Number.isFinite(totalEmCentavos) ||
+    !Number.isFinite(estornoBrutoEmCentavos)
+  ) {
+    return ["", ""];
+  }
+  const estornoEmCentavos = Math.min(estornoBrutoEmCentavos, totalEmCentavos);
   const restanteEmCentavos = totalEmCentavos - estornoEmCentavos;
   return [
     (estornoEmCentavos / 100).toFixed(2).replace(".", ","),
@@ -105,7 +120,7 @@ export function pedidosParaCsv(
               pedido.retiradaNaLoja,
             ),
       ),
-      pedido.total.toFixed(2).replace(".", ","),
+      formatarValorCsv(pedido.total),
       escaparCampo(pedido.customer?.city ?? ""),
       escaparCampo(pedido.customer?.state ?? ""),
       escaparCampo(
@@ -114,13 +129,14 @@ export function pedidosParaCsv(
             const rotulo =
               rotuloDaVariacaoGuardada(item) ||
               (item.variantId ? rotulos[item.variantId] : "");
-            return `${item.name}${rotulo ? ` - ${rotulo}` : ""} (${item.quantity} x ${item.price.toFixed(2).replace(".", ",")})`;
+            const preco = formatarValorCsv(item.price);
+            return `${item.name}${rotulo ? ` - ${rotulo}` : ""} (${item.quantity}${preco ? ` x ${preco}` : ""})`;
           })
           .join(" | "),
       ),
-      pedido.subtotal.toFixed(2).replace(".", ","),
-      pedido.shipping.toFixed(2).replace(".", ","),
-      pedido.discount.toFixed(2).replace(".", ","),
+      formatarValorCsv(pedido.subtotal),
+      formatarValorCsv(pedido.shipping),
+      formatarValorCsv(pedido.discount),
       // Rótulo em português para humano — quem abre o CSV é o lojista, não
       // um parser. "Site" (não "Online") porque é a palavra que o resto do
       // painel usa para o mesmo canal (OrderDetail.tsx, "Pago no site").
