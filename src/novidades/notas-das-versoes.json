@@ -1,4 +1,20 @@
 {
+  "1.5.264": {
+    "titulo": "Avisos em lotes para muitos clientes, balcão mais seguro e cartão que se recupera de oscilações",
+    "novidades": [
+      "O envio de avisos pelo painel agora divide listas grandes em lotes menores para não falhar com muitos clientes e confere o destinatário antes de enviar."
+    ],
+    "correcoes": [
+      "No balcão, o desconto e o motivo digitados valem na hora de fechar a venda mesmo sem sair do campo, e os avisos de erro ficam sempre atualizados ao editar itens ou trocar o cliente.",
+      "No pagamento com cartão, tocar em \"Tentar de novo\" recarrega o Mercado Pago do zero quando a internet oscila, evitando travamento na finalização da compra.",
+      "O carrinho soma corretamente produtos com preço definido na variação e recalcula o frete ao trocar qualquer opção, enquanto o cartão do produto protege variações inativas e atualiza a foto ao mudar de item.",
+      "Favoritos, endereços, cupons, notas do pedido, leitor de código de barras do balcão e telas que não carregam na hora da compra ficaram mais protegidos contra quedas de rede e travamentos."
+    ],
+    "melhorias": [
+      "Vitrine, busca, barra superior, categorias e ficha do produto ficaram mais leves e rápidos no celular e no computador.",
+      "Relatórios de categorias, envio de comprovantes, etiquetas de frete e o carregamento de lojas com muitos produtos, pedidos e clientes ficaram mais rápidos e estáveis."
+    ]
+  },
   "1.5.263": {
     "titulo": "Origem do reembolso no painel, varredura do Mercado Pago e pedidos sem aceite com prazo de 7 dias",
     "novidades": [
