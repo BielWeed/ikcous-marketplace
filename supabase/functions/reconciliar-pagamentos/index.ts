@@ -237,7 +237,8 @@ async function gravarDesfechoDoEstorno(
           updated_at: new Date().toISOString(),
         })
         .eq("id", refundId)
-        .in("status", ["em_processamento"]);
+        .in("status", ["em_processamento"])
+        .eq("tentativas", tentativasAtuais);
       if (erroIncremento) {
         console.error(
           "reconciliar-pagamentos: falha ao gravar o incremento de tentativas do registro pendente",
@@ -1919,18 +1920,25 @@ async function handler(req: Request, deps: DepsDaReconciliacao = {}): Promise<Re
           continue;
         }
 
-        // Marca a NOVA tentativa ANTES do POST: se o processo cair no meio,
-        // a contagem já reflete que houve uma chamada — nunca reprocessa a
-        // mesma tentativa como se fosse a primeira.
-        const { error: erroTentativa } = await supabase
+        // Marca a NOVA tentativa ANTES do POST com CAS: se outro executor
+        // (ex.: estornar-pagamento ou webhook) mudou `status` ou `tentativas`
+        // desde a leitura da fila, 0 linhas voltam e este ciclo adia sem
+        // sobrescrever a contagem nem executar o MP em paralelo.
+        const { data: marcadaRetry, error: erroTentativa } = await supabase
           .from("order_refunds")
           .update({
             tentativas: tentativasAtuais + 1,
             updated_at: new Date().toISOString(),
           })
           .eq("id", refund.id)
-          .in("status", ["em_processamento"]);
+          .in("status", ["em_processamento"])
+          .eq("tentativas", tentativasAtuais)
+          .select();
         if (erroTentativa) throw erroTentativa;
+        if (!Array.isArray(marcadaRetry) || marcadaRetry.length === 0) {
+          refundsAdiados++;
+          continue;
+        }
 
         const resultadoRetry = await executarEstorno({
           linha: { ...linhaAtual, tentativas: tentativasAtuais + 1 },
