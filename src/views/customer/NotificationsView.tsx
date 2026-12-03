@@ -13,7 +13,7 @@ import {
   Truck,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 interface NotificationsViewProps {
   readonly onNavigate?: (view: any, id?: string) => void;
@@ -158,6 +158,7 @@ export function NotificationsView({
 
   const [activeTab, setActiveTab] = useState<TabType>("todas");
   const [marcandoTodas, setMarcandoTodas] = useState(false);
+  const marcandoTodasRef = useRef(false);
   const [hoje, setHoje] = useState(() => inicioDoDia(new Date()));
 
   useEffect(() => {
@@ -173,11 +174,13 @@ export function NotificationsView({
   }, []);
 
   const marcarTodas = async () => {
-    if (marcandoTodas) return;
+    if (marcandoTodasRef.current) return;
+    marcandoTodasRef.current = true;
     setMarcandoTodas(true);
     try {
       await markAllAsRead();
     } finally {
+      marcandoTodasRef.current = false;
       setMarcandoTodas(false);
     }
   };
