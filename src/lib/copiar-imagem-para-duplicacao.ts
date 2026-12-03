@@ -19,14 +19,47 @@
 import { marcaDoNome, nomeMarcado } from "./piramide-da-foto-nomes";
 import { gerarUuidV4 } from "./uuid-v4";
 
+const HOST_DO_SUPABASE = /^[a-z0-9-]+\.supabase\.co$/;
+const CAMINHO_PRODUTOS = "/storage/v1/object/public/products/";
+
 /** Caminho do arquivo no bucket `products` atrás da URL — null se a URL
  * não tem arquivo nosso (placeholder, domínio externo, outro bucket). */
 export function caminhoDaImagemDoProduto(url: string): string | null {
-  if (!url) return null;
+  if (!url || url.includes("\\")) return null;
   if (url.includes("placehold.co") || url.includes("placeholder")) return null;
-  const parts = url.split("/public/products/");
-  if (parts.length < 2) return null;
-  return decodeURIComponent(parts[1]);
+  if (/(?:\/)(?:\.|%2e){1,2}(?:\/|$)/i.test(url.split(/[?#]/)[0])) return null;
+  let alvo: URL;
+  try {
+    alvo = new URL(url);
+  } catch {
+    return null;
+  }
+  if (
+    alvo.protocol !== "https:" ||
+    !HOST_DO_SUPABASE.test(alvo.hostname) ||
+    alvo.port !== "" ||
+    alvo.username !== "" ||
+    alvo.password !== "" ||
+    !alvo.pathname.startsWith(CAMINHO_PRODUTOS)
+  ) {
+    return null;
+  }
+  const bruto = alvo.pathname.slice(CAMINHO_PRODUTOS.length);
+  if (!bruto) return null;
+  let caminho: string;
+  try {
+    caminho = decodeURIComponent(bruto);
+  } catch {
+    return null;
+  }
+  if (
+    !caminho ||
+    caminho.includes("\\") ||
+    caminho.split("/").some((seg) => seg === "" || seg === "." || seg === "..")
+  ) {
+    return null;
+  }
+  return caminho;
 }
 
 /** Caminho único da cópia, com o nome de SEMPRE: o sufixo `_copia_<uuid>`
@@ -34,10 +67,14 @@ export function caminhoDaImagemDoProduto(url: string): string | null {
  * a marca fica no meio e deixa de ser marca -- é o que se quer quando as
  * cópias reduzidas NÃO foram copiadas junto. */
 export function caminhoDaCopiaSemMarca(caminho: string): string {
-  const fileParts = caminho.split(".");
-  const ext = fileParts.pop();
-  const baseName = fileParts.join(".");
-  return `${baseName}_copia_${gerarUuidV4()}.${ext}`;
+  const barra = caminho.lastIndexOf("/");
+  const ponto = caminho.lastIndexOf(".");
+  if (ponto > barra + 1 && ponto < caminho.length - 1) {
+    const baseName = caminho.slice(0, ponto);
+    const ext = caminho.slice(ponto + 1);
+    return `${baseName}_copia_${gerarUuidV4()}.${ext}`;
+  }
+  return `${caminho}_copia_${gerarUuidV4()}`;
 }
 
 /** Caminho único da cópia. Foto MARCADA (pirâmide de cópias,
