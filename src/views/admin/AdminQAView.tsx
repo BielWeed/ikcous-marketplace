@@ -287,6 +287,7 @@ export const AdminQAView = memo(function AdminQAView({
   // Pergunta cuja mudança em outro aparelho já foi avisada: o segundo toque em
   // "Publicar resposta" publica de propósito.
   const mudancaAvisadaRef = useRef<string | null>(null);
+  const enviosEmVooRef = useRef<Set<string>>(new Set());
 
   // Sincronizar preenchimento com selectedQuestion e resetar ao fechar
   useEffect(() => {
@@ -406,6 +407,9 @@ export const AdminQAView = memo(function AdminQAView({
   );
 
   const handleSendAnswer = async () => {
+    if (selectedQuestion && enviosEmVooRef.current.has(selectedQuestion.id)) {
+      return;
+    }
     if (isOffline) {
       toast.error("Você está offline", {
         description:
@@ -441,12 +445,14 @@ export const AdminQAView = memo(function AdminQAView({
       }
     }
 
+    const questionId = selectedQuestion.id;
+    enviosEmVooRef.current.add(questionId);
     setIsSubmitting(true);
     try {
       let erroDoEnvio: unknown;
       const success = await addAnswer(
         {
-          questionId: selectedQuestion.id,
+          questionId,
           answer: cleanAnswer,
         },
         {
@@ -486,6 +492,7 @@ export const AdminQAView = memo(function AdminQAView({
       console.error("Error answering:", error);
       toast.error("Erro ao processar resposta");
     } finally {
+      enviosEmVooRef.current.delete(questionId);
       setIsSubmitting(false);
     }
   };
@@ -496,14 +503,19 @@ export const AdminQAView = memo(function AdminQAView({
   // andamento): é o que o Voltar do aparelho precisa saber para devolver a
   // entrada de histórico que consumiu.
   const handleCloseDialog = useCallback(() => {
-    if (isSubmitting) return false;
+    if (
+      isSubmitting ||
+      (selectedQuestion && enviosEmVooRef.current.has(selectedQuestion.id))
+    ) {
+      return false;
+    }
     const isDirty = answer.trim() !== initialAnswerRef.current.trim();
     if (isDirty) {
       setConfirmandoDescarte(true);
       return false;
     }
     setSelectedQuestion(null);
-  }, [answer, isSubmitting]);
+  }, [answer, isSubmitting, selectedQuestion]);
 
   // Com texto digitado o roteador tem o aviso dele de "alterações não salvas"
   // no Voltar do aparelho. Ele não pode abrir POR CIMA da pergunta de descarte

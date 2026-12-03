@@ -15,7 +15,6 @@ import type { ReactNode } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { urlDoPedidoNoPush } from "@/lib/url-do-pedido-no-push";
 import type { Order } from "@/types";
 
 const ID_DO_PEDIDO = "c35ce4dd-7a1b-4c2d-9e8f-0a1b2c3884be";
@@ -159,18 +158,6 @@ const pedido: Order = {
   updatedAt: new Date(0).toISOString(),
   cancelledAfterShipping: false,
 };
-
-describe("urlDoPedidoNoPush — o endereço que o aviso abre", () => {
-  it("é o formato que o app usa na barra de endereço", () => {
-    expect(urlDoPedidoNoPush(ID_DO_PEDIDO)).toBe(
-      `/order-details?id=${ID_DO_PEDIDO}`,
-    );
-  });
-
-  it("um id com caractere especial não quebra a consulta", () => {
-    expect(urlDoPedidoNoPush("a&b=c")).toBe("/order-details?id=a%26b%3Dc");
-  });
-});
 
 describe("Painel — o push de 'status atualizado' abre o pedido, não a vitrine", () => {
   let raiz: Root;

@@ -72,6 +72,22 @@ export function apagarRascunhoDoProdutoPelaChave(chave: string): void {
   }
 }
 
+const ouvintesDeDescarte = new Set<(chave: string) => void>();
+
+/**
+ * Registra um ouvinte chamado quando `descartarRascunhoDoProduto` apaga uma
+ * chave (ex.: "Descartar e Sair" antes de o formulário desmontar). Devolve a
+ * função de cancelamento.
+ */
+export function aoDescartarRascunhoDoProduto(
+  ouvinte: (chave: string) => void,
+): () => void {
+  ouvintesDeDescarte.add(ouvinte);
+  return () => {
+    ouvintesDeDescarte.delete(ouvinte);
+  };
+}
+
 /** Apaga o rascunho (o do produto novo, se `productId` não vier). */
 export function descartarRascunhoDoProduto(
   userId: string | undefined,
@@ -80,6 +96,16 @@ export function descartarRascunhoDoProduto(
   const chave = chaveDoRascunhoDoProduto(userId, productId);
   if (!chave) return;
   apagarRascunhoDoProdutoPelaChave(chave);
+  for (const ouvinte of Array.from(ouvintesDeDescarte)) {
+    try {
+      ouvinte(chave);
+    } catch (erro) {
+      console.warn(
+        "[rascunho-do-produto] Não consegui avisar descarte do rascunho:",
+        erro,
+      );
+    }
+  }
 }
 
 /**

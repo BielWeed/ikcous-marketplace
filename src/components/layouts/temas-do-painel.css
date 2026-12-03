@@ -14,10 +14,10 @@
  * Paleta aprovada pelo dono (mockup FigCraft), canais HSL:
  *   Claro        fundo #F2F2F5 · cartão #FFFFFF · elevado #E9E9EE · barra #FFFFFF
  *                borda #D6D6DE · borda forte #B9B9C4 · texto #121217 · suave #5B5B68
- *                destaque #8A5A00  (texto 18,7:1 e suave 6,7:1 sobre o cartão)
+ *                destaque #855600  (texto 18,7:1 e suave 6,7:1 sobre o cartão)
  *   Confortável  fundo #24211C · cartão #2F2B25 · elevado #3A352E · barra #332F28
- *                borda #463F36 · borda forte #5C5348 · texto #EADFC8 · suave #B3A68F
- *                destaque #D9A441  (texto 10,6:1 e suave 5,9:1 sobre o cartão)
+ *                borda #463F36 · borda forte #5C5348 · texto #EADFC8 · suave #B9AD98
+ *                destaque #D9A441  (texto 10,6:1 e suave 6,4:1 sobre o cartão)
  */
 
 /* Escuro não usa data-admin-tema: define só o cinza de apoio, sem mudar fundos.
@@ -40,9 +40,9 @@ html.admin-mode[data-admin-tema="claro"] {
   --admin-text: 240 12.2% 8%;
   --admin-text-2: 240 8.7% 24.9%;
   --admin-text-soft: 240 6.7% 38.2%;
-  --admin-gold: 39.1 100% 27.1%;
+  --admin-gold: 39.1 100% 26%;
   --admin-gold-fill: 47 95% 50%;
-  --admin-accent: 161 94% 30%;
+  --admin-accent: 161 94% 22%;
   --admin-pill: 0 0% 100%;
 
   /* Cores soltas dos CSS do painel (ajustes, produtos, balcão, métricas): cada
@@ -98,7 +98,7 @@ html.admin-mode[data-admin-tema="confortavel"] {
   --admin-border-strong: 33 12.2% 32.2%;
   --admin-text: 40.6 44.7% 85.1%;
   --admin-text-2: 40 26.8% 75.9%;
-  --admin-text-soft: 38.3 19.1% 63.1%;
+  --admin-text-soft: 38.3 19.1% 66%;
   --admin-gold: 39.1 66.7% 55.3%;
   --admin-gold-fill: 39.1 66.7% 55.3%;
   --admin-pill: 40.6 44.7% 85.1%;
@@ -127,6 +127,15 @@ html.admin-mode[data-admin-tema="confortavel"] {
 :where(html.admin-mode[data-admin-tema="confortavel"])
   .text-red-400:where(:not([data-tema-fixo], [data-tema-fixo] *)) {
   color: #fca5a5;
+}
+
+/* Destaque sólido no Claro: --admin-accent escurecido para AA sobre branco
+   pede texto branco em vez de text-zinc-950. */
+html.admin-mode[data-admin-tema="claro"]
+  .bg-admin-accent.text-zinc-950:where(
+    :not([data-tema-fixo], [data-tema-fixo] *)
+  ) {
+  color: #ffffff;
 }
 
 /* Componentes compartilhados (botão, diálogo, seletor, aviso do sonner) leem os

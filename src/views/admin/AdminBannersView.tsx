@@ -957,6 +957,8 @@ export const AdminBannersView = memo(function AdminBannersView({
   const [confirmarFimVencido, setConfirmarFimVencido] = useState(false);
   const fimVencidoConfirmadoRef = useRef(false);
   const botaoDoBannerVencido = useRef<HTMLButtonElement | null>(null);
+  const acoesEmVooRef = useRef(new Set<string>());
+  const reordenandoRef = useRef(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const [anuncioDaOrdem, setAnuncioDaOrdem] = useState("");
   const movimentoPendente = useRef<{ id: string; indice: number } | null>(null);
@@ -1817,16 +1819,24 @@ export const AdminBannersView = memo(function AdminBannersView({
 
   // Analyze image brightness and extract colors when imageUrl changes
   useEffect(() => {
+    let cancelado = false;
     if (formData.imageUrl) {
       analyzeImageBrightness(formData.imageUrl).then((result) => {
-        setBgBrightnessType(result);
+        if (!cancelado) {
+          setBgBrightnessType(result);
+        }
       });
       extractImageColors(formData.imageUrl).then((colors) => {
-        setExtractedColors(colors);
+        if (!cancelado) {
+          setExtractedColors(colors);
+        }
       });
     } else {
       setExtractedColors([]);
     }
+    return () => {
+      cancelado = true;
+    };
   }, [formData.imageUrl]);
 
   // Controlar estado dirty do formulário para evitar descarte involuntário
@@ -2650,19 +2660,22 @@ export const AdminBannersView = memo(function AdminBannersView({
   };
 
   const confirmDeleteBanner = async () => {
-    if (!bannerToDelete) return;
+    if (!bannerToDelete || acoesEmVooRef.current.has(bannerToDelete.id)) return;
+    const alvo = bannerToDelete;
+    acoesEmVooRef.current.add(alvo.id);
     setIsProcessing(true);
-    setActiveAction({ id: bannerToDelete.id, type: "delete" });
+    setActiveAction({ id: alvo.id, type: "delete" });
     try {
-      await deleteBanner(bannerToDelete.id, bannerToDelete.imageUrl);
+      await deleteBanner(alvo.id, alvo.imageUrl);
     } catch (error) {
       console.error("Erro ao deletar banner:", error);
       // Sem resposta: o hook já avisou que não se sabe se excluiu.
       if (!ehConsultaSemResposta(error))
         toast.error("Erro ao excluir o banner.");
     } finally {
-      setIsProcessing(false);
-      setActiveAction(null);
+      acoesEmVooRef.current.delete(alvo.id);
+      setIsProcessing(acoesEmVooRef.current.size > 0 || reordenandoRef.current);
+      setActiveAction((prev) => (prev?.id === alvo.id ? null : prev));
       setBannerToDelete(null);
     }
   };
@@ -2675,6 +2688,8 @@ export const AdminBannersView = memo(function AdminBannersView({
       });
       return;
     }
+    if (acoesEmVooRef.current.has(banner.id) || reordenandoRef.current) return;
+    acoesEmVooRef.current.add(banner.id);
     setIsProcessing(true);
     setActiveAction({ id: banner.id, type: "toggle" });
     try {
@@ -2689,15 +2704,22 @@ export const AdminBannersView = memo(function AdminBannersView({
         toast.error("Erro ao alternar status do banner.");
       }
     } finally {
-      setIsProcessing(false);
-      setActiveAction(null);
+      acoesEmVooRef.current.delete(banner.id);
+      setIsProcessing(acoesEmVooRef.current.size > 0 || reordenandoRef.current);
+      setActiveAction((prev) => (prev?.id === banner.id ? null : prev));
     }
   };
 
   const reordenacaoFiltrada =
     searchQueryList.trim() !== "" || statusFilter !== "all";
   const moveBanner = async (banner: Banner, direction: "up" | "down") => {
-    if (isProcessing || reordenacaoFiltrada) return;
+    if (
+      reordenandoRef.current ||
+      acoesEmVooRef.current.size > 0 ||
+      isProcessing ||
+      reordenacaoFiltrada
+    )
+      return;
     if (isOffline) {
       toast.error("Sem conexão com a internet", {
         description:
@@ -2715,6 +2737,7 @@ export const AdminBannersView = memo(function AdminBannersView({
 
     if (targetIndex >= 0 && targetIndex < bannersInPosition.length) {
       const targetBanner = bannersInPosition[targetIndex];
+      reordenandoRef.current = true;
       setAnuncioDaOrdem("");
       movimentoPendente.current = { id: banner.id, indice: targetIndex };
       setIsProcessing(true);
@@ -2731,8 +2754,9 @@ export const AdminBannersView = memo(function AdminBannersView({
         console.error("Erro ao reordenar banners:", error);
         toast.error("Erro ao reordenar banners.");
       } finally {
-        setIsProcessing(false);
-        setActiveAction(null);
+        reordenandoRef.current = false;
+        setIsProcessing(acoesEmVooRef.current.size > 0);
+        setActiveAction((prev) => (prev?.id === banner.id ? null : prev));
       }
     }
   };
@@ -4376,9 +4400,10 @@ export const AdminBannersView = memo(function AdminBannersView({
                 ` De ${formatarDataHoraBrasilia(bannerEmExclusao.startDate)}.`}
               {bannerEmExclusao?.endDate &&
                 ` Até ${formatarDataHoraBrasilia(bannerEmExclusao.endDate)}.`}{" "}
-              A campanha sairá do catálogo. As artes de celular e computador que
-              não estiverem em uso em outro banner também poderão ser apagadas.
-              Não dá para desfazer.
+              A campanha sairá do catálogo e não dá para desfazer. As artes de
+              celular e computador que não estiverem em uso em outro banner
+              também poderão ser apagadas. Só quer tirar do ar por um tempo?
+              Cancele e desligue “Exibir” no banner: ele fica guardado.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter className="mt-4 gap-2">
@@ -4386,7 +4411,13 @@ export const AdminBannersView = memo(function AdminBannersView({
               Cancelar
             </AlertDialogCancel>
             <AlertDialogAction
+              disabled={isProcessing}
               onClick={() => {
+                if (
+                  !bannerToDelete ||
+                  acoesEmVooRef.current.has(bannerToDelete.id)
+                )
+                  return;
                 foco.marcarExclusao();
                 confirmDeleteBanner();
               }}

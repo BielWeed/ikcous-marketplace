@@ -1099,7 +1099,7 @@ function inventarioComRecusa(extra) {
   return inv;
 }
 
-Deno.test("CASO A: assinante real 'almeida-modas' (ref comum, segredo da org): fora do job, mas COM alerta", async () => {
+Deno.test("CASO A: assinante real 'almeida-modas' (ref comum, segredo da org): ENTRA no job, sem recusa e sem alerta (o NOME não recusa mais ninguém; era o defeito de 02/12)", async () => {
   const m = mundo();
   m.cadastro.lojas["almeida-modas"] = assinante(
     "almeida-modas",
@@ -1116,21 +1116,39 @@ Deno.test("CASO A: assinante real 'almeida-modas' (ref comum, segredo da org): f
   const { deps } = montarDeps({ mundoDoTeste: m, lista });
   const r = await executarFrotaNoJob(envBom(), deps);
   assertEquals(r.ok, true, JSON.stringify(r).slice(0, 300));
-  assertEquals(refsDe(r.inventario.lojas), [UM, DOIS]);
-  // a premissa do caso: a T6d REAL a recusa como LOJA_DE_TESTE, pelo NOME
-  const recusa = r.inventario.recusadas.find(
-    (x) => x.ref === REF_ALMEIDA_MODAS,
+  assertEquals(refsDe(r.inventario.lojas), [UM, DOIS, REF_ALMEIDA_MODAS]);
+  assertEquals(
+    r.inventario.recusadas.find((x) => x.ref === REF_ALMEIDA_MODAS),
+    undefined,
   );
+  assertEquals(r.alertas, []);
+});
+
+Deno.test("CASO A2: loja real com refDasFunctions igual ao da Space (ref do banco comum, segredo da org): fora do job, mas COM alerta (o ref das functions é onde o deploy cai)", async () => {
+  const m = mundo();
+  m.cadastro.lojas["loja-clone"] = {
+    ...assinante("loja-clone", REF_CLONE, DA_ORG, "Loja Clone"),
+    refDasFunctions: SPACE,
+  };
+  m.canais.canais[REF_CLONE] = canal("Loja Clone", "loja-clone");
+  const lista = JSON.stringify([
+    projeto(UM),
+    projeto(DOIS),
+    projeto(REF_CLONE),
+  ]);
+  const { deps } = montarDeps({ mundoDoTeste: m, lista });
+  const r = await executarFrotaNoJob(envBom(), deps);
+  assertEquals(r.ok, true, JSON.stringify(r).slice(0, 300));
+  assertEquals(refsDe(r.inventario.lojas), [UM, DOIS]);
+  const recusa = r.inventario.recusadas.find((x) => x.ref === REF_CLONE);
   assertEquals(recusa?.motivo, "LOJA_DE_TESTE");
-  // e ninguém pode ficar sem saber
   const alerta = alertaDoCadastro(r);
   assert(alerta, `alertas: ${JSON.stringify(r.alertas)}`);
   assertEquals(
     alerta.recusadas.map((x) => [x.ref, x.motivo]),
-    [[REF_ALMEIDA_MODAS, "LOJA_DE_TESTE"]],
+    [[REF_CLONE, "LOJA_DE_TESTE"]],
   );
-  // o ref e o motivo estão também no texto que o resumo mostra
-  assertStringIncludes(alerta.mensagem, REF_ALMEIDA_MODAS);
+  assertStringIncludes(alerta.mensagem, REF_CLONE);
   assertStringIncludes(alerta.mensagem, "LOJA_DE_TESTE");
 });
 

@@ -340,7 +340,11 @@ export function codigoDaFrota(resultado, pendentes) {
       resultado.lojas.some((l) => incerta(l?.motivo)))
   )
     return CODIGO.INCERTO;
-  if (resultado?.estado === "PRONTA") return CODIGO.PRONTA;
+  if (resultado?.estado === "PRONTA")
+    // PRONTA com loja em quarentena é incoerente: nunca sai verde
+    return Array.isArray(resultado.quarentena) && resultado.quarentena.length
+      ? CODIGO.PARADA
+      : CODIGO.PRONTA;
   if (resultado?.estado === "PAUSA_POS_CANARIO")
     return CODIGO.PAUSA_POS_CANARIO;
   return CODIGO.PARADA;
@@ -474,6 +478,46 @@ export function semAProntidaoDoJob(ensaio, refsDoJob) {
         : 1
       : ensaio.codigo;
   return { ...ensaio, codigo, bloqueios };
+}
+
+/**
+ * Das lojas do job (`refsDoJob`, na ordem), quais o diário do frota.yml TEM de
+ * provar: as COM TRABALHO. O diário só ganha linha quando há passo: a loja que
+ * já está na versão o job devolve PRONTA com `passos: []`, e a adormecida por
+ * decisão ele nem abre; as duas ficam sem linha, e cobrar prova delas faria
+ * toda release com uma loja assim terminar em LOJAS_SEM_PROVA (3).
+ *
+ * Só sai da lista o que o ensaio PROVA que não tem trabalho (a falha segura é
+ * ficar na lista):
+ *  - `lojasForaDoAr` (adormecida/encerrada por decisão: "ao acordar, recebe
+ *    tudo"), se nenhum bloqueio cita o ref dela; ou
+ *  - ativa (`ensaio.lojas`) SEM nenhum bloqueio que cite o ref dela, de
+ *    qualquer origem: a prontidão leu banco e functions e não achou o que levar.
+ * Loja que o ensaio não viu, ensaio sem `lojas`/`lojasForaDoAr` legíveis, ou loja
+ * de `semBackend` (a prontidão não a lê: não há prova de nada) = fica.
+ * O bloqueio de prontidão da loja do job é tirado do ensaio da frota antiga por
+ * `semAProntidaoDoJob`; aqui ele é o SINAL de que ela tem trabalho, e por isso
+ * esta função lê o ensaio ANTES desse filtro. Função pura.
+ */
+export function lojasComTrabalhoNoJob(ensaio, refsDoJob, semBackend = []) {
+  if (
+    ensaio === null ||
+    typeof ensaio !== "object" ||
+    !Array.isArray(ensaio.bloqueios) ||
+    !Array.isArray(ensaio.lojas) ||
+    !Array.isArray(ensaio.lojasForaDoAr) ||
+    !Array.isArray(semBackend)
+  )
+    return [...refsDoJob];
+  const foraDoAr = new Set(ensaio.lojasForaDoAr.map((l) => l?.ref));
+  const ativas = new Set(ensaio.lojas.map((l) => l?.ref));
+  const bloqueadas = new Set(ensaio.bloqueios.map((b) => b?.ref));
+  const semProntidao = new Set(semBackend);
+  return refsDoJob.filter(
+    (ref) =>
+      bloqueadas.has(ref) ||
+      !(foraDoAr.has(ref) || (ativas.has(ref) && !semProntidao.has(ref))),
+  );
 }
 
 /** O resultado da frota antiga com o aviso de que as lojas da org vão pelo frota.yml. */
@@ -663,6 +707,9 @@ export async function orquestrarRelease(a, deps) {
       : inventario;
 
     // ---------------------------------------------------- a release
+    // as lojas do job que o diário do frota.yml tem de provar (as com trabalho);
+    // sem ensaio lido ficam TODAS (a falha segura), e sem ensaio nada se dispara
+    let refsAProvar = lojasDoJob.map((l) => l.ref);
     let release;
     let ensaiar;
     let pausarDepoisDoCanario = null;
@@ -704,13 +751,24 @@ export async function orquestrarRelease(a, deps) {
         erroDoEnsaio = e;
       }
       let anterior = { sha: null, problema: null };
-      if (!erroDoEnsaio)
+      if (!erroDoEnsaio) {
+        // ANTES de `semAProntidaoDoJob`: o bloqueio de prontidão é o sinal de trabalho
+        refsAProvar = lojasComTrabalhoNoJob(
+          ensaio,
+          refsAProvar,
+          Array.isArray(portao.politica?.lojasSemBackendGerenciado)
+            ? portao.politica.lojasSemBackendGerenciado.map((l) => l?.ref)
+            : portao.politica?.lojasSemBackendGerenciado === undefined
+              ? []
+              : null,
+        );
         anterior = shaAnteriorDaFrota(
           ensaio,
           inventario.canario,
           sha,
           portao.lerArquivoNoSha,
         );
+      }
       // bloqueios do orquestrador (nenhum é de prontidão: o ensaio vira vermelho)
       const extras = [];
       if (anterior.problema)
@@ -781,6 +839,61 @@ export async function orquestrarRelease(a, deps) {
     }
 
     // ---------------------------------------------------- a frota
+    const retomadaInicial = linhaDeRetomada(a, {
+      depoisDoCanario:
+        a.depoisDoCanario === true || canarioJaConferido(diario.estado().frota),
+      comJob,
+    });
+    const resultadoInicial = {
+      estado: "EM_ANDAMENTO",
+      sha,
+      emVoo: a.emVoo,
+      canario: inventarioAntigo.canario ?? null,
+      ensaio: null,
+      parada: null,
+      problemas: [],
+      recusadas: inventarioAntigo.recusadas ?? [],
+      lojas: (inventarioAntigo.lojas ?? []).map((l) => ({
+        ref: l.ref,
+        titulo: l.titulo,
+        canario: l.canario === true,
+        estado: "NAO_ABERTA",
+        motivo: null,
+        detalhe: null,
+        versao: "ANTERIOR",
+        passos: [],
+      })),
+    };
+    try {
+      gravarResumo({
+        pasta: a.saida,
+        resultado: comJob
+          ? comNotaDoJob(resultadoInicial, lojasDoJob.length)
+          : resultadoInicial,
+        retomada: retomadaInicial,
+        refsParaGravar: [],
+      });
+    } catch {
+      // falha ao gravar checkpoint inicial não interrompe a frota
+    }
+    const aoConcluirLoja = ({ indice, total, loja, parcial }) => {
+      const resumoMotivo = loja.motivo ? ` ${loja.motivo}` : "";
+      log(
+        `[${indice}/${total}] ${loja.titulo ?? loja.ref} (${loja.ref}): ${loja.estado}${resumoMotivo} (${loja.versao})`,
+      );
+      try {
+        gravarResumo({
+          pasta: a.saida,
+          resultado: comJob
+            ? comNotaDoJob(parcial, lojasDoJob.length)
+            : parcial,
+          retomada: retomadaInicial,
+          refsParaGravar: [loja.ref],
+        });
+      } catch {
+        // falha ao gravar checkpoint intermediário não interrompe a frota
+      }
+    };
     let resultado;
     try {
       resultado = await deps.atualizarFrota({
@@ -797,6 +910,12 @@ export async function orquestrarRelease(a, deps) {
         pausarDepoisDoCanario,
         // o conserto manda o comando EXATO de destravar (o id do disparo)
         comandoDeResolver: (id) => linhaDeResolver(a, id),
+        // a quarentena e as lojas que nunca dormem (desligada = a 1ª parada fecha)
+        politica: portao.politica,
+        aoConcluirLoja,
+        ...(typeof deps.devePararExterno === "function"
+          ? { devePararExterno: deps.devePararExterno }
+          : {}),
       });
     } catch (e) {
       return sair(
@@ -826,6 +945,22 @@ export async function orquestrarRelease(a, deps) {
       log(
         `Parou em ${resultado.parada.ref}: ${resultado.parada.motivo ?? resultado.parada.estado}.`,
       );
+    // só com a quarentena ligada (as chaves não existem desligada): o log é o de sempre
+    if (Array.isArray(resultado.quarentena) && resultado.quarentena.length)
+      log(
+        `ATENÇÃO — ${resultado.quarentena.length} loja(s) em quarentena (a frota seguiu sem elas): ${resultado.quarentena
+          .slice(0, 10)
+          .map((q) => `${q?.ref} ${q?.motivo ?? q?.estado}`)
+          .join(
+            ", ",
+          )}${resultado.quarentena.length > 10 ? ", …" : ""}. O app novo NÃO foi promovido.`,
+      );
+    if (resultado.disjuntorGeral?.aberto === true)
+      log(
+        resultado.disjuntorGeral.causa === "NAO_CONSULTADO"
+          ? `ATENÇÃO — a frota parou de abrir lojas novas porque uma loja terminou com erro inesperado; o disjuntor geral não chegou a ser consultado: ${String(resultado.disjuntorGeral.motivo ?? "sem motivo").slice(0, 300)}`
+          : `ATENÇÃO — o disjuntor geral fechou a janela: ${String(resultado.disjuntorGeral.motivo ?? "sem motivo").slice(0, 300)}`,
+      );
     log(`Resumo: ${path.join(a.saida, "resumo.md")}`);
     if (resultado.estado !== "PRONTA") log(`Rodar de novo: ${retomada}`);
     if (!comJob) return { codigo, resultado };
@@ -835,8 +970,22 @@ export async function orquestrarRelease(a, deps) {
       );
       return { codigo, resultado };
     }
+    if (
+      typeof deps.devePararExterno === "function" &&
+      deps.devePararExterno() === true
+    ) {
+      log(
+        `Execução interrompida por sinal: o frota.yml das ${lojasDoJob.length} loja(s) da org NÃO foi disparado.`,
+      );
+      log(`Rodar de novo: ${retomada}`);
+      return { codigo: CODIGO.PARADA, resultado };
+    }
 
     // ---------------------------------------------------- UM frota.yml (T10)
+    if (refsAProvar.length < lojasDoJob.length)
+      log(
+        `Das ${lojasDoJob.length} loja(s) da org, ${refsAProvar.length} têm trabalho a provar no diário do frota.yml; as outras ${lojasDoJob.length - refsAProvar.length} já estavam na versão ou fora do ar no ensaio (sem passo, sem linha no diário). O portão do passo 4 lê a ficha de todas.`,
+      );
     const job = await levarAsLojasDaOrgPeloJob({
       sha,
       shaAnterior: release.shaAnterior,
@@ -848,8 +997,10 @@ export async function orquestrarRelease(a, deps) {
       resolucoes: a.resolucoes ?? null,
       canarioProva: a.canarioProva ?? null,
       diarioEstado: diario.estado(),
-      // o diário do artefato tem de provar CADA uma destas (senão, nunca 0)
+      // entregues ao job: todas as da org que o inventário também tem
       refsDoJob: lojasDoJob.map((l) => l.ref),
+      // o diário do artefato tem de provar CADA uma destas (senão, nunca 0): as com trabalho
+      refsAProvar,
       quantas: lojasDoJob.length,
       api: deps.api,
       lerRun: deps.lerRun,
@@ -1198,6 +1349,9 @@ export function dependenciasDaFrota(
 /**
  * O comando. `fabricarDeps` só é chamado DEPOIS dos argumentos válidos
  * (argumento errado nunca monta dependência nem toca a rede).
+ * Em execução da frota (`!a.resolver`), instala `SIGINT` e `SIGTERM` limpos
+ * que sinalizam parada graciosa (`devePararExterno`) e são removidos no
+ * `finally` sem deixar listener pendurado.
  */
 export async function main(
   argv = process.argv.slice(2),
@@ -1206,6 +1360,7 @@ export async function main(
     raizDoRepo = RAIZ,
     log = (l) => console.log(l),
     erro = (l) => console.error(l),
+    processo = process,
   } = {},
 ) {
   let a;
@@ -1215,11 +1370,58 @@ export async function main(
     erro(`${e.message}\n${USO}`);
     return CODIGO.USO;
   }
-  const deps = { ...fabricarDeps(a), log };
-  const r = a.resolver
-    ? await resolverDisparo(a, deps)
-    : await orquestrarRelease(a, deps);
-  return r.codigo;
+  if (a.resolver) {
+    const deps = { ...fabricarDeps(a), log };
+    const r = await resolverDisparo(a, deps);
+    return r.codigo;
+  }
+  let interrompido = false;
+  const registrados = [];
+  const removerSinais = () => {
+    const remover = processo?.off ?? processo?.removeListener;
+    if (typeof remover !== "function") {
+      registrados.length = 0;
+      return;
+    }
+    while (registrados.length) {
+      const [sinal, ouvinte] = registrados.pop();
+      try {
+        remover.call(processo, sinal, ouvinte);
+      } catch {
+        /* ambiente sem suporte ao sinal */
+      }
+    }
+  };
+  if (typeof processo?.on === "function") {
+    for (const sinal of ["SIGINT", "SIGTERM"]) {
+      const ouvinte = () => {
+        if (interrompido) return;
+        interrompido = true;
+        removerSinais();
+        log(
+          `Sinal ${sinal} recebido: parando com segurança (nenhuma loja nova abre; as em voo terminam o passo atual e o resumo será gravado).`,
+        );
+      };
+      try {
+        processo.on(sinal, ouvinte);
+        registrados.push([sinal, ouvinte]);
+      } catch {
+        /* ambiente sem suporte ao sinal */
+      }
+    }
+  }
+  try {
+    const depsBase = fabricarDeps(a);
+    const externoDaDep = depsBase.devePararExterno;
+    const devePararExterno = () =>
+      interrompido ||
+      (typeof externoDaDep === "function" && externoDaDep() === true);
+    const deps = { ...depsBase, log, devePararExterno };
+    const r = await orquestrarRelease(a, deps);
+    return r.codigo;
+  } finally {
+    removerSinais();
+  }
 }
 
 if (

@@ -18,7 +18,6 @@ const VIEW_PREFETCH_MAP: Record<string, () => Promise<unknown>> = {
   "product-detail": () => import("@/views/customer/ProductView"),
   checkout: () => import("@/views/customer/CheckoutView"),
   notifications: () => import("@/views/customer/NotificationsView"),
-  "order-success": () => import("@/views/customer/OrderSuccessView"),
   profile: () => import("@/views/customer/ProfileView"),
   auth: () => import("@/views/shared/AuthView"),
   "address-form": () => import("@/views/customer/AddressFormView"),

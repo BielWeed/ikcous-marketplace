@@ -45,10 +45,16 @@ import {
   PRAZO_DE_LER_O_CORPO_DO_ERRO_MS,
   PRAZO_DO_REENVIO_DO_COMPROVANTE_MS,
   aguardarComPrazo,
+  ehConexaoCaiuSemResposta,
   ehConsultaSemResposta,
   ehGravacaoIncerta,
   erroDeConsultaSemResposta,
 } from "@/lib/prazo-da-requisicao";
+import {
+  aguardarSaidaDoCanal,
+  registrarSaidaDoCanal,
+  temSaidaDoCanalEmCurso,
+} from "@/lib/realtime-saidas";
 import {
   criarRecuoDaFila,
   falhasPassageirasDaFila,
@@ -82,7 +88,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 interface SharedSubscription {
-  channel: any;
+  channel: any | null;
+  criandoCanal?: boolean;
   refCount: number;
   callbacks: Set<(payload: any) => void>;
   // Quem está VIVO e precisa saber do status do canal. O callback que o SDK
@@ -648,14 +655,38 @@ export function mesclarFilaOfflineAposPassada(
 // sob um Web Lock por dono da fila (`comTravaEntreAbas`): a aba que não o
 // consegue sai sem avisar — a passada em curso já leva a fila inteira, e a
 // segunda passada (item que entrou durante a primeira) acontece DENTRO do mesmo
-// lock. O que entrar durante a segunda agenda outra rodada. O lock vence em
-// `PRAZO_DA_TRAVA_DA_FILA_MS` (2 min): a RPC e a releitura
-// daqui não têm prazo próprio, e uma passada pendurada não pode segurar a fila
-// de TODAS as abas do usuário (depois do prazo, raras vezes, duas passadas
-// coexistem — `avancar_status_do_pedido` com `p_status_esperado` deixa só uma
-// valer). Sem `navigator.locks`, vale só a passada em voo da aba.
-let sincronizacaoEmVoo: { userId: string; promise: Promise<boolean> } | null =
-  null;
+// lock. O que entrar durante a segunda agenda outra rodada. A sessão, a
+// releitura e as RPCs têm prazo próprio (`aguardarComPrazo`), e uma fila longa
+// para cooperativamente antes do vencimento da trava salvando o progresso para
+// a próxima rodada. O lock de `PRAZO_DA_TRAVA_DA_FILA_MS` (2 min) segue como
+// teto de segurança caso uma operação isolada cruze o prazo (nesse caso, raras
+// vezes, duas passadas coexistem — `avancar_status_do_pedido` com
+// `p_status_esperado` deixa só uma valer). Sem `navigator.locks`, vale só a
+// passada em voo da aba.
+const MARGEM_PARADA_COOPERATIVA_MS = 30_000;
+
+type ControleDaTravaDaFila = {
+  ativa: () => boolean;
+  substituida: () => boolean;
+  tempoRestanteMs: () => number;
+};
+
+const CONTROLE_DA_TRAVA_SEMPRE_ATIVO: ControleDaTravaDaFila = {
+  ativa: () => true,
+  substituida: () => false,
+  tempoRestanteMs: () => PRAZO_DA_TRAVA_DA_FILA_MS,
+};
+
+let sincronizacaoEmVoo: {
+  userId: string;
+  desde: number;
+  promise: Promise<boolean>;
+} | null = null;
+
+// Passada efetivamente em EXECUÇÃO por dono (preenchida dentro do callback do
+// lock, não na fila de espera): evita que uma troca rápida `A -> B -> A`
+// invalide a passada saudável de `A` enquanto `A2` ainda espera atrás de `B`.
+const passadaEmExecucaoPorUsuario = new Map<string, { desde: number }>();
 
 // Mudanças da fila cujo aviso à cliente já saiu nesta aba (dono, pedido,
 // carimbo e destino do item). A garantia principal é do banco: a gravação
@@ -670,27 +701,74 @@ function syncOfflineOrderUpdates(
   silenciosa = false,
   agendarContinuacao?: () => void,
 ): Promise<boolean> {
-  if (sincronizacaoEmVoo?.userId === userId) return sincronizacaoEmVoo.promise;
-  const anterior = sincronizacaoEmVoo?.promise.catch(() => false);
+  const agora = Date.now();
+  const emVooAtiva =
+    sincronizacaoEmVoo !== null &&
+    agora - sincronizacaoEmVoo.desde < PRAZO_DA_TRAVA_DA_FILA_MS
+      ? sincronizacaoEmVoo
+      : null;
+  if (emVooAtiva?.userId === userId) return emVooAtiva.promise;
+  const restanteAnterior = emVooAtiva
+    ? Math.max(0, PRAZO_DA_TRAVA_DA_FILA_MS - (agora - emVooAtiva.desde))
+    : 0;
+  const anterior = emVooAtiva
+    ? aguardarComPrazo(
+        emVooAtiva.promise.catch(() => false),
+        restanteAnterior,
+        () => erroDeConsultaSemResposta(),
+      ).catch(() => false)
+    : undefined;
+  const entrada: {
+    userId: string;
+    desde: number;
+    promise: Promise<boolean>;
+  } = {
+    userId,
+    desde: agora,
+    promise: Promise.resolve(false),
+  };
+  sincronizacaoEmVoo = entrada;
   const passada = () =>
     comTravaEntreAbas(
       `ikcous-fila-pedidos:${userId}`,
       false,
-      () =>
-        processarFilaOfflineDePedidos(
-          userId,
-          false,
-          silenciosa,
-          agendarContinuacao,
-        ),
+      async () => {
+        const inicio = Date.now();
+        entrada.desde = inicio;
+        const minhaMarca = { desde: inicio };
+        passadaEmExecucaoPorUsuario.set(userId, minhaMarca);
+        const controleDaTrava: ControleDaTravaDaFila = {
+          ativa: () =>
+            passadaEmExecucaoPorUsuario.get(userId) === minhaMarca &&
+            Date.now() - inicio < PRAZO_DA_TRAVA_DA_FILA_MS,
+          substituida: () =>
+            passadaEmExecucaoPorUsuario.get(userId) !== minhaMarca,
+          tempoRestanteMs: () =>
+            PRAZO_DA_TRAVA_DA_FILA_MS - (Date.now() - inicio),
+        };
+        try {
+          return await processarFilaOfflineDePedidos(
+            userId,
+            false,
+            silenciosa,
+            agendarContinuacao,
+            undefined,
+            controleDaTrava,
+          );
+        } finally {
+          if (passadaEmExecucaoPorUsuario.get(userId) === minhaMarca) {
+            passadaEmExecucaoPorUsuario.delete(userId);
+          }
+        }
+      },
       PRAZO_DA_TRAVA_DA_FILA_MS,
     );
   const promise: Promise<boolean> = (
     anterior ? anterior.then(passada) : passada()
   ).finally(() => {
-    if (sincronizacaoEmVoo?.promise === promise) sincronizacaoEmVoo = null;
+    if (sincronizacaoEmVoo === entrada) sincronizacaoEmVoo = null;
   });
-  sincronizacaoEmVoo = { userId, promise };
+  entrada.promise = promise;
   return promise;
 }
 
@@ -723,15 +801,34 @@ async function processarFilaOfflineDePedidos(
   silenciosa = false,
   agendarContinuacao?: () => void,
   falhasAdiadas?: ReadonlyMap<string, number>,
+  controleDaTrava: ControleDaTravaDaFila = CONTROLE_DA_TRAVA_SEMPRE_ATIVO,
 ): Promise<boolean> {
   const chaveDaFila = chaveDoUsuario(CHAVE_BASE_DA_FILA_DE_PEDIDOS, userId);
-  if (!segundaPassada) paradasPelaRede.delete(chaveDaFila);
-  falhasPassageirasDaFila.delete(chaveDaFila);
+  if (!segundaPassada) {
+    paradasPelaRede.delete(chaveDaFila);
+    falhasPassageirasDaFila.delete(chaveDaFila);
+  }
   if (typeof window === "undefined" || !navigator.onLine) return false;
   // Declarado fora do try: se o storage falhar na ESCRITA, depois das RPCs, o
   // catch precisa resolver ESTE toast em vez de deixá-lo "Sincronizando…".
   let toastId: string | number | undefined;
-  const paradaPelaRedeNaSessao = () => paradasPelaRede.add(chaveDaFila);
+  let concluida = false;
+  const passadaAindaAtiva = controleDaTrava.ativa;
+  const paradaPelaRedeNaSessao = () => {
+    if (!concluida && passadaAindaAtiva()) paradasPelaRede.add(chaveDaFila);
+  };
+  const conferirSessaoDaFila = async () => {
+    try {
+      return await aguardarComPrazo(
+        Promise.resolve(sessaoAindaEhDoDono(userId, paradaPelaRedeNaSessao)),
+        PRAZO_DA_RELEITURA_DE_STATUS_MS,
+        () => erroDeConsultaSemResposta(),
+      );
+    } catch {
+      paradaPelaRedeNaSessao();
+      return false;
+    }
+  };
 
   try {
     // A leitura vive dentro do try: storage bloqueado (SecurityError) é
@@ -774,6 +871,8 @@ async function processarFilaOfflineDePedidos(
     let conflitosDeStatus = 0;
     let cancelamentosSemEtapa = 0;
     let interrompida = false;
+    let expirou = false;
+    let paradaCooperativa = false;
     if (!silenciosa) {
       toastId = toast.loading(
         queue.length === 1
@@ -783,6 +882,20 @@ async function processarFilaOfflineDePedidos(
     }
 
     for (const [indice, item] of queue.entries()) {
+      if (!passadaAindaAtiva()) {
+        expirou = true;
+        break;
+      }
+      if (
+        indice > 0 &&
+        controleDaTrava.tempoRestanteMs() < MARGEM_PARADA_COOPERATIVA_MS
+      ) {
+        // Para cooperativamente ainda sob a trava ativa: grava o progresso dos
+        // itens já sincronizados no storage e passa o restante à próxima rodada.
+        paradaCooperativa = true;
+        remainingQueue.push(...queue.slice(indice));
+        break;
+      }
       const { orderId, status, notes } = item;
       let esperado = item.statusEsperado;
       // Da releitura abaixo: a quem avisar quando a gravação for aceita.
@@ -809,7 +922,12 @@ async function processarFilaOfflineDePedidos(
       // conta saiu no meio da passada, a releitura (sem login) falharia e o
       // item viraria "falha transitória": aviso falso para quem vier depois.
       // Aqui a passada só encerra, sem gravar fora da fila do dono nem avisar.
-      if (!(await sessaoAindaEhDoDono(userId, paradaPelaRedeNaSessao))) {
+      const sessaoAntesDaReleitura = await conferirSessaoDaFila();
+      if (!passadaAindaAtiva()) {
+        expirou = true;
+        break;
+      }
+      if (!sessaoAntesDaReleitura) {
         interrompida = true;
         remainingQueue.push(...queue.slice(indice));
         break;
@@ -839,13 +957,24 @@ async function processarFilaOfflineDePedidos(
           // Junto da etapa vêm o dono do pedido e o retrato da retirada: é o
           // que o aviso à cliente precisa, lido do banco na hora (a tela de
           // pedidos pode nem estar aberta, nem ter este pedido carregado).
-          const { data: linhaAtual, error: erroReleitura } = await supabase
-            .from("marketplace_orders")
-            .select(
-              "status, user_id, endereco_de_retirada:customer_data->pickup_address",
-            )
-            .eq("id", orderId)
-            .single();
+          const { data: linhaAtual, error: erroReleitura } =
+            await aguardarComPrazo(
+              Promise.resolve(
+                supabase
+                  .from("marketplace_orders")
+                  .select(
+                    "status, user_id, endereco_de_retirada:customer_data->pickup_address",
+                  )
+                  .eq("id", orderId)
+                  .single(),
+              ),
+              PRAZO_DA_RELEITURA_DE_STATUS_MS,
+              () => erroDeConsultaSemResposta(),
+            );
+          if (!passadaAindaAtiva()) {
+            expirou = true;
+            break;
+          }
 
           if (erroReleitura) throw erroReleitura;
 
@@ -881,6 +1010,10 @@ async function processarFilaOfflineDePedidos(
               }) !== "",
           };
         } catch (err) {
+          if (!passadaAindaAtiva()) {
+            expirou = true;
+            break;
+          }
           // "Não sei" nunca vira "pode avançar" (mesma regra do L-9 em
           // `updateOrderStatus`): sem confirmar o status atual, o item
           // volta para a fila e tenta de novo na próxima reconexão, em vez
@@ -903,22 +1036,37 @@ async function processarFilaOfflineDePedidos(
       // meio. Se a sessão já não é a dele, o envio NÃO sai: a passada
       // encerra, o que já saiu é tirado da fila DELE (abaixo, mesma
       // mescla), o resto continua lá, e nada é gravado em outra chave.
-      if (!(await sessaoAindaEhDoDono(userId, paradaPelaRedeNaSessao))) {
+      const sessaoAntesDaRpc = await conferirSessaoDaFila();
+      if (!passadaAindaAtiva()) {
+        expirou = true;
+        break;
+      }
+      if (!sessaoAntesDaRpc) {
         interrompida = true;
         remainingQueue.push(...queue.slice(indice));
         break;
       }
 
       try {
-        const { data: linhaGravada, error } =
-          status !== "cancelled"
-            ? await supabase.rpc("avancar_status_do_pedido", {
-                p_order_id: orderId,
-                p_status_esperado: esperado as string,
-                p_new_status: status,
-                p_notes: notes || null,
-              })
-            : await cancelarPedidoDoPainel(orderId, esperado as string, notes);
+        const { data: linhaGravada, error } = await aguardarComPrazo(
+          Promise.resolve(
+            status !== "cancelled"
+              ? supabase.rpc("avancar_status_do_pedido", {
+                  p_order_id: orderId,
+                  p_status_esperado: esperado as string,
+                  p_new_status: status,
+                  p_notes: notes || null,
+                })
+              : cancelarPedidoDoPainel(orderId, esperado as string, notes),
+          ),
+          PRAZO_DO_AVANCO_DE_STATUS_MS,
+          () =>
+            erroDeConsultaSemResposta(MENSAGEM_AVANCO_DE_STATUS_SEM_RESPOSTA),
+        );
+        if (!passadaAindaAtiva()) {
+          expirou = true;
+          break;
+        }
 
         if (error) throw error;
         syncedAny = true;
@@ -949,6 +1097,10 @@ async function processarFilaOfflineDePedidos(
           );
         }
       } catch (err) {
+        if (!passadaAindaAtiva()) {
+          expirou = true;
+          break;
+        }
         if (erroDeSincronizacaoEhTerminal(err)) {
           if (
             typeof err === "object" &&
@@ -974,9 +1126,20 @@ async function processarFilaOfflineDePedidos(
       }
     }
 
+    if (expirou || !passadaAindaAtiva()) {
+      if (!controleDaTrava.substituida() && navigator.onLine) {
+        falhasPassageirasDaFila.add(chaveDaFila);
+      }
+      if (toastId !== undefined && typeof toast.dismiss === "function") {
+        toast.dismiss(toastId);
+      }
+      return false;
+    }
+
     let filaFresca: unknown = null;
     try {
-      filaFresca = JSON.parse(localStorage.getItem(chaveDaFila) ?? "null");
+      const bruto = localStorage.getItem(chaveDaFila);
+      filaFresca = bruto === null ? [] : JSON.parse(bruto);
     } catch {
       // A reserva em memória conserva as falhas se o storage foi corrompido.
     }
@@ -1002,8 +1165,12 @@ async function processarFilaOfflineDePedidos(
     const temFalhaPendente = final.some((item) =>
       aguardaRecuo(item.orderId, item.timestamp ?? Number.NEGATIVE_INFINITY),
     );
-    if (!interrompida && temFalhaPendente) {
-      falhasPassageirasDaFila.add(chaveDaFila);
+    if (!interrompida) {
+      if (temFalhaPendente) {
+        falhasPassageirasDaFila.add(chaveDaFila);
+      } else if (segundaPassada) {
+        falhasPassageirasDaFila.delete(chaveDaFila);
+      }
     }
 
     if (interrompida) {
@@ -1017,7 +1184,7 @@ async function processarFilaOfflineDePedidos(
 
     const avisoReconfirmar =
       "Não foi possível conferir a etapa de um cancelamento offline. Abra o pedido e confirme o cancelamento novamente.";
-    if (falhasTransitorias > 0) {
+    if (falhasTransitorias > 0 && temFalhaPendente) {
       toast.error(
         `Falha ao sincronizar ${pluralizar(falhasTransitorias, "alteração de pedido", "alterações de pedidos")}. Tentando novamente mais tarde.${
           descartesTerminais > 0
@@ -1038,10 +1205,18 @@ async function processarFilaOfflineDePedidos(
         { id: toastId },
       );
     } else if (final.length === 0) {
-      toast.success(
-        "Todas as atualizações de status de pedidos foram sincronizadas!",
-        { id: toastId },
-      );
+      if (syncedAny) {
+        toast.success(
+          "Todas as atualizações de status de pedidos foram sincronizadas!",
+          { id: toastId },
+        );
+      } else if (toastId !== undefined && typeof toast.dismiss === "function") {
+        toast.dismiss(toastId);
+      }
+    } else if (paradaCooperativa) {
+      if (toastId !== undefined && typeof toast.dismiss === "function") {
+        toast.dismiss(toastId);
+      }
     } else {
       toast.info(
         temFalhaPendente
@@ -1060,20 +1235,44 @@ async function processarFilaOfflineDePedidos(
       );
     });
     const filaAvancou = syncedAny || descartesTerminais > 0;
-    if (!segundaPassada && temItemNovo && navigator.onLine) {
+    if (paradaCooperativa) {
+      if (final.length > 0 && navigator.onLine) {
+        if (filaAvancou && !temFalhaPendente && agendarContinuacao) {
+          agendarContinuacao();
+        } else {
+          falhasPassageirasDaFila.add(chaveDaFila);
+        }
+      }
+      return filaAvancou;
+    }
+    if (
+      !segundaPassada &&
+      temItemNovo &&
+      navigator.onLine &&
+      controleDaTrava.tempoRestanteMs() >= MARGEM_PARADA_COOPERATIVA_MS
+    ) {
       const sincronizouNaSegunda = await processarFilaOfflineDePedidos(
         userId,
         true,
         silenciosa,
         agendarContinuacao,
         falhasDaRodada,
+        controleDaTrava,
       );
       return sincronizouNaSegunda || filaAvancou;
     }
     // Mantém o limite de duas passadas por trava. Se outra edição entrou na
-    // segunda, ela vai numa nova rodada (ou na retentativa por falha).
+    // segunda (ou não há margem segura de trava para abrir a segunda), ela vai
+    // numa nova rodada (ou na retentativa por falha).
     if (temItemNovo && !temFalhaPendente && navigator.onLine) {
-      agendarContinuacao?.();
+      if (agendarContinuacao) {
+        agendarContinuacao();
+      } else if (
+        !segundaPassada &&
+        controleDaTrava.tempoRestanteMs() < MARGEM_PARADA_COOPERATIVA_MS
+      ) {
+        falhasPassageirasDaFila.add(chaveDaFila);
+      }
     }
 
     return filaAvancou;
@@ -1083,12 +1282,18 @@ async function processarFilaOfflineDePedidos(
     // resolve-o com a falha. A fila antiga continua no storage e é refeita
     // na próxima tentativa; nunca se declara "sincronizado" nem se recarrega.
     if (toastId !== undefined) {
-      toast.error(
-        "Não foi possível salvar a fila de pedidos offline neste dispositivo. Tentando novamente mais tarde.",
-        { id: toastId },
-      );
+      if (passadaAindaAtiva()) {
+        toast.error(
+          "Não foi possível salvar a fila de pedidos offline neste dispositivo. Tentando novamente mais tarde.",
+          { id: toastId },
+        );
+      } else if (typeof toast.dismiss === "function") {
+        toast.dismiss(toastId);
+      }
     }
     return false;
+  } finally {
+    concluida = true;
   }
 }
 
@@ -2995,10 +3200,13 @@ export function useOrders(
       // devolveu, com microssegundos e fuso: passar por `Date` cortaria para
       // milissegundos. A posição (`p_page`) só anda DENTRO de um mesmo
       // instante maior que a página (importação, lote), ordenado pelo id.
-      // Como a chave é inclusiva, toda página depois da primeira relê pelo
-      // menos o último pedido: rende no máximo PAGE_SIZE - 1 novos. O + 2:
-      // a 1ª página e a que confere o fim depois de uma página cheia.
-      const MAX_PAGES = Math.ceil(MAX_ORDERS / (PAGE_SIZE - 1)) + 2;
+      // Com a chave inclusiva, uma página cheia que relê K pedidos deixa
+      // no máximo PAGE_SIZE - K já lidos na próxima fronteira (se a data
+      // mudar). Se a data não mudar, a página seguinte avança pelo offset
+      // e não relê a atual. Assim, com o filtro estável, cada par de páginas
+      // cheias soma pelo menos PAGE_SIZE pedidos novos, mesmo com empates.
+      // A folga cobre a confirmação final por página curta ou vazia.
+      const MAX_PAGES = 2 * Math.ceil(MAX_ORDERS / PAGE_SIZE) + 2;
       const pedidos: Order[] = [];
       const ids = new Set<string>();
       let totalEsperado: number | undefined;
@@ -4407,33 +4615,60 @@ export function useOrders(
     const setupRealtime = async () => {
       if (isUnmounting || isConnecting) return;
 
-      const existing = globalOrderSubscriptions.get(channelId);
-      if (existing) {
-        entrarNoCanal(existing);
-        return;
+      let subObj = globalOrderSubscriptions.get(channelId);
+      if (subObj) {
+        entrarNoCanal(subObj);
+        if (subObj.channel || subObj.criandoCanal) {
+          return;
+        }
+      } else {
+        subObj = {
+          channel: null,
+          refCount: 1,
+          callbacks: new Set([onEvent]),
+          statusHandlers: new Set([aoMudarOStatus]),
+        };
+        globalOrderSubscriptions.set(channelId, subObj);
       }
 
+      const subAlvo = subObj;
+      subAlvo.criandoCanal = true;
       isConnecting = true;
-      try {
-        console.log(
-          `[Realtime] Creating new order channel (${isAdmin ? "Admin" : "User"}): ${channelId}`,
-        );
-        const channel = supabase.channel(channelId);
 
-        channel.on(
-          "postgres_changes",
-          {
-            event: "*",
-            schema: "public",
-            table: "marketplace_orders",
-            ...(isAdmin ? {} : { filter: `user_id=eq.${user.id}` }),
-          },
-          async (payload) => {
-            // Leader posts message to other tabs
-            publicarNoBc({ type: "order_change", channelId, payload });
+      const abrirCanal = () => {
+        const subAtual = globalOrderSubscriptions.get(channelId);
+        if (
+          subAtual !== subAlvo ||
+          subAtual.channel ||
+          subAtual.refCount <= 0
+        ) {
+          subAlvo.criandoCanal = false;
+          isConnecting = false;
+          return;
+        }
 
-            const sub = globalOrderSubscriptions.get(channelId);
-            if (sub) {
+        let channel: ReturnType<typeof supabase.channel> | null = null;
+        try {
+          console.log(
+            `[Realtime] Creating new order channel (${isAdmin ? "Admin" : "User"}): ${channelId}`,
+          );
+          channel = supabase.channel(channelId);
+
+          channel.on(
+            "postgres_changes",
+            {
+              event: "*",
+              schema: "public",
+              table: "marketplace_orders",
+              ...(isAdmin ? {} : { filter: `user_id=eq.${user.id}` }),
+            },
+            async (payload) => {
+              const sub = globalOrderSubscriptions.get(channelId);
+              if (!sub || sub.channel !== channel) return;
+
+              // Leader posts message to other tabs
+              publicarNoBc({ type: "order_change", channelId, payload });
+
               const cbPromises = Array.from(sub.callbacks).map((cb) => {
                 try {
                   return Promise.resolve(cb(payload));
@@ -4443,35 +4678,34 @@ export function useOrders(
                 }
               });
               await Promise.all(cbPromises);
-            }
-          },
-        );
+            },
+          );
 
-        const subObj: SharedSubscription = {
-          channel,
-          refCount: 1,
-          callbacks: new Set([onEvent]),
-          statusHandlers: new Set([aoMudarOStatus]),
-        };
-        globalOrderSubscriptions.set(channelId, subObj);
+          subAtual.channel = channel;
+          subAtual.criandoCanal = false;
 
-        channel.subscribe(async (status: any, err?: any) => {
-          isConnecting = false;
-
-          // B1 (revisão de 26/08/2026): a ESCRITA do estado vem ANTES da
-          // guarda de instância, condicionada à IDENTIDADE DO CANAL —
-          // `podeEscreverStatusDoCanal` (ver o docstring dela, acima) nunca
-          // olha `isUnmounting`. O canal físico sobrevive ao desmonte de
-          // quem o criou (remount reaproveita via refCount++, sem chamar
-          // `channel.subscribe` de novo), e este callback continua sendo a
-          // ÚNICA fonte de status daquele canal.
-          if (
-            podeEscreverStatusDoCanal(
+          channel.subscribe(async (status: any, err?: any) => {
+            const subDoMapa = globalOrderSubscriptions.get(channelId);
+            const ehCanalAtual = podeEscreverStatusDoCanal(
               channelId,
               channel,
               globalOrderSubscriptions,
-            )
-          ) {
+            );
+            // Canal já substituído, fechado ou removido (inclusive reentrância
+            // síncrona de `channel.leave() -> onClose("CLOSED")` dentro de
+            // `registrarSaidaDoCanal`): descarta antes de tocar `isConnecting`
+            // ou `statusHandlers`.
+            if (!ehCanalAtual) return;
+
+            isConnecting = false;
+
+            // B1 (revisão de 26/08/2026): a ESCRITA do estado vem ANTES da
+            // guarda de instância, condicionada à IDENTIDADE DO CANAL —
+            // `podeEscreverStatusDoCanal` (ver o docstring dela, acima) nunca
+            // olha `isUnmounting`. O canal físico sobrevive ao desmonte de
+            // quem o criou (remount reaproveita via refCount++, sem chamar
+            // `channel.subscribe` de novo), e este callback continua sendo a
+            // ÚNICA fonte de status daquele canal.
             const novoStatus = proximoEstadoConexao(status);
             definirStatusConexao(channelId, novoStatus);
             // C2: a aba NÃO-líder aprende a saúde deste socket pelo MESMO
@@ -4482,30 +4716,62 @@ export function useOrders(
               channelId,
               status: novoStatus,
             });
-          }
-
-          // O tratamento (reconexão, recarga ao confirmar) é de quem está VIVO
-          // no canal, não de quem o criou: este callback nasceu na montagem
-          // criadora, que pode já ter saído. Cada montagem viva responde por
-          // si (`aoMudarOStatus`, que mantém a guarda por instância); a
-          // encerrada já saiu da lista e não volta a trabalhar.
-          for (const tratar of Array.from(subObj.statusHandlers)) {
-            try {
-              tratar(status, err);
-            } catch (e) {
-              console.error("[Realtime] Order status handler error:", e);
+            if (status === "CLOSED" && channel) {
+              // Canal morreu: solta a instância morta preservando os
+              // assinantes vivos (`refCount`, `callbacks`, `statusHandlers`)
+              // e registra a saída antes de `handleReconnect -> setupRealtime`
+              // abrir um canal novo sem colidir no estado `"leaving"`.
+              if (subDoMapa && subDoMapa.channel === channel) {
+                subDoMapa.channel = null;
+              }
+              void registrarSaidaDoCanal(channelId, channel);
             }
+
+            // O tratamento (reconexão, recarga ao confirmar) é de quem está VIVO
+            // no canal, não de quem o criou: este callback nasceu na montagem
+            // criadora, que pode já ter saído. Cada montagem viva responde por
+            // si (`aoMudarOStatus`, que mantém a guarda por instância); a
+            // encerrada já saiu da lista e não volta a trabalhar.
+            for (const tratar of Array.from(subAtual.statusHandlers)) {
+              try {
+                tratar(status, err);
+              } catch (e) {
+                console.error("[Realtime] Order status handler error:", e);
+              }
+            }
+          });
+        } catch (err) {
+          console.error("[Realtime] Orders critical setup error:", err);
+          if (channel && subAtual.channel === channel) {
+            subAtual.channel = null;
           }
-        });
-      } catch (err) {
-        console.error("[Realtime] Orders critical setup error:", err);
-        isConnecting = false;
-        // A criação do canal falhou antes de chegar a `channel.subscribe` —
-        // não há status do SDK para traduzir aqui, mas `handleReconnect()`,
-        // logo abaixo, vai tentar de novo do mesmo jeito.
-        definirStatusConexao(channelId, "reconectando");
-        handleReconnect();
+          subAlvo.criandoCanal = false;
+          isConnecting = false;
+          // A criação do canal falhou antes de chegar a `channel.subscribe` —
+          // não há status do SDK para traduzir aqui, mas a reconexão vai
+          // tentar de novo do mesmo jeito.
+          definirStatusConexao(channelId, "reconectando");
+          if (isUnmounting && subAtual.refCount > 0) {
+            // A montagem criadora desmontou durante `aguardarSaidaDoCanal`, mas
+            // há outra montagem viva no canal: despacha para os handlers vivos
+            // assumirem o `handleReconnect()` em vez de ficar preso.
+            for (const tratar of Array.from(subAtual.statusHandlers)) {
+              try {
+                tratar("CHANNEL_ERROR", err);
+              } catch (e) {
+                console.error("[Realtime] Order status handler error:", e);
+              }
+            }
+          } else {
+            handleReconnect();
+          }
+        }
+      };
+
+      if (temSaidaDoCanalEmCurso(channelId)) {
+        await aguardarSaidaDoCanal(channelId);
       }
+      abrirCanal();
     };
 
     const handleReconnect = (initialDelay?: number) => {
@@ -4521,9 +4787,9 @@ export function useOrders(
           if (isUnmounting) return;
           try {
             await recarregarAposReconexaoRef.current();
-            if (!isUnmounting) setupRealtime();
+            if (!isUnmounting) void setupRealtime();
           } catch {
-            if (!isUnmounting) setupRealtime();
+            if (!isUnmounting) void setupRealtime();
           }
         },
         timeout + Math.random() * 1000,
@@ -4547,8 +4813,18 @@ export function useOrders(
         }
         existing.refCount++;
         entrarNoCanal(existing);
+        if (!existing.channel && !existing.criandoCanal) {
+          void setupRealtime();
+        }
       } else {
-        setupRealtime();
+        const subObj: SharedSubscription = {
+          channel: null,
+          refCount: 1,
+          callbacks: new Set([onEvent]),
+          statusHandlers: new Set([aoMudarOStatus]),
+        };
+        globalOrderSubscriptions.set(channelId, subObj);
+        void setupRealtime();
       }
       // Avisa as abas que estão perguntando: daqui para a frente esta aba serve
       // a tela (o pedido de status delas pode ter chegado antes de eu ligar).
@@ -4600,12 +4876,16 @@ export function useOrders(
       clearTimeout(onlineTimeout);
       onlineTimeout = setTimeout(() => {
         const sub = globalOrderSubscriptions.get(channelId);
-        if ((!sub || sub.refCount <= 0) && !isUnmounting && !isConnecting) {
+        if (
+          (!sub || !sub.channel || sub.refCount <= 0) &&
+          !isUnmounting &&
+          !isConnecting
+        ) {
           console.log("[Realtime] Orders online. Checking...");
           retryCount = 0;
           clearTimeout(reconnectTimeout);
           recarregarAposReconexaoRef.current().then(() => {
-            if (!isUnmounting) setupRealtime();
+            if (!isUnmounting) void setupRealtime();
           });
         }
       }, 500);
@@ -4642,7 +4922,11 @@ export function useOrders(
                 // de qualquer canal novo existir. Ver o docstring de
                 // `limparStatusConexao`, acima.
                 limparStatusConexao(channelId);
-                supabase.removeChannel(currentSub.channel).catch(() => {});
+                if (currentSub.channel) {
+                  const canalParaRemover = currentSub.channel;
+                  currentSub.channel = null;
+                  void registrarSaidaDoCanal(channelId, canalParaRemover);
+                }
                 console.log(
                   `[Realtime] Cleaned up shared channel after debounce: ${channelId}`,
                 );
@@ -6096,6 +6380,7 @@ export function useOrders(
           ...(codigo ? { codigo } : {}),
           ...(verificacao ? { verificacao } : {}),
           ...(typeof httpStatus === "number" ? { httpStatus } : {}),
+          ...(ehConexaoCaiuSemResposta(error) ? { conexaoCaiu: true } : {}),
         });
       }
       if (data?.error) {
@@ -6142,12 +6427,13 @@ export function useOrders(
       //
       // Agora quem envia é a edge function, e ela responde. `true` aqui passa
       // a significar "o e-mail saiu", que é o que a tela sempre afirmou.
-      // Sem prometer "minutos": o teto de envios (5 por pedido, 10 por
-      // e-mail, 40 por loja, em janela de 24 h) volta da edge como a mesma
+      // Sem prometer "minutos": o teto de envios (2 por pedido de visitante,
+      // 5 por pedido de conta, 10 por e-mail, 40 por loja, em janela de 24 h;
+      // migration 20261680000000) volta da edge como a mesma
       // falha de uma pane de e-mail, e a tela não os distingue. Tentar de novo
       // em minutos não resolve o teto, que pode durar até 24 horas.
       const NAO_ENVIOU =
-        "Não conseguimos enviar seu código agora. Tente de novo mais tarde. Se já pediu vários códigos hoje, o limite do dia pode levar até 24 horas para liberar: fale com a loja.";
+        "Não conseguimos enviar seu código agora. Tente de novo mais tarde, sem pressa: um pedido feito sem conta tem só 2 envios por dia, e uma falha como esta pode ter gastado um deles. Se já usou os envios de hoje, o limite do dia pode levar até 24 horas para liberar: fale com a loja.";
       // Mensagem única para "pedido não existe", "e-mail não bate" e
       // "fragmento curto demais": distinguir os três diria a quem está
       // adivinhando qual metade ele já acertou (AUTH-010, #118).

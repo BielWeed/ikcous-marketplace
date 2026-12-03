@@ -24,6 +24,7 @@ interface CartItemCardProps {
    *  mesmo produto já levam da mesma variação. */
   cart: CartItem[];
   removingId: string | null;
+  removingIds?: ReadonlySet<string>;
   onUpdateQuantity: (
     productId: string,
     quantity: number,
@@ -36,6 +37,7 @@ const CartItemCard = memo(function CartItemCard({
   item,
   cart,
   removingId,
+  removingIds,
   onUpdateQuantity,
   onRemove,
 }: Readonly<CartItemCardProps>) {
@@ -112,9 +114,13 @@ const CartItemCard = memo(function CartItemCard({
     ? percentualDeDesconto(item.product.originalPrice, price)
     : 0;
 
+  const itemKey = `${item.product.id}-${chaveDaVariacao || "default"}`;
+  const estaRemovendo =
+    removingId === itemKey || Boolean(removingIds?.has(itemKey));
+
   return (
     <motion.div
-      layout={removingId !== null}
+      layout={removingId !== null || Boolean(removingIds?.size)}
       initial={{ opacity: 1, height: "auto" }}
       exit={{ opacity: 0, height: 0, marginBottom: 0, overflow: "hidden" }}
       transition={{ duration: 0.3, ease: "easeInOut" }}
@@ -123,8 +129,7 @@ const CartItemCard = memo(function CartItemCard({
       <div
         className={cn(
           "relative z-10 flex gap-3 rounded-[18px] border border-border bg-background p-3 transition-opacity",
-          removingId === `${item.product.id}-${chaveDaVariacao || "default"}` &&
-            "opacity-50",
+          estaRemovendo && "opacity-50",
         )}
       >
         <div className="size-16 flex-shrink-0 overflow-hidden rounded-xl bg-muted min-[380px]:size-20">
@@ -159,8 +164,10 @@ const CartItemCard = memo(function CartItemCard({
               {item.product.name}
             </h2>
             <button
-              data-remover-item={`${item.product.id}-${chaveDaVariacao || "default"}`}
+              data-remover-item={itemKey}
+              aria-disabled={estaRemovendo || undefined}
               onClick={() => {
+                if (estaRemovendo) return;
                 haptic.medium();
                 onRemove(item.product.id, chaveDaVariacao);
               }}
@@ -254,6 +261,7 @@ const CartItemCard = memo(function CartItemCard({
 interface CartItemsListProps {
   cart: CartItem[];
   removingId: string | null;
+  removingIds?: ReadonlySet<string>;
   onUpdateQuantity: (
     productId: string,
     quantity: number,
@@ -266,6 +274,7 @@ interface CartItemsListProps {
 export const CartItemsList = memo(function CartItemsList({
   cart,
   removingId,
+  removingIds,
   onUpdateQuantity,
   onRemove,
   handleClearCart,
@@ -308,6 +317,7 @@ export const CartItemsList = memo(function CartItemsList({
                 item={item}
                 cart={cart}
                 removingId={removingId}
+                removingIds={removingIds}
                 onUpdateQuantity={onUpdateQuantity}
                 onRemove={onRemove}
               />

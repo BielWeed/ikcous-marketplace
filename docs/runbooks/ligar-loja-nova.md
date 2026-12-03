@@ -149,9 +149,12 @@ lugar nenhum além da própria loja.
 | 4 | Agente | `ficha`: confere a ficha da loja e gera a entrada do `lojas.json` e o comando do cadastro (a loja nasce em preparo) | comando pronto |
 | 5 | Agente | `dominio`: grava o domínio da loja na ficha | comando pronto |
 | 6 | Agente | `segredos`: os segredos da loja | comando pronto |
-| 7 | Agente | `cadastro`: a loja entra na frota (`lojas.json`, canais, reserva da política, workflows) | **aguardando**: o comando responde NÃO de propósito (veja o passo 7); o endereço de reserva (A10) já sai automático |
-| 8 | Agente | `functions`: publica as functions da loja | no comando, mas **depende do 7** |
 | 9 | Agente | `login`: endereços do login e gancho de e-mail desligado | comando pronto |
+| 7 (1º) | Agente | A caderneta da frota: o SQL do `cadastro-da-loja.mjs`, rodado pelo MCP da sessão, faz a loja **nascer em preparo** (adormecida, fora do portão) | script avulso pronto; só imprime o SQL, e a caderneta só o MCP alcança (veja o passo 7) |
+| 1 (reserva) | Agente | `endereco`: reserva `<slug>.vercel.app` na Vercel, **só** com a loja adormecida na caderneta | comando pronto; precisa da CLI `vercel` logada |
+| 7 (2º) | Agente | O PR do cadastro: o `cadastro-da-loja.mjs --aplicar` grava a loja na frota (`lojas.json`, canais, reserva da política, workflows), com revisão Opus | **aguardando**: o passo `cadastro` do comando responde NÃO de propósito (veja o passo 7); o endereço de reserva (A10) já sai automático |
+| 8 | Agente | `functions`: publica as functions da loja | no comando, mas **depende do 7** |
+| — | Agente | `estado-da-loja --acordar`: confere a prontidão da loja contra a release no ar e a tira de "em preparo" | comando pronto (veja o passo 7, seção "Como a loja nasce na caderneta") |
 | 10 | Agente | `marca` | **aguardando**: responde NÃO de propósito |
 | 11 | Agente | `chave-do-plano` | **aguardando**: responde NÃO de propósito |
 | 12 | Dono e lojista | `criar-dona`: o dono cria a conta da dona, já confirmada, com **senha provisória** que manda pelo WhatsApp; a lojista entra e troca a senha (**Parte A**) | comando pronto; ⚠ NÃO VERIFICADO EM LOJA REAL (ensaio B6/M1); ver a [Limitação conhecida](#limitação-conhecida) |
@@ -160,12 +163,16 @@ lugar nenhum além da própria loja.
 | 15 | Lojista | **Parte B**: liga o Gmail e o Mercado Pago no painel | — |
 | 16 | Agente | Ligar o gancho de e-mail e subir o limite de e-mails | depende do 7 |
 | 17 | Agente | `conferir`: a loja está pronta para vender? | comando pronto (só lê), mas **hoje nunca diz "pronta"** (veja o passo 17) |
+| 18 | Dono | Ligar a loja nova no app de gestão ("Lojas"): hoje é **manual** | **sem comando e sem alarme**: se for esquecido, nada acusa (veja o passo 18) |
 
 **A ordem de 02/12/2026 (a loja nasce "em preparo"):** `endereco-livre` → `criar-projeto` → `banco` →
 `ficha` → `dominio` → `segredos` → `login` → caderneta (`cadastro-da-loja.mjs`: a loja nasce
 adormecida) → `endereco` (reserva o endereço, **só** com a loja adormecida na caderneta, e desfaz a
 reserva se o porteiro não responder "adormecida" com o ref da loja) → PR do cadastro → `functions`
-→ `estado-da-loja --acordar`. A tabela acima tem os números antigos; a ordem é esta.
+→ `estado-da-loja --acordar`. **A tabela acima já está nesta ordem.** O número da primeira coluna
+é o do título do passo na [Parte 2](#parte-2--os-passos-do-agente-comando-por-comando), e não a
+posição na fila: por isso o `login` (9) vem antes do `cadastro` (7) e do `functions` (8). A ordem
+de 02/12 só vai até o `estado-da-loja --acordar`; de `marca` (10) em diante a fila é a de antes.
 
 **Hoje (01/12/2026) nenhuma loja real se abre por este caminho.** A organização central já existe
 e o slug está gravado, mas faltam o OAuth com escrita e o token por organização (0c a 0e; o token é
@@ -229,6 +236,9 @@ cria a conta; o `primeira-admin` e o `definir-dono` vêm depois dela).
 
 O comando **obriga** só a ordem desta tabela. O resto da ordem do roteiro (por exemplo, o
 `endereco-livre` primeiro) é recomendação: nada impede de rodar fora dela, e fora dela dá prejuízo.
+**Exceção, desde 02/12/2026: a última etapa, o `estado-da-loja --acordar`, não é recomendação.** Numa
+loja que o `nova-loja` montou neste PC, ela **recusa** enquanto `banco`, `segredos` e `login` não
+estiverem SIM (o veredito de cada um no andamento local; veja a linha do `estado-da-loja --acordar` na tabela).
 
 | Passo | Só roda se... |
 |---|---|
@@ -240,8 +250,36 @@ O comando **obriga** só a ordem desta tabela. O resto da ordem do roteiro (por 
 | `dominio` | `ficha` deu SIM |
 | `functions` | `criar-projeto` deu SIM, o checkout está no topo da release, e a loja já está no `lojas.json` e no `canais-de-backend.json` **do commit** |
 | `login` | `criar-projeto` deu SIM |
-| `criar-dona`, `definir-dono`, `trocar-dono` | `criar-projeto` e `banco` deram SIM, e a loja **não** é IKCOUS, Savy nem alvo legado |
+| `criar-dona`, `definir-dono`, `trocar-dono` | `criar-projeto` deu SIM e `banco` deu SIM **no andamento deste PC** (ou, se esse andamento sumiu e a loja já está no `lojas.json` com o **mesmo** projeto, o próprio banco prova a instalação: ver "E se o andamento sumir", abaixo), e a loja **não** é IKCOUS, Savy nem alvo legado |
+| `estado-da-loja --acordar` (não é passo do `nova-loja`) | O que o próprio comando já conferia (migrations, objetos e functions contra a release no ar) **e**, se este PC tem o andamento local da loja (`%LOCALAPPDATA%\ikcous\frota\nova-loja\<slug>.json`), `banco`, `segredos` e `login` com **SIM** nele. Sem o arquivo da loja (as lojas antigas: IKCOUS, Savy e as de teste), nada muda. Arquivo ilegível ou torto também recusa. Veja a recusa e a saída logo abaixo da tabela |
 | `conferir` | nada (lê o que houver; sem projeto, tudo vira NÃO) |
+
+**A recusa do `--acordar` (02/12/2026, achado 3 da caça "loja nova pagou e ficou sem loja").** Antes
+desta regra, uma loja nova podia ser acordada sem os `segredos` (sem a chave que guarda as credenciais
+do Mercado Pago e sem a reconciliação: a lojista via "indisponível" ao salvar as chaves, e um Pix com
+aviso perdido nunca virava pedido pago) e sem o `login`. Agora o `estado-da-loja --acordar` recusa,
+**sem ler a rede**, com uma linha por passo pendente (`- segredos: NÃO`, `- login: ainda não rodou`...)
+e o comando para rodar e para conferir (`node scripts/frota/nova-loja.mjs conferir --loja <slug>
+--aplicar`). Só `banco`, `segredos` e `login` contam; os outros passos (`functions`, `marca`,
+`criar-dona`...) continuam vindo depois, como antes.
+
+- **"Tem andamento local" quer dizer só uma coisa:** o arquivo `<slug>.json` existe na pasta do
+  `nova-loja` **deste PC**. Sem o arquivo (ou sem a pasta, ou com um nome que o `nova-loja` nunca
+  cria) a loja é tratada como antiga e o `--acordar` sai como sempre.
+- **Arquivo que existe e não abre** (JSON quebrado, campo fora da lista, loja de outro nome) **recusa**:
+  nunca vale como "sem andamento". Arrume o arquivo que a mensagem cita.
+- **O andamento é por PC.** Se a loja foi montada em **outro PC** (por exemplo, o roteiro da dona sem
+  PC) e o `--acordar` roda neste, ou se o arquivo daqui está atrasado em relação ao que foi feito
+  lá, a recusa não pode travar para sempre. A saída: confira a loja onde ela foi montada
+  (`nova-loja conferir --loja <slug> --aplicar`) e repita o `--acordar` com
+  `--sem-conferir-passos "<por que>"`. O porquê é obrigatório (3 a 200 caracteres) e **é gravado no
+  motivo da instrução**, que vai para o histórico da caderneta (`frota_estado_historico`); por isso o
+  `--motivo` e o porquê juntos têm de caber em 200 caracteres. Essa saída pula **só** esta
+  conferência dos três passos; banco atrasado, prova de objetos e functions continuam barrando.
+- **Limite que continua:** se a loja nova foi montada em outro PC e **este** PC nunca teve o arquivo
+  dela, não há como saber daqui que ela é nova, e o `--acordar` segue como nas lojas antigas. Por
+  isso o `conferir` (que lê o banco e as functions de verdade) continua sendo o passo de verdade
+  antes de acordar: rode-o no PC que montou a loja.
 
 ### Abrir o terminal no lugar certo
 
@@ -281,13 +319,41 @@ O comando **obriga** só a ordem desta tabela. O resto da ordem do roteiro (por 
 
 | Pasta | O que tem | Segredo? |
 |---|---|---|
-| `$env:LOCALAPPDATA\ikcous\frota\nova-loja\<slug>.json` | o andamento de cada loja: qual passo deu SIM, o ref do projeto | não |
+| `$env:LOCALAPPDATA\ikcous\frota\nova-loja\<slug>.json` | o andamento de cada loja: qual passo deu SIM, o ref do projeto. **Só existe neste PC e nenhum backup o leva** (o `backup-do-cofre.mjs` guarda só os dois cofres cifrados) | não |
 | `$env:LOCALAPPDATA\ikcous\frota\nova-loja\org-ikcous-lojas.json` | o andamento da autorização da organização | não |
 | `$env:LOCALAPPDATA\ikcous\frota\acesso\org-ikcous-lojas.dpapi` | o client secret e a autorização da organização, cifrados pelo Windows | **sim** |
 | `$env:LOCALAPPDATA\ikcous\frota\banco\<slug>.dpapi` | a senha do banco de cada loja, cifrada pelo Windows | **sim** |
 
 Os arquivos `.dpapi` só abrem com a mesma conta do Windows, neste PC. Não copie, não mande, não
 abra. O backup deles é o `scripts/frota/backup-do-cofre.mjs`.
+
+**E se o andamento sumir** (PC trocado ou formatado): o `<slug>.json` não tem backup, mas não é
+preciso refazer a loja. Refazer só a linha do andamento é o `criar-projeto`, mas **não o rode direto
+com `--aplicar`**: ele só reencontra o projeto se ele ainda se chama `ikcous-<slug>` na organização
+central; se o nome não bater (por exemplo, o projeto foi renomeado no painel do Supabase), ele
+**cria um projeto novo, que é cobrado por hora**, e o projeto antigo fica esquecido. Faça nesta ordem:
+1. Rode primeiro o ensaio, sem `--aplicar` (não vai à rede, não grava nada):
+   `node scripts/frota/nova-loja.mjs criar-projeto --loja <slug>`. Num PC sem andamento a frase diz
+   que o comando "procuraria o projeto `ikcous-<slug>` pelo nome e, se não houver, criaria". **O
+   ensaio não olha o Supabase**: ele não diz se o projeto existe, só qual nome procuraria. Quem
+   confere é você, no passo 2.
+2. No painel da organização central, ache o projeto com **exatamente** esse nome e confira que o
+   código dele (o `ref`, que aparece no endereço da página do projeto) é o `ref` que o
+   `scripts/frota/lojas.json` registra para a loja.
+3. Só se o nome existir e o `ref` for o do `lojas.json`, rode com `--aplicar`. Ele acha o projeto
+   pelo nome e refaz só a linha do andamento.
+4. Se não achar um projeto com esse nome, ou o `ref` for outro: **pare, não rode `--aplicar`**. Rodar
+   criaria um segundo projeto pago. O que se faz é devolver ao projeto existente o nome
+   `ikcous-<slug>` no painel (decisão do dono) e repetir o roteiro.
+
+Para `criar-dona`, `definir-dono` e `trocar-dono`, se a loja
+**já está no `lojas.json` com o mesmo projeto**, o comando lê o banco dela, só leitura, e aceita a
+instalação concluída (marca de instalação concluída e registro de migrations com versões) no lugar
+do `banco` SIM do andamento. Ele recusa, dizendo o motivo, quando o projeto do andamento não é o
+que o `lojas.json` registra para a loja, quando a loja não está no `lojas.json`, quando o banco não
+responde ou quando a instalação não está concluída: na dúvida, nunca assume que está tudo certo.
+Atenção: essa prova vale **só** para esses três comandos; os outros passos que pedem `banco` SIM
+(`ficha`, `segredos`, `primeira-admin`) continuam pedindo o andamento deste PC.
 
 ---
 
@@ -612,9 +678,11 @@ node scripts/frota/nova-loja.mjs criar-projeto --loja <slug> --aplicar
   - `o projeto <ref> não é da organização ...`: o projeto achado está em outra organização. Pare e
     leve ao dono.
   - `HTTP 402`: fatura atrasada na organização central. O dono confere Billing no painel.
-  - `o Supabase recusou criar o projeto porque a conta da lojista já tem 2 projetos grátis ATIVOS`:
-    **frase do modelo antigo** (a lojista não tem conta). Se aparecer, o limite é do Supabase na
-    organização ou na conta do dono: pare e leve ao programador.
+  - `o Supabase recusou criar o projeto por causa do limite de projetos do plano`: a organização
+    central deixou de ser Pro, ou a fatura dela está atrasada. Quem resolve é o dono, no painel da
+    organização central (Billing); a lojista não tem conta no Supabase e não faz nada. Nenhum projeto
+    foi criado. (Até 02/12/2026 esta mensagem falava de "2 projetos grátis ATIVOS" na conta da
+    lojista: era o modelo antigo.)
   - `INIT_FAILED`, `REMOVED` e outros estados sem volta: o comando **não** apaga nem recria
     sozinho. É decisão do dono.
   - `há N projetos chamados ikcous-<slug>`: pare e leve ao dono. O comando não escolhe.
@@ -747,9 +815,11 @@ node scripts/frota/nova-loja.mjs segredos --loja <slug> --aplicar
 
 ### Passo 7 — `cadastro` — aguardando
 
-O comando responde NÃO de propósito, sem tocar a rede, com a frase: `cadastrar a loja agora trava a
-publicação de todas as lojas: aguarda o portão ler loja OAuth (CACA-PORTAO-LE-LOJA-NOVA). Nada foi
-feito.`
+O comando responde NÃO de propósito, sem tocar a rede, com a frase: `o passo cadastro ainda não está
+ligado neste comando: faça pelo scripts/frota/cadastro-da-loja.mjs, na ordem do roteiro
+(docs/runbooks/ligar-loja-nova.md, passo 7): primeiro o SQL da caderneta, com a loja nascendo EM
+PREPARO (nunca ativa); depois o endereco; e só então o script com --aplicar, num PR com revisão.
+Nada foi feito.`
 
 O que o código mostra do que falta:
 - **A9 (o segredo da organização no cadastro): já está feito.** O `ficha` e o
@@ -769,10 +839,10 @@ nos workflows, no `canais-de-backend.json` e na `politica.json`, e **imprime** o
 **Na ordem de 02/12/2026 é por ele que o cadastro se faz**, nesta sequência: **(1)** o SQL da
 caderneta, pelo MCP, com a loja nascendo em preparo (seção abaixo); **(2)** o `endereco`; **(3)**
 só então o script com `--aplicar`, num PR com revisão Opus. **Nunca** grave o cadastro (`--aplicar`)
-com a loja **ativa** na caderneta: é o caso que a frase acima descreve. O passo `cadastro` do
-`nova-loja` não foi ligado e continua respondendo NÃO com essa frase (o texto dela não mudou com a
-ordem de 02/12): se a frase e a ordem parecerem se contradizer, pare e leve ao programador. **Não
-cadastre à mão** pelo roteiro de [producao-unica-fonte.md](producao-unica-fonte.md): ele manda
+com a loja **ativa** na caderneta: uma loja ativa que ainda não está pronta trava a publicação das
+outras lojas. O passo `cadastro` do `nova-loja` não foi ligado e continua respondendo NÃO, com a
+frase acima (que já descreve esta ordem de 02/12: a loja nasce em preparo, fora do portão).
+**Não cadastre à mão** pelo roteiro de [producao-unica-fonte.md](producao-unica-fonte.md): ele manda
 gravar um segredo por loja no GitHub, e no modelo central o segredo é um só, o da organização.
 
 #### Como a loja nasce na caderneta: EM PREPARO, nunca ativa (decisão de 02/12/2026)
@@ -928,24 +998,45 @@ node scripts/frota/nova-loja.mjs criar-dona --loja <slug> --aplicar
 - **Rode direto no terminal**, sem `|`, `>` nem `2>`: a senha aparece **uma vez só, na tela**, e se a
   saída está redirecionada o comando recusa antes de criar.
 - **O que aparece:** duas perguntas de e-mail (digite uma linha de cada vez; não cole as duas
-  juntas). Depois, o texto pronto: `Sua loja está pronta. Entre com o e-mail <e-mail> e a senha
+  juntas). Depois, o texto pronto: `Sua loja foi criada. Entre com o e-mail <e-mail> e a senha
   provisória <senha> e troque em Perfil > Segurança e conta > aba Segurança > Nova senha >
-  Atualizar Senha.` Copie e mande pelo WhatsApp **por
-  conversa direta com a lojista**. A senha não é gravada em lugar nenhum e não aparece de novo.
-- **Ordem: só mande a mensagem "Sua loja está pronta" DEPOIS de a marca da loja estar resolvida**
+  Atualizar Senha. Depois a IKCOUS avisa quando o painel da loja estiver liberado para você.` O
+  texto não diz "pronta" de propósito, e também não promete painel ao entrar: até o passo
+  `primeira-admin` ela é cliente comum e não vê painel nenhum (a faixa "Sua loja ainda não aceita
+  pedidos" só existe na tela de administradora). Copie e mande pelo WhatsApp
+  **por conversa direta com a lojista**. A senha não é gravada em lugar nenhum e não aparece de novo.
+- **Ordem: só mande a mensagem "Sua loja foi criada" DEPOIS de a marca da loja estar resolvida**
   (passo 10; sem ela o porteiro mostra "Esta loja está em manutenção"). O `criar-dona` **não
   confere a marca**: hoje só esta ordem segura isso. Pode criar a conta antes, mas guarde o texto
   para depois.
-- **SIM:** siga para `primeira-admin` (passo 13). A conta já está confirmada.
-- **NÃO, "já existe conta":** nada foi alterado. Se é a conta da dona, siga para `primeira-admin`; se
-  a senha provisória se perdeu antes de ser mandada, apague a conta em **Authentication > Users** no
-  painel do Supabase da loja (organização IKCOUS Lojas) e rode `criar-dona` de novo.
+- **SIM:** a conta já está confirmada. **Antes** de `primeira-admin`, faça a conferência da troca de
+  senha (começo do passo 13).
+- **NÃO, "já existe conta":** nada foi alterado. Se é a conta da dona, faça a conferência da troca de senha e siga para
+  `primeira-admin`; se a senha provisória se perdeu antes de ser mandada, apague a conta em
+  **Authentication > Users** no painel do Supabase da loja (organização IKCOUS Lojas) e rode
+  `criar-dona` de novo.
 - **INCERTO:** o comando diz se a conta pode ter sido criada **sem** senha mostrada. Apague a conta no
   mesmo lugar e rode de novo.
 
 ### Passo 13 — `primeira-admin` (no terminal do dono)
 
 Vem **depois** do `criar-dona` (a conta da dona já está confirmada). Precisa do `banco` com SIM.
+
+**Antes de rodar: confira que a lojista trocou a senha provisória.** A senha provisória passou pelo
+WhatsApp; quem vira administradora tem de ter uma senha só dela. Receita:
+
+1. No WhatsApp, pergunte à lojista: "Você entrou na loja e trocou a senha provisória por uma só sua?
+   (Perfil > Segurança e conta > aba Segurança > Nova senha > Atualizar Senha)".
+2. Espere ela responder, com as palavras dela, que trocou. Só o aviso "entrei" **não** basta: entrar
+   com a senha provisória não é trocar.
+3. Se ela não trocou ou não sabe: **não rode** `primeira-admin`. Mande de novo os passos da Parte A
+   e espere a resposta.
+4. Só com o "troquei" dela, rode o comando abaixo.
+
+> ⚠ **Pendência conhecida: hoje isso depende da palavra da lojista; ninguém confere.** A conta é
+> criada pelo `criar-dona` sem nenhuma marca de senha provisória, e nem o app nem um comando sabem
+> se a senha ainda é a mandada pelo WhatsApp. Este runbook não descreve nenhuma tela nem comando que
+> prove a troca, então nenhum é indicado aqui.
 
 **O que faz:** transforma a conta dela na **primeira** administradora. Só age se existe exatamente
 1 conta com esse e-mail, o e-mail está confirmado e a loja tem 0 administradoras. Tudo numa
@@ -1059,6 +1150,21 @@ node scripts/frota/nova-loja.mjs conferir --loja <slug> --aplicar
   substitui o item `functions`: "pronta" exige os dois. Sem o leitor da caderneta (a linha de comando
   real), o `portão` fica INCERTO; `--caderneta <estado>:<ref>` mostra o que o SELECT mostrou.
 
+### Passo 18 — ligar a loja nova no app de gestão (manual, no fim)
+
+Depois que a loja está pronta, o dono liga a loja nova no **app de gestão**: na área "Lojas" (o
+roteiro de [assinatura-da-loja.md](assinatura-da-loja.md) cita essa mesma área para gerar a chave
+da loja), a opção de ligar uma loja nova. **Hoje isso é manual: não há comando neste roteiro que
+faça isso, e o `conferir` não olha.**
+
+**Se for esquecido, ninguém acusa:** a loja fica sem o vigia da gestão e sem o cartão de assinatura.
+O app de gestão é de **outro repositório**, e o que está escrito acima sobre o esquecimento não foi
+verificado aqui.
+
+> ⚠ NÃO VERIFICADO: o nome exato do botão não está escrito em lugar nenhum deste repositório (o
+> pedido interno falava em "Lojas > Ligar nova loja"). Só a área "Lojas" está citada, em
+> `assinatura-da-loja.md`. Confira o nome na tela do app de gestão antes de mandar alguém clicar.
+
 ### Trocar a dona — `trocar-dono` (raro; só com o pedido escrito)
 
 **Quando:** a loja foi vendida, a dona cadastrada saiu do negócio, ou o cadastro saiu com a pessoa
@@ -1081,8 +1187,9 @@ nova dona. Por isso ela **nunca** sai de uma mensagem solta.
 6. **Guarde o pedido escrito e a confirmação.** O banco não registra a troca em lugar nenhum: o
    `cargo_log` só registra mudança de cargo feita pelo painel.
 
-**O comando, no terminal do dono.** Precisa de `criar-projeto` e `banco` com SIM, e nunca roda na
-IKCOUS nem na Savy. Primeiro o ensaio:
+**O comando, no terminal do dono.** Precisa de `criar-projeto` e `banco` com SIM no andamento do PC
+(ou da prova do banco descrita em "E se o andamento sumir", no começo deste roteiro), e nunca roda na IKCOUS nem
+na Savy. Primeiro o ensaio:
 
 ```powershell
 node scripts/frota/nova-loja.mjs trocar-dono --loja <slug>
@@ -1198,5 +1305,7 @@ Colou o código e deu INCERTO? Não cole o mesmo código de novo. Rode a rodada 
   nele como NÃO.
 - **O escopo do segredo dos workflows** só vale depois que o `medir-token-da-org.yml` der verde;
   se ele disser "o segredo é amplo demais", nenhuma loja entra no cadastro.
+- **Ninguém confere que a lojista trocou a senha provisória** antes do `primeira-admin` (passo 13):
+  vale a palavra dela. O app não tem marca de senha provisória.
 - **O roteiro inteiro ainda não foi ensaiado** (B6): tudo o que está marcado `NÃO VERIFICADO EM
   LOJA REAL` acima é o que o ensaio T13 vai medir.

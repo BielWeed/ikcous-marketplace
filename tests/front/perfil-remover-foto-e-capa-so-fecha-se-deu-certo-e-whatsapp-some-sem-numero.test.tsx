@@ -195,9 +195,12 @@ describe("ProfileView — remover foto/capa e botão de WhatsApp do pedido", () 
 
       await act(async () => botao.click());
 
-      expect(updateProfile).toHaveBeenCalledExactlyOnceWith({
-        [caso.campo]: "REMOVE",
-      });
+      expect(updateProfile).toHaveBeenCalledExactlyOnceWith(
+        {
+          [caso.campo]: "REMOVE",
+        },
+        "conta-a",
+      );
       expect(document.querySelector("[role=dialog]")).not.toBeNull();
       expect(vi.mocked(toast.success)).not.toHaveBeenCalled();
       // A janela fica aberta, mas SOLTA: sem o giro de "Atualizando..." /
@@ -217,9 +220,12 @@ describe("ProfileView — remover foto/capa e botão de WhatsApp do pedido", () 
 
       await act(async () => botao.click());
 
-      expect(updateProfile).toHaveBeenCalledExactlyOnceWith({
-        [caso.campo]: "REMOVE",
-      });
+      expect(updateProfile).toHaveBeenCalledExactlyOnceWith(
+        {
+          [caso.campo]: "REMOVE",
+        },
+        "conta-a",
+      );
       expect(vi.mocked(toast.success)).toHaveBeenCalledExactlyOnceWith(
         caso.sucesso,
       );

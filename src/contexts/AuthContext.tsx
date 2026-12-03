@@ -89,6 +89,10 @@ import {
 import { apagarRetratoDoConvidado } from "@/lib/retrato-do-convidado";
 import { sessaoAindaEhDoDono } from "@/lib/sessao-ainda-e-do-dono";
 import { supabase } from "@/lib/supabase";
+import {
+  MENSAGEM_SENHA_LONGA,
+  erroDeSenhaLongaDoServidor,
+} from "@/lib/teto-da-senha";
 import { limparCachesDeAdmin } from "@/utils/admin_cache";
 import { PrazoEsgotado, comPrazo } from "@/utils/com-prazo";
 import { AvisoWhatsappGoogle } from "@/views/shared/AvisoWhatsappGoogle";
@@ -311,6 +315,23 @@ function gravarAtalhoDeLojista(chave: string, valor: string): void {
 // `sb-<ref>-auth-token` (+ `-user`) e `sb-<ref>-auth-token-code-verifier`.
 const ehChaveDaSessaoDoSupabase = (chave: string) =>
   chave.includes("-auth-token") || chave.includes("-code-verifier");
+
+function limparChavesDaSessaoDoSupabase() {
+  // A sessão que só existe na cópia em memória (aparelho cheio) não aparece
+  // na varredura abaixo; `getSession` a leria e RENOVARIA a conta que saiu.
+  esquecerDaMemoriaDoLocal(ehChaveDaSessaoDoSupabase);
+  if (typeof window === "undefined") return;
+  try {
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const key = localStorage.key(i);
+      if (key && ehChaveDaSessaoDoSupabase(key)) {
+        localStorage.removeItem(key);
+      }
+    }
+  } catch {
+    // Armazenamento bloqueado: não há token local que se alcance.
+  }
+}
 
 function clearLocalUserData() {
   // lote-752: a sessão caiu com a tela de pagamento da conta aberta? O checkout
@@ -926,6 +947,52 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const isFirstMount = useRef(true);
 
   useEffect(() => {
+    // Encerramento local disparado pelo boot (normal ou sessão tardia) quando o
+    // servidor prova que a sessão em cache não vale mais. Se `signOut` falhar,
+    // lançar ou concluir sem emitir `SIGNED_OUT`, ainda limpamos estado React,
+    // dados locais e chaves do Supabase — sem `toast.error` e sem derrubar uma
+    // outra conta que tenha entrado concorrentemente enquanto `signOut` corria.
+    const encerrarSessaoLocalDoBoot = async (contaVerificadaId: string) => {
+      const encerramentosAntes = encerramentosDaSessaoRef.current;
+      let signOutFalhou = false;
+      try {
+        const { error } = await supabase.auth.signOut({ scope: "local" });
+        if (error) {
+          signOutFalhou = true;
+          console.error("[Auth] Boot local signOut failed:", error.message);
+        }
+      } catch (err) {
+        signOutFalhou = true;
+        console.error("[Auth] Boot local signOut exception:", err);
+      }
+
+      if (
+        activeUserIdRef.current !== null &&
+        activeUserIdRef.current !== contaVerificadaId
+      ) {
+        return;
+      }
+
+      activeUserIdRef.current = null;
+      adminConfirmadoRef.current = null;
+      contaDaRecuperacaoRef.current = null;
+      setSession(null);
+      setUser(null);
+      setProfile(null);
+      setAdminStatus("not-admin");
+      setAdminVerificacaoFalhou(false);
+      setIsPasswordRecovery(false);
+
+      if (
+        signOutFalhou ||
+        encerramentosDaSessaoRef.current === encerramentosAntes
+      ) {
+        encerramentosDaSessaoRef.current++;
+        clearLocalUserData();
+        limparChavesDaSessaoDoSupabase();
+      }
+    };
+
     // Immediate session resolution with internal timeout guard
     const initAuth = async () => {
       if (hasInited.current) return;
@@ -1009,11 +1076,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
                       console.warn(
                         "[Auth] Stale/Invalid late session detected. Forcing signOut.",
                       );
-                      await supabase.auth.signOut({ scope: "local" });
-                      setSession(null);
-                      setUser(null);
-                      activeUserIdRef.current = null;
-                      setAdminStatus("not-admin");
+                      await encerrarSessaoLocalDoBoot(sessaoTardia.user.id);
                       return;
                     }
 
@@ -1054,11 +1117,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
                     }
                   } else if (sessaoSegueAtiva) {
                     // O servidor respondeu que não há user para esta sessão.
-                    await supabase.auth.signOut({ scope: "local" });
-                    setSession(null);
-                    setUser(null);
-                    activeUserIdRef.current = null;
-                    setAdminStatus("not-admin");
+                    await encerrarSessaoLocalDoBoot(sessaoTardia.user.id);
                   }
                 } catch (err) {
                   console.error("[Auth] Late session verify exception:", err);
@@ -1113,11 +1172,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
                   console.warn(
                     "[Auth] Stale/Invalid session detected. Forcing signOut.",
                   );
-                  await supabase.auth.signOut({ scope: "local" });
-                  setSession(null);
-                  setUser(null);
-                  activeUserIdRef.current = null;
-                  setAdminStatus("not-admin");
+                  await encerrarSessaoLocalDoBoot(initSes.user.id);
                   return;
                 }
 
@@ -1182,8 +1237,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
                   console.error("[Auth] init checkAdmin error:", err),
                 );
               } else {
-                await supabase.auth.signOut({ scope: "local" });
-                activeUserIdRef.current = null;
+                await encerrarSessaoLocalDoBoot(initSes.user.id);
               }
             } catch (err) {
               console.error("[Auth] Background verify exception:", err);
@@ -1503,6 +1557,13 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
             // defeito que este lote existe para matar: a tela nomeando um
             // conserto que não conserta.
             "Senha muito fraca. Escolha outra senha.";
+        } else if (erroDeSenhaLongaDoServidor(error)) {
+          // Senha com mais de 72 BYTES (o teto do bcrypt no GoTrue). A tela já
+          // confere antes de enviar; esta é a rede de segurança. Só vale com a
+          // MENSAGEM do teto: o `validation_failed` em si segue de fora (ver
+          // abaixo) e este caso não revela se há conta (a conferência de
+          // senha roda antes de olhar o e-mail).
+          message = MENSAGEM_SENHA_LONGA;
         } else if (error.code === "email_address_invalid") {
           // E-mail digitado errado ("maria@gmial"): causa única e que não
           // revela se há conta. `validation_failed` fica de fora de
@@ -1771,21 +1832,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       setAdminVerificacaoFalhou(false);
       setIsPasswordRecovery(false);
       clearLocalUserData();
-      // A sessão que só existe na cópia em memória (aparelho cheio) não aparece
-      // na varredura abaixo; `getSession` a leria e RENOVARIA a conta que saiu.
-      esquecerDaMemoriaDoLocal(ehChaveDaSessaoDoSupabase);
-      if (typeof window !== "undefined") {
-        try {
-          for (let i = localStorage.length - 1; i >= 0; i--) {
-            const key = localStorage.key(i);
-            if (key && ehChaveDaSessaoDoSupabase(key)) {
-              localStorage.removeItem(key);
-            }
-          }
-        } catch {
-          // Armazenamento bloqueado: não há token local que se alcance.
-        }
-      }
+      limparChavesDaSessaoDoSupabase();
     } else {
       activeUserIdRef.current = null;
       setSession(null);
@@ -2050,6 +2097,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
             // defeito que este lote existe para matar: a tela nomeando um
             // conserto que não conserta.
             "Senha muito fraca. Escolha outra senha.";
+        } else if (erroDeSenhaLongaDoServidor(error)) {
+          // Mais de 72 BYTES: rede de segurança, a tela já confere antes.
+          message = MENSAGEM_SENHA_LONGA;
         } else if (error.code === "reauthentication_needed") {
           message =
             "Por segurança, é preciso fazer login novamente antes de trocar a senha.";

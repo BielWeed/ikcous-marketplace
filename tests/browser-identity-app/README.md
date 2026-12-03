@@ -107,7 +107,8 @@ aos IDs do worker por horário. Nenhuma exceção é removida do log.
 
 Acorn lê os bytes do sw.js e da única entrada assets/index-*.js, sem executá-los.
 As cadeias fetch/then/catch e os avisos exatos identificam os dois ramos do worker;
-WARM_CACHE, cache reload, res.ok/cache.put e catch null identificam o aquecimento.
+o envio único de WARM_CACHE e a ausência de `caches.open("warmed-routes")` no cliente
+confirmam que o aquecimento é delegado exclusivamente ao service worker.
 Ausência ou ambiguidade reprova a preparação. As posições derivadas precisam coincidir
 com a localização nativa da exceção e o iniciador do pedido ligado. Os hashes dos
 arquivos, identidade, caches e recuperação ficam em result.offlineCuts.

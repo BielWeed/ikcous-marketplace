@@ -53,6 +53,7 @@ import { BotaoWhatsapp } from "@/components/ui/custom/BotaoWhatsapp";
 import { CarrinhoSalvoNaoLido } from "@/components/ui/custom/CarrinhoSalvoNaoLido";
 import { HEADER_CENTER_SLOT_ID } from "@/components/ui/custom/Header";
 import { ImagemComFallback } from "@/components/ui/custom/ImagemComFallback";
+import { LinkNaoSeiMeuCep } from "@/components/ui/custom/LinkNaoSeiMeuCep";
 import { SaidaDaRecusa } from "@/components/ui/custom/SaidaDaRecusa";
 import {
   ShippingCalculator,
@@ -86,6 +87,7 @@ import {
   localStorageSeguro,
   sessionStorageSeguro,
 } from "@/lib/armazenamento-seguro";
+import { AVISO_DE_ACEITE_DA_VISITANTE } from "@/lib/aviso-de-aceite-da-visitante";
 import { cepEhLocal } from "@/lib/cep-local";
 import {
   type GerenciadorDeChaveDaCompra,
@@ -8504,6 +8506,13 @@ export function CheckoutViewDaConta({
                           {erroDoCampo("cep")?.message}
                         </p>
                       )}
+                      {/* CEP que a busca não achou (digitou um número errado)
+                        mantém o link: é quem mais precisa dele. */}
+                      {(soDigitos(cepDigitadoNoFormulario ?? "").length !== 8 ||
+                        (resultadoCep !== null &&
+                          resultadoCep.tipo !== "achou")) && (
+                        <LinkNaoSeiMeuCep />
+                      )}
                     </div>
                     {/* RETIRADA NA LOJA (12/11/2026): o visitante que busca no
                       balcão só informa o CEP — de onde nasce a opção "Retirar
@@ -8855,6 +8864,8 @@ export function CheckoutViewDaConta({
                             : "Para receber em casa, toque em Novo e cadastre o endereço."}
                         </p>
                       )}
+                      {soDigitos(cepDigitadoNoFormulario ?? "").length !==
+                        8 && <LinkNaoSeiMeuCep />}
                     </div>
                   ) : (
                     <AddressList
@@ -10452,6 +10463,13 @@ function SuccessView({
               <LinhaDePrevisaoDeEntrega previsao={previsaoDeEntrega} />
             )}
           </p>
+          {/* Só quem não tem conta: o pedido da visitante (fora do online) o banco
+              cancela em 72 h se a loja não o aceitar; o de quem tem conta não vence. */}
+          {!user && (
+            <p className="mt-2 text-sm font-medium leading-relaxed text-zinc-500">
+              {AVISO_DE_ACEITE_DA_VISITANTE}
+            </p>
+          )}
           {/* createOrder não retorna o endereço gravado; a cotação não o confirma. */}
           {ehRetirada && (
             <p className="mt-2 break-words text-sm font-medium text-zinc-700">

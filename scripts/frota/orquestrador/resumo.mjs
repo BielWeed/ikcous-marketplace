@@ -28,6 +28,7 @@
 import * as fsNode from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { montarAlertaAoDono } from "./alerta-ao-dono.mjs";
 
 export const ARQUIVO_DO_RESUMO_JSON = "resumo.json";
 export const ARQUIVO_DO_RESUMO_MD = "resumo.md";
@@ -106,12 +107,21 @@ const resolverDa = (loja) =>
 const AVISO_DO_RESOLVER =
   "# destravar esta loja: conferir o run no Actions e dizer como foi (o comando só anota no diário, não dispara nada):";
 
+/** As lojas em quarentena do resultado (só existe com a quarentena ligada). */
+const quarentenaDe = (r) => (Array.isArray(r?.quarentena) ? r.quarentena : []);
+
 /** O conserto de UMA loja, em linhas de texto (vazio = não pede). */
 function consertoDa(loja, resultado, retomada) {
   if (SEM_CONSERTO.has(loja.estado)) return [];
   if (resultado.parada?.ref === loja.ref)
     return Array.isArray(resultado.parada.comandos)
       ? resultado.parada.comandos.map(String)
+      : [];
+  // em quarentena: parou por causa dela e a frota seguiu sem ela (o conserto é o dela)
+  const deQuarentena = quarentenaDe(resultado).find((q) => q?.ref === loja.ref);
+  if (deQuarentena)
+    return Array.isArray(deQuarentena.comandos)
+      ? deQuarentena.comandos.map(String)
       : [];
   // o disparo desta loja sem desfecho: sem resolver, rodar de novo para nela
   const resolver = resolverDa(loja);
@@ -169,15 +179,23 @@ function mdDaLoja(loja, resultado, retomada) {
 
 function mdDoResumo(resumo) {
   const r = resumo;
-  const linhas = [
-    "# Release na frota — resumo",
-    "",
+  const linhas = ["# Release na frota — resumo", ""];
+  // o ALERTA AO DONO vem antes de tudo (só com disjuntor aberto ou loja em quarentena)
+  const alerta = montarAlertaAoDono({
+    disjuntorGeral: r.disjuntorGeral,
+    quarentena: r.quarentena,
+    parada: r.parada,
+    lojas: r.lojas,
+    retomada: r.retomada,
+  });
+  if (alerta) linhas.push(...alerta);
+  linhas.push(
     `Release \`${r.sha}\` · ${r.geradoEm} · lojas em voo: ${r.emVoo ?? "-"} · canário: ${r.canario ?? "-"}`,
     "",
     `**Estado: ${r.estado}**`,
     "",
     `Versões: RELEASE ${r.contagem.RELEASE} · PARCIAL ${r.contagem.PARCIAL} · ANTERIOR ${r.contagem.ANTERIOR}`,
-  ];
+  );
   if (r.ensaio && r.ensaio.verde === false)
     linhas.push(
       "",
@@ -203,6 +221,37 @@ function mdDoResumo(resumo) {
       "",
       ...bloco((r.parada.comandos ?? []).map(String)),
     );
+  }
+  if (r.disjuntorGeral)
+    linhas.push(
+      "",
+      "## Disjuntor geral: a janela fechou",
+      "",
+      String(r.disjuntorGeral.motivo ?? ""),
+    );
+  const emQuarentena = quarentenaDe(r);
+  if (emQuarentena.length) {
+    linhas.push(
+      "",
+      `## Lojas em quarentena (${emQuarentena.length})`,
+      "",
+      r.disjuntorGeral?.causa === "NAO_CONSULTADO"
+        ? "Pararam por causa delas e a frota seguiu sem elas, até a frota parar de abrir lojas novas porque uma loja terminou com erro inesperado; o disjuntor geral não chegou a ser consultado. Cada uma continua na versão em que estava; o conserto é de cada uma."
+        : r.disjuntorGeral
+          ? "Pararam por causa delas e a frota seguiu sem elas, até o disjuntor geral abrir. Cada uma continua na versão em que estava; o conserto é de cada uma."
+          : "Pararam por causa delas e a frota seguiu sem elas. Cada uma continua na versão em que estava; o conserto é de cada uma.",
+    );
+    for (const q of emQuarentena)
+      linhas.push(
+        "",
+        `### ${q.ref} (${q.estado} ${q.motivo ?? ""})`,
+        "",
+        String(q.detalhe ?? ""),
+        "",
+        "Conserto (só texto: nada aqui foi executado):",
+        "",
+        ...bloco((q.comandos ?? []).map(String)),
+      );
   }
   // as OUTRAS lojas com disparo sem desfecho (a da parada já está acima)
   const outras = r.lojas.filter(
@@ -266,6 +315,10 @@ const contador = (v) => (Number.isSafeInteger(v) && v >= 0 ? v : 0);
 /**
  * Grava o resumo de `resultado` (o retorno de atualizarFrota) em `pasta`.
  * `retomada` = a linha de comando que roda a frota de novo (texto, opcional);
+ * `refsParaGravar` = opcional (Array ou Set de refs): quando omitido
+ * (`undefined`), grava resumo.json, resumo.md e todos os loja-<ref>.md; quando
+ * informado (`[]` grava só os 2 arquivos do resumo; `[ref]` grava só os 2 do
+ * resumo + o `loja-<ref>.md` daquela loja, O(1) para checkpoints por loja);
  * `raizDoRepo`, `fs` e `agora` só mudam em teste. → { arquivos } (caminhos
  * absolutos). Uso errado lança antes de gravar qualquer arquivo.
  */
@@ -276,6 +329,7 @@ export function gravarResumo({
   raizDoRepo = RAIZ_DO_REPO,
   fs = fsNode,
   agora = Date.now,
+  refsParaGravar,
 }) {
   exigirPastaForaDoRepo(pasta, raizDoRepo);
   if (
@@ -285,6 +339,18 @@ export function gravarResumo({
     !Array.isArray(resultado.lojas)
   )
     throw erro("sem o resultado da frota (estado e lojas)");
+  let filtroDeRefs = null;
+  if (refsParaGravar !== undefined) {
+    if (!Array.isArray(refsParaGravar) && !(refsParaGravar instanceof Set))
+      throw erro(
+        "refsParaGravar, se vier, precisa ser uma lista (Array ou Set) de refs",
+      );
+    filtroDeRefs = new Set();
+    for (const ref of refsParaGravar) {
+      arquivoDaLoja(ref);
+      filtroDeRefs.add(ref);
+    }
+  }
   const lojas = resultado.lojas.map((l) => ({
     ...l,
     versao: VERSOES.includes(l?.versao) ? l.versao : "ANTERIOR",
@@ -312,11 +378,24 @@ export function gravarResumo({
     contagem,
     retomada,
     lojas,
+    // só existem com a quarentena ligada: desligada, o resumo é o de sempre
+    ...(Array.isArray(resultado.quarentena)
+      ? {
+          quarentena: resultado.quarentena,
+          disjuntorGeral: resultado.disjuntorGeral ?? null,
+        }
+      : {}),
   };
+  const lojasParaGravar = filtroDeRefs
+    ? porLoja.filter(([, l]) => filtroDeRefs.has(l.ref))
+    : porLoja;
   const arquivos = [
     [ARQUIVO_DO_RESUMO_JSON, `${JSON.stringify(resumo, null, 2)}\n`],
     [ARQUIVO_DO_RESUMO_MD, mdDoResumo(resumo)],
-    ...porLoja.map(([nome, l]) => [nome, mdDaLoja(l, resumo, retomada)]),
+    ...lojasParaGravar.map(([nome, l]) => [
+      nome,
+      mdDaLoja(l, resumo, retomada),
+    ]),
   ];
   fs.mkdirSync(pasta, { recursive: true });
   const gravados = [];

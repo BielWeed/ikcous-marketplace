@@ -1914,6 +1914,42 @@ export type Database = {
           },
         ];
       };
+      pagamentos_sem_registro: {
+        Row: {
+          mp_id: string;
+          origem: string;
+          pedido_id: string | null;
+          primeira_vez_em: string;
+          resolvida_em: string | null;
+          tipo: string;
+          ultima_vez_em: string;
+          valor: number | null;
+          vezes: number;
+        };
+        Insert: {
+          mp_id: string;
+          origem: string;
+          pedido_id?: string | null;
+          primeira_vez_em: string;
+          resolvida_em?: string | null;
+          tipo: string;
+          ultima_vez_em: string;
+          valor?: number | null;
+          vezes: number;
+        };
+        Update: {
+          mp_id?: string;
+          origem?: string;
+          pedido_id?: string | null;
+          primeira_vez_em?: string;
+          resolvida_em?: string | null;
+          tipo?: string;
+          ultima_vez_em?: string;
+          valor?: number | null;
+          vezes?: number;
+        };
+        Relationships: [];
+      };
       pedidos_de_privacidade: {
         Row: {
           atendido_em: string | null;
@@ -4125,6 +4161,16 @@ export type Database = {
           gateway_payment_id: string;
           order_id: string;
         }[];
+      };
+      anotar_pagamento_sem_registro: {
+        Args: {
+          p_mp_id: string;
+          p_origem: string;
+          p_pedido_id: string | null;
+          p_tipo: string;
+          p_valor: number | null;
+        };
+        Returns: string;
       };
       painel_inicio: {
         Args: never;

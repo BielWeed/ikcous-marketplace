@@ -37,9 +37,12 @@ import {
 import {
   ERROS_SEGUIDOS_PARA_ABRIR,
   ESPERA_DO_LIMITE_SEM_CABECALHO_MS,
+  ESPERA_REABERTURA_DISJUNTOR_MS,
   INTERVALO_MS,
+  JANELA_MINIMA_DISJUNTOR_MS,
   PRAZOS_POR_ETAPA_MS,
   REPO_DA_FROTA,
+  SONDAS_MEIO_ABERTO_PARA_TRAVAR,
   codigoHttpDoErro,
   criarDisjuntor,
   esperarRun,
@@ -207,18 +210,21 @@ Deno.test("API: 5xx e erro de rede são passageiros; um sucesso no meio zera a c
   assertEquals(r.consultas, 6);
 });
 
-Deno.test("API: 3 erros >= 500 (ou de rede) SEGUIDOS abrem o disjuntor = INCERTO/DISJUNTOR, e ele para de consultar", async () => {
+Deno.test("API: erros >= 500 (ou de rede) SEGUIDOS por >= 60 s + 2 sondas falhas abrem o disjuntor = INCERTO/DISJUNTOR, e ele para de consultar", async () => {
   assertEquals(ERROS_SEGUIDOS_PARA_ABRIR, 3);
   const { r, api } = await esperar([
-    run("in_progress"),
-    erro(502),
-    erro(null),
-    erro(504),
+    run("in_progress"), // T=0s
+    erro(502), // T=20s (1ª falha)
+    erro(null), // T=40s (2ª falha)
+    erro(504), // T=60s (3ª falha, 40s)
+    erro(503), // T=80s (4ª falha, 60s -> MEIO_ABERTO)
+    erro(502), // T=140s (sonda 1 falha)
+    erro(504), // T=200s (sonda 2 falha -> ABERTO)
     run("completed", "success"),
   ]);
   assertEquals(r.estado, "INCERTO");
   assertEquals(r.motivo, "DISJUNTOR");
-  assertEquals(api.chamadas.length, 4, "não consulta depois de abrir");
+  assertEquals(api.chamadas.length, 7, "não consulta depois de abrir");
   assertEquals(r.run.status, "in_progress", "o último estado VISTO");
 });
 
@@ -383,15 +389,32 @@ Deno.test("disjuntor compartilhado: aberto por uma espera, a próxima nem consul
   assertEquals(segunda.api.chamadas.length, 0);
 });
 
-Deno.test("disjuntor compartilhado: falhas de esperas DIFERENTES somam, e o sucesso de qualquer uma zera", () => {
-  const d = criarDisjuntor({ limite: 3 });
-  d.falhou();
-  d.falhou();
-  d.deuCerto();
-  d.falhou();
-  d.falhou();
+Deno.test("disjuntor compartilhado: falhas de esperas DIFERENTES somam, o sucesso zera (inclusive MEIO_ABERTO), e ABERTO definitivo não fecha", () => {
+  const rel = relogioControlado();
+  const d = criarDisjuntor({ limite: 3, relogio: rel });
+  d.falhou(); // T=0
+  rel.avancar(20_000);
+  d.falhou(); // T=20s
+  d.deuCerto(); // zera contagem e primeiraFalhaEm
+  rel.avancar(20_000);
+  d.falhou(); // T=40s (nova primeiraFalhaEm)
+  rel.avancar(20_000);
+  d.falhou(); // T=60s (20s)
   assertEquals(d.aberto(), false);
-  d.falhou();
+  rel.avancar(20_000);
+  d.falhou(); // T=80s (40s < 60s -> ainda FECHADO)
+  assertEquals(d.situacao(), "FECHADO");
+  assertEquals(d.aberto(), false);
+  rel.avancar(20_000);
+  d.falhou(); // T=100s (60s -> MEIO_ABERTO)
+  assertEquals(d.situacao(), "MEIO_ABERTO");
+  assertEquals(d.aberto(), false);
+  rel.avancar(60_000);
+  d.falhou(); // T=160s (sonda 1 falha)
+  assertEquals(d.situacao(), "MEIO_ABERTO");
+  rel.avancar(60_000);
+  d.falhou(); // T=220s (sonda 2 falha -> ABERTO definitivo)
+  assertEquals(d.situacao(), "ABERTO");
   assertEquals(d.aberto(), true);
   d.deuCerto();
   assertEquals(d.aberto(), true, "aberto fica aberto: quem fecha é um humano");
@@ -633,4 +656,318 @@ Deno.test("prazos: conferir 15 min, aplicar 30 min, functions 25 min (os número
     assertEquals(r.motivo, "PRAZO", etapa);
     assertEquals(relogio.passou(), minutos * 60_000, etapa);
   }
+});
+
+// ------------- Escala 300 (A3): disjuntor com janela mínima e MEIO_ABERTO
+
+/** Relógio falso cujo tempo pode ser avançado ou recuado (salto NTP) manualmente. */
+function relogioControlado(inicial = T0) {
+  let t = inicial;
+  const sonos = [];
+  return {
+    agora: () => t,
+    definir: (novo) => {
+      t = novo;
+    },
+    avancar: (ms) => {
+      t += ms;
+    },
+    dormir: async (ms) => {
+      if (!(ms > 0)) throw new Error(`sono de ${ms} ms: laço sem fim`);
+      sonos.push(ms);
+      t += ms;
+    },
+    sonos,
+    passou: () => t - inicial,
+  };
+}
+
+/** Relógio virtual concorrente: avança até o próximo despertar quando todas dormem. */
+function relogioVirtualEsperar(inicial = T0) {
+  let t = inicial;
+  const dormindo = [];
+  let agendado = false;
+  const tique = () => {
+    agendado = false;
+    if (!dormindo.length) return;
+    t = Math.max(t, Math.min(...dormindo.map((d) => d.ate)));
+    const acordam = dormindo.filter((d) => d.ate <= t);
+    for (const d of acordam) dormindo.splice(dormindo.indexOf(d), 1);
+    for (const d of acordam) d.ok();
+    if (dormindo.length) agendar();
+  };
+  const agendar = () => {
+    if (!agendado) {
+      agendado = true;
+      setTimeout(tique, 0);
+    }
+  };
+  return {
+    agora: () => t,
+    dormir: (ms) => {
+      if (!(ms > 0)) throw new Error(`sono de ${ms} ms: laço sem fim`);
+      return new Promise((ok) => {
+        dormindo.push({ ate: t + ms, ok });
+        agendar();
+      });
+    },
+  };
+}
+
+Deno.test("A3: constantes do disjuntor exportadas (60 s janela, 60 s reabertura, 2 sondas)", () => {
+  assertEquals(JANELA_MINIMA_DISJUNTOR_MS, 60_000);
+  assertEquals(ESPERA_REABERTURA_DISJUNTOR_MS, 60_000);
+  assertEquals(SONDAS_MEIO_ABERTO_PARA_TRAVAR, 2);
+});
+
+Deno.test("A3: rajada de 10 falhas em 6 s ou queda de 40 s no Wi-Fi NÃO abre o disjuntor", async () => {
+  const rel = relogioControlado();
+  const d = criarDisjuntor({ relogio: rel });
+  assertEquals(d.situacao(), "FECHADO");
+  for (let i = 0; i < 10; i++) {
+    d.falhou();
+    rel.avancar(600); // 10 falhas em 6 s
+  }
+  assertEquals(d.situacao(), "FECHADO");
+  assertEquals(d.aberto(), false);
+
+  // 1 loja em voo (como disparo-da-frota.mjs): 3 falhas em 40 s e a API volta = SUCESSO
+  const { r } = await esperar([
+    run("in_progress"),
+    erro(502), // T=20s (primeiraFalhaEm=20s)
+    erro(null), // T=40s (20s de falha)
+    erro(504), // T=60s (40s de falha < 60s)
+    run("completed", "success"), // T=80s: API voltou
+  ]);
+  assertEquals(r.estado, "SUCESSO");
+});
+
+Deno.test("A3: duração mede a partir de primeiraFalhaEm, NUNCA ultimaBoaEm (API ociosa por 5 min + 3 falhas em 4 s segue FECHADO)", () => {
+  const rel = relogioControlado();
+  const d = criarDisjuntor({ relogio: rel });
+  d.deuCerto(); // T=0
+  rel.avancar(5 * 60_000); // 5 min sem nenhuma consulta
+  d.falhou(); // T=300s (primeiraFalhaEm=300s)
+  rel.avancar(2_000);
+  d.falhou(); // T=302s (2s desde a 1ª falha)
+  rel.avancar(2_000);
+  d.falhou(); // T=304s (4s desde a 1ª falha, mas 304s desde ultimaBoaEm!)
+  assertEquals(d.situacao(), "FECHADO");
+  assertEquals(d.aberto(), false);
+  // 60 s após primeiraFalhaEm (T=360s): entra em MEIO_ABERTO
+  rel.avancar(56_000);
+  d.falhou();
+  assertEquals(d.situacao(), "MEIO_ABERTO");
+  assertEquals(d.aberto(), false);
+});
+
+Deno.test("A3: salto de relógio para trás (NTP) reancora primeiraFalhaEm e cooldown sem travar nem abrir antes da hora", () => {
+  const rel = relogioControlado(T0 + 1_000_000);
+  const d = criarDisjuntor({ relogio: rel });
+  d.falhou(); // T0+1000s
+  // NTP recua o relógio 5 minutos
+  rel.definir(T0 + 700_000);
+  d.falhou(); // reancora primeiraFalhaEm = T0+700s
+  rel.avancar(20_000);
+  d.falhou(); // T0+720s (20s após o novo âncora)
+  assertEquals(d.situacao(), "FECHADO");
+  // 60 s após o novo âncora (T0+760s), entra em MEIO_ABERTO (não espera 5 min!)
+  rel.avancar(40_000);
+  d.falhou();
+  assertEquals(d.situacao(), "MEIO_ABERTO");
+  // agora NTP recua 1 hora durante MEIO_ABERTO: cooldown nunca passa de 60 s
+  rel.definir(T0 + 760_000 - 3_600_000);
+  const dec = d.tentarConsultar();
+  assertEquals(dec.acao, "ESPERAR");
+  assert(
+    dec.esperarMs > 0 && dec.esperarMs <= 60_000,
+    `cooldown explodiu: ${dec.esperarMs}`,
+  );
+});
+
+Deno.test("A3: FECHADO -> MEIO_ABERTO (cooldown 60 s + 1 sonda sucesso) -> FECHADO (fecha sozinho quando API volta)", async () => {
+  const relogio = relogioControlado();
+  const disjuntor = criarDisjuntor({ relogio });
+  const api = apiFalsa([
+    erro(502), // T=0s (1)
+    erro(502), // T=20s (2)
+    erro(502), // T=40s (3)
+    erro(502), // T=60s (4 -> MEIO_ABERTO, cooldown 60s até T=120s)
+    run("completed", "success"), // T=120s (sonda 1 -> SUCESSO -> FECHADO!)
+  ]);
+  const r = await esperarRun({
+    id: ID,
+    etapa: "aplicar",
+    lerRun: api.lerRun,
+    relogio,
+    disjuntor,
+  });
+  assertEquals(r.estado, "SUCESSO");
+  assertEquals(disjuntor.situacao(), "FECHADO");
+  assertEquals(disjuntor.aberto(), false);
+  assertEquals(relogio.sonos, [20_000, 20_000, 20_000, 60_000]);
+  assertEquals(api.chamadas.length, 5);
+});
+
+Deno.test("A3: FECHADO -> MEIO_ABERTO -> ABERTO definitivo após 2 sondas falhas (~3 min contínuos); aberto não fecha com deuCerto", async () => {
+  const relogio = relogioControlado();
+  const disjuntor = criarDisjuntor({ relogio });
+  const api = apiFalsa([
+    run("in_progress"), // T=0s (boa)
+    erro(502), // T=20s (1ª falha)
+    erro(null), // T=40s (2ª)
+    erro(504), // T=60s (3ª, 40s)
+    erro(503), // T=80s (4ª, 60s -> MEIO_ABERTO, cooldown 60s até T=140s)
+    erro(502), // T=140s (sonda 1 falha -> cooldown 60s até T=200s)
+    erro(502), // T=200s (sonda 2 falha -> ABERTO definitivo!)
+    run("completed", "success"), // nunca alcançada
+  ]);
+  const r = await esperarRun({
+    id: ID,
+    etapa: "aplicar",
+    lerRun: api.lerRun,
+    relogio,
+    disjuntor,
+  });
+  assertEquals(r.estado, "INCERTO");
+  assertEquals(r.motivo, "DISJUNTOR");
+  assertEquals(disjuntor.situacao(), "ABERTO");
+  assertEquals(disjuntor.aberto(), true);
+  assertEquals(api.chamadas.length, 7, "não consulta depois de travar ABERTO");
+  assertEquals(r.run.status, "in_progress", "mantém o último estado visto");
+  assertEquals(relogio.sonos, [20_000, 20_000, 20_000, 20_000, 60_000, 60_000]);
+  disjuntor.deuCerto();
+  assertEquals(disjuntor.aberto(), true, "ABERTO definitivo não fecha sozinho");
+  assertEquals(disjuntor.situacao(), "ABERTO");
+});
+
+Deno.test("A3: 5 esperas concorrentes em MEIO_ABERTO — rajada atrasada de FECHADO não queima sondas e só 1 sonda sai por vez", async () => {
+  const relogio = relogioVirtualEsperar();
+  const disjuntor = criarDisjuntor({ relogio });
+  let emVooEmMeioAberto = 0;
+  let maxEmVooEmMeioAberto = 0;
+  const chamadasEm120s = [];
+  const chamadasEm180s = [];
+  const lerRun = async (id) => {
+    const t = relogio.agora();
+    const estavaMeioAberto = disjuntor.situacao() === "MEIO_ABERTO";
+    if (estavaMeioAberto) {
+      emVooEmMeioAberto += 1;
+      maxEmVooEmMeioAberto = Math.max(maxEmVooEmMeioAberto, emVooEmMeioAberto);
+    }
+    try {
+      // cede microtasks para provar que outras esperas em voo não entram juntas na sonda
+      await Promise.resolve();
+      await Promise.resolve();
+      if (t < T0 + 120_000) throw erro(502);
+      if (t === T0 + 120_000) {
+        chamadasEm120s.push(id);
+        throw erro(503); // sonda 1 falha -> volta ao cooldown de 60 s (até T=180s)
+      }
+      if (t === T0 + 180_000) chamadasEm180s.push(id);
+      return run("completed", "success", { databaseId: id });
+    } finally {
+      if (estavaMeioAberto) emVooEmMeioAberto -= 1;
+    }
+  };
+  const ids = [101, 102, 103, 104, 105];
+  const resultados = await Promise.all(
+    ids.map((id) =>
+      esperarRun({ id, etapa: "aplicar", lerRun, relogio, disjuntor }),
+    ),
+  );
+  for (const r of resultados) assertEquals(r.estado, "SUCESSO");
+  assertEquals(
+    maxEmVooEmMeioAberto,
+    1,
+    "em MEIO_ABERTO apenas 1 sonda pode consultar por vez",
+  );
+  assertEquals(chamadasEm120s.length, 1, "em T=120s sai apenas 1 sonda");
+  assertEquals(chamadasEm180s.length, 1, "em T=180s sai apenas 1 sonda");
+  assertEquals(disjuntor.situacao(), "FECHADO");
+});
+
+Deno.test("A3: finally libera sondaEmVoo quando a sonda sai por 404 (API_RECUSOU) ou 429 (LIMITE) — sem deadlock", async () => {
+  for (const falhaDaSonda of [erro(404), erro(429)]) {
+    const rel = relogioControlado();
+    const d = criarDisjuntor({ relogio: rel });
+    // leva para MEIO_ABERTO em T+60s e avança até T+120s (sonda liberada)
+    d.falhou();
+    rel.avancar(20_000);
+    d.falhou();
+    rel.avancar(40_000);
+    d.falhou();
+    assertEquals(d.situacao(), "MEIO_ABERTO");
+    rel.avancar(60_000);
+
+    // 1ª espera faz a sonda e sai com 404 (ou 429 com prazo curto)
+    const r1 = await esperarRun({
+      id: ID,
+      etapa: "conferir",
+      prazoMs: 30_000,
+      lerRun: async () => {
+        throw falhaDaSonda;
+      },
+      relogio: rel,
+      disjuntor: d,
+    });
+    assertEquals(r1.estado, "INCERTO");
+
+    // 2ª espera precisa conseguir sondar (sondaEmVoo foi liberado no finally!)
+    const r2 = await esperarRun({
+      id: ID + 1,
+      etapa: "conferir",
+      lerRun: async (id) => run("completed", "success", { databaseId: id }),
+      relogio: rel,
+      disjuntor: d,
+    });
+    assertEquals(r2.estado, "SUCESSO", `deadlock após ${falhaDaSonda.status}`);
+    assertEquals(d.situacao(), "FECHADO");
+  }
+});
+
+Deno.test("A3: prazo esgota durante o cooldown de MEIO_ABERTO — devolve INCERTO/PRAZO sem dormir(0) nem consultar no cooldown", async () => {
+  const relogio = relogioControlado();
+  const disjuntor = criarDisjuntor({ relogio });
+  const api = apiFalsa([erro(502)]);
+  const r = await esperarRun({
+    id: ID,
+    etapa: "conferir",
+    prazoMs: 90_000, // 20 + 20 + 20 (=60s -> MEIO_ABERTO) + 30s até o prazo
+    lerRun: api.lerRun,
+    relogio,
+    disjuntor,
+  });
+  assertEquals(r.estado, "INCERTO");
+  assertEquals(r.motivo, "PRAZO");
+  assertEquals(relogio.sonos, [20_000, 20_000, 20_000, 30_000]);
+  assertEquals(api.chamadas.length, 4, "nenhuma consulta durante o cooldown");
+});
+
+Deno.test("A3: fallback para dublê mínimo de disjuntor sem tentarConsultar/situacao ({ aberto, falhou, deuCerto })", async () => {
+  let falhas = 0;
+  let abriu = false;
+  const dubleMinimo = {
+    aberto: () => abriu,
+    falhou: () => {
+      falhas += 1;
+      if (falhas >= 2) abriu = true;
+    },
+    deuCerto: () => {
+      falhas = 0;
+    },
+  };
+  const ok = await esperar([erro(502), run("completed", "success")], {
+    disjuntor: dubleMinimo,
+  });
+  assertEquals(ok.r.estado, "SUCESSO");
+  const travou = await esperar(
+    [erro(502), erro(503), run("completed", "success")],
+    {
+      disjuntor: dubleMinimo,
+    },
+  );
+  assertEquals(travou.r.estado, "INCERTO");
+  assertEquals(travou.r.motivo, "DISJUNTOR");
+  assertEquals(travou.api.chamadas.length, 2);
 });

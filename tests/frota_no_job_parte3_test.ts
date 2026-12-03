@@ -36,6 +36,7 @@ import {
   assertEquals,
   assertStringIncludes,
 } from "https://deno.land/std@0.177.0/testing/asserts.ts";
+import { lerPolitica } from "../scripts/frota/conferir-frota.mjs";
 import {
   abrirParte2,
   executarFrotaNoJob,
@@ -1012,6 +1013,172 @@ Deno.test("5 lojas PARADA: TODAS aparecem no resumo.md com motivo, detalhe e con
   assert(conserto >= 5, `um conserto por loja parada (veio ${conserto})`);
   assertStringIncludes(md, "gh workflow run frota.yml");
   assertStringIncludes(md, `sha=${SHA}`);
+});
+
+Deno.test("ALERTA AO DONO ponta a ponta (a atualizarFrota de VERDADE, quarentena ligada): 1 loja local para, a frota segue, o resumo.md e o step summary abrem com o alerta, o resumo.json traz a quarentena e o job sai 1", async () => {
+  const refs = REFS(6);
+  const ruim = refs[2];
+  const m = montarP3({
+    refs,
+    emVoo: "1",
+    portaoExtra: {
+      politica: {
+        ...lerPolitica(),
+        quarentena: { ativa: true, tetoDeLojas: 3, tetoPercentual: 5 },
+      },
+    },
+    resultadoDaLoja: (ref) =>
+      ref === ruim
+        ? {
+            estado: "PARADA",
+            ref,
+            motivo: "RUN_FALHOU",
+            detalhe: "o run falhou",
+            passo: { etapa: "aplicar", consulta: "c", nota: "n" },
+            evidencia: {},
+            passos: [],
+          }
+        : { estado: "PRONTA", ref, passos: [] },
+  });
+  const r = await executarFrotaNoJob(m.env, m.deps);
+  assertEquals(r.codigo, 1, "continua vermelho: o e-mail do GitHub avisa");
+  assertEquals(r.estado, "FROTA_DIVIDIDA");
+  const md = resumoMd(m);
+  assertEquals(
+    md.split("\n").filter((l) => l.startsWith("## "))[0],
+    "## ATENÇÃO — precisa de você",
+  );
+  assertStringIncludes(md, ruim);
+  assertStringIncludes(md, "RUN_FALHOU");
+  assertStringIncludes(md, "**O app novo NÃO foi promovido.**");
+  assertStringIncludes(md, "Em quarentena: a frota seguiu sem esta loja.");
+  assertStringIncludes(md, "docs/runbooks/frota-parou-no-meio.md");
+  // o mesmo texto vai ao step summary (o que o GitHub mostra no e-mail e na página do run)
+  assertStringIncludes(m.passoTexto.join(""), "## ATENÇÃO — precisa de você");
+  // o resumo.json traz os dados
+  const json = JSON.parse(lerTexto(path.join(m.pasta, "resumo.json")));
+  assertEquals(
+    json.quarentena.map((q) => q.ref),
+    [ruim],
+  );
+  assert(
+    Array.isArray(json.quarentena[0].comandos) &&
+      json.quarentena[0].comandos.length > 0,
+    "quarentena traz os comandos da loja",
+  );
+  const linhasMd = md.split("\n");
+  const cabecalhoRuim = linhasMd.findIndex(
+    (l) => l.startsWith("### ") && l.includes(ruim),
+  );
+  assert(cabecalhoRuim >= 0, `seção da loja ${ruim} no resumo.md`);
+  const linhasDepois = linhasMd.slice(cabecalhoRuim + 1);
+  const fimDaSecao = linhasDepois.findIndex(
+    (l) => l.startsWith("### ") || l.startsWith("## "),
+  );
+  const secaoRuim = (
+    fimDaSecao >= 0 ? linhasDepois.slice(0, fimDaSecao) : linhasDepois
+  ).join("\n");
+  for (const comando of json.quarentena[0].comandos) {
+    assertStringIncludes(secaoRuim, comando);
+  }
+  assert(!secaoRuim.includes("# conferir no Actions"), secaoRuim);
+  assertEquals(json.disjuntorGeral, null);
+  // as outras 5 lojas seguiram
+  assertEquals(refsDoLog(m).length, 6);
+});
+
+Deno.test("ALERTA AO DONO ponta a ponta: o disjuntor ABRE (mesmo erro em 2 lojas) e o alerta explica em português simples; quarentena DESLIGADA = resumo sem alerta", async () => {
+  const refs = REFS(6);
+  const falha = (ref) => ({
+    estado: "PARADA",
+    ref,
+    motivo: "RUN_FALHOU",
+    detalhe: "o run falhou",
+    passo: { etapa: "aplicar", consulta: "c", nota: "n" },
+    evidencia: {},
+    passos: [],
+  });
+  const m = montarP3({
+    refs,
+    emVoo: "1",
+    portaoExtra: {
+      politica: {
+        ...lerPolitica(),
+        quarentena: { ativa: true, tetoDeLojas: 3, tetoPercentual: 5 },
+      },
+    },
+    resultadoDaLoja: (ref) =>
+      ref === refs[1] || ref === refs[2]
+        ? falha(ref)
+        : { estado: "PRONTA", ref, passos: [] },
+  });
+  const r = await executarFrotaNoJob(m.env, m.deps);
+  assertEquals(r.codigo, 1);
+  const md = resumoMd(m);
+  assertEquals(
+    md.split("\n").filter((l) => l.startsWith("## "))[0],
+    "## ATENÇÃO — precisa de você",
+  );
+  assertStringIncludes(md, "2 lojas pararam");
+  assertStringIncludes(md, "o mesmo erro apareceu em 2 ou mais lojas");
+  assertStringIncludes(md, "A frota parou de abrir lojas novas.");
+  // desligada: o mesmo cenário NÃO tem alerta e a 1ª parada fecha a janela
+  const hoje = montarP3({
+    refs,
+    emVoo: "1",
+    resultadoDaLoja: (ref) =>
+      ref === refs[1] || ref === refs[2]
+        ? falha(ref)
+        : { estado: "PRONTA", ref, passos: [] },
+  });
+  const rh = await executarFrotaNoJob(hoje.env, hoje.deps);
+  assertEquals(rh.codigo, 1);
+  const mdHoje = resumoMd(hoje);
+  assert(!mdHoje.includes("ATENÇÃO"));
+  assert(!mdHoje.includes("quarentena"));
+  assertEquals(refsDoLog(hoje).length, 2, "a 1ª parada fechou a janela");
+});
+
+Deno.test("ALERTA AO DONO no JOB (CASO 1): uma loja vai para a quarentena e outra LANÇA — o resumo.md diz 2 lojas, que a frota parou, e a loja que fechou a janela aparece", async () => {
+  const refs = REFS(8);
+  const m = montarP3({
+    refs,
+    emVoo: "1",
+    portaoExtra: {
+      politica: {
+        ...lerPolitica(),
+        quarentena: { ativa: true, tetoDeLojas: 3, tetoPercentual: 5 },
+      },
+    },
+    resultadoDaLoja: (ref) => {
+      if (ref === refs[2]) throw new Error("explodiu");
+      return ref === refs[1]
+        ? {
+            estado: "PARADA",
+            ref,
+            motivo: "RUN_FALHOU",
+            detalhe: "o run falhou",
+            passo: { etapa: "aplicar", consulta: "c", nota: "n" },
+            evidencia: {},
+            passos: [],
+          }
+        : { estado: "PRONTA", ref, passos: [] };
+    },
+  });
+  const r = await executarFrotaNoJob(m.env, m.deps);
+  assertEquals(r.codigo, 1);
+  const md = resumoMd(m);
+  const alerta = md.split("## Alertas")[0].split("## Lojas que PARARAM")[0];
+  assertEquals(
+    md.split("\n").filter((l) => l.startsWith("## "))[0],
+    "## ATENÇÃO — precisa de você",
+  );
+  assertStringIncludes(alerta, "2 lojas pararam");
+  assertStringIncludes(alerta, refs[1]);
+  assertStringIncludes(alerta, refs[2]);
+  assertStringIncludes(alerta, "A frota parou de abrir lojas novas.");
+  assertStringIncludes(alerta, "erro inesperado");
+  assert(!md.includes("A frota não parou"));
 });
 
 Deno.test("Markdown escapado: detalhe, motivo do dono, título, alerta e comandos não viram link, HTML, menção, título nem fecham o bloco de código", async () => {

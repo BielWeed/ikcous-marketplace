@@ -101,6 +101,11 @@ jobs:
   aplicar:
     name: Aplicar migrations
     runs-on: ubuntu-latest
+    # Teto de 25 min alinhado ao orquestrador (transporte-local.mjs; 5 min
+    # abaixo do esperar.mjs): evita runner preso por 360 min sem cortar SQL
+    # em curso (cada query usa AbortSignal.timeout(300000) = 5 min; matar o
+    # apply no meio deixa ESTADO DESCONHECIDO).
+    timeout-minutes: 25
     # Mesmo grupo de conferir-banco-da-loja.yml (job `ledger`): nunca aplicar
     # migration enquanto o ledger está sendo gravado, nem o contrário, nem dois
     # applies no mesmo banco. O grupo é POR BANCO (banco-da-loja-<ref>, gerado do
@@ -145,7 +150,9 @@ jobs:
           node-version: "20"
           cache: npm
 
+      # Evita travamento indefinido no download de pacotes sem encurtar o apply.
       - run: npm ci
+        timeout-minutes: 5
 
       # A loja existe no cadastro (scripts/frota/lojas.json)? Recusa ("loja
       # desconhecida") ANTES de qualquer passo que veja segredo. Nao le segredo.

@@ -4184,6 +4184,24 @@ const ROL_DA_251 = [
   "a tabela dos contadores e reservar_vaga_de_email, como a 20261217000000 deixou",
 ];
 
+// Lote 252 (20261701000000, o dinheiro sem registro fica anotado: a tabela fechada pagamentos_sem_registro e a porta da edge
+// anotar_pagamento_sem_registro so do service_role). So objetos NOVOS, sem corpo anterior. Somente catalogo: nenhuma le linha da tabela e nenhuma
+// chama a porta. A 252a prova o estado novo (6 itens); a 252b prova os dois objetos ausentes e os papeis que o pre-voo exige (4 itens).
+const ROL_DA_252A = [
+  "controle: catalogo publico visivel",
+  "pagamentos_sem_registro: tabela comum com as 9 colunas, a chave (mp_id) e os 5 CHECKs desta migration, sem default",
+  "pagamentos_sem_registro: RLS ligada sem FORCE e sem politica; nenhum privilegio de tabela nem de coluna para PUBLIC, anon, authenticated e service_role",
+  "anotar_pagamento_sem_registro: uma so, com o corpo desta migration (md5), plpgsql, SECURITY DEFINER, VOLATILE, search_path fixo, (text, uuid, text, numeric, text) devolve text",
+  "anotar_pagamento_sem_registro: EXECUTE so do service_role (PUBLIC, anon e authenticated nao)",
+  "a funcao tem o mesmo dono da tabela",
+];
+const ROL_DA_252B = [
+  "controle: catalogo publico visivel",
+  "pagamentos_sem_registro: a tabela ainda NAO existe",
+  "anotar_pagamento_sem_registro: ainda NAO existe (nenhuma funcao com esse nome em public)",
+  "os papeis anon, authenticated e service_role existem (a base que o pre-voo exige)",
+];
+
 // Lote 254 (20261705000000, a gestao le ha quantos dias o pedido de privacidade espera: UMA funcao NOVA, privacidade_da_loja_para_a_gestao(p_chave text); saude_da_loja()
 // NAO muda). A 254a e a 254b sao so catalogo, com as MESMAS 6 linhas (controle; corpo exato (md5), atributos e ACL da funcao nova; as duas tabelas que ela le; e a leitura
 // publica sem privacidade_dias). Nao leem o hash da chave nem pedido de privacidade e nao chamam funcao nenhuma (a porta pede a chave da loja, que a ficha nao tem).
@@ -4258,6 +4276,8 @@ const ROL_FECHADO_POR_CONSULTA = {
     ROL_DA_250,
   "251a-conferir-o-comprovante-aguenta-o-dia-forte-aplicado": ROL_DA_251,
   "251b-antes-o-comprovante-aguenta-o-dia-forte-base-vigente": ROL_DA_251,
+  "252a-conferir-o-dinheiro-sem-registro-fica-anotado-aplicado": ROL_DA_252A,
+  "252b-antes-o-dinheiro-sem-registro-fica-anotado-ausente": ROL_DA_252B,
   "254a-conferir-a-gestao-le-ha-quantos-dias-o-pedido-de-privacidade-espera-aplicado":
     ROL_DA_254,
   "254b-antes-a-gestao-le-ha-quantos-dias-o-pedido-de-privacidade-espera-ausente":

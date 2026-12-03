@@ -64,7 +64,7 @@
 .tema-opcao[data-tema-opcao="claro"] .tema-amostra {
   background:
     linear-gradient(#121217, #121217) 1.1rem 1rem / 1.25rem 0.25rem no-repeat,
-    linear-gradient(#8a5a00, #8a5a00) 1.1rem 1.5rem / 0.75rem 0.25rem no-repeat,
+    linear-gradient(#855600, #855600) 1.1rem 1.5rem / 0.75rem 0.25rem no-repeat,
     linear-gradient(#ffffff, #ffffff) center / 2.5rem 1.75rem no-repeat,
     #f2f2f5;
 }

@@ -187,9 +187,9 @@ beforeEach(() => {
 afterEach(() => {
   act(() => raiz.unmount());
   hospedeiro.remove();
-  vi.useRealTimers();
-  vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 async function visitanteEntra(ids: string[]) {
@@ -227,9 +227,12 @@ describe("login com o disco cheio e o servidor falhando", () => {
     mundo.upsert.mockImplementation(async () => OK);
     await renderizar();
     await flush();
-    const subidos = mundo.upsert.mock.calls.map(
-      (c) => (c[0] as { product_id: string }).product_id,
-    );
+    const subidos = mundo.upsert.mock.calls.flatMap((c) => {
+      const arg = c[0] as
+        | { product_id: string }
+        | Array<{ product_id: string }>;
+      return (Array.isArray(arg) ? arg : [arg]).map((o) => o.product_id);
+    });
     expect(subidos).toEqual(["p1", "p2"]);
     // Confirmado no servidor: agora sim o balde some (nao fica para o proximo visitante).
     expect(armazem.mapa.has(FAVORITES_KEY)).toBe(false);
@@ -257,19 +260,22 @@ describe("login com o disco cheio e o servidor falhando", () => {
     });
     await flush();
     expect(
-      mundo.upsert.mock.calls.map(
-        (c) => (c[0] as { product_id: string }).product_id,
-      ),
+      mundo.upsert.mock.calls.flatMap((c) => {
+        const arg = c[0] as
+          | { product_id: string }
+          | Array<{ product_id: string }>;
+        return (Array.isArray(arg) ? arg : [arg]).map((o) => o.product_id);
+      }),
     ).toEqual(["p1", "p2"]);
     expect(idsDaFila("A")).toEqual([]);
   });
 });
 
 describe("login com muitos favoritos do visitante e rede lenta", () => {
-  it("a lista da conta e o fim do loading nao esperam a drenagem (3 x 20 s)", async () => {
+  it("a lista da conta e o fim do loading nao esperam a drenagem (lote em voo de 20 s)", async () => {
     instalarArmazem({});
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    // Os 3 upserts do visitante ficam pendurados (rede lenta, nunca respondem).
+    // O lote do visitante fica pendurado (rede lenta, nunca responde).
     mundo.upsert.mockImplementation(() => new Promise(() => {}));
     mundo.select.mockImplementation(async () => ({
       data: [{ product_id: "conta1", created_at: "2026-01-01T00:00:00Z" }],
@@ -281,23 +287,21 @@ describe("login com muitos favoritos do visitante e rede lenta", () => {
     // Sem avancar o relogio: a lista da conta ja esta na tela e o esqueleto saiu.
     expect(atual().loading).toBe(false);
     expect(atual().isFavorite("conta1")).toBe(true);
-    // A leitura da conta veio ANTES do primeiro upsert da drenagem.
+    // A leitura da conta veio ANTES do upsert em lote da drenagem.
     expect(mundo.ordem.indexOf("select")).toBeGreaterThanOrEqual(0);
     expect(mundo.ordem.indexOf("select")).toBeLessThan(
       mundo.ordem.indexOf("upsert"),
     );
-    // A drenagem segue em segundo plano (so o primeiro esta no ar: serial).
+    // A drenagem segue em segundo plano com 1 lote unico no ar.
     expect(mundo.upsert).toHaveBeenCalledTimes(1);
     expect(mundo.toastErro).not.toHaveBeenCalled();
 
-    // Os 3 prazos de 20 s vencem, um por vez, e o fim relê a conta e avisa.
-    for (let i = 0; i < 3; i++) {
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(20_000);
-      });
-      await flush();
-    }
-    expect(mundo.upsert).toHaveBeenCalledTimes(3);
+    // O prazo de 20 s vence uma unica vez (sem fallback multiplicador), e avisa.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20_000);
+    });
+    await flush();
+    expect(mundo.upsert).toHaveBeenCalledTimes(1);
     expect(mundo.toastErro).toHaveBeenCalledTimes(1);
     expect(atual().loading).toBe(false);
     // Nada sumiu: os 3 seguem na fila em disco para a retentativa.
@@ -316,19 +320,26 @@ describe("login com muitos favoritos do visitante e rede lenta", () => {
       error: null,
     }));
     let terminarP1!: () => void;
-    mundo.upsert.mockImplementation((o: { product_id: string }) => {
-      const gravar = () => {
-        linhas.push({
-          product_id: o.product_id,
-          created_at: `2026-02-0${linhas.length}T00:00:00Z`,
+    mundo.upsert.mockImplementation(
+      (entrada: { product_id: string } | Array<{ product_id: string }>) => {
+        const itens = Array.isArray(entrada) ? entrada : [entrada];
+        const gravar = () => {
+          for (const o of itens) {
+            linhas.push({
+              product_id: o.product_id,
+              created_at: `2026-02-0${linhas.length}T00:00:00Z`,
+            });
+          }
+          return OK;
+        };
+        if (!itens.some((o) => o.product_id === "p1")) {
+          return Promise.resolve(gravar());
+        }
+        return new Promise((resolve) => {
+          terminarP1 = () => resolve(gravar());
         });
-        return OK;
-      };
-      if (o.product_id !== "p1") return Promise.resolve(gravar());
-      return new Promise((resolve) => {
-        terminarP1 = () => resolve(gravar());
-      });
-    });
+      },
+    );
 
     await visitanteEntra(["p1", "p2"]);
 

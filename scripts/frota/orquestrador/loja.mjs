@@ -29,7 +29,7 @@
  *   PAUSA_POS_CANARIO  banco pronto, as functions com prova de boot saíram e
  *             foram provadas, e `manuais` lista as sem chamada inofensiva
  *             (motivo SEM_PROVA_DE_BOOT): um humano publica e prova;
- *   RECUSADA  LOJA_DE_TESTE (Almeida, Brand Meliz, Space): nada é lido;
+ *   RECUSADA  LOJA_DE_TESTE (Almeida, Brand Meliz, Space, por ref): nada é lido;
  *   PARADA    a loja parou, e só um humano a destrava. `motivo`:
  *     RESOLVER_A_MAO   o diário tem disparo INCERTO/LIMITE ou caído sem id;
  *     FALHA_ANTERIOR   o diário tem run desta loja que falhou ou foi recusado
@@ -132,19 +132,6 @@ const ESPERA_DA_ETAPA = new Map([
   ["publicar-functions", "functions"],
   ["functions", "functions"],
 ]);
-
-/** A loja (ou o canal dela) é uma das lojas de teste? Mesma regra do inventário. */
-function lojaDeTeste(loja, canal) {
-  return [
-    loja.projeto,
-    loja.apelido,
-    loja.titulo,
-    canal?.nome,
-    canal?.migrations,
-  ]
-    .map((n) => String(n ?? "").replace(/[-_.]+/g, " "))
-    .some((n) => ehLojaDeTeste(n));
-}
 
 const arquivosDoApply = (inputs) =>
   String(inputs?.migracoes ?? "")
@@ -284,12 +271,13 @@ export async function atualizarBancoDaLoja({
   const { sha, canais, contexto } = release;
   const passos = [];
 
-  if (lojaDeTeste(loja, canal))
+  // por REF, como o inventário: o nome da loja ou do canal não decide nada
+  if (ehLojaDeTeste({ ref, refDasFunctions: loja.refDasFunctions }))
     return {
       estado: "RECUSADA",
       ref,
       motivo: "LOJA_DE_TESTE",
-      detalhe: `${loja.titulo ?? ref} é loja de teste (Almeida, Brand Meliz, Space): não entra em nada automático`,
+      detalhe: `${loja.titulo ?? ref} é loja de teste (Almeida, Brand Meliz, Space; ref ${ref}): não entra em nada automático`,
       passos,
     };
 

@@ -127,6 +127,10 @@ export function OrderSearch({
   // pedido, não grava o retrato nem mexe no estado (o "carregando" agora é da
   // rodada nova, não da velha).
   const rodadaDaConsulta = useRef(0);
+  // Rodada da verificação atualmente em voo (acoplada a `rodadaDaConsulta`):
+  // bloqueia duplo submit síncrono na mesma rodada sem prender novas tentativas
+  // depois de "Voltar" ou troca de conta (ambos avançam `rodadaDaConsulta`).
+  const rodadaVerificacaoEmCurso = useRef<number | null>(null);
 
   useEffect(() => {
     if (step === "verify") {
@@ -265,6 +269,7 @@ export function OrderSearch({
 
   const handleVerifyOtp = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (rodadaVerificacaoEmCurso.current === rodadaDaConsulta.current) return;
     haptic.medium();
 
     if (otp.length < 6) {
@@ -273,6 +278,7 @@ export function OrderSearch({
     }
 
     const rodada = ++rodadaDaConsulta.current;
+    rodadaVerificacaoEmCurso.current = rodada;
     const vigente = () => rodada === rodadaDaConsulta.current;
     setIsLoading(true);
     try {
@@ -334,7 +340,10 @@ export function OrderSearch({
     } catch (error) {
       console.error(error);
     } finally {
-      if (vigente()) setIsLoading(false);
+      if (vigente()) {
+        rodadaVerificacaoEmCurso.current = null;
+        setIsLoading(false);
+      }
     }
   };
 
@@ -585,10 +594,19 @@ export function OrderSearch({
                         : "Digite o código recebido por e-mail."}
                     </span>
                   </div>
+                  {/* Pedido de visitante tem 2 envios de código por dia, e
+                      cada reenvio gasta um (migration 20261680000000:34 e
+                      :141; janela de até 24 h, :134). Mandar "reenviar" era
+                      gastar a 2ª vaga à toa; falha de envio também a gasta. */}
                   <p>
-                    Não chegou? Confira o spam ou lixo eletrônico. Para
-                    reenviar, toque em Voltar e depois em Enviar Código. Pode
-                    ser preciso esperar até 1 minuto.
+                    Não chegou? Confira o spam ou lixo eletrônico e espere
+                    alguns minutos antes de pedir outro. Um pedido feito sem
+                    conta tem só 2 envios de código por dia, e cada novo envio
+                    conta, mesmo que repita o mesmo código. Por isso não toque
+                    em Voltar e Enviar Código à toa. Se o envio falhar por um
+                    instante, essa tentativa também pode ser gasta. Se já usou
+                    os 2, o limite pode levar até 24 horas para liberar: fale
+                    com a loja.
                   </p>
 
                   <div className="space-y-3">

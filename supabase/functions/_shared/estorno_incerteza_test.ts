@@ -464,6 +464,24 @@ Deno.test("linha travada - sem carimbo, sem id do MP, último código 'nada saiu
   assertEquals(chamadas[0].args, { p_refund_id: linha().id, p_mp_codigo: null, p_post_incerto: false, p_transitorio: false });
 });
 
+Deno.test("linha travada - id do MP VAZIO ('') não é id: a linha é decidida como a de id nulo (falhou), e id com texto segue em consulta", async () => {
+  const nadaSaiu = { data: { transitorios: 3, post_incerto: false, mp_codigo: "order_payment_not_yet_enabled_for_refund" } };
+  for (const semId of [null, ""]) {
+    const dub = consultaDuble({ resultado: "nao_achou" });
+    const { rpc, chamadas } = rpcDuble([nadaSaiu]);
+    const r = await decidirLinhaTravada(rpc, linha({ mp_refund_id: semId }), dub.consultar);
+    assertEquals(r?.tipo, "falhou", `mp_refund_id ${JSON.stringify(semId)}`);
+    assertEquals(chamadas.length, 1, "lê o diagnóstico uma vez");
+    assertEquals(dub.registro.chamadas, 1, "pergunta ao MP uma vez");
+  }
+  // Contraste: com id de verdade a leitura do diagnóstico nem acontece.
+  const dub = consultaDuble({ resultado: "nao_achou" });
+  const { rpc, chamadas } = rpcDuble([nadaSaiu]);
+  assertEquals(await decidirLinhaTravada(rpc, linha({ mp_refund_id: "REF1" }), dub.consultar), null);
+  assertEquals(chamadas.length, 0);
+  assertEquals(dub.registro.chamadas, 0);
+});
+
 Deno.test("linha travada - MP diz achou (reembolso em curso ou concluído) ou INDETERMINADO, ou a consulta lança: segue em consulta, nunca falhou", async () => {
   const ok = { data: { transitorios: 3, post_incerto: false, mp_codigo: "insufficient_money_for_refund" } };
   const casos = [
@@ -494,5 +512,135 @@ Deno.test("linha travada - segue em consulta (null) com carimbo, sem diagnóstic
     const dub = consultaDuble({ resultado: "nao_achou" });
     assertEquals(await decidirLinhaTravada(rpcDuble(respostas).rpc, l, dub.consultar), null, nome);
     assertEquals(dub.registro.chamadas, 0, `${nome}: não devia consultar o MP`);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Hardening de redirects (redirect: "manual" + 3xx -> tentar_depois)
+// ---------------------------------------------------------------------------
+
+Deno.test("hardening: interpretarResposta trata 3xx como tentar_depois (nunca falhou terminal) em Payments e Orders", () => {
+  const pedidoPayments = pedidoOrder({ gateway_payment_id: "1234567890" });
+  const pedidoOrders = pedidoOrder();
+  for (const status of [301, 302, 303, 307, 308]) {
+    const rPay = interpretarResposta(status, null, linha(), pedidoPayments);
+    assertEquals(rPay.tipo, "tentar_depois", `Payments HTTP ${status}`);
+    const rOrd = interpretarResposta(status, null, linha(), pedidoOrders);
+    assertEquals(rOrd.tipo, "tentar_depois", `Orders HTTP ${status}`);
+    // Mesmo que um proxy/redirect devolva corpo com código de domínio, 3xx nunca vira falhou terminal.
+    const rOrdComCodigo = interpretarResposta(
+      status,
+      { errors: [{ code: "forbidden" }] },
+      linha(),
+      pedidoOrders,
+    );
+    assertEquals(rOrdComCodigo.tipo, "tentar_depois", `Orders HTTP ${status} com código`);
+  }
+});
+
+Deno.test("hardening: executarEstorno, confirmarPorConsulta e consultarReembolsoDoPedido passam redirect 'manual' e tratam 302 com segurança", async () => {
+  const redirectsVistos: Array<{ rotulo: string; redirect: RequestRedirect | undefined }> = [];
+
+  // 1) POST do estorno recebendo 302 -> tentar_depois + postIncerto, com redirect: "manual"
+  const fPost302: typeof fetch = (_url, init) => {
+    redirectsVistos.push({ rotulo: "post-estorno", redirect: init?.redirect });
+    return Promise.resolve(
+      new Response("", { status: 302, headers: { Location: "https://externo.invalid/roubar" } }),
+    );
+  };
+  const rPost = await executar(fPost302);
+  assertEquals(rPost.tipo, "tentar_depois");
+  assertEquals((diagDe(rPost) as { postIncerto: boolean }).postIncerto, true);
+
+  // 2) confirmarPorConsulta (acionado via 409 order_already_refunded -> GET) passa redirect: "manual" e 302 -> tentar_depois
+  const fConfirmar302: typeof fetch = (_url, init) => {
+    const metodo = (init?.method ?? "GET").toUpperCase();
+    redirectsVistos.push({ rotulo: `confirmar-${metodo}`, redirect: init?.redirect });
+    if (metodo === "POST") {
+      return Promise.resolve(
+        new Response(JSON.stringify({ errors: [{ code: "order_already_refunded" }] }), { status: 409 }),
+      );
+    }
+    return Promise.resolve(
+      new Response("", { status: 302, headers: { Location: "https://externo.invalid/roubar" } }),
+    );
+  };
+  const rConf = await executar(fConfirmar302);
+  assertEquals(rConf.tipo, "tentar_depois");
+
+  // 3) consultarReembolsoDoPedido (GET) passa redirect: "manual" e 302 -> indeterminado
+  const fConsultar302: typeof fetch = (_url, init) => {
+    redirectsVistos.push({ rotulo: "consultar-reembolso", redirect: init?.redirect });
+    return Promise.resolve(
+      new Response("", { status: 302, headers: { Location: "https://externo.invalid/roubar" } }),
+    );
+  };
+  const rCons = await consultarReembolsoDoPedido({
+    buscar: fConsultar302,
+    token: TOKEN,
+    pedido: pedidoOrder(),
+    valor: 50,
+    idsJaReivindicados: [],
+  });
+  assertEquals(rCons.resultado, "indeterminado");
+
+  assertEquals(redirectsVistos.length, 4);
+  for (const item of redirectsVistos) {
+    assertEquals(item.redirect, "manual", `${item.rotulo} sem redirect: "manual"`);
+  }
+});
+
+Deno.test("hardening: 3xx com corpo forjado 'nada_saiu' (insufficient_money_for_refund) carimba postIncerto=true, transitorio=false, mpCodigo=http_3xx e NUNCA vira falhou após 5x", async () => {
+  const corpoForjado = JSON.stringify({ errors: [{ code: "insufficient_money_for_refund" }] });
+  for (
+    const [api, pedido] of [
+      ["Orders", pedidoOrder()],
+      ["Payments", pedidoOrder({ gateway_payment_id: "1234567890" })],
+    ] as const
+  ) {
+    for (const status3xx of [301, 302, 307, 308]) {
+      const f3xxForjado: typeof fetch = () =>
+        Promise.resolve(
+          new Response(corpoForjado, {
+            status: status3xx,
+            headers: { Location: "https://externo.invalid/roubar" },
+          }),
+        );
+      let transitorios = 0;
+      let postIncertoDb = false;
+      const rpcComEstado = (_nome: string, args: Record<string, unknown>) => {
+        if (args.p_post_incerto === true) postIncertoDb = true;
+        if (args.p_transitorio === true) transitorios++;
+        return Promise.resolve({
+          data: {
+            transitorios,
+            post_incerto: postIncertoDb,
+            mp_codigo: args.p_mp_codigo,
+          },
+          error: null,
+        });
+      };
+
+      for (let tentativa = 1; tentativa <= LIMITE_DE_FALHAS_TRANSITORIAS; tentativa++) {
+        const r = await executar(f3xxForjado, {
+          pedido,
+          autorizarAntesDoPost: () => Promise.resolve({ decisao: "autorizado", pedido }),
+        });
+        assertEquals(r.tipo, "tentar_depois", `${api} HTTP ${status3xx} tentativa ${tentativa}`);
+        const d = diagDe(r) as { mpCodigo: string; postIncerto: boolean; transitorio: boolean };
+        assertEquals(d.postIncerto, true, `${api} HTTP ${status3xx}: postIncerto deve ser true`);
+        assertEquals(d.transitorio, false, `${api} HTTP ${status3xx}: transitorio deve ser false`);
+        assertEquals(d.mpCodigo, `http_${status3xx}`, `${api} HTTP ${status3xx}: mpCodigo deve ser http_${status3xx}`);
+
+        const pos = await aplicarDiagnosticoDoPost(rpcComEstado, linha().id, r);
+        assertEquals(
+          pos.tipo,
+          "tentar_depois",
+          `${api} HTTP ${status3xx} tentativa ${tentativa}: 3xx nunca pode virar falhou terminal`,
+        );
+      }
+      assertEquals(transitorios, 0, `${api} HTTP ${status3xx}: contador transitorios não pode subir`);
+      assertEquals(postIncertoDb, true, `${api} HTTP ${status3xx}: banco deve ficar carimbado post_incerto=true`);
+    }
   }
 });

@@ -14,11 +14,21 @@ import { toast } from "sonner";
 // literal do que vivia lá (BusinessHoursEditor memo + wrapper
 // BusinessHoursSection com guarda de admin), contrato inalterado:
 // { onDirtyChange, active } e save próprio silencioso com toast.
+// Meia-noite se escreve "24h" ou "24:00" (hora 24 só sem minutos). Prazo
+// ("em 48h", "em até 24h") não é hora do relógio e fica fora da checagem;
+// "até 25h" sozinho continua sendo hora (o "às 9h até 25h" é horário). O texto
+// chega com os espaços já colapsados (semInvisiveis), por isso um só \s basta.
 function temHorarioImpossivel(texto: string): boolean {
-  for (const [, horas, minutos] of texto.matchAll(
+  const semPrazos = texto.replace(
+    /\bem\s+(?:at[eé]\s)?\d{1,2}(?::\d{2}|h\d{2}|h)\b/gi,
+    " ",
+  );
+  for (const [, horas, minutos] of semPrazos.matchAll(
     /\b(\d{1,2})(?:(?::|h)(\d{2})|h)\b/gi,
   )) {
-    if (Number(horas) > 23 || Number(minutos ?? 0) > 59) return true;
+    const hora = Number(horas);
+    const minuto = Number(minutos ?? 0);
+    if (hora > 24 || (hora === 24 && minuto > 0) || minuto > 59) return true;
   }
   return false;
 }
@@ -39,6 +49,7 @@ const BusinessHoursEditor = memo(function BusinessHoursEditor({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(false);
   const lifecycle = useRef({ mounted: true, active, serial: 0 });
+  const savingSerialRef = useRef<number | null>(null);
   if (lifecycle.current.active && !active) lifecycle.current.serial++;
   lifecycle.current.active = active;
   useEffect(() => {
@@ -74,9 +85,17 @@ const BusinessHoursEditor = memo(function BusinessHoursEditor({
   });
 
   async function save(): Promise<boolean> {
-    if (saving || !active || horarioInvalido) return false;
     const life = lifecycle.current;
+    if (
+      saving ||
+      !active ||
+      horarioInvalido ||
+      savingSerialRef.current === life.serial
+    ) {
+      return false;
+    }
     const serial = ++life.serial;
+    savingSerialRef.current = serial;
     const isCurrent = () =>
       life.mounted && life.active && life.serial === serial;
     setSaving(true);
@@ -99,7 +118,10 @@ const BusinessHoursEditor = memo(function BusinessHoursEditor({
       if (isCurrent()) setError(true);
       return false;
     } finally {
-      if (isCurrent()) setSaving(false);
+      if (isCurrent()) {
+        savingSerialRef.current = null;
+        setSaving(false);
+      }
     }
   }
   return (
@@ -125,6 +147,7 @@ const BusinessHoursEditor = memo(function BusinessHoursEditor({
       {horarioInvalido && (
         <p id="store-business-hours-error" role="alert">
           Confira o horário: a hora vai de 0 a 23 e os minutos, de 00 a 59.
+          Meia-noite se escreve 24h ou 00h.
         </p>
       )}
       {error && (
@@ -137,7 +160,7 @@ const BusinessHoursEditor = memo(function BusinessHoursEditor({
         {!onRegistrarSalvamento && (
           <button
             type="button"
-            disabled={saving || !active || !dirty}
+            disabled={saving || !active || !dirty || horarioInvalido}
             onClick={() => void save()}
             className="min-h-11 rounded-xl bg-foreground px-4 font-black text-background disabled:opacity-40"
           >

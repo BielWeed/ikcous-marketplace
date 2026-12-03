@@ -20,7 +20,8 @@
  *  - código e token nunca aparecem na saída;
  *  - o refresh novo é gravado no cofre ANTES de o access token ser usado, e
  *    uma rodada renova uma vez só;
- *  - o limite de 2 projetos grátis vira mensagem em português (é POR PESSOA);
+ *  - o limite de projetos grátis vira mensagem em português que aponta a organização
+ *    central e o dono (a lojista não tem conta no Supabase);
  *  - banco chama o instalador e só diz SIM com a fila inteira no ledger e a
  *    marca concluída; ficha confere store_config id=1 e gera (sem executar)
  *    o SQL de frota_lojas e a entrada de lojas.json.
@@ -31,6 +32,7 @@
 import { createHmac } from "node:crypto";
 import { open } from "node:fs/promises";
 import { createRequire } from "node:module";
+import { PassThrough } from "node:stream";
 import { fromFileUrl, join } from "https://deno.land/std@0.177.0/path/mod.ts";
 import {
   assert,
@@ -63,6 +65,7 @@ import {
   SQL_DONO_EXISTE,
   SQL_FICHA,
   criarEstadoEmArquivo,
+  criarLeitorDeLinhas,
   decidirTroca,
   executarPasso,
   lerArgumentos,
@@ -1161,7 +1164,7 @@ for (const fatal of ["INIT_FAILED", "REMOVED"]) {
   });
 }
 
-Deno.test("criar-projeto: limite de projetos grátis vira mensagem POR PESSOA em português", async () => {
+Deno.test("criar-projeto: limite de projetos grátis aponta a organização central e o dono, nunca a lojista", async () => {
   const amb = await ambiente({
     apiOpcoes: {
       postProjeto: () =>
@@ -1174,9 +1177,20 @@ Deno.test("criar-projeto: limite de projetos grátis vira mensagem POR PESSOA em
   await conectar(amb);
   const r = await executarPasso(pedido("criar-projeto"), amb.deps);
   assertEquals(r.veredito, "NÃO");
-  assertStringIncludes(r.mensagem, "POR PESSOA");
-  assertStringIncludes(r.mensagem, "pausar");
+  assertStringIncludes(r.mensagem, "organização central");
+  assertStringIncludes(r.mensagem, "o dono");
   assert(!r.mensagem.includes("fulana"), "não ecoa o nome da conta");
+  for (const velho of [
+    "POR PESSOA",
+    "pausar",
+    "outro e-mail",
+    "conta da lojista",
+  ]) {
+    assert(
+      !r.mensagem.includes(velho),
+      `ainda diz o texto do modelo antigo: ${velho}`,
+    );
+  }
 });
 
 Deno.test("criar-projeto (lote 566): HTTP 402 aponta a organização CENTRAL e o dono, nunca a lojista (que não tem conta no Supabase)", async () => {
@@ -2022,6 +2036,23 @@ Deno.test("abrir e receber --loja x respondem NÃO mandando usar autorizar, sem 
   }
 });
 
+// O passoAbrir nunca roda (o despachante recusa `abrir` acima) e não é
+// exportado, então o texto que ele imprime só se confere na fonte. O modelo
+// central: a lojista NÃO tem conta no Supabase e a org "IKCOUS Lojas" é paga
+// pelo dono; o limite de "2 projetos ativos por pessoa" era da conta dela.
+Deno.test("passosDaLojista (abrir, código morto): o texto não manda a lojista criar conta no Supabase nem fala de 2 projetos por pessoa", () => {
+  const fonte = lerDoDisco("scripts/frota/nova-loja.mjs");
+  const inicio = fonte.indexOf("function passosDaLojista(");
+  const fim = fonte.indexOf("async function passoAbrir(");
+  assert(inicio > 0 && fim > inicio, "não achei passosDaLojista na fonte");
+  const texto = fonte.slice(inicio, fim);
+  assert(!/crie a sua conta/i.test(texto), texto);
+  assert(!/POR PESSOA/i.test(texto), texto);
+  assert(!/administradora da loja/i.test(texto), texto);
+  assertStringIncludes(texto, "NÃO tem conta no Supabase");
+  assertStringIncludes(texto, "paga pelo dono");
+});
+
 // ─── A6: todo passo de loja usa o token da org ──────────────────────────────
 
 Deno.test("A6: o passo de loja renova pelo cofre da ORG e nunca pelo da loja", async () => {
@@ -2721,7 +2752,7 @@ Deno.test("primeira-admin: INCERTO do B3 é repassado SEM mandar 'rodar sem --ap
 
 // ─── C2: cadastro, marca e chave-do-plano esperam o portão OAuth ────────────
 
-Deno.test("cadastro: recusa NÃO 'trava a publicação de todas as lojas', com e sem --aplicar, sem rede, trava nem estado", async () => {
+Deno.test("cadastro: recusa NÃO dizendo que ainda não está ligado e mandando pelo cadastro-da-loja.mjs, com e sem --aplicar, sem rede, trava nem estado", async () => {
   assert(PASSOS.includes("cadastro"));
   assertEquals(
     lerArgumentos(["cadastro", "--loja", SLUG, "--aplicar"]).passo,
@@ -2733,10 +2764,15 @@ Deno.test("cadastro: recusa NÃO 'trava a publicação de todas as lojas', com e
   for (const aplicar of [true, false]) {
     const r = await executarPasso(pedido("cadastro", { aplicar }), amb.deps);
     assertEquals(r.veredito, "NÃO");
-    assertStringIncludes(
-      r.mensagem,
-      "cadastrar a loja agora trava a publicação de todas as lojas: aguarda o portão ler loja OAuth (CACA-PORTAO-LE-LOJA-NOVA)",
-    );
+    // o modelo de 02/12: a loja nasce EM PREPARO, fora do portão, então o
+    // cadastro não "trava a publicação das outras lojas"; o passo só não está
+    // ligado neste comando e sai pelo script avulso
+    assertStringIncludes(r.mensagem, "ainda não está ligado");
+    assertStringIncludes(r.mensagem, "scripts/frota/cadastro-da-loja.mjs");
+    assertStringIncludes(r.mensagem, "EM PREPARO");
+    assertStringIncludes(r.mensagem, "Nada foi feito.");
+    assert(!/trava a publica/i.test(r.mensagem), r.mensagem);
+    assert(!/portão ler loja/i.test(r.mensagem), r.mensagem);
   }
   assertEquals(amb.api.chamadas.length, n);
   assertEquals(await lerArquivoDeEstado(amb.pasta), estadoAntes);
@@ -2754,6 +2790,8 @@ Deno.test("marca e chave-do-plano: pendentes (NÃO) com o motivo, sem rede nem e
   assertEquals(marca.veredito, "NÃO");
   assertStringIncludes(marca.mensagem, "pendente");
   assertStringIncludes(marca.mensagem, "chave de serviço");
+  // o cadastro já não "aguarda o portão": a marca não pode repetir a frase velha
+  assert(!/aguarda o portão/i.test(marca.mensagem), marca.mensagem);
   const chave = await executarPasso(pedido("chave-do-plano"), amb.deps);
   assertEquals(chave.veredito, "NÃO");
   assertStringIncludes(chave.mensagem, "pendente");
@@ -3494,6 +3532,40 @@ Deno.test("definir-dono: NUNCA nos alvos legados (loja, sandbox e toda chave `le
   assertEquals(escritasDoDono(nova), 1);
 });
 
+Deno.test("definir-dono: legado sem banco SIM no caderninho (prova do cadastro) = NÃO sem chamadas ao banco legado", async () => {
+  const REF_QUALQUER = "refdeumprojetoaaaaaa";
+  const amb = await ambiente();
+  await conectar(amb);
+  await amb.deps.estado.gravar("legado-novo", {
+    versao: 1,
+    slug: "legado-novo",
+    passos: {
+      "criar-projeto": { veredito: "SIM", ref: REF_QUALQUER, org: ORG },
+    },
+  });
+  amb.deps.lojasBrutas = () => ({
+    lojas: {
+      ...structuredClone(LOJAS_BRUTAS.lojas),
+      "legado-novo": {
+        ref: REF_QUALQUER,
+        classe: "legado",
+        apelido: "Legado",
+        segredoDoToken: "SUPABASE_ACCESS_TOKEN",
+      },
+    },
+  });
+  const n = amb.api.chamadas.length;
+  const r = await executarPasso(
+    { passo: "definir-dono", slug: "legado-novo", aplicar: true },
+    amb.deps,
+  );
+  assertEquals(r.veredito, "NÃO", r.mensagem);
+  assertStringIncludes(r.mensagem, "nunca");
+  assertStringIncludes(r.mensagem, "legado");
+  assertEquals(amb.api.chamadas.length, n, "falou com o alvo legado");
+  assertEquals(escritasDoDono(amb), 0);
+});
+
 Deno.test("definir-dono: só em loja aberta pelo nova-loja (sem estado local = NÃO sem rede); lojas.json ilegível = INCERTO sem rede", async () => {
   const amb = await ambiente();
   const r = await executarPasso(pedido("definir-dono"), amb.deps);
@@ -3508,6 +3580,225 @@ Deno.test("definir-dono: só em loja aberta pelo nova-loja (sem estado local = N
   assertEquals(r2.veredito, "INCERTO", r2.mensagem);
   assertEquals(comLoja.api.chamadas.length, n);
   assertEquals(escritasDoDono(comLoja), 0);
+});
+
+// ─── a dona sem o caderninho do PC (02/12/2026) ─────────────────────────────
+// O estado local (o "caderninho") só existe no PC do dono. Sem o `banco` SIM
+// dele, a loja que JÁ está no cadastro da frota com o MESMO projeto pode provar
+// o banco pelo próprio banco (marca de instalação concluída + ledger não
+// vazio, lidos só-leitura pelo mesmo acesso da org). Tudo que não prova = recusa.
+
+const REF_OUTRO_PROJETO = "refdeoutroprojetoaaa";
+
+/** A loja como fica num PC novo: o caderninho só tem o criar-projeto (que o
+ * comando reconstrói achando o projeto pelo nome); o banco já está instalado e
+ * a loja já está no cadastro da frota. `lojas` troca o cadastro. */
+async function numPcSemOCaderninho(amb, lojas = LOJAS_COM_A_NOVA) {
+  const e = JSON.parse(await lerArquivoDeEstado(amb.pasta));
+  await amb.deps.estado.gravar(SLUG, {
+    versao: 1,
+    slug: SLUG,
+    passos: { "criar-projeto": e.passos["criar-projeto"] },
+  });
+  amb.deps.lojasBrutas = () => structuredClone(lojas);
+  return amb;
+}
+
+const leiturasDoEstadoDoBanco = (amb) =>
+  amb.api.banco.consultas.filter((q) => q === SQL_ESTADO).length;
+
+const lojasComARefDaNova = (ref) => {
+  const l = structuredClone(LOJAS_COM_A_NOVA);
+  Reflect.set(Reflect.get(l.lojas, SLUG), "ref", ref);
+  return l;
+};
+
+Deno.test("dona sem o caderninho: loja no cadastro com o MESMO ref e banco instalado (marca concluída + ledger) = definir-dono SIM, prova lida só-leitura pelo acesso da org, o caderninho NÃO ganha banco SIM", async () => {
+  const amb = await numPcSemOCaderninho(await ateADona());
+  const n = amb.api.chamadas.length;
+  const tokens = tokenPosts(amb);
+  const lidosAntes = leiturasDoEstadoDoBanco(amb);
+  const r = await executarPasso(pedido("definir-dono"), amb.deps);
+  assertEquals(r.veredito, "SIM", r.mensagem);
+  assertEquals(escritasDoDono(amb), 1);
+  // a prova foi lida do banco, antes da escrita, e só uma vez
+  assertEquals(leiturasDoEstadoDoBanco(amb) - lidosAntes, 1);
+  assertEquals(
+    consultasDesde(amb, n).filter((c) => c.somenteLeitura !== true).length,
+    1,
+    "só a transação do dono escreve; a prova e as leituras são só-leitura",
+  );
+  const q = amb.api.banco.consultas;
+  assert(
+    q.lastIndexOf(SQL_ESTADO) < q.indexOf(SQL_DEFINIR_DONO),
+    "a prova vem ANTES da escrita",
+  );
+  // o MESMO acesso da org: nenhuma renovação a mais por causa da prova
+  assertEquals(tokenPosts(amb) - tokens, 1);
+  // a prova não vira SIM no caderninho (os outros passos seguem exigindo o seu)
+  const e = JSON.parse(await lerArquivoDeEstado(amb.pasta));
+  assertEquals(e.passos.banco, undefined, "gravou banco no caderninho");
+});
+
+Deno.test("dona sem o caderninho: o caderninho que existe continua valendo — banco SIM local não lê o banco para provar nada", async () => {
+  const amb = await ateADona();
+  amb.deps.lojasBrutas = () => structuredClone(LOJAS_COM_A_NOVA);
+  const lidosAntes = leiturasDoEstadoDoBanco(amb);
+  const r = await executarPasso(pedido("definir-dono"), amb.deps);
+  assertEquals(r.veredito, "SIM", r.mensagem);
+  assertEquals(leiturasDoEstadoDoBanco(amb), lidosAntes, "leu a prova à toa");
+});
+
+Deno.test("dona sem o caderninho: ref do estado DIFERENTE do que o cadastro registra para a loja = NÃO sem rede e sem escrita (estado adulterado não vira dona)", async () => {
+  for (const [doEstado, doCadastro] of [
+    [REF, REF_OUTRO_PROJETO], // o cadastro aponta outro projeto
+    [REF_OUTRO_PROJETO, REF], // o estado (adulterado) aponta outro projeto
+    [REF_SAVY, REF], // o estado aponta o projeto da Savy
+    [REF_SAVY, REF_SAVY], // estado e cadastro apontam o projeto da Savy
+  ]) {
+    const amb = await numPcSemOCaderninho(
+      await ateADona(),
+      lojasComARefDaNova(doCadastro),
+    );
+    await amb.deps.estado.gravar(SLUG, {
+      versao: 1,
+      slug: SLUG,
+      passos: { "criar-projeto": { veredito: "SIM", ref: doEstado, org: ORG } },
+    });
+    for (const passo of ["definir-dono", "trocar-dono", "criar-dona"]) {
+      for (const aplicar of [true, false]) {
+        const n = amb.api.chamadas.length;
+        const r = await executarPasso(pedido(passo, { aplicar }), amb.deps);
+        assertEquals(r.veredito, "NÃO", `${passo} ${r.mensagem}`);
+        assertEquals(amb.api.chamadas.length, n, `${passo}: foi à rede`);
+      }
+    }
+    assertEquals(escritasDoDono(amb), 0, "escreveu");
+  }
+  // o texto diz o motivo
+  const amb = await numPcSemOCaderninho(
+    await ateADona(),
+    lojasComARefDaNova(REF_OUTRO_PROJETO),
+  );
+  const r = await executarPasso(pedido("definir-dono"), amb.deps);
+  assertStringIncludes(r.mensagem, "cadastro");
+  assertStringIncludes(r.mensagem, REF_OUTRO_PROJETO);
+});
+
+Deno.test("dona sem o caderninho: banco ilegível (leitura cai, resposta fora do formato) = INCERTO e nada escrito — nunca assume SIM", async () => {
+  // a leitura do estado cai
+  const cai = await numPcSemOCaderninho(await ateADona());
+  cai.api.banco.falharEstadoNa = cai.api.banco.leiturasDoEstado + 1;
+  const r = await executarPasso(pedido("definir-dono"), cai.deps);
+  assertEquals(r.veredito, "INCERTO", r.mensagem);
+  assertEquals(escritasDoDono(cai), 0, "escreveu");
+  // a resposta do ledger vem fora do formato
+  const torta = await numPcSemOCaderninho(await ateADona());
+  const responder = torta.api.banco.responder;
+  torta.api.banco.responder = (sql) =>
+    sql === SQL_LEDGER ? [{ version: 20260101000000 }] : responder(sql);
+  const r2 = await executarPasso(pedido("definir-dono"), torta.deps);
+  assertEquals(r2.veredito, "INCERTO", r2.mensagem);
+  assertEquals(escritasDoDono(torta), 0);
+  // sem a org conectada (sem acesso) a prova não existe: INCERTO, não SIM
+  const sem = await numPcSemOCaderninho(await ateADona());
+  sem.deps.cofre.ler = async () => null;
+  const r3 = await executarPasso(pedido("definir-dono"), sem.deps);
+  assert(r3.veredito !== "SIM", r3.mensagem);
+  assertEquals(escritasDoDono(sem), 0);
+});
+
+Deno.test("dona sem o caderninho: banco NÃO instalado (marca em curso ou ausente, ledger vazio, public vazio) = NÃO, nada escrito", async () => {
+  const quebras = {
+    "marca em curso": (b) => {
+      b.marcaInstalacao = "em_curso";
+    },
+    "sem marca": (b) => {
+      b.marcaInstalacao = null;
+    },
+    "ledger vazio": (b) => {
+      b.ledger = new Set();
+    },
+    "public vazio": (b) => {
+      b.tabelas = 0;
+    },
+  };
+  for (const [nome, quebrar] of Object.entries(quebras)) {
+    const amb = await numPcSemOCaderninho(await ateADona());
+    quebrar(amb.api.banco);
+    const r = await executarPasso(pedido("definir-dono"), amb.deps);
+    assertEquals(r.veredito, "NÃO", `${nome}: ${r.mensagem}`);
+    assertEquals(escritasDoDono(amb), 0, `${nome}: escreveu`);
+  }
+});
+
+Deno.test("dona sem o caderninho: loja FORA do cadastro (ou cadastro ilegível) exige o caderninho como antes — NÃO sem rede", async () => {
+  const fora = await numPcSemOCaderninho(
+    await ateADona(),
+    structuredClone(LOJAS_BRUTAS),
+  );
+  for (const [amb, nome] of [
+    [fora, "fora do cadastro"],
+    [
+      await numPcSemOCaderninho(await ateADona(), {
+        lojas: structuredClone(LOJAS_BRUTAS.lojas),
+      }),
+      "outro cadastro",
+    ],
+  ]) {
+    for (const aplicar of [true, false]) {
+      const n = amb.api.chamadas.length;
+      const r = await executarPasso(
+        pedido("definir-dono", { aplicar }),
+        amb.deps,
+      );
+      assertEquals(r.veredito, "NÃO", `${nome}: ${r.mensagem}`);
+      assertStringIncludes(r.mensagem, "rode banco --aplicar");
+      assertEquals(amb.api.chamadas.length, n, `${nome}: foi à rede`);
+    }
+    assertEquals(escritasDoDono(amb), 0, `${nome}: escreveu`);
+  }
+  const ilegivel = await numPcSemOCaderninho(await ateADona());
+  ilegivel.deps.lojasBrutas = () => {
+    throw new Error("disco");
+  };
+  const n = ilegivel.api.chamadas.length;
+  const r = await executarPasso(pedido("definir-dono"), ilegivel.deps);
+  assert(r.veredito !== "SIM", r.mensagem);
+  assertEquals(ilegivel.api.chamadas.length, n);
+});
+
+Deno.test("dona sem o caderninho: o ensaio (sem --aplicar) confere o cadastro e o ref sem rede e avisa que a prova do banco será lida", async () => {
+  for (const passo of ["definir-dono", "trocar-dono", "criar-dona"]) {
+    const amb = await numPcSemOCaderninho(await ateADona());
+    const n = amb.api.chamadas.length;
+    const r = await executarPasso(pedido(passo, { aplicar: false }), amb.deps);
+    assertEquals(r.veredito, "INCERTO", `${passo}: ${r.mensagem}`);
+    assertStringIncludes(r.mensagem, "ENSAIO");
+    assertStringIncludes(r.mensagem, "marca de instalação concluída");
+    assertEquals(amb.api.chamadas.length, n, `${passo}: ensaio foi à rede`);
+  }
+});
+
+Deno.test("dona sem o caderninho: trocar-dono e criar-dona aceitam a mesma prova (uma renovação só, só leitura antes de qualquer escrita)", async () => {
+  // trocar-dono de ponta a ponta, sem o banco SIM no caderninho
+  const amb = await ateATroca();
+  await numPcSemOCaderninho(amb);
+  const n = amb.api.chamadas.length;
+  const tokens = tokenPosts(amb);
+  const lidosAntes = leiturasDoEstadoDoBanco(amb);
+  amb.entradas.push(EMAIL_NOVA, SLUG, LETRAS_DA_DONA);
+  const r = await trocar(amb);
+  assertEquals(r.veredito, "SIM", r.mensagem);
+  assertEquals(leiturasDoEstadoDoBanco(amb) - lidosAntes, 1);
+  assertEquals(tokenPosts(amb) - tokens, 1, "renovou o acesso mais de uma vez");
+  assertEquals(consultasDesde(amb, n)[0].somenteLeitura, true);
+  // criar-dona: passa da guarda (a prova foi lida) e só então pede o e-mail
+  const outra = await numPcSemOCaderninho(await ateADona());
+  const lidos = leiturasDoEstadoDoBanco(outra);
+  const c = await executarPasso(pedido("criar-dona"), outra.deps);
+  assertEquals(leiturasDoEstadoDoBanco(outra) - lidos, 1);
+  assert(!c.mensagem.includes("rode banco"), c.mensagem);
 });
 
 // ─── conferir ───────────────────────────────────────────────────────────────
@@ -5979,4 +6270,241 @@ Deno.test("endereco: o REPETIR_O_ENDERECO diz a verdade (não promete SIM sem re
   assertStringIncludes(r.mensagem, "NÃO desfaz uma reserva de rodada anterior");
   assertStringIncludes(r.mensagem, "já acordou");
   assert(!r.mensagem.includes("é seguro"), r.mensagem);
+});
+
+// ─── leitor de linhas da entrada (pipe multi-linha + saída limpa com stdin aberto)
+
+async function rodarFilhoNodeComStdinAberto(
+  script,
+  bytesNoStdin,
+  prazoMs = 5000,
+) {
+  const filho = new Deno.Command("node", {
+    args: ["--input-type=module", "-e", script],
+    stdin: "piped",
+    stdout: "piped",
+    stderr: "piped",
+  }).spawn();
+  const writer = filho.stdin.getWriter();
+  await writer.write(new TextEncoder().encode(bytesNoStdin));
+  // Mantém stdin ABERTO de propósito (sem close/end) até o filho terminar.
+  let expirou = false;
+  let timer;
+  const saida = await Promise.race([
+    filho.output(),
+    new Promise((resolve) => {
+      timer = setTimeout(() => {
+        expirou = true;
+        try {
+          filho.kill();
+        } catch {
+          // processo já encerrou
+        }
+        resolve(null);
+      }, prazoMs);
+    }),
+  ]);
+  clearTimeout(timer);
+  try {
+    await writer.close();
+  } catch {
+    // o filho já saiu ou fechou o pipe
+  }
+  if (expirou || saida === null) {
+    return { expirou: true, code: -1, stdout: "", stderr: "" };
+  }
+  const dec = new TextDecoder();
+  return {
+    expirou: false,
+    code: saida.code,
+    stdout: dec.decode(saida.stdout),
+    stderr: dec.decode(saida.stderr),
+  };
+}
+
+Deno.test("executarPasso (node real): criar-dona sem deps.lerEntrada lê 2 linhas num único chunk de pipe (com vazia no meio) e sai code 0 mesmo com stdin aberto", async () => {
+  const urlNovaLoja = new URL("../scripts/frota/nova-loja.mjs", import.meta.url)
+    .href;
+  const urlCofre = new URL("../scripts/frota/cofre-local.mjs", import.meta.url)
+    .href;
+  const script = `
+    import { executarPasso } from ${JSON.stringify(urlNovaLoja)};
+    import { criarCofreMemoria } from ${JSON.stringify(urlCofre)};
+    const estado = {
+      ler: async () => ({
+        passos: {
+          "criar-projeto": { veredito: "SIM", ref: "refdalojanovaaaaaaaa" },
+          banco: { veredito: "SIM" },
+        },
+      }),
+      gravar: async () => {},
+      travar: async () => async () => {},
+    };
+    const r = await executarPasso(
+      { passo: "criar-dona", slug: "loja-nova", aplicar: true },
+      {
+        cofre: criarCofreMemoria(),
+        cofreDoBanco: criarCofreMemoria(),
+        estado,
+        lojasBrutas: () => (${JSON.stringify(LOJAS_BRUTAS)}),
+        canaisBrutos: () => ({
+          canais: {
+            ${JSON.stringify(REF_IKCOUS)}: { nome: "IKCOUS" },
+            ${JSON.stringify(REF_SAVY)}: { nome: "Savy" },
+          },
+        }),
+        politica: () => ({
+          lojasQueNuncaDormem: [
+            { ref: ${JSON.stringify(REF_IKCOUS)}, nome: "IKCOUS" },
+            { ref: ${JSON.stringify(REF_SAVY)}, nome: "Savy" },
+          ],
+        }),
+        telaDoDono: { interativa: true, escrever: () => {} },
+        fetch: async () => new Response("{}", { status: 200 }),
+        saida: { out: () => {}, err: () => {} },
+      },
+    );
+    process.stdout.write(JSON.stringify(r));
+  `;
+  const res = await rodarFilhoNodeComStdinAberto(
+    script,
+    "primeira.dona@exemplo.test\n\n   \nsegunda.dona@exemplo.test\n",
+  );
+  assert(
+    !res.expirou,
+    `filho node ficou pendurado com stdin aberto: ${res.stderr}`,
+  );
+  assertEquals(res.code, 0, res.stderr);
+  const r = JSON.parse(res.stdout);
+  assertEquals(r.veredito, "NÃO", r.mensagem);
+  assertStringIncludes(r.mensagem, "não são iguais");
+});
+
+Deno.test("criarLeitorDeLinhas: 3 leituras sequenciais em pipe num único chunk (com linhas vazias no meio), EOF precoce e fábrica preguiçosa", async () => {
+  // 1) 3 leituras sequenciais num único chunk, com linhas vazias/espaços e CRLF
+  const pipe = new PassThrough();
+  const ecoEscrito = [];
+  const eco = { write: (texto) => ecoEscrito.push(texto) };
+  const leitor = criarLeitorDeLinhas(pipe, eco);
+  pipe.end("primeira\n\n   \nsegunda\r\nterceira\n");
+
+  assertEquals(await leitor.ler("P1: "), "primeira");
+  assertEquals(await leitor.ler("P2: "), "segunda");
+  assertEquals(await leitor.ler("P3: "), "terceira");
+  assertEquals(await leitor.ler("P4: "), "");
+  assertEquals(ecoEscrito, ["P1: ", "P2: ", "P3: ", "P4: "]);
+  leitor.fechar();
+  leitor.fechar();
+
+  // 2) EOF precoce: menos linhas que o pedido devolve "" sem lançar
+  const pipeCurto = new PassThrough();
+  const leitorCurto = criarLeitorDeLinhas(pipeCurto, { write: () => {} });
+  pipeCurto.end("\n  \nsomente-uma\n");
+  assertEquals(await leitorCurto.ler("A: "), "somente-uma");
+  assertEquals(await leitorCurto.ler("B: "), "");
+  assertEquals(await leitorCurto.ler("C: "), "");
+  leitorCurto.fechar();
+
+  // 3) Preguiçosa: fechar() sem nunca chamar ler() não toca a entrada nem o eco
+  let tocouEntrada = false;
+  let tocouEco = false;
+  const entradaFalsa = {
+    ref: () => {
+      tocouEntrada = true;
+    },
+    pause: () => {
+      tocouEntrada = true;
+    },
+    unref: () => {
+      tocouEntrada = true;
+    },
+  };
+  const leitorOcioso = criarLeitorDeLinhas(entradaFalsa, {
+    write: () => {
+      tocouEco = true;
+    },
+  });
+  leitorOcioso.fechar();
+  assertEquals(tocouEntrada, false);
+  assertEquals(tocouEco, false);
+});
+
+Deno.test("criarLeitorDeLinhas (node real): 3 leituras sequenciais num único chunk com stdin mantido aberto sai code 0 após fechar()", async () => {
+  const urlNovaLoja = new URL("../scripts/frota/nova-loja.mjs", import.meta.url)
+    .href;
+  const script = `
+    import { criarLeitorDeLinhas } from ${JSON.stringify(urlNovaLoja)};
+    const leitor = criarLeitorDeLinhas();
+    const lidas = [
+      await leitor.ler("L1: "),
+      await leitor.ler("L2: "),
+      await leitor.ler("L3: "),
+    ];
+    leitor.fechar();
+    process.stdout.write(JSON.stringify(lidas));
+  `;
+  const res = await rodarFilhoNodeComStdinAberto(
+    script,
+    "linha-um\n\nlinha-dois\r\n   \nlinha-tres\n",
+  );
+  assert(
+    !res.expirou,
+    `filho node ficou pendurado após fechar(): ${res.stderr}`,
+  );
+  assertEquals(res.code, 0, res.stderr);
+  assertEquals(JSON.parse(res.stdout), [
+    "linha-um",
+    "linha-dois",
+    "linha-tres",
+  ]);
+  assertStringIncludes(res.stderr, "L1: L2: L3: ");
+});
+
+Deno.test("executarPasso (node real): exceção após leitura fecha o leitor no finally e sai code 0 mesmo com stdin aberto", async () => {
+  const urlNovaLoja = new URL("../scripts/frota/nova-loja.mjs", import.meta.url)
+    .href;
+  const script = `
+    import { executarPasso } from ${JSON.stringify(urlNovaLoja)};
+    const cofreQueFalha = {
+      ler: async () => null,
+      gravar: async () => {
+        throw new Error("falha simulada no cofre");
+      },
+      apagar: async () => {},
+      travar: async () => async () => {},
+    };
+    const estado = {
+      ler: async () => null,
+      gravar: async () => {},
+      travar: async () => async () => {},
+    };
+    const r = await executarPasso(
+      {
+        passo: "autorizar",
+        aplicar: true,
+        clientId: "b5f97263-0000-4000-8000-000000000000",
+        redirect: "https://gestao.exemplo.test/autorizado",
+      },
+      {
+        cofre: cofreQueFalha,
+        cofreDoBanco: cofreQueFalha,
+        estado,
+        saida: { out: () => {}, err: () => {} },
+      },
+    );
+    process.stdout.write(JSON.stringify(r));
+  `;
+  const res = await rodarFilhoNodeComStdinAberto(
+    script,
+    "sba_segredo_inventado_para_teste_123\n",
+  );
+  assert(
+    !res.expirou,
+    `filho node ficou pendurado após exceção: ${res.stderr}`,
+  );
+  assertEquals(res.code, 0, res.stderr);
+  assertStringIncludes(res.stderr, "client_secret");
+  const r = JSON.parse(res.stdout);
+  assertEquals(r.veredito, "INCERTO", r.mensagem);
+  assertStringIncludes(r.mensagem, "o cofre não gravou");
 });

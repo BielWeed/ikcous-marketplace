@@ -80,6 +80,14 @@ export const ORCAMENTO_DO_ENVIO_MS = 10_000;
 // e-mail ja usa "×" e "·", entao nao ha problema de codificacao a evitar.
 const AVISO_DA_RETIRADA = "Para informações sobre a retirada, consulte seu pedido ou fale com a loja.";
 
+// A visitante (sem conta) fora do pagamento online tem o pedido CANCELADO pelo
+// banco em 72 h se a loja nao o aceitar (`expirar_pedidos_vencidos`, migration
+// 20261681000000). A frase e' a MESMA da tela "Pedido recebido!"
+// (`src/lib/aviso-de-aceite-da-visitante.ts`; `comprovante_test.ts` as compara).
+// So diz o que o banco faz: nao promete devolucao (nada foi cobrado) nem aviso.
+const AVISO_DE_ACEITE_DA_VISITANTE =
+  "A loja tem até 3 dias para aceitar o pedido; sem aceite, ele é cancelado.";
+
 // Sinal de menos TIPOGRAFICO (U+2212), nao hifen: some do olho quando o
 // cliente de e-mail quebra a linha, e o hifen colado em "R$" parece traco de
 // separacao. Escrito por escape para o fonte nao carregar o caractere cru.
@@ -112,6 +120,32 @@ export function emailDoCliente(
   ).trim();
   if (doPedido) return doPedido;
   return String(emailDaConta ?? "").trim();
+}
+
+const PARTE_DE_DESTINATARIO = /^[^\s@<>,;"\\:()[\]]+$/;
+
+/**
+ * Aceita apenas UM endereço de destinatário simples (sem lista por vírgula,
+ * sem formato `"Nome <a@b>"`, sem aspas/barra invertida, sem caractere de
+ * controle e dentro do teto de 254 caracteres do RFC 5321). Evita gastar a
+ * reserva única do comprovante ou passar listas/cabeçalhos ao SMTP.
+ */
+export function ehDestinatarioUnicoValido(email: string): boolean {
+  if (typeof email !== "string" || email.length === 0 || email.length > 254) {
+    return false;
+  }
+  for (let i = 0; i < email.length; i++) {
+    const codigo = email.charCodeAt(i);
+    if (codigo < 32 || codigo === 127) return false;
+  }
+  const partes = email.split("@");
+  if (partes.length !== 2) return false;
+  const [local, dominio] = partes;
+  if (!PARTE_DE_DESTINATARIO.test(local) || !PARTE_DE_DESTINATARIO.test(dominio)) {
+    return false;
+  }
+  const rotulos = dominio.split(".");
+  return rotulos.length >= 2 && rotulos.every((rotulo) => rotulo.length > 0);
 }
 
 /**
@@ -341,6 +375,13 @@ export function htmlDoPedido(dados: {
         ? "Recebemos seu pedido e ele está aguardando a confirmação do pagamento. Assim que o pagamento for confirmado, ele entra na fila de separação."
         : "Recebemos seu pedido. Guarde este e-mail: ele é o resumo do que você comprou.";
 
+  // Mesmo filtro do 2o laco de `expirar_pedidos_vencidos`: visitante (user_id
+  // NULL), fora do online, ainda "pending" e sem pagamento marcado. Estrito de
+  // proposito: dado ausente (`undefined`) nao promete cancelamento a ninguem.
+  const venceSemAceite = canal !== "presencial" && !aguardandoPagamento &&
+    pedido?.user_id === null && pedido?.status === "pending" &&
+    pedido?.payment_method !== "online" && pedido?.payment_status == null;
+
   const bloco = (rotulo: string, conteudo: string, recebe = ""): string =>
     conteudo || recebe
       ? `
@@ -365,7 +406,14 @@ export function htmlDoPedido(dados: {
       ${loja ? `<p style="margin: 0 0 20px; font-size: 18px; font-weight: 800;">${escaparHtml(loja)}</p>` : ""}
       <p style="margin: 0 0 24px; font-size: 14px; line-height: 20px; color: #3f3f46;">
         ${escaparHtml(abertura)}
-      </p>
+      </p>${
+        venceSemAceite
+          ? `
+      <p style="margin: 0 0 24px; font-size: 14px; line-height: 20px; color: #3f3f46;">
+        ${escaparHtml(AVISO_DE_ACEITE_DA_VISITANTE)}
+      </p>`
+          : ""
+      }
 
       <table style="width: 100%; border-collapse: collapse; margin-bottom: 16px;">
         ${linhasDosItens(itens)}
@@ -617,10 +665,12 @@ export async function enviarComprovantePedido(args: {
     return { ok: false, motivo: "pagamento_nao_confirmado" };
   }
 
-  // O e-mail da conta so' e' consultado quando o pedido nao traz um. Uma
+  // O e-mail da conta so' e' consultado quando o pedido nao traz um valido. Uma
   // chamada de admin a menos no caminho do convidado, que e a maioria.
+  const emailDoPedido = emailDoCliente(pedido);
+  const emailDoPedidoValido = ehDestinatarioUnicoValido(emailDoPedido);
   let emailDaConta: string | null = null;
-  if (!emailDoCliente(pedido) && pedido.user_id) {
+  if (!emailDoPedidoValido && pedido.user_id) {
     const conta = await lerEmailDaConta(supabase, String(pedido.user_id));
     // Falha de LEITURA não é "sem e-mail": o e-mail existe, só não foi lido. Para
     // ANTES de reservar — a reserva fica livre para o reenvio — e o log não
@@ -629,11 +679,13 @@ export async function enviarComprovantePedido(args: {
     emailDaConta = conta.email;
   }
 
-  const destinatario = emailDoCliente(pedido, emailDaConta);
-  if (!destinatario) {
-    // Pedido sem e-mail nenhum e caso real: o checkout de convidado nao
-    // exige e-mail. Nao ha falha aqui, so' nao ha para onde mandar — e a
-    // reserva NAO e' gasta, para o dia em que o dado aparecer.
+  const destinatario = emailDoPedidoValido
+    ? emailDoPedido
+    : String(emailDaConta ?? "").trim();
+  if (!ehDestinatarioUnicoValido(destinatario)) {
+    // Pedido sem e-mail valido e caso real: o checkout de convidado nao
+    // exige e-mail, e dado corrompido nao pode gastar a reserva unica nem ir
+    // cru para o log ou SMTP.
     console.warn(
       `comprovante: ${numeroDoPedido(String(pedido.id))} sem e-mail de cliente`,
     );

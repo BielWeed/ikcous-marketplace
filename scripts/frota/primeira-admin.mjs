@@ -52,7 +52,15 @@ import { criarCofreDpapi } from "./cofre-local.mjs";
 import { ErroDaGestao, criarClienteGestao } from "./supabase-gestao.mjs";
 
 const require = createRequire(import.meta.url);
-const { RE_PROJETO, RE_REF } = require("./lojas.cjs");
+const {
+  RE_PROJETO,
+  RE_REF,
+  RE_SEGREDO,
+  SEGREDO_LEGADO,
+  carregarLojas,
+  lojaDoProjeto,
+} = require("./lojas.cjs");
+const { SEGREDOS_PROPRIOS, carregarOrgCentral } = require("./org-central.cjs");
 
 const USO =
   'uso: Read-Host "e-mail" | node scripts/frota/primeira-admin.mjs --projeto <ref> --loja <slug> [--aplicar]  (o e-mail entra SÓ pelo stdin)';
@@ -62,6 +70,140 @@ export class ErroDaPrimeiraAdmin extends Error {
     super(mensagem);
     this.name = "ErroDaPrimeiraAdmin";
   }
+}
+
+export class AlvoProtegido extends ErroDaPrimeiraAdmin {
+  constructor(mensagem) {
+    super(mensagem);
+    this.name = "AlvoProtegido";
+  }
+}
+
+class ErroDeContrato extends ErroDaPrimeiraAdmin {
+  constructor(mensagem) {
+    super(mensagem);
+    this.name = "ErroDeContrato";
+  }
+}
+
+const objeto = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+
+/**
+ * Resolve a chave do cofre local de forma determinística pelo contrato (sem
+ * fallback silencioso) e recusa ANTES de abrir o cofre qualquer projeto ou loja
+ * protegida (IKCOUS/Savy) ou legado. Falha fechada se lojas.json ou
+ * org-central.json estiver ausente ou inválido.
+ */
+export async function resolverChaveDoCofre({
+  projeto,
+  loja,
+  cadastro,
+  orgCentral,
+} = {}) {
+  if (typeof projeto !== "string" || !RE_REF.test(projeto)) {
+    throw new ErroDaPrimeiraAdmin(
+      `--projeto precisa do ref do projeto (20 letras minúsculas). ${USO}`,
+    );
+  }
+  if (typeof loja !== "string" || !RE_PROJETO.test(loja)) {
+    throw new ErroDaPrimeiraAdmin(
+      `--loja precisa do nome da loja no cofre (minúsculas, dígitos e hífen). ${USO}`,
+    );
+  }
+  // import adiado: o nova-loja.mjs importa este arquivo (ciclo só na chamada)
+  const { LOJAS_LEGADAS, LOJAS_PROTEGIDAS, REFS_PROTEGIDOS } = await import(
+    "./nova-loja.mjs"
+  );
+  const recusar = (detalhe) => {
+    throw new AlvoProtegido(
+      `${detalhe}: o primeira-admin nunca roda nas lojas que já vendem (IKCOUS/Savy) nem em alvos legados de teste`,
+    );
+  };
+  if (REFS_PROTEGIDOS.includes(projeto)) {
+    recusar(`o projeto ${projeto} é de uma loja protegida (IKCOUS/Savy)`);
+  }
+  if (LOJAS_PROTEGIDAS.includes(loja)) {
+    recusar(`a loja ${loja} é uma loja protegida (IKCOUS/Savy)`);
+  }
+  if (LOJAS_LEGADAS.includes(loja)) {
+    recusar(`a loja ${loja} é um alvo legado de teste`);
+  }
+
+  let cad;
+  try {
+    cad =
+      typeof cadastro === "function"
+        ? cadastro()
+        : cadastro === undefined
+          ? carregarLojas()
+          : cadastro;
+  } catch {
+    throw new ErroDeContrato(
+      "scripts/frota/lojas.json ausente ou inválido: não dá para conferir o alvo antes de abrir o cofre",
+    );
+  }
+  const lojas = cad?.lojas;
+  if (
+    !objeto(lojas) ||
+    !LOJAS_PROTEGIDAS.every(
+      (n) =>
+        Object.hasOwn(lojas, n) &&
+        RE_REF.test(String(Reflect.get(lojas, n)?.ref)),
+    )
+  ) {
+    throw new ErroDeContrato(
+      "scripts/frota/lojas.json ilegível ou sem a IKCOUS e a Savy: não dá para conferir o alvo antes de abrir o cofre",
+    );
+  }
+  for (const [nome, entry] of Object.entries(lojas)) {
+    const protegida =
+      LOJAS_PROTEGIDAS.includes(nome) ||
+      LOJAS_LEGADAS.includes(nome) ||
+      entry?.classe === "legado";
+    if (
+      protegida &&
+      (nome === loja ||
+        projeto === entry?.ref ||
+        projeto === entry?.refDasFunctions)
+    ) {
+      recusar(
+        `o alvo (${loja} / ${projeto}) coincide com a loja protegida ou legada ${nome} em lojas.json`,
+      );
+    }
+  }
+
+  let org;
+  try {
+    org =
+      typeof orgCentral === "function"
+        ? orgCentral()
+        : orgCentral === undefined
+          ? carregarOrgCentral()
+          : orgCentral;
+  } catch {
+    throw new ErroDeContrato(
+      "scripts/frota/org-central.json ausente ou inválido: não dá para resolver a chave do cofre",
+    );
+  }
+  if (
+    !objeto(org) ||
+    typeof org.segredoDoGitHub !== "string" ||
+    !RE_SEGREDO.test(org.segredoDoGitHub) ||
+    org.segredoDoGitHub === SEGREDO_LEGADO ||
+    SEGREDOS_PROPRIOS.includes(org.segredoDoGitHub) ||
+    typeof org.chaveDoCofre !== "string" ||
+    !RE_PROJETO.test(org.chaveDoCofre)
+  ) {
+    throw new ErroDeContrato(
+      "scripts/frota/org-central.json inválido: não dá para resolver a chave do cofre",
+    );
+  }
+
+  const l = lojaDoProjeto(loja, cad);
+  if (l !== null) {
+    return l?.segredoDoToken === org.segredoDoGitHub ? org.chaveDoCofre : loja;
+  }
+  return org.chaveDoCofre;
 }
 
 // --------------------------------------------------------------- entrada --
@@ -444,8 +586,9 @@ function vereditoDoErroDaEscrita(e) {
 
 /**
  * Lógica inteira, sem processo: devolve { codigo, saida, erros }.
- * deps: { lerEntrada(): Promise<string>, obterToken({loja}): Promise<string>,
- *         fetch?, prazoMs? }.
+ * deps: { lerEntrada(): Promise<string>, obterToken?: ({projeto, loja}) => Promise<string>,
+ *         abrirCofre?: () => object, cadastro?: object | (() => object),
+ *         orgCentral?: object | (() => object), fetch?, prazoMs? }.
  */
 export async function executar(argv, deps) {
   const saida = [];
@@ -456,12 +599,43 @@ export async function executar(argv, deps) {
   };
 
   let args;
-  let email;
   try {
     args = lerArgumentos(argv);
     saida.push(
       `primeira-admin: projeto ${args.projeto} (loja ${args.loja}), ${args.aplicar ? "COM --aplicar" : "sem --aplicar: só leitura"}`,
     );
+  } catch (e) {
+    erros.push(`RECUSADO: ${mensagemSegura(e)}`);
+    return fim(NAO("nada foi feito (entrada recusada)"));
+  }
+
+  let chaveDoCofre;
+  try {
+    chaveDoCofre = await resolverChaveDoCofre({
+      projeto: args.projeto,
+      loja: args.loja,
+      cadastro: deps.cadastro,
+      orgCentral: deps.orgCentral,
+    });
+  } catch (e) {
+    if (e instanceof AlvoProtegido) {
+      erros.push(`RECUSADO: ${mensagemSegura(e)}`);
+      return fim(
+        NAO(
+          "alvo protegido ou legado recusado antes de abrir o cofre; nada foi lido nem gravado",
+        ),
+      );
+    }
+    erros.push(`contrato: ${mensagemSegura(e)}`);
+    return fim(
+      INCERTO(
+        "não consegui conferir lojas.json/org-central.json antes de abrir o cofre; nada foi lido nem gravado",
+      ),
+    );
+  }
+
+  let email;
+  try {
     email = emailDaEntrada(await deps.lerEntrada());
   } catch (e) {
     erros.push(`RECUSADO: ${mensagemSegura(e)}`);
@@ -471,7 +645,13 @@ export async function executar(argv, deps) {
 
   let cliente;
   try {
-    const token = await deps.obterToken({ loja: args.loja });
+    const token = deps.obterToken
+      ? await deps.obterToken({ projeto: args.projeto, loja: args.loja })
+      : await renovarTokenDoCofre({
+          chaveDoCofre,
+          abrirCofre: deps.abrirCofre,
+          fetch: deps.fetch,
+        });
     cliente = criarClienteGestao({
       token,
       fetch: deps.fetch,
@@ -481,7 +661,7 @@ export async function executar(argv, deps) {
     erros.push(`sem acesso: ${mensagemSegura(e)}`);
     return fim(
       INCERTO(
-        "não consegui o acesso à conta da lojista (cofre/autorização); nada foi lido nem gravado",
+        "não consegui o acesso à conta Supabase (cofre/autorização); nada foi lido nem gravado",
       ),
     );
   }
@@ -549,19 +729,38 @@ async function lerStdin() {
   return Buffer.concat(pedacos).toString("utf8");
 }
 
-/** O token pela mesma fonte do resto da frota: refresh OAuth da lojista no
- * cofre DPAPI, renovado agora. O token fica só em memória. */
-async function obterTokenDoCofre({ loja }) {
-  const acesso = criarAcessoOAuth({ cofre: criarCofreDpapi() });
-  const { accessToken } = await acesso.renovar({ slug: loja });
+async function renovarTokenDoCofre({ chaveDoCofre, abrirCofre, fetch }) {
+  const cofre = (abrirCofre ?? criarCofreDpapi)();
+  const acesso = criarAcessoOAuth({
+    cofre,
+    ...(fetch ? { fetch } : {}),
+  });
+  const { accessToken } = await acesso.renovar({ slug: chaveDoCofre });
   return accessToken;
 }
 
+/** O token pela mesma fonte do resto da frota: cofre DPAPI com a chave
+ * resolvida deterministicamente pelo contrato (org central ou chave da loja,
+ * sem fallback). Recusa protegidas/legados ANTES de abrir o cofre. */
+export async function obterTokenDoCofre({
+  projeto,
+  loja,
+  abrirCofre,
+  fetch,
+  cadastro,
+  orgCentral,
+}) {
+  const chaveDoCofre = await resolverChaveDoCofre({
+    projeto,
+    loja,
+    cadastro,
+    orgCentral,
+  });
+  return await renovarTokenDoCofre({ chaveDoCofre, abrirCofre, fetch });
+}
+
 export async function main(argv = process.argv.slice(2), deps = undefined) {
-  const r = await executar(
-    argv,
-    deps ?? { lerEntrada: lerStdin, obterToken: obterTokenDoCofre },
-  );
+  const r = await executar(argv, deps ?? { lerEntrada: lerStdin });
   for (const l of r.erros) console.error(l);
   for (const l of r.saida) console.log(l);
   return r.codigo;

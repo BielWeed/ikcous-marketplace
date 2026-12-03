@@ -282,6 +282,10 @@ const SUCESSORAS = [
     consulta: "251a-conferir-o-comprovante-aguenta-o-dia-forte-aplicado",
   },
   {
+    versao: "20261701000000",
+    consulta: "252a-conferir-o-dinheiro-sem-registro-fica-anotado-aplicado",
+  },
+  {
     versao: "20261705000000",
     consulta:
       "254a-conferir-a-gestao-le-ha-quantos-dias-o-pedido-de-privacidade-espera-aplicado",

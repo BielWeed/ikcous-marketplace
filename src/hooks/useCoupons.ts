@@ -6,6 +6,7 @@ import {
   minutosDaVagaPresa,
 } from "@/lib/cupomPreso";
 import { mensagemDeErroDoCupom } from "@/lib/erro-do-cupom";
+import { lerCuponsEmPaginas } from "@/lib/ler-cupons-em-paginas";
 import {
   PRAZO_DA_CONSULTA_DO_CHECKOUT_MS,
   PRAZO_DA_CONSULTA_DO_PAINEL_MS,
@@ -200,6 +201,7 @@ export function useCoupons(autoFetch = false, sondarAlcance = false) {
   const [loading, setLoading] = useState(() => autoFetch && !cachedCouponsData); // Skip initial loader if cache is available
   const [erroDaListagem, setErroDaListagem] = useState<string | null>(null);
   const rodadaRef = useRef(0);
+  const mutacoesEmVooRef = useRef(new Set<string>());
 
   // `silencioso`: a releitura DEPOIS de salvar/apagar não liga o `loading`,
   // que esmaece e trava a lista inteira (o 2º toque em seguida se perdia).
@@ -209,16 +211,17 @@ export function useCoupons(autoFetch = false, sondarAlcance = false) {
     async (silencioso = false, avisarErro = true): Promise<Coupon[] | null> => {
       const rodada = ++rodadaRef.current;
       const geracao = lerGeracaoDosCachesDeAdmin();
+      let encerrado = false;
       try {
         if (silencioso !== true) setLoading(true);
 
         const { data, error } = await aguardarComPrazo(
-          Promise.resolve(
-            supabase
-              .from("coupons")
-              .select("*")
-              .order("created_at", { ascending: false }),
-          ),
+          lerCuponsEmPaginas({
+            deveInterromper: () =>
+              encerrado ||
+              rodada !== rodadaRef.current ||
+              geracao !== lerGeracaoDosCachesDeAdmin(),
+          }),
           PRAZO_DA_CONSULTA_DO_CHECKOUT_MS,
           () => erroDeConsultaSemResposta(),
         );
@@ -241,7 +244,11 @@ export function useCoupons(autoFetch = false, sondarAlcance = false) {
         setErroDaListagem(null);
         return formattedCoupons;
       } catch (error) {
-        if (rodada !== rodadaRef.current) return null;
+        if (
+          rodada !== rodadaRef.current ||
+          geracao !== lerGeracaoDosCachesDeAdmin()
+        )
+          return null;
         console.error("Error fetching coupons:", error);
         setErroDaListagem(
           "Não conseguimos carregar os cupons agora. Seus cupons não sumiram.",
@@ -249,6 +256,7 @@ export function useCoupons(autoFetch = false, sondarAlcance = false) {
         if (avisarErro) toast.error("Não foi possível carregar os cupons.");
         return null;
       } finally {
+        encerrado = true;
         if (rodada === rodadaRef.current) setLoading(false);
       }
     },
@@ -267,6 +275,12 @@ export function useCoupons(autoFetch = false, sondarAlcance = false) {
       fetchCoupons();
     }
   }, [fetchCoupons, autoFetch]);
+
+  useEffect(() => {
+    return () => {
+      rodadaRef.current += 1;
+    };
+  }, []);
 
   useEffect(() => {
     if (!sondarAlcance) return;
@@ -315,12 +329,14 @@ export function useCoupons(autoFetch = false, sondarAlcance = false) {
       toast.error("Permissão negada");
       return null;
     }
+    const chave = `criar:${coupon.code.trim().toUpperCase()}`;
+    if (mutacoesEmVooRef.current.has(chave)) return null;
+    mutacoesEmVooRef.current.add(chave);
     // O código já estava na lista antes desta gravação? Então achá-lo depois
     // de uma queda não prova que ESTA gravação o criou.
-    const jaExistiaAntes = coupons.some((c) =>
-      mesmoCodigo(c.code, coupon.code),
-    );
+    let jaExistiaAntes = false;
     try {
+      jaExistiaAntes = coupons.some((c) => mesmoCodigo(c.code, coupon.code));
       const { data, error } = await aguardarGravacaoDoCupom(
         supabase
           .from("coupons")
@@ -382,6 +398,8 @@ export function useCoupons(autoFetch = false, sondarAlcance = false) {
         toast.error(mensagemDeErroDoCupom(error, "Erro ao criar cupom"));
       }
       throw error;
+    } finally {
+      mutacoesEmVooRef.current.delete(chave);
     }
   };
 
@@ -406,53 +424,9 @@ export function useCoupons(autoFetch = false, sondarAlcance = false) {
       toast.error("Permissão negada");
       return;
     }
-
-    // O estado mostrado só muda depois da confirmação do banco, inclusive
-    // quando o formulário grava as regras e os clientes em duas chamadas.
-    const anterior = coupons.find((c) => c.id === id);
-
-    /*
-      O UPDATE é montado por PRESENÇA DE CHAVE, não por valor (ADMIN-050, #96).
-
-      Antes daqui saía um objeto com as sete chaves sempre presentes. Quem
-      segurava os patches parciais de pé era um acidente: o `JSON.stringify` do
-      supabase-js descarta chave `undefined` antes de virar SQL. O mesmo
-      descarte causava o defeito — apagar a Validade mandava `undefined`, a
-      coluna não ia no UPDATE, a data antiga sobrevivia, e a tela dizia "Cupom
-      atualizado". Depois do vencimento o cupom parava de funcionar no checkout
-      sem explicação.
-
-      Trocar `undefined` por `null` no objeto fixo consertaria isso e quebraria
-      coisa pior: `AdminCouponsView.tsx:564` liga/desliga cupom com
-      `updateCoupon(id, { active })` — um patch de uma chave só. Com `null`
-      forçado, cada clique no interruptor apagaria código, valor e validade.
-
-      Com `in`, as duas intenções param de ser a mesma coisa:
-        chave ausente  -> não mexe nesta coluna
-        chave presente -> grava, e vazio vira NULL de verdade
-    */
-    type CouponUpdate = Database["public"]["Tables"]["coupons"]["Update"];
-    const dbUpdates: CouponUpdate = {};
-    if ("code" in updates) dbUpdates.code = updates.code;
-    if ("type" in updates) dbUpdates.type = updates.type;
-    if ("value" in updates) dbUpdates.value = updates.value;
-    if ("minPurchase" in updates)
-      dbUpdates.min_purchase = updates.minPurchase ?? null;
-    if ("usageLimit" in updates)
-      dbUpdates.usage_limit = updates.usageLimit ?? null;
-    if ("validUntil" in updates)
-      dbUpdates.valid_until = updates.validUntil ?? null;
-    if ("active" in updates) dbUpdates.active = updates.active;
-    // Frente B: o alcance só vai quando MUDOU em relação ao que a tela tinha
-    // — salvar um cupom secreto continua funcionando com o banco de antes da
-    // 20261208000000 (sem a coluna). Voltar de "exclusivo/vitrine" para
-    // "codigo" é mudança e VAI. Cupom que não está na lista carregada tem
-    // anterior desconhecido: o pedido vai como veio (nunca engolir a troca).
-    if ("alcance" in updates && updates.alcance) {
-      const mudou =
-        !anterior || (anterior.alcance ?? "codigo") !== updates.alcance;
-      if (mudou) dbUpdates.alcance = updates.alcance;
-    }
+    const chave = `editar:${id}`;
+    if (mutacoesEmVooRef.current.has(chave)) return;
+    mutacoesEmVooRef.current.add(chave);
 
     // As regras (primeiro passo) já chegaram ao banco? Se a lista (segundo
     // passo) falhar DEPOIS disso, o cupom está salvo e a lista não: o aviso
@@ -460,6 +434,53 @@ export function useCoupons(autoFetch = false, sondarAlcance = false) {
     // ter virado "Clientes escolhidos" com a lista de antes (ou vazia).
     let regrasJaGravadas = false;
     try {
+      // O estado mostrado só muda depois da confirmação do banco, inclusive
+      // quando o formulário grava as regras e os clientes em duas chamadas.
+      const anterior = coupons.find((c) => c.id === id);
+
+      /*
+        O UPDATE é montado por PRESENÇA DE CHAVE, não por valor (ADMIN-050, #96).
+
+        Antes daqui saía um objeto com as sete chaves sempre presentes. Quem
+        segurava os patches parciais de pé era um acidente: o `JSON.stringify` do
+        supabase-js descarta chave `undefined` antes de virar SQL. O mesmo
+        descarte causava o defeito — apagar a Validade mandava `undefined`, a
+        coluna não ia no UPDATE, a data antiga sobrevivia, e a tela dizia "Cupom
+        atualizado". Depois do vencimento o cupom parava de funcionar no checkout
+        sem explicação.
+
+        Trocar `undefined` por `null` no objeto fixo consertaria isso e quebraria
+        coisa pior: `AdminCouponsView.tsx:564` liga/desliga cupom com
+        `updateCoupon(id, { active })` — um patch de uma chave só. Com `null`
+        forçado, cada clique no interruptor apagaria código, valor e validade.
+
+        Com `in`, as duas intenções param de ser a mesma coisa:
+          chave ausente  -> não mexe nesta coluna
+          chave presente -> grava, e vazio vira NULL de verdade
+      */
+      type CouponUpdate = Database["public"]["Tables"]["coupons"]["Update"];
+      const dbUpdates: CouponUpdate = {};
+      if ("code" in updates) dbUpdates.code = updates.code;
+      if ("type" in updates) dbUpdates.type = updates.type;
+      if ("value" in updates) dbUpdates.value = updates.value;
+      if ("minPurchase" in updates)
+        dbUpdates.min_purchase = updates.minPurchase ?? null;
+      if ("usageLimit" in updates)
+        dbUpdates.usage_limit = updates.usageLimit ?? null;
+      if ("validUntil" in updates)
+        dbUpdates.valid_until = updates.validUntil ?? null;
+      if ("active" in updates) dbUpdates.active = updates.active;
+      // Frente B: o alcance só vai quando MUDOU em relação ao que a tela tinha
+      // — salvar um cupom secreto continua funcionando com o banco de antes da
+      // 20261208000000 (sem a coluna). Voltar de "exclusivo/vitrine" para
+      // "codigo" é mudança e VAI. Cupom que não está na lista carregada tem
+      // anterior desconhecido: o pedido vai como veio (nunca engolir a troca).
+      if ("alcance" in updates && updates.alcance) {
+        const mudou =
+          !anterior || (anterior.alcance ?? "codigo") !== updates.alcance;
+        if (mudou) dbUpdates.alcance = updates.alcance;
+      }
+
       // Remendo vazio (só a lista de clientes mudou, ou o alcance escolhido já é
       // o do banco): o UPDATE sem coluna não altera linha nenhuma e viraria
       // "Nenhum cupom foi alterado" para uma tela que já está como ela quer.
@@ -565,6 +586,8 @@ export function useCoupons(autoFetch = false, sondarAlcance = false) {
         );
       }
       throw error;
+    } finally {
+      mutacoesEmVooRef.current.delete(chave);
     }
   }
 
@@ -573,6 +596,9 @@ export function useCoupons(autoFetch = false, sondarAlcance = false) {
       toast.error("Permissão negada");
       return;
     }
+    const chave = `excluir:${id}`;
+    if (mutacoesEmVooRef.current.has(chave)) return;
+    mutacoesEmVooRef.current.add(chave);
     try {
       // `.select("id")`: 0 linhas apagadas também vem como sucesso.
       const { data: apagadas, error } = await aguardarGravacaoDoCupom(
@@ -608,6 +634,8 @@ export function useCoupons(autoFetch = false, sondarAlcance = false) {
         toast.error("Erro ao remover cupom");
       }
       throw error;
+    } finally {
+      mutacoesEmVooRef.current.delete(chave);
     }
   };
 

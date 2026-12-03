@@ -148,6 +148,9 @@ const RE_REF_SUPABASE = /^[a-z]{20}$/;
 /** O motivo que o porteiro escreve em `x-ikcous-porteiro` quando o banco da loja
  * não respondeu (o MESMO literal de `MotivoManutencao` em src/hospedagem/porteiro.ts). */
 export const PORTEIRO_BANCO_INDISPONIVEL = "banco-indisponivel";
+/** O marcador que o porteiro escreve em `x-ikcous-porteiro` num 308 de
+ * encaminhamento (`respostaEncaminhamento` em src/hospedagem/porteiro.ts). */
+export const PORTEIRO_ENCAMINHA = "encaminha";
 
 const RE_SHA = /^[0-9a-f]{40}$/;
 const RE_DOMINIO = {
@@ -211,8 +214,88 @@ export const COMO_RECUPERAR = {
     "nada a fazer nesta publicação: a loja está adormecida por decisão (frota_lojas.estado = adormecida) e não recebe a release. Ao acordar (cadastro, só depois da prontidão do backend dela) ela recebe tudo o que saiu enquanto dormia.",
 };
 
+/** Os tetos da quarentena quando a chave falta ou está torta (e o que o arquivo traz hoje). */
+const TETO_DE_LOJAS_PADRAO = 3;
+const TETO_PERCENTUAL_PADRAO = 5;
+/** O maior tetoDeLojas que se aceita: sem limite de cima, 1e300 desligaria o teto. */
+export const TETO_DE_LOJAS_MAXIMO = 1000;
+
+/**
+ * A chave `quarentena` do politica.json (LOTE Q, 02/12/2026): se a frota passa
+ * a tolerar a falha de poucas lojas ruins sem fechar a janela inteira (o
+ * disjuntor geral, orquestrador/disjuntor-geral.mjs). `ativa:false` = o
+ * comportamento de hoje (a 1ª loja que não fica PRONTA fecha tudo).
+ *
+ * FALHA PARA O LADO DE HOJE: chave ausente, torta, `ativa` que não é booleano,
+ * `tetoDeLojas` que não é inteiro de 1 a 1000 ou `tetoPercentual` que não é número em
+ * (0,100] viram `ativa:false` (com os tetos padrão) e um `aviso` em português.
+ * Nunca devolve `ativa:true` a partir de uma chave que não deu para entender.
+ * Pura: não lê arquivo nem escreve nada (o aviso é quem chama que mostra).
+ * Devolve sempre { ativa, tetoDeLojas, tetoPercentual, aviso }.
+ */
+export function normalizarQuarentena(bruto) {
+  const desligada = (aviso) => ({
+    ativa: false,
+    tetoDeLojas: TETO_DE_LOJAS_PADRAO,
+    tetoPercentual: TETO_PERCENTUAL_PADRAO,
+    aviso,
+  });
+  if (bruto === undefined)
+    return desligada(
+      "politica.json sem a chave `quarentena`: tratada como DESLIGADA (a 1ª loja que não fica pronta fecha a janela, como sempre)",
+    );
+  if (bruto === null || typeof bruto !== "object" || Array.isArray(bruto))
+    return desligada(
+      "politica.json: `quarentena` não é um objeto {ativa, tetoDeLojas, tetoPercentual}: tratada como DESLIGADA",
+    );
+  const problemas = [];
+  if (typeof bruto.ativa !== "boolean")
+    problemas.push("`ativa` precisa ser true ou false");
+  if (
+    !Number.isInteger(bruto.tetoDeLojas) ||
+    bruto.tetoDeLojas < 1 ||
+    bruto.tetoDeLojas > TETO_DE_LOJAS_MAXIMO
+  )
+    problemas.push(
+      `\`tetoDeLojas\` precisa ser um inteiro de 1 a ${TETO_DE_LOJAS_MAXIMO}`,
+    );
+  if (
+    typeof bruto.tetoPercentual !== "number" ||
+    !Number.isFinite(bruto.tetoPercentual) ||
+    !(bruto.tetoPercentual > 0) ||
+    bruto.tetoPercentual > 100
+  )
+    problemas.push(
+      "`tetoPercentual` precisa ser um número maior que 0 e até 100",
+    );
+  if (problemas.length)
+    return desligada(
+      `politica.json: \`quarentena\` inválida (${problemas.join("; ")}): tratada como DESLIGADA`,
+    );
+  return {
+    ativa: bruto.ativa,
+    tetoDeLojas: bruto.tetoDeLojas,
+    tetoPercentual: bruto.tetoPercentual,
+    aviso: null,
+  };
+}
+
+/**
+ * Lê o politica.json. A chave `quarentena` volta SEMPRE normalizada (ver
+ * normalizarQuarentena), com o aviso também no stderr quando falta ou está
+ * torta; o resto da política volta como está no arquivo.
+ */
 export function lerPolitica(caminho = path.join(AQUI, "politica.json")) {
-  return JSON.parse(readFileSync(caminho, "utf8"));
+  const politica = JSON.parse(readFileSync(caminho, "utf8"));
+  if (
+    politica === null ||
+    typeof politica !== "object" ||
+    Array.isArray(politica)
+  )
+    return politica;
+  const quarentena = normalizarQuarentena(politica.quarentena);
+  if (quarentena.aviso) console.warn(`aviso: ${quarentena.aviso}`);
+  return { ...politica, quarentena };
 }
 
 // ---------------------------------------------------------------- HTML
@@ -689,6 +772,51 @@ export function bancoIndisponivel(sonda) {
   );
 }
 
+/**
+ * O endereço respondeu 308 de encaminhamento do PORTEIRO em TODAS as amostras
+ * de "/": HTTP 308, x-ikcous-porteiro = encaminha, sem x-ikcous-estado nem
+ * x-ikcous-ref e sem ref Supabase no corpo (308 tem corpo vazio). Amostras que
+ * diferem SÓ entre caderneta hit e reserva continuam coerentes
+ * (`soACadernetaOscila`). Qualquer outra combinação (308 sem selo, HTML com
+ * ref, amostras divergentes) devolve false.
+ */
+export function enderecoEncaminha(sonda) {
+  const ficha = sonda?.ficha;
+  if (!ficha) return false;
+  const amostras =
+    Array.isArray(sonda.amostras) && sonda.amostras.length
+      ? sonda.amostras
+      : [ficha];
+  if (ficha.estavel === false && !soACadernetaOscila(amostras)) return false;
+  return amostras.every(
+    (a) =>
+      a.status === 308 &&
+      a.porteiro === PORTEIRO_ENCAMINHA &&
+      (a.estado ?? null) === null &&
+      (a.refPorteiro ?? null) === null &&
+      Array.isArray(a.refs) &&
+      a.refs.length === 0,
+  );
+}
+
+function hostDeDestinoHttps(location) {
+  if (typeof location !== "string" || !location) return null;
+  try {
+    const u = new URL(location);
+    if (
+      u.protocol === "https:" &&
+      !u.username &&
+      !u.password &&
+      !u.port &&
+      RE_DOMINIO.test(u.host)
+    )
+      return u.host;
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 // Valor da maioria ESTRITA (> 50%); null se não há (empate ou nenhum).
 export function maioriaEstrita(valores) {
   if (valores.length === 0) return null;
@@ -1017,9 +1145,11 @@ export function verificarCanonico(sondas, ignorar = new Set()) {
   for (const s of sondas) {
     const f = s.ficha;
     if (ignorar.has(s.dominio) || !fichaDeLojaConferivel(s)) continue;
-    // Página de loja fora do ar (válida ou não) ou de banco fora do ar não
-    // serve loja, então não tem canônico a provar: quem a reprova é `classificar`.
-    if (alegaForaDoAr(f) || bancoIndisponivel(s)) continue;
+    // Página de loja fora do ar (válida ou não), banco fora do ar ou 308 de
+    // encaminhamento não serve loja, então não tem canônico a provar: quem a
+    // reprova é `classificar`.
+    if (alegaForaDoAr(f) || bancoIndisponivel(s) || enderecoEncaminha(s))
+      continue;
     if (!f.publicUrl) {
       add(s.dominio, "ficha sem publicUrl (cadastro sem dominio_publico)");
       continue;
@@ -1203,6 +1333,12 @@ export function classificar(alvo, sonda, ctx) {
         naReserva
           ? `o banco da loja deste endereço está fora do ar (HTTP 503, x-ikcous-porteiro: ${PORTEIRO_BANCO_INDISPONIVEL}, caderneta reserva): a reserva da caderneta deu a conexão da loja, mas o banco Supabase dela não respondeu (projeto pausado ou incidente)`
           : `o banco da loja deste endereço está fora do ar (HTTP 503, x-ikcous-porteiro: ${PORTEIRO_BANCO_INDISPONIVEL}, caderneta hit): a caderneta conhece a loja, mas o banco Supabase dela não respondeu (projeto pausado ou incidente)`,
+      );
+    } else if (!alvo.esperado && enderecoEncaminha(sonda)) {
+      const destino = hostDeDestinoHttps(ficha.location) ?? "<destino>";
+      add(
+        "ESTADO_INESPERADO",
+        `endereço que encaminha sem declaração em politica.json: adicione { "dominio": "${alvo.dominio}", "estado": "redirecionamento", "para": "${destino}" } em enderecosEsperados`,
       );
     } else if (!alvo.esperado) {
       // Na reserva a página é de loja: confere-se como hit (refs, título,
@@ -1488,6 +1624,8 @@ const ehObjeto = (v) =>
  *  - todo item tem `alias` texto.
  * Devolve { erro } ou { itens, proximo }. Resposta {} nunca vira "lista vazia".
  */
+const MAX_PAGINAS_ALIASES = 60;
+
 function lerPaginaDeAliases(resposta) {
   if (!ehObjeto(resposta)) return { erro: "resposta não é um objeto" };
   if (!Array.isArray(resposta.aliases))
@@ -1501,6 +1639,12 @@ function lerPaginaDeAliases(resposta) {
     typeof next !== "number" &&
     typeof next !== "string"
   ) {
+    return { erro: "pagination.next fora do formato" };
+  }
+  if (typeof next === "number" && !Number.isFinite(next)) {
+    return { erro: "pagination.next fora do formato" };
+  }
+  if (typeof next === "string" && next.length > 0 && next.trim() === "") {
     return { erro: "pagination.next fora do formato" };
   }
   if (
@@ -1526,9 +1670,10 @@ function lerPaginaDeAliases(resposta) {
  *    projeto é o campo projectId que a própria listagem por projeto devolve em
  *    cada item (medido: 454 de 454); alias sem projectId também reprova;
  *  - produção oficial: targets.production.id existe e é dpl_*.
- * Falha de REDE numa página depois da primeira só deixa a lista INCOMPLETA
- * (ok:true, listaCompleta:false): o inventário sai PARCIAL e quem publica
- * tem de recusar.
+ * Falha de REDE numa página depois da primeira, página repetida sem item novo,
+ * cursor pagination.next estagnado/repetido ou teto de 60 páginas só deixa a
+ * lista INCOMPLETA (ok:true, listaCompleta:false): o inventário sai PARCIAL e
+ * quem publica tem de recusar.
  */
 export async function consultarVercel(
   politica,
@@ -1541,14 +1686,19 @@ export async function consultarVercel(
   const previews = (politica.aliasesDePreview ?? []).map((p) => new RegExp(p));
   const aliasesProjeto = [];
   const vistos = new Set();
+  const vistosUid = new Set();
   const avisos = [];
+  const cursoresUsados = new Set();
   let proximo = null;
+  let ultimoNextNumerico = null;
   let listaCompleta = true;
-  for (let pagina = 0; pagina < 60; pagina++) {
+  for (let pagina = 0; pagina < MAX_PAGINAS_ALIASES; pagina++) {
+    const untilAtual = proximo;
+    if (untilAtual !== null) cursoresUsados.add(String(untilAtual));
     let resposta;
     try {
       resposta = await executor(
-        `/v4/aliases?projectId=${encodeURIComponent(id)}&teamId=${encodeURIComponent(time)}&limit=${tamanhoDaPagina}${proximo ? `&until=${encodeURIComponent(proximo)}` : ""}`,
+        `/v4/aliases?projectId=${encodeURIComponent(id)}&teamId=${encodeURIComponent(time)}&limit=${tamanhoDaPagina}${untilAtual !== null ? `&until=${encodeURIComponent(untilAtual)}` : ""}`,
       );
     } catch (e) {
       if (pagina === 0)
@@ -1568,8 +1718,10 @@ export async function consultarVercel(
       };
     let novos = 0;
     for (const a of lida.itens) {
-      if (vistos.has(a.alias)) continue;
+      const uid = typeof a.uid === "string" && a.uid ? a.uid : null;
+      if (vistos.has(a.alias) || (uid !== null && vistosUid.has(uid))) continue;
       vistos.add(a.alias);
+      if (uid !== null) vistosUid.add(uid);
       novos++;
       aliasesProjeto.push({
         alias: a.alias,
@@ -1578,21 +1730,50 @@ export async function consultarVercel(
         projectId: typeof a.projectId === "string" ? a.projectId : null,
       });
     }
-    proximo = lida.proximo;
-    if (!proximo) break;
+    const proximoBruto = lida.proximo;
+    if (!proximoBruto) break;
     // `until` da Vercel é "estritamente menor": pedir a próxima página com o
     // próprio `next` PERDE todo alias que empata em createdAt com o último da
     // página (28/10/2026: o alias principal sumiu do inventário). Pedimos
-    // `next + 1` (o último item volta repetido, e `vistos` o descarta).
-    const numero = Number(proximo);
-    if (Number.isFinite(numero)) proximo = numero + 1;
+    // `next + 1` (o último item volta repetido, e `vistos`/`vistosUid` descarta).
+    const ehNumerico =
+      typeof proximoBruto === "number" ||
+      (typeof proximoBruto === "string" &&
+        proximoBruto.trim() !== "" &&
+        Number.isFinite(Number(proximoBruto)));
+    const numero = ehNumerico ? Number(proximoBruto) : Number.NaN;
+    const proximoCalculado = ehNumerico ? numero + 1 : proximoBruto;
+    // Cursor numérico da Vercel tem de recuar ESTRITAMENTE no tempo (createdAt
+    // decrescente): `next >= anterior` (cobre `next === anterior`, `next === until`
+    // e `next > until`) ou cursor já usado (inclusive opaco) indica estagnação —
+    // p.ex. >100 aliases com o mesmo createdAt em ms após promote em lote.
+    const cursorNumericoEstagnou =
+      ehNumerico && ultimoNextNumerico !== null && numero >= ultimoNextNumerico;
+    const cursorRepetido = cursoresUsados.has(String(proximoCalculado));
+    const cursorEstagnou = cursorNumericoEstagnou || cursorRepetido;
+    const avisoEstagnacao = cursorNumericoEstagnou
+      ? `cursor pagination.next estagnado na página ${pagina + 1} (${numero} >= ${ultimoNextNumerico}; possível empate de createdAt acima de ${tamanhoDaPagina} aliases)`
+      : `cursor pagination.next repetido na página ${pagina + 1} (${proximoCalculado})`;
     // Página que só repete o que já veio não avança: não é "completo".
     if (novos === 0) {
       listaCompleta = false;
       avisos.push(`página ${pagina + 1} dos aliases não trouxe nada novo`);
+      if (cursorEstagnou) avisos.push(avisoEstagnacao);
       break;
     }
-    if (pagina === 59) listaCompleta = false;
+    if (cursorEstagnou) {
+      listaCompleta = false;
+      avisos.push(avisoEstagnacao);
+      break;
+    }
+    if (ehNumerico) ultimoNextNumerico = numero;
+    proximo = proximoCalculado;
+    if (pagina === MAX_PAGINAS_ALIASES - 1) {
+      listaCompleta = false;
+      avisos.push(
+        `limite de ${MAX_PAGINAS_ALIASES} páginas da lista de aliases atingido com mais páginas pendentes`,
+      );
+    }
   }
   if (aliasesProjeto.length === 0) {
     return {

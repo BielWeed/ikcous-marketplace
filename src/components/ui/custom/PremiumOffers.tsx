@@ -422,6 +422,22 @@ export function useAcoesDaOferta({
   const [cartStatus, setCartStatus] = useState<"idle" | "loading" | "success">(
     "idle",
   );
+  const cartStatusRef = useRef<"idle" | "loading" | "success">("idle");
+  const timersRef = useRef(new Set<ReturnType<typeof setTimeout>>());
+  const produtoAnteriorRef = useRef(product.id);
+  useEffect(() => {
+    const timers = timersRef.current;
+    if (produtoAnteriorRef.current !== product.id) {
+      produtoAnteriorRef.current = product.id;
+      cartStatusRef.current = "idle";
+      setCartStatus("idle");
+    }
+    return () => {
+      for (const id of timers) clearTimeout(id);
+      timers.clear();
+      cartStatusRef.current = "idle";
+    };
+  }, [product.id]);
 
   const handleCardClick = () => {
     haptic.light();
@@ -442,7 +458,7 @@ export function useAcoesDaOferta({
       return;
     }
 
-    if (cartStatus !== "idle") return;
+    if (cartStatusRef.current !== "idle") return;
 
     // Pede ao carrinho ANTES de comemorar: com o estoque já todo lá dentro
     // nada entra, e "Salvo!"/voo/vibração seriam mentira -- fica só o aviso
@@ -450,9 +466,23 @@ export function useAcoesDaOferta({
     const entrou = onAddToCart?.(product);
     if (entrou === 0) return;
 
-    haptic.medium();
+    cartStatusRef.current = "loading";
     setCartStatus("loading");
 
+    const idLoading = setTimeout(() => {
+      timersRef.current.delete(idLoading);
+      cartStatusRef.current = "success";
+      setCartStatus("success");
+      const idSuccess = setTimeout(() => {
+        timersRef.current.delete(idSuccess);
+        cartStatusRef.current = "idle";
+        setCartStatus("idle");
+      }, 1500);
+      timersRef.current.add(idSuccess);
+    }, 600);
+    timersRef.current.add(idLoading);
+
+    haptic.medium();
     const startEl = (e.currentTarget as HTMLElement) || document.body;
     // A bolinha dura 0,75 s e mede 50 px: voa com a miniatura da compra (a
     // mesma do carrinho), não com o arquivo original. A original só entra se
@@ -462,11 +492,6 @@ export function useAcoesDaOferta({
       miniaturaDeCompra(product.images[0]),
       product.images[0],
     );
-
-    setTimeout(() => {
-      setCartStatus("success");
-      setTimeout(() => setCartStatus("idle"), 1500);
-    }, 600);
   };
 
   const handleQuickBuyClick = (e: React.MouseEvent) => {

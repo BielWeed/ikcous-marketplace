@@ -386,6 +386,8 @@ function ConteudoDoCarrinho({
   // (e portanto o frete) enquanto ela estava escondida ou o app em segundo plano.
   useReleituraDosEnderecosAoVoltar(user?.id, isActive, fetchAddresses);
 
+  const [activeTab, setActiveTab] = useState<"cart" | "orders">(initialTab);
+
   // FINALIZAR RELÊ PREÇO E ESTOQUE (r60-b). Numa aba que nunca ficou escondida
   // nada relê o catálogo, e o carrinho guarda um retrato do produto: sem isto a
   // cliente chegava ao checkout com o total velho e só o último toque (recusa
@@ -396,17 +398,27 @@ function ConteudoDoCarrinho({
   // chave e o próximo "Finalizar" criaria um SEGUNDO pedido.
   const irAoCarrinhoRelido = useIrAoCarrinhoRelido();
   const indoAoCheckoutRef = useRef(false);
+  const releituraIdRef = useRef(0);
   const [estadoDaReleitura, setEstadoDaReleitura] = useState<
     "ociosa" | "relendo" | "terminou"
   >("ociosa");
+  useEffect(() => {
+    if (isActive && activeTab === "cart") return;
+    releituraIdRef.current += 1;
+    indoAoCheckoutRef.current = false;
+    setEstadoDaReleitura("ociosa");
+  }, [isActive, activeTab]);
   useEffect(() => {
     if (estadoDaReleitura !== "terminou") return;
     setEstadoDaReleitura("ociosa");
     indoAoCheckoutRef.current = false;
     // A promessa pode resolver antes de o React aplicar a remoção dos itens.
-    // Decide com o carrinho atualizado, sem arrastar quem já saiu desta tela.
-    if (isActive && cart.length > 0) onNavigate("checkout");
-  }, [estadoDaReleitura, isActive, cart.length, onNavigate]);
+    // Decide com o carrinho atualizado, sem arrastar quem já saiu desta tela
+    // ou trocou de aba.
+    if (isActive && activeTab === "cart" && cart.length > 0) {
+      onNavigate("checkout");
+    }
+  }, [estadoDaReleitura, isActive, activeTab, cart.length, onNavigate]);
   const irAoCheckout = () => {
     if (indoAoCheckoutRef.current) return;
     if (haChaveDoPedidoVigente(user?.id ?? null)) {
@@ -414,8 +426,10 @@ function ConteudoDoCarrinho({
       return;
     }
     indoAoCheckoutRef.current = true;
+    const minhaRodada = ++releituraIdRef.current;
     setEstadoDaReleitura("relendo");
     irAoCarrinhoRelido(() => {
+      if (releituraIdRef.current !== minhaRodada) return;
       setEstadoDaReleitura("terminou");
     });
   };
@@ -479,7 +493,6 @@ function ConteudoDoCarrinho({
   const isReady = useDeferredRender(80);
   const isSummaryReady = useDeferredRender(380);
 
-  const [activeTab, setActiveTab] = useState<"cart" | "orders">(initialTab);
   const nomeConfigurado = config.storeName?.trim() ?? "";
   const nomeDaLoja = nomeTemConteudoVisivel(nomeConfigurado)
     ? nomeConfigurado
@@ -515,6 +528,12 @@ function ConteudoDoCarrinho({
   }, [activeTab, isActive]);
 
   const [removingId, setRemovingId] = useState<string | null>(null);
+  const [removingIds, setRemovingIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const timersDeRemocaoRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(
+    new Map(),
+  );
 
   // Directional Tab Transitions
   const [tabDirection, setTabDirection] = useState<number>(0);
@@ -1052,9 +1071,66 @@ function ConteudoDoCarrinho({
     destino?.focus();
   }, [cart]);
 
+  const cancelarRemocoesPendentes = useCallback(() => {
+    const timers = timersDeRemocaoRef.current;
+    if (timers.size > 0) {
+      for (const timer of timers.values()) clearTimeout(timer);
+      timers.clear();
+    }
+    focoAoRemoverRef.current = null;
+    setRemovingId((atual) => (atual === null ? atual : null));
+    setRemovingIds((atual) => (atual.size === 0 ? atual : new Set()));
+  }, []);
+
+  useEffect(() => {
+    const timers = timersDeRemocaoRef.current;
+    return () => {
+      for (const timer of timers.values()) clearTimeout(timer);
+      timers.clear();
+    };
+  }, []);
+
+  const usuarioAnteriorRemocaoRef = useRef<string | undefined>(usuarioId);
+  useEffect(() => {
+    if (usuarioAnteriorRemocaoRef.current === usuarioId) return;
+    usuarioAnteriorRemocaoRef.current = usuarioId;
+    cancelarRemocoesPendentes();
+  }, [usuarioId, cancelarRemocoesPendentes]);
+
+  useEffect(() => {
+    const timers = timersDeRemocaoRef.current;
+    if (timers.size === 0) return;
+    const chavesNoCarrinho = new Set(
+      cart
+        .filter((item) => item?.product?.id)
+        .map((item) => `${item.product.id}-${chaveDaLinha(item) || "default"}`),
+    );
+    const removidas: string[] = [];
+    for (const [key, timer] of timers.entries()) {
+      if (!chavesNoCarrinho.has(key)) {
+        clearTimeout(timer);
+        timers.delete(key);
+        removidas.push(key);
+      }
+    }
+    if (removidas.length === 0) return;
+    setRemovingIds((atual) => {
+      const proximo = new Set(atual);
+      let mudou = false;
+      for (const key of removidas) {
+        if (proximo.delete(key)) mudou = true;
+      }
+      return mudou ? proximo : atual;
+    });
+    setRemovingId((atual) =>
+      atual !== null && removidas.includes(atual) ? null : atual,
+    );
+  }, [cart]);
+
   const handleRemove = useCallback(
     (productId: string, variantId?: string) => {
       const key = `${productId}-${variantId || "default"}`;
+      if (timersDeRemocaoRef.current.has(key)) return;
       const ativo = document.activeElement;
       if (ativo instanceof HTMLElement && ativo.dataset.removerItem === key) {
         focoAoRemoverRef.current = {
@@ -1069,13 +1145,28 @@ function ConteudoDoCarrinho({
         };
       }
       setRemovingId(key);
-      setTimeout(() => {
+      setRemovingIds((atual) => {
+        if (atual.has(key)) return atual;
+        const proximo = new Set(atual);
+        proximo.add(key);
+        return proximo;
+      });
+      const timer = setTimeout(() => {
+        if (timersDeRemocaoRef.current.get(key) !== timer) return;
+        timersDeRemocaoRef.current.delete(key);
+        setRemovingIds((atual) => {
+          if (!atual.has(key)) return atual;
+          const proximo = new Set(atual);
+          proximo.delete(key);
+          return proximo;
+        });
+        setRemovingId((atual) => (atual === key ? null : atual));
         // A lixeira é o fluxo que pede o aviso com "Desfazer" (UI-170): quem
         // injeta o próprio `onRemove` segue com o contrato de antes.
         if (propOnRemove) propOnRemove(productId, variantId);
         else removeFromCart(productId, variantId, { comDesfazer: true });
-        setRemovingId(null);
       }, 300);
+      timersDeRemocaoRef.current.set(key, timer);
     },
     [cart, propOnRemove, removeFromCart],
   );
@@ -1277,6 +1368,7 @@ function ConteudoDoCarrinho({
                     <CartItemsList
                       cart={cart}
                       removingId={removingId}
+                      removingIds={removingIds}
                       onUpdateQuantity={onUpdateQuantity}
                       onRemove={handleRemove}
                       handleClearCart={handleClearCart}
@@ -2077,6 +2169,7 @@ function ConteudoDoCarrinho({
               className="min-h-11"
               onClick={() => {
                 confirmouEsvaziarRef.current = true;
+                cancelarRemocoesPendentes();
                 clearCart();
               }}
             >

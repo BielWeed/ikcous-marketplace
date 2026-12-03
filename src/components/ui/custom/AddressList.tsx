@@ -110,14 +110,15 @@ export const AddressList = memo(function AddressList({
   // `true` = SEM internet (o nome do hook engana). Sem rede o embed do Google
   // mostra a tela de erro do navegador dentro do cartão; o endereço já está em
   // texto logo acima, então só o aviso ocupa o lugar do mapa.
-  const semInternet = useOnlineStatus();
+  const semInternet = useOnlineStatus({ passivo: true });
   // O endereço cuja lixeira foi tocada, enquanto a pergunta está aberta.
   const [apagando, setApagando] = useState<Address | null>(null);
   const [excluindo, setExcluindo] = useState(false);
+  const excluindoRef = useRef(false);
   // O Voltar do aparelho cancela só a pergunta (o Perfil fica). Com a exclusão
   // em andamento ela não fecha, como o Esc: `false` devolve a entrada.
   useVoltarFechaAFolha(apagando !== null, () => {
-    if (excluindo) return false;
+    if (excluindoRef.current || excluindo) return false;
     setApagando(null);
     return true;
   });
@@ -127,18 +128,31 @@ export const AddressList = memo(function AddressList({
       excluindo={excluindo}
       onCancelar={() => setApagando(null)}
       onConfirmar={(id) => {
-        if (excluindo) return;
-        const resultado = onDelete?.(id);
-        if (!resultado) {
+        if (excluindoRef.current || excluindo) return;
+        excluindoRef.current = true;
+        let resultado: unknown;
+        try {
+          resultado = onDelete?.(id);
+        } catch {
+          excluindoRef.current = false;
+          setApagando(null);
+          return;
+        }
+        if (
+          !resultado ||
+          typeof (resultado as PromiseLike<unknown>).then !== "function"
+        ) {
+          excluindoRef.current = false;
           setApagando(null);
           return;
         }
         setExcluindo(true);
-        void resultado
+        void Promise.resolve(resultado)
           .catch(() => {
             // O responsável pela exclusão informa o erro; a pergunta só espera.
           })
           .finally(() => {
+            excluindoRef.current = false;
             setExcluindo(false);
             setApagando(null);
           });
