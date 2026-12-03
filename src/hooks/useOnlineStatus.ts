@@ -113,15 +113,18 @@ async function verifyConnection(gen: number, isRetry = false): Promise<void> {
     }, PRAZO_DA_SONDA_MS);
 
     const startTime = Date.now();
-    const res = await fetch(`${url}/rest/v1/banners?select=id&limit=1`, {
-      method: "GET",
-      headers: {
-        apikey: anonKey,
-        Authorization: `Bearer ${anonKey}`,
+    const res = await fetch(
+      `${url.replace(/\/$/, "")}/rest/v1/banners?select=id&limit=1`,
+      {
+        method: "GET",
+        headers: {
+          apikey: anonKey,
+          Authorization: `Bearer ${anonKey}`,
+        },
+        cache: "no-store",
+        signal: controller.signal,
       },
-      cache: "no-store",
-      signal: controller.signal,
-    });
+    );
 
     const latency = Date.now() - startTime;
 

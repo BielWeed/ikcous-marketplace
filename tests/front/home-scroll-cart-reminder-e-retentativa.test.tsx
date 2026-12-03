@@ -414,4 +414,103 @@ describe("HomeView — scroll em .admin-tab-pane, retorno isActive e duplo cliqu
     });
     expect(loja.fetchProducts).toHaveBeenCalledTimes(2);
   });
+
+  async function capturarRejeicoes(executar: () => Promise<void>) {
+    const ouvintes = process.listeners("unhandledRejection");
+    process.removeAllListeners("unhandledRejection");
+    const rejeicoes: unknown[] = [];
+    const capturar = (motivo: unknown) => {
+      rejeicoes.push(motivo);
+    };
+    process.on("unhandledRejection", capturar);
+    try {
+      await executar();
+      await new Promise((r) => setTimeout(r, 0));
+    } finally {
+      process.off("unhandledRejection", capturar);
+      for (const ouvinte of ouvintes) {
+        process.on("unhandledRejection", ouvinte);
+      }
+    }
+    return rejeicoes;
+  }
+
+  it("rejeição em fetchProducts ('Tentar de novo' no catálogo vazio) bloqueia 2o clique síncrono e libera tentandoCatalogoRef no finally", async () => {
+    loja.catalogoErro = true;
+    let rejeitar!: (erro: Error) => void;
+    loja.fetchProducts = vi.fn(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          rejeitar = reject;
+        }),
+    );
+
+    renderizar({ products: [] });
+    const botao = Array.from(
+      paneEl.querySelectorAll<HTMLButtonElement>("button"),
+    ).find((b) => b.textContent?.includes("Tentar de novo"))!;
+    expect(botao).toBeDefined();
+
+    const rejeicoes = await capturarRejeicoes(async () => {
+      await act(async () => {
+        botao.click();
+        botao.click();
+      });
+      expect(loja.fetchProducts).toHaveBeenCalledTimes(1);
+      expect(botao.disabled).toBe(true);
+
+      await act(async () => {
+        rejeitar(new Error("Falha ao buscar catálogo"));
+      });
+    });
+
+    expect(rejeicoes).toHaveLength(1);
+    expect(botao.disabled).toBe(false);
+
+    loja.fetchProducts.mockResolvedValueOnce(undefined);
+    await act(async () => {
+      botao.click();
+    });
+    expect(loja.fetchProducts).toHaveBeenCalledTimes(2);
+  });
+
+  it("rejeição em fetchProducts (faixa de catálogo parcial) bloqueia 2o clique síncrono e libera tentandoCatalogoRef no finally", async () => {
+    loja.catalogoErro = true;
+    loja.catalogoParcial = true;
+    let rejeitar!: (erro: Error) => void;
+    loja.fetchProducts = vi.fn(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          rejeitar = reject;
+        }),
+    );
+
+    renderizar({ products: [produto("a")] });
+    const botao = paneEl.querySelector<HTMLButtonElement>(
+      '[data-testid="faixa-catalogo-parcial"] button',
+    )!;
+    expect(botao).not.toBeNull();
+
+    const rejeicoes = await capturarRejeicoes(async () => {
+      await act(async () => {
+        botao.click();
+        botao.click();
+      });
+      expect(loja.fetchProducts).toHaveBeenCalledTimes(1);
+      expect(botao.disabled).toBe(true);
+
+      await act(async () => {
+        rejeitar(new Error("Falha ao retomar catálogo parcial"));
+      });
+    });
+
+    expect(rejeicoes).toHaveLength(1);
+    expect(botao.disabled).toBe(false);
+
+    loja.fetchProducts.mockResolvedValueOnce(undefined);
+    await act(async () => {
+      botao.click();
+    });
+    expect(loja.fetchProducts).toHaveBeenCalledTimes(2);
+  });
 });

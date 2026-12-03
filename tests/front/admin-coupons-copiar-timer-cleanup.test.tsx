@@ -7,7 +7,15 @@
 import type { Coupon } from "@/types";
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 const h = vi.hoisted(() => ({
   coupons: [] as Coupon[],
@@ -89,14 +97,23 @@ describe("AdminCouponsView — substituição e cleanup de copiadoTimerRef", () 
   });
 
   afterEach(() => {
-    vi.useRealTimers();
     act(() => {
       raiz.unmount();
     });
     hospedeiro.remove();
+    vi.restoreAllMocks();
+    vi.useRealTimers();
     Reflect.deleteProperty(window.navigator, "clipboard");
     vi.unstubAllGlobals();
     h.coupons = [];
+  });
+
+  afterAll(async () => {
+    expect(vi.isFakeTimers()).toBe(false);
+    expect(vi.isMockFunction(globalThis.setTimeout)).toBe(false);
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 1);
+    });
   });
 
   async function renderizar(active: boolean) {
@@ -207,5 +224,52 @@ describe("AdminCouponsView — substituição e cleanup de copiadoTimerRef", () 
     });
 
     expect(clearSpy).toHaveBeenCalledWith(handleCopiado);
+  });
+
+  it("unmount com clipboard writeText ainda pendente não agenda timer nem atualiza estado após desmontar", async () => {
+    const erroDeConsole = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => {});
+    let resolverClipboard!: () => void;
+    const writeText = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resolverClipboard = resolve;
+        }),
+    );
+    Object.defineProperty(window.navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    const setSpy = vi.spyOn(globalThis, "setTimeout");
+    try {
+      await renderizar(true);
+      setSpy.mockClear();
+
+      await act(async () => {
+        botaoCopiar("PRIMEIRO10")?.click();
+      });
+      expect(writeText).toHaveBeenCalledWith("PRIMEIRO10");
+      expect(setSpy.mock.calls.some(([, delay]) => delay === 2000)).toBe(false);
+
+      await act(async () => {
+        raiz.unmount();
+      });
+
+      await act(async () => {
+        resolverClipboard();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(setSpy.mock.calls.some(([, delay]) => delay === 2000)).toBe(false);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(h.toast.success).not.toHaveBeenCalled();
+      expect(h.toast.error).not.toHaveBeenCalled();
+      expect(erroDeConsole).not.toHaveBeenCalled();
+    } finally {
+      setSpy.mockRestore();
+      erroDeConsole.mockRestore();
+    }
   });
 });

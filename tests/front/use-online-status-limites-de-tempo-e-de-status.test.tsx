@@ -325,4 +325,18 @@ describe("useConnectionDiagnostics — limites exatos de tempo e de status", () 
 
     expect(vi.getTimerCount()).toBe(base);
   });
+
+  it("remove a barra final de VITE_SUPABASE_URL ao montar a URL da sonda (sem //rest/v1)", async () => {
+    vi.stubEnv("VITE_SUPABASE_URL", "https://exemplo.supabase.co/");
+    const fetchMock = respostaDepoisDe(0, 200);
+    vi.stubGlobal("fetch", fetchMock);
+
+    await montar();
+    await avancar(0);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      "https://exemplo.supabase.co/rest/v1/banners?select=id&limit=1",
+    );
+  });
 });
