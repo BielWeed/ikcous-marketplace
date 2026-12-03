@@ -657,6 +657,7 @@ describe("consumidores da vitrine fora do checkout chamam useOnlineStatus({ pass
       name: "PAC",
       price: 19.9,
       deliveryDays: 5,
+      provider: "melhorenvio",
     };
 
     // Sessão 2: monta ShippingCalculator JÁ com cepDestino="69000000" e opção escolhida.

@@ -116,7 +116,16 @@ export function prefetchCouponsData(): Promise<void> {
     return prefetchCuponsEmVoo.promessa;
   }
 
-  const promessa = (async () => {
+  const entrada: {
+    geracao: number;
+    promessa: Promise<void>;
+  } = {
+    geracao,
+    promessa: Promise.resolve(),
+  };
+  let finalizada = false;
+
+  const rodar = async () => {
     try {
       const { data, error } = await lerCuponsEmPaginas({
         deveInterromper: () => geracao !== lerGeracaoDosCachesDeAdmin(),
@@ -129,14 +138,18 @@ export function prefetchCouponsData(): Promise<void> {
     } catch (e) {
       console.error("Prefetch coupons failed:", e);
     } finally {
-      if (prefetchCuponsEmVoo?.promessa === promessa) {
+      finalizada = true;
+      if (prefetchCuponsEmVoo === entrada) {
         prefetchCuponsEmVoo = null;
       }
     }
-  })();
+  };
 
-  prefetchCuponsEmVoo = { geracao, promessa };
-  return promessa;
+  entrada.promessa = rodar();
+  if (!finalizada) {
+    prefetchCuponsEmVoo = entrada;
+  }
+  return entrada.promessa;
 }
 
 // Prefetch for reviews
