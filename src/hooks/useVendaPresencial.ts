@@ -822,10 +822,26 @@ function entrarItemNoCupom(
     ...estado,
     itens,
     aviso: null,
+    erro: erroQueSobreviveAoCupom(estado),
+    falhaDoEnvio: null,
     ultimaEntrada: codigoQueEntrou
       ? { chave: item.chave, codigo: codigoQueEntrou, em }
       : estado.ultimaEntrada,
   };
+}
+
+function mesmoCliente(a: ClienteDaVenda, b: ClienteDaVenda): boolean {
+  if (a.tipo !== b.tipo) return false;
+  if (a.tipo === "sem_cliente") return true;
+  if (a.tipo === "cadastrado" && b.tipo === "cadastrado") {
+    return (
+      a.userId === b.userId && a.nome === b.nome && a.whatsapp === b.whatsapp
+    );
+  }
+  if (a.tipo === "avulso" && b.tipo === "avulso") {
+    return a.nome === b.nome && a.whatsapp === b.whatsapp;
+  }
+  return false;
 }
 
 /** Item vindo da LISTA da aba Buscar: se a mesma peça já está no cupom, quem
@@ -1084,6 +1100,7 @@ export function reducerDaVenda(
           aviso: null,
           // O cupom mudou de verdade: o erro da recusa antiga não vale mais.
           erro: erroQueSobreviveAoCupom(estado),
+          falhaDoEnvio: null,
           ultimaEntrada:
             estado.ultimaEntrada?.chave === acao.chave
               ? null
@@ -1114,6 +1131,7 @@ export function reducerDaVenda(
         ),
         aviso: null,
         erro: erroQueSobreviveAoCupom(estado),
+        falhaDoEnvio: null,
       };
     }
 
@@ -1121,12 +1139,14 @@ export function reducerDaVenda(
       // Mesmo motivo do `-1` acima: tirar item tem de limpar um aviso de
       // estoque que não faz mais sentido depois que a folga voltou, e
       // liberar a `ultimaEntrada` do item removido da janela de 1,5s de
-      // `deveIgnorarLeitura` (achado ANOTADO).
+      // `deveIgnorarLeitura` (achado ANOTADO). Chave ausente é no-op.
+      if (!estado.itens.some((i) => i.chave === acao.chave)) return estado;
       return {
         ...estado,
         itens: estado.itens.filter((i) => i.chave !== acao.chave),
         aviso: null,
         erro: erroQueSobreviveAoCupom(estado),
+        falhaDoEnvio: null,
         ultimaEntrada:
           estado.ultimaEntrada?.chave === acao.chave
             ? null
@@ -1165,7 +1185,13 @@ export function reducerDaVenda(
       };
 
     case "cliente_definido":
-      return { ...estado, cliente: acao.cliente };
+      if (mesmoCliente(estado.cliente, acao.cliente)) return estado;
+      return {
+        ...estado,
+        cliente: acao.cliente,
+        erro: erroQueSobreviveAoCupom(estado),
+        falhaDoEnvio: null,
+      };
 
     case "pagamento_escolhido":
       return {
