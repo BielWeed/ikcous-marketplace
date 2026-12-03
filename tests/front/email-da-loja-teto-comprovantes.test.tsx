@@ -178,4 +178,43 @@ describe("EmailDaLojaSection: banner amarelo informativo do teto de comprovantes
       hospedeiro.querySelector('[data-selo="funcionando"]'),
     ).not.toBeNull();
   });
+
+  it("não mostra o banner quando há falha ativa em saude (evita contradição com o alerta vermelho)", async () => {
+    const status = lerStatusDoEmail({
+      ...STATUS_BASE,
+      teto_comprovantes_atingido: true,
+      saude: {
+        codigo_falha: "senha_errada",
+        ultima_falha_em: "2026-12-03T11:00:00Z",
+        ultima_falha_origem: "painel",
+      },
+    });
+    if (!status) throw new Error("status esperado");
+    definirStatus(status);
+    await montar();
+
+    expect(hospedeiro.querySelector("[data-saude]")).not.toBeNull();
+    expect(hospedeiro.querySelector("[data-teto-comprovantes]")).toBeNull();
+  });
+
+  it("não mostra o banner quando origem é 'nenhuma' (não há remetente configurado)", async () => {
+    const status = lerStatusDoEmail({
+      usuario: null,
+      senha_guardada: false,
+      ultimo_teste: null,
+      origem: "nenhuma",
+      cofre_pronto: true,
+      problema: null,
+      saude: null,
+      teto_comprovantes_atingido: true,
+    });
+    if (!status) throw new Error("status esperado");
+    definirStatus(status);
+    await montar();
+
+    expect(
+      hospedeiro.querySelector('[data-selo="nao_configurado"]'),
+    ).not.toBeNull();
+    expect(hospedeiro.querySelector("[data-teto-comprovantes]")).toBeNull();
+  });
 });
