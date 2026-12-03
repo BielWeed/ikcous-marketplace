@@ -302,18 +302,70 @@ describe("Financeiro — folhas financeiras: descarte antes dos 200 ms, overlay 
     await acionarEscape();
     await continuarEscrevendo();
     expect(campoPorId("fin-lanc-valor").value).toBe("12,34");
+    await descartarEConcluirRetorno();
 
-    // 2) fin-lanc-descricao com popstate em < 200 ms
+    // 2ª folha aberta logo após descartar rascunho pendente deve nascer limpa e fechar direto
+    await clicar(botaoEm(hospedeiro, "Novo lançamento"));
+    await acionarEscape();
+    expect(pergunta()).toBeNull();
+    expect(folhaAberta()).toBeNull();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    await esperar();
+
+    // 2) fin-lanc-descricao isolado com popstate em < 200 ms
+    await clicar(botaoEm(hospedeiro, "Novo lançamento"));
     await digitarSemBlur("fin-lanc-descricao", "Aluguel");
     await acionarPopstate();
     await continuarEscrevendo();
     expect(campoPorId("fin-lanc-descricao").value).toBe("Aluguel");
+    await descartarEConcluirRetorno();
 
-    // 3) fin-lanc-observacao (textarea) com Escape em < 200 ms
+    // 3) fin-lanc-observacao (LocalBufferedTextarea) isolado em folha limpa com Escape em < 200 ms
+    await clicar(botaoEm(hospedeiro, "Novo lançamento"));
     await digitarSemBlur("fin-lanc-observacao", "Nota fiscal 99");
     await acionarEscape();
     await continuarEscrevendo();
     expect(campoPorId("fin-lanc-observacao").value).toBe("Nota fiscal 99");
+  });
+
+  it("flush de 200 ms e blur após rascunho < 200 ms não piscam onSetDirty(false) nem perdem sujoRef", async () => {
+    await montarView();
+    await clicar(botaoEm(hospedeiro, "Novo lançamento"));
+    onSetDirty.mockClear();
+
+    // Digita em < 200 ms (ainda pendente no buffer) e aguarda o debounce de 200 ms
+    await digitarSemBlur("fin-lanc-descricao", "Aluguel");
+    const chamadasAposDigitar = onSetDirty.mock.calls.map(([v]) => v);
+    expect(chamadasAposDigitar).toContain(true);
+    onSetDirty.mockClear();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(160);
+    });
+    await esperar();
+
+    expect(onSetDirty.mock.calls.map(([v]) => v)).not.toContain(false);
+    await acionarEscape();
+    await continuarEscrevendo();
+    expect(campoPorId("fin-lanc-descricao").value).toBe("Aluguel");
+    await descartarEConcluirRetorno();
+
+    // Mesmo cenário com blur imediato (< 200 ms) em folha limpa
+    await clicar(botaoEm(hospedeiro, "Novo lançamento"));
+    await digitarSemBlur("fin-lanc-valor", "5000");
+    onSetDirty.mockClear();
+    await act(async () => {
+      campoPorId("fin-lanc-valor").dispatchEvent(
+        new FocusEvent("focusout", { bubbles: true }),
+      );
+    });
+    await esperar();
+    expect(onSetDirty.mock.calls.map(([v]) => v)).not.toContain(false);
+    await acionarEscape();
+    await continuarEscrevendo();
+    expect(campoPorId("fin-lanc-valor").value).toBe("50,00");
   });
 
   it("FolhaFinanceira: arraste para baixo em < 200 ms sem focusout abre PerguntaDeDescarte na hora e preserva texto", async () => {
@@ -398,7 +450,7 @@ describe("Financeiro — folhas financeiras: descarte antes dos 200 ms, overlay 
     act(() => raiz.unmount());
     raiz = createRoot(hospedeiro);
 
-    // 2) MovimentarCaixaFolha (caixa aberto -> Sangria)
+    // 2) MovimentarCaixaFolha (caixa aberto -> Sangria: valor e descrição isolados)
     estadoDoServidor.caixa = CAIXA_ABERTO;
     await montarView();
     await abrirAba("Caixa");
@@ -407,21 +459,24 @@ describe("Financeiro — folhas financeiras: descarte antes dos 200 ms, overlay 
     await acionarPopstate();
     await continuarEscrevendo();
     expect(campoPorId("fin-caixa-mov-valor").value).toBe("25,00");
+    await descartarEConcluirRetorno();
 
+    await clicar(botaoEm(hospedeiro, "Sangria"));
     await digitarSemBlur("fin-caixa-mov-descricao", "Depósito");
     await acionarEscape();
     await continuarEscrevendo();
     expect(campoPorId("fin-caixa-mov-descricao").value).toBe("Depósito");
-
     await descartarEConcluirRetorno();
 
-    // 3) FecharCaixaFolha
+    // 3) FecharCaixaFolha (contado e observação isolados em folha limpa)
     await clicar(botaoEm(hospedeiro, "Fechar caixa"));
     await digitarSemBlur("fin-caixa-contado", "48050");
     await acionarPopstate();
     await continuarEscrevendo();
     expect(campoPorId("fin-caixa-contado").value).toBe("480,50");
+    await descartarEConcluirRetorno();
 
+    await clicar(botaoEm(hospedeiro, "Fechar caixa"));
     await digitarSemBlur("fin-caixa-observacao", "Conferido");
     await acionarEscape();
     await continuarEscrevendo();

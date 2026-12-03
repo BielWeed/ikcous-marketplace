@@ -435,9 +435,8 @@ export function AdminFinanceiroView({
 
   // Formulário com digitação pendente → o roteador pergunta antes de sair.
   useEffect(() => {
-    sujoRef.current = sujo;
-    onSetDirty?.(folhaSuja);
-  }, [sujo, folhaSuja, onSetDirty]);
+    onSetDirty?.(sujoRef.current || camposPendentes.current.size > 0);
+  }, [folhaSuja, onSetDirty]);
   useEffect(() => () => onSetDirty?.(false), [onSetDirty]);
 
   // A folha aberta tem uma entrada PRÓPRIA no histórico (mesmo padrão dos
