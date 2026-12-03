@@ -245,6 +245,7 @@ import {
   ESTADO_DESCONHECIDO,
   ErroDaGestao,
   criarClienteGestao,
+  sanitizarRetryAfter,
 } from "./supabase-gestao.mjs";
 
 const require = createRequire(import.meta.url);
@@ -1884,8 +1885,10 @@ async function criarProjeto(pedido, d, marca) {
 
 /** O contrato de erro do instalador: "sql" SÓ para erro do próprio Postgres
  * (HTTP 400 com SQLSTATE no corpo: a transação do envelope voltou inteira).
- * Todo o resto (gateway, 401/403, 5xx, prazo, rede) é estado desconhecido. */
-function erroParaOInstalador(e) {
+ * Todo o resto (gateway, 401/403, 5xx, prazo, rede) é estado desconhecido.
+ * Status HTTP inteiro (100–599) e `retryAfter` sanitizado são preservados no
+ * erro de transporte para o backoff de HTTP 429 do instalador. */
+export function erroParaOInstalador(e) {
   const msg =
     e instanceof ErroDaGestao || e instanceof ErroDoComando
       ? e.message
@@ -1896,15 +1899,32 @@ function erroParaOInstalador(e) {
     e.status === 400 &&
     typeof e.sqlstate === "string"
   ) {
-    return Object.assign(new Error(msg), { tipo: "sql", codigo: e.sqlstate });
+    return Object.assign(new Error(msg), {
+      tipo: "sql",
+      codigo: e.sqlstate,
+      status: e.status,
+    });
   }
-  return Object.assign(new Error(msg), {
+  const extra = {
     tipo: "transporte",
     codigo: typeof e?.codigo === "string" ? e.codigo : undefined,
-  });
+  };
+  if (
+    typeof e?.status === "number" &&
+    Number.isInteger(e.status) &&
+    e.status >= 100 &&
+    e.status <= 599
+  ) {
+    extra.status = e.status;
+  }
+  const retryAfter = sanitizarRetryAfter(e?.retryAfter);
+  if (retryAfter !== null) {
+    extra.retryAfter = retryAfter;
+  }
+  return Object.assign(new Error(msg), extra);
 }
 
-function clienteDoInstalador(gestao, ref) {
+export function clienteDoInstalador(gestao, ref) {
   return {
     async consultar(sql) {
       try {
