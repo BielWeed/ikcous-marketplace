@@ -1723,7 +1723,14 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       document.removeEventListener("visibilitychange", aoFicarVisivel);
     };
   }, [userId, authLoading, syncFromDB, cancelarReleitura, renovarPeloCatalogo]);
-  useEffect(() => cancelarReleitura, [cancelarReleitura]);
+  useEffect(
+    () => () => {
+      geracaoDaLeituraDaConta.current += 1;
+      geracaoDoCatalogoRef.current += 1;
+      cancelarReleitura();
+    },
+    [cancelarReleitura],
+  );
 
   // Realtime subscription for cart updates
   useEffect(() => {

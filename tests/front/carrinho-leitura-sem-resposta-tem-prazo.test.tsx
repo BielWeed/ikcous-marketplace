@@ -12,7 +12,7 @@
 // preso em `remotoMesclado = false` até ação manual/evento externo.
 import { CartProvider, useCartContext } from "@/contexts/CartContext";
 import type { Product } from "@/types";
-import { act, useEffect } from "react";
+import { StrictMode, act, useEffect } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { comPaginacao } from "./duble-consulta-paginada";
@@ -55,6 +55,8 @@ const mundo = vi.hoisted(() => ({
   leiturasVariantes: 0,
   rpc: vi.fn(),
   toastError: vi.fn(),
+  toastInfo: vi.fn(),
+  toastWarning: vi.fn(),
 }));
 
 vi.mock("@/hooks/useAuth", () => ({
@@ -70,8 +72,8 @@ vi.mock("sonner", () => ({
   toast: {
     error: mundo.toastError,
     success: vi.fn(),
-    info: vi.fn(),
-    warning: vi.fn(),
+    info: mundo.toastInfo,
+    warning: mundo.toastWarning,
   },
 }));
 vi.mock("@/lib/catalogo-do-carrinho", () => ({
@@ -610,5 +612,88 @@ describe("CartContext — leitura REST do carrinho sem resposta tem prazo e guar
     await avancar(5 * 60_000);
     expect(mundo.leiturasCartItems).toBe(6);
     expect(mundo.rpc).not.toHaveBeenCalled();
+  });
+
+  it("5a) desmonte de CartProvider com cart_items pendurado: pós-desmonte não dispara agendarReleitura zumbi nem deixa timers", async () => {
+    mundo.semprePendurarCartItems = true;
+    mundo.usuario = { id: "u1" };
+    await renderizar();
+    expect(mundo.leiturasCartItems).toBe(1);
+
+    // Desmonta enquanto cart_items segue pendurado em aguardarComPrazo(15s).
+    act(() => raiz.unmount());
+
+    // Avança 20 s (passa os 15 s do prazo + 2 s do backoff base):
+    // sem incrementar geracaoDaLeituraDaConta no cleanup de desmonte,
+    // o catch veria !superada() === true e dispararia cascata de releituras.
+    await avancar(20_000);
+    expect(mundo.leiturasCartItems).toBe(1);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(mundo.toastError).not.toHaveBeenCalled();
+    expect(mundo.toastInfo).not.toHaveBeenCalled();
+    expect(mundo.toastWarning).not.toHaveBeenCalled();
+  });
+
+  it("5b) desmonte de CartProvider com renovarCarrinhoPeloCatalogo pendurado: pós-desmonte não dispara toast nem product_variants", async () => {
+    const prodPendurado = deferred<Resposta>();
+
+    // Convidada com 1 item local para que renovarCarrinhoPeloCatalogo consulte REST.
+    await renderizar();
+    await act(async () => {
+      ctxAtual.addToCart(produto(DO_CONVIDADO));
+    });
+    await avancar(1_100);
+    mundo.leiturasProdutos = 0;
+    mundo.leiturasVariantes = 0;
+    mundo.toastInfo.mockClear();
+
+    mundo.filaProdutos.push(() => prodPendurado.promise);
+    let promessaRenovar!: Promise<void>;
+    await act(async () => {
+      promessaRenovar = ctxAtual.renovarCarrinhoPeloCatalogo();
+    });
+    expect(mundo.leiturasProdutos).toBe(1);
+    expect(mundo.leiturasVariantes).toBe(0);
+
+    // Desmonta com vw_produtos_public pendurado em lerProdutosEVariacoes.
+    act(() => raiz.unmount());
+
+    // Avança 20 s (passa o prazo de 15 s): sem incrementar geracaoDoCatalogoRef
+    // no cleanup de desmonte, o catch chamaria avisarQueNaoDeu() (toast.info).
+    await avancar(20_000);
+    await promessaRenovar;
+    expect(vi.getTimerCount()).toBe(0);
+    expect(mundo.toastInfo).not.toHaveBeenCalled();
+    expect(mundo.toastError).not.toHaveBeenCalled();
+    expect(mundo.toastWarning).not.toHaveBeenCalled();
+    expect(mundo.leiturasVariantes).toBe(0);
+
+    // Resolução tardia pós-desmonte tampouco chama product_variants.
+    await act(async () => {
+      prodPendurado.resolve({ data: mundo.catalogo.slice(), error: null });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(mundo.leiturasVariantes).toBe(0);
+  });
+
+  it("5c) controle StrictMode: cleanup síncrono no mount não bloqueia carregamento da conta nem deixa timers", async () => {
+    mundo.usuario = { id: "u1" };
+    await act(async () => {
+      raiz.render(
+        <StrictMode>
+          <CartProvider>
+            <Sonda />
+          </CartProvider>
+        </StrictMode>,
+      );
+    });
+    await avancar(1_500);
+    expect(ctxAtual.isLoading).toBe(false);
+    expect(ctxAtual.carrinhoSalvoNaoLido).toBe(false);
+    expect(quantidades()).toEqual({ [SALVO]: 2 });
+
+    await avancar(8_000);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });
