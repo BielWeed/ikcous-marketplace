@@ -31,12 +31,14 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-  AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
+import { useAgoraDoPainel } from "@/hooks/useAgoraDoPainel";
 import { useDevolucoesDoPedidoAdmin } from "@/hooks/useDevolucoesDoPedidoAdmin";
+import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
 import { podeAnularVendaDoBalcao } from "@/lib/anulacao-do-balcao";
+import { visitantePendentePassouDoPrazo } from "@/lib/vagas-de-visitante";
 import type { Order } from "@/types";
-import { type ReactElement, useState } from "react";
+import { type ReactElement, useRef, useState } from "react";
 import { AvisoFalhaNaLeituraDasDevolucoes } from "./DevolucaoDoPedidoAdminCard";
 
 interface PropsDoDesfazerRecebimento {
@@ -57,7 +59,16 @@ export function DesfazerRecebimento({
   disabled,
   className,
 }: PropsDoDesfazerRecebimento): ReactElement {
-  const [aberto, setAberto] = useState(false);
+  const [abertura, setAbertura] = useState<{
+    readonly instante: number;
+    readonly pulso: number;
+  } | null>(null);
+  const aberto = abertura !== null;
+  const gatilhoRef = useRef<HTMLButtonElement>(null);
+  const agoraDoPainel = useAgoraDoPainel();
+  const abrir = () =>
+    setAbertura({ instante: Date.now(), pulso: agoraDoPainel });
+  const fechar = () => setAbertura(null);
   const naLista = leituraDeDevolucoes === undefined;
   // A ficha já lê; na lista, só consultar ao abrir a confirmação deste pedido.
   const leituraAoAbrir = useDevolucoesDoPedidoAdmin(
@@ -79,6 +90,7 @@ export function DesfazerRecebimento({
         status !== "cancelada" &&
         status !== "reprovada",
     );
+  useVoltarFechaAFolha(aberto && !(!naLista && devolucaoImpeditiva), fechar);
   if (!naLista && devolucaoImpeditiva) {
     return <p className="text-xs text-zinc-400">{MOTIVO_DEVOLUCAO}</p>;
   }
@@ -89,66 +101,94 @@ export function DesfazerRecebimento({
   // "Use Anular" só quando ainda dá: depois do dia da venda o banco já recusa
   // a anulação, e mandar a lojista para um botão que não existe seria falso.
   const aindaSePodeAnular = ehVendaDoBalcao && podeAnularVendaDoBalcao(order);
+  const agoraDaConfirmacao =
+    abertura !== null && agoraDoPainel === abertura.pulso
+      ? abertura.instante
+      : agoraDoPainel;
+  const visitanteVencidoAoDesfazer =
+    !ehVendaDoBalcao &&
+    visitantePendentePassouDoPrazo(order, agoraDaConfirmacao);
 
   return (
-    <AlertDialog onOpenChange={naLista ? setAberto : undefined}>
-      <AlertDialogTrigger asChild>
-        <button
-          type="button"
+    <>
+      <button
+        ref={gatilhoRef}
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          abrir();
+        }}
+        onKeyDown={(e) => e.stopPropagation()}
+        disabled={disabled || (!naLista && carregando)}
+        className={className}
+      >
+        Desfazer
+      </button>
+      <AlertDialog
+        open={aberto}
+        onOpenChange={(proximo) => {
+          if (proximo) abrir();
+          else fechar();
+        }}
+      >
+        <AlertDialogContent
+          // A pergunta mora num portal, mas os eventos dela sobem pela árvore do
+          // React até o cartão da lista (que abre a ficha em clique e em Enter):
+          // sem esta trava, tocar em "Voltar" abriria o pedido por baixo.
           onClick={(e) => e.stopPropagation()}
           onKeyDown={(e) => e.stopPropagation()}
-          disabled={disabled || (!naLista && carregando)}
-          className={className}
+          onCloseAutoFocus={(evento) => {
+            evento.preventDefault();
+            const gatilho = gatilhoRef.current;
+            if (gatilho?.isConnected && !gatilho.disabled) {
+              gatilho.focus();
+            }
+          }}
+          className="max-w-md rounded-3xl border border-admin-border bg-zinc-950"
         >
-          Desfazer
-        </button>
-      </AlertDialogTrigger>
-      <AlertDialogContent
-        // A pergunta mora num portal, mas os eventos dela sobem pela árvore do
-        // React até o cartão da lista (que abre a ficha em clique e em Enter):
-        // sem esta trava, tocar em "Voltar" abriria o pedido por baixo.
-        onClick={(e) => e.stopPropagation()}
-        onKeyDown={(e) => e.stopPropagation()}
-        className="max-w-md rounded-3xl border border-admin-border bg-zinc-950"
-      >
-        <AlertDialogHeader>
-          <AlertDialogTitle className="text-lg font-black tracking-tight text-white">
-            Desfazer o recebimento{" "}
-            {ehVendaDoBalcao ? "desta venda" : "deste pedido"}?
-          </AlertDialogTitle>
-          <AlertDialogDescription className="text-sm leading-relaxed text-zinc-400">
-            {devolucaoImpeditiva
-              ? MOTIVO_DEVOLUCAO
-              : aguardando
-                ? "Conferindo as devoluções deste pedido…"
-                : ehVendaDoBalcao
-                  ? `Depois de desfazer, esta venda não poderá mais ser anulada e o estoque não volta.${aindaSePodeAnular ? " Para cancelar de verdade, use Anular." : " A venda deixa de constar como recebida."}`
-                  : "O valor sai das vendas, do lucro e do Financeiro, e a cliente não consegue pedir devolução."}
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        {naLista && erro && (
-          <AvisoFalhaNaLeituraDasDevolucoes
-            carregando={carregando}
-            recarregar={recarregar}
-          />
-        )}
-        <AlertDialogFooter className="mt-2 gap-2">
-          {/* O Radix põe o foco no "Cancel" ao abrir: a ação padrão é voltar. */}
-          <AlertDialogCancel className="h-11 rounded-xl border border-solid border-admin-border bg-white/5 px-4 text-sm font-semibold text-white hover:bg-white/10">
-            Voltar
-          </AlertDialogCancel>
-          {podeConfirmar && (
-            <AlertDialogAction
-              onClick={() => aoDesfazer()}
-              className="h-11 rounded-xl border border-solid border-red-900/60 bg-transparent px-4 text-sm font-semibold text-red-300 hover:bg-red-950/40"
-            >
-              {ehVendaDoBalcao
-                ? "Desfazer mesmo assim"
-                : "Desfazer recebimento"}
-            </AlertDialogAction>
+          <AlertDialogHeader>
+            <AlertDialogTitle className="text-lg font-black tracking-tight text-white">
+              Desfazer o recebimento{" "}
+              {ehVendaDoBalcao ? "desta venda" : "deste pedido"}?
+            </AlertDialogTitle>
+            <AlertDialogDescription className="text-sm leading-relaxed text-zinc-400">
+              {devolucaoImpeditiva
+                ? MOTIVO_DEVOLUCAO
+                : aguardando
+                  ? "Conferindo as devoluções deste pedido…"
+                  : ehVendaDoBalcao
+                    ? `Depois de desfazer, esta venda não poderá mais ser anulada e o estoque não volta.${aindaSePodeAnular ? " Para cancelar de verdade, use Anular." : " A venda deixa de constar como recebida."}`
+                    : `O valor sai das vendas, do lucro e do Financeiro, e a cliente não consegue pedir devolução.${visitanteVencidoAoDesfazer ? " Como este pedido sem conta ainda não foi aceito e já passou das 72 h, desfazer o recebimento faz o sistema cancelá-lo sozinho e devolver as peças ao estoque na próxima conferência. Se a compra ainda vale, aceite o pedido antes de desfazer." : ""}`}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          {naLista && erro && (
+            <AvisoFalhaNaLeituraDasDevolucoes
+              carregando={carregando}
+              recarregar={recarregar}
+            />
           )}
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+          <AlertDialogFooter className="mt-2 gap-2">
+            {/* O Radix põe o foco no "Cancel" ao abrir: a ação padrão é voltar. */}
+            <AlertDialogCancel className="h-11 rounded-xl border border-solid border-admin-border bg-white/5 px-4 text-sm font-semibold text-white hover:bg-white/10">
+              Voltar
+            </AlertDialogCancel>
+            {podeConfirmar && (
+              <AlertDialogAction
+                onClick={() => {
+                  if (!podeConfirmar) return;
+                  fechar();
+                  aoDesfazer();
+                }}
+                className="h-11 rounded-xl border border-solid border-red-900/60 bg-transparent px-4 text-sm font-semibold text-red-300 hover:bg-red-950/40"
+              >
+                {ehVendaDoBalcao
+                  ? "Desfazer mesmo assim"
+                  : "Desfazer recebimento"}
+              </AlertDialogAction>
+            )}
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
   );
 }

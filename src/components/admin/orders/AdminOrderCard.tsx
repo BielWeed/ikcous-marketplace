@@ -276,6 +276,7 @@ export const AdminOrderCard = memo(function AdminOrderCard({
   }, [painel, cancelamentoFoto, chaveDoTextoDeCancelar]);
 
   function abrirCancelamento() {
+    if (bloqueado || emVoo.current) return;
     setCancelamentoFoto({
       status: order.status,
       chave: chaveDoTextoDeCancelar,
@@ -323,6 +324,20 @@ export const AdminOrderCard = memo(function AdminOrderCard({
     }
   }
 
+  async function desfazerRecebimento() {
+    if (bloqueado || emVoo.current) return;
+    emVoo.current = true;
+    setProcessando(true);
+    try {
+      await onRegistrarPagamento(order.id, false);
+    } catch {
+      // O hook já traduziu e mostrou o erro. Não duplicar aviso.
+    } finally {
+      emVoo.current = false;
+      setProcessando(false);
+    }
+  }
+
   function confirmarAvanco(receber: boolean) {
     if (!destinoConfirmado) return;
     if (avancoDesatualizado) {
@@ -350,7 +365,7 @@ export const AdminOrderCard = memo(function AdminOrderCard({
   }
 
   function avancar() {
-    if (!proximo || bloqueado) return;
+    if (!proximo || bloqueado || emVoo.current) return;
     setDestinoConfirmado({
       status: proximo,
       statusOrigem: order.status,
@@ -629,7 +644,7 @@ export const AdminOrderCard = memo(function AdminOrderCard({
           <DesfazerRecebimento
             key={order.id}
             order={order}
-            aoDesfazer={() => onRegistrarPagamento(order.id, false)}
+            aoDesfazer={() => void desfazerRecebimento()}
             disabled={bloqueado}
             className={SECUNDARIO}
           />
