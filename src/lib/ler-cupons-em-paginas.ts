@@ -1,3 +1,8 @@
+import {
+  PRAZO_DA_CONSULTA_DO_CHECKOUT_MS,
+  aguardarComPrazo,
+  erroDeConsultaSemResposta,
+} from "@/lib/prazo-da-requisicao";
 import { supabase } from "@/lib/supabase";
 
 const TAMANHO_PAGINA_CUPONS = 500;
@@ -13,12 +18,14 @@ interface ConsultaDeCupons {
 
 export interface OpcoesDeLeituraDeCupons {
   deveInterromper?: () => boolean;
+  /** Prazo máximo de espera por página (padrão: 12 s). */
+  prazoPorPaginaMs?: number;
 }
 
 /**
  * Lê todas as páginas de `coupons` (blocos de 500, teto de 20 páginas = 10.000
- * cupons) com desempate determinístico por `id` e deduplicação por `id` caso
- * algum cupom mude de página entre requisições.
+ * cupons) com desempate determinístico por `id`, prazo individual por página e
+ * deduplicação por `id` caso algum cupom mude de página entre requisições.
  *
  * Mantém compatibilidade com dublês de teste que encerram após `.order(...)`
  * sem expor `.order()` ou `.range()` encadeáveis.
@@ -28,6 +35,8 @@ export async function lerCuponsEmPaginas(
 ): Promise<RespostaDeCupons> {
   const todas: LinhaDoCupom[] = [];
   const vistos = new Set<unknown>();
+  const prazoPorPaginaMs =
+    opcoes?.prazoPorPaginaMs ?? PRAZO_DA_CONSULTA_DO_CHECKOUT_MS;
 
   for (let pagina = 0; pagina < MAX_PAGINAS_CUPONS; pagina++) {
     if (opcoes?.deveInterromper?.()) {
@@ -59,7 +68,19 @@ export async function lerCuponsEmPaginas(
       ? (consulta as Required<Pick<ConsultaDeCupons, "range">>).range(de, ate)
       : (consulta as PromiseLike<RespostaDeCupons>);
 
-    const resposta = await requisicao;
+    let resposta: RespostaDeCupons;
+    try {
+      resposta = await aguardarComPrazo(
+        Promise.resolve(requisicao),
+        prazoPorPaginaMs,
+        () => erroDeConsultaSemResposta(),
+      );
+    } catch (erro) {
+      if (opcoes?.deveInterromper?.()) {
+        return { data: null, error: null };
+      }
+      throw erro;
+    }
 
     if (opcoes?.deveInterromper?.()) {
       return { data: null, error: null };
