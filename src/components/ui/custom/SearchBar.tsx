@@ -1,3 +1,4 @@
+import { TelaDoCabecalhoContext } from "@/components/desktop/telaDoCabecalhoContext";
 import { Button } from "@/components/ui/button";
 import { LimiteDePedaco } from "@/components/ui/custom/LimiteDePedaco";
 import { Input } from "@/components/ui/input";
@@ -20,13 +21,14 @@ import { nomeTemConteudoVisivel } from "@/lib/nome-visivel";
 import { precoDeVitrine } from "@/lib/preco-de-vitrine";
 import { cn, formatCurrency, normalizeText } from "@/lib/utils";
 import { produtoDisponivel } from "@/lib/vitrine";
-import type { Product } from "@/types";
+import type { Product, View } from "@/types";
 import { haptic } from "@/utils/haptic";
 import { ArrowRight, Search, Sparkles, Tag, X } from "lucide-react";
 import {
   Suspense,
   lazy,
   useCallback,
+  useContext,
   useDeferredValue,
   useEffect,
   useMemo,
@@ -48,6 +50,7 @@ interface SearchBarProps {
   readonly onCategorySelect?: (category: string) => void;
   readonly placeholder?: string;
   readonly className?: string;
+  readonly telaAtual?: View;
 }
 
 interface ScoredProduct extends Product {
@@ -96,7 +99,33 @@ export function SearchBar({
   // texto que a tela não mostra.
   placeholder = "Buscar produtos",
   className = "",
+  telaAtual,
 }: SearchBarProps) {
+  const telaDoContexto = useContext(TelaDoCabecalhoContext);
+  const chaveDeTela = telaAtual ?? telaDoContexto;
+  const chaveDeTelaRef = useRef(chaveDeTela);
+  chaveDeTelaRef.current = chaveDeTela;
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const enviouNaTelaRef = useRef<View | null>(null);
+  const telaAnteriorRef = useRef<View | null>(chaveDeTela);
+  const valueRef = useRef(value);
+  valueRef.current = value;
+  const cancelarDebounce = useCallback(() => {
+    if (debounceTimerRef.current !== null) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+  }, []);
+  const marcarEnvioParaHome = useCallback((texto: string) => {
+    const tela = chaveDeTelaRef.current;
+    enviouNaTelaRef.current =
+      nomeTemConteudoVisivel(texto) &&
+      tela !== null &&
+      tela !== "home" &&
+      tela !== "search"
+        ? tela
+        : null;
+  }, []);
   const [fotosComErro, setFotosComErro] = useState<string[]>([]);
   const [localValue, setLocalValue] = useState(value);
   const deferredLocalValue = useDeferredValue(localValue);
@@ -156,14 +185,46 @@ export function SearchBar({
 
   // Debounced update to parent for catalog filter
   useEffect(() => {
+    cancelarDebounce();
     const timer = setTimeout(() => {
+      debounceTimerRef.current = null;
       if (localValue !== value) {
+        marcarEnvioParaHome(localValue);
         onChange(localValue);
       }
     }, 150);
+    debounceTimerRef.current = timer;
 
-    return () => clearTimeout(timer);
-  }, [localValue, onChange, value]);
+    return () => {
+      clearTimeout(timer);
+      if (debounceTimerRef.current === timer) {
+        debounceTimerRef.current = null;
+      }
+    };
+  }, [localValue, onChange, value, cancelarDebounce, marcarEnvioParaHome]);
+
+  // Ao mudar de tela, descarta o rascunho não enviado e cancela o debounce,
+  // exceto quando a própria busca recém-emitida na tela anterior provocou a ida
+  // para a Home (protege quem continuou digitando durante a transição).
+  useEffect(() => {
+    const prev = telaAnteriorRef.current;
+    telaAnteriorRef.current = chaveDeTela;
+    if (prev === chaveDeTela) return;
+
+    if (
+      prev !== null &&
+      chaveDeTela === "home" &&
+      enviouNaTelaRef.current === prev
+    ) {
+      enviouNaTelaRef.current = null;
+      return;
+    }
+
+    enviouNaTelaRef.current = null;
+    cancelarDebounce();
+    setLocalValue(valueRef.current);
+    setIsOpen(false);
+  }, [chaveDeTela, cancelarDebounce]);
 
   // Handle clicking outside the container to dismiss dropdown
   useEffect(() => {
@@ -206,6 +267,8 @@ export function SearchBar({
 
   const handleClear = () => {
     haptic.light();
+    enviouNaTelaRef.current = null;
+    cancelarDebounce();
     setLocalValue("");
     onChange("");
     setIsOpen(false);
@@ -229,6 +292,8 @@ export function SearchBar({
       setIsOpen(false);
       return;
     }
+    marcarEnvioParaHome(suggestion);
+    cancelarDebounce();
     setLocalValue(suggestion);
     onChange(suggestion);
     setIsOpen(false);
@@ -239,6 +304,8 @@ export function SearchBar({
       setIsOpen(false);
     } else if (e.key === "Enter") {
       haptic.light();
+      marcarEnvioParaHome(localValue);
+      cancelarDebounce();
       onChange(localValue);
       setIsOpen(false);
       if (inputRef.current) inputRef.current.blur();
@@ -546,6 +613,8 @@ export function SearchBar({
                       type="button"
                       onClick={() => {
                         haptic.medium();
+                        enviouNaTelaRef.current = null;
+                        cancelarDebounce();
                         onCategorySelect?.(cat);
                         onChange("");
                         setLocalValue("");
@@ -716,6 +785,8 @@ export function SearchBar({
                 type="button"
                 onClick={() => {
                   haptic.medium();
+                  marcarEnvioParaHome(localValue);
+                  cancelarDebounce();
                   onChange(localValue, true);
                   setIsOpen(false);
                 }}

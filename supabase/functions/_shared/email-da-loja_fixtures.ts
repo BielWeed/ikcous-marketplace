@@ -67,6 +67,8 @@ type OpcoesDoBanco = {
   textoDoErroDeEscrita?: string;
   /** O que o client diz ser (`supabaseKey`) — para a trava de service role. */
   supabaseKey?: string;
+  /** Dublê opcional de `supabase.rpc(fn, params)` (por padrão ausente). */
+  rpc?: (fn: string, params?: unknown) => unknown;
 };
 
 /**
@@ -88,6 +90,7 @@ export function bancoFalso(opcoes: OpcoesDoBanco = {}) {
     !opcoes.chaveDaFalha || opcoes.chaveDaFalha === chave;
   const cliente = {
     ...(opcoes.supabaseKey ? { supabaseKey: opcoes.supabaseKey } : {}),
+    ...(opcoes.rpc ? { rpc: opcoes.rpc } : {}),
     from(tabela: string) {
       if (tabela !== "app_settings") {
         throw new Error(`tabela inesperada: ${tabela}`);

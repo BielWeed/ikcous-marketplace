@@ -218,3 +218,103 @@ describe("pedirComprovanteDaVisitante", () => {
       expect(emailDaVisitanteValido(ruim)).toBe(false);
   });
 });
+
+describe("reenviarComprovanteDaVisitante", () => {
+  it("chama apenas a edge send-order-confirmation sem RPC, apara o e-mail e devolve enviado em ok ou ja_enviado", async () => {
+    const { reenviarComprovanteDaVisitante } = await import(
+      "@/lib/comprovante-da-visitante"
+    );
+    const c = cliente({});
+    expect(
+      await reenviarComprovanteDaVisitante(PEDIDO, `  ${EMAIL}  `, {
+        supabase: c.supabase,
+      }),
+    ).toEqual({ etapa: "enviado", email: EMAIL });
+    expect(c.rpc).not.toHaveBeenCalled();
+    expect(c.invoke).toHaveBeenCalledTimes(1);
+    expect(c.invoke).toHaveBeenCalledWith("send-order-confirmation", {
+      body: { orderId: PEDIDO, comoVisitante: true },
+    });
+
+    const repetido = cliente({
+      envio: () =>
+        Promise.resolve({
+          data: { ok: false, motivo: "ja_enviado" },
+          error: null,
+        }),
+    });
+    expect(
+      await reenviarComprovanteDaVisitante(PEDIDO, EMAIL, {
+        supabase: repetido.supabase,
+      }),
+    ).toEqual({ etapa: "enviado", email: EMAIL });
+    expect(repetido.rpc).not.toHaveBeenCalled();
+  });
+
+  it("em teto_diario, erro HTTP (inclusive sem_remetente), erro de rede ou timeout devolve guardado_sem_envio sem chamar a RPC", async () => {
+    const { reenviarComprovanteDaVisitante } = await import(
+      "@/lib/comprovante-da-visitante"
+    );
+    const casos: Array<
+      [
+        () => Promise<{ data: unknown; error: unknown }>,
+        "teto_diario" | "envio_falhou",
+      ]
+    > = [
+      [
+        () =>
+          Promise.resolve({
+            data: { ok: false, motivo: "teto_diario" },
+            error: null,
+          }),
+        "teto_diario",
+      ],
+      [
+        () =>
+          Promise.resolve({
+            data: null,
+            error: {
+              context: {
+                json: () =>
+                  Promise.resolve({ ok: false, motivo: "sem_remetente" }),
+              },
+            },
+          }),
+        "envio_falhou",
+      ],
+      [
+        () =>
+          Promise.resolve({
+            data: null,
+            error: {
+              context: { json: () => Promise.reject(new Error("html")) },
+            },
+          }),
+        "envio_falhou",
+      ],
+      [() => Promise.reject(new Error("rede caiu")), "envio_falhou"],
+    ];
+    for (const [envio, motivo] of casos) {
+      const c = cliente({ envio });
+      expect(
+        await reenviarComprovanteDaVisitante(PEDIDO, EMAIL, {
+          supabase: c.supabase,
+        }),
+      ).toEqual({ etapa: "guardado_sem_envio", email: EMAIL, motivo });
+      expect(c.rpc).not.toHaveBeenCalled();
+    }
+
+    const pendurada = cliente({ envio: nunca });
+    expect(
+      await reenviarComprovanteDaVisitante(PEDIDO, EMAIL, {
+        supabase: pendurada.supabase,
+        prazoDoEnvioMs: 5,
+      }),
+    ).toEqual({
+      etapa: "guardado_sem_envio",
+      email: EMAIL,
+      motivo: "sem_resposta",
+    });
+    expect(pendurada.rpc).not.toHaveBeenCalled();
+  });
+});
