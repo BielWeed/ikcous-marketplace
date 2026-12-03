@@ -32,6 +32,7 @@ import {
 import { supabase } from "@/lib/supabase";
 import { TETO_DA_RESPOSTA_DA_LOJA } from "@/lib/teto-da-resposta-da-loja";
 import { prepararTextoDeBuscaDoPainel } from "@/lib/texto-de-busca-do-painel";
+import { criarThrottleLeadingTrailing } from "@/lib/throttle-realtime";
 import type { Review } from "@/types";
 import {
   cachedReviewsData,
@@ -77,7 +78,34 @@ export interface ResumoDasAvaliacoes {
 // antes da rede, e sem ele a nota piscaria a das 20 guardadas. É contagem de
 // avaliações PUBLICADAS (o que qualquer visitante vê), não dado de quem está
 // logado: não precisa sumir no logout.
+const LIMITE_RESUMO_CACHE = 50;
 const resumoDoBancoPorProduto = new Map<string, ResumoDasAvaliacoes>();
+
+const lerResumoDoBanco = (
+  productId: string,
+): ResumoDasAvaliacoes | undefined => {
+  const resumo = resumoDoBancoPorProduto.get(productId);
+  if (resumo) {
+    resumoDoBancoPorProduto.delete(productId);
+    resumoDoBancoPorProduto.set(productId, resumo);
+  }
+  return resumo;
+};
+
+const gravarResumoDoBanco = (
+  productId: string,
+  resumo: ResumoDasAvaliacoes,
+) => {
+  if (resumoDoBancoPorProduto.has(productId)) {
+    resumoDoBancoPorProduto.delete(productId);
+  }
+  resumoDoBancoPorProduto.set(productId, resumo);
+  while (resumoDoBancoPorProduto.size > LIMITE_RESUMO_CACHE) {
+    const maisAntigo = resumoDoBancoPorProduto.keys().next().value;
+    if (maisAntigo === undefined) break;
+    resumoDoBancoPorProduto.delete(maisAntigo);
+  }
+};
 
 const contarPublicadasPorNota = async (
   productId: string,
@@ -287,7 +315,7 @@ export function useReviews() {
         // Lista guardada cheia, sem resumo conhecido: pode haver mais no
         // banco. Até a rede responder, a tela usa os números do catálogo.
         setResumoDasAvaliacoes(
-          resumoDoBancoPorProduto.get(productId) ??
+          lerResumoDoBanco(productId) ??
             (cached.length >= AVALIACOES_POR_LEITURA
               ? { productId, temMais: true, porNota: null }
               : null),
@@ -356,7 +384,7 @@ export function useReviews() {
         const resumo: ResumoDasAvaliacoes | null = temMais
           ? { productId, temMais, porNota }
           : null;
-        if (resumo?.porNota) resumoDoBancoPorProduto.set(productId, resumo);
+        if (resumo?.porNota) gravarResumoDoBanco(productId, resumo);
         else if (!resumo) resumoDoBancoPorProduto.delete(productId);
 
         const formattedReviews: Review[] = data
@@ -1243,6 +1271,7 @@ export function useReviews() {
               getAllReviews(0, 20, { silent: true });
             }
           };
+          const throttleReler = criarThrottleLeadingTrailing(reler);
           abrirAposSaidaDoCanal(
             nomeDoCanal,
             () => !encerrado,
@@ -1252,7 +1281,7 @@ export function useReviews() {
                 .on(
                   "postgres_changes",
                   { event: "*", schema: "public", table: "reviews" },
-                  reler,
+                  () => throttleReler.disparar(),
                 );
               novoCanal.subscribe(
                 aoMudarOStatusDoCanalDoPainel(nomeDoCanal, reler, reabertura),
@@ -1262,6 +1291,7 @@ export function useReviews() {
           );
           return () => {
             encerrado = true;
+            throttleReler.cancelar();
             if (canalDoPainel) {
               void registrarSaidaDoCanal(nomeDoCanal, canalDoPainel);
               canalDoPainel = null;
@@ -1273,6 +1303,26 @@ export function useReviews() {
       let encerrado = false;
       let channel: ReturnType<typeof supabase.channel> | null = null;
       let listener: any = null;
+
+      const notificarMudanca = () => {
+        if (encerrado) return;
+        if (onChange) {
+          onChange();
+        } else if (productId) {
+          getReviewsByProduct(productId);
+        } else {
+          getAllReviews(0, 20, { silent: true });
+        }
+      };
+
+      const throttleEvento = criarThrottleLeadingTrailing(
+        (payload: unknown) => {
+          if (encerrado) return;
+          bc?.postMessage({ type: "reviews_change", productId, payload });
+          notificarMudanca();
+        },
+      );
+      const throttleSeguidora = criarThrottleLeadingTrailing(notificarMudanca);
 
       if (isLeader) {
         abrirAposSaidaDoCanal(
@@ -1296,14 +1346,7 @@ export function useReviews() {
                   "[Realtime-Reviews] Review change:",
                   payload.eventType,
                 );
-                bc?.postMessage({ type: "reviews_change", productId, payload });
-                if (onChange) {
-                  onChange();
-                } else if (productId) {
-                  getReviewsByProduct(productId);
-                } else {
-                  getAllReviews(0, 20, { silent: true });
-                }
+                throttleEvento.disparar(payload);
               },
             );
 
@@ -1319,13 +1362,7 @@ export function useReviews() {
                 if (caiu) {
                   caiu = false;
                   bc?.postMessage({ type: "reviews_change", productId });
-                  if (onChange) {
-                    onChange();
-                  } else if (productId) {
-                    getReviewsByProduct(productId);
-                  } else {
-                    getAllReviews(0, 20, { silent: true });
-                  }
+                  notificarMudanca();
                 }
               } else if (status === "CHANNEL_ERROR") {
                 const errMessage =
@@ -1375,13 +1412,7 @@ export function useReviews() {
               console.log(
                 "[Realtime-Reviews-Secondary] Received change signal from Leader tab",
               );
-              if (onChange) {
-                onChange();
-              } else if (productId) {
-                getReviewsByProduct(productId);
-              } else {
-                getAllReviews(0, 20, { silent: true });
-              }
+              throttleSeguidora.disparar();
             }
           };
           bc.addEventListener("message", listener);
@@ -1390,6 +1421,8 @@ export function useReviews() {
 
       return () => {
         encerrado = true;
+        throttleEvento.cancelar();
+        throttleSeguidora.cancelar();
         if (channel) {
           console.log(`[Realtime-Reviews] Cleaning up channel: ${channelId}`);
           void registrarSaidaDoCanal(channelId, channel);

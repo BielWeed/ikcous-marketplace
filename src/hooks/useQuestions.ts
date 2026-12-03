@@ -31,6 +31,7 @@ import { supabase } from "@/lib/supabase";
 import { taxaDeResposta } from "@/lib/taxa-de-resposta";
 import { TETO_DA_RESPOSTA_DA_LOJA } from "@/lib/teto-da-resposta-da-loja";
 import { prepararTextoDeBuscaDoPainel } from "@/lib/texto-de-busca-do-painel";
+import { criarThrottleLeadingTrailing } from "@/lib/throttle-realtime";
 import { gerarUuidV4 } from "@/lib/uuid-v4";
 import type { Database } from "@/types/database.types";
 import {
@@ -1223,6 +1224,7 @@ export function useQuestions(produtoDaTela?: string) {
               getAllQuestions();
             }
           };
+          const throttleReler = criarThrottleLeadingTrailing(reler);
           abrirAposSaidaDoCanal(
             nomeDoCanal,
             () => !encerrado,
@@ -1232,12 +1234,12 @@ export function useQuestions(produtoDaTela?: string) {
                 .on(
                   "postgres_changes",
                   { event: "*", schema: "public", table: "questions" },
-                  reler,
+                  () => throttleReler.disparar(),
                 )
                 .on(
                   "postgres_changes",
                   { event: "*", schema: "public", table: "answers" },
-                  reler,
+                  () => throttleReler.disparar(),
                 );
               novoCanal.subscribe(
                 aoMudarOStatusDoCanalDoPainel(nomeDoCanal, reler, reabertura),
@@ -1247,6 +1249,7 @@ export function useQuestions(produtoDaTela?: string) {
           );
           return () => {
             encerrado = true;
+            throttleReler.cancelar();
             if (canalDoPainel) {
               void registrarSaidaDoCanal(nomeDoCanal, canalDoPainel);
               canalDoPainel = null;
@@ -1258,6 +1261,48 @@ export function useQuestions(produtoDaTela?: string) {
       let encerrado = false;
       let channel: ReturnType<typeof supabase.channel> | null = null;
       let listener: any = null;
+
+      const notificarMudanca = () => {
+        if (encerrado) return;
+        if (onChange) {
+          onChange();
+        } else if (productId) {
+          getQuestionsByProduct(productId);
+        } else {
+          getAllQuestions();
+        }
+      };
+
+      type MensagemBroadcastPerguntas = {
+        type: "questions_change";
+        productId?: string;
+        questionId?: string;
+        perguntaExcluidaId?: string;
+        payload?: unknown;
+      };
+
+      const throttleNotificar = criarThrottleLeadingTrailing(notificarMudanca);
+      const throttleBroadcast = criarThrottleLeadingTrailing<
+        [MensagemBroadcastPerguntas]
+      >(
+        (msg) => {
+          if (encerrado) return;
+          bc?.postMessage(msg);
+        },
+        undefined,
+        ([atual], [proximo]) => {
+          if (
+            atual.productId === proximo.productId &&
+            atual.questionId === proximo.questionId &&
+            !atual.perguntaExcluidaId &&
+            !proximo.perguntaExcluidaId
+          ) {
+            return [proximo];
+          }
+          return [{ type: "questions_change", productId: undefined }];
+        },
+      );
+      const throttleSeguidora = criarThrottleLeadingTrailing(notificarMudanca);
 
       if (isLeader) {
         abrirAposSaidaDoCanal(
@@ -1288,24 +1333,18 @@ export function useQuestions(produtoDaTela?: string) {
                   if (payload.eventType === "DELETE") {
                     // No produto, o ouvinte sem filtro abaixo cuida da exclusão.
                     if (productId) return;
-                    bc?.postMessage({
+                    throttleBroadcast.disparar({
                       type: "questions_change",
                       perguntaExcluidaId: payload.old?.id,
                     });
                   } else {
-                    bc?.postMessage({
+                    throttleBroadcast.disparar({
                       type: "questions_change",
                       productId,
                       payload,
                     });
                   }
-                  if (onChange) {
-                    onChange();
-                  } else if (productId) {
-                    getQuestionsByProduct(productId);
-                  } else {
-                    getAllQuestions();
-                  }
+                  throttleNotificar.disparar();
                 },
               )
               .on(
@@ -1330,7 +1369,7 @@ export function useQuestions(produtoDaTela?: string) {
                     (payload as any).new?.question_id ??
                     (payload as any).old?.question_id ??
                     undefined;
-                  bc?.postMessage({
+                  throttleBroadcast.disparar({
                     type: "questions_change",
                     questionId: questionIdDoEvento,
                     payload,
@@ -1345,13 +1384,7 @@ export function useQuestions(produtoDaTela?: string) {
                   ) {
                     return;
                   }
-                  if (onChange) {
-                    onChange();
-                  } else if (productId) {
-                    getQuestionsByProduct(productId);
-                  } else {
-                    getAllQuestions();
-                  }
+                  throttleNotificar.disparar();
                 },
               );
 
@@ -1390,13 +1423,7 @@ export function useQuestions(produtoDaTela?: string) {
                 if (caiu) {
                   caiu = false;
                   bc?.postMessage({ type: "questions_change", productId });
-                  if (onChange) {
-                    onChange();
-                  } else if (productId) {
-                    getQuestionsByProduct(productId);
-                  } else {
-                    getAllQuestions();
-                  }
+                  notificarMudanca();
                 }
               } else if (status === "CHANNEL_ERROR") {
                 const errMessage =
@@ -1469,13 +1496,7 @@ export function useQuestions(produtoDaTela?: string) {
               console.log(
                 "[Realtime-Questions-Secondary] Received change signal from Leader tab",
               );
-              if (onChange) {
-                onChange();
-              } else if (productId) {
-                getQuestionsByProduct(productId);
-              } else {
-                getAllQuestions();
-              }
+              throttleSeguidora.disparar();
             }
           };
           bc.addEventListener("message", listener);
@@ -1484,6 +1505,9 @@ export function useQuestions(produtoDaTela?: string) {
 
       return () => {
         encerrado = true;
+        throttleNotificar.cancelar();
+        throttleBroadcast.cancelar();
+        throttleSeguidora.cancelar();
         if (channel) {
           console.log(`[Realtime-Questions] Cleaning up channel: ${channelId}`);
           void registrarSaidaDoCanal(channelId, channel);

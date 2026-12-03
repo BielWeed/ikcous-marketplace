@@ -428,7 +428,33 @@ export const AdminShippingView = memo(function AdminShippingView({
   const [isSaving, setIsSaving] = useState(false);
   const salvandoRef = useRef(false);
   const sincronizacaoSuspensaRef = useRef(false);
+  const montadoRef = useRef(true);
+  const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [falhaAoSalvar, setFalhaAoSalvar] = useState(false);
+
+  useEffect(() => {
+    montadoRef.current = true;
+    return () => {
+      montadoRef.current = false;
+      if (scrollTimerRef.current !== null) {
+        clearTimeout(scrollTimerRef.current);
+        scrollTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const agendarScrollParaElemento = useCallback((id: string) => {
+    if (scrollTimerRef.current !== null) {
+      clearTimeout(scrollTimerRef.current);
+    }
+    scrollTimerRef.current = setTimeout(() => {
+      scrollTimerRef.current = null;
+      if (!montadoRef.current) return;
+      document
+        .getElementById(id)
+        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 0);
+  }, []);
   const [recusaDaFaixa, setRecusaDaFaixa] = useState<{ faixa: string } | null>(
     null,
   );
@@ -493,14 +519,8 @@ export const AdminShippingView = memo(function AdminShippingView({
   );
   const abrirTransportadoras = useCallback(() => {
     setPainelAberto((prev) => ({ ...prev, nacional: true }));
-    setTimeout(
-      () =>
-        document
-          .getElementById("painel-frete-nacional")
-          ?.scrollIntoView({ behavior: "smooth", block: "start" }),
-      0,
-    );
-  }, []);
+    agendarScrollParaElemento("painel-frete-nacional");
+  }, [agendarScrollParaElemento]);
 
   // ── Formulário LOCAL (herdado, intacto) ───────────────────────────────
   const [formData, setFormData] = useState<FormularioLocal>({
@@ -911,14 +931,8 @@ export const AdminShippingView = memo(function AdminShippingView({
   const abrirEIrParaEstrategiaNacional = useCallback(() => {
     setPainelAberto((prev) => ({ ...prev, estrategiasLocais: true }));
     setAbaGratis("nacional");
-    setTimeout(
-      () =>
-        document
-          .getElementById("painel-frete-gratis")
-          ?.scrollIntoView({ behavior: "smooth", block: "start" }),
-      0,
-    );
-  }, []);
+    agendarScrollParaElemento("painel-frete-gratis");
+  }, [agendarScrollParaElemento]);
 
   // ── Salvar — LOCAL e NACIONAL na MESMA ação (pedido do dono, 23/09) ───
   const handleSave = async () => {
@@ -1149,12 +1163,14 @@ export const AdminShippingView = memo(function AdminShippingView({
           const lido = await lerContatoMototaxi();
           atual = { whatsapp: lido?.whatsapp ?? "", nome: lido?.nome ?? "" };
         } catch {
+          if (!montadoRef.current) return;
           setFalhaAoSalvar(true);
           toast.error(
             "Não deu para conferir o contato do mototáxi. Tente de novo.",
           );
           return;
         }
+        if (!montadoRef.current) return;
         const mudouWhatsapp = atual.whatsapp !== baseMototaxi.whatsapp;
         const mudouNome = atual.nome !== baseMototaxi.nome;
         if (mudouWhatsapp || mudouNome) {
@@ -1176,6 +1192,7 @@ export const AdminShippingView = memo(function AdminShippingView({
           ...contatoMototaxi,
           whatsapp: whatsappMototaxi,
         });
+        if (!montadoRef.current) return;
         if (!salvouMototaxi) {
           setFalhaAoSalvar(true);
           toast.error("Não foi possível salvar o mototáxi. Tente de novo.");
@@ -1200,6 +1217,7 @@ export const AdminShippingView = memo(function AdminShippingView({
             },
             { silentSuccess: true },
           );
+      if (!montadoRef.current) return;
       if (!salvou) {
         haptic.error();
         setFalhaAoSalvar(true);
@@ -1313,20 +1331,25 @@ export const AdminShippingView = memo(function AdminShippingView({
             : prev,
         );
       }
-      if (acaoTransportadoras?.mudou && !(await acaoTransportadoras.salvar())) {
-        setFalhaAoSalvar(true);
-        const partesSalvas = [];
-        if (mototaxiSalvoNestaRodada)
-          partesSalvas.push("o contato do mototáxi");
-        if (gravaRegras) partesSalvas.push("as regras");
-        if (partesSalvas.length)
-          avisarSalvamentoParcial(partesSalvas, "as transportadoras não");
-        else
-          toast.error(
-            "As transportadoras não foram salvas. Toque em Tentar de novo.",
-          );
-        return;
+      if (acaoTransportadoras?.mudou) {
+        const salvouTransportadoras = await acaoTransportadoras.salvar();
+        if (!montadoRef.current) return;
+        if (!salvouTransportadoras) {
+          setFalhaAoSalvar(true);
+          const partesSalvas = [];
+          if (mototaxiSalvoNestaRodada)
+            partesSalvas.push("o contato do mototáxi");
+          if (gravaRegras) partesSalvas.push("as regras");
+          if (partesSalvas.length)
+            avisarSalvamentoParcial(partesSalvas, "as transportadoras não");
+          else
+            toast.error(
+              "As transportadoras não foram salvas. Toque em Tentar de novo.",
+            );
+          return;
+        }
       }
+      if (!montadoRef.current) return;
       setFalhaAoSalvar(false);
       // A guarda acompanha o dirty check e os tokens pendentes pelo efeito.
       haptic.success();
@@ -1348,6 +1371,7 @@ export const AdminShippingView = memo(function AdminShippingView({
         toast.success("Contato do mototáxi salvo");
     } catch (err) {
       console.error("[AdminShippingView] Error saving configs:", err);
+      if (!montadoRef.current) return;
       haptic.error();
       setFalhaAoSalvar(true);
       // Cada gravação com prazo explica o que pode ter sido gravado.
@@ -1358,7 +1382,7 @@ export const AdminShippingView = memo(function AdminShippingView({
       );
     } finally {
       salvandoRef.current = false;
-      setIsSaving(false);
+      if (montadoRef.current) setIsSaving(false);
     }
   };
 

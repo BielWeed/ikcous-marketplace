@@ -72,8 +72,15 @@ vi.mock("@/lib/supabase", () => ({
         throw new Error(`tabela inesperada no dublê: ${tabela}`);
       }
       return {
-        upsert: (obj: { user_id: string; product_id: string }) => {
-          const erro = resultadoPorProduto[obj.product_id];
+        upsert: (
+          entrada:
+            | { user_id: string; product_id: string }
+            | Array<{ user_id: string; product_id: string }>,
+        ) => {
+          const itens = Array.isArray(entrada) ? entrada : [entrada];
+          const erro = itens
+            .map((obj) => resultadoPorProduto[obj.product_id])
+            .find(Boolean);
           return Promise.resolve({
             data: erro ? null : [{}],
             error: erro ?? null,

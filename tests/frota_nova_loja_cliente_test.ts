@@ -28,6 +28,7 @@ import {
   ErroDaGestao,
   MODELOS,
   SemAcesso,
+  buscarComPrazo,
   criarClienteGestao,
 } from "../scripts/frota/supabase-gestao.mjs";
 
@@ -1023,4 +1024,297 @@ Deno.test("restaurar: 401/403 viram SemAcesso e 402 (plano) vira HTTP 402, sem t
   assert(e instanceof ErroDaGestao && !(e instanceof SemAcesso));
   assertEquals(e.status, 402);
   assertSemVazamento(e, [TOKEN]);
+});
+
+// ====================================================================
+// Propagação sanitizada de Retry-After (escala 300): buscarComPrazo,
+// ErroDaGestao e executar (429 / 503 / SemAcesso).
+
+const DATA_HTTP = "Wed, 21 Oct 2026 07:28:00 GMT";
+
+function respostaBruta(status, texto, valorRetryAfter) {
+  return {
+    status,
+    headers: {
+      get(nome) {
+        return String(nome).toLowerCase() === "retry-after"
+          ? valorRetryAfter
+          : null;
+      },
+    },
+    text: async () => texto,
+  };
+}
+
+Deno.test("buscarComPrazo: captura Retry-After em segundos e HTTP-date, aparado, e devolve null se ausente", async () => {
+  const rSeg = await buscarComPrazo(
+    fetchFalso(resposta(429, { message: "limit" }, { "Retry-After": "12" })),
+    `${API_GESTAO}/v1/projects/${REF}/database/query`,
+    { method: "POST" },
+    1000,
+    "POST /v1/projects/{ref}/database/query",
+  );
+  assertEquals(rSeg.status, 429);
+  assertEquals(rSeg.retryAfter, "12");
+
+  const rEspacos = await buscarComPrazo(
+    fetchFalso(() => Promise.resolve(respostaBruta(429, "", "   45   "))),
+    `${API_GESTAO}/v1/projects/${REF}/database/query`,
+    { method: "POST" },
+    1000,
+    "POST /v1/projects/{ref}/database/query",
+  );
+  assertEquals(rEspacos.retryAfter, "45");
+
+  const rData = await buscarComPrazo(
+    fetchFalso(
+      resposta(503, { message: "busy" }, { "RETRY-AFTER": DATA_HTTP }),
+    ),
+    `${API_GESTAO}/v1/projects/${REF}`,
+    { method: "GET" },
+    1000,
+    "GET /v1/projects/{ref}",
+  );
+  assertEquals(rData.status, 503);
+  assertEquals(rData.retryAfter, DATA_HTTP);
+
+  const rSemHeader = await buscarComPrazo(
+    fetchFalso(resposta(429, { message: "limit" })),
+    `${API_GESTAO}/v1/projects/${REF}/database/query`,
+    { method: "POST" },
+    1000,
+    "POST /v1/projects/{ref}/database/query",
+  );
+  assertEquals(rSemHeader.retryAfter, null);
+
+  // resposta mínima sem headers (ou com headers.get não-função) nunca quebra
+  const rSemObjetoHeaders = await buscarComPrazo(
+    fetchFalso(() => Promise.resolve({ status: 429, text: async () => "" })),
+    `${API_GESTAO}/v1/projects/${REF}/database/query`,
+    { method: "POST" },
+    1000,
+    "POST /v1/projects/{ref}/database/query",
+  );
+  assertEquals(rSemObjetoHeaders.retryAfter, null);
+
+  const rGetNaoFuncao = await buscarComPrazo(
+    fetchFalso(() =>
+      Promise.resolve({
+        status: 429,
+        headers: { get: "nao-funcao" },
+        text: async () => "",
+      }),
+    ),
+    `${API_GESTAO}/v1/projects/${REF}/database/query`,
+    { method: "POST" },
+    1000,
+    "POST /v1/projects/{ref}/database/query",
+  );
+  assertEquals(rGetNaoFuncao.retryAfter, null);
+});
+
+Deno.test("buscarComPrazo: rejeita Retry-After vazio, com CR/LF, caracteres de controle, não-ASCII ou > 64 chars (aceita 64 exatos)", async () => {
+  const limite64 = "9".repeat(64);
+  const rLimite = await buscarComPrazo(
+    fetchFalso(() => Promise.resolve(respostaBruta(429, "", limite64))),
+    `${API_GESTAO}/v1/projects/${REF}/database/query`,
+    { method: "POST" },
+    1000,
+    "POST /v1/projects/{ref}/database/query",
+  );
+  assertEquals(rLimite.retryAfter, limite64);
+
+  const ruins = [
+    "",
+    "   ",
+    "5\r\nX-Injected: 1",
+    "5\r\n",
+    "\n5",
+    "\r5",
+    "5\n6",
+    "5\x00",
+    "5\x1b[31m",
+    "5\x7f",
+    "5\t",
+    "10é",
+    "9".repeat(65),
+    "a".repeat(300),
+    `${" ".repeat(300)}5`,
+    null,
+    undefined,
+    30,
+  ];
+  for (const bruto of ruins) {
+    const r = await buscarComPrazo(
+      fetchFalso(() => Promise.resolve(respostaBruta(429, "", bruto))),
+      `${API_GESTAO}/v1/projects/${REF}/database/query`,
+      { method: "POST" },
+      1000,
+      "POST /v1/projects/{ref}/database/query",
+    );
+    assertEquals(
+      r.retryAfter,
+      null,
+      `Retry-After hostil/inválido passou: ${JSON.stringify(bruto)}`,
+    );
+  }
+});
+
+Deno.test("ErroDaGestao e SemAcesso: preservam retryAfter sanitizado e usam null quando ausente ou inválido", () => {
+  const ePadrao = new ErroDaGestao("msg");
+  assertEquals(ePadrao.retryAfter, null);
+
+  const eSeg = new ErroDaGestao("msg", {
+    codigo: "HTTP",
+    status: 429,
+    retryAfter: "  15  ",
+  });
+  assertEquals(eSeg.status, 429);
+  assertEquals(eSeg.retryAfter, "15");
+
+  const eData = new ErroDaGestao("msg", {
+    codigo: "HTTP",
+    status: 503,
+    retryAfter: DATA_HTTP,
+  });
+  assertEquals(eData.retryAfter, DATA_HTTP);
+
+  for (const ruim of [
+    "",
+    "   ",
+    "5\r\nX: 1",
+    "5\n",
+    "9".repeat(65),
+    15,
+    null,
+    undefined,
+    {},
+  ]) {
+    const e = new ErroDaGestao("msg", {
+      codigo: "HTTP",
+      status: 429,
+      retryAfter: ruim,
+    });
+    assertEquals(
+      e.retryAfter,
+      null,
+      `ErroDaGestao aceitou retryAfter inválido: ${JSON.stringify(ruim)}`,
+    );
+  }
+
+  const sSem = new SemAcesso("sem acesso", { status: 401 });
+  assertEquals(sSem.retryAfter, null);
+  const sCom = new SemAcesso("sem acesso", { status: 403, retryAfter: "20" });
+  assertEquals(sCom.retryAfter, "20");
+});
+
+Deno.test("executar (consultarBanco, pedir, implantarFuncao): propaga status e retryAfter em 429/503/401 sem vazar token nem corpo", async () => {
+  // consultarBanco com HTTP 429 + Retry-After em segundos
+  const f429 = fetchFalso(
+    resposta(
+      429,
+      { message: `rate limit ${TOKEN} ${SEGREDO_NO_CORPO}` },
+      { "Retry-After": "15" },
+    ),
+  );
+  const e429 = await pegarErro(() =>
+    criarClienteGestao({ token: TOKEN, fetch: f429 }).consultarBanco(
+      REF,
+      "select 1",
+    ),
+  );
+  assert(e429 instanceof ErroDaGestao);
+  assertEquals(e429.codigo, "HTTP");
+  assertEquals(e429.status, 429);
+  assertEquals(e429.retryAfter, "15");
+  assertSemVazamento(e429, [TOKEN, SEGREDO_NO_CORPO]);
+
+  // consultarBanco com HTTP 429 + Retry-After em HTTP-date
+  const fData = fetchFalso(
+    resposta(429, { message: "slow down" }, { "Retry-After": DATA_HTTP }),
+  );
+  const eData = await pegarErro(() =>
+    criarClienteGestao({ token: TOKEN, fetch: fData }).consultarBanco(
+      REF,
+      "select 1",
+    ),
+  );
+  assert(eData instanceof ErroDaGestao);
+  assertEquals(eData.status, 429);
+  assertEquals(eData.retryAfter, DATA_HTTP);
+
+  // pedir com HTTP 503 + Retry-After
+  const f503 = fetchFalso(
+    resposta(503, { message: "unavailable" }, { "Retry-After": "60" }),
+  );
+  const e503 = await pegarErro(() =>
+    criarClienteGestao({ token: TOKEN, fetch: f503 }).pedir("projeto", {
+      ref: REF,
+    }),
+  );
+  assert(e503 instanceof ErroDaGestao);
+  assertEquals(e503.codigo, "HTTP");
+  assertEquals(e503.status, 503);
+  assertEquals(e503.retryAfter, "60");
+
+  // consultarBanco com HTTP 429 SEM Retry-After → null
+  const fSem = fetchFalso(resposta(429, { message: "limit" }));
+  const eSem = await pegarErro(() =>
+    criarClienteGestao({ token: TOKEN, fetch: fSem }).consultarBanco(
+      REF,
+      "select 1",
+    ),
+  );
+  assertEquals(eSem.status, 429);
+  assertEquals(eSem.retryAfter, null);
+
+  // consultarBanco com HTTP 429 com Retry-After malicioso → sanitizado para null
+  const fHostil = fetchFalso(() =>
+    Promise.resolve(respostaBruta(429, "limit", "5\r\nX-Evil: 1")),
+  );
+  const eHostil = await pegarErro(() =>
+    criarClienteGestao({ token: TOKEN, fetch: fHostil }).consultarBanco(
+      REF,
+      "select 1",
+    ),
+  );
+  assertEquals(eHostil.status, 429);
+  assertEquals(eHostil.retryAfter, null);
+
+  // implantarFuncao com HTTP 429 + Retry-After
+  const fDeploy = fetchFalso(
+    resposta(429, { message: "limit" }, { "Retry-After": "25" }),
+  );
+  const eDeploy = await pegarErro(() =>
+    criarClienteGestao({ token: TOKEN, fetch: fDeploy }).implantarFuncao(
+      REF,
+      pedidoDeDeploy(),
+    ),
+  );
+  assert(eDeploy instanceof ErroDaGestao);
+  assertEquals(eDeploy.status, 429);
+  assertEquals(eDeploy.retryAfter, "25");
+
+  // 403 (SemAcesso) com Retry-After
+  const f403 = fetchFalso(
+    resposta(403, { message: TOKEN }, { "Retry-After": "30" }),
+  );
+  const e403 = await pegarErro(() =>
+    criarClienteGestao({ token: TOKEN, fetch: f403 }).pedir("organizacoes"),
+  );
+  assert(e403 instanceof SemAcesso);
+  assertEquals(e403.status, 403);
+  assertEquals(e403.retryAfter, "30");
+  assertSemVazamento(e403, [TOKEN]);
+
+  // Rede cai (ESTADO_DESCONHECIDO) → retryAfter null
+  const fRede = fetchFalso(() => Promise.reject(new TypeError("caiu")));
+  const eRede = await pegarErro(() =>
+    criarClienteGestao({ token: TOKEN, fetch: fRede }).consultarBanco(
+      REF,
+      "select 1",
+    ),
+  );
+  assertEquals(eRede.codigo, ESTADO_DESCONHECIDO);
+  assertEquals(eRede.retryAfter, null);
 });
