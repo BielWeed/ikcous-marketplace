@@ -18,8 +18,10 @@
   que exige a chave de serviço da loja). O caminho por SQL, direto no banco, é de comunidade e
   não está na documentação. **Você não faz nenhum dos dois.**
 - **Então são dois caminhos:** (1) tentar o "Send password recovery", que é o de menor risco;
-  (2) se ele falhar, **pedir ao programador (Claude)** a senha provisória. Isso ainda não
-  existe pronto: veja o [Passo 5](#passo-5--se-o-painel-deu-erro-peça-ao-programador-claude).
+  (2) se ele falhar, usar o comando `redefinir-dona` nas lojas novas abertas pelo `nova-loja.mjs`
+  (gera senha provisória só na sua tela, uma vez; ainda não testado ao vivo em loja real), ou
+  **pedir ao programador (Claude)** para IKCOUS e Savy: veja o
+  [Passo 5](#passo-5--se-o-painel-deu-erro-redefinir-dona-em-loja-nova-ou-pedir-ao-programador).
 
 ## Quando usar
 
@@ -148,24 +150,60 @@ sozinha só diz que o Supabase aceitou o pedido; quem confirma a chegada é ela.
 > lojista vê ao clicar no link **mandado pelo painel** (o do próprio app foi medido; este vai
 > pelo mesmo endereço da loja, mas não foi aberto de verdade).
 
-## Passo 5 — Se o painel deu erro: peça ao programador (Claude)
+## Passo 5 — Se o painel deu erro: `redefinir-dona` em loja nova, ou pedir ao programador
 
-**Não existe hoje um comando pronto** que redefina a senha de uma conta que já existe. O mais
-parecido é o `criar-dona` ([`criar-dona.mjs`](../../scripts/frota/criar-dona.mjs)), que só
-**cria** conta nova e para sem alterar nada quando o e-mail já tem conta. Um comando irmão, que
-troque a senha e mostre uma **senha provisória só na sua tela, uma vez**, tem de ser **escrito e
-revisado antes** (mexe com senha de cliente, então não é correção de um minuto). Diga ao programador:
+### 5A — Lojas novas abertas pelo `nova-loja.mjs` (fora de IKCOUS e Savy)
+
+> ⚠ NÃO VERIFICADO EM LOJA REAL (provado só em testes offline em `tests/frota_redefinir_dona_test.ts`):
+> depende da autorização OAuth da organização com o escopo `secrets:read` (ensaio M1), igual ao `criar-dona`.
+
+Existe o comando irmão do `criar-dona`: [`scripts/frota/redefinir-dona.mjs`](../../scripts/frota/redefinir-dona.mjs),
+também ligado como passo do [`nova-loja.mjs`](../../scripts/frota/nova-loja.mjs). Ele **nunca apaga
+a conta** (só troca a senha por `PUT` no Auth da loja) e pode ser repetido se a lojista perder a nova
+senha provisória.
+
+1. Primeiro rode o **ensaio** (sem `--aplicar`, não acessa cofre nem internet e não altera nada):
+
+```powershell
+node scripts/frota/nova-loja.mjs redefinir-dona --loja <slug>
+```
+
+2. Depois rode com `--aplicar` **direto num terminal interativo** (sem `|`, `>` nem `2>`, senão o
+   comando recusa antes de pedir o e-mail):
+
+```powershell
+node scripts/frota/nova-loja.mjs redefinir-dona --loja <slug> --aplicar
+```
+
+*(Também funciona pelo script direto: `node scripts/frota/redefinir-dona.mjs --loja <slug> --aplicar`.)*
+
+- **O que ele faz:** pede o e-mail da dona **duas vezes** pela entrada (nunca na linha de comando),
+  confere só-leitura que a conta é única, confirmada, não apagada, não banida e (se `dono_da_loja`
+  já tiver registro) é a própria dona da loja; lê `hook_send_email_enabled` só para te avisar na
+  mensagem se o gancho está desligado ou ligado falhando; gera uma senha provisória forte, aplica
+  pelo Auth Admin (`PUT`, jamais `DELETE`), confirma por releitura que o hash da senha mudou e
+  mostra o texto pronto do WhatsApp **uma vez só na sua tela**.
+- **Se der `INCERTO`:** nenhuma senha é mostrada (ou a tela falhou depois da troca) e a conta
+  **não** é apagada. Basta abrir um terminal limpo e rodar `redefinir-dona` de novo.
+- **Depois de copiar** o texto do WhatsApp e mandar em conversa direta para ela, limpe a tela (`cls`)
+  e siga para o **Passo 6**.
+
+### 5B — IKCOUS e Savy (ou se o comando recusar)
+
+Por proteção, o `redefinir-dona` **recusa** as lojas que já vendem (`ikcous-publicada`, `savy`) e os
+alvos legados (`loja`, `sandbox`). Para IKCOUS ou Savy — ou se o comando recusar/der erro inesperado
+numa loja nova — diga ao programador:
 
 > "A lojista da loja (nome da loja) esqueceu a senha. O e-mail da loja não sai e o 'Send
-> password recovery' do painel deu erro. Quero redefinir a senha dela pelo caminho do
-> criar-dona, mostrando a senha provisória só na minha tela. Já confirmei a identidade dela
-> pelo canal de sempre. O texto vermelho do painel foi: (cole o texto exato)."
+> password recovery' do painel deu erro. Quero redefinir a senha dela mostrando a senha provisória só
+> na minha tela. Já confirmei a identidade dela pelo canal de sempre. O texto vermelho do painel foi:
+> (cole o texto exato)."
 
 **Não escreva a senha nem o e-mail dela nessa mensagem para o programador.** Se o texto vermelho
 trouxer o e-mail dela, troque-o por `<e-mail>` antes de colar.
 
-Quando o comando existir, o roteiro dele vira um passo aqui. Até lá, **a lojista fica sem entrar
-no painel**, e isso é melhor que os atalhos abaixo.
+Enquanto não for resolvido pelo comando ou pelo programador, **a lojista fica sem entrar no painel**,
+e isso é melhor que os atalhos abaixo.
 
 **Por que não há atalho que você mesmo faça:**
 
@@ -231,4 +269,8 @@ continua falhando.
 - **O que acontece com o e-mail do painel quando a loja usa o envio próprio** (o Gmail da loja
   pelo gancho de envio) não foi medido. O texto assume que ele passa pelo mesmo caminho do
   "Esqueceu a senha?" do app.
-- **O comando do Passo 5 não existe.** Ele ainda precisa ser projetado, testado e revisado.
+- **O comando `redefinir-dona` do Passo 5A não foi executado ao vivo em loja real.** Ele existe em
+  [`scripts/frota/redefinir-dona.mjs`](../../scripts/frota/redefinir-dona.mjs) (também ligado em
+  [`nova-loja.mjs`](../../scripts/frota/nova-loja.mjs)) com testes automatizados offline em
+  [`tests/frota_redefinir_dona_test.ts`](../../tests/frota_redefinir_dona_test.ts), mas ainda
+  aguarda validação ao vivo em loja de teste; por proteção, ele recusa `ikcous-publicada` e `savy`.

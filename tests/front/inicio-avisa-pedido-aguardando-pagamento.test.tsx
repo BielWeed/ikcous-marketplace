@@ -14,7 +14,9 @@
 // BANCO (nunca do armazenamento da aba): "Você tem um pedido aguardando
 // pagamento — #XXXX · R$ Y" com "Ver e pagar" (leva ao detalhe do pedido, onde
 // já existe "Retomar pagamento"). A regra é a MESMA do botão "Retomar
-// pagamento" (`podeRetomarPagamento`) mais o prazo do Pix (`prazoDoPixPassou`).
+// pagamento" (`podeRetomarPagamento`): só o BANCO decide se o pedido expirou
+// (`status = 'pending'` + `payment_status` aguardando/recusado), nunca o
+// relógio do aparelho (caça "relógio do aparelho errado", 02/12/2026).
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import {
@@ -231,10 +233,6 @@ describe("Início avisa do pedido aguardando pagamento", () => {
     ["pago", { payment_status: "pago" }],
     ["cancelado", { status: "cancelled", payment_status: "aguardando" }],
     ["vencido pelo banco", { payment_status: "expirado" }],
-    [
-      "vencido pelo horário (o banco ainda não virou)",
-      { expires_at: new Date(Date.now() - 60_000).toISOString() },
-    ],
     ["pagamento na entrega", { payment_status: null }],
   ])("%s: sem aviso", async (_nome, parcial) => {
     bancoDevolve([linha(parcial as Partial<Linha>)]);
@@ -243,6 +241,35 @@ describe("Início avisa do pedido aguardando pagamento", () => {
     expect(alvo.textContent).not.toContain("aguardando pagamento");
     expect(botao(/Ver e pagar/)).toBeUndefined();
   });
+
+  // 02/12/2026 — caça "relógio do aparelho errado" (L6-19): celular 30 min ou
+  // 2 h adiantado via `Date.now() >= expires_at` e escondia o único atalho de
+  // retorno ao Pix/cartão enquanto o pedido ainda estava `pending` no banco.
+  it.each([
+    ["30 min adiantado", 30 * 60_000],
+    ["2 h adiantado", 120 * 60_000],
+  ])(
+    "relógio do aparelho %s (expires_at no passado local, banco ainda pending/aguardando): mantém o aviso",
+    async (_rotulo, adiantamentoMs) => {
+      bancoDevolve([
+        linha({
+          expires_at: new Date(Date.now() - adiantamentoMs).toISOString(),
+        }),
+      ]);
+      await montarAviso();
+
+      expect(alvo.textContent).toContain(
+        "Você tem um pedido aguardando pagamento",
+      );
+      expect(alvo.textContent).toContain("#0ABC12");
+      const verEPagar = botao(/Ver e pagar/);
+      expect(verEPagar).toBeDefined();
+      act(() => {
+        verEPagar?.click();
+      });
+      expect(navegar).toHaveBeenCalledWith("order-details", ID_A);
+    },
+  );
 
   it("cartão recusado com o pedido ainda pendente: avisa (a mesma regra do Retomar pagamento)", async () => {
     bancoDevolve([linha({ payment_status: "recusado" })]);
@@ -544,7 +571,7 @@ describe("Início avisa do pedido aguardando pagamento", () => {
     expect(alvo.textContent).not.toContain("aguardando pagamento");
   });
 
-  it("o prazo do Pix passa com a tela aberta: o aviso some sozinho", async () => {
+  it("horário de expires_at passa no relógio local com a tela aberta: não some pelo relógio, só quando o banco expirar e reler", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     bancoDevolve([
       linha({ expires_at: new Date(Date.now() + 60_000).toISOString() }),
@@ -555,6 +582,13 @@ describe("Início avisa do pedido aguardando pagamento", () => {
     await act(async () => {
       vi.advanceTimersByTime(61_000);
     });
+    // Relógio local não derruba o aviso enquanto o servidor não mudou o status.
+    expect(alvo.textContent).toContain("aguardando pagamento");
+
+    // Quando o servidor expira o pedido e a cliente volta à aba, aí sim some.
+    bancoDevolve([linha({ payment_status: "expirado", status: "cancelled" })]);
+    await voltarAFicarVisivel();
+    await esperar();
     expect(alvo.textContent).not.toContain("aguardando pagamento");
   });
 

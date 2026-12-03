@@ -1,6 +1,5 @@
 import { numeroDoPedido } from "@/lib/numero-do-pedido";
 import { podeRetomarPagamento } from "@/lib/pode-retomar-pagamento";
-import { lerPrazoDoPixEmMs, prazoDoPixPassou } from "@/lib/prazo-do-pix";
 import { supabase } from "@/lib/supabase";
 import { cn, formatCurrency } from "@/lib/utils";
 import type { PaymentStatus, View } from "@/types";
@@ -19,21 +18,24 @@ import { useEffect, useMemo, useState } from "react";
  *
  * Lido DO BANCO, nunca da aba: os pedidos pendentes da própria conta (a RLS
  * já limita a `auth.uid() = user_id`). Quem decide se o pedido ainda espera
- * pagamento é a MESMA regra do botão "Retomar pagamento" do detalhe e do
- * Perfil (`podeRetomarPagamento`), mais o prazo do Pix (`prazoDoPixPassou`):
- * passou do horário e o banco ainda não virou para "expirado", o aviso já
- * não aparece — a reserva está acabando e não há mais o que pagar.
+ * pagamento é EXCLUSIVAMENTE o servidor, pela MESMA regra do botão "Retomar
+ * pagamento" do detalhe e do Perfil (`podeRetomarPagamento`: `status = 'pending'`
+ * e `payment_status` aguardando/recusado). O relógio do aparelho NUNCA esconde
+ * este aviso (caça 02/12/2026, L6-19): celular adiantado via `Date.now() >=
+ * expires_at` e escondia o único atalho com o Pix ainda valendo no servidor;
+ * a expiração é feita pelo servidor (`pg_cron`), e o aviso some assim que o
+ * banco vira e a tela relê.
  *
  * Relê ao voltar para a aba (a cliente pagou no banco e voltou: o aviso some)
- * e quando o prazo passa com a tela aberta. Falha de leitura não fala nada: o
- * que já estava na tela fica, o resto da tela segue, e a leitura é tentada de
- * novo quando a rede volta.
+ * e quando a rede volta. Falha de leitura não fala nada: o que já estava na
+ * tela fica, o resto da tela segue, e a leitura é tentada de novo quando a
+ * rede volta.
  */
 
 // Só o que o aviso mostra e a regra lê. Pedido online pendente vive no máximo
 // a reserva (30 min, 40 com o desafio do cartão): os 20 mais recentes da conta
 // que ainda estão `pending` sempre o incluem.
-const COLUNAS = "id, total, status, payment_status, expires_at, created_at";
+const COLUNAS = "id, total, status, payment_status, created_at";
 const LIMITE_DE_PEDIDOS_PENDENTES = 20;
 // Rede ruim: depois de uma leitura que falha, tenta de novo em 3 s, 8 s e 20 s
 // e para — o evento `online` e a volta à aba recomeçam a contagem.
@@ -42,7 +44,6 @@ const ESPERAS_DA_RETENTATIVA_MS = [3_000, 8_000, 20_000];
 type PedidoAguardando = {
   id: string;
   total: number;
-  expiraEmMs: number;
 };
 
 async function lerPedidosAguardandoPagamento(
@@ -70,7 +71,6 @@ async function lerPedidosAguardandoPagamento(
     .map((linha) => ({
       id: linha.id,
       total: Number(linha.total ?? 0),
-      expiraEmMs: lerPrazoDoPixEmMs(linha.expires_at),
     }));
 }
 
@@ -85,7 +85,6 @@ function usePedidosAguardandoPagamento(userId: string, ativo: boolean) {
     () => (lidos.de === userId ? lidos.pedidos : []),
     [lidos, userId],
   );
-  const [agora, setAgora] = useState(() => Date.now());
 
   useEffect(() => {
     if (!ativo) return;
@@ -101,7 +100,6 @@ function usePedidosAguardandoPagamento(userId: string, ativo: boolean) {
         (daConta) => {
           if (atual.signal.aborted) return;
           falhasSeguidas = 0;
-          setAgora(Date.now());
           setLidos({ de: userId, pedidos: daConta });
         },
         () => {
@@ -138,28 +136,7 @@ function usePedidosAguardandoPagamento(userId: string, ativo: boolean) {
     };
   }, [userId, ativo]);
 
-  const noPrazo = useMemo(
-    () => pedidos.filter((p) => !prazoDoPixPassou(p.expiraEmMs, agora)),
-    [pedidos, agora],
-  );
-
-  // O prazo passa com a tela aberta: o aviso sai no horário, sem esperar a
-  // próxima leitura.
-  const proximoVencimento = noPrazo.reduce(
-    (menor, p) =>
-      Number.isFinite(p.expiraEmMs) ? Math.min(menor, p.expiraEmMs) : menor,
-    Number.POSITIVE_INFINITY,
-  );
-  useEffect(() => {
-    if (!Number.isFinite(proximoVencimento)) return;
-    const relogio = setTimeout(
-      () => setAgora(Date.now()),
-      Math.max(0, proximoVencimento - Date.now()),
-    );
-    return () => clearTimeout(relogio);
-  }, [proximoVencimento]);
-
-  return ativo ? noPrazo : [];
+  return ativo ? pedidos : [];
 }
 
 export function AvisoDePedidoAguardandoPagamento({

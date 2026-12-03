@@ -83,6 +83,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -877,9 +878,15 @@ export const AdminShippingView = memo(function AdminShippingView({
   // Um sinal só sai para o pai (gate de navegação do App) — ele nunca soube
   // que existiam duas metades. O token não salvo das Transportadoras soma
   // aqui também (H5): sair da tela não descarta a chave digitada em silêncio.
+  const onSetDirtyRef = useRef(onSetDirty);
+  useLayoutEffect(() => {
+    onSetDirtyRef.current = onSetDirty;
+  });
+  const dirty = isFormDirty || transportadorasPendentes;
   useEffect(() => {
-    onSetDirty?.(isFormDirty || transportadorasPendentes);
-  }, [isFormDirty, transportadorasPendentes, onSetDirty]);
+    onSetDirtyRef.current?.(dirty);
+  }, [dirty]);
+  useEffect(() => () => onSetDirtyRef.current?.(false), []);
 
   // ── Estratégia nacional: escolher e validar (T4, herdado) ──────────────
   const escolherEstrategiaNacional = useCallback(

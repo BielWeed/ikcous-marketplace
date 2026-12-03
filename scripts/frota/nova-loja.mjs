@@ -234,6 +234,7 @@ import {
   literalDoEmail,
 } from "./primeira-admin.mjs";
 import { baixadorDeFuncaoPeloCli } from "./publicar-release.mjs";
+import { redefinirDona } from "./redefinir-dona.mjs";
 import {
   SQL_SAUDE,
   faltandoNo,
@@ -279,6 +280,7 @@ export const PASSOS = Object.freeze([
   "primeira-admin",
   "definir-dono",
   "trocar-dono",
+  "redefinir-dona",
   "conferir",
 ]);
 /** Passos com o nome guardado e SEM execução (NÃO antes de qualquer rede,
@@ -323,6 +325,7 @@ const recusaDoLegado = (nome, passo = "definir-dono") =>
 /** Os passos que mexem na dona: as mesmas recusas (IKCOUS, Savy, legado). */
 const PASSOS_DA_DONA = Object.freeze([
   "criar-dona",
+  "redefinir-dona",
   "definir-dono",
   "trocar-dono",
 ]);
@@ -410,6 +413,8 @@ export const CAMPOS_DO_ESTADO = Object.freeze({
   login: Object.freeze({}),
   // só o veredito: nem o e-mail nem a senha provisória entram aqui
   "criar-dona": Object.freeze({}),
+  // só o veredito: nem o e-mail, nem o id, nem o hash, nem a senha entram aqui
+  "redefinir-dona": Object.freeze({}),
   // só o veredito: o e-mail NUNCA entra aqui
   "primeira-admin": Object.freeze({}),
   // só o veredito: nem o id da dona entra aqui
@@ -1684,7 +1689,7 @@ async function passoCriarProjeto(pedido, d) {
  * própria loja já cadastrada passa. Ilegível = ErroDoComando
  * ESTADO_DESCONHECIDO (INCERTO): sem conferir, não segue.
  */
-function refAlheio(d, slug, ref) {
+export function refAlheio(d, slug, ref) {
   if (REFS_PROTEGIDOS.includes(ref))
     return `o projeto ${ref} é de uma loja que já vende (IKCOUS ou Savy)`;
   let lojas;
@@ -1729,6 +1734,7 @@ const PASSOS_QUE_ESCREVEM = Object.freeze([
   "functions",
   "login",
   "criar-dona",
+  "redefinir-dona",
   "primeira-admin",
   "definir-dono",
   "trocar-dono",
@@ -2711,6 +2717,58 @@ async function passoCriarDona(pedido, d) {
   // nunca mexe no estado: um SIM de antes não pode virar NÃO
   if (r?.mudou !== true) return final;
   return await fecharPasso(d, slug, "criar-dona", final, NAO_REPETIR_A_DONA);
+}
+
+// ─── redefinir-dona ─────────────────────────────────────────────────────────
+
+const REPETIR_REDEFINIR_A_DONA =
+  "Repetir redefinir-dona é seguro: gera uma nova senha provisória e sobrescreve a anterior, sem apagar a conta.";
+
+async function passoRedefinirDona(pedido, d) {
+  const { slug } = pedido;
+  // 1. checagem local sem rede (criar-projeto, protegidas/legadas)
+  const preLocal = await preDoDono(d, slug, "", "redefinir-dona", null);
+  if (preLocal.r) return preLocal.r;
+  // 2. terminal interativo ANTES de qualquer acesso ao cofre/OAuth/rede
+  if (
+    d.telaDoDono === null ||
+    typeof d.telaDoDono !== "object" ||
+    d.telaDoDono.interativa !== true ||
+    typeof d.telaDoDono.escrever !== "function"
+  ) {
+    return resultado(
+      NAO,
+      "redefinir-dona só roda num terminal interativo, sem redirecionar a saída (nada de `2>`, `>` nem `|` do outro lado): a nova senha provisória aparece uma vez só, só na tela, e não pode cair em arquivo nem em log. Nada foi feito.",
+    );
+  }
+  const { gestao } = contexto(pedido, d);
+  const pre = preLocal.nota
+    ? await preDoDono(d, slug, "", "redefinir-dona", lerOBancoDoPasso(gestao))
+    : preLocal;
+  if (pre.r) return pre.r;
+  const r = await redefinirDona({
+    gestao,
+    ref: pre.ref,
+    slug,
+    lerEntrada: (pergunta) => d.lerEntrada(pergunta),
+    fetch: d.fetch,
+    aleatorio: d.aleatorio,
+    gerarSenha: d.gerarSenha,
+    tela: d.telaDoDono,
+    mascarar: mascararEmail,
+  });
+  const veredito = VEREDITOS.has(r?.veredito) ? r.veredito : INCERTO;
+  const final = resultado(veredito, String(r?.mensagem ?? ""));
+  // recusa sem efeito (e-mails divergentes, conta inexistente/banida/não-dona,
+  // chave ilegível, HTTP 4xx) nunca mexe no estado: um SIM anterior fica
+  if (r?.mudou !== true) return final;
+  return await fecharPasso(
+    d,
+    slug,
+    "redefinir-dona",
+    final,
+    REPETIR_REDEFINIR_A_DONA,
+  );
 }
 
 // ─── primeira-admin ─────────────────────────────────────────────────────────
@@ -4805,6 +4863,15 @@ async function ensaio(pedido, d) {
       `${ENSAIO} pediria o e-mail da nova dona pela entrada e leria (só leitura, pelo acesso da org central) a dona de hoje e a conta desse e-mail no projeto ${pre.ref}; só com a troca possível (dona cadastrada; a nova admin nas duas fontes do cargo, com e-mail confirmado e conta ativa) pediria a dupla confirmação — o nome da loja e as 2 primeiras letras do e-mail da dona de HOJE, conferidas no banco sem ler o e-mail — e só com ela certa mandaria UMA transação (as guardas de novo, com IKT06; DELETE+INSERT em dono_da_loja; conferência pela 88c; COMMIT) e releria. Confirmação errada = NÃO sem escrever.${pre.nota ? ` ${pre.nota}` : ""}`,
     );
   }
+  if (passo === "redefinir-dona") {
+    // nem o e-mail é pedido: sem --aplicar não há o que fazer com ele
+    const pre = await preDoDono(d, slug, `${ENSAIO} `, "redefinir-dona");
+    if (pre.r) return pre.r;
+    return resultado(
+      INCERTO,
+      `${ENSAIO} exigiria um terminal interativo, pediria o e-mail da dona DUAS vezes pela entrada (divergente = NÃO) e leria (só leitura) a conta e public.dono_da_loja no projeto ${pre.ref} (exigindo 1 conta confirmada, ativa e, se houver dona cadastrada, que seja a própria dona); depois leria a chave de serviço da loja pela autorização da org (só na memória), trocaria a senha pelo Auth da loja (PUT, jamais DELETE) por uma nova senha provisória forte, conferiria por releitura que o hash da senha mudou e mostraria a senha UMA vez, só na tela, dentro do texto pronto do WhatsApp (nunca na saída, no estado nem em log).${pre.nota ? ` ${pre.nota}` : ""}`,
+    );
+  }
   // conferir
   return resultado(
     INCERTO,
@@ -4828,6 +4895,7 @@ const EXECUTORES = Object.freeze({
   functions: passoFunctions,
   login: passoLogin,
   "criar-dona": passoCriarDona,
+  "redefinir-dona": passoRedefinirDona,
   "primeira-admin": passoPrimeiraAdmin,
   "definir-dono": passoDefinirDono,
   "trocar-dono": passoTrocarDono,

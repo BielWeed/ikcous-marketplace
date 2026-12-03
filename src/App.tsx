@@ -211,7 +211,11 @@ function AdminRouteLoading() {
 function AdminAccessDenied({
   onNavigate,
 }: {
-  readonly onNavigate: (view: View) => void;
+  readonly onNavigate: (
+    view: View,
+    id?: string,
+    bypassDirtyCheck?: boolean,
+  ) => void;
 }) {
   // #123 — três estados: "unknown" (a RPC `is_admin` ainda não respondeu)
   // não pode ser tratado como "não é admin". Um admin legítimo, no boot,
@@ -243,10 +247,12 @@ function AdminAccessDenied({
     if (adminStatus === "unknown") return;
 
     // Confirmado que não é admin: redireciona com aviso.
+    // O efeito do filho roda antes da limpeza do pai no commit da revogação,
+    // então o bypass impede o diálogo de formulário sujo de travar a expulsão.
     if (adminStatus !== "admin") {
       console.warn("[App] Admin access denied. Redirecting to home.");
       toast.error("Acesso restrito a administradores.");
-      onNavigate("home");
+      onNavigate("home", undefined, true);
     }
   }, [onNavigate, adminStatus, loading, user]);
 
@@ -258,7 +264,7 @@ function AdminAccessDenied({
     return (
       <TelaDeVerificacaoFalhou
         onTentarDeNovo={tentarVerificarAdminDeNovo}
-        onVoltar={() => onNavigate("home")}
+        onVoltar={() => onNavigate("home", undefined, true)}
       />
     );
   }
@@ -868,17 +874,54 @@ const AppContent = () => {
     if (!pendente) setPendingNavigation(null);
   }, []);
 
+  const painelAdminMontado =
+    isAdmin && currentView.startsWith("admin") && currentView !== "admin-login";
+
   const bloquearSaidaDoFormulario =
-    isAdminDirty || publicacaoDeProdutoEmAndamento;
+    painelAdminMontado && (isAdminDirty || publicacaoDeProdutoEmAndamento);
   const bloquearSaidaDoFormularioRef = useRef(false);
   useEffect(() => {
     bloquearSaidaDoFormularioRef.current = bloquearSaidaDoFormulario;
   }, [bloquearSaidaDoFormulario]);
 
+  // Ao sair do painel, perder acesso admin ou trocar de conta admin na mesma
+  // aba, zera as guardas do painel para não prender `beforeunload`, o diálogo
+  // de saída nem o `PWAUpdateManager` fora do painel. O rastreio por
+  // `adminAnteriorRef` garante que um boot frio (`false -> true`) nunca apague
+  // rascunhos restaurados no mount dos formulários filhos (cujo efeito roda
+  // antes do efeito do pai). `backOverride` fica intacto porque o Checkout fora
+  // do painel também o utiliza.
+  const adminAnteriorRef = useRef<{
+    ativo: boolean;
+    userId: string | null;
+  }>({ ativo: false, userId: null });
+  useEffect(() => {
+    const userIdAtual = user?.id ?? null;
+    const anterior = adminAnteriorRef.current;
+    adminAnteriorRef.current = {
+      ativo: painelAdminMontado,
+      userId: painelAdminMontado ? userIdAtual : null,
+    };
+    const saiuDoPainel = anterior.ativo && !painelAdminMontado;
+    const trocouDeAdmin =
+      anterior.ativo &&
+      painelAdminMontado &&
+      anterior.userId !== null &&
+      anterior.userId !== userIdAtual;
+    if (!saiuDoPainel && !trocouDeAdmin) return;
+
+    setIsAdminDirty(false);
+    setPublicacaoEmAndamento(false);
+    setRascunhoDePedidoPendente(false);
+    setPendingNavigation(null);
+    bloquearSaidaDoFormularioRef.current = false;
+  }, [painelAdminMontado, user?.id]);
+
   // A ficha pode ficar montada atrás de outra aba. Sua guarda interna do
   // Voltar é própria; só o aviso nativo é compartilhado com os formulários.
   const protegerSaidaDaPagina =
-    bloquearSaidaDoFormulario || rascunhoDePedidoPendente;
+    bloquearSaidaDoFormulario ||
+    (painelAdminMontado && rascunhoDePedidoPendente);
   useEffect(() => {
     if (!protegerSaidaDaPagina) return;
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
@@ -4288,7 +4331,10 @@ const AppContent = () => {
             beforeunload acima — o aviso de atualização não cobre a tela
             com formulário do admin no meio da edição; fica armado e volta
             quando o trabalho termina. */}
-        <PWAUpdateManager currentView={currentView} adminDirty={isAdminDirty} />
+        <PWAUpdateManager
+          currentView={currentView}
+          adminDirty={painelAdminMontado && isAdminDirty}
+        />
       </React.Suspense>
       <Toaster />
     </div>

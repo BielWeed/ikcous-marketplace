@@ -10,10 +10,15 @@ import { createClient } from "@supabase/supabase-js";
 // login quando o `expires_at` do SERVIDOR chega perto do `Date.now()` do
 // APARELHO. Com o aparelho D minutos atrasado ele acha que o token ainda vale
 // por D minutos depois de vencido, e todo pedido sai com token vencido: o banco
-// responde 401 "JWT expired" e a pessoa fica logada, com a tela quebrada.
-// Aqui, quando (e só quando) a resposta diz que o token VENCEU, renova uma vez
-// e repete o pedido, sem depender do relógio de ninguém.
+// responde 401 "JWT expired" (e o gateway de Edge Functions responde 401
+// "Invalid JWT") e a pessoa fica logada, com a tela quebrada. Aqui, quando (e
+// só quando) a resposta indica token vencido, renova uma vez e repete o pedido,
+// sem depender do relógio de ninguém.
 const TOKEN_VENCIDO = /jwt expired/i;
+// O gateway das Edge Functions (`verify_jwt = true`) devolve 401
+// `{"code":401,"message":"Invalid JWT"}` (ou `{"msg":"Invalid JWT"}`) mesmo
+// quando o JWT só venceu — diferente do PostgREST, ele não diz "JWT expired".
+const INVALID_JWT_DO_GATEWAY = /^invalid jwt$/i;
 // Renovação que não responde não pode prender o pedido: passado o prazo, ele
 // segue com a resposta original (o 401), como se nada tivesse sido tentado.
 const PRAZO_DA_RENOVACAO_MS = 15_000;
@@ -22,6 +27,90 @@ type LoginAtual = { token: string; userId: string };
 
 // Várias telas pedindo ao mesmo tempo recebem o mesmo 401: uma só renovação.
 let renovacaoEmVoo: Promise<LoginAtual | null> | null = null;
+
+function respostaIndicaTokenVencido(url: string, corpo: string): boolean {
+  if (TOKEN_VENCIDO.test(corpo)) return true;
+  if (!url.includes("/functions/v1/")) return false;
+  try {
+    const dados = JSON.parse(corpo) as { message?: unknown; msg?: unknown };
+    const texto =
+      typeof dados?.message === "string"
+        ? dados.message
+        : typeof dados?.msg === "string"
+          ? dados.msg
+          : null;
+    return texto !== null && INVALID_JWT_DO_GATEWAY.test(texto.trim());
+  } catch {
+    return false;
+  }
+}
+
+// Relógio do aparelho adiantado (>= ~58,5 min, caça 02/12/2026, L6-20): o
+// servidor de login devolve `expires_at` (hora do SERVIDOR) e `expires_in`
+// (duração relativa em segundos, RFC 6749). O `@supabase/auth-js` dá
+// precedência ao `expires_at` do servidor — se o aparelho está adiantado, o
+// token recém-emitido já nasce "vencido" para `Date.now()`, disparando loop de
+// refresh em toda consulta e a cada tick de 30 s, e derrubando a sessão local
+// em erro não-retryable (ex.: 429) mesmo com o access token ainda válido no
+// servidor. Recalcular `expires_at` a partir de `expires_in` e do relógio
+// local capturado ANTES da requisição (conservador contra latência de rede)
+// alinha a validade à régua que o SDK compara, sem depender de sincronia.
+async function ajustarValidadeDaSessaoAoRelogioLocal(
+  resposta: Response,
+  inicioMs: number,
+): Promise<Response> {
+  if (
+    !resposta.ok ||
+    resposta.status === 204 ||
+    resposta.status === 205 ||
+    resposta.status === 304
+  ) {
+    return resposta;
+  }
+  const tipo = resposta.headers.get("content-type")?.toLowerCase() ?? "";
+  if (tipo && !tipo.includes("json")) return resposta;
+  const texto = await resposta
+    .clone()
+    .text()
+    .catch(() => null);
+  if (!texto) return resposta;
+  let dados: unknown;
+  try {
+    dados = JSON.parse(texto);
+  } catch {
+    return resposta;
+  }
+  if (!dados || typeof dados !== "object" || Array.isArray(dados)) {
+    return resposta;
+  }
+  const sessao = dados as Record<string, unknown>;
+  if (
+    typeof sessao.access_token !== "string" ||
+    !sessao.access_token ||
+    typeof sessao.refresh_token !== "string" ||
+    !sessao.refresh_token ||
+    typeof sessao.expires_in !== "number" ||
+    !Number.isFinite(sessao.expires_in) ||
+    sessao.expires_in <= 0
+  ) {
+    return resposta;
+  }
+  const referenciaMs = Math.min(inicioMs, Date.now());
+  const expiresAtLocal = Math.floor(referenciaMs / 1000 + sessao.expires_in);
+  if (sessao.expires_at === expiresAtLocal) return resposta;
+  const headers = new Headers(resposta.headers);
+  headers.delete("content-length");
+  headers.delete("content-encoding");
+  void resposta.body?.cancel().catch(() => undefined);
+  return new Response(
+    JSON.stringify({ ...sessao, expires_at: expiresAtLocal }),
+    {
+      status: resposta.status,
+      statusText: resposta.statusText,
+      headers,
+    },
+  );
+}
 
 /** O dono do token (`sub`), lido do próprio token SEM validar assinatura. */
 function donoDoToken(token: string): string | null {
@@ -76,8 +165,23 @@ async function fetchQueRenovaTokenVencido(
   entrada: RequestInfo | URL,
   init?: RequestInit,
 ): Promise<Response> {
+  const urlQualquer =
+    typeof entrada === "string"
+      ? entrada
+      : entrada instanceof URL
+        ? entrada.href
+        : entrada instanceof Request
+          ? entrada.url
+          : null;
+  const ehAuth = urlQualquer?.includes("/auth/v1/") ?? false;
+  const inicioMs = ehAuth ? Date.now() : 0;
   // Procura o `fetch` global a cada chamada, como o supabase-js faz sem o seu.
   const resposta = await globalThis.fetch(entrada, init);
+  // O próprio servidor de login (inclui a renovação) nunca entra na repetição
+  // de 401; apenas calibra `expires_at` das sessões 2xx ao relógio local.
+  if (ehAuth) {
+    return ajustarValidadeDaSessaoAoRelogioLocal(resposta, inicioMs);
+  }
   if (resposta.status !== 401) return resposta;
 
   // Só repete o que dá para repetir sem mudar nada: endereço em texto/URL (nunca
@@ -88,8 +192,7 @@ async function fetchQueRenovaTokenVencido(
       : entrada instanceof URL
         ? entrada.href
         : null;
-  // O próprio servidor de login (inclui a renovação) nunca passa por aqui.
-  if (url === null || url.includes("/auth/v1/")) return resposta;
+  if (url === null) return resposta;
   if (
     typeof ReadableStream !== "undefined" &&
     init?.body instanceof ReadableStream
@@ -110,7 +213,7 @@ async function fetchQueRenovaTokenVencido(
     .clone()
     .text()
     .catch(() => "");
-  if (!TOKEN_VENCIDO.test(corpo)) return resposta;
+  if (!respostaIndicaTokenVencido(url, corpo)) return resposta;
 
   const novo = await loginNovoNoLugarDo(enviado);
   // Outra aba pode ter trocado de conta: o pedido da conta A (inclusive o que
