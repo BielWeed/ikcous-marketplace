@@ -38,11 +38,21 @@ export function useNetworkAdaptive() {
     let ativo = true;
     const sw = navigator.serviceWorker;
 
-    const enviarAoSW = async () => {
+    const enviarAoSW = async (regPronto?: ServiceWorkerRegistration) => {
       try {
-        const reg = await sw?.getRegistration?.();
         if (!ativo) return;
-        const worker = reg?.active;
+        if (
+          qualityRef.current === "fast" &&
+          ultimoEnviadoRef.current === null
+        ) {
+          return;
+        }
+        let worker = regPronto?.active ?? null;
+        if (!worker) {
+          const reg = await sw?.getRegistration?.();
+          if (!ativo) return;
+          worker = reg?.active ?? null;
+        }
         if (!worker) return;
 
         const quality = qualityRef.current;
@@ -88,12 +98,21 @@ export function useNetworkAdaptive() {
     };
 
     // Initial check
-    notifySW(getQuality());
+    const inicial = getQuality();
+    if (
+      qualityRef.current === inicial &&
+      inicial !== "fast" &&
+      ultimoEnviadoRef.current === null
+    ) {
+      void enviarAoSW();
+    } else {
+      notifySW(inicial);
+    }
 
     if (typeof sw?.ready?.then === "function") {
       void sw.ready.then(
-        () => {
-          if (ativo) void enviarAoSW();
+        (reg) => {
+          if (ativo) void enviarAoSW(reg);
         },
         () => {
           /* silent */

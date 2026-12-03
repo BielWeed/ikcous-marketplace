@@ -15,7 +15,7 @@
 //  - falha ao falar com o SW não impede o histórico;
 //  - `isSlow` vale para "slow" e "offline", não para "medium";
 //  - ao desmontar, os ouvintes saem.
-import { act, useEffect } from "react";
+import { StrictMode, act, useEffect } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -474,5 +474,102 @@ describe("useNetworkAdaptive — qualidade da rede e aviso ao service worker", (
     });
     await esvaziarFila();
     expect(postMessageNovo).toHaveBeenCalledTimes(1);
+  });
+
+  it("sw.ready resolve com { active: worker } enquanto getRegistration() devolve undefined -> entrega 'slow'", async () => {
+    const workerReady = { postMessage };
+    Object.defineProperty(navigator, "serviceWorker", {
+      configurable: true,
+      value: {
+        getRegistration: vi.fn(async () => undefined),
+        ready: Promise.resolve({ active: workerReady }),
+      },
+    });
+    instalarConexao(conexaoFalsa({ effectiveType: "2g" }));
+
+    await montar();
+
+    expect(postMessage).toHaveBeenCalledTimes(1);
+    expect(postMessage).toHaveBeenCalledWith(aviso("slow"));
+    expect(historico()).toHaveLength(1);
+  });
+
+  it("em 4G ('fast' inicial sem entrega anterior), mount, sw.ready e controllerchange fazem 0 chamadas a getRegistration()", async () => {
+    const swTarget = new EventTarget();
+    const getRegistration = vi.fn(async () => ({ active: { postMessage } }));
+    const ready = Promise.resolve({ active: { postMessage } });
+    Object.defineProperty(navigator, "serviceWorker", {
+      configurable: true,
+      value: Object.assign(swTarget, {
+        getRegistration,
+        ready,
+      }),
+    });
+    instalarConexao(conexaoFalsa({ effectiveType: "4g" }));
+
+    await montar();
+    await act(async () => {
+      swTarget.dispatchEvent(new Event("controllerchange"));
+    });
+    await esvaziarFila();
+
+    expect(getRegistration).not.toHaveBeenCalled();
+    expect(postMessage).not.toHaveBeenCalled();
+  });
+
+  it("controllerchange após unmount não posta nada ao service worker", async () => {
+    const swTarget = new EventTarget();
+    const getRegistration = vi.fn(async () => ({ active: { postMessage } }));
+    Object.defineProperty(navigator, "serviceWorker", {
+      configurable: true,
+      value: Object.assign(swTarget, {
+        getRegistration,
+      }),
+    });
+    instalarConexao(conexaoFalsa({ effectiveType: "4g" }));
+
+    await montar();
+
+    // Vai para 'slow' antes de desmontar e limpa o histórico de chamadas.
+    await act(async () => {
+      window.dispatchEvent(new Event("offline"));
+    });
+    await esvaziarFila();
+    expect(postMessage).toHaveBeenCalledTimes(1);
+    postMessage.mockClear();
+
+    await act(async () => {
+      raiz.unmount();
+    });
+    raiz = createRoot(hospedeiro);
+
+    const postMessageNovo = vi.fn();
+    getRegistration.mockResolvedValue({
+      active: { postMessage: postMessageNovo },
+    });
+    await act(async () => {
+      swTarget.dispatchEvent(new Event("controllerchange"));
+    });
+    await esvaziarFila();
+
+    expect(postMessage).not.toHaveBeenCalled();
+    expect(postMessageNovo).not.toHaveBeenCalled();
+  });
+
+  it("StrictMode sem sw.ready em conexão 'slow' ainda entrega ao SW e registra pwa_forensics 1 vez", async () => {
+    instalarConexao(conexaoFalsa({ effectiveType: "2g" }));
+
+    await act(async () => {
+      raiz.render(
+        <StrictMode>
+          <Sonda />
+        </StrictMode>,
+      );
+    });
+    await esvaziarFila();
+
+    expect(postMessage).toHaveBeenCalledTimes(1);
+    expect(postMessage).toHaveBeenCalledWith(aviso("slow"));
+    expect(historico()).toHaveLength(1);
   });
 });
