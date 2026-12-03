@@ -221,6 +221,30 @@ describe("fichaDaLoja.ts — bordas da validação da ficha", () => {
 
     expect(lerFicha()?.host).toBe("loja-a.exemplo.com");
   });
+
+  it("FQDN com ponto final em location.hostname bate com ficha.host sem ponto final", async () => {
+    vi.stubGlobal("location", { hostname: "LOJA-A.Exemplo.com." });
+    const lerFicha = await ler(fichaValida());
+
+    expect(lerFicha()?.host).toBe("loja-a.exemplo.com");
+  });
+
+  it("ponto final na própria ficha.host é recusado mesmo com location.hostname FQDN (normaliza só location)", async () => {
+    vi.stubGlobal("location", { hostname: "loja-a.exemplo.com." });
+    const lerFicha = await ler({
+      ...fichaValida(),
+      host: "loja-a.exemplo.com.",
+    });
+
+    expect(() => lerFicha()).toThrow("IDENTITY_FICHA_INVALID");
+  });
+
+  it("FQDN com ponto final de OUTRO host continua sendo recusado", async () => {
+    vi.stubGlobal("location", { hostname: "outra-loja.exemplo.com." });
+    const lerFicha = await ler(fichaValida());
+
+    expect(() => lerFicha()).toThrow("IDENTITY_FICHA_INVALID");
+  });
   it("a ficha devolvida diz schemaVersion 2 e a conexão com a barra final do banco já retirada", async () => {
     const ficha = fichaValida();
     const lerFicha = await ler({

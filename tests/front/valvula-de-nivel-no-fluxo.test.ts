@@ -402,7 +402,7 @@ describe("válvula LIGADA, banco em dia: a loja serve como sempre", () => {
     expect(init.signal).toBeInstanceOf(AbortSignal);
     const h = new Headers(init.headers);
     expect(h.get("apikey")).toBe(CHAVE);
-    expect(h.get("authorization")).toBe(`Bearer ${CHAVE}`);
+    expect(h.get("authorization")).toBeNull();
     expect(h.get("content-type")).toBe("application/json");
     const chamada = d.chamadas.find((c) =>
       c.caminho.endsWith("nivel_do_banco"),
@@ -835,7 +835,40 @@ describe("falha de leitura NUNCA fecha a loja: serve como hoje", () => {
     expect(init.signal).toBeInstanceOf(AbortSignal);
     const h = new Headers(init.headers);
     expect(h.get("apikey")).toBe(CHAVE);
-    expect(h.get("authorization")).toBe(`Bearer ${CHAVE}`);
+    expect(h.get("authorization")).toBeNull();
+  });
+
+  it("com chave anon-jwt legada, tanto a RPC nivel_do_banco quanto a leitura do contato enviam Authorization Bearer", async () => {
+    const anonJwt = `eyJhbGciOiJIUzI1NiJ9.${Buffer.from(
+      JSON.stringify({ role: "anon" }),
+    ).toString("base64url")}.assinatura`;
+    const d = dubles(novoBanco({ rpc: NIVEL(EXIGIDO - 1) }));
+    const cabecalhosRpc: Headers[] = [];
+    const cabecalhosContato: Headers[] = [];
+    const espiao = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/rpc/nivel_do_banco"))
+        cabecalhosRpc.push(new Headers(init?.headers));
+      if (url.includes("select=whatsapp_number"))
+        cabecalhosContato.push(new Headers(init?.headers));
+      return d.fetchImpl(input, init);
+    }) as typeof fetch;
+    const resp = await atenderPorteiro(
+      pedido(),
+      {
+        VITE_SUPABASE_URL: ORIGEM,
+        VITE_SUPABASE_ANON_KEY: anonJwt,
+        IKCOUS_VALVULA_DE_NIVEL: REF,
+      },
+      { fetchImpl: espiao, cache: new Map() },
+    );
+    expect(resp.status).toBe(503);
+    expect(cabecalhosRpc).toHaveLength(1);
+    expect(cabecalhosRpc[0].get("apikey")).toBe(anonJwt);
+    expect(cabecalhosRpc[0].get("authorization")).toBe(`Bearer ${anonJwt}`);
+    expect(cabecalhosContato).toHaveLength(1);
+    expect(cabecalhosContato[0].get("apikey")).toBe(anonJwt);
+    expect(cabecalhosContato[0].get("authorization")).toBe(`Bearer ${anonJwt}`);
   });
 
   it("a RPC corre EM PARALELO com as leituras da loja: não soma tempo a elas", async () => {
