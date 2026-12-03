@@ -904,7 +904,7 @@ export function AdminArea({
                           component={AdminQA}
                           props={{
                             onNavigate: onNavigate,
-                            active: true,
+                            active: currentView === "admin-qa",
                             onSetDirty: setDirtyPara("admin-qa"),
                             onSetBackOverride: setBackOverridePara("admin-qa"),
                           }}

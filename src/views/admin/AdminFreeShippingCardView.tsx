@@ -4,7 +4,7 @@ import { useStore } from "@/contexts/StoreContext";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
 import type { StoreConfig } from "@/types";
 import { Truck } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 type Estilo = StoreConfig["freeShippingCardStyle"];
@@ -87,9 +87,21 @@ export function AdminFreeShippingCardView({
     });
   }
   const dirty = edicao.valor !== edicao.base;
+  const onSetDirtyRef = useRef(onSetDirty);
+  useLayoutEffect(() => {
+    onSetDirtyRef.current = onSetDirty;
+  }, [onSetDirty]);
+  const wasActiveRef = useRef(active);
   useEffect(() => {
-    if (active) onSetDirty?.(dirty);
-  }, [active, dirty, onSetDirty]);
+    if (active) {
+      wasActiveRef.current = true;
+      onSetDirtyRef.current?.(dirty);
+    } else if (wasActiveRef.current) {
+      wasActiveRef.current = false;
+      onSetDirtyRef.current?.(false);
+    }
+  }, [active, dirty]);
+  useEffect(() => () => onSetDirtyRef.current?.(false), []);
 
   async function salvar() {
     if (
