@@ -399,6 +399,11 @@ const CartContext = createContext<CartContextType | undefined>(undefined);
 const MAX_REENVIOS_APOS_FALHA = 5;
 const ESPERA_BASE_REENVIO_MS = 2_000;
 const ESPERA_MAX_REENVIO_MS = 30_000;
+// Prazo das leituras REST do carrinho (`cart_items` e catálogo/variações):
+// acima dos 8 s do safetyTimeout que destrava a tela; estourar entra no
+// `catch` de sempre e dispara `agendarReleitura` em vez de prender em
+// `remotoMesclado = false`.
+const PRAZO_LEITURA_DO_CARRINHO_MS = 15_000;
 // Voltar do segundo plano relê o catálogo no máximo a cada 15 s.
 const INTERVALO_MIN_RENOVAR_VISIVEL_MS = 15_000;
 const CART_STORAGE_KEY = "marketplace_cart_v1";
@@ -702,28 +707,50 @@ function carrinhoDoTextoSalvo(texto: string): CartItem[] | null {
  * sem variação faria toda linha com variação parecer "sumida".
  */
 async function lerProdutosEVariacoes(ids: string[]) {
-  const { data: prodData, error: prodError } = await supabase
-    .from("vw_produtos_public")
-    .select("*")
-    .in("id", ids);
-  if (prodError) throw prodError;
+  const controlador = new AbortController();
+  try {
+    return await aguardarComPrazo(
+      (async () => {
+        const { data: prodData, error: prodError } = await supabase
+          .from("vw_produtos_public")
+          .select("*")
+          .in("id", ids);
+        if (controlador.signal.aborted) {
+          return { produtos: [], variantes: [], variantesFalharam: true };
+        }
+        if (prodError) throw prodError;
 
-  const { data: varData, error: varError } = await lerEmPaginas((de, ate) =>
-    supabase
-      .from("product_variants")
-      .select("*")
-      .in("product_id", ids)
-      .order("id")
-      .range(de, ate),
-  );
-  if (varError) {
-    console.error("[CartContext] Error fetching variants:", varError);
+        const { data: varData, error: varError } = await lerEmPaginas(
+          (de, ate) =>
+            supabase
+              .from("product_variants")
+              .select("*")
+              .in("product_id", ids)
+              .order("id")
+              .range(de, ate),
+          { signal: controlador.signal },
+        );
+        if (controlador.signal.aborted) {
+          return { produtos: [], variantes: [], variantesFalharam: true };
+        }
+        if (varError) {
+          console.error("[CartContext] Error fetching variants:", varError);
+        }
+        return {
+          produtos: (prodData || []) as Array<Record<string, unknown>>,
+          variantes: (varData || []) as Array<Record<string, unknown>>,
+          variantesFalharam: !!varError,
+        };
+      })(),
+      PRAZO_LEITURA_DO_CARRINHO_MS,
+      () => {
+        controlador.abort();
+        return erroDeConsultaSemResposta();
+      },
+    );
+  } finally {
+    controlador.abort();
   }
-  return {
-    produtos: (prodData || []) as Array<Record<string, unknown>>,
-    variantes: (varData || []) as Array<Record<string, unknown>>,
-    variantesFalharam: !!varError,
-  };
 }
 
 /**
@@ -1104,12 +1131,18 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
           "[CartContext] 🔄 Sync from Supabase started (force: %s)...",
           force,
         );
-        const { data: dbItems, error } = await supabase
-          .from("cart_items")
-          .select("*")
-          .eq("user_id", userId);
+        const { data: dbItems, error } = await aguardarComPrazo(
+          Promise.resolve(
+            supabase.from("cart_items").select("*").eq("user_id", userId),
+          ),
+          PRAZO_LEITURA_DO_CARRINHO_MS,
+          () => erroDeConsultaSemResposta(),
+        );
 
         if (error) throw error;
+        if (userIdAtualRef.current !== (uidDaLeitura ?? null) || superada()) {
+          return;
+        }
         const endTime = Date.now();
         console.log(
           "[CartContext] ✅ Cart items fetch completed in %dms. Items:",
@@ -1135,6 +1168,12 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
 
           if (productIds.length > 0) {
             const lido = await lerProdutosEVariacoes(productIds);
+            if (
+              userIdAtualRef.current !== (uidDaLeitura ?? null) ||
+              superada()
+            ) {
+              return;
+            }
             products = lido.produtos;
             variants = lido.variantes;
             // Sem as variações não há preço confiável para reconstruir o
@@ -1487,10 +1526,12 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         console.error("[CartContext] ❌ Sync error:", err);
         // Sem a leitura o banco segue desconhecido e a gravação, travada:
         // tenta de novo em vez de seguir como se o carrinho remoto não
-        // existisse.
+        // existisse. Leitura superada por outra mais nova (ou de conta que já
+        // saiu) não dispara releitura duplicada nem suja a geração atual.
         if (
           !remotoMescladoRef.current &&
-          userIdAtualRef.current === (uidDaLeitura ?? null)
+          userIdAtualRef.current === (uidDaLeitura ?? null) &&
+          !superada()
         ) {
           agendarReleitura();
         }
@@ -1581,6 +1622,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         removerSeguro(CART_CONFIRMADO_KEY);
       }
       geracaoDoCatalogoRef.current += 1;
+      geracaoDaLeituraDaConta.current += 1;
       // Troca de conta/saída não herda nada da sessão anterior: itens,
       // tombstones, cotação de frete e endereço escolhido.
       setEnderecoSelecionadoId(null);
