@@ -18,6 +18,10 @@ import {
   mensagemDeErroDoPainel,
 } from "@/lib/crm";
 import {
+  INICIO_HISTORICO_CATEGORIAS,
+  fimDoDiaUtcCategorias,
+} from "@/lib/intervalo-categorias";
+import {
   PRAZO_DA_CONSULTA_DO_PAINEL_MS,
   aguardarComPrazo,
   erroDeConsultaSemResposta,
@@ -97,6 +101,7 @@ export function useCrmVisao(
   // consulta mesmo com o cache fresco.
   const recargaAtendidaRef = useRef(0);
   const consultasEmVooRef = useRef(0);
+  const releituraPorInvalidacaoRef = useRef<number | null>(null);
   const [revalidacao, setRevalidacao] = useState(0);
   useRevalidarAoVoltar(
     active && temSessao,
@@ -128,6 +133,17 @@ export function useCrmVisao(
       const rodada = Symbol();
       leiturasDaVisaoEmVoo.set(chave, rodada);
       recargaAtendidaRef.current = pedidoDeRecarga;
+      let reagendouPorInvalidacao = false;
+      const tentarReagendarPorInvalidacao = () => {
+        const geracaoAtual = lerGeracaoDaVisaoDoCrm();
+        if (geracao === geracaoAtual) return false;
+        if (!cancelada && releituraPorInvalidacaoRef.current !== geracaoAtual) {
+          releituraPorInvalidacaoRef.current = geracaoAtual;
+          reagendouPorInvalidacao = true;
+          setRevalidacao((n) => n + 1);
+        }
+        return true;
+      };
       try {
         // Rede que conecta e não responde: sem prazo, `consultasEmVooRef` ficava
         // em 1 para sempre (o "carregando" não saía, o Sincronizar ficava preso
@@ -145,7 +161,8 @@ export function useCrmVisao(
         );
         // Cancelamento/estorno durante a consulta invalida também a resposta
         // em voo: ela não pode devolver o retrato antigo ao cache ou à tela.
-        if (geracao !== lerGeracaoDaVisaoDoCrm()) return;
+        // Se a tela continua ativa, reagenda uma nova leitura para não travar em "—".
+        if (tentarReagendarPorInvalidacao()) return;
         const lida = error ? null : lerVisaoDoCrm(data);
         const lidoEm = Date.now();
         // Guarda no período dela, mesmo após trocar de chip. Uma leitura
@@ -168,6 +185,7 @@ export function useCrmVisao(
         setVisao(lida);
         setAtualizadoEm(lidoEm);
       } catch (falha) {
+        if (tentarReagendarPorInvalidacao()) return;
         if (cancelada) return;
         console.error("[useCrmVisao] consulta falhou:", falha);
         setErro(mensagemDeErroDoPainel(falha, "carregar o CRM"));
@@ -175,7 +193,7 @@ export function useCrmVisao(
         consultasEmVooRef.current -= 1;
         if (leiturasDaVisaoEmVoo.get(chave) === rodada)
           leiturasDaVisaoEmVoo.delete(chave);
-        if (!cancelada) setCarregando(false);
+        if (!cancelada && !reagendouPorInvalidacao) setCarregando(false);
       }
     }, ESPERA_DO_PERIODO_MS);
 
@@ -204,6 +222,19 @@ const cacheDasVisitas = new Map<
   string,
   { visitas: VisitasDoCrm | null; lidoEm: number }
 >();
+const leiturasDasVisitasEmVoo = new Map<string, symbol>();
+
+function guardarVisitasNoCache(
+  chave: string,
+  valor: { visitas: VisitasDoCrm | null; lidoEm: number },
+) {
+  cacheDasVisitas.delete(chave);
+  cacheDasVisitas.set(chave, valor);
+  if (cacheDasVisitas.size > LIMITE_DO_CACHE) {
+    const maisAntiga = cacheDasVisitas.keys().next().value;
+    if (maisAntiga !== undefined) cacheDasVisitas.delete(maisAntiga);
+  }
+}
 
 /**
  * Separado de `useCrmVisao`: o número de visitas nunca atrasa nem derruba a
@@ -245,20 +276,33 @@ export function useCrmVisitas(intervalo: IntervaloDeDatas, active: boolean) {
     const timer = setTimeout(async () => {
       let visitas: VisitasDoCrm | null = null;
       let erro = false;
+      const rodada = Symbol();
+      leiturasDasVisitasEmVoo.set(chave, rodada);
       consultasEmVooRef.current += 1;
       try {
-        const { data, error } = await supabase.rpc("crm_visitas", {
-          p_inicio: intervalo.inicio,
-          p_fim: intervalo.fim,
-        });
+        const { data, error } = await aguardarComPrazo(
+          Promise.resolve(
+            supabase.rpc("crm_visitas", {
+              p_inicio: intervalo.inicio,
+              p_fim: intervalo.fim,
+            }),
+          ),
+          PRAZO_DA_CONSULTA_DO_PAINEL_MS,
+          () => erroDeConsultaSemResposta(),
+        );
         if (error) erro = !["PGRST202", "42883"].includes(error.code);
         else erro = (visitas = lerVisitasDoCrm(data)) === null;
+        if (!erro && leiturasDasVisitasEmVoo.get(chave) === rodada) {
+          guardarVisitasNoCache(chave, { visitas, lidoEm: Date.now() });
+        }
       } catch {
         erro = true;
       } finally {
         consultasEmVooRef.current -= 1;
+        if (leiturasDasVisitasEmVoo.get(chave) === rodada) {
+          leiturasDasVisitasEmVoo.delete(chave);
+        }
       }
-      if (!erro) cacheDasVisitas.set(chave, { visitas, lidoEm: Date.now() });
       if (!cancelada) setFalha({ chave, erro });
     }, ESPERA_DO_PERIODO_MS);
     return () => {
@@ -477,8 +521,8 @@ export function useDashboardClassico(
         await Promise.all([
           fetchExecutiveSummary(force),
           fetchCategoryAnalytics(
-            "2020-01-01T00:00:00.000Z",
-            new Date().toISOString(),
+            INICIO_HISTORICO_CATEGORIAS,
+            fimDoDiaUtcCategorias(),
             force,
           ),
         ]);
@@ -486,7 +530,7 @@ export function useDashboardClassico(
         console.error("Error loading dashboard data:", err);
       } finally {
         leiturasEmVooRef.current -= 1;
-        setIsLoading(false);
+        if (leiturasEmVooRef.current === 0) setIsLoading(false);
       }
     },
     [fetchExecutiveSummary, fetchCategoryAnalytics],
