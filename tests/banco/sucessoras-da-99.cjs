@@ -258,6 +258,9 @@ const NOMES = [
   // na v24: o `hashVigente` da 1696 e o `hashDesta` da 3997). Nenhuma e dos 42 da 99, mas o rollback da 3997 recusa com o corpo novo no ar: ela cai antes (e, na ordem inversa, primeiro).
   // O preflight dela traz o NOME antes da assinatura (quatro colunas); duas entradas, o rollback-manual dela desfaz as duas de uma vez.
   "20261696000000_pedido_sem_item_e_recusado.sql",
+  // get_category_analytics: 99 -> 409 -> 1620 -> 1706 (o `hashVigente` da 1706 e o `hashDesta` da 1620). O rollback da 1620 recusa com o corpo
+  // novo no ar: ela cai antes (e, na ordem inversa, primeiro).
+  "20261706000000_analise_por_categoria_filtra_pedidos_antes.sql",
 ];
 // Quantos pares (vigente, desta) o preflight de cada migration cita: UM, salvo as que redefinem mais de uma
 // função (a mesma migration vira uma entrada por função; o rollback-manual dela desfaz todas de uma vez).

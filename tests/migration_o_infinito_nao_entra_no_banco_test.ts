@@ -300,6 +300,11 @@ const SUCESSORAS = [
     consulta:
       "254a-conferir-a-gestao-le-ha-quantos-dias-o-pedido-de-privacidade-espera-aplicado",
   },
+  {
+    versao: "20261706000000",
+    consulta:
+      "258a-conferir-analise-por-categoria-filtra-pedidos-antes-aplicado",
+  },
 ];
 const lerBruto = (n) =>
   Deno.readTextFileSync(new URL(`supabase/migrations/${n}`, DIR));

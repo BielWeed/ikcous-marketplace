@@ -4237,6 +4237,16 @@ const ROL_DA_254 = [
   "saude_da_loja: a leitura publica nao expoe privacidade_dias (corpo da 20261695000000 antes; sem a palavra depois)",
 ];
 
+// Lote 258 (20261706000000, analise por categoria filtra pedidos antes: get_category_analytics move `pedidos` para antes de `itens`,
+// evitando varrer 100% de marketplace_order_items fora do periodo sem mudar assinatura, ACL nem a invariante do centavo). Somente catalogo;
+// rol fechado de 4 linhas, o mesmo na 258a e na 258b.
+const ROL_DA_258 = [
+  "controle: funcoes de public visiveis a este papel",
+  "get_category_analytics: corpo exato (md5)",
+  "get_category_analytics: assinatura e atributos conhecidos",
+  "get_category_analytics: EXECUTE permitido para authenticated e service_role, sem PUBLIC ou anon",
+];
+
 const ROL_FECHADO_POR_CONSULTA = {
   "234a-conferir-visitante-sem-confirmacao-vence-aplicado": ROL_DA_234,
   "234b-antes-visitante-sem-confirmacao-vence-base-vigente": ROL_DA_234,
@@ -4313,6 +4323,9 @@ const ROL_FECHADO_POR_CONSULTA = {
     ROL_DA_254,
   "254b-antes-a-gestao-le-ha-quantos-dias-o-pedido-de-privacidade-espera-ausente":
     ROL_DA_254,
+  "258a-conferir-analise-por-categoria-filtra-pedidos-antes-aplicado":
+    ROL_DA_258,
+  "258b-antes-analise-por-categoria-filtra-pedidos-antes": ROL_DA_258,
   "230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado": ROL_DA_230,
   "230b-antes-o-estorno-concluido-avisa-a-cliente-base-vigente": ROL_DA_230,
   "232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado":

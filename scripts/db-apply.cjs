@@ -2855,6 +2855,34 @@ const VERIFICACOES = {
         ],
       },
     ],
+  // 20261706000000: analise por categoria filtra pedidos antes de ler marketplace_order_items (evita varrer 100% dos itens
+  // fora do periodo antes da window function de fatia). Preserva o maior resto no centavo, o filtro de pagamento e is_admin_atual.
+  "20261706000000_analise_por_categoria_filtra_pedidos_antes.sql": [
+    {
+      funcao: "get_category_analytics",
+      esperado: [
+        {
+          texto:
+            "JOIN public.marketplace_order_items oi ON oi.order_id = pe.id",
+          vezes: 1,
+        },
+        {
+          texto: "CASE WHEN c.fila_do_resto <= c.faltam THEN 1 ELSE 0 END",
+          vezes: 1,
+        },
+        {
+          texto: "ROUND(r.valor_total / r.num_pedidos, 2) AS ticket_medio",
+          vezes: 1,
+        },
+        {
+          texto:
+            "AND (o.payment_status IN ('pago', 'pago_apos_expirar', 'recebido_na_entrega'))",
+          vezes: 1,
+        },
+        { texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 },
+      ],
+    },
+  ],
   "20261412000000_o_crm_ignora_reembolso_integral.sql": [
     {
       funcao: "crm__vendas",

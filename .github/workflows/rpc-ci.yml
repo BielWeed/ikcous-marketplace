@@ -470,6 +470,8 @@ on:
       - "scripts/publicacao/consultas/257n-medir-login-anonimo-e-pedidos-de-conta-anonima.sql"
       - "scripts/publicacao/consultas/254a-conferir-a-gestao-le-ha-quantos-dias-o-pedido-de-privacidade-espera-aplicado.sql"
       - "scripts/publicacao/consultas/254b-antes-a-gestao-le-ha-quantos-dias-o-pedido-de-privacidade-espera-ausente.sql"
+      - "scripts/publicacao/consultas/258a-conferir-analise-por-categoria-filtra-pedidos-antes-aplicado.sql"
+      - "scripts/publicacao/consultas/258b-antes-analise-por-categoria-filtra-pedidos-antes.sql"
       - "scripts/publicacao/consultas/144a-conferir-o-item-que-nao-veio-pode-ser-devolvido-de-novo-aplicado.sql"
       - "scripts/publicacao/consultas/144b-antes-o-item-que-nao-veio-pode-ser-devolvido-de-novo-base-vigente.sql"
       - "scripts/publicacao/consultas/129b-antes-o-cancelamento-e-o-avanco-conferem-base-vigente.sql"
@@ -918,6 +920,8 @@ on:
       - "scripts/publicacao/consultas/257n-medir-login-anonimo-e-pedidos-de-conta-anonima.sql"
       - "scripts/publicacao/consultas/254a-conferir-a-gestao-le-ha-quantos-dias-o-pedido-de-privacidade-espera-aplicado.sql"
       - "scripts/publicacao/consultas/254b-antes-a-gestao-le-ha-quantos-dias-o-pedido-de-privacidade-espera-ausente.sql"
+      - "scripts/publicacao/consultas/258a-conferir-analise-por-categoria-filtra-pedidos-antes-aplicado.sql"
+      - "scripts/publicacao/consultas/258b-antes-analise-por-categoria-filtra-pedidos-antes.sql"
       - "scripts/publicacao/consultas/144a-conferir-o-item-que-nao-veio-pode-ser-devolvido-de-novo-aplicado.sql"
       - "scripts/publicacao/consultas/144b-antes-o-item-que-nao-veio-pode-ser-devolvido-de-novo-base-vigente.sql"
       - "scripts/publicacao/consultas/129b-antes-o-cancelamento-e-o-avanco-conferem-base-vigente.sql"
@@ -1363,6 +1367,9 @@ jobs:
       - name: Prova viva do portao da soma das categorias no centavo (consultas 198a e 198b)
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/a-soma-das-categorias-fecha-no-centavo-portao-viva.cjs
+      - name: Prova viva do portao da analise por categoria filtra pedidos antes (consultas 258a e 258b)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/analise-por-categoria-filtra-pedidos-antes-portao-viva.cjs
       # Receita com custo usa preco efetivo por variante (251): cobertura, zero legitimo,
       # prejuizo, contrato historico, portoes oficiais, rollback e mutantes. CLONE proprio.
       - name: Prova viva do lucro do estoque (migration 20261251)
