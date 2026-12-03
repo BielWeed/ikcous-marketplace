@@ -8,13 +8,14 @@ import {
   resolverRemetente,
   type ResultadoDoEnvio,
 } from "../_shared/email-da-loja.ts";
-import { enviarEmail, msAtePrazo } from "../_shared/smtp.ts";
+import { abrirSessaoSmtp, enviarEmail, msAtePrazo } from "../_shared/smtp.ts";
 import { readKey } from "../_shared/webpush.ts";
 
 // Auth permite cinco segundos INCLUINDO partida fria. O processamento usa no
 // máximo 3,5 s; o prazo real (rede/partida fria) ainda exige medição na loja.
 const ORCAMENTO_MS = 3500;
 const BANCO_MS = 700;
+const MAX_BODY_BYTES = 20 * 1024;
 const MENSAGEM =
   "Não foi possível enviar o e-mail agora. Tente de novo em instantes.";
 type Codigo =
@@ -65,6 +66,46 @@ async function nomeDaLoja(cliente: any): Promise<string> {
   return "Nossa loja";
 }
 
+async function lerTextoLimitado(
+  req: Request,
+  maxBytes: number,
+): Promise<string> {
+  const contentLength = req.headers.get("content-length");
+  if (contentLength !== null) {
+    const declarado = Number(contentLength.trim());
+    if (Number.isFinite(declarado) && declarado > maxBytes) {
+      await req.body?.cancel().catch(() => {});
+      throw new Error("payload_grande");
+    }
+  }
+  if (!req.body) return "";
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new Error("payload_grande");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
+}
+
 /** Sem JWT de usuário: SÓ a assinatura Standard Webhooks abre esta porta.
  * Nada de banco, cofre ou SMTP antes da verificação do corpo BRUTO. */
 export async function handler(
@@ -87,10 +128,7 @@ export async function handler(
     if (!segredo) throw new FalhaDoHook("segredo_ausente");
     let corpo: unknown;
     try {
-      const bruto = await req.text();
-      if (new TextEncoder().encode(bruto).byteLength > 20 * 1024) {
-        throw new Error("payload_grande");
-      }
+      const bruto = await lerTextoLimitado(req, MAX_BODY_BYTES);
       const wh = new Webhook(segredo.replace(/^v1,whsec_/, ""));
       corpo = wh.verify(bruto, Object.fromEntries(req.headers));
     } catch {
@@ -135,17 +173,19 @@ export async function handler(
         );
       } catch { /* Saúde não pode transformar envio aceito em falha. */ }
     };
-    for (const email of emails) {
+    const remetenteSemReserva = {
+      ...remetente,
+      reserva: null,
+      registrarSaude: undefined,
+    };
+    const opcoesSmtp = { ...deps.smtp, prazoFinalMs };
+    if (emails.length === 1) {
       restante();
       try {
         // Sem retentativa e sem escrita de saúde no caminho crítico do Auth.
         // A reserva do AMBIENTE ainda é usada pelo resolvedor quando o painel
         // está ausente/ilegível; recusa SMTP não gera outro envio aqui.
-        await enviarEmail(email, {
-          ...remetente,
-          reserva: null,
-          registrarSaude: undefined,
-        }, { ...deps.smtp, prazoFinalMs });
+        await enviarEmail(emails[0], remetenteSemReserva, opcoesSmtp);
       } catch (erro) {
         registrarDepois({
           ok: false,
@@ -153,6 +193,41 @@ export async function handler(
           motivo: classificarFalhaDeEnvio(erro),
         });
         throw new FalhaDoHook("envio_falhou");
+      }
+    } else if (emails.length > 1) {
+      restante();
+      let sessao: Awaited<ReturnType<typeof abrirSessaoSmtp>> | undefined;
+      try {
+        try {
+          // Reutiliza 1 única sessão TCP+TLS+AUTH entre os 2 e-mails da troca
+          // segura (`email_change`), mantendo o envio estritamente sequencial.
+          sessao = await abrirSessaoSmtp(remetenteSemReserva, opcoesSmtp);
+        } catch (erro) {
+          if (msAtePrazo(prazoFinalMs) === 0) {
+            throw new FalhaDoHook("tempo_esgotado");
+          }
+          registrarDepois({
+            ok: false,
+            origem: remetente.origem,
+            motivo: classificarFalhaDeEnvio(erro),
+          });
+          throw new FalhaDoHook("envio_falhou");
+        }
+        for (const email of emails) {
+          restante();
+          try {
+            await sessao.enviar(email);
+          } catch (erro) {
+            registrarDepois({
+              ok: false,
+              origem: remetente.origem,
+              motivo: classificarFalhaDeEnvio(erro),
+            });
+            throw new FalhaDoHook("envio_falhou");
+          }
+        }
+      } finally {
+        sessao?.fechar();
       }
     }
     restante();
