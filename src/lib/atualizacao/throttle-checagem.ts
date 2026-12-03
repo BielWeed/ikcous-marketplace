@@ -11,7 +11,10 @@
  * memória local e `localStorage["pwa_last_update_check_at"]` (prefixo `pwa_`,
  * preservado na purga por `LOCALSTORAGE_PURGE_WHITELIST`):
  *   - `visibilitychange`: piso de 60 s (`PISO_CHECAGEM_VISIBILIDADE_MS`).
- *   - `setInterval`: piso de 20 min (`INTERVALO_CHECAGEM_ATUALIZACAO_MS`).
+ *   - `setInterval`: piso de 19 min (`PISO_CHECAGEM_INTERVALO_MS` — 20 min com
+ *     60 s de margem contra jitter negativo de timer de navegador e contra um
+ *     `visibilitychange` logo após o boot, sem abrir mão da deduplicação entre
+ *     abas escalonadas).
  *
  * Bordas tratadas:
  *   - `localStorage` bloqueado (`SecurityError` no getter, `getItem` ou
@@ -31,6 +34,18 @@ export const INTERVALO_CHECAGEM_ATUALIZACAO_MS = 20 * 60 * 1000;
 
 /** Piso mínimo entre checagens ao voltar para a aba (60 s). */
 export const PISO_CHECAGEM_VISIBILIDADE_MS = 60 * 1000;
+
+/**
+ * Piso mínimo do polling periódico (19 min = 20 min menos 60 s de margem).
+ *
+ * Usar o intervalo exato (20 min) como piso faz qualquer jitter negativo de
+ * timer do navegador (ex.: Blink `DOMTimer` disparando 1–15 ms antes) ou um
+ * `visibilitychange` logo após o boot descartar silenciosamente o tick e
+ * atrasar a checagem para 40 minutos em uma aba única. A margem de 60 s evita
+ * esse falso bloqueio mantendo a deduplicação entre abas escalonadas.
+ */
+export const PISO_CHECAGEM_INTERVALO_MS =
+  INTERVALO_CHECAGEM_ATUALIZACAO_MS - PISO_CHECAGEM_VISIBILIDADE_MS;
 
 export type ArmazenamentoDeChecagem = Pick<Storage, "getItem" | "setItem">;
 

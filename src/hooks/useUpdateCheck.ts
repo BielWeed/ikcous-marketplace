@@ -5,6 +5,7 @@ import { marcarRecargaPendente } from "@/lib/atualizacao/recarga-pendente";
 import { redeVerificadaParaPurga } from "@/lib/atualizacao/rede-para-purga";
 import {
   INTERVALO_CHECAGEM_ATUALIZACAO_MS,
+  PISO_CHECAGEM_INTERVALO_MS,
   PISO_CHECAGEM_VISIBILIDADE_MS,
   reservarJanelaDeChecagem,
 } from "@/lib/atualizacao/throttle-checagem";
@@ -197,7 +198,7 @@ export function useUpdateCheck() {
     };
 
     const intervalId = setInterval(() => {
-      void checkUpdateNow(INTERVALO_CHECAGEM_ATUALIZACAO_MS);
+      void checkUpdateNow(PISO_CHECAGEM_INTERVALO_MS);
     }, INTERVALO_CHECAGEM_ATUALIZACAO_MS);
 
     const handleVisibilityChange = () => {

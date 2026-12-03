@@ -2,6 +2,7 @@ import {
   type ArmazenamentoDeChecagem,
   CHAVE_ULTIMA_CHECAGEM_ATUALIZACAO,
   INTERVALO_CHECAGEM_ATUALIZACAO_MS,
+  PISO_CHECAGEM_INTERVALO_MS,
   PISO_CHECAGEM_VISIBILIDADE_MS,
   gravarUltimaChecagemCompartilhada,
   lerUltimaChecagemCompartilhada,
@@ -29,6 +30,48 @@ describe("throttle-checagem — coordenação cross-tab em localStorage", () => 
     expect(chaveSobreviveAPurga(CHAVE_ULTIMA_CHECAGEM_ATUALIZACAO)).toBe(true);
     expect(INTERVALO_CHECAGEM_ATUALIZACAO_MS).toBe(20 * 60 * 1000);
     expect(PISO_CHECAGEM_VISIBILIDADE_MS).toBe(60 * 1000);
+    expect(PISO_CHECAGEM_INTERVALO_MS).toBe(19 * 60 * 1000);
+  });
+
+  it("piso do intervalo (19 min) absorve jitter negativo e bloqueia 2ª aba escalonada (10 min)", () => {
+    const base = 10_000_000;
+    const storage = criarStorageMemoria({
+      [CHAVE_ULTIMA_CHECAGEM_ATUALIZACAO]: String(base),
+    });
+
+    // 2ª aba tentando 10 min depois (< 19 min): bloqueada.
+    expect(
+      reservarJanelaDeChecagem({
+        agora: base + 10 * 60 * 1000,
+        pisoMs: PISO_CHECAGEM_INTERVALO_MS,
+        ultimaEmMemoria: Number.NEGATIVE_INFINITY,
+        storage,
+      }),
+    ).toBe(false);
+
+    // 1 ms abaixo de 19 min: bloqueada.
+    expect(
+      reservarJanelaDeChecagem({
+        agora: base + PISO_CHECAGEM_INTERVALO_MS - 1,
+        pisoMs: PISO_CHECAGEM_INTERVALO_MS,
+        ultimaEmMemoria: Number.NEGATIVE_INFINITY,
+        storage,
+      }),
+    ).toBe(false);
+
+    // Jitter negativo de 15 ms em um ciclo de 20 min (19m 59.985s >= 19m): liberada.
+    const comJitter = base + INTERVALO_CHECAGEM_ATUALIZACAO_MS - 15;
+    expect(
+      reservarJanelaDeChecagem({
+        agora: comJitter,
+        pisoMs: PISO_CHECAGEM_INTERVALO_MS,
+        ultimaEmMemoria: base,
+        storage,
+      }),
+    ).toBe(true);
+    expect(storage.dados.get(CHAVE_ULTIMA_CHECAGEM_ATUALIZACAO)).toBe(
+      String(comJitter),
+    );
   });
 
   it("primeira checagem libera e grava o carimbo no storage", () => {

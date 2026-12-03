@@ -13,6 +13,7 @@
 import {
   CHAVE_ULTIMA_CHECAGEM_ATUALIZACAO,
   INTERVALO_CHECAGEM_ATUALIZACAO_MS,
+  PISO_CHECAGEM_INTERVALO_MS,
   PISO_CHECAGEM_VISIBILIDADE_MS,
   reservarJanelaDeChecagem,
 } from "@/lib/atualizacao/throttle-checagem";
@@ -74,6 +75,7 @@ function montarEfeito(
     "SAFE_APP_VERSION",
     "setNewVersion",
     "INTERVALO_CHECAGEM_ATUALIZACAO_MS",
+    "PISO_CHECAGEM_INTERVALO_MS",
     "PISO_CHECAGEM_VISIBILIDADE_MS",
     "reservarJanelaDeChecagem",
     efeito,
@@ -87,6 +89,7 @@ function montarEfeito(
     versaoLocal,
     definirNovaVersao,
     INTERVALO_CHECAGEM_ATUALIZACAO_MS,
+    PISO_CHECAGEM_INTERVALO_MS,
     PISO_CHECAGEM_VISIBILIDADE_MS,
     reservarJanelaDeChecagem,
   );
@@ -210,7 +213,7 @@ it("voltar à aba confere, mas trocar de aba de novo em menos de 1 min não repe
   }
 });
 
-it("2ª aba aberta dentro do piso (visibilitychange 60 s e setInterval 20 min) não repete /version.json", async () => {
+it("2ª aba aberta dentro do piso (visibilitychange 60 s e setInterval 19 min) não repete /version.json", async () => {
   vi.useFakeTimers();
   const aba1 = montarEfeito({
     versaoLocal: "1.5.264",
@@ -236,11 +239,11 @@ it("2ª aba aberta dentro do piso (visibilitychange 60 s e setInterval 20 min) n
     await aba2.voltarParaAba();
     expect(aba2.lerVersao).not.toHaveBeenCalled();
 
-    // Em t = 30 min: setInterval da Aba 2 dispara, mas só passaram 10 min (< 20 min): pula!
+    // Em t = 30 min: setInterval da Aba 2 dispara, mas só passaram 10 min (< 19 min): pula!
     await vi.advanceTimersByTimeAsync(10 * MINUTO - 20_000);
     expect(aba2.lerVersao).not.toHaveBeenCalled();
 
-    // Em t = 40 min: setInterval da Aba 1 (20 min desde a última): confere de novo.
+    // Em t = 40 min: setInterval da Aba 1 (20 min desde a última >= 19 min): confere de novo.
     await vi.advanceTimersByTimeAsync(10 * MINUTO);
     expect(aba1.lerVersao).toHaveBeenCalledTimes(2);
     expect(aba2.lerVersao).not.toHaveBeenCalled();
@@ -331,6 +334,53 @@ it("falha em registration.update() é capturada no catch sem rejeição não tra
       "[PWA] Failed to check for SW update:",
       expect.any(Error),
     );
+  } finally {
+    limpar();
+  }
+});
+
+it("jitter negativo do setInterval (tick #1 atrasa 15 ms, tick #2 chega 19m 59.985s depois) dispara normalmente sem pular para 40 min", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-12-03T12:00:00.000Z"));
+  const { lerVersao, atualizar, limpar } = montarEfeito({
+    versaoLocal: "1.5.264",
+    versaoDoServidor: "1.5.265",
+  });
+  try {
+    await vi.advanceTimersByTimeAsync(20 * MINUTO - 1);
+    // Tick #1 sofre 15 ms de atraso no relógio real (ex.: GC/main thread ocupado).
+    vi.setSystemTime(Date.now() + 15);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(lerVersao).toHaveBeenCalledTimes(1);
+    expect(atualizar).toHaveBeenCalledTimes(1);
+
+    // Tick #2 dispara na grade original de 40 min (elapsed = 19m 59.985s >= 19m).
+    vi.setSystemTime(Date.now() - 15);
+    await vi.advanceTimersByTimeAsync(20 * MINUTO);
+    expect(lerVersao).toHaveBeenCalledTimes(2);
+    expect(atualizar).toHaveBeenCalledTimes(2);
+  } finally {
+    limpar();
+  }
+});
+
+it("visibilitychange em t = 30 s pós-boot não faz o setInterval de 20 min ser descartado (elapsed = 19m 30s >= 19m)", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-12-03T12:00:00.000Z"));
+  const { lerVersao, atualizar, voltarParaAba, limpar } = montarEfeito({
+    versaoLocal: "1.5.264",
+    versaoDoServidor: "1.5.265",
+  });
+  try {
+    await vi.advanceTimersByTimeAsync(30_000);
+    await voltarParaAba();
+    expect(lerVersao).toHaveBeenCalledTimes(1);
+    expect(atualizar).toHaveBeenCalledTimes(1);
+
+    // 1º setInterval dispara em t = 20 min (19m 30s após o visibilitychange).
+    await vi.advanceTimersByTimeAsync(20 * MINUTO - 30_000);
+    expect(lerVersao).toHaveBeenCalledTimes(2);
+    expect(atualizar).toHaveBeenCalledTimes(2);
   } finally {
     limpar();
   }

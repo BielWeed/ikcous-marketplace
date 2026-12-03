@@ -5,6 +5,7 @@
 import {
   CHAVE_ULTIMA_CHECAGEM_ATUALIZACAO,
   INTERVALO_CHECAGEM_ATUALIZACAO_MS,
+  PISO_CHECAGEM_INTERVALO_MS,
   PISO_CHECAGEM_VISIBILIDADE_MS,
   reservarJanelaDeChecagem,
 } from "@/lib/atualizacao/throttle-checagem";
@@ -50,6 +51,7 @@ function montarOculto(versaoDoServidor: string | null) {
     "SAFE_APP_VERSION",
     "setNewVersion",
     "INTERVALO_CHECAGEM_ATUALIZACAO_MS",
+    "PISO_CHECAGEM_INTERVALO_MS",
     "PISO_CHECAGEM_VISIBILIDADE_MS",
     "reservarJanelaDeChecagem",
     efeito,
@@ -63,6 +65,7 @@ function montarOculto(versaoDoServidor: string | null) {
     "1.5.264",
     vi.fn(),
     INTERVALO_CHECAGEM_ATUALIZACAO_MS,
+    PISO_CHECAGEM_INTERVALO_MS,
     PISO_CHECAGEM_VISIBILIDADE_MS,
     reservarJanelaDeChecagem,
   );
