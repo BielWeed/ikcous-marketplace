@@ -872,13 +872,14 @@ export function montarBrickDeCartao({
       // Com prazo: a carga do SDK é a fase do "Carregando o formulário do
       // cartão..." — estourou, a falha de montagem de abaixo é o caminho que
       // o componente já tem para SDK que não carrega (ver
-      // TEMPO_LIMITE_CARREGAMENTO_SDK_MS, acima). A promessa memoizada do
-      // loader continua valendo: um "Tentar de novo" reusa o script se ele
-      // terminou de carregar entre o estouro e o toque.
-      await comTempoLimite(
-        carregarSdkMercadoPago(),
-        TEMPO_LIMITE_CARREGAMENTO_SDK_MS,
-      );
+      // TEMPO_LIMITE_CARREGAMENTO_SDK_MS, acima). O prazo corre dentro do
+      // próprio loader: se vencer sem `load`, ele libera `promessaSdk` para
+      // "Tentar de novo" remover a tag travada e injetar uma `<script>` nova;
+      // se o `load` chegar entre o estouro e o toque, o loader marca o SDK
+      // como carregado e "Tentar de novo" resolve na hora sem duplicar a tag.
+      await carregarSdkMercadoPago({
+        prazoMs: TEMPO_LIMITE_CARREGAMENTO_SDK_MS,
+      });
       if (cancelado) return;
 
       // Um `create()` abandonado neste mesmo contêiner (estourou o prazo numa
