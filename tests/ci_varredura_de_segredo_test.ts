@@ -226,28 +226,33 @@ Deno.test("o passo de varredura de segredo nunca aprova sem varrer", async (t) =
   );
 
   await t.step(
-    "arquivos com acento e espaço chegam inteiros e após `--` no secretlint",
+    "arquivos com acento, espaço e hífen inicial chegam inteiros e após `--` no secretlint",
     async () => {
+      const arquivos = [
+        "cupons-relê.txt",
+        "pasta com espaco.txt",
+        "-traco.txt",
+      ];
       const r = await rodarBloco(BLOCO, {
         baseSha: "REAL",
         headSha: "REAL",
-        arquivos: ["cupons-relê.txt", "pasta com espaco.txt"],
+        arquivos,
       });
       assertEquals(r.code, 0, r.stderr);
       const args = r.chamadas.split("\t");
       assertEquals(args.at(0), "npx");
+      const iSep = args.indexOf("--");
       assert(
-        args.includes("--"),
+        iSep >= 0,
         `faltou separador '--' antes dos arquivos: ${r.chamadas}`,
       );
-      assert(
-        args.includes("cupons-relê.txt"),
-        `arquivo com acento ausente ou escapado: ${r.chamadas}`,
-      );
-      assert(
-        args.includes("pasta com espaco.txt"),
-        `arquivo com espaço ausente ou quebrado: ${r.chamadas}`,
-      );
+      for (const arq of arquivos) {
+        const idx = args.indexOf(arq);
+        assert(
+          idx > iSep,
+          `arquivo '${arq}' ausente, escapado ou antes de '--' (iSep=${iSep}, idx=${idx}): ${r.chamadas}`,
+        );
+      }
     },
   );
 
@@ -291,15 +296,12 @@ Deno.test("o passo de varredura de segredo nunca aprova sem varrer", async (t) =
   );
 });
 
-Deno.test(
-  "o passo de varredura de segredo trava core.quotePath=false, diff -z, mapfile -d '' -t e -- antes dos arquivos",
-  () => {
-    const codigo = BLOCO.split("\n")
-      .filter((l) => !l.trim().startsWith("#"))
-      .join("\n");
-    assertStringIncludes(codigo, "core.quotePath=false");
-    assertStringIncludes(codigo, "diff -z");
-    assertStringIncludes(codigo, "mapfile -d '' -t");
-    assertStringIncludes(codigo, '-- "${ARQUIVOS[@]}"');
-  },
-);
+Deno.test("o passo de varredura de segredo trava core.quotePath=false, diff -z, mapfile -d '' -t e -- antes dos arquivos", () => {
+  const codigo = BLOCO.split("\n")
+    .filter((l) => !l.trim().startsWith("#"))
+    .join("\n");
+  assertStringIncludes(codigo, "core.quotePath=false");
+  assertStringIncludes(codigo, "diff -z");
+  assertStringIncludes(codigo, "mapfile -d '' -t");
+  assertStringIncludes(codigo, '-- "${ARQUIVOS[@]}"');
+});

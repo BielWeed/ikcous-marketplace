@@ -69,6 +69,7 @@ for (const { arquivo, jobId, prefixo } of ALVOS) {
     const wf = ler(arquivo);
     assert(wf.concurrency, `${arquivo}: falta bloco concurrency`);
     assertEquals(wf.concurrency["cancel-in-progress"], false);
+    assertEquals(wf.concurrency.queue, "max");
     assertEquals(
       wf.concurrency.group,
       `${prefixo}-\${{ github.event.issue.number || github.event.pull_request.number || github.run_id }}`,
