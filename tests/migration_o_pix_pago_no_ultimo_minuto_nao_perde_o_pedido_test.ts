@@ -319,6 +319,8 @@ Deno.test("o cabecalho declara a regra, o custo aceito, os dados existentes, a o
 });
 
 const SUCESSORA = "20261681000000_visitante_sem_confirmacao_vence.sql";
+const SUCESSORA_CONTA =
+  "20261703000000_o_pedido_de_conta_sem_aceite_vence_em_7_dias.sql";
 
 Deno.test("as duas guardas do vencimento da visitante exigem pagamento sem registro", () => {
   const sql = semComentarios(ler(SUCESSORA)).replace(/\s+/g, " ");
@@ -341,7 +343,7 @@ Deno.test("as duas guardas do vencimento da visitante exigem pagamento sem regis
   );
 });
 
-Deno.test("depois da 20261186000000 só o PIX e o vencimento da visitante redefinem a varredura", () => {
+Deno.test("depois da 20261186000000 só o PIX, o vencimento da visitante e o da conta redefinem a varredura", () => {
   const todas = [...Deno.readDirSync(new URL("supabase/migrations/", DIR))]
     .map((e) => e.name)
     .filter((n) => n.endsWith(".sql") && !n.startsWith("_"));
@@ -357,8 +359,10 @@ Deno.test("depois da 20261186000000 só o PIX e o vencimento da visitante redefi
   assert.deepEqual(posteriores.sort(), [
     NOME,
     SUCESSORA,
+    SUCESSORA_CONTA,
     `rollback-manual-${NOME}`,
     `rollback-manual-${SUCESSORA}`,
+    `rollback-manual-${SUCESSORA_CONTA}`,
   ]);
 });
 
@@ -366,10 +370,17 @@ Deno.test("a prova somente leitura da release pina o corpo sucessor sem perder a
   const {
     hashesEsperados,
   } = require("../scripts/publicacao/verificar-pagamentos-ikcous.cjs");
-  assert.equal(hashesEsperados().expirar, "c7d572c30eff71ac9c17725a4f48275a");
+  assert.equal(hashesEsperados().expirar, "6673e97b1a8d9ac0face0c0c92fbb037");
   assert.ok(
     ler(SUCESSORA).includes(CORPO_NOVO.split("    RETURN v_expirados;")[0]),
   );
+  const blocoPix = CORPO_NOVO.slice(
+    CORPO_NOVO.indexOf("BEGIN"),
+    CORPO_NOVO.indexOf("    RETURN v_expirados;"),
+  );
+  assert.ok(blocoPix.includes("interval '10 minutes'"));
+  assert.ok(ler(SUCESSORA_CONTA).includes(blocoPix));
+  assert.ok(ler(`rollback-manual-${SUCESSORA_CONTA}`).includes(blocoPix));
 });
 
 Deno.test("as consultas 103a/103b existem, tem o rol fechado de 4 linhas, o md5 certo e estao registradas nos canais, no rpc-ci e no conferir-banco-da-loja", () => {

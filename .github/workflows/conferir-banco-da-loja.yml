@@ -527,6 +527,9 @@ on:
           - 252a-conferir-o-dinheiro-sem-registro-fica-anotado-aplicado
           - 252b-antes-o-dinheiro-sem-registro-fica-anotado-ausente
           - 259m-medir-devolucoes-por-fora-sem-origem-com-aviso-mp
+          - 256a-conferir-o-pedido-de-conta-sem-aceite-vence-em-7-dias-aplicado
+          - 256b-antes-o-pedido-de-conta-sem-aceite-vence-em-7-dias-base-vigente
+          - 256m-medir-o-pedido-de-conta-sem-aceite-antes-dos-7-dias
           - backups
       projeto:
         description: "Projeto de destino: o nome EXATO de uma loja de scripts/frota/lojas.json (hoje loja, sandbox, ikcous-publicada ou savy); todas as lojas assinantes exigem expected_sha; nome desconhecido e recusado antes de qualquer segredo — achado da rodada 2"

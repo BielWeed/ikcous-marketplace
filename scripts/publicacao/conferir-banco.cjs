@@ -4202,6 +4202,16 @@ const ROL_DA_252B = [
   "os papeis anon, authenticated e service_role existem (a base que o pre-voo exige)",
 ];
 
+// Lote 256 (20261703000000, o pedido de conta sem aceite vence em 7 dias: expirar_pedidos_vencidos e pedido__mudar_status_com_etapa trocam o corpo da
+// 20261681000000). Somente catalogo: nenhuma le pedido nem chama funcao (chamar a varredura cancelaria pedido). A 256a espera os dois corpos desta
+// (md5); a 256b, os dois da 20261681000000. Rol de 4, o mesmo nas duas.
+const ROL_DA_256 = [
+  "controle: funcoes de public visiveis a este papel",
+  "expirar_pedidos_vencidos: corpo exato (md5)",
+  "pedido__mudar_status_com_etapa: corpo exato (md5)",
+  "as duas funcoes: uma so cada, atributos (plpgsql, SECURITY DEFINER, VOLATILE, search_path=public) e EXECUTE sem anon, authenticated nem PUBLIC (a pedido__mudar_status_com_etapa tambem sem service_role)",
+];
+
 const ROL_FECHADO_POR_CONSULTA = {
   "234a-conferir-visitante-sem-confirmacao-vence-aplicado": ROL_DA_234,
   "234b-antes-visitante-sem-confirmacao-vence-base-vigente": ROL_DA_234,
@@ -4266,6 +4276,10 @@ const ROL_FECHADO_POR_CONSULTA = {
   "251b-antes-o-comprovante-aguenta-o-dia-forte-base-vigente": ROL_DA_251,
   "252a-conferir-o-dinheiro-sem-registro-fica-anotado-aplicado": ROL_DA_252A,
   "252b-antes-o-dinheiro-sem-registro-fica-anotado-ausente": ROL_DA_252B,
+  "256a-conferir-o-pedido-de-conta-sem-aceite-vence-em-7-dias-aplicado":
+    ROL_DA_256,
+  "256b-antes-o-pedido-de-conta-sem-aceite-vence-em-7-dias-base-vigente":
+    ROL_DA_256,
   "230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado": ROL_DA_230,
   "230b-antes-o-estorno-concluido-avisa-a-cliente-base-vigente": ROL_DA_230,
   "232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado":

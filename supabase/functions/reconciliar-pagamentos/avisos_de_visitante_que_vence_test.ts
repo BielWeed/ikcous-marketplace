@@ -21,8 +21,8 @@ function bancoFalso(opcoes: { falhaNosVisitantes?: boolean } = {}) {
         const url = new URL(input instanceof Request ? input.url : String(input));
         if (url.origin !== BANCO) throw new Error(`chamada real recusada: ${url.origin}`);
         const { pathname, searchParams: filtros } = url;
-        // A consulta do visitante perto de vencer (a única com `user_id`).
-        if (pathname === "/rest/v1/marketplace_orders" && filtros.get("user_id") === "is.null") {
+        // A consulta do pedido perto de vencer (a única com o `or` dos prazos de visitante e de conta).
+        if (pathname === "/rest/v1/marketplace_orders" && filtros.getAll("or").some((o) => o.includes("and(user_id.is.null,"))) {
           if (opcoes.falhaNosVisitantes) return Response.json({ code: "57014" }, { status: 500 });
           return Response.json([{
             id: "vence-0001",

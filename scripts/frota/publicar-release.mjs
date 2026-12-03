@@ -2788,6 +2788,8 @@ export const CONSULTAS_DE_ROL_FECHADO = new Set([
   "251b-antes-o-comprovante-aguenta-o-dia-forte-base-vigente",
   "252a-conferir-o-dinheiro-sem-registro-fica-anotado-aplicado",
   "252b-antes-o-dinheiro-sem-registro-fica-anotado-ausente",
+  "256a-conferir-o-pedido-de-conta-sem-aceite-vence-em-7-dias-aplicado",
+  "256b-antes-o-pedido-de-conta-sem-aceite-vence-em-7-dias-base-vigente",
 ]);
 
 /** Lê a linha VEREDITO-CONSULTA que scripts/publicacao/conferir-banco.cjs imprime. */
