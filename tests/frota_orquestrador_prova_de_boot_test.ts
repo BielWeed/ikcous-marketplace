@@ -47,6 +47,7 @@ import {
   nomesDosSegredos,
   provarBoot,
 } from "../scripts/frota/orquestrador/prova-de-boot.mjs";
+import { handler as handlerWebhookMercadoPago } from "../supabase/functions/webhook-mercadopago/index.ts";
 
 const T0 = Date.parse("2026-11-29T18:00:00Z");
 const REF = "qwertyuiopasdfghjklz";
@@ -146,7 +147,7 @@ Deno.test("verify_jwt vai à chamada como veio (o transporte põe a chave públi
   const b = cenario({
     funcao: "webhook-mercadopago",
     verifyJwt: false,
-    r: resposta(400, { error: "Corpo inválido." }),
+    r: resposta(401, { error: "Assinatura inválida." }),
   });
   assertEquals((await b.rodar()).ok, true);
   assertEquals(b.chamadas[0].verifyJwt, false);
@@ -1042,4 +1043,66 @@ Deno.test("escala 300: listarSegredosPeloSupabase preserva transitorio=true e re
   assertEquals(e2.transitorio, undefined);
   assertEquals(e2.retryAfterMs, undefined);
   assert(!String(e2.message).includes(DIGEST));
+});
+
+Deno.test("costura real: handler real de webhook-mercadopago responde 401 ao PEDIDO_INOFENSIVO sem x-signature e satisfaz provarBoot (e 400 antigo falha)", async () => {
+  const supabaseIntocavel = new Proxy(
+    {},
+    {
+      get() {
+        throw new Error("não pode tocar o banco na chamada inofensiva");
+      },
+    },
+  );
+  const fetchIntocavel = () => {
+    throw new Error("não pode chamar o MP na chamada inofensiva");
+  };
+  let statusReal = 0;
+  let corpoReal = "";
+  const chamar = chamarPelaRede({
+    chavePublicaDe: () => {
+      throw new Error("verify_jwt = false não pode pedir chave pública");
+    },
+    fetchImpl: async (url, init) => {
+      const resp = await handlerWebhookMercadoPago(new Request(url, init), {
+        supabase: supabaseIntocavel,
+        fetchImpl: fetchIntocavel,
+      });
+      statusReal = resp.status;
+      corpoReal = await resp.clone().text();
+      return resp;
+    },
+  });
+
+  const p = await provarBoot({
+    ref: REF,
+    funcao: "webhook-mercadopago",
+    verifyJwt: false,
+    desdeMs: T0,
+    relogio: relogioFalso(),
+    chamar,
+  });
+
+  assertEquals(statusReal, 401);
+  assertEquals(JSON.parse(corpoReal), { error: "Assinatura inválida." });
+  assertEquals(p.ok, true, JSON.stringify(p));
+  assertEquals(p.evidencia.status, 401);
+
+  // borda: o contrato antigo (400 Corpo inválido) não é mais aceito como prova
+  const antigo = await cenario({
+    funcao: "webhook-mercadopago",
+    verifyJwt: false,
+    r: resposta(400, { error: "Corpo inválido." }),
+  }).rodar();
+  assertEquals(antigo.ok, false);
+  assertEquals(antigo.motivo, "RESPOSTA_ESTRANHA");
+
+  // borda: 401 do gateway continua GATEWAY, não prova da function
+  const gw = await cenario({
+    funcao: "webhook-mercadopago",
+    verifyJwt: false,
+    r: resposta(401, { code: 401, message: "Missing authorization header" }),
+  }).rodar();
+  assertEquals(gw.ok, false);
+  assertEquals(gw.motivo, "GATEWAY");
 });

@@ -92,10 +92,12 @@ export const CHAMADAS_INOFENSIVAS = Object.freeze({
     campo: "error",
     noCodigo: 'json({ error: "Corpo inválido." }, 400)',
   }),
+  // sem o cabeçalho x-signature ela recusa antes de ler o corpo: 401 com o
+  // JSON dela
   "webhook-mercadopago": Object.freeze({
-    status: [400],
+    status: [401],
     campo: "error",
-    noCodigo: 'json({ error: "Corpo inválido." }, 400)',
+    noCodigo: 'json({ error: "Assinatura inválida." }, 401)',
   }),
   // sem o cabeçalho do segredo ela recusa antes de ler o corpo; sem o
   // RECONCILIACAO_SECRET no ambiente ela responde 503 com o JSON dela: subiu,
