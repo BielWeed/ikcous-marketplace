@@ -142,7 +142,9 @@ async function avancarAte(condicao: () => boolean, limiteMs = 2000) {
 }
 
 const chamadasDoEstorno = () =>
-  rpcMock.mock.calls.filter(([nome]) => nome === "registrar_estorno_manual");
+  rpcMock.mock.calls.filter(
+    ([nome]) => nome === "registrar_estorno_manual_com_origem",
+  );
 
 describe("'Já estornei': a espera da tela tem prazo", () => {
   let raiz: Root;
@@ -168,7 +170,7 @@ describe("'Já estornei': a espera da tela tem prazo", () => {
     gravacao = async () => ({ data: { ok: true }, error: null });
     rpcMock.mockReset();
     rpcMock.mockImplementation((nome: string) =>
-      nome === "registrar_estorno_manual"
+      nome === "registrar_estorno_manual_com_origem"
         ? gravacao()
         : Promise.resolve({ data: null, error: null }),
     );
@@ -193,7 +195,7 @@ describe("'Já estornei': a espera da tela tem prazo", () => {
     mockPedidosCancelados = [];
   });
 
-  async function tocarJaEstornei(id: string) {
+  async function tocarJaEstornei(id: string, escolherOrigem = true) {
     mockPedidosCancelados = [pedidoCancelado(id)];
     const { AdminOrdersView } = await import("@/views/admin/AdminOrdersView");
     await act(async () => {
@@ -207,6 +209,20 @@ describe("'Já estornei': a espera da tela tem prazo", () => {
       alavanca!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
     await tocarBotao(id);
+    if (escolherOrigem) await escolherPix();
+  }
+
+  function botaoPix() {
+    return Array.from(
+      document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button'),
+    ).find(
+      (b) => b.textContent?.trim() === "PIX ou transferência da conta da loja",
+    );
+  }
+
+  async function escolherPix() {
+    await avancarAte(() => botaoPix() !== undefined);
+    await act(async () => botaoPix()?.click());
   }
 
   const seletorDoBotao = (id: string) =>
@@ -223,6 +239,30 @@ describe("'Já estornei': a espera da tela tem prazo", () => {
       botao!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
   }
+
+  it("não registra o estorno manual antes da escolha e envia a origem escolhida", async () => {
+    await tocarJaEstornei("ped-origem", false);
+    await avancarAte(() => botaoPix() !== undefined);
+    const folha = Array.from(document.querySelectorAll('[role="dialog"]')).find(
+      (el) =>
+        el.querySelector("h2")?.textContent ===
+        "Como você devolveu o dinheiro?",
+    );
+    expect(folha).toBeDefined();
+    expect(chamadasDoEstorno()).toHaveLength(0);
+    const pix = Array.from(folha?.querySelectorAll("button") ?? []).find(
+      (b) => b.textContent?.trim() === "PIX ou transferência da conta da loja",
+    );
+    expect(pix).toBeDefined();
+    await act(async () => pix?.click());
+    expect(rpcMock).toHaveBeenCalledWith(
+      "registrar_estorno_manual_com_origem",
+      {
+        p_order_id: "ped-origem",
+        p_origem_saida: "banco_pix",
+      },
+    );
+  });
 
   it("a RPC nunca responde: depois do prazo o botão solta, com a frase honesta, a lista é relida e nada é reenviado sozinho", async () => {
     gravacao = () => new Promise(() => {}); // pendurada para sempre
@@ -286,12 +326,13 @@ describe("'Já estornei': a espera da tela tem prazo", () => {
       error: null,
     });
     await tocarBotao("ped-2");
+    await escolherPix();
     await avancarAte(() => chamadasDoEstorno().length === 2);
     await avancarAte(() => vi.mocked(toast.success).mock.calls.length > 0);
     expect(chamadasDoEstorno()[1]).toEqual(chamadasDoEstorno()[0]);
     expect(chamadasDoEstorno()[0]).toEqual([
-      "registrar_estorno_manual",
-      { p_order_id: "ped-2" },
+      "registrar_estorno_manual_com_origem",
+      { p_order_id: "ped-2", p_origem_saida: "banco_pix" },
     ]);
     expect(toast.success).toHaveBeenCalledWith(
       "Estorno registrado. Se o pedido ainda aparecer em “Devolver agora”, atualize a lista.",
@@ -309,7 +350,10 @@ describe("'Já estornei': a espera da tela tem prazo", () => {
       );
       expect(toast.success).not.toHaveBeenCalled();
       expect(chamadasDoEstorno()).toEqual([
-        ["registrar_estorno_manual", { p_order_id: "ped-sessao" }],
+        [
+          "registrar_estorno_manual_com_origem",
+          { p_order_id: "ped-sessao", p_origem_saida: "banco_pix" },
+        ],
       ]);
     },
   );

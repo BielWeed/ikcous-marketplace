@@ -114,6 +114,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { toast } from "sonner";
+import { AvisoDeReembolsoEmDobro } from "./AvisoDeReembolsoEmDobro";
 import {
   AvisoFalhaNaLeituraDasDevolucoes,
   DevolucaoDoPedidoAdminCard,
@@ -3198,6 +3199,16 @@ export const OrderDetail = memo(function OrderDetail({
           vendaDeBalcao={tipoDeEntregaDoPedido(order) === "balcao"}
         />
 
+        {active &&
+          leituraDeDevolucoes.devolucoes.some(
+            (d) => d.status === "concluida",
+          ) && (
+            <AvisoDeReembolsoEmDobro
+              key={order.id}
+              pedidoId={order.id}
+              revisao={order.updatedAt}
+            />
+          )}
         <OrderFinanceCard
           order={order}
           active={active}

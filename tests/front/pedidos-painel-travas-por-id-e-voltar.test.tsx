@@ -519,8 +519,11 @@ describe("BUG 1 — travas por orderId em AdminOrdersView, AlertasCancelados, Ad
     const vooB = pendente<{ data: unknown; error: unknown }>();
     rpcMock.mockImplementation(
       (nome: string, params?: { p_order_id?: string }) => {
-        if (nome === "registrar_estorno_manual") {
+        if (nome === "registrar_estorno_manual_com_origem") {
           return params?.p_order_id === pedA.id ? vooA.promessa : vooB.promessa;
+        }
+        if (nome === "fin_caixa_historico") {
+          return Promise.resolve({ data: [{ id: "sessao-1" }], error: null });
         }
         if (nome === "pedido_reembolsos_e_saldo") {
           return Promise.resolve({
@@ -557,18 +560,39 @@ describe("BUG 1 — travas por orderId em AdminOrdersView, AlertasCancelados, Ad
       hospedeiro.querySelector<HTMLButtonElement>(
         `[data-testid="devolver-agora-item-${id}"] button`,
       )!;
+    const escolherPixNaFolha = async () => {
+      const pix = Array.from(
+        document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button'),
+      ).find(
+        (b) =>
+          b.textContent?.trim() === "PIX ou transferência da conta da loja",
+      );
+      expect(pix, "opção PIX na folha de origem").toBeTruthy();
+      await clicar(pix);
+      await assentar(4);
+    };
 
-    // Inicia A
+    // Inicia A (confirma e escolhe origem na folha)
     await clicar(botaoEstornoDe(pedA.id));
     await assentar(8);
+    await escolherPixNaFolha();
     expect(botaoEstornoDe(pedA.id).disabled).toBe(true);
     expect(botaoEstornoDe(pedA.id).textContent?.trim()).toBe("Registrando...");
 
-    // Inicia B enquanto A está em voo
+    // Inicia B enquanto A está em voo (confirma e escolhe origem na folha)
     await clicar(botaoEstornoDe(pedB.id));
     await assentar(8);
+    await escolherPixNaFolha();
     expect(botaoEstornoDe(pedA.id).disabled).toBe(true);
     expect(botaoEstornoDe(pedB.id).disabled).toBe(true);
+    expect(rpcMock).toHaveBeenCalledWith(
+      "registrar_estorno_manual_com_origem",
+      { p_order_id: pedA.id, p_origem_saida: "banco_pix" },
+    );
+    expect(rpcMock).toHaveBeenCalledWith(
+      "registrar_estorno_manual_com_origem",
+      { p_order_id: pedB.id, p_origem_saida: "banco_pix" },
+    );
 
     // B conclui (mesmo com fetchPedidosCancelados pendurado!) -> B solta, A continua travado
     await act(async () => {
