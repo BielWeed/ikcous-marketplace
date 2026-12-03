@@ -18605,6 +18605,8 @@ Deno.test("194a/194b — registradas no menu do conferir-banco-da-loja, nos dois
     "258a-conferir-analise-por-categoria-filtra-pedidos-antes-aplicado",
     // 20261707000000: indices aditivos puros para banco grande (a 260; Grupo 1 escala 300).
     "260a-conferir-indices-banco-grande-aplicado",
+    // 20261708000000: indices aditivos puros para banco grande — Fase 2 (a 261; T48-04 + apoio a 1682).
+    "261a-conferir-indices-banco-grande-fase2-aplicado",
   ];
   assertEquals(
     canais.provasDeObjetos
