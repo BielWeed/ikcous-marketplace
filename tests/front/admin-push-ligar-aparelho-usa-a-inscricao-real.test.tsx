@@ -181,6 +181,7 @@ describe("AdminPushView — 'Ligar avisos neste aparelho' segue a inscrição re
     );
 
   it("aparelho JÁ inscrito: o botão 'Ligar avisos neste aparelho' não aparece", async () => {
+    hook.permission = "granted";
     hook.subscription = { endpoint: "https://push.example/ja-inscrito" };
     await abrirTela();
 
@@ -259,5 +260,67 @@ describe("AdminPushView — 'Ligar avisos neste aparelho' segue a inscrição re
     });
 
     expect(selectDeInscritos.vezes).toBeGreaterThan(antesDoToque);
+  });
+
+  it("subscription !== null && permission === 'denied': mostra orientação de avisos bloqueados", async () => {
+    hook.subscription = { endpoint: "https://push.example/ja-inscrito" };
+    hook.permission = "denied";
+    await abrirTela();
+    await act(async () => {
+      botaoCom("Ajustes")!.click();
+    });
+
+    expect(texto()).toContain("Avisos bloqueados neste aparelho");
+    expect(botaoCom("Ligar avisos neste aparelho")).toBeUndefined();
+  });
+
+  it("subscription !== null && permission === 'default': mostra o botão para ligar avisos", async () => {
+    hook.subscription = { endpoint: "https://push.example/ja-inscrito" };
+    hook.permission = "default";
+    await abrirTela();
+    await act(async () => {
+      botaoCom("Ajustes")!.click();
+    });
+
+    expect(botaoCom("Ligar avisos neste aparelho")).toBeDefined();
+    expect(texto()).not.toContain("Avisos bloqueados neste aparelho");
+  });
+
+  it("dois cliques síncronos no botão no mesmo act: subscribe() é chamado 1x só, mostra 'Ligando...' com disabled e aria-busy", async () => {
+    let resolver!: (valor: unknown) => void;
+    hook.subscribe = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          resolver = resolve;
+        }),
+    );
+    await abrirTela();
+    await act(async () => {
+      botaoCom("Ajustes")!.click();
+    });
+
+    const botao = botaoCom("Ligar avisos neste aparelho")!;
+    expect(botao.getAttribute("type")).toBe("button");
+
+    await act(async () => {
+      botao.click();
+      botao.click();
+      for (let i = 0; i < 5; i++) await Promise.resolve();
+    });
+
+    expect(hook.subscribe).toHaveBeenCalledTimes(1);
+    const emAndamento = botaoCom("Ligando...");
+    expect(emAndamento).toBeDefined();
+    expect(emAndamento?.disabled).toBe(true);
+    expect(emAndamento?.getAttribute("aria-busy")).toBe("true");
+
+    await act(async () => {
+      resolver(undefined);
+    });
+
+    const liberado = botaoCom("Ligar avisos neste aparelho");
+    expect(liberado).toBeDefined();
+    expect(liberado?.disabled).toBe(false);
+    expect(liberado?.getAttribute("aria-busy")).toBe("false");
   });
 });
