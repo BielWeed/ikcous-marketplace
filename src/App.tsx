@@ -2679,7 +2679,7 @@ const AppContent = () => {
           preloadSeqRef.current += 1;
           latestTargetViewRef.current = {
             view: targetView,
-            id: nextSelectedProductId ?? undefined,
+            id: finalSelectedProductId ?? undefined,
           };
           if (loaderTimeoutRef.current) {
             clearTimeout(loaderTimeoutRef.current);
@@ -2846,17 +2846,21 @@ const AppContent = () => {
     };
 
     const reporEntradaAtual = (view: View, id: string | null) => {
+      const idSeguro =
+        view === "home" || view === "favorites" || view === "search"
+          ? null
+          : id;
       const path =
         view === "home"
           ? caminhoDaHomeRef.current()
-          : VIEWS_COM_ID_NA_URL.has(view) && id
-            ? `/${view}?id=${id}`
+          : VIEWS_COM_ID_NA_URL.has(view) && idSeguro
+            ? `/${view}?id=${idSeguro}`
             : `/${view}`;
-      const estado = limparEstadoDoHistorico(
-        estadoAtualDoHistoricoRef.current,
-        view,
-        id,
-      );
+      const base =
+        estadoAtualDoHistoricoRef.current?.view === view
+          ? estadoAtualDoHistoricoRef.current
+          : null;
+      const estado = limparEstadoDoHistorico(base, view, idSeguro);
       estadoAtualDoHistoricoRef.current = estado;
       globalThis.history.pushState(estado, "", path);
     };

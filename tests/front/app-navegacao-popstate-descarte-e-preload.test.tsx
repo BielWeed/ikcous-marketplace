@@ -15,14 +15,50 @@ import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const prova = vi.hoisted(() => ({
-  chunkPendente: null as Promise<void> | null,
-  manterBotaoMontadoAoFechar: false,
-  aboutStoreMontagens: 0,
-  descartarRascunhoDeTexto: vi.fn(),
-  descartarRascunhoDoProduto: vi.fn(),
-  produtos: [{ id: "prod-antigo" }],
-}));
+const prova = vi.hoisted(() => {
+  const estado = {
+    chunkPendente: null as Promise<void> | null,
+    manterBotaoMontadoAoFechar: false,
+    aboutStoreMontagens: 0,
+    descartarRascunhoDeTexto: vi.fn(),
+    descartarRascunhoDoProduto: vi.fn(),
+    produtos: [{ id: "prod-antigo" }],
+    segurarViewTransition: false,
+    atualizarAntesDeSegurarFim: false,
+    liberarViewTransition: null as (() => void) | null,
+  };
+  (
+    document as unknown as {
+      startViewTransition: (atualizar: () => void) => unknown;
+    }
+  ).startViewTransition = (atualizar: () => void) => {
+    if (!estado.segurarViewTransition) {
+      const terminou = new Promise<void>((resolver) => {
+        setTimeout(() => {
+          atualizar();
+          resolver();
+        }, 0);
+      });
+      return { ready: terminou, finished: terminou, skip: () => {} };
+    }
+    const terminou = new Promise<void>((resolver) => {
+      if (estado.atualizarAntesDeSegurarFim) {
+        estado.atualizarAntesDeSegurarFim = false;
+        setTimeout(() => {
+          atualizar();
+        }, 0);
+        estado.liberarViewTransition = resolver;
+      } else {
+        estado.liberarViewTransition = () => {
+          atualizar();
+          resolver();
+        };
+      }
+    });
+    return { ready: terminou, finished: terminou, skip: () => {} };
+  };
+  return estado;
+});
 
 vi.mock("framer-motion", async () => {
   const React = await import("react");
@@ -459,6 +495,9 @@ describe("App: state mirror no popstate, idempotência de Descartar e Sair e can
     prova.chunkPendente = null;
     prova.manterBotaoMontadoAoFechar = false;
     prova.aboutStoreMontagens = 0;
+    prova.segurarViewTransition = false;
+    prova.atualizarAntesDeSegurarFim = false;
+    prova.liberarViewTransition = null;
     prova.descartarRascunhoDeTexto.mockReset();
     prova.descartarRascunhoDoProduto.mockReset();
     vi.stubGlobal("localStorage", dubleDeArmazem());
@@ -839,5 +878,153 @@ describe("App: state mirror no popstate, idempotência de Descartar e Sair e can
     );
 
     expect(globalThis.location.pathname).toBe("/notifications");
+  });
+
+  it("Achado 3 (View Transition): 2º popstate durante volta do produto não re-injeta id no state da Home", async () => {
+    globalThis.history.replaceState({ view: "home", trap: true }, "", "/");
+    globalThis.history.pushState(
+      { view: "product-detail", id: "prod-antigo", from: "home" },
+      "",
+      "/product-detail?id=prod-antigo",
+    );
+    await montar(
+      () => container?.querySelector('[data-testid="tela-produto"]') !== null,
+    );
+
+    // View Transition em voo: `setCurrentView("home")` roda no próximo tick,
+    // enquanto `onFinished` (que zera `selectedProductId` e `isTransitioningRef`)
+    // permanece pendente.
+    prova.segurarViewTransition = true;
+    prova.atualizarAntesDeSegurarFim = true;
+
+    await act(async () => {
+      globalThis.history.replaceState({ view: "home", trap: true }, "", "/");
+      window.dispatchEvent(
+        new PopStateEvent("popstate", { state: { view: "home", trap: true } }),
+      );
+    });
+    await esperarAte(
+      () => container?.querySelector('[data-testid="home"]') !== null,
+      { passoMs: 0 },
+    );
+
+    // 2º popstate enquanto `currentViewRef` já é `"home"`, mas
+    // `selectedProductIdRef` ainda guarda `"prod-antigo"` e `isTransitioningRef`
+    // ainda é `true`.
+    await act(async () => {
+      globalThis.history.replaceState(
+        { view: "product-detail", id: "prod-antigo" },
+        "",
+        "/product-detail?id=prod-antigo",
+      );
+      window.dispatchEvent(
+        new PopStateEvent("popstate", {
+          state: { view: "product-detail", id: "prod-antigo" },
+        }),
+      );
+    });
+    await assentar(2);
+
+    expect(globalThis.location.pathname).toBe("/");
+    expect(globalThis.history.state).toMatchObject({ view: "home" });
+    expect(globalThis.history.state?.id).toBeUndefined();
+
+    await act(async () => {
+      prova.liberarViewTransition?.();
+    });
+    await assentar();
+  });
+
+  it("Achado 3 (View Transition): reporEntradaAtual não mistura espelho de outra view quando view diverge", async () => {
+    globalThis.history.replaceState({ view: "home", trap: true }, "", "/");
+    globalThis.history.pushState(
+      { view: "product-detail", id: "prod-antigo", from: "home" },
+      "",
+      "/product-detail?id=prod-antigo",
+    );
+    await montar(
+      () => container?.querySelector('[data-testid="tela-produto"]') !== null,
+    );
+
+    // View Transition pendente ANTES de `atualizar()` rodar: `syncWithUrl` já
+    // atualizou `estadoAtualDoHistoricoRef` para `{ view: "home", trap: true }`,
+    // mas `currentViewRef.current` ainda é `"product-detail"`.
+    prova.segurarViewTransition = true;
+    prova.atualizarAntesDeSegurarFim = false;
+
+    await act(async () => {
+      globalThis.history.replaceState({ view: "home", trap: true }, "", "/");
+      window.dispatchEvent(
+        new PopStateEvent("popstate", { state: { view: "home", trap: true } }),
+      );
+    });
+    await assentar(2);
+
+    // 2º popstate bloqueado enquanto `currentViewRef` ainda é `"product-detail"`.
+    await act(async () => {
+      globalThis.history.replaceState({ view: "home", trap: true }, "", "/");
+      window.dispatchEvent(
+        new PopStateEvent("popstate", { state: { view: "home", trap: true } }),
+      );
+    });
+    await assentar(2);
+
+    expect(globalThis.location.pathname + globalThis.location.search).toBe(
+      "/product-detail?id=prod-antigo",
+    );
+    expect(globalThis.history.state).toMatchObject({
+      view: "product-detail",
+      id: "prod-antigo",
+    });
+    expect(globalThis.history.state?.trap).toBeUndefined();
+
+    await act(async () => {
+      prova.liberarViewTransition?.();
+    });
+    await assentar();
+  });
+
+  it("Achado 4c: 2º descarte legítimo consecutivo na mesma sessão funciona normalmente", async () => {
+    globalThis.history.replaceState(
+      { view: "admin-settings" },
+      "",
+      "/admin-settings",
+    );
+    await montar(() => areaAdmin()?.dataset.view === "admin-settings");
+    await clicar("sujar-formulario");
+
+    await clicar("ir-about-store");
+    await esperarAte(
+      () => acharBotaoPorTexto("Descartar e Sair") !== undefined,
+    );
+    await act(async () => {
+      acharBotaoPorTexto("Descartar e Sair")?.click();
+    });
+    await esperarAte(() => areaAdmin()?.dataset.view === "admin-about-store");
+    await assentar();
+
+    expect(prova.descartarRascunhoDeTexto).toHaveBeenCalledTimes(1);
+    expect(prova.descartarRascunhoDeTexto).toHaveBeenLastCalledWith(
+      "politica-de-devolucao",
+      "lojista-1",
+    );
+
+    // Abre um 2º formulário sujo e confirma um 2º descarte legítimo.
+    await clicar("sujar-formulario");
+    await clicar("ir-orders");
+    await esperarAte(
+      () => acharBotaoPorTexto("Descartar e Sair") !== undefined,
+    );
+    await act(async () => {
+      acharBotaoPorTexto("Descartar e Sair")?.click();
+    });
+    await esperarAte(() => areaAdmin()?.dataset.view === "admin-orders");
+    await assentar();
+
+    expect(prova.descartarRascunhoDeTexto).toHaveBeenCalledTimes(2);
+    expect(prova.descartarRascunhoDeTexto).toHaveBeenLastCalledWith(
+      "sobre-a-loja",
+      "lojista-1",
+    );
   });
 });
