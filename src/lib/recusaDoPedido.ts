@@ -425,6 +425,14 @@ const REGRAS: ReadonlyArray<{
     padrao: /^Esta loja não está aceitando pedidos agora\.$/,
     acao: "aguardar_a_loja",
   },
+  // O LIMITE DE PEDIDOS PELO APP SEM PAGAR (migration 20261704000000): a conta com 3 pedidos pelo app que terminaram sem pagamento nas
+  // últimas 24 h tem o próximo RECUSADO pelo gatilho BEFORE INSERT (o número, as horas e a data de liberação mudam: `\d+`; o `%` é o molde do SQL que o teste de âncora entrega). Nenhum
+  // pedido nasceu e nada ficou reservado. A frase inteira (com a hora de liberação) é a que a pessoa lê; a saída é pagar de outro jeito.
+  {
+    padrao:
+      /^Você já fez (?:\d+|%) pedidos pelo app nas últimas (?:\d+|%) horas que não chegaram a ser pagos,/,
+    acao: "trocar_pagamento",
+  },
   {
     padrao: /^Endereço inválido ou não pertence ao usuário\.$/,
     acao: "trocar_endereco",

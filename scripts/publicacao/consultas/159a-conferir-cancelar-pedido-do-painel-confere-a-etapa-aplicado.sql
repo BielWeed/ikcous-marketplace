@@ -32,7 +32,7 @@ itens(item, esperado, vivo) AS (
   UNION ALL
   SELECT nome || ': corpo exato (md5)',
          corpo,
-         CASE WHEN nome = 'pedido__mudar_status_com_etapa' AND vivo = '85c89bcdaa332d00ddcb26bceb93f6ca'
+         CASE WHEN nome = 'pedido__mudar_status_com_etapa' AND vivo IN ('85c89bcdaa332d00ddcb26bceb93f6ca', '89d849b2ad61bc0faaa21402931bdb4e')
               THEN corpo ELSE COALESCE(vivo, 'AUSENTE') END
     FROM estado
   UNION ALL

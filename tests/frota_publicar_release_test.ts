@@ -4209,6 +4209,8 @@ Deno.test("lote 20261203000000 — o canais-de-backend.json real o declara como 
     "250a-conferir-a-devolucao-inteira-devolve-o-que-foi-pago-aplicado",
     "251a-conferir-o-comprovante-aguenta-o-dia-forte-aplicado",
     "252a-conferir-o-dinheiro-sem-registro-fica-anotado-aplicado",
+    "256a-conferir-o-pedido-de-conta-sem-aceite-vence-em-7-dias-aplicado",
+    "257a-conferir-a-conta-com-tres-pedidos-pelo-app-sem-pagar-espera-aplicado",
     "254a-conferir-a-gestao-le-ha-quantos-dias-o-pedido-de-privacidade-espera-aplicado",
     // 156a (20261404000000) fica de fora de proposito: a 404 esta em migrationsForaDaRelease
     // e nao tem lote no canais; a consulta segue no menu para quando ela for aplicada a parte.

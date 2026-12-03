@@ -518,6 +518,26 @@ invariantes abaixo são executadas contra o banco que nasceu delas.
   diz `true` só no teto da loja (não no de 10 da cliente), reaplicar, pré-voo, privilégios e rollback byte a byte.
   Quem desfaz a 1700 antes de rollbacks mais antigos usa `o-comprovante-aguenta-o-dia-forte-posterior.cjs`.
   As fichas 251a/251b (rol fechado) confirmam o corpo depois e antes.
+- **o pedido de conta sem aceite vence em 7 dias (`o-pedido-de-conta-sem-aceite-vence-em-7-dias-viva.cjs`, via `rodar-isolado.cjs`)**:
+  a migration `20261703000000` (decisão do sócio de 02/12/2026). O pedido "pagar na entrega/retirada" de CONTA, sem aceite e
+  sem pagamento marcado, vence em 7 dias (cancelado; estoque e cupom voltam), mas só se criado a partir de 2026-12-03 18:00 UTC;
+  o visitante segue em 72 h, sem data. O corte de teste (agora menos 200 h) troca o literal nas funções vivas, então a prova não
+  depende do relógio do CI. Prova: 7 dias e 1 h vence, 7 dias exatos e 6 dias e 23 h não, conta de 73 h não, visitante igual, o
+  limite do corte, aceito/pago/online/cobrança na vaga intactos, 8 mutantes, defesa em profundidade, o teto de 10 pedidos
+  pendentes (v23) conta só visitante, aceite em outra conexão e duas varreduras ao mesmo tempo, reaplicar, pré-voo e rollback byte
+  a byte. A seção "medição" prova a ficha 256m (a medição prévia, só leitura, sem dado pessoal) com números certos no limite.
+  Quem desfaz a 1681 antes de rollbacks mais antigos usa `o-pedido-de-conta-sem-aceite-vence-em-7-dias-posterior.cjs`
+  (já ligado em `visitante-sem-confirmacao-posterior.cjs`). As fichas 256a/256b (rol fechado) confirmam o corpo depois e antes.
+- **a conta com 3 pedidos pelo app sem pagar espera 24 h (`a-conta-com-tres-pedidos-pelo-app-sem-pagar-espera-viva.cjs`, via `rodar-isolado.cjs`)**:
+  a migration `20261704000000` (gatilho BEFORE INSERT em `marketplace_orders`; a `create_marketplace_order_v24` não é redefinida).
+  Prova pela porta real da v24: 3 pedidos que venceram (varredura real) ou que a própria cliente cancelou recusam o 4º com a frase
+  inteira, a data de liberação em Brasília e o `DETAIL`; com 2 o 3º passa; pago com atraso, pago e cancelado pela loja, estornado,
+  nunca-pago cancelado pela loja, pedido ainda aberto e cartão possivelmente vivo em análise antifraude ou verificação NÃO contam
+  (PIX expirado e cartão sem cobrança viva continuam contando); a janela de 24 h anda; outra conta, pagar na entrega, balcão e
+  visitante passam; repetir a chave devolve o mesmo pedido; a corrida de duas conexões (a 2ª espera o lock da conta e lê a
+  contagem atualizada; dois pedidos abertos passam os dois, por regra do sócio); permissões, reaplicar 2x/CRLF, só-objeto-novo,
+  rollback sem resíduo e idempotente, pré-voo/pós-voo, trava aberta (55P03 em 5 s) e 18 mutantes. O limite é do CARIMBO da v24 (`payment_status` aguardando + `expires_at`), não do meio de pagamento: 3 pedidos da v24 com cash/pix/card contam e o 4º por qualquer meio é recusado (a v23 segue livre). Fichas 257a/257b (rol fechado);
+  257m mede, sem dado pessoal, o pico por conta ANTES de aplicar, e 257n mede contas e pedidos de login anônimo ANTES de aplicar.
 - **teto do pedido de visitante (`teto-de-codigo-do-pedido-visitante-viva.cjs`, via `rodar-isolado.cjs`)**:
   a migration `20261680000000` mantém dois envios em 24 h para pedido sem conta e cinco com conta.
   A prova usa pedidos fictícios e contadores pré-carregados, sem Edge ou SMTP. As fichas 233a/233b

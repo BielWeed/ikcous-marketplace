@@ -510,6 +510,10 @@ async function reaplicarSucessorasDa99(c) {
     MIGRATION_VENCIMENTO_VISITANTE,
   } = require("./visitante-sem-confirmacao-posterior.cjs");
   await c.query(ler(MIGRATION_VENCIMENTO_VISITANTE));
+  // A 1703 (o pedido de conta vence em 7 dias) sucede os dois corpos da 1681 e caiu antes dela: volta por cima (estado da árvore).
+  await require("./o-pedido-de-conta-sem-aceite-vence-em-7-dias-posterior.cjs").reaplicarOPedidoDeContaSemAceiteVenceNaTransacao(
+    c,
+  );
   // A sucessora da 1676 que desfazerSucessorasDa99 tirou antes volta depois dela (estado da árvore).
   await require("./a-categoria-sem-troca-vale-a-da-compra-posterior.cjs").reaplicarCategoriaDaCompraNaTransacao(
     c,

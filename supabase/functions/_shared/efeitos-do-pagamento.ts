@@ -265,44 +265,66 @@ export async function aplicarEfeitosDoPagamentoConfirmado(args: {
     }
     const aviso = avisoAoLojista(orderId, resultado, pedido?.total ?? pedido?.total_amount);
 
-    try {
-      // Com teto (o cron: um push service lento não pode prender o laço de
-      // candidatos), a espera é limitada por `comTempoLimite`.
-      if (aviso) {
+    // Push ao lojista e e-mail ao cliente são independentes (reservas atômicas
+    // próprias: `avisos_ao_lojista` e `reivindicar_email_de_confirmacao`) e
+    // rodam em paralelo via `Promise.allSettled`: um push lento ou travado no
+    // teto não atrasa o e-mail nem soma os dois tetos. Cada perna mantém o
+    // `try/catch` DENTRO da promessa passada a `comTempoLimite`, evitando
+    // rejeição tardia não tratada pós-timeout e preservando logs sem PII/token.
+    const blocoPush = async (): Promise<void> => {
+      if (!aviso) return;
+      try {
         // Os dois avisos têm reserva e nova tentativa: a entrega a 0 libera a
         // chave e a reentrega 'ja_pago' do webhook tenta de novo. 'pago_apos_expirar'
         // desde o r210-h; 'pago' desde o lote-582 (antes era tiro único, e um push
         // service fora do ar calava a venda paga).
-        const emVoo = avisarLojistaComReserva({
-          supabase,
-          orderId,
-          resultado,
-          aviso,
-          enviarPush: args.enviarPush,
-          enviarPushContado: args.enviarPushContado,
-        });
+        const emVoo = (async () => {
+          try {
+            await avisarLojistaComReserva({
+              supabase,
+              orderId,
+              resultado,
+              aviso,
+              enviarPush: args.enviarPush,
+              enviarPushContado: args.enviarPushContado,
+            });
+          } catch (_erro) {
+            console.error("efeitos-do-pagamento: push ao lojista falhou", { orderId, resultado });
+          }
+        })();
+        // Com teto (o cron: um push service lento não pode prender o laço de
+        // candidatos), a espera é limitada por `comTempoLimite`.
         await (args.tetoDoPushMs ? comTempoLimite(emVoo, args.tetoDoPushMs) : emVoo);
+      } catch (_erro) {
+        console.error("efeitos-do-pagamento: push ao lojista falhou", { orderId, resultado });
       }
-    } catch (_erro) {
-      console.error("efeitos-do-pagamento: push ao lojista falhou", { orderId, resultado });
-    }
+    };
 
-    try {
-      // O e-mail não pode prender quem espera (webhook, cron): com teto, como o
-      // push do cron. Estourou o teto, o envio segue em voo e a reserva do
-      // e-mail volta pelo prazo do próprio envio.
-      let emVoo: Promise<void>;
-      if (resultado === "pago") {
-        const enviarComprovante = args.enviarComprovante ?? dispararComprovanteReal;
-        emVoo = enviarComprovante({ supabase, orderId });
-      } else {
-        const enviarAvisoAtrasado = args.enviarAvisoAtrasado ?? dispararAvisoDePagamentoAtrasadoReal;
-        emVoo = enviarAvisoAtrasado({ supabase, orderId });
+    const blocoEmail = async (): Promise<void> => {
+      try {
+        // O e-mail não pode prender quem espera (webhook, cron): com teto, como o
+        // push do cron. Estourou o teto, o envio segue em voo e a reserva do
+        // e-mail volta pelo prazo do próprio envio.
+        const emVoo = (async () => {
+          try {
+            if (resultado === "pago") {
+              const enviarComprovante = args.enviarComprovante ?? dispararComprovanteReal;
+              await enviarComprovante({ supabase, orderId });
+            } else {
+              const enviarAvisoAtrasado = args.enviarAvisoAtrasado ?? dispararAvisoDePagamentoAtrasadoReal;
+              await enviarAvisoAtrasado({ supabase, orderId });
+            }
+          } catch (_erro) {
+            console.error("efeitos-do-pagamento: aviso ao cliente falhou", { orderId, resultado });
+          }
+        })();
+        await (args.tetoDoEmailMs ? comTempoLimite(emVoo, args.tetoDoEmailMs) : emVoo);
+      } catch (_erro) {
+        console.error("efeitos-do-pagamento: aviso ao cliente falhou", { orderId, resultado });
       }
-      await (args.tetoDoEmailMs ? comTempoLimite(emVoo, args.tetoDoEmailMs) : emVoo);
-    } catch (_erro) {
-      console.error("efeitos-do-pagamento: aviso ao cliente falhou", { orderId, resultado });
-    }
+    };
+
+    await Promise.allSettled([blocoPush(), blocoEmail()]);
   } catch (_erro) {
     console.error("efeitos-do-pagamento: efeitos do pagamento confirmado falharam", { orderId, resultado });
   }
