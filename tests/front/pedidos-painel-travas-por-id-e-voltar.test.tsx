@@ -1627,7 +1627,9 @@ describe("BUG 3 e BUG 4 — aviso de 72 h, Voltar do aparelho e foco em Desfazer
       pagamentoRecebidoEm: "2026-11-20T10:00:00.000Z",
     });
 
-    const leituraVazia = {
+    const leituraVazia: NonNullable<
+      Parameters<typeof DesfazerRecebimento>[0]["leituraDeDevolucoes"]
+    > = {
       devolucoes: [],
       carregando: false,
       erro: false,
