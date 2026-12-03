@@ -243,26 +243,32 @@ describe("UserProfileView — iniciais, produto não público e blocos opcionais
       expect(host.textContent).toContain("Pergunta b");
     });
 
-    it("cabeçalho do produto: foto padrão sem imagem, a imagem quando há; toque abre o produto", async () => {
+    it("cabeçalho do produto: fallback local sem imagem ou marcador placehold.co, a imagem quando há; toque abre o produto", async () => {
       estado.avaliacoes = {
         data: [
           avaliacao("a", {
             produto_imagem_url: "https://cdn.exemplo.test/a.png",
           }),
           avaliacao("b", { product_id: "prod-2", produto_imagem_url: null }),
+          avaliacao("c", {
+            product_id: "prod-3",
+            produto_imagem_url: "https://placehold.co/600x400?text=Sem+Imagem",
+          }),
         ],
         error: null,
       };
       await abrir();
-      const imagens = [
-        ...host.querySelectorAll<HTMLImageElement>(
-          '[role="button"] img[alt="Vestido Floral"]',
-        ),
-      ].map((i) => i.getAttribute("src"));
-      expect(imagens).toEqual([
-        "https://cdn.exemplo.test/a.png",
-        "https://placehold.co/600x400?text=Sem+Imagem",
-      ]);
+      const cartoes = cabecalhosDeProduto();
+      expect(cartoes).toHaveLength(3);
+      expect(
+        cartoes[0]
+          .querySelector('img[alt="Vestido Floral"]')
+          ?.getAttribute("src"),
+      ).toBe("https://cdn.exemplo.test/a.png");
+      expect(cartoes[1].querySelector("img")).toBeNull();
+      expect(cartoes[1].textContent).toContain("Sem foto");
+      expect(cartoes[2].querySelector("img")).toBeNull();
+      expect(cartoes[2].textContent).toContain("Sem foto");
       await act(async () => {
         cabecalhosDeProduto()[1].dispatchEvent(
           new MouseEvent("click", { bubbles: true }),

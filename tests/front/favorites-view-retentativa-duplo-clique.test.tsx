@@ -230,4 +230,129 @@ describe("FavoritesView — duplo clique síncrono em retidos, indisponíveis e 
     expect(botao("Tentar agora")).toBeUndefined();
     expect(botao("Limpar indisponíveis")).toBeUndefined();
   });
+
+  async function capturarRejeicoes(executar: () => Promise<void>) {
+    const ouvintes = process.listeners("unhandledRejection");
+    process.removeAllListeners("unhandledRejection");
+    const rejeicoes: unknown[] = [];
+    const capturar = (motivo: unknown) => {
+      rejeicoes.push(motivo);
+    };
+    process.on("unhandledRejection", capturar);
+    try {
+      await executar();
+      await new Promise((r) => setTimeout(r, 0));
+    } finally {
+      process.off("unhandledRejection", capturar);
+      for (const ouvinte of ouvintes) {
+        process.on("unhandledRejection", ouvinte);
+      }
+    }
+    return rejeicoes;
+  }
+
+  it("rejeição em retentarPendentes ('Tentar agora') bloqueia 2o clique síncrono e libera tentandoRef no finally", async () => {
+    loja.pendingCount = 2;
+    let rejeitar!: (erro: Error) => void;
+    loja.retentarPendentes.mockImplementationOnce(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          rejeitar = reject;
+        }),
+    );
+
+    await montar();
+    const btn = botao("Tentar agora");
+    const rejeicoes = await capturarRejeicoes(async () => {
+      await act(async () => {
+        btn.click();
+        btn.click();
+      });
+      expect(loja.retentarPendentes).toHaveBeenCalledTimes(1);
+      expect(btn.disabled).toBe(true);
+
+      await act(async () => {
+        rejeitar(new Error("Falha ao sincronizar favoritos"));
+      });
+    });
+
+    expect(rejeicoes).toHaveLength(1);
+    expect(btn.disabled).toBe(false);
+
+    loja.retentarPendentes.mockResolvedValueOnce(undefined);
+    await act(async () => {
+      btn.click();
+    });
+    expect(loja.retentarPendentes).toHaveBeenCalledTimes(2);
+  });
+
+  it("rejeição em limparIndisponiveis ('Limpar indisponíveis') bloqueia 2o clique síncrono e libera limpandoRef no finally", async () => {
+    loja.favoritosIndisponiveis = 2;
+    let rejeitar!: (erro: Error) => void;
+    loja.limparIndisponiveis.mockImplementationOnce(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          rejeitar = reject;
+        }),
+    );
+
+    await montar();
+    const btn = botao("Limpar indisponíveis");
+    const rejeicoes = await capturarRejeicoes(async () => {
+      await act(async () => {
+        btn.click();
+        btn.click();
+      });
+      expect(loja.limparIndisponiveis).toHaveBeenCalledTimes(1);
+      expect(btn.disabled).toBe(true);
+
+      await act(async () => {
+        rejeitar(new Error("Falha ao limpar indisponíveis"));
+      });
+    });
+
+    expect(rejeicoes).toHaveLength(1);
+    expect(btn.disabled).toBe(false);
+
+    loja.limparIndisponiveis.mockResolvedValueOnce(undefined);
+    await act(async () => {
+      btn.click();
+    });
+    expect(loja.limparIndisponiveis).toHaveBeenCalledTimes(2);
+  });
+
+  it("rejeição em fetchProducts ('Tentar de novo') bloqueia 2o clique síncrono e libera tentandoCatalogoRef no finally", async () => {
+    loja.catalogoErro = true;
+    let rejeitar!: (erro: Error) => void;
+    loja.fetchProducts.mockImplementationOnce(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          rejeitar = reject;
+        }),
+    );
+
+    await montar();
+    const btn = botao("Tentar de novo");
+    const rejeicoes = await capturarRejeicoes(async () => {
+      await act(async () => {
+        btn.click();
+        btn.click();
+      });
+      expect(loja.fetchProducts).toHaveBeenCalledTimes(1);
+      expect(botao("Tentar de novo")).toBeUndefined();
+
+      await act(async () => {
+        rejeitar(new Error("Falha ao recarregar catálogo"));
+      });
+    });
+
+    expect(rejeicoes).toHaveLength(1);
+    expect(botao("Tentar de novo")).toBeDefined();
+
+    loja.fetchProducts.mockResolvedValueOnce(undefined);
+    await act(async () => {
+      botao("Tentar de novo").click();
+    });
+    expect(loja.fetchProducts).toHaveBeenCalledTimes(2);
+  });
 });

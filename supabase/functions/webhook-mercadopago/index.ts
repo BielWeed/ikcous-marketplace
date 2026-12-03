@@ -1969,20 +1969,27 @@ async function handler(
     statusMapeado = "pago";
   }
 
-  // A1: concluir_estorno fecha atomicamente a reserva nunca confirmada
-  // (paid_at + cancelamento + estoque). Se o ledger não conseguiu concluir
-  // nenhum refund, NÃO cair no confirmar_pagamento legado: ele encerraria a
-  // reserva sem a entrada financeira. 500 conserva o evento para reconsulta.
-  if (corpoConfiavelParaEstorno !== null && statusMapeado === "estornado" && linhaDoPedido &&
-    linhaDoPedido.paid_at === null && linhaDoPedido.status === "pending") {
-    return json({ error: "Estorno ainda não confirmado no ledger." }, 500);
-  }
-
   const brutoTotal = (linhaDoPedido as Record<string, unknown> | null)?.total ??
     (linhaDoPedido as Record<string, unknown> | null)?.total_amount;
   const estadoDoPedido = (linhaDoPedido as Record<string, unknown> | null)?.payment_status;
+  const confirmadoNoBanco = ["pago", "pago_apos_expirar", "estornado"].includes(
+    String(estadoDoPedido ?? ""),
+  );
+  // A1: concluir_estorno fecha atomicamente o pedido nunca confirmado
+  // (paid_at + payment_status='estornado' + cancelamento/estoque em pending).
+  // Se o ledger não conseguiu concluir nenhum refund, NÃO cair no
+  // confirmar_pagamento legado: ele encerraria o pedido sem entrada financeira
+  // em qualquer status. 500 conserva o evento na fila do MP para reconsulta.
+  if (
+    corpoConfiavelParaEstorno !== null && statusMapeado === "estornado" && linhaDoPedido &&
+    linhaDoPedido.paid_at === null &&
+    (!confirmadoNoBanco || (linhaDoPedido.status === "pending" && estadoDoPedido === "estornado"))
+  ) {
+    return json({ error: "Estorno ainda não confirmado no ledger." }, 500);
+  }
+
   const estornoDePedidoConfirmado = statusMapeado === "estornado" && linhaDoPedido &&
-    (linhaDoPedido.paid_at != null || ["pago", "pago_apos_expirar", "estornado"].includes(estadoDoPedido));
+    (linhaDoPedido.paid_at != null || confirmadoNoBanco);
   // L3a-W1: o status agregado não prova refund concluído. Só o ledger altera
   // o pedido, EXCETO a devolução integral COM JUROS: ela excede o principal
   // que cabe no ledger. A prova exige juros conferidos e refunds terminais

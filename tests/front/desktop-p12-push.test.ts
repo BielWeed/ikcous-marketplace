@@ -59,13 +59,17 @@ describe("P12 — campanhas push no computador", () => {
     // PR #2445 / Trem 6 (02/12/2026): trava síncrona de clique duplo no envio da campanha
     // (useRef); só lógica de proteção contra duplo disparo, as 210 classes continuam iguais.
     // O mesmo método reproduz o hash anterior 6395a9c3… na base 586a21f10.
+    // PR #2451 / Trem 8 (03/12/2026): guia de instalação no iOS fora do app
+    // (PASSOS_PARA_INSTALAR_NO_IOS quando naoEstaLigado && Apple && !standalone, +4 className:
+    // 210 -> 214). Nenhuma classe de computador, árvore ou lógica de envio mudou. O mesmo método
+    // reproduz o hash anterior 4c647306… na base d04c1b3c8.
     const semComputador = fonte
       .replace(/\s+\b(?:lg|xl|2xl):[^\s"'\x60]+/g, "")
       .replace(/\s+/g, " ")
       .trim();
-    expect(fonte.match(/\bclassName=/g)).toHaveLength(210);
+    expect(fonte.match(/\bclassName=/g)).toHaveLength(214);
     expect(createHash("sha256").update(semComputador).digest("hex")).toBe(
-      "4c647306a43a2b742e6523f7eedf9c7f0ca3f0bedd017f83b869fa386ed731ef",
+      "5baf3c6a9a74d40d68d7bd0bca46b28dbc35a62ed36b614e7577ec1e3ad76a35",
     );
   });
 

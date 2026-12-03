@@ -315,6 +315,10 @@ const contador = (v) => (Number.isSafeInteger(v) && v >= 0 ? v : 0);
 /**
  * Grava o resumo de `resultado` (o retorno de atualizarFrota) em `pasta`.
  * `retomada` = a linha de comando que roda a frota de novo (texto, opcional);
+ * `refsParaGravar` = opcional (Array ou Set de refs): quando omitido
+ * (`undefined`), grava resumo.json, resumo.md e todos os loja-<ref>.md; quando
+ * informado (`[]` grava só os 2 arquivos do resumo; `[ref]` grava só os 2 do
+ * resumo + o `loja-<ref>.md` daquela loja, O(1) para checkpoints por loja);
  * `raizDoRepo`, `fs` e `agora` só mudam em teste. → { arquivos } (caminhos
  * absolutos). Uso errado lança antes de gravar qualquer arquivo.
  */
@@ -325,6 +329,7 @@ export function gravarResumo({
   raizDoRepo = RAIZ_DO_REPO,
   fs = fsNode,
   agora = Date.now,
+  refsParaGravar,
 }) {
   exigirPastaForaDoRepo(pasta, raizDoRepo);
   if (
@@ -334,6 +339,18 @@ export function gravarResumo({
     !Array.isArray(resultado.lojas)
   )
     throw erro("sem o resultado da frota (estado e lojas)");
+  let filtroDeRefs = null;
+  if (refsParaGravar !== undefined) {
+    if (!Array.isArray(refsParaGravar) && !(refsParaGravar instanceof Set))
+      throw erro(
+        "refsParaGravar, se vier, precisa ser uma lista (Array ou Set) de refs",
+      );
+    filtroDeRefs = new Set();
+    for (const ref of refsParaGravar) {
+      arquivoDaLoja(ref);
+      filtroDeRefs.add(ref);
+    }
+  }
   const lojas = resultado.lojas.map((l) => ({
     ...l,
     versao: VERSOES.includes(l?.versao) ? l.versao : "ANTERIOR",
@@ -369,10 +386,16 @@ export function gravarResumo({
         }
       : {}),
   };
+  const lojasParaGravar = filtroDeRefs
+    ? porLoja.filter(([, l]) => filtroDeRefs.has(l.ref))
+    : porLoja;
   const arquivos = [
     [ARQUIVO_DO_RESUMO_JSON, `${JSON.stringify(resumo, null, 2)}\n`],
     [ARQUIVO_DO_RESUMO_MD, mdDoResumo(resumo)],
-    ...porLoja.map(([nome, l]) => [nome, mdDaLoja(l, resumo, retomada)]),
+    ...lojasParaGravar.map(([nome, l]) => [
+      nome,
+      mdDaLoja(l, resumo, retomada),
+    ]),
   ];
   fs.mkdirSync(pasta, { recursive: true });
   const gravados = [];

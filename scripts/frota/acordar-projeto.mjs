@@ -43,11 +43,14 @@ import {
 const require = createRequire(import.meta.url);
 const {
   RE_PROJETO,
+  RE_SEGREDO,
+  SEGREDO_LEGADO,
   carregarLojas,
   listaLegivel,
   lojaDoProjeto,
   textoSeguro,
 } = require("./lojas.cjs");
+const { SEGREDOS_PROPRIOS, carregarOrgCentral } = require("./org-central.cjs");
 
 export const ESPERA_PADRAO_MIN = 10;
 export const ESPERA_MAXIMA_MIN = 30;
@@ -162,6 +165,19 @@ function erroSeguro(e) {
     : "erro";
 }
 
+/** Formata erro de `acesso.renovar` no caminho da org central sem repetir "rode abrir/receber". */
+function erroDoAcessoDaOrg(e, chaveDoCofre) {
+  if (e instanceof ErroDaGestao && e.codigo === "NAO_CONECTADA") {
+    return `a chave da org central (${chaveDoCofre}) não tem refresh no cofre`;
+  }
+  return erroSeguro(e)
+    .replace(/\s*\(rode abrir\/receber\)\.?/gi, "")
+    .replace(/\s*Rode abrir\/receber de novo\.?/gi, "")
+    .replace(/,\s*rode abrir\/receber de novo\.?/gi, "")
+    .replace(/da lojista/gi, `da org central (${chaveDoCofre})`)
+    .trim();
+}
+
 const RELOGIO_REAL = Object.freeze({
   agora: () => Date.now(),
   esperar: (ms) => new Promise((ok) => setTimeout(ok, ms)),
@@ -171,6 +187,7 @@ const RELOGIO_REAL = Object.freeze({
  * Acorda UMA loja. Todas as dependências chegam de fora (o teste não toca rede, cofre nem relógio de verdade).
  * @param {{
  *   loja: string, ref: string, motivo: string, esperarMin?: number,
+ *   chaveDoCofre?: string,
  *   cofre: { ler: Function, gravar: Function, apagar: Function, travar: Function },
  *   http?: typeof fetch,
  *   relogio?: { agora: () => number, esperar: (ms: number) => Promise<void> },
@@ -184,14 +201,18 @@ export async function acordar({
   ref,
   motivo,
   esperarMin = ESPERA_PADRAO_MIN,
+  chaveDoCofre = loja,
   cofre,
   http = globalThis.fetch,
   relogio = RELOGIO_REAL,
   escrever = console.log,
   prazoMs,
 }) {
+  const daOrgCentral = chaveDoCofre !== loja;
   const painel = `https://supabase.com/dashboard/project/${ref}`;
-  const planoB = `Plano B: quem é dono da conta Supabase da loja (o dono, para IKCOUS e Savy; a lojista, nas lojas autorizadas por OAuth) entra no painel do Supabase (${painel}) e clica em "Restore project".`;
+  const planoB = daOrgCentral
+    ? `Plano B: confira a autorização OAuth da org central (chave ${chaveDoCofre} no cofre; para renovar rode node scripts/frota/nova-loja.mjs autorizar --client-id <id> --redirect <url> --aplicar e depois autorizar --receber --aplicar) ou entre no painel do Supabase (${painel}) e clique em "Restore project".`
+    : `Plano B: quem é dono da conta Supabase da loja (o dono, para IKCOUS e Savy; a lojista, nas lojas autorizadas por OAuth) entra no painel do Supabase (${painel}) e clica em "Restore project".`;
   const hora = () => new Date(relogio.agora()).toISOString();
   // GUARDA do "nunca um 2º POST": vira true ANTES do pedido sair, então nem um POST que lança abre espaço para outro.
   let pediuRestore = false;
@@ -215,17 +236,21 @@ export async function acordar({
       fetch: http,
       agora: relogio.agora,
     });
-    token = (await acesso.renovar({ slug: loja }))?.accessToken;
+    token = (await acesso.renovar({ slug: chaveDoCofre }))?.accessToken;
   } catch (e) {
     return fim(
       1,
-      `PAROU (canário do token): não consegui o acesso da loja ${loja} pelo cofre deste PC (${erroSeguro(e)}). Nada foi pedido ao Supabase. ${planoB}`,
+      daOrgCentral
+        ? `PAROU (canário do token): não consegui o acesso da loja ${loja} pela chave da org central (${chaveDoCofre}) no cofre deste PC (${erroDoAcessoDaOrg(e, chaveDoCofre)}). Para renovar a autorização da org, rode node scripts/frota/nova-loja.mjs autorizar. Nada foi pedido ao Supabase. ${planoB}`
+        : `PAROU (canário do token): não consegui o acesso da loja ${loja} pelo cofre deste PC (${erroSeguro(e)}). Nada foi pedido ao Supabase. ${planoB}`,
     );
   }
   if (typeof token !== "string" || token.trim() === "") {
     return fim(
       1,
-      `PAROU (canário do token): o acesso da loja ${loja} veio vazio. Nada foi pedido ao Supabase. ${planoB}`,
+      daOrgCentral
+        ? `PAROU (canário do token): o acesso da loja ${loja} pela chave da org central (${chaveDoCofre}) veio vazio. Para renovar a autorização da org, rode node scripts/frota/nova-loja.mjs autorizar. Nada foi pedido ao Supabase. ${planoB}`
+        : `PAROU (canário do token): o acesso da loja ${loja} veio vazio. Nada foi pedido ao Supabase. ${planoB}`,
     );
   }
   const cliente = criarClienteGestao({
@@ -253,7 +278,9 @@ export async function acordar({
     if (e instanceof SemAcesso)
       return fim(
         1,
-        `PAROU (canário do token): o Supabase recusou a leitura do projeto (HTTP ${e.status}). A autorização da lojista caiu ou não cobre este projeto. Nada foi pedido. ${planoB}`,
+        daOrgCentral
+          ? `PAROU (canário do token): o Supabase recusou a leitura do projeto (HTTP ${e.status}). A autorização da org central (${chaveDoCofre}) caiu ou não cobre este projeto (rode node scripts/frota/nova-loja.mjs autorizar para renovar). Nada foi pedido. ${planoB}`
+          : `PAROU (canário do token): o Supabase recusou a leitura do projeto (HTTP ${e.status}). A autorização da lojista caiu ou não cobre este projeto. Nada foi pedido. ${planoB}`,
       );
     return fim(
       1,
@@ -279,7 +306,9 @@ export async function acordar({
       if (e instanceof SemAcesso)
         return fim(
           1,
-          `PAROU: o Supabase recusou o restore (HTTP ${e.status}): a autorização da lojista não cobre isto (projects:write) ou caiu. ${planoB}`,
+          daOrgCentral
+            ? `PAROU: o Supabase recusou o restore (HTTP ${e.status}): a autorização da org central (${chaveDoCofre}) não cobre isto (projects:write) ou caiu (rode node scripts/frota/nova-loja.mjs autorizar para renovar). ${planoB}`
+            : `PAROU: o Supabase recusou o restore (HTTP ${e.status}): a autorização da lojista não cobre isto (projects:write) ou caiu. ${planoB}`,
         );
       const incerto =
         e instanceof ErroDaGestao &&
@@ -294,7 +323,9 @@ export async function acordar({
       if (e instanceof ErroDaGestao && e.status === 402)
         return fim(
           1,
-          `PAROU: o Supabase não deixa restaurar (HTTP 402: plano da organização, fatura em atraso ou restrição na conta da lojista). A lojista resolve a cobrança no painel e clica em "Restore project" (${painel}).`,
+          daOrgCentral
+            ? `PAROU: o Supabase não deixa restaurar (HTTP 402: plano da organização central, fatura em atraso ou restrição na conta da org). Resolva a cobrança no painel do Supabase e clique em "Restore project" (${painel}).`
+            : `PAROU: o Supabase não deixa restaurar (HTTP 402: plano da organização, fatura em atraso ou restrição na conta da lojista). A lojista resolve a cobrança no painel e clica em "Restore project" (${painel}).`,
         );
       return fim(
         1,
@@ -383,17 +414,46 @@ export async function executar(argv, deps) {
     );
     return { codigo: 1 };
   }
+  let org;
+  try {
+    org = (deps.orgCentral ?? carregarOrgCentral)();
+    if (
+      org === null ||
+      typeof org !== "object" ||
+      typeof org.segredoDoGitHub !== "string" ||
+      !RE_SEGREDO.test(org.segredoDoGitHub) ||
+      org.segredoDoGitHub === SEGREDO_LEGADO ||
+      SEGREDOS_PROPRIOS.includes(org.segredoDoGitHub) ||
+      typeof org.chaveDoCofre !== "string" ||
+      !RE_PROJETO.test(org.chaveDoCofre)
+    ) {
+      throw new Error("org-central inválida");
+    }
+  } catch (e) {
+    escrever(
+      `RECUSADO: não consegui ler org-central.json (${erroSeguro(e)}). Nada foi pedido.`,
+    );
+    return { codigo: 1 };
+  }
+  // Escolha estritamente determinística pelo contrato (nunca fallback silencioso).
+  const chaveDoCofre =
+    l.classe === "assinante" && l.segredoDoToken === org.segredoDoGitHub
+      ? org.chaveDoCofre
+      : a.loja;
   let cofre;
   try {
     cofre = deps.abrirCofre();
   } catch (e) {
     escrever(
-      `PAROU (canário do token): não consegui abrir o cofre deste PC (${erroSeguro(e)}). Nada foi pedido ao Supabase. Plano B: quem é dono da conta Supabase da loja (o dono, para IKCOUS e Savy; a lojista, nas lojas por OAuth) clica em "Restore project" no painel do Supabase (https://supabase.com/dashboard/project/${l.ref}).`,
+      chaveDoCofre !== a.loja
+        ? `PAROU (canário do token): não consegui abrir o cofre deste PC para a chave da org central (${chaveDoCofre}) (${erroSeguro(e)}). Nada foi pedido ao Supabase. Plano B: entre no painel do Supabase (https://supabase.com/dashboard/project/${l.ref}) e clique em "Restore project", ou renove a autorização com node scripts/frota/nova-loja.mjs autorizar.`
+        : `PAROU (canário do token): não consegui abrir o cofre deste PC (${erroSeguro(e)}). Nada foi pedido ao Supabase. Plano B: quem é dono da conta Supabase da loja (o dono, para IKCOUS e Savy; a lojista, nas lojas por OAuth) clica em "Restore project" no painel do Supabase (https://supabase.com/dashboard/project/${l.ref}).`,
     );
     return { codigo: 1 };
   }
   return acordar({
     loja: a.loja,
+    chaveDoCofre,
     ref: l.ref,
     motivo: a.motivo,
     esperarMin: a.esperarMin,

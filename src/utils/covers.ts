@@ -177,39 +177,54 @@ export const compressCoverImage = (
 ): Promise<string> => {
   return new Promise((resolve, reject) => {
     const img = new Image();
-    img.src = base64Str;
     img.onload = () => {
-      const canvas = document.createElement("canvas");
+      try {
+        if (img.width <= 0 || img.height <= 0) {
+          reject(new Error(IMAGEM_ILEGIVEL));
+          return;
+        }
+        const canvas = document.createElement("canvas");
 
-      // A faixa da capa é larga e baixa (object-cover): só o recorte central
-      // nesse formato aparece. Encaixar a foto inteira na caixa deixava 400x300
-      // (ou ~225x300 em pé) e a faixa esticava o arquivo 3 a 5 vezes.
-      let sw = img.width;
-      let sh = img.height;
-      if (sw * maxHeight > sh * maxWidth) sw = (sh * maxWidth) / maxHeight;
-      else sh = (sw * maxHeight) / maxWidth;
-      const sx = (img.width - sw) / 2;
-      const sy = (img.height - sh) / 2;
+        // A faixa da capa é larga e baixa (object-cover): só o recorte central
+        // nesse formato aparece. Encaixar a foto inteira na caixa deixava 400x300
+        // (ou ~225x300 em pé) e a faixa esticava o arquivo 3 a 5 vezes.
+        let sw = img.width;
+        let sh = img.height;
+        if (sw * maxHeight > sh * maxWidth) sw = (sh * maxWidth) / maxHeight;
+        else sh = (sw * maxHeight) / maxWidth;
+        const sx = (img.width - sw) / 2;
+        const sy = (img.height - sh) / 2;
 
-      // Sem ampliar: foto pequena fica no tamanho do recorte.
-      const width = Math.round(Math.min(maxWidth, sw));
-      const height = Math.round((width * maxHeight) / maxWidth);
+        // Sem ampliar: foto pequena fica no tamanho do recorte.
+        const width = Math.max(1, Math.round(Math.min(maxWidth, sw)));
+        const height = Math.max(1, Math.round((width * maxHeight) / maxWidth));
 
-      canvas.width = width;
-      canvas.height = height;
-      const ctx = canvas.getContext("2d");
-      // Mesmo defeito de avatars.ts/compressImage: sem fundo pintado antes,
-      // a area transparente de um PNG vira preto no JPEG. Ver o comentario
-      // la para o porque de branco + manter image/jpeg.
-      if (ctx) {
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          reject(new Error(IMAGEM_ILEGIVEL));
+          return;
+        }
+        // Mesmo defeito de avatars.ts/compressImage: sem fundo pintado antes,
+        // a area transparente de um PNG vira preto no JPEG. Ver o comentario
+        // la para o porque de branco + manter image/jpeg.
         ctx.fillStyle = "#FFFFFF";
         ctx.fillRect(0, 0, width, height);
+        ctx.drawImage(img, sx, sy, sw, sh, 0, 0, width, height);
+        const out = canvas.toDataURL("image/jpeg", 0.85); // 85% quality
+        if (!out.startsWith("data:image/jpeg")) {
+          reject(new Error(IMAGEM_ILEGIVEL));
+          return;
+        }
+        resolve(out);
+      } catch {
+        reject(new Error(IMAGEM_ILEGIVEL));
       }
-      ctx?.drawImage(img, sx, sy, sw, sh, 0, 0, width, height);
-      resolve(canvas.toDataURL("image/jpeg", 0.85)); // 85% quality
     };
     img.onerror = () => {
       reject(new Error(IMAGEM_ILEGIVEL));
     };
+    img.src = base64Str;
   });
 };

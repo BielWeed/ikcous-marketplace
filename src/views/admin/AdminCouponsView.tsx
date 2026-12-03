@@ -723,6 +723,8 @@ export const AdminCouponsView = memo(function AdminCouponsView({
                     <motion.div
                       key={coupon.id}
                       variants={itemVariants}
+                      initial="hidden"
+                      animate="visible"
                       layout
                       className="group min-w-0 rounded-[20px] border border-admin-border bg-admin-surface p-3"
                     >
