@@ -98,6 +98,7 @@ import { fromFileUrl } from "https://deno.land/std@0.177.0/path/mod.ts";
 import {
   assert,
   assertEquals,
+  assertRejects,
   assertStringIncludes,
 } from "https://deno.land/std@0.177.0/testing/asserts.ts";
 
@@ -18936,4 +18937,106 @@ Deno.test("256m — no menu e nos dois caminhos do rpc-ci, UM SELECT so leitura 
   assertStringIncludes(sql, "MAIOR QUE ZERO na Savy");
   // O corte da regra e' o mesmo da migration (2026-12-03 18:00 UTC).
   assertStringIncludes(limpo, "timestamptz '2026-12-03 18:00:00+00'");
+});
+
+Deno.test("buscarBackups envia AbortSignal de timeout e redirect error", async () => {
+  const { buscarBackups } = require(SCRIPT);
+  const fetchOriginal = globalThis.fetch;
+  const chamadas: Array<{ url: string; opts: RequestInit }> = [];
+  // @ts-ignore -- stub de rede
+  globalThis.fetch = (url: string, opts: RequestInit = {}) => {
+    chamadas.push({ url, opts });
+    return Promise.resolve({
+      ok: true,
+      status: 200,
+      text: () =>
+        Promise.resolve(
+          JSON.stringify({
+            region: "sa-east-1",
+            pitr_enabled: false,
+            backups: [],
+          }),
+        ),
+    });
+  };
+  try {
+    const json = await buscarBackups({
+      ref: "gnjsrucsmjkajijrakzr",
+      token: "tk-teste",
+    });
+    assertEquals(json.region, "sa-east-1");
+    assertEquals(chamadas.length, 1);
+    assertEquals(
+      chamadas[0].url,
+      "https://api.supabase.com/v1/projects/gnjsrucsmjkajijrakzr/database/backups",
+    );
+    assertEquals(chamadas[0].opts.redirect, "error");
+    assert(
+      chamadas[0].opts.signal instanceof AbortSignal,
+      "buscarBackups precisa enviar AbortSignal.timeout",
+    );
+    assertEquals(
+      (chamadas[0].opts.headers as Record<string, string>).Authorization,
+      "Bearer tk-teste",
+    );
+  } finally {
+    globalThis.fetch = fetchOriginal;
+  }
+});
+
+Deno.test("chamarManagementApi: parse estrutural — array com colunas error/message em 200 passa; objeto de topo com espaço após dois-pontos rejeita", async () => {
+  const { chamarManagementApi } = require(SCRIPT);
+  const fetchOriginal = globalThis.fetch;
+  try {
+    // (1) HTTP 200 com array JSON contendo colunas "error" e "message" NÃO é erro
+    for (const corpoValido of [
+      '[{"error": false, "message": "ok"}]',
+      '[{"error":false,"message":"ok"}]',
+      "[]",
+      '"error"',
+      "null",
+    ]) {
+      // @ts-ignore -- stub de rede
+      globalThis.fetch = () =>
+        Promise.resolve({
+          ok: true,
+          status: 200,
+          text: () => Promise.resolve(corpoValido),
+        });
+      const res = await chamarManagementApi("/v1/projects/x/database/query", {
+        token: "tk-teste",
+        corpo: { query: "select 1" },
+      });
+      assertEquals(res, corpoValido, `não devia rejeitar ${corpoValido}`);
+    }
+
+    // (2) HTTP 200/201 com objeto JSON de erro no topo (inclusive com espaço após ':') REJEITA
+    for (const corpoErro of [
+      '{"message": "timeout"}',
+      '{"message":"x"}',
+      '{"error": "db down"}',
+      '{"error":"x"}',
+      '{"error": null}',
+    ]) {
+      // @ts-ignore -- stub de rede
+      globalThis.fetch = () =>
+        Promise.resolve({
+          ok: true,
+          status: 200,
+          text: () => Promise.resolve(corpoErro),
+        });
+      await assertRejects(
+        () =>
+          chamarManagementApi("/v1/projects/x/database/query", {
+            token: "tk-teste",
+            corpo: { query: "select 1" },
+          }),
+        Error,
+        undefined,
+        `devia rejeitar ${corpoErro}`,
+      );
+    }
+  } finally {
+    globalThis.fetch = fetchOriginal;
+  }
 });

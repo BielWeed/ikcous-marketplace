@@ -55,6 +55,7 @@ permissions:
 concurrency:
   group: google-do-login-${{ inputs.projeto }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   google:

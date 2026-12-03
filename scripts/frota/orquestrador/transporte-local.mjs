@@ -608,6 +608,7 @@ export function criarTransporteLocal({
 
   /** Guarda o pedaço de saída (até o limite + 1 byte; o total sempre conta). */
   function coletar(e, pedaco) {
+    if (e.fechou) return;
     const buf = Buffer.from(pedaco);
     e.bytes += buf.length;
     const cabe = limiteDoLog + 1 - e.guardados;
@@ -637,6 +638,17 @@ export function criarTransporteLocal({
       return;
     }
     eco(`--- resumo do passo ${e.id} (${e.run.displayTitle}) ---\n${texto}`);
+  }
+
+  /** Libera buffers de saída, referência ao filho e o workdir (best-effort). */
+  function liberarRecursosDoRun(e) {
+    e.partes.length = 0;
+    e.filho = null;
+    try {
+      fs.rmSync?.(e.workdir, { recursive: true, force: true });
+    } catch {
+      /* limpeza best-effort: erro de disco (ex.: EBUSY) não derruba o fechamento */
+    }
   }
 
   /** O filho fechou (ou nem partiu): libera a vaga, ecoa, conclui. */
@@ -696,6 +708,7 @@ export function criarTransporteLocal({
         bancoMudou: e.tipo === "aplicar" && conclusion === "success",
       });
     }
+    liberarRecursosDoRun(e);
     marcarTerminado(e);
   }
 
@@ -831,6 +844,7 @@ export function criarTransporteLocal({
       "timed_out",
       `[transporte-local] prazo de ${Math.round(e.prazoMs / 1000)} s vencido com o deploy ainda esperando vaga no semáforo: nada rodou\n`,
     );
+    liberarRecursosDoRun(e);
     marcarTerminado(e);
   }
 
@@ -978,6 +992,7 @@ export function criarTransporteLocal({
           "cancelled",
           `[transporte-local] transporte encerrado (${motivoDoFechamento}) antes de o deploy partir: nada rodou\n`,
         );
+        liberarRecursosDoRun(e);
         marcarTerminado(e);
         cancelados.push(e.id);
       }
@@ -1010,6 +1025,7 @@ export function criarTransporteLocal({
             "cancelled",
             `${Buffer.concat(e.partes).toString("utf8")}\n[transporte-local] transporte encerrado (${motivoDoFechamento}); o filho não fechou depois do SIGKILL\n`,
           );
+          liberarRecursosDoRun(e);
           marcarTerminado(e);
         }
         cancelados.push(e.id);

@@ -59,6 +59,7 @@ permissions:
 concurrency:
   group: login-da-loja-${{ inputs.projeto }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   login:

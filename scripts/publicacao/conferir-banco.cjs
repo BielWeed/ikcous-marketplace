@@ -609,6 +609,24 @@ function erroDeHttp(status, texto) {
   return erro;
 }
 
+/** Detecta objeto JSON de erro no topo da resposta (`{"error":...}` ou
+ * `{"message":...}`), sem confundir arrays de linhas que tenham colunas com
+ * esses nomes. */
+function corpoTemErroDeTopo(texto) {
+  let p;
+  try {
+    p = JSON.parse(texto);
+  } catch {
+    return false;
+  }
+  return (
+    !Array.isArray(p) &&
+    p !== null &&
+    typeof p === "object" &&
+    ("error" in p || "message" in p)
+  );
+}
+
 /** POST genérico para a Management API. Falha (lança) em HTTP ≠ 2xx ou
  * erro no corpo — mesmo critério de `aplicar-migrations.yml`. Nunca loga
  * o token: ele só entra no header Authorization. */
@@ -627,7 +645,7 @@ async function chamarManagementApi(caminho, { token, corpo }) {
   });
   const texto = await r.text();
   if (!r.ok) throw erroDeHttp(r.status, texto);
-  if (texto.includes('"error"') || texto.includes('"message":"')) {
+  if (corpoTemErroDeTopo(texto)) {
     throw new Error(texto.slice(0, 500));
   }
   return texto;
@@ -668,6 +686,8 @@ async function chamarEscrita({ ref, token, query }) {
 async function buscarBackups({ ref, token }) {
   const r = await fetch(`${API_BASE}/v1/projects/${ref}/database/backups`, {
     headers: { Authorization: `Bearer ${token}` },
+    redirect: "error",
+    signal: AbortSignal.timeout(TEMPO_LIMITE_DA_REQUISICAO_MS),
   });
   const corpo = await r.text();
   if (!r.ok) throw erroDeHttp(r.status, corpo);

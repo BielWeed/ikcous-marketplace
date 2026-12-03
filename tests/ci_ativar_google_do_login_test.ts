@@ -603,6 +603,7 @@ Deno.test("workflow: SHA antes dos segredos, alvos/turmas fechados, tokens condi
   assertEquals(doc.permissions, { contents: "read" });
   assertEquals(doc.concurrency.group, "google-do-login-${{ inputs.projeto }}");
   assertEquals(doc.concurrency["cancel-in-progress"], false);
+  assertEquals(doc.concurrency.queue, "max");
   const steps = doc.jobs.google.steps;
   assert(!JSON.stringify(steps[0]).includes("secrets."));
   assertStringIncludes(steps[0].run, "GITHUB_SHA");

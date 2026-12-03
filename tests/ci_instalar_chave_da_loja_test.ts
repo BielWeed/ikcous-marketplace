@@ -859,6 +859,8 @@ async function verificarComportamento(mod) {
     erroDoBanco("ERROR: 22023: hash_invalido"),
     { status: 202, corpo: "[]" },
     { status: 201, corpo: '{"message":"corpo-secreto de 201"}' },
+    { status: 200, corpo: '{"message": "timeout"}' },
+    { status: 200, corpo: '{"error": "falha interna"}' },
   ]) {
     const f = fetchFalso([existia(false), resposta, bate(true)]);
     const s = saidaFalsa();
@@ -867,6 +869,32 @@ async function verificarComportamento(mod) {
     assertStringIncludes(s.tudo(), "ESTADO DESCONHECIDO");
     assert(!s.tudo().includes("corpo-secreto"), "corpo não impresso");
     assert(!s.tudo().includes("VEREDITO"), "sem veredito sem estado conhecido");
+  }
+
+  // (i2) HTTP 200 com array JSON contendo colunas "error"/"message" NÃO é erro de topo
+  {
+    const f = fetchFalso([
+      {
+        status: 200,
+        corpo: '[{"existia": false, "error": false, "message": "ok"}]',
+      },
+      { status: 200, corpo: '[{"error": false, "message": "ok"}]' },
+      {
+        status: 200,
+        corpo: '[{"bate": true, "error": false, "message": "ok"}]',
+      },
+    ]);
+    const s = saidaFalsa();
+    assertEquals(
+      await chamarInstalar(mod, f, s),
+      0,
+      `array com error/message não é erro: ${s.tudo()}`,
+    );
+    assertEquals(f.chamadas.length, 3);
+    assertEquals(
+      s.linhas[s.linhas.length - 1],
+      `VEREDITO-INSTALAR-CHAVE projeto=savy sha=${SHA} definida=true substituiu=false`,
+    );
   }
 
   // (j) a escrita que lança (queda de rede/timeout): não carrega token nem mensagem ao log

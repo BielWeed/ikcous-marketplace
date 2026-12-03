@@ -40,6 +40,7 @@ permissions:
 concurrency:
   group: email-do-login-${{ inputs.projeto }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   email:

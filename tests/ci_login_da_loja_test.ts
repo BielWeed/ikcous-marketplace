@@ -546,6 +546,7 @@ Deno.test("workflow: só dispatch, contents:read, SHA e ação antes do checkout
   assertEquals(inputs.expected_sha.required, true);
   assertEquals(doc.permissions, { contents: "read" });
   assertEquals(doc.concurrency["cancel-in-progress"], false);
+  assertEquals(doc.concurrency.queue, "max");
   for (const job of Object.values(doc.jobs))
     assertEquals(job.permissions, undefined, "job não alarga permissão");
   const passos = Object.values(doc.jobs)[0].steps;

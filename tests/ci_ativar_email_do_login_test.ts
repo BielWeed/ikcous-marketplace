@@ -736,6 +736,7 @@ Deno.test("workflow: dispatch fechado, SHA antes de checkout, ações pinadas e 
   assertEquals(inputs.expected_sha.required, true);
   assertEquals(doc.permissions, { contents: "read" });
   assertEquals(doc.concurrency["cancel-in-progress"], false);
+  assertEquals(doc.concurrency.queue, "max");
   const passos = doc.jobs.email.steps;
   assert(passos[0].run);
   assert(!JSON.stringify(passos[0]).includes("secrets."));
