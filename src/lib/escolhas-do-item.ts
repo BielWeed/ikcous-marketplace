@@ -148,17 +148,24 @@ export function estoqueDaLinha(
   outrasVariantIds: readonly string[] = [],
   outrasLinhas: readonly CartItem[] = [],
 ): number {
-  const principal = variantId
-    ? product.variants?.find((v) => v.id === variantId)
-    : undefined;
-  if (!principal) return product.stock || 0;
+  if (!variantId) return product.stock || 0;
+  const principal = product.variants?.find((v) => v.id === variantId);
+  if (!principal) {
+    return product.variants && product.variants.length > 0
+      ? 0
+      : product.stock || 0;
+  }
+  if (principal.active === false) return 0;
   const uso = usoPorVariante(
     outrasLinhas.filter((linha) => linha.product.id === product.id),
   );
   const sobra = (id: string, estoque: number) => estoque - (uso.get(id) ?? 0);
-  const demais = outrasVariantIds.map((id) =>
-    sobra(id, product.variants?.find((v) => v.id === id)?.stockIncrement ?? 0),
-  );
+  const demais = outrasVariantIds.map((id) => {
+    const variacao = product.variants?.find((v) => v.id === id);
+    const estoque =
+      !variacao || variacao.active === false ? 0 : variacao.stockIncrement;
+    return sobra(id, estoque);
+  });
   return Math.min(sobra(principal.id, principal.stockIncrement), ...demais);
 }
 

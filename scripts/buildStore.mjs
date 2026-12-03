@@ -165,11 +165,8 @@ function delivery(value, identityDefine, source, raw) {
       )
         throw failure("DELIVERY_SHAPE");
     } else {
-      const cleanedUrl = defines.url.endsWith("/")
-        ? defines.url.slice(0, -1)
-        : defines.url;
       if (
-        cleanedUrl !== connection.origin ||
+        defines.url !== connection.origin ||
         !["publishable", "anon-jwt"].includes(connection.keyClass) ||
         (connection.keyClass === "publishable") !==
           (defines.publishable === connection.key) ||

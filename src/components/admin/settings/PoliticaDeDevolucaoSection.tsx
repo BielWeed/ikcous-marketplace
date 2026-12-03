@@ -272,6 +272,7 @@ export function PoliticaDeDevolucaoSection({
   const [form, setForm] = useState<FormDaPolitica | null>(null);
   const [erroDeLeitura, setErroDeLeitura] = useState(false);
   const [salvando, setSalvando] = useState(false);
+  const salvandoRef = useRef(false);
   // "Mesmo endereço da loja": só apresentação. Marcada = `endereco_devolucao`
   // vazio, que já era "usa o endereço da loja". A entrega na loja exige endereço.
   const [mesmoEndereco, setMesmoEndereco] = useState(true);
@@ -535,7 +536,7 @@ export function PoliticaDeDevolucaoSection({
   }
 
   async function salvar() {
-    if (!form || salvando || enderecoPendente) return;
+    if (!form || salvando || salvandoRef.current || enderecoPendente) return;
     if (temErro) {
       toast.error("Corrija os prazos destacados antes de salvar.");
       return;
@@ -583,6 +584,7 @@ export function PoliticaDeDevolucaoSection({
       ]),
     );
     if (Object.keys(vistos).length > 0) p.vistos = vistos;
+    salvandoRef.current = true;
     setSalvando(true);
     haptic.light();
     try {
@@ -647,6 +649,7 @@ export function PoliticaDeDevolucaoSection({
         toast.error(mensagemDoErro(e, "Não foi possível salvar a política."));
       }
     } finally {
+      salvandoRef.current = false;
       setSalvando(false);
     }
   }

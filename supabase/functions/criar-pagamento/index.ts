@@ -3732,10 +3732,12 @@ async function handler(
       // próprio MP): OUTRA requisição com a MESMA chave ainda está em
       // andamento, e ela pode já ter criado uma order pagável. Não é recusa:
       // é resultado desconhecido, então nunca solta a reserva.
-      // 2xx sem corpo legível ou sem id: o MP pode já ter criado a cobrança.
-      // Soltar a reserva avançaria a chave e permitiria uma segunda cobrança.
+      // 2xx sem corpo legível/sem id ou 3xx (redirect bloqueado com
+      // `redirect: "manual"`): o MP pode já ter criado a cobrança ou o gateway
+      // devolveu resposta ambígua. Soltar a reserva avançaria a chave e
+      // permitiria uma segunda cobrança.
       if (
-        (r.status >= 200 && r.status < 300) ||
+        (r.status >= 200 && r.status < 400) ||
         r.status === 0 || r.status >= 500 || r.status === 408 || r.status === 409 || r.status === 423
       ) {
         return await respostaCartaoAmbiguoNaCriacao(r.erro);

@@ -300,11 +300,13 @@ describe("StoreContext — 1ª visita mostra a 1ª página sem esperar o catálo
     await act(async () => {
       await vi.advanceTimersByTimeAsync(2000);
     });
+    // (02/12/2026) A tentativa CONTINUA da página 2: a 1ª já foi baixada e
+    // está na tela, então a 3ª consulta é a que traz o resto (o recomeço da
+    // página 1 está provado ao contrário em
+    // storecontext-catalogo-parcial-retoma-de-onde-parou.test.tsx).
     expect(controle.consultas).toHaveLength(3);
-    await responder(2, { data: primeira, error: null });
-    // A tela já tinha a 1ª página: não pisca, continua a mesma lista.
     expect(ids(tela.produtos)).toEqual(ids(primeira));
-    await responder(3, { data: linhas(POR_PAGINA + 1, 230), error: null });
+    await responder(2, { data: linhas(POR_PAGINA + 1, 230), error: null });
 
     expect(ids(tela.produtos)).toEqual(ids(linhas(1, 230)));
     expect(tela.parcial).toBe(false);

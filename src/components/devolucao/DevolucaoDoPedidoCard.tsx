@@ -8,7 +8,7 @@ import {
   Truck,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import {
@@ -47,6 +47,11 @@ import {
   linkDeRastreio,
   normalizarCodigoDeRastreio,
 } from "@/lib/link-de-rastreio";
+import {
+  PRAZO_DA_CONSULTA_DO_CHECKOUT_MS,
+  aguardarComPrazo,
+  erroDeConsultaSemResposta,
+} from "@/lib/prazo-da-requisicao";
 import { supabase } from "@/lib/supabase";
 import { cn } from "@/lib/utils";
 import type {
@@ -75,26 +80,71 @@ function useStatusDoReembolso(refundId: string | null): string | null {
   useEffect(() => {
     if (!refundId || terminou) return;
     let ativo = true;
+    let rodadaAtual = 0;
+    let idIntervalo: ReturnType<typeof setInterval> | undefined;
+
     const ler = async () => {
+      if (!ativo || document.visibilityState === "hidden") return;
+      const rodada = ++rodadaAtual;
       try {
-        const { data, error } = await supabase
-          .from("order_refunds")
-          .select("status")
-          .eq("id", refundId)
-          .maybeSingle();
+        const { data, error } = await aguardarComPrazo(
+          Promise.resolve(
+            supabase
+              .from("order_refunds")
+              .select("status")
+              .eq("id", refundId)
+              .maybeSingle(),
+          ),
+          PRAZO_DA_CONSULTA_DO_CHECKOUT_MS,
+          erroDeConsultaSemResposta,
+        );
         const novo = (data as { status?: unknown } | null)?.status;
-        if (ativo && !error && typeof novo === "string") {
+        if (
+          ativo &&
+          rodada === rodadaAtual &&
+          !error &&
+          typeof novo === "string"
+        ) {
           setLido({ id: refundId, status: novo });
         }
       } catch {
         // Sem leitura: a frase segue "a loja está confirmando".
       }
     };
-    void ler();
-    const id = setInterval(() => void ler(), INTERVALO_DO_REEMBOLSO_MS);
+
+    const iniciarPolling = () => {
+      if (idIntervalo !== undefined || document.visibilityState === "hidden") {
+        return;
+      }
+      idIntervalo = setInterval(() => void ler(), INTERVALO_DO_REEMBOLSO_MS);
+    };
+
+    const pararPolling = () => {
+      if (idIntervalo === undefined) return;
+      clearInterval(idIntervalo);
+      idIntervalo = undefined;
+    };
+
+    const aoMudarVisibilidade = () => {
+      if (document.visibilityState === "hidden") {
+        pararPolling();
+      } else {
+        void ler();
+        iniciarPolling();
+      }
+    };
+
+    if (document.visibilityState !== "hidden") {
+      void ler();
+      iniciarPolling();
+    }
+    document.addEventListener("visibilitychange", aoMudarVisibilidade);
+
     return () => {
       ativo = false;
-      clearInterval(id);
+      rodadaAtual += 1;
+      pararPolling();
+      document.removeEventListener("visibilitychange", aoMudarVisibilidade);
     };
   }, [refundId, terminou]);
 
@@ -147,6 +197,9 @@ export function DevolucaoDoPedidoCard({
 }: DevolucaoDoPedidoCardProps) {
   const [codigo, setCodigo] = useState("");
   const [enviando, setEnviando] = useState<"cancelar" | "envio" | null>(null);
+  const enviandoRef = useRef(false);
+  const montadoRef = useRef(true);
+  const acaoAtualRef = useRef(0);
   // `statusNoEnvio`: o status do cartão quando o rastreio foi recusado. Se a
   // releitura trouxe outro, a recusa só dizia que o cartão estava velho.
   const [erro, setErro] = useState<{
@@ -157,6 +210,25 @@ export function DevolucaoDoPedidoCard({
   useVoltarFechaAFolha(confirmandoCancelar, () =>
     setConfirmandoCancelar(false),
   );
+
+  useEffect(() => {
+    montadoRef.current = true;
+    return () => {
+      montadoRef.current = false;
+    };
+  }, []);
+
+  // Trocar para OUTRA devolução no mesmo cartão limpa estado e invalida
+  // respostas em voo. Mudança só de `atual.status` preserva `erro`
+  // (`envioJaAvancou`) e o restante da ficha atual.
+  useEffect(() => {
+    acaoAtualRef.current += 1;
+    enviandoRef.current = false;
+    setEnviando(null);
+    setCodigo("");
+    setErro(null);
+    setConfirmandoCancelar(false);
+  }, [atual.id]);
 
   // Qual cor/tamanho cada linha devolvida é (duas linhas do mesmo produto
   // não podem aparecer idênticas): o item só guarda o id da variação.
@@ -172,6 +244,10 @@ export function DevolucaoDoPedidoCard({
 
   const etapas = etapasDaDevolucao(atual);
   const acoes = acoesDoCliente(atual);
+  const podeCancelar = acoes.includes("cancelar");
+  useEffect(() => {
+    if (!podeCancelar) setConfirmandoCancelar(false);
+  }, [podeCancelar]);
   const endereco =
     enderecoVivo?.trim() ||
     atual.politica?.endereco_devolucao?.trim() ||
@@ -230,15 +306,24 @@ export function DevolucaoDoPedidoCard({
     setConfirmandoCancelar(false);
     // A ficha pode reler com o vínculo já preso depois que a confirmação abriu:
     // o servidor recusaria, então nem chama.
-    if (enviando || !acoes.includes("cancelar")) return;
+    if (enviandoRef.current || enviando || !podeCancelar) return;
+    const acao = acaoAtualRef.current;
+    enviandoRef.current = true;
     setEnviando("cancelar");
     setErro(null);
-    const r = await onCancelar(atual.id);
-    setEnviando(null);
-    if (r.ok) {
-      setCodigo("");
-      toast.success("Devolução cancelada.");
-    } else setErro({ texto: r.erro });
+    try {
+      const r = await onCancelar(atual.id);
+      if (!montadoRef.current || acaoAtualRef.current !== acao) return;
+      if (r.ok) {
+        setCodigo("");
+        toast.success("Devolução cancelada.");
+      } else setErro({ texto: r.erro });
+    } finally {
+      if (montadoRef.current && acaoAtualRef.current === acao) {
+        enviandoRef.current = false;
+        setEnviando(null);
+      }
+    }
   }
 
   // Na etiqueta reversa o código de postagem JÁ É o rastreio: "Já postei"
@@ -259,7 +344,7 @@ export function DevolucaoDoPedidoCard({
   }, [recargaBloqueada]);
 
   async function informarEnvio() {
-    if (enviando) return;
+    if (enviandoRef.current || enviando) return;
     // Sem espaços (inclusive do meio): a RPC só aceita letras, números e hífen.
     const codigoFinal = codigoDaEtiqueta ?? normalizarCodigoDeRastreio(codigo);
     if (codigoFinal.length < 5) {
@@ -268,19 +353,28 @@ export function DevolucaoDoPedidoCard({
       });
       return;
     }
+    const acao = acaoAtualRef.current;
+    enviandoRef.current = true;
     setEnviando("envio");
     setErro(null);
-    const r = await onInformarEnvio(atual.id, codigoFinal);
-    setEnviando(null);
-    if (r.ok) {
-      setCodigo("");
-      // Nada avisa a loja por conta própria: ela vê a devolução "A caminho" na
-      // lista de Devoluções do painel. A frase não promete mais que isso.
-      toast.success(
-        "Pronto! Registramos o envio. A loja acompanha pela lista de Devoluções do painel.",
-      );
-    } else {
-      setErro({ texto: r.erro, statusNoEnvio: atual.status });
+    try {
+      const r = await onInformarEnvio(atual.id, codigoFinal);
+      if (!montadoRef.current || acaoAtualRef.current !== acao) return;
+      if (r.ok) {
+        setCodigo("");
+        // Nada avisa a loja por conta própria: ela vê a devolução "A caminho" na
+        // lista de Devoluções do painel. A frase não promete mais que isso.
+        toast.success(
+          "Pronto! Registramos o envio. A loja acompanha pela lista de Devoluções do painel.",
+        );
+      } else {
+        setErro({ texto: r.erro, statusNoEnvio: atual.status });
+      }
+    } finally {
+      if (montadoRef.current && acaoAtualRef.current === acao) {
+        enviandoRef.current = false;
+        setEnviando(null);
+      }
     }
   }
 
@@ -344,13 +438,22 @@ export function DevolucaoDoPedidoCard({
               className={cn(
                 "w-full truncate text-[10px] font-semibold",
                 etapa.estado === "pendente"
-                  ? "text-zinc-400"
+                  ? "text-zinc-500"
                   : etapa.estado === "negativa"
                     ? "text-red-700"
                     : "text-zinc-700",
               )}
             >
               {etapa.rotulo}
+            </span>
+            <span className="sr-only">
+              {etapa.estado === "feita"
+                ? "etapa concluída"
+                : etapa.estado === "atual"
+                  ? "etapa atual"
+                  : etapa.estado === "negativa"
+                    ? "etapa encerrada"
+                    : "etapa ainda não alcançada"}
             </span>
           </li>
         ))}
@@ -614,7 +717,7 @@ export function DevolucaoDoPedidoCard({
       )}
 
       <AlertDialog
-        open={confirmandoCancelar}
+        open={confirmandoCancelar && podeCancelar}
         onOpenChange={setConfirmandoCancelar}
       >
         <AlertDialogContent overlayClassName="z-[130]" className="z-[130]">
@@ -631,6 +734,7 @@ export function DevolucaoDoPedidoCard({
             </AlertDialogCancel>
             <AlertDialogAction
               className="min-h-11 bg-red-600 text-white hover:bg-red-700"
+              disabled={enviando !== null}
               onClick={() => void cancelar()}
             >
               Sim, cancelar

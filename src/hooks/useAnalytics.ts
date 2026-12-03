@@ -3,6 +3,10 @@ import { invalidarVisaoDoCrm } from "@/lib/cache-da-visao-do-crm";
 import { DataVault } from "@/lib/dataVault";
 import { geracaoDoCofre } from "@/lib/geracao-do-cofre";
 import {
+  INICIO_HISTORICO_CATEGORIAS,
+  fimDoDiaUtcCategorias,
+} from "@/lib/intervalo-categorias";
+import {
   PRAZO_DA_CONSULTA_DO_PAINEL_MS,
   aguardarComPrazo,
   erroDeConsultaSemResposta,
@@ -10,6 +14,8 @@ import {
 import { supabase } from "@/lib/supabase";
 import { ehTempoEsgotadoDoBanco } from "@/lib/tempo-esgotado-do-banco";
 import { useCallback, useEffect, useRef, useState } from "react";
+
+export { INICIO_HISTORICO_CATEGORIAS, fimDoDiaUtcCategorias };
 
 // A RPC `get_admin_analytics_v2` tem `p_limit_days DEFAULT 90`: chamada sem
 // argumento, ela devolve só 90 dias de `revenueHistory` — e o botão "Tudo"
@@ -200,6 +206,7 @@ export function clearAnalyticsCache() {
   invalidarVisaoDoCrm();
   cachedStats = null;
   cachedCategoryData = null;
+  cachedCategoryRange = null;
   lastStatsFetchTime = 0;
   lastCategoryFetchTime = 0;
 }
@@ -285,6 +292,7 @@ export function useAnalytics() {
   // a limpeza do cache atrasa a consulta sem haver outra mais nova, e o
   // carregando ficava ligado para sempre.
   const categoriasEmVoo = useRef(0);
+  const resumoEmVoo = useRef(0);
 
   useEffect(() => {
     // Load from DataVault if memory cache is empty
@@ -456,6 +464,7 @@ export function useAnalytics() {
         return cachedStats;
       }
 
+      resumoEmVoo.current++;
       try {
         setSummaryLoading(true);
         setError(null);
@@ -511,7 +520,8 @@ export function useAnalytics() {
         setError(mensagemParaLojista(err, "carregar o resumo do painel"));
         return null;
       } finally {
-        setSummaryLoading(false);
+        resumoEmVoo.current--;
+        if (resumoEmVoo.current === 0) setSummaryLoading(false);
       }
     },
     [isAdmin],

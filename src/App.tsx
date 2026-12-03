@@ -331,11 +331,6 @@ const NotificationsView = lazyWithPreload(() =>
     default: m.NotificationsView,
   })),
 );
-const OrderSuccessView = lazyWithPreload(() =>
-  import("@/views/customer/OrderSuccessView").then((m) => ({
-    default: m.OrderSuccessView,
-  })),
-);
 const ProfileView = lazyWithPreload(() =>
   import("@/views/customer/ProfileView").then((m) => ({
     default: m.ProfileView,
@@ -443,7 +438,6 @@ const VIEW_COMPONENTS = {
   login: AuthView,
   favorites: FavoritesView,
   notifications: NotificationsView,
-  "order-success": OrderSuccessView,
   orders: CartView,
   "order-details": OrderDetailsView,
   "recently-viewed": HomeView,
@@ -619,6 +613,38 @@ const ADMIN_TABS_SET = new Set([
   "admin-customers",
   "admin-settings",
 ]);
+
+const VIEWS_COM_ID_NA_URL = new Set<View>([
+  "product-detail",
+  "user-profile",
+  "order-details",
+  "admin-product-form",
+  "admin-coupon-form",
+  "admin-user-detail",
+  "admin-orders",
+  "admin-devolucoes",
+  "admin-push",
+  "address-form",
+]);
+
+const limparEstadoDoHistorico = (
+  state: unknown,
+  view: View,
+  id?: string | null,
+): Record<string, unknown> => {
+  const base: Record<string, unknown> =
+    state && typeof state === "object"
+      ? (state as Record<string, unknown>)
+      : {};
+  const {
+    modal: _modal,
+    folhaDePolitica: _folha,
+    isBase: _isBase,
+    id: _id,
+    ...resto
+  } = base;
+  return id ? { ...resto, view, id } : { ...resto, view };
+};
 
 const AppBadgeSynchronizer = React.memo(function AppBadgeSynchronizer() {
   const { cartCount } = useCartState();
@@ -975,9 +1001,11 @@ const AppContent = () => {
     if (pathname !== "/" && !/^\/home\/?$/i.test(pathname)) return;
     const state = globalThis.history.state;
     if ((state?.termoDaBuscaNaHome ?? "") !== searchQuery) {
-      globalThis.history.replaceState(
-        { ...state, termoDaBuscaNaHome: searchQuery },
-        "",
+      const novoEstado = { ...state, termoDaBuscaNaHome: searchQuery };
+      globalThis.history.replaceState(novoEstado, "");
+      estadoAtualDoHistoricoRef.current = limparEstadoDoHistorico(
+        novoEstado,
+        "home",
       );
     }
   }, [currentView, searchQuery]);
@@ -1101,10 +1129,33 @@ const AppContent = () => {
   const isTransitioningRef = useRef(false);
   const lastTransitionStartTimeRef = useRef(0);
   const latestTargetViewRef = useRef<{ view: View; id?: string } | null>(null);
+  const preloadSeqRef = useRef(0);
+  const estadoAtualDoHistoricoRef = useRef<Record<string, unknown> | null>(
+    null,
+  );
+  const descarteConsumidoRef = useRef<typeof pendingNavigation>(null);
   const activeTransitionRef = useRef<any>(null);
   const scrollPositionsRef = useRef<Record<string, number>>({});
   const loaderTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const safetyTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const cancelarPreloadPendente = useCallback(
+    (destinoAtual: { view: View; id?: string }) => {
+      preloadSeqRef.current += 1;
+      latestTargetViewRef.current = destinoAtual;
+      if (loaderTimeoutRef.current) {
+        clearTimeout(loaderTimeoutRef.current);
+        loaderTimeoutRef.current = null;
+      }
+      if (safetyTimeoutRef.current) {
+        clearTimeout(safetyTimeoutRef.current);
+        safetyTimeoutRef.current = null;
+      }
+      isTransitioningRef.current = false;
+      setIsRouteLoading(false);
+    },
+    [],
+  );
   const navigationDirectionRef = useRef<"forward" | "back" | "none">("forward");
   const swipeBackActiveRef = useRef(false);
   const [navigationDirection, setNavigationDirection] = useState<
@@ -1211,6 +1262,7 @@ const AppContent = () => {
         currentViewRef.current === view &&
         selectedProductIdRef.current === (id || null)
       ) {
+        cancelarPreloadPendente({ view, id });
         const scrollContainer = view.startsWith("admin")
           ? document.querySelector(".active-scroll-container")
           : mainRef.current;
@@ -1337,6 +1389,7 @@ const AppContent = () => {
 
       // Handle click on same active tab/view (Scroll to Top)
       if (!isReallyDifferent) {
+        cancelarPreloadPendente({ view: targetView, id });
         const scrollContainer = targetView.startsWith("admin")
           ? document.querySelector(".active-scroll-container")
           : mainRef.current;
@@ -1354,16 +1407,18 @@ const AppContent = () => {
       // produto, com a foto do card indo para a foto principal) o caminho
       // abaixo continua valendo.
       if (!isDifferentView && targetView === "admin-devolucoes") {
-        latestTargetViewRef.current = { view: targetView, id };
+        cancelarPreloadPendente({ view: targetView, id });
         setSelectedProductId(id || null);
         const path = id ? `/${targetView}?id=${id}` : `/${targetView}`;
         const currentPathAndSearch =
           globalThis.location.pathname + globalThis.location.search;
         if (currentPathAndSearch !== path) {
-          globalThis.history.pushState(
-            { view: targetView, id, from: currView },
-            "",
-            path,
+          const nextState = { view: targetView, id, from: currView };
+          globalThis.history.pushState(nextState, "", path);
+          estadoAtualDoHistoricoRef.current = limparEstadoDoHistorico(
+            nextState,
+            targetView,
+            id,
           );
         }
         return;
@@ -1394,21 +1449,22 @@ const AppContent = () => {
       const isTabToTabAdmin = isFromAdminTab && isToAdminTab;
 
       if (isCartOrdersTransition) {
+        cancelarPreloadPendente({ view: targetView, id });
         setSelectedProductId(id || null);
         setCurrentView(targetView);
         setBackOverride(null);
-        isTransitioningRef.current = false;
-        setIsRouteLoading(false);
 
         // Sync URL without full reload
         const path = targetView === "home" ? "/" : `/${targetView}`;
         const currentPathAndSearch =
           globalThis.location.pathname + globalThis.location.search;
         if (currentPathAndSearch !== path) {
-          globalThis.history.pushState(
-            { view: targetView, id, from: fromView },
-            "",
-            path,
+          const nextState = { view: targetView, id, from: fromView };
+          globalThis.history.pushState(nextState, "", path);
+          estadoAtualDoHistoricoRef.current = limparEstadoDoHistorico(
+            nextState,
+            targetView,
+            id,
           );
         }
         return;
@@ -1508,23 +1564,7 @@ const AppContent = () => {
         // Sync URL without full reload
         let path =
           targetView === "home" ? caminhoDaHomeRef.current() : `/${targetView}`;
-        if (
-          [
-            "product-detail",
-            "user-profile",
-            "order-details",
-            "admin-product-form",
-            "admin-coupon-form",
-            "admin-user-detail",
-            "admin-orders",
-            "admin-devolucoes",
-            "admin-push",
-            // Editar endereço: o id na URL é o que faz o link aberto em outra
-            // aba editar o endereço, em vez de abrir "Novo endereço".
-            "address-form",
-          ].includes(targetView) &&
-          id
-        ) {
+        if (VIEWS_COM_ID_NA_URL.has(targetView) && id) {
           path = `/${targetView}?id=${id}`;
         }
         if (targetView === "auth" && opts?.abrirRecuperacao) {
@@ -1596,9 +1636,21 @@ const AppContent = () => {
           } else {
             globalThis.history.pushState(state, "", path);
           }
+          estadoAtualDoHistoricoRef.current = limparEstadoDoHistorico(
+            state,
+            targetView,
+            id,
+          );
+        } else {
+          estadoAtualDoHistoricoRef.current = limparEstadoDoHistorico(
+            globalThis.history.state,
+            targetView,
+            id,
+          );
         }
       };
 
+      const seqDoPreload = ++preloadSeqRef.current;
       latestTargetViewRef.current = { view: targetView, id };
 
       if (isDifferentView) {
@@ -1637,6 +1689,7 @@ const AppContent = () => {
 
           Promise.all([prefetchPromise, preloadPromise])
             .then(() => {
+              if (preloadSeqRef.current !== seqDoPreload) return;
               if (safetyTimeoutRef.current) {
                 clearTimeout(safetyTimeoutRef.current);
                 safetyTimeoutRef.current = null;
@@ -1657,6 +1710,7 @@ const AppContent = () => {
               }
             })
             .catch((err) => {
+              if (preloadSeqRef.current !== seqDoPreload) return;
               if (safetyTimeoutRef.current) {
                 clearTimeout(safetyTimeoutRef.current);
                 safetyTimeoutRef.current = null;
@@ -1674,7 +1728,9 @@ const AppContent = () => {
               }
             })
             .finally(() => {
-              setIsRouteLoading(false);
+              if (preloadSeqRef.current === seqDoPreload) {
+                setIsRouteLoading(false);
+              }
             });
         }
       } else {
@@ -1687,6 +1743,7 @@ const AppContent = () => {
       prefetchViewPromise,
       saveCurrentScroll,
       cargaNoCheckout,
+      cancelarPreloadPendente,
     ],
   );
 
@@ -2602,8 +2659,37 @@ const AppContent = () => {
           selectedProductIdRef.current === finalSelectedProductId
         ) {
           // Já estamos no mesmo destino. Evitar transições e renderizações redundantes.
-          isTransitioningRef.current = false;
+          estadoAtualDoHistoricoRef.current = limparEstadoDoHistorico(
+            globalThis.history.state,
+            targetView,
+            finalSelectedProductId,
+          );
+          if (origem === "popstate") {
+            cancelarPreloadPendente({
+              view: targetView,
+              id: finalSelectedProductId ?? undefined,
+            });
+          } else {
+            isTransitioningRef.current = false;
+          }
           return;
+        }
+
+        if (origem === "popstate") {
+          preloadSeqRef.current += 1;
+          latestTargetViewRef.current = {
+            view: targetView,
+            id: finalSelectedProductId ?? undefined,
+          };
+          if (loaderTimeoutRef.current) {
+            clearTimeout(loaderTimeoutRef.current);
+            loaderTimeoutRef.current = null;
+          }
+          if (safetyTimeoutRef.current) {
+            clearTimeout(safetyTimeoutRef.current);
+            safetyTimeoutRef.current = null;
+          }
+          setIsRouteLoading(false);
         }
 
         if (origem === "popstate" && targetView === "search") {
@@ -2633,6 +2719,11 @@ const AppContent = () => {
           (currentViewRef.current === "orders" && targetView === "cart");
 
         if (isCartOrdersTransition) {
+          estadoAtualDoHistoricoRef.current = limparEstadoDoHistorico(
+            globalThis.history.state,
+            targetView,
+            nextSelectedProductId,
+          );
           setCurrentView(targetView);
           if (!isGoingBackToHomeFromProduct) {
             setSelectedProductId(nextSelectedProductId);
@@ -2728,17 +2819,50 @@ const AppContent = () => {
             caminhoDaHomeRef.current(),
           );
         }
+        estadoAtualDoHistoricoRef.current = limparEstadoDoHistorico(
+          globalThis.history.state,
+          targetView,
+          finalSelectedProductId,
+        );
       } else {
         isTransitioningRef.current = false;
         // Endereço que o app não conhece (/produto/abc, /product/<id>): a
         // tela já é a Home; o endereço passa a ser o dela também. replaceState
         // (nunca pushState) para não empilhar entrada no histórico.
+        const estadoHome = { view: "home" };
         globalThis.history.replaceState(
-          { view: "home" },
+          estadoHome,
           "",
           caminhoDaHomeRef.current() + globalThis.location.hash,
         );
+        estadoAtualDoHistoricoRef.current = limparEstadoDoHistorico(
+          estadoHome,
+          "home",
+        );
+        if (origem === "popstate") {
+          cancelarPreloadPendente({ view: "home" });
+        }
       }
+    };
+
+    const reporEntradaAtual = (view: View, id: string | null) => {
+      const idSeguro =
+        view === "home" || view === "favorites" || view === "search"
+          ? null
+          : id;
+      const path =
+        view === "home"
+          ? caminhoDaHomeRef.current()
+          : VIEWS_COM_ID_NA_URL.has(view) && idSeguro
+            ? `/${view}?id=${idSeguro}`
+            : `/${view}`;
+      const base =
+        estadoAtualDoHistoricoRef.current?.view === view
+          ? estadoAtualDoHistoricoRef.current
+          : null;
+      const estado = limparEstadoDoHistorico(base, view, idSeguro);
+      estadoAtualDoHistoricoRef.current = estado;
+      globalThis.history.pushState(estado, "", path);
     };
 
     syncWithUrl("efeito");
@@ -2766,28 +2890,9 @@ const AppContent = () => {
       } else {
         if (bloquearSaidaDoFormularioRef.current) {
           console.warn("[App] Popstate blocked by unsaved changes.");
-          const path =
-            currentViewRef.current === "home"
-              ? "/"
-              : [
-                    "product-detail",
-                    "user-profile",
-                    "order-details",
-                    "admin-product-form",
-                    "admin-coupon-form",
-                    "admin-user-detail",
-                    "admin-orders",
-                    "admin-devolucoes",
-                    "admin-push",
-                    "address-form",
-                  ].includes(currentViewRef.current) &&
-                  selectedProductIdRef.current
-                ? `/${currentViewRef.current}?id=${selectedProductIdRef.current}`
-                : `/${currentViewRef.current}`;
-          globalThis.history.pushState(
-            globalThis.history.state || { view: currentViewRef.current },
-            "",
-            path,
+          reporEntradaAtual(
+            currentViewRef.current,
+            selectedProductIdRef.current,
           );
 
           const targetState = e.state;
@@ -2810,27 +2915,9 @@ const AppContent = () => {
             "[App] Popstate blocked by transition lock. Reverting history to maintain sync.",
           );
           // Re-push the state to prevent URL getting out of sync with current locked view
-          const path =
-            currentView === "home"
-              ? caminhoDaHomeRef.current()
-              : [
-                    "product-detail",
-                    "user-profile",
-                    "order-details",
-                    "admin-product-form",
-                    "admin-coupon-form",
-                    "admin-user-detail",
-                    "admin-orders",
-                    "admin-devolucoes",
-                    "admin-push",
-                    "address-form",
-                  ].includes(currentView) && selectedProductId
-                ? `/${currentView}?id=${selectedProductId}`
-                : `/${currentView}`;
-          globalThis.history.pushState(
-            globalThis.history.state || { view: currentView },
-            "",
-            path,
+          reporEntradaAtual(
+            currentViewRef.current,
+            selectedProductIdRef.current,
           );
           return;
         }
@@ -2886,6 +2973,7 @@ const AppContent = () => {
     isTransitionSupported,
     selectedProductId,
     saveCurrentScroll,
+    cancelarPreloadPendente,
   ]);
 
   // A busca é limpa quando a cliente TROCA de tela (sair da Home/da busca para
@@ -3350,14 +3438,6 @@ const AppContent = () => {
               onNavigate: handleNavigate,
               onCategoryChange: handleCategoryChange,
             }}
-          />
-        );
-
-      case "order-success":
-        return (
-          <PreloadedOrLazy
-            component={OrderSuccessView}
-            props={{ onNavigate: handleNavigate }}
           />
         );
 
@@ -4084,41 +4164,36 @@ const AppContent = () => {
         </React.Suspense>
       )}
 
-      {!currentView.startsWith("admin") &&
-        currentView !== "order-success" &&
-        !isKeyboardOpen && (
-          <>
-            <React.Suspense fallback={null}>
-              <PushNotificationBanner
-                currentView={currentView}
-                isKeyboardOpen={isKeyboardOpen}
-                onVisibleChange={setConviteVisivel}
-              />
-            </React.Suspense>
-            {/* Fallback com a GEOMETRIA da barra (fixed bottom + 64px +
+      {!currentView.startsWith("admin") && !isKeyboardOpen && (
+        <>
+          <React.Suspense fallback={null}>
+            <PushNotificationBanner
+              currentView={currentView}
+              isKeyboardOpen={isKeyboardOpen}
+              onVisibleChange={setConviteVisivel}
+            />
+          </React.Suspense>
+          {/* Fallback com a GEOMETRIA da barra (fixed bottom + 64px +
                 safe-area + fundo, e as mesmas classes md: da barra real,
                 para o desktop não ver a faixa virar pílula): a barra é
                 fixed e não salta, mas sem reserva o toque no lugar do
                 carrinho cedia no card por baixo durante a janela do chunk
                 (achado b3 do laudo). As classes são cópia literal do
                 <nav> de BottomNav.tsx — se ele mudar, este fallback muda. */}
-            <React.Suspense
-              fallback={
-                <nav
-                  aria-label="Navegação principal"
-                  className="pb-safe fixed inset-x-0 bottom-0 z-[120] flex-shrink-0 border-t border-zinc-100 bg-white/95 shadow-sm backdrop-blur-xl md:bottom-6 md:left-1/2 md:right-auto md:w-full md:max-w-md md:-translate-x-1/2 md:rounded-2xl md:border md:border-zinc-200 md:shadow-md lg:hidden"
-                >
-                  <div className="h-[64px]" />
-                </nav>
-              }
-            >
-              <BottomNav
-                currentView={currentView}
-                onNavigate={handleNavigate}
-              />
-            </React.Suspense>
-          </>
-        )}
+          <React.Suspense
+            fallback={
+              <nav
+                aria-label="Navegação principal"
+                className="pb-safe fixed inset-x-0 bottom-0 z-[120] flex-shrink-0 border-t border-zinc-100 bg-white/95 shadow-sm backdrop-blur-xl md:bottom-6 md:left-1/2 md:right-auto md:w-full md:max-w-md md:-translate-x-1/2 md:rounded-2xl md:border md:border-zinc-200 md:shadow-md lg:hidden"
+              >
+                <div className="h-[64px]" />
+              </nav>
+            }
+          >
+            <BottomNav currentView={currentView} onNavigate={handleNavigate} />
+          </React.Suspense>
+        </>
+      )}
 
       <AlertDialog
         open={!!pendingNavigation}
@@ -4150,6 +4225,13 @@ const AppContent = () => {
             {!publicacaoDeProdutoEmAndamento && (
               <AlertDialogAction
                 onClick={() => {
+                  if (
+                    !pendingNavigation ||
+                    descarteConsumidoRef.current === pendingNavigation
+                  ) {
+                    return;
+                  }
+                  descarteConsumidoRef.current = pendingNavigation;
                   setIsAdminDirty(false);
                   // A tela que ela está deixando (a atual, que o aviso segurou)
                   // pode ficar montada por baixo: manda-a de volta ao salvo.
@@ -4177,16 +4259,13 @@ const AppContent = () => {
                   } else if (currentView === "admin-settings") {
                     descartarRascunhoDeTexto("politica-de-devolucao", user?.id);
                   }
-                  if (pendingNavigation?.viaPopstate) {
+                  bloquearSaidaDoFormularioRef.current = false;
+                  if (pendingNavigation.viaPopstate) {
                     // A guarda já empurrou a entrada do formulário por cima do
                     // destino em que o navegador pousou: um Voltar de verdade a
                     // consome e o `popstate` normal leva à tela (lida da URL).
-                    // O ref cai junto por garantia: o efeito do estado também o
-                    // derruba, mas se ainda não tiver rodado o popstate leria o
-                    // "sujo" velho e reabriria este mesmo aviso.
-                    bloquearSaidaDoFormularioRef.current = false;
                     globalThis.history.back();
-                  } else if (pendingNavigation) {
+                  } else {
                     handleNavigate(
                       pendingNavigation.view,
                       pendingNavigation.id,

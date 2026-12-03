@@ -66,7 +66,7 @@ vi.mock("@/lib/supabase", () => ({
         getPublicUrl: () => ({
           data: {
             publicUrl:
-              "https://loja.test/storage/v1/object/public/products/a_copia_x.jpg",
+              "https://loja.supabase.co/storage/v1/object/public/products/a_copia_x.jpg",
           },
         }),
       }),
@@ -77,7 +77,7 @@ vi.mock("@/lib/supabase", () => ({
 // @ts-expect-error flag interna do React.
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
-const FOTO = "https://loja.test/storage/v1/object/public/products/a.jpg";
+const FOTO = "https://loja.supabase.co/storage/v1/object/public/products/a.jpg";
 const PENDURADO = () => new Promise<never>(() => {});
 
 let api: ReturnType<typeof useProducts>;

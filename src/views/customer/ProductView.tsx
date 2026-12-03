@@ -152,18 +152,22 @@ export const ProductView = React.memo(function ProductView({
   const [cartStatus, setCartStatus] = useState<"idle" | "loading" | "success">(
     "idle",
   );
+  const cartStatusRef = useRef<"idle" | "loading" | "success">("idle");
   // Relógios do botão Adicionar (750 ms "Adicionando" -> "Adicionado", 1500 ms
-  // -> "Adicionar"). Ficam guardados para serem cancelados ao desmontar: sem
-  // isso, o relógio dispara com a tela já fechada (nos testes, depois do
-  // ambiente desmontado, e derrubava a rodada com "window is not defined").
+  // -> "Adicionar"). Ficam guardados para serem cancelados ao desmontar ou ao
+  // trocar o produto: sem isso, o relógio dispara com a tela já fechada ou
+  // em cima do novo produto.
   const cartStatusTimersRef = useRef(new Set<ReturnType<typeof setTimeout>>());
   useEffect(() => {
     const timers = cartStatusTimersRef.current;
+    cartStatusRef.current = "idle";
+    setCartStatus("idle");
     return () => {
       for (const id of timers) clearTimeout(id);
       timers.clear();
+      cartStatusRef.current = "idle";
     };
-  }, []);
+  }, [product.id]);
   // Plano B do "Compartilhar": se o menu do aparelho falha E a cópia também, o
   // link vai para um campo selecionável da própria página (como o código Pix).
   // No celular o Sonner some e a cápsula do topo só mostra descrição em texto,
@@ -922,11 +926,14 @@ export const ProductView = React.memo(function ProductView({
     product.freeShipping,
   );
 
-  const handleAddToCart = (e?: React.MouseEvent<HTMLButtonElement>) => {
-    if (isOutOfStock) return;
-    if (cartStatus !== "idle") {
+  const handleAddToCart = (
+    e?: React.MouseEvent<HTMLButtonElement>,
+  ): boolean => {
+    if (isOutOfStock) return false;
+    const statusAtual = cartStatusRef.current;
+    if (statusAtual !== "idle") {
       toast.info(
-        cartStatus === "success"
+        statusAtual === "success"
           ? "Adicionado ao carrinho"
           : "Adicionando ao carrinho",
         {
@@ -934,7 +941,7 @@ export const ProductView = React.memo(function ProductView({
             "Aguarde o botão voltar a Adicionar para incluir outra opção.",
         },
       );
-      return;
+      return false;
     }
 
     const missingVariations = Object.keys(variantGroups).filter(
@@ -967,7 +974,7 @@ export const ProductView = React.memo(function ProductView({
           ?.querySelector<HTMLButtonElement>("button:not(:disabled)")
           ?.focus();
       }
-      return;
+      return false;
     }
 
     // Produto de cadastro antigo com cor e tamanho separados: as DUAS
@@ -992,91 +999,102 @@ export const ProductView = React.memo(function ProductView({
       ) || undefined,
       variantNames,
     );
-    if (entrou === 0) return;
+    if (entrou === 0) return false;
 
+    cartStatusRef.current = "loading";
     setCartStatus("loading");
-
-    if (e?.currentTarget) {
-      triggerFlyingCartAnimation(e.currentTarget, imgSrc);
-    }
 
     const adicionadoTimerId = setTimeout(() => {
       cartStatusTimersRef.current.delete(adicionadoTimerId);
+      cartStatusRef.current = "success";
       setCartStatus("success");
       const idleTimerId = setTimeout(() => {
         cartStatusTimersRef.current.delete(idleTimerId);
+        cartStatusRef.current = "idle";
         setCartStatus("idle");
       }, 1500);
       cartStatusTimersRef.current.add(idleTimerId);
     }, 750);
     cartStatusTimersRef.current.add(adicionadoTimerId);
+
+    if (e?.currentTarget) {
+      triggerFlyingCartAnimation(e.currentTarget, imgSrc);
+    }
+    return true;
   };
 
   const urlDoProduto = `${globalThis.location?.origin || "https://ickous-marketplace.vercel.app"}/product-detail?id=${encodeURIComponent(product.id)}`;
+  const compartilhandoRef = useRef(false);
 
   const handleShare = async (e?: React.MouseEvent) => {
     e?.stopPropagation();
     e?.preventDefault();
-    // Tentativa nova = campo do plano B de uma falha anterior sai da página.
-    setLinkParaCopiar(null);
-    // O texto de compartilhar vem dos presets de Minha loja (mensagem pronta
-    // com [nome], [preco] e [link]); a regra de montagem é a MESMA da prévia
-    // que a lojista aprova (`montarMensagemDeCompartilhar`).
-    const {
-      texto: textoDoShare,
-      temLink: temMarcadorDeLink,
-      completa: textoParaCopiar,
-    } = montarMensagemDeCompartilhar(config.shareText, {
-      nome: product.name,
-      preco: reais(precoExibido),
-      link: urlDoProduto,
-    });
-    const shareData = {
-      title: product.name,
-      text: textoDoShare,
-      url: urlDoProduto,
-    };
+    if (compartilhandoRef.current) return;
+    compartilhandoRef.current = true;
+    try {
+      // Tentativa nova = campo do plano B de uma falha anterior sai da página.
+      setLinkParaCopiar(null);
+      // O texto de compartilhar vem dos presets de Minha loja (mensagem pronta
+      // com [nome], [preco] e [link]); a regra de montagem é a MESMA da prévia
+      // que a lojista aprova (`montarMensagemDeCompartilhar`).
+      const {
+        texto: textoDoShare,
+        temLink: temMarcadorDeLink,
+        completa: textoParaCopiar,
+      } = montarMensagemDeCompartilhar(config.shareText, {
+        nome: product.name,
+        preco: reais(precoExibido),
+        link: urlDoProduto,
+      });
+      const shareData = {
+        title: product.name,
+        text: textoDoShare,
+        url: urlDoProduto,
+      };
 
-    const copiarOLink = async () => {
-      try {
-        await navigator.clipboard.writeText(textoParaCopiar);
-        toast.success("Link copiado!", {
-          description:
-            "O link do produto foi copiado para a área de transferência.",
-        });
-      } catch {
-        setLinkParaCopiar({ url: shareData.url });
-        toast.error("Não consegui copiar", {
-          description:
-            "Seu navegador bloqueou a cópia. O link está no campo logo abaixo do nome do produto: toque nele e copie.",
-        });
-      }
-    };
-
-    if (navigator.share) {
-      try {
-        // O menu de compartilhar do celular (WhatsApp no Android, por
-        // exemplo) costuma juntar `text` e `url` numa mensagem só. Quando o
-        // modelo da lojista já trouxe [link], a URL está dentro do texto —
-        // mandá-la também no campo `url` a repetiria. Sem [link], o texto
-        // não tem URL e ela segue no campo `url`, uma vez só.
-        await navigator.share(
-          temMarcadorDeLink
-            ? { title: shareData.title, text: shareData.text }
-            : shareData,
-        );
-      } catch (err) {
-        // Cancelar a folha do aparelho (AbortError) é escolha da cliente:
-        // silêncio. Qualquer outra falha da folha cai na cópia do link, o
-        // mesmo caminho de quem não tem menu de compartilhar.
-        if ((err as { name?: string } | null)?.name === "AbortError") {
-          console.log("Share cancelled");
-          return;
+      const copiarOLink = async () => {
+        try {
+          await navigator.clipboard.writeText(textoParaCopiar);
+          toast.success("Link copiado!", {
+            description:
+              "O link do produto foi copiado para a área de transferência.",
+          });
+        } catch {
+          setLinkParaCopiar({ url: shareData.url });
+          toast.error("Não consegui copiar", {
+            description:
+              "Seu navegador bloqueou a cópia. O link está no campo logo abaixo do nome do produto: toque nele e copie.",
+          });
         }
+      };
+
+      if (navigator.share) {
+        try {
+          // O menu de compartilhar do celular (WhatsApp no Android, por
+          // exemplo) costuma juntar `text` e `url` numa mensagem só. Quando o
+          // modelo da lojista já trouxe [link], a URL está dentro do texto —
+          // mandá-la também no campo `url` a repetiria. Sem [link], o texto
+          // não tem URL e ela segue no campo `url`, uma vez só.
+          await navigator.share(
+            temMarcadorDeLink
+              ? { title: shareData.title, text: shareData.text }
+              : shareData,
+          );
+        } catch (err) {
+          // Cancelar a folha do aparelho (AbortError) é escolha da cliente:
+          // silêncio. Qualquer outra falha da folha cai na cópia do link, o
+          // mesmo caminho de quem não tem menu de compartilhar.
+          if ((err as { name?: string } | null)?.name === "AbortError") {
+            console.log("Share cancelled");
+            return;
+          }
+          await copiarOLink();
+        }
+      } else {
         await copiarOLink();
       }
-    } else {
-      await copiarOLink();
+    } finally {
+      compartilhandoRef.current = false;
     }
   };
 
@@ -2116,8 +2134,7 @@ export const ProductView = React.memo(function ProductView({
             disabled={isOutOfStock}
             aria-disabled={cartStatus !== "idle" || undefined}
             onClick={(e) => {
-              handleAddToCart(e);
-              if (variante) setFolhaAberta(false);
+              if (handleAddToCart(e)) setFolhaAberta(false);
             }}
             className={cn(
               "min-h-[52px] w-full rounded-full bg-primary px-4 py-3 text-sm font-bold text-primary-foreground disabled:opacity-40",

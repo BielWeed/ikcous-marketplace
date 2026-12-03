@@ -79,13 +79,16 @@ function AvisoDeFavoritosRetidos({
   onTentarAgora,
 }: Readonly<{ quantidade: number; onTentarAgora: () => Promise<void> }>) {
   const [tentando, setTentando] = useState(false);
+  const tentandoRef = useRef(false);
   if (quantidade <= 0) return null;
   const tentar = async () => {
-    if (tentando) return;
+    if (tentandoRef.current) return;
+    tentandoRef.current = true;
     setTentando(true);
     try {
       await onTentarAgora();
     } finally {
+      tentandoRef.current = false;
       setTentando(false);
     }
   };
@@ -123,13 +126,16 @@ function AvisoDeFavoritosIndisponiveis({
   onLimpar,
 }: Readonly<{ quantidade: number; onLimpar: () => Promise<void> }>) {
   const [limpando, setLimpando] = useState(false);
+  const limpandoRef = useRef(false);
   if (quantidade <= 0) return null;
   const limpar = async () => {
-    if (limpando) return;
+    if (limpandoRef.current) return;
+    limpandoRef.current = true;
     setLimpando(true);
     try {
       await onLimpar();
     } finally {
+      limpandoRef.current = false;
       setLimpando(false);
     }
   };
@@ -184,12 +190,15 @@ export const FavoritesView = React.memo(function FavoritesView({
     fetchProducts,
   } = useStore();
   const [tentandoCatalogo, setTentandoCatalogo] = useState(false);
+  const tentandoCatalogoRef = useRef(false);
   const tentarCatalogoDeNovo = async () => {
-    if (tentandoCatalogo) return;
+    if (tentandoCatalogoRef.current) return;
+    tentandoCatalogoRef.current = true;
     setTentandoCatalogo(true);
     try {
       await fetchProducts();
     } finally {
+      tentandoCatalogoRef.current = false;
       setTentandoCatalogo(false);
     }
   };

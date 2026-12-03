@@ -7,7 +7,13 @@ import {
   ReceiptText,
   X,
 } from "lucide-react";
-import { type ReactNode, useContext, useEffect, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
 import { LocalBufferedTextarea } from "@/components/admin/LocalBufferedInput";
 import { CampoDeEscolha } from "@/components/admin/primitivos/lista-de-escolha/CampoDeEscolha";
@@ -294,7 +300,7 @@ export function BaixarLancamentoFolha({
 
   const sujo =
     (recebimento ? data !== null : data !== hoje) || contaId !== contaInicial;
-  useEffect(() => {
+  useLayoutEffect(() => {
     aoMudarSujo(sujo);
   }, [sujo, aoMudarSujo]);
 
@@ -558,7 +564,10 @@ export function CancelarLancamentoDialogo({
         if (!aberto) aoPedirParaFechar();
       }}
     >
-      <AlertDialogContent className="z-[130] max-w-md rounded-3xl border border-admin-border bg-admin-raised p-5 text-white">
+      <AlertDialogContent
+        overlayClassName="z-[130]"
+        className="z-[130] max-w-md rounded-3xl border border-admin-border bg-admin-raised p-5 text-white"
+      >
         <div inert={descarte.perguntando} className="grid gap-4">
           <AlertDialogHeader>
             <AlertDialogTitle className="flex items-center gap-3 text-xl font-bold text-white">

@@ -148,12 +148,15 @@ export const AdminReviewsView = memo(function AdminReviewsView({
   const isOffline = useOnlineStatus();
   const { config, isLoaded: configLoaded, updateConfig } = useStore();
   const [isUpdatingConfig, setIsUpdatingConfig] = useState(false);
+  const configEmVooRef = useRef(false);
 
   const handleToggleReviews = async (checked: boolean) => {
+    if (configEmVooRef.current) return;
     if (isOffline) {
       toast.error("Você está offline");
       return;
     }
+    configEmVooRef.current = true;
     haptic.light();
     setIsUpdatingConfig(true);
     try {
@@ -173,6 +176,7 @@ export const AdminReviewsView = memo(function AdminReviewsView({
       console.error(err);
       toast.error("Erro ao atualizar a configuração");
     } finally {
+      configEmVooRef.current = false;
       setIsUpdatingConfig(false);
     }
   };
@@ -212,6 +216,18 @@ export const AdminReviewsView = memo(function AdminReviewsView({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [replyingTo, setReplyingTo] = useState<string | null>(null);
   const campoRespostaRef = useRef<HTMLTextAreaElement>(null);
+  const scrollRespostaTimerRef = useRef<number | null>(null);
+  const limparScrollRespostaTimer = useCallback(() => {
+    if (scrollRespostaTimerRef.current !== null) {
+      window.clearTimeout(scrollRespostaTimerRef.current);
+      scrollRespostaTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(
+    () => () => limparScrollRespostaTimer(),
+    [limparScrollRespostaTimer],
+  );
   const botoesResposta = useRef(new Map<string, HTMLButtonElement>());
   const botoesExcluir = useRef(new Map<string, HTMLButtonElement>());
   const tituloListaRef = useRef<HTMLHeadingElement>(null);
@@ -308,6 +324,7 @@ export const AdminReviewsView = memo(function AdminReviewsView({
 
   const fecharResposta = () => {
     if (envioDeRespostaRef.current) return;
+    limparScrollRespostaTimer();
     editorAtualRef.current = null;
     // Cancelar uma edição que não mudou nada não deixa rascunho velho para trás.
     const emEdicao = replyingTo;
@@ -362,6 +379,7 @@ export const AdminReviewsView = memo(function AdminReviewsView({
         setRascunhos((anteriores) => ({ ...anteriores, [id]: "" }));
         // Uma resposta tardia só fecha o editor que fez o envio.
         if (editorAtualRef.current === id) {
+          limparScrollRespostaTimer();
           editorAtualRef.current = null;
           setReplyingTo(null);
         }
@@ -555,13 +573,33 @@ export const AdminReviewsView = memo(function AdminReviewsView({
     ],
   );
 
+  const onReviewEventRef = useRef<() => void>(() => {});
+  useLayoutEffect(() => {
+    onReviewEventRef.current = () => {
+      void loadReviews(page, true);
+    };
+  }, [loadReviews, page]);
+
   useEffect(() => {
     if (!active) return;
     loadReviews(page, false);
+  }, [
+    page,
+    ratingFilter,
+    searchQuery,
+    statusFilter,
+    active,
+    loadReviews,
+    refreshTrigger,
+  ]);
 
+  // Assinatura de tempo real separada da paginação/filtros (mesmo padrão de
+  // AdminQAView): mudar página, busca ou filtro não derruba nem reabre o canal.
+  useEffect(() => {
+    if (!active) return;
     const unsubscribe = subscribeToReviews(
       () => {
-        loadReviews(page, true);
+        onReviewEventRef.current();
       },
       undefined,
       // Tela do painel: assina o próprio canal mesmo numa aba seguidora.
@@ -571,16 +609,7 @@ export const AdminReviewsView = memo(function AdminReviewsView({
     return () => {
       unsubscribe();
     };
-  }, [
-    page,
-    ratingFilter,
-    searchQuery,
-    statusFilter,
-    active,
-    loadReviews,
-    refreshTrigger,
-    subscribeToReviews,
-  ]);
+  }, [active, subscribeToReviews]);
 
   useRevalidarAoVoltar(
     active && !isOffline,
@@ -633,6 +662,7 @@ export const AdminReviewsView = memo(function AdminReviewsView({
         return restantes;
       });
       if (editorAtualRef.current === id) {
+        limparScrollRespostaTimer();
         editorAtualRef.current = null;
         setReplyingTo(null);
       }
@@ -640,7 +670,7 @@ export const AdminReviewsView = memo(function AdminReviewsView({
     window.addEventListener(EVENTO_AVALIACAO_EXCLUIDA, aoExcluir);
     return () =>
       window.removeEventListener(EVENTO_AVALIACAO_EXCLUIDA, aoExcluir);
-  }, []);
+  }, [limparScrollRespostaTimer]);
 
   // Comunicar estado dirty para o roteador global
   useEffect(() => {
@@ -665,6 +695,7 @@ export const AdminReviewsView = memo(function AdminReviewsView({
   // Reset helper modals when tab becomes inactive to prevent focus traps
   useEffect(() => {
     if (!active) {
+      limparScrollRespostaTimer();
       setShowHelpModal(false);
       setConfirmDeleteId(null);
       editorAtualRef.current = null;
@@ -674,7 +705,7 @@ export const AdminReviewsView = memo(function AdminReviewsView({
     return () => {
       onSetDirty?.(false);
     };
-  }, [active, onSetDirty]);
+  }, [active, onSetDirty, limparScrollRespostaTimer]);
 
   const totalPages = Math.ceil(totalReviews / pageSize);
 
@@ -945,10 +976,13 @@ export const AdminReviewsView = memo(function AdminReviewsView({
         onFocus={(e) => {
           // O teclado do celular se sobrepõe à página: traz o campo à vista.
           const campo = e.currentTarget;
-          window.setTimeout(
-            () => campo.scrollIntoView?.({ block: "center" }),
-            300,
-          );
+          limparScrollRespostaTimer();
+          scrollRespostaTimerRef.current = window.setTimeout(() => {
+            scrollRespostaTimerRef.current = null;
+            if (campo.isConnected) {
+              campo.scrollIntoView?.({ block: "center" });
+            }
+          }, 300);
         }}
         maxLength={TETO_DA_RESPOSTA_DA_LOJA}
         aria-label="Sua resposta"

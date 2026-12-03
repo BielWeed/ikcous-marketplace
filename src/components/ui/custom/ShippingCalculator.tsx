@@ -476,7 +476,7 @@ export function ShippingCalculator({
   const mensagemSemEntrega = temWhatsappDaLoja
     ? "Esta loja ainda não entrega neste CEP pelo site. Combine com a loja."
     : "Esta loja ainda não entrega neste CEP. Confira se o CEP está certo.";
-  const isOffline = useOnlineStatus();
+  const isOffline = useOnlineStatus({ passivo: true });
   // Contexto da loja da cotação (cache v2). Fora do StoreProvider (peça
   // montada sozinha) vale o contexto "sem config" — estável, o cache segue
   // servindo.
@@ -952,8 +952,16 @@ export function ShippingCalculator({
     if (assinaturaVistaRef.current === cartSignature) return;
     assinaturaVistaRef.current = cartSignature;
     const alvo = cepAdotadoRef.current;
-    if (!alvo || cart.length === 0) return;
+    if (!alvo) return;
+    if (cart.length === 0) {
+      invalidarCotacao();
+      return;
+    }
 
+    // Lacre síncrono: aposenta qualquer cotação em voo antes mesmo de apagar
+    // o cache e agendar o debounce — resposta antiga que chegar na janela de
+    // 700 ms não derruba o spinner nem sobrescreve o frete.
+    reqRef.current += 1;
     // Invalida CEDO (síncrono), não dentro do timer: o cache é indexado pelo
     // CEP e uma cotação que começasse na janela do debounce não pode achar o
     // preço da quantidade anterior.

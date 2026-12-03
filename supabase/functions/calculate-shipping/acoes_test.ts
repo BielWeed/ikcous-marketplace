@@ -845,3 +845,40 @@ Deno.test("save_credentials: provedor na lista _ligados SEM chave salva recebe c
     const q = await rodar(cotacao(), { banco })
     assertEquals(chamadasPara(q.chamadas, FRENET).length, 1)
 })
+
+// ── Hardening: redirect: 'manual' e 302 seguro (Frenet sem encaminhar 'token') ──
+
+Deno.test("hardening: list_services e cotação da Frenet enviam redirect 'manual' e tratam 302 como indisponível sem seguir nem vazar token", async () => {
+    const info302 = await rodar({ action: "list_services", provider: "frenet" }, {
+        rotas: {
+            frenetInfo: () =>
+                new Response(`redirect com ${TOKEN_FRENET}`, {
+                    status: 302,
+                    headers: { Location: "https://externo.invalid/roubar-token" },
+                }),
+        },
+    })
+    assertEquals(info302.chamadas.length, 1)
+    assertEquals(info302.chamadas[0].init.redirect, "manual")
+    assertEquals(cabecalho(info302.chamadas[0], "token"), TOKEN_FRENET)
+    assertEquals(info302.corpo.success, false)
+    assertEquals(info302.corpo.motivo, "indisponivel")
+    assert(semSegredo(info302.texto))
+
+    const bancoFrenet = bancoFalso({ credenciais: [LINHA_FRENET, linhaLigados(["frenet"])] })
+    const cot302 = await rodar(cotacao(), {
+        banco: bancoFrenet,
+        rotas: {
+            frenet: () =>
+                new Response("found", {
+                    status: 302,
+                    headers: { Location: "https://externo.invalid/roubar-token" },
+                }),
+        },
+    })
+    const chamadasFrenet = chamadasPara(cot302.chamadas, FRENET)
+    assertEquals(chamadasFrenet.length, 1)
+    assertEquals(chamadasFrenet[0].init.redirect, "manual")
+    assertEquals(cot302.resposta.status, 503)
+    assert(semSegredo(cot302.texto))
+})

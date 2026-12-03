@@ -409,8 +409,18 @@ export function AdminPdvView({
     chaveDaVendaRef.current = estado.chaveDeIdempotencia;
   }, [estado.chaveDeIdempotencia]);
 
+  // Trava síncrona de envio de venda (acoplada à chave da venda em voo):
+  // impede dois disparos simultâneos de `registrar_venda_presencial` no mesmo
+  // tick para a mesma venda (e bipes na mesma venda durante o envio), sem
+  // prender uma venda nova nem deixar o `finally` de um envio antigo soltar a
+  // trava de uma venda nova.
+  const registrandoVendaRef = useRef<string | null>(null);
+
   async function aoLerCodigo(leitura: Leitura): Promise<void> {
-    if (estado.enviando) {
+    if (
+      estado.enviando ||
+      registrandoVendaRef.current === chaveDaVendaRef.current
+    ) {
       // O cupom já foi copiado para o envio: a peça lida agora não entraria.
       toast.error("Aguarde: a venda está sendo registrada.");
       return;
@@ -428,6 +438,7 @@ export function AdminPdvView({
         deTeclado: leitura.deTeclado === true,
       });
     } catch (erro) {
+      if (chaveDaLeitura !== chaveDaVendaRef.current) return;
       console.error("Erro ao consultar código de barras no balcão:", erro);
       toast.error(fraseDaFalhaDoCodigo(erro));
     } finally {
@@ -748,6 +759,8 @@ export function AdminPdvView({
   // `git log --oneline | grep 'balcao nasce inteira'` (a tarefa é explícita
   // sobre isso).
   async function aoRegistrarVenda(): Promise<void> {
+    const chaveEnviada = estado.chaveDeIdempotencia;
+    if (registrandoVendaRef.current === chaveEnviada) return;
     // SEMPRE por NOME (todo parâmetro a partir do terceiro tem DEFAULT na
     // RPC) e `p_itens` com EXATAMENTE as três chaves que a RPC lê
     // (:302-304) — nunca preço nem nome, que vêm SEMPRE do banco (nunca da
@@ -769,6 +782,7 @@ export function AdminPdvView({
     // já tinha sido gravada, o servidor devolve `ja_existia` em vez de
     // debitar o estoque de novo. A resposta que chegar depois do prazo é
     // descartada por `aguardarComPrazo`.
+    registrandoVendaRef.current = chaveEnviada;
     const whatsapp =
       estado.cliente.tipo === "sem_cliente" ? null : estado.cliente.whatsapp;
     const desmarcar = marcarOperacaoSensivel("registro-de-venda-do-pdv");
@@ -804,7 +818,7 @@ export function AdminPdvView({
             // faz a segunda tentativa de uma venda que já foi gravada (rede
             // caindo na resposta, F5 no meio do envio) devolver `ja_existia:
             // true` em vez de debitar estoque duas vezes.
-            p_idempotency_key: estado.chaveDeIdempotencia,
+            p_idempotency_key: chaveEnviada,
           }),
         ),
         PRAZO_DO_REGISTRO_DA_VENDA_MS,
@@ -819,13 +833,19 @@ export function AdminPdvView({
         if (atualizacao) {
           despachar({
             tipo: "precos_atualizados",
-            chaveDeIdempotencia: estado.chaveDeIdempotencia,
+            chaveDeIdempotencia: chaveEnviada,
             itens: atualizacao.itens,
           });
         }
         // O nome na recusa não identifica produto e variação sem ambiguidade.
         // A releitura nunca altera as quantidades, só o teto de cada peça.
-        if (recusaDeEstoqueDaVenda(error)) await relerEstoquesDoCupom();
+        if (
+          recusaDeEstoqueDaVenda(error) &&
+          chaveEnviada === chaveDaVendaRef.current
+        ) {
+          await relerEstoquesDoCupom();
+        }
+        if (chaveEnviada !== chaveDaVendaRef.current) return;
         // A tradução continua só no fechamento.
         throw error;
       }
@@ -838,6 +858,7 @@ export function AdminPdvView({
       // mais seria mostrado como se valesse. A recusa leva `code` 22023 para a
       // tradução do fechamento mostrar a frase e oferecer "nova venda".
       if (resposta.ja_existia && pedido.status === "cancelled") {
+        if (chaveEnviada !== chaveDaVendaRef.current) return;
         throw {
           code: "22023",
           message:
@@ -845,45 +866,50 @@ export function AdminPdvView({
         };
       }
 
-      const rotulos = await rotulosDasPecasForaDaTela(resposta.items);
+      if (chaveEnviada === chaveDaVendaRef.current) {
+        const rotulos = await rotulosDasPecasForaDaTela(resposta.items);
 
-      const recibo: ReciboDaVendaRegistrada = {
-        orderId: pedido.id,
-        // Seis últimos caracteres, maiúsculos — mesma regra de
-        // `AdminOrdersView.tsx:2028`.
-        numero: pedido.id.slice(-6).toUpperCase(),
-        criadoEm: pedido.created_at,
-        total: pedido.total,
-        subtotal: pedido.subtotal,
-        desconto: pedido.discount,
-        pagamento: pedido.payment_method,
-        // B2 (fila do bastão 19/09): da RESPOSTA do banco, nunca da tela — ver
-        // `clienteDoRecibo` acima. O recibo mostra o cliente da venda que o
-        // banco gravou; um F5 ou uma troca de cliente por baixo do fechamento
-        // não reescreve a história.
-        cliente: clienteDoRecibo(pedido),
-        // PASSO 3(a) da tarefa, ao pé da letra: os itens saem de
-        // `resposta.items` (o BANCO), e só imagem/variação vêm do cupom da
-        // tela, por `product_id`+`variant_id` (ver `montarItensDoRecibo`
-        // acima). Usar `estado.itens` aqui é o achado BLOQUEIA da revisão: o
-        // cupom continua interativo por baixo do fechamento e pode ter mudado
-        // entre a tentativa que gravou e esta leitura da resposta.
-        itens: montarItensDoRecibo(resposta.items, rotulos),
-        jaExistia: resposta.ja_existia,
-      };
+        if (chaveEnviada === chaveDaVendaRef.current) {
+          const recibo: ReciboDaVendaRegistrada = {
+            orderId: pedido.id,
+            // Seis últimos caracteres, maiúsculos — mesma regra de
+            // `AdminOrdersView.tsx:2028`.
+            numero: pedido.id.slice(-6).toUpperCase(),
+            criadoEm: pedido.created_at,
+            total: pedido.total,
+            subtotal: pedido.subtotal,
+            desconto: pedido.discount,
+            pagamento: pedido.payment_method,
+            // B2 (fila do bastão 19/09): da RESPOSTA do banco, nunca da tela — ver
+            // `clienteDoRecibo` acima. O recibo mostra o cliente da venda que o
+            // banco gravou; um F5 ou uma troca de cliente por baixo do fechamento
+            // não reescreve a história.
+            cliente: clienteDoRecibo(pedido),
+            // PASSO 3(a) da tarefa, ao pé da letra: os itens saem de
+            // `resposta.items` (o BANCO), e só imagem/variação vêm do cupom da
+            // tela, por `product_id`+`variant_id` (ver `montarItensDoRecibo`
+            // acima). Usar `estado.itens` aqui é o achado BLOQUEIA da revisão: o
+            // cupom continua interativo por baixo do fechamento e pode ter mudado
+            // entre a tentativa que gravou e esta leitura da resposta.
+            itens: montarItensDoRecibo(resposta.items, rotulos),
+            jaExistia: resposta.ja_existia,
+          };
 
-      // (a) primeiro o recibo entra no estado — só DEPOIS disso o efeito de
-      // C3.1 apaga o rascunho (ele apaga quando vê `estado.recibo !== null`,
-      // não antes): se a montagem do recibo tivesse estourado ANTES deste
-      // despacho, o cupom continuaria intacto em disco.
-      despachar({ tipo: "venda_registrada", recibo });
+          // (a) primeiro o recibo entra no estado — só DEPOIS disso o efeito de
+          // C3.1 apaga o rascunho (ele apaga quando vê `estado.recibo !== null`,
+          // não antes): se a montagem do recibo tivesse estourado ANTES deste
+          // despacho, o cupom continuaria intacto em disco.
+          despachar({ tipo: "venda_registrada", recibo });
+        }
+      }
 
       // (c) o e-mail de confirmação, SEM `await` e com `.catch` que só
       // registra — a venda JÁ está gravada, uma falha de envio não pode
       // derrubar a tela do recibo (mesma forma e mesmo motivo de
       // `useOrders.ts:2988-3020`, `enviarComprovanteAoCliente`). A edge
-      // decide sozinha o caso "sem e-mail" (`comprovante.ts:280-289`) — por
-      // isso NENHUMA guarda aqui.
+      // decide sozinha o caso "sem e-mail" (`comprovante.ts:280-289`) e o
+      // banco reivindica o envio atomicamente (`reivindicar_email_de_confirmacao`)
+      // — por isso NENHUMA guarda por `ja_existia` aqui.
       //
       // NÃO chamamos `notify-new-order`: quem registrou a venda é o próprio
       // lojista — avisá-lo do que ele acabou de fazer é ruído, e a edge nem
@@ -906,7 +932,13 @@ export function AdminPdvView({
       } catch (err) {
         console.warn("send-order-confirmation: comprovante não saiu", err);
       }
+    } catch (erro) {
+      if (chaveEnviada !== chaveDaVendaRef.current) return;
+      throw erro;
     } finally {
+      if (registrandoVendaRef.current === chaveEnviada) {
+        registrandoVendaRef.current = null;
+      }
       desmarcar();
     }
   }

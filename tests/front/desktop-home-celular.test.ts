@@ -46,7 +46,10 @@ const BASE: Record<string, string> = {
     // 02/12/2026: entrou só o botão "Falar com a loja no WhatsApp" da vitrine
     // sem produto ("mx-auto mt-6 h-auto min-h-12 max-w-xs whitespace-normal
     // py-2 not-italic"); as 106 classes antigas seguem iguais e na mesma ordem.
-    "b155463c68700b00231aa7446806fa05d78cddb53104dd09963a44b5dd235fed",
+    // 02/12/2026 (#2398): entrou só a faixa de lista incompleta
+    // ("mx-3 mb-2 mt-3 sm:mx-4 lg:mx-0") e a linha da ordem por preço
+    // ("mb-2 text-xs text-zinc-600"); nenhuma classe antiga mudou.
+    "ec2c823ceb99ab188c27eb01449b30aa7ce1e64b8798ed94522fc0c9a4ce5566",
 };
 
 for (const [arquivo, esperado] of Object.entries(BASE)) {

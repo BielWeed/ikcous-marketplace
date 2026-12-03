@@ -23,18 +23,27 @@ on:
   issues:
     types: [opened]
 
+concurrency:
+  group: claude-draft-${{ github.event.issue.number || github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: false
+  queue: max
+
 jobs:
   claude-draft:
     if: >-
       contains(github.event.comment.body, '@claude-draft') ||
       contains(github.event.issue.body, '@claude-draft')
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
       pull-requests: write
       issues: write
       id-token: write
     steps:
+      # NÃO usar persist-credentials: false: no modo tag, a action
+      # claude-code-action roda git fetch no repo privado antes de chamar
+      # replaceCheckoutCredentials().
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 1

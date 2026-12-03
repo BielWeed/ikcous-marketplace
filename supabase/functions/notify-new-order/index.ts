@@ -142,7 +142,11 @@ export async function handler(req: Request, deps: NotifyNewOrderDeps = {}): Prom
   }
 
   try {
-    const { orderId } = await req.json().catch(() => ({}));
+    const raw = await req.json().catch(() => null);
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+      return json({ ok: false, erro: "orderId ausente ou fora do formato UUID" }, 400);
+    }
+    const { orderId } = raw as { orderId?: unknown };
 
     if (!pareceUuid(orderId)) {
       return json({ ok: false, erro: "orderId ausente ou fora do formato UUID" }, 400);

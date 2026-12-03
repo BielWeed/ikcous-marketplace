@@ -58,6 +58,14 @@ const AVISO_ALERTAS_NAO_CONFERIDOS = "Não foi possível conferir os alertas";
 const reais = (valor: number) =>
   valor.toLocaleString("pt-BR", { minimumFractionDigits: 2 });
 
+function pedidoEmCurso(
+  alvo: string | ReadonlySet<string> | null,
+  id: string,
+): boolean {
+  if (alvo === null) return false;
+  return typeof alvo === "string" ? alvo === id : alvo.has(id);
+}
+
 interface PedidoDaLista {
   id: string;
   total?: number | null;
@@ -97,9 +105,9 @@ interface AlertasCanceladosProps {
   /** Pede a varredura completa (p_dias null no servidor): o dropdown fecha
    * e a lista recarrega incluindo os antigos. */
   readonly onIncluirAntigos?: () => void;
-  readonly confirmandoRetornoId: string | null;
+  readonly confirmandoRetornoId: string | ReadonlySet<string> | null;
   readonly onConfirmarRetorno: (orderId: string) => void;
-  readonly estornandoId: string | null;
+  readonly estornandoId: string | ReadonlySet<string> | null;
   /** Rodada 4 (F2c): o "Já estornei" deste pedido está lendo o ledger de
    * novo antes de perguntar — o botão mostra "Conferindo…". */
   readonly conferindoEstornoId?: string | null;
@@ -517,6 +525,8 @@ export function AlertasCancelados({
                         type="button"
                         variant="outline"
                         onClick={(evento) => {
+                          if (pedidoEmCurso(confirmandoRetornoId, pedido.id))
+                            return;
                           origemDaPerguntaRef.current = evento.currentTarget;
                           setRetornoParaConfirmar({
                             id: pedido.id,
@@ -524,10 +534,13 @@ export function AlertasCancelados({
                           });
                           setPerguntaAberta(true);
                         }}
-                        disabled={confirmandoRetornoId === pedido.id}
-                        className="h-11 shrink-0 rounded-xl border-solid border-emerald-500/30 bg-emerald-500/10 px-4 text-[11px] font-black uppercase tracking-widest text-emerald-500 transition-all hover:bg-emerald-500 hover:text-black disabled:opacity-50"
+                        disabled={pedidoEmCurso(
+                          confirmandoRetornoId,
+                          pedido.id,
+                        )}
+                        className="h-11 shrink-0 rounded-xl border-solid border-emerald-500/30 bg-emerald-500/10 px-4 text-[11px] font-black uppercase tracking-widest text-emerald-300 transition-all hover:bg-emerald-500 hover:text-black disabled:opacity-50"
                       >
-                        {confirmandoRetornoId === pedido.id
+                        {pedidoEmCurso(confirmandoRetornoId, pedido.id)
                           ? "Confirmando..."
                           : "O produto voltou"}
                       </Button>
@@ -734,7 +747,7 @@ export function AlertasCancelados({
                           // B1c (revisão do front): enquanto confere, o botão
                           // NÃO usa `disabled` (tiraria o foco do teclado):
                           // aria-disabled + aria-busy, e o clique volta cedo.
-                          disabled={estornandoId === pedido.id}
+                          disabled={pedidoEmCurso(estornandoId, pedido.id)}
                           aria-disabled={
                             conferindoEstornoId === pedido.id ? true : undefined
                           }
@@ -742,14 +755,19 @@ export function AlertasCancelados({
                             conferindoEstornoId === pedido.id ? true : undefined
                           }
                           onClick={() => {
-                            if (conferindoEstornoId === pedido.id) return;
+                            if (
+                              conferindoEstornoId === pedido.id ||
+                              pedidoEmCurso(estornandoId, pedido.id)
+                            ) {
+                              return;
+                            }
                             onRegistrarEstorno(pedido);
                           }}
                           className="mt-2 flex items-center gap-1.5 rounded-lg border border-solid border-emerald-500/20 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] font-black uppercase tracking-widest text-emerald-400 transition-all hover:bg-emerald-500/20 active:scale-95 disabled:pointer-events-none disabled:opacity-40"
                         >
                           {conferindoEstornoId === pedido.id
                             ? "Conferindo…"
-                            : estornandoId === pedido.id
+                            : pedidoEmCurso(estornandoId, pedido.id)
                               ? "Registrando..."
                               : pedido.canal === "presencial" ||
                                   (pedido.paymentMethod !== undefined &&
@@ -799,10 +817,18 @@ export function AlertasCancelados({
               Voltar
             </AlertDialogCancel>
             <AlertDialogAction
+              disabled={
+                retornoParaConfirmar !== null &&
+                pedidoEmCurso(confirmandoRetornoId, retornoParaConfirmar.id)
+              }
               onClick={() => {
-                if (retornoParaConfirmar) {
-                  onConfirmarRetorno(retornoParaConfirmar.id);
+                if (
+                  !retornoParaConfirmar ||
+                  pedidoEmCurso(confirmandoRetornoId, retornoParaConfirmar.id)
+                ) {
+                  return;
                 }
+                onConfirmarRetorno(retornoParaConfirmar.id);
               }}
               className="h-11 rounded-xl border border-solid border-emerald-500/40 bg-emerald-500/10 px-4 text-sm font-semibold text-emerald-300 hover:bg-emerald-500/20"
             >

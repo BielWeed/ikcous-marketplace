@@ -245,6 +245,7 @@ import {
   ESTADO_DESCONHECIDO,
   ErroDaGestao,
   criarClienteGestao,
+  sanitizarRetryAfter,
 } from "./supabase-gestao.mjs";
 
 const require = createRequire(import.meta.url);
@@ -1884,8 +1885,10 @@ async function criarProjeto(pedido, d, marca) {
 
 /** O contrato de erro do instalador: "sql" SÓ para erro do próprio Postgres
  * (HTTP 400 com SQLSTATE no corpo: a transação do envelope voltou inteira).
- * Todo o resto (gateway, 401/403, 5xx, prazo, rede) é estado desconhecido. */
-function erroParaOInstalador(e) {
+ * Todo o resto (gateway, 401/403, 5xx, prazo, rede) é estado desconhecido.
+ * Status HTTP inteiro (100–599) e `retryAfter` sanitizado são preservados no
+ * erro de transporte para o backoff de HTTP 429 do instalador. */
+export function erroParaOInstalador(e) {
   const msg =
     e instanceof ErroDaGestao || e instanceof ErroDoComando
       ? e.message
@@ -1896,15 +1899,32 @@ function erroParaOInstalador(e) {
     e.status === 400 &&
     typeof e.sqlstate === "string"
   ) {
-    return Object.assign(new Error(msg), { tipo: "sql", codigo: e.sqlstate });
+    return Object.assign(new Error(msg), {
+      tipo: "sql",
+      codigo: e.sqlstate,
+      status: e.status,
+    });
   }
-  return Object.assign(new Error(msg), {
+  const extra = {
     tipo: "transporte",
     codigo: typeof e?.codigo === "string" ? e.codigo : undefined,
-  });
+  };
+  if (
+    typeof e?.status === "number" &&
+    Number.isInteger(e.status) &&
+    e.status >= 100 &&
+    e.status <= 599
+  ) {
+    extra.status = e.status;
+  }
+  const retryAfter = sanitizarRetryAfter(e?.retryAfter);
+  if (retryAfter !== null) {
+    extra.retryAfter = retryAfter;
+  }
+  return Object.assign(new Error(msg), extra);
 }
 
-function clienteDoInstalador(gestao, ref) {
+export function clienteDoInstalador(gestao, ref) {
   return {
     async consultar(sql) {
       try {
@@ -2662,9 +2682,15 @@ const NAO_REPETIR_A_DONA =
 
 async function passoCriarDona(pedido, d) {
   const { slug } = pedido;
-  const pre = await preDoDono(d, slug, "", "criar-dona");
-  if (pre.r) return pre.r;
   const { gestao } = contexto(pedido, d);
+  const pre = await preDoDono(
+    d,
+    slug,
+    "",
+    "criar-dona",
+    lerOBancoDoPasso(gestao),
+  );
+  if (pre.r) return pre.r;
   const jaCriadaAntes =
     (await d.estado.ler(slug))?.passos?.["criar-dona"]?.veredito === SIM;
   const r = await criarDona({
@@ -3133,10 +3159,107 @@ function porQueEProtegida(d, slug, ref, passo = "definir-dono") {
   return null;
 }
 
-/** As condições ANTES de qualquer rede: loja aberta pelo nova-loja (estado
- * local com projeto e banco SIM) e que não é IKCOUS/Savy. Devolve
- * { ref } ou { r: resultado }. */
-async function preDoDono(d, slug, prefixo = "", passo = "definir-dono") {
+/** O que o ensaio (sem --aplicar, sem rede) diz quando o banco SIM do
+ * caderninho falta e a prova virá do próprio banco. */
+const NOTA_DA_PROVA_DO_BANCO =
+  "O estado local não tem banco SIM, mas a loja já está no cadastro da frota com este mesmo projeto: com --aplicar, a prova de que o banco está instalado (marca de instalação concluída e registro de migrations não vazio) seria lida do banco, só leitura.";
+
+/** O caderninho (estado local, só no PC do dono) não tem o `banco` SIM. A loja
+ * que JÁ está em lojas.json com o MESMO projeto prova o banco pelo próprio
+ * banco: a marca de instalação concluída (só este instalador a escreve) e o
+ * registro de migrations não vazio, lidos SÓ-LEITURA pelo mesmo acesso da org
+ * que o passo usa (`lerBanco`; null = ensaio, sem rede). Toda dúvida recusa:
+ *   - loja fora do cadastro, ou cadastro ilegível: a regra de antes (exige o
+ *     caderninho), sem rede;
+ *   - o projeto do caderninho não é o que o cadastro registra para esta loja:
+ *     NÃO, sem rede (estado adulterado não vira dona de outro projeto);
+ *   - loja protegida (IKCOUS/Savy/legado, ou projeto de outra loja): NÃO, sem
+ *     rede;
+ *   - banco que não responde, ou responde fora do formato: INCERTO;
+ *   - banco sem instalação concluída: NÃO.
+ * Devolve { nota } (ensaio), {} (provado) ou { r }. A prova NÃO vira SIM no
+ * caderninho: os outros passos seguem exigindo o deles. */
+async function provaDoBancoPeloCadastro(
+  d,
+  slug,
+  ref,
+  prefixo,
+  passo,
+  lerBanco,
+) {
+  const rodeBanco = {
+    r: resultado(
+      NAO,
+      `${prefixo}rode banco --aplicar até dar SIM antes do ${passo}. Nada foi lido.`,
+    ),
+  };
+  let lojas;
+  try {
+    lojas = d.lojasBrutas()?.lojas;
+  } catch {
+    return rodeBanco;
+  }
+  if (
+    lojas === null ||
+    typeof lojas !== "object" ||
+    Array.isArray(lojas) ||
+    !Object.hasOwn(lojas, slug)
+  )
+    return rodeBanco;
+  const doCadastro = Reflect.get(lojas, slug)?.ref;
+  if (doCadastro !== ref) {
+    return {
+      r: resultado(
+        NAO,
+        `${prefixo}o projeto do estado local de ${slug} (${textoSeguro(ref, 40)}) não é o que o cadastro da frota (lojas.json) registra para esta loja (${textoSeguro(doCadastro, 40)}): sem o banco SIM do estado local, só aceito a prova do banco do MESMO projeto do cadastro. Nada foi lido.`,
+      ),
+    };
+  }
+  // a loja protegida/legada/de outra loja nunca chega à leitura do banco (a
+  // guarda A8 do executarPasso já barra antes; aqui de novo porque a leitura
+  // do banco não pode depender de quem chama)
+  let protegida;
+  try {
+    protegida = porQueEProtegida(d, slug, ref, passo);
+  } catch (erro) {
+    return { r: resultado(INCERTO, `${prefixo}${porque(erro)}`) };
+  }
+  if (protegida) return { r: resultado(NAO, `${prefixo}${protegida}`) };
+  if (typeof lerBanco !== "function") return { nota: NOTA_DA_PROVA_DO_BANCO };
+  let banco;
+  try {
+    banco = await lerBanco(ref);
+  } catch (erro) {
+    return {
+      r: resultado(
+        INCERTO,
+        `${prefixo}o estado local não tem banco SIM e não consegui ler o banco do projeto ${ref} para provar a instalação (${String(erro?.message ?? erro).slice(0, 200)}): sem a prova não digo SIM. Nada foi gravado.`,
+      ),
+    };
+  }
+  if (!instalacaoDePe(banco)) {
+    return {
+      r: resultado(
+        NAO,
+        `${prefixo}o estado local não tem banco SIM e o banco do projeto ${ref} não mostra a instalação concluída (marca concluída, tabelas em public e ledger com versões): rode banco --aplicar até dar SIM antes do ${passo}. Nada foi gravado.`,
+      ),
+    };
+  }
+  return {};
+}
+
+/** As condições ANTES de qualquer escrita: loja aberta pelo nova-loja (estado
+ * local com projeto e banco SIM, ou o banco provado pelo cadastro, ver acima)
+ * e que não é IKCOUS/Savy. Devolve { ref } (com { nota } no ensaio) ou
+ * { r: resultado }. `lerBanco(ref)` lê o estado do banco, só leitura, pelo
+ * acesso do passo; sem ele (ensaio) não há rede. */
+async function preDoDono(
+  d,
+  slug,
+  prefixo = "",
+  passo = "definir-dono",
+  lerBanco = null,
+) {
   const e = await d.estado.ler(slug);
   const cp = e?.passos?.["criar-projeto"];
   if (cp?.veredito !== SIM || !cp.ref) {
@@ -3147,13 +3270,18 @@ async function preDoDono(d, slug, prefixo = "", passo = "definir-dono") {
       ),
     };
   }
+  let nota;
   if (e?.passos?.banco?.veredito !== SIM) {
-    return {
-      r: resultado(
-        NAO,
-        `${prefixo}rode banco --aplicar até dar SIM antes do ${passo}. Nada foi lido.`,
-      ),
-    };
+    const prova = await provaDoBancoPeloCadastro(
+      d,
+      slug,
+      cp.ref,
+      prefixo,
+      passo,
+      lerBanco,
+    );
+    if (prova.r) return { r: prova.r };
+    nota = prova.nota;
   }
   let protegida;
   try {
@@ -3162,15 +3290,27 @@ async function preDoDono(d, slug, prefixo = "", passo = "definir-dono") {
     return { r: resultado(INCERTO, `${prefixo}${porque(erro)}`) };
   }
   if (protegida) return { r: resultado(NAO, `${prefixo}${protegida}`) };
-  return { ref: cp.ref };
+  return nota ? { ref: cp.ref, nota } : { ref: cp.ref };
 }
+
+/** A leitura do estado do banco para a prova do preDoDono: as mesmas três
+ * consultas do instalador (lerEstado), só-leitura, pela gestão do PASSO (uma
+ * renovação do acesso só). */
+const lerOBancoDoPasso = (gestao) => async (ref) =>
+  await lerEstado(clienteDoInstalador(somenteLeitura(gestao), ref));
 
 async function passoDefinirDono(pedido, d) {
   const { slug } = pedido;
-  const pre = await preDoDono(d, slug);
+  const { gestao } = contexto(pedido, d);
+  const pre = await preDoDono(
+    d,
+    slug,
+    "",
+    "definir-dono",
+    lerOBancoDoPasso(gestao),
+  );
   if (pre.r) return pre.r;
   const { ref } = pre;
-  const { gestao } = contexto(pedido, d);
   const fechar = (r) => fecharPasso(d, slug, "definir-dono", r, REPETIR_O_DONO);
 
   let lido;
@@ -3644,9 +3784,15 @@ async function fecharATroca(d, slug, r) {
 
 /** Depois do e-mail: a leitura, a dupla confirmação, a escrita e a
  * releitura. Antes da escrita nada vai ao estado; depois dela, sempre. */
-async function trocarADona(pedido, d, ref, email, sqlLeitura) {
+async function trocarADona(
+  pedido,
+  d,
+  ref,
+  email,
+  sqlLeitura,
+  gestao = contexto(pedido, d).gestao,
+) {
   const { slug } = pedido;
-  const { gestao } = contexto(pedido, d);
   const nadaEscrito = "nada foi escrito e a dona NÃO foi trocada";
 
   let decisao;
@@ -3786,7 +3932,14 @@ async function trocarADona(pedido, d, ref, email, sqlLeitura) {
 
 async function passoTrocarDono(pedido, d) {
   const { slug } = pedido;
-  const pre = await preDoDono(d, slug, "", "trocar-dono");
+  const { gestao } = contexto(pedido, d);
+  const pre = await preDoDono(
+    d,
+    slug,
+    "",
+    "trocar-dono",
+    lerOBancoDoPasso(gestao),
+  );
   if (pre.r) return pre.r;
   // o e-mail só existe nesta variável e nos textos SQL (nunca no estado,
   // no cofre, na saída nem na mensagem; o que sai é mascararEmail)
@@ -3805,7 +3958,7 @@ async function passoTrocarDono(pedido, d) {
   }
   let r;
   try {
-    r = await trocarADona(pedido, d, pre.ref, email, sqlLeitura);
+    r = await trocarADona(pedido, d, pre.ref, email, sqlLeitura, gestao);
   } catch (erro) {
     r = resultadoDoErro(erro);
   }
@@ -4598,7 +4751,7 @@ async function ensaio(pedido, d) {
     if (pre.r) return pre.r;
     return resultado(
       INCERTO,
-      `${ENSAIO} exigiria um terminal interativo, pediria o e-mail da dona DUAS vezes pela entrada (divergente = NÃO) e leria (só leitura) se o projeto ${pre.ref} já tem conta com esse e-mail (se tiver, PARA sem alterar nada); depois leria a chave de serviço da loja pela autorização da org (só na memória), criaria a conta JÁ CONFIRMADA no Auth da loja com uma senha provisória forte, conferiria por releitura e mostraria a senha UMA vez, só na tela, dentro do texto pronto do WhatsApp (nunca na saída, no estado nem em log).`,
+      `${ENSAIO} exigiria um terminal interativo, pediria o e-mail da dona DUAS vezes pela entrada (divergente = NÃO) e leria (só leitura) se o projeto ${pre.ref} já tem conta com esse e-mail (se tiver, PARA sem alterar nada); depois leria a chave de serviço da loja pela autorização da org (só na memória), criaria a conta JÁ CONFIRMADA no Auth da loja com uma senha provisória forte, conferiria por releitura e mostraria a senha UMA vez, só na tela, dentro do texto pronto do WhatsApp (nunca na saída, no estado nem em log).${pre.nota ? ` ${pre.nota}` : ""}`,
     );
   }
   if (passo === "primeira-admin") {
@@ -4639,7 +4792,7 @@ async function ensaio(pedido, d) {
     if (pre.r) return pre.r;
     return resultado(
       INCERTO,
-      `${ENSAIO} leria (só leitura) o dono e as administradoras do projeto ${pre.ref}; sem dono e com UMA administradora (nas duas fontes do cargo, e-mail confirmado), mandaria UMA transação: BEGIN; SET LOCAL ROLE postgres; travas; as guardas de novo; INSERT em dono_da_loja com o id lido no banco (nenhum e-mail); conferência pela 88c; COMMIT. Dono igual = SIM sem gravar; qualquer outro caso = NÃO.`,
+      `${ENSAIO} leria (só leitura) o dono e as administradoras do projeto ${pre.ref}; sem dono e com UMA administradora (nas duas fontes do cargo, e-mail confirmado), mandaria UMA transação: BEGIN; SET LOCAL ROLE postgres; travas; as guardas de novo; INSERT em dono_da_loja com o id lido no banco (nenhum e-mail); conferência pela 88c; COMMIT. Dono igual = SIM sem gravar; qualquer outro caso = NÃO.${pre.nota ? ` ${pre.nota}` : ""}`,
     );
   }
   if (passo === "trocar-dono") {
@@ -4649,7 +4802,7 @@ async function ensaio(pedido, d) {
     if (pre.r) return pre.r;
     return resultado(
       INCERTO,
-      `${ENSAIO} pediria o e-mail da nova dona pela entrada e leria (só leitura, pelo acesso da org central) a dona de hoje e a conta desse e-mail no projeto ${pre.ref}; só com a troca possível (dona cadastrada; a nova admin nas duas fontes do cargo, com e-mail confirmado e conta ativa) pediria a dupla confirmação — o nome da loja e as 2 primeiras letras do e-mail da dona de HOJE, conferidas no banco sem ler o e-mail — e só com ela certa mandaria UMA transação (as guardas de novo, com IKT06; DELETE+INSERT em dono_da_loja; conferência pela 88c; COMMIT) e releria. Confirmação errada = NÃO sem escrever.`,
+      `${ENSAIO} pediria o e-mail da nova dona pela entrada e leria (só leitura, pelo acesso da org central) a dona de hoje e a conta desse e-mail no projeto ${pre.ref}; só com a troca possível (dona cadastrada; a nova admin nas duas fontes do cargo, com e-mail confirmado e conta ativa) pediria a dupla confirmação — o nome da loja e as 2 primeiras letras do e-mail da dona de HOJE, conferidas no banco sem ler o e-mail — e só com ela certa mandaria UMA transação (as guardas de novo, com IKT06; DELETE+INSERT em dono_da_loja; conferência pela 88c; COMMIT) e releria. Confirmação errada = NÃO sem escrever.${pre.nota ? ` ${pre.nota}` : ""}`,
     );
   }
   // conferir
@@ -4689,7 +4842,6 @@ function completar(deps) {
   d.dormir ??= (ms) => new Promise((ok) => setTimeout(ok, ms));
   d.aleatorio ??= randomBytes;
   d.saida ??= { out: console.log, err: console.error };
-  d.lerEntrada ??= lerLinhaDaEntrada;
   // com o SHA (o passo banco, lote 573): as migrations DO COMMIT aprovado;
   // sem ele (o ensaio e o conferir, só leitura): as da pasta
   d.arquivos ??= (sha) =>
@@ -4742,6 +4894,7 @@ export async function executarPasso(pedidoRecebido, deps = {}) {
   let pedido = pedidoRecebido;
   let r;
   let d;
+  const leitor = deps.lerEntrada === undefined ? criarLeitorDeLinhas() : null;
   try {
     if (passo === "autorizar") {
       // o passo da ORG: sem --loja; o estado e a trava são os da chave da org
@@ -4790,7 +4943,9 @@ export async function executarPasso(pedidoRecebido, deps = {}) {
       r = resultado(NAO, recusaDoLegado(pedido.slug, passo));
     }
     if (!r) {
-      d = completar(deps);
+      d = completar(
+        leitor ? { ...deps, lerEntrada: (p) => leitor.ler(p) } : deps,
+      );
       // A8: o estado local apontando o projeto de OUTRA loja para qualquer
       // passo que escreve, antes de rede, entrada, cofre e estado
       if (PASSOS_QUE_ESCREVEM.includes(passo)) {
@@ -4819,6 +4974,8 @@ export async function executarPasso(pedidoRecebido, deps = {}) {
     }
   } catch (e) {
     r = resultadoDoErro(e);
+  } finally {
+    leitor?.fechar();
   }
   const saida = d?.saida ?? deps.saida ?? { out: console.log };
   saida.out(`[${passo}] ${r.veredito}: ${r.mensagem}`);
@@ -4921,22 +5078,45 @@ export function lerArgumentos(argv) {
   return a;
 }
 
-/** Uma linha não vazia da entrada padrão (colada ou por pipe). A pergunta vai
- * para stderr; a linha lida nunca é ecoada pelo comando. */
-async function lerLinhaDaEntrada(pergunta) {
-  process.stderr.write(pergunta);
-  const rl = readline.createInterface({
-    input: process.stdin,
-    terminal: false,
-  });
-  try {
-    for await (const linha of rl) {
-      if (linha.trim() !== "") return linha;
+/** Fábrica preguiçosa de leitura de linhas da entrada padrão (colada ou por
+ * pipe). Mantém um único readline/iterador por execução para não perder linhas
+ * já recebidas no mesmo chunk, e fecha/desreferencia o stream em `fechar()`. A
+ * pergunta vai para `eco` (stderr); a linha lida nunca é ecoada. */
+export function criarLeitorDeLinhas(
+  entrada = process.stdin,
+  eco = process.stderr,
+) {
+  let rl = null;
+  let iter = null;
+  async function ler(pergunta) {
+    if (pergunta) eco?.write?.(pergunta);
+    if (rl === null) {
+      entrada.ref?.();
+      rl = readline.createInterface({
+        input: entrada,
+        terminal: false,
+      });
+      iter = rl[Symbol.asyncIterator]();
+    }
+    for (
+      let proximo = await iter.next();
+      !proximo.done;
+      proximo = await iter.next()
+    ) {
+      if (String(proximo.value).trim() !== "") return proximo.value;
     }
     return "";
-  } finally {
-    rl.close();
   }
+  function fechar() {
+    if (rl !== null) {
+      rl.close();
+      entrada.pause?.();
+      entrada.unref?.();
+      rl = null;
+      iter = null;
+    }
+  }
+  return { ler, fechar };
 }
 
 const CODIGO_DE_SAIDA = Object.freeze({ [SIM]: 0, [NAO]: 1, [INCERTO]: 2 });

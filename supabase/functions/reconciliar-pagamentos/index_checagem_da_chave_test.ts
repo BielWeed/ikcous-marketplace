@@ -96,6 +96,9 @@ async function rodar(banco: ReturnType<typeof bancoDaChecagem>, r: Rodada = {}) 
       },
       vendedorId: "123456",
       ...(r.agora ? { agora: r.agora } : {}),
+      // 02/12/2026: a varredura horária (só no minuto UTC 0 a 9) também pergunta ao MP; estes testes contam as
+      // chamadas ("a única chamada ao MP é GET /users/me"). A varredura é coberta em index_varredura_do_mp_test.ts.
+      varredura: { desligada: true },
       checagemDaChave: {
         pausaEntreAsDuasMs: 0,
         tempoLimiteDaChamadaMs: 50,

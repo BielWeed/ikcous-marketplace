@@ -118,10 +118,13 @@ export function AdminLoginView({
   const [error, setError] = useState("");
   const { login } = useAuth();
   const [isLoading, setIsLoading] = useState(false);
+  const envioEmCurso = useRef(false);
   const camposEditados = useRef({ email: false, senha: false });
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (envioEmCurso.current) return;
+    envioEmCurso.current = true;
     setError("");
     setIsLoading(true);
     const editado = { email: false, senha: false };
@@ -163,6 +166,7 @@ export function AdminLoginView({
       setError(MENSAGEM_ERRO_LOGIN_GENERICA_LOJISTA);
       console.error(err);
     } finally {
+      envioEmCurso.current = false;
       setIsLoading(false);
     }
   };

@@ -118,6 +118,51 @@ const INTERVALO_DE_RECARGA_MS = 15_000;
 // uuids (~3,7 KB) cabem com folga em qualquer proxy.
 const IDS_POR_CONSULTA = 100;
 
+// Limite de concorrência para lotes de `order_refunds` e conferência de dúvida
+// (`pedido_reembolsos_e_saldo`): sem teto, uma lista cheia disparava dezenas de
+// RPCs simultâneas para o servidor.
+const CONCORRENCIA_RPC_DUVIDA = 5;
+
+async function mapearComLimite<T, R>(
+  itens: readonly T[],
+  limite: number,
+  fn: (item: T) => PromiseLike<R>,
+  deveContinuar: () => boolean = () => true,
+): Promise<R[]> {
+  if (itens.length === 0 || !deveContinuar()) return [];
+  const porIndice = new Map<number, R>();
+  const entradas = itens.entries();
+  const trabalhadores = Math.min(
+    Math.max(1, Number.isFinite(limite) ? Math.trunc(limite) : 1),
+    itens.length,
+  );
+  let abortado = false;
+  const continuar = () => !abortado && deveContinuar();
+
+  const trabalhar = async () => {
+    while (continuar()) {
+      const proximo = entradas.next();
+      if (proximo.done) return;
+      const [indice, item] = proximo.value;
+      try {
+        const resultado = await fn(item);
+        if (!continuar()) return;
+        porIndice.set(indice, resultado);
+      } catch (erro) {
+        abortado = true;
+        throw erro;
+      }
+    }
+  };
+
+  await Promise.all(Array.from({ length: trabalhadores }, trabalhar));
+  const ordenados: R[] = [];
+  for (let i = 0; i < itens.length; i++) {
+    if (porIndice.has(i)) ordenados.push(porIndice.get(i) as R);
+  }
+  return ordenados;
+}
+
 // Dinheiro sempre em CENTAVOS inteiros antes de somar (mesma régua de
 // `useEstornosDoPedido`): `0.1 + 0.2` em ponto flutuante não é `0.3`.
 const paraCentavos = (valor: number) => Math.round(valor * 100);
@@ -253,7 +298,9 @@ async function marcarEmDuvida(
   linhas: readonly LinhaDoLedger[],
   cobertos: ReadonlySet<string>,
   porPedido: Map<string, CentavosDoPedido>,
+  deveContinuar: () => boolean = () => true,
 ): Promise<void> {
+  if (!deveContinuar()) return;
   const aConferir = new Map<string, LinhaDoLedger[]>();
   for (const linha of linhas) {
     if (!cobertos.has(linha.order_id) || linha.status === "solicitado") {
@@ -265,12 +312,16 @@ async function marcarEmDuvida(
     }
     aConferir.set(linha.order_id, parados);
   }
-  const vereditos = await Promise.all(
-    [...aConferir].map(async ([orderId, parados]) => ({
+  const vereditos = await mapearComLimite(
+    [...aConferir],
+    CONCORRENCIA_RPC_DUVIDA,
+    async ([orderId, parados]) => ({
       orderId,
       emDuvida: await pedidoEmDuvida(orderId, parados),
-    })),
+    }),
+    deveContinuar,
   );
+  if (!deveContinuar()) return;
   for (const { orderId, emDuvida } of vereditos) {
     if (!emDuvida) continue;
     porPedido.set(orderId, {
@@ -283,28 +334,38 @@ async function marcarEmDuvida(
 /** Lê o ledger dos pedidos; `null` = a leitura falhou (erro ou exceção). */
 async function lerLedger(
   ids: readonly string[],
+  deveContinuar: () => boolean = () => true,
 ): Promise<Map<string, CentavosDoPedido> | null> {
   try {
+    if (!deveContinuar()) return null;
     const lotes: string[][] = [];
     for (let i = 0; i < ids.length; i += IDS_POR_CONSULTA) {
       lotes.push(ids.slice(i, i + IDS_POR_CONSULTA));
     }
-    const respostas = await Promise.all(
-      lotes.map((lote) =>
-        supabase
+    let loteComErro = false;
+    const respostas = await mapearComLimite(
+      lotes,
+      CONCORRENCIA_RPC_DUVIDA,
+      async (lote) => {
+        const resposta = await supabase
           .from("order_refunds")
           .select("id, order_id, amount, status, solicitado_por, tentativas")
           .in("order_id", lote)
-          .in("status", [...ESTADOS_LIDOS]),
-      ),
+          .in("status", [...ESTADOS_LIDOS]);
+        if (resposta.error) loteComErro = true;
+        return resposta;
+      },
+      () => !loteComErro && deveContinuar(),
     );
+    if (!deveContinuar() || loteComErro) return null;
     if (respostas.some((resposta) => resposta.error)) return null;
     const linhas = respostas.flatMap(
       (resposta) => (resposta.data ?? []) as LinhaDoLedger[],
     );
     const cobertos = new Set(ids);
     const porPedido = somarLinhas(linhas, cobertos);
-    await marcarEmDuvida(linhas, cobertos, porPedido);
+    await marcarEmDuvida(linhas, cobertos, porPedido, deveContinuar);
+    if (!deveContinuar()) return null;
     return porPedido;
   } catch {
     return null;
@@ -392,13 +453,19 @@ export function useEstornosEmCursoDosPedidos(
       if (!forcar && emVooRef.current?.chave === chave) return;
       const voo = ++vooRef.current;
       emVooRef.current = { chave, voo };
+      let expirou = false;
+      const deveContinuar = () =>
+        ativoRef.current && voo === vooRef.current && !expirou;
       try {
         const ids = [
           ...new Set(chaves.map((c) => c.slice(0, c.lastIndexOf(":")))),
         ];
         const porPedido = await comPrazo(
-          lerLedger(ids),
+          lerLedger(ids, deveContinuar),
           PRAZO_DA_CONSULTA_DO_PAINEL_MS,
+          () => {
+            expirou = true;
+          },
         ).catch(() => null);
         if (!ativoRef.current || voo !== vooRef.current) return;
         const nova: Leitura = { chaves: new Set(chaves), porPedido };
@@ -417,6 +484,7 @@ export function useEstornosEmCursoDosPedidos(
     void carregar(true);
     return () => {
       ativoRef.current = false;
+      vooRef.current += 1;
     };
   }, [carregar]);
 

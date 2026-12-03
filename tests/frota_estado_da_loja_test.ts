@@ -1113,19 +1113,26 @@ Deno.test("prontidaoDaLoja {partes:['banco']}: o banco sai IGUAL ao padrão, sem
       nome,
     );
     assert(padrao.lidasDeFunctions.listarFuncoes > 0, nome);
-    const { funcoes, problemas, partes, ...banco } = soBanco.pront;
+    const { funcoes, problemas, falhasDeLeitura, partes, ...banco } =
+      soBanco.pront;
     const {
       funcoes: fPadrao,
       problemas: pPadrao,
+      falhasDeLeitura: flPadrao,
       ...bancoPadrao
     } = padrao.pront;
     assertEquals(banco, bancoPadrao, nome);
     assertEquals(partes, ["banco"], nome);
     assertEquals(funcoes, [], nome);
-    // os problemas do banco são os mesmos, na mesma ordem; só os de functions somem
+    // os problemas e falhas de leitura do banco são os mesmos, na mesma ordem; só os de functions somem
     assertEquals(
       problemas,
       pPadrao.filter((p) => !p.startsWith("functions não listadas")),
+      nome,
+    );
+    assertEquals(
+      falhasDeLeitura,
+      flPadrao.filter((p) => !p.startsWith("functions não listadas")),
       nome,
     );
     assert(fPadrao.length > 0 || pPadrao.length > problemas.length, nome);
@@ -1601,6 +1608,61 @@ Deno.test("depois de mudar, gravação FALHA (recusada pela Vercel ou sem a cota
     assertStringIncludes(erros, LOJA);
     assert(!erros.startsWith("OK"), erros);
   }
+});
+
+// Caça de mutação (02/12/2026): passar `indeterminados: []` a `gravarReserva` não derrubava teste. O caso que SÓ essa trava pega: um
+// endereço da loja com o BANCO fora do ar (o porteiro responde 503 "banco-indisponivel", sem ref). A conferência do ar
+// (`lojasDoInventario`) o põe de lado sem recusar; o `classificarEndereco` o chama de indeterminado — e gravar agora tiraria esse
+// endereço da reserva calado, justo quando a caderneta pode estar caindo.
+const DOM3 = "loja-do-banco-fora.exemplo.test";
+const sondaBancoFora = (dominio) => {
+  const a = {
+    status: 503,
+    caderneta: "hit",
+    porteiro: "banco-indisponivel",
+    estado: null,
+    refPorteiro: null,
+    refs: [],
+    titulo: null,
+  };
+  return {
+    dominio,
+    ficha: { ...a, estavel: true },
+    chavePublica: null,
+    amostras: [a, a, a],
+  };
+};
+
+Deno.test("depois de mudar, um OUTRO endereço com o banco fora do ar (indeterminado): NÃO regrava, sai 1, diz qual endereço e nada é gravado", async () => {
+  const dub = reservaDuble({
+    inventario: inventarioDa([
+      sondaFora(DOM, REF),
+      sondaAtiva(DOM2, REF2),
+      sondaBancoFora(DOM3),
+    ]),
+  });
+  const r = await executar(mudar(), dMudar(dub));
+  assertEquals(r.codigo, 1, r.erros.join("\n"));
+  const erros = r.erros.join("\n");
+  assertStringIncludes(erros, "NÃO foi regravada");
+  assertStringIncludes(erros, DOM3);
+  assertStringIncludes(erros, "indeterminado");
+  assertEquals(r.saida, [cmdMudar()]);
+  assertEquals(
+    dub.reg.patches,
+    [],
+    "nada é gravado com um endereço indeterminado",
+  );
+  assert(!erros.startsWith("OK"), erros);
+});
+
+Deno.test("CONTROLE do indeterminado: o mesmo ar SEM o endereço de banco fora regrava normalmente", async () => {
+  const dub = reservaDuble({
+    inventario: inventarioDa([sondaFora(DOM, REF), sondaAtiva(DOM2, REF2)]),
+  });
+  const r = await executar(mudar(), dMudar(dub));
+  assertEquals(r.codigo, 0, r.erros.join("\n"));
+  assertEquals(dub.reg.patches.length, 1);
 });
 
 Deno.test("depois de mudar, a reserva atual NÃO lida (sem login na Vercel, por exemplo): sai 1, sem gravar, com o comando", async () => {

@@ -158,14 +158,23 @@ export function ReembolsoDaDevolucao({
     refund_id !== null;
 
   const [linha, setLinha] = useState<LinhaDoSaldo | null>(null);
-  const [erro, setErro] = useState(false);
+  const [erroRefundId, setErroRefundId] = useState<string | null>(null);
   const [emVoo, setEmVoo] = useState(false);
   const [escolhaPara, setEscolhaPara] = useState<string | null>(null);
+  const montadoRef = useRef(true);
   const emVooRef = useRef(false);
   const rodadaRef = useRef(0);
 
+  useEffect(() => {
+    montadoRef.current = true;
+    return () => {
+      montadoRef.current = false;
+      rodadaRef.current += 1;
+    };
+  }, []);
+
   const carregar = useCallback(async () => {
-    if (!ativo) return;
+    if (!ativo || !montadoRef.current) return;
     const rodada = ++rodadaRef.current;
     let desta: LinhaDoSaldo | null = null;
     try {
@@ -186,15 +195,25 @@ export function ReembolsoDaDevolucao({
     } catch {
       // Sem leitura: erro honesto abaixo.
     }
-    if (rodada !== rodadaRef.current) return;
+    if (!montadoRef.current || rodada !== rodadaRef.current) return;
     setLinha(desta);
-    setErro(desta === null);
+    setErroRefundId(desta === null ? refund_id : null);
   }, [ativo, order_id, refund_id]);
 
   // Relê sempre que a ficha relê (objeto `detalhe` novo).
   useEffect(() => {
+    if (!ativo) {
+      rodadaRef.current += 1;
+      setLinha(null);
+      setErroRefundId(null);
+      setEscolhaPara(null);
+      return;
+    }
     void carregar();
-  }, [carregar, detalhe]);
+    return () => {
+      rodadaRef.current += 1;
+    };
+  }, [ativo, carregar, detalhe]);
 
   if (!ativo) return null;
 
@@ -218,13 +237,15 @@ export function ReembolsoDaDevolucao({
       return false;
     } finally {
       emVooRef.current = false;
-      setEmVoo(false);
-      // A ficha relê, e o `detalhe` novo relê este bloco.
-      aoMudar();
+      if (montadoRef.current) {
+        setEmVoo(false);
+        // A ficha relê, e o `detalhe` novo relê este bloco.
+        aoMudar();
+      }
     }
   }
 
-  if (erro) {
+  if (erroRefundId === refund_id) {
     return (
       <p role="alert" className="text-xs font-bold text-zinc-300">
         Não consegui ler o reembolso desta devolução. Toque em atualizar, no
@@ -233,12 +254,14 @@ export function ReembolsoDaDevolucao({
     );
   }
 
+  // Nunca exibe botões de um `refund_id` anterior enquanto lê o atual.
+  const linhaAtual = linha && linha.id === refund_id ? linha : null;
   // Ainda lendo, ou dinheiro já confirmado: nada a decidir aqui.
-  if (!linha || linha.status === "concluido") return null;
+  if (!linhaAtual || linhaAtual.status === "concluido") return null;
 
-  const valor = formatarReais(linha.amount);
+  const valor = formatarReais(linhaAtual.amount);
   const { podeRepetir, confirmando, porForaAposEspera, jaPorFora, reservada } =
-    acoesDaLinha(linha);
+    acoesDaLinha(linhaAtual);
 
   const tentarDeNovo = () =>
     globalThis.confirm(
@@ -251,7 +274,7 @@ export function ReembolsoDaDevolucao({
             body: {
               acao: "reemitir",
               devolucao_id: id,
-              refund_esperado: linha.id,
+              refund_esperado: linhaAtual.id,
             },
           }),
         ),
@@ -284,7 +307,7 @@ export function ReembolsoDaDevolucao({
         Promise.resolve(
           supabase.rpc(RPC_DO_REEMBOLSO_R1.porForaDaDevolucao, {
             p_devolucao_id: id,
-            p_refund_esperado: linha.id,
+            p_refund_esperado: linhaAtual.id,
             p_origem_saida: origem,
           }),
         ),
@@ -319,7 +342,7 @@ export function ReembolsoDaDevolucao({
           chamarRpcDoR1(
             supabase,
             RPC_DO_REEMBOLSO_R1.porForaAposEsperaDaDevolucao,
-            parametrosPorForaAposEspera.devolucao(id, linha.id),
+            parametrosPorForaAposEspera.devolucao(id, linhaAtual.id),
           ),
         ),
         PRAZO_DAS_ACOES_DO_PEDIDO_MS,
@@ -333,7 +356,7 @@ export function ReembolsoDaDevolucao({
         return false;
       }
       // Linha ainda viva no MP: o servidor passa a mantê-la reservada.
-      const reserva = linhaViva(linha.status)
+      const reserva = linhaViva(linhaAtual.status)
         ? ` O app mantém ${textoReservado(valor)}`
         : "";
       toast.warning(
@@ -371,7 +394,7 @@ export function ReembolsoDaDevolucao({
           <button
             type="button"
             disabled={emVoo}
-            onClick={() => setEscolhaPara(linha.id)}
+            onClick={() => setEscolhaPara(linhaAtual.id)}
             className={BOTAO_SECUNDARIO}
           >
             Já devolvi por fora
@@ -388,15 +411,19 @@ export function ReembolsoDaDevolucao({
           {BOTAO_POR_FORA_APOS_ESPERA}
         </button>
       )}
-      {podeRepetir && linha.id === refund_id && escolhaPara === linha.id && (
-        <FolhaDaOrigemDoReembolso
-          valor={linha.amount}
-          pedidoId={order_id}
-          cliente={detalhe.pedido?.customer_name}
-          onFechar={() => setEscolhaPara(null)}
-          onEscolher={porFora}
-        />
-      )}
+      {podeRepetir &&
+        linhaAtual.id === refund_id &&
+        escolhaPara === linhaAtual.id && (
+          <FolhaDaOrigemDoReembolso
+            valor={linhaAtual.amount}
+            pedidoId={order_id}
+            cliente={detalhe.pedido?.customer_name}
+            onFechar={() => {
+              if (montadoRef.current) setEscolhaPara(null);
+            }}
+            onEscolher={porFora}
+          />
+        )}
     </section>
   );
 }

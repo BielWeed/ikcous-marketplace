@@ -350,7 +350,11 @@ export function useDevolucaoCliente(
         } catch {
           // A releitura também não respondeu: continua incerto.
         }
-        if (solicitacaoIncertaRef.current?.orderId !== orderId) {
+        if (
+          ativoRef.current &&
+          orderIdRef.current === orderId &&
+          solicitacaoIncertaRef.current?.orderId !== orderId
+        ) {
           solicitacaoIncertaRef.current = { orderId, idsAnteriores };
         }
         void carregar();
@@ -433,7 +437,11 @@ export function useDevolucaoCliente(
         return { ok: true, valor: resultado };
       } catch (e) {
         if (e instanceof PrazoEsgotado) {
-          if (solicitacaoIncertaRef.current?.orderId !== orderId) {
+          if (
+            ativoRef.current &&
+            orderIdRef.current === orderId &&
+            solicitacaoIncertaRef.current?.orderId !== orderId
+          ) {
             solicitacaoIncertaRef.current = { orderId, idsAnteriores };
           }
           void carregar();
@@ -488,6 +496,9 @@ export function useDevolucaoCliente(
           redimensionarImagem(arquivo).then(arquivoJpegSemExif),
           PRAZO_DA_GRAVACAO_MS,
         );
+        if (!ativoRef.current || orderIdRef.current !== orderId) {
+          return { ok: false, erro: ERRO_GENERICO };
+        }
         if (pronto.size > TAMANHO_MAXIMO_DA_FOTO) {
           return {
             ok: false,
@@ -516,6 +527,10 @@ export function useDevolucaoCliente(
             ok: false,
             erro: mensagemDoErro(error, "Não foi possível enviar a foto."),
           };
+        }
+        if (!ativoRef.current || orderIdRef.current !== orderId) {
+          void descartarFotos([caminho]);
+          return { ok: false, erro: ERRO_GENERICO };
         }
         return { ok: true, valor: caminho };
       } catch (e) {
@@ -546,6 +561,10 @@ export function useDevolucaoCliente(
           },
         );
         if (error) {
+          if (ehFalhaDeRede(error)) {
+            void carregar();
+            return { ok: false, erro: SEM_RESPOSTA };
+          }
           // O servidor recusou: o cartão na tela provavelmente está velho
           // (a loja já mudou o status). Relê para ele se corrigir sozinho.
           await carregar();
@@ -556,7 +575,7 @@ export function useDevolucaoCliente(
           ? { ok: true, valor: undefined }
           : { ok: false, erro: ERRO_GENERICO };
       } catch (e) {
-        if (e instanceof PrazoEsgotado) {
+        if (e instanceof PrazoEsgotado || ehFalhaDeRede(e)) {
           void carregar();
           return { ok: false, erro: SEM_RESPOSTA };
         }
@@ -586,6 +605,10 @@ export function useDevolucaoCliente(
           },
         );
         if (error) {
+          if (ehFalhaDeRede(error)) {
+            void carregar();
+            return { ok: false, erro: SEM_RESPOSTA };
+          }
           // O servidor recusou: o cartão na tela provavelmente está velho
           // (a loja já mudou o status). Relê para ele se corrigir sozinho.
           await carregar();
@@ -596,7 +619,7 @@ export function useDevolucaoCliente(
           ? { ok: true, valor: undefined }
           : { ok: false, erro: ERRO_GENERICO };
       } catch (e) {
-        if (e instanceof PrazoEsgotado) {
+        if (e instanceof PrazoEsgotado || ehFalhaDeRede(e)) {
           void carregar();
           return { ok: false, erro: SEM_RESPOSTA };
         }

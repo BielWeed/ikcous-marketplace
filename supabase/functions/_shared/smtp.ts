@@ -68,6 +68,10 @@ const CODIGOS_ESTENDIDOS = new Set(["5.7.8", "5.7.9", "5.7.14", "5.4.5"]);
  * `classificarFalhaDeEnvio` transforma numa causa que a lojista entende.
  */
 export class ErroDeEnvio extends Error {
+  codigo: string | null;
+  respostaSmtp: number | null;
+  codigoEstendido: string | null;
+
   constructor(e) {
     super(`SMTP: envio recusado (${e?.code ?? "sem codigo"})`);
     this.codigo = typeof e?.code === "string" ? e.code : null;
@@ -125,7 +129,7 @@ async function abrirTransporte({ usuario, senha }, deps, opcoesDoPrazo?) {
   });
 }
 
-async function enviarPor(credencial, { para, assunto, html, texto }, deps) {
+async function executarNoTransporte(credencial, deps, acao) {
   let socket;
   let relogio;
   let transporter;
@@ -136,7 +140,8 @@ async function enviarPor(credencial, { para, assunto, html, texto }, deps) {
     if (ms === 0) throw erroDePrazo();
     return ms;
   };
-  // Opt-in do hook: pedidos existentes mantêm seus timeouts e sua reserva.
+  // Opt-in de prazo: sem `prazoFinalMs`, `createTransport` recebe só as chaves
+  // base (host, port, secure, auth), preservando os testes existentes.
   const opcoesDoPrazo = prazo === undefined ? undefined : () => ({
     connectionTimeout: restante(),
     greetingTimeout: restante(),
@@ -164,15 +169,9 @@ async function enviarPor(credencial, { para, assunto, html, texto }, deps) {
     },
   });
   try {
-    // Reconfere o prazo DEPOIS do import tardio: nunca inicia envio atrasado.
+    // Reconfere o prazo DEPOIS do import tardio: nunca inicia operação atrasada.
     transporter = await abrirTransporte(credencial, deps, opcoesDoPrazo);
-    await transporter.sendMail({
-      from: credencial.usuario,
-      to: para,
-      subject: assunto,
-      html,
-      ...(texto === undefined ? {} : { text: texto }),
-    });
+    await acao(transporter);
   } catch (e) {
     // Reembrulha: o erro do nodemailer carrega o objeto de configuracao, e com
     // ele a senha, para o log de quem chamar.
@@ -182,6 +181,18 @@ async function enviarPor(credencial, { para, assunto, html, texto }, deps) {
     socket?.destroy();
     transporter?.close?.();
   }
+}
+
+async function enviarPor(credencial, { para, assunto, html, texto }, deps) {
+  await executarNoTransporte(credencial, deps, (transporter) =>
+    transporter.sendMail({
+      from: credencial.usuario,
+      to: para,
+      subject: assunto,
+      html,
+      ...(texto === undefined ? {} : { text: texto }),
+    })
+  );
 }
 
 /** Saude do envio: melhor esforco, nunca lanca e nunca atrasa o envio por erro dela. */
@@ -248,12 +259,7 @@ export async function enviarEmail(
  */
 export async function verificarRemetente(remetente, deps?): Promise<void> {
   conferirRemetente(remetente);
-  const transporter = await abrirTransporte(remetente, deps);
-  try {
-    await transporter.verify();
-  } catch (e) {
-    throw new ErroDeEnvio(e);
-  } finally {
-    transporter.close?.();
-  }
+  await executarNoTransporte(remetente, deps, (transporter) =>
+    transporter.verify()
+  );
 }

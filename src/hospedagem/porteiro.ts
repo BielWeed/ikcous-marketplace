@@ -25,6 +25,7 @@ import { readPublicStoreIdentity } from "../lib/publicStoreIdentity";
 import { assertPublicSupabaseKey } from "../lib/publicSupabaseKey";
 import type { PublicStoreIdentity } from "../lib/storeIdentity";
 import { identityRevision } from "../lib/storeIdentity";
+import { cabecalhosPostgrest } from "./cabecalhosPostgrest";
 import type { Cartaz } from "./cartaz";
 import {
   escolherBannerDoTopo,
@@ -293,10 +294,12 @@ export type ResultadoCaderneta =
 /**
  * Injeta a chamada real à RPC `resolver_loja` (T5) — nunca fetch direto
  * dentro deste arquivo, para o teste de unidade não precisar de rede.
- * Convenção de chamada (rodada B, decisão da hub): `apikey`/`Authorization`
- * levam a chave PÚBLICA do projeto da PRINCIPAL (`frotaApikey` — é o que o
- * PostgREST exige para sequer alcançar a RPC); o segredo (`frotaChave`)
- * viaja SÓ no corpo JSON, por `POST` — nunca em cabeçalho nem em URL.
+ * Convenção de chamada (rodada B, decisão da hub): `apikey` (e
+ * `Authorization: Bearer` só quando for `anon-jwt` legado, via
+ * `cabecalhosPostgrest`) leva a chave PÚBLICA do projeto da PRINCIPAL
+ * (`frotaApikey` — é o que o PostgREST exige para sequer alcançar a RPC); o
+ * segredo (`frotaChave`) viaja SÓ no corpo JSON, por `POST` — nunca em
+ * cabeçalho nem em URL.
  */
 export type ResolverLojaNaCaderneta = (
   host: string,
@@ -386,16 +389,24 @@ export async function resolverConexao(
       VITE_SUPABASE_PUBLISHABLE_KEY: ambiente.VITE_SUPABASE_PUBLISHABLE_KEY,
       VITE_SUPABASE_ANON_KEY: ambiente.VITE_SUPABASE_ANON_KEY,
     });
+    const urlNormalizada = supabaseUrl.replace(/\/+$/, "");
     if (
-      supabaseUrl === "" ||
+      urlNormalizada === "" ||
       chave.valor === "" ||
       !chaveEhPublica(chave.valor)
     )
       return null;
-    return { supabaseUrl, publishableKey: chave.valor, origem: "projeto" };
+    return {
+      supabaseUrl: urlNormalizada,
+      publishableKey: chave.valor,
+      origem: "projeto",
+    };
   };
 
-  const frotaUrl = cleanEnvVar(ambiente.IKCOUS_FROTA_URL ?? "");
+  const frotaUrl = cleanEnvVar(ambiente.IKCOUS_FROTA_URL ?? "").replace(
+    /\/+$/,
+    "",
+  );
   const frotaApikey = cleanEnvVar(ambiente.IKCOUS_FROTA_APIKEY ?? "");
   const frotaChave = cleanEnvVar(ambiente.IKCOUS_FROTA_CHAVE ?? "");
   if (
@@ -433,7 +444,14 @@ export async function resolverConexao(
   if (resultado.tipo === "erro") throw new FalhaRpcCaderneta(resultado.versao);
   if (!chaveEhPublica(resultado.conexao.publishableKey))
     return { conexao: null, caderneta: "erro", ...versao };
-  return { conexao: resultado.conexao, caderneta: "hit", ...versao };
+  return {
+    conexao: {
+      ...resultado.conexao,
+      supabaseUrl: resultado.conexao.supabaseUrl.replace(/\/+$/, ""),
+    },
+    caderneta: "hit",
+    ...versao,
+  };
 }
 
 function chaveEhPublica(chave: string): boolean {
@@ -926,10 +944,7 @@ async function lerConfiguracaoPublicaComSinal(
 ): Promise<ConfiguracaoPublicaResolvida> {
   const url = `${conexao.supabaseUrl}/rest/v1/v_store_config?select=${SELECT_CONFIGURACAO_PUBLICA}&id=eq.1&limit=2`;
   const resposta = await fetchImpl(url, {
-    headers: {
-      apikey: conexao.publishableKey,
-      Authorization: `Bearer ${conexao.publishableKey}`,
-    },
+    headers: cabecalhosPostgrest(conexao.publishableKey),
     signal,
     redirect: "error",
     credentials: "omit",
@@ -1097,11 +1112,9 @@ async function lerNivelDoBanco(
       `${conexao.supabaseUrl}/rest/v1/rpc/nivel_do_banco`,
       {
         method: "POST",
-        headers: {
-          apikey: conexao.publishableKey,
-          Authorization: `Bearer ${conexao.publishableKey}`,
+        headers: cabecalhosPostgrest(conexao.publishableKey, {
           "content-type": "application/json",
-        },
+        }),
         body: "{}",
         signal: sinal,
         redirect: "error",
@@ -1131,10 +1144,7 @@ async function lerContatoDaLoja(
     const resposta = await fetchImpl(
       `${conexao.supabaseUrl}/rest/v1/v_store_config?select=whatsapp_number&id=eq.1&limit=2`,
       {
-        headers: {
-          apikey: conexao.publishableKey,
-          Authorization: `Bearer ${conexao.publishableKey}`,
-        },
+        headers: cabecalhosPostgrest(conexao.publishableKey),
         signal: sinal,
         redirect: "error",
         credentials: "omit",
@@ -2563,10 +2573,7 @@ async function lerBannersDoTopoComSinal(
   // servir, em `escolherBannerDoTopo`.
   const url = `${conexao.supabaseUrl}/rest/v1/banners?select=*&position=eq.home_top&active=eq.true&order=order.asc,id.asc&limit=${LIMITE_DE_BANNERS}`;
   const resposta = await fetchImpl(url, {
-    headers: {
-      apikey: conexao.publishableKey,
-      Authorization: `Bearer ${conexao.publishableKey}`,
-    },
+    headers: cabecalhosPostgrest(conexao.publishableKey),
     signal,
     redirect: "error",
     credentials: "omit",

@@ -82,7 +82,10 @@
  * daquela loja (sondarBancoDaLoja, sem o porteiro) confirma: rede, 5xx ou 540
  * (projeto pausado). Banco que responde à sonda = o defeito é do front novo
  * (FALHOU, rollback); sonda que não roda = FALHOU. Antes do promote, o banco fora
- * BLOQUEIA: a loja não é pulada (voltaria com o front novo sobre o banco velho).
+ * BLOQUEIA (a loja não é pulada: voltaria com o front novo sobre o banco velho),
+ * salvo com quarentena ligada, exigência vazia e loja comum validada (C7 B6:
+ * vira aviso, preserva a reserva atual sem sobrescrever e, depois do promote,
+ * cai em INCERTO código 3 sem rollback se continuar 503).
  * Depois do promote, CADERNETA NA RESERVA (com ou sem o banco da loja fora,
  * provado pela mesma sonda direta) e nada mais = 1, mas SEM o rollback, só se a
  * caderneta, perguntada de novo pelo endereço próprio do deployment promovido
@@ -116,12 +119,25 @@ import {
   inventariar,
   lerPolitica,
   lojaForaDoAr,
+  normalizarQuarentena,
   problemasDoContrato,
   problemasLojasNaoSondadas,
   refDaLojaSondada,
   resolverCliVercel,
   validarVersao,
 } from "./conferir-frota.mjs";
+import {
+  arquivosEsperados,
+  baseUnicaDaFrota,
+  exigenciaDaRelease,
+  importsRelativos,
+  migrationsDaRelease,
+  verifyJwtDoConfig,
+} from "./exigencia-da-release.mjs";
+import {
+  refsProtegidosDe,
+  tetoDeParadas,
+} from "./orquestrador/disjuntor-geral.mjs";
 import { REPO_DA_FROTA } from "./orquestrador/esperar.mjs";
 import {
   configDaReserva,
@@ -136,6 +152,13 @@ import {
   problemasDaReserva,
   problemasDosIndeterminados,
 } from "./reserva-da-caderneta.mjs";
+
+export {
+  arquivosEsperados,
+  importsRelativos,
+  migrationsDaRelease,
+  verifyJwtDoConfig,
+};
 
 const require = createRequire(import.meta.url);
 const {
@@ -2005,9 +2028,28 @@ export async function provarCadernetaFora(url, sondar) {
   }
 }
 
-/** O bloqueio de UM endereço com o banco da loja fora do ar, antes do promote. */
-export function motivoDoBancoForaAntes(dominio) {
-  return `o banco da loja em ${dominio} está fora do ar (pausado pelo Supabase ou incidente): o porteiro respondeu 503 banco-indisponivel. A loja NÃO é pulada: ela voltaria com o front novo sobre o banco velho. Saídas: (1) restaurar o projeto ("Restore project" no painel do Supabase; para loja OAuth, \`node scripts/frota/acordar-projeto.mjs\`) e rodar o ensaio de novo; (2) só se a loja NÃO for a IKCOUS nem a Savy, adormecê-la pela caderneta (\`node scripts/frota/estado-da-loja.mjs --adormecer ...\`, decisão do sócio) e rodar o ensaio de novo.`;
+/**
+ * O motivo (bloqueio ou aviso de quarentena) de UM endereço com o banco da
+ * loja fora do ar, antes do promote (C7 Bloco B, B6).
+ * - Padrão (`pulada` false, sem `motivoDaRecusa`): texto original, usado com
+ *   exigência não vazia ou quarentena desligada.
+ * - `pulada: true`: quarentena ligada + exigência vazia + loja comum validada.
+ * - `motivoDaRecusa` (texto): quarentena ligada + exigência vazia, mas a loja
+ *   não pôde ser pulada (protegida, domínio sem dono provado, SHA ≠ base, etc.).
+ */
+export function motivoDoBancoForaAntes(dominio, opcoes = {}) {
+  const pulada = opcoes?.pulada === true;
+  const motivoDaRecusa =
+    typeof opcoes?.motivoDaRecusa === "string" && opcoes.motivoDaRecusa.trim()
+      ? opcoes.motivoDaRecusa.trim()
+      : null;
+  if (pulada) {
+    return `o banco da loja em ${dominio} está fora do ar (pausado pelo Supabase ou incidente): o porteiro respondeu 503 banco-indisponivel. Loja pulada nesta versão (quarentena ligada e a release não exige nada novo do banco nem das funções): quando o banco voltar, o site novo não pede nada que ela não tenha. Restaurar o projeto ("Restore project" no painel do Supabase; para loja OAuth, \`node scripts/frota/acordar-projeto.mjs\`) depois.`;
+  }
+  const regra = motivoDaRecusa
+    ? `A loja NÃO é pulada (${motivoDaRecusa}).`
+    : "A loja NÃO é pulada: ela voltaria com o front novo sobre o banco velho.";
+  return `o banco da loja em ${dominio} está fora do ar (pausado pelo Supabase ou incidente): o porteiro respondeu 503 banco-indisponivel. ${regra} Saídas: (1) restaurar o projeto ("Restore project" no painel do Supabase; para loja OAuth, \`node scripts/frota/acordar-projeto.mjs\`) e rodar o ensaio de novo; (2) só se a loja NÃO for a IKCOUS nem a Savy, adormecê-la pela caderneta (\`node scripts/frota/estado-da-loja.mjs --adormecer ...\`, decisão do sócio) e rodar o ensaio de novo.`;
 }
 
 /**
@@ -2018,12 +2060,22 @@ export function motivoDoBancoForaAntes(dominio) {
  * (achado da revisão final, 06/10). Passam só:
  *   - ENDERECO_ANTIGO (o promote existe para isso);
  *   - ADORMECIDA/ENCERRADA (loja fora do ar por decisão, L8);
+ *   - BANCO_INDISPONIVEL somente nos domínios explicitamente listados em
+ *     `opcoes.aceitarBancoForaEm` (C7 Bloco B, B6: quarentena ligada, exigência
+ *     vazia e loja comum identificada; qualquer outro achado no mesmo domínio
+ *     continua bloqueando);
  *   - BUILD_DIVERGENTE de um endereço que NÃO serve o SHA da release — é o
  *     build velho que o promote substitui; no build da release, bloqueia.
  * Roteamento, ficha, isolamento, redirecionamento e estado esperado não mudam
  * com o promote: bloqueiam sempre.
  */
-export function problemasAntesDoPromote(conferencia, sha) {
+export function problemasAntesDoPromote(conferencia, sha, opcoes = {}) {
+  const aceitarBancoForaEm = opcoes?.aceitarBancoForaEm ?? null;
+  const permitidosBancoFora = new Set();
+  if (aceitarBancoForaEm instanceof Set || Array.isArray(aceitarBancoForaEm)) {
+    for (const d of aceitarBancoForaEm)
+      if (typeof d === "string" && d) permitidosBancoFora.add(d);
+  }
   const saida = [];
   for (const r of conferencia?.resultados ?? []) {
     const achados = Array.isArray(r.achados) ? r.achados : [];
@@ -2035,15 +2087,23 @@ export function problemasAntesDoPromote(conferencia, sha) {
       RE_SHA.test(codeSha) &&
       codeSha !== sha
     );
+    const aceitaBancoFora = permitidosBancoFora.has(r.dominio);
     const bloqueiam = achados.filter((a) => {
       const classe = a?.classe ?? r.classe;
       if (classe === "ENDERECO_ANTIGO") return false;
       // Loja fora do ar por decisão (L8): não recebe a release, não bloqueia.
       if (CLASSES_FORA_DO_AR.has(classe)) return false;
+      // C7 Bloco B (B6): BANCO_INDISPONIVEL só passa no conjunto fechado de
+      // domínios já provados como loja comum elegível à quarentena.
+      if (classe === "BANCO_INDISPONIVEL" && aceitaBancoFora) return false;
       if (classe === "BUILD_DIVERGENTE" && !serveARelease) return false;
       return true;
     });
-    if (!achados.length && !CLASSES_ACEITAS_ANTES.has(r.classe))
+    if (
+      !achados.length &&
+      !CLASSES_ACEITAS_ANTES.has(r.classe) &&
+      !(r.classe === "BANCO_INDISPONIVEL" && aceitaBancoFora)
+    )
       bloqueiam.push({ classe: r.classe, motivo: "sem detalhe" });
     if (bloqueiam.length)
       saida.push(
@@ -2051,6 +2111,54 @@ export function problemasAntesDoPromote(conferencia, sha) {
       );
   }
   return saida;
+}
+
+/**
+ * Domínios conhecidos de uma loja antes do promote: tanto os sondados ativos
+ * (`lojasAntes`) quanto os endereços com banco fora já pulados na quarentena
+ * (`bancoForaAntes`, cada entrada `{ ref, dominios }` ou `{ ref, dominio }`).
+ */
+function dominiosAntesDaLoja(ref, lojasAntes, bancoForaAntes) {
+  if (typeof ref !== "string" || !ref) return [];
+  const dominios = [];
+  if (Array.isArray(lojasAntes)) {
+    for (const l of lojasAntes) {
+      if (l?.ref !== ref || !Array.isArray(l.dominios)) continue;
+      for (const d of l.dominios)
+        if (typeof d === "string" && d) dominios.push(d);
+    }
+  }
+  if (Array.isArray(bancoForaAntes)) {
+    for (const b of bancoForaAntes) {
+      if (b?.ref !== ref) continue;
+      if (Array.isArray(b.dominios)) {
+        for (const d of b.dominios)
+          if (typeof d === "string" && d) dominios.push(d);
+      } else if (typeof b.dominio === "string" && b.dominio) {
+        dominios.push(b.dominio);
+      }
+    }
+  }
+  return dominios;
+}
+
+function donaDoDominioAntes(dominio, lojasAntes, bancoForaAntes) {
+  if (typeof dominio !== "string" || !dominio) return null;
+  if (Array.isArray(lojasAntes)) {
+    const ativa = lojasAntes.find(
+      (l) => Array.isArray(l?.dominios) && l.dominios.includes(dominio),
+    );
+    if (ativa && typeof ativa.ref === "string") return ativa;
+  }
+  if (Array.isArray(bancoForaAntes)) {
+    const fora = bancoForaAntes.find(
+      (b) =>
+        (Array.isArray(b?.dominios) && b.dominios.includes(dominio)) ||
+        b?.dominio === dominio,
+    );
+    if (fora && typeof fora.ref === "string") return fora;
+  }
+  return null;
 }
 
 /**
@@ -2091,11 +2199,18 @@ export function soEnderecosSemResposta(pos, deploymentId) {
  *    página 503 sem marca nem ref não mostra loja de ninguém. Voltar a frota não
  *    traz o banco de volta.
  * Loja cadastrada que não apareceu só passa se, ANTES do promote (`lojasAntes`,
- * as lojas do inventário com seus domínios), um endereço dela está agora em
- * `bancoFora`: o 503 não traz ref, e essa é a única prova de quem ele é. Sem
- * `lojasAntes`, loja sumida é FALHOU. Endereço que sumiu do inventário é FALHOU.
+ * as lojas ativas do inventário, ou `bancoForaAntes`, as lojas já puladas por
+ * banco fora na quarentena com exigência vazia — C7 B6), um endereço dela está
+ * agora em `bancoFora`: o 503 não traz ref, e essa é a única prova de quem ele
+ * é. Sem `lojasAntes` nem `bancoForaAntes`, loja sumida é FALHOU. Endereço que
+ * sumiu do inventário é FALHOU.
  */
-export function incertezaDepoisDoPromote(pos, deploymentId, lojasAntes = []) {
+export function incertezaDepoisDoPromote(
+  pos,
+  deploymentId,
+  lojasAntes = [],
+  bancoForaAntes = [],
+) {
   if (pos?.ok === true || !Array.isArray(pos?.resultados)) return null;
   if (typeof deploymentId !== "string" || !deploymentId) return null;
   if (pos.vercel?.ok !== true || pos.inventario?.completo !== true) return null;
@@ -2127,13 +2242,10 @@ export function incertezaDepoisDoPromote(pos, deploymentId, lojasAntes = []) {
     else return null;
   }
   const antes = Array.isArray(lojasAntes) ? lojasAntes : [];
+  const jaForaAntes = Array.isArray(bancoForaAntes) ? bancoForaAntes : [];
   for (const loja of cobertura.lojasNaoSondadas) {
-    const dela = antes.find((l) => l?.ref === loja?.ref);
-    if (
-      !Array.isArray(dela?.dominios) ||
-      !dela.dominios.some((d) => bancoFora.has(d))
-    )
-      return null;
+    const dominiosDela = dominiosAntesDaLoja(loja?.ref, antes, jaForaAntes);
+    if (!dominiosDela.some((d) => bancoFora.has(d))) return null;
   }
   if (!semResposta.size && !bancoFora.size) return null;
   return {
@@ -2162,17 +2274,19 @@ const CLASSES_SEM_ROLLBACK = new Set([
  * de `incertezaDepoisDoPromote`: Vercel lida, inventário completo, cada
  * endereço que reprova aponta para `deploymentId` e só tem estes achados,
  * nenhum endereço sumiu, endereço na reserva COM página serve a ficha
- * (`ficha.refs`) exatamente da loja dona dele em `lojasAntes` (sem ficha, sem
- * dona ou com outro ref = null: a reserva abrindo a loja errada pede o
- * rollback), e loja cadastrada que não apareceu tinha, antes do promote, um
- * endereço agora na reserva (com a página dela) ou com o banco fora. Sem NENHUM
- * endereço na reserva é null: só banco é o INCERTO de antes. O banco fora
- * daqui ainda tem de ser provado pela sonda direta (quem chama).
+ * (`ficha.refs`) exatamente da loja dona dele em `lojasAntes` (ou em
+ * `bancoForaAntes` — C7 B6) (sem ficha, sem dona ou com outro ref = null: a
+ * reserva abrindo a loja errada pede o rollback), e loja cadastrada que não
+ * apareceu tinha, antes do promote, um endereço agora na reserva (com a página
+ * dela) ou com o banco fora. Sem NENHUM endereço na reserva é null: só banco é
+ * o INCERTO de antes. O banco fora daqui ainda tem de ser provado pela sonda
+ * direta (quem chama), salvo os já pulados por banco fora antes do promote.
  */
 export function cadernetaForaDepoisDoPromote(
   pos,
   deploymentId,
   lojasAntes = [],
+  bancoForaAntes = [],
 ) {
   if (pos?.ok === true || !Array.isArray(pos?.resultados)) return null;
   if (typeof deploymentId !== "string" || !deploymentId) return null;
@@ -2187,6 +2301,7 @@ export function cadernetaForaDepoisDoPromote(
   const naReserva = new Set();
   const bancoFora = new Set();
   const antes = Array.isArray(lojasAntes) ? lojasAntes : [];
+  const jaForaAntes = Array.isArray(bancoForaAntes) ? bancoForaAntes : [];
   for (const r of pos.resultados) {
     if (CLASSES_SEM_FALHA.has(r?.classe)) continue;
     const achados = Array.isArray(r?.achados) ? r.achados : [];
@@ -2199,9 +2314,7 @@ export function cadernetaForaDepoisDoPromote(
     // isolamento quebrado, e pode ser do front novo. Só o 503 do banco fora
     // não traz ref; esse passa pela sonda direta ao banco (quem chama).
     if (reserva && !semBanco) {
-      const dona = antes.find(
-        (l) => Array.isArray(l?.dominios) && l.dominios.includes(r.dominio),
-      );
+      const dona = donaDoDominioAntes(r.dominio, antes, jaForaAntes);
       const refs = r.ficha?.refs;
       if (
         typeof dona?.ref !== "string" ||
@@ -2218,11 +2331,8 @@ export function cadernetaForaDepoisDoPromote(
   // Loja sumida: um endereço dela está agora na reserva (com a página DELA,
   // conferida acima) ou com o banco fora (503 sem ref).
   for (const loja of cobertura.lojasNaoSondadas) {
-    const dela = antes.find((l) => l?.ref === loja?.ref);
-    if (
-      !Array.isArray(dela?.dominios) ||
-      !dela.dominios.some((d) => naReserva.has(d) || bancoFora.has(d))
-    )
+    const dominiosDela = dominiosAntesDaLoja(loja?.ref, antes, jaForaAntes);
+    if (!dominiosDela.some((d) => naReserva.has(d) || bancoFora.has(d)))
       return null;
   }
   return {
@@ -2232,18 +2342,7 @@ export function cadernetaForaDepoisDoPromote(
 }
 
 // ------------------------------------------------------------------ etapa 3: migrations
-
-export function migrationsDaRelease(nomesDeArquivo, politica) {
-  const fora = new Set(
-    (politica.migrationsForaDaRelease ?? []).map((m) => m.versao),
-  );
-  const versoes = [];
-  for (const nome of nomesDeArquivo) {
-    const m = RE_MIGRATION.exec(nome);
-    if (m && !fora.has(m[1])) versoes.push(m[1]);
-  }
-  return [...new Set(versoes)].sort();
-}
+// (`migrationsDaRelease` vem de `./exigencia-da-release.mjs` e é re-exportada no topo.)
 
 /**
  * Devolve as versões REMOTAS (ledger) da saída de `supabase migration list`.
@@ -2687,6 +2786,8 @@ export const CONSULTAS_DE_ROL_FECHADO = new Set([
   "250b-antes-a-devolucao-inteira-devolve-o-que-foi-pago-base-vigente",
   "251a-conferir-o-comprovante-aguenta-o-dia-forte-aplicado",
   "251b-antes-o-comprovante-aguenta-o-dia-forte-base-vigente",
+  "252a-conferir-o-dinheiro-sem-registro-fica-anotado-aplicado",
+  "252b-antes-o-dinheiro-sem-registro-fica-anotado-ausente",
 ]);
 
 /** Lê a linha VEREDITO-CONSULTA que scripts/publicacao/conferir-banco.cjs imprime. */
@@ -3165,63 +3266,8 @@ export function decidirLote({
 }
 
 // ------------------------------------------------------------------ etapa 3: functions
-
-/** verify_jwt esperado por function, lido do config.toml do SHA (padrão do Supabase: true). */
-export function verifyJwtDoConfig(toml) {
-  const mapa = {};
-  let atual = null;
-  for (const linha of String(toml ?? "").split(/\r?\n/)) {
-    const cab = /^\s*\[functions\."?([a-z0-9_-]+)"?\]\s*$/.exec(linha);
-    if (cab) {
-      atual = cab[1];
-      continue;
-    }
-    if (/^\s*\[/.test(linha)) {
-      atual = null;
-      continue;
-    }
-    const v = /^\s*verify_jwt\s*=\s*(true|false)\s*$/.exec(linha);
-    if (atual && v) mapa[atual] = v[1] === "true";
-  }
-  return mapa;
-}
-
-/** Especificadores relativos importados/reexportados por um arquivo TS/JS. */
-export function importsRelativos(fonte) {
-  const especs = new Set();
-  const re =
-    // eslint-disable-next-line security/detect-unsafe-regex -- roda só sobre o código das functions do próprio repositório no SHA da release (texto versionado e limitado), nunca sobre entrada externa.
-    /(?:\bimport\s+(?:[^'"`;]*?\s+from\s+)?|\bexport\s+[^'"`;]*?\s+from\s+|\bimport\s*\(\s*)["']([^"']+)["']/g;
-  for (const m of String(fonte ?? "").matchAll(re)) {
-    if (m[1].startsWith("./") || m[1].startsWith("../")) especs.add(m[1]);
-  }
-  return [...especs];
-}
-
-/**
- * Conjunto de arquivos que o pacote de uma function deve ter num SHA:
- * supabase/functions/<nome>/index.ts e tudo o que ele importa por caminho
- * relativo, transitivo. Map caminho → conteúdo (null = importado mas ausente).
- */
-export function arquivosEsperados(nome, ler) {
-  const raiz = `supabase/functions/${nome}/index.ts`;
-  const vistos = new Map();
-  const fila = [raiz];
-  while (fila.length) {
-    const atual = fila.shift();
-    if (vistos.has(atual)) continue;
-    const conteudo = ler(atual);
-    vistos.set(atual, conteudo);
-    if (conteudo === null || !/\.(ts|tsx|js|mjs)$/.test(atual)) continue;
-    for (const espec of importsRelativos(conteudo)) {
-      const destino = path.posix.normalize(
-        path.posix.join(path.posix.dirname(atual), espec),
-      );
-      if (destino.startsWith("supabase/functions/")) fila.push(destino);
-    }
-  }
-  return vistos;
-}
+// (`verifyJwtDoConfig`, `importsRelativos` e `arquivosEsperados` vêm de
+// `./exigencia-da-release.mjs` e são re-exportados no topo.)
 
 /**
  * Compara o pacote baixado do ar com o conjunto esperado no SHA e na base.
@@ -3458,6 +3504,7 @@ export async function prontidaoDaLoja(loja, canal, ctx) {
     lotes: [],
     funcoes: [],
     problemas: [],
+    falhasDeLeitura: [],
     bancoPronto: false,
   };
   if (partes) r.partes = partes;
@@ -3474,7 +3521,9 @@ export async function prontidaoDaLoja(loja, canal, ctx) {
     r.faltamMigrations = requeridas.filter((v) => !aplicadas.has(v));
     r.ledgerLido = true;
   } catch (e) {
-    r.problemas.push(`ledger não lido: ${e.message}`);
+    const msg = `ledger não lido: ${e.message}`;
+    r.problemas.push(msg);
+    r.falhasDeLeitura.push(msg);
   }
   // As NOVAS (ausentes do SHA que a loja serve) exigem prova de objetos fresca.
   let novas = requeridas;
@@ -3487,9 +3536,9 @@ export async function prontidaoDaLoja(loja, canal, ctx) {
       );
       novas = requeridas.filter((v) => !naBase.has(v));
     } catch (e) {
-      r.problemas.push(
-        `migrations da base ${base.slice(0, 8)} não lidas: ${e.message}`,
-      );
+      const msg = `migrations da base ${base.slice(0, 8)} não lidas: ${e.message}`;
+      r.problemas.push(msg);
+      r.falhasDeLeitura.push(msg);
     }
   }
   // Lote com `soNosRefs` só existe para esses refs (o 60-66 é só da CAF: a Savy
@@ -3574,7 +3623,9 @@ export async function prontidaoDaLoja(loja, canal, ctx) {
   try {
     noAr = await deps.listarFuncoes(loja.ref);
   } catch (e) {
-    r.problemas.push(`functions não listadas: ${e.message}`);
+    const msg = `functions não listadas: ${e.message}`;
+    r.problemas.push(msg);
+    r.falhasDeLeitura.push(msg);
     return r;
   }
   const porNome = new Map(noAr.map((f) => [f.slug, f]));
@@ -3623,11 +3674,14 @@ export async function prontidaoDaLoja(loja, canal, ctx) {
         ]),
       );
     } catch (e) {
+      const motivo = `download falhou: ${e.message}`;
       r.funcoes.push({
         nome,
         estado: "NAO_PRONTA",
-        motivo: `download falhou: ${e.message}`,
+        motivo,
+        falhaDeLeitura: true,
       });
+      r.falhasDeLeitura.push(`function ${nome}: ${motivo}`);
       continue;
     }
     const c = classificarFuncao(baixados, esperadosSha, esperadosBase);
@@ -3914,7 +3968,13 @@ export function comandoDeConferirLogin(canal, ctx) {
  * leituras de antes. `problemas`: o topo não lido (o chamador o trata como
  * bloqueio); qualquer outra falha de leitura sobe como exceção.
  */
-export async function contextoDaRelease({ sha, politica, canais, deps }) {
+export async function contextoDaRelease({
+  sha,
+  politica,
+  canais,
+  deps,
+  base = null,
+}) {
   const problemas = [];
   const requeridas = migrationsDaRelease(
     await deps.listarMigrationsNoSha(sha),
@@ -3975,6 +4035,15 @@ export async function contextoDaRelease({ sha, politica, canais, deps }) {
         "supabase/config.toml",
       ])
     : false;
+  // C7 Bloco B (B3): calcula a exigência de backend contra a base única da
+  // frota uma única vez. Sem `base`, falha fechada sem leituras extras.
+  const exigencia = await exigenciaDaRelease({
+    base,
+    sha,
+    politica,
+    canais,
+    deps,
+  });
   const ctxConserto = {
     ramo,
     topo,
@@ -3991,6 +4060,7 @@ export async function contextoDaRelease({ sha, politica, canais, deps }) {
     topo,
     topoBancoIgual,
     topoFunctionsIgual,
+    exigencia,
     ctxConserto,
     problemas,
   };
@@ -4012,7 +4082,12 @@ export const ESPERA_DA_RESERVA_MS = 10000;
  *    lida), para o "PRONTO" do ensaio continuar valendo para o --promover;
  *  - --promover: `gravarReserva` (grava só se a LISTA de lojas mudou, relê e
  *    confere); gravada = espera a propagação antes do promote; qualquer outro
- *    desfecho (recusa, falha, cota) bloqueia e o front NÃO é promovido.
+ *    desfecho (recusa, falha, cota) bloqueia e o front NÃO é promovido;
+ *  - C7 Bloco B (B6): quando há lojas puladas por banco fora (`bancoForaPulados`,
+ *    cada item `{ ref, nome, dominio }`), NUNCA grava/encolhe a store; só
+ *    libera se não houver outro indeterminado/recusa, a reserva atual for lida
+ *    e válida, preservar cada domínio pulado apontando para o mesmo `ref` e a
+ *    lista de lojas (ativas + preservadas) for idêntica à atual.
  * `lojasObrigatorias` já vem SEM as lojas fora do ar por decisão: a reserva só
  * leva loja ativa (D3), e loja adormecida não pode travar a publicação.
  */
@@ -4026,6 +4101,7 @@ export async function passoDaReserva({
   promover,
   api,
   esperar,
+  bancoForaPulados = [],
 }) {
   const linhas = ["## 4b. Reserva da caderneta", ""];
   const bloqueios = [];
@@ -4050,6 +4126,114 @@ export async function passoDaReserva({
   linhas.push(
     `Montada: ${Object.keys(nova.hosts).length} endereços de lojas ativas.`,
   );
+
+  const puladosBancoFora = Array.isArray(bancoForaPulados)
+    ? bancoForaPulados
+    : [];
+  if (puladosBancoFora.length > 0) {
+    const bloquearReserva = (motivo) => {
+      bloqueios.push({
+        alvo,
+        motivo: promover
+          ? `${motivo}. O front NÃO foi promovido: sem a reserva em dia, uma loja da lista nova ficaria fora do ar se a caderneta cair`
+          : `o --promover recusaria: ${motivo}`,
+      });
+    };
+    const entradaValida = puladosBancoFora.every(
+      (b) =>
+        typeof b?.dominio === "string" &&
+        b.dominio.length > 0 &&
+        typeof b?.ref === "string" &&
+        RE_REF.test(b.ref),
+    );
+    if (!entradaValida) {
+      bloquearReserva(
+        "lista de lojas puladas por banco fora inválida para conferência da reserva",
+      );
+      linhas.push("BLOQUEADO (entrada inválida).", "");
+      return { linhas, bloqueios };
+    }
+    const dominiosPulados = new Set(puladosBancoFora.map((b) => b.dominio));
+    const refsPulados = new Set(puladosBancoFora.map((b) => b.ref));
+    const indeterminadosOutros = indeterminados.filter(
+      (i) => !dominiosPulados.has(i.dominio),
+    );
+    const lojasObrigatoriasAtivas = lojasObrigatorias.filter(
+      (l) => !refsPulados.has(l.ref),
+    );
+    for (const p of [
+      ...problemasDosIndeterminados(indeterminadosOutros),
+      ...problemasDaReserva(nova, {
+        lojasObrigatorias: lojasObrigatoriasAtivas,
+      }),
+    ])
+      bloquearReserva(p);
+    let atual;
+    try {
+      atual = await lerReservaAtual(api, config);
+    } catch (e) {
+      bloquearReserva(
+        `reserva atual não lida (não é possível preservar lojas com banco fora): ${e.message}`,
+      );
+      linhas.push("Na store: NÃO LIDA.", "");
+      return { linhas, bloqueios };
+    }
+    if (atual === null) {
+      bloquearReserva(
+        `nenhuma reserva gravada ainda na store e há endereço(s) com banco fora do ar (${[...dominiosPulados].sort().join(", ")}): a reserva não pode ser gravada sem eles`,
+      );
+      linhas.push("Na store: nenhuma reserva gravada ainda.", "");
+      return { linhas, bloqueios };
+    }
+    const hostsAtuais =
+      atual && typeof atual.hosts === "object" && atual.hosts !== null
+        ? atual.hosts
+        : null;
+    const preservados = {};
+    let todosPreservados = true;
+    for (const b of puladosBancoFora) {
+      const esperadoU = `https://${b.ref}.supabase.co`;
+      const entrada =
+        hostsAtuais && Object.hasOwn(hostsAtuais, b.dominio)
+          ? hostsAtuais[b.dominio]
+          : null;
+      if (!entrada || typeof entrada !== "object" || entrada.u !== esperadoU) {
+        todosPreservados = false;
+        bloquearReserva(
+          `o endereço ${b.dominio} (${b.nome ?? b.ref}, ${b.ref}) está com o banco fora do ar e não está preservado com o mesmo ref na reserva atual da store`,
+        );
+      } else {
+        preservados[b.dominio] = entrada;
+      }
+    }
+    const novaPreservada = {
+      ...nova,
+      hosts: { ...nova.hosts, ...preservados },
+    };
+    const dif = diferenca(atual, novaPreservada);
+    if (todosPreservados && mesmaListaDeLojas(atual, novaPreservada)) {
+      linhas.push(
+        "Na store: reserva lida.",
+        `Preservada sem gravar: os endereços com banco fora do ar (${[...dominiosPulados].sort().join(", ")}) seguem na reserva atual, e nenhuma outra loja entra, sai ou muda.`,
+        "",
+        ...descreverDiferenca(dif),
+        "",
+      );
+    } else {
+      if (todosPreservados) {
+        bloquearReserva(
+          `a lista de lojas mudou ou a reserva atual está fora do formato enquanto há endereço(s) com banco fora do ar (${[...dominiosPulados].sort().join(", ")}): a reserva não é sobrescrita para não remover loja com banco fora`,
+        );
+      }
+      linhas.push(
+        "Na store: reserva lida (BLOQUEADO: não sobrescrita enquanto houver banco fora).",
+        "",
+        ...descreverDiferenca(dif),
+        "",
+      );
+    }
+    return { linhas, bloqueios };
+  }
 
   if (!promover) {
     for (const p of [
@@ -4193,19 +4377,7 @@ export async function publicarRelease(opcoes, deps) {
     ...lojas.map((l) => l.ref),
     ...foraDoAr.map((l) => l.ref),
   ]);
-  // Banco da loja fora do ar: BLOQUEIA, endereço por endereço, com o motivo e
-  // as saídas. A loja que por isso não apareceu é nomeada junto (o 503 não traz
-  // o ref), em vez de "não foi sondada".
-  for (const dominio of bancoFora)
-    bloqueios.push({
-      alvo: `banco da loja em ${dominio}`,
-      motivo: motivoDoBancoForaAntes(dominio),
-    });
-  for (const p of [
-    ...probInv,
-    ...problemasLojasNaoSondadas(lojasObrigatorias, refsSondados, bancoFora),
-  ])
-    bloqueios.push({ alvo: "inventário", motivo: p });
+  for (const p of probInv) bloqueios.push({ alvo: "inventário", motivo: p });
   // IKCOUS e Savy nunca dormem: uma delas fora do ar é incidente, não decisão.
   // Sem a lista na política não dá para provar que a loja parada não é uma
   // delas: com loja fora do ar, bloqueia.
@@ -4240,8 +4412,6 @@ export async function publicarRelease(opcoes, deps) {
   const antes = await deps.conferirFrota(politica, sha, inventario, {
     lojasObrigatorias,
   });
-  for (const p of problemasAntesDoPromote(antes, sha))
-    bloqueios.push({ alvo: "frota (antes do promote)", motivo: p });
   linhas.push(
     "## 2. Inventário oficial (aliases do projeto + ficha do porteiro)",
     `${inventario.dominios?.length ?? 0} endereços; produção oficial antes: \`${producaoAnterior ?? "não lida"}\``,
@@ -4275,6 +4445,7 @@ export async function publicarRelease(opcoes, deps) {
   linhas.push("");
 
   // 3. prontidão
+  const baseDaFrota = baseUnicaDaFrota(lojas);
   const {
     requeridas,
     funcoesDoSha,
@@ -4283,10 +4454,16 @@ export async function publicarRelease(opcoes, deps) {
     topo,
     topoBancoIgual,
     topoFunctionsIgual,
+    exigencia,
     ctxConserto,
     problemas: problemasDoContexto,
-  } = await contextoDaRelease({ sha, politica, canais, deps });
-  bloqueios.push(...problemasDoContexto);
+  } = await contextoDaRelease({
+    sha,
+    politica,
+    canais,
+    deps,
+    base: baseDaFrota,
+  });
   const sobreOTopo = topo
     ? ` (migrations/consultas ${topoBancoIgual ? "iguais" : "DIFERENTES"} e functions ${topoFunctionsIgual ? "iguais" : "DIFERENTES"} às da release)`
     : "";
@@ -4297,6 +4474,175 @@ export async function publicarRelease(opcoes, deps) {
     "",
   );
   const consertos = [];
+  const avisos = [];
+  const puladasPendentes = [];
+  // C7 Bloco B (B5/B6): quarentena na troca do site — falha fechada se a chave
+  // estiver desligada/torta, se a exigência não for vazia, ou se não der para
+  // provar quem são o canário e as lojas que nunca dormem (IKCOUS/Savy).
+  const quarentena = normalizarQuarentena(politica?.quarentena);
+  const refsProtegidos = refsProtegidosDe(politica);
+  const canaisEntries = Object.entries(canais?.canais ?? {});
+  const canariosDosCanais = canaisEntries
+    .filter(([, c]) => c?.canario === true)
+    .map(([ref]) => ref);
+  const canarioValido =
+    canaisEntries.every(
+      ([, c]) => c?.canario === undefined || typeof c?.canario === "boolean",
+    ) &&
+    canariosDosCanais.length === 1 &&
+    RE_REF.test(canariosDosCanais[0]);
+  const protegidas =
+    refsProtegidos.length > 0 && canarioValido
+      ? new Set([...refsProtegidos, canariosDosCanais[0]])
+      : null;
+  const quarentenaPodePular =
+    quarentena.ativa === true &&
+    exigencia.vazia === true &&
+    protegidas !== null;
+
+  // C7 Bloco B (B6): banco da loja fora do ar (503 banco-indisponivel) antes
+  // do promote. Sem quarentena ligada + exigência vazia, bloqueia com o texto
+  // de hoje. Ligada e com exigência vazia, só vira aviso quando TODAS as
+  // provas fecham: todas as protegidas responderam ativas, o domínio é
+  // univocamente o `enderecoDeReserva` de uma loja assinante comum não
+  // sondada, serve a mesma `baseDaFrota`, e a conferência antes do promote não
+  // aponta nenhum outro problema além de BANCO_INDISPONIVEL.
+  const refsPorEndereco = new Map();
+  for (const [ref, canal] of canaisEntries) {
+    if (!RE_REF.test(ref)) continue;
+    const dom = canal?.enderecoDeReserva;
+    if (typeof dom !== "string" || !dom) continue;
+    const lista = refsPorEndereco.get(dom) ?? [];
+    lista.push(ref);
+    refsPorEndereco.set(dom, lista);
+  }
+  const refsAtivos = new Set(lojas.map((l) => l.ref));
+  const todasProtegidasAtivas =
+    protegidas !== null && [...protegidas].every((ref) => refsAtivos.has(ref));
+  const sondasPorDominio = new Map();
+  for (const s of inventario?.sondas ?? []) {
+    const lista = sondasPorDominio.get(s?.dominio) ?? [];
+    lista.push(s);
+    sondasPorDominio.set(s?.dominio, lista);
+  }
+  const antesPorDominio = new Map();
+  for (const r of antes?.resultados ?? []) {
+    const lista = antesPorDominio.get(r?.dominio) ?? [];
+    lista.push(r);
+    antesPorDominio.set(r?.dominio, lista);
+  }
+  const bancoForaPulados = [];
+  const bancoForaBloqueando = [];
+  const refsPuladosPorBancoFora = new Set();
+  const dominiosBancoForaPulados = new Set();
+  for (const dominio of bancoFora) {
+    if (!quarentenaPodePular) {
+      bloqueios.push({
+        alvo: `banco da loja em ${dominio}`,
+        motivo: motivoDoBancoForaAntes(dominio),
+      });
+      bancoForaBloqueando.push(dominio);
+      continue;
+    }
+    const refsDoDom = refsPorEndereco.get(dominio) ?? [];
+    const refDono = refsDoDom.length === 1 ? refsDoDom[0] : null;
+    const sondasDom = sondasPorDominio.get(dominio) ?? [];
+    const shaDom =
+      sondasDom.length === 1 ? (sondasDom[0]?.versao?.codeSha ?? null) : null;
+    const resAntes = antesPorDominio.get(dominio) ?? [];
+    const rAntes = resAntes.length === 1 ? resAntes[0] : null;
+    const achadosAntes = Array.isArray(rAntes?.achados) ? rAntes.achados : [];
+    const temBancoIndisponivel =
+      rAntes !== null &&
+      (achadosAntes.some((a) => a?.classe === "BANCO_INDISPONIVEL") ||
+        (!achadosAntes.length && rAntes.classe === "BANCO_INDISPONIVEL"));
+    const outrosProblemasAntes = rAntes
+      ? problemasAntesDoPromote({ resultados: [rAntes] }, sha, {
+          aceitarBancoForaEm: new Set([dominio]),
+        })
+      : ["sem resultado na conferência antes do promote"];
+
+    let motivoDaRecusa = null;
+    if (refDono === null) {
+      motivoDaRecusa =
+        "o endereço não corresponde univocamente ao enderecoDeReserva de uma loja assinante cadastrada";
+    } else if (protegidas.has(refDono)) {
+      motivoDaRecusa = "é loja protegida (canário ou lojasQueNuncaDormem)";
+    } else if (!todasProtegidasAtivas) {
+      motivoDaRecusa =
+        "nem todas as lojas protegidas (canário e lojasQueNuncaDormem) responderam ativas no inventário";
+    } else if (semBackend.has(refDono)) {
+      motivoDaRecusa = "loja fora da lista de assinantes gerenciados";
+    } else if (refsSondados.has(refDono)) {
+      motivoDaRecusa =
+        "a loja já respondeu em outro endereço do inventário (estado contraditório)";
+    } else if (refsPuladosPorBancoFora.has(refDono)) {
+      motivoDaRecusa = "loja já registrada em outro endereço com banco fora";
+    } else if (
+      typeof shaDom !== "string" ||
+      !RE_SHA.test(shaDom) ||
+      shaDom !== baseDaFrota
+    ) {
+      motivoDaRecusa = "o endereço não serve a base única da frota";
+    } else if (!temBancoIndisponivel || outrosProblemasAntes.length > 0) {
+      motivoDaRecusa =
+        "a conferência antes do promote apontou outro problema além de BANCO_INDISPONIVEL";
+    }
+
+    if (motivoDaRecusa !== null) {
+      bloqueios.push({
+        alvo: `banco da loja em ${dominio}`,
+        motivo: motivoDoBancoForaAntes(dominio, {
+          pulada: false,
+          motivoDaRecusa,
+        }),
+      });
+      bancoForaBloqueando.push(dominio);
+      continue;
+    }
+
+    const nome = canais.canais[refDono]?.nome || refDono;
+    const bloqueiosDaLoja = [
+      {
+        alvo: `banco da loja em ${dominio}`,
+        motivo: motivoDoBancoForaAntes(dominio, {
+          pulada: false,
+          motivoDaRecusa: "teto de lojas puladas atingido",
+        }),
+      },
+      ...problemasLojasNaoSondadas([{ ref: refDono, nome }], new Set(), [
+        dominio,
+      ]).map((p) => ({ alvo: "inventário", motivo: p })),
+      ...problemasAntesDoPromote({ resultados: [rAntes] }, sha).map((p) => ({
+        alvo: "frota (antes do promote)",
+        motivo: p,
+      })),
+    ];
+    avisos.push({
+      ref: refDono,
+      nome,
+      motivo: motivoDoBancoForaAntes(dominio, { pulada: true }),
+    });
+    puladasPendentes.push({ bloqueiosDaLoja, consertosDaLoja: [] });
+    bancoForaPulados.push({ ref: refDono, nome, dominio });
+    refsPuladosPorBancoFora.add(refDono);
+    dominiosBancoForaPulados.add(dominio);
+  }
+  const refsSondadosOuPulados = new Set([
+    ...refsSondados,
+    ...refsPuladosPorBancoFora,
+  ]);
+  for (const p of problemasLojasNaoSondadas(
+    lojasObrigatorias,
+    refsSondadosOuPulados,
+    bancoForaBloqueando,
+  ))
+    bloqueios.push({ alvo: "inventário", motivo: p });
+  for (const p of problemasAntesDoPromote(antes, sha, {
+    aceitarBancoForaEm: dominiosBancoForaPulados,
+  }))
+    bloqueios.push({ alvo: "frota (antes do promote)", motivo: p });
+  bloqueios.push(...problemasDoContexto);
   // Duas fases, para o resultado ser IGUAL ao do laço em série de antes:
   //  (1) as leituras de cada loja (rede, CLI) rodam em paralelo, até
   //      PRONTIDAO_LOJAS_EM_PARALELO por vez, e não mexem em nada compartilhado
@@ -4395,20 +4741,70 @@ export async function publicarRelease(opcoes, deps) {
     // `origem: "prontidao"` + `ref`: o bloqueio é do banco/functions DESTA
     // loja (o que o orquestrador da frota anda); o resto bloqueia a frota toda
     const daProntidao = { ref: loja.ref, origem: "prontidao" };
-    for (const p of pront.problemas)
-      bloqueios.push({
+    const bloqueiosDaLoja = [
+      ...pront.problemas.map((p) => ({
         alvo: `${loja.titulo} (${loja.ref})`,
         motivo: p,
         ...daProntidao,
-      });
-    for (const f of naoProntas)
-      bloqueios.push({
+      })),
+      ...naoProntas.map((f) => ({
         alvo: `${loja.titulo} (${loja.ref})`,
         motivo: `function ${f.nome}: ${f.motivo}`,
         ...daProntidao,
+      })),
+    ];
+    const consertosDaLoja = comandosDeConserto(loja, pront, canal, ctxConserto);
+    const falhasDeLeituraSet = new Set(pront.falhasDeLeitura ?? []);
+    const soFalhaDeLeitura =
+      bloqueiosDaLoja.length > 0 &&
+      falhasDeLeituraSet.size > 0 &&
+      pront.faltamMigrations.length === 0 &&
+      pront.lotes.every((l) => l.decisao?.acao === "NADA") &&
+      pront.problemas.every((p) => falhasDeLeituraSet.has(p)) &&
+      naoProntas.every((f) => f.falhaDeLeitura === true);
+    if (quarentenaPodePular && !protegidas.has(loja.ref) && soFalhaDeLeitura) {
+      avisos.push({
+        ref: loja.ref,
+        nome: canal.nome || loja.titulo || loja.ref,
+        motivo: bloqueiosDaLoja.map((b) => b.motivo).join("; "),
       });
-    const c = comandosDeConserto(loja, pront, canal, ctxConserto);
-    if (c.length) consertos.push(...c, "");
+      puladasPendentes.push({ bloqueiosDaLoja, consertosDaLoja });
+      continue;
+    }
+    bloqueios.push(...bloqueiosDaLoja);
+    if (consertosDaLoja.length) consertos.push(...consertosDaLoja, "");
+  }
+  // C7 Bloco B (B7): teto também na troca do site (denominador = lojas ativas
+  // assinantes sondadas + puladas por banco fora, sem adormecidas nem lojas de
+  // teste). Acima do teto, todos os avisos voltam a ser bloqueios + bloqueio global.
+  if (avisos.length) {
+    const totalAtivasParaTeto = totalComProntidao + bancoForaPulados.length;
+    const teto = tetoDeParadas(quarentena, totalAtivasParaTeto);
+    if (totalAtivasParaTeto < 1 || avisos.length > teto) {
+      const totalPuladas = avisos.length;
+      for (const p of puladasPendentes) {
+        bloqueios.push(...p.bloqueiosDaLoja);
+        if (p.consertosDaLoja.length) consertos.push(...p.consertosDaLoja, "");
+      }
+      bloqueios.push({
+        alvo: "quarentena",
+        motivo: `lojas puladas demais: problema da ferramenta ou da versão (${totalPuladas} de ${totalAtivasParaTeto} lojas ativas, teto ${teto})`,
+      });
+      avisos.length = 0;
+      bancoForaPulados.length = 0;
+    }
+  }
+  // C7 Bloco B (B8): seção nova antes da seção 4, só quando há lojas puladas.
+  if (avisos.length) {
+    linhas.push(
+      "## Lojas puladas nesta versão (continuam como estão; consertar depois)",
+      "",
+      "| Loja | Ref | Motivo |",
+      "|---|---|---|",
+    );
+    for (const a of avisos)
+      linhas.push(`| ${celula(a.nome)} | ${a.ref} | ${celula(a.motivo)} |`);
+    linhas.push("");
   }
   // Sem bloqueio, o único conserto possível é o de function que FALTA numa loja
   // e que a release não mudou (não bloqueia): os comandos saem aqui, porque a
@@ -4443,6 +4839,7 @@ export async function publicarRelease(opcoes, deps) {
       api: deps.reservaApi,
       esperar:
         deps.esperar ?? ((ms) => new Promise((ok) => setTimeout(ok, ms))),
+      bancoForaPulados,
     });
     linhas.push(...passo.linhas);
     bloqueios.push(...passo.bloqueios);
@@ -4475,6 +4872,7 @@ export async function publicarRelease(opcoes, deps) {
       codigo: 1,
       relatorio: linhas.join("\n"),
       bloqueios,
+      avisos,
       notasDaVersao,
       consertos,
       lojas,
@@ -4495,6 +4893,7 @@ export async function publicarRelease(opcoes, deps) {
       codigo: 0,
       relatorio: linhas.join("\n"),
       bloqueios,
+      avisos,
       notasDaVersao,
       lojas,
       lojasForaDoAr: foraDoAr,
@@ -4517,15 +4916,25 @@ export async function publicarRelease(opcoes, deps) {
       codigo: 1,
       relatorio: linhas.join("\n"),
       bloqueios: [{ alvo: "promote", motivo: e.message }],
+      avisos,
       notasDaVersao,
       lojas,
       lojasForaDoAr: foraDoAr,
       producaoAnterior,
     };
   }
+  const lojasBancoForaPuladas = bancoForaPulados.map(
+    ({ ref, nome, dominio }) => ({
+      ref,
+      titulo: nome,
+      dominios: [dominio],
+    }),
+  );
+  const bancoForaPuladosAntes = new Set(bancoForaPulados.map((b) => b.dominio));
+  const lojasConhecidasAntes = [...lojas, ...lojasBancoForaPuladas];
   const pos = await deps.conferirFrota(politica, sha, null, {
     lojasObrigatorias,
-    dominiosDeLojasAntes: [...lojas, ...foraDoAr].flatMap(
+    dominiosDeLojasAntes: [...lojasConhecidasAntes, ...foraDoAr].flatMap(
       (loja) => loja.dominios,
     ),
   });
@@ -4537,15 +4946,26 @@ export async function publicarRelease(opcoes, deps) {
   // O 503 banco-indisponivel SOZINHO não prova que o banco caiu: o porteiro é o
   // middleware DESTE deployment, e um defeito dele (montar a ficha, ler a
   // configuração) dá a mesma resposta. Só vira INCERTO o endereço cujo banco,
-  // perguntado DIRETO, está fora (rede, 5xx, 540 = pausado). Banco que responde
-  // ou sonda que não roda = FALHOU, com o rollback.
+  // perguntado DIRETO, está fora (rede, 5xx, 540 = pausado) — salvo o endereço
+  // que JÁ estava 503 banco-indisponivel sob o deployment anterior e foi pulado
+  // na quarentena com exigência vazia (C7 B6: sem ficha/chave anterior, mas já
+  // provado fora antes do promote). Banco que responde ou sonda que não roda em
+  // loja que estava no ar antes = FALHOU, com o rollback.
   let incerteza =
     ok || producaoDepois !== deploymentId
       ? null
-      : incertezaDepoisDoPromote(pos, deploymentId, lojas);
-  const provasDoBanco = incerteza?.bancoFora.length
+      : incertezaDepoisDoPromote(
+          pos,
+          deploymentId,
+          lojas,
+          lojasBancoForaPuladas,
+        );
+  const novosBancosFora = (incerteza?.bancoFora ?? []).filter(
+    (d) => !bancoForaPuladosAntes.has(d),
+  );
+  const provasDoBanco = novosBancosFora.length
     ? await provarBancosFora(
-        incerteza.bancoFora,
+        novosBancosFora,
         lojas,
         chavesPorRef,
         deps.sondarBanco,
@@ -4562,15 +4982,24 @@ export async function publicarRelease(opcoes, deps) {
   // perguntada de novo pelo endereço próprio do deployment promovido
   // (sondarCadernetaDoDeployment): respondeu = o defeito é do front novo,
   // FALHOU com o rollback; sonda que não roda também. O banco fora daqui passa
-  // pela sonda direta ao banco: banco que responde (ou sonda que não roda) = o
-  // 503 pode ser do front novo, FALHOU com rollback.
+  // pela sonda direta ao banco (exceto os já pulados por banco fora antes do
+  // promote): banco que responde (ou sonda que não roda) = o 503 pode ser do
+  // front novo, FALHOU com rollback.
   let cadernetaFora =
     ok || incerto || producaoDepois !== deploymentId
       ? null
-      : cadernetaForaDepoisDoPromote(pos, deploymentId, lojas);
-  const provasDoBancoNaReserva = cadernetaFora?.bancoFora.length
+      : cadernetaForaDepoisDoPromote(
+          pos,
+          deploymentId,
+          lojas,
+          lojasBancoForaPuladas,
+        );
+  const novosBancosForaNaReserva = (cadernetaFora?.bancoFora ?? []).filter(
+    (d) => !bancoForaPuladosAntes.has(d),
+  );
+  const provasDoBancoNaReserva = novosBancosForaNaReserva.length
     ? await provarBancosFora(
-        cadernetaFora.bancoFora,
+        novosBancosForaNaReserva,
         lojas,
         chavesPorRef,
         deps.sondarBanco,
@@ -4611,7 +5040,7 @@ export async function publicarRelease(opcoes, deps) {
     if (bancoForaDepois.length)
       linhas.push(
         "",
-        `**INCERTO.** Publicado: o front novo está no ar (a produção oficial é o deployment promovido e o version.json de cada endereço é o da release); ${lojasComBancoFora(bancoForaDepois, lojas).join("; ")} (pausado pelo Supabase ou incidente: o porteiro respondeu 503 banco-indisponivel). Voltar a frota não traz o banco de volta: restaure o banco e rode a conferência de novo ("Restore project" no painel do Supabase; para loja OAuth, \`node scripts/frota/acordar-projeto.mjs\`):`,
+        `**INCERTO.** Publicado: o front novo está no ar (a produção oficial é o deployment promovido e o version.json de cada endereço é o da release); ${lojasComBancoFora(bancoForaDepois, lojasConhecidasAntes).join("; ")} (pausado pelo Supabase ou incidente: o porteiro respondeu 503 banco-indisponivel). Voltar a frota não traz o banco de volta: restaure o banco e rode a conferência de novo ("Restore project" no painel do Supabase; para loja OAuth, \`node scripts/frota/acordar-projeto.mjs\`):`,
       );
     linhas.push(
       "```",
@@ -4622,21 +5051,47 @@ export async function publicarRelease(opcoes, deps) {
       linhas.push(
         "Se continuarem sem responder, vira falha da conferência: siga a Saida 3 em docs/runbooks/producao-unica-fonte.md.",
       );
-    if (bancoForaDepois.length)
-      linhas.push(
-        `A sonda direta ao banco (sem o porteiro) confirmou o banco fora: ${resumoDasProvas(provasDoBanco)}. Se depois de restaurado o banco a loja continuar com o 503 banco-indisponivel, rode este portão de novo: com o banco respondendo, ele diz FALHOU e o rollback.`,
+    if (bancoForaDepois.length) {
+      const jaForaAntes = bancoForaDepois.filter((d) =>
+        bancoForaPuladosAntes.has(d),
       );
+      const partesDaProva = [];
+      if (provasDoBanco.length)
+        partesDaProva.push(
+          `A sonda direta ao banco (sem o porteiro) confirmou o banco fora: ${resumoDasProvas(provasDoBanco)}.`,
+        );
+      if (jaForaAntes.length)
+        partesDaProva.push(
+          `Já estava(m) com o banco fora antes do promote (pulada(s) na quarentena com exigência vazia; sem ficha anterior para sonda direta): ${jaForaAntes.join(", ")}.`,
+        );
+      linhas.push(
+        `${partesDaProva.join(" ")} Se depois de restaurado o banco a loja continuar com o 503 banco-indisponivel, rode este portão de novo: com o banco respondendo, ele diz FALHOU e o rollback.`,
+      );
+    }
   } else if (cadernetaFora) {
     const { naReserva, bancoFora: bancoForaNaReserva } = cadernetaFora;
     linhas.push(
       "",
       `**FALHOU.** A caderneta central está fora: o porteiro abriu a loja pela reserva da caderneta (x-ikcous-caderneta: reserva) em ${naReserva.join(", ")}, e a caderneta, perguntada de novo pelo endereço próprio do deployment promovido (o caminho que o candidato provou antes do promote), também não respondeu: ${provaDaCaderneta.detalhe}. Voltar a frota não conserta a caderneta: NÃO é caso de rollback. Consertar a caderneta (IKCOUS_FROTA_URL/chave da caderneta, banco da caderneta no ar) e conferir de novo até os endereços voltarem a responder hit.`,
     );
-    if (bancoForaNaReserva.length)
+    if (bancoForaNaReserva.length) {
+      const jaForaNaReserva = bancoForaNaReserva.filter((d) =>
+        bancoForaPuladosAntes.has(d),
+      );
+      const detalhes = [];
+      if (provasDoBancoNaReserva.length)
+        detalhes.push(
+          `a sonda direta ao banco confirmou: ${resumoDasProvas(provasDoBancoNaReserva)}`,
+        );
+      if (jaForaNaReserva.length)
+        detalhes.push(
+          `já estava(m) com o banco fora antes do promote: ${jaForaNaReserva.join(", ")}`,
+        );
       linhas.push(
         "",
-        `Além disso, ${lojasComBancoFora(bancoForaNaReserva, lojas).join("; ")} (o porteiro respondeu 503 banco-indisponivel e a sonda direta ao banco confirmou: ${resumoDasProvas(provasDoBancoNaReserva)}). Voltar a frota também não traz o banco de volta: restaure o banco ("Restore project" no painel do Supabase; para loja OAuth, \`node scripts/frota/acordar-projeto.mjs\`).`,
+        `Além disso, ${lojasComBancoFora(bancoForaNaReserva, lojasConhecidasAntes).join("; ")} (o porteiro respondeu 503 banco-indisponivel e ${detalhes.join("; ")}). Voltar a frota também não traz o banco de volta: restaure o banco ("Restore project" no painel do Supabase; para loja OAuth, \`node scripts/frota/acordar-projeto.mjs\`).`,
       );
+    }
     linhas.push(
       "```",
       `node scripts/frota/conferir-frota.mjs --sha ${sha} --vercel`,
@@ -4705,6 +5160,7 @@ export async function publicarRelease(opcoes, deps) {
     codigo,
     relatorio: linhas.join("\n"),
     bloqueios: bloqueiosDepois,
+    avisos,
     notasDaVersao,
     lojas,
     lojasForaDoAr: foraDoAr,
@@ -5597,6 +6053,9 @@ export function resumoEmJson(r, geradoEm) {
       geradoEm,
       codigo: r.codigo,
       bloqueios: r.bloqueios,
+      puladas: Array.isArray(r.avisos)
+        ? r.avisos.map(({ ref, nome, motivo }) => ({ ref, nome, motivo }))
+        : [],
       notasDaVersao: r.notasDaVersao,
       lojas: r.lojas,
       lojasForaDoAr: r.lojasForaDoAr ?? [],

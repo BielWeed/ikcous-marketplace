@@ -180,6 +180,26 @@ import { toast } from "sonner";
 
 const CSV_SEM_TAMANHO_E_COR = "CSV_SEM_TAMANHO_E_COR";
 
+function adicionarId(
+  atual: ReadonlySet<string>,
+  id: string,
+): ReadonlySet<string> {
+  if (atual.has(id)) return atual;
+  const proximo = new Set(atual);
+  proximo.add(id);
+  return proximo;
+}
+
+function removerId(
+  atual: ReadonlySet<string>,
+  id: string,
+): ReadonlySet<string> {
+  if (!atual.has(id)) return atual;
+  const proximo = new Set(atual);
+  proximo.delete(id);
+  return proximo;
+}
+
 /** Só as linhas sem retrato precisam reler tamanho e cor do catálogo.
  * Se essa leitura falhar ou demorar, não baixa uma planilha incompleta.
  * Consulta em fatias: 5000 pedidos estouram o tamanho do endereço. */
@@ -880,12 +900,15 @@ export const AdminOrdersView = memo(function AdminOrdersView({
     ativo: Boolean(active),
   });
   const estornosEmCurso = estornos.porPedido;
-  const [confirmandoRetornoId, setConfirmandoRetornoId] = useState<
-    string | null
-  >(null);
+  const [confirmandoRetornoIds, setConfirmandoRetornoIds] = useState<
+    ReadonlySet<string>
+  >(() => new Set());
+  const confirmandoRetornoRef = useRef(new Set<string>());
   const handleConfirmarRetorno = useCallback(
     async (orderId: string) => {
-      setConfirmandoRetornoId(orderId);
+      if (confirmandoRetornoRef.current.has(orderId)) return;
+      confirmandoRetornoRef.current.add(orderId);
+      setConfirmandoRetornoIds((prev) => adicionarId(prev, orderId));
       try {
         await confirmarRetornoDoProduto(orderId);
       } catch (err) {
@@ -897,7 +920,8 @@ export const AdminOrdersView = memo(function AdminOrdersView({
           err,
         );
       } finally {
-        setConfirmandoRetornoId(null);
+        confirmandoRetornoRef.current.delete(orderId);
+        setConfirmandoRetornoIds((prev) => removerId(prev, orderId));
       }
     },
     [confirmarRetornoDoProduto],
@@ -906,17 +930,20 @@ export const AdminOrdersView = memo(function AdminOrdersView({
   /**
    * Task 4 do plano docs/superpowers/plans/2026-08-27-recebimento-na-entrega.md
    * — botão no cartão do pedido. Mesmo molde de `handleConfirmarRetorno`
-   * acima: `try/catch/finally` com um estado próprio para desabilitar o
-   * botão durante a chamada. O hook (`useOrders.registrarPagamentoRecebido`)
+   * acima: `try/catch/finally` com conjunto por pedido para desabilitar cada
+   * botão durante a sua chamada. O hook (`useOrders.registrarPagamentoRecebido`)
    * já mostra o próprio toast de erro traduzido — não duplicar aviso aqui
    * (mesmo motivo do catch de `handleConfirmarRetorno`, acima).
    */
-  const [registrandoPagamentoId, setRegistrandoPagamentoId] = useState<
-    string | null
-  >(null);
+  const [registrandoPagamentoIds, setRegistrandoPagamentoIds] = useState<
+    ReadonlySet<string>
+  >(() => new Set());
+  const registrandoPagamentoRef = useRef(new Set<string>());
   const handleRegistrarPagamento = useCallback(
     async (orderId: string, recebido: boolean) => {
-      setRegistrandoPagamentoId(orderId);
+      if (registrandoPagamentoRef.current.has(orderId)) return;
+      registrandoPagamentoRef.current.add(orderId);
+      setRegistrandoPagamentoIds((prev) => adicionarId(prev, orderId));
       try {
         await registrarPagamentoRecebido(orderId, recebido);
       } catch (err) {
@@ -925,7 +952,8 @@ export const AdminOrdersView = memo(function AdminOrdersView({
           err,
         );
       } finally {
-        setRegistrandoPagamentoId(null);
+        registrandoPagamentoRef.current.delete(orderId);
+        setRegistrandoPagamentoIds((prev) => removerId(prev, orderId));
       }
     },
     [registrarPagamentoRecebido],
@@ -1416,7 +1444,10 @@ export const AdminOrdersView = memo(function AdminOrdersView({
   // sempre. A RPC no servidor é guarda de admin; o confirm aqui evita
   // registrar por engano um estorno que ainda não aconteceu.
   const { confirmar, dialogo } = useConfirmarAcao();
-  const [estornandoId, setEstornandoId] = useState<string | null>(null);
+  const [estornandoIds, setEstornandoIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const estornandoRef = useRef(new Set<string>());
   const [estornoPorRegistrar, setEstornoPorRegistrar] = useState<{
     id: string;
     valor: number;
@@ -1467,7 +1498,11 @@ export const AdminOrdersView = memo(function AdminOrdersView({
     valorDevolvidoPorDevolucao?: number;
     valorEstornado?: number;
   }) => {
-    if (conferindoEstornoRef.current || estornoPorRegistrar || estornandoId)
+    if (
+      conferindoEstornoRef.current ||
+      estornoPorRegistrar ||
+      estornandoRef.current.has(pedido.id)
+    )
       return;
     const reais = (v: number) =>
       v.toLocaleString("pt-BR", { minimumFractionDigits: 2 });
@@ -1619,6 +1654,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
     // A janela pode ficar aberta um tempo: se a lojista saiu da tela nesse
     // meio-tempo, nada é registrado às cegas (mesma regra da leitura acima).
     if (!confirmado || abandonou()) return;
+    if (estornandoRef.current.has(pedido.id)) return;
     setEstornoPorRegistrar({
       id: pedido.id,
       valor: devidoSemDescontarEmCurso,
@@ -1628,68 +1664,78 @@ export const AdminOrdersView = memo(function AdminOrdersView({
   };
 
   const gravarEstornoComOrigem = async (origem: OrigemDaSaida) => {
-    if (!estornoPorRegistrar || estornoPorRegistrar.abandonou()) return;
-    const pedidoId = estornoPorRegistrar.id;
-    setEstornandoId(pedidoId);
-    try {
-      // Prazo só da espera da tela (rede "pendurada"). Estourou: o `catch`
-      // abaixo conta que NÃO se sabe se registrou e relê os cancelados. Tocar
-      // de novo é seguro: a RPC é idempotente (pedido já estornado devolve ok
-      // sem gravar nada de novo).
-      const { error } = await aguardarComPrazo(
-        // `rpc` devolve um "thenable", não uma Promise: sem isto o tipo do
-        // retorno vira `unknown`.
-        Promise.resolve(
-          supabase.rpc("registrar_estorno_manual_com_origem", {
-            p_order_id: pedidoId,
-            p_origem_saida: origem,
-          }),
-        ),
-        PRAZO_DAS_ACOES_DO_PEDIDO_MS,
-        () => erroDeConsultaSemResposta(MENSAGEM_ACAO_DO_PEDIDO_SEM_RESPOSTA),
-      );
-      if (error) {
-        // R4 (B1b): a recusa de NEGÓCIO do servidor (SQLSTATE 22023) chega
-        // com texto leigo escrito para o lojista — "o Mercado Pago já está
-        // devolvendo… faça-a pelo painel do Mercado Pago, nunca por outro
-        // caminho" (C-S, 20261189) ou "não tem mais nada a devolver"
-        // (20261176). Trocar isso por "Tente de novo" empurrava o lojista
-        // a pagar por fora.
-        if (
-          (error as { code?: string }).code === "22023" &&
-          typeof error.message === "string" &&
-          error.message.trim() !== ""
-        ) {
-          console.error("Estorno manual recusado pelo servidor:", error);
-          toast.error(error.message);
-          await fetchPedidosCancelados().catch(() => {});
-          return;
-        }
-        throw error;
-      }
-      toast.success(
-        "Estorno registrado. Se o pedido ainda aparecer em “Devolver agora”, atualize a lista.",
-      );
-      await fetchPedidosCancelados().catch(() => {});
-    } catch (e) {
-      console.error("Erro ao registrar estorno manual:", e);
-      if (ehConsultaSemResposta(e) || ehConexaoCaiuSemResposta(e)) {
-        // Sem resposta: o estorno pode ter sido registrado. NUNCA dizer que
-        // não foi feito; a frase manda conferir e a lista de cancelados é
-        // relida SEM esperar (a releitura também pode pendurar e o botão
-        // tem de soltar já); a resposta tardia é descartada, nunca vira aviso.
-        toast.error(MENSAGEM_ACAO_DO_PEDIDO_SEM_RESPOSTA);
-        void fetchPedidosCancelados().catch(() => {});
-      } else {
-        toast.error(
-          mensagemDeErroDeSessaoDoPainel(e)
-            ? "Sua sessão expirou ou você não tem permissão para registrar o estorno. Saia da conta, entre de novo e tente registrar outra vez."
-            : "Não consegui registrar o estorno. Tente de novo.",
+    const alvo = estornoPorRegistrar;
+    if (!alvo || alvo.abandonou()) return;
+    const pedidoId = alvo.id;
+    if (estornandoRef.current.has(pedidoId)) return;
+    estornandoRef.current.add(pedidoId);
+    setEstornandoIds((prev) => adicionarId(prev, pedidoId));
+    // Fecha a folha de escolha assim que o envio parte: o botão deste pedido
+    // em AlertasCancelados fica travado em "Registrando..." por `estornandoIds`,
+    // permitindo iniciar o estorno de outro pedido em paralelo.
+    setEstornoPorRegistrar((atual) => (atual?.id === pedidoId ? null : atual));
+    void (async () => {
+      try {
+        // Prazo só da espera da tela (rede "pendurada"). Estourou: o `catch`
+        // abaixo conta que NÃO se sabe se registrou e relê os cancelados. Tocar
+        // de novo é seguro: a RPC é idempotente (pedido já estornado devolve ok
+        // sem gravar nada de novo).
+        const { error } = await aguardarComPrazo(
+          // `rpc` devolve um "thenable", não uma Promise: sem isto o tipo do
+          // retorno vira `unknown`.
+          Promise.resolve(
+            supabase.rpc("registrar_estorno_manual_com_origem", {
+              p_order_id: pedidoId,
+              p_origem_saida: origem,
+            }),
+          ),
+          PRAZO_DAS_ACOES_DO_PEDIDO_MS,
+          () => erroDeConsultaSemResposta(MENSAGEM_ACAO_DO_PEDIDO_SEM_RESPOSTA),
         );
+        if (error) {
+          // R4 (B1b): a recusa de NEGÓCIO do servidor (SQLSTATE 22023) chega
+          // com texto leigo escrito para o lojista — "o Mercado Pago já está
+          // devolvendo… faça-a pelo painel do Mercado Pago, nunca por outro
+          // caminho" (C-S, 20261189) ou "não tem mais nada a devolver"
+          // (20261176). Trocar isso por "Tente de novo" empurrava o lojista
+          // a pagar por fora.
+          if (
+            (error as { code?: string }).code === "22023" &&
+            typeof error.message === "string" &&
+            error.message.trim() !== ""
+          ) {
+            console.error("Estorno manual recusado pelo servidor:", error);
+            toast.error(error.message);
+            void fetchPedidosCancelados().catch(() => {});
+            return;
+          }
+          throw error;
+        }
+        toast.success(
+          "Estorno registrado. Se o pedido ainda aparecer em “Devolver agora”, atualize a lista.",
+        );
+        void fetchPedidosCancelados().catch(() => {});
+      } catch (e) {
+        console.error("Erro ao registrar estorno manual:", e);
+        if (ehConsultaSemResposta(e) || ehConexaoCaiuSemResposta(e)) {
+          // Sem resposta: o estorno pode ter sido registrado. NUNCA dizer que
+          // não foi feito; a frase manda conferir e a lista de cancelados é
+          // relida SEM esperar (a releitura também pode pendurar e o botão
+          // tem de soltar já); a resposta tardia é descartada, nunca vira aviso.
+          toast.error(MENSAGEM_ACAO_DO_PEDIDO_SEM_RESPOSTA);
+          void fetchPedidosCancelados().catch(() => {});
+        } else {
+          toast.error(
+            mensagemDeErroDeSessaoDoPainel(e)
+              ? "Sua sessão expirou ou você não tem permissão para registrar o estorno. Saia da conta, entre de novo e tente registrar outra vez."
+              : "Não consegui registrar o estorno. Tente de novo.",
+          );
+        }
+      } finally {
+        estornandoRef.current.delete(pedidoId);
+        setEstornandoIds((prev) => removerId(prev, pedidoId));
       }
-    } finally {
-      setEstornandoId(null);
-    }
+    })();
   };
 
   // Estável de propósito: vai para o `<OrderDetail>` (memo) e para o botão
@@ -1714,6 +1760,18 @@ export const AdminOrdersView = memo(function AdminOrdersView({
    * E rola até a lista: sem o scroll, o clique mudava filtros invisíveis e
    * o lojista lia "botão que não funciona" (relato do Gabriel, 02/09).
    */
+  const scrollCanceladosTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
+  useEffect(
+    () => () => {
+      if (scrollCanceladosTimerRef.current !== null) {
+        clearTimeout(scrollCanceladosTimerRef.current);
+        scrollCanceladosTimerRef.current = null;
+      }
+    },
+    [],
+  );
   const irParaPedidosCancelados = () => {
     setFilter("cancelled");
     setPaymentFilter("all");
@@ -1725,7 +1783,11 @@ export const AdminOrdersView = memo(function AdminOrdersView({
     setSearchQuery("");
     setDateRange({ start: "", end: "" });
     setCurrentPage(0);
-    setTimeout(() => {
+    if (scrollCanceladosTimerRef.current !== null) {
+      clearTimeout(scrollCanceladosTimerRef.current);
+    }
+    scrollCanceladosTimerRef.current = setTimeout(() => {
+      scrollCanceladosTimerRef.current = null;
       document
         .getElementById("admin-pedidos-lista")
         ?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -1735,6 +1797,10 @@ export const AdminOrdersView = memo(function AdminOrdersView({
   // Reset dialog/modals when view becomes inactive
   useEffect(() => {
     if (!active) {
+      if (scrollCanceladosTimerRef.current !== null) {
+        clearTimeout(scrollCanceladosTimerRef.current);
+        scrollCanceladosTimerRef.current = null;
+      }
       setShowHelpModal(false);
       setPainelDeFiltros(null);
       setIsTyping(false);
@@ -2726,9 +2792,9 @@ export const AdminOrdersView = memo(function AdminOrdersView({
               onIncluirAntigos={() => {
                 void buscarTambemCanceladosAntigos();
               }}
-              confirmandoRetornoId={confirmandoRetornoId}
+              confirmandoRetornoId={confirmandoRetornoIds}
               onConfirmarRetorno={handleConfirmarRetorno}
-              estornandoId={estornandoId}
+              estornandoId={estornandoIds}
               conferindoEstornoId={conferindoEstornoId}
               onAbrir={estornos.recarregar}
               onRegistrarEstorno={registrarEstornoFeito}
@@ -3471,6 +3537,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
                     <AdminOrderCard
                       key={order.id}
                       order={order}
+                      active={active !== false}
                       onStatusChange={handleStatusChange}
                       onReceberAntesDeAvancar={registrarPagamentoRecebido}
                       consultarCaixa={consultarSituacaoDoCaixa}
@@ -3482,7 +3549,9 @@ export const AdminOrdersView = memo(function AdminOrdersView({
                       onWhatsApp={handleWhatsApp}
                       changeType={recentOrderChanges[order.id]}
                       onRegistrarPagamento={handleRegistrarPagamento}
-                      registrandoPagamento={registrandoPagamentoId === order.id}
+                      registrandoPagamento={registrandoPagamentoIds.has(
+                        order.id,
+                      )}
                       onJanelaDeAcaoAberta={marcarJanelaDoCartao}
                     />
                   ))}
@@ -3493,6 +3562,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
                     <AdminOrderCard
                       key={order.id}
                       order={order}
+                      active={active !== false}
                       onStatusChange={handleStatusChange}
                       onReceberAntesDeAvancar={registrarPagamentoRecebido}
                       consultarCaixa={consultarSituacaoDoCaixa}
@@ -3504,7 +3574,9 @@ export const AdminOrdersView = memo(function AdminOrdersView({
                       onWhatsApp={handleWhatsApp}
                       changeType={recentOrderChanges[order.id]}
                       onRegistrarPagamento={handleRegistrarPagamento}
-                      registrandoPagamento={registrandoPagamentoId === order.id}
+                      registrandoPagamento={registrandoPagamentoIds.has(
+                        order.id,
+                      )}
                       onJanelaDeAcaoAberta={marcarJanelaDoCartao}
                     />
                   ))}
@@ -3673,7 +3745,11 @@ export const AdminOrdersView = memo(function AdminOrdersView({
           valor={estornoPorRegistrar.valor}
           pedidoId={estornoPorRegistrar.id}
           cliente={estornoPorRegistrar.cliente}
-          onFechar={() => setEstornoPorRegistrar(null)}
+          onFechar={() =>
+            setEstornoPorRegistrar((atual) =>
+              atual?.id === estornoPorRegistrar.id ? null : atual,
+            )
+          }
           onEscolher={gravarEstornoComOrigem}
         />
       )}
