@@ -402,13 +402,21 @@ export function precoComDescontoNacional(
   tipo: "percentual" | "fixo",
   valor: number,
 ): number {
-  const cheioC = Math.round((Number(precoCheio) || 0) * 100);
-  const valorC = Math.round((Number(valor) || 0) * 100);
+  const cheioNum = Number(precoCheio);
+  if (!Number.isFinite(cheioNum) || cheioNum <= 0) return 0;
+  const cheioC = Math.round(cheioNum * 100);
+  if (!Number.isFinite(cheioC) || cheioC <= 0) return 0;
+
+  const valorNum = Number(valor);
+  if (!Number.isFinite(valorNum) || valorNum <= 0) return cheioC / 100;
+
+  const valorC = Math.round(valorNum * 100);
   let finalC =
     tipo === "percentual"
-      ? cheioC - Math.round((cheioC * valor) / 100)
+      ? cheioC - Math.round((cheioC * valorNum) / 100)
       : cheioC - Math.min(valorC, cheioC);
   if (finalC < 0) finalC = 0;
+  if (finalC > cheioC) finalC = cheioC;
   return finalC / 100;
 }
 

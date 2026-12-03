@@ -181,6 +181,20 @@ export function mapProductFromDB(
   }
 }
 
+function parsePriceOverride(valor: unknown): number | undefined {
+  if (typeof valor === "number") {
+    if (!Number.isFinite(valor) || valor < 0) return undefined;
+    return valor === 0 ? 0 : valor;
+  }
+  if (typeof valor === "string") {
+    if (valor.trim() === "") return undefined;
+    const n = Number(valor);
+    if (!Number.isFinite(n) || n < 0) return undefined;
+    return n === 0 ? 0 : n;
+  }
+  return undefined;
+}
+
 /**
  * Maps a database variant row to the application ProductVariant interface
  */
@@ -197,9 +211,9 @@ export function mapVariantFromDB(row: VariantRow): ProductVariant {
     // `? :` tratava override ZERO como ausência — o zero do banco virava
     // undefined ANTES de chegar a `precoVendido`, e a variação-brinde volta
     // a ser exibida pelo preço cheio depois de qualquer recarga. Só
-    // null/undefined (coluna vazia) é ausência de verdade.
-    priceOverride:
-      row.price_override == null ? undefined : Number(row.price_override),
+    // null/undefined, texto vazio/inválido ou número negativo/não-finito é
+    // ausência de verdade; 0 e "0" continuam sendo brinde válido.
+    priceOverride: parsePriceOverride(row.price_override),
     active: row.active ?? true,
     imageUrl: (row as any).image_url || undefined,
   };

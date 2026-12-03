@@ -432,6 +432,41 @@ describe("mapVariantFromDB", () => {
     expect(
       mapVariantFromDB(variante({ price_override: null })).priceOverride,
     ).toBeUndefined();
+    // Strings numéricas válidas (incluindo "0" / "0.00" brinde) preservam o número.
+    expect(
+      mapVariantFromDB(variante({ price_override: "0" as unknown as number }))
+        .priceOverride,
+    ).toBe(0);
+    expect(
+      mapVariantFromDB(
+        variante({ price_override: "0.00" as unknown as number }),
+      ).priceOverride,
+    ).toBe(0);
+    expect(
+      mapVariantFromDB(
+        variante({ price_override: " 89.90 " as unknown as number }),
+      ).priceOverride,
+    ).toBe(89.9);
+  });
+
+  it.each([
+    ["string vazia (nunca brinde falso 0)", ""],
+    ["só espaços (nunca brinde falso 0)", "   "],
+    ["texto não numérico (nunca NaN)", "abc"],
+    ["NaN", Number.NaN],
+    ["Infinity", Number.POSITIVE_INFINITY],
+    ["-Infinity", Number.NEGATIVE_INFINITY],
+    ["string Infinity", "Infinity"],
+    ["negativo numérico", -10],
+    ["negativo em string", "-0.01"],
+    ["booleano false (nunca 0)", false],
+    ["booleano true (nunca 1)", true],
+    ["array vazio (nunca 0)", []],
+  ])("price_override inválido (%s) vira undefined", (_rotulo, bruto) => {
+    expect(
+      mapVariantFromDB(variante({ price_override: bruto as unknown as number }))
+        .priceOverride,
+    ).toBeUndefined();
   });
 
   it("traz codigoBarras quando a linha tem a coluna preenchida (C5.1)", () => {

@@ -49,6 +49,10 @@ export interface PrecoDeVitrine {
 
 const comparar = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
+function ehPrecoValido(valor: unknown): valor is number {
+  return typeof valor === "number" && Number.isFinite(valor) && valor >= 0;
+}
+
 /** O primeiro grupo na mesma ordem usada para escolher o preço da compra. */
 export function nomeDoGrupoPrincipal(nomes: Iterable<string>): string {
   return Array.from(nomes).sort(comparar)[0];
@@ -67,7 +71,11 @@ export function precosPossiveis(
   const ativas: VarianteDeVitrine[] = (produto.variants ?? []).filter(
     (variante) => variante.active,
   );
-  if (ativas.length === 0) return [produto.price];
+  if (ativas.length === 0) {
+    return ehPrecoValido(produto.price)
+      ? [produto.price === 0 ? 0 : produto.price]
+      : [];
+  }
 
   const grupos = new Map<string, VarianteDeVitrine[]>();
   for (const variante of ativas) {
@@ -88,7 +96,13 @@ export function precosPossiveis(
   const principais = grupos.get(nomePrincipal) ?? [];
   return principais
     .filter((variante) => !apenasComEstoque || temEstoque(variante))
-    .map((variante) => variante.priceOverride ?? produto.price);
+    .map((variante) =>
+      ehPrecoValido(variante.priceOverride)
+        ? variante.priceOverride
+        : produto.price,
+    )
+    .filter(ehPrecoValido)
+    .map((valor) => (valor === 0 ? 0 : valor));
 }
 
 export function precoDeVitrine(produto: ProdutoDeVitrine): PrecoDeVitrine {
@@ -96,16 +110,32 @@ export function precoDeVitrine(produto: ProdutoDeVitrine): PrecoDeVitrine {
   // Nada à venda (tudo sem estoque): o card ainda precisa de um preço, o menor
   // entre as opções ativas -- mostra "Esgotado" por cima.
   const precos = aVenda.length > 0 ? aVenda : precosPossiveis(produto, false);
+  if (precos.length === 0) {
+    return {
+      preco: 0,
+      aPartirDe: false,
+      precoOriginal: null,
+      desconto: 0,
+      economia: 0,
+    };
+  }
   const preco = Math.min(...precos);
   const aPartirDe = new Set(precos).size > 1;
 
   const original = produto.originalPrice;
-  const comDesconto = original != null && original > preco;
+  const precoC = Math.round(preco * 100);
+  const originalValido = ehPrecoValido(original);
+  const originalC = originalValido ? Math.round(original * 100) : 0;
+  const comDesconto =
+    originalValido &&
+    Number.isFinite(originalC) &&
+    Number.isFinite(precoC) &&
+    originalC > precoC;
   return {
     preco,
     aPartirDe,
     precoOriginal: comDesconto ? original : null,
     desconto: comDesconto ? percentualDeDesconto(original, preco) : 0,
-    economia: comDesconto ? original - preco : 0,
+    economia: comDesconto ? (originalC - precoC) / 100 : 0,
   };
 }

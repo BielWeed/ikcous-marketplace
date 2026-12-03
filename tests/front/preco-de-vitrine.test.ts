@@ -56,14 +56,102 @@ describe("precoDeVitrine", () => {
   it.each([
     { original: 70, preco: 50.25, economia: 19.75 },
     { original: 0.3, preco: 0.1, economia: 0.2 },
+    { original: 19.9, preco: 19.7, economia: 0.2 },
+    { original: 1, preco: 0.99, economia: 0.01 },
   ])(
-    "economia de $original por $preco preserva os centavos: $economia",
+    "economia de $original por $preco preserva os centavos exatos: $economia",
     ({ original, preco, economia }) => {
       const r = precoDeVitrine({ price: preco, originalPrice: original });
 
       expect(r.preco).toBe(preco);
       expect(r.precoOriginal).toBe(original);
-      expect(r.economia).toBeCloseTo(economia, 2);
+      expect(r.economia).toBe(economia);
+    },
+  );
+
+  it("diferença sub-centavo (10.001 vs 10.004) não anuncia desconto nem 'Economize R$ 0,00'", () => {
+    const r = precoDeVitrine({ price: 10.001, originalPrice: 10.004 });
+    expect(r).toEqual({
+      preco: 10.001,
+      aPartirDe: false,
+      precoOriginal: null,
+      desconto: 0,
+      economia: 0,
+    });
+  });
+
+  it("diferença real de 1 centavo (10.00 vs 10.01) mantém o 'De' e economia exata de 0.01", () => {
+    const r = precoDeVitrine({ price: 10, originalPrice: 10.01 });
+    expect(r.precoOriginal).toBe(10.01);
+    expect(r.economia).toBe(0.01);
+    expect(r.desconto).toBe(0);
+  });
+
+  it.each([
+    Number.POSITIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+    Number.NaN,
+    -10,
+    1e307,
+  ])(
+    "originalPrice inválido (%s) nunca vira desconto nem economia infinita",
+    (originalPrice) => {
+      const r = precoDeVitrine({ price: 50, originalPrice });
+      expect(r.preco).toBe(50);
+      expect(r.precoOriginal).toBeNull();
+      expect(r.desconto).toBe(0);
+      expect(r.economia).toBe(0);
+    },
+  );
+
+  it("priceOverride inválido (NaN/Infinity/negativo) não contamina Math.min e cai no preço base", () => {
+    const r = precoDeVitrine({
+      price: 50,
+      variants: [
+        v("P", { priceOverride: Number.NaN }),
+        v("M", { priceOverride: Number.POSITIVE_INFINITY }),
+        v("GG", { priceOverride: -10 }),
+        v("G", { priceOverride: 90 }),
+      ],
+    });
+    expect(r.preco).toBe(50);
+    expect(r.aPartirDe).toBe(true);
+  });
+
+  it("única variação com priceOverride NaN mantém o preço base (nunca NaN nem brinde falso 0)", () => {
+    const r = precoDeVitrine({
+      price: 50,
+      variants: [v("P", { priceOverride: Number.NaN })],
+    });
+    expect(r.preco).toBe(50);
+    expect(r.aPartirDe).toBe(false);
+  });
+
+  it("produto.price NaN com variação válida usa a variação sem contaminar Math.min", () => {
+    const r = precoDeVitrine({
+      price: Number.NaN,
+      variants: [v("P"), v("G", { priceOverride: 90 })],
+    });
+    expect(r.preco).toBe(90);
+    expect(r.aPartirDe).toBe(false);
+  });
+
+  it.each([
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+    -10,
+  ])(
+    "sem nenhum preço válido (price: %s), devolve 0 sem anunciar desconto falso",
+    (price) => {
+      const r = precoDeVitrine({ price, originalPrice: 70 });
+      expect(r).toEqual({
+        preco: 0,
+        aPartirDe: false,
+        precoOriginal: null,
+        desconto: 0,
+        economia: 0,
+      });
     },
   );
 
