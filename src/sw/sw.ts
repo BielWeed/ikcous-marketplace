@@ -359,6 +359,33 @@ async function aquecimentoPodeGuardar(res: Response): Promise<boolean> {
 }
 
 /**
+ * A página de navegação pode ser gravada no cache desta versão?
+ * Reconfere `haAtualizacaoAChegar()` (pode ter mudado enquanto o corpo era
+ * lido) e, quando o build trouxe manifesto de precache, exige que o HTML só
+ * cite arquivos em `/assets/` presentes nesse precache — mesma regra de
+ * `guardarPaginaInicialComFicha` e `aquecimentoPodeGuardar`, evitando que um
+ * deploy novo ainda não notado pelo navegador (`waiting`/`installing` nulos)
+ * grave HTML v2 no cache da v1. Falha ao ler o corpo falha fechado (`false`).
+ */
+async function navegacaoPodeGuardar(copy: Response): Promise<boolean> {
+  if (haAtualizacaoAChegar()) return false;
+  if (urlsDoPrecache.length === 0) return true;
+  try {
+    const texto = await copy
+      .clone()
+      .text()
+      .catch(() => null);
+    if (texto === null) return false;
+    return (
+      !haAtualizacaoAChegar() &&
+      htmlUsaSoArquivosDoPrecache(texto, urlsDoPrecache)
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
  * A página inicial COM a ficha da loja, no cache novo (revisão da 1.5.33).
  *
  * O precache só traz o `/index.html` CRU (sem ficha), que o fallback de
@@ -953,15 +980,21 @@ sw.addEventListener("fetch", (event: any) => {
                   // ativação (a janela de ChunkLoadError da ressalva). O
                   // `installing` (atualização sendo baixada AGORA) abre a mesma
                   // janela: a guarda olha os dois (caça 7, 26/10/2026).
+                  // Mesmo sem update detectado ainda, valida o HTML contra o
+                  // precache desta versão (`navegacaoPodeGuardar`).
                   if (haAtualizacaoAChegar()) return;
                   try {
                     const copy = response.clone();
                     // O try/catch aqui é SÍNCRONO: ele não pega rejeição de
                     // promessa. Sem este .catch, um put que falha (cota de
                     // disco estourada) vira unhandled rejection dentro do SW.
-                    caches
-                      .open(CACHE_NAME)
-                      .then((cache) => cache.put(event.request, copy))
+                    return navegacaoPodeGuardar(copy)
+                      .then((pode) => {
+                        if (!pode) return;
+                        return caches
+                          .open(CACHE_NAME)
+                          .then((cache) => cache.put(event.request, copy));
+                      })
                       .catch((err) =>
                         console.warn(
                           "[SW] Failed to cache navigation response:",
@@ -993,9 +1026,11 @@ sw.addEventListener("fetch", (event: any) => {
               // A limpeza segue mesmo sem prolongar a vida do SW.
             }
           }
-          // Primeira visita: com atualização a caminho a cliente recebe o HTML
-          // da rede, mas ele NÃO é gravado no cache da versão velha (a mesma
-          // guarda da revalidação acima).
+          // Primeira visita: com atualização a caminho ou HTML de versão nova
+          // ainda não detectada, a cliente recebe o HTML da rede, mas ele NÃO
+          // é gravado no cache da versão velha (mesma guarda da revalidação
+          // acima). O clone é síncrono antes do `return response` para não
+          // atrasar a entrega nem consumir o body da resposta entregue.
           if (
             response.ok &&
             response.status === 200 &&
@@ -1005,9 +1040,13 @@ sw.addEventListener("fetch", (event: any) => {
               const copy = response.clone();
               // Mesma razão do .catch da revalidação acima: o try/catch
               // síncrono não alcança a rejeição da promessa do put.
-              caches
-                .open(CACHE_NAME)
-                .then((cache) => cache.put(event.request, copy))
+              void navegacaoPodeGuardar(copy)
+                .then((pode) => {
+                  if (!pode) return;
+                  return caches
+                    .open(CACHE_NAME)
+                    .then((cache) => cache.put(event.request, copy));
+                })
                 .catch((err) =>
                   console.warn(
                     "[SW] Failed to cache navigation response:",

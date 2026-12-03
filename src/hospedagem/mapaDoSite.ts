@@ -17,7 +17,7 @@
 //
 // Não são o MESMO arquivo porque o gerador do build é `.mjs` (Node puro, sem
 // TypeScript) e o `middleware.ts` da Vercel compila sem `allowImportingTsExtensions`.
-import { classifyPublicSupabaseKey } from "../lib/publicSupabaseKey";
+import { cabecalhosPostgrest } from "./cabecalhosPostgrest";
 
 export const PRAZO_MAPA_MS = 8_000; // total da leitura; o robô não espera mais que isso
 export const PAGINA_MAPA = 1000; // teto de linhas por página do PostgREST
@@ -77,13 +77,7 @@ export function sitemapXml(origem: string, ids: Iterable<string>): string {
 // (não é JWT); o JWT anon legado precisa do Bearer. Chave que não é pública
 // (service_role, qualquer outra coisa) LANÇA — nunca vira cabeçalho.
 export function cabecalhosDaConsulta(chave: string): Record<string, string> {
-  const classe = classifyPublicSupabaseKey(chave);
-  const cabecalhos: Record<string, string> = {
-    apikey: chave,
-    Accept: "application/json",
-  };
-  if (classe === "anon-jwt") cabecalhos.Authorization = `Bearer ${chave}`;
-  return cabecalhos;
+  return cabecalhosPostgrest(chave, { Accept: "application/json" });
 }
 
 // Keyset (id=gt.) e nunca offset: com offset, página virada durante a leitura

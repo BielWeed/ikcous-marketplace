@@ -78,6 +78,15 @@ export const PRAZO_SONDA_DE_REDE_MS = 5000;
 /** Prazo do ciclo do SW antes de cair no reload seco. */
 export const PRAZO_CICLO_DO_SW_MS = 2500;
 
+/** Quanto esperar o `update()` do service worker (a busca do arquivo novo
+ * dele) antes de desistir e seguir adiante. Sem este teto, um update pendurado
+ * em rede ruim deixaria a recuperação ou o botão presos para sempre. */
+const PRAZO_UPDATE_DO_SW_MS = 3000;
+
+/** Quanto esperar o worker recém-descoberto em `registro.installing` terminar
+ * o `install` (virar `installed`/`waiting`) antes de cair no reload seco. */
+const PRAZO_INSTALACAO_DO_SW_MS = 4500;
+
 /** Prazo do apply da versão nova (botão "Atualizar Agora") antes do reload
  * de segurança: no caso normal o controllerchange chega em segundos e
  * recarrega UMA vez; se nunca chegar (SW preso, aba não controlada), o
@@ -360,9 +369,85 @@ export async function assumirServiceWorkerNovoERecarregar(opcoes: {
   });
 }
 
-/** Degraus 1+2 da escada: ciclo NATURAL do SW — `update()` para o waiting
- * nascer (se ainda não existe), SKIP_WAITING, reload no controllerchange. */
-export async function recuperarPorCicloDoSW(): Promise<boolean> {
+/** Aguarda um service worker que já está em `registro.installing` concluir o
+ * `install` (chegar a `installed`/`waiting`) ou encerrar (`redundant`/
+ * `activated`), com teto finito e suporte a cancelamento via `signal`. Sempre
+ * limpa o timer e os listeners ao encerrar. */
+function esperarInstalacaoDoServiceWorker(
+  registro: ServiceWorkerRegistration,
+  instalando: ServiceWorker,
+  signal?: AbortSignal,
+): Promise<void> {
+  return new Promise<void>((resolve) => {
+    let encerrado = false;
+    let prazo: ReturnType<typeof setTimeout> | null = null;
+
+    const encerrar = () => {
+      if (encerrado) return;
+      encerrado = true;
+      if (prazo !== null) clearTimeout(prazo);
+      try {
+        instalando.removeEventListener("statechange", aoMudarEstado);
+      } catch {
+        // ambiente sem removeEventListener: a promessa já resolveu
+      }
+      if (signal) {
+        try {
+          signal.removeEventListener("abort", aoAbortar);
+        } catch {
+          // AbortSignal parcial: nada a limpar
+        }
+      }
+      resolve();
+    };
+
+    const aoMudarEstado = () => {
+      if (
+        registro.waiting ||
+        instalando.state === "installed" ||
+        instalando.state === "activated" ||
+        instalando.state === "redundant"
+      ) {
+        encerrar();
+      }
+    };
+
+    const aoAbortar = () => {
+      encerrar();
+    };
+
+    prazo = setTimeout(encerrar, PRAZO_INSTALACAO_DO_SW_MS);
+    try {
+      instalando.addEventListener("statechange", aoMudarEstado);
+    } catch {
+      encerrar();
+      return;
+    }
+    if (signal && typeof signal.addEventListener === "function") {
+      try {
+        signal.addEventListener("abort", aoAbortar, { once: true });
+      } catch {
+        // Sem listener de abort: prazo e statechange ainda encerram.
+      }
+    }
+    if (signal?.aborted) {
+      encerrar();
+      return;
+    }
+    aoMudarEstado();
+  });
+}
+
+/** Degraus 1+2 da escada: ciclo NATURAL do SW — `update()` (com prazo finito)
+ * para o worker novo nascer, espera por `installing` → `installed` quando
+ * necessário, SKIP_WAITING e reload no controllerchange. Compartilhado com o
+ * "Tentar de novo" de aba que falhou (`recarga-de-aba-que-falhou.ts`).
+ *
+ * IMPORTANTE: quando `registro.waiting` já existe, NÃO adiciona nenhum `await`
+ * extra antes de `assumirServiceWorkerNovoERecarregar`. */
+export async function recuperarPorCicloDoSW(
+  signal?: AbortSignal,
+): Promise<boolean> {
   if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) {
     return false;
   }
@@ -372,18 +457,65 @@ export async function recuperarPorCicloDoSW(): Promise<boolean> {
   } catch {
     return false;
   }
-  if (!registro) return false;
+  if (!registro || signal?.aborted) return false;
   if (!registro.waiting) {
-    try {
-      await registro.update();
-    } catch {
-      // Sem update não há waiting novo: o prazo do assumir cobra e cai no
-      // reload seco.
+    if (typeof registro.update === "function") {
+      let prazo: ReturnType<typeof setTimeout> | undefined = undefined;
+      let aoAbortar: (() => void) | undefined = undefined;
+      try {
+        await Promise.race([
+          Promise.resolve()
+            .then(() => registro.update())
+            .catch(() => undefined),
+          new Promise<void>((resolve) => {
+            prazo = setTimeout(resolve, PRAZO_UPDATE_DO_SW_MS);
+            if (signal) {
+              if (signal.aborted) {
+                resolve();
+                return;
+              }
+              if (typeof signal.addEventListener === "function") {
+                aoAbortar = () => resolve();
+                try {
+                  signal.addEventListener("abort", aoAbortar, { once: true });
+                } catch {
+                  aoAbortar = undefined;
+                }
+              }
+            }
+          }),
+        ]);
+      } catch {
+        // Sem update não há waiting novo: o assumir abaixo devolve false.
+      } finally {
+        clearTimeout(prazo);
+        if (signal && aoAbortar) {
+          try {
+            signal.removeEventListener("abort", aoAbortar);
+          } catch {
+            // AbortSignal parcial: nada a limpar
+          }
+        }
+      }
+    }
+    if (!registro.waiting && !signal?.aborted) {
+      const instalando = registro.installing;
+      if (
+        instalando &&
+        instalando.state !== "installed" &&
+        instalando.state !== "activated" &&
+        instalando.state !== "redundant" &&
+        typeof instalando.addEventListener === "function"
+      ) {
+        await esperarInstalacaoDoServiceWorker(registro, instalando, signal);
+      }
     }
   }
+  if (signal?.aborted) return false;
   return assumirServiceWorkerNovoERecarregar({
     motivo: "recuperacao-erro-modulo",
     prazoMs: PRAZO_CICLO_DO_SW_MS,
+    signal,
   });
 }
 

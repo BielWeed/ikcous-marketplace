@@ -268,7 +268,13 @@ module.exports = [
     // soma as blindagens de View Transitions/historico/preload no App, folha/share em ProductView,
     // UserProfileView, useQuestions, useOnlineStatus e upload de capa/avatar. 724 kB deixa ~1,32 kB de
     // folga acima do ruido de brotli/hash no Linux CI. Nenhum codigo cortado. Regra do dono: o teto sobe.
-    limit: "724 kB",
+    // 03/12/2026 (Trem Front Hardening sobre app-major-upgrade-wmc8x2, 65ada741): 724 -> 726 kB. O build
+    // local (fixture) do trem integrado mediu 724,05 kB (47 B acima de 724 kB; painel 640,81 kB, folga
+    // 0,19 kB abaixo de 641 kB): soma as blindagens de AuthContext, CartContext, useOrders/useProducts/
+    // useEstornosDoPedido, PrivacidadeEMeusDados, AccountSettingsView, CartView e recuperacao de chunk.
+    // Teto = Math.ceil(724,05) + 1 = 726 kB (folga de 1,95 kB para o ruido de brotli/hash no Linux CI).
+    // Nenhuma protecao de seguranca cortada. Regra do dono: o teto sobe.
+    limit: "726 kB",
     webpack: false,
     // Sem medida de TEMPO: o plugin `@size-limit/time` (que rodava o bundle em
     // Chrome headless e puxava o `extract-zip`) saiu das dependencias, entao

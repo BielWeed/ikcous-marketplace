@@ -305,9 +305,30 @@ describe("1a visita: o cartaz entra no splash do HTML", () => {
     // pode ocupar uma das vagas e esconder um empate real entre os vigentes.
     expect(chamada.searchParams.get("limit")).toBe("10");
     expect(duble.cabecalhosDeBanners[0].get("apikey")).toBe("sb_publishable_a");
+    expect(duble.cabecalhosDeBanners[0].get("authorization")).toBeNull();
     // Nunca segue redirecionamento nem manda cookie para o banco.
     expect(duble.iniciosDeBanners[0].redirect).toBe("error");
     expect(duble.iniciosDeBanners[0].credentials).toBe("omit");
+  });
+
+  it("com chave anon-jwt legada, a requisicao dos banners envia apikey e Authorization Bearer", async () => {
+    const anonJwt = `eyJhbGciOiJIUzI1NiJ9.${Buffer.from(
+      JSON.stringify({ role: "anon" }),
+    ).toString("base64url")}.assinatura`;
+    const duble = criarDuble({ bancoDeBanners: () => json([banner()]) });
+    await atenderPorteiro(
+      pedido(),
+      {
+        VITE_SUPABASE_URL: LOJA,
+        VITE_SUPABASE_ANON_KEY: anonJwt,
+      },
+      deps(duble.fetchImpl),
+    );
+    expect(duble.cabecalhosDeBanners).toHaveLength(1);
+    expect(duble.cabecalhosDeBanners[0].get("apikey")).toBe(anonJwt);
+    expect(duble.cabecalhosDeBanners[0].get("authorization")).toBe(
+      `Bearer ${anonJwt}`,
+    );
   });
 
   it("le o banner EM PARALELO com o documento (nao soma a espera)", async () => {

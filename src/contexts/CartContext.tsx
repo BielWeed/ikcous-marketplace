@@ -43,6 +43,10 @@ import {
   lerRascunhoDoCheckout,
   salvarRascunhoDoCheckout,
 } from "@/lib/rascunho-do-checkout";
+import {
+  abrirAposSaidaDoCanal,
+  registrarSaidaDoCanal,
+} from "@/lib/realtime-saidas";
 import { supabase } from "@/lib/supabase";
 import { textoSoRestam } from "@/lib/texto-estoque-baixo";
 import type { CartItem, Product, ShippingOption } from "@/types";
@@ -171,6 +175,85 @@ function somarAoCarrinho(
           : AVISO_DO_TETO_POR_ITEM
         : null,
   };
+}
+
+/**
+ * A regra única de "alterar a quantidade de uma linha", SEM efeito colateral:
+ * calcula o novo carrinho, o eventual aviso e qual chave esgotou ou atualizou,
+ * mantendo o updater de `setCart` 100% puro (StrictMode-safe).
+ */
+function atualizarQuantidadeNoCarrinho(
+  prev: CartItem[],
+  productId: string,
+  quantity: number,
+  chave: string,
+): {
+  cart: CartItem[];
+  aviso: string | null;
+  chaveEsgotada: string | null;
+  chaveAtualizada: string | null;
+} {
+  let aviso: string | null = null;
+  let chaveEsgotada: string | null = null;
+  let chaveAtualizada: string | null = null;
+
+  const cart = prev.flatMap((item) => {
+    if (item.product.id === productId && chaveDaLinha(item) === chave) {
+      const availableStock = estoqueDaLinha(
+        item.product,
+        item.variantId,
+        item.outrasVariantIds,
+        prev.filter((outra) => outra !== item),
+      );
+
+      // Estoque que virou 0 não pode virar item com quantidade 0: o
+      // seletor trava (o "-" em qtd <= 1, o "+" no max 0), o subtotal
+      // do item mostra R$ 0 e a recusa só apareceria no servidor, no
+      // fim do checkout. O item sai do carrinho — como já acontecia
+      // quando a própria cliente pede quantidade 0 — com tombstone,
+      // a mesma mecânica de removeFromCart, para o sync não o
+      // ressuscitar de outra aba.
+      if (availableStock <= 0) {
+        aviso = "Este produto está esgotado e saiu do seu carrinho.";
+        chaveEsgotada = chaveDoItem(item);
+        return [];
+      }
+
+      const nextQuantity = Math.min(
+        quantity,
+        availableStock,
+        MAX_ITEM_QUANTITY,
+      );
+
+      if (quantity > nextQuantity) {
+        aviso =
+          availableStock <= MAX_ITEM_QUANTITY
+            ? `Limite de estoque atingido (${availableStock} ${availableStock === 1 ? "unidade" : "unidades"}).`
+            : AVISO_DO_TETO_POR_ITEM;
+      }
+
+      chaveAtualizada = chaveDoItem(item);
+      return [
+        {
+          ...item,
+          quantity: nextQuantity,
+          lastModifiedAt: Date.now(),
+        },
+      ];
+    }
+    return [item];
+  });
+
+  if (!chaveEsgotada && !chaveAtualizada) {
+    return {
+      cart: prev,
+      aviso: null,
+      chaveEsgotada: null,
+      chaveAtualizada: null,
+    };
+  }
+
+  return { cart, aviso, chaveEsgotada, chaveAtualizada };
 }
 
 const cartItemSchema = z.object({
@@ -729,15 +812,41 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
 
   // Persistence to LocalStorage
   const cartPersistidoNaConclusaoRef = useRef<CartItem[] | null>(null);
+  const cartUltimoVistoNaPersistenciaRef = useRef<CartItem[]>(cart);
+  const cartLimpoRef = useRef<CartItem[] | null>(null);
+  const persistenciaLocalPendenteRef = useRef(false);
   useEffect(() => {
-    const concluido = cartPersistidoNaConclusaoRef.current;
-    cartPersistidoNaConclusaoRef.current = null;
-    if (cart === concluido) return;
-    // Only save to localStorage if we are not in the middle of an initial load
-    if (!syncLocked.current && !isInitialLoad.current) {
+    const cartMudou = cart !== cartUltimoVistoNaPersistenciaRef.current;
+    cartUltimoVistoNaPersistenciaRef.current = cart;
+
+    if (cartMudou) {
+      const concluido = cartPersistidoNaConclusaoRef.current;
+      cartPersistidoNaConclusaoRef.current = null;
+      const limpo = cartLimpoRef.current;
+      cartLimpoRef.current = null;
+      if (cart === concluido || cart === limpo) {
+        persistenciaLocalPendenteRef.current = false;
+        return;
+      }
+      // Only save to localStorage if we are not in the middle of an initial load
+      if (syncLocked.current || isInitialLoad.current) {
+        persistenciaLocalPendenteRef.current = true;
+        return;
+      }
+      persistenciaLocalPendenteRef.current = false;
+      gravarSeguro(CART_STORAGE_KEY, JSON.stringify(cart));
+      return;
+    }
+
+    if (
+      persistenciaLocalPendenteRef.current &&
+      !syncLocked.current &&
+      !isInitialLoad.current
+    ) {
+      persistenciaLocalPendenteRef.current = false;
       gravarSeguro(CART_STORAGE_KEY, JSON.stringify(cart));
     }
-  }, [cart]);
+  }, [cart, isLoading]);
 
   // O que o banco confirmou de uma linha deixa de valer quando a cliente mexe
   // nela (ver `guardarConfirmado`).
@@ -753,6 +862,11 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     userIdAtualRef.current = userId ?? null;
   }, [userId]);
+
+  const authLoadingRef = useRef(authLoading);
+  useEffect(() => {
+    authLoadingRef.current = authLoading;
+  }, [authLoading]);
 
   // O carrinho que a cliente está VENDO agora, para a releitura do catálogo
   // comparar o "antes" sem entrar num updater do estado.
@@ -1427,12 +1541,17 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         console.log(
           "[CartContext] ℹ️ Cleared old user items and tombstones from state and localStorage to prevent cross-account merge.",
         );
-        setCart([]);
+        const vazio: CartItem[] = [];
+        cartRef.current = vazio;
+        cartLimpoRef.current = vazio;
+        persistenciaLocalPendenteRef.current = false;
+        setCart(vazio);
         removerSeguro(CART_STORAGE_KEY);
         removerSeguro(CART_ACCOUNT_TOMBSTONES_KEY);
         removerSeguro(CART_GUEST_TOMBSTONES_KEY);
         removerSeguro(CART_CONFIRMADO_KEY);
       }
+      geracaoDoCatalogoRef.current += 1;
       // Troca de conta/saída não herda nada da sessão anterior: itens,
       // tombstones, cotação de frete e endereço escolhido.
       setEnderecoSelecionadoId(null);
@@ -1523,85 +1642,96 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
 
   // Realtime subscription for cart updates
   useEffect(() => {
+    if (!userId) return;
+
     const cartBc = criarCanalDeAbas("ikcous_cart_sync");
+    const nomeDoCanal = `cart:${userId}`;
+    let channel: ReturnType<typeof supabase.channel> | null = null;
+    // Estado do canal DESTA assinatura: o primeiro SUBSCRIBED não relê (o
+    // carrinho foi lido na entrada); o que volta depois de uma queda, sim.
+    let jaAssinou = false;
+    let caiu = false;
+    let cancelado = false;
 
-    if (userId) {
-      let channel: any = null;
-      // Estado do canal DESTA assinatura: o primeiro SUBSCRIBED não relê (o
-      // carrinho foi lido na entrada); o que volta depois de uma queda, sim.
-      let jaAssinou = false;
-      let caiu = false;
-      let cancelado = false;
-
-      if (isLeader) {
-        console.log(
-          "[CartContext-Realtime] Leader tab subscribing to cart_items...",
-        );
-        channel = supabase
-          .channel(`cart:${userId}`)
-          .on(
-            "postgres_changes",
-            {
-              event: "*",
-              schema: "public",
-              table: "cart_items",
-              filter: `user_id=eq.${userId}`,
-            },
-            (payload: any) => {
-              console.log(
-                "[CartContext-Realtime] Cart changed in database:",
-                payload.eventType,
-              );
-              // 1. Fetch fresh cart from DB
-              syncFromDB(true);
-              // 2. Notify other tabs
+    if (isLeader) {
+      console.log(
+        "[CartContext-Realtime] Leader tab subscribing to cart_items...",
+      );
+      abrirAposSaidaDoCanal(
+        nomeDoCanal,
+        () => !cancelado,
+        () => {
+          channel = supabase
+            .channel(nomeDoCanal)
+            .on(
+              "postgres_changes",
+              {
+                event: "*",
+                schema: "public",
+                table: "cart_items",
+                filter: `user_id=eq.${userId}`,
+              },
+              (payload) => {
+                if (cancelado) return;
+                console.log(
+                  "[CartContext-Realtime] Cart changed in database:",
+                  payload.eventType,
+                );
+                // 1. Fetch fresh cart from DB
+                void syncFromDBRef.current(true);
+                // 2. Notify other tabs
+                cartBc?.postMessage({ type: "cart_update" });
+              },
+            )
+            .subscribe((status: string) => {
+              if (cancelado) return;
+              if (status !== "SUBSCRIBED") {
+                // Queda do canal (a rede segue "online": nem `online` nem
+                // `visibilitychange` disparam). O aviso que passou com ele fora
+                // não é reenviado.
+                if (jaAssinou) caiu = true;
+                return;
+              }
+              const eraReconexao = jaAssinou && caiu;
+              jaAssinou = true;
+              caiu = false;
+              if (!eraReconexao) return;
+              // Mesmas travas das outras releituras (ver o efeito `reler`).
+              if (authLoadingRef.current || haChaveDoPedidoVigente(userId))
+                return;
+              void syncFromDBRef.current(true);
               cartBc?.postMessage({ type: "cart_update" });
-            },
-          )
-          .subscribe((status: string) => {
-            if (cancelado) return;
-            if (status !== "SUBSCRIBED") {
-              // Queda do canal (a rede segue "online": nem `online` nem
-              // `visibilitychange` disparam). O aviso que passou com ele fora
-              // não é reenviado.
-              if (jaAssinou) caiu = true;
-              return;
-            }
-            const eraReconexao = jaAssinou && caiu;
-            jaAssinou = true;
-            caiu = false;
-            if (!eraReconexao) return;
-            // Mesmas travas das outras releituras (ver o efeito `reler`).
-            if (authLoading || haChaveDoPedidoVigente(userId)) return;
-            syncFromDB(true);
-            cartBc?.postMessage({ type: "cart_update" });
-          });
-      } else {
-        console.log(
-          "[CartContext-Realtime] Secondary tab listening to BroadcastChannel...",
-        );
-        if (cartBc) {
-          cartBc.onmessage = (event) => {
-            if (event.data?.type === "cart_update") {
-              console.log(
-                "[CartContext-Realtime-Secondary] Received cart update broadcast",
-              );
-              syncFromDB(true);
-            }
-          };
-        }
+            });
+        },
+      );
+    } else {
+      console.log(
+        "[CartContext-Realtime] Secondary tab listening to BroadcastChannel...",
+      );
+      if (cartBc) {
+        cartBc.onmessage = (event) => {
+          if (cancelado) return;
+          if (event.data?.type === "cart_update") {
+            console.log(
+              "[CartContext-Realtime-Secondary] Received cart update broadcast",
+            );
+            void syncFromDBRef.current(true);
+          }
+        };
       }
-
-      return () => {
-        cancelado = true;
-        if (channel) {
-          supabase.removeChannel(channel).catch(() => {});
-        }
-        cartBc?.close();
-      };
     }
-    cartBc?.close();
-  }, [userId, isLeader, authLoading, syncFromDB]);
+
+    return () => {
+      cancelado = true;
+      if (channel) {
+        void registrarSaidaDoCanal(nomeDoCanal, channel);
+      }
+      if (cartBc) {
+        cartBc.onmessage = null;
+        cartBc.close();
+      }
+    };
+  }, [userId, isLeader]);
 
   // O carrinho mudou enquanto um sync ainda esperava o servidor: o efeito
   // abaixo pula (um por vez) e, sem isto, ninguém reagendava ao fim — a
@@ -1927,6 +2057,14 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         tombstones.delete(removida.key);
         saveTombstones(removida.uid, tombstones);
       }
+      const devolvida: CartItem = {
+        ...removida.item,
+        quantity,
+        lastModifiedAt: Date.now(),
+      };
+      const prevista = [...atual];
+      prevista.splice(Math.min(removida.indice, atual.length), 0, devolvida);
+      cartRef.current = prevista;
       setCart((prev) => {
         if (
           prev.some((linha) => chaveDoItem(linha) === removida.key) ||
@@ -1934,11 +2072,6 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         ) {
           return prev;
         }
-        const devolvida: CartItem = {
-          ...removida.item,
-          quantity,
-          lastModifiedAt: Date.now(),
-        };
         const proxima = [...prev];
         proxima.splice(Math.min(removida.indice, prev.length), 0, devolvida);
         return proxima;
@@ -1966,6 +2099,9 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       const tombstones = loadTombstones(uid);
       tombstones.set(key, novaLapide(uid, key, deletedAt));
       saveTombstones(uid, tombstones);
+      cartRef.current = cartRef.current.filter(
+        (linha) => chaveDoItem(linha) !== key,
+      );
       setCart((prev) => prev.filter((linha) => chaveDoItem(linha) !== key));
       if (opcoes?.silencioso) {
         // Tirada por conclusão de compra: um "Desfazer" ainda na tela não
@@ -2005,57 +2141,27 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       }
 
       const uid = userIdAtualRef.current;
-      setCart((prev) =>
-        prev.flatMap((item) => {
-          if (item.product.id === productId && chaveDaLinha(item) === chave) {
-            const availableStock = estoqueDaLinha(
-              item.product,
-              item.variantId,
-              item.outrasVariantIds,
-              prev.filter((outra) => outra !== item),
-            );
-
-            // Estoque que virou 0 não pode virar item com quantidade 0: o
-            // seletor trava (o "-" em qtd <= 1, o "+" no max 0), o subtotal
-            // do item mostra R$ 0 e a recusa só apareceria no servidor, no
-            // fim do checkout. O item sai do carrinho — como já acontecia
-            // quando a própria cliente pede quantidade 0 — com tombstone,
-            // a mesma mecânica de removeFromCart, para o sync não o
-            // ressuscitar de outra aba.
-            if (availableStock <= 0) {
-              toast.error("Este produto está esgotado e saiu do seu carrinho.");
-              const tombstones = loadTombstones(uid);
-              const key = chaveDoItem(item);
-              tombstones.set(key, novaLapide(uid, key, Date.now()));
-              saveTombstones(uid, tombstones);
-              return [];
-            }
-
-            const nextQuantity = Math.min(
-              quantity,
-              availableStock,
-              MAX_ITEM_QUANTITY,
-            );
-
-            if (quantity > nextQuantity) {
-              toast.error(
-                availableStock <= MAX_ITEM_QUANTITY
-                  ? `Limite de estoque atingido (${availableStock} ${availableStock === 1 ? "unidade" : "unidades"}).`
-                  : AVISO_DO_TETO_POR_ITEM,
-              );
-            }
-
-            esquecerLapide(uid, chaveDoItem(item));
-            return [
-              {
-                ...item,
-                quantity: nextQuantity,
-                lastModifiedAt: Date.now(),
-              },
-            ];
-          }
-          return [item];
-        }),
+      const previsto = atualizarQuantidadeNoCarrinho(
+        cartRef.current,
+        productId,
+        quantity,
+        chave,
+      );
+      if (previsto.aviso) toast.error(previsto.aviso);
+      if (previsto.chaveEsgotada) {
+        const tombstones = loadTombstones(uid);
+        tombstones.set(
+          previsto.chaveEsgotada,
+          novaLapide(uid, previsto.chaveEsgotada, Date.now()),
+        );
+        saveTombstones(uid, tombstones);
+      } else if (previsto.chaveAtualizada) {
+        esquecerLapide(uid, previsto.chaveAtualizada);
+      }
+      cartRef.current = previsto.cart;
+      setCart(
+        (prev) =>
+          atualizarQuantidadeNoCarrinho(prev, productId, quantity, chave).cart,
       );
     },
     [removeFromCart],
@@ -2066,16 +2172,18 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       geracaoDoCarrinhoRef.current += 1;
       // Tombstone all current items before clearing
       const uid = userIdAtualRef.current;
-      setCart((prev) => {
-        const tombstones = loadTombstones(uid);
-        const now = Date.now();
-        prev.forEach((item) => {
-          const key = chaveDoItem(item);
-          tombstones.set(key, novaLapide(uid, key, now));
-        });
-        saveTombstones(uid, tombstones);
-        return [];
+      const tombstones = loadTombstones(uid);
+      const now = Date.now();
+      cartRef.current.forEach((item) => {
+        const key = chaveDoItem(item);
+        tombstones.set(key, novaLapide(uid, key, now));
       });
+      saveTombstones(uid, tombstones);
+      const vazio: CartItem[] = [];
+      cartRef.current = vazio;
+      cartLimpoRef.current = vazio;
+      persistenciaLocalPendenteRef.current = false;
+      setCart(vazio);
       setSelectedShippingOption(null);
       setShippingCep(null);
       const sessao = sessionStorageSeguro();
@@ -2147,6 +2255,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       }
       geracaoDoCarrinhoRef.current += 1;
       cartPersistidoNaConclusaoRef.current = restantes;
+      persistenciaLocalPendenteRef.current = false;
       cartRef.current = restantes;
       setCart(restantes);
       setSelectedShippingOption(null);

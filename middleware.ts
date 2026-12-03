@@ -1,3 +1,4 @@
+import { cabecalhosPostgrest } from "./src/hospedagem/cabecalhosPostgrest";
 import { PRAZO_MS } from "./src/hospedagem/compartilhamento";
 import {
   classificarEntrada,
@@ -311,32 +312,57 @@ export const resolverNaCaderneta: ResolverLojaNaCaderneta = async (
   frotaApikey,
   frotaChave,
 ) => {
+  let cabecalhos: Record<string, string>;
+  try {
+    cabecalhos = cabecalhosPostgrest(frotaApikey, {
+      "content-type": "application/json",
+    });
+  } catch {
+    return { tipo: "erro" };
+  }
+  const baseUrl = frotaUrl.replace(/\/+$/, "");
   const controller = new AbortController();
-  const temporizador = setTimeout(() => controller.abort(), PRAZO_CADERNETA_MS);
+  let temporizador: ReturnType<typeof setTimeout> | undefined;
+  let pelaReserva = false;
+  const erroAtual = (): Awaited<ReturnType<ResolverLojaNaCaderneta>> =>
+    pelaReserva ? { tipo: "erro", versao: 1 } : { tipo: "erro" };
   const perguntar = (funcao: string) =>
-    fetch(`${frotaUrl}/rest/v1/rpc/${funcao}`, {
+    fetch(`${baseUrl}/rest/v1/rpc/${funcao}`, {
       method: "POST",
-      headers: {
-        "content-type": "application/json",
-        apikey: frotaApikey,
-        Authorization: `Bearer ${frotaApikey}`,
-      },
+      headers: cabecalhos,
       body: JSON.stringify({ p_host: host, p_chave: frotaChave }),
       signal: controller.signal,
       redirect: "error",
       credentials: "omit",
     });
-  let pelaReserva = false;
+  const executar = async (): Promise<
+    Awaited<ReturnType<ResolverLojaNaCaderneta>>
+  > => {
+    try {
+      const resposta = await perguntar(RPC_COM_ESTADO);
+      if (controller.signal.aborted) return erroAtual();
+      if (resposta.ok) return lerRespostaComEstado(await resposta.json());
+      if (!(await funcaoNovaAusente(resposta))) return { tipo: "erro" };
+      if (controller.signal.aborted) return erroAtual();
+      pelaReserva = true;
+      const antiga = await perguntar(RPC_ANTIGA);
+      if (controller.signal.aborted) return erroAtual();
+      if (!antiga.ok) return { tipo: "erro", versao: 1 };
+      return lerRespostaAntiga(await antiga.json());
+    } catch {
+      return erroAtual();
+    }
+  };
+  const prazoEsgotado = new Promise<
+    Awaited<ReturnType<ResolverLojaNaCaderneta>>
+  >((resolve) => {
+    temporizador = setTimeout(() => {
+      controller.abort();
+      resolve(erroAtual());
+    }, PRAZO_CADERNETA_MS);
+  });
   try {
-    const resposta = await perguntar(RPC_COM_ESTADO);
-    if (resposta.ok) return lerRespostaComEstado(await resposta.json());
-    if (!(await funcaoNovaAusente(resposta))) return { tipo: "erro" };
-    pelaReserva = true;
-    const antiga = await perguntar(RPC_ANTIGA);
-    if (!antiga.ok) return { tipo: "erro", versao: 1 };
-    return lerRespostaAntiga(await antiga.json());
-  } catch {
-    return pelaReserva ? { tipo: "erro", versao: 1 } : { tipo: "erro" };
+    return await Promise.race([executar().catch(erroAtual), prazoEsgotado]);
   } finally {
     clearTimeout(temporizador);
   }
@@ -406,7 +432,9 @@ async function comPrazoDaPrevia<T>(
     }, PRAZO_MS);
   });
   try {
-    return await Promise.race([ler(controle.signal), prazoEsgotado]);
+    const leitura = ler(controle.signal);
+    leitura.catch(() => {});
+    return await Promise.race([leitura, prazoEsgotado]);
   } finally {
     clearTimeout(temporizador);
   }
@@ -447,6 +475,7 @@ export default async function middleware(
     });
   const caminhoDaPrevia = url.pathname.replace(/\/$/, "");
   if (
+    (request.method === "GET" || request.method === "HEAD") &&
     caminhoDaPrevia === "/product-detail" &&
     ehRoboDaPrevia(request.headers)
   ) {
@@ -483,23 +512,28 @@ export default async function middleware(
     if (resultado.tipo === "manutencao") return resultado.resposta;
     const { ficha, caderneta: estadoCaderneta } = resultado;
     // L8: resolução pela reserva (função antiga) -> `x-ikcous-caderneta-versao`.
-    const marcar = (resposta: Response): Response =>
-      marcarVersaoDaCaderneta(resposta, resultado.versaoCaderneta);
-    // Contador de visitas, pelo MESMO classificador do documento. O robô do
-    // WhatsApp (sem Sec-Fetch) conta como `previa`; o navegador embutido segue
-    // pelo documento normal abaixo. Loja em manutenção não conta.
-    if (gravarEntrada !== undefined && !ficha.configuracao.manutencao) {
-      const entrada = classificarEntrada({
-        metodo: request.method,
-        url,
-        cabecalhos: request.headers,
-      });
-      if (entrada !== null)
-        gravarEntrada(
-          ficha.conexao,
-          entrada.tipo === "pessoa" ? entrada.canal : "previa",
-        );
-    }
+    // Contador de visitas, pelo MESMO classificador do documento, disparado
+    // SOMENTE quando a resposta final sai com 200 (nunca em 503
+    // `html-indisponivel`). Loja em manutenção não conta.
+    const responder = (resposta: Response): Response => {
+      if (
+        resposta.status === 200 &&
+        gravarEntrada !== undefined &&
+        !ficha.configuracao.manutencao
+      ) {
+        const entrada = classificarEntrada({
+          metodo: request.method,
+          url,
+          cabecalhos: request.headers,
+        });
+        if (entrada !== null)
+          gravarEntrada(
+            ficha.conexao,
+            entrada.tipo === "pessoa" ? entrada.canal : "previa",
+          );
+      }
+      return marcarVersaoDaCaderneta(resposta, resultado.versaoCaderneta);
+    };
     const { supabaseUrl, publishableKey: supabaseKey } = ficha.conexao;
     // Nome da marca no HTML servido a crawlers: T5 (11/09/2026) tira o
     // último valor ASSADO do ramo de robô (antes: `process.env.VITE_APP_NAME`
@@ -554,10 +588,7 @@ export default async function middleware(
         // `produtos` (42501 permission denied) — o caminho público de
         // verdade é a VIEW `vw_produtos_public`, a mesma que
         // src/lib/realtimeSyncEngine.ts usa para quem não é admin.
-        const cabecalhosDaLeitura = {
-          apikey: supabaseKey,
-          Authorization: `Bearer ${supabaseKey}`,
-        };
+        const cabecalhosDaLeitura = cabecalhosPostgrest(supabaseKey);
         // As variações saem JUNTO com o produto: o preço da prévia é o de
         // vitrine (menor preço das opções à venda, o do card e da página), e
         // não o `preco_venda` base. Falha aqui (rede, permissão, formato) vira
@@ -570,7 +601,12 @@ export default async function middleware(
             return await comPrazoDaPrevia(async (signal) => {
               const respostaVariacoes = await fetch(
                 montarConsultaDeVariacoes(supabaseUrl, productId),
-                { headers: cabecalhosDaLeitura, signal },
+                {
+                  headers: cabecalhosDaLeitura,
+                  signal,
+                  redirect: "error",
+                  credentials: "omit",
+                },
               );
               return respostaVariacoes.ok
                 ? await respostaVariacoes.json()
@@ -584,8 +620,13 @@ export default async function middleware(
         const lerProduto = (): Promise<unknown> =>
           comPrazoDaPrevia(async (signal) => {
             const response = await fetch(
-              `${supabaseUrl}/rest/v1/vw_produtos_public?id=eq.${encodeURIComponent(productId)}&select=*`,
-              { headers: cabecalhosDaLeitura, signal },
+              `${supabaseUrl}/rest/v1/vw_produtos_public?id=eq.${encodeURIComponent(productId)}&select=*&limit=1`,
+              {
+                headers: cabecalhosDaLeitura,
+                signal,
+                redirect: "error",
+                credentials: "omit",
+              },
             );
             return response.ok ? await response.json() : null;
           });
@@ -687,11 +728,12 @@ export default async function middleware(
 </body>
 </html>`;
 
-          return marcar(
-            new Response(html, {
+          return responder(
+            new Response(request.method === "HEAD" ? null : html, {
               headers: {
                 "content-type": "text/html; charset=utf-8",
-                vary: VARY_DA_PREVIA,
+                "cache-control": "no-store",
+                vary: `host, ${VARY_DA_PREVIA}`,
                 "x-ikcous-og": "produto",
                 "x-ikcous-caderneta": estadoCaderneta,
               },
@@ -706,7 +748,7 @@ export default async function middleware(
     // É robô, é /product-detail, mas a consulta não devolveu produto
     // (fetch falhou, resposta não-ok — ex.: a Causa 2 acima — ou lista
     // vazia). Regressão do defeito original: isto NÃO pode virar "produto".
-    return marcar(await semProduto());
+    return responder(await semProduto());
   }
 
   // Todo o resto (não é robô no caminho de produto) é um DOCUMENTO — o
