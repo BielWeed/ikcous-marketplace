@@ -4225,6 +4225,18 @@ const ROL_DA_257 = [
   "create_marketplace_order_v24: existe, uma so",
 ];
 
+// Lote 254 (20261705000000, a gestao le ha quantos dias o pedido de privacidade espera: UMA funcao NOVA, privacidade_da_loja_para_a_gestao(p_chave text); saude_da_loja()
+// NAO muda). A 254a e a 254b sao so catalogo, com as MESMAS 6 linhas (controle; corpo exato (md5), atributos e ACL da funcao nova; as duas tabelas que ela le; e a leitura
+// publica sem privacidade_dias). Nao leem o hash da chave nem pedido de privacidade e nao chamam funcao nenhuma (a porta pede a chave da loja, que a ficha nao tem).
+const ROL_DA_254 = [
+  "controle: funcoes de public visiveis a este papel",
+  "privacidade_da_loja_para_a_gestao: corpo exato (md5)",
+  "privacidade_da_loja_para_a_gestao: assinatura e atributos conhecidos (plpgsql, SECURITY DEFINER, STABLE, search_path=public, pg_temp, p_chave text, jsonb, uma so)",
+  "privacidade_da_loja_para_a_gestao: EXECUTE anon e authenticated, sem PUBLIC nem service_role",
+  "as tabelas que ela le: assinatura_da_loja_chave (forma da 20261399998000) e pedidos_de_privacidade (situacao, criado_em)",
+  "saude_da_loja: a leitura publica nao expoe privacidade_dias (corpo da 20261695000000 antes; sem a palavra depois)",
+];
+
 const ROL_FECHADO_POR_CONSULTA = {
   "234a-conferir-visitante-sem-confirmacao-vence-aplicado": ROL_DA_234,
   "234b-antes-visitante-sem-confirmacao-vence-base-vigente": ROL_DA_234,
@@ -4297,6 +4309,10 @@ const ROL_FECHADO_POR_CONSULTA = {
     ROL_DA_257,
   "257b-antes-a-conta-com-tres-pedidos-pelo-app-sem-pagar-espera-base-vigente":
     ROL_DA_257,
+  "254a-conferir-a-gestao-le-ha-quantos-dias-o-pedido-de-privacidade-espera-aplicado":
+    ROL_DA_254,
+  "254b-antes-a-gestao-le-ha-quantos-dias-o-pedido-de-privacidade-espera-ausente":
+    ROL_DA_254,
   "230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado": ROL_DA_230,
   "230b-antes-o-estorno-concluido-avisa-a-cliente-base-vigente": ROL_DA_230,
   "232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado":

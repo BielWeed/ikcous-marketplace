@@ -636,6 +636,36 @@ const VERIFICACOES = {
       ],
     },
   ],
+  // 20261705000000: a gestao le ha quantos dias o pedido de privacidade espera. UMA funcao NOVA (privacidade_da_loja_para_a_gestao(p_chave text)): a porta com a chave
+  // propria da loja devolve {"dias_do_mais_antigo": N} (idade, em dias completos, do pedido de pedidos_de_privacidade aberto mais antigo; nulo sem pedido). saude_da_loja
+  // NAO muda. A ficha 254a confere o corpo exato (md5), os atributos e a ACL (anon e authenticated); a prova viva mede.
+  "20261705000000_a_gestao_le_ha_quantos_dias_o_pedido_de_privacidade_espera.sql":
+    [
+      {
+        funcao: "privacidade_da_loja_para_a_gestao",
+        esperado: [
+          {
+            texto: "SELECT min(pp.criado_em) INTO v_mais_antigo",
+            vezes: 1,
+          },
+          { texto: "FROM public.pedidos_de_privacidade pp", vezes: 1 },
+          { texto: "WHERE pp.situacao = 'aberto'", vezes: 1 },
+          {
+            texto:
+              "encode(sha256(convert_to(COALESCE(p_chave, ''), 'UTF8')), 'hex')",
+            vezes: 1,
+          },
+          {
+            texto: "RAISE EXCEPTION 'nao_autorizado' USING ERRCODE = '42501'",
+            vezes: 1,
+          },
+          {
+            texto: "jsonb_build_object('dias_do_mais_antigo', v_dias)",
+            vezes: 1,
+          },
+        ],
+      },
+    ],
   // 20261681000000: três corpos; a ficha 234a confere os hashes e o acesso.
   "20261681000000_visitante_sem_confirmacao_vence.sql": [
     {

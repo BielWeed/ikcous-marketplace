@@ -649,6 +649,7 @@ Deno.test("196a/196b (rol fechado de 10 e 8), canais-de-backend, menu do conferi
     "252a-conferir-o-dinheiro-sem-registro-fica-anotado-aplicado",
     "256a-conferir-o-pedido-de-conta-sem-aceite-vence-em-7-dias-aplicado",
     "257a-conferir-a-conta-com-tres-pedidos-pelo-app-sem-pagar-espera-aplicado",
+    "254a-conferir-a-gestao-le-ha-quantos-dias-o-pedido-de-privacidade-espera-aplicado",
   ];
   const lotes = lerCanais().provasDeObjetos;
   assertEquals(

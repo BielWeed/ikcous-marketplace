@@ -468,6 +468,8 @@ on:
       - "scripts/publicacao/consultas/257b-antes-a-conta-com-tres-pedidos-pelo-app-sem-pagar-espera-base-vigente.sql"
       - "scripts/publicacao/consultas/257m-medir-pedidos-pelo-app-sem-pagar-por-conta-90-dias.sql"
       - "scripts/publicacao/consultas/257n-medir-login-anonimo-e-pedidos-de-conta-anonima.sql"
+      - "scripts/publicacao/consultas/254a-conferir-a-gestao-le-ha-quantos-dias-o-pedido-de-privacidade-espera-aplicado.sql"
+      - "scripts/publicacao/consultas/254b-antes-a-gestao-le-ha-quantos-dias-o-pedido-de-privacidade-espera-ausente.sql"
       - "scripts/publicacao/consultas/144a-conferir-o-item-que-nao-veio-pode-ser-devolvido-de-novo-aplicado.sql"
       - "scripts/publicacao/consultas/144b-antes-o-item-que-nao-veio-pode-ser-devolvido-de-novo-base-vigente.sql"
       - "scripts/publicacao/consultas/129b-antes-o-cancelamento-e-o-avanco-conferem-base-vigente.sql"
@@ -914,6 +916,8 @@ on:
       - "scripts/publicacao/consultas/257b-antes-a-conta-com-tres-pedidos-pelo-app-sem-pagar-espera-base-vigente.sql"
       - "scripts/publicacao/consultas/257m-medir-pedidos-pelo-app-sem-pagar-por-conta-90-dias.sql"
       - "scripts/publicacao/consultas/257n-medir-login-anonimo-e-pedidos-de-conta-anonima.sql"
+      - "scripts/publicacao/consultas/254a-conferir-a-gestao-le-ha-quantos-dias-o-pedido-de-privacidade-espera-aplicado.sql"
+      - "scripts/publicacao/consultas/254b-antes-a-gestao-le-ha-quantos-dias-o-pedido-de-privacidade-espera-ausente.sql"
       - "scripts/publicacao/consultas/144a-conferir-o-item-que-nao-veio-pode-ser-devolvido-de-novo-aplicado.sql"
       - "scripts/publicacao/consultas/144b-antes-o-item-que-nao-veio-pode-ser-devolvido-de-novo-base-vigente.sql"
       - "scripts/publicacao/consultas/129b-antes-o-cancelamento-e-o-avanco-conferem-base-vigente.sql"
@@ -2221,6 +2225,14 @@ jobs:
       - name: Prova viva da saude da loja que conta os aparelhos do aviso de pedido (migration 20261695000000)
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/a-saude-da-loja-conta-os-aparelhos-do-aviso-de-pedido-viva.cjs
+      # Migration 20261705000000 (a gestao le ha quantos dias o pedido de privacidade espera): UMA funcao NOVA, privacidade_da_loja_para_a_gestao(p_chave text),
+      # que a gestao chama com a chave PROPRIA da loja (o hash da porta unica do plano): anon SEM a chave ou com chave errada e recusado (42501) e nada le; com a
+      # chave certa devolve so {dias_do_mais_antigo} (nulo sem pedido; atendido e recusado nao contam; futuro e infinito sem erro; nada da cliente vaza);
+      # saude_da_loja() segue com o corpo da 20261695000000 (publica, SEM o numero); reaplicar 3x (LF e CRLF), rollback, pre-voo, duas conexoes, fichas
+      # 254a/254b nos estados e mutantes (sem o REVOKE, sem a checagem da chave, devolvendo identificador). CLONE proprio.
+      - name: Prova viva da gestao que le ha quantos dias o pedido de privacidade espera (migration 20261705000000)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/a-gestao-le-ha-quantos-dias-o-pedido-de-privacidade-espera-viva.cjs
       # Migration 20261510000000 (o livro de registro guarda a versao antiga): antes de UPDATE/DELETE em 17 tabelas de dinheiro o banco
       # guarda a versao antiga (so a coluna que mudou; a linha inteira no DELETE), por gatilho POR COMANDO que nunca derruba a gravacao.
       # Acesso fechado para anon/authenticated/service_role; as 17 tabelas com titular; cascatas; v24 anota estoque e cupom e nao o

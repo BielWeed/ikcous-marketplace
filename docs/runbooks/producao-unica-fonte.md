@@ -3066,6 +3066,10 @@ O cadastro de UMA vez, na entrada do cliente:
    `saude_da_loja()` traz tambem `inscricoes_push_do_admin` (quantas inscricoes de push de ADMIN a loja tem):
    **0 = ninguem recebe o aviso de pedido novo**; e o numero que o vigia do app de gestao pode usar para listar
    essas lojas. N > 0 nao garante entrega (a inscricao morta so sai no proximo envio recusado pelo push service).
+   O pedido de PRIVACIDADE da cliente (excluir a conta, corrigir o e-mail; a tela da loja promete resposta em ate 15 dias) tem o mesmo ponto cego:
+   so aparece se a lojista abrir o painel. Com a migration `20261705000000` o app de gestao le, 1x por dia, ha quantos dias o pedido aberto mais
+   antigo espera, pela funcao `privacidade_da_loja_para_a_gestao(p_chave)` com a CHAVE PROPRIA da loja (a mesma da porta unica do plano: sem a
+   chave instalada ela recusa). O numero NAO sai por `saude_da_loja()` (leitura publica). Contrato em `docs/runbooks/assinatura-da-loja.md`.
 10. **Remetente de e-mail do comprovante:** antes do teste de ponta a ponta, deixe pelo menos UMA
    origem pronta: `SMTP_USER` e `SMTP_PASSWORD` nos Secrets das functions da loja, OU o Gmail da
    loja cadastrado no painel (Ajustes → Minha loja → E-mail da loja). No painel, siga o passo a

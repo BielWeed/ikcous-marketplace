@@ -18580,6 +18580,8 @@ Deno.test("194a/194b — registradas no menu do conferir-banco-da-loja, nos dois
     "256a-conferir-o-pedido-de-conta-sem-aceite-vence-em-7-dias-aplicado",
     // 20261704000000: a conta com 3 pedidos pelo app sem pagar espera 24 h (a 257; gatilho BEFORE INSERT em marketplace_orders).
     "257a-conferir-a-conta-com-tres-pedidos-pelo-app-sem-pagar-espera-aplicado",
+    // 20261705000000: a gestao le ha quantos dias o pedido de privacidade espera (a 254; funcao NOVA com a chave da loja; saude_da_loja nao muda).
+    "254a-conferir-a-gestao-le-ha-quantos-dias-o-pedido-de-privacidade-espera-aplicado",
   ];
   assertEquals(
     canais.provasDeObjetos

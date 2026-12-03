@@ -295,6 +295,11 @@ const SUCESSORAS = [
     consulta:
       "257a-conferir-a-conta-com-tres-pedidos-pelo-app-sem-pagar-espera-aplicado",
   },
+  {
+    versao: "20261705000000",
+    consulta:
+      "254a-conferir-a-gestao-le-ha-quantos-dias-o-pedido-de-privacidade-espera-aplicado",
+  },
 ];
 const lerBruto = (n) =>
   Deno.readTextFileSync(new URL(`supabase/migrations/${n}`, DIR));

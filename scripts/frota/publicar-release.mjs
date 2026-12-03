@@ -2792,6 +2792,8 @@ export const CONSULTAS_DE_ROL_FECHADO = new Set([
   "256b-antes-o-pedido-de-conta-sem-aceite-vence-em-7-dias-base-vigente",
   "257a-conferir-a-conta-com-tres-pedidos-pelo-app-sem-pagar-espera-aplicado",
   "257b-antes-a-conta-com-tres-pedidos-pelo-app-sem-pagar-espera-base-vigente",
+  "254a-conferir-a-gestao-le-ha-quantos-dias-o-pedido-de-privacidade-espera-aplicado",
+  "254b-antes-a-gestao-le-ha-quantos-dias-o-pedido-de-privacidade-espera-ausente",
 ]);
 
 /** Lê a linha VEREDITO-CONSULTA que scripts/publicacao/conferir-banco.cjs imprime. */
