@@ -6,6 +6,7 @@ import {
   minutosDaVagaPresa,
 } from "@/lib/cupomPreso";
 import { mensagemDeErroDoCupom } from "@/lib/erro-do-cupom";
+import { lerCuponsEmPaginas } from "@/lib/ler-cupons-em-paginas";
 import {
   PRAZO_DA_CONSULTA_DO_CHECKOUT_MS,
   PRAZO_DA_CONSULTA_DO_PAINEL_MS,
@@ -210,16 +211,17 @@ export function useCoupons(autoFetch = false, sondarAlcance = false) {
     async (silencioso = false, avisarErro = true): Promise<Coupon[] | null> => {
       const rodada = ++rodadaRef.current;
       const geracao = lerGeracaoDosCachesDeAdmin();
+      let encerrado = false;
       try {
         if (silencioso !== true) setLoading(true);
 
         const { data, error } = await aguardarComPrazo(
-          Promise.resolve(
-            supabase
-              .from("coupons")
-              .select("*")
-              .order("created_at", { ascending: false }),
-          ),
+          lerCuponsEmPaginas({
+            deveInterromper: () =>
+              encerrado ||
+              rodada !== rodadaRef.current ||
+              geracao !== lerGeracaoDosCachesDeAdmin(),
+          }),
           PRAZO_DA_CONSULTA_DO_CHECKOUT_MS,
           () => erroDeConsultaSemResposta(),
         );
@@ -242,7 +244,11 @@ export function useCoupons(autoFetch = false, sondarAlcance = false) {
         setErroDaListagem(null);
         return formattedCoupons;
       } catch (error) {
-        if (rodada !== rodadaRef.current) return null;
+        if (
+          rodada !== rodadaRef.current ||
+          geracao !== lerGeracaoDosCachesDeAdmin()
+        )
+          return null;
         console.error("Error fetching coupons:", error);
         setErroDaListagem(
           "Não conseguimos carregar os cupons agora. Seus cupons não sumiram.",
@@ -250,6 +256,7 @@ export function useCoupons(autoFetch = false, sondarAlcance = false) {
         if (avisarErro) toast.error("Não foi possível carregar os cupons.");
         return null;
       } finally {
+        encerrado = true;
         if (rodada === rodadaRef.current) setLoading(false);
       }
     },
@@ -268,6 +275,12 @@ export function useCoupons(autoFetch = false, sondarAlcance = false) {
       fetchCoupons();
     }
   }, [fetchCoupons, autoFetch]);
+
+  useEffect(() => {
+    return () => {
+      rodadaRef.current += 1;
+    };
+  }, []);
 
   useEffect(() => {
     if (!sondarAlcance) return;

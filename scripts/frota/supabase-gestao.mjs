@@ -206,10 +206,30 @@ function caminhoDeArquivoSeguro(c) {
 }
 const MAPA_MODELOS = new Map(Object.entries(MODELOS));
 
+const MAX_RETRY_AFTER = 64;
+const MAX_RETRY_AFTER_BRUTO = 256;
+/** ASCII imprimível (barra CR/LF e caracteres de controle em cabeçalhos). */
+const RE_RETRY_AFTER = /^[\x20-\x7e]+$/;
+
+/**
+ * Sanitiza o cabeçalho HTTP `Retry-After` (segundos ou HTTP-date): só ASCII
+ * imprimível (sem CR/LF nem controles), aparado, não vazio e <= 64 chars;
+ * qualquer outro valor vira null.
+ */
+export function sanitizarRetryAfter(valor) {
+  if (typeof valor !== "string" || valor.length > MAX_RETRY_AFTER_BRUTO) {
+    return null;
+  }
+  if (!RE_RETRY_AFTER.test(valor)) return null;
+  const aparado = valor.trim();
+  if (aparado.length === 0 || aparado.length > MAX_RETRY_AFTER) return null;
+  return aparado;
+}
+
 export class ErroDaGestao extends Error {
   /**
    * @param {string} mensagem  texto SEM token e SEM corpo de resposta
-   * @param {{ codigo?: string, status?: number, sqlstate?: string }} [extra]
+   * @param {{ codigo?: string, status?: number, sqlstate?: string, retryAfter?: string | null }} [extra]
    */
   constructor(mensagem, extra = {}) {
     super(mensagem);
@@ -217,6 +237,7 @@ export class ErroDaGestao extends Error {
     this.codigo = extra.codigo ?? "ERRO";
     if (extra.status !== undefined) this.status = extra.status;
     if (extra.sqlstate !== undefined) this.sqlstate = extra.sqlstate;
+    this.retryAfter = sanitizarRetryAfter(extra.retryAfter);
   }
 }
 
@@ -244,11 +265,11 @@ function desconhecido(onde, motivo) {
 }
 
 /**
- * fetch com prazo que cobre também a LEITURA do corpo. Devolve { status, texto }.
- * Prazo estourado ou exceção do fetch => ErroDaGestao ESTADO_DESCONHECIDO, sem
- * `cause` (a exceção original pode carregar a URL ou o cabeçalho).
- * `onde` é um rótulo fixo de quem chama (ex.: "POST /v1/oauth/token"), nunca
- * texto vindo da rede.
+ * fetch com prazo que cobre também a LEITURA do corpo. Devolve
+ * { status, texto, retryAfter }. Prazo estourado ou exceção do fetch =>
+ * ErroDaGestao ESTADO_DESCONHECIDO, sem `cause` (a exceção original pode
+ * carregar a URL ou o cabeçalho). `onde` é um rótulo fixo de quem chama
+ * (ex.: "POST /v1/oauth/token"), nunca texto vindo da rede.
  */
 export async function buscarComPrazo(fetchFn, url, init, prazoMs, onde) {
   const controle = new AbortController();
@@ -265,7 +286,12 @@ export async function buscarComPrazo(fetchFn, url, init, prazoMs, onde) {
       estouro,
     ]);
     const texto = await Promise.race([r.text(), estouro]);
-    return { status: r.status, texto };
+    const retryAfter = sanitizarRetryAfter(
+      typeof r?.headers?.get === "function"
+        ? r.headers.get("retry-after")
+        : null,
+    );
+    return { status: r.status, texto, retryAfter };
   } catch (e) {
     if (e instanceof ErroDaGestao) throw e;
     throw desconhecido(onde, `a conexão falhou (${nomeSeguro(e)})`);
@@ -406,7 +432,7 @@ export function criarClienteGestao({
       init.body = JSON.stringify(corpoFinal);
     }
 
-    const { status, texto } = await buscarComPrazo(
+    const { status, texto, retryAfter } = await buscarComPrazo(
       fetchFn,
       `${API_GESTAO}${caminho}${query}`,
       init,
@@ -416,14 +442,14 @@ export function criarClienteGestao({
     if (status === 401 || status === 403) {
       throw new SemAcesso(
         `Gestão Supabase: ${onde} respondeu HTTP ${status}: a autorização da lojista não cobre isto ou caiu (renove ou autorize de novo).`,
-        { status },
+        { status, retryAfter },
       );
     }
     if (status < 200 || status > 299) {
       const sqlstate = sqlstateDo(texto);
       throw new ErroDaGestao(
         `Gestão Supabase: ${onde} respondeu HTTP ${status}${sqlstate ? ` (SQLSTATE ${sqlstate})` : ""}.`,
-        { codigo: "HTTP", status, sqlstate },
+        { codigo: "HTTP", status, sqlstate, retryAfter },
       );
     }
     if (texto === "") return { status, corpo: null };

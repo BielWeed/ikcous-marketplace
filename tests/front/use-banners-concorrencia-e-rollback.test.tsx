@@ -32,6 +32,7 @@ const h = vi.hoisted(() => ({
   rpcPromessas: new Map<string, Promise<Resultado>>(),
   updateChamadas: [] as string[],
   deleteChamadas: [] as string[],
+  rpcChamadas: [] as Array<{ nome: string; args: { p_position?: string } }>,
 }));
 
 vi.mock("@/lib/supabase", () => ({
@@ -73,9 +74,13 @@ vi.mock("@/lib/supabase", () => ({
         },
       }),
     }),
-    rpc: (_nome: string, args: { p_position?: string }) =>
-      h.rpcPromessas.get(args.p_position ?? "") ??
-      Promise.resolve({ data: null, error: null }),
+    rpc: (nome: string, args: { p_position?: string }) => {
+      h.rpcChamadas.push({ nome, args });
+      return (
+        h.rpcPromessas.get(args.p_position ?? "") ??
+        Promise.resolve({ data: null, error: null })
+      );
+    },
     storage: { from: () => ({ remove: () => Promise.resolve({}) }) },
   },
 }));
@@ -139,6 +144,7 @@ describe("useBanners — bannersRef, trava por id e rollback cirúrgico", () => 
     h.rpcPromessas.clear();
     h.updateChamadas.length = 0;
     h.deleteChamadas.length = 0;
+    h.rpcChamadas.length = 0;
 
     const { useBanners } = await import("@/hooks/useBanners");
     function Sonda() {
@@ -398,5 +404,133 @@ describe("useBanners — bannersRef, trava por id e rollback cirúrgico", () => 
       ["r2", 1],
       ["r1", 2],
     ]);
+  });
+
+  it("reorderBanners em voo bloqueia updateBanner e deleteBanner concorrentes e libera os ids no finally", async () => {
+    await act(async () => {
+      h.linhasIniciais = [
+        linha("b1", "Um", true, 1, "home_top"),
+        linha("b2", "Dois", true, 2, "home_top"),
+        linha("b3", "Três", true, 3, "home_top"),
+      ];
+      await hook.refreshBanners(false, true, true);
+    });
+
+    const pRpc = adiada();
+    h.rpcPromessas.set("home_top", pRpc.promessa);
+
+    let reordena!: Promise<void>;
+    await act(async () => {
+      reordena = hook.reorderBanners("b1", "b2", "baixo");
+      await hook.updateBanner("b1", { active: false });
+      await hook.deleteBanner("b2");
+      await hook.updateBanner("b3", { order: 1 });
+    });
+
+    expect(h.updateChamadas).toEqual([]);
+    expect(h.deleteChamadas).toEqual([]);
+    expect(hook.banners.find((b) => b.id === "b1")?.active).toBe(true);
+    expect(hook.banners.some((b) => b.id === "b2")).toBe(true);
+
+    await act(async () => {
+      pRpc.resolver({ data: "b2", error: null });
+      await reordena;
+    });
+
+    await act(async () => {
+      await hook.updateBanner("b1", { active: false });
+      await hook.deleteBanner("b3");
+    });
+
+    expect(h.updateChamadas).toEqual(["b1"]);
+    expect(h.deleteChamadas).toEqual(["b3"]);
+  });
+
+  it("updateBanner ou deleteBanner em voo na mesma posição bloqueia reorderBanners concorrente e libera ao concluir", async () => {
+    await act(async () => {
+      h.linhasIniciais = [
+        linha("b1", "Um", true, 1, "home_top"),
+        linha("b2", "Dois", true, 2, "home_top"),
+        linha("b3", "Três", true, 3, "home_top"),
+      ];
+      await hook.refreshBanners(false, true, true);
+    });
+
+    const pUpdate = adiada();
+    h.updatePromessas.set("b3", pUpdate.promessa);
+
+    let upd!: Promise<void>;
+    await act(async () => {
+      upd = hook.updateBanner("b3", { order: 1 });
+      await hook.reorderBanners("b1", "b2", "baixo");
+    });
+
+    expect(h.rpcChamadas).toEqual([]);
+
+    await act(async () => {
+      pUpdate.resolver({ data: [{ id: "b3" }], error: null });
+      await upd;
+    });
+
+    await act(async () => {
+      await hook.reorderBanners("b3", "b1", "baixo");
+    });
+
+    expect(
+      h.rpcChamadas.filter((c) => c.nome === "move_banner_atomic"),
+    ).toHaveLength(1);
+
+    // Também com deleteBanner em voo bloqueando reorderBanners e liberando no finally
+    const pDel = adiada();
+    h.deletePromessas.set("b1", pDel.promessa);
+    let del!: Promise<void>;
+    await act(async () => {
+      del = hook.deleteBanner("b1");
+      await hook.reorderBanners("b2", "b3", "baixo");
+    });
+    expect(
+      h.rpcChamadas.filter((c) => c.nome === "move_banner_atomic"),
+    ).toHaveLength(1);
+
+    await act(async () => {
+      pDel.resolver({ data: [{ id: "b1" }], error: null });
+      await del;
+    });
+    await act(async () => {
+      await hook.reorderBanners("b2", "b3", "baixo");
+    });
+    expect(
+      h.rpcChamadas.filter((c) => c.nome === "move_banner_atomic"),
+    ).toHaveLength(2);
+  });
+
+  it("rejeição em reorderBanners libera mutacoesEmVooPorIdRef no finally", async () => {
+    h.rpcPromessas.set("home_top", Promise.reject(new Error("falha de rede")));
+
+    await act(async () => {
+      await hook.reorderBanners("b1", "b2", "baixo");
+    });
+
+    await act(async () => {
+      await hook.updateBanner("b1", { active: false });
+      await hook.deleteBanner("b2");
+    });
+
+    expect(h.updateChamadas).toEqual(["b1"]);
+    expect(h.deleteChamadas).toEqual(["b2"]);
+  });
+
+  it("reorderBanners consigo mesmo é no-op seguro e não trava mutacoesEmVooPorIdRef", async () => {
+    await act(async () => {
+      await hook.reorderBanners("b1", "b1", "baixo");
+    });
+
+    expect(h.rpcChamadas).toEqual([]);
+
+    await act(async () => {
+      await hook.updateBanner("b1", { active: false });
+    });
+
+    expect(h.updateChamadas).toEqual(["b1"]);
   });
 });

@@ -108,7 +108,7 @@ export function AboutStoreView() {
   const { config } = useStore();
   // Sem rede o mapa e o link do Google levam a uma página de erro: o endereço
   // em texto e o aviso "Sem internet" tomam o lugar.
-  const semInternet = useOnlineStatus();
+  const semInternet = useOnlineStatus({ passivo: true });
 
   const storeName = nomeDaLoja(config);
   const horario = config.businessHours?.trim() || "";

@@ -1819,16 +1819,24 @@ export const AdminBannersView = memo(function AdminBannersView({
 
   // Analyze image brightness and extract colors when imageUrl changes
   useEffect(() => {
+    let cancelado = false;
     if (formData.imageUrl) {
       analyzeImageBrightness(formData.imageUrl).then((result) => {
-        setBgBrightnessType(result);
+        if (!cancelado) {
+          setBgBrightnessType(result);
+        }
       });
       extractImageColors(formData.imageUrl).then((colors) => {
-        setExtractedColors(colors);
+        if (!cancelado) {
+          setExtractedColors(colors);
+        }
       });
     } else {
       setExtractedColors([]);
     }
+    return () => {
+      cancelado = true;
+    };
   }, [formData.imageUrl]);
 
   // Controlar estado dirty do formulário para evitar descarte involuntário

@@ -7,6 +7,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { useSyncListener } from "@/hooks/useDataVault";
 import { useLeaderElection } from "@/hooks/useLeaderElection";
 import { pedirBannersNoBoot } from "@/lib/banners-da-vitrine";
+import { catalogoIgual, produtoIgual } from "@/lib/comparar-produtos";
 import { DataVault } from "@/lib/dataVault";
 import { abrirCatalogoEmVoo } from "@/lib/deposito-do-catalogo";
 import { mensagemDeErroDeSessaoDoPainel } from "@/lib/erro-de-sessao-do-painel";
@@ -700,6 +701,41 @@ const MINIMO_ENTRE_RETOMADAS_DA_CONFIG_MS = 3000;
 // falha de rede), a tela solta e as tentativas automáticas e a retomada voltam
 // a funcionar. É uma linha só (nome, frete, cores): 20 s, como o de salvar.
 const PRAZO_DA_LEITURA_DA_CONFIG_MS = 20_000;
+
+// O que o tempo real tocou durante a consulta vale mais que a resposta
+// (tirada do servidor antes do evento) -- na tela e no cofre offline.
+// Passada única O(N + K) mantendo a mesma ordem e semântica de
+// `mesclarProdutoNaLista` + `registroTocadoSobreARespostaDoProduto`.
+export function mesclarTocadosNoVoo(
+  lista: Product[],
+  tocadosNoVoo: ReadonlyMap<string, Product | null>,
+): Product[] {
+  if (tocadosNoVoo.size === 0) return lista;
+
+  const aplicados = new Set<string>();
+  const resultado: Product[] = [];
+
+  for (const produto of lista) {
+    if (!tocadosNoVoo.has(produto.id)) {
+      resultado.push(produto);
+      continue;
+    }
+    const registro = tocadosNoVoo.get(produto.id);
+    aplicados.add(produto.id);
+    if (registro === null || registro === undefined) {
+      continue;
+    }
+    resultado.push(registroTocadoSobreARespostaDoProduto(registro, produto));
+  }
+
+  for (const [id, registro] of tocadosNoVoo) {
+    if (registro !== null && !aplicados.has(id)) {
+      resultado.push(registro);
+    }
+  }
+
+  return resultado;
+}
 
 export function StoreProvider({
   children,
@@ -1485,26 +1521,8 @@ export function StoreProvider({
     let gravacaoDoCofreEmCurso = false;
     // O que o tempo real tocou durante a consulta vale mais que a resposta
     // (tirada do servidor antes do evento) -- na tela e no cofre offline.
-    const comOQueOTempoRealTocou = (lista: Product[]): Product[] => {
-      let resultado = lista;
-      for (const [id, registro] of tocadosNoVoo) {
-        resultado =
-          mesclarProdutoNaLista(
-            resultado,
-            registro
-              ? {
-                  eventType: "UPDATE",
-                  id,
-                  registro: registroTocadoSobreARespostaDoProduto(
-                    registro,
-                    resultado.find((p) => p.id === id),
-                  ),
-                }
-              : { eventType: "DELETE", id },
-          ) ?? resultado;
-      }
-      return resultado;
-    };
+    const comOQueOTempoRealTocou = (lista: Product[]): Product[] =>
+      mesclarTocadosNoVoo(lista, tocadosNoVoo);
     // 1ª VISITA DE LOJA GRANDE (01/12/2026): com a tela vazia, a 1ª página
     // aparece assim que chega -- antes a cliente esperava TODAS as páginas
     // (até dezenas de segundos no 3G). É lista PARCIAL: `loadingProducts`
@@ -1652,7 +1670,7 @@ export function StoreProvider({
       marcarCatalogoParcial(false);
       setProducts((prev) => {
         if (minhaConsulta !== consultaDoCatalogoRef.current) return prev;
-        if (JSON.stringify(prev) === JSON.stringify(mapped)) return prev;
+        if (catalogoIgual(prev, mapped)) return prev;
         return mapped;
       });
       // Todo sucesso substitui o cache, inclusive vazio ou igual à tela:
@@ -1802,7 +1820,7 @@ export function StoreProvider({
           }
           // Igual ao que está na tela: mesma lista, nenhum card redesenha.
           const naTela = prev.find((p) => p.id === id);
-          if (naTela && JSON.stringify(naTela) === JSON.stringify(relido)) {
+          if (naTela && produtoIgual(naTela, relido)) {
             return prev;
           }
           return (
