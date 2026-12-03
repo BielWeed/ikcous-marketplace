@@ -637,9 +637,31 @@ export function FavoritesProvider({
     },
     [],
   );
+  // Último toque explícito da pessoa (`addToFavorites` / `removeFromFavorites`)
+  // por produto de cada conta. A drenagem da fila pendente (`enfileirarGravacoes`)
+  // continua serializada na mesma fila `gravacoesPorProdutoRef`, mas não entra
+  // aqui: uma retentativa em segundo plano enfileirada atrás de um remover vai
+  // desistir pelo contador `remocoesConcluidasRef` e não pode fazer o remover
+  // achar que a pessoa re-adicionou o produto.
+  const ultimoToquePorProdutoRef = useRef(new Map<string, symbol>());
   const enfileirarGravacao = useCallback(
-    async <T,>(chave: string, gravar: () => PromiseLike<T>) =>
-      enfileirarGravacoes([chave], user?.id ?? null, gravar),
+    async <T,>(chave: string, gravar: () => PromiseLike<T>) => {
+      const toque = Symbol();
+      ultimoToquePorProdutoRef.current.set(chave, toque);
+      try {
+        const { resultado } = await enfileirarGravacoes(
+          [chave],
+          user?.id ?? null,
+          gravar,
+        );
+        const ultima = ultimoToquePorProdutoRef.current.get(chave) === toque;
+        return { resultado, ultima };
+      } finally {
+        if (ultimoToquePorProdutoRef.current.get(chave) === toque) {
+          ultimoToquePorProdutoRef.current.delete(chave);
+        }
+      }
+    },
     [user?.id, enfileirarGravacoes],
   );
   // Quantas remoções JÁ CONCLUÍDAS (com sucesso) cada produto de cada conta
@@ -960,7 +982,11 @@ export function FavoritesProvider({
         // esqueleto por até N x 20 s lendo uma lista que já estava pronta no
         // servidor. A leitura de baixo (depois da drenagem) mescla o que subiu.
         await fetchDbFavorites();
-        if (usuarioAtualIdRef.current === user.id) setLoading(false);
+        // A conta mudou (A->B) ou saiu durante a leitura: não dispara upsert
+        // órfão com o JWT da conta seguinte/anônima. A fila em disco de A já
+        // ficou guardada pelo write-ahead acima.
+        if (usuarioAtualIdRef.current !== user.id) return;
+        setLoading(false);
 
         if (candidatos.length > 0) {
           const { total, sincronizados, naoSincronizadosIds } =
@@ -1474,66 +1500,81 @@ export function FavoritesProvider({
         if (emCurso.has(chave)) return false;
         const pedido = Symbol();
         emCurso.set(chave, pedido);
+        let resultadoGravacao: {
+          resultado: {
+            error: unknown;
+            confirmou: boolean;
+            jaAusente: boolean;
+            precisaEntrar: boolean;
+          };
+          ultima: boolean;
+        };
+        try {
+          resultadoGravacao = await enfileirarGravacao(chave, async () => {
+            const resposta = await aguardarGravacaoDeFavorito(
+              supabase
+                .from("favorites")
+                .delete()
+                .eq("user_id", user.id)
+                .eq("product_id", productId)
+                .select("product_id"),
+            );
+            const apagou =
+              !resposta.error &&
+              resposta.data?.some((linha) => linha.product_id === productId);
+            let jaAusente = false;
+            let precisaEntrar = false;
+            if (
+              !resposta.error &&
+              resposta.data?.length === 0 &&
+              usuarioAtualIdRef.current === user.id
+            ) {
+              precisaEntrar = !(await aguardarComPrazo(
+                sessaoAindaEhDoDono(user.id),
+                PRAZO_DA_LEITURA_MS,
+                erroDeConsultaSemResposta,
+              ).catch(() => false));
+              if (!precisaEntrar && usuarioAtualIdRef.current === user.id) {
+                // A sessão pode ter sido renovada depois do DELETE. Confere o
+                // item antes de aposentar a remoção na fila da conta.
+                const leitura = await aguardarGravacaoDeFavorito(
+                  supabase
+                    .from("favorites")
+                    .select("product_id")
+                    .eq("user_id", user.id)
+                    .eq("product_id", productId),
+                );
+                jaAusente =
+                  usuarioAtualIdRef.current === user.id &&
+                  !leitura.error &&
+                  leitura.data?.length === 0;
+              }
+            }
+            const confirmou = apagou || jaAusente;
+            if (confirmou) {
+              // Dentro da fila, antes de a próxima gravação do produto começar
+              // (a drenagem confere este contador) e mesmo que a pessoa já
+              // tenha trocado de conta: a fila em disco é da conta que removeu.
+              remocoesConcluidasRef.current.set(
+                chave,
+                (remocoesConcluidasRef.current.get(chave) ?? 0) + 1,
+              );
+              retirarDaFilaPendentes(user.id, [productId]);
+            }
+            return {
+              error: resposta.error,
+              confirmou,
+              jaAusente,
+              precisaEntrar,
+            };
+          });
+        } finally {
+          if (emCurso.get(chave) === pedido) emCurso.delete(chave);
+        }
         const {
           resultado: { error, confirmou, jaAusente, precisaEntrar },
-        } = await enfileirarGravacao(chave, async () => {
-          const resposta = await aguardarGravacaoDeFavorito(
-            supabase
-              .from("favorites")
-              .delete()
-              .eq("user_id", user.id)
-              .eq("product_id", productId)
-              .select("product_id"),
-          );
-          const apagou =
-            !resposta.error &&
-            resposta.data?.some((linha) => linha.product_id === productId);
-          let jaAusente = false;
-          let precisaEntrar = false;
-          if (
-            !resposta.error &&
-            resposta.data?.length === 0 &&
-            usuarioAtualIdRef.current === user.id
-          ) {
-            precisaEntrar = !(await aguardarComPrazo(
-              sessaoAindaEhDoDono(user.id),
-              PRAZO_DA_LEITURA_MS,
-              erroDeConsultaSemResposta,
-            ).catch(() => false));
-            if (!precisaEntrar && usuarioAtualIdRef.current === user.id) {
-              // A sessão pode ter sido renovada depois do DELETE. Confere o
-              // item antes de aposentar a remoção na fila da conta.
-              const leitura = await aguardarGravacaoDeFavorito(
-                supabase
-                  .from("favorites")
-                  .select("product_id")
-                  .eq("user_id", user.id)
-                  .eq("product_id", productId),
-              );
-              jaAusente =
-                usuarioAtualIdRef.current === user.id &&
-                !leitura.error &&
-                leitura.data?.length === 0;
-            }
-          }
-          const confirmou = apagou || jaAusente;
-          if (confirmou) {
-            // Dentro da fila, antes de a próxima gravação do produto começar
-            // (a drenagem confere este contador) e mesmo que a pessoa já
-            // tenha trocado de conta: a fila em disco é da conta que removeu.
-            remocoesConcluidasRef.current.set(
-              chave,
-              (remocoesConcluidasRef.current.get(chave) ?? 0) + 1,
-            );
-            retirarDaFilaPendentes(user.id, [productId]);
-            if (usuarioAtualIdRef.current === user.id) {
-              setDbFavoriteIds((prev) => prev.filter((id) => id !== productId));
-            }
-          }
-          return { error: resposta.error, confirmou, jaAusente, precisaEntrar };
-        }).finally(() => {
-          if (emCurso.get(chave) === pedido) emCurso.delete(chave);
-        });
+          ultima,
+        } = resultadoGravacao;
         // A resposta de quem saiu não pode alterar os favoritos da conta atual.
         if (usuarioAtualIdRef.current !== user.id) return false;
 
@@ -1554,10 +1595,15 @@ export function FavoritesProvider({
         }
         // Atualiza também a cópia em memória da fila pendente.
         setPendingFavorites(retirarDaFilaPendentes(user.id, [productId]));
-        if (!silencioso) {
-          avisarRemovido(produto, posicao);
-          // A limpeza em lote já relê a lista no fim.
-          if (jaAusente) void fetchDbFavorites();
+        // Se uma re-adição já foi enfileirada à frente (`!ultima`), não pisca
+        // tirando do estado nem avisa "Removido dos favoritos".
+        if (ultima) {
+          setDbFavoriteIds((prev) => prev.filter((id) => id !== productId));
+          if (!silencioso) {
+            avisarRemovido(produto, posicao);
+            // A limpeza em lote já relê a lista no fim.
+            if (jaAusente) void fetchDbFavorites();
+          }
         }
         return true;
       }
@@ -1580,11 +1626,16 @@ export function FavoritesProvider({
     ],
   );
 
+  const limpandoIndisponiveisRef = useRef(
+    new Map<string | null, Promise<void>>(),
+  );
   const limparIndisponiveis = useCallback(async () => {
     if (!catalogoConfirmado) return;
     // Visitante: `dono` é `null` (igual ao `usuarioAtualIdRef` sem conta) e a
     // remoção é só do aparelho — `removeFromFavorites` já tem o ramo local.
     const dono = user?.id ?? null;
+    const emVoo = limpandoIndisponiveisRef.current.get(dono);
+    if (emVoo) return emVoo;
     const visiveis = new Set(favorites.map((p) => p.id));
     const ids = [...new Set(user ? dbFavoriteIds : localFavoriteIds)].filter(
       (id) => !visiveis.has(id),
@@ -1592,25 +1643,36 @@ export function FavoritesProvider({
     // Usa a mesma fila por produto e a mesma proteção contra ressurreição
     // da remoção pelo coração; nunca apaga favoritos disponíveis.
     if (ids.length === 0) return;
-    let removidos = 0;
-    try {
-      for (const id of ids) {
-        if (usuarioAtualIdRef.current !== dono) return;
-        if (await removeFromFavorites(id, undefined, undefined, true))
-          removidos++;
+    const executar = async () => {
+      let removidos = 0;
+      try {
+        for (const id of ids) {
+          if (usuarioAtualIdRef.current !== dono) return;
+          if (await removeFromFavorites(id, undefined, undefined, true))
+            removidos++;
+        }
+      } catch (err) {
+        console.error(err);
       }
-    } catch (err) {
-      console.error(err);
-    }
-    if (usuarioAtualIdRef.current !== dono) return;
-    if (removidos === ids.length) {
-      toast.success(
-        `${removidos} ${removidos === 1 ? "favorito removido" : "favoritos removidos"}`,
-      );
-    } else {
-      toast.error("Não foi possível remover todos os favoritos indisponíveis");
-    }
-    await fetchDbFavorites();
+      if (usuarioAtualIdRef.current !== dono) return;
+      if (removidos === ids.length) {
+        toast.success(
+          `${removidos} ${removidos === 1 ? "favorito removido" : "favoritos removidos"}`,
+        );
+      } else {
+        toast.error(
+          "Não foi possível remover todos os favoritos indisponíveis",
+        );
+      }
+      await fetchDbFavorites();
+    };
+    const promessa = executar().finally(() => {
+      if (limpandoIndisponiveisRef.current.get(dono) === promessa) {
+        limpandoIndisponiveisRef.current.delete(dono);
+      }
+    });
+    limpandoIndisponiveisRef.current.set(dono, promessa);
+    return promessa;
   }, [
     user,
     catalogoConfirmado,

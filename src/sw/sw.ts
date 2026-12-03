@@ -1040,7 +1040,7 @@ sw.addEventListener("fetch", (event: any) => {
               const copy = response.clone();
               // Mesma razão do .catch da revalidação acima: o try/catch
               // síncrono não alcança a rejeição da promessa do put.
-              void navegacaoPodeGuardar(copy)
+              const gravacao = navegacaoPodeGuardar(copy)
                 .then((pode) => {
                   if (!pode) return;
                   return caches
@@ -1053,6 +1053,11 @@ sw.addEventListener("fetch", (event: any) => {
                     err,
                   ),
                 );
+              try {
+                event.waitUntil?.(gravacao);
+              } catch {
+                // A gravação segue mesmo sem prolongar a vida do SW.
+              }
             } catch (e) {
               console.warn("[SW] Failed to clone navigation response:", e);
             }
@@ -1105,19 +1110,20 @@ sw.addEventListener("fetch", (event: any) => {
     event.respondWith(
       caches.open(IMAGE_CACHE_NAME).then((cache) => {
         return cache.match(event.request).then((cachedResponse) => {
+          let gravacaoEmSegundoPlano: Promise<unknown> | undefined;
           const fetchPromise = buscarFotoDoStorage(event.request)
             .then((networkResponse) => {
               if (networkResponse?.status === 200) {
                 const responseToCache = networkResponse.clone();
                 // O .catch do fetchPromise (abaixo) não cobre este put: ele é
-                // promessa SOLTA, e rejeitar aqui (cota cheia) viraria
-                // unhandled rejection dentro do SW.
-                cache
+                // promessa separada para não atrasar a entrega da imagem, mas
+                // segue presa ao `waitUntil` abaixo junto com a limpeza.
+                gravacaoEmSegundoPlano = cache
                   .put(event.request, responseToCache)
                   .catch((err: unknown) =>
                     console.warn("[SW] Failed to cache Supabase image:", err),
-                  );
-                cleanOldImageCache(cache);
+                  )
+                  .then(() => cleanOldImageCache(cache));
               }
               return networkResponse;
             })
@@ -1126,6 +1132,17 @@ sw.addEventListener("fetch", (event: any) => {
               if (cachedResponse) return cachedResponse;
               throw err;
             });
+          // No miss com erro de rede, `fetchPromise` relança para o `respondWith`
+          // propagar ao navegador; o `waitUntil` engole a rejeição para nunca
+          // gerar `unhandledRejection` dentro do SW.
+          const trabalhoEmSegundoPlano = fetchPromise
+            .then(() => gravacaoEmSegundoPlano)
+            .catch(() => {});
+          try {
+            event.waitUntil?.(trabalhoEmSegundoPlano);
+          } catch {
+            // A atualização segue mesmo sem prolongar a vida do SW.
+          }
           return cachedResponse || fetchPromise;
         });
       }),
@@ -1158,6 +1175,7 @@ sw.addEventListener("fetch", (event: any) => {
         );
         return cachedResponse;
       }
+      let gravacaoEmSegundoPlano: Promise<unknown> | undefined;
       const fetchPromise = fetch(event.request)
         .then((networkResponse) => {
           // Só cachear se for uma resposta válida, de sucesso e do tipo basic/cors
@@ -1184,7 +1202,7 @@ sw.addEventListener("fetch", (event: any) => {
                 // O try/catch que envolve este bloco é SÍNCRONO e não pega
                 // rejeição de promessa: sem o .catch, um put que falha (cota
                 // de disco estourada) vira unhandled rejection no SW.
-                caches
+                gravacaoEmSegundoPlano = caches
                   .open(CACHE_NAME)
                   .then((cache) => cache.put(event.request, responseToCache))
                   .catch((err) =>
@@ -1207,6 +1225,14 @@ sw.addEventListener("fetch", (event: any) => {
           throw err;
         });
 
+      const trabalhoEmSegundoPlano = fetchPromise
+        .then(() => gravacaoEmSegundoPlano)
+        .catch(() => {});
+      try {
+        event.waitUntil?.(trabalhoEmSegundoPlano);
+      } catch {
+        // A revalidação segue mesmo sem prolongar a vida do SW.
+      }
       return cachedResponse || fetchPromise;
     }),
   );

@@ -445,8 +445,11 @@ const lerNotaInterna = async (pedidoId: string, sinal?: AbortSignal) => {
     .from("marketplace_order_internal_notes")
     .select("note, updated_at")
     .eq("order_id", pedidoId);
-  if (sinal) consulta.abortSignal(sinal);
-  const { data, error } = await consulta.maybeSingle();
+  const comSinal =
+    (sinal && typeof consulta.abortSignal === "function"
+      ? consulta.abortSignal(sinal)
+      : undefined) ?? consulta;
+  const { data, error } = await comSinal.maybeSingle();
   if (error) throw error;
   return {
     note: data?.note || "",
@@ -1940,6 +1943,11 @@ export const OrderDetail = memo(function OrderDetail({
   // que estavam no ar (ir de A para B e voltar a A não revive a resposta).
   const salvamentoNotasRef = useRef(0);
   const encerrarEsperaDaNotaRef = useRef<(() => void) | null>(null);
+  const montadoRef = useRef(true);
+  const controladorEdicaoNotaRef = useRef<{
+    pedidoId: string;
+    controlador: AbortController;
+  } | null>(null);
   const salvamentoRastreioRef = useRef(0);
   const salvamentoRastreioEmVooRef = useRef<{
     pedidoId: string;
@@ -1950,8 +1958,11 @@ export const OrderDetail = memo(function OrderDetail({
   // carimbo compartilhado. Só a espera da tela acaba, não a gravação.
   useLayoutEffect(
     () => () => {
+      montadoRef.current = false;
       salvamentoNotasRef.current++;
       encerrarEsperaDaNotaRef.current?.();
+      controladorEdicaoNotaRef.current?.controlador.abort();
+      controladorEdicaoNotaRef.current = null;
     },
     [],
   );
@@ -2012,7 +2023,6 @@ export const OrderDetail = memo(function OrderDetail({
 
   const [copiedAddress, setCopiedAddress] = useState(false);
   const [copiedTracking, setCopiedTracking] = useState(false);
-  const montadoRef = useRef(true);
   const copiedAddressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
     null,
   );
@@ -2385,6 +2395,8 @@ export const OrderDetail = memo(function OrderDetail({
     setCopiedTracking(false);
     salvamentoNotasRef.current++;
     encerrarEsperaDaNotaRef.current?.();
+    controladorEdicaoNotaRef.current?.controlador.abort();
+    controladorEdicaoNotaRef.current = null;
     salvamentoRastreioRef.current++;
     salvamentoRastreioEmVooRef.current = null;
   }, [order.id]);
@@ -2828,24 +2840,44 @@ export const OrderDetail = memo(function OrderDetail({
   // ficha abriu, e salvar por cima apagaria o que esta aba nunca viu.
   const handleEditNotes = async () => {
     const pedidoId = order.id;
+    if (controladorEdicaoNotaRef.current?.pedidoId === pedidoId) return;
     const salvamento = salvamentoNotasRef.current;
+    const controlador = new AbortController();
+    controladorEdicaoNotaRef.current?.controlador.abort();
+    const entrada = { pedidoId, controlador };
+    controladorEdicaoNotaRef.current = entrada;
     const vigente = () =>
+      montadoRef.current &&
       orderIdAtualRef.current === pedidoId &&
       salvamentoNotasRef.current === salvamento;
+    const abortado = new Promise<null>((resolve) => {
+      controlador.signal.addEventListener("abort", () => resolve(null), {
+        once: true,
+      });
+    });
     setAbrindoEdicao(true);
     try {
-      const { note, updatedAt } = await lerNotaInterna(pedidoId);
-      if (!vigente()) return;
+      const leitura = await aguardarComPrazo(
+        Promise.race([lerNotaInterna(pedidoId, controlador.signal), abortado]),
+        PRAZO_DAS_ACOES_DO_PEDIDO_MS,
+        () => erroDeConsultaSemResposta(),
+      );
+      if (!vigente() || leitura === null) return;
+      const { note, updatedAt } = leitura;
       versoesDasNotas.set(pedidoId, updatedAt);
       setLocalNotes(note);
       setNotesValue(note);
       setNotaDeOutroAparelho(null);
       setIsEditingNotes(true);
     } catch {
+      controlador.abort();
       if (vigente()) {
         toast.error("Não consegui abrir a edição. Tente de novo.");
       }
     } finally {
+      if (controladorEdicaoNotaRef.current === entrada) {
+        controladorEdicaoNotaRef.current = null;
+      }
       if (vigente()) setAbrindoEdicao(false);
     }
   };

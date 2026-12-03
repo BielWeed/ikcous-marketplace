@@ -323,13 +323,15 @@ export function AddressForm({
     const limpo = formatarCep(form.getValues("cep")).limpo;
     if (limpo.length === 8) cepDoPreenchimentoAMaoRef.current = limpo;
   };
-  // Rua e bairro que a pessoa digitou à mão para o CEP atual. Apagar e digitar
-  // de novo o MESMO CEP refaz a busca, e a resposta não pode escrever por cima
-  // do que ela corrigiu (o checkout de convidado faz igual). Esvazia quando o
-  // CEP muda de verdade: o que ela digitou valia para o CEP anterior.
-  const camposEditadosAMaoRef = useRef(new Set<"street" | "neighborhood">());
+  // Rua, bairro, cidade e UF que a pessoa digitou à mão para o CEP atual.
+  // Apagar e digitar de novo o MESMO CEP refaz a busca, e a resposta não pode
+  // escrever por cima do que ela corrigiu (o checkout de convidado faz igual).
+  // Esvazia quando o CEP muda de verdade: o que ela digitou valia para o CEP anterior.
+  const camposEditadosAMaoRef = useRef(
+    new Set<"street" | "neighborhood" | "city" | "state">(),
+  );
   const escreverCampoDoCep = (
-    campo: "street" | "neighborhood",
+    campo: "street" | "neighborhood" | "city" | "state",
     valor: string,
   ) => {
     if (
@@ -389,10 +391,8 @@ export function AddressForm({
       } else if (eraDeOutroCep) {
         escreverCampoDoCep("neighborhood", "");
       }
-      if (endereco.localidade)
-        form.setValue("city", endereco.localidade, { shouldValidate: true });
-      if (endereco.uf)
-        form.setValue("state", endereco.uf, { shouldValidate: true });
+      if (endereco.localidade) escreverCampoDoCep("city", endereco.localidade);
+      if (endereco.uf) escreverCampoDoCep("state", endereco.uf);
 
       cepAssociadoRef.current = cepDaResposta;
       cepDoPreenchimentoAMaoRef.current = null;
@@ -559,6 +559,7 @@ export function AddressForm({
   const campoUf = form.register("state", {
     onChange: () => {
       setEditandoUf(true);
+      camposEditadosAMaoRef.current.add("state");
       marcarPreenchimentoAMao();
     },
   });
@@ -1157,7 +1158,10 @@ export function AddressForm({
                   <input
                     id="city"
                     {...form.register("city", {
-                      onChange: marcarPreenchimentoAMao,
+                      onChange: () => {
+                        camposEditadosAMaoRef.current.add("city");
+                        marcarPreenchimentoAMao();
+                      },
                     })}
                     placeholder="Cidade"
                     disabled={loading}
@@ -1195,6 +1199,7 @@ export function AddressForm({
                       );
                       if (!sigla) return;
                       e.preventDefault();
+                      camposEditadosAMaoRef.current.add("state");
                       marcarPreenchimentoAMao();
                       form.setValue("state", sigla, {
                         shouldDirty: true,

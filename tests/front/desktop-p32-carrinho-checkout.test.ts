@@ -220,7 +220,9 @@ describe("P32: alinhamento e resumo alcançável no computador", () => {
         caminhos.favoritos,
         // A região sr-only permanece montada ao remover o último favorito.
         // Só o literal sr-only mudou de posição; as classes visíveis são idênticas.
-        "d4a26c1eea2d6e7f027df21859bfff3c842fff794a90365ffac2fa20dd378256",
+        // 03/12/2026 (Trem 15): exibe FaixaDeCatalogoParcial ("mx-4 mb-3 lg:mx-0")
+        // quando o catálogo vem parcial com erro; nenhuma classe existente mudou.
+        "a4b7c9172b41528614b9b0761e2aecf832191cc0945313baf192d657da55f5d7",
       ],
       [
         caminhos.busca,
