@@ -1733,3 +1733,59 @@ Deno.test("o frota.yml está na lista branca do disparador e NÃO na do transpor
   assert(!WORKFLOWS_DO_TRANSPORTE.includes("frota.yml"));
   assert(!WORKFLOWS_DO_TRANSPORTE.includes("rodar-na-nuvem.yml"));
 });
+
+Deno.test("dependenciasDaFrota: leituras CLI idempotentes (migrationList, listarFuncoes, baixarFuncao) retentam erro transitório 1x e nunca retentam erro não-transitório", async () => {
+  const tentativas = { migrationList: 0, listarFuncoes: 0, baixarFuncao: 0 };
+  const transitorio = (msg) =>
+    Object.assign(new Error(msg), { transitorio: true });
+  const d = dependenciasDaFrota(
+    { sha: SHA },
+    {
+      esperaDeRetentativaMs: 0,
+      fabricarPortao: () => ({
+        canais: { canais: {} },
+        migrationList: async () => {
+          if (++tentativas.migrationList === 1)
+            throw transitorio("supabase link falhou: ECONNRESET");
+          return "[]";
+        },
+        listarFuncoes: async () => {
+          if (++tentativas.listarFuncoes === 1)
+            throw transitorio("supabase functions falhou: HTTP 502");
+          return [];
+        },
+        baixarFuncao: async () => {
+          if (++tentativas.baixarFuncao === 1)
+            throw transitorio("supabase functions falhou: HTTP 429");
+          return [];
+        },
+      }),
+    },
+  );
+  assertEquals(await d.portao.migrationList(C), "[]");
+  assertEquals(await d.portao.listarFuncoes(C), []);
+  assertEquals(await d.portao.baixarFuncao(C, "send-otp-email"), []);
+  assertEquals(tentativas, {
+    migrationList: 2,
+    listarFuncoes: 2,
+    baixarFuncao: 2,
+  });
+
+  // erro não-transitório falha na 1ª tentativa sem retentar
+  let chamadasErroReal = 0;
+  const d2 = dependenciasDaFrota(
+    { sha: SHA },
+    {
+      esperaDeRetentativaMs: 0,
+      fabricarPortao: () => ({
+        canais: { canais: {} },
+        migrationList: async () => {
+          chamadasErroReal++;
+          throw new Error("HTTP 401: Unauthorized");
+        },
+      }),
+    },
+  );
+  await assertRejects(() => d2.portao.migrationList(C), Error, "401");
+  assertEquals(chamadasErroReal, 1);
+});

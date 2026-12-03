@@ -389,6 +389,7 @@ const ROTULO_CURTO_DO_DESTINO: Record<string, string> = {
 // chave prometia "avisos de compras" que a loja nunca mostra. A configuração
 // guardada segue intacta; religar = trocar para `true` quando o recurso existir.
 const MOSTRAR_AVISOS_DE_COMPRAS: boolean = false;
+const MINIMO_ENTRE_REMEDICOES_AO_VOLTAR_MS = 1_500;
 
 // Gravação do envio com prazo: rede que conecta e não responde deixava o botão
 // em "Enviando Notificação..." para sempre. Só encerra a ESPERA da tela, o
@@ -606,6 +607,11 @@ export const AdminPushView = memo(function AdminPushView({
   const [predictedReach, setPredictedReach] = useState<ContagemMedida>(null);
   const rodadaDoAlcanceRef = useRef(0);
   const rodadaDosAparelhosRef = useRef(0);
+  const rodadaDoHistoricoRef = useRef(0);
+  const rodadaDosSegmentosRef = useRef(0);
+  const rodadaDosProdutosRef = useRef(0);
+  const produtosAbortRef = useRef<AbortController | null>(null);
+  const ultimaRemedicacaoAoVoltarRef = useRef(0);
   // `history` é `null` ENQUANTO carrega e também quando a consulta falha: quem
   // diferencia é `historyFalhou`. Sem ele a tela dizia "Não foi possível
   // carregar o histórico" antes mesmo de a resposta chegar.
@@ -625,23 +631,48 @@ export const AdminPushView = memo(function AdminPushView({
   // virava um link sem produto e ninguém sabia por quê.
   const [erroProdutos, setErroProdutos] = useState(false);
 
+  useEffect(() => {
+    return () => {
+      rodadaDosProdutosRef.current += 1;
+      rodadaDosAparelhosRef.current += 1;
+      rodadaDoHistoricoRef.current += 1;
+      rodadaDosSegmentosRef.current += 1;
+      rodadaDoAlcanceRef.current += 1;
+      produtosAbortRef.current?.abort();
+    };
+  }, []);
+
   const loadProducts = useCallback(async () => {
+    produtosAbortRef.current?.abort();
+    const controller = new AbortController();
+    produtosAbortRef.current = controller;
+    const rodada = ++rodadaDosProdutosRef.current;
     setLoadingProducts(true);
     setErroProdutos(false);
     try {
       const { data, error } = await aguardarComPrazo(
-        lerEmPaginas((de, ate) =>
-          supabase
-            .from("vw_produtos_public")
-            .select("id, nome")
-            .eq("ativo", true)
-            .order("nome", { ascending: true })
-            .order("id", { ascending: true })
-            .range(de, ate),
+        lerEmPaginas(
+          (de, ate) => {
+            const consulta = supabase
+              .from("vw_produtos_public")
+              .select("id, nome")
+              .eq("ativo", true)
+              .order("nome", { ascending: true })
+              .order("id", { ascending: true })
+              .range(de, ate);
+            return typeof consulta.abortSignal === "function"
+              ? consulta.abortSignal(controller.signal)
+              : consulta;
+          },
+          { signal: controller.signal },
         ),
         PRAZO_DA_CONSULTA_DO_PAINEL_MS,
-        () => erroDeConsultaSemResposta(),
+        () => {
+          controller.abort();
+          return erroDeConsultaSemResposta();
+        },
       );
+      if (rodada !== rodadaDosProdutosRef.current) return;
       if (!error && data) {
         const validProducts = (data as any[])
           .filter((p) => p.id && p.nome)
@@ -654,10 +685,16 @@ export const AdminPushView = memo(function AdminPushView({
         setErroProdutos(true);
       }
     } catch (err) {
+      if (rodada !== rodadaDosProdutosRef.current) return;
       console.error("Erro ao carregar produtos:", err);
       setErroProdutos(true);
     } finally {
-      setLoadingProducts(false);
+      if (produtosAbortRef.current === controller) {
+        produtosAbortRef.current = null;
+      }
+      if (rodada === rodadaDosProdutosRef.current) {
+        setLoadingProducts(false);
+      }
     }
   }, []);
 
@@ -830,6 +867,7 @@ export const AdminPushView = memo(function AdminPushView({
   }, []);
 
   const fetchHistory = useCallback(async () => {
+    const rodada = ++rodadaDoHistoricoRef.current;
     // Nova tentativa: a falha anterior sai da tela e volta "Carregando…".
     setHistoryFalhou(false);
     try {
@@ -845,6 +883,7 @@ export const AdminPushView = memo(function AdminPushView({
         PRAZO_DA_CONSULTA_DO_PAINEL_MS,
         () => erroDeConsultaSemResposta(),
       );
+      if (rodada !== rodadaDoHistoricoRef.current) return;
 
       // PAINEL-08: `null` em falha — `history` nasce `[]` e o render
       // exibia "Nenhuma mensagem enviada" para uma falha de rede. O
@@ -856,6 +895,7 @@ export const AdminPushView = memo(function AdminPushView({
       setHistoryFalhou(!!error || !data);
       setHistory(error || !data ? null : somenteCampanhasReais(data));
     } catch {
+      if (rodada !== rodadaDoHistoricoRef.current) return;
       setHistoryFalhou(true);
       setHistory(null);
     }
@@ -875,6 +915,7 @@ export const AdminPushView = memo(function AdminPushView({
   }>({ vip: null, inactive: null, new: null });
 
   const fetchSegmentCounts = useCallback(async () => {
+    const rodada = ++rodadaDosSegmentosRef.current;
     const segmentosNaoSelecionaveisPeloTodos = [
       "vip",
       "inactive",
@@ -899,11 +940,14 @@ export const AdminPushView = memo(function AdminPushView({
           if (error || data === null || data === undefined) return null;
           return Number(data);
         } catch (err) {
-          console.error(`Erro ao medir o segmento ${seg}:`, err);
+          if (rodada === rodadaDosSegmentosRef.current) {
+            console.error(`Erro ao medir o segmento ${seg}:`, err);
+          }
           return null;
         }
       }),
     );
+    if (rodada !== rodadaDosSegmentosRef.current) return;
     setSegmentCounts({
       vip: resultados[0],
       inactive: resultados[1],
@@ -979,12 +1023,20 @@ export const AdminPushView = memo(function AdminPushView({
   // o array de dependências o lê — declará-lo acima seria TDZ.)
   useEffect(() => {
     const remedirAoVoltar = () => {
-      if (document.visibilityState === "visible") {
-        fetchSegmentCounts();
-        fetchSubscribers();
-        if (segment !== "all") {
-          calculateReach();
-        }
+      if (document.visibilityState !== "visible") return;
+      const agora = Date.now();
+      if (
+        ultimaRemedicacaoAoVoltarRef.current !== 0 &&
+        agora - ultimaRemedicacaoAoVoltarRef.current <
+          MINIMO_ENTRE_REMEDICOES_AO_VOLTAR_MS
+      ) {
+        return;
+      }
+      ultimaRemedicacaoAoVoltarRef.current = agora;
+      fetchSegmentCounts();
+      fetchSubscribers();
+      if (segment !== "all") {
+        calculateReach();
       }
     };
     window.addEventListener("focus", remedirAoVoltar);
@@ -2026,7 +2078,7 @@ export const AdminPushView = memo(function AdminPushView({
                   </div>
                   <button
                     onClick={() => onNavigate("admin-push")}
-                    disabled={isOffline}
+                    disabled={isOffline || loading}
                     className="min-h-12 rounded-full border border-solid border-admin-border bg-white/5 px-4 py-2 text-sm font-bold text-zinc-200 hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     Mudar para todos os clientes

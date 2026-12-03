@@ -31,6 +31,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -219,6 +220,8 @@ export const AdminAboutStoreView = memo(function AdminAboutStoreView({
   const [horarioPendente, setHorarioPendente] = useState(false);
   const [contatoPendente, setContatoPendente] = useState(false);
   const [empresaPendente, setEmpresaPendente] = useState(false);
+  const [enderecoRascunhoPendente, setEnderecoRascunhoPendente] =
+    useState(false);
   const lifecycle = useRef({ mounted: true, active, usuario, serial: 0 });
   if (
     (lifecycle.current.active && !active) ||
@@ -281,26 +284,38 @@ export const AdminAboutStoreView = memo(function AdminAboutStoreView({
       setDescricao(texto);
     },
   });
+  const onSetDirtyRef = useRef(onSetDirty);
+  useLayoutEffect(() => {
+    onSetDirtyRef.current = onSetDirty;
+  });
+  const dirty =
+    formDirty ||
+    enderecoRascunhoPendente ||
+    saving ||
+    salvandoTudo ||
+    identidadePendente ||
+    horarioPendente ||
+    contatoPendente ||
+    empresaPendente;
   useEffect(() => {
-    onSetDirty?.(
-      formDirty ||
-        saving ||
-        salvandoTudo ||
-        identidadePendente ||
-        horarioPendente ||
-        contatoPendente ||
-        empresaPendente,
-    );
-  }, [
-    formDirty,
-    saving,
-    salvandoTudo,
-    identidadePendente,
-    horarioPendente,
-    contatoPendente,
-    empresaPendente,
-    onSetDirty,
-  ]);
+    onSetDirtyRef.current?.(dirty);
+  }, [dirty]);
+  useEffect(() => () => onSetDirtyRef.current?.(false), []);
+
+  const usuarioAnteriorRef = useRef(usuario);
+  const [geracaoDaConta, setGeracaoDaConta] = useState(0);
+  useEffect(() => {
+    const anterior = usuarioAnteriorRef.current;
+    usuarioAnteriorRef.current = usuario;
+    if (anterior !== "" && anterior !== usuario) {
+      usuarioEditou.current = false;
+      setDescricao(baselineDescricao);
+      setMudancaEndereco(null);
+      setEnderecoRascunhoPendente(false);
+      setErrosDeSalvar({});
+      setGeracaoDaConta((g) => g + 1);
+    }
+  }, [usuario, baselineDescricao]);
   useEffect(() => {
     const life = lifecycle.current;
     life.mounted = true;
@@ -640,6 +655,7 @@ export const AdminAboutStoreView = memo(function AdminAboutStoreView({
           refDoTitulo={guardarTitulo("endereco")}
         >
           <EnderecoDaLoja
+            key={geracaoDaConta}
             originCep={config.originCep}
             storeAddress={config.storeAddress}
             storeCity={config.storeCity}
@@ -647,6 +663,7 @@ export const AdminAboutStoreView = memo(function AdminAboutStoreView({
             disabled={saving || !active}
             remocaoBloqueada={remocaoBloqueada}
             onMudou={setMudancaEndereco}
+            onRascunhoMudou={setEnderecoRascunhoPendente}
           />
           {queryPrevia && (
             <div className="mt-4 overflow-hidden rounded-2xl border border-admin-border">
@@ -734,6 +751,7 @@ export const AdminAboutStoreView = memo(function AdminAboutStoreView({
           refDoTitulo={guardarTitulo("contato")}
         >
           <ContatoDaLoja
+            key={geracaoDaConta}
             ativa={active}
             onRegistrarSalvamento={registrarContato}
             onDirtyChange={setContatoPendente}
@@ -749,6 +767,7 @@ export const AdminAboutStoreView = memo(function AdminAboutStoreView({
           descricao="Razão social, CNPJ ou CPF e e-mail de atendimento. Quem compra lê nos Termos, na Política de Privacidade e no rodapé do app. Em branco, nada aparece."
         >
           <DadosDaEmpresa
+            key={geracaoDaConta}
             onRegistrarSalvamento={registrarEmpresa}
             onDirtyChange={setEmpresaPendente}
           />

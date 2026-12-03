@@ -39,6 +39,10 @@ import type {
   VisaoDoCrm,
   VisitasDoCrm,
 } from "@/types/crm";
+import {
+  lerGeracaoDosCachesDeAdmin,
+  registrarLimpadorDeCachesDeAdmin,
+} from "@/utils/admin-cache-generation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 // ═══ crm_visao ═══════════════════════════════════════════════════════════
@@ -130,6 +134,7 @@ export function useCrmVisao(
     const timer = setTimeout(async () => {
       consultasEmVooRef.current += 1;
       const geracao = lerGeracaoDaVisaoDoCrm();
+      const geracaoAdmin = lerGeracaoDosCachesDeAdmin();
       const rodada = Symbol();
       leiturasDaVisaoEmVoo.set(chave, rodada);
       recargaAtendidaRef.current = pedidoDeRecarga;
@@ -159,6 +164,8 @@ export function useCrmVisao(
           PRAZO_DA_CONSULTA_DO_PAINEL_MS,
           () => erroDeConsultaSemResposta(),
         );
+        // Saída/troca de conta/revogação descarta sem reagendar releitura.
+        if (geracaoAdmin !== lerGeracaoDosCachesDeAdmin()) return;
         // Cancelamento/estorno durante a consulta invalida também a resposta
         // em voo: ela não pode devolver o retrato antigo ao cache ou à tela.
         // Se a tela continua ativa, reagenda uma nova leitura para não travar em "—".
@@ -185,6 +192,7 @@ export function useCrmVisao(
         setVisao(lida);
         setAtualizadoEm(lidoEm);
       } catch (falha) {
+        if (geracaoAdmin !== lerGeracaoDosCachesDeAdmin()) return;
         if (tentarReagendarPorInvalidacao()) return;
         if (cancelada) return;
         console.error("[useCrmVisao] consulta falhou:", falha);
@@ -223,6 +231,12 @@ const cacheDasVisitas = new Map<
   { visitas: VisitasDoCrm | null; lidoEm: number }
 >();
 const leiturasDasVisitasEmVoo = new Map<string, symbol>();
+
+registrarLimpadorDeCachesDeAdmin(() => {
+  leiturasDaVisaoEmVoo.clear();
+  cacheDasVisitas.clear();
+  leiturasDasVisitasEmVoo.clear();
+});
 
 function guardarVisitasNoCache(
   chave: string,
@@ -276,6 +290,7 @@ export function useCrmVisitas(intervalo: IntervaloDeDatas, active: boolean) {
     const timer = setTimeout(async () => {
       let visitas: VisitasDoCrm | null = null;
       let erro = false;
+      const geracaoAdmin = lerGeracaoDosCachesDeAdmin();
       const rodada = Symbol();
       leiturasDasVisitasEmVoo.set(chave, rodada);
       consultasEmVooRef.current += 1;
@@ -290,12 +305,14 @@ export function useCrmVisitas(intervalo: IntervaloDeDatas, active: boolean) {
           PRAZO_DA_CONSULTA_DO_PAINEL_MS,
           () => erroDeConsultaSemResposta(),
         );
+        if (geracaoAdmin !== lerGeracaoDosCachesDeAdmin()) return;
         if (error) erro = !["PGRST202", "42883"].includes(error.code);
         else erro = (visitas = lerVisitasDoCrm(data)) === null;
         if (!erro && leiturasDasVisitasEmVoo.get(chave) === rodada) {
           guardarVisitasNoCache(chave, { visitas, lidoEm: Date.now() });
         }
       } catch {
+        if (geracaoAdmin !== lerGeracaoDosCachesDeAdmin()) return;
         erro = true;
       } finally {
         consultasEmVooRef.current -= 1;
@@ -303,7 +320,9 @@ export function useCrmVisitas(intervalo: IntervaloDeDatas, active: boolean) {
           leiturasDasVisitasEmVoo.delete(chave);
         }
       }
-      if (!cancelada) setFalha({ chave, erro });
+      if (!cancelada && geracaoAdmin === lerGeracaoDosCachesDeAdmin()) {
+        setFalha({ chave, erro });
+      }
     }, ESPERA_DO_PERIODO_MS);
     return () => {
       cancelada = true;
@@ -390,6 +409,7 @@ export function useCrmClientes({
     setErro(null);
     const timer = setTimeout(async () => {
       consultasEmVooRef.current += 1;
+      const geracaoAdmin = lerGeracaoDosCachesDeAdmin();
       try {
         const { data, error } = await aguardarComPrazo(
           Promise.resolve(
@@ -403,7 +423,7 @@ export function useCrmClientes({
           PRAZO_DA_CONSULTA_DO_PAINEL_MS,
           erroDeConsultaSemResposta,
         );
-        if (cancelada) return;
+        if (cancelada || geracaoAdmin !== lerGeracaoDosCachesDeAdmin()) return;
         if (error) {
           console.error("[useCrmClientes] crm_clientes falhou:", error);
           setErro(mensagemDeErroDoPainel(error, "carregar os clientes"));
@@ -418,7 +438,7 @@ export function useCrmClientes({
         }
         setLista(lida);
       } catch (falha) {
-        if (cancelada) return;
+        if (cancelada || geracaoAdmin !== lerGeracaoDosCachesDeAdmin()) return;
         console.error("[useCrmClientes] consulta falhou:", falha);
         setErro(mensagemDeErroDoPainel(falha, "carregar os clientes"));
       } finally {

@@ -377,13 +377,20 @@ Deno.test("o workflow de publicação, do jeito que está no arquivo", async (t)
   );
 
   await t.step(
-    "um deploy por projeto de cada vez, nunca cancelado no meio",
+    "um deploy por projeto de cada vez, nunca cancelado no meio e sem descartar pendentes da fila (queue: max)",
     () => {
+      const m = yaml.match(/^concurrency:\r?\n([\s\S]*?)(?=^jobs:)/m);
+      assert(m, "bloco concurrency não encontrado em publicar-functions.yml");
+      const blocoConcurrency = m[1];
       assertStringIncludes(
-        yaml,
+        blocoConcurrency,
         "group: publicar-functions-${{ inputs.projeto }}",
       );
-      assertStringIncludes(yaml, "cancel-in-progress: false");
+      assertStringIncludes(blocoConcurrency, "cancel-in-progress: false");
+      assert(
+        /^\s*queue:\s*max\s*$/m.test(blocoConcurrency),
+        "concurrency precisa de `queue: max` para não cancelar silenciosamente o 2º disparo pendente quando entra o 3º",
+      );
     },
   );
 });

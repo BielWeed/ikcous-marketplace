@@ -157,6 +157,7 @@ import {
 } from "./orquestrador/resumo.mjs";
 import { REFS_NUNCA_TOCADAS } from "./orquestrador/transporte-local.mjs";
 import {
+  comRetentativaNasLeiturasCli,
   contextoDaRelease,
   dependenciasReais,
   evidenciaDaProva,
@@ -1305,13 +1306,28 @@ function rodarGhDoJob(args, opcoes = {}) {
  */
 export function dependenciasDaFrota(
   { sha } = {},
-  { fabricarPortao = dependenciasReais } = {},
+  {
+    fabricarPortao = dependenciasReais,
+    esperaDeRetentativaMs,
+    dormirDeRetentativa,
+  } = {},
 ) {
   if (!RE_SHA.test(String(sha)))
     throw new Error(
       "dependenciasDaFrota: `sha` precisa ter 40 hex minúsculos (o portão lê o frota.yml dessa versão)",
     );
-  const portao = fabricarPortao({ frota: { sha } });
+  const opcoesDeRetentativa = {
+    ...(esperaDeRetentativaMs === undefined
+      ? {}
+      : { esperaMs: esperaDeRetentativaMs }),
+    ...(dormirDeRetentativa === undefined
+      ? {}
+      : { dormir: dormirDeRetentativa }),
+  };
+  const portao = comRetentativaNasLeiturasCli(
+    fabricarPortao({ frota: { sha } }),
+    opcoesDeRetentativa,
+  );
   const chavesPublicas = new Map();
   return {
     portao,
@@ -1333,9 +1349,14 @@ export function dependenciasDaFrota(
       }),
       // a auth-send-email sem o segredo responde o mesmo 500 da recusa: a
       // prova confere o NOME na lista da loja (só nomes; o digest não sai)
-      listarSegredos: listarSegredosPeloSupabase({
-        comando: comandoNoWindows("supabase"),
-      }),
+      listarSegredos: comRetentativaNasLeiturasCli(
+        {
+          listarSegredos: listarSegredosPeloSupabase({
+            comando: comandoNoWindows("supabase"),
+          }),
+        },
+        opcoesDeRetentativa,
+      ).listarSegredos,
     },
     api: apiPeloGh(),
     lerRun: lerRunPeloGh(),

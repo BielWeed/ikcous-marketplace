@@ -67,6 +67,7 @@ import {
   validarVersao,
 } from "./conferir-frota.mjs";
 import {
+  comRetentativaNasLeiturasCli,
   comandosDeConserto,
   contextoDaRelease,
   dependenciasReais,
@@ -837,8 +838,18 @@ export function dependenciasDoComando({
   fabricarPortao = dependenciasReais,
   pastaDoEstado = undefined,
   env = process.env,
+  esperaDeRetentativaMs = undefined,
+  dormirDeRetentativa = undefined,
 } = {}) {
   const politica = lerPolitica();
+  const opcoesDeRetentativa = {
+    ...(esperaDeRetentativaMs === undefined
+      ? {}
+      : { esperaMs: esperaDeRetentativaMs }),
+    ...(dormirDeRetentativa === undefined
+      ? {}
+      : { dormir: dormirDeRetentativa }),
+  };
   return {
     politica,
     canais: lerCanais(),
@@ -847,7 +858,11 @@ export function dependenciasDoComando({
     lerEstadoNovaLoja: (loja) =>
       lerEstadoLocalDaLoja(loja, { pasta: pastaDoEstado, env }),
     lerReleaseEmProducao: (p) => lerReleaseEmProducao(p),
-    depsDaRelease: (sha) => fabricarPortao({ frota: { sha } }),
+    depsDaRelease: (sha) =>
+      comRetentativaNasLeiturasCli(
+        fabricarPortao({ frota: { sha } }),
+        opcoesDeRetentativa,
+      ),
     // Só o --depois-de-mudar pede: montar o CLI da Vercel logado do dono não pode quebrar o --ver nem as instruções de SQL.
     depsDaReserva: () => {
       const executorVercel = criarExecutorVercel();

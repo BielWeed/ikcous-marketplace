@@ -32,6 +32,8 @@ import {
 } from "https://deno.land/std@0.177.0/testing/asserts.ts";
 import {
   PRONTIDAO_LOJAS_EM_PARALELO,
+  TETO_ESPERA_RETENTATIVA_MS,
+  comRetentativaNasLeiturasCli,
   comUmaRetentativa,
   dependenciasReais,
   evidenciaDaProva,
@@ -1106,4 +1108,115 @@ Deno.test("prova: 10 lojas, 150 runs de conferência — a prova na posição 12
   );
   assertEquals(lidos.length, 1, "a lista é lida uma vez só para as provas");
   assert(lidos[0] >= 150, `janela de ${lidos[0]} runs não cobre os 150`);
+});
+
+Deno.test("comUmaRetentativa: respeita Retry-After (segundos e data HTTP) com teto seguro de 30s e ignora valores inválidos", async () => {
+  const medir = async (erro, opcoes = {}) => {
+    const esperas = [];
+    let n = 0;
+    const res = await comUmaRetentativa(
+      async () => {
+        n++;
+        if (n === 1) throw erro;
+        return "ok";
+      },
+      {
+        esperaMs: 0,
+        dormir: async (ms) => {
+          esperas.push(ms);
+        },
+        agora: () => AGORA,
+        ...opcoes,
+      },
+    );
+    assertEquals(res, "ok");
+    assertEquals(n, 2);
+    return esperas;
+  };
+
+  assertEquals(
+    await medir(
+      Object.assign(new Error("HTTP 429; Retry-After: 6"), {
+        transitorio: true,
+      }),
+    ),
+    [6000],
+  );
+  assertEquals(
+    await medir(
+      Object.assign(new Error("HTTP 429"), {
+        transitorio: true,
+        retryAfter: "90",
+      }),
+    ),
+    [30_000],
+  );
+  assertEquals(
+    await medir(
+      Object.assign(new Error("HTTP 429"), {
+        transitorio: true,
+        retryAfter: new Date(AGORA + 12_000).toUTCString(),
+      }),
+    ),
+    [12_000],
+  );
+  assertEquals(
+    await medir(
+      Object.assign(new Error("HTTP 429"), {
+        transitorio: true,
+        retryAfter: "lixo",
+      }),
+      { esperaMs: 150 },
+    ),
+    [150],
+  );
+  assertEquals(TETO_ESPERA_RETENTATIVA_MS, 30_000);
+});
+
+Deno.test("comRetentativaNasLeiturasCli: idempotente (nunca retenta 2x2=4 quando aplicado duas vezes ou dentro de publicarRelease) e preserva objeto sem funções CLI", async () => {
+  const semFuncoes = { marca: "portao", canais: {} };
+  assertEquals(comRetentativaNasLeiturasCli(semFuncoes), semFuncoes);
+  assertEquals(Object.keys(comRetentativaNasLeiturasCli(semFuncoes)), [
+    "marca",
+    "canais",
+  ]);
+
+  let chamadas = 0;
+  const base = {
+    migrationList: async () => {
+      chamadas++;
+      throw falhaDeRede("supabase link falhou: HTTP 502");
+    },
+    outraLeitura: async () => {
+      throw falhaDeRede("nao envolve fora das 4 leituras CLI");
+    },
+  };
+  const uma = comRetentativaNasLeiturasCli(base, { esperaMs: 0 });
+  const duas = comRetentativaNasLeiturasCli(uma, { esperaMs: 0 });
+  await assertRejects(
+    () => duas.migrationList(refDe(0)),
+    Error,
+    "nova tentativa",
+  );
+  assertEquals(chamadas, 2, "aplicar duas vezes nunca vira 4 tentativas");
+  // outraLeitura não é das 4 leituras CLI: não foi embrulhada
+  assertEquals(uma.outraLeitura, base.outraLeitura);
+
+  // passando deps já embrulhados por comRetentativaNasLeiturasCli para publicarRelease: também fica em 2 tentativas
+  const {
+    d,
+    chamadas: ch,
+    lojas,
+  } = montar(2, {
+    falhaDoLedger: (i) =>
+      i === 0 ? falhaDeRede("supabase link falhou: ETIMEDOUT") : null,
+  });
+  const preEmbrulhado = comRetentativaNasLeiturasCli(d, { esperaMs: 0 });
+  const r = await executar(preEmbrulhado);
+  assertEquals(r.codigo, 1);
+  assertEquals(
+    ch.migrationList[lojas[0].ref],
+    2,
+    "publicarRelease não embrulha de novo quem já tem retentativa",
+  );
 });

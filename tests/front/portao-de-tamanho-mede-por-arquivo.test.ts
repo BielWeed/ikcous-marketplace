@@ -74,7 +74,7 @@ describe(".size-limit.cjs — o portão mede o que o servidor entrega", () => {
     expect(trechoCss).toContain("webpack: false");
   });
 
-  it("os tetos de JS são os fixados: cliente 728 kB, painel 644 kB", () => {
+  it("os tetos de JS são os fixados: cliente 730 kB, painel 650 kB", () => {
     // cliente 696 -> 700 em 21/11/2026 (1.5.230; o CI mediu 697,13 kB, 1,13 kB acima; regra do dono: o teto sobe).
     // Se algum PR precisar mexer num teto, que seja explícito AQUI: mudar o
     // número quebra este teste de propósito. cliente 652 -> 656 e painel 530 -> 534 em 12/11/2026 (1.5.173; a base ficou sem folga e cada PR novo reprovava; regra do dono: o teto sobe).
@@ -168,7 +168,8 @@ describe(".size-limit.cjs — o portão mede o que o servidor entrega", () => {
     // cliente 722 -> 724 em 03/12/2026 (trem 8, blindagens de navegacao, produto, perfil e perguntas; build local mediu 722,68 kB, 679 B acima de 722 kB, painel 640,5 kB; ~1,32 kB de folga; regra do dono: o teto sobe);
     // cliente 724 -> 726 em 03/12/2026 (Trem Front Hardening sobre app-major-upgrade-wmc8x2; build local mediu 724,05 kB, 47 B acima de 724 kB, painel 640,81 kB; ~1,95 kB de folga; regra do dono: o teto sobe);
     // cliente 726 -> 728 em 03/12/2026 (trem 9 + escala 300, 14 pecas combinadas com #2452; build local mediu 725,78 kB, 0,22 kB abaixo de 726 kB, Math.ceil(725,78) + 2 = 728 kB; regra do dono: o teto sobe);
-    expect(entrada("cliente.map(")).toContain('limit: "728 kB"');
+    // cliente 728 -> 730 em 03/12/2026 (trem 11 combinado com trem 10 #2456 na base 62d24315; antes 726,03 kB, combinado 726,82 kB no build local fixture, so 1,18 kB abaixo de 728 kB; novo teto 730 kB deixa 3,18 kB de margem para o Linux CI; regra do dono: o teto sobe);
+    expect(entrada("cliente.map(")).toContain('limit: "730 kB"');
     // painel 542 -> 546 em 15/11/2026 (1.5.192; medido 542,08 kB no build local, 84 B acima do teto; regra do dono: o teto sobe);
     // painel 546 -> 550 em 18/11/2026 (1.5.209; medido 546,09 kB no build local, 87 B acima do teto; regra do dono: o teto sobe);
     // painel 550 -> 554 em 20/11/2026 (1.5.228; medido 550,27 kB no build local, 274 B acima do teto; regra do dono: o teto sobe);
@@ -191,7 +192,9 @@ describe(".size-limit.cjs — o portão mede o que o servidor entrega", () => {
     // painel 638 -> 640 em 02/12/2026 (base medida em 638,08 kB no CI, 84 B acima; regra do dono: o teto sobe);
     // painel 640 -> 641 em 02/12/2026 (trem 6: travas de concorrencia, rollback e fail-closed em 12 arquivos do painel nas pecas 1, 5 e 6; build local mediu 640,1 kB, 103 B acima de 640 kB; vitrine segue 722 kB; regra do dono: o teto sobe);
     // painel 641 -> 644 em 03/12/2026 (trem 9 + escala 300, 14 pecas combinadas com #2452; build local antes mediu 642 kB e combinado mediu 642,22 kB, 1,22 kB acima de 641 kB; 1,78 kB de margem para hash/brotli no Linux CI; regra do dono: o teto sobe);
-    expect(entrada("painel.map(")).toContain('limit: "644 kB"');
+    // painel 644 -> 647 em 03/12/2026 (trem 11 combinado com trem 10 #2456 na base 62d24315; antes 643,37 kB, combinado 643,73 kB no build local fixture, so 0,27 kB abaixo de 644 kB; novo teto 647 kB deixa 3,27 kB de margem para o Linux CI; regra do dono: o teto sobe);
+    // painel 647 -> 650 em 03/12/2026 (trem 13 combinado com #2187 e trem 12 #2459 na base 12e8b0da; antes 644,7 kB, pos-merge 646,69 kB no build local fixture, so 0,31 kB abaixo de 647 kB; vitrine em 728,37 kB segue em 730 kB; novo teto 650 kB deixa 3,31 kB de margem para o Linux CI; regra do dono: o teto sobe);
+    expect(entrada("painel.map(")).toContain('limit: "650 kB"');
     expect(configTexto).not.toContain('limit: "800 kB"');
   });
 });

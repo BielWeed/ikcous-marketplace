@@ -188,6 +188,39 @@ function comPrazoDeAutenticacao<T>(
   );
 }
 
+// Depois de trocar a senha, as OUTRAS sessões da conta caem (02/12/2026): sem
+// isto, o celular perdido ou roubado seguia logado com a sessão antiga — cancelando
+// pedido e pedindo estorno — mesmo com a senha antiga já morta. `scope: 'others'`
+// (@supabase/auth-js, GoTrueClient.signOut) revoga todas as sessões da conta MENOS
+// esta e NÃO dispara `SIGNED_OUT` aqui; `global` e `local` tirariam ESTE aparelho,
+// justamente o de quem acabou de trocar a senha. Efeito aceito: o PC do balcão
+// pede login de novo.
+//
+// NUNCA lança e nunca devolve erro: a senha JÁ foi trocada quando isto roda, e a
+// falha da derrubada (rede, prazo, resposta fora do protocolo) não pode desfazer a
+// troca nem virar "erro" na tela — só fica registrada no console. Sem aviso
+// na tela de propósito: este arquivo não tem aviso de "feito, mas faltou uma parte"
+// para a troca de senha (só toast de sucesso ou de erro), e um erro aqui mentiria.
+async function encerrarOutrasSessoesDaConta(): Promise<void> {
+  try {
+    const { error } = await comPrazoDeAutenticacao(
+      supabase.auth.signOut({ scope: "others" }),
+      "Encerrar as outras sessões sem resposta no prazo.",
+    );
+    if (error) {
+      console.error(
+        "[Auth] Senha trocada, mas não foi possível encerrar as outras sessões:",
+        error.message,
+      );
+    }
+  } catch (err) {
+    console.error(
+      "[Auth] Senha trocada, mas não foi possível encerrar as outras sessões:",
+      err instanceof Error ? err.message : err,
+    );
+  }
+}
+
 interface AuthContextType {
   session: Session | null;
   user: User | null;
@@ -2109,6 +2142,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       }
       toast.success("Senha atualizada com sucesso!");
       setIsPasswordRecovery(false);
+      // Só aqui, com a troca CONFIRMADA: recusa ou prazo estourado acima já
+      // retornaram (a senha pode não ter mudado, não há o que proteger).
+      await encerrarOutrasSessoesDaConta();
       return true;
     },
     [],

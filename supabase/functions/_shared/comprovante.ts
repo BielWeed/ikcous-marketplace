@@ -50,7 +50,11 @@
  *   `webhook-mercadopago`) chamam sem `deps`, e caem nos defaults reais.
  */
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { resolverRemetente as resolverRemetenteReal } from "./email-da-loja.ts";
+import {
+  comTempoLimite,
+  resolverRemetente as resolverRemetenteReal,
+} from "./email-da-loja.ts";
+import { codigoSeguroDoErro } from "./erro-seguro.ts";
 import { enviarEmail as enviarEmailReal } from "./smtp.ts";
 import {
   escaparHtml,
@@ -71,6 +75,13 @@ import { ehRetiradaNaLoja } from "./retirada-na-loja.ts";
  * meio. Bem abaixo do que o Mercado Pago espera do webhook e do ciclo do cron.
  */
 export const ORCAMENTO_DO_ENVIO_MS = 10_000;
+
+/**
+ * Teto por consulta ao PostgREST/RPC/Auth dentro do comprovante — alinhado ao
+ * `TEMPO_DO_BANCO_MS` (3 s) de `_shared/email-da-loja.ts` e preservando folga
+ * para o orçamento externo `TETO_DO_EMAIL_MS = 15_000` em `efeitos-do-pagamento.ts`.
+ */
+export const TEMPO_LIMITE_BANCO_MS = 3_000;
 
 // O comprovante nao consulta a etapa do pedido. Texto neutro tambem no
 // reenvio: nao manda esperar se ja estiver pronto ou tiver sido retirado.
@@ -232,6 +243,7 @@ function variacaoGuardadaDoItem(item: Record<string, unknown>): string {
 export async function variacoesDosItens(
   supabase: ReturnType<typeof createClient>,
   itens: Array<Record<string, unknown>>,
+  tempoLimiteMs: number = TEMPO_LIMITE_BANCO_MS,
 ): Promise<Map<string, string>> {
   const variacoes = new Map<string, string>();
   try {
@@ -245,14 +257,19 @@ export async function variacoesDosItens(
     ];
     if (ids.length === 0) return variacoes;
 
-    const { data, error } = await supabase
-      .from("product_variants")
-      .select("id, name, value")
-      .in("id", ids);
+    const { data, error } = await comTempoLimite(
+      Promise.resolve(
+        supabase
+          .from("product_variants")
+          .select("id, name, value")
+          .in("id", ids),
+      ),
+      tempoLimiteMs,
+    );
     if (error) {
       console.warn(
         "comprovante: busca de variacao falhou, itens saem com o nome simples:",
-        error.message,
+        codigoSeguroDoErro(error),
       );
       return variacoes;
     }
@@ -263,7 +280,7 @@ export async function variacoesDosItens(
   } catch (e) {
     console.warn(
       "comprovante: busca de variacao lancou, itens saem com o nome simples:",
-      e?.message,
+      codigoSeguroDoErro(e),
     );
     return new Map();
   }
@@ -542,21 +559,27 @@ export async function devolverReserva(
   // EST-EDGE-DIN-3: o aviso de pagamento atrasado (efeitos-do-pagamento) usa a
   // MESMA reserva e a mesma devolução — só o rótulo do log muda.
   rotulo = "comprovante",
+  tempoLimiteMs: number = TEMPO_LIMITE_BANCO_MS,
 ): Promise<void> {
   for (let tentativa = 1; tentativa <= 2; tentativa++) {
     try {
-      const { error } = await supabase.rpc("liberar_email_de_confirmacao", {
-        p_order_id: orderId,
-      });
+      const { error } = await comTempoLimite(
+        Promise.resolve(
+          supabase.rpc("liberar_email_de_confirmacao", {
+            p_order_id: orderId,
+          }),
+        ),
+        tempoLimiteMs,
+      );
       if (!error) return;
       console.error(
         `${rotulo}: liberar reserva falhou (tentativa ${tentativa} de 2):`,
-        error.message ?? error,
+        codigoSeguroDoErro(error),
       );
     } catch (erro) {
       console.error(
         `${rotulo}: liberar reserva falhou (tentativa ${tentativa} de 2):`,
-        erro,
+        codigoSeguroDoErro(erro),
       );
     }
   }
@@ -578,21 +601,26 @@ export async function lerEmailDaConta(
   supabase: ReturnType<typeof createClient>,
   userId: string,
   rotulo = "comprovante",
+  tempoLimiteMs: number = TEMPO_LIMITE_BANCO_MS,
 ): Promise<{ falhou: true } | { falhou: false; email: string | null }> {
   for (let tentativa = 1; tentativa <= 2; tentativa++) {
     try {
-      const { data, error } = await supabase.auth.admin.getUserById(userId);
+      const { data, error } = await comTempoLimite(
+        Promise.resolve(supabase.auth.admin.getUserById(userId)),
+        tempoLimiteMs,
+      );
       if (!error) return { falhou: false, email: data?.user?.email ?? null };
       if (error.status === 404 || error.code === "user_not_found") {
         return { falhou: false, email: null };
       }
       console.error(
         `${rotulo}: leitura da conta falhou (tentativa ${tentativa} de 2):`,
-        error.status ?? error.code ?? "erro",
+        codigoSeguroDoErro(error),
       );
-    } catch (_erro) {
+    } catch (erro) {
       console.error(
-        `${rotulo}: leitura da conta falhou (tentativa ${tentativa} de 2): exceção`,
+        `${rotulo}: leitura da conta falhou (tentativa ${tentativa} de 2):`,
+        codigoSeguroDoErro(erro),
       );
     }
   }
@@ -627,11 +655,14 @@ export async function enviarComprovantePedido(args: {
     resolverRemetente?: typeof resolverRemetenteReal;
     /** Só o teste encurta; em produção vale `ORCAMENTO_DO_ENVIO_MS`. */
     orcamentoDoEnvioMs?: number;
+    /** Só o teste encurta; em produção vale `TEMPO_LIMITE_BANCO_MS`. */
+    tempoLimiteBancoMs?: number;
   };
 }): Promise<DesfechoComprovante> {
   const { supabase, orderId } = args;
   const enviarEmail = args.deps?.enviarEmail ?? enviarEmailReal;
   const resolverRemetente = args.deps?.resolverRemetente ?? resolverRemetenteReal;
+  const tempoLimiteBancoMs = args.deps?.tempoLimiteBancoMs ?? TEMPO_LIMITE_BANCO_MS;
 
   // Falha fechada ANTES de reservar. Reservar sem poder enviar deixaria o
   // pedido marcado como "ja avisado" para sempre, e o cliente sem comprovante
@@ -642,16 +673,29 @@ export async function enviarComprovantePedido(args: {
     return { ok: false, motivo: "sem_remetente" };
   }
 
-  const { data: pedido, error: erroPedido } = await supabase
-    .from("marketplace_orders")
-    .select(
-      "id, user_id, customer_name, customer_data, subtotal, shipping, shipping_cost, discount, total, total_amount, payment_method, metodo_online, payment_status, address_id, canal, status, parcelas",
-    )
-    .eq("id", orderId)
-    .maybeSingle();
+  let pedido: Record<string, unknown> | null = null;
+  let erroPedido: unknown = null;
+  try {
+    const resPedido = await comTempoLimite(
+      Promise.resolve(
+        supabase
+          .from("marketplace_orders")
+          .select(
+            "id, user_id, customer_name, customer_data, subtotal, shipping, shipping_cost, discount, total, total_amount, payment_method, metodo_online, payment_status, address_id, canal, status, parcelas",
+          )
+          .eq("id", orderId)
+          .maybeSingle(),
+      ),
+      tempoLimiteBancoMs,
+    );
+    pedido = resPedido?.data ?? null;
+    erroPedido = resPedido?.error ?? null;
+  } catch (erro) {
+    erroPedido = erro;
+  }
 
   if (erroPedido) {
-    console.error("comprovante: leitura do pedido falhou:", erroPedido.message);
+    console.error("comprovante: leitura do pedido falhou:", codigoSeguroDoErro(erroPedido));
     return { ok: false, motivo: "envio_falhou" };
   }
   // "sem_pedido" e nao um erro: para quem chama isto e "nao ha o que enviar",
@@ -671,7 +715,12 @@ export async function enviarComprovantePedido(args: {
   const emailDoPedidoValido = ehDestinatarioUnicoValido(emailDoPedido);
   let emailDaConta: string | null = null;
   if (!emailDoPedidoValido && pedido.user_id) {
-    const conta = await lerEmailDaConta(supabase, String(pedido.user_id));
+    const conta = await lerEmailDaConta(
+      supabase,
+      String(pedido.user_id),
+      "comprovante",
+      tempoLimiteBancoMs,
+    );
     // Falha de LEITURA não é "sem e-mail": o e-mail existe, só não foi lido. Para
     // ANTES de reservar — a reserva fica livre para o reenvio — e o log não
     // mente dizendo que o pedido não tem e-mail.
@@ -700,23 +749,55 @@ export async function enviarComprovantePedido(args: {
     args.reivindicacao === "reivindicar_comprovante_da_visitante"
       ? "reivindicar_comprovante_da_visitante"
       : "reivindicar_email_de_confirmacao";
-  const { data: reservou, error: erroReserva } = await supabase.rpc(
-    rpcDaReserva,
-    { p_order_id: orderId },
-  );
+  let reservou: unknown = null;
+  let erroReserva: unknown = null;
+  let promessaReserva: Promise<{ data?: unknown; error?: unknown } | null | undefined> | null = null;
+  try {
+    promessaReserva = Promise.resolve(
+      supabase.rpc(rpcDaReserva, { p_order_id: orderId }),
+    );
+    const resReserva = await comTempoLimite(promessaReserva, tempoLimiteBancoMs);
+    reservou = resReserva?.data;
+    erroReserva = resReserva?.error ?? null;
+  } catch (erro) {
+    erroReserva = erro;
+    if (promessaReserva && codigoSeguroDoErro(erro) === "tempo_esgotado") {
+      // Se a RPC no Postgres comitar tardiamente após o timeout local e tiver
+      // reivindicado esta reserva (`data === true` sem erro), devolvemos a
+      // reserva para não prender `confirmation_email_sent_at` para sempre sem
+      // envio de e-mail. Nunca devolve se `data !== true` ou houver erro: não
+      // apaga reserva de outro chamador.
+      const limpezaTardia = promessaReserva
+        .then((res) => {
+          if (!res?.error && res?.data === true) {
+            return devolverReserva(supabase, orderId, "comprovante", tempoLimiteBancoMs);
+          }
+        })
+        .catch(() => undefined);
+      const edgeRuntime = (
+        globalThis as { EdgeRuntime?: { waitUntil?: (p: Promise<unknown>) => void } }
+      ).EdgeRuntime;
+      edgeRuntime?.waitUntil?.(limpezaTardia);
+    }
+  }
   if (erroReserva) {
-    console.error("comprovante: reserva falhou:", erroReserva.message);
+    console.error("comprovante: reserva falhou:", codigoSeguroDoErro(erroReserva));
     return { ok: false, motivo: "envio_falhou" };
   }
   if (reservou !== true) {
     // A RPC tambem nega pelo teto diario, sem marcar o pedido como enviado.
     // Rele a marca DEPOIS da reserva: outra chamada pode te-la preenchido.
     try {
-      const { data: marca, error: erroMarca } = await supabase
-        .from("marketplace_orders")
-        .select("confirmation_email_sent_at")
-        .eq("id", orderId)
-        .maybeSingle();
+      const { data: marca, error: erroMarca } = await comTempoLimite(
+        Promise.resolve(
+          supabase
+            .from("marketplace_orders")
+            .select("confirmation_email_sent_at")
+            .eq("id", orderId)
+            .maybeSingle(),
+        ),
+        tempoLimiteBancoMs,
+      );
       if (erroMarca || !marca) {
         console.error("comprovante: releitura da marca de envio falhou");
         return { ok: false, motivo: "envio_falhou" };
@@ -732,14 +813,27 @@ export async function enviarComprovantePedido(args: {
     }
   }
 
-  const { data: itens, error: erroItens } = await supabase
-    .from("marketplace_order_items")
-    .select("product_name, quantity, price, variant_id, variacao_nome_na_compra, variacao_valor_na_compra")
-    .eq("order_id", orderId);
+  let itens: Array<Record<string, unknown>> | null = null;
+  let erroItens: unknown = null;
+  try {
+    const resItens = await comTempoLimite(
+      Promise.resolve(
+        supabase
+          .from("marketplace_order_items")
+          .select("product_name, quantity, price, variant_id, variacao_nome_na_compra, variacao_valor_na_compra")
+          .eq("order_id", orderId),
+      ),
+      tempoLimiteBancoMs,
+    );
+    itens = resItens?.data ?? null;
+    erroItens = resItens?.error ?? null;
+  } catch (erro) {
+    erroItens = erro;
+  }
 
   if (erroItens) {
     // Sem os produtos, o comprovante não está pronto para enviar.
-    await devolverReserva(supabase, orderId);
+    await devolverReserva(supabase, orderId, "comprovante", tempoLimiteBancoMs);
     console.error("comprovante: leitura dos itens falhou");
     return { ok: false, motivo: "envio_falhou" };
   }
@@ -748,7 +842,7 @@ export async function enviarComprovantePedido(args: {
   // ver `variacoesDosItens`). Item sem variacao encontrada segue com o nome
   // simples.
   const listaDeItens = itens ?? [];
-  const variacoes = await variacoesDosItens(supabase, listaDeItens);
+  const variacoes = await variacoesDosItens(supabase, listaDeItens, tempoLimiteBancoMs);
   const itensComVariacao = listaDeItens.map((item) => {
     const variacao = variacaoGuardadaDoItem(item) ||
       variacoes.get(String(item?.variant_id ?? "").trim());
@@ -762,17 +856,30 @@ export async function enviarComprovantePedido(args: {
   const customerData = (pedido.customer_data as Record<string, unknown> | null) ?? null;
   let linhaDaConta: Record<string, unknown> | null = null;
   if (pedido.address_id) {
-    const { data: endereco, error: erroEndereco } = await supabase
-      .from("user_addresses")
-      .select("street, number, complement, neighborhood, city, state, cep")
-      .eq("id", String(pedido.address_id))
-      .maybeSingle();
+    let endereco: Record<string, unknown> | null = null;
+    let erroEndereco: unknown = null;
+    try {
+      const resEndereco = await comTempoLimite(
+        Promise.resolve(
+          supabase
+            .from("user_addresses")
+            .select("street, number, complement, neighborhood, city, state, cep")
+            .eq("id", String(pedido.address_id))
+            .maybeSingle(),
+        ),
+        tempoLimiteBancoMs,
+      );
+      endereco = resEndereco?.data ?? null;
+      erroEndereco = resEndereco?.error ?? null;
+    } catch (erro) {
+      erroEndereco = erro;
+    }
     if (erroEndereco) {
       // A fonte pode ser a raiz (ate so o e-mail), nao necessariamente uma copia.
       // O resolvedor devolve o proprio objeto da copia quando ela serve.
       const fonteSemConta = fonteDoEnderecoDoComprovante(customerData, null);
       if (!fonteSemConta || fonteSemConta !== customerData?.address) {
-        await devolverReserva(supabase, orderId);
+        await devolverReserva(supabase, orderId, "comprovante", tempoLimiteBancoMs);
         console.error("comprovante: leitura do endereco falhou");
         return { ok: false, motivo: "envio_falhou" };
       }
@@ -781,20 +888,44 @@ export async function enviarComprovantePedido(args: {
   }
   const fonteDoEndereco = fonteDoEnderecoDoComprovante(customerData, linhaDaConta);
 
-  const { data: config } = await supabase
-    .from("store_config")
-    .select("store_name")
-    .limit(1)
-    .maybeSingle();
+  let config: Record<string, unknown> | null = null;
+  try {
+    const resConfig = await comTempoLimite(
+      Promise.resolve(
+        supabase
+          .from("store_config")
+          .select("store_name")
+          .limit(1)
+          .maybeSingle(),
+      ),
+      tempoLimiteBancoMs,
+    );
+    config = (resConfig?.data as Record<string, unknown> | null) ?? null;
+  } catch {
+    console.warn("comprovante: leitura do nome da loja falhou, segue sem nome");
+  }
 
   // A reserva evita duplicatas, mas o pedido pode ter mudado durante o preparo.
-  const { data: pedidoAtual, error: erroPedidoAtual } = await supabase
-    .from("marketplace_orders")
-    .select("status, payment_status, payment_method")
-    .eq("id", orderId)
-    .maybeSingle();
+  let pedidoAtual: Record<string, unknown> | null = null;
+  let erroPedidoAtual: unknown = null;
+  try {
+    const resAtual = await comTempoLimite(
+      Promise.resolve(
+        supabase
+          .from("marketplace_orders")
+          .select("status, payment_status, payment_method")
+          .eq("id", orderId)
+          .maybeSingle(),
+      ),
+      tempoLimiteBancoMs,
+    );
+    pedidoAtual = resAtual?.data ?? null;
+    erroPedidoAtual = resAtual?.error ?? null;
+  } catch (erro) {
+    erroPedidoAtual = erro;
+  }
   if (erroPedidoAtual) {
-    await devolverReserva(supabase, orderId);
+    await devolverReserva(supabase, orderId, "comprovante", tempoLimiteBancoMs);
     console.error("comprovante: releitura do estado do pedido falhou");
     return { ok: false, motivo: "envio_falhou" };
   }
@@ -828,7 +959,7 @@ export async function enviarComprovantePedido(args: {
   } catch (e) {
     // Devolve a reserva para permitir nova tentativa. No timeout o SMTP pode
     // ter aceitado a mensagem: arriscar duplicata e melhor que deixar sem comprovante.
-    await devolverReserva(supabase, orderId);
+    await devolverReserva(supabase, orderId, "comprovante", tempoLimiteBancoMs);
     console.error(
       `comprovante: envio falhou para ${mascarar(destinatario)}: ${e?.message}`,
     );

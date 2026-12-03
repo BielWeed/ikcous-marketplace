@@ -74,6 +74,8 @@ export interface StatusDoEmail {
   readonly cofrePronto: boolean;
   /** O registro guardado existe mas não dá para ler. */
   readonly registroIlegivel: boolean;
+  /** Os comprovantes de pedidos sem pagamento pelo app bateram o limite diário nas últimas 24 h. */
+  readonly tetoComprovantesAtingido: boolean;
   /** A falha mais recente do envio (a edge já limpa a que foi resolvida). */
   readonly falha: {
     readonly em: string | null;
@@ -114,6 +116,7 @@ export function lerStatusDoEmail(dados: unknown): StatusDoEmail | null {
       d.origem === "painel" || d.origem === "ambiente" ? d.origem : "nenhuma",
     cofrePronto: d.cofre_pronto === true,
     registroIlegivel: d.problema === "registro_ilegivel",
+    tetoComprovantesAtingido: d.teto_comprovantes_atingido === true,
     falha: motivoDaFalha
       ? {
           em: texto(saude?.ultima_falha_em),
@@ -555,3 +558,8 @@ export const RECADO_DE_SEGURANCA =
 
 export const MENSAGEM_DO_TESTE_OK =
   "E-mail de teste enviado para o Gmail da loja. Procure na pasta ENVIADOS (o e-mail de você para você costuma ficar lá) e, se não achar, no Spam.";
+
+export const AVISO_TETO_COMPROVANTES_TITULO =
+  "Limite diário de comprovantes por e-mail atingido";
+export const AVISO_TETO_COMPROVANTES_DETALHE =
+  "Nas últimas 24 horas, os comprovantes enviados para pedidos sem pagamento pelo app chegaram ao limite diário da loja. Pedidos pagos pelo app, confirmação de cadastro e recuperação de senha continuam saindo normalmente. Volta ao normal em até 24 horas — não precisa trocar nem mexer na senha do Gmail.";

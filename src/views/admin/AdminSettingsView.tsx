@@ -29,6 +29,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -847,15 +848,22 @@ export const AdminSettingsView = memo(function AdminSettingsView({
   // tela foram removidos — a edição (e a pendência dela) mora só em
   // AdminAboutStoreView agora. As Transportadoras saíram em 09/10/2026 (H5):
   // a pendência do token é somada pela tela de Frete, onde a seção mora.
+  const onSetDirtyRef = useRef(onSetDirty);
+  useLayoutEffect(() => {
+    onSetDirtyRef.current = onSetDirty;
+  }, [onSetDirty]);
   useEffect(() => {
-    if (active !== false)
-      onSetDirty?.(
-        pagamentosPendente ||
-          formasPagamentoPendente ||
-          politicaDevolucaoPendente ||
-          emailPendente ||
-          privacidadePendente,
-      );
+    if (active === false) {
+      onSetDirtyRef.current?.(false);
+      return;
+    }
+    onSetDirtyRef.current?.(
+      pagamentosPendente ||
+        formasPagamentoPendente ||
+        politicaDevolucaoPendente ||
+        emailPendente ||
+        privacidadePendente,
+    );
   }, [
     active,
     pagamentosPendente,
@@ -863,8 +871,8 @@ export const AdminSettingsView = memo(function AdminSettingsView({
     politicaDevolucaoPendente,
     emailPendente,
     privacidadePendente,
-    onSetDirty,
   ]);
+  useEffect(() => () => onSetDirtyRef.current?.(false), []);
 
   // Reset helper modals when tab becomes inactive
   useEffect(() => {

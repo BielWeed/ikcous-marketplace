@@ -56,6 +56,7 @@ const SALVO: StatusDoEmail = {
   origem: "painel",
   cofrePronto: true,
   registroIlegivel: false,
+  tetoComprovantesAtingido: false,
   falha: null,
 };
 
@@ -325,6 +326,7 @@ describe("Q7 remover: o que a tela faz depois da resposta", () => {
     origem: "nenhuma",
     cofrePronto: true,
     registroIlegivel: false,
+    tetoComprovantesAtingido: false,
     falha: null,
   };
 
@@ -407,6 +409,7 @@ describe("Q8 navegação do passo a passo e dicas", () => {
     origem: "nenhuma",
     cofrePronto: true,
     registroIlegivel: false,
+    tetoComprovantesAtingido: false,
     falha: null,
   };
 

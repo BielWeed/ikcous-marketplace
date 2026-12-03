@@ -1233,7 +1233,10 @@ sw.addEventListener("message", (event: any) => {
   // Workbox generic skipWaiting support
   if (event.data?.type === "SKIP_WAITING") {
     console.log("[SW] SKIP_WAITING received. Activating new version.");
-    sw.skipWaiting();
+    const ativacao = Promise.resolve(sw.skipWaiting()).catch((err) => {
+      console.warn("[SW] skipWaiting failed:", err);
+    });
+    event.waitUntil?.(ativacao);
   }
 
   // Logout (R12): a página pede para jogar fora da gaveta de imagens o que
@@ -1246,14 +1249,21 @@ sw.addEventListener("message", (event: any) => {
 
   // Manual cache purge support
   if (event.data?.type === "MANUAL_PURGE") {
-    caches.keys().then((cacheNames) => {
-      Promise.all(cacheNames.map((name) => caches.delete(name))).then(() => {
+    const purgaManual = caches
+      .keys()
+      .then((cacheNames) =>
+        Promise.all(cacheNames.map((name) => caches.delete(name))),
+      )
+      .then(() => {
         if (typeof BroadcastChannel === "undefined") return;
         const bc = new BroadcastChannel("sw-messages");
         bc.postMessage({ type: "PURGE_COMPLETE" });
         bc.close();
+      })
+      .catch((err) => {
+        console.warn("[SW] Manual cache purge failed:", err);
       });
-    });
+    event.waitUntil?.(purgaManual);
   }
 
   async function warmSingleUrl(url: string, imgCache: Cache, appCache: Cache) {
@@ -1295,7 +1305,7 @@ sw.addEventListener("message", (event: any) => {
         }
         await targetCache.put(url, res);
         if (isSupabase) {
-          cleanOldImageCache(imgCache);
+          await cleanOldImageCache(imgCache);
         }
       }
     } catch (e) {
@@ -1307,13 +1317,19 @@ sw.addEventListener("message", (event: any) => {
     const urls: string[] = event.data.urls || [];
     console.log("[SW] WARM_CACHE received. Warming:", urls.length, "URLs");
 
-    Promise.all([caches.open(CACHE_NAME), caches.open(IMAGE_CACHE_NAME)]).then(
-      async ([appCache, imgCache]) => {
+    const aquecimento = Promise.all([
+      caches.open(CACHE_NAME),
+      caches.open(IMAGE_CACHE_NAME),
+    ])
+      .then(async ([appCache, imgCache]) => {
         for (const url of urls) {
           await warmSingleUrl(url, imgCache, appCache);
         }
-      },
-    );
+      })
+      .catch((err) => {
+        console.warn("[SW] Cache warming failed:", err);
+      });
+    event.waitUntil?.(aquecimento);
   }
 
   if (event.data?.type === "SET_NETWORK_QUALITY") {

@@ -2405,3 +2405,56 @@ Deno.test("lerEstadoLocalDaLoja: id que o nova-loja nunca cria (fora de RE_PROJE
     null,
   );
 });
+
+Deno.test("dependenciasDoComando: depsDaRelease envolve leituras CLI idempotentes com retentativa para erro transitório e não retenta erro não-transitório", async () => {
+  const tentativas = { migrationList: 0, listarFuncoes: 0, baixarFuncao: 0 };
+  const transitorio = (msg) =>
+    Object.assign(new Error(msg), { transitorio: true });
+  const dc = dependenciasDoComando({
+    esperaDeRetentativaMs: 0,
+    fabricarPortao: () => ({
+      migrationList: async () => {
+        if (++tentativas.migrationList === 1)
+          throw transitorio("supabase link falhou: HTTP 503");
+        return "[]";
+      },
+      listarFuncoes: async () => {
+        if (++tentativas.listarFuncoes === 1)
+          throw transitorio("supabase functions falhou: ETIMEDOUT");
+        return [];
+      },
+      baixarFuncao: async () => {
+        if (++tentativas.baixarFuncao === 1)
+          throw transitorio("supabase functions falhou: HTTP 429");
+        return [];
+      },
+    }),
+  });
+  const portao = dc.depsDaRelease(SHA_B);
+  assertEquals(await portao.migrationList(REF), "[]");
+  assertEquals(await portao.listarFuncoes(REF), []);
+  assertEquals(await portao.baixarFuncao(REF, "send-otp-email"), []);
+  assertEquals(tentativas, {
+    migrationList: 2,
+    listarFuncoes: 2,
+    baixarFuncao: 2,
+  });
+
+  // erro não-transitório não retenta
+  let n = 0;
+  const dc2 = dependenciasDoComando({
+    esperaDeRetentativaMs: 0,
+    fabricarPortao: () => ({
+      listarFuncoes: async () => {
+        n++;
+        throw new Error("HTTP 403: Forbidden");
+      },
+    }),
+  });
+  await assertRejects(
+    () => dc2.depsDaRelease(SHA_B).listarFuncoes(REF),
+    Error,
+    "403",
+  );
+  assertEquals(n, 1);
+});

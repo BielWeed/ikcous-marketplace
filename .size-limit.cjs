@@ -280,7 +280,12 @@ module.exports = [
     // do StoreContext, throttle/LRU de perguntas/avaliacoes e pool de estornos sobre o Trem Front Hardening.
     // Teto = Math.ceil(725,78) + 2 = 728 kB (folga de 2,22 kB para ruido de brotli/hash no Linux CI).
     // Nenhum codigo cortado. Regra do dono: o teto sobe.
-    limit: "728 kB",
+    // 03/12/2026 (trem 11 combinado com trem 10 #2456 na base 62d24315): 728 -> 730 kB. Antes (base
+    // pos-trem 10): 726,03 kB; combinado (trem 10 + trem 11, checkout/carrinho/rascunhos/L19a/MP) mediu
+    // 726,82 kB no build local (fixture) — so 1,18 kB abaixo de 728 kB (abaixo da variacao historica
+    // de ~1,78 kB do brotli no Linux CI). Teto = 730 kB (folga de 3,18 kB). Nenhum codigo cortado.
+    // Regra do dono: o teto sobe.
+    limit: "730 kB",
     webpack: false,
     // Sem medida de TEMPO: o plugin `@size-limit/time` (que rodava o bundle em
     // Chrome headless e puxava o `extract-zip`) saiu das dependencias, entao
@@ -509,7 +514,17 @@ module.exports = [
     // blindagens de AdminUserDetailView, AdminBannersView, AdminShippingView, TransportadorasCard, paginacao de
     // cupons e teto de recebimentos por marcar. 644 kB deixa 1,78 kB de margem para hash/brotli no Linux CI.
     // Nenhum codigo cortado. Regra do dono: o teto sobe.
-    limit: "644 kB",
+    // 03/12/2026 (trem 11 combinado com trem 10 #2456 na base 62d24315): 644 -> 647 kB. Antes (base
+    // pos-trem 10): 643,37 kB; combinado (trem 10 + trem 11: rascunhos produto/politica, L19a caches
+    // admin/portao e MercadoPagoSection) mediu 643,73 kB no build local (fixture) — so 0,27 kB abaixo
+    // de 644 kB (estouraria com a variacao do brotli no Linux CI). Teto = 647 kB (folga de 3,27 kB).
+    // Nenhum codigo cortado. Regra do dono: o teto sobe.
+    // 03/12/2026 (trem 13 combinado com #2187 e trem 12 #2459 na base 12e8b0da): 647 -> 650 kB. Antes
+    // (trem 13 sobre cbb68d581): 644,7 kB; pos-merge com #2187 (origem do reembolso) e trem 12 #2459
+    // (EmailDaLoja/AdminPushView) mediu 646,69 kB no build local (fixture) — so 0,31 kB abaixo de
+    // 647 kB (estouraria com a variacao do brotli no Linux CI). Vitrine mediu 728,37 kB e segue em
+    // 730 kB. Teto = 650 kB (folga de 3,31 kB). Nenhuma protecao cortada. Regra do dono: o teto sobe.
+    limit: "650 kB",
     webpack: false,
   },
   { path: `${output}/assets/*.css`, limit: "100 kB", webpack: false },

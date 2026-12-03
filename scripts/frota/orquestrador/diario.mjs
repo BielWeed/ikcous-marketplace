@@ -53,9 +53,10 @@
  * aviso. Diário ilegível ou de outra release recusa sem sobrescrever
  * (DIARIO_ILEGIVEL / OUTRA_RELEASE): pode haver run em voo descrito nele.
  *
- * SEM SEGREDO: antes de cada escrita o diário inteiro é varrido; nome de campo
- * de segredo (token, senha, service_role…) ou valor com cara de chave (JWT,
- * sbp_, sb_secret_, ghp_, github_pat_, APP_USR-) recusa a escrita.
+ * SEM SEGREDO: o diário inteiro é varrido ao abrir/reconstruir do disco e cada
+ * delta novo/modificado é varrido antes de ir ao disco; nome de campo de
+ * segredo (token, senha, service_role…) ou valor com cara de chave (JWT, sbp_,
+ * sb_secret_, ghp_, github_pat_, APP_USR-) recusa a operação.
  */
 
 import * as fsNode from "node:fs";
@@ -255,6 +256,49 @@ export function processoVivoReal(pid) {
   } catch (e) {
     return e?.code === "EPERM";
   }
+}
+
+/**
+ * Serialização JSON compacta incremental (sem pretty-print): os objetos de
+ * loja e de disparo do estado nunca se alteram no lugar, então cada um é
+ * serializado uma única vez (reserializar 300+ lojas a cada mutação era O(N²)).
+ */
+const jsonDoDisparo = new WeakMap();
+const serializarDisparo = (d) => {
+  let texto = jsonDoDisparo.get(d);
+  if (texto === undefined) {
+    texto = JSON.stringify(d);
+    jsonDoDisparo.set(d, texto);
+  }
+  return texto;
+};
+
+const jsonDaLoja = new WeakMap();
+const serializarLoja = (loja) => {
+  let texto = jsonDaLoja.get(loja);
+  if (texto === undefined) {
+    if (loja && typeof loja === "object" && Array.isArray(loja.disparos)) {
+      const { disparos, ...resto } = loja;
+      const cabeca = JSON.stringify(resto).slice(0, -1);
+      const virgula = cabeca.length > 1 ? "," : "";
+      const corpo = disparos.map(serializarDisparo).join(",");
+      texto = `${cabeca}${virgula}"disparos":[${corpo}]}`;
+    } else {
+      texto = JSON.stringify(loja);
+    }
+    jsonDaLoja.set(loja, texto);
+  }
+  return texto;
+};
+
+function textoDoDiario(novo) {
+  const { lojas, ...resto } = novo;
+  const cabeca = JSON.stringify(resto).slice(0, -1);
+  const virgula = cabeca.length > 1 ? "," : "";
+  const entradas = Object.entries(lojas)
+    .map(([ref, l]) => `${JSON.stringify(ref)}:${serializarLoja(l)}`)
+    .join(",");
+  return `${cabeca}${virgula}"lojas":{${entradas}}}\n`;
 }
 
 /** Grava `texto` em `destino` de uma vez: temporário com fsync + `publicar`. */
@@ -458,6 +502,11 @@ export function abrirDiario({
           "OUTRA_RELEASE",
           `${ARQUIVO_DO_DIARIO} é da release ${estado.sha}, e esta é ${sha}: use outra pasta de saída`,
         );
+      try {
+        exigirSemSegredo(estado);
+      } catch (e) {
+        throw recusa("DIARIO_ILEGIVEL", `${ARQUIVO_DO_DIARIO}: ${e.message}`);
+      }
       retomada = true;
     } else {
       estado = {
@@ -474,28 +523,55 @@ export function abrirDiario({
   }
 
   let fechado = false;
-  const gravar = (novo) => {
-    exigirSemSegredo(novo);
-    novo.atualizadoEm = agoraIso();
+  /**
+   * Valida `delta` (o dado novo ou alterado) contra segredos, grava o diário
+   * inteiro em JSON compacto de forma atômica (temp + fsync + rename) e só
+   * então troca `estado`: falha ou recusa deixam `estado` e disco intactos.
+   */
+  const gravar = (novo, delta) => {
+    exigirSemSegredo(delta);
+    const paraGravar = { ...novo, atualizadoEm: agoraIso() };
     gravarInteiro(
       fs,
       caminhoDiario,
-      `${JSON.stringify(novo, null, 2)}\n`,
+      textoDoDiario(paraGravar),
       temporario(caminhoDiario),
       (de, para) => fs.renameSync(de, para),
     );
-    estado = novo;
+    estado = paraGravar;
   };
-  if (!retomada) gravar(structuredClone(estado));
+  if (!retomada) gravar({ ...estado, lojas: { ...estado.lojas } }, estado);
 
   const aberto = () => {
     if (fechado) throw new Error("diário fechado");
   };
-  const acharDisparo = (e, id) => {
+  const acharDisparoComIndice = (e, id) => {
     const ref = String(id).split("#")[0];
-    const d = e.lojas[ref]?.disparos.find((x) => x.id === id);
-    if (!d) throw new Error(`disparo desconhecido no diário: ${id}`);
-    return d;
+    const loja = e.lojas[ref];
+    const disparos = loja?.disparos;
+    const indice = Array.isArray(disparos)
+      ? disparos.findIndex((x) => x.id === id)
+      : -1;
+    if (indice < 0) throw new Error(`disparo desconhecido no diário: ${id}`);
+    return { ref, loja, disparos, indice, disparo: disparos[indice] };
+  };
+  const comDisparoSubstituido = (
+    e,
+    ref,
+    loja,
+    disparos,
+    indice,
+    atualizado,
+  ) => {
+    const novosDisparos = disparos.slice();
+    novosDisparos[indice] = atualizado;
+    return {
+      ...e,
+      lojas: {
+        ...e.lojas,
+        [ref]: { ...loja, disparos: novosDisparos },
+      },
+    };
   };
   const pendentesDe = (e) =>
     Object.entries(e.lojas).flatMap(([loja, l]) =>
@@ -507,7 +583,7 @@ export function abrirDiario({
         workflow: d.workflow,
         situacao: d.situacao,
         runId: d.runId,
-        resultado: d.resultado,
+        resultado: d.resultado ? { ...d.resultado } : null,
         oQueFazer: oQueFazerCom(d),
       })),
     );
@@ -519,34 +595,40 @@ export function abrirDiario({
       if (!RE_REF.test(String(loja))) throw new Error(`ref inválido: ${loja}`);
       if (typeof etapa !== "string" || etapa === "")
         throw new Error("etapa ausente");
-      const novo = structuredClone(estado);
-      novo.lojas[loja] ??= { disparos: [] };
-      const lista = novo.lojas[loja].disparos;
+      const lojaAtual = estado.lojas[loja];
+      const listaAtual = lojaAtual?.disparos ?? [];
       const igual = (d) =>
         esperaAlguem(d) &&
         d.workflow === disparo.workflow &&
         d.ref === disparo.ref &&
         JSON.stringify(d.inputs) === JSON.stringify(disparo.inputs);
-      const pendente = lista.find(igual);
+      const pendente = listaAtual.find(igual);
       if (pendente)
         throw new Error(
           `o mesmo disparo já está pendente na loja ${loja} (${disparo.workflow}): esperar o run ou conferir o Actions e resolver o anterior (node scripts/frota/orquestrar-release.mjs --resolver ${pendente.id} --como-foi <${COMOS_DO_RESOLVER.join("|")}> --motivo "<o que foi conferido>" --sha <sha> --saida "<pasta>"), nunca disparar de novo`,
         );
-      const id = `${loja}#${lista.length + 1}`;
-      lista.push({
+      const id = `${loja}#${listaAtual.length + 1}`;
+      const entrada = {
         id,
         etapa,
         consulta,
         workflow: disparo.workflow,
         ref: disparo.ref,
-        inputs: { ...disparo.inputs },
+        inputs: disparo.inputs ? structuredClone(disparo.inputs) : {},
         situacao: "DISPARANDO",
         runId: null,
         disparadoEm: agoraIso(),
         terminouEm: null,
         resultado: null,
-      });
-      gravar(novo);
+      };
+      const novo = {
+        ...estado,
+        lojas: {
+          ...estado.lojas,
+          [loja]: { ...(lojaAtual ?? {}), disparos: [...listaAtual, entrada] },
+        },
+      };
+      gravar(novo, entrada);
       return id;
     },
     /** A API devolveu o id do run: EM_VOO. O mesmo id de novo não muda nada. */
@@ -554,30 +636,59 @@ export function abrirDiario({
       aberto();
       if (!Number.isSafeInteger(runId) || runId <= 0)
         throw new Error(`id de run inválido: ${runId}`);
-      const novo = structuredClone(estado);
-      const d = acharDisparo(novo, id);
+      const {
+        ref,
+        loja,
+        disparos,
+        indice,
+        disparo: d,
+      } = acharDisparoComIndice(estado, id);
       if (d.situacao === "EM_VOO" && d.runId === runId) return;
       if (d.situacao !== "DISPARANDO")
         throw new Error(
           `o disparo ${id} já está ${d.situacao} (run ${d.runId}): não se troca o run`,
         );
-      d.situacao = "EM_VOO";
-      d.runId = runId;
-      gravar(novo);
+      const atualizado = { ...d, situacao: "EM_VOO", runId };
+      gravar(
+        comDisparoSubstituido(estado, ref, loja, disparos, indice, atualizado),
+        { situacao: atualizado.situacao, runId },
+      );
     },
     /** O disparo acabou: { estado, motivo?, conclusao? }. Uma vez só. */
     anotarFim(id, { estado: fim, motivo = null, conclusao = null }) {
       aberto();
       if (!ESTADOS_DO_FIM.has(fim))
         throw new Error(`estado do fim inválido: ${fim}`);
-      const novo = structuredClone(estado);
-      const d = acharDisparo(novo, id);
+      const {
+        ref,
+        loja,
+        disparos,
+        indice,
+        disparo: d,
+      } = acharDisparoComIndice(estado, id);
       if (d.situacao === "TERMINOU")
         throw new Error(`o disparo ${id} já terminou (${d.resultado?.estado})`);
-      d.situacao = "TERMINOU";
-      d.terminouEm = agoraIso();
-      d.resultado = { estado: fim, motivo, conclusao };
-      gravar(novo);
+      const resultado = {
+        estado: fim,
+        motivo:
+          motivo && typeof motivo === "object"
+            ? structuredClone(motivo)
+            : motivo,
+        conclusao:
+          conclusao && typeof conclusao === "object"
+            ? structuredClone(conclusao)
+            : conclusao,
+      };
+      const atualizado = {
+        ...d,
+        situacao: "TERMINOU",
+        terminouEm: agoraIso(),
+        resultado,
+      };
+      gravar(
+        comDisparoSubstituido(estado, ref, loja, disparos, indice, atualizado),
+        { resultado },
+      );
     },
     /**
      * A function que o run de SUCESSO publicou, como ela está no ar logo
@@ -604,8 +715,13 @@ export function abrirDiario({
         throw new Error(
           `anotarPublicacao: publicação sem version/updatedAt válidos (${JSON.stringify({ version, updatedAt })})`,
         );
-      const novo = structuredClone(estado);
-      const d = acharDisparo(novo, id);
+      const {
+        ref,
+        loja,
+        disparos,
+        indice,
+        disparo: d,
+      } = acharDisparoComIndice(estado, id);
       if (d.situacao !== "TERMINOU" || d.resultado?.estado !== "SUCESSO")
         throw new Error(
           `o disparo ${id} está ${d.situacao}${d.resultado ? ` (${d.resultado.estado})` : ""}: só o run de SUCESSO tem publicação a anotar`,
@@ -633,10 +749,13 @@ export function abrirDiario({
         );
       }
       const ancora = { version, updatedAt, anotadaEm: agoraIso() };
-      if (emLote)
-        d.publicacoes = { ...(d.publicacoes ?? {}), [funcao]: ancora };
-      else d.publicacao = ancora;
-      gravar(novo);
+      const atualizado = emLote
+        ? { ...d, publicacoes: { ...(d.publicacoes ?? {}), [funcao]: ancora } }
+        : { ...d, publicacao: ancora };
+      gravar(
+        comDisparoSubstituido(estado, ref, loja, disparos, indice, atualizado),
+        emLote ? { [funcao]: ancora } : ancora,
+      );
     },
     /**
      * Um humano conferiu o Actions e diz como foi um disparo que parou a loja
@@ -664,8 +783,13 @@ export function abrirDiario({
         throw new Error(
           `resolverDisparo: o motivo (o que foi conferido) é um texto de 1 a ${MAXIMO_DO_COMO_FOI} caracteres`,
         );
-      const novo = structuredClone(estado);
-      const d = acharDisparo(novo, id);
+      const {
+        ref,
+        loja,
+        disparos,
+        indice,
+        disparo: d,
+      } = acharDisparoComIndice(estado, id);
       if (!pedeResolver(d))
         throw new Error(
           `o disparo ${id} está ${d.situacao}${d.resultado ? ` (${d.resultado.estado})` : ""}${d.resolucao ? ", já resolvido" : ""}: só se resolve o que caiu sem id, o INCERTO, o LIMITE, o FALHOU ou o RECUSADO (o EM_VOO a frota espera sozinha)`,
@@ -681,19 +805,31 @@ export function abrirDiario({
       const provaGravada = gravaNoBanco(d)
         ? provaDoApplyResolvido(d, como, prova)
         : null;
-      if (d.situacao === "DISPARANDO") {
-        d.situacao = "TERMINOU";
-        d.terminouEm = agoraIso();
-        d.resultado = { estado: "INCERTO", motivo: "SEM_ID", conclusao: null };
-      }
-      d.resolucao = {
+      const resolucao = {
         como,
         motivo: motivo.trim(),
         quem: `${usuario}@${host}`,
         quando: agoraIso(),
         ...(provaGravada ? { prova: provaGravada } : {}),
       };
-      gravar(novo);
+      const atualizado =
+        d.situacao === "DISPARANDO"
+          ? {
+              ...d,
+              situacao: "TERMINOU",
+              terminouEm: agoraIso(),
+              resultado: {
+                estado: "INCERTO",
+                motivo: "SEM_ID",
+                conclusao: null,
+              },
+              resolucao,
+            }
+          : { ...d, resolucao };
+      gravar(
+        comDisparoSubstituido(estado, ref, loja, disparos, indice, atualizado),
+        resolucao,
+      );
     },
     /**
      * A forma antiga (sem comando que a chame): grava { comoFoi, quem, quando }
@@ -711,24 +847,36 @@ export function abrirDiario({
         throw new Error(
           `resolverIncerto: diga como foi (texto de 1 a ${MAXIMO_DO_COMO_FOI} caracteres)`,
         );
-      const novo = structuredClone(estado);
-      const d = acharDisparo(novo, id);
+      const {
+        ref,
+        loja,
+        disparos,
+        indice,
+        disparo: d,
+      } = acharDisparoComIndice(estado, id);
       const semId = d.situacao === "DISPARANDO";
       if (!semId && (!esperaAlguem(d) || d.situacao !== "TERMINOU"))
         throw new Error(
           `o disparo ${id} está ${d.situacao}${d.resultado ? ` (${d.resultado.estado})` : ""}${d.resolucao ? ", já resolvido" : ""}: só se resolve à mão o INCERTO, o LIMITE ou o que caiu sem id`,
         );
-      if (semId) {
-        d.situacao = "TERMINOU";
-        d.terminouEm = agoraIso();
-        d.resultado = { estado: "INCERTO", motivo: "SEM_ID", conclusao: null };
-      }
-      d.resolucao = {
+      const resolucao = {
         comoFoi: comoFoi.trim(),
         quem: `${usuario}@${host}`,
         quando: agoraIso(),
       };
-      gravar(novo);
+      const atualizado = semId
+        ? {
+            ...d,
+            situacao: "TERMINOU",
+            terminouEm: agoraIso(),
+            resultado: { estado: "INCERTO", motivo: "SEM_ID", conclusao: null },
+            resolucao,
+          }
+        : { ...d, resolucao };
+      gravar(
+        comDisparoSubstituido(estado, ref, loja, disparos, indice, atualizado),
+        resolucao,
+      );
     },
     /**
      * O desfecho da execução da frota (um dos estados de atualizarFrota): vai
@@ -742,13 +890,13 @@ export function abrirDiario({
         throw new Error(
           `anotarFrota: desfecho da frota inválido ${JSON.stringify(desfecho)}`,
         );
-      const novo = structuredClone(estado);
-      novo.frota = {
+      const frota = {
         estado: desfecho,
         em: agoraIso(),
         depoisDoCanario: depoisDoCanario === true,
       };
-      gravar(novo);
+      const novo = { ...estado, frota };
+      gravar(novo, frota);
     },
     /** O que ainda pede alguém, com o que fazer na retomada. */
     pendentes: () => pendentesDe(estado),
