@@ -727,9 +727,13 @@ export function ProfileView({
           )}
         </motion.div>
 
+        {/* Seções condicionais levam initial/animate próprios: montam após o
+            container pai e, herdando variantes, podem ficar presas em opacity: 0. */}
         {ordersLoadError && orders.length === 0 && (
           <motion.section
             variants={itemVariants}
+            initial="hidden"
+            animate="visible"
             className="space-y-3 rounded-3xl border border-border p-6 lg:col-start-2 lg:min-w-0"
           >
             <p role="status" className="text-sm text-muted-foreground">
@@ -757,6 +761,8 @@ export function ProfileView({
         {activeOrders.length > 0 && (
           <motion.section
             variants={itemVariants}
+            initial="hidden"
+            animate="visible"
             className="lg:col-start-2 lg:min-w-0 lg:rounded-3xl lg:border lg:border-border lg:p-6"
           >
             <div className={CABECALHO}>
