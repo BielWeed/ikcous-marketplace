@@ -12,6 +12,7 @@ import { CONTAINER_DO_COMPUTADOR } from "@/components/desktop/medidas";
 import { AdminAreaGate } from "@/components/layouts/AdminAreaGate";
 import { TelaDeVerificacaoFalhou } from "@/components/layouts/TelaDeVerificacaoFalhou";
 import { MaintenanceView } from "@/components/pwa/MaintenanceView";
+import { PWAUpdateManager } from "@/components/pwa/PWAUpdateGate";
 import { aoIniciarAposAtualizacao } from "@/components/pwa/ao-iniciar-apos-atualizacao";
 import { applyThemeColor, branding } from "@/config/branding";
 import { sessionStorageSeguro } from "@/lib/armazenamento-seguro";
@@ -1222,8 +1223,7 @@ const AppContent = () => {
 
   // useAppBadge is now consumed in AppBadgeSynchronizer to avoid root re-renders
 
-  const { prefetchView, prefetchAll, prefetchViewPromise } =
-    usePrefetchOnHover();
+  const { prefetchView, prefetchViewPromise } = usePrefetchOnHover();
 
   const saveCurrentScroll = useCallback(() => {
     const currView = currentViewRef.current;
@@ -1841,9 +1841,9 @@ const AppContent = () => {
   useWebVitals();
 
   // Prefetch por hover/touch das views admin é feito dentro do AdminLayout
-  // (handleHoverTab). O prefetch em massa do boot (useEffect abaixo, com
-  // prefetchAll) só inclui essas views quando isAdminRef confirma o
-  // visitante como lojista — ver App-2114.
+  // (handleHoverTab). T51-02: sem aquecimento em massa no boot — o prefetch
+  // acontece sob demanda via usePredictiveNavigation, useBehavioralPrefetch
+  // e hover/touch (prefetchView), preservando scripts/precacheNucleo.ts.
 
   const favoriteIds = React.useMemo(
     () => favorites.map((p) => p.id),
@@ -3276,21 +3276,6 @@ const AppContent = () => {
     return () => clearTimeout(safetyTimer);
   }, [authLoading, productsLoading]);
 
-  // Preemptively prefetch all view chunks in background when network is idle.
-  // App-2114: as views "admin-*" só entram quando `isAdminRef` já confirma o
-  // visitante como lojista — antes disso, prefetchAll baixava o painel
-  // inteiro (1,23 MB + recharts do dashboard) para todo cliente. Lê o ref
-  // (não `isAdmin` direto) para não reiniciar este timer de boot toda vez
-  // que o status de admin mudar — só importa o valor no instante do disparo.
-  useEffect(() => {
-    if (!authLoading && !productsLoading) {
-      const timer = setTimeout(() => {
-        prefetchAll(isAdminRef.current);
-      }, 800); // 800ms delay to ensure first paint is completely done
-      return () => clearTimeout(timer);
-    }
-  }, [authLoading, productsLoading, prefetchAll]);
-
   const handleToggleFavorite = useCallback(
     (product: Product) => {
       toggleFavorite(product);
@@ -4326,27 +4311,15 @@ const AppContent = () => {
         </AlertDialogContent>
       </AlertDialog>
 
-      <React.Suspense fallback={null}>
-        {/* UpdateNotification-138: o mesmo sinal de dirty que arma o
-            beforeunload acima — o aviso de atualização não cobre a tela
-            com formulário do admin no meio da edição; fica armado e volta
-            quando o trabalho termina. */}
-        <PWAUpdateManager
-          currentView={currentView}
-          adminDirty={painelAdminMontado && isAdminDirty}
-        />
-      </React.Suspense>
+      {/* UpdateNotification-138 + T51-03: importado estaticamente (sem
+          framer-motion e retorna null) para registrar o SW desde o 1º boot e
+          entrar no núcleo do precache; recebe o mesmo sinal de dirty que arma
+          o beforeunload acima — não instala com formulário do admin sujo. */}
+      <PWAUpdateManager
+        currentView={currentView}
+        adminDirty={painelAdminMontado && isAdminDirty}
+      />
       <Toaster />
     </div>
   );
 };
-
-// O gerente do aviso de atualização (useUpdateCheck + realtime + o modal)
-// vive em @/components/pwa/PWAUpdateGate: desde 04/09/2026 ele recebe a view
-// atual e segura o aviso nas telas de compra (cart/checkout/address-form).
-// F1: o modal dele usa framer-motion — o gate inteiro é chunk lazy.
-const PWAUpdateManager = React.lazy(() =>
-  import("@/components/pwa/PWAUpdateGate").then((m) => ({
-    default: m.PWAUpdateManager,
-  })),
-);

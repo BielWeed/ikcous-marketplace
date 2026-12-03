@@ -304,7 +304,7 @@ describe("a colagem do hook (por fonte)", () => {
       "void fetchServerVersion().finally(() => { buscandoParaPurgaRef.current = false; });",
     );
     const CHECAGEM_DO_SW = (() => {
-      const i = FONTE.indexOf("const checkUpdateNow = async () => {");
+      const i = FONTE.indexOf("const checkUpdateNow = async (");
       const j = FONTE.indexOf("const intervalId = setInterval(", i);
       return i < 0 || j < 0 ? "" : FONTE.slice(i, j);
     })();

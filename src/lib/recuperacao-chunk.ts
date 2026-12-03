@@ -839,33 +839,167 @@ export async function executarRecuperacaoChunk(
     : "recusado";
 }
 
+// ─── Prefetch especulativo em voo ────────────────────────────────────────────
+
+// Prefetches especulativos (`usePrefetchOnHover.prefetchView`, disparados por
+// `usePredictiveNavigation`, `useBehavioralPrefetch` ou hover/touch) que batem
+// em 404 após um deploy NUNCA podem forçar recarga da tela viva nem poluir
+// `recargaPendente`: o `__vitePreload` do Vite dispara `vite:preloadError` e
+// `<link rel="stylesheet">` error ANTES de a Promise rejeitar no `.catch()`.
+// Contador ref-counted com função de liberação idempotente (mesmo padrão de
+// `marcarOperacaoSensivel`) para múltiplos prefetches concorrentes.
+let prefetchesEspeculativosAtivos = 0;
+
+export function marcarPrefetchEspeculativo(): () => void {
+  prefetchesEspeculativosAtivos += 1;
+  let encerrado = false;
+  return () => {
+    if (encerrado) return;
+    encerrado = true;
+    prefetchesEspeculativosAtivos = Math.max(
+      0,
+      prefetchesEspeculativosAtivos - 1,
+    );
+  };
+}
+
+export function haPrefetchEspeculativoEmVoo(): boolean {
+  return prefetchesEspeculativosAtivos > 0;
+}
+
 // ─── Os canais globais (main.tsx) ────────────────────────────────────────────
 
+function extrairMensagemDeErro(motivo: unknown): string {
+  if (motivo instanceof Error) return motivo.message;
+  if (typeof motivo === "string") return motivo;
+  return "";
+}
+
+function ehUrlDeAssetDaMesmaOrigem(urlBruta: string | null): boolean {
+  if (!urlBruta) return false;
+  const limpa = urlBruta.trim();
+  if (!limpa) return false;
+  try {
+    const loc = window.location;
+    const origem =
+      typeof loc?.origin === "string" &&
+      loc.origin.length > 0 &&
+      loc.origin !== "null"
+        ? loc.origin
+        : null;
+    if (!origem) return false;
+    const base =
+      typeof loc.href === "string" && loc.href.length > 0
+        ? loc.href
+        : `${origem}${typeof loc.pathname === "string" ? loc.pathname : "/"}`;
+    const resolvida = new URL(limpa, base);
+    return (
+      resolvida.origin === origem &&
+      resolvida.pathname.startsWith("/assets/") &&
+      resolvida.pathname.length > "/assets/".length
+    );
+  } catch {
+    return false;
+  }
+}
+
+type TipoDeRecursoAsset = "script" | "stylesheet";
+
+function tipoDeRecursoAssetEmErro(
+  alvo: EventTarget | null,
+): TipoDeRecursoAsset | null {
+  if (!alvo || typeof alvo !== "object") return null;
+  const elemento = alvo as {
+    tagName?: unknown;
+    src?: unknown;
+    href?: unknown;
+    rel?: unknown;
+    getAttribute?: (nome: string) => string | null;
+  };
+  const tag =
+    typeof elemento.tagName === "string" ? elemento.tagName.toUpperCase() : "";
+  if (tag === "SCRIPT") {
+    const url =
+      (typeof elemento.getAttribute === "function"
+        ? elemento.getAttribute("src")
+        : null) ?? (typeof elemento.src === "string" ? elemento.src : null);
+    return ehUrlDeAssetDaMesmaOrigem(url) ? "script" : null;
+  }
+  if (tag === "LINK") {
+    const relBruto =
+      (typeof elemento.getAttribute === "function"
+        ? elemento.getAttribute("rel")
+        : null) ?? (typeof elemento.rel === "string" ? elemento.rel : "");
+    const rels = relBruto.trim().toLowerCase().split(/\s+/);
+    // `<link rel="modulepreload">` é dica especulativa de pré-busca: o
+    // `__vitePreload` do Vite injeta esses `<link>` sem aguardar load/error,
+    // então um 404 pós-deploy dispara `error` assincronamente mesmo após o
+    // `.finally()` de `prefetchView`. Se o módulo for de fato necessário no
+    // boot ou numa navegação real, `<script>`, `vite:preloadError`,
+    // `unhandledrejection` ou ErrorBoundary capturam a falha real.
+    if (!rels.includes("stylesheet")) {
+      return null;
+    }
+    const url =
+      (typeof elemento.getAttribute === "function"
+        ? elemento.getAttribute("href")
+        : null) ?? (typeof elemento.href === "string" ? elemento.href : null);
+    return ehUrlDeAssetDaMesmaOrigem(url) ? "stylesheet" : null;
+  }
+  return null;
+}
+
 /** Registra UMA vez — no main.tsx, chunk inicial, nunca lazy: se o chunk que
- * falhar for o do próprio mecanismo, ninguém o recupera. Cobre 'error'
- * (script/resource) e 'unhandledrejection' (import() dinâmico fora do
- * render — a forma canônica do Vite, que ninguém escutava). Devolve o
- * desinstalador. */
+ * falhar for o do próprio mecanismo, ninguém o recupera. Cobre 'error' na
+ * fase de captura (script e link stylesheet de /assets/ same-origin e
+ * mensagens de chunk), 'unhandledrejection' (import() dinâmico fora do render)
+ * e 'vite:preloadError' (sem preventDefault cego), ignorando falhas de
+ * prefetch especulativo em voo. Devolve o desinstalador. */
 export function instalarCanaisDeErroChunk(): () => void {
-  const aoErro = (evento: ErrorEvent) => {
-    if (!ehErroDeChunk(evento.message)) return;
+  const engajarCanalGlobal = () => {
+    if (!leOnLine()) return;
+    if (!momentoSeguroAgora()) {
+      marcarRecargaPendente();
+      return;
+    }
     void executarRecuperacaoChunk(reportarErroChunk());
+  };
+  const aoErro = (evento: Event) => {
+    const mensagem =
+      "message" in evento && typeof evento.message === "string"
+        ? evento.message
+        : "";
+    if (ehErroDeChunk(mensagem)) {
+      engajarCanalGlobal();
+      return;
+    }
+    const tipoRecurso = tipoDeRecursoAssetEmErro(evento.target);
+    if (!tipoRecurso) return;
+    if (tipoRecurso === "stylesheet" && haPrefetchEspeculativoEmVoo()) return;
+    engajarCanalGlobal();
   };
   const naRejeicao = (evento: PromiseRejectionEvent) => {
-    const motivo: unknown = evento.reason;
-    const mensagem =
-      motivo instanceof Error
-        ? motivo.message
-        : typeof motivo === "string"
-          ? motivo
-          : "";
+    const mensagem = extrairMensagemDeErro(evento.reason);
     if (!ehErroDeChunk(mensagem)) return;
-    void executarRecuperacaoChunk(reportarErroChunk());
+    engajarCanalGlobal();
   };
-  window.addEventListener("error", aoErro);
+  const noPreloadError = (evento: Event) => {
+    // NUNCA chamar evento.preventDefault() cegamente: quando offline, com
+    // cota esgotada ou durante prefetch especulativo concorrente com navegação
+    // real, o erro precisa propagar até LocalErrorBoundary /
+    // GlobalErrorBoundary / unhandledrejection em vez de silenciar o import.
+    if (haPrefetchEspeculativoEmVoo()) return;
+    const payload: unknown = (evento as { payload?: unknown }).payload;
+    const mensagem = extrairMensagemDeErro(payload);
+    if (!ehErroDeChunk(mensagem)) return;
+    engajarCanalGlobal();
+  };
+  window.addEventListener("error", aoErro, true);
   window.addEventListener("unhandledrejection", naRejeicao);
+  window.addEventListener("vite:preloadError", noPreloadError);
   return () => {
-    window.removeEventListener("error", aoErro);
+    window.removeEventListener("error", aoErro, true);
     window.removeEventListener("unhandledrejection", naRejeicao);
+    window.removeEventListener("vite:preloadError", noPreloadError);
   };
 }

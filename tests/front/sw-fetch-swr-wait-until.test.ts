@@ -29,7 +29,7 @@ const CACHE_APP = `app-cache-${VERSAO}`;
 const CACHE_IMAGENS = "supabase-images-cache";
 const FOTO_SUPABASE =
   "https://exemplo.supabase.co/storage/v1/object/public/products/foto.jpg";
-const ASSET_JS = `${ORIGEM}/assets/index-v1.js`;
+const ASSET_JS = `${ORIGEM}/silent-guardian.js`;
 const ROTA_PRIMEIRA_VISITA = `${ORIGEM}/produto/caneca`;
 const HTML_VALIDO =
   '<!doctype html><html><head><script type="module" src="/assets/index-v1.js"></script></head><body>ok</body></html>';

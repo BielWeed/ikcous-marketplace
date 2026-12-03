@@ -59,21 +59,6 @@
   <!-- Silent Guardian: splash de arranque + fallback de 20s se o app não
        subir (o GHOST PURGE foi aposentado — ver o cabeçalho do arquivo). -->
   <script src="/silent-guardian.js" defer></script>
-  <!-- Speculation Rules API: browser-native prefetch (zero JS overhead, Chrome 109+) -->
-  <script type="speculationrules">
-  {
-    "prefetch": [
-      {
-        "urls": ["/version.json"],
-        "eagerness": "eager"
-      },
-      {
-        "urls": ["/?source=pwa"],
-        "eagerness": "moderate"
-      }
-    ]
-  }
-  </script>
 </head>
 
 <body>
