@@ -29,19 +29,42 @@ function getQuality(): NetworkQuality {
  */
 export function useNetworkAdaptive() {
   const qualityRef = useRef<NetworkQuality>("fast");
+  const ultimoEnviadoRef = useRef<{
+    worker: ServiceWorker;
+    quality: NetworkQuality;
+  } | null>(null);
 
   useEffect(() => {
-    const notifySW = async (quality: NetworkQuality) => {
+    let ativo = true;
+    const sw = navigator.serviceWorker;
+
+    const enviarAoSW = async () => {
+      try {
+        const reg = await sw?.getRegistration?.();
+        if (!ativo) return;
+        const worker = reg?.active;
+        if (!worker) return;
+
+        const quality = qualityRef.current;
+        const ultimo = ultimoEnviadoRef.current;
+        if (quality === "fast" && ultimo === null) return;
+        if (ultimo && ultimo.worker === worker && ultimo.quality === quality) {
+          return;
+        }
+
+        worker.postMessage({ type: "SET_NETWORK_QUALITY", quality });
+        ultimoEnviadoRef.current = { worker, quality };
+      } catch {
+        /* silent */
+      }
+    };
+
+    const notifySW = (quality: NetworkQuality) => {
       if (qualityRef.current === quality) return;
       qualityRef.current = quality;
 
       // Signal SW
-      try {
-        const reg = await navigator.serviceWorker.getRegistration();
-        reg?.active?.postMessage({ type: "SET_NETWORK_QUALITY", quality });
-      } catch {
-        /* silent */
-      }
+      void enviarAoSW();
 
       // Log to forensics
       try {
@@ -67,6 +90,24 @@ export function useNetworkAdaptive() {
     // Initial check
     notifySW(getQuality());
 
+    if (typeof sw?.ready?.then === "function") {
+      void sw.ready.then(
+        () => {
+          if (ativo) void enviarAoSW();
+        },
+        () => {
+          /* silent */
+        },
+      );
+    }
+
+    const handleControllerChange = () => {
+      if (ativo) void enviarAoSW();
+    };
+    if (typeof sw?.addEventListener === "function") {
+      sw.addEventListener("controllerchange", handleControllerChange);
+    }
+
     const conn = (
       navigator as Navigator & { connection?: NetworkInfo & EventTarget }
     ).connection;
@@ -80,6 +121,10 @@ export function useNetworkAdaptive() {
     window.addEventListener("offline", handleOffline);
 
     return () => {
+      ativo = false;
+      if (typeof sw?.removeEventListener === "function") {
+        sw.removeEventListener("controllerchange", handleControllerChange);
+      }
       conn?.removeEventListener("change", handleChange);
       window.removeEventListener("online", handleOnline);
       window.removeEventListener("offline", handleOffline);

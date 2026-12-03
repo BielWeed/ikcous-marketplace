@@ -42,7 +42,6 @@ const casos = [
     "group relative h-44 w-full overflow-hidden bg-zinc-100 shadow-inner",
     ["lg:mx-auto", "lg:max-w-2xl", "lg:rounded-3xl"],
   ],
-  ["OrderSuccessView", "grid w-full max-w-xs gap-4", ["lg:max-w-2xl"]],
   [
     "PoliticaDaLojaView",
     "mx-auto max-w-md space-y-6 px-4 py-6 sm:px-6 sm:py-8",

@@ -316,4 +316,163 @@ describe("useNetworkAdaptive — qualidade da rede e aviso ao service worker", (
 
     expect(api.atual).toBe(primeiro);
   });
+
+  it("boot com active: null seguido de ready com active entrega 'slow' sem duplicar pwa_forensics", async () => {
+    let resolverReady: (reg: unknown) => void = () => {};
+    const ready = new Promise((resolve) => {
+      resolverReady = resolve;
+    });
+    const getRegistration = vi
+      .fn()
+      .mockResolvedValueOnce({ active: null })
+      .mockResolvedValue({ active: { postMessage } });
+    Object.defineProperty(navigator, "serviceWorker", {
+      configurable: true,
+      value: { getRegistration, ready },
+    });
+    instalarConexao(conexaoFalsa({ effectiveType: "2g" }));
+
+    await montar();
+
+    expect(api.atual?.getQuality()).toBe("slow");
+    expect(api.atual?.isSlow()).toBe(true);
+    expect(postMessage).not.toHaveBeenCalled();
+    expect(historico()).toHaveLength(1);
+    expect(historico()[0]?.d.quality).toBe("slow");
+
+    await act(async () => {
+      resolverReady({ active: { postMessage } });
+    });
+    await esvaziarFila();
+
+    expect(postMessage).toHaveBeenCalledTimes(1);
+    expect(postMessage).toHaveBeenCalledWith(aviso("slow"));
+    expect(historico()).toHaveLength(1);
+  });
+
+  it("boot com active: null e mudança para 'medium' antes de ready entrega a qualidade atual (não a antiga)", async () => {
+    let resolverReady: (reg: unknown) => void = () => {};
+    const ready = new Promise((resolve) => {
+      resolverReady = resolve;
+    });
+    const activeWorker = { postMessage };
+    const getRegistration = vi
+      .fn()
+      .mockResolvedValueOnce({ active: null })
+      .mockResolvedValueOnce({ active: null })
+      .mockResolvedValue({ active: activeWorker });
+    Object.defineProperty(navigator, "serviceWorker", {
+      configurable: true,
+      value: { getRegistration, ready },
+    });
+    const conexao = conexaoFalsa({ effectiveType: "2g" });
+    instalarConexao(conexao);
+
+    await montar();
+    expect(postMessage).not.toHaveBeenCalled();
+
+    conexao.effectiveType = "3g";
+    await act(async () => {
+      conexao.dispatchEvent(new Event("change"));
+    });
+    await esvaziarFila();
+    expect(postMessage).not.toHaveBeenCalled();
+    expect(historico()).toHaveLength(2);
+
+    await act(async () => {
+      resolverReady({ active: activeWorker });
+    });
+    await esvaziarFila();
+
+    expect(postMessage).toHaveBeenCalledTimes(1);
+    expect(postMessage).toHaveBeenCalledWith(aviso("medium"));
+    expect(historico()).toHaveLength(2);
+  });
+
+  it("ready após unmount não entrega nada ao service worker", async () => {
+    let resolverReady: (reg: unknown) => void = () => {};
+    const ready = new Promise((resolve) => {
+      resolverReady = resolve;
+    });
+    const getRegistration = vi
+      .fn()
+      .mockResolvedValueOnce({ active: null })
+      .mockResolvedValue({ active: { postMessage } });
+    Object.defineProperty(navigator, "serviceWorker", {
+      configurable: true,
+      value: { getRegistration, ready },
+    });
+    instalarConexao(conexaoFalsa({ effectiveType: "2g" }));
+
+    await montar();
+    await act(async () => {
+      raiz.unmount();
+    });
+    raiz = createRoot(hospedeiro);
+
+    await act(async () => {
+      resolverReady({ active: { postMessage } });
+    });
+    await esvaziarFila();
+
+    expect(postMessage).not.toHaveBeenCalled();
+  });
+
+  it("ready/controllerchange com qualidade 'fast' inicial sem entrega anterior não envia 'fast' à toa", async () => {
+    const swTarget = new EventTarget();
+    const ready = Promise.resolve({ active: { postMessage } });
+    Object.defineProperty(navigator, "serviceWorker", {
+      configurable: true,
+      value: Object.assign(swTarget, {
+        getRegistration: vi.fn(async () => ({ active: { postMessage } })),
+        ready,
+      }),
+    });
+
+    await montar();
+    await act(async () => {
+      swTarget.dispatchEvent(new Event("controllerchange"));
+    });
+    await esvaziarFila();
+
+    expect(postMessage).not.toHaveBeenCalled();
+    expect(localStorage.getItem("pwa_forensics")).toBeNull();
+  });
+
+  it("controllerchange reentrega 'slow' ao novo worker ativo sem duplicar pwa_forensics", async () => {
+    const swTarget = new EventTarget();
+    const postMessageNovo = vi.fn();
+    const workerAntigo = { postMessage };
+    const workerNovo = { postMessage: postMessageNovo };
+    let workerAtual = workerAntigo;
+    Object.defineProperty(navigator, "serviceWorker", {
+      configurable: true,
+      value: Object.assign(swTarget, {
+        getRegistration: vi.fn(async () => ({ active: workerAtual })),
+      }),
+    });
+    instalarConexao(conexaoFalsa({ effectiveType: "2g" }));
+
+    await montar();
+    expect(postMessage).toHaveBeenCalledTimes(1);
+    expect(postMessage).toHaveBeenCalledWith(aviso("slow"));
+    expect(historico()).toHaveLength(1);
+
+    workerAtual = workerNovo;
+    await act(async () => {
+      swTarget.dispatchEvent(new Event("controllerchange"));
+    });
+    await esvaziarFila();
+
+    expect(postMessageNovo).toHaveBeenCalledTimes(1);
+    expect(postMessageNovo).toHaveBeenCalledWith(aviso("slow"));
+    expect(historico()).toHaveLength(1);
+
+    // Mesmo worker de novo com a mesma qualidade não reenvia.
+    await act(async () => {
+      swTarget.dispatchEvent(new Event("controllerchange"));
+    });
+    await esvaziarFila();
+    expect(postMessageNovo).toHaveBeenCalledTimes(1);
+  });
 });
