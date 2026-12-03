@@ -575,6 +575,10 @@ function ConteudoDoCarrinho({
     orders: pedidosVivos,
     ordersLoadError: erroDosPedidos,
     loading: carregandoPedidos,
+    temMaisPedidosDoCliente,
+    carregandoMaisPedidosDoCliente,
+    erroCarregarMaisPedidosDoCliente,
+    carregarMaisPedidosDoCliente,
   } = useOrders(true, false);
   const [isPresent] = usePresence();
   const isReady = useDeferredRender(80);
@@ -2181,6 +2185,44 @@ function ConteudoDoCarrinho({
                   </motion.div>
                 </AnimatePresence>
               </div>
+
+              {/* Paginação da cliente: exibe apenas quando há mais páginas no
+                  servidor além das já carregadas nesta sessão. Fica fora das
+                  sub-abas para servir tanto "Em andamento" quanto "Histórico"
+                  sem duplicar controles. */}
+              {user &&
+                orders.length > 0 &&
+                !consultaSemContaAberta &&
+                temMaisPedidosDoCliente &&
+                carregarMaisPedidosDoCliente && (
+                  <div className="mt-4 flex flex-col items-center gap-2">
+                    {erroCarregarMaisPedidosDoCliente && (
+                      <p
+                        role="alert"
+                        className="text-center text-sm font-medium text-amber-700 dark:text-amber-400"
+                      >
+                        {erroCarregarMaisPedidosDoCliente}
+                      </p>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        haptic.light();
+                        setTocouNestaVisita(true);
+                        void carregarMaisPedidosDoCliente();
+                      }}
+                      disabled={Boolean(carregandoMaisPedidosDoCliente)}
+                      aria-busy={Boolean(carregandoMaisPedidosDoCliente)}
+                      className="min-h-11 rounded-2xl border border-solid border-border bg-background px-5 text-sm font-semibold text-foreground transition-colors hover:bg-muted active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      {carregandoMaisPedidosDoCliente
+                        ? "Carregando..."
+                        : erroCarregarMaisPedidosDoCliente
+                          ? "Tentar novamente"
+                          : "Carregar mais pedidos"}
+                    </button>
+                  </div>
+                )}
 
               {/* Rodapé fixo da conta COM pedidos (27/11/2026): o pedido que
                   não aparece na lista tem caminho também aqui, não só na

@@ -21,7 +21,14 @@ import { useDevolucaoCliente } from "@/hooks/useDevolucaoCliente";
 import { useDevolucaoDoPedidoCliente } from "@/hooks/useDevolucaoDoPedidoCliente";
 import { useLojaInformouADevolucao } from "@/hooks/useLojaInformouADevolucao";
 import { useMarcarAvisosDoPedidoComoLidos } from "@/hooks/useMarcarAvisosDoPedidoComoLidos";
-import { ErroCancelamentoNaoConcluido, useOrders } from "@/hooks/useOrders";
+import {
+  ErroCancelamentoNaoConcluido,
+  MENSAGEM_FALHA_AO_CARREGAR_PEDIDOS,
+  PRAZO_BUSCA_PONTUAL_PEDIDO_MS,
+  SELECT_PEDIDOS_CLIENTE,
+  mesclarAtualizacaoRealtime,
+  useOrders,
+} from "@/hooks/useOrders";
 import {
   chaveDoRotuloDaVariacao,
   useRotulosDasVariacoes,
@@ -47,6 +54,7 @@ import {
   normalizarCodigoDeRastreio,
 } from "@/lib/link-de-rastreio";
 import { lojaTemWhatsapp } from "@/lib/loja-tem-whatsapp";
+import { mapOrderFromDB } from "@/lib/mappers";
 import { mesmoIdDePedido, numeroDoPedido } from "@/lib/numero-do-pedido";
 import { pluralizar } from "@/lib/pluralizar";
 import { podeReenviarComprovante } from "@/lib/pode-reenviar-comprovante";
@@ -54,6 +62,7 @@ import { podeRetomarPagamento } from "@/lib/pode-retomar-pagamento";
 import {
   MENSAGEM_REENVIO_DO_COMPROVANTE_SEM_RESPOSTA,
   aguardarComPrazo,
+  ehConsultaSemResposta,
   erroDeConsultaSemResposta,
 } from "@/lib/prazo-da-requisicao";
 import { quemVaiReceberSeForOutro } from "@/lib/quem-vai-receber";
@@ -541,19 +550,30 @@ function cancelledDescription(
     : statusConfig.cancelled.description;
 }
 
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export function OrderDetailsView({
   orderId,
   onBack,
   onNavigate,
   onRetomarPagamento,
 }: OrderDetailsViewProps) {
+  const onRealtimeFallbackRef = useRef<((payload: any) => void) | null>(null);
+  const aoReceberEventoRealtime = useCallback((payload: any) => {
+    onRealtimeFallbackRef.current?.(payload);
+  }, []);
   const {
     orders,
     ordersLoadError,
+    temMaisPedidosDoCliente,
     fetchUserOrders,
+    verificarSeTemMaisPedidosDoCliente,
     updateOrderStatus,
     reenviarComprovante,
-  } = useOrders(true, false);
+  } = useOrders(true, false, {
+    onRealtimeEvent: aoReceberEventoRealtime,
+  });
   const { config } = useStore();
   const { user, profile, loading: authLoading } = useAuth();
   const [order, setOrder] = useState<Order | null>(null);
@@ -591,6 +611,11 @@ export function OrderDetailsView({
     return porLinha;
   }, [order?.items, rotulosDasVariacoes]);
   const [loading, setLoading] = useState(true);
+  // Falha da busca pontual fallback (quando o pedido está fora da 1ª página de
+  // 50 e a consulta direta por `id` + `user_id` falhou ou estourou 15 s). Sem
+  // isto, `ordersLoadError` seria `null` (a 1ª página carregou) e a tela
+  // mostraria falsamente "Pedido não encontrado".
+  const [erroBuscaPontual, setErroBuscaPontual] = useState<string | null>(null);
   const [relendoPedido, setRelendoPedido] = useState(false);
   const relendoPedidoRef = useRef(false);
   const [isCancelling, setIsCancelling] = useState(false);
@@ -878,10 +903,51 @@ export function OrderDetailsView({
     ordersRef.current = orders;
   }, [orders]);
 
+  const orderAtualRef = useRef<Order | null>(order);
+  useEffect(() => {
+    orderAtualRef.current = order;
+  }, [order]);
+
+  const temMaisPedidosDoClienteRef = useRef(Boolean(temMaisPedidosDoCliente));
+  useEffect(() => {
+    temMaisPedidosDoClienteRef.current = Boolean(temMaisPedidosDoCliente);
+  }, [temMaisPedidosDoCliente]);
+
+  const ordersLoadErrorRef = useRef<string | null>(ordersLoadError ?? null);
+  useEffect(() => {
+    ordersLoadErrorRef.current = ordersLoadError ?? null;
+  }, [ordersLoadError]);
+
+  const desmontadoRef = useRef(false);
+  const fallbackAbortControllerRef = useRef<AbortController | null>(null);
+  const buscaPontualGeracaoRef = useRef(0);
+  useEffect(() => {
+    desmontadoRef.current = false;
+    return () => {
+      desmontadoRef.current = true;
+      buscaPontualGeracaoRef.current += 1;
+      fallbackAbortControllerRef.current?.abort();
+      fallbackAbortControllerRef.current = null;
+    };
+  }, []);
+
+  const userIdAtualRef = useRef<string | null>(user?.id ?? null);
+  useEffect(() => {
+    userIdAtualRef.current = user?.id ?? null;
+    buscaPontualGeracaoRef.current += 1;
+    fallbackAbortControllerRef.current?.abort();
+    fallbackAbortControllerRef.current = null;
+    setErroBuscaPontual(null);
+  }, [user?.id]);
+
   // Uma consulta antiga pode seguir a substituta mesmo após trocar de pedido.
   const orderIdAtualRef = useRef<string | null>(orderId);
   useEffect(() => {
     orderIdAtualRef.current = orderId;
+    buscaPontualGeracaoRef.current += 1;
+    fallbackAbortControllerRef.current?.abort();
+    fallbackAbortControllerRef.current = null;
+    setErroBuscaPontual(null);
     relendoPedidoRef.current = false;
     setRelendoPedido(false);
     setCopiedTracking(false);
@@ -891,6 +957,8 @@ export function OrderDetailsView({
     }
     return () => {
       orderIdAtualRef.current = null;
+      fallbackAbortControllerRef.current?.abort();
+      fallbackAbortControllerRef.current = null;
       if (copiedTimerRef.current !== null) {
         clearTimeout(copiedTimerRef.current);
         copiedTimerRef.current = null;
@@ -898,7 +966,55 @@ export function OrderDetailsView({
     };
   }, [orderId]);
 
+  // Mantém atualizado ao vivo o pedido carregado via busca pontual fallback
+  // (que não está na 1ª página de `orders`). Pedidos presentes em `orders`
+  // continuam sendo acompanhados pelo efeito de `doPedidoNaLista`, abaixo.
+  useEffect(() => {
+    onRealtimeFallbackRef.current = (payload: any) => {
+      if (
+        payload?.eventType !== "UPDATE" ||
+        !payload?.new?.id ||
+        !mesmoIdDePedido(payload.new.id, orderId)
+      ) {
+        return;
+      }
+      if (ordersRef.current.some((o) => mesmoIdDePedido(o.id, orderId))) {
+        return;
+      }
+      if (cancelandoRef.current) {
+        const atual = orderAtualRef.current;
+        if (atual && mesmoIdDePedido(atual.id, orderId)) {
+          emitidoDuranteOCancelamentoRef.current = mesclarAtualizacaoRealtime(
+            atual,
+            payload.new,
+          );
+        }
+        return;
+      }
+      setOrder((prev) =>
+        prev && mesmoIdDePedido(prev.id, orderId)
+          ? mesclarAtualizacaoRealtime(prev, payload.new)
+          : prev,
+      );
+    };
+    return () => {
+      onRealtimeFallbackRef.current = null;
+    };
+  }, [orderId]);
+
   const loadOrder = useCallback(async () => {
+    const geracaoDaBusca = ++buscaPontualGeracaoRef.current;
+    fallbackAbortControllerRef.current?.abort();
+    fallbackAbortControllerRef.current = null;
+    setErroBuscaPontual(null);
+
+    const idLimpo = orderId.trim();
+    if (!idLimpo) {
+      setLoading(false);
+      return;
+    }
+
+    const userIdNaChamada = userIdAtualRef.current;
     setLoading(true);
     // 1. Pinta com o que já está em memória (vem do cache do localStorage),
     //    para a tela não ficar branca enquanto a rede responde.
@@ -929,8 +1045,98 @@ export function OrderDetailsView({
     const doServidor = await fetchUserOrders(false, {
       aguardarSubstituta: true,
     });
-    if (orderIdAtualRef.current !== orderId) return;
+    if (
+      desmontadoRef.current ||
+      orderIdAtualRef.current !== orderId ||
+      userIdAtualRef.current !== userIdNaChamada ||
+      buscaPontualGeracaoRef.current !== geracaoDaBusca
+    ) {
+      return;
+    }
     let encontrado = doServidor.find((o) => mesmoIdDePedido(o.id, orderId));
+
+    // 2.5. Busca pontual fallback para cliente autenticada quando a 1ª página
+    //      de 50 pedidos ficou truncada (ex.: pedido nº 55 aberto por link ou
+    //      notificação). Só roda quando há mais páginas além da 1ª — contas com
+    //      <= 50 pedidos já receberam todos em `doServidor`, evitando 1 query
+    //      desnecessária no banco na escala de 300 lojas.
+    const podeEstarEmOutraPagina =
+      typeof verificarSeTemMaisPedidosDoCliente === "function"
+        ? verificarSeTemMaisPedidosDoCliente()
+        : Boolean(temMaisPedidosDoClienteRef.current) &&
+          !ordersLoadErrorRef.current;
+
+    if (!encontrado && userIdNaChamada && podeEstarEmOutraPagina) {
+      const controladorFallback = new AbortController();
+      fallbackAbortControllerRef.current = controladorFallback;
+      const idConsulta = UUID_REGEX.test(idLimpo)
+        ? idLimpo.toLowerCase()
+        : idLimpo;
+      try {
+        const consultaBase = supabase
+          .from("marketplace_orders")
+          .select(SELECT_PEDIDOS_CLIENTE)
+          .eq("id", idConsulta)
+          .eq("user_id", userIdNaChamada);
+        const consultaComSinal =
+          typeof (consultaBase as { abortSignal?: unknown }).abortSignal ===
+          "function"
+            ? consultaBase.abortSignal(controladorFallback.signal)
+            : consultaBase;
+        const consultaFinal =
+          typeof (consultaComSinal as { maybeSingle?: unknown }).maybeSingle ===
+          "function"
+            ? consultaComSinal.maybeSingle()
+            : consultaComSinal;
+        const { data: linhaUnica, error: erroUnico } = await aguardarComPrazo(
+          Promise.resolve(consultaFinal),
+          PRAZO_BUSCA_PONTUAL_PEDIDO_MS,
+          () => erroDeConsultaSemResposta(),
+        );
+        if (
+          desmontadoRef.current ||
+          orderIdAtualRef.current !== orderId ||
+          userIdAtualRef.current !== userIdNaChamada ||
+          buscaPontualGeracaoRef.current !== geracaoDaBusca
+        ) {
+          return;
+        }
+        if (erroUnico) {
+          // Erro 22P02 = sintaxe inválida de UUID: o pedido não existe no banco
+          // (não é falha de rede nem recuperável com "Tentar de novo").
+          if ((erroUnico as { code?: string }).code !== "22P02") {
+            throw erroUnico;
+          }
+        } else if (linhaUnica && !Array.isArray(linhaUnica)) {
+          const registro = linhaUnica as { id?: string; user_id?: string };
+          if (
+            mesmoIdDePedido(registro.id, idLimpo) &&
+            (!registro.user_id || registro.user_id === userIdNaChamada)
+          ) {
+            encontrado = mapOrderFromDB(linhaUnica as any);
+          }
+        }
+      } catch (err: any) {
+        if (
+          desmontadoRef.current ||
+          orderIdAtualRef.current !== orderId ||
+          userIdAtualRef.current !== userIdNaChamada ||
+          buscaPontualGeracaoRef.current !== geracaoDaBusca ||
+          err?.name === "AbortError" ||
+          err?.message === "Fetch is aborted" ||
+          err?.message?.includes("aborted")
+        ) {
+          return;
+        }
+        if (ehConsultaSemResposta(err)) controladorFallback.abort();
+        console.error("Error fetching fallback order by id:", err);
+        setErroBuscaPontual(MENSAGEM_FALHA_AO_CARREGAR_PEDIDOS);
+      } finally {
+        if (fallbackAbortControllerRef.current === controladorFallback) {
+          fallbackAbortControllerRef.current = null;
+        }
+      }
+    }
 
     // 3. Convidado que rastreou pedido por OTP não tem linha em
     //    marketplace_orders para o user_id dele; o pedido fica no
@@ -965,8 +1171,13 @@ export function OrderDetailsView({
           : (novo ?? (mesmoIdDePedido(prev?.id, orderId) ? prev : null)),
       );
     }
-    setLoading(false);
-  }, [orderId, fetchUserOrders]);
+    if (
+      !desmontadoRef.current &&
+      buscaPontualGeracaoRef.current === geracaoDaBusca
+    ) {
+      setLoading(false);
+    }
+  }, [orderId, fetchUserOrders, verificarSeTemMaisPedidosDoCliente]);
 
   useEffect(() => {
     loadOrder();
@@ -1332,7 +1543,8 @@ export function OrderDetailsView({
     // pedido não é "inexistente": a lista dele só aparece para quem entrou.
     // O convidado que rastreou por código já achou o pedido no sessionStorage
     // acima e nem chega aqui. Falha de rede continua sendo falha de rede.
-    const falhaDeCarregamento = !linkIncompleto && ordersLoadError;
+    const falhaDeCarregamento =
+      !linkIncompleto && Boolean(ordersLoadError || erroBuscaPontual);
     const semConta = !linkIncompleto && !user && !falhaDeCarregamento;
     return (
       <div className="flex min-h-full flex-col items-center justify-center bg-white p-8 text-center">
@@ -1668,7 +1880,7 @@ export function OrderDetailsView({
           </div>
         )}
 
-        {ordersLoadError && !retratoDoConvidado && (
+        {(ordersLoadError || erroBuscaPontual) && !retratoDoConvidado && (
           <div
             role="status"
             className="flex items-center justify-between gap-3 rounded-[14px] border border-border px-3 py-2 text-left text-xs font-medium text-amber-700 dark:text-amber-400 lg:col-span-2"
