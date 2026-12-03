@@ -18,8 +18,9 @@
  * 14/10/2026: https://supabase.com/docs/reference/api/v1-get-auth-service-config
  * e o OpenAPI https://api.supabase.com/api/v1-json (schema
  * `AuthConfigResponse_Output`: `mailer_autoconfirm`, `external_email_enabled`,
- * `disable_signup` booleanos anuláveis; `smtp_host`, `smtp_port` (STRING), `smtp_user`,
- * `smtp_pass`, `smtp_admin_email`, `smtp_sender_name` strings anuláveis;
+ * `external_anonymous_users_enabled`, `disable_signup` booleanos anuláveis;
+ * `smtp_host`, `smtp_port` (STRING), `smtp_user`, `smtp_pass`,
+ * `smtp_admin_email`, `smtp_sender_name` strings anuláveis;
  * `rate_limit_email_sent` inteiro anulável). Respostas documentadas: 200, 401, 403,
  * 429, 500.
  *
@@ -136,10 +137,20 @@ function filtrarConfigAuth(config) {
       : c.mailer_autoconfirm === true
         ? "NAO"
         : "DESCONHECIDO";
+  const loginAnonimo =
+    c.external_anonymous_users_enabled === true
+      ? "SIM"
+      : c.external_anonymous_users_enabled === false
+        ? "NAO"
+        : "DESCONHECIDO";
 
   const campos = [
     ["mailer_autoconfirm", textoBooleano(c.mailer_autoconfirm)],
     ["external_email_enabled", textoBooleano(c.external_email_enabled)],
+    [
+      "external_anonymous_users_enabled",
+      textoBooleano(c.external_anonymous_users_enabled),
+    ],
     ["disable_signup", textoBooleano(c.disable_signup)],
     ["smtp_host", textoDoHost(c.smtp_host)],
     ["smtp_port", textoDaPorta(c.smtp_port)],
@@ -156,6 +167,7 @@ function filtrarConfigAuth(config) {
   const veredito = [
     ["Remetente próprio (SMTP)", remetente],
     ["Cadastro exige confirmação por e-mail", confirma],
+    ["Login anônimo habilitado", loginAnonimo],
   ];
   const alerta =
     confirma === "SIM" && remetente !== "SIM"

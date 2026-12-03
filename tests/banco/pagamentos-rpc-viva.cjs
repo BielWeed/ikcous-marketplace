@@ -260,6 +260,19 @@ async function criarUsuarios(cliente) {
 async function novoPedido(cliente, o = {}) {
   sequencia += 1;
   const id = uuid("7ddddddd", sequencia);
+  // Conta propria por pedido quando o.userId nao e' fixado: a 20261704000000
+  // limita 3 pedidos pelo app sem pagar em 24 h por conta; isolar a conta evita
+  // acumulo artificial entre os cenarios independentes desta suite.
+  let userId = o.userId;
+  if (userId === undefined) {
+    userId = uuid("71110000", sequencia);
+    await cliente.query(
+      `INSERT INTO auth.users (id, email, raw_app_meta_data)
+       VALUES ($1, $2, '{}'::jsonb)
+       ON CONFLICT (id) DO NOTHING`,
+      [userId, `cliente-${sequencia}@pagamentos.teste`],
+    );
+  }
   const itensSpec = o.itens || [{ qtd: 3 }];
   const paymentStatus =
     o.paymentStatus === undefined ? "aguardando" : o.paymentStatus;
@@ -277,7 +290,7 @@ async function novoPedido(cliente, o = {}) {
                   ELSE NULL END)`,
     [
       id,
-      o.userId === undefined ? U_CLIENTE : o.userId,
+      userId,
       total,
       o.status || "pending",
       o.canal || "online",
@@ -318,7 +331,7 @@ async function novoPedido(cliente, o = {}) {
     );
     itens.push({ produtoId, varianteId, qtd: spec.qtd });
   }
-  return { id, gateway, itens };
+  return { id, gateway, itens, userId };
 }
 
 /** Estoque de cada item: {produto, variante|null}. */
@@ -771,7 +784,7 @@ PROVAS.push({
         c,
         "service_role",
         "SELECT public.cancelar_pedido_com_cobranca($1::uuid, $2::uuid, $3::text, 'aguardando') AS r",
-        [pedido.id, U_CLIENTE, pedido.gateway],
+        [pedido.id, pedido.userId, pedido.gateway],
         { commit: true },
       );
       if (!r.ok) throw r.erro;
@@ -918,7 +931,7 @@ PROVAS.push({
 
     for (const [rotulo, papel, userId] of [
       ["anon", "anon", ""],
-      ["authenticated (cliente dono do pedido)", "authenticated", U_CLIENTE],
+      ["authenticated (cliente dono do pedido)", "authenticated", p.userId],
       ["authenticated (outro cliente)", "authenticated", U_OUTRO],
       ["authenticated (admin da loja)", "authenticated", U_ADMIN],
     ]) {

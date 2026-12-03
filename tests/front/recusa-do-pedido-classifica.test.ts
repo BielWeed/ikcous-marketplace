@@ -457,6 +457,26 @@ describe("classificarRecusaDoPedido", () => {
     );
   });
 
+  // O LIMITE DE PEDIDOS PELO APP SEM PAGAR (migration 20261704000000): a conta
+  // com 3 pedidos pelo app que terminaram sem pagamento nas últimas 24 h tem o
+  // próximo recusado. Nenhum pedido nasceu; a mensagem INTEIRA (com a hora de
+  // liberação) chega à cliente e a saída é pagar de outro jeito.
+  it("4º pedido pelo app sem pagar em 24 h -> trocar de forma de pagamento, com a frase inteira e a hora de liberação", () => {
+    const frase =
+      "Você já fez 3 pedidos pelo app nas últimas 24 horas que não chegaram a ser pagos, e cada um deixa as peças reservadas enquanto espera. Um novo pedido pelo app fica liberado em 03/12/2026 às 14:05. Se precisar antes, fale com a loja.";
+    const r = classificarRecusaDoPedido(p0001(frase));
+    expect(r.acao).toBe("trocar_pagamento");
+    expect(r.mensagem).toBe(frase);
+    expect(r.produto).toBeUndefined();
+  });
+
+  it("a frase do limite só casa pelo começo: outra frase parecida cai no caso genérico conferir_antes", () => {
+    const r = classificarRecusaDoPedido(
+      p0001("Você já fez pedidos demais. Tente depois."),
+    );
+    expect(r.acao).toBe("conferir_antes");
+  });
+
   // A COMPRA QUE DÁ R$ 0,00 NÃO SE PAGA PELO APP (migration 20261236000000): a
   // v24 recusa o pedido de total zero pelo app ANTES de reservar estoque e
   // gastar a vaga do cupom. O pedido provadamente não nasceu e a saída é

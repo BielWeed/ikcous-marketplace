@@ -207,7 +207,7 @@ const QUEM = new Map(Object.entries(QUEM_POR_NOME));
 
 /** Roda `sql` COMO `quem` dentro da transação aberta; um erro não aborta a transação. */
 async function como(c, quem, sql, params = []) {
-  const q = QUEM.get(quem);
+  const q = typeof quem === "string" ? QUEM.get(quem) : quem;
   await c.query("SAVEPOINT sp_como");
   try {
     await c.query(`SET LOCAL ROLE ${q.papel}`);
@@ -225,6 +225,27 @@ async function como(c, quem, sql, params = []) {
     await c.query("RELEASE SAVEPOINT sp_como");
     return { ok: false, code: e.code, message: e.message };
   }
+}
+
+/**
+ * Conta descartável para provas que COMMITAM pedidos cancelados (1-M3, 1-M2, 7c):
+ * a 20261704000000 limita 3 pedidos pelo app sem pagar em 24 h por conta; isolar
+ * essas fixtures impede que elas acumulem na conta U_COMPRADOR usada pelas provas
+ * em ROLLBACK (3b, 4 e mutantes).
+ */
+async function criarCompradorDescartavel(c) {
+  const uid = crypto.randomUUID();
+  await c.query(
+    `INSERT INTO auth.users (id, email, raw_app_meta_data)
+     VALUES ($1::uuid, $1::text || '@cupompreso.teste', '{}'::jsonb)`,
+    [uid],
+  );
+  await c.query(
+    `INSERT INTO public.profiles (id, full_name, role)
+     VALUES ($1, 'Comprador Descartavel', 'customer')`,
+    [uid],
+  );
+  return { papel: "authenticated", uid, jwt: claims(uid, null) };
 }
 
 /** Uma transação que SEMPRE desfaz (ou commita, se pedido). */
@@ -329,6 +350,7 @@ async function novoCupom(c, limite = 1) {
 /** Pedido criado pelo caminho de produção (v23 = "na entrega", v24 = PIX). */
 async function criarPedido(c, rpc, quem, cupomCodigo) {
   const metodo = rpc === "create_marketplace_order_v24" ? "pix" : "cash";
+  const rotuloQuem = typeof quem === "string" ? quem : "descartavel";
   const r = await como(
     c,
     quem,
@@ -345,7 +367,7 @@ async function criarPedido(c, rpc, quem, cupomCodigo) {
       crypto.randomUUID(),
     ],
   );
-  return exigirOk(r, `${rpc} como ${quem}`)[0].id;
+  return exigirOk(r, `${rpc} como ${rotuloQuem}`)[0].id;
 }
 
 const cancelarComo = async (c, quem, id) =>
@@ -356,7 +378,7 @@ const cancelarComo = async (c, quem, id) =>
       "SELECT public.update_order_status_atomic($1::uuid, 'cancelled') AS r",
       [id],
     ),
-    `cancelar como ${quem}`,
+    `cancelar como ${typeof quem === "string" ? quem : "descartavel"}`,
   );
 
 /** O que cada tipo de pedido tem de ser DEPOIS de montado (a pré-condição do caso). */
@@ -427,20 +449,24 @@ function projetar(p) {
  * UPDATE de expires_at (`offsetSec` = quantos segundos ATRÁS o PIX venceu;
  * null deixa como está — o pedido "na entrega" nasce sem expires_at).
  */
-async function montar(c, { kind, offsetSec = null, cupom = null }) {
+async function montar(
+  c,
+  { kind, offsetSec = null, cupom = null, quem = "comprador" },
+) {
   const cup = cupom || (await novoCupom(c));
   const v23 = kind.startsWith("v23");
   const rpc = v23
     ? "create_marketplace_order_v23"
     : "create_marketplace_order_v24";
   const codigo = kind === "v23-sem-cupom" ? null : cup.codigo;
-  const id = await criarPedido(c, rpc, "comprador", codigo);
+  const uidQuem = typeof quem === "string" ? QUEM.get(quem).uid : quem.uid;
+  const id = await criarPedido(c, rpc, quem, codigo);
 
   switch (kind) {
     case "v23-cancelado":
     case "v24-cancelado":
     case "v23-sem-cupom":
-      await cancelarComo(c, "comprador", id);
+      await cancelarComo(c, quem, id);
       break;
     case "v24-recusa-antes": {
       // Cartão recusado antes de existir cobrança: só conta a tentativa.
@@ -453,7 +479,7 @@ async function montar(c, { kind, offsetSec = null, cupom = null }) {
         true,
         "liberar_cobranca_do_pedido não contou",
       );
-      await cancelarComo(c, "comprador", id);
+      await cancelarComo(c, quem, id);
       break;
     }
     case "v24-com-qr":
@@ -465,11 +491,11 @@ async function montar(c, { kind, offsetSec = null, cupom = null }) {
       );
       await c.query(
         "SELECT public.pedido__mudar_status($1::uuid, 'cancelled', NULL, $2::uuid, false, true)",
-        [id, U_COMPRADOR],
+        [id, uidQuem],
       );
       break;
     case "v24-pago-apos-expirar": {
-      await cancelarComo(c, "comprador", id);
+      await cancelarComo(c, quem, id);
       await c.query(
         "UPDATE public.marketplace_orders SET gateway_payment_id = 'MP-TARDIO-1' WHERE id = $1",
         [id],
@@ -521,7 +547,7 @@ async function montar(c, { kind, offsetSec = null, cupom = null }) {
         true,
         "liberar_cobranca_do_pedido não liberou",
       );
-      await cancelarComo(c, "comprador", id);
+      await cancelarComo(c, quem, id);
       break;
     }
     case "v24-enviado-cancelado":
@@ -536,7 +562,7 @@ async function montar(c, { kind, offsetSec = null, cupom = null }) {
         ),
         "admin envia o pedido",
       );
-      await cancelarComo(c, "comprador", id);
+      await cancelarComo(c, quem, id);
       if (kind === "v23-enviado-retornado") {
         exigirOk(
           await como(
@@ -1175,8 +1201,16 @@ prova(
     // "MP-QR-1" é de outras provas deste arquivo e o índice dele é único: não o gravo aqui)
     const id = await emTx(
       c,
-      async () =>
-        (await montar(c, { kind: "v24-cancelado", offsetSec: 600 })).id,
+      async () => {
+        const descarte = await criarCompradorDescartavel(c);
+        return (
+          await montar(c, {
+            kind: "v24-cancelado",
+            offsetSec: 600,
+            quem: descarte,
+          })
+        ).id;
+      },
       { commit: true },
     );
     const pedidoAntes = await pedido(c, id);
@@ -1312,8 +1346,16 @@ prova(
     // um pedido que existe antes e depois: o rollback não toca dado
     const id = await emTx(
       c,
-      async () =>
-        (await montar(c, { kind: "v24-cancelado", offsetSec: 600 })).id,
+      async () => {
+        const descarte = await criarCompradorDescartavel(c);
+        return (
+          await montar(c, {
+            kind: "v24-cancelado",
+            offsetSec: 600,
+            quem: descarte,
+          })
+        ).id;
+      },
       { commit: true },
     );
     const pedidoAntes = await pedido(c, id);
@@ -2486,7 +2528,14 @@ async function duasVarreduras(c) {
   await varrer(c);
   const { id, cupom } = await emTx(
     c,
-    () => montar(c, { kind: "v24-cancelado", offsetSec: 46 * MIN }),
+    async () => {
+      const descarte = await criarCompradorDescartavel(c);
+      return montar(c, {
+        kind: "v24-cancelado",
+        offsetSec: 46 * MIN,
+        quem: descarte,
+      });
+    },
     { commit: true },
   );
   const A = await novoCliente();

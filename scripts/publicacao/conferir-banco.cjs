@@ -4212,6 +4212,19 @@ const ROL_DA_256 = [
   "as duas funcoes: uma so cada, atributos (plpgsql, SECURITY DEFINER, VOLATILE, search_path=public) e EXECUTE sem anon, authenticated nem PUBLIC (a pedido__mudar_status_com_etapa tambem sem service_role)",
 ];
 
+// Lote 257 (20261704000000, a conta com 3 pedidos pelo app sem pagar espera 24 h: a funcao do gatilho BEFORE INSERT de marketplace_orders e o
+// gatilho tr_pedido_pelo_app_sem_pagar_tem_limite). Somente catalogo: nenhuma le pedido, conta ou cliente e nenhuma chama funcao. A 257a espera
+// o corpo desta (md5), os atributos, o EXECUTE so do dono e o gatilho com a definicao exata; a 257b, os dois AUSENTES e as premissas do pre-voo.
+// Rol de 6, o mesmo nas duas.
+const ROL_DA_257 = [
+  "controle: funcoes de public visiveis a este papel",
+  "a_conta_nao_acumula_pedido_pelo_app_sem_pagar: corpo exato (md5)",
+  "a_conta_nao_acumula_pedido_pelo_app_sem_pagar: uma so, SECURITY DEFINER plpgsql VOLATILE, search_path fixo, retorno trigger e EXECUTE so do dono",
+  "tr_pedido_pelo_app_sem_pagar_tem_limite: ligado em marketplace_orders com a definicao exata",
+  "marketplace_orders e marketplace_order_history: as colunas que a regra le, nos tipos esperados",
+  "create_marketplace_order_v24: existe, uma so",
+];
+
 const ROL_FECHADO_POR_CONSULTA = {
   "234a-conferir-visitante-sem-confirmacao-vence-aplicado": ROL_DA_234,
   "234b-antes-visitante-sem-confirmacao-vence-base-vigente": ROL_DA_234,
@@ -4280,6 +4293,10 @@ const ROL_FECHADO_POR_CONSULTA = {
     ROL_DA_256,
   "256b-antes-o-pedido-de-conta-sem-aceite-vence-em-7-dias-base-vigente":
     ROL_DA_256,
+  "257a-conferir-a-conta-com-tres-pedidos-pelo-app-sem-pagar-espera-aplicado":
+    ROL_DA_257,
+  "257b-antes-a-conta-com-tres-pedidos-pelo-app-sem-pagar-espera-base-vigente":
+    ROL_DA_257,
   "230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado": ROL_DA_230,
   "230b-antes-o-estorno-concluido-avisa-a-cliente-base-vigente": ROL_DA_230,
   "232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado":

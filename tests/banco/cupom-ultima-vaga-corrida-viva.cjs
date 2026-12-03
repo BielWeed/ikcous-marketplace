@@ -40,7 +40,11 @@ const SQL_VIGENTE = fs
 const RPCS = ["create_marketplace_order_v23", "create_marketplace_order_v24"];
 const ASSINATURA =
   "(jsonb,numeric,numeric,text,uuid,text,text,text,text,jsonb,text,text,uuid)";
-const CLIENTE = "ad397099-0000-4000-8000-000000000001";
+// Duas compradoras distintas disputando a ultima vaga do cupom: a 20261704000000
+// serializa a MESMA conta por pg_advisory_xact_lock no INSERT do pedido (v24),
+// enquanto a corrida real pela ultima vaga ocorre entre contas diferentes.
+const CLIENTE_A = "ad397099-0000-4000-8000-000000000001";
+const CLIENTE_B = "ad397099-0000-4000-8000-000000000002";
 const dormir = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // A ancora inclui a consulta de validacao inteira: nao remove o FOR SHARE
@@ -48,16 +52,16 @@ const dormir = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const ANCORA =
   /SELECT id, value, type INTO v_coupon_id, v_coupon_val, v_coupon_type\s+FROM public\.coupons\s+WHERE UPPER\(code\) = UPPER\(p_coupon_code\)\s+AND active = true\s+AND \(valid_until IS NULL OR valid_until > now\(\)\)\s+AND \(usage_limit IS NULL OR usage_limit <= 0 OR usage_count < usage_limit\)\s+AND \(min_purchase IS NULL OR v_calculated_subtotal >= min_purchase\)\s+FOR UPDATE;/g;
 
-async function sessao(compradora = false) {
+async function sessao(clienteId = null) {
   const c = new Client({ connectionString: URL_BANCO });
   await c.connect();
   await c.query("SET statement_timeout = '15s'");
   c.pid = (await c.query("SELECT pg_backend_pid() AS pid")).rows[0].pid;
-  if (compradora) {
+  if (clienteId) {
     await c.query(
       "SELECT set_config('app.rpc.user_id', $1, false), set_config('request.jwt.claims', $2, false)",
       [
-        CLIENTE,
+        clienteId,
         JSON.stringify({
           role: "authenticated",
           app_metadata: { role: "customer" },
@@ -71,12 +75,17 @@ async function sessao(compradora = false) {
 
 async function semear(c) {
   await c.query(
-    "INSERT INTO auth.users (id, email, raw_app_meta_data) VALUES ($1, 'cliente@ultima-vaga.test', '{}')",
-    [CLIENTE],
+    `INSERT INTO auth.users (id, email, raw_app_meta_data)
+     VALUES ($1, 'cliente-a@ultima-vaga.test', '{}'),
+            ($2, 'cliente-b@ultima-vaga.test', '{}')`,
+    [CLIENTE_A, CLIENTE_B],
   );
   await c.query(
-    "INSERT INTO public.profiles (id, full_name, role) VALUES ($1, 'Cliente ficticia', 'customer') ON CONFLICT (id) DO NOTHING",
-    [CLIENTE],
+    `INSERT INTO public.profiles (id, full_name, role)
+     VALUES ($1, 'Cliente ficticia A', 'customer'),
+            ($2, 'Cliente ficticia B', 'customer')
+     ON CONFLICT (id) DO NOTHING`,
+    [CLIENTE_A, CLIENTE_B],
   );
   await c.query(`
     INSERT INTO public.store_config
@@ -167,8 +176,8 @@ async function esperarPorA(admin, a, b, estado) {
 
 async function corrida(admin, rpc) {
   const f = await cenario(admin);
-  const a = await sessao(true);
-  const b = await sessao(true);
+  const a = await sessao(CLIENTE_A);
+  const b = await sessao(CLIENTE_B);
   try {
     await a.query("BEGIN");
     const resultadoA = await comprar(a, rpc, f.produtoA, f.chaveA, f.codigo);
