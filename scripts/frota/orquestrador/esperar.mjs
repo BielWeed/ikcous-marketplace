@@ -49,7 +49,7 @@ export const INTERVALO_MS = 20_000;
 /**
  * Prazo de cada etapa, do início da espera. Medido na 1.5.254 (29/11/2026):
  * conferir ~15–25 s, aplicar ~40 s, publicar uma function ~40–80 s. O prazo é
- * o tempo-limite do job (conferir 10 min, publicar 15 min; o aplicar não tem)
+ * o tempo-limite do job (conferir 10 min, aplicar 25 min, publicar 15 min)
  * mais a fila do grupo de concorrência do banco da loja.
  */
 export const PRAZOS_POR_ETAPA_MS = Object.freeze({
