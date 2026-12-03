@@ -14,6 +14,8 @@ import middleware from "../../middleware";
 const UA_CHROME =
   "Mozilla/5.0 (Linux; Android 14; SM-S911B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36";
 const UA_ROBO_WHATSAPP = "WhatsApp/2.23.20.0 A";
+const ID_PRODUTO = "11111111-1111-4111-8111-111111111111";
+const ID_PRODUTO_HEAD = "22222222-2222-4222-8222-222222222222";
 
 const NAVEGACAO = {
   "sec-fetch-mode": "navigate",
@@ -239,7 +241,11 @@ function navegador(host: string, caminho = "/", extra = {}) {
   });
 }
 
-function robo(host: string, caminho = "/product-detail?id=1", init = {}) {
+function robo(
+  host: string,
+  caminho = `/product-detail?id=${ID_PRODUTO}`,
+  init = {},
+) {
   return new Request(`https://${host}${caminho}`, {
     headers: { "user-agent": UA_ROBO_WHATSAPP },
     ...init,
@@ -374,7 +380,7 @@ describe("middleware + contador -- /product-detail usa o MESMO classificador nos
 
   it("navegador embutido do WhatsApp recebe o app e conta como pessoa/whatsapp", async () => {
     const { canais, resposta } = await gravadoPara("pessoa", (host) =>
-      navegador(host, "/product-detail?id=1", {
+      navegador(host, `/product-detail?id=${ID_PRODUTO}`, {
         "user-agent": UA_WHATSAPP_EMBUTIDO,
       }),
     );
@@ -385,7 +391,7 @@ describe("middleware + contador -- /product-detail usa o MESMO classificador nos
 
   it("robo inequivoco com Sec-Fetch de navegador segue previa", async () => {
     const { canais } = await gravadoPara("twitter", (host) =>
-      navegador(host, "/product-detail?id=1", {
+      navegador(host, `/product-detail?id=${ID_PRODUTO}`, {
         "user-agent": "Twitterbot/1.0",
       }),
     );
@@ -399,7 +405,7 @@ describe("middleware + contador -- /product-detail usa o MESMO classificador nos
 
   it("pedido do ramo que o classificador nao reconhece como entrada (WhatsApp com mode=cors) nao conta", async () => {
     const { canais, resposta } = await gravadoPara("cors", (host) =>
-      navegador(host, "/product-detail?id=1", {
+      navegador(host, `/product-detail?id=${ID_PRODUTO}`, {
         "user-agent": UA_WHATSAPP_EMBUTIDO,
         "sec-fetch-mode": "cors",
         "sec-fetch-dest": "empty",
@@ -529,7 +535,7 @@ describe("middleware + contador -- o que nao grava", () => {
         );
         await middleware(navegador(a.host, "/x.txt"), context);
         await middleware(
-          robo(a.host, "/product-detail?id=1", { method: "HEAD" }),
+          robo(a.host, `/product-detail?id=${ID_PRODUTO}`, { method: "HEAD" }),
           context,
         );
         await middleware(navegador(m.host), context);
@@ -620,10 +626,13 @@ describe("middleware + contador -- o que nao grava", () => {
       criarFetchDeLojas([loja], gravacoes),
       async () => {
         const respHead = await middleware(
-          new Request(`https://${loja.host}/product-detail?id=p1`, {
-            method: "HEAD",
-            headers: { "user-agent": "WhatsApp/2.23.20.0 A" },
-          }),
+          new Request(
+            `https://${loja.host}/product-detail?id=${ID_PRODUTO_HEAD}`,
+            {
+              method: "HEAD",
+              headers: { "user-agent": "WhatsApp/2.23.20.0 A" },
+            },
+          ),
           context,
         );
         expect(respHead.status).toBe(200);
@@ -631,10 +640,13 @@ describe("middleware + contador -- o que nao grava", () => {
         expect(await respHead.text()).toBe("");
 
         const respPost = await middleware(
-          new Request(`https://${loja.host}/product-detail?id=p1`, {
-            method: "POST",
-            headers: { "user-agent": "WhatsApp/2.23.20.0 A" },
-          }),
+          new Request(
+            `https://${loja.host}/product-detail?id=${ID_PRODUTO_HEAD}`,
+            {
+              method: "POST",
+              headers: { "user-agent": "WhatsApp/2.23.20.0 A" },
+            },
+          ),
           context,
         );
         expect(respPost.headers.get("x-middleware-next")).toBe("1");

@@ -19,16 +19,46 @@ import type { ReactNode } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+const consultasDeDobro = vi.hoisted(() => ({
+  devolucoes: vi.fn(),
+  estornos: vi.fn(),
+  detalhe: vi.fn(),
+}));
+
 vi.mock("@/lib/supabase", () => ({
   supabase: {
-    rpc: vi.fn(),
-    from: vi.fn(() => ({
-      select: vi.fn(() => ({
-        eq: vi.fn(() => ({
-          maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null }),
+    rpc: vi.fn((nome: string, args: { p_id?: string }) =>
+      nome === "devolucao_detalhe"
+        ? consultasDeDobro.detalhe(args?.p_id)
+        : undefined,
+    ),
+    from: vi.fn((tabela: string) => {
+      if (tabela === "devolucoes") {
+        return {
+          select: (colunas: string) => ({
+            eq: (_campo: string, pedido: string) => ({
+              eq: (_coluna: string, aviso: string) =>
+                consultasDeDobro.devolucoes(pedido, aviso, colunas),
+            }),
+          }),
+        };
+      }
+      if (tabela === "order_refunds") {
+        return {
+          select: () => ({
+            eq: (_campo: string, pedido: string) =>
+              consultasDeDobro.estornos(pedido),
+          }),
+        };
+      }
+      return {
+        select: vi.fn(() => ({
+          eq: vi.fn(() => ({
+            maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null }),
+          })),
         })),
-      })),
-    })),
+      };
+    }),
     functions: { invoke: vi.fn() },
     channel: vi.fn(),
     removeChannel: vi.fn(),
@@ -160,6 +190,15 @@ describe("ficha do pedido — ordem Pagamento → Devolução do produto → Dev
     useEstornosDoPedidoMock.mockReset();
     useEstornosDoPedidoMock.mockReturnValue(hookDeEstornoPadrao());
     devolucoesDoPedido.lista = [umaDevolucao];
+    consultasDeDobro.devolucoes
+      .mockReset()
+      .mockResolvedValue({ data: [], error: null });
+    consultasDeDobro.estornos
+      .mockReset()
+      .mockResolvedValue({ data: [], error: null });
+    consultasDeDobro.detalhe
+      .mockReset()
+      .mockResolvedValue({ data: null, error: null });
     hospedeiro = document.createElement("div");
     document.body.appendChild(hospedeiro);
     raiz = createRoot(hospedeiro);
@@ -190,6 +229,90 @@ describe("ficha do pedido — ordem Pagamento → Devolução do produto → Dev
     const texto = linha?.textContent?.replace(/\s+/g, " ");
     expect(texto).toContain("Concluída");
     expect(texto).toContain("Valor dos itens: R$ 50,00");
+  });
+
+  it("mostra o alerta gravado e os dois reembolsos na ficha do mesmo pedido", async () => {
+    devolucoesDoPedido.lista = [{ ...umaDevolucao, status: "concluida" }];
+    consultasDeDobro.devolucoes.mockImplementation(
+      (pedido, aviso, colunas: string) => {
+        // A migration 20261404 concede SELECT por coluna, não da tabela inteira.
+        // As duas colunas novas só chegam pela RPC de detalhes.
+        if (/origem_saida|saida_registrada_em/.test(colunas)) {
+          return Promise.resolve({ data: null, error: { code: "42501" } });
+        }
+        return Promise.resolve({
+          data:
+            pedido === pedidoEntreguePago.id &&
+            aviso === "possivel_pagamento_em_dobro"
+              ? [
+                  {
+                    id: "dev-1",
+                    valor_reembolso: 40,
+                    devolucao_conferencia_mp: { aviso },
+                  },
+                ]
+              : [],
+          error: null,
+        });
+      },
+    );
+    consultasDeDobro.detalhe.mockImplementation((id) =>
+      Promise.resolve({
+        data:
+          id === "dev-1"
+            ? {
+                id,
+                order_id: pedidoEntreguePago.id,
+                origem_saida: "banco_pix",
+                saida_registrada_em: "2026-11-28T12:00:00Z",
+              }
+            : null,
+        error: null,
+      }),
+    );
+    consultasDeDobro.estornos.mockResolvedValue({
+      data: [
+        {
+          id: "mp-1",
+          amount: 40,
+          status: "concluido",
+          solicitado_por: "sistema",
+          mp_refund_id: "refund-mp",
+          mp_chargeback_id: null,
+          motivo: "estorno feito fora do app (Mercado Pago)",
+          concluido_em: "2026-11-28T13:00:00Z",
+        },
+        {
+          id: "disputa-1",
+          amount: 90,
+          status: "concluido",
+          solicitado_por: "sistema",
+          mp_refund_id: null,
+          mp_chargeback_id: "disputa-mp",
+          motivo: "contestação",
+          concluido_em: "2026-11-28T13:00:00Z",
+        },
+      ],
+      error: null,
+    });
+    const { OrderDetail } = await import(
+      "@/components/admin/orders/OrderDetail"
+    );
+    await act(async () => {
+      raiz.render(
+        <OrderDetail order={pedidoEntreguePago} onStatusChange={vi.fn()} />,
+      );
+    });
+    const alerta = Array.from(
+      hospedeiro.querySelectorAll('[role="alert"]'),
+    ).find((el) =>
+      el.textContent?.includes("A cliente pode ter recebido duas vezes"),
+    );
+    const texto = alerta?.textContent?.replace(/\s+/g, " ");
+    expect(texto).toContain("PIX ou transferência da conta da loja");
+    expect(texto).toContain("Mercado Pago");
+    expect(texto?.match(/R\$ 40,00/g)).toHaveLength(2);
+    expect(texto).not.toContain("90,00");
   });
 
   it("os títulos descem nesta ordem, e os dois cartões de devolução existem de verdade", async () => {

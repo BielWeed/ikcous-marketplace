@@ -63,13 +63,18 @@ describe("P12 — campanhas push no computador", () => {
     // (PASSOS_PARA_INSTALAR_NO_IOS quando naoEstaLigado && Apple && !standalone, +4 className:
     // 210 -> 214). Nenhuma classe de computador, árvore ou lógica de envio mudou. O mesmo método
     // reproduz o hash anterior 4c647306… na base d04c1b3c8.
+    // Territorio 7 / SPEC 2A (03/12/2026): protecoes contra corridas em fetchHistory,
+    // fetchSegmentCounts e loadProducts (refs de rodada + AbortController com timeout de 20s e
+    // descarte no unmount), throttle de 1500ms em remedirAoVoltar, e botao "Mudar para todos
+    // os clientes" desabilitado durante loading; as 214 classes ficam iguais. O mesmo metodo
+    // reproduz o hash anterior 5baf3c6a… na base 5b6a50786.
     const semComputador = fonte
       .replace(/\s+\b(?:lg|xl|2xl):[^\s"'\x60]+/g, "")
       .replace(/\s+/g, " ")
       .trim();
     expect(fonte.match(/\bclassName=/g)).toHaveLength(214);
     expect(createHash("sha256").update(semComputador).digest("hex")).toBe(
-      "5baf3c6a9a74d40d68d7bd0bca46b28dbc35a62ed36b614e7577ec1e3ad76a35",
+      "683008ce7db86cc3f3decc21d3a87b20fa1c2d996417c2dc8969ce8b13f7c558",
     );
   });
 

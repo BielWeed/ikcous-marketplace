@@ -10,11 +10,19 @@ type Resposta<T> = { data: T[] | null; error: unknown };
 
 export async function lerEmPaginas<T>(
   buscar: (de: number, ate: number) => PromiseLike<Resposta<T>>,
+  opcoes?: { signal?: AbortSignal },
 ): Promise<{ data: T[] | null; error: unknown }> {
+  const signal = opcoes?.signal;
   const todas: T[] = [];
   for (let pagina = 0; pagina < MAXIMO_DE_PAGINAS; pagina++) {
+    if (signal?.aborted) {
+      return { data: null, error: signal.reason ?? new Error("AbortError") };
+    }
     const de = pagina * TAMANHO_DA_PAGINA;
     const { data, error } = await buscar(de, de + TAMANHO_DA_PAGINA - 1);
+    if (signal?.aborted) {
+      return { data: null, error: signal.reason ?? new Error("AbortError") };
+    }
     if (error) return { data: null, error };
     const linhas = data ?? [];
     todas.push(...linhas);

@@ -101,6 +101,52 @@ type ClienteDoSupabase = {
   };
 };
 
+type ClienteDoEnvio = Pick<ClienteDoSupabase, "functions">;
+
+type DesfechoDoEnvioDaVisitante = Extract<
+  DesfechoDoComprovanteDaVisitante,
+  { readonly etapa: "enviado" | "guardado_sem_envio" }
+>;
+
+async function enviarComprovanteParaVisitante(
+  cliente: ClienteDoEnvio,
+  orderId: string,
+  email: string,
+  prazoDoEnvioMs?: number,
+): Promise<DesfechoDoEnvioDaVisitante> {
+  let motivo: string;
+  try {
+    motivo = await aguardarComPrazo(
+      (async () => {
+        const { data, error } = await cliente.functions.invoke(
+          "send-order-confirmation",
+          { body: { orderId, comoVisitante: true } },
+        );
+        return await motivoDaEdge(data, error);
+      })(),
+      prazoDoEnvioMs ?? PRAZO_DO_REENVIO_DO_COMPROVANTE_MS,
+      semResposta,
+    );
+  } catch (erro) {
+    motivo =
+      erro instanceof Error && erro.message === SEM_RESPOSTA
+        ? "sem_resposta"
+        : "envio_falhou";
+  }
+  // `ja_enviado`: outra chamada (dois toques) já mandou este comprovante.
+  if (motivo === "ok" || motivo === "ja_enviado") {
+    return { etapa: "enviado", email };
+  }
+  return {
+    etapa: "guardado_sem_envio",
+    email,
+    motivo:
+      motivo === "teto_diario" || motivo === "sem_resposta"
+        ? motivo
+        : "envio_falhou",
+  };
+}
+
 export async function pedirComprovanteDaVisitante(
   orderId: string,
   emailDigitado: string,
@@ -151,35 +197,30 @@ export async function pedirComprovanteDaVisitante(
 
   // 2. O comprovante. O e-mail JÁ está no pedido: daqui em diante, nenhum
   // desfecho volta a pedir o e-mail.
-  let motivo: string;
-  try {
-    motivo = await aguardarComPrazo(
-      (async () => {
-        const { data, error } = await cliente.functions.invoke(
-          "send-order-confirmation",
-          { body: { orderId, comoVisitante: true } },
-        );
-        return await motivoDaEdge(data, error);
-      })(),
-      deps.prazoDoEnvioMs ?? PRAZO_DO_REENVIO_DO_COMPROVANTE_MS,
-      semResposta,
-    );
-  } catch (erro) {
-    motivo =
-      erro instanceof Error && erro.message === SEM_RESPOSTA
-        ? "sem_resposta"
-        : "envio_falhou";
-  }
-  // `ja_enviado`: outra chamada (dois toques) já mandou este comprovante.
-  if (motivo === "ok" || motivo === "ja_enviado") {
-    return { etapa: "enviado", email };
-  }
-  return {
-    etapa: "guardado_sem_envio",
+  return enviarComprovanteParaVisitante(
+    cliente,
+    orderId,
     email,
-    motivo:
-      motivo === "teto_diario" || motivo === "sem_resposta"
-        ? motivo
-        : "envio_falhou",
-  };
+    deps.prazoDoEnvioMs,
+  );
+}
+
+/** Reenvia o comprovante quando o e-mail já foi gravado no pedido, sem chamar a RPC. */
+export async function reenviarComprovanteDaVisitante(
+  orderId: string,
+  emailGuardado: string,
+  deps: {
+    supabase?: ClienteDoEnvio;
+    prazoDoEnvioMs?: number;
+  } = {},
+): Promise<DesfechoDoEnvioDaVisitante> {
+  const email = emailGuardado.trim();
+  const cliente =
+    deps.supabase ?? (supabasePadrao as unknown as ClienteDoEnvio);
+  return enviarComprovanteParaVisitante(
+    cliente,
+    orderId,
+    email,
+    deps.prazoDoEnvioMs,
+  );
 }

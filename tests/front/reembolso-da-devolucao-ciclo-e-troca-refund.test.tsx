@@ -118,6 +118,12 @@ function botao(alvo: string): HTMLButtonElement | undefined {
   );
 }
 
+function botaoNaFolha(alvo: string): HTMLButtonElement | undefined {
+  return Array.from(
+    document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button'),
+  ).find((b) => (b.textContent ?? "").includes(alvo));
+}
+
 async function renderizar(d: DevolucaoDetalhe) {
   await act(async () => {
     raiz.render(createElement(ReembolsoDaDevolucao, { detalhe: d, aoMudar }));
@@ -164,7 +170,7 @@ describe("ReembolsoDaDevolucao — troca de refund_id e ciclo de vida", () => {
     expect(botao("Já devolvi por fora")).toBeUndefined();
     expect(texto()).toBe("");
 
-    // Quando refund-2 chega, exibe o valor e envia refund-2 ao clicar.
+    // Quando refund-2 chega, exibe o valor e envia refund-2 com a origem escolhida.
     await act(async () => {
       leitura2.resolver(saldoCom([linha("refund-2", { amount: 80 })]));
     });
@@ -172,18 +178,29 @@ describe("ReembolsoDaDevolucao — troca de refund_id e ciclo de vida", () => {
     expect(texto()).toMatch(/R\$\s80,00/);
     expect(botao("Já devolvi por fora")).toBeTruthy();
 
-    rpc.mockResolvedValueOnce({
-      data: { resultado: "combinado" },
-      error: null,
-    });
+    rpc
+      .mockResolvedValueOnce({ data: [{ id: "sessao-1" }], error: null })
+      .mockResolvedValueOnce({
+        data: { resultado: "combinado" },
+        error: null,
+      });
     await act(async () => {
       botao("Já devolvi por fora")?.click();
     });
     await drenar();
-    expect(rpc).toHaveBeenLastCalledWith("admin_devolucao_reembolso_por_fora", {
-      p_devolucao_id: "dev-1",
-      p_refund_esperado: "refund-2",
+    expect(botaoNaFolha("PIX ou transferência")).toBeTruthy();
+    await act(async () => {
+      botaoNaFolha("PIX ou transferência")?.click();
     });
+    await drenar();
+    expect(rpc).toHaveBeenLastCalledWith(
+      "admin_devolucao_reembolso_por_fora_com_origem",
+      {
+        p_devolucao_id: "dev-1",
+        p_refund_esperado: "refund-2",
+        p_origem_saida: "banco_pix",
+      },
+    );
   });
 
   it("leitura atrasada de refund-1 que chega depois da troca para refund-2 é descartada pelo cleanup", async () => {
@@ -227,7 +244,7 @@ describe("ReembolsoDaDevolucao — troca de refund_id e ciclo de vida", () => {
     expect(texto()).toBe("");
   });
 
-  it("ativo virando false limpa erro/linha anteriores e invalida leitura pendente", async () => {
+  it("ativo virando false limpa erro/linha e fecha folha de origem sem reabrir ao reativar", async () => {
     // 1º cenário: erro em refund-1 -> inativa -> reativa com leitura pendente não pode exibir erro antigo.
     rpc.mockResolvedValueOnce({ data: null, error: { message: "falhou" } });
     await renderizar(detalhe({ refund_id: "refund-1" }));
@@ -261,6 +278,30 @@ describe("ReembolsoDaDevolucao — troca de refund_id e ciclo de vida", () => {
     );
     expect(botao("Tentar de novo")).toBeUndefined();
     expect(texto()).toBe("");
+
+    // 3º cenário: folha de origem aberta em refund-1 -> inativa -> reativa com refund-1 não pode reabrir a folha sozinha.
+    await act(async () => {
+      leituraNova.resolver(saldoCom([linha("refund-1", { amount: 50 })]));
+    });
+    await drenar();
+    rpc.mockResolvedValueOnce({ data: [{ id: "sessao-1" }], error: null });
+    await act(async () => {
+      botao("Já devolvi por fora")?.click();
+    });
+    await drenar();
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+
+    await renderizar(
+      detalhe({ refund_id: "refund-1", reembolso_manual: true }),
+    );
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+
+    rpc.mockResolvedValueOnce(saldoCom([linha("refund-1", { amount: 50 })]));
+    await renderizar(
+      detalhe({ refund_id: "refund-1", reembolso_manual: false }),
+    );
+    expect(botao("Já devolvi por fora")).toBeTruthy();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
 
   it("desmontar durante a leitura do saldo descarta resposta tardia e estouro do prazo sem erro", async () => {
@@ -290,17 +331,28 @@ describe("ReembolsoDaDevolucao — troca de refund_id e ciclo de vida", () => {
 
   it("desmontar durante 'Já devolvi por fora' mantém o toast mas NÃO chama aoMudar", async () => {
     const acao = pendente();
-    rpc.mockImplementation((nome: string) =>
-      nome === "pedido_reembolsos_e_saldo"
-        ? Promise.resolve(saldoCom([linha("refund-1")]))
-        : acao.promessa,
-    );
+    rpc.mockImplementation((nome: string) => {
+      if (nome === "pedido_reembolsos_e_saldo") {
+        return Promise.resolve(saldoCom([linha("refund-1")]));
+      }
+      if (nome === "fin_caixa_historico") {
+        return Promise.resolve({ data: [{ id: "sessao-1" }], error: null });
+      }
+      return acao.promessa;
+    });
 
     await renderizar(detalhe({ refund_id: "refund-1" }));
     expect(botao("Já devolvi por fora")).toBeTruthy();
 
-    act(() => {
+    await act(async () => {
       botao("Já devolvi por fora")?.click();
+    });
+    await drenar();
+    const pix = botaoNaFolha("PIX ou transferência");
+    expect(pix).toBeTruthy();
+
+    act(() => {
+      pix?.click();
     });
     act(() => raiz.unmount());
 

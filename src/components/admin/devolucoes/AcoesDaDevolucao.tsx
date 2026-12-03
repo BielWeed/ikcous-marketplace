@@ -60,6 +60,8 @@ import type {
   ResolucaoDevolucao,
 } from "@/types/devolucao";
 
+import { FolhaDaOrigemDoReembolso } from "./FolhaDaOrigemDoReembolso";
+
 type Modo = "aprovar" | "recusar" | "concluir" | "reprovar" | null;
 
 interface Inspecao {
@@ -291,6 +293,9 @@ export function AcoesDaDevolucao({
   const [valorDigitado, setValorDigitado] = useState<string | null>(null);
   const valor = valorDigitado ?? valorPadrao;
   const [observacao, setObservacao] = useState("");
+  const [conclusaoPorFora, setConclusaoPorFora] = useState<
+    Parameters<FichaDaDevolucao["concluir"]>[0] | null
+  >(null);
   // Na troca, as peças que a loja entrega (saem do estoque ao concluir, 20261683000000).
   const [pecasEntregues, setPecasEntregues] = useState<
     readonly PecaEscolhidaNaTroca[]
@@ -549,14 +554,7 @@ export function AcoesDaDevolucao({
       setErro("Escolha a peça que a cliente leva na troca.");
       return;
     }
-    if (resolucao === "reembolso") {
-      const texto = pagoPeloApp(detalhe)
-        ? `Devolver ${formatarReais(valorNumero)} ao cliente pelo Mercado Pago? O dinheiro sai da sua conta do Mercado Pago e não dá para desfazer. Se o pagamento tiver mais de 180 dias, o Mercado Pago não devolve: o app só registra e você devolve em mãos ou por PIX.`
-        : `Registrar o reembolso de ${formatarReais(valorNumero)}? Este pedido não foi pago pelo app: você devolve o dinheiro ao cliente em mãos ou por PIX.`;
-      if (!globalThis.confirm(texto)) return;
-    }
-    setErro(null);
-    await ficha.concluir({
+    const conclusao = {
       resolucao,
       itens: itens.map((i) => ({
         item_id: i.item_id,
@@ -576,7 +574,21 @@ export function AcoesDaDevolucao({
             })),
           }
         : {}),
-    });
+    };
+    if (resolucao === "reembolso") {
+      const peloApp = pagoPeloApp(detalhe);
+      if (detalhe.pedido && !peloApp) {
+        setErro(null);
+        setConclusaoPorFora(conclusao);
+        return;
+      }
+      const texto = peloApp
+        ? `Devolver ${formatarReais(valorNumero)} ao cliente pelo Mercado Pago? O dinheiro sai da sua conta do Mercado Pago e não dá para desfazer. Se o pagamento tiver mais de 180 dias, o Mercado Pago não devolve: o app só registra e você devolve em mãos ou por PIX.`
+        : `Registrar o reembolso de ${formatarReais(valorNumero)}? Confira a forma de devolução do dinheiro antes de confirmar.`;
+      if (!globalThis.confirm(texto)) return;
+    }
+    setErro(null);
+    await ficha.concluir(conclusao);
   }
 
   async function liberarVinculoPreso() {
@@ -1127,7 +1139,7 @@ export function AcoesDaDevolucao({
                       .{" "}
                       {pagoPeloApp(detalhe)
                         ? "O dinheiro volta ao cliente pelo Mercado Pago (PIX ou cartão) se o pagamento tiver até 180 dias; depois disso você devolve em mãos ou por PIX e o app registra a saída."
-                        : "Pedido pago fora do app: você devolve em mãos ou por PIX e o app registra a saída."}
+                        : "Pedido pago fora do app: devolva o dinheiro à cliente antes de concluir. O app só registra a saída."}
                       {limitadoAoSaldo &&
                         ` O valor sugerido é o que ainda pode ser devolvido deste pedido (${formatarReais(disponivel ?? 0)}).`}
                     </p>
@@ -1196,6 +1208,18 @@ export function AcoesDaDevolucao({
               </div>
             )}
           </>
+        )}
+
+        {conclusaoPorFora && conclusaoPorFora.valorReembolso !== null && (
+          <FolhaDaOrigemDoReembolso
+            valor={conclusaoPorFora.valorReembolso}
+            pedidoId={detalhe.order_id}
+            cliente={detalhe.pedido?.customer_name}
+            onFechar={() => setConclusaoPorFora(null)}
+            onEscolher={(origemSaida) =>
+              ficha.concluir({ ...conclusaoPorFora, origemSaida })
+            }
+          />
         )}
 
         {erro && (

@@ -468,8 +468,7 @@ describe("ReembolsoDaDevolucao — o painel ganha os botões que o servidor já 
     );
   });
 
-  it("D2: falhou e nada saiu — 'Já devolvi por fora' chama a RPC normal com a linha esperada", async () => {
-    vi.stubGlobal("confirm", vi.fn().mockReturnValue(true));
+  it("D2: falhou e nada saiu — registra por fora com a origem e a linha esperada", async () => {
     RESPOSTA_ACAO = {
       data: { resultado: "combinado", detalhe: "ok", risco_de_dobro: false },
       error: null,
@@ -477,14 +476,23 @@ describe("ReembolsoDaDevolucao — o painel ganha os botões que o servidor já 
     await montarBloco();
 
     await clicar(botao("Já devolvi por fora"));
+    const pix = Array.from(
+      document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button'),
+    ).find((b) => b.textContent?.includes("PIX ou transferência"));
+    expect(pix).toBeDefined();
+    expect(CHAMADAS.filter((c) => c.nome !== "fin_caixa_historico")).toEqual(
+      [],
+    );
+    await clicar(pix);
 
-    expect(CHAMADAS).toEqual([
+    expect(CHAMADAS.filter((c) => c.nome !== "fin_caixa_historico")).toEqual([
       {
         tipo: "rpc",
-        nome: "admin_devolucao_reembolso_por_fora",
+        nome: "admin_devolucao_reembolso_por_fora_com_origem",
         argumentos: {
           p_devolucao_id: "dev-1",
           p_refund_esperado: "refund-1",
+          p_origem_saida: "banco_pix",
         },
       },
     ]);

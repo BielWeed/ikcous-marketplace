@@ -105,7 +105,7 @@ afterEach(() => {
 });
 
 function botao(alvo: string): HTMLButtonElement | undefined {
-  return Array.from(hospedeiro.querySelectorAll("button")).find((b) =>
+  return Array.from(document.querySelectorAll("button")).find((b) =>
     (b.textContent ?? "").includes(alvo),
   );
 }
@@ -138,10 +138,11 @@ async function tocarDuasVezes(alvo: string) {
 describe("ReembolsoDaDevolucao — toque duplo", () => {
   it("'Já devolvi por fora' tocado duas vezes registra uma vez só", async () => {
     await montar();
-    await tocarDuasVezes("Já devolvi por fora");
+    await act(async () => botao("Já devolvi por fora")?.click());
+    await tocarDuasVezes("PIX ou transferência");
 
     const porFora = rpc.mock.calls.filter(
-      ([nome]) => nome === "admin_devolucao_reembolso_por_fora",
+      ([nome]) => nome === "admin_devolucao_reembolso_por_fora_com_origem",
     );
     expect(porFora).toHaveLength(1);
   });

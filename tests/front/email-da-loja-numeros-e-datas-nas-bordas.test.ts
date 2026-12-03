@@ -100,6 +100,7 @@ describe("textoDaSaudeDoEnvio: sem data conhecida não inventa o 'em ..'", () =>
     origem: "painel",
     cofrePronto: true,
     registroIlegivel: false,
+    tetoComprovantesAtingido: false,
     falha: { em, motivo: "senha_errada", origem: "painel" },
   });
 

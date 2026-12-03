@@ -320,6 +320,8 @@ async function conferirEstados(texto: string) {
     // Atalho "Etiqueta" (lote 571): ocupa a linha inteira em xl, como o topo.
     "button",
     "OrderStepperPipeline",
+    // Quando existe, o alerta ocupa a largura inteira antes do pagamento.
+    "AvisoDeReembolsoEmDobro",
     "OrderFinanceCard",
     "DevolucaoDoPedidoAdminCard",
     "EstornoCard",

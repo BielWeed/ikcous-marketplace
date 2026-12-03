@@ -1202,7 +1202,7 @@ describe("'Devolver agora' desconta o que o Mercado Pago já está devolvendo (L
       expect(confirmSpy).not.toHaveBeenCalled();
       // Com a tela ativa a view chama outras RPCs; a que importa é esta.
       expect(rpcMock).not.toHaveBeenCalledWith(
-        "registrar_estorno_manual",
+        "registrar_estorno_manual_com_origem",
         expect.anything(),
       );
       // B2b: abandonar não é silencioso — o aviso fica para quando ele voltar.
@@ -1370,6 +1370,17 @@ describe("'Devolver agora' desconta o que o Mercado Pago já está devolvendo (L
     );
 
     describe("R4: a resposta do servidor ao 'Já estornei'", () => {
+      async function escolherPix() {
+        const pix = () =>
+          Array.from(
+            document.querySelectorAll<HTMLButtonElement>(
+              '[role="dialog"] button',
+            ),
+          ).find((b) => b.textContent?.includes("PIX ou transferência"));
+        await esperarAte(() => pix() !== undefined);
+        await act(async () => pix()?.click());
+      }
+
       beforeEach(() => {
         confirmSpy.mockImplementation(() => true);
       });
@@ -1390,11 +1401,16 @@ describe("'Devolver agora' desconta o que o Mercado Pago já está devolvendo (L
           await montarEAbrir();
           await esperarConferido("ped-recusa");
           await clicarJaEstornei();
+          await escolherPix();
           await esperarAte(() => toastErrorMock.mock.calls.length > 0);
 
-          expect(rpcMock).toHaveBeenCalledWith("registrar_estorno_manual", {
-            p_order_id: "ped-recusa",
-          });
+          expect(rpcMock).toHaveBeenCalledWith(
+            "registrar_estorno_manual_com_origem",
+            {
+              p_order_id: "ped-recusa",
+              p_origem_saida: "banco_pix",
+            },
+          );
           expect(toastErrorMock).toHaveBeenCalledWith(mensagem);
           expect(String(toastErrorMock.mock.calls[0]?.[0])).not.toContain(
             "Tente de novo",
@@ -1416,6 +1432,7 @@ describe("'Devolver agora' desconta o que o Mercado Pago já está devolvendo (L
         await montarEAbrir();
         await esperarConferido("ped-permissao");
         await clicarJaEstornei();
+        await escolherPix();
         await esperarAte(() => toastErrorMock.mock.calls.length > 0);
 
         expect(toastErrorMock).toHaveBeenCalledWith(
@@ -1454,7 +1471,22 @@ describe("'Devolver agora' desconta o que o Mercado Pago já está devolvendo (L
     const normal = (t: string | null | undefined) =>
       (t ?? "").replace(/\s+/g, " ").trim();
     const registros = () =>
-      rpcMock.mock.calls.filter((c) => c[0] === "registrar_estorno_manual");
+      rpcMock.mock.calls.filter(
+        (c) =>
+          c[0] === "registrar_estorno_manual" ||
+          c[0] === "registrar_estorno_manual_com_origem",
+      );
+
+    async function escolherPix() {
+      const pix = () =>
+        Array.from(
+          document.querySelectorAll<HTMLButtonElement>(
+            '[role="dialog"] button',
+          ),
+        ).find((b) => b.textContent?.includes("PIX ou transferência"));
+      await esperarAte(() => pix() !== undefined);
+      await act(async () => pix()?.click());
+    }
 
     function emDuvidaPorLinhaQuePodeTerSaido(id: string) {
       mockPedidosCancelados = [pedidoCanceladoPago({ id })];
@@ -1572,6 +1604,11 @@ describe("'Devolver agora' desconta o que o Mercado Pago já está devolvendo (L
       expect(onNavigate.mock.calls).toEqual([
         ["admin-orders", "ped-duvida-abrir"],
       ]);
+      expect(
+        Array.from(document.querySelectorAll('[role="dialog"]')).some((el) =>
+          el.textContent?.includes("Como você devolveu o dinheiro?"),
+        ),
+      ).toBe(false);
       expect(registros()).toEqual([]);
       expect(toastSuccessMock).not.toHaveBeenCalled();
       expect(fetchPedidosCanceladosMock).not.toHaveBeenCalled();
@@ -1688,9 +1725,13 @@ describe("'Devolver agora' desconta o que o Mercado Pago já está devolvendo (L
       );
       expect(normal(j.textContent)).toContain("o valor TOTAL de R$ 100,00");
       await tocar(j, "Registrar estorno");
+      await escolherPix();
       await esperarAte(() => toastSuccessMock.mock.calls.length > 0);
       expect(registros()).toEqual([
-        ["registrar_estorno_manual", { p_order_id: "ped-sem-reserva" }],
+        [
+          "registrar_estorno_manual_com_origem",
+          { p_order_id: "ped-sem-reserva", p_origem_saida: "banco_pix" },
+        ],
       ]);
       expect(onNavigate).not.toHaveBeenCalledWith(
         "admin-orders",
@@ -1727,13 +1768,17 @@ describe("'Devolver agora' desconta o que o Mercado Pago já está devolvendo (L
 
       expect(normal(j.querySelector("p")?.textContent)).toBe("R$ 100,00");
       expect(normal(j.textContent)).toContain(
-        "Confirma que você JÁ devolveu R$ 100,00 para Cliente Teste no painel do Mercado Pago?",
+        "Confirma que você JÁ devolveu R$ 100,00 para Cliente Teste por fora do app?",
       );
       await tocar(j, "Registrar estorno");
+      await escolherPix();
       await esperarAte(() => toastSuccessMock.mock.calls.length > 0);
 
       expect(registros()).toEqual([
-        ["registrar_estorno_manual", { p_order_id: "ped-normal" }],
+        [
+          "registrar_estorno_manual_com_origem",
+          { p_order_id: "ped-normal", p_origem_saida: "banco_pix" },
+        ],
       ]);
       expect(onNavigate).not.toHaveBeenCalledWith(
         "admin-orders",
@@ -1761,9 +1806,13 @@ describe("'Devolver agora' desconta o que o Mercado Pago já está devolvendo (L
 
       expect(normal(j.querySelector("p")?.textContent)).toBe("R$ 100,00");
       await tocar(j, "Registrar estorno");
+      await escolherPix();
       await esperarAte(() => toastSuccessMock.mock.calls.length > 0);
       expect(registros()).toEqual([
-        ["registrar_estorno_manual", { p_order_id: "ped-nada-saiu" }],
+        [
+          "registrar_estorno_manual_com_origem",
+          { p_order_id: "ped-nada-saiu", p_origem_saida: "banco_pix" },
+        ],
       ]);
     });
   });
@@ -1805,7 +1854,7 @@ describe("'Devolver agora' desconta o que o Mercado Pago já está devolvendo (L
       const j = janela()!;
       expect(normal(j.querySelector("p")?.textContent)).toBe("R$ 100,00");
       expect(normal(j.textContent)).toContain(
-        "Confirma que você JÁ devolveu R$ 100,00 para Cliente Teste no painel do Mercado Pago?",
+        "Confirma que você JÁ devolveu R$ 100,00 para Cliente Teste por fora do app?",
       );
       // A pergunta antiga não existe mais como caixa nativa; o botão de
       // desistir chama-se "Cancelar" porque o texto de outras perguntas
@@ -1816,7 +1865,7 @@ describe("'Devolver agora' desconta o que o Mercado Pago já está devolvendo (L
         ),
       ).toEqual(["Cancelar", "Registrar estorno"]);
       expect(rpcMock).not.toHaveBeenCalledWith(
-        "registrar_estorno_manual",
+        "registrar_estorno_manual_com_origem",
         expect.anything(),
       );
     });
@@ -1829,12 +1878,30 @@ describe("'Devolver agora' desconta o que o Mercado Pago já está devolvendo (L
         acao.click();
         acao.click();
       });
+      const pix = () =>
+        Array.from(
+          document.querySelectorAll<HTMLButtonElement>(
+            '[role="dialog"] button',
+          ),
+        ).find((b) => b.textContent?.includes("PIX ou transferência"));
+      await esperarAte(() => pix() !== undefined);
+      await act(async () => {
+        pix()?.click();
+        pix()?.click();
+      });
       await esperarAte(() => toastSuccessMock.mock.calls.length > 0);
 
       expect(nativo).not.toHaveBeenCalled();
       expect(
-        rpcMock.mock.calls.filter((c) => c[0] === "registrar_estorno_manual"),
-      ).toEqual([["registrar_estorno_manual", { p_order_id: "ped-janela" }]]);
+        rpcMock.mock.calls.filter(
+          (c) => c[0] === "registrar_estorno_manual_com_origem",
+        ),
+      ).toEqual([
+        [
+          "registrar_estorno_manual_com_origem",
+          { p_order_id: "ped-janela", p_origem_saida: "banco_pix" },
+        ],
+      ]);
     });
 
     it("'Cancelar' não registra nada", async () => {
@@ -1847,7 +1914,74 @@ describe("'Devolver agora' desconta o que o Mercado Pago já está devolvendo (L
       expect(nativo).not.toHaveBeenCalled();
       expect(janela()).toBeNull();
       expect(rpcMock).not.toHaveBeenCalledWith(
-        "registrar_estorno_manual",
+        "registrar_estorno_manual_com_origem",
+        expect.anything(),
+      );
+    });
+
+    it("sair da tela com a folha de origem aberta fecha a folha e não registra nada", async () => {
+      vi.stubGlobal(
+        "ResizeObserver",
+        class {
+          observe() {}
+          unobserve() {}
+          disconnect() {}
+        },
+      );
+      vi.stubGlobal(
+        "IntersectionObserver",
+        class {
+          observe() {}
+          unobserve() {}
+          disconnect() {}
+        },
+      );
+      vi.stubGlobal("matchMedia", (query: string) => ({
+        matches: false,
+        media: query,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        addListener: () => {},
+        removeListener: () => {},
+        dispatchEvent: () => false,
+      }));
+      mockPedidosCancelados = [pedidoCanceladoPago({ id: "ped-saiu-folha" })];
+      RESPOSTA_ORDER_REFUNDS = { data: [], error: null };
+      const { AdminOrdersView } = await import("@/views/admin/AdminOrdersView");
+      await act(async () => {
+        raiz.render(<AdminOrdersView onNavigate={vi.fn()} active={true} />);
+      });
+      const alavanca = hospedeiro.querySelector<HTMLButtonElement>(
+        'button[data-testid="alertas-cancelados-alavanca"]',
+      )!;
+      await act(async () => {
+        alavanca.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      });
+      await esperarConferido("ped-saiu-folha");
+      const botao = Array.from(hospedeiro.querySelectorAll("button")).find(
+        (b) => b.textContent?.trim() === "Já estornei no Mercado Pago",
+      )!;
+      await act(async () => {
+        botao.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      });
+      await esperarAte(() => janela() !== null);
+      const botoes = Array.from(janela()!.querySelectorAll("button"));
+      await act(async () => {
+        botoes[botoes.length - 1].click();
+      });
+      const folhaDeOrigem = () =>
+        Array.from(document.querySelectorAll('[role="dialog"]')).find((el) =>
+          el.textContent?.includes("Como você devolveu o dinheiro?"),
+        );
+      await esperarAte(() => folhaDeOrigem() !== undefined);
+
+      await act(async () => {
+        raiz.render(<AdminOrdersView onNavigate={vi.fn()} active={false} />);
+      });
+
+      expect(folhaDeOrigem()).toBeUndefined();
+      expect(rpcMock).not.toHaveBeenCalledWith(
+        "registrar_estorno_manual_com_origem",
         expect.anything(),
       );
     });

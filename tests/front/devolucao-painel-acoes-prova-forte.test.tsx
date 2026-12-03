@@ -331,22 +331,33 @@ describe("Resolução inicial da conclusão", () => {
 });
 
 describe("Pergunta antes de devolver dinheiro", () => {
-  it("pedido pago fora do app: o texto manda devolver em mãos ou por PIX, com o valor digitado", async () => {
+  it("pedido pago fora do app: a folha exibe o valor e só conclui após escolher a origem", async () => {
     await abrirConclusao(
       detalheDe(
         {},
-        { payment_method: "entrega", payment_status: "aguardando" },
+        { payment_method: "pix", payment_status: "recebido_na_entrega" },
       ),
     );
     await clicar(condicaoDe("Camiseta azul", "Nova, sem uso"));
     await clicar(condicaoDe("Calça preta", "Nova, sem uso"));
     await clicar(botao("Concluir devolução"));
 
-    expect(confirmar).toHaveBeenCalledTimes(1);
-    expect(confirmar.mock.calls[0][0]).toMatch(
-      /^Registrar o reembolso de R\$\s200,00\? Este pedido não foi pago pelo app: você devolve o dinheiro ao cliente em mãos ou por PIX\.$/,
+    const folha = document.querySelector('[role="dialog"]');
+    expect(folha?.textContent).toMatch(/R\$\s200,00/);
+    expect(confirmar).not.toHaveBeenCalled();
+    expect(fichaAtual.concluir).not.toHaveBeenCalled();
+
+    await clicar(
+      Array.from(folha?.querySelectorAll("button") ?? []).find((b) =>
+        b.textContent?.includes("PIX ou transferência"),
+      ),
     );
-    expect(fichaAtual.concluir).toHaveBeenCalledTimes(1);
+    expect(fichaAtual.concluir).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        valorReembolso: 200,
+        origemSaida: "banco_pix",
+      }),
+    );
   });
 
   it("pedido pago pelo app: o texto fala do Mercado Pago, do valor e dos 180 dias", async () => {
