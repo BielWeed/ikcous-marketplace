@@ -217,6 +217,18 @@ describe("AcoesDaDevolucao — rascunho bufferizado imediato", () => {
     expect(ultimoSujo()).toBe(true);
   });
 
+  it("digitar na busca de outro produto na troca não marca a ficha como suja", async () => {
+    await renderizar(
+      detalheDe({ status: "recebida", resolucao_desejada: "troca" }),
+    );
+    await clicar(botao("Concluir"));
+    await clicar(botao("Outro produto"));
+    expect(ultimoSujo()).toBe(false);
+
+    await digitarSemBlur("#busca-manual-de-produto", "Camiseta");
+    expect(ultimoSujo()).toBe(false);
+  });
+
   it("não desabilita os botões de alternância (Aprovar, Recusar, Concluir, Reprovar) quando ocupado", async () => {
     await renderizar(detalheDe({ status: "solicitada" }), "decidir");
     expect(botao("Aprovar")?.disabled).toBe(false);

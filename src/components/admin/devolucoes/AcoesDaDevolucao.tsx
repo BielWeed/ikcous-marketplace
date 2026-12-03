@@ -1048,18 +1048,20 @@ export function AcoesDaDevolucao({
                     </p>
                   ) : (
                     <div className="space-y-1.5">
-                      <PecaEntregueNaTroca
-                        itens={itensQueVoltaram}
-                        valorDevolvido={
-                          (centavosDosItens - centavosAusentes) / 100
-                        }
-                        escolhidas={pecasEntregues}
-                        onEscolher={(pecas) => {
-                          setErro(null);
-                          setPecasEntregues(pecas);
-                        }}
-                        ocupado={ocupado}
-                      />
+                      <RascunhosBufferizados.Provider value={null}>
+                        <PecaEntregueNaTroca
+                          itens={itensQueVoltaram}
+                          valorDevolvido={
+                            (centavosDosItens - centavosAusentes) / 100
+                          }
+                          escolhidas={pecasEntregues}
+                          onEscolher={(pecas) => {
+                            setErro(null);
+                            setPecasEntregues(pecas);
+                          }}
+                          ocupado={ocupado}
+                        />
+                      </RascunhosBufferizados.Provider>
                       {avisoDosItensForaDoValor(true)}
                     </div>
                   ))}

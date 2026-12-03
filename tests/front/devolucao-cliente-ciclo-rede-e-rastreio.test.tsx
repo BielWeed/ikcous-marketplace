@@ -328,14 +328,16 @@ describe("DevolucaoDoPedidoCard — ciclo de vida, polling e AlertDialog", () =>
     });
     expect(chamadasRefund).toBe(2);
 
-    // r2 resolve com "concluido" (rodada 2); r1 (rodada 1) chega depois com "pendente" e NÃO sobrescreve!
+    // Com r1 (rodada 1) e r2 (rodada 2) ambos pendentes (ativo === true),
+    // r1 resolve primeiro com "concluido" e é descartado por rodada !== rodadaAtual.
+    await act(async () => {
+      r1.resolver({ data: { status: "concluido" }, error: null });
+    });
+    expect(hospedeiro.textContent).not.toContain("liberado");
+
+    // Só quando r2 (rodada atual) resolve com "concluido" a tela atualiza.
     await act(async () => {
       r2.resolver({ data: { status: "concluido" }, error: null });
-    });
-    expect(hospedeiro.textContent).toContain("liberado");
-
-    await act(async () => {
-      r1.resolver({ data: { status: "pendente" }, error: null });
     });
     expect(hospedeiro.textContent).toContain("liberado");
   });
@@ -551,9 +553,32 @@ describe("useDevolucaoCliente — rede incerta e descarte em troca/unmount", () 
     rpc.mockRejectedValueOnce(new TypeError("Load failed"));
     let r2: Desfecho | undefined;
     await act(async () => {
-      r2 = await leitura.informarEnvio("d-1", "AB123456789BR");
+      r2 = await leitura.cancelar("d-1");
     });
     expect(r2).toEqual({
+      ok: false,
+      erro: "Sem resposta da rede. Confira se a mudança apareceu no pedido antes de tentar de novo.",
+    });
+
+    rpc.mockResolvedValueOnce({
+      data: null,
+      error: { message: "TypeError: Failed to fetch", code: "" },
+    });
+    let r3: Desfecho | undefined;
+    await act(async () => {
+      r3 = await leitura.informarEnvio("d-1", "AB123456789BR");
+    });
+    expect(r3).toEqual({
+      ok: false,
+      erro: "Sem resposta da rede. Confira se a mudança apareceu no pedido antes de tentar de novo.",
+    });
+
+    rpc.mockRejectedValueOnce(new TypeError("Load failed"));
+    let r4: Desfecho | undefined;
+    await act(async () => {
+      r4 = await leitura.informarEnvio("d-1", "AB123456789BR");
+    });
+    expect(r4).toEqual({
       ok: false,
       erro: "Sem resposta da rede. Confira se a mudança apareceu no pedido antes de tentar de novo.",
     });
