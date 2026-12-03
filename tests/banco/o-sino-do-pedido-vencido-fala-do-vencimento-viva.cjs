@@ -171,21 +171,27 @@ const DADOS_RETIRADA = {
 };
 
 // ---------------------------------------------------------------------------
-// Semente: 2 clientes. Cada cenario cria o PROPRIO pedido (o sino e' lido por pedido).
+// Semente: 4 clientes (a 20261704000000 limita 3 pedidos pelo app sem pagar em 24 h
+// por conta; varredura() cria 4 pedidos independentes de uma vez). Cada cenario cria
+// o PROPRIO pedido (o sino e' lido por pedido).
 // ---------------------------------------------------------------------------
 const CLIENTE = "e3999200-0000-4000-8000-0000000000c1";
 const OUTRA = "e3999200-0000-4000-8000-0000000000c2";
+const TERCEIRA = "e3999200-0000-4000-8000-0000000000c3";
+const QUARTA = "e3999200-0000-4000-8000-0000000000c4";
 
 async function semear() {
   await T.C.query(
     `INSERT INTO auth.users(id,email,raw_app_meta_data) VALUES
-       ($1,'cliente399920@fixture.test','{}'),($2,'outra399920@fixture.test','{}')`,
-    [CLIENTE, OUTRA],
+       ($1,'cliente399920@fixture.test','{}'),($2,'outra399920@fixture.test','{}'),
+       ($3,'terceira399920@fixture.test','{}'),($4,'quarta399920@fixture.test','{}')`,
+    [CLIENTE, OUTRA, TERCEIRA, QUARTA],
   );
   await T.C.query(
     `INSERT INTO public.profiles(id,full_name,role) VALUES
-       ($1,'Cliente fixture','customer'),($2,'Outra fixture','customer')`,
-    [CLIENTE, OUTRA],
+       ($1,'Cliente fixture','customer'),($2,'Outra fixture','customer'),
+       ($3,'Terceira fixture','customer'),($4,'Quarta fixture','customer')`,
+    [CLIENTE, OUTRA, TERCEIRA, QUARTA],
   );
 }
 
@@ -254,13 +260,18 @@ const CHECKS = {
   async varredura() {
     const f = [];
     const pix = await pedido({
+      usuario: CLIENTE,
       vencidoHa: 60,
       metodo: "pix",
       vaga: "ORD-3999-1",
     });
-    const semCobranca = await pedido({ vencidoHa: 60 });
-    const retirada = await pedido({ vencidoHa: 60, dados: DADOS_RETIRADA });
-    const vivo = await pedido({ vencidoHa: -30 }); // o prazo ainda nao passou: a varredura nao toca
+    const semCobranca = await pedido({ usuario: OUTRA, vencidoHa: 60 });
+    const retirada = await pedido({
+      usuario: TERCEIRA,
+      vencidoHa: 60,
+      dados: DADOS_RETIRADA,
+    });
+    const vivo = await pedido({ usuario: QUARTA, vencidoHa: -30 }); // o prazo ainda nao passou: a varredura nao toca
     await T.C.query("SAVEPOINT varre");
     let n;
     try {

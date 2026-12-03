@@ -85,6 +85,7 @@ interface SearchViewProps {
 interface SearchInputProps {
   value: string;
   onChange: (value: string) => void;
+  resetSignal?: number;
 }
 
 // Card leve da vitrine e a grade que ainda está medindo (regras no index.css;
@@ -106,19 +107,22 @@ const CONTRASTE_ESCURO = {
 const SearchInput = React.memo(function SearchInput({
   value,
   onChange,
+  resetSignal = 0,
 }: SearchInputProps) {
   const [localValue, setLocalValue] = useState(value);
 
   useEffect(() => {
+    void resetSignal;
     setLocalValue(value);
-  }, [value]);
+  }, [value, resetSignal]);
 
   useEffect(() => {
+    if (localValue === value) return;
     const handler = setTimeout(() => {
       onChange(localValue);
     }, 300);
     return () => clearTimeout(handler);
-  }, [localValue, onChange]);
+  }, [localValue, onChange, value]);
 
   return (
     <div className="group relative flex-1">
@@ -456,12 +460,15 @@ export const SearchView = React.memo(function SearchView({
     setSort("newest");
   }, [setCategory, setMinPrice, setMaxPrice, setSort]);
 
+  const [limpezaVersao, setLimpezaVersao] = useState(0);
+
   // Filtros E termo — é o handler do "Limpar Tudo" do estado vazio ("Ué,
   // nenhum resultado?"). Avisa o pai (onQueryChange) porque a cópia "dona"
   // do termo mora fora desta tela, na barra de busca do Header.
   const handleClearSearch = useCallback(() => {
     handleClearFilters();
     setQuery("");
+    setLimpezaVersao((v) => v + 1);
     onQueryChange?.("");
   }, [handleClearFilters, setQuery, onQueryChange]);
 
@@ -549,7 +556,11 @@ export const SearchView = React.memo(function SearchView({
             >
               <ArrowLeft className="size-5 text-zinc-900" />
             </button>
-            <SearchInput value={query} onChange={mudarTermo} />
+            <SearchInput
+              value={query}
+              onChange={mudarTermo}
+              resetSignal={limpezaVersao}
+            />
           </div>
 
           {/* Quick Filters - Pill Style */}

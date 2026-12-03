@@ -121,7 +121,16 @@ async function usuario(c) {
 async function pedido(c, o) {
   const id = uuid("a3931000");
   const produto = uuid("b3931000");
+  // Conta propria por pedido: a bateria semeia 16 pedidos vencidos de uma vez e a
+  // 20261704000000 limita 3 pedidos pelo app sem pagar em 24 h por conta.
+  const userId = uuid("e3932000");
   const vaga = o.vaga === undefined ? `ORD-1393-${contador}` : o.vaga;
+  await c.query(
+    `INSERT INTO auth.users (id, email, raw_app_meta_data)
+     VALUES ($1, $2, '{}'::jsonb)
+     ON CONFLICT (id) DO NOTHING`,
+    [userId, `cliente-${userId}@pix1393.teste`],
+  );
   await c.query(
     `INSERT INTO public.produtos (id, nome, custo, preco_venda, estoque, ativo, frete_gratis)
      VALUES ($1, 'Produto Pix1393', 10.00, 25.00, $2, true, false)`,
@@ -135,7 +144,7 @@ async function pedido(c, o) {
              'online', $4, now() - make_interval(secs => $5::int), $6, $7)`,
     [
       id,
-      U_CLIENTE,
+      userId,
       o.status ?? "pending",
       o.paymentStatus ?? "aguardando",
       o.vencidoSeg,

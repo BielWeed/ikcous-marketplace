@@ -74,6 +74,19 @@ const horarioDoPrazo = new Intl.DateTimeFormat("pt-BR", {
   hourCycle: "h23",
 });
 
+export function visitantePendentePassouDoPrazo(
+  pedido: PedidoParaVaga,
+  agora: number,
+): boolean {
+  if (!pendenteDeVisitante(pedido)) return false;
+  const criado = criadoEmMs(pedido.createdAt);
+  return (
+    Number.isFinite(criado) &&
+    Number.isFinite(agora) &&
+    criado <= agora - JANELA_MS
+  );
+}
+
 export function prazoParaAceitarVisitante(
   pedido: PedidoParaVaga & Pick<Order, "paymentStatus">,
 ): string | null {

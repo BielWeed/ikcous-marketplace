@@ -186,7 +186,7 @@ export function useDevolucoesAdmin(args: {
   // "Nenhuma devolução ainda" antes de o efeito disparar a busca.
   const [carregando, setCarregando] = useState(ativo);
   const [erro, setErro] = useState(false);
-  const ativoRef = useRef(true);
+  const ativoRef = useRef(ativo);
   const rodadaRef = useRef(0);
   // Offset do SERVIDOR: soma das linhas cruas recebidas. `itens.length` fica
   // menor depois do dedupe e faria "Mostrar mais" repetir a mesma página.
@@ -200,6 +200,7 @@ export function useDevolucoesAdmin(args: {
 
   const buscar = useCallback(
     async (offset: number, limite = PAGINA) => {
+      if (!ativoRef.current) return;
       const rodada = ++rodadaRef.current;
       const valeAinda = () => ativoRef.current && rodada === rodadaRef.current;
       setCarregando(true);
@@ -234,10 +235,7 @@ export function useDevolucoesAdmin(args: {
           const vistos = new Set(antes.map((i) => i.id));
           return [...antes, ...lista.itens.filter((i) => !vistos.has(i.id))];
         });
-        lidasRef.current =
-          offset === 0
-            ? lista.itens.length
-            : lidasRef.current + lista.itens.length;
+        lidasRef.current = offset + lista.itens.length;
         setLidas(lidasRef.current);
         totalRef.current = lista.total;
         setTotal(lista.total);
@@ -253,27 +251,29 @@ export function useDevolucoesAdmin(args: {
   );
 
   useEffect(() => {
-    ativoRef.current = true;
-    if (ativo) {
-      // Filtro novo: as linhas do filtro anterior não ficam à mostra (nem
-      // clicáveis) e o "Mostrar mais" dele não anexaria página errada.
-      const chave = `${status ?? ""}|${busca}`;
-      if (chave !== chaveRef.current) {
-        chaveRef.current = chave;
-        setItens([]);
-        setTotal(0);
-        setLidas(0);
-        lidasRef.current = 0;
-        totalRef.current = 0;
-      }
-      // Volta a ativa com a lista paginada: relê tudo, não encolhe a 50.
-      void buscar(
-        0,
-        Math.min(LIMITE_MAXIMO, Math.max(PAGINA, lidasRef.current)),
-      );
+    if (!ativo) {
+      ativoRef.current = false;
+      rodadaRef.current += 1;
+      setCarregando(false);
+      return;
     }
+    ativoRef.current = true;
+    // Filtro novo: as linhas do filtro anterior não ficam à mostra (nem
+    // clicáveis) e o "Mostrar mais" dele não anexaria página errada.
+    const chave = `${status ?? ""}|${busca}`;
+    if (chave !== chaveRef.current) {
+      chaveRef.current = chave;
+      setItens([]);
+      setTotal(0);
+      setLidas(0);
+      lidasRef.current = 0;
+      totalRef.current = 0;
+    }
+    // Volta a ativa com a lista paginada: relê tudo, não encolhe a 50.
+    void buscar(0, Math.min(LIMITE_MAXIMO, Math.max(PAGINA, lidasRef.current)));
     return () => {
       ativoRef.current = false;
+      rodadaRef.current += 1;
     };
   }, [ativo, buscar, status, busca]);
 
@@ -284,10 +284,13 @@ export function useDevolucoesAdmin(args: {
     carregando,
     erro,
     temMais: lidas < total,
-    carregarMais: () => void buscar(lidas),
+    carregarMais: () => void buscar(lidasRef.current),
     // Releitura no lugar: mantém o que já foi paginado (até o teto da RPC).
     recarregar: () =>
-      void buscar(0, Math.min(LIMITE_MAXIMO, Math.max(PAGINA, lidas))),
+      void buscar(
+        0,
+        Math.min(LIMITE_MAXIMO, Math.max(PAGINA, lidasRef.current)),
+      ),
   };
 }
 
@@ -447,28 +450,36 @@ export function useDevolucaoAdmin(
   const [emVoo, setEmVoo] = useState<AcaoEmVoo | null>(null);
   const [avisoDaEtiqueta, setAvisoDaEtiqueta] =
     useState<AvisoDaEtiquetaReversa | null>(null);
+  const montadoRef = useRef(true);
   const emVooRef = useRef(false);
   const idRef = useRef(id);
   const aoMudarRef = useRef(aoMudar);
   const rodadaRef = useRef(0);
+  const acaoAtualRef = useRef(0);
   /** A ficha da ÚLTIMA leitura que valeu (a que foi para a tela); `null` antes de ler. */
   const ultimaLidaRef = useRef<DevolucaoDetalhe | null>(null);
+
+  useEffect(() => {
+    montadoRef.current = true;
+    return () => {
+      montadoRef.current = false;
+      rodadaRef.current += 1;
+      acaoAtualRef.current += 1;
+    };
+  }, []);
 
   useEffect(() => {
     idRef.current = id;
     aoMudarRef.current = aoMudar;
   }, [id, aoMudar]);
 
-  // O aviso é desta devolução: outra ficha começa sem ele.
-  useEffect(() => {
-    setAvisoDaEtiqueta(null);
-  }, [id]);
-
   const carregar = useCallback(async () => {
-    if (!id || idRef.current !== id) return;
+    if (!montadoRef.current || !id || idRef.current !== id) return;
     const rodada = ++rodadaRef.current;
     const valeAinda = () =>
-      idRef.current === id && rodada === rodadaRef.current;
+      montadoRef.current &&
+      idRef.current === id &&
+      rodada === rodadaRef.current;
     setCarregando(true);
     try {
       const { data, error } = await aguardarComPrazo(
@@ -494,7 +505,14 @@ export function useDevolucaoAdmin(
     }
   }, [id]);
 
+  // A trava em voo, o aviso da etiqueta e a ficha pertencem a este `id`:
+  // trocar de devolução começa limpo e invalida ações/leituras da anterior.
   useEffect(() => {
+    acaoAtualRef.current += 1;
+    emVooRef.current = false;
+    ultimaLidaRef.current = null;
+    setEmVoo(null);
+    setAvisoDaEtiqueta(null);
     setDetalhe(null);
     setFotos(new Map());
     setErro(false);
@@ -585,63 +603,85 @@ export function useDevolucaoAdmin(
       ler: (data: unknown) => T | null,
       textoDoPrazo: string = TEXTO_SEM_RESPOSTA_DA_ACAO,
       explicarRecusa?: (relida: DevolucaoDetalhe | null) => string | null,
+      aposSucesso?: (
+        lido: T,
+        ehAcaoAtual: () => boolean,
+      ) => Promise<void> | void,
     ): Promise<T | null> => {
       if (emVooRef.current) return null;
       emVooRef.current = true;
+      const acao = ++acaoAtualRef.current;
+      const ehAcaoAtual = () =>
+        montadoRef.current && acaoAtualRef.current === acao;
       setEmVoo(qual);
       try {
-        const { data, error } = await aguardarComPrazo(
-          Promise.resolve(chamada()),
-          PRAZO_DA_GRAVACAO_MS,
-          () => erroDeConsultaSemResposta(),
-        );
-        // A conexão que CAI no meio (iPhone trocando de app) é tão incerta
-        // quanto o prazo — a RPC pode ter gravado: segue o ramo do `catch`.
-        if (ehConexaoCaiuSemResposta(error)) throw error;
-        if (error) {
-          if (explicarRecusa) {
-            // Só vale a leitura feita DEPOIS da recusa: a da tela pode ser velha.
-            ultimaLidaRef.current = null;
-            await relerFicha();
-            const explicacao = explicarRecusa(ultimaLidaRef.current);
-            if (explicacao) {
-              toast.info(explicacao);
-              aoMudarRef.current?.();
-              pedirRecontagemDoSino();
+        let lido: T | null = null;
+        try {
+          const { data, error } = await aguardarComPrazo(
+            Promise.resolve(chamada()),
+            PRAZO_DA_GRAVACAO_MS,
+            () => erroDeConsultaSemResposta(),
+          );
+          // A conexão que CAI no meio (iPhone trocando de app) é tão incerta
+          // quanto o prazo — a RPC pode ter gravado: segue o ramo do `catch`.
+          if (ehConexaoCaiuSemResposta(error)) throw error;
+          if (error) {
+            if (explicarRecusa) {
+              // Só vale a leitura feita DEPOIS da recusa: a da tela pode ser velha.
+              let explicacao: string | null = null;
+              if (ehAcaoAtual()) {
+                ultimaLidaRef.current = null;
+                await relerFicha();
+                if (ehAcaoAtual()) {
+                  explicacao = explicarRecusa(ultimaLidaRef.current);
+                }
+              }
+              if (explicacao) {
+                toast.info(explicacao);
+                aoMudarRef.current?.();
+                pedirRecontagemDoSino();
+                return null;
+              }
+              toast.error(
+                reaisComVirgula(mensagemDoErro(error, ERRO_GENERICO)),
+              );
               return null;
             }
+            // O servidor escreve valores crus ("R$ 120.00"): vira real brasileiro.
             toast.error(reaisComVirgula(mensagemDoErro(error, ERRO_GENERICO)));
+            if (ehAcaoAtual()) await relerFicha();
             return null;
           }
-          // O servidor escreve valores crus ("R$ 120.00"): vira real brasileiro.
-          toast.error(reaisComVirgula(mensagemDoErro(error, ERRO_GENERICO)));
-          await relerFicha();
-          return null;
-        }
-        const lido = ler(data);
-        if (lido === null) toast.error(ERRO_GENERICO);
-        await relerFicha();
-        aoMudarRef.current?.();
-        pedirRecontagemDoSino();
-        return lido;
-      } catch (e) {
-        if (ehConsultaSemResposta(e) || ehConexaoCaiuSemResposta(e)) {
-          // A gravação pode ter chegado ao servidor: nunca dizer "não foi
-          // feito", nunca repetir sozinho. A trava só solta depois da
-          // releitura, para a repetição só ser possível olhando a ficha real.
-          // A resposta que chegar tarde foi descartada pelo prazo: não vira
-          // aviso de sucesso.
-          toast.warning(textoDoPrazo, { duration: 12_000 });
-          await relerFicha();
+          lido = ler(data);
+          if (lido === null) toast.error(ERRO_GENERICO);
+          if (ehAcaoAtual()) await relerFicha();
           aoMudarRef.current?.();
           pedirRecontagemDoSino();
+        } catch (e) {
+          if (ehConsultaSemResposta(e) || ehConexaoCaiuSemResposta(e)) {
+            // A gravação pode ter chegado ao servidor: nunca dizer "não foi
+            // feito", nunca repetir sozinho. A trava só solta depois da
+            // releitura, para a repetição só ser possível olhando a ficha real.
+            // A resposta que chegar tarde foi descartada pelo prazo: não vira
+            // aviso de sucesso.
+            toast.warning(textoDoPrazo, { duration: 12_000 });
+            if (ehAcaoAtual()) await relerFicha();
+            aoMudarRef.current?.();
+            pedirRecontagemDoSino();
+            return null;
+          }
+          toast.error(reaisComVirgula(mensagemDoErro(e, ERRO_GENERICO)));
           return null;
         }
-        toast.error(reaisComVirgula(mensagemDoErro(e, ERRO_GENERICO)));
-        return null;
+        if (lido !== null && aposSucesso) {
+          await aposSucesso(lido, ehAcaoAtual);
+        }
+        return lido;
       } finally {
-        emVooRef.current = false;
-        setEmVoo(null);
+        if (ehAcaoAtual()) {
+          emVooRef.current = false;
+          setEmVoo(null);
+        }
       }
     },
     [relerFicha],
@@ -747,6 +787,9 @@ export function useDevolucaoAdmin(
   const gerarEtiquetaReversa = useCallback(async () => {
     if (!id || emVooRef.current) return false;
     emVooRef.current = true;
+    const acao = ++acaoAtualRef.current;
+    const ehAcaoAtual = () =>
+      montadoRef.current && acaoAtualRef.current === acao;
     setEmVoo("etiqueta");
     setAvisoDaEtiqueta(null);
     try {
@@ -775,12 +818,12 @@ export function useDevolucaoAdmin(
           toast.error(`${base} ${AVISO_RESGATE_ETIQUETA}`, {
             duration: 15_000,
           });
-          await relerFicha();
+          if (ehAcaoAtual()) await relerFicha();
         } else {
           // Recusa com resposta: fica FIXA na ficha (e o toast, 15 s). A da
           // compra recusada diz o que fazer antes de repetir.
           const aviso = avisoDaRecusaDaEtiquetaReversa(base);
-          setAvisoDaEtiqueta(aviso);
+          if (ehAcaoAtual()) setAvisoDaEtiqueta(aviso);
           toast.error(aviso.titulo, { duration: 15_000 });
         }
         return false;
@@ -803,7 +846,7 @@ export function useDevolucaoAdmin(
       // sucesso e o lojista nunca sabia que faltava buscar a DC-e ou avisar
       // o cliente do código vencido.
       if (aviso) toast.warning(aviso, { duration: 15_000 });
-      await relerFicha();
+      if (ehAcaoAtual()) await relerFicha();
       aoMudarRef.current?.();
       return true;
     } catch (e) {
@@ -815,14 +858,16 @@ export function useDevolucaoAdmin(
           `Sem resposta da rede. Confira na ficha se o código de postagem apareceu. ${AVISO_RESGATE_ETIQUETA}`,
           { duration: 15_000 },
         );
-        await relerFicha();
+        if (ehAcaoAtual()) await relerFicha();
         return false;
       }
       toast.error(mensagemDoErro(e, ERRO_GENERICO));
       return false;
     } finally {
-      emVooRef.current = false;
-      setEmVoo(null);
+      if (ehAcaoAtual()) {
+        emVooRef.current = false;
+        setEmVoo(null);
+      }
     }
   }, [id, relerFicha]);
 
@@ -868,7 +913,7 @@ export function useDevolucaoAdmin(
       entregues?: readonly PecaParaEntregar[];
     }) => {
       if (!id) return null;
-      const r = await executar(
+      return executar(
         "concluir",
         () => {
           const argumentos = {
@@ -909,64 +954,68 @@ export function useDevolucaoAdmin(
           relida?.status === "concluida"
             ? TEXTO_CONCLUIDA_EM_OUTRO_APARELHO
             : null,
-      );
-      if (!r) return null;
+        async (r, ehAcaoAtual) => {
+          // A peça sem tamanho (20261642000000) e a de produto excluído
+          // (20261659000000) não estão à venda: cada uma conta à parte.
+          const estoque =
+            (r.reestocados > 0
+              ? ` ${r.reestocados} ${r.reestocados === 1 ? "unidade voltou" : "unidades voltaram"} ao estoque.`
+              : "") +
+            (r.sem_tamanho > 0
+              ? ` ${fraseDasPecasSemTamanho(r.sem_tamanho)}`
+              : "") +
+            (r.fora_do_estoque > 0
+              ? ` ${fraseDasPecasDeProdutoExcluido(r.fora_do_estoque)}`
+              : "");
+          const valor = formatarReais(r.valor_reembolso ?? 0);
 
-      // A peça sem tamanho (20261642000000) e a de produto excluído
-      // (20261659000000) não estão à venda: cada uma conta à parte.
-      const estoque =
-        (r.reestocados > 0
-          ? ` ${r.reestocados} ${r.reestocados === 1 ? "unidade voltou" : "unidades voltaram"} ao estoque.`
-          : "") +
-        (r.sem_tamanho > 0
-          ? ` ${fraseDasPecasSemTamanho(r.sem_tamanho)}`
-          : "") +
-        (r.fora_do_estoque > 0
-          ? ` ${fraseDasPecasDeProdutoExcluido(r.fora_do_estoque)}`
-          : "");
-      const valor = formatarReais(r.valor_reembolso ?? 0);
-
-      if (r.refund_id) {
-        // Ledger primeiro, execução depois — o mesmo caminho do EstornoCard.
-        // Falha aqui NÃO é falha da devolução: a linha está em
-        // `order_refunds` e o cron a executa com a mesma idempotência.
-        try {
-          const { data, error } = await aguardarComPrazo(
-            supabase.functions.invoke("estornar-pagamento", {
-              body: { refund_id: r.refund_id },
-            }),
-            PRAZO_DA_EDGE_MS,
-            () => erroDeConsultaSemResposta(),
-          );
-          if (error) toast.info(TEXTO_REEMBOLSO_NA_FILA + estoque);
-          else avisarDesfechoDoReembolso(statusDaEdge(data), valor, estoque);
-        } catch (e) {
-          if (ehConsultaSemResposta(e)) {
-            // O Mercado Pago pode ter devolvido o dinheiro: nada de "não
-            // saiu" nem de repetir às cegas. A ficha é relida logo abaixo e
-            // mostra a situação real do reembolso.
-            toast.info(
-              `Devolução concluída. O Mercado Pago não respondeu a tempo: o reembolso de ${valor} pode já ter saído. Veja a situação logo abaixo, nesta devolução, antes de tentar de novo.${estoque}`,
-              { duration: 15_000 },
+          if (r.refund_id) {
+            // Ledger primeiro, execução depois — o mesmo caminho do EstornoCard.
+            // Falha aqui NÃO é falha da devolução: a linha está em
+            // `order_refunds` e o cron a executa com a mesma idempotência.
+            try {
+              const { data, error } = await aguardarComPrazo(
+                supabase.functions.invoke("estornar-pagamento", {
+                  body: { refund_id: r.refund_id },
+                }),
+                PRAZO_DA_EDGE_MS,
+                () => erroDeConsultaSemResposta(),
+              );
+              if (error) toast.info(TEXTO_REEMBOLSO_NA_FILA + estoque);
+              else
+                avisarDesfechoDoReembolso(statusDaEdge(data), valor, estoque);
+            } catch (e) {
+              if (ehConsultaSemResposta(e)) {
+                // O Mercado Pago pode ter devolvido o dinheiro: nada de "não
+                // saiu" nem de repetir às cegas. A ficha é relida logo abaixo e
+                // mostra a situação real do reembolso.
+                toast.info(
+                  `Devolução concluída. O Mercado Pago não respondeu a tempo: o reembolso de ${valor} pode já ter saído. Veja a situação logo abaixo, nesta devolução, antes de tentar de novo.${estoque}`,
+                  { duration: 15_000 },
+                );
+              } else {
+                toast.info(TEXTO_REEMBOLSO_NA_FILA + estoque);
+              }
+            }
+            if (ehAcaoAtual()) await relerFicha();
+          } else if (r.reembolso_manual && origemSaida !== undefined) {
+            toast.success(
+              `Devolução concluída. Reembolso de ${valor} registrado.${estoque}`,
+            );
+          } else if (r.reembolso_manual) {
+            toast.warning(
+              `Devolução concluída. O reembolso não saiu pelo Mercado Pago: combine com o cliente a devolução de ${valor}, em mãos ou por PIX.${estoque}`,
+              { duration: 12_000 },
             );
           } else {
-            toast.info(TEXTO_REEMBOLSO_NA_FILA + estoque);
+            // Na troca, a peça entregue que saiu do estoque (20261683000000).
+            const saiu = fraseDasPecasEntregues(r.entregues);
+            toast.success(
+              `Devolução concluída.${saiu ? ` ${saiu}` : ""}${estoque}`,
+            );
           }
-        }
-        await relerFicha();
-      } else if (r.reembolso_manual) {
-        toast.warning(
-          `Devolução concluída. O reembolso não saiu pelo Mercado Pago: combine com o cliente a devolução de ${valor}, em mãos ou por PIX.${estoque}`,
-          { duration: 12_000 },
-        );
-      } else {
-        // Na troca, a peça entregue que saiu do estoque (20261683000000).
-        const saiu = fraseDasPecasEntregues(r.entregues);
-        toast.success(
-          `Devolução concluída.${saiu ? ` ${saiu}` : ""}${estoque}`,
-        );
-      }
-      return r;
+        },
+      );
     },
     [id, executar, relerFicha],
   );

@@ -845,7 +845,7 @@ const LER_CONFIGURACAO_PUBLICA_MAX_BYTES = 256 * 1024;
  * materializando o corpo inteiro antes de checar) se o teto for excedido —
  * mesma defesa de `readBytes` em `publicStoreIdentity.ts`, sem o parâmetro
  * `exactBytes` (aqui não há tamanho esperado a priori). */
-async function lerCorpoComTeto(
+export async function lerCorpoComTeto(
   response: Response,
   signal: AbortSignal,
   maxBytes: number,
@@ -1366,6 +1366,10 @@ export interface DependenciasPorteiro {
   /** Cache dos ids do sitemap, também um `Map` de módulo de `middleware.ts`.
    * Opcional: sem ele (teste, chamada avulsa) cada pedido lê o banco. */
   readonly cacheMapa?: Map<string, EntradaCacheMapa>;
+  /** Buscas dos ids do sitemap em andamento por `host|supabaseUrl`: pedidos
+   * simultâneos esperam a MESMA leitura do catálogo (nunca a `Response`).
+   * Opcional: sem ele, cada pedido lê sozinho. */
+  readonly mapaEmVoo?: Map<string, Promise<readonly string[]>>;
   /** Relógio injetável — testes avançam o tempo sem `sleep`. */
   readonly agora?: () => number;
   /** O `context.waitUntil` da borda: mantém a função viva depois da resposta.
@@ -2507,15 +2511,32 @@ async function atenderMapaDoSite(
   if (guardado && agora - guardado.quando < CACHE_MAPA_FRESCO_MS)
     return responder(guardado.ids, "completo");
 
+  const emVoo = deps.mapaEmVoo;
+  let busca = emVoo?.get(chaveDoCache);
+  if (!busca) {
+    const novaBusca = (async (): Promise<readonly string[]> => {
+      const ids = await buscarIdsDosProdutos(
+        {
+          supabaseUrl: ficha.conexao.supabaseUrl,
+          publishableKey: ficha.conexao.publishableKey,
+        },
+        { fetchImpl: deps.fetchImpl },
+      );
+      guardarComTeto(deps.cacheMapa, chaveDoCache, { ids, quando: agora });
+      return ids;
+    })();
+    busca = novaBusca;
+    if (emVoo) {
+      emVoo.set(chaveDoCache, novaBusca);
+      const sair = () => {
+        if (emVoo.get(chaveDoCache) === novaBusca) emVoo.delete(chaveDoCache);
+      };
+      novaBusca.then(sair, sair);
+    }
+  }
+
   try {
-    const ids = await buscarIdsDosProdutos(
-      {
-        supabaseUrl: ficha.conexao.supabaseUrl,
-        publishableKey: ficha.conexao.publishableKey,
-      },
-      { fetchImpl: deps.fetchImpl },
-    );
-    guardarComTeto(deps.cacheMapa, chaveDoCache, { ids, quando: agora });
+    const ids = await busca;
     return responder(ids, "completo");
   } catch (erro) {
     // Falha de leitura NUNCA vira erro para o robô: o último mapa bom DESTA

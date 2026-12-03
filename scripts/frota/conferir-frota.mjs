@@ -1996,6 +1996,7 @@ export function montarRelatorio({
   vercelPedido,
   politica,
   problemasDeCobertura = [],
+  emailHook = null,
 }) {
   const linhas = [];
   const ok = resultados.filter((r) => r.classe === "OK").length;
@@ -2147,6 +2148,9 @@ export function montarRelatorio({
         `- Lojas sem backend gerenciado: ${[...semBackend.values()].join(", ")} — ${politica.motivoLojasSemBackendGerenciado ?? ""}`,
       );
   }
+  if (emailHook) {
+    linhas.push("", emailHook.relatorio.trimEnd());
+  }
   linhas.push("");
   return linhas.join("\n");
 }
@@ -2191,6 +2195,7 @@ export async function conferirFrota(politica, opcoes = {}) {
   const {
     sha,
     pedirVercel = false,
+    emailHook = false,
     inventarioPronto = null,
     lojasObrigatorias = [],
     dominiosDeLojasAntes = [],
@@ -2293,10 +2298,47 @@ export async function conferirFrota(politica, opcoes = {}) {
         `${dominio}: endereço de loja sondado antes do promote, mas não depois`,
     ),
   ];
+  let emailHookResultado = null;
+  if (emailHook === true) {
+    const { conferirEmailHookDaFrota } = await import(
+      "./conferir-email-hook.mjs"
+    );
+    const refsNuncaDormem = new Set(
+      (politica.lojasQueNuncaDormem ?? []).map((l) => l.ref),
+    );
+    const refsAtivos = new Set(
+      resultados
+        .filter((r) => !declarados.has(r.dominio))
+        .map((r) => refDaLojaSondada(r.ficha))
+        .filter(Boolean),
+    );
+    const refsIgnorados = new Set(
+      resultados
+        .filter(
+          (r) =>
+            r.foraDoAr?.ref &&
+            !refsNuncaDormem.has(r.foraDoAr.ref) &&
+            !refsAtivos.has(r.foraDoAr.ref),
+        )
+        .map((r) => r.foraDoAr.ref),
+    );
+    emailHookResultado = await conferirEmailHookDaFrota({
+      env: opcoes.env ?? {},
+      ...(opcoes.lojasEmailHook ? { lojas: opcoes.lojasEmailHook } : {}),
+      refsIgnorados,
+      ...(opcoes.fetchImpl ? { fetchImpl: opcoes.fetchImpl } : {}),
+      ...(opcoes.esperar ? { esperar: opcoes.esperar } : {}),
+      ...(opcoes.timeoutMs ? { timeoutMs: opcoes.timeoutMs } : {}),
+      ...(opcoes.esperasDeNovaTentativaMs
+        ? { esperasDeNovaTentativaMs: opcoes.esperasDeNovaTentativaMs }
+        : {}),
+    });
+  }
   const ok =
     problemasDeCobertura.length === 0 &&
     resultados.every((r) => CLASSES_SEM_FALHA.has(r.classe)) &&
-    (!pedirVercel || (inventario.vercel?.ok === true && inventario.completo));
+    (!pedirVercel || (inventario.vercel?.ok === true && inventario.completo)) &&
+    (emailHookResultado === null || emailHookResultado.ok === true);
   const relatorio = montarRelatorio({
     resultados,
     sha,
@@ -2306,6 +2348,7 @@ export async function conferirFrota(politica, opcoes = {}) {
     vercelPedido: pedirVercel,
     politica,
     problemasDeCobertura,
+    emailHook: emailHookResultado,
   });
   return {
     ok,
@@ -2320,15 +2363,23 @@ export async function conferirFrota(politica, opcoes = {}) {
     resultados,
     cobertura,
     vercel: vercelInfo,
+    ...(emailHookResultado ? { emailHook: emailHookResultado } : {}),
     relatorio,
   };
 }
 
 function lerArgumentos(argv) {
-  const args = { sha: null, json: null, vercel: false, enderecos: null };
+  const args = {
+    sha: null,
+    json: null,
+    vercel: false,
+    enderecos: null,
+    emailHook: false,
+  };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--vercel") args.vercel = true;
+    else if (a === "--email-hook") args.emailHook = true;
     else if (a === "--sha" || a === "--json" || a === "--enderecos") {
       const valor = argv[++i];
       if (!valor || valor.startsWith("--"))
@@ -2347,7 +2398,7 @@ function lerArgumentos(argv) {
 }
 
 const USO =
-  "Uso: node scripts/frota/conferir-frota.mjs --sha <40hex> [--json <arquivo>] [--vercel] [--enderecos <arquivo>]";
+  "Uso: node scripts/frota/conferir-frota.mjs --sha <40hex> [--json <arquivo>] [--vercel] [--enderecos <arquivo>] [--email-hook]";
 
 // `deps` ({ fetchImpl, executorVercel, esperar }) existe só para teste: injeta o I/O.
 export async function main(
@@ -2369,6 +2420,7 @@ export async function main(
   const resultado = await conferirFrota(politica, {
     sha: args.sha,
     pedirVercel: args.vercel,
+    ...(args.emailHook ? { emailHook: true, env } : {}),
     enderecosExtras: extras,
     modelo: env.FROTA_URL_MODELO || "https://{dominio}",
     timeoutMs:
@@ -2378,6 +2430,7 @@ export async function main(
     ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
     ...(deps.executorVercel ? { executorVercel: deps.executorVercel } : {}),
     ...(deps.esperar ? { esperar: deps.esperar } : {}),
+    ...(deps.lojasEmailHook ? { lojasEmailHook: deps.lojasEmailHook } : {}),
   });
   console.log(resultado.relatorio);
   if (env.GITHUB_STEP_SUMMARY)

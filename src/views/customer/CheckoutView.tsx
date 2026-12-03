@@ -118,6 +118,7 @@ import {
   resumoDoEndereco,
 } from "@/lib/endereco-de-entrega";
 import {
+  AVISO_CANCELAMENTO_DO_CHECKOUT_EM_CURSO,
   AVISO_CARTAO_DO_CHECKOUT_NO_AR,
   AVISO_ENVIO_DO_CHECKOUT_EM_CURSO,
   marcarEnvioDoCheckout,
@@ -3760,7 +3761,7 @@ export function CheckoutViewDaConta({
   // Cartão no ar (caça "voltar do navegador", 27/11/2026): a mesma guarda.
   // Sem ela o Voltar cairia na entrada ANTES do checkout (o carrinho), e a
   // sincronização da URL levaria a cliente para lá mesmo com o Voltar retido.
-  const envioOuCartaoNoAr = isSubmitting || cartaoNoAr;
+  const envioOuCartaoNoAr = isSubmitting || cartaoNoAr || isCancelandoPedido;
   useEffect(() => {
     if (envioOuCartaoNoAr && !hasPushedEnvioState.current) {
       globalThis.history.pushState(
@@ -3833,6 +3834,17 @@ export function CheckoutViewDaConta({
         );
         toast.info(AVISO_CARTAO_DO_CHECKOUT_NO_AR);
       });
+    } else if (isCancelandoPedido) {
+      // Cancelamento em curso: ANTES do ramo de aguardando pagamento, que
+      // levaria ao Início com a RPC e a releitura ainda no ar.
+      onSetBackOverride(() => () => {
+        globalThis.history.pushState(
+          { modal: "checkout-enviando" },
+          "",
+          globalThis.location.pathname,
+        );
+        toast.info(AVISO_CANCELAMENTO_DO_CHECKOUT_EM_CURSO);
+      });
     } else if (showSuccess || aguardandoPagamento) {
       // Sucesso ou aguardando pagamento: o pedido já foi criado e o carrinho
       // já foi limpo — não existe formulário para o botão voltar recuperar.
@@ -3868,6 +3880,7 @@ export function CheckoutViewDaConta({
     isAddressModalOpen,
     isSummaryPanelOpen,
     cartaoNoAr,
+    isCancelandoPedido,
     showSuccess,
     aguardandoPagamento,
     pixAindaAbertoNaTela,
@@ -4508,8 +4521,20 @@ export function CheckoutViewDaConta({
     // do usuário. Contar as duas juntas faria quem alterna de aba com
     // frequência esgotar o teto bem antes dos 60 min reais de vida.
     let ticks = 0;
+    // Uma consulta em voo por vez por tela de pagamento (Escala 300):
+    // - "intervalo": pula se já há consulta em voo (não empilha em 3G);
+    // - "visibilidade": não interrompe "imediata", mas aborta consulta anterior
+    //   de intervalo/visibilidade (mata socket zumbi em 3G/segundo plano);
+    // - "imediata" ("Já paguei — verificar" e realtime C6/L1b): aborta qualquer
+    //   consulta anterior e abre leitura fresca imediatamente.
+    let consultaAtual: {
+      controle: AbortController;
+      origem: "intervalo" | "visibilidade" | "imediata";
+    } | null = null;
 
-    const verificarPagamento = async () => {
+    const verificarPagamento = async (
+      origem: "intervalo" | "visibilidade" | "imediata",
+    ): Promise<ResultadoDaLeituraPix> => {
       if (parado) return;
       if (
         typeof document !== "undefined" &&
@@ -4518,171 +4543,219 @@ export function CheckoutViewDaConta({
         return;
       }
 
+      if (origem === "intervalo") {
+        if (consultaAtual !== null) return;
+      } else if (origem === "visibilidade") {
+        if (consultaAtual?.origem === "imediata") return;
+        consultaAtual?.controle.abort();
+      } else {
+        consultaAtual?.controle.abort();
+      }
+
+      const controle = new AbortController();
+      const estaConsulta = { controle, origem };
+      consultaAtual = estaConsulta;
+
       // C6 (P1): o número desta leitura sai ANTES do `await` — é a cerca
       // contra a leitura que saiu antes do aviso da tentativa e chega depois.
       const leitura = ++leiturasDaVagaRef.current;
-      const { data, error, status } = await supabase
-        .from("marketplace_orders")
-        .select(
-          "payment_status, expires_at, gateway_payment_id, status, metodo_online, parcelas",
-        )
-        .eq("id", orderId)
-        .single();
-
-      if (parado) return;
-      if (status === 401 || ehRecusaDeTokenDoPostgrest(error?.code)) {
-        if (leitura === leiturasDaVagaRef.current) {
-          setPedidoComSessaoRecusada(orderId);
-        }
-        return "sessao_vencida" as const;
-      }
-      if (error || !data) return;
-      if (leitura === leiturasDaVagaRef.current)
-        setPedidoComSessaoRecusada(null);
-
-      // Ver o comentário do estado `statusPagamentoPix`, acima: os dois
-      // status são finais e mutuamente exclusivos.
-      // Um cancelamento da loja não apaga o pagamento, mas impede a
-      // confirmação que promete separar o pedido. O pagamento após expirar
-      // continua com seu próprio aviso: a reserva já venceu nesse caso.
-      if (data.status === "cancelled" && data.payment_status === "pago") {
-        setStatusPagamentoPix("pedido-cancelado");
-        return true;
-      }
-      if (data.payment_status === "pago") {
-        setParcelamentoConfirmado(parcelamentoDoCreditoPago(data));
-        setStatusPagamentoPix((atual) =>
-          atual === "pedido-cancelado" ? atual : "confirmado",
+      let aoAbortar: (() => void) | undefined;
+      try {
+        const consulta = supabase
+          .from("marketplace_orders")
+          .select(
+            "payment_status, expires_at, gateway_payment_id, status, metodo_online, parcelas",
+          )
+          .eq("id", orderId);
+        const comSinal =
+          typeof consulta.abortSignal === "function"
+            ? consulta.abortSignal(controle.signal)
+            : consulta;
+        const promessaDaConsulta = Promise.resolve(
+          (comSinal ?? consulta).single(),
         );
-        return true;
-      }
-      if (data.payment_status === "pago_apos_expirar") {
-        setParcelamentoConfirmado(parcelamentoDoCreditoPago(data));
-        setStatusPagamentoPix("fora-do-prazo");
-        return true;
-      }
-
-      // F1: o pedido morto no servidor — mesma definição de "fechado" que a
-      // regra L1, abaixo, usa para o cartão (que não é tocada por isto).
-      if (
-        data.payment_status === "expirado" ||
-        (data.payment_status === "aguardando" && data.status === "cancelled")
-      ) {
-        setPedidoMortoNoServidorId(orderId);
-      }
-
-      // C6 (P1, achado B1): a tentativa de cartão terminou sem pagamento.
-      //
-      // INVARIANTE de que esta regra depende (mudança obrigatória 3 do
-      // revisor financeiro): só a RPC `liberar_cobranca_do_pedido` esvazia a
-      // vaga (`gateway_payment_id`), e só por prova (order recusada,
-      // cancelada ou expirada no Mercado Pago) ou por cancelamento confirmado
-      // (o ramo f do `criar-pagamento`, que o cliente pediu ao tocar "Pagar
-      // com PIX"). Qualquer escrita futura que esvazie a vaga por outro
-      // motivo QUEBRA esta regra: a tela mostraria "não foi concluído" — e
-      // ofereceria outro cartão ou PIX — para um cartão que pode estar vivo.
-      //
-      // Por isso a regra exige as quatro coisas juntas:
-      // - a tentativa armada é DESTE pedido (chave pedido + token de cerca);
-      // - esta leitura SAIU depois do aviso da tentativa — o servidor grava a
-      //   order na vaga ANTES de responder o 200 com o `paymentId`, então só
-      //   uma leitura posterior ao aviso prova que a vaga foi esvaziada
-      //   depois da order (cerca: a leitura velha nunca encerra nada);
-      // - o pedido ainda espera pagamento (`aguardando` + `pending`) — vaga
-      //   vazia num pedido expirado ou cancelado não é recusa;
-      // - a vaga está vazia de fato (`null`; ausente não conta).
-      const cartao = cartaoEmCursoRef.current;
-      if (
-        cartao !== null &&
-        cartao.orderId === orderId &&
-        leitura > cartao.desdeLeitura &&
-        data.payment_status === "aguardando" &&
-        data.status === "pending" &&
-        data.gateway_payment_id === null
-      ) {
-        cartaoEncerradoRef.current = {
-          orderId: cartao.orderId,
-          paymentId: cartao.paymentId,
-        };
-        setCartaoEncerrado({
-          orderId: cartao.orderId,
-          paymentId: cartao.paymentId,
+        const consultaCancelavel = new Promise<
+          Awaited<typeof promessaDaConsulta>
+        >((resolve, reject) => {
+          if (controle.signal.aborted) {
+            reject(erroDeConsultaSemResposta());
+            return;
+          }
+          aoAbortar = () => reject(erroDeConsultaSemResposta());
+          controle.signal.addEventListener("abort", aoAbortar, { once: true });
+          promessaDaConsulta.then(resolve, reject);
         });
-      }
-
-      // Lacuna L1 (02/10/2026): a tentativa terminou sem pagamento e DEPOIS
-      // o pedido fechou — a varredura `expirar_pedidos_vencidos` (20261186)
-      // grava `expirado`/`cancelled` sem tocar a vaga, ou o pedido foi
-      // cancelado. Sem esta regra a tela ficava presa em "Confirmando com o
-      // banco…" (a regra do C6, acima, exige `aguardando` + `pending`).
-      //
-      // Por que isto PROVA que o cartão morreu antes do fechamento: só a RPC
-      // `liberar_cobranca_do_pedido` esvazia a vaga, por prova, e ela EXIGE
-      // `payment_status = 'aguardando'` (20261176000000) — depois de expirado
-      // ninguém esvazia. A expiração e o cancelamento não tocam a vaga, e o
-      // cartão VIVO segura a expiração (20261186) com o id NA vaga: nunca
-      // casa com vaga vazia.
-      //
-      // As guardas, juntas:
-      // - a tentativa é DESTE pedido e esta leitura saiu depois do aviso dela
-      //   (a MESMA cerca do C6 — mantida mesmo sendo redundante aqui: uma
-      //   leitura velha não vê `expirado` de um pedido que ainda aceitou o
-      //   cartão), OU é a tentativa que o C6 já encerrou (L1b);
-      // - vaga vazia de fato (`null`; ausente não conta);
-      // - pedido fechado: `expirado`, ou `aguardando` + `cancelled`;
-      // - o pedido NÃO tem cobrança incerta (houve tentativa de desfecho
-      //   desconhecido: a tela não afirma nada sobre ela).
-      // O texto nunca diz "nada foi cobrado" — a prova é sobre ESTA
-      // tentativa, não sobre o que o banco mostra ao cliente. E a verificação
-      // continua: um `pago_apos_expirar` tardio ainda troca a tela (acima).
-      const tentativaProvada =
-        (cartao !== null &&
-          cartao.orderId === orderId &&
-          leitura > cartao.desdeLeitura) ||
-        cartaoEncerradoRef.current?.orderId === orderId;
-      const expirou = data.payment_status === "expirado";
-      const cancelado =
-        data.payment_status === "aguardando" && data.status === "cancelled";
-      if (
-        tentativaProvada &&
-        data.gateway_payment_id === null &&
-        (expirou || cancelado) &&
-        pedidoComCobrancaIncertaRef.current !== orderId
-      ) {
-        setErroPagamento((atual) =>
-          // O terminal que já está na tela GANHA (revisão financeira do
-          // desenho L1): um 409 "pode ter sido cobrado", ou qualquer outra
-          // frase definitiva da edge, nunca vira "não foi concluído".
-          atual?.categoria === "terminal"
-            ? atual
-            : {
-                mensagem: expirou
-                  ? MENSAGEM_CARTAO_NAO_CONCLUIDO_PRAZO_ACABOU
-                  : MENSAGEM_CARTAO_NAO_CONCLUIDO_PEDIDO_CANCELADO,
-                categoria: "terminal",
-                cartaoEmAnalise: false,
-                semCobranca: false,
-                anunciar: true,
-              },
+        const { data, error, status } = await aguardarComPrazo(
+          consultaCancelavel,
+          PRAZO_DA_CONSULTA_DO_CHECKOUT_MS,
+          () => erroDeConsultaSemResposta(),
         );
-      }
 
-      // Recusa e estorno encerram este código: não há confirmação a esperar.
-      if (
-        data.payment_status === "recusado" ||
-        data.payment_status === "estornado"
-      ) {
-        setStatusPagamentoPix("nao-concluido");
-        parado = true;
-        clearInterval(intervalId);
+        if (parado || controle.signal.aborted) return;
+        if (status === 401 || ehRecusaDeTokenDoPostgrest(error?.code)) {
+          if (leitura === leiturasDaVagaRef.current) {
+            setPedidoComSessaoRecusada(orderId);
+          }
+          return "sessao_vencida" as const;
+        }
+        if (error || !data) return;
+        if (leitura === leiturasDaVagaRef.current)
+          setPedidoComSessaoRecusada(null);
+
+        // Ver o comentário do estado `statusPagamentoPix`, acima: os dois
+        // status são finais e mutuamente exclusivos.
+        // Um cancelamento da loja não apaga o pagamento, mas impede a
+        // confirmação que promete separar o pedido. O pagamento após expirar
+        // continua com seu próprio aviso: a reserva já venceu nesse caso.
+        if (data.status === "cancelled" && data.payment_status === "pago") {
+          setStatusPagamentoPix("pedido-cancelado");
+          return true;
+        }
+        if (data.payment_status === "pago") {
+          setParcelamentoConfirmado(parcelamentoDoCreditoPago(data));
+          setStatusPagamentoPix((atual) =>
+            atual === "pedido-cancelado" ? atual : "confirmado",
+          );
+          return true;
+        }
+        if (data.payment_status === "pago_apos_expirar") {
+          setParcelamentoConfirmado(parcelamentoDoCreditoPago(data));
+          setStatusPagamentoPix("fora-do-prazo");
+          return true;
+        }
+
+        // F1: o pedido morto no servidor — mesma definição de "fechado" que a
+        // regra L1, abaixo, usa para o cartão (que não é tocada por isto).
+        if (
+          data.payment_status === "expirado" ||
+          (data.payment_status === "aguardando" && data.status === "cancelled")
+        ) {
+          setPedidoMortoNoServidorId(orderId);
+        }
+
+        // C6 (P1, achado B1): a tentativa de cartão terminou sem pagamento.
+        //
+        // INVARIANTE de que esta regra depende (mudança obrigatória 3 do
+        // revisor financeiro): só a RPC `liberar_cobranca_do_pedido` esvazia a
+        // vaga (`gateway_payment_id`), e só por prova (order recusada,
+        // cancelada ou expirada no Mercado Pago) ou por cancelamento confirmado
+        // (o ramo f do `criar-pagamento`, que o cliente pediu ao tocar "Pagar
+        // com PIX"). Qualquer escrita futura que esvazie a vaga por outro
+        // motivo QUEBRA esta regra: a tela mostraria "não foi concluído" — e
+        // ofereceria outro cartão ou PIX — para um cartão que pode estar vivo.
+        //
+        // Por isso a regra exige as quatro coisas juntas:
+        // - a tentativa armada é DESTE pedido (chave pedido + token de cerca);
+        // - esta leitura SAIU depois do aviso da tentativa — o servidor grava a
+        //   order na vaga ANTES de responder o 200 com o `paymentId`, então só
+        //   uma leitura posterior ao aviso prova que a vaga foi esvaziada
+        //   depois da order (cerca: a leitura velha nunca encerra nada);
+        // - o pedido ainda espera pagamento (`aguardando` + `pending`) — vaga
+        //   vazia num pedido expirado ou cancelado não é recusa;
+        // - a vaga está vazia de fato (`null`; ausente não conta).
+        const cartao = cartaoEmCursoRef.current;
+        if (
+          cartao !== null &&
+          cartao.orderId === orderId &&
+          leitura > cartao.desdeLeitura &&
+          data.payment_status === "aguardando" &&
+          data.status === "pending" &&
+          data.gateway_payment_id === null
+        ) {
+          cartaoEncerradoRef.current = {
+            orderId: cartao.orderId,
+            paymentId: cartao.paymentId,
+          };
+          setCartaoEncerrado({
+            orderId: cartao.orderId,
+            paymentId: cartao.paymentId,
+          });
+        }
+
+        // Lacuna L1 (02/10/2026): a tentativa terminou sem pagamento e DEPOIS
+        // o pedido fechou — a varredura `expirar_pedidos_vencidos` (20261186)
+        // grava `expirado`/`cancelled` sem tocar a vaga, ou o pedido foi
+        // cancelado. Sem esta regra a tela ficava presa em "Confirmando com o
+        // banco…" (a regra do C6, acima, exige `aguardando` + `pending`).
+        //
+        // Por que isto PROVA que o cartão morreu antes do fechamento: só a RPC
+        // `liberar_cobranca_do_pedido` esvazia a vaga, por prova, e ela EXIGE
+        // `payment_status = 'aguardando'` (20261176000000) — depois de expirado
+        // ninguém esvazia. A expiração e o cancelamento não tocam a vaga, e o
+        // cartão VIVO segura a expiração (20261186) com o id NA vaga: nunca
+        // casa com vaga vazia.
+        //
+        // As guardas, juntas:
+        // - a tentativa é DESTE pedido e esta leitura saiu depois do aviso dela
+        //   (a MESMA cerca do C6 — mantida mesmo sendo redundante aqui: uma
+        //   leitura velha não vê `expirado` de um pedido que ainda aceitou o
+        //   cartão), OU é a tentativa que o C6 já encerrou (L1b);
+        // - vaga vazia de fato (`null`; ausente não conta);
+        // - pedido fechado: `expirado`, ou `aguardando` + `cancelled`;
+        // - o pedido NÃO tem cobrança incerta (houve tentativa de desfecho
+        //   desconhecido: a tela não afirma nada sobre ela).
+        // O texto nunca diz "nada foi cobrado" — a prova é sobre ESTA
+        // tentativa, não sobre o que o banco mostra ao cliente. E a verificação
+        // continua: um `pago_apos_expirar` tardio ainda troca a tela (acima).
+        const tentativaProvada =
+          (cartao !== null &&
+            cartao.orderId === orderId &&
+            leitura > cartao.desdeLeitura) ||
+          cartaoEncerradoRef.current?.orderId === orderId;
+        const expirou = data.payment_status === "expirado";
+        const cancelado =
+          data.payment_status === "aguardando" && data.status === "cancelled";
+        if (
+          tentativaProvada &&
+          data.gateway_payment_id === null &&
+          (expirou || cancelado) &&
+          pedidoComCobrancaIncertaRef.current !== orderId
+        ) {
+          setErroPagamento((atual) =>
+            // O terminal que já está na tela GANHA (revisão financeira do
+            // desenho L1): um 409 "pode ter sido cobrado", ou qualquer outra
+            // frase definitiva da edge, nunca vira "não foi concluído".
+            atual?.categoria === "terminal"
+              ? atual
+              : {
+                  mensagem: expirou
+                    ? MENSAGEM_CARTAO_NAO_CONCLUIDO_PRAZO_ACABOU
+                    : MENSAGEM_CARTAO_NAO_CONCLUIDO_PEDIDO_CANCELADO,
+                  categoria: "terminal",
+                  cartaoEmAnalise: false,
+                  semCobranca: false,
+                  anunciar: true,
+                },
+          );
+        }
+
+        // Recusa e estorno encerram este código: não há confirmação a esperar.
+        if (
+          data.payment_status === "recusado" ||
+          data.payment_status === "estornado"
+        ) {
+          setStatusPagamentoPix("nao-concluido");
+          parado = true;
+          clearInterval(intervalId);
+          return;
+        }
+
+        // `data.expires_at` continua sendo LIDO (é o único caminho até
+        // 'pago_apos_expirar'), mas não decide mais quando parar — ver o
+        // comentário grande de `TETO_TICKS_VERIFICACAO_PAGAMENTO`, no topo do
+        // arquivo, sobre por que comparar com o relógio do cliente é o mesmo
+        // defeito por outra porta.
+      } catch {
+        controle.abort();
         return;
+      } finally {
+        if (aoAbortar) {
+          controle.signal.removeEventListener("abort", aoAbortar);
+        }
+        if (consultaAtual === estaConsulta) {
+          consultaAtual = null;
+        }
       }
-
-      // `data.expires_at` continua sendo LIDO (é o único caminho até
-      // 'pago_apos_expirar'), mas não decide mais quando parar — ver o
-      // comentário grande de `TETO_TICKS_VERIFICACAO_PAGAMENTO`, no topo do
-      // arquivo, sobre por que comparar com o relógio do cliente é o mesmo
-      // defeito por outra porta.
     };
 
     const intervalId = setInterval(() => {
@@ -4722,7 +4795,7 @@ export function CheckoutViewDaConta({
       // `parado` fica para desmontagem, 'recusado'/'estornado' e a cerca do
       // `await`.
       const tickDesteCiclo = ticks;
-      verificarPagamento().finally(() => {
+      verificarPagamento("intervalo").finally(() => {
         if (tickDesteCiclo >= TETO_TICKS_VERIFICACAO_PAGAMENTO) {
           clearInterval(intervalId);
         }
@@ -4739,7 +4812,7 @@ export function CheckoutViewDaConta({
         typeof document !== "undefined" &&
         document.visibilityState === "visible"
       ) {
-        verificarPagamento();
+        void verificarPagamento("visibilidade");
       }
     };
 
@@ -4750,12 +4823,14 @@ export function CheckoutViewDaConta({
     // avulsa, sem contar como tick do intervalo.
     const lerAgora = (pedidoEsperado?: string) =>
       pedidoEsperado === undefined || pedidoEsperado === orderId
-        ? verificarPagamento()
+        ? verificarPagamento("imediata")
         : undefined;
     lerAVagaAgoraRef.current = lerAgora;
 
     return () => {
       parado = true;
+      consultaAtual?.controle.abort();
+      consultaAtual = null;
       if (lerAVagaAgoraRef.current === lerAgora)
         lerAVagaAgoraRef.current = null;
       clearInterval(intervalId);
@@ -6402,6 +6477,7 @@ export function CheckoutViewDaConta({
   };
 
   const voltarAoCarrinhoComItensDoPedido = () => {
+    if (!montadoRef.current) return;
     const itens = itensDoPedidoParaRestaurarRef.current;
     itensDoPedidoParaRestaurarRef.current = [];
     for (const item of itens) {
@@ -6440,6 +6516,7 @@ export function CheckoutViewDaConta({
     // aqui não pegaria o segundo clique a tempo. Mutação de ref é síncrona.
     if (isCancelandoPedidoRef.current) return;
     isCancelandoPedidoRef.current = true;
+    const contaQueCancelou = contaRef.current;
     devolverFocoDoCancelarRef.current = true;
     setTentativasDeCancelar((n) => n + 1);
 
@@ -6484,6 +6561,8 @@ export function CheckoutViewDaConta({
         erroRpc = erro;
       }
 
+      if (!montadoRef.current || contaRef.current !== contaQueCancelou) return;
+
       const { data, error: erroLeitura } = await aguardarComPrazo(
         Promise.resolve(
           supabase
@@ -6495,6 +6574,8 @@ export function CheckoutViewDaConta({
         PRAZO_DA_CONSULTA_DO_CHECKOUT_MS,
         () => erroDeConsultaSemResposta(),
       ).catch((erro: unknown) => ({ data: null, error: erro }));
+
+      if (!montadoRef.current || contaRef.current !== contaQueCancelou) return;
 
       const statusFinal = data?.status;
       if (erroLeitura || statusFinal !== "cancelled") {
@@ -6545,10 +6626,18 @@ export function CheckoutViewDaConta({
         return;
       }
 
+      // Solta a bandeira ANTES de navegar: `voltarAoCarrinhoComItensDoPedido`
+      // chama `onNavigate("cart")` ainda neste `try`, antes do `finally` e do
+      // `useLayoutEffect`. No App real, `handleNavigate("cart")` consulta
+      // `haEnvioDoCheckoutEmCurso()` sincronamente e barraria o próprio
+      // retorno ao carrinho se a bandeira ainda estivesse ligada.
+      marcarEnvioDoCheckout(false);
+      isCancelandoPedidoRef.current = false;
+      setIsCancelandoPedido(false);
       voltarAoCarrinhoComItensDoPedido();
     } finally {
       isCancelandoPedidoRef.current = false;
-      setIsCancelandoPedido(false);
+      if (montadoRef.current) setIsCancelandoPedido(false);
     }
   };
 

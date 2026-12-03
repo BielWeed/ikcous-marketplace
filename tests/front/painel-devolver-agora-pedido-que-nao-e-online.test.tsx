@@ -244,7 +244,7 @@ describe("'Já estornei' — a pergunta segue a forma de pagamento do pedido", (
     );
 
     expect(pergunta).toContain(
-      "Confirma que você JÁ devolveu R$ 100,00 para Cliente Teste no painel do Mercado Pago?",
+      "Confirma que você JÁ devolveu R$ 100,00 para Cliente Teste por fora do app?",
     );
     expect(pergunta).not.toContain("maquininha");
   });

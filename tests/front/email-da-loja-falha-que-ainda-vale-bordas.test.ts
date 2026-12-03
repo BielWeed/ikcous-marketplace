@@ -32,6 +32,7 @@ function status(extra: Partial<StatusDoEmail>): StatusDoEmail {
     origem: "painel",
     cofrePronto: true,
     registroIlegivel: false,
+    tetoComprovantesAtingido: false,
     falha: null,
     ...extra,
   };
