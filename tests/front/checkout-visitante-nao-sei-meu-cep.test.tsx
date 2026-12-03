@@ -384,6 +384,20 @@ describe("CheckoutView — 'Não sei meu CEP' junto do campo de CEP", () => {
     expect(links()).toHaveLength(0);
   });
 
+  it("CEP de 8 dígitos quando a busca falha por erro de rede: o link continua visível junto do campo", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new TypeError("Failed to fetch");
+      }),
+    );
+    await montar();
+    await digitar("guest-cep", "99999999");
+
+    expect(linkJuntoDoCampo("guest-cep")).not.toBeNull();
+    expect(links()).toHaveLength(1);
+  });
+
   it("limite — conta sem endereço digita o CEP inteiro: o link some; apagou um dígito, volta", async () => {
     conta.user = { id: "user-1", user_metadata: { name: "Cliente Teste" } };
     conta.profile = {

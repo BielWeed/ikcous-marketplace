@@ -140,10 +140,12 @@ const vivos = () => h.canais.filter((c) => c.vivo);
 
 let visibilidade: "visible" | "hidden" = "visible";
 
-function definirVisibilidade(estado: "visible" | "hidden") {
+async function definirVisibilidade(estado: "visible" | "hidden") {
   visibilidade = estado;
-  act(() => {
+  await act(async () => {
     document.dispatchEvent(new Event("visibilitychange"));
+    await Promise.resolve();
+    await Promise.resolve();
   });
 }
 
@@ -300,10 +302,10 @@ describe.each(casos)(
       act(() => vivos()[0].aoMudarOStatus?.("SUBSCRIBED"));
       expect(aoMudar).not.toHaveBeenCalled();
 
-      definirVisibilidade("hidden");
+      await definirVisibilidade("hidden");
       expect(vivos()).toHaveLength(0);
 
-      definirVisibilidade("visible");
+      await definirVisibilidade("visible");
       expect(vivos().map((c) => c.nome)).toEqual([caso.canalDoPainel]);
       expect(h.canais).toHaveLength(2);
 
@@ -320,19 +322,19 @@ describe.each(casos)(
       await montar({ independenteDaLideranca: true });
       expect(h.canais).toHaveLength(0);
 
-      definirVisibilidade("visible");
+      await definirVisibilidade("visible");
       expect(vivos()).toHaveLength(1);
 
-      definirVisibilidade("hidden");
+      await definirVisibilidade("hidden");
       expect(vivos()).toHaveLength(0);
     });
 
     it("desmontar com a aba escondida não deixa canal nem ouvinte de visibilidade", async () => {
       await montar({ independenteDaLideranca: true });
-      definirVisibilidade("hidden");
+      await definirVisibilidade("hidden");
 
       await act(async () => raiz.render(null));
-      definirVisibilidade("visible");
+      await definirVisibilidade("visible");
 
       expect(vivos()).toHaveLength(0);
       expect(h.canais).toHaveLength(1);

@@ -555,13 +555,33 @@ export const AdminReviewsView = memo(function AdminReviewsView({
     ],
   );
 
+  const onReviewEventRef = useRef<() => void>(() => {});
+  useLayoutEffect(() => {
+    onReviewEventRef.current = () => {
+      void loadReviews(page, true);
+    };
+  }, [loadReviews, page]);
+
   useEffect(() => {
     if (!active) return;
     loadReviews(page, false);
+  }, [
+    page,
+    ratingFilter,
+    searchQuery,
+    statusFilter,
+    active,
+    loadReviews,
+    refreshTrigger,
+  ]);
 
+  // Assinatura de tempo real separada da paginação/filtros (mesmo padrão de
+  // AdminQAView): mudar página, busca ou filtro não derruba nem reabre o canal.
+  useEffect(() => {
+    if (!active) return;
     const unsubscribe = subscribeToReviews(
       () => {
-        loadReviews(page, true);
+        onReviewEventRef.current();
       },
       undefined,
       // Tela do painel: assina o próprio canal mesmo numa aba seguidora.
@@ -571,16 +591,7 @@ export const AdminReviewsView = memo(function AdminReviewsView({
     return () => {
       unsubscribe();
     };
-  }, [
-    page,
-    ratingFilter,
-    searchQuery,
-    statusFilter,
-    active,
-    loadReviews,
-    refreshTrigger,
-    subscribeToReviews,
-  ]);
+  }, [active, subscribeToReviews]);
 
   useRevalidarAoVoltar(
     active && !isOffline,

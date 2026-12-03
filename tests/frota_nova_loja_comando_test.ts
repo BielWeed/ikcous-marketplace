@@ -3530,6 +3530,40 @@ Deno.test("definir-dono: NUNCA nos alvos legados (loja, sandbox e toda chave `le
   assertEquals(escritasDoDono(nova), 1);
 });
 
+Deno.test("definir-dono: legado sem banco SIM no caderninho (prova do cadastro) = NÃO sem chamadas ao banco legado", async () => {
+  const REF_QUALQUER = "refdeumprojetoaaaaaa";
+  const amb = await ambiente();
+  await conectar(amb);
+  await amb.deps.estado.gravar("legado-novo", {
+    versao: 1,
+    slug: "legado-novo",
+    passos: {
+      "criar-projeto": { veredito: "SIM", ref: REF_QUALQUER, org: ORG },
+    },
+  });
+  amb.deps.lojasBrutas = () => ({
+    lojas: {
+      ...structuredClone(LOJAS_BRUTAS.lojas),
+      "legado-novo": {
+        ref: REF_QUALQUER,
+        classe: "legado",
+        apelido: "Legado",
+        segredoDoToken: "SUPABASE_ACCESS_TOKEN",
+      },
+    },
+  });
+  const n = amb.api.chamadas.length;
+  const r = await executarPasso(
+    { passo: "definir-dono", slug: "legado-novo", aplicar: true },
+    amb.deps,
+  );
+  assertEquals(r.veredito, "NÃO", r.mensagem);
+  assertStringIncludes(r.mensagem, "nunca");
+  assertStringIncludes(r.mensagem, "legado");
+  assertEquals(amb.api.chamadas.length, n, "falou com o alvo legado");
+  assertEquals(escritasDoDono(amb), 0);
+});
+
 Deno.test("definir-dono: só em loja aberta pelo nova-loja (sem estado local = NÃO sem rede); lojas.json ilegível = INCERTO sem rede", async () => {
   const amb = await ambiente();
   const r = await executarPasso(pedido("definir-dono"), amb.deps);

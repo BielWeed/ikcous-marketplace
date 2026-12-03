@@ -85,6 +85,7 @@ import { textoCancelamentoDoPainel } from "@/lib/texto-cancelamento-do-painel";
 import { textoSemControlesDeDirecao } from "@/lib/texto-sem-controles-de-direcao";
 import { tipoDeEntregaDoPedido } from "@/lib/tipo-de-entrega-do-pedido";
 import { cn } from "@/lib/utils";
+import { DIAS_PARA_VENCER_PEDIDO_DE_CONTA } from "@/lib/vagas-de-visitante";
 import { linkWhatsappDoCliente } from "@/lib/whatsapp-do-cliente";
 import type { Order, OrderStatus, PaymentStatus } from "@/types";
 import {
@@ -590,9 +591,12 @@ function OrderHeader({
     order.canal,
     devolucaoConcluida,
   ).includes("precisa de atenção");
-  // lote-792: o pedido de visitante que ninguém aceitou em 72 h é cancelado
-  // pelo banco; sem o motivo, a lojista não sabia por que a venda sumiu.
+  // lote-792: o pedido que ninguém aceitou a tempo (visitante 72 h, conta
+  // 7 dias) é cancelado pelo banco; sem o motivo, a lojista não sabia por que
+  // a venda sumiu.
   const canceladoSozinho = useCanceladoSozinhoDoPedido(order);
+  const prazoDoCancelamentoSozinho =
+    order.userId == null ? "72 h" : `${DIAS_PARA_VENCER_PEDIDO_DE_CONTA} dias`;
 
   return (
     <header className="space-y-2">
@@ -657,7 +661,7 @@ function OrderHeader({
             <p className="text-sm font-medium text-red-400">Pedido cancelado</p>
             <p className="mt-0.5 text-xs text-zinc-400">
               {canceladoSozinho
-                ? "Cancelado sozinho: ninguém aceitou em 72 h."
+                ? `Cancelado sozinho: ninguém aceitou em ${prazoDoCancelamentoSozinho}.`
                 : "Este pedido foi cancelado e não pode prosseguir."}
             </p>
           </div>

@@ -1,5 +1,9 @@
 import { GRADE_DE_PRODUTOS_NO_COMPUTADOR } from "@/components/desktop/medidas";
 import { Button } from "@/components/ui/button";
+import {
+  FaixaDeCatalogoParcial,
+  TEXTO_DA_ORDEM_DE_CATALOGO_PARCIAL,
+} from "@/components/ui/custom/FaixaDeCatalogoParcial";
 import { ProductCard } from "@/components/ui/custom/ProductCard";
 import { Input } from "@/components/ui/input";
 import {
@@ -162,7 +166,17 @@ export const SearchView = React.memo(function SearchView({
   quantidadeInicial,
   aoMudarQuantidade,
 }: SearchViewProps) {
-  const { config, catalogoErro, loadingProducts, fetchProducts } = useStore();
+  const {
+    config,
+    catalogoErro,
+    catalogoParcial,
+    loadingProducts,
+    fetchProducts,
+  } = useStore();
+  // 1ª visita de loja grande (02/12/2026): `products` é só a 1ª página e o
+  // resto baixa ou falhou. A busca aceita a meia lista, como a Home.
+  const listaParcial = catalogoParcial === true;
+  const listaIncompleta = listaParcial && catalogoErro;
   const [tentandoBusca, setTentandoBusca] = useState(false);
   const tentarBusca = async () => {
     if (tentandoBusca) return;
@@ -171,6 +185,18 @@ export const SearchView = React.memo(function SearchView({
       await fetchProducts();
     } finally {
       setTentandoBusca(false);
+    }
+  };
+  // Toque na faixa de lista incompleta: não troca os resultados por
+  // "Carregando busca…" (diferente do "Tentar de novo" de tela sem resultado).
+  const [tentandoFaixa, setTentandoFaixa] = useState(false);
+  const tentarPelaFaixa = async () => {
+    if (tentandoFaixa) return;
+    setTentandoFaixa(true);
+    try {
+      await fetchProducts();
+    } finally {
+      setTentandoFaixa(false);
     }
   };
   // B3 do item 2 da fila (19/09): o selo "Frete Grátis" do card obedece ao
@@ -207,10 +233,18 @@ export const SearchView = React.memo(function SearchView({
       termoInicial: initialQuery,
     },
     {
-      carregando: loadingProducts || carregandoCategorias,
+      // Meia lista não prova que a categoria pedida não existe: segue
+      // "carregando" enquanto o catálogo não está inteiro.
+      carregando: loadingProducts || listaParcial || carregandoCategorias,
       categorias: categories,
     },
   );
+
+  // Com a meia lista na tela e ao menos um resultado, a busca mostra o que já
+  // chegou em vez de esperar o catálogo inteiro. Sem resultado na meia lista,
+  // segue "carregando": o termo pode estar numa página que não chegou.
+  const carregandoCatalogo =
+    loadingProducts && !(listaParcial && filteredProducts.length > 0);
 
   const { isFavorite, toggleFavorite } = useFavorites();
   const handleProductClick = useCallback(
@@ -637,7 +671,7 @@ export const SearchView = React.memo(function SearchView({
         {/* Região viva SEMPRE montada: só o texto muda, então o leitor de tela
             anuncia o "nada encontrado" sem tirar o foco do campo. */}
         <p role="status" className="sr-only">
-          {!(loadingProducts || tentandoBusca) &&
+          {!(carregandoCatalogo || tentandoBusca) &&
           !catalogoErro &&
           filteredProducts.length === 0
             ? produtosAVenda.length === 0
@@ -645,7 +679,24 @@ export const SearchView = React.memo(function SearchView({
               : "Nenhum resultado para essa busca."
             : ""}
         </p>
-        {loadingProducts || tentandoBusca ? (
+        {listaIncompleta && (
+          <FaixaDeCatalogoParcial
+            tentando={tentandoFaixa || loadingProducts}
+            onTentarDeNovo={() => {
+              void tentarPelaFaixa();
+            }}
+            className="mb-6"
+          />
+        )}
+        {listaParcial && (sort === "price_asc" || sort === "price_desc") && (
+          <p
+            data-testid="ordem-so-entre-os-carregados"
+            className="mb-4 text-xs text-zinc-500"
+          >
+            {TEXTO_DA_ORDEM_DE_CATALOGO_PARCIAL}
+          </p>
+        )}
+        {carregandoCatalogo || tentandoBusca ? (
           <p
             role="status"
             className={cn(
@@ -696,6 +747,7 @@ export const SearchView = React.memo(function SearchView({
                 <h2 className="text-xl font-black tracking-tighter">
                   Encontramos {totalResults}{" "}
                   {totalResults === 1 ? "resultado" : "resultados"}
+                  {listaParcial ? " até agora" : ""}
                 </h2>
               </div>
             </div>
