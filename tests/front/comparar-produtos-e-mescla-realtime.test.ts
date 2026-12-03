@@ -12,61 +12,66 @@ import {
 } from "@/lib/mescla-de-produtos";
 import type { Product, ProductVariant } from "@/types";
 
+const VARIACAO_COMPLETA: Required<ProductVariant> = {
+  id: "var-1",
+  productId: "prod-1",
+  sku: "SKU-VAR-1",
+  codigoBarras: "7890000000011",
+  name: "Tamanho",
+  value: "M",
+  stockIncrement: 5,
+  stock: 5,
+  priceOverride: 49.9,
+  active: true,
+  imageUrl: "https://cdn.example.com/var-1.webp",
+};
+
 function criarVariacao(
   overrides: Partial<ProductVariant> = {},
 ): ProductVariant {
   return {
-    id: "var-1",
-    productId: "prod-1",
-    sku: "SKU-VAR-1",
-    codigoBarras: "7890000000011",
-    name: "Tamanho",
-    value: "M",
-    stockIncrement: 5,
-    stock: 5,
-    priceOverride: 49.9,
-    active: true,
-    imageUrl: "https://cdn.example.com/var-1.webp",
+    ...VARIACAO_COMPLETA,
     ...overrides,
   };
 }
 
+const PRODUTO_COMPLETO: Required<Product> = {
+  id: "prod-1",
+  name: "Camiseta Básica",
+  description: "Algodão penteado",
+  price: 59.9,
+  costPrice: 25.0,
+  originalPrice: 79.9,
+  images: ["https://cdn.example.com/1.webp", "https://cdn.example.com/2.webp"],
+  category: "Roupas",
+  stock: 10,
+  estoqueDeBase: 5,
+  estoqueMinimo: 2,
+  sold: 14,
+  isActive: true,
+  isBestseller: false,
+  freeShipping: true,
+  createdAt: "2026-01-01T10:00:00.000Z",
+  updatedAt: "2026-01-02T10:00:00.000Z",
+  createdTime: 1767261600000,
+  rating: 4.8,
+  reviewCount: 12,
+  tags: ["verao", "algodao"],
+  variants: [VARIACAO_COMPLETA],
+  variantsUnavailable: false,
+  metaTitle: "Camiseta Básica | Loja",
+  metaDescription: "Descrição SEO",
+  sku: "SKU-PROD-1",
+  codigoBarras: "7890000000001",
+  weightKg: 0.25,
+  widthCm: 20,
+  heightCm: 5,
+  lengthCm: 30,
+};
+
 function criarProduto(overrides: Partial<Product> = {}): Product {
   return {
-    id: "prod-1",
-    name: "Camiseta Básica",
-    description: "Algodão penteado",
-    price: 59.9,
-    costPrice: 25.0,
-    originalPrice: 79.9,
-    images: [
-      "https://cdn.example.com/1.webp",
-      "https://cdn.example.com/2.webp",
-    ],
-    category: "Roupas",
-    stock: 10,
-    estoqueDeBase: 5,
-    estoqueMinimo: 2,
-    sold: 14,
-    isActive: true,
-    isBestseller: false,
-    freeShipping: true,
-    createdAt: "2026-01-01T10:00:00.000Z",
-    updatedAt: "2026-01-02T10:00:00.000Z",
-    createdTime: 1767261600000,
-    rating: 4.8,
-    reviewCount: 12,
-    tags: ["verao", "algodao"],
-    variants: [criarVariacao()],
-    variantsUnavailable: false,
-    metaTitle: "Camiseta Básica | Loja",
-    metaDescription: "Descrição SEO",
-    sku: "SKU-PROD-1",
-    codigoBarras: "7890000000001",
-    weightKg: 0.25,
-    widthCm: 20,
-    heightCm: 5,
-    lengthCm: 30,
+    ...PRODUTO_COMPLETO,
     ...overrides,
   };
 }
@@ -170,6 +175,19 @@ describe("produtoIgual e catalogoIgual — comparador puro sem JSON.stringify", 
         `deveria detectar diferença em ${campo}`,
       ).toBe(false);
     }
+
+    const chavesCobertas = new Set<string>();
+    for (const [, mudanca] of mutacoes) {
+      for (const chave of Object.keys(mudanca)) {
+        chavesCobertas.add(chave);
+      }
+    }
+    for (const chaveArray of ["images", "tags", "variants"] as const) {
+      chavesCobertas.add(chaveArray);
+    }
+    expect([...chavesCobertas].sort()).toEqual(
+      Object.keys(PRODUTO_COMPLETO).sort(),
+    );
   });
 
   it("detecta mudança em arrays images, tags e variants (tamanho, ordem, conteúdo e undefined vs [])", () => {
@@ -256,6 +274,16 @@ describe("produtoIgual e catalogoIgual — comparador puro sem JSON.stringify", 
         `deveria detectar diferença na variação (${campo})`,
       ).toBe(false);
     }
+
+    const chavesVarianteCobertas = new Set<string>();
+    for (const [, mudanca] of mutacoesVar) {
+      for (const chave of Object.keys(mudanca)) {
+        chavesVarianteCobertas.add(chave);
+      }
+    }
+    expect([...chavesVarianteCobertas].sort()).toEqual(
+      Object.keys(VARIACAO_COMPLETA).sort(),
+    );
   });
 
   it("trata NaN, undefined, null e 0 corretamente via Object.is", () => {
