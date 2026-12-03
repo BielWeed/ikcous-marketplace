@@ -544,10 +544,14 @@ export function useAnalytics() {
         if (chamadaFicouAtrasada()) {
           // Descartada pela LIMPEZA (nenhuma consulta nova saiu depois dela) e
           // sem dado em cache: ninguém mais leria, `stats` seguiria nulo e os
-          // efeitos que dependem dele não rodariam de novo. Lê UMA vez.
+          // efeitos que dependem dele não rodariam de novo. Lê UMA vez — mas
+          // só na MESMA geração de sessão admin (um `clearAnalyticsCache()`
+          // disparado por mutação em voo pós-logout não pode reabrir a busca
+          // com a closure antiga `isAdmin === true`).
           if (
             !releituraAposLimpeza &&
             !cachedStats &&
+            geracaoAdmin === lerGeracaoDosCachesDeAdmin() &&
             ultimaChamadaExecutiva === ultimaChamadaExecutivaNaLimpeza
           ) {
             return await buscarResumo(forceRefresh, true);

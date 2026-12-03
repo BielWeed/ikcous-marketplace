@@ -83,9 +83,24 @@ async function cargoFoiRevogado(): Promise<boolean> {
 type EstadoDoPortao = "verificando" | "liberado" | "negado" | "falhou";
 
 export function AdminAreaGate({ fallback, ...props }: AdminAreaGateProps) {
-  const { onNavigate } = props;
+  const {
+    onNavigate,
+    setIsAdminDirty,
+    setPublicacaoDeProdutoEmAndamento,
+    setRascunhoDePedidoPendente,
+  } = props;
   const [estado, setEstado] = React.useState<EstadoDoPortao>("verificando");
   const [tentativa, setTentativa] = React.useState(0);
+  // Mantém referência atualizada dos setters sem re-disparar o efeito de
+  // expulsão caso o pai passe callbacks novos entre renders.
+  const limparTravasDeSaidaRef = React.useRef(() => {});
+  React.useLayoutEffect(() => {
+    limparTravasDeSaidaRef.current = () => {
+      setIsAdminDirty(false);
+      setPublicacaoDeProdutoEmAndamento?.(false);
+      setRascunhoDePedidoPendente?.(false);
+    };
+  });
 
   React.useEffect(() => {
     let vivo = true;
@@ -162,9 +177,10 @@ export function AdminAreaGate({ fallback, ...props }: AdminAreaGateProps) {
     if (estado !== "negado") return;
     // Navegação do próprio app, não `window.location.href`: sem recarregar a
     // página, o aviso tem tempo de aparecer e nada em andamento é perdido.
-    // Bypass do `isAdminDirty`: o painel já foi desmontado e o ex-admin não
-    // pode ficar preso no diálogo "Alterações Não Salvas".
+    // Limpa travas de formulário sujo ANTES da navegação com bypass para que
+    // `App.tsx` não fique com `isAdminDirty === true` preso na vitrine.
     toast.error("Acesso restrito a administradores.");
+    limparTravasDeSaidaRef.current();
     onNavigate("home", undefined, true);
   }, [estado, onNavigate]);
 
@@ -180,7 +196,10 @@ export function AdminAreaGate({ fallback, ...props }: AdminAreaGateProps) {
     return (
       <TelaDeVerificacaoFalhou
         onTentarDeNovo={() => setTentativa((t) => t + 1)}
-        onVoltar={() => onNavigate("home", undefined, true)}
+        onVoltar={() => {
+          limparTravasDeSaidaRef.current();
+          onNavigate("home", undefined, true);
+        }}
       />
     );
   }

@@ -48,10 +48,29 @@ const soltar = () => new Promise((resolve) => setTimeout(resolve, 0));
 describe("AdminAreaGate — revogação limpa caches admin/cofre e navega com bypass (L19a)", () => {
   let raiz: Root;
   let hospedeiro: HTMLDivElement;
+  let ordem: string[];
   const onNavigate = vi.fn();
+  const setIsAdminDirty = vi.fn();
+  const setPublicacaoDeProdutoEmAndamento = vi.fn();
+  const setRascunhoDePedidoPendente = vi.fn();
 
   beforeEach(() => {
     vi.clearAllMocks();
+    ordem = [];
+    setIsAdminDirty.mockImplementation((v: boolean) => {
+      ordem.push(`dirty:${v}`);
+    });
+    setPublicacaoDeProdutoEmAndamento.mockImplementation((v: boolean) => {
+      ordem.push(`publicacao:${v}`);
+    });
+    setRascunhoDePedidoPendente.mockImplementation((v: boolean) => {
+      ordem.push(`rascunho:${v}`);
+    });
+    onNavigate.mockImplementation(
+      (view: string, _id?: string, bypass?: boolean) => {
+        ordem.push(`navigate:${view}:${bypass}`);
+      },
+    );
     h.isAdminResp = { data: true, error: null };
     h.rlsAdminAtual.mockReset().mockResolvedValue({ data: true, error: null });
     hospedeiro = document.createElement("div");
@@ -73,7 +92,9 @@ describe("AdminAreaGate — revogação limpa caches admin/cofre e navega com by
           currentView={"admin-dashboard" as never}
           onNavigate={onNavigate}
           selectedProductId={null}
-          setIsAdminDirty={vi.fn()}
+          setIsAdminDirty={setIsAdminDirty}
+          setPublicacaoDeProdutoEmAndamento={setPublicacaoDeProdutoEmAndamento}
+          setRascunhoDePedidoPendente={setRascunhoDePedidoPendente}
           setBackOverride={vi.fn()}
           handleAdminUserDetailBack={vi.fn()}
           backOverride={null}
@@ -102,7 +123,19 @@ describe("AdminAreaGate — revogação limpa caches admin/cofre e navega com by
     });
   }
 
-  it("revogação na volta à aba chama limparCachesDeAdmin(), esquecerCofreDeQuemSaiu(true) e onNavigate('home', undefined, true)", async () => {
+  function esperarTravasLimpasAntesDeNavegar() {
+    expect(setIsAdminDirty).toHaveBeenCalledWith(false);
+    expect(setPublicacaoDeProdutoEmAndamento).toHaveBeenCalledWith(false);
+    expect(setRascunhoDePedidoPendente).toHaveBeenCalledWith(false);
+    expect(ordem).toEqual([
+      "dirty:false",
+      "publicacao:false",
+      "rascunho:false",
+      "navigate:home:true",
+    ]);
+  }
+
+  it("revogação na volta à aba chama limparCachesDeAdmin(), esquecerCofreDeQuemSaiu(true), limpa travas dirty e navega com bypass", async () => {
     await abrirPortao();
     expect(hospedeiro.textContent).toContain("PAINEL ABERTO");
     expect(h.limparCachesDeAdmin).not.toHaveBeenCalled();
@@ -114,33 +147,36 @@ describe("AdminAreaGate — revogação limpa caches admin/cofre e navega com by
     expect(h.limparCachesDeAdmin).toHaveBeenCalledTimes(1);
     expect(h.esquecerCofreDeQuemSaiu).toHaveBeenCalledExactlyOnceWith(true);
     expect(onNavigate).toHaveBeenCalledWith("home", undefined, true);
+    esperarTravasLimpasAntesDeNavegar();
     expect(h.toastError).toHaveBeenCalledWith(
       "Acesso restrito a administradores.",
     );
     expect(hospedeiro.textContent).not.toContain("PAINEL ABERTO");
   });
 
-  it("revogação no boot (is_admin=true, rls_admin_atual=false) limpa caches, esquece cofre de lojista e navega com bypass", async () => {
+  it("revogação no boot (is_admin=true, rls_admin_atual=false) limpa caches, esquece cofre de lojista, limpa travas e navega com bypass", async () => {
     h.rlsAdminAtual.mockResolvedValueOnce({ data: false, error: null });
     await abrirPortao();
 
     expect(h.limparCachesDeAdmin).toHaveBeenCalledTimes(1);
     expect(h.esquecerCofreDeQuemSaiu).toHaveBeenCalledExactlyOnceWith(true);
     expect(onNavigate).toHaveBeenCalledWith("home", undefined, true);
+    esperarTravasLimpasAntesDeNavegar();
     expect(hospedeiro.textContent).not.toContain("PAINEL ABERTO");
   });
 
-  it("negação inicial sem revogação (is_admin=false) limpa caches admin mas NÃO apaga catálogo público do cofre", async () => {
+  it("negação inicial sem revogação (is_admin=false) limpa caches admin e travas, mas NÃO apaga catálogo público do cofre", async () => {
     h.isAdminResp = { data: false, error: null };
     await abrirPortao();
 
     expect(h.limparCachesDeAdmin).toHaveBeenCalledTimes(1);
     expect(h.esquecerCofreDeQuemSaiu).not.toHaveBeenCalled();
     expect(onNavigate).toHaveBeenCalledWith("home", undefined, true);
+    esperarTravasLimpasAntesDeNavegar();
     expect(hospedeiro.textContent).not.toContain("PAINEL ABERTO");
   });
 
-  it("controle: erro de rede na volta à aba mantém painel aberto e não limpa caches nem cofre", async () => {
+  it("controle: erro de rede na volta à aba mantém painel aberto e não limpa caches, cofre nem travas", async () => {
     await abrirPortao();
     h.rlsAdminAtual.mockResolvedValueOnce({
       data: null,
@@ -150,11 +186,12 @@ describe("AdminAreaGate — revogação limpa caches admin/cofre e navega com by
 
     expect(h.limparCachesDeAdmin).not.toHaveBeenCalled();
     expect(h.esquecerCofreDeQuemSaiu).not.toHaveBeenCalled();
+    expect(setIsAdminDirty).not.toHaveBeenCalled();
     expect(onNavigate).not.toHaveBeenCalled();
     expect(hospedeiro.textContent).toContain("PAINEL ABERTO");
   });
 
-  it("Voltar à loja na tela de falha chama onNavigate('home', undefined, true) sem limpar cofre nem acusar acesso restrito", async () => {
+  it("Voltar à loja na tela de falha limpa travas antes de chamar onNavigate('home', undefined, true) sem limpar cofre nem acusar acesso restrito", async () => {
     h.isAdminResp = { data: null, error: { message: "network error" } };
     await abrirPortao();
 
@@ -168,6 +205,7 @@ describe("AdminAreaGate — revogação limpa caches admin/cofre e navega com by
     });
 
     expect(onNavigate).toHaveBeenCalledExactlyOnceWith("home", undefined, true);
+    esperarTravasLimpasAntesDeNavegar();
     expect(h.esquecerCofreDeQuemSaiu).not.toHaveBeenCalled();
     expect(h.toastError).not.toHaveBeenCalled();
   });

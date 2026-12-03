@@ -9,6 +9,8 @@ const h = vi.hoisted(() => ({
   rpcOrders: vi.fn(),
   rpcProducts: vi.fn(),
   rpcGeneric: vi.fn(),
+  fromMutation: vi.fn(),
+  toastError: vi.fn(),
 }));
 
 vi.mock("@/hooks/useAuth", () => ({
@@ -32,7 +34,7 @@ vi.mock("@/contexts/StoreContext", () => ({
 vi.mock("sonner", () => ({
   toast: {
     success: vi.fn(),
-    error: vi.fn(),
+    error: (...args: unknown[]) => h.toastError(...args),
     warning: vi.fn(),
     info: vi.fn(),
     loading: vi.fn(),
@@ -65,20 +67,40 @@ vi.mock("@/lib/supabase", () => {
         const p = h.rpcGeneric(nome, args);
         return Object.assign(p, { abortSignal: () => p });
       },
-      from: () => {
+      from: (tabela: string) => {
+        let operacao: "select" | "insert" | "update" = "select";
         const alvo: Record<string, unknown> = {
           select: () => alvo,
+          insert: () => {
+            operacao = "insert";
+            return alvo;
+          },
+          update: () => {
+            operacao = "update";
+            return alvo;
+          },
           eq: () => alvo,
+          is: () => alvo,
           order: () => alvo,
           range: () => alvo,
           limit: () => alvo,
           in: () => alvo,
+          single: () => alvo,
+          maybeSingle: () => alvo,
           abortSignal: () => alvo,
         };
         // biome-ignore lint/suspicious/noThenProperty: mock de consulta precisa ser awaitable
         Object.defineProperty(alvo, "then", {
-          value: (res: (v: unknown) => unknown) =>
-            Promise.resolve({ data: [], error: null, count: 0 }).then(res),
+          value: (
+            res: (v: unknown) => unknown,
+            rej?: (r: unknown) => unknown,
+          ) => {
+            const promessa =
+              operacao === "select"
+                ? Promise.resolve({ data: [], error: null, count: 0 })
+                : Promise.resolve(h.fromMutation(tabela, operacao));
+            return promessa.then(res, rej);
+          },
         });
         return alvo;
       },
@@ -131,6 +153,16 @@ const PRODUTO_DB = {
   product_variants: [],
 };
 
+const PRODUTO_NOVO_DB = {
+  id: "prod-novo-1",
+  nome: "Tenis Restrito",
+  preco_venda: 300,
+  custo: 110,
+  estoque: 6,
+  ativo: true,
+  product_variants: [],
+};
+
 describe("useOrders + useProducts — isolamento de caches admin e costPrice na saída (L19a)", () => {
   let raizes: Root[] = [];
   let hospedeiros: HTMLDivElement[] = [];
@@ -140,7 +172,11 @@ describe("useOrders + useProducts — isolamento de caches admin e costPrice na 
     h.userId = "admin-A";
     limparCachesDeAdmin();
     vi.clearAllMocks();
-    h.rpcGeneric.mockResolvedValue({ data: null, error: null });
+    h.rpcOrders.mockReset();
+    h.rpcProducts.mockReset();
+    h.fromMutation.mockReset();
+    h.toastError.mockReset();
+    h.rpcGeneric.mockReset().mockResolvedValue({ data: null, error: null });
     vi.spyOn(console, "error").mockImplementation(() => {});
     vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(false);
     raizes = [];
@@ -211,7 +247,6 @@ describe("useOrders + useProducts — isolamento de caches admin e costPrice na 
     expect(ordersA().orders.map((o) => o.id)).toEqual(["ped-admin-1"]);
     expect(ordersA().totalOrders).toBe(17);
 
-    // Sem limpar, nova instância herdaria o cache SWR; após limparCachesDeAdmin, nasce vazia.
     limparCachesDeAdmin();
     const ordersB = await montarOrders();
     expect(ordersB().orders).toEqual([]);
@@ -316,5 +351,168 @@ describe("useOrders + useProducts — isolamento de caches admin e costPrice na 
 
     const prodsB = await montarProducts();
     expect(prodsB().products).toEqual([]);
+  });
+
+  it("useProducts: rollback de deleteProduct em voo após limparCachesDeAdmin NÃO ressuscita cachedAdminProducts com costPrice", async () => {
+    h.rpcProducts.mockResolvedValueOnce({
+      data: { data: [PRODUTO_DB], total_count: 1 },
+      error: null,
+    });
+    const prodsA = await montarProducts();
+    await act(async () => {
+      await prodsA().loadProducts(0, 10);
+    });
+    expect(prodsA().products[0]?.costPrice).toBe(75.5);
+
+    let resolverDelete!: (v: unknown) => void;
+    h.fromMutation.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolverDelete = resolve;
+        }),
+    );
+
+    let promDelete!: Promise<boolean | undefined>;
+    await act(async () => {
+      promDelete = prodsA().deleteProduct("prod-admin-1");
+    });
+
+    // Logout durante a exclusão em voo.
+    limparCachesDeAdmin();
+
+    // A exclusão falha depois do logout: rollback NÃO pode ressuscitar originalCache.
+    await act(async () => {
+      resolverDelete({ data: null, error: { message: "falha de rede" } });
+      await promDelete;
+    });
+
+    const prodsB = await montarProducts();
+    expect(prodsB().products).toEqual([]);
+    expect(prodsA().products).toEqual([]);
+  });
+
+  it("useProducts: rollback de updateProductsStatus em voo após limparCachesDeAdmin NÃO ressuscita cachedAdminProducts", async () => {
+    h.rpcProducts.mockResolvedValueOnce({
+      data: { data: [PRODUTO_DB], total_count: 1 },
+      error: null,
+    });
+    const prodsA = await montarProducts();
+    await act(async () => {
+      await prodsA().loadProducts(0, 10);
+    });
+
+    let resolverStatus!: (v: unknown) => void;
+    h.fromMutation.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolverStatus = resolve;
+        }),
+    );
+
+    let promStatus!: Promise<boolean>;
+    await act(async () => {
+      promStatus = prodsA().updateProductsStatus(["prod-admin-1"], true);
+    });
+
+    limparCachesDeAdmin();
+
+    await act(async () => {
+      resolverStatus({ data: null, error: { message: "erro 500" } });
+      await promStatus;
+    });
+
+    const prodsB = await montarProducts();
+    expect(prodsB().products).toEqual([]);
+  });
+
+  it("useProducts: sucesso de addProduct em voo após limparCachesDeAdmin NÃO repovoa cachedAdminProducts com costPrice", async () => {
+    let resolverInsert!: (v: unknown) => void;
+    h.fromMutation.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolverInsert = resolve;
+        }),
+    );
+
+    const prodsA = await montarProducts();
+    let promAdd!: Promise<unknown>;
+    await act(async () => {
+      promAdd = prodsA().addProduct({
+        name: "Tenis Restrito",
+        description: "desc",
+        price: 300,
+        costPrice: 110,
+        stock: 6,
+        category: "Calcados",
+        images: ["https://exemplo.invalid/foto.jpg"],
+        isActive: true,
+        isBestseller: false,
+        freeShipping: false,
+        variants: [],
+      });
+    });
+
+    limparCachesDeAdmin();
+
+    await act(async () => {
+      resolverInsert({ data: PRODUTO_NOVO_DB, error: null });
+      await promAdd;
+    });
+
+    const prodsB = await montarProducts();
+    expect(prodsB().products).toEqual([]);
+    expect(prodsA().products).toEqual([]);
+  });
+
+  it("useProducts: loadProductsSemCusto em voo após limparCachesDeAdmin retorna null e não dispara toast de erro", async () => {
+    let resolverSemCusto!: (v: unknown) => void;
+    h.rpcProducts.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolverSemCusto = resolve;
+        }),
+    );
+
+    const prodsA = await montarProducts();
+    let prom!: Promise<unknown>;
+    await act(async () => {
+      prom = prodsA().loadProductsSemCusto();
+    });
+
+    limparCachesDeAdmin();
+
+    let res: unknown = "nao-chamou";
+    await act(async () => {
+      resolverSemCusto({ data: null, error: { message: "erro pos-logout" } });
+      res = await prom;
+    });
+
+    expect(res).toBeNull();
+    expect(h.toastError).not.toHaveBeenCalled();
+
+    // Também descarta se resolver com dados após limparCachesDeAdmin()
+    let resolverComDados!: (v: unknown) => void;
+    h.rpcProducts.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolverComDados = resolve;
+        }),
+    );
+    await act(async () => {
+      prom = prodsA().loadProductsSemCusto();
+    });
+    limparCachesDeAdmin();
+    await act(async () => {
+      resolverComDados({
+        data: {
+          data: [{ ...PRODUTO_DB, custo: null, ativo: true }],
+          total_count: 1,
+        },
+        error: null,
+      });
+      res = await prom;
+    });
+    expect(res).toBeNull();
+    expect(h.toastError).not.toHaveBeenCalled();
   });
 });

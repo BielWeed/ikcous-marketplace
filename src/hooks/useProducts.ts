@@ -1890,6 +1890,7 @@ export function useProducts({
       abortControllerRef.current = new AbortController();
       const signal = abortControllerRef.current.signal;
       const loadId = ++lastLoadId.current;
+      const geracaoAdmin = lerGeracaoDosCachesDeAdmin();
       const TAMANHO_DA_PAGINA = 200;
       const LIMITE_DE_PAGINAS = 50;
       const VARREDURAS_MAXIMAS = 3;
@@ -1928,6 +1929,7 @@ export function useProducts({
               PRAZO_DA_CONSULTA_DO_PAINEL_MS,
               () => erroDeConsultaSemResposta(),
             );
+            if (geracaoAdmin !== lerGeracaoDosCachesDeAdmin()) return null;
             if (error) throw error;
             if (loadId !== lastLoadId.current) return null;
             if (!data || !Array.isArray(data.data)) {
@@ -1955,6 +1957,7 @@ export function useProducts({
           }
           estavel = !mudou;
         }
+        if (geracaoAdmin !== lerGeracaoDosCachesDeAdmin()) return null;
         if (!estavel)
           throw new Error("catálogo mudou durante a leitura, tente de novo");
         if (!terminou)
@@ -1964,7 +1967,8 @@ export function useProducts({
         if (
           err?.name === "AbortError" ||
           err?.message === "Fetch is aborted" ||
-          err?.message?.includes("aborted")
+          err?.message?.includes("aborted") ||
+          geracaoAdmin !== lerGeracaoDosCachesDeAdmin()
         ) {
           return null;
         }
@@ -2034,6 +2038,7 @@ export function useProducts({
       if (encerrado) return;
       const timer = setTimeout(() => {
         timersPendentes.delete(timer);
+        const geracaoAdmin = lerGeracaoDosCachesDeAdmin();
         const sync = syncOfflineUpdates(userId, silenciosa, () =>
           agendarPassada(true),
         );
@@ -2043,7 +2048,10 @@ export function useProducts({
           if (synced) {
             const versoes = new Map(versoesAposSincronizar);
             versoesAposSincronizar.clear();
-            if (versoes.size > 0) {
+            if (
+              versoes.size > 0 &&
+              geracaoAdmin === lerGeracaoDosCachesDeAdmin()
+            ) {
               const comVersao = (lista: Product[]) =>
                 lista.map((p) => {
                   const nova = versoes.get(p.id);
@@ -2105,6 +2113,7 @@ export function useProducts({
         toast.error("Permissão negada");
         return;
       }
+      const geracaoAdmin = lerGeracaoDosCachesDeAdmin();
       try {
         // TruthGate: modo `create` exige nome, preço e estoque presentes —
         // num patch a ausência significa "não mexe", na criação significa
@@ -2346,12 +2355,16 @@ export function useProducts({
           }
 
           versaoDaLista++;
-          if (!recuperado) {
-            cachedAdminProducts = [newProduct, ...(cachedAdminProducts || [])];
-            cachedAdminProductsTotal += 1;
+          if (!recuperado && geracaoAdmin === lerGeracaoDosCachesDeAdmin()) {
+            if (cachedAdminProducts) {
+              cachedAdminProducts = [newProduct, ...cachedAdminProducts];
+              cachedAdminProductsTotal += 1;
+            }
             setLocalProducts((prev) => [newProduct, ...prev]);
           }
-          clearAnalyticsCache();
+          if (geracaoAdmin === lerGeracaoDosCachesDeAdmin()) {
+            clearAnalyticsCache();
+          }
           // O produto JÁ está criado: reler o catálogo não pode segurar o
           // botão nem, se falhar, virar "não consegui cadastrar".
           await esperarOQueSobraDepoisDeGravar(() => refreshContext());
@@ -2392,6 +2405,7 @@ export function useProducts({
         toast.error("Permissão negada");
         return;
       }
+      const geracaoAdmin = lerGeracaoDosCachesDeAdmin();
 
       if (typeof navigator !== "undefined" && !navigator.onLine) {
         if (semFilaOffline) {
@@ -2504,11 +2518,16 @@ export function useProducts({
           });
           localStorage.setItem(chaveDaFila, JSON.stringify(cleanQueue));
 
-          if (optimisticProduct) {
+          if (
+            optimisticProduct &&
+            geracaoAdmin === lerGeracaoDosCachesDeAdmin()
+          ) {
             versaoDaLista++;
-            cachedAdminProducts = (cachedAdminProducts || []).map((p) =>
-              p.id === id ? optimisticProduct : p,
-            );
+            cachedAdminProducts = cachedAdminProducts
+              ? cachedAdminProducts.map((p) =>
+                  p.id === id ? optimisticProduct : p,
+                )
+              : null;
             setLocalProducts((prev) =>
               prev.map((p) => (p.id === id ? optimisticProduct : p)),
             );
@@ -2624,13 +2643,17 @@ export function useProducts({
           const updatedProduct = mapProductFromDB(data);
 
           versaoDaLista++;
-          cachedAdminProducts = (cachedAdminProducts || []).map((p) =>
-            p.id === id ? updatedProduct : p,
-          );
-          setLocalProducts((prev) =>
-            prev.map((p) => (p.id === id ? updatedProduct : p)),
-          );
-          clearAnalyticsCache();
+          if (geracaoAdmin === lerGeracaoDosCachesDeAdmin()) {
+            cachedAdminProducts = cachedAdminProducts
+              ? cachedAdminProducts.map((p) =>
+                  p.id === id ? updatedProduct : p,
+                )
+              : null;
+            setLocalProducts((prev) =>
+              prev.map((p) => (p.id === id ? updatedProduct : p)),
+            );
+            clearAnalyticsCache();
+          }
           // A gravação JÁ deu certo: copiar para o backup a foto removida (uma
           // de cada vez) e reler o catálogo não seguram o botão além do prazo.
           await esperarOQueSobraDepoisDeGravar(async () => {
@@ -2679,6 +2702,7 @@ export function useProducts({
         toast.error("Permissão negada");
         return;
       }
+      const geracaoAdmin = lerGeracaoDosCachesDeAdmin();
 
       let gradeGravada = false;
       try {
@@ -2803,13 +2827,15 @@ export function useProducts({
         if (!produto)
           throw new Error("Produto não encontrado após salvar a grade.");
         versaoDaLista++;
-        cachedAdminProducts = (cachedAdminProducts || []).map((p) =>
-          p.id === id ? produto : p,
-        );
-        setLocalProducts((prev) =>
-          prev.map((p) => (p.id === id ? produto : p)),
-        );
-        clearAnalyticsCache();
+        if (geracaoAdmin === lerGeracaoDosCachesDeAdmin()) {
+          cachedAdminProducts = cachedAdminProducts
+            ? cachedAdminProducts.map((p) => (p.id === id ? produto : p))
+            : null;
+          setLocalProducts((prev) =>
+            prev.map((p) => (p.id === id ? produto : p)),
+          );
+          clearAnalyticsCache();
+        }
         await esperarOQueSobraDepoisDeGravar(async () => {
           await copiasDeBackup;
           await refreshContext();
@@ -2927,6 +2953,7 @@ export function useProducts({
         toast.error("Permissão negada");
         return;
       }
+      const geracaoAdmin = lerGeracaoDosCachesDeAdmin();
       const originalProducts = [...localProducts];
       const originalCache = cachedAdminProducts
         ? [...cachedAdminProducts]
@@ -2935,11 +2962,13 @@ export function useProducts({
       const listasNaPartida = listasRecebidasRef.current;
 
       versaoDaLista++;
-      cachedAdminProducts = (cachedAdminProducts || []).filter(
-        (p) => p.id !== id,
-      );
+      cachedAdminProducts = cachedAdminProducts
+        ? cachedAdminProducts.filter((p) => p.id !== id)
+        : null;
       const cacheSemOProduto = cachedAdminProducts;
-      cachedAdminProductsTotal = Math.max(0, cachedAdminProductsTotal - 1);
+      if (cachedAdminProducts !== null) {
+        cachedAdminProductsTotal = Math.max(0, cachedAdminProductsTotal - 1);
+      }
       setLocalProducts((prev) => prev.filter((p) => p.id !== id));
 
       try {
@@ -2980,7 +3009,9 @@ export function useProducts({
         }
 
         versaoDaLista++;
-        clearAnalyticsCache();
+        if (geracaoAdmin === lerGeracaoDosCachesDeAdmin()) {
+          clearAnalyticsCache();
+        }
         await refreshContext();
         toast.success("Produto removido");
 
@@ -3000,13 +3031,19 @@ export function useProducts({
         // Enquanto a exclusão esperava, uma leitura pode ter trazido outra
         // lista (a lojista trocou de categoria): ela é a verdade da tela e o
         // retrato de antes não a pisa. A cópia sem filtro só é devolvida se
-        // ninguém a trocou nesse intervalo.
+        // ninguém a trocou nesse intervalo e a sessão admin ainda é a mesma.
+        const mesmaSessao = geracaoAdmin === lerGeracaoDosCachesDeAdmin();
         const outraListaChegou = listasRecebidasRef.current !== listasNaPartida;
-        if (!outraListaChegou || cachedAdminProducts === cacheSemOProduto) {
+        if (
+          mesmaSessao &&
+          (!outraListaChegou || cachedAdminProducts === cacheSemOProduto)
+        ) {
           cachedAdminProducts = originalCache;
           cachedAdminProductsTotal = originalTotal;
         }
-        if (!outraListaChegou) setLocalProducts(originalProducts);
+        if (mesmaSessao && !outraListaChegou) {
+          setLocalProducts(originalProducts);
+        }
         if (ehConsultaSemResposta(err)) {
           toast.error(err.message, {
             duration: DURACAO_DO_AVISO_SEM_RESPOSTA_MS,
@@ -3031,6 +3068,7 @@ export function useProducts({
         toast.error("Permissão negada");
         return false;
       }
+      const geracaoAdmin = lerGeracaoDosCachesDeAdmin();
       const originalProducts = [...localProducts];
       const originalCache = cachedAdminProducts
         ? [...cachedAdminProducts]
@@ -3038,13 +3076,15 @@ export function useProducts({
       const originalTotal = cachedAdminProductsTotal;
 
       versaoDaLista++;
-      cachedAdminProducts = (cachedAdminProducts || []).filter(
-        (p) => !ids.includes(p.id),
-      );
-      cachedAdminProductsTotal = Math.max(
-        0,
-        cachedAdminProductsTotal - ids.length,
-      );
+      cachedAdminProducts = cachedAdminProducts
+        ? cachedAdminProducts.filter((p) => !ids.includes(p.id))
+        : null;
+      if (cachedAdminProducts !== null) {
+        cachedAdminProductsTotal = Math.max(
+          0,
+          cachedAdminProductsTotal - ids.length,
+        );
+      }
       setLocalProducts((prev) => prev.filter((p) => !ids.includes(p.id)));
 
       // Os que o banco JÁ excluiu: se o lote falhar no meio, eles não voltam
@@ -3094,13 +3134,15 @@ export function useProducts({
         return true;
       } catch (err) {
         console.error("Error deleting products:", err);
-        const aindaExiste = (p: { id: string }) => !excluidos.includes(p.id);
-        cachedAdminProducts = originalCache?.filter(aindaExiste) ?? null;
-        cachedAdminProductsTotal = Math.max(
-          0,
-          originalTotal - excluidos.length,
-        );
-        setLocalProducts(originalProducts.filter(aindaExiste));
+        if (geracaoAdmin === lerGeracaoDosCachesDeAdmin()) {
+          const aindaExiste = (p: { id: string }) => !excluidos.includes(p.id);
+          cachedAdminProducts = originalCache?.filter(aindaExiste) ?? null;
+          cachedAdminProductsTotal = Math.max(
+            0,
+            originalTotal - excluidos.length,
+          );
+          setLocalProducts(originalProducts.filter(aindaExiste));
+        }
         toast.error(
           err instanceof RecusaDoCadastroDeProduto
             ? err.message
@@ -3119,20 +3161,23 @@ export function useProducts({
         toast.error("Permissão negada");
         return false;
       }
+      const geracaoAdmin = lerGeracaoDosCachesDeAdmin();
       const originalProducts = [...localProducts];
       const originalCache = cachedAdminProducts
         ? [...cachedAdminProducts]
         : null;
 
       versaoDaLista++;
-      cachedAdminProducts = (cachedAdminProducts || []).map((p) => {
-        if (ids.includes(p.id)) {
-          const updated = Object.assign({}, p);
-          updated.isActive = isActive;
-          return updated;
-        }
-        return p;
-      });
+      cachedAdminProducts = cachedAdminProducts
+        ? cachedAdminProducts.map((p) => {
+            if (ids.includes(p.id)) {
+              const updated = Object.assign({}, p);
+              updated.isActive = isActive;
+              return updated;
+            }
+            return p;
+          })
+        : null;
       setLocalProducts((prev) =>
         prev.map((p) => {
           if (ids.includes(p.id)) {
@@ -3168,8 +3213,10 @@ export function useProducts({
         return true;
       } catch (err) {
         console.error("Error updating products status:", err);
-        cachedAdminProducts = originalCache;
-        setLocalProducts(originalProducts);
+        if (geracaoAdmin === lerGeracaoDosCachesDeAdmin()) {
+          cachedAdminProducts = originalCache;
+          setLocalProducts(originalProducts);
+        }
         toast.error(
           err instanceof RecusaDoCadastroDeProduto
             ? err.message
@@ -3186,15 +3233,18 @@ export function useProducts({
     async (id: string, currentStatus: boolean) => {
       if (statusEmGravacao.current.has(id)) return false;
       statusEmGravacao.current.add(id);
+      const geracaoAdmin = lerGeracaoDosCachesDeAdmin();
       versaoDaLista++;
-      cachedAdminProducts = (cachedAdminProducts || []).map((p) => {
-        if (p.id === id) {
-          const updated = Object.assign({}, p);
-          updated.isActive = !currentStatus;
-          return updated;
-        }
-        return p;
-      });
+      cachedAdminProducts = cachedAdminProducts
+        ? cachedAdminProducts.map((p) => {
+            if (p.id === id) {
+              const updated = Object.assign({}, p);
+              updated.isActive = !currentStatus;
+              return updated;
+            }
+            return p;
+          })
+        : null;
       setLocalProducts((prev) =>
         prev.map((p) => {
           if (p.id === id) {
@@ -3207,15 +3257,17 @@ export function useProducts({
       );
       try {
         const result = await updateProduct(id, { isActive: !currentStatus });
-        if (!result) {
-          cachedAdminProducts = (cachedAdminProducts || []).map((p) => {
-            if (p.id === id) {
-              const updated = Object.assign({}, p);
-              updated.isActive = currentStatus;
-              return updated;
-            }
-            return p;
-          });
+        if (!result && geracaoAdmin === lerGeracaoDosCachesDeAdmin()) {
+          cachedAdminProducts = cachedAdminProducts
+            ? cachedAdminProducts.map((p) => {
+                if (p.id === id) {
+                  const updated = Object.assign({}, p);
+                  updated.isActive = currentStatus;
+                  return updated;
+                }
+                return p;
+              })
+            : null;
           setLocalProducts((prev) =>
             prev.map((p) => {
               if (p.id === id) {
@@ -3229,24 +3281,28 @@ export function useProducts({
         }
         return result;
       } catch (err) {
-        cachedAdminProducts = (cachedAdminProducts || []).map((p) => {
-          if (p.id === id) {
-            const updated = Object.assign({}, p);
-            updated.isActive = currentStatus;
-            return updated;
-          }
-          return p;
-        });
-        setLocalProducts((prev) =>
-          prev.map((p) => {
-            if (p.id === id) {
-              const updated = Object.assign({}, p);
-              updated.isActive = currentStatus;
-              return updated;
-            }
-            return p;
-          }),
-        );
+        if (geracaoAdmin === lerGeracaoDosCachesDeAdmin()) {
+          cachedAdminProducts = cachedAdminProducts
+            ? cachedAdminProducts.map((p) => {
+                if (p.id === id) {
+                  const updated = Object.assign({}, p);
+                  updated.isActive = currentStatus;
+                  return updated;
+                }
+                return p;
+              })
+            : null;
+          setLocalProducts((prev) =>
+            prev.map((p) => {
+              if (p.id === id) {
+                const updated = Object.assign({}, p);
+                updated.isActive = currentStatus;
+                return updated;
+              }
+              return p;
+            }),
+          );
+        }
         throw err;
       } finally {
         statusEmGravacao.current.delete(id);

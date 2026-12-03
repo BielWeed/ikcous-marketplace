@@ -7,6 +7,7 @@ const h = vi.hoisted(() => ({
   isAdmin: true,
   rpc: vi.fn(),
   getSession: vi.fn(),
+  initVault: vi.fn(),
   getById: vi.fn(),
   put: vi.fn(),
   deleteById: vi.fn(),
@@ -29,12 +30,7 @@ vi.mock("@/lib/supabase", () => ({
 
 vi.mock("@/lib/dataVault", () => ({
   DataVault: {
-    init: async () => ({
-      getById: h.getById,
-      put: h.put,
-      deleteById: h.deleteById,
-      clear: h.clear,
-    }),
+    init: () => h.initVault(),
   },
 }));
 
@@ -106,6 +102,12 @@ describe("useAnalytics — isolamento de sessão, DataVault e não-admin (L19a)"
     h.getSession.mockReset().mockResolvedValue({
       data: { session: { user: { id: "admin-A" } } },
     });
+    h.initVault.mockReset().mockImplementation(async () => ({
+      getById: h.getById,
+      put: h.put,
+      deleteById: h.deleteById,
+      clear: h.clear,
+    }));
     h.getById.mockReset().mockResolvedValue(null);
     h.put.mockReset().mockResolvedValue(undefined);
     h.deleteById.mockReset().mockResolvedValue(undefined);
@@ -366,5 +368,64 @@ describe("useAnalytics — isolamento de sessão, DataVault e não-admin (L19a)"
     });
 
     expect(h.put).not.toHaveBeenCalled();
+
+    // 4) RPC resolve ANTES da saída, mas DataVault.init() só resolve DEPOIS de
+    //    limparCachesDeAdmin(): a guarda dentro do `.then` do vault.put descarta.
+    const vaultAtrasado = criarPendente<{
+      getById: typeof h.getById;
+      put: typeof h.put;
+      deleteById: typeof h.deleteById;
+      clear: typeof h.clear;
+    }>();
+    h.rpc.mockResolvedValueOnce({ data: RESUMO_A, error: null });
+    h.initVault.mockReturnValueOnce(vaultAtrasado.promessa);
+
+    await act(async () => {
+      await analytics.fetchExecutiveSummary(true);
+    });
+    expect(h.put).not.toHaveBeenCalled();
+
+    limparCachesDeAdmin();
+
+    await act(async () => {
+      vaultAtrasado.resolver({
+        getById: h.getById,
+        put: h.put,
+        deleteById: h.deleteById,
+        clear: h.clear,
+      });
+      await soltar();
+    });
+    expect(h.put).not.toHaveBeenCalled();
+  });
+
+  it("clearAnalyticsCache disparado por mutação em voo pós-logout NÃO aciona releitura com closure antiga", async () => {
+    await renderizar();
+    const consultaEmVoo = criarPendente<{ data: unknown; error: null }>();
+    h.rpc
+      .mockReturnValueOnce(consultaEmVoo.promessa)
+      .mockResolvedValueOnce({ data: RESUMO_A, error: null });
+
+    let chamada!: Promise<unknown>;
+    await act(async () => {
+      chamada = analytics.fetchExecutiveSummary(false);
+      await soltar();
+    });
+    expect(h.rpc).toHaveBeenCalledTimes(1);
+
+    // Logout seguido de clearAnalyticsCache() (ex.: mutação em voo de A) iguala
+    // `ultimaChamadaExecutiva === ultimaChamadaExecutivaNaLimpeza`, mas
+    // `geracaoAdmin` já avançou: NÃO pode disparar releitura automática.
+    limparCachesDeAdmin();
+    clearAnalyticsCache();
+
+    await act(async () => {
+      consultaEmVoo.resolver({ data: RESUMO_A, error: null });
+      await chamada;
+      await soltar();
+    });
+
+    expect(h.rpc).toHaveBeenCalledTimes(1);
+    expect(analytics.stats).toBeNull();
   });
 });
