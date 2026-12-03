@@ -443,6 +443,7 @@ describe("useOrders + useProducts — isolamento de caches admin e costPrice na 
         price: 300,
         costPrice: 110,
         stock: 6,
+        sold: 0,
         category: "Calcados",
         images: ["https://exemplo.invalid/foto.jpg"],
         isActive: true,

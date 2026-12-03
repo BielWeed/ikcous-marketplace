@@ -8,8 +8,8 @@
 import { AVISO_PIX_SEM_SESSAO } from "@/components/checkout/PagamentoOnline";
 import { esquecerRecusaDoPagamentoPeloApp } from "@/lib/pagamento-pelo-app-na-sessao";
 import { PRAZO_DA_CONSULTA_DO_CHECKOUT_MS } from "@/lib/prazo-da-requisicao";
-import type { CheckoutViewProps } from "@/views/customer/CheckoutView";
-import { type ComponentType, act } from "react";
+import type { CheckoutView } from "@/views/customer/CheckoutView";
+import { type ComponentProps, type ComponentType, act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import {
   afterEach,
@@ -240,6 +240,8 @@ vi.mock("@/lib/supabase", () => ({
 
 // @ts-expect-error flag interna do React, como nos testes vizinhos.
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+type CheckoutViewProps = ComponentProps<typeof CheckoutView>;
 
 let CheckoutViewComponente: ComponentType<CheckoutViewProps>;
 

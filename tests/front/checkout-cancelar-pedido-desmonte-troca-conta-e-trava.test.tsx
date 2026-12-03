@@ -9,8 +9,8 @@ import {
   haEnvioDoCheckoutEmCurso,
   marcarEnvioDoCheckout,
 } from "@/lib/envio-do-checkout-em-curso";
-import type { CheckoutViewProps } from "@/views/customer/CheckoutView";
-import { type ComponentType, act } from "react";
+import type { CheckoutView } from "@/views/customer/CheckoutView";
+import { type ComponentProps, type ComponentType, act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import {
   afterEach,
@@ -167,6 +167,8 @@ vi.mock("@/components/checkout/PagamentoOnline", () => ({
 
 // @ts-expect-error flag interna do React, como nos testes vizinhos.
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+type CheckoutViewProps = ComponentProps<typeof CheckoutView>;
 
 let CheckoutViewComponente: ComponentType<CheckoutViewProps>;
 let CheckoutViewDaContaComponente: ComponentType<CheckoutViewProps>;
