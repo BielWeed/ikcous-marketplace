@@ -2273,7 +2273,7 @@ negam ao agente `vercel deploy/promote/rollback/alias` e `supabase db push`.)
 
    **Banco da loja fora do ar (`BANCO_INDISPONIVEL`).** O porteiro responde a pagina inicial com
    HTTP 503 e `x-ikcous-porteiro: banco-indisponivel` (com `x-ikcous-caderneta: hit`, ou `reserva`
-   quando a caderneta central tambem falhou — nesse caso tambem entra `CADERNETA_NA_RESERVA`, sem
+   quando a caderneta central tambem falhou — nesse caso tambem entra `CADERNETA_NA_RESERVA` —, sem
    `x-ikcous-estado`/`x-ikcous-ref` e sem ref no HTML) quando conhece a loja mas o banco Supabase
    DELA nao respondeu: projeto pausado pelo Supabase ou incidente. A conferencia da frota chama isso
    de `BANCO_INDISPONIVEL`, nunca de `LOJA_TROCADA`. So essa combinacao exata conta: um 503 sem esse
@@ -2363,14 +2363,18 @@ condições globais são verdadeiras ao mesmo tempo (`quarentenaPodePular`):
 1. **`politica.json` › `quarentena.ativa === true`**, com `tetoDeLojas` e `tetoPercentual` válidos.
 2. **Exigência de backend vazia (`exigencia.vazia === true`):** a release é **só de front** (nada
    mudou no banco nem nas edge functions em relação à `baseDaFrota`, o único SHA de 40 caracteres
-   servido por todas as lojas ativas sondadas). O cálculo lê o git entre a base e o `--sha`:
+   servido por todas as lojas ativas sondadas). O cálculo lê `supabase/migrations/`,
+   `supabase/functions/` e `supabase/config.toml` do git na `base` e no `--sha`; quanto a
+   `migrationsForaDaRelease` (`politica.json`) e `funcoesNaoPublicadas` (`canais-de-backend.json`),
+   os da `base` são lidos do git e os do `--sha` vêm do checkout local (que coincide com `--sha` na
+   worktree limpa exigida nos passos 1 e 2):
    - **Migrations:** mesmas versões exigidas em `supabase/migrations/` (descontando
-     `migrationsForaDaRelease` da `politica.json` de cada SHA), sem migration nova, removida,
+     `migrationsForaDaRelease` da `politica.json` de cada lado), sem migration nova, removida,
      renomeada, duplicada ou com conteúdo alterado. Arquivos fora do padrão
      `<13 ou 14 dígitos>_*.sql` (como `rollback-manual-*`) e versões em `migrationsForaDaRelease`
      não geram exigência.
    - **Edge functions:** mesma lista de functions publicáveis (descontando `funcoesNaoPublicadas` de
-     `canais-de-backend.json` de cada SHA e `_shared`), mesmo pacote de arquivos por function
+     `canais-de-backend.json` de cada lado e `_shared`), mesmo pacote de arquivos por function
      (`index.ts` e tudo o que ele importa por caminho relativo em `supabase/functions/`, de forma
      transitiva, inclusive `_shared/`) e mesmo `verify_jwt` em `supabase/config.toml`. Mudanças só
      em arquivos que nenhuma function importa (por exemplo, arquivos de teste `*_test.ts`) não
@@ -2379,9 +2383,10 @@ condições globais são verdadeiras ao mesmo tempo (`quarentenaPodePular`):
      SHAs, se nenhuma loja ativa for sondada, ou se qualquer leitura de `supabase/config.toml`,
      `politica.json`, `canais-de-backend.json`, migrations ou functions falhar, `exigencia.vazia`
      vira `false` e nada é pulado.
-3. **Lojas protegidas provadas:** `politica.json` › `lojasQueNuncaDormem` tem ao menos um `ref`
-   válido (hoje IKCOUS e Savy) e `canais-de-backend.json` › `canais` tem **exatamente 1** canal com
-   `canario: true` (hoje IKCOUS), sem nenhum campo `canario` fora de booleano.
+3. **Lojas protegidas provadas:** `politica.json` › `lojasQueNuncaDormem` tem **ao menos um item e
+   todos com `ref` válido de 20 letras** (hoje IKCOUS e Savy; um único item torto desliga o pulo) e
+   `canais-de-backend.json` › `canais` tem **exatamente 1** canal com `canario: true` e `ref` válido
+   de 20 letras (hoje IKCOUS), sem nenhum campo `canario` fora de booleano.
 
 **Por que ela continua como está:** com `exigencia.vazia === true`, o site novo não pede nenhuma
 tabela, coluna, função SQL, edge function nem mudança de `verify_jwt` que a loja já não tenha na
@@ -2399,7 +2404,9 @@ nada altera `frota_lojas.estado` sozinho.
      - `functions não listadas` (`listarFuncoes` falhou);
      - `download falhou` ao baixar o pacote de uma function.
    - Não pode haver nenhuma migration faltando conhecida no ledger, nenhum lote de prova pedindo
-     ação, nem function ausente, com `verify_jwt` diferente ou com conteúdo divergente.
+     ação, nem function classificada como `NAO_PRONTA` (por exemplo, `verify_jwt` diferente ou
+     `(download vazio)`). Function ausente ou com código divergente que a release não mudou cai em
+     `DERIVA_ANTIGA`, não bloqueia a release e não impede pular se houver falha de leitura junto.
 2. **Loja assinante comum com banco fora do ar (`503 banco-indisponivel`) antes do promote:**
    - Além das três condições globais acima (`quarentenaPodePular`), o endereço em `bancoFora` só é
      pulado quando **todas** estas sete verificações passam:
@@ -2450,7 +2457,7 @@ teto = max(tetoDeLojas, ceil(tetoPercentual% × totalAtivasParaTeto))
 | Release altera qualquer migration exigida, arquivo importado de function publicável ou `verify_jwt` (`exigencia.vazia === false`) | **BLOQUEIA** (saída 1) | Regra "banco antes do site": site novo não sobe sobre loja cuja prontidão não foi provada quando o backend mudou. |
 | Lojas ativas servem SHAs diferentes, alguma serve 2+ SHAs, nenhuma loja ativa foi sondada ou leitura da base no git falha | **BLOQUEIA** (saída 1) | `baseUnicaDaFrota` vira `null` → `exigencia.vazia` é `false`. |
 | Qualquer problema na **IKCOUS**, na **Savy** ou no **canário** (falha de leitura, banco fora, adormecida, ausente do inventário) | **BLOQUEIA** (saída 1) | Lojas protegidas nunca são puladas. Em `bancoFora`, basta uma protegida não estar ativa para impedir o pulo de qualquer loja comum em `bancoFora`. |
-| Loja comum tem **falta conhecida** (migration faltando no ledger, lote de prova pedindo ação, function ausente, `verify_jwt` ou código diferente) — mesmo somada a falha de leitura | **BLOQUEIA** (saída 1) | Só falha pura de leitura pode ser pulada; falta conhecida nunca vira aviso. |
+| Loja comum tem **falta conhecida** (migration faltando no ledger, lote de prova pedindo ação, ou function classificada como `NAO_PRONTA` — por exemplo `verify_jwt` diferente ou `(download vazio)`) — mesmo somada a falha de leitura | **BLOQUEIA** (saída 1) | Só falha pura de leitura pode ser pulada; falta conhecida nunca vira aviso. (Function ausente ou com código diferente que a release não mudou cai em `DERIVA_ANTIGA` e não bloqueia.) |
 | Loja assinante sem canal em `canais-de-backend.json` | **BLOQUEIA** (saída 1) | Canal de backend não cadastrado. |
 | Loja comum com **domínio próprio** (ex.: `.com.br`) ou endereço que não casa univocamente com `enderecoDeReserva` em `bancoFora` | **BLOQUEIA** (saída 1) | Falha fechada por desenho atual: o 503 não traz `ref` e o portão só aceita match unívoco por `enderecoDeReserva`. |
 | Endereço em `bancoFora` servindo SHA diferente da `baseDaFrota`, com outro achado além de `BANCO_INDISPONIVEL` (ex.: `CADERNETA_NA_RESERVA`, `LOJA_TROCADA`), ou cujo `ref` já respondeu em outro domínio | **BLOQUEIA** (saída 1) | Falha fechada: base, identidade ou isolamento não provados. |
@@ -2499,8 +2506,13 @@ Quando a reserva estiver configurada (`globalConfigId` preenchido):
   segredo; `[]` quando nenhuma loja foi pulada).
 - **Códigos de saída com lojas puladas:**
   - **Ensaio (sem `--promover`):** sai **0** (`## 4. PRONTO — nenhum alvo bloqueia`) quando não há
-    outro bloqueio nem recusa no passo 4b, mesmo com lojas em `puladas`. (O `avaliarEnsaio` do job
-    também lê saída `0` sem bloqueios e com avisos como ensaio verde.)
+    outro bloqueio nem recusa no passo 4b, mesmo com lojas em `puladas`. No orquestrador do PC
+    (`orquestrar-release.mjs`), o `avaliarEnsaio` aceita saída `0` sem bloqueios e com avisos como
+    ensaio verde **somente** quando todas as lojas do inventário continuam presentes em `lojas`
+    (caso de falha de leitura) ou em `lojasForaDoAr`: se alguma loja do inventário foi pulada por
+    `bancoFora`, ela fica fora dessas duas listas e o `avaliarEnsaio` reprova (`verde: false`). Já
+    no job `frota.yml`, quem monta o ensaio é `montarEnsaioDoJob` (`ensaio-do-job.mjs`), que marca
+    lojas em `bancoFora` como `FORA_DO_ENSAIO` em `lojasForaDoAr` (contando no teto do job).
   - **`--promover` apenas com lojas puladas por falha de leitura** (e conferência pós-promote `OK`
     em todos os endereços): sai **0** (publicado e conferido); a loja segue listada em
     `## Lojas puladas nesta versão` e em `puladas` no `--json`.
