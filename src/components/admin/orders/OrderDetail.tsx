@@ -1303,6 +1303,7 @@ function OrderItemsCard({
 
 interface OrderFinanceCardProps {
   order: Order;
+  active?: boolean;
   /** Prova de devolução concluída (ver `OrderHeaderProps.devolucaoConcluida`). */
   devolucaoConcluida: boolean;
   leituraDeDevolucoes: ReturnType<typeof useDevolucoesDoPedidoAdmin>;
@@ -1320,6 +1321,7 @@ interface OrderFinanceCardProps {
 // para o bloco "Itens".
 function OrderFinanceCard({
   order,
+  active = true,
   devolucaoConcluida,
   leituraDeDevolucoes,
   onRegistrarPagamento,
@@ -1331,8 +1333,9 @@ function OrderFinanceCard({
   // está anulando ou digitou é amarrado ao ID do pedido, nunca a um booleano:
   //  - `anuladoId` segura o aviso de sucesso mesmo depois que o pedido muda
   //    para cancelado (a regra do botão passa a dizer não e o aviso sumiria);
-  //  - `anulandoId` segura a peça no ar enquanto a chamada está em voo (o
-  //    tempo real pode trazer o pedido cancelado antes da resposta);
+  //  - `anulandoIds` segura cada pedido no ar enquanto a chamada está em voo
+  //    (o tempo real pode trazer o pedido cancelado antes da resposta, e trocar
+  //    para B e concluir B não pode destravar A);
   //  - `key={order.id}` na peça zera a pergunta aberta e o motivo digitado.
   const { anular } = useAnularVendaDoBalcao();
   const dia = useDiaDeSaoPaulo(order.canal === "presencial");
@@ -1340,7 +1343,9 @@ function OrderFinanceCard({
   const podeAnular = podeAnularVendaDoBalcao(order, hoje);
   const prazoEncerrado = anulacaoDoBalcaoPassouDoDia(order, hoje);
   const [anuladoId, setAnuladoId] = useState<string | null>(null);
-  const [anulandoId, setAnulandoId] = useState<string | null>(null);
+  const [anulandoIds, setAnulandoIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   // Trocou de pedido: o aviso de A não volta quando se reabre A (A já está
   // cancelada; a peça, remontada, ofereceria anular de novo). Ajuste de estado
   // durante a renderização, o padrão documentado do React para isto.
@@ -1351,13 +1356,13 @@ function OrderFinanceCard({
   }
   const anularEstePedido = async (motivo: string) => {
     const id = order.id;
-    setAnulandoId(id);
+    setAnulandoIds((atual) => adicionarId(atual, id));
     try {
       const resultado = await anular(id, motivo);
       setAnuladoId(id);
       return resultado;
     } finally {
-      setAnulandoId((prev) => (prev === id ? null : prev));
+      setAnulandoIds((atual) => removerId(atual, id));
     }
   };
   // T3 (lote B, 12/09) — a frase-situação do dinheiro responde "esse pedido
@@ -1476,9 +1481,10 @@ function OrderFinanceCard({
               <DesfazerRecebimento
                 key={order.id}
                 order={order}
+                active={active}
                 leituraDeDevolucoes={leituraDeDevolucoes}
                 aoDesfazer={() => onRegistrarPagamento(order.id, false)}
-                disabled={registrandoPagamento || anulandoId === order.id}
+                disabled={registrandoPagamento || anulandoIds.has(order.id)}
                 className="h-11 shrink-0 rounded-xl border border-solid border-admin-border bg-white/5 px-4 text-sm font-medium text-zinc-300 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-50"
               />
             </>
@@ -1507,7 +1513,7 @@ function OrderFinanceCard({
       )}
 
       {(anuladoId === order.id ||
-        anulandoId === order.id ||
+        anulandoIds.has(order.id) ||
         podeAnular ||
         prazoEncerrado) && (
         <div
@@ -1520,12 +1526,14 @@ function OrderFinanceCard({
           {/* Some ao anular (e durante a chamada): o hook não atualiza o
               pedido local, e com o tempo real atrasado "anule hoje" ficaria
               ao lado de "Venda anulada". */}
-          {podeAnular && anuladoId !== order.id && anulandoId !== order.id && (
-            <p className="mb-3 text-xs leading-relaxed text-zinc-400">
-              Venda do balcão não se cancela: se foi engano, anule hoje — o
-              estoque volta e o Financeiro desconta.
-            </p>
-          )}
+          {podeAnular &&
+            anuladoId !== order.id &&
+            !anulandoIds.has(order.id) && (
+              <p className="mb-3 text-xs leading-relaxed text-zinc-400">
+                Venda do balcão não se cancela: se foi engano, anule hoje — o
+                estoque volta e o Financeiro desconta.
+              </p>
+            )}
           <AnularVendaDoBalcao
             key={order.id}
             total={order.total}
@@ -1925,6 +1933,8 @@ export const OrderDetail = memo(function OrderDetail({
   // componente tem que morar AQUI, não só dentro do card.
   const orderIdAtualRef = useRef(order.id);
   orderIdAtualRef.current = order.id;
+  const activeRef = useRef(active);
+  activeRef.current = active;
   // Cada salvamento ganha um número; trocar de pedido invalida os
   // que estavam no ar (ir de A para B e voltar a A não revive a resposta).
   const salvamentoNotasRef = useRef(0);
@@ -2048,8 +2058,10 @@ export const OrderDetail = memo(function OrderDetail({
     motivo: "naoPago" | "foraDoFluxo" | "recebimento";
   } | null>(null);
 
-  useVoltarFechaAFolha(active && pendingAdvance !== null, () =>
-    setPendingAdvance(null),
+  useVoltarFechaAFolha(
+    active && pendingAdvance !== null,
+    () => setPendingAdvance(null),
+    true,
   );
   useEffect(() => {
     if (active) return;
@@ -2629,7 +2641,13 @@ export const OrderDetail = memo(function OrderDetail({
     }
     const pedidoId = order.id;
     const ok = await copiarParaClipboard(displayAddress);
-    if (!montadoRef.current || orderIdAtualRef.current !== pedidoId) return;
+    if (
+      !montadoRef.current ||
+      !activeRef.current ||
+      orderIdAtualRef.current !== pedidoId
+    ) {
+      return;
+    }
     if (!ok) {
       toast.error("Não foi possível copiar.");
       return;
@@ -2648,7 +2666,13 @@ export const OrderDetail = memo(function OrderDetail({
   const handleCopyTracking = async () => {
     const pedidoId = order.id;
     const ok = await copiarParaClipboard(localTrackingCode);
-    if (!montadoRef.current || orderIdAtualRef.current !== pedidoId) return;
+    if (
+      !montadoRef.current ||
+      !activeRef.current ||
+      orderIdAtualRef.current !== pedidoId
+    ) {
+      return;
+    }
     if (!ok) {
       toast.error("Não foi possível copiar.");
       return;
@@ -3176,6 +3200,7 @@ export const OrderDetail = memo(function OrderDetail({
 
         <OrderFinanceCard
           order={order}
+          active={active}
           devolucaoConcluida={devolucaoConcluida}
           leituraDeDevolucoes={leituraDeDevolucoes}
           onRegistrarPagamento={

@@ -81,6 +81,7 @@ import { toast } from "sonner";
 
 interface AdminOrderCardProps {
   readonly order: Order;
+  readonly active?: boolean;
   readonly viewMode: "detailed" | "compact";
   readonly onSelect: (order: Order) => void;
   readonly onWhatsApp: (order: Order) => void;
@@ -130,6 +131,7 @@ const ETAPAS: readonly OrderStatus[] = [
 /** Menu e confirmações são apresentação: as escritas continuam nos callbacks da tela. */
 export const AdminOrderCard = memo(function AdminOrderCard({
   order,
+  active = true,
   viewMode,
   onSelect,
   onWhatsApp,
@@ -644,6 +646,7 @@ export const AdminOrderCard = memo(function AdminOrderCard({
           <DesfazerRecebimento
             key={order.id}
             order={order}
+            active={active}
             aoDesfazer={() => void desfazerRecebimento()}
             disabled={bloqueado}
             className={SECUNDARIO}

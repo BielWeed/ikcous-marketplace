@@ -43,6 +43,7 @@ import { AvisoFalhaNaLeituraDasDevolucoes } from "./DevolucaoDoPedidoAdminCard";
 
 interface PropsDoDesfazerRecebimento {
   readonly order: Order;
+  readonly active?: boolean;
   readonly leituraDeDevolucoes?: ReturnType<typeof useDevolucoesDoPedidoAdmin>;
   readonly aoDesfazer: () => void;
   readonly disabled?: boolean;
@@ -54,6 +55,7 @@ const MOTIVO_DEVOLUCAO =
 
 export function DesfazerRecebimento({
   order,
+  active = true,
   leituraDeDevolucoes,
   aoDesfazer,
   disabled,
@@ -63,6 +65,7 @@ export function DesfazerRecebimento({
     readonly instante: number;
     readonly pulso: number;
   } | null>(null);
+  const [ativoAnterior, setAtivoAnterior] = useState(active);
   const aberto = abertura !== null;
   const gatilhoRef = useRef<HTMLButtonElement>(null);
   const agoraDoPainel = useAgoraDoPainel();
@@ -90,7 +93,26 @@ export function DesfazerRecebimento({
         status !== "cancelada" &&
         status !== "reprovada",
     );
-  useVoltarFechaAFolha(aberto && !(!naLista && devolucaoImpeditiva), fechar);
+  useVoltarFechaAFolha(
+    active && aberto && !(!naLista && devolucaoImpeditiva),
+    fechar,
+    true,
+  );
+  // Ao sair da aba (`active` muda de true para false) ou ao surgir devolução
+  // impeditiva na ficha, zera `abertura` para o diálogo não ficar preso nem
+  // reabrir sozinho quando a aba/leitura voltar. A transição (em vez de travar
+  // `!active` desde a montagem) espelha `OrderDetail`/`AdminOrdersView` e
+  // preserva os testes que montam a lista com `active={false}`.
+  const deveFecharNaTransicao = ativoAnterior !== active && !active;
+  if (ativoAnterior !== active) {
+    setAtivoAnterior(active);
+  }
+  if (
+    (deveFecharNaTransicao || (!naLista && devolucaoImpeditiva)) &&
+    abertura !== null
+  ) {
+    setAbertura(null);
+  }
   if (!naLista && devolucaoImpeditiva) {
     return <p className="text-xs text-zinc-400">{MOTIVO_DEVOLUCAO}</p>;
   }

@@ -3501,6 +3501,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
                     <AdminOrderCard
                       key={order.id}
                       order={order}
+                      active={active !== false}
                       onStatusChange={handleStatusChange}
                       onReceberAntesDeAvancar={registrarPagamentoRecebido}
                       consultarCaixa={consultarSituacaoDoCaixa}
@@ -3525,6 +3526,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
                     <AdminOrderCard
                       key={order.id}
                       order={order}
+                      active={active !== false}
                       onStatusChange={handleStatusChange}
                       onReceberAntesDeAvancar={registrarPagamentoRecebido}
                       consultarCaixa={consultarSituacaoDoCaixa}

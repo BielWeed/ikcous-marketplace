@@ -13,6 +13,7 @@
 //      OrderDetail (`pendingAdvance`), restauração de foco e limpeza em `!active`;
 //   5. Limpeza de timers de cópia em OrderDetail e timer de scroll em
 //      AdminOrdersView.
+import { consumirVoltarDaFolhaAntesDaGuarda } from "@/hooks/useVoltarFechaAFolha";
 import type { Order } from "@/types";
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
@@ -1029,6 +1030,115 @@ describe("BUG 2 — travas por orderId em OrderDetail e OrderFinanceCard", () =>
     });
     expect(botao(hospedeiro, "Desfazer")?.disabled).toBe(false);
   });
+
+  it("OrderFinanceCard: anulação de A em voo mantém Desfazer de A travado mesmo após B iniciar e terminar anulação", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-20T15:00:00.000Z"));
+    const { OrderDetail } = await import(
+      "@/components/admin/orders/OrderDetail"
+    );
+    const vendaA = criarPedido({
+      id: "balcao-set-a",
+      canal: "presencial",
+      status: "delivered",
+      paymentMethod: "cash",
+      paymentStatus: "recebido_na_entrega",
+      createdAt: "2026-11-20T14:00:00.000Z",
+      pagamentoRecebidoEm: "2026-11-20T14:00:00.000Z",
+    });
+    const vendaB = criarPedido({
+      id: "balcao-set-b",
+      canal: "presencial",
+      status: "delivered",
+      paymentMethod: "cash",
+      paymentStatus: "recebido_na_entrega",
+      createdAt: "2026-11-20T14:10:00.000Z",
+      pagamentoRecebidoEm: "2026-11-20T14:10:00.000Z",
+    });
+
+    const vooA = pendente<{ data: unknown; error: unknown }>();
+    const vooB = pendente<{ data: unknown; error: unknown }>();
+    rpcMock.mockImplementation(
+      (nome: string, params?: { p_order_id?: string }) => {
+        if (nome === "devolucoes_do_pedido") {
+          return Promise.resolve({ data: [], error: null });
+        }
+        if (nome === "anular_venda_presencial") {
+          return params?.p_order_id === vendaA.id
+            ? vooA.promessa
+            : vooB.promessa;
+        }
+        return Promise.resolve({ data: null, error: null });
+      },
+    );
+
+    const renderizar = async (order: Order) => {
+      await act(async () => {
+        raiz.render(
+          <OrderDetail
+            order={order}
+            active={true}
+            onStatusChange={vi.fn()}
+            onRegistrarPagamento={vi.fn().mockResolvedValue({})}
+          />,
+        );
+      });
+      await assentar();
+    };
+
+    const iniciarAnulacao = async () => {
+      await clicar(botao(hospedeiro, "Anular venda"));
+      const textarea =
+        hospedeiro.querySelector<HTMLTextAreaElement>("textarea");
+      expect(textarea).toBeTruthy();
+      const setter = Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        "value",
+      )?.set;
+      await act(async () => {
+        setter?.call(textarea, "Erro no lançamento");
+        textarea!.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await clicar(botao(hospedeiro, "Confirmar anulação"));
+    };
+
+    // 1. Inicia anulação de A (fica em voo)
+    await renderizar(vendaA);
+    await iniciarAnulacao();
+    expect(botao(hospedeiro, "Desfazer")?.disabled).toBe(true);
+
+    // 2. Troca para B, inicia E termina anulação de B enquanto A segue em voo
+    await renderizar(vendaB);
+    await iniciarAnulacao();
+    await act(async () => {
+      vooB.resolver({
+        data: { order_id: vendaB.id, ja_anulada: false },
+        error: null,
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(botao(hospedeiro, "Desfazer")?.disabled).toBe(false);
+
+    // 3. Volta para A enquanto A AINDA está em voo -> Desfazer de A segue travado
+    //    e o texto "Venda do balcão não se cancela..." continua oculto
+    await renderizar(vendaA);
+    expect(botao(hospedeiro, "Desfazer")?.disabled).toBe(true);
+    expect(hospedeiro.textContent).not.toContain(
+      "Venda do balcão não se cancela",
+    );
+
+    // 4. Encerra A -> Desfazer de A libera
+    await act(async () => {
+      vooA.resolver({
+        data: { order_id: vendaA.id, ja_anulada: false },
+        error: null,
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(botao(hospedeiro, "Desfazer")?.disabled).toBe(false);
+  });
 });
 
 describe("BUG 3 e BUG 4 — aviso de 72 h, Voltar do aparelho e foco em DesfazerRecebimento e OrderDetail", () => {
@@ -1321,6 +1431,336 @@ describe("BUG 3 e BUG 4 — aviso de 72 h, Voltar do aparelho e foco em Desfazer
     await renderizar(true);
     expect(document.querySelector('[role="alertdialog"]')).toBeNull();
   });
+
+  it("DesfazerRecebimento: transição ao vivo < 72 h -> >= 72 h com diálogo aberto atualiza o aviso via pulso de useAgoraDoPainel", async () => {
+    vi.useFakeTimers();
+    // 71 h 59 min 30 s após a criação -> ainda abaixo de 72 h ao abrir
+    vi.setSystemTime(new Date("2026-11-20T11:59:30.000Z"));
+    const { DesfazerRecebimento } = await import(
+      "@/components/admin/orders/DesfazerRecebimento"
+    );
+    const pedido = criarPedido({
+      id: "ped-visitante-pulso-72h",
+      userId: undefined,
+      canal: "online",
+      status: "pending",
+      paymentMethod: "cash",
+      paymentStatus: "recebido_na_entrega",
+      createdAt: "2026-11-17T12:00:00.000Z",
+      pagamentoRecebidoEm: "2026-11-17T12:30:00.000Z",
+    });
+
+    await act(async () => {
+      raiz.render(
+        <DesfazerRecebimento
+          order={pedido}
+          leituraDeDevolucoes={{
+            devolucoes: [],
+            carregando: false,
+            erro: false,
+            conferindoReembolsoManual: false,
+            recarregar: vi.fn(),
+          }}
+          aoDesfazer={vi.fn()}
+          className="h-11"
+        />,
+      );
+    });
+
+    await clicar(botao(hospedeiro, "Desfazer"));
+    expect(
+      document.querySelector('[role="alertdialog"]')?.textContent,
+    ).not.toContain(FRASE_VISITANTE_72H);
+
+    // 60 s depois -> pulso de useAgoraDoPainel cruza 72 h com o diálogo ainda aberto
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(
+      document.querySelector('[role="alertdialog"]')?.textContent,
+    ).toContain(FRASE_VISITANTE_72H);
+  });
+
+  it("OrderDetail (pendingAdvance) e DesfazerRecebimento: antesDaGuarda=true consome popstate antes da guarda de rascunho no Voltar do aparelho e ao fechar por botão", async () => {
+    const { OrderDetail } = await import(
+      "@/components/admin/orders/OrderDetail"
+    );
+    const { DesfazerRecebimento } = await import(
+      "@/components/admin/orders/DesfazerRecebimento"
+    );
+
+    // Simula a entrada E1 da guarda de rascunho (`fichaProtegida`) já no topo
+    // e o listener do App registrado ANTES das folhas (como no navegador real).
+    globalThis.history.pushState(
+      { view: "admin-orders", folhaDePolitica: true },
+      "",
+      "/admin-orders",
+    );
+    const backOverride = vi.fn();
+    let consumidosAntesDaGuarda = 0;
+    const appPopState = (evento: PopStateEvent) => {
+      if (consumirVoltarDaFolhaAntesDaGuarda(evento)) {
+        consumidosAntesDaGuarda += 1;
+        return;
+      }
+      backOverride();
+    };
+    globalThis.addEventListener("popstate", appPopState, true);
+
+    try {
+      // --- 1. OrderDetail (pendingAdvance) ---
+      const pedidoAvanco = criarPedido({
+        id: "ped-antes-guarda-advance",
+        status: "shipping",
+        paymentMethod: "cash",
+        pagamentoRecebidoEm: null,
+      });
+      await act(async () => {
+        raiz.render(
+          <OrderDetail
+            order={pedidoAvanco}
+            active={true}
+            onStatusChange={vi.fn().mockResolvedValue(undefined)}
+            onRegistrarPagamento={vi.fn().mockResolvedValue({})}
+          />,
+        );
+      });
+
+      // (a) Voltar do aparelho fecha pendingAdvance ANTES da guarda
+      await clicar(botaoContendo(hospedeiro, "Avançar"));
+      expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
+      await act(async () => {
+        globalThis.history.back();
+        await esperar(60);
+      });
+      expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+      expect(backOverride).not.toHaveBeenCalled();
+      expect(consumidosAntesDaGuarda).toBe(1);
+
+      // (b) Fechar pendingAdvance pela confirmação ("Recebi") devolve E2 ANTES da guarda
+      await clicar(botaoContendo(hospedeiro, "Avançar"));
+      await clicar(botao(document.body, "Recebi"));
+      await act(async () => {
+        await esperar(60);
+      });
+      expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+      expect(backOverride).not.toHaveBeenCalled();
+      expect(consumidosAntesDaGuarda).toBe(2);
+
+      // --- 2. DesfazerRecebimento ---
+      const aoDesfazer = vi.fn();
+      const pedidoDesfazer = criarPedido({
+        id: "ped-antes-guarda-desfazer",
+        status: "delivered",
+        paymentMethod: "cash",
+        paymentStatus: "recebido_na_entrega",
+        pagamentoRecebidoEm: "2026-11-20T10:00:00.000Z",
+      });
+      await act(async () => {
+        raiz.render(
+          <DesfazerRecebimento
+            order={pedidoDesfazer}
+            leituraDeDevolucoes={{
+              devolucoes: [],
+              carregando: false,
+              erro: false,
+              conferindoReembolsoManual: false,
+              recarregar: vi.fn(),
+            }}
+            aoDesfazer={aoDesfazer}
+            className="h-11"
+          />,
+        );
+      });
+
+      // (c) Voltar do aparelho fecha DesfazerRecebimento ANTES da guarda
+      await clicar(botao(hospedeiro, "Desfazer"));
+      expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
+      await act(async () => {
+        globalThis.history.back();
+        await esperar(60);
+      });
+      expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+      expect(backOverride).not.toHaveBeenCalled();
+      expect(consumidosAntesDaGuarda).toBe(3);
+
+      // (d) Fechar DesfazerRecebimento pelo botão "Voltar" devolve E2 ANTES da guarda
+      await clicar(botao(hospedeiro, "Desfazer"));
+      await clicar(botao(document.body, "Voltar"));
+      await act(async () => {
+        await esperar(60);
+      });
+      expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+      expect(backOverride).not.toHaveBeenCalled();
+      expect(consumidosAntesDaGuarda).toBe(4);
+
+      // (e) Fechar DesfazerRecebimento por "Desfazer recebimento" devolve E2 ANTES da guarda
+      await clicar(botao(hospedeiro, "Desfazer"));
+      await clicar(botao(document.body, "Desfazer recebimento"));
+      await act(async () => {
+        await esperar(60);
+      });
+      expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+      expect(aoDesfazer).toHaveBeenCalledTimes(1);
+      expect(backOverride).not.toHaveBeenCalled();
+      expect(consumidosAntesDaGuarda).toBe(5);
+    } finally {
+      globalThis.removeEventListener("popstate", appPopState, true);
+    }
+  });
+
+  it("DesfazerRecebimento: !active zera abertura sem reabrir nem capturar Voltar em outra aba, e devolucaoImpeditiva false->true->false também zera abertura", async () => {
+    const { DesfazerRecebimento } = await import(
+      "@/components/admin/orders/DesfazerRecebimento"
+    );
+    const { OrderDetail } = await import(
+      "@/components/admin/orders/OrderDetail"
+    );
+    const { AdminOrderCard } = await import(
+      "@/components/admin/orders/AdminOrderCard"
+    );
+    const pedido = criarPedido({
+      id: "ped-active-desfazer",
+      status: "delivered",
+      paymentMethod: "cash",
+      paymentStatus: "recebido_na_entrega",
+      pagamentoRecebidoEm: "2026-11-20T10:00:00.000Z",
+    });
+
+    const leituraVazia = {
+      devolucoes: [],
+      carregando: false,
+      erro: false,
+      conferindoReembolsoManual: false,
+      recarregar: vi.fn(),
+    };
+
+    const renderizarDesfazer = async (
+      active: boolean,
+      leitura = leituraVazia,
+    ) => {
+      await act(async () => {
+        raiz.render(
+          <DesfazerRecebimento
+            order={pedido}
+            active={active}
+            leituraDeDevolucoes={leitura}
+            aoDesfazer={vi.fn()}
+            className="h-11"
+          />,
+        );
+      });
+    };
+
+    // 1. Abre o diálogo com active=true, troca de aba (outra URL + active=false)
+    await renderizarDesfazer(true);
+    await clicar(botao(hospedeiro, "Desfazer"));
+    expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
+
+    globalThis.history.pushState(
+      { view: "admin-products" },
+      "",
+      "/admin-products",
+    );
+    await renderizarDesfazer(false);
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+
+    // Voltar na outra aba NÃO é capturado por DesfazerRecebimento
+    const outraAbaOuviu = vi.fn();
+    const ouvirOutraAba = (evento: PopStateEvent) => {
+      if (!consumirVoltarDaFolhaAntesDaGuarda(evento)) outraAbaOuviu();
+    };
+    globalThis.addEventListener("popstate", ouvirOutraAba);
+    try {
+      await act(async () => {
+        globalThis.history.back();
+        await esperar(60);
+      });
+      expect(outraAbaOuviu).toHaveBeenCalledTimes(1);
+    } finally {
+      globalThis.removeEventListener("popstate", ouvirOutraAba);
+    }
+
+    // Voltar para active=true NÃO reabre o diálogo
+    await renderizarDesfazer(true);
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+
+    // 2. Oscilação de devolucaoImpeditiva false -> true -> false zera abertura
+    await clicar(botao(hospedeiro, "Desfazer"));
+    expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
+
+    await renderizarDesfazer(true, {
+      ...leituraVazia,
+      devolucoes: [
+        {
+          id: "dev-oscila",
+          protocolo: "DV-2",
+          status: "solicitada",
+          tipo: "arrependimento",
+          resolucao_desejada: "reembolso",
+          metodo_retorno: "envio_proprio",
+          valor_itens: 50,
+          created_at: "2026-11-20T11:00:00Z",
+        },
+      ],
+    });
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+
+    await renderizarDesfazer(true, leituraVazia);
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+
+    // 3. Propagação de active em OrderDetail -> OrderFinanceCard -> DesfazerRecebimento
+    const renderizarFicha = async (active: boolean) => {
+      await act(async () => {
+        raiz.render(
+          <OrderDetail
+            order={pedido}
+            active={active}
+            onStatusChange={vi.fn()}
+            onRegistrarPagamento={vi.fn().mockResolvedValue({})}
+          />,
+        );
+      });
+      await assentar();
+    };
+    await renderizarFicha(true);
+    await clicar(botao(hospedeiro, "Desfazer"));
+    expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
+    await renderizarFicha(false);
+    await act(async () => {
+      await esperar(60);
+    });
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+    await renderizarFicha(true);
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+
+    // 4. Propagação de active em AdminOrderCard -> DesfazerRecebimento
+    const renderizarCartao = async (active: boolean) => {
+      await act(async () => {
+        raiz.render(
+          <AdminOrderCard
+            order={pedido}
+            active={active}
+            viewMode="compact"
+            onSelect={vi.fn()}
+            onWhatsApp={vi.fn()}
+            onRegistrarPagamento={vi.fn()}
+            registrandoPagamento={false}
+          />,
+        );
+      });
+    };
+    await renderizarCartao(true);
+    await clicar(botao(hospedeiro, "Desfazer"));
+    expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
+    await renderizarCartao(false);
+    await act(async () => {
+      await esperar(60);
+    });
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+    await renderizarCartao(true);
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+  });
 });
 
 describe("BUG 5 — limpeza de timers em OrderDetail e AdminOrdersView", () => {
@@ -1519,6 +1959,73 @@ describe("BUG 5 — limpeza de timers em OrderDetail e AdminOrdersView", () => {
     await act(async () => {
       raiz.render(
         <OrderDetail order={pedB} active={true} onStatusChange={vi.fn()} />,
+      );
+    });
+    expect(
+      hospedeiro.querySelector('button[title="Copiar Endereço"]')?.textContent,
+    ).toContain("Copiar endereço");
+    expect(
+      hospedeiro.querySelector(
+        'button[title="Copiar Código"] svg.text-emerald-400',
+      ),
+    ).toBeNull();
+  });
+
+  it("OrderDetail: ficar !active antes de copiarParaClipboard resolver não dispara toast nem marca 'Copiado'", async () => {
+    vi.useFakeTimers();
+    const { OrderDetail } = await import(
+      "@/components/admin/orders/OrderDetail"
+    );
+    const ped = criarPedido({
+      id: "ped-copy-inativo",
+      trackingCode: "BR333333333BR",
+    });
+
+    const copiaEnd = pendente<void>();
+    const copiaRastreio = pendente<void>();
+    let chamada = 0;
+    writeTextMock.mockImplementation(() => {
+      chamada += 1;
+      return chamada === 1 ? copiaEnd.promessa : copiaRastreio.promessa;
+    });
+
+    await act(async () => {
+      raiz.render(
+        <OrderDetail order={ped} active={true} onStatusChange={vi.fn()} />,
+      );
+    });
+
+    await clicar(
+      hospedeiro.querySelector<HTMLButtonElement>(
+        'button[title="Copiar Endereço"]',
+      ),
+    );
+    await clicar(
+      hospedeiro.querySelector<HTMLButtonElement>(
+        'button[title="Copiar Código"]',
+      ),
+    );
+
+    // Aba fica inativa ANTES de copiarParaClipboard resolver
+    await act(async () => {
+      raiz.render(
+        <OrderDetail order={ped} active={false} onStatusChange={vi.fn()} />,
+      );
+    });
+
+    await act(async () => {
+      copiaEnd.resolver();
+      copiaRastreio.resolver();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(toast.error).not.toHaveBeenCalled();
+
+    await act(async () => {
+      raiz.render(
+        <OrderDetail order={ped} active={true} onStatusChange={vi.fn()} />,
       );
     });
     expect(
