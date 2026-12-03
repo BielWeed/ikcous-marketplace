@@ -11,6 +11,13 @@ import { FolhaInferior } from "./FolhaInferior";
 import { QUANTIDADE_PADRAO, type SecaoDaHome, tipoDaVitrine } from "./tipos";
 
 /**
+ * Espera além de `MS_DA_SAIDA` (220 ms) de `useArrastarParaFechar` antes de
+ * destravar `descartandoRef` após `pointerup`, garantindo que arrasto longo não
+ * reative `onFlush`/`onBlur` antes de `aoFechar` rodar.
+ */
+const ATRASO_DESTRAVE_POS_GESTO_MS = 260;
+
+/**
  * O painel de UMA vitrine: nome, quantidade e escolha dos produtos no mesmo
  * lugar. Não grava nada sozinho — cada mudança sobe pelo callback e quem
  * grava é a tela, pelo mesmo caminho de sempre.
@@ -138,12 +145,26 @@ export function FolhaEditarVitrine({
   const [chaveDoCampo, setChaveDoCampo] = useState(0);
   const [salvando, setSalvando] = useState(false);
   const aberta = useRef(true);
+  const emCenaRef = useRef(emCena);
   const descartandoRef = useRef(!emCena);
+  const rascunhoIgnoradoRef = useRef<string | null>(null);
+  const timerDestraveRef = useRef<number | null>(null);
   useLayoutEffect(() => {
+    emCenaRef.current = emCena;
     descartandoRef.current = !emCena;
+    if (!emCena && timerDestraveRef.current !== null) {
+      window.clearTimeout(timerDestraveRef.current);
+      timerDestraveRef.current = null;
+    }
   }, [emCena]);
   useEffect(() => {
     if (!emCena) return;
+    const limparTimerDestrave = () => {
+      if (timerDestraveRef.current !== null) {
+        window.clearTimeout(timerDestraveRef.current);
+        timerDestraveRef.current = null;
+      }
+    };
     const aoPressionar = (evento: Event) => {
       const alvo = evento.target;
       if (!(alvo instanceof Element)) return;
@@ -152,16 +173,41 @@ export function FolhaEditarVitrine({
           '[data-folha-inferior] [aria-label="Fechar"], [data-folha-inferior] [data-testid="folha-alca"], [data-slot="sheet-overlay"]',
         )
       ) {
+        limparTimerDestrave();
         descartandoRef.current = true;
       } else if (alvo.closest("[data-folha-inferior]")) {
+        limparTimerDestrave();
+        descartandoRef.current = false;
+      }
+    };
+    const aoSoltar = () => {
+      if (!descartandoRef.current) return;
+      limparTimerDestrave();
+      timerDestraveRef.current = window.setTimeout(() => {
+        timerDestraveRef.current = null;
+        if (aberta.current && emCenaRef.current) {
+          descartandoRef.current = false;
+        }
+      }, ATRASO_DESTRAVE_POS_GESTO_MS);
+    };
+    const aoCancelar = () => {
+      limparTimerDestrave();
+      if (aberta.current && emCenaRef.current) {
         descartandoRef.current = false;
       }
     };
     document.addEventListener("pointerdown", aoPressionar, true);
     document.addEventListener("mousedown", aoPressionar, true);
+    window.addEventListener("pointerup", aoSoltar, true);
+    window.addEventListener("mouseup", aoSoltar, true);
+    window.addEventListener("pointercancel", aoCancelar, true);
     return () => {
+      limparTimerDestrave();
       document.removeEventListener("pointerdown", aoPressionar, true);
       document.removeEventListener("mousedown", aoPressionar, true);
+      window.removeEventListener("pointerup", aoSoltar, true);
+      window.removeEventListener("mouseup", aoSoltar, true);
+      window.removeEventListener("pointercancel", aoCancelar, true);
     };
   }, [emCena]);
   useEffect(() => {
@@ -172,6 +218,10 @@ export function FolhaEditarVitrine({
   }, []);
 
   const fecharDescartando = () => {
+    if (timerDestraveRef.current !== null) {
+      window.clearTimeout(timerDestraveRef.current);
+      timerDestraveRef.current = null;
+    }
     descartandoRef.current = true;
     aoFechar();
   };
@@ -194,13 +244,61 @@ export function FolhaEditarVitrine({
   };
 
   const concluir = async () => {
+    if (!emCena) return;
+    if (timerDestraveRef.current !== null) {
+      window.clearTimeout(timerDestraveRef.current);
+      timerDestraveRef.current = null;
+    }
+    descartandoRef.current = false;
+    const campo = document.getElementById(
+      idDoCampoDeNome,
+    ) as HTMLInputElement | null;
+    const rascunhoIgnorado = rascunhoIgnoradoRef.current;
+    rascunhoIgnoradoRef.current = null;
+
+    const valorVisivel = campo?.value;
+    const temRascunhoPendente =
+      rascunhoIgnorado !== null ||
+      (gravandoNome.current === null &&
+        resultadoSemUso.current === null &&
+        nomePendente.current === null &&
+        valorVisivel !== undefined &&
+        valorVisivel !== (secao.title || ""));
+
+    if (temRascunhoPendente) {
+      const textoNoCampo = valorVisivel ?? rascunhoIgnorado ?? "";
+      if (!nomeTemConteudoVisivel(textoNoCampo)) {
+        nomePendente.current = null;
+        resultadoSemUso.current = null;
+        setFalhouNome(false);
+        toast.error("Informe um título para a vitrine");
+        setChaveDoCampo((chave) => chave + 1);
+        return;
+      }
+    }
+
     // Em andamento (o blur do clique acabou de disparar): espera essa mesma.
     // Já terminada e ainda não usada: vale o resultado dela. Senão, se sobrou
     // um nome por gravar, é um toque seguinte: tenta outra vez.
     let salvou = true;
     setSalvando(true);
     try {
-      if (gravandoNome.current) {
+      const valorParaSalvar = valorVisivel ?? rascunhoIgnorado;
+      if (
+        temRascunhoPendente &&
+        valorParaSalvar !== null &&
+        valorParaSalvar !== undefined &&
+        valorParaSalvar !== nomePendente.current
+      ) {
+        if (valorParaSalvar === (secao.title || "")) {
+          nomePendente.current = null;
+          resultadoSemUso.current = null;
+          if (aberta.current) setFalhouNome(false);
+        } else {
+          resultadoSemUso.current = null;
+          salvou = await gravarNome(valorParaSalvar);
+        }
+      } else if (gravandoNome.current) {
         salvou = await gravandoNome.current;
       } else if (resultadoSemUso.current !== null) {
         salvou = resultadoSemUso.current;
@@ -271,8 +369,30 @@ export function FolhaEditarVitrine({
         readOnly={salvando}
         // Nome vazio nunca sobe (apagar para digitar outro é normal); ao sair
         // do campo vazio, avisa e devolve o nome que já estava gravado.
+        onFocus={() => {
+          if (emCenaRef.current) descartandoRef.current = false;
+        }}
+        onInput={() => {
+          if (!emCenaRef.current) return;
+          descartandoRef.current = false;
+          rascunhoIgnoradoRef.current = null;
+        }}
+        onKeyDownCapture={() => {
+          if (!emCenaRef.current) return;
+          descartandoRef.current = false;
+          rascunhoIgnoradoRef.current = null;
+        }}
+        onKeyDown={() => {
+          if (!emCenaRef.current) return;
+          descartandoRef.current = false;
+          rascunhoIgnoradoRef.current = null;
+        }}
         onFlush={(titulo) => {
-          if (!emCena || descartandoRef.current) return;
+          if (!emCena || descartandoRef.current) {
+            if (emCena) rascunhoIgnoradoRef.current = titulo;
+            return;
+          }
+          rascunhoIgnoradoRef.current = null;
           if (nomeTemConteudoVisivel(titulo)) void gravarNome(titulo);
         }}
         onBlur={(evento) => {

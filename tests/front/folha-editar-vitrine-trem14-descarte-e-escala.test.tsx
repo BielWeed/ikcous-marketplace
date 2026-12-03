@@ -340,6 +340,142 @@ describe("Item 2 — Fechar por X/véu/Esc/Voltar descarta sem gravar nem dar to
       "Informe um título para a vitrine",
     );
   });
+
+  it("gesto cancelado no X (soltou fora sem click): Concluir salva o nome novo visível", async () => {
+    const aoRenomear = vi.fn(async () => true);
+    const aoFechar = vi.fn();
+    await renderFolha({ aoRenomear, aoFechar });
+
+    await digitarNome("Kits de Natal", false);
+    await act(async () => {
+      botaoFechar().dispatchEvent(
+        new Event("pointerdown", { bubbles: true, cancelable: true }),
+      );
+    });
+    await blurNome();
+    // Soltou fora do X (sem click no X -> folha continua aberta)
+    await act(async () => {
+      window.dispatchEvent(
+        new Event("pointerup", { bubbles: true, cancelable: true }),
+      );
+    });
+    expect(aoRenomear).not.toHaveBeenCalled();
+    expect(aoFechar).not.toHaveBeenCalled();
+
+    // Clicar em Concluir em seguida deve salvar "Kits de Natal" e fechar
+    await clicar(botaoComTexto("Concluir"));
+    expect(aoRenomear).toHaveBeenCalledTimes(1);
+    expect(aoRenomear).toHaveBeenCalledWith("Kits de Natal");
+    expect(aoFechar).toHaveBeenCalledTimes(1);
+  });
+
+  it("gesto cancelado no X com campo vazio: Concluir valida, mostra toast e restaura sem fechar", async () => {
+    const aoRenomear = vi.fn(async () => true);
+    const aoFechar = vi.fn();
+    await renderFolha({ aoRenomear, aoFechar });
+
+    await digitarNome("", false);
+    await act(async () => {
+      botaoFechar().dispatchEvent(
+        new Event("pointerdown", { bubbles: true, cancelable: true }),
+      );
+    });
+    await blurNome();
+    await act(async () => {
+      window.dispatchEvent(
+        new Event("pointerup", { bubbles: true, cancelable: true }),
+      );
+    });
+    expect(toast.error).not.toHaveBeenCalled();
+
+    await clicar(botaoComTexto("Concluir"));
+    expect(toast.error).toHaveBeenCalledWith(
+      "Informe um título para a vitrine",
+    );
+    expect(campoNome().value).toBe("Kits");
+    expect(aoRenomear).not.toHaveBeenCalled();
+    expect(aoFechar).not.toHaveBeenCalled();
+  });
+
+  it("arrasto curto ou cancelado na alça não trava auto-save nem Concluir", async () => {
+    const aoRenomear = vi.fn(async () => true);
+    const aoFechar = vi.fn();
+    await renderFolha({ aoRenomear, aoFechar });
+
+    const alca = document.querySelector<HTMLElement>(
+      '[data-testid="folha-alca"]',
+    ) as HTMLElement;
+    expect(alca).not.toBeNull();
+
+    // Inicia gesto na alça e faz arrasto curto (30px <= 64px) -> folha volta sem fechar
+    await act(async () => {
+      alca.dispatchEvent(
+        new MouseEvent("pointerdown", {
+          bubbles: true,
+          cancelable: true,
+          clientY: 100,
+        }),
+      );
+      window.dispatchEvent(
+        new MouseEvent("pointermove", {
+          bubbles: true,
+          cancelable: true,
+          clientY: 130,
+        }),
+      );
+      window.dispatchEvent(
+        new MouseEvent("pointerup", {
+          bubbles: true,
+          cancelable: true,
+          clientY: 130,
+        }),
+      );
+    });
+    expect(aoFechar).not.toHaveBeenCalled();
+
+    // Digitar e esperar debounce de 200ms funciona imediatamente (sem ficar preso)
+    await digitarNome("Pós Arrasto Curto", true);
+    expect(aoRenomear).toHaveBeenCalledWith("Pós Arrasto Curto");
+
+    await clicar(botaoComTexto("Concluir"));
+    expect(aoFechar).toHaveBeenCalledTimes(1);
+  });
+
+  it("arrasto cancelado na alça seguida de blur sem voltar ao campo respeita janela de saída e destrava só se continuar aberta", async () => {
+    const aoRenomear = vi.fn(async () => true);
+    const aoFechar = vi.fn();
+    await renderFolha({ aoRenomear, aoFechar });
+
+    const alca = document.querySelector<HTMLElement>(
+      '[data-testid="folha-alca"]',
+    ) as HTMLElement;
+    await act(async () => {
+      alca.dispatchEvent(
+        new MouseEvent("pointerdown", {
+          bubbles: true,
+          cancelable: true,
+          clientY: 100,
+        }),
+      );
+    });
+    await blurNome();
+    await act(async () => {
+      window.dispatchEvent(
+        new MouseEvent("pointerup", {
+          bubbles: true,
+          cancelable: true,
+          clientY: 120,
+        }),
+      );
+    });
+    // Aguardar janela MS_DA_SAIDA (>260ms) mantendo folha aberta
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 300));
+    });
+    await digitarNome("Novo Após Janela", false);
+    await blurNome();
+    expect(aoRenomear).toHaveBeenCalledWith("Novo Após Janela");
+  });
 });
 
 describe("Item 3 (FolhaEditarVitrine) — Botão Excluir desabilitado quando travado ou salvando", () => {

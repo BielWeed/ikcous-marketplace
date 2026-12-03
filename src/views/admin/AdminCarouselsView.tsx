@@ -587,7 +587,6 @@ export const AdminCarouselsView = memo(function AdminCarouselsView({
     const aVenda = produtosAVenda(products);
     const productMap = new Map(aVenda.map((p) => [p.id, p]));
     return {
-      aVenda,
       productMap,
       faixas: {
         offers: ofertasDaVitrine(aVenda),
@@ -1043,6 +1042,7 @@ export const AdminCarouselsView = memo(function AdminCarouselsView({
             handleToggleProductInCuration(secaoExibida.id, idDoProduto)
           }
           aoVoltarAoAutomatico={() => {
+            if (gravacaoEmAndamentoRef.current) return;
             if (!secaoExibida.productIds?.length) return;
             setVitrineParaAutomatico(secaoExibida.id);
             setEditingSectionId(null);
@@ -1053,6 +1053,7 @@ export const AdminCarouselsView = memo(function AdminCarouselsView({
           aoPedirExclusao={
             secaoExibida.isCustom
               ? () => {
+                  if (gravacaoEmAndamentoRef.current) return;
                   // O painel fecha ANTES do diálogo abrir: o clique no
                   // diálogo (portal fora do painel) seria engolido pelo
                   // guardião do clique fora da folha.

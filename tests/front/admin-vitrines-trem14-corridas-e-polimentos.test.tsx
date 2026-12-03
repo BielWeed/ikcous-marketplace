@@ -214,6 +214,40 @@ describe("Item 3 — Corrida gravacaoEmAndamentoRef × onFlush × botões", () =
 
     await act(async () => resolver(true));
   });
+
+  it("guarda de gravacaoEmAndamentoRef impede aoVoltarAoAutomatico e aoPedirExclusao durante gravação em andamento", async () => {
+    let resolver!: (ok: boolean) => void;
+    updateConfig.mockImplementationOnce(
+      () =>
+        new Promise<boolean>((r) => {
+          resolver = r;
+        }),
+    );
+
+    await montar();
+    await clicar(porRotulo("Editar vitrine Kits de presente"));
+    const campo = painel()?.querySelector<HTMLInputElement>(
+      "#vitrine-title-custom_1",
+    ) as HTMLInputElement;
+
+    await act(async () => {
+      campo.focus();
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )?.set?.call(campo, "Novo Titulo");
+      campo.dispatchEvent(new Event("input", { bubbles: true }));
+      campo.blur();
+      botaoComTexto("Automático", painel() as HTMLElement).click();
+      botaoComTexto("Excluir", painel() as HTMLElement).click();
+    });
+
+    expect(updateConfig).toHaveBeenCalledTimes(1);
+    expect(confirmacao()).toBeNull();
+    expect(painel()).not.toBeNull();
+
+    await act(async () => resolver(true));
+  });
 });
 
 describe("Item 5 — handleUpdateLayout no-op", () => {
