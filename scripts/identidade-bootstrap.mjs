@@ -18,8 +18,46 @@ import esbuild from "esbuild";
 import frota from "./frota/canais-de-backend.json" with { type: "json" };
 
 const raiz = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const mascarar = (texto) =>
-  String(texto).replace(/postgres(ql)?:\/\/[^\s'"]+/g, "<url-mascarada>");
+const mascarar = (texto, segredos = []) => {
+  let saida = String(texto)
+    .replace(/postgres(ql)?:\/\/[^\s'"]+/g, "<url-mascarada>")
+    .replace(/\bBearer\s+[^\s'"]+/gi, "Bearer <segredo-mascarado>")
+    .replace(
+      /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g,
+      "<segredo-mascarado>",
+    )
+    .replace(
+      /\bsb_(?:secret|publishable)_[A-Za-z0-9_-]+/g,
+      "<segredo-mascarado>",
+    )
+    .replace(
+      /\bSUPABASE_SERVICE_ROLE_KEY\s*[:=]\s*(['"]?)[^\s'"]+\1/gi,
+      "SUPABASE_SERVICE_ROLE_KEY=<segredo-mascarado>",
+    );
+  for (const segredo of segredos) {
+    if (typeof segredo === "string" && segredo.length >= 6) {
+      saida = saida.replaceAll(segredo, "<segredo-mascarado>");
+    }
+  }
+  return saida;
+};
+
+async function lerJsonDoOperador(caminho, flag, BootstrapError) {
+  try {
+    return JSON.parse(await fs.readFile(caminho, "utf8"));
+  } catch (error) {
+    // ANOTADO A5 da revisao A11d / A11g: arquivo ilegivel (ENOENT, sem
+    // permissao, JSON invalido) e' entrada invalida do operador, nunca
+    // "inesperado" (exit 1) com stack/caminho absoluto.
+    const motivo =
+      error?.code === "ENOENT"
+        ? "arquivo nao encontrado"
+        : error?.code === "EACCES" || error?.code === "EPERM"
+          ? "sem permissao para ler"
+          : "JSON invalido";
+    throw new BootstrapError("VALORES", `arquivo ${flag} ilegivel: ${motivo}`);
+  }
+}
 
 async function carregarNucleo() {
   const bundle = await esbuild.build({
@@ -433,6 +471,13 @@ export async function principal(argv, env, fabricas = {}) {
     carregarNucleo: fabricaCarregarNucleo = carregarNucleo,
   } = fabricas;
 
+  const segredosDoAmbiente = [
+    env?.SUPABASE_SERVICE_ROLE_KEY,
+    env?.VITE_SUPABASE_ANON_KEY,
+    env?.DATABASE_URL,
+  ].filter((v) => typeof v === "string" && v.length >= 6);
+  const mascararComAmbiente = (texto) => mascarar(texto, segredosDoAmbiente);
+
   // ANOTADO da revisao A11 (.mjs:160): carregarNucleo() agora vive DENTRO do
   // try. Antes, uma falha do esbuild ou do import do bundle escapava ate o
   // `await principal()` do topo e o Node imprimia o stack cru (caminho
@@ -443,7 +488,7 @@ export async function principal(argv, env, fabricas = {}) {
   try {
     nucleo = await fabricaCarregarNucleo();
   } catch (error) {
-    console.error("inesperado:", mascarar(error?.stack ?? error));
+    console.error("inesperado:", mascararComAmbiente(error?.stack ?? error));
     return 1;
   }
   const { BootstrapError, CODIGOS_DE_SAIDA } = nucleo;
@@ -462,7 +507,7 @@ export async function principal(argv, env, fabricas = {}) {
   try {
     argumentos = nucleo.lerArgumentos(argv);
   } catch (error) {
-    console.error(mascarar(error.message));
+    console.error(mascararComAmbiente(error.message));
     return CODIGOS_DE_SAIDA.entrada;
   }
 
@@ -499,18 +544,16 @@ export async function principal(argv, env, fabricas = {}) {
     return CODIGOS_DE_SAIDA.entrada;
   }
 
-  if (alvoNovo) {
-    try {
-      conferirAlvoNovo(argumentos, origin, BootstrapError);
-      nucleo.assertPublicSupabaseKey(VITE_SUPABASE_ANON_KEY);
-    } catch (error) {
-      console.error(
-        error instanceof BootstrapError
-          ? error.message
-          : "VITE_SUPABASE_ANON_KEY invalida: use a chave publica deste projeto",
-      );
-      return CODIGOS_DE_SAIDA.entrada;
-    }
+  try {
+    if (alvoNovo) conferirAlvoNovo(argumentos, origin, BootstrapError);
+    nucleo.assertPublicSupabaseKey(VITE_SUPABASE_ANON_KEY);
+  } catch (error) {
+    console.error(
+      error instanceof BootstrapError
+        ? error.message
+        : "VITE_SUPABASE_ANON_KEY invalida: use a chave publica deste projeto",
+    );
+    return CODIGOS_DE_SAIDA.entrada;
   }
 
   // --aplicar (bootstrap) exige --saida e recusa ANTES de tocar rede/banco:
@@ -544,7 +587,11 @@ export async function principal(argv, env, fabricas = {}) {
     );
   try {
     const kit = await nucleo.lerKit(argumentos.kit, argumentos.loja);
-    const valores = JSON.parse(await fs.readFile(argumentos.valores, "utf8"));
+    const valores = await lerJsonDoOperador(
+      argumentos.valores,
+      "--valores",
+      BootstrapError,
+    );
     const portas = {
       ...(alvoNovo
         ? portasAlvoNovo(
@@ -566,32 +613,16 @@ export async function principal(argv, env, fabricas = {}) {
     if (argumentos.desfazer) {
       let removerPaths = [];
       if (argumentos.subidos) {
-        let anterior;
-        try {
-          anterior = JSON.parse(await fs.readFile(argumentos.subidos, "utf8"));
-        } catch (error) {
-          // ANOTADO A5 da revisao A11d: antes, um --subidos ilegivel (ENOENT,
-          // sem permissao, JSON invalido) escapava direto para o catch
-          // generico ("inesperado", exit 1) com o STACK inteiro -- caminho
-          // absoluto (nome de usuario incluso) e tudo. Isto e' entrada
-          // invalida do operador, nunca "inesperado": BootstrapError VALORES
-          // sai como CODIGOS_DE_SAIDA.entrada (5), sem ecoar o caminho.
-          // ANOTADO da revisao A11g: ENOENT e' "arquivo nao encontrado";
-          // EACCES/EPERM (sem permissao de leitura) tem mensagem propria em
-          // vez de cair no balde generico de "JSON invalido" -- as duas
-          // causas sao bem diferentes para o operador corrigir.
-          const motivo =
-            error?.code === "ENOENT"
-              ? "arquivo nao encontrado"
-              : error?.code === "EACCES" || error?.code === "EPERM"
-                ? "sem permissao para ler"
-                : "JSON invalido";
-          throw new BootstrapError(
-            "VALORES",
-            `arquivo --subidos ilegivel: ${motivo}`,
-          );
-        }
-        if (!Array.isArray(anterior.subidos))
+        const anterior = await lerJsonDoOperador(
+          argumentos.subidos,
+          "--subidos",
+          BootstrapError,
+        );
+        if (
+          !anterior ||
+          typeof anterior !== "object" ||
+          !Array.isArray(anterior.subidos)
+        )
           throw new BootstrapError(
             "VALORES",
             // ANOTADO da revisao A11 (.mjs:233): idem, sem ecoar o caminho
@@ -673,10 +704,10 @@ export async function principal(argv, env, fabricas = {}) {
     return CODIGOS_DE_SAIDA.ok;
   } catch (error) {
     if (error instanceof BootstrapError) {
-      console.error(`${error.code}: ${mascarar(error.message)}`);
+      console.error(`${error.code}: ${mascararComAmbiente(error.message)}`);
       return CODIGO_POR_ERRO.get(error.code) ?? CODIGOS_DE_SAIDA.entrada;
     }
-    console.error("inesperado:", mascarar(error?.stack ?? error));
+    console.error("inesperado:", mascararComAmbiente(error?.stack ?? error));
     return CODIGOS_DE_SAIDA.inesperado;
   }
 }
