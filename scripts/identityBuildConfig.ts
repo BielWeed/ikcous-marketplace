@@ -384,7 +384,7 @@ export function createIdentityBuildConfig(options: {
               "IDENTITY_CONNECTION: origem do banco não corresponde à marca",
             );
           publicDefines = {
-            url: supabaseUrl,
+            url: origin,
             publishable: keyClass === "publishable" ? chave.valor : "",
             anon: keyClass === "anon-jwt" ? chave.valor : "",
           };
