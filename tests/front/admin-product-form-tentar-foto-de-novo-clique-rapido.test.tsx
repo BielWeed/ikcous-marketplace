@@ -41,6 +41,25 @@ vi.mock("@/lib/supabase", () => ({
   supabase: { rpc: vi.fn().mockResolvedValue({ data: [], error: null }) },
 }));
 vi.mock("@/lib/imagem-abre", () => ({ imagemAbre: async () => true }));
+vi.mock("@/components/ui/custom/ImageAdjuster", () => ({
+  ImageAdjuster: ({
+    isOpen,
+    onConfirm,
+  }: {
+    isOpen: boolean;
+    onConfirm: (blob: Blob) => Promise<void>;
+  }) =>
+    isOpen ? (
+      <button
+        type="button"
+        onClick={() =>
+          void onConfirm(new Blob(["foto"], { type: "image/webp" }))
+        }
+      >
+        Confirmar recorte de teste
+      </button>
+    ) : null,
+}));
 vi.mock("sonner", () => ({
   toast: {
     info: vi.fn(),
@@ -321,5 +340,128 @@ describe("AdminProductFormView — tentarFotoDeNovo preserva a 2ª foto em cliqu
       "https://cdn/primeira.jpg",
       "https://cdn/terceira.jpg",
     ]);
+  });
+
+  it("rejeição em tentarFotoDeNovo bloqueia 2o clique síncrono e libera envioDeFotosEmAndamentoRef no finally", async () => {
+    await montar();
+
+    mocks.uploadProductImages
+      .mockResolvedValueOnce(["https://cdn/a.jpg"])
+      .mockRejectedValueOnce(new Error("Sem rede"));
+
+    await act(async () => {
+      escolherFotos([foto("a.jpg"), foto("b.jpg"), foto("c.jpg")]);
+    });
+    await drenar();
+
+    expect(itensComFalha()).toHaveLength(2);
+
+    let rejeitarB!: (erro: Error) => void;
+    const promessaB = new Promise<string[]>((_resolve, reject) => {
+      rejeitarB = reject;
+    });
+    mocks.uploadProductImages.mockClear();
+    mocks.uploadProductImages.mockReturnValueOnce(promessaB);
+
+    const [tentarB, tentarC] = botoesTentarDeNovo();
+    await act(async () => {
+      tentarB.click();
+      tentarC.click();
+    });
+    await drenar();
+
+    expect(mocks.uploadProductImages).toHaveBeenCalledTimes(1);
+    expect(itensComFalha()).toHaveLength(1);
+    expect(itensComFalha()[0].textContent).toContain('"c.jpg"');
+
+    // Rejeita o reenvio de b.jpg: b.jpg volta às falhas e a trava é liberada no finally.
+    rejeitarB(new Error("Falha persistente"));
+    await drenar();
+
+    expect(itensComFalha()).toHaveLength(2);
+    expect(itensComFalha()[0].textContent).toContain('"c.jpg"');
+    expect(itensComFalha()[1].textContent).toContain('"b.jpg"');
+
+    // Reenvia b.jpg (agora no índice 1, pois foi reanexada após c.jpg).
+    mocks.uploadProductImages.mockResolvedValueOnce(["https://cdn/b.jpg"]);
+    await act(async () => {
+      botoesTentarDeNovo()[1].click();
+    });
+    await drenar();
+
+    expect(mocks.uploadProductImages).toHaveBeenCalledTimes(2);
+    expect(urlsNaTela()).toEqual(["https://cdn/a.jpg", "https://cdn/b.jpg"]);
+    expect(itensComFalha()).toHaveLength(1);
+    expect(itensComFalha()[0].textContent).toContain('"c.jpg"');
+  });
+
+  it("tentarFotoDeNovo bloqueia enquanto ajusteEmAndamentoRef está ativo e libera após rejeição do recorte", async () => {
+    await montar();
+
+    mocks.uploadProductImages
+      .mockResolvedValueOnce(["https://cdn/a.jpg"])
+      .mockRejectedValueOnce(new Error("Sem rede"));
+
+    await act(async () => {
+      escolherFotos([foto("a.jpg"), foto("b.jpg")]);
+    });
+    await drenar();
+
+    expect(urlsNaTela()).toEqual(["https://cdn/a.jpg"]);
+    expect(itensComFalha()).toHaveLength(1);
+    expect(itensComFalha()[0].textContent).toContain('"b.jpg"');
+
+    const btnAjustar = document.querySelector<HTMLButtonElement>(
+      'button[title="Ajustar e Cortar"]',
+    );
+    expect(btnAjustar).not.toBeNull();
+    await act(async () => {
+      btnAjustar!.click();
+    });
+
+    const confirmarRecorte = Array.from(
+      document.querySelectorAll<HTMLButtonElement>("button"),
+    ).find((b) => b.textContent?.trim() === "Confirmar recorte de teste");
+    expect(confirmarRecorte).toBeDefined();
+
+    let rejeitarAjuste!: (erro: Error) => void;
+    const promessaAjuste = new Promise<string[]>((_resolve, reject) => {
+      rejeitarAjuste = reject;
+    });
+    mocks.uploadProductImages.mockClear();
+    mocks.uploadProductImages.mockReturnValueOnce(promessaAjuste);
+
+    const [tentarB] = botoesTentarDeNovo();
+    await act(async () => {
+      confirmarRecorte!.click();
+      tentarB.click();
+    });
+    await drenar();
+
+    // `ajusteEmAndamentoRef` bloqueou `tentarFotoDeNovo`: só o recorte subiu e b.jpg não foi removida da lista.
+    expect(mocks.uploadProductImages).toHaveBeenCalledTimes(1);
+    expect(itensComFalha()).toHaveLength(1);
+    expect(itensComFalha()[0].textContent).toContain('"b.jpg"');
+
+    // Novo clique enquanto o ajuste segue pendente também continua bloqueado.
+    await act(async () => {
+      botoesTentarDeNovo()[0].click();
+    });
+    await drenar();
+    expect(mocks.uploadProductImages).toHaveBeenCalledTimes(1);
+
+    // Rejeita o recorte: `finally` de `handleAdjustConfirm` solta `ajusteEmAndamentoRef`.
+    rejeitarAjuste(new Error("Falha ao enviar recorte"));
+    await drenar();
+
+    mocks.uploadProductImages.mockResolvedValueOnce(["https://cdn/b.jpg"]);
+    await act(async () => {
+      botoesTentarDeNovo()[0].click();
+    });
+    await drenar();
+
+    expect(mocks.uploadProductImages).toHaveBeenCalledTimes(2);
+    expect(urlsNaTela()).toEqual(["https://cdn/a.jpg", "https://cdn/b.jpg"]);
+    expect(itensComFalha()).toHaveLength(0);
   });
 });

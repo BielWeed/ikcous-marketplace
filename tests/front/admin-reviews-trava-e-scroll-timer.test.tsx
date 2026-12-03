@@ -199,6 +199,46 @@ describe("AdminReviewsView — trava síncrona na chave e cleanup do scrollRespo
     expect(h.toast.success).toHaveBeenCalledTimes(1);
   });
 
+  it("rejeição em updateConfig bloqueia 2o clique síncrono e libera a trava no finally para nova tentativa", async () => {
+    const erroConsole = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      let rejeitar!: (erro: Error) => void;
+      h.updateConfig.mockImplementationOnce(
+        () =>
+          new Promise<boolean>((_resolve, reject) => {
+            rejeitar = reject;
+          }),
+      );
+      await montar();
+
+      await act(async () => {
+        chave()?.click();
+        chave()?.click();
+      });
+
+      expect(h.updateConfig).toHaveBeenCalledTimes(1);
+      expect(chave()?.disabled).toBe(true);
+
+      await act(async () => {
+        rejeitar(new Error("Falha de rede simulada"));
+      });
+      expect(chave()?.disabled).toBe(false);
+      expect(h.toast.error).toHaveBeenCalledWith(
+        "Erro ao atualizar a configuração",
+      );
+
+      // Sem `configEmVooRef.current = false` no finally, o clique seguinte seria ignorado.
+      h.updateConfig.mockResolvedValueOnce(true);
+      await act(async () => {
+        chave()?.click();
+      });
+      expect(h.updateConfig).toHaveBeenCalledTimes(2);
+      expect(h.toast.success).toHaveBeenCalledTimes(1);
+    } finally {
+      erroConsole.mockRestore();
+    }
+  });
+
   it("novo onFocus antes de 300ms cancela o timer anterior de scrollIntoView", async () => {
     vi.useFakeTimers();
     await montar();

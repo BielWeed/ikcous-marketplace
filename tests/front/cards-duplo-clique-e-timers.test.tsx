@@ -279,6 +279,49 @@ describe("ProductCard — duplo clique síncrono, entrada 0, troca de produto e 
 
     expect(timersNoMomentoDoVoo).toBeGreaterThan(0);
   });
+
+  it("unmount durante loading limpa timers pendentes sem disparar callback ou setState pós-unmount", async () => {
+    vi.useFakeTimers();
+    const erroDeConsole = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => {});
+    const setSpy = vi.spyOn(globalThis, "setTimeout");
+    const clearSpy = vi.spyOn(globalThis, "clearTimeout");
+    const onAddToCart = vi.fn(() => 1);
+    await renderizar(criarProduto(), { onAddToCart });
+
+    setSpy.mockClear();
+    clearSpy.mockClear();
+
+    await act(async () => {
+      botao().click();
+    });
+    expect(botao().textContent).toMatch(/salvando/i);
+    const indiceLoading = setSpy.mock.calls.findIndex(
+      ([, delay]) => delay === 600,
+    );
+    expect(indiceLoading).toBeGreaterThanOrEqual(0);
+    const handleLoading = setSpy.mock.results.at(indiceLoading)?.value;
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
+
+    setSpy.mockClear();
+    clearSpy.mockClear();
+
+    act(() => {
+      raiz.unmount();
+    });
+
+    expect(clearSpy).toHaveBeenCalledWith(handleLoading);
+    expect(vi.getTimerCount()).toBe(0);
+
+    await act(async () => {
+      vi.advanceTimersByTime(3000);
+    });
+    expect(vi.getTimerCount()).toBe(0);
+    expect(setSpy).not.toHaveBeenCalled();
+    expect(onAddToCart).toHaveBeenCalledTimes(1);
+    expect(erroDeConsole).not.toHaveBeenCalled();
+  });
 });
 
 describe("PremiumOffers (useAcoesDaOferta) — duplo clique síncrono, entrada 0, troca de produto e cleanup de timers", () => {
