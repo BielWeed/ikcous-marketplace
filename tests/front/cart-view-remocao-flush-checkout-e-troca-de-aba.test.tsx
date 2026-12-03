@@ -353,7 +353,7 @@ describe("CartView — flush síncrono de remoção ao ir pro checkout ou sair d
     expect(onNavigate).not.toHaveBeenCalled();
   });
 
-  it("[A, B] -> clica lixeira de A (t=0) -> troca para aba Meus pedidos (t=100ms): conclui remoção via contexto com comDesfazer e sem item fantasma ao voltar", async () => {
+  it("[A, B] -> clica lixeira de A (t=0) -> troca para aba Meus pedidos (t=100ms): conclui remoção via contexto com comDesfazer, não rouba foco e sem item fantasma ao voltar", async () => {
     const onNavigate = vi.fn();
 
     await act(async () => {
@@ -362,20 +362,27 @@ describe("CartView — flush síncrono de remoção ao ir pro checkout ou sair d
       );
     });
 
+    const lixeiraA = botaoRemover("A-default");
+    expect(lixeiraA).not.toBeNull();
     act(() => {
-      botaoRemover("A-default")?.click();
+      lixeiraA?.focus();
+      lixeiraA?.click();
     });
     expect(estado.removeFromCart).not.toHaveBeenCalled();
 
+    const botaoAbaPedidos = abaPedidos();
+    expect(botaoAbaPedidos).not.toBeNull();
     await act(async () => {
       vi.advanceTimersByTime(100);
-      abaPedidos()?.click();
+      botaoAbaPedidos?.focus();
+      botaoAbaPedidos?.click();
     });
 
     expect(estado.removeFromCart).toHaveBeenCalledTimes(1);
     expect(estado.removeFromCart).toHaveBeenCalledWith("A", undefined, {
       comDesfazer: true,
     });
+    expect(document.activeElement).toBe(botaoAbaPedidos);
 
     // Volta à aba Carrinho (já só com B) e avança além de 300ms: nenhum timer velho dispara.
     await act(async () => {
@@ -387,45 +394,112 @@ describe("CartView — flush síncrono de remoção ao ir pro checkout ou sair d
     expect(botaoRemover("A-default")).toBeNull();
   });
 
-  it("[A, B] -> clica lixeira de A (t=0) -> isActive=false (t=100ms): conclui remoção imediatamente e não dispara timer aos 300ms", async () => {
+  it("[A, B] -> clica lixeira de A (t=0) -> isActive=false (t=100ms): conclui remoção imediatamente, não rouba foco para B e não dispara timer aos 300ms", async () => {
+    const onNavigate = vi.fn();
+    const onRemoveSpy = vi.fn();
+
+    function CarrinhoControlado({ isActive }: { isActive: boolean }) {
+      const [cart, setCart] = useState<CartItem[]>([item("A"), item("B")]);
+      return (
+        <CartView
+          cart={cart}
+          onNavigate={onNavigate}
+          isActive={isActive}
+          onRemove={(productId, variantId) => {
+            onRemoveSpy(productId, variantId);
+            setCart((atual) =>
+              atual.filter(
+                (i) => i.product.id !== productId || i.variantId !== variantId,
+              ),
+            );
+          }}
+        />
+      );
+    }
+
+    await act(async () => {
+      raiz.render(<CarrinhoControlado isActive={true} />);
+    });
+
+    const lixeiraA = botaoRemover("A-default");
+    expect(lixeiraA).not.toBeNull();
+    act(() => {
+      lixeiraA?.focus();
+      lixeiraA?.click();
+    });
+    expect(onRemoveSpy).not.toHaveBeenCalled();
+
+    await act(async () => {
+      vi.advanceTimersByTime(100);
+      raiz.render(<CarrinhoControlado isActive={false} />);
+    });
+
+    expect(onRemoveSpy).toHaveBeenCalledTimes(1);
+    expect(onRemoveSpy).toHaveBeenCalledWith("A", undefined);
+    // `concluirRemocoesPendentes()` zera `focoAoRemoverRef`: mesmo com a tela
+    // escondida e B ainda no DOM, o foco NÃO é puxado para a lixeira de B.
+    expect(botaoRemover("B-default")).not.toBeNull();
+    expect(document.activeElement).not.toBe(botaoRemover("B-default"));
+
+    await act(async () => {
+      vi.advanceTimersByTime(500);
+    });
+    expect(onRemoveSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("único item [A] -> Finalizar Compra entra em 'relendo' -> clica lixeira de A antes da releitura terminar: conclui remoção ao terminar e aborta ida ao checkout", async () => {
+    let resolverReleitura!: () => void;
+    estado.renovarCarrinhoPeloCatalogo.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolverReleitura = resolve;
+        }),
+    );
+
     const onNavigate = vi.fn();
     const onRemove = vi.fn();
 
     await act(async () => {
       raiz.render(
         <CartView
-          cart={[item("A"), item("B")]}
+          cart={[item("A")]}
           onNavigate={onNavigate}
           onRemove={onRemove}
-          isActive={true}
         />,
       );
     });
 
+    // Inicia Finalizar Compra: releitura fica pendente (`estadoDaReleitura === "relendo"`).
+    await act(async () => {
+      botaoFinalizar()?.click();
+    });
+    expect(estado.renovarCarrinhoPeloCatalogo).toHaveBeenCalledTimes(1);
+    expect(onNavigate).not.toHaveBeenCalled();
+
+    // Durante a releitura, a cliente clica na lixeira do único item A.
     act(() => {
+      vi.advanceTimersByTime(50);
       botaoRemover("A-default")?.click();
     });
     expect(onRemove).not.toHaveBeenCalled();
 
+    // A releitura termina antes dos 300ms da lixeira: faz flush e aborta o checkout.
     await act(async () => {
-      vi.advanceTimersByTime(100);
-      raiz.render(
-        <CartView
-          cart={[item("A"), item("B")]}
-          onNavigate={onNavigate}
-          onRemove={onRemove}
-          isActive={false}
-        />,
-      );
+      vi.advanceTimersByTime(50);
+      resolverReleitura();
+      await Promise.resolve();
+      await Promise.resolve();
     });
 
     expect(onRemove).toHaveBeenCalledTimes(1);
     expect(onRemove).toHaveBeenCalledWith("A", undefined);
+    expect(onNavigate).not.toHaveBeenCalled();
 
     await act(async () => {
       vi.advanceTimersByTime(500);
     });
     expect(onRemove).toHaveBeenCalledTimes(1);
+    expect(onNavigate).not.toHaveBeenCalled();
   });
 
   it("controle: troca de usuarioId simultânea a isActive=false continua cancelando sem remover", async () => {

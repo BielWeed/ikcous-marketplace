@@ -307,7 +307,7 @@ describe("CartContext — troca de conta zera sync, token de gravação e reenvi
     expect(mundo.rpcLog[2].productIds.slice().sort()).toEqual(["P2", "P3"]);
   });
 
-  it("término tardio de A com erro ou estouro de prazo não agenda retry na Conta B", async () => {
+  it("rejeição tardia de A (entra no catch) não arma timerDoReenvio nem dispara retry na Conta B", async () => {
     const rpcA = proximaRpcEmVoo();
     mundo.user = { id: "uA" };
     await renderizar();
@@ -317,32 +317,61 @@ describe("CartContext — troca de conta zera sync, token de gravação e reenvi
       ctxAtual.addToCart(produto("P1"), 1);
     });
     await avancar(1100);
-    expect(mundo.rpcLog).toHaveLength(1);
+    expect(mundo.rpcLog).toEqual([{ userAtCall: "uA", productIds: ["P1"] }]);
 
-    // Troca para Conta B e sincroniza P2 com sucesso.
+    // Troca para Conta B vazia (lastSyncedCart === "", diferente de "[]"):
+    // se o catch da linha 1930 vazasse sem `aindaEhDona()`, armaria
+    // `timerDoReenvio` e enviaria `{ userAtCall: "uB", productIds: [] }`.
     mundo.user = { id: "uB" };
+    await renderizar();
+    // Deixa o safetyTimeout (8s) da montagem de B expirar sem estourar os 20s de rpcA.
+    await avancar(8_500);
+    expect(mundo.rpcLog).toHaveLength(1);
+    // Apenas o timer de 20s do aguardarComPrazo de rpcA segue ativo.
+    expect(vi.getTimerCount()).toBe(1);
+
+    // Gravação antiga de A REJEITA (cai direto no `catch` de syncToDB).
+    await act(async () => {
+      rpcA.reject(new Error("falha de rede tardia da conta A"));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Nenhum `timerDoReenvio` pode ter sido armado em B.
+    expect(vi.getTimerCount()).toBe(0);
+
+    // Avança além do backoff base + debounce: nenhuma RPC sai para B.
+    await avancar(5_000);
+    expect(mundo.rpcLog).toEqual([{ userAtCall: "uA", productIds: ["P1"] }]);
+  });
+
+  it("estouro de prazo (20s) de gravação pendurada de A após troca para Conta B não arma timerDoReenvio nem envia RPC em B", async () => {
+    // rpcA nunca resolve nem rejeita: quem rejeita é `aguardarComPrazo` aos 20s.
+    proximaRpcEmVoo();
+    mundo.user = { id: "uA" };
     await renderizar();
     await avancar(50);
 
     await act(async () => {
-      ctxAtual.addToCart(produto("P2"), 1);
+      ctxAtual.addToCart(produto("P1"), 1);
     });
     await avancar(1100);
-    expect(mundo.rpcLog).toEqual([
-      { userAtCall: "uA", productIds: ["P1"] },
-      { userAtCall: "uB", productIds: ["P2"] },
-    ]);
+    expect(mundo.rpcLog).toEqual([{ userAtCall: "uA", productIds: ["P1"] }]);
 
-    // Gravação antiga de A falha tarde.
-    await act(async () => {
-      rpcA.resolve({ error: { message: "erro tardio da conta A" } });
-      await Promise.resolve();
-      await Promise.resolve();
-    });
+    // Troca para Conta B vazia (`lastSyncedCart === ""`).
+    mundo.user = { id: "uB" };
+    await renderizar();
+    await avancar(50);
+    expect(mundo.rpcLog).toHaveLength(1);
 
-    // Avança além do prazo de gravação (20s) + janela de backoff: NENHUM retry em B!
-    await avancar(PRAZO_DE_GRAVAR_O_CARRINHO_MS + 10_000);
-    expect(mundo.rpcLog).toHaveLength(2);
+    // Avança exatamente o prazo de gravação (20s): `aguardarComPrazo` rejeita
+    // e cai no `catch` de syncToDB; sem `aindaEhDona()`, armaria `timerDoReenvio`.
+    await avancar(PRAZO_DE_GRAVAR_O_CARRINHO_MS);
+    expect(vi.getTimerCount()).toBe(0);
+
+    // Avança mais 10s (backoff + debounce): nenhuma RPC extra dispara em B.
+    await avancar(10_000);
+    expect(mundo.rpcLog).toEqual([{ userAtCall: "uA", productIds: ["P1"] }]);
   });
 
   it("falhasSeguidas não vaza: após 6 falhas em A (teto de 5 reenvios), a 1ª falha em B reagenda backoff normalmente", async () => {
