@@ -86,10 +86,13 @@ export {
 // sabendo quantos dispositivos ficaram sem tentativa (só o que já tivesse
 // sido processado entraria num resumo que nunca chega a sair).
 //
-// A correção fica em duas peças pequenas e testáveis sem banco nem rede:
-// `paginarTudo` troca o `select('*')` por leitura em páginas, e
-// `enviarComOrcamentoDeTempo` para de abrir lote novo quando o relógio passa
-// do orçamento, devolvendo `naoTentados` em vez de escondê-los.
+// A correção fica em peças pequenas e testáveis sem banco nem rede:
+// `enviarPaginasComOrcamentoDeTempo` processa `push_subscriptions` página a
+// página (lê 200 → envia em lotes de 20 via `enviarComOrcamentoDeTempo` sob
+// relógio único de 50 s iniciado antes da 1ª leitura → adia o DELETE das
+// inscrições mortas 404/410 para depois do fim da paginação, evitando deslocar
+// `.range()` e pular clientes ativos). `paginarTudo` segue exportada por
+// compatibilidade com os testes existentes.
 // ---------------------------------------------------------------------------
 
 const TAMANHO_DA_PAGINA_DE_LEITURA = 200;
@@ -227,9 +230,9 @@ export function opcoesDeEnvioDoAviso(data: unknown): { ttl: number } {
  * Chama `buscarPagina(offset, tamanho)` até ela devolver uma página vazia ou
  * menor que `tamanho` (fim dos dados), acumulando tudo num array só.
  *
- * `buscarPagina` é injetada de propósito: a única coisa específica do
- * Supabase é o `.range()` montado no handler — aqui dá pra provar que a
- * volta completa das páginas acontece sem precisar de banco nenhum.
+ * Mantida exportada por compatibilidade com os testes unitários existentes; o
+ * `handler` usa `enviarPaginasComOrcamentoDeTempo` para streaming página a
+ * página dentro do orçamento de 50 s, sem acumular a tabela inteira em RAM.
  */
 export async function paginarTudo(
   buscarPagina: (offset: number, tamanho: number) => Promise<any[]>,
@@ -300,12 +303,42 @@ export async function enviarComOrcamentoDeTempo({
   return { itens, naoTentados: Math.max(inscricoes.length - i, 0) };
 }
 
+async function esperarRemocaoComLimite<T>(
+  operacao: () => PromiseLike<T>,
+  ms: number,
+): Promise<T> {
+  if (ms <= 0) {
+    throw new Error("tempo esgotado ao remover inscrição morta");
+  }
+  let temporizador: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const promessa = Promise.resolve().then(operacao);
+    promessa.catch(() => {});
+    return await Promise.race([
+      promessa,
+      new Promise<never>((_, reject) => {
+        temporizador = setTimeout(
+          () => reject(new Error("tempo esgotado ao remover inscrição morta")),
+          ms,
+        );
+      }),
+    ]);
+  } finally {
+    clearTimeout(temporizador);
+  }
+}
+
 /**
  * Processa páginas de inscrições sob um ÚNICO relógio de orçamento iniciado
  * ANTES da primeira leitura: lê uma página (`tamanhoDaPagina`), envia em
  * lotes de `tamanhoDoLote` dentro do tempo restante e só busca a próxima
  * página se ainda houver orçamento. Evita acumular todas as páginas em RAM
  * antes de começar a enviar e respeita o limite de 50 s da ponta ao fim.
+ *
+ * A remoção de inscrições mortas (`404`/`410`) via `aoDetectarMorta` fica
+ * ADIADA para depois do loop de leitura das páginas: deletar linhas durante
+ * a paginação `.range(offset, ...)` encolheria a tabela e faria a página
+ * seguinte pular silenciosamente clientes ativos na fronteira do offset.
  */
 export async function enviarPaginasComOrcamentoDeTempo({
   buscarPagina,
@@ -334,6 +367,7 @@ export async function enviarPaginasComOrcamentoDeTempo({
     );
 
   const itens: any[] = [];
+  const itensMortos: any[] = [];
   let naoTentados = 0;
   let totalLido = 0;
   let tempoEsgotado = false;
@@ -368,11 +402,12 @@ export async function enviarPaginasComOrcamentoDeTempo({
       break;
     }
 
+    // Não passa `aoDetectarMorta` durante a paginação: DELETE inline deslocaria
+    // os offsets de `.range()` e pularia clientes ativos na próxima página.
     const resultadoDaPagina = await enviarComOrcamentoDeTempo({
       servidor,
       inscricoes: pagina,
       mensagem,
-      aoDetectarMorta,
       rotulo,
       tamanhoDoLote,
       orcamentoMs: restanteParaEnvio,
@@ -381,7 +416,12 @@ export async function enviarPaginasComOrcamentoDeTempo({
       opcoesDeEnvio,
     });
 
-    itens.push(...resultadoDaPagina.itens);
+    for (const item of resultadoDaPagina.itens) {
+      itens.push(item);
+      if (!item.ok && (item.status === 404 || item.status === 410)) {
+        itensMortos.push(item);
+      }
+    }
     naoTentados += resultadoDaPagina.naoTentados;
 
     if (resultadoDaPagina.naoTentados > 0) {
@@ -391,6 +431,33 @@ export async function enviarPaginasComOrcamentoDeTempo({
 
     if (pagina.length < tamanhoDaPagina) break;
     offset += tamanhoDaPagina;
+  }
+
+  if (aoDetectarMorta && itensMortos.length > 0) {
+    for (const item of itensMortos) {
+      const restanteParaRemocao = tempoRestanteMs();
+      if (restanteParaRemocao <= 0) break;
+      const limiteDaRemocao = Math.min(
+        tempoLimitePorEnvioMs,
+        restanteParaRemocao,
+      );
+      try {
+        const resultado = await esperarRemocaoComLimite<
+          { error?: unknown } | void
+        >(
+          () => aoDetectarMorta(item.endpoint),
+          limiteDaRemocao,
+        );
+        if (resultado && resultado.error != null) throw resultado.error;
+        item.removida = true;
+      } catch (erroDaRemocao) {
+        console.error(
+          `${rotulo}: falhou ao remover inscrição morta`,
+          endpointResumido(item.endpoint),
+          erroDaRemocao,
+        );
+      }
+    }
   }
 
   return { itens, naoTentados, totalLido, tempoEsgotado };

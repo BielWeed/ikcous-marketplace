@@ -72,6 +72,8 @@ type Cenario = {
   falharPaginaEmOffset?: number;
   aoLerPagina?: (offset: number) => void;
   aoEntregarPush?: (caminho: string, totalEntregas: number) => void;
+  aoDeletarInscricao?: (filtro: string, totalExclusoes: number) => void;
+  falharDeleteNoIndice?: number;
   payload?: unknown;
   montarCorpo?: (
     base: string,
@@ -150,7 +152,7 @@ async function chamar(cenario: Cenario = {}) {
     console.log = () => {};
 
     const total = cenario.inscricoes ?? 2;
-    const banco = Array.from({ length: total }, (_, i) => ({
+    let banco = Array.from({ length: total }, (_, i) => ({
       id: String(i).padStart(5, "0"),
       user_id: `cliente-${i}`,
       endpoint: `${base}/p/${i}`,
@@ -211,7 +213,22 @@ async function chamar(cenario: Cenario = {}) {
           return json(banco.slice(inicio, inicio + quantos));
         }
         if (metodo === "DELETE") {
-          exclusoes.push(url.searchParams.get("endpoint") ?? "");
+          const filtro = url.searchParams.get("endpoint") ?? "";
+          exclusoes.push(filtro);
+          eventos.push(`db:delete:${filtro}`);
+          cenario.aoDeletarInscricao?.(filtro, exclusoes.length);
+          if (
+            cenario.falharDeleteNoIndice !== undefined &&
+            exclusoes.length === cenario.falharDeleteNoIndice
+          ) {
+            return json(
+              { message: "falha simulada no delete", code: "XX000" },
+              500,
+            );
+          }
+          banco = banco.filter(
+            (linha) => filtro !== `eq.${linha.endpoint}`,
+          );
           return new Response(null, { status: 204 });
         }
       }
@@ -260,6 +277,7 @@ async function chamar(cenario: Cenario = {}) {
       eventos,
       errosLogados,
       base,
+      restantesNoBanco: banco.map((linha) => linha.id),
     };
   } finally {
     globalThis.fetch = fetchAnterior;
@@ -1057,5 +1075,167 @@ Deno.test(
     assertEquals(r.corpo.tempoEsgotado, true);
     assertEquals(r.leituras, []);
     assertEquals(r.exclusoes, []);
+  },
+);
+
+// ───────────────────────── T22-01 (BLOQUEIA #1): DELETE adiado após paginação ─────────────────────────
+
+Deno.test(
+  "T22-01 (BLOQUEIA #1): 205 inscritos com 5 mortas (404/410) na página 0 não pula nenhum cliente ativo e executa DELETE só DEPOIS da última leitura .range()",
+  async () => {
+    const mortas404 = new Set(["/p/0", "/p/50"]);
+    const mortas410 = new Set(["/p/100", "/p/150", "/p/199"]);
+    const r = await chamar({
+      inscricoes: 205,
+      statusDoPush: (caminho) => {
+        if (mortas404.has(caminho)) return 404;
+        if (mortas410.has(caminho)) return 410;
+        return 201;
+      },
+    });
+    assertEquals(r.resposta.status, 200);
+    assertEquals(r.corpo.ok, true);
+    assertEquals(r.corpo.total, 205);
+    assertEquals(r.corpo.enviados, 200);
+    assertEquals(r.corpo.falharam, 5);
+    assertEquals(r.corpo.removidas, 5);
+    assertEquals(r.corpo.naoTentados, 0);
+    assertEquals(r.corpo.parcial, undefined);
+    assertEquals(r.corpo.tempoEsgotado, undefined);
+
+    // Todos os 205 aparelhos foram alcançados, inclusive os 5 da fronteira da página 1
+    assertEquals(new Set(r.entregas).size, 205);
+    for (const fronteira of ["/p/200", "/p/201", "/p/202", "/p/203", "/p/204"]) {
+      assert(
+        r.entregas.includes(fronteira),
+        `cliente ativo ${fronteira} na fronteira da página 1 não pode ser pulado`,
+      );
+    }
+
+    // Todos os DELETEs ocorreram estritamente DEPOIS da última leitura .range()
+    assertEquals(r.exclusoes.length, 5);
+    assertEquals(r.restantesNoBanco.length, 200);
+    const idxUltimoGet = r.eventos.lastIndexOf("db:offset=200");
+    const idxPrimeiroDelete = r.eventos.findIndex((e) =>
+      e.startsWith("db:delete:"),
+    );
+    assert(idxUltimoGet >= 0, "página 1 (offset=200) precisa ter sido lida");
+    assert(idxPrimeiroDelete >= 0, "limpeza de inscrições mortas precisa rodar");
+    assert(
+      idxPrimeiroDelete > idxUltimoGet,
+      `DELETEs devem rodar apenas APÓS a última leitura .range() (ultimoGet=${idxUltimoGet}, primeiroDelete=${idxPrimeiroDelete})`,
+    );
+  },
+);
+
+Deno.test(
+  "T22-01 (BLOQUEIA #1): orçamento de 50s acabando durante a limpeza final interrompe os DELETEs restantes e conta removidas exato",
+  async () => {
+    const mortas = new Set(["/p/0", "/p/1", "/p/2", "/p/3", "/p/4"]);
+    let relogio = 0;
+    const r = await chamar({
+      inscricoes: 205,
+      statusDoPush: (caminho) => (mortas.has(caminho) ? 410 : 201),
+      aoDeletarInscricao: (_filtro, totalExclusoes) => {
+        if (totalExclusoes >= 2) relogio = 50_000;
+      },
+      opcoesHandler: {
+        orcamentoMs: 50_000,
+        agora: () => relogio,
+      },
+    });
+    assertEquals(r.resposta.status, 200);
+    assertEquals(r.corpo.ok, true);
+    assertEquals(r.corpo.total, 205);
+    assertEquals(r.corpo.enviados, 200);
+    assertEquals(r.corpo.falharam, 5);
+    assertEquals(r.corpo.removidas, 2);
+    assertEquals(r.corpo.naoTentados, 0);
+    assertEquals(r.exclusoes.length, 2);
+    assertEquals(r.restantesNoBanco.length, 203);
+  },
+);
+
+Deno.test(
+  "T22-01 (BLOQUEIA #1): falha em um DELETE adiado loga 'send-push: falhou ao remover inscrição morta', mantém removida=false e continua os demais",
+  async () => {
+    const mortas = new Set(["/p/0", "/p/1", "/p/2"]);
+    const r = await chamar({
+      inscricoes: 5,
+      statusDoPush: (caminho) => (mortas.has(caminho) ? 410 : 201),
+      falharDeleteNoIndice: 2,
+    });
+    assertEquals(r.resposta.status, 200);
+    assertEquals(r.corpo.ok, true);
+    assertEquals(r.corpo.total, 5);
+    assertEquals(r.corpo.enviados, 2);
+    assertEquals(r.corpo.falharam, 3);
+    assertEquals(r.corpo.removidas, 2);
+    assertEquals(r.exclusoes.length, 3);
+    assertEquals(r.restantesNoBanco.length, 3);
+    assert(
+      r.errosLogados.some((l) =>
+        l.includes("send-push: falhou ao remover inscrição morta"),
+      ),
+      "erro no DELETE adiado precisa logar com o rótulo send-push",
+    );
+  },
+);
+
+Deno.test(
+  "T22-01 (BLOQUEIA #1) unitário: DELETE adiado pendurado respeita o orçamento restante e não marca removida",
+  async () => {
+    const consoleErrorAnterior = console.error;
+    const logs: string[] = [];
+    console.error = (...args: unknown[]) => {
+      logs.push(args.map((a) => String(a)).join(" "));
+    };
+    try {
+      const servidorFalso = {
+        subscribe: ({ endpoint }: { endpoint: string }) => ({
+          pushTextMessage: () =>
+            endpoint.endsWith("/morta")
+              ? Promise.reject({ response: new Response(null, { status: 410 }) })
+              : Promise.resolve(),
+        }),
+      };
+      const inicio = Date.now();
+      const r = await enviarPaginasComOrcamentoDeTempo({
+        buscarPagina: (offset: number) =>
+          Promise.resolve(
+            offset === 0
+              ? [
+                { endpoint: "https://push.example/morta", p256dh: "x", auth: "y" },
+                { endpoint: "https://push.example/viva", p256dh: "x", auth: "y" },
+              ]
+              : [],
+          ),
+        obterServidor: () => Promise.resolve(servidorFalso),
+        aoDetectarMorta: () => new Promise<void>(() => {}),
+        rotulo: "send-push",
+        mensagem: "{}",
+        tamanhoDaPagina: 200,
+        orcamentoMs: 60,
+        tempoLimitePorEnvioMs: 10_000,
+      });
+      const duracao = Date.now() - inicio;
+      assert(
+        duracao < 1_000,
+        `DELETE pendurado deveria ter sido cortado em ~60 ms, durou ${duracao} ms`,
+      );
+      assertEquals(r.itens.length, 2);
+      assertEquals(r.itens[0].ok, false);
+      assertEquals(r.itens[0].status, 410);
+      assertEquals(r.itens[0].removida, false);
+      assertEquals(r.itens[1].ok, true);
+      assert(
+        logs.some((l) =>
+          l.includes("send-push: falhou ao remover inscrição morta"),
+        ),
+        "timeout na remoção adiada precisa logar com o rótulo",
+      );
+    } finally {
+      console.error = consoleErrorAnterior;
+    }
   },
 );
