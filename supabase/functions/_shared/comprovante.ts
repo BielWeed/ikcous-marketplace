@@ -615,11 +615,12 @@ export async function lerEmailDaConta(
       }
       console.error(
         `${rotulo}: leitura da conta falhou (tentativa ${tentativa} de 2):`,
-        error.status ?? error.code ?? "erro",
+        codigoSeguroDoErro(error),
       );
-    } catch (_erro) {
+    } catch (erro) {
       console.error(
-        `${rotulo}: leitura da conta falhou (tentativa ${tentativa} de 2): exceção`,
+        `${rotulo}: leitura da conta falhou (tentativa ${tentativa} de 2):`,
+        codigoSeguroDoErro(erro),
       );
     }
   }
@@ -750,17 +751,34 @@ export async function enviarComprovantePedido(args: {
       : "reivindicar_email_de_confirmacao";
   let reservou: unknown = null;
   let erroReserva: unknown = null;
+  let promessaReserva: Promise<{ data?: unknown; error?: unknown } | null | undefined> | null = null;
   try {
-    const resReserva = await comTempoLimite(
-      Promise.resolve(
-        supabase.rpc(rpcDaReserva, { p_order_id: orderId }),
-      ),
-      tempoLimiteBancoMs,
+    promessaReserva = Promise.resolve(
+      supabase.rpc(rpcDaReserva, { p_order_id: orderId }),
     );
+    const resReserva = await comTempoLimite(promessaReserva, tempoLimiteBancoMs);
     reservou = resReserva?.data;
     erroReserva = resReserva?.error ?? null;
   } catch (erro) {
     erroReserva = erro;
+    if (promessaReserva && codigoSeguroDoErro(erro) === "tempo_esgotado") {
+      // Se a RPC no Postgres comitar tardiamente após o timeout local e tiver
+      // reivindicado esta reserva (`data === true` sem erro), devolvemos a
+      // reserva para não prender `confirmation_email_sent_at` para sempre sem
+      // envio de e-mail. Nunca devolve se `data !== true` ou houver erro: não
+      // apaga reserva de outro chamador.
+      const limpezaTardia = promessaReserva
+        .then((res) => {
+          if (!res?.error && res?.data === true) {
+            return devolverReserva(supabase, orderId, "comprovante", tempoLimiteBancoMs);
+          }
+        })
+        .catch(() => undefined);
+      const edgeRuntime = (
+        globalThis as { EdgeRuntime?: { waitUntil?: (p: Promise<unknown>) => void } }
+      ).EdgeRuntime;
+      edgeRuntime?.waitUntil?.(limpezaTardia);
+    }
   }
   if (erroReserva) {
     console.error("comprovante: reserva falhou:", codigoSeguroDoErro(erroReserva));

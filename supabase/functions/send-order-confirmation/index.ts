@@ -287,7 +287,11 @@ export async function handler(
           fetchImpl: deps.fetchImpl,
           rotulo: "[send-order-confirmation]",
         }));
-      if (await adminAtual(authorization) !== user.id) return recusar(403);
+      const adminId = await comTempoLimite(
+        Promise.resolve(adminAtual(authorization)),
+        tempoLimiteMs,
+      );
+      if (adminId !== user.id) return recusar(403);
     } catch {
       return recusar(401);
     }

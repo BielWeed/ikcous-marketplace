@@ -215,6 +215,47 @@ Deno.test("send-order-confirmation: leitura do pedido (:228) travada estoura tim
   }
 });
 
+Deno.test("send-order-confirmation: adminAtual (:290) travado em pedido alheio estoura timeout e fecha com 401 nao_autorizado", async () => {
+  const OUTRO = "c2222222-2222-4222-8222-222222222222";
+  const atraso = criarAtraso(150, DONO);
+  let enviou = 0;
+  const supabase = {
+    auth: { getUser: () => Promise.resolve({ data: { user: { id: DONO } }, error: null }) },
+    from: () => {
+      const b: any = {
+        select: () => b,
+        eq: () => b,
+        maybeSingle: () => Promise.resolve({ data: { user_id: OUTRO }, error: null }),
+      };
+      return b;
+    },
+  };
+  try {
+    const req = new Request("http://local/send-order-confirmation", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer jwt-de-teste",
+      },
+      body: JSON.stringify({ orderId: ID }),
+    });
+    const r = await handler(req, {
+      supabase: supabase as never,
+      tempoLimiteConsultaMs: 25,
+      adminAtual: () => atraso.promessa,
+      enviarComprovante: () => {
+        enviou++;
+        return Promise.resolve({ ok: true });
+      },
+    });
+    assertEquals(r.status, 401);
+    assertEquals(await r.json(), { ok: false, motivo: "nao_autorizado" });
+    assertEquals(enviou, 0);
+  } finally {
+    atraso.limpar();
+  }
+});
+
 Deno.test("send-order-confirmation: falha no createClient sanitiza erro preservando prefixo e sem vazar mensagem/stack brutos", async () => {
   const nomes = ["SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_SECRET_KEYS"];
   const anteriores = nomes.map((n) => [n, Deno.env.get(n)] as const);

@@ -168,10 +168,15 @@ function criarBancoComprovante(opcoes: {
   return { supabase, chamadasRpc, limpar: atrasos.limpar };
 }
 
-Deno.test("lerEmailDaConta: auth.admin.getUserById travado estoura comTempoLimite e falha nas 2 tentativas", async () => {
+Deno.test("lerEmailDaConta: auth.admin.getUserById travado estoura comTempoLimite com log 'tempo_esgotado' e sanitiza erro cru", async () => {
   const atrasos = criarAtrasos();
   let tentativas = 0;
-  const supabase = {
+  const logs: string[] = [];
+  const originalError = console.error;
+  console.error = (...args: unknown[]) => {
+    logs.push(args.map((a) => String(a)).join(" "));
+  };
+  const supabaseTimeout = {
     auth: {
       admin: {
         getUserById: () => {
@@ -181,12 +186,35 @@ Deno.test("lerEmailDaConta: auth.admin.getUserById travado estoura comTempoLimit
       },
     },
   };
-  const originalError = console.error;
-  console.error = () => {};
+  const supabaseErroCru = {
+    auth: {
+      admin: {
+        getUserById: () =>
+          Promise.resolve({
+            data: { user: null },
+            error: {
+              code: "APP_USR-segredo-cru-nao-pode-vazar",
+              message: "cliente@exemplo.com erro cru",
+            },
+          }),
+      },
+    },
+  };
   try {
-    const res = await lerEmailDaConta(supabase as never, "u1", "comprovante", 25);
+    const res = await lerEmailDaConta(supabaseTimeout as never, "u1", "comprovante", 25);
     assertEquals(res, { falhou: true });
     assertEquals(tentativas, 2);
+    assert(
+      logs.some((l) => l.includes("tempo_esgotado")),
+      `esperava tempo_esgotado no log de lerEmailDaConta: ${logs.join(" | ")}`,
+    );
+
+    const resCru = await lerEmailDaConta(supabaseErroCru as never, "u1", "comprovante", 25);
+    assertEquals(resCru, { falhou: true });
+    const texto = logs.join("\n");
+    assertEquals(texto.includes("APP_USR-segredo-cru-nao-pode-vazar"), false, `vazou code cru: ${texto}`);
+    assertEquals(texto.includes("cliente@exemplo.com"), false, `vazou email: ${texto}`);
+    assert(texto.includes("erro_inesperado"), `esperava erro_inesperado no log sanitizado: ${texto}`);
   } finally {
     console.error = originalError;
     atrasos.limpar();
@@ -296,6 +324,99 @@ Deno.test("comprovante: reserva (:703) travada -> envio_falhou; erro sanitiza er
     console.error = originalError;
     bTimeout.limpar();
     bErro.limpar();
+  }
+});
+
+Deno.test("comprovante: timeout em reivindicar_* que depois resolve data===true aciona limpeza tardia (devolverReserva) via EdgeRuntime.waitUntil", async () => {
+  const b = criarBancoComprovante({ atrasoEm: "reserva", atrasoMs: 55, reservaResultado: true });
+  const originalError = console.error;
+  const edgeRuntimeOriginal = (globalThis as { EdgeRuntime?: unknown }).EdgeRuntime;
+  const tarefasWaitUntil: Promise<unknown>[] = [];
+  console.error = () => {};
+  (globalThis as { EdgeRuntime?: { waitUntil: (p: Promise<unknown>) => void } }).EdgeRuntime = {
+    waitUntil: (p: Promise<unknown>) => {
+      tarefasWaitUntil.push(p);
+    },
+  };
+  try {
+    const r = await enviarComprovantePedido({
+      supabase: b.supabase as never,
+      orderId: UUID_PEDIDO,
+      deps: {
+        resolverRemetente: () => Promise.resolve(REMETENTE),
+        enviarEmail: () => Promise.resolve(),
+        tempoLimiteBancoMs: 20,
+      },
+    });
+    assertEquals(r, { ok: false, motivo: "envio_falhou" });
+    assertEquals(tarefasWaitUntil.length, 1, "limpeza tardia deve ser registrada no EdgeRuntime.waitUntil");
+    await Promise.all(tarefasWaitUntil);
+    assertEquals(
+      b.chamadasRpc.includes("liberar_email_de_confirmacao"),
+      true,
+      "quando a reserva tardia resolve data===true, devolverReserva precisa liberar a marca",
+    );
+  } finally {
+    console.error = originalError;
+    if (edgeRuntimeOriginal === undefined) {
+      delete (globalThis as { EdgeRuntime?: unknown }).EdgeRuntime;
+    } else {
+      (globalThis as { EdgeRuntime?: unknown }).EdgeRuntime = edgeRuntimeOriginal;
+    }
+    b.limpar();
+  }
+});
+
+Deno.test("comprovante: timeout em reivindicar_* que depois resolve data===false ou erro NÃO chama devolverReserva (preserva reserva alheia)", async () => {
+  const originalError = console.error;
+  const edgeRuntimeOriginal = (globalThis as { EdgeRuntime?: unknown }).EdgeRuntime;
+  console.error = () => {};
+  try {
+    for (
+      const caso of [
+        { rotulo: "data === false", opcoes: { atrasoEm: "reserva", atrasoMs: 55, reservaResultado: false } },
+        {
+          rotulo: "error da RPC",
+          opcoes: { atrasoEm: "reserva", atrasoMs: 55, erroEm: { reserva: { code: "57014", message: "timeout db" } } },
+        },
+      ]
+    ) {
+      const b = criarBancoComprovante(caso.opcoes);
+      const tarefasWaitUntil: Promise<unknown>[] = [];
+      (globalThis as { EdgeRuntime?: { waitUntil: (p: Promise<unknown>) => void } }).EdgeRuntime = {
+        waitUntil: (p: Promise<unknown>) => {
+          tarefasWaitUntil.push(p);
+        },
+      };
+      try {
+        const r = await enviarComprovantePedido({
+          supabase: b.supabase as never,
+          orderId: UUID_PEDIDO,
+          deps: {
+            resolverRemetente: () => Promise.resolve(REMETENTE),
+            enviarEmail: () => Promise.resolve(),
+            tempoLimiteBancoMs: 20,
+          },
+        });
+        assertEquals(r, { ok: false, motivo: "envio_falhou" }, caso.rotulo);
+        assertEquals(tarefasWaitUntil.length, 1, `${caso.rotulo}: limpeza tardia registrada`);
+        await Promise.all(tarefasWaitUntil);
+        assertEquals(
+          b.chamadasRpc.includes("liberar_email_de_confirmacao"),
+          false,
+          `${caso.rotulo}: NUNCA pode devolver reserva que não foi desta chamada`,
+        );
+      } finally {
+        b.limpar();
+      }
+    }
+  } finally {
+    console.error = originalError;
+    if (edgeRuntimeOriginal === undefined) {
+      delete (globalThis as { EdgeRuntime?: unknown }).EdgeRuntime;
+    } else {
+      (globalThis as { EdgeRuntime?: unknown }).EdgeRuntime = edgeRuntimeOriginal;
+    }
   }
 });
 

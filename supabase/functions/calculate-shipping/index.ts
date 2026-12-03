@@ -679,12 +679,14 @@ export function getCartHash(cart: any[]): string {
  * enorme sobre um carrinho online real. O id não precisa ser UUID (as fixtures
  * usam "p1"); só não passa de 64 caracteres (um UUID tem 36).
  *
- * Há também um teto de streaming em bytes (`LIMITE_CORPO_BYTES = 256 KB`) para
- * proteger o isolado contra OOM/CPU em payloads abusivos sem rejeitar carrinhos
- * legítimos do app. O que enchia o banco era gravar o carrinho cru — ver
- * `carrinhoParaOHistorico`.
+ * Há também um teto de streaming em bytes (`LIMITE_CORPO_BYTES = 2 MB`) para
+ * proteger o isolado contra OOM/CPU em payloads abusivos de dezenas de MB sem
+ * rejeitar carrinhos legítimos do app já em produção (`ShippingCalculator.tsx`
+ * e `useEconomiaDoFreteExibida.ts` enviam `CartItem[]` completo com `variants`,
+ * `description` e `images` — pior caso de 100 itens × ~20 KB cabe em 2 MB). O
+ * que enchia o banco era gravar o carrinho cru — ver `carrinhoParaOHistorico`.
  */
-export const LIMITE_CORPO_BYTES = 256 * 1024
+export const LIMITE_CORPO_BYTES = 2 * 1024 * 1024
 export const MAX_LINHAS_DO_CARRINHO = 200
 export const MAX_TAMANHO_DO_ID = 64
 // Mesmo teto por item de MAX_ITEM_QUANTITY em src/lib/limite-de-quantidade.ts.
@@ -914,7 +916,7 @@ export async function handler(req: Request, deps: CalculateShippingDeps = {}): P
     // junto com o caminho de taxa fixa — exceção inesperada é falha fechada
     // (500), sem preço nenhum.
     try {
-        // JSON quebrado é erro de QUEM CHAMOU (400), payload acima de 256 KB
+        // JSON quebrado é erro de QUEM CHAMOU (400), payload acima de 2 MB
         // é 413 — nenhum dos dois cai no `catch` de topo (500).
         // `null`, lista, número e texto são JSON válido e seguem as regras de
         // sempre (`body ?? {}` → sem CEP → 400).
