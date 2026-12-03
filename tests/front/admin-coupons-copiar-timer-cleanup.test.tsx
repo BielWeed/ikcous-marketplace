@@ -7,7 +7,15 @@
 import type { Coupon } from "@/types";
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 const h = vi.hoisted(() => ({
   coupons: [] as Coupon[],
@@ -89,14 +97,23 @@ describe("AdminCouponsView — substituição e cleanup de copiadoTimerRef", () 
   });
 
   afterEach(() => {
-    vi.useRealTimers();
     act(() => {
       raiz.unmount();
     });
     hospedeiro.remove();
+    vi.restoreAllMocks();
+    vi.useRealTimers();
     Reflect.deleteProperty(window.navigator, "clipboard");
     vi.unstubAllGlobals();
     h.coupons = [];
+  });
+
+  afterAll(async () => {
+    expect(vi.isFakeTimers()).toBe(false);
+    expect(vi.isMockFunction(globalThis.setTimeout)).toBe(false);
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 1);
+    });
   });
 
   async function renderizar(active: boolean) {

@@ -11,7 +11,15 @@
 //   antes e o botão não fica preso em loading.
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 import type { Product, ProductVariant } from "@/types";
 
@@ -118,13 +126,21 @@ describe("ProductCard — duplo clique síncrono, entrada 0, troca de produto e 
   });
 
   afterEach(() => {
-    vi.useRealTimers();
     act(() => {
       raiz.unmount();
     });
     hospedeiro.remove();
     vi.restoreAllMocks();
+    vi.useRealTimers();
     vi.unstubAllGlobals();
+  });
+
+  afterAll(async () => {
+    expect(vi.isFakeTimers()).toBe(false);
+    expect(vi.isMockFunction(globalThis.setTimeout)).toBe(false);
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 1);
+    });
   });
 
   async function renderizar(
@@ -337,12 +353,12 @@ describe("PremiumOffers (useAcoesDaOferta) — duplo clique síncrono, entrada 0
   });
 
   afterEach(() => {
-    vi.useRealTimers();
     act(() => {
       raiz.unmount();
     });
     hospedeiro.remove();
     vi.restoreAllMocks();
+    vi.useRealTimers();
   });
 
   async function montar(produto: Product, onAddToCart: () => unknown) {
