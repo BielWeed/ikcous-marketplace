@@ -55,8 +55,8 @@ export function PushNotificationBanner({
       return;
     }
 
-    // 2. Nao exibir em telas administrativas ou sucesso de pedido
-    if (currentView.startsWith("admin") || currentView === "order-success") {
+    // 2. Nao exibir em telas administrativas
+    if (currentView.startsWith("admin")) {
       setIsVisible(false);
       return;
     }
