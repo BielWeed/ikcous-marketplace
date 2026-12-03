@@ -1,8 +1,10 @@
 -- ============================================================================
 -- Rollback manual da 20261707000000 (indices aditivos puros para banco grande).
--- Derruba os SETE indices que a migration criou, na ordem inversa exata
--- (reviews -> devolucoes -> marketplace_order_history -> marketplace_orders),
--- e nada mais. Nenhuma tabela, coluna, funcao, policy ou dado e tocado.
+-- Derruba os SETE indices que a migration criou, na MESMA ordem segura de
+-- locks entre tabelas da migration (marketplace_orders ->
+-- marketplace_order_history -> devolucoes -> reviews, como na
+-- rollback-manual-20261530000000), e nada mais. Nenhuma tabela, coluna,
+-- funcao, policy ou dado e tocado.
 --
 -- DADOS: nenhuma linha e lida para fora, escrita ou apagada. Indice nao guarda
 -- dado proprio (e reconstruido do zero se a migration for reaplicada).
@@ -14,11 +16,13 @@
 -- rollback ja desfeito e no-op idempotente).
 --
 -- LOCK: DROP INDEX pega ACCESS EXCLUSIVE na tabela alvo ate o COMMIT.
--- SET LOCAL lock_timeout = '5s' faz o rollback desistir rapido em vez de
--- enfileirar a loja; SET LOCAL statement_timeout = '30s' limita o tempo total.
--- Se houver concorrencia com checkout/escrita, a transacao falha limpa e sem
--- estado parcial (tudo corre na transacao unica do aplicador). Rode fora do
--- horario de pico.
+-- PRIMEIRO public.marketplace_orders (os 4 indices juntos), DEPOIS
+-- public.marketplace_order_history, DEPOIS public.devolucoes e POR ULTIMO
+-- public.reviews: a MESMA hierarquia de locks do checkout, do cancelamento e
+-- de solicitar_devolucao (na ordem inversa o rollback e uma venda poderiam
+-- entrar em ciclo de deadlock 40P01). SET LOCAL lock_timeout = '5s' faz o
+-- rollback desistir rapido em vez de enfileirar a loja; SET LOCAL
+-- statement_timeout = '30s' limita o tempo total. Rode fora do horario de pico.
 --
 -- Executar pelo aplicar-migrations.yml (apaga o registro do ledger
 -- supabase_migrations.schema_migrations na mesma transacao).
@@ -38,34 +42,10 @@ BEGIN
   FOR v_indice IN
     SELECT * FROM (VALUES
       (
-        'public.idx_reviews_status_pendente',
-        'public.reviews',
-        1, 1, true,
-        'btree (created_at DESC) WHERE (status = ''pendente''::text)'
-      ),
-      (
-        'public.idx_devolucoes_reembolso_manual_concluida',
-        'public.devolucoes',
-        2, 1, true,
-        'btree (order_id) INCLUDE (valor_reembolso) WHERE ((status = ''concluida''::text) AND reembolso_manual)'
-      ),
-      (
-        'public.idx_order_history_cancelado_por_pedido',
-        'public.marketplace_order_history',
+        'public.idx_marketplace_orders_entregues_sem_pagamento',
+        'public.marketplace_orders',
         2, 2, true,
-        'btree (order_id, created_at DESC NULLS LAST) WHERE (new_status = ''cancelled''::text)'
-      ),
-      (
-        'public.idx_marketplace_orders_payment_status_created_id',
-        'public.marketplace_orders',
-        3, 3, false,
-        'btree (payment_status, created_at DESC, id)'
-      ),
-      (
-        'public.idx_marketplace_orders_reconciliacao_pendente',
-        'public.marketplace_orders',
-        1, 1, true,
-        'btree (expires_at DESC) WHERE ((gateway_payment_id IS NOT NULL) AND (paid_at IS NULL) AND (payment_status = ANY (ARRAY[''aguardando''::text, ''expirado''::text])))'
+        'btree (updated_at DESC, id) WHERE ((status = ''delivered''::text) AND (payment_status IS NULL))'
       ),
       (
         'public.idx_marketplace_orders_cancelados_pagos',
@@ -74,10 +54,34 @@ BEGIN
         'btree (payment_status, paid_at) WHERE ((status = ''cancelled''::text) AND (payment_status = ANY (ARRAY[''pago''::text, ''pago_apos_expirar''::text, ''recebido_na_entrega''::text])))'
       ),
       (
-        'public.idx_marketplace_orders_entregues_sem_pagamento',
+        'public.idx_marketplace_orders_reconciliacao_pendente',
         'public.marketplace_orders',
+        1, 1, true,
+        'btree (expires_at DESC) WHERE ((gateway_payment_id IS NOT NULL) AND (paid_at IS NULL) AND (payment_status = ANY (ARRAY[''aguardando''::text, ''expirado''::text])))'
+      ),
+      (
+        'public.idx_marketplace_orders_payment_status_created_id',
+        'public.marketplace_orders',
+        3, 3, false,
+        'btree (payment_status, created_at DESC, id)'
+      ),
+      (
+        'public.idx_order_history_cancelado_por_pedido',
+        'public.marketplace_order_history',
         2, 2, true,
-        'btree (updated_at DESC, id) WHERE ((status = ''delivered''::text) AND (payment_status IS NULL))'
+        'btree (order_id, created_at DESC NULLS LAST) WHERE (new_status = ''cancelled''::text)'
+      ),
+      (
+        'public.idx_devolucoes_reembolso_manual_concluida',
+        'public.devolucoes',
+        2, 1, true,
+        'btree (order_id) INCLUDE (valor_reembolso) WHERE ((status = ''concluida''::text) AND reembolso_manual)'
+      ),
+      (
+        'public.idx_reviews_status_pendente',
+        'public.reviews',
+        1, 1, true,
+        'btree (created_at DESC) WHERE (status = ''pendente''::text)'
       )
     ) AS t(indice, tabela, indnatts, indnkeyatts, parcial, definicao)
   LOOP
@@ -102,26 +106,27 @@ BEGIN
 END $preflight_rollback_20261707000000$;
 
 -- Sem CASCADE: qualquer dependente inesperado faz o Postgres recusar em vez de levar outro objeto junto.
--- Ordem inversa exata da criacao (7 -> 6 -> 5 -> 4 -> 3 -> 2 -> 1).
-DROP INDEX IF EXISTS public.idx_reviews_status_pendente;
-DROP INDEX IF EXISTS public.idx_devolucoes_reembolso_manual_concluida;
-DROP INDEX IF EXISTS public.idx_order_history_cancelado_por_pedido;
-DROP INDEX IF EXISTS public.idx_marketplace_orders_payment_status_created_id;
-DROP INDEX IF EXISTS public.idx_marketplace_orders_reconciliacao_pendente;
-DROP INDEX IF EXISTS public.idx_marketplace_orders_cancelados_pagos;
+-- MESMA ordem segura de locks entre tabelas da migration (evita deadlock 40P01 com checkout/cancelamento/devolucao):
+-- 1o marketplace_orders (4 indices) -> 2o marketplace_order_history -> 3o devolucoes -> 4o reviews.
 DROP INDEX IF EXISTS public.idx_marketplace_orders_entregues_sem_pagamento;
+DROP INDEX IF EXISTS public.idx_marketplace_orders_cancelados_pagos;
+DROP INDEX IF EXISTS public.idx_marketplace_orders_reconciliacao_pendente;
+DROP INDEX IF EXISTS public.idx_marketplace_orders_payment_status_created_id;
+DROP INDEX IF EXISTS public.idx_order_history_cancelado_por_pedido;
+DROP INDEX IF EXISTS public.idx_devolucoes_reembolso_manual_concluida;
+DROP INDEX IF EXISTS public.idx_reviews_status_pendente;
 
 -- ===== pos-voo fail-closed do rollback =====
 
 DO $posvoo_rollback_20261707000000$
 BEGIN
-  IF to_regclass('public.idx_reviews_status_pendente') IS NOT NULL
-     OR to_regclass('public.idx_devolucoes_reembolso_manual_concluida') IS NOT NULL
-     OR to_regclass('public.idx_order_history_cancelado_por_pedido') IS NOT NULL
-     OR to_regclass('public.idx_marketplace_orders_payment_status_created_id') IS NOT NULL
-     OR to_regclass('public.idx_marketplace_orders_reconciliacao_pendente') IS NOT NULL
+  IF to_regclass('public.idx_marketplace_orders_entregues_sem_pagamento') IS NOT NULL
      OR to_regclass('public.idx_marketplace_orders_cancelados_pagos') IS NOT NULL
-     OR to_regclass('public.idx_marketplace_orders_entregues_sem_pagamento') IS NOT NULL THEN
+     OR to_regclass('public.idx_marketplace_orders_reconciliacao_pendente') IS NOT NULL
+     OR to_regclass('public.idx_marketplace_orders_payment_status_created_id') IS NOT NULL
+     OR to_regclass('public.idx_order_history_cancelado_por_pedido') IS NOT NULL
+     OR to_regclass('public.idx_devolucoes_reembolso_manual_concluida') IS NOT NULL
+     OR to_regclass('public.idx_reviews_status_pendente') IS NOT NULL THEN
     RAISE EXCEPTION 'B2_POSVOO_DIVERGENTE: o rollback da 20261707000000 deixou indice para tras.';
   END IF;
 END $posvoo_rollback_20261707000000$;

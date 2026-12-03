@@ -97,8 +97,9 @@
 --
 --   - Nenhuma alteracao de corpo de RPC (get_category_analytics e
 --     get_admin_orders_paged ficam para o Grupo 2);
---   - Os 2 indices descartados pelo parecer cetico (reviews status='publicada'
---     e marketplace_orders (created_at DESC, id ASC)) NAO sao criados;
+--   - Os 2 indices descartados pelo parecer cetico (reviews (rating, verified)
+--     WHERE status = 'publicada' e marketplace_orders (created_at DESC, id ASC))
+--     NAO sao criados;
 --   - Nenhuma mudanca em sucessoras-da-99.cjs, RLS, GRANTs ou dados.
 --
 -- 7. COMO APLICAR E CONFERIR
@@ -110,12 +111,15 @@
 -- Conferencia de publicacao (somente catalogo, rol fechado):
 --   - ANTES: scripts/publicacao/consultas/260b-antes-indices-banco-grande-ausente.sql
 --   - DEPOIS: scripts/publicacao/consultas/260a-conferir-indices-banco-grande-aplicado.sql
+-- PROVA VIVA: tests/banco/indices-banco-grande-viva.cjs (rpc-ci).
 --
 -- 8. ROLLBACK
 --
 -- rollback-manual-20261707000000_indices_banco_grande.sql derruba os 7 indices
--- na ordem inversa exata (reviews -> devolucoes -> marketplace_order_history ->
--- marketplace_orders) com pre-voo/pos-voo fail-closed e sem CASCADE.
+-- na MESMA ordem segura de locks entre tabelas da migration
+-- (marketplace_orders -> marketplace_order_history -> devolucoes -> reviews,
+-- como rollback-manual-20261530000000, evitando deadlock 40P01 com o checkout)
+-- com pre-voo/pos-voo fail-closed e sem CASCADE.
 -- ============================================================================
 
 SET LOCAL lock_timeout = '5s';

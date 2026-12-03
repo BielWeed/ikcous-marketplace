@@ -2,7 +2,7 @@
 /* eslint-disable security/detect-object-injection -- Todas as chaves indexadas (A260, B260 e os nomes fixos dos 7 indices) sao constantes literais fechadas deste teste. */
 // INDICES PARA BANCO GRANDE (Grupo 1 — Escala 300 / Lojas de 15k-50k pedidos, 03/12/2026):
 // prova offline da migration 20261707000000_indices_banco_grande.sql, do rollback-manual,
-// das consultas 260a/260b (rol fechado) e do registro no portao de publicacao.
+// das consultas 260a/260b (rol fechado), da prova viva no rpc-ci e do registro no portao.
 //
 // Escopo estrito do parecer cetico aprovado (Grupo 1):
 //   - EXCLUSIVAMENTE os 7 indices aditivos puros confirmados (4 em marketplace_orders,
@@ -10,9 +10,11 @@
 //   - ZERO alteracao de corpo de RPC, ZERO tabela/coluna/DML, ZERO indice descartado;
 //   - lock_timeout = '5s' e statement_timeout = '30s', sem BEGIN/COMMIT de topo,
 //     sem CONCURRENTLY, ordem consistente de locks entre tabelas (marketplace_orders
-//     antes de marketplace_order_history e devolucoes, igual ao checkout e devolucao);
-//   - rollback-manual com pre-voo/pos-voo fail-closed e os 7 DROP INDEX IF EXISTS na
-//     ordem inversa exata, sem CASCADE.
+//     -> marketplace_order_history -> devolucoes -> reviews) na migration E no rollback
+//     (evitando ciclo de deadlock 40P01 com checkout/cancelamento/devolucao, mesmo
+//     padrao de rollback-manual-20261530000000);
+//   - rollback-manual com pre-voo/pos-voo fail-closed e os 7 DROP INDEX IF EXISTS sem CASCADE;
+//   - prova viva PG 17 em tests/banco/indices-banco-grande-viva.cjs ligada ao rpc-ci.yml.
 import { createRequire } from "node:module";
 import { fromFileUrl } from "https://deno.land/std@0.177.0/path/mod.ts";
 import {
@@ -41,6 +43,7 @@ const NOME = `${VERSAO}_indices_banco_grande.sql`;
 const ROLLBACK_NOME = `rollback-manual-${NOME}`;
 const A260 = "260a-conferir-indices-banco-grande-aplicado";
 const B260 = "260b-antes-indices-banco-grande-ausente";
+const PROVA_VIVA = "tests/banco/indices-banco-grande-viva.cjs";
 
 const lerBruto = (rel) => Deno.readTextFileSync(`${RAIZ}/${rel}`);
 const ler = (rel) => lerBruto(rel).replace(/\r/g, "");
@@ -54,8 +57,8 @@ const sqlSemComentarios = (s) =>
       .join("\n"),
   );
 
-// Os 7 indices aditivos puros do Grupo 1, na ordem exata de criacao (agrupados por tabela,
-// marketplace_orders antes de marketplace_order_history e devolucoes, reviews por ultimo)
+// Os 7 indices aditivos puros do Grupo 1, na ordem exata de locks entre tabelas
+// (marketplace_orders -> marketplace_order_history -> devolucoes -> reviews),
 // com a definicao canonica de pg_get_indexdef(...) apos ' USING ' medida no PostgreSQL 17.
 const INDICES = [
   {
@@ -150,6 +153,7 @@ Deno.test("1707: arquivos existem em LF puro (sem CR) e nomes dos 7 indices cabe
     `supabase/migrations/${ROLLBACK_NOME}`,
     `scripts/publicacao/consultas/${A260}.sql`,
     `scripts/publicacao/consultas/${B260}.sql`,
+    PROVA_VIVA,
   ]) {
     const bruto = lerBruto(rel);
     assert(bruto.length > 0, `${rel} vazio`);
@@ -245,17 +249,30 @@ Deno.test("1707: exatamente 7 CREATE INDEX IF NOT EXISTS na ordem segura de lock
     "migration aditiva pura de indices nao pode alterar RPC, tabela, ACL ou dado",
   );
 
-  // Os 2 indices descartados pelo cetico NAO podem aparecer.
+  // Os 2 indices descartados pelo cetico NAO podem aparecer:
+  // (1) reviews (rating, verified) WHERE status = 'publicada' (Achado 5C)
+  // (2) marketplace_orders (created_at DESC, id ASC) (Achado 1 redundante)
   const semComentarios = sqlSemComentarios(migration);
   assert(
+    !/ON\s+public\.reviews\s*\(\s*rating\s*,\s*verified\s*\)/i.test(
+      semComentarios,
+    ),
+    "indice descartado 5C (reviews (rating, verified)) nao pode entrar",
+  );
+  assert(
     !/status\s*=\s*'publicada'/i.test(semComentarios),
-    "indice descartado 5C (reviews status = 'publicada') nao pode entrar",
+    "indice descartado 5C (reviews WHERE status = 'publicada') nao pode entrar",
   );
   assert(
     !/ON\s+public\.marketplace_orders\s*\(\s*created_at\s+DESC\s*,\s*id/i.test(
       semComentarios,
     ),
     "indice descartado (marketplace_orders (created_at DESC, id)) nao pode entrar",
+  );
+  assertStringIncludes(
+    migration,
+    "reviews (rating, verified)",
+    "cabecalho deve documentar a exclusao explicita do indice descartado 5C",
   );
 
   // Cada um dos 7 CREATE INDEX IF NOT EXISTS existe literalmente e na ordem exata de locks.
@@ -282,9 +299,10 @@ Deno.test("1707: exatamente 7 CREATE INDEX IF NOT EXISTS na ordem segura de lock
   assert(iPre < iPrimeiro && iPrimeiro < iUltimo && iUltimo < iPos);
 });
 
-Deno.test("1707: pre-voo, pos-voo e pre-voo do rollback conferem todas as 7 definicoes canonicas PG 17 (pg_get_indexdef, indnatts/indnkeyatts)", () => {
+Deno.test("1707: pre-voo, pos-voo, pre-voo do rollback e 260a conferem tuplas exatas (indice, tabela, indnatts, indnkeyatts, parcial, pg_get_indexdef PG 17)", () => {
   const migration = ler(`supabase/migrations/${NOME}`);
   const rollback = ler(`supabase/migrations/${ROLLBACK_NOME}`);
+  const sql260a = ler(`scripts/publicacao/consultas/${A260}.sql`);
 
   const extrairBloco = (sql, tag) => {
     const ini = sql.indexOf(`DO ${tag}`);
@@ -304,26 +322,18 @@ Deno.test("1707: pre-voo, pos-voo e pre-voo do rollback conferem todas as 7 defi
   assertStringIncludes(posRb, "B2_POSVOO_DIVERGENTE");
 
   for (const ix of INDICES) {
-    const defLiteral = `'${emLiteralSql(ix.defPg17)}'`;
+    const tuplaEsperada = `( 'public.${ix.nome}', '${ix.tabela}', ${ix.indnatts}, ${ix.indnkeyatts}, ${ix.parcial}, '${emLiteralSql(ix.defPg17)}' )`;
     for (const [onde, trecho] of [
       ["pre-voo migration", preMig],
       ["pos-voo migration", posMig],
       ["pre-voo rollback", preRb],
+      ["260a", sql260a],
     ]) {
+      const normalizado = norm(trecho);
       assertStringIncludes(
-        trecho,
-        `'public.${ix.nome}'`,
-        `${onde}: falta ${ix.nome}`,
-      );
-      assertStringIncludes(
-        trecho,
-        `'${ix.tabela}'`,
-        `${onde}: falta tabela ${ix.tabela}`,
-      );
-      assertStringIncludes(
-        trecho,
-        defLiteral,
-        `${onde}: falta definicao canonica PG 17 de ${ix.nome}`,
+        normalizado,
+        tuplaEsperada,
+        `${onde}: tupla (indice, tabela, indnatts=${ix.indnatts}, indnkeyatts=${ix.indnkeyatts}, parcial=${ix.parcial}, defPg17) divergente para ${ix.nome}`,
       );
       assertStringIncludes(
         trecho,
@@ -342,9 +352,11 @@ Deno.test("1707: pre-voo, pos-voo e pre-voo do rollback conferem todas as 7 defi
     assertStringIncludes(trecho, "i.indnatts = v_indice.indnatts");
     assertStringIncludes(trecho, "i.indnkeyatts = v_indice.indnkeyatts");
   }
+  assertStringIncludes(sql260a, "i.indnatts = v.indnatts");
+  assertStringIncludes(sql260a, "i.indnkeyatts = v.indnkeyatts");
 });
 
-Deno.test("1707: rollback-manual derruba exatamente os 7 indices na ordem INVERSA exata, sem CASCADE, sem DML, com aviso de ledger", () => {
+Deno.test("1707: rollback-manual derruba exatamente os 7 indices na MESMA ordem segura de locks da migration (evita deadlock 40P01), sem CASCADE e sem DML", () => {
   const rollback = ler(`supabase/migrations/${ROLLBACK_NOME}`);
   const c = codigo(rollback);
 
@@ -357,22 +369,26 @@ Deno.test("1707: rollback-manual derruba exatamente os 7 indices na ordem INVERS
     "rollback de indices nao pode rodar DML nem CREATE/ALTER/GRANT",
   );
 
-  const ordemInversa = [...INDICES].reverse();
+  // MESMA ordem de locks entre tabelas da migration (igual a rollback-manual-20261530):
+  // 1o marketplace_orders -> 2o marketplace_order_history -> 3o devolucoes -> 4o reviews.
   let posAnterior = -1;
-  for (const ix of ordemInversa) {
+  for (const ix of INDICES) {
     const stmt = `DROP INDEX IF EXISTS public.${ix.nome};`;
     const pos = c.indexOf(stmt);
     assert(pos > 0, `rollback sem ${stmt}`);
-    assert(pos > posAnterior, `rollback fora da ordem inversa em ${ix.nome}`);
+    assert(
+      pos > posAnterior,
+      `rollback fora da ordem segura de locks em ${ix.nome} (deve seguir marketplace_orders -> marketplace_order_history -> devolucoes -> reviews)`,
+    );
     posAnterior = pos;
   }
 
   const iPre = rollback.indexOf(`DO $preflight_rollback_${VERSAO}$`);
   const iPrimeiroDrop = rollback.indexOf(
-    `DROP INDEX IF EXISTS public.${ordemInversa[0].nome};`,
+    `DROP INDEX IF EXISTS public.${INDICES[0].nome};`,
   );
   const iUltimoDrop = rollback.indexOf(
-    `DROP INDEX IF EXISTS public.${ordemInversa[6].nome};`,
+    `DROP INDEX IF EXISTS public.${INDICES[6].nome};`,
   );
   const iPos = rollback.indexOf(`DO $posvoo_rollback_${VERSAO}$`);
   assert(
@@ -380,8 +396,9 @@ Deno.test("1707: rollback-manual derruba exatamente os 7 indices na ordem INVERS
       iPre < iPrimeiroDrop &&
       iPrimeiroDrop < iUltimoDrop &&
       iUltimoDrop < iPos,
-    "rollback deve seguir pre-voo -> 7 DROP INDEX na ordem inversa -> pos-voo",
+    "rollback deve seguir pre-voo -> 7 DROP INDEX na ordem segura de locks -> pos-voo",
   );
+  assertStringIncludes(rollback, "40P01");
   assertStringIncludes(rollback, "ledger");
   assertStringIncludes(rollback, "aplicar-migrations.yml");
 });
@@ -464,6 +481,48 @@ Deno.test("1707: consultas 260a (8 linhas) e 260b (9 linhas) — rol fechado, 1 
     assertStringIncludes(sqlA, ix.rotulo260a);
     assertStringIncludes(sqlB, `'${ix.nome}'`);
   }
+});
+
+Deno.test("1707: prova viva PG 17 cobre (a)-(f) e esta ligada no job contrato-dinheiro do rpc-ci.yml e no LEIA-ME", () => {
+  const viva = ler(PROVA_VIVA);
+  assertStringIncludes(viva, `const NOME = "${NOME}";`);
+  assertStringIncludes(viva, `const A260 = "${A260}";`);
+  assertStringIncludes(viva, `const B260 = "${B260}";`);
+  assertStringIncludes(viva, '"/prova_indices_banco_grande_viva"');
+  assertStringIncludes(viva, "lerDatabaseUrlEfemera");
+  assertStringIncludes(viva, "ROL_FECHADO_POR_CONSULTA");
+  assertStringIncludes(viva, "estruturaDoRolFechado");
+  assertStringIncludes(viva, "SAVEPOINT recusa1707");
+  assertStringIncludes(viva, "B1_BASELINE_DIVERGENT");
+  assertStringIncludes(viva, "B2_POSVOO_DIVERGENTE");
+  assertStringIncludes(viva, 'replace(/\\n/g, "\\r\\n")');
+  assertStringIncludes(viva, "EXPLAIN (COSTS OFF)");
+  assertStringIncludes(viva, "Index Only Scan");
+  assertStringIncludes(viva, "BitmapOr");
+  assertStringIncludes(viva, "55P03");
+  for (const ix of INDICES) {
+    assertStringIncludes(
+      viva,
+      `"${ix.nome}"`,
+      `prova viva sem cobertura de ${ix.nome}`,
+    );
+  }
+
+  const rpc = ler(".github/workflows/rpc-ci.yml");
+  const passo = `run: node tests/banco/rodar-isolado.cjs ${PROVA_VIVA}`;
+  assertEquals(
+    rpc.split(passo).length - 1,
+    1,
+    "prova viva deve estar registrada exatamente 1 vez no rpc-ci.yml",
+  );
+  assert(
+    rpc.indexOf(passo) > rpc.indexOf("\n  contrato-dinheiro:") &&
+      rpc.indexOf(passo) < rpc.indexOf("\n  provas-informacionais:"),
+    "prova viva deve rodar no job bloqueante contrato-dinheiro",
+  );
+
+  const leiaMe = ler("tests/banco/LEIA-ME.md");
+  assertStringIncludes(leiaMe, "indices-banco-grande-viva.cjs");
 });
 
 Deno.test("1707: registrada no lote de provasDeObjetos, CONSULTAS_DE_ROL_FECHADO, menu do conferir-banco, rpc-ci e nivel exigido", async () => {
