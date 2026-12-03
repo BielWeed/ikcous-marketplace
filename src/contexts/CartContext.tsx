@@ -2318,7 +2318,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   const composicaoDoCarrinho = React.useMemo(
     () =>
       cart
-        .map((i) => [i.product.id, i.variantId || ""].join(":"))
+        .map((i) => [i.product.id, chaveDaLinha(i)].join(":"))
         .sort()
         .join("|"),
     [cart],
