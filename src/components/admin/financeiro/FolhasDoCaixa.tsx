@@ -6,7 +6,7 @@ import {
   CircleCheck,
   Info,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 import {
   LocalBufferedInput,
@@ -158,7 +158,7 @@ export function AbrirCaixaFolha({
     },
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     aoMudarSujo(valor !== "");
   }, [valor, aoMudarSujo]);
 
@@ -361,7 +361,7 @@ export function MovimentarCaixaFolha({
   const semContaDeDestino = contasChegaram && outrasContas.length === 0;
   const semOpcaoDeConta = outrasContas.length === 0;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     aoMudarSujo(
       valor !== "" ||
         descricao.trim() !== "" ||
@@ -664,7 +664,7 @@ export function FecharCaixaFolha({
     },
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     aoMudarSujo(
       resultado === null && (valor !== "" || observacao.trim() !== ""),
     );
