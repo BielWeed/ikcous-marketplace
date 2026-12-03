@@ -7,6 +7,10 @@ import {
   aguardarComPrazo,
   erroDeConsultaSemResposta,
 } from "@/lib/prazo-da-requisicao";
+import {
+  abrirAposSaidaDoCanal,
+  registrarSaidaDoCanal,
+} from "@/lib/realtime-saidas";
 import { criarReligadorDaFila } from "@/lib/religar-fila-offline";
 import { sessaoAindaEhDoDono } from "@/lib/sessao-ainda-e-do-dono";
 import { supabase } from "@/lib/supabase";
@@ -971,73 +975,88 @@ export function FavoritesProvider({
     const bc = criarCanalDeAbas("ikcous_favorites_sync");
     let channel: any = null;
     let bcListener: ((event: MessageEvent) => void) | null = null;
+    let cancelado = false;
     // O `SUBSCRIBED` da PRIMEIRA inscrição não relê (a lista acabou de ser lida);
     // os seguintes são o canal voltando de uma queda, e o que mudou enquanto ele
     // esteve fora não chega por evento nenhum.
     let jaFoiInscrito = false;
+    const nomeDoCanal = userId ? `favorites:${userId}` : null;
 
-    if (user) {
+    if (userId && nomeDoCanal) {
+      const donoDoCanal = userId;
       if (isLeader) {
         console.log(
           "[Favorites] Leader tab subscribing to database favorites...",
         );
-        channel = supabase
-          .channel(`favorites:${user.id}`)
-          .on(
-            "postgres_changes",
-            {
-              event: "*",
-              schema: "public",
-              table: "favorites",
-              filter: `user_id=eq.${user.id}`,
-            },
-            () => {
-              console.log(
-                "[Favorites-Leader] Favorites change detected in database",
-              );
-              fetchDbFavorites();
-              bc?.postMessage({ type: "favorites_update" });
-            },
-          )
-          .subscribe((status: any, err?: any) => {
-            if (status === "SUBSCRIBED") {
-              if (jaFoiInscrito) {
-                relerAoReconectar();
-                // As outras abas não têm canal (só a líder): avisa para
-                // relerem também, como no evento de mudança acima.
-                bc?.postMessage({ type: "favorites_update" });
-              }
-              jaFoiInscrito = true;
-            }
-            if (status === "CHANNEL_ERROR") {
-              const errMessage =
-                err?.message || (typeof err === "string" ? err : "");
-              const isNormalClose =
-                errMessage.includes("1000") || errMessage.includes("normal");
-              const isAbnormalClose =
-                errMessage.includes("1006") || errMessage.includes("abnormal");
-              if (isNormalClose) {
-                console.log(
-                  "[Favorites] Channel closed normally (socket closed: 1000)",
-                );
-              } else if (isAbnormalClose) {
-                console.warn(
-                  "[Favorites] Channel closed abnormally (socket closed: 1006). SDK will auto-reconnect.",
-                );
-              } else {
-                console.error(
-                  "[Favorites] Channel error:",
-                  err?.message || err,
-                );
-              }
-            }
-          });
+        abrirAposSaidaDoCanal(
+          nomeDoCanal,
+          () => !cancelado,
+          () => {
+            if (cancelado) return;
+            channel = supabase
+              .channel(nomeDoCanal)
+              .on(
+                "postgres_changes",
+                {
+                  event: "*",
+                  schema: "public",
+                  table: "favorites",
+                  filter: `user_id=eq.${donoDoCanal}`,
+                },
+                () => {
+                  if (cancelado) return;
+                  console.log(
+                    "[Favorites-Leader] Favorites change detected in database",
+                  );
+                  fetchDbFavorites();
+                  bc?.postMessage({ type: "favorites_update" });
+                },
+              )
+              .subscribe((status: any, err?: any) => {
+                if (cancelado) return;
+                if (status === "SUBSCRIBED") {
+                  if (jaFoiInscrito) {
+                    relerAoReconectar();
+                    // As outras abas não têm canal (só a líder): avisa para
+                    // relerem também, como no evento de mudança acima.
+                    bc?.postMessage({ type: "favorites_update" });
+                  }
+                  jaFoiInscrito = true;
+                }
+                if (status === "CHANNEL_ERROR") {
+                  const errMessage =
+                    err?.message || (typeof err === "string" ? err : "");
+                  const isNormalClose =
+                    errMessage.includes("1000") ||
+                    errMessage.includes("normal");
+                  const isAbnormalClose =
+                    errMessage.includes("1006") ||
+                    errMessage.includes("abnormal");
+                  if (isNormalClose) {
+                    console.log(
+                      "[Favorites] Channel closed normally (socket closed: 1000)",
+                    );
+                  } else if (isAbnormalClose) {
+                    console.warn(
+                      "[Favorites] Channel closed abnormally (socket closed: 1006). SDK will auto-reconnect.",
+                    );
+                  } else {
+                    console.error(
+                      "[Favorites] Channel error:",
+                      err?.message || err,
+                    );
+                  }
+                }
+              });
+          },
+        );
       } else {
         console.log(
           "[Favorites] Secondary tab listening via BroadcastChannel...",
         );
         if (bc) {
           bcListener = (event: MessageEvent) => {
+            if (cancelado) return;
             if (event.data?.type === "favorites_update") {
               console.log(
                 "[Favorites-Secondary] Favorites update received via BroadcastChannel",
@@ -1051,15 +1070,17 @@ export function FavoritesProvider({
     }
 
     return () => {
-      if (channel) {
-        supabase.removeChannel(channel).catch(() => {});
+      cancelado = true;
+      if (channel && nomeDoCanal) {
+        void registrarSaidaDoCanal(nomeDoCanal, channel);
+        channel = null;
       }
       if (bcListener && bc) {
         bc.removeEventListener("message", bcListener);
       }
       bc?.close();
     };
-  }, [user, isLeader, fetchDbFavorites, relerAoReconectar]);
+  }, [userId, isLeader, fetchDbFavorites, relerAoReconectar]);
 
   // 2. Computed Favorites List
   //

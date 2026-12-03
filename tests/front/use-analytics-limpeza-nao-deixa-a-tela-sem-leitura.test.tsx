@@ -212,4 +212,81 @@ describe("useAnalytics — limpeza com a primeira consulta em andamento", () => 
     expect(analytics.stats).toEqual({ totalRevenue: 30 });
     expect(h.rpc).toHaveBeenCalledTimes(2);
   });
+
+  it("resumo: duas consultas em voo -- a mais antiga ao terminar NÃO desliga o carregando", async () => {
+    const antiga = pendente();
+    const recente = pendente();
+    h.rpc
+      .mockReturnValueOnce(antiga.promessa)
+      .mockReturnValueOnce(recente.promessa);
+    let chamadaAntiga!: Promise<unknown>;
+    let chamadaRecente!: Promise<unknown>;
+    await act(async () => {
+      chamadaAntiga = analytics.fetchExecutiveSummary(true);
+    });
+    await act(async () => {
+      chamadaRecente = analytics.fetchExecutiveSummary(true);
+    });
+    expect(h.rpc).toHaveBeenCalledTimes(2);
+    expect(analytics.loading).toBe(true);
+
+    await act(async () => {
+      antiga.resolver({ data: { totalRevenue: 10 }, error: null });
+      await chamadaAntiga;
+    });
+    expect(analytics.loading).toBe(true);
+
+    await act(async () => {
+      recente.resolver({ data: { totalRevenue: 25 }, error: null });
+      await chamadaRecente;
+    });
+    expect(analytics.loading).toBe(false);
+    expect(analytics.stats).toEqual({ totalRevenue: 25 });
+  });
+
+  it("resumo: releitura recursiva após limpeza mantém carregando até concluir e depois desliga", async () => {
+    const primeira = pendente();
+    const releitura = pendente();
+    const concorrente = pendente();
+    h.rpc
+      .mockReturnValueOnce(primeira.promessa)
+      .mockReturnValueOnce(releitura.promessa)
+      .mockReturnValueOnce(concorrente.promessa);
+
+    let chamada1!: Promise<unknown>;
+    await act(async () => {
+      chamada1 = analytics.fetchExecutiveSummary(true);
+    });
+    clearAnalyticsCache();
+
+    // Primeira resolve depois da limpeza (dispara releitura recursiva); antes
+    // da releitura terminar, uma consulta concorrente também entra em voo.
+    await act(async () => {
+      primeira.resolver({ data: { totalRevenue: 10 }, error: null });
+      await esperar();
+    });
+    expect(h.rpc).toHaveBeenCalledTimes(2);
+    expect(analytics.loading).toBe(true);
+
+    let chamada2!: Promise<unknown>;
+    await act(async () => {
+      chamada2 = analytics.fetchExecutiveSummary(true);
+    });
+    expect(h.rpc).toHaveBeenCalledTimes(3);
+    expect(analytics.loading).toBe(true);
+
+    // Releitura termina primeiro: a concorrente ainda está em voo -> loading segue true.
+    await act(async () => {
+      releitura.resolver({ data: { totalRevenue: 15 }, error: null });
+      await chamada1;
+    });
+    expect(analytics.loading).toBe(true);
+
+    await act(async () => {
+      concorrente.resolver({ data: { totalRevenue: 20 }, error: null });
+      await chamada2;
+    });
+    expect(analytics.loading).toBe(false);
+    expect(analytics.stats).toEqual({ totalRevenue: 20 });
+  });
 });

@@ -161,6 +161,9 @@ describe("Sobre a Loja — Horário de atendimento", () => {
     "10:75",
     "24:30",
     "24h30",
+    // Meia-noite passada por UM minuto ainda é hora impossível (caça de mutação 02/12).
+    "24:01",
+    "24h01",
     "Aberto até 25h",
     "Item 25h",
     "Entrega em até 48h, abrimos das 9h às 25h",
@@ -203,6 +206,10 @@ describe("Sobre a Loja — Horário de atendimento", () => {
     "Respondemos em até 24h",
     "Entrega em até 48h",
     "Entrega em 48h",
+    // Prazo escrito em MAIÚSCULAS (e com "ATÉ" acentuado) segue sendo prazo, não hora.
+    "ENTREGA EM ATÉ 48H",
+    "ENTREGA EM 48H",
+    "Respondemos EM ATÉ 48H, abrimos das 9h às 18h",
   ])("grava o horário que a lojista digitar: %s", async (horario) => {
     updateConfig.mockResolvedValue(true);
     await abrirTela();

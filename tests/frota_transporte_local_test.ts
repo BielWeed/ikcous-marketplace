@@ -127,7 +127,7 @@ const CADASTRO = validarCadastro({
     "loja-oeste": daOrg(ALMEIDA, { apelido: "Oeste" }),
     "loja-centro": daOrg(BRAND_MELIZ, { apelido: "Centro" }),
     "loja-litoral": daOrg(SPACE, { apelido: "Litoral" }),
-    // loja de teste pelo NOME (ref neutro): a regra ehLojaDeTeste
+    // cliente real com "Almeida" no NOME (ref comum): o nome não a recusa
     "almeida-store": daOrg("tttttttttttttttttttt", {
       apelido: "Almeida Store",
     }),
@@ -667,13 +667,11 @@ for (const [nome, projeto, ref] of [
   });
 }
 
-Deno.test("recusa 422: loja de teste pelo NOME (regra ehLojaDeTeste), com ref fora da lista fixa", async () => {
-  await exigirRecusa(
-    montar(),
-    APLICAR,
-    aplicarEm("almeida-store"),
-    "loja de teste",
-  );
+Deno.test("cliente real com 'Almeida' no nome (ref comum, segredo da org) NÃO é recusada: o nome não decide, o ref sim (era o defeito de 02/12)", async () => {
+  const m = montar();
+  const r = await disparar(m.t, APLICAR, aplicarEm("almeida-store"));
+  assertEquals(r.status, 200, JSON.stringify(r.corpo));
+  assertEquals(m.spawn.chamadas.length, 1, "o filho partiu");
 });
 
 Deno.test("recusa 422: input fora de INPUTS_POR_WORKFLOW (permitir_reaplicar, ikcous_original)", async () => {

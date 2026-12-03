@@ -9,9 +9,10 @@
  * O QUE ESTES TESTES MEDEM:
  *  - IKCOUS e Savy NUNCA entram (NUNCA_NO_JOB), nem com o segredo trocado
  *    para o da org;
- *  - Almeida, Brand Meliz e Space NUNCA entram (LOJA_DE_TESTE): pelo nome
- *    (a regra do inventário) e pelo REF, mesmo com nome neutro e o segredo
- *    da org — um caso por ref da lista fixa (REFS_NUNCA_TOCADAS da T3);
+ *  - Almeida, Brand Meliz e Space NUNCA entram (LOJA_DE_TESTE): pelo REF,
+ *    mesmo com nome neutro e o segredo da org — um caso por ref da lista
+ *    fixa (REFS_NUNCA_TOCADAS da T3); o NOME não decide: cliente real com
+ *    "Almeida" ou "Space" no nome entra;
  *  - segredo diferente do da org = FORA_DA_ORG; org sem slug (null) com
  *    alguma loja no segredo da org = problema, e nenhuma loja entra;
  *  - o canário fica SÓ em `.canario` (nunca na lista comum);
@@ -250,22 +251,21 @@ Deno.test("o módulo não copia a lista: nenhum dos cinco refs aparece no códig
 
 // ------------------------------------------------ lojas de teste pelo nome
 
-Deno.test("Almeida, Brand Meliz e Space pelo nome, com ref neutro e o segredo da org: LOJA_DE_TESTE", () => {
+Deno.test("cliente real com Almeida, Brand Meliz ou Space no NOME, ref comum e o segredo da org: ENTRA no job (o nome não recusa ninguém)", () => {
   for (const [projeto, apelido, nomeDoCanal] of [
+    ["almeida-modas", "Almeida Modas", "Almeida Modas"],
     ["almeida", "Almeida", "Almeida Store"],
     ["loja-x", "Brand Meliz", "Loja X"],
+    ["pet-space", "Pet Space", "Pet Space"],
     ["loja-y", "Loja Y", "Space Loja dos Kit"],
   ]) {
     const f = frotaDoJob();
     f.cadastro.lojas[projeto] = assinante(projeto, TRES, DA_ORG, apelido);
     f.canais.canais[TRES] = canal(nomeDoCanal, projeto);
     const inv = montarInventarioDoJob(f);
-    assertEquals(projetos(inv), ["loja-um", "loja-dois"], projeto);
-    assertEquals(
-      recusa(inv, projeto).map((r) => r.motivo),
-      [MOTIVOS_DO_JOB.LOJA_DE_TESTE],
-      projeto,
-    );
+    assertEquals(projetos(inv), ["loja-um", "loja-dois", projeto], projeto);
+    assertEquals(recusa(inv, projeto), [], projeto);
+    assertEquals(inv.problemas, [], projeto);
   }
 });
 

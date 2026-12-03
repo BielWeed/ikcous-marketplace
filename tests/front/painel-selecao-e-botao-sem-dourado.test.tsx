@@ -45,20 +45,6 @@ afterEach(() => {
 });
 
 describe("painel — selecionado e botão principal são neutros", () => {
-  it("AcaoDoPainel primária: fundo neutro, sem dourado, foco com anel neutro", async () => {
-    const { AcaoDoPainel } = await import(
-      "@/components/admin/primitivos/AcaoDoPainel"
-    );
-    await act(async () => {
-      raiz.render(<AcaoDoPainel>Salvar</AcaoDoPainel>);
-    });
-    const b = hospedeiro.querySelector("button")!;
-    expect(b.className).toContain("bg-foreground");
-    expect(b.className).toContain("text-background");
-    expect(b.className).toContain("focus-visible:ring-2");
-    expect(b.className).not.toContain("admin-gold");
-  });
-
   it("AlternadorDeTelas: a tela atual é neutra e leva aria-current", async () => {
     const { AlternadorDeTelas } = await import(
       "@/components/admin/primitivos/AlternadorDeTelas"

@@ -3329,3 +3329,34 @@ Deno.test("pagar a si mesma: em sandbox, a frase EXPLÍCITA de mesma conta (coll
   assertEquals(recusaPorPagarASiMesma(400, corpo, { sandbox: true }), true);
   assertEquals(recusaPorPagarASiMesma(400, corpo, { sandbox: false }), true);
 });
+
+Deno.test("hardening: fetchComTempo impõe redirect 'manual' (mesmo se init pedir 'follow') e devolve 302 sem seguir", async () => {
+  let initRecebido: RequestInit | undefined;
+  let chamadas = 0;
+  const buscar = ((_url: string | URL | Request, init?: RequestInit) => {
+    chamadas++;
+    initRecebido = init;
+    return Promise.resolve(
+      new Response("", {
+        status: 302,
+        headers: { Location: "https://externo.invalid/roubar-token" },
+      }),
+    );
+  }) as unknown as typeof fetch;
+
+  const r = await fetchComTempo(
+    buscar,
+    "https://api.mercadopago.com/v1/orders",
+    {
+      method: "POST",
+      headers: { Authorization: "Bearer tok-segredo" },
+      redirect: "follow",
+    },
+    1000,
+  );
+
+  assertEquals(chamadas, 1);
+  assertEquals(initRecebido?.redirect, "manual");
+  assertEquals(r.status, 302);
+  assertEquals(r.headers.get("location"), "https://externo.invalid/roubar-token");
+});

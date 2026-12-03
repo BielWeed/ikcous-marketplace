@@ -9,7 +9,7 @@ import { nomeDaLoja } from "@/lib/nome-da-loja";
 import { cn } from "@/lib/utils";
 import { AnimatePresence, motion } from "framer-motion";
 import { BellRing, Heart, X } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 interface PushNotificationBannerProps {
   readonly currentView?: string;
@@ -40,6 +40,7 @@ export function PushNotificationBanner({
   const appName = nomeDaLoja(config);
   const [isVisible, setIsVisible] = useState(false);
   const [isSubscribing, setIsSubscribing] = useState(false);
+  const inscrevendoRef = useRef(false);
   // UI-191 (G2): com uma folha/diálogo aberto o convite sai do caminho -- ele é
   // fixo, z-[999], a 80px do fundo, e cobria o rodapé "Adicionar" da folha de
   // opções e o "Aplicar filtros" da busca. O sinal é global (o modal trava a
@@ -55,8 +56,8 @@ export function PushNotificationBanner({
       return;
     }
 
-    // 2. Nao exibir em telas administrativas ou sucesso de pedido
-    if (currentView.startsWith("admin") || currentView === "order-success") {
+    // 2. Nao exibir em telas administrativas
+    if (currentView.startsWith("admin")) {
       setIsVisible(false);
       return;
     }
@@ -144,6 +145,8 @@ export function PushNotificationBanner({
   }, []);
 
   const handleSubscribe = useCallback(async () => {
+    if (inscrevendoRef.current) return;
+    inscrevendoRef.current = true;
     setIsSubscribing(true);
     try {
       const result = await subscribe();
@@ -153,6 +156,7 @@ export function PushNotificationBanner({
     } catch (err) {
       console.error("[PushBanner] Erro ao se inscrever:", err);
     } finally {
+      inscrevendoRef.current = false;
       setIsSubscribing(false);
     }
   }, [subscribe]);

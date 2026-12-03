@@ -891,21 +891,66 @@ Deno.test("retomada: apply que JÁ rodou nesta execução nunca roda de novo, me
 
 // ---------------------------------------------------------- loja de teste
 
-Deno.test("loja de TESTE (Almeida, Brand Meliz, Space) é recusada antes de qualquer leitura", async () => {
+const REF_ALMEIDA = "cuemaffjmhkebhmghbap";
+const REF_BRAND_MELIZ = "htblgvlosaihdgckokld";
+const REF_SPACE = "bgwpxpcbffxazrxjduns";
+
+Deno.test("loja de TESTE (Almeida, Brand Meliz, Space) é recusada PELO REF antes de qualquer leitura, com nome, apelido e canal limpos", async () => {
+  for (const ref of [REF_ALMEIDA, REF_BRAND_MELIZ, REF_SPACE]) {
+    const m = mundo();
+    const { diario } = diarioEm(m);
+    const r = await rodar(m, { diario, loja: { ...LOJA, ref } });
+    assertEquals(r.estado, "RECUSADA", ref);
+    assertEquals(r.motivo, "LOJA_DE_TESTE", ref);
+    assertEquals(r.ref, ref);
+    assertEquals(m.posts, [], ref);
+    assertEquals(m.leituras, { ledger: 0, runs: 0 }, ref);
+    assertEquals(diario.estado().lojas[ref]?.disparos ?? [], [], ref);
+    diario.fechar();
+  }
+});
+
+Deno.test("loja com o ref das FUNCTIONS de uma loja de teste (ref do banco limpo) também é RECUSADA antes de qualquer leitura", async () => {
+  const m = mundo();
+  const { diario } = diarioEm(m);
+  const r = await rodar(m, {
+    diario,
+    loja: { ...LOJA, refDasFunctions: REF_SPACE },
+  });
+  assertEquals(r.estado, "RECUSADA");
+  assertEquals(r.motivo, "LOJA_DE_TESTE");
+  assertEquals(m.posts, []);
+  assertEquals(m.leituras, { ledger: 0, runs: 0 });
+  diario.fechar();
+});
+
+Deno.test("cliente real com Almeida, Brand Meliz ou Space no NOME (projeto, apelido, título, canal) NÃO é recusada como loja de teste: segue a corrente normal", async () => {
   for (const [loja, canal] of [
+    [
+      {
+        ...LOJA,
+        projeto: "almeida-modas",
+        apelido: "Almeida Modas",
+        titulo: "Almeida Modas",
+      },
+      { ...CANAL, nome: "Almeida Modas", migrations: "almeida-modas" },
+    ],
     [{ ...LOJA, projeto: "brand-meliz" }, CANAL],
     [{ ...LOJA, apelido: "Almeida" }, CANAL],
     [LOJA, { ...CANAL, nome: "Space Loja" }],
-    [{ ...LOJA, titulo: "Loja Space" }, CANAL],
+    [{ ...LOJA, titulo: "Pet Space" }, CANAL],
+    // o inventário já exige canal.migrations === projeto da loja: aqui o nome
+    // no alvo do canal, sozinho, não recusa (quem decide é o ref da loja)
+    [LOJA, { ...CANAL, migrations: "brand-meliz" }],
   ]) {
     const m = mundo();
     const { diario } = diarioEm(m);
     const r = await rodar(m, { diario, loja, canal });
-    assertEquals(r.estado, "RECUSADA");
-    assertEquals(r.motivo, "LOJA_DE_TESTE");
-    assertEquals(m.posts, []);
-    assertEquals(m.leituras, { ledger: 0, runs: 0 });
-    assertEquals(disparosDoDiario(diario), []);
+    assert(
+      r.motivo !== "LOJA_DE_TESTE" && r.estado !== "RECUSADA",
+      `${loja.projeto}/${loja.apelido}/${loja.titulo}/${canal.nome}: ${JSON.stringify(r).slice(0, 300)}`,
+    );
+    assert(m.leituras.ledger + m.leituras.runs + m.posts.length > 0, "andou");
     diario.fechar();
   }
 });
@@ -1765,22 +1810,6 @@ async function atualizarComLerRun(m, { diario, canais, lerRun }) {
     ritmo: criarRitmo({ relogio: m.relogio }),
   });
 }
-
-Deno.test("loja de TESTE entregue só pelo canal (canal.migrations, com hífen, ponto ou sublinhado): RECUSADA antes de qualquer leitura", async () => {
-  for (const migrations of ["brand-meliz", "brand_meliz", "space", "almeida"]) {
-    const m = mundo();
-    const { diario } = diarioEm(m);
-    const r = await rodar(m, {
-      diario,
-      canal: { ...CANAL, migrations },
-    });
-    assertEquals(r.estado, "RECUSADA", migrations);
-    assertEquals(r.motivo, "LOJA_DE_TESTE", migrations);
-    assertEquals(m.posts, [], migrations);
-    assertEquals(m.leituras, { ledger: 0, runs: 0 }, migrations);
-    diario.fechar();
-  }
-});
 
 Deno.test("segunda linha de defesa: passo do portão com etapa que dispara (conferir/aplicar) mas disparo FORA da corrente do banco (gravar_ledger, publicar-functions, workflow desconhecido) PARA em PORTAO_PAROU — nenhum POST, nada no diário", async () => {
   const disparos = {

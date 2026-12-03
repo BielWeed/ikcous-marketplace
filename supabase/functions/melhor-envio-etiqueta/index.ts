@@ -120,7 +120,9 @@ export async function buscarComTempo(
     })
     try {
         return await Promise.race([prazo, (async () => {
-            const resposta = await buscar(url, { ...init, signal: controle.signal })
+            // `redirect: 'manual'` DEPOIS de `...init` impede redirecionamento
+            // automático levando `Authorization: Bearer <token>`.
+            const resposta = await buscar(url, { ...init, redirect: 'manual', signal: controle.signal })
             // O prazo cobre também o corpo; cabeçalhos recebidos não encerram a chamada.
             const corpo = await resposta.arrayBuffer()
             return new Response(resposta.body === null ? null : corpo, {
@@ -132,6 +134,21 @@ export async function buscarComTempo(
     } finally {
         clearTimeout(despertar)
     }
+}
+
+/**
+ * Código/tipo fechado de uma exceção para `order_shipping_events.error_message`
+ * (tabela exposta à cliente por RLS) e logs de servidor. Nunca inclui
+ * `err.message` nem `String(err)` — `SyntaxError` do V8 e erros de rede/driver
+ * podem ecoar CPF, e-mail, telefone, endereço ou URL interna.
+ */
+function tipoSeguroDoErro(erro: unknown): string {
+    if (erro instanceof DOMException && erro.name === 'AbortError') return 'tempo esgotado'
+    if (erro instanceof Error) {
+        const nome = sanitizarDadosPessoaisDoTexto(String(erro.name || '')).trim().slice(0, 80)
+        return nome || 'Error'
+    }
+    return 'erro inesperado'
 }
 
 /**
@@ -3231,9 +3248,10 @@ export async function handler(req: Request, deps: EtiquetaDeps = {}): Promise<Re
                 const detalhe = await checkoutResponse.text()
                 // Item 1 (3ª rodada): mesma troca do `/me HTTP` acima.
                 console.error('[melhor-envio-etiqueta] checkout HTTP', checkoutResponse.status, motivoDoProvedor(detalhe))
-                if (checkoutDeResultadoIncerto(checkoutResponse.status)) {
-                    // 5xx de gateway, 408, 409 ou 423: a compra PODE ter fechado
-                    // com a resposta perdida — indeterminado, NÃO "não pagou" (A′).
+                if (checkoutResponse.status < 400 || checkoutDeResultadoIncerto(checkoutResponse.status)) {
+                    // 3xx (redirect bloqueado), 5xx de gateway, 408, 409 ou 423:
+                    // a compra PODE ter fechado com a resposta perdida —
+                    // indeterminado, NÃO "não pagou" (alinhado à reversa).
                     return await finalizarIndeterminado(
                         `checkout respondeu HTTP ${checkoutResponse.status} — compra em estado indeterminado`,
                         false,
@@ -3299,7 +3317,7 @@ export async function handler(req: Request, deps: EtiquetaDeps = {}): Promise<Re
                     console.error('[melhor-envio-etiqueta] print HTTP', printResponse.status, motivoDoProvedor(await printResponse.text()))
                 }
             } catch (printErr) {
-                console.error('[melhor-envio-etiqueta] print falhou (suave):', printErr)
+                console.error('[melhor-envio-etiqueta] print falhou (suave):', tipoSeguroDoErro(printErr))
             }
 
             // 10. Rastreio inicial (fallo suave igual: pode não ter nascido ainda).
@@ -3315,7 +3333,7 @@ export async function handler(req: Request, deps: EtiquetaDeps = {}): Promise<Re
                     trackingCode = normalizarTracking(trackingData, labelId).tracking
                 }
             } catch (trackingErr) {
-                console.error('[melhor-envio-etiqueta] tracking falhou (suave):', trackingErr)
+                console.error('[melhor-envio-etiqueta] tracking falhou (suave):', tipoSeguroDoErro(trackingErr))
             }
 
             // 11. Completa o resultado no pedido e grava o histórico. O
@@ -3407,15 +3425,18 @@ export async function handler(req: Request, deps: EtiquetaDeps = {}): Promise<Re
                 { headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
             )
         } catch (errFinalizacao) {
-            console.error('[melhor-envio-etiqueta] Falha indeterminada após a reivindicação:', errFinalizacao)
+            const detalheSeguro = tipoSeguroDoErro(errFinalizacao)
+            console.error('[melhor-envio-etiqueta] Falha indeterminada após a reivindicação:', detalheSeguro)
             // Mesmo caminho do 5xx do checkout (finalizarIndeterminado): NÃO
             // libera, NÃO mexe no carrinho, registra e manda conferir a conta
             // do ME. Se a compra já tinha FECHADO (`paid`), a mensagem é
-            // honesta sobre isso (pagoConfirmado).
-            return await finalizarIndeterminado(String(errFinalizacao), pagoConfirmado)
+            // honesta sobre isso (pagoConfirmado). `detalheSeguro` guarda só o
+            // tipo fechado do erro: `order_shipping_events` é exposta à cliente
+            // por RLS e não pode receber `String(err)` cru.
+            return await finalizarIndeterminado(detalheSeguro, pagoConfirmado)
         }
     } catch (err) {
-        console.error('[melhor-envio-etiqueta] Erro de topo:', err)
+        console.error('[melhor-envio-etiqueta] Erro de topo:', tipoSeguroDoErro(err))
         return new Response(
             JSON.stringify({ error: 'Não foi possível gerar a etiqueta agora. Tente novamente em instantes.' }),
             { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },

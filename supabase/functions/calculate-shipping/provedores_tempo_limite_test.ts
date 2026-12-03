@@ -234,3 +234,25 @@ Deno.test("handler: com um provedor pendurado e dois ok, responde 200 com cotaca
         globalThis.fetch = fetchOriginal
     }
 })
+
+Deno.test("hardening: chamarComTempo impõe redirect 'manual' (mesmo se init pedir 'follow') e devolve 302 sem seguir", async () => {
+    let initRecebido: RequestInit | undefined
+    let chamadas = 0
+    const resposta = await comFetch(
+        (_url, init) => {
+            chamadas++
+            initRecebido = init
+            return Promise.resolve(
+                new Response("redirect", {
+                    status: 302,
+                    headers: { Location: "https://externo.invalid/roubar-token" },
+                }),
+            )
+        },
+        () => comPrazo(chamarComTempo(URL_FICTICIA, { method: "POST", redirect: "follow" }, 1000)),
+    )
+    assert(resposta !== PENDURADO)
+    assertEquals(chamadas, 1)
+    assertEquals(initRecebido?.redirect, "manual")
+    assertEquals(resposta, { status: 302, ok: false, texto: "redirect" })
+})

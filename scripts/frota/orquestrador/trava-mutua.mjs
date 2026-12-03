@@ -83,8 +83,12 @@ export const WORKFLOW_DA_FROTA = "frota.yml";
 /**
  * Os workflows que gravam na loja por fora da frota. Lista de referência: hoje
  * nenhum módulo de `scripts/` a importa (só o teste confere que ela bate com os
- * workflows). O conferir não entra: é leitura, e o job `ledger` dele só roda nas
- * lojas que a frota nunca toca.
+ * workflows). O `conferir-banco-da-loja.yml` não entra aqui porque esta lista é
+ * só dos workflows de escrita (e o job `ledger` dele hoje só libera faixas para
+ * lojas que a frota nunca toca) — mas a trava mútua (`recusar-se-frota`) também
+ * bloqueia o job `conferir` (somente leitura) em lojas da org enquanto `frota.yml`
+ * está em andamento ou na fila (`.github/workflows/conferir-banco-da-loja.yml:609-620`,
+ * além do job `ledger` em `:725-732`).
  */
 export const WORKFLOWS_QUE_GRAVAM_NA_LOJA = Object.freeze([
   "aplicar-migrations.yml",

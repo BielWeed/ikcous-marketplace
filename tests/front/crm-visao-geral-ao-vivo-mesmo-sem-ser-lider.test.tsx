@@ -94,10 +94,12 @@ const vivos = () => h.canais.filter((c) => c.vivo);
 
 let visibilidade: "visible" | "hidden" = "visible";
 
-function definirVisibilidade(estado: "visible" | "hidden") {
+async function definirVisibilidade(estado: "visible" | "hidden") {
   visibilidade = estado;
-  act(() => {
+  await act(async () => {
     document.dispatchEvent(new Event("visibilitychange"));
+    await Promise.resolve();
+    await Promise.resolve();
   });
 }
 
@@ -244,10 +246,10 @@ describe("Visão geral do CRM — tempo real sem depender da liderança", () => 
     await montar();
     expect(vivos()).toHaveLength(4);
 
-    definirVisibilidade("hidden");
+    await definirVisibilidade("hidden");
     expect(vivos()).toHaveLength(0);
 
-    definirVisibilidade("visible");
+    await definirVisibilidade("visible");
     expect(vivos()).toHaveLength(4);
     expect(h.canais).toHaveLength(8);
   });
@@ -260,8 +262,8 @@ describe("Visão geral do CRM — tempo real sem depender da liderança", () => 
     });
     expect(atualizar).toHaveBeenCalledTimes(0);
 
-    definirVisibilidade("hidden");
-    definirVisibilidade("visible");
+    await definirVisibilidade("hidden");
+    await definirVisibilidade("visible");
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1500);
     });

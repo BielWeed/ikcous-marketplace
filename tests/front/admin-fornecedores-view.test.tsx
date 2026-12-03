@@ -278,6 +278,27 @@ describe("AdminFornecedoresView (E1)", () => {
       expect(recarregar).toHaveBeenCalledTimes(1);
     });
 
+    it("erro na recarga com lista já carregada mostra banner de aviso acima dos cartões sem esconder a lista", async () => {
+      estado = {
+        fornecedores: [COMPLETO, SEM_CONTATO],
+        carregando: false,
+        erro: "Não consegui falar com o servidor. Confira a internet e tente de novo.",
+      };
+      await montar();
+      const alerta = document.body.querySelector('[role="alert"]');
+      expect(alerta).not.toBeNull();
+      expect(alerta?.textContent).toContain(
+        "Não consegui falar com o servidor",
+      );
+      expect(
+        cartoes().map((c) => c.getAttribute("data-fornecedor-id")),
+      ).toEqual(["a", "b"]);
+      expect(tela()).toContain("Atacado Fixture");
+      expect(tela()).toContain("Brás Moda");
+      await clicar(botao("Tentar de novo"));
+      expect(recarregar).toHaveBeenCalledTimes(1);
+    });
+
     it("tela escondida (active=false) não deixa o botão Novo fornecedor solto", async () => {
       await montar(false);
       expect(botao(/Novo fornecedor/)).toBeUndefined();

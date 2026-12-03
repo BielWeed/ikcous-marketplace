@@ -524,6 +524,9 @@ on:
           - 250b-antes-a-devolucao-inteira-devolve-o-que-foi-pago-base-vigente
           - 251a-conferir-o-comprovante-aguenta-o-dia-forte-aplicado
           - 251b-antes-o-comprovante-aguenta-o-dia-forte-base-vigente
+          - 252a-conferir-o-dinheiro-sem-registro-fica-anotado-aplicado
+          - 252b-antes-o-dinheiro-sem-registro-fica-anotado-ausente
+          - 259m-medir-devolucoes-por-fora-sem-origem-com-aviso-mp
           - 256a-conferir-o-pedido-de-conta-sem-aceite-vence-em-7-dias-aplicado
           - 256b-antes-o-pedido-de-conta-sem-aceite-vence-em-7-dias-base-vigente
           - 256m-medir-o-pedido-de-conta-sem-aceite-antes-dos-7-dias

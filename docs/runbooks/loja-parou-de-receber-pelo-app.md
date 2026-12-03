@@ -559,14 +559,14 @@ caminhos a partir da raiz do repositório.
   (a versão mais recente de `pagamentos_a_reconciliar`, que mantém os prazos da
   `20261190000000_a_reconciliacao_alcanca_o_cartao_tardio.sql`).
 - Conferência a cada 10 minutos: `supabase/migrations/20260808000100_reconciliacao.sql:89-94`.
-- Etapa "pagamentos" com falha: `supabase/functions/reconciliar-pagamentos/index.ts:1546` (fila não
-  lida, "Erro ao buscar candidatos."), `:1534` e `:2144` (credencial indisponível), `:2145` (chave
-  recusada, `TEXTO_DA_ETAPA`), `:2146` (todas as consultas falharam) e a soma `falhas++` em `:928`
-  (consulta pulada sem chave), `:1034` e `:1066` (consulta que falha) e `:1445` (exceção ao
-  processar um pedido); `resumirEtapa` marca `ok: falhas === 0` em `:808-811`; o conjunto das
-  etapas em `:2141-2151`.
-- A checagem da chave na rodada: `supabase/functions/reconciliar-pagamentos/index.ts:2098-2127`
-  (começa só com 17 s de sobra, `:2107`); a regra completa (401/403 duas vezes, 3 rodadas, 35
+- Etapa "pagamentos" com falha: `supabase/functions/reconciliar-pagamentos/index.ts:1557` (fila não
+  lida, "Erro ao buscar candidatos."), `:1545` e `:2220` (credencial indisponível), `:2221` (chave
+  recusada, `TEXTO_DA_ETAPA`), `:2222` (todas as consultas falharam) e a soma `falhas++` em `:937`
+  (consulta pulada sem chave), `:1043` e `:1075` (consulta que falha) e `:1454` (exceção ao
+  processar um pedido); `resumirEtapa` marca `ok: falhas === 0` em `:817-820`; o conjunto das
+  etapas em `:2217-2227`.
+- A checagem da chave na rodada: `supabase/functions/reconciliar-pagamentos/index.ts:2120-2142`
+  (começa só com o orçamento mínimo `ORCAMENTO_DA_CHECAGEM_MS`, `:2122`); a regra completa (401/403 duas vezes, 3 rodadas, 35
   minutos, um aviso por dia, textos e logs): `supabase/functions/_shared/checagem-da-chave-mp.ts`
   (`RODADAS_ATE_AVISAR` em `:62`, o texto do push em `:81`, `TEXTO_DA_ETAPA` em `:89`, as perguntas e
   seus logs a partir de `:94`, a rodada completa a partir de `:224`).

@@ -1387,7 +1387,7 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
                                 !fichaCarregada ||
                                 limpezaEmAndamento
                               }
-                              className="min-h-11 rounded-lg border border-solid border-red-500/20 bg-red-500/10 px-2.5 text-[11px] font-black uppercase tracking-widest text-red-500 shadow-sm transition-all hover:bg-red-500/20 disabled:pointer-events-none disabled:opacity-40"
+                              className="min-h-11 rounded-lg border border-solid border-red-500/20 bg-red-500/10 px-2.5 text-[11px] font-black uppercase tracking-widest text-red-300 shadow-sm transition-all hover:bg-red-500/20 disabled:pointer-events-none disabled:opacity-40"
                             >
                               Limpar Carrinho
                             </Button>
@@ -1522,7 +1522,7 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
                                             <>
                                               <span
                                                 title={`Código da variação: ${chaveDaLinha(item)}`}
-                                                className="mt-0.5 w-fit rounded border border-red-500/20 bg-red-500/10 px-1 py-0.5 text-[11px] font-black uppercase tracking-widest text-red-500"
+                                                className="mt-0.5 w-fit rounded border border-red-500/20 bg-red-500/10 px-1 py-0.5 text-[11px] font-black uppercase tracking-widest text-red-300"
                                               >
                                                 Esta variação não existe mais
                                               </span>

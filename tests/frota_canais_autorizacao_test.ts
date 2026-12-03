@@ -28,7 +28,8 @@
  *  - lerCanais RECUSA a marca `aplicarSozinho` num lote cujo SQL a trava
  *    reprova, e num lote cuja versão não tem arquivo de migration;
  *  - Almeida, Brand Meliz e Space (lojas de teste, fora do caminho de
- *    atualização desde 16/10/2026) nunca entram como canal.
+ *    atualização desde 16/10/2026) nunca entram como canal, PELO REF; uma
+ *    cliente real com esses nomes no canal ("Almeida Modas") entra normal.
  *
  * Dados inventados (refs "aaaa…", "bbbb…"); o arquivo real só é LIDO.
  */
@@ -48,6 +49,10 @@ import {
 const LOJA_A = "a".repeat(20);
 const LOJA_B = "b".repeat(20);
 const REF_IKCOUS = "cafkrminfnokvgjqtkle";
+// as três lojas de teste (os refs da lista fixa; o nome delas não decide nada)
+const REF_ALMEIDA = "cuemaffjmhkebhmghbap";
+const REF_BRAND_MELIZ = "htblgvlosaihdgckokld";
+const REF_SPACE = "bgwpxpcbffxazrxjduns";
 const PROVA = "99a-conferir-algo-aplicado";
 const ANTES = "99b-antes-algo-ausente";
 const V1 = "20269990000000";
@@ -126,25 +131,35 @@ Deno.test("canario: dois canários, ou canario que não é booleano, são recusa
 
 // ---------------------------------------------------- lojas de teste: nunca
 
-Deno.test("lojas de teste (Almeida, Brand Meliz, Space) nunca entram como canal, nem com acento, caixa ou espaço diferente", () => {
+Deno.test("lojas de teste (Almeida, Brand Meliz, Space) nunca entram como canal: a decisão é pelo REF, com qualquer nome, limpo ou não", () => {
+  for (const ref of [REF_ALMEIDA, REF_BRAND_MELIZ, REF_SPACE]) {
+    for (const nome of ["Loja Limpa", "IKCOUS", "Almeida Store", ""]) {
+      assertThrows(
+        () => canaisEmArquivo({ canais: { [ref]: { nome } } }),
+        Error,
+        "loja de teste",
+        `${ref} / ${nome}`,
+      );
+    }
+  }
+});
+
+Deno.test("cliente real com Almeida, Brand Meliz ou Space no NOME é canal normal: o nome não barra o portão (lerCanais não lança)", () => {
   for (const nome of [
     "Almeida Store",
+    "Almeida Modas",
     "ALMEIDA",
     "Brand Meliz",
     "brandmeliz",
     "Brand  Méliz",
     "Space Loja dos Kit",
+    "Pet Space",
     "space",
-  ]) {
-    assertThrows(
-      () => canaisEmArquivo({ canais: { [LOJA_A]: { nome } } }),
-      Error,
-      "loja de teste",
-      nome,
-    );
-  }
-  // controle: nomes que só PARECEM não são barrados
-  for (const nome of ["IKCOUS", "Savy", "Spacial Modas", "Almeidinha Kids"])
+    "Spacial Modas",
+    "Almeidinha Kids",
+    "IKCOUS",
+    "Savy",
+  ])
     assertEquals(
       Object.keys(canaisEmArquivo({ canais: { [LOJA_A]: { nome } } }).canais),
       [LOJA_A],

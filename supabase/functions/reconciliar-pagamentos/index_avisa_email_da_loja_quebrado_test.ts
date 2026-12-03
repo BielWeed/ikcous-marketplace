@@ -123,6 +123,13 @@ const chavesReservadas = (banco: ReturnType<typeof bancoDaChecagem>) =>
 
 // ── (1) falha recente = UM push ─────────────────────────────────────────
 
+const FRASE_DO_MOTIVO = new Map<string, string>([
+  ["senha_errada", "recusou a senha"],
+  ["precisa_senha_de_app", "senha normal do Gmail"],
+  ["acesso_bloqueado", "«Fui eu»"],
+  ["limite_diario", "limite de envios de hoje"],
+]);
+
 for (const motivo of MOTIVOS_QUE_AVISAM) {
   Deno.test(`falha recente '${motivo}': UM push à lojista, com a reserva email_da_loja:${motivo}:<dia de Brasília>`, async () => {
     const saude = saudeComFalha(motivo, T0 - 10 * MINUTO);
@@ -138,6 +145,11 @@ for (const motivo of MOTIVOS_QUE_AVISAM) {
     assert(
       pushes[0].body.includes("Ajustes > Minha loja > E-mail da loja"),
       `o texto tem de citar o caminho real da tela: ${pushes[0].body}`,
+    );
+    const fraseEsperada = FRASE_DO_MOTIVO.get(motivo) ?? "";
+    assert(
+      fraseEsperada.length > 0 && pushes[0].body.includes(fraseEsperada),
+      `o texto de '${motivo}' tem de incluir "${fraseEsperada}": ${pushes[0].body}`,
     );
     // O aviso não muda NADA na resposta da rodada.
     assertEquals(r.status, base.status);

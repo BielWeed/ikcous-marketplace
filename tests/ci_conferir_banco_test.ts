@@ -18574,6 +18574,8 @@ Deno.test("194a/194b — registradas no menu do conferir-banco-da-loja, nos dois
     "250a-conferir-a-devolucao-inteira-devolve-o-que-foi-pago-aplicado",
     // 20261700000000: o comprovante aguenta o dia forte (a 251; o teto da loja sobe de 40 para 150 e mora numa funcao so).
     "251a-conferir-o-comprovante-aguenta-o-dia-forte-aplicado",
+    // 20261701000000: o dinheiro sem registro fica anotado (a 252; tabela fechada e porta so do service_role, objetos novos).
+    "252a-conferir-o-dinheiro-sem-registro-fica-anotado-aplicado",
     // 20261703000000: o pedido de conta sem aceite vence em 7 dias (a 256; a varredura e a reconferencia ganham o prazo da conta).
     "256a-conferir-o-pedido-de-conta-sem-aceite-vence-em-7-dias-aplicado",
   ];
@@ -18690,6 +18692,137 @@ Deno.test("196m-medir-quem-cria-pedido — no menu e nos dois caminhos do rpc-ci
   assert(
     /ORDER BY ordem, objeto COLLATE "C";\s*$/.test(limpo),
     "ordem deterministica (collation C)",
+  );
+});
+
+// 259m (02/12/2026) — MEDICAO, so leitura, das devolucoes por fora sem origem gravada + aviso/estorno do Mercado Pago
+// (decisao do socio/dono ao fechar #2134 e concluir #2187: contar registros antigos sem origem + aviso MP na Savy e na
+// IKCOUS). Rol ABERTO (sem coluna ok, nunca portao): so contagens agregadas, nenhum id, nome, email, cpf ou valor.
+const NOME_259M = "259m-medir-devolucoes-por-fora-sem-origem-com-aviso-mp";
+
+Deno.test("259m-medir-devolucoes-por-fora-sem-origem-com-aviso-mp — no menu, UM SELECT so leitura de rol aberto, so contagens agregadas sem PII nem valor, e nunca portao", async () => {
+  const { contarStatements, listarConsultas, ROL_FECHADO_POR_CONSULTA } =
+    require(SCRIPT);
+  const { CONSULTAS_DE_ROL_FECHADO } = await import(
+    new URL("../scripts/frota/publicar-release.mjs", import.meta.url).href
+  );
+  assert(
+    listarConsultas().includes(NOME_259M),
+    `falta a consulta ${NOME_259M}`,
+  );
+  const yaml = await Deno.readTextFile(WORKFLOW);
+  assertStringIncludes(yaml, `          - ${NOME_259M}\n`);
+  const sql = await Deno.readTextFile(`${CONSULTAS_DIR}/${NOME_259M}.sql`);
+  const limpo = sqlSemComentarios(sql);
+  const estrutura = semLiterais(sql);
+
+  assertEquals(contarStatements(sql), 1, "exatamente 1 statement");
+  assert(/^\s*WITH\b/i.test(limpo), "comeca por WITH");
+  assert(
+    !/\b(INSERT|UPDATE|DELETE|MERGE|DROP|ALTER|CREATE|TRUNCATE|GRANT|REVOKE|COPY|CALL|DO|SET|BEGIN|COMMIT|INTO|LOCK)\b/i.test(
+      estrutura,
+    ),
+    "palavra de escrita fora de comentario/literal",
+  );
+  assert(
+    !/\b(EXECUTE|query_to_xml\w*|dblink\w*|format|pg_read_file|lo_import)\b/i.test(
+      estrutura,
+    ),
+    "SQL dinamico (ou leitura de arquivo)",
+  );
+  assert(!/\bAS\s+ok\b/i.test(estrutura), "rol aberto: sem coluna ok");
+  assertEquals(
+    Object.entries(ROL_FECHADO_POR_CONSULTA).find(
+      ([n]) => n === NOME_259M,
+    )?.[1],
+    undefined,
+  );
+  assert(!CONSULTAS_DE_ROL_FECHADO.has(NOME_259M), "medicao nao e portao");
+
+  // Tabelas lidas: apenas as 4 tabelas de devolucao/estorno/pedido (e catalogo pg_*).
+  assertEquals(
+    [
+      ...new Set(
+        [...estrutura.matchAll(/\b(?:FROM|JOIN)\s+public\.(\w+)/gi)].map(
+          (m) => m[1],
+        ),
+      ),
+    ].sort(),
+    [
+      "devolucao_conferencia_mp",
+      "devolucoes",
+      "marketplace_orders",
+      "order_refunds",
+    ],
+  );
+  assert(!/\bauth\./i.test(estrutura), "nao le auth");
+
+  // Zero PII, zero texto livre e zero valor monetario em reais no resultado.
+  assert(
+    !/\b(email|customer_\w+|full_name|nome|cpf|phone|telefone|whatsapp|endereco\w*|address\w*|user_id|motivo|ultimo_erro|protocolo|observacao\w*|mensagem\w*|codigo_rastreio|fotos|gateway_payment_id|total|amount|valor_reembolso|valor_estornado)\b/i.test(
+      estrutura,
+    ),
+    "toca coluna de pessoa, texto livre ou valor monetario",
+  );
+  assert(!/\bd\.detalhe\b/i.test(estrutura), "le texto livre da devolucao");
+  assert(
+    !/\bSELECT\s+\*/i.test(estrutura) && !/\bSELECT\s+\w+\.\*/i.test(estrutura),
+    "proibido SELECT *",
+  );
+
+  // Guarda no bloco final `r`: nenhum identificador individual sai no log.
+  const blocoR = estrutura.slice(
+    estrutura.indexOf("r (ordem, tipo, objeto, detalhe) AS ("),
+  );
+  assert(blocoR.length > 100, "nao achei o bloco final r");
+  const semCountEstrela = blocoR.replace(/count\(\*\)/gi, "count()");
+  assert(
+    !/\b(?:id|order_id|refund_id|devolucao_id|mp_refund_id|\w+_id)\b/i.test(
+      semCountEstrela,
+    ),
+    "identificador individual aparece no bloco final r",
+  );
+  assert(
+    !/\*/.test(semCountEstrela),
+    "coringa (* ou x.*) no bloco final r devolveria linhas inteiras",
+  );
+  assert(
+    !/\b(?:string_agg|array_agg|json\w*|jsonb\w*|to_json\w*|row_to_json|xmlagg)\s*\(/i.test(
+      semCountEstrela,
+    ),
+    "agregador que junta valores individuais em lista no bloco final r",
+  );
+
+  // Cobre visibilidade (RLS), schema da 20261675 e os recortes de devolucao por fora + aviso MP + estorno manual.
+  assertStringIncludes(limpo, "row_security_active('public.devolucoes')");
+  assertStringIncludes(
+    limpo,
+    "row_security_active('public.devolucao_conferencia_mp')",
+  );
+  assertStringIncludes(limpo, "row_security_active('public.order_refunds')");
+  assertStringIncludes(
+    limpo,
+    "row_security_active('public.marketplace_orders')",
+  );
+  assertStringIncludes(limpo, "origem_saida");
+  assertStringIncludes(limpo, "estorno_manual_origem_saida");
+  assertStringIncludes(limpo, "devolucao_conferencia_mp");
+  assertStringIncludes(limpo, "reembolso_manual");
+  assertStringIncludes(limpo, "'mp_nao_conferido'");
+  assertStringIncludes(limpo, "'possivel_pagamento_em_dobro'");
+  for (const tipo of [
+    "controle",
+    "devolucoes_por_fora",
+    "conferencia_mp",
+    "estornos_manuais_pedido",
+  ]) {
+    assertStringIncludes(limpo, `'${tipo}'`, `falta o tipo ${tipo}`);
+  }
+  assert(
+    /SELECT\s+tipo,\s+objeto,\s+detalhe\s+FROM r\s+ORDER BY ordem, objeto COLLATE "C";\s*$/.test(
+      limpo,
+    ),
+    "saida deterministica tipo/objeto/detalhe com collation C",
   );
 });
 

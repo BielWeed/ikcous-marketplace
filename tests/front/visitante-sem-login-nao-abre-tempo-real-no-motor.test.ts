@@ -248,7 +248,8 @@ describe("motor da vitrine — visitante sem login não abre canal", () => {
     // Sem canal a rodada da subida vem do `start` (era o SUBSCRIBED).
     expect(espiao).toHaveBeenCalledTimes(rodadasAntes + 1);
 
-    // E de volta ao painel: exatamente um canal novo (o antigo já foi solto).
+    // E de volta ao painel: exatamente um canal novo (aguarda a saída do
+    // canal anterior registrada em `pararLojista` concluir antes de abrir).
     pararCliente();
     expect(supabase.removeChannel).toHaveBeenCalledTimes(1);
     const pararDeNovo = engine.start(
@@ -257,6 +258,7 @@ describe("motor da vitrine — visitante sem login não abre canal", () => {
       true,
       true,
     );
+    await vi.advanceTimersByTimeAsync(0);
     expect(canaisCriados).toEqual(["datavault-sync", "datavault-sync"]);
 
     pararDeNovo();

@@ -1061,6 +1061,27 @@ Deno.test("ALERTA AO DONO ponta a ponta (a atualizarFrota de VERDADE, quarentena
     json.quarentena.map((q) => q.ref),
     [ruim],
   );
+  assert(
+    Array.isArray(json.quarentena[0].comandos) &&
+      json.quarentena[0].comandos.length > 0,
+    "quarentena traz os comandos da loja",
+  );
+  const linhasMd = md.split("\n");
+  const cabecalhoRuim = linhasMd.findIndex(
+    (l) => l.startsWith("### ") && l.includes(ruim),
+  );
+  assert(cabecalhoRuim >= 0, `seção da loja ${ruim} no resumo.md`);
+  const linhasDepois = linhasMd.slice(cabecalhoRuim + 1);
+  const fimDaSecao = linhasDepois.findIndex(
+    (l) => l.startsWith("### ") || l.startsWith("## "),
+  );
+  const secaoRuim = (
+    fimDaSecao >= 0 ? linhasDepois.slice(0, fimDaSecao) : linhasDepois
+  ).join("\n");
+  for (const comando of json.quarentena[0].comandos) {
+    assertStringIncludes(secaoRuim, comando);
+  }
+  assert(!secaoRuim.includes("# conferir no Actions"), secaoRuim);
   assertEquals(json.disjuntorGeral, null);
   // as outras 5 lojas seguiram
   assertEquals(refsDoLog(m).length, 6);

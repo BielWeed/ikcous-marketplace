@@ -7,6 +7,12 @@
 // a leitura tolera campos a mais):
 //   { "ultimaRodadaHaSegundos": N | null, "aviso": "ligado|falhando|sem_chaves|sem_inscricao" }
 //
+// O contrato NÃO distingue "o dono nunca armou o aviso" de "armou e a inscrição
+// sumiu" (a gestão apaga a inscrição quando o serviço de push devolve 404/410,
+// e com ela some o `ultimo_ok`). Quem sabe é o dono: depois de armar o aviso ele
+// liga a variável do repositório GESTAO_AVISO_ARMADO. Com ela, `sem_inscricao`
+// é VERMELHO (o celular dele não recebe mais nada); sem ela, continua verde.
+//
 // FALHA FECHADA: resposta ausente, torta ou fora do contrato é VERMELHO. O
 // único verde "sem prova" é o DESLIGADO (URL ainda não configurada), e ele diz
 // que está desligado. A saída nunca traz a URL nem dado de loja: o log de um
@@ -21,15 +27,16 @@ export const LIMITE_IDADE_SEGUNDOS = 7200;
 
 /**
  * O `aviso` da gestão é TEXTO (estadoDoAviso em avisos.mjs). `falhando` é o único
- * que derruba; `sem_chaves` e `sem_inscricao` são o aviso ainda não armado pelo
- * dono, não uma queda do vigia. Um Map, e não um objeto: "constructor" não pode
+ * que derruba; `sem_chaves` é o aviso ainda não armado pelo dono, não uma queda do
+ * vigia. `sem_inscricao` é "desligado" só enquanto o dono não disse que armou
+ * (GESTAO_AVISO_ARMADO); armado, é o celular que deixou de receber. Um Map, e não um objeto: "constructor" não pode
  * virar estado válido por herança.
  */
 const ESTADO_DO_AVISO = new Map([
   ["ligado", "ok"],
   ["falhando", "quebrado"],
   ["sem_chaves", "desligado"],
-  ["sem_inscricao", "desligado"],
+  ["sem_inscricao", "sem_aparelho"],
 ]);
 
 const verde = (frase) => ({ veredito: "verde", frase });
@@ -40,6 +47,18 @@ const ilegivel = (motivo) =>
     `Não consegui ler a resposta da gestão (${motivo}). Sem prova de que o vigia está vivo, o alerta fica vermelho.`,
   );
 
+/**
+ * O texto da variável do repositório GESTAO_AVISO_ARMADO. Vazia = o dono ainda
+ * não armou o aviso. Qualquer outro valor liga, exceto os "não" explícitos: um
+ * erro de digitação ("true", "sim", "ok") falha FECHADO (cobra o aviso), não aberto.
+ */
+export function lerAvisoArmado(valor) {
+  const v = String(valor ?? "")
+    .trim()
+    .toLowerCase();
+  return v !== "" && !["0", "false", "nao", "não", "no"].includes(v);
+}
+
 function quanto(segundos) {
   const minutos = Math.floor(segundos / 60);
   if (minutos < 60) return `${minutos} minuto(s)`;
@@ -47,11 +66,12 @@ function quanto(segundos) {
 }
 
 /**
- * @param {{ urlConfigurada: boolean, corpo: string | null }} entrada
- *   `corpo` é o texto da resposta, ou null se a gestão não respondeu.
+ * @param {{ urlConfigurada: boolean, corpo: string | null, avisoArmado?: boolean }} entrada
+ *   `corpo` é o texto da resposta, ou null se a gestão não respondeu;
+ *   `avisoArmado` é o que o dono declarou em GESTAO_AVISO_ARMADO (padrão: não).
  * @returns {{ veredito: "verde" | "vermelho" | "desligado", frase: string }}
  */
-export function decidir({ urlConfigurada, corpo }) {
+export function decidir({ urlConfigurada, corpo, avisoArmado = false }) {
   if (!urlConfigurada) {
     return {
       veredito: "desligado",
@@ -100,12 +120,22 @@ export function decidir({ urlConfigurada, corpo }) {
       "O aviso ao celular do dono está quebrado: um alerta do vigia não chegaria.",
     );
   }
+  if (estado === "sem_aparelho" && avisoArmado) {
+    problemas.push(
+      "O celular do dono não está recebendo avisos: o aparelho foi desconectado (celular trocado ou app limpo) e nenhum alerta de loja chega mais. Para rearmar, abra o painel da gestão no celular e toque para ativar os avisos.",
+    );
+  }
   if (problemas.length > 0) return vermelho(problemas.join(" "));
 
-  const aviso =
-    estado === "desligado"
-      ? " O aviso ao celular ainda não foi armado (sem chaves ou sem aparelho)."
-      : "";
+  let aviso = "";
+  if (estado === "desligado") {
+    aviso =
+      " O aviso ao celular ainda não foi armado (sem chaves ou sem aparelho).";
+  } else if (estado === "sem_aparelho") {
+    // Só chega aqui sem armar: o job não cobra o celular até o dono declarar que armou.
+    aviso =
+      " O aviso ao celular ainda não foi armado (sem aparelho). Depois de ativar os avisos no painel da gestão, no GitHub, em Settings > Secrets and variables > Actions > aba Variables > New repository variable, crie GESTAO_AVISO_ARMADO com o valor 1 para que a perda do aparelho fique vermelha.";
+  }
   return verde(`Tudo certo: o vigia rodou há ${quanto(idade)}.${aviso}`);
 }
 
@@ -114,7 +144,8 @@ function main(argv, env) {
   const arquivo = argv[0];
   const corpo =
     arquivo && existsSync(arquivo) ? readFileSync(arquivo, "utf8") : null;
-  const { veredito, frase } = decidir({ urlConfigurada, corpo });
+  const avisoArmado = lerAvisoArmado(env.GESTAO_AVISO_ARMADO);
+  const { veredito, frase } = decidir({ urlConfigurada, corpo, avisoArmado });
 
   if (veredito === "vermelho") console.log(`::error::${frase}`);
   else console.log(frase);

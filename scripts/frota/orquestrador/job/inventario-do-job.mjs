@@ -22,9 +22,11 @@
  *              CANAL_DE_OUTRA_LOJA) e mais, nesta ordem de checagem:
  *              NUNCA_NO_JOB   o ref (ou o das functions) é IKCOUS ou Savy, da
  *                             lista fixa REFS_NUNCA_TOCADAS (T3);
- *              LOJA_DE_TESTE  o ref é de Almeida, Brand Meliz ou Space, da
- *                             MESMA lista (B5): vale com nome neutro e com o
- *                             segredo da org;
+ *              LOJA_DE_TESTE  o ref é de Almeida, Brand Meliz ou Space (a
+ *                             decisão é por ref, o nome não conta; o
+ *                             inventário de base já a recusa, e aqui ela
+ *                             volta pela MESMA lista, B5): vale com nome
+ *                             neutro e com o segredo da org;
  *              CANARIO        o canário, quando não está na lista fixa;
  *              FORA_DA_ORG    o segredo da loja não é o da org, a loja não
  *                             tem UMA entrada assinante no cadastro que
@@ -63,14 +65,14 @@ const naListaFixa = (ref) =>
   typeof ref === "string" && Object.hasOwn(REFS_NUNCA_TOCADAS, ref);
 
 /**
- * A recusa por ref da lista fixa: as lojas de teste (o nome que a lista dá
- * a elas cai em ehLojaDeTeste) saem como LOJA_DE_TESTE, IKCOUS e Savy como
- * NUNCA_NO_JOB. As duas recusam; só o rótulo muda.
+ * A recusa por ref da lista fixa: as lojas de teste (ehLojaDeTeste, por ref)
+ * saem como LOJA_DE_TESTE, IKCOUS e Savy como NUNCA_NO_JOB. As duas recusam;
+ * só o rótulo muda.
  */
 function recusaPorRef(ref) {
   // eslint-disable-next-line security/detect-object-injection -- `ref` passou por naListaFixa (Object.hasOwn) antes.
   const nome = REFS_NUNCA_TOCADAS[ref];
-  return ehLojaDeTeste(nome)
+  return ehLojaDeTeste({ ref })
     ? {
         motivo: MOTIVOS_DO_JOB.LOJA_DE_TESTE,
         detalhe: `o ref ${ref} é de ${nome}, loja de teste na lista fixa: o job da frota nunca a toca, com qualquer nome ou segredo`,

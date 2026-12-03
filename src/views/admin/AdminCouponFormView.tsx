@@ -239,6 +239,7 @@ function FormularioDoCupom({
   // Validade que já passou: pergunta antes de salvar (como o editor de banner).
   const [confirmarVencido, setConfirmarVencido] = useState(false);
   const vencidoConfirmadoRef = useRef(false);
+  const salvandoRef = useRef(false);
   // Texto do campo de data enquanto a data digitada ainda está incompleta.
   const [rascunhoValidade, setRascunhoValidade] = useState<string | null>(null);
   // Data digitada que a tela não entendeu NÃO vira "sem validade": barra o
@@ -473,428 +474,454 @@ function FormularioDoCupom({
   }, [formData, initialData, onSetDirty, clientesMudaram, limiteDeUsos]);
 
   const handleSubmit = async () => {
-    // "Salvar mesmo assim" vale só para ESTA chamada: lida e zerada antes de
-    // qualquer retorno antecipado.
-    const jaConfirmouVencido = vencidoConfirmadoRef.current;
-    vencidoConfirmadoRef.current = false;
-    if (isOffline) {
-      toast.error("Sem conexão com a internet", {
-        description: "Você precisa estar online para salvar ou alterar cupons.",
-      });
-      return;
-    }
-
-    // Nova tentativa: a recusa anterior sai; se esta também falhar, entra a nova.
-    setErroDeCampo(null);
-
-    const cleanCode = codigoDoCupomParaSalvar(formData.code, initialData.code);
-    if (!cleanCode) {
-      recusarCampo("code", "O código do cupom é obrigatório.");
-      return;
-    }
-    if (
-      cleanCode !== initialData.code &&
-      Array.from(cleanCode).length > LIMITE_DO_CODIGO_DO_CUPOM
-    ) {
-      recusarCampo(
-        "code",
-        `Use um código com até ${LIMITE_DO_CODIGO_DO_CUPOM} caracteres.`,
-      );
-      return;
-    }
-    const codigoEmMaiusculas = cleanCode.toUpperCase();
-    if (
-      (!isEditing || cleanCode !== initialData.code) &&
-      coupons.some(
-        (cupom) =>
-          cupom.id !== couponId &&
-          cupom.code.toUpperCase() === codigoEmMaiusculas,
-      )
-    ) {
-      recusarCampo("code", AVISO_CODIGO_DO_CUPOM_REPETIDO);
-      return;
-    }
-
-    for (const campo of CAMPOS_DE_NUMERO) {
-      if (numeroDigitadoIncompleto(campo)) {
-        recusarCampo(campo, AVISO_NUMERO_INCOMPLETO);
+    if (salvandoRef.current) return;
+    salvandoRef.current = true;
+    try {
+      // "Salvar mesmo assim" vale só para ESTA chamada: lida e zerada antes de
+      // qualquer retorno antecipado.
+      const jaConfirmouVencido = vencidoConfirmadoRef.current;
+      vencidoConfirmadoRef.current = false;
+      if (isOffline) {
+        toast.error("Sem conexão com a internet", {
+          description:
+            "Você precisa estar online para salvar ou alterar cupons.",
+        });
         return;
       }
-    }
 
-    const value = formData.value ?? 0;
-    const minPurchase = formData.minPurchase ?? 0;
+      // Nova tentativa: a recusa anterior sai; se esta também falhar, entra a nova.
+      setErroDeCampo(null);
 
-    if (value <= 0) {
-      recusarCampo("value", "O valor do desconto deve ser maior que zero.");
-      return;
-    }
-
-    if (formData.type === "percentage" && value > 100) {
-      recusarCampo(
-        "value",
-        "O valor do desconto em porcentagem não pode ser maior que 100%.",
+      const cleanCode = codigoDoCupomParaSalvar(
+        formData.code,
+        initialData.code,
       );
-      return;
-    }
-
-    // Desconto fixo é dinheiro: o servidor o usa cru, então 7,505 deixava o
-    // total 1 centavo fora da conta da ficha. Confere o TEXTO do número (em
-    // ponto flutuante 7.505 * 100 dá 750.4999...). Cupom já salvo que ela não
-    // mexeu no valor nem no tipo não é barrado por isso.
-    const lido = lidoAoAbrirRef.current ?? initialData;
-    const valorIntocado =
-      isEditing && value === lido.value && formData.type === lido.type;
-    const textoDoValor = (textoValorFixo ?? String(value)).trim();
-    if (
-      formData.type === "fixed" &&
-      !valorIntocado &&
-      (textoDoValor.includes("e") ||
-        (textoDoValor.split(textoValorFixo === null ? "." : ",")[1] ?? "")
-          .length > 2)
-    ) {
-      recusarCampo(
-        "value",
-        "O desconto fixo precisa ter no máximo 2 casas depois da vírgula.",
-      );
-      return;
-    }
-
-    if (!Number.isFinite(value)) {
-      recusarCampo("value", "Digite um valor de desconto válido.");
-      return;
-    }
-
-    if (minPurchase < 0) {
-      recusarCampo(
-        "minPurchase",
-        "O valor mínimo de compra não pode ser negativo.",
-      );
-      return;
-    }
-
-    // O mínimo também é dinheiro: com 49,991 a cliente via "Faltam R$ 0,00" e
-    // não conseguia usar o cupom. Mesma conferência do TEXTO do número do
-    // desconto fixo, valendo para qualquer tipo de cupom. Cupom já salvo cujo
-    // mínimo ela não mexeu não é barrado por isso.
-    const minimoIntocado = isEditing && minPurchase === (lido.minPurchase ?? 0);
-    const textoDoMinimo = (textoMinimo ?? String(minPurchase)).trim();
-    if (
-      !minimoIntocado &&
-      (textoDoMinimo.includes("e") ||
-        (textoDoMinimo.split(textoMinimo === null ? "." : ",")[1] ?? "")
-          .length > 2)
-    ) {
-      recusarCampo(
-        "minPurchase",
-        "O mínimo de compra precisa ter no máximo 2 casas depois da vírgula.",
-      );
-      return;
-    }
-
-    if (!Number.isFinite(minPurchase)) {
-      recusarCampo(
-        "minPurchase",
-        "Digite um mínimo de compra válido (0 = sem mínimo).",
-      );
-      return;
-    }
-
-    // O clique em Salvar pode chegar antes de o campo enviar o texto ao pai.
-    const usageLimit = lerLimiteDeUsosDoCupom(
-      limiteDigitadoRef.current ?? textoDoLimite,
-    );
-    if (usageLimit === "formato") {
-      recusarCampo(
-        "usageLimit",
-        "Digite só números inteiros, por exemplo 1000 ou 1.000.",
-      );
-      return;
-    }
-    if (usageLimit === "teto") {
-      recusarCampo("usageLimit", "O limite de uso pode ir até 2.000.000.000");
-      return;
-    }
-
-    const alcance = formData.alcance ?? "codigo";
-    if (listaTravada) {
-      recusarCampo(
-        "clientes",
-        listaDoExclusivo === "carregando"
-          ? "Aguarde: a lista de clientes deste cupom ainda está carregando."
-          : "A lista de clientes deste cupom não carregou. Tente carregar de novo antes de salvar.",
-      );
-      return;
-    }
-    if (alcanceSuportado && alcance === "exclusivo" && clientes.length === 0) {
-      recusarCampo(
-        "clientes",
-        "Escolha pelo menos um cliente para o cupom exclusivo.",
-      );
-      return;
-    }
-
-    // Validade digitada e não entendida (ano de 2 dígitos, 31/02, sem ano):
-    // salvar assim gravava o cupom SEM validade, ou mantinha a antiga, com
-    // aviso de sucesso. Barra aqui; apagar o campo de propósito segue valendo.
-    if (validadeDigitadaNaoEntendida()) {
-      setAvisarValidade(true);
-      toast.error(AVISO_VALIDADE_INCOMPLETA);
-      campoValidadeRef.current?.focus();
-      return;
-    }
-
-    // Validade escolhida que já passou: o cupom nasceria vencido. Quem não
-    // mexeu na data (cupom que já estava vencido) não é perguntada de novo.
-    if (
-      formData.validUntil &&
-      formData.validUntil !== initialData.validUntil &&
-      new Date(formData.validUntil).getTime() < Date.now() &&
-      !jaConfirmouVencido
-    ) {
-      setConfirmarVencido(true);
-      return;
-    }
-
-    const { alcance: _alcance, ...semAlcance } = formData;
-    // O alcance só vai quando MUDOU (ou é cupom novo que não é secreto) —
-    // salvar continua funcionando com o banco de antes da migration
-    // 20261208000000 para quem não mexe nele. Banco sem a coluna: o bloco
-    // nem aparece, nada de alcance e nada de lista.
-    const alcanceMudou =
-      alcanceSuportado && alcance !== (initialData.alcance ?? "codigo");
-    // Edição manda SÓ o que ela mexeu em relação ao que a tela leu: a tela
-    // pode estar aberta há tempo, e o que ela não tocou (ativo, limite,
-    // validade...) pode ter sido mudado em outro aparelho — mandar o
-    // formulário inteiro desfazia isso e a tela dizia "Cupom atualizado".
-    // Cupom novo manda tudo.
-    const remendoAtual = remendoDoCupom({ ...formData, usageLimit }, cleanCode);
-    const { validUntil: validadeMexida, ...mexidos } = couponId
-      ? camposQueMudaram(remendoAtual, remendoDoCupom(lido, lido.code ?? ""))
-      : {};
-    // Tipo e valor do desconto são UM par (R$ 50 não é 50%): o que ela
-    // confirmou na tela. Se qualquer um mudou, vão os dois — mandar só um
-    // deixava o outro aparelho ter trocado o tipo e o banco virava um
-    // desconto que ninguém escolheu. Nenhum mudou: nenhum vai.
-    const descontoMexido = "type" in mexidos || "value" in mexidos;
-    const dataToSubmit: Partial<Coupon> = couponId
-      ? {
-          ...mexidos,
-          ...(descontoMexido && remendoAtual.type !== undefined
-            ? { type: remendoAtual.type, value: remendoAtual.value }
-            : {}),
-          // `null` = ela limpou a validade: a chave vai (com `undefined`) e o
-          // hook grava vazio de verdade; chave ausente = não mexe.
-          ...(validadeMexida !== undefined
-            ? { validUntil: validadeMexida ?? undefined }
-            : {}),
-          ...(alcanceMudou ? { alcance } : {}),
-        }
-      : {
-          ...semAlcance,
-          usageLimit,
-          code: cleanCode,
-          ...(alcanceMudou ? { alcance } : {}),
-        };
-
-    setIsSubmitting(true);
-    let idSalvo: string | null = null;
-    try {
-      if (couponId) {
-        // Laudo 0109 (A4): cupom da rota que o fetch não trouxe (falha de
-        // rede ou id inexistente) NÃO salva — nem como INSERT (o defeito
-        // antigo), nem como UPDATE cego com os zeros de partida por cima
-        // das regras reais do cupom. A tela conta o que acontece.
-        const lidoAoAbrir = lidoAoAbrirRef.current;
-        if (!editingCoupon || !lidoAoAbrir) {
-          toast.error(
-            loading
-              ? "Aguarde: os dados do cupom ainda estão carregando."
-              : "Não foi possível carregar os dados deste cupom. Recarregue a página antes de salvar.",
-          );
-          return;
-        }
-        // O hook só confirma o salvamento depois das regras E da lista.
-        // Em falha parcial, os campos e o estado sujo ficam para nova tentativa.
-        const clientesParaSalvar =
-          alcanceSuportado &&
-          alcance === "exclusivo" &&
-          (clientesMudaram || alcanceMudou)
-            ? idsDosClientes
-            : alcanceMudou &&
-                initialData.alcance === "exclusivo" &&
-                clientesIniciais.length > 0
-              ? []
-              : undefined;
-        // Nada mudou em relação ao que a tela leu: sem pedido vazio ao banco.
-        if (
-          clientesParaSalvar === undefined &&
-          Object.keys(dataToSubmit).length === 0
-        ) {
-          if (onSetDirty) onSetDirty(false);
-          onNavigate("admin-coupons");
-          return;
-        }
-        // A lista que a tela leu ao abrir pode ter mudado em outro aparelho
-        // (o celular acrescentou uma cliente enquanto o computador estava
-        // aberto). O banco apaga quem não está na lista enviada, então gravar
-        // a lista antiga desfazia a mudança de lá e a tela dizia "Cupom
-        // atualizado". Relê ANTES de gravar qualquer coisa (nem as regras
-        // vão, para não deixar salvo só um pedaço). Só vale para a lista que a
-        // tela de fato leu (`ok`) e para uma lista que fica: esvaziar ao sair
-        // do exclusivo é a intenção dela, e a lista deixa de valer.
-        if (
-          clientesParaSalvar !== undefined &&
-          clientesParaSalvar.length > 0 &&
-          listaDoExclusivo === "ok"
-        ) {
-          let doBanco: ClienteDoCupom[];
-          try {
-            doBanco = await aguardarComPrazo(
-              listarClientesDoCupom(editingCoupon.id),
-              PRAZO_DA_CONSULTA_DO_PAINEL_MS,
-              () => erroDeConsultaSemResposta(),
-            );
-          } catch (erroDaLeitura) {
-            console.error(
-              "Erro ao conferir os clientes do cupom:",
-              erroDaLeitura,
-            );
-            recusarCampo(
-              "clientes",
-              "Não deu para conferir a lista de clientes deste cupom agora. Nada foi salvo e o que você mexeu continua na tela. Toque em Salvar Cupom de novo.",
-            );
-            return;
-          }
-          const idsDoBanco = doBanco.map((c) => c.id).sort();
-          if (idsDoBanco.join(",") !== clientesIniciais.join(",")) {
-            // Junta as duas mãos: o que o banco tem agora, menos quem ELA
-            // tirou, mais quem ELA acrescentou. Ela confere e salva de novo.
-            const jaTinha = new Set(clientesIniciais);
-            const tiradosPorEla = new Set(
-              clientesIniciais.filter((id) => !idsDosClientes.includes(id)),
-            );
-            const noBanco = new Set(idsDoBanco);
-            setClientes([
-              ...doBanco.filter((c) => !tiradosPorEla.has(c.id)),
-              ...clientes.filter(
-                (c) => !jaTinha.has(c.id) && !noBanco.has(c.id),
-              ),
-            ]);
-            setClientesIniciais(idsDoBanco);
-            recusarCampo(
-              "clientes",
-              "A lista de clientes deste cupom mudou em outro aparelho. Nada foi salvo. Juntamos o que mudou lá com o que você mexeu aqui: confira a lista e toque em Salvar Cupom de novo.",
-            );
-            return;
-          }
-        }
-        if (descontoMexido) {
-          if (
-            cupomInicializadoRef.current !== couponId ||
-            lidoAoAbrirRef.current !== lidoAoAbrir ||
-            dataToSubmit.type === undefined ||
-            dataToSubmit.value === undefined
-          ) {
-            toast.error(
-              "Não foi possível conferir o desconto deste cupom. Recarregue antes de salvar.",
-            );
-            return;
-          }
-          const desconto = {
-            type: dataToSubmit.type,
-            value: dataToSubmit.value,
-          };
-          const resultado = await updateCoupon(
-            editingCoupon.id,
-            dataToSubmit,
-            clientesParaSalvar,
-            {
-              original: { type: lidoAoAbrir.type, value: lidoAoAbrir.value },
-              // Se só a lista falhar, a próxima tentativa não regrava
-              // o desconto que o banco já confirmou.
-              aoGravar: () => {
-                if (lidoAoAbrirRef.current === lidoAoAbrir) {
-                  lidoAoAbrirRef.current = { ...lidoAoAbrir, ...desconto };
-                }
-              },
-            },
-          );
-          if (resultado) {
-            if (lidoAoAbrirRef.current !== lidoAoAbrir) return;
-            const atual = resultado.descontoNaoGravado;
-            if (atual) {
-              const descontoAtual = { type: atual.type, value: atual.value };
-              lidoAoAbrirRef.current = { ...lidoAoAbrir, ...descontoAtual };
-              setInitialData((anterior) => ({ ...anterior, ...descontoAtual }));
-              setFormData((anterior) => ({ ...anterior, ...descontoAtual }));
-              setTextoValorFixo(null);
-              recusarCampo(
-                "value",
-                "Este cupom foi alterado em outro aparelho. Nada foi salvo. Mostramos o desconto atual; confira os valores e salve de novo.",
-              );
-            } else {
-              toast.error(
-                atual === null
-                  ? "Este cupom não está mais disponível. Nada foi salvo."
-                  : "Não foi possível conferir o desconto atual. Nada foi salvo. Tente salvar de novo.",
-              );
-            }
-            return;
-          }
-        } else if (clientesParaSalvar !== undefined) {
-          await updateCoupon(
-            editingCoupon.id,
-            dataToSubmit,
-            clientesParaSalvar,
-          );
-        } else {
-          await updateCoupon(editingCoupon.id, dataToSubmit);
-        }
-        idSalvo = editingCoupon.id;
-      } else {
-        const criado = await addCoupon(
-          dataToSubmit as Required<Omit<Coupon, "id" | "usageCount">>,
+      if (!cleanCode) {
+        recusarCampo("code", "O código do cupom é obrigatório.");
+        return;
+      }
+      if (
+        cleanCode !== initialData.code &&
+        Array.from(cleanCode).length > LIMITE_DO_CODIGO_DO_CUPOM
+      ) {
+        recusarCampo(
+          "code",
+          `Use um código com até ${LIMITE_DO_CODIGO_DO_CUPOM} caracteres.`,
         );
-        idSalvo = criado?.id ?? null;
+        return;
+      }
+      const codigoEmMaiusculas = cleanCode.toUpperCase();
+      if (
+        (!isEditing || cleanCode !== initialData.code) &&
+        coupons.some(
+          (cupom) =>
+            cupom.id !== couponId &&
+            cupom.code.toUpperCase() === codigoEmMaiusculas,
+        )
+      ) {
+        recusarCampo("code", AVISO_CODIGO_DO_CUPOM_REPETIDO);
+        return;
       }
 
-      // 2º passo (frente B): a lista do exclusivo. Falha aqui NUNCA abre o
-      // cupom — exclusivo sem lista vale para ninguém — mas a tela avisa.
-      if (idSalvo && !couponId && alcanceSuportado && alcance === "exclusivo") {
-        try {
-          await definirClientesDoCupom(idSalvo, idsDosClientes);
-        } catch (erro) {
-          console.error("Erro ao gravar os clientes do cupom:", erro);
-          if (ehConsultaSemResposta(erro)) {
-            toast.error(
-              "Sem resposta da rede. Confira a lista de clientes deste cupom antes de tentar de novo.",
-            );
-            void refreshCoupons(true, false);
-          } else {
-            toast.error("O cupom foi salvo, mas a lista de clientes não.", {
-              description: semPermissaoDeAdmin(erro)
-                ? "Ninguém consegue usar este cupom até a lista ser salva. Sua conta não tem mais permissão de administrador: entre de novo e abra o cupom para salvar a lista."
-                : "Ninguém consegue usar este cupom até a lista ser salva. Abra o cupom e salve de novo.",
-              duration: 10000,
-            });
-          }
+      for (const campo of CAMPOS_DE_NUMERO) {
+        if (numeroDigitadoIncompleto(campo)) {
+          recusarCampo(campo, AVISO_NUMERO_INCOMPLETO);
+          return;
         }
       }
 
-      // Saiu da tela durante o salvar: o cupom foi salvo (o hook já avisou),
-      // mas a navegação e o aviso de "não salvo" agora são de outra tela.
-      if (!montadoRef.current) return;
-      if (onSetDirty) onSetDirty(false); // Reset dirty state before navigating
-      onNavigate("admin-coupons");
-    } catch (error) {
-      console.error("Erro ao salvar cupom:", error);
-      // Laudo 0109 (A12): o toast ficou no hook (useCoupons avisa com
-      // mensagemDeErroDoCupom, que diz o motivo real — "código já existe",
-      // por exemplo). O aviso genérico daqui empilhava por cima e escondia
-      // o motivo.
+      const value = formData.value ?? 0;
+      const minPurchase = formData.minPurchase ?? 0;
+
+      if (value <= 0) {
+        recusarCampo("value", "O valor do desconto deve ser maior que zero.");
+        return;
+      }
+
+      if (formData.type === "percentage" && value > 100) {
+        recusarCampo(
+          "value",
+          "O valor do desconto em porcentagem não pode ser maior que 100%.",
+        );
+        return;
+      }
+
+      // Desconto fixo é dinheiro: o servidor o usa cru, então 7,505 deixava o
+      // total 1 centavo fora da conta da ficha. Confere o TEXTO do número (em
+      // ponto flutuante 7.505 * 100 dá 750.4999...). Cupom já salvo que ela não
+      // mexeu no valor nem no tipo não é barrado por isso.
+      const lido = lidoAoAbrirRef.current ?? initialData;
+      const valorIntocado =
+        isEditing && value === lido.value && formData.type === lido.type;
+      const textoDoValor = (textoValorFixo ?? String(value)).trim();
+      if (
+        formData.type === "fixed" &&
+        !valorIntocado &&
+        (textoDoValor.includes("e") ||
+          (textoDoValor.split(textoValorFixo === null ? "." : ",")[1] ?? "")
+            .length > 2)
+      ) {
+        recusarCampo(
+          "value",
+          "O desconto fixo precisa ter no máximo 2 casas depois da vírgula.",
+        );
+        return;
+      }
+
+      if (!Number.isFinite(value)) {
+        recusarCampo("value", "Digite um valor de desconto válido.");
+        return;
+      }
+
+      if (minPurchase < 0) {
+        recusarCampo(
+          "minPurchase",
+          "O valor mínimo de compra não pode ser negativo.",
+        );
+        return;
+      }
+
+      // O mínimo também é dinheiro: com 49,991 a cliente via "Faltam R$ 0,00" e
+      // não conseguia usar o cupom. Mesma conferência do TEXTO do número do
+      // desconto fixo, valendo para qualquer tipo de cupom. Cupom já salvo cujo
+      // mínimo ela não mexeu não é barrado por isso.
+      const minimoIntocado =
+        isEditing && minPurchase === (lido.minPurchase ?? 0);
+      const textoDoMinimo = (textoMinimo ?? String(minPurchase)).trim();
+      if (
+        !minimoIntocado &&
+        (textoDoMinimo.includes("e") ||
+          (textoDoMinimo.split(textoMinimo === null ? "." : ",")[1] ?? "")
+            .length > 2)
+      ) {
+        recusarCampo(
+          "minPurchase",
+          "O mínimo de compra precisa ter no máximo 2 casas depois da vírgula.",
+        );
+        return;
+      }
+
+      if (!Number.isFinite(minPurchase)) {
+        recusarCampo(
+          "minPurchase",
+          "Digite um mínimo de compra válido (0 = sem mínimo).",
+        );
+        return;
+      }
+
+      // O clique em Salvar pode chegar antes de o campo enviar o texto ao pai.
+      const usageLimit = lerLimiteDeUsosDoCupom(
+        limiteDigitadoRef.current ?? textoDoLimite,
+      );
+      if (usageLimit === "formato") {
+        recusarCampo(
+          "usageLimit",
+          "Digite só números inteiros, por exemplo 1000 ou 1.000.",
+        );
+        return;
+      }
+      if (usageLimit === "teto") {
+        recusarCampo("usageLimit", "O limite de uso pode ir até 2.000.000.000");
+        return;
+      }
+
+      const alcance = formData.alcance ?? "codigo";
+      if (listaTravada) {
+        recusarCampo(
+          "clientes",
+          listaDoExclusivo === "carregando"
+            ? "Aguarde: a lista de clientes deste cupom ainda está carregando."
+            : "A lista de clientes deste cupom não carregou. Tente carregar de novo antes de salvar.",
+        );
+        return;
+      }
+      if (
+        alcanceSuportado &&
+        alcance === "exclusivo" &&
+        clientes.length === 0
+      ) {
+        recusarCampo(
+          "clientes",
+          "Escolha pelo menos um cliente para o cupom exclusivo.",
+        );
+        return;
+      }
+
+      // Validade digitada e não entendida (ano de 2 dígitos, 31/02, sem ano):
+      // salvar assim gravava o cupom SEM validade, ou mantinha a antiga, com
+      // aviso de sucesso. Barra aqui; apagar o campo de propósito segue valendo.
+      if (validadeDigitadaNaoEntendida()) {
+        setAvisarValidade(true);
+        toast.error(AVISO_VALIDADE_INCOMPLETA);
+        campoValidadeRef.current?.focus();
+        return;
+      }
+
+      // Validade escolhida que já passou: o cupom nasceria vencido. Quem não
+      // mexeu na data (cupom que já estava vencido) não é perguntada de novo.
+      if (
+        formData.validUntil &&
+        formData.validUntil !== initialData.validUntil &&
+        new Date(formData.validUntil).getTime() < Date.now() &&
+        !jaConfirmouVencido
+      ) {
+        setConfirmarVencido(true);
+        return;
+      }
+
+      const { alcance: _alcance, ...semAlcance } = formData;
+      // O alcance só vai quando MUDOU (ou é cupom novo que não é secreto) —
+      // salvar continua funcionando com o banco de antes da migration
+      // 20261208000000 para quem não mexe nele. Banco sem a coluna: o bloco
+      // nem aparece, nada de alcance e nada de lista.
+      const alcanceMudou =
+        alcanceSuportado && alcance !== (initialData.alcance ?? "codigo");
+      // Edição manda SÓ o que ela mexeu em relação ao que a tela leu: a tela
+      // pode estar aberta há tempo, e o que ela não tocou (ativo, limite,
+      // validade...) pode ter sido mudado em outro aparelho — mandar o
+      // formulário inteiro desfazia isso e a tela dizia "Cupom atualizado".
+      // Cupom novo manda tudo.
+      const remendoAtual = remendoDoCupom(
+        { ...formData, usageLimit },
+        cleanCode,
+      );
+      const { validUntil: validadeMexida, ...mexidos } = couponId
+        ? camposQueMudaram(remendoAtual, remendoDoCupom(lido, lido.code ?? ""))
+        : {};
+      // Tipo e valor do desconto são UM par (R$ 50 não é 50%): o que ela
+      // confirmou na tela. Se qualquer um mudou, vão os dois — mandar só um
+      // deixava o outro aparelho ter trocado o tipo e o banco virava um
+      // desconto que ninguém escolheu. Nenhum mudou: nenhum vai.
+      const descontoMexido = "type" in mexidos || "value" in mexidos;
+      const dataToSubmit: Partial<Coupon> = couponId
+        ? {
+            ...mexidos,
+            ...(descontoMexido && remendoAtual.type !== undefined
+              ? { type: remendoAtual.type, value: remendoAtual.value }
+              : {}),
+            // `null` = ela limpou a validade: a chave vai (com `undefined`) e o
+            // hook grava vazio de verdade; chave ausente = não mexe.
+            ...(validadeMexida !== undefined
+              ? { validUntil: validadeMexida ?? undefined }
+              : {}),
+            ...(alcanceMudou ? { alcance } : {}),
+          }
+        : {
+            ...semAlcance,
+            usageLimit,
+            code: cleanCode,
+            ...(alcanceMudou ? { alcance } : {}),
+          };
+
+      setIsSubmitting(true);
+      let idSalvo: string | null = null;
+      try {
+        if (couponId) {
+          // Laudo 0109 (A4): cupom da rota que o fetch não trouxe (falha de
+          // rede ou id inexistente) NÃO salva — nem como INSERT (o defeito
+          // antigo), nem como UPDATE cego com os zeros de partida por cima
+          // das regras reais do cupom. A tela conta o que acontece.
+          const lidoAoAbrir = lidoAoAbrirRef.current;
+          if (!editingCoupon || !lidoAoAbrir) {
+            toast.error(
+              loading
+                ? "Aguarde: os dados do cupom ainda estão carregando."
+                : "Não foi possível carregar os dados deste cupom. Recarregue a página antes de salvar.",
+            );
+            return;
+          }
+          // O hook só confirma o salvamento depois das regras E da lista.
+          // Em falha parcial, os campos e o estado sujo ficam para nova tentativa.
+          const clientesParaSalvar =
+            alcanceSuportado &&
+            alcance === "exclusivo" &&
+            (clientesMudaram || alcanceMudou)
+              ? idsDosClientes
+              : alcanceMudou &&
+                  initialData.alcance === "exclusivo" &&
+                  clientesIniciais.length > 0
+                ? []
+                : undefined;
+          // Nada mudou em relação ao que a tela leu: sem pedido vazio ao banco.
+          if (
+            clientesParaSalvar === undefined &&
+            Object.keys(dataToSubmit).length === 0
+          ) {
+            if (onSetDirty) onSetDirty(false);
+            onNavigate("admin-coupons");
+            return;
+          }
+          // A lista que a tela leu ao abrir pode ter mudado em outro aparelho
+          // (o celular acrescentou uma cliente enquanto o computador estava
+          // aberto). O banco apaga quem não está na lista enviada, então gravar
+          // a lista antiga desfazia a mudança de lá e a tela dizia "Cupom
+          // atualizado". Relê ANTES de gravar qualquer coisa (nem as regras
+          // vão, para não deixar salvo só um pedaço). Só vale para a lista que a
+          // tela de fato leu (`ok`) e para uma lista que fica: esvaziar ao sair
+          // do exclusivo é a intenção dela, e a lista deixa de valer.
+          if (
+            clientesParaSalvar !== undefined &&
+            clientesParaSalvar.length > 0 &&
+            listaDoExclusivo === "ok"
+          ) {
+            let doBanco: ClienteDoCupom[];
+            try {
+              doBanco = await aguardarComPrazo(
+                listarClientesDoCupom(editingCoupon.id),
+                PRAZO_DA_CONSULTA_DO_PAINEL_MS,
+                () => erroDeConsultaSemResposta(),
+              );
+            } catch (erroDaLeitura) {
+              console.error(
+                "Erro ao conferir os clientes do cupom:",
+                erroDaLeitura,
+              );
+              recusarCampo(
+                "clientes",
+                "Não deu para conferir a lista de clientes deste cupom agora. Nada foi salvo e o que você mexeu continua na tela. Toque em Salvar Cupom de novo.",
+              );
+              return;
+            }
+            const idsDoBanco = doBanco.map((c) => c.id).sort();
+            if (idsDoBanco.join(",") !== clientesIniciais.join(",")) {
+              // Junta as duas mãos: o que o banco tem agora, menos quem ELA
+              // tirou, mais quem ELA acrescentou. Ela confere e salva de novo.
+              const jaTinha = new Set(clientesIniciais);
+              const tiradosPorEla = new Set(
+                clientesIniciais.filter((id) => !idsDosClientes.includes(id)),
+              );
+              const noBanco = new Set(idsDoBanco);
+              setClientes([
+                ...doBanco.filter((c) => !tiradosPorEla.has(c.id)),
+                ...clientes.filter(
+                  (c) => !jaTinha.has(c.id) && !noBanco.has(c.id),
+                ),
+              ]);
+              setClientesIniciais(idsDoBanco);
+              recusarCampo(
+                "clientes",
+                "A lista de clientes deste cupom mudou em outro aparelho. Nada foi salvo. Juntamos o que mudou lá com o que você mexeu aqui: confira a lista e toque em Salvar Cupom de novo.",
+              );
+              return;
+            }
+          }
+          if (descontoMexido) {
+            if (
+              cupomInicializadoRef.current !== couponId ||
+              lidoAoAbrirRef.current !== lidoAoAbrir ||
+              dataToSubmit.type === undefined ||
+              dataToSubmit.value === undefined
+            ) {
+              toast.error(
+                "Não foi possível conferir o desconto deste cupom. Recarregue antes de salvar.",
+              );
+              return;
+            }
+            const desconto = {
+              type: dataToSubmit.type,
+              value: dataToSubmit.value,
+            };
+            const resultado = await updateCoupon(
+              editingCoupon.id,
+              dataToSubmit,
+              clientesParaSalvar,
+              {
+                original: { type: lidoAoAbrir.type, value: lidoAoAbrir.value },
+                // Se só a lista falhar, a próxima tentativa não regrava
+                // o desconto que o banco já confirmou.
+                aoGravar: () => {
+                  if (lidoAoAbrirRef.current === lidoAoAbrir) {
+                    lidoAoAbrirRef.current = { ...lidoAoAbrir, ...desconto };
+                  }
+                },
+              },
+            );
+            if (resultado) {
+              if (lidoAoAbrirRef.current !== lidoAoAbrir) return;
+              const atual = resultado.descontoNaoGravado;
+              if (atual) {
+                const descontoAtual = { type: atual.type, value: atual.value };
+                lidoAoAbrirRef.current = { ...lidoAoAbrir, ...descontoAtual };
+                setInitialData((anterior) => ({
+                  ...anterior,
+                  ...descontoAtual,
+                }));
+                setFormData((anterior) => ({ ...anterior, ...descontoAtual }));
+                setTextoValorFixo(null);
+                recusarCampo(
+                  "value",
+                  "Este cupom foi alterado em outro aparelho. Nada foi salvo. Mostramos o desconto atual; confira os valores e salve de novo.",
+                );
+              } else {
+                toast.error(
+                  atual === null
+                    ? "Este cupom não está mais disponível. Nada foi salvo."
+                    : "Não foi possível conferir o desconto atual. Nada foi salvo. Tente salvar de novo.",
+                );
+              }
+              return;
+            }
+          } else if (clientesParaSalvar !== undefined) {
+            await updateCoupon(
+              editingCoupon.id,
+              dataToSubmit,
+              clientesParaSalvar,
+            );
+          } else {
+            await updateCoupon(editingCoupon.id, dataToSubmit);
+          }
+          idSalvo = editingCoupon.id;
+        } else {
+          const criado = await addCoupon(
+            dataToSubmit as Required<Omit<Coupon, "id" | "usageCount">>,
+          );
+          idSalvo = criado?.id ?? null;
+        }
+
+        // 2º passo (frente B): a lista do exclusivo. Falha aqui NUNCA abre o
+        // cupom — exclusivo sem lista vale para ninguém — mas a tela avisa.
+        if (
+          idSalvo &&
+          !couponId &&
+          alcanceSuportado &&
+          alcance === "exclusivo"
+        ) {
+          try {
+            await definirClientesDoCupom(idSalvo, idsDosClientes);
+          } catch (erro) {
+            console.error("Erro ao gravar os clientes do cupom:", erro);
+            if (ehConsultaSemResposta(erro)) {
+              toast.error(
+                "Sem resposta da rede. Confira a lista de clientes deste cupom antes de tentar de novo.",
+              );
+              void refreshCoupons(true, false);
+            } else {
+              toast.error("O cupom foi salvo, mas a lista de clientes não.", {
+                description: semPermissaoDeAdmin(erro)
+                  ? "Ninguém consegue usar este cupom até a lista ser salva. Sua conta não tem mais permissão de administrador: entre de novo e abra o cupom para salvar a lista."
+                  : "Ninguém consegue usar este cupom até a lista ser salva. Abra o cupom e salve de novo.",
+                duration: 10000,
+              });
+            }
+          }
+        }
+
+        // Saiu da tela durante o salvar: o cupom foi salvo (o hook já avisou),
+        // mas a navegação e o aviso de "não salvo" agora são de outra tela.
+        if (!montadoRef.current) return;
+        if (onSetDirty) onSetDirty(false); // Reset dirty state before navigating
+        onNavigate("admin-coupons");
+      } catch (error) {
+        console.error("Erro ao salvar cupom:", error);
+        // Laudo 0109 (A12): o toast ficou no hook (useCoupons avisa com
+        // mensagemDeErroDoCupom, que diz o motivo real — "código já existe",
+        // por exemplo). O aviso genérico daqui empilhava por cima e escondia
+        // o motivo.
+      } finally {
+        setIsSubmitting(false);
+      }
     } finally {
-      setIsSubmitting(false);
+      salvandoRef.current = false;
     }
   };
 
@@ -1564,7 +1591,9 @@ function FormularioDoCupom({
               Voltar e ajustar
             </AlertDialogCancel>
             <AlertDialogAction
+              disabled={isOffline || isSubmitting}
               onClick={() => {
+                if (salvandoRef.current || isOffline || isSubmitting) return;
                 vencidoConfirmadoRef.current = true;
                 setConfirmarVencido(false);
                 handleSubmit();

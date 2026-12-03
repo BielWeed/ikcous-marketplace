@@ -490,6 +490,10 @@ function clienteFalso(opts: {
         if (apaga) avisos.delete(chave);
         return { data: apaga, error: null };
       }
+      // 02/12/2026 (B8-B10): o webhook anota o dinheiro sem registro. Este dublê responde como o banco
+      // responderia, para a anotação não deixar um console.error a mais nos testes que contam os logs.
+      // O que a anotação grava é provado em index_pagamento_sem_registro_test.ts.
+      if (nome === "anotar_pagamento_sem_registro") return { data: "nova", error: null };
       throw new Error(`rpc inesperada nos testes: ${nome}`);
     },
     from(tabela: string) {

@@ -9,6 +9,7 @@
 // A regra é a MESMA da tela da cliente (`get_orders_by_otp_v2`): vale a ÚLTIMA
 // linha 'cancelled' do histórico — reativado e cancelado de novo pela loja é
 // cancelamento da loja.
+import { DIAS_PARA_VENCER_PEDIDO_DE_CONTA } from "@/lib/vagas-de-visitante";
 import type { Order } from "@/types";
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
@@ -144,6 +145,42 @@ describe("ficha do pedido — cancelado sozinho pelas 72 h", () => {
       { ascending: false, nullsFirst: false },
     ]);
     expect(chamadas).toContainEqual(["limit", 1]);
+  });
+
+  // Migration 1703: o pedido "pagar na entrega/retirada" de CONTA (user_id não
+  // nulo) que a lojista não aceitou vence em 7 dias, não em 72 h; o banco grava
+  // a MESMA nota nos dois. O prazo na frase sai do dono do pedido.
+  it("pedido de CONTA cancelado sozinho: a ficha diz 7 dias, não 72 h", async () => {
+    historico.resposta = {
+      data: { created_by: null, notes: "visitante_sem_confirmacao_72h" },
+      error: null,
+    };
+    const cabecalho = await renderizar({
+      ...pedidoCancelado("ped-conta-123456"),
+      userId: "user-1",
+    });
+    expect(cabecalho).toContain(
+      "Cancelado sozinho: ninguém aceitou em 7 dias.",
+    );
+    expect(cabecalho).not.toContain("72 h");
+  });
+
+  it("pedido sem dono (user_id nulo ou ausente) continua em 72 h", async () => {
+    historico.resposta = {
+      data: { created_by: null, notes: "visitante_sem_confirmacao_72h" },
+      error: null,
+    };
+    const semDono = {
+      ...pedidoCancelado("ped-sem-dono-1"),
+      userId: null as unknown as undefined,
+    };
+    const cabecalho = await renderizar(semDono);
+    expect(cabecalho).toContain("Cancelado sozinho: ninguém aceitou em 72 h.");
+    expect(cabecalho).not.toContain("7 dias");
+  });
+
+  it("os 7 dias vêm de uma constante nomeada", () => {
+    expect(DIAS_PARA_VENCER_PEDIDO_DE_CONTA).toBe(7);
   });
 
   it("cancelado pela loja (tem autor): o aviso de sempre", async () => {

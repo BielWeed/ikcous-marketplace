@@ -161,7 +161,7 @@ async function rodar({
     ),
   };
   const inventario = montarInventario({ cadastro: cadastroDe(lojas), canais });
-  // o montarInventario já recusa a loja de teste; o frota.mjs a recusa de novo
+  // o montarInventario já recusa a loja de teste (por ref); o frota.mjs a recusa de novo
   // (defesa em profundidade): põe uma na lista à mão para medir esse ramo
   if (lojaDeTesteNoInventario)
     inventario.lojas.push({
@@ -363,13 +363,16 @@ Deno.test("A7: usa os números do politica.json mesmo desligada (tetoDeLojas 1, 
   );
 });
 
+// a loja de TESTE é a do ref da Brand Meliz (a lista fixa decide por REF, nao pelo nome)
+const REF_DE_TESTE = "htblgvlosaihdgckokld";
+
 Deno.test("A7: loja de TESTE no inventário e ref fora do inventário não contam como 'de fora' (3 de verdade + 2 que não valem = segue)", async () => {
   const { resultado: r, chamadas } = await rodar({
     foraDoEnsaio: deFora(3),
-    lojaDeTesteNoInventario: refDe(50),
+    lojaDeTesteNoInventario: REF_DE_TESTE,
     extra: [
       {
-        ref: refDe(50),
+        ref: REF_DE_TESTE,
         estado: ESTADO_DE_FORA,
         dominios: [],
         motivo: "não respondeu",
@@ -384,14 +387,14 @@ Deno.test("A7: loja de TESTE no inventário e ref fora do inventário não conta
     politica: DESLIGADA,
   });
   assertEquals(r.estado, "PRONTA");
-  assert(!chamadas.includes(refDe(50)), "a loja de teste nunca é chamada");
+  assert(!chamadas.includes(REF_DE_TESTE), "a loja de teste nunca é chamada");
   // controle: com 4 de verdade a mesma montagem para
   const quatro = await rodar({
     foraDoEnsaio: deFora(4),
-    lojaDeTesteNoInventario: refDe(50),
+    lojaDeTesteNoInventario: REF_DE_TESTE,
     extra: [
       {
-        ref: refDe(50),
+        ref: REF_DE_TESTE,
         estado: ESTADO_DE_FORA,
         dominios: [],
         motivo: "não respondeu",

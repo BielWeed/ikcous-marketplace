@@ -1,6 +1,8 @@
+import { ImagemComFallback } from "@/components/ui/custom/ImagemComFallback";
 import { StarRating } from "@/components/ui/custom/StarRating";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useStore } from "@/contexts/StoreContext";
+import { ehMarcadorDeFoto } from "@/lib/foto-do-produto";
 import {
   PRAZO_DA_CONSULTA_DO_PAINEL_MS,
   aguardarComPrazo,
@@ -331,13 +333,10 @@ export function UserProfileView({ userId, onNavigate }: UserProfileViewProps) {
   };
 
   const getProductImage = (product: ProductInfo | null) => {
-    if (!product) return "https://placehold.co/600x400?text=Sem+Imagem";
-    if (Array.isArray(product.imagem_url)) {
-      return (
-        product.imagem_url[0] || "https://placehold.co/600x400?text=Sem+Imagem"
-      );
-    }
-    return product.imagem_url || "https://placehold.co/600x400?text=Sem+Imagem";
+    const primeira = Array.isArray(product?.imagem_url)
+      ? product.imagem_url[0]
+      : product?.imagem_url;
+    return primeira && !ehMarcadorDeFoto(primeira) ? primeira : "";
   };
 
   if (loading) {
@@ -593,7 +592,7 @@ export function UserProfileView({ userId, onNavigate }: UserProfileViewProps) {
                             }}
                             className="flex cursor-pointer items-center gap-2.5 rounded-2xl border border-zinc-200/30 bg-zinc-50/60 p-2 transition-colors duration-200 hover:bg-zinc-50 focus:outline-none focus:ring-1 focus:ring-zinc-900 active:scale-[0.99]"
                           >
-                            <img
+                            <ImagemComFallback
                               src={getProductImage(rev.product)}
                               alt={rev.product.nome}
                               className="size-10 rounded-xl border border-zinc-200/50 bg-white object-cover"
@@ -708,7 +707,7 @@ export function UserProfileView({ userId, onNavigate }: UserProfileViewProps) {
                             }}
                             className="flex cursor-pointer items-center gap-2.5 rounded-2xl border border-zinc-200/30 bg-zinc-50/60 p-2 transition-colors duration-200 hover:bg-zinc-50 focus:outline-none focus:ring-1 focus:ring-zinc-900 active:scale-[0.99]"
                           >
-                            <img
+                            <ImagemComFallback
                               src={getProductImage(q.product)}
                               alt={q.product.nome}
                               className="size-10 rounded-xl border border-zinc-200/50 bg-white object-cover"
