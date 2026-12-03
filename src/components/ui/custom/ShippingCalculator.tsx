@@ -476,7 +476,7 @@ export function ShippingCalculator({
   const mensagemSemEntrega = temWhatsappDaLoja
     ? "Esta loja ainda não entrega neste CEP pelo site. Combine com a loja."
     : "Esta loja ainda não entrega neste CEP. Confira se o CEP está certo.";
-  const isOffline = useOnlineStatus();
+  const isOffline = useOnlineStatus({ passivo: true });
   // Contexto da loja da cotação (cache v2). Fora do StoreProvider (peça
   // montada sozinha) vale o contexto "sem config" — estável, o cache segue
   // servindo.

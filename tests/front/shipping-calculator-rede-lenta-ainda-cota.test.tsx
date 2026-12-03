@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 //
-// No 3G lento a sonda de rede estourava o prazo, declarava "sem conexão" e a
-// calculadora lançava "Sem conexão com a internet." ANTES de chamar a função
-// `calculate-shipping` — que talvez respondesse em 5-6 s. Sem frete a cliente
-// não fecha o pedido. Aqui o hook `useOnlineStatus` é o de VERDADE (sem
-// dublê): o que se prova é o conjunto sonda + calculadora.
-//   - rede LENTA (sonda estourou o prazo): a cotação sai e o frete aparece;
-//   - sem rede de verdade (a requisição rejeita): "Sem conexão", sem chamar a
-//     função — o comportamento de sempre.
+// No 3G lento a calculadora não pode declarar "sem conexão" nem travar o
+// pedido antes de tentar chamar `calculate-shipping`. Com o modo passivo na
+// vitrine (`useOnlineStatus({ passivo: true })`), a calculadora não dispara
+// sonda periódica em `/rest/v1/banners` — reage apenas ao estado offline real
+// do navegador (`navigator.onLine === false` / evento `offline`):
+//   - rede LENTA (sem queda do navegador): a cotação sai, o frete aparece e 0
+//     sondas periódicas são disparadas;
+//   - sem rede de verdade (`navigator.onLine = false` + evento `offline`):
+//     "Sem conexão", sem chamar a função.
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -125,8 +126,9 @@ describe("ShippingCalculator — rede lenta ainda cota o frete", () => {
     });
   }
 
-  it("a sonda estourou o prazo nas duas tentativas: a cotação AINDA sai e o frete aparece", async () => {
-    vi.stubGlobal("fetch", fetchPendenteAteAbortar());
+  it("em modo passivo na vitrine, não dispara sonda periódica e a cotação AINDA sai normalmente", async () => {
+    const fetchMock = fetchPendenteAteAbortar();
+    vi.stubGlobal("fetch", fetchMock);
     invoke.mockResolvedValue({
       data: {
         options: [
@@ -136,36 +138,37 @@ describe("ShippingCalculator — rede lenta ainda cota o frete", () => {
       error: null,
     });
 
-    // A tela já está aberta e a sonda já declarou a rede lenta quando a
-    // cliente informa o endereço de entrega.
+    // A tela já está aberta por 15s+ sem disparar sonda periódica em `banners`.
     await renderizar("");
-    await avancar(3500 + 1500 + 3500);
+    await avancar(3500 + 1500 + 3500 + 15_000);
+    expect(fetchMock).not.toHaveBeenCalled();
     expect(invoke).not.toHaveBeenCalled();
 
     await renderizar("69000000");
     await avancar(0);
 
+    expect(fetchMock).not.toHaveBeenCalled();
     expect(invoke).toHaveBeenCalledTimes(1);
     expect(hospedeiro.textContent).not.toContain("Sem conexão");
     expect(hospedeiro.textContent).toContain("PAC");
     expect(status.at(-1)).toBe("pronto");
   });
 
-  it("controle: a requisição da sonda rejeita por erro de rede — 'Sem conexão' e a função nem é chamada", async () => {
-    // O erro lançado é o comportamento sob prova; só silencia o ruído do log.
-    vi.spyOn(console, "error").mockImplementation(() => {});
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockRejectedValue(new TypeError("Failed to fetch")),
-    );
+  it("controle: offline real do navegador (navigator.onLine = false + evento offline) — 'Sem conexão' e a função nem é chamada", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
 
     await renderizar("");
-    await avancar(1500);
+    vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(false);
+    await act(async () => {
+      window.dispatchEvent(new Event("offline"));
+    });
 
     await renderizar("69000000");
     await avancar(0);
 
     expect(hospedeiro.textContent).toContain("Sem conexão com a internet.");
     expect(invoke).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });
