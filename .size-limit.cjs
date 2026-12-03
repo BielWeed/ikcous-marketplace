@@ -483,7 +483,11 @@ module.exports = [
     // feita sem internet, categoria apagada em outro aparelho, avisos do painel). Sem teto novo, todo PR
     // abre vermelho em "Build e tamanho" sem ter mexido no painel. 2 kB: cobre o ruido maquina/CI e os
     // PRs de painel ja aprovados e na fila. Nenhum codigo cortado. Regra do dono: o teto sobe.
-    limit: "640 kB",
+    // 02/12/2026 (trem 6): 640 -> 641 kB. O build local (fixture) mediu 640,1 kB (103 B acima de 640 kB)
+    // pelas travas reais de concorrencia, rollback e fail-closed em 12 arquivos do painel nas pecas 1, 5
+    // e 6 (hooks de fornecedores/cupons/banners/analytics, push, frete, devolucao e horario). Vitrine
+    // segue em 722 kB (medida 721,32 kB). Proximo 1 kB. Nenhum codigo cortado. Regra do dono: o teto sobe.
+    limit: "641 kB",
     webpack: false,
   },
   { path: `${output}/assets/*.css`, limit: "100 kB", webpack: false },
