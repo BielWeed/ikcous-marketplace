@@ -17,6 +17,7 @@ import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Order } from "@/types";
+import { ArmazenamentoComCota } from "./helpers/armazenamento-com-cota";
 
 type ConsultaPendente = {
   usuario: string | null;
@@ -290,6 +291,7 @@ function SondaUseOrders() {
 describe("useOrders — paginação do cliente, preservação no refresh e teto de localStorage", () => {
   let raiz: Root;
   let hospedeiro: HTMLDivElement;
+  let armazem: ArmazenamentoComCota;
   let seqUsuario = 0;
 
   async function montar() {
@@ -305,7 +307,13 @@ describe("useOrders — paginação do cliente, preservação no refresh e teto 
     rede.consultas.length = 0;
     rede.eventos.clear();
     exposto.clear();
-    localStorage.clear();
+    // Dublê isolado de localStorage por teste: no Node 24 (CI Linux) o global
+    // é o `Storage` Proxy do jsdom, em que `vi.spyOn(localStorage, "setItem")`
+    // grava uma chave `"setItem"` em vez de interceptar o método; no Node 25 o
+    // setup instala um objeto de reserva que não herda de `Storage.prototype`.
+    // Stubar `ArmazenamentoComCota` garante comportamento idêntico nos dois.
+    armazem = new ArmazenamentoComCota(Number.POSITIVE_INFINITY);
+    vi.stubGlobal("localStorage", armazem);
     hospedeiro = document.createElement("div");
     document.body.appendChild(hospedeiro);
     raiz = createRoot(hospedeiro);
@@ -319,8 +327,11 @@ describe("useOrders — paginação do cliente, preservação no refresh e teto 
     });
     hospedeiro.remove();
     vi.useRealTimers();
+    // Sem `localStorage.clear()` após desfazer stubs (no Node 25 o global volta
+    // ao experimental quebrado até o próximo `beforeEach`). Cada teste nasce
+    // com uma instância limpa de `ArmazenamentoComCota`.
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
-    localStorage.clear();
   });
 
   it("consulta inicial aplica .range(0, 50), fatia 51 linhas para 50 e expõe temMaisPedidosDoCliente = true (limite exato 50 -> false)", async () => {
@@ -367,7 +378,7 @@ describe("useOrders — paginação do cliente, preservação no refresh e teto 
 
   it("carregarMaisPedidosDoCliente carrega página 2 com .range(50, 100), deduplica clique duplo e fronteira repetida e não grava localStorage", async () => {
     await montar();
-    const setItemSpy = vi.spyOn(localStorage, "setItem");
+    const setItemSpy = vi.spyOn(armazem, "setItem");
 
     let p1!: Promise<Order[]>;
     await act(async () => {
@@ -379,6 +390,15 @@ describe("useOrders — paginação do cliente, preservação no refresh e teto 
     });
     expect(hook().temMaisPedidosDoCliente).toBe(true);
     expect(setItemSpy).toHaveBeenCalledTimes(1);
+    expect(setItemSpy).toHaveBeenCalledWith(
+      `ikcous_orders_cache_${conta.atual}`,
+      expect.any(String),
+    );
+    const cacheAposPagina1 = armazem.getItem(
+      `ikcous_orders_cache_${conta.atual}`,
+    );
+    expect(cacheAposPagina1).toBeTruthy();
+    expect(JSON.parse(cacheAposPagina1 as string)).toHaveLength(50);
 
     // Clique duplo concorrente: apenas 1 consulta deve sair.
     let p2a!: Promise<Order[]>;
