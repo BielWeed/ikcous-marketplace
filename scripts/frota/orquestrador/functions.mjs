@@ -47,8 +47,10 @@
  */
 
 import {
-  arquivosEsperados,
+  DOWNLOADS_EM_PARALELO_POR_LOJA,
+  arquivosEsperadosNoSha,
   classificarFuncao,
+  mapearEmParalelo,
   verifyJwtDoConfig,
 } from "../publicar-release.mjs";
 import { REPO_DA_FROTA } from "./esperar.mjs";
@@ -113,8 +115,15 @@ export function functionsDaRelease({
   const mudam = [];
   for (const nome of funcoesDoSha) {
     const motivos = [];
-    const doSha = arquivosEsperados(nome, (c) => ler(sha, c));
-    const doAnterior = arquivosEsperados(nome, (c) => ler(shaAnterior, c));
+    const doSha = arquivosEsperadosNoSha(lerArquivoNoSha, sha, nome, {
+      onde: "functionsDaRelease",
+    });
+    const doAnterior = arquivosEsperadosNoSha(
+      lerArquivoNoSha,
+      shaAnterior,
+      nome,
+      { onde: "functionsDaRelease" },
+    );
     // o pacote do SHA anterior no papel do "baixado do ar" (só o que existe)
     const publicado = new Map(
       [...doAnterior].filter(([, conteudo]) => conteudo !== null),
@@ -219,18 +228,6 @@ export function functionsForaDoCanal({ canal, release }) {
 const MAXIMO_DO_TRECHO = 300;
 const trecho = (e) => String(e?.message ?? e).slice(0, MAXIMO_DO_TRECHO);
 
-/** O leitor do portão, exigido síncrono e de texto (arquivosEsperados o usa assim). */
-function leitorDoSha(lerArquivoNoSha, sha, onde) {
-  return (c) => {
-    const v = lerArquivoNoSha(sha, c);
-    if (v !== null && typeof v !== "string")
-      throw new Error(
-        `${onde}: lerArquivoNoSha devolveu ${typeof v} para ${c} (precisa ser texto ou null, na hora)`,
-      );
-    return v;
-  };
-}
-
 /**
  * O código de `nome` no ar é o do SHA? O download do portão (deps.baixarFuncao)
  * contra o pacote do SHA, pelo critério do portão SEM base (classificarFuncao
@@ -251,10 +248,9 @@ async function codigoNoAr({ ref, nome, sha, deps }) {
   } catch (e) {
     return { estado: "NAO_LIDA", detalhe: `o download falhou: ${trecho(e)}` };
   }
-  const esperados = arquivosEsperados(
-    nome,
-    leitorDoSha(deps.lerArquivoNoSha, sha, "codigoNoAr"),
-  );
+  const esperados = arquivosEsperadosNoSha(deps.lerArquivoNoSha, sha, nome, {
+    onde: "codigoNoAr",
+  });
   const c = classificarFuncao(baixados, esperados, null);
   return c.estado === "EM_DIA"
     ? { estado: "EM_DIA", detalhe: "" }
@@ -265,10 +261,12 @@ async function codigoNoAr({ ref, nome, sha, deps }) {
  * O que a LOJA tem no ar de cada uma das `nomes`, contra o SHA da release: o
  * "anterior" de cada loja é o que ela tem publicado, não o SHA anterior da
  * frota (a loja que parou numa release não recebeu as functions dela). Uma
- * leitura da lista e um download por function (o mesmo custo do ensaio do
- * portão). → { lida: false, erro } (a lista não se leu: não dá para saber) ou
- * { lida: true, porNome: Map nome → { estado, detalhe } }, estado EM_DIA,
- * AUSENTE, VERIFY_JWT, CODIGO ou NAO_LIDA (o download falhou).
+ * leitura da lista e um download por function (até
+ * `DOWNLOADS_EM_PARALELO_POR_LOJA` em paralelo por loja, sempre devolvendo
+ * `porNome` na ordem exata de `nomes`). → { lida: false, erro } (a lista não
+ * se leu: não dá para saber) ou { lida: true, porNome: Map nome → { estado,
+ * detalhe } }, estado EM_DIA, AUSENTE, VERIFY_JWT, CODIGO ou NAO_LIDA (o
+ * download falhou).
  */
 export async function functionsNoAr({ ref, nomes, sha, verifyJwt, deps }) {
   let lista;
@@ -279,20 +277,31 @@ export async function functionsNoAr({ ref, nomes, sha, verifyJwt, deps }) {
   } catch (e) {
     return { lida: false, erro: trecho(e) };
   }
-  const porNome = new Map();
-  for (const nome of nomes) {
-    const viva = lista.find((f) => f?.slug === nome);
-    const esperado = verifyJwtDe(verifyJwt, nome);
-    if (!viva)
-      porNome.set(nome, { estado: "AUSENTE", detalhe: "não está no ar" });
-    else if (viva.verify_jwt !== esperado)
-      porNome.set(nome, {
-        estado: "VERIFY_JWT",
-        detalhe: `verify_jwt ${viva.verify_jwt} no ar, ${esperado} no config.toml`,
-      });
-    else porNome.set(nome, await codigoNoAr({ ref, nome, sha, deps }));
+  const porSlug = new Map();
+  for (const f of lista) {
+    if (f && typeof f.slug === "string" && !porSlug.has(f.slug))
+      porSlug.set(f.slug, f);
   }
-  return { lida: true, porNome };
+  const entradas = await mapearEmParalelo(
+    nomes,
+    DOWNLOADS_EM_PARALELO_POR_LOJA,
+    async (nome) => {
+      const viva = porSlug.get(nome);
+      const esperado = verifyJwtDe(verifyJwt, nome);
+      if (!viva)
+        return [nome, { estado: "AUSENTE", detalhe: "não está no ar" }];
+      if (viva.verify_jwt !== esperado)
+        return [
+          nome,
+          {
+            estado: "VERIFY_JWT",
+            detalhe: `verify_jwt ${viva.verify_jwt} no ar, ${esperado} no config.toml`,
+          },
+        ];
+      return [nome, await codigoNoAr({ ref, nome, sha, deps })];
+    },
+  );
+  return { lida: true, porNome: new Map(entradas) };
 }
 
 /**
