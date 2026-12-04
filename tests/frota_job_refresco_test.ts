@@ -36,6 +36,9 @@ import { dependenciasDoJob } from "../scripts/frota/orquestrador/job/deps-do-job
 import { PRAZO_DE_FIM_MS } from "../scripts/frota/orquestrador/job/janela.mjs";
 import {
   COMECO_MAXIMO_DO_REFRESCO_MS,
+  CONCORRENCIA_LEITURA_REFRESCO,
+  EM_VOO_MAXIMO,
+  EM_VOO_PADRAO,
   IDADE_MAXIMA_DA_FICHA_MS,
   MOTIVO_REFRESCO_NAO_ALCANCOU,
   MOTIVO_REFRESCO_NEGATIVO,
@@ -1245,7 +1248,10 @@ Deno.test("uso errado lança ANTES de qualquer leitura ou disparo", async () => 
     ["sem ritmo", (o) => ({ ...o, ritmo: null })],
     ["inicioMs torto", (o) => ({ ...o, inicioMs: "ontem" })],
     ["emVoo 0", (o) => ({ ...o, emVoo: 0 })],
-    ["emVoo 11", (o) => ({ ...o, emVoo: 11 })],
+    ["emVoo negativo", (o) => ({ ...o, emVoo: -1 })],
+    ["emVoo não inteiro", (o) => ({ ...o, emVoo: 2.5 })],
+    ["emVoo NaN", (o) => ({ ...o, emVoo: Number.NaN })],
+    ["emVoo acima do máximo", (o) => ({ ...o, emVoo: EM_VOO_MAXIMO + 1 })],
     ["idade máxima zero", (o) => ({ ...o, idadeMaximaMs: 0 })],
     ["começo depois do fim", (o) => ({ ...o, comecoMaximoMs: 400 * MIN })],
     [
@@ -1271,6 +1277,275 @@ Deno.test("uso errado lança ANTES de qualquer leitura ou disparo", async () => 
     assertEquals(m.posts, [], nome);
     assertEquals(m.leiturasDoLedger.length, antes, nome);
   }
+});
+
+// ------------------------------------------- escala 300: concorrência
+
+/** Mede quantos conferires da Fase 2 ficam simultaneamente em voo (POST → completed). */
+function medirEmVooFase2(m) {
+  const ativos = new Set();
+  let max = 0;
+  return {
+    ativos,
+    maxEmVoo: () => max,
+    transporte: {
+      api: async (req) => {
+        const r = await m.api(req);
+        if (
+          req.metodo === "POST" &&
+          r?.status === 200 &&
+          Number.isSafeInteger(r?.corpo?.workflow_run_id)
+        ) {
+          ativos.add(r.corpo.workflow_run_id);
+          if (ativos.size > max) max = ativos.size;
+        }
+        return r;
+      },
+      lerRun: async (id) => {
+        const r = await m.lerRun(id);
+        if (r?.status === "completed") ativos.delete(id);
+        return r;
+      },
+    },
+  };
+}
+
+Deno.test("escala 300: constantes de concorrência (leitura 16, emVoo padrão 10, teto 20), marcos intactos e borda de emVoo 20/21", async () => {
+  assertEquals(CONCORRENCIA_LEITURA_REFRESCO, 16);
+  assertEquals(EM_VOO_PADRAO, 10);
+  assertEquals(EM_VOO_MAXIMO, 20);
+  assertEquals(IDADE_MAXIMA_DA_FICHA_MS, 3 * HORA);
+  assertEquals(COMECO_MAXIMO_DO_REFRESCO_MS, 300 * MIN);
+  assertEquals(PRAZO_DE_FIM_MS, 315 * MIN);
+
+  // borda aceita: emVoo === 20
+  const ok20 = mundo();
+  const r20 = await rodar(ok20, { emVoo: 20 });
+  assertEquals(r20.codigo, 0);
+  assertEquals(estadosDe(r20), ["PRONTA"]);
+  assertEquals(ok20.posts.length, 1);
+
+  // borda recusada: emVoo === 21 (antes de qualquer leitura ou disparo)
+  const ruim21 = mundo();
+  await assertRejects(
+    () => rodar(ruim21, { emVoo: 21 }),
+    Error,
+    "emVoo precisa ser um inteiro de 1 a 20",
+  );
+  assertEquals(ruim21.leiturasDoLedger, []);
+  assertEquals(ruim21.posts, []);
+});
+
+Deno.test("escala 300: Fases 1 e 3 atingem concorrência > 8 e <= 16 sem pular lojas recentes, preservando ordem determinística e rebaixamento fail-closed", async () => {
+  const total = 24;
+  const m = mundo({
+    n: total,
+    // 0..19 vencidas (4 h); 20..23 recentes (1 h)
+    idade: (i) => (i < 20 ? 4 * HORA : 1 * HORA),
+    // loja 2 (vencida) diverge na Fase 3; loja 5 falha leitura na Fase 1;
+    // loja 22 (recente!) perdeu versão no ledger -> Fase 1 nunca pula loja recente
+    bancoMudou: (i) => (i === 2 ? [LOTES[0].a] : []),
+    migrationListFalha: (ref) => ref === letra(5),
+    ledgerSem: (i) => (i === 22 ? LOTES[0].versao : null),
+  });
+
+  const indicePorRef = new Map(m.lojas.map((l, i) => [l.ref, i]));
+  let fase1Ativos = 0;
+  let fase1Max = 0;
+  const fase1Refs = [];
+  let fase3Ativos = 0;
+  let fase3Max = 0;
+  const fase3Refs = [];
+  const originalMigrationList = m.depsDoJob.migrationList;
+  m.depsDoJob.migrationList = async (ref) => {
+    const ehFase3 = m.posts.length > 0;
+    if (ehFase3) {
+      fase3Ativos += 1;
+      if (fase3Ativos > fase3Max) fase3Max = fase3Ativos;
+      fase3Refs.push(ref);
+    } else {
+      fase1Ativos += 1;
+      if (fase1Ativos > fase1Max) fase1Max = fase1Ativos;
+      fase1Refs.push(ref);
+    }
+    // lojas de índice menor esperam mais ticks para terminar FORA DE ORDEM
+    const ticks = total - indicePorRef.get(ref) + 2;
+    for (let k = 0; k < ticks; k++) await Promise.resolve();
+    try {
+      return await originalMigrationList(ref);
+    } finally {
+      if (ehFase3) fase3Ativos -= 1;
+      else fase1Ativos -= 1;
+    }
+  };
+
+  const r = await rodar(m);
+
+  // concorrência real > 8 e <= 16 nas duas fases de leitura
+  assert(
+    fase1Max > 8 && fase1Max <= CONCORRENCIA_LEITURA_REFRESCO,
+    `Fase 1 devia atingir > 8 e <= 16 leituras em paralelo (atingiu ${fase1Max})`,
+  );
+  assertEquals(fase1Max, 16);
+  assert(
+    fase3Max > 8 && fase3Max <= CONCORRENCIA_LEITURA_REFRESCO,
+    `Fase 3 devia atingir > 8 e <= 16 leituras em paralelo (atingiu ${fase3Max})`,
+  );
+  assertEquals(fase3Max, 16);
+
+  // Fase 1 leu TODAS as 24 lojas PRONTA (inclusive as 4 recentes 20..23)
+  assertEquals(new Set(fase1Refs).size, 24);
+  for (let i = 20; i < 24; i++) {
+    assert(fase1Refs.includes(letra(i)), `Fase 1 pulou loja recente ${i}`);
+  }
+  // Fase 3 releu exatamente as 19 vencidas legíveis (0..19 exceto 5)
+  assertEquals(new Set(fase3Refs).size, 19);
+
+  // ordem determinística preservada em todas as saídas apesar do término fora de ordem
+  assertEquals(
+    r.lojas.map((l) => l.ref),
+    m.lojas.map((l) => l.ref),
+  );
+  assertEquals(r.frescas, [letra(20), letra(21), letra(23)]);
+  assertEquals(
+    r.rebaixadas.map((x) => x.ref),
+    [letra(2), letra(5), letra(22)],
+  );
+  assertEquals(
+    r.rebaixadas.map((x) => x.motivo),
+    [
+      MOTIVO_REFRESCO_NEGATIVO,
+      MOTIVO_REFRESCO_NEGATIVO,
+      MOTIVO_REFRESCO_NEGATIVO,
+    ],
+  );
+  const esperadasRefrescadas = Array.from({ length: 20 }, (_, i) => i)
+    .filter((i) => i !== 2 && i !== 5)
+    .map((i) => letra(i));
+  assertEquals(
+    r.refrescadas.map((x) => x.ref),
+    esperadasRefrescadas,
+  );
+  const esperadosProjetos = Array.from({ length: 20 }, (_, i) => i)
+    .filter((i) => i !== 5)
+    .map((i) => `loja-${i}`);
+  assertEquals(
+    r.disparos.map((d) => d.projeto),
+    esperadosProjetos,
+  );
+  assertEquals(r.naoAlcancadas, []);
+  assertEquals(r.codigo, 1);
+  assertEquals(r.estado, "FROTA_DIVIDIDA");
+  const resumo = r.linhasDoResumo.join("\n");
+  assertStringIncludes(resumo, letra(2));
+  assertStringIncludes(resumo, letra(5));
+  assertStringIncludes(resumo, letra(22));
+  assert(!resumo.includes(letra(0)));
+  assert(!resumo.includes(letra(20)));
+});
+
+Deno.test("escala 300: Fase 2 sem emVoo explícito usa padrão 10 e com { emVoo: 1 } mantém estritamente maxEmVoo === 1", async () => {
+  // sem emVoo explícito -> padrão 10
+  const mPadrao = mundo({ n: 24 });
+  const medidorPadrao = medirEmVooFase2(mPadrao);
+  const rPadrao = await rodar(mPadrao, {
+    transporte: medidorPadrao.transporte,
+  });
+  assertEquals(medidorPadrao.maxEmVoo(), 10);
+  assertEquals(medidorPadrao.maxEmVoo(), EM_VOO_PADRAO);
+  assertEquals(medidorPadrao.ativos.size, 0);
+  assertEquals(rPadrao.codigo, 0);
+  assertEquals(rPadrao.estado, "PRONTA");
+  assertEquals(rPadrao.disparos.length, 24);
+  assertEquals(rPadrao.refrescadas.length, 24);
+
+  // { emVoo: 1 } explícito -> estritamente serializado
+  const mUm = mundo({ n: 6 });
+  const medidorUm = medirEmVooFase2(mUm);
+  const rUm = await rodar(mUm, {
+    emVoo: 1,
+    transporte: medidorUm.transporte,
+  });
+  assertEquals(medidorUm.maxEmVoo(), 1);
+  assertEquals(medidorUm.ativos.size, 0);
+  assertEquals(rUm.codigo, 0);
+  assertEquals(rUm.estado, "PRONTA");
+  assertEquals(rUm.disparos.length, 6);
+  assertEquals(rUm.refrescadas.length, 6);
+});
+
+Deno.test("escala 300: Fase 2 com { emVoo: 20 } atinge 20 em voo e respeita o corte de prazo aos 300 min", async () => {
+  // caminho normal com 24 lojas vencidas -> atinge exatamente 20 em voo
+  const m20 = mundo({ n: 24 });
+  const medidor20 = medirEmVooFase2(m20);
+  const r20 = await rodar(m20, {
+    emVoo: 20,
+    transporte: medidor20.transporte,
+  });
+  assertEquals(medidor20.maxEmVoo(), 20);
+  assertEquals(medidor20.maxEmVoo(), EM_VOO_MAXIMO);
+  assertEquals(medidor20.ativos.size, 0);
+  assertEquals(r20.codigo, 0);
+  assertEquals(r20.estado, "PRONTA");
+  assertEquals(r20.disparos.length, 24);
+  assertEquals(
+    r20.refrescadas.map((x) => x.ref),
+    m20.lojas.map((l) => l.ref),
+  );
+
+  // corte de prazo aos 300 min: onda de 20 sai aos 298 min, relógio cruza 300 min,
+  // e as 4 restantes não são disparadas (REFRESCO_NAO_ALCANCOU)
+  const mPrazo = mundo({ n: 24, inicioApos: 298 * MIN, duracaoMs: 3 * MIN });
+  const medidorPrazo = medirEmVooFase2(mPrazo);
+  const rPrazo = await rodar(mPrazo, {
+    emVoo: 20,
+    transporte: medidorPrazo.transporte,
+  });
+  assertEquals(medidorPrazo.maxEmVoo(), 20);
+  assertEquals(mPrazo.posts.length, 20);
+  assertEquals(rPrazo.refrescadas.length, 20);
+  assertEquals(
+    rPrazo.naoAlcancadas.map((x) => x.ref),
+    [letra(20), letra(21), letra(22), letra(23)],
+  );
+  assertEquals(rPrazo.rebaixadas, []);
+  assertEquals(rPrazo.fechadoPor.motivo, "COMECO_DO_REFRESCO");
+  assertEquals(rPrazo.codigo, 1);
+  assertEquals(rPrazo.estado, "FROTA_DIVIDIDA");
+});
+
+Deno.test("escala 300: Fase 2 com { emVoo: 20 } respeita fechamento por cota (HTTP 429) no meio da onda", async () => {
+  const mCota = mundo({
+    n: 24,
+    aoPostar: (_wf, _corpo, numPost) => {
+      if (numPost === 12) {
+        mCota.orcamentoFechado = {
+          motivo: "ORCAMENTO_DA_API",
+          cota: true,
+          detalhe: "o GitHub recusou por limite de requisições (HTTP 429)",
+        };
+        return resp(
+          429,
+          { message: "You have exceeded a secondary rate limit" },
+          new Map([["retry-after", "3600"]]),
+        );
+      }
+      return null;
+    },
+  });
+  const medidorCota = medirEmVooFase2(mCota);
+  const rCota = await rodar(mCota, {
+    emVoo: 20,
+    transporte: medidorCota.transporte,
+  });
+  assertEquals(mCota.posts.length, 12);
+  assertEquals(medidorCota.maxEmVoo(), 11);
+  assertEquals(rCota.fechadoPor.motivo, "ORCAMENTO_DA_API");
+  assertEquals(rCota.rebaixadas, []);
+  assertEquals(rCota.refrescadas.length, 11);
+  assertEquals(rCota.naoAlcancadas.length, 13);
+  assertEquals(rCota.codigo, 1);
+  assertEquals(rCota.estado, "FROTA_DIVIDIDA");
 });
 
 // ------------------------------------------- integração: as deps de verdade
