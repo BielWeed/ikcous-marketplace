@@ -51,8 +51,13 @@ describe("Favoritos e pedidos no computador", () => {
     // 27/11/2026 (3): o carrinho vazio ganha o aviso do pedido aguardando
     // pagamento ("mx-4 mt-4 min-[380px]:mx-5 md:mx-auto md:w-full
     // md:max-w-md"); nenhuma classe existente mudou.
+    // 03/12/2026 (Trem 20, T53-E): a aba Meus Pedidos ganha o bloco de
+    // paginação "Carregar mais pedidos" (3 literais novos: contêiner
+    // "mt-4 flex flex-col items-center gap-2", alerta de erro recuperável e
+    // botão "min-h-11 rounded-2xl ..."); 116 → 119 literais, nenhuma classe
+    // existente mudou (sem esses 3 literais o hash volta para ad9e500d…).
     expect(classes(arquivos.carrinho)).toBe(
-      "ad9e500d8b280cd116471c8dba8be7c1cbd3c33dc8edf54c581e3817c2039e24",
+      "fd558b01f622386767db810a027be171ac2ee2220505f33703a45d905c61f307",
     );
     // 27/11/2026: conta sem pedidos ganha o botão "Consultar pedido feito sem
     // conta" ("mt-3 block" e o botão de texto sublinhado); nenhuma classe

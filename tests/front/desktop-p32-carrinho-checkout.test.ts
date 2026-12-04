@@ -155,7 +155,11 @@ describe("P32: alinhamento e resumo alcançável no computador", () => {
         // existia mudou — só esse literal entrou.
         // 28/11/2026 (1.5.246): entrou só o cartão do pedido aguardando pagamento
         // no carrinho vazio; nenhuma classe antiga mudou.
-        "ad9e500d8b280cd116471c8dba8be7c1cbd3c33dc8edf54c581e3817c2039e24",
+        // 03/12/2026 (Trem 20, T53-E): entrou só o bloco "Carregar mais pedidos"
+        // na aba Meus Pedidos (3 literais novos: contêiner, erro recuperável e
+        // botão); 116 → 119 literais, nenhuma classe antiga mudou (a mesma regra
+        // aplicada sem esses 3 literais devolve ad9e500d…).
+        "fd558b01f622386767db810a027be171ac2ee2220505f33703a45d905c61f307",
       ],
       [
         caminhos.checkout,

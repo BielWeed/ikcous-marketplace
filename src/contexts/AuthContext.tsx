@@ -160,6 +160,15 @@ function enderecoEhDoPainel(caminho: string): boolean {
 // exceção segue exatamente o caminho que já tinha.
 const PRAZO_DA_AUTENTICACAO_MS = 15_000;
 
+// PRAZO DE LEITURA DO PERFIL E VERIFICAÇÃO DA CONTA NO BOOT (T53-05):
+// `getSession`/`get_my_complete_profile` em `fetchProfile()` e `getUser()` na
+// verificação em segundo plano do boot (normal e sessão tardia). Rede
+// "pendurada" (socket half-open) travava chamadores de `fetchProfile()` e
+// prendia `isVerifying`/`isFirstMount` em `true`. 15 s: generoso para rede
+// lenta; estouro em `getUser()` cai no `catch` preservando CONTA-02 (nunca
+// desloga por lentidão ou falha de rede) e libera as travas no `finally`.
+const PRAZO_LEITURA_PERFIL_E_CONTA_MS = 15_000;
+
 const MENSAGEM_LOGIN_SEM_RESPOSTA =
   "A conexão está lenta e a entrada não foi confirmada. Tente de novo em instantes.";
 const MENSAGEM_CADASTRO_SEM_RESPOSTA =
@@ -937,7 +946,14 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       let currentUser = passedUser;
       if (!currentUser) {
         const contaAntesDaLeitura = activeUserIdRef.current;
-        const { data, error } = await supabase.auth.getSession();
+        const { data, error } = await aguardarComPrazo(
+          supabase.auth.getSession(),
+          PRAZO_LEITURA_PERFIL_E_CONTA_MS,
+          () =>
+            erroDeConsultaSemResposta(
+              "Leitura da sessão no perfil sem resposta no prazo.",
+            ),
+        );
         if (error) throw error;
         currentUser = data.session?.user;
         if (!currentUser && activeUserIdRef.current === contaAntesDaLeitura) {
@@ -949,7 +965,12 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       }
 
       const consulta = ++consultaDoPerfilRef.current;
-      const { data, error } = await supabase.rpc("get_my_complete_profile");
+      const { data, error } = await aguardarComPrazo(
+        Promise.resolve(supabase.rpc("get_my_complete_profile")),
+        PRAZO_LEITURA_PERFIL_E_CONTA_MS,
+        () =>
+          erroDeConsultaSemResposta("Leitura do perfil sem resposta no prazo."),
+      );
       // A resposta pertence à conta que iniciou a leitura, mesmo chegando após a troca.
       if (activeUserIdRef.current !== currentUser.id) return false;
       if (error) {
@@ -1089,7 +1110,14 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
                   const {
                     data: { user: verifiedUser },
                     error: verifyError,
-                  } = await supabase.auth.getUser();
+                  } = await aguardarComPrazo(
+                    supabase.auth.getUser(),
+                    PRAZO_LEITURA_PERFIL_E_CONTA_MS,
+                    () =>
+                      erroDeConsultaSemResposta(
+                        "Verificação da sessão tardia sem resposta no prazo.",
+                      ),
+                  );
 
                   const sessaoSegueAtiva =
                     activeUserIdRef.current === sessaoTardia.user.id;
@@ -1153,6 +1181,12 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
                     await encerrarSessaoLocalDoBoot(sessaoTardia.user.id);
                   }
                 } catch (err) {
+                  if (ehConsultaSemResposta(err)) {
+                    console.warn(
+                      "[Auth] Late session verification timed out. Keeping cached session.",
+                    );
+                    return;
+                  }
                   console.error("[Auth] Late session verify exception:", err);
                 }
               })();
@@ -1181,7 +1215,14 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
               const {
                 data: { user: verifiedUser },
                 error: verifyError,
-              } = await supabase.auth.getUser();
+              } = await aguardarComPrazo(
+                supabase.auth.getUser(),
+                PRAZO_LEITURA_PERFIL_E_CONTA_MS,
+                () =>
+                  erroDeConsultaSemResposta(
+                    "Verificação da sessão no boot sem resposta no prazo.",
+                  ),
+              );
 
               // A resposta é da conta que abriu o boot (`initSes`). Se a
               // pessoa saiu ou entrou em outra conta enquanto ela vinha, é
@@ -1273,6 +1314,12 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
                 await encerrarSessaoLocalDoBoot(initSes.user.id);
               }
             } catch (err) {
+              if (ehConsultaSemResposta(err)) {
+                console.warn(
+                  "[Auth] Session verification timed out. Keeping cached session.",
+                );
+                return;
+              }
               console.error("[Auth] Background verify exception:", err);
             } finally {
               isVerifying.current = false;

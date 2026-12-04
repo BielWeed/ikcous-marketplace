@@ -184,8 +184,12 @@ vi.mock("@/lib/supabase", () => ({
 
 import { useQuestions } from "@/hooks/useQuestions";
 import { useReviews } from "@/hooks/useReviews";
-import { esquecerAvaliacoesGuardadas } from "@/lib/cache-de-avaliacoes";
+import {
+  esquecerAvaliacoesGuardadas,
+  updateReviewsCache,
+} from "@/lib/cache-de-avaliacoes";
 import { criarThrottleLeadingTrailing } from "@/lib/throttle-realtime";
+import type { Review } from "@/types";
 
 // @ts-expect-error flag interna do React, sem tipo público.
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -675,18 +679,6 @@ describe("Lote C — teto LRU (50) em resumoDoBancoPorProduto (useReviews)", () 
     // em memória (`resumoDoBancoPorProduto`) no momento síncrono do SWR.
     h.travarListaNaRede = true;
 
-    const descartadosComResumo: string[] = [];
-    for (let i = 2; i <= 11; i++) {
-      const pid = `prod-lru-${i}`;
-      await act(async () => {
-        void caixa.atual!.getReviewsByProduct(pid);
-      });
-      if (caixa.atual!.resumoDasAvaliacoes?.porNota !== null) {
-        descartadosComResumo.push(pid);
-      }
-    }
-    expect(descartadosComResumo).toEqual([]);
-
     const preservadosSemResumo: string[] = [];
     const vivos = [1, ...Array.from({ length: 49 }, (_, idx) => idx + 12)];
     for (const i of vivos) {
@@ -701,6 +693,34 @@ describe("Lote C — teto LRU (50) em resumoDoBancoPorProduto (useReviews)", () 
       }
     }
     expect(preservadosSemResumo).toEqual([]);
+
+    // Com `memoryReviewsCache` também limitado em 50 entradas (T53-06),
+    // re-semear a lista em cache garante que `useReviews` entre no ramo SWR
+    // (`lerResumoDoBanco`) e prove o descarte real em `resumoDoBancoPorProduto`.
+    const listaCheia = (pid: string): Review[] =>
+      Array.from({ length: 20 }, (_, idx) => ({
+        id: `${pid}-swr-${idx}`,
+        productId: pid,
+        customerName: "Visitante",
+        rating: 5,
+        comment: "ok",
+        verified: true,
+        helpful: 0,
+        createdAt: "2026-11-01T10:00:00.000Z",
+      }));
+
+    const descartadosComResumo: string[] = [];
+    for (let i = 2; i <= 11; i++) {
+      const pid = `prod-lru-${i}`;
+      updateReviewsCache(pid, listaCheia(pid));
+      await act(async () => {
+        void caixa.atual!.getReviewsByProduct(pid);
+      });
+      if (caixa.atual!.resumoDasAvaliacoes?.porNota !== null) {
+        descartadosComResumo.push(pid);
+      }
+    }
+    expect(descartadosComResumo).toEqual([]);
 
     // Libera promises pendentes antes do unmount.
     await act(async () => {
@@ -746,16 +766,29 @@ describe("Lote C — teto LRU (50) em resumoDoBancoPorProduto (useReviews)", () 
 
     h.travarListaNaRede = true;
     await act(async () => {
-      void caixa.atual!.getReviewsByProduct("prod-lru-2");
-    });
-    expect(caixa.atual!.resumoDasAvaliacoes?.porNota).toBeNull();
-
-    await act(async () => {
       void caixa.atual!.getReviewsByProduct("prod-lru-1");
     });
     expect(caixa.atual!.resumoDasAvaliacoes?.porNota).toEqual([
       11, 12, 13, 14, 15,
     ]);
+
+    updateReviewsCache(
+      "prod-lru-2",
+      Array.from({ length: 20 }, (_, idx) => ({
+        id: `prod-lru-2-swr-${idx}`,
+        productId: "prod-lru-2",
+        customerName: "Visitante",
+        rating: 5,
+        comment: "ok",
+        verified: true,
+        helpful: 0,
+        createdAt: "2026-11-01T10:00:00.000Z",
+      })),
+    );
+    await act(async () => {
+      void caixa.atual!.getReviewsByProduct("prod-lru-2");
+    });
+    expect(caixa.atual!.resumoDasAvaliacoes?.porNota).toBeNull();
 
     await act(async () => {
       for (const p of h.pendentesRede) {

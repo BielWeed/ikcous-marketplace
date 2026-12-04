@@ -5,7 +5,18 @@ import {
 } from "@/lib/copias-por-produto";
 
 const QUESTIONS_CACHE_KEY_PREFIX = PREFIXO_DE_PERGUNTAS;
+const LIMITE_EM_MEMORIA = 50;
 const memoryQuestionsCache = new Map<string, Question[]>();
+
+const gravarNaMemoria = (chave: string, lista: Question[]) => {
+  memoryQuestionsCache.delete(chave);
+  memoryQuestionsCache.set(chave, lista);
+  while (memoryQuestionsCache.size > LIMITE_EM_MEMORIA) {
+    const maisAntiga = memoryQuestionsCache.keys().next().value;
+    if (maisAntiga === undefined) break;
+    memoryQuestionsCache.delete(maisAntiga);
+  }
+};
 
 const ehObjeto = (valor: unknown): valor is Record<string, unknown> =>
   typeof valor === "object" && valor !== null && !Array.isArray(valor);
@@ -33,7 +44,10 @@ export const getQuestionsCache = (
 ): Question[] | null => {
   const chave = chaveDoCache(productId, conta);
   if (memoryQuestionsCache.has(chave)) {
-    return memoryQuestionsCache.get(chave)!;
+    const lista = memoryQuestionsCache.get(chave) as Question[];
+    memoryQuestionsCache.delete(chave);
+    memoryQuestionsCache.set(chave, lista);
+    return lista;
   }
   if (typeof window !== "undefined") {
     const chaveCompleta = `${QUESTIONS_CACHE_KEY_PREFIX}${chave}`;
@@ -42,7 +56,7 @@ export const getQuestionsCache = (
       if (stored) {
         const parsed: unknown = JSON.parse(stored);
         if (ehListaDePerguntas(parsed)) {
-          memoryQuestionsCache.set(chave, parsed);
+          gravarNaMemoria(chave, parsed);
           return parsed;
         }
         localStorage.removeItem(chaveCompleta);
@@ -60,7 +74,7 @@ export const updateQuestionsCache = (
   newQuestions: Question[],
 ) => {
   const chave = chaveDoCache(productId, conta);
-  memoryQuestionsCache.set(chave, newQuestions);
+  gravarNaMemoria(chave, newQuestions);
   if (typeof window !== "undefined") {
     try {
       gravarCopiaPorProduto(

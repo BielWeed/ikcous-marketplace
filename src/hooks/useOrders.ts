@@ -1907,6 +1907,132 @@ export function mesclarAtualizacaoRealtime(
   return { ...pedidoAtual, ...mapeado, ...preservados };
 }
 
+// Comparação estrutural leve usada para manter a mesma referência de `orders`
+// quando o conteúdo não mudou (PEDIDO-040, #84) sem pagar `JSON.stringify`
+// duplicado em cada leitura. Ignora propriedades com valor `undefined`, mesma
+// semântica de `JSON.stringify`, e evita indexação dinâmica por chave.
+function valoresIguais(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (
+    a === null ||
+    b === null ||
+    typeof a !== "object" ||
+    typeof b !== "object"
+  ) {
+    return false;
+  }
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
+      return false;
+    }
+    return a.every((item, indice) => valoresIguais(item, b.at(indice)));
+  }
+  const entradasA = Object.entries(a).filter(
+    ([, valor]) => valor !== undefined,
+  );
+  const mapaB = new Map(
+    Object.entries(b).filter(([, valor]) => valor !== undefined),
+  );
+  if (entradasA.length !== mapaB.size) return false;
+  return entradasA.every(
+    ([chave, valor]) =>
+      mapaB.has(chave) && valoresIguais(valor, mapaB.get(chave)),
+  );
+}
+
+// Ordenação equivalente à consulta SQL da cliente: `created_at DESC, id DESC`.
+function compararOrdemPedidoCliente(a: Order, b: Order): number {
+  const ta = Date.parse(a.createdAt);
+  const tb = Date.parse(b.createdAt);
+  if (Number.isFinite(ta) && Number.isFinite(tb) && ta !== tb) {
+    return tb - ta;
+  }
+  if (a.createdAt !== b.createdAt) {
+    return a.createdAt < b.createdAt ? 1 : -1;
+  }
+  if (a.id === b.id) return 0;
+  return a.id < b.id ? 1 : -1;
+}
+
+// Mescla um refresh da 1ª página da cliente com a lista já em memória:
+// - Protege atualizações mais novas do Realtime (`updatedAt` maior) e pedidos
+//   que chegaram durante o voo (`mesclarPedidosDaConsulta`).
+// - Inclui `idsDePaginasExtras` nos ids já conhecidos para impedir que páginas
+//   antigas carregadas em paralelo por `carregarMaisPedidosDoCliente` entrem em
+//   `chegaramNoVoo` (`unshift`) no topo da lista ou sobrescrevam o localStorage.
+// - Quando a 1ª página veio truncada (`temMaisNaPaginaUm === true`), preserva
+//   os pedidos mais antigos já carregados na sessão ao final (`lista`), mas
+//   devolve `base` separado para o cache local e para o retorno de
+//   `fetchUserOrders` (apenas os pedidos efetivamente revalidados na 1ª página).
+function mesclarPrimeiraPaginaDoCliente(
+  atuais: Order[],
+  paginaUm: Order[],
+  idsNoInicio: Set<string>,
+  temMaisNaPaginaUm: boolean,
+  idsDePaginasExtras: ReadonlySet<string>,
+): { base: Order[]; lista: Order[] } {
+  const idsJaConhecidosOuExtras =
+    idsDePaginasExtras.size > 0
+      ? new Set([...idsNoInicio, ...idsDePaginasExtras])
+      : idsNoInicio;
+  const base = mesclarPedidosDaConsulta(
+    atuais,
+    paginaUm,
+    idsJaConhecidosOuExtras,
+  );
+  if (!temMaisNaPaginaUm || paginaUm.length === 0) {
+    return { base, lista: base };
+  }
+  const idsNaBase = new Set(base.map((pedido) => pedido.id));
+  const corteDaPaginaUm = paginaUm.at(-1);
+  if (!corteDaPaginaUm) return { base, lista: base };
+  const antigosPreservados = atuais.filter(
+    (pedido) =>
+      !idsNaBase.has(pedido.id) &&
+      (idsDePaginasExtras.has(pedido.id) ||
+        compararOrdemPedidoCliente(pedido, corteDaPaginaUm) >= 0),
+  );
+  if (antigosPreservados.length === 0) {
+    return { base, lista: base };
+  }
+  return { base, lista: [...base, ...antigosPreservados] };
+}
+
+// Anexa uma página seguinte de pedidos da cliente sem duplicar itens da
+// fronteira (caso um pedido novo tenha entrado no topo entre páginas) e sem
+// regredir atualizações mais novas vindas do Realtime.
+function anexarPaginaDePedidosDoCliente(
+  atuais: Order[],
+  proximaPagina: Order[],
+): Order[] {
+  if (proximaPagina.length === 0) return atuais;
+  const indicePorId = new Map<string, number>();
+  atuais.forEach((pedido, indice) => {
+    indicePorId.set(pedido.id, indice);
+  });
+  let mudou = false;
+  const atualizados = [...atuais];
+  const novos: Order[] = [];
+  for (const pedido of proximaPagina) {
+    const idxExistente = indicePorId.get(pedido.id);
+    if (idxExistente !== undefined) {
+      const existente = atualizados.at(idxExistente);
+      if (
+        existente &&
+        Date.parse(pedido.updatedAt) > Date.parse(existente.updatedAt)
+      ) {
+        atualizados.splice(idxExistente, 1, pedido);
+        mudou = true;
+      }
+      continue;
+    }
+    indicePorId.set(pedido.id, atualizados.length + novos.length);
+    novos.push(pedido);
+    mudou = true;
+  }
+  return mudou ? [...atualizados, ...novos] : atuais;
+}
+
 // Uma leitura iniciada antes do realtime não pode apagar a versão mais nova.
 // Só preserva ausentes que chegaram durante o voo: outra página/filtro ainda
 // precisa substituir os pedidos que já estavam na lista antes da consulta.
@@ -2508,30 +2634,63 @@ export function atualizacaoPodeMudarOResultadoDaBusca(
 export const MENSAGEM_FALHA_AO_CARREGAR_PEDIDOS =
   "Não conseguimos carregar seus pedidos agora.";
 
-// A consulta dos pedidos DA CLIENTE (pedidos + itens + produto + endereço, sem
-// limite) é pesada. As abas Carrinho e Perfil ficam montadas no fundo, cada uma
-// com a sua instância de `useOrders`, e ao voltar para o app TODAS recarregam em
-// silêncio: N consultas idênticas. Aqui a consulta de REDE em voo é dividida por
-// usuário; cada instância continua aplicando o resultado no seu estado.
+/**
+ * Texto da falha ao carregar páginas mais antigas de pedidos da cliente.
+ */
+export const MENSAGEM_FALHA_CARREGAR_MAIS_PEDIDOS =
+  "Não conseguimos carregar mais pedidos agora.";
+
+/**
+ * Tamanho de cada página da lista de pedidos da cliente e teto do snapshot
+ * gravado em `localStorage`. Busca sempre `TAMANHO_PAGINA_PEDIDOS_CLIENTE + 1`
+ * linhas (`.range(inicio, inicio + 50)`) para detectar se há próxima página
+ * sem precisar de `COUNT(*)` extra no banco.
+ */
+export const TAMANHO_PAGINA_PEDIDOS_CLIENTE = 50;
+
+/**
+ * Seleção compartilhada entre a lista paginada do cliente e a busca pontual
+ * fallback em `OrderDetailsView` (mesmas colunas e junções de `mapOrderFromDB`).
+ */
+export const SELECT_PEDIDOS_CLIENTE =
+  "*, items:marketplace_order_items(*, product:produtos(imagem_url, imagem_urls)), address:user_addresses(*)";
+
+/**
+ * Prazo da busca pontual fallback por `orderId` em `OrderDetailsView` quando o
+ * pedido não está na 1ª página já carregada.
+ */
+export const PRAZO_BUSCA_PONTUAL_PEDIDO_MS = 15_000;
+
+// A consulta dos pedidos DA CLIENTE (pedidos + itens + produto + endereço,
+// paginada em blocos de 50) é pesada. As abas Carrinho e Perfil ficam montadas
+// no fundo, cada uma com a sua instância de `useOrders`, e ao voltar para o
+// app TODAS recarregam em silêncio: N consultas idênticas. Aqui a consulta de
+// REDE em voo da 1ª página é dividida por usuário; cada instância continua
+// aplicando o resultado no seu estado.
 // - O cancelamento é por instância: quem cancela só deixa de esperar; a consulta
 //   é abortada de verdade quando não resta ninguém esperando por ela.
 // - Só a leitura silenciosa (recarga de fundo) pega carona numa consulta que já
 //   voava; a pedida pela cliente (ex.: logo depois de pagar) abre a sua, para
 //   nunca devolver um retrato anterior ao pedido.
-function iniciarConsultaDoCliente(userId: string, signal: AbortSignal) {
-  return supabase
+function iniciarConsultaDoCliente(
+  userId: string,
+  signal: AbortSignal,
+  inicio = 0,
+  fim = inicio + TAMANHO_PAGINA_PEDIDOS_CLIENTE,
+) {
+  const consultaBase = supabase
     .from("marketplace_orders")
-    .select(
-      `
-            *,
-            items:marketplace_order_items(*, product:produtos(imagem_url, imagem_urls)),
-            address:user_addresses(*)
-          `,
-    )
+    .select(SELECT_PEDIDOS_CLIENTE)
     .eq("user_id", userId)
     .order("created_at", { ascending: false })
-    .order("id", { ascending: false })
-    .abortSignal(signal);
+    .order("id", { ascending: false });
+  const consultaComFaixa =
+    typeof consultaBase.range === "function"
+      ? consultaBase.range(inicio, fim)
+      : typeof consultaBase.limit === "function"
+        ? consultaBase.limit(fim - inicio + 1)
+        : consultaBase;
+  return consultaComFaixa.abortSignal(signal);
 }
 
 type RespostaDosPedidosDoCliente = Awaited<
@@ -2673,6 +2832,7 @@ export function useOrders(
   const { user, isAdmin: isUserAdmin } = useAuth();
   const { isLeader } = useLeaderElection();
   const userOrdersAbortControllerRef = useRef<AbortController | null>(null);
+  const maisPedidosAbortControllerRef = useRef<AbortController | null>(null);
   const adminOrdersAbortControllerRef = useRef<AbortController | null>(null);
   const recarregarAdminDepoisDoVooRef = useRef(false);
   const [orders, setOrders] = useState<Order[]>(() => {
@@ -2684,7 +2844,9 @@ export function useOrders(
       if (cached) {
         const parsed = JSON.parse(cached);
         if (Array.isArray(parsed)) {
-          return parsed;
+          return parsed.length > TAMANHO_PAGINA_PEDIDOS_CLIENTE
+            ? parsed.slice(0, TAMANHO_PAGINA_PEDIDOS_CLIENTE)
+            : parsed;
         }
       }
     } catch (e) {
@@ -2700,6 +2862,23 @@ export function useOrders(
   // falha pendente. Só uma resposta ok limpa; o aborto (troca de conta, busca
   // nova por cima) não prova nada sobre o servidor e não mexe aqui.
   const [ordersLoadError, setOrdersLoadError] = useState<string | null>(null);
+  // Paginação da lista de pedidos DO CLIENTE: `temMaisPedidosDoCliente` fica
+  // verdadeiro quando a consulta de `TAMANHO_PAGINA_PEDIDOS_CLIENTE + 1`
+  // linhas devolveu mais do que uma página e a cliente ainda não esgotou as
+  // páginas antigas nesta sessão.
+  const [temMaisPedidosDoCliente, setTemMaisPedidosDoCliente] = useState(false);
+  const [carregandoMaisPedidosDoCliente, setCarregandoMaisPedidosDoCliente] =
+    useState(false);
+  const [
+    erroCarregarMaisPedidosDoCliente,
+    setErroCarregarMaisPedidosDoCliente,
+  ] = useState<string | null>(null);
+  const temMaisPedidosDoClienteRef = useRef(false);
+  const ultimaLeituraDoClienteFalhouRef = useRef(false);
+  const carregandoMaisRef = useRef(false);
+  const geracaoPaginacaoClienteRef = useRef(0);
+  const idsDePaginasExtrasRef = useRef(new Set<string>());
+  const paginasAntigasEsgotadasRef = useRef(false);
   // Falha do painel, independente dos pedidos do cliente.
   const [erroDaListagem, setErroDaListagem] = useState<string | null>(null);
   const [totalOrders, setTotalOrders] = useState(() => {
@@ -2747,6 +2926,10 @@ export function useOrders(
     const falhasDoOtp = falhasDoOtpRef.current;
     return () => {
       userOrdersAbortControllerRef.current?.abort();
+      maisPedidosAbortControllerRef.current?.abort();
+      maisPedidosAbortControllerRef.current = null;
+      geracaoPaginacaoClienteRef.current += 1;
+      carregandoMaisRef.current = false;
       falhasDoOtp.clear();
     };
   }, [user?.id]);
@@ -2766,8 +2949,22 @@ export function useOrders(
     // loop da PEDIDO-040 por este caminho.
     // Outra conta (ou ninguém): a falha da conta anterior não é desta.
     setOrdersLoadError(null);
+    ultimaLeituraDoClienteFalhouRef.current = false;
+    const limparEstadoDePaginacaoDaCliente = () => {
+      maisPedidosAbortControllerRef.current?.abort();
+      maisPedidosAbortControllerRef.current = null;
+      geracaoPaginacaoClienteRef.current += 1;
+      carregandoMaisRef.current = false;
+      idsDePaginasExtrasRef.current.clear();
+      paginasAntigasEsgotadasRef.current = false;
+      temMaisPedidosDoClienteRef.current = false;
+      setTemMaisPedidosDoCliente(false);
+      setCarregandoMaisPedidosDoCliente(false);
+      setErroCarregarMaisPedidosDoCliente(null);
+    };
     if (!user?.id) {
       contaDaListaRef.current = null;
+      limparEstadoDePaginacaoDaCliente();
       setOrders((atual) => (atual.length === 0 ? atual : []));
       return;
     }
@@ -2776,6 +2973,9 @@ export function useOrders(
     // bloco abaixo não escreve nada e os pedidos da A ficariam na tela da B.
     const trocouDeConta = contaDaListaRef.current !== user.id;
     contaDaListaRef.current = user.id;
+    if (trocouDeConta) {
+      limparEstadoDePaginacaoDaCliente();
+    }
     const cacheKey = `ikcous_orders_cache_${user.id}`;
     let substituiu = false;
     try {
@@ -2783,9 +2983,13 @@ export function useOrders(
       if (cached) {
         const parsed = JSON.parse(cached);
         if (Array.isArray(parsed)) {
+          const recortado =
+            parsed.length > TAMANHO_PAGINA_PEDIDOS_CLIENTE
+              ? parsed.slice(0, TAMANHO_PAGINA_PEDIDOS_CLIENTE)
+              : parsed;
           substituiu = true;
           setOrders((atual) =>
-            JSON.stringify(atual) === JSON.stringify(parsed) ? atual : parsed,
+            valoresIguais(atual, recortado) ? atual : recortado,
           );
         }
       }
@@ -2850,25 +3054,54 @@ export function useOrders(
         if (error) throw error;
 
         if (data) {
-          const mappedOrders = mesclarPedidosDaConsulta(
-            ordersRef.current,
-            data.map((item) => mapOrderFromDB(item as any)),
-            idsNoInicio,
+          const temMaisNaPaginaUm =
+            data.length > TAMANHO_PAGINA_PEDIDOS_CLIENTE;
+          const paginaBruta = temMaisNaPaginaUm
+            ? data.slice(0, TAMANHO_PAGINA_PEDIDOS_CLIENTE)
+            : data;
+          const paginaMapeada = paginaBruta.map((item) =>
+            mapOrderFromDB(item as any),
           );
-          const serializado = JSON.stringify(mappedOrders);
+          const idsExtras = idsDePaginasExtrasRef.current;
+          if (!temMaisNaPaginaUm) {
+            paginasAntigasEsgotadasRef.current = false;
+            idsExtras.clear();
+          }
+          const temMaisEfetivo =
+            temMaisNaPaginaUm &&
+            !(paginasAntigasEsgotadasRef.current && idsExtras.size > 0);
+          const { base: pedidosDaPrimeiraPagina } =
+            mesclarPrimeiraPaginaDoCliente(
+              ordersRef.current,
+              paginaMapeada,
+              idsNoInicio,
+              temMaisNaPaginaUm,
+              idsExtras,
+            );
+          const snapshotParaCache =
+            pedidosDaPrimeiraPagina.length > TAMANHO_PAGINA_PEDIDOS_CLIENTE
+              ? pedidosDaPrimeiraPagina.slice(0, TAMANHO_PAGINA_PEDIDOS_CLIENTE)
+              : pedidosDaPrimeiraPagina;
+          // Uma única serialização (limitada ao teto da 1ª página) para o cache:
+          // a comparação de igualdade do estado React abaixo é estrutural e não
+          // repete `JSON.stringify`.
+          const serializado = JSON.stringify(snapshotParaCache);
           // O updater também confere o estado mais recente do React, inclusive
           // quando o evento e esta resposta são processados no mesmo lote.
           setOrders((atual) => {
-            const mesclados = mesclarPedidosDaConsulta(
+            const { lista: mesclados } = mesclarPrimeiraPaginaDoCliente(
               atual,
-              mappedOrders,
+              paginaMapeada,
               idsNoInicio,
+              temMaisNaPaginaUm,
+              idsExtras,
             );
             // Mantém a referência quando nada mudou, evitando loops no cliente.
-            return JSON.stringify(atual) === JSON.stringify(mesclados)
-              ? atual
-              : mesclados;
+            return valoresIguais(atual, mesclados) ? atual : mesclados;
           });
+          temMaisPedidosDoClienteRef.current = temMaisEfetivo;
+          ultimaLeituraDoClienteFalhouRef.current = false;
+          setTemMaisPedidosDoCliente(temMaisEfetivo);
           // Resposta ok (inclusive com 0 pedidos): a falha anterior acabou.
           setOrdersLoadError(null);
           // E a espera pela sessão, se havia, também.
@@ -2887,7 +3120,11 @@ export function useOrders(
           } catch (e) {
             console.error("Error caching orders (storage full?):", e);
           }
-          return mappedOrders;
+          // Devolve apenas `base` (pedidos efetivamente revalidados na 1ª
+          // página + chegados no voo pelo Realtime), nunca `antigosPreservados`
+          // stale — assim `OrderDetailsView` dispara a busca pontual para
+          // qualquer pedido empurrado para a página 2+.
+          return pedidosDaPrimeiraPagina;
         }
         return [];
       } catch (err: any) {
@@ -2929,6 +3166,7 @@ export function useOrders(
         }
         // Falha que chegou depois da troca de conta é da conta ANTERIOR.
         if (userIdAtualRef.current !== (user.id ?? null)) return [];
+        ultimaLeituraDoClienteFalhouRef.current = true;
         // Vazia sem a sessão da dona: segue como falha (a lista e a cópia
         // ficam), e a releitura sai quando a sessão desta conta voltar.
         if (
@@ -3004,6 +3242,121 @@ export function useOrders(
       return promessa;
     },
     [lerPedidosDoCliente, user, enabled],
+  );
+
+  // Carrega a próxima página de pedidos antigos da cliente (blocos de 50 + 1
+  // sentinela). Deduplica cliques simultâneos, aplica prazo via
+  // `aguardarComPrazo`, descarta resposta após troca de conta/desmonte e não
+  // regrava o cache do `localStorage` (que permanece limitado à 1ª página).
+  const carregarMaisPedidosDoCliente = useCallback(async (): Promise<
+    Order[]
+  > => {
+    if (!user?.id || !enabled || isAdmin) return [];
+    if (carregandoMaisRef.current || !temMaisPedidosDoClienteRef.current) {
+      return [];
+    }
+
+    const userIdNaChamada = user.id;
+    const geracaoNaChamada = geracaoPaginacaoClienteRef.current;
+    const offset = ordersRef.current.length;
+    const controlador = new AbortController();
+    maisPedidosAbortControllerRef.current?.abort();
+    maisPedidosAbortControllerRef.current = controlador;
+    carregandoMaisRef.current = true;
+    setCarregandoMaisPedidosDoCliente(true);
+    setErroCarregarMaisPedidosDoCliente(null);
+
+    try {
+      const resposta = await aguardarComPrazo(
+        Promise.resolve(
+          iniciarConsultaDoCliente(
+            userIdNaChamada,
+            controlador.signal,
+            offset,
+            offset + TAMANHO_PAGINA_PEDIDOS_CLIENTE,
+          ),
+        ),
+        PRAZO_DA_CONSULTA_DE_PEDIDOS_MS,
+        () => erroDeConsultaSemResposta(),
+      );
+
+      if (
+        !resposta.error &&
+        Array.isArray(resposta.data) &&
+        resposta.data.length === 0 &&
+        typeof (supabase as { auth?: { getSession?: unknown } }).auth
+          ?.getSession === "function"
+      ) {
+        await confirmarListaVaziaDaConta(userIdNaChamada);
+      }
+
+      if (
+        desmontadoRef.current ||
+        userIdAtualRef.current !== userIdNaChamada ||
+        geracaoPaginacaoClienteRef.current !== geracaoNaChamada
+      ) {
+        return [];
+      }
+
+      if (resposta.error) throw resposta.error;
+
+      if (Array.isArray(resposta.data)) {
+        const temMais = resposta.data.length > TAMANHO_PAGINA_PEDIDOS_CLIENTE;
+        const paginaBruta = temMais
+          ? resposta.data.slice(0, TAMANHO_PAGINA_PEDIDOS_CLIENTE)
+          : resposta.data;
+        const paginaMapeada = paginaBruta.map((item) =>
+          mapOrderFromDB(item as any),
+        );
+        for (const pedido of paginaMapeada) {
+          idsDePaginasExtrasRef.current.add(pedido.id);
+        }
+        paginasAntigasEsgotadasRef.current = !temMais;
+        temMaisPedidosDoClienteRef.current = temMais;
+        setTemMaisPedidosDoCliente(temMais);
+        setOrders((atual) =>
+          anexarPaginaDePedidosDoCliente(atual, paginaMapeada),
+        );
+        setErroCarregarMaisPedidosDoCliente(null);
+        return paginaMapeada;
+      }
+      return [];
+    } catch (err: any) {
+      if (
+        desmontadoRef.current ||
+        userIdAtualRef.current !== userIdNaChamada ||
+        geracaoPaginacaoClienteRef.current !== geracaoNaChamada ||
+        err?.name === "AbortError" ||
+        err?.message === "Fetch is aborted" ||
+        err?.message?.includes("aborted")
+      ) {
+        return [];
+      }
+      if (ehConsultaSemResposta(err)) controlador.abort();
+      console.error("Error loading more user orders:", err);
+      setErroCarregarMaisPedidosDoCliente(MENSAGEM_FALHA_CARREGAR_MAIS_PEDIDOS);
+      return [];
+    } finally {
+      if (maisPedidosAbortControllerRef.current === controlador) {
+        maisPedidosAbortControllerRef.current = null;
+        carregandoMaisRef.current = false;
+        if (
+          !desmontadoRef.current &&
+          geracaoPaginacaoClienteRef.current === geracaoNaChamada
+        ) {
+          setCarregandoMaisPedidosDoCliente(false);
+        }
+      }
+    }
+  }, [user, enabled, isAdmin]);
+
+  // Leitura síncrona do estado de truncamento da 1ª página logo após o
+  // `await fetchUserOrders(...)` (sem depender de um re-render intermediário).
+  const verificarSeTemMaisPedidosDoCliente = useCallback(
+    () =>
+      temMaisPedidosDoClienteRef.current &&
+      !ultimaLeituraDoClienteFalhouRef.current,
+    [],
   );
 
   // Load orders with pagination (Admin) - Optimized
@@ -4245,6 +4598,7 @@ export function useOrders(
 
   const handleRealtimeDelete = useCallback((oldId: string | undefined) => {
     if (oldId) {
+      idsDePaginasExtrasRef.current.delete(oldId);
       // P-2 (laudo varredura 01/09): SEM gravação de cache aqui — mesmo
       // motivo do insert/update acima. O cache se renova no fetch.
       setOrders((prev) => prev.filter((o) => o.id !== oldId));
@@ -6794,6 +7148,9 @@ export function useOrders(
       if (userOrdersAbortControllerRef.current) {
         userOrdersAbortControllerRef.current.abort();
       }
+      if (maisPedidosAbortControllerRef.current) {
+        maisPedidosAbortControllerRef.current.abort();
+      }
       if (adminOrdersAbortControllerRef.current) {
         adminOrdersAbortControllerRef.current.abort();
       }
@@ -6826,6 +7183,9 @@ export function useOrders(
     // Falha pendente do carregamento dos pedidos do cliente (ver o estado,
     // acima). Campo ACRESCENTADO: nenhum dos existentes mudou de forma.
     ordersLoadError,
+    temMaisPedidosDoCliente,
+    carregandoMaisPedidosDoCliente,
+    erroCarregarMaisPedidosDoCliente,
     erroDaListagem,
     totalOrders,
     // Estado da conexão realtime (auditoria de 26/08/2026) — ver o
@@ -6834,6 +7194,8 @@ export function useOrders(
     // colapsar num booleano na tela que consumir isto.
     realtimeConnectionStatus: connectionStatus,
     fetchUserOrders,
+    carregarMaisPedidosDoCliente,
+    verificarSeTemMaisPedidosDoCliente,
     loadOrders, // New pagination function
     buscarPedidosDoFiltroParaExportar,
     fetchOrders, // Legacy alias

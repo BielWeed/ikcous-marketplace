@@ -41,6 +41,23 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 const FETCH_THROTTLE = 60000; // 1 minute throttle for network checks
+const FETCH_BACKOFF_MAX_MS = 300_000; // teto de 5 min em erros consecutivos
+
+function atrasoDaReleituraDeBannersMs(falhasConsecutivas: number): number {
+  if (falhasConsecutivas <= 0) return FETCH_THROTTLE;
+  return Math.min(
+    FETCH_THROTTLE * 2 ** Math.min(falhasConsecutivas, 4),
+    FETCH_BACKOFF_MAX_MS,
+  );
+}
+
+function navegadorEstaOffline(): boolean {
+  try {
+    return typeof navigator !== "undefined" && navigator.onLine === false;
+  } catch {
+    return false;
+  }
+}
 
 // Prazo da ESPERA da tela numa gravação de banner (mesmos 20 s das demais
 // gravações do painel). Rede pendurada conecta e não responde: sem prazo o
@@ -340,6 +357,8 @@ export function useBanners(adminMode = false) {
   // Volta a false assim que uma leitura funciona.
   const [erroDeLeitura, setErroDeLeitura] = useState(false);
   const isFetchingRef = useRef(false);
+  const falhasConsecutivasRef = useRef(0);
+  const reagendarPollingAposSucessoRef = useRef<(() => void) | null>(null);
 
   // Persist to DataVault (non-blocking helper)
   const persistToVault = useCallback((items: Banner[]) => {
@@ -502,8 +521,12 @@ export function useBanners(adminMode = false) {
   // mudança otimista e o banco pode ter gravado outra coisa. Sai como consulta
   // nova, sem carona na que já estava em voo (começou antes da mudança e
   // devolveria o cache local).
-  const fetchBanners = useCallback(
-    async (_onlyActive = false, forceRefresh = false, doBanco = false) => {
+  const executarFetchBanners = useCallback(
+    async (
+      _onlyActive = false,
+      forceRefresh = false,
+      doBanco = false,
+    ): Promise<"ok" | "erro" | "pulado"> => {
       const geracao = geracaoDasMutacoesDeBanners();
       // If a network fetch is already active (a da tela ou a do boot), wait for
       // it (never duplicate parallel fetches)
@@ -519,18 +542,24 @@ export function useBanners(adminMode = false) {
           setBanners(proximos);
           setErroDeLeitura(false);
           setIsLoaded(true);
+          const estavaEmBackoff = falhasConsecutivasRef.current > 0;
+          falhasConsecutivasRef.current = 0;
+          if (estavaEmBackoff) {
+            reagendarPollingAposSucessoRef.current?.();
+          }
+          return "ok";
         } catch {
           /* fallback */
           // A consulta que esta tela pegou carona falhou: sem isto a loja
           // sem banner ficava com o esqueleto ligado para sempre.
           setErroDeLeitura(true);
           setIsLoaded(true);
+          return "erro";
         }
-        return;
       }
 
       // Prevent duplicate concurrent fetches
-      if (isFetchingRef.current && !forceRefresh) return;
+      if (isFetchingRef.current && !forceRefresh) return "pulado";
 
       isFetchingRef.current = true;
 
@@ -545,15 +574,29 @@ export function useBanners(adminMode = false) {
         bannersRef.current = proximos;
         setBanners(proximos);
         setErroDeLeitura(false);
+        const estavaEmBackoff = falhasConsecutivasRef.current > 0;
+        falhasConsecutivasRef.current = 0;
+        if (estavaEmBackoff) {
+          reagendarPollingAposSucessoRef.current?.();
+        }
+        return "ok";
       } catch (error: any) {
         console.error("[Banners] Error fetching banners:", error.message);
         setErroDeLeitura(true);
+        return "erro";
       } finally {
         setIsLoaded(true);
         isFetchingRef.current = false;
       }
     },
     [],
+  );
+
+  const fetchBanners = useCallback(
+    async (_onlyActive = false, forceRefresh = false, doBanco = false) => {
+      await executarFetchBanners(_onlyActive, forceRefresh, doBanco);
+    },
+    [executarFetchBanners],
   );
 
   // Gravação que estourou o prazo: a tela é solta com o aviso da operação e a
@@ -591,24 +634,83 @@ export function useBanners(adminMode = false) {
   }, [fetchBanners, isLoaded, adminMode]);
 
   // A leitura pública omite banners futuros: o relógio local não consegue
-  // exibir um banner que ainda não recebeu.
+  // exibir um banner que ainda não recebeu. Usa `setTimeout` recursivo com
+  // recuo exponencial em erro consecutivo (60s -> 120s -> 240s -> 300s) e
+  // pausa quando `navigator.onLine === false`.
   useEffect(() => {
     if (adminMode) return;
+    let cancelado = false;
     let timer: number | undefined;
-    const acompanharVisibilidade = () => {
-      window.clearInterval(timer);
-      if (document.visibilityState !== "visible") return;
-      timer = window.setInterval(() => {
-        if (document.visibilityState === "visible") void fetchBanners();
-      }, FETCH_THROTTLE);
+    let ciclo = 0;
+
+    const cancelarTimer = () => {
+      if (timer !== undefined) {
+        window.clearTimeout(timer);
+        timer = undefined;
+      }
     };
+
+    const podeAgendar = () =>
+      !cancelado &&
+      document.visibilityState === "visible" &&
+      !navegadorEstaOffline();
+
+    const agendar = () => {
+      cancelarTimer();
+      if (!podeAgendar()) return;
+      const cicloAtual = ++ciclo;
+      const atraso = atrasoDaReleituraDeBannersMs(
+        falhasConsecutivasRef.current,
+      );
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        if (cicloAtual !== ciclo || !podeAgendar()) return;
+        void executarFetchBanners().then((resultado) => {
+          if (cancelado || cicloAtual !== ciclo) return;
+          if (resultado === "erro") {
+            falhasConsecutivasRef.current += 1;
+          } else if (resultado === "ok") {
+            falhasConsecutivasRef.current = 0;
+          }
+          agendar();
+        });
+      }, atraso);
+    };
+
+    const acompanharVisibilidade = () => {
+      if (document.visibilityState !== "visible") {
+        ciclo++;
+        cancelarTimer();
+        return;
+      }
+      agendar();
+    };
+
+    const aoFicarOffline = () => {
+      ciclo++;
+      cancelarTimer();
+    };
+
+    const aoVoltarOnline = () => {
+      falhasConsecutivasRef.current = 0;
+      agendar();
+    };
+
+    reagendarPollingAposSucessoRef.current = agendar;
     acompanharVisibilidade();
     document.addEventListener("visibilitychange", acompanharVisibilidade);
+    window.addEventListener("offline", aoFicarOffline);
+    window.addEventListener("online", aoVoltarOnline);
     return () => {
-      window.clearInterval(timer);
+      cancelado = true;
+      ciclo++;
+      cancelarTimer();
+      reagendarPollingAposSucessoRef.current = null;
       document.removeEventListener("visibilitychange", acompanharVisibilidade);
+      window.removeEventListener("offline", aoFicarOffline);
+      window.removeEventListener("online", aoVoltarOnline);
     };
-  }, [adminMode, fetchBanners]);
+  }, [adminMode, executarFetchBanners]);
 
   // Para banners já conhecidos, acerta a troca no horário exato.
   const [agora, setAgora] = useState(Date.now);
