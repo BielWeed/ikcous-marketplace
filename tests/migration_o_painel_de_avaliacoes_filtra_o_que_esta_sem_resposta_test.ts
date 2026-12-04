@@ -204,16 +204,21 @@ Deno.test("3996: a vigente e' a ULTIMA redefinicao de get_admin_reviews_paged da
   const i = fontes.indexOf(nome);
   assert.ok(i > 0, "a migration nao esta entre as redefinicoes");
   assert.equal(fontes[i - 1], nome3997, "a 3996 sucede a 3997 direto");
-  // A 20261641000000 (a media do painel so das publicadas) e' a SUCESSORA direta: so ela redefine depois da 3996.
+  // A 20261641000000 (a media do painel so das publicadas) e' a SUCESSORA direta, e a 20261710000000 (escala 300 fase 3) sucede a 3641.
   assert.equal(
-    fontes.at(-2),
+    fontes.at(-3),
     nome,
     "outra migration redefine get_admin_reviews_paged entre a 3996 e a 3641: reveja esta prova e as consultas 148a/123a/86a",
   );
   assert.equal(
-    fontes.at(-1),
+    fontes.at(-2),
     "20261641000000_uma_avaliacao_por_cliente_e_a_media_do_painel_so_das_publicadas.sql",
-    "outra migration redefine get_admin_reviews_paged depois da 3641: reveja esta prova e as consultas 148a/123a/86a",
+    "outra migration redefine get_admin_reviews_paged entre a 3641 e a 1710: reveja esta prova e as consultas 148a/123a/86a",
+  );
+  assert.equal(
+    fontes.at(-1),
+    "20261710000000_rpcs_paginadas_painel_escala.sql",
+    "outra migration redefine get_admin_reviews_paged depois da 1710: reveja esta prova e as consultas 148a/123a/86a",
   );
   const { VERIFICACOES, avaliarChecagem } = require("../scripts/db-apply.cjs");
   // eslint-disable-next-line security/detect-object-injection -- Nome literal desta migration, nunca entrada externa.
@@ -315,7 +320,7 @@ Deno.test("3996: consultas 148a/148b so de catalogo, quatro linhas fechadas, has
   );
   assert.ok(
     a123.includes(
-      `h IN ('${H_ANTES}', '${H_NOVO}', '21ba271d66edd776cab2443d32800db7')`,
+      `h IN ('${H_ANTES}', '${H_NOVO}', '21ba271d66edd776cab2443d32800db7', '16d2dc9ca78a2cade31931cc1bd383dc')`,
     ),
   );
   const a86 = ler(
@@ -323,7 +328,7 @@ Deno.test("3996: consultas 148a/148b so de catalogo, quatro linhas fechadas, has
   );
   assert.ok(
     a86.includes(
-      `md5(replace(p.prosrc,chr(13),'')) IN ('${H_ANTES}','${H_NOVO}','21ba271d66edd776cab2443d32800db7')`,
+      `md5(replace(p.prosrc,chr(13),'')) IN ('${H_ANTES}','${H_NOVO}','21ba271d66edd776cab2443d32800db7','16d2dc9ca78a2cade31931cc1bd383dc')`,
     ),
   );
   // A 148a e a 148b nao se aceitam entre si.

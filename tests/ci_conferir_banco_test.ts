@@ -4309,6 +4309,12 @@ Deno.test("8a/8e — os md5 embutidos batem com o que as migrations 92..202 dest
           h: "bfef98c2eeeaf9014d92d3e4cd97764d",
           versao: "20261410000000",
         },
+        // 03/12/2026 (Escala 300 Banco Fase 3 — T48-02): hardening de paginacao e otimizacao (99 -> 387 -> 3999 -> 3998 -> 1410 -> 1710).
+        {
+          fn: "get_admin_orders_paged",
+          h: "fd18e1ac8141196bebf8caffb2c68a38",
+          versao: "20261710000000",
+        },
         // 17/11/2026: a ficha do cliente mostra o balcao do mesmo WhatsApp em campo separado (99 -> 4030).
         {
           fn: "get_admin_user_detail",
@@ -5842,7 +5848,7 @@ Deno.test("9a — todo md5 de corpo é o da migration MAIS NOVA da árvore que d
       assertEquals(dono, {
         buscar_por_codigo_barras: "20261393100000",
         get_admin_orders_cancelados_recentes: "20261399980000",
-        get_admin_orders_paged: "20261410000000",
+        get_admin_orders_paged: "20261710000000",
         get_product_recommendations: "20261399800000",
         limpar_cotacoes_fora_da_janela: "20261166000000",
         registrar_venda_presencial: "20261280000000",
@@ -18616,6 +18622,8 @@ Deno.test("194a/194b — registradas no menu do conferir-banco-da-loja, nos dois
     "261a-conferir-indices-banco-grande-fase2-aplicado",
     // 20261709000000: encapsula auth.uid() em (SELECT auth.uid()) em order_refunds_cliente_le (a 262; T48-01).
     "262a-conferir-order-refunds-rls-initplan-aplicado",
+    // 20261710000000: hardening e otimizacao das 4 RPCs paginadas e metricas do painel (a 263; T48-02/T48-03/T48-04).
+    "263a-conferir-rpcs-paginadas-painel-escala-aplicado",
   ];
   assertEquals(
     canais.provasDeObjetos

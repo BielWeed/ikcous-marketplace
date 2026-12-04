@@ -4325,6 +4325,25 @@ const ROL_DA_262B = [
   "order_refunds: exatamente as duas policies conhecidas (order_refunds_admin_all e order_refunds_cliente_le)",
 ];
 
+// Lote 263 (20261710000000, Escala 300 Banco Fase 3 — T48-02, T48-03, T48-04: hardening e otimizacao das 4 RPCs
+// paginadas e metricas do painel: get_admin_orders_paged, get_admin_questions_paged, get_admin_reviews_paged e
+// get_reviews_metrics). Somente catalogo; rol fechado de 13 linhas, o mesmo na 263a e na 263b.
+const ROL_DA_263 = [
+  "controle: funcoes de public visiveis a este papel",
+  "get_admin_orders_paged: corpo exato (md5)",
+  "get_admin_questions_paged: corpo exato (md5)",
+  "get_admin_reviews_paged: corpo exato (md5)",
+  "get_reviews_metrics: corpo exato (md5)",
+  "get_admin_orders_paged: assinatura e atributos conhecidos",
+  "get_admin_questions_paged: assinatura e atributos conhecidos",
+  "get_admin_reviews_paged: assinatura e atributos conhecidos",
+  "get_reviews_metrics: assinatura e atributos conhecidos",
+  "get_admin_orders_paged: EXECUTE permitido para authenticated e service_role, sem PUBLIC ou anon",
+  "get_admin_questions_paged: EXECUTE permitido para authenticated e service_role, sem PUBLIC ou anon",
+  "get_admin_reviews_paged: EXECUTE permitido para authenticated e service_role, sem PUBLIC ou anon",
+  "get_reviews_metrics: EXECUTE permitido para authenticated e service_role, sem PUBLIC ou anon",
+];
+
 const ROL_FECHADO_POR_CONSULTA = {
   "234a-conferir-visitante-sem-confirmacao-vence-aplicado": ROL_DA_234,
   "234b-antes-visitante-sem-confirmacao-vence-base-vigente": ROL_DA_234,
@@ -4410,6 +4429,8 @@ const ROL_FECHADO_POR_CONSULTA = {
   "261b-antes-indices-banco-grande-fase2-ausente": ROL_DA_261B,
   "262a-conferir-order-refunds-rls-initplan-aplicado": ROL_DA_262A,
   "262b-antes-order-refunds-rls-initplan-base-vigente": ROL_DA_262B,
+  "263a-conferir-rpcs-paginadas-painel-escala-aplicado": ROL_DA_263,
+  "263b-antes-rpcs-paginadas-painel-escala-base-vigente": ROL_DA_263,
   "230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado": ROL_DA_230,
   "230b-antes-o-estorno-concluido-avisa-a-cliente-base-vigente": ROL_DA_230,
   "232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado":

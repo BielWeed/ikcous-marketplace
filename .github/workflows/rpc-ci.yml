@@ -478,6 +478,8 @@ on:
       - "scripts/publicacao/consultas/261b-antes-indices-banco-grande-fase2-ausente.sql"
       - "scripts/publicacao/consultas/262a-conferir-order-refunds-rls-initplan-aplicado.sql"
       - "scripts/publicacao/consultas/262b-antes-order-refunds-rls-initplan-base-vigente.sql"
+      - "scripts/publicacao/consultas/263a-conferir-rpcs-paginadas-painel-escala-aplicado.sql"
+      - "scripts/publicacao/consultas/263b-antes-rpcs-paginadas-painel-escala-base-vigente.sql"
       - "scripts/publicacao/consultas/144a-conferir-o-item-que-nao-veio-pode-ser-devolvido-de-novo-aplicado.sql"
       - "scripts/publicacao/consultas/144b-antes-o-item-que-nao-veio-pode-ser-devolvido-de-novo-base-vigente.sql"
       - "scripts/publicacao/consultas/129b-antes-o-cancelamento-e-o-avanco-conferem-base-vigente.sql"
@@ -934,6 +936,8 @@ on:
       - "scripts/publicacao/consultas/261b-antes-indices-banco-grande-fase2-ausente.sql"
       - "scripts/publicacao/consultas/262a-conferir-order-refunds-rls-initplan-aplicado.sql"
       - "scripts/publicacao/consultas/262b-antes-order-refunds-rls-initplan-base-vigente.sql"
+      - "scripts/publicacao/consultas/263a-conferir-rpcs-paginadas-painel-escala-aplicado.sql"
+      - "scripts/publicacao/consultas/263b-antes-rpcs-paginadas-painel-escala-base-vigente.sql"
       - "scripts/publicacao/consultas/144a-conferir-o-item-que-nao-veio-pode-ser-devolvido-de-novo-aplicado.sql"
       - "scripts/publicacao/consultas/144b-antes-o-item-que-nao-veio-pode-ser-devolvido-de-novo-base-vigente.sql"
       - "scripts/publicacao/consultas/129b-antes-o-cancelamento-e-o-avanco-conferem-base-vigente.sql"
@@ -2325,6 +2329,14 @@ jobs:
       - name: Prova viva de order_refunds_cliente_le com (SELECT auth.uid()) InitPlan (migration 20261709000000)
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/order-refunds-rls-initplan-viva.cjs
+      # Migration 20261710000000 (Escala 300 Banco Fase 3 — T48-02, T48-03, T48-04, parecer cetico 57e09041):
+      # Hardening de paginacao e otimizacao das 4 RPCs paginadas e metricas do painel (get_admin_orders_paged,
+      # get_admin_reviews_paged, get_reviews_metrics e get_admin_questions_paged). Prova equivalencia antes/depois,
+      # limites de paginacao/overflow, paginas vazias preservando totais/metricas, gate de admin/ex-admin,
+      # consultas 263a/263b + compatibilidade das consultas historicas, rollback 2x, re-apply LF/CRLF e EXPLAIN.
+      - name: Prova viva do hardening e otimizacao das 4 RPCs do painel (migration 20261710000000)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/rpcs-paginadas-painel-escala-viva.cjs
       # Migration 20261550000000 (o admin copia e apaga as fotos da loja): as politicas SELECT "Admin Select Access (products|banners)"
       # em storage.objects, so authenticated e so o admin de agora (rls_admin_atual). Admin: DELETE ... RETURNING apaga 1 e a copia acha a
       # origem; CONTROLE sem a politica: 0 e 0 (o defeito da loja nova). Cliente, admin rebaixado e visitante: 0; a foto de devolucao do

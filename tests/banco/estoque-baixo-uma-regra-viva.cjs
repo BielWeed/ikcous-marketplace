@@ -308,7 +308,7 @@ PROVAS.push({
     );
     assert.ok(
       mappers.includes(
-        "acc + (v.active ? Number(v.stock_increment) || 0 : 0),",
+        "(v.active ? (parseNumeroFinito(v.stock_increment) ?? 0) : 0),",
       ),
     );
 
