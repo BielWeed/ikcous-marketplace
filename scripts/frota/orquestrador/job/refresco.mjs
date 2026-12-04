@@ -12,7 +12,7 @@
  * contra o `api`/`lerRun` do transporte local (T3) — nenhum run no GitHub.
  *
  * O QUE ELE FAZ (as fases):
- *   1. LÊ, loja por loja (as PRONTA que não são o canário; `PRONTIDAO_LOJAS_EM_PARALELO`, hoje 8, ao mesmo tempo),
+ *   1. LÊ, loja por loja (as PRONTA que não são o canário; `CONCORRENCIA_LEITURA_REFRESCO`, hoje 16, ao mesmo tempo),
  *      a prontidão do banco pelo MESMO leitor da loja.mjs (prontidaoDaLoja
  *      com `partes: ["banco"]`) e separa: FRESCA (nenhuma ficha com mais de
  *      3 h), VENCIDA (alguma ficha a refazer: mais de 3 h, ou sem evidência
@@ -86,7 +86,6 @@
  */
 
 import {
-  PRONTIDAO_LOJAS_EM_PARALELO,
   mapearEmParalelo,
   passosDeConserto,
   prontidaoDaLoja,
@@ -109,8 +108,17 @@ export const MOTIVO_REFRESCO_NEGATIVO = "REFRESCO_NEGATIVO";
 export const MOTIVO_REFRESCO_NAO_ALCANCOU = "REFRESCO_NAO_ALCANCOU";
 /** O único workflow que o refresco dispara. */
 export const WORKFLOW_DO_REFRESCO = "conferir-banco-da-loja.yml";
-export const EM_VOO_PADRAO = 5;
-export const EM_VOO_MAXIMO = 10;
+/**
+ * Quantas lojas PRONTA as Fases 1 e 3 leem ao mesmo tempo (só leitura de
+ * prontidão do banco; cada loja é um projeto Supabase separado).
+ */
+export const CONCORRENCIA_LEITURA_REFRESCO = 16;
+/**
+ * Conferires simultâneos da Fase 2 (só `conferir-banco-da-loja.yml`, 100% HTTP
+ * read-only sem Docker): padrão 10, teto 20.
+ */
+export const EM_VOO_PADRAO = 10;
+export const EM_VOO_MAXIMO = 20;
 
 const MOTIVO_DO_ORCAMENTO = "ORCAMENTO_DA_API";
 const MOTIVO_DO_COMECO = "COMECO_DO_REFRESCO";
@@ -489,75 +497,89 @@ export async function refrescarFichas(opcoes) {
   const candidatas = lojas.filter(
     (l) => l.estado === "PRONTA" && l.canario !== true,
   );
-  /** ref → { inv, consultas, disparos } das VENCIDAS. */
-  const vencidas = new Map();
-  await mapearEmParalelo(candidatas, PRONTIDAO_LOJAS_EM_PARALELO, async (l) => {
-    try {
-      if (passouDoFim()) {
-        resultados.set(
-          l.ref,
-          naoAlcancou(
-            "o prazo de fim do job chegou antes de ler a ficha desta loja: a idade dela não se sabe",
-          ),
-        );
-        return;
-      }
-      const fechou = orcamentoFechado();
-      if (fechou) {
-        resultados.set(
-          l.ref,
-          naoAlcancou(
-            `o orçamento da API fechou antes de ler a ficha desta loja (${fechou.detalhe})`,
-          ),
-        );
-        return;
-      }
-      const inv = doInventario.get(l.ref);
-      const shas = shasDoEnsaio.get(l.ref);
-      if (!inv?.canal) {
-        resultados.set(
-          l.ref,
-          negativa("a loja não está no inventário que o job usou"),
-        );
-        return;
-      }
-      if (!Array.isArray(shas)) {
-        resultados.set(
-          l.ref,
-          negativa(
-            "o ensaio não trouxe os SHAs que a loja serve: sem eles a leitura da prontidão não tem base",
-          ),
-        );
-        return;
-      }
-      const pront = await lerProntidao(inv, shas);
-      const c = classificar(pront, relogio.agora(), idadeMaximaMs);
-      if (c.tipo === "FRESCA") {
-        resultados.set(l.ref, { tipo: "FRESCA", consultas: [] });
-      } else if (c.tipo === "NEGATIVA") {
-        resultados.set(l.ref, negativa(c.detalhe));
-      } else {
+  const lidasFase1 = await mapearEmParalelo(
+    candidatas,
+    CONCORRENCIA_LEITURA_REFRESCO,
+    async (l) => {
+      try {
+        if (passouDoFim()) {
+          resultados.set(
+            l.ref,
+            naoAlcancou(
+              "o prazo de fim do job chegou antes de ler a ficha desta loja: a idade dela não se sabe",
+            ),
+          );
+          return null;
+        }
+        const fechou = orcamentoFechado();
+        if (fechou) {
+          resultados.set(
+            l.ref,
+            naoAlcancou(
+              `o orçamento da API fechou antes de ler a ficha desta loja (${fechou.detalhe})`,
+            ),
+          );
+          return null;
+        }
+        const inv = doInventario.get(l.ref);
+        const shas = shasDoEnsaio.get(l.ref);
+        if (!inv?.canal) {
+          resultados.set(
+            l.ref,
+            negativa("a loja não está no inventário que o job usou"),
+          );
+          return null;
+        }
+        if (!Array.isArray(shas)) {
+          resultados.set(
+            l.ref,
+            negativa(
+              "o ensaio não trouxe os SHAs que a loja serve: sem eles a leitura da prontidão não tem base",
+            ),
+          );
+          return null;
+        }
+        const pront = await lerProntidao(inv, shas);
+        const c = classificar(pront, relogio.agora(), idadeMaximaMs);
+        if (c.tipo === "FRESCA") {
+          resultados.set(l.ref, { tipo: "FRESCA", consultas: [] });
+          return null;
+        }
+        if (c.tipo === "NEGATIVA") {
+          resultados.set(l.ref, negativa(c.detalhe));
+          return null;
+        }
         const montado = disparosDe(inv, c.consultas);
-        if (montado.problema)
+        if (montado.problema) {
           resultados.set(
             l.ref,
             negativa(montado.problema, { consultas: c.consultas }),
           );
-        else
-          vencidas.set(l.ref, {
+          return null;
+        }
+        return {
+          ref: l.ref,
+          vencida: {
             inv,
             shas,
             consultas: c.consultas,
             disparos: montado.disparos,
-          });
+          },
+        };
+      } catch (e) {
+        resultados.set(
+          l.ref,
+          negativa(`a ficha não foi lida: ${limpar(e?.message ?? e)}`),
+        );
+        return null;
       }
-    } catch (e) {
-      resultados.set(
-        l.ref,
-        negativa(`a ficha não foi lida: ${limpar(e?.message ?? e)}`),
-      );
-    }
-  });
+    },
+  );
+  /** ref → { inv, shas, consultas, disparos } das VENCIDAS, na ordem da entrada. */
+  const vencidas = new Map();
+  for (const item of lidasFase1) {
+    if (item) vencidas.set(item.ref, item.vencida);
+  }
 
   // ------------------------------------------ fase 2: um conferir por lote
   /** chave → { disparo, consulta, projeto, lojas, runId, estado, classe, detalhe } */
@@ -659,7 +681,7 @@ export async function refrescarFichas(opcoes) {
   // ----------------------------------- fase 3: reler e só então manter PRONTA
   await mapearEmParalelo(
     [...vencidas.entries()],
-    PRONTIDAO_LOJAS_EM_PARALELO,
+    CONCORRENCIA_LEITURA_REFRESCO,
     async ([ref, v]) => {
       const regs = v.chaves.map((c) => registro.get(c));
       const consultas = v.consultas;

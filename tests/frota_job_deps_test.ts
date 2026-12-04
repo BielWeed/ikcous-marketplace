@@ -39,6 +39,7 @@ import {
   CHAVES_DO_AMBIENTE_DO_CLI,
   NAO_NO_JOB,
   ambienteDasLeiturasDoCli,
+  criarLeitorDeLedgerPelaApi,
   dependenciasDoJob,
   runsDoLivroDaProveniencia,
 } from "../scripts/frota/orquestrador/job/deps-do-job.mjs";
@@ -50,6 +51,7 @@ import {
   ARQUIVO_DO_LIVRO,
   criarLivro,
 } from "../scripts/frota/orquestrador/livro.mjs";
+import { versoesAplicadas } from "../scripts/frota/publicar-release.mjs";
 
 const SHA = "a".repeat(40);
 const REF = "abcdefghijklmnopqrst";
@@ -1269,4 +1271,852 @@ Deno.test("retentativa CLI: respeita Retry-After (segundos e data HTTP) sem nunc
       "esperaMs",
     );
   }
+});
+
+// ============================================================ migrationList via Management API read-only (T54-02)
+
+const SQL_LEDGER_ESPERADO =
+  "SELECT version FROM supabase_migrations.schema_migrations ORDER BY version";
+const URL_LEDGER = (ref) =>
+  `https://api.supabase.com/v1/projects/${ref}/database/query/read-only`;
+const LIMITE_2_MIB = 2 * 1024 * 1024;
+const SEGREDO_T54B = "sbp_segredo_unico_t54b_nao_vaza_9981";
+
+function respostaJson(corpo, status = 200, headers = {}) {
+  return new Response(
+    typeof corpo === "string" ? corpo : JSON.stringify(corpo),
+    {
+      status,
+      headers: { "content-type": "application/json", ...headers },
+    },
+  );
+}
+
+/** Exige que nenhum campo visível ou inspecionado do erro vaze segredos/URL/corpo. */
+function exigirSemVazamento(erro, proibidos, contexto) {
+  const inspecoes = [
+    ["message", String(erro?.message ?? "")],
+    ["stack", String(erro?.stack ?? "")],
+    ["String", String(erro)],
+    ["util.inspect", inspect(erro)],
+    ["Deno.inspect", Deno.inspect(erro)],
+  ];
+  if (erro?.cause !== undefined) {
+    inspecoes.push(
+      ["cause.message", String(erro.cause?.message ?? "")],
+      ["cause.stack", String(erro.cause?.stack ?? "")],
+      ["util.inspect(cause)", inspect(erro.cause)],
+      ["Deno.inspect(cause)", Deno.inspect(erro.cause)],
+    );
+  }
+  for (const [onde, texto] of inspecoes) {
+    for (const segredo of proibidos) {
+      assert(
+        !texto.includes(segredo),
+        `${contexto}: vazou ${JSON.stringify(segredo)} em ${onde}`,
+      );
+    }
+  }
+}
+
+Deno.test("migrationList pela API read-only: envia POST exato, redirect error, Bearer token, aceita várias versões e tabela vazia, integra com versoesAplicadas e NÃO chama rodarSupabase", async () => {
+  const chamadas = [];
+  let payload = [
+    { version: "20261001000000" },
+    { version: "  20261002000000  " },
+    { version: "20261175000000" },
+  ];
+  const fetchImpl = async (url, init) => {
+    chamadas.push({ url, init });
+    return respostaJson(payload);
+  };
+  const cli = cliFalso();
+  const { deps } = montar({
+    cli,
+    opcoes: { fetchImpl, esperaMs: 0 },
+  });
+
+  // montar nunca toca a rede
+  assertEquals(chamadas.length, 0);
+
+  const saida = await deps.migrationList(REF);
+  assertEquals(chamadas.length, 1);
+  assertEquals(
+    cli.chamadas.length,
+    0,
+    "rodarSupabase NÃO pode ser chamado quando fetchImpl é fornecido",
+  );
+
+  const { url, init } = chamadas[0];
+  assertEquals(url, URL_LEDGER(REF));
+  assertEquals(init.method, "POST");
+  assertEquals(init.redirect, "error");
+  assertEquals(init.headers.Authorization, `Bearer ${TOKEN}`);
+  assertEquals(init.headers["Content-Type"], "application/json");
+  assertEquals(JSON.parse(init.body), { query: SQL_LEDGER_ESPERADO });
+  assert(init.signal instanceof AbortSignal, "signal AbortController presente");
+  assertEquals(init.signal.aborted, false);
+
+  assertEquals(JSON.parse(saida), {
+    migrations: [
+      { remote: "20261001000000" },
+      { remote: "20261002000000" },
+      { remote: "20261175000000" },
+    ],
+  });
+  // compatibilidade direta com versoesAplicadas(saida) do publicar-release.mjs
+  assertEquals(
+    versoesAplicadas(saida),
+    new Set(["20261001000000", "20261002000000", "20261175000000"]),
+  );
+
+  // tabela vazia []: API aceita e devolve {"migrations":[]} (versoesAplicadas falha fechado como ledger vazio)
+  payload = [];
+  const saidaVazia = await deps.migrationList(REF);
+  assertEquals(saidaVazia, JSON.stringify({ migrations: [] }));
+  assertEquals(cli.chamadas.length, 0);
+  assertThrows(() => versoesAplicadas(saidaVazia), Error, "ledger vazio");
+
+  // fetchImpl fora do tipo função recusa na montagem
+  for (const ruim of ["fetch", 42, null, {}]) {
+    assertThrows(
+      () => montar({ opcoes: { fetchImpl: ruim } }),
+      Error,
+      "fetchImpl",
+    );
+  }
+});
+
+Deno.test("migrationList seleção produção vs legado: sem rodarSupabase (produção) usa API via globalThis.fetch; com rodarSupabase e sem fetchImpl mantém CLI", async () => {
+  const dir = pasta();
+  const relogio = relogioEm(T0);
+  const livro = abrirLivro(dir, relogio);
+  const gh = ghFalso();
+  const api = apiFalsa();
+  const fetchOriginal = globalThis.fetch;
+  const chamadasGlobais = [];
+
+  globalThis.fetch = async (url, init) => {
+    chamadasGlobais.push({ url, init });
+    return respostaJson([{ version: "20261175000000" }]);
+  };
+  try {
+    // produção: frota-no-job não passa rodarSupabase nem fetchImpl
+    const depsProd = dependenciasDoJob({
+      sha: SHA,
+      livro,
+      relogio,
+      runIdAtual: 100,
+      tokenDaOrg: TOKEN,
+      ambiente: BASE,
+      rodarGh: gh.rodarGh,
+      executarGhDaApi: api.executar,
+      esperaMs: 0,
+    });
+    assertEquals(
+      chamadasGlobais.length,
+      0,
+      "montagem não pode tocar globalThis.fetch",
+    );
+    const saida = await depsProd.migrationList(REF);
+    assertEquals(chamadasGlobais.length, 1);
+    assertEquals(chamadasGlobais[0].url, URL_LEDGER(REF));
+    assertEquals(chamadasGlobais[0].init.redirect, "error");
+    assertEquals(versoesAplicadas(saida), new Set(["20261175000000"]));
+
+    // legado: com rodarSupabase e sem fetchImpl, globalThis.fetch NÃO é tocado
+    const cli = cliFalso();
+    const { deps: depsLegado } = montar({ cli });
+    await depsLegado.migrationList(REF);
+    assertEquals(chamadasGlobais.length, 1, "legado não tocou rede");
+    assertEquals(
+      cli.chamadas.map((c) => c.args.slice(0, 2).join(" ")),
+      ["link --project-ref", "migration list"],
+    );
+  } finally {
+    globalThis.fetch = fetchOriginal;
+  }
+});
+
+Deno.test("migrationList pela API: retry 1x em 429 (com Retry-After), 502, 503, erro de rede e timeout — recupera na 2ª tentativa", async () => {
+  // 1) HTTP 429 com Retry-After: 3s e clamp em 30s
+  for (const [headerValor, esperaEsperada] of [
+    ["3", 3000],
+    ["120", 30_000],
+  ]) {
+    const esperas = [];
+    const relogio = {
+      t: T0,
+      agora: () => relogio.t,
+      dormir: async (ms) => {
+        esperas.push(ms);
+        relogio.t += ms;
+      },
+    };
+    let n = 0;
+    const { deps } = montar({
+      relogio,
+      opcoes: {
+        esperaMs: 0,
+        fetchImpl: async () => {
+          n++;
+          if (n === 1)
+            return respostaJson({ message: "rate limited" }, 429, {
+              "retry-after": headerValor,
+            });
+          return respostaJson([{ version: "20261175000000" }]);
+        },
+      },
+    });
+    const saida = await deps.migrationList(REF);
+    assertEquals(n, 2);
+    assertEquals(esperas, [esperaEsperada]);
+    assertEquals(versoesAplicadas(saida), new Set(["20261175000000"]));
+  }
+
+  // 2) HTTP 500, 502, 503 e erro de rede
+  const falhasTransitorias = [
+    ["HTTP 500", () => respostaJson("erro interno", 500)],
+    ["HTTP 502", () => respostaJson("bad gateway", 502)],
+    ["HTTP 503", () => respostaJson("unavailable", 503)],
+    [
+      "erro de rede",
+      () => Promise.reject(new TypeError("fetch failed: ECONNRESET")),
+    ],
+  ];
+  for (const [nome, primeiraFalha] of falhasTransitorias) {
+    let n = 0;
+    const { deps } = montar({
+      opcoes: {
+        esperaMs: 0,
+        fetchImpl: async () => {
+          n++;
+          if (n === 1) return await primeiraFalha();
+          return respostaJson([{ version: "20261176000000" }]);
+        },
+      },
+    });
+    const saida = await deps.migrationList(REF);
+    assertEquals(n, 2, `${nome}: exatamente 2 tentativas`);
+    assertEquals(versoesAplicadas(saida), new Set(["20261176000000"]), nome);
+  }
+
+  // 3) Timeout (30s via relogio.temporizador): dispara abort, limpa no finally e recupera na 2ª
+  const prazosPedidos = [];
+  let cancelamentos = 0;
+  let nTimeout = 0;
+  let sinalDaPrimeira = null;
+  const relogioTimeout = {
+    t: T0,
+    agora: () => relogioTimeout.t,
+    dormir: async () => {},
+    temporizador: (ms) => {
+      prazosPedidos.push(ms);
+      let disparar;
+      const promessa = new Promise((ok) => {
+        disparar = ok;
+      });
+      if (nTimeout === 0) queueMicrotask(() => disparar());
+      return {
+        promessa,
+        cancelar: () => {
+          cancelamentos++;
+        },
+      };
+    },
+  };
+  const { deps: depsTimeout } = montar({
+    relogio: relogioTimeout,
+    opcoes: {
+      esperaMs: 0,
+      fetchImpl: (_url, init) => {
+        nTimeout++;
+        if (nTimeout === 1) {
+          sinalDaPrimeira = init.signal;
+          return new Promise((_ok, rej) => {
+            init.signal.addEventListener("abort", () =>
+              rej(new DOMException("Aborted", "AbortError")),
+            );
+          });
+        }
+        return Promise.resolve(respostaJson([{ version: "20261177000000" }]));
+      },
+    },
+  });
+  const saidaTimeout = await depsTimeout.migrationList(REF);
+  assertEquals(nTimeout, 2);
+  assertEquals(prazosPedidos, [30_000, 30_000]);
+  assertEquals(sinalDaPrimeira?.aborted, true, "AbortController abortou a 1ª");
+  assertEquals(
+    cancelamentos,
+    2,
+    "temporizador limpo no finally nas 2 tentativas",
+  );
+  assertEquals(versoesAplicadas(saidaTimeout), new Set(["20261177000000"]));
+});
+
+Deno.test("migrationList pela API: falha transitória nas 2 tentativas (429, 502, 503, rede, timeout) faz exatamente 2 chamadas e marca transitorio=true no erro final", async () => {
+  const cenarios = [
+    ["HTTP 429", () => respostaJson("limit", 429)],
+    ["HTTP 502", () => respostaJson("bad gateway", 502)],
+    ["HTTP 503", () => respostaJson("unavailable", 503)],
+    ["erro de rede", () => Promise.reject(new TypeError("socket hang up"))],
+  ];
+  for (const [nome, falhar] of cenarios) {
+    let n = 0;
+    const { deps } = montar({
+      opcoes: {
+        esperaMs: 0,
+        fetchImpl: async () => {
+          n++;
+          return await falhar();
+        },
+      },
+    });
+    const e = await assertRejects(() => deps.migrationList(REF), Error);
+    assertEquals(n, 2, `${nome}: exatamente 2 tentativas`);
+    assertStrictEquals(
+      e.transitorio,
+      true,
+      `${nome}: erro final precisa ter transitorio=true`,
+    );
+    assert(e.message.includes("nova tentativa"), `${nome}: aviso de retry`);
+  }
+
+  // Timeout nas 2 tentativas
+  let nTimeout = 0;
+  let cancelamentos = 0;
+  const relogioTimeout = {
+    t: T0,
+    agora: () => relogioTimeout.t,
+    dormir: async () => {},
+    temporizador: () => ({
+      promessa: Promise.resolve(),
+      cancelar: () => {
+        cancelamentos++;
+      },
+    }),
+  };
+  const { deps: depsT } = montar({
+    relogio: relogioTimeout,
+    opcoes: {
+      esperaMs: 0,
+      fetchImpl: (_url, init) => {
+        nTimeout++;
+        // ignora o signal de propósito: Promise.race precisa vencer mesmo assim
+        void init;
+        return new Promise(() => {});
+      },
+    },
+  });
+  const eT = await assertRejects(() => depsT.migrationList(REF), Error);
+  assertEquals(nTimeout, 2);
+  assertEquals(cancelamentos, 2);
+  assertStrictEquals(eT.transitorio, true);
+
+  // Borda: 1ª tentativa 503 (transitória) + 2ª tentativa 401 (definitiva) => NÃO marca transitorio=true
+  let nMisto = 0;
+  const { deps: depsMisto } = montar({
+    opcoes: {
+      esperaMs: 0,
+      fetchImpl: async () => {
+        nMisto++;
+        return nMisto === 1
+          ? respostaJson("unavailable", 503)
+          : respostaJson("unauthorized", 401);
+      },
+    },
+  });
+  const eMisto = await assertRejects(() => depsMisto.migrationList(REF), Error);
+  assertEquals(nMisto, 2);
+  assert(
+    eMisto.transitorio !== true,
+    "falha definitiva na 2ª tentativa não pode virar transitorio=true",
+  );
+});
+
+Deno.test("migrationList pela API: NUNCA dá retry em 400, 401, 403, 404 nem em redirect (erro fetch ou status 3xx ou URL desviada)", async () => {
+  const esperas = [];
+  const relogio = {
+    t: T0,
+    agora: () => relogio.t,
+    dormir: async (ms) => {
+      esperas.push(ms);
+    },
+  };
+
+  for (const status of [400, 401, 403, 404, 422, 301, 302, 307]) {
+    let n = 0;
+    const { deps } = montar({
+      relogio,
+      opcoes: {
+        esperaMs: 100,
+        fetchImpl: async () => {
+          n++;
+          return respostaJson({ error: "negado" }, status);
+        },
+      },
+    });
+    const e = await assertRejects(() => deps.migrationList(REF), Error);
+    assertEquals(n, 1, `HTTP ${status}: nunca deve retentar`);
+    assert(e.transitorio !== true, `HTTP ${status}: não é transitório`);
+  }
+
+  // Redirect rejeitado pelo fetch (forma real do Node 24/undici e forma Deno)
+  const errosRedirect = [
+    Object.assign(new TypeError("fetch failed"), {
+      cause: new Error("unexpected redirect"),
+    }),
+    new TypeError("error sending request: redirect policy is 'error'"),
+  ];
+  for (const erroRedirect of errosRedirect) {
+    let n = 0;
+    const { deps } = montar({
+      relogio,
+      opcoes: {
+        esperaMs: 100,
+        fetchImpl: async (_url, init) => {
+          n++;
+          assertEquals(init.redirect, "error");
+          throw erroRedirect;
+        },
+      },
+    });
+    const e = await assertRejects(() => deps.migrationList(REF), Error);
+    assertEquals(n, 1, "redirect nunca deve retentar");
+    assert(e.transitorio !== true);
+  }
+
+  // Resposta com redirected: true ou url diferente
+  for (const respDesviada of [
+    {
+      status: 200,
+      redirected: true,
+      url: URL_LEDGER(REF),
+      text: async () => "[]",
+    },
+    {
+      status: 200,
+      redirected: false,
+      url: "https://evil.example/v1/projects/abcdefghijklmnopqrst/database/query/read-only",
+      text: async () => "[]",
+    },
+  ]) {
+    let n = 0;
+    const { deps } = montar({
+      relogio,
+      opcoes: {
+        esperaMs: 100,
+        fetchImpl: async () => {
+          n++;
+          return respDesviada;
+        },
+      },
+    });
+    const e = await assertRejects(() => deps.migrationList(REF), Error);
+    assertEquals(n, 1, "resposta redirecionada/desviada nunca deve retentar");
+    assert(e.transitorio !== true);
+  }
+
+  assertEquals(esperas, [], "não dormiu em nenhuma falha definitiva");
+});
+
+Deno.test("migrationList pela API: rejeita ref inválido ANTES da rede, corpo > 2 MiB sem materializar, JSON inválido e estrutura inválida (todos sem retry)", async () => {
+  // 1) ref inválido (RE_REF): 0 chamadas à rede
+  let chamadasRef = 0;
+  const { deps: depsRef } = montar({
+    opcoes: {
+      esperaMs: 0,
+      fetchImpl: async () => {
+        chamadasRef++;
+        return respostaJson([]);
+      },
+    },
+  });
+  for (const ruim of [
+    "",
+    "curto",
+    "ABCDEFGHIJKLMNOPQRST",
+    "abcdefghijklmnopqrs1",
+    "../etc/passwd",
+    `${REF}/extra`,
+    `${REF}?a=1`,
+    null,
+    undefined,
+    12345,
+    SEGREDO_T54B,
+  ]) {
+    const e = await assertRejects(() => depsRef.migrationList(ruim), Error);
+    assert(e.transitorio !== true);
+    if (typeof ruim === "string" && ruim.length >= 6) {
+      assert(!e.message.includes(ruim), "ref inválido não pode ser ecoado");
+    }
+  }
+  assertEquals(chamadasRef, 0, "ref inválido nunca toca a rede");
+
+  // 2) Streaming > 2 MiB: para imediatamente sem materializar os 10 MiB e cancela o stream
+  let chamadasStream = 0;
+  let chunksPuxados = 0;
+  let streamCancelado = false;
+  const chunk512KiB = new Uint8Array(512 * 1024).fill(0x20);
+  const { deps: depsStream } = montar({
+    opcoes: {
+      esperaMs: 0,
+      fetchImpl: async () => {
+        chamadasStream++;
+        const stream = new ReadableStream(
+          {
+            pull(controller) {
+              chunksPuxados++;
+              if (chunksPuxados <= 20) controller.enqueue(chunk512KiB);
+              else controller.close();
+            },
+            cancel() {
+              streamCancelado = true;
+            },
+          },
+          { highWaterMark: 0 },
+        );
+        return new Response(stream, { status: 200 });
+      },
+    },
+  });
+  const eStream = await assertRejects(
+    () => depsStream.migrationList(REF),
+    Error,
+  );
+  assertEquals(chamadasStream, 1, "corpo > 2 MiB não faz retry");
+  assert(eStream.transitorio !== true);
+  assertEquals(
+    chunksPuxados,
+    5,
+    "para exatamente no 5º chunk (2,5 MiB > 2 MiB) sem ler os outros 15",
+  );
+  assertEquals(streamCancelado, true, "stream cancelado ao passar 2 MiB");
+
+  // 3) Content-Length > 2 MiB: rejeita sem ler nenhum chunk
+  let chunksComCl = 0;
+  let chamadasCl = 0;
+  let streamClCancelado = false;
+  const { deps: depsCl } = montar({
+    opcoes: {
+      esperaMs: 0,
+      fetchImpl: async () => {
+        chamadasCl++;
+        const stream = new ReadableStream(
+          {
+            pull(controller) {
+              chunksComCl++;
+              controller.enqueue(new TextEncoder().encode("[]"));
+              controller.close();
+            },
+            cancel() {
+              streamClCancelado = true;
+            },
+          },
+          { highWaterMark: 0 },
+        );
+        return new Response(stream, {
+          status: 200,
+          headers: { "content-length": String(LIMITE_2_MIB + 1) },
+        });
+      },
+    },
+  });
+  await assertRejects(() => depsCl.migrationList(REF), Error);
+  assertEquals(chamadasCl, 1);
+  assertEquals(chunksComCl, 0, "Content-Length > 2 MiB não leu nenhum chunk");
+  assertEquals(
+    streamClCancelado,
+    true,
+    "stream cancelado no corte por Content-Length",
+  );
+
+  // 4) Borda exata: 2 MiB exatos passa; 2 MiB + 1 byte recusa
+  const prefixo = '[{"version":"20261175000000"}]';
+  const exatamente2MiB = prefixo + " ".repeat(LIMITE_2_MIB - prefixo.length);
+  assertEquals(exatamente2MiB.length, LIMITE_2_MIB);
+  const { deps: depsExato } = montar({
+    opcoes: {
+      esperaMs: 0,
+      fetchImpl: async () => new Response(exatamente2MiB, { status: 200 }),
+    },
+  });
+  assertEquals(
+    versoesAplicadas(await depsExato.migrationList(REF)),
+    new Set(["20261175000000"]),
+  );
+
+  let chamadasMaisUm = 0;
+  const { deps: depsMaisUm } = montar({
+    opcoes: {
+      esperaMs: 0,
+      fetchImpl: async () => {
+        chamadasMaisUm++;
+        return new Response(`${exatamente2MiB} `, { status: 200 });
+      },
+    },
+  });
+  await assertRejects(() => depsMaisUm.migrationList(REF), Error);
+  assertEquals(chamadasMaisUm, 1);
+
+  // 5) Fallback sem body (dublê só com .text()) > 2 MiB também recusa sem retry
+  let chamadasTexto = 0;
+  const { deps: depsTexto } = montar({
+    opcoes: {
+      esperaMs: 0,
+      fetchImpl: async () => {
+        chamadasTexto++;
+        return { status: 200, text: async () => `${exatamente2MiB} ` };
+      },
+    },
+  });
+  await assertRejects(() => depsTexto.migrationList(REF), Error);
+  assertEquals(chamadasTexto, 1);
+
+  // 6) JSON inválido e estruturas inválidas: todos recusam sem retry
+  const corposRuins = [
+    "",
+    "{json quebrado",
+    "<html>erro</html>",
+    "{}",
+    "null",
+    "42",
+    '"texto"',
+    '{"migrations":[]}',
+    "[null]",
+    '["20261175000000"]',
+    "[123]",
+    "[{}]",
+    '[{"version":""}]',
+    '[{"version":"   "}]',
+    '[{"version":20261175000000}]',
+    '[{"version":null}]',
+    '[{"version":"20261175\\n000000"}]',
+    '[{"version":"20261175000000"},{"version":""}]',
+    '[{"remote":"20261175000000"}]',
+  ];
+  for (const corpoRuim of corposRuins) {
+    let n = 0;
+    const { deps } = montar({
+      opcoes: {
+        esperaMs: 0,
+        fetchImpl: async () => {
+          n++;
+          return new Response(corpoRuim, { status: 200 });
+        },
+      },
+    });
+    const e = await assertRejects(() => deps.migrationList(REF), Error);
+    assertEquals(n, 1, `corpo ${corpoRuim}: não pode retentar`);
+    assert(e.transitorio !== true, `corpo ${corpoRuim}: não é transitório`);
+  }
+});
+
+Deno.test("migrationList pela API: ZERO vazamento de segredo (token, URL e corpo bruto) em message, stack, cause, util.inspect e Deno.inspect em TODOS os erros", async () => {
+  const urlSensivel = URL_LEDGER(REF);
+  const corpoMarca = "CORPO_BRUTO_PRIVADO_T54B_7788";
+  const proibidos = [SEGREDO_T54B, urlSensivel, corpoMarca];
+
+  const cenarios = [
+    [
+      "HTTP 401 ecoando token e corpo",
+      async () =>
+        respostaJson(
+          { error: `${corpoMarca} token=${SEGREDO_T54B} url=${urlSensivel}` },
+          401,
+        ),
+    ],
+    [
+      "HTTP 403 ecoando token",
+      async () => respostaJson(`${corpoMarca} ${SEGREDO_T54B}`, 403),
+    ],
+    [
+      "HTTP 400 ecoando token",
+      async () => respostaJson(`${corpoMarca} ${SEGREDO_T54B}`, 400),
+    ],
+    [
+      "HTTP 404 ecoando token",
+      async () => respostaJson(`${corpoMarca} ${SEGREDO_T54B}`, 404),
+    ],
+    [
+      "HTTP 429 persistente com Retry-After malicioso",
+      async () =>
+        respostaJson(`${corpoMarca} ${SEGREDO_T54B}`, 429, {
+          "retry-after": `${SEGREDO_T54B} ${urlSensivel}`,
+        }),
+    ],
+    [
+      "HTTP 503 persistente ecoando token",
+      async () => respostaJson(`${corpoMarca} ${SEGREDO_T54B}`, 503),
+    ],
+    [
+      "erro de rede persistente com token em message/stack/cause",
+      async () => {
+        const causa = new Error(
+          `connect ${urlSensivel} token=${SEGREDO_T54B} ${corpoMarca}`,
+        );
+        causa.stack = `${causa.stack}\n    at socket (${SEGREDO_T54B})`;
+        const err = new TypeError(
+          `fetch failed ${urlSensivel} ${SEGREDO_T54B}`,
+          { cause: causa },
+        );
+        err.stack = `${err.stack}\n    at net (${SEGREDO_T54B})`;
+        throw err;
+      },
+    ],
+    [
+      "erro de redirect contendo token e URL",
+      async () => {
+        const causa = new Error(
+          `unexpected redirect to ${urlSensivel}?t=${SEGREDO_T54B}`,
+        );
+        throw new TypeError(`fetch failed ${SEGREDO_T54B}`, { cause: causa });
+      },
+    ],
+    [
+      "JSON inválido contendo token e corpo",
+      async () =>
+        new Response(`{ quebrado ${corpoMarca} ${SEGREDO_T54B}`, {
+          status: 200,
+        }),
+    ],
+    [
+      "estrutura inválida contendo token e corpo",
+      async () =>
+        respostaJson([
+          { version: "", segredo: SEGREDO_T54B, corpo: corpoMarca },
+        ]),
+    ],
+    [
+      "resposta > 2 MiB contendo token e corpo",
+      async () =>
+        new Response(
+          `${corpoMarca}${SEGREDO_T54B}${"x".repeat(LIMITE_2_MIB)}`,
+          { status: 200 },
+        ),
+    ],
+    [
+      "URL desviada contendo token",
+      async () => ({
+        status: 200,
+        redirected: false,
+        url: `https://evil.example/leak?t=${SEGREDO_T54B}&b=${corpoMarca}`,
+        text: async () => "[]",
+      }),
+    ],
+  ];
+
+  for (const [nome, fetchImpl] of cenarios) {
+    const { deps } = montar({
+      opcoes: {
+        tokenDaOrg: SEGREDO_T54B,
+        esperaMs: 0,
+        fetchImpl,
+      },
+    });
+    const erro = await assertRejects(() => deps.migrationList(REF), Error);
+    exigirSemVazamento(erro, proibidos, nome);
+  }
+
+  // Timeout persistente também não vaza token nem URL
+  const relogioTimeout = {
+    t: T0,
+    agora: () => relogioTimeout.t,
+    dormir: async () => {},
+    temporizador: () => ({ promessa: Promise.resolve(), cancelar: () => {} }),
+  };
+  const { deps: depsT } = montar({
+    relogio: relogioTimeout,
+    opcoes: {
+      tokenDaOrg: SEGREDO_T54B,
+      esperaMs: 0,
+      fetchImpl: () => new Promise(() => {}),
+    },
+  });
+  const eT = await assertRejects(() => depsT.migrationList(REF), Error);
+  exigirSemVazamento(eT, proibidos, "timeout persistente");
+
+  // ref inválido contendo o segredo não vaza
+  const { deps: depsRef } = montar({
+    opcoes: {
+      tokenDaOrg: SEGREDO_T54B,
+      esperaMs: 0,
+      fetchImpl: async () => respostaJson([]),
+    },
+  });
+  const eRef = await assertRejects(
+    () => depsRef.migrationList(SEGREDO_T54B),
+    Error,
+  );
+  exigirSemVazamento(eRef, [SEGREDO_T54B], "ref com segredo");
+});
+
+Deno.test("migrationList pela API: chamadas concorrentes para refs distintos mantêm isolamento de resultado e AbortController", async () => {
+  const refA = "aaaaaaaaaaaaaaaaaaaa";
+  const refB = "bbbbbbbbbbbbbbbbbbbb";
+  const fetchImpl = async (url, init) => {
+    if (url.includes(refA)) {
+      await new Promise((r) => setTimeout(r, 15));
+      assertEquals(init.signal.aborted, false);
+      return respostaJson([{ version: "20261001000000" }]);
+    }
+    assertEquals(init.signal.aborted, false);
+    return respostaJson([{ version: "20261002000000" }]);
+  };
+  const { deps } = montar({ opcoes: { fetchImpl, esperaMs: 0 } });
+  const [saidaA, saidaB] = await Promise.all([
+    deps.migrationList(refA),
+    deps.migrationList(refB),
+  ]);
+  assertEquals(versoesAplicadas(saidaA), new Set(["20261001000000"]));
+  assertEquals(versoesAplicadas(saidaB), new Set(["20261002000000"]));
+});
+
+Deno.test("criarLeitorDeLedgerPelaApi: timeout real com setTimeout e AbortController limpa timers no finally e rejeita com transitorio=true", async () => {
+  let tentativas = 0;
+  const sinais = [];
+  const ler = criarLeitorDeLedgerPelaApi({
+    tokenDaOrg: SEGREDO_T54B,
+    esperaMs: 0,
+    timeoutMs: 25,
+    fetchImpl: (_url, init) => {
+      tentativas++;
+      sinais.push(init.signal);
+      return new Promise((_ok, rej) => {
+        init.signal.addEventListener("abort", () =>
+          rej(new DOMException("Aborted", "AbortError")),
+        );
+      });
+    },
+  });
+  const erro = await assertRejects(() => ler(REF), Error);
+  assertEquals(tentativas, 2);
+  assertEquals(
+    sinais.every((s) => s.aborted === true),
+    true,
+    "AbortController abortou todas as tentativas",
+  );
+  assertStrictEquals(erro.transitorio, true);
+  exigirSemVazamento(erro, [SEGREDO_T54B, URL_LEDGER(REF)], "timeout real");
+
+  // validações de entrada na fábrica
+  assertThrows(() => criarLeitorDeLedgerPelaApi(null), Error);
+  assertThrows(
+    () => criarLeitorDeLedgerPelaApi({ tokenDaOrg: "curto" }),
+    Error,
+  );
+  assertThrows(
+    () =>
+      criarLeitorDeLedgerPelaApi({ tokenDaOrg: TOKEN, fetchImpl: "nao-fn" }),
+    TypeError,
+  );
+  assertThrows(
+    () => criarLeitorDeLedgerPelaApi({ tokenDaOrg: TOKEN, timeoutMs: 0 }),
+    RangeError,
+  );
+  assertThrows(
+    () => criarLeitorDeLedgerPelaApi({ tokenDaOrg: TOKEN, esperaMs: -1 }),
+    Error,
+  );
 });

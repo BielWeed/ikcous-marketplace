@@ -3323,6 +3323,49 @@ export function classificarFuncao(baixados, esperadosSha, esperadosBase) {
   };
 }
 
+const CACHE_ARQUIVOS_ESPERADOS = new WeakMap();
+
+/**
+ * Calcula `arquivosEsperados(nome, ...)` com cache no escopo da referência
+ * `lerArquivoNoSha` (`WeakMap`: isola 100% entre rodadas/testes com leitores
+ * distintos e sem estado global vazando). Devolve sempre uma cópia rasa do
+ * `Map` para que nenhuma mutação externa corrompa a entrada em cache.
+ * Em erro de leitura, nada é gravado no cache.
+ */
+export function arquivosEsperadosNoSha(
+  lerArquivoNoSha,
+  sha,
+  nome,
+  { onde } = {},
+) {
+  if (typeof lerArquivoNoSha !== "function")
+    throw new TypeError(
+      "arquivosEsperadosNoSha: lerArquivoNoSha precisa ser função",
+    );
+  let porChave = CACHE_ARQUIVOS_ESPERADOS.get(lerArquivoNoSha);
+  if (!porChave) {
+    porChave = new Map();
+    CACHE_ARQUIVOS_ESPERADOS.set(lerArquivoNoSha, porChave);
+  }
+  const estrito = typeof onde === "string" && onde.length > 0;
+  const chave = `${estrito ? "1" : "0"}\0${sha}\0${nome}`;
+  const guardado = porChave.get(chave);
+  if (guardado) return new Map(guardado);
+  const ler = estrito
+    ? (c) => {
+        const v = lerArquivoNoSha(sha, c);
+        if (v !== null && typeof v !== "string")
+          throw new Error(
+            `${onde}: lerArquivoNoSha devolveu ${typeof v} para ${c} (precisa ser texto ou null, na hora)`,
+          );
+        return v;
+      }
+    : (c) => lerArquivoNoSha(sha, c);
+  const resultado = arquivosEsperados(nome, ler);
+  porChave.set(chave, resultado);
+  return new Map(resultado);
+}
+
 // ------------------------------------------------------------------ etapa 3: paralelo e nova tentativa
 
 /**
@@ -3343,6 +3386,14 @@ export function classificarFuncao(baixados, esperadosSha, esperadosBase) {
  * número (os testes usam 1 para comparar com o serial).
  */
 export const PRONTIDAO_LOJAS_EM_PARALELO = 8;
+
+/**
+ * Quantas Edge Functions são baixadas/verificadas ao mesmo tempo dentro de
+ * UMA loja (`prontidaoDaLoja` e `functionsNoAr`). Nunca pula `baixarFuncao`
+ * de functions "inalteradas": todas seguem sendo baixadas e comparadas contra
+ * o código no ar (detecta drift manual, issue CLI #6247 e `DERIVA_ANTIGA`).
+ */
+export const DOWNLOADS_EM_PARALELO_POR_LOJA = 4;
 
 /**
  * A linha de progresso de UMA loja da prontidão, para o STDERR (nunca o
@@ -3797,67 +3848,86 @@ export async function prontidaoDaLoja(loja, canal, ctx) {
     return r;
   }
   const porNome = new Map(noAr.map((f) => [f.slug, f]));
-  for (const nome of funcoesDoSha) {
-    const esperadosSha = arquivosEsperados(nome, (c) =>
-      deps.lerArquivoNoSha(sha, c),
-    );
-    const esperadosBase = base
-      ? arquivosEsperados(nome, (c) => deps.lerArquivoNoSha(base, c))
-      : null;
-    const viva = porNome.get(nome);
-    if (!viva) {
-      const mudou =
-        esperadosBase === null ||
-        [...esperadosSha].some(
-          ([c, v]) =>
-            normalizar(esperadosBase.get(c) ?? null) !== normalizar(v),
-        ) ||
-        esperadosBase.size !== esperadosSha.size;
-      // `ausente` separa a function que FALTA na loja da deriva de uma function
-      // presente com conteúdo velho: só a que falta ganha comando de publicar
-      // mesmo sem bloquear (loja nova; ver comandosDeConserto).
-      r.funcoes.push({
+  const resultadosFuncoes = await mapearEmParalelo(
+    funcoesDoSha,
+    DOWNLOADS_EM_PARALELO_POR_LOJA,
+    async (nome) => {
+      const esperadosSha = arquivosEsperadosNoSha(
+        deps.lerArquivoNoSha,
+        sha,
         nome,
-        estado: mudou ? "NAO_PRONTA" : "DERIVA_ANTIGA",
-        motivo: "não publicada nesta loja",
-        ausente: true,
-      });
-      continue;
-    }
-    const esperado = verifyJwt[nome] ?? true;
-    if (viva.verify_jwt !== esperado) {
-      r.funcoes.push({
-        nome,
-        estado: "NAO_PRONTA",
-        motivo: `verify_jwt ${viva.verify_jwt} no ar, config.toml do SHA diz ${esperado}`,
-      });
-      continue;
-    }
-    let baixados;
-    try {
-      baixados = new Map(
-        (await deps.baixarFuncao(loja.ref, nome)).map((a) => [
-          a.caminho,
-          a.conteudo,
-        ]),
       );
-    } catch (e) {
-      const motivo = `download falhou: ${e.message}`;
-      r.funcoes.push({
-        nome,
-        estado: "NAO_PRONTA",
-        motivo,
-        falhaDeLeitura: true,
-      });
-      r.falhasDeLeitura.push(`function ${nome}: ${motivo}`);
-      continue;
-    }
-    const c = classificarFuncao(baixados, esperadosSha, esperadosBase);
-    r.funcoes.push({
-      nome,
-      estado: c.estado,
-      motivo: c.divergentes.length ? c.divergentes.join(", ") : "",
-    });
+      const esperadosBase = base
+        ? arquivosEsperadosNoSha(deps.lerArquivoNoSha, base, nome)
+        : null;
+      const viva = porNome.get(nome);
+      if (!viva) {
+        const mudou =
+          esperadosBase === null ||
+          [...esperadosSha].some(
+            ([c, v]) =>
+              normalizar(esperadosBase.get(c) ?? null) !== normalizar(v),
+          ) ||
+          esperadosBase.size !== esperadosSha.size;
+        // `ausente` separa a function que FALTA na loja da deriva de uma function
+        // presente com conteúdo velho: só a que falta ganha comando de publicar
+        // mesmo sem bloquear (loja nova; ver comandosDeConserto).
+        return {
+          funcao: {
+            nome,
+            estado: mudou ? "NAO_PRONTA" : "DERIVA_ANTIGA",
+            motivo: "não publicada nesta loja",
+            ausente: true,
+          },
+          falhaDeLeitura: null,
+        };
+      }
+      const esperado = verifyJwt[nome] ?? true;
+      if (viva.verify_jwt !== esperado) {
+        return {
+          funcao: {
+            nome,
+            estado: "NAO_PRONTA",
+            motivo: `verify_jwt ${viva.verify_jwt} no ar, config.toml do SHA diz ${esperado}`,
+          },
+          falhaDeLeitura: null,
+        };
+      }
+      let baixados;
+      try {
+        baixados = new Map(
+          (await deps.baixarFuncao(loja.ref, nome)).map((a) => [
+            a.caminho,
+            a.conteudo,
+          ]),
+        );
+      } catch (e) {
+        const motivo = `download falhou: ${e.message}`;
+        return {
+          funcao: {
+            nome,
+            estado: "NAO_PRONTA",
+            motivo,
+            falhaDeLeitura: true,
+          },
+          falhaDeLeitura: `function ${nome}: ${motivo}`,
+        };
+      }
+      const c = classificarFuncao(baixados, esperadosSha, esperadosBase);
+      return {
+        funcao: {
+          nome,
+          estado: c.estado,
+          motivo: c.divergentes.length ? c.divergentes.join(", ") : "",
+        },
+        falhaDeLeitura: null,
+      };
+    },
+  );
+  for (const item of resultadosFuncoes) {
+    r.funcoes.push(item.funcao);
+    if (item.falhaDeLeitura !== null)
+      r.falhasDeLeitura.push(item.falhaDeLeitura);
   }
   return r;
 }
@@ -5465,6 +5535,13 @@ export function rodar(comando, args, opcoes = {}) {
           const falha = new Error(
             `${path.basename(comando)} ${args[0]} falhou${linha ? `: ${linha.slice(0, 200)}` : ""}`,
           );
+          if (
+            typeof erro.code === "number" &&
+            erro.killed !== true &&
+            !erro.signal
+          ) {
+            falha.codigoSaida = erro.code;
+          }
           // rede/tempo esgotado: `comUmaRetentativa` repete UMA vez as leituras
           if (falhaDeComandoEhTransitoria(erro, stderr)) {
             falha.transitorio = true;
@@ -5886,10 +5963,72 @@ export function criarLeitorDeRuns({
 }
 
 /**
- * `rodarGh(args, opcoes)` e `rodarSupabase(args, opcoes)` existem só para os
- * testes trocarem o `gh` e o CLI do Supabase por dublês (nunca rede, nunca
- * token); em produção ninguém passa nada e valem os CLIs reais do PATH,
- * exatamente como antes.
+ * Memoiza `git diff --quiet a b -- ...caminhos` dentro da instância de
+ * `dependenciasReais`, compartilhando a promessa em voo entre chamadas
+ * concorrentes para a mesma chave `${a}\0${b}\0${caminhos.join("\0")}`.
+ *
+ * Anti-envenenamento: só entram no cache permanente os resultados
+ * determinísticos do `git diff --quiet`:
+ *  - exit 0 → cacheia `true`
+ *  - exit 1 (não transitório, sem killed/signal) → cacheia `false`
+ *  - qualquer outro erro (exit 128/commit ausente antes de `git fetch`,
+ *    timeout, ENOENT, exceção) → devolve `false` sem gravar no cache e remove
+ *    da tabela em voo no `finally`.
+ */
+export function criarArvoreIgual(executarGit) {
+  const resolvidos = new Map();
+  const emVoo = new Map();
+  return async (a, b, caminhos) => {
+    if (
+      !RE_SHA.test(String(a)) ||
+      !RE_SHA.test(String(b)) ||
+      !Array.isArray(caminhos) ||
+      caminhos.some((c) => typeof c !== "string")
+    )
+      return false;
+    const lista = [...caminhos];
+    const chave = `${a}\0${b}\0${lista.join("\0")}`;
+    if (resolvidos.has(chave)) return resolvidos.get(chave);
+    if (emVoo.has(chave)) return emVoo.get(chave);
+    let finalizou = false;
+    const promessa = (async () => {
+      try {
+        await executarGit(["diff", "--quiet", a, b, "--", ...lista]);
+        resolvidos.set(chave, true);
+        return true;
+      } catch (e) {
+        const codigoSaida =
+          typeof e?.codigoSaida === "number"
+            ? e.codigoSaida
+            : typeof e?.exitCode === "number"
+              ? e.exitCode
+              : typeof e?.code === "number"
+                ? e.code
+                : null;
+        if (
+          codigoSaida === 1 &&
+          e?.transitorio !== true &&
+          e?.killed !== true &&
+          !e?.signal
+        ) {
+          resolvidos.set(chave, false);
+        }
+        return false; // diferença (exit 1) ou commit ausente/erro: sem evidência
+      } finally {
+        finalizou = true;
+        emVoo.delete(chave);
+      }
+    })();
+    if (!finalizou) emVoo.set(chave, promessa);
+    return promessa;
+  };
+}
+
+/**
+ * `rodarGh(args, opcoes)`, `rodarSupabase(args, opcoes)` e `rodarGit(args)`
+ * existem só para os testes trocarem o `gh`, o CLI do Supabase e o `git` por
+ * dublês (nunca rede, nunca token); em produção ninguém passa nada e valem os
+ * CLIs reais do PATH, exatamente como antes.
  *
  * `frota: { sha, relogio? }` (E2 T9): `sha` é a versão que o portão decide. Com
  * ele, listarRuns/logDoRun passam a juntar à lista real do GitHub o livro de
@@ -5905,6 +6044,7 @@ export function criarLeitorDeRuns({
 export function dependenciasReais({
   rodarGh,
   rodarSupabase,
+  rodarGit,
   validadeDaListaDeRunsMs,
   frota,
 } = {}) {
@@ -5925,7 +6065,7 @@ export function dependenciasReais({
   const executarGh = rodarGh ?? ((args, opcoes) => rodar(gh, args, opcoes));
   const executarSupabase =
     rodarSupabase ?? ((args, opcoes) => rodar(supabase, args, opcoes));
-  const git = (args) => rodar("git", ["-C", RAIZ, ...args]);
+  const git = rodarGit ?? ((args) => rodar("git", ["-C", RAIZ, ...args]));
   const cache = new Map();
   const leitorDeRuns = criarLeitorDeRuns({
     executarGh,
@@ -5979,15 +6119,7 @@ export function dependenciasReais({
         .map((s) => s.trim())
         .filter(Boolean),
     lerArquivoNoSha: (sha, caminho) => lerNoSha(sha, caminho, cache),
-    arvoreIgual: async (a, b, caminhos) => {
-      if (!RE_SHA.test(String(a)) || !RE_SHA.test(String(b))) return false;
-      try {
-        await git(["diff", "--quiet", a, b, "--", ...caminhos]);
-        return true;
-      } catch {
-        return false; // diferença (exit 1) ou commit ausente: sem evidência
-      }
-    },
+    arvoreIgual: criarArvoreIgual(git),
     // `{ desde, ate, emAndamento, projetos }` é a janela que a decisão precisa
     // (ms) e os projetos que ela julga: lerRunsEmFaixas lê tudo dela, sem o
     // corte de 1000 do GitHub, e a lista lida é COMPARTILHADA entre as lojas

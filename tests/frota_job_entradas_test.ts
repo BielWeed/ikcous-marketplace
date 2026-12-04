@@ -131,7 +131,7 @@ Deno.test("o retorno nunca carrega o valor de um token", () => {
   assert(!tudo.includes(TOKEN_LOJAS), "SUPABASE_ACCESS_TOKEN_LOJAS no retorno");
 });
 
-Deno.test("padrões: resoluções ausentes/vazias = [], em_voo ausente/vazio = 5, login ausente = false", () => {
+Deno.test("padrões: resoluções ausentes/vazias = [], em_voo ausente/vazio = 10, login ausente = false", () => {
   for (const vazio of [undefined, ""]) {
     const r = lerEntradasDoJob(
       envCom({
@@ -142,7 +142,7 @@ Deno.test("padrões: resoluções ausentes/vazias = [], em_voo ausente/vazio = 5
     );
     assert(r.ok, `vazio=${vazio}: ${r.motivo}`);
     assertEquals(r.entradas.resolucoes, []);
-    assertEquals(r.entradas.emVoo, 5);
+    assertEquals(r.entradas.emVoo, 10);
     assertEquals(r.entradas.loginConferido, false);
   }
 });
