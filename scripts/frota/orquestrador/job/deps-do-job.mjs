@@ -21,15 +21,19 @@
  *    O executor que nasce assim é inalcançável: as quatro funções acima são
  *    trocadas, e ele só existe dentro delas.
  *
- * 2. AMBIENTE DE CHAVES EXATAS (invariante 15). `migrationList`,
- *    `listarFuncoes`, `baixarFuncao` e `listarSegredos` rodam o CLI do
- *    Supabase por UM só executor, que SEMPRE troca o `env` da chamada por
+ * 2. AMBIENTE DE CHAVES EXATAS (invariante 15) E LEDGER VIA API READ-ONLY
+ *    (T54-02). `listarFuncoes`, `baixarFuncao` e `listarSegredos` rodam o CLI
+ *    do Supabase por UM só executor, que SEMPRE troca o `env` da chamada por
  *    {HOME, PATH, SUPABASE_ACCESS_TOKEN}: nem o `env` que o chamador pede (o
- *    `token` do baixarFuncao monta `{...process.env, …}`) vale. O token passa
- *    pela régua da T3 (`/^[\x21-\x7e]{8,}$/`) ANTES de qualquer chamada, e o
- *    valor nunca aparece em mensagem (nem no erro do CLI, onde é apagado).
- *    Cópia pequena do `ambienteDoFilho("cli")` da T3 (transporte-local.mjs,
- *    que não está nesta base): quando a T3 juntar, trocar pelo import.
+ *    `token` do baixarFuncao monta `{...process.env, …}`) vale. Para o ledger
+ *    (`migrationList`), em produção (sem `rodarSupabase`) ou quando `fetchImpl`
+ *    é fornecido, o job consulta diretamente o endpoint read-only da Management
+ *    API (`POST /v1/projects/{ref}/database/query/read-only`) com timeout de
+ *    30 s, teto estrito de 2 MiB em streaming, `redirect: "error"`, retry 1x
+ *    apenas em falha transitória e redação total do token/URL/corpo; quando um
+ *    teste legado injeta `rodarSupabase` sem `fetchImpl`, preserva o caminho do
+ *    CLI. O token passa pela régua da T3 (`/^[\x21-\x7e]{8,}$/`) ANTES de
+ *    qualquer chamada, e o valor nunca aparece em mensagem (nem em erros).
  *
  * 3. EVIDÊNCIA COMBINADA (T4). `listarRuns` e `logDoRun` são os de
  *    `criarEvidenciaCombinada` (livro + lista real do GitHub), com o
@@ -63,13 +67,16 @@
  *    O orçamento (`deps.orcamento`) é devolvido para a janela usar o MESMO.
  */
 
+import { Buffer } from "node:buffer";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { resolverCliVercel } from "../../conferir-frota.mjs";
 import {
   comRetentativaNasLeiturasCli,
+  comUmaRetentativa,
   dependenciasReais,
+  lerRetryAfterMsDeErro,
   rodar,
 } from "../../publicar-release.mjs";
 import { apiPeloGh } from "../disparar.mjs";
@@ -93,6 +100,17 @@ export const CHAVES_DO_AMBIENTE_DO_CLI = Object.freeze([
 
 /** A régua do token da org (a mesma da T3): ASCII visível, 8 ou mais. */
 const RE_TOKEN = /^[\x21-\x7e]{8,}$/;
+/** Ref de projeto Supabase (o mesmo padrão fail-closed de lojas.cjs e publicar-release.mjs). */
+const RE_REF = /^[a-z]{20}$/;
+/** Base fixa da Management API: nem env nem opção a troca (o token iria junto). */
+const BASE_MANAGEMENT_API = "https://api.supabase.com";
+/** Consulta fixa para leitura do ledger de migrations pela API read-only. */
+export const SQL_LEITURA_LEDGER =
+  "SELECT version FROM supabase_migrations.schema_migrations ORDER BY version";
+/** Prazo próprio (30 s) por tentativa da leitura do ledger via API read-only. */
+export const PRAZO_LEITURA_LEDGER_MS = 30_000;
+/** Teto estrito de leitura do corpo da resposta (2 MiB, em streaming). */
+export const LIMITE_CORPO_LEDGER_BYTES = 2 * 1024 * 1024;
 
 /** As opções que a montagem aceita; qualquer outra recusa (typo não passa calado). */
 const OPCOES = Object.freeze([
@@ -106,6 +124,7 @@ const OPCOES = Object.freeze([
   "rodarGh",
   "rodarSupabase",
   "executarGhDaApi",
+  "fetchImpl",
   "orcamento",
   "sobrescritas",
   "esperaMs",
@@ -139,6 +158,353 @@ function exigirToken(token) {
     throw new Error(
       "dependenciasDoJob: token da org ausente ou fora do formato (ASCII visível, 8 ou mais, sem espaço nem quebra de linha)",
     );
+}
+
+/** Apaga o valor do token em strings, erros e na cadeia `cause`. */
+function criarApagadorDeToken(tokenDaOrg) {
+  const semOToken = (texto) =>
+    typeof texto === "string" ? texto.split(tokenDaOrg).join("***") : texto;
+  const apagarOToken = (e, vistos = new Set()) => {
+    if (typeof e === "string") return semOToken(e);
+    if (e instanceof Error && !vistos.has(e)) {
+      vistos.add(e);
+      e.message = semOToken(e.message);
+      e.stack = semOToken(e.stack);
+      if (typeof e.stderr === "string") e.stderr = semOToken(e.stderr);
+      if (typeof e.stdout === "string") e.stdout = semOToken(e.stdout);
+      if (e.cause !== undefined) e.cause = apagarOToken(e.cause, vistos);
+    }
+    return e;
+  };
+  return apagarOToken;
+}
+
+function temCaractereDeControle(texto) {
+  for (let i = 0; i < texto.length; i++) {
+    const code = texto.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+
+function cancelarCorpoSilencioso(resposta) {
+  try {
+    const promessa = resposta?.body?.cancel?.();
+    if (typeof promessa?.catch === "function") promessa.catch(() => {});
+  } catch {
+    /* descartar corpo de erro nunca pode esconder o motivo real */
+  }
+}
+
+/** Detecta rejeição por `redirect: "error"` (Node/undici coloca em `cause`, Deno em `message`). */
+function ehErroDeRedirect(erro) {
+  const vistos = new Set();
+  let atual = erro;
+  for (
+    let prof = 0;
+    prof < 6 && atual !== null && atual !== undefined;
+    prof++
+  ) {
+    if (typeof atual === "string") return /redirect/i.test(atual);
+    if (typeof atual !== "object" || vistos.has(atual)) break;
+    vistos.add(atual);
+    if (
+      (typeof atual.name === "string" && /redirect/i.test(atual.name)) ||
+      (typeof atual.code === "string" && /redirect/i.test(atual.code)) ||
+      (typeof atual.message === "string" && /redirect/i.test(atual.message))
+    )
+      return true;
+    atual = atual.cause;
+  }
+  return false;
+}
+
+const falhaDefinitivaLedger = (motivo) =>
+  new Error(`migrationList (API): ${motivo}`);
+
+const falhaTransitoriaLedger = (motivo, extra = {}) =>
+  Object.assign(new Error(`migrationList (API): ${motivo}`), {
+    transitorio: true,
+    ...extra,
+  });
+
+/**
+ * Lê o corpo HTTP em streaming com teto estrito em bytes (sem materializar
+ * resposta gigante). Cancela o stream assim que excede `limiteBytes`.
+ */
+async function lerTextoComTeto(resposta, limiteBytes, jaExpirou) {
+  const clBruto =
+    typeof resposta.headers?.get === "function"
+      ? resposta.headers.get("content-length")
+      : undefined;
+  if (typeof clBruto === "string" && /^\d+$/.test(clBruto.trim())) {
+    const cl = Number(clBruto.trim());
+    if (Number.isFinite(cl) && cl > limiteBytes) {
+      cancelarCorpoSilencioso(resposta);
+      throw falhaDefinitivaLedger("resposta excede o limite de 2 MiB");
+    }
+  }
+
+  if (resposta.body && typeof resposta.body.getReader === "function") {
+    const reader = resposta.body.getReader();
+    const pedacos = [];
+    let total = 0;
+    let concluido = false;
+    try {
+      while (!concluido) {
+        let passo;
+        try {
+          passo = await reader.read();
+        } catch {
+          if (jaExpirou()) throw falhaTransitoriaLedger("tempo esgotado");
+          throw falhaTransitoriaLedger("falha ao ler corpo da resposta");
+        }
+        if (passo.done) {
+          concluido = true;
+          break;
+        }
+        const valor = passo.value;
+        let bytes;
+        if (valor instanceof Uint8Array) {
+          bytes = valor;
+        } else if (typeof valor === "string") {
+          bytes = new TextEncoder().encode(valor);
+        } else {
+          await reader.cancel().catch(() => {});
+          throw falhaDefinitivaLedger("corpo da resposta em formato inválido");
+        }
+        total += bytes.byteLength;
+        if (total > limiteBytes) {
+          await reader.cancel().catch(() => {});
+          throw falhaDefinitivaLedger("resposta excede o limite de 2 MiB");
+        }
+        pedacos.push(bytes);
+      }
+    } finally {
+      try {
+        reader.releaseLock();
+      } catch {
+        /* lock já liberado */
+      }
+    }
+    const junto = new Uint8Array(total);
+    let deslocamento = 0;
+    for (const pedaco of pedacos) {
+      junto.set(pedaco, deslocamento);
+      deslocamento += pedaco.byteLength;
+    }
+    try {
+      return new TextDecoder("utf-8", { fatal: true }).decode(junto);
+    } catch {
+      throw falhaDefinitivaLedger("corpo da resposta não é UTF-8 válido");
+    }
+  }
+
+  if (typeof resposta.text !== "function")
+    throw falhaDefinitivaLedger("resposta sem corpo legível");
+  let texto;
+  try {
+    texto = await resposta.text();
+  } catch {
+    if (jaExpirou()) throw falhaTransitoriaLedger("tempo esgotado");
+    throw falhaTransitoriaLedger("falha ao ler corpo da resposta");
+  }
+  if (typeof texto !== "string")
+    throw falhaDefinitivaLedger("corpo da resposta em formato inválido");
+  if (Buffer.byteLength(texto, "utf8") > limiteBytes)
+    throw falhaDefinitivaLedger("resposta excede o limite de 2 MiB");
+  return texto;
+}
+
+/**
+ * Leitor do ledger de migrations pela Management API read-only
+ * (`POST /v1/projects/{ref}/database/query/read-only`), substituindo o spawn de
+ * `supabase link + migration list` no job da frota (T54-02).
+ *
+ * - Timeout de 30 s por tentativa via AbortController (limpo no finally);
+ * - Teto estrito de 2 MiB no corpo em streaming; `redirect: "error"`;
+ * - Retry 1x APENAS em falha transitória (429, 5xx, rede, timeout), preservando
+ *   `transitorio: true` no erro final quando a 2ª tentativa também é transitória;
+ * - Zero vazamento de token, URL ou corpo bruto em qualquer erro.
+ */
+export function criarLeitorDeLedgerPelaApi(opcoes = {}) {
+  if (!ehObjetoSimples(opcoes))
+    throw new Error(
+      "criarLeitorDeLedgerPelaApi: as opções precisam ser um objeto",
+    );
+  const {
+    tokenDaOrg,
+    fetchImpl,
+    relogio,
+    esperaMs,
+    timeoutMs = PRAZO_LEITURA_LEDGER_MS,
+  } = opcoes;
+  exigirToken(tokenDaOrg);
+  if (fetchImpl !== undefined && typeof fetchImpl !== "function")
+    throw new TypeError(
+      "criarLeitorDeLedgerPelaApi: fetchImpl precisa ser uma função",
+    );
+  if (
+    esperaMs !== undefined &&
+    (typeof esperaMs !== "number" || !Number.isFinite(esperaMs) || esperaMs < 0)
+  )
+    throw new Error(
+      "criarLeitorDeLedgerPelaApi: esperaMs precisa ser um número finito maior ou igual a zero",
+    );
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1)
+    throw new RangeError(
+      "criarLeitorDeLedgerPelaApi: timeoutMs precisa ser um inteiro positivo",
+    );
+
+  const buscar = fetchImpl ?? ((...args) => globalThis.fetch(...args));
+  const apagarOToken = criarApagadorDeToken(tokenDaOrg);
+  const agoraDaRetentativa =
+    typeof relogio?.agora === "function" ? () => relogio.agora() : undefined;
+  const opcoesDeRetentativa = {
+    ...(esperaMs === undefined ? {} : { esperaMs }),
+    ...(typeof relogio?.dormir === "function"
+      ? { dormir: (ms) => relogio.dormir(ms) }
+      : {}),
+    ...(agoraDaRetentativa === undefined ? {} : { agora: agoraDaRetentativa }),
+  };
+
+  async function lerUmaVez(ref) {
+    const url = `${BASE_MANAGEMENT_API}/v1/projects/${ref}/database/query/read-only`;
+    const controle = new AbortController();
+    let expirou = false;
+    let cancelarTempo;
+    let estouro;
+    if (typeof relogio?.temporizador === "function") {
+      const temp = relogio.temporizador(timeoutMs);
+      cancelarTempo = () => temp.cancelar();
+      estouro = temp.promessa.then(() => {
+        expirou = true;
+        controle.abort();
+        throw falhaTransitoriaLedger("tempo esgotado");
+      });
+    } else {
+      let idTimer;
+      estouro = new Promise((_, rejeitar) => {
+        idTimer = setTimeout(() => {
+          expirou = true;
+          controle.abort();
+          rejeitar(falhaTransitoriaLedger("tempo esgotado"));
+        }, timeoutMs);
+      });
+      cancelarTempo = () => clearTimeout(idTimer);
+    }
+
+    const chamada = (async () => {
+      let resposta;
+      try {
+        resposta = await buscar(url, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${tokenDaOrg}`,
+            "Content-Type": "application/json",
+            Accept: "application/json",
+          },
+          body: JSON.stringify({ query: SQL_LEITURA_LEDGER }),
+          signal: controle.signal,
+          redirect: "error",
+        });
+      } catch (err) {
+        if (expirou) throw falhaTransitoriaLedger("tempo esgotado");
+        if (ehErroDeRedirect(err))
+          throw falhaDefinitivaLedger("redirecionamento recusado");
+        throw falhaTransitoriaLedger("falha de rede");
+      }
+
+      if (!resposta || typeof resposta !== "object")
+        throw falhaDefinitivaLedger("resposta HTTP inválida");
+      if (resposta.redirected === true || resposta.type === "opaqueredirect") {
+        cancelarCorpoSilencioso(resposta);
+        throw falhaDefinitivaLedger("redirecionamento recusado");
+      }
+      if (
+        typeof resposta.url === "string" &&
+        resposta.url !== "" &&
+        resposta.url !== url
+      ) {
+        cancelarCorpoSilencioso(resposta);
+        throw falhaDefinitivaLedger("resposta veio de URL inesperada");
+      }
+
+      const status = resposta.status;
+      if (!Number.isInteger(status)) {
+        cancelarCorpoSilencioso(resposta);
+        throw falhaDefinitivaLedger("status HTTP inválido");
+      }
+      if (status >= 300 && status <= 399) {
+        cancelarCorpoSilencioso(resposta);
+        throw falhaDefinitivaLedger("redirecionamento recusado");
+      }
+      if (status === 429 || (status >= 500 && status <= 599)) {
+        const retryAfterMs = lerRetryAfterMsDeErro(
+          { headers: resposta.headers },
+          agoraDaRetentativa,
+        );
+        cancelarCorpoSilencioso(resposta);
+        throw falhaTransitoriaLedger(
+          `HTTP ${status}`,
+          retryAfterMs === null ? {} : { retryAfterMs },
+        );
+      }
+      if (status < 200 || status > 299) {
+        cancelarCorpoSilencioso(resposta);
+        throw falhaDefinitivaLedger(`HTTP ${status}`);
+      }
+
+      const texto = await lerTextoComTeto(
+        resposta,
+        LIMITE_CORPO_LEDGER_BYTES,
+        () => expirou,
+      );
+      let linhas;
+      try {
+        linhas = JSON.parse(texto);
+      } catch {
+        throw falhaDefinitivaLedger("resposta não é JSON válido");
+      }
+      if (!Array.isArray(linhas))
+        throw falhaDefinitivaLedger("resposta não é uma lista JSON");
+
+      const migrations = [];
+      for (const linha of linhas) {
+        if (
+          !ehObjetoSimples(linha) ||
+          !Object.hasOwn(linha, "version") ||
+          typeof linha.version !== "string"
+        )
+          throw falhaDefinitivaLedger("linha sem campo version válido");
+        const versao = linha.version.trim();
+        if (versao === "" || temCaractereDeControle(versao))
+          throw falhaDefinitivaLedger("linha sem campo version válido");
+        migrations.push({ remote: versao });
+      }
+      return JSON.stringify({ migrations });
+    })();
+
+    try {
+      return await Promise.race([chamada, estouro]);
+    } finally {
+      cancelarTempo();
+      chamada.catch(() => {});
+      estouro.catch(() => {});
+    }
+  }
+
+  return async function migrationListPelaApi(ref) {
+    if (typeof ref !== "string" || !RE_REF.test(ref))
+      throw falhaDefinitivaLedger("ref inválido");
+    try {
+      return await comUmaRetentativa(() => lerUmaVez(ref), opcoesDeRetentativa);
+    } catch (e) {
+      if (e instanceof Error && e?.cause?.transitorio === true)
+        e.transitorio = true;
+      throw apagarOToken(e);
+    }
+  };
 }
 
 /**
@@ -271,7 +637,7 @@ function comACasaDaVercelDeFachada(montar) {
  *   restauracao    a proveniência do artefato restaurado, ou null/ausente
  *   tokenDaOrg     o VALOR do segredo da org (régua da T3)
  *   ambiente       de onde saem HOME e PATH (padrão process.env)
- *   rodarGh, rodarSupabase, executarGhDaApi   dublês (padrão: os CLIs do PATH)
+ *   rodarGh, rodarSupabase, executarGhDaApi, fetchImpl   dublês (padrão: CLIs do PATH / fetch global)
  *   orcamento      criarOrcamentoDaApi() (padrão: um novo, com o `relogio`)
  *   sobrescritas   só as de SOBRESCRITAS_PERMITIDAS
  * Devolve o objeto (congelado) que o portão e o `atualizarFrota` leem, mais
@@ -298,6 +664,7 @@ export function dependenciasDoJob(opcoes = {}) {
     rodarGh,
     rodarSupabase,
     executarGhDaApi,
+    fetchImpl,
     orcamento = criarOrcamentoDaApi({ relogio }),
     sobrescritas = {},
     esperaMs,
@@ -318,6 +685,7 @@ export function dependenciasDoJob(opcoes = {}) {
     ["rodarGh", rodarGh],
     ["rodarSupabase", rodarSupabase],
     ["executarGhDaApi", executarGhDaApi],
+    ["fetchImpl", fetchImpl],
   ])
     if (fn !== undefined && typeof fn !== "function")
       throw new Error(`dependenciasDoJob: ${nome} precisa ser uma função`);
@@ -345,20 +713,7 @@ export function dependenciasDoJob(opcoes = {}) {
   // o CLI do Supabase do job: UM só, sempre com o ambiente exato
   const supabaseCru =
     rodarSupabase ?? ((args, opc) => rodar("supabase", args, opc));
-  const semOToken = (texto) =>
-    typeof texto === "string" ? texto.split(tokenDaOrg).join("***") : texto;
-  const apagarOToken = (e, vistos = new Set()) => {
-    if (typeof e === "string") return semOToken(e);
-    if (e instanceof Error && !vistos.has(e)) {
-      vistos.add(e);
-      e.message = semOToken(e.message);
-      e.stack = semOToken(e.stack);
-      if (typeof e.stderr === "string") e.stderr = semOToken(e.stderr);
-      if (typeof e.stdout === "string") e.stdout = semOToken(e.stdout);
-      if (e.cause !== undefined) e.cause = apagarOToken(e.cause, vistos);
-    }
-    return e;
-  };
+  const apagarOToken = criarApagadorDeToken(tokenDaOrg);
   const supabaseDoJob = async (args, opc = {}) => {
     const semEnv = Object.fromEntries(
       Object.entries(opc ?? {}).filter(([k]) => k !== "env"),
@@ -386,7 +741,11 @@ export function dependenciasDoJob(opcoes = {}) {
   const base = comACasaDaVercelDeFachada(() =>
     dependenciasReais({ rodarGh: ghDoJob, rodarSupabase: supabaseDoJob }),
   );
-  // retentativa SOMENTE nas 4 leituras CLI idempotentes do Supabase (com token sempre apagado)
+  // retentativa SOMENTE nas leituras idempotentes do Supabase (com token sempre apagado);
+  // em produção (sem rodarSupabase) ou com fetchImpl explícito, o ledger sai direto da
+  // Management API read-only (sem spawn de `supabase link + migration list`).
+  const usarApiParaLedger =
+    fetchImpl !== undefined || rodarSupabase === undefined;
   const opcoesDeRetentativa = {
     ...(esperaMs === undefined ? {} : { esperaMs }),
     ...(typeof relogio?.dormir === "function"
@@ -396,7 +755,7 @@ export function dependenciasDoJob(opcoes = {}) {
   };
   const leiturasCliComRetentativa = comRetentativaNasLeiturasCli(
     {
-      migrationList: base.migrationList,
+      ...(usarApiParaLedger ? {} : { migrationList: base.migrationList }),
       listarFuncoes: base.listarFuncoes,
       baixarFuncao: base.baixarFuncao,
       listarSegredos: listarSegredosCru,
@@ -412,7 +771,16 @@ export function dependenciasDoJob(opcoes = {}) {
         throw apagarOToken(e);
       }
     };
-  const migrationList = protegerToken(leiturasCliComRetentativa.migrationList);
+  const migrationList = protegerToken(
+    usarApiParaLedger
+      ? criarLeitorDeLedgerPelaApi({
+          tokenDaOrg,
+          fetchImpl,
+          relogio,
+          esperaMs,
+        })
+      : leiturasCliComRetentativa.migrationList,
+  );
   const listarFuncoes = protegerToken(leiturasCliComRetentativa.listarFuncoes);
   const baixarFuncao = protegerToken(leiturasCliComRetentativa.baixarFuncao);
   const listarSegredos = protegerToken(

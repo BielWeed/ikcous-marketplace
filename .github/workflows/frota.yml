@@ -111,10 +111,10 @@ on:
         type: string
         default: "[]"
       em_voo:
-        description: "Quantas lojas ao mesmo tempo (1 a 10; o padrao 5 vem da medicao da T0)"
+        description: "Quantas lojas ao mesmo tempo (1 a 10; padrao 10, teto 10 pela fila Docker)"
         required: false
         type: choice
-        default: "5"
+        default: "10"
         options:
           - "1"
           - "2"

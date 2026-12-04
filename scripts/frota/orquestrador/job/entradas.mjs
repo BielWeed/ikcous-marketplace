@@ -44,8 +44,8 @@ export const RAMO_DA_FROTA = "refs/heads/claude/app-major-upgrade-wmc8x2";
  * tag não passam — comparação inteira, nunca "contém" (decisão da hub, T6c).
  */
 export const WORKFLOW_DA_FROTA = `${REPO_DA_FROTA}/.github/workflows/frota.yml@${RAMO_DA_FROTA}`;
-/** Padrão do REDESENHO (02/12): 5 lojas ao mesmo tempo; o teto é o da janela. */
-export const EM_VOO_PADRAO = 5;
+/** Padrão da escala 300 (T54-02): 10 lojas ao mesmo tempo; o teto segue 10 (fila Docker). */
+export const EM_VOO_PADRAO = 10;
 export const EM_VOO_MAXIMO = JANELA_MAXIMA;
 export const MAXIMO_DE_RESOLUCOES = 20;
 export const MAXIMO_DO_MOTIVO = 500;

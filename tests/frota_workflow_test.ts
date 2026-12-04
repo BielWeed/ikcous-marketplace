@@ -227,7 +227,12 @@ function verificarEstrutura(yamlCru: string) {
     ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"],
     "em_voo opções",
   );
-  igual("ENTRADAS", entradas.em_voo.default, "5", "em_voo padrão (REDESENHO)");
+  igual(
+    "ENTRADAS",
+    entradas.em_voo.default,
+    "10",
+    "em_voo padrão (escala 300)",
+  );
 
   // PERMISSÕES mínimas
   igual(
@@ -1203,7 +1208,7 @@ Deno.test({
       ],
       [
         "em_voo com padrão 4",
-        mutar(real, /(em_voo:[\s\S]*?default: )"5"/, '$1"4"'),
+        mutar(real, /(em_voo:[\s\S]*?default: )"10"/, '$1"4"'),
         "ENTRADAS",
       ],
     ];
