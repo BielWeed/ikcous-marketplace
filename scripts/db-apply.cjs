@@ -2724,6 +2724,64 @@ const VERIFICACOES = {
       ],
     },
   ],
+  // 20261710000000: Escala 300 Banco Fase 3 (T48-02, T48-03, T48-04) — hardening de paginacao e otimizacao das
+  // 4 RPCs paginadas e metricas do painel sem mudar assinatura, ACL, guardas de admin nem contrato de retorno.
+  "20261710000000_rpcs_paginadas_painel_escala.sql": [
+    {
+      funcao: "get_admin_orders_paged",
+      esperado: [
+        {
+          texto:
+            "v_page_size := LEAST(GREATEST(COALESCE(p_page_size, 20), 1), 100);",
+          vezes: 1,
+        },
+        {
+          texto:
+            "v_offset := LEAST(v_page::BIGINT * v_page_size::BIGINT, 2147483647::BIGINT);",
+          vezes: 1,
+        },
+        { texto: "WITH filtrados AS MATERIALIZED (", vezes: 1 },
+        { texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 },
+        {
+          texto: "'variacao_nome_na_compra', oi.variacao_nome_na_compra,",
+          vezes: 2,
+        },
+      ],
+    },
+    {
+      funcao: "get_admin_reviews_paged",
+      esperado: [
+        {
+          texto:
+            "v_page_size := LEAST(GREATEST(COALESCE(p_page_size, 10), 1), 100);",
+          vezes: 1,
+        },
+        { texto: "FILTER (WHERE r.status = 'publicada')", vezes: 8 },
+        { texto: "WITH filtradas AS MATERIALIZED (", vezes: 1 },
+        { texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 },
+      ],
+    },
+    {
+      funcao: "get_reviews_metrics",
+      esperado: [
+        { texto: "FROM public.public_profiles pp", vezes: 1 },
+        { texto: "FROM public.produtos pr", vezes: 1 },
+        { texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 },
+      ],
+    },
+    {
+      funcao: "get_admin_questions_paged",
+      esperado: [
+        {
+          texto:
+            "v_page_size := LEAST(GREATEST(COALESCE(p_page_size, 10), 1), 100);",
+          vezes: 1,
+        },
+        { texto: "WITH filtradas AS MATERIALIZED (", vezes: 1 },
+        { texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 },
+      ],
+    },
+  ],
   "20261410000000_a_lista_do_painel_e_o_rastreio_levam_o_nome_antigo_da_opcao.sql":
     [
       {

@@ -322,25 +322,25 @@ Deno.test("a ordem de desfazer esta declarada no cabecalho; a 92a, a 8e, a 9a, o
   );
   assert.ok(c92a.includes(`h IN ('${H_VIGENTE}', '${H_NOVO}')`));
   assert.ok(c92a.includes(`THEN '${H_VIGENTE}' ELSE h END`));
-  // O corpo FINAL da 9a e' o da sucessora desta (20261399980000, o desempate por id); o da 99, o da 387 e o desta ainda no ar aparecem como ele.
+  // O corpo FINAL da 9a e' o da ultima sucessora (20261710000000, escala 300 fase 3); os anteriores ainda no ar aparecem como ele.
   const c9a = lerRepo(
     "scripts/publicacao/consultas/9a-conferir-60-a-66-aplicado.sql",
   );
   assert.ok(
     c9a.includes(
-      "('get_admin_orders_paged', 'bfef98c2eeeaf9014d92d3e4cd97764d')",
+      "('get_admin_orders_paged', 'fd18e1ac8141196bebf8caffb2c68a38')",
     ),
   );
   assert.ok(!c9a.includes(`('get_admin_orders_paged', '${H_NOVO}')`));
   assert.ok(!c9a.includes(`('get_admin_orders_paged', '${H_VIGENTE}')`));
   assert.ok(
     c9a.includes(
-      `(c.h = '${H_99}' OR c.h = '${H_VIGENTE}')\n              THEN 'bfef98c2eeeaf9014d92d3e4cd97764d'`,
+      `(c.h = '${H_99}' OR c.h = '${H_VIGENTE}')\n              THEN 'fd18e1ac8141196bebf8caffb2c68a38'`,
     ),
   );
   assert.ok(
     c9a.includes(
-      `WHEN f.fn = 'get_admin_orders_paged' AND c.h = '${H_NOVO}'\n              THEN 'bfef98c2eeeaf9014d92d3e4cd97764d'`,
+      `WHEN f.fn = 'get_admin_orders_paged' AND c.h = '${H_NOVO}'\n              THEN 'fd18e1ac8141196bebf8caffb2c68a38'`,
     ),
   );
   const sucessoras = lerRepo("tests/banco/sucessoras-da-99.cjs");
@@ -470,6 +470,7 @@ Deno.test("depois da 20261387000000 só os pares conhecidos redefinem get_admin_
     NOME,
     "20261399980000_as_listas_do_painel_nao_repetem_nem_escondem_ninguem_entre_as_paginas.sql",
     "20261410000000_a_lista_do_painel_e_o_rastreio_levam_o_nome_antigo_da_opcao.sql",
+    "20261710000000_rpcs_paginadas_painel_escala.sql",
   ];
   assert.deepEqual(
     posteriores.sort(),
