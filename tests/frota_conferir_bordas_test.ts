@@ -18,7 +18,7 @@
  *  - o destino canônico (publicUrl): cada defeito de formato, destino fora do
  *    inventário, destino que não responde 200 hit, destino de OUTRA loja;
  *  - a lista de aliases da Vercel: `next` fora do formato, item sem alias,
- *    teto de 60 páginas (lista incompleta), falha na 2ª página, página que
+ *    teto de páginas (MAX_PAGINAS_ALIASES; lista incompleta), falha na 2ª página, página que
  *    repete, alias fora do contrato (só 3 nomes na mensagem), extras resolvidos
  *    um a um, produção oficial ilegível.
  *
@@ -32,6 +32,7 @@ import {
   assertThrows,
 } from "https://deno.land/std@0.177.0/testing/asserts.ts";
 import {
+  MAX_PAGINAS_ALIASES,
   PORTEIRO_BANCO_INDISPONIVEL,
   agruparPorSha,
   bancoIndisponivel,
@@ -1182,32 +1183,36 @@ Deno.test("aliases: um item ruim no meio da página (sem alias, vazio, não-obje
   }
 });
 
-Deno.test("aliases: o teto é de 60 páginas — no 60º pedido a lista sai INCOMPLETA (nunca completa) e o 61º não acontece", async () => {
+Deno.test("aliases: o teto é MAX_PAGINAS_ALIASES páginas — no último pedido a lista sai INCOMPLETA (nunca completa) e o seguinte não acontece", async () => {
+  const totalFalsas = MAX_PAGINAS_ALIASES + 40;
   const { executor, chamadas } = executorFalso({
-    paginas: Array.from({ length: 100 }, (_, i) => ({
+    paginas: Array.from({ length: totalFalsas }, (_, i) => ({
       aliases: [aliasOk(`a${i}.example.app`)],
-      pagination: { next: 1000 - i },
+      pagination: { next: totalFalsas * 10 - i },
     })),
   });
   const r = await consultarVercel(POLITICA, [], executor);
   assertEquals(r.ok, true);
-  assertEquals(chamadas.paginas.length, 60);
-  assertEquals(r.aliasesProjeto.length, 60);
+  assertEquals(chamadas.paginas.length, MAX_PAGINAS_ALIASES);
+  assertEquals(r.aliasesProjeto.length, MAX_PAGINAS_ALIASES);
   assertEquals(r.listaCompleta, false);
   assert(
     r.avisos.some((a) => a.includes("lista de aliases do projeto INCOMPLETA")),
   );
 });
 
-Deno.test("aliases: acabar exatamente na página 60 (sem next) ainda é lista COMPLETA", async () => {
+Deno.test("aliases: acabar exatamente na página MAX_PAGINAS_ALIASES (sem next) ainda é lista COMPLETA", async () => {
   const { executor, chamadas } = executorFalso({
-    paginas: Array.from({ length: 60 }, (_, i) => ({
+    paginas: Array.from({ length: MAX_PAGINAS_ALIASES }, (_, i) => ({
       aliases: [aliasOk(`a${i}.example.app`)],
-      pagination: { next: i === 59 ? null : 1000 - i },
+      pagination: {
+        next:
+          i === MAX_PAGINAS_ALIASES - 1 ? null : MAX_PAGINAS_ALIASES * 10 - i,
+      },
     })),
   });
   const r = await consultarVercel(POLITICA, [], executor);
-  assertEquals(chamadas.paginas.length, 60);
+  assertEquals(chamadas.paginas.length, MAX_PAGINAS_ALIASES);
   assertEquals(r.listaCompleta, true);
 });
 

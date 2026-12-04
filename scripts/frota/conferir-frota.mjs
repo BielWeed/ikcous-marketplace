@@ -491,7 +491,7 @@ const esperarDeVerdade = (ms) => new Promise((r) => setTimeout(r, ms));
 export const TIMEOUT_DA_SONDA_MS = 15000;
 /** Quantos endereços a sonda abre ao mesmo tempo. O teto de tempo do
  * workflow frota-conferir.yml é calculado a partir disto (teste do 2'). */
-export const CONCORRENCIA_DA_SONDA = 6;
+export const CONCORRENCIA_DA_SONDA = 12;
 /** Quantas leituras simultâneas de título no banco (v_store_config) a
  * conferência abre em `lerTitulosNoBanco` quando várias lojas repetem título. */
 export const CONCORRENCIA_LEITURA_BANCO = 10;
@@ -1680,7 +1680,10 @@ const ehObjeto = (v) =>
  *  - todo item tem `alias` texto.
  * Devolve { erro } ou { itens, proximo }. Resposta {} nunca vira "lista vazia".
  */
-const MAX_PAGINAS_ALIASES = 60;
+export const MAX_PAGINAS_ALIASES = 200;
+/** Quantas consultas individuais `/v4/aliases/<dominio>` (para extras ausentes
+ * da listagem paginada) rodam em paralelo em `consultarVercel`. */
+export const CONCORRENCIA_ALIASES_EXTRAS = 8;
 
 function lerPaginaDeAliases(resposta) {
   if (!ehObjeto(resposta)) return { erro: "resposta não é um objeto" };
@@ -1727,7 +1730,7 @@ function lerPaginaDeAliases(resposta) {
  *    cada item (medido: 454 de 454); alias sem projectId também reprova;
  *  - produção oficial: targets.production.id existe e é dpl_*.
  * Falha de REDE numa página depois da primeira, página repetida sem item novo,
- * cursor pagination.next estagnado/repetido ou teto de 60 páginas só deixa a
+ * cursor pagination.next estagnado/repetido ou teto de 200 páginas só deixa a
  * lista INCOMPLETA (ok:true, listaCompleta:false): o inventário sai PARCIAL e
  * quem publica tem de recusar.
  */
@@ -1891,7 +1894,14 @@ export async function consultarVercel(
       }
     }
   };
-  await Promise.all([trabalhador(), trabalhador(), trabalhador()]);
+  await Promise.all(
+    Array.from(
+      {
+        length: Math.min(CONCORRENCIA_ALIASES_EXTRAS, Math.max(1, fila.length)),
+      },
+      () => trabalhador(),
+    ),
+  );
 
   let producaoOficial;
   try {

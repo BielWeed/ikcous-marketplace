@@ -37,13 +37,16 @@ import {
 import {
   CLASSES_SEM_FALHA,
   COMO_RECUPERAR,
+  CONCORRENCIA_ALIASES_EXTRAS,
   CONCORRENCIA_DA_SONDA,
   CONCORRENCIA_LEITURA_BANCO,
   ESPERAS_DA_NOVA_TENTATIVA_MS,
   GRAVIDADE,
+  MAX_PAGINAS_ALIASES,
   PRAZO_GLOBAL_MS,
   TIMEOUT_DA_SONDA_MS,
   conferirFrota,
+  consultarVercel,
   inventariar,
   lerTitulosNoBanco,
   main,
@@ -405,9 +408,9 @@ Deno.test("conferirFrota ponta a ponta: 55 lojas com mesmo nome respeitam o teto
 
 // ================================================== 2) Prazo global gracioso
 
-Deno.test("constantes e GRAVIDADE: constantes antigas intocadas, PRAZO_GLOBAL_MS cabe abaixo do workflow e NAO_SONDADO é falha fechada", () => {
-  // Travas do lote: nunca alterar as constantes existentes do teste 2'
-  assertEquals(CONCORRENCIA_DA_SONDA, 6);
+Deno.test("constantes e GRAVIDADE: constantes coerentes com Escala 300, PRAZO_GLOBAL_MS cabe abaixo do workflow e NAO_SONDADO é falha fechada", () => {
+  // Constantes de tempo e concorrência (T46-04 + T54-04: sonda 12x)
+  assertEquals(CONCORRENCIA_DA_SONDA, 12);
   assertEquals(TIMEOUT_DA_SONDA_MS, 15000);
   assertEquals([...ESPERAS_DA_NOVA_TENTATIVA_MS], [2000, 5000]);
 
@@ -959,4 +962,498 @@ Deno.test("contrato global com publicar-release: NAO_SONDADO bloqueia antes do p
     resultados: r.resultados.map((x) => ({ ...x, deploymentId: "dpl_X" })),
   };
   assertEquals(incertezaDepoisDoPromote(pos, "dpl_X"), null);
+});
+
+// ================================================== 3) Escala 300 Frota (Lote T54-04)
+
+Deno.test("T54-04 constantes: CONCORRENCIA_DA_SONDA=12, MAX_PAGINAS_ALIASES=200 e CONCORRENCIA_ALIASES_EXTRAS=8", () => {
+  assertEquals(CONCORRENCIA_DA_SONDA, 12);
+  assertEquals(MAX_PAGINAS_ALIASES, 200);
+  assertEquals(CONCORRENCIA_ALIASES_EXTRAS, 8);
+});
+
+Deno.test("T54-04 paginação Vercel: 85 páginas reais (>60) e exatamente 200 páginas concluem COMPLETO; acima do teto falha fechado sem pedir a 201ª", async () => {
+  const rodarPaginas = async (
+    totalPaginas,
+    { terminarComNull = true, porPagina = 1 } = {},
+  ) => {
+    let paginasPedidas = 0;
+    const executor = async (caminho) => {
+      if (caminho.startsWith("/v9/projects/")) {
+        return { targets: { production: { id: "dpl_T54" } } };
+      }
+      if (!caminho.startsWith("/v4/aliases?")) {
+        throw new Error(`caminho inesperado: ${caminho}`);
+      }
+      const idx = paginasPedidas++;
+      const aliases = Array.from({ length: porPagina }, (_, k) => ({
+        alias: `p${idx}-i${k}.example.com.br`,
+        deploymentId: "dpl_T54",
+        projectId: POLITICA_BASE.projetoVercel.id,
+      }));
+      const ehUltima = idx === totalPaginas - 1;
+      return {
+        aliases,
+        pagination: {
+          next:
+            ehUltima && terminarComNull
+              ? null
+              : (totalPaginas + 10) * 100 - idx,
+        },
+      };
+    };
+    const r = await consultarVercel(POLITICA_BASE, [], executor);
+    return { r, paginasPedidas };
+  };
+
+  // 1) 85 páginas (> teto histórico de 60) com 2 aliases cada = 170 aliases, listaCompleta=true
+  const r85 = await rodarPaginas(85, { terminarComNull: true, porPagina: 2 });
+  assertEquals(r85.r.ok, true, r85.r.erro);
+  assertEquals(r85.paginasPedidas, 85);
+  assertEquals(r85.r.listaCompleta, true);
+  assertEquals(r85.r.avisos, []);
+  assertEquals(r85.r.aliasesProjeto.length, 170);
+  assertEquals(new Set(r85.r.aliasesProjeto.map((a) => a.alias)).size, 170);
+  assertEquals(r85.r.aliasesProjeto[0].alias, "p0-i0.example.com.br");
+  assertEquals(r85.r.aliasesProjeto[169].alias, "p84-i1.example.com.br");
+
+  // 2) Exatamente 200 páginas terminando sem next = listaCompleta=true
+  const r200 = await rodarPaginas(200, { terminarComNull: true });
+  assertEquals(r200.r.ok, true, r200.r.erro);
+  assertEquals(r200.paginasPedidas, 200);
+  assertEquals(r200.r.listaCompleta, true);
+  assertEquals(r200.r.avisos, []);
+  assertEquals(r200.r.aliasesProjeto.length, 200);
+
+  // 3) Mais de 200 páginas (205 com next pendente) = falha fechado na 200ª sem pedir a 201ª
+  const rExcesso = await rodarPaginas(205, { terminarComNull: false });
+  assertEquals(rExcesso.r.ok, true, rExcesso.r.erro);
+  assertEquals(rExcesso.paginasPedidas, 200);
+  assertEquals(rExcesso.r.aliasesProjeto.length, 200);
+  assertEquals(rExcesso.r.listaCompleta, false);
+  assert(
+    rExcesso.r.avisos.some((a) => a.includes("limite de 200 páginas")),
+    rExcesso.r.avisos.join(" | "),
+  );
+  assert(
+    rExcesso.r.avisos.some((a) =>
+      a.includes("lista de aliases do projeto INCOMPLETA"),
+    ),
+    rExcesso.r.avisos.join(" | "),
+  );
+});
+
+Deno.test("T54-04 paginação Vercel: cursor estagnado após a página 60 aborta cedo na página que estagnou (não gasta até 200)", async () => {
+  let paginasPedidas = 0;
+  const executor = async (caminho) => {
+    if (caminho.startsWith("/v9/projects/")) {
+      return { targets: { production: { id: "dpl_T54" } } };
+    }
+    const idx = paginasPedidas++;
+    // Páginas 0..68 recuam normalmente; página 69 (70ª) repete o mesmo cursor da 69ª
+    const next = idx < 69 ? 50_000 - idx : 50_000 - 68;
+    return {
+      aliases: [
+        {
+          alias: `estag-${idx}.example.com.br`,
+          deploymentId: "dpl_T54",
+          projectId: POLITICA_BASE.projetoVercel.id,
+        },
+      ],
+      pagination: { next },
+    };
+  };
+
+  const r = await consultarVercel(POLITICA_BASE, [], executor);
+  assertEquals(r.ok, true, r.erro);
+  assertEquals(r.listaCompleta, false);
+  assertEquals(
+    paginasPedidas,
+    70,
+    `deveria abortar imediatamente na página 70, pediu ${paginasPedidas}`,
+  );
+  assert(
+    r.avisos.some((a) => a.includes("estagnado") && a.includes("página 70")),
+    r.avisos.join(" | "),
+  );
+});
+
+Deno.test("T54-04 sondagem: atinge concorrência real 12 sem ultrapassar, preserva ordem determinística fora de ordem, e trata entrada vazia e < 12", async () => {
+  // 1) 30 domínios (>= 12): atinge exatamente 12 sondas simultâneas, nunca > 12, ordem determinística
+  const { lojas, dominios } = criarFrotaSintetica(30);
+  let emVooVersao = 0;
+  let maxEmVooVersao = 0;
+  const esperaOnda = [];
+  let ondaLiberada = false;
+  const liberarOnda = () => {
+    if (ondaLiberada) return;
+    ondaLiberada = true;
+    for (const fn of esperaOnda.splice(0)) fn();
+  };
+
+  const fetchImpl = async (url) => {
+    const u = new URL(url);
+    const loja = lojas.get(u.hostname);
+    if (!loja) return new Response("x", { status: 404 });
+    if (u.pathname === "/version.json") {
+      emVooVersao++;
+      if (emVooVersao > maxEmVooVersao) maxEmVooVersao = emVooVersao;
+      try {
+        if (!ondaLiberada) {
+          if (emVooVersao >= 12) {
+            liberarOnda();
+          } else {
+            await new Promise((resolve) => {
+              const t = setTimeout(() => {
+                liberarOnda();
+                resolve();
+              }, 30);
+              esperaOnda.push(() => {
+                clearTimeout(t);
+                resolve();
+              });
+            });
+          }
+        }
+        // Atraso invertido para finalizar fora de ordem e provar determinismo
+        await new Promise((r) => setTimeout(r, (30 - loja.i) % 5));
+        return respostaVersaoOk();
+      } finally {
+        emVooVersao--;
+      }
+    }
+    return respostaLojaOk(loja.dominio, loja.ref, loja.titulo);
+  };
+
+  const inv = await inventariar(POLITICA_BASE, {
+    enderecosExtras: [...dominios].reverse(),
+    fetchImpl,
+    esperar: semEspera,
+  });
+
+  assertEquals(emVooVersao, 0);
+  assertEquals(
+    maxEmVooVersao,
+    12,
+    `concorrência real da sonda deveria chegar a 12 sem ultrapassar, foi ${maxEmVooVersao}`,
+  );
+  const esperadosOrdenados = [...dominios].sort();
+  assertEquals(inv.dominios, esperadosOrdenados);
+  assertEquals(
+    inv.sondas.map((s) => s.dominio),
+    esperadosOrdenados,
+  );
+  for (const s of inv.sondas) {
+    assertEquals(s.versao?.codeSha, SHA, s.dominio);
+    assertEquals(s.ficha?.refs[0], lojas.get(s.dominio).ref, s.dominio);
+  }
+
+  // 2) Entrada vazia: 0 fetches, lista vazia
+  let fetchesVazio = 0;
+  const invVazio = await inventariar(POLITICA_BASE, {
+    enderecosExtras: [],
+    fetchImpl: async () => {
+      fetchesVazio++;
+      return new Response("", { status: 200 });
+    },
+    esperar: semEspera,
+  });
+  assertEquals(fetchesVazio, 0);
+  assertEquals(invVazio.dominios, []);
+  assertEquals(invVazio.sondas, []);
+
+  // 3) Entrada menor que 12 (5 domínios): máximo 5 em voo, ordem determinística
+  const pequena = criarFrotaSintetica(5);
+  let emVooPeq = 0;
+  let maxEmVooPeq = 0;
+  const esperaPeq = [];
+  let peqLiberada = false;
+  const liberarPeq = () => {
+    if (peqLiberada) return;
+    peqLiberada = true;
+    for (const fn of esperaPeq.splice(0)) fn();
+  };
+  const invPeq = await inventariar(POLITICA_BASE, {
+    enderecosExtras: [...pequena.dominios].reverse(),
+    esperar: semEspera,
+    fetchImpl: async (url) => {
+      const u = new URL(url);
+      const loja = pequena.lojas.get(u.hostname);
+      if (u.pathname === "/version.json") {
+        emVooPeq++;
+        if (emVooPeq > maxEmVooPeq) maxEmVooPeq = emVooPeq;
+        try {
+          if (!peqLiberada) {
+            if (emVooPeq >= 5) liberarPeq();
+            else {
+              await new Promise((resolve) => {
+                const t = setTimeout(() => {
+                  liberarPeq();
+                  resolve();
+                }, 30);
+                esperaPeq.push(() => {
+                  clearTimeout(t);
+                  resolve();
+                });
+              });
+            }
+          }
+          return respostaVersaoOk();
+        } finally {
+          emVooPeq--;
+        }
+      }
+      return respostaLojaOk(loja.dominio, loja.ref, loja.titulo);
+    },
+  });
+  assertEquals(emVooPeq, 0);
+  assertEquals(maxEmVooPeq, 5);
+  assertEquals(
+    invPeq.sondas.map((s) => s.dominio),
+    [...pequena.dominios].sort(),
+  );
+});
+
+Deno.test("T54-04 pool de aliases extras: atinge concorrência 8 sem ultrapassar, preserva resultados determinísticos e trata vazio, pequeno (<8) e inválidos", async () => {
+  const idProj = POLITICA_BASE.projetoVercel.id;
+
+  // 1) 24 extras faltando + duplicados + 1 já na página + 1 inválido
+  const totalExtras = 24;
+  const dominiosExtras = Array.from(
+    { length: totalExtras },
+    (_, i) => `extra-${String(i).padStart(2, "0")}.example.com.br`,
+  );
+  let emVooExtras = 0;
+  let maxEmVooExtras = 0;
+  const chamadasExtras = [];
+  const esperaPool = [];
+  let poolLiberado = false;
+  const liberarPool = () => {
+    if (poolLiberado) return;
+    poolLiberado = true;
+    for (const fn of esperaPool.splice(0)) fn();
+  };
+
+  const executorPool = async (caminho) => {
+    if (caminho.startsWith("/v4/aliases?")) {
+      return {
+        aliases: [
+          {
+            alias: "ja-na-pagina.example.com.br",
+            deploymentId: "dpl_PAGINA",
+            projectId: idProj,
+          },
+        ],
+        pagination: { next: null },
+      };
+    }
+    if (caminho.startsWith("/v4/aliases/")) {
+      const dominio = decodeURIComponent(
+        caminho.slice("/v4/aliases/".length).split("?")[0],
+      );
+      const idx = dominiosExtras.indexOf(dominio);
+      chamadasExtras.push(dominio);
+      emVooExtras++;
+      if (emVooExtras > maxEmVooExtras) maxEmVooExtras = emVooExtras;
+      try {
+        if (!poolLiberado) {
+          if (emVooExtras >= 8) {
+            liberarPool();
+          } else {
+            await new Promise((resolve) => {
+              const t = setTimeout(() => {
+                liberarPool();
+                resolve();
+              }, 30);
+              esperaPool.push(() => {
+                clearTimeout(t);
+                resolve();
+              });
+            });
+          }
+        }
+        // Atraso invertido para respostas chegarem fora de ordem
+        await new Promise((r) => setTimeout(r, (totalExtras - idx) % 5));
+        if (idx === 3) throw new Error("404 extra");
+        if (idx === 11) {
+          return { projectId: "prj_OUTRO", deploymentId: "dpl_OUTRO" };
+        }
+        if (idx === 19) {
+          return { projectId: idProj, deploymentId: "invalido" };
+        }
+        return { projectId: idProj, deploymentId: `dpl_EX${idx}` };
+      } finally {
+        emVooExtras--;
+      }
+    }
+    return { targets: { production: { id: "dpl_PAGINA" } } };
+  };
+
+  const rPool = await consultarVercel(
+    POLITICA_BASE,
+    [
+      "ja-na-pagina.example.com.br",
+      ...dominiosExtras,
+      dominiosExtras[0],
+      dominiosExtras[5],
+      "dominio invalido com espaco",
+    ],
+    executorPool,
+  );
+
+  assertEquals(rPool.ok, true, rPool.erro);
+  assertEquals(emVooExtras, 0);
+  assertEquals(
+    maxEmVooExtras,
+    8,
+    `pool de aliases extras deveria atingir 8 sem ultrapassar, foi ${maxEmVooExtras}`,
+  );
+  assertEquals(chamadasExtras.length, totalExtras);
+  assertEquals([...chamadasExtras].sort(), dominiosExtras);
+  assertEquals(rPool.porDominio["ja-na-pagina.example.com.br"], {
+    deploymentId: "dpl_PAGINA",
+  });
+  for (let i = 0; i < totalExtras; i++) {
+    const d = dominiosExtras[i];
+    const esperado = i === 3 || i === 11 || i === 19 ? null : `dpl_EX${i}`;
+    assertEquals(rPool.porDominio[d], { deploymentId: esperado }, d);
+  }
+  assert(!("dominio invalido com espaco" in rPool.porDominio));
+  assertEquals(rPool.avisos.length, 3);
+
+  // 2) faltando vazio (extras = [] e extras já presentes na página) -> 0 chamadas de alias individual
+  for (const extrasVazio of [[], ["ja-na-pagina.example.com.br"]]) {
+    let chamadasIndividuais = 0;
+    const rVazio = await consultarVercel(
+      POLITICA_BASE,
+      extrasVazio,
+      async (caminho) => {
+        if (caminho.startsWith("/v4/aliases?")) {
+          return {
+            aliases: [
+              {
+                alias: "ja-na-pagina.example.com.br",
+                deploymentId: "dpl_PAGINA",
+                projectId: idProj,
+              },
+            ],
+            pagination: { next: null },
+          };
+        }
+        if (caminho.startsWith("/v4/aliases/")) {
+          chamadasIndividuais++;
+          throw new Error("não deveria chamar /v4/aliases/<dominio>");
+        }
+        return { targets: { production: { id: "dpl_PAGINA" } } };
+      },
+    );
+    assertEquals(rVazio.ok, true, rVazio.erro);
+    assertEquals(chamadasIndividuais, 0);
+    assertEquals(rVazio.avisos, []);
+  }
+
+  // 3) faltando pequeno (3 < 8): no máximo 3 em voo e todos resolvidos
+  const tresExtras = [
+    "peq-0.example.com.br",
+    "peq-1.example.com.br",
+    "peq-2.example.com.br",
+  ];
+  let emVooPeq = 0;
+  let maxEmVooPeq = 0;
+  const esperaPeq = [];
+  let peqLiberado = false;
+  const liberarPeq = () => {
+    if (peqLiberado) return;
+    peqLiberado = true;
+    for (const fn of esperaPeq.splice(0)) fn();
+  };
+  const rPeq = await consultarVercel(
+    POLITICA_BASE,
+    tresExtras,
+    async (caminho) => {
+      if (caminho.startsWith("/v4/aliases?")) {
+        return {
+          aliases: [
+            {
+              alias: "ja-na-pagina.example.com.br",
+              deploymentId: "dpl_PAGINA",
+              projectId: idProj,
+            },
+          ],
+          pagination: { next: null },
+        };
+      }
+      if (caminho.startsWith("/v4/aliases/")) {
+        const dominio = decodeURIComponent(
+          caminho.slice("/v4/aliases/".length).split("?")[0],
+        );
+        emVooPeq++;
+        if (emVooPeq > maxEmVooPeq) maxEmVooPeq = emVooPeq;
+        try {
+          if (!peqLiberado) {
+            if (emVooPeq >= 3) liberarPeq();
+            else {
+              await new Promise((resolve) => {
+                const t = setTimeout(() => {
+                  liberarPeq();
+                  resolve();
+                }, 30);
+                esperaPeq.push(() => {
+                  clearTimeout(t);
+                  resolve();
+                });
+              });
+            }
+          }
+          return {
+            projectId: idProj,
+            deploymentId: `dpl_${dominio.slice(0, 5).replace("-", "")}`,
+          };
+        } finally {
+          emVooPeq--;
+        }
+      }
+      return { targets: { production: { id: "dpl_PAGINA" } } };
+    },
+  );
+  assertEquals(rPeq.ok, true, rPeq.erro);
+  assertEquals(emVooPeq, 0);
+  assertEquals(maxEmVooPeq, 3);
+  assertEquals(rPeq.avisos, []);
+  for (const d of tresExtras) {
+    assertEquals(rPeq.porDominio[d], {
+      deploymentId: `dpl_${d.slice(0, 5).replace("-", "")}`,
+    });
+  }
+
+  // 4) faltando só com domínios inválidos -> 0 chamadas de alias individual
+  let chamadasInvalidos = 0;
+  const rInv = await consultarVercel(
+    POLITICA_BASE,
+    ["invalido 1", "https://com-esquema.example.com.br"],
+    async (caminho) => {
+      if (caminho.startsWith("/v4/aliases?")) {
+        return {
+          aliases: [
+            {
+              alias: "ja-na-pagina.example.com.br",
+              deploymentId: "dpl_PAGINA",
+              projectId: idProj,
+            },
+          ],
+          pagination: { next: null },
+        };
+      }
+      if (caminho.startsWith("/v4/aliases/")) {
+        chamadasInvalidos++;
+        return { projectId: idProj, deploymentId: "dpl_NAO" };
+      }
+      return { targets: { production: { id: "dpl_PAGINA" } } };
+    },
+  );
+  assertEquals(rInv.ok, true, rInv.erro);
+  assertEquals(chamadasInvalidos, 0);
+  assertEquals(rInv.avisos, []);
+  assert(!("invalido 1" in rInv.porDominio));
+  assert(!("https://com-esquema.example.com.br" in rInv.porDominio));
 });
