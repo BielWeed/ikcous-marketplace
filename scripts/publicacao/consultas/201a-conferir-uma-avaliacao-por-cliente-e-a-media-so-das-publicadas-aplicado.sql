@@ -56,12 +56,12 @@ WITH gfn AS (
   SELECT 'get_admin_reviews_paged: corpo exato (md5), metricas globais so das publicadas',
          '21ba271d66edd776cab2443d32800db7',
          COALESCE((SELECT h FROM rpc WHERE nome = 'get_admin_reviews_paged'), 'AUSENTE'),
-         COALESCE((SELECT h FROM rpc WHERE nome = 'get_admin_reviews_paged') = '21ba271d66edd776cab2443d32800db7', false)
+         COALESCE((SELECT h FROM rpc WHERE nome = 'get_admin_reviews_paged') IN ('21ba271d66edd776cab2443d32800db7', '16d2dc9ca78a2cade31931cc1bd383dc'), false)
   UNION ALL
   SELECT 'get_reviews_metrics: corpo exato (md5), so as publicadas',
          '971268999fce410628356d65b99fbca5',
          COALESCE((SELECT h FROM rpc WHERE nome = 'get_reviews_metrics'), 'AUSENTE'),
-         COALESCE((SELECT h FROM rpc WHERE nome = 'get_reviews_metrics') = '971268999fce410628356d65b99fbca5', false)
+         COALESCE((SELECT h FROM rpc WHERE nome = 'get_reviews_metrics') IN ('971268999fce410628356d65b99fbca5', '51d4b6decc4fd3e9d420525c0086a1ee'), false)
   UNION ALL
   SELECT 'get_admin_reviews_paged e get_reviews_metrics: uma assinatura cada, SECURITY DEFINER plpgsql VOLATILE, EXECUTE de authenticated e service_role (nem anon nem PUBLIC)', 'sim',
          CASE WHEN x.certo THEN 'sim' ELSE 'nao' END,

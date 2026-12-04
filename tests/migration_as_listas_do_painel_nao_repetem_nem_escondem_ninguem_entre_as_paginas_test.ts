@@ -470,6 +470,8 @@ Deno.test("depois da migration anterior só os pares conhecidos redefinem cada f
           ? [
               "20261410000000_a_lista_do_painel_e_o_rastreio_levam_o_nome_antigo_da_opcao.sql",
               "rollback-manual-20261410000000_a_lista_do_painel_e_o_rastreio_levam_o_nome_antigo_da_opcao.sql",
+              "20261710000000_rpcs_paginadas_painel_escala.sql",
+              "rollback-manual-20261710000000_rpcs_paginadas_painel_escala.sql",
             ]
           : []),
       ].sort(),

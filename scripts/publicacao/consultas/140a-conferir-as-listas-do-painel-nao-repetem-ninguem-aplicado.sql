@@ -27,7 +27,7 @@ WITH alvo(nome, assinatura, argumentos, hash_esperado) AS (VALUES
     CASE WHEN (SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace) > 0 THEN 'sim' ELSE 'nao' END
   UNION ALL
   SELECT f.nome || ': corpo exato (md5)', f.hash_esperado,
-    CASE WHEN f.nome = 'get_admin_orders_paged' AND f.h = 'bfef98c2eeeaf9014d92d3e4cd97764d'
+    CASE WHEN f.nome = 'get_admin_orders_paged' AND f.h IN ('bfef98c2eeeaf9014d92d3e4cd97764d', 'fd18e1ac8141196bebf8caffb2c68a38')
       THEN f.hash_esperado ELSE COALESCE(f.h, 'AUSENTE') END FROM fn f
   UNION ALL
   SELECT f.nome || ': assinatura e atributos conhecidos (plpgsql, SECURITY DEFINER, VOLATILE, search_path=public, extensions, uma so)', 'sim',
