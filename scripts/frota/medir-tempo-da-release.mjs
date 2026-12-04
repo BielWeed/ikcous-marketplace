@@ -57,8 +57,18 @@ export const WORKFLOWS_DA_RELEASE = [...ETAPAS_POR_WORKFLOW.keys()];
 const ETAPAS = [...ETAPAS_POR_WORKFLOW.values()];
 /** O título do publicar antes do run-name de 29/11 (o `name:` do workflow). */
 export const TITULO_ANTIGO_DO_PUBLICAR = "Publicar edge functions (Supabase)";
-/** Runs pedidos por (workflow, SHA). Lista que volta cheia é recusada. */
-export const LIMITE_POR_LISTA = 200;
+/**
+ * Runs pedidos por (workflow, SHA), alinhado ao teto da GitHub Search API.
+ * Quando a 1ª busca volta cheia, `coletarRuns` pagina exclusivamente por
+ * `gh run list --created` (falha fechada se não puder paginar com segurança).
+ */
+export const LIMITE_POR_LISTA = 1000;
+/** Antes do GitHub Actions existir: piso histórico para recuo em --created. */
+const INICIO_DO_GITHUB_ACTIONS_MS = Date.parse("2018-01-01T00:00:00Z");
+/** Teto seguro de chamadas paginadas (--created) por (workflow, SHA). */
+const MAX_CHAMADAS_PAGINACAO = 128;
+/** Máximo de páginas cheias consecutivas sem nenhum novo databaseId. */
+const MAX_CHEIAS_SEM_PROGRESSO = 8;
 const CAMPOS_DO_RUN =
   "databaseId,displayTitle,createdAt,startedAt,updatedAt,status,conclusion";
 const SEM_LOJA = "(sem loja)";
@@ -327,36 +337,217 @@ export function ghSoLeitura(executarGh) {
   };
 }
 
+/** Instante no formato da busca `--created` do GitHub (`YYYY-MM-DDTHH:MM:SS+00:00`). */
+const instanteDaBusca = (ms) =>
+  `${new Date(ms).toISOString().slice(0, 19)}+00:00`;
+
+/** Segundo (em ms) da criação do run: `--created` filtra com precisão de segundo. */
+function segundoDoRun(run) {
+  const ms = Date.parse(run?.createdAt ?? "");
+  return Number.isFinite(ms) ? Math.floor(ms / 1000) * 1000 : null;
+}
+
+function idDoRun(run) {
+  const id = run?.databaseId;
+  if (typeof id === "number") return Number.isFinite(id) ? id : null;
+  if (typeof id === "string") {
+    const limpo = id.trim();
+    return limpo !== "" ? limpo : null;
+  }
+  return null;
+}
+
+async function listarPagina(leitor, workflow, sha, created = null) {
+  const args = [
+    "run",
+    "list",
+    "--workflow",
+    workflow,
+    "--commit",
+    sha,
+    "--limit",
+    String(LIMITE_POR_LISTA),
+    ...(created ? ["--created", created] : []),
+    "--json",
+    CAMPOS_DO_RUN,
+  ];
+  const runs = JSON.parse(await leitor(args));
+  if (!Array.isArray(runs))
+    throw new Error(`gh run list de ${workflow} não devolveu uma lista`);
+  return runs;
+}
+
 /**
- * Lê os runs dos três workflows da release em cada SHA (`--commit`). Lista
- * que volta com LIMITE_POR_LISTA runs é recusada: pode ter sido cortada.
+ * Lê todos os runs de `(workflow, sha)` usando exclusivamente `gh run list`.
+ * Quando a 1ª leitura volta com `< LIMITE_POR_LISTA`, conclui em 1 chamada
+ * (sem `--created`). Quando volta cheia (`>= LIMITE_POR_LISTA`), pagina por
+ * faixas fechadas de `--created` com recuo/bisseção até 1 s e falha fechada
+ * (com "limite") diante de filtro ignorado, 1 s cheio, estagnação ou excesso
+ * de faixas.
+ */
+async function listarRunsDoWorkflow(leitor, workflow, sha) {
+  const primeira = await listarPagina(leitor, workflow, sha);
+  if (primeira.length < LIMITE_POR_LISTA) return primeira;
+
+  const porId = new Map();
+  let maisAntigo = Number.POSITIVE_INFINITY;
+  let maisNovo = Number.NEGATIVE_INFINITY;
+  for (const run of primeira) {
+    const id = idDoRun(run);
+    const seg = segundoDoRun(run);
+    if (id === null || seg === null)
+      throw new Error(
+        `${workflow} em ${sha} atingiu o limite de ${LIMITE_POR_LISTA} runs com databaseId ou createdAt inválido: não é possível paginar com segurança`,
+      );
+    const chave = String(id);
+    if (porId.has(chave))
+      throw new Error(
+        `${workflow} em ${sha} atingiu o limite de ${LIMITE_POR_LISTA} runs com databaseId repetido (${chave}): leitura estagnada`,
+      );
+    porId.set(chave, { run, segundo: seg });
+    if (seg < maisAntigo) maisAntigo = seg;
+    if (seg > maisNovo) maisNovo = seg;
+  }
+
+  if (maisAntigo === maisNovo)
+    throw new Error(
+      `${workflow} em ${sha} devolveu ${primeira.length} runs no mesmo segundo (${instanteDaBusca(maisAntigo)}), atingindo o limite de ${LIMITE_POR_LISTA}: a faixa não divide mais`,
+    );
+
+  const inicioHistorico = Math.min(INICIO_DO_GITHUB_ACTIONS_MS, maisAntigo);
+  // Duas faixas disjuntas cobrindo [inicioHistorico, maisNovo]; o passado
+  // ([inicioHistorico, maisAntigo]) fica no topo da pilha para rodar primeiro.
+  const pilha = [
+    [maisAntigo + 1000, maisNovo],
+    [inicioHistorico, maisAntigo],
+  ];
+  const vistosEmFaixa = new Set();
+  let chamadasPaginadas = 0;
+  let cheiasSemProgresso = 0;
+
+  while (pilha.length > 0) {
+    const [de, ate] = pilha.pop();
+    chamadasPaginadas += 1;
+    if (chamadasPaginadas > MAX_CHAMADAS_PAGINACAO)
+      throw new Error(
+        `${workflow} em ${sha} atingiu o limite máximo de ${MAX_CHAMADAS_PAGINACAO} faixas/chamadas na paginação por --created: nada foi medido`,
+      );
+
+    let jaNaFaixa = 0;
+    for (const entrada of porId.values()) {
+      if (entrada.segundo >= de && entrada.segundo <= ate) jaNaFaixa += 1;
+    }
+
+    const nomeFaixa = `${instanteDaBusca(de)}..${instanteDaBusca(ate)}`;
+    const runs = await listarPagina(leitor, workflow, sha, nomeFaixa);
+    let novos = 0;
+    let minRet = Number.POSITIVE_INFINITY;
+    let maxRet = Number.NEGATIVE_INFINITY;
+    const vistosNaChamada = new Set();
+
+    for (const run of runs) {
+      const id = idDoRun(run);
+      const seg = segundoDoRun(run);
+      if (id === null || seg === null)
+        throw new Error(
+          `${workflow} em ${sha} atingiu o limite de ${LIMITE_POR_LISTA} runs e devolveu run sem databaseId ou createdAt válido na faixa ${nomeFaixa}`,
+        );
+      if (seg < de || seg > ate)
+        throw new Error(
+          `${workflow} em ${sha} atingiu o limite de ${LIMITE_POR_LISTA} runs e devolveu o run ${id} (${run.createdAt}) fora da faixa ${nomeFaixa}: o filtro --created não foi respeitado`,
+        );
+      const chave = String(id);
+      vistosNaChamada.add(chave);
+      vistosEmFaixa.add(chave);
+      if (seg < minRet) minRet = seg;
+      if (seg > maxRet) maxRet = seg;
+
+      const antes = porId.get(chave);
+      if (antes) {
+        if (antes.segundo !== seg)
+          throw new Error(
+            `${workflow} em ${sha} atingiu o limite de ${LIMITE_POR_LISTA} runs e o run ${id} mudou de createdAt entre chamadas (${antes.run.createdAt} → ${run.createdAt}): leitura inconsistente`,
+          );
+        const uNovo = tempo(run.updatedAt) ?? seg;
+        const uAntes = tempo(antes.run.updatedAt) ?? antes.segundo;
+        if (uNovo > uAntes) porId.set(chave, { run, segundo: seg });
+      } else {
+        porId.set(chave, { run, segundo: seg });
+        novos += 1;
+      }
+    }
+
+    if (runs.length < LIMITE_POR_LISTA) continue;
+
+    if (vistosNaChamada.size < LIMITE_POR_LISTA)
+      throw new Error(
+        `${workflow} em ${sha} atingiu o limite de ${LIMITE_POR_LISTA} runs na faixa ${nomeFaixa} repetindo databaseId (${vistosNaChamada.size} únicos): leitura estagnada`,
+      );
+    if (novos === 0 && jaNaFaixa < LIMITE_POR_LISTA)
+      throw new Error(
+        `${workflow} em ${sha} atingiu o limite de ${LIMITE_POR_LISTA} runs na faixa ${nomeFaixa} sem progresso de novos databaseId: leitura estagnada`,
+      );
+    if (novos === 0) {
+      cheiasSemProgresso += 1;
+      if (cheiasSemProgresso >= MAX_CHEIAS_SEM_PROGRESSO)
+        throw new Error(
+          `${workflow} em ${sha} atingiu o limite de ${LIMITE_POR_LISTA} runs em ${cheiasSemProgresso} faixas seguidas sem progresso de novos databaseId: leitura estagnada`,
+        );
+    } else {
+      cheiasSemProgresso = 0;
+    }
+
+    if (ate <= de || minRet === maxRet)
+      throw new Error(
+        `${workflow} em ${sha} devolveu ${runs.length} runs no mesmo segundo (${instanteDaBusca(minRet)}), atingindo o limite de ${LIMITE_POR_LISTA}: a faixa não divide mais`,
+      );
+
+    if (minRet > de && minRet < ate && minRet - de > ate - minRet) {
+      pilha.push([minRet + 1000, ate], [de, minRet]);
+    } else {
+      const meio = de + Math.floor((ate - de) / 2000) * 1000;
+      pilha.push([meio + 1000, ate], [de, meio]);
+    }
+  }
+
+  for (const run of primeira) {
+    const chave = String(idDoRun(run));
+    if (!vistosEmFaixa.has(chave))
+      throw new Error(
+        `${workflow} em ${sha} atingiu o limite de ${LIMITE_POR_LISTA} runs, mas a leitura por --created não devolveu o run ${chave} (${run.createdAt}) visto na busca inicial: filtro --created não confiável`,
+      );
+  }
+
+  return [...porId.values()]
+    .map((entrada) => entrada.run)
+    .sort(
+      (a, b) =>
+        Date.parse(b.createdAt) - Date.parse(a.createdAt) ||
+        Number(b.databaseId) - Number(a.databaseId) ||
+        String(b.databaseId).localeCompare(String(a.databaseId)),
+    );
+}
+
+/**
+ * Lê os runs dos três workflows da release em cada SHA (`--commit`).
+ * Quando uma lista volta cheia (`>= LIMITE_POR_LISTA`), pagina por `--created`
+ * exclusivamente via `gh run list`, deduplicando por `databaseId` e falhando
+ * fechado se o filtro não for respeitado, se 1 s estourar ou houver estagnação.
  */
 export async function coletarRuns({ shas, gh }) {
   const leitor = ghSoLeitura(gh);
   const itens = [];
+  const vistos = new Set();
   for (const sha of shas) {
     for (const workflow of WORKFLOWS_DA_RELEASE) {
-      const runs = JSON.parse(
-        await leitor([
-          "run",
-          "list",
-          "--workflow",
-          workflow,
-          "--commit",
-          sha,
-          "--limit",
-          String(LIMITE_POR_LISTA),
-          "--json",
-          CAMPOS_DO_RUN,
-        ]),
-      );
-      if (!Array.isArray(runs))
-        throw new Error(`gh run list de ${workflow} não devolveu uma lista`);
-      if (runs.length >= LIMITE_POR_LISTA)
-        throw new Error(
-          `${workflow} em ${sha} devolveu ${runs.length} runs, o limite da leitura: a medição pode estar cortada; nada foi medido`,
-        );
+      const runs = await listarRunsDoWorkflow(leitor, workflow, sha);
       for (const run of runs) {
+        const id = idDoRun(run);
+        if (id !== null) {
+          const chave = String(id);
+          if (vistos.has(chave)) continue;
+          vistos.add(chave);
+        }
         let jobs;
         if (
           workflow === "publicar-functions.yml" &&
