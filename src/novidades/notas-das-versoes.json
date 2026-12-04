@@ -1,4 +1,18 @@
 {
+  "1.5.266": {
+    "titulo": "Pedidos antigos sempre à mão, telas que não travam com internet lenta e preços e planilhas mais confiáveis",
+    "novidades": [
+      "Na aba Meus Pedidos, quem tem muitos pedidos agora vê os mais recentes primeiro e pode tocar em \"Carregar mais pedidos\" para ver os anteriores, e um pedido antigo aberto por link continua sendo encontrado."
+    ],
+    "correcoes": [
+      "Login, carrinho e lista de pedidos não ficam mais presos carregando para sempre quando a internet trava: depois de alguns segundos o aplicativo desiste com segurança e permite tentar de novo.",
+      "Preços, frete, valores do financeiro, planilhas de produtos e de pedidos e mensagens de WhatsApp com emoji ficaram protegidos contra valores estranhos, sem mostrar números errados ou caracteres quebrados."
+    ],
+    "melhorias": [
+      "As listas de pedidos, avaliações e perguntas do painel ficaram mais rápidas e seguras para lojas com muito movimento.",
+      "Banners e avaliações consultam menos a internet quando o aparelho está sem conexão ou já tem a informação recente, economizando dados e bateria."
+    ]
+  },
   "1.5.265": {
     "titulo": "Abertura mais leve, atualização sem interromper o uso e consultas mais rápidas",
     "novidades": [],
