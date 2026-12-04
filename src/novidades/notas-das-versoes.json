@@ -1,4 +1,17 @@
 {
+  "1.5.265": {
+    "titulo": "Abertura mais leve, atualização sem interromper o uso e consultas mais rápidas",
+    "novidades": [],
+    "correcoes": [
+      "O aplicativo não recarrega mais sozinho no meio da navegação quando sai uma atualização nova enquanto o cliente passeia pela vitrine.",
+      "A conferência das chaves de pagamento e de e-mail ficou mais segura, evitando travamentos por demora e protegendo os registros internos de erro de reembolsos e pagamentos."
+    ],
+    "melhorias": [
+      "Fotos e arquivos do aplicativo passam a abrir mais rápido a partir da memória do aparelho, economizando internet e acelerando a vitrine.",
+      "A abertura inicial ficou mais leve e várias abas abertas passam a dividir a verificação de novas versões do aplicativo, reduzindo consultas repetidas.",
+      "Consultas de pedidos entregues, perguntas e reembolsos ficaram mais rápidas para acompanhar o crescimento das lojas."
+    ]
+  },
   "1.5.264": {
     "titulo": "Avisos em lotes para muitos clientes, balcão mais seguro e cartão que se recupera de oscilações",
     "novidades": [

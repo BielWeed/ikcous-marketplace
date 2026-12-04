@@ -17,7 +17,10 @@ import { precosPossiveis } from "./preco-de-vitrine";
 export function precoCobradoNaLista(
   produto: Parameters<typeof precosPossiveis>[0],
 ): string {
-  const precos = precosPossiveis(produto, false);
+  const precos = precosPossiveis(produto, false).filter(
+    (valor) => Number.isFinite(valor) && valor >= 0,
+  );
+  if (precos.length === 0) return emReais(0);
   const menor = Math.min(...precos);
   const maior = Math.max(...precos);
   return menor === maior

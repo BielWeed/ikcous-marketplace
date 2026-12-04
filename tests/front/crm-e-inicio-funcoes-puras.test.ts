@@ -737,6 +737,47 @@ describe("segmentos RFM e WhatsApp", () => {
     expect(linkWhatsappDoCrm(null, "Oi")).toBeNull();
   });
 
+  it("linkWhatsappDoCrm remove surrogates UTF-16 órfãos preservando quebras de linha e emojis válidos", () => {
+    const texto =
+      "Oi, Ana\uD83D! 👋\nNovidades \uDC00 chegando 🎉\n\uD83C\uD83D🛍️\uDFFF";
+    expect(() => linkWhatsappDoCrm("(11) 98765-4321", texto)).not.toThrow();
+    const link = linkWhatsappDoCrm("(11) 98765-4321", texto);
+    expect(link).not.toBeNull();
+    expect(new URL(link as string).searchParams.get("text")).toBe(
+      "Oi, Ana! 👋\nNovidades  chegando 🎉\n🛍️",
+    );
+  });
+
+  it("cliente com surrogate órfão no nome não derruba o link do CRM com URIError", () => {
+    const comSufixoOrfao = linkWhatsappDoCrm(
+      "(11) 98765-4321",
+      mensagemDoSegmento("novos", {
+        nome: "Ana\uD83D Maria",
+        loja: "Loja 🎉\uDC00",
+      }),
+    );
+    expect(new URL(comSufixoOrfao as string).searchParams.get("text")).toMatch(
+      /^Oi, Ana! Aqui é da Loja 🎉\./,
+    );
+
+    const soOrfao = linkWhatsappDoCrm(
+      "(11) 98765-4321",
+      mensagemDoSegmento("novos", { nome: "\uD83D", loja: "Loja X" }),
+    );
+    expect(new URL(soOrfao as string).searchParams.get("text")).toMatch(
+      /^Oi! Aqui é da Loja X\./,
+    );
+  });
+
+  it("mensagemDoSegmento remove surrogate órfão da loja e garante encodeURIComponent seguro", () => {
+    const mensagem = mensagemDoSegmento("novos", {
+      nome: "Ana\uD83D",
+      loja: "Loja \uD83D🎉\uDC00",
+    });
+    expect(() => encodeURIComponent(mensagem)).not.toThrow();
+    expect(mensagem).toMatch(/^Oi, Ana! Aqui é da Loja 🎉\./);
+  });
+
   it("o texto usa o primeiro nome e a loja, e nunca promete desconto que não existe", () => {
     expect(
       mensagemDoSegmento("novos", { nome: "Ana Maria Souza", loja: "Loja X" }),
