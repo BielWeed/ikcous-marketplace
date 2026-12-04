@@ -908,6 +908,11 @@ export function OrderDetailsView({
     orderAtualRef.current = order;
   }, [order]);
 
+  const retratoDoConvidadoRef = useRef(retratoDoConvidado);
+  useEffect(() => {
+    retratoDoConvidadoRef.current = retratoDoConvidado;
+  }, [retratoDoConvidado]);
+
   const temMaisPedidosDoClienteRef = useRef(Boolean(temMaisPedidosDoCliente));
   useEffect(() => {
     temMaisPedidosDoClienteRef.current = Boolean(temMaisPedidosDoCliente);
@@ -1015,22 +1020,31 @@ export function OrderDetailsView({
     }
 
     const userIdNaChamada = userIdAtualRef.current;
-    setLoading(true);
-    // 1. Pinta com o que já está em memória (vem do cache do localStorage),
-    //    para a tela não ficar branca enquanto a rede responde.
+    // 1. Pinta com o que já está em memória (vem do cache do localStorage ou do
+    //    próprio pedido já carregado via busca pontual na mesma conta), para a
+    //    tela não ficar branca nem piscar spinner enquanto a rede revalida.
     //
     //    Todo `setOrder` que traz uma versão de FORA (esta, e a do passo 2)
     //    passa por `escolherVersaoDoPedido`: a tela pode já ter recebido uma
     //    versão mais nova pela lista do tempo real (efeito logo abaixo), e a
     //    resposta de uma busca que nasceu antes do pagamento não a desfaz.
-    const emMemoria = ordersRef.current.find((o) =>
-      mesmoIdDePedido(o.id, orderId),
-    );
+    const pedidoJaNaTela =
+      orderAtualRef.current &&
+      mesmoIdDePedido(orderAtualRef.current.id, orderId) &&
+      !retratoDoConvidadoRef.current &&
+      (!userIdNaChamada || orderAtualRef.current.userId === userIdNaChamada)
+        ? orderAtualRef.current
+        : undefined;
+    const emMemoria =
+      ordersRef.current.find((o) => mesmoIdDePedido(o.id, orderId)) ??
+      pedidoJaNaTela;
     if (emMemoria) {
       setOrder((prev) =>
         prev ? escolherVersaoDoPedido(prev, emMemoria) : emMemoria,
       );
       setLoading(false);
+    } else {
+      setLoading(true);
     }
 
     // 2. Revalida no servidor SEMPRE, uma vez por abertura. Antes, ter cache
@@ -1111,21 +1125,31 @@ export function OrderDetailsView({
           const registro = linhaUnica as { id?: string; user_id?: string };
           if (
             mesmoIdDePedido(registro.id, idLimpo) &&
-            (!registro.user_id || registro.user_id === userIdNaChamada)
+            registro.user_id === userIdNaChamada
           ) {
             encontrado = mapOrderFromDB(linhaUnica as any);
           }
         }
       } catch (err: any) {
-        if (
+        const buscaDescartada =
           desmontadoRef.current ||
           orderIdAtualRef.current !== orderId ||
           userIdAtualRef.current !== userIdNaChamada ||
-          buscaPontualGeracaoRef.current !== geracaoDaBusca ||
-          err?.name === "AbortError" ||
-          err?.message === "Fetch is aborted" ||
-          err?.message?.includes("aborted")
-        ) {
+          buscaPontualGeracaoRef.current !== geracaoDaBusca;
+        if (buscaDescartada) {
+          return;
+        }
+        // Só trata como cancelamento silencioso quando o NOSSO AbortController
+        // disparou o aborto. Um AbortError externo (troca Wi-Fi/4G, proxy ou
+        // suspensão do SO) com geração vigente precisa cair no erro recuperável
+        // e liberar `loading` (nunca congelar em "Sincronizando pedido…").
+        if (controladorFallback.signal.aborted) {
+          if (
+            !desmontadoRef.current &&
+            buscaPontualGeracaoRef.current === geracaoDaBusca
+          ) {
+            setLoading(false);
+          }
           return;
         }
         if (ehConsultaSemResposta(err)) controladorFallback.abort();

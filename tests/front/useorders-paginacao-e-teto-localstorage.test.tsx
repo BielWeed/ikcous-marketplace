@@ -610,6 +610,111 @@ describe("useOrders — paginação do cliente, preservação no refresh e teto 
     });
     expect(rede.consultas).toHaveLength(2);
   });
+
+  it("corrida fetchUserOrders em voo + carregarMaisPedidosDoCliente terminando primeiro: página 1 fica no topo, página 2 no fim e localStorage guarda os 50 mais recentes", async () => {
+    await montar();
+
+    // Carga inicial: 50 mais recentes em memória (ped-001..ped-050), temMais = true.
+    let p1!: Promise<Order[]>;
+    await act(async () => {
+      p1 = hook().fetchUserOrders();
+    });
+    await act(async () => {
+      rede.consultas[0].resolve({ data: criarLinhas(1, 51), error: null });
+      await p1;
+    });
+    expect(hook().orders).toHaveLength(50);
+
+    // 1) Refresh da 1ª página sai e fica EM VOO (idsNoInicio = ped-001..ped-050).
+    let refreshEmVoo!: Promise<Order[]>;
+    await act(async () => {
+      refreshEmVoo = hook().fetchUserOrders(true);
+    });
+    expect(rede.consultas).toHaveLength(2);
+    expect(rede.consultas[1].faixa).toEqual([0, 50]);
+
+    // 2) Enquanto o refresh voa, a cliente carrega a página 2 (ped-051..ped-100) e ela termina PRIMEIRO.
+    let pagina2!: Promise<Order[]>;
+    await act(async () => {
+      pagina2 = hook().carregarMaisPedidosDoCliente!();
+    });
+    expect(rede.consultas).toHaveLength(3);
+    expect(rede.consultas[2].faixa).toEqual([50, 100]);
+    await act(async () => {
+      rede.consultas[2].resolve({ data: criarLinhas(51, 100), error: null });
+      await pagina2;
+    });
+    expect(hook().orders).toHaveLength(100);
+
+    // 3) Agora o refresh da 1ª página resolve: página 2 NÃO pode sofrer unshift nem sobrescrever localStorage.
+    let retornoRefresh!: Order[];
+    await act(async () => {
+      rede.consultas[1].resolve({ data: criarLinhas(1, 51), error: null });
+      retornoRefresh = await refreshEmVoo;
+    });
+
+    expect(hook().orders).toHaveLength(100);
+    expect(hook().orders[0].id).toBe("ped-001");
+    expect(hook().orders[49].id).toBe("ped-050");
+    expect(hook().orders[50].id).toBe("ped-051");
+    expect(hook().orders[99].id).toBe("ped-100");
+
+    // localStorage preserva os 50 mais recentes (ped-001..ped-050), nunca ped-051..ped-100.
+    const cache = JSON.parse(
+      localStorage.getItem(`ikcous_orders_cache_${conta.atual}`) ?? "[]",
+    ) as Order[];
+    expect(cache).toHaveLength(50);
+    expect(cache[0].id).toBe("ped-001");
+    expect(cache[49].id).toBe("ped-050");
+
+    // Retorno de fetchUserOrders devolve apenas a 1ª página revalidada (sem antigosPreservados stale).
+    expect(retornoRefresh).toHaveLength(50);
+    expect(retornoRefresh.some((p) => p.id === "ped-051")).toBe(false);
+  });
+
+  it("retorno Promise<Order[]> de fetchUserOrders devolve somente os pedidos revalidados da 1ª página (sem antigosPreservados stale)", async () => {
+    await montar();
+
+    let p1!: Promise<Order[]>;
+    await act(async () => {
+      p1 = hook().fetchUserOrders();
+    });
+    await act(async () => {
+      rede.consultas[0].resolve({ data: criarLinhas(1, 51), error: null });
+      await p1;
+    });
+
+    let p2!: Promise<Order[]>;
+    await act(async () => {
+      p2 = hook().carregarMaisPedidosDoCliente!();
+    });
+    await act(async () => {
+      rede.consultas[1].resolve({ data: criarLinhas(51, 70), error: null });
+      await p2;
+    });
+    expect(hook().orders).toHaveLength(70);
+
+    // Refresh traz ped-000 novo + ped-001..ped-049 (empurrando ped-050 para #51).
+    let promessaRefresh!: Promise<Order[]>;
+    await act(async () => {
+      promessaRefresh = hook().fetchUserOrders();
+    });
+    expect(rede.consultas).toHaveLength(3);
+    let retorno!: Order[];
+    await act(async () => {
+      rede.consultas[2].resolve({ data: criarLinhas(0, 50), error: null });
+      retorno = await promessaRefresh;
+    });
+
+    // O estado em memória preserva todos os 71 pedidos...
+    expect(hook().orders).toHaveLength(71);
+    // ...mas o retorno de fetchUserOrders contém APENAS os 50 efetivamente revalidados na 1ª página.
+    expect(retorno).toHaveLength(50);
+    expect(retorno[0].id).toBe("ped-000");
+    expect(retorno[49].id).toBe("ped-049");
+    expect(retorno.some((p) => p.id === "ped-050")).toBe(false);
+    expect(retorno.some((p) => p.id === "ped-055")).toBe(false);
+  });
 });
 
 describe("CartView — botão 'Carregar mais pedidos' na aba Meus Pedidos", () => {

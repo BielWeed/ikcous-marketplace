@@ -1957,24 +1957,35 @@ function compararOrdemPedidoCliente(a: Order, b: Order): number {
 // Mescla um refresh da 1ª página da cliente com a lista já em memória:
 // - Protege atualizações mais novas do Realtime (`updatedAt` maior) e pedidos
 //   que chegaram durante o voo (`mesclarPedidosDaConsulta`).
+// - Inclui `idsDePaginasExtras` nos ids já conhecidos para impedir que páginas
+//   antigas carregadas em paralelo por `carregarMaisPedidosDoCliente` entrem em
+//   `chegaramNoVoo` (`unshift`) no topo da lista ou sobrescrevam o localStorage.
 // - Quando a 1ª página veio truncada (`temMaisNaPaginaUm === true`), preserva
-//   os pedidos mais antigos já carregados na sessão (páginas extras ou itens
-//   empurrados para além da fronteira da 1ª página por um pedido novo), sem
-//   duplicar e mantendo a ordem mais recente primeiro.
+//   os pedidos mais antigos já carregados na sessão ao final (`lista`), mas
+//   devolve `base` separado para o cache local e para o retorno de
+//   `fetchUserOrders` (apenas os pedidos efetivamente revalidados na 1ª página).
 function mesclarPrimeiraPaginaDoCliente(
   atuais: Order[],
   paginaUm: Order[],
   idsNoInicio: Set<string>,
   temMaisNaPaginaUm: boolean,
   idsDePaginasExtras: ReadonlySet<string>,
-): Order[] {
-  const base = mesclarPedidosDaConsulta(atuais, paginaUm, idsNoInicio);
+): { base: Order[]; lista: Order[] } {
+  const idsJaConhecidosOuExtras =
+    idsDePaginasExtras.size > 0
+      ? new Set([...idsNoInicio, ...idsDePaginasExtras])
+      : idsNoInicio;
+  const base = mesclarPedidosDaConsulta(
+    atuais,
+    paginaUm,
+    idsJaConhecidosOuExtras,
+  );
   if (!temMaisNaPaginaUm || paginaUm.length === 0) {
-    return base;
+    return { base, lista: base };
   }
   const idsNaBase = new Set(base.map((pedido) => pedido.id));
   const corteDaPaginaUm = paginaUm.at(-1);
-  if (!corteDaPaginaUm) return base;
+  if (!corteDaPaginaUm) return { base, lista: base };
   const antigosPreservados = atuais.filter(
     (pedido) =>
       !idsNaBase.has(pedido.id) &&
@@ -1982,9 +1993,9 @@ function mesclarPrimeiraPaginaDoCliente(
         compararOrdemPedidoCliente(pedido, corteDaPaginaUm) >= 0),
   );
   if (antigosPreservados.length === 0) {
-    return base;
+    return { base, lista: base };
   }
-  return [...base, ...antigosPreservados];
+  return { base, lista: [...base, ...antigosPreservados] };
 }
 
 // Anexa uma página seguinte de pedidos da cliente sem duplicar itens da
@@ -3059,17 +3070,18 @@ export function useOrders(
           const temMaisEfetivo =
             temMaisNaPaginaUm &&
             !(paginasAntigasEsgotadasRef.current && idsExtras.size > 0);
-          const mappedOrders = mesclarPrimeiraPaginaDoCliente(
-            ordersRef.current,
-            paginaMapeada,
-            idsNoInicio,
-            temMaisNaPaginaUm,
-            idsExtras,
-          );
+          const { base: pedidosDaPrimeiraPagina } =
+            mesclarPrimeiraPaginaDoCliente(
+              ordersRef.current,
+              paginaMapeada,
+              idsNoInicio,
+              temMaisNaPaginaUm,
+              idsExtras,
+            );
           const snapshotParaCache =
-            mappedOrders.length > TAMANHO_PAGINA_PEDIDOS_CLIENTE
-              ? mappedOrders.slice(0, TAMANHO_PAGINA_PEDIDOS_CLIENTE)
-              : mappedOrders;
+            pedidosDaPrimeiraPagina.length > TAMANHO_PAGINA_PEDIDOS_CLIENTE
+              ? pedidosDaPrimeiraPagina.slice(0, TAMANHO_PAGINA_PEDIDOS_CLIENTE)
+              : pedidosDaPrimeiraPagina;
           // Uma única serialização (limitada ao teto da 1ª página) para o cache:
           // a comparação de igualdade do estado React abaixo é estrutural e não
           // repete `JSON.stringify`.
@@ -3077,7 +3089,7 @@ export function useOrders(
           // O updater também confere o estado mais recente do React, inclusive
           // quando o evento e esta resposta são processados no mesmo lote.
           setOrders((atual) => {
-            const mesclados = mesclarPrimeiraPaginaDoCliente(
+            const { lista: mesclados } = mesclarPrimeiraPaginaDoCliente(
               atual,
               paginaMapeada,
               idsNoInicio,
@@ -3108,7 +3120,11 @@ export function useOrders(
           } catch (e) {
             console.error("Error caching orders (storage full?):", e);
           }
-          return mappedOrders;
+          // Devolve apenas `base` (pedidos efetivamente revalidados na 1ª
+          // página + chegados no voo pelo Realtime), nunca `antigosPreservados`
+          // stale — assim `OrderDetailsView` dispara a busca pontual para
+          // qualquer pedido empurrado para a página 2+.
+          return pedidosDaPrimeiraPagina;
         }
         return [];
       } catch (err: any) {

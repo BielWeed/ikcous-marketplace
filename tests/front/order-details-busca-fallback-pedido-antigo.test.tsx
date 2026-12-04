@@ -435,4 +435,145 @@ describe("OrderDetailsView — busca pontual fallback para pedido fora da 1ª p�
     expect(texto()).toContain("Produto do ped-001");
     expect(texto()).not.toContain(`Produto do ${ID_PEDIDO_ANTIGO}`);
   });
+
+  it("pedido #50 presente no cache local em pending/aguardando e empurrado para #51+ no servidor: dispara busca pontual e mostra versão fresca (processing/pago)", async () => {
+    const t1 = "2026-11-30T10:00:00.000Z";
+    const t2 = "2026-12-03T12:00:00.000Z";
+    // Cache local com ped-001..ped-050, onde ped-050 ainda está stale (pending/aguardando).
+    const cacheLocal = [];
+    for (let i = 1; i <= 50; i += 1) {
+      const id = `ped-${String(i).padStart(3, "0")}`;
+      const baseMs = Date.parse("2026-12-01T12:00:00.000Z") - i * 60_000;
+      cacheLocal.push({
+        id,
+        userId: conta.atual,
+        customer: { name: "Cliente Recorrente", whatsapp: "34999999999" },
+        items: [
+          {
+            productId: "prod-1",
+            name: `Produto do ${id}`,
+            price: 89.9,
+            quantity: 1,
+            image: "",
+          },
+        ],
+        subtotal: 89.9,
+        shipping: 0,
+        discount: 0,
+        total: 89.9,
+        paymentMethod: "online",
+        paymentStatus: i === 50 ? "aguardando" : "pago",
+        status: i === 50 ? "pending" : "delivered",
+        createdAt: new Date(baseMs).toISOString(),
+        updatedAt: i === 50 ? t1 : new Date(baseMs).toISOString(),
+        cancelledAfterShipping: false,
+      });
+    }
+    localStorage.setItem(
+      `ikcous_orders_cache_${conta.atual}`,
+      JSON.stringify(cacheLocal),
+    );
+
+    await abrir("ped-050");
+    // Pinta inicialmente com a cópia do cache (pending/aguardando).
+    expect(texto()).toContain("Pedido recebido");
+
+    // No servidor entraram 2 pedidos mais novos: a 1ª página (51 linhas) vai de ped-000a até ped-049 (sem ped-050).
+    const paginaNova = [
+      linhaPedido("ped-000a", -2),
+      linhaPedido("ped-000b", -1),
+    ];
+    for (let i = 1; i <= 49; i += 1) {
+      paginaNova.push(linhaPedido(`ped-${String(i).padStart(3, "0")}`, i));
+    }
+    await act(async () => {
+      rede.listas[0].resolve({ data: paginaNova, error: null });
+    });
+    await drenarMicrotarefas();
+
+    // Deve disparar busca pontual para revalidar ped-050 no servidor (em vez de aceitar a cópia stale do cache).
+    expect(rede.pontuais).toHaveLength(1);
+    expect(rede.pontuais[0].filtros.get("id")).toBe("ped-050");
+
+    await act(async () => {
+      rede.pontuais[0].resolve({
+        data: linhaPedido("ped-050", 50, conta.atual, {
+          status: "processing",
+          payment_status: "pago",
+          updated_at: t2,
+        }),
+        error: null,
+      });
+    });
+    await drenarMicrotarefas();
+
+    expect(texto()).toContain("Preparando seu pedido");
+    expect(texto()).not.toContain("Aguardando confirmação de pagamento");
+  });
+
+  it("AbortError externo na busca pontual com tela montada e geração vigente NÃO congela em Sincronizando e oferece Tentar de novo", async () => {
+    await abrir(ID_PEDIDO_ANTIGO);
+    await act(async () => {
+      rede.listas[0].resolve({ data: paginaUmTruncada(), error: null });
+    });
+    await drenarMicrotarefas();
+    expect(rede.pontuais).toHaveLength(1);
+    expect(rede.pontuais[0].sinal?.aborted).toBe(false);
+
+    // Aborto externo (troca Wi-Fi/4G, proxy ou suspensão do SO): o nosso AbortController NÃO foi abortado.
+    await act(async () => {
+      rede.pontuais[0].reject(
+        new DOMException("The operation was aborted", "AbortError"),
+      );
+    });
+    await drenarMicrotarefas();
+
+    expect(texto()).not.toContain("Sincronizando");
+    expect(texto()).not.toContain(NAO_ENCONTRADO);
+    expect(texto()).toContain("Não conseguimos carregar agora");
+    const tentar = botao("Tentar de novo");
+    expect(tentar).toBeDefined();
+
+    // Tentar de novo recupera o pedido normalmente.
+    await act(async () => {
+      tentar?.click();
+    });
+    await act(async () => {
+      rede.listas[1].resolve({ data: paginaUmTruncada(), error: null });
+    });
+    await drenarMicrotarefas();
+    expect(rede.pontuais).toHaveLength(2);
+    await act(async () => {
+      rede.pontuais[1].resolve({
+        data: linhaPedido(ID_PEDIDO_ANTIGO, 55),
+        error: null,
+      });
+    });
+    await drenarMicrotarefas();
+
+    expect(texto()).toContain("Meu pedido");
+    expect(texto()).toContain(`Produto do ${ID_PEDIDO_ANTIGO}`);
+  });
+
+  it("fail-closed: resposta da busca pontual sem user_id da conta atual é recusada como 'Pedido não encontrado'", async () => {
+    await abrir(ID_PEDIDO_ANTIGO);
+    await act(async () => {
+      rede.listas[0].resolve({ data: paginaUmTruncada(), error: null });
+    });
+    await drenarMicrotarefas();
+    expect(rede.pontuais).toHaveLength(1);
+
+    await act(async () => {
+      rede.pontuais[0].resolve({
+        data: linhaPedido(ID_PEDIDO_ANTIGO, 55, conta.atual, {
+          user_id: null,
+        }),
+        error: null,
+      });
+    });
+    await drenarMicrotarefas();
+
+    expect(texto()).toContain(NAO_ENCONTRADO);
+    expect(texto()).not.toContain(`Produto do ${ID_PEDIDO_ANTIGO}`);
+  });
 });
