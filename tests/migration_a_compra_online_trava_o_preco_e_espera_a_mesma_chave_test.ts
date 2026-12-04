@@ -446,6 +446,7 @@ Deno.test("20261350 publicacao: lote unico de apply normal, DEPOIS da 244, vale 
       "260a-conferir-indices-banco-grande-aplicado",
       "261a-conferir-indices-banco-grande-fase2-aplicado",
       "262a-conferir-order-refunds-rls-initplan-aplicado",
+      "263a-conferir-rpcs-paginadas-painel-escala-aplicado",
     ],
     "os lotes posteriores à 81a são anexados no fim, sem reordenar lotes anteriores",
   );

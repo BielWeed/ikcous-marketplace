@@ -17,6 +17,11 @@ const UMA_AVALIACAO_POR_CLIENTE = Object.freeze({
   noAr: `SELECT to_regprocedure('public.avaliacao_uma_por_cliente_e_produto()') IS NOT NULL AS sim`,
 });
 async function desfazerUmaAvaliacaoPorClienteNaTransacao(c) {
+  // A 20261710000000 (Escala 300 Banco Fase 3) sucede get_admin_reviews_paged e get_reviews_metrics desta
+  // migration nas mesmas assinaturas: sai PRIMEIRO (ordem inversa da aplicacao; nao faz nada se nao esta no ar).
+  await require("./rpcs-paginadas-painel-escala-posterior.cjs").desfazerRpcsPaginadasPainelNaTransacao(
+    c,
+  );
   if ((await c.query(UMA_AVALIACAO_POR_CLIENTE.noAr)).rows[0]?.sim !== true)
     return false;
   await c.query(

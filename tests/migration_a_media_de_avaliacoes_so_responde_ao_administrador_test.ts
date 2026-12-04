@@ -247,13 +247,15 @@ Deno.test("so a baseline define get_reviews_metrics, e nenhuma view, politica, g
     "20261221000000_a_media_de_avaliacoes_e_o_voto_util_fecham_para_o_visitante.sql", // so ACL
     "20261381000000_ex_admin_perde_o_acesso_na_hora_no_resto_do_painel.sql", // a sucessora: so troca a guarda is_admin() por is_admin_atual()
     "20261641000000_uma_avaliacao_por_cliente_e_a_media_do_painel_so_das_publicadas.sql", // a sucessora da 381: so as publicadas entram na conta (a guarda e a mesma)
+    "20261710000000_rpcs_paginadas_painel_escala.sql", // a sucessora da 1641: troca array_agg(id) sem LIMIT por EXISTS semi-join (mesma guarda e publicadas)
     "rollback-manual-20261090500000_a_loja_clonada_nasce_com_os_mesmos_grants.sql", // so GRANT
     "rollback-manual-20261221000000_a_media_de_avaliacoes_e_o_voto_util_fecham_para_o_visitante.sql", // so GRANT
     "rollback-manual-20261381000000_ex_admin_perde_o_acesso_na_hora_no_resto_do_painel.sql", // devolve o corpo desta migration
     "rollback-manual-20261641000000_uma_avaliacao_por_cliente_e_a_media_do_painel_so_das_publicadas.sql", // devolve o corpo da 381
+    "rollback-manual-20261710000000_rpcs_paginadas_painel_escala.sql", // devolve o corpo da 1641
   ]);
   // definicao so na baseline (e nesta migration; a sucessora 20261381000000 e o rollback dela trocam so a guarda; a 20261641000000
-  // e o rollback dela trocam so o filtro de status)
+  // e o rollback dela trocam so o filtro de status; a 20261710000000 e o rollback dela trocam array_agg por EXISTS)
   for (const n of todas) {
     if (
       n === "20260806000000_baseline_do_schema_vivo.sql" ||
@@ -266,7 +268,9 @@ Deno.test("so a baseline define get_reviews_metrics, e nenhuma view, politica, g
       n ===
         "20261641000000_uma_avaliacao_por_cliente_e_a_media_do_painel_so_das_publicadas.sql" ||
       n ===
-        "rollback-manual-20261641000000_uma_avaliacao_por_cliente_e_a_media_do_painel_so_das_publicadas.sql"
+        "rollback-manual-20261641000000_uma_avaliacao_por_cliente_e_a_media_do_painel_so_das_publicadas.sql" ||
+      n === "20261710000000_rpcs_paginadas_painel_escala.sql" ||
+      n === "rollback-manual-20261710000000_rpcs_paginadas_painel_escala.sql"
     )
       continue;
     assert.doesNotMatch(

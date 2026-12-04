@@ -261,6 +261,11 @@ const NOMES = [
   // get_category_analytics: 99 -> 409 -> 1620 -> 1706 (o `hashVigente` da 1706 e o `hashDesta` da 1620). O rollback da 1620 recusa com o corpo
   // novo no ar: ela cai antes (e, na ordem inversa, primeiro).
   "20261706000000_analise_por_categoria_filtra_pedidos_antes.sql",
+  // Escala 300 Banco Fase 3 (03/12/2026): UMA migration, QUATRO funcoes (o rollback desfaz as quatro de uma vez).
+  // get_admin_orders_paged sucede o corpo da 1410 (a CADEIA 99 -> 387 -> 3999 -> 3998 -> 1410 -> 1710);
+  // get_admin_questions_paged (1381), get_admin_reviews_paged (1641) e get_reviews_metrics (1641) nao sao das 42,
+  // mas entram porque o rollback-manual dela desfaz as quatro juntas e a conferencia "devolveu o corpo anterior" vale para todas.
+  "20261710000000_rpcs_paginadas_painel_escala.sql",
 ];
 // Quantos pares (vigente, desta) o preflight de cada migration cita: UM, salvo as que redefinem mais de uma
 // função (a mesma migration vira uma entrada por função; o rollback-manual dela desfaz todas de uma vez).
@@ -309,6 +314,7 @@ const PARES_POR_MIGRATION = new Map([
     "20261403000000_o_total_comprado_do_cliente_e_o_mesmo_no_crm_na_lista_e_na_ficha.sql",
     2,
   ],
+  ["20261710000000_rpcs_paginadas_painel_escala.sql", 4],
 ]);
 
 const ler = (nome) => fs.readFileSync(path.join(DIR_MIGRATIONS, nome), "utf8");

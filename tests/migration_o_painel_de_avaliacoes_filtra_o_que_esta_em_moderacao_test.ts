@@ -266,7 +266,7 @@ Deno.test("3997: a 86a aceita a funcao nova como sucessora da 381; as consultas 
   // tres corpos exatos.
   assert.ok(
     c86a.includes(
-      `md5(replace(p.prosrc,chr(13),'')) IN ('${H_NOVO}','75f5c48de4eb4005a2516e54b3d33135','21ba271d66edd776cab2443d32800db7')`,
+      `md5(replace(p.prosrc,chr(13),'')) IN ('${H_NOVO}','75f5c48de4eb4005a2516e54b3d33135','21ba271d66edd776cab2443d32800db7','16d2dc9ca78a2cade31931cc1bd383dc')`,
     ),
   );
   assert.ok(

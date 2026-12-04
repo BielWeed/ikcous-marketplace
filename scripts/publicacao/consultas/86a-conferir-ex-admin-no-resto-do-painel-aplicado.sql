@@ -94,9 +94,11 @@ WITH alvo(tabela, politica, comando, papeis, qual, chk) AS (VALUES
              AND md5(replace(p.prosrc,chr(13),''))='3e2276ae97a7f2aef487e55d259ba7a3')
          OR (a.assinatura='public.get_admin_reviews_paged(text,text,integer,integer)'
              AND p.oid=to_regprocedure('public.get_admin_reviews_paged(text,text,integer,integer,text)')
-             AND md5(replace(p.prosrc,chr(13),'')) IN ('af5d21345d167ca44dd327a93f949ea6','75f5c48de4eb4005a2516e54b3d33135','21ba271d66edd776cab2443d32800db7'))
+             AND md5(replace(p.prosrc,chr(13),'')) IN ('af5d21345d167ca44dd327a93f949ea6','75f5c48de4eb4005a2516e54b3d33135','21ba271d66edd776cab2443d32800db7','16d2dc9ca78a2cade31931cc1bd383dc'))
          OR (a.assinatura='public.get_reviews_metrics(text,integer)'
-             AND md5(replace(p.prosrc,chr(13),''))='971268999fce410628356d65b99fbca5'))
+             AND md5(replace(p.prosrc,chr(13),'')) IN ('971268999fce410628356d65b99fbca5','51d4b6decc4fd3e9d420525c0086a1ee'))
+         OR (a.assinatura='public.get_admin_questions_paged(text,text,integer,integer)'
+             AND md5(replace(p.prosrc,chr(13),''))='ff294685f31d3cf44f91d44263a5e979'))
     AND (SELECT count(*)=1 FROM pg_proc x WHERE x.pronamespace='public'::regnamespace AND x.proname=p.proname)
     AND has_function_privilege('authenticated',p.oid,'EXECUTE') AND has_function_privilege('service_role',p.oid,'EXECUTE')
     AND NOT has_function_privilege('anon',p.oid,'EXECUTE')

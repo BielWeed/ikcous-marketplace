@@ -548,6 +548,11 @@ async function main() {
     await c.query(
       "GRANT USAGE ON SCHEMA extensions TO anon, authenticated, service_role",
     );
+    // A 20261710000000 (Escala 300 Banco Fase 3) sucede esta em get_admin_reviews_paged e get_reviews_metrics:
+    // sai do clone descartavel pelo rollback-manual dela ANTES de medir (idempotente se nao esta no ar).
+    await require("./rpcs-paginadas-painel-escala-posterior.cjs").desfazerRpcsPaginadasPainelNaTransacao(
+      c,
+    );
     await P.executar("uma avaliacao por cliente e a media so das publicadas");
   } finally {
     await P.conexao().end();

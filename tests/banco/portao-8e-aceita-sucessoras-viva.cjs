@@ -277,6 +277,9 @@ const SUCESSORAS_DA_99 = TODAS_AS_SUCESSORAS_DA_99.filter(
     // O helper das listas do painel a desfaz antes de montar o estado histórico.
     s.nome !==
       "20261410000000_a_lista_do_painel_e_o_rastreio_levam_o_nome_antigo_da_opcao.sql" &&
+    // A 1710 sucede a 1410 em get_admin_orders_paged (e as outras 3 funcoes do painel) e tem prova propria em
+    // tests/banco/rpcs-paginadas-painel-escala-viva.cjs; o helper de rotulos historicos a desfaz antes.
+    s.nome !== "20261710000000_rpcs_paginadas_painel_escala.sql" &&
     // A 20261399900000 (a busca de Pedidos acha o telefone colado com o +55) e a SEGUNDA sucessora de get_admin_orders_paged (99 -> 387 -> 3999) e a 20261399910000
     // (a busca de devolucao ignora o acento) a SEGUNDA de admin_devolucoes_listar (99 -> 395 -> 3999100): tem a PROVA PROPRIA do que as consultas 125a/125b e 126a/126b
     // fazem com elas (a-busca-de-pedidos-acha-o-telefone-colado-com-o-55-viva.cjs e a-busca-de-devolucao-ignora-o-acento-viva.cjs); `noEstado` as desfaz antes

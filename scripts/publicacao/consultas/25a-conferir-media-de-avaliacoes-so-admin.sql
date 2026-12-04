@@ -66,8 +66,8 @@ WITH alvo(assinatura) AS (
          'cb41947ab5a8075cea87ab123913b10d',
          -- aceita tambem o corpo da SUCESSORA, a 20261381000000 (a guarda passa para o admin atual): o `vivo`
          -- mostra o esperado, como a 9a e a 17a fazem com as sucessoras delas. E o da SUCESSORA dela, a 20261641000000 (so as
-         -- publicadas entram na conta; a guarda e a mesma).
-         COALESCE((SELECT CASE WHEN f.m IN ('71a40c86c6c1b23fbf991d653c746091', '971268999fce410628356d65b99fbca5')
+         -- publicadas entram na conta; a guarda e a mesma) e o da SUCESSORA dela, a 20261710000000 (EXISTS em vez de array_agg).
+         COALESCE((SELECT CASE WHEN f.m IN ('71a40c86c6c1b23fbf991d653c746091', '971268999fce410628356d65b99fbca5', '51d4b6decc4fd3e9d420525c0086a1ee')
                                THEN 'cb41947ab5a8075cea87ab123913b10d' ELSE f.m END FROM fn f), 'AUSENTE')
   UNION ALL
   SELECT 'get_reviews_metrics: o corpo exige is_admin() antes de ler as avaliacoes',

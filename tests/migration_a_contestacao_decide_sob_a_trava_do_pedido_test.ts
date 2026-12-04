@@ -912,6 +912,8 @@ Deno.test("rpc-ci: no job do dinheiro TODAS as provas rodam mesmo depois de uma 
     "tests/banco/indices-banco-grande-fase2-viva.cjs",
     // 20261709: encapsula auth.uid() em (SELECT auth.uid()) na policy order_refunds_cliente_le (T48-01: ALTER POLICY sem DROP POLICY, 262a/262b rol fechado + defeitos, matriz de isolamento cliente A/B/C/admin/anon/DML, pre-voo/pos-voo B1/B2, rollback 2x, lock_timeout 5s e EXPLAIN InitPlan).
     "tests/banco/order-refunds-rls-initplan-viva.cjs",
+    // 20261710: hardening e otimizacao das 4 RPCs paginadas e metricas do painel (T48-02/T48-03/T48-04: equivalencia antes/depois, clamp/overflow, paginas vazias preservando totais/metricas, ex-admin recusado, 263a/263b + consultas historicas, rollback 2x, re-apply LF/CRLF e EXPLAIN).
+    "tests/banco/rpcs-paginadas-painel-escala-viva.cjs",
     // 20261550: o admin copia e apaga as fotos da loja (politicas SELECT so do admin de agora em products/banners; DELETE RETURNING 1/0; cliente e visitante 0; Public Display convive; reaplicar; rollback; consultas 192a/192b).
     "tests/banco/o-admin-copia-e-apaga-as-fotos-viva.cjs",
     // 20261560: o infinito nao entra no banco (CHECKs novos contra Infinity e -Infinity na taxa local, na variacao e no cupom; todas as portas; sem a 400; NaN segue da 400; linha antiga recusa; mutantes; rollback; consultas 193a/193b).
