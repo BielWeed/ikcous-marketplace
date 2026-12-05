@@ -133,7 +133,7 @@ export function EstimativaSimples({
     if (vendasDoMes === undefined) valor = "Sem receita líquida neste mês";
     else if (vendasDoMes > 0) {
       valor =
-        "As devoluções deste mês igualaram ou passaram as vendas, então não há imposto estimado.";
+        "As devoluções e os cancelamentos deste mês igualaram ou passaram as vendas, então não há imposto estimado.";
     } else valor = "Sem vendas neste mês";
   } else if (arredondado === 0) {
     valor = `menos de ${FORMATADOR_DE_REAIS_INTEIROS.format(10)}`;

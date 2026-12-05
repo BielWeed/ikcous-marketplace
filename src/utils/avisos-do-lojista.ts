@@ -1,7 +1,8 @@
 import { PRAZO_DE_RESPOSTA_EM_DIAS } from "@/config/textos-de-privacidade";
 import { numeroDoPedido } from "@/lib/numero-do-pedido";
 import { formatCurrency } from "@/lib/utils";
-import type { View } from "@/types";
+import { prazoParaAceitarVisitante } from "@/lib/vagas-de-visitante";
+import type { Order, View } from "@/types";
 
 /**
  * O limiar de estoque baixo do projeto quando o produto nao tem um proprio.
@@ -16,6 +17,7 @@ export const LIMIAR_PADRAO_DE_ESTOQUE = 5;
 export type TipoDeAviso =
   | "pedido"
   | "cancelamento"
+  | "pago_depois"
   | "devolucao"
   | "desistencia"
   | "privacidade"
@@ -59,6 +61,25 @@ export interface PedidoPendente {
   customer_name: string | null;
   total: number | null;
   created_at: string;
+  /**
+   * lote-792: o que diz se o pedido é de VISITANTE sem pagamento pelo app, o
+   * que o banco cancela sozinho em 72 h. Ausentes (leitura sem as colunas):
+   * o aviso não inventa prazo.
+   */
+  user_id?: string | null;
+  payment_method?: string | null;
+  status?: string | null;
+}
+
+/** O prazo das 72 h só para o pedido que o banco de fato cancela. */
+function prazoDoPedidoDeVisitante(pedido: PedidoPendente): string | null {
+  if (pedido.user_id !== null || !pedido.status) return null;
+  return prazoParaAceitarVisitante({
+    userId: undefined,
+    status: pedido.status as Order["status"],
+    paymentMethod: (pedido.payment_method ?? null) as Order["paymentMethod"],
+    createdAt: pedido.created_at,
+  });
 }
 
 /**
@@ -93,7 +114,8 @@ export type SituacaoDoCancelamento =
   | "retirada_pronta"
   | "pago_depois"
   | "devolucao_combinada"
-  | "sem_pagamento_online";
+  | "sem_pagamento_online"
+  | "so_etiqueta_pendente";
 
 export interface CancelamentoDoCliente {
   id: string;
@@ -110,6 +132,8 @@ export interface CancelamentoDoCliente {
    * aviso manda a loja cancela-la (ou falar com a cliente, se ja postou).
    */
   etiquetaPaga?: true;
+  /** Há uma etiqueta vinculada, mas não foi possível confirmar a compra. */
+  etiquetaAConferir?: true;
 }
 
 /** Quanto tempo depois do cancelamento o aviso segue na tela (e no push). */
@@ -136,10 +160,10 @@ interface PedidoDoCancelamento {
    */
   pickup_address?: string | null;
   /**
-   * A etiqueta de envio comprada no Melhor Envio. Opcional: ausente = lido sem
-   * o campo, tratado como "sem etiqueta".
+   * Vínculo com a etiqueta no Melhor Envio. Existe antes da compra.
    */
   shipping_label_id?: string | null;
+  shipping_label_url?: string | null;
 }
 
 /** A linha de `marketplace_order_history` como a consulta da tela a devolve. */
@@ -151,6 +175,9 @@ export interface LinhaDeCancelamento {
   created_at: string;
   marketplace_orders: PedidoDoCancelamento | PedidoDoCancelamento[] | null;
 }
+
+export type SituacaoDaEtiqueta = "confirmada" | "cancelada" | "postada";
+export type SituacoesDasEtiquetas = ReadonlyMap<string, SituacaoDaEtiqueta>;
 
 // `estornado` entra na leitura (o cancelamento foi do cliente), mas o aviso so
 // fica se ainda faltar algo: ver `selecionarCancelamentosDoCliente`.
@@ -175,19 +202,17 @@ function ehRetirada(pedido: PedidoDoCancelamento): boolean {
  * cancelado e o pagamento entrou — OU o pedido nao tinha pagamento online
  * (`payment_status` nulo ou vazio: dinheiro/cartao na entrega ou retirada, o
  * mesmo "sem cobranca online" de `pedidos-para-preparar`) e o produto ainda
- * nao tinha saido. Pedido com PIX/cartao online ainda nao pago (`aguardando`,
+ * não tinha saído ou resta conferir a etiqueta. Pedido com PIX/cartao online
+ * ainda nao pago (`aguardando`,
  * `expirado`, `recusado`) continua de fora: ele nunca entrou em "para
  * preparar", entao ninguem na loja esta separando nada.
  *
- * ATENCAO: esta e' a mesma regra do push da rotina de 10 minutos
- * (supabase/functions/_shared/aviso-de-cancelamento-do-cliente.ts); mudou aqui,
- * mude la.
+ * A seleção do cliente que cancelou segue a regra do push da rotina de
+ * 10 minutos. O sino também confere a situação da etiqueta no histórico.
  *
- * O aviso SOME quando a lojista ja fez o que ele pede (o pedido embutido e
- * lido agora, nao no instante do cancelamento): produto que saiu e ja foi
- * marcado como "voltou" (`returned_to_seller_at`), ou produto que nao saiu e
- * cujo dinheiro ja foi devolvido (`payment_status` = estornado). Produto que
- * saiu e foi estornado mas nao voltou continua: o retorno ainda falta.
+ * A orientação sobre o produto ou o dinheiro some quando já estiver resolvida.
+ * O retorno do produto não prova que a etiqueta foi usada: se ainda falta
+ * conferir a etiqueta, o aviso fica só com essa orientação.
  * Para pagamento recebido na entrega, o retorno do produto nao resolve a
  * devolucao do dinheiro: o aviso continua, mas sem pedir outro clique.
  * (O push da rotina de 10 minutos nao precisa disto: sai na hora do cancelamento.)
@@ -195,15 +220,14 @@ function ehRetirada(pedido: PedidoDoCancelamento): boolean {
  * Autor ausente de `admins` conta como nao-admin: so admin tem papel para
  * cancelar pedido de OUTRA pessoa, e o dono so cancela o que e dele.
  *
- * `etiquetasCanceladas`: ids de etiqueta que o historico de envio ja viu
- * cancelados no Melhor Envio (`etiquetasCanceladasNoHistorico`). O
- * `shipping_label_id` nunca e apagado do pedido; sem este conjunto a etiqueta
- * cancelada seguia pedindo "cancele a etiqueta para recuperar o valor".
+ * `situacoesDasEtiquetas`: situação da etiqueta atual, por id de pedido.
+ * Cancelamento ou postagem da etiqueta no Melhor Envio encerram o aviso da etiqueta,
+ * mesmo se ainda houver link de impressão.
  */
 export function selecionarCancelamentosDoCliente(
   linhas: readonly LinhaDeCancelamento[],
   admins: ReadonlySet<string>,
-  etiquetasCanceladas: ReadonlySet<string> = new Set(),
+  situacoesDasEtiquetas: SituacoesDasEtiquetas = new Map(),
 ): CancelamentoDoCliente[] {
   const escolhidos: CancelamentoDoCliente[] = [];
   for (const linha of linhas) {
@@ -219,49 +243,50 @@ export function selecionarCancelamentosDoCliente(
       pedido.cancelled_after_shipping === true;
     // `!payment_status` pega nulo E vazio, os dois "sem cobranca online".
     const pagamento = pedido.payment_status;
-    if (!pagamento) {
-      // Sem dinheiro para devolver, o aviso so serve a quem ainda ia separar
-      // ou enviar: produto que ja saiu tem outro assunto (o transporte).
-      if (jaSaiu) continue;
-    } else if (!PAGAMENTO_QUE_ENTROU.includes(pagamento)) {
-      continue;
-    }
+    if (pagamento && !PAGAMENTO_QUE_ENTROU.includes(pagamento)) continue;
     const recebidoNaEntrega = pagamento === "recebido_na_entrega";
     const retornoConfirmado = jaSaiu && !!pedido.returned_to_seller_at;
-    // Confirmar o retorno do produto nao confirma a devolucao paga na mao.
-    if (
-      jaSaiu
-        ? retornoConfirmado && !recebidoNaEntrega
-        : pagamento === "estornado"
-    ) {
-      continue;
-    }
+    // "Enviado" no painel não prova que o pacote usou o Melhor Envio.
+    const situacaoDaEtiqueta = situacoesDasEtiquetas.get(pedido.id);
+    const temEtiquetaParaVerificar =
+      !!pedido.shipping_label_id?.trim() &&
+      situacaoDaEtiqueta !== "cancelada" &&
+      situacaoDaEtiqueta !== "postada";
+    const etiquetaPaga =
+      temEtiquetaParaVerificar &&
+      !jaSaiu &&
+      (situacaoDaEtiqueta === "confirmada" ||
+        !!pedido.shipping_label_url?.trim());
+    const etiquetaAConferir = temEtiquetaParaVerificar && !etiquetaPaga;
+    // Confirmar o retorno do produto não confirma a devolução paga na mão.
+    const soEtiquetaPendente = jaSaiu
+      ? !pagamento || (retornoConfirmado && !recebidoNaEntrega)
+      : pagamento === "estornado";
+    if (soEtiquetaPendente && !temEtiquetaParaVerificar) continue;
     escolhidos.push({
       id: linha.id,
       order_id: linha.order_id,
       customer_name: pedido.customer_name,
       total: pedido.total,
       created_at: linha.created_at,
-      situacao: !pagamento
-        ? "sem_pagamento_online"
-        : jaSaiu && !retornoConfirmado
-          ? ehRetirada(pedido)
-            ? "retirada_pronta"
-            : "ja_saiu"
-          : recebidoNaEntrega
-            ? "devolucao_combinada"
-            : pagamento === "pago_apos_expirar"
-              ? "pago_depois"
-              : "reembolso_automatico",
+      situacao: soEtiquetaPendente
+        ? "so_etiqueta_pendente"
+        : !pagamento
+          ? "sem_pagamento_online"
+          : jaSaiu && !retornoConfirmado
+            ? ehRetirada(pedido)
+              ? "retirada_pronta"
+              : "ja_saiu"
+            : recebidoNaEntrega
+              ? "devolucao_combinada"
+              : pagamento === "pago_apos_expirar"
+                ? "pago_depois"
+                : "reembolso_automatico",
       ...(recebidoNaEntrega && jaSaiu && !retornoConfirmado
         ? { devolucaoCombinada: true }
         : {}),
-      // No "ja saiu" a etiqueta ja foi usada: o assunto e o transporte.
-      ...(!jaSaiu &&
-      pedido.shipping_label_id?.trim() &&
-      !etiquetasCanceladas.has(pedido.shipping_label_id)
-        ? { etiquetaPaga: true }
-        : {}),
+      ...(etiquetaPaga ? { etiquetaPaga: true } : {}),
+      ...(etiquetaAConferir ? { etiquetaAConferir: true } : {}),
     });
   }
   return escolhidos;
@@ -272,10 +297,15 @@ const DEVOLUCAO_COMBINADA = "devolução combinada com a cliente";
 // supabase/functions/_shared/aviso-de-cancelamento-do-cliente.ts).
 const FRASE_DA_ETIQUETA_PAGA =
   "Esse pedido já tinha etiqueta de envio: se ainda não postou, cancele a etiqueta no Melhor Envio para recuperar o valor; se já postou, fale com a cliente.";
+const FRASE_DA_ETIQUETA_A_CONFERIR =
+  "Confira no Melhor Envio se a etiqueta deste pedido foi paga. Se foi, cancele para recuperar o valor.";
 const CONFIRMAR_RETORNO_DA_RETIRADA =
   'pago, o produto não saiu da loja: toque em "O produto voltou" para repor o estoque';
 const FRASE_DO_DINHEIRO: Record<
-  Exclude<SituacaoDoCancelamento, "sem_pagamento_online">,
+  Exclude<
+    SituacaoDoCancelamento,
+    "sem_pagamento_online" | "so_etiqueta_pendente"
+  >,
   string
 > = {
   reembolso_automatico: "pago, o reembolso é automático",
@@ -294,6 +324,25 @@ export interface RecebimentoPorMarcar {
   customer_name: string | null;
   total: number | null;
   updated_at: string;
+}
+
+/**
+ * Pedido cancelado cujo pagamento chegou depois (`pago_apos_expirar`), ver
+ * `@/lib/pagos-depois-do-cancelamento`. `paid_at` é quando o pagamento entrou.
+ * `detalhe` e `pede_acao` chegam prontos da leitura (`@/lib/aviso-do-pago-depois`,
+ * a régua da lista "Devolver ao cliente"): este módulo vai no pacote da
+ * vitrine, e o texto e a régua do painel não pesam no JS da cliente.
+ */
+export interface PagoDepoisDoCancelamento {
+  id: string;
+  customer_name: string | null;
+  total: number | null;
+  paid_at: string | null;
+  updated_at: string;
+  /** O que falta devolver, ou o que está em andamento — nunca o total cru. */
+  detalhe: string;
+  /** Pede um ato agora (`pagoDepoisPedeAcao`): conta no crachá. */
+  pede_acao: boolean;
 }
 
 export interface AvaliacaoSemResposta {
@@ -346,6 +395,11 @@ export interface EntradaDeAvisos {
    * nao entrou nesta rodada.
    */
   recebimentosPorMarcar?: RecebimentoPorMarcar[];
+  /**
+   * Pedidos cancelados cujo pagamento chegou depois, ainda sem devolução
+   * (`pago_apos_expirar`). Opcional: ausente = a fonte nao entrou nesta rodada.
+   */
+  pagosDepoisDoCancelamento?: PagoDepoisDoCancelamento[];
 }
 
 /**
@@ -367,6 +421,8 @@ const ORDEM_DE_URGENCIA: TipoDeAviso[] = [
   // Cancelamento logo depois do pedido: e o que impede o lojista de despachar
   // produto cujo dinheiro ja voltou.
   "cancelamento",
+  // Dinheiro que entrou com o pedido ja cancelado: a cliente espera a devolucao.
+  "pago_depois",
   "devolucao",
   // Pedido de privacidade tem prazo legal (15 dias) correndo, como a devolucao.
   "privacidade",
@@ -390,30 +446,49 @@ export function montarAvisos(entrada: EntradaDeAvisos): Aviso[] {
   const avisos: Aviso[] = [];
 
   for (const pedido of entrada.pedidos) {
+    const prazo = prazoDoPedidoDeVisitante(pedido);
     avisos.push({
       id: `pedido:${pedido.id}`,
       tipo: "pedido",
-      titulo: `Pedido de ${pedido.customer_name || "cliente"} esperando você`,
-      detalhe: formatarReais(pedido.total),
+      titulo: `Pedido de ${(pedido.customer_name ?? "").trim() || "cliente"} esperando você`,
+      detalhe: prazo
+        ? `${formatarReais(pedido.total)} — aceite até ${prazo}`
+        : formatarReais(pedido.total),
       quando: pedido.created_at,
       destino: { view: "admin-orders", id: pedido.id },
       contaNoCracha: true,
     });
   }
 
+  // O mesmo pedido pode vir tambem pelo historico (a cliente cancelou e pagou
+  // depois): fica so o aviso do pagamento, que conta no cracha e dura ate a
+  // devolucao, em vez de dois avisos para o mesmo dinheiro.
+  const pagosDepois = entrada.pagosDepoisDoCancelamento ?? [];
+  const pedidosPagosDepois = new Set(pagosDepois.map((pedido) => pedido.id));
+
   for (const cancelamento of entrada.cancelamentosDoCliente ?? []) {
+    if (pedidosPagosDepois.has(cancelamento.order_id)) continue;
     const nome = (cancelamento.customer_name ?? "").trim() || "Cliente";
     const numero = numeroDoPedido(cancelamento.order_id);
+    const soEtiquetaPendente = cancelamento.situacao === "so_etiqueta_pendente";
+    const fraseDaEtiqueta = cancelamento.etiquetaAConferir
+      ? FRASE_DA_ETIQUETA_A_CONFERIR
+      : cancelamento.etiquetaPaga
+        ? FRASE_DA_ETIQUETA_PAGA
+        : null;
     const orientacaoBase =
       cancelamento.situacao === "sem_pagamento_online"
         ? "Não precisa separar nem enviar."
-        : cancelamento.devolucaoCombinada
-          ? `${cancelamento.situacao === "retirada_pronta" ? CONFIRMAR_RETORNO_DA_RETIRADA : FRASE_DO_DINHEIRO[cancelamento.situacao]}; ${DEVOLUCAO_COMBINADA}`
-          : FRASE_DO_DINHEIRO[cancelamento.situacao];
+        : cancelamento.situacao === "so_etiqueta_pendente"
+          ? (fraseDaEtiqueta ?? FRASE_DA_ETIQUETA_A_CONFERIR)
+          : cancelamento.devolucaoCombinada
+            ? `${cancelamento.situacao === "retirada_pronta" ? CONFIRMAR_RETORNO_DA_RETIRADA : FRASE_DO_DINHEIRO[cancelamento.situacao]}; ${DEVOLUCAO_COMBINADA}`
+            : FRASE_DO_DINHEIRO[cancelamento.situacao];
     // A frase base de "sem pagamento" ja termina em ponto.
-    const orientacao = cancelamento.etiquetaPaga
-      ? `${orientacaoBase.replace(/\.$/, "")}. ${FRASE_DA_ETIQUETA_PAGA}`
-      : orientacaoBase;
+    const orientacao =
+      fraseDaEtiqueta && !soEtiquetaPendente
+        ? `${orientacaoBase.replace(/\.$/, "")}. ${fraseDaEtiqueta}`
+        : orientacaoBase;
     avisos.push({
       id: `cancelamento:${cancelamento.id}`,
       tipo: "cancelamento",
@@ -424,7 +499,7 @@ export function montarAvisos(entrada: EntradaDeAvisos): Aviso[] {
           ? `Pedido #${numero} cancelado pela cliente`
           : `${nome} cancelou o pedido #${numero}`,
       detalhe:
-        cancelamento.situacao === "sem_pagamento_online"
+        cancelamento.situacao === "sem_pagamento_online" || soEtiquetaPendente
           ? orientacao
           : `${formatarReais(cancelamento.total)} — ${orientacao}`,
       quando: cancelamento.created_at,
@@ -434,6 +509,23 @@ export function montarAvisos(entrada: EntradaDeAvisos): Aviso[] {
       // por ato do lojista e bolinha que se para de olhar. Quem chama a
       // atencao na hora e o push da rotina de 10 minutos.
       contaNoCracha: false,
+    });
+  }
+
+  for (const pedido of pagosDepois) {
+    // Sem nome, o titulo fica sem o "de ..." (como no recebimento).
+    const nome = (pedido.customer_name ?? "").trim();
+    avisos.push({
+      id: `pago_depois:${pedido.id}`,
+      tipo: "pago_depois",
+      titulo: `Pedido #${numeroDoPedido(pedido.id)}${nome ? ` de ${nome}` : ""} pago depois de cancelado`,
+      detalhe: pedido.detalhe,
+      quando: pedido.paid_at ?? pedido.updated_at,
+      destino: { view: "admin-orders", id: pedido.id },
+      // CONTA no cracha quando pede um ato: devolver e o ato que faz o aviso
+      // sumir (nada mais a devolver, o pedido sai da leitura). Devolucao so
+      // em andamento nao conta: some sozinha quando termina.
+      contaNoCracha: pedido.pede_acao,
     });
   }
 

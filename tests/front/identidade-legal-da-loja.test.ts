@@ -14,6 +14,7 @@ import {
   identidadeLegalParaGravar,
   linhaDoResponsavel,
 } from "@/lib/identidade-legal-da-loja";
+import { codificarPunycode } from "@/lib/punycode-rotulo";
 
 describe("documentoValido — CPF e CNPJ pelo dígito verificador", () => {
   it.each([
@@ -88,14 +89,121 @@ describe("formatarDocumento — máscara para mostrar", () => {
 
 describe("emailDeAtendimentoValido", () => {
   it.each([
+    ["a@café。com", "a@xn--caf-dma.com", true],
+    ["a@café．com", "a@xn--caf-dma.com", true],
+    ["a@café｡com", "a@xn--caf-dma.com", true],
+    ["a@café。.com", "a@xn--caf-dma9931d.com", false],
+    ["a@xn--café.com", "a@xn--xn--caf-hya.com", false],
+    [
+      `a@${"J̌".repeat(29)}.com`,
+      `a@xn--${codificarPunycode("ǰ".repeat(29))}.com`,
+      true,
+    ],
+    ["a@loja.K", "a@loja.k", false],
+    ["a@loja.KR", "a@loja.kr", true],
+  ])("valida %j e %j com o mesmo veredito (%s)", (unicode, ascii, valido) => {
+    expect(emailDeAtendimentoValido(unicode)).toBe(valido);
+    expect(emailDeAtendimentoValido(ascii)).toBe(valido);
+  });
+
+  it.each(["?", "#", "%", "/", "&", "=", "+", "_", "-", "̌"])(
+    "não deixa %j indevido num rótulo com acento, em Unicode nem em xn--",
+    (caractere) => {
+      const rotulo = `${caractere}café`;
+      expect(emailDeAtendimentoValido(`a@${rotulo}.com`)).toBe(false);
+      expect(
+        emailDeAtendimentoValido(`a@xn--${codificarPunycode(rotulo)}.com`),
+      ).toBe(false);
+    },
+  );
+
+  it("recusa e-mail sem ponto no domínio, inclusive com TLD de mais de uma letra", () => {
+    expect(emailDeAtendimentoValido("a@com")).toBe(false);
+  });
+
+  it("aplica o teto de segurança antes de aparar espaços", () => {
+    const email = "a@loja.com";
+    const limite = 4 * 254;
+    expect(emailDeAtendimentoValido(email.padStart(limite))).toBe(true);
+    expect(emailDeAtendimentoValido(email.padStart(limite + 1))).toBe(false);
+  });
+  it.each(["café", "münchen", "é‍", "a​b", "bücher", "é­x"])(
+    "valida %j do mesmo jeito em Unicode e em xn--",
+    (rotulo) => {
+      const corpo = codificarPunycode(rotulo);
+      expect(corpo).not.toBeNull();
+      expect(emailDeAtendimentoValido(`contato@${rotulo}.com.br`)).toBe(
+        emailDeAtendimentoValido(`contato@xn--${corpo}.com.br`),
+      );
+    },
+  );
+
+  it.each(["é‍", "a​b", "é­x", "a﻿é", "é\u0085", "é "])(
+    "recusa controle, separador ou formato invisível em %j nas duas grafias",
+    (rotulo) => {
+      const corpo = codificarPunycode(rotulo);
+      expect(corpo).not.toBeNull();
+      expect(emailDeAtendimentoValido(`contato@${rotulo}.com.br`)).toBe(false);
+      expect(emailDeAtendimentoValido(`contato@xn--${corpo}.com.br`)).toBe(
+        false,
+      );
+    },
+  );
+
+  it("mede o limite de 254 do e-mail na forma xn--, igual nas duas grafias", () => {
+    // 5 rótulos de 47 "é": em Unicode o e-mail tem 245 caracteres, em xn-- 275.
+    const rotulo = "é".repeat(47);
+    const corpo = codificarPunycode(rotulo);
+    const unicode = `a@${Array(5).fill(rotulo).join(".")}.com`;
+    const ascii = `a@${Array(5).fill(`xn--${corpo}`).join(".")}.com`;
+    expect(unicode.length).toBeLessThanOrEqual(254);
+    expect(ascii.length).toBeGreaterThan(254);
+    expect(emailDeAtendimentoValido(unicode)).toBe(false);
+    expect(emailDeAtendimentoValido(ascii)).toBe(false);
+    // Quatro rótulos cabem (2 + 4×58 + 4 = 238 na forma xn--): aceito nas duas.
+    const unicode4 = `a@${Array(4).fill(rotulo).join(".")}.com`;
+    const ascii4 = `a@${Array(4).fill(`xn--${corpo}`).join(".")}.com`;
+    expect(emailDeAtendimentoValido(unicode4)).toBe(true);
+    expect(emailDeAtendimentoValido(ascii4)).toBe(true);
+  });
+
+  it.each([
+    [57, true],
+    [58, false],
+  ])(
+    "mede o limite de 63 caracteres depois de recodificar (%i acentos)",
+    (n, valido) => {
+      const rotulo = "é".repeat(n);
+      const corpo = codificarPunycode("é".repeat(n));
+      expect(corpo).not.toBeNull();
+      expect(emailDeAtendimentoValido(`a@${rotulo}.com`)).toBe(valido);
+      expect(emailDeAtendimentoValido(`a@xn--${corpo}.com`)).toBe(valido);
+
+      // O corpo que codifica a sequência decomposta não é uma grafia canônica.
+      const corpoDecomposto = codificarPunycode(rotulo);
+      expect(emailDeAtendimentoValido(`a@xn--${corpoDecomposto}.com`)).toBe(
+        false,
+      );
+    },
+  );
+
+  it.each([
     "atendimento@loja.com.br",
+    "contato@XN--CAF-DMA.com.br",
+    "contato@café.com.br",
+    "contato@xn--caf-dma.com.br",
+    "contato@café.xn--p1ai",
+    "contato@xn--bcher-kva.com",
+    "contato@loja.xn--p1ai",
+    "contato@loja.भरत",
+    "A@sub.lo-ja.CO",
+    `a@${"a".repeat(63)}.com`,
     "a@loja.com.br",
     "a@mail.loja.com",
     "a..b@loja.com",
     "a@b.co",
     "oi+loja@dominio.com",
     "Atendimento@Loja.COM.br",
-    "joão.silva@loja.com.br",
     "nome_sobrenome-1@sub.dominio.com",
   ])("aceita %s (maiúscula, acento e sinal de mais continuam valendo)", (e) =>
     expect(emailDeAtendimentoValido(e)).toBe(true),
@@ -113,6 +221,8 @@ describe("emailDeAtendimentoValido", () => {
     "a@b@c.com",
     "a b@c.com",
     "a@b .com",
+    "joão.silva@loja.com.br",
+    "contato@loja.भारत",
   ])("recusa %j (forma que não é de um e-mail comum)", (e) =>
     expect(emailDeAtendimentoValido(e)).toBe(false),
   );
@@ -148,6 +258,31 @@ describe("emailDeAtendimentoValido", () => {
     expect(emailDeAtendimentoValido(`${"a".repeat(249)}@b.com`)).toBe(false);
   });
   it.each([
+    "a@-loja.com.br",
+    "contato@loja.xn--0",
+    "contato@xn--0.com.br",
+    "contato@xn--ab.com.br",
+    "contato@xn--.com.br",
+    "contato@xn---.com.br",
+    "contato@é‍.com.br",
+    "contato@xn--9ca850n.com.br",
+    // U+FEFF no fim: `trim()` o apagaria e a forma Unicode passaria, enquanto
+    // a xn-- equivalente é recusada (revisão do #2153).
+    "contato@loja.café﻿",
+    `contato@loja.xn--${codificarPunycode("café﻿")}`,
+    "contato@loja.com.br ",
+    "contato@café.xn--ab.com.br",
+    "contato@xn--caf-dma.xn--ab.com.br",
+    "contato@xn--6a.com.br",
+    `a@${"a".repeat(64)}.com`,
+    "a@loja.com:80",
+    "a@loja.com/caminho",
+    "a@loja.com\\caminho",
+    "a@%6coja.com",
+    "a@loja-.com.br",
+    "a@lo_ja.com",
+    "a@loja.c",
+    "a@loja.c0m",
     "a@loja..com",
     "a@.loja.com",
     "a@loja.com.",
@@ -183,7 +318,25 @@ describe("identidadeLegalParaGravar — o que vai ao banco", () => {
     ).toMatchObject({ valido: true });
   });
 
-  it("preenchido grava limpo: nome aparado, documento sem máscara, e-mail aparado", () => {
+  it("grava quatro rótulos decompostos na forma NFC, dentro do limite do banco", () => {
+    const rotulos = (rotulo: string) => Array(4).fill(rotulo).join(".");
+    const bruto = `A@${rotulos("é".repeat(47))}.com`;
+    const ascii = `A@${rotulos(`xn--${codificarPunycode("é".repeat(47))}`)}.com`;
+    const esperado = `A@${rotulos("é".repeat(47))}.com`;
+    expect(bruto.length).toBe(385);
+    expect(esperado.length).toBeLessThanOrEqual(254);
+    for (const email of [bruto, ascii]) {
+      expect(emailDeAtendimentoValido(email)).toBe(true);
+      expect(
+        identidadeLegalParaGravar({ razaoSocial: "", documento: "", email }),
+      ).toMatchObject({
+        valido: true,
+        valores: { storeSupportEmail: esperado },
+      });
+    }
+  });
+
+  it("preenchido grava limpo: nome aparado, documento sem máscara, domínio canônico", () => {
     expect(
       identidadeLegalParaGravar({
         razaoSocial: "  Loja da Ana   Ltda ",
@@ -195,7 +348,7 @@ describe("identidadeLegalParaGravar — o que vai ao banco", () => {
       valores: {
         storeLegalName: "Loja da Ana Ltda",
         storeLegalDocument: "11222333000181",
-        storeSupportEmail: "Atendimento@Loja.com.br",
+        storeSupportEmail: "Atendimento@loja.com.br",
       },
     });
   });
@@ -316,6 +469,17 @@ describe("identidadeLegalDaLoja — o que a vitrine lê do config", () => {
     });
   });
 
+  it("mostra a mesma forma canônica que a gravação, sem mudar a parte local", () => {
+    for (const email of [
+      " Atendimento+Loja@CAFÉ。COM ",
+      "Atendimento+Loja@XN--CAF-DMA.COM",
+    ]) {
+      expect(identidadeLegalDaLoja({ storeSupportEmail: email })?.email).toBe(
+        "Atendimento+Loja@café.com",
+      );
+    }
+  });
+
   it("só o e-mail também conta", () => {
     expect(identidadeLegalDaLoja({ storeSupportEmail: "oi@loja.com" })).toEqual(
       {
@@ -352,6 +516,90 @@ describe("identidadeLegalDaLoja — o que a vitrine lê do config", () => {
       ).toMatchObject({ email: null });
     }
   });
+});
+
+it("mantém equivalência, forma do banco e idempotência em 3.500 domínios com semente fixa", () => {
+  let estado = 0x2153;
+  const sortear = (limite: number) => {
+    estado = (Math.imul(estado, 1664525) + 1013904223) >>> 0;
+    return (estado >>> 16) % limite;
+  };
+  const alfabeto = [
+    "a",
+    "Z",
+    "J",
+    "2",
+    "é",
+    "É",
+    "e",
+    "́",
+    "̌",
+    "K",
+    "‍",
+    "﻿",
+    " ",
+    "-",
+    ".",
+    "。",
+    "．",
+    "｡",
+    "xn--",
+    "?",
+    "#",
+    "%",
+  ];
+  const pontos = [".", "。", "．", "｡"];
+  const checkDoBanco = /^[^@\s]+@[^@\s]+\.[^@\s]+$/u;
+  let aceitos = 0;
+  let internacionais = 0;
+  let comPontoAlternativo = 0;
+
+  for (let i = 0; i < 3500; i++) {
+    const rotulo = Array.from(
+      { length: 1 + sortear(7) },
+      () => alfabeto[sortear(alfabeto.length)],
+    ).join("");
+    const dominio = `${rotulo}${pontos[sortear(pontos.length)]}${i % 2 === 0 ? "COM" : "café"}`;
+    const email = `a@${dominio}`;
+    const gravacao = identidadeLegalParaGravar({
+      razaoSocial: "",
+      documento: "",
+      email,
+    });
+    expect(gravacao.valido, email).toBe(emailDeAtendimentoValido(email));
+    if (!gravacao.valido) continue;
+    const salvo = gravacao.valores.storeSupportEmail ?? "";
+    aceitos++;
+    if (/\P{ASCII}/u.test(salvo)) internacionais++;
+    if (/[。．｡]/u.test(dominio)) comPontoAlternativo++;
+    expect(salvo, email).toMatch(checkDoBanco);
+    expect([...salvo].length, email).toBeLessThanOrEqual(254);
+    expect(salvo, email).not.toMatch(/[?#%]/);
+    expect(
+      identidadeLegalParaGravar({
+        razaoSocial: "",
+        documento: "",
+        email: salvo,
+      }),
+      email,
+    ).toEqual(gravacao);
+
+    const ascii = salvo
+      .slice(2)
+      .split(".")
+      .map((parte) =>
+        /\P{ASCII}/u.test(parte) ? `xn--${codificarPunycode(parte)}` : parte,
+      )
+      .join(".");
+    expect(emailDeAtendimentoValido(`a@${ascii}`), email).toBe(true);
+    expect(
+      identidadeLegalDaLoja({ storeSupportEmail: `a@${ascii}` })?.email,
+      email,
+    ).toBe(salvo);
+  }
+  expect(aceitos).toBeGreaterThan(100);
+  expect(internacionais).toBeGreaterThan(50);
+  expect(comPontoAlternativo).toBeGreaterThan(50);
 });
 
 describe("linhaDoResponsavel — a frase que a cliente lê", () => {

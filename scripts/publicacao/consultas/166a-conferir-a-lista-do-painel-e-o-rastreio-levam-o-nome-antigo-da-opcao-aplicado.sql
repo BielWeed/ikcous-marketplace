@@ -3,11 +3,11 @@ WITH alvo(nome, assinatura, argumentos, config, anon_pode, h_esperado, hashes) A
   ('get_admin_orders_paged', 'public.get_admin_orders_paged(text,text,text,text,integer,integer,text,text)',
    'p_search text DEFAULT ''''::text, p_status text DEFAULT ''all''::text, p_start_date text DEFAULT ''''::text, p_end_date text DEFAULT ''''::text, p_page integer DEFAULT 0, p_page_size integer DEFAULT 10, p_payment_status text DEFAULT ''all''::text, p_canal text DEFAULT ''all''::text',
    ARRAY['search_path=public, extensions']::text[], false,
-   'bfef98c2eeeaf9014d92d3e4cd97764d', ARRAY['bfef98c2eeeaf9014d92d3e4cd97764d']::text[]),
+   'bfef98c2eeeaf9014d92d3e4cd97764d', ARRAY['bfef98c2eeeaf9014d92d3e4cd97764d', 'fd18e1ac8141196bebf8caffb2c68a38']::text[]),
   ('get_orders_by_otp_v2', 'public.get_orders_by_otp_v2(text,text,text,text)',
    'p_email text, p_whatsapp text, p_fragmento text, p_otp text',
    ARRAY['search_path=public']::text[], true,
-   '96f080db2a488d8887a2dfd959bd9862', ARRAY['96f080db2a488d8887a2dfd959bd9862']::text[])
+   '96f080db2a488d8887a2dfd959bd9862', ARRAY['96f080db2a488d8887a2dfd959bd9862', '95d6957283869602683047a97d608074', 'd1cd252b7d296d826d32d50a0b8dacfa']::text[])
 ), fn AS (
   SELECT a.*, md5(replace(p.prosrc, chr(13), '')) AS h,
     COALESCE(p.prokind = 'f' AND p.prosecdef AND p.provolatile = 'v'

@@ -116,8 +116,10 @@ import {
   registrarContestacaoConhecida,
   STATUS_DA_CONTESTACAO,
 } from "./contestacao.ts";
+import { codigoSeguroDoErro } from "./erro-seguro.ts";
 import type { PedidoParaEstorno } from "./estorno.ts";
 import { consultarOrder, idEhClassico, vagaEmVerificacao } from "./mercadopago.ts";
+import { comTempoLimite } from "./webpush.ts";
 
 /** N: quanto tempo uma reserva de contestação fica sem movimento antes de o
  * cron reconsultá-la. Justificativa no cabeçalho. */
@@ -126,6 +128,14 @@ export const PRAZO_DA_RECONSULTA_MS = 6 * 60 * 60 * 1000;
 /** Teto de PEDIDOS por ciclo (2 GET ao MP cada, no mínimo): o cron roda a cada
  * 10 min e não pode virar uma varredura sem limite. */
 export const LIMITE_DE_PEDIDOS_POR_CICLO = 10;
+
+/** Orçamento de tempo da etapa inteira no cron: impede que a reconsulta de
+ * contestações consuma a janela da rodada inteira se o MP responder devagar. */
+export const ORCAMENTO_DA_RECONSULTA_MS = 25_000;
+
+/** Teto de espera por aviso ao admin: um push lento ou pendurado não trava o
+ * rodízio (`girar`) nem o restante da rodada/webhook. */
+export const TETO_DO_AVISO_DA_RECONSULTA_MS = 5_000;
 
 /** Teto de LINHAS lidas na lista (um pedido pode ter mais de um caso). */
 const LIMITE_DE_LINHAS_NA_LISTA = 50;
@@ -157,6 +167,40 @@ type LinhaPresa = { id: string; idContestacao: string | null; caseId: string | n
 
 function textoOuNulo(valor: unknown): string | null {
   return typeof valor === "string" && valor.length > 0 ? valor : null;
+}
+
+/**
+ * Envolve o envio do aviso com teto de espera (`comTempoLimite`) e `try/catch`
+ * DENTRO da promessa — uma rejeição tardia pós-timeout nunca vira
+ * `UnhandledPromiseRejection`, e o erro nunca derruba o rodízio (`girar`) nem
+ * expõe segredos/PII no log.
+ */
+function avisarComTeto(
+  avisar: AvisarAdminUmaVez,
+  tetoMs: number,
+  rotulo: string,
+  contexto: string,
+): AvisarAdminUmaVez {
+  const tetoEfetivo = Number.isFinite(tetoMs) ? Math.max(0, tetoMs) : TETO_DO_AVISO_DA_RECONSULTA_MS;
+  return async (chave, aviso) => {
+    const terminou = await comTempoLimite(
+      (async () => {
+        try {
+          await avisar(chave, aviso);
+          return true;
+        } catch (erro) {
+          console.error(`${rotulo}: ${contexto} falhou`, {
+            erro: codigoSeguroDoErro(erro),
+          });
+          return false;
+        }
+      })(),
+      tetoEfetivo,
+    );
+    if (terminou === undefined) {
+      console.warn(`${rotulo}: prazo de ${contexto} esgotado (${tetoEfetivo} ms)`);
+    }
+  };
 }
 
 /**
@@ -233,7 +277,7 @@ function criarReconsultor(args: {
       } catch (erro) {
         console.error(
           `${rotulo}: não consegui renovar updated_at da reserva de contestação (volta no próximo ciclo)`,
-          { id, erro },
+          { id, erro: codigoSeguroDoErro(erro) },
         );
       }
     }
@@ -288,7 +332,7 @@ function criarReconsultor(args: {
       try {
         await avisar(`contestacao_indefinida:${orderId}:${motivo}`, avisoContestacaoParaConferir(orderId));
       } catch (erro) {
-        console.error(`${rotulo}: aviso da contestação presa falhou`, { orderId, erro });
+        console.error(`${rotulo}: aviso da contestação presa falhou`, { orderId, erro: codigoSeguroDoErro(erro) });
       }
       await girar(ids);
       return "conservada";
@@ -436,19 +480,32 @@ export async function reconsultarContestacoesPresas(args: {
   agora?: () => number;
   prazoMs?: number;
   limitePedidos?: number;
+  /** Orçamento de tempo desta etapa (ms). Padrão: `ORCAMENTO_DA_RECONSULTA_MS`. */
+  orcamentoMs?: number;
+  /** Tempo restante do chamador (ms), composto por `Math.min` com o orçamento local. */
+  tempoRestante?: () => number;
+  /** Teto de espera por envio de aviso ao admin (ms). Padrão: `TETO_DO_AVISO_DA_RECONSULTA_MS`. */
+  tetoDoAvisoMs?: number;
   /** Prefixo dos logs. */
   rotulo?: string;
 }): Promise<ResumoDaReconsulta> {
   const { supabase } = args;
   const rotulo = args.rotulo ?? "reconciliar-pagamentos";
   const agora = args.agora ?? Date.now;
-  const limiteDeIdade = new Date(agora() - (args.prazoMs ?? PRAZO_DA_RECONSULTA_MS)).toISOString();
+  const inicio = agora();
+  const orcamentoMs = args.orcamentoMs ?? ORCAMENTO_DA_RECONSULTA_MS;
+  const tetoDoAvisoMs = args.tetoDoAvisoMs ?? TETO_DO_AVISO_DA_RECONSULTA_MS;
+  const restanteMs = () => {
+    const local = orcamentoMs - (agora() - inicio);
+    return args.tempoRestante ? Math.min(local, args.tempoRestante()) : local;
+  };
+  const limiteDeIdade = new Date(inicio - (args.prazoMs ?? PRAZO_DA_RECONSULTA_MS)).toISOString();
   const { reconsultarUm } = criarReconsultor({
     supabase,
     token: args.token,
     vendedorId: args.vendedorId,
     fetchImpl: args.fetchImpl,
-    avisar: args.avisar,
+    avisar: avisarComTeto(args.avisar, tetoDoAvisoMs, rotulo, "aviso da contestação presa"),
     agora,
     rotulo,
   });
@@ -480,7 +537,15 @@ export async function reconsultarContestacoesPresas(args: {
     if (id && !pedidos.includes(id)) pedidos.push(id);
   }
 
-  for (const orderId of pedidos.slice(0, args.limitePedidos ?? LIMITE_DE_PEDIDOS_POR_CICLO)) {
+  const elegiveis = pedidos.slice(0, args.limitePedidos ?? LIMITE_DE_PEDIDOS_POR_CICLO);
+  for (const orderId of elegiveis) {
+    if (resumo.vistas > 0 && !(restanteMs() > 0)) {
+      const adiados = elegiveis.length - resumo.vistas;
+      console.warn(
+        `${rotulo}: orçamento de tempo da reconsulta esgotado — ${adiados} pedido(s) adiado(s) para o próximo ciclo`,
+      );
+      break;
+    }
     resumo.vistas++;
     try {
       const desfecho = await reconsultarUm(orderId, { limiteDeIdade });
@@ -491,7 +556,7 @@ export async function reconsultarContestacoesPresas(args: {
     } catch (erro) {
       // Um pedido não custa a vez do seguinte. Só a falha no GET da order
       // tenta carimbar a linha antes de chegar aqui.
-      console.error(`${rotulo}: reconsulta da contestação presa falhou`, { orderId, erro });
+      console.error(`${rotulo}: reconsulta da contestação presa falhou`, { orderId, erro: codigoSeguroDoErro(erro) });
       resumo.falhas++;
     }
   }
@@ -518,9 +583,12 @@ export async function recuperarContestacaoPeloCaso(args: {
   avisar: AvisarAdminUmaVez;
   caseId: string;
   agora?: () => number;
+  /** Teto de espera por envio de aviso ao admin (ms). Padrão: `TETO_DO_AVISO_DA_RECONSULTA_MS`. */
+  tetoDoAvisoMs?: number;
   rotulo?: string;
 }): Promise<DesfechoDaReconsulta | "sem_vinculo"> {
   const rotulo = args.rotulo ?? "webhook-mercadopago";
+  const tetoDoAvisoMs = args.tetoDoAvisoMs ?? TETO_DO_AVISO_DA_RECONSULTA_MS;
   // O PRIMEIRO pedido que carrega este case_id (o pedido nunca sai do corpo da
   // notificação). Se o outro existe, a guarda do MESMO miolo do cron decide.
   const { data, error } = await args.supabase
@@ -539,14 +607,10 @@ export async function recuperarContestacaoPeloCaso(args: {
     console.error(`${rotulo}: o mesmo case_id está ligado a mais de um pedido — nada consultado nem decidido`, {
       orderId: primeiro,
     });
-    try {
-      await args.avisar(
-        `contestacao_indefinida:${primeiro}:caso_em_mais_de_um_pedido`,
-        avisoContestacaoParaConferir(primeiro),
-      );
-    } catch (erro) {
-      console.error(`${rotulo}: aviso do caso em mais de um pedido falhou`, { orderId: primeiro, erro });
-    }
+    await avisarComTeto(args.avisar, tetoDoAvisoMs, rotulo, "aviso do caso em mais de um pedido")(
+      `contestacao_indefinida:${primeiro}:caso_em_mais_de_um_pedido`,
+      avisoContestacaoParaConferir(primeiro),
+    );
     return "ambiguo";
   }
   const { reconsultarUm } = criarReconsultor({
@@ -554,7 +618,7 @@ export async function recuperarContestacaoPeloCaso(args: {
     token: args.token,
     vendedorId: args.vendedorId,
     fetchImpl: args.fetchImpl,
-    avisar: args.avisar,
+    avisar: avisarComTeto(args.avisar, tetoDoAvisoMs, rotulo, "aviso da contestação presa"),
     agora: args.agora ?? Date.now,
     rotulo,
   });

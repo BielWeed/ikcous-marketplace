@@ -144,7 +144,10 @@ describe("MercadoPagoSection — o guia com o prompt pronto", () => {
     });
     await abrirGuia();
 
-    const itens = document.body.querySelectorAll("ol li");
+    // Só o guia: o bloco da chave Pix (02/12/2026) tem a lista dele, à parte.
+    const itens = [...document.body.querySelectorAll("ol li")].filter(
+      (li) => !li.closest("[data-conferir-chave-pix]"),
+    );
     expect(itens.length).toBe(PASSOS_DO_GUIA.length);
     expect(itens.length).toBe(5);
     // o primeiro passo é abrir o app do MP; o último é voltar, colar e salvar

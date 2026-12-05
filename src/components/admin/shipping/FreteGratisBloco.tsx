@@ -131,7 +131,7 @@ export const FreteGratisBloco = memo(function FreteGratisBloco({
               aria-checked={ativo}
               disabled={desabilitado}
               onClick={() => onEscolher(p.id)}
-              className={`flex min-h-11 items-start gap-2.5 rounded-xl border px-4 py-3 text-left transition-colors duration-200 disabled:pointer-events-none disabled:opacity-50 ${
+              className={`flex min-h-11 items-start gap-2.5 rounded-xl border border-solid px-4 py-3 text-left transition-colors duration-200 disabled:pointer-events-none disabled:opacity-50 ${
                 ativo
                   ? "border-admin-accent/70 bg-admin-accent/10"
                   : "border-admin-border hover:border-white/25"

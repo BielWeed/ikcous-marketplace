@@ -104,7 +104,7 @@ describe("2 — devolução igual ou maior que a venda não vira 'Sem vendas'", 
     for (const liquida of [0, -50]) {
       const texto = montar(tela(liquida, 500));
       expect(texto, `líquida ${liquida}`).toContain(
-        "As devoluções deste mês igualaram ou passaram as vendas, então não há imposto estimado.",
+        "As devoluções e os cancelamentos deste mês igualaram ou passaram as vendas, então não há imposto estimado.",
       );
       expect(texto, `líquida ${liquida}`).not.toContain("Sem vendas neste mês");
       expect(texto, `líquida ${liquida}`).not.toContain("cerca de");
@@ -239,6 +239,27 @@ describe("3 — acima do sublimite ou do teto pela média: a frase fala em proje
       "Pela média dos meses registrados no app, a projeção de 12 meses passa do sublimite do Simples Nacional",
     );
     expect(sublimite).not.toContain("últimos 12 meses");
+    expect(sublimite).toContain("depende do faturamento do ano");
+    expect(sublimite).not.toContain("ICMS passa a ser cobrado fora do DAS");
+  });
+
+  it("acima de R$ 3,6 milhões medidos em 12 meses: recusa sem afirmar que o ICMS sai do DAS", () => {
+    const resultado = estimarDasDoSimples({
+      cadastro: SIMPLES,
+      competencia: "2026-10",
+      receitaDoMes: 1_000,
+      receitasMensais: doze(350_000),
+    });
+    expect(resultado).toEqual({
+      estado: "sem_estimativa",
+      motivo: "acima_do_sublimite",
+    });
+    if (resultado.estado !== "sem_estimativa")
+      throw new Error("esperava recusa da estimativa");
+    const texto = montar(<SemEstimativa estimativa={resultado} />);
+    expect(texto).toContain("Acima de R$ 3,6 milhões nos últimos 12 meses");
+    expect(texto).toContain("depende do faturamento do ano");
+    expect(texto).not.toContain("ICMS passa a ser cobrado fora do DAS");
   });
 
   it("a tela, sem projeção, mantém 'As vendas dos últimos 12 meses'", () => {

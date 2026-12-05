@@ -13,6 +13,7 @@ import {
   resolverEscolhaDoFrete,
 } from "@/lib/auto-selecao-de-frete";
 import { destaquesDoFrete } from "@/lib/destaques-do-frete";
+import { chaveDaLinha } from "@/lib/escolhas-do-item";
 import { precoFinalDaOpcao } from "@/lib/estrategias-de-frete";
 import { ehModalidadeDaLoja, ehRetiradaNaLoja } from "@/lib/guarda-de-frete";
 import { lojaTemWhatsapp } from "@/lib/loja-tem-whatsapp";
@@ -103,6 +104,17 @@ const AVISO_COTACAO_PARCIAL =
   "Algumas transportadoras não responderam agora. Toque em Tentar de novo para ver todas as opções.";
 // Definitiva para aquele CEP: sem "Tentar de novo" (refaz a mesma recusa).
 const FRASE_FORA_DA_AREA = "Esta loja entrega apenas na região dela.";
+const FRASE_SEM_COBERTURA =
+  "As transportadoras da loja não oferecem entrega para este CEP com os itens do seu carrinho. Confira o CEP ou fale com a loja.";
+// LOTE-764: peso/medida acima do limite (`motivo: "acima_do_limite"` junto do
+// `sem_cobertura`) e as duas recusas com a retirada oferecida (resposta 200 só
+// com a retirada e o `codigo`). Todas definitivas: repetir repete a recusa.
+const FRASE_DO_LIMITE =
+  "Este pedido passa do limite de peso ou de medidas da transportadora.";
+const VOCE_PODE_RETIRAR = " Você pode retirar na loja.";
+const FRASE_ACIMA_DO_LIMITE = `${FRASE_DO_LIMITE} Fale com a loja.`;
+const FRASE_ACIMA_DO_LIMITE_COM_RETIRADA = FRASE_DO_LIMITE + VOCE_PODE_RETIRAR;
+const FRASE_SEM_COBERTURA_COM_RETIRADA = `Não entregamos neste CEP com os itens do seu carrinho.${VOCE_PODE_RETIRAR}`;
 // O servidor recusou o carrinho (item que não é um item de verdade): repetir a
 // consulta com o mesmo carrinho devolve a mesma recusa.
 const FRASE_CARRINHO_INVALIDO =
@@ -130,6 +142,10 @@ const FRASE_LOJA_SEM_FRETE_E_SEM_CONTATO =
 // carrinho também.
 const FRASES_DEFINITIVAS = new Set<string>([
   FRASE_FORA_DA_AREA,
+  FRASE_SEM_COBERTURA,
+  FRASE_ACIMA_DO_LIMITE,
+  FRASE_ACIMA_DO_LIMITE_COM_RETIRADA,
+  FRASE_SEM_COBERTURA_COM_RETIRADA,
   MENSAGEM_CEP_NAO_ENCONTRADO,
   FRASE_CARRINHO_INVALIDO,
   FRASE_LOJA_SEM_FRETE,
@@ -145,6 +161,8 @@ const FRASE_POR_CODIGO_DA_EDGE = new Map<string, string>([
     "Muitas consultas de frete em pouco tempo. Aguarde alguns minutos e tente de novo.",
   ],
   ["fora_da_area", FRASE_FORA_DA_AREA],
+  ["sem_cobertura", FRASE_SEM_COBERTURA],
+  ["acima_do_limite", FRASE_ACIMA_DO_LIMITE],
   ["loja_se_preparando_para_entregar", FRASE_LOJA_SE_PREPARANDO_PARA_ENTREGAR],
   ["carrinho_invalido", FRASE_CARRINHO_INVALIDO],
   [
@@ -456,7 +474,10 @@ export function ShippingCalculator({
   // CheckoutView) já vive dentro dele, mesmo contrato de hoje.
   const { config } = useStore();
   const temWhatsappDaLoja = lojaTemWhatsapp(config.whatsappNumber);
-  const isOffline = useOnlineStatus();
+  const mensagemSemEntrega = temWhatsappDaLoja
+    ? "Esta loja ainda não entrega neste CEP pelo site. Combine com a loja."
+    : "Esta loja ainda não entrega neste CEP. Confira se o CEP está certo.";
+  const isOffline = useOnlineStatus({ passivo: true });
   // Contexto da loja da cotação (cache v2). Fora do StoreProvider (peça
   // montada sozinha) vale o contexto "sem config" — estável, o cache segue
   // servindo.
@@ -465,6 +486,17 @@ export function ShippingCalculator({
   contextoDaLojaRef.current = contextoDaLoja;
   const [loading, setLoading] = useState(false);
   const [options, setOptions] = useState<ShippingOption[]>([]);
+  // A recotação do mesmo CEP não apaga o anúncio enquanto está em voo.
+  const [cotacaoAnunciada, setCotacaoAnunciada] = useState<{
+    entregas: number;
+    retirada: boolean;
+  } | null>(null);
+  const anunciarOpcoes = (opcoes: ShippingOption[]) => {
+    const entregas = opcoes.filter(
+      (opcao) => !ehRetiradaNaLoja(opcao.id),
+    ).length;
+    setCotacaoAnunciada({ entregas, retirada: entregas < opcoes.length });
+  };
   const [error, setError] = useState<string | null>(null);
   // "Loja sem frete" com ou sem contato depende do WhatsApp da loja, que pode
   // chegar DEPOIS do 409 (config ainda carregando, ou a lojista cadastra ao
@@ -617,6 +649,7 @@ export function ShippingCalculator({
     setAvisarTrocaDaRetirada(false);
     setOptions([]);
     setCotouSemOpcoes(false);
+    setCotacaoAnunciada(null);
     setOutrasExpandidas(false);
   };
 
@@ -693,6 +726,7 @@ export function ShippingCalculator({
             if (meuId !== reqRef.current) return;
             if (cotacaoAindaBateComARevisao(revisaoDoCache, revisaoAtual)) {
               setOptions(opcoesEmCache);
+              anunciarOpcoes(opcoesEmCache);
               setCotouSemOpcoes(false);
               assinaturaCotadaRef.current = cartSignature;
               aplicarEscolhaContra(opcoesEmCache);
@@ -753,6 +787,7 @@ export function ShippingCalculator({
       const calculatedOptions: ShippingOption[] = data.options;
       if (meuId !== reqRef.current) return;
       setOptions(calculatedOptions);
+      anunciarOpcoes(calculatedOptions);
       assinaturaCotadaRef.current = cartSignature;
       setCotouSemOpcoes(calculatedOptions.length === 0);
       // Cotação incompleta/parcial (caça 10): a cliente vê a frase e a lista
@@ -766,13 +801,17 @@ export function ShippingCalculator({
       // volta assim que a lojista confirma.
       const entregaLocalPendente = data.entregaLocalPendente === true;
       setAviso(
-        cotacaoSaiuIncompleta
-          ? AVISO_COTACAO_INCOMPLETA
-          : cotacaoSaiuParcial
-            ? AVISO_COTACAO_PARCIAL
-            : entregaLocalPendente
-              ? FRASE_LOJA_SE_PREPARANDO_PARA_ENTREGAR
-              : null,
+        data.codigo === "sem_cobertura"
+          ? data.motivo === "acima_do_limite"
+            ? FRASE_ACIMA_DO_LIMITE_COM_RETIRADA
+            : FRASE_SEM_COBERTURA_COM_RETIRADA
+          : cotacaoSaiuIncompleta
+            ? AVISO_COTACAO_INCOMPLETA
+            : cotacaoSaiuParcial
+              ? AVISO_COTACAO_PARCIAL
+              : entregaLocalPendente
+                ? FRASE_LOJA_SE_PREPARANDO_PARA_ENTREGAR
+                : null,
       );
       // Resposta vazia não preserva a escolha anterior: ela é preço de
       // outra cotação.
@@ -822,6 +861,10 @@ export function ShippingCalculator({
     } catch (err: any) {
       if (meuId !== reqRef.current) return;
       const codigo = await codigoDoErroDeEdgeFunction(err);
+      const motivo =
+        codigo === "sem_cobertura"
+          ? await codigoDoErroDeEdgeFunction(err, "motivo")
+          : null;
       if (meuId !== reqRef.current) return;
       console.error("Error calculating shipping:", err);
       const fraseDaLojaSemCep =
@@ -832,7 +875,11 @@ export function ShippingCalculator({
           : undefined;
       setError(
         fraseDaLojaSemCep ??
-          (codigo ? FRASE_POR_CODIGO_DA_EDGE.get(codigo) : undefined) ??
+          (codigo
+            ? FRASE_POR_CODIGO_DA_EDGE.get(
+                motivo === "acima_do_limite" ? motivo : codigo,
+              )
+            : undefined) ??
           mensagemAmigavelErroEdgeFunction(err, {
             mensagensSeguras: [
               MENSAGEM_SEM_CONEXAO_FRETE,
@@ -850,6 +897,7 @@ export function ShippingCalculator({
       // tests/front/shipping-calculator-sem-preco-inventado.test.tsx.
       setOptions([]);
       setCotouSemOpcoes(false);
+      setCotacaoAnunciada(null);
       setAvisarTrocaDaRetirada(false);
       onSelectOption(null);
     } finally {
@@ -862,8 +910,10 @@ export function ShippingCalculator({
   };
 
   // Assinatura estável do carrinho: muda quando produto, variante, QUANTIDADE
-  // OU PREÇO mudam. Itens ordenados por `productId+variantId`, cada um
-  // `${productId}:${variantId}:${quantity}:${preço vendido}:${1|0 frete grátis
+  // OU PREÇO mudam. Itens ordenados por `productId` + `chaveDaLinha` (mesma
+  // identidade byte a byte para 0/1 variação e desempate determinístico quando
+  // há 2 escolhas separadas), cada um
+  // `${productId}:${chaveDaLinha}:${quantity}:${preço vendido}:${1|0 frete grátis
   // do produto}`, juntos por vírgula. Só a TELA usa esta forma (a edge tem o `getCartHash` dela, sem
   // preço, e já invalida o próprio cache pelo valor lido do banco). O preço
   // entra porque o frete grátis e o desconto da transportadora dependem do
@@ -874,9 +924,11 @@ export function ShippingCalculator({
   const cartSignature = useMemo(() => {
     if (cart.length === 0) return "";
     const sorted = [...cart].sort((a, b) => {
-      const idA = (a.product?.id || "") + (a.variantId || "");
-      const idB = (b.product?.id || "") + (b.variantId || "");
-      return idA.localeCompare(idB);
+      const porProduto = (a.product?.id || "").localeCompare(
+        b.product?.id || "",
+      );
+      if (porProduto !== 0) return porProduto;
+      return chaveDaLinha(a).localeCompare(chaveDaLinha(b));
     });
     return sorted
       .map((item) => {
@@ -886,7 +938,7 @@ export function ShippingCalculator({
               item.product.variants?.find((v) => v.id === item.variantId),
             )
           : "";
-        return `${item.product?.id}:${item.variantId || ""}:${item.quantity || 1}:${preco}:${item.product?.freeShipping ? 1 : 0}`;
+        return `${item.product?.id}:${chaveDaLinha(item)}:${item.quantity || 1}:${preco}:${item.product?.freeShipping ? 1 : 0}`;
       })
       .join(",");
   }, [cart]);
@@ -905,8 +957,16 @@ export function ShippingCalculator({
     if (assinaturaVistaRef.current === cartSignature) return;
     assinaturaVistaRef.current = cartSignature;
     const alvo = cepAdotadoRef.current;
-    if (!alvo || cart.length === 0) return;
+    if (!alvo) return;
+    if (cart.length === 0) {
+      invalidarCotacao();
+      return;
+    }
 
+    // Lacre síncrono: aposenta qualquer cotação em voo antes mesmo de apagar
+    // o cache e agendar o debounce — resposta antiga que chegar na janela de
+    // 700 ms não derruba o spinner nem sobrescreve o frete.
+    reqRef.current += 1;
     // Invalida CEDO (síncrono), não dentro do timer: o cache é indexado pelo
     // CEP e uma cotação que começasse na janela do debounce não pode achar o
     // preço da quantidade anterior.
@@ -1038,7 +1098,16 @@ export function ShippingCalculator({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOffline]);
 
-  const destinoValido = soDigitosDoCep(cepDestino).length === 8;
+  const cepLimpo = soDigitosDoCep(cepDestino);
+  const destinoValido = cepLimpo.length === 8;
+  const anuncioDaCotacao =
+    cotacaoAnunciada !== null && cepAdotadoRef.current === cepLimpo
+      ? cotacaoAnunciada.entregas > 0
+        ? `${cotacaoAnunciada.entregas} ${cotacaoAnunciada.entregas === 1 ? "opção" : "opções"} de entrega para o CEP ${cepLimpo.slice(0, 5)}-${cepLimpo.slice(5)}${cotacaoAnunciada.retirada ? ". Retirada na loja disponível." : ""}`
+        : cotacaoAnunciada.retirada
+          ? "Retirada na loja disponível."
+          : mensagemSemEntrega
+      : "";
   // Cotação sem nenhuma opção: a conversa já nasce com o CEP (wa.me com DDI 55
   // para número de 10/11 dígitos, mesmo mecanismo do checkout).
   const combinarEntregaPeloWhatsapp = () => {
@@ -1710,7 +1779,7 @@ export function ShippingCalculator({
                   className={
                     modoResumo
                       ? "min-h-11 w-full select-none py-2 text-center text-xs font-semibold text-zinc-600 underline-offset-2 hover:text-zinc-900 hover:underline"
-                      : "w-full select-none py-1 text-center text-[10px] font-semibold text-zinc-400 underline-offset-2 hover:text-zinc-600 hover:underline md:flex md:min-h-11 md:items-center md:justify-center"
+                      : "w-full select-none py-1 text-center text-[10px] font-semibold text-zinc-600 underline-offset-2 hover:text-zinc-900 hover:underline md:flex md:min-h-11 md:items-center md:justify-center"
                   }
                 >
                   {outrasExpandidas
@@ -1742,11 +1811,7 @@ export function ShippingCalculator({
               <div className="space-y-2">
                 <div className="flex items-start gap-1.5 rounded-2xl border border-zinc-100 bg-white p-2.5 text-[11px] font-medium text-zinc-500">
                   <Truck className="mt-0.5 size-3.5 shrink-0 text-zinc-400" />
-                  <span>
-                    {temWhatsappDaLoja
-                      ? "Esta loja ainda não entrega neste CEP pelo site. Combine com a loja."
-                      : "Esta loja ainda não entrega neste CEP. Confira se o CEP está certo."}
-                  </span>
+                  <span>{mensagemSemEntrega}</span>
                 </div>
                 {/* "Combine com a loja" precisa de um jeito de combinar: com
                     WhatsApp cadastrado (mesma régua do checkout), o botão abre
@@ -1761,6 +1826,9 @@ export function ShippingCalculator({
             )}
         </>
       )}
+      <p role="status" className="sr-only !m-0">
+        {anuncioDaCotacao}
+      </p>
     </section>
   );
 }

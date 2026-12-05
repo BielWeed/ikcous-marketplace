@@ -215,12 +215,25 @@ async function verificarWorkflow(yamlCru: string) {
   const doc = parse(yamlCru);
 
   const gatilhos = doc.on ?? doc[true];
-  assertEquals(Object.keys(gatilhos), ["workflow_dispatch"], "só dispatch");
+  assertEquals(
+    Object.keys(gatilhos).sort(),
+    ["schedule", "workflow_dispatch"],
+    "só schedule semanal e dispatch",
+  );
+  assert(
+    Array.isArray(gatilhos.schedule) && gatilhos.schedule.length === 1,
+    "schedule com exatamente um agendamento semanal",
+  );
+  const cron = String(gatilhos.schedule[0]?.cron ?? "");
+  assertEquals(
+    cron,
+    "0 7 * * 1",
+    "agendamento semanal em horário calmo (segunda-feira 07:00 UTC)",
+  );
   for (const proibido of [
     "pull_request_target",
     "pull_request",
     "push:",
-    "schedule",
     "workflow_run",
     "issue_comment",
     "workflow_call",
@@ -228,6 +241,11 @@ async function verificarWorkflow(yamlCru: string) {
     assert(!yaml.includes(proibido), `gatilho proibido: ${proibido}`);
   }
   assertEquals(doc.permissions, { contents: "read" }, "permissões mínimas");
+  assertEquals(
+    doc.concurrency,
+    { group: "medir-token-da-org", "cancel-in-progress": false },
+    "concorrência preservada",
+  );
   assert(!yaml.includes("continue-on-error"), "sem continue-on-error");
   assert(!/^\s*env:/m.test(yaml.split(/^jobs:/m)[0]), "sem env de topo");
 
@@ -240,9 +258,15 @@ async function verificarWorkflow(yamlCru: string) {
   assert(job.env === undefined, "sem env de job (o segredo fica num passo só)");
   const passos = job.steps;
 
-  // PRIMEIRO passo: confere o sha, sem `uses`, sem rede, sem segredo
+  // PRIMEIRO passo: confere o sha fora do schedule (falha fechada: workflow_dispatch
+  // e qualquer outro evento exigem expected_sha), sem `uses`, sem rede, sem segredo
   const primeiro = passos[0];
   assert(primeiro.run && !primeiro.uses, "o 1º passo é a conferência do sha");
+  assertEquals(
+    primeiro.if,
+    "github.event_name != 'schedule'",
+    "só o schedule (ramo padrão, sem inputs) pula a conferência de expected_sha",
+  );
   assertEquals(primeiro.env, { EXPECTED_SHA: "${{ inputs.expected_sha }}" });
   assert(!/curl|fetch|api\.supabase/.test(primeiro.run), "sem rede antes");
   assert(!JSON.stringify(primeiro).includes("secrets."), "sem segredo");
@@ -370,7 +394,7 @@ async function verificarComportamento(mod) {
     assert(s.resumo.length === 1, "um resumo do run");
   }
 
-  // (b) org central com ZERO projetos (o esperado em B3): verde
+  // (b) org central com ZERO projetos (org vazia; desde 01/12 o B3 real espera 1, a IKCOUS): verde
   {
     const { codigo, s } = await rodarMedicao(mod, {
       [ORGS]: { corpo: [org(SLUG)] },
@@ -545,7 +569,7 @@ async function verificarComportamento(mod) {
     assertStringIncludes(s.tudo(), LOJA_NA_ORG);
   }
 
-  // (p) a IKCOUS e a Savy DEPOIS da transferência (B5): verdes, "sim"
+  // (p) a IKCOUS e a Savy dentro da org central (a Savy depois da tarefa 19): verdes, "sim"
   {
     const { codigo, s } = await rodarMedicao(mod, {
       [ORGS]: { corpo: [org(SLUG)] },
@@ -563,7 +587,7 @@ const FONTE_SCRIPT = () => Deno.readTextFileSync(SCRIPT);
 const FONTE_WORKFLOW = () => Deno.readTextFileSync(WORKFLOW);
 
 Deno.test({
-  name: "o workflow: dispatch só, expected_sha no 1º passo, o segredo da org num passo só, sem imprimir ambiente",
+  name: "o workflow: schedule semanal + dispatch, expected_sha no 1º passo fora do schedule, o segredo da org num passo só, sem imprimir ambiente",
   ...SEM_SANITIZAR,
   fn: async () => {
     await verificarWorkflow(FONTE_WORKFLOW());
@@ -583,17 +607,23 @@ Deno.test({
 });
 
 Deno.test({
-  name: "o main() real com o org-central.json de hoje (slug null) e sem token: sai 1 sem tocar a rede",
+  name: "o main() real com o slug gravado em org-central.json: sem token sai 1 sem tocar a rede; com token, a rede só começa depois do token",
   ...SEM_SANITIZAR,
   fn: async () => {
-    assertEquals(carregarOrgCentral().slug, null, "controle: slug null hoje");
+    const slugGravado = carregarOrgCentral().slug;
+    assertEquals(
+      slugGravado,
+      "vtwznprwuptaquiysenb",
+      "controle: o slug da org paga está gravado (senão a guarda do slug null responderia antes da do token)",
+    );
     const dir = Deno.makeTempDirSync({ prefix: "medir-token-org-main-" });
     const stub = join(dir, "sem-rede.cjs");
+    // a "rede" falsa: marca que foi tocada e falha, nunca sai da máquina
     Deno.writeTextFileSync(
       stub,
       `globalThis.fetch = async () => { process.stderr.write("REDE-TOCADA\\n"); throw new Error("sem rede"); };`,
     );
-    for (const env of [{}, { [SEGREDO_DA_ORG]: TOKEN }]) {
+    const rodar = async (env) => {
       const r = await new Deno.Command("node", {
         args: ["--require", stub, SCRIPT],
         cwd: RAIZ,
@@ -602,12 +632,30 @@ Deno.test({
         stderr: "piped",
       }).output();
       const dec = new TextDecoder();
-      const saida = dec.decode(r.stdout) + dec.decode(r.stderr);
-      assertEquals(r.code, 1, saida);
-      assert(!saida.includes("REDE-TOCADA"), saida);
+      return {
+        code: r.code,
+        saida: dec.decode(r.stdout) + dec.decode(r.stderr),
+      };
+    };
+    try {
+      // sem o segredo (e com ele vazio): vermelho na guarda do TOKEN, sem rede
+      for (const env of [{}, { [SEGREDO_DA_ORG]: "" }]) {
+        const { code, saida } = await rodar(env);
+        assertEquals(code, 1, saida);
+        assert(!saida.includes("REDE-TOCADA"), saida);
+        assertStringIncludes(saida, `o segredo ${SEGREDO_DA_ORG} não chegou`);
+        assert(!saida.includes("ainda não tem o `slug`"), saida);
+      }
+      // com o segredo: só agora a leitura começa (uma só, a das orgs), a queda
+      // da rede é VERMELHO, e o token não aparece
+      const { code, saida } = await rodar({ [SEGREDO_DA_ORG]: TOKEN });
+      assertEquals(code, 1, saida);
+      assertEquals(saida.split("REDE-TOCADA").length - 1, 1, saida);
+      assertStringIncludes(saida, "GET /v1/organizations não completou");
       assert(!saida.includes(TOKEN), "o token não aparece");
+    } finally {
+      Deno.removeSync(dir, { recursive: true });
     }
-    Deno.removeSync(dir, { recursive: true });
   },
 });
 
@@ -760,6 +808,26 @@ Deno.test({
         real,
         linhaDoSegredo,
         `${SEGREDO_DA_ORG}: \${{ secrets.SUPABASE_ACCESS_TOKEN_IKCOUS }}`,
+      ),
+      "sem agendamento semanal (schedule)": mutar(
+        real,
+        '  schedule:\n    # Semanal em horário calmo: segunda-feira 07:00 UTC (04:00 BRT).\n    # O agendamento só dispara a partir do ramo padrão do GitHub.\n    - cron: "0 7 * * 1"\n',
+        "",
+      ),
+      "cron frequente demais (diário)": mutar(
+        real,
+        'cron: "0 7 * * 1"',
+        'cron: "0 7 * * *"',
+      ),
+      "sem condição if no 1º passo (quebraria o schedule)": mutar(
+        real,
+        "        if: github.event_name != 'schedule'\n",
+        "",
+      ),
+      "desligar conferência de expected_sha (if: false)": mutar(
+        real,
+        "        if: github.event_name != 'schedule'",
+        "        if: false",
       ),
     };
     for (const [nome, mutante] of Object.entries(mutantes)) {

@@ -57,20 +57,35 @@ describe("P21 — Vitrines no computador", () => {
   it.each([
     [
       pagina,
-      54,
-      "8b399e2f7dfab2b78349535996b5e622c78eb6bbdde664612e8d78145f83a7ae",
+      55,
+      // LOTE-778: o "Cancelar" da janela "Voltar ao automático" ganhou
+      // className="border-solid" (o reset de src/index.css apagava o contorno
+      // que a base outline dá); é a 55ª className. Antes: 54 e 8b399e2f…3a7ae,
+      // reproduzido com esta mesma analise sobre a fonte anterior.
+      "4951f20e1a5f10e8a306a277d268d1ee502c267f1a2cc16d19ec4133b46f42ca",
     ],
     [
       vitrine,
       36,
-      "c716b3069fa3c198a1e2cddcac4ca1da66538313c61443bdf9e375f83e7b1697",
+      // LOTE-762: dois botoes do cartao ganharam `border-solid` (o reset de
+      // src/index.css apagava o contorno). Antes: c716b306…b1697, reproduzido
+      // com esta mesma analise sobre a fonte anterior.
+      // 01/12/2026: o interruptor "Exibir na loja" trocou as classes proprias
+      // (trilho branco ligado, bolinha branca: sumia) pela chave do painel,
+      // `cn(CHAVE_DO_PAINEL, "pointer-events-auto")` — muda celular de
+      // proposito. Antes: 10872ae9…4089d (ainda 36 className).
+      // 03/12/2026 (Trem 14, 7B): linha de Layout em CartaoDaVitrine ganhou
+      // `pointer-events-none` no wrapper e `pointer-events-auto` nos botoes.
+      // Antes: 9a80405b13fa837bd1995d543c5807f54d9b882866bc96533d4530ddbbf3e05f.
+      "003140e664730f7869260a4cae1d37e1f79771c81fbb30fd7bc4d36ba838dfa9",
     ],
   ] as const)(
     "preserva todas as classes de celular e tablet (%#)",
     (analise, quantidade, assinatura) => {
       // P43 acrescentou ao interruptor da vitrine só a área de toque invisível
-      // do tablet (`md:relative` + `md:after:*`); quem trava essas classes
-      // uma a uma é tests/front/alvo-de-toque-p43-*.test.tsx.
+      // do tablet (`md:relative` + `md:after:*`); desde 01/12/2026 ele usa a
+      // chave do painel (44×44) e quem trava isso é
+      // tests/front/alvo-de-toque-p43-*.test.tsx.
       const classesMoveis = analise.classes.map((c) =>
         c
           .replace(/\s+(?:lg|xl|2xl):[^\s"'`]+/g, "")

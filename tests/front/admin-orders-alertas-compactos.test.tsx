@@ -23,7 +23,7 @@
 //
 // Segue o mesmo padrão de mocks de
 // admin-orders-total-concluido-e-aviso-pago-cancelado.test.tsx (supabase,
-// StoreContext, useAnalytics); `useOrders` aqui é mocado COM os campos dos
+// StoreContext, contagens do topo); `useOrders` aqui é mocado COM os campos dos
 // baldes (`pedidosCancelados`/`fetchPedidosCancelados`) porque este teste
 // exercita exatamente os baldes que o teste irmão deixa vazios.
 import type { Order } from "@/types";
@@ -31,10 +31,16 @@ import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import {
+  construtorDeContagens,
+  contagensDoTopo,
+  zerarContagensDoTopo,
+} from "./apoio/contagens-do-topo";
+
 vi.mock("@/lib/supabase", () => ({
   supabase: {
     rpc: vi.fn(),
-    from: vi.fn(),
+    from: vi.fn(() => construtorDeContagens()),
     functions: { invoke: vi.fn() },
     channel: vi.fn(),
     removeChannel: vi.fn(),
@@ -79,17 +85,9 @@ vi.mock("@/hooks/useOrders", () => ({
     buscarTambemCanceladosAntigos: () => mockBuscarTambemAntigos(),
   }),
 }));
-let mockAnalyticsStats: any = null;
 // R3 da revisão do PR #400: o aviso de lista incompleta é caminho próprio —
 // ganha variável de controle aqui.
 let mockPedidosCanceladosIncompleto = false;
-
-vi.mock("@/hooks/useAnalytics", () => ({
-  useAnalytics: () => ({
-    stats: mockAnalyticsStats,
-    fetchExecutiveSummary: vi.fn(),
-  }),
-}));
 
 // @ts-expect-error flag interna do React, sem tipo público — mesmo padrão
 // dos outros testes de componente deste projeto.
@@ -104,34 +102,6 @@ class IntersectionObserverStub {
   observe() {}
   unobserve() {}
   disconnect() {}
-}
-
-function statsFake(paidOnCancelled?: number) {
-  return {
-    today: {
-      revenue: 0,
-      count: 0,
-      pending: 0,
-      revenueTrend: 0,
-      countTrend: 0,
-    },
-    month: { revenue: 0, count: 6, revenueTrend: 0, countTrend: 0 },
-    executive: {
-      totalRevenue: 0,
-      totalOrders: 0,
-      revenueTrend: 0,
-      ordersTrend: 0,
-      avgTicket: 0,
-      avgTicketTrend: 0,
-      activeCustomers: 0,
-      activeCustomersTrend: 0,
-    },
-    revenueHistory: [],
-    topProducts: [],
-    inventoryAlerts: 0,
-    deliveredTotal: 3,
-    paidOnCancelled,
-  };
 }
 
 /** Pedido cancelado com só os campos que esta tela lê (os baldes derivam de
@@ -236,7 +206,7 @@ describe("AdminOrdersView — botão de alerta no header com dropdown de detalhe
     mockPedidosCanceladosIncompleto = false;
     mockCanceladosForaDaJanela = 0;
     mockBuscarTambemAntigos = vi.fn(async () => []);
-    mockAnalyticsStats = null;
+    zerarContagensDoTopo();
   });
 
   it.each([
@@ -276,7 +246,7 @@ describe("AdminOrdersView — botão de alerta no header com dropdown de detalhe
   );
 
   it("com dinheiro preso: botão com badge de contagem e a frase no aria-label, sem bloco nenhum na tela", async () => {
-    mockAnalyticsStats = statsFake(2);
+    contagensDoTopo.pagoECancelado = 2;
 
     const { AdminOrdersView } = await import("@/views/admin/AdminOrdersView");
     await act(async () => {
@@ -309,7 +279,7 @@ describe("AdminOrdersView — botão de alerta no header com dropdown de detalhe
   });
 
   it("clique no botão expande o dropdown; segundo clique colapsa de volta", async () => {
-    mockAnalyticsStats = statsFake(1);
+    contagensDoTopo.pagoECancelado = 1;
 
     const { AdminOrdersView } = await import("@/views/admin/AdminOrdersView");
     await act(async () => {
@@ -337,7 +307,7 @@ describe("AdminOrdersView — botão de alerta no header com dropdown de detalhe
   });
 
   it("clique FORA do botão e tecla Escape também fecham o dropdown", async () => {
-    mockAnalyticsStats = statsFake(1);
+    contagensDoTopo.pagoECancelado = 1;
 
     const { AdminOrdersView } = await import("@/views/admin/AdminOrdersView");
     await act(async () => {
@@ -374,7 +344,7 @@ describe("AdminOrdersView — botão de alerta no header com dropdown de detalhe
     // cortado na borda esquerda. jsdom NÃO mede layout nem aplica media
     // query: este teste prova só as CLASSES de posicionamento e o véu; que o
     // painel caiba de fato na tela de 375px só o navegador mostra.
-    mockAnalyticsStats = statsFake(1);
+    contagensDoTopo.pagoECancelado = 1;
 
     const { AdminOrdersView } = await import("@/views/admin/AdminOrdersView");
     await act(async () => {
@@ -437,7 +407,7 @@ describe("AdminOrdersView — botão de alerta no header com dropdown de detalhe
     // o sinal permanente agora é o PRÓPRIO BOTÃO — âmbar no header, com "!"
     // pulsante e aria-label que conta a história, visível sem clique nenhum;
     // o texto completo fica a um clique, nunca some.
-    mockAnalyticsStats = statsFake(0);
+    contagensDoTopo.pagoECancelado = 0;
     mockPedidosCanceladosIncompleto = true;
 
     const { AdminOrdersView } = await import("@/views/admin/AdminOrdersView");
@@ -466,7 +436,7 @@ describe("AdminOrdersView — botão de alerta no header com dropdown de detalhe
   });
 
   it("sem pendência nenhuma e lista completa: nenhum botão nasce", async () => {
-    mockAnalyticsStats = statsFake(0);
+    contagensDoTopo.pagoECancelado = 0;
     mockPedidosCancelados = [];
 
     const { AdminOrdersView } = await import("@/views/admin/AdminOrdersView");
@@ -484,7 +454,7 @@ describe("AdminOrdersView — botão de alerta no header com dropdown de detalhe
     // ficou fora da janela de 90 dias NÃO pode sumir em silêncio. Sem
     // pendência visível nenhuma, o botão NASCE só pelo contador — e o
     // dropdown explica e oferece a busca completa.
-    mockAnalyticsStats = statsFake(0);
+    contagensDoTopo.pagoECancelado = 0;
     mockCanceladosForaDaJanela = 3;
 
     const { AdminOrdersView } = await import("@/views/admin/AdminOrdersView");
@@ -520,7 +490,7 @@ describe("AdminOrdersView — botão de alerta no header com dropdown de detalhe
   });
 
   it("pedidos antigos pendentes: com UM pedido o título vai para o singular e o texto não força caixa alta", async () => {
-    mockAnalyticsStats = statsFake(0);
+    contagensDoTopo.pagoECancelado = 0;
     mockCanceladosForaDaJanela = 1;
 
     const { AdminOrdersView } = await import("@/views/admin/AdminOrdersView");
@@ -550,7 +520,7 @@ describe("AdminOrdersView — botão de alerta no header com dropdown de detalhe
     antigos: number;
     pagoCancelado: number;
   }) => {
-    mockAnalyticsStats = statsFake(opcoes.pagoCancelado);
+    contagensDoTopo.pagoECancelado = opcoes.pagoCancelado;
     mockCanceladosForaDaJanela = opcoes.antigos;
     mockPedidosCancelados = Array.from({ length: opcoes.recentes }, (_, i) =>
       canceladoFake({ id: `rec-${i}`, cancelledAfterShipping: true }),
@@ -604,7 +574,7 @@ describe("AdminOrdersView — botão de alerta no header com dropdown de detalhe
     // Mesmo cenário do achado da revisão de 26/08: pedido fechado "na
     // entrega" (paymentStatus NULL) cancelado depois do envio — o balde de
     // mercadoria aparece, o de dinheiro NÃO.
-    mockAnalyticsStats = statsFake(0);
+    contagensDoTopo.pagoECancelado = 0;
     mockPedidosCancelados = [
       canceladoFake({ id: "abc123", cancelledAfterShipping: true }),
     ];
@@ -628,7 +598,7 @@ describe("AdminOrdersView — botão de alerta no header com dropdown de detalhe
   });
 
   it("cancelado pago sem envio: resumo e badge apontam DEVOLVER ao cliente", async () => {
-    mockAnalyticsStats = statsFake(0);
+    contagensDoTopo.pagoECancelado = 0;
     mockPedidosCancelados = [
       canceladoFake({ id: "def456", paymentStatus: "pago" }),
     ];
@@ -651,7 +621,7 @@ describe("AdminOrdersView — botão de alerta no header com dropdown de detalhe
     Element.prototype.scrollIntoView =
       scrollSpy as unknown as typeof Element.prototype.scrollIntoView;
 
-    mockAnalyticsStats = statsFake(1);
+    contagensDoTopo.pagoECancelado = 1;
     window.localStorage.setItem(
       "admin_orders_search_query",
       JSON.stringify("maria"),

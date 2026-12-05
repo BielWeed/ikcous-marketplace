@@ -38,6 +38,8 @@
  * fallback offline do sw.ts vira 503 "Loja em manutenção" — violação do
  * aceite 7), localStorage (a lista branca já protege o que importa).
  */
+import { haOperacaoSensivel } from "@/lib/atualizacao/operacao-sensivel";
+import { marcarRecargaPendente } from "@/lib/atualizacao/recarga-pendente";
 import {
   momentoSeguroAgora,
   recarregarSeSeguro,
@@ -78,6 +80,15 @@ export const PRAZO_SONDA_DE_REDE_MS = 5000;
 /** Prazo do ciclo do SW antes de cair no reload seco. */
 export const PRAZO_CICLO_DO_SW_MS = 2500;
 
+/** Quanto esperar o `update()` do service worker (a busca do arquivo novo
+ * dele) antes de desistir e seguir adiante. Sem este teto, um update pendurado
+ * em rede ruim deixaria a recuperação ou o botão presos para sempre. */
+const PRAZO_UPDATE_DO_SW_MS = 3000;
+
+/** Quanto esperar o worker recém-descoberto em `registro.installing` terminar
+ * o `install` (virar `installed`/`waiting`) antes de cair no reload seco. */
+const PRAZO_INSTALACAO_DO_SW_MS = 4500;
+
 /** Prazo do apply da versão nova (botão "Atualizar Agora") antes do reload
  * de segurança: no caso normal o controllerchange chega em segundos e
  * recarrega UMA vez; se nunca chegar (SW preso, aba não controlada), o
@@ -101,6 +112,34 @@ export type ResultadoDaRecuperacao =
   | "purgou"
   | "sem-rede-verificada"
   | "recusado";
+
+export interface OpcoesDeVetoDeRecuperacao {
+  /** Quando `true`, ignora o veto passivo de tela (`TELAS_DE_COMPRA`,
+   * `pedidoPendenteDoCheckout`, `adminDirty`), mas CONTINUA vetando se houver
+   * `haOperacaoSensivel()` em voo (gravação de venda, envio de pedido, upload).
+   * Usado apenas quando a tela já morreu (GlobalErrorBoundary) ou no clique
+   * explícito em "Tentar de novo" de uma aba que falhou ao montar. */
+  ignorarVetoDeTela?: boolean;
+}
+
+function momentoPermiteRecuperacao(ignorarVetoDeTela?: boolean): boolean {
+  return ignorarVetoDeTela ? !haOperacaoSensivel() : momentoSeguroAgora();
+}
+
+function executarRecargaComVeto(
+  recarregar: () => void,
+  ignorarVetoDeTela?: boolean,
+): boolean {
+  if (!ignorarVetoDeTela) {
+    return recarregarSeSeguro(recarregar);
+  }
+  if (!haOperacaoSensivel()) {
+    recarregar();
+    return true;
+  }
+  marcarRecargaPendente();
+  return false;
+}
 
 interface EstadoRecuperacao {
   versao: string;
@@ -184,26 +223,37 @@ function gravarEstado(estado: EstadoRecuperacao): void {
   localStorage.setItem(CHAVE_RECUPERACAO_DA_VERSAO, JSON.stringify(estado));
 }
 
+function lerEstadoVigente(): EstadoRecuperacao {
+  const novo = lerEstadoDaVersao();
+  const legado = lerEstadoLegado();
+  const compativel = legado?.versao === VERSAO_DO_APP ? legado : null;
+  return {
+    versao: VERSAO_DO_APP,
+    count: Math.max(novo?.count ?? 0, compativel?.count ?? 0),
+    lastAt: Math.max(novo?.lastAt ?? 0, compativel?.lastAt ?? 0),
+  };
+}
+
+function engajamentoDisponivel(
+  vigente: EstadoRecuperacao,
+  agora: number,
+): boolean {
+  return !(
+    (vigente.count > 0 &&
+      agora - vigente.lastAt < JANELA_RECUPERACAO_CHUNK_MS) ||
+    vigente.count + 1 > MAX_ENGAJAMENTOS_POR_VERSAO
+  );
+}
+
 /** Relê as duas fontes em CADA decisão: um escritor antigo pode ter avançado.
  * O legado nunca é alterado. Máximos independentes preservam tanto o teto como
  * a janela, mesmo quando a maior contagem e o último instante vêm de fontes
  * diferentes. Isto não é transação entre abas; o escritor antigo não lê a
  * chave nova e não há teto conjunto retroativo entre antigo e novo. */
 function reservarEngajamento(agora: number): number | null {
-  const novo = lerEstadoDaVersao();
-  const legado = lerEstadoLegado();
-  const compativel = legado?.versao === VERSAO_DO_APP ? legado : null;
-  const vigente = {
-    versao: VERSAO_DO_APP,
-    count: Math.max(novo?.count ?? 0, compativel?.count ?? 0),
-    lastAt: Math.max(novo?.lastAt ?? 0, compativel?.lastAt ?? 0),
-  };
+  const vigente = lerEstadoVigente();
 
-  if (
-    (vigente.count > 0 &&
-      agora - vigente.lastAt < JANELA_RECUPERACAO_CHUNK_MS) ||
-    vigente.count + 1 > MAX_ENGAJAMENTOS_POR_VERSAO
-  ) {
+  if (!engajamentoDisponivel(vigente, agora)) {
     // Importar também ao recusar: B pode sobrescrever o legado depois.
     gravarEstado(vigente);
     return null;
@@ -246,6 +296,20 @@ export function reportarErroChunk(
     // Storage indisponível: não dá para saber o que já foi tentado — falha
     // fechado, sem recarga automática (mesma decisão do boundary antigo).
     return { dono: false, acao: "recusar" };
+  }
+}
+
+/** Checagem SOMENTE-LEITURA do orçamento compartilhado: devolve `true` se uma
+ * tentativa subordinada seria aceita agora, SEM gravar nem consumir orçamento.
+ * Permite ao sentinela recusar antes da sonda de rede sem queimar tentativas
+ * quando o dispositivo está offline. Storage indisponível falha fechado. */
+export function podePedirRecargaSubordinada(
+  agora: number = Date.now(),
+): boolean {
+  try {
+    return engajamentoDisponivel(lerEstadoVigente(), agora);
+  } catch {
+    return false;
   }
 }
 
@@ -295,10 +359,13 @@ export async function verificarRedeDeVerdade(
  * controllerchange. Resolve `true` se assumiu (recarga feita ou pendente
  * pelo veto) e `false` se não havia waiting, o momento ficou ocupado ou o
  * prazo estourou — sem desregistrar NUNCA. Usado pelo ciclo do chunk e
- * pelo sentinela (motivos distintos). */
+ * pelo sentinela (motivos distintos). O botão de uma tela também pode
+ * cancelar a sua própria recarga se a pessoa sair enquanto o worker assume. */
 export async function assumirServiceWorkerNovoERecarregar(opcoes: {
   motivo: MotivoDeRecarga;
   prazoMs: number;
+  signal?: AbortSignal;
+  ignorarVetoDeTela?: boolean;
 }): Promise<boolean> {
   if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) {
     return false;
@@ -310,7 +377,12 @@ export async function assumirServiceWorkerNovoERecarregar(opcoes: {
     return false;
   }
   const esperando = registro?.waiting;
-  if (!esperando || !momentoSeguroAgora()) return false;
+  if (
+    opcoes.signal?.aborted ||
+    !esperando ||
+    !momentoPermiteRecuperacao(opcoes.ignorarVetoDeTela)
+  )
+    return false;
 
   return new Promise<boolean>((resolve) => {
     let prazo: ReturnType<typeof setTimeout> | null = null;
@@ -331,10 +403,14 @@ export async function assumirServiceWorkerNovoERecarregar(opcoes: {
     };
     const aoAssumir = () => {
       if (encerrado) return;
-      recarregarSeSeguro(() => {
+      if (opcoes.signal?.aborted) {
+        encerrar(false);
+        return;
+      }
+      executarRecargaComVeto(() => {
         gravaMotivoDeRecarga(opcoes.motivo);
         window.location.reload();
-      });
+      }, opcoes.ignorarVetoDeTela);
       // Mesmo vetada, a recarga já tem dono: o gate. Sem desregistro de reserva.
       encerrar(true);
     };
@@ -353,10 +429,93 @@ export async function assumirServiceWorkerNovoERecarregar(opcoes: {
   });
 }
 
-/** Degraus 1+2 da escada: ciclo NATURAL do SW — `update()` para o waiting
- * nascer (se ainda não existe), SKIP_WAITING, reload no controllerchange. */
-export async function recuperarPorCicloDoSW(): Promise<boolean> {
-  if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) {
+/** Aguarda um service worker que já está em `registro.installing` concluir o
+ * `install` (chegar a `installed`/`waiting`) ou encerrar (`redundant`/
+ * `activated`), com teto finito e suporte a cancelamento via `signal`. Sempre
+ * limpa o timer e os listeners ao encerrar. */
+function esperarInstalacaoDoServiceWorker(
+  registro: ServiceWorkerRegistration,
+  instalando: ServiceWorker,
+  signal?: AbortSignal,
+): Promise<void> {
+  return new Promise<void>((resolve) => {
+    let encerrado = false;
+    let prazo: ReturnType<typeof setTimeout> | null = null;
+
+    const encerrar = () => {
+      if (encerrado) return;
+      encerrado = true;
+      if (prazo !== null) clearTimeout(prazo);
+      try {
+        instalando.removeEventListener("statechange", aoMudarEstado);
+      } catch {
+        // ambiente sem removeEventListener: a promessa já resolveu
+      }
+      if (signal) {
+        try {
+          signal.removeEventListener("abort", aoAbortar);
+        } catch {
+          // AbortSignal parcial: nada a limpar
+        }
+      }
+      resolve();
+    };
+
+    const aoMudarEstado = () => {
+      if (
+        registro.waiting ||
+        instalando.state === "installed" ||
+        instalando.state === "activated" ||
+        instalando.state === "redundant"
+      ) {
+        encerrar();
+      }
+    };
+
+    const aoAbortar = () => {
+      encerrar();
+    };
+
+    prazo = setTimeout(encerrar, PRAZO_INSTALACAO_DO_SW_MS);
+    try {
+      instalando.addEventListener("statechange", aoMudarEstado);
+    } catch {
+      encerrar();
+      return;
+    }
+    if (signal && typeof signal.addEventListener === "function") {
+      try {
+        signal.addEventListener("abort", aoAbortar, { once: true });
+      } catch {
+        // Sem listener de abort: prazo e statechange ainda encerram.
+      }
+    }
+    if (signal?.aborted) {
+      encerrar();
+      return;
+    }
+    aoMudarEstado();
+  });
+}
+
+/** Degraus 1+2 da escada: ciclo NATURAL do SW — `update()` (com prazo finito)
+ * para o worker novo nascer, espera por `installing` → `installed` quando
+ * necessário, SKIP_WAITING e reload no controllerchange. Compartilhado com o
+ * "Tentar de novo" de aba que falhou (`recarga-de-aba-que-falhou.ts`).
+ *
+ * IMPORTANTE: quando `registro.waiting` já existe, NÃO adiciona nenhum `await`
+ * extra antes de `assumirServiceWorkerNovoERecarregar`. */
+export async function recuperarPorCicloDoSW(
+  signal?: AbortSignal,
+  opcoes?: OpcoesDeVetoDeRecuperacao,
+): Promise<boolean> {
+  const ignorarVetoDeTela = opcoes?.ignorarVetoDeTela;
+  if (
+    typeof navigator === "undefined" ||
+    !("serviceWorker" in navigator) ||
+    signal?.aborted ||
+    !momentoPermiteRecuperacao(ignorarVetoDeTela)
+  ) {
     return false;
   }
   let registro: ServiceWorkerRegistration | undefined = undefined;
@@ -365,18 +524,78 @@ export async function recuperarPorCicloDoSW(): Promise<boolean> {
   } catch {
     return false;
   }
-  if (!registro) return false;
+  if (
+    !registro ||
+    signal?.aborted ||
+    !momentoPermiteRecuperacao(ignorarVetoDeTela)
+  ) {
+    return false;
+  }
   if (!registro.waiting) {
-    try {
-      await registro.update();
-    } catch {
-      // Sem update não há waiting novo: o prazo do assumir cobra e cai no
-      // reload seco.
+    if (typeof registro.update === "function") {
+      let prazo: ReturnType<typeof setTimeout> | undefined = undefined;
+      let aoAbortar: (() => void) | undefined = undefined;
+      try {
+        await Promise.race([
+          Promise.resolve()
+            .then(() => registro.update())
+            .catch(() => undefined),
+          new Promise<void>((resolve) => {
+            prazo = setTimeout(resolve, PRAZO_UPDATE_DO_SW_MS);
+            if (signal) {
+              if (signal.aborted) {
+                resolve();
+                return;
+              }
+              if (typeof signal.addEventListener === "function") {
+                aoAbortar = () => resolve();
+                try {
+                  signal.addEventListener("abort", aoAbortar, { once: true });
+                } catch {
+                  aoAbortar = undefined;
+                }
+              }
+            }
+          }),
+        ]);
+      } catch {
+        // Sem update não há waiting novo: o assumir abaixo devolve false.
+      } finally {
+        clearTimeout(prazo);
+        if (signal && aoAbortar) {
+          try {
+            signal.removeEventListener("abort", aoAbortar);
+          } catch {
+            // AbortSignal parcial: nada a limpar
+          }
+        }
+      }
     }
+    if (
+      !registro.waiting &&
+      !signal?.aborted &&
+      momentoPermiteRecuperacao(ignorarVetoDeTela)
+    ) {
+      const instalando = registro.installing;
+      if (
+        instalando &&
+        instalando.state !== "installed" &&
+        instalando.state !== "activated" &&
+        instalando.state !== "redundant" &&
+        typeof instalando.addEventListener === "function"
+      ) {
+        await esperarInstalacaoDoServiceWorker(registro, instalando, signal);
+      }
+    }
+  }
+  if (signal?.aborted || !momentoPermiteRecuperacao(ignorarVetoDeTela)) {
+    return false;
   }
   return assumirServiceWorkerNovoERecarregar({
     motivo: "recuperacao-erro-modulo",
     prazoMs: PRAZO_CICLO_DO_SW_MS,
+    signal,
+    ignorarVetoDeTela,
   });
 }
 
@@ -575,6 +794,7 @@ export function navegarPreservandoEndereco(): void {
  * NADA — é aqui que a corrida entre canais termina. */
 export async function executarRecuperacaoChunk(
   decisao: DecisaoDeRecuperacao,
+  opcoes?: OpcoesDeVetoDeRecuperacao,
 ): Promise<ResultadoDaRecuperacao> {
   if (
     !decisao.dono ||
@@ -584,18 +804,22 @@ export async function executarRecuperacaoChunk(
     return "recusado";
   }
 
+  const ignorarVetoDeTela = opcoes?.ignorarVetoDeTela;
+
   if (decisao.acao === "ciclo-sw") {
     // Degraus 1+2: o ciclo natural primeiro — no caso clássico pós-deploy
     // (aba antiga pedindo chunk velho já deletado) o reload seco sozinho faz
     // LAÇO: o SW velho re-serva o HTML velho do cache e o mesmo chunk 404
     // volta. Quem cura é o SW novo assumindo.
-    const assumiu = await recuperarPorCicloDoSW();
+    const assumiu = await recuperarPorCicloDoSW(undefined, {
+      ignorarVetoDeTela,
+    });
     if (assumiu) return "recarregou";
     // Degrau 1 na terra: sem SW para assumir, um reload seco, uma vez.
-    return recarregarSeSeguro(() => {
+    return executarRecargaComVeto(() => {
       gravaMotivoDeRecarga("recuperacao-erro-modulo");
       window.location.reload();
-    })
+    }, ignorarVetoDeTela)
       ? "recarregou"
       : "recusado";
   }
@@ -604,44 +828,178 @@ export async function executarRecuperacaoChunk(
   if (!(await verificarRedeDeVerdade())) {
     return "sem-rede-verificada";
   }
-  if (!momentoSeguroAgora()) return "recusado";
+  if (!momentoPermiteRecuperacao(ignorarVetoDeTela)) return "recusado";
   await derrubarServiceWorkers();
   await apagarCachesDoApp();
-  return recarregarSeSeguro(() => {
+  return executarRecargaComVeto(() => {
     gravaMotivoDeRecarga("recuperacao-erro-modulo");
     navegarPreservandoEndereco();
-  })
+  }, ignorarVetoDeTela)
     ? "purgou"
     : "recusado";
 }
 
+// ─── Prefetch especulativo em voo ────────────────────────────────────────────
+
+// Prefetches especulativos (`usePrefetchOnHover.prefetchView`, disparados por
+// `usePredictiveNavigation`, `useBehavioralPrefetch` ou hover/touch) que batem
+// em 404 após um deploy NUNCA podem forçar recarga da tela viva nem poluir
+// `recargaPendente`: o `__vitePreload` do Vite dispara `vite:preloadError` e
+// `<link rel="stylesheet">` error ANTES de a Promise rejeitar no `.catch()`.
+// Contador ref-counted com função de liberação idempotente (mesmo padrão de
+// `marcarOperacaoSensivel`) para múltiplos prefetches concorrentes.
+let prefetchesEspeculativosAtivos = 0;
+
+export function marcarPrefetchEspeculativo(): () => void {
+  prefetchesEspeculativosAtivos += 1;
+  let encerrado = false;
+  return () => {
+    if (encerrado) return;
+    encerrado = true;
+    prefetchesEspeculativosAtivos = Math.max(
+      0,
+      prefetchesEspeculativosAtivos - 1,
+    );
+  };
+}
+
+export function haPrefetchEspeculativoEmVoo(): boolean {
+  return prefetchesEspeculativosAtivos > 0;
+}
+
 // ─── Os canais globais (main.tsx) ────────────────────────────────────────────
 
+function extrairMensagemDeErro(motivo: unknown): string {
+  if (motivo instanceof Error) return motivo.message;
+  if (typeof motivo === "string") return motivo;
+  return "";
+}
+
+function ehUrlDeAssetDaMesmaOrigem(urlBruta: string | null): boolean {
+  if (!urlBruta) return false;
+  const limpa = urlBruta.trim();
+  if (!limpa) return false;
+  try {
+    const loc = window.location;
+    const origem =
+      typeof loc?.origin === "string" &&
+      loc.origin.length > 0 &&
+      loc.origin !== "null"
+        ? loc.origin
+        : null;
+    if (!origem) return false;
+    const base =
+      typeof loc.href === "string" && loc.href.length > 0
+        ? loc.href
+        : `${origem}${typeof loc.pathname === "string" ? loc.pathname : "/"}`;
+    const resolvida = new URL(limpa, base);
+    return (
+      resolvida.origin === origem &&
+      resolvida.pathname.startsWith("/assets/") &&
+      resolvida.pathname.length > "/assets/".length
+    );
+  } catch {
+    return false;
+  }
+}
+
+type TipoDeRecursoAsset = "script" | "stylesheet";
+
+function tipoDeRecursoAssetEmErro(
+  alvo: EventTarget | null,
+): TipoDeRecursoAsset | null {
+  if (!alvo || typeof alvo !== "object") return null;
+  const elemento = alvo as {
+    tagName?: unknown;
+    src?: unknown;
+    href?: unknown;
+    rel?: unknown;
+    getAttribute?: (nome: string) => string | null;
+  };
+  const tag =
+    typeof elemento.tagName === "string" ? elemento.tagName.toUpperCase() : "";
+  if (tag === "SCRIPT") {
+    const url =
+      (typeof elemento.getAttribute === "function"
+        ? elemento.getAttribute("src")
+        : null) ?? (typeof elemento.src === "string" ? elemento.src : null);
+    return ehUrlDeAssetDaMesmaOrigem(url) ? "script" : null;
+  }
+  if (tag === "LINK") {
+    const relBruto =
+      (typeof elemento.getAttribute === "function"
+        ? elemento.getAttribute("rel")
+        : null) ?? (typeof elemento.rel === "string" ? elemento.rel : "");
+    const rels = relBruto.trim().toLowerCase().split(/\s+/);
+    // `<link rel="modulepreload">` é dica especulativa de pré-busca: o
+    // `__vitePreload` do Vite injeta esses `<link>` sem aguardar load/error,
+    // então um 404 pós-deploy dispara `error` assincronamente mesmo após o
+    // `.finally()` de `prefetchView`. Se o módulo for de fato necessário no
+    // boot ou numa navegação real, `<script>`, `vite:preloadError`,
+    // `unhandledrejection` ou ErrorBoundary capturam a falha real.
+    if (!rels.includes("stylesheet")) {
+      return null;
+    }
+    const url =
+      (typeof elemento.getAttribute === "function"
+        ? elemento.getAttribute("href")
+        : null) ?? (typeof elemento.href === "string" ? elemento.href : null);
+    return ehUrlDeAssetDaMesmaOrigem(url) ? "stylesheet" : null;
+  }
+  return null;
+}
+
 /** Registra UMA vez — no main.tsx, chunk inicial, nunca lazy: se o chunk que
- * falhar for o do próprio mecanismo, ninguém o recupera. Cobre 'error'
- * (script/resource) e 'unhandledrejection' (import() dinâmico fora do
- * render — a forma canônica do Vite, que ninguém escutava). Devolve o
- * desinstalador. */
+ * falhar for o do próprio mecanismo, ninguém o recupera. Cobre 'error' na
+ * fase de captura (script e link stylesheet de /assets/ same-origin e
+ * mensagens de chunk), 'unhandledrejection' (import() dinâmico fora do render)
+ * e 'vite:preloadError' (sem preventDefault cego), ignorando falhas de
+ * prefetch especulativo em voo. Devolve o desinstalador. */
 export function instalarCanaisDeErroChunk(): () => void {
-  const aoErro = (evento: ErrorEvent) => {
-    if (!ehErroDeChunk(evento.message)) return;
+  const engajarCanalGlobal = () => {
+    if (!leOnLine()) return;
+    if (!momentoSeguroAgora()) {
+      marcarRecargaPendente();
+      return;
+    }
     void executarRecuperacaoChunk(reportarErroChunk());
+  };
+  const aoErro = (evento: Event) => {
+    const mensagem =
+      "message" in evento && typeof evento.message === "string"
+        ? evento.message
+        : "";
+    if (ehErroDeChunk(mensagem)) {
+      engajarCanalGlobal();
+      return;
+    }
+    const tipoRecurso = tipoDeRecursoAssetEmErro(evento.target);
+    if (!tipoRecurso) return;
+    if (tipoRecurso === "stylesheet" && haPrefetchEspeculativoEmVoo()) return;
+    engajarCanalGlobal();
   };
   const naRejeicao = (evento: PromiseRejectionEvent) => {
-    const motivo: unknown = evento.reason;
-    const mensagem =
-      motivo instanceof Error
-        ? motivo.message
-        : typeof motivo === "string"
-          ? motivo
-          : "";
+    const mensagem = extrairMensagemDeErro(evento.reason);
     if (!ehErroDeChunk(mensagem)) return;
-    void executarRecuperacaoChunk(reportarErroChunk());
+    engajarCanalGlobal();
   };
-  window.addEventListener("error", aoErro);
+  const noPreloadError = (evento: Event) => {
+    // NUNCA chamar evento.preventDefault() cegamente: quando offline, com
+    // cota esgotada ou durante prefetch especulativo concorrente com navegação
+    // real, o erro precisa propagar até LocalErrorBoundary /
+    // GlobalErrorBoundary / unhandledrejection em vez de silenciar o import.
+    if (haPrefetchEspeculativoEmVoo()) return;
+    const payload: unknown = (evento as { payload?: unknown }).payload;
+    const mensagem = extrairMensagemDeErro(payload);
+    if (!ehErroDeChunk(mensagem)) return;
+    engajarCanalGlobal();
+  };
+  window.addEventListener("error", aoErro, true);
   window.addEventListener("unhandledrejection", naRejeicao);
+  window.addEventListener("vite:preloadError", noPreloadError);
   return () => {
-    window.removeEventListener("error", aoErro);
+    window.removeEventListener("error", aoErro, true);
     window.removeEventListener("unhandledrejection", naRejeicao);
+    window.removeEventListener("vite:preloadError", noPreloadError);
   };
 }

@@ -41,6 +41,8 @@
 -- ref de cada loja.
 -- SUCESSORA: a 20261659000000 (o vale-troca nao e dinheiro no ranking de lucro) troca so o pm do vale nas duas copias do CTE devs;
 -- o corpo dela conta como o desta (a 215a confere qual).
+-- SUCESSORA: a 20261662000000 (o frete de ida so sai do lucro quando foi devolvido) troca so o dinheiro devolvido (o reembolso que nao saiu vale 0, o frete de ida so quando foi devolvido) nas duas
+-- copias do CTE devs; o corpo dela conta como o desta (a 218a confere qual).
 WITH alvo(chave, assinatura, nome, lingua, volatilidade, retorno) AS (
   VALUES ('analytics', 'public.get_admin_analytics_v2(integer)', 'get_admin_analytics_v2', 'plpgsql', 'v', 'json'),
          ('dre', 'public.fin_dre(date,date)', 'fin_dre', 'plpgsql', 's', 'jsonb'),
@@ -101,7 +103,7 @@ WITH alvo(chave, assinatura, nome, lingua, volatilidade, retorno) AS (
   SELECT 'get_admin_analytics_v2: corpo e o da 20261242000000, com o custo do dia da venda (md5)',
          'dceb62881ebf8fa404ba3ac295041691',
          -- A 45 sucede só o analytics: aceita os dois corpos EXATOS; normaliza ao esperado histórico do rol.
-         COALESCE((SELECT CASE WHEN f.m IN ('dceb62881ebf8fa404ba3ac295041691', 'ab25e738a3101cccbb0c09450b660ee0', '5746d8a1df216ca4a5569901c45a2a07', '060c9ab5b1505dc375b41e4436e9d3a8', '0ea0841208f326971e4f92241929e088', 'de8648a7783c12f1be7abd7986c8a2fc', '4f8fb94f6cb0018e10d0ef71541f1cbf', '1624212a7096b6f49a80370b30191a15')
+         COALESCE((SELECT CASE WHEN f.m IN ('dceb62881ebf8fa404ba3ac295041691', 'ab25e738a3101cccbb0c09450b660ee0', '5746d8a1df216ca4a5569901c45a2a07', '060c9ab5b1505dc375b41e4436e9d3a8', '0ea0841208f326971e4f92241929e088', 'de8648a7783c12f1be7abd7986c8a2fc', '4f8fb94f6cb0018e10d0ef71541f1cbf', '1624212a7096b6f49a80370b30191a15', 'b6cb9b487fdc4b603ce9313b46184897', 'f15c05d4a4009eb7115e66880bfb97aa', '9627425f2817d46914f5e74d1fdb0a4f')
                               THEN 'dceb62881ebf8fa404ba3ac295041691' ELSE f.m END FROM fn f WHERE f.chave = 'analytics'), 'AUSENTE')
   UNION ALL
   SELECT 'fin_dre: corpo e o da 20261242000000, com o custo do dia da venda (md5)',
@@ -109,7 +111,7 @@ WITH alvo(chave, assinatura, nome, lingua, volatilidade, retorno) AS (
          -- A 20261382000000 sucede so o fin_dre (o sinal do detalhe do Resultado financeiro) e a 20261399600000 sucede a 382 (o resultado
          -- credita o custo da devolucao de outro mes). A 20261405900000 aplica a data de retorno ao custo
          -- do cancelamento. Aceita apenas esses hashes exatos; normaliza ao esperado historico do rol.
-         COALESCE((SELECT CASE WHEN f.m IN ('afc3e13805ce37819cfdcd094043087c', '2d191bc8120a9b188c04eeaaa0263110', 'eafc6a2c4663e33f5459791c6601b848') OR f.m = 'a27c9649621b3ac1502f458576120259'
+         COALESCE((SELECT CASE WHEN f.m IN ('afc3e13805ce37819cfdcd094043087c', '2d191bc8120a9b188c04eeaaa0263110', 'eafc6a2c4663e33f5459791c6601b848') OR f.m IN ('a27c9649621b3ac1502f458576120259', 'a104bfab477480c3d2fd5bf94e70d550', 'd450c4da8b767f39d5204f6dfe9e8345', '66302bf72340d1b309b70bc35400cbc3')
                               THEN 'afc3e13805ce37819cfdcd094043087c' ELSE f.m END FROM fn f WHERE f.chave = 'dre'), 'AUSENTE')
   UNION ALL
   SELECT 'marketplace_order_item__guarda_o_custo_do_dia: corpo e o da 20261242000000, o gatilho que nunca derruba a compra (md5)',

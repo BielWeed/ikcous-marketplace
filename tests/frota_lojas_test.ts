@@ -32,6 +32,11 @@ import {
   assertEquals,
   assertStringIncludes,
 } from "https://deno.land/std@0.177.0/testing/asserts.ts";
+import {
+  ARQUIVO_DA_LOJA,
+  expandirWorkflow,
+  workflowExpandido,
+} from "./publicar_functions_da_loja_corpo.ts";
 
 const require = createRequire(import.meta.url);
 const RAIZ = fromFileUrl(new URL("..", import.meta.url));
@@ -112,8 +117,16 @@ function runDoPasso(doc: any, prefixo: string): string {
       if (String(p.name ?? "").startsWith(prefixo)) return p.run;
   throw new Error(`passo não achado: ${prefixo}`);
 }
+// publicar-functions.yml: os passos da validação e da loja assinante chamam
+// scripts/publicacao/publicar-functions-da-loja.sh (01/12/2026, T1-bis do plano
+// E2); o documento é o workflow EXPANDIDO (cada chamada trocada pelo corpo da
+// etapa), o código que o runner executa.
 const docDe = (nome: string) =>
-  parse(Deno.readTextFileSync(join(DIR_WF, nome)));
+  parse(
+    nome === "publicar-functions.yml"
+      ? workflowExpandido(RAIZ)
+      : Deno.readTextFileSync(join(DIR_WF, nome)),
+  );
 
 // ---------------------------------------------------------------------------
 // 1. O cadastro de hoje é o que os workflows tinham
@@ -657,6 +670,47 @@ Deno.test("CLI exigir-segredo: só o token DA LOJA conta, a mensagem de parada �
   assertStringIncludes(desc.texto, "loja desconhecida");
 });
 
+// A loja da ORG CENTRAL sem o segredo da org (que o dono cria UMA vez no GitHub):
+// a parada diz ao dono o que fazer, e nenhum outro segredo presente no ambiente
+// (o legado, o da IKCOUS, o da Savy) serve de reserva — revisão Opus do A9.
+const PARADA_DA_ORG = [
+  `segredo ${SEGREDO_DA_ORG} ausente: a Loja Teste é da org central`,
+  "O dono cria uma vez",
+  "Settings → Secrets and variables → Actions",
+  "docs/runbooks/org-central-supabase.md",
+  "nenhuma loja da org recebe versão",
+];
+Deno.test("CLI exigir-segredo, loja da org central sem o segredo da org: sai 1 dizendo ao dono o que fazer, e nenhum outro segredo do ambiente serve", () => {
+  const tk = "tk-segredo-que-nao-pode-vazar";
+  const cad = lojasMod.validarCadastro(jsonComDuasNovas(SEGREDO_DA_ORG));
+  for (const env of [
+    {},
+    { [SEGREDO_DA_ORG]: "" },
+    {
+      SUPABASE_ACCESS_TOKEN: tk,
+      SUPABASE_ACCESS_TOKEN_IKCOUS: tk,
+      SUPABASE_ACCESS_TOKEN_SAVY: tk,
+    },
+  ]) {
+    const r = cli(["exigir-segredo", NOVA], env, cad);
+    assertEquals(r.codigo, 1, JSON.stringify(Object.keys(env)));
+    for (const trecho of PARADA_DA_ORG) assertStringIncludes(r.texto, trecho);
+    assert(!r.texto.includes(tk), "o valor de um segredo vazou");
+  }
+  // com o segredo da org, passa (sem imprimir o valor)
+  const ok = cli(["exigir-segredo", OUTRA_NOVA], { [SEGREDO_DA_ORG]: tk }, cad);
+  assertEquals(ok.codigo, 0, ok.texto);
+  assert(!ok.texto.includes(tk));
+  // as lojas de segredo próprio continuam com a mensagem de sempre
+  const savy = cli(["exigir-segredo", "savy"], {}, cad);
+  assertEquals(savy.codigo, 1);
+  assertStringIncludes(
+    savy.texto,
+    "sem acesso legítimo à Savy por SUPABASE_ACCESS_TOKEN_SAVY — bloqueio concreto",
+  );
+  assert(!savy.texto.includes("org central"), savy.texto);
+});
+
 // ---------------------------------------------------------------------------
 // 4/5. O YAML dos workflows: em sincronia com o cadastro, sem segredo dinâmico,
 //      cada segredo de loja só com a guarda da SUA loja
@@ -928,7 +982,15 @@ Deno.test("gerador, org central: os 8 workflows regerados com 2 lojas na org nã
     const atual = Deno.readTextFileSync(join(DIR_WF, nome));
     const novo = gerador.sincronizar(atual, cad);
     assertEquals(chavesRepetidasNosEnvs(novo), [], nome);
-    const doc = parse(novo); // lança em chave repetida
+    // publicar-functions: o corpo do passo `alvo` mora no arquivo da loja
+    const doc = parse(
+      nome === "publicar-functions.yml"
+        ? expandirWorkflow(
+            novo,
+            Deno.readTextFileSync(join(RAIZ, ARQUIVO_DA_LOJA)),
+          )
+        : novo,
+    ); // lança em chave repetida
     for (const [idJob, job] of Object.entries(doc.jobs) as any) {
       if (JOBS_COM_SEGREDO_FIXO.has(idJob)) continue;
       const passos = job.steps ?? [];
@@ -1009,10 +1071,10 @@ Deno.test("cada passo com segredo de loja só vê o da loja pedida: as linhas ge
   }
 });
 
-/** O menu `projeto` que cada workflow tem de ter, a partir do cadastro: todas as
- * lojas (banco), só as assinantes (chave, auth, login) ou assinantes primeiro
- * (publicar-functions). O GitHub recusa no disparo um valor fora dele. */
-function menuEsperado(nome: string, cad = CADASTRO_REAL): string[] {
+/** Os alvos aceitos por cada workflow, a partir do cadastro: todas as lojas
+ * (banco), só as assinantes (chave, auth, login, objetos) ou assinantes
+ * primeiro (publicar-functions). A trava fail-closed roda em `lojas.cjs validar`. */
+function alvosEsperados(nome: string, cad = CADASTRO_REAL): string[] {
   const todas = Object.values(cad.lojas);
   const ass = todas.filter((l) => l.classe === "assinante");
   const leg = todas.filter((l) => l.classe === "legado");
@@ -1027,7 +1089,7 @@ function menuEsperado(nome: string, cad = CADASTRO_REAL): string[] {
 }
 const inputsDe = (doc: any) => (doc.on ?? doc[true]).workflow_dispatch.inputs;
 
-Deno.test("todo workflow por loja tem `projeto` como menu FECHADO (choice) gerado do cadastro, com o padrão dentro dele — o mesmo menu de antes para IKCOUS e Savy", () => {
+Deno.test("todo workflow por loja tem `projeto` como `string` (sem `choice`/`options`, escala 300 lojas) com o padrão dentro dos alvos do cadastro e `required` preservado", () => {
   const padraoDeSempre = {
     "aplicar-migrations.yml": "loja",
     "conferir-banco-da-loja.yml": "loja",
@@ -1039,25 +1101,40 @@ Deno.test("todo workflow por loja tem `projeto` como menu FECHADO (choice) gerad
     "login-da-loja.yml": "ikcous-publicada",
     "objetos-da-frota.yml": "savy",
   };
+  const opcionalPorLegado = new Set([
+    "aplicar-migrations.yml",
+    "conferir-banco-da-loja.yml",
+  ]);
   for (const nome of WORKFLOWS_POR_LOJA) {
+    const bruto = Deno.readTextFileSync(join(DIR_WF, nome));
+    assert(!bruto.includes("LOJAS-OPCOES"), `${nome}: ainda tem LOJAS-OPCOES`);
     const p = inputsDe(docDe(nome)).projeto;
-    assertEquals(p.type, "choice", `${nome}: projeto voltou a ser texto livre`);
-    assertEquals(p.options, menuEsperado(nome), nome);
+    assertEquals(
+      p.type,
+      "string",
+      `${nome}: projeto deve ser string (sem choice com lista de lojas)`,
+    );
+    assert(
+      !Object.hasOwn(p, "options"),
+      `${nome}: projeto não pode ter options`,
+    );
+    assertEquals(p.required, !opcionalPorLegado.has(nome), nome);
     assertEquals(p.default, padraoDeSempre[nome], nome);
-    assert(p.options.includes(p.default), `${nome}: padrão fora do menu`);
+    assert(
+      alvosEsperados(nome).includes(p.default),
+      `${nome}: padrão fora dos alvos do cadastro`,
+    );
   }
-  // a forma dos menus de sempre (o que existia antes do cadastro, exceto a
-  // ordem loja/sandbox no fim do menu de publicar-functions), com as
-  // assinantes lidas do cadastro: IKCOUS e Savy obrigatórias em todos
+  // os alvos do cadastro (com IKCOUS e Savy obrigatórias em todos)
   const ass = lojasMod.assinantes(CADASTRO_REAL).map((l) => l.projeto);
   exigirIkcousESavy(ass, "assinantes do cadastro");
-  assertEquals(menuEsperado("aplicar-migrations.yml"), [
+  assertEquals(alvosEsperados("aplicar-migrations.yml"), [
     "loja",
     "sandbox",
     ...ass,
   ]);
-  assertEquals(menuEsperado("medir-auth-da-loja.yml"), ass);
-  assertEquals(menuEsperado("publicar-functions.yml"), [
+  assertEquals(alvosEsperados("medir-auth-da-loja.yml"), ass);
+  assertEquals(alvosEsperados("publicar-functions.yml"), [
     ...ass,
     "loja",
     "sandbox",
@@ -1174,18 +1251,15 @@ Deno.test("loja nova só por dado (workflows): o gerador acrescenta SÓ a linha 
         novasLinhas.every(
           (l) =>
             l.includes(SEGREDO_NOVO) ||
-            l.includes("SUPABASE_ACCESS_TOKEN: ${{") ||
-            l === `          - ${NOVA}`,
+            l.includes("SUPABASE_ACCESS_TOKEN: ${{"),
         ),
       `${nome}: linhas novas inesperadas:\n${novasLinhas.join("\n")}`,
     );
-    // o menu ganha a loja nova (assinante: entra em todos os oito menus)
-    assertEquals(
-      inputsDe(parse(comNova)).projeto.options,
-      menuEsperado(nome, nova),
-      nome,
-    );
-    assert(menuEsperado(nome, nova).includes(NOVA), nome);
+    // `projeto` segue `type: string` sem `options` (nenhuma lista de lojas no YAML)
+    const pNovo = inputsDe(parse(comNova)).projeto;
+    assertEquals(pNovo.type, "string", nome);
+    assert(!Object.hasOwn(pNovo, "options"), nome);
+    assert(alvosEsperados(nome, nova).includes(NOVA), nome);
     for (const l of novasLinhas.filter((x) => x.includes(SEGREDO_NOVO)))
       assertStringIncludes(
         l,
@@ -1213,7 +1287,7 @@ Deno.test("loja nova só por dado (workflows): o gerador acrescenta SÓ a linha 
 /** Uma cópia da árvore mínima (scripts de loja + cadastro de FIXTURE + 1 consulta +
  * uma function) para rodar os passos e scripts com a loja inventada, sem nenhuma
  * outra edição. */
-function arvoreComLojaNova() {
+function arvoreComLojaNova(json = jsonComLojaNova()) {
   const raiz = Deno.makeTempDirSync({ prefix: "loja-nova-" });
   const copiar = (rel: string) => {
     const destino = join(raiz, rel);
@@ -1222,6 +1296,9 @@ function arvoreComLojaNova() {
   };
   for (const rel of [
     "scripts/frota/lojas.cjs",
+    // o segredo da org central (lojas.cjs o lê quando a loja usa o da org)
+    "scripts/frota/org-central.cjs",
+    "scripts/frota/org-central.json",
     "scripts/publicacao/conferir-banco.cjs",
     "scripts/publicacao/medir-auth-da-loja.cjs",
     "scripts/publicacao/instalar-chave-da-loja.cjs",
@@ -1235,10 +1312,60 @@ function arvoreComLojaNova() {
     copiar(rel);
   Deno.writeTextFileSync(
     join(raiz, "scripts/frota/lojas.json"),
-    JSON.stringify(jsonComLojaNova(), null, 2),
+    JSON.stringify(json, null, 2),
   );
   return raiz;
 }
+
+Deno.test({
+  name: "ponta a ponta (passo de verdade do conferir-banco, bash + node): loja da org central sem SUPABASE_ACCESS_TOKEN_LOJAS sai 1 com a instrução ao dono, mesmo com o legado, o da IKCOUS e o da Savy no ambiente",
+  ...SEM_SANITIZAR,
+  fn: async () => {
+    const raiz = arvoreComLojaNova(jsonComDuasNovas(SEGREDO_DA_ORG));
+    try {
+      // o `validar` de verdade (node lojas.cjs como programa) com DUAS lojas no
+      // segredo da org: o validador lê org-central.cjs, que importa lojas.cjs de
+      // volta — com o CLI rodando antes do module.exports, isto quebrava.
+      const validar = runDoPasso(
+        docDe("conferir-banco-da-loja.yml"),
+        "Confere a loja no cadastro",
+      );
+      for (const p of [NOVA, OUTRA_NOVA, "savy"]) {
+        const v = await bash(validar, { PROJETO: p }, raiz);
+        assertEquals(v.codigo, 0, `${p}: ${v.saida}`);
+        assert(!v.saida.includes("circular"), v.saida);
+      }
+      const exigir = runDoPasso(
+        docDe("conferir-banco-da-loja.yml"),
+        "Confere o segredo",
+      );
+      const tk = "tk-segredo-que-nao-pode-vazar";
+      const sem = await bash(
+        exigir,
+        {
+          PROJETO: NOVA,
+          SUPABASE_ACCESS_TOKEN: tk,
+          SUPABASE_ACCESS_TOKEN_IKCOUS: tk,
+          SUPABASE_ACCESS_TOKEN_SAVY: tk,
+        },
+        raiz,
+      );
+      assertEquals(sem.codigo, 1, sem.saida);
+      assertStringIncludes(sem.saida, "::error::");
+      for (const trecho of PARADA_DA_ORG)
+        assertStringIncludes(sem.saida, trecho);
+      assert(!sem.saida.includes(tk), "o valor de um segredo vazou");
+      const com = await bash(
+        exigir,
+        { PROJETO: NOVA, [SEGREDO_DA_ORG]: "tk-da-org" },
+        raiz,
+      );
+      assertEquals(com.codigo, 0, com.saida);
+    } finally {
+      Deno.removeSync(raiz, { recursive: true });
+    }
+  },
+});
 
 Deno.test({
   name: "loja nova só por dado (passos dos 8 workflows): a validação aceita a loja inventada e recusa a ausente do cadastro, sem nenhum token no ambiente",

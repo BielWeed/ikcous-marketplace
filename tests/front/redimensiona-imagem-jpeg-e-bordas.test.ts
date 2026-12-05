@@ -118,22 +118,37 @@ describe("redimensionarImagem — JPEG, canvas e liberação do bitmap", () => {
     expect(canvasCriado).toEqual({ width: 1200, height: 1600 });
   });
 
-  it("libera o bitmap em toda saída: reduzida, leve demais ou resultado que não encolheu", async () => {
+  it("libera o bitmap em toda saída em que ele foi aberto: reduzida, sem contexto ou resultado que não encolheu", async () => {
     // 1) reduzida
     await redimensionarImagem(arquivo("a.jpg", "image/jpeg", 5 * MB));
     expect(fechou).toHaveBeenCalledTimes(1);
 
-    // 2) leve demais: devolve o original, mas o bitmap já foi aberto
-    fechou.mockClear();
-    const leve = arquivo("b.jpg", "image/jpeg", 100 * 1024);
-    expect(await redimensionarImagem(leve)).toBe(leve);
-    expect(fechou).toHaveBeenCalledTimes(1);
-
-    // 3) o canvas devolveu mais pesado que o original
+    // 2) o canvas devolveu mais pesado que o original
     fechou.mockClear();
     pesoDoResultado = 6 * MB;
     const grande = arquivo("c.jpg", "image/jpeg", 5 * MB);
     expect(await redimensionarImagem(grande)).toBe(grande);
+    expect(fechou).toHaveBeenCalledTimes(1);
+
+    // 3) canvas sem contexto 2d: devolve o original e fecha o bitmap aberto
+    fechou.mockClear();
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValueOnce(
+      null,
+    );
+    const semCtx = arquivo("d.jpg", "image/jpeg", 5 * MB);
+    expect(await redimensionarImagem(semCtx)).toBe(semCtx);
+    expect(fechou).toHaveBeenCalledTimes(1);
+  });
+
+  it("abaixo de 400 KB: devolve o original sem decodificar bitmap (fast-path em RAM)", async () => {
+    const abaixo = arquivo("leve.jpg", "image/jpeg", 400 * 1024 - 1);
+    expect(await redimensionarImagem(abaixo)).toBe(abaixo);
+    expect(criarBitmap).not.toHaveBeenCalled();
+    expect(fechou).not.toHaveBeenCalled();
+
+    const noLimite = arquivo("limite.jpg", "image/jpeg", 400 * 1024);
+    await redimensionarImagem(noLimite);
+    expect(criarBitmap).toHaveBeenCalledTimes(1);
     expect(fechou).toHaveBeenCalledTimes(1);
   });
 

@@ -10,21 +10,22 @@ import {
   gerarPromptDeBanner,
 } from "@/lib/prompt-de-banner";
 import { ehImagem } from "@/lib/recusa-de-foto";
-import { ArrowLeft, Copy, Upload } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { Copy, Upload } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
 
 interface CriarBannerComIaProps {
   nomeDaLoja?: string;
   produtoInicial?: string;
   aoEscolherImagem(file: File): void;
-  aoVoltar(): void;
+  /** `true` enquanto o texto montado aqui difere do inicial: fechar perderia. */
+  aoTerAlgoParaPerder?(valor: boolean): void;
 }
 
 export function CriarBannerComIa({
   nomeDaLoja,
   produtoInicial = "",
   aoEscolherImagem,
-  aoVoltar,
+  aoTerAlgoParaPerder,
 }: CriarBannerComIaProps) {
   const id = useId();
   const [objetivo, definirObjetivo] = useState<ObjetivoDoBanner>("promocao");
@@ -41,6 +42,17 @@ export function CriarBannerComIa({
     nomeDaLoja,
     estilo,
   });
+  // O texto a copiar nasce destas três escolhas: mexer em qualquer uma é o
+  // que Esc/Voltar jogariam fora.
+  const temAlgoParaPerder =
+    produto.trim() !== produtoInicial.trim() ||
+    objetivo !== "promocao" ||
+    estilo !== "escuro";
+  useEffect(() => {
+    if (!temAlgoParaPerder || !aoTerAlgoParaPerder) return;
+    aoTerAlgoParaPerder(true);
+    return () => aoTerAlgoParaPerder(false);
+  }, [temAlgoParaPerder, aoTerAlgoParaPerder]);
 
   async function copiarTexto() {
     if (copiando) return;
@@ -79,22 +91,13 @@ export function CriarBannerComIa({
 
   return (
     <div className="mx-auto w-full min-w-0 max-w-2xl space-y-6 text-zinc-100">
-      <header className="space-y-4">
-        <Button
-          type="button"
-          variant="ghost"
-          className="min-h-11 min-w-11 text-zinc-200"
-          onClick={aoVoltar}
-          aria-label="Voltar"
-        >
-          <ArrowLeft aria-hidden="true" /> Voltar
-        </Button>
-        <div>
-          <h1 className="text-2xl font-bold">Criar a imagem com IA</h1>
-          <p className="mt-2 text-sm leading-relaxed text-zinc-400">
-            Copie o texto e cole no ChatGPT ou no Gemini para criar a imagem.
-          </p>
-        </div>
+      {/* Sem "Voltar" próprio: o da barra superior do painel já volta uma etapa
+          (e pergunta antes se há texto a perder), como no resto do editor. */}
+      <header>
+        <h1 className="text-2xl font-bold">Criar a imagem com IA</h1>
+        <p className="mt-2 text-sm leading-relaxed text-zinc-400">
+          Copie o texto e cole no ChatGPT ou no Gemini para criar a imagem.
+        </p>
       </header>
 
       <section aria-labelledby={`${id}-objetivo`} className="space-y-4">
@@ -200,9 +203,9 @@ export function CriarBannerComIa({
           type="button"
           variant="outline"
           onClick={() => entradaDeImagem.current?.click()}
-          className="min-h-11 w-full whitespace-normal border-admin-border-strong bg-admin-raised text-zinc-100"
+          className="min-h-11 w-full whitespace-normal border-solid border-admin-border-strong bg-admin-raised text-zinc-100"
         >
-          <Upload aria-hidden="true" /> Enviar a imagem pronta
+          <Upload aria-hidden="true" /> Já criei, enviar a imagem
         </Button>
         {erroDaImagem && (
           <p role="alert" className="text-sm text-zinc-300">

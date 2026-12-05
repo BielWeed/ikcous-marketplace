@@ -206,6 +206,8 @@ it("salva só o mototáxi mesmo com retirada antiga sem CEP ou endereço, sem di
   await abrir();
   await digitar("#mototaxi-whatsapp", "11987654321");
   expect(botao()?.disabled).toBe(false);
+  // Salva sozinho: nenhuma frase de "falta" no cabeçalho.
+  expect(host.querySelector("header")?.textContent).not.toContain("Falta o");
   await act(async () => botao()?.click());
   expect(s.rpc).toHaveBeenCalledWith("salvar_config_mototaxi", {
     p_whatsapp: "5511987654321",
@@ -239,7 +241,7 @@ it("não grava frete quando o contato pendente falha primeiro", async () => {
   );
   expect(botao()?.textContent).toContain("Tentar de novo");
 });
-it("contato salvo não é regravado quando o frete falha depois", async () => {
+it("avisa que o contato foi salvo quando o frete falha e não regrava o contato", async () => {
   await abrir();
   await digitar("#mototaxi-whatsapp", "(11) 98765-4321");
   await digitar("#local-delivery-fee", "18");
@@ -252,6 +254,10 @@ it("contato salvo não é regravado quando o frete falha depois", async () => {
   );
   expect(botao()?.textContent).toContain("Tentar de novo");
   expect(toast.success).not.toHaveBeenCalled();
+  expect(s.contatoSalvo.whatsapp).toBe("5511987654321");
+  expect(toast.error).toHaveBeenCalledWith(
+    "Salvamos o contato do mototáxi, mas não deu para confirmar as regras de frete. Toque em Tentar de novo.",
+  );
   await act(async () => botao()?.click());
   expect(s.rpc).toHaveBeenCalledTimes(1);
   expect(s.update).toHaveBeenCalledTimes(2);
@@ -301,6 +307,25 @@ it.each([
   expect(host.querySelector("#mototaxi-erro")?.textContent).toBe(
     "Informe DDD e número brasileiros válidos. Exemplo: (11) 98765-4321.",
   );
+});
+it("com o painel fechado, o cabeçalho diz que o número do mototáxi impede o Salvar", async () => {
+  await abrir();
+  await digitar("#mototaxi-whatsapp", "11 98765-4321 Zé");
+  const painel = [...host.querySelectorAll("button")].find((x) =>
+    x.textContent?.includes("Na sua região"),
+  );
+  await act(async () => painel?.click());
+  expect(painel?.getAttribute("aria-expanded")).toBe("false");
+  expect(botao()?.disabled).toBe(true);
+  expect(host.querySelector("header")?.textContent).toContain(
+    'Falta corrigir o WhatsApp do mototáxi em "Na sua região" para salvar.',
+  );
+  // Corrigido o número, a frase some junto com o erro.
+  await digitar("#mototaxi-whatsapp", "11987654321");
+  expect(host.querySelector("header")?.textContent).not.toContain(
+    "Falta corrigir",
+  );
+  expect(botao()?.disabled).toBe(false);
 });
 it("falha de gravação não vira salvo", async () => {
   await abrir();

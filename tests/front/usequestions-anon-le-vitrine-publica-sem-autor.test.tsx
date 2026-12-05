@@ -38,6 +38,8 @@ const h = vi.hoisted(() => ({
   linhaLogado: [] as unknown[],
   respostas: [] as unknown[],
   usuarioLogado: null as { id: string } | null,
+  linhaDoPainel: [] as unknown[],
+  produtosDoPainel: null as unknown[] | null,
 }));
 
 function builderSimples(resultado: () => unknown, tabela?: string) {
@@ -52,6 +54,7 @@ function builderSimples(resultado: () => unknown, tabela?: string) {
     return builder;
   };
   builder.limit = () => builder;
+  builder.range = () => builder;
   builder.maybeSingle = () => builder;
   builder.abortSignal = () => builder;
   // biome-ignore lint/suspicious/noThenProperty: mock do query builder thenable do Supabase
@@ -88,6 +91,17 @@ vi.mock("@/lib/supabase", () => ({
       if (tabela === "answers") {
         return builderSimples(() => ({ data: h.respostas, error: null }));
       }
+      if (tabela === "vw_questions_with_answers_count") {
+        return builderSimples(() => ({
+          data: h.linhaDoPainel,
+          error: null,
+          count: h.linhaDoPainel.length,
+        }));
+      }
+      if (tabela === "vw_produtos_public" && h.produtosDoPainel) {
+        const produtos = h.produtosDoPainel;
+        return builderSimples(() => ({ data: produtos, error: null }));
+      }
       if (tabela === "vw_produtos_public") {
         return builderSimples(() => ({
           data: { nome: "Produto Teste", imagem_url: null },
@@ -109,6 +123,7 @@ vi.mock("@/hooks/useLeaderElection", () => ({
   useLeaderElection: () => ({ isLeader: false }),
 }));
 vi.mock("@/utils/admin_cache", () => ({
+  lerGeracaoDosCachesDeAdmin: () => 0,
   cachedQuestionsData: null,
   setCachedQuestionsData: vi.fn(),
 }));
@@ -157,6 +172,8 @@ describe("getQuestionsByProduct — o visitante anônimo lê a vitrine pública,
     h.linhaLogado = [];
     h.respostas = [];
     h.usuarioLogado = null;
+    h.linhaDoPainel = [];
+    h.produtosDoPainel = null;
     vi.stubGlobal("localStorage", criarLocalStorageFake());
     localStorage.clear();
     hospedeiro = document.createElement("div");
@@ -324,5 +341,50 @@ describe("getQuestionsByProduct — o visitante anônimo lê a vitrine pública,
     expect(perguntas).toHaveLength(1);
     expect(perguntas[0]?.userId).toBe("cliente-9");
     expect(perguntas[0]?.customerName).toBe("Rafa");
+  });
+
+  // trem-255: a listagem do painel sem ser admin lê o autor pelo nome público
+  // (`public_profiles.nome_publico`), não pelo `full_name` do perfil privado.
+  it("listagem do painel sem admin: o autor aparece pelo nome público", async () => {
+    h.usuarioLogado = { id: "cliente-1" };
+    h.linhaDoPainel = [
+      {
+        id: "q-3",
+        product_id: "prod-caneca",
+        user_id: "cliente-9",
+        question: "Vai no micro-ondas?",
+        created_at: "2026-08-22T10:00:00.000Z",
+        user: { nome_publico: "Ana R.", avatar_url: null },
+        answers: [],
+      },
+    ];
+    h.produtosDoPainel = [
+      { id: "prod-caneca", nome: "Caneca Fictícia", imagem_url: null },
+    ];
+    type GetAllQuestions = ReturnType<typeof useQuestions>["getAllQuestions"];
+    const capturada = vi.fn((_metodo: GetAllQuestions) => {});
+    function Sonda() {
+      const { getAllQuestions } = useQuestions();
+      useEffect(() => {
+        capturada(getAllQuestions);
+      }, [getAllQuestions]);
+      return null;
+    }
+    await act(async () => {
+      raiz.render(<Sonda />);
+    });
+    const metodo = capturada.mock.calls.at(-1)?.[0];
+    if (!metodo) throw new Error("A sonda não capturou getAllQuestions");
+
+    let resultado: Awaited<ReturnType<GetAllQuestions>> | undefined;
+    await act(async () => {
+      resultado = await metodo(0, 10);
+    });
+
+    expect(resultado?.questions[0]).toMatchObject({
+      id: "q-3",
+      productName: "Caneca Fictícia",
+      customerName: "Ana R.",
+    });
   });
 });

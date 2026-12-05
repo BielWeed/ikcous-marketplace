@@ -159,7 +159,11 @@ describe("useFornecedores", () => {
   afterEach(() => {
     act(() => raiz.unmount());
     hospedeiro.remove();
+    if (vi.isFakeTimers()) vi.clearAllTimers();
+    vi.useRealTimers();
+    localStorage.clear();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it("inativo não busca nada", async () => {
@@ -259,6 +263,170 @@ describe("useFornecedores", () => {
     });
     expect(api.erro).toBeNull();
     expect(api.fornecedores).toHaveLength(1);
+  });
+
+  it("falha transitória na recarga (rede/5xx) preserva a lista já carregada", async () => {
+    banco.fila.push({ data: [linha("1", "Alfa")], error: null });
+    await montar();
+    expect(api.fornecedores?.map((f) => f.id)).toEqual(["1"]);
+
+    banco.fila.push({
+      data: null,
+      error: { message: "TypeError: Failed to fetch" },
+    });
+    await act(async () => {
+      api.recarregar();
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(api.erro).toBe(
+      "Não consegui falar com o servidor. Confira a internet e tente de novo.",
+    );
+    expect(api.carregando).toBe(false);
+    expect(api.fornecedores?.map((f) => f.id)).toEqual(["1"]);
+
+    banco.fila.push(Promise.reject(new Error("503 Service Unavailable")));
+    await act(async () => {
+      api.recarregar();
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(api.erro).not.toBeNull();
+    expect(api.carregando).toBe(false);
+    expect(api.fornecedores?.map((f) => f.id)).toEqual(["1"]);
+  });
+
+  it.each([
+    { code: "42501", message: "permission denied for table fornecedores" },
+    { code: "PGRST301", message: "JWT invalid" },
+    { code: "PGRST302", message: "JWSError" },
+    { code: "PGRST303", message: "JWT expired" },
+    { message: "JWT expired" },
+  ])(
+    "erro de permissão/sessão ($code / $message) na recarga limpa a lista para null",
+    async (erroDePermissao) => {
+      banco.fila.push({ data: [linha("1", "Alfa")], error: null });
+      await montar();
+      expect(api.fornecedores).toHaveLength(1);
+
+      banco.fila.push({ data: null, error: erroDePermissao });
+      await act(async () => {
+        api.recarregar();
+      });
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 0));
+      });
+      expect(api.fornecedores).toBeNull();
+      expect(api.erro).toBe(
+        "Só o administrador da loja mexe nos fornecedores. Entre de novo com a conta de administrador.",
+      );
+      expect(api.carregando).toBe(false);
+    },
+  );
+
+  it.each([401, 403])(
+    "HTTP %i na recarga (sem .code no error) limpa a lista para null e avisa como sessão/permissão",
+    async (statusHttp) => {
+      banco.fila.push({ data: [linha("1", "Alfa")], error: null });
+      await montar();
+      expect(api.fornecedores).toHaveLength(1);
+
+      banco.fila.push({
+        data: null,
+        error: { message: "Unauthorized" },
+        status: statusHttp,
+      } as Resultado & { status: number });
+      await act(async () => {
+        api.recarregar();
+      });
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 0));
+      });
+      expect(api.fornecedores).toBeNull();
+      expect(api.erro).toBe(
+        "Só o administrador da loja mexe nos fornecedores. Entre de novo com a conta de administrador.",
+      );
+      expect(api.carregando).toBe(false);
+    },
+  );
+
+  it("a leitura antiga não substitui a lista que já chegou da nova", async () => {
+    const antiga = adiada();
+    const nova = adiada();
+    banco.fila.push(antiga.promessa, nova.promessa);
+    await montar();
+    expect(api.carregando).toBe(true);
+    await act(async () => api.recarregar());
+    expect(chamadasDe("range")).toHaveLength(2);
+
+    await act(async () => {
+      nova.resolver({ data: [linha("nova", "Atacado Atual")], error: null });
+    });
+    expect(api.fornecedores?.map((f) => f.id)).toEqual(["nova"]);
+
+    await act(async () => {
+      antiga.resolver({
+        data: [linha("antiga", "Atacado Antigo")],
+        error: null,
+      });
+    });
+    expect(api.fornecedores?.map((f) => f.id)).toEqual(["nova"]);
+  });
+
+  it("se o servidor nunca responde, a folha libera Salvar fornecedor após o prazo", async () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    vi.stubGlobal("matchMedia", (media: string) => ({
+      media,
+      matches: false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    banco.fila.push({ data: [], error: null });
+    const { AdminFornecedoresView } = await import(
+      "@/views/admin/AdminFornecedoresView"
+    );
+    await act(async () => raiz.render(<AdminFornecedoresView />));
+    const botao = (nome: string) =>
+      [...document.body.querySelectorAll("button")].find(
+        (b) => b.textContent?.trim() === nome,
+      );
+    const novo = botao("Novo fornecedor");
+    expect(novo).toBeDefined();
+    await act(async () => novo?.click());
+    const rotulo = [...document.body.querySelectorAll("label")].find((label) =>
+      label.textContent?.includes("Nome"),
+    );
+    const nome = rotulo?.control;
+    expect(nome).toBeInstanceOf(HTMLInputElement);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )?.set?.call(nome, "Atacado Fixture");
+      nome?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    vi.useFakeTimers();
+    banco.fila.push(adiada().promessa);
+    const salvar = botao("Salvar fornecedor");
+    expect(salvar).toBeDefined();
+    await act(async () => salvar?.click());
+    expect(chamadasDe("upsert")).toHaveLength(1);
+    expect(botao("Salvando…")?.disabled).toBe(true);
+
+    await act(async () => vi.advanceTimersByTimeAsync(20_000));
+
+    expect(botao("Salvar fornecedor")?.disabled).toBe(false);
+    expect(nome).toHaveProperty("value", "Atacado Fixture");
   });
 
   describe("criar", () => {

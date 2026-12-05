@@ -1,8 +1,12 @@
+import { FUSO_DA_LOJA, dataNoFusoDaLoja } from "@/lib/data-da-loja";
 import type { Order } from "@/types";
 
 const HORA_MS = 60 * 60 * 1000;
 const JANELA_MS = 72 * HORA_MS;
 export const LIMITE_DE_VAGAS_DE_VISITANTE = 10;
+// Pedido de CONTA (user_id não nulo) na entrega/retirada que a lojista não
+// aceitou: o banco o cancela em 7 dias (migration 1703); o de visitante, em 72 h.
+export const DIAS_PARA_VENCER_PEDIDO_DE_CONTA = 7;
 
 type PedidoParaVaga = Pick<Order, "userId" | "status" | "createdAt"> & {
   paymentMethod: Order["paymentMethod"] | null;
@@ -61,6 +65,42 @@ export function primeiraPaginaCobreVagasDeVisitante({
     pedidos.length === total ||
     pedidos.some((pedido) => criadoEmMs(pedido.createdAt) <= corte)
   );
+}
+
+const horarioDoPrazo = new Intl.DateTimeFormat("pt-BR", {
+  timeZone: FUSO_DA_LOJA,
+  hour: "numeric",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+
+export function visitantePendentePassouDoPrazo(
+  pedido: PedidoParaVaga,
+  agora: number,
+): boolean {
+  if (!pendenteDeVisitante(pedido)) return false;
+  const criado = criadoEmMs(pedido.createdAt);
+  return (
+    Number.isFinite(criado) &&
+    Number.isFinite(agora) &&
+    criado <= agora - JANELA_MS
+  );
+}
+
+export function prazoParaAceitarVisitante(
+  pedido: PedidoParaVaga & Pick<Order, "paymentStatus">,
+): string | null {
+  if (!pendenteDeVisitante(pedido)) return null;
+  // `expirar_pedidos_vencidos` (20261681000000) só cancela com
+  // `payment_status IS NULL`: com o recebimento registrado o pedido não vence,
+  // e o cartão não ameaça. A vaga continua contada (`contarVagasDeVisitante`).
+  if (pedido.paymentStatus != null) return null;
+  const criado = criadoEmMs(pedido.createdAt);
+  if (!Number.isFinite(criado)) return null;
+  const prazo = new Date(criado + JANELA_MS);
+  const dia = dataNoFusoDaLoja(prazo, { weekday: "long" });
+  const [hora, minuto] = horarioDoPrazo.format(prazo).split(":");
+  return `${dia}, ${hora}h${minuto === "00" ? "" : minuto}`;
 }
 
 export function tempoSegurandoEstoque(

@@ -15,9 +15,11 @@ import type { MetodoOnline } from "@/lib/forma-de-pagamento";
 import { numeroDoPedido } from "@/lib/numero-do-pedido";
 import { PRAZO_DA_CONSULTA_DO_CHECKOUT_MS } from "@/lib/prazo-da-requisicao";
 import { lerPrazoDoPixEmMs, prazoDoPixPassou } from "@/lib/prazo-do-pix";
+import { situacaoDaSessao } from "@/lib/situacao-da-sessao";
 import { cn, formatCurrency } from "@/lib/utils";
 import { AlertCircle, Check, Clock, Copy, Loader2 } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
+import { BotaoDoCartao, PainelDoCartao } from "./AvisoDoCartao";
 import { type CartaoEmCurso, PagamentoComCartao } from "./PagamentoComCartao";
 import type { PontoDePartidaDaVerificacao } from "./VerificacaoDoPagamento";
 
@@ -74,7 +76,11 @@ export type CategoriaErroPagamento = "recuperavel" | "terminal";
  * segurança é não oferecer PIX (evita a corrida provada: duas cobranças
  * vivas para o mesmo pedido).
  */
-export type SinalDeErroPagamento = "cartaoEmAnalise" | "semCobranca";
+export type SinalDeErroPagamento =
+  | "cartaoEmAnalise"
+  | "semCobranca"
+  // A pausa não invalida cobranças emitidas: não oferece novo pagamento nem cancelamento.
+  | "pagamentoPausado";
 
 type CriarPagamento = (
   args: ArgsCriarPagamento,
@@ -377,20 +383,52 @@ export function dispararPagamentoPix({
       // nunca cria uma segunda cobrança. Mesma régua do cartão
       // (confirmacao-do-cartao.ts, achado M1): `terminal` com 409/404/403 e
       // sem status legível segue terminal como sempre foi.
-      const terminal = err?.terminal === true && err?.httpStatus !== 503;
-      const mensagem = err?.message ?? "Não foi possível gerar a cobrança.";
-      const categoria = terminal ? "terminal" : "recuperavel";
-      // Terceiro argumento OMITIDO quando não há sinal (não `undefined`
-      // explícito): testes existentes fixam `onErro` com dois argumentos
-      // exatos (`toHaveBeenCalledWith(msg, categoria)`), e um argumento
-      // extra quebraria essa igualdade estrita sem mudar nada de real — quem
-      // lê o callback (CheckoutView) já trata "ausente" como "sem sinal"
-      // (achado B3, revisão de risco pré-publicação).
-      if (err?.cartaoEmAnalise === true) {
-        onErro(mensagem, categoria, "cartaoEmAnalise");
-      } else {
-        onErro(mensagem, categoria);
+      const entregarErroDaEdge = () => {
+        const terminal = err?.terminal === true && err?.httpStatus !== 503;
+        const mensagem = err?.message ?? "Não foi possível gerar a cobrança.";
+        const categoria = terminal ? "terminal" : "recuperavel";
+        // Terceiro argumento OMITIDO quando não há sinal (não `undefined`
+        // explícito): testes existentes fixam `onErro` com dois argumentos
+        // exatos (`toHaveBeenCalledWith(msg, categoria)`), e um argumento
+        // extra quebraria essa igualdade estrita sem mudar nada de real — quem
+        // lê o callback (CheckoutView) já trata "ausente" como "sem sinal"
+        // (achado B3, revisão de risco pré-publicação).
+        if (err?.cartaoEmAnalise === true) {
+          onErro(mensagem, categoria, "cartaoEmAnalise");
+        } else if (err?.codigo === "pagamento_pausado") {
+          onErro(mensagem, "terminal", "pagamentoPausado");
+        } else {
+          onErro(mensagem, categoria);
+        }
+      };
+      // Sessão perdida (caça 02/12/2026): na janela em que a renovação do token
+      // falha, a chamada sai só com a chave pública, o servidor não sabe de
+      // quem é o pedido e responde 404 terminal "Pedido não encontrado." — ou o
+      // gateway barra com 401, sem corpo nosso. Nos dois a tela mostrava um
+      // erro que não era (sem "Tentar de novo", ou a frase genérica sem fim).
+      // Com a MESMA frase da verificação do PIX e como recuperável, a cliente
+      // vê o motivo e o "Tentar de novo" volta (o botão repete a MESMA criação,
+      // que a edge reconsulta pela vaga: nenhuma cobrança nova). 401 é sempre
+      // sessão (a edge nunca devolve 401). 404 só com a leitura local
+      // CONFIRMANDO que não há sessão: com sessão válida é pedido alheio
+      // (terminal, como sempre), e "não sei" também fica como sempre foi.
+      // Nada aqui repete a chamada nem muda o pedido: só decide a frase.
+      const httpStatus = err?.httpStatus;
+      if (
+        httpStatus === 401 ||
+        (httpStatus === 404 && err?.terminal === true)
+      ) {
+        void (async () => {
+          const semSessao =
+            httpStatus === 401 || (await situacaoDaSessao()) === "sem_sessao";
+          // A tela pode ter saído enquanto a sessão era lida.
+          if (cancelado) return;
+          if (semSessao) onErro(AVISO_PIX_SEM_SESSAO, "recuperavel");
+          else entregarErroDaEdge();
+        })();
+        return;
       }
+      entregarErroDaEdge();
     });
 
   return () => {
@@ -398,11 +436,21 @@ export function dispararPagamentoPix({
   };
 }
 
-function formatarHora(ms: number): string {
-  return new Date(ms).toLocaleTimeString("pt-BR", {
+function formatarPrazo(ms: number, agora: number): string {
+  const prazo = new Date(ms);
+  const hoje = new Date(agora);
+  const hora = prazo.toLocaleTimeString("pt-BR", {
     hour: "2-digit",
     minute: "2-digit",
   });
+  // A data segue o mesmo fuso local em que a hora já é exibida.
+  if (prazo.toDateString() === hoje.toDateString()) return hora;
+  const data = prazo.toLocaleDateString("pt-BR", {
+    day: "2-digit",
+    month: "2-digit",
+    ...(prazo.getFullYear() !== hoje.getFullYear() && { year: "numeric" }),
+  });
+  return `${data} às ${hora}`;
 }
 
 export type { MetodoOnline } from "@/lib/forma-de-pagamento";
@@ -437,6 +485,7 @@ export function PagamentoOnline({
   sessaoAtiva = true,
   onEntrarDeNovo,
   onRelerPagamentoPix,
+  sessaoRecusadaNaReleituraPix = false,
 }: {
   orderId: string;
   valor: number;
@@ -475,6 +524,7 @@ export function PagamentoOnline({
   sessaoAtiva?: boolean;
   onEntrarDeNovo?: () => void;
   onRelerPagamentoPix?: RelerPagamentoPix;
+  sessaoRecusadaNaReleituraPix?: boolean;
 }) {
   const [trocouParaPix, setTrocouParaPix] = useState(false);
   // Tipos que o servidor recusou com "forma desligada" NESTE pedido. Só o
@@ -609,6 +659,9 @@ export function PagamentoOnline({
       onVerMeusPedidos={onVerMeusPedidos}
       onVoltarAoCarrinho={onVoltarAoCarrinho}
       onRelerPagamentoPix={sessaoAtiva ? onRelerPagamentoPix : undefined}
+      sessaoRecusadaNaReleituraPix={sessaoRecusadaNaReleituraPix}
+      sessaoAtiva={sessaoAtiva}
+      onEntrarDeNovo={onEntrarDeNovo}
     />
   );
 }
@@ -692,7 +745,18 @@ export function AvisoDePixEncerrado({
   );
 }
 
-type RelerPagamentoPix = () => Promise<boolean | undefined> | undefined;
+export type ResultadoDaLeituraPix = boolean | "sessao_vencida" | undefined;
+type RelerPagamentoPix = () => Promise<ResultadoDaLeituraPix> | undefined;
+
+/**
+ * O QR na tela e a sessão já caiu: o título do aviso, no molde do cartão. O
+ * checkout de visitante que remonta depois da queda usa a mesma frase.
+ */
+export const AVISO_PIX_SEM_SESSAO =
+  "Sua sessão venceu. Entre de novo para conferir este pagamento — não pague de novo.";
+
+const AVISO_SESSAO_VENCIDA_NO_PIX =
+  "Sua sessão venceu. Entre de novo para ver se o pagamento foi confirmado. Não pague de novo.";
 
 const INTERVALO_VERIFICAR_PIX_MS = 15_000;
 const LIMITE_VERIFICACOES_PIX = 5;
@@ -704,17 +768,20 @@ const tentativasDeVerificarPix = new Map<
   string,
   { total: number; liberaEm: number }
 >();
+const verificacoesPixEmVoo = new Set<string>();
 
 function VerificarPix({
   orderId,
   tentativaId,
   criarPagamento,
   relerPagamento,
+  sessaoRecusadaNaReleitura,
 }: {
   orderId: string;
   tentativaId: string;
   criarPagamento: CriarPagamento;
   relerPagamento: RelerPagamentoPix;
+  sessaoRecusadaNaReleitura: boolean;
 }) {
   const [total, setTotal] = useState(
     () => tentativasDeVerificarPix.get(tentativaId)?.total ?? 0,
@@ -724,6 +791,9 @@ function VerificarPix({
   );
   const [verificando, setVerificando] = useState(false);
   const [semConfirmacao, setSemConfirmacao] = useState(false);
+  const [semConexao, setSemConexao] = useState(false);
+  const [sessaoRecusada, setSessaoRecusada] = useState(false);
+  const avisarDaSessao = sessaoRecusada || sessaoRecusadaNaReleitura;
   const idAviso = useId();
   const idEspera = useId();
   const montadoRef = useRef(false);
@@ -747,6 +817,7 @@ function VerificarPix({
     const agora = performance.now();
     if (
       verificando ||
+      verificacoesPixEmVoo.has(tentativaId) ||
       (anterior &&
         (anterior.total >= LIMITE_VERIFICACOES_PIX ||
           agora < anterior.liberaEm))
@@ -757,13 +828,16 @@ function VerificarPix({
       total: (anterior?.total ?? 0) + 1,
       liberaEm: agora + INTERVALO_VERIFICAR_PIX_MS,
     };
-    tentativasDeVerificarPix.set(tentativaId, tentativa);
-    setTotal(tentativa.total);
-    setLiberaEm(tentativa.liberaEm);
+    // A trava é síncrona (dois cliques antes do render) e vale até se o QR
+    // desmontar. A recusa de sessão nunca entra no orçamento do Pix.
+    verificacoesPixEmVoo.add(tentativaId);
     setVerificando(true);
     setSemConfirmacao(false);
+    setSemConexao(false);
 
     let confirmado = false;
+    let sessaoVencida = false;
+    let conexaoCaiu = false;
     try {
       const resposta = await comTempoLimite(
         criarPagamento({ orderId, metodo: "verificar" }),
@@ -772,18 +846,40 @@ function VerificarPix({
       if (montadoRef.current && resposta.verificacao === "pago") {
         // A consulta não decide a tela: a releitura do checkout trata pago,
         // pago fora do prazo e pedido cancelado exatamente como no polling.
-        confirmado = Boolean(
-          await comTempoLimite(
-            Promise.resolve(relerPagamento()),
-            PRAZO_DA_CONSULTA_DO_CHECKOUT_MS,
-          ),
+        const resultado = await comTempoLimite(
+          Promise.resolve(relerPagamento()),
+          PRAZO_DA_CONSULTA_DO_CHECKOUT_MS,
         );
+        sessaoVencida = resultado === "sessao_vencida";
+        confirmado = resultado === true;
       }
-    } catch {
-      // Rede/erro da consulta é incerteza, nunca recusa nem nova cobrança.
+    } catch (erro) {
+      // A edge pode recusar a sessão antes de chegar à releitura do pedido.
+      sessaoVencida =
+        (erro as { httpStatus?: unknown } | null)?.httpStatus === 401;
+      // A rede falhou sem resposta. O pedido PODE ter chegado ao servidor (o
+      // iPhone trocando de app no meio do envio; 546/504 do gateway sem CORS),
+      // mas aqui a chamada é só LEITURA — verificar não cobra nada —, então não
+      // gastar a tentativa é seguro. Esta marca NÃO autoriza "repetir sem
+      // risco" num fluxo que grava (criar Pix/cartão): lá a resposta perdida
+      // pode já ter cobrado.
+      conexaoCaiu =
+        (erro as { conexaoCaiu?: unknown } | null)?.conexaoCaiu === true;
+      // Outros erros são incerteza, nunca recusa nem nova cobrança.
     }
+    verificacoesPixEmVoo.delete(tentativaId);
+    const gasta = !sessaoVencida && !conexaoCaiu;
+    if (gasta) tentativasDeVerificarPix.set(tentativaId, tentativa);
     if (!montadoRef.current) return;
-    setSemConfirmacao(!confirmado);
+    if (gasta) {
+      setTotal(tentativa.total);
+      setLiberaEm(
+        tentativa.liberaEm > performance.now() ? tentativa.liberaEm : 0,
+      );
+    }
+    setSessaoRecusada(sessaoVencida);
+    setSemConfirmacao(gasta && !confirmado);
+    setSemConexao(conexaoCaiu);
     setVerificando(false);
   };
 
@@ -820,10 +916,16 @@ function VerificarPix({
         entrava num parágrafo à parte, fora dela, e a última consulta
         terminava em silêncio para o leitor de tela. */}
       <p id={idAviso} aria-live="polite" className="text-sm text-zinc-600">
-        {semConfirmacao &&
+        {avisarDaSessao && AVISO_SESSAO_VENCIDA_NO_PIX}
+        {!avisarDaSessao &&
+          semConexao &&
+          "Sem conexão agora: esta tentativa não foi gasta. Se já pagou, não pague de novo: confira a internet e toque de novo."}
+        {!avisarDaSessao &&
+          semConfirmacao &&
           !esgotou &&
           "Ainda não confirmado. Se você já pagou no banco, não pague de novo: aguarde aqui ou confira em Meus pedidos, na aba Em andamento ou no Histórico."}
-        {avisoEsgotado &&
+        {!avisarDaSessao &&
+          avisoEsgotado &&
           "As verificações manuais deste Pix acabaram. Acompanhe a confirmação nesta tela ou em Meus pedidos."}
       </p>
     </div>
@@ -838,6 +940,9 @@ function PagamentoComPix({
   onVerMeusPedidos,
   onVoltarAoCarrinho,
   onRelerPagamentoPix,
+  sessaoRecusadaNaReleituraPix = false,
+  sessaoAtiva = true,
+  onEntrarDeNovo,
 }: {
   orderId: string;
   valor: number;
@@ -848,6 +953,12 @@ function PagamentoComPix({
   // Outra saída do mesmo aviso: volta ao carrinho com os itens (lote 210).
   onVoltarAoCarrinho?: () => void;
   onRelerPagamentoPix?: RelerPagamentoPix;
+  sessaoRecusadaNaReleituraPix?: boolean;
+  // Sem sessão a releitura do pedido é recusada (e "Já paguei — verificar"
+  // nem aparece): a tela pede para entrar de novo. Só aparência e destino do
+  // botão — o Pix, a cobrança e a verificação do CheckoutView não mudam.
+  sessaoAtiva?: boolean;
+  onEntrarDeNovo?: () => void;
   // Terceiro parâmetro opcional — ver `SinalDeErroPagamento`.
   onErro: (
     msg: string,
@@ -954,6 +1065,14 @@ function PagamentoComPix({
   // porque sem cópia automática o cliente ainda precisa conseguir pagar.
   const [pixCopiado, setPixCopiado] = useState(false);
   const [pixFalhouCopia, setPixFalhouCopia] = useState(false);
+  // Cada falha de cópia leva o foco ao campo do código (que se seleciona ao
+  // receber foco). Contador, e não o booleano acima: a segunda falha seguida
+  // não muda o booleano e o foco não voltaria ao campo.
+  const [falhasDeCopia, setFalhasDeCopia] = useState(0);
+  const campoPixRef = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (falhasDeCopia > 0) campoPixRef.current?.focus();
+  }, [falhasDeCopia]);
   // Um timer só por vez: dois toques seguidos em "Copiar" deixavam o timer do
   // PRIMEIRO apagar o "Copiado!" do segundo antes dos 2s, e o timer
   // sobrevivia à desmontagem da tela.
@@ -992,6 +1111,7 @@ function PagamentoComPix({
       timerCopiadoRef.current = null;
       setPixCopiado(false);
       setPixFalhouCopia(true);
+      setFalhasDeCopia((n) => n + 1);
       return;
     }
     setPixFalhouCopia(false);
@@ -1037,9 +1157,10 @@ function PagamentoComPix({
   }
 
   // Mesmo primeiro filho nos dois retornos: a região sobrevive à chegada do Pix.
+  // Sem sessão o anúncio não convida a pagar: quem fala é o aviso abaixo.
   const anuncioPix = (
     <p aria-live="polite" className="sr-only">
-      {pix?.qrCode && "Pix pronto. Copie o código para pagar."}
+      {pix?.qrCode && sessaoAtiva && "Pix pronto. Copie o código para pagar."}
     </p>
   );
   if (pix) {
@@ -1088,6 +1209,34 @@ function PagamentoComPix({
             )}
           </header>
 
+          {/* Sessão vencida com o QR na tela (caça 29/11/2026): sem a conta,
+            a confirmação não chega a esta tela e "Já paguei — verificar" some
+            — a cliente ficava só com o QR, sem saber se pagou, e podia pagar
+            de novo. Mesmo aviso e mesmo jeito da tela do cartão (foco no
+            título, "Entrar de novo" pelo mesmo caminho). O QR e o código
+            seguem: são a MESMA cobrança, nenhuma nova nasce aqui. Antes do
+            código, para ser lido primeiro. */}
+          {!sessaoAtiva && (
+            <div className="lg:col-start-1">
+              <PainelDoCartao
+                tom="alerta"
+                focarNoTitulo
+                titulo={AVISO_PIX_SEM_SESSAO}
+              >
+                {onEntrarDeNovo && (
+                  <BotaoDoCartao variante="primario" onClick={onEntrarDeNovo}>
+                    Entrar de novo
+                  </BotaoDoCartao>
+                )}
+                {onVerMeusPedidos && (
+                  <BotaoDoCartao onClick={onVerMeusPedidos}>
+                    Ver meus pedidos
+                  </BotaoDoCartao>
+                )}
+              </PainelDoCartao>
+            </div>
+          )}
+
           {/* Prazo. Só o horário INFORMADO, sem contagem regressiva: a
             resposta não traz a hora do servidor, e um aparelho atrasado
             inventaria minutos de validade (ver o efeito do relógio acima).
@@ -1101,7 +1250,7 @@ function PagamentoComPix({
                 <span>
                   Prazo informado: até{" "}
                   <strong className="tabular-nums">
-                    {formatarHora(expiraEmMs)}
+                    {formatarPrazo(expiraEmMs, agora)}
                   </strong>
                   . Confira a validade no app do seu banco.
                 </span>
@@ -1140,11 +1289,13 @@ function PagamentoComPix({
                     O horário previsto para pagar já passou.
                   </p>
                   <p>
-                    O prazo informado era até {formatarHora(expiraEmMs)}, e pelo
-                    relógio deste aparelho esse horário já passou. Se você já
-                    pagou, continue nesta tela: a confirmação aparece aqui. Se
-                    ainda não pagou, o banco pode recusar este código — nesse
-                    caso, faça um pedido novo.
+                    O prazo informado era até {formatarPrazo(expiraEmMs, agora)}
+                    , e pelo relógio deste aparelho esse horário já passou.
+                    {/* Sem sessão a confirmação NÃO chega a esta tela, e nada
+                      de convite a pedido novo: o aviso da sessão manda entrar
+                      e conferir antes. */}
+                    {sessaoAtiva &&
+                      " Se você já pagou, continue nesta tela: a confirmação aparece aqui. Se ainda não pagou, o banco pode recusar este código — nesse caso, faça um pedido novo."}
                   </p>
                 </div>
               </div>
@@ -1197,24 +1348,28 @@ function PagamentoComPix({
                 e o leitor de tela precisa que a região JÁ EXISTA para
                 anunciar o texto que aparece nela; inseri-la depois do fato
                 silenciava exatamente o caso que precisa de aviso. */}
+              {/* Só a frase mora na região de anúncio: com o campo dentro
+                dela, o leitor de tela lia também os ~150 caracteres do
+                código. O campo fica logo abaixo e recebe o foco na falha. */}
               <div role="status" aria-live="polite" className="space-y-1.5">
                 {pixFalhouCopia && (
-                  <>
-                    <p className="text-center text-sm text-zinc-600">
-                      Não consegui copiar sozinho. Toque no código abaixo,
-                      segure e copie.
-                    </p>
-                    <textarea
-                      readOnly
-                      aria-label="Código Pix para copiar manualmente"
-                      value={pix.qrCode ?? ""}
-                      onFocus={(e) => e.currentTarget.select()}
-                      rows={4}
-                      className="w-full resize-none rounded-xl border border-zinc-200 bg-zinc-50 p-2 font-mono text-sm text-zinc-900"
-                    />
-                  </>
+                  <p className="text-center text-sm text-zinc-600">
+                    Não consegui copiar sozinho. Selecione o código abaixo e
+                    copie.
+                  </p>
                 )}
               </div>
+              {pixFalhouCopia && (
+                <textarea
+                  ref={campoPixRef}
+                  readOnly
+                  aria-label="Código Pix para copiar manualmente"
+                  value={pix.qrCode ?? ""}
+                  onFocus={(e) => e.currentTarget.select()}
+                  rows={4}
+                  className="w-full resize-none rounded-xl border border-zinc-200 bg-zinc-50 p-2 font-mono text-sm text-zinc-900"
+                />
+              )}
             </div>
           )}
 
@@ -1252,7 +1407,8 @@ function PagamentoComPix({
             <li>Abra o app do seu banco e escolha pagar com Pix.</li>
             <li>Cole o código copia e cola ou escaneie o QR code.</li>
             <li>
-              Confira o valor e confirme. A confirmação aparece nesta tela.
+              Confira o valor e confirme.
+              {sessaoAtiva && " A confirmação aparece nesta tela."}
             </li>
           </ol>
 
@@ -1263,6 +1419,7 @@ function PagamentoComPix({
               tentativaId={tentativaId}
               criarPagamento={criarPagamento}
               relerPagamento={onRelerPagamentoPix}
+              sessaoRecusadaNaReleitura={sessaoRecusadaNaReleituraPix}
             />
           )}
 

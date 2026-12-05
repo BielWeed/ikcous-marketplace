@@ -320,7 +320,9 @@ describe("AdminProductFormView — apagar quantidade não esgota uma variação"
       "Informe o estoque da variação: digite 0 ou mais.",
     );
     expect(document.getElementById("variant-stock")).not.toBeNull();
+    // A quantidade apagada conta como alteração: o Cancelar pergunta antes.
     await clicar("Cancelar");
+    await clicar("Descartar");
     await editar();
     expect(
       (document.getElementById("variant-stock") as HTMLInputElement).value,

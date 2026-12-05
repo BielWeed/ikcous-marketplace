@@ -33,6 +33,10 @@ import { taxaDeResposta } from "@/lib/taxa-de-resposta";
 import { classeDoTexto } from "@/lib/tons-de-estado";
 import { cn } from "@/lib/utils";
 import type { View } from "@/types";
+import {
+  lerGeracaoDosCachesDeAdmin,
+  registrarLimpadorDeCachesDeAdmin,
+} from "@/utils/admin-cache-generation";
 import { aoChegarPorAviso } from "@/utils/chegada-por-aviso";
 import {
   AlertCircle,
@@ -67,6 +71,10 @@ let cachedQAStats: {
   pending: number;
   answered: number;
 } | null = null;
+
+registrarLimpadorDeCachesDeAdmin(() => {
+  cachedQAStats = null;
+});
 
 // Scroll cache is managed by useScrollRestoration hook centrally
 
@@ -165,10 +173,16 @@ export const AdminQAView = memo(function AdminQAView({
   // --- 3. CALLBACKS ---
   const fetchStats = useCallback(async () => {
     const rodada = ++rodadaStatsRef.current;
+    const geracaoAdmin = lerGeracaoDosCachesDeAdmin();
     leiturasEmVooRef.current += 1;
     try {
       const stats = await getQAStats();
-      if (rodada !== rodadaStatsRef.current) return;
+      if (
+        rodada !== rodadaStatsRef.current ||
+        geracaoAdmin !== lerGeracaoDosCachesDeAdmin()
+      ) {
+        return;
+      }
       if (stats.status === "error") {
         console.error("Error fetching QA stats:", stats.error);
         // Mantém os últimos números bons no cache, mas marca a tela:
@@ -182,7 +196,12 @@ export const AdminQAView = memo(function AdminQAView({
       setAnsweredCount(stats.answered);
       setStatsUnavailable(false);
     } catch (error) {
-      if (rodada !== rodadaStatsRef.current) return;
+      if (
+        rodada !== rodadaStatsRef.current ||
+        geracaoAdmin !== lerGeracaoDosCachesDeAdmin()
+      ) {
+        return;
+      }
       console.error("Error fetching QA stats:", error);
       setStatsUnavailable(true);
     } finally {
@@ -212,10 +231,16 @@ export const AdminQAView = memo(function AdminQAView({
   const loadQuestions = useCallback(
     (pageToFetch: number, silent = false) => {
       const rodada = ++rodadaListaRef.current;
+      const geracaoAdmin = lerGeracaoDosCachesDeAdmin();
       leiturasEmVooRef.current += 1;
       return getAllQuestions(pageToFetch, pageSize, filter, searchQuery, silent)
         .then((result) => {
-          if (rodada !== rodadaListaRef.current) return;
+          if (
+            rodada !== rodadaListaRef.current ||
+            geracaoAdmin !== lerGeracaoDosCachesDeAdmin()
+          ) {
+            return;
+          }
           if (result && !result.falhou) {
             setConsultaDaLista(consultaDaTela);
             setTotalQuestions(result.total);
@@ -227,7 +252,12 @@ export const AdminQAView = memo(function AdminQAView({
           firstLoadRef.current = false;
         })
         .catch(() => {
-          if (rodada === rodadaListaRef.current) firstLoadRef.current = false;
+          if (
+            rodada === rodadaListaRef.current &&
+            geracaoAdmin === lerGeracaoDosCachesDeAdmin()
+          ) {
+            firstLoadRef.current = false;
+          }
         })
         .finally(() => {
           leiturasEmVooRef.current -= 1;
@@ -287,6 +317,7 @@ export const AdminQAView = memo(function AdminQAView({
   // Pergunta cuja mudança em outro aparelho já foi avisada: o segundo toque em
   // "Publicar resposta" publica de propósito.
   const mudancaAvisadaRef = useRef<string | null>(null);
+  const enviosEmVooRef = useRef<Set<string>>(new Set());
 
   // Sincronizar preenchimento com selectedQuestion e resetar ao fechar
   useEffect(() => {
@@ -324,6 +355,11 @@ export const AdminQAView = memo(function AdminQAView({
     }
   }, [questions]);
 
+  const onSetDirtyRef = useRef(onSetDirty);
+  useLayoutEffect(() => {
+    onSetDirtyRef.current = onSetDirty;
+  }, [onSetDirty]);
+
   // Fechar a folha nunca deixa alteração pendente. Efeito à parte para não
   // refazer o preenchimento acima se `onSetDirty` mudar de identidade. Sem
   // isto, resposta publicada apagada e descartada deixava o sinal sujo:
@@ -336,6 +372,14 @@ export const AdminQAView = memo(function AdminQAView({
   useEffect(() => {
     onSetDirty?.(answer.trim() !== initialAnswerRef.current.trim());
   }, [answer, onSetDirty]);
+
+  // Limpa dirty somente no unmount real (mesma fase `useEffect` do sync, com
+  // deps vazias para troca de referência do callback nunca disparar `false`).
+  useEffect(() => {
+    return () => {
+      onSetDirtyRef.current?.(false);
+    };
+  }, []);
 
   // Reset modal and overlay states when view becomes inactive to avoid focus traps and scroll lock
   useEffect(() => {
@@ -406,6 +450,9 @@ export const AdminQAView = memo(function AdminQAView({
   );
 
   const handleSendAnswer = async () => {
+    if (selectedQuestion && enviosEmVooRef.current.has(selectedQuestion.id)) {
+      return;
+    }
     if (isOffline) {
       toast.error("Você está offline", {
         description:
@@ -441,12 +488,14 @@ export const AdminQAView = memo(function AdminQAView({
       }
     }
 
+    const questionId = selectedQuestion.id;
+    enviosEmVooRef.current.add(questionId);
     setIsSubmitting(true);
     try {
       let erroDoEnvio: unknown;
       const success = await addAnswer(
         {
-          questionId: selectedQuestion.id,
+          questionId,
           answer: cleanAnswer,
         },
         {
@@ -486,6 +535,7 @@ export const AdminQAView = memo(function AdminQAView({
       console.error("Error answering:", error);
       toast.error("Erro ao processar resposta");
     } finally {
+      enviosEmVooRef.current.delete(questionId);
       setIsSubmitting(false);
     }
   };
@@ -496,14 +546,19 @@ export const AdminQAView = memo(function AdminQAView({
   // andamento): é o que o Voltar do aparelho precisa saber para devolver a
   // entrada de histórico que consumiu.
   const handleCloseDialog = useCallback(() => {
-    if (isSubmitting) return false;
+    if (
+      isSubmitting ||
+      (selectedQuestion && enviosEmVooRef.current.has(selectedQuestion.id))
+    ) {
+      return false;
+    }
     const isDirty = answer.trim() !== initialAnswerRef.current.trim();
     if (isDirty) {
       setConfirmandoDescarte(true);
       return false;
     }
     setSelectedQuestion(null);
-  }, [answer, isSubmitting]);
+  }, [answer, isSubmitting, selectedQuestion]);
 
   // Com texto digitado o roteador tem o aviso dele de "alterações não salvas"
   // no Voltar do aparelho. Ele não pode abrir POR CIMA da pergunta de descarte

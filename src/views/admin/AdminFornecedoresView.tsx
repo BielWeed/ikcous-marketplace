@@ -253,21 +253,37 @@ export const AdminFornecedoresView = memo(function AdminFornecedoresView({
 
         {carregando && semLista && <EsqueletoDaLista linhas={4} />}
 
-        {!carregando && semLista && erro && (
-          <div
-            role="alert"
-            className="space-y-3 rounded-2xl border border-red-500/40 bg-red-500/10 p-4"
-          >
-            <p className="text-sm font-semibold text-red-200">{erro}</p>
-            <button
-              type="button"
-              onClick={recarregar}
-              className={`${PERIGO} w-full`}
+        {!carregando &&
+          erro &&
+          (semLista ? (
+            <div
+              role="alert"
+              className="space-y-3 rounded-2xl border border-red-500/40 bg-red-500/10 p-4"
             >
-              <RefreshCw aria-hidden="true" className="size-4" /> Tentar de novo
-            </button>
-          </div>
-        )}
+              <p className="text-sm font-semibold text-red-200">{erro}</p>
+              <button
+                type="button"
+                onClick={recarregar}
+                className={`${PERIGO} w-full`}
+              >
+                <RefreshCw aria-hidden="true" className="size-4" /> Tentar de
+                novo
+              </button>
+            </div>
+          ) : (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4"
+            >
+              <p className="min-w-0 flex-1 text-sm font-semibold text-amber-300">
+                {erro}
+              </p>
+              <button type="button" onClick={recarregar} className={SECUNDARIO}>
+                <RefreshCw aria-hidden="true" className="size-4" /> Tentar de
+                novo
+              </button>
+            </div>
+          ))}
 
         {!semLista && fornecedores.length === 0 && (
           <EstadoVazio
@@ -380,7 +396,7 @@ export const AdminFornecedoresView = memo(function AdminFornecedoresView({
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter className="mt-4 gap-2">
-            <AlertDialogCancel className={SECUNDARIO}>
+            <AlertDialogCancel className={`${SECUNDARIO} border-solid`}>
               Cancelar
             </AlertDialogCancel>
             <AlertDialogAction onClick={confirmarExclusao} className={PERIGO}>

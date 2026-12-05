@@ -14,10 +14,10 @@
  * Paleta aprovada pelo dono (mockup FigCraft), canais HSL:
  *   Claro        fundo #F2F2F5 · cartão #FFFFFF · elevado #E9E9EE · barra #FFFFFF
  *                borda #D6D6DE · borda forte #B9B9C4 · texto #121217 · suave #5B5B68
- *                destaque #8A5A00  (texto 18,7:1 e suave 6,7:1 sobre o cartão)
+ *                destaque #855600  (texto 18,7:1 e suave 6,7:1 sobre o cartão)
  *   Confortável  fundo #24211C · cartão #2F2B25 · elevado #3A352E · barra #332F28
- *                borda #463F36 · borda forte #5C5348 · texto #EADFC8 · suave #B3A68F
- *                destaque #D9A441  (texto 10,6:1 e suave 5,9:1 sobre o cartão)
+ *                borda #463F36 · borda forte #5C5348 · texto #EADFC8 · suave #B9AD98
+ *                destaque #D9A441  (texto 10,6:1 e suave 6,4:1 sobre o cartão)
  */
 
 /* Escuro não usa data-admin-tema: define só o cinza de apoio, sem mudar fundos.
@@ -40,9 +40,9 @@ html.admin-mode[data-admin-tema="claro"] {
   --admin-text: 240 12.2% 8%;
   --admin-text-2: 240 8.7% 24.9%;
   --admin-text-soft: 240 6.7% 38.2%;
-  --admin-gold: 39.1 100% 27.1%;
+  --admin-gold: 39.1 100% 26%;
   --admin-gold-fill: 47 95% 50%;
-  --admin-accent: 161 94% 30%;
+  --admin-accent: 161 94% 22%;
   --admin-pill: 0 0% 100%;
 
   /* Cores soltas dos CSS do painel (ajustes, produtos, balcão, métricas): cada
@@ -74,17 +74,13 @@ html.admin-mode[data-admin-tema="claro"] {
   --lit-t-ffb077: #9a3412;
   --lit-t-ffb0b0: #9f1239;
   --lit-b-25171a: #fff1f2;
-  --lit-b-292931: #e9e9ee;
   --lit-b-303038: #c9c9d3;
   --lit-b-363640: #c9c9d3;
-  --lit-b-3f3f46: #c9c9d3;
-  --lit-b-454550: #d6d6de;
   --lit-b-52525b: #9a9aa8;
   --lit-b-555560: #9a9aa8;
   --lit-b-71717a: #9a9aa8;
   --lit-b-795055: #fda4af;
   --lit-b-a1a1ad: #ffffff;
-  --lit-b-b6b6c2: #b9b9c4;
   --lit-b-d4d4dc: #121217;
   --lit-b-ffffff05: #1212170a;
   --lit-b-ffffff0a: #12121712;
@@ -102,7 +98,7 @@ html.admin-mode[data-admin-tema="confortavel"] {
   --admin-border-strong: 33 12.2% 32.2%;
   --admin-text: 40.6 44.7% 85.1%;
   --admin-text-2: 40 26.8% 75.9%;
-  --admin-text-soft: 38.3 19.1% 63.1%;
+  --admin-text-soft: 38.3 19.1% 66%;
   --admin-gold: 39.1 66.7% 55.3%;
   --admin-gold-fill: 39.1 66.7% 55.3%;
   --admin-pill: 40.6 44.7% 85.1%;
@@ -117,16 +113,12 @@ html.admin-mode[data-admin-tema="confortavel"] {
   --lit-t-f4f4f5: #eadfc8;
   --lit-t-f5f5f7: #eadfc8;
   --lit-t-fafafa: #eadfc8;
-  --lit-b-292931: #38332c;
   --lit-b-303038: #4a443a;
   --lit-b-363640: #4a443a;
-  --lit-b-3f3f46: #4a443a;
-  --lit-b-454550: #4a443a;
   --lit-b-52525b: #6b6254;
   --lit-b-555560: #6b6254;
   --lit-b-71717a: #6b6254;
   --lit-b-a1a1ad: #b3a68f;
-  --lit-b-b6b6c2: #b3a68f;
   --lit-b-d4d4dc: #eadfc8;
 }
 
@@ -135,6 +127,15 @@ html.admin-mode[data-admin-tema="confortavel"] {
 :where(html.admin-mode[data-admin-tema="confortavel"])
   .text-red-400:where(:not([data-tema-fixo], [data-tema-fixo] *)) {
   color: #fca5a5;
+}
+
+/* Destaque sólido no Claro: --admin-accent escurecido para AA sobre branco
+   pede texto branco em vez de text-zinc-950. */
+html.admin-mode[data-admin-tema="claro"]
+  .bg-admin-accent.text-zinc-950:where(
+    :not([data-tema-fixo], [data-tema-fixo] *)
+  ) {
+  color: #ffffff;
 }
 
 /* Componentes compartilhados (botão, diálogo, seletor, aviso do sonner) leem os

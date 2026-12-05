@@ -1,4 +1,5 @@
 import { LocalBufferedInput } from "@/components/admin/LocalBufferedInput";
+import { RascunhosBufferizados } from "@/components/admin/rascunhos-bufferizados";
 import { type EnderecoDoCep, useBuscaCep } from "@/hooks/useBuscaCep";
 import {
   type EnderecoGravado,
@@ -33,7 +34,7 @@ import {
 export type ValoresDoEndereco = EnderecoGravado;
 
 export interface MudancaDoEndereco {
-  /** As 4 colunas prontas para gravar; `null` enquanto faltar algo. */
+  /** As 4 colunas prontas para gravar; `null` se incompleto ou se foi limpo. */
   readonly valores: ValoresDoEndereco | null;
   /** Por que ainda não dá para gravar (texto da lojista); `null` = pode. */
   readonly motivo: string | null;
@@ -48,7 +49,9 @@ interface EnderecoDaLojaProps {
   readonly storeCity: string | null | undefined;
   readonly storeState: string | null | undefined;
   readonly onMudou: (mudanca: MudancaDoEndereco) => void;
+  readonly onRascunhoMudou?: (pendente: boolean) => void;
   readonly disabled?: boolean;
+  readonly remocaoBloqueada?: boolean;
 }
 
 const CAMPO =
@@ -109,6 +112,9 @@ function lerSalvo(
   storeCity: string | null | undefined,
   storeState: string | null | undefined,
 ): Salvo {
+  // Endereço retirado explicitamente. O CEP que sobrou é do frete,
+  // não um campo preenchido no endereço público.
+  if (storeAddress === "") return { partes: PARTES_VAZIAS, textoAntigo: null };
   const lido = lerEnderecoConferido(storeAddress, originCep);
   if (lido) return { partes: lido, textoAntigo: null };
   const texto = (storeAddress ?? "").trim();
@@ -131,13 +137,34 @@ export const EnderecoDaLoja = memo(function EnderecoDaLoja({
   storeCity,
   storeState,
   onMudou,
+  onRascunhoMudou,
   disabled = false,
+  remocaoBloqueada = false,
 }: EnderecoDaLojaProps) {
+  const camposPendentesRef = useRef(new Set<string>());
+  const [temRascunhoPendente, setTemRascunhoPendente] = useState(false);
+  const informarRascunho = useCallback((campo: string, pendente: boolean) => {
+    const campos = camposPendentesRef.current;
+    if (pendente) campos.add(campo);
+    else campos.delete(campo);
+    setTemRascunhoPendente(campos.size > 0);
+  }, []);
+  const onRascunhoMudouRef = useRef(onRascunhoMudou);
+  useLayoutEffect(() => {
+    onRascunhoMudouRef.current = onRascunhoMudou;
+  });
+  useEffect(() => {
+    onRascunhoMudouRef.current?.(temRascunhoPendente);
+  }, [temRascunhoPendente]);
+  useEffect(() => () => onRascunhoMudouRef.current?.(false), []);
   const salvo = useMemo(
     () => lerSalvo(originCep, storeAddress, storeCity, storeState),
     [originCep, storeAddress, storeCity, storeState],
   );
   const [partes, setPartes] = useState<PartesDoEndereco>(salvo.partes);
+  const [textoAntigoParaRetirar, setTextoAntigoParaRetirar] = useState<
+    string | null
+  >(null);
 
   // Dado que chega do banco (hidratação, outro ator, o próprio save) só
   // substitui a tela se a lojista NÃO tinha mexido desde o salvo anterior.
@@ -266,7 +293,13 @@ export const EnderecoDaLoja = memo(function EnderecoDaLoja({
   // são os do CEP de antes — não vale gravar até a busca responder. (Só a
   // busca que REFAZ o endereço: conferir/completar não trocam o que está salvo.)
   const refazendoPeloCep = buscando && modoDoResultado === "preencher";
-  const alterado = !mesmasPartes(partes, salvo.partes);
+  const vazio = Object.values(partes).every((valor) => valor.trim() === "");
+  // Um endereço legado pode existir mesmo com todos os campos já vazios.
+  const retirandoTextoAntigo =
+    vazio &&
+    salvo.textoAntigo !== null &&
+    salvo.textoAntigo === textoAntigoParaRetirar;
+  const alterado = retirandoTextoAntigo || !mesmasPartes(partes, salvo.partes);
   // CEP trocado cuja busca NÃO confirmou o endereço novo, com o endereço ainda
   // igual ao de antes dele: gravar levaria o CEP novo junto da rua do CEP
   // velho. Mexer em qualquer campo do endereço desfaz a trava (ela afirma que
@@ -283,18 +316,19 @@ export const EnderecoDaLoja = memo(function EnderecoDaLoja({
     enderecoDeAntesDoCep !== null &&
     mesmasPartes(partes, enderecoDeAntesDoCep);
   const buscaFalhou = buscaSemEndereco && resultado?.tipo !== "naoEncontrado";
-  const motivo =
-    motivoDoEnderecoIncompleto(partes) ??
-    (refazendoPeloCep
-      ? "aguarde a busca do CEP terminar."
-      : buscaFalhou
-        ? "não conseguimos buscar o CEP novo. Tente de novo ou preencha rua e cidade."
-        : buscaSemEndereco
-          ? "esse CEP não foi encontrado. Confira os números do CEP ou corrija o endereço aqui embaixo."
-          : null);
+  const motivo = vazio
+    ? null
+    : (motivoDoEnderecoIncompleto(partes) ??
+      (refazendoPeloCep
+        ? "aguarde a busca do CEP terminar."
+        : buscaFalhou
+          ? "não conseguimos buscar o CEP novo. Tente de novo ou preencha rua e cidade."
+          : buscaSemEndereco
+            ? "esse CEP não foi encontrado. Confira os números do CEP ou corrija o endereço aqui embaixo."
+            : null));
   const valores = useMemo(
-    () => (motivo ? null : montarEnderecoDaLoja(partes)),
-    [motivo, partes],
+    () => (vazio || motivo ? null : montarEnderecoDaLoja(partes)),
+    [vazio, motivo, partes],
   );
 
   // Quem chama pode passar uma função nova a cada render; ela fica numa ref
@@ -306,6 +340,11 @@ export const EnderecoDaLoja = memo(function EnderecoDaLoja({
   useEffect(() => {
     onMudouRef.current({ valores, motivo, alterado });
   }, [valores, motivo, alterado]);
+  useEffect(
+    () => () =>
+      onMudouRef.current({ valores: null, motivo: null, alterado: false }),
+    [],
+  );
 
   const aviso =
     cidadeDoCep && cidadeDoCep.cep === digitosDoCep(partes.cep)
@@ -317,194 +356,233 @@ export const EnderecoDaLoja = memo(function EnderecoDaLoja({
         )
       : null;
 
+  // Sem rua, cidade etc. antes da busca não há "o que foi mantido": a frase
+  // passa a dizer que ela mesma pode preencher (os campos estão sempre na tela).
+  // Antes de trocar o CEP, "antes" é o endereço salvo.
+  const antesDaBusca = enderecoDeAntesDoCep ?? salvo.partes;
+  const naoHaviaEndereco = [
+    antesDaBusca.rua,
+    antesDaBusca.numero,
+    antesDaBusca.complemento,
+    antesDaBusca.bairro,
+    antesDaBusca.cidade,
+    antesDaBusca.uf,
+  ].every((parte) => parte.trim() === "");
+
   const mensagemDaBusca =
     modoDoResultado === "conferir" || !resultado
       ? null
       : resultado.tipo === "naoEncontrado"
-        ? "CEP não encontrado. Confira os números; o que estava preenchido foi mantido."
+        ? naoHaviaEndereco
+          ? "CEP não encontrado. Se o CEP está certo, preencha rua e cidade abaixo."
+          : "CEP não encontrado. Confira os números; o que estava preenchido foi mantido."
         : resultado.tipo === "achou"
           ? null
           : "Não foi possível buscar o CEP agora. Preencha o endereço à mão.";
 
   return (
-    <div className="space-y-4">
-      {salvo.textoAntigo && (
-        <div className="rounded-xl border border-amber-400/30 bg-amber-400/5 p-3.5 text-sm text-zinc-200">
-          <p className="text-xs text-zinc-400">Endereço salvo até agora</p>
-          <p className="mt-1 break-words">{salvo.textoAntigo}</p>
-          <p className="mt-2 text-amber-300">
-            Confirme pelo CEP: digite o CEP e o número abaixo para guardar o
-            endereço no formato novo.
-          </p>
-        </div>
-      )}
-
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <div className="sm:col-span-1">
-          <label htmlFor="endereco-cep" className={ROTULO}>
-            CEP da loja
-          </label>
-          <div className="mt-2">
-            <LocalBufferedInput
-              id="endereco-cep"
-              value={partes.cep}
-              onFlush={mudarCep}
-              disabled={disabled}
-              inputMode="numeric"
-              autoComplete="postal-code"
-              placeholder="00000-000"
-              className={CAMPO}
-            />
-          </div>
-          {buscando && (
-            <p
-              role="status"
-              className="mt-1.5 flex items-center gap-1.5 text-xs text-zinc-400"
-            >
-              <Loader2 className="size-3.5 animate-spin" />
-              Buscando o CEP…
+    <RascunhosBufferizados.Provider value={informarRascunho}>
+      <div className="space-y-4">
+        {salvo.textoAntigo && (
+          <div className="rounded-xl border border-amber-400/30 bg-amber-400/5 p-3.5 text-sm text-zinc-200">
+            <p className="text-xs text-zinc-400">Endereço salvo até agora</p>
+            <p className="mt-1 break-words">{salvo.textoAntigo}</p>
+            <p className="mt-2 text-amber-300">
+              Confirme pelo CEP: digite o CEP e o número abaixo para guardar o
+              endereço no formato novo.
             </p>
-          )}
+            {!retirandoTextoAntigo && (
+              <button
+                type="button"
+                disabled={disabled}
+                className="mt-2 min-h-11 text-sm font-semibold underline disabled:opacity-50"
+                onClick={() => {
+                  limpar();
+                  setTextoAntigoParaRetirar(salvo.textoAntigo);
+                  setPartes(PARTES_VAZIAS);
+                }}
+              >
+                Retirar endereço público
+              </button>
+            )}
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <div className="sm:col-span-1">
+            <label htmlFor="endereco-cep" className={ROTULO}>
+              CEP da loja
+            </label>
+            <div className="mt-2">
+              <LocalBufferedInput
+                id="endereco-cep"
+                value={partes.cep}
+                onFlush={mudarCep}
+                disabled={disabled}
+                inputMode="numeric"
+                autoComplete="postal-code"
+                placeholder="00000-000"
+                className={CAMPO}
+              />
+            </div>
+            {buscando && (
+              <p
+                role="status"
+                className="mt-1.5 flex items-center gap-1.5 text-xs text-zinc-400"
+              >
+                <Loader2 className="size-3.5 animate-spin" />
+                Buscando o CEP…
+              </p>
+            )}
+          </div>
         </div>
+
+        {mensagemDaBusca && (
+          <p role="status" className="text-sm text-amber-300">
+            {mensagemDaBusca}
+            {buscaFalhou && (
+              <button
+                type="button"
+                onClick={() =>
+                  iniciarBusca("preencher", digitosDoCep(partes.cep))
+                }
+                disabled={disabled}
+                className="ml-2 font-semibold underline underline-offset-2 disabled:opacity-50"
+              >
+                Tentar de novo
+              </button>
+            )}
+          </p>
+        )}
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <div className="sm:col-span-2">
+            <label htmlFor="endereco-rua" className={ROTULO}>
+              Rua
+            </label>
+            <div className="mt-2">
+              <LocalBufferedInput
+                id="endereco-rua"
+                value={partes.rua}
+                onFlush={mudar("rua")}
+                maxLength={MAXIMO.rua}
+                disabled={disabled}
+                autoComplete="address-line1"
+                className={CAMPO}
+              />
+            </div>
+          </div>
+          <div>
+            <label htmlFor="endereco-numero" className={ROTULO}>
+              Número
+            </label>
+            <div className="mt-2">
+              <LocalBufferedInput
+                id="endereco-numero"
+                value={partes.numero}
+                onFlush={mudar("numero")}
+                maxLength={MAXIMO.numero}
+                disabled={disabled}
+                placeholder="Ex.: 1578"
+                className={CAMPO}
+              />
+            </div>
+          </div>
+          <div>
+            <label htmlFor="endereco-complemento" className={ROTULO}>
+              Complemento <span className="text-zinc-500">(opcional)</span>
+            </label>
+            <div className="mt-2">
+              <LocalBufferedInput
+                id="endereco-complemento"
+                value={partes.complemento}
+                onFlush={mudar("complemento")}
+                maxLength={MAXIMO.complemento}
+                disabled={disabled}
+                className={CAMPO}
+              />
+            </div>
+          </div>
+          <div className="sm:col-span-2">
+            <label htmlFor="endereco-bairro" className={ROTULO}>
+              Bairro
+            </label>
+            <div className="mt-2">
+              <LocalBufferedInput
+                id="endereco-bairro"
+                value={partes.bairro}
+                onFlush={mudar("bairro")}
+                maxLength={MAXIMO.bairro}
+                disabled={disabled}
+                className={CAMPO}
+              />
+            </div>
+          </div>
+          <div className="sm:col-span-2">
+            <label htmlFor="endereco-cidade" className={ROTULO}>
+              Cidade
+            </label>
+            <div className="mt-2">
+              <LocalBufferedInput
+                id="endereco-cidade"
+                value={partes.cidade}
+                onFlush={mudar("cidade")}
+                maxLength={MAXIMO.cidade}
+                disabled={disabled}
+                autoComplete="address-level2"
+                className={CAMPO}
+              />
+            </div>
+          </div>
+          <div>
+            <label htmlFor="endereco-uf" className={ROTULO}>
+              UF
+            </label>
+            <div className="mt-2">
+              <LocalBufferedInput
+                id="endereco-uf"
+                value={partes.uf}
+                onFlush={mudar("uf")}
+                disabled={disabled}
+                autoComplete="address-level1"
+                maxLength={2}
+                placeholder="SP"
+                className={CAMPO}
+              />
+            </div>
+          </div>
+        </div>
+
+        {aviso && (
+          <p
+            role="status"
+            className="flex items-start gap-2 rounded-xl border border-amber-400/30 bg-amber-400/5 p-3.5 text-sm text-amber-200"
+          >
+            <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-300" />
+            <span>{aviso}</span>
+          </p>
+        )}
+
+        {vazio && alterado && (
+          <p role="status" className="text-sm text-zinc-300">
+            {remocaoBloqueada
+              ? "Sua loja oferece retirada, e a retirada precisa deste endereço. Para tirar o endereço da vitrine, desligue a retirada em Ajustes → Entrega e frete."
+              : "Ao salvar, o endereço sai da vitrine. O CEP do frete não muda."}
+          </p>
+        )}
+
+        {motivo && (
+          <p role="status" className="text-sm text-zinc-300">
+            Para salvar o endereço: {motivo}
+          </p>
+        )}
+
+        <p className="text-xs leading-relaxed text-zinc-400">
+          Este é também o endereço de onde saem as entregas. Se você usa o
+          Melhor Envio, as etiquetas saem com o endereço da sua conta Melhor
+          Envio — confira se é este mesmo.
+        </p>
       </div>
-
-      {mensagemDaBusca && (
-        <p role="status" className="text-sm text-amber-300">
-          {mensagemDaBusca}
-          {buscaFalhou && (
-            <button
-              type="button"
-              onClick={() =>
-                iniciarBusca("preencher", digitosDoCep(partes.cep))
-              }
-              disabled={disabled}
-              className="ml-2 font-semibold underline underline-offset-2 disabled:opacity-50"
-            >
-              Tentar de novo
-            </button>
-          )}
-        </p>
-      )}
-
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <div className="sm:col-span-2">
-          <label htmlFor="endereco-rua" className={ROTULO}>
-            Rua
-          </label>
-          <div className="mt-2">
-            <LocalBufferedInput
-              id="endereco-rua"
-              value={partes.rua}
-              onFlush={mudar("rua")}
-              maxLength={MAXIMO.rua}
-              disabled={disabled}
-              autoComplete="address-line1"
-              className={CAMPO}
-            />
-          </div>
-        </div>
-        <div>
-          <label htmlFor="endereco-numero" className={ROTULO}>
-            Número
-          </label>
-          <div className="mt-2">
-            <LocalBufferedInput
-              id="endereco-numero"
-              value={partes.numero}
-              onFlush={mudar("numero")}
-              maxLength={MAXIMO.numero}
-              disabled={disabled}
-              placeholder="Ex.: 1578"
-              className={CAMPO}
-            />
-          </div>
-        </div>
-        <div>
-          <label htmlFor="endereco-complemento" className={ROTULO}>
-            Complemento <span className="text-zinc-500">(opcional)</span>
-          </label>
-          <div className="mt-2">
-            <LocalBufferedInput
-              id="endereco-complemento"
-              value={partes.complemento}
-              onFlush={mudar("complemento")}
-              maxLength={MAXIMO.complemento}
-              disabled={disabled}
-              className={CAMPO}
-            />
-          </div>
-        </div>
-        <div className="sm:col-span-2">
-          <label htmlFor="endereco-bairro" className={ROTULO}>
-            Bairro
-          </label>
-          <div className="mt-2">
-            <LocalBufferedInput
-              id="endereco-bairro"
-              value={partes.bairro}
-              onFlush={mudar("bairro")}
-              maxLength={MAXIMO.bairro}
-              disabled={disabled}
-              className={CAMPO}
-            />
-          </div>
-        </div>
-        <div className="sm:col-span-2">
-          <label htmlFor="endereco-cidade" className={ROTULO}>
-            Cidade
-          </label>
-          <div className="mt-2">
-            <LocalBufferedInput
-              id="endereco-cidade"
-              value={partes.cidade}
-              onFlush={mudar("cidade")}
-              maxLength={MAXIMO.cidade}
-              disabled={disabled}
-              autoComplete="address-level2"
-              className={CAMPO}
-            />
-          </div>
-        </div>
-        <div>
-          <label htmlFor="endereco-uf" className={ROTULO}>
-            UF
-          </label>
-          <div className="mt-2">
-            <LocalBufferedInput
-              id="endereco-uf"
-              value={partes.uf}
-              onFlush={mudar("uf")}
-              disabled={disabled}
-              autoComplete="address-level1"
-              maxLength={2}
-              placeholder="SP"
-              className={CAMPO}
-            />
-          </div>
-        </div>
-      </div>
-
-      {aviso && (
-        <p
-          role="status"
-          className="flex items-start gap-2 rounded-xl border border-amber-400/30 bg-amber-400/5 p-3.5 text-sm text-amber-200"
-        >
-          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-300" />
-          <span>{aviso}</span>
-        </p>
-      )}
-
-      {motivo && (
-        <p role="status" className="text-sm text-zinc-300">
-          Para salvar o endereço: {motivo}
-        </p>
-      )}
-
-      <p className="text-xs leading-relaxed text-zinc-400">
-        Este é também o endereço de onde saem as entregas. Se você usa o Melhor
-        Envio, as etiquetas saem com o endereço da sua conta Melhor Envio —
-        confira se é este mesmo.
-      </p>
-    </div>
+    </RascunhosBufferizados.Provider>
   );
 });

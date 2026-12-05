@@ -23,22 +23,31 @@ on:
   issues:
     types: [opened]
 
+concurrency:
+  group: claude-draft-${{ github.event.issue.number || github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: false
+  queue: max
+
 jobs:
   claude-draft:
     if: >-
       contains(github.event.comment.body, '@claude-draft') ||
       contains(github.event.issue.body, '@claude-draft')
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
       pull-requests: write
       issues: write
       id-token: write
     steps:
-      - uses: actions/checkout@v7
+      # NÃO usar persist-credentials: false: no modo tag, a action
+      # claude-code-action roda git fetch no repo privado antes de chamar
+      # replaceCheckoutCredentials().
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 1
-      - uses: anthropics/claude-code-action@cc98b3ae241b0fcfb6a42a2690751afffecb4452 # v1
+      - uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c # v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # Papel fixo do rascunho (pt-BR, casa IKCOUS): dupla de criação,

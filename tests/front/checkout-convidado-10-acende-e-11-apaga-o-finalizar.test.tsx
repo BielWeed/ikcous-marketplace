@@ -42,6 +42,7 @@ const { estado, produto } = vi.hoisted(() => {
         whatsappNumber: "",
       } as Record<string, unknown>,
       offline: false,
+      pagamentoOnline: false,
     },
   };
 });
@@ -122,6 +123,11 @@ vi.mock("@/hooks/useOnlineStatus", () => ({
   useOnlineStatus: () => estado.offline,
 }));
 vi.mock("canvas-confetti", () => ({ default: vi.fn() }));
+// O pagamento pelo app: desligado salvo onde o caso o liga.
+vi.mock("@/lib/flags", async (original) => ({
+  ...(await original<typeof import("@/lib/flags")>()),
+  pagamentoOnlineLigado: () => estado.pagamentoOnline,
+}));
 vi.mock("sonner", () => ({ toast: { error: toastError, success: vi.fn() } }));
 
 // @ts-expect-error flag interna do React, sem tipo público — mesmo padrão
@@ -158,6 +164,7 @@ describe("CheckoutView (visitante) — o teto de 10 unidades apaga o Finalizar",
     estado.user = null;
     estado.enderecos = [];
     estado.offline = false;
+    estado.pagamentoOnline = false;
     estado.config = {
       shippingCoverage: "local",
       originCep: "38500-000",
@@ -246,11 +253,31 @@ describe("CheckoutView (visitante) — o teto de 10 unidades apaga o Finalizar",
   });
 
   it("loja que SÓ recebe pelo app, 11 unidades: um aviso só — o de entrar na conta; sem 'aceita até 10' (com 10 também não passaria)", async () => {
+    // Só pelo app = pagamento pelo app LIGADO e nenhuma forma na entrega
+    // (lote 746: sem o app ligado, o aviso de entrar na conta não aparece).
+    estado.pagamentoOnline = true;
     estado.config = { ...estado.config, formasPagamentoEntrega: [] };
     await montarEPreencher(11);
 
     const texto = document.body.textContent ?? "";
     expect(texto).toContain("o pagamento é feito pelo app");
     expect(texto).not.toContain("aceita até 10 unidades");
+  });
+
+  // Lote 746: a loja que ainda não tem como receber pedido (aqui, a entrega na
+  // cidade pendente, sem retirada e sem transportadora) trava o Finalizar
+  // POR SI SÓ — com 10 unidades, frete marcado, forma na entrega válida e
+  // formulário válido, o único motivo que sobra é a loja se preparando.
+  it("loja se preparando (entrega na cidade pendente), 10 unidades e formulário válido: o Finalizar apaga e a frase aparece no lugar das formas", async () => {
+    estado.config = { ...estado.config, entregaLocalLiberada: false };
+    await montarEPreencher(10);
+
+    const texto = document.body.textContent ?? "";
+    expect(texto).toContain(
+      "Esta loja ainda está se preparando para receber pedidos pelo site.",
+    );
+    expect(texto).not.toContain("Pix na Entrega");
+    expect(botaoFinalizar()).toBeDefined();
+    expect(botaoFinalizar()!.disabled).toBe(true);
   });
 });

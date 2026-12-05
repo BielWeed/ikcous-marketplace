@@ -5,10 +5,17 @@ import { nomeTemConteudoVisivel } from "@/lib/nome-visivel";
 import { cn, formatCurrency, normalizeText } from "@/lib/utils";
 import type { Product } from "@/types";
 import { Hand, Search, Sparkles, Tag, Trash2, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { FolhaInferior } from "./FolhaInferior";
 import { QUANTIDADE_PADRAO, type SecaoDaHome, tipoDaVitrine } from "./tipos";
+
+/**
+ * Espera além de `MS_DA_SAIDA` (220 ms) de `useArrastarParaFechar` antes de
+ * destravar `descartandoRef` após `pointerup`, garantindo que arrasto longo não
+ * reative `onFlush`/`onBlur` antes de `aoFechar` rodar.
+ */
+const ATRASO_DESTRAVE_POS_GESTO_MS = 260;
 
 /**
  * O painel de UMA vitrine: nome, quantidade e escolha dos produtos no mesmo
@@ -63,17 +70,39 @@ export function FolhaEditarVitrine({
   const maximo = secao.maxItems ?? QUANTIDADE_PADRAO;
   const { rotulo } = tipoDaVitrine(secao);
 
+  const produtosNormalizados = useMemo(
+    () =>
+      produtos.map((produto) => ({
+        produto,
+        nomeNorm: normalizeText(produto.name),
+        catNorm: normalizeText(produto.category),
+      })),
+    [produtos],
+  );
+
+  const posicaoPorId = useMemo(() => {
+    const mapa = new Map<string, number>();
+    idsEmExibicao.forEach((id, indice) => {
+      if (!mapa.has(id)) mapa.set(id, indice);
+    });
+    return mapa;
+  }, [idsEmExibicao]);
+
   // Escolhidos primeiro, na ordem em que aparecem na loja; depois o resto.
   // A busca ignora acento ("alianca" acha "Aliança"), como a busca da loja.
   const lista = useMemo(() => {
-    let candidatos = produtos;
+    let candidatos: readonly Product[];
     if (busca.trim()) {
       const q = normalizeText(busca);
-      candidatos = produtos.filter(
-        (p) =>
-          normalizeText(p.name).includes(q) ||
-          normalizeText(p.category).includes(q),
-      );
+      const filtrados: Product[] = [];
+      for (const item of produtosNormalizados) {
+        if (item.nomeNorm.includes(q) || item.catNorm.includes(q)) {
+          filtrados.push(item.produto);
+        }
+      }
+      candidatos = filtrados;
+    } else {
+      candidatos = produtos;
     }
     const porId = new Map(candidatos.map((p) => [p.id, p]));
     const escolhidos: Product[] = [];
@@ -81,9 +110,12 @@ export function FolhaEditarVitrine({
       const p = porId.get(id);
       if (p) escolhidos.push(p);
     }
-    const emExibicao = new Set(idsEmExibicao);
-    return [...escolhidos, ...candidatos.filter((p) => !emExibicao.has(p.id))];
-  }, [produtos, busca, idsEmExibicao]);
+    const restantes: Product[] = [];
+    for (const p of candidatos) {
+      if (!posicaoPorId.has(p.id)) restantes.push(p);
+    }
+    return [...escolhidos, ...restantes];
+  }, [produtos, produtosNormalizados, busca, idsEmExibicao, posicaoPorId]);
 
   const idDoCampoDeNome = `vitrine-title-${secao.id}`;
 
@@ -96,16 +128,103 @@ export function FolhaEditarVitrine({
   // (e avisar) uma segunda vez. Só o toque seguinte tenta de novo.
   const resultadoSemUso = useRef<boolean | null>(null);
   const [falhouNome, setFalhouNome] = useState(false);
+  const [tituloAnterior, setTituloAnterior] = useState(secao.title);
+  if (tituloAnterior !== secao.title) {
+    setTituloAnterior(secao.title);
+    setFalhouNome(false);
+  }
+  const tituloAnteriorRef = useRef(secao.title);
+  useEffect(() => {
+    if (tituloAnteriorRef.current === secao.title) return;
+    tituloAnteriorRef.current = secao.title;
+    nomePendente.current = null;
+    resultadoSemUso.current = null;
+  }, [secao.title]);
+
   // Muda quando o nome fica vazio: o campo volta a mostrar o nome gravado.
   const [chaveDoCampo, setChaveDoCampo] = useState(0);
   const [salvando, setSalvando] = useState(false);
   const aberta = useRef(true);
+  const emCenaRef = useRef(emCena);
+  const descartandoRef = useRef(!emCena);
+  const rascunhoIgnoradoRef = useRef<string | null>(null);
+  const timerDestraveRef = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    emCenaRef.current = emCena;
+    descartandoRef.current = !emCena;
+    if (!emCena && timerDestraveRef.current !== null) {
+      window.clearTimeout(timerDestraveRef.current);
+      timerDestraveRef.current = null;
+    }
+  }, [emCena]);
+  useEffect(() => {
+    if (!emCena) return;
+    const limparTimerDestrave = () => {
+      if (timerDestraveRef.current !== null) {
+        window.clearTimeout(timerDestraveRef.current);
+        timerDestraveRef.current = null;
+      }
+    };
+    const aoPressionar = (evento: Event) => {
+      const alvo = evento.target;
+      if (!(alvo instanceof Element)) return;
+      if (
+        alvo.closest(
+          '[data-folha-inferior] [aria-label="Fechar"], [data-folha-inferior] [data-testid="folha-alca"], [data-slot="sheet-overlay"]',
+        )
+      ) {
+        limparTimerDestrave();
+        descartandoRef.current = true;
+      } else if (alvo.closest("[data-folha-inferior]")) {
+        limparTimerDestrave();
+        descartandoRef.current = false;
+      }
+    };
+    const aoSoltar = () => {
+      if (!descartandoRef.current) return;
+      limparTimerDestrave();
+      timerDestraveRef.current = window.setTimeout(() => {
+        timerDestraveRef.current = null;
+        if (aberta.current && emCenaRef.current) {
+          descartandoRef.current = false;
+        }
+      }, ATRASO_DESTRAVE_POS_GESTO_MS);
+    };
+    const aoCancelar = () => {
+      limparTimerDestrave();
+      if (aberta.current && emCenaRef.current) {
+        descartandoRef.current = false;
+      }
+    };
+    document.addEventListener("pointerdown", aoPressionar, true);
+    document.addEventListener("mousedown", aoPressionar, true);
+    window.addEventListener("pointerup", aoSoltar, true);
+    window.addEventListener("mouseup", aoSoltar, true);
+    window.addEventListener("pointercancel", aoCancelar, true);
+    return () => {
+      limparTimerDestrave();
+      document.removeEventListener("pointerdown", aoPressionar, true);
+      document.removeEventListener("mousedown", aoPressionar, true);
+      window.removeEventListener("pointerup", aoSoltar, true);
+      window.removeEventListener("mouseup", aoSoltar, true);
+      window.removeEventListener("pointercancel", aoCancelar, true);
+    };
+  }, [emCena]);
   useEffect(() => {
     aberta.current = true;
     return () => {
       aberta.current = false;
     };
   }, []);
+
+  const fecharDescartando = () => {
+    if (timerDestraveRef.current !== null) {
+      window.clearTimeout(timerDestraveRef.current);
+      timerDestraveRef.current = null;
+    }
+    descartandoRef.current = true;
+    aoFechar();
+  };
 
   const gravarNome = (titulo: string): Promise<boolean> => {
     nomePendente.current = titulo;
@@ -125,13 +244,61 @@ export function FolhaEditarVitrine({
   };
 
   const concluir = async () => {
+    if (!emCena) return;
+    if (timerDestraveRef.current !== null) {
+      window.clearTimeout(timerDestraveRef.current);
+      timerDestraveRef.current = null;
+    }
+    descartandoRef.current = false;
+    const campo = document.getElementById(
+      idDoCampoDeNome,
+    ) as HTMLInputElement | null;
+    const rascunhoIgnorado = rascunhoIgnoradoRef.current;
+    rascunhoIgnoradoRef.current = null;
+
+    const valorVisivel = campo?.value;
+    const temRascunhoPendente =
+      rascunhoIgnorado !== null ||
+      (gravandoNome.current === null &&
+        resultadoSemUso.current === null &&
+        nomePendente.current === null &&
+        valorVisivel !== undefined &&
+        valorVisivel !== (secao.title || ""));
+
+    if (temRascunhoPendente) {
+      const textoNoCampo = valorVisivel ?? rascunhoIgnorado ?? "";
+      if (!nomeTemConteudoVisivel(textoNoCampo)) {
+        nomePendente.current = null;
+        resultadoSemUso.current = null;
+        setFalhouNome(false);
+        toast.error("Informe um título para a vitrine");
+        setChaveDoCampo((chave) => chave + 1);
+        return;
+      }
+    }
+
     // Em andamento (o blur do clique acabou de disparar): espera essa mesma.
     // Já terminada e ainda não usada: vale o resultado dela. Senão, se sobrou
     // um nome por gravar, é um toque seguinte: tenta outra vez.
     let salvou = true;
     setSalvando(true);
     try {
-      if (gravandoNome.current) {
+      const valorParaSalvar = valorVisivel ?? rascunhoIgnorado;
+      if (
+        temRascunhoPendente &&
+        valorParaSalvar !== null &&
+        valorParaSalvar !== undefined &&
+        valorParaSalvar !== nomePendente.current
+      ) {
+        if (valorParaSalvar === (secao.title || "")) {
+          nomePendente.current = null;
+          resultadoSemUso.current = null;
+          if (aberta.current) setFalhouNome(false);
+        } else {
+          resultadoSemUso.current = null;
+          salvou = await gravarNome(valorParaSalvar);
+        }
+      } else if (gravandoNome.current) {
         salvou = await gravandoNome.current;
       } else if (resultadoSemUso.current !== null) {
         salvou = resultadoSemUso.current;
@@ -158,7 +325,7 @@ export function FolhaEditarVitrine({
           ? `${rotulo} · ${posicao}ª da lista`
           : `${rotulo} · oculta da loja`
       }
-      aoFechar={aoFechar}
+      aoFechar={fecharDescartando}
       aoRestaurarFoco={aoRestaurarFoco}
       aberta={emCena}
       rodape={
@@ -166,8 +333,9 @@ export function FolhaEditarVitrine({
           {aoPedirExclusao ? (
             <button
               type="button"
+              disabled={travado || salvando}
               onClick={aoPedirExclusao}
-              className="flex h-12 items-center gap-2 rounded-[14px] bg-rose-500/10 px-4 text-sm font-semibold text-rose-400 transition-colors hover:bg-rose-500/20"
+              className="flex h-12 items-center gap-2 rounded-[14px] bg-rose-500/10 px-4 text-sm font-semibold text-rose-400 transition-colors hover:bg-rose-500/20 disabled:opacity-50"
             >
               <Trash2 className="size-4" />
               Excluir
@@ -201,11 +369,38 @@ export function FolhaEditarVitrine({
         readOnly={salvando}
         // Nome vazio nunca sobe (apagar para digitar outro é normal); ao sair
         // do campo vazio, avisa e devolve o nome que já estava gravado.
+        onFocus={() => {
+          if (emCenaRef.current) descartandoRef.current = false;
+        }}
+        onInput={() => {
+          if (!emCenaRef.current) return;
+          descartandoRef.current = false;
+          rascunhoIgnoradoRef.current = null;
+        }}
+        onKeyDownCapture={() => {
+          if (!emCenaRef.current) return;
+          descartandoRef.current = false;
+          rascunhoIgnoradoRef.current = null;
+        }}
+        onKeyDown={() => {
+          if (!emCenaRef.current) return;
+          descartandoRef.current = false;
+          rascunhoIgnoradoRef.current = null;
+        }}
         onFlush={(titulo) => {
+          if (!emCena || descartandoRef.current) {
+            if (emCena) rascunhoIgnoradoRef.current = titulo;
+            return;
+          }
+          rascunhoIgnoradoRef.current = null;
           if (nomeTemConteudoVisivel(titulo)) void gravarNome(titulo);
         }}
         onBlur={(evento) => {
+          if (!emCena || descartandoRef.current) return;
           if (nomeTemConteudoVisivel(evento.target.value)) return;
+          nomePendente.current = null;
+          resultadoSemUso.current = null;
+          setFalhouNome(false);
           toast.error("Informe um título para a vitrine");
           setChaveDoCampo((chave) => chave + 1);
         }}
@@ -337,7 +532,7 @@ export function FolhaEditarVitrine({
           ) : null
         ) : (
           lista.slice(0, limite).map((produto) => {
-            const posicaoNaVitrine = idsEmExibicao.indexOf(produto.id);
+            const posicaoNaVitrine = posicaoPorId.get(produto.id) ?? -1;
             const marcado = posicaoNaVitrine !== -1;
             return (
               <button
@@ -349,7 +544,7 @@ export function FolhaEditarVitrine({
                 // descartado em silêncio pela view e não ficaria marcado.
                 disabled={travado}
                 onClick={() => aoAlternarProduto(produto.id)}
-                className="flex w-full items-center gap-3 border-b border-admin-border py-2.5 text-left transition-colors hover:bg-white/[0.02]"
+                className="flex w-full items-center gap-3 border-0 border-b border-solid border-admin-border py-2.5 text-left transition-colors hover:bg-white/[0.02]"
               >
                 <span className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-[12px] border border-admin-border bg-zinc-800">
                   {produto.images?.[0] ? (
@@ -406,7 +601,7 @@ export function FolhaEditarVitrine({
           <button
             type="button"
             onClick={() => setLimite((atual) => atual + 60)}
-            className="mt-2 min-h-11 rounded-xl border border-admin-border px-4 text-sm font-semibold text-white"
+            className="mt-2 min-h-11 rounded-xl border border-solid border-admin-border px-4 text-sm font-semibold text-white"
           >
             Mostrar mais
           </button>

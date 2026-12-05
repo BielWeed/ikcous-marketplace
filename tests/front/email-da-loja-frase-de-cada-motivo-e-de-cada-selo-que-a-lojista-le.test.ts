@@ -22,6 +22,7 @@ const comFalha = (motivo: MotivoDaFalha): StatusDoEmail => ({
   origem: "painel",
   cofrePronto: true,
   registroIlegivel: false,
+  tetoComprovantesAtingido: false,
   falha: { em: null, motivo, origem: "painel" },
 });
 
@@ -32,6 +33,7 @@ const painel = (ultimoTeste: StatusDoEmail["ultimoTeste"]): StatusDoEmail => ({
   origem: "painel",
   cofrePronto: true,
   registroIlegivel: false,
+  tetoComprovantesAtingido: false,
   falha: null,
 });
 

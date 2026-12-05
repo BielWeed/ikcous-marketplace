@@ -56,7 +56,7 @@ function montarCachesFalso(guardado?: string) {
   return { cachesFalso, cacheFalso };
 }
 
-const ASSET = "https://loja.exemplo.com/assets/index-abc123.js";
+const ASSET = "https://loja.exemplo.com/loading.css";
 
 describe("service worker — arquivo guardado e qualidade da rede", () => {
   let fetchMock: ReturnType<typeof vi.fn>;

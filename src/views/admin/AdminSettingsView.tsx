@@ -29,6 +29,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -78,6 +79,7 @@ import { useOnlineStatus } from "@/hooks/useOnlineStatus";
 import { transportadoraVendeForaDaCidade } from "@/lib/aviso-transportadora-sem-pagamento";
 import { pagamentoOnlineLigado } from "@/lib/flags";
 import { formasPagamentoNaEntregaValidas } from "@/lib/formas-de-pagamento-na-entrega";
+import { AINDA_NAO_APARECE_PARA_AS_CLIENTES } from "@/lib/loja-pronta";
 import { publicarPagamentoPeloApp } from "@/lib/pagamento-pelo-app-no-painel";
 import { pixConfiguradoNoBuild } from "@/lib/pix-configurado-no-build";
 import { supabase } from "@/lib/supabase";
@@ -797,11 +799,13 @@ export const AdminSettingsView = memo(function AdminSettingsView({
   // sumir num clique no cabeçalho da seção.
   const [pagamentosPendente, setPagamentosPendente] = useState(false);
 
-  // FORMAS DE PAGAMENTO POR LOJA (25/09/2026): mesma trava, seção PRÓPRIA
-  // (cada switch salva sozinho — a pendência aqui é só "uma gravação está
-  // em voo", pelo mesmo motivo que a trava existe: fechar no meio de um
-  // salvamento em curso não pode desmontar o componente por baixo dele).
-  const [formasPagamentoPendente, setFormasPagamentoPendente] = useState(false);
+  // Na entrega e cartão pelo app salvam independentemente. Ao terminar,
+  // cada gravação libera só a própria pendência.
+  const [gravacoesDePagamento, setGravacoesDePagamento] = useState(0);
+  const registrarGravacaoDePagamento = useCallback((pendente: boolean) => {
+    setGravacoesDePagamento((total) => total + (pendente ? 1 : -1));
+  }, []);
+  const formasPagamentoPendente = gravacoesDePagamento > 0;
   // Devoluções (plano 2026-09-26): mesma trava — política editada e não
   // salva não some num clique no cabeçalho da seção.
   const [politicaDevolucaoPendente, setPoliticaDevolucaoPendente] =
@@ -844,15 +848,22 @@ export const AdminSettingsView = memo(function AdminSettingsView({
   // tela foram removidos — a edição (e a pendência dela) mora só em
   // AdminAboutStoreView agora. As Transportadoras saíram em 09/10/2026 (H5):
   // a pendência do token é somada pela tela de Frete, onde a seção mora.
+  const onSetDirtyRef = useRef(onSetDirty);
+  useLayoutEffect(() => {
+    onSetDirtyRef.current = onSetDirty;
+  }, [onSetDirty]);
   useEffect(() => {
-    if (active !== false)
-      onSetDirty?.(
-        pagamentosPendente ||
-          formasPagamentoPendente ||
-          politicaDevolucaoPendente ||
-          emailPendente ||
-          privacidadePendente,
-      );
+    if (active === false) {
+      onSetDirtyRef.current?.(false);
+      return;
+    }
+    onSetDirtyRef.current?.(
+      pagamentosPendente ||
+        formasPagamentoPendente ||
+        politicaDevolucaoPendente ||
+        emailPendente ||
+        privacidadePendente,
+    );
   }, [
     active,
     pagamentosPendente,
@@ -860,8 +871,8 @@ export const AdminSettingsView = memo(function AdminSettingsView({
     politicaDevolucaoPendente,
     emailPendente,
     privacidadePendente,
-    onSetDirty,
   ]);
+  useEffect(() => () => onSetDirtyRef.current?.(false), []);
 
   // Reset helper modals when tab becomes inactive
   useEffect(() => {
@@ -1074,7 +1085,7 @@ export const AdminSettingsView = memo(function AdminSettingsView({
             pixLigado={pixLigado}
             pixChaveOk={pixChaveOk}
             isOffline={isOffline}
-            onDirtyMudou={setFormasPagamentoPendente}
+            onDirtyMudou={registrarGravacaoDePagamento}
             relerGatilho={relerCartaoGatilho}
           >
             {(
@@ -1136,18 +1147,20 @@ export const AdminSettingsView = memo(function AdminSettingsView({
                         Na entrega
                       </dt>
                       <dd className="pt-1 text-right text-xs text-zinc-400">
-                        {formasNaEntrega.length
-                          ? formasNaEntrega
-                              .map((forma) =>
-                                forma === "pix"
-                                  ? "PIX"
-                                  : forma === "card"
-                                    ? "cartão"
-                                    : "dinheiro",
-                              )
-                              .join(", ")
-                              .replace(/, ([^,]*)$/, " e $1")
-                          : "Nenhuma forma ligada"}
+                        {config.pagamentoConfirmado === false
+                          ? AINDA_NAO_APARECE_PARA_AS_CLIENTES
+                          : formasNaEntrega.length
+                            ? formasNaEntrega
+                                .map((forma) =>
+                                  forma === "pix"
+                                    ? "PIX"
+                                    : forma === "card"
+                                      ? "cartão"
+                                      : "dinheiro",
+                                )
+                                .join(", ")
+                                .replace(/, ([^,]*)$/, " e $1")
+                            : "Nenhuma forma ligada"}
                       </dd>
                     </div>
                   </dl>
@@ -1334,7 +1347,11 @@ export const AdminSettingsView = memo(function AdminSettingsView({
                         titulo="Formas de pagamento"
                         aoAbrir={relerCartao}
                         abrirGatilho={abrirPagamentosGatilho}
-                        subtitulo={`${formasNaEntrega.length} na entrega`}
+                        subtitulo={
+                          config.pagamentoConfirmado === false
+                            ? "Ainda não confirmado"
+                            : `${formasNaEntrega.length} na entrega`
+                        }
                         icone={Banknote}
                         comPendencia={formasPagamentoPendente}
                       >
@@ -1345,7 +1362,7 @@ export const AdminSettingsView = memo(function AdminSettingsView({
                           pixChaveOk={pixChaveOk}
                           isOffline={isOffline}
                           updateConfig={updateConfig}
-                          onDirtyMudou={setFormasPagamentoPendente}
+                          onDirtyMudou={registrarGravacaoDePagamento}
                           somenteLeitura={configFalhou}
                           pagamentoConfirmado={config.pagamentoConfirmado}
                           onAbrirMercadoPago={() => {
@@ -1483,7 +1500,7 @@ export const AdminSettingsView = memo(function AdminSettingsView({
                               <button
                                 type="button"
                                 onClick={irParaOPixEmPagamentos}
-                                className="flex min-h-11 w-full flex-wrap items-center justify-between gap-3 rounded-2xl border border-admin-border bg-admin-raised p-3 text-left text-xs text-zinc-300"
+                                className="flex min-h-11 w-full flex-wrap items-center justify-between gap-3 rounded-2xl border border-solid border-admin-border bg-admin-raised p-3 text-left text-xs text-zinc-300"
                               >
                                 <span>
                                   O estado do PIX pelo app fica no topo de

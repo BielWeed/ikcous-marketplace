@@ -342,6 +342,156 @@ Deno.test("variante: margem depende do custo do pai", async (t) => {
     assert(!temWarningDePrejuizo(barata, undefined, "variant"));
     assertEquals(violacoes(barata, undefined, "variant"), []);
   });
+
+  await t.step(
+    "override numérico em string também gera aviso de margem",
+    () => {
+      assert(
+        temWarningDePrejuizo(
+          { ...VARIANTE_OK, priceOverride: "10" },
+          { costPrice: 20 },
+          "variant",
+        ),
+      );
+    },
+  );
+});
+
+Deno.test("variante: priceOverride exige número finito >= 0 quando informado (permite null/undefined)", async (t) => {
+  const naoNumericos = [
+    ["NaN", Number.NaN],
+    ["Infinity", Number.POSITIVE_INFINITY],
+    ["-Infinity", Number.NEGATIVE_INFINITY],
+    ["texto", "abc"],
+    ["string vazia", ""],
+    ["só espaços", "   "],
+    ["booleano", true],
+    ["objeto", {}],
+  ];
+  for (const [nome, valor] of naoNumericos) {
+    await t.step(`priceOverride ${nome} aborta`, () => {
+      assert(
+        violacoes(
+          { ...VARIANTE_OK, priceOverride: valor },
+          undefined,
+          "variant",
+        ).includes("variant_price_override_not_numeric"),
+        `esperava variant_price_override_not_numeric para ${nome}`,
+      );
+    });
+  }
+
+  for (const [nome, valor] of [
+    ["-1", -1],
+    ['"-1"', "-1"],
+  ]) {
+    await t.step(`priceOverride negativo (${nome}) aborta`, () => {
+      assertEquals(
+        violacoes(
+          { ...VARIANTE_OK, priceOverride: valor },
+          undefined,
+          "variant",
+        ),
+        ["variant_price_override_negative"],
+      );
+    });
+  }
+
+  for (const [nome, valor] of [
+    ["null", null],
+    ["undefined", undefined],
+    ["0", 0],
+    ["49.9", 49.9],
+    ['"49.90"', "49.90"],
+  ]) {
+    await t.step(`priceOverride ${nome} é aceito`, () => {
+      assertEquals(
+        violacoes(
+          { ...VARIANTE_OK, priceOverride: valor },
+          undefined,
+          "variant",
+        ),
+        [],
+      );
+    });
+  }
+});
+
+Deno.test("variante: stockIncrement exige inteiro finito >= 0 quando informado (permite null/undefined)", async (t) => {
+  const naoNumericos = [
+    ["NaN", Number.NaN],
+    ["Infinity", Number.POSITIVE_INFINITY],
+    ["-Infinity", Number.NEGATIVE_INFINITY],
+    ["string vazia", ""],
+    ["só espaços", "   "],
+    ["texto", "abc"],
+    ["booleano", true],
+    ["objeto", {}],
+  ];
+  for (const [nome, valor] of naoNumericos) {
+    await t.step(`stockIncrement ${nome} aborta`, () => {
+      assert(
+        violacoes(
+          { ...VARIANTE_OK, stockIncrement: valor },
+          undefined,
+          "variant",
+        ).includes("variant_stock_not_numeric"),
+        `esperava variant_stock_not_numeric para ${nome}`,
+      );
+    });
+  }
+
+  for (const [nome, valor] of [
+    ["2.5", 2.5],
+    ['"2.5"', "2.5"],
+    ["0.1", 0.1],
+  ]) {
+    await t.step(`stockIncrement fracionário (${nome}) aborta`, () => {
+      assertEquals(
+        violacoes(
+          { ...VARIANTE_OK, stockIncrement: valor },
+          undefined,
+          "variant",
+        ),
+        ["variant_stock_not_integer"],
+      );
+    });
+  }
+
+  for (const [nome, valor] of [
+    ["-1", -1],
+    ['"-1"', "-1"],
+  ]) {
+    await t.step(`stockIncrement negativo (${nome}) aborta`, () => {
+      assertEquals(
+        violacoes(
+          { ...VARIANTE_OK, stockIncrement: valor },
+          undefined,
+          "variant",
+        ),
+        ["variant_stock_negative"],
+      );
+    });
+  }
+
+  for (const [nome, valor] of [
+    ["undefined", undefined],
+    ["null", null],
+    ["0", 0],
+    ["5", 5],
+    ['"5"', "5"],
+  ]) {
+    await t.step(`stockIncrement ${nome} é aceito`, () => {
+      assertEquals(
+        violacoes(
+          { ...VARIANTE_OK, stockIncrement: valor },
+          undefined,
+          "variant",
+        ),
+        [],
+      );
+    });
+  }
 });
 
 // --------------------------------------------------------------------------

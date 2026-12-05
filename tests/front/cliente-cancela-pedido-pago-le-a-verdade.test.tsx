@@ -228,6 +228,45 @@ describe("textoDevolucao — a tabela inteira", () => {
     expect(texto).toBe(`Devolução concluída: ${formatCurrency(100)}`);
   });
 
+  it.each([
+    [30, /R\$\s*30,00 devolvidos pelo app\. Fale com a loja/],
+    [100, /^Devolução concluída: R\$\s*100,00$/],
+    [99.99, /R\$\s*99,99 devolvidos pelo app\. Fale com a loja/],
+  ])(
+    "uma devolução concluída de R$ %s em um pedido de R$ 100",
+    (amount, esperado) => {
+      const texto = textoDevolucao({
+        linhas: [
+          {
+            amount,
+            status: "concluido",
+            solicitado_por: "cliente",
+            concluido_em: "2026-09-08T00:00:00Z",
+          },
+        ],
+        totalDoPedido: 100,
+        cancelledAfterShipping: false,
+      });
+      expect(texto).toMatch(esperado);
+    },
+  );
+
+  it("reconhece a devolução integral de R$ 1,15 sem perder um centavo na conversão", () => {
+    const texto = textoDevolucao({
+      linhas: [
+        {
+          amount: 1.15,
+          status: "concluido",
+          solicitado_por: "cliente",
+          concluido_em: "2026-09-08T00:00:00Z",
+        },
+      ],
+      totalDoPedido: 1.15,
+      cancelledAfterShipping: false,
+    });
+    expect(texto).toMatch(/^Devolução concluída: R\$\s*1,15$/);
+  });
+
   it("duas linhas concluídas: soma as duas", () => {
     const texto = textoDevolucao({
       linhas: [
@@ -273,8 +312,35 @@ describe("textoDevolucao — a tabela inteira", () => {
       ],
       cancelledAfterShipping: false,
       returnedToSellerAt: null,
+      totalDoPedido: 150,
     });
-    expect(texto).toBe(`Devolução concluída: ${formatCurrency(100)}`);
+    expect(texto).toBe(
+      `${formatCurrency(100)} devolvidos pelo app. Fale com a loja para confirmar se falta algum valor.`,
+    );
+  });
+
+  it("estorno de zero com tentativa falha não anuncia devolução parcial pelo app", () => {
+    const texto = textoDevolucao({
+      linhas: [
+        {
+          amount: 0,
+          status: "concluido",
+          solicitado_por: "cliente",
+          concluido_em: "2026-09-08T00:00:00Z",
+        },
+        {
+          amount: 50,
+          status: "falhou",
+          solicitado_por: "sistema",
+          concluido_em: null,
+        },
+      ],
+      totalDoPedido: 50,
+      cancelledAfterShipping: false,
+    });
+
+    expect(texto).toBeTruthy();
+    expect(texto).not.toMatch(/R\$\s*0,00 devolvidos pelo app/i);
   });
 
   it("sem linha, cancelado após envio, produto ainda não voltou: a loja faz depois", () => {
@@ -560,7 +626,10 @@ describe("OrderDetailsView — a tela do cliente diz a verdade sobre o dinheiro 
         concluido_em: "2026-09-08T00:00:00Z",
       },
     ];
-    pedidoAtual = pedidoComPagamento("cancelled", "pago");
+    pedidoAtual = pedidoComPagamento("cancelled", "pago", {
+      discount: 20,
+      total: 100,
+    });
 
     await renderizar();
 
@@ -780,6 +849,8 @@ describe("OrderDetailsView — a tela do cliente diz a verdade sobre o dinheiro 
     pedidoAtual = pedidoComPagamento("cancelled", "pago", {
       cancelledAfterShipping: false,
       returnedToSellerAt: null,
+      discount: 20,
+      total: 100,
     });
 
     await renderizar();
@@ -788,6 +859,96 @@ describe("OrderDetailsView — a tela do cliente diz a verdade sobre o dinheiro 
     expect(texto).not.toContain("volta sozinho");
     expect(texto).not.toContain("Fale com a loja para resolver");
     expect(texto).toContain(`Devolução concluída: ${formatCurrency(100)}`);
+  });
+
+  it("atualiza a devolução sem fechar a tela quando só o valor estornado muda", async () => {
+    linhasOrderRefundsMock = [
+      {
+        amount: 50,
+        status: "em_processamento",
+        solicitado_por: "lojista",
+        concluido_em: null,
+      },
+    ];
+    pedidoAtual = pedidoComPagamento("cancelled", "pago", {
+      valorEstornado: 0,
+    });
+    await renderizar();
+    expect(hospedeiro.textContent).toContain("Devolução: em andamento");
+    const leiturasIniciais = contadorDeLeituraOrderRefunds;
+
+    linhasOrderRefundsMock = [
+      {
+        amount: 50,
+        status: "concluido",
+        solicitado_por: "lojista",
+        concluido_em: "2026-09-08T00:00:00Z",
+      },
+    ];
+    pedidoAtual = { ...pedidoAtual, valorEstornado: 50 };
+    await renderizar();
+
+    expect(hospedeiro.textContent).toContain(
+      `${formatCurrency(50)} devolvidos pelo app.`,
+    );
+    expect(contadorDeLeituraOrderRefunds).toBe(leiturasIniciais + 1);
+
+    await renderizar();
+    expect(contadorDeLeituraOrderRefunds).toBe(leiturasIniciais + 1);
+  });
+
+  it("relê o reembolso uma vez quando o pedido recebe R$ 50 estornados sem mudar o status", async () => {
+    const linha = {
+      amount: 50,
+      status: "em_processamento",
+      solicitado_por: "lojista",
+      concluido_em: null,
+    };
+    linhasOrderRefundsMock = [linha];
+    pedidoAtual = pedidoComPagamento("cancelled", "pago", {
+      valorEstornado: 0,
+    });
+
+    await renderizar();
+    expect(contadorDeLeituraOrderRefunds).toBe(1);
+    expect(hospedeiro.textContent).toContain("Devolução: em andamento");
+
+    linhasOrderRefundsMock = [
+      {
+        ...linha,
+        status: "concluido",
+        concluido_em: "2026-09-08T00:00:00Z",
+      },
+    ];
+    pedidoAtual = { ...pedidoAtual, valorEstornado: 50 };
+
+    await renderizar();
+
+    expect(contadorDeLeituraOrderRefunds).toBe(2);
+    expect(hospedeiro.textContent).toContain(
+      `${formatCurrency(50)} devolvidos pelo app.`,
+    );
+    expect(hospedeiro.textContent).not.toContain("Devolução: em andamento");
+
+    pedidoAtual = { ...pedidoAtual };
+    await renderizar();
+    expect(contadorDeLeituraOrderRefunds).toBe(2);
+  });
+
+  it("não relê o reembolso quando só muda a representação do valor ausente", async () => {
+    pedidoAtual = pedidoComPagamento("cancelled", "pago");
+    await renderizar();
+    expect(contadorDeLeituraOrderRefunds).toBe(1);
+
+    for (const valor of [null, undefined, Number.NaN, undefined]) {
+      pedidoAtual = {
+        ...pedidoAtual,
+        // Simula dados em execução que não respeitam o tipo declarado.
+        valorEstornado: valor as Order["valorEstornado"],
+      };
+      await renderizar();
+      expect(contadorDeLeituraOrderRefunds, String(valor)).toBe(1);
+    }
   });
 
   // (g) linha EM CURSO ao lado de uma linha MORTA: o automático ainda está

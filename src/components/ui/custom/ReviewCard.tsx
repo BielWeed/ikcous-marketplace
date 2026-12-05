@@ -32,10 +32,12 @@ export function ReviewCard({
 }: ReviewCardProps) {
   // Uma cópia guardada no navegador antes desta versão ainda pode ter o nome completo.
   const nomePublico = nomePublicoDe(review.customerName);
-  const [votoLocal, setHasMarkedHelpful] = useState(jaVotou ?? false);
+  const [votoLocal, setVotoLocal] = useState<"anterior" | "novo" | null>(
+    jaVotou ? "anterior" : null,
+  );
   // A leitura do hook acompanha login/logout e remontagem. O estado local
   // continua atendendo os chamadores que não fornecem a marcação do banco.
-  const hasMarkedHelpful = jaVotou ?? votoLocal;
+  const hasMarkedHelpful = jaVotou ?? votoLocal !== null;
   const votoEmVooRef = useRef(false);
   const [votoEmVoo, setVotoEmVoo] = useState(false);
 
@@ -49,7 +51,7 @@ export function ReviewCard({
     setVotoEmVoo(true);
     try {
       const valeu = await onHelpful(review.id);
-      if (valeu !== false) setHasMarkedHelpful(true);
+      if (valeu !== false) setVotoLocal("novo");
     } finally {
       votoEmVooRef.current = false;
       setVotoEmVoo(false);
@@ -202,11 +204,11 @@ export function ReviewCard({
           (!userIdAtual || review.userId !== userIdAtual) && (
             <button
               onClick={handleHelpful}
-              disabled={hasMarkedHelpful || votoEmVoo}
-              className={`flex min-h-11 w-fit items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-[10px] font-bold uppercase tracking-wider transition-all ${
+              aria-disabled={hasMarkedHelpful || votoEmVoo}
+              className={`flex min-h-11 w-fit items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-[10px] font-bold uppercase tracking-wider transition-all aria-disabled:cursor-default ${
                 hasMarkedHelpful
                   ? "border-primary bg-primary text-primary-foreground shadow-sm"
-                  : "border-secondary/20 bg-secondary/10 text-primary-legivel hover:bg-secondary/20 active:scale-95"
+                  : "border-secondary/20 bg-secondary/10 text-primary-legivel hover:bg-secondary/20 active:scale-95 aria-disabled:active:scale-100"
               }`}
             >
               <ThumbsUp
@@ -218,6 +220,12 @@ export function ReviewCard({
               <span>Útil ({review.helpful})</span>
             </button>
           )}
+
+        <div role="status" className="sr-only">
+          {votoLocal === "novo" && hasMarkedHelpful
+            ? `Voto registrado. ${review.helpful} ${review.helpful === 1 ? "pessoa achou" : "pessoas acharam"} útil`
+            : ""}
+        </div>
 
         {review.merchantReply && (
           <div className="relative mt-1 rounded-2xl border border-zinc-100 bg-zinc-50/80 p-3.5 text-xs duration-300 animate-in slide-in-from-left-1">

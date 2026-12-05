@@ -24,6 +24,11 @@ function criarBuilder(tabela: string) {
   builder.select = vi.fn(() => builder);
   builder.eq = vi.fn((coluna: string, valor: string) => {
     if (coluna === "status" && valor === "delivered") contandoEntregues = true;
+    // O "pago depois do cancelamento" tem fonte própria e teste próprio
+    // (admin-layout-sino-pago-depois-do-cancelamento): aqui fica em zero.
+    if (coluna === "payment_status" && valor === "pago_apos_expirar") {
+      contandoEntregues = true;
+    }
     return builder;
   });
   builder.in = vi.fn(() => builder);

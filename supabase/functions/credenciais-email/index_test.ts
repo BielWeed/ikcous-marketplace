@@ -820,12 +820,18 @@ Deno.test("A9 — administrador NOMEADO (não é o dono): salvar e remover levam
   }
 });
 
-Deno.test("A9 — ação desconhecida de quem não é o dono também é 403 (o lado restritivo: só `status` e `testar` ficam abertos)", async () => {
+Deno.test("A9 — ação desconhecida de quem não é o dono também é 403 (o lado restritivo: só `status` e `testar` ficam abertos); corpo não-objeto é 400 antes do dono", async () => {
   const c = cenario({ dono: UID_DO_DONO });
-  for (const corpo of [{ acao: "apagar_tudo" }, {}, null, { acao: ["status"] }]) {
+  for (const corpo of [{ acao: "apagar_tudo" }, {}, { acao: ["status"] }]) {
     const r = await chamar(c, corpo);
     assertEquals(r.status, 403, JSON.stringify(corpo));
   }
+  const leiturasAntes = c.leiturasDoDono.n;
+  for (const corpo of [null, [], 123]) {
+    const r = await chamar(c, corpo);
+    assertEquals(r.status, 400, JSON.stringify(corpo));
+  }
+  assertEquals(c.leiturasDoDono.n, leiturasAntes);
   assertEquals(c.banco.estado.escritas, []);
 });
 

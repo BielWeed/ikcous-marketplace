@@ -123,6 +123,16 @@ const {
 } = require("./a-devolucao-com-a-mesma-chave-posterior.cjs");
 const { A_ORDEM_DOS_BANNERS } = require("./a-ordem-dos-banners-posterior.cjs");
 const {
+  A_RESPOSTA_NAO_APAGA_A_MAIS_NOVA,
+} = require("./a-resposta-nao-apaga-a-mais-nova-posterior.cjs");
+const {
+  DEVOLUCAO_COM_ESTADO_VISTO,
+} = require("./a-devolucao-confere-o-que-a-pessoa-viu-posterior.cjs");
+const {
+  ORIGEM_DA_DEVOLUCAO,
+  desfazerOrigemDaDevolucaoNaTransacao,
+} = require("./origem-da-devolucao-posterior.cjs");
+const {
   DESISTENCIA_POR_CONTATO,
 } = require("./desistencia-por-contato-posterior.cjs");
 const {
@@ -137,6 +147,9 @@ const {
 const {
   desfazerReconciliacaoDoEntregueNaTransacao,
 } = require("./reconciliacao-do-entregue-posterior.cjs");
+const {
+  desfazerDevolucaoEmDuasPartesNaTransacao,
+} = require("./a-devolucao-em-duas-partes-fecha-o-pedido-posterior.cjs");
 
 const U_CLIENTE = "71111111-1111-1111-1111-111111111111";
 const U_OUTRO = "71111111-1111-1111-1111-111111111112";
@@ -250,6 +263,19 @@ async function criarUsuarios(cliente) {
 async function novoPedido(cliente, o = {}) {
   sequencia += 1;
   const id = uuid("7ddddddd", sequencia);
+  // Conta propria por pedido quando o.userId nao e' fixado: a 20261704000000
+  // limita 3 pedidos pelo app sem pagar em 24 h por conta; isolar a conta evita
+  // acumulo artificial entre os cenarios independentes desta suite.
+  let userId = o.userId;
+  if (userId === undefined) {
+    userId = uuid("71110000", sequencia);
+    await cliente.query(
+      `INSERT INTO auth.users (id, email, raw_app_meta_data)
+       VALUES ($1, $2, '{}'::jsonb)
+       ON CONFLICT (id) DO NOTHING`,
+      [userId, `cliente-${sequencia}@pagamentos.teste`],
+    );
+  }
   const itensSpec = o.itens || [{ qtd: 3 }];
   const paymentStatus =
     o.paymentStatus === undefined ? "aguardando" : o.paymentStatus;
@@ -267,7 +293,7 @@ async function novoPedido(cliente, o = {}) {
                   ELSE NULL END)`,
     [
       id,
-      o.userId === undefined ? U_CLIENTE : o.userId,
+      userId,
       total,
       o.status || "pending",
       o.canal || "online",
@@ -308,7 +334,7 @@ async function novoPedido(cliente, o = {}) {
     );
     itens.push({ produtoId, varianteId, qtd: spec.qtd });
   }
-  return { id, gateway, itens };
+  return { id, gateway, itens, userId };
 }
 
 /** Estoque de cada item: {produto, variante|null}. */
@@ -761,7 +787,7 @@ PROVAS.push({
         c,
         "service_role",
         "SELECT public.cancelar_pedido_com_cobranca($1::uuid, $2::uuid, $3::text, 'aguardando') AS r",
-        [pedido.id, U_CLIENTE, pedido.gateway],
+        [pedido.id, pedido.userId, pedido.gateway],
         { commit: true },
       );
       if (!r.ok) throw r.erro;
@@ -908,7 +934,7 @@ PROVAS.push({
 
     for (const [rotulo, papel, userId] of [
       ["anon", "anon", ""],
-      ["authenticated (cliente dono do pedido)", "authenticated", U_CLIENTE],
+      ["authenticated (cliente dono do pedido)", "authenticated", p.userId],
       ["authenticated (outro cliente)", "authenticated", U_OUTRO],
       ["authenticated (admin da loja)", "authenticated", U_ADMIN],
     ]) {
@@ -1913,10 +1939,21 @@ const POSTERIORES_A_97 = [
   // da 97 recusa (B1_BASELINE_DIVERGENT). O rollback-manual dela tira so as duas funcoes (nenhum dado). Definicao unica em
   // tests/banco/a-ordem-dos-banners-posterior.cjs. No FIM da lista de proposito.
   A_ORDEM_DOS_BANNERS,
+  // A RPC da vitrine usa is_admin_atual(); sai antes do rollback da 97.
+  A_RESPOSTA_NAO_APAGA_A_MAIS_NOVA,
+  // 20261674000000: a RPC com estado visto também chama is_admin_atual().
+  DEVOLUCAO_COM_ESTADO_VISTO,
+  // 20261675000000: as três portas novas exigem o admin atual.
+  ORIGEM_DA_DEVOLUCAO,
   DESISTENCIA_POR_CONTATO,
 ];
 
 async function desfazerPosterioresNaTransacao(c) {
+  // A 1676 devolve a RPC de renomear para a 1237 antes do rollback dela.
+  await require("./o-prazo-de-troca-posterior.cjs").desfazerPrazoDeTrocaNaTransacao(
+    c,
+  );
+  await desfazerOrigemDaDevolucaoNaTransacao(c);
   // A 20261642000000 (a peca que volta sem tamanho) sucede os corpos da 389 e da 395 (CONCLUSAO_TRANCA, na lista abaixo) e suas RPCs
   // usam is_admin_atual: sai ANTES de tudo (so se no ar).
   await require("./a-peca-que-volta-sem-tamanho-posterior.cjs").desfazerPecaSemTamanhoNaTransacao(
@@ -1943,6 +1980,10 @@ async function desfazerPosterioresNaTransacao(c) {
   // A 20261630000000 sucede a marca da 20261600000000 (PAUSA_DE_VENDAS, no fim da lista abaixo): sai ANTES do laco (o rollback da 1600
   // recusa a marca com o corpo dela). A marca nao chama is_admin_atual: a 1630 nao entra na lista.
   await require("./a-loja-ja-suspensa-tambem-pausa-posterior.cjs").desfazerASuspensaAntigaNaTransacao(
+    c,
+  );
+  // A 20261661000000 sucede o motivo da 20261600000000: sai junto, ANTES do laco (o rollback da 1600 recusa o motivo com o corpo dela).
+  await require("./a-loja-que-saiu-pausa-posterior.cjs").desfazerASaidaNaTransacao(
     c,
   );
   // A 20261645000000 (o aviso do vale-troca) sucede o devolucao_avisa_o_cliente da 20261241000000 (REEMBOLSO_EM_DUVIDA,
@@ -3101,6 +3142,8 @@ PROVAS.push({
     try {
       // A 20261349000000 (o entregue entra na fila) sucede a 270: cai antes, senão o pré-voo do rollback da 270 recusa.
       await desfazerReconciliacaoDoEntregueNaTransacao(c);
+      // A 20261689000000 (a devolução em duas partes fecha o pedido) sucede a 270 em concluir_estorno: cai antes, pelo mesmo motivo.
+      await desfazerDevolucaoEmDuasPartesNaTransacao(c);
       await positivo(depois);
       await negativo(antes, "concluir_estorno: corpo exato (md5)");
       await c.query(desfazer);

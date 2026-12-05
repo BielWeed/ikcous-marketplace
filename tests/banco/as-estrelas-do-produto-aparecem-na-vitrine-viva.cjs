@@ -41,6 +41,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { Client } = require("pg");
 const { lerDatabaseUrlEfemera, falhar } = require("./efemero.cjs");
+const {
+  semearEntregaParaAvaliar,
+} = require("./pedido-entregue-para-avaliar.cjs");
 
 const MIGRATIONS = path.resolve(
   __dirname,
@@ -289,10 +292,17 @@ const par = async (p) => {
 
 const SQL_INS = `INSERT INTO public.reviews (product_id, user_id, rating, comment, status)
   VALUES ($1::uuid, $2::uuid, $3::int, 'ok', $4) RETURNING id`;
-const comoCliente = (n, produto, rating) =>
-  como("authenticated", SQL_INS, [produto, autora(n), rating, "pendente"], {
-    id: autora(n),
-  }).then((r) => r[0].id);
+const comoCliente = async (n, produto, rating) => {
+  const id = autora(n);
+  await semearEntregaParaAvaliar(C, id, produto);
+  const [r] = await como(
+    "authenticated",
+    SQL_INS,
+    [produto, id, rating, "pendente"],
+    { id },
+  );
+  return r.id;
+};
 const comoAdmin = (sql, params) =>
   como("authenticated", sql, params, { id: ADMIN, claims: JWT_ADMIN });
 const publicar = (id) =>

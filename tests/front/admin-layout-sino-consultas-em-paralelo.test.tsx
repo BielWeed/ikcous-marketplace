@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 //
 // O sino do painel fazia SEIS consultas em fila (pedidos, perguntas,
-// avaliações, devoluções, privacidade, recebimentos): no 3G, cada ida e volta
-// esperava a anterior e o sino levava segundos para ficar certo. Elas são
-// independentes, então saem juntas — e uma que falha não pode apagar nem
-// zerar a contagem das outras.
+// avaliações, devoluções, privacidade, recebimentos). O teste agora mede
+// também o pagamento que chegou depois do cancelamento e a fila de desistências.
+// No 3G, cada ida e volta esperava a anterior e o sino levava segundos para
+// ficar certo. Elas são independentes, então saem juntas — e uma que falha
+// não pode apagar nem zerar a contagem das outras.
 //
-// Cada consulta falsa demora 100 ms (relógio falso): em fila seriam 600 ms;
+// Cada consulta falsa demora 100 ms (relógio falso): em fila seriam 800 ms;
 // em paralelo, ~100 ms.
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
@@ -14,19 +15,31 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const ATRASO_MS = 100;
 const PEDIDOS_PARA_PREPARAR = 4;
+const RPC_DESISTENCIAS = "admin_desistencias_listar";
 
 let iniciadas: string[] = [];
 let respondidas: string[] = [];
 let avaliacoesFalham = false;
+let pedidosParaPreparar = PEDIDOS_PARA_PREPARAR;
+let desistenciasPorConferir = 0;
+let desistenciasFalhamComAtraso = false;
 
 function criarBuilder(tabela: string) {
   const builder: any = {};
+  let contaPedidosParaPreparar = false;
   builder.select = vi.fn(() => builder);
   builder.eq = vi.fn(() => builder);
-  builder.in = vi.fn(() => builder);
+  builder.in = vi.fn((coluna: string) => {
+    if (tabela === "marketplace_orders" && coluna === "status") {
+      contaPedidosParaPreparar = true;
+    }
+    return builder;
+  });
   builder.or = vi.fn(() => builder);
   builder.is = vi.fn(() => builder);
   builder.gte = vi.fn(() => builder);
+  builder.order = vi.fn(() => builder);
+  builder.limit = vi.fn(() => builder);
   // A janela do sino (política de devolução) é lida antes da consulta de
   // recebimentos; responde na hora para não somar tempo à consulta.
   builder.maybeSingle = vi.fn(() => Promise.resolve({ data: null }));
@@ -37,7 +50,8 @@ function criarBuilder(tabela: string) {
       tabela === "reviews" && avaliacoesFalham
         ? { count: null, error: { message: "falhou" } }
         : {
-            count: tabela === "marketplace_orders" ? PEDIDOS_PARA_PREPARAR : 0,
+            count: contaPedidosParaPreparar ? pedidosParaPreparar : 0,
+            data: [],
             error: null,
           };
     return new Promise((ok) =>
@@ -59,17 +73,23 @@ vi.mock("@/lib/supabase", () => ({
     from: vi.fn((tabela: string) => criarBuilder(tabela)),
     rpc: vi.fn((nome: string) => {
       iniciadas.push(nome);
+      const falhou = nome === RPC_DESISTENCIAS && desistenciasFalhamComAtraso;
       const data =
-        nome === "admin_desistencias_listar"
-          ? { total: 0, itens: [] }
+        nome === RPC_DESISTENCIAS
+          ? { total: desistenciasPorConferir, itens: [] }
           : nome === "admin_devolucoes_listar"
             ? { total: 0, itens: [], contagem: { solicitada: 0 } }
             : { total_count: 0 };
+      const atraso = falhou ? ATRASO_MS * 2 : ATRASO_MS;
       return new Promise((ok) =>
         setTimeout(() => {
           respondidas.push(nome);
-          ok({ data, error: null });
-        }, ATRASO_MS),
+          ok(
+            falhou
+              ? { data: null, error: { message: "falhou" } }
+              : { data, error: null },
+          );
+        }, atraso),
       );
     }),
     channel: vi.fn(() => ({
@@ -102,7 +122,7 @@ vi.mock("@/hooks/useProducts", () => ({
 // @ts-expect-error flag interna do React, sem tipo público.
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
-describe("AdminLayout — o sino confere as sete fontes em paralelo", () => {
+describe("AdminLayout — o sino consulta as fontes em paralelo", () => {
   let raiz: Root;
   let hospedeiro: HTMLDivElement;
 
@@ -110,6 +130,9 @@ describe("AdminLayout — o sino confere as sete fontes em paralelo", () => {
     iniciadas = [];
     respondidas = [];
     avaliacoesFalham = false;
+    pedidosParaPreparar = PEDIDOS_PARA_PREPARAR;
+    desistenciasPorConferir = 0;
+    desistenciasFalhamComAtraso = false;
     vi.useFakeTimers();
     vi.stubGlobal(
       "BroadcastChannel",
@@ -159,21 +182,21 @@ describe("AdminLayout — o sino confere as sete fontes em paralelo", () => {
       b.textContent?.includes("Pedidos"),
     )?.textContent ?? "";
 
-  it("as sete consultas saem juntas, sem esperar uma pela outra", async () => {
+  it("as oito consultas simuladas saem juntas, sem esperar uma pela outra", async () => {
     await montar();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
     });
-    expect(iniciadas).toHaveLength(7);
-    expect(iniciadas).toContain("admin_desistencias_listar");
+    expect(iniciadas).toHaveLength(8);
+    expect(iniciadas).toContain(RPC_DESISTENCIAS);
   });
 
-  it("o sino fica pronto em ~1 atraso, não em 7", async () => {
+  it("o sino fica pronto em ~1 atraso, não em 8", async () => {
     await montar();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(ATRASO_MS + 50);
     });
-    expect(respondidas).toHaveLength(7);
+    expect(respondidas).toHaveLength(8);
     expect(textoDePedidos()).toContain(`Pedidos${PEDIDOS_PARA_PREPARAR}`);
   });
 
@@ -183,7 +206,45 @@ describe("AdminLayout — o sino confere as sete fontes em paralelo", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(ATRASO_MS + 50);
     });
-    expect(respondidas).toHaveLength(7);
+    expect(respondidas).toHaveLength(8);
     expect(textoDePedidos()).toContain(`Pedidos${PEDIDOS_PARA_PREPARAR}`);
+  });
+
+  it("Pedidos mostra a contagem durante a demora das desistências e mantém após a falha", async () => {
+    desistenciasFalhamComAtraso = true;
+    await montar();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ATRASO_MS + 50);
+    });
+    expect(iniciadas).toContain(RPC_DESISTENCIAS);
+    expect(respondidas).not.toContain(RPC_DESISTENCIAS);
+    expect(
+      hospedeiro.querySelector('button[title="Falha ao conferir avisos"]'),
+    ).toBeNull();
+    expect(textoDePedidos()).toContain(`Pedidos${PEDIDOS_PARA_PREPARAR}`);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ATRASO_MS);
+    });
+    expect(
+      hospedeiro.querySelector('button[title="Falha ao conferir avisos"]'),
+    ).not.toBeNull();
+    expect(textoDePedidos()).toContain(`Pedidos${PEDIDOS_PARA_PREPARAR}`);
+  });
+
+  it("uma desistência por conferir acende o sino mesmo sem outras pendências", async () => {
+    pedidosParaPreparar = 0;
+    desistenciasPorConferir = 1;
+    await montar();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ATRASO_MS + 50);
+    });
+    expect(
+      hospedeiro.querySelector(
+        'button[aria-label="Notificações, há avisos para conferir"]',
+      ),
+    ).not.toBeNull();
   });
 });

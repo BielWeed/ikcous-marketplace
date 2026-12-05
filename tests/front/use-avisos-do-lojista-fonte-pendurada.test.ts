@@ -22,7 +22,9 @@ type Fonte =
   | "devolucoes"
   | "privacidade"
   | "recebimentos"
-  | "estoque";
+  | "estoque"
+  | "avaliacoes"
+  | "nomes";
 
 // Portao por fonte, consumido na primeira consulta: a promessa dele decide
 // quando (ou se) a resposta chega. A rodada seguinte ja encontra o caminho livre.
@@ -69,7 +71,19 @@ function criarBuilder(tabela: string) {
   // biome-ignore lint/suspicious/noThenProperty: duble do query builder thenable do Supabase.
   builder.then = (resolve: unknown, reject?: unknown) => {
     let resposta: Promise<unknown>;
-    if (tabela === "pedidos_de_privacidade") {
+    if (tabela === "reviews") {
+      resposta = esperar("avaliacoes", {
+        data: [
+          { id: "av-1", product_id: "prod-1", rating: 5, status: "pendente" },
+        ],
+        error: null,
+      });
+    } else if (tabela === "vw_produtos_admin") {
+      resposta = esperar("nomes", {
+        data: [{ id: "prod-1", nome: "Caneta" }],
+        error: null,
+      });
+    } else if (tabela === "pedidos_de_privacidade") {
       resposta = esperar("privacidade", { data: null, count: 0, error: null });
     } else if (tabela === "marketplace_orders" && ehRecebimento) {
       resposta = esperar("recebimentos", { data: [], error: null });
@@ -107,7 +121,7 @@ vi.mock("@/hooks/useProducts", () => ({
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 interface LeituraDoHook {
-  avisos: Array<{ tipo: string; titulo: string }>;
+  avisos: Array<{ tipo: string; titulo: string; detalhe: string }>;
   carregando: boolean;
   fontesComFalha: string[];
   recarregar: () => void;
@@ -150,7 +164,7 @@ function pedido(nome: string) {
 }
 
 beforeEach(() => {
-  vi.useFakeTimers();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
   vi.clearAllMocks();
   PORTOES.clear();
   PEDIDOS_DA_VEZ = [pedido("Maria")];
@@ -166,6 +180,7 @@ afterEach(() => {
     });
   }
   document.body.innerHTML = "";
+  vi.clearAllTimers();
   vi.useRealTimers();
 });
 
@@ -186,6 +201,50 @@ describe("useAvisosDoLojista — fonte que nunca responde", () => {
     // As outras fontes responderam e nao ficam escondidas pela que travou.
     expect(atual().avisos.map((a) => a.tipo)).toContain("pergunta");
     expect(atual().avisos.map((a) => a.tipo)).not.toContain("pedido");
+  });
+
+  it.each([0, 14_500])(
+    "mostra as avaliações como Produto se os nomes não chegam (avaliações em %i ms)",
+    async (atraso) => {
+      PORTOES.set(
+        "avaliacoes",
+        new Promise((resolve) => setTimeout(resolve, atraso)),
+      );
+      PORTOES.set("nomes", PARA_SEMPRE);
+      const atual = await montarSonda();
+
+      await passar(atraso === 0 ? 5_000 : 15_000);
+
+      expect(atual().avisos.filter((a) => a.tipo === "avaliacao")).toEqual([
+        expect.objectContaining({ detalhe: "Produto" }),
+      ]);
+      expect(atual().fontesComFalha).not.toContain("avaliacao");
+    },
+  );
+
+  it("não busca nomes se as avaliações chegam depois de desmontar", async () => {
+    const { supabase } = await import("@/lib/supabase");
+    let soltar!: () => void;
+    PORTOES.set(
+      "avaliacoes",
+      new Promise<void>((resolve) => {
+        soltar = resolve;
+      }),
+    );
+    await montarSonda();
+    expect(PORTOES.has("avaliacoes")).toBe(false);
+    expect(vi.getTimerCount()).toBe(1);
+
+    await act(async () => {
+      for (const raiz of raizes.splice(0)) raiz.unmount();
+    });
+    const temporizadoresAoDesmontar = vi.getTimerCount();
+
+    soltar();
+    await passar(0);
+
+    expect(supabase.from).not.toHaveBeenCalledWith("vw_produtos_admin");
+    expect(temporizadoresAoDesmontar).toBe(0);
   });
 
   it("uma pagina de estoque pendurada tambem vira falha do estoque, sem esconder o resto", async () => {

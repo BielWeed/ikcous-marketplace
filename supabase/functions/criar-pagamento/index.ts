@@ -119,6 +119,7 @@ import {
   buscarOrdersDoPedido,
   cancelarOrder,
   chaveDoCartaoDaTentativa,
+  CODIGO_PIX_INDISPONIVEL_NA_LOJA,
   consultarOrder,
   consultarPagamento,
   criarOrder,
@@ -133,6 +134,7 @@ import {
   mapearStatus,
   mapearStatusOrder,
   MENSAGEM_PAGAR_A_SI_MESMA,
+  MENSAGEM_PIX_INDISPONIVEL_NA_LOJA,
   metodoDeCartaoValido,
   minutosDaExpiracaoPix,
   montarCorpoCartaoOrders,
@@ -146,6 +148,7 @@ import {
   orderEhDeCartao,
   parcelasDaOrder,
   parcelasValidas,
+  recusaPorContaSemChavePix,
   recusaPorPagarASiMesma,
   resolverSentinela,
   sentinelaDaChave,
@@ -945,6 +948,33 @@ export function validarCorpoDoCartao(
   };
 }
 
+export type DadosDoPagadorDoPix = {
+  documento: { type: "CPF" | "CNPJ"; number: string } | null;
+  email: string | null;
+};
+
+/**
+ * LOTE-708 (29/11/2026): `email` e `documento` OPCIONAIS do corpo do PIX, com
+ * as MESMAS regras do cartão (`validarCorpoDoCartao`) — antes iam crus ao
+ * `payer` do MP (objeto virava "[object Object]", documento "RG" de 5000
+ * caracteres entrava inteiro em `identification`). O site não manda estes
+ * campos no PIX; aceitá-los validados mantém a fiação do A-2 (documento do
+ * pagador quando o front manda). Ausente/`null` (e e-mail "") = não veio.
+ */
+export function validarCorpoDoPix(
+  body: Record<string, unknown>,
+): { ok: true; dados: DadosDoPagadorDoPix } | { ok: false; erro: string } {
+  let documento: DadosDoPagadorDoPix["documento"] = null;
+  if (body.documento !== undefined && body.documento !== null) {
+    documento = normalizarDocumento(body.documento);
+    if (!documento) return { ok: false, erro: "Informe um CPF ou CNPJ válido." };
+  }
+  if (body.email !== undefined && body.email !== null && body.email !== "" && !emailValido(body.email)) {
+    return { ok: false, erro: "E-mail inválido." };
+  }
+  return { ok: true, dados: { documento, email: emailValido(body.email) ? body.email : null } };
+}
+
 /**
  * O que a loja liga no cartão (`config_pagamento_cartao`, linha `id = 1`,
  * lida com o client de service role). `null` = cartão indisponível: linha
@@ -976,6 +1006,19 @@ async function lerConfigDoCartao(
     console.error("criar-pagamento: exceção ao ler config_pagamento_cartao", erro);
     return null;
   }
+}
+
+/** Lê a ficha da loja sem cache. Sem confirmação da ficha não nasce cobrança. */
+async function lerPagamentoOnline(supabase: ReturnType<typeof createClient>): Promise<boolean | null> {
+  try {
+    const { data, error } = await supabase.from("store_config")
+      .select("pagamento_online").limit(1).maybeSingle();
+    if (!error && typeof data?.pagamento_online === "boolean") return data.pagamento_online;
+  } catch {
+    // A leitura pode lançar (rede). A recusa abaixo não expõe detalhes do banco.
+  }
+  console.error("criar-pagamento: não foi possível ler pagamento_online na ficha da loja");
+  return null;
 }
 
 /**
@@ -1769,6 +1812,14 @@ async function handler(
     if (!validacaoCartao.ok) return json({ error: validacaoCartao.erro }, 400);
     dadosCartao = validacaoCartao.dados;
   }
+  // LOTE-708: o pagador opcional do PIX, com as regras do cartão e no mesmo
+  // ponto — antes de banco ou MP.
+  let dadosPix: DadosDoPagadorDoPix | null = null;
+  if (metodo === "pix") {
+    const validacaoPix = validarCorpoDoPix(body);
+    if (!validacaoPix.ok) return json({ error: validacaoPix.erro }, 400);
+    dadosPix = validacaoPix.dados;
+  }
 
   // PEDIDO-07 (auditoria de 26/08/2026): este createClient PRECISA ficar
   // dentro de um try — readKey nunca lança (devolve "" quando nenhuma das
@@ -2039,6 +2090,25 @@ async function handler(
     return json({ error: decisao.motivo, terminal: true }, 409);
   }
 
+  // Só quem vai criar uma cobrança consulta a pausa, antes de cancelar ou
+  // liberar a anterior para substituí-la. Consultas e confirmações não dependem dela.
+  let leituraPagamentoOnline: Promise<boolean | null> | undefined;
+  const conferirPausaAntesDeCriar = async (): Promise<Response | null> => {
+    const ligado = await (leituraPagamentoOnline ??= lerPagamentoOnline(supabase));
+    if (ligado === false) {
+      return json(
+        {
+          error: "A loja pausou o pagamento pelo app. Fale com a loja para combinar o pagamento.",
+          codigo: "pagamento_pausado",
+          terminal: true,
+        },
+        409,
+      );
+    }
+    if (ligado === null) return json({ error: "Não foi possível conferir o pagamento pelo app agora." }, 503);
+    return null;
+  };
+
   // Trava do PIX sem chave de assinatura (ver o comentário dela, lá em cima):
   // vaga LIVRE — a única saída daqui é um PIX novo.
   if (pixSemChaveDeAssinatura && decisao.acao === "criar") return respostaPixSemChaveDeAssinatura();
@@ -2071,7 +2141,10 @@ async function handler(
       );
     }
     if (dadosCartao.parcelas > configCartao.parcelasMax) {
-      return json({ error: "Esse parcelamento não está disponível nesta loja." }, 400);
+      return json(
+        { error: "Esse parcelamento não está disponível nesta loja.", codigo: "parcelas_acima_do_limite" },
+        400,
+      );
     }
   }
 
@@ -2514,6 +2587,8 @@ async function handler(
             (statusBrutoNaVaga === "action_required" || statusBrutoNaVaga === "created");
           let cartaoCanceladoParaPix = false;
           if (cartaoCancelavelParaPix) {
+            const recusa = await conferirPausaAntesDeCriar();
+            if (recusa) return recusa;
             const cancelamento3ds = await cancelarOrder({
               token: mpToken,
               orderId: idGatewayReconsulta,
@@ -2645,6 +2720,8 @@ async function handler(
         // pagável — nunca se cancela um PIX para depois negar o cartão.
         const teto = await tetoDoCartaoAtingido(supabase, pedido, 1);
         if (teto) return respostaTetoDoCartao(teto);
+        const recusa = await conferirPausaAntesDeCriar();
+        if (recusa) return recusa;
         const cancelamento = await cancelarOrder({
           token: mpToken,
           orderId: idGatewayReconsulta,
@@ -2737,6 +2814,8 @@ async function handler(
     // regra para o PIX sem a chave.
     if (cartaoSemChaveDeAssinatura) return respostaCartaoSemChaveDeAssinatura();
     if (pixSemChaveDeAssinatura) return respostaPixSemChaveDeAssinatura();
+    const recusa = await conferirPausaAntesDeCriar();
+    if (recusa) return recusa;
     const liberacao = await liberarCobranca(supabase, pedido.id, idGatewayReconsulta);
     if (!liberacao.ok) {
       // Falha de banco: nada foi cobrado ainda, e o próximo retry reencontra
@@ -2844,13 +2923,18 @@ async function handler(
   }
 
   // decisao.acao === "criar" a partir daqui.
+  const recusaDaPausa = await conferirPausaAntesDeCriar();
+  if (recusaDaPausa) return recusaDaPausa;
+
   // LAUDO 31/08 (menor E5): o e-mail da sessão entra na corrente antes do
   // fallback genérico — o MP passa a ver quem de verdade paga.
-  const email =
-    (body.email as string) ??
-    (pedido.customer_data as Record<string, unknown>)?.email ??
-    emailDoToken(req.headers.get("Authorization")) ??
-    "sem-email@ikcous.com.br";
+  // LOTE-708: o primeiro VÁLIDO da corrente, igual a `emailDoCartao` — um
+  // `customer_data.email` torto (ou "") também não vai cru ao MP.
+  const email = [
+    dadosPix?.email,
+    (pedido.customer_data as Record<string, unknown> | null)?.email,
+    emailDoToken(req.headers.get("Authorization")),
+  ].find(emailValido) ?? "sem-email@ikcous.com.br";
 
   // Os valores que os dois caminhos (PIX e cartão, os dois pela Orders API)
   // precisam produzir para a gravação e a resposta abaixo, que são IGUAIS
@@ -2905,6 +2989,23 @@ async function handler(
   // (`_shared/mercadopago.ts`), que só aceita 4xx que recusou a requisição.
   // Vale igual para PIX e cartão.
   const respostaPagarASiMesma = () => json({ error: MENSAGEM_PAGAR_A_SI_MESMA }, 502);
+
+  // Conta do MP sem chave Pix (02/12/2026): a recusa 400 de "Collector user
+  // without key enabled for QR render" (`recusaPorContaSemChavePix`). MESMO 502
+  // sem `terminal` de sempre — quem ignora `codigo` (app velho no aparelho)
+  // segue lendo `error` e oferecendo "Tentar de novo" — mais um `codigo` ADITIVO
+  // e uma frase que NÃO afirma a causa: o 13253 já apareceu numa conta que
+  // TINHA chave (relato de 2021, sumiu sozinho), e `terminal` esconderia o retry
+  // que funciona quando a lojista cadastra a chave. Só PIX (o cartão não depende
+  // de chave Pix). Nada é gravado no pedido. O log leva uma marca fixa e
+  // pesquisável, só com a origem da credencial: nunca o corpo do MP (traz o
+  // pagador) nem o token.
+  const respostaPixIndisponivelNaLoja = () => {
+    console.error(
+      `criar-pagamento: pix_sem_chave_na_conta (suspeita: recusa 400 compatível com conta sem chave Pix, origem: ${credenciaisMp.origem})`,
+    );
+    return json({ error: MENSAGEM_PIX_INDISPONIVEL_NA_LOJA, codigo: CODIGO_PIX_INDISPONIVEL_NA_LOJA }, 502);
+  };
 
   // BLOQUEIO 1 da revisão (CHECKOUT-070): a detecção de ambiente pelo
   // PREFIXO do MP_ACCESS_TOKEN ("TEST-") era NÃO-DISCRIMINANTE — medido
@@ -2981,10 +3082,10 @@ async function handler(
       corpo = montarCorpoPixOrders({
         orderId: pedido.id,
         valor: Number(pedido.total),
-        email: emailPagadorSandbox ?? String(email),
+        email: emailPagadorSandbox ?? email,
         nome: nomePagadorSandbox,
         expiracao: expiracaoPix,
-        documento: body.documento as { type: string; number: string } | undefined,
+        documento: dadosPix?.documento ?? undefined,
       });
     } catch (err) {
       // montarCorpoPixOrders LANÇA se a expiração faltar ou for inválida.
@@ -3042,6 +3143,9 @@ async function handler(
       }
       if (!r.ok) {
         if (recusaPorPagarASiMesma(r.status, r.corpoDoErro, { sandbox: emSandbox })) return respostaPagarASiMesma();
+        // Depois do "pagar a si mesma" (frase mais específica e que a própria
+        // cliente resolve) e do 409 de idempotência acima: só o 400 chega aqui.
+        if (recusaPorContaSemChavePix(r.status, r.corpoDoErro)) return respostaPixIndisponivelNaLoja();
         return json({ error: r.erro }, 502);
       }
     }
@@ -3628,10 +3732,12 @@ async function handler(
       // próprio MP): OUTRA requisição com a MESMA chave ainda está em
       // andamento, e ela pode já ter criado uma order pagável. Não é recusa:
       // é resultado desconhecido, então nunca solta a reserva.
-      // 2xx sem corpo legível ou sem id: o MP pode já ter criado a cobrança.
-      // Soltar a reserva avançaria a chave e permitiria uma segunda cobrança.
+      // 2xx sem corpo legível/sem id ou 3xx (redirect bloqueado com
+      // `redirect: "manual"`): o MP pode já ter criado a cobrança ou o gateway
+      // devolveu resposta ambígua. Soltar a reserva avançaria a chave e
+      // permitiria uma segunda cobrança.
       if (
-        (r.status >= 200 && r.status < 300) ||
+        (r.status >= 200 && r.status < 400) ||
         r.status === 0 || r.status >= 500 || r.status === 408 || r.status === 409 || r.status === 423
       ) {
         return await respostaCartaoAmbiguoNaCriacao(r.erro);

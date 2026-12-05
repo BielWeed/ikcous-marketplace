@@ -11,6 +11,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 let mockCoupons: Coupon[] = [];
 let mockFormasNaEntrega: string[] = ["pix", "card", "cash"];
+// 20261655000000: a loja nova não oferece pagamento na entrega antes de confirmar.
+let mockPagamentoNaEntregaLiberado: boolean | undefined;
 const updateCoupon = vi.fn();
 const addCoupon = vi.fn();
 
@@ -20,7 +22,10 @@ vi.mock("@/hooks/useCoupons", () => ({
 vi.mock("@/hooks/useOnlineStatus", () => ({ useOnlineStatus: () => false }));
 vi.mock("@/contexts/StoreContext", () => ({
   useStore: () => ({
-    config: { formasPagamentoEntrega: mockFormasNaEntrega },
+    config: {
+      formasPagamentoEntrega: mockFormasNaEntrega,
+      pagamentoNaEntregaLiberado: mockPagamentoNaEntregaLiberado,
+    },
   }),
 }));
 vi.mock("sonner", () => ({
@@ -55,6 +60,7 @@ describe("AdminCouponFormView — aviso do cupom que pode cobrir a compra inteir
     updateCoupon.mockResolvedValue(undefined);
     addCoupon.mockReset();
     mockFormasNaEntrega = ["pix", "card", "cash"];
+    mockPagamentoNaEntregaLiberado = undefined;
     hospedeiro = document.createElement("div");
     document.body.appendChild(hospedeiro);
     raiz = createRoot(hospedeiro);
@@ -240,5 +246,26 @@ describe("AdminCouponFormView — aviso do cupom que pode cobrir a compra inteir
       type: "percentage",
       value: 100,
     });
+  });
+
+  // Lote 746: a loja nova tem as três formas ligadas, mas o pagamento na
+  // entrega ainda não foi confirmado — para a cliente é a loja que só recebe
+  // pelo app (e sem o app ligado, nem isso): o aviso forte vale.
+  it("loja nova com o pagamento na entrega ainda não confirmado: o aviso é o mais forte", async () => {
+    mockPagamentoNaEntregaLiberado = false;
+    mockCoupons = [cupom({ value: 100 })];
+    await abrirTela("c1");
+
+    const texto = aviso()?.textContent ?? "";
+    expect(texto).toContain("não consegue fechar o pedido");
+    expect(texto).not.toBe(FRASE_PADRAO);
+  });
+
+  it("CONTROLE — a mesma loja com o pagamento na entrega confirmado: o aviso padrão", async () => {
+    mockPagamentoNaEntregaLiberado = true;
+    mockCoupons = [cupom({ value: 100 })];
+    await abrirTela("c1");
+
+    expect(aviso()?.textContent).toBe(FRASE_PADRAO);
   });
 });

@@ -6,6 +6,7 @@
  * desfazem esta sucessora ANTES da 241, só na transação do clone efêmero.
  * O rollback mantém dados e ACL; o chamador decide BEGIN/COMMIT/ROLLBACK.
  * A 20261349000000 (o pedido entregue entra na fila) é a sucessora desta: ver reconciliacao-do-entregue-posterior.cjs.
+ * A 20261689000000 (a devolução em duas partes fecha o pedido) também: ver a-devolucao-em-duas-partes-fecha-o-pedido-posterior.cjs.
  */
 
 /* eslint-disable security/detect-non-literal-fs-filename --
@@ -27,10 +28,14 @@ const PAGAMENTO_ADIANTADO = Object.freeze({
 /**
  * Desfaz a 270 na transação aberta, se no ar; repetir é no-op. Devolve true se desfez.
  * A SUCESSORA dela (a 20261349000000, que redefine pagamentos_a_reconciliar em cima do corpo da 270) cai ANTES: o
- * pré-voo do rollback da 270 recusa com o corpo novo da fila no ar.
+ * pré-voo do rollback da 270 recusa com o corpo novo da fila no ar. A outra sucessora (a 20261689000000, que redefine
+ * concluir_estorno em cima do corpo da 270) cai também antes, pelo mesmo motivo.
  */
 async function desfazerPagamentoAdiantadoNaTransacao(cliente) {
   await require("./reconciliacao-do-entregue-posterior.cjs").desfazerReconciliacaoDoEntregueNaTransacao(
+    cliente,
+  );
+  await require("./a-devolucao-em-duas-partes-fecha-o-pedido-posterior.cjs").desfazerDevolucaoEmDuasPartesNaTransacao(
     cliente,
   );
   const r = await cliente.query(PAGAMENTO_ADIANTADO.noAr);

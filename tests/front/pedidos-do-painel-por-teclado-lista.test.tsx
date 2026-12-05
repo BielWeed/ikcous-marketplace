@@ -223,3 +223,21 @@ it("o cartão que sai da lista passa o foco ao cartão seguinte e anuncia o stat
     document.querySelector("#aviso-do-status-do-pedido")?.textContent,
   ).toBe(`Pedido #${numero(A)} agora está Finalizado.`);
 });
+
+it("finalizar o único pedido da lista devolve o foco ao título de Pedidos", async () => {
+  pedidosIniciais = [pedido(A, { status: "shipping" })];
+  gravacao.sairDaLista = true;
+  await montar();
+  const titulo = hospedeiro.querySelector("h1");
+  expect(titulo?.textContent).toBe("Pedidos");
+
+  const botao = avancarDo(A) as HTMLButtonElement;
+  expect(botao.textContent).toContain("Finalizado");
+  botao.focus();
+  expect(document.activeElement).toBe(botao);
+  await act(async () => botao.click());
+  await act(async () => gravacao.soltar());
+
+  expect(cartao(A)).toBeUndefined();
+  expect(document.activeElement).toBe(titulo);
+});

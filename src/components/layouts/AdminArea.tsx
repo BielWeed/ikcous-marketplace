@@ -3,10 +3,11 @@ import { LocalErrorBoundary } from "@/components/ui/custom/LocalErrorBoundary";
 import { NOMES_DO_PAINEL, type TelaDoPainel } from "@/config/nomes-do-painel";
 import { useDeferredRender } from "@/hooks/useDeferredRender";
 import { cn } from "@/lib/utils";
+import { uuidDeUsuarioValido } from "@/lib/uuid-valido";
 import type { View } from "@/types";
 import { PreloadedOrLazy, lazyWithPreload } from "@/utils/lazyWithPreload";
 import { AnimatePresence, motion } from "framer-motion";
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useLayoutEffect } from "react";
 
 // --- LAZY LOADED ADMIN VIEWS ---
 const AdminDashboard = lazyWithPreload(() =>
@@ -136,6 +137,78 @@ const AdminNotifications = lazyWithPreload(() =>
 );
 
 const SEM_DESCARTES: ReadonlyMap<View, number> = new Map();
+
+function criarControladorDeOwnership(
+  viewInicial: View,
+  setBackInicial: (fn: (() => void) | null) => void,
+  setDirtyInicial: (dirty: boolean) => void,
+) {
+  let viewAtual = viewInicial;
+  let donoBack: View | null = null;
+  let donoDirty: View | null = null;
+  let setBack = setBackInicial;
+  let setDirty = setDirtyInicial;
+  const cacheBack = new Map<View, (fn: (() => void) | null) => void>();
+  const cacheDirty = new Map<View, (dirty: boolean) => void>();
+
+  return {
+    aoMudarView(
+      currentView: View,
+      proximoSetBack: (fn: (() => void) | null) => void,
+      proximoSetDirty: (dirty: boolean) => void,
+    ) {
+      setBack = proximoSetBack;
+      setDirty = proximoSetDirty;
+      viewAtual = currentView;
+      if (donoBack !== null && donoBack !== currentView) {
+        donoBack = null;
+        setBack(null);
+      }
+      if (donoDirty !== null && donoDirty !== currentView) {
+        donoDirty = null;
+        setDirty(false);
+      }
+    },
+    setBackOverridePara(view: View) {
+      let fn = cacheBack.get(view);
+      if (!fn) {
+        fn = (override) => {
+          if (override === null) {
+            if (donoBack === view) {
+              donoBack = null;
+              setBack(null);
+            }
+            return;
+          }
+          if (viewAtual !== view) return;
+          donoBack = view;
+          setBack(override);
+        };
+        cacheBack.set(view, fn);
+      }
+      return fn;
+    },
+    setDirtyPara(view: View) {
+      let fn = cacheDirty.get(view);
+      if (!fn) {
+        fn = (dirty) => {
+          if (!dirty) {
+            if (donoDirty === view) {
+              donoDirty = null;
+              setDirty(false);
+            }
+            return;
+          }
+          if (viewAtual !== view) return;
+          donoDirty = view;
+          setDirty(true);
+        };
+        cacheDirty.set(view, fn);
+      }
+      return fn;
+    },
+  };
+}
 
 function DeferredTabContent({
   active,
@@ -282,6 +355,7 @@ interface AdminAreaProps {
   ) => void;
   readonly selectedProductId: string | null;
   readonly setIsAdminDirty: (dirty: boolean) => void;
+  readonly setPublicacaoDeProdutoEmAndamento?: (pendente: boolean) => void;
   readonly setRascunhoDePedidoPendente?: (pendente: boolean) => void;
   readonly setBackOverride: (fn: (() => void) | null) => void;
   readonly handleAdminUserDetailBack: () => void;
@@ -301,6 +375,7 @@ export function AdminArea({
   onNavigate,
   selectedProductId,
   setIsAdminDirty,
+  setPublicacaoDeProdutoEmAndamento,
   setRascunhoDePedidoPendente,
   setBackOverride,
   handleAdminUserDetailBack,
@@ -309,6 +384,18 @@ export function AdminArea({
   userId,
   descarteDaTela = SEM_DESCARTES,
 }: AdminAreaProps) {
+  // Ownership por View: `<AnimatePresence mode="wait">` atrasa o desmonte da
+  // view secundária (220ms ou próximo frame com `duration: 0`), fazendo seu
+  // cleanup rodar depois que a aba destino já assumiu `backOverride`/`dirty`.
+  const [ownership] = useState(() =>
+    criarControladorDeOwnership(currentView, setBackOverride, setIsAdminDirty),
+  );
+  useLayoutEffect(() => {
+    ownership.aoMudarView(currentView, setBackOverride, setIsAdminDirty);
+  }, [ownership, currentView, setBackOverride, setIsAdminDirty]);
+  const setBackOverridePara = ownership.setBackOverridePara;
+  const setDirtyPara = ownership.setDirtyPara;
+
   // A ficha é uma pausa na visita ao CRM, não uma abertura nova da tela.
   const [visitaCrm, setVisitaCrm] = useState(currentView === "admin-crm");
   useEffect(() => {
@@ -357,7 +444,7 @@ export function AdminArea({
               onNavigate: onNavigate,
               active: currentView === "admin-settings",
               grupoInicial: selectedProductId,
-              onSetDirty: setIsAdminDirty,
+              onSetDirty: setDirtyPara("admin-settings"),
             }}
           />
         </DeferredTabContent>
@@ -438,7 +525,7 @@ export function AdminArea({
                       onNavigate: onNavigate,
                       active: currentView === "admin-orders",
                       selectedOrderId: selectedProductId,
-                      onSetBackOverride: setBackOverride,
+                      onSetBackOverride: setBackOverridePara("admin-orders"),
                       setRascunhoDePedidoPendente,
                     }}
                   />
@@ -547,7 +634,7 @@ export function AdminArea({
                       onNavigate: onNavigate,
                       active: currentView === "admin-orders",
                       selectedOrderId: selectedProductId,
-                      onSetBackOverride: setBackOverride,
+                      onSetBackOverride: setBackOverridePara("admin-orders"),
                       setRascunhoDePedidoPendente,
                     }}
                   />
@@ -620,8 +707,11 @@ export function AdminArea({
                           props={{
                             productId: selectedProductId || undefined,
                             onNavigate: onNavigate,
-                            onSetDirty: setIsAdminDirty,
-                            onSetBackOverride: setBackOverride,
+                            onSetDirty: setDirtyPara("admin-product-form"),
+                            onSetPublicacaoEmAndamento:
+                              setPublicacaoDeProdutoEmAndamento,
+                            onSetBackOverride:
+                              setBackOverridePara("admin-product-form"),
                             userId,
                           }}
                         />
@@ -635,7 +725,7 @@ export function AdminArea({
                           props={{
                             onNavigate: onNavigate,
                             active: currentView === "admin-fornecedores",
-                            onSetDirty: setIsAdminDirty,
+                            onSetDirty: setDirtyPara("admin-fornecedores"),
                           }}
                         />
                       </LocalErrorBoundary>
@@ -660,7 +750,7 @@ export function AdminArea({
                           props={{
                             couponId: selectedProductId || undefined,
                             onNavigate: onNavigate,
-                            onSetDirty: setIsAdminDirty,
+                            onSetDirty: setDirtyPara("admin-coupon-form"),
                           }}
                         />
                       </LocalErrorBoundary>
@@ -673,8 +763,8 @@ export function AdminArea({
                           props={{
                             onNavigate: onNavigate,
                             active: currentView === "admin-pdv",
-                            onSetDirty: setIsAdminDirty,
-                            onSetBackOverride: setBackOverride,
+                            onSetDirty: setDirtyPara("admin-pdv"),
+                            onSetBackOverride: setBackOverridePara("admin-pdv"),
                           }}
                         />
                       </LocalErrorBoundary>
@@ -689,8 +779,9 @@ export function AdminArea({
                             active: currentView === "admin-financeiro",
                             // `onNavigate("admin-financeiro", "caixa")`: o id é a aba.
                             abaInicial: selectedProductId,
-                            onSetDirty: setIsAdminDirty,
-                            onSetBackOverride: setBackOverride,
+                            onSetDirty: setDirtyPara("admin-financeiro"),
+                            onSetBackOverride:
+                              setBackOverridePara("admin-financeiro"),
                           }}
                         />
                       </LocalErrorBoundary>
@@ -704,8 +795,9 @@ export function AdminArea({
                             onNavigate: onNavigate,
                             active: currentView === "admin-devolucoes",
                             selectedDevolucaoId: selectedProductId,
-                            onSetDirty: setIsAdminDirty,
-                            onSetBackOverride: setBackOverride,
+                            onSetDirty: setDirtyPara("admin-devolucoes"),
+                            onSetBackOverride:
+                              setBackOverridePara("admin-devolucoes"),
                           }}
                         />
                       </LocalErrorBoundary>
@@ -718,8 +810,9 @@ export function AdminArea({
                           props={{
                             onNavigate: onNavigate,
                             active: currentView === "admin-banners",
-                            onSetDirty: setIsAdminDirty,
-                            onSetBackOverride: setBackOverride,
+                            onSetDirty: setDirtyPara("admin-banners"),
+                            onSetBackOverride:
+                              setBackOverridePara("admin-banners"),
                           }}
                         />
                       </LocalErrorBoundary>
@@ -731,7 +824,9 @@ export function AdminArea({
                           component={AdminFreeShippingCard}
                           props={{
                             active: currentView === "admin-free-shipping-card",
-                            onSetDirty: setIsAdminDirty,
+                            onSetDirty: setDirtyPara(
+                              "admin-free-shipping-card",
+                            ),
                           }}
                         />
                       </LocalErrorBoundary>
@@ -744,7 +839,7 @@ export function AdminArea({
                           props={{
                             onNavigate,
                             active: currentView === "admin-app-color",
-                            onSetDirty: setIsAdminDirty,
+                            onSetDirty: setDirtyPara("admin-app-color"),
                           }}
                         />
                       </LocalErrorBoundary>
@@ -757,8 +852,9 @@ export function AdminArea({
                           props={{
                             onNavigate: onNavigate,
                             active: currentView === "admin-carousels",
-                            onSetDirty: setIsAdminDirty,
-                            onSetBackOverride: setBackOverride,
+                            onSetDirty: setDirtyPara("admin-carousels"),
+                            onSetBackOverride:
+                              setBackOverridePara("admin-carousels"),
                           }}
                         />
                       </LocalErrorBoundary>
@@ -771,7 +867,7 @@ export function AdminArea({
                           props={{
                             onNavigate: onNavigate,
                             active: currentView === "admin-shipping",
-                            onSetDirty: setIsAdminDirty,
+                            onSetDirty: setDirtyPara("admin-shipping"),
                           }}
                         />
                       </LocalErrorBoundary>
@@ -784,7 +880,7 @@ export function AdminArea({
                           props={{
                             onNavigate: onNavigate,
                             active: currentView === "admin-shipping-national",
-                            onSetDirty: setIsAdminDirty,
+                            onSetDirty: setDirtyPara("admin-shipping-national"),
                           }}
                         />
                       </LocalErrorBoundary>
@@ -797,7 +893,7 @@ export function AdminArea({
                           props={{
                             onNavigate: onNavigate,
                             active: currentView === "admin-reviews",
-                            onSetDirty: setIsAdminDirty,
+                            onSetDirty: setDirtyPara("admin-reviews"),
                           }}
                         />
                       </LocalErrorBoundary>
@@ -809,9 +905,9 @@ export function AdminArea({
                           component={AdminQA}
                           props={{
                             onNavigate: onNavigate,
-                            active: true,
-                            onSetDirty: setIsAdminDirty,
-                            onSetBackOverride: setBackOverride,
+                            active: currentView === "admin-qa",
+                            onSetDirty: setDirtyPara("admin-qa"),
+                            onSetBackOverride: setBackOverridePara("admin-qa"),
                           }}
                         />
                       </LocalErrorBoundary>
@@ -838,8 +934,9 @@ export function AdminArea({
                           component={AdminPush}
                           props={{
                             onNavigate: onNavigate,
-                            targetUserId: selectedProductId || undefined,
-                            onSetDirty: setIsAdminDirty,
+                            targetUserId:
+                              uuidDeUsuarioValido(selectedProductId),
+                            onSetDirty: setDirtyPara("admin-push"),
                           }}
                         />
                       </LocalErrorBoundary>
@@ -866,8 +963,10 @@ export function AdminArea({
                           props={{
                             onNavigate,
                             active: currentView === "admin-whatsapp-config",
-                            onSetDirty: setIsAdminDirty,
-                            onSetBackOverride: setBackOverride,
+                            onSetDirty: setDirtyPara("admin-whatsapp-config"),
+                            onSetBackOverride: setBackOverridePara(
+                              "admin-whatsapp-config",
+                            ),
                             secaoInicial: "contato",
                           }}
                         />
@@ -881,8 +980,9 @@ export function AdminArea({
                           props={{
                             onNavigate,
                             active: currentView === "admin-about-store",
-                            onSetDirty: setIsAdminDirty,
-                            onSetBackOverride: setBackOverride,
+                            onSetDirty: setDirtyPara("admin-about-store"),
+                            onSetBackOverride:
+                              setBackOverridePara("admin-about-store"),
                           }}
                         />
                       </LocalErrorBoundary>

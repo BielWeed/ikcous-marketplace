@@ -150,9 +150,9 @@ export async function carregarChavesVapid(
 // ---------------------------------------------------------------------------
 
 /**
- * O endpoint de push é uma URL com token de dispositivo. Ele volta para a tela
- * do admin e para o log, então sai daqui encurtado: origem + os 8 últimos
- * caracteres, o suficiente para diferenciar dois aparelhos sem publicar o token.
+ * O endpoint de push é uma URL com token de dispositivo. Para os logs que
+ * identificam um aparelho sem publicar a URL inteira, usamos origem + os 8
+ * últimos caracteres. O resumo HTTP não expõe nem essa versão encurtada.
  */
 export function endpointResumido(endpoint: string): string {
   try {
@@ -164,33 +164,100 @@ export function endpointResumido(endpoint: string): string {
   }
 }
 
-/**
- * Traduz o erro do envio em motivo legível, código HTTP e "essa inscrição
- * morreu?".
- *
- * O `instanceof` sozinho não basta: se a biblioteca for carregada duas vezes
- * (versões diferentes no cache do Deno), o instanceof falha e a inscrição
- * expirada deixaria de ser removida. Por isso o segundo caminho, por formato.
- */
-export function classificarFalha(erro: unknown) {
-  const resposta =
-    erro instanceof webpush.PushMessageError
-      ? erro.response
-      : (erro as { response?: Response })?.response;
+function substituirFormas(
+  texto: string,
+  formas: string[],
+  substituto: string,
+): string {
+  if (!texto || formas.length === 0) return texto;
+  const [forma, ...restantes] = formas;
+  return texto
+    .split(forma)
+    .map((trecho) => substituirFormas(trecho, restantes, substituto))
+    .join(substituto);
+}
 
-  if (resposta && typeof resposta.status === "number") {
-    const status = resposta.status;
-    const texto = resposta.statusText ? ` ${resposta.statusText}` : "";
+/**
+ * Substitui qualquer ocorrência do endpoint de push (tanto a forma literal
+ * quanto a forma canônica produzida por `new URL`/`fetch`: host minúsculo,
+ * sem porta padrão `:443`, sem espaços nas pontas, `..` resolvido, sem `#hash`
+ * e forma decodificada de `%XX`) pelo formato encurtado, evitando que mensagens
+ * de rede ou `statusText` do provedor publiquem o token inteiro no log.
+ */
+export function sanitizarEndpointNoTexto(
+  texto: string,
+  endpoint: string,
+): string {
+  const valor = String(texto ?? "");
+  if (!valor || typeof endpoint !== "string" || !endpoint) return valor;
+  const limpo = endpoint.trim();
+  if (!limpo) return valor;
+  const resumido = endpointResumido(endpoint);
+  const candidatos = new Set<string>([limpo]);
+  try {
+    const url = new URL(endpoint);
+    candidatos.add(url.href);
+    if (url.hash) candidatos.add(url.href.slice(0, -url.hash.length));
+    if (url.pathname !== "/") {
+      candidatos.add(`${url.origin}${url.pathname}`);
+    } else if (!url.search && !url.hash) {
+      candidatos.add(url.origin);
+    }
+    for (const candidata of [url.href, limpo]) {
+      try {
+        const decodificada = decodeURIComponent(candidata);
+        if (decodificada) candidatos.add(decodificada);
+      } catch {
+        // percent-encoding incompleto: segue com as demais formas
+      }
+    }
+  } catch {
+    // endpoint não parseável como URL: substitui apenas a forma literal
+  }
+  const formas = [...candidatos].sort((a, b) => b.length - a.length);
+  return substituirFormas(valor, formas, resumido);
+}
+
+// Frase fixa que o painel reconhece como envio sem confirmação, não recusa.
+const MOTIVO_ENVIO_SEM_CONFIRMACAO =
+  "Sem resposta do serviço de push dentro do prazo; o aviso pode ter chegado ao aparelho mesmo assim";
+
+class TempoDePushEsgotado extends Error {
+  constructor() {
+    super(MOTIVO_ENVIO_SEM_CONFIRMACAO);
+  }
+}
+
+// O instanceof sozinho não basta: duas cópias da biblioteca podem ter
+// construtores diferentes. Nesse caso, reconhecemos a resposta pelo formato.
+function respostaDoErroDePush(erro: unknown): Response | undefined {
+  return erro instanceof webpush.PushMessageError
+    ? erro.response
+    : (erro as { response?: Response })?.response;
+}
+
+/** Traduz a falha em categoria pública, código HTTP e estado da inscrição. */
+export function classificarFalha(erro: unknown) {
+  const status = respostaDoErroDePush(erro)?.status;
+  if (
+    typeof status === "number" && Number.isInteger(status) &&
+    status >= 100 && status <= 599
+  ) {
+    const inscricaoMorta = status === 404 || status === 410;
     return {
       status,
-      motivo: `push service respondeu ${status}${texto}`,
-      inscricaoMorta: status === 404 || status === 410,
+      motivo: inscricaoMorta
+        ? `O aparelho não aceita mais notificações (HTTP ${status}).`
+        : `O serviço de notificação recusou o envio (HTTP ${status}).`,
+      inscricaoMorta,
     };
   }
 
   return {
     status: null,
-    motivo: erro instanceof Error ? erro.message : String(erro),
+    motivo: erro instanceof TempoDePushEsgotado
+      ? MOTIVO_ENVIO_SEM_CONFIRMACAO
+      : "Falha ao enviar.",
     inscricaoMorta: false,
   };
 }
@@ -285,7 +352,8 @@ export function dispararSemEsperarCliente<T>(
 
 /**
  * Agrupa as falhas por motivo. Uma lista de 200 linhas repetindo
- * "push service respondeu 401" não ajuda ninguém; "401 em 200 dispositivos"
+ * "O serviço de notificação recusou o envio (HTTP 401)." não ajuda ninguém;
+ * "401 em 200 dispositivos"
  * ajuda, e cabe no toast.
  */
 export function resumir(itens: any[]) {
@@ -297,7 +365,7 @@ export function resumir(itens: any[]) {
       motivo: item.motivo,
       status: item.status ?? null,
       quantidade: 0,
-      exemplo: endpointResumido(item.endpoint),
+      exemplo: "(endereço omitido)",
     };
     grupo.quantidade += 1;
     grupos.set(chave, grupo);
@@ -354,9 +422,7 @@ async function esperarComLimite<T>(
   operacao: () => PromiseLike<T>,
   ms: number,
 ): Promise<T> {
-  const erro = new Error(
-    "Sem resposta do serviço de push dentro do prazo; o aviso pode ter chegado ao aparelho mesmo assim",
-  );
+  const erro = new TempoDePushEsgotado();
   if (ms <= 0) throw erro;
   let temporizador: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -408,6 +474,7 @@ export async function enviarParaInscritos({
   opcoesDeEnvio = {},
   tempoLimitePorEnvioMs = 10_000,
   prazoFinalMs = Infinity,
+  logsSemDetalhes = false,
 }: any) {
   const itens: any[] = [];
   const tempoRestante = () =>
@@ -464,6 +531,25 @@ export async function enviarParaInscritos({
       }
 
       const { motivo, status, inscricaoMorta } = classificarFalha(erro);
+      const mensagem = `${rotulo}: falha ao enviar push`;
+      if (logsSemDetalhes) console.error(mensagem);
+      else {
+        const resposta = respostaDoErroDePush(erro);
+        console.error(mensagem, {
+          endpoint: endpointResumido(sub.endpoint),
+          status,
+          statusText: sanitizarEndpointNoTexto(
+            resposta?.statusText ?? "",
+            sub.endpoint,
+          ),
+          nome: erro instanceof Error
+            ? sanitizarEndpointNoTexto(erro.name, sub.endpoint)
+            : typeof erro,
+          detalhe: !resposta && erro instanceof Error
+            ? sanitizarEndpointNoTexto(erro.message, sub.endpoint)
+            : "",
+        });
+      }
       let removida = false;
       if (inscricaoMorta && aoDetectarMorta) {
         try {
@@ -476,11 +562,9 @@ export async function enviarParaInscritos({
           if (resultado && resultado.error != null) throw resultado.error;
           removida = true;
         } catch (erroDaRemocao) {
-          console.error(
-            `${rotulo}: falhou ao remover inscrição morta`,
-            endpointResumido(sub.endpoint),
-            erroDaRemocao,
-          );
+          const mensagem = `${rotulo}: falhou ao remover inscrição morta`;
+          if (logsSemDetalhes) console.error(mensagem);
+          else console.error(mensagem, endpointResumido(sub.endpoint), erroDaRemocao);
         }
       }
       itens.push({

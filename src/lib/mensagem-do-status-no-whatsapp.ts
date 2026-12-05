@@ -10,6 +10,7 @@ import {
   ROTULO_RETIRADA_FEITA,
   ROTULO_RETIRADA_PRONTA,
 } from "@/lib/rotulos-das-etapas";
+import { removerSurrogatesOrfaos } from "@/lib/whatsapp-do-cliente";
 
 /**
  * O nome da etapa como a CLIENTE lê no app, para o que a lojista manda a ela
@@ -58,18 +59,19 @@ function limitarTrechoParaWhatsapp(
   max: number,
   maxCodificado: number,
 ): string {
+  const limpo = removerSurrogatesOrfaos(texto);
   if (
-    texto.length <= max &&
-    encodeURIComponent(texto).length <= maxCodificado
+    limpo.length <= max &&
+    encodeURIComponent(limpo).length <= maxCodificado
   ) {
-    return texto;
+    return limpo;
   }
 
   // O mesmo caractere pode ocupar mais de uma posição na URL. Reserve
   // espaço para as reticências e conte por pontos de código, sem partir pares.
   let restante = maxCodificado - encodeURIComponent("…").length;
   let unidades = 0;
-  for (const caractere of texto) {
+  for (const caractere of limpo) {
     restante -= encodeURIComponent(caractere).length;
     if (restante < 0 || unidades + caractere.length >= max) break;
     unidades += caractere.length;
@@ -77,7 +79,13 @@ function limitarTrechoParaWhatsapp(
 
   // Inclui o próximo ponto de código para o helper localizar a fronteira,
   // sem precisar segmentar o texto inteiro quando ele é muito grande.
-  return cortarTexto(texto.slice(0, unidades + 3), unidades + 1);
+  // Limpa eventual metade de par substituto cortada pelo `slice`.
+  return removerSurrogatesOrfaos(
+    cortarTexto(
+      removerSurrogatesOrfaos(limpo.slice(0, unidades + 3)),
+      unidades + 1,
+    ),
+  );
 }
 
 /**
@@ -96,7 +104,9 @@ export function mensagemDoStatusNoWhatsapp({
   enderecoDeRetirada,
   horarioDeAtendimento,
 }: DadosDaMensagem): string {
-  const codigo = normalizarCodigoDeRastreio(codigoDeRastreio ?? "");
+  const codigo = normalizarCodigoDeRastreio(
+    removerSurrogatesOrfaos(codigoDeRastreio ?? ""),
+  );
   const link =
     status === "shipping" && !retiradaNaLoja
       ? linkDeRastreioDeCodigoValido(codigo)
@@ -106,28 +116,41 @@ export function mensagemDoStatusNoWhatsapp({
     : "";
   let orientacoesDeRetirada = "";
   if (retiradaNaLoja === true && status === "shipping") {
-    if (enderecoDeRetirada?.trim()) {
-      const endereco = limitarTrechoParaWhatsapp(enderecoDeRetirada, 300, 950);
+    const enderecoLimpo = enderecoDeRetirada
+      ? removerSurrogatesOrfaos(enderecoDeRetirada)
+      : "";
+    if (enderecoLimpo.trim()) {
+      const endereco = limitarTrechoParaWhatsapp(enderecoLimpo, 300, 950);
       orientacoesDeRetirada += `Retire em: ${endereco}\n`;
-      if (endereco !== enderecoDeRetirada) {
+      if (endereco !== enderecoLimpo) {
         orientacoesDeRetirada += "(endereço resumido — confirme com a loja)\n";
       }
     }
     // Nunca corte o horário: o fim pode conter um dia fechado ou uma exceção.
+    const horarioLimpo = horarioDeAtendimento
+      ? removerSurrogatesOrfaos(horarioDeAtendimento)
+      : "";
     const horarioCabe =
-      horarioDeAtendimento &&
-      nomeTemConteudoVisivel(horarioDeAtendimento) &&
-      horarioDeAtendimento.length <= 200 &&
-      encodeURIComponent(horarioDeAtendimento).length <= 650;
+      horarioLimpo &&
+      nomeTemConteudoVisivel(horarioLimpo) &&
+      horarioLimpo.length <= 200 &&
+      encodeURIComponent(horarioLimpo).length <= 650;
     orientacoesDeRetirada += horarioCabe
-      ? `Horário: ${horarioDeAtendimento}\n`
+      ? `Horário: ${horarioLimpo}\n`
       : "Confirme o horário de retirada com a loja antes de vir.\n";
   }
+  const clienteLimpo =
+    nomeDoCliente == null
+      ? nomeDoCliente
+      : removerSurrogatesOrfaos(nomeDoCliente);
+  const lojaLimpa = removerSurrogatesOrfaos(nomeDaLoja);
   // Pedido cancelado não agradece a compra: avisa e deixa a conversa aberta
   // para a lojista explicar o motivo.
   const fecho =
     status === "cancelled"
       ? "Qualquer dúvida sobre o cancelamento, é só responder esta mensagem."
-      : `Obrigado por comprar na ${nomeTemConteudoVisivel(nomeDaLoja) ? nomeDaLoja : branding.appName}!`;
-  return `Olá ${nomeOuReserva(nomeDoCliente, "Cliente")}!\n\nSeu pedido #${numeroDoPedido} foi atualizado.\nStatus: ${rotuloDoStatus}\n${rastreio}${orientacoesDeRetirada}\n${fecho}`;
+      : `Obrigado por comprar na ${nomeTemConteudoVisivel(lojaLimpa) ? lojaLimpa : branding.appName}!`;
+  return removerSurrogatesOrfaos(
+    `Olá ${nomeOuReserva(clienteLimpo, "Cliente")}!\n\nSeu pedido #${numeroDoPedido} foi atualizado.\nStatus: ${rotuloDoStatus}\n${rastreio}${orientacoesDeRetirada}\n${fecho}`,
+  );
 }

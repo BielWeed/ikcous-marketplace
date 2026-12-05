@@ -18,6 +18,7 @@ import {
   AlertCircle,
   CheckCircle2,
   ChevronDown,
+  Clock,
   Copy,
   KeyRound,
   Loader2,
@@ -37,6 +38,7 @@ import {
   AVISO_CHAVES_DE_TESTE,
   AVISO_CHAVE_DE_TESTE_EM_MODO_DE_TESTE,
   AVISO_MODO_DE_TESTE_EM_PRODUCAO,
+  CONFERIR_CHAVE_PIX,
   PASSOS_DO_GUIA,
   RECADO_DE_SEGURANCA,
   montarPromptParaAgenteMp,
@@ -209,6 +211,25 @@ function textoDaFalta(falta: string): string {
  */
 const SERVICO_DE_CHAVES_INATIVO =
   "O serviço de chaves do Mercado Pago ainda não está ativado nesta instalação. Fale com o suporte para ativá-lo no servidor.";
+
+/**
+ * Quanto vale o "Conectado" do último teste. Nenhuma tela refaz o teste sozinha:
+ * depois disto o resumo deixa de ser verde e convida a testar de novo (só o que
+ * se EXIBE; nada vai ao servidor).
+ */
+const VALIDADE_DO_TESTE_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** O fuso do painel: o mesmo para o dia e para a hora do último teste. */
+const FUSO_DO_PAINEL = "America/Sao_Paulo";
+
+/** O dia (DD/MM, calendário de São Paulo) de um instante ISO. */
+function diaEMesDoTeste(quando: string): string {
+  return new Date(quando).toLocaleDateString("pt-BR", {
+    day: "2-digit",
+    month: "2-digit",
+    timeZone: FUSO_DO_PAINEL,
+  });
+}
 
 /**
  * PRAZOS DA SEÇÃO (07/11/2026). Rede "pendurada" conecta e não responde: sem
@@ -448,9 +469,31 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
   // (e o aviso ao painel de Ajustes) que ela confirmou. Mesmo molde de
   // `geracaoDaConfigRef` no StoreContext.
   const geracaoRef = useRef(0);
+  const montadoRef = useRef(true);
+  const lendoRef = useRef(false);
+
+  // Trava síncrona compartilhada entre salvar, testarConexao e
+  // pausarOuRetomar: fecha cliques simultâneos no mesmo tick antes de o React
+  // re-renderizar os estados `salvando`/`testando`/`alternandoPix`. Só liga
+  // após todos os early returns de validação e sempre solta no `finally`.
+  const operacaoEmVooRef = useRef(false);
+
+  // Ciclo de vida (seguro em React 19 StrictMode): o cleanup invalida a
+  // geração em voo e libera `lendoRef` para o remount não travar em
+  // `carregando = true`.
+  useEffect(() => {
+    montadoRef.current = true;
+    return () => {
+      montadoRef.current = false;
+      geracaoRef.current += 1;
+      lendoRef.current = false;
+    };
+  }, []);
 
   const ler = useCallback(async () => {
-    geracaoRef.current += 1;
+    if (lendoRef.current || operacaoEmVooRef.current) return;
+    lendoRef.current = true;
+    const geracao = ++geracaoRef.current;
     setCarregando(true);
     setErroCarga(null);
     try {
@@ -458,6 +501,7 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
         { acao: "ler" },
         PRAZO_DE_LER_MS,
       );
+      if (!montadoRef.current || geracao !== geracaoRef.current) return;
       if (error) throw error;
       const lida = comoConfig(data);
       setConfig(lida);
@@ -475,16 +519,20 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
       // comentário do prop `onPixAlternado`, acima).
       onPixAlternadoRef.current?.(lida.pix_ligado, lida.public_key_na_loja);
     } catch (err) {
-      setErroCarga(
-        await erroAmigavel(
-          err,
-          "Não consegui ler as chaves salvas agora. Tente de novo em instantes.",
-          SEM_RESPOSTA_AO_LER,
-          PRAZO_DE_LER_MS,
-        ),
+      if (!montadoRef.current || geracao !== geracaoRef.current) return;
+      const mensagem = await erroAmigavel(
+        err,
+        "Não consegui ler as chaves salvas agora. Tente de novo em instantes.",
+        SEM_RESPOSTA_AO_LER,
+        PRAZO_DE_LER_MS,
       );
+      if (!montadoRef.current || geracao !== geracaoRef.current) return;
+      setErroCarga(mensagem);
     } finally {
-      setCarregando(false);
+      if (montadoRef.current && geracao === geracaoRef.current) {
+        lendoRef.current = false;
+        setCarregando(false);
+      }
     }
   }, []);
 
@@ -504,8 +552,8 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
         { acao: "ler" },
         PRAZO_DE_LER_MS,
       );
+      if (!montadoRef.current || geracao !== geracaoRef.current) return;
       if (error) return;
-      if (geracao !== geracaoRef.current) return;
       const lida = comoConfig(data);
       setConfig(lida);
       onPixAlternadoRef.current?.(lida.pix_ligado, lida.public_key_na_loja);
@@ -521,20 +569,30 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
     accessToken.length > 0 ||
     webhookSecret.length > 0;
 
+  const pendenteAoSair = dirty || alternandoPix;
   useEffect(() => {
-    onDirtyMudou?.(dirty);
-  }, [dirty, onDirtyMudou]);
+    onDirtyMudou?.(pendenteAoSair);
+  }, [pendenteAoSair, onDirtyMudou]);
 
   const salvar = async () => {
     if (troca.travado) return;
+    // Não salva no meio de outra operação (ler/salvar/testar/pausar/retomar).
+    if (
+      operacaoEmVooRef.current ||
+      lendoRef.current ||
+      salvando ||
+      testando ||
+      alternandoPix ||
+      carregando
+    ) {
+      return;
+    }
     if (isOffline) {
       toast.error("Sem conexão com a internet", {
         description: "Você precisa estar online para salvar.",
       });
       return;
     }
-    // Não salva no meio de um pausar/retomar (as duas gravações correm juntas).
-    if (salvando || alternandoPix) return;
     const chavePublica = publicKey.trim();
     const tokenSecreto = accessToken.trim();
     if (!chavePublica) {
@@ -556,10 +614,11 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
       return;
     }
 
-    geracaoRef.current += 1;
+    operacaoEmVooRef.current = true;
+    const geracao = ++geracaoRef.current;
     setSalvando(true);
-    haptic.medium();
     try {
+      haptic.medium();
       // Segredo vazio NÃO vai na carga: servidor interpreta ausência como
       // "mantém a salva" — o campo vazio nunca apaga chave de verdade.
       const corpo: Record<string, unknown> = {
@@ -570,10 +629,12 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
       if (webhookSecret.trim()) corpo.webhook_secret = webhookSecret.trim();
 
       const { data, error } = await chamarEdge(corpo, PRAZO_DE_GRAVAR_MS);
+      if (!montadoRef.current || geracao !== geracaoRef.current) return;
       if (error) throw error;
 
       const salva = comoConfig(data);
       const ligadoAntes = config.pix_ligado;
+      setErroCarga(null);
       setConfig(salva);
       setPublicKey(salva.public_key ?? "");
       setAccessToken("");
@@ -588,7 +649,7 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
       const devolvido = (data ?? {}) as EstadoDevolvido;
       setAvisoPix(devolvido.aviso ?? null);
       setEcoDaVitrine(salva.pix_ligado !== ligadoAntes);
-      onPixAlternado?.(salva.pix_ligado, salva.public_key_na_loja);
+      onPixAlternadoRef.current?.(salva.pix_ligado, salva.public_key_na_loja);
       haptic.success();
       // Só fala do TESTE quando ele rodou (`testou`): re-salvar sem mudar
       // nada não chama o Mercado Pago, e dizer "o teste passou" seria mentira.
@@ -605,17 +666,19 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
               : "Veja abaixo o que ainda falta para receber pelo app.",
       });
     } catch (err) {
+      if (!montadoRef.current || geracao !== geracaoRef.current) return;
       haptic.error();
-      toast.error(
-        await erroAmigavel(
-          err,
-          "Não consegui salvar as chaves agora. Tente de novo.",
-          SEM_RESPOSTA_AO_SALVAR,
-        ),
+      const mensagem = await erroAmigavel(
+        err,
+        "Não consegui salvar as chaves agora. Tente de novo.",
+        SEM_RESPOSTA_AO_SALVAR,
       );
+      if (!montadoRef.current || geracao !== geracaoRef.current) return;
+      toast.error(mensagem);
       if (err instanceof PrazoEsgotado) void reler();
     } finally {
-      setSalvando(false);
+      operacaoEmVooRef.current = false;
+      if (montadoRef.current) setSalvando(false);
     }
   };
 
@@ -648,25 +711,37 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
     }));
     setAvisoPix(resposta.aviso ?? null);
     setEcoDaVitrine(mudou);
-    if (chaveNaLoja === undefined) onPixAlternado?.(ligado);
-    else onPixAlternado?.(ligado, chaveNaLoja);
+    if (chaveNaLoja === undefined) onPixAlternadoRef.current?.(ligado);
+    else onPixAlternadoRef.current?.(ligado, chaveNaLoja);
   };
 
   const testarConexao = async () => {
+    if (
+      operacaoEmVooRef.current ||
+      lendoRef.current ||
+      testando ||
+      salvando ||
+      alternandoPix ||
+      carregando
+    ) {
+      return;
+    }
     if (isOffline) {
       toast.error("Sem conexão com a internet");
       return;
     }
-    if (testando || alternandoPix || dirty || !config.configurado) return;
+    if (dirty || !config.configurado) return;
 
-    geracaoRef.current += 1;
+    operacaoEmVooRef.current = true;
+    const geracao = ++geracaoRef.current;
     setTestando(true);
-    haptic.light();
     try {
+      haptic.light();
       const { data, error } = await chamarEdge(
         { acao: "testar" },
         PRAZO_DE_GRAVAR_MS,
       );
+      if (!montadoRef.current || geracao !== geracaoRef.current) return;
       if (error) throw error;
       const resultado = (data ?? {}) as EstadoDevolvido & {
         conectado: boolean;
@@ -700,17 +775,19 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
       if (resultado.conectado) haptic.success();
       else haptic.error();
     } catch (err) {
+      if (!montadoRef.current || geracao !== geracaoRef.current) return;
       haptic.error();
-      toast.error(
-        await erroAmigavel(
-          err,
-          "Não consegui testar a conexão agora. Tente de novo.",
-          SEM_RESPOSTA_AO_TESTAR,
-        ),
+      const mensagem = await erroAmigavel(
+        err,
+        "Não consegui testar a conexão agora. Tente de novo.",
+        SEM_RESPOSTA_AO_TESTAR,
       );
+      if (!montadoRef.current || geracao !== geracaoRef.current) return;
+      toast.error(mensagem);
       if (err instanceof PrazoEsgotado) void reler();
     } finally {
-      setTestando(false);
+      operacaoEmVooRef.current = false;
+      if (montadoRef.current) setTestando(false);
     }
   };
 
@@ -721,6 +798,18 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
    * estiver inteira — o recado dele vai para a tela como veio.
    */
   const pausarOuRetomar = async (retomar: boolean) => {
+    // Nunca pausa/retoma no meio de um teste ou de um salvar: as gravações
+    // do servidor correm juntas, e a pausa perderia a corrida.
+    if (
+      operacaoEmVooRef.current ||
+      lendoRef.current ||
+      alternandoPix ||
+      carregando ||
+      testando ||
+      salvando
+    ) {
+      return;
+    }
     if (isOffline) {
       toast.error("Sem conexão com a internet", {
         description:
@@ -728,38 +817,39 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
       });
       return;
     }
-    // Nunca pausa/retoma no meio de um teste ou de um salvar: as gravações
-    // do servidor correm juntas, e a pausa perderia a corrida.
-    if (alternandoPix || carregando || testando || salvando) return;
 
-    geracaoRef.current += 1;
+    operacaoEmVooRef.current = true;
+    const geracao = ++geracaoRef.current;
     setAlternandoPix(true);
     setAvisoPix(null);
     setEcoDaVitrine(false);
     setConfirmandoPausa(false);
-    haptic.medium();
     try {
+      haptic.medium();
       const { data, error } = await chamarEdge(
         { acao: retomar ? "ligar_pix" : "desligar_pix" },
         PRAZO_DE_GRAVAR_MS,
       );
+      if (!montadoRef.current || geracao !== geracaoRef.current) return;
       if (error) throw error;
       aplicarEstadoDoServidor((data ?? {}) as EstadoDevolvido);
       haptic.success();
     } catch (err) {
+      if (!montadoRef.current || geracao !== geracaoRef.current) return;
       haptic.error();
-      toast.error(
-        await erroAmigavel(
-          err,
-          retomar
-            ? "Não consegui retomar o pagamento pelo app agora. Tente de novo."
-            : "Não consegui pausar o pagamento pelo app agora. Tente de novo.",
-          SEM_RESPOSTA_AO_PAUSAR_OU_RETOMAR,
-        ),
+      const mensagem = await erroAmigavel(
+        err,
+        retomar
+          ? "Não consegui retomar o pagamento pelo app agora. Tente de novo."
+          : "Não consegui pausar o pagamento pelo app agora. Tente de novo.",
+        SEM_RESPOSTA_AO_PAUSAR_OU_RETOMAR,
       );
+      if (!montadoRef.current || geracao !== geracaoRef.current) return;
+      toast.error(mensagem);
       if (err instanceof PrazoEsgotado) void reler();
     } finally {
-      setAlternandoPix(false);
+      operacaoEmVooRef.current = false;
+      if (montadoRef.current) setAlternandoPix(false);
     }
   };
 
@@ -771,6 +861,16 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
    * sempre. O aviso nunca bloqueia — pausar é o lado seguro.
    */
   const pedirPausa = () => {
+    if (
+      operacaoEmVooRef.current ||
+      lendoRef.current ||
+      alternandoPix ||
+      carregando ||
+      testando ||
+      salvando
+    ) {
+      return;
+    }
     if (transportadoraVende) {
       setConfirmandoPausa(true);
       return;
@@ -806,6 +906,17 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
   const chaveDeTeste = teste?.conectado === true && teste.ambiente === "teste";
   const modoDeTesteEmProducao =
     config.modo_de_teste === true && teste?.ambiente === "producao";
+  // "Conectado" de um teste com mais de 7 dias: o quadro deixa de ser verde.
+  // Só vale para o verde: teste que falhou ou conta de teste seguem como estão
+  // (avisos mais fortes). Data ilegível: não dá para saber a idade, fica como
+  // antes.
+  const quandoDoTeste = teste ? Date.parse(teste.quando) : Number.NaN;
+  const testeAntigo =
+    teste?.conectado === true &&
+    !chaveDeTeste &&
+    !modoDeTesteEmProducao &&
+    Number.isFinite(quandoDoTeste) &&
+    Date.now() - quandoDoTeste > VALIDADE_DO_TESTE_MS;
   // O aviso fica no topo; embaixo só resta algum recado adicional da edge.
   const avisoComplementar = modoDeTesteEmProducao
     ? avisoPix?.replace(AVISO_MODO_DE_TESTE_EM_PRODUCAO, "").trim()
@@ -914,6 +1025,7 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
   // e o do aviso âmbar): testar coisa diferente do que está salvo enganaria.
   const testeBloqueado =
     testando ||
+    salvando ||
     carregando ||
     isOffline ||
     alternandoPix ||
@@ -935,6 +1047,7 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
           </span>
           <button
             type="button"
+            disabled={salvando || testando || alternandoPix || carregando}
             onClick={ler}
             className="ajustes-secundario min-h-11"
           >
@@ -949,22 +1062,33 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
               ? "items-center border-red-500/30 bg-red-500/10 text-red-300"
               : chaveDeTeste || modoDeTesteEmProducao
                 ? "items-start border-orange-500/30 bg-orange-500/10 text-orange-300"
-                : "items-center border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                : testeAntigo
+                  ? "items-center border-admin-border bg-admin-surface text-zinc-300"
+                  : "items-center border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
           }`}
         >
-          {teste.conectado && !chaveDeTeste && !modoDeTesteEmProducao ? (
+          {testeAntigo ? (
+            <Clock className="size-4 shrink-0" />
+          ) : teste.conectado && !chaveDeTeste && !modoDeTesteEmProducao ? (
             <CheckCircle2 className="size-4 shrink-0" />
           ) : (
             <AlertCircle className="size-4 shrink-0" />
           )}
           <span className="space-y-1">
-            <span className="block">{teste.mensagem}</span>
+            <span className="block">
+              {testeAntigo
+                ? `Testado em ${diaEMesDoTeste(teste.quando)}; toque em Testar conexão para conferir de novo.`
+                : teste.mensagem}
+            </span>
             {teste.quando && !Number.isNaN(Date.parse(teste.quando)) && (
               <time
                 dateTime={teste.quando}
                 className="block text-xs text-zinc-300"
               >
-                Último teste: {new Date(teste.quando).toLocaleString("pt-BR")}
+                Último teste:{" "}
+                {new Date(teste.quando).toLocaleString("pt-BR", {
+                  timeZone: FUSO_DO_PAINEL,
+                })}
               </time>
             )}
             {modoDeTesteEmProducao && (
@@ -1071,7 +1195,7 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
             <button
               type="button"
               onClick={copiarPrompt}
-              className={`flex min-h-11 items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold transition-all active:scale-95 ${
+              className={`flex min-h-11 items-center gap-1.5 rounded-lg border border-solid px-3 py-1.5 text-xs font-bold transition-all active:scale-95 ${
                 copiado
                   ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
                   : "border-admin-border-strong bg-admin-raised text-zinc-100 hover:bg-admin-hover"
@@ -1198,6 +1322,7 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
                 type="button"
                 disabled={
                   salvando ||
+                  testando ||
                   carregando ||
                   isOffline ||
                   alternandoPix ||
@@ -1238,6 +1363,30 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
                   Salve para testar
                 </span>
               )}
+            </div>
+
+            {/* Chave Pix da conta (02/12/2026): o teste acima só prova as
+                chaves (`GET /users/me`) e nenhuma chamada de leitura prova a
+                chave Pix — então o texto diz isso e ensina onde conferir. Só
+                texto, sem botão: o teste segue como era. */}
+            <div
+              data-conferir-chave-pix=""
+              className="space-y-1.5 rounded-lg border border-admin-border bg-zinc-950/60 p-3"
+            >
+              <p className="text-xs font-bold text-white">
+                {CONFERIR_CHAVE_PIX.titulo}
+              </p>
+              <p className="text-[11px] leading-relaxed text-zinc-400">
+                {CONFERIR_CHAVE_PIX.aviso}
+              </p>
+              <ol className="list-decimal space-y-1 pl-5 text-[11px] leading-relaxed text-zinc-400">
+                {CONFERIR_CHAVE_PIX.passos.map((passo) => (
+                  <li key={passo}>{passo}</li>
+                ))}
+              </ol>
+              <p className="text-[11px] leading-relaxed text-zinc-500">
+                {CONFERIR_CHAVE_PIX.seJaTem}
+              </p>
             </div>
 
             <p className="flex items-start gap-1.5 text-[11px] leading-relaxed text-zinc-500">
@@ -1428,7 +1577,7 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
                     type="button"
                     disabled={testeBloqueado}
                     onClick={testarConexao}
-                    className="flex min-h-11 items-center gap-1.5 rounded-lg border border-orange-400/40 bg-orange-500/15 px-3 py-1.5 text-[11px] font-bold text-orange-200 hover:bg-orange-500/25 active:scale-95 disabled:opacity-40"
+                    className="flex min-h-11 items-center gap-1.5 rounded-lg border border-solid border-orange-400/40 bg-orange-500/15 px-3 py-1.5 text-[11px] font-bold text-orange-200 hover:bg-orange-500/25 active:scale-95 disabled:opacity-40"
                   >
                     {testando ? (
                       <RefreshCw className="size-3.5 animate-spin" />

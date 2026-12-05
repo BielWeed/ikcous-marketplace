@@ -17,7 +17,7 @@ import { enviarEmail, ErroDeEnvio, verificarRemetente } from "./smtp.ts";
  * biblioteca roda no runtime da edge function. Nada disso e' testavel aqui, e
  * fingir que e' seria pior que nao testar. Os tres foram medidos no ar em
  * 19/08/2026 com uma sonda descartavel: 465 abre em 48 ms, `verify()` autentica
- * e `npm:nodemailer@9.0.5` roda.
+ * e o import `npm:` funcionou com a versao 9.0.5.
  */
 
 const AMBIENTE = {
@@ -328,7 +328,14 @@ Deno.test("verificarRemetente: confere o login com verify() e NAO manda mensagem
   await verificarRemetente(PAINEL, { carregarNodemailer });
   assertEquals(visto.verificou, 1);
   assertEquals(visto.mensagens.length, 0);
-  assertEquals(visto.configs[0].auth, { user: "painel@gmail.com", pass: SENHA_PAINEL });
+  assertEquals(visto.configs, [
+    {
+      host: "smtp.gmail.com",
+      port: 465,
+      secure: true,
+      auth: { user: "painel@gmail.com", pass: SENHA_PAINEL },
+    },
+  ]);
   assertEquals(visto.fechou, 1);
 });
 

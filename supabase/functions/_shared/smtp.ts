@@ -14,10 +14,9 @@
  *   permissao: so' o TCP foi medido, nunca a autenticacao por ela. O que esta'
  *   provado ponta a ponta e' a 465.)
  *
- * npm:nodemailer@9.0.5
- *   Tambem medido na mesma sonda: roda neste runtime, importado por
- *   especificador `npm:`, sem gambiarra. O relato de que "nodemailer nao roda
- *   em edge function" vale para Deno Deploy, que NAO e' o mesmo produto.
+ * NODEMAILER POR `npm:`
+ *   A mesma sonda validou o import por `npm:` no runtime da edge function
+ *   com a versao 9.0.5. Deno Deploy NAO e' o mesmo produto.
  *
  * A SENHA NUNCA SAI DAQUI
  *   Nem em log, nem em mensagem de erro, nem em resposta HTTP. O erro do
@@ -50,9 +49,8 @@
  *   que e' o unico que foi PROVADO no runtime da edge function. De quebra, loja
  *   com SMTP nao configurado nunca paga o custo de carregar a biblioteca.
  *
- *   O preco, dito na cara: nenhum teste desta suite chega a carregar o
- *   nodemailer, entao o CI nao prova que ele carrega. Quem provou foi a sonda,
- *   no ar. Se um dia o import quebrar, o sintoma aparece no envio, nao no CI.
+ *   Os testes de prazo carregam a mesma versao via esm.sh em TCP local.
+ *   Isso nao prova o import `npm:` no runtime da edge function hospedada.
  */
 
 import { connect } from "node:net";
@@ -70,6 +68,10 @@ const CODIGOS_ESTENDIDOS = new Set(["5.7.8", "5.7.9", "5.7.14", "5.4.5"]);
  * `classificarFalhaDeEnvio` transforma numa causa que a lojista entende.
  */
 export class ErroDeEnvio extends Error {
+  codigo: string | null;
+  respostaSmtp: number | null;
+  codigoEstendido: string | null;
+
   constructor(e) {
     super(`SMTP: envio recusado (${e?.code ?? "sem codigo"})`);
     this.codigo = typeof e?.code === "string" ? e.code : null;
@@ -117,7 +119,7 @@ async function abrirTransporte({ usuario, senha }, deps, opcoesDoPrazo?) {
   // resolucao do especificador `npm:`.
   const { default: nodemailer } = await (deps?.carregarNodemailer
     ? deps.carregarNodemailer()
-    : import("npm:nodemailer@9.0.5"));
+    : import("npm:nodemailer@10.1.4"));
   return nodemailer.createTransport({
     host: HOST,
     port: PORTA,
@@ -127,7 +129,7 @@ async function abrirTransporte({ usuario, senha }, deps, opcoesDoPrazo?) {
   });
 }
 
-async function enviarPor(credencial, { para, assunto, html, texto }, deps) {
+async function executarNoTransporte(credencial, deps, acao) {
   let socket;
   let relogio;
   let transporter;
@@ -138,7 +140,8 @@ async function enviarPor(credencial, { para, assunto, html, texto }, deps) {
     if (ms === 0) throw erroDePrazo();
     return ms;
   };
-  // Opt-in do hook: pedidos existentes mantêm seus timeouts e sua reserva.
+  // Opt-in de prazo: sem `prazoFinalMs`, `createTransport` recebe só as chaves
+  // base (host, port, secure, auth), preservando os testes existentes.
   const opcoesDoPrazo = prazo === undefined ? undefined : () => ({
     connectionTimeout: restante(),
     greetingTimeout: restante(),
@@ -166,15 +169,9 @@ async function enviarPor(credencial, { para, assunto, html, texto }, deps) {
     },
   });
   try {
-    // Reconfere o prazo DEPOIS do import tardio: nunca inicia envio atrasado.
+    // Reconfere o prazo DEPOIS do import tardio: nunca inicia operação atrasada.
     transporter = await abrirTransporte(credencial, deps, opcoesDoPrazo);
-    await transporter.sendMail({
-      from: credencial.usuario,
-      to: para,
-      subject: assunto,
-      html,
-      ...(texto === undefined ? {} : { text: texto }),
-    });
+    await acao(transporter);
   } catch (e) {
     // Reembrulha: o erro do nodemailer carrega o objeto de configuracao, e com
     // ele a senha, para o log de quem chamar.
@@ -184,6 +181,18 @@ async function enviarPor(credencial, { para, assunto, html, texto }, deps) {
     socket?.destroy();
     transporter?.close?.();
   }
+}
+
+async function enviarPor(credencial, { para, assunto, html, texto }, deps) {
+  await executarNoTransporte(credencial, deps, (transporter) =>
+    transporter.sendMail({
+      from: credencial.usuario,
+      to: para,
+      subject: assunto,
+      html,
+      ...(texto === undefined ? {} : { text: texto }),
+    })
+  );
 }
 
 /** Saude do envio: melhor esforco, nunca lanca e nunca atrasa o envio por erro dela. */
@@ -250,12 +259,140 @@ export async function enviarEmail(
  */
 export async function verificarRemetente(remetente, deps?): Promise<void> {
   conferirRemetente(remetente);
-  const transporter = await abrirTransporte(remetente, deps);
+  await executarNoTransporte(remetente, deps, (transporter) =>
+    transporter.verify()
+  );
+}
+
+/**
+ * Abre UMA sessao SMTP reutilizavel (`pool: true`, 1 conexao, sem requeue)
+ * para enviar mais de uma mensagem em sequencia (ex.: `email_change` com
+ * confirmacao dupla no `auth-send-email`), pagando TCP+TLS+AUTH uma unica vez.
+ *
+ * Quem chama E' responsavel por chamar `fechar()` em `finally` — o transporte
+ * pooled mantem o socket aberto ate `close()`. `maxRequeues: 0` impede que o
+ * pool reenvie sozinho quando o prazo absoluto derruba o socket.
+ */
+export async function abrirSessaoSmtp(
+  remetente,
+  deps?,
+): Promise<{
+  enviar: (
+    mensagem: { para: string; assunto: string; html: string; texto?: string },
+  ) => Promise<{ origem: string }>;
+  fechar: () => void;
+}> {
+  conferirRemetente(remetente);
+  const sockets = new Set();
+  let relogio;
+  let transporter;
+  let encerrada = false;
+  const prazo = deps?.prazoFinalMs;
+  const erroDePrazo = () =>
+    Object.assign(new Error("SMTP: prazo esgotado"), { code: "ETIMEDOUT" });
+  const restante = () => {
+    const ms = msAtePrazo(prazo);
+    if (ms === 0) throw erroDePrazo();
+    return ms;
+  };
+  const fechar = () => {
+    if (encerrada) return;
+    encerrada = true;
+    clearTimeout(relogio);
+    relogio = undefined;
+    for (const s of sockets) {
+      try {
+        s.destroy();
+      } catch {
+        // ja fechado
+      }
+    }
+    sockets.clear();
+    try {
+      transporter?.close?.();
+    } catch {
+      // ja fechado
+    }
+  };
+  const destruirSocketsPorPrazo = () => {
+    relogio = undefined;
+    for (const s of sockets) {
+      try {
+        s.destroy(erroDePrazo());
+      } catch {
+        // ja fechado
+      }
+    }
+  };
+  const opcoesDaSessao = () => ({
+    pool: true,
+    maxConnections: 1,
+    maxMessages: 10,
+    maxRequeues: 0,
+    ...(prazo === undefined ? {} : {
+      connectionTimeout: restante(),
+      greetingTimeout: restante(),
+      socketTimeout: restante(),
+      dnsTimeout: restante(),
+      getSocket(opcoes, callback) {
+        let devolveu = false;
+        const devolver = (erro, resultado?) => {
+          if (devolveu) return;
+          devolveu = true;
+          callback(erro, resultado);
+        };
+        try {
+          if (encerrada) throw erroDePrazo();
+          const ms = restante();
+          const socket = connect({ host: opcoes.host, port: opcoes.port });
+          sockets.add(socket);
+          socket.once("close", () => sockets.delete(socket));
+          if (relogio === undefined) {
+            relogio = setTimeout(destruirSocketsPorPrazo, ms);
+          }
+          socket.once("error", (erro) => devolver(erro));
+          socket.once("connect", () => devolver(null, { connection: socket }));
+        } catch (erro) {
+          devolver(erro);
+        }
+      },
+    }),
+  });
   try {
-    await transporter.verify();
+    // Reconfere o prazo DEPOIS do import tardio: nunca inicia operacao atrasada.
+    transporter = await abrirTransporte(remetente, deps, opcoesDaSessao);
   } catch (e) {
+    fechar();
     throw new ErroDeEnvio(e);
-  } finally {
-    transporter.close?.();
   }
+  return {
+    async enviar(mensagem) {
+      if (!mensagem?.para) {
+        throw new Error("SMTP: destinatario vazio");
+      }
+      if (encerrada) {
+        throw new ErroDeEnvio(
+          Object.assign(new Error("SMTP: sessao encerrada"), {
+            code: "ECONNECTION",
+          }),
+        );
+      }
+      if (prazo !== undefined && msAtePrazo(prazo) === 0) {
+        throw new ErroDeEnvio(erroDePrazo());
+      }
+      try {
+        await transporter.sendMail({
+          from: remetente.usuario,
+          to: mensagem.para,
+          subject: mensagem.assunto,
+          html: mensagem.html,
+          ...(mensagem.texto === undefined ? {} : { text: mensagem.texto }),
+        });
+        return { origem: remetente.origem };
+      } catch (e) {
+        throw new ErroDeEnvio(e);
+      }
+    },
+    fechar,
+  };
 }

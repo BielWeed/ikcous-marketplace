@@ -26,8 +26,13 @@ import { FILTRO_POSTGREST_AVALIACAO_PARA_ATENDER } from "@/lib/avaliacoes-para-a
 import { contarDesistenciasDoPainel } from "@/lib/desistencias-do-painel";
 import { contagemDe, lerListaAdmin } from "@/lib/devolucao";
 import { marcarEscapeSintetico } from "@/lib/escape-sintetico";
+import {
+  INICIO_HISTORICO_CATEGORIAS,
+  fimDoDiaUtcCategorias,
+} from "@/lib/intervalo-categorias";
 import { nomeDaLoja } from "@/lib/nome-da-loja";
 import { pedirNovoBanner } from "@/lib/novo-banner-pendente";
+import { contarPagosDepoisDoCancelamento } from "@/lib/pagos-depois-do-cancelamento";
 import {
   FILTRO_POSTGREST_PARA_PREPARAR,
   STATUS_PARA_PREPARAR,
@@ -36,6 +41,11 @@ import {
   aguardarComPrazo,
   erroDeConsultaSemResposta,
 } from "@/lib/prazo-da-requisicao";
+import {
+  aguardarSaidaDoCanal,
+  registrarSaidaDoCanal,
+  temSaidaDoCanalEmCurso,
+} from "@/lib/realtime-saidas";
 import { contarRecebimentosPorMarcar } from "@/lib/recebimentos-por-marcar";
 import { supabase } from "@/lib/supabase";
 import { cn } from "@/lib/utils";
@@ -103,6 +113,9 @@ const RETENTATIVA_MAX_TENTATIVAS = 3;
 /** Quanto o sino espera CADA contagem antes de tratá-la como "não consegui
  * conferir" (o mesmo prazo por fonte da tela de Avisos). */
 const PRAZO_DA_CONTAGEM_DO_SINO_MS = 15_000;
+
+const CANAL_PEDIDOS_DO_SINO = "admin-layout-orders-badge";
+const CANAL_PERGUNTAS_DO_SINO = "admin-layout-questions-badge";
 
 const ABA_ATIVA = "text-white";
 const ICONE_ABA_ATIVA = "border-admin-gold text-admin-gold";
@@ -202,6 +215,10 @@ export function AdminLayout({
     React.useState(0);
   const [recebimentosPorMarcarCount, setRecebimentosPorMarcarCount] =
     React.useState(0);
+  // Pedido cancelado cujo pagamento chegou depois (`pago_apos_expirar`): há
+  // dinheiro a devolver, e a varredura que cancelou não deixa histórico.
+  const [pagosDepoisDoCancelamentoCount, setPagosDepoisDoCancelamentoCount] =
+    React.useState(0);
   // Defeito medido em 25/08/2026: quando uma das consultas abaixo
   // falhava, a contagem dela ficava parada em 0 e o sino apagava — a mesma
   // tela de "nada pendente". Este estado guarda o terceiro caso, que nao e'
@@ -231,9 +248,10 @@ export function AdminLayout({
     let ordersChannel: any = null;
     let questionsChannel: any = null;
     let encerrarAssinaturas = () => {};
-    // Saída dos canais anteriores ainda sem confirmação do servidor (ver
-    // `subscribe`). `null` = nada saindo.
-    let saidaEmCurso: Promise<unknown> | null = null;
+    // Geração de assinatura deste efeito: se esconder/desmontar enquanto
+    // aguarda a saída em curso no módulo (`realtime-saidas.ts`), a retomada
+    // obsoleta é descartada sem reabrir canal em aba escondida ou desmontada.
+    let geracaoDaAssinatura = 0;
     // Numero da rodada corrente. Sem ele, a rodada VELHA que termina por
     // ULTIMO vence — inclusive escrevendo o veredito velho (falhou) por
     // cima do veredito novo (deu certo). Mesmo padrao de
@@ -281,6 +299,7 @@ export function AdminLayout({
     // a rajada toda vira UMA conferencia e UMA releitura. Quem consome e' o
     // fim da conferencia que vale (a rodada atropelada nao perde o pedido).
     let relerListaNaProximaConferencia = false;
+    let conferenciaAnteriorFalhou = false;
     const aoChegarPulsoDoTempoReal = () => {
       relerListaNaProximaConferencia = true;
       pedirConferenciaDeAvisos();
@@ -306,7 +325,7 @@ export function AdminLayout({
       // aviso de falha da rodada anterior.
       let falhouAlgumaConsulta = false;
       try {
-        // As seis fontes são independentes: saem JUNTAS (no 3G a fila somava
+        // As sete fontes são independentes: saem JUNTAS (no 3G a fila somava
         // seis idas e voltas). Cada uma trata o próprio erro e só marca
         // `falhouAlgumaConsulta`; uma que lança não apaga as outras.
         const fontes: Array<() => Promise<void>> = [
@@ -425,6 +444,17 @@ export function AdminLayout({
               anotarContagem("recebimentos", recebimentosCount);
             }
           },
+
+          // Pedido cancelado com pagamento que chegou depois: a MESMA regra
+          // da lista (`@/lib/pagos-depois-do-cancelamento`). Some quando a
+          // devolução sai (o pagamento vira `estornado`).
+          async () => {
+            const pagosDepoisCount = await contarPagosDepoisDoCancelamento();
+            if (podeGravar()) {
+              setPagosDepoisDoCancelamentoCount(pagosDepoisCount);
+              anotarContagem("pagos_depois", pagosDepoisCount);
+            }
+          },
         ];
 
         // Prazo por consulta: rede "pendurada" conecta e nao responde, e sem
@@ -452,8 +482,11 @@ export function AdminLayout({
       } finally {
         if (podeGravar()) {
           setNaoConseguiuConferirAvisos(falhouAlgumaConsulta);
-          // A lista de Notificacoes (`useAvisosDoLojista`) ouve este aviso.
-          if (algumNumeroMudou || relerListaNaProximaConferencia) {
+          // Na falha, o sino preserva os números, mas a lista pode perder
+          // itens. Ao recuperar, pede uma releitura mesmo sem mudar o total.
+          const recuperou = conferenciaAnteriorFalhou && !falhouAlgumaConsulta;
+          conferenciaAnteriorFalhou = falhouAlgumaConsulta;
+          if (algumNumeroMudou || relerListaNaProximaConferencia || recuperou) {
             relerListaNaProximaConferencia = false;
             window.dispatchEvent(new Event("admin:sino-mudou"));
           }
@@ -492,85 +525,108 @@ export function AdminLayout({
     // concorrencia deste arquivo; o atraso ate o proximo foco custa menos.
     const subscribe = () => {
       if (ordersChannel || questionsChannel) return; // already subscribed
-      // Voltou à aba antes de o servidor confirmar a saída dos canais de
-      // antes: `supabase.channel(nome)` devolveria o canal ANTIGO (o
-      // realtime-js devolve o que ainda está na lista com o mesmo nome) e o
-      // `.subscribe()` dele não faria nada (só entra canal fechado) — a
-      // bolinha ficava surda até a próxima volta. Espera a saída e assina.
-      if (saidaEmCurso) {
-        void saidaEmCurso.then(() => {
-          if (isMounted && document.visibilityState === "visible") {
-            subscribe();
+      const geracao = ++geracaoDaAssinatura;
+
+      const abrir = () => {
+        if (
+          !isMounted ||
+          geracao !== geracaoDaAssinatura ||
+          document.visibilityState !== "visible" ||
+          ordersChannel ||
+          questionsChannel
+        ) {
+          return;
+        }
+        // Recheca caso outra saída tenha entrado enquanto aguardava.
+        if (
+          temSaidaDoCanalEmCurso(CANAL_PEDIDOS_DO_SINO) ||
+          temSaidaDoCanalEmCurso(CANAL_PERGUNTAS_DO_SINO)
+        ) {
+          void Promise.all([
+            aguardarSaidaDoCanal(CANAL_PEDIDOS_DO_SINO),
+            aguardarSaidaDoCanal(CANAL_PERGUNTAS_DO_SINO),
+          ]).then(abrir);
+          return;
+        }
+
+        // Callback de um canal removido não agenda nada na aba escondida.
+        let assinaturasAtivas = true;
+        const aoReconectar = () => {
+          if (
+            isMounted &&
+            assinaturasAtivas &&
+            document.visibilityState === "visible"
+          ) {
+            relerListaNaProximaConferencia = true;
+            pedirConferenciaDeAvisos();
           }
-        });
+        };
+        encerrarAssinaturas = () => {
+          assinaturasAtivas = false;
+        };
+
+        // Toda aba VISÍVEL do painel assina os próprios canais. Antes só a aba
+        // "líder" assinava e as outras esperavam um aviso por BroadcastChannel:
+        // se a líder era uma aba da vitrine ou estava escondida, a bolinha do
+        // painel que a lojista estava olhando ficava parada. O preço é um par
+        // de canais por aba visível; aba escondida fecha os dela (unsubscribe).
+        const canalPedidos = supabase
+          .channel(CANAL_PEDIDOS_DO_SINO)
+          .on(
+            "postgres_changes",
+            { event: "*", schema: "public", table: "marketplace_orders" },
+            aoChegarPulsoDoTempoReal,
+          );
+        canalPedidos.subscribe(aoMudarOStatusDoCanal("Orders", aoReconectar));
+        ordersChannel = canalPedidos;
+
+        const canalPerguntas = supabase
+          .channel(CANAL_PERGUNTAS_DO_SINO)
+          .on(
+            "postgres_changes",
+            { event: "*", schema: "public", table: "questions" },
+            aoChegarPulsoDoTempoReal,
+          )
+          .on(
+            "postgres_changes",
+            { event: "*", schema: "public", table: "answers" },
+            aoChegarPulsoDoTempoReal,
+          );
+        canalPerguntas.subscribe(
+          aoMudarOStatusDoCanal("Questions", aoReconectar),
+        );
+        questionsChannel = canalPerguntas;
+      };
+
+      // Voltou à aba (ou desmontou e remontou o painel) antes de o servidor
+      // confirmar a saída dos canais anteriores: `supabase.channel(nome)`
+      // devolveria o canal ANTIGO (ainda saindo) e `.subscribe()` não faria
+      // nada. Espera as saídas pendentes no módulo e só então assina.
+      if (
+        temSaidaDoCanalEmCurso(CANAL_PEDIDOS_DO_SINO) ||
+        temSaidaDoCanalEmCurso(CANAL_PERGUNTAS_DO_SINO)
+      ) {
+        void Promise.all([
+          aguardarSaidaDoCanal(CANAL_PEDIDOS_DO_SINO),
+          aguardarSaidaDoCanal(CANAL_PERGUNTAS_DO_SINO),
+        ]).then(abrir);
         return;
       }
 
-      // Callback de um canal removido não agenda nada na aba escondida.
-      let assinaturasAtivas = true;
-      const aoReconectar = () => {
-        if (
-          isMounted &&
-          assinaturasAtivas &&
-          document.visibilityState === "visible"
-        ) {
-          relerListaNaProximaConferencia = true;
-          pedirConferenciaDeAvisos();
-        }
-      };
-      encerrarAssinaturas = () => {
-        assinaturasAtivas = false;
-      };
-
-      // Toda aba VISÍVEL do painel assina os próprios canais. Antes só a aba
-      // "líder" assinava e as outras esperavam um aviso por BroadcastChannel:
-      // se a líder era uma aba da vitrine ou estava escondida, a bolinha do
-      // painel que a lojista estava olhando ficava parada. O preço é um par
-      // de canais por aba visível; aba escondida fecha os dela (unsubscribe).
-      ordersChannel = supabase
-        .channel("admin-layout-orders-badge")
-        .on(
-          "postgres_changes",
-          { event: "*", schema: "public", table: "marketplace_orders" },
-          aoChegarPulsoDoTempoReal,
-        )
-        .subscribe(aoMudarOStatusDoCanal("Orders", aoReconectar));
-
-      questionsChannel = supabase
-        .channel("admin-layout-questions-badge")
-        .on(
-          "postgres_changes",
-          { event: "*", schema: "public", table: "questions" },
-          aoChegarPulsoDoTempoReal,
-        )
-        .on(
-          "postgres_changes",
-          { event: "*", schema: "public", table: "answers" },
-          aoChegarPulsoDoTempoReal,
-        )
-        .subscribe(aoMudarOStatusDoCanal("Questions", aoReconectar));
+      abrir();
     };
 
     const unsubscribe = () => {
+      geracaoDaAssinatura += 1;
       encerrarAssinaturas();
-      const saidas: unknown[] = [];
       if (ordersChannel) {
-        saidas.push(supabase.removeChannel(ordersChannel));
+        void registrarSaidaDoCanal(CANAL_PEDIDOS_DO_SINO, ordersChannel);
         ordersChannel = null;
       }
       if (questionsChannel) {
-        saidas.push(supabase.removeChannel(questionsChannel));
+        void registrarSaidaDoCanal(CANAL_PERGUNTAS_DO_SINO, questionsChannel);
         questionsChannel = null;
       }
-      if (saidas.length === 0) return;
-      // `allSettled`: saída que falha ou expira também termina (o realtime-js
-      // fecha o canal no "timed out"); a espera nunca fica pendurada.
-      const estaSaida: Promise<unknown> = Promise.allSettled(saidas).then(
-        () => {
-          if (saidaEmCurso === estaSaida) saidaEmCurso = null;
-        },
-      );
-      saidaEmCurso = estaSaida;
     };
 
     const handleVisibility = () => {
@@ -651,8 +707,8 @@ export function AdminLayout({
       } else if (view === "admin-crm") {
         fetchExecutiveSummary(false).catch(() => {});
         fetchCategoryAnalytics(
-          "2020-01-01T00:00:00.000Z",
-          new Date().toISOString(),
+          INICIO_HISTORICO_CATEGORIAS,
+          fimDoDiaUtcCategorias(),
           false,
         ).catch(() => {});
       } else if (view === "admin-products") {
@@ -826,7 +882,8 @@ export function AdminLayout({
     devolucoesSolicitadasCount > 0 ||
     desistenciasCount > 0 ||
     privacidadeAbertosCount > 0 ||
-    recebimentosPorMarcarCount > 0;
+    recebimentosPorMarcarCount > 0 ||
+    pagosDepoisDoCancelamentoCount > 0;
 
   // A bolinha é `aria-hidden`: sem isto o leitor de tela ouve "Notificações"
   // igual com pedido esperando e com nada. Só avisos CONFIRMADOS entram no

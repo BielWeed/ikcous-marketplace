@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
 const { avaliarFase0 } = require("../scripts/db-prove-rollback.cjs");
-const nome = "20261666000000_a_cliente_sem_conta_pede_desistencia.sql";
+const nome = "20261711000000_a_cliente_sem_conta_pede_desistencia.sql";
 const pasta = new URL("../supabase/migrations/", import.meta.url);
 
 function ler(arquivo: string) {

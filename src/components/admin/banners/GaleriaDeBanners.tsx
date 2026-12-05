@@ -38,9 +38,9 @@ export function GaleriaDeBanners({
             aria-pressed={grupo === id}
             onClick={() => definirGrupo(id)}
             className={cn(
-              "min-h-11 rounded-full border border-admin-border px-3 text-sm ring-1 ring-inset ring-admin-border-strong",
+              "min-h-11 rounded-full border border-solid border-admin-border-strong px-3 text-sm",
               grupo === id
-                ? "bg-white text-zinc-950 ring-1 ring-inset ring-admin-border-strong hover:ring-current"
+                ? "bg-white text-zinc-950 hover:border-current"
                 : "bg-admin-surface text-zinc-400",
             )}
           >

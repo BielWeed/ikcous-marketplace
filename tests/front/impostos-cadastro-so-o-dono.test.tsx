@@ -456,6 +456,9 @@ describe("Cadastro fiscal: só o dono altera", () => {
     expect(valorDo(ID_ATIVIDADE)).toBe("");
     expect(valorDo(ID_ABERTA)).toBe("");
     expect(valorDo(ID_VENDE)).toBe("");
+    expect(folha()?.textContent).toContain(
+      "Se a empresa abriu neste ano, informe: no primeiro ano a data muda o seu limite.",
+    );
   });
 
   it("F4d sem cadastro e outro é o dono: 'Configurar' fica travado com a frase do dono", async () => {

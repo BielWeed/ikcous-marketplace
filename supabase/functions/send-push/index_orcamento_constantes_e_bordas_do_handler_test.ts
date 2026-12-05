@@ -208,6 +208,7 @@ type Opcoes = {
   autorizacao?: string | null;
   inscricoes?: number;
   statusDoPush?: (caminho: string) => number;
+  simularServicoDePush?: () => Response;
   deleteDaInscricaoFalha?: boolean;
   semChavePublica?: boolean;
   vapidSubject?: string;
@@ -219,6 +220,7 @@ async function chamar(o: Opcoes = {}) {
   const vapid = await webpush.exportVapidKeys(parVapid);
   const chaves = await chavesDeNavegador();
   const autorizacoesDoPush: Array<string | null> = [];
+  const exclusoes: string[] = [];
   const desfazerBrecha = aceitarPushServiceLocalSoNosTestes();
   const servidor = Deno.serve({ port: 0, onListen: () => {} }, async (req) => {
     await req.arrayBuffer();
@@ -250,7 +252,9 @@ async function chamar(o: Opcoes = {}) {
     }));
     globalThis.fetch = async (entrada, opcoes) => {
       const url = new URL(entrada instanceof Request ? entrada.url : String(entrada));
-      if (url.origin === base) return await fetchAnterior(entrada, opcoes);
+      if (url.origin === base) {
+        return o.simularServicoDePush?.() ?? await fetchAnterior(entrada, opcoes);
+      }
       if (url.origin !== "https://supa-fake.local") throw new Error("Requisição fora do roteiro do teste");
       const json = (dados: unknown, status = 200) =>
         new Response(JSON.stringify(dados), { status, headers: { "Content-Type": "application/json" } });
@@ -265,6 +269,7 @@ async function chamar(o: Opcoes = {}) {
           return json(banco.slice(inicio, inicio + Number(url.searchParams.get("limit") ?? 1000)));
         }
         if (metodo === "DELETE") {
+          exclusoes.push(url.searchParams.get("endpoint") ?? "");
           return o.deleteDaInscricaoFalha ? json({ message: "falha simulada", code: "XX000" }, 500) : new Response(null, { status: 204 });
         }
       }
@@ -286,7 +291,7 @@ async function chamar(o: Opcoes = {}) {
       }),
     );
     const texto = await resposta.text();
-    return { resposta, texto, logs: saiu.join("\n"), autorizacoesDoPush, base };
+    return { resposta, texto, logs: saiu.join("\n"), autorizacoesDoPush, exclusoes, base };
   } finally {
     console.error = originais.error;
     console.warn = originais.warn;
@@ -348,6 +353,40 @@ Deno.test("inscrição morta (410) que o banco não consegue apagar: o log leva 
   assertEquals(corpo.falharam, 1);
   assertEquals(corpo.removidas, 0);
   assertStringIncludes(r.logs, "send-push: falhou ao remover inscrição morta");
+});
+
+const ENDERECO_FICTICIO = "https://fcm.googleapis.com/fcm/send/SEGREDO";
+const ERRO_FICTICIO = `relation x does not exist: ${ENDERECO_FICTICIO}`;
+
+Deno.test("resumo HTTP 200 não revela o endpoint nem a mensagem de uma falha interna", async () => {
+  const r = await chamar({
+    simularServicoDePush: () => {
+      throw new Error(ERRO_FICTICIO);
+    },
+  });
+  assertEquals(r.resposta.status, 200);
+  assert(!r.texto.includes(ENDERECO_FICTICIO));
+  assert(!r.texto.includes("relation x does not exist"));
+  assert(!r.texto.includes(r.base));
+  assertEquals(JSON.parse(r.texto).falhas[0].motivo, "Falha ao enviar.");
+  assertEquals(r.exclusoes, []);
+  assertStringIncludes(r.logs, ERRO_FICTICIO);
+});
+
+Deno.test("resumo HTTP 200 mantém a remoção por 410, sem expor o texto do provedor", async () => {
+  const r = await chamar({
+    simularServicoDePush: () => new Response(null, { status: 410, statusText: ERRO_FICTICIO }),
+  });
+  assertEquals(r.resposta.status, 200);
+  const corpo = JSON.parse(r.texto);
+  assertEquals(corpo.removidas, 1);
+  assertEquals(r.exclusoes, [`eq.${r.base}/p/0`]);
+  assert(!r.texto.includes(ENDERECO_FICTICIO));
+  assert(!r.texto.includes("relation x does not exist"));
+  assert(!r.texto.includes(r.base));
+  assertEquals(corpo.falhas[0].status, 410);
+  assertEquals(corpo.falhas[0].motivo, "O aparelho não aceita mais notificações (HTTP 410).");
+  assertStringIncludes(r.logs, ERRO_FICTICIO);
 });
 
 function subDoJwt(autorizacao: string | null): string {

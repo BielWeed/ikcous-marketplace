@@ -1,5 +1,6 @@
 import { AdminHelpModal } from "@/components/admin/AdminHelpModal";
 import { AdminPageHeader } from "@/components/admin/AdminPageHeader";
+import { CHAVE_DO_PAINEL } from "@/components/admin/chaveDoPainel";
 import { SecaoRecolhivel } from "@/components/admin/primitivos/SecaoRecolhivel";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -20,9 +21,11 @@ import { useAuth } from "@/hooks/useAuth";
 import { useConfirmarAcao } from "@/hooks/useConfirmarAcao";
 import { useDiaDeSaoPaulo } from "@/hooks/useDiaDeSaoPaulo";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
+import { useSituacaoDasVendas } from "@/hooks/usePainelInicio";
 import { usePushNotifications } from "@/hooks/usePushNotifications";
 import { useVOR } from "@/hooks/useVOR";
 import {
+  PASSOS_PARA_INSTALAR_NO_IOS,
   ehAparelhoDaApple,
   estaComoAppInstalado,
   passosParaLiberarOsAvisos,
@@ -40,6 +43,11 @@ import {
   somenteCampanhasReais,
 } from "@/lib/historico-de-campanhas";
 import { lerEmPaginas } from "@/lib/ler-em-paginas";
+import {
+  type MensagemPush,
+  type TokenPush,
+  enviarTokensEmLotes,
+} from "@/lib/lotes-de-envio-de-push";
 import {
   type CupomDaLoja,
   MARCADOR_DO_CUPOM,
@@ -72,6 +80,7 @@ import { primeiraLetra } from "@/lib/primeira-letra";
 import { supabase } from "@/lib/supabase";
 import { normalizeText } from "@/lib/utils";
 import { gerarUuidV4 } from "@/lib/uuid-v4";
+import { ehUuidValido, uuidDeUsuarioValido } from "@/lib/uuid-valido";
 import type { View } from "@/types";
 import { PrazoEsgotado, comPrazo } from "@/utils/com-prazo";
 import {
@@ -386,6 +395,7 @@ const ROTULO_CURTO_DO_DESTINO: Record<string, string> = {
 // chave prometia "avisos de compras" que a loja nunca mostra. A configuração
 // guardada segue intacta; religar = trocar para `true` quando o recurso existir.
 const MOSTRAR_AVISOS_DE_COMPRAS: boolean = false;
+const MINIMO_ENTRE_REMEDICOES_AO_VOLTAR_MS = 1_500;
 
 // Gravação do envio com prazo: rede que conecta e não responde deixava o botão
 // em "Enviando Notificação..." para sempre. Só encerra a ESPERA da tela, o
@@ -440,17 +450,18 @@ async function avisosDosCuponsCitados(
     const cupons = (resposta.data ?? []) as unknown as CupomDaLoja[];
     const agora = new Date();
     const avisos: string[] = [];
+    const destinatarioId = uuidDeUsuarioValido(targetUserId);
     for (const codigo of codigos) {
       const cupom = cupomDoCodigoCitado(codigo, cupons);
       let clienteNaListaDoCupom: boolean | undefined;
-      if (targetUserId && cupom?.alcance === "exclusivo") {
+      if (destinatarioId && cupom?.alcance === "exclusivo") {
         if (!cupom.id)
           throw new Error("Cupom sem identificador para conferir a lista");
         const lista = await supabase
           .from("cupom_clientes")
           .select("user_id")
           .eq("coupon_id", cupom.id)
-          .eq("user_id", targetUserId)
+          .eq("user_id", destinatarioId)
           .maybeSingle();
         if (lista.error) throw lista.error;
         clienteNaListaDoCupom = lista.data !== null;
@@ -467,8 +478,6 @@ async function avisosDosCuponsCitados(
   }
 }
 
-type MensagemPush = { title: string; body: string; url: string };
-type TokenPush = { endpoint: string; keys: { p256dh: string; auth: string } };
 type ContinuacaoDePush = {
   mensagem: MensagemPush;
   tokens: TokenPush[];
@@ -490,7 +499,22 @@ export const AdminPushView = memo(function AdminPushView({
   onSetDirty,
 }: AdminPushViewProps) {
   const { user } = useAuth();
+  const destinatarioValido = uuidDeUsuarioValido(targetUserId);
+  const montadoRef = useRef(true);
+  const usuarioAtualRef = useRef(user?.id);
+  usuarioAtualRef.current = user?.id;
   const isOffline = useOnlineStatus();
+  // Loja pausada ou em manutenção: o aviso sai, mas a cliente que toca nele não
+  // consegue pedir. A tela só AVISA (o aviso pode ser sobre um pedido já feito).
+  const situacaoDasVendas = useSituacaoDasVendas(Boolean(user));
+  const fraseDaLojaParada =
+    !situacaoDasVendas || situacaoDasVendas.aceita
+      ? null
+      : situacaoDasVendas.motivo === "manutencao"
+        ? "Sua loja está em manutenção."
+        : situacaoDasVendas.motivo === "vendas_pausadas"
+          ? "Sua loja está com as vendas pausadas."
+          : null;
   const { config, isLoaded: configLoaded, updateConfig } = useStore();
   const [isUpdatingConfig, setIsUpdatingConfig] = useState(false);
   const [isSocialProofExpanded, setIsSocialProofExpanded] = useState(false);
@@ -524,6 +548,8 @@ export const AdminPushView = memo(function AdminPushView({
   };
   const [loading, setLoading] = useState(false);
   const envioEmAndamento = useRef(false);
+  const ligandoAvisosRef = useRef(false);
+  const [ligandoAvisos, setLigandoAvisos] = useState(false);
   const [continuacao, setContinuacao] = useState<ContinuacaoDePush | null>(
     null,
   );
@@ -574,8 +600,13 @@ export const AdminPushView = memo(function AdminPushView({
   const { confirmar, dialogo } = useConfirmarAcao();
   const { isSupported, permission, subscribe, subscription } =
     usePushNotifications();
+  const naoEstaLigado = !subscription || permission !== "granted";
+  const precisaInstalarNoIos =
+    naoEstaLigado && ehAparelhoDaApple() && !estaComoAppInstalado();
+  const precisaLigarAvisos =
+    !precisaInstalarNoIos && isSupported && naoEstaLigado;
   const { recordAction } = useVOR();
-  const [segment, setSegment] = useState("all");
+  const [segment, setSegment] = useState(() => destinatarioValido ?? "all");
   // O quinto contador (achado do revisor sobre a correção do quarto, em
   // 20/08/2026): igual a `subCount`, nascia em `useState(0)` e o
   // `if (!error && data)` de `calculateReach` não fazia nada quando a RPC
@@ -585,6 +616,11 @@ export const AdminPushView = memo(function AdminPushView({
   const [predictedReach, setPredictedReach] = useState<ContagemMedida>(null);
   const rodadaDoAlcanceRef = useRef(0);
   const rodadaDosAparelhosRef = useRef(0);
+  const rodadaDoHistoricoRef = useRef(0);
+  const rodadaDosSegmentosRef = useRef(0);
+  const rodadaDosProdutosRef = useRef(0);
+  const produtosAbortRef = useRef<AbortController | null>(null);
+  const ultimaRemedicacaoAoVoltarRef = useRef(0);
   // `history` é `null` ENQUANTO carrega e também quando a consulta falha: quem
   // diferencia é `historyFalhou`. Sem ele a tela dizia "Não foi possível
   // carregar o histórico" antes mesmo de a resposta chegar.
@@ -604,23 +640,50 @@ export const AdminPushView = memo(function AdminPushView({
   // virava um link sem produto e ninguém sabia por quê.
   const [erroProdutos, setErroProdutos] = useState(false);
 
+  useEffect(() => {
+    montadoRef.current = true;
+    return () => {
+      montadoRef.current = false;
+      rodadaDosProdutosRef.current += 1;
+      rodadaDosAparelhosRef.current += 1;
+      rodadaDoHistoricoRef.current += 1;
+      rodadaDosSegmentosRef.current += 1;
+      rodadaDoAlcanceRef.current += 1;
+      produtosAbortRef.current?.abort();
+    };
+  }, []);
+
   const loadProducts = useCallback(async () => {
+    produtosAbortRef.current?.abort();
+    const controller = new AbortController();
+    produtosAbortRef.current = controller;
+    const rodada = ++rodadaDosProdutosRef.current;
     setLoadingProducts(true);
     setErroProdutos(false);
     try {
       const { data, error } = await aguardarComPrazo(
-        lerEmPaginas((de, ate) =>
-          supabase
-            .from("vw_produtos_public")
-            .select("id, nome")
-            .eq("ativo", true)
-            .order("nome", { ascending: true })
-            .order("id", { ascending: true })
-            .range(de, ate),
+        lerEmPaginas(
+          (de, ate) => {
+            const consulta = supabase
+              .from("vw_produtos_public")
+              .select("id, nome")
+              .eq("ativo", true)
+              .order("nome", { ascending: true })
+              .order("id", { ascending: true })
+              .range(de, ate);
+            return typeof consulta.abortSignal === "function"
+              ? consulta.abortSignal(controller.signal)
+              : consulta;
+          },
+          { signal: controller.signal },
         ),
         PRAZO_DA_CONSULTA_DO_PAINEL_MS,
-        () => erroDeConsultaSemResposta(),
+        () => {
+          controller.abort();
+          return erroDeConsultaSemResposta();
+        },
       );
+      if (rodada !== rodadaDosProdutosRef.current) return;
       if (!error && data) {
         const validProducts = (data as any[])
           .filter((p) => p.id && p.nome)
@@ -633,10 +696,16 @@ export const AdminPushView = memo(function AdminPushView({
         setErroProdutos(true);
       }
     } catch (err) {
+      if (rodada !== rodadaDosProdutosRef.current) return;
       console.error("Erro ao carregar produtos:", err);
       setErroProdutos(true);
     } finally {
-      setLoadingProducts(false);
+      if (produtosAbortRef.current === controller) {
+        produtosAbortRef.current = null;
+      }
+      if (rodada === rodadaDosProdutosRef.current) {
+        setLoadingProducts(false);
+      }
     }
   }, []);
 
@@ -738,16 +807,16 @@ export const AdminPushView = memo(function AdminPushView({
   useEffect(() => {
     let superada = false;
     setTargetUserName(null);
-    if (targetUserId) {
-      setSegment(targetUserId);
+    if (destinatarioValido) {
+      setSegment(destinatarioValido);
       const fetchUserName = async () => {
         try {
           const { data, error } = await aguardarComPrazo(
             Promise.resolve(
               supabase
-                .from("public_profiles")
+                .from("profiles")
                 .select("full_name")
-                .eq("id", targetUserId)
+                .eq("id", destinatarioValido)
                 .single(),
             ),
             PRAZO_DA_CONSULTA_DO_PAINEL_MS,
@@ -756,13 +825,13 @@ export const AdminPushView = memo(function AdminPushView({
           if (error) throw error;
           if (!superada) {
             setTargetUserName({
-              id: targetUserId,
+              id: destinatarioValido,
               nome: data?.full_name ?? null,
             });
           }
         } catch {
           if (!superada) {
-            setTargetUserName({ id: targetUserId, nome: null });
+            setTargetUserName({ id: destinatarioValido, nome: null });
           }
         }
       };
@@ -773,7 +842,7 @@ export const AdminPushView = memo(function AdminPushView({
     return () => {
       superada = true;
     };
-  }, [targetUserId]);
+  }, [destinatarioValido]);
 
   const fetchSubscribers = useCallback(async () => {
     // Leituras sobrepostas (montagem, foco, fim de envio): a que COMEÇOU por
@@ -782,12 +851,17 @@ export const AdminPushView = memo(function AdminPushView({
     // de `rodadaDoAlcanceRef`.
     const rodada = ++rodadaDosAparelhosRef.current;
     try {
-      const { count, error } = await aguardarComPrazo(
+      // "Todos os clientes" é medido pela MESMA regra do envio
+      // (`get_segmented_push_count` 'all' replica `get_segmented_push_targets`
+      // 'all'): a contagem direta da tabela incluía o aparelho da equipe da
+      // loja, que o envio deixa de fora (20261693000000) — a tela dizia 1, a
+      // pergunta "Push para 1 aparelho inscrito" e o envio achava 0.
+      const { data, error } = await aguardarComPrazo(
         Promise.resolve(
-          supabase
-            .from("push_subscriptions")
-            .select("*", { count: "exact", head: true }),
-        ),
+          (supabase.rpc as any)("get_segmented_push_count", {
+            p_segment: "all",
+          }),
+        ) as Promise<{ data: number | null; error: unknown }>,
         PRAZO_DA_CONSULTA_DO_PAINEL_MS,
         () => erroDeConsultaSemResposta(),
       );
@@ -795,13 +869,16 @@ export const AdminPushView = memo(function AdminPushView({
 
       // Consulta falhou: `null`, nunca `0` — zero é a afirmação de que a loja
       // não tem ninguém cadastrado, e isso só se pode dizer depois de medir.
-      setSubCount(error ? null : (count ?? 0));
+      setSubCount(
+        error || data === null || data === undefined ? null : Number(data),
+      );
     } catch {
       if (rodada === rodadaDosAparelhosRef.current) setSubCount(null);
     }
   }, []);
 
   const fetchHistory = useCallback(async () => {
+    const rodada = ++rodadaDoHistoricoRef.current;
     // Nova tentativa: a falha anterior sai da tela e volta "Carregando…".
     setHistoryFalhou(false);
     try {
@@ -817,6 +894,7 @@ export const AdminPushView = memo(function AdminPushView({
         PRAZO_DA_CONSULTA_DO_PAINEL_MS,
         () => erroDeConsultaSemResposta(),
       );
+      if (rodada !== rodadaDoHistoricoRef.current) return;
 
       // PAINEL-08: `null` em falha — `history` nasce `[]` e o render
       // exibia "Nenhuma mensagem enviada" para uma falha de rede. O
@@ -828,6 +906,7 @@ export const AdminPushView = memo(function AdminPushView({
       setHistoryFalhou(!!error || !data);
       setHistory(error || !data ? null : somenteCampanhasReais(data));
     } catch {
+      if (rodada !== rodadaDoHistoricoRef.current) return;
       setHistoryFalhou(true);
       setHistory(null);
     }
@@ -847,6 +926,7 @@ export const AdminPushView = memo(function AdminPushView({
   }>({ vip: null, inactive: null, new: null });
 
   const fetchSegmentCounts = useCallback(async () => {
+    const rodada = ++rodadaDosSegmentosRef.current;
     const segmentosNaoSelecionaveisPeloTodos = [
       "vip",
       "inactive",
@@ -871,11 +951,14 @@ export const AdminPushView = memo(function AdminPushView({
           if (error || data === null || data === undefined) return null;
           return Number(data);
         } catch (err) {
-          console.error(`Erro ao medir o segmento ${seg}:`, err);
+          if (rodada === rodadaDosSegmentosRef.current) {
+            console.error(`Erro ao medir o segmento ${seg}:`, err);
+          }
           return null;
         }
       }),
     );
+    if (rodada !== rodadaDosSegmentosRef.current) return;
     setSegmentCounts({
       vip: resultados[0],
       inactive: resultados[1],
@@ -905,6 +988,9 @@ export const AdminPushView = memo(function AdminPushView({
     // foi medido para ele (achado do revisor sobre a correção do quarto
     // contador, 20/08/2026).
     setPredictedReach(null);
+    if (!NOME_DO_PUBLICO_POR_ID.has(segment) && !ehUuidValido(segment)) {
+      return;
+    }
     try {
       // Mesma emenda da medição dos segmentos: a previsão de alcance é um
       // número — a função de contagem devolve ele sem baixar credencial.
@@ -951,12 +1037,20 @@ export const AdminPushView = memo(function AdminPushView({
   // o array de dependências o lê — declará-lo acima seria TDZ.)
   useEffect(() => {
     const remedirAoVoltar = () => {
-      if (document.visibilityState === "visible") {
-        fetchSegmentCounts();
-        fetchSubscribers();
-        if (segment !== "all") {
-          calculateReach();
-        }
+      if (document.visibilityState !== "visible") return;
+      const agora = Date.now();
+      if (
+        ultimaRemedicacaoAoVoltarRef.current !== 0 &&
+        agora - ultimaRemedicacaoAoVoltarRef.current <
+          MINIMO_ENTRE_REMEDICOES_AO_VOLTAR_MS
+      ) {
+        return;
+      }
+      ultimaRemedicacaoAoVoltarRef.current = agora;
+      fetchSegmentCounts();
+      fetchSubscribers();
+      if (segment !== "all") {
+        calculateReach();
       }
     };
     window.addEventListener("focus", remedirAoVoltar);
@@ -1002,6 +1096,7 @@ export const AdminPushView = memo(function AdminPushView({
   }, [rascunhoPendente, onSetDirty]);
 
   const handleTestSubscription = async () => {
+    if (ligandoAvisosRef.current) return;
     if (isOffline) {
       toast.error("Você está offline", {
         description:
@@ -1009,6 +1104,8 @@ export const AdminPushView = memo(function AdminPushView({
       });
       return;
     }
+    ligandoAvisosRef.current = true;
+    setLigandoAvisos(true);
     try {
       // `subscribe()` devolve `undefined` sem lançar quando a conta mudou no
       // meio do toque: nada foi inscrito, então nada a atualizar. O botão
@@ -1018,12 +1115,21 @@ export const AdminPushView = memo(function AdminPushView({
       fetchSubscribers();
     } catch {
       // Error handled in hook
+    } finally {
+      ligandoAvisosRef.current = false;
+      setLigandoAvisos(false);
     }
   };
 
   const continuarEnvio = async () => {
     if (!lotePendente || envioEmAndamento.current || isOffline) return;
-    const { mensagem, tokens, logId } = lotePendente;
+    const {
+      mensagem,
+      tokens,
+      logId,
+      administrador,
+      entregues: entreguesAnteriores,
+    } = lotePendente;
     envioEmAndamento.current = true;
     setLoading(true);
     anuncioDaContinuacao.current?.focus();
@@ -1035,41 +1141,61 @@ export const AdminPushView = memo(function AdminPushView({
     );
 
     try {
-      const { data: envio, error } = await enviarLotePush(mensagem, tokens);
-      const { enviados, falharam, naoTentados = 0 } = envio ?? {};
-      if (
-        error ||
-        !Number.isInteger(enviados) ||
-        enviados < 0 ||
-        !Number.isInteger(falharam) ||
-        falharam < 0 ||
-        !Number.isInteger(naoTentados) ||
-        naoTentados < 0 ||
-        enviados + falharam + naoTentados !== tokens.length
-      ) {
+      const resultado = await enviarTokensEmLotes({
+        mensagem,
+        tokens,
+        enviarLote: enviarLotePush,
+        deveParar: () =>
+          !montadoRef.current || usuarioAtualRef.current !== administrador,
+        exigirSomaExata: true,
+      });
+
+      if (resultado.interrompido) {
+        if (
+          usuarioAtualRef.current === administrador &&
+          resultado.entregues > 0
+        ) {
+          await gravarComPrazo(
+            supabase
+              .from("push_notifications_log")
+              .update({
+                recipient_count: entreguesAnteriores + resultado.entregues,
+              })
+              .eq("id", logId),
+          ).catch(() => {});
+        }
+        return;
+      }
+
+      if (resultado.lotesConfirmados === 0) {
         setEstadoDaContinuacao(
           "Não foi possível confirmar a continuação. Alguns aparelhos podem ter recebido; reenviar pode duplicar o aviso.",
         );
         return;
       }
 
-      const entregues = lotePendente.entregues + enviados;
-      if (naoTentados > 0) {
+      const enviados = resultado.entregues;
+      const falharam = resultado.falharam;
+      const naoTentados = resultado.naoTentados;
+      const entregues = entreguesAnteriores + enviados;
+      if (resultado.tokensRestantes.length > 0) {
         setContinuacao({
           ...lotePendente,
           entregues,
-          tokens: tokens.slice(-naoTentados),
+          tokens: resultado.tokensRestantes,
         });
       }
       const semConfirmacao = Math.min(
         falharam,
-        contarPushSemConfirmacao(envio?.falhas ?? []),
+        contarPushSemConfirmacao(resultado.falhas ?? []),
       );
       const resultadoDasFalhas = semConfirmacao
         ? `${falharam - semConfirmacao} com falha, ${semConfirmacao} sem confirmação`
         : `${falharam} com falha`;
       setEstadoDaContinuacao(
-        `Continuação: envio aceito para ${enviados} de ${tokens.length} ${tokens.length === 1 ? "aparelho" : "aparelhos"}; ${resultadoDasFalhas} e ${naoTentados} ${naoTentados === 1 ? "não tentado" : "não tentados"}.`,
+        resultado.parouPor === "erro_de_lote"
+          ? `Continuação: envio aceito para ${enviados} de ${tokens.length} ${tokens.length === 1 ? "aparelho" : "aparelhos"}; ${resultadoDasFalhas} e ${naoTentados} ${naoTentados === 1 ? "pendente" : "pendentes"} após falha em um lote.`
+          : `Continuação: envio aceito para ${enviados} de ${tokens.length} ${tokens.length === 1 ? "aparelho" : "aparelhos"}; ${resultadoDasFalhas} e ${naoTentados} ${naoTentados === 1 ? "não tentado" : "não tentados"}.`,
       );
 
       if (enviados > 0) {
@@ -1079,11 +1205,14 @@ export const AdminPushView = memo(function AdminPushView({
             .update({ recipient_count: entregues })
             .eq("id", logId),
         ).catch((error: unknown) => ({ error }));
-        if (ajusteError) {
+        if (ajusteError && montadoRef.current) {
           toast.warning(
             "O envio foi aceito, mas o número de aparelhos não foi atualizado no histórico.",
           );
         }
+      }
+      if (!montadoRef.current || usuarioAtualRef.current !== administrador) {
+        return;
       }
       fetchHistory();
       fetchSubscribers();
@@ -1091,7 +1220,7 @@ export const AdminPushView = memo(function AdminPushView({
       if (segment !== "all") calculateReach();
     } finally {
       envioEmAndamento.current = false;
-      setLoading(false);
+      if (montadoRef.current) setLoading(false);
     }
   };
 
@@ -1198,6 +1327,10 @@ export const AdminPushView = memo(function AdminPushView({
     setLoading(true);
     try {
       if (!user) throw new Error("Administrador não autenticado");
+      const administradorDoEnvio = user.id;
+      if (!NOME_DO_PUBLICO_POR_ID.has(segment) && !ehUuidValido(segment)) {
+        return;
+      }
 
       // Promessa de cupom: se o texto cita um código, a loja precisa ter esse
       // cupom ativo — senão a cliente digita e lê "O cupom X não existe".
@@ -1213,7 +1346,7 @@ export const AdminPushView = memo(function AdminPushView({
         const avisos = await avisosDosCuponsCitados(
           codigosCitados,
           config.enableCoupons !== false,
-          targetUserId,
+          destinatarioValido,
         );
         if (avisos.length > 0) {
           textoJaAvisadoDeCupom.current = chaveDoTexto;
@@ -1280,9 +1413,9 @@ export const AdminPushView = memo(function AdminPushView({
         // `targetUserId`) não tem essa segunda metade: `all` grava aviso
         // para todo mundo, e os demais segmentos não têm um destinatário
         // único para gravar — por isso o comportamento deles não muda.
-        if (targetUserId) {
+        if (destinatarioValido) {
           const chaveDoAviso = JSON.stringify([
-            targetUserId,
+            destinatarioValido,
             notification.title,
             notification.body,
             notification.url,
@@ -1306,7 +1439,7 @@ export const AdminPushView = memo(function AdminPushView({
                 titulo: notification.title,
                 mensagem: notification.body,
                 tipo: "aviso",
-                usuario_id: targetUserId,
+                usuario_id: destinatarioValido,
                 dados: { segment, action_url: notification.url },
               }),
             );
@@ -1377,14 +1510,18 @@ export const AdminPushView = memo(function AdminPushView({
       // não pode virar falha por causa disso — só marca `avisoNoAppFalhou`
       // para o toast separado logo abaixo do envio.
       let avisoNoAppFalhou = false;
+      // Campanha para um grupo: o aviso é gravado em lotes de 100, e um lote
+      // pode cair sozinho. Quantos clientes ficaram confirmados, de quantos.
+      let avisosNoAppConfirmados = 0;
+      let avisosNoAppPedidos = 0;
       try {
-        if (targetUserId) {
+        if (destinatarioValido) {
           const { error: avisoError } = await gravarComPrazo(
             supabase.from("notificacoes").insert({
               titulo: notification.title,
               mensagem: notification.body,
               tipo: "aviso",
-              usuario_id: targetUserId,
+              usuario_id: destinatarioValido,
               dados: { segment, action_url: notification.url },
             }),
           );
@@ -1412,6 +1549,7 @@ export const AdminPushView = memo(function AdminPushView({
               usuario_id: uId,
               dados: { segment, action_url: notification.url },
             }));
+            avisosNoAppPedidos = inAppRows.length;
             const chunkSize = 100;
             for (let i = 0; i < inAppRows.length; i += chunkSize) {
               const chunk = inAppRows.slice(i, i + chunkSize);
@@ -1419,6 +1557,7 @@ export const AdminPushView = memo(function AdminPushView({
                 supabase.from("notificacoes").insert(chunk),
               );
               if (avisoError) avisoNoAppFalhou = true;
+              else avisosNoAppConfirmados += chunk.length;
             }
           }
         }
@@ -1428,50 +1567,72 @@ export const AdminPushView = memo(function AdminPushView({
       }
 
       // Sem resposta da edge (60 s) cai no mesmo caminho de "envio não
-      // confirmado" abaixo: alguns clientes podem ter recebido.
+      // confirmado" abaixo: alguns clientes podem ter recebido. Quando a lista
+      // ultrapassa 200 tokens ou 180 KB UTF-8 reais, fatia em lotes sequenciais
+      // abaixo do teto de 256 KB da `send-push`.
       const tokens: TokenPush[] = targetList.map((t: any) => ({
         endpoint: t.endpoint,
         keys: { p256dh: t.p256dh, auth: t.auth },
       }));
       setContinuacao(null);
       setEstadoDaContinuacao("");
-      const { data: envio, error: pushError } = await enviarLotePush(
-        mensagemEnviada,
+      const resultadoDosLotes = await enviarTokensEmLotes({
+        mensagem: mensagemEnviada,
         tokens,
-      );
+        enviarLote: enviarLotePush,
+        deveParar: () =>
+          !montadoRef.current ||
+          usuarioAtualRef.current !== administradorDoEnvio,
+      });
+
+      if (resultadoDosLotes.interrompido) {
+        if (
+          usuarioAtualRef.current === administradorDoEnvio &&
+          resultadoDosLotes.envioConfirmado &&
+          resultadoDosLotes.entregues > 0
+        ) {
+          await gravarComPrazo(
+            supabase
+              .from("push_notifications_log")
+              .update({ recipient_count: resultadoDosLotes.entregues })
+              .eq("id", logRow.id),
+          ).catch(() => {});
+        }
+        return;
+      }
 
       // A resposta agora traz contagem de verdade. Até 05/08/2026 a função
       // devolvia `{ success: true }` mesmo com todos os envios falhando, e esta
       // tela nem lia o `data` — só o erro do invoke. Resultado: toast verde em
       // cima de zero entrega. Ver PUSH-010 (#80).
-      const entregues = Number(envio?.enviados ?? 0);
-      const falharam = Number(envio?.falharam ?? 0);
-      const naoTentados =
-        Number.isInteger(envio?.naoTentados) && envio.naoTentados >= 0
-          ? envio.naoTentados
-          : 0;
-      // Sem contagem válida, o resultado continua desconhecido.
-      const envioConfirmado =
-        !pushError && Number.isInteger(envio?.enviados) && envio.enviados >= 0;
-      const primeiraFalha = envio?.falhas?.[0];
+      const {
+        envioConfirmado,
+        ultimoErro: pushError,
+        entregues,
+        falharam,
+        mortos,
+        naoTentados,
+        falhas: falhasAgregadas,
+        parouPor,
+      } = resultadoDosLotes;
+      const listaDeFalhas = falhasAgregadas ?? [];
+      const primeiraFalha = listaDeFalhas[0];
       const detalheDaFalha = primeiraFalha
         ? `${primeiraFalha.quantidade}x ${motivoDaFalhaEmPortugues(primeiraFalha)}`
         : undefined;
 
       // A send-push preserva a ordem dos tokens e para entre lotes. Só
-      // usamos o fim da lista se o resumo cobre exatamente o que enviamos.
+      // oferecemos Continuar quando já houve entrega (`entregues > 0`) e há
+      // tokens restantes exatos, nunca com `entregues === 0`.
       if (
         envioConfirmado &&
         entregues > 0 &&
-        naoTentados > 0 &&
-        Number.isInteger(envio?.falharam) &&
-        falharam >= 0 &&
-        entregues + falharam + naoTentados === tokens.length
+        resultadoDosLotes.tokensRestantes.length > 0
       ) {
         setContinuacao({
           mensagem: mensagemEnviada,
-          tokens: tokens.slice(-naoTentados),
-          administrador: user.id,
+          tokens: resultadoDosLotes.tokensRestantes,
+          administrador: administradorDoEnvio,
           logId: logRow.id,
           entregues,
         });
@@ -1508,9 +1669,9 @@ export const AdminPushView = memo(function AdminPushView({
             .join(" "),
         });
       } else if (entregues === 0) {
-        const semConfirmacao = envio?.falhas?.some(falhaDePushSemConfirmacao);
+        const semConfirmacao = listaDeFalhas.some(falhaDePushSemConfirmacao);
         const motivo = semConfirmacao
-          ? descricaoDePushSemConfirmacao(envio.falhas)
+          ? descricaoDePushSemConfirmacao(listaDeFalhas)
           : (detalheDaFalha ?? "A função não informou o motivo da falha.");
         toast.error(
           semConfirmacao
@@ -1528,11 +1689,11 @@ export const AdminPushView = memo(function AdminPushView({
           },
         );
       } else if (falharam > 0 || naoTentados > 0) {
-        const falhas = envio?.falhas ?? [];
         const detalheParcial =
-          falhas.length > 1 && falhas.some(falhaDePushSemConfirmacao)
+          listaDeFalhas.length > 1 &&
+          listaDeFalhas.some(falhaDePushSemConfirmacao)
             ? descricaoDePushSemConfirmacao(
-                falhas,
+                listaDeFalhas,
                 "O aviso sem confirmação ainda pode chegar",
               )
             : detalheDaFalha;
@@ -1544,7 +1705,9 @@ export const AdminPushView = memo(function AdminPushView({
                 avisoDeAlcanceMenor,
                 detalheParcial,
                 naoTentados > 0
-                  ? `${naoTentados} ${naoTentados === 1 ? "dispositivo não recebeu" : "dispositivos não receberam"} porque o envio demorou demais. Se reenviar esta campanha, quem já recebeu pode receber a mensagem repetida.`
+                  ? parouPor === "erro_de_lote"
+                    ? `${naoTentados} ${naoTentados === 1 ? "dispositivo ficou pendente" : "dispositivos ficaram pendentes"} porque um lote falhou. Use Continuar para enviar o restante sem repetir para quem já recebeu.`
+                    : `${naoTentados} ${naoTentados === 1 ? "dispositivo não recebeu" : "dispositivos não receberam"} porque o envio demorou demais. Se reenviar esta campanha, quem já recebeu pode receber a mensagem repetida.`
                   : undefined,
                 avisoDoHistorico,
               ]
@@ -1580,7 +1743,19 @@ export const AdminPushView = memo(function AdminPushView({
       // do aviso = 8 combinações; enquanto a segunda frase falar da primeira,
       // cada combinação nova é uma chance de mentir. Falando só do próprio
       // fato, a contradição deixa de ser construível em todas as 8.
-      if (avisoNoAppFalhou) {
+      if (avisoNoAppFalhou && avisosNoAppConfirmados > 0) {
+        // Parte do grupo já tem o aviso: dizer "não foi registrado" seria
+        // falso para eles, e reenviar o duplicaria.
+        const faltaram = avisosNoAppPedidos - avisosNoAppConfirmados;
+        toast.warning(
+          `O aviso dentro do app foi registrado para ${avisosNoAppConfirmados} de ${avisosNoAppPedidos} clientes`,
+          {
+            // "Não confirmou", não "não receberam": sem resposta da rede, o
+            // lote pode ter entrado.
+            description: `O banco não confirmou o aviso para ${faltaram === 1 ? "o outro cliente" : `os outros ${faltaram}`}. Reenviar repete a mensagem para quem já recebeu. Confira o resultado do envio acima.`,
+          },
+        );
+      } else if (avisoNoAppFalhou) {
         toast.warning("O aviso dentro do app não foi registrado", {
           description:
             "O banco não confirmou a gravação da mensagem que o cliente veria ao abrir a loja. Confira o resultado do envio acima.",
@@ -1604,8 +1779,9 @@ export const AdminPushView = memo(function AdminPushView({
                 : "success",
           entregues,
           falharam,
+          ...(mortos > 0 ? { removidas: mortos } : {}),
           ...(naoTentados > 0 ? { naoTentados } : {}),
-          falhas: envio?.falhas ?? null,
+          falhas: falhasAgregadas,
           timestamp: new Date().toISOString(),
         },
       );
@@ -1622,14 +1798,16 @@ export const AdminPushView = memo(function AdminPushView({
       if (segment !== "all") calculateReach();
     } catch (error) {
       console.error("Error sending push:", error);
-      toast.error(
-        error instanceof PrazoEsgotado
-          ? "Demorou demais, tente de novo. Nada foi enviado; se o Histórico mostrar este aviso com 0 aparelhos, é só o registro."
-          : "Não foi possível preparar o envio. Tente de novo em instantes.",
-      );
+      if (montadoRef.current) {
+        toast.error(
+          error instanceof PrazoEsgotado
+            ? "Demorou demais, tente de novo. Nada foi enviado; se o Histórico mostrar este aviso com 0 aparelhos, é só o registro."
+            : "Não foi possível preparar o envio. Tente de novo em instantes.",
+        );
+      }
     } finally {
       envioEmAndamento.current = false;
-      setLoading(false);
+      if (montadoRef.current) setLoading(false);
     }
   };
 
@@ -1672,7 +1850,8 @@ export const AdminPushView = memo(function AdminPushView({
   // executar: gravar o aviso dentro do app, que não depende de push
   // nenhum. Só essa porta abre; todo o resto continua fechado como antes.
   const reachDesconhecido = reachExibido === null;
-  const podeGravarAvisoSemPush = Boolean(targetUserId) && reachExibido === 0;
+  const podeGravarAvisoSemPush =
+    Boolean(destinatarioValido) && reachExibido === 0;
   // O texto ainda tem o marcador do modelo pronto no lugar do código do cupom:
   // enviar mandaria "[CÓDIGO DO SEU CUPOM]" para os clientes.
   const marcadorDoCupomPendente = temMarcadorPendente(
@@ -1955,7 +2134,7 @@ export const AdminPushView = memo(function AdminPushView({
                 </span>
               </div>
 
-              {targetUserId ? (
+              {destinatarioValido ? (
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-[20px] border border-admin-border-strong bg-admin-card p-4">
                   <div className="flex items-center gap-2">
                     <CheckCircle2 className="size-4 text-admin-accent" />
@@ -1965,7 +2144,7 @@ export const AdminPushView = memo(function AdminPushView({
                       </p>
                       <p className="text-xs font-bold text-white mt-0.5">
                         Cliente:{" "}
-                        {targetUserName?.id === targetUserId
+                        {targetUserName?.id === destinatarioValido
                           ? (targetUserName.nome ??
                             "Não foi possível carregar o nome. Confira a conexão e abra esta tela de novo.")
                           : "Carregando..."}
@@ -1974,7 +2153,7 @@ export const AdminPushView = memo(function AdminPushView({
                   </div>
                   <button
                     onClick={() => onNavigate("admin-push")}
-                    disabled={isOffline}
+                    disabled={isOffline || loading}
                     className="min-h-12 rounded-full border border-solid border-admin-border bg-white/5 px-4 py-2 text-sm font-bold text-zinc-200 hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     Mudar para todos os clientes
@@ -1987,7 +2166,7 @@ export const AdminPushView = memo(function AdminPushView({
                       não vai sair push, mas que a mensagem ainda vira aviso
                       dentro do app (o botão está habilitado por isso).
                       C4 (revisão de 20/08/2026): `podeGravarAvisoSemPush` já
-                      inclui `Boolean(targetUserId)` — o `targetUserId &&`
+                      inclui `Boolean(destinatarioValido)` — o `destinatarioValido &&`
                       daqui era o mesmo termo repetido duas vezes. */}
               {podeGravarAvisoSemPush && (
                 <div className="mt-2 flex items-center gap-2 rounded-[20px] border border-admin-border bg-admin-card p-4 text-zinc-300 motion-safe:animate-in motion-safe:fade-in">
@@ -2000,7 +2179,7 @@ export const AdminPushView = memo(function AdminPushView({
                 </div>
               )}
 
-              {!targetUserId && (
+              {!destinatarioValido && (
                 <div className="relative min-w-0">
                   <div
                     data-testid="carrossel-publico"
@@ -2014,7 +2193,8 @@ export const AdminPushView = memo(function AdminPushView({
                         label: NOME_DO_PUBLICO.all,
                         detalhe: "Push para aparelhos inscritos",
                         count: subCount,
-                        motivoDoZero: "nenhum aparelho cadastrado ainda",
+                        motivoDoZero:
+                          "nenhum aparelho de cliente cadastrado ainda",
                       },
                       {
                         id: "inactive",
@@ -2242,7 +2422,7 @@ export const AdminPushView = memo(function AdminPushView({
                     >
                       <SelectTrigger
                         id="push-product-select"
-                        className="h-auto min-h-12 w-full rounded-2xl border border-admin-border bg-admin-card px-3 text-sm text-white focus-visible:border-admin-border-strong focus-visible:ring-admin-border-strong [&>svg]:opacity-50"
+                        className="h-auto min-h-12 w-full rounded-2xl border border-solid border-admin-border bg-admin-card px-3 text-sm text-white focus-visible:border-admin-border-strong focus-visible:ring-admin-border-strong [&>svg]:opacity-50"
                       >
                         <SelectValue
                           placeholder={
@@ -2308,6 +2488,21 @@ export const AdminPushView = memo(function AdminPushView({
         </div>
 
         <div className="pt-1">
+          {fraseDaLojaParada ? (
+            <p
+              data-aviso-da-loja-parada=""
+              className="mb-3 flex items-start gap-2 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-3 text-sm leading-relaxed text-amber-200"
+            >
+              <AlertCircle
+                aria-hidden="true"
+                className="mt-0.5 size-4 shrink-0"
+              />
+              <span>
+                {fraseDaLojaParada} O aviso sai normalmente, mas quem tocar nele
+                não vai conseguir fazer pedido até a loja voltar a vender.
+              </span>
+            </p>
+          ) : null}
           {/* Botão de Ação */}
           <button
             className="flex min-h-[60px] w-full items-center justify-center gap-2 rounded-[20px] bg-foreground p-3 text-base font-bold leading-snug text-background transition-opacity motion-reduce:transition-none hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-admin-bg disabled:cursor-not-allowed disabled:opacity-40"
@@ -2471,7 +2666,9 @@ export const AdminPushView = memo(function AdminPushView({
             onde o rascunho vive. */}
         {/* Sem a chave de avisos de compras (escondida), o bloco só existe
             quando o botão de teste aparece — nunca um "Ajustes" vazio. */}
-        {(MOSTRAR_AVISOS_DE_COMPRAS || (isSupported && !subscription)) && (
+        {(MOSTRAR_AVISOS_DE_COMPRAS ||
+          precisaLigarAvisos ||
+          precisaInstalarNoIos) && (
           <SecaoColapsavel
             titulo="Ajustes"
             descricao={
@@ -2544,7 +2741,7 @@ export const AdminPushView = memo(function AdminPushView({
                       id="realtime-sales-alerts-switch"
                       checked={config.realTimeSalesAlerts}
                       onCheckedChange={handleToggleRealTimeSalesAlerts}
-                      className="scale-90 data-[state=checked]:bg-zinc-300"
+                      className={CHAVE_DO_PAINEL}
                       disabled={isOffline || isUpdatingConfig}
                     />
                   </div>
@@ -2574,8 +2771,24 @@ export const AdminPushView = memo(function AdminPushView({
               {/* Liga os avisos NESTE aparelho (só inscreve — não manda aviso
                 de teste; quem manda é o cartão do Início). Some depois de
                 ligado, na mesma condição `isSupported && !subscription`. */}
-              {isSupported &&
-                !subscription &&
+              {precisaInstalarNoIos ? (
+                <div className="space-y-1 rounded-xl border border-admin-border bg-zinc-900/40 p-3">
+                  <p className="text-xs font-bold text-white">
+                    Instalar no iOS
+                  </p>
+                  <p className="mt-1 text-xs leading-relaxed text-zinc-200">
+                    Sem isso, a loja só vê o pedido quando você abre o painel.
+                    No iPhone e no iPad o aviso só chega com o app instalado na
+                    Tela de Início:
+                  </p>
+                  <ol className="list-inside list-decimal space-y-1 text-xs text-zinc-200">
+                    {PASSOS_PARA_INSTALAR_NO_IOS.map((passo) => (
+                      <li key={passo}>{passo}</li>
+                    ))}
+                  </ol>
+                </div>
+              ) : (
+                precisaLigarAvisos &&
                 (permission === "denied" ? (
                   <div className="space-y-1 rounded-xl border border-admin-border bg-zinc-900/40 p-3">
                     <p className="text-xs font-bold text-white">
@@ -2599,14 +2812,19 @@ export const AdminPushView = memo(function AdminPushView({
                   </div>
                 ) : (
                   <button
+                    type="button"
                     onClick={handleTestSubscription}
-                    disabled={isOffline}
+                    disabled={isOffline || ligandoAvisos}
+                    aria-busy={ligandoAvisos}
                     className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-solid border-admin-border bg-white/5 min-h-12 py-2 text-xs font-bold uppercase tracking-wider text-zinc-300 hover:bg-white/10 motion-safe:active:scale-95 disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     <Zap className="size-3 text-zinc-300" />
-                    Ligar avisos neste aparelho
+                    {ligandoAvisos
+                      ? "Ligando..."
+                      : "Ligar avisos neste aparelho"}
                   </button>
-                ))}
+                ))
+              )}
             </div>
           </SecaoColapsavel>
         )}

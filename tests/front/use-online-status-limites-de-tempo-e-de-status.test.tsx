@@ -171,7 +171,10 @@ describe("useConnectionDiagnostics — limites exatos de tempo e de status", () 
     },
   );
 
-  it.each([[502], [503], [504]])(
+  // 540 = projeto pausado e 544 = tempo esgotado no gateway do Supabase; 546 e
+  // 520-524 são os da camada de borda (Cloudflare). Sem eles a faixa "Sem
+  // internet" nunca aparecia com o banco da loja fora do ar (02/12/2026).
+  it.each([[502], [503], [504], [520], [522], [524], [540], [544], [546]])(
     "status %i é de gateway: espera a 2ª sonda; confirmado, vira offline",
     async (status) => {
       const fetchMock = respostaDepoisDe(0, status);
@@ -191,7 +194,7 @@ describe("useConnectionDiagnostics — limites exatos de tempo e de status", () 
     },
   );
 
-  it.each([[500], [501], [505], [404]])(
+  it.each([[500], [501], [505], [404], [519]])(
     "status %i NÃO é de gateway: nenhuma re-sonda e a cliente segue online",
     async (status) => {
       const fetchMock = respostaDepoisDe(0, status);
@@ -321,5 +324,19 @@ describe("useConnectionDiagnostics — limites exatos de tempo e de status", () 
     });
 
     expect(vi.getTimerCount()).toBe(base);
+  });
+
+  it("remove a barra final de VITE_SUPABASE_URL ao montar a URL da sonda (sem //rest/v1)", async () => {
+    vi.stubEnv("VITE_SUPABASE_URL", "https://exemplo.supabase.co/");
+    const fetchMock = respostaDepoisDe(0, 200);
+    vi.stubGlobal("fetch", fetchMock);
+
+    await montar();
+    await avancar(0);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      "https://exemplo.supabase.co/rest/v1/banners?select=id&limit=1",
+    );
   });
 });

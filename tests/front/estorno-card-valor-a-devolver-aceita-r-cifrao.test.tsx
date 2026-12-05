@@ -175,6 +175,7 @@ describe("EstornoCard — 'Valor a devolver' aceita o R$ e o espaço", () => {
       expect(solicitarEstornoMock).toHaveBeenCalledExactlyOnceWith({
         amount,
         motivo: "",
+        quantidadeVista: 0,
       });
     },
   );

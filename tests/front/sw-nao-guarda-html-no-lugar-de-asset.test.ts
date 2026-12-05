@@ -184,7 +184,7 @@ describe("sw.ts — asset que a hospedagem devolve como HTML não entra na gavet
   });
 
   // O outro lado da borda: a trava não pode matar a atualização em segundo
-  // plano de quem é arquivo de verdade.
+  // plano de quem é arquivo de verdade (asset sem hash em SWR).
   it("hospedagem devolvendo o arquivo de verdade (JavaScript novo): a gaveta é atualizada como sempre", async () => {
     const { listeners, gaveta } = montar(() =>
       Promise.resolve(
@@ -194,12 +194,12 @@ describe("sw.ts — asset que a hospedagem devolve como HTML não entra na gavet
         }),
       ),
     );
-    await gaveta.put("/assets/index-VELHO.js", jsGuardado());
+    await gaveta.put("/silent-guardian.js", jsGuardado());
     await import("@/sw/sw");
 
-    await pedirAsset(listeners, "/assets/index-VELHO.js");
+    await pedirAsset(listeners, "/silent-guardian.js");
 
-    const guardado = await gaveta.match("/assets/index-VELHO.js");
+    const guardado = await gaveta.match("/silent-guardian.js");
     expect(await guardado?.text()).toBe(JS_NOVO);
   });
 

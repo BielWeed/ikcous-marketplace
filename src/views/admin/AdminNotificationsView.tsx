@@ -1,7 +1,9 @@
 import { AdminPageHeader } from "@/components/admin/AdminPageHeader";
 import { NOMES_DO_PAINEL } from "@/config/nomes-do-painel";
 import { useAvisosDoLojista } from "@/hooks/useAvisosDoLojista";
+import { pedirPedidosSemFiltroAntigo } from "@/lib/atalho-do-inicio-para-pedidos";
 import { pedirDevolucoesSolicitadas } from "@/lib/aviso-leva-a-devolucoes-solicitadas";
+import { organizarAvisosNaTela } from "@/lib/avisos-na-tela";
 import { dataNoFusoDaLoja } from "@/lib/data-da-loja";
 import {
   type Novidade,
@@ -29,7 +31,7 @@ import {
   Wallet,
   XCircle,
 } from "lucide-react";
-import { memo, useId, useRef, useState } from "react";
+import { Fragment, type ReactNode, memo, useId, useRef, useState } from "react";
 
 interface AdminNotificationsViewProps {
   onNavigate: (view: View, id?: string) => void;
@@ -42,6 +44,9 @@ const SECUNDARIO = `${BOTAO_BASE} rounded-2xl`;
 // Linguagem Tinta: rótulo mono em caixa alta, o mesmo nas seções e nos cartões.
 const ROTULO_MONO =
   "font-mono text-[11px] uppercase tracking-[0.12em] text-muted-foreground";
+// O rótulo do tipo no topo do cartão (o aviso e o resumo de pedidos usam o mesmo).
+const ROTULO_DO_CARTAO =
+  "flex min-w-0 items-center gap-2 font-mono text-[11px] font-semibold uppercase leading-none tracking-[0.12em]";
 
 /**
  * O que cada tipo de aviso veste. Tabela em vez de uma escada de `if`: o
@@ -63,6 +68,12 @@ const APARENCIA: Record<
     cor: "text-red-400",
     rotulo: "Cancelado",
     fonte: "cancelamentos de clientes",
+  },
+  pago_depois: {
+    Icone: Wallet,
+    cor: "text-red-400",
+    rotulo: "Devolver",
+    fonte: "pagamentos que chegaram depois do cancelamento",
   },
   devolucao: {
     Icone: RotateCcw,
@@ -132,6 +143,11 @@ const TEXTO_DE_LISTA_CORTADA = new Map<TipoDeAviso, string>([
     // Pedido pago cancelado = dinheiro a devolver: o resto precisa ser visto.
     "cancelamento",
     "Há mais cancelamentos recentes do que cabem nesta tela: aqui estão os mais recentes. Veja o resto em Pedidos, principalmente os que já estavam pagos.",
+  ],
+  [
+    // A lista traz os mais antigos (o dinheiro que espera há mais tempo).
+    "pago_depois",
+    "Há mais pagamentos a devolver do que cabem nesta tela: aqui estão os mais antigos. Quando você devolver estes, os outros aparecem.",
   ],
   [
     // O sino conta todos os pagamentos por marcar; a lista traz os mais recentes.
@@ -366,9 +382,7 @@ const LinhaDeAviso = memo(function LinhaDeAviso({
       className={`group block min-h-11 w-full min-w-0 whitespace-pre-line break-words rounded-[18px] border border-solid border-border bg-muted/30 p-4 text-left text-foreground transition-colors hover:bg-muted/50 ${FOCO}`}
     >
       <div className="mb-2 flex items-center gap-2">
-        <span
-          className={`flex min-w-0 flex-1 items-center gap-2 font-mono text-[11px] font-semibold uppercase leading-none tracking-[0.12em] ${cor}`}
-        >
+        <span className={`flex-1 ${ROTULO_DO_CARTAO} ${cor}`}>
           <Icone
             aria-hidden="true"
             className="size-4 shrink-0"
@@ -465,17 +479,77 @@ const LinhaDeAviso = memo(function LinhaDeAviso({
   );
 });
 
+/**
+ * O cartão "Mais N pedidos esperando · Ver em Pedidos", no mesmo desenho dos
+ * avisos. Abre Pedidos limpa, em "Em aberto", pelo mesmo recado do atalho do
+ * Início (`pedirPedidosSemFiltroAntigo`). Com a lista cortada no teto da
+ * leitura, N é só o que a tela recebeu: diz "Mais de N".
+ */
+function ResumoDePedidos({
+  quantidade,
+  cortada,
+  onNavigate,
+}: {
+  quantidade: number;
+  cortada: boolean;
+  onNavigate: (view: View, id?: string) => void;
+}) {
+  const { Icone, cor, rotulo } = APARENCIA.pedido;
+  return (
+    <button
+      type="button"
+      data-resumo="pedido"
+      onClick={() => {
+        pedirPedidosSemFiltroAntigo();
+        onNavigate("admin-orders");
+      }}
+      className={`group block min-h-11 w-full min-w-0 break-words rounded-[18px] border border-solid border-border bg-muted/30 p-4 text-left text-foreground transition-colors hover:bg-muted/50 ${FOCO}`}
+    >
+      <span className={`mb-2 ${ROTULO_DO_CARTAO} ${cor}`}>
+        <Icone
+          aria-hidden="true"
+          className="size-4 shrink-0"
+          strokeWidth={1.8}
+        />
+        {rotulo}
+      </span>
+      <span className="flex items-start gap-3">
+        <span className="min-w-0 flex-1">
+          <span className="block text-[18px] font-bold leading-snug tracking-tight text-foreground">
+            Mais {cortada ? "de " : ""}
+            {quantidade}{" "}
+            {quantidade === 1 ? "pedido esperando" : "pedidos esperando"}
+          </span>
+          <span className="mt-1 block text-sm leading-relaxed text-muted-foreground">
+            Ver em Pedidos
+          </span>
+        </span>
+        <ChevronRight
+          aria-hidden="true"
+          className="size-5 shrink-0 text-muted-foreground"
+        />
+      </span>
+    </button>
+  );
+}
+
 function Bloco({
   nome,
   titulo,
   legenda,
   avisos,
+  quantidade = avisos.length,
+  depoisDoAviso,
   onNavigate,
 }: {
   nome: string;
   titulo: string;
   legenda: string;
   avisos: Aviso[];
+  /** O número grande: os itens do bloco, inclusive os que estão num resumo. */
+  quantidade?: number;
+  /** Um cartão a mais logo depois do aviso com este id (o resumo de pedidos). */
+  depoisDoAviso?: { id: string; cartao: ReactNode };
   onNavigate: (view: View, id?: string) => void;
 }) {
   // Bloco sem item some inteiro: cabecalho de secao vazia e ruido que faz a
@@ -491,12 +565,15 @@ function Bloco({
         </div>
         {nome === "precisa-de-voce" && (
           <span className="text-3xl font-bold leading-none text-foreground">
-            {avisos.length}
+            {quantidade}
           </span>
         )}
       </div>
       {avisos.map((aviso) => (
-        <LinhaDeAviso key={aviso.id} aviso={aviso} onNavigate={onNavigate} />
+        <Fragment key={aviso.id}>
+          <LinhaDeAviso aviso={aviso} onNavigate={onNavigate} />
+          {depoisDoAviso?.id === aviso.id && depoisDoAviso.cartao}
+        </Fragment>
       ))}
     </section>
   );
@@ -507,7 +584,9 @@ function Bloco({
  *
  * Ela NAO envia nada para cliente nenhum — isso e a tela "Avisar clientes".
  * O montador decide o que vira aviso e o que conta no sino. A apresentação
- * põe privacidade primeiro, sem alterar a ordem dos demais nem o retrato do hook.
+ * (`organizarAvisosNaTela`) põe o cancelamento da cliente no topo, privacidade
+ * e "devolva o dinheiro" antes dos pedidos e corta os pedidos em 5 cartões +
+ * resumo, sem alterar o retrato do hook.
  */
 export const AdminNotificationsView = memo(function AdminNotificationsView({
   onNavigate,
@@ -522,13 +601,33 @@ export const AdminNotificationsView = memo(function AdminNotificationsView({
   const { novidades, naoLidas } = useNovidadesDoAparelho();
   const novidadesId = useId();
 
-  // A fonte só entrega a contagem de privacidade: não informa data nem atraso.
-  const pendencias = avisos.filter((aviso) => aviso.contaNoCracha);
-  const precisaDeVoce = [
-    ...pendencias.filter((aviso) => aviso.tipo === "privacidade"),
-    ...pendencias.filter((aviso) => aviso.tipo !== "privacidade"),
-  ];
-  const deOlho = avisos.filter((aviso) => !aviso.contaNoCracha);
+  // Só ordem e agrupamento (src/lib/avisos-na-tela.ts): cancelamento da
+  // cliente no topo, "devolva o dinheiro" antes dos pedidos, e no máximo 5
+  // cartões de pedido + o resumo. O sino não muda: quem conta é o banco.
+  const {
+    cancelados,
+    precisaDeVoce,
+    totalPrecisaDeVoce,
+    pedidosNoResumo,
+    deOlho,
+  } = organizarAvisosNaTela(avisos);
+  const pedidosEmCartao = precisaDeVoce.filter(
+    (aviso) => aviso.tipo === "pedido",
+  );
+  const ultimoPedidoEmCartao = pedidosEmCartao[pedidosEmCartao.length - 1];
+  const resumoDePedidos =
+    pedidosNoResumo > 0 && ultimoPedidoEmCartao
+      ? {
+          id: ultimoPedidoEmCartao.id,
+          cartao: (
+            <ResumoDePedidos
+              quantidade={pedidosNoResumo}
+              cortada={listasCortadas.includes("pedido")}
+              onNavigate={onNavigate}
+            />
+          ),
+        }
+      : undefined;
 
   return (
     <div className="pb-admin min-h-screen bg-background text-foreground duration-200 animate-in fade-in lg:pb-12">
@@ -659,10 +758,20 @@ export const AdminNotificationsView = memo(function AdminNotificationsView({
         ))}
 
         <Bloco
+          nome="cancelados"
+          titulo="Pedidos cancelados"
+          legenda={`${cancelados.length} ${cancelados.length === 1 ? "aviso" : "avisos"} · não separe nem envie · não conta no sino`}
+          avisos={cancelados}
+          onNavigate={onNavigate}
+        />
+
+        <Bloco
           nome="precisa-de-voce"
           titulo="Precisa de você"
-          legenda={`${precisaDeVoce.length} ${precisaDeVoce.length === 1 ? "item" : "itens"}`}
+          legenda={`${totalPrecisaDeVoce} ${totalPrecisaDeVoce === 1 ? "item" : "itens"}`}
           avisos={precisaDeVoce}
+          quantidade={totalPrecisaDeVoce}
+          depoisDoAviso={resumoDePedidos}
           onNavigate={onNavigate}
         />
 

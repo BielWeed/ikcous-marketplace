@@ -90,6 +90,7 @@ describe("AdminProductFormView — foto sem tipo sobe com o tipo da extensão", 
   let raiz: Root;
   let hospedeiro: HTMLDivElement;
   let contador: number;
+  let armazem: Map<string, string>;
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -118,7 +119,7 @@ describe("AdminProductFormView — foto sem tipo sobe com o tipo da extensão", 
     URL.createObjectURL = () => "blob:teste";
     URL.revokeObjectURL = () => {};
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
-    const armazem = new Map<string, string>();
+    armazem = new Map<string, string>();
     vi.stubGlobal("localStorage", {
       getItem: (c: string) => armazem.get(c) ?? null,
       setItem: (c: string, v: string) => {
@@ -138,6 +139,7 @@ describe("AdminProductFormView — foto sem tipo sobe com o tipo da extensão", 
       raiz.unmount();
     });
     hospedeiro.remove();
+    armazem.clear();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
@@ -200,6 +202,16 @@ describe("AdminProductFormView — foto sem tipo sobe com o tipo da extensão", 
       (c) => (c[0][0] as File).type,
     );
     expect(tipos).toEqual(["image/png", "image/webp", "image/jpeg"]);
+  });
+
+  it("AVIF sem tipo declarado sobe como image/avif", async () => {
+    await montar();
+    await enviar([foto("detalhe.avif", "")]);
+
+    expect(mocks.uploadProductImages).toHaveBeenCalledTimes(1);
+    expect((mocks.uploadProductImages.mock.calls[0][0][0] as File).type).toBe(
+      "image/avif",
+    );
   });
 
   it("foto que já declara o tipo não é trocada", async () => {

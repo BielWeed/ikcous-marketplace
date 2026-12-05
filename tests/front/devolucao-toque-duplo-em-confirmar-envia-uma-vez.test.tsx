@@ -322,4 +322,28 @@ describe("Devolução — toque duplo em Confirmar", () => {
     // A foto já subiu na primeira tentativa e não sobe de novo.
     expect(enviarFoto).toHaveBeenCalledTimes(1);
   });
+
+  it("dois cliques síncronos no mesmo tick (antes do React re-renderizar): envia foto e solicita devolução 1x só", async () => {
+    const foto = pendurada<{ ok: true; valor: string }>();
+    enviarFoto.mockReturnValue(foto.promessa);
+    solicitar.mockResolvedValue({ ok: true, valor: RESULTADO });
+    await ateARevisaoComFoto();
+
+    const botaoDeConfirmar = confirmar();
+    expect(botaoDeConfirmar).toBeDefined();
+    await act(async () => {
+      botaoDeConfirmar?.click();
+      botaoDeConfirmar?.click();
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+    });
+
+    expect(enviarFoto).toHaveBeenCalledTimes(1);
+    expect(solicitar).not.toHaveBeenCalled();
+
+    await act(async () => {
+      foto.resolver({ ok: true, valor: CAMINHO });
+    });
+    expect(enviarFoto).toHaveBeenCalledTimes(1);
+    expect(solicitar).toHaveBeenCalledTimes(1);
+  });
 });

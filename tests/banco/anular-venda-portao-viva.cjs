@@ -78,6 +78,12 @@ const { spawn, spawnSync } = require("node:child_process");
 const { createHash } = require("node:crypto");
 const { Client } = require("pg");
 const { falhar, lerDatabaseUrlEfemera } = require("./efemero.cjs");
+const {
+  MIGRATION_VENCIMENTO_VISITANTE,
+} = require("./visitante-sem-confirmacao-posterior.cjs");
+const {
+  O_PEDIDO_DE_CONTA_SEM_ACEITE_VENCE,
+} = require("./o-pedido-de-conta-sem-aceite-vence-em-7-dias-posterior.cjs");
 
 const REPO = path.resolve(__dirname, "..", "..");
 process.chdir(REPO);
@@ -652,14 +658,18 @@ async function main() {
   // ----------------------------------------------------------- as bases
   const cheio = await clonar("cheio");
   const pre = `pv_${SUF}_pre`.slice(0, 60);
-  // A 11b fotografa a rotina de status como era antes da anulação, não
-  // a sucessora da retirada pronta.
+  // A 11b fotografa a rotina de status anterior à retirada pronta e à etapa
+  // confirmada. Sem a rotina com etapa da 4057, o pré-voo da 1681 deve recusar;
+  // a 1703 sucede os dois corpos da 1681, então ambas ficam só na árvore
+  // inteira (cheio), não nesta base histórica.
   await montarBase(
     pre,
     (f) =>
       f !== ARQUIVO &&
       !f.startsWith("20261405600000_") &&
-      !f.startsWith("20261405700000_"),
+      !f.startsWith("20261405700000_") &&
+      f !== MIGRATION_VENCIMENTO_VISITANTE &&
+      f !== O_PEDIDO_DE_CONTA_SEM_ACEITE_VENCE.nome,
   );
   {
     const sonda = await usar(pre, async (c) => ({

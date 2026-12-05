@@ -189,26 +189,50 @@ export async function processar(req: Request, deps: Dependencias): Promise<Respo
             formattedNumber = '55' + formattedNumber
         }
 
-        const response = await fetchImpl(`${config.url}/message/sendText/${config.instancia}`, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'apikey': config.chave
-            },
-            body: JSON.stringify({
-                number: formattedNumber,
-                text: message,
-                linkPreview: false
-            })
+        const controle = new AbortController()
+        let despertar: ReturnType<typeof setTimeout> | undefined
+        const prazo = new Promise<never>((_resolve, rejeitar) => {
+            despertar = setTimeout(() => {
+                controle.abort()
+                rejeitar(new DOMException('Tempo de espera da Evolution esgotado.', 'AbortError'))
+            }, 10_000)
         })
-        // O retorno da Evolution pode ecoar o telefone e a chave: é consumido e
-        // descartado, não vai para o log nem para a resposta.
-        await response.text()
+        let response: Response
+        try {
+            response = await Promise.race([
+                prazo,
+                (async () => {
+                    const res = await fetchImpl(
+                        `${config.url}/message/sendText/${encodeURIComponent(config.instancia)}`,
+                        {
+                            method: 'POST',
+                            headers: {
+                                'Content-Type': 'application/json',
+                                'apikey': config.chave
+                            },
+                            body: JSON.stringify({
+                                number: formattedNumber,
+                                text: message,
+                                linkPreview: false
+                            }),
+                            redirect: 'manual',
+                            signal: controle.signal,
+                        },
+                    )
+                    // O retorno da Evolution pode ecoar o telefone e a chave: é consumido e
+                    // descartado, não vai para o log nem para a resposta.
+                    await res.text()
+                    return res
+                })(),
+            ])
+        } finally {
+            clearTimeout(despertar)
+        }
 
         // Log só com o número do pedido: sem telefone, nome ou endereço.
         console.log(`[send-order-whatsapp] pedido ${numeroDoPedido(orderId)}: Evolution respondeu HTTP ${response.status}.`)
 
-        // HTTP 4xx/5xx da Evolution NÃO é sucesso: o cliente não recebeu nada.
+        // HTTP 3xx/4xx/5xx da Evolution NÃO é sucesso: o cliente não recebeu nada.
         if (!response.ok) {
             return falha(502, 'O gateway de WhatsApp recusou o envio.')
         }
@@ -218,7 +242,9 @@ export async function processar(req: Request, deps: Dependencias): Promise<Respo
     } catch (error: any) {
         // Só o tipo do erro: a mensagem de uma falha de banco ou de rede pode
         // trazer o valor que falhou (telefone, nome, chave).
-        const motivo = String(error?.code ?? error?.name ?? 'erro')
+        const motivo = error instanceof DOMException
+            ? error.name
+            : String(error?.code ?? error?.name ?? 'erro')
         console.error(`[send-order-whatsapp] falha ao processar o pedido ${orderId ? numeroDoPedido(orderId) : '(sem id)'}: ${motivo}`)
         return falha(500, 'Falha ao processar o pedido.')
     }

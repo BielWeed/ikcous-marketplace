@@ -5,15 +5,15 @@
 // dele, e a tela só as media na abertura e na volta do foco. Com o painel
 // aberto de 23h59 a 00h01 (São Paulo), os grupos seguiam com a janela de
 // ontem. Agora a virada do dia mede de novo (os grupos, o total de aparelhos
-// e o alcance), sem laço novo: só na virada.
+// e o alcance), sem laço novo: só na virada. O total ("Todos") é a mesma
+// `get_segmented_push_count`, com `p_segment: "all"` (LOTE-800).
 // Relógio falso cruzando a meia-noite de São Paulo (UTC−3: 03:00Z).
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { rpc, lerAparelhos } = vi.hoisted(() => ({
+const { rpc } = vi.hoisted(() => ({
   rpc: vi.fn<(nome: string, args?: unknown) => Promise<unknown>>(),
-  lerAparelhos: vi.fn<() => void>(),
 }));
 
 vi.mock("@/hooks/useAuth", () => ({
@@ -48,14 +48,6 @@ const lerHistorico = vi.hoisted(() =>
 vi.mock("@/lib/supabase", () => ({
   supabase: {
     from: (tabela: string) => {
-      if (tabela === "push_subscriptions") {
-        return {
-          select: () => {
-            lerAparelhos();
-            return Promise.resolve({ count: 5, error: null });
-          },
-        };
-      }
       if (tabela === "push_notifications_log") {
         return {
           select: () => ({
@@ -86,8 +78,17 @@ class ObservadorMudo {
 const ANTES_DA_MEIA_NOITE = "2026-11-13T02:59:50Z"; // 12/11, 23:59:50 em SP
 const DEPOIS_DA_MEIA_NOITE = "2026-11-13T03:00:10Z"; // 13/11, 00:00:10 em SP
 
+const ehDoTotal = (args: unknown) =>
+  (args as { p_segment?: string } | undefined)?.p_segment === "all";
 const medidasDeGrupo = () =>
-  rpc.mock.calls.filter(([nome]) => nome === "get_segmented_push_count");
+  rpc.mock.calls.filter(
+    ([nome, args]) => nome === "get_segmented_push_count" && !ehDoTotal(args),
+  );
+// O total de aparelhos ("Todos os clientes").
+const medidasDoTotal = () =>
+  rpc.mock.calls.filter(
+    ([nome, args]) => nome === "get_segmented_push_count" && ehDoTotal(args),
+  );
 
 describe("Avisar clientes — acompanha a virada do dia", () => {
   let raiz: Root;
@@ -96,7 +97,6 @@ describe("Avisar clientes — acompanha a virada do dia", () => {
   beforeEach(() => {
     rpc.mockReset();
     rpc.mockResolvedValue({ data: 2, error: null });
-    lerAparelhos.mockReset();
     lerHistorico.mockClear();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     vi.setSystemTime(new Date(ANTES_DA_MEIA_NOITE));
@@ -150,19 +150,19 @@ describe("Avisar clientes — acompanha a virada do dia", () => {
     await abrirTela();
     // Abertura: os três grupos (VIP, inativos, novos) e o total de aparelhos.
     expect(medidasDeGrupo()).toHaveLength(3);
-    expect(lerAparelhos).toHaveBeenCalledTimes(1);
+    expect(medidasDoTotal()).toHaveLength(1);
 
     await avancar(12_000); // o temporizador da meia-noite dispara aos ~11 s
 
     expect(medidasDeGrupo()).toHaveLength(6);
-    expect(lerAparelhos).toHaveBeenCalledTimes(2);
+    expect(medidasDoTotal()).toHaveLength(2);
   });
 
   it("controle: sem virada de dia, passar o tempo não mede de novo", async () => {
     await abrirTela();
     await avancar(5_000);
     expect(medidasDeGrupo()).toHaveLength(3);
-    expect(lerAparelhos).toHaveBeenCalledTimes(1);
+    expect(medidasDoTotal()).toHaveLength(1);
   });
 
   it("aba escondida na virada não bate na rede (a volta ao foco mede)", async () => {
@@ -173,7 +173,7 @@ describe("Avisar clientes — acompanha a virada do dia", () => {
     });
     await avancar(12_000);
     expect(medidasDeGrupo()).toHaveLength(3);
-    expect(lerAparelhos).toHaveBeenCalledTimes(1);
+    expect(medidasDoTotal()).toHaveLength(1);
     // Volta ao foco já no dia seguinte: o ouvinte de sempre mede uma vez.
     await act(async () => {
       vi.setSystemTime(new Date(DEPOIS_DA_MEIA_NOITE));

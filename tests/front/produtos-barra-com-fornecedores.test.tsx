@@ -16,9 +16,18 @@
 //      320 px a frase quebra em duas linhas, não some.
 //
 // Montagem real (createRoot + act), mesmo molde de produtos-cabem-no-celular.
-import { act } from "react";
+import type { View } from "@/types";
+import { act, useState } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@/components/layouts/AdminLayout", () => ({
+  AdminLayout: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+}));
+
+vi.mock("@/hooks/useFornecedores", () => ({
+  useFornecedores: () => ({ fornecedores: [], carregando: false, erro: null }),
+}));
 
 const onNavigate = vi.fn();
 const loadProducts = vi.fn();
@@ -102,6 +111,7 @@ describe("Produtos: barra com Fornecedores e Novo produto (E1)", () => {
       removeItem: (chave: string) => {
         armazem.delete(chave);
       },
+      clear: () => armazem.clear(),
     });
     hospedeiro = document.createElement("div");
     document.body.appendChild(hospedeiro);
@@ -113,6 +123,9 @@ describe("Produtos: barra com Fornecedores e Novo produto (E1)", () => {
       raiz.unmount();
     });
     hospedeiro.remove();
+    if (vi.isFakeTimers()) vi.clearAllTimers();
+    vi.useRealTimers();
+    localStorage.clear();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
@@ -222,6 +235,36 @@ describe("Produtos: barra com Fornecedores e Novo produto (E1)", () => {
       undefined,
     );
     expect(onNavigate).toHaveBeenCalledTimes(2);
+  });
+
+  it("tocar em Fornecedores abre a tela pelo roteador real do painel", async () => {
+    const { AdminArea } = await import("@/components/layouts/AdminArea");
+    const ignorar = () => {};
+    function Painel() {
+      const [view, navegar] = useState<View>("admin-products");
+      return (
+        <AdminArea
+          currentView={view}
+          onNavigate={navegar}
+          selectedProductId={null}
+          setIsAdminDirty={ignorar}
+          setBackOverride={ignorar}
+          handleAdminUserDetailBack={ignorar}
+          backOverride={null}
+          isTransitionSupported={false}
+        />
+      );
+    }
+    await act(async () => raiz.render(<Painel />));
+    await act(async () => vi.dynamicImportSettled());
+    const [fornecedores] = botoesDaBarra();
+    expect(fornecedores.textContent?.trim()).toBe("Fornecedores");
+
+    await act(async () => fornecedores.click());
+    await act(async () => vi.dynamicImportSettled());
+
+    expect(hospedeiro.textContent).toContain("Meus fornecedores");
+    expect(hospedeiro.textContent).toContain("Novo fornecedor");
   });
 
   it("sem internet: Novo produto desliga e diz 'Sem internet'; o nome completo vai no leitor de tela", async () => {

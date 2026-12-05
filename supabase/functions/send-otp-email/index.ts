@@ -36,6 +36,8 @@
 import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { comTempoLimite, resolverRemetente } from "../_shared/email-da-loja.ts";
+import { codigoSeguroDoErro } from "../_shared/erro-seguro.ts";
+import { lerJsonLimitado } from "../_shared/ler-json-limitado.ts";
 import { escaparHtml } from "../_shared/pedido.ts";
 import { enviarEmail } from "../_shared/smtp.ts";
 // PEDIDO-07 (INFRA-260, #126): mesma migração que webhook-mercadopago,
@@ -63,6 +65,12 @@ export function mascarar(email: string): string {
 
 const NOME_PADRAO_DA_LOJA = "Nossa loja";
 const BANCO_MS = 700;
+/** Teto de bytes do corpo JSON recebido de fora (proteção contra OOM/CPU). */
+const LIMITE_CORPO_BYTES = 16 * 1024;
+/** Teto de espera pela RPC generate_order_otp_v2 antes de falhar fechado. */
+export const TEMPO_LIMITE_RPC_MS = 5_000;
+/** Orçamento TOTAL do envio SMTP do OTP (conexão, saudação, login e envio). */
+export const ORCAMENTO_DO_ENVIO_MS = 10_000;
 
 /**
  * O nome da loja vem do banco (`store_config`), como no e-mail de login
@@ -99,7 +107,8 @@ export function htmlDoCodigo(codigo: string, nome: string = NOME_PADRAO_DA_LOJA)
         ${codigo}
       </div>
       <p style="font-size: 11px; line-height: 16px; color: #a1a1aa; text-align: center; margin: 0; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em;">
-        Este código expira em 15 minutos. Se não foi você, ignore este e-mail.
+        Este código vale por até 15 minutos. Reenviar o e-mail não renova esse prazo.
+        Se não foi você, ignore este e-mail.
       </p>
     </div>
   `;
@@ -110,13 +119,34 @@ export function montarResposta(desfecho): Response {
     ? 200
     : desfecho.motivo === "envio_falhou" || desfecho.motivo === "sem_remetente"
       ? 502
-      : desfecho.motivo === "pedido_invalido"
-        ? 400
-        : 200;
+      : desfecho.motivo === "payload_grande"
+        ? 413
+        : desfecho.motivo === "pedido_invalido"
+          ? 400
+          : 200;
   return new Response(JSON.stringify(desfecho), {
     status,
     headers: { ...corsHeaders, "Content-Type": "application/json" },
   });
+}
+
+/** Teto do e-mail: o maximo do formato (RFC 5321). */
+const TETO_DO_EMAIL = 254;
+/** Teto do WhatsApp: folga larga sobre "+55 (11) 90000-0000" com mascara. */
+const TETO_DO_WHATSAPP = 32;
+/** Teto do fragmento: o UUID inteiro (36). A RPC casa o FIM do id
+ * (`id::text ILIKE '%' || fragmento`), entao nada maior casa pedido nenhum. */
+const TETO_DO_FRAGMENTO = 36;
+
+/** Texto, dentro do teto e sem caractere de controle (C0 e DEL, a mesma
+ * regra de `nomeDaLoja`). */
+function campoDeTextoValido(valor: unknown, teto: number): valor is string {
+  if (typeof valor !== "string" || valor.length > teto) return false;
+  for (let i = 0; i < valor.length; i++) {
+    const c = valor.charCodeAt(i);
+    if (c < 32 || c === 127) return false;
+  }
+  return true;
 }
 
 const emTeste =
@@ -141,17 +171,39 @@ export async function handler(
     supabase?: any;
     resolverRemetente?: typeof resolverRemetente;
     enviarEmail?: typeof enviarEmail;
+    /** Só o teste encurta; em produção vale `ORCAMENTO_DO_ENVIO_MS`. */
+    orcamentoDoEnvioMs?: number;
+    /** Só o teste encurta; em produção vale `TEMPO_LIMITE_RPC_MS`. */
+    tempoLimiteRpcMs?: number;
   } = {},
 ): Promise<Response> {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
 
-  const corpo = await req.json().catch(() => null);
+  const leitura = await lerJsonLimitado(req, LIMITE_CORPO_BYTES);
+  if (!leitura.ok) {
+    if (leitura.erro === "payload_grande") {
+      return montarResposta({ ok: false, motivo: "payload_grande" });
+    }
+    return montarResposta({ ok: false, motivo: "pedido_invalido" });
+  }
+  const corpo = leitura.dados as Record<string, unknown> | null;
   const email = corpo?.email;
   const whatsapp = corpo?.whatsapp;
   const orderFragment = corpo?.orderFragment;
   if (!email || !whatsapp || !orderFragment) {
+    return montarResposta({ ok: false, motivo: "pedido_invalido" });
+  }
+  // LOTE-708 (29/11/2026): tipo e tamanho ANTES da RPC. Objeto, número ou
+  // `\u0000` chegavam ao Postgres, que falhava, e a resposta virava o 502
+  // "envio_falhou" de quando a LOJA falha. A recusa é de formato (regra
+  // pública, antes de qualquer leitura): não diz se o pedido existe.
+  if (
+    !campoDeTextoValido(email, TETO_DO_EMAIL) ||
+    !campoDeTextoValido(whatsapp, TETO_DO_WHATSAPP) ||
+    !campoDeTextoValido(orderFragment, TETO_DO_FRAGMENTO)
+  ) {
     return montarResposta({ ok: false, motivo: "pedido_invalido" });
   }
 
@@ -174,14 +226,28 @@ export async function handler(
     return montarResposta({ ok: false, motivo: "sem_remetente" });
   }
 
-  const { data, error } = await supabase.rpc("generate_order_otp_v2", {
-    p_email: email,
-    p_whatsapp: whatsapp,
-    p_order_fragment: orderFragment,
-  });
+  let data: any;
+  let error: any;
+  try {
+    const resultadoRpc = await comTempoLimite(
+      Promise.resolve(
+        supabase.rpc("generate_order_otp_v2", {
+          p_email: email,
+          p_whatsapp: whatsapp,
+          p_order_fragment: orderFragment,
+        }),
+      ),
+      deps.tempoLimiteRpcMs ?? TEMPO_LIMITE_RPC_MS,
+    );
+    data = resultadoRpc?.data;
+    error = resultadoRpc?.error;
+  } catch (erro) {
+    console.error("send-otp-email: RPC falhou:", codigoSeguroDoErro(erro));
+    return montarResposta({ ok: false, motivo: "envio_falhou" });
+  }
 
   if (error) {
-    console.error("send-otp-email: RPC falhou:", error.message);
+    console.error("send-otp-email: RPC falhou:", codigoSeguroDoErro(error));
     return montarResposta({ ok: false, motivo: "envio_falhou" });
   }
 
@@ -193,11 +259,16 @@ export async function handler(
         espereSegundos: Number(data.espere_segundos ?? 60),
       });
     }
+    if (data?.motivo === "bloqueado_ate_expirar") {
+      return montarResposta({ ok: false, motivo: "bloqueado_ate_expirar" });
+    }
     return montarResposta({ ok: false, motivo: "nao_confere" });
   }
 
   try {
     const loja = await nomeDaLoja(supabase);
+    const prazoFinalMs = performance.now() +
+      (deps.orcamentoDoEnvioMs ?? ORCAMENTO_DO_ENVIO_MS);
     await (deps.enviarEmail ?? enviarEmail)(
       {
         para: data.email,
@@ -205,11 +276,12 @@ export async function handler(
         html: htmlDoCodigo(data.otp_code, loja),
       },
       remetente,
+      { prazoFinalMs },
     );
   } catch (e) {
-    // O codigo ja esta gravado e vale 15 minutos. Nao apagamos: se o envio
-    // falhou por intermitencia, uma segunda tentativa depois da janela de
-    // 60 s gera outro codigo, e o antigo expira sozinho.
+    // O código já está gravado; não apagamos após uma falha de SMTP.
+    // Depois dos 60 s, o reenvio pode usar o mesmo código pelo prazo que
+    // restar, desde que ele não esteja bloqueado.
     console.error(
       `send-otp-email: envio falhou para ${mascarar(data.email)}: ${e?.message}`,
     );

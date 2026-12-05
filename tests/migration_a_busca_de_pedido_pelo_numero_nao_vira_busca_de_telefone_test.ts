@@ -207,12 +207,13 @@ Deno.test("387: a cadeia de sucessoras é conhecida e o db-apply exige todas as 
     .map((n) => ler(`supabase/migrations/${n}`))
     .filter((s) => definicao(s));
   assert.deepEqual(
-    fontes.slice(-4).map((s) => md5(corpo(s))),
+    fontes.slice(-5).map((s) => md5(corpo(s))),
     [
       md5(corpo(sql)),
       "bf08545275eaa451a65e15feceb0ed8d", // 20261399900000: corta o +55
       "b404a8397a6490c86fb192d85fd5b6c9", // 20261399980000: desempata por id
       "bfef98c2eeeaf9014d92d3e4cd97764d", // 20261410000000: rótulos históricos
+      "fd18e1ac8141196bebf8caffb2c68a38", // 20261710000000: escala 300 fase 3
     ],
   );
   const { VERIFICACOES, avaliarChecagem } = require("../scripts/db-apply.cjs");
@@ -257,8 +258,8 @@ Deno.test("387: 8e e 9a conhecem o corpo novo (como sucessor e como corpo final)
   const a9 = ler(
     "scripts/publicacao/consultas/9a-conferir-60-a-66-aplicado.sql",
   );
-  // O corpo FINAL da 9a e' o da sucessora da sucessora (20261399980000, o desempate por id); o da 99, o desta migration e o da 3999 ainda no ar aparecem como ele.
-  const sucessor = "bfef98c2eeeaf9014d92d3e4cd97764d";
+  // O corpo FINAL da 9a e' o da ultima sucessora (20261710000000, escala 300 fase 3); os anteriores ainda no ar aparecem como ele.
+  const sucessor = "fd18e1ac8141196bebf8caffb2c68a38";
   assert.ok(a9.includes(`('get_admin_orders_paged', '${sucessor}')`));
   assert.ok(!a9.includes(`('get_admin_orders_paged', '${novo}')`));
   assert.ok(!a9.includes(`('get_admin_orders_paged', '${HASH_99}')`));

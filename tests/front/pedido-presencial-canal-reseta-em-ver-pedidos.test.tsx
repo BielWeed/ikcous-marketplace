@@ -11,18 +11,24 @@
 //
 // Molde de setup igual a
 // admin-orders-total-concluido-e-aviso-pago-cancelado.test.tsx (o dono do
-// alerta "Ver pedidos"): precisa do `useAnalytics` com `paidOnCancelled`
-// para o aviso aparecer, e dos stubs de matchMedia/ResizeObserver/
+// alerta "Ver pedidos"): precisa da contagem de pago-e-cancelado (cabeçalho,
+// `useNumerosDosPedidos`) para o aviso aparecer, e dos stubs de matchMedia/ResizeObserver/
 // IntersectionObserver que o AdminKpiCarousel (embla) exige em `active=true`.
 import type { Order } from "@/types";
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import {
+  construtorDeContagens,
+  contagensDoTopo,
+  zerarContagensDoTopo,
+} from "./apoio/contagens-do-topo";
+
 vi.mock("@/lib/supabase", () => ({
   supabase: {
     rpc: vi.fn(),
-    from: vi.fn(),
+    from: vi.fn(() => construtorDeContagens()),
     functions: { invoke: vi.fn() },
     channel: vi.fn(),
     removeChannel: vi.fn(),
@@ -51,15 +57,6 @@ vi.mock("@/hooks/useOrders", () => ({
   }),
 }));
 
-let mockAnalyticsStats: any = null;
-
-vi.mock("@/hooks/useAnalytics", () => ({
-  useAnalytics: () => ({
-    stats: mockAnalyticsStats,
-    fetchExecutiveSummary: vi.fn(),
-  }),
-}));
-
 // @ts-expect-error flag interna do React, sem tipo público — mesmo padrão
 // dos outros testes de componente deste projeto.
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -73,28 +70,6 @@ class IntersectionObserverStub {
   observe() {}
   unobserve() {}
   disconnect() {}
-}
-
-function statsComUmPagoCancelado() {
-  return {
-    today: { revenue: 0, count: 0, pending: 0, revenueTrend: 0, countTrend: 0 },
-    month: { revenue: 0, count: 6, revenueTrend: 0, countTrend: 0 },
-    executive: {
-      totalRevenue: 0,
-      totalOrders: 0,
-      revenueTrend: 0,
-      ordersTrend: 0,
-      avgTicket: 0,
-      avgTicketTrend: 0,
-      activeCustomers: 0,
-      activeCustomersTrend: 0,
-    },
-    revenueHistory: [],
-    topProducts: [],
-    inventoryAlerts: 0,
-    deliveredTotal: 3,
-    paidOnCancelled: 1,
-  };
 }
 
 describe("AdminOrdersView — 'Ver pedidos' do alerta de estorno reseta o canal (C4.4)", () => {
@@ -138,11 +113,11 @@ describe("AdminOrdersView — 'Ver pedidos' do alerta de estorno reseta o canal 
     vi.unstubAllGlobals();
     mockOrders = [];
     mockTotalOrders = 0;
-    mockAnalyticsStats = null;
+    zerarContagensDoTopo();
   });
 
   it("chip 'Balcão' ligado numa sessão anterior: clicar em 'Ver pedidos' volta o canal para 'all'", async () => {
-    mockAnalyticsStats = statsComUmPagoCancelado();
+    contagensDoTopo.pagoECancelado = 1;
     // Sessão anterior: lojista tinha ligado o chip "Balcão" e fechado a
     // gaveta sem desligar.
     window.localStorage.setItem(

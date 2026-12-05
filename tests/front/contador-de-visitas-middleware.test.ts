@@ -14,6 +14,8 @@ import middleware from "../../middleware";
 const UA_CHROME =
   "Mozilla/5.0 (Linux; Android 14; SM-S911B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36";
 const UA_ROBO_WHATSAPP = "WhatsApp/2.23.20.0 A";
+const ID_PRODUTO = "11111111-1111-4111-8111-111111111111";
+const ID_PRODUTO_HEAD = "22222222-2222-4222-8222-222222222222";
 
 const NAVEGACAO = {
   "sec-fetch-mode": "navigate",
@@ -83,6 +85,8 @@ interface LojaDuble {
   readonly contar?: ComoResponde;
   readonly manutencao?: boolean;
   readonly dominioPublico?: string;
+  readonly semProduto?: boolean;
+  readonly indexStatus?: number;
 }
 
 interface Gravacao {
@@ -104,7 +108,13 @@ function criarFetchDeLojas(
 ): typeof fetch {
   return (async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
-    if (url.pathname === "/index.html")
+    if (url.pathname === "/index.html") {
+      const lojaDoHost = lojas.find((l) => l.host === url.hostname);
+      if (
+        lojaDoHost?.indexStatus !== undefined &&
+        lojaDoHost.indexStatus !== 200
+      )
+        return new Response("erro", { status: lojaDoHost.indexStatus });
       return new Response(
         "<!DOCTYPE html><html><head></head><body></body></html>",
         {
@@ -112,6 +122,7 @@ function criarFetchDeLojas(
           headers: { "content-type": "text/html" },
         },
       );
+    }
     if (url.pathname === "/rest/v1/rpc/resolver_loja_com_estado") {
       const corpo = JSON.parse(String(init?.body ?? "{}")) as {
         p_host?: string;
@@ -165,9 +176,19 @@ function criarFetchDeLojas(
       return json([identidadeFixture(loja.nome, loja.origem)]);
     }
     if (url.pathname === "/rest/v1/vw_produtos_public")
-      return json([
-        { nome: "Produto", descricao: "d", preco_venda: 10, imagem_urls: [] },
-      ]);
+      return json(
+        loja.semProduto
+          ? []
+          : [
+              {
+                nome: "Produto",
+                descricao: "d",
+                preco_venda: 10,
+                imagem_urls: [],
+              },
+            ],
+      );
+    if (url.pathname === "/rest/v1/product_variants") return json([]);
     if (url.pathname === "/rest/v1/banners") return json([]);
     throw new Error(`URL não mapeada no dublê: ${url.toString()}`);
   }) as typeof fetch;
@@ -220,7 +241,11 @@ function navegador(host: string, caminho = "/", extra = {}) {
   });
 }
 
-function robo(host: string, caminho = "/product-detail?id=1", init = {}) {
+function robo(
+  host: string,
+  caminho = `/product-detail?id=${ID_PRODUTO}`,
+  init = {},
+) {
   return new Request(`https://${host}${caminho}`, {
     headers: { "user-agent": UA_ROBO_WHATSAPP },
     ...init,
@@ -258,13 +283,13 @@ describe("middleware + contador -- ISOLAMENTO entre lojas", () => {
       {
         origem: a.origem,
         apikey: `sb_publishable_${new URL(a.origem).hostname.split(".")[0]}`,
-        authorization: `Bearer sb_publishable_${new URL(a.origem).hostname.split(".")[0]}`,
+        authorization: null,
         canal: "direto",
       },
       {
         origem: b.origem,
         apikey: `sb_publishable_${new URL(b.origem).hostname.split(".")[0]}`,
-        authorization: `Bearer sb_publishable_${new URL(b.origem).hostname.split(".")[0]}`,
+        authorization: null,
         canal: "whatsapp",
       },
     ]);
@@ -355,7 +380,7 @@ describe("middleware + contador -- /product-detail usa o MESMO classificador nos
 
   it("navegador embutido do WhatsApp recebe o app e conta como pessoa/whatsapp", async () => {
     const { canais, resposta } = await gravadoPara("pessoa", (host) =>
-      navegador(host, "/product-detail?id=1", {
+      navegador(host, `/product-detail?id=${ID_PRODUTO}`, {
         "user-agent": UA_WHATSAPP_EMBUTIDO,
       }),
     );
@@ -366,7 +391,7 @@ describe("middleware + contador -- /product-detail usa o MESMO classificador nos
 
   it("robo inequivoco com Sec-Fetch de navegador segue previa", async () => {
     const { canais } = await gravadoPara("twitter", (host) =>
-      navegador(host, "/product-detail?id=1", {
+      navegador(host, `/product-detail?id=${ID_PRODUTO}`, {
         "user-agent": "Twitterbot/1.0",
       }),
     );
@@ -380,7 +405,7 @@ describe("middleware + contador -- /product-detail usa o MESMO classificador nos
 
   it("pedido do ramo que o classificador nao reconhece como entrada (WhatsApp com mode=cors) nao conta", async () => {
     const { canais, resposta } = await gravadoPara("cors", (host) =>
-      navegador(host, "/product-detail?id=1", {
+      navegador(host, `/product-detail?id=${ID_PRODUTO}`, {
         "user-agent": UA_WHATSAPP_EMBUTIDO,
         "sec-fetch-mode": "cors",
         "sec-fetch-dest": "empty",
@@ -510,7 +535,7 @@ describe("middleware + contador -- o que nao grava", () => {
         );
         await middleware(navegador(a.host, "/x.txt"), context);
         await middleware(
-          robo(a.host, "/product-detail?id=1", { method: "HEAD" }),
+          robo(a.host, `/product-detail?id=${ID_PRODUTO}`, { method: "HEAD" }),
           context,
         );
         await middleware(navegador(m.host), context);
@@ -541,6 +566,95 @@ describe("middleware + contador -- o que nao grava", () => {
       },
     );
     expect(gravacoes).toEqual([]);
+  });
+
+  it("robo em /product-detail que cai em 503 html-indisponivel NAO grava visita; 200 sem-produto grava", async () => {
+    const quebrada = {
+      host: "html503-a.exemplo",
+      nome: "Loja Quebrada",
+      origem: origemDe("html503A"),
+      semProduto: true,
+      indexStatus: 500,
+    };
+    const ok = {
+      host: "html200-b.exemplo",
+      nome: "Loja Ok",
+      origem: origemDe("html200B"),
+      semProduto: true,
+      indexStatus: 200,
+    };
+    const gravacoes: Gravacao[] = [];
+    const { context, entregues } = contexto();
+    const espiao = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await emProducao(
+        "production",
+        criarFetchDeLojas([quebrada, ok], gravacoes),
+        async () => {
+          const resp503 = await middleware(robo(quebrada.host), context);
+          expect(resp503.status).toBe(503);
+          expect(resp503.headers.get("x-ikcous-porteiro")).toBe(
+            "html-indisponivel",
+          );
+          expect(gravacoes).toEqual([]);
+          expect(context.waitUntil).not.toHaveBeenCalled();
+
+          const resp200 = await middleware(robo(ok.host), context);
+          expect(resp200.status).toBe(200);
+          expect(resp200.headers.get("x-ikcous-og")).toBe("sem-produto");
+          await Promise.all(entregues);
+        },
+      );
+      expect(gravacoes).toHaveLength(1);
+      expect(gravacoes[0]?.origem).toBe(ok.origem);
+      expect(gravacoes[0]?.canal).toBe("previa");
+    } finally {
+      espiao.mockRestore();
+    }
+  });
+
+  it("HEAD e POST em /product-detail com UA de robo em producao NAO gravam visita", async () => {
+    const loja = {
+      host: "headpost-robo.exemplo",
+      nome: "Loja HeadPost",
+      origem: origemDe("headpost"),
+    };
+    const gravacoes: Gravacao[] = [];
+    const { context, entregues } = contexto();
+    await emProducao(
+      "production",
+      criarFetchDeLojas([loja], gravacoes),
+      async () => {
+        const respHead = await middleware(
+          new Request(
+            `https://${loja.host}/product-detail?id=${ID_PRODUTO_HEAD}`,
+            {
+              method: "HEAD",
+              headers: { "user-agent": "WhatsApp/2.23.20.0 A" },
+            },
+          ),
+          context,
+        );
+        expect(respHead.status).toBe(200);
+        expect(respHead.headers.get("x-ikcous-og")).toBe("produto");
+        expect(await respHead.text()).toBe("");
+
+        const respPost = await middleware(
+          new Request(
+            `https://${loja.host}/product-detail?id=${ID_PRODUTO_HEAD}`,
+            {
+              method: "POST",
+              headers: { "user-agent": "WhatsApp/2.23.20.0 A" },
+            },
+          ),
+          context,
+        );
+        expect(respPost.headers.get("x-middleware-next")).toBe("1");
+        await Promise.all(entregues);
+      },
+    );
+    expect(gravacoes).toEqual([]);
+    expect(context.waitUntil).not.toHaveBeenCalled();
   });
 });
 

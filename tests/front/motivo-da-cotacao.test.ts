@@ -194,15 +194,15 @@ describe("motivoDaCotacao", () => {
     ],
     [
       "Token do Melhor Envio ausente",
-      "Falta a chave de acesso. Salve a chave em Ajustes > Transportadoras.",
+      "Falta a chave de acesso. Salve a chave em Ajustes → Entrega e frete → Fora da sua região → Transportadoras.",
     ],
     [
       "Token da SuperFrete ausente",
-      "Falta a chave de acesso. Salve a chave em Ajustes > Transportadoras.",
+      "Falta a chave de acesso. Salve a chave em Ajustes → Entrega e frete → Fora da sua região → Transportadoras.",
     ],
     [
       "Token da Frenet ausente",
-      "Falta a chave de acesso. Salve a chave em Ajustes > Transportadoras.",
+      "Falta a chave de acesso. Salve a chave em Ajustes → Entrega e frete → Fora da sua região → Transportadoras.",
     ],
   ])("explica o motivo conhecido: %s", (motivo, frase) => {
     expect(motivoDaCotacao(motivo)).toBe(frase);

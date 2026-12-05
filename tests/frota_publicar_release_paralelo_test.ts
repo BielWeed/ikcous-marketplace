@@ -9,7 +9,8 @@
  * publicação inteira. O conserto tem três partes, e cada teste abaixo cai se a
  * sua parte for tirada:
  *
- *  - até 4 lojas ao mesmo tempo (nunca mais), com o relatório e os bloqueios
+ *  - até 8 lojas ao mesmo tempo (nunca mais; eram 4 até 01/12/2026), com o
+ *    relatório e os bloqueios
  *    na MESMA ordem de antes e o mesmo veredito que o serial;
  *  - UMA nova tentativa, só para falha marcada como transitória (rede/tempo
  *    esgotado); falha real (migration faltando, acesso negado, erro de
@@ -30,13 +31,22 @@ import {
   assertStringIncludes,
 } from "https://deno.land/std@0.177.0/testing/asserts.ts";
 import {
+  DOWNLOADS_EM_PARALELO_POR_LOJA,
   PRONTIDAO_LOJAS_EM_PARALELO,
+  TETO_ESPERA_RETENTATIVA_MS,
+  arquivosEsperadosNoSha,
+  comRetentativaNasLeiturasCli,
   comUmaRetentativa,
+  criarArvoreIgual,
   dependenciasReais,
   evidenciaDaProva,
   falhaDeComandoEhTransitoria,
+  linhaDeProgressoDaProntidao,
   mapearEmParalelo,
+  prontidaoDaLoja,
   publicarRelease,
+  resumoEmJson,
+  rodar,
 } from "../scripts/frota/publicar-release.mjs";
 
 const SHA = "1".repeat(40);
@@ -328,24 +338,24 @@ Deno.test("paralelo: controle — 10 lojas prontas dão PRONTO, sem bloqueio, e 
   assertEquals(r.codigo, 0);
   assertStringIncludes(r.relatorio, "PRONTO");
   for (const l of lojas) assertEquals(chamadas.migrationList[l.ref], 1);
-  assertEquals(PRONTIDAO_LOJAS_EM_PARALELO, 4);
+  assertEquals(PRONTIDAO_LOJAS_EM_PARALELO, 8);
 });
 
 // ====================================================================
-// (b) concorrência: teto de 4, ordem estável
+// (b) concorrência: teto de 8, ordem estável
 // ====================================================================
 
-Deno.test("paralelo: 10 lojas leem no máximo 4 ao mesmo tempo (e de fato 4), e o relatório sai na ORDEM do inventário mesmo com a primeira loja mais lenta", async () => {
-  const { d, concorrencia } = montar(10, {
+Deno.test("paralelo: 20 lojas leem no máximo 8 ao mesmo tempo (e de fato 8), e o relatório sai na ORDEM do inventário mesmo com a primeira loja mais lenta", async () => {
+  const { d, concorrencia } = montar(20, {
     // a loja 1 é a mais lenta: no paralelo, termina por último
     atrasoDoLedger: (i) => (i === 0 ? 60 : 10),
   });
   const r = await executar(d);
   assertEquals(r.codigo, 0, JSON.stringify(r.bloqueios));
-  assertEquals(concorrencia.maximo, 4, "tem de usar 4 e nunca passar de 4");
+  assertEquals(concorrencia.maximo, 8, "tem de usar 8 e nunca passar de 8");
   assertEquals(
     titulosDasLojas(r.relatorio),
-    Array.from({ length: 10 }, (_, i) => nomeDe(i)),
+    Array.from({ length: 20 }, (_, i) => nomeDe(i)),
   );
 });
 
@@ -367,20 +377,263 @@ Deno.test("paralelo: os bloqueios saem na ordem das lojas, intercalados como no 
   );
 });
 
-Deno.test("paralelo: o limite pedido em deps.lojasEmParalelo vale (1 = serial) e um valor inválido cai no padrão 4", async () => {
+Deno.test("paralelo: o limite pedido em deps.lojasEmParalelo vale (1 = serial) e um valor inválido ou maior que o teto cai no padrão 8", async () => {
   for (const [pedido, esperado] of [
     [1, 1],
     [2, 2],
-    ["abc", 4],
-    [0, 4],
-    [10, 4],
-    [-3, 4],
+    ["abc", 8],
+    [0, 8],
+    [10, 8],
+    [-3, 8],
   ]) {
-    const { d, concorrencia } = montar(9, { lojasEmParalelo: pedido });
+    const { d, concorrencia } = montar(20, { lojasEmParalelo: pedido });
     const r = await executar(d);
     assertEquals(r.codigo, 0);
     assertEquals(concorrencia.maximo, esperado, `pedido ${pedido}`);
   }
+});
+
+// ====================================================================
+// (c) progresso por loja: stderr, nunca stdout nem o resultado (01/12/2026)
+//
+// Com 300 lojas o ensaio leva mais de uma hora e não escrevia NADA até o fim:
+// ninguém sabia se estava andando ou travado. Cada loja lida agora emite UMA
+// linha por `deps.progresso` (nas dependências reais, o stderr). O relatório
+// (stdout), o JSON e o veredito são os mesmos de antes.
+// ====================================================================
+
+const LINHA_DE_PROGRESSO =
+  /^prontidão (\d+)\/(\d+) ([a-z]{20}) (ok|BLOQUEIO) em \d+(?:\.\d)?s$/;
+
+/** Roda o cenário recolhendo as linhas de progresso que o portão emitiu. */
+async function comProgresso(n, ajuste = {}, extra = {}) {
+  const linhas = [];
+  const { d, ...resto } = montar(n, ajuste);
+  d.progresso = (linha) => linhas.push(linha);
+  Object.assign(d, extra);
+  const r = await executar(d);
+  return { r, linhas, d, ...resto };
+}
+
+Deno.test("progresso: uma linha por loja, na forma curta, com n/total crescendo de 1 até o total", async () => {
+  const { r, linhas, lojas } = await comProgresso(12);
+  assertEquals(r.codigo, 0, JSON.stringify(r.bloqueios));
+  assertEquals(linhas.length, 12);
+  const lidas = linhas.map((l) => LINHA_DE_PROGRESSO.exec(l));
+  for (const [i, m] of lidas.entries())
+    assert(m, `linha fora da forma curta: ${linhas[i]}`);
+  assertEquals(
+    lidas.map((m) => Number(m[1])),
+    Array.from({ length: 12 }, (_, i) => i + 1),
+  );
+  for (const m of lidas) assertEquals(m[2], "12");
+  // cada loja aparece uma vez, identificada só pelo ref (nada além disso)
+  assertEquals(lidas.map((m) => m[3]).sort(), lojas.map((l) => l.ref).sort());
+  for (const m of lidas) assertEquals(m[4], "ok");
+});
+
+Deno.test("progresso: loja que bloqueia sai como BLOQUEIO e as outras como ok, com o mesmo veredito de antes", async () => {
+  const ajuste = {
+    // lojas 3 e 7 sem a migration nova no ledger
+    ledgerDa: (i) =>
+      i === 2 || i === 6 ? ["20261190000000"] : ["20261190000000", VERSAO_NOVA],
+  };
+  const { r, linhas, lojas } = await comProgresso(9, ajuste);
+  const semProgresso = await executar(montar(9, ajuste).d);
+  assertEquals(r.codigo, 1);
+  const estado = new Map(
+    linhas.map((l) => {
+      const m = LINHA_DE_PROGRESSO.exec(l);
+      assert(m, l);
+      return [m[3], m[4]];
+    }),
+  );
+  for (const [i, l] of lojas.entries())
+    assertEquals(
+      estado.get(l.ref),
+      i === 2 || i === 6 ? "BLOQUEIO" : "ok",
+      `loja ${i + 1}`,
+    );
+  // a linha de progresso não muda nada do que o portão decide
+  assertEquals(r.codigo, semProgresso.codigo);
+  assertEquals(r.bloqueios, semProgresso.bloqueios);
+  assertEquals(r.relatorio, semProgresso.relatorio);
+});
+
+Deno.test("progresso: o relatório (stdout), o JSON e o código são IDÊNTICOS com e sem progresso, e a linha não vaza para o relatório", async () => {
+  const ajuste = {
+    ledgerDa: (i) =>
+      i === 1 ? ["20261190000000"] : ["20261190000000", VERSAO_NOVA],
+  };
+  const { r, linhas } = await comProgresso(6, ajuste);
+  const sem = await executar(montar(6, ajuste).d);
+  assertEquals(linhas.length, 6);
+  assertEquals(r.relatorio, sem.relatorio);
+  assertEquals(resumoEmJson(r, "t"), resumoEmJson(sem, "t"));
+  assertEquals(r.codigo, sem.codigo);
+  for (const l of linhas) assert(!r.relatorio.includes(l), l);
+  assert(!r.relatorio.includes("prontidão 1/"));
+});
+
+Deno.test("progresso: sem deps.progresso não escreve nada (quem monta as dependências escolhe o destino)", async () => {
+  const escritas = [];
+  const original = process.stderr.write;
+  process.stderr.write = (...a) => {
+    escritas.push(String(a[0]));
+    return true;
+  };
+  try {
+    const r = await executar(montar(5).d);
+    assertEquals(r.codigo, 0);
+  } finally {
+    process.stderr.write = original;
+  }
+  assertEquals(
+    escritas.filter((e) => e.includes("prontidão")),
+    [],
+  );
+});
+
+Deno.test("progresso: se o destino da linha QUEBRAR, o portão decide igual (a linha nunca bloqueia nem libera)", async () => {
+  const ajuste = {
+    ledgerDa: (i) =>
+      i === 0 ? ["20261190000000"] : ["20261190000000", VERSAO_NOVA],
+  };
+  const { d } = montar(6, ajuste);
+  d.progresso = () => {
+    throw new Error("stderr fechado");
+  };
+  const quebrado = await executar(d);
+  const normal = await executar(montar(6, ajuste).d);
+  assertEquals(quebrado.codigo, normal.codigo);
+  assertEquals(quebrado.bloqueios, normal.bloqueios);
+  assertEquals(quebrado.relatorio, normal.relatorio);
+  assertEquals(quebrado.codigo, 1);
+});
+
+Deno.test("progresso: a falha de leitura numa loja continua derrubando o portão (sem linha de ok para ela)", async () => {
+  const { d } = montar(6);
+  const linhas = [];
+  d.progresso = (l) => linhas.push(l);
+  const lerOriginal = d.lerArquivoNoSha;
+  d.lerArquivoNoSha = (sha, caminho) => {
+    if (caminho === "supabase/functions/criar-pagamento/index.ts")
+      throw new Error("leitura do git quebrou");
+    return lerOriginal(sha, caminho);
+  };
+  await assertRejects(() => executar(d), Error, "leitura do git quebrou");
+  assertEquals(linhas, []);
+});
+
+Deno.test("progresso: loja só-front (lojasSemBackendGerenciado) não conta no total nem emite linha", async () => {
+  const { d, lojas } = montar(5);
+  d.politica.lojasSemBackendGerenciado = [{ ref: lojas[2].ref }];
+  const linhas = [];
+  d.progresso = (l) => linhas.push(l);
+  await executar(d);
+  const lidas = linhas.map((l) => LINHA_DE_PROGRESSO.exec(l));
+  for (const [i, m] of lidas.entries()) assert(m, linhas[i]);
+  assertEquals(lidas.length, 4);
+  for (const m of lidas) assertEquals(m[2], "4");
+  assert(!lidas.some((m) => m[3] === lojas[2].ref));
+});
+
+Deno.test("progresso: o tempo da loja vem do relógio injetado, em segundos com uma casa", async () => {
+  let agoraMs = 1_000_000;
+  const { d } = montar(3, { lojasEmParalelo: 1 });
+  d.relogioMs = () => agoraMs;
+  const lerLedger = d.migrationList;
+  // cada loja "leva" 2,5 s de relógio
+  d.migrationList = async (ref) => {
+    agoraMs += 2500;
+    return lerLedger(ref);
+  };
+  const linhas = [];
+  d.progresso = (l) => linhas.push(l);
+  await executar(d);
+  assertEquals(linhas.length, 3);
+  for (const l of linhas) assertStringIncludes(l, " em 2.5s");
+});
+
+Deno.test("progresso: o identificador é só o ref (nunca o nome, o domínio, token ou URL), e caractere estranho do inventário não passa", async () => {
+  const sujo = "abcdefghij\x1b[31mXYZ klmnopqrst";
+  const l = linhaDeProgressoDaProntidao({
+    indice: 0,
+    total: 1,
+    ref: sujo,
+    pront: { problemas: [], funcoes: [] },
+    ms: 1234,
+  });
+  assertEquals(l.includes("\x1b"), false);
+  assertEquals(l.includes(" klm"), false);
+  assertEquals(l.split("\n").length, 1);
+  assertEquals(
+    linhaDeProgressoDaProntidao({
+      indice: 2,
+      total: 9,
+      ref: refDe(3),
+      pront: { problemas: ["x"], funcoes: [] },
+      ms: 12_345,
+    }),
+    `prontidão 3/9 ${refDe(3)} BLOQUEIO em 12.3s`,
+  );
+  assertEquals(
+    linhaDeProgressoDaProntidao({
+      indice: 0,
+      total: 9,
+      ref: refDe(0),
+      pront: { problemas: [], funcoes: [{ estado: "NAO_PRONTA" }] },
+      ms: 0,
+    }),
+    `prontidão 1/9 ${refDe(0)} BLOQUEIO em 0.0s`,
+  );
+  assertEquals(
+    linhaDeProgressoDaProntidao({
+      indice: 0,
+      total: 9,
+      ref: refDe(0),
+      pront: { problemas: [], funcoes: [{ estado: "DERIVA_ANTIGA" }] },
+      ms: 400,
+    }),
+    `prontidão 1/9 ${refDe(0)} ok em 0.4s`,
+  );
+  // loja sem canal (pront nulo): o portão a bloqueia depois, a linha também
+  assertEquals(
+    linhaDeProgressoDaProntidao({
+      indice: 0,
+      total: 1,
+      ref: refDe(0),
+      pront: null,
+      ms: 0,
+    }),
+    `prontidão 1/1 ${refDe(0)} BLOQUEIO em 0.0s`,
+  );
+});
+
+Deno.test("progresso real: dependenciasReais escreve a linha no STDERR e nada no stdout", async () => {
+  const err = [];
+  const out = [];
+  const origErr = process.stderr.write;
+  const origOut = process.stdout.write;
+  process.stderr.write = (...a) => {
+    err.push(String(a[0]));
+    return true;
+  };
+  process.stdout.write = (...a) => {
+    out.push(String(a[0]));
+    return true;
+  };
+  try {
+    await comDependenciasReais(async (reais) => {
+      assertEquals(typeof reais.progresso, "function");
+      reais.progresso(`prontidão 1/2 ${refDe(0)} ok em 1.0s`);
+    });
+  } finally {
+    process.stderr.write = origErr;
+    process.stdout.write = origOut;
+  }
+  assertEquals(err, [`prontidão 1/2 ${refDe(0)} ok em 1.0s\n`]);
+  assertEquals(out, []);
 });
 
 // ====================================================================
@@ -565,7 +818,7 @@ Deno.test("paralelo: exceção inesperada numa loja REJEITA o portão (nada é p
   await assertRejects(() => executar(d), Error, "leitura do git quebrou");
   // ninguém ficou lendo no escuro depois da rejeição
   await esperar(80);
-  assert(concorrencia.maximo <= 4);
+  assert(concorrencia.maximo <= PRONTIDAO_LOJAS_EM_PARALELO);
 });
 
 // ====================================================================
@@ -860,4 +1113,579 @@ Deno.test("prova: 10 lojas, 150 runs de conferência — a prova na posição 12
   );
   assertEquals(lidos.length, 1, "a lista é lida uma vez só para as provas");
   assert(lidos[0] >= 150, `janela de ${lidos[0]} runs não cobre os 150`);
+});
+
+Deno.test("comUmaRetentativa: respeita Retry-After (segundos e data HTTP) com teto seguro de 30s e ignora valores inválidos", async () => {
+  const medir = async (erro, opcoes = {}) => {
+    const esperas = [];
+    let n = 0;
+    const res = await comUmaRetentativa(
+      async () => {
+        n++;
+        if (n === 1) throw erro;
+        return "ok";
+      },
+      {
+        esperaMs: 0,
+        dormir: async (ms) => {
+          esperas.push(ms);
+        },
+        agora: () => AGORA,
+        ...opcoes,
+      },
+    );
+    assertEquals(res, "ok");
+    assertEquals(n, 2);
+    return esperas;
+  };
+
+  assertEquals(
+    await medir(
+      Object.assign(new Error("HTTP 429; Retry-After: 6"), {
+        transitorio: true,
+      }),
+    ),
+    [6000],
+  );
+  assertEquals(
+    await medir(
+      Object.assign(new Error("HTTP 429"), {
+        transitorio: true,
+        retryAfter: "90",
+      }),
+    ),
+    [30_000],
+  );
+  assertEquals(
+    await medir(
+      Object.assign(new Error("HTTP 429"), {
+        transitorio: true,
+        retryAfter: new Date(AGORA + 12_000).toUTCString(),
+      }),
+    ),
+    [12_000],
+  );
+  assertEquals(
+    await medir(
+      Object.assign(new Error("HTTP 429"), {
+        transitorio: true,
+        retryAfter: "lixo",
+      }),
+      { esperaMs: 150 },
+    ),
+    [150],
+  );
+  assertEquals(TETO_ESPERA_RETENTATIVA_MS, 30_000);
+});
+
+Deno.test("comRetentativaNasLeiturasCli: idempotente (nunca retenta 2x2=4 quando aplicado duas vezes ou dentro de publicarRelease) e preserva objeto sem funções CLI", async () => {
+  const semFuncoes = { marca: "portao", canais: {} };
+  assertEquals(comRetentativaNasLeiturasCli(semFuncoes), semFuncoes);
+  assertEquals(Object.keys(comRetentativaNasLeiturasCli(semFuncoes)), [
+    "marca",
+    "canais",
+  ]);
+
+  let chamadas = 0;
+  const base = {
+    migrationList: async () => {
+      chamadas++;
+      throw falhaDeRede("supabase link falhou: HTTP 502");
+    },
+    outraLeitura: async () => {
+      throw falhaDeRede("nao envolve fora das 4 leituras CLI");
+    },
+  };
+  const uma = comRetentativaNasLeiturasCli(base, { esperaMs: 0 });
+  const duas = comRetentativaNasLeiturasCli(uma, { esperaMs: 0 });
+  await assertRejects(
+    () => duas.migrationList(refDe(0)),
+    Error,
+    "nova tentativa",
+  );
+  assertEquals(chamadas, 2, "aplicar duas vezes nunca vira 4 tentativas");
+  // outraLeitura não é das 4 leituras CLI: não foi embrulhada
+  assertEquals(uma.outraLeitura, base.outraLeitura);
+
+  // passando deps já embrulhados por comRetentativaNasLeiturasCli para publicarRelease: também fica em 2 tentativas
+  const {
+    d,
+    chamadas: ch,
+    lojas,
+  } = montar(2, {
+    falhaDoLedger: (i) =>
+      i === 0 ? falhaDeRede("supabase link falhou: ETIMEDOUT") : null,
+  });
+  const preEmbrulhado = comRetentativaNasLeiturasCli(d, { esperaMs: 0 });
+  const r = await executar(preEmbrulhado);
+  assertEquals(r.codigo, 1);
+  assertEquals(
+    ch.migrationList[lojas[0].ref],
+    2,
+    "publicarRelease não embrulha de novo quem já tem retentativa",
+  );
+});
+
+// ====================================================================
+// T54-A: downloads paralelos por loja (teto 4) + cache de arvoreIgual
+// e arquivosEsperados (sem nunca pular baixarFuncao)
+// ====================================================================
+
+Deno.test("T54-A prontidaoDaLoja: baixa até 4 functions em paralelo por loja, mantém ordem exata de funcoes e falhasDeLeitura e não pula function inalterada", async () => {
+  assertEquals(DOWNLOADS_EM_PARALELO_POR_LOJA, 4);
+  assertEquals(PRONTIDAO_LOJAS_EM_PARALELO, 8);
+
+  const nomes = [
+    "fn-1",
+    "fn-2",
+    "fn-3",
+    "fn-4",
+    "fn-5",
+    "fn-6",
+    "fn-7",
+    "fn-8",
+  ];
+  const arvore = { [SHA]: {}, [BASE]: {} };
+  for (const n of nomes) {
+    arvore[SHA][`supabase/functions/${n}/index.ts`] =
+      `export const n = "${n}";`;
+    arvore[BASE][`supabase/functions/${n}/index.ts`] =
+      `export const n = "${n}";`;
+  }
+  const atraso = {
+    "fn-1": 60,
+    "fn-2": 45,
+    "fn-5": 5,
+    "fn-6": 10,
+    "fn-7": 25,
+    "fn-8": 20,
+  };
+  let emVoo = 0;
+  let maxEmVoo = 0;
+  const baixadas = [];
+
+  const deps = {
+    migrationList: async () => tabelaDoLedger(["20261190000000"]),
+    listarMigrationsNoSha: async () => ["20261190000000_a.sql"],
+    lerArquivoNoSha: (sha, caminho) => arvore[sha]?.[caminho] ?? null,
+    listarFuncoes: async () => [
+      { slug: "fn-1", verify_jwt: true },
+      { slug: "fn-2", verify_jwt: true },
+      // fn-3 ausente do ar (não baixa)
+      { slug: "fn-4", verify_jwt: false }, // verify_jwt divergente (não baixa)
+      { slug: "fn-5", verify_jwt: true },
+      { slug: "fn-6", verify_jwt: true },
+      { slug: "fn-7", verify_jwt: true },
+      { slug: "fn-8", verify_jwt: true },
+    ],
+    baixarFuncao: async (_ref, nome) => {
+      baixadas.push(nome);
+      emVoo++;
+      maxEmVoo = Math.max(maxEmVoo, emVoo);
+      try {
+        await esperar(atraso[nome] ?? 10);
+        if (nome === "fn-2") throw new Error("falha lenta fn-2");
+        if (nome === "fn-5") throw new Error("falha rapida fn-5");
+        // fn-6 tem drift manual mesmo sendo idêntica entre BASE e SHA!
+        const conteudo =
+          nome === "fn-6"
+            ? 'export const n = "drift-manual";'
+            : arvore[SHA][`supabase/functions/${nome}/index.ts`];
+        return [{ caminho: `supabase/functions/${nome}/index.ts`, conteudo }];
+      } finally {
+        emVoo--;
+      }
+    },
+  };
+
+  const r = await prontidaoDaLoja(
+    { ref: refDe(0), shasServidos: [BASE] },
+    { nome: "loja-01", migrations: "loja-01", functions: "loja-01" },
+    {
+      sha: SHA,
+      deps,
+      requeridas: ["20261190000000"],
+      funcoesDoSha: nomes,
+      verifyJwt: {},
+      canais: { provasDeObjetos: [] },
+      agora: AGORA,
+      topo: TOPO,
+    },
+  );
+
+  assertEquals(
+    maxEmVoo,
+    4,
+    "deve baixar em paralelo respeitando exatamente o teto de 4 por loja",
+  );
+  // Nenhuma function presente com verify_jwt ok foi pulada, mesmo igual entre BASE e SHA
+  assertEquals([...baixadas].sort(), [
+    "fn-1",
+    "fn-2",
+    "fn-5",
+    "fn-6",
+    "fn-7",
+    "fn-8",
+  ]);
+  // Ordem 100% determinística idêntica a funcoesDoSha
+  assertEquals(
+    r.funcoes.map((f) => [f.nome, f.estado]),
+    [
+      ["fn-1", "EM_DIA"],
+      ["fn-2", "NAO_PRONTA"],
+      ["fn-3", "DERIVA_ANTIGA"],
+      ["fn-4", "NAO_PRONTA"],
+      ["fn-5", "NAO_PRONTA"],
+      ["fn-6", "DERIVA_ANTIGA"],
+      ["fn-7", "EM_DIA"],
+      ["fn-8", "EM_DIA"],
+    ],
+  );
+  // fn-2 terminou em 45ms e fn-5 em 5ms, mas falhasDeLeitura sai na ordem de funcoesDoSha
+  assertEquals(r.falhasDeLeitura, [
+    "function fn-2: download falhou: falha lenta fn-2",
+    "function fn-5: download falhou: falha rapida fn-5",
+  ]);
+  // Lista vazia de functions não falha nem baixa nada
+  const vazia = await prontidaoDaLoja(
+    { ref: refDe(0), shasServidos: [BASE] },
+    { nome: "loja-01", migrations: "loja-01", functions: "loja-01" },
+    {
+      sha: SHA,
+      deps,
+      requeridas: ["20261190000000"],
+      funcoesDoSha: [],
+      verifyJwt: {},
+      canais: { provasDeObjetos: [] },
+      agora: AGORA,
+      topo: TOPO,
+    },
+  );
+  assertEquals(vazia.funcoes, []);
+  assertEquals(vazia.falhasDeLeitura, []);
+
+  // Com base desconhecida (loja servindo 0 SHAs), drift manual em fn-6 vira NAO_PRONTA
+  const semBase = await prontidaoDaLoja(
+    { ref: refDe(0), shasServidos: [] },
+    { nome: "loja-01", migrations: "loja-01", functions: "loja-01" },
+    {
+      sha: SHA,
+      deps,
+      requeridas: ["20261190000000"],
+      funcoesDoSha: ["fn-6"],
+      verifyJwt: {},
+      canais: { provasDeObjetos: [] },
+      agora: AGORA,
+      topo: TOPO,
+    },
+  );
+  assertEquals(semBase.funcoes[0].nome, "fn-6");
+  assertEquals(semBase.funcoes[0].estado, "NAO_PRONTA");
+});
+
+Deno.test("T54-A arvoreIgual: memoiza exit 0 e exit 1 com deduplicação in-flight, e NÃO envenena cache em exit 128, timeout ou exceção", async () => {
+  const chamadas = [];
+  let falhar128UmaVez = true;
+  let falharTransitorioUmaVez = true;
+  let falharSincronoUmaVez = true;
+
+  const rodarGit = (args) => {
+    chamadas.push(args.join(" "));
+    const a = args[2];
+    const b = args[3];
+    if (a === SHA && b === BASE) {
+      return esperar(20).then(() => "");
+    }
+    if (a === SHA && b === OUTRO) {
+      return esperar(20).then(() => {
+        throw Object.assign(new Error("git diff falhou"), { codigoSaida: 1 });
+      });
+    }
+    if (a === SHA && b === TOPO) {
+      if (falhar128UmaVez) {
+        falhar128UmaVez = false;
+        return esperar(10).then(() => {
+          throw Object.assign(new Error("git diff falhou: fatal: bad object"), {
+            codigoSaida: 128,
+          });
+        });
+      }
+      return Promise.resolve("");
+    }
+    if (a === BASE && b === OUTRO) {
+      if (falharTransitorioUmaVez) {
+        falharTransitorioUmaVez = false;
+        return esperar(10).then(() => {
+          throw Object.assign(new Error("git diff falhou: timeout"), {
+            transitorio: true,
+            killed: true,
+          });
+        });
+      }
+      return Promise.resolve("");
+    }
+    if (a === BASE && b === TOPO) {
+      if (falharSincronoUmaVez) {
+        falharSincronoUmaVez = false;
+        throw new Error("falha sincrona no spawn");
+      }
+      return Promise.resolve("");
+    }
+    return Promise.resolve("");
+  };
+
+  await comDependenciasReais(
+    async (reais) => {
+      // 1) exit 0 concorrente: 4 chamadas simultâneas + 1 posterior → 1 chamada ao git
+      const caminhos = ["supabase/migrations"];
+      const iguais = await Promise.all([
+        reais.arvoreIgual(SHA, BASE, caminhos),
+        reais.arvoreIgual(SHA, BASE, caminhos),
+        reais.arvoreIgual(SHA, BASE, caminhos),
+        reais.arvoreIgual(SHA, BASE, caminhos),
+      ]);
+      // mutar o array original não pode afetar a chave nem o cache
+      caminhos.push("outro");
+      assertEquals(iguais, [true, true, true, true]);
+      assertEquals(
+        await reais.arvoreIgual(SHA, BASE, ["supabase/migrations"]),
+        true,
+      );
+      assertEquals(
+        chamadas.filter((c) => c.includes(`${SHA} ${BASE}`)).length,
+        1,
+      );
+
+      // 2) exit 1 concorrente: 3 chamadas simultâneas + 1 posterior → 1 chamada ao git
+      const diferentes = await Promise.all([
+        reais.arvoreIgual(SHA, OUTRO, ["supabase/functions"]),
+        reais.arvoreIgual(SHA, OUTRO, ["supabase/functions"]),
+        reais.arvoreIgual(SHA, OUTRO, ["supabase/functions"]),
+      ]);
+      assertEquals(diferentes, [false, false, false]);
+      assertEquals(
+        await reais.arvoreIgual(SHA, OUTRO, ["supabase/functions"]),
+        false,
+      );
+      assertEquals(
+        chamadas.filter((c) => c.includes(`${SHA} ${OUTRO}`)).length,
+        1,
+      );
+
+      // 3) exit 128 concorrente (commit ausente antes de git fetch): NÃO fica em cache nem preso em in-flight!
+      const concorrentes128 = await Promise.all([
+        reais.arvoreIgual(SHA, TOPO, ["supabase/migrations"]),
+        reais.arvoreIgual(SHA, TOPO, ["supabase/migrations"]),
+      ]);
+      assertEquals(concorrentes128, [false, false]);
+      assertEquals(
+        await reais.arvoreIgual(SHA, TOPO, ["supabase/migrations"]),
+        true,
+        "após git fetch (exit 0), deve reexecutar e devolver true",
+      );
+      // agora sim o true está em cache
+      assertEquals(
+        await reais.arvoreIgual(SHA, TOPO, ["supabase/migrations"]),
+        true,
+      );
+      assertEquals(
+        chamadas.filter((c) => c.includes(`${SHA} ${TOPO}`)).length,
+        2,
+      );
+
+      // 4) timeout / transitorio: NÃO fica em cache
+      assertEquals(
+        await reais.arvoreIgual(BASE, OUTRO, ["supabase/migrations"]),
+        false,
+      );
+      assertEquals(
+        await reais.arvoreIgual(BASE, OUTRO, ["supabase/migrations"]),
+        true,
+      );
+      assertEquals(
+        chamadas.filter((c) => c.includes(`${BASE} ${OUTRO}`)).length,
+        2,
+      );
+
+      // 5) exceção síncrona no spawn: NÃO fica presa em in-flight nem em cache
+      assertEquals(
+        await reais.arvoreIgual(BASE, TOPO, ["supabase/migrations"]),
+        false,
+      );
+      assertEquals(
+        await reais.arvoreIgual(BASE, TOPO, ["supabase/migrations"]),
+        true,
+      );
+      assertEquals(
+        chamadas.filter((c) => c.includes(`${BASE} ${TOPO}`)).length,
+        2,
+      );
+
+      // 6) entradas inválidas devolvem false sem chamar git
+      const antes = chamadas.length;
+      assertEquals(await reais.arvoreIgual("curto", BASE, ["a"]), false);
+      assertEquals(await reais.arvoreIgual(SHA, BASE, null), false);
+      assertEquals(await reais.arvoreIgual(SHA, BASE, [123]), false);
+      assertEquals(chamadas.length, antes);
+    },
+    { rodarGit },
+  );
+});
+
+Deno.test("T54-A rodar + git real: distingue exit 0, exit 1 e exit 128 (bad object) pelo codigoSaida real", async () => {
+  const dir = Deno.makeTempDirSync({ prefix: "t54a-git-" });
+  const env = {
+    ...Deno.env.toObject(),
+    GIT_AUTHOR_NAME: "Teste",
+    GIT_AUTHOR_EMAIL: "teste@example.com",
+    GIT_COMMITTER_NAME: "Teste",
+    GIT_COMMITTER_EMAIL: "teste@example.com",
+  };
+  const g = (args) => rodar("git", ["-C", dir, ...args], { env });
+  try {
+    await g(["init", "-q"]);
+    Deno.writeTextFileSync(`${dir}/a.txt`, "v1\n");
+    await g(["add", "a.txt"]);
+    await g(["commit", "-q", "-m", "c1"]);
+    const c1 = (await g(["rev-parse", "HEAD"])).trim();
+    Deno.writeTextFileSync(`${dir}/a.txt`, "v2\n");
+    await g(["add", "a.txt"]);
+    await g(["commit", "-q", "-m", "c2"]);
+    const c2 = (await g(["rev-parse", "HEAD"])).trim();
+
+    // exit 0
+    await g(["diff", "--quiet", c1, c1, "--", "a.txt"]);
+    // exit 1 (diferença real)
+    const e1 = await assertRejects(() =>
+      g(["diff", "--quiet", c1, c2, "--", "a.txt"]),
+    );
+    assertEquals(e1.codigoSaida, 1);
+    // exit 128 (commit ausente)
+    const e128 = await assertRejects(() =>
+      g(["diff", "--quiet", "0".repeat(40), c2, "--", "a.txt"]),
+    );
+    assertEquals(e128.codigoSaida, 128);
+
+    // fio completo com criarArvoreIgual sobre git real: exit 0 e exit 1 memoizam, exit 128 não
+    let chamadasGit = 0;
+    const arvoreIgualReal = criarArvoreIgual((args) => {
+      chamadasGit++;
+      return g(args);
+    });
+    assertEquals(await arvoreIgualReal(c1, c1, ["a.txt"]), true);
+    assertEquals(await arvoreIgualReal(c1, c1, ["a.txt"]), true);
+    assertEquals(chamadasGit, 1);
+    assertEquals(await arvoreIgualReal(c1, c2, ["a.txt"]), false);
+    assertEquals(await arvoreIgualReal(c1, c2, ["a.txt"]), false);
+    assertEquals(chamadasGit, 2);
+    assertEquals(await arvoreIgualReal("0".repeat(40), c2, ["a.txt"]), false);
+    assertEquals(await arvoreIgualReal("0".repeat(40), c2, ["a.txt"]), false);
+    assertEquals(chamadasGit, 4, "exit 128 real não fica em cache");
+  } finally {
+    Deno.removeSync(dir, { recursive: true });
+  }
+});
+
+Deno.test("T54-A arquivosEsperados em cache: 10 lojas no mesmo SHA lêem cada function 1 vez só, com isolamento total entre leitores distintos e proteção contra mutação", async () => {
+  const { d } = montar(10);
+  const lerOriginal = d.lerArquivoNoSha;
+  const leituras = new Map();
+  d.lerArquivoNoSha = (sha, caminho) => {
+    const chave = `${sha}:${caminho}`;
+    leituras.set(chave, (leituras.get(chave) ?? 0) + 1);
+    return lerOriginal(sha, caminho);
+  };
+
+  const r = await executar(d);
+  assertEquals(r.codigo, 0, JSON.stringify(r.bloqueios));
+  // 10 lojas compartilham SHA e BASE: cada function é lida 1 única vez (nunca 10x!)
+  assertEquals(
+    leituras.get(`${SHA}:supabase/functions/criar-pagamento/index.ts`),
+    1,
+  );
+  assertEquals(
+    leituras.get(`${BASE}:supabase/functions/criar-pagamento/index.ts`),
+    1,
+  );
+
+  // Diretamente em prontidaoDaLoja: 10 lojas com o mesmo leitor lêem exatamente 1x por (sha, nome)
+  let leiturasPront = 0;
+  const leitorCompartilhado = (sha, caminho) => {
+    leiturasPront++;
+    return lerOriginal(sha, caminho);
+  };
+  const depsPront = {
+    migrationList: async () => tabelaDoLedger(["20261190000000"]),
+    listarMigrationsNoSha: async () => ["20261190000000_a.sql"],
+    lerArquivoNoSha: leitorCompartilhado,
+    listarFuncoes: async () => [{ slug: "criar-pagamento", verify_jwt: true }],
+    baixarFuncao: async () => [
+      {
+        caminho: "supabase/functions/criar-pagamento/index.ts",
+        conteudo: "pagamento",
+      },
+    ],
+  };
+  for (let i = 0; i < 10; i++) {
+    const p = await prontidaoDaLoja(
+      { ref: refDe(i), shasServidos: [BASE] },
+      { nome: nomeDe(i), migrations: nomeDe(i), functions: nomeDe(i) },
+      {
+        sha: SHA,
+        deps: depsPront,
+        requeridas: ["20261190000000"],
+        funcoesDoSha: ["criar-pagamento"],
+        verifyJwt: {},
+        canais: { provasDeObjetos: [] },
+        agora: AGORA,
+        topo: TOPO,
+      },
+    );
+    assertEquals(p.funcoes[0].estado, "EM_DIA");
+  }
+  // 1 leitura para SHA + 1 leitura para BASE = 2 (para 10 lojas!)
+  assertEquals(leiturasPront, 2);
+
+  // Isolamento + imutabilidade direta via helper arquivosEsperadosNoSha
+  let chamadasA = 0;
+  let chamadasB = 0;
+  const leitorA = (_sha, c) => {
+    chamadasA++;
+    return c === "supabase/functions/f/index.ts" ? "vA" : null;
+  };
+  const leitorB = (_sha, c) => {
+    chamadasB++;
+    return c === "supabase/functions/f/index.ts" ? "vB" : null;
+  };
+  const m1 = arquivosEsperadosNoSha(leitorA, SHA, "f");
+  m1.set("supabase/functions/f/index.ts", "MUTADO");
+  m1.clear();
+  const m2 = arquivosEsperadosNoSha(leitorA, SHA, "f");
+  const m3 = arquivosEsperadosNoSha(leitorB, SHA, "f");
+  assertEquals(chamadasA, 1, "mesmo leitor usa cache");
+  assertEquals(chamadasB, 1, "leitor distinto é 100% isolado");
+  assertEquals(m2.get("supabase/functions/f/index.ts"), "vA");
+  assertEquals(m3.get("supabase/functions/f/index.ts"), "vB");
+
+  // Erro no leitor não fica em cache
+  let falhar = true;
+  let tentativas = 0;
+  const leitorComErro = () => {
+    tentativas++;
+    if (falhar) {
+      falhar = false;
+      throw new Error("falha passageira");
+    }
+    return "recuperado";
+  };
+  let erro = null;
+  try {
+    arquivosEsperadosNoSha(leitorComErro, SHA, "f");
+  } catch (e) {
+    erro = e;
+  }
+  assertStringIncludes(String(erro?.message), "falha passageira");
+  const recuperado = arquivosEsperadosNoSha(leitorComErro, SHA, "f");
+  assertEquals(recuperado.get("supabase/functions/f/index.ts"), "recuperado");
+  assertEquals(tentativas, 2);
 });

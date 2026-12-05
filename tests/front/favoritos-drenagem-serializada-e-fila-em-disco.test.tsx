@@ -63,7 +63,9 @@ vi.mock("@/lib/supabase", () => ({
       upsert: mundo.upsert,
       delete: () => ({
         eq: (_: string, uid: string) => ({
-          eq: (__: string, pid: string) => mundo.remover(uid, pid),
+          eq: (__: string, pid: string) => ({
+            select: () => mundo.remover(uid, pid),
+          }),
         }),
       }),
     }),
@@ -105,6 +107,7 @@ const flush = async () => {
 };
 const FALHA = { error: { message: "sem rede" } };
 const OK = { error: null };
+const REMOVIDO = { error: null, data: [{ product_id: "p1" }] };
 
 /** Resposta que fica no ar até o teste decidir. */
 function emVoo(aoTerminar?: () => void) {
@@ -149,8 +152,8 @@ beforeEach(() => {
     },
   );
   mundo.remover.mockImplementation(async (uid: string, pid: string) => {
-    mundo.linhas.delete(`${uid}|${pid}`);
-    return OK;
+    const apagou = mundo.linhas.delete(`${uid}|${pid}`);
+    return { error: null, data: apagou ? [{ product_id: pid }] : [] };
   });
   hospedeiro = document.createElement("div");
   document.body.appendChild(hospedeiro);
@@ -180,7 +183,7 @@ it("drenagem em voo: o remover espera o upsert e o favorito não ressuscita", as
   expect(mundo.upsert).toHaveBeenCalledTimes(2);
   // A pessoa remove enquanto a retentativa espera o servidor.
   await act(async () => atual().toggleFavorite(p1));
-  expect(atual().isFavorite("p1")).toBe(false);
+  expect(atual().isFavorite("p1")).toBe(true);
   expect(mundo.remover).not.toHaveBeenCalled();
   await act(async () => retentativa.terminar(OK));
   await flush();
@@ -205,7 +208,7 @@ it("remoção em voo: a drenagem enfileirada atrás dela não repõe o favorito 
     window.dispatchEvent(new Event("online"));
   });
   await flush();
-  await act(async () => remocao.terminar(OK));
+  await act(async () => remocao.terminar(REMOVIDO));
   await flush();
   expect(mundo.upsert).toHaveBeenCalledTimes(1);
   expect(mundo.linhas.has("A|p1")).toBe(false);
@@ -239,7 +242,7 @@ it("remover e sair da conta antes do servidor responder limpa a fila pendente de
   mundo.usuario = { id: "B" };
   await renderizar();
   await flush();
-  await act(async () => remocao.terminar(OK));
+  await act(async () => remocao.terminar(REMOVIDO));
   await flush();
   expect(pendentesEmDisco("A")).toEqual([]);
   // E a tela da conta nova não ganhou nada da que saiu.
@@ -276,7 +279,7 @@ it("remover, adicionar e remover de novo: a falha do primeiro DELETE não devolv
   await act(async () => atual().toggleFavorite(p1)); // remove (em voo)
   await act(async () => atual().toggleFavorite(p1)); // adiciona (espera)
   await act(async () => atual().toggleFavorite(p1)); // remove de novo (espera)
-  expect(atual().isFavorite("p1")).toBe(false);
+  expect(atual().isFavorite("p1")).toBe(true);
   await act(async () => primeiro.terminar(FALHA));
   await flush();
   // O último toque foi remover: o rollback do primeiro não vale mais.

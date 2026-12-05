@@ -166,6 +166,7 @@ describe("CartView — conta sem pedidos consulta o pedido feito sem conta", () 
       raiz.unmount();
     });
     hospedeiro.remove();
+    vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
@@ -267,8 +268,12 @@ describe("CartView — conta sem pedidos consulta o pedido feito sem conta", () 
     armazemDaSessao.clear();
     await abrirEAchar();
 
-    await clicar(botao("Fechar consulta"));
+    const fechar = botao("Fechar consulta");
+    fechar?.focus();
+    expect(document.activeElement).toBe(fechar);
+    await clicar(fechar);
     await esperarAte(() => !texto().includes(FRASE_DO_ACHADO));
+    expect(document.activeElement?.id).toBe("painel-orders");
     expect(texto()).not.toContain(FRASE_DO_ACHADO);
     expect(busca()).toBeNull();
     expect(botao(CONSULTAR)).toBeDefined();
@@ -325,6 +330,31 @@ describe("CartView — conta sem pedidos consulta o pedido feito sem conta", () 
     await esperar();
     await esperarAte(() => !texto().includes(FRASE_DO_ACHADO));
 
+    expect(texto()).not.toContain(FRASE_DO_ACHADO);
+    expect(texto()).toContain("saem da tela depois de 15 minutos");
+    expect(busca()).not.toBeNull();
+  });
+
+  it("o pedido consultado sai da tela após 15 minutos sem sair da aba", async () => {
+    await renderizar();
+    await clicar(botao(CONSULTAR));
+
+    vi.useFakeTimers();
+    await act(async () => {
+      hospedeiro
+        .querySelector<HTMLButtonElement>('[data-testid="achar"]')
+        ?.click();
+    });
+    expect(texto()).toContain(FRASE_DO_ACHADO);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15 * 60_000);
+    });
+    expect(texto()).toContain(FRASE_DO_ACHADO);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
     expect(texto()).not.toContain(FRASE_DO_ACHADO);
     expect(texto()).toContain("saem da tela depois de 15 minutos");
     expect(busca()).not.toBeNull();

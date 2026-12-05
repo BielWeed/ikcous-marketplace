@@ -1986,6 +1986,11 @@ PROVAS.push({
         "a 201 recusa sem a autorizar",
       );
       await cliente.query("ROLLBACK TO SAVEPOINT y_sem_fn");
+      // A confirmação externa enfileira o aviso da 1677 nesta transação.
+      // Dispare-o antes do primeiro ALTER TABLE, fora dos savepoints abaixo.
+      await cliente.query(
+        "SET CONSTRAINTS public.tr_order_refunds_avisa_estorno_cancelado IMMEDIATE",
+      );
       // ... default diferente de nenhum/true.
       await cliente.query("SAVEPOINT y_default");
       await cliente.query(
@@ -2207,6 +2212,12 @@ async function main() {
   }
   const linhas = [];
   try {
+    // O clone desta prova mede a 96; a 1675 é verificada no próprio clone.
+    await cliente.query("BEGIN");
+    await require("./origem-da-devolucao-posterior.cjs").desfazerOrigemDaDevolucaoNaTransacao(
+      cliente,
+    );
+    await cliente.query("COMMIT");
     for (const { nome, corpo } of PROVAS) {
       try {
         await corpo(cliente, url);

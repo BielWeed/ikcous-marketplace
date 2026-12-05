@@ -7,12 +7,13 @@ import {
   Bell,
   BellOff,
   CheckCheck,
+  Loader2,
   Percent,
   Sparkles,
   Truck,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 interface NotificationsViewProps {
   readonly onNavigate?: (view: any, id?: string) => void;
@@ -149,6 +150,7 @@ export function NotificationsView({
     refresh,
     markAllAsRead,
     deleteNotification,
+    excluindoAviso,
     markAsRead,
     semConta,
     listaCortada,
@@ -156,6 +158,7 @@ export function NotificationsView({
 
   const [activeTab, setActiveTab] = useState<TabType>("todas");
   const [marcandoTodas, setMarcandoTodas] = useState(false);
+  const marcandoTodasRef = useRef(false);
   const [hoje, setHoje] = useState(() => inicioDoDia(new Date()));
 
   useEffect(() => {
@@ -171,11 +174,13 @@ export function NotificationsView({
   }, []);
 
   const marcarTodas = async () => {
-    if (marcandoTodas) return;
+    if (marcandoTodasRef.current) return;
+    marcandoTodasRef.current = true;
     setMarcandoTodas(true);
     try {
       await markAllAsRead();
     } finally {
+      marcandoTodasRef.current = false;
       setMarcandoTodas(false);
     }
   };
@@ -430,6 +435,7 @@ export function NotificationsView({
                 const config = getTypeConfig(notif.type, !!notif.order_id);
                 const Icon = config.icon;
                 const showAction = notif.action_url || notif.order_id;
+                const excluindo = excluindoAviso?.(notif.id) === true;
 
                 return (
                   <motion.div
@@ -502,13 +508,22 @@ export function NotificationsView({
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        deleteNotification(notif.id);
+                        void deleteNotification(notif.id);
                       }}
+                      disabled={excluindo}
+                      aria-busy={excluindo || undefined}
                       className="absolute bottom-2 right-0 flex size-11 items-center justify-center rounded-xl text-muted-foreground opacity-100 transition-all after:absolute after:-inset-2 after:content-[''] hover:bg-muted/40 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring hover-hover:pointer-events-none hover-hover:opacity-0 hover-hover:focus-visible:pointer-events-auto hover-hover:focus-visible:opacity-100 hover-hover:group-hover:pointer-events-auto hover-hover:group-hover:opacity-100"
                       title="Excluir notificação"
                       aria-label={`Excluir notificação: ${notif.title}`}
                     >
-                      <X className="size-4" />
+                      {excluindo ? (
+                        <Loader2
+                          aria-hidden="true"
+                          className="size-4 animate-spin"
+                        />
+                      ) : (
+                        <X className="size-4" />
+                      )}
                     </button>
                   </motion.div>
                 );

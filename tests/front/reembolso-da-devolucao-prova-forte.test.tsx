@@ -259,17 +259,20 @@ describe("Reembolso da devolução — o que a lojista confirma antes de mexer e
   });
 
   it("'Já devolvi por fora' pergunta o valor certo e, se ela recusar, nada é gravado", async () => {
-    const confirmar = vi.fn((_pergunta: string) => false);
-    vi.stubGlobal("confirm", confirmar);
     await montar();
 
     await clicar(botao("Já devolvi por fora"));
-    expect(confirmar).toHaveBeenCalledTimes(1);
-    expect(confirmar.mock.calls[0][0]).toMatch(
-      /^Registrar que você devolveu R\$\s50,00 por fora \(PIX ou dinheiro\)\? O app não pede mais este reembolso ao Mercado Pago\.$/,
+    const folha = document.querySelector('[role="dialog"]');
+    expect(folha?.textContent).toMatch(/R\$\s50,00/);
+    await clicar(
+      Array.from(folha?.querySelectorAll("button") ?? []).find(
+        (b) => b.textContent?.trim() === "Cancelar",
+      ),
     );
     expect(
-      CHAMADAS.filter((c) => c.nome === "admin_devolucao_reembolso_por_fora"),
+      CHAMADAS.filter((c) =>
+        c.nome.startsWith("admin_devolucao_reembolso_por_fora"),
+      ),
     ).toEqual([]);
   });
 
@@ -379,15 +382,23 @@ describe("Reembolso da devolução — cada resposta da reemissão vira o aviso 
     await montar();
     await clicar(botao("Já devolvi por fora"));
 
+    await clicar(
+      Array.from(document.querySelectorAll('[role="dialog"] button')).find(
+        (b): b is HTMLButtonElement =>
+          b instanceof HTMLButtonElement &&
+          b.textContent?.includes("PIX ou transferência"),
+      ),
+    );
     expect(toastMock.success).toHaveBeenCalledWith(
       "Registrado como devolvido por fora.",
     );
     const gravacao = CHAMADAS.find(
-      (c) => c.nome === "admin_devolucao_reembolso_por_fora",
+      (c) => c.nome === "admin_devolucao_reembolso_por_fora_com_origem",
     );
     expect(gravacao?.argumentos).toEqual({
       p_devolucao_id: "dev-1",
       p_refund_esperado: "refund-1",
+      p_origem_saida: "banco_pix",
     });
     expect(aoMudar).toHaveBeenCalledTimes(1);
   });

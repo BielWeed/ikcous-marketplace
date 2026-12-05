@@ -199,6 +199,10 @@ describe("Financeiro — extrato e a pagar", () => {
   let raiz: Root;
   let hospedeiro: HTMLDivElement;
   let onNavigate: Mock<(view: View, id?: string) => void>;
+  let voltar: (() => void) | null;
+  const aoRegistrarVoltar = (atualizar: (() => void) | null) => {
+    voltar = atualizar ? (atualizar as () => () => void)() : null;
+  };
 
   beforeEach(async () => {
     rpcFalso.mockClear();
@@ -206,6 +210,7 @@ describe("Financeiro — extrato e a pagar", () => {
     hospedeiro = document.createElement("div");
     document.body.appendChild(hospedeiro);
     raiz = createRoot(hospedeiro);
+    voltar = null;
     await act(async () => {
       raiz.render(<AdminFinanceiroView onNavigate={onNavigate} active />);
     });
@@ -350,6 +355,86 @@ describe("Financeiro — extrato e a pagar", () => {
     });
     expect(document.querySelector('[role="alertdialog"]')).toBeNull();
   });
+
+  it.each([
+    ["Esc", true],
+    ["Voltar", true],
+    ["Esc", false],
+    ["Voltar", false],
+  ] as const)(
+    "%s no cancelamento de lançamento (motivo digitado: %s)",
+    async (atalho, sujo) => {
+      window.history.replaceState({ view: "admin-financeiro" }, "");
+      await act(async () => {
+        raiz.render(
+          <AdminFinanceiroView
+            onNavigate={onNavigate}
+            active
+            onSetBackOverride={aoRegistrarVoltar}
+          />,
+        );
+      });
+      await irPara("Extrato");
+      const abrir = async () => {
+        await clicar(botaoEm(hospedeiro, /^Internet de setembro/));
+        await clicar(botaoEm(folha()!, "Cancelar lançamento"));
+        const campo = document.getElementById(
+          "fin-cancelar-motivo",
+        ) as HTMLTextAreaElement;
+        expect(campo).toBeInstanceOf(HTMLTextAreaElement);
+        return campo;
+      };
+      const campo = await abrir();
+      const texto = "Lançado em duplicidade";
+      if (sujo) {
+        act(() => {
+          campo.focus();
+          Object.getOwnPropertyDescriptor(
+            HTMLTextAreaElement.prototype,
+            "value",
+          )?.set?.call(campo, texto);
+          campo.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+        expect(campo.value).toBe(texto);
+      }
+      if (atalho === "Esc") {
+        act(() =>
+          campo.dispatchEvent(
+            new KeyboardEvent("keydown", {
+              key: "Escape",
+              bubbles: true,
+              cancelable: true,
+            }),
+          ),
+        );
+      } else {
+        expect(voltar).toBeInstanceOf(Function);
+        window.history.replaceState({ view: "admin-financeiro" }, "");
+        act(() => voltar!());
+      }
+      await esperar();
+      if (sujo) {
+        const pergunta = [
+          ...document.querySelectorAll('[role="alertdialog"]'),
+        ].find(
+          (dialogo) =>
+            dialogo.querySelector("h2")?.textContent ===
+            "Descartar o que você escreveu?",
+        );
+        if (!pergunta && !document.getElementById("fin-cancelar-motivo")) {
+          expect((await abrir()).value).toBe(texto);
+        }
+        expect(pergunta).toBeDefined();
+        expect(campo.value).toBe(texto);
+        await clicar(botaoEm(pergunta!, "Descartar"));
+      }
+      expect(document.getElementById("fin-cancelar-motivo")).toBeNull();
+      expect(rpcFalso).not.toHaveBeenCalledWith(
+        "fin_lancamento_cancelar",
+        expect.anything(),
+      );
+    },
+  );
 
   it("a pagar: vencido em destaque, baixa com data e conta, estorno sem ação", async () => {
     await irPara("Pagar e receber");

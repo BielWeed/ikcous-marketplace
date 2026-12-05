@@ -22,6 +22,7 @@ const h = vi.hoisted(() => ({
   excluir: vi.fn(),
   rpc: vi.fn(),
   remover: vi.fn(),
+  copiar: vi.fn(),
   toastError: vi.fn(),
   toastSuccess: vi.fn(),
   isAdmin: true,
@@ -57,7 +58,7 @@ vi.mock("@/lib/supabase", () => ({
       }),
     }),
     rpc: h.rpc,
-    storage: { from: () => ({ remove: h.remover }) },
+    storage: { from: () => ({ remove: h.remover, copy: h.copiar }) },
   },
 }));
 vi.mock("@/hooks/useAuth", () => ({
@@ -181,6 +182,9 @@ describe("useBanners (real): cada campo vai para a coluna certa", () => {
       .mockResolvedValue({ data: [{ id: "banner-1" }], error: null });
     h.rpc.mockReset().mockResolvedValue({ data: null, error: null });
     h.remover.mockReset().mockResolvedValue({ data: null, error: null });
+    h.copiar
+      .mockReset()
+      .mockResolvedValue({ data: { path: "x" }, error: null });
     vi.spyOn(console, "error").mockImplementation(() => {});
     vi.spyOn(console, "log").mockImplementation(() => {});
     vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -398,18 +402,26 @@ describe("useBanners (real): cada campo vai para a coluna certa", () => {
     await act(async () => {
       await hook().deleteBanner("banner-1");
     });
+    // A cópia de segurança vai primeiro; só então o arquivo sai.
+    expect(h.copiar).toHaveBeenCalledExactlyOnceWith(
+      "foto-propria.png",
+      expect.stringMatching(/^backup\/foto-propria_\d+\.png$/),
+    );
     expect(h.remover).toHaveBeenCalledExactlyOnceWith(["foto-propria.png"]);
 
     h.remover.mockClear();
+    h.copiar.mockClear();
     await act(async () => {
       await hook().deleteBanner("banner-2");
     });
     expect(h.remover).not.toHaveBeenCalled();
+    expect(h.copiar).not.toHaveBeenCalled();
 
     await act(async () => {
       await hook().deleteBanner("banner-3");
     });
     expect(h.remover).not.toHaveBeenCalled();
+    expect(h.copiar).not.toHaveBeenCalled();
 
     // o último que usava a foto dividida leva a foto junto
     await act(async () => {

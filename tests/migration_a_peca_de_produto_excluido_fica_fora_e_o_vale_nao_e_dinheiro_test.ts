@@ -180,6 +180,31 @@ Deno.test("20261659: os corpos de partida ainda sao os vigentes (1657, 1657, 642
     ],
   ] as const) {
     const f = fontes(re);
+    // get_admin_analytics_v2: 1659 -> 1662 -> 1678 -> 1683; admin_devolucao_concluir: 1659 -> 1683.
+    // A 20261683000000 (a troca baixa do estoque a peca entregue) sucede a 1659 so na conclusao (assinatura + p_entregues).
+    if (re.source.includes("admin_devolucao_concluir"))
+      assertEquals(
+        f.pop(),
+        "20261683000000_a_troca_baixa_do_estoque_a_peca_entregue.sql",
+        `${re}: a 1683 sucede a 1659`,
+      );
+    if (re.source.includes("get_admin_analytics_v2")) {
+      assertEquals(
+        f.pop(),
+        "20261683000000_a_troca_baixa_do_estoque_a_peca_entregue.sql",
+        `${re}: a 1683 sucede a 1678`,
+      );
+      assertEquals(
+        f.pop(),
+        "20261678000000_o_lucro_desconta_as_saidas_distintas.sql",
+        `${re}: a 1678 sucede a 1662`,
+      );
+      assertEquals(
+        f.pop(),
+        "20261662000000_o_frete_de_ida_so_sai_do_lucro_quando_foi_devolvido.sql",
+        `${re}: a sucessora conhecida`,
+      );
+    }
     assertEquals(f.at(-1), NOME, `${re}: outra redefine depois desta`);
     assertEquals(f.at(-2), antecessora, `${re}: a antecessora`);
   }
@@ -432,7 +457,8 @@ Deno.test("20261659: os md5 do pre-voo, do pos-voo, do rollback, das consultas e
       `'${h}'`,
       ficha,
     );
-  // A 17a (o estoque do painel) confere o analytics por sha256 (LF e CRLF) e aceita o corpo desta logo depois do da 3995.
+  // A 17a (o estoque do painel) confere o analytics por sha256 (LF e CRLF) e aceita o corpo desta logo depois do da 3995
+  // (sem o parentese de fechamento: a 20261662000000 acrescenta o corpo dela depois do desta; a lista cresce no fim).
   const sha = (s: string) => createHash("sha256").update(s).digest("hex");
   const anaC = corpo(anaNovo, "$$");
   const ana3995C = corpo(anaAnt, "$$");
@@ -440,7 +466,7 @@ Deno.test("20261659: os md5 do pre-voo, do pos-voo, do rollback, das consultas e
     lerTexto(
       "scripts/publicacao/consultas/17a-conferir-estoque-do-painel-aplicado.sql",
     ),
-    `'${sha(ana3995C.replace(/\n/g, "\r\n"))}',\n                                            '${sha(anaC)}',\n                                            '${sha(anaC.replace(/\n/g, "\r\n"))}')`,
+    `'${sha(ana3995C.replace(/\n/g, "\r\n"))}',\n                                            '${sha(anaC)}',\n                                            '${sha(anaC.replace(/\n/g, "\r\n"))}'`,
   );
 });
 

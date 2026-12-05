@@ -9,6 +9,7 @@ import {
   SECUNDARIO,
   Selo,
 } from "@/components/admin/coupons/apresentacao";
+import { RascunhosBufferizados } from "@/components/admin/rascunhos-bufferizados";
 import { AcaoDaBarra } from "@/components/layouts/AcaoDaBarra";
 import {
   AlertDialog,
@@ -37,8 +38,8 @@ import {
 import { porcentagem } from "@/lib/cupons-do-checkout";
 import { AVISO_CODIGO_DO_CUPOM_REPETIDO } from "@/lib/erro-do-cupom";
 import { parseValorBR } from "@/lib/financeiro";
-import { formasPagamentoNaEntregaValidas } from "@/lib/formas-de-pagamento-na-entrega";
 import { lerLimiteDeUsosDoCupom } from "@/lib/limite-de-usos-do-cupom";
+import { formasNaEntregaOferecidas } from "@/lib/loja-se-preparando";
 import { pluralizar } from "@/lib/pluralizar";
 import {
   PRAZO_DA_CONSULTA_DO_PAINEL_MS,
@@ -67,7 +68,14 @@ import {
   Wallet,
   X,
 } from "lucide-react";
-import { memo, useEffect, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { toast } from "sonner";
 
 interface AdminCouponFormViewProps {
@@ -213,8 +221,9 @@ function FormularioDoCupom({
   const { config } = useStore();
   // Nenhuma forma "na retirada/entrega" ligada: a loja só recebe pelo app, e
   // um cupom que zera a compra deixa a cliente sem caminho para fechar.
-  const lojaSoRecebePeloApp =
-    formasPagamentoNaEntregaValidas(config.formasPagamentoEntrega).length === 0;
+  // `formasNaEntregaOferecidas`: a loja nova que ainda não confirmou o
+  // pagamento na entrega (20261655000000) também não o oferece (lote 746).
+  const lojaSoRecebePeloApp = formasNaEntregaOferecidas(config).length === 0;
   const [isSubmitting, setIsSubmitting] = useState(false);
   // ADMIN-060 (o mesmo do formulário de produto): a lojista pode sair da tela
   // durante o "Salvando…" (internet lenta). Quando a gravação termina, só a
@@ -228,6 +237,18 @@ function FormularioDoCupom({
       montadoRef.current = false;
     };
   }, []);
+  const camposPendentesRef = useRef(new Set<string>());
+  const [temRascunhoPendente, setTemRascunhoPendente] = useState(false);
+  const informarRascunho = useCallback((campo: string, pendente: boolean) => {
+    const campos = camposPendentesRef.current;
+    if (pendente) campos.add(campo);
+    else campos.delete(campo);
+    setTemRascunhoPendente(campos.size > 0);
+  }, []);
+  const onSetDirtyRef = useRef(onSetDirty);
+  useLayoutEffect(() => {
+    onSetDirtyRef.current = onSetDirty;
+  });
   const [previaAberta, setPreviaAberta] = useState(false);
   // null = ainda não editado: exibe o valor carregado sem alterar seus centavos.
   // Inválido permanece visível e vira NaN; só no mínimo vazio significa zero.
@@ -238,6 +259,7 @@ function FormularioDoCupom({
   // Validade que já passou: pergunta antes de salvar (como o editor de banner).
   const [confirmarVencido, setConfirmarVencido] = useState(false);
   const vencidoConfirmadoRef = useRef(false);
+  const salvandoRef = useRef(false);
   // Texto do campo de data enquanto a data digitada ainda está incompleta.
   const [rascunhoValidade, setRascunhoValidade] = useState<string | null>(null);
   // Data digitada que a tela não entendeu NÃO vira "sem validade": barra o
@@ -455,445 +477,479 @@ function FormularioDoCupom({
   }
 
   // Track form dirty state to prevent accidental discards
-  useEffect(() => {
-    if (!onSetDirty) return;
-    const isDirty =
-      (formData.code || "") !== (initialData.code || "") ||
-      formData.type !== initialData.type ||
-      Number(formData.value) !== Number(initialData.value) ||
-      formData.active !== initialData.active ||
-      limiteDeUsos !== initialData.usageLimit ||
-      Number(formData.minPurchase) !== Number(initialData.minPurchase) ||
-      formData.validUntil !== initialData.validUntil ||
-      formData.alcance !== initialData.alcance ||
-      clientesMudaram;
+  const isDirty =
+    temRascunhoPendente ||
+    rascunhoValidade !== null ||
+    isSubmitting ||
+    (formData.code || "") !== (initialData.code || "") ||
+    formData.type !== initialData.type ||
+    Number(formData.value) !== Number(initialData.value) ||
+    formData.active !== initialData.active ||
+    limiteDeUsos !== initialData.usageLimit ||
+    Number(formData.minPurchase) !== Number(initialData.minPurchase) ||
+    formData.validUntil !== initialData.validUntil ||
+    formData.alcance !== initialData.alcance ||
+    clientesMudaram;
 
-    onSetDirty(isDirty);
-  }, [formData, initialData, onSetDirty, clientesMudaram, limiteDeUsos]);
+  useEffect(() => {
+    onSetDirtyRef.current?.(isDirty);
+  }, [isDirty]);
+
+  useEffect(() => () => onSetDirtyRef.current?.(false), []);
 
   const handleSubmit = async () => {
-    // "Salvar mesmo assim" vale só para ESTA chamada: lida e zerada antes de
-    // qualquer retorno antecipado.
-    const jaConfirmouVencido = vencidoConfirmadoRef.current;
-    vencidoConfirmadoRef.current = false;
-    if (isOffline) {
-      toast.error("Sem conexão com a internet", {
-        description: "Você precisa estar online para salvar ou alterar cupons.",
-      });
-      return;
-    }
-
-    // Nova tentativa: a recusa anterior sai; se esta também falhar, entra a nova.
-    setErroDeCampo(null);
-
-    const cleanCode = codigoDoCupomParaSalvar(formData.code, initialData.code);
-    if (!cleanCode) {
-      recusarCampo("code", "O código do cupom é obrigatório.");
-      return;
-    }
-    if (
-      cleanCode !== initialData.code &&
-      Array.from(cleanCode).length > LIMITE_DO_CODIGO_DO_CUPOM
-    ) {
-      recusarCampo(
-        "code",
-        `Use um código com até ${LIMITE_DO_CODIGO_DO_CUPOM} caracteres.`,
-      );
-      return;
-    }
-    const codigoEmMaiusculas = cleanCode.toUpperCase();
-    if (
-      (!isEditing || cleanCode !== initialData.code) &&
-      coupons.some(
-        (cupom) =>
-          cupom.id !== couponId &&
-          cupom.code.toUpperCase() === codigoEmMaiusculas,
-      )
-    ) {
-      recusarCampo("code", AVISO_CODIGO_DO_CUPOM_REPETIDO);
-      return;
-    }
-
-    for (const campo of CAMPOS_DE_NUMERO) {
-      if (numeroDigitadoIncompleto(campo)) {
-        recusarCampo(campo, AVISO_NUMERO_INCOMPLETO);
+    if (salvandoRef.current) return;
+    salvandoRef.current = true;
+    try {
+      // "Salvar mesmo assim" vale só para ESTA chamada: lida e zerada antes de
+      // qualquer retorno antecipado.
+      const jaConfirmouVencido = vencidoConfirmadoRef.current;
+      vencidoConfirmadoRef.current = false;
+      if (isOffline) {
+        toast.error("Sem conexão com a internet", {
+          description:
+            "Você precisa estar online para salvar ou alterar cupons.",
+        });
         return;
       }
-    }
 
-    const value = formData.value ?? 0;
-    const minPurchase = formData.minPurchase ?? 0;
+      // Nova tentativa: a recusa anterior sai; se esta também falhar, entra a nova.
+      setErroDeCampo(null);
 
-    if (value <= 0) {
-      recusarCampo("value", "O valor do desconto deve ser maior que zero.");
-      return;
-    }
-
-    if (formData.type === "percentage" && value > 100) {
-      recusarCampo(
-        "value",
-        "O valor do desconto em porcentagem não pode ser maior que 100%.",
+      const cleanCode = codigoDoCupomParaSalvar(
+        formData.code,
+        initialData.code,
       );
-      return;
-    }
-
-    // Desconto fixo é dinheiro: o servidor o usa cru, então 7,505 deixava o
-    // total 1 centavo fora da conta da ficha. Confere o TEXTO do número (em
-    // ponto flutuante 7.505 * 100 dá 750.4999...). Cupom já salvo que ela não
-    // mexeu no valor nem no tipo não é barrado por isso.
-    const lido = lidoAoAbrirRef.current ?? initialData;
-    const valorIntocado =
-      isEditing && value === lido.value && formData.type === lido.type;
-    const textoDoValor = (textoValorFixo ?? String(value)).trim();
-    if (
-      formData.type === "fixed" &&
-      !valorIntocado &&
-      (textoDoValor.includes("e") ||
-        (textoDoValor.split(textoValorFixo === null ? "." : ",")[1] ?? "")
-          .length > 2)
-    ) {
-      recusarCampo(
-        "value",
-        "O desconto fixo precisa ter no máximo 2 casas depois da vírgula.",
-      );
-      return;
-    }
-
-    if (!Number.isFinite(value)) {
-      recusarCampo("value", "Digite um valor de desconto válido.");
-      return;
-    }
-
-    if (minPurchase < 0) {
-      recusarCampo(
-        "minPurchase",
-        "O valor mínimo de compra não pode ser negativo.",
-      );
-      return;
-    }
-
-    // O mínimo também é dinheiro: com 49,991 a cliente via "Faltam R$ 0,00" e
-    // não conseguia usar o cupom. Mesma conferência do TEXTO do número do
-    // desconto fixo, valendo para qualquer tipo de cupom. Cupom já salvo cujo
-    // mínimo ela não mexeu não é barrado por isso.
-    const minimoIntocado = isEditing && minPurchase === (lido.minPurchase ?? 0);
-    const textoDoMinimo = (textoMinimo ?? String(minPurchase)).trim();
-    if (
-      !minimoIntocado &&
-      (textoDoMinimo.includes("e") ||
-        (textoDoMinimo.split(textoMinimo === null ? "." : ",")[1] ?? "")
-          .length > 2)
-    ) {
-      recusarCampo(
-        "minPurchase",
-        "O mínimo de compra precisa ter no máximo 2 casas depois da vírgula.",
-      );
-      return;
-    }
-
-    if (!Number.isFinite(minPurchase)) {
-      recusarCampo(
-        "minPurchase",
-        "Digite um mínimo de compra válido (0 = sem mínimo).",
-      );
-      return;
-    }
-
-    // O clique em Salvar pode chegar antes de o campo enviar o texto ao pai.
-    const usageLimit = lerLimiteDeUsosDoCupom(
-      limiteDigitadoRef.current ?? textoDoLimite,
-    );
-    if (usageLimit === "formato") {
-      recusarCampo(
-        "usageLimit",
-        "Digite só números inteiros, por exemplo 1000 ou 1.000.",
-      );
-      return;
-    }
-    if (usageLimit === "teto") {
-      recusarCampo("usageLimit", "O limite de uso pode ir até 2.000.000.000");
-      return;
-    }
-
-    const alcance = formData.alcance ?? "codigo";
-    if (listaTravada) {
-      recusarCampo(
-        "clientes",
-        listaDoExclusivo === "carregando"
-          ? "Aguarde: a lista de clientes deste cupom ainda está carregando."
-          : "A lista de clientes deste cupom não carregou. Tente carregar de novo antes de salvar.",
-      );
-      return;
-    }
-    if (alcanceSuportado && alcance === "exclusivo" && clientes.length === 0) {
-      recusarCampo(
-        "clientes",
-        "Escolha pelo menos um cliente para o cupom exclusivo.",
-      );
-      return;
-    }
-
-    // Validade digitada e não entendida (ano de 2 dígitos, 31/02, sem ano):
-    // salvar assim gravava o cupom SEM validade, ou mantinha a antiga, com
-    // aviso de sucesso. Barra aqui; apagar o campo de propósito segue valendo.
-    if (validadeDigitadaNaoEntendida()) {
-      setAvisarValidade(true);
-      toast.error(AVISO_VALIDADE_INCOMPLETA);
-      campoValidadeRef.current?.focus();
-      return;
-    }
-
-    // Validade escolhida que já passou: o cupom nasceria vencido. Quem não
-    // mexeu na data (cupom que já estava vencido) não é perguntada de novo.
-    if (
-      formData.validUntil &&
-      formData.validUntil !== initialData.validUntil &&
-      new Date(formData.validUntil).getTime() < Date.now() &&
-      !jaConfirmouVencido
-    ) {
-      setConfirmarVencido(true);
-      return;
-    }
-
-    const { alcance: _alcance, ...semAlcance } = formData;
-    // O alcance só vai quando MUDOU (ou é cupom novo que não é secreto) —
-    // salvar continua funcionando com o banco de antes da migration
-    // 20261208000000 para quem não mexe nele. Banco sem a coluna: o bloco
-    // nem aparece, nada de alcance e nada de lista.
-    const alcanceMudou =
-      alcanceSuportado && alcance !== (initialData.alcance ?? "codigo");
-    // Edição manda SÓ o que ela mexeu em relação ao que a tela leu: a tela
-    // pode estar aberta há tempo, e o que ela não tocou (ativo, limite,
-    // validade...) pode ter sido mudado em outro aparelho — mandar o
-    // formulário inteiro desfazia isso e a tela dizia "Cupom atualizado".
-    // Cupom novo manda tudo.
-    const remendoAtual = remendoDoCupom({ ...formData, usageLimit }, cleanCode);
-    const { validUntil: validadeMexida, ...mexidos } = couponId
-      ? camposQueMudaram(remendoAtual, remendoDoCupom(lido, lido.code ?? ""))
-      : {};
-    // Tipo e valor do desconto são UM par (R$ 50 não é 50%): o que ela
-    // confirmou na tela. Se qualquer um mudou, vão os dois — mandar só um
-    // deixava o outro aparelho ter trocado o tipo e o banco virava um
-    // desconto que ninguém escolheu. Nenhum mudou: nenhum vai.
-    const descontoMexido = "type" in mexidos || "value" in mexidos;
-    const dataToSubmit: Partial<Coupon> = couponId
-      ? {
-          ...mexidos,
-          ...(descontoMexido && remendoAtual.type !== undefined
-            ? { type: remendoAtual.type, value: remendoAtual.value }
-            : {}),
-          // `null` = ela limpou a validade: a chave vai (com `undefined`) e o
-          // hook grava vazio de verdade; chave ausente = não mexe.
-          ...(validadeMexida !== undefined
-            ? { validUntil: validadeMexida ?? undefined }
-            : {}),
-          ...(alcanceMudou ? { alcance } : {}),
-        }
-      : {
-          ...semAlcance,
-          usageLimit,
-          code: cleanCode,
-          ...(alcanceMudou ? { alcance } : {}),
-        };
-
-    setIsSubmitting(true);
-    let idSalvo: string | null = null;
-    try {
-      if (couponId) {
-        // Laudo 0109 (A4): cupom da rota que o fetch não trouxe (falha de
-        // rede ou id inexistente) NÃO salva — nem como INSERT (o defeito
-        // antigo), nem como UPDATE cego com os zeros de partida por cima
-        // das regras reais do cupom. A tela conta o que acontece.
-        const lidoAoAbrir = lidoAoAbrirRef.current;
-        if (!editingCoupon || !lidoAoAbrir) {
-          toast.error(
-            loading
-              ? "Aguarde: os dados do cupom ainda estão carregando."
-              : "Não foi possível carregar os dados deste cupom. Recarregue a página antes de salvar.",
-          );
-          return;
-        }
-        // O hook só confirma o salvamento depois das regras E da lista.
-        // Em falha parcial, os campos e o estado sujo ficam para nova tentativa.
-        const clientesParaSalvar =
-          alcanceSuportado &&
-          alcance === "exclusivo" &&
-          (clientesMudaram || alcanceMudou)
-            ? idsDosClientes
-            : alcanceMudou &&
-                initialData.alcance === "exclusivo" &&
-                clientesIniciais.length > 0
-              ? []
-              : undefined;
-        // Nada mudou em relação ao que a tela leu: sem pedido vazio ao banco.
-        if (
-          clientesParaSalvar === undefined &&
-          Object.keys(dataToSubmit).length === 0
-        ) {
-          if (onSetDirty) onSetDirty(false);
-          onNavigate("admin-coupons");
-          return;
-        }
-        // A lista que a tela leu ao abrir pode ter mudado em outro aparelho
-        // (o celular acrescentou uma cliente enquanto o computador estava
-        // aberto). O banco apaga quem não está na lista enviada, então gravar
-        // a lista antiga desfazia a mudança de lá e a tela dizia "Cupom
-        // atualizado". Relê ANTES de gravar qualquer coisa (nem as regras
-        // vão, para não deixar salvo só um pedaço). Só vale para a lista que a
-        // tela de fato leu (`ok`) e para uma lista que fica: esvaziar ao sair
-        // do exclusivo é a intenção dela, e a lista deixa de valer.
-        if (
-          clientesParaSalvar !== undefined &&
-          clientesParaSalvar.length > 0 &&
-          listaDoExclusivo === "ok"
-        ) {
-          let doBanco: ClienteDoCupom[];
-          try {
-            doBanco = await aguardarComPrazo(
-              listarClientesDoCupom(editingCoupon.id),
-              PRAZO_DA_CONSULTA_DO_PAINEL_MS,
-              () => erroDeConsultaSemResposta(),
-            );
-          } catch (erroDaLeitura) {
-            console.error(
-              "Erro ao conferir os clientes do cupom:",
-              erroDaLeitura,
-            );
-            recusarCampo(
-              "clientes",
-              "Não deu para conferir a lista de clientes deste cupom agora. Nada foi salvo e o que você mexeu continua na tela. Toque em Salvar Cupom de novo.",
-            );
-            return;
-          }
-          const idsDoBanco = doBanco.map((c) => c.id).sort();
-          if (idsDoBanco.join(",") !== clientesIniciais.join(",")) {
-            // Junta as duas mãos: o que o banco tem agora, menos quem ELA
-            // tirou, mais quem ELA acrescentou. Ela confere e salva de novo.
-            const jaTinha = new Set(clientesIniciais);
-            const tiradosPorEla = new Set(
-              clientesIniciais.filter((id) => !idsDosClientes.includes(id)),
-            );
-            const noBanco = new Set(idsDoBanco);
-            setClientes([
-              ...doBanco.filter((c) => !tiradosPorEla.has(c.id)),
-              ...clientes.filter(
-                (c) => !jaTinha.has(c.id) && !noBanco.has(c.id),
-              ),
-            ]);
-            setClientesIniciais(idsDoBanco);
-            recusarCampo(
-              "clientes",
-              "A lista de clientes deste cupom mudou em outro aparelho. Nada foi salvo. Juntamos o que mudou lá com o que você mexeu aqui: confira a lista e toque em Salvar Cupom de novo.",
-            );
-            return;
-          }
-        }
-        if (descontoMexido) {
-          if (
-            cupomInicializadoRef.current !== couponId ||
-            lidoAoAbrirRef.current !== lidoAoAbrir ||
-            dataToSubmit.type === undefined ||
-            dataToSubmit.value === undefined
-          ) {
-            toast.error(
-              "Não foi possível conferir o desconto deste cupom. Recarregue antes de salvar.",
-            );
-            return;
-          }
-          const desconto = {
-            type: dataToSubmit.type,
-            value: dataToSubmit.value,
-          };
-          const resultado = await updateCoupon(
-            editingCoupon.id,
-            dataToSubmit,
-            clientesParaSalvar,
-            {
-              original: { type: lidoAoAbrir.type, value: lidoAoAbrir.value },
-              // Se só a lista falhar, a próxima tentativa não regrava
-              // o desconto que o banco já confirmou.
-              aoGravar: () => {
-                if (lidoAoAbrirRef.current === lidoAoAbrir) {
-                  lidoAoAbrirRef.current = { ...lidoAoAbrir, ...desconto };
-                }
-              },
-            },
-          );
-          if (resultado) {
-            if (lidoAoAbrirRef.current !== lidoAoAbrir) return;
-            const atual = resultado.descontoNaoGravado;
-            if (atual) {
-              const descontoAtual = { type: atual.type, value: atual.value };
-              lidoAoAbrirRef.current = { ...lidoAoAbrir, ...descontoAtual };
-              setInitialData((anterior) => ({ ...anterior, ...descontoAtual }));
-              setFormData((anterior) => ({ ...anterior, ...descontoAtual }));
-              setTextoValorFixo(null);
-              recusarCampo(
-                "value",
-                "Este cupom foi alterado em outro aparelho. Nada foi salvo. Mostramos o desconto atual; confira os valores e salve de novo.",
-              );
-            } else {
-              toast.error(
-                atual === null
-                  ? "Este cupom não está mais disponível. Nada foi salvo."
-                  : "Não foi possível conferir o desconto atual. Nada foi salvo. Tente salvar de novo.",
-              );
-            }
-            return;
-          }
-        } else if (clientesParaSalvar !== undefined) {
-          await updateCoupon(
-            editingCoupon.id,
-            dataToSubmit,
-            clientesParaSalvar,
-          );
-        } else {
-          await updateCoupon(editingCoupon.id, dataToSubmit);
-        }
-        idSalvo = editingCoupon.id;
-      } else {
-        const criado = await addCoupon(
-          dataToSubmit as Required<Omit<Coupon, "id" | "usageCount">>,
+      if (!cleanCode) {
+        recusarCampo("code", "O código do cupom é obrigatório.");
+        return;
+      }
+      if (
+        cleanCode !== initialData.code &&
+        Array.from(cleanCode).length > LIMITE_DO_CODIGO_DO_CUPOM
+      ) {
+        recusarCampo(
+          "code",
+          `Use um código com até ${LIMITE_DO_CODIGO_DO_CUPOM} caracteres.`,
         );
-        idSalvo = criado?.id ?? null;
+        return;
+      }
+      const codigoEmMaiusculas = cleanCode.toUpperCase();
+      if (
+        (!isEditing || cleanCode !== initialData.code) &&
+        coupons.some(
+          (cupom) =>
+            cupom.id !== couponId &&
+            cupom.code.toUpperCase() === codigoEmMaiusculas,
+        )
+      ) {
+        recusarCampo("code", AVISO_CODIGO_DO_CUPOM_REPETIDO);
+        return;
       }
 
-      // 2º passo (frente B): a lista do exclusivo. Falha aqui NUNCA abre o
-      // cupom — exclusivo sem lista vale para ninguém — mas a tela avisa.
-      if (idSalvo && !couponId && alcanceSuportado && alcance === "exclusivo") {
-        try {
-          await definirClientesDoCupom(idSalvo, idsDosClientes);
-        } catch (erro) {
-          console.error("Erro ao gravar os clientes do cupom:", erro);
-          if (ehConsultaSemResposta(erro)) {
-            toast.error(
-              "Sem resposta da rede. Confira a lista de clientes deste cupom antes de tentar de novo.",
-            );
-            void refreshCoupons(true, false);
-          } else {
-            toast.error("O cupom foi salvo, mas a lista de clientes não.", {
-              description: semPermissaoDeAdmin(erro)
-                ? "Ninguém consegue usar este cupom até a lista ser salva. Sua conta não tem mais permissão de administrador: entre de novo e abra o cupom para salvar a lista."
-                : "Ninguém consegue usar este cupom até a lista ser salva. Abra o cupom e salve de novo.",
-              duration: 10000,
-            });
-          }
+      for (const campo of CAMPOS_DE_NUMERO) {
+        if (numeroDigitadoIncompleto(campo)) {
+          recusarCampo(campo, AVISO_NUMERO_INCOMPLETO);
+          return;
         }
       }
 
-      // Saiu da tela durante o salvar: o cupom foi salvo (o hook já avisou),
-      // mas a navegação e o aviso de "não salvo" agora são de outra tela.
-      if (!montadoRef.current) return;
-      if (onSetDirty) onSetDirty(false); // Reset dirty state before navigating
-      onNavigate("admin-coupons");
-    } catch (error) {
-      console.error("Erro ao salvar cupom:", error);
-      // Laudo 0109 (A12): o toast ficou no hook (useCoupons avisa com
-      // mensagemDeErroDoCupom, que diz o motivo real — "código já existe",
-      // por exemplo). O aviso genérico daqui empilhava por cima e escondia
-      // o motivo.
+      const value = formData.value ?? 0;
+      const minPurchase = formData.minPurchase ?? 0;
+
+      if (value <= 0) {
+        recusarCampo("value", "O valor do desconto deve ser maior que zero.");
+        return;
+      }
+
+      if (formData.type === "percentage" && value > 100) {
+        recusarCampo(
+          "value",
+          "O valor do desconto em porcentagem não pode ser maior que 100%.",
+        );
+        return;
+      }
+
+      // Desconto fixo é dinheiro: o servidor o usa cru, então 7,505 deixava o
+      // total 1 centavo fora da conta da ficha. Confere o TEXTO do número (em
+      // ponto flutuante 7.505 * 100 dá 750.4999...). Cupom já salvo que ela não
+      // mexeu no valor nem no tipo não é barrado por isso.
+      const lido = lidoAoAbrirRef.current ?? initialData;
+      const valorIntocado =
+        isEditing && value === lido.value && formData.type === lido.type;
+      const textoDoValor = (textoValorFixo ?? String(value)).trim();
+      if (
+        formData.type === "fixed" &&
+        !valorIntocado &&
+        (textoDoValor.includes("e") ||
+          (textoDoValor.split(textoValorFixo === null ? "." : ",")[1] ?? "")
+            .length > 2)
+      ) {
+        recusarCampo(
+          "value",
+          "O desconto fixo precisa ter no máximo 2 casas depois da vírgula.",
+        );
+        return;
+      }
+
+      if (!Number.isFinite(value)) {
+        recusarCampo("value", "Digite um valor de desconto válido.");
+        return;
+      }
+
+      if (minPurchase < 0) {
+        recusarCampo(
+          "minPurchase",
+          "O valor mínimo de compra não pode ser negativo.",
+        );
+        return;
+      }
+
+      // O mínimo também é dinheiro: com 49,991 a cliente via "Faltam R$ 0,00" e
+      // não conseguia usar o cupom. Mesma conferência do TEXTO do número do
+      // desconto fixo, valendo para qualquer tipo de cupom. Cupom já salvo cujo
+      // mínimo ela não mexeu não é barrado por isso.
+      const minimoIntocado =
+        isEditing && minPurchase === (lido.minPurchase ?? 0);
+      const textoDoMinimo = (textoMinimo ?? String(minPurchase)).trim();
+      if (
+        !minimoIntocado &&
+        (textoDoMinimo.includes("e") ||
+          (textoDoMinimo.split(textoMinimo === null ? "." : ",")[1] ?? "")
+            .length > 2)
+      ) {
+        recusarCampo(
+          "minPurchase",
+          "O mínimo de compra precisa ter no máximo 2 casas depois da vírgula.",
+        );
+        return;
+      }
+
+      if (!Number.isFinite(minPurchase)) {
+        recusarCampo(
+          "minPurchase",
+          "Digite um mínimo de compra válido (0 = sem mínimo).",
+        );
+        return;
+      }
+
+      // O clique em Salvar pode chegar antes de o campo enviar o texto ao pai.
+      const usageLimit = lerLimiteDeUsosDoCupom(
+        limiteDigitadoRef.current ?? textoDoLimite,
+      );
+      if (usageLimit === "formato") {
+        recusarCampo(
+          "usageLimit",
+          "Digite só números inteiros, por exemplo 1000 ou 1.000.",
+        );
+        return;
+      }
+      if (usageLimit === "teto") {
+        recusarCampo("usageLimit", "O limite de uso pode ir até 2.000.000.000");
+        return;
+      }
+
+      const alcance = formData.alcance ?? "codigo";
+      if (listaTravada) {
+        recusarCampo(
+          "clientes",
+          listaDoExclusivo === "carregando"
+            ? "Aguarde: a lista de clientes deste cupom ainda está carregando."
+            : "A lista de clientes deste cupom não carregou. Tente carregar de novo antes de salvar.",
+        );
+        return;
+      }
+      if (
+        alcanceSuportado &&
+        alcance === "exclusivo" &&
+        clientes.length === 0
+      ) {
+        recusarCampo(
+          "clientes",
+          "Escolha pelo menos um cliente para o cupom exclusivo.",
+        );
+        return;
+      }
+
+      // Validade digitada e não entendida (ano de 2 dígitos, 31/02, sem ano):
+      // salvar assim gravava o cupom SEM validade, ou mantinha a antiga, com
+      // aviso de sucesso. Barra aqui; apagar o campo de propósito segue valendo.
+      if (validadeDigitadaNaoEntendida()) {
+        setAvisarValidade(true);
+        toast.error(AVISO_VALIDADE_INCOMPLETA);
+        campoValidadeRef.current?.focus();
+        return;
+      }
+
+      // Validade escolhida que já passou: o cupom nasceria vencido. Quem não
+      // mexeu na data (cupom que já estava vencido) não é perguntada de novo.
+      if (
+        formData.validUntil &&
+        formData.validUntil !== initialData.validUntil &&
+        new Date(formData.validUntil).getTime() < Date.now() &&
+        !jaConfirmouVencido
+      ) {
+        setConfirmarVencido(true);
+        return;
+      }
+
+      const { alcance: _alcance, ...semAlcance } = formData;
+      // O alcance só vai quando MUDOU (ou é cupom novo que não é secreto) —
+      // salvar continua funcionando com o banco de antes da migration
+      // 20261208000000 para quem não mexe nele. Banco sem a coluna: o bloco
+      // nem aparece, nada de alcance e nada de lista.
+      const alcanceMudou =
+        alcanceSuportado && alcance !== (initialData.alcance ?? "codigo");
+      // Edição manda SÓ o que ela mexeu em relação ao que a tela leu: a tela
+      // pode estar aberta há tempo, e o que ela não tocou (ativo, limite,
+      // validade...) pode ter sido mudado em outro aparelho — mandar o
+      // formulário inteiro desfazia isso e a tela dizia "Cupom atualizado".
+      // Cupom novo manda tudo.
+      const remendoAtual = remendoDoCupom(
+        { ...formData, usageLimit },
+        cleanCode,
+      );
+      const { validUntil: validadeMexida, ...mexidos } = couponId
+        ? camposQueMudaram(remendoAtual, remendoDoCupom(lido, lido.code ?? ""))
+        : {};
+      // Tipo e valor do desconto são UM par (R$ 50 não é 50%): o que ela
+      // confirmou na tela. Se qualquer um mudou, vão os dois — mandar só um
+      // deixava o outro aparelho ter trocado o tipo e o banco virava um
+      // desconto que ninguém escolheu. Nenhum mudou: nenhum vai.
+      const descontoMexido = "type" in mexidos || "value" in mexidos;
+      const dataToSubmit: Partial<Coupon> = couponId
+        ? {
+            ...mexidos,
+            ...(descontoMexido && remendoAtual.type !== undefined
+              ? { type: remendoAtual.type, value: remendoAtual.value }
+              : {}),
+            // `null` = ela limpou a validade: a chave vai (com `undefined`) e o
+            // hook grava vazio de verdade; chave ausente = não mexe.
+            ...(validadeMexida !== undefined
+              ? { validUntil: validadeMexida ?? undefined }
+              : {}),
+            ...(alcanceMudou ? { alcance } : {}),
+          }
+        : {
+            ...semAlcance,
+            usageLimit,
+            code: cleanCode,
+            ...(alcanceMudou ? { alcance } : {}),
+          };
+
+      setIsSubmitting(true);
+      let idSalvo: string | null = null;
+      try {
+        if (couponId) {
+          // Laudo 0109 (A4): cupom da rota que o fetch não trouxe (falha de
+          // rede ou id inexistente) NÃO salva — nem como INSERT (o defeito
+          // antigo), nem como UPDATE cego com os zeros de partida por cima
+          // das regras reais do cupom. A tela conta o que acontece.
+          const lidoAoAbrir = lidoAoAbrirRef.current;
+          if (!editingCoupon || !lidoAoAbrir) {
+            toast.error(
+              loading
+                ? "Aguarde: os dados do cupom ainda estão carregando."
+                : "Não foi possível carregar os dados deste cupom. Recarregue a página antes de salvar.",
+            );
+            return;
+          }
+          // O hook só confirma o salvamento depois das regras E da lista.
+          // Em falha parcial, os campos e o estado sujo ficam para nova tentativa.
+          const clientesParaSalvar =
+            alcanceSuportado &&
+            alcance === "exclusivo" &&
+            (clientesMudaram || alcanceMudou)
+              ? idsDosClientes
+              : alcanceMudou &&
+                  initialData.alcance === "exclusivo" &&
+                  clientesIniciais.length > 0
+                ? []
+                : undefined;
+          // Nada mudou em relação ao que a tela leu: sem pedido vazio ao banco.
+          if (
+            clientesParaSalvar === undefined &&
+            Object.keys(dataToSubmit).length === 0
+          ) {
+            camposPendentesRef.current.clear();
+            setTemRascunhoPendente(false);
+            onSetDirtyRef.current?.(false);
+            onNavigate("admin-coupons");
+            return;
+          }
+          // A lista que a tela leu ao abrir pode ter mudado em outro aparelho
+          // (o celular acrescentou uma cliente enquanto o computador estava
+          // aberto). O banco apaga quem não está na lista enviada, então gravar
+          // a lista antiga desfazia a mudança de lá e a tela dizia "Cupom
+          // atualizado". Relê ANTES de gravar qualquer coisa (nem as regras
+          // vão, para não deixar salvo só um pedaço). Só vale para a lista que a
+          // tela de fato leu (`ok`) e para uma lista que fica: esvaziar ao sair
+          // do exclusivo é a intenção dela, e a lista deixa de valer.
+          if (
+            clientesParaSalvar !== undefined &&
+            clientesParaSalvar.length > 0 &&
+            listaDoExclusivo === "ok"
+          ) {
+            let doBanco: ClienteDoCupom[];
+            try {
+              doBanco = await aguardarComPrazo(
+                listarClientesDoCupom(editingCoupon.id),
+                PRAZO_DA_CONSULTA_DO_PAINEL_MS,
+                () => erroDeConsultaSemResposta(),
+              );
+            } catch (erroDaLeitura) {
+              console.error(
+                "Erro ao conferir os clientes do cupom:",
+                erroDaLeitura,
+              );
+              recusarCampo(
+                "clientes",
+                "Não deu para conferir a lista de clientes deste cupom agora. Nada foi salvo e o que você mexeu continua na tela. Toque em Salvar Cupom de novo.",
+              );
+              return;
+            }
+            const idsDoBanco = doBanco.map((c) => c.id).sort();
+            if (idsDoBanco.join(",") !== clientesIniciais.join(",")) {
+              // Junta as duas mãos: o que o banco tem agora, menos quem ELA
+              // tirou, mais quem ELA acrescentou. Ela confere e salva de novo.
+              const jaTinha = new Set(clientesIniciais);
+              const tiradosPorEla = new Set(
+                clientesIniciais.filter((id) => !idsDosClientes.includes(id)),
+              );
+              const noBanco = new Set(idsDoBanco);
+              setClientes([
+                ...doBanco.filter((c) => !tiradosPorEla.has(c.id)),
+                ...clientes.filter(
+                  (c) => !jaTinha.has(c.id) && !noBanco.has(c.id),
+                ),
+              ]);
+              setClientesIniciais(idsDoBanco);
+              recusarCampo(
+                "clientes",
+                "A lista de clientes deste cupom mudou em outro aparelho. Nada foi salvo. Juntamos o que mudou lá com o que você mexeu aqui: confira a lista e toque em Salvar Cupom de novo.",
+              );
+              return;
+            }
+          }
+          if (descontoMexido) {
+            if (
+              cupomInicializadoRef.current !== couponId ||
+              lidoAoAbrirRef.current !== lidoAoAbrir ||
+              dataToSubmit.type === undefined ||
+              dataToSubmit.value === undefined
+            ) {
+              toast.error(
+                "Não foi possível conferir o desconto deste cupom. Recarregue antes de salvar.",
+              );
+              return;
+            }
+            const desconto = {
+              type: dataToSubmit.type,
+              value: dataToSubmit.value,
+            };
+            const resultado = await updateCoupon(
+              editingCoupon.id,
+              dataToSubmit,
+              clientesParaSalvar,
+              {
+                original: { type: lidoAoAbrir.type, value: lidoAoAbrir.value },
+                // Se só a lista falhar, a próxima tentativa não regrava
+                // o desconto que o banco já confirmou.
+                aoGravar: () => {
+                  if (lidoAoAbrirRef.current === lidoAoAbrir) {
+                    lidoAoAbrirRef.current = { ...lidoAoAbrir, ...desconto };
+                  }
+                },
+              },
+            );
+            if (resultado) {
+              if (lidoAoAbrirRef.current !== lidoAoAbrir) return;
+              const atual = resultado.descontoNaoGravado;
+              if (atual) {
+                const descontoAtual = { type: atual.type, value: atual.value };
+                lidoAoAbrirRef.current = { ...lidoAoAbrir, ...descontoAtual };
+                setInitialData((anterior) => ({
+                  ...anterior,
+                  ...descontoAtual,
+                }));
+                setFormData((anterior) => ({ ...anterior, ...descontoAtual }));
+                setTextoValorFixo(null);
+                recusarCampo(
+                  "value",
+                  "Este cupom foi alterado em outro aparelho. Nada foi salvo. Mostramos o desconto atual; confira os valores e salve de novo.",
+                );
+              } else {
+                toast.error(
+                  atual === null
+                    ? "Este cupom não está mais disponível. Nada foi salvo."
+                    : "Não foi possível conferir o desconto atual. Nada foi salvo. Tente salvar de novo.",
+                );
+              }
+              return;
+            }
+          } else if (clientesParaSalvar !== undefined) {
+            await updateCoupon(
+              editingCoupon.id,
+              dataToSubmit,
+              clientesParaSalvar,
+            );
+          } else {
+            await updateCoupon(editingCoupon.id, dataToSubmit);
+          }
+          idSalvo = editingCoupon.id;
+        } else {
+          const criado = await addCoupon(
+            dataToSubmit as Required<Omit<Coupon, "id" | "usageCount">>,
+          );
+          idSalvo = criado?.id ?? null;
+        }
+
+        // 2º passo (frente B): a lista do exclusivo. Falha aqui NUNCA abre o
+        // cupom — exclusivo sem lista vale para ninguém — mas a tela avisa.
+        if (
+          idSalvo &&
+          !couponId &&
+          alcanceSuportado &&
+          alcance === "exclusivo"
+        ) {
+          try {
+            await definirClientesDoCupom(idSalvo, idsDosClientes);
+          } catch (erro) {
+            console.error("Erro ao gravar os clientes do cupom:", erro);
+            if (ehConsultaSemResposta(erro)) {
+              toast.error(
+                "Sem resposta da rede. Confira a lista de clientes deste cupom antes de tentar de novo.",
+              );
+              void refreshCoupons(true, false);
+            } else {
+              toast.error("O cupom foi salvo, mas a lista de clientes não.", {
+                description: semPermissaoDeAdmin(erro)
+                  ? "Ninguém consegue usar este cupom até a lista ser salva. Sua conta não tem mais permissão de administrador: entre de novo e abra o cupom para salvar a lista."
+                  : "Ninguém consegue usar este cupom até a lista ser salva. Abra o cupom e salve de novo.",
+                duration: 10000,
+              });
+            }
+          }
+        }
+
+        // Saiu da tela durante o salvar: o cupom foi salvo (o hook já avisou),
+        // mas a navegação e o aviso de "não salvo" agora são de outra tela.
+        if (!montadoRef.current) return;
+        camposPendentesRef.current.clear();
+        setTemRascunhoPendente(false);
+        onSetDirtyRef.current?.(false); // Reset dirty state before navigating
+        onNavigate("admin-coupons");
+      } catch (error) {
+        console.error("Erro ao salvar cupom:", error);
+        // Laudo 0109 (A12): o toast ficou no hook (useCoupons avisa com
+        // mensagemDeErroDoCupom, que diz o motivo real — "código já existe",
+        // por exemplo). O aviso genérico daqui empilhava por cima e escondia
+        // o motivo.
+      } finally {
+        setIsSubmitting(false);
+      }
     } finally {
-      setIsSubmitting(false);
+      salvandoRef.current = false;
     }
   };
 
@@ -926,655 +982,674 @@ function FormularioDoCupom({
   const previaEstaAtiva = rotuloDaPrevia === "Ativo";
 
   return (
-    <div className="pb-admin relative min-h-screen bg-admin-bg font-sans text-zinc-400 lg:pb-12">
-      <div className="sticky top-0 z-20 bg-admin-bg/95 px-5 py-4 backdrop-blur-xl">
-        <div className="mx-auto flex max-w-xl flex-wrap items-center justify-between gap-3 lg:max-w-none [&_h1]:text-2xl [&_h1]:font-bold [&_h1]:normal-case [&_h1]:tracking-tight">
-          <AdminPageHeader
-            titulo={`${isEditing ? "Editar" : "Novo"} ${NOMES_DO_PAINEL["admin-coupon-form"].toLowerCase()}`}
-          />
-          <button
-            type="button"
-            onClick={handleCancel}
-            disabled={isSubmitting}
-            className={SECUNDARIO}
-          >
-            Cancelar
-          </button>
-        </div>
-      </div>
-      <div className="mx-auto max-w-xl space-y-7 px-5 py-4 lg:max-w-none">
-        {isOffline && (
-          <div
-            role="status"
-            className="flex items-start gap-3 rounded-[20px] border border-orange-300/20 bg-orange-300/5 p-4"
-          >
-            <AlertTriangle
-              aria-hidden="true"
-              className="size-5 shrink-0 text-orange-300"
+    <RascunhosBufferizados.Provider value={informarRascunho}>
+      <div className="pb-admin relative min-h-screen bg-admin-bg font-sans text-zinc-400 lg:pb-12">
+        <div className="sticky top-0 z-20 bg-admin-bg/95 px-5 py-4 backdrop-blur-xl">
+          <div className="mx-auto flex max-w-xl flex-wrap items-center justify-between gap-3 lg:max-w-none [&_h1]:text-2xl [&_h1]:font-bold [&_h1]:normal-case [&_h1]:tracking-tight">
+            <AdminPageHeader
+              titulo={`${isEditing ? "Editar" : "Novo"} ${NOMES_DO_PAINEL["admin-coupon-form"].toLowerCase()}`}
             />
-            <div className="text-left">
-              <p className="text-sm font-bold text-zinc-50">
-                Modo Offline Ativo
-              </p>
-              <p className="mt-1 text-sm leading-relaxed text-zinc-400">
-                Criação e edição de cupons estão temporariamente desabilitadas.
-              </p>
-            </div>
-          </div>
-        )}
-
-        {isSubmitting && (
-          <p
-            role="status"
-            className="rounded-[20px] border border-sky-300/20 bg-sky-300/5 p-4 text-sm leading-relaxed text-sky-300"
-          >
-            Salvando alterações... Aguarde a confirmação. Todos os controles e
-            Cancelar estão indisponíveis.
-          </p>
-        )}
-        {isEditing && !editingCoupon && (
-          <p
-            role="status"
-            className="rounded-[20px] border border-sky-300/20 bg-sky-300/5 p-4 text-sm leading-relaxed text-zinc-300"
-          >
-            {loading
-              ? "Aguarde: os dados do cupom ainda estão carregando."
-              : "Não foi possível carregar os dados deste cupom. Recarregue a página antes de salvar."}
-          </p>
-        )}
-        <div className="space-y-7">
-          <div>
             <button
               type="button"
-              aria-expanded={previaAberta}
-              aria-controls="coupon-preview"
-              ref={previaBotaoRef}
-              onClick={() => setPreviaAberta(!previaAberta)}
-              className={`flex min-h-11 w-full items-center justify-between gap-3 rounded-2xl border border-violet-200/15 bg-gradient-to-br from-[#2C2838] to-admin-raised px-3.5 py-3 text-left text-sm text-zinc-50 ${FOCO}`}
+              onClick={handleCancel}
+              disabled={isSubmitting}
+              className={SECUNDARIO}
             >
-              <span className="min-w-0 break-words">
-                {formData.code ? (
-                  <>
-                    <span className="break-all">{formData.code}</span> ·{" "}
-                    {formData.type === "percentage"
-                      ? porcentagem(Number(formData.value || 0))
-                      : formatCurrency(Number(formData.value || 0))}{" "}
-                    · mín. {formatCurrency(formData.minPurchase || 0)}
-                  </>
-                ) : (
-                  "Prévia · código e desconto a preencher"
-                )}
-              </span>
-              <ChevronDown
-                aria-hidden="true"
-                className={cn(
-                  "size-4 shrink-0 text-zinc-400",
-                  previaAberta && "rotate-180",
-                )}
-              />
+              Cancelar
             </button>
-            {previaAberta && (
-              <div id="coupon-preview" className="mt-3 space-y-3">
-                <div className="space-y-4 rounded-[24px] border border-violet-200/20 bg-gradient-to-br from-[#2C2838] to-admin-raised p-5 shadow-xl">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="flex items-center gap-2 text-xs font-bold text-zinc-400">
-                      <Selo
-                        icone={
-                          formData.type === "percentage" ? Percent : Wallet
-                        }
-                        matiz={
-                          formData.type === "percentage" ? "#BAA0FF" : "#73BFFF"
-                        }
-                      />
-                      PRÉVIA DO CUPOM
-                    </span>
-                    {rotuloDaPrevia && (
-                      <span
-                        className={cn(
-                          "rounded-full border px-3 py-1 text-xs font-bold",
-                          previaEstaAtiva
-                            ? "border-emerald-300/20 bg-emerald-300/10 text-emerald-300"
-                            : "border-admin-border-strong bg-white/5 text-zinc-400",
-                        )}
-                      >
-                        {rotuloDaPrevia}
-                      </span>
-                    )}
-                  </div>
-                  <p className="break-all text-2xl font-bold uppercase text-zinc-50">
-                    {formData.code || "CUPOMEXEMPLO"}
-                  </p>
-                  <div className="flex flex-wrap items-end justify-between gap-4 border-t border-admin-border pt-3">
-                    <div>
-                      <p className="text-xs text-zinc-400">Desconto</p>
-                      <p className="mt-1 text-3xl font-bold tabular-nums text-zinc-50">
-                        {formData.type === "percentage"
-                          ? `${porcentagem(Number(formData.value || 0))} OFF`
-                          : formatCurrency(Number(formData.value || 0))}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-xs text-zinc-400">Mínimo Compra</p>
-                      <p className="mt-1 text-lg font-bold tabular-nums text-zinc-50">
-                        {formatCurrency(formData.minPurchase || 0)}
-                      </p>
-                    </div>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPreviaAberta(false);
-                    previaBotaoRef.current?.focus();
-                  }}
-                  className={SECUNDARIO}
-                >
-                  Recolher prévia
-                </button>
-                <p className="text-xs text-zinc-400">
-                  Visualização em tempo real do cupom
-                </p>
-              </div>
-            )}
           </div>
-
-          <div className="space-y-7 xl:grid xl:grid-cols-2 xl:items-start xl:gap-6 xl:space-y-0">
-            <section
-              aria-labelledby="coupon-identification"
-              className="space-y-3"
+        </div>
+        <div className="mx-auto max-w-xl space-y-7 px-5 py-4 lg:max-w-none">
+          {isOffline && (
+            <div
+              role="status"
+              className="flex items-start gap-3 rounded-[20px] border border-orange-300/20 bg-orange-300/5 p-4"
             >
-              <h2
-                id="coupon-identification"
-                className="flex items-center gap-2.5 text-lg font-bold text-zinc-50"
+              <AlertTriangle
+                aria-hidden="true"
+                className="size-5 shrink-0 text-orange-300"
+              />
+              <div className="text-left">
+                <p className="text-sm font-bold text-zinc-50">
+                  Modo Offline Ativo
+                </p>
+                <p className="mt-1 text-sm leading-relaxed text-zinc-400">
+                  Criação e edição de cupons estão temporariamente
+                  desabilitadas.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {isSubmitting && (
+            <p
+              role="status"
+              className="rounded-[20px] border border-sky-300/20 bg-sky-300/5 p-4 text-sm leading-relaxed text-sky-300"
+            >
+              Salvando alterações... Aguarde a confirmação. Todos os controles e
+              Cancelar estão indisponíveis.
+            </p>
+          )}
+          {isEditing && !editingCoupon && (
+            <p
+              role="status"
+              className="rounded-[20px] border border-sky-300/20 bg-sky-300/5 p-4 text-sm leading-relaxed text-zinc-300"
+            >
+              {loading
+                ? "Aguarde: os dados do cupom ainda estão carregando."
+                : "Não foi possível carregar os dados deste cupom. Recarregue a página antes de salvar."}
+            </p>
+          )}
+          <div className="space-y-7">
+            <div>
+              <button
+                type="button"
+                aria-expanded={previaAberta}
+                aria-controls="coupon-preview"
+                ref={previaBotaoRef}
+                onClick={() => setPreviaAberta(!previaAberta)}
+                className={`flex min-h-11 w-full items-center justify-between gap-3 rounded-2xl border border-solid border-violet-200/15 bg-gradient-to-br from-[#2C2838] to-admin-raised px-3.5 py-3 text-left text-sm text-zinc-50 ${FOCO}`}
               >
-                <Selo icone={Ticket} matiz="#FF91B9" />
-                Identificação
-              </h2>
-              <Label htmlFor="coupon-code" className="text-sm text-zinc-400">
-                Código do Cupom
-              </Label>
-              <div className="flex items-center gap-2">
-                <div className="min-w-0 flex-1">
-                  <LocalBufferedInput
-                    id="coupon-code"
-                    name="code"
-                    autoComplete="off"
-                    value={formData.code || ""}
-                    onInput={() => limparErroDe("code")}
-                    {...ariaDoErro("code")}
-                    onFlush={(val) =>
-                      setFormData((prev) => ({
-                        ...prev,
-                        code: codigoDoCupomParaSalvar(val, initialData.code),
-                      }))
-                    }
-                    placeholder="EX: VERAO10"
-                    normalizarAoSair={(val) =>
-                      codigoDoCupomParaSalvar(val, initialData.code)
-                    }
-                    useShadcn={true}
+                <span className="min-w-0 break-words">
+                  {formData.code ? (
+                    <>
+                      <span className="break-all">{formData.code}</span> ·{" "}
+                      {formData.type === "percentage"
+                        ? porcentagem(Number(formData.value || 0))
+                        : formatCurrency(Number(formData.value || 0))}{" "}
+                      · mín. {formatCurrency(formData.minPurchase || 0)}
+                    </>
+                  ) : (
+                    "Prévia · código e desconto a preencher"
+                  )}
+                </span>
+                <ChevronDown
+                  aria-hidden="true"
+                  className={cn(
+                    "size-4 shrink-0 text-zinc-400",
+                    previaAberta && "rotate-180",
+                  )}
+                />
+              </button>
+              {previaAberta && (
+                <div id="coupon-preview" className="mt-3 space-y-3">
+                  <div className="space-y-4 rounded-[24px] border border-violet-200/20 bg-gradient-to-br from-[#2C2838] to-admin-raised p-5 shadow-xl">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="flex items-center gap-2 text-xs font-bold text-zinc-400">
+                        <Selo
+                          icone={
+                            formData.type === "percentage" ? Percent : Wallet
+                          }
+                          matiz={
+                            formData.type === "percentage"
+                              ? "#BAA0FF"
+                              : "#73BFFF"
+                          }
+                        />
+                        PRÉVIA DO CUPOM
+                      </span>
+                      {rotuloDaPrevia && (
+                        <span
+                          className={cn(
+                            "rounded-full border px-3 py-1 text-xs font-bold",
+                            previaEstaAtiva
+                              ? "border-emerald-300/20 bg-emerald-300/10 text-emerald-300"
+                              : "border-admin-border-strong bg-white/5 text-zinc-400",
+                          )}
+                        >
+                          {rotuloDaPrevia}
+                        </span>
+                      )}
+                    </div>
+                    <p className="break-all text-2xl font-bold uppercase text-zinc-50">
+                      {formData.code || "CUPOMEXEMPLO"}
+                    </p>
+                    <div className="flex flex-wrap items-end justify-between gap-4 border-t border-admin-border pt-3">
+                      <div>
+                        <p className="text-xs text-zinc-400">Desconto</p>
+                        <p className="mt-1 text-3xl font-bold tabular-nums text-zinc-50">
+                          {formData.type === "percentage"
+                            ? `${porcentagem(Number(formData.value || 0))} OFF`
+                            : formatCurrency(Number(formData.value || 0))}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-xs text-zinc-400">Mínimo Compra</p>
+                        <p className="mt-1 text-lg font-bold tabular-nums text-zinc-50">
+                          {formatCurrency(formData.minPurchase || 0)}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPreviaAberta(false);
+                      previaBotaoRef.current?.focus();
+                    }}
+                    className={SECUNDARIO}
+                  >
+                    Recolher prévia
+                  </button>
+                  <p className="text-xs text-zinc-400">
+                    Visualização em tempo real do cupom
+                  </p>
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-7 xl:grid xl:grid-cols-2 xl:items-start xl:gap-6 xl:space-y-0">
+              <section
+                aria-labelledby="coupon-identification"
+                className="space-y-3"
+              >
+                <h2
+                  id="coupon-identification"
+                  className="flex items-center gap-2.5 text-lg font-bold text-zinc-50"
+                >
+                  <Selo icone={Ticket} matiz="#FF91B9" />
+                  Identificação
+                </h2>
+                <Label htmlFor="coupon-code" className="text-sm text-zinc-400">
+                  Código do Cupom
+                </Label>
+                <div className="flex items-center gap-2">
+                  <div className="min-w-0 flex-1">
+                    <LocalBufferedInput
+                      id="coupon-code"
+                      name="code"
+                      autoComplete="off"
+                      value={formData.code || ""}
+                      onInput={() => limparErroDe("code")}
+                      {...ariaDoErro("code")}
+                      onFlush={(val) =>
+                        setFormData((prev) => ({
+                          ...prev,
+                          code: codigoDoCupomParaSalvar(val, initialData.code),
+                        }))
+                      }
+                      placeholder="EX: VERAO10"
+                      normalizarAoSair={(val) =>
+                        codigoDoCupomParaSalvar(val, initialData.code)
+                      }
+                      useShadcn={true}
+                      disabled={isOffline || isSubmitting}
+                      className={CAMPO}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      limparErroDe("code");
+                      gerarCodigo();
+                    }}
                     disabled={isOffline || isSubmitting}
-                    className={CAMPO}
+                    className={`${SECUNDARIO} min-h-12`}
+                  >
+                    <Shuffle
+                      aria-hidden="true"
+                      className="size-5 text-violet-300"
+                    />
+                    Gerar
+                  </button>
+                </div>
+                <ErroDoCampo id={idDoErro("code")} mensagem={erroDe("code")} />
+                {!formData.code && (
+                  <p className="text-xs text-zinc-400">
+                    Código vazio · digite ou gere um código.
+                  </p>
+                )}
+                <div className="flex items-center justify-between gap-3">
+                  <Label
+                    htmlFor="coupon-active"
+                    className="text-sm font-semibold text-zinc-50"
+                  >
+                    Ativar?
+                  </Label>
+                  <span className="ml-auto text-xs text-zinc-400">
+                    Ativação manual
+                  </span>
+                  <Switch
+                    id="coupon-active"
+                    checked={formData.active}
+                    disabled={isOffline || isSubmitting}
+                    onCheckedChange={(checked) =>
+                      setFormData({ ...formData, active: checked })
+                    }
+                    className={INTERRUPTOR}
                   />
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    limparErroDe("code");
-                    gerarCodigo();
-                  }}
-                  disabled={isOffline || isSubmitting}
-                  className={`${SECUNDARIO} min-h-12`}
-                >
-                  <Shuffle
-                    aria-hidden="true"
-                    className="size-5 text-violet-300"
-                  />
-                  Gerar
-                </button>
-              </div>
-              <ErroDoCampo id={idDoErro("code")} mensagem={erroDe("code")} />
-              {!formData.code && (
-                <p className="text-xs text-zinc-400">
-                  Código vazio · digite ou gere um código.
-                </p>
-              )}
-              <div className="flex items-center justify-between gap-3">
-                <Label
-                  htmlFor="coupon-active"
-                  className="text-sm font-semibold text-zinc-50"
-                >
-                  Ativar?
-                </Label>
-                <span className="ml-auto text-xs text-zinc-400">
-                  Ativação manual
-                </span>
-                <Switch
-                  id="coupon-active"
-                  checked={formData.active}
-                  disabled={isOffline || isSubmitting}
-                  onCheckedChange={(checked) =>
-                    setFormData({ ...formData, active: checked })
-                  }
-                  className={INTERRUPTOR}
-                />
-              </div>
-            </section>
+              </section>
 
-            <section aria-labelledby="coupon-discount" className="space-y-3">
-              <h2
-                id="coupon-discount"
-                className="flex items-center gap-2.5 text-lg font-bold text-zinc-50"
-              >
-                <Selo icone={Percent} matiz="#BAA0FF" />
-                Tipo de Desconto
-              </h2>
-              <div
-                className="grid grid-cols-2 gap-3"
-                role="group"
-                aria-label="Tipo de Desconto"
-              >
-                <button
-                  type="button"
-                  aria-pressed={formData.type === "percentage"}
-                  onClick={() => escolherTipo("percentage")}
-                  disabled={isOffline || isSubmitting}
-                  className={cn(
-                    `${SECUNDARIO} min-h-12`,
-                    formData.type === "percentage" &&
-                      !isOffline &&
-                      !isSubmitting &&
-                      "border-[#F5C542] bg-[#F5C542]/10",
-                  )}
+              <section aria-labelledby="coupon-discount" className="space-y-3">
+                <h2
+                  id="coupon-discount"
+                  className="flex items-center gap-2.5 text-lg font-bold text-zinc-50"
                 >
-                  <Percent
-                    aria-hidden="true"
-                    className="size-5 shrink-0 text-violet-300"
-                  />
-                  % Percentual
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={formData.type === "fixed"}
-                  onClick={() => escolherTipo("fixed")}
-                  disabled={isOffline || isSubmitting}
-                  className={cn(
-                    `${SECUNDARIO} min-h-12`,
-                    formData.type === "fixed" &&
-                      !isOffline &&
-                      !isSubmitting &&
-                      "border-[#F5C542] bg-[#F5C542]/10",
-                  )}
+                  <Selo icone={Percent} matiz="#BAA0FF" />
+                  Tipo de Desconto
+                </h2>
+                <div
+                  className="grid grid-cols-2 gap-3"
+                  role="group"
+                  aria-label="Tipo de Desconto"
                 >
-                  <Wallet
-                    aria-hidden="true"
-                    className="size-5 shrink-0 text-sky-300"
-                  />
-                  R$ Fixo
-                </button>
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="coupon-value" className="text-sm text-zinc-400">
-                  {formData.type === "percentage" ? "Valor (%)" : "Valor (R$)"}
-                </Label>
-                <LocalBufferedInput
-                  id="coupon-value"
-                  name="value"
-                  type={formData.type === "percentage" ? "number" : "text"}
-                  inputMode={formData.type === "fixed" ? "decimal" : undefined}
-                  autoComplete="off"
-                  min={0}
-                  max={formData.type === "percentage" ? 100 : undefined}
-                  value={
-                    formData.type === "percentage"
-                      ? formData.value || ""
-                      : (textoValorFixo ?? dinheiroParaEditar(formData.value))
-                  }
-                  onInput={() => limparErroDe("value")}
-                  {...ariaDoErro("value")}
-                  onFlush={(val) => {
-                    const percentual = formData.type === "percentage";
-                    // Foco/Tab devolve o texto arredondado de exibição, não uma
-                    // edição: preserve o número original (inclusive legado).
-                    if (
-                      !percentual &&
-                      val === dinheiroParaEditar(formData.value)
-                    )
-                      return;
-                    if (!percentual) setTextoValorFixo(val);
-                    setFormData((prev) => ({
-                      ...prev,
-                      value: percentual ? Number(val) : dinheiroDoTexto(val),
-                    }));
-                  }}
-                  useShadcn={true}
-                  disabled={isOffline || isSubmitting}
-                  className={CAMPO}
-                  placeholder="EX: 15"
-                />
-                <ErroDoCampo
-                  id={idDoErro("value")}
-                  mensagem={erroDe("value")}
-                />
-              </div>
-            </section>
-
-            <section
-              aria-labelledby="coupon-limits"
-              className="space-y-3 xl:col-span-2"
-            >
-              <h2
-                id="coupon-limits"
-                className="flex items-center gap-2.5 text-lg font-bold text-zinc-50"
-              >
-                <Selo icone={Users} matiz="#73BFFF" />
-                Limites
-              </h2>
-              <div className="grid grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    aria-pressed={formData.type === "percentage"}
+                    onClick={() => escolherTipo("percentage")}
+                    disabled={isOffline || isSubmitting}
+                    className={cn(
+                      `${SECUNDARIO} min-h-12`,
+                      formData.type === "percentage" &&
+                        !isOffline &&
+                        !isSubmitting &&
+                        "border-[#F5C542] bg-[#F5C542]/10",
+                    )}
+                  >
+                    <Percent
+                      aria-hidden="true"
+                      className="size-5 shrink-0 text-violet-300"
+                    />
+                    % Percentual
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={formData.type === "fixed"}
+                    onClick={() => escolherTipo("fixed")}
+                    disabled={isOffline || isSubmitting}
+                    className={cn(
+                      `${SECUNDARIO} min-h-12`,
+                      formData.type === "fixed" &&
+                        !isOffline &&
+                        !isSubmitting &&
+                        "border-[#F5C542] bg-[#F5C542]/10",
+                    )}
+                  >
+                    <Wallet
+                      aria-hidden="true"
+                      className="size-5 shrink-0 text-sky-300"
+                    />
+                    R$ Fixo
+                  </button>
+                </div>
                 <div className="space-y-1.5">
                   <Label
-                    htmlFor="coupon-min-purchase"
+                    htmlFor="coupon-value"
                     className="text-sm text-zinc-400"
                   >
-                    Mínimo de Compra
+                    {formData.type === "percentage"
+                      ? "Valor (%)"
+                      : "Valor (R$)"}
                   </Label>
                   <LocalBufferedInput
-                    id="coupon-min-purchase"
-                    name="minPurchase"
-                    type="text"
-                    inputMode="decimal"
-                    autoComplete="off"
-                    value={
-                      textoMinimo ?? dinheiroParaEditar(formData.minPurchase)
+                    id="coupon-value"
+                    name="value"
+                    type={formData.type === "percentage" ? "number" : "text"}
+                    inputMode={
+                      formData.type === "fixed" ? "decimal" : undefined
                     }
-                    onInput={() => limparErroDe("minPurchase")}
-                    {...ariaDoErro("minPurchase")}
+                    autoComplete="off"
+                    min={0}
+                    max={formData.type === "percentage" ? 100 : undefined}
+                    value={
+                      formData.type === "percentage"
+                        ? formData.value || ""
+                        : (textoValorFixo ?? dinheiroParaEditar(formData.value))
+                    }
+                    onInput={() => limparErroDe("value")}
+                    {...ariaDoErro("value")}
                     onFlush={(val) => {
+                      const percentual = formData.type === "percentage";
+                      // Foco/Tab devolve o texto arredondado de exibição, não uma
+                      // edição: preserve o número original (inclusive legado).
                       if (
-                        Number.isFinite(formData.minPurchase) &&
-                        val === dinheiroParaEditar(formData.minPurchase)
+                        !percentual &&
+                        val === dinheiroParaEditar(formData.value)
                       )
                         return;
-                      setTextoMinimo(val);
+                      if (!percentual) setTextoValorFixo(val);
                       setFormData((prev) => ({
                         ...prev,
-                        minPurchase:
-                          val.trim() === "" ? 0 : dinheiroDoTexto(val),
+                        value: percentual ? Number(val) : dinheiroDoTexto(val),
                       }));
                     }}
                     useShadcn={true}
                     disabled={isOffline || isSubmitting}
                     className={CAMPO}
-                    placeholder="EX: 50"
+                    placeholder="EX: 15"
                   />
                   <ErroDoCampo
-                    id={idDoErro("minPurchase")}
-                    mensagem={erroDe("minPurchase")}
+                    id={idDoErro("value")}
+                    mensagem={erroDe("value")}
                   />
                 </div>
-                <div className="space-y-1.5">
-                  <Label
-                    htmlFor="coupon-usage-limit"
-                    className="text-sm text-zinc-400"
-                  >
-                    Limite de Uso
-                  </Label>
-                  <LocalBufferedInput
-                    id="coupon-usage-limit"
-                    name="usageLimit"
-                    type="text"
-                    inputMode="numeric"
-                    autoComplete="off"
-                    value={textoDoLimite}
-                    onInput={(e) => {
-                      limiteDigitadoRef.current = e.currentTarget.value;
-                      limparErroDe("usageLimit");
-                    }}
-                    {...ariaDoErro("usageLimit")}
-                    onFlush={(val) => {
-                      // Sair sem digitar não substitui o valor vindo do banco.
-                      if (val === limiteDigitadoRef.current)
-                        setTextoLimite(val);
-                    }}
-                    useShadcn={true}
-                    disabled={isOffline || isSubmitting}
-                    placeholder="0 = Ilimitado"
-                    className={CAMPO}
-                  />
-                  <ErroDoCampo
-                    id={idDoErro("usageLimit")}
-                    mensagem={erroDe("usageLimit")}
-                  />
-                </div>
-              </div>
+              </section>
 
-              <p className="text-xs text-zinc-400">
-                0 = sem mínimo. Limite total do cupom · 0 = Ilimitado.
-              </p>
-              {isEditing && editingCoupon && (
-                <p className="text-xs leading-relaxed text-zinc-400">
-                  {pluralizar(
-                    editingCoupon.usageCount ?? 0,
-                    "utilização acumulada",
-                    "utilizações acumuladas",
-                  )}
-                  . O contador não pode ser editado e permanece ao alterar o
-                  limite.
+              <section
+                aria-labelledby="coupon-limits"
+                className="space-y-3 xl:col-span-2"
+              >
+                <h2
+                  id="coupon-limits"
+                  className="flex items-center gap-2.5 text-lg font-bold text-zinc-50"
+                >
+                  <Selo icone={Users} matiz="#73BFFF" />
+                  Limites
+                </h2>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <Label
+                      htmlFor="coupon-min-purchase"
+                      className="text-sm text-zinc-400"
+                    >
+                      Mínimo de Compra
+                    </Label>
+                    <LocalBufferedInput
+                      id="coupon-min-purchase"
+                      name="minPurchase"
+                      type="text"
+                      inputMode="decimal"
+                      autoComplete="off"
+                      value={
+                        textoMinimo ?? dinheiroParaEditar(formData.minPurchase)
+                      }
+                      onInput={() => limparErroDe("minPurchase")}
+                      {...ariaDoErro("minPurchase")}
+                      onFlush={(val) => {
+                        if (
+                          Number.isFinite(formData.minPurchase) &&
+                          val === dinheiroParaEditar(formData.minPurchase)
+                        )
+                          return;
+                        setTextoMinimo(val);
+                        setFormData((prev) => ({
+                          ...prev,
+                          minPurchase:
+                            val.trim() === "" ? 0 : dinheiroDoTexto(val),
+                        }));
+                      }}
+                      useShadcn={true}
+                      disabled={isOffline || isSubmitting}
+                      className={CAMPO}
+                      placeholder="EX: 50"
+                    />
+                    <ErroDoCampo
+                      id={idDoErro("minPurchase")}
+                      mensagem={erroDe("minPurchase")}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label
+                      htmlFor="coupon-usage-limit"
+                      className="text-sm text-zinc-400"
+                    >
+                      Limite de Uso
+                    </Label>
+                    <LocalBufferedInput
+                      id="coupon-usage-limit"
+                      name="usageLimit"
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="off"
+                      value={textoDoLimite}
+                      onInput={(e) => {
+                        limiteDigitadoRef.current = e.currentTarget.value;
+                        limparErroDe("usageLimit");
+                      }}
+                      {...ariaDoErro("usageLimit")}
+                      onFlush={(val) => {
+                        // Sair sem digitar não substitui o valor vindo do banco.
+                        if (val === limiteDigitadoRef.current)
+                          setTextoLimite(val);
+                      }}
+                      useShadcn={true}
+                      disabled={isOffline || isSubmitting}
+                      placeholder="0 = Ilimitado"
+                      className={CAMPO}
+                    />
+                    <ErroDoCampo
+                      id={idDoErro("usageLimit")}
+                      mensagem={erroDe("usageLimit")}
+                    />
+                  </div>
+                </div>
+
+                <p className="text-xs text-zinc-400">
+                  0 = sem mínimo. Limite total do cupom · 0 = Ilimitado.
                 </p>
-              )}
-            </section>
+                {isEditing && editingCoupon && (
+                  <p className="text-xs leading-relaxed text-zinc-400">
+                    {pluralizar(
+                      editingCoupon.usageCount ?? 0,
+                      "utilização acumulada",
+                      "utilizações acumuladas",
+                    )}
+                    . O contador não pode ser editado e permanece ao alterar o
+                    limite.
+                  </p>
+                )}
+              </section>
 
-            {/* CUPOM QUE COBRE A COMPRA INTEIRA (dono, 14/10/2026): aviso, nunca
+              {/* CUPOM QUE COBRE A COMPRA INTEIRA (dono, 14/10/2026): aviso, nunca
                 bloqueio — o cupom salva normalmente. Mais forte quando a loja
                 só recebe pelo app: aí a cliente NÃO consegue fechar. */}
-            {(cupomPodeZerar || avisarCupomFixoSemMinimo) && (
-              <div
-                role="note"
-                data-testid="aviso-cupom-cobre-a-compra"
-                className="flex items-start gap-3 rounded-[20px] border border-orange-300/20 bg-orange-300/5 p-4 xl:col-span-2"
-              >
-                <AlertTriangle
-                  aria-hidden="true"
-                  className="mt-0.5 size-5 shrink-0 text-orange-300"
-                />
-                <p className="text-sm leading-relaxed text-orange-200">
-                  {avisarCupomFixoSemMinimo && !cupomPodeZerar
-                    ? `Sem valor mínimo e com frete grátis, uma compra de até ${formatCurrency(valorDoCupom)} pode ficar em R$ 0,00. Com total zero, o pedido só fecha na entrega local ou na retirada, com uma forma de pagamento habilitada para essa opção; para envio por transportadora, defina um valor mínimo acima do desconto.`
-                    : lojaSoRecebePeloApp
-                      ? AVISO_CUPOM_PODE_COBRIR_E_LOJA_SO_NO_APP
-                      : AVISO_CUPOM_PODE_COBRIR_A_COMPRA}
-                </p>
-              </div>
-            )}
-
-            {/* Validity date */}
-            <section
-              aria-labelledby="coupon-validity"
-              className="space-y-3 xl:col-span-2"
-            >
-              <h2
-                id="coupon-validity"
-                className="flex items-center gap-2.5 text-lg font-bold text-zinc-50"
-              >
-                <Selo icone={Calendar} matiz="#FFA45C" />
-                Validade
-              </h2>
-              <Label
-                htmlFor="coupon-valid-until"
-                className="text-sm text-zinc-400"
-              >
-                Validade (Opcional)
-              </Label>
-              <div className="relative lg:max-w-sm">
-                <Calendar
-                  aria-hidden="true"
-                  className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-sky-300"
-                />
-                <Input
-                  id="coupon-valid-until"
-                  name="validUntil"
-                  type="date"
-                  autoComplete="off"
-                  value={
-                    rascunhoValidade ??
-                    validadeParaDataDoInput(formData.validUntil)
-                  }
-                  ref={campoValidadeRef}
-                  aria-invalid={avisarValidade || undefined}
-                  aria-describedby={
-                    avisarValidade
-                      ? "coupon-valid-until-erro coupon-valid-until-dica"
-                      : "coupon-valid-until-dica"
-                  }
-                  disabled={isOffline || isSubmitting}
-                  onBlur={() =>
-                    setAvisarValidade(validadeDigitadaNaoEntendida())
-                  }
-                  onChange={(e) => {
-                    if (!e.target.value) {
-                      setRascunhoValidade(null);
-                      // Vazio com `badInput` = data incompleta, não "sem
-                      // validade": o aviso continua se já estava na tela.
-                      if (!e.target.validity?.badInput) {
-                        setAvisarValidade(false);
-                      }
-                      setFormData({ ...formData, validUntil: undefined });
-                      return;
-                    }
-                    const validade = dataEscolhidaParaValidade(e.target.value);
-                    if (validade) {
-                      setRascunhoValidade(null);
-                      setAvisarValidade(false);
-                      setFormData({
-                        ...formData,
-                        validUntil: validade,
-                      });
-                      return;
-                    }
-                    // Digitando com o teclado: "0002-11-03" (ano com 1
-                    // dígito) ainda não é data. Guarda o texto para o campo
-                    // não ser esvaziado no meio da digitação; a validade só
-                    // é gravada quando a data fica válida.
-                    setRascunhoValidade(e.target.value);
-                  }}
-                  className={`${CAMPO} pl-10`}
-                />
-              </div>
-              <p id="coupon-valid-until-dica" className="text-xs text-zinc-400">
-                Até 23:59 do dia escolhido, no horário de Brasília.
-              </p>
-              {avisarValidade && (
-                <p
-                  id="coupon-valid-until-erro"
-                  role="alert"
-                  className="text-xs font-medium text-red-300"
+              {(cupomPodeZerar || avisarCupomFixoSemMinimo) && (
+                <div
+                  role="note"
+                  data-testid="aviso-cupom-cobre-a-compra"
+                  className="flex items-start gap-3 rounded-[20px] border border-orange-300/20 bg-orange-300/5 p-4 xl:col-span-2"
                 >
-                  {AVISO_VALIDADE_INCOMPLETA}
+                  <AlertTriangle
+                    aria-hidden="true"
+                    className="mt-0.5 size-5 shrink-0 text-orange-300"
+                  />
+                  <p className="text-sm leading-relaxed text-orange-200">
+                    {avisarCupomFixoSemMinimo && !cupomPodeZerar
+                      ? `Sem valor mínimo e com frete grátis, uma compra de até ${formatCurrency(valorDoCupom)} pode ficar em R$ 0,00. Com total zero, o pedido só fecha na entrega local ou na retirada, com uma forma de pagamento habilitada para essa opção; para envio por transportadora, defina um valor mínimo acima do desconto.`
+                      : lojaSoRecebePeloApp
+                        ? AVISO_CUPOM_PODE_COBRIR_E_LOJA_SO_NO_APP
+                        : AVISO_CUPOM_PODE_COBRIR_A_COMPRA}
+                  </p>
+                </div>
+              )}
+
+              {/* Validity date */}
+              <section
+                aria-labelledby="coupon-validity"
+                className="space-y-3 xl:col-span-2"
+              >
+                <h2
+                  id="coupon-validity"
+                  className="flex items-center gap-2.5 text-lg font-bold text-zinc-50"
+                >
+                  <Selo icone={Calendar} matiz="#FFA45C" />
+                  Validade
+                </h2>
+                <Label
+                  htmlFor="coupon-valid-until"
+                  className="text-sm text-zinc-400"
+                >
+                  Validade (Opcional)
+                </Label>
+                <div className="relative lg:max-w-sm">
+                  <Calendar
+                    aria-hidden="true"
+                    className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-sky-300"
+                  />
+                  <Input
+                    id="coupon-valid-until"
+                    name="validUntil"
+                    type="date"
+                    autoComplete="off"
+                    value={
+                      rascunhoValidade ??
+                      validadeParaDataDoInput(formData.validUntil)
+                    }
+                    ref={campoValidadeRef}
+                    aria-invalid={avisarValidade || undefined}
+                    aria-describedby={
+                      avisarValidade
+                        ? "coupon-valid-until-erro coupon-valid-until-dica"
+                        : "coupon-valid-until-dica"
+                    }
+                    disabled={isOffline || isSubmitting}
+                    onBlur={() =>
+                      setAvisarValidade(validadeDigitadaNaoEntendida())
+                    }
+                    onChange={(e) => {
+                      if (!e.target.value) {
+                        setRascunhoValidade(null);
+                        // Vazio com `badInput` = data incompleta, não "sem
+                        // validade": o aviso continua se já estava na tela.
+                        if (!e.target.validity?.badInput) {
+                          setAvisarValidade(false);
+                        }
+                        setFormData({ ...formData, validUntil: undefined });
+                        return;
+                      }
+                      const validade = dataEscolhidaParaValidade(
+                        e.target.value,
+                      );
+                      if (validade) {
+                        setRascunhoValidade(null);
+                        setAvisarValidade(false);
+                        setFormData({
+                          ...formData,
+                          validUntil: validade,
+                        });
+                        return;
+                      }
+                      // Digitando com o teclado: "0002-11-03" (ano com 1
+                      // dígito) ainda não é data. Guarda o texto para o campo
+                      // não ser esvaziado no meio da digitação; a validade só
+                      // é gravada quando a data fica válida.
+                      setRascunhoValidade(e.target.value);
+                    }}
+                    className={`${CAMPO} pl-10`}
+                  />
+                </div>
+                <p
+                  id="coupon-valid-until-dica"
+                  className="text-xs text-zinc-400"
+                >
+                  Até 23:59 do dia escolhido, no horário de Brasília.
+                </p>
+                {avisarValidade && (
+                  <p
+                    id="coupon-valid-until-erro"
+                    role="alert"
+                    className="text-xs font-medium text-red-300"
+                  >
+                    {AVISO_VALIDADE_INCOMPLETA}
+                  </p>
+                )}
+                <button
+                  type="button"
+                  disabled={isOffline || isSubmitting || !formData.validUntil}
+                  onClick={() => {
+                    setRascunhoValidade(null);
+                    setAvisarValidade(false);
+                    setFormData({ ...formData, validUntil: undefined });
+                  }}
+                  className={SECUNDARIO}
+                >
+                  <X aria-hidden="true" className="size-4 text-zinc-400" />
+                  Limpar validade
+                </button>
+              </section>
+
+              {/* Quem pode usar (frente B). Banco sem a coluna: escondido. */}
+              {alcanceSondado && !alcanceSuportado && (
+                <p
+                  role="note"
+                  className="rounded-[20px] border border-sky-300/20 bg-sky-300/5 p-4 text-sm leading-relaxed text-zinc-300 xl:col-span-2"
+                >
+                  <strong className="block text-zinc-50">
+                    Somente os campos básicos
+                  </strong>
+                  As opções de público estão indisponíveis. Código, desconto,
+                  limites e validade continuam disponíveis.
                 </p>
               )}
-              <button
-                type="button"
-                disabled={isOffline || isSubmitting || !formData.validUntil}
-                onClick={() => {
-                  setRascunhoValidade(null);
-                  setAvisarValidade(false);
-                  setFormData({ ...formData, validUntil: undefined });
-                }}
-                className={SECUNDARIO}
-              >
-                <X aria-hidden="true" className="size-4 text-zinc-400" />
-                Limpar validade
-              </button>
-            </section>
-
-            {/* Quem pode usar (frente B). Banco sem a coluna: escondido. */}
-            {alcanceSondado && !alcanceSuportado && (
-              <p
-                role="note"
-                className="rounded-[20px] border border-sky-300/20 bg-sky-300/5 p-4 text-sm leading-relaxed text-zinc-300 xl:col-span-2"
-              >
-                <strong className="block text-zinc-50">
-                  Somente os campos básicos
-                </strong>
-                As opções de público estão indisponíveis. Código, desconto,
-                limites e validade continuam disponíveis.
-              </p>
-            )}
-            {alcanceSuportado && (
-              <div className="sm:col-span-2 xl:col-span-2">
-                <QuemPodeUsarOCupom
-                  alcance={formData.alcance ?? "codigo"}
-                  onAlcance={(alcance) => {
-                    limparErroDe("clientes");
-                    setFormData((prev) => ({ ...prev, alcance }));
-                  }}
-                  clientes={clientes}
-                  onClientes={(lista) => {
-                    limparErroDe("clientes");
-                    setClientes(lista);
-                  }}
-                  carregandoClientes={listaDoExclusivo === "carregando"}
-                  falhaAoCarregar={listaDoExclusivo === "falhou"}
-                  onCarregarDeNovo={() => {
-                    limparErroDe("clientes");
-                    setTentativaDaLista((n) => n + 1);
-                  }}
-                  buscarClientes={buscarClientesParaCupom}
-                  semLimiteNemValidade={
-                    !formData.validUntil && limiteDeUsos === 0
-                  }
-                  semLimiteDeUso={limiteDeUsos === 0}
-                  desabilitado={isOffline || isSubmitting}
-                  erro={erroDe("clientes")}
-                  regiaoId={ID_DA_REGIAO_DE_CLIENTES}
-                  erroId={idDoErro("clientes")}
-                />
-              </div>
-            )}
+              {alcanceSuportado && (
+                <div className="sm:col-span-2 xl:col-span-2">
+                  <QuemPodeUsarOCupom
+                    alcance={formData.alcance ?? "codigo"}
+                    onAlcance={(alcance) => {
+                      limparErroDe("clientes");
+                      setFormData((prev) => ({ ...prev, alcance }));
+                    }}
+                    clientes={clientes}
+                    onClientes={(lista) => {
+                      limparErroDe("clientes");
+                      setClientes(lista);
+                    }}
+                    carregandoClientes={listaDoExclusivo === "carregando"}
+                    falhaAoCarregar={listaDoExclusivo === "falhou"}
+                    onCarregarDeNovo={() => {
+                      limparErroDe("clientes");
+                      setTentativaDaLista((n) => n + 1);
+                    }}
+                    buscarClientes={buscarClientesParaCupom}
+                    semLimiteNemValidade={
+                      !formData.validUntil && limiteDeUsos === 0
+                    }
+                    semLimiteDeUso={limiteDeUsos === 0}
+                    desabilitado={isOffline || isSubmitting}
+                    erro={erroDe("clientes")}
+                    regiaoId={ID_DA_REGIAO_DE_CLIENTES}
+                    erroId={idDoErro("clientes")}
+                  />
+                </div>
+              )}
+            </div>
           </div>
-        </div>
-        <AcaoDaBarra aria-label="Ações do cupom">
-          <Button
-            onClick={handleSubmit}
-            disabled={isOffline || isSubmitting}
-            className={`${PRIMARIO} admin-barra-principal h-auto w-full lg:ml-auto lg:w-72`}
-          >
-            <Save aria-hidden="true" className="size-5" />
-            {isSubmitting ? "Salvando..." : "Salvar Cupom"}
-          </Button>
-        </AcaoDaBarra>
-      </div>
-      <AlertDialog
-        open={confirmarVencido}
-        onOpenChange={(open) => !open && setConfirmarVencido(false)}
-      >
-        <AlertDialogContent className="max-w-md rounded-3xl border border-admin-border bg-admin-surface">
-          <AlertDialogHeader>
-            <AlertDialogTitle className="text-lg font-black uppercase tracking-tight text-white">
-              Essa data já passou
-            </AlertDialogTitle>
-            <AlertDialogDescription className="text-xs text-zinc-400">
-              A validade escolhida já passou, então o cupom nasceria vencido e
-              ninguém conseguiria usar. Salvar mesmo assim?
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter className="mt-4 gap-2">
-            <AlertDialogCancel className="min-h-11 rounded-xl border-0 bg-admin-raised px-4 py-2 text-xs font-bold text-zinc-200 hover:bg-admin-hover hover:text-white dark:bg-admin-raised dark:hover:bg-admin-hover">
-              Voltar e ajustar
-            </AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => {
-                vencidoConfirmadoRef.current = true;
-                setConfirmarVencido(false);
-                handleSubmit();
-              }}
-              className="min-h-11 rounded-xl border-0 bg-white px-4 py-2 text-xs font-bold text-black ring-1 ring-inset ring-admin-border-strong hover:bg-white"
+          <AcaoDaBarra aria-label="Ações do cupom">
+            <Button
+              onClick={handleSubmit}
+              disabled={isOffline || isSubmitting}
+              className={`${PRIMARIO} admin-barra-principal h-auto w-full lg:ml-auto lg:w-72`}
             >
-              Salvar mesmo assim
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </div>
+              <Save aria-hidden="true" className="size-5" />
+              {isSubmitting ? "Salvando..." : "Salvar Cupom"}
+            </Button>
+          </AcaoDaBarra>
+        </div>
+        <AlertDialog
+          open={confirmarVencido}
+          onOpenChange={(open) => !open && setConfirmarVencido(false)}
+        >
+          <AlertDialogContent className="max-w-md rounded-3xl border border-admin-border bg-admin-surface">
+            <AlertDialogHeader>
+              <AlertDialogTitle className="text-lg font-black uppercase tracking-tight text-white">
+                Essa data já passou
+              </AlertDialogTitle>
+              <AlertDialogDescription className="text-xs text-zinc-400">
+                A validade escolhida já passou, então o cupom nasceria vencido e
+                ninguém conseguiria usar. Salvar mesmo assim?
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter className="mt-4 gap-2">
+              <AlertDialogCancel className="min-h-11 rounded-xl border-0 bg-admin-raised px-4 py-2 text-xs font-bold text-zinc-200 hover:bg-admin-hover hover:text-white dark:bg-admin-raised dark:hover:bg-admin-hover">
+                Voltar e ajustar
+              </AlertDialogCancel>
+              <AlertDialogAction
+                disabled={isOffline || isSubmitting}
+                onClick={() => {
+                  if (salvandoRef.current || isOffline || isSubmitting) return;
+                  vencidoConfirmadoRef.current = true;
+                  setConfirmarVencido(false);
+                  handleSubmit();
+                }}
+                className="min-h-11 rounded-xl border-0 bg-white px-4 py-2 text-xs font-bold text-black ring-1 ring-inset ring-admin-border-strong hover:bg-white"
+              >
+                Salvar mesmo assim
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      </div>
+    </RascunhosBufferizados.Provider>
   );
 }

@@ -598,7 +598,7 @@ describe("entrega preparada chega ao observador e é conferida", () => {
       url: `${databaseOrigin}/`,
       keyClass: "publishable" as const,
       expectedKey: databasePublishable,
-      expectedUrl: `${databaseOrigin}/`,
+      expectedUrl: databaseOrigin,
     },
   ])(
     "database ($label): build real confirma sem vazar segredo",
@@ -608,6 +608,7 @@ describe("entrega preparada chega ao observador e é conferida", () => {
       vi.stubEnv("IKCOUS_IDENTITY_MODE", undefined);
       await databaseTransport();
       let seen: PreparedStoreDelivery | undefined;
+      let compiledUrlDefine: string | undefined;
       const peek: Plugin = {
         name: "peek",
         enforce: "post",
@@ -615,6 +616,9 @@ describe("entrega preparada chega ao observador e é conferida", () => {
           seen = config.plugins
             .find((p) => p.api?.name === "ikcous-store-delivery")!
             .api.get();
+          compiledUrlDefine = config.define?.[
+            "import.meta.env.VITE_SUPABASE_URL"
+          ] as string | undefined;
         },
       };
       const fixture = await setup([peek], true, {
@@ -647,6 +651,7 @@ describe("entrega preparada chega ao observador e é conferida", () => {
       const connection = seen?.connection as DatabaseConnection;
       expect(connection.keyClass).toBe(item.keyClass);
       expect(connection.origin).toBe(databaseOrigin);
+      expect(JSON.parse(compiledUrlDefine ?? "null")).toBe(item.expectedUrl);
       expect(seen?.publicDefines).toEqual({
         url: item.expectedUrl,
         publishable: item.keyClass === "publishable" ? item.expectedKey : "",

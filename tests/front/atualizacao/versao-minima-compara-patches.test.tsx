@@ -18,6 +18,7 @@ const dependencias = import.meta.glob(
     "/src/lib/atualizacao/autorizar-purga.ts",
     "/src/lib/atualizacao/recarga-pendente.ts",
     "/src/lib/atualizacao/rede-para-purga.ts",
+    "/src/lib/atualizacao/throttle-checagem.ts",
     "/src/lib/atualizacao/veto-de-recarga.ts",
     "/src/lib/localStoragePurgeWhitelist.ts",
     "/src/lib/motivo-de-recarga.ts",

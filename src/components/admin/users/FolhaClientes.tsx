@@ -6,7 +6,8 @@ import { type ReactElement, type ReactNode, useEffect } from "react";
 
 export const FOCO_CLIENTES =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300";
-export const BOTAO_CLIENTES = `flex min-h-11 items-center justify-center gap-2 rounded-xl border border-admin-border bg-admin-raised px-3 py-2 text-xs font-semibold text-zinc-100 hover:bg-admin-hover ${FOCO_CLIENTES}`;
+// `border-solid`: o index.css zera a borda de todo `<button>` (LOTE-780).
+export const BOTAO_CLIENTES = `flex min-h-11 items-center justify-center gap-2 rounded-xl border border-solid border-admin-border bg-admin-raised px-3 py-2 text-xs font-semibold text-zinc-100 hover:bg-admin-hover ${FOCO_CLIENTES}`;
 
 /** Folha local: conserva o foco, Esc e a trava de rolagem do painel. */
 export function FolhaClientes({
@@ -16,6 +17,7 @@ export function FolhaClientes({
   gatilho,
   children,
   ajuda = false,
+  aoVoltarEmCamadaSeguinte,
 }: {
   readonly aberta: boolean;
   readonly aoMudar: (aberta: boolean) => void;
@@ -23,6 +25,8 @@ export function FolhaClientes({
   readonly gatilho: ReactElement;
   readonly children: ReactNode;
   readonly ajuda?: boolean;
+  /** Presente enquanto a confirmação aberta a partir da folha ocupa a mesma entrada de histórico. */
+  readonly aoVoltarEmCamadaSeguinte?: () => unknown;
 }) {
   useEffect(() => {
     if (!aberta) return;
@@ -30,9 +34,14 @@ export function FolhaClientes({
     return () => document.body.classList.remove("admin-modal-open");
   }, [aberta]);
 
-  // O Voltar do aparelho fecha só a folha, em vez de tirar a lojista da tela de
-  // Clientes (a folha não tinha entrada no histórico).
-  useVoltarFechaAFolha(aberta, () => aoMudar(false));
+  // O Voltar do aparelho fecha só a folha (ou a confirmação aberta a partir
+  // dela, mantendo a MESMA entrada no histórico para evitar corrida com o
+  // `history.back()` assíncrono — mesmo molde de BarraDeBusca.tsx).
+  useVoltarFechaAFolha(aberta || !!aoVoltarEmCamadaSeguinte, () => {
+    if (aoVoltarEmCamadaSeguinte) return aoVoltarEmCamadaSeguinte();
+    aoMudar(false);
+    return true;
+  });
 
   return (
     <Dialog.Root open={aberta} onOpenChange={aoMudar}>

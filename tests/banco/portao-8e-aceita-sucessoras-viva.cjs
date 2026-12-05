@@ -94,6 +94,7 @@ const {
 const {
   NOME_RELATORIO_DE_CATEGORIAS,
   NOME_CATEGORIAS_NO_CENTAVO,
+  NOME_CATEGORIAS_FILTRA_PEDIDOS_ANTES,
   desfazerRelatorioDeCategoriasNaTransacao,
 } = require("./relatorio-de-categorias-posterior.cjs");
 // Esta prova mede as dez sucessoras originais, a 20261246 (fin_lancamento_salvar), a 20261249 (motivo privado do PDV), a 20261370 (fin_caixa_abrir), a 20261380 (get_admin_orders_cancelados_recentes) e a 20261387 (get_admin_orders_paged). A 20261242000000 (o custo do dia: sucessora de
@@ -151,11 +152,48 @@ const SUCESSORAS_DA_99 = TODAS_AS_SUCESSORAS_DA_99.filter(
     // do que as consultas 216a/216b, 128a e 210a fazem com ela em tests/banco/o-caixa-de-ontem-aberto-nao-some-do-saldo-viva.cjs, e a 8e ja traz os
     // dois pares; `noEstado` a desfaz antes (o-caixa-pertence-ao-dia-posterior.cjs chama o-caixa-de-ontem-aberto-posterior.cjs primeiro).
     s.nome !== "20261660000000_o_caixa_de_ontem_aberto_nao_some_do_saldo.sql" &&
+    // A 20261662000000 (o frete de ida so sai do lucro quando foi devolvido) e a DECIMA PRIMEIRA sucessora de get_admin_analytics_v2
+    // (... -> 3995 -> 1659 -> 1662). Tem a PROVA PROPRIA do que a 8e, a 17a, a 35a, a 45a, a 48a, a 53a, a 54a, a 135a, a 146a, a 147a e a
+    // 215a fazem com ela (as fichas dizem o mesmo com ela e com o corpo da 1659) em tests/banco/o-frete-de-ida-so-sai-do-lucro-viva.cjs;
+    // `noEstado` a desfaz antes (a cadeia do lucro: a-peca-de-produto-excluido-posterior.cjs chama o-frete-de-ida-so-sai-do-lucro-posterior.cjs).
+    s.nome !==
+      "20261662000000_o_frete_de_ida_so_sai_do_lucro_quando_foi_devolvido.sql" &&
+    // A 1678 sucede a 1662 e tem prova própria das fichas e do comportamento.
+    s.nome !== "20261678000000_o_lucro_desconta_as_saidas_distintas.sql" &&
+    // A 1679 tem prova própria; noEstado a desfaz antes da 1675.
+    s.nome !== "20261679000000_o_estorno_vinculado_fica_no_mes_da_saida.sql" &&
+    // A 1683 sucede a 1675 e a 1678, tem prova propria das fichas (236a e as antigas que a aceitam) e noEstado a desfaz antes.
+    s.nome !== "20261683000000_a_troca_baixa_do_estoque_a_peca_entregue.sql" &&
+    // A 1686 sucede registrar_estorno_manual (corpo da 97, não da 99) e tem prova própria das fichas 8e, 228a e 43a
+    // (a-devolucao-por-fora-avisa-a-cliente-viva.cjs); noEstado a desfaz antes da 1675.
+    s.nome !== "20261686000000_a_devolucao_por_fora_avisa_a_cliente.sql" &&
+    // A 20261688000000 (o Início desconta o que pode já ter saído) sucede a 1402 em painel_inicio (... -> 3993 -> 1402 -> 1688): tem a PROVA
+    // PROPRIA em tests/banco/o-inicio-desconta-o-que-pode-ja-ter-saido-viva.cjs; `noEstado` a desfaz antes (o-inicio-dinheiro-a-devolver-posterior.cjs
+    // chama o-inicio-desconta-o-que-pode-ja-ter-saido-posterior.cjs primeiro).
+    s.nome !== "20261688000000_o_inicio_desconta_o_que_pode_ja_ter_saido.sql" &&
+    // A 20261690000000 (o lucro tira o dinheiro do pedido cancelado) sucede a 1683 em fin_dre (... -> 1675 -> 1683 -> 1690): tem a PROVA
+    // PROPRIA em tests/banco/o-lucro-tira-o-dinheiro-do-pedido-cancelado-viva.cjs; `noEstado` a desfaz antes (a cadeia da origem chama
+    // a-troca-baixa-a-peca-entregue-posterior.cjs, que chama o-lucro-tira-o-dinheiro-do-pedido-cancelado-posterior.cjs primeiro).
+    s.nome !==
+      "20261690000000_o_lucro_tira_o_dinheiro_do_pedido_cancelado.sql" &&
+    // A 20261691000000 (a taxa de devolucao nao conta o cancelado antes do envio) sucede a 32 em crm_visao (99 -> 27 -> 32 -> 1691): tem a
+    // PROVA PROPRIA em tests/banco/a-taxa-de-devolucao-do-crm-so-conta-o-que-voltou-viva.cjs; `noEstado` a desfaz antes
+    // (a-taxa-de-devolucao-nao-conta-o-cancelado-posterior.cjs), e a cadeia de crm_visao aqui continua [27, 32].
+    s.nome !==
+      "20261691000000_a_taxa_de_devolucao_nao_conta_o_cancelado_antes_do_envio.sql" &&
+    // A 20261693000000 (o aviso em massa nao conta a equipe da loja) sucede a 99 em get_segmented_push_targets e get_segmented_push_count:
+    // tem a PROVA PROPRIA (o-aviso-em-massa-so-chega-ao-segmento-escolhido-viva.cjs mede a 8e com ela no ar e desfeita); `noEstado` a
+    // desfaz antes (o-aviso-em-massa-nao-conta-a-equipe-posterior.cjs).
+    s.nome !==
+      "20261693000000_o_aviso_em_massa_nao_conta_a_equipe_da_loja.sql" &&
     // A 20261663000000 (a despesa nao entra no caixa fechado) e a TERCEIRA sucessora de fin_lancamento_salvar (99 -> 246 -> 1654 -> 1663) e a
     // SEGUNDA de fin_lancamento_baixar (99 -> 1654 -> 1663). Tem a PROVA PROPRIA do que as consultas 219a/219b, 210a e 49a fazem com ela em
     // tests/banco/a-despesa-nao-entra-no-caixa-fechado-viva.cjs, e a 8e ja traz os dois pares; `noEstado` a desfaz antes
     // (o-caixa-pertence-ao-dia-posterior.cjs chama a-despesa-nao-entra-no-caixa-fechado-posterior.cjs primeiro).
     s.nome !== "20261663000000_a_despesa_nao_entra_no_caixa_fechado.sql" &&
+    // A 1675 tem prova própria; noEstado a desfaz antes da cadeia histórica.
+    s.nome !==
+      "20261675000000_a_devolucao_por_fora_guarda_de_onde_saiu_o_dinheiro.sql" &&
     // A 20261350000000 (a compra online trava o preco e espera a mesma chave) so redefine v23 e v24, em cima da 44; nenhuma
     // das duas e' funcao da 8e. Entra em sucessoras-da-99.cjs so para cair antes da 44 (a-compra-online-trava-posterior.cjs,
     // chamado por desfazerEntregaNaCidadeNaTransacao); aqui sai do rol pela mesma razao da 44 e da 1310.
@@ -233,10 +271,15 @@ const SUCESSORAS_DA_99 = TODAS_AS_SUCESSORAS_DA_99.filter(
     s.nome !== NOME_RELATORIO_DE_CATEGORIAS &&
     // A 1620 (a soma das categorias fecha no centavo) sucede a 1409 e tem a mesma prova própria; o mesmo helper a desfaz primeiro.
     s.nome !== NOME_CATEGORIAS_NO_CENTAVO &&
+    // A 1706 (analise por categoria filtra pedidos antes) sucede a 1620 e tem a mesma prova própria; o mesmo helper a desfaz primeiro.
+    s.nome !== NOME_CATEGORIAS_FILTRA_PEDIDOS_ANTES &&
     // A 1410 tem prova própria em rotulo-historico-na-lista-e-no-rastreio-viva.cjs.
     // O helper das listas do painel a desfaz antes de montar o estado histórico.
     s.nome !==
       "20261410000000_a_lista_do_painel_e_o_rastreio_levam_o_nome_antigo_da_opcao.sql" &&
+    // A 1710 sucede a 1410 em get_admin_orders_paged (e as outras 3 funcoes do painel) e tem prova propria em
+    // tests/banco/rpcs-paginadas-painel-escala-viva.cjs; o helper de rotulos historicos a desfaz antes.
+    s.nome !== "20261710000000_rpcs_paginadas_painel_escala.sql" &&
     // A 20261399900000 (a busca de Pedidos acha o telefone colado com o +55) e a SEGUNDA sucessora de get_admin_orders_paged (99 -> 387 -> 3999) e a 20261399910000
     // (a busca de devolucao ignora o acento) a SEGUNDA de admin_devolucoes_listar (99 -> 395 -> 3999100): tem a PROVA PROPRIA do que as consultas 125a/125b e 126a/126b
     // fazem com elas (a-busca-de-pedidos-acha-o-telefone-colado-com-o-55-viva.cjs e a-busca-de-devolucao-ignora-o-acento-viva.cjs); `noEstado` as desfaz antes
@@ -284,6 +327,9 @@ const SUCESSORAS_DA_99 = TODAS_AS_SUCESSORAS_DA_99.filter(
     // A 20261399997000 (o pedido guarda quem vai receber) so redefine a v23 e a v24, em cima da 397; nenhuma e funcao da 8e. Entra em sucessoras-da-99.cjs so para cair antes da 397
     // (o-desconto-do-cupom-posterior.cjs chama o-pedido-guarda-quem-vai-receber-posterior.cjs primeiro); aqui sai do rol pela mesma razao da 397.
     s.nome !== "20261399997000_o_pedido_guarda_quem_vai_receber.sql" &&
+    // A 20261696000000 (o pedido sem item e recusado) so redefine a v23 e a v24, em cima da 3997; nenhuma e funcao da 8e. Entra em sucessoras-da-99.cjs so para cair antes da 3997
+    // (o-pedido-guarda-quem-vai-receber-posterior.cjs chama o-pedido-sem-item-e-recusado-posterior.cjs primeiro); aqui sai do rol pela mesma razao da 3997.
+    s.nome !== "20261696000000_pedido_sem_item_e_recusado.sql" &&
     // A 20261404000000 (a observacao da inspecao da devolucao e so da loja) e a TERCEIRA sucessora de devolucao_detalhe (99 -> 3992 -> 404): tem a PROVA PROPRIA em
     // tests/banco/a-observacao-da-inspecao-so-a-loja-ve-viva.cjs; `noEstado` a desfaz antes (a-observacao-da-inspecao-posterior.cjs, o rollback dela devolve o corpo da 3992 e o GRANT de tabela inteira), como a 3992.
     s.nome !== "20261404000000_a_observacao_da_inspecao_so_a_loja_ve.sql" &&
@@ -295,7 +341,9 @@ const SUCESSORAS_DA_99 = TODAS_AS_SUCESSORAS_DA_99.filter(
     // de solicitar_devolucao sobre a 5400 (esta nao e da 8e). A 8e ja a aceita (consulta 8e, CTE sucessoras); `noEstado` a desfaz antes
     // (o-item-que-nao-veio-posterior.cjs chama a-devolucao-integral-nao-perde-o-centavo-do-cupom-posterior.cjs, que chama
     // o-frete-de-ida-so-volta-com-reembolso-posterior.cjs primeiro; o rollback dela devolve as duas de uma vez), como a 3992.
-    s.nome !== "20261658000000_o_frete_de_ida_so_volta_com_reembolso.sql",
+    s.nome !== "20261658000000_o_frete_de_ida_so_volta_com_reembolso.sql" &&
+    // A 1676 tem a prova própria 229a/229b; a 8e já aceita a nova elegibilidade.
+    s.nome !== "20261676000000_o_prazo_de_troca_vale_o_da_compra.sql",
 );
 
 const REPO = path.resolve(__dirname, "..", "..");
@@ -461,6 +509,17 @@ let C; // a conexão única com o clone do rodar-isolado
 async function noEstado(montar, textos = [SQL_8E]) {
   await C.query("BEGIN");
   try {
+    // A 20261693000000 (o aviso em massa nao conta a equipe da loja) sucede a 99 nas duas funcoes do push: sai PRIMEIRO (so se no ar).
+    await require("./o-aviso-em-massa-nao-conta-a-equipe-posterior.cjs").desfazerAvisoSemAEquipeNaTransacao(
+      C,
+    );
+    // A 20261691000000 (a taxa de devolucao nao conta o cancelado antes do envio) sucede a 32 em crm_visao: sai PRIMEIRO (so se no ar).
+    await require("./a-taxa-de-devolucao-nao-conta-o-cancelado-posterior.cjs").desfazerTaxaSemCanceladoNaTransacao(
+      C,
+    );
+    await require("./origem-da-devolucao-posterior.cjs").desfazerOrigemDaDevolucaoNaTransacao(
+      C,
+    );
     // A 20261654000000 (o caixa pertence ao dia em que abriu) sucede a 246 em fin_lancamento_salvar e a 99 em fin_lancamento_baixar: sai PRIMEIRO
     // (ordem inversa da aplicacao; so se no ar). O rollback dela devolve as quatro funcoes de uma vez.
     await require("./o-caixa-pertence-ao-dia-posterior.cjs").desfazerCaixaDoDiaDaAberturaNaTransacao(

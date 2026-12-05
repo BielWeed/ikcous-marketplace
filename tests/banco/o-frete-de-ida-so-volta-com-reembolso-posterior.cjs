@@ -33,6 +33,9 @@ const hashVivo = `SELECT md5(replace(prosrc, chr(13), '')) AS h FROM pg_proc WHE
 
 /** Desfaz a 20261658000000 na transação aberta, se ALGUMA das duas funções está no corpo dela; repetir é no-op. Devolve true se desfez. */
 async function desfazerOFreteDeIdaNaTransacao(c) {
+  await require("./o-prazo-de-troca-posterior.cjs").desfazerPrazoDeTrocaNaTransacao(
+    c,
+  );
   let noAr = false;
   for (const [assinatura, [, hashDesta]] of Object.entries(CORPOS))
     if ((await c.query(hashVivo, [assinatura])).rows[0]?.h === hashDesta)

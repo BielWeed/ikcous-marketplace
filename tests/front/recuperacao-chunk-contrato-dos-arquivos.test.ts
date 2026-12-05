@@ -112,25 +112,56 @@ describe("silent-guardian — splash e fallback do loader, NUNCA dono", () => {
 
   it("não desregistra SW, não apaga cache e só recarrega a página quando a PESSOA toca no botão do aviso", () => {
     const fonte = normalizar(FONTE);
+    const extrairBlocoDoClique = (codigo: string): string | null => {
+      const marcador = 'botao.addEventListener("click", () => {';
+      const inicio = codigo.indexOf(marcador);
+      if (inicio === -1) return null;
+      const abertura = inicio + marcador.length - 1;
+      let profundidade = 0;
+      for (let i = abertura; i < codigo.length; i += 1) {
+        const ch = codigo.charAt(i);
+        if (ch === "{") profundidade += 1;
+        else if (ch === "}") {
+          profundidade -= 1;
+          if (profundidade === 0) {
+            return codigo.slice(inicio, i + 1);
+          }
+        }
+      }
+      return null;
+    };
+    const blocoDoClique = extrairBlocoDoClique(fonte);
+    const foraDoClique = blocoDoClique ? fonte.replace(blocoDoClique, "") : "";
     expect({
       unregister: fonte.includes("unregister"),
+      getRegistrations: fonte.includes("getRegistrations"),
       // `caches.delete` (a API), não a palavra: o histórico do Ghost Purge
       // citado em comentário diz "caches" em prosa — e a régua Deno N5
       // (tests/pwa_navegacao_offline_test.ts) mede a API pelo mesmo motivo.
       caches: fonte.includes("caches.delete"),
+      locationReplace: fonte.includes("location.replace"),
+      gpV11_4: fonte.includes("gp_v11_4"),
       // Recarga automática continua proibida (a decisão de recuperar é do
       // módulo único). Há UMA recarga permitida: a do botão "Tentar de novo"
       // do aviso de app que não abriu, dentro do tratador de clique.
       recargasNoArquivo: fonte.split("location.reload").length - 1,
-      recargaSoDentroDoClique:
-        /addEventListener\("click", \(\) => \{ globalThis\.location\.reload\(\); \}\)/.test(
-          fonte,
-        ),
+      recargaSoDentroDoClique: Boolean(
+        blocoDoClique?.includes("globalThis.location.reload()") &&
+          !foraDoClique.includes("location.reload"),
+      ),
+      skipWaitingSoNoClique: Boolean(
+        blocoDoClique?.includes('type: "SKIP_WAITING"') &&
+          !foraDoClique.includes("SKIP_WAITING"),
+      ),
     }).toEqual({
       unregister: false,
+      getRegistrations: false,
       caches: false,
+      locationReplace: false,
+      gpV11_4: false,
       recargasNoArquivo: 1,
       recargaSoDentroDoClique: true,
+      skipWaitingSoNoClique: true,
     });
   });
 });

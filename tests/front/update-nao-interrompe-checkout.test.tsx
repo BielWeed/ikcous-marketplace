@@ -184,13 +184,7 @@ describe("a atualização não interrompe a compra nem a venda", () => {
   });
 
   // As outras telas do caminho do dinheiro: mesma proteção.
-  for (const tela of [
-    "cart",
-    "address-form",
-    "order-success",
-    "auth",
-    "login",
-  ]) {
+  for (const tela of ["cart", "address-form", "auth", "login"]) {
     it(`na tela '${tela}' com update disponível, NÃO instala`, async () => {
       montar("home");
       await passarAGraca();

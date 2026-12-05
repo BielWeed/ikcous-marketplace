@@ -2,8 +2,9 @@ import {
   type DesfechoDoComprovanteDaVisitante,
   emailDaVisitanteValido,
   pedirComprovanteDaVisitante,
+  reenviarComprovanteDaVisitante,
 } from "@/lib/comprovante-da-visitante";
-import { type FormEvent, useRef, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 
 /**
  * O convite da tela "Pedido recebido!" para quem comprou SEM conta (lote 579):
@@ -48,17 +49,59 @@ function fraseFinal(desfecho: DesfechoDoComprovanteDaVisitante): string {
     : MENSAGEM_NAO_ACEITA;
 }
 
+const MAX_TENTATIVAS_REENVIO = 3;
+
 export function ConviteDoComprovante({
   orderId,
 }: Readonly<{ orderId: string }>) {
   const [email, setEmail] = useState("");
   const [enviando, setEnviando] = useState(false);
+  const [reenviando, setReenviando] = useState(false);
+  const [tentativasReenvio, setTentativasReenvio] = useState(0);
   const [aviso, setAviso] = useState<string | null>(null);
   const [final, setFinal] = useState<DesfechoDoComprovanteDaVisitante | null>(
     null,
   );
   // Dois toques seguidos: o segundo não sai enquanto o primeiro está no ar.
   const emCurso = useRef(false);
+  const montadoRef = useRef(true);
+  const formularioRef = useRef<HTMLFormElement>(null);
+  const areaFinalRef = useRef<HTMLDivElement>(null);
+  const mensagemFinalRef = useRef<HTMLParagraphElement>(null);
+  const focoEstavaNoFormularioRef = useRef(false);
+  const focoEstavaNaAreaFinalRef = useRef(false);
+
+  const podeReenviar =
+    final?.etapa === "guardado_sem_envio" &&
+    (final.motivo === "envio_falhou" || final.motivo === "sem_resposta") &&
+    tentativasReenvio < MAX_TENTATIVAS_REENVIO;
+
+  useEffect(() => {
+    montadoRef.current = true;
+    return () => {
+      montadoRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!final) return;
+    if (
+      focoEstavaNoFormularioRef.current &&
+      document.activeElement === document.body
+    ) {
+      mensagemFinalRef.current?.focus();
+    }
+    focoEstavaNoFormularioRef.current = false;
+
+    if (
+      !podeReenviar &&
+      focoEstavaNaAreaFinalRef.current &&
+      document.activeElement === document.body
+    ) {
+      mensagemFinalRef.current?.focus();
+    }
+    focoEstavaNaAreaFinalRef.current = false;
+  }, [final, podeReenviar]);
 
   const enviar = async (evento: FormEvent<HTMLFormElement>) => {
     evento.preventDefault();
@@ -72,6 +115,7 @@ export function ConviteDoComprovante({
     setAviso(null);
     try {
       const desfecho = await pedirComprovanteDaVisitante(orderId, email);
+      if (!montadoRef.current) return;
       if (desfecho.etapa === "nao_guardado") {
         if (desfecho.motivo === "email_invalido") {
           setAviso(AVISO_FORMATO);
@@ -82,26 +126,55 @@ export function ConviteDoComprovante({
           return;
         }
       }
+      // Depois de remover o formulário, o body sozinho não distingue foco
+      // perdido pela remoção de um clique que já ocorreu fora do formulário.
+      const focoEstavaNoFormulario =
+        formularioRef.current?.contains(document.activeElement) ?? false;
+      focoEstavaNoFormularioRef.current = focoEstavaNoFormulario;
       setFinal(desfecho);
     } finally {
       emCurso.current = false;
-      setEnviando(false);
+      if (montadoRef.current) {
+        setEnviando(false);
+      }
     }
   };
 
-  if (final) {
-    return (
-      <p
-        role="status"
-        className="break-words rounded-2xl border border-zinc-100 bg-zinc-50 p-4 text-left text-sm font-medium leading-relaxed text-zinc-700"
-      >
-        {fraseFinal(final)}
-      </p>
-    );
-  }
+  const reenviar = async () => {
+    if (
+      emCurso.current ||
+      final?.etapa !== "guardado_sem_envio" ||
+      (final.motivo !== "envio_falhou" && final.motivo !== "sem_resposta") ||
+      tentativasReenvio >= MAX_TENTATIVAS_REENVIO
+    ) {
+      return;
+    }
+    emCurso.current = true;
+    setReenviando(true);
+    try {
+      const desfecho = await reenviarComprovanteDaVisitante(
+        orderId,
+        final.email,
+      );
+      if (!montadoRef.current) return;
+      const focoEstavaNaAreaFinal =
+        areaFinalRef.current?.contains(document.activeElement) ?? false;
+      focoEstavaNaAreaFinalRef.current = focoEstavaNaAreaFinal;
+      if (desfecho.etapa === "guardado_sem_envio") {
+        setTentativasReenvio((n) => n + 1);
+      }
+      setFinal(desfecho);
+    } finally {
+      emCurso.current = false;
+      if (montadoRef.current) {
+        setReenviando(false);
+      }
+    }
+  };
 
-  return (
+  const formulario = !final && (
     <form
+      ref={formularioRef}
       onSubmit={enviar}
       noValidate
       aria-labelledby="convite-comprovante-titulo"
@@ -148,11 +221,49 @@ export function ConviteDoComprovante({
       </div>
       <button
         type="submit"
-        disabled={enviando}
-        className="flex min-h-12 w-full items-center justify-center rounded-xl bg-zinc-900 px-4 text-[11px] font-black uppercase tracking-widest text-white transition-colors hover:bg-zinc-900/90 disabled:opacity-60"
+        aria-disabled={enviando}
+        className="flex min-h-12 w-full items-center justify-center rounded-xl bg-zinc-900 px-4 text-[11px] font-black uppercase tracking-widest text-white transition-colors hover:bg-zinc-900/90 aria-disabled:opacity-60"
       >
         {enviando ? "Enviando…" : "Receber por e-mail"}
       </button>
     </form>
+  );
+
+  return (
+    <>
+      {formulario}
+      {/* A região já existe enquanto a resposta ainda não chegou. */}
+      <div
+        ref={areaFinalRef}
+        className={
+          final
+            ? "space-y-3 rounded-2xl border border-zinc-100 bg-zinc-50 p-4 text-left"
+            : undefined
+        }
+      >
+        <p
+          ref={mensagemFinalRef}
+          tabIndex={final ? -1 : undefined}
+          role="status"
+          className={
+            final
+              ? "break-words text-sm font-medium leading-relaxed text-zinc-700"
+              : "sr-only"
+          }
+        >
+          {final ? fraseFinal(final) : null}
+        </p>
+        {podeReenviar && (
+          <button
+            type="button"
+            onClick={reenviar}
+            aria-disabled={reenviando}
+            className="flex min-h-12 w-full items-center justify-center rounded-xl bg-zinc-900 px-4 text-[11px] font-black uppercase tracking-widest text-white transition-colors hover:bg-zinc-900/90 aria-disabled:opacity-60"
+          >
+            {reenviando ? "Enviando…" : "Tentar enviar de novo"}
+          </button>
+        )}
+      </div>
+    </>
   );
 }

@@ -1,6 +1,9 @@
 import { AdminHelpModal } from "@/components/admin/AdminHelpModal";
 import { AdminPageHeader } from "@/components/admin/AdminPageHeader";
-import { rotuloDoStatus } from "@/components/admin/orders/OrderStatusBadge";
+import {
+  PaymentStatusBadge,
+  rotuloDoStatus,
+} from "@/components/admin/orders/OrderStatusBadge";
 import {
   type AvaliacaoDaFicha,
   type PerguntaDaFicha,
@@ -39,6 +42,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { NOMES_DO_PAINEL } from "@/config/nomes-do-painel";
 import { useAuth } from "@/hooks/useAuth";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
+import { useRevalidarAoVoltar } from "@/hooks/useRevalidarAoVoltar";
 import { abrirWhatsapp } from "@/lib/abrir-whatsapp";
 import { copiarParaClipboard } from "@/lib/copiar-para-clipboard";
 import { formatarData } from "@/lib/crm";
@@ -139,9 +143,36 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
   const quantidadeNoDialogoRef = useRef(0);
   const [limpezaEmAndamento, setLimpezaEmAndamento] = useState(false);
   const limpezaEmAndamentoRef = useRef(false);
+  const [remocaoEmAndamento, setRemocaoEmAndamento] = useState(false);
+  const remocaoEmAndamentoRef = useRef(false);
+  const operacaoCarrinhoEmAndamento = remocaoEmAndamento || limpezaEmAndamento;
+  // Token único da operação de carrinho em voo (remoção ou limpeza): avançado
+  // na troca de cliente (`!silenciosa`) e na desmontagem para que um `finally`
+  // tardio do cliente A nunca derrube a trava nem feche o diálogo do cliente B.
+  const operacaoCarrinhoRef = useRef(0);
   const [copiedField, setCopiedField] = useState<
     "id" | "email" | "whatsapp" | null
   >(null);
+  const copiaTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const montadoRef = useRef(true);
+  const userIdAtualRef = useRef(userId);
+  userIdAtualRef.current = userId;
+
+  const limparCopiaTimer = useCallback(() => {
+    if (copiaTimerRef.current !== null) {
+      clearTimeout(copiaTimerRef.current);
+      copiaTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    montadoRef.current = true;
+    return () => {
+      montadoRef.current = false;
+      operacaoCarrinhoRef.current += 1;
+      limparCopiaTimer();
+    };
+  }, [limparCopiaTimer]);
 
   /*
     Aba "Voz do Cliente": o que ESTE cliente escreveu — avaliações e
@@ -167,85 +198,100 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
   const [perguntas, setPerguntas] = useState<PerguntaDaFicha[]>([]);
   const [vozCarregando, setVozCarregando] = useState(true);
   const [vozErro, setVozErro] = useState<string | null>(null);
+  const vozCarregadaRef = useRef(false);
 
-  const carregarVoz = useCallback(async () => {
-    if (!isAdmin) return;
-    const consulta = ++consultaVoz.current;
-    setVozCarregando(true);
-    setVozErro(null);
-    setAvaliacoes([]);
-    setPerguntas([]);
-    try {
-      // Rede que conecta e não responde: sem prazo os esqueletos giravam para
-      // sempre. Estourou = cai no `catch` e mostra o erro com "Tentar novamente".
-      const [resReviews, resQuestions] = await aguardarComPrazo(
-        Promise.all([
-          supabase
-            .from("reviews")
-            .select("*, product:produtos(nome)")
-            .eq("user_id", userId)
-            .order("created_at", { ascending: false }),
-          supabase
-            .from("questions")
-            .select("*, product:produtos(nome), answers:answers(*)")
-            .eq("user_id", userId)
-            .order("created_at", { ascending: false }),
-        ]),
-        PRAZO_DA_CONSULTA_DO_PAINEL_MS,
-        erroDeConsultaSemResposta,
-      );
-      if (consulta !== consultaVoz.current) return;
-      if (resReviews.error) throw resReviews.error;
-      if (resQuestions.error) throw resQuestions.error;
+  const carregarVoz = useCallback(
+    async (silenciosa?: boolean) => {
+      if (!isAdmin) return;
+      const consulta = ++consultaVoz.current;
+      if (!silenciosa) {
+        vozCarregadaRef.current = false;
+        setVozCarregando(true);
+        setVozErro(null);
+        setAvaliacoes([]);
+        setPerguntas([]);
+      }
+      try {
+        // Rede que conecta e não responde: sem prazo os esqueletos giravam para
+        // sempre. Estourou = cai no `catch` e mostra o erro com "Tentar novamente".
+        const [resReviews, resQuestions] = await aguardarComPrazo(
+          Promise.all([
+            supabase
+              .from("reviews")
+              .select("*, product:produtos(nome)")
+              .eq("user_id", userId)
+              .order("created_at", { ascending: false }),
+            supabase
+              .from("questions")
+              .select("*, product:produtos(nome), answers:answers(*)")
+              .eq("user_id", userId)
+              .order("created_at", { ascending: false }),
+          ]),
+          PRAZO_DA_CONSULTA_DO_PAINEL_MS,
+          erroDeConsultaSemResposta,
+        );
+        if (consulta !== consultaVoz.current) return;
+        if (resReviews.error) throw resReviews.error;
+        if (resQuestions.error) throw resQuestions.error;
 
-      setAvaliacoes(
-        ((resReviews.data ?? []) as any[]).map((item) => ({
-          id: item.id as string,
-          productId: item.product_id as string,
-          produtoNome: item.product?.nome || "Produto removido",
-          rating: item.rating as number,
-          comment: (item.comment as string) || "",
-          // Item 8 do laudo de 29/08: ausente = publicada (mesma regra do
-          // tipo Review e do hook) — dublês e avaliações antigas não têm a
-          // coluna populada.
-          status: item.status ?? "publicada",
-          helpful: item.helpful ?? 0,
-          merchantReply: item.merchant_reply ?? null,
-          createdAt: item.created_at as string,
-        })),
-      );
+        vozCarregadaRef.current = true;
+        setVozErro(null);
+        setAvaliacoes(
+          ((resReviews.data ?? []) as any[]).map((item) => ({
+            id: item.id as string,
+            productId: item.product_id as string,
+            produtoNome: item.product?.nome || "Produto removido",
+            rating: item.rating as number,
+            comment: (item.comment as string) || "",
+            // Item 8 do laudo de 29/08: ausente = publicada (mesma regra do
+            // tipo Review e do hook) — dublês e avaliações antigas não têm a
+            // coluna populada.
+            status: item.status ?? "publicada",
+            helpful: item.helpful ?? 0,
+            merchantReply: item.merchant_reply ?? null,
+            createdAt: item.created_at as string,
+          })),
+        );
 
-      setPerguntas(
-        ((resQuestions.data ?? []) as any[]).map((item) => ({
-          id: item.id as string,
-          productId: item.product_id as string,
-          produtoNome: item.product?.nome || "Produto removido",
-          question: item.question as string,
-          createdAt: item.created_at as string,
-          respostas: ((item.answers ?? []) as any[])
-            .map((ans) => ({
-              id: ans.id as string,
-              answer: ans.answer as string,
-              createdAt: ans.created_at as string,
-            }))
-            .sort(
-              (a, b) =>
-                new Date(a.createdAt).getTime() -
-                new Date(b.createdAt).getTime(),
-            ),
-        })),
-      );
-    } catch (err) {
-      if (consulta !== consultaVoz.current) return;
-      console.error("[AdminUserDetail] Erro ao carregar voz do cliente:", err);
-      setVozErro("Não foi possível carregar o que este cliente escreveu.");
-    } finally {
-      if (consulta === consultaVoz.current) setVozCarregando(false);
-    }
-  }, [userId, isAdmin]);
+        setPerguntas(
+          ((resQuestions.data ?? []) as any[]).map((item) => ({
+            id: item.id as string,
+            productId: item.product_id as string,
+            produtoNome: item.product?.nome || "Produto removido",
+            question: item.question as string,
+            createdAt: item.created_at as string,
+            respostas: ((item.answers ?? []) as any[])
+              .map((ans) => ({
+                id: ans.id as string,
+                answer: ans.answer as string,
+                createdAt: ans.created_at as string,
+              }))
+              .sort(
+                (a, b) =>
+                  new Date(a.createdAt).getTime() -
+                  new Date(b.createdAt).getTime(),
+              ),
+          })),
+        );
+      } catch (err) {
+        if (consulta !== consultaVoz.current) return;
+        console.error(
+          "[AdminUserDetail] Erro ao carregar voz do cliente:",
+          err,
+        );
+        if (!silenciosa || !vozCarregadaRef.current) {
+          setVozErro("Não foi possível carregar o que este cliente escreveu.");
+        }
+      } finally {
+        if (consulta === consultaVoz.current) setVozCarregando(false);
+      }
+    },
+    [userId, isAdmin],
+  );
 
   useEffect(() => {
     const controle = consultaVoz;
+    vozCarregadaRef.current = false;
     carregarVoz();
     return () => {
       controle.current++;
@@ -256,14 +302,23 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
     text: string,
     field: "id" | "email" | "whatsapp",
   ) => {
+    const userIdDaCopia = userId;
     haptic.light();
     const label =
       field === "id" ? "ID" : field === "email" ? "E-mail" : "Telefone";
     if (await copiarParaClipboard(text)) {
+      if (!montadoRef.current || userIdDaCopia !== userIdAtualRef.current)
+        return;
+      limparCopiaTimer();
       setCopiedField(field);
       toast.success(`${label} copiado com sucesso!`);
-      setTimeout(() => setCopiedField(null), 2000);
+      copiaTimerRef.current = setTimeout(() => {
+        copiaTimerRef.current = null;
+        setCopiedField(null);
+      }, 2000);
     } else {
+      if (!montadoRef.current || userIdDaCopia !== userIdAtualRef.current)
+        return;
       toast.error("Não foi possível copiar. Copie manualmente.");
     }
   };
@@ -283,6 +338,11 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
       if (!isAdmin) return;
       const consulta = ++consultaFicha.current;
       if (!silenciosa) {
+        operacaoCarrinhoRef.current += 1;
+        remocaoEmAndamentoRef.current = false;
+        limpezaEmAndamentoRef.current = false;
+        setRemocaoEmAndamento(false);
+        setLimpezaEmAndamento(false);
         setLoading(true);
         setLoadFailed(false);
         setNaoEncontrado(false);
@@ -295,6 +355,7 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
         setCartItems([]);
         setCartItemToRemove(null);
         setIdsParaLimpar(null);
+        limparCopiaTimer();
         setCopiedField(null);
       }
       try {
@@ -333,9 +394,11 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
 
         // Handle Cart Items fetching products if needed
         if (payload.cart_items && payload.cart_items.length > 0) {
-          const productIds = payload.cart_items.map(
-            (item: any) => item.product_id,
-          );
+          const productIds = [
+            ...new Set<string>(
+              payload.cart_items.map((item: any) => item.product_id),
+            ),
+          ];
           const { data: products, error: prodError } = await aguardarComPrazo(
             Promise.resolve(
               supabase
@@ -422,7 +485,7 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
         if (consulta === consultaFicha.current) setLoading(false);
       }
     },
-    [userId, isAdmin],
+    [userId, isAdmin, limparCopiaTimer],
   );
 
   useEffect(() => {
@@ -433,8 +496,28 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
     };
   }, [fetchUserData]);
 
+  // Ficha aberta por horas: a cliente paga ou cancela em outro lugar e o selo,
+  // o resumo e o total ficavam velhos. Ao voltar ao app relê em silêncio, com
+  // a trava de 30 s do CRM. Não relê com remoção ou limpeza do carrinho no
+  // meio: a releitura trocaria a rodada e a resposta da remoção seria jogada
+  // fora. Resposta atrasada não grava por cima: `consultaFicha` (acima).
+  useRevalidarAoVoltar(
+    fichaCarregada && !isOffline,
+    () => Promise.all([fetchUserData(true), carregarVoz(true)]),
+    () =>
+      !cartItemToRemove &&
+      !idsParaLimpar &&
+      !remocaoEmAndamentoRef.current &&
+      !limpezaEmAndamentoRef.current,
+  );
+
   const handleRemoveCartItem = (productId: string, variantId?: string) => {
-    if (!fichaCarregada) return;
+    if (
+      !fichaCarregada ||
+      remocaoEmAndamentoRef.current ||
+      limpezaEmAndamentoRef.current
+    )
+      return;
     setCartItemToRemove({ productId, variantId });
   };
 
@@ -454,12 +537,16 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
     : "";
 
   const confirmRemoveCartItem = async () => {
+    if (remocaoEmAndamentoRef.current || limpezaEmAndamentoRef.current) return;
     if (!cartItemToRemove || !fichaCarregada || !idCarregado) return;
     const consulta = consultaFicha.current;
     if (isOffline) {
       toast.error("Operação negada: Você está offline.");
       return;
     }
+    const operacao = ++operacaoCarrinhoRef.current;
+    remocaoEmAndamentoRef.current = true;
+    setRemocaoEmAndamento(true);
     try {
       const { productId, variantId } = cartItemToRemove;
 
@@ -502,12 +589,12 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
         );
         // Relê mesmo na falha: no caso "já saiu", é isto que tira da tela a
         // linha fantasma. No caso da policy é uma ida à rede a mais, barata.
-        fetchUserData(true);
+        await fetchUserData(true);
         return;
       }
 
       toast.success("Item removido com sucesso!");
-      fetchUserData(true);
+      await fetchUserData(true);
     } catch (err) {
       if (consulta !== consultaFicha.current) return;
       console.error("Error removing cart item:", err);
@@ -515,17 +602,26 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
         // Sem resposta a exclusão PODE ter sido feita: a frase não diz que
         // falhou nem que deu certo, e a releitura mostra o carrinho real.
         toast.error(MENSAGEM_CARRINHO_SEM_RESPOSTA);
-        fetchUserData(true);
+        await fetchUserData(true);
       } else {
         toast.error("Erro ao remover item do carrinho");
       }
     } finally {
-      if (consulta === consultaFicha.current) setCartItemToRemove(null);
+      if (operacao === operacaoCarrinhoRef.current) {
+        remocaoEmAndamentoRef.current = false;
+        setRemocaoEmAndamento(false);
+        setCartItemToRemove(null);
+      }
     }
   };
 
   const handleClearUserCart = () => {
-    if (!fichaCarregada || limpezaEmAndamentoRef.current || !cartItems.length)
+    if (
+      !fichaCarregada ||
+      remocaoEmAndamentoRef.current ||
+      limpezaEmAndamentoRef.current ||
+      !cartItems.length
+    )
       return;
     const ids = cartItems.map((item) => item.id);
     if (ids.some((id) => typeof id !== "string" || !id)) {
@@ -539,18 +635,14 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
   };
 
   const confirmClearUserCart = async () => {
-    if (
-      !fichaCarregada ||
-      !idCarregado ||
-      !idsParaLimpar?.length ||
-      limpezaEmAndamentoRef.current
-    )
-      return;
+    if (remocaoEmAndamentoRef.current || limpezaEmAndamentoRef.current) return;
+    if (!fichaCarregada || !idCarregado || !idsParaLimpar?.length) return;
     const consulta = consultaFicha.current;
     if (isOffline) {
       toast.error("Operação negada: Você está offline.");
       return;
     }
+    const operacao = ++operacaoCarrinhoRef.current;
     limpezaEmAndamentoRef.current = true;
     setLimpezaEmAndamento(true);
     try {
@@ -599,9 +691,11 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
         toast.error("Erro ao limpar carrinho");
       }
     } finally {
-      limpezaEmAndamentoRef.current = false;
-      setLimpezaEmAndamento(false);
-      setIdsParaLimpar(null);
+      if (operacao === operacaoCarrinhoRef.current) {
+        limpezaEmAndamentoRef.current = false;
+        setLimpezaEmAndamento(false);
+        setIdsParaLimpar(null);
+      }
     }
   };
 
@@ -707,7 +801,12 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
   */
   const resumo = calcularResumoFicha(orders, balcao, idsPagosDaConta);
   const vendasSemConta = resumo.balcao.pedidos;
-  const { pedidosDescartados } = resumo;
+  const { pedidosDescartados, pagosDepoisDeVencer } = resumo;
+  // Os pagos fora do fluxo (cancelado e pago depois: PIX vencido ou pedido
+  // cancelado) têm a linha própria e saem de "fora da conta". O resto
+  // fica lá, mesmo com dinheiro: cancelado ou devolvido já 'pago' ou
+  // 'recebido_na_entrega' continua contando como "fora da conta".
+  const foraDaConta = pedidosDescartados - pagosDepoisDeVencer;
   // Número sem DDD+telefone (menos de 10 dígitos) não abre conversa: o botão
   // "Contato Direto" fica desabilitado em vez de abrir um link quebrado.
   const linkWhatsapp = linkWhatsappDoCliente(profile?.whatsapp);
@@ -824,7 +923,7 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
           <button
             type="button"
             onClick={onBack}
-            className="mt-4 min-h-11 rounded-lg border border-admin-border bg-white/5 px-4 text-sm font-semibold text-white hover:border-amber-500/30"
+            className="mt-4 min-h-11 rounded-lg border border-solid border-admin-border bg-white/5 px-4 text-sm font-semibold text-white hover:border-amber-500/30"
           >
             Voltar
           </button>
@@ -836,7 +935,7 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
           </p>
           <button
             onClick={() => fetchUserData()}
-            className="mt-4 min-h-11 rounded-lg border border-admin-border bg-white/5 px-4 text-[11px] font-black uppercase tracking-widest text-white hover:border-amber-500/30"
+            className="mt-4 min-h-11 rounded-lg border border-solid border-admin-border bg-white/5 px-4 text-[11px] font-black uppercase tracking-widest text-white hover:border-amber-500/30"
           >
             Tentar novamente
           </button>
@@ -1023,7 +1122,7 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
                   <span className="break-words text-sm font-bold tracking-tight text-white sm:text-base">
                     {resumo.totalDePedidos}
                   </span>
-                  {pedidosDescartados > 0 && (
+                  {foraDaConta > 0 && (
                     <span className="mt-0.5 text-[11px] font-bold uppercase tracking-wider text-zinc-400">
                       {/* "fora da conta" e nao "cancelado": `pedidosDescartados`
                           conta cancelado E devolvido, entao dizer "cancelado"
@@ -1031,7 +1130,23 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
                           nenhum `returned` no banco, mas o rotulo mentiria no
                           primeiro que houver — e e' exatamente a familia de
                           defeito que esta auditoria cataloga. */}
-                      {pedidosDescartados} fora da conta
+                      {foraDaConta} fora da conta
+                    </span>
+                  )}
+                  {pagosDepoisDeVencer > 0 && (
+                    <span
+                      className="mt-0.5 text-[11px] font-bold text-red-400"
+                      data-testid="ficha-pagos-depois-de-vencer"
+                    >
+                      {/* Pago fora do fluxo: o pedido foi cancelado (PIX
+                          vencido ou cancelado antes de pagar) e não conta, mas
+                          o dinheiro ENTROU. Sem esta linha, ele sumia em "fora
+                          da conta" e a lojista respondia à cliente que não
+                          recebeu. */}
+                      {pagosDepoisDeVencer === 1
+                        ? "1 pedido pago fora do fluxo"
+                        : `${pagosDepoisDeVencer} pedidos pagos fora do fluxo`}{" "}
+                      — veja em Pedidos
                     </span>
                   )}
                 </div>
@@ -1263,11 +1378,24 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
                                     {...papel("cell")}
                                     className="col-start-2 row-start-2 p-0 text-right sm:p-2 sm:py-4 sm:text-left"
                                   >
-                                    <div className="origin-right scale-90 sm:origin-left">
+                                    <div className="flex origin-right scale-90 flex-col items-end gap-1 sm:origin-left sm:items-start">
                                       {getStatusBadge(
                                         order.status,
                                         order.retiradaNaLoja,
                                       )}
+                                      {/* O andamento sozinho não diz se o
+                                          dinheiro entrou: o MESMO selo de
+                                          pagamento da tela de Pedidos ("Pago
+                                          fora do fluxo", "Aguardando pgto.",
+                                          "Estornado"...). */}
+                                      <PaymentStatusBadge
+                                        paymentStatus={order.paymentStatus}
+                                        orderStatus={order.status}
+                                        canal={order.canal}
+                                        retiradaNaLoja={order.retiradaNaLoja}
+                                        tamanho="cartao"
+                                        compact
+                                      />
                                     </div>
                                   </TableCell>
                                   <TableCell
@@ -1327,9 +1455,9 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
                               disabled={
                                 isOffline ||
                                 !fichaCarregada ||
-                                limpezaEmAndamento
+                                operacaoCarrinhoEmAndamento
                               }
-                              className="min-h-11 rounded-lg border border-red-500/20 bg-red-500/10 px-2.5 text-[11px] font-black uppercase tracking-widest text-red-500 shadow-sm transition-all hover:bg-red-500/20 disabled:pointer-events-none disabled:opacity-40"
+                              className="min-h-11 rounded-lg border border-solid border-red-500/20 bg-red-500/10 px-2.5 text-[11px] font-black uppercase tracking-widest text-red-300 shadow-sm transition-all hover:bg-red-500/20 disabled:pointer-events-none disabled:opacity-40"
                             >
                               Limpar Carrinho
                             </Button>
@@ -1418,7 +1546,10 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
                                 } = linha;
                                 return (
                                   <tr
-                                    key={idx}
+                                    key={
+                                      item.id ||
+                                      `${item.product.id}-${chaveDaLinha(item) || idx}`
+                                    }
                                     {...papel("row")}
                                     className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 border-t border-zinc-800/30 px-4 py-3 transition-colors first:border-t-0 hover:bg-zinc-800/40 sm:table-row sm:border-t-0 sm:p-0"
                                   >
@@ -1464,7 +1595,7 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
                                             <>
                                               <span
                                                 title={`Código da variação: ${chaveDaLinha(item)}`}
-                                                className="mt-0.5 w-fit rounded border border-red-500/20 bg-red-500/10 px-1 py-0.5 text-[11px] font-black uppercase tracking-widest text-red-500"
+                                                className="mt-0.5 w-fit rounded border border-red-500/20 bg-red-500/10 px-1 py-0.5 text-[11px] font-black uppercase tracking-widest text-red-300"
                                               >
                                                 Esta variação não existe mais
                                               </span>
@@ -1528,7 +1659,11 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
                                             chaveDaLinha(item) || undefined,
                                           )
                                         }
-                                        disabled={isOffline || !fichaCarregada}
+                                        disabled={
+                                          isOffline ||
+                                          !fichaCarregada ||
+                                          operacaoCarrinhoEmAndamento
+                                        }
                                         className="size-11 rounded-lg text-zinc-500 hover:bg-red-500/10 hover:text-red-500 disabled:pointer-events-none disabled:opacity-40"
                                         title="Remover do Carrinho"
                                       >
@@ -1676,7 +1811,7 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
                       erro={vozErro}
                       avaliacoes={avaliacoes}
                       perguntas={perguntas}
-                      onTentarDeNovo={carregarVoz}
+                      onTentarDeNovo={() => carregarVoz()}
                     />
                   </div>
                 </TabsContent>
@@ -1782,7 +1917,10 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
       {/* Diálogo de Confirmação de Remoção de Item do Carrinho */}
       <AlertDialog
         open={fichaCarregada && cartItemToRemove !== null}
-        onOpenChange={(open) => !open && setCartItemToRemove(null)}
+        onOpenChange={(open) => {
+          if (!open && !remocaoEmAndamentoRef.current)
+            setCartItemToRemove(null);
+        }}
       >
         <AlertDialogContent className="max-w-md rounded-3xl border border-admin-border bg-zinc-950">
           <AlertDialogHeader>
@@ -1799,15 +1937,23 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter className="mt-4 gap-2">
-            <AlertDialogCancel className="rounded-xl border border-0 border-admin-border bg-white/5 px-4 py-2 text-xs font-bold text-zinc-400 hover:bg-white/10 hover:text-white">
+            <AlertDialogCancel
+              disabled={remocaoEmAndamento}
+              className="rounded-xl border border-0 border-admin-border bg-white/5 px-4 py-2 text-xs font-bold text-zinc-400 hover:bg-white/10 hover:text-white"
+            >
               Cancelar
             </AlertDialogCancel>
             <AlertDialogAction
-              onClick={confirmRemoveCartItem}
-              disabled={isOffline || !fichaCarregada}
+              onClick={(event) => {
+                event.preventDefault();
+                void confirmRemoveCartItem();
+              }}
+              disabled={
+                isOffline || !fichaCarregada || operacaoCarrinhoEmAndamento
+              }
               className="min-h-11 rounded-xl border-0 bg-red-600 px-4 py-2 text-xs font-bold text-white hover:bg-red-700"
             >
-              Remover Item
+              {remocaoEmAndamento ? "Removendo…" : "Remover Item"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -1843,7 +1989,9 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
                 event.preventDefault();
                 void confirmClearUserCart();
               }}
-              disabled={isOffline || !fichaCarregada || limpezaEmAndamento}
+              disabled={
+                isOffline || !fichaCarregada || operacaoCarrinhoEmAndamento
+              }
               className="min-h-11 rounded-xl border-0 bg-red-600 px-4 py-2 text-xs font-bold text-white hover:bg-red-700"
             >
               {limpezaEmAndamento ? "Limpando…" : "Limpar Carrinho"}

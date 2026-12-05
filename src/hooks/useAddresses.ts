@@ -6,6 +6,7 @@ import {
 } from "@/lib/lista-vazia-da-conta";
 import { ehConexaoCaiuSemResposta } from "@/lib/prazo-da-requisicao";
 import { criarReligadorDaFila } from "@/lib/religar-fila-offline";
+import { sessaoAindaEhDoDono } from "@/lib/sessao-ainda-e-do-dono";
 import { supabase } from "@/lib/supabase";
 import { ufBrasileiraValida } from "@/lib/uf-brasileira";
 import type { Address } from "@/types";
@@ -567,10 +568,22 @@ export function useAddresses() {
           ["neighborhood", original.neighborhood],
           ["city", original.city],
           ["state", original.state],
+          ["recipient_name", original.recipient_name],
         ] as const;
         for (const [campo, valor] of filtros) {
           if (valor == null) consulta.is(campo, null);
           else consulta.eq(campo, valor);
+        }
+        const opcionais = [
+          ["complement", updates.complement, original.complement],
+          ["reference", updates.reference, original.reference],
+        ] as const;
+        for (const [campo, atualizado, valor] of opcionais) {
+          if (atualizado === undefined) continue;
+          // O formulário lê null e "" como vazio e grava a limpeza como "".
+          // Os dois precisam casar na mesma gravação, sem releitura prévia.
+          if (valor) consulta.eq(campo, valor);
+          else consulta.or(`${campo}.is.null,${campo}.eq.`);
         }
       }
       // Zero linhas com os valores de abertura não é sucesso nem falha de rede.
@@ -607,7 +620,7 @@ export function useAddresses() {
       }
 
       // Edição que manda `is_default: false`: o formulário só envia a marca
-      // se a cliente mexeu nela (endereço novo sempre envia). Se sobrar outro
+      // se a escolha final mudou (endereço novo sempre envia). Se sobrar outro
       // endereço e a conta ficar sem principal, o mais recente assume --
       // mas QUEM ESTÁ SEM PRINCIPAL se decide pela lista do SERVIDOR, não pela
       // do aparelho: outro aparelho pode ter marcado outro principal (promover
@@ -678,7 +691,7 @@ export function useAddresses() {
         );
       } else if (prev.dono === idDaConta) {
         // Edição que NÃO fala de principal (o formulário só manda `is_default`
-        // quando a cliente mexeu nele): a linha devolvida traz a marca que o
+        // quando a escolha final mudou): a linha devolvida traz a marca que o
         // servidor tem AGORA. Se ela difere da que este aparelho achava, outro
         // aparelho mudou o principal desde a última leitura e a lista daqui
         // ficaria sem principal (ou com dois) -- relê depois de publicar.
@@ -738,19 +751,23 @@ export function useAddresses() {
     if (!user) return false;
     const idDaConta = user.id;
     try {
-      const { error } = await comPrazo(
+      const { data, error } = await comPrazo(
         Promise.resolve(
           supabase
             .from("user_addresses")
             .delete()
             .eq("id", id)
-            .eq("user_id", user.id),
+            .eq("user_id", user.id)
+            .select("id"),
         ),
         PRAZO_DAS_CHAMADAS_DE_ENDERECO_MS,
         undefined,
         (resposta) => {
-          // DELETE sem select devolve data nulo mesmo quando foi confirmado.
-          if (!resposta.error && usuarioAtualRef.current === idDaConta) {
+          if (
+            !resposta.error &&
+            resposta.data?.some((linha) => linha.id === id) &&
+            usuarioAtualRef.current === idDaConta
+          ) {
             void fetchAddresses({
               aoLer: (lista) => {
                 if (
@@ -776,17 +793,42 @@ export function useAddresses() {
       if (error) throw error;
       // Resposta da conta anterior não grava nada, nem avisa sucesso.
       if (usuarioAtualRef.current !== idDaConta) return false;
+      const apagou = data?.some((linha) => linha.id === id);
+      if (!apagou) {
+        if (data?.length !== 0) {
+          toast.error("Erro ao remover endereço");
+          return false;
+        }
+        const sessaoDaDona = await comPrazo(
+          sessaoAindaEhDoDono(idDaConta),
+          PRAZO_DAS_CHAMADAS_DE_ENDERECO_MS,
+        ).catch(() => false);
+        if (usuarioAtualRef.current !== idDaConta) return false;
+        if (!sessaoDaDona) {
+          toast.error(
+            "Não foi possível remover o endereço. Entre de novo e tente.",
+          );
+          return false;
+        }
+      }
 
       // Sobrou endereço e a conta ficou sem principal: o mais recente assume.
       // Quem decide é a lista do SERVIDOR, não a do aparelho: outro aparelho
       // pode ter marcado outro principal (a promoção da lista velha tiraria a
       // marca dele) ou ter feito deste o principal sem este aparelho saber
-      // (ninguém seria promovido). Se a releitura falhar, vale a lista
-      // guardada, como antes: o que a cliente fez não se desfaz.
+      // (ninguém seria promovido). Se a releitura falhar, só removemos da
+      // lista local o que já foi excluído e pedimos uma nova atualização.
       const listaFresca = await lerEnderecosDoServidor(idDaConta).catch(
         () => null,
       );
       if (usuarioAtualRef.current !== idDaConta) return false;
+      // Sem confirmação do DELETE, só a lista fresca prova que o item saiu.
+      if (!apagou && (!listaFresca || listaFresca.some((a) => a.id === id))) {
+        toast.error(
+          "Não foi possível confirmar a remoção do endereço. Tente de novo.",
+        );
+        return false;
+      }
       let promovidoId: string | null = null;
       let promocaoSemResposta = false;
       if (listaFresca) {
@@ -798,26 +840,6 @@ export function useAddresses() {
           },
         );
         if (usuarioAtualRef.current !== idDaConta) return false;
-      } else {
-        const antes = estadoRef.current;
-        const restantes =
-          antes.dono === idDaConta
-            ? antes.itens.filter((a) => a.id !== id)
-            : [];
-        const apagouPrincipal =
-          antes.dono === idDaConta &&
-          antes.itens.some((a) => a.id === id && a.is_default);
-        if (apagouPrincipal && restantes.length > 0) {
-          const proximo = restantes[0];
-          if (
-            await promoverNoBanco(idDaConta, proximo.id, () => {
-              promocaoSemResposta = true;
-            })
-          ) {
-            promovidoId = proximo.id;
-          }
-          if (usuarioAtualRef.current !== idDaConta) return false;
-        }
       }
 
       const prev = estadoRef.current;
@@ -831,14 +853,10 @@ export function useAddresses() {
       } else if (prev.dono === idDaConta) {
         gravarLista(
           idDaConta,
-          prev.itens
-            .filter((a) => a.id !== id)
-            .map((a) =>
-              a.id === promovidoId ? { ...a, is_default: true } : a,
-            ),
+          prev.itens.filter((a) => a.id !== id),
         );
       }
-      if (promocaoSemResposta) void fetchAddresses();
+      if (!listaFresca || promocaoSemResposta) void fetchAddresses();
       toast.success("Endereço removido");
       return true;
     } catch (error) {

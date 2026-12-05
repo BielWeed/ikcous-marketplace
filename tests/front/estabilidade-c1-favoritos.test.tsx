@@ -42,7 +42,9 @@ vi.mock("@/lib/supabase", () => ({
       }),
       upsert: mundo.upsert,
       delete: () => ({
-        eq: (_: string, uid: string) => ({ eq: () => mundo.remover(uid) }),
+        eq: (_: string, uid: string) => ({
+          eq: () => ({ select: () => mundo.remover(uid) }),
+        }),
       }),
     }),
   },
@@ -99,8 +101,8 @@ beforeEach(() => {
     return { error: null };
   });
   mundo.remover.mockImplementation(async (uid: string) => {
-    mundo.linhas.delete(uid);
-    return { error: null };
+    const apagou = mundo.linhas.delete(uid);
+    return { data: apagou ? [{ product_id: "p1" }] : [], error: null };
   });
   hospedeiro = document.createElement("div");
   document.body.appendChild(hospedeiro);
@@ -150,7 +152,7 @@ it("espera o UPSERT em voo antes de apagar: o último toque vence no banco e na 
   expect(atual().isFavorite("p1")).toBe(true);
   expect(mundo.upsert).toHaveBeenCalledTimes(1);
   await act(async () => atual().toggleFavorite(produto));
-  expect(atual().isFavorite("p1")).toBe(false);
+  expect(atual().isFavorite("p1")).toBe(true);
   expect(mundo.remover).not.toHaveBeenCalled();
   await act(async () => concluir());
   expect(mundo.remover).toHaveBeenCalledTimes(1);

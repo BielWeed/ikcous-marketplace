@@ -16,17 +16,24 @@
 // Mesmo padrão de mock de admin-orders-payment-filter.test.tsx:
 // `@/lib/supabase` mocado porque AdminOrdersView.tsx importa `supabase` no
 // topo (fetch de pedido avulso por deep link); `useOrders` mocado porque a
-// RPC paginada, o canal realtime e o `useAnalytics` não são o que esta
-// tarefa muda.
+// RPC paginada e o canal realtime não são o que esta tarefa muda; as
+// contagens do topo (`useNumerosDosPedidos`) respondem pelo dublê de
+// `apoio/contagens-do-topo.ts`.
 import type { Order, OrderStatus, PaymentStatus } from "@/types";
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import {
+  construtorDeContagens,
+  contagensDoTopo,
+  zerarContagensDoTopo,
+} from "./apoio/contagens-do-topo";
+
 vi.mock("@/lib/supabase", () => ({
   supabase: {
     rpc: vi.fn(),
-    from: vi.fn(),
+    from: vi.fn(() => construtorDeContagens()),
     functions: { invoke: vi.fn() },
     channel: vi.fn(),
     removeChannel: vi.fn(),
@@ -77,21 +84,6 @@ vi.mock("@/hooks/useOrders", () => ({
     carregandoPedidosCancelados: false,
     fetchPedidosCancelados: fetchPedidosCanceladosMock,
     pedidosCanceladosIncompleto: mockPedidosCanceladosIncompleto,
-  }),
-}));
-
-// `let`, não `const`: o Item 1 da revisão de 27/08/2026 precisa de um
-// `paidOnCancelled` configurável para testar o banner âmbar (linha ~1025 de
-// AdminOrdersView.tsx) — mesmo padrão de
-// admin-orders-total-concluido-e-aviso-pago-cancelado.test.tsx. `null` por
-// padrão preserva o comportamento de todos os testes já existentes neste
-// arquivo, que nunca configuram isto.
-let mockAnalyticsStats: { paidOnCancelled?: number } | null = null;
-
-vi.mock("@/hooks/useAnalytics", () => ({
-  useAnalytics: () => ({
-    stats: mockAnalyticsStats,
-    fetchExecutiveSummary: vi.fn(),
   }),
 }));
 
@@ -1081,17 +1073,17 @@ describe("Item 1 (27/08/2026): o banner de dinheiro em pedido cancelado não pod
     mockTotalOrders = 0;
     mockPedidosCancelados = [];
     mockPedidosCanceladosIncompleto = false;
-    mockAnalyticsStats = null;
+    zerarContagensDoTopo();
     confirmarRetornoDoProdutoMock.mockClear();
     fetchPedidosCanceladosMock.mockClear();
   });
 
   it("pedido cancelled + pago + cancelledAfterShipping=true + returnedToSellerAt=NULL: a tela não traz nenhuma instrução de estornar agora", async () => {
-    // A contagem da RPC (`paidOnCancelled`) e a lista de
+    // A contagem de pago-e-cancelado (cabeçalho) e a lista de
     // `pedidosCancelados` são consultas DIFERENTES no app real, mas contam
     // o MESMO pedido — é assim que o banner e os dois cards aparecem juntos
     // na tela de verdade para este caso.
-    mockAnalyticsStats = { paidOnCancelled: 1 };
+    contagensDoTopo.pagoECancelado = 1;
     mockPedidosCancelados = [
       pedidoFake({
         id: "ped-em-transito",
@@ -1104,8 +1096,9 @@ describe("Item 1 (27/08/2026): o banner de dinheiro em pedido cancelado não pod
     mockTotalOrders = 1;
 
     const { AdminOrdersView } = await import("@/views/admin/AdminOrdersView");
+    // `active`: as contagens do topo só são lidas com a tela ativa.
     await act(async () => {
-      raiz.render(<AdminOrdersView onNavigate={vi.fn()} active={false} />);
+      raiz.render(<AdminOrdersView onNavigate={vi.fn()} active={true} />);
     });
     await expandirAlertas(hospedeiro);
 

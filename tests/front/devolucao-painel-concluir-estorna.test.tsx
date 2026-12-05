@@ -303,6 +303,56 @@ describe("AdminDevolucoesView — concluir e devolver o dinheiro", () => {
     expect(texto).not.toContain("emitido");
   });
 
+  it("pedido pago na entrega pede a origem antes de concluir e não aciona o Mercado Pago", async () => {
+    respostas.set("devolucao_detalhe", {
+      ...DETALHE,
+      pedido: {
+        ...DETALHE.pedido,
+        payment_method: "pix",
+        payment_status: "recebido_na_entrega",
+      },
+    });
+    respostas.set("admin_devolucao_concluir_com_origem", {
+      id: "d-1",
+      status: "concluida",
+      resolucao: "reembolso",
+      valor_reembolso: 219.8,
+      refund_id: null,
+      reembolso_manual: true,
+      reestocados: 2,
+    });
+    await abrirEConcluirComoNova();
+    const folha = Array.from(document.querySelectorAll('[role="dialog"]')).find(
+      (el) =>
+        el.querySelector("h2")?.textContent ===
+        "Como você devolveu o dinheiro?",
+    );
+    expect(folha).toBeDefined();
+    expect(
+      rpc.mock.calls.filter(([nome]) =>
+        nome.startsWith("admin_devolucao_concluir"),
+      ),
+    ).toEqual([]);
+    await clicar(
+      Array.from(folha?.querySelectorAll("button") ?? []).find(
+        (b) => b.textContent?.trim() === "Estorno na maquininha",
+      ),
+    );
+    expect(rpc).toHaveBeenCalledWith("admin_devolucao_concluir_com_origem", {
+      p_id: "d-1",
+      p_resolucao: "reembolso",
+      p_itens: [{ item_id: "di-1", condicao: "nova", reestocar: true }],
+      p_valor_reembolso: 219.8,
+      p_observacao: null,
+      p_origem_saida: "maquininha",
+    });
+    expect(invoke).not.toHaveBeenCalled();
+    expect(toast.warning).not.toHaveBeenCalledWith(
+      expect.stringContaining("combine com o cliente"),
+      expect.anything(),
+    );
+  });
+
   it("refund_id na resposta: chama estornar-pagamento com o refund_id, depois da RPC", async () => {
     await abrirEConcluirComoNova();
 

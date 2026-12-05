@@ -1,3 +1,4 @@
+import { CHAVE_DO_PAINEL } from "@/components/admin/chaveDoPainel";
 import { Switch } from "@/components/ui/switch";
 import { imagemRedimensionada, usarImagemOriginal } from "@/lib/imageUrl";
 import {
@@ -223,11 +224,16 @@ export function CartaoDaVitrine({
             onCheckedChange={() => aoAlternarAtiva(secao.id)}
             aria-label={`Exibir na loja: ${titulo}`}
             disabled={travado}
+            // A chave do painel inteiro (chave-do-painel.css): trilho 44×26
+            // verde quando ligada, cinza quando desligada, bolinha branca com
+            // sombra, nos três temas. Antes o trilho ligado era `bg-foreground`
+            // (branco no Escuro) com a bolinha branca do Switch base: ligada,
+            // a bolinha sumia (1,04:1).
             // Tablet (768 px+): 1 px fora dos 26 px do desenho o toque caía no
-            // "Editar vitrine" que fica atrás. A área invisível sobe e desce
-            // 8 px (26+16 = 42) e NÃO se alarga: o resto do cartão segue
-            // clicável para editar. O celular não muda.
-            className="pointer-events-auto h-[26px] w-11 data-[state=checked]:bg-foreground data-[state=unchecked]:bg-zinc-700 md:relative md:after:absolute md:after:-inset-y-2 md:after:inset-x-0 md:after:content-[''] [&>span]:ml-0.5 [&>span]:size-5 [&>span]:data-[state=checked]:translate-x-[18px]"
+            // "Editar vitrine" que fica atrás. A área de toque da chave é
+            // 44×44 (26 do trilho + 9 em cima e embaixo) e NÃO se alarga além
+            // dos 44 do trilho: o resto do cartão segue clicável para editar.
+            className={cn(CHAVE_DO_PAINEL, "pointer-events-auto")}
           />
         </div>
 
@@ -314,7 +320,7 @@ export function CartaoDaVitrine({
               aria-disabled={travado || indice === 0}
               aria-label={`Subir vitrine ${titulo}`}
               title="Subir"
-              className="flex size-11 items-center justify-center rounded-[10px] border border-admin-border bg-white/5 text-zinc-300 transition-colors hover:bg-white/10 hover:text-white aria-disabled:opacity-25"
+              className="flex size-11 items-center justify-center rounded-[10px] border border-solid border-admin-border bg-white/5 text-zinc-300 transition-colors hover:bg-white/10 hover:text-white aria-disabled:opacity-25"
             >
               <ArrowUp className="size-3.5" />
             </button>
@@ -330,13 +336,13 @@ export function CartaoDaVitrine({
               aria-disabled={travado || indice === total - 1}
               aria-label={`Descer vitrine ${titulo}`}
               title="Descer"
-              className="flex size-11 items-center justify-center rounded-[10px] border border-admin-border bg-white/5 text-zinc-300 transition-colors hover:bg-white/10 hover:text-white aria-disabled:opacity-25"
+              className="flex size-11 items-center justify-center rounded-[10px] border border-solid border-admin-border bg-white/5 text-zinc-300 transition-colors hover:bg-white/10 hover:text-white aria-disabled:opacity-25"
             >
               <ArrowDown className="size-3.5" />
             </button>
           </div>
         </div>
-        <div className="relative -mb-1.5 ml-7 mt-1.5 flex flex-wrap items-center gap-1 text-xs font-semibold text-zinc-300 xl:col-span-2 xl:row-start-4">
+        <div className="pointer-events-none relative -mb-1.5 ml-7 mt-1.5 flex flex-wrap items-center gap-1 text-xs font-semibold text-zinc-300 xl:col-span-2 xl:row-start-4">
           Layout
           {OPCOES_DE_LAYOUT.map(({ layout, nome, icone }) => {
             const marcado = normalizarLayoutDeOfertas(secao.layout) === layout;
@@ -348,7 +354,7 @@ export function CartaoDaVitrine({
                 aria-pressed={marcado}
                 disabled={travado}
                 onClick={() => aoAlterarLayout(secao.id, layout)}
-                className="h-11 disabled:opacity-50"
+                className="pointer-events-auto h-11 disabled:opacity-50"
               >
                 <span
                   className={cn(

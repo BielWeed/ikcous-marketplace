@@ -19,13 +19,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const dobles = vi.hoisted(() => ({
   assumir: vi.fn(async (_opcoes: unknown) => false),
+  podePedir: vi.fn(() => true),
+  pedir: vi.fn(() => true),
+  verificarRede: vi.fn(async () => true),
   recarregarSeSeguro: vi.fn((acao: () => void) => acao()),
   gravaMotivo: vi.fn(),
 }));
 
 vi.mock("@/lib/recuperacao-chunk", () => ({
   assumirServiceWorkerNovoERecarregar: dobles.assumir,
-  pedirRecargaSubordinada: () => true,
+  podePedirRecargaSubordinada: dobles.podePedir,
+  pedirRecargaSubordinada: dobles.pedir,
+  verificarRedeDeVerdade: dobles.verificarRede,
 }));
 vi.mock("@/lib/atualizacao/veto-de-recarga", () => ({
   momentoSeguroAgora: () => true,
@@ -50,6 +55,12 @@ function registro(unregister: () => Promise<boolean>) {
 
 beforeEach(() => {
   dobles.assumir.mockClear();
+  dobles.podePedir.mockReset();
+  dobles.podePedir.mockReturnValue(true);
+  dobles.pedir.mockReset();
+  dobles.pedir.mockReturnValue(true);
+  dobles.verificarRede.mockReset();
+  dobles.verificarRede.mockResolvedValue(true);
   dobles.recarregarSeSeguro.mockClear();
   dobles.gravaMotivo.mockClear();
   reload.mockClear();
@@ -103,12 +114,26 @@ describe("recuperarPulsoPerdido — desregistro que falha não derruba a recuper
     expect(reload).toHaveBeenCalledTimes(1);
   });
 
-  it("o worker novo assumiu: nenhum desregistro e nenhum reload por conta do sentinela", async () => {
+  it("o worker novo assumiu: nenhum desregistro, nenhuma sonda de rede e nenhum reload por conta do sentinela", async () => {
     dobles.assumir.mockResolvedValueOnce(true);
     const intacto = registro(() => Promise.resolve(true));
 
     await recuperarPulsoPerdido([intacto]);
 
+    expect(dobles.verificarRede).not.toHaveBeenCalled();
+    expect(intacto.unregister).not.toHaveBeenCalled();
+    expect(dobles.recarregarSeSeguro).not.toHaveBeenCalled();
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it("sem rede verificada: NÃO desregistra o SW offline, NÃO recarrega e NÃO consome tentativa compartilhada", async () => {
+    dobles.verificarRede.mockResolvedValueOnce(false);
+    const intacto = registro(() => Promise.resolve(true));
+
+    await recuperarPulsoPerdido([intacto]);
+
+    expect(dobles.verificarRede).toHaveBeenCalledTimes(1);
+    expect(dobles.pedir).not.toHaveBeenCalled();
     expect(intacto.unregister).not.toHaveBeenCalled();
     expect(dobles.recarregarSeSeguro).not.toHaveBeenCalled();
     expect(reload).not.toHaveBeenCalled();

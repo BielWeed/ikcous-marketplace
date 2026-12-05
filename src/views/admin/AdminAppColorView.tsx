@@ -21,7 +21,7 @@ import {
   RotateCcw,
   Save,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 interface AdminAppColorViewProps {
   onNavigate: (view: View) => void;
@@ -333,7 +333,7 @@ function EscolhaDaCor({
           </Button>
           <Button
             variant="outline"
-            className={`${ACAO} w-full border-admin-border-strong bg-admin-bg text-zinc-50 xl:col-span-2`}
+            className={`${ACAO} w-full border-solid border-admin-border-strong bg-admin-bg text-zinc-50 xl:col-span-2`}
             disabled={editor.busy || !editor.active}
             onClick={() => editor.resolveConflict(false)}
           >
@@ -367,7 +367,7 @@ function EscolhaDaCor({
           {editor.dirty && (
             <Button
               variant="outline"
-              className={`${ACAO} w-full border-admin-border-strong bg-admin-bg text-zinc-50 xl:col-span-2`}
+              className={`${ACAO} w-full border-solid border-admin-border-strong bg-admin-bg text-zinc-50 xl:col-span-2`}
               disabled={editor.locked}
               onClick={editor.discard}
             >
@@ -387,9 +387,18 @@ export function AdminAppColorView({
   const editor = useStoreIdentityEditor(active);
   const offline = useOnlineStatus();
   const [ajuda, setAjuda] = useState(false);
+  const onSetDirtyRef = useRef(onSetDirty);
+  useLayoutEffect(() => {
+    onSetDirtyRef.current = onSetDirty;
+  }, [onSetDirty]);
   useEffect(() => {
-    onSetDirty?.(editor.dirty);
-  }, [editor.dirty, onSetDirty]);
+    if (active === false) {
+      onSetDirtyRef.current?.(false);
+      return;
+    }
+    onSetDirtyRef.current?.(editor.dirty);
+  }, [active, editor.dirty]);
+  useEffect(() => () => onSetDirtyRef.current?.(false), []);
   return (
     <div className="pb-admin mx-auto max-w-lg space-y-3 px-4 pt-4 text-zinc-50 xl:grid xl:max-w-5xl xl:grid-cols-2 xl:items-start xl:gap-5 xl:space-y-0 2xl:max-w-7xl">
       <header className="xl:col-span-2">

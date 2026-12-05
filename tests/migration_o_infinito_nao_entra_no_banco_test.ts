@@ -146,14 +146,184 @@ const SUCESSORAS = [
     consulta:
       "216a-conferir-o-caixa-de-ontem-aberto-nao-some-do-saldo-aplicado",
   },
+  // 20261661000000: a loja que saiu pausa o pedido novo (sucessora do motivo da 20261600000000).
+  {
+    versao: "20261661000000",
+    consulta: "217a-conferir-a-loja-que-saiu-pausa-o-pedido-novo-aplicado",
+  },
+  // 20261662000000: o lucro do ranking so desconta o reembolso que saiu, e o frete de ida so quando foi devolvido (get_admin_analytics_v2).
+  {
+    versao: "20261662000000",
+    consulta:
+      "218a-conferir-o-frete-de-ida-so-sai-do-lucro-quando-foi-devolvido-aplicado",
+  },
   // 20261663000000: a despesa nao entra no caixa fechado (fin_lancamento_salvar e fin_lancamento_baixar).
   {
     versao: "20261663000000",
     consulta: "219a-conferir-a-despesa-nao-entra-no-caixa-fechado-aplicado",
   },
-  // 20261666000000: a cliente sem conta pede desistência.
   {
-    versao: "20261666000000",
+    versao: "20261665000000",
+    consulta:
+      "221a-conferir-o-codigo-do-pedido-vale-nos-dois-celulares-aplicado",
+  },
+  {
+    versao: "20261670000000",
+    consulta: "223a-conferir-a-resposta-nao-apaga-a-mais-nova-aplicado",
+  },
+  {
+    versao: "20261672000000",
+    consulta: "225a-conferir-o-comprovante-nao-gasta-a-cota-do-codigo-aplicado",
+  },
+  {
+    versao: "20261673000000",
+    consulta:
+      "226a-conferir-cada-pedido-tem-um-codigo-por-dia-garantido-aplicado",
+  },
+  // 20261674000000: a devolução nova confere a lista vista.
+  {
+    versao: "20261674000000",
+    consulta: "227a-conferir-a-devolucao-confere-o-que-a-pessoa-viu-aplicado",
+  },
+  // 20261675000000: a devolução por fora guarda a origem.
+  {
+    versao: "20261675000000",
+    consulta: "228a-conferir-a-devolucao-por-fora-guarda-a-origem-aplicado",
+  },
+  {
+    versao: "20261676000000",
+    consulta: "229a-conferir-o-prazo-de-troca-vale-o-da-compra-aplicado",
+  },
+  {
+    versao: "20261677000000",
+    consulta: "230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado",
+  },
+  {
+    versao: "20261678000000",
+    consulta: "231a-conferir-o-lucro-desconta-as-saidas-distintas-aplicado",
+  },
+  {
+    versao: "20261679000000",
+    consulta: "232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado",
+  },
+  {
+    versao: "20261680000000",
+    consulta:
+      "233a-conferir-o-pedido-de-visitante-tem-dois-codigos-por-dia-aplicado",
+  },
+  {
+    versao: "20261681000000",
+    consulta: "234a-conferir-visitante-sem-confirmacao-vence-aplicado",
+  },
+  {
+    versao: "20261682000000",
+    consulta: "235a-conferir-so-avalia-quem-recebeu-aplicado",
+  },
+  {
+    versao: "20261683000000",
+    consulta: "236a-conferir-a-troca-baixa-do-estoque-a-peca-entregue-aplicado",
+  },
+  {
+    versao: "20261684000000",
+    consulta: "237a-conferir-a-categoria-sem-troca-vale-a-da-compra-aplicado",
+  },
+  {
+    versao: "20261686000000",
+    consulta: "239a-conferir-a-devolucao-por-fora-avisa-a-cliente-aplicado",
+  },
+  {
+    versao: "20261688000000",
+    consulta:
+      "241a-conferir-o-inicio-desconta-o-que-pode-ja-ter-saido-aplicado",
+  },
+  {
+    versao: "20261689000000",
+    consulta:
+      "242a-conferir-a-devolucao-em-duas-partes-fecha-o-pedido-aplicado",
+  },
+  {
+    versao: "20261690000000",
+    consulta:
+      "243a-conferir-o-lucro-tira-o-dinheiro-do-pedido-cancelado-aplicado",
+  },
+  {
+    versao: "20261691000000",
+    consulta:
+      "244a-conferir-a-taxa-de-devolucao-nao-conta-o-cancelado-antes-do-envio-aplicado",
+  },
+  {
+    versao: "20261692000000",
+    consulta: "245a-conferir-os-avisos-da-cliente-nao-afirmam-aplicado",
+  },
+  {
+    versao: "20261693000000",
+    consulta: "246a-conferir-o-aviso-em-massa-nao-conta-a-equipe-aplicado",
+  },
+  {
+    versao: "20261694000000",
+    consulta: "247a-conferir-o-banco-diz-o-seu-nivel-aplicado",
+  },
+  {
+    versao: "20261695000000",
+    consulta:
+      "248a-conferir-a-saude-da-loja-conta-os-aparelhos-do-aviso-aplicado",
+  },
+  {
+    versao: "20261696000000",
+    consulta: "249a-conferir-o-pedido-sem-item-e-recusado-aplicado",
+  },
+  {
+    versao: "20261698000000",
+    consulta:
+      "250a-conferir-a-devolucao-inteira-devolve-o-que-foi-pago-aplicado",
+  },
+  {
+    versao: "20261700000000",
+    consulta: "251a-conferir-o-comprovante-aguenta-o-dia-forte-aplicado",
+  },
+  {
+    versao: "20261701000000",
+    consulta: "252a-conferir-o-dinheiro-sem-registro-fica-anotado-aplicado",
+  },
+  {
+    versao: "20261703000000",
+    consulta:
+      "256a-conferir-o-pedido-de-conta-sem-aceite-vence-em-7-dias-aplicado",
+  },
+  {
+    versao: "20261704000000",
+    consulta:
+      "257a-conferir-a-conta-com-tres-pedidos-pelo-app-sem-pagar-espera-aplicado",
+  },
+  {
+    versao: "20261705000000",
+    consulta:
+      "254a-conferir-a-gestao-le-ha-quantos-dias-o-pedido-de-privacidade-espera-aplicado",
+  },
+  {
+    versao: "20261706000000",
+    consulta:
+      "258a-conferir-analise-por-categoria-filtra-pedidos-antes-aplicado",
+  },
+  {
+    versao: "20261707000000",
+    consulta: "260a-conferir-indices-banco-grande-aplicado",
+  },
+  {
+    versao: "20261708000000",
+    consulta: "261a-conferir-indices-banco-grande-fase2-aplicado",
+  },
+  {
+    versao: "20261709000000",
+    consulta: "262a-conferir-order-refunds-rls-initplan-aplicado",
+  },
+  {
+    versao: "20261710000000",
+    consulta: "263a-conferir-rpcs-paginadas-painel-escala-aplicado",
+  },
+  // 20261711000000: a cliente sem conta pede desistência.
+  {
+    versao: "20261711000000",
     consulta: "220a-conferir-desistencia-por-contato",
   },
 ];

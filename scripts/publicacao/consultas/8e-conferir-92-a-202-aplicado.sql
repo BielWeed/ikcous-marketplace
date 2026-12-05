@@ -29,21 +29,24 @@
 --                                e, DEPOIS dela, 20261390000000 (o lucro do início conta o mês inteiro)
 --                                e, DEPOIS dela, 20261398000000 (o início compara o mês anterior até a mesma hora)
 --                                e, DEPOIS dela, 20261399300000 (o estorno em andamento não é conta vencida)
---                                e, DEPOIS dela, 20261402000000 (o Início mostra o dinheiro a devolver e a margem do Financeiro);
+--                                e, DEPOIS dela, 20261402000000 (o Início mostra o dinheiro a devolver e a margem do Financeiro)
+--                                e, DEPOIS dela, 20261688000000 (o Início desconta o que pode já ter saído);
 --   * `get_admin_analytics_v2` → 20261214000000 (o lucro do estoque só conta produto com custo)
 --                                e, DEPOIS dela, 20261234000000 (o lucro só conta produto com custo)
 --                                e, DEPOIS dela, 20261242000000 (o lucro usa o custo do dia da venda)
 --                                e, DEPOIS dela, 20261399970000 (o ranking de lucro desconta a devolucao e o estorno)
 --                                e, DEPOIS dela, 20261399994000 (o item "Nao veio" fica com a cliente no ranking de lucro)
 --                                e, DEPOIS dela, 20261399995000 (o lucro do ranking casa com o Financeiro, pedido a pedido)
---                                e, DEPOIS dela, 20261659000000 (o vale-troca nao e dinheiro no ranking de lucro);
+--                                e, DEPOIS dela, 20261659000000 (o vale-troca nao e dinheiro no ranking de lucro)
+--                                e, DEPOIS dela, 20261662000000 (o frete de ida so sai do lucro quando foi devolvido);
 --   * `fin_dre`                → 20261242000000 (a DRE usa o custo do dia da venda; parte do corpo da 99);
 --                                e, DEPOIS dela, 20261382000000 (o resultado mostra tarifa, juro e quebra como despesa)
 --                                e, DEPOIS dela, 20261399600000 (o resultado credita o custo da devolucao de outro mes);
 --   * `fin_resumo`            → 20261399300000 (o estorno em andamento não é conta vencida: sai de a_pagar.vencido; parte do corpo da 99)
 --                                e, DEPOIS dela, 20261399985000 (o gráfico do Financeiro soma só as contas ativas: serie[].variacao_saldo);
 --   * `crm_visao`              → 20261227000000 (o CRM compara o que é comparável)
---                                e, DEPOIS dela, 20261232000000 (a grade do CRM mede a recência do mesmo instante da lista);
+--                                e, DEPOIS dela, 20261232000000 (a grade do CRM mede a recência do mesmo instante da lista)
+--                                e, DEPOIS dela, 20261691000000 (a taxa de devolução não conta o cancelado antes do envio);
 --   * `get_admin_customers_paged` → 20261230000000 (a busca de clientes acha pelo número do WhatsApp)
 --                                e, DEPOIS dela, 20261392000000 (a lista de clientes não repete ninguém entre as páginas)
 --                                e, DEPOIS dela, 20261399993000 (a lista toma UM endereço principal por cliente: o pedido não conta em dobro)
@@ -82,6 +85,9 @@
 --     que o define, e a cadeia parte dele.
 --   * `registrar_pagamento_recebido` → 20261243000000 (desfazer o recebimento recusa pedido com devolução).
 --     Também NÃO é corpo da 99 (é da 97): o `final` é o da 97 e a cadeia parte dele.
+--   * `registrar_estorno_manual` → 20261686000000 (a devolução por fora avisa a cliente: só marca a transação).
+--     Também é da 97: o `final` é o da 97 e a cadeia parte dele.
+--   * `get_segmented_push_targets` e `get_segmented_push_count` → 20261693000000 (o aviso em massa não conta a equipe da loja).
 -- CADEIA (decidido em 14/10/2026, quando `painel_inicio` ganhou a SEGUNDA sucessora, e repetida quando
 -- `get_admin_analytics_v2` e `crm_visao` ganharam a delas, a 20261234000000 e a 20261232000000): o CTE
 -- `sucessoras` guarda TODOS os corpos intermediários e o final de cada função (várias linhas por
@@ -179,6 +185,7 @@ WITH corpos AS (
     ('get_admin_orders_paged', 'bf08545275eaa451a65e15feceb0ed8d', '20261399900000'),
     ('get_admin_orders_paged', 'b404a8397a6490c86fb192d85fd5b6c9', '20261399980000'),
     ('get_admin_orders_paged', 'bfef98c2eeeaf9014d92d3e4cd97764d', '20261410000000'),
+    ('get_admin_orders_paged', 'fd18e1ac8141196bebf8caffb2c68a38', '20261710000000'),
     ('admin_devolucoes_listar', '989a6c6151eb35efc7c834c6cce20f01', '20261395000000'),
     ('admin_devolucoes_listar', '82d381944fb7b3337e7272a258b65260', '20261399910000'),
     ('get_admin_orders_cancelados_recentes', '9567454f17698f3f0624cca0b06458cd', '20261380000000'),
@@ -196,6 +203,9 @@ WITH corpos AS (
     ('painel_inicio', '01d29aedf98b7f95851c1a1001b5c7ca', '20261398000000'),
     ('painel_inicio', '8d58e15e7410afe0d254f37f38251df4', '20261399300000'),
     ('painel_inicio', 'b4c3665bd806ae8fe8960e5f6d9dde29', '20261402000000'),
+    ('painel_inicio', 'e48683f152d1e166a0bc34e258131e04', '20261688000000'),
+    ('get_segmented_push_targets', 'fe7d2420b79c03c2ee67bcd80cb6bd09', '20261693000000'),
+    ('get_segmented_push_count', 'd2c2b6da8d3e760119ee59fc3b4a2b0b', '20261693000000'),
     ('fin_resumo', 'a10e7f301eaf6b3edfac50bc87ff74bc', '20261399300000'),
     ('fin_resumo', '9e711b03cc63f610461915b850f2eb70', '20261399985000'),
     ('get_admin_customers_paged', 'd6c092c3e0d8069891af795147d65e9e', '20261230000000'),
@@ -208,6 +218,7 @@ WITH corpos AS (
     ('get_admin_user_detail', '169d114f0fac4786b3ed5d4ff8385b4d', '20261412000000'),
     ('crm_clientes', '39a2a6de59041e09b6f1e466a6782dca', '20261392100000'),
     ('crm_visao', '0dfda3ea5129c6f8aabfcf0052fd2936', '20261232000000'),
+    ('crm_visao', '03f22ccab2125d9618948f3a7b0dff51', '20261691000000'),
     ('get_admin_analytics_v2', '05eac70f6bd4360c1f71fd373747ad0e', '20261234000000'),
     ('registrar_venda_presencial', '996caf02505ac16a8bded73bcf8900aa', '20261235000000'),
     ('registrar_venda_presencial', '796e0aaeb00b6f5133a54ce12f2df396', '20261249000000'),
@@ -226,6 +237,7 @@ WITH corpos AS (
     ('admin_devolucao_concluir', 'd146dc7aefb07a0bf580ed7265d9453e', '20261653000000'),
     ('admin_devolucao_concluir', 'b55bf2488a1d5165afddaa4d103d3e18', '20261657000000'),
     ('admin_devolucao_concluir', '9ec7a021b965b7abdc77bc4b2b900c35', '20261659000000'),
+    ('admin_devolucao_concluir', 'e375104ef378c7271050b3626086215f', '20261683000000'),
     ('autorizar_post_do_estorno', 'c73e48294c08f34240abc3843aa7d1f1', '20261241000000'),
     ('get_admin_analytics_v2', 'dceb62881ebf8fa404ba3ac295041691', '20261242000000'),
     ('get_admin_analytics_v2', 'ab25e738a3101cccbb0c09450b660ee0', '20261245000000'),
@@ -235,12 +247,21 @@ WITH corpos AS (
     ('get_admin_analytics_v2', 'de8648a7783c12f1be7abd7986c8a2fc', '20261399994000'),
     ('get_admin_analytics_v2', '4f8fb94f6cb0018e10d0ef71541f1cbf', '20261399995000'),
     ('get_admin_analytics_v2', '1624212a7096b6f49a80370b30191a15', '20261659000000'),
+    ('get_admin_analytics_v2', 'b6cb9b487fdc4b603ce9313b46184897', '20261662000000'),
+    ('get_admin_analytics_v2', 'f15c05d4a4009eb7115e66880bfb97aa', '20261678000000'),
+    ('get_admin_analytics_v2', '9627425f2817d46914f5e74d1fdb0a4f', '20261683000000'),
     ('get_category_analytics', 'd7e1e413ac805f598d8657992f43c706', '20261409000000'),
     ('get_category_analytics', 'a332d6b7c4ab58425c60343883d873d6', '20261620000000'),
+    ('get_category_analytics', '5dc6dc21398fa35958d1e663e7acbcf7', '20261706000000'),
     ('fin_dre', 'afc3e13805ce37819cfdcd094043087c', '20261242000000'),
     ('fin_dre', '2d191bc8120a9b188c04eeaaa0263110', '20261382000000'),
     ('fin_dre', 'eafc6a2c4663e33f5459791c6601b848', '20261399600000'),
     ('fin_dre', 'a27c9649621b3ac1502f458576120259', '20261405900000'),
+    ('fin_dre', 'a104bfab477480c3d2fd5bf94e70d550', '20261675000000'),
+    ('fin_dre', 'd450c4da8b767f39d5204f6dfe9e8345', '20261683000000'),
+    ('fin_dre', '66302bf72340d1b309b70bc35400cbc3', '20261690000000'),
+    ('registrar_estorno_externo_do_mp', '8c63b7c4cf53b737b7abd9bd5e39f602', '20261675000000'),
+    ('registrar_estorno_manual', '1f31f65a725c789fe55185c8081b6a0b', '20261686000000'),
     ('registrar_pagamento_recebido', '88270bb1e228c90be73acca03a3cee4e', '20261243000000'),
     ('upsert_store_config', '391e8e1064400df5aea579f3472b203c', '20261244000000'),
     ('fin_lancamento_salvar', '1356dbfc037a9202ef163ba598854891', '20261246000000'),
@@ -250,6 +271,7 @@ WITH corpos AS (
     ('fin_lancamento_baixar', '0abf8da5b460d8b8236ffb5ffc111524', '20261663000000'),
     ('devolucao_elegibilidade', 'bedd211bba45261dfbf962241ca3c9dd', '20261399992000'),
     ('devolucao_elegibilidade', '4776618e9ccd401f7c7eb9518ceaa62d', '20261658000000'),
+    ('devolucao_elegibilidade', '154e45f91a2fd4ff703da67aef7ecc69', '20261676000000'),
     ('devolucao_detalhe', 'a439e320641d553e3a21883c6606c6f2', '20261399992000'),
     ('devolucao_detalhe', 'b4eb7a928f8a6ff04c34e93f4f56188c', '20261404000000')), colunas(tabela, coluna) AS (VALUES
     ('order_refunds', 'mp_chargeback_id'),

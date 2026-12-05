@@ -42,6 +42,7 @@ import { useContagemDePecasSemTamanho } from "@/hooks/usePecasSemTamanho";
 import { usePrefetchOnHover } from "@/hooks/usePrefetchOnHover";
 import { useProducts } from "@/hooks/useProducts";
 import { useScrollRestoration } from "@/hooks/useScrollRestoration";
+import { apagarCopiasDaDuplicacaoQueFalhou } from "@/lib/apagar-copias-da-duplicacao";
 import { nomeECodigoDaCopia } from "@/lib/copia-do-produto";
 import {
   formatarBRL,
@@ -117,8 +118,16 @@ import {
 } from "react";
 import { toast } from "sonner";
 import "@/components/admin/products/catalogo-produtos.css";
+import {
+  lerGeracaoDosCachesDeAdmin,
+  registrarLimpadorDeCachesDeAdmin,
+} from "@/utils/admin-cache-generation";
 
 let cachedProductsTotal = 0;
+
+registrarLimpadorDeCachesDeAdmin(() => {
+  cachedProductsTotal = 0;
+});
 
 /** Lucro em reais, igual ao resto do painel: "R$ 300,00" ou, negativo,
  * "−R$ 300,00" (menos de verdade, antes do R$; nunca "R$ -300,00"). */
@@ -160,6 +169,7 @@ export const AdminProductsView = memo(function AdminProductsView({
     deleteProduct,
     toggleProductStatus,
     addProduct,
+    fetchProduct,
     loadProducts,
     loadProductsSemCusto,
     copiarImagemParaDuplicacao,
@@ -313,7 +323,9 @@ export const AdminProductsView = memo(function AdminProductsView({
   const foco = useFocoAposExcluir();
   const gatilhoDaCopia = useRef<HTMLButtonElement | null>(null);
   const [planoDeCopia, setPlanoDeCopia] = useState<{
-    origem: any;
+    id: string;
+    versao?: string;
+    codigo: string;
     nome: string;
     sku: string;
   } | null>(null);
@@ -428,10 +440,12 @@ export const AdminProductsView = memo(function AdminProductsView({
     async (pageToFetch: number, silenciosa = false) => {
       if (!catalogoMontado.current) return;
       const geracao = ++geracaoDaRecarga.current;
+      const geracaoAdmin = lerGeracaoDosCachesDeAdmin();
       const versaoDosFiltros = versaoDosFiltrosRef.current;
       const leituraSuperada = () =>
         !catalogoMontado.current ||
         geracao !== geracaoDaRecarga.current ||
+        geracaoAdmin !== lerGeracaoDosCachesDeAdmin() ||
         versaoDosFiltrosRef.current !== versaoDosFiltros;
       cargaEmAndamento.current = Date.now();
       try {
@@ -1190,7 +1204,9 @@ export const AdminProductsView = memo(function AdminProductsView({
       // Nome e código da cópia cabem no teto do formulário e não crescem a
       // cada duplicação (ver `copia-do-produto.ts`).
       setPlanoDeCopia({
-        origem: product,
+        id: product.id,
+        versao: product.updatedAt,
+        codigo,
         ...nomeECodigoDaCopia({
           nome: product.name,
           sku: product.sku,
@@ -1203,7 +1219,7 @@ export const AdminProductsView = memo(function AdminProductsView({
 
   const confirmDuplicate = useCallback(async () => {
     if (!planoDeCopia || duplicandoRef.current) return;
-    const { origem: productToDuplicate, nome, sku } = planoDeCopia;
+    const { id, codigo } = planoDeCopia;
     if (isOffline) {
       toast.error("Você está offline", {
         description: "Não é possível confirmar a duplicação sem conexão.",
@@ -1217,7 +1233,34 @@ export const AdminProductsView = memo(function AdminProductsView({
     // Em que passo a cópia estava quando algo falhou: só muda o que dizer quando
     // a rede não responde (ver o `catch`).
     let passo: "copiando-fotos" | "gravando-a-copia" = "copiando-fotos";
+    // As cópias de foto desta duplicação (origem -> cópia). Fora do `try`: se
+    // a duplicação falha ainda copiando, o `catch` apaga as que já existem.
+    const copiasPorUrl = new Map<string, Promise<string>>();
     try {
+      const productToDuplicate = await fetchProduct(id);
+      if (!productToDuplicate) {
+        toast.error("Este produto foi excluído em outro aparelho");
+        haptic.error();
+        return;
+      }
+      if (temGrupoDemais(variantesParaTrava(productToDuplicate))) {
+        toast.error("Não dá para duplicar este produto", {
+          description:
+            "Este produto tem dois grupos de variação separados. Cadastre as combinações no produto original antes de duplicar.",
+        });
+        haptic.error();
+        return;
+      }
+      const { nome, sku } = nomeECodigoDaCopia({
+        nome: productToDuplicate.name,
+        sku: productToDuplicate.sku,
+        codigo,
+      });
+      const origemMudou =
+        productToDuplicate.updatedAt !== planoDeCopia.versao ||
+        nome !== planoDeCopia.nome ||
+        sku !== planoDeCopia.sku;
+
       // Laudo 0109 (A2): a cópia nasce com arquivos PRÓPRIOS no storage —
       // do produto e de cada variação. Reusar as URLs do original fazia a
       // exclusão futura de uma das partes levar o arquivo da outra para
@@ -1230,7 +1273,6 @@ export const AdminProductsView = memo(function AdminProductsView({
       // Copiar as duas em chamadas separadas gerava dois caminhos para o
       // mesmo arquivo, a URL da variação deixava de bater com a foto do
       // produto e a galeria da loja a repetia no fim.
-      const copiasPorUrl = new Map<string, Promise<string>>();
       const copiarUma = (url: string): Promise<string> => {
         let copia = copiasPorUrl.get(url);
         if (!copia) {
@@ -1289,7 +1331,8 @@ export const AdminProductsView = memo(function AdminProductsView({
         widthCm: productToDuplicate.widthCm,
         heightCm: productToDuplicate.heightCm,
         lengthCm: productToDuplicate.lengthCm,
-        variants: variantes,
+        // A grade da cópia ainda não tem id nem produto: nasce no insert.
+        variants: variantes as Product["variants"],
       };
 
       // O aviso de sucesso é desta tela ("Cópia criada…"): o hook cala o dele.
@@ -1320,7 +1363,11 @@ export const AdminProductsView = memo(function AdminProductsView({
         haptic.error();
       } else {
         haptic.success();
-        toast.success("Cópia criada, desativada e sem estoque.");
+        toast.success(
+          origemMudou
+            ? "Cópia criada com os dados atualizados, desativada e sem estoque."
+            : "Cópia criada, desativada e sem estoque.",
+        );
       }
       // Mesmo motivo de `confirmDelete`: sem `await` para não alongar a
       // janela entre o clique e o `finally` que fecha o diálogo.
@@ -1328,6 +1375,12 @@ export const AdminProductsView = memo(function AdminProductsView({
     } catch (err) {
       console.error("Error duplicating product:", err);
       haptic.error();
+      // Falhou copiando as fotos: nenhum produto foi criado, e as cópias já
+      // feitas (ou que terminam depois) ficariam no armazenamento sem dono.
+      // Falhou ao GRAVAR: o produto pode existir e usá-las; nada sai.
+      if (passo === "copiando-fotos" && copiasPorUrl.size > 0) {
+        void apagarCopiasDaDuplicacaoQueFalhou(copiasPorUrl);
+      }
       if (ehConsultaSemResposta(err)) {
         // A rede não respondeu. Copiando as fotos (etapa ANTES de gravar) nenhum
         // produto foi criado: a frase diz isso e que repetir é seguro. Gravando a
@@ -1351,6 +1404,7 @@ export const AdminProductsView = memo(function AdminProductsView({
   }, [
     addProduct,
     copiarImagemParaDuplicacao,
+    fetchProduct,
     planoDeCopia,
     isOffline,
     refreshFinancialStats,
@@ -1416,7 +1470,7 @@ export const AdminProductsView = memo(function AdminProductsView({
             type="button"
             aria-label="Guia e simulador"
             onClick={() => toggleHelp("global-guide")}
-            className="flex size-11 min-h-11 min-w-11 shrink-0 items-center justify-center rounded-2xl border border-admin-border bg-admin-raised text-xs text-violet-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300"
+            className="flex size-11 min-h-11 min-w-11 shrink-0 items-center justify-center rounded-2xl border border-solid border-admin-border bg-admin-raised text-xs text-violet-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300"
           >
             <HelpCircle aria-hidden="true" className="size-5" />
           </button>

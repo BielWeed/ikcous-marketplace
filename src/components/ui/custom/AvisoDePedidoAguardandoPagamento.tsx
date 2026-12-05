@@ -1,6 +1,5 @@
 import { numeroDoPedido } from "@/lib/numero-do-pedido";
 import { podeRetomarPagamento } from "@/lib/pode-retomar-pagamento";
-import { lerPrazoDoPixEmMs, prazoDoPixPassou } from "@/lib/prazo-do-pix";
 import { supabase } from "@/lib/supabase";
 import { cn, formatCurrency } from "@/lib/utils";
 import type { PaymentStatus, View } from "@/types";
@@ -19,26 +18,32 @@ import { useEffect, useMemo, useState } from "react";
  *
  * Lido DO BANCO, nunca da aba: os pedidos pendentes da própria conta (a RLS
  * já limita a `auth.uid() = user_id`). Quem decide se o pedido ainda espera
- * pagamento é a MESMA regra do botão "Retomar pagamento" do detalhe e do
- * Perfil (`podeRetomarPagamento`), mais o prazo do Pix (`prazoDoPixPassou`):
- * passou do horário e o banco ainda não virou para "expirado", o aviso já
- * não aparece — a reserva está acabando e não há mais o que pagar.
+ * pagamento é EXCLUSIVAMENTE o servidor, pela MESMA regra do botão "Retomar
+ * pagamento" do detalhe e do Perfil (`podeRetomarPagamento`: `status = 'pending'`
+ * e `payment_status` aguardando/recusado). O relógio do aparelho NUNCA esconde
+ * este aviso (caça 02/12/2026, L6-19): celular adiantado via `Date.now() >=
+ * expires_at` e escondia o único atalho com o Pix ainda valendo no servidor;
+ * a expiração é feita pelo servidor (`pg_cron`), e o aviso some assim que o
+ * banco vira e a tela relê.
  *
  * Relê ao voltar para a aba (a cliente pagou no banco e voltou: o aviso some)
- * e quando o prazo passa com a tela aberta. Falha de leitura não fala nada:
- * sem aviso, e o resto da tela segue.
+ * e quando a rede volta. Falha de leitura não fala nada: o que já estava na
+ * tela fica, o resto da tela segue, e a leitura é tentada de novo quando a
+ * rede volta.
  */
 
 // Só o que o aviso mostra e a regra lê. Pedido online pendente vive no máximo
 // a reserva (30 min, 40 com o desafio do cartão): os 20 mais recentes da conta
 // que ainda estão `pending` sempre o incluem.
-const COLUNAS = "id, total, status, payment_status, expires_at, created_at";
+const COLUNAS = "id, total, status, payment_status, created_at";
 const LIMITE_DE_PEDIDOS_PENDENTES = 20;
+// Rede ruim: depois de uma leitura que falha, tenta de novo em 3 s, 8 s e 20 s
+// e para — o evento `online` e a volta à aba recomeçam a contagem.
+const ESPERAS_DA_RETENTATIVA_MS = [3_000, 8_000, 20_000];
 
 type PedidoAguardando = {
   id: string;
   total: number;
-  expiraEmMs: number;
 };
 
 async function lerPedidosAguardandoPagamento(
@@ -66,67 +71,72 @@ async function lerPedidosAguardandoPagamento(
     .map((linha) => ({
       id: linha.id,
       total: Number(linha.total ?? 0),
-      expiraEmMs: lerPrazoDoPixEmMs(linha.expires_at),
     }));
 }
 
 function usePedidosAguardandoPagamento(userId: string, ativo: boolean) {
-  const [pedidos, setPedidos] = useState<PedidoAguardando[]>([]);
-  const [agora, setAgora] = useState(() => Date.now());
+  // Guarda de QUEM é a lista: como a falha de leitura deixa o último estado
+  // bom na tela, a lista de uma conta nunca pode aparecer para outra.
+  const [lidos, setLidos] = useState<{
+    de: string;
+    pedidos: PedidoAguardando[];
+  }>({ de: userId, pedidos: [] });
+  const pedidos = useMemo(
+    () => (lidos.de === userId ? lidos.pedidos : []),
+    [lidos, userId],
+  );
 
   useEffect(() => {
     if (!ativo) return;
     let controlador: AbortController | null = null;
+    let relogioDaRetentativa: ReturnType<typeof setTimeout> | undefined;
+    let falhasSeguidas = 0;
     const ler = () => {
+      clearTimeout(relogioDaRetentativa);
       controlador?.abort();
       const atual = new AbortController();
       controlador = atual;
       lerPedidosAguardandoPagamento(userId, atual.signal).then(
-        (lidos) => {
+        (daConta) => {
           if (atual.signal.aborted) return;
-          setAgora(Date.now());
-          setPedidos(lidos);
+          falhasSeguidas = 0;
+          setLidos({ de: userId, pedidos: daConta });
         },
         () => {
           if (atual.signal.aborted) return;
-          setPedidos([]);
+          // Falha de rede NÃO apaga o que já está na tela: o aviso é a rede de
+          // proteção de quem pagou no banco e perdeu o app. Fica o último
+          // estado bom e a leitura é tentada de novo, poucas vezes e com
+          // espera crescente.
+          const espera = ESPERAS_DA_RETENTATIVA_MS.at(falhasSeguidas);
+          falhasSeguidas += 1;
+          if (espera !== undefined) {
+            relogioDaRetentativa = setTimeout(ler, espera);
+          }
         },
       );
     };
-    // Mesmo gatilho do `useOrders`: a aba voltou a ficar visível.
+    // Mesmo gatilho do `useOrders` (a aba voltou a ficar visível) e o da rede
+    // que volta: a pessoa agiu, a contagem de retentativas recomeça.
+    const lerDeNovo = () => {
+      falhasSeguidas = 0;
+      ler();
+    };
     const aoVoltar = () => {
-      if (document.visibilityState === "visible") ler();
+      if (document.visibilityState === "visible") lerDeNovo();
     };
     ler();
     document.addEventListener("visibilitychange", aoVoltar);
+    globalThis.addEventListener("online", lerDeNovo);
     return () => {
       document.removeEventListener("visibilitychange", aoVoltar);
+      globalThis.removeEventListener("online", lerDeNovo);
+      clearTimeout(relogioDaRetentativa);
       controlador?.abort();
     };
   }, [userId, ativo]);
 
-  const noPrazo = useMemo(
-    () => pedidos.filter((p) => !prazoDoPixPassou(p.expiraEmMs, agora)),
-    [pedidos, agora],
-  );
-
-  // O prazo passa com a tela aberta: o aviso sai no horário, sem esperar a
-  // próxima leitura.
-  const proximoVencimento = noPrazo.reduce(
-    (menor, p) =>
-      Number.isFinite(p.expiraEmMs) ? Math.min(menor, p.expiraEmMs) : menor,
-    Number.POSITIVE_INFINITY,
-  );
-  useEffect(() => {
-    if (!Number.isFinite(proximoVencimento)) return;
-    const relogio = setTimeout(
-      () => setAgora(Date.now()),
-      Math.max(0, proximoVencimento - Date.now()),
-    );
-    return () => clearTimeout(relogio);
-  }, [proximoVencimento]);
-
-  return ativo ? noPrazo : [];
+  return ativo ? pedidos : [];
 }
 
 export function AvisoDePedidoAguardandoPagamento({

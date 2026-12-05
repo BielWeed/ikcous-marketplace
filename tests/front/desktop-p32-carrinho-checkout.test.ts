@@ -155,7 +155,11 @@ describe("P32: alinhamento e resumo alcançável no computador", () => {
         // existia mudou — só esse literal entrou.
         // 28/11/2026 (1.5.246): entrou só o cartão do pedido aguardando pagamento
         // no carrinho vazio; nenhuma classe antiga mudou.
-        "ad9e500d8b280cd116471c8dba8be7c1cbd3c33dc8edf54c581e3817c2039e24",
+        // 03/12/2026 (Trem 20, T53-E): entrou só o bloco "Carregar mais pedidos"
+        // na aba Meus Pedidos (3 literais novos: contêiner, erro recuperável e
+        // botão); 116 → 119 literais, nenhuma classe antiga mudou (a mesma regra
+        // aplicada sem esses 3 literais devolve ad9e500d…).
+        "fd558b01f622386767db810a027be171ac2ee2220505f33703a45d905c61f307",
       ],
       [
         caminhos.checkout,
@@ -178,11 +182,51 @@ describe("P32: alinhamento e resumo alcançável no computador", () => {
         // o `outline-none` do TituloQueRecebeOFoco saiu com ele para
         // src/components/checkout/TituloQueRecebeOFoco.tsx. 409 → 409 literais,
         // nenhuma classe de layout mudou (conferido contra a base 34c1d6c08).
-        "270f9b94241d3f3314b1276be1df2d1ae97a1acff2d956d772e2bb99700fbd21",
+        // 28/11/2026 (pagamento pausado barra a cobranca nova, PR #2139): botao
+        // "Ver meus pedidos" no erro de pagamento pausado ("w-full rounded-xl", o
+        // mesmo molde dos botoes vizinhos do erro). Nenhuma classe existente mudou.
+        // Lote 715: o diálogo do recibo acrescentou `z-[130] sm:max-w-sm`
+        // e `min-h-11` nos dois botões; nenhuma classe antiga mudou.
+        // Trem-255 (lote 738): o aviso "O valor mudou" virou o componente
+        // AvisoDeValorFinal, no fim do arquivo. Mesmas classes, só a ordem mudou.
+        // Lote 746 (trem-256): o aviso "loja se preparando" no lugar do grupo de
+        // pagamento (caixa âmbar, o molde do aviso de login vizinho): 399 → 400
+        // literais, só ele entrou, nada saiu. Hash recalculado sobre o arquivo
+        // juntado (o mesmo método reproduz a5bf8060… da base e f4521daf… do #2271).
+        // Lote 752: a tela do visitante que nasce da sessão que caiu com o
+        // pagamento na tela (a mesma coluna estreita das irmãs, com o painel de
+        // aviso do cartão): 1 literal entrou, nenhuma classe antiga mudou.
+        // Assinatura que reúne as DUAS mudanças (02/12/2026): o aviso de 100 linhas
+        // + "Voltar ao carrinho" (PR do teto de linhas) e o botão "Enviando seu pedido…"
+        // (PR da rede ruim). Recalculada depois do merge; nenhum dos dois hashes
+        // isolados vale no resultado juntado.
+        // 02/12/2026 (teto de 100 linhas do carrinho): o aviso "linhas demais" e o
+        // botão "Voltar ao carrinho" entraram no Finalizar: 4 literais novos (caixa
+        // âmbar, parágrafo, ícone, botão), só acréscimos. Nenhuma classe antiga
+        // mudou (conferido contra o merge-base 1987489d0: o hash anterior bate lá).
+        // 02/12/2026 (rede ruim): o botão "Finalizar pedido" enviando mostra o
+        // círculo com "Enviando seu pedido… / Pode levar até 1 minuto" (rede lenta:
+        // o envio leva até ~1 min). O círculo antigo (`size-4 animate-spin ...
+        // border-primary-foreground/20`) saiu e entraram o novo círculo e os dois
+        // textos; a altura h-12 do botão não muda. Nenhuma outra classe mudou.
+        // 02/12/2026 (#2413, contraste AA): "Desconto" do resumo do celular
+        // trocou `text-red-500` por `text-red-700` e "Sincronizando endereços..."
+        // trocou `text-zinc-400` por `text-zinc-600`; nenhuma outra classe mudou
+        // (a mesma regra aplicada ao arquivo com as duas trocas desfeitas devolve
+        // 6d6b0f81…).
+        // 02/12/2026 (aviso de 72 h da visitante, bbb2d96be): a tela "Pedido recebido!" ganhou
+        // UM paragrafo (`mt-2 text-sm font-medium leading-relaxed text-zinc-500`), so para
+        // quem compra sem conta: 1 literal novo, nenhuma classe antiga mudou (a mesma regra
+        // aplicada ao arquivo sem esse paragrafo devolve fba0a762…).
+        "dadd9bf4d5684a1025de65327fc26eba88ae2286ab8144d4aa7ca46a9f19e2a3",
       ],
       [
         caminhos.favoritos,
-        "01c4f2611dc3321eaab592ad1e8eb651f00621e95352f0393f1c3baa9bb7e38e",
+        // A região sr-only permanece montada ao remover o último favorito.
+        // Só o literal sr-only mudou de posição; as classes visíveis são idênticas.
+        // 03/12/2026 (Trem 15): exibe FaixaDeCatalogoParcial ("mx-4 mb-3 lg:mx-0")
+        // quando o catálogo vem parcial com erro; nenhuma classe existente mudou.
+        "a4b7c9172b41528614b9b0761e2aecf832191cc0945313baf192d657da55f5d7",
       ],
       [
         caminhos.busca,

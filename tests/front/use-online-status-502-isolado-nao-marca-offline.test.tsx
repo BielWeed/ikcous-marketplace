@@ -109,6 +109,26 @@ describe("useOnlineStatus — um 502 isolado não é a internet da cliente caind
     expect(offline()).toBe("true");
   });
 
+  it("540 (projeto pausado) isolado: espera a segunda sonda e, se ela voltar 200, segue online", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({ status: 540 } as Response)
+      .mockResolvedValueOnce({ status: 200 } as Response);
+    vi.stubGlobal("fetch", fetchMock);
+    vi.useFakeTimers();
+
+    await montarEDeixarPrimeiraSondaResolver();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(offline()).toBe("false");
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(offline()).toBe("false");
+  });
+
   it("controle negativo: quem está mesmo offline (navigator.onLine false) continua detectado na hora, sem sonda nenhuma", async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);

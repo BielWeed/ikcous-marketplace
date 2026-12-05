@@ -311,6 +311,10 @@ function ConteudoDoCarrinho({
   const [primeiraFormaNaEntrega] = formasNaEntregaOferecidas(config);
   // Nenhuma forma na entrega/retirada: a loja só recebe pelo app (exige conta).
   const soPeloApp = primeiraFormaNaEntrega === undefined;
+  // Pedir conta "porque o pagamento é feito pelo app" só vale com o app ligado:
+  // a loja nova nasce sem ele e sem forma na entrega (lote 746) — entrar na
+  // conta não abre forma nenhuma, e o aviso do topo já diz o que acontece.
+  const pedeContaParaPagarPeloApp = soPeloApp && onlineLigado;
   const { getFreeShippingEligibleProducts } = useProducts();
   const {
     cart: ctxCart,
@@ -382,6 +386,67 @@ function ConteudoDoCarrinho({
   // (e portanto o frete) enquanto ela estava escondida ou o app em segundo plano.
   useReleituraDosEnderecosAoVoltar(user?.id, isActive, fetchAddresses);
 
+  const [activeTab, setActiveTab] = useState<"cart" | "orders">(initialTab);
+
+  // Remoção pela lixeira: espera 300 ms pela animação de saída. O Map guarda
+  // os metadados da entrada para permitir cancelar (unmount, troca de conta,
+  // clearCart, linha já removida) ou concluir sincronamente ao ir ao checkout
+  // ou sair da aba do carrinho — evitando item fantasma ou cobrança indevida.
+  const [removingId, setRemovingId] = useState<string | null>(null);
+  const [removingIds, setRemovingIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const timersDeRemocaoRef = useRef<
+    Map<
+      string,
+      {
+        timer: ReturnType<typeof setTimeout>;
+        productId: string;
+        variantId?: string;
+      }
+    >
+  >(new Map());
+  const focoAoRemoverRef = useRef<{
+    origem: HTMLElement;
+    chave: string;
+    indice: number;
+  } | null>(null);
+  const usuarioAnteriorRemocaoRef = useRef<string | undefined>(usuarioId);
+
+  const cancelarRemocoesPendentes = useCallback(() => {
+    const timers = timersDeRemocaoRef.current;
+    if (timers.size > 0) {
+      for (const entrada of timers.values()) clearTimeout(entrada.timer);
+      timers.clear();
+    }
+    focoAoRemoverRef.current = null;
+    setRemovingId((atual) => (atual === null ? atual : null));
+    setRemovingIds((atual) => (atual.size === 0 ? atual : new Set()));
+  }, []);
+
+  const concluirRemocoesPendentes = useCallback((): Set<string> => {
+    const timers = timersDeRemocaoRef.current;
+    const concluidas = new Set<string>();
+    if (timers.size === 0) return concluidas;
+    const pendentes = Array.from(timers.entries());
+    timers.clear();
+    for (const [key, entrada] of pendentes) {
+      clearTimeout(entrada.timer);
+      concluidas.add(key);
+    }
+    focoAoRemoverRef.current = null;
+    setRemovingId((atual) => (atual === null ? atual : null));
+    setRemovingIds((atual) => (atual.size === 0 ? atual : new Set()));
+    for (const [, entrada] of pendentes) {
+      if (propOnRemove) propOnRemove(entrada.productId, entrada.variantId);
+      else
+        removeFromCart(entrada.productId, entrada.variantId, {
+          comDesfazer: true,
+        });
+    }
+    return concluidas;
+  }, [propOnRemove, removeFromCart]);
+
   // FINALIZAR RELÊ PREÇO E ESTOQUE (r60-b). Numa aba que nunca ficou escondida
   // nada relê o catálogo, e o carrinho guarda um retrato do produto: sem isto a
   // cliente chegava ao checkout com o total velho e só o último toque (recusa
@@ -392,26 +457,66 @@ function ConteudoDoCarrinho({
   // chave e o próximo "Finalizar" criaria um SEGUNDO pedido.
   const irAoCarrinhoRelido = useIrAoCarrinhoRelido();
   const indoAoCheckoutRef = useRef(false);
+  const releituraIdRef = useRef(0);
   const [estadoDaReleitura, setEstadoDaReleitura] = useState<
     "ociosa" | "relendo" | "terminou"
   >("ociosa");
+  useEffect(() => {
+    if (isActive && activeTab === "cart") return;
+    releituraIdRef.current += 1;
+    indoAoCheckoutRef.current = false;
+    setEstadoDaReleitura("ociosa");
+    if (usuarioAnteriorRemocaoRef.current === usuarioId) {
+      concluirRemocoesPendentes();
+    }
+  }, [isActive, activeTab, usuarioId, concluirRemocoesPendentes]);
   useEffect(() => {
     if (estadoDaReleitura !== "terminou") return;
     setEstadoDaReleitura("ociosa");
     indoAoCheckoutRef.current = false;
     // A promessa pode resolver antes de o React aplicar a remoção dos itens.
-    // Decide com o carrinho atualizado, sem arrastar quem já saiu desta tela.
-    if (isActive && cart.length > 0) onNavigate("checkout");
-  }, [estadoDaReleitura, isActive, cart.length, onNavigate]);
+    // Decide com o carrinho atualizado, sem arrastar quem já saiu desta tela
+    // ou trocou de aba.
+    if (!isActive || activeTab !== "cart") return;
+    const removidas = concluirRemocoesPendentes();
+    const sobrouItem = cart.some(
+      (item) =>
+        item?.product?.id &&
+        !removidas.has(`${item.product.id}-${chaveDaLinha(item) || "default"}`),
+    );
+    if (cart.length > 0 && (removidas.size === 0 || sobrouItem)) {
+      onNavigate("checkout");
+    }
+  }, [
+    estadoDaReleitura,
+    isActive,
+    activeTab,
+    cart,
+    onNavigate,
+    concluirRemocoesPendentes,
+  ]);
   const irAoCheckout = () => {
     if (indoAoCheckoutRef.current) return;
+    const removidas = concluirRemocoesPendentes();
+    if (removidas.size > 0) {
+      const sobrouItem = cart.some(
+        (item) =>
+          item?.product?.id &&
+          !removidas.has(
+            `${item.product.id}-${chaveDaLinha(item) || "default"}`,
+          ),
+      );
+      if (!sobrouItem) return;
+    }
     if (haChaveDoPedidoVigente(user?.id ?? null)) {
       onNavigate("checkout");
       return;
     }
     indoAoCheckoutRef.current = true;
+    const minhaRodada = ++releituraIdRef.current;
     setEstadoDaReleitura("relendo");
     irAoCarrinhoRelido(() => {
+      if (releituraIdRef.current !== minhaRodada) return;
       setEstadoDaReleitura("terminou");
     });
   };
@@ -470,12 +575,15 @@ function ConteudoDoCarrinho({
     orders: pedidosVivos,
     ordersLoadError: erroDosPedidos,
     loading: carregandoPedidos,
+    temMaisPedidosDoCliente,
+    carregandoMaisPedidosDoCliente,
+    erroCarregarMaisPedidosDoCliente,
+    carregarMaisPedidosDoCliente,
   } = useOrders(true, false);
   const [isPresent] = usePresence();
   const isReady = useDeferredRender(80);
   const isSummaryReady = useDeferredRender(380);
 
-  const [activeTab, setActiveTab] = useState<"cart" | "orders">(initialTab);
   const nomeConfigurado = config.storeName?.trim() ?? "";
   const nomeDaLoja = nomeTemConteudoVisivel(nomeConfigurado)
     ? nomeConfigurado
@@ -509,8 +617,6 @@ function ConteudoDoCarrinho({
         ?.focus({ preventScroll: true });
     }
   }, [activeTab, isActive]);
-
-  const [removingId, setRemovingId] = useState<string | null>(null);
 
   // Directional Tab Transitions
   const [tabDirection, setTabDirection] = useState<number>(0);
@@ -824,17 +930,18 @@ function ConteudoDoCarrinho({
   const subtotal = useMemo(
     () =>
       cart.reduce((sum, item) => {
-        if (!item?.product?.price) return sum;
+        if (!item?.product) return sum;
         // Laudo 31/08 (menor E): regra única do preço em preco-vendido.ts —
         // `||` cobrava o preço cheio de variação com override ZERO.
-        return (
-          sum +
-          precoVendido(
-            item.product,
-            item.product.variants?.find((v) => v.id === item.variantId),
-          ) *
-            (item.quantity || 0)
+        // T29-01: produto com `price: 0` e variação com `priceOverride > 0`
+        // precisa somar normalmente; dado corrompido sem número finito
+        // (`undefined`, `NaN`, `Infinity`) fica fora da soma.
+        const preco = precoVendido(
+          item.product,
+          item.product.variants?.find((v) => v.id === item.variantId),
         );
+        if (!Number.isFinite(preco)) return sum;
+        return sum + preco * (item.quantity || 0);
       }, 0),
     [cart],
   );
@@ -1001,18 +1108,13 @@ function ConteudoDoCarrinho({
   // abrir (o botão "Esvaziar carrinho") e o devolvemos em `onCloseAutoFocus`.
   const focoAoEsvaziarRef = useRef<HTMLElement | null>(null);
   const confirmouEsvaziarRef = useRef(false);
-  const handleClearCart = () => {
+  const handleClearCart = useCallback(() => {
     const ativo = document.activeElement;
     focoAoEsvaziarRef.current = ativo instanceof HTMLElement ? ativo : null;
     setConfirmandoEsvaziar(true);
-  };
+  }, []);
 
   const regiaoDoCarrinhoRef = useRef<HTMLDivElement>(null);
-  const focoAoRemoverRef = useRef<{
-    origem: HTMLElement;
-    chave: string;
-    indice: number;
-  } | null>(null);
   useEffect(() => {
     const pendente = focoAoRemoverRef.current;
     if (!pendente) return;
@@ -1048,15 +1150,65 @@ function ConteudoDoCarrinho({
     destino?.focus();
   }, [cart]);
 
+  useEffect(() => {
+    const timers = timersDeRemocaoRef.current;
+    return () => {
+      for (const entrada of timers.values()) clearTimeout(entrada.timer);
+      timers.clear();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (usuarioAnteriorRemocaoRef.current === usuarioId) return;
+    usuarioAnteriorRemocaoRef.current = usuarioId;
+    cancelarRemocoesPendentes();
+  }, [usuarioId, cancelarRemocoesPendentes]);
+
+  useEffect(() => {
+    const timers = timersDeRemocaoRef.current;
+    if (timers.size === 0) return;
+    const chavesNoCarrinho = new Set(
+      cart
+        .filter((item) => item?.product?.id)
+        .map((item) => `${item.product.id}-${chaveDaLinha(item) || "default"}`),
+    );
+    const removidas: string[] = [];
+    for (const [key, entrada] of timers.entries()) {
+      if (!chavesNoCarrinho.has(key)) {
+        clearTimeout(entrada.timer);
+        timers.delete(key);
+        removidas.push(key);
+      }
+    }
+    if (removidas.length === 0) return;
+    setRemovingIds((atual) => {
+      const proximo = new Set(atual);
+      let mudou = false;
+      for (const key of removidas) {
+        if (proximo.delete(key)) mudou = true;
+      }
+      return mudou ? proximo : atual;
+    });
+    setRemovingId((atual) =>
+      atual !== null && removidas.includes(atual) ? null : atual,
+    );
+  }, [cart]);
+
+  const cartRef = useRef(cart);
+  useLayoutEffect(() => {
+    cartRef.current = cart;
+  }, [cart]);
+
   const handleRemove = useCallback(
     (productId: string, variantId?: string) => {
       const key = `${productId}-${variantId || "default"}`;
+      if (timersDeRemocaoRef.current.has(key)) return;
       const ativo = document.activeElement;
       if (ativo instanceof HTMLElement && ativo.dataset.removerItem === key) {
         focoAoRemoverRef.current = {
           origem: ativo,
           chave: key,
-          indice: cart
+          indice: cartRef.current
             .filter((item) => item?.product?.id)
             .findIndex(
               (item) =>
@@ -1065,15 +1217,30 @@ function ConteudoDoCarrinho({
         };
       }
       setRemovingId(key);
-      setTimeout(() => {
+      setRemovingIds((atual) => {
+        if (atual.has(key)) return atual;
+        const proximo = new Set(atual);
+        proximo.add(key);
+        return proximo;
+      });
+      const timer = setTimeout(() => {
+        if (timersDeRemocaoRef.current.get(key)?.timer !== timer) return;
+        timersDeRemocaoRef.current.delete(key);
+        setRemovingIds((atual) => {
+          if (!atual.has(key)) return atual;
+          const proximo = new Set(atual);
+          proximo.delete(key);
+          return proximo;
+        });
+        setRemovingId((atual) => (atual === key ? null : atual));
         // A lixeira é o fluxo que pede o aviso com "Desfazer" (UI-170): quem
         // injeta o próprio `onRemove` segue com o contrato de antes.
         if (propOnRemove) propOnRemove(productId, variantId);
         else removeFromCart(productId, variantId, { comDesfazer: true });
-        setRemovingId(null);
       }, 300);
+      timersDeRemocaoRef.current.set(key, { timer, productId, variantId });
     },
-    [cart, propOnRemove, removeFromCart],
+    [propOnRemove, removeFromCart],
   );
   function navegarAbasPeloTeclado(evento: KeyboardEvent<HTMLButtonElement>) {
     if (evento.altKey || evento.ctrlKey || evento.metaKey || evento.shiftKey)
@@ -1273,6 +1440,7 @@ function ConteudoDoCarrinho({
                     <CartItemsList
                       cart={cart}
                       removingId={removingId}
+                      removingIds={removingIds}
                       onUpdateQuantity={onUpdateQuantity}
                       onRemove={handleRemove}
                       handleClearCart={handleClearCart}
@@ -1593,7 +1761,7 @@ function ConteudoDoCarrinho({
                             </div>
                             <div className="min-w-0">
                               <p className="text-[13px] font-semibold text-foreground">
-                                {soPeloApp
+                                {pedeContaParaPagarPeloApp
                                   ? "Entre para finalizar"
                                   : "Comprar como Convidado"}
                               </p>
@@ -1602,7 +1770,7 @@ function ConteudoDoCarrinho({
                                     sem forma na entrega só fecha pelo app, e
                                     isso exige conta; fora da cidade também.
                                     O checkout avisa os dois antes do envio. */}
-                                {soPeloApp
+                                {pedeContaParaPagarPeloApp
                                   ? "Nesta loja o pagamento é feito pelo app, por isso é preciso entrar na sua conta para finalizar."
                                   : "Você pode comprar como visitante em muitos casos; se precisar de conta, avisamos antes de finalizar."}
                               </p>
@@ -1638,7 +1806,7 @@ function ConteudoDoCarrinho({
                             }}
                             className="h-[52px] w-full rounded-2xl border border-solid border-border bg-background text-[15px] font-semibold text-foreground transition-colors hover:bg-muted active:scale-[0.98]"
                           >
-                            {soPeloApp
+                            {pedeContaParaPagarPeloApp
                               ? "Ver o pedido antes de entrar"
                               : "Continuar como Convidado"}
                           </button>
@@ -2018,6 +2186,44 @@ function ConteudoDoCarrinho({
                 </AnimatePresence>
               </div>
 
+              {/* Paginação da cliente: exibe apenas quando há mais páginas no
+                  servidor além das já carregadas nesta sessão. Fica fora das
+                  sub-abas para servir tanto "Em andamento" quanto "Histórico"
+                  sem duplicar controles. */}
+              {user &&
+                orders.length > 0 &&
+                !consultaSemContaAberta &&
+                temMaisPedidosDoCliente &&
+                carregarMaisPedidosDoCliente && (
+                  <div className="mt-4 flex flex-col items-center gap-2">
+                    {erroCarregarMaisPedidosDoCliente && (
+                      <p
+                        role="alert"
+                        className="text-center text-sm font-medium text-amber-700 dark:text-amber-400"
+                      >
+                        {erroCarregarMaisPedidosDoCliente}
+                      </p>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        haptic.light();
+                        setTocouNestaVisita(true);
+                        void carregarMaisPedidosDoCliente();
+                      }}
+                      disabled={Boolean(carregandoMaisPedidosDoCliente)}
+                      aria-busy={Boolean(carregandoMaisPedidosDoCliente)}
+                      className="min-h-11 rounded-2xl border border-solid border-border bg-background px-5 text-sm font-semibold text-foreground transition-colors hover:bg-muted active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      {carregandoMaisPedidosDoCliente
+                        ? "Carregando..."
+                        : erroCarregarMaisPedidosDoCliente
+                          ? "Tentar novamente"
+                          : "Carregar mais pedidos"}
+                    </button>
+                  </div>
+                )}
+
               {/* Rodapé fixo da conta COM pedidos (27/11/2026): o pedido que
                   não aparece na lista tem caminho também aqui, não só na
                   lista vazia (que já o oferece — sem repetir). Fica fora das
@@ -2073,6 +2279,7 @@ function ConteudoDoCarrinho({
               className="min-h-11"
               onClick={() => {
                 confirmouEsvaziarRef.current = true;
+                cancelarRemocoesPendentes();
                 clearCart();
               }}
             >

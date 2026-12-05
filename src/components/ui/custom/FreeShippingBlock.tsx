@@ -11,6 +11,10 @@ import {
   promessasDeFrete,
   semMetaDeFreteGratis,
 } from "@/lib/estrategias-de-frete";
+import {
+  chavesDeTransportadoraDaLista,
+  entregaPropriaLigada,
+} from "@/lib/guarda-de-frete";
 // FRETE V2 (frente B, 03/09): o que a Home anuncia passa a ser derivado do
 // PRESET escolhido pelo lojista — fonte única em presets-de-frete-gratis.ts.
 import { presetDoConfig } from "@/lib/presets-de-frete-gratis";
@@ -84,6 +88,16 @@ export function AvisoDeFreteGratis({
   const metaEmCentavos = Math.round(minShipping * 100);
   const remaining = Math.max(0, (metaEmCentavos - totalEmCentavos) / 100);
   const isGoalReached = totalEmCentavos >= metaEmCentavos;
+  const soMaisBarataNacional =
+    promessas.iguais &&
+    config.nationalBenefitScope === "mais_barata" &&
+    config.shippingCoverage !== "local" &&
+    (!Array.isArray(config.enabledShippingMethods) ||
+      chavesDeTransportadoraDaLista(config.enabledShippingMethods).length > 0);
+  const avisoDeAlcanceNacional =
+    isGoalReached && preset === "acima_de_valor" && soMaisBarataNacional
+      ? `${entregaPropriaLigada(config.localDeliveryEnabled) ? "Entrega local grátis. " : ""}Para envios nacionais, o frete é grátis na opção mais barata. Se houver empate, todas as mais baratas ficam grátis.`
+      : null;
   const progressPercent = isGoalReached
     ? 100
     : (totalEmCentavos / metaEmCentavos) * 100;
@@ -152,9 +166,14 @@ export function AvisoDeFreteGratis({
             {sempre
               ? soLocal
                 ? "Pedido com entrega local sai grátis."
-                : "Todo pedido sai com entrega grátis."
+                : soMaisBarataNacional
+                  ? "A opção mais barata sai grátis se houver envio para seu CEP."
+                  : "Todo pedido sai com entrega grátis se houver envio para seu CEP."
               : liberado
-                ? "Já vale para o seu carrinho."
+                ? (avisoDeAlcanceNacional ??
+                  (soLocal
+                    ? "Já vale para o seu carrinho."
+                    : "Já vale para o seu carrinho se houver envio para seu CEP."))
                 : totalCartValue > 0
                   ? `${formatCurrency(totalCartValue)} de ${formatCurrency(minShipping)}`
                   : `Compras a partir de ${formatCurrency(minShipping)}`}
@@ -189,13 +208,19 @@ export function AvisoDeFreteGratis({
             </div>
             <div className="min-w-0 flex-1">
               <div className="text-[11px] font-semibold leading-[14px] text-zinc-400">
-                {soLocal ? "Entrega na cidade" : "Toda a loja"}
+                {soLocal
+                  ? "Entrega na cidade"
+                  : soMaisBarataNacional
+                    ? "Opções de envio"
+                    : "Toda a loja"}
               </div>
               <h3 className="mt-0.5 text-[15px] font-bold leading-5 text-white">
                 <span className="text-emerald-400 font-extrabold">
                   {soLocal
                     ? "Frete grátis na cidade"
-                    : "Frete grátis em toda a loja"}
+                    : soMaisBarataNacional
+                      ? "Frete grátis na opção mais barata"
+                      : "Frete grátis em toda a loja"}
                 </span>
               </h3>
             </div>
@@ -203,7 +228,9 @@ export function AvisoDeFreteGratis({
           <p className="mt-2 text-xs font-medium leading-4 text-zinc-300">
             {soLocal
               ? "Pedido com entrega local sai grátis."
-              : "Qualquer pedido sai com entrega grátis."}
+              : soMaisBarataNacional
+                ? "Se houver envio para seu CEP, a opção nacional mais barata sai grátis."
+                : "Qualquer pedido sai com entrega grátis se houver envio para seu CEP."}
           </p>
         </div>
         <div className="h-2 shrink-0" />
@@ -264,9 +291,12 @@ export function AvisoDeFreteGratis({
 
   const renderSubtext = () => {
     if (isGoalReached) {
-      return soLocal
-        ? "Seu carrinho já ganhou entrega local grátis!"
-        : "Seu carrinho já ganhou entrega grátis!";
+      return (
+        avisoDeAlcanceNacional ??
+        (soLocal
+          ? "Seu carrinho já ganhou entrega local grátis!"
+          : "Seu carrinho já ganhou entrega grátis se houver envio para seu CEP.")
+      );
     }
     if (totalCartValue > 0) {
       return (

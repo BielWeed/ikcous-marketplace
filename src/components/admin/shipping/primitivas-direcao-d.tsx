@@ -1,3 +1,4 @@
+import { TrilhoDaChave } from "@/components/admin/chaveDoPainel";
 import type { ReactNode } from "react";
 
 /**
@@ -114,20 +115,7 @@ export function Chave({
   readonly onToggle?: () => void;
   readonly desabilitado?: boolean;
 }) {
-  const pino = (
-    <span
-      aria-hidden="true"
-      className={`relative inline-block h-[26px] w-[46px] shrink-0 rounded-full transition-colors duration-200 ${
-        ligada ? "bg-admin-accent" : "bg-zinc-700"
-      }`}
-    >
-      <span
-        className={`absolute left-[3px] top-[3px] size-5 rounded-full bg-white shadow-md transition-transform duration-200 ${
-          ligada ? "translate-x-5" : "translate-x-0"
-        }`}
-      />
-    </span>
-  );
+  const pino = <TrilhoDaChave ligada={ligada} />;
   if (!onToggle) {
     return (
       <span title={rotulo} className="inline-flex items-center">
@@ -143,7 +131,7 @@ export function Chave({
       aria-label={rotulo}
       onClick={onToggle}
       disabled={desabilitado}
-      className="inline-flex min-h-11 cursor-pointer items-center disabled:pointer-events-none disabled:opacity-50"
+      className="inline-flex min-h-11 cursor-pointer items-center disabled:pointer-events-none"
     >
       {pino}
     </button>

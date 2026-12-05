@@ -98,8 +98,14 @@ vi.mock("@/lib/supabase", () => ({
         delete: () => ({
           eq: (_col1: string, userId: string) => ({
             eq: (_col2: string, productId: string) => {
-              dbRows.delete(`${userId}|${productId}`);
-              return Promise.resolve({ error: null });
+              return {
+                select: async () => ({
+                  data: dbRows.delete(`${userId}|${productId}`)
+                    ? [{ product_id: productId }]
+                    : [],
+                  error: null,
+                }),
+              };
             },
           }),
         }),

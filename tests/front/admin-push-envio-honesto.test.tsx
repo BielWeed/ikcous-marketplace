@@ -66,6 +66,10 @@ const { estadoDoBanco } = vi.hoisted(() => ({
     // aqui é "insert vai dar certo"; preencher é "o banco recusou esta
     // linha".
     erroDoInsertNotificacoes: null as null | { message: string; code?: string },
+    // Quais chamadas ao insert de `notificacoes` (1, 2, ...) o banco recusa:
+    // a campanha para um grupo grava em lotes de 100, e só um lote pode cair.
+    chamadasDoAviso: 0,
+    lotesDoAvisoRecusados: [] as number[],
     erroDoInsertDoHistorico: null as null | { message: string },
   },
 }));
@@ -115,7 +119,7 @@ vi.mock("@/lib/supabase", () => ({
             Promise.resolve({ count: estadoDoBanco.subCount, error: null }),
         };
       }
-      if (tabela === "public_profiles") {
+      if (tabela === "profiles") {
         return {
           select: () => ({
             eq: () => ({
@@ -174,6 +178,16 @@ vi.mock("@/lib/supabase", () => ({
             // Como o postgrest-js de verdade: uma linha recusada NÃO lança
             // exceção — resolve com `{ error }` preenchido, e nada entra na
             // tabela.
+            estadoDoBanco.chamadasDoAviso += 1;
+            if (
+              estadoDoBanco.lotesDoAvisoRecusados.includes(
+                estadoDoBanco.chamadasDoAviso,
+              )
+            ) {
+              return Promise.resolve({
+                error: { message: "RLS negou a linha", code: "42501" },
+              });
+            }
             if (estadoDoBanco.erroDoInsertNotificacoes) {
               return Promise.resolve({
                 error: estadoDoBanco.erroDoInsertNotificacoes,
@@ -296,6 +310,8 @@ describe("AdminPushView — o envio não engole o aviso do app, e o histórico n
     estadoDoBanco.respostaDoEnvio = { enviados: 1, falharam: 0, falhas: [] };
     estadoDoBanco.historico = [];
     estadoDoBanco.erroDoInsertNotificacoes = null;
+    estadoDoBanco.chamadasDoAviso = 0;
+    estadoDoBanco.lotesDoAvisoRecusados = [];
     inserts.notificacoes = [];
     inserts.pushLog = [];
 
@@ -417,13 +433,13 @@ describe("AdminPushView — o envio não engole o aviso do app, e o histórico n
     // meio da corrida em vez de num cliente já sem aparelho desde sempre.
     estadoDoBanco.alvosDoClienteEspecifico = [
       {
-        user_id: "cliente-sem-aparelho",
+        user_id: "00000000-0000-4000-8000-000000000001",
         endpoint: "e1",
         p256dh: "p1",
         auth: "a1",
       },
     ];
-    await abrirTela("cliente-sem-aparelho");
+    await abrirTela("00000000-0000-4000-8000-000000000001");
     await preencherMensagem("Oferta especial", "Corre que acaba hoje!");
 
     estadoDoBanco.alvosDoClienteEspecifico = [];
@@ -432,7 +448,7 @@ describe("AdminPushView — o envio não engole o aviso do app, e o histórico n
 
     expect(inserts.notificacoes).toHaveLength(1);
     expect(inserts.notificacoes[0]).toMatchObject({
-      usuario_id: "cliente-sem-aparelho",
+      usuario_id: "00000000-0000-4000-8000-000000000001",
       titulo: "Oferta especial",
       mensagem: "Corre que acaba hoje!",
     });
@@ -469,13 +485,13 @@ describe("AdminPushView — o envio não engole o aviso do app, e o histórico n
   it("cliente específico COM aparelho: continua criando o log de envio e o aviso no app (sem regressão)", async () => {
     estadoDoBanco.alvosDoClienteEspecifico = [
       {
-        user_id: "cliente-com-aparelho",
+        user_id: "00000000-0000-4000-8000-000000000002",
         endpoint: "https://push.example/2",
         p256dh: "p2",
         auth: "a2",
       },
     ];
-    await abrirTela("cliente-com-aparelho");
+    await abrirTela("00000000-0000-4000-8000-000000000002");
     await preencherMensagem("Chegou novidade", "Confere lá na loja!");
 
     await clicarEnviar();
@@ -484,7 +500,7 @@ describe("AdminPushView — o envio não engole o aviso do app, e o histórico n
     expect(invokeSendPush).toHaveBeenCalledTimes(1);
     expect(inserts.notificacoes).toHaveLength(1);
     expect(inserts.notificacoes[0]).toMatchObject({
-      usuario_id: "cliente-com-aparelho",
+      usuario_id: "00000000-0000-4000-8000-000000000002",
     });
   });
 
@@ -559,7 +575,7 @@ describe("AdminPushView — o envio não engole o aviso do app, e o histórico n
   describe("Conserto 3 — cliente específico sem aparelho não trava mais o botão", () => {
     it("cliente específico sem aparelho, medido como zero (sem corrida): o botão fica HABILITADO e a tela avisa antes do clique", async () => {
       estadoDoBanco.alvosDoClienteEspecifico = [];
-      await abrirTela("cliente-sem-aparelho");
+      await abrirTela("00000000-0000-4000-8000-000000000001");
 
       expect(botaoEnviar()?.disabled).toBe(false);
       expect(texto()).toMatch(/não tem aparelho/i);
@@ -585,6 +601,7 @@ describe("AdminPushView — o envio não engole o aviso do app, e o histórico n
     });
 
     it("alcance desconhecido (a medição falhou): o botão continua DESABILITADO, mesmo com cliente específico", async () => {
+      const idSemMedicao = "00000000-0000-4000-8000-000000000003";
       const { supabase } = await import("@/lib/supabase");
       const original = supabase.rpc;
       (supabase as any).rpc = vi.fn(
@@ -592,7 +609,7 @@ describe("AdminPushView — o envio não engole o aviso do app, e o histórico n
           if (
             (nome === "get_segmented_push_targets" ||
               nome === "get_segmented_push_count") &&
-            args.p_segment === "cliente-sem-medicao"
+            args.p_segment === idSemMedicao
           ) {
             // A medição agora usa a count — as DUAS falham para este
             // cliente, que é o cenário (o banco não conseguiu medir).
@@ -609,7 +626,7 @@ describe("AdminPushView — o envio não engole o aviso do app, e o histórico n
         },
       );
 
-      await abrirTela("cliente-sem-medicao");
+      await abrirTela(idSemMedicao);
 
       expect(botaoEnviar()?.disabled).toBe(true);
       // Sem medição não há como saber se falta aparelho — não afirma isso.
@@ -626,7 +643,7 @@ describe("AdminPushView — o envio não engole o aviso do app, e o histórico n
   describe("Conserto 4 — insert do aviso recusado pelo banco não vira sucesso", () => {
     it("cliente específico sem aparelho: se o banco recusar o insert do aviso, a tela NÃO diz que registrou, e o texto continua no formulário", async () => {
       estadoDoBanco.alvosDoClienteEspecifico = [];
-      await abrirTela("cliente-sem-aparelho");
+      await abrirTela("00000000-0000-4000-8000-000000000001");
       await preencherMensagem("Oferta especial", "Corre que acaba hoje!");
 
       // Recusa de verdade do banco traz código (RLS = 42501). Erro SEM código
@@ -722,6 +739,80 @@ describe("AdminPushView — o envio não engole o aviso do app, e o histórico n
         expect(texto).not.toMatch(/push saiu/i);
         expect(texto).not.toMatch(/se o push chegar/i);
       }
+    });
+  });
+
+  // 29/11/2026: na campanha para um grupo, o aviso dentro do app é gravado em
+  // lotes de 100. Se só um lote caía, a tela dizia "O aviso dentro do app não
+  // foi registrado" — falso para quem já tinha recebido — e a lojista que
+  // reenviava duplicava o aviso para eles. Agora a frase diz para quantos foi.
+  describe("campanha para um grupo: falha parcial do aviso dentro do app", () => {
+    const grupoDe = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({
+        user_id: `cliente-${i}`,
+        endpoint: `https://push.example/${i}`,
+        p256dh: "p",
+        auth: "a",
+      }));
+
+    async function enviarParaInativos(clientes: number) {
+      estadoDoBanco.porSegmento.inactive = grupoDe(clientes);
+      invokeSendPush.mockResolvedValue({
+        data: { enviados: clientes, falharam: 0, falhas: [] },
+        error: null,
+      });
+      await abrirTela();
+      await preencherMensagem("Saudade de você", "Volte e ganhe frete");
+      const botaoInativo = Array.from(
+        hospedeiro.querySelectorAll("button"),
+      ).find((b) => (b.textContent ?? "").includes("Inativos há 30 dias"));
+      expect(botaoInativo).toBeTruthy();
+      await act(async () => {
+        botaoInativo!.click();
+      });
+      await act(async () => {
+        await esperar(80);
+      });
+      await clicarEnviar();
+      const { toast } = await import("sonner");
+      return toast.warning as ReturnType<typeof vi.fn>;
+    }
+
+    it("um lote recusado: diz para quantos clientes foi registrado e que reenviar repete", async () => {
+      estadoDoBanco.lotesDoAvisoRecusados = [2];
+      const aviso = await enviarParaInativos(150);
+
+      expect(estadoDoBanco.chamadasDoAviso).toBe(2);
+      expect(inserts.notificacoes).toHaveLength(100);
+      expect(aviso).toHaveBeenCalledWith(
+        "O aviso dentro do app foi registrado para 100 de 150 clientes",
+        {
+          description:
+            "O banco não confirmou o aviso para os outros 50. Reenviar repete a mensagem para quem já recebeu. Confira o resultado do envio acima.",
+        },
+      );
+      expect(aviso).not.toHaveBeenCalledWith(
+        "O aviso dentro do app não foi registrado",
+        expect.anything(),
+      );
+    });
+
+    it("todos os lotes recusados: segue a frase de que o aviso não foi registrado", async () => {
+      estadoDoBanco.lotesDoAvisoRecusados = [1, 2];
+      const aviso = await enviarParaInativos(150);
+
+      expect(inserts.notificacoes).toHaveLength(0);
+      expect(aviso).toHaveBeenCalledWith(
+        "O aviso dentro do app não foi registrado",
+        expect.anything(),
+      );
+    });
+
+    it("controle: todos os lotes gravados, nenhum aviso de falha", async () => {
+      const aviso = await enviarParaInativos(150);
+
+      expect(inserts.notificacoes).toHaveLength(150);
+      expect(aviso).not.toHaveBeenCalled();
     });
   });
 

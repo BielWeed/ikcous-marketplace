@@ -37,7 +37,7 @@ import {
   cupomPodeCobrirACompraInteira,
 } from "@/lib/cupom-que-cobre-a-compra";
 import { porcentagem } from "@/lib/cupons-do-checkout";
-import { formasPagamentoNaEntregaValidas } from "@/lib/formas-de-pagamento-na-entrega";
+import { formasNaEntregaOferecidas } from "@/lib/loja-se-preparando";
 import { type TomDeEstado, classeDoTexto } from "@/lib/tons-de-estado";
 import { cn, formatCurrency } from "@/lib/utils";
 import type { View } from "@/types";
@@ -126,8 +126,9 @@ export const AdminCouponsView = memo(function AdminCouponsView({
   const configFalhou = configIndisponivel === true;
   // Mesma regra do formulario: sem nenhuma forma 'na retirada/entrega', a loja
   // so recebe pelo app e um cupom que zera a compra deixa a cliente sem caminho.
-  const lojaSoRecebePeloApp =
-    formasPagamentoNaEntregaValidas(config.formasPagamentoEntrega).length === 0;
+  // `formasNaEntregaOferecidas`: a loja nova que ainda não confirmou o
+  // pagamento na entrega (20261655000000) também não o oferece (lote 746).
+  const lojaSoRecebePeloApp = formasNaEntregaOferecidas(config).length === 0;
 
   const [isUpdatingConfig, setIsUpdatingConfig] = useState(false);
   const configEmVooRef = useRef(false);
@@ -187,6 +188,18 @@ export const AdminCouponsView = memo(function AdminCouponsView({
   };
   const [showHelpModal, setShowHelpModal] = useState(false);
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
+  const copiadoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const montadoRef = useRef(true);
+  useEffect(() => {
+    montadoRef.current = true;
+    return () => {
+      montadoRef.current = false;
+      if (copiadoTimerRef.current !== null) {
+        clearTimeout(copiadoTimerRef.current);
+        copiadoTimerRef.current = null;
+      }
+    };
+  }, []);
   const [couponToDelete, setCouponToDelete] = useState<string | null>(null);
   const exclusoesEmVooRef = useRef(new Set<string>());
   const [exclusoesEmVoo, setExclusoesEmVoo] = useState<Set<string>>(
@@ -229,6 +242,10 @@ export const AdminCouponsView = memo(function AdminCouponsView({
   // Reset states when active is false to prevent focus traps and scroll lock
   useEffect(() => {
     if (!active) {
+      if (copiadoTimerRef.current !== null) {
+        clearTimeout(copiadoTimerRef.current);
+        copiadoTimerRef.current = null;
+      }
       setCouponToDelete(null);
       setCopiedCode(null);
       setShowHelpModal(false);
@@ -239,13 +256,20 @@ export const AdminCouponsView = memo(function AdminCouponsView({
   // "copiado" em verde aparecia até com a API recusando.
   const handleCopyCode = async (code: string) => {
     const ok = await copiarParaClipboard(code);
+    if (!montadoRef.current) return;
     if (!ok) {
       toast.error("Não foi possível copiar.");
       return;
     }
+    if (copiadoTimerRef.current !== null) {
+      clearTimeout(copiadoTimerRef.current);
+    }
     setCopiedCode(code);
     toast.success(`Código "${code}" copiado!`);
-    setTimeout(() => setCopiedCode(null), 2000);
+    copiadoTimerRef.current = setTimeout(() => {
+      copiadoTimerRef.current = null;
+      setCopiedCode(null);
+    }, 2000);
   };
 
   const handleDelete = (id: string) => {
@@ -699,6 +723,8 @@ export const AdminCouponsView = memo(function AdminCouponsView({
                     <motion.div
                       key={coupon.id}
                       variants={itemVariants}
+                      initial="hidden"
+                      animate="visible"
                       layout
                       className="group min-w-0 rounded-[20px] border border-admin-border bg-admin-surface p-3"
                     >
@@ -1055,7 +1081,7 @@ export const AdminCouponsView = memo(function AdminCouponsView({
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter className="mt-4 gap-2">
-            <AlertDialogCancel className={SECUNDARIO}>
+            <AlertDialogCancel className={`${SECUNDARIO} border-solid`}>
               Cancelar
             </AlertDialogCancel>
             <AlertDialogAction onClick={confirmDeleteCoupon} className={PERIGO}>

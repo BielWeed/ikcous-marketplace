@@ -848,7 +848,28 @@ for (const [nome, { aplica, deadlockEm }] of Object.entries(MUTANTES)) {
   );
 }
 
-T.main().catch((e) => {
-  console.error(e.stack || e.message);
-  process.exit(1);
-});
+// A 20261683000000 (a troca baixa a peca entregue) troca a assinatura da conclusao (+ p_entregues): a de 5 parametros que esta prova
+// reinstala conviveria com a de 6 ("function is not unique"). Sai antes, COMMITADA so neste clone descartavel do rodar-isolado.cjs.
+async function semAsSucessorasDeAssinaturaNova() {
+  const c = await novoCliente();
+  try {
+    assert.match(
+      (await c.query("SELECT current_database() AS d")).rows[0].d,
+      /^prova_/,
+    );
+    await c.query("BEGIN");
+    await require("./a-troca-baixa-a-peca-entregue-posterior.cjs").desfazerTrocaBaixaNaTransacao(
+      c,
+    );
+    await c.query("COMMIT");
+  } finally {
+    await c.end().catch(() => {});
+  }
+}
+
+semAsSucessorasDeAssinaturaNova()
+  .then(() => T.main())
+  .catch((e) => {
+    console.error(e.stack || e.message);
+    process.exit(1);
+  });

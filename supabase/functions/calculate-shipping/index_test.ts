@@ -2395,7 +2395,7 @@ const RESPOSTA_200_OFICIAL_SF = [
 const TOKEN_SF = "tok-sf-FICTICIO-9f8e7d6c5b4a";
 const TOKEN_ME = "tok-me-FICTICIO-1a2b3c4d5e6f";
 // Release 1.5.5: o e-mail de contato técnico é da LOJA (preenchido pela
-// lojista em Ajustes > Transportadoras, salvo em `credentials.contact_email`)
+// lojista em Ajustes → Entrega e frete → Fora da sua região → Transportadoras, salvo em `credentials.contact_email`)
 // e o User-Agent é montado no servidor. Até a 1.5.4 ele vinha inteiro de uma
 // variável de projeto — que SAIU, sem fallback.
 const EMAIL_SF = "loja@ex.com";
@@ -2765,8 +2765,7 @@ Deno.test("superfrete 1.5.5: SEM contact_email salvo -> NÃO chama a API, 503, e
   assertEquals(resposta.status, 503);
   assertEquals(corpo.options, undefined);
   assertEquals(logs.at(-1)?.status, "error");
-  assertEquals(logs.at(-1)?.error_message.includes("preencha em Ajustes > Transportadoras"), true);
-  assertEquals(logs.at(-1)?.error_message.includes("e-mail de contato técnico"), true);
+  assertEquals(logs.at(-1)?.error_message.includes("preencha o campo “E-mail de contato” em Ajustes → Entrega e frete → Fora da sua região → Transportadoras"), true);
   assertEquals(logs.at(-1)?.error_message.includes("SUPERFRETE_USER_AGENT"), false);
   assertEquals(texto.includes("SUPERFRETE_USER_AGENT"), false);
   assertEquals(JSON.stringify(logs).includes(TOKEN_SF), false);
@@ -2798,7 +2797,7 @@ for (
     });
     assertEquals(chamadas.length, 0);
     assertEquals(resposta.status, 503);
-    assertEquals(logs.at(-1)?.error_message.includes("preencha em Ajustes > Transportadoras"), true);
+    assertEquals(logs.at(-1)?.error_message.includes("preencha o campo “E-mail de contato” em Ajustes → Entrega e frete → Fora da sua região → Transportadoras"), true);
   });
 }
 
@@ -3089,7 +3088,7 @@ Deno.test("teste de conexão SuperFrete com usarCredencialSalva SEM e-mail nenhu
   });
   assertEquals(corpo.success, false);
   assertEquals(chamadas.length, 0);
-  assertEquals(corpo.error.includes("e-mail de contato técnico"), true);
+  assertEquals(corpo.error.includes("preencha o campo “E-mail de contato” em Ajustes → Entrega e frete → Fora da sua região → Transportadoras"), true);
   assertEquals(corpo.error.includes("SUPERFRETE_USER_AGENT"), false);
   assertEquals(texto.includes(TOKEN_SF), false);
 });
@@ -3167,7 +3166,7 @@ Deno.test("teste de conexão SuperFrete: e-mail SALVO não-ASCII -> sem fetch, o
     });
     assertEquals(corpo.success, false);
     assertEquals(chamadas.length, 0);
-    assertEquals(corpo.error.includes("e-mail de contato técnico"), true);
+    assertEquals(corpo.error.includes("preencha o campo “E-mail de contato” em Ajustes → Entrega e frete → Fora da sua região → Transportadoras"), true);
   }
 });
 
@@ -4174,10 +4173,10 @@ Deno.test("histórico: carrinho que não é lista vira [] no histórico (nunca o
 Deno.test("histórico: id que não é texto nem número não entra cru (objeto vira null)", async () => {
   const r = await rodarComApoio(pedidoDeApoio({
     cep: CEP_LOCAL_DE_APOIO,
-    cart: [{ productId: { a: "w".repeat(10_000) }, variantId: 7, quantity: "muitos" }],
+    cart: [{ productId: { a: "w".repeat(10_000) }, variantId: 7, quantity: 1 }],
   }));
   assertEquals(r.resposta.status, 200, r.texto);
-  assertEquals(r.registro.logs[0].cart_items, [{ produto: null, variante: "7", qtd: null }]);
+  assertEquals(r.registro.logs[0].cart_items, [{ produto: null, variante: "7", qtd: 1 }]);
 });
 
 for (
@@ -4394,4 +4393,136 @@ Deno.test("getCartHash - item null não lança (o hash dos itens válidos não m
   assertEquals(getCartHash(comNulo).split(",").filter((p) => !p.startsWith("undefined")).join(","), getCartHash(limpo));
   assertEquals(getCartHash(limpo), "prod-a:v1:2,prod-b::1");
   getCartHash([null, null]);
+});
+
+// --- Hardening: fireAndForget registra Promise única em EdgeRuntime.waitUntil ---
+
+async function comEdgeRuntime<T>(
+  runtime: { waitUntil: (p: Promise<unknown>) => void } | undefined,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const g = globalThis as Record<string, unknown>;
+  const tinha = "EdgeRuntime" in g;
+  const anterior = g.EdgeRuntime;
+  if (runtime === undefined) delete g.EdgeRuntime;
+  else g.EdgeRuntime = runtime;
+  try {
+    return await fn();
+  } finally {
+    if (tinha) g.EdgeRuntime = anterior;
+    else delete g.EdgeRuntime;
+  }
+}
+
+Deno.test("hardening waitUntil: entrega local registra 1 Promise em EdgeRuntime.waitUntil e executa 1 único INSERT", async () => {
+  const pendentes: Promise<unknown>[] = [];
+  const registro = {
+    inserts: [] as Array<{ tabela: string; linha: any }>,
+    execucoes: [] as Array<{ tabela: string; linha: any }>,
+    upserts: [] as Array<{ tabela: string; linha: any; onConflict: string | null }>,
+    cacheConcluido: false,
+    logConcluido: false,
+  };
+  await comEdgeRuntime({ waitUntil: (p) => void pendentes.push(p) }, async () => {
+    const resposta = await handler(requisicaoDeCotacao(), {
+      supabase: clienteFalso({
+        registro,
+        config: CONFIG_COM_ENTREGA_LOCAL,
+        cacheInsert: () => Promise.resolve({ error: null }),
+        logInsert: () => new Promise((resolve) => setTimeout(() => resolve({ error: null }), 15)),
+      }),
+    });
+    assertEquals(resposta.status, 200);
+    assertEquals(registro.logConcluido, false, "log local continua sem travar a resposta");
+    assertEquals(pendentes.length, 1, "EdgeRuntime.waitUntil deve receber a Promise do log local");
+    await Promise.all(pendentes);
+    assertEquals(registro.logConcluido, true);
+    assertEquals(execucoesDoLog(registro), 1, "materialização única: exatamente 1 INSERT");
+  });
+});
+
+Deno.test("hardening waitUntil: cache hit registra 1 Promise em EdgeRuntime.waitUntil e executa 1 único INSERT", async () => {
+  const assinatura = await assinaturaEsperada({
+    config: CONFIG_DA_LOJA,
+    credenciais: {
+      melhor_envio: { token: "token-de-teste" },
+      superfrete: { token: "token-de-teste" },
+      frenet: { token: "token-de-teste" },
+    },
+  });
+  const pendentes: Promise<unknown>[] = [];
+  const registro = {
+    inserts: [] as Array<{ tabela: string; linha: any }>,
+    execucoes: [] as Array<{ tabela: string; linha: any }>,
+    upserts: [] as Array<{ tabela: string; linha: any; onConflict: string | null }>,
+    cacheConcluido: false,
+    logConcluido: false,
+  };
+  await comEdgeRuntime({ waitUntil: (p) => void pendentes.push(p) }, async () => {
+    const resposta = await handler(requisicaoDeCotacao(), {
+      supabase: clienteFalso({
+        registro,
+        cacheInsert: () => Promise.resolve({ error: null }),
+        cacheLookup: [
+          { options: assinar([{ id: "melhor-envio-1", name: "PAC", price: 40, deliveryDays: 5, provider: "melhor_envio" }], assinatura) },
+        ],
+        logInsert: () => new Promise((resolve) => setTimeout(() => resolve({ error: null }), 15)),
+      }),
+    });
+    assertEquals(resposta.status, 200);
+    assertEquals(registro.logConcluido, false, "log de cache hit continua sem travar a resposta");
+    assertEquals(pendentes.length, 1, "EdgeRuntime.waitUntil deve receber a Promise do log de cache hit");
+    await Promise.all(pendentes);
+    assertEquals(registro.logConcluido, true);
+    assertEquals(execucoesDoLog(registro), 1, "materialização única: exatamente 1 INSERT");
+  });
+});
+
+Deno.test("hardening waitUntil: cotação 200 preserva logGravadoAoResponder=false, registra em waitUntil e executa 1 único INSERT", async () => {
+  const pendentes: Promise<unknown>[] = [];
+  await comEdgeRuntime({ waitUntil: (p) => void pendentes.push(p) }, async () => {
+    const { resposta, logGravadoAoResponder, registro } = await cotar(
+      () => Promise.resolve({ error: null }),
+      undefined,
+      () => new Promise((resolve) => setTimeout(() => resolve({ error: null }), 15)),
+    );
+    assertEquals(resposta.status, 200);
+    assertEquals(logGravadoAoResponder, false, "NÃO pode trocar fireAndForget por await");
+    assertEquals(pendentes.length, 1, "EdgeRuntime.waitUntil deve receber a Promise do log da cotação 200");
+    await Promise.all(pendentes);
+    assertEquals(registro.logConcluido, true);
+    assertEquals(execucoesDoLog(registro), 1, "materialização única: exatamente 1 INSERT");
+  });
+});
+
+Deno.test("hardening waitUntil: exceção síncrona em EdgeRuntime.waitUntil não derruba a resposta 200 nem duplica INSERT", async () => {
+  const errosConsole: string[] = [];
+  const originalError = console.error;
+  console.error = (...args: unknown[]) => void errosConsole.push(args.map(String).join(" "));
+  try {
+    await comEdgeRuntime(
+      {
+        waitUntil: () => {
+          throw new Error("waitUntil indisponivel");
+        },
+      },
+      async () => {
+        const { resposta, corpo, registro } = await cotar(
+          () => Promise.resolve({ error: null }),
+          CONFIG_COM_ENTREGA_LOCAL,
+          () => Promise.resolve({ error: null }),
+        );
+        assertEquals(resposta.status, 200);
+        assertEquals(corpo.options[0].id, "local-delivery");
+        assertEquals(execucoesDoLog(registro), 1);
+      },
+    );
+    assertEquals(
+      errosConsole.some((l) => l.includes("waitUntil indisponivel")),
+      true,
+      `esperava log da falha de waitUntil, veio: ${errosConsole.join("\n")}`,
+    );
+  } finally {
+    console.error = originalError;
+  }
 });

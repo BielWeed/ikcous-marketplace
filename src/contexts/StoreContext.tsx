@@ -7,6 +7,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { useSyncListener } from "@/hooks/useDataVault";
 import { useLeaderElection } from "@/hooks/useLeaderElection";
 import { pedirBannersNoBoot } from "@/lib/banners-da-vitrine";
+import { catalogoIgual, produtoIgual } from "@/lib/comparar-produtos";
 import { DataVault } from "@/lib/dataVault";
 import { abrirCatalogoEmVoo } from "@/lib/deposito-do-catalogo";
 import { mensagemDeErroDeSessaoDoPainel } from "@/lib/erro-de-sessao-do-painel";
@@ -108,6 +109,22 @@ interface StoreContextType {
   /** Só fica true após aplicar uma resposta da rede nesta montagem, nunca do cofre. */
   catalogoDaRedeAplicado: boolean;
   /**
+   * `true` enquanto `products` é só a PRIMEIRA página do catálogo: 1ª visita
+   * (nada na tela) de loja com mais de uma página. A vitrine mostra a página
+   * logo, e o resto continua baixando. Enquanto baixa, `loadingProducts`
+   * segue `true` (quem conclui "nenhum produto" pelo fim do carregamento
+   * espera); se o resto FALHA, `loadingProducts` vira `false` com este campo
+   * ainda `true` e `catalogoErro` ligado: lista incompleta, não "loja sem o
+   * produto". Volta a `false` quando o catálogo inteiro (rede ou cofre)
+   * chega. Campo ACRESCENTADO e opcional: ausente lê como `false`.
+   *
+   * LISTA INCOMPLETA (02/12/2026) = `catalogoParcial && catalogoErro`: a 1ª
+   * página está na tela e uma seguinte falhou. É o estado em que a vitrine e a
+   * busca avisam "só parte da loja"; `fetchProducts` (o toque da cliente) e o
+   * evento `online` continuam da última chave lida, sem recomeçar da página 1.
+   */
+  catalogoParcial?: boolean;
+  /**
    * `true` quando a leitura da configuração da loja FALHOU (rede, servidor) e
    * não há nada de verdade na tela: nem cópia salva no aparelho, nem resposta
    * do servidor (a resposta "ainda não há linha" conta como resposta). Nesse
@@ -136,6 +153,14 @@ interface StoreContextType {
   ) => Promise<boolean>;
   refresh: (options?: { onlyConfig?: boolean }) => Promise<void>;
   fetchProducts: () => Promise<void>;
+  /**
+   * Relê UM produto (por id, na mesma fonte do catálogo) e troca só ele na
+   * lista e no cofre offline. Para a volta à ficha do produto: o catálogo
+   * inteiro de uma loja grande são vários MB no celular. Linha ausente na
+   * fonte (pausado para a cliente, excluído) tira o produto da lista, como a
+   * releitura do catálogo inteiro tiraria. Falha de rede não muda nada.
+   */
+  relerProduto: (id: string) => Promise<void>;
   calculateShipping: (
     cart: CartItem[],
     selectedOption?: ShippingOption | null,
@@ -480,6 +505,22 @@ type RespostaDaPaginaDoCatalogo = { data: any[] | null; error: any };
 /** De onde a próxima página continua: o último produto já lido. */
 type ChaveDoCatalogo = { dataCadastro: string; id: string };
 
+/**
+ * O que a leitura em páginas já baixou quando uma página seguinte falhou: as
+ * linhas, a chave do último produto (de onde continuar) e quantas páginas já
+ * foram (o teto de páginas conta o total, não por tentativa).
+ */
+type PaginasJaLidasDoCatalogo = {
+  linhas: any[];
+  depoisDe: ChaveDoCatalogo;
+  paginasLidas: number;
+};
+
+// Páginas já lidas só valem para retomar por este tempo (02/12/2026): preço e
+// estoque da 1ª página envelhecem, e o catálogo completo é gravado no cofre do
+// aparelho. Passou disso, a tentativa recomeça da página 1.
+const VALIDADE_DAS_PAGINAS_JA_LIDAS_MS = 5 * 60_000;
+
 /** Valor entre aspas na sintaxe do PostgREST (`\` e `"` escapados). */
 function entreAspasDoPostgrest(valor: string): string {
   return `"${valor.replace(/[\\"]/g, "\\$&")}"`;
@@ -532,6 +573,16 @@ function semLinhasRepetidas(linhas: any[]): any[] {
  * `lerPagina` recebe a chave do último produto lido (`null` na primeira
  * página) e o tamanho da página, e devolve a consulta já com o filtro
  * `filtroDepoisDaChave`, a ordem `data_cadastro desc, id asc` e o `limit`.
+ *
+ * `aoLerPrimeiraPagina` (opcional) recebe a 1ª página quando HÁ mais páginas
+ * por vir, antes de pedi-las: quem chama pode mostrá-la como lista parcial
+ * (01/12/2026). O retorno continua sendo o catálogo inteiro ou erro.
+ *
+ * `retomada` (opcional, 02/12/2026): `de` é o que uma leitura anterior já
+ * baixou (as linhas e a chave do último produto) e a leitura CONTINUA dali, sem
+ * pedir a página 1 de novo; `guardar` recebe o progresso depois de cada página
+ * que deu certo, para a próxima tentativa partir de lá se esta falhar. O
+ * retorno segue sendo o catálogo inteiro ou erro: nunca linhas pela metade.
  */
 async function lerCatalogoEmPaginas(
   lerPagina: (
@@ -539,6 +590,11 @@ async function lerCatalogoEmPaginas(
     tamanho: number,
   ) => PromiseLike<RespostaDaPaginaDoCatalogo>,
   aindaVale: () => boolean,
+  aoLerPrimeiraPagina?: (linhas: any[]) => void,
+  retomada?: {
+    de: PaginasJaLidasDoCatalogo | null;
+    guardar: (progresso: PaginasJaLidasDoCatalogo) => void;
+  },
 ): Promise<RespostaDaPaginaDoCatalogo> {
   const lerComPrazo = async (
     depoisDe: ChaveDoCatalogo | null,
@@ -560,19 +616,38 @@ async function lerCatalogoEmPaginas(
     data: null,
     error: new Error("página do catálogo sem data de cadastro ou id no fim"),
   });
-  const primeira = await lerComPrazo(null);
-  if (primeira.error || !primeira.data) return primeira;
-  if (primeira.data.length < PRODUTOS_POR_PAGINA) return primeira;
+  let linhas: any[];
+  let depoisDe: ChaveDoCatalogo | null;
+  let paginaInicial = 1;
+  if (retomada?.de) {
+    // Continua de onde a leitura anterior parou: a 1ª página já está na tela.
+    linhas = [...retomada.de.linhas];
+    depoisDe = retomada.de.depoisDe;
+    paginaInicial = retomada.de.paginasLidas;
+  } else {
+    const primeira = await lerComPrazo(null);
+    if (primeira.error || !primeira.data) return primeira;
+    if (primeira.data.length < PRODUTOS_POR_PAGINA) return primeira;
 
-  const linhas = [...primeira.data];
-  let depoisDe = chaveDaLinha(primeira.data[primeira.data.length - 1]);
-  if (!depoisDe) return semChave();
-  for (let pagina = 1; pagina < MAXIMO_DE_PAGINAS_DO_CATALOGO; pagina += 1) {
+    linhas = [...primeira.data];
+    depoisDe = chaveDaLinha(primeira.data[primeira.data.length - 1]);
+    if (!depoisDe) return semChave();
+    retomada?.guardar({ linhas: [...linhas], depoisDe, paginasLidas: 1 });
+    aoLerPrimeiraPagina?.(primeira.data);
+  }
+  for (
+    let pagina = paginaInicial;
+    pagina < MAXIMO_DE_PAGINAS_DO_CATALOGO;
+    pagina += 1
+  ) {
     // Consulta superada por outra mais nova: não gasta rede com o resto.
     if (!aindaVale()) {
       return { data: null, error: new Error("consulta de produtos superada") };
     }
     const resposta = await lerComPrazo(depoisDe);
+    if (!aindaVale()) {
+      return { data: null, error: new Error("consulta de produtos superada") };
+    }
     if (resposta.error) return { data: null, error: resposta.error };
     if (!resposta.data) {
       return {
@@ -580,8 +655,8 @@ async function lerCatalogoEmPaginas(
         error: new Error("página do catálogo voltou sem dados e sem erro"),
       };
     }
-    linhas.push(...resposta.data);
     if (resposta.data.length < PRODUTOS_POR_PAGINA) {
+      linhas.push(...resposta.data);
       return { data: semLinhasRepetidas(linhas), error: null };
     }
     const proxima = chaveDaLinha(resposta.data[resposta.data.length - 1]);
@@ -597,7 +672,13 @@ async function lerCatalogoEmPaginas(
         error: new Error("página do catálogo não avançou a chave"),
       };
     }
+    linhas.push(...resposta.data);
     depoisDe = proxima;
+    retomada?.guardar({
+      linhas: [...linhas],
+      depoisDe,
+      paginasLidas: pagina + 1,
+    });
   }
   console.warn(
     `[StoreContext] catálogo passou de ${MAXIMO_DE_PAGINAS_DO_CATALOGO} páginas; o resto não foi lido`,
@@ -620,6 +701,41 @@ const MINIMO_ENTRE_RETOMADAS_DA_CONFIG_MS = 3000;
 // falha de rede), a tela solta e as tentativas automáticas e a retomada voltam
 // a funcionar. É uma linha só (nome, frete, cores): 20 s, como o de salvar.
 const PRAZO_DA_LEITURA_DA_CONFIG_MS = 20_000;
+
+// O que o tempo real tocou durante a consulta vale mais que a resposta
+// (tirada do servidor antes do evento) -- na tela e no cofre offline.
+// Passada única O(N + K) mantendo a mesma ordem e semântica de
+// `mesclarProdutoNaLista` + `registroTocadoSobreARespostaDoProduto`.
+export function mesclarTocadosNoVoo(
+  lista: Product[],
+  tocadosNoVoo: ReadonlyMap<string, Product | null>,
+): Product[] {
+  if (tocadosNoVoo.size === 0) return lista;
+
+  const aplicados = new Set<string>();
+  const resultado: Product[] = [];
+
+  for (const produto of lista) {
+    if (!tocadosNoVoo.has(produto.id)) {
+      resultado.push(produto);
+      continue;
+    }
+    const registro = tocadosNoVoo.get(produto.id);
+    aplicados.add(produto.id);
+    if (registro === null || registro === undefined) {
+      continue;
+    }
+    resultado.push(registroTocadoSobreARespostaDoProduto(registro, produto));
+  }
+
+  for (const [id, registro] of tocadosNoVoo) {
+    if (registro !== null && !aplicados.has(id)) {
+      resultado.push(registro);
+    }
+  }
+
+  return resultado;
+}
 
 export function StoreProvider({
   children,
@@ -676,6 +792,20 @@ export function StoreProvider({
   const [loadingProducts, setLoadingProducts] = useState(true);
   const [catalogoErro, setCatalogoErro] = useState(false);
   const [catalogoDaRedeAplicado, setCatalogoDaRedeAplicado] = useState(false);
+  // Ver `catalogoParcial` em StoreContextType. O ref acompanha o estado para
+  // quem decide fora do render (nova tentativa automática, leitura do cofre).
+  const [catalogoParcial, setCatalogoParcial] = useState(false);
+  const catalogoParcialRef = useRef(false);
+  // Páginas que a lista parcial já baixou (a 1ª visita de loja grande) e a hora
+  // da 1ª: se uma página seguinte falha, a próxima tentativa continua dali em
+  // vez de recomeçar da página 1. Some quando o catálogo inteiro chega.
+  const paginasJaLidasRef = useRef<
+    (PaginasJaLidasDoCatalogo & { desde: number }) | null
+  >(null);
+  const marcarCatalogoParcial = useCallback((parcial: boolean) => {
+    catalogoParcialRef.current = parcial;
+    setCatalogoParcial(parcial);
+  }, []);
   // Novas tentativas automáticas do catálogo (rede ruim na 1ª visita): no
   // máximo ESPERAS_DO_CATALOGO_MS.length, com espera crescente, e só se ainda
   // não há nada na tela quando a espera termina -- quem tem cópia salva no
@@ -693,6 +823,12 @@ export function StoreProvider({
     string,
     Product | null
   > | null>(null);
+  // Eventos do tempo real de produtos: por id, e os que não dizem qual produto
+  // (catchUp, aviso em massa de outra aba). `relerProduto` anota os dois na
+  // largada e descarta a resposta (lista e cofre) se algum subiu: o evento é
+  // mais novo que a leitura dela -- a última unidade vendida voltava ao estoque.
+  const eventosAoVivoPorProdutoRef = useRef(new Map<string, number>());
+  const eventosAoVivoSemProdutoRef = useRef(0);
   const catalogoDaRedeAplicadoRef = useRef(false);
   const produtosNaTelaRef = useRef(0);
   const buscarProdutosRef = useRef<() => Promise<void>>(async () => {});
@@ -806,6 +942,13 @@ export function StoreProvider({
           !cancelled &&
           !catalogoDaRedeAplicadoRef.current
         ) {
+          // O cofre guarda catálogo INTEIRO: vale mais que a 1ª página da
+          // rede, se ela chegou antes, e a 1ª página não o troca depois
+          // (o ref é lido por ela antes do efeito que o acompanha rodar).
+          produtosNaTelaRef.current = cachedProducts.length;
+          catalogoParcialRef.current = false;
+          paginasJaLidasRef.current = null;
+          setCatalogoParcial(false);
           setProducts(cachedProducts);
           setLoadingProducts(false);
         }
@@ -1376,6 +1519,63 @@ export function StoreProvider({
     // todo desfecho -- sucesso (depois da gravação), falha, consulta superada.
     const fecharCatalogoEmVoo = abrirCatalogoEmVoo();
     let gravacaoDoCofreEmCurso = false;
+    // O que o tempo real tocou durante a consulta vale mais que a resposta
+    // (tirada do servidor antes do evento) -- na tela e no cofre offline.
+    const comOQueOTempoRealTocou = (lista: Product[]): Product[] =>
+      mesclarTocadosNoVoo(lista, tocadosNoVoo);
+    // 1ª VISITA DE LOJA GRANDE (01/12/2026): com a tela vazia, a 1ª página
+    // aparece assim que chega -- antes a cliente esperava TODAS as páginas
+    // (até dezenas de segundos no 3G). É lista PARCIAL: `loadingProducts`
+    // segue ligado, o cofre só é gravado com o catálogo inteiro (abaixo) e o
+    // registro do catálogo em voo continua aberto. A página vem na mesma
+    // ordem do catálogo, então o que ela mostra é o começo exato da lista
+    // final: quando o resto chega, nada que já estava na tela muda de ordem.
+    // Só a fonte pública (a do painel traz contagens da lojista) e só com a
+    // tela vazia: quem tem cópia no aparelho já vê a loja inteira.
+    const mostrarPrimeiraPagina = (linhasDaPagina: any[]) => {
+      if (!aindaVale() || produtosNaTelaRef.current > 0) return;
+      const pagina = comOQueOTempoRealTocou(
+        semLinhasRepetidas(linhasDaPagina).map((item: any) =>
+          mapProductFromDB(item),
+        ),
+      );
+      marcarCatalogoParcial(true);
+      setLoadingProducts(true);
+      setProducts((prev) => (prev.length > 0 ? prev : pagina));
+    };
+    // RETOMADA (02/12/2026): lista parcial na tela + páginas já baixadas
+    // (fonte pública) = continua da última chave lida, com o "carregando" de
+    // volta (a faixa da vitrine vira "Tentando de novo"). Passou da validade,
+    // ou a fonte é a do painel: recomeça da página 1.
+    let jaLidas = usaFontePainel ? null : paginasJaLidasRef.current;
+    if (
+      !catalogoParcialRef.current ||
+      (jaLidas && Date.now() - jaLidas.desde > VALIDADE_DAS_PAGINAS_JA_LIDAS_MS)
+    ) {
+      jaLidas = null;
+    }
+    if (!jaLidas) paginasJaLidasRef.current = null;
+    if (!usaFontePainel && catalogoParcialRef.current) {
+      setLoadingProducts(true);
+    }
+    const retomada = usaFontePainel
+      ? undefined
+      : {
+          de: jaLidas,
+          guardar: (progresso: PaginasJaLidasDoCatalogo) => {
+            if (
+              !aindaVale() ||
+              (!catalogoParcialRef.current && produtosNaTelaRef.current > 0)
+            ) {
+              return;
+            }
+            paginasJaLidasRef.current = {
+              ...progresso,
+              linhas: [...progresso.linhas],
+              desde: paginasJaLidasRef.current?.desde ?? Date.now(),
+            };
+          },
+        };
     try {
       let data: any[] | null = null;
       let error: any = null;
@@ -1402,17 +1602,22 @@ export function StoreProvider({
 
       // Fallback to public view if not admin or if admin query failed (e.g., PGRST205 or unauthenticated)
       if (!usaFontePainel || error) {
-        const publicRes = await lerCatalogoEmPaginas((depoisDe, tamanho) => {
-          const consulta = supabase
-            .from("vw_produtos_public")
-            .select("*, product_variants(*)");
-          return (
-            depoisDe ? consulta.or(filtroDepoisDaChave(depoisDe)) : consulta
-          )
-            .order("data_cadastro", { ascending: false })
-            .order("id", { ascending: true })
-            .limit(tamanho);
-        }, aindaVale);
+        const publicRes = await lerCatalogoEmPaginas(
+          (depoisDe, tamanho) => {
+            const consulta = supabase
+              .from("vw_produtos_public")
+              .select("*, product_variants(*)");
+            return (
+              depoisDe ? consulta.or(filtroDepoisDaChave(depoisDe)) : consulta
+            )
+              .order("data_cadastro", { ascending: false })
+              .order("id", { ascending: true })
+              .limit(tamanho);
+          },
+          aindaVale,
+          usaFontePainel ? undefined : mostrarPrimeiraPagina,
+          retomada,
+        );
 
         if (publicRes.error && error) {
           throw error;
@@ -1448,38 +1653,24 @@ export function StoreProvider({
 
       // Resposta de verdade (lista vazia inclusive): a falha acabou.
       tentativasDoCatalogoRef.current = 0;
+      paginasJaLidasRef.current = null;
       if (timerDoCatalogoRef.current) {
         clearTimeout(timerDoCatalogoRef.current);
         timerDoCatalogoRef.current = null;
       }
       setCatalogoErro(false);
 
-      let mapped = (data as any[]).map((item: any) => mapProductFromDB(item));
-      // O que o tempo real tocou durante a consulta vale mais que a resposta
-      // (tirada do servidor antes do evento) -- na tela e no cofre offline.
-      for (const [id, registro] of tocadosNoVoo) {
-        mapped =
-          mesclarProdutoNaLista(
-            mapped,
-            registro
-              ? {
-                  eventType: "UPDATE",
-                  id,
-                  registro: registroTocadoSobreARespostaDoProduto(
-                    registro,
-                    mapped.find((p) => p.id === id),
-                  ),
-                }
-              : { eventType: "DELETE", id },
-          ) ?? mapped;
-      }
+      const mapped = comOQueOTempoRealTocou(
+        (data as any[]).map((item: any) => mapProductFromDB(item)),
+      );
       produtosTocadosNaConsultaRef.current = null;
 
       catalogoDaRedeAplicadoRef.current = true;
       setCatalogoDaRedeAplicado(true);
+      marcarCatalogoParcial(false);
       setProducts((prev) => {
         if (minhaConsulta !== consultaDoCatalogoRef.current) return prev;
-        if (JSON.stringify(prev) === JSON.stringify(mapped)) return prev;
+        if (catalogoIgual(prev, mapped)) return prev;
         return mapped;
       });
       // Todo sucesso substitui o cache, inclusive vazio ou igual à tela:
@@ -1509,6 +1700,9 @@ export function StoreProvider({
     } catch (err) {
       console.error("[StoreContext] Products fetch error:", err);
       if (minhaConsulta === consultaDoCatalogoRef.current) {
+        if (!catalogoParcialRef.current) {
+          paginasJaLidasRef.current = null;
+        }
         // A vitrine precisa saber que FALHOU -- sem isto, lista vazia + sem
         // "carregando" é indistinguível de "a loja não tem produto".
         setCatalogoErro(true);
@@ -1522,7 +1716,10 @@ export function StoreProvider({
           timerDoCatalogoRef.current = setTimeout(() => {
             timerDoCatalogoRef.current = null;
             // Cópia salva chegou nesse meio-tempo: não há o que insistir.
-            if (produtosNaTelaRef.current > 0) return;
+            // A 1ª página sozinha (lista parcial) não é cópia: insiste.
+            if (produtosNaTelaRef.current > 0 && !catalogoParcialRef.current) {
+              return;
+            }
             void buscarProdutosRef.current();
           }, espera);
         }
@@ -1538,7 +1735,7 @@ export function StoreProvider({
         setLoadingProducts(false);
       }
     }
-  }, [usaFontePainel]);
+  }, [usaFontePainel, marcarCatalogoParcial]);
 
   useEffect(() => {
     buscarProdutosRef.current = buscarProdutos;
@@ -1558,6 +1755,94 @@ export function StoreProvider({
     }
     await buscarProdutos();
   }, [buscarProdutos]);
+
+  // Rede que VOLTA com a lista incompleta (1ª página na tela e uma página
+  // seguinte falhou): retoma sozinha, uma vez por volta, de onde parou. O
+  // ouvinte só existe nesse estado -- com a lista inteira, ou com uma consulta
+  // em voo (`loadingProducts`), o evento não faz nada. Evento direto, e não
+  // `useOnlineStatus`, que liga uma sonda de latência (mesma escolha de
+  // `useRecomendacoesDeProduto`).
+  const listaIncompletaSemConsulta =
+    catalogoParcial && catalogoErro && !loadingProducts;
+  useEffect(() => {
+    if (!listaIncompletaSemConsulta) return;
+    const aoVoltarARede = () => {
+      void fetchProducts();
+    };
+    window.addEventListener("online", aoVoltarARede);
+    return () => window.removeEventListener("online", aoVoltarARede);
+  }, [listaIncompletaSemConsulta, fetchProducts]);
+
+  const relerProduto = useCallback(
+    async (id: string) => {
+      // Uma releitura do catálogo inteiro que LARGUE depois desta é mais nova
+      // (ou tão nova quanto): a resposta desta, então, não vale mais.
+      const consultaNaPartida = consultaDoCatalogoRef.current;
+      const eventosDoProdutoNaPartida =
+        eventosAoVivoPorProdutoRef.current.get(id) ?? 0;
+      const eventosSemProdutoNaPartida = eventosAoVivoSemProdutoRef.current;
+      const tempoRealPassouNaFrente = () =>
+        (eventosAoVivoPorProdutoRef.current.get(id) ?? 0) !==
+          eventosDoProdutoNaPartida ||
+        eventosAoVivoSemProdutoRef.current !== eventosSemProdutoNaPartida;
+      try {
+        // A MESMA fonte do catálogo: a lojista vê os pausados (fonte do
+        // painel, sem os excluídos); a cliente, só os à venda.
+        const consulta = usaFontePainel
+          ? supabase
+              .from("vw_produtos_admin")
+              .select("*, product_variants(*)")
+              .is("deleted_at", null)
+              .eq("id", id)
+          : supabase
+              .from("vw_produtos_public")
+              .select("*, product_variants(*)")
+              .eq("id", id);
+        const { data, error } = await aguardarComPrazo(
+          Promise.resolve(consulta.maybeSingle()),
+          PRAZO_DA_PAGINA_DO_CATALOGO_MS,
+          () => erroDeConsultaSemResposta(),
+        );
+        // Falha não é "o produto sumiu": a tela fica com o que tem.
+        if (error) throw error;
+        if (consultaNaPartida !== consultaDoCatalogoRef.current) return;
+        if (tempoRealPassouNaFrente()) return;
+        const relido = data ? mapProductFromDB(data) : null;
+        // Uma releitura do catálogo já em voo saiu do servidor antes desta
+        // resposta: o produto relido vale mais que ela (mesma regra do tempo
+        // real, `produtosTocadosNaConsultaRef`).
+        produtosTocadosNaConsultaRef.current?.set(id, relido);
+        setProducts((prev) => {
+          if (!relido) {
+            return (
+              mesclarProdutoNaLista(prev, { eventType: "DELETE", id }) ?? prev
+            );
+          }
+          // Igual ao que está na tela: mesma lista, nenhum card redesenha.
+          const naTela = prev.find((p) => p.id === id);
+          if (naTela && produtoIgual(naTela, relido)) {
+            return prev;
+          }
+          return (
+            mesclarProdutoNaLista(prev, {
+              eventType: "UPDATE",
+              id,
+              registro: relido,
+            }) ?? prev
+          );
+        });
+        const vault = await DataVault.init();
+        // O motor grava o cofre ANTES de avisar: evento que chegou enquanto o
+        // cofre abria já está lá, e a cópia relida é mais velha que ele.
+        if (tempoRealPassouNaFrente()) return;
+        if (relido) await vault.put("products", relido);
+        else await vault.deleteById("products", id);
+      } catch (err) {
+        console.warn("[StoreContext] produto não relido:", err);
+      }
+    },
+    [usaFontePainel],
+  );
 
   const updateConfig = useCallback(
     async (
@@ -1974,10 +2259,18 @@ export function StoreProvider({
       // fica para os eventos que não trazem registro decidível: catchUp,
       // broadcast em massa, ou registro que sumiu do cofre entre o motor e
       // esta leitura.
+      const eventoId =
+        (event.newRecord as any)?.id ?? (event.oldRecord as any)?.id;
+      // Antes de qualquer espera: uma releitura de produto que responda
+      // durante a leitura do cofre abaixo já tem de saber deste evento.
+      if (eventoId) {
+        const eventos = eventosAoVivoPorProdutoRef.current;
+        eventos.set(eventoId, (eventos.get(eventoId) ?? 0) + 1);
+      } else {
+        eventosAoVivoSemProdutoRef.current += 1;
+      }
       try {
         const vault = await DataVault.init();
-        const eventoId =
-          (event.newRecord as any)?.id ?? (event.oldRecord as any)?.id;
 
         if (event.eventType === "DELETE" && eventoId) {
           produtosTocadosNaConsultaRef.current?.set(eventoId, null);
@@ -2011,6 +2304,15 @@ export function StoreProvider({
         }
 
         const freshProducts = await vault.getAllOrThrow<Product>("products");
+        // Com a 1ª página na tela (lista parcial), cofre VAZIO só quer dizer
+        // que o catálogo ainda não foi gravado: apagar a vitrine faria piscar.
+        // Cofre com produtos é catálogo inteiro: a lista deixa de ser parcial.
+        if (catalogoParcialRef.current) {
+          if (freshProducts.length === 0) return;
+          catalogoParcialRef.current = false;
+          paginasJaLidasRef.current = null;
+          setCatalogoParcial(false);
+        }
         setProducts(freshProducts);
       } catch (err) {
         // Leitura do cofre falhou -- manter o que já está na tela é
@@ -2079,10 +2381,12 @@ export function StoreProvider({
       loadingProducts,
       catalogoErro,
       catalogoDaRedeAplicado,
+      catalogoParcial,
       configIndisponivel,
       updateConfig,
       refresh,
       fetchProducts,
+      relerProduto,
       calculateShipping,
     }),
     [
@@ -2093,10 +2397,12 @@ export function StoreProvider({
       loadingProducts,
       catalogoErro,
       catalogoDaRedeAplicado,
+      catalogoParcial,
       configIndisponivel,
       updateConfig,
       refresh,
       fetchProducts,
+      relerProduto,
       calculateShipping,
     ],
   );

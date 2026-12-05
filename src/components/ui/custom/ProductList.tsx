@@ -16,6 +16,11 @@ import React, {
 import { ProductCard } from "./ProductCard";
 import { ProductCardSkeleton } from "./ProductCardSkeleton";
 
+// Invólucro leve de cada card (index.css: `content-visibility: auto` fora dos
+// aparelhos com mouse). Literal aqui e na SearchView, sem módulo próprio: um
+// arquivo compartilhado virava pedaço de bundle importado também pelo painel.
+const CARTAO_DA_VITRINE = "vitrine-cartao";
+
 interface ProductListProps {
   products: Product[];
   /** Reinicia a paginação quando muda; ausente, reinicia ao trocar products. */
@@ -204,7 +209,9 @@ export const ProductList = React.memo(function ProductList({
                     ease: [0.16, 1, 0.3, 1],
                   }
             }
-            className="flex h-full flex-col"
+            // A Home fica montada escondida enquanto a ficha está aberta: sem
+            // o invólucro leve, voltar recalculava o estilo de todos os cards.
+            className={cn("flex h-full flex-col", CARTAO_DA_VITRINE)}
           >
             <ProductCard
               product={product}

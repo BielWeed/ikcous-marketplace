@@ -98,6 +98,13 @@ export interface RecusaDoPedido {
 
 const FORMATO_SQLSTATE = /^[0-9A-Z]{5}$/;
 
+/** O PostgREST recusou o token antes de executar a consulta. */
+export function ehRecusaDeTokenDoPostgrest(codigo: unknown): boolean {
+  return codigo === "PGRST301" || codigo === "PGRST303";
+}
+
+export const CODIGO_SESSAO_DO_PEDIDO_AUSENTE = "SESSAO_DO_PEDIDO_AUSENTE";
+
 /**
  * O teto de unidades do pedido de VISITANTE (migration 20261394000000, nas duas
  * RPCs) e a frase que o banco escreve ao recusá-lo. O checkout usa as DUAS para
@@ -132,9 +139,7 @@ export const FRASE_PEDIDO_PASSA_DO_MAXIMO =
  */
 const CODIGOS_POSTGREST_REVERTIDO_COMPROVADO = new Set([
   "PGRST202",
-  "PGRST301",
   "PGRST302",
-  "PGRST303",
 ]);
 
 /**
@@ -420,6 +425,14 @@ const REGRAS: ReadonlyArray<{
     padrao: /^Esta loja não está aceitando pedidos agora\.$/,
     acao: "aguardar_a_loja",
   },
+  // O LIMITE DE PEDIDOS PELO APP SEM PAGAR (migration 20261704000000): a conta com 3 pedidos pelo app que terminaram sem pagamento nas
+  // últimas 24 h tem o próximo RECUSADO pelo gatilho BEFORE INSERT (o número, as horas e a data de liberação mudam: `\d+`; o `%` é o molde do SQL que o teste de âncora entrega). Nenhum
+  // pedido nasceu e nada ficou reservado. A frase inteira (com a hora de liberação) é a que a pessoa lê; a saída é pagar de outro jeito.
+  {
+    padrao:
+      /^Você já fez (?:\d+|%) pedidos pelo app nas últimas (?:\d+|%) horas que não chegaram a ser pagos,/,
+    acao: "trocar_pagamento",
+  },
   {
     padrao: /^Endereço inválido ou não pertence ao usuário\.$/,
     acao: "trocar_endereco",
@@ -455,6 +468,17 @@ export const classificarRecusaDoPedido = (error: unknown): RecusaDoPedido => {
     }
     // P0001 que ninguém previu: o texto do banco é bom, a ação é que não se sabe.
     return { acao: "conferir_antes", mensagem: texto };
+  }
+
+  if (
+    ehRecusaDeTokenDoPostgrest(codigo) ||
+    codigo === CODIGO_SESSAO_DO_PEDIDO_AUSENTE
+  ) {
+    return {
+      acao: "entrar_na_conta",
+      mensagem:
+        "Sua sessão venceu. Entre de novo e finalize; nenhum pedido foi criado.",
+    };
   }
 
   // Antes do ramo genérico de SQLSTATE, que o engoliria como "tentar de novo".

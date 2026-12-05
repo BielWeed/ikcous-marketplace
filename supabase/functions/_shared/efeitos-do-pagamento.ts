@@ -56,6 +56,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { avisarAdminUmaVez, dispararPushContadoReal } from "./aviso-ao-lojista.ts";
 import {
   devolverReserva,
+  ehDestinatarioUnicoValido,
   enviarComprovantePedido,
   lerEmailDaConta,
   ORCAMENTO_DO_ENVIO_MS,
@@ -189,8 +190,9 @@ async function avisarLojistaComReserva(args: {
   aviso: Aviso;
   enviarPush?: DepsDosEfeitos["enviarPush"];
   enviarPushContado?: DepsDosEfeitos["enviarPushContado"];
+  exigirReserva?: boolean;
 }): Promise<void> {
-  const { supabase, orderId, resultado, aviso } = args;
+  const { supabase, orderId, resultado, aviso, exigirReserva } = args;
   const injetado = args.enviarPush;
   const empurrar = injetado
     ? async (a: { supabase: Supabase; aviso: Aviso }) => {
@@ -199,14 +201,21 @@ async function avisarLojistaComReserva(args: {
     }
     : args.enviarPushContado ??
       ((a: { supabase: Supabase; aviso: Aviso }) =>
-        dispararPushContadoReal({ supabase: a.supabase, aviso: a.aviso, rotulo: "efeitos-do-pagamento" }));
+        dispararPushContadoReal({
+          supabase: a.supabase,
+          aviso: a.aviso,
+          rotulo: "efeitos-do-pagamento",
+          logsSemDetalhes: exigirReserva,
+        }));
   const enviarPushContado = async (a: { supabase: Supabase; aviso: Aviso }): Promise<number> => {
     try {
       return await empurrar(a);
     } catch (_erro) {
       // Push que lança = entrega zero (a reserva é liberada). O MESMO registro de
       // antes, para quem vigia o log: o aviso de dinheiro que não saiu.
-      console.error("efeitos-do-pagamento: push ao lojista falhou", { orderId, resultado });
+      const mensagem = "efeitos-do-pagamento: push ao lojista falhou";
+      if (exigirReserva) console.error(mensagem);
+      else console.error(mensagem, { orderId, resultado });
       return 0;
     }
   };
@@ -215,6 +224,7 @@ async function avisarLojistaComReserva(args: {
     enviarPushContado,
     chave: resultado === "pago_apos_expirar" ? chaveDoAvisoForaDoFluxo(orderId) : chaveDoAvisoDePedidoPago(orderId),
     aviso,
+    exigirReserva,
     rotulo: "efeitos-do-pagamento",
   });
 }
@@ -255,44 +265,66 @@ export async function aplicarEfeitosDoPagamentoConfirmado(args: {
     }
     const aviso = avisoAoLojista(orderId, resultado, pedido?.total ?? pedido?.total_amount);
 
-    try {
-      // Com teto (o cron: um push service lento não pode prender o laço de
-      // candidatos), a espera é limitada por `comTempoLimite`.
-      if (aviso) {
+    // Push ao lojista e e-mail ao cliente são independentes (reservas atômicas
+    // próprias: `avisos_ao_lojista` e `reivindicar_email_de_confirmacao`) e
+    // rodam em paralelo via `Promise.allSettled`: um push lento ou travado no
+    // teto não atrasa o e-mail nem soma os dois tetos. Cada perna mantém o
+    // `try/catch` DENTRO da promessa passada a `comTempoLimite`, evitando
+    // rejeição tardia não tratada pós-timeout e preservando logs sem PII/token.
+    const blocoPush = async (): Promise<void> => {
+      if (!aviso) return;
+      try {
         // Os dois avisos têm reserva e nova tentativa: a entrega a 0 libera a
         // chave e a reentrega 'ja_pago' do webhook tenta de novo. 'pago_apos_expirar'
         // desde o r210-h; 'pago' desde o lote-582 (antes era tiro único, e um push
         // service fora do ar calava a venda paga).
-        const emVoo = avisarLojistaComReserva({
-          supabase,
-          orderId,
-          resultado,
-          aviso,
-          enviarPush: args.enviarPush,
-          enviarPushContado: args.enviarPushContado,
-        });
+        const emVoo = (async () => {
+          try {
+            await avisarLojistaComReserva({
+              supabase,
+              orderId,
+              resultado,
+              aviso,
+              enviarPush: args.enviarPush,
+              enviarPushContado: args.enviarPushContado,
+            });
+          } catch (_erro) {
+            console.error("efeitos-do-pagamento: push ao lojista falhou", { orderId, resultado });
+          }
+        })();
+        // Com teto (o cron: um push service lento não pode prender o laço de
+        // candidatos), a espera é limitada por `comTempoLimite`.
         await (args.tetoDoPushMs ? comTempoLimite(emVoo, args.tetoDoPushMs) : emVoo);
+      } catch (_erro) {
+        console.error("efeitos-do-pagamento: push ao lojista falhou", { orderId, resultado });
       }
-    } catch (_erro) {
-      console.error("efeitos-do-pagamento: push ao lojista falhou", { orderId, resultado });
-    }
+    };
 
-    try {
-      // O e-mail não pode prender quem espera (webhook, cron): com teto, como o
-      // push do cron. Estourou o teto, o envio segue em voo e a reserva do
-      // e-mail volta pelo prazo do próprio envio.
-      let emVoo: Promise<void>;
-      if (resultado === "pago") {
-        const enviarComprovante = args.enviarComprovante ?? dispararComprovanteReal;
-        emVoo = enviarComprovante({ supabase, orderId });
-      } else {
-        const enviarAvisoAtrasado = args.enviarAvisoAtrasado ?? dispararAvisoDePagamentoAtrasadoReal;
-        emVoo = enviarAvisoAtrasado({ supabase, orderId });
+    const blocoEmail = async (): Promise<void> => {
+      try {
+        // O e-mail não pode prender quem espera (webhook, cron): com teto, como o
+        // push do cron. Estourou o teto, o envio segue em voo e a reserva do
+        // e-mail volta pelo prazo do próprio envio.
+        const emVoo = (async () => {
+          try {
+            if (resultado === "pago") {
+              const enviarComprovante = args.enviarComprovante ?? dispararComprovanteReal;
+              await enviarComprovante({ supabase, orderId });
+            } else {
+              const enviarAvisoAtrasado = args.enviarAvisoAtrasado ?? dispararAvisoDePagamentoAtrasadoReal;
+              await enviarAvisoAtrasado({ supabase, orderId });
+            }
+          } catch (_erro) {
+            console.error("efeitos-do-pagamento: aviso ao cliente falhou", { orderId, resultado });
+          }
+        })();
+        await (args.tetoDoEmailMs ? comTempoLimite(emVoo, args.tetoDoEmailMs) : emVoo);
+      } catch (_erro) {
+        console.error("efeitos-do-pagamento: aviso ao cliente falhou", { orderId, resultado });
       }
-      await (args.tetoDoEmailMs ? comTempoLimite(emVoo, args.tetoDoEmailMs) : emVoo);
-    } catch (_erro) {
-      console.error("efeitos-do-pagamento: aviso ao cliente falhou", { orderId, resultado });
-    }
+    };
+
+    await Promise.allSettled([blocoPush(), blocoEmail()]);
   } catch (_erro) {
     console.error("efeitos-do-pagamento: efeitos do pagamento confirmado falharam", { orderId, resultado });
   }
@@ -405,10 +437,12 @@ export async function dispararAvisoDePagamentoAtrasadoReal(args: {
       return;
     }
     const linha = pedido as Record<string, unknown>;
-    let destinatario = String(
+    const emailDoPedido = String(
       linha.customer_data ? (linha.customer_data as Record<string, unknown>).email ?? "" : "",
     ).trim();
-    if (!destinatario && linha.user_id) {
+    const emailDoPedidoValido = ehDestinatarioUnicoValido(emailDoPedido);
+    let destinatario = emailDoPedidoValido ? emailDoPedido : "";
+    if (!emailDoPedidoValido && linha.user_id) {
       // Duas tentativas, como o comprovante. Falha de LEITURA não é "sem e-mail":
       // para ANTES de reservar (a reserva fica livre para a reentrega do webhook)
       // e o log não mente dizendo que o pedido não tem e-mail.
@@ -419,7 +453,7 @@ export async function dispararAvisoDePagamentoAtrasadoReal(args: {
       }
       destinatario = String(conta.email ?? "").trim();
     }
-    if (!destinatario) {
+    if (!ehDestinatarioUnicoValido(destinatario)) {
       console.warn("efeitos-do-pagamento: pedido pago_apos_expirar sem e-mail de cliente", orderId);
       return;
     }
@@ -468,7 +502,8 @@ export async function dispararAvisoDePagamentoAtrasadoReal(args: {
  * webhook chama isto no 'ja_pago' e pede a MESMA reserva da transição:
  * `pago_fora_do_fluxo:<pedido>` para o pedido que ESTÁ 'pago_apos_expirar' (r210-h)
  * e `pedido_pago:<pedido>` para o que ESTÁ 'pago' com `paid_at` dentro de 24 h
- * (lote-582). Na reserva: 'enviado' → não repete (sem spam); 'em_envio' → quem
+ * (lote-582) e o pedido ainda em preparo (lote-790,
+ * `STATUS_QUE_RECEBEM_O_REAVISO_DE_PEDIDO_PAGO`). Na reserva: 'enviado' → não repete (sem spam); 'em_envio' → quem
  * está enviando é a outra entrega; 'reservado' (a transição entregou a 0 e
  * liberou) → tenta o push de novo. O texto é o de sempre.
  *
@@ -489,24 +524,35 @@ export async function reavisarLojistaNaReentrega(args: {
   enviarPushContado?: DepsDosEfeitos["enviarPushContado"];
   /** Teto de espera pelo push (o webhook passa o dele); ausente = sem teto. */
   tetoDoPushMs?: number;
-  /** Só o teste fixa o relógio; em produção vale `Date.now()`. */
+  /** O cron não envia se não conseguir reservar; o webhook mantém a falha aberta. */
+  exigirReserva?: boolean;
+  /** Se ausente, usa Date.now(). */
   agoraMs?: number;
 }): Promise<void> {
   const { supabase, orderId } = args;
   try {
     const { data, error } = await supabase
       .from("marketplace_orders")
-      .select("payment_status, total, total_amount, paid_at")
+      .select("payment_status, status, total, total_amount, paid_at")
       .eq("id", orderId)
       .maybeSingle();
     if (error) throw error;
     const pedido = data as Record<string, unknown> | null;
-    // Falha FECHADA: só o estado lido reavisa — 'pago_apos_expirar' sempre, 'pago'
-    // só com `paid_at` legível dentro da janela.
+    // lote-735: o cron não reavisa pedido cancelado, nem o "Pagamento fora do fluxo"
+    // (esse aviso só volta pela reentrega do MP, no webhook).
+    if (args.exigirReserva && pedido?.status === "cancelled") return;
+    // Falha FECHADA: só o estado lido reavisa — 'pago_apos_expirar' sempre (o
+    // pedido dele é cancelado por definição, e "fora do fluxo" é o fato), 'pago'
+    // só com `paid_at` legível dentro da janela E o pedido ainda em preparo
+    // (lote-790, nos DOIS caminhos: webhook e cron).
     let resultado: "pago" | "pago_apos_expirar";
     if (pedido?.payment_status === "pago_apos_expirar") {
       resultado = "pago_apos_expirar";
-    } else if (pedido?.payment_status === "pago" && pagoDentroDaJanela(pedido.paid_at, args.agoraMs ?? Date.now())) {
+    } else if (
+      pedido?.payment_status === "pago" &&
+      pedidoAindaEmPreparo(pedido.status) &&
+      pagoDentroDaJanela(pedido.paid_at, args.agoraMs ?? Date.now())
+    ) {
       resultado = "pago";
     } else {
       return;
@@ -520,11 +566,33 @@ export async function reavisarLojistaNaReentrega(args: {
       aviso,
       enviarPush: args.enviarPush,
       enviarPushContado: args.enviarPushContado,
+      exigirReserva: args.exigirReserva,
     });
     await (args.tetoDoPushMs ? comTempoLimite(emVoo, args.tetoDoPushMs) : emVoo);
   } catch (_erro) {
-    console.error("efeitos-do-pagamento: reaviso do push ao lojista falhou", { orderId });
+    if (args.exigirReserva) console.error("efeitos-do-pagamento: reaviso do push ao lojista falhou");
+    else console.error("efeitos-do-pagamento: reaviso do push ao lojista falhou", { orderId });
   }
+}
+
+/**
+ * lote-790 — os `status` do pedido que ainda recebem o "Pedido pago" ATRASADO (o
+ * reaviso, nunca o da transição): 'pending' e 'new' (a lojista ainda não andou com
+ * ele) e 'processing' (em preparo). O aviso atrasado mentia em dois casos:
+ *   - pedido CANCELADO com estorno pendente segue 'pago' até o estorno fechar
+ *     (lote-735): a reentrega do MP fazia a lojista receber "Pedido pago" de um
+ *     pedido cancelado, às vezes DEPOIS do "Cliente cancelou";
+ *   - com o push nunca ligado, cada aviso fica em aberto; no dia em que a lojista
+ *     liga o push, a rodada seguinte do cron mandava "Pedido pago" de pedido já
+ *     ENVIADO ('shipping') ou ENTREGUE ('delivered').
+ * Lista POSITIVA de propósito (falha fechada): `status` é NOT NULL desde
+ * 20260822000000, então nulo, ausente na leitura ou valor novo é "não sei" e não
+ * se avisa — o pedido segue no painel do mesmo jeito.
+ */
+export const STATUS_QUE_RECEBEM_O_REAVISO_DE_PEDIDO_PAGO: readonly string[] = ["pending", "new", "processing"];
+
+function pedidoAindaEmPreparo(status: unknown): boolean {
+  return typeof status === "string" && STATUS_QUE_RECEBEM_O_REAVISO_DE_PEDIDO_PAGO.includes(status);
 }
 
 /** A janela em que o comprovante de um pedido 'pago' ainda pode ser reenviado pela

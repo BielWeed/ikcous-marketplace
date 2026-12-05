@@ -6,7 +6,7 @@
 // ainda grava (esperando a trava do pedido). A releitura mostra R$ 200 e ela devolve R$ 50 de novo: sem uma
 // chave da INTENÇÃO, o servidor não tem como saber que é a mesma e cria a segunda linha (o cliente recebe R$ 100).
 //
-// Aqui: o botão "Devolver" chama `solicitar_estorno_com_chave` com uma chave gerada UMA vez por intenção
+// Aqui: o botão "Devolver" chama `solicitar_estorno_com_estado_visto` com uma chave gerada UMA vez por intenção
 // (pedido + valor) e repetida em toda retentativa da mesma intenção — inclusive depois do "não dá para
 // saber", de fechar e reabrir a ficha e de recarregar a página. Intenção nova (outro valor, ou depois de o
 // servidor CONFIRMAR a anterior — inclusive com "já registrada") = chave nova. A LISTA em tela não decide:
@@ -104,6 +104,7 @@ interface Leitura {
   solicitarEstorno: (args: {
     amount: number;
     motivo: string;
+    quantidadeVista?: number;
     repetindo?: string;
   }) => Promise<void>;
 }
@@ -170,7 +171,7 @@ function numeric2(valor: unknown): number {
   return Math.round(Number(valor) * 100 + 1e-7) / 100;
 }
 
-/** Um servidor que se comporta como `solicitar_estorno_com_chave`: a chave já vista devolve a MESMA linha
+/** Um servidor que se comporta como `solicitar_estorno_com_estado_visto`: a chave já vista devolve a MESMA linha
  * com `ja_registrada`; a nova grava a linha (que a próxima leitura da lista mostra). A resposta da PRIMEIRA
  * chamada se perde depois de gravar: rede que cai ("Failed to fetch") ou que nunca responde (prazo). A
  * chave já vista com OUTRO valor é recusada (P0001), como no servidor. */
@@ -232,7 +233,7 @@ function servidorQueLembraAChave({
 
 const devolucoes = () =>
   h.chamadas.filter(
-    (c) => c.tipo === "rpc" && c.nome === "solicitar_estorno_com_chave",
+    (c) => c.tipo === "rpc" && c.nome === "solicitar_estorno_com_estado_visto",
   );
 const chaves = () => devolucoes().map((c) => c.args?.p_chave);
 
@@ -242,7 +243,11 @@ async function devolver(
   { esperarPrazo = false } = {},
 ) {
   await act(async () => {
-    void atual().solicitarEstorno({ amount, motivo: "devolvi" });
+    void atual().solicitarEstorno({
+      amount,
+      motivo: "devolvi",
+      quantidadeVista: atual().linhas.length,
+    });
   });
   await passar(esperarPrazo ? PRAZO_DA_RPC_MS : 0);
 }
@@ -276,6 +281,41 @@ afterEach(() => {
 });
 
 describe("useEstornosDoPedido — a mesma intenção leva a mesma chave", () => {
+  it("se outra pessoa devolveu antes, avisa, relê a lista e não aciona o Mercado Pago", async () => {
+    const { atual } = await montarSonda();
+    expect(atual().linhas).toEqual([]);
+    const leiturasAntes = h.leituras;
+    h.respostaRpc = (args) => {
+      expect(args.p_quantidade_vista).toBe(0);
+      h.linhas = [linhaDaLista({ id: "refund-outra-pessoa", chave: null })];
+      return Promise.resolve({
+        data: null,
+        error: { code: "PDR01", message: "devolucao_mudou" },
+      });
+    };
+
+    await act(async () => {
+      await atual().solicitarEstorno({
+        amount: 50,
+        motivo: "",
+        quantidadeVista: 0,
+      });
+    });
+
+    expect(h.chamadas.map((c) => c.nome)).toEqual([
+      "solicitar_estorno_com_estado_visto",
+    ]);
+    expect(h.leituras).toBe(leiturasAntes + 1);
+    expect(atual().linhas.map((linha) => linha.id)).toEqual([
+      "refund-outra-pessoa",
+    ]);
+    expect(toastMock.warning).toHaveBeenCalledWith(
+      expect.stringContaining("Confira a lista antes de pedir de novo."),
+    );
+    expect(toastMock.error).not.toHaveBeenCalled();
+    expect(atual().enviando).toBe(false);
+  });
+
   it("o DEFEITO: estourou o prazo e a lojista devolve o MESMO valor de novo → a segunda chamada leva a MESMA chave", async () => {
     h.respostaRpc = () => pendurada().promessa;
     const { atual } = await montarSonda();
@@ -297,6 +337,7 @@ describe("useEstornosDoPedido — a mesma intenção leva a mesma chave", () => 
       p_amount: 50,
       p_motivo: "devolvi",
       p_chave: primeira,
+      p_quantidade_vista: 0,
     });
     // ninguém mais chama o caminho antigo, sem chave
     expect(h.chamadas.some((c) => c.nome === "solicitar_estorno")).toBe(false);
@@ -447,7 +488,7 @@ describe("useEstornosDoPedido — a mesma intenção leva a mesma chave", () => 
     expect(h.chamadas.filter((c) => c.tipo === "invoke")).toEqual([]);
     expect(toastMock.info).toHaveBeenCalledTimes(1);
     expect(toastMock.info.mock.calls[0]?.[0]).toMatch(
-      /Pedido #.*: esta devolução de R\$\s?50,00 já estava registrada .*Se você quer devolver MAIS R\$\s?50,00, toque em Devolver de novo\./,
+      /Pedido #.*: esta devolução de R\$\s?50,00 já estava registrada .*Se ainda houver saldo e você quiser devolver mais, faça uma nova devolução pela ficha do pedido e confira o valor antes de confirmar\./,
     );
     expect(h.leituras).toBeGreaterThan(leiturasAntes);
     expect(atual().enviando).toBe(false);
@@ -503,7 +544,9 @@ describe("useEstornosDoPedido — a mesma intenção leva a mesma chave", () => 
     expect(h.chamadas.filter((c) => c.tipo === "invoke")).toEqual([]);
     const aviso = String(toastMock.info.mock.calls.at(-1)?.[0]);
     expect(aviso).toMatch(/já estava registrada/);
-    expect(aviso).toMatch(/Se você quer devolver MAIS R\$\s?50,00/);
+    expect(aviso).toMatch(
+      /Se ainda houver saldo e você quiser devolver mais, faça uma nova devolução pela ficha do pedido/,
+    );
   });
 
   it("SEM RESPOSTA (prazo estourou) depois de o servidor gravar e a lista relida JÁ mostra a linha: o próximo toque repete a chave", async () => {
@@ -520,7 +563,7 @@ describe("useEstornosDoPedido — a mesma intenção leva a mesma chave", () => 
     expect(gravadas.size).toBe(1);
     expect(h.chamadas.filter((c) => c.tipo === "invoke")).toEqual([]);
     expect(String(toastMock.info.mock.calls.at(-1)?.[0])).toMatch(
-      /Se você quer devolver MAIS R\$\s?50,00/,
+      /Se ainda houver saldo e você quiser devolver mais, faça uma nova devolução pela ficha do pedido/,
     );
   });
 
@@ -605,7 +648,9 @@ describe("useEstornosDoPedido — a mesma intenção leva a mesma chave", () => 
     await devolver(atual, 50);
     const aviso = String(toastMock.info.mock.calls[0]?.[0]);
     expect(aviso).toMatch(/esta devolução de R\$\s?70,00 já estava registrada/);
-    expect(aviso).toMatch(/devolver MAIS R\$\s?70,00/);
+    expect(aviso).toMatch(
+      /Se ainda houver saldo e você quiser devolver mais, faça uma nova devolução pela ficha do pedido/,
+    );
     expect(aviso).not.toMatch(/50,00/);
     expect(
       h.chamadas.filter((c) => c.nome === "estornar-pagamento"),

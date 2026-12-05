@@ -26,12 +26,14 @@ import {
 import {
   CONCORRENCIA_DA_SONDA,
   ESPERAS_DA_NOVA_TENTATIVA_MS,
+  PRAZO_GLOBAL_MS,
   TIMEOUT_DA_SONDA_MS,
   comNovasTentativasNaVercel,
   conferirFrota,
   inventariar,
   lerTituloNoBanco,
 } from "../scripts/frota/conferir-frota.mjs";
+import { PRAZO_DO_QUADRO_MS } from "../scripts/frota/situacao-da-frota.mjs";
 
 const RAIZ = fromFileUrl(new URL("..", import.meta.url));
 const WORKFLOW = join(RAIZ, ".github/workflows/frota-conferir.yml");
@@ -486,8 +488,14 @@ Deno.test("workflow frota-conferir: o teto de tempo cobre 600 endereços com 10%
   const mortos = enderecos * 0.1;
   const estimativaMs =
     (mortos * mortoMs + (enderecos - mortos) * 1000) / CONCORRENCIA_DA_SONDA;
-  assert(estimativaMs / 60000 > 10, "o teto antigo (10 min) não cabia");
+  assert(
+    estimativaMs < PRAZO_GLOBAL_MS,
+    `estimativa (${estimativaMs} ms) >= PRAZO_GLOBAL_MS (${PRAZO_GLOBAL_MS} ms)`,
+  );
+  assert(
+    estimativaMs < PRAZO_DO_QUADRO_MS,
+    `estimativa (${estimativaMs} ms) >= PRAZO_DO_QUADRO_MS (${PRAZO_DO_QUADRO_MS} ms) de situacao-da-frota.mjs`,
+  );
   const minimo = Math.ceil((2 * estimativaMs) / 60000);
-  assertEquals(minimo, 21);
   assert(tetos[0] >= minimo, `timeout-minutes ${tetos[0]} < ${minimo}`);
 });

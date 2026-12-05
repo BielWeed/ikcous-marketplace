@@ -123,9 +123,14 @@ describe("perf: o primeiro paint da loja não baixa framer-motion", () => {
 
   it("nenhum módulo do grafo estático do entry importa framer-motion", () => {
     const { arquivos, semResolucao } = grafoEstaticoAPartirDoEntry();
-    // A caminhada parte do main.tsx e PRECISA alcançar o App — sem isto a
-    // suíte ficaria cega (entry errado, tudo verde por vacuidade).
+    // A caminhada parte do main.tsx e PRECISA alcançar o App e o PWAUpdateGate
+    // (estático desde T51-03) — sem isto a suíte ficaria cega (entry errado,
+    // tudo verde por vacuidade).
     expect(arquivos, "o grafo do entry não alcançou o App.tsx").toContain(APP);
+    expect(
+      arquivos,
+      "o grafo estático do entry deve alcançar PWAUpdateGate.tsx (T51-03)",
+    ).toContain("/src/components/pwa/PWAUpdateGate.tsx");
     const infratores = arquivos
       .filter((arquivo) => importaFramerMotion(ARQUIVOS.get(arquivo) ?? ""))
       .map((arquivo) => arquivo.slice(1));
@@ -159,16 +164,17 @@ describe("perf: o primeiro paint da loja não baixa framer-motion", () => {
 
   it("os componentes de chrome que usam framer-motion são lazy no App", () => {
     const conteudo = ARQUIVOS.get(APP) ?? "";
-    // Caminho EXATO de cada um (mais forte que prefixo): PWAUpdateManager
-    // importa UpdateNotification (framer-motion) — o caminho do aviso de
-    // update também é lazy. String pura com includes: `new RegExp` com
-    // variável dispara security/detect-non-literal-regexp.
+    // Caminho EXATO de cada um (mais forte que prefixo): String pura com
+    // includes (`new RegExp` com variável dispara security/detect-non-literal-regexp).
+    // Nota (T51-03): PWAUpdateGate não importa mais UpdateNotification nem
+    // framer-motion (retorna null) e passou a ser importado estaticamente no
+    // App para registrar o SW no 1º boot e entrar no núcleo do precache — o
+    // teste de grafo estático acima prova que ele não puxa framer-motion.
     const CAMINHOS = [
       ["Header", "@/components/ui/custom/Header"],
       ["BottomNav", "@/components/ui/custom/BottomNav"],
       ["CartReminder", "@/components/ui/custom/CartReminder"],
       ["PushNotificationBanner", "@/components/pwa/PushNotificationBanner"],
-      ["PWAUpdateGate", "@/components/pwa/PWAUpdateGate"],
     ] as const;
     for (const [nome, caminho] of CAMINHOS) {
       expect(

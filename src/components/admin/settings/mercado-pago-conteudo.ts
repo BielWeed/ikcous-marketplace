@@ -85,7 +85,7 @@ export const PASSOS_DO_GUIA: readonly PassoDoGuia[] = [
   {
     titulo: "Volte aqui: cole as três chaves e salve",
     descricao:
-      'Copie a chave pública (Public Key) e a chave secreta (Access Token) de produção. Na mesma aplicação do Mercado Pago, ligue o aviso automático de pagamento de produção (lá se chama "Webhooks") com o endereço de notificações da sua loja e copie a senha dos avisos (lá aparece como "Assinatura secreta") para o campo "Senha dos avisos (Chave de notificações)". Ao salvar as três chaves, o app testa a conexão sozinho e, se der certo, libera o Pix pelo app automaticamente — não existe botão de ligar. O cartão pelo app se liga ou desliga em Formas de pagamento. Esse teste confirma a chave secreta, não a senha dos avisos: sem a senha dos avisos da sua loja, o pagamento pelo app não é liberado, e a chave global do app não substitui a sua. Se quiser parar de receber por um tempo, use "Pausar" nesta tela; "Retomar" volta ao normal. A vitrine reflete a mudança em até 1 minuto. Para o dinheiro cair na sua conta, confira também sua CHAVE PIX na área do Pix do Mercado Pago.',
+      'Copie a chave pública (Public Key) e a chave secreta (Access Token) de produção. Na mesma aplicação do Mercado Pago, ligue o aviso automático de pagamento de produção (lá se chama "Webhooks") com o endereço de notificações da sua loja e copie a senha dos avisos (lá aparece como "Assinatura secreta") para o campo "Senha dos avisos (Chave de notificações)". Ao salvar as três chaves, o app testa a conexão sozinho e, se der certo, libera o Pix pelo app automaticamente — não existe botão de ligar. O cartão pelo app se liga ou desliga em Formas de pagamento. Esse teste confirma a chave secreta, não a senha dos avisos: sem a senha dos avisos da sua loja, o pagamento pelo app não é liberado, e a chave global do app não substitui a sua. Se quiser parar de receber por um tempo, use "Pausar" nesta tela; "Retomar" volta ao normal. A vitrine reflete a mudança em até 1 minuto. O teste de conexão não confere se a sua conta do Mercado Pago tem uma CHAVE PIX cadastrada: sem ela, o Mercado Pago não gera o Pix para o cliente. O passo a passo para conferir está logo abaixo do botão "Testar conexão".',
   },
 ];
 
@@ -186,7 +186,7 @@ COMO EU QUERO QUE VOCÊ ME GUIE
 - Se algo não aparecer no app do celular, me leve pelo site: entrar em developers.mercadopago.com com a minha conta, abrir "Suas integrações", criar a aplicação da minha loja (se ainda não existir) e abrir "Credenciais de produção".
 - Se aparecer o botão "Ativar credenciais de produção", me ajude a concluir esse passo (aceitar os termos e o reCAPTCHA). Sem isso as chaves não recebem dinheiro de verdade.
 - Quando eu chegar nas credenciais, me mostre o botão de copiar de cada uma: primeiro a Public Key, depois o Access Token. Depois me guie para configurar a assinatura de Webhooks. Me lembre de colar as três no aplicativo da minha loja, em Ajustes, Pagamentos, Mercado Pago, na parte "Suas chaves", e depois tocar em "Salvar chaves": o aplicativo testa a conexão sozinho e libera o Pix pelo app quando as três chaves estiverem salvas (o cartão pelo app se liga em Formas de pagamento). Testar conexão não valida a assinatura do webhook.
-- Me lembre de conferir se a minha conta do Mercado Pago tem uma CHAVE PIX cadastrada (na área do Pix do app). Sem ela, o dinheiro do Pix não tem onde cair.
+- Me lembre de conferir se a minha conta do Mercado Pago tem uma CHAVE PIX cadastrada (na área do Pix do app). Sem ela, o Mercado Pago não gera o Pix para os meus clientes, e o teste de conexão do aplicativo não confere isso.
 
 NO FINAL: CONFIGURE A CHAVE DE NOTIFICAÇÕES ANTES DE RECEBER PELO APP
 Depois que eu tiver a Public Key e o Access Token, explique em uma frase para que serve a assinatura: ela permite ao meu aplicativo conferir que o aviso de "pagamento aprovado" veio mesmo do Mercado Pago. Leve-me até ela, um passo por vez: na mesma aplicação do painel, abrir "Webhooks" (ou "Notificações"), escolher "Configurar notificações", modo "Produção", ${trechoDaUrl}, marcar os eventos de pagamento ("Pagamentos" e, se aparecer, "Pedidos" ou "Orders"), salvar e copiar a "Assinatura secreta". Eu vou colar essa assinatura no aplicativo da minha loja, no campo "Senha dos avisos (Chave de notificações)". Sem ela, não me diga que o recebimento pelo app está liberado. Um aviso assinado e a atualização do pedido ainda precisam ser validados.
@@ -203,6 +203,31 @@ Essas chaves são SECRETAS. Eu só vou usá-las no painel do Mercado Pago e dent
 export const PROMPT_PARA_AGENTE_MP = montarPromptParaAgenteMp({
   urlDeNotificacoes: null,
 });
+
+/**
+ * Conferir a CHAVE PIX da conta (02/12/2026). A doc oficial do Mercado Pago
+ * (central de ajuda 36543, lida em 02/12/2026) exige uma chave Pix cadastrada
+ * na conta que criou a integração para cobrar com Pix; sem ela o Pix nem é
+ * gerado (o erro "Collector user without key enabled for QR render"). Não
+ * existe chamada de leitura que prove essa chave, então o "Testar conexão" NÃO
+ * a confere — e este bloco, ao lado dele, diz isso e ensina onde olhar. O
+ * caminho é o da página oficial: no app, "Pix" na parte de baixo da tela
+ * inicial, "Chave Pix", "Cadastrar chave Pix"; no site, "Pix" no menu lateral.
+ * Só texto: nenhuma chamada nova e nenhum botão (o teste segue como era).
+ */
+export const CONFERIR_CHAVE_PIX = {
+  titulo: "Confira a chave Pix da sua conta do Mercado Pago",
+  aviso:
+    "O teste acima confirma as suas chaves, mas não confere se a sua conta do Mercado Pago tem uma chave Pix. Sem ela, o Mercado Pago não gera o Pix e o cliente não consegue pagar por Pix na sua loja.",
+  passos: [
+    "Abra o aplicativo do Mercado Pago no celular, com a mesma conta das chaves acima.",
+    'Na tela inicial, toque em "Pix" (fica na parte de baixo da tela).',
+    'Toque em "Chave Pix" e depois em "Cadastrar chave Pix". Siga as telas até a chave ficar cadastrada.',
+    'Pelo site, o caminho é parecido: entre na sua conta do Mercado Pago e abra "Pix" no menu lateral.',
+  ],
+  seJaTem:
+    "Se você já tem uma chave Pix cadastrada nessa conta, não precisa fazer nada.",
+} as const;
 
 /**
  * Aviso de chave de conta de TESTE (14/10/2026). É o MESMO texto que a edge

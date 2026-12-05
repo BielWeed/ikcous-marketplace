@@ -99,7 +99,7 @@ const MARCADORES_RETIRADA_PRONTA = [
 
 /** Marcadores que devem existir na função depois de aplicada. */
 const VERIFICACOES = {
-  "20261666000000_a_cliente_sem_conta_pede_desistencia.sql": [
+  "20261711000000_a_cliente_sem_conta_pede_desistencia.sql": [
     {
       funcao: "registrar_desistencia_por_contato",
       esperado: [
@@ -132,37 +132,6 @@ const VERIFICACOES = {
           texto: "SET status = 'conferida', conferida_em = clock_timestamp()",
           vezes: 1,
         },
-      ],
-    },
-  ],
-  // 20261663000000: a despesa nao entra no caixa fechado. DUAS funcoes; so a leitura da sessao aberta passa a travar a linha
-  // (FOR SHARE OF s) no salvar e na baixa, para o fechamento nao calcular o esperado entre essa leitura e a gravacao. A regra
-  // do dia da abertura (20261654000000) e as travas de admin seguem uma vez cada. O corpo exato (md5), os atributos e a ACL sao
-  // da consulta 219a; o comportamento (as corridas com o fechamento), da prova viva.
-  "20261663000000_a_despesa_nao_entra_no_caixa_fechado.sql": [
-    {
-      funcao: "fin_lancamento_salvar",
-      esperado: [
-        {
-          texto: "ORDER BY s.aberto_em DESC LIMIT 1 FOR SHARE OF s;",
-          vezes: 1,
-        },
-        { texto: "AND v_real >= public.fin__dia(s.aberto_em)", vezes: 1 },
-        { texto: "IF NOT public.is_admin() THEN", vezes: 1 },
-        { texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 },
-        { texto: "ON CONFLICT (chave) DO NOTHING;", vezes: 1 },
-      ],
-    },
-    {
-      funcao: "fin_lancamento_baixar",
-      esperado: [
-        {
-          texto: "ORDER BY s.aberto_em DESC LIMIT 1 FOR SHARE OF s;",
-          vezes: 1,
-        },
-        { texto: "AND v_data >= public.fin__dia(s.aberto_em)", vezes: 1 },
-        { texto: "IF NOT public.is_admin() THEN", vezes: 1 },
-        { texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 },
       ],
     },
   ],
@@ -212,6 +181,777 @@ const VERIFICACOES = {
         { texto: "IF NOT public.is_admin() THEN", vezes: 1 },
         { texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 },
       ],
+    },
+  ],
+  // 20261663000000: a despesa nao entra no caixa fechado. DUAS funcoes; so a leitura da sessao aberta passa a travar a linha
+  // (FOR SHARE OF s) no salvar e na baixa, para o fechamento nao calcular o esperado entre essa leitura e a gravacao. A regra
+  // do dia da abertura (20261654000000) e as travas de admin seguem uma vez cada. O corpo exato (md5), os atributos e a ACL sao
+  // da consulta 219a; o comportamento (as corridas com o fechamento), da prova viva.
+  "20261663000000_a_despesa_nao_entra_no_caixa_fechado.sql": [
+    {
+      funcao: "fin_lancamento_salvar",
+      esperado: [
+        {
+          texto: "ORDER BY s.aberto_em DESC LIMIT 1 FOR SHARE OF s;",
+          vezes: 1,
+        },
+        { texto: "AND v_real >= public.fin__dia(s.aberto_em)", vezes: 1 },
+        { texto: "IF NOT public.is_admin() THEN", vezes: 1 },
+        { texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 },
+        { texto: "ON CONFLICT (chave) DO NOTHING;", vezes: 1 },
+      ],
+    },
+    {
+      funcao: "fin_lancamento_baixar",
+      esperado: [
+        {
+          texto: "ORDER BY s.aberto_em DESC LIMIT 1 FOR SHARE OF s;",
+          vezes: 1,
+        },
+        { texto: "AND v_data >= public.fin__dia(s.aberto_em)", vezes: 1 },
+        { texto: "IF NOT public.is_admin() THEN", vezes: 1 },
+        { texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 },
+      ],
+    },
+  ],
+  // 20261665000000: reenvio não renova prazo nem tentativas; ficha 221 prova os corpos exatos.
+  "20261665000000_o_codigo_do_pedido_vale_nos_dois_celulares.sql": [
+    {
+      funcao: "generate_order_otp_v2",
+      esperado: [
+        { texto: "FOR NO KEY UPDATE OF o", vezes: 1 },
+        { texto: "'motivo', 'bloqueado_ate_expirar'", vezes: 1 },
+        { texto: "v_otp := v_rec.otp_code;", vezes: 1 },
+        { texto: "v_expira := v_rec.expires_at;", vezes: 1 },
+      ],
+    },
+    {
+      funcao: "get_orders_by_otp_v2",
+      esperado: [
+        { texto: "FOR NO KEY UPDATE OF o", vezes: 1 },
+        { texto: "SET attempts = attempts + 1", vezes: 1 },
+        { texto: "SET verified = TRUE", vezes: 1 },
+      ],
+    },
+  ],
+  // 20261689000000: a devolucao em duas partes fecha o pedido. UMA funcao (concluir_estorno, corpo da 20261270000000): a virada
+  // para 'estornado' (e o paid_at) soma ao acumulado do Mercado Pago o por fora parcial registrado (order_refund_prova); o teto M3
+  // e o resto do corpo ficam como estao. A ficha 242a confere o corpo exato (md5), os atributos e a ACL; a prova viva mede.
+  "20261689000000_a_devolucao_em_duas_partes_fecha_o_pedido.sql": [
+    {
+      funcao: "concluir_estorno",
+      esperado: [
+        {
+          texto:
+            "WHEN valor_estornado + v_amount + v_por_fora >= total THEN 'estornado'",
+          vezes: 1,
+        },
+        {
+          texto:
+            "paid_at = CASE WHEN valor_estornado + v_amount + v_por_fora >= total",
+          vezes: 1,
+        },
+        {
+          texto: "AND pf.substituida_por_manual_em IS NULL;",
+          vezes: 1,
+        },
+        { texto: "AND valor_estornado + v_amount <= total", vezes: 1 },
+      ],
+    },
+  ],
+  // 20261688000000: o Inicio desconta o que pode ja ter saido. UMA funcao (painel_inicio, corpo da 20261402000000): o resto de cada pedido
+  // do dinheiro a devolver nunca passa do saldo da ficha (pedido__saldo_a_estornar) e nasce dinheiro_a_devolver.pedidos_em_duvida; o resto
+  // do JSON e as duas travas de admin ficam como estao. A ficha 241a confere o corpo exato (md5), os atributos e a ACL; a prova viva mede.
+  "20261688000000_o_inicio_desconta_o_que_pode_ja_ter_saido.sql": [
+    {
+      funcao: "painel_inicio",
+      esperado: [
+        {
+          texto:
+            "LEAST(d.resto_da_lista, GREATEST(COALESCE(d.saldo, 0), 0)) AS resto",
+          vezes: 1,
+        },
+        {
+          texto: "round(public.pedido__saldo_a_estornar(b.id) * 100) AS saldo",
+          vezes: 1,
+        },
+        {
+          texto:
+            "'pedidos_em_duvida', (SELECT count(*) FROM a_devolver WHERE resto < resto_da_lista)",
+          vezes: 1,
+        },
+        {
+          texto:
+            "'pedidos', (SELECT count(*) FROM a_devolver WHERE resto > 0),",
+          vezes: 1,
+        },
+        { texto: "IF NOT public.is_admin() THEN", vezes: 1 },
+        { texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 },
+      ],
+    },
+  ],
+  // 20261690000000: o lucro tira o dinheiro do pedido cancelado. UMA funcao (fin_dre, corpo da 20261683000000): o pedido pago e cancelado
+  // vira UMA deducao "Pedidos cancelados" no dia do cancelamento (o total menos o que ja saiu antes), e a saida dele nesse dia ou depois
+  // sai de "Estornos e devolucoes" (nao desconta duas vezes). O CMV da troca (20261683000000) e as duas travas de admin ficam. A ficha
+  // 243a confere o corpo exato (md5), os atributos e a ACL; a prova viva mede.
+  "20261690000000_o_lucro_tira_o_dinheiro_do_pedido_cancelado.sql": [
+    {
+      funcao: "fin_dre",
+      esperado: [
+        {
+          texto: "AND h.old_status IS DISTINCT FROM 'cancelled'),",
+          vezes: 1,
+        },
+        {
+          texto: "AND t.data_competencia < c.dia), 0)) AS valor",
+          vezes: 1,
+        },
+        {
+          texto:
+            "AND NOT EXISTS (SELECT 1 FROM cancelados c WHERE c.id = m.pedido_id AND m.data_competencia >= c.dia)),",
+          vezes: 1,
+        },
+        {
+          texto:
+            "v_deducoes := v_ded_derivadas + v_cancelamentos + v_ded_manuais;",
+          vezes: 1,
+        },
+        { texto: "'cancelamentos', v_cancelamentos,", vezes: 1 },
+        { texto: "v_cmv := v_cmv + v_cmv_troca;", vezes: 1 },
+        { texto: "IF NOT public.is_admin() THEN", vezes: 1 },
+        { texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 },
+      ],
+    },
+  ],
+  // 20261691000000: a taxa de devolucao nao conta o cancelado antes do envio. UMA funcao (crm_visao, corpo da 20261232000000): a turma
+  // da taxa deixa de fora o pedido cancelado que nao foi cancelado depois de enviado; o devolvido, a ancora do periodo e as duas travas de
+  // admin ficam. A ficha 244a confere o corpo exato (md5), os atributos e a ACL; a prova viva mede.
+  "20261691000000_a_taxa_de_devolucao_nao_conta_o_cancelado_antes_do_envio.sql":
+    [
+      {
+        funcao: "crm_visao",
+        esperado: [
+          {
+            texto:
+              "AND (o.status IS DISTINCT FROM 'cancelled' OR COALESCE(o.cancelled_after_shipping, false))",
+            vezes: 1,
+          },
+          { texto: "ELSE LEAST(t.total,", vezes: 1 },
+          {
+            texto:
+              "v_fim_ts := LEAST(((p_fim + 1)::timestamp AT TIME ZONE 'America/Sao_Paulo'), now());",
+            vezes: 1,
+          },
+          { texto: "IF NOT public.is_admin() THEN", vezes: 1 },
+          { texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 },
+        ],
+      },
+    ],
+  // 20261692000000: os avisos da cliente nao afirmam o que nao se sabe. O sino do pagamento depois do cancelamento
+  // (corpo da 20261027000000, so a frase trocada) e o aviso NOVO do reembolso de devolucao que falha; a ficha 245a
+  // confere os corpos exatos (md5), a ACL e o gatilho pelo catalogo.
+  "20261692000000_os_avisos_da_cliente_nao_afirmam_o_que_nao_se_sabe.sql": [
+    {
+      funcao: "notifica_cliente_de_mudanca_de_pagamento",
+      esperado: [
+        { texto: "A loja vai entrar em contato para resolver", vezes: 1 },
+        { texto: "tinha sido cancelado ou expirado", vezes: 1 },
+        { texto: "NEW.user_id IS NULL", vezes: 1 },
+        {
+          texto: "OLD.payment_status IS NOT DISTINCT FROM NEW.payment_status",
+          vezes: 1,
+        },
+      ],
+    },
+    {
+      funcao: "devolucao_avisa_reembolso_com_problema",
+      esperado: [
+        { texto: "d.refund_id = NEW.id", vezes: 1 },
+        {
+          texto:
+            "n.dados ->> 'evento' IN ('reembolso_nao_liberado', 'reembolso_com_problema')",
+          vezes: 1,
+        },
+        {
+          texto:
+            "'Houve um problema no reembolso da sua devolução. A loja vai entrar em contato.'",
+          vezes: 1,
+        },
+        {
+          texto:
+            "RAISE WARNING 'devolucao_avisa_reembolso_com_problema: aviso da linha % falhou",
+          vezes: 1,
+        },
+      ],
+    },
+  ],
+  // 20261693000000: o aviso em massa nao conta a equipe da loja. DUAS funcoes (get_segmented_push_targets e get_segmented_push_count, corpos
+  // da 20261199000000): a inscricao da equipe (profiles.role ou o papel de auth.users) fica fora de vip, inactive, new e all; o UUID nao muda.
+  // A ficha 246a confere o corpo exato (md5), os atributos e a ACL; a prova viva mede.
+  "20261693000000_o_aviso_em_massa_nao_conta_a_equipe_da_loja.sql": [
+    {
+      funcao: "get_segmented_push_targets",
+      esperado: [
+        {
+          texto:
+            "AND NOT EXISTS (SELECT 1 FROM public.profiles pe WHERE pe.id = s.user_id AND pe.role IN ('admin', 'gerente', 'vendedor'))",
+          vezes: 3,
+        },
+        {
+          texto:
+            "WHERE NOT EXISTS (SELECT 1 FROM public.profiles pe WHERE pe.id = s.user_id AND pe.role IN ('admin', 'gerente', 'vendedor'))",
+          vezes: 1,
+        },
+        {
+          texto:
+            "AND NOT EXISTS (SELECT 1 FROM auth.users ue WHERE ue.id = s.user_id AND (ue.raw_app_meta_data ->> 'role') IN ('admin', 'gerente', 'vendedor'))",
+          vezes: 4,
+        },
+        { texto: "WHERE (s.user_id IN (", vezes: 1 },
+        { texto: "WHERE s.user_id = p_segment::uuid", vezes: 1 },
+        { texto: "IF NOT public.is_admin() THEN", vezes: 1 },
+        { texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 },
+      ],
+    },
+    {
+      funcao: "get_segmented_push_count",
+      esperado: [
+        {
+          texto:
+            "AND NOT EXISTS (SELECT 1 FROM public.profiles pe WHERE pe.id = s.user_id AND pe.role IN ('admin', 'gerente', 'vendedor'))",
+          vezes: 3,
+        },
+        {
+          texto:
+            "WHERE NOT EXISTS (SELECT 1 FROM public.profiles pe WHERE pe.id = s.user_id AND pe.role IN ('admin', 'gerente', 'vendedor'))",
+          vezes: 1,
+        },
+        {
+          texto:
+            "AND NOT EXISTS (SELECT 1 FROM auth.users ue WHERE ue.id = s.user_id AND (ue.raw_app_meta_data ->> 'role') IN ('admin', 'gerente', 'vendedor'))",
+          vezes: 4,
+        },
+        { texto: "WHERE (s.user_id IN (", vezes: 1 },
+        { texto: "WHERE s.user_id = p_segment::uuid", vezes: 1 },
+        { texto: "IF NOT public.is_admin() THEN", vezes: 1 },
+        { texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 },
+      ],
+    },
+  ],
+  // 20261696000000: o pedido sem item e recusado. create_marketplace_order_v23 e v24 ganham DUAS guardas (o passo 0-ter-bis e o 0-ter-ter): p_items nulo, vazio ou que nao e lista, com mais de 100 linhas, ou com linha sem
+  // product_id texto e quantity numero inteiro positivo, e recusado antes de ler o carrinho. Cada marcador aparece UMA vez em cada corpo. A ficha 249a confere o corpo exato (md5), os atributos e a ACL; a prova viva faz o comportamento (retirada, so o frete, pagar pelo app,
+  // visitante, conta, nao-lista, retentativa com a chave, dez chamadas vazias, compra honesta).
+  "20261696000000_pedido_sem_item_e_recusado.sql": [
+    {
+      funcao: "create_marketplace_order_v23",
+      esperado: [
+        {
+          texto:
+            "IF jsonb_array_length(CASE WHEN jsonb_typeof(p_items) = 'array' THEN p_items ELSE '[]'::jsonb END) = 0 THEN",
+          vezes: 1,
+        },
+        { texto: "'pedido_sem_item: ", vezes: 1 },
+        { texto: "WHEN jsonb_array_length(p_items) > 100 THEN true", vezes: 1 },
+        { texto: "'pedido_item_invalido: ", vezes: 1 },
+      ],
+    },
+    {
+      funcao: "create_marketplace_order_v24",
+      esperado: [
+        {
+          texto:
+            "IF jsonb_array_length(CASE WHEN jsonb_typeof(p_items) = 'array' THEN p_items ELSE '[]'::jsonb END) = 0 THEN",
+          vezes: 1,
+        },
+        { texto: "'pedido_sem_item: ", vezes: 1 },
+        { texto: "WHEN jsonb_array_length(p_items) > 100 THEN true", vezes: 1 },
+        { texto: "'pedido_item_invalido: ", vezes: 1 },
+      ],
+    },
+  ],
+  // 20261698000000: a devolucao inteira devolve o que foi pago. UMA funcao (solicitar_devolucao, corpo da 20261684000000): quando a devolucao
+  // leva todas as unidades que restam do pedido, o valor fecha no pago pelos itens depois do cupom (a diferenca do rateio por linha). A ficha 250a
+  // confere o corpo exato (md5), os atributos e a ACL; a prova viva mede.
+  "20261698000000_a_devolucao_inteira_devolve_o_que_foi_pago.sql": [
+    {
+      funcao: "solicitar_devolucao",
+      esperado: [
+        { texto: "IF v_fecha_o_pedido AND v_o.subtotal > 0 THEN", vezes: 1 },
+        {
+          texto: "IF round(v_soma_dos_itens, 2) = round(v_o.subtotal, 2) THEN",
+          vezes: 1,
+        },
+        { texto: "v_valor := GREATEST(v_valor + v_ajuste, 0);", vezes: 1 },
+      ],
+    },
+  ],
+  // 20261701000000: o dinheiro sem registro fica anotado. UMA funcao NOVA (anotar_pagamento_sem_registro; a tabela pagamentos_sem_registro nasce junto e o apply nao tem como
+  // medir tabela): o upsert por mp_id que devolve nova ou repetida. A ficha 252a confere o corpo exato (md5), os atributos, a ACL e a forma da tabela; a prova viva mede.
+  "20261701000000_o_dinheiro_sem_registro_fica_anotado.sql": [
+    {
+      funcao: "anotar_pagamento_sem_registro",
+      esperado: [
+        { texto: "ON CONFLICT (mp_id) DO UPDATE SET", vezes: 1 },
+        { texto: "valor = COALESCE(EXCLUDED.valor, t.valor),", vezes: 1 },
+        { texto: "RETURNING (xmax = 0) INTO v_nova;", vezes: 1 },
+        {
+          texto: "RETURN CASE WHEN v_nova THEN 'nova' ELSE 'repetida' END;",
+          vezes: 1,
+        },
+      ],
+    },
+  ],
+  // 20261700000000: o comprovante aguenta o dia forte. O teto da loja (comprovante de pedido nao pago) sobe de 40 para 150 e mora numa funcao so
+  // (teto_diario_do_comprovante_na_loja); as duas reservas (corpo da 20261672000000) leem essa funcao; a pergunta "o teto da loja foi o motivo?"
+  // (o_teto_do_comprovante_da_loja_foi_atingido) so le o contador. A ficha 251a confere os quatro corpos (md5), os atributos e a ACL; a prova viva mede.
+  "20261700000000_o_comprovante_aguenta_o_dia_forte.sql": [
+    {
+      funcao: "teto_diario_do_comprovante_na_loja",
+      esperado: [
+        {
+          texto: "v_teto_do_comprovante_na_loja CONSTANT integer := 150;",
+          vezes: 1,
+        },
+        { texto: "RETURN v_teto_do_comprovante_na_loja;", vezes: 1 },
+      ],
+    },
+    {
+      funcao: "reivindicar_email_de_confirmacao",
+      esperado: [
+        {
+          texto:
+            "v_teto_do_comprovante_na_loja CONSTANT integer := public.teto_diario_do_comprovante_na_loja();",
+          vezes: 1,
+        },
+        {
+          texto:
+            "CASE WHEN v_pago THEN NULL ELSE v_teto_do_comprovante_na_loja END",
+          vezes: 1,
+        },
+      ],
+    },
+    {
+      funcao: "reivindicar_comprovante_da_visitante",
+      esperado: [
+        {
+          texto:
+            "v_teto_do_comprovante_na_loja CONSTANT integer := public.teto_diario_do_comprovante_na_loja();",
+          vezes: 1,
+        },
+        {
+          texto:
+            "public.reservar_vaga_de_email('comprovante:loja', v_teto_do_comprovante_na_loja)",
+          vezes: 1,
+        },
+      ],
+    },
+    {
+      funcao: "o_teto_do_comprovante_da_loja_foi_atingido",
+      esperado: [
+        { texto: "WHERE c.chave = 'comprovante:loja'", vezes: 1 },
+        {
+          texto:
+            "RETURN v_soma >= public.teto_diario_do_comprovante_na_loja();",
+          vezes: 1,
+        },
+      ],
+    },
+  ],
+  // 20261703000000: o pedido de CONTA que a loja nao aceitou em 7 dias vence (o visitante segue em 72 h). DUAS funcoes (corpo da 20261681000000): a varredura
+  // (2o laco com os dois prazos) e a reconferencia sob a trava; cada uma com as duas constantes (inicio da regra de conta 2026-12-03 18:00+00 e 7 dias). A
+  // ficha 256a confere os dois corpos (md5), atributos e ACL; a prova viva mede (conta vence, aceito/pago/online/antigo ficam, visitante igual, rollback).
+  "20261703000000_o_pedido_de_conta_sem_aceite_vence_em_7_dias.sql": [
+    {
+      funcao: "expirar_pedidos_vencidos",
+      esperado: [
+        {
+          texto:
+            "v_inicio_da_regra_de_7_dias_para_conta CONSTANT timestamptz := '2026-12-03 18:00:00+00';",
+          vezes: 1,
+        },
+        {
+          texto: "v_dias_para_vencer_pedido_de_conta CONSTANT integer := 7;",
+          vezes: 1,
+        },
+        {
+          texto:
+            "(o.user_id IS NULL AND o.created_at < now() - interval '72 hours')",
+          vezes: 1,
+        },
+        {
+          texto: "AND o.created_at >= v_inicio_da_regra_de_7_dias_para_conta",
+          vezes: 1,
+        },
+        {
+          texto:
+            "o.created_at < now() - make_interval(days => v_dias_para_vencer_pedido_de_conta)",
+          vezes: 1,
+        },
+      ],
+    },
+    {
+      funcao: "pedido__mudar_status_com_etapa",
+      esperado: [
+        {
+          texto:
+            "v_inicio_da_regra_de_7_dias_para_conta CONSTANT timestamptz := '2026-12-03 18:00:00+00';",
+          vezes: 1,
+        },
+        {
+          texto: "v_dias_para_vencer_pedido_de_conta CONSTANT integer := 7;",
+          vezes: 1,
+        },
+        {
+          texto:
+            "OR (v_user_id IS NULL AND v_created_at >= now() - interval '72 hours')",
+          vezes: 1,
+        },
+        {
+          texto: "v_created_at < v_inicio_da_regra_de_7_dias_para_conta",
+          vezes: 1,
+        },
+        {
+          texto:
+            "v_created_at >= now() - make_interval(days => v_dias_para_vencer_pedido_de_conta)",
+          vezes: 1,
+        },
+      ],
+    },
+  ],
+  // 20261704000000: a conta com 3 pedidos pelo app sem pagar espera 24 h. UMA funcao nova de gatilho BEFORE INSERT em marketplace_orders (a v24
+  // nao e redefinida): conta os pedidos online da conta nas ultimas 24 h que terminaram sem nunca serem pagos e, com 3, recusa o proximo (P0001,
+  // DETAIL proprio, hora de liberacao em Brasilia). A ficha 257a confere o corpo exato (md5), os atributos, a ACL e o gatilho; a prova viva mede.
+  "20261704000000_a_conta_com_tres_pedidos_pelo_app_sem_pagar_espera.sql": [
+    {
+      funcao: "a_conta_nao_acumula_pedido_pelo_app_sem_pagar",
+      esperado: [
+        { texto: "c_limite CONSTANT integer := 3;", vezes: 1 },
+        { texto: "c_janela_horas CONSTANT integer := 24;", vezes: 1 },
+        {
+          texto: "PERFORM pg_catalog.pg_advisory_xact_lock(",
+          vezes: 1,
+        },
+        { texto: "AND h.created_by = o.user_id", vezes: 1 },
+        { texto: "AND o.paid_at IS NULL", vezes: 1 },
+        {
+          texto: "DETAIL = 'pedido_pelo_app_limite_sem_pagar:",
+          vezes: 1,
+        },
+      ],
+    },
+  ],
+  // 20261694000000: o banco diz o seu nivel. UMA funcao nova, so leitura: o maior numero de migration (14 digitos) do ledger. A ficha 247a
+  // confere o corpo exato (md5), os atributos (STABLE, SECURITY DEFINER, search_path vazio) e a ACL (anon e authenticated); a prova viva mede.
+  "20261694000000_o_banco_diz_o_seu_nivel.sql": [
+    {
+      funcao: "nivel_do_banco",
+      esperado: [
+        { texto: "SELECT max(m.version)::bigint", vezes: 1 },
+        { texto: "FROM supabase_migrations.schema_migrations m", vezes: 1 },
+        { texto: "WHERE m.version ~ '^[0-9]{14}$'", vezes: 1 },
+      ],
+    },
+  ],
+  // 20261695000000: a saude da loja conta os aparelhos do aviso de pedido novo. UMA funcao (saude_da_loja, corpo da 20261500000000): a mesma leitura
+  // com a chave nova inscricoes_push_do_admin (inscricoes de push de profiles.role = 'admin'); as 7 chaves de antes e a ACL ficam. A ficha 248a confere o
+  // corpo exato (md5), os atributos e a ACL; a prova viva mede.
+  "20261695000000_a_saude_da_loja_conta_os_aparelhos_do_aviso_de_pedido.sql": [
+    {
+      funcao: "saude_da_loja",
+      esperado: [
+        {
+          texto: "'inscricoes_push_do_admin', (SELECT count(*)::integer",
+          vezes: 1,
+        },
+        { texto: "FROM public.push_subscriptions ps", vezes: 1 },
+        {
+          texto: "SELECT pr.id FROM public.profiles pr WHERE pr.role = 'admin'",
+          vezes: 1,
+        },
+        { texto: "'medidor', 1,", vezes: 1 },
+      ],
+    },
+  ],
+  // 20261705000000: a gestao le ha quantos dias o pedido de privacidade espera. UMA funcao NOVA (privacidade_da_loja_para_a_gestao(p_chave text)): a porta com a chave
+  // propria da loja devolve {"dias_do_mais_antigo": N} (idade, em dias completos, do pedido de pedidos_de_privacidade aberto mais antigo; nulo sem pedido). saude_da_loja
+  // NAO muda. A ficha 254a confere o corpo exato (md5), os atributos e a ACL (anon e authenticated); a prova viva mede.
+  "20261705000000_a_gestao_le_ha_quantos_dias_o_pedido_de_privacidade_espera.sql":
+    [
+      {
+        funcao: "privacidade_da_loja_para_a_gestao",
+        esperado: [
+          {
+            texto: "SELECT min(pp.criado_em) INTO v_mais_antigo",
+            vezes: 1,
+          },
+          { texto: "FROM public.pedidos_de_privacidade pp", vezes: 1 },
+          { texto: "WHERE pp.situacao = 'aberto'", vezes: 1 },
+          {
+            texto:
+              "encode(sha256(convert_to(COALESCE(p_chave, ''), 'UTF8')), 'hex')",
+            vezes: 1,
+          },
+          {
+            texto: "RAISE EXCEPTION 'nao_autorizado' USING ERRCODE = '42501'",
+            vezes: 1,
+          },
+          {
+            texto: "jsonb_build_object('dias_do_mais_antigo', v_dias)",
+            vezes: 1,
+          },
+        ],
+      },
+    ],
+  // 20261681000000: três corpos; a ficha 234a confere os hashes e o acesso.
+  "20261681000000_visitante_sem_confirmacao_vence.sql": [
+    {
+      funcao: "expirar_pedidos_vencidos",
+      esperado: [
+        { texto: "o.user_id IS NULL", vezes: 1 },
+        { texto: "o.payment_method IS DISTINCT FROM 'online'", vezes: 1 },
+        { texto: "o.created_at < now() - interval '72 hours'", vezes: 1 },
+        { texto: "public.pedido__mudar_status_com_etapa(", vezes: 1 },
+      ],
+    },
+    {
+      funcao: "pedido__mudar_status_com_etapa",
+      esperado: [
+        { texto: "v_expira_visitante CONSTANT boolean", vezes: 1 },
+        { texto: "v_created_at >= now() - interval '72 hours'", vezes: 1 },
+        { texto: "PERFORM public.devolver_estoque(p_order_id);", vezes: 1 },
+      ],
+    },
+    {
+      funcao: "get_orders_by_otp_v2",
+      esperado: [
+        { texto: "FOR NO KEY UPDATE OF o", vezes: 1 },
+        { texto: "'cancelado_por_falta_de_confirmacao'", vezes: 1 },
+        {
+          texto: "h.notes IS NOT DISTINCT FROM 'visitante_sem_confirmacao_72h'",
+          vezes: 1,
+        },
+      ],
+    },
+  ],
+  "20261670000000_a_resposta_nao_apaga_a_mais_nova.sql": {
+    funcao: "answer_question_if_current",
+    esperado: [
+      { texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 },
+      { texto: "ON CONFLICT (question_id) DO NOTHING;", vezes: 1 },
+      {
+        texto:
+          "AND a.created_at = (p_versao_vista ->> 'createdAt')::timestamptz",
+        vezes: 1,
+      },
+      { texto: "RETURN false;", vezes: 1 },
+    ],
+  },
+  // 20261672000000: os comprovantes usam a mesma cota propria por destinatario.
+  "20261672000000_o_comprovante_nao_gasta_a_cota_do_codigo.sql": [
+    {
+      funcao: "reivindicar_email_de_confirmacao",
+      esperado: [
+        {
+          texto: "'comprovante_dest:' || public.chave_do_destinatario(",
+          vezes: 1,
+        },
+        { texto: "'comprovante:loja'", vezes: 1 },
+      ],
+    },
+    {
+      funcao: "reivindicar_comprovante_da_visitante",
+      esperado: [
+        {
+          texto: "'comprovante_dest:' || public.chave_do_destinatario(",
+          vezes: 1,
+        },
+        { texto: "'comprovante:loja'", vezes: 1 },
+      ],
+    },
+  ],
+  // 20261673000000: primeira reserva dispensa só o teto do destinatário.
+  "20261673000000_cada_pedido_tem_um_codigo_por_dia_garantido.sql": [
+    {
+      funcao: "generate_order_otp_v2",
+      esperado: [
+        { texto: "INTO v_primeiro_codigo;", vezes: 1 },
+        {
+          texto:
+            "CASE WHEN v_primeiro_codigo THEN NULL ELSE v_teto_por_destinatario END",
+          vezes: 1,
+        },
+        {
+          texto:
+            "reservar_vaga_de_email('codigo:loja', v_teto_do_codigo_na_loja)",
+          vezes: 1,
+        },
+      ],
+    },
+  ],
+  // 20261680000000: a ficha 233a confere corpo e ACL; aqui, o teto do pedido sem conta.
+  "20261680000000_o_pedido_de_visitante_tem_dois_codigos_por_dia.sql": [
+    {
+      funcao: "generate_order_otp_v2",
+      esperado: [
+        {
+          texto:
+            "CASE WHEN v_usuario_do_pedido IS NULL THEN v_teto_por_pedido_visitante ELSE v_teto_por_pedido END",
+          vezes: 1,
+        },
+      ],
+    },
+  ],
+  // 20261674000000: a 227a confere corpo e ACL; a prova viva confere as recusas e a retentativa.
+  "20261674000000_a_devolucao_confere_o_que_a_pessoa_viu.sql": [
+    {
+      funcao: "solicitar_estorno_com_estado_visto",
+      esperado: [
+        { texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 },
+        { texto: "FOR UPDATE;", vezes: 1 },
+        { texto: "WHERE chave_da_solicitacao = p_chave", vezes: 1 },
+        {
+          texto: "v_quantidade_atual IS DISTINCT FROM p_quantidade_vista",
+          vezes: 1,
+        },
+        { texto: "ERRCODE = 'PDR01'", vezes: 1 },
+      ],
+    },
+  ],
+  // 20261686000000: as duas portas que estornam o pedido marcam a transação uma vez; 239a confere
+  // também os corpos, a ACL e o gatilho pelo catálogo.
+  "20261686000000_a_devolucao_por_fora_avisa_a_cliente.sql": [
+    {
+      funcao: "registrar_estorno_manual",
+      esperado: [
+        {
+          texto:
+            "PERFORM set_config('app.estorno_por_fora', p_order_id::text, true);",
+          vezes: 1,
+        },
+      ],
+    },
+    {
+      funcao: "registrar_estorno_manual_apos_espera",
+      esperado: [
+        {
+          texto:
+            "PERFORM set_config('app.estorno_por_fora', p_order_id::text, true);",
+          vezes: 1,
+        },
+      ],
+    },
+    {
+      funcao: "estorno_manual_avisa_cliente",
+      esperado: [
+        {
+          texto:
+            "current_setting('app.estorno_por_fora', true) IS DISTINCT FROM NEW.id::text",
+          vezes: 1,
+        },
+        { texto: "NEW.canal IS NOT DISTINCT FROM 'presencial'", vezes: 1 },
+        {
+          texto: "n.dados ->> 'evento' = 'estorno_manual_registrado'",
+          vezes: 1,
+        },
+        { texto: "INSERT INTO public.notificacoes", vezes: 1 },
+        { texto: "RAISE WARNING", vezes: 1 },
+      ],
+    },
+  ],
+  // 20261682000000: só ALTER POLICY, sem corpo de função para este mapa.
+  // O catálogo da política é conferido pelas fichas 235a/235b.
+  // 230a confere também o gatilho adiado, o corpo e a ACL pelo catálogo.
+  "20261677000000_o_estorno_concluido_avisa_a_cliente.sql": [
+    {
+      funcao: "estorno_cancelado_avisa_cliente",
+      esperado: [
+        { texto: "r.concluido_em IS NOT NULL", vezes: 1 },
+        { texto: "d.refund_id = NEW.id", vezes: 1 },
+        { texto: "INSERT INTO public.notificacoes", vezes: 1 },
+        { texto: "RAISE WARNING", vezes: 1 },
+      ],
+    },
+  ],
+  // 237a confere o histórico de categoria e as portas. A troca decide pela categoria da compra; renomear
+  // troca o nome também no histórico.
+  "20261684000000_a_categoria_sem_troca_vale_a_da_compra.sql": [
+    {
+      funcao: "solicitar_devolucao",
+      esperado: [
+        {
+          texto:
+            "public.devolucao__produto_sem_troca(v_oi.product_id, v_o.created_at)",
+          vezes: 1,
+        },
+      ],
+    },
+    {
+      funcao: "renomear_categoria",
+      esperado: [
+        { texto: "UPDATE public.produto_historico_categoria h", vezes: 1 },
+      ],
+    },
+  ],
+  // 229a confere o histórico e as portas. Ambas consultam a política pela data do pedido.
+  "20261676000000_o_prazo_de_troca_vale_o_da_compra.sql": [
+    {
+      funcao: "devolucao_elegibilidade",
+      esperado: [
+        {
+          texto: "public.devolucao__politica_do_pedido(v_o.created_at)",
+          vezes: 1,
+        },
+      ],
+    },
+    {
+      funcao: "solicitar_devolucao",
+      esperado: [
+        {
+          texto: "public.devolucao__politica_do_pedido(v_o.created_at)",
+          vezes: 1,
+        },
+      ],
+    },
+    {
+      funcao: "renomear_categoria",
+      esperado: [
+        { texto: "UPDATE public.politica_devolucao_versoes h", vezes: 1 },
+      ],
+    },
+  ],
+  // 228a confere hashes e portas; aqui os marcadores fecham o apply da CLI.
+  "20261675000000_a_devolucao_por_fora_guarda_de_onde_saiu_o_dinheiro.sql": [
+    {
+      funcao: "fin__caixa_calculo",
+      esperado: [{ texto: "d.origem_saida = 'gaveta'", vezes: 1 }],
+    },
+    {
+      funcao: "fin__movimentos",
+      esperado: [
+        { texto: "public.fin__conta_da_saida(d.origem_saida", vezes: 1 },
+      ],
+    },
+    {
+      funcao: "fin_dre",
+      esperado: [
+        { texto: "'estornos_e_devolucoes_reais', v_ded_derivadas", vezes: 1 },
+      ],
+    },
+    {
+      funcao: "registrar_estorno_externo_do_mp",
+      esperado: [{ texto: "'possivel_pagamento_em_dobro'", vezes: 1 }],
+    },
+    {
+      funcao: "admin_devolucao_reembolso_por_fora_com_origem",
+      esperado: [{ texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 }],
+    },
+    {
+      funcao: "admin_devolucao_concluir_com_origem",
+      esperado: [{ texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 }],
+    },
+    {
+      funcao: "registrar_estorno_manual_com_origem",
+      esperado: [{ texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 }],
     },
   ],
   // 20261654000000: o caixa pertence ao dia em que abriu. QUATRO funcoes; so a escolha da sessao (salvar e baixar: o pago entre o dia
@@ -814,6 +1554,24 @@ const VERIFICACOES = {
       ],
     },
   ],
+  // 20261661000000: a loja que saiu pausa o pedido novo. motivo_da_loja_nao_aceitar_pedido (o da 20261600000000) ganha UM ramo: status
+  // 'cancelada' com a pausa ligada e a chave da gestao definida devolve 'vendas_pausadas' na hora. Os marcadores sao o ramo novo (uma vez:
+  // tirado, a loja que saiu volta a vender; duplicado, alguem mexeu) e a guarda da pausa ligada que vem ANTES dele (tirada, a saida pararia
+  // a loja com a pausa desligada). Os marcadores da 1600 seguem casando 1x neste corpo (o ramo nao repete a regra das datas). O corpo
+  // exato (md5) e' da consulta 217a e do pos-voo; o comportamento, da prova viva a-loja-que-saiu-pausa-o-pedido-novo-viva.cjs.
+  "20261661000000_a_loja_que_saiu_pausa_o_pedido_novo.sql": [
+    {
+      funcao: "motivo_da_loja_nao_aceitar_pedido",
+      esperado: [
+        {
+          texto:
+            "IF v_status = 'cancelada' THEN\n    RETURN 'vendas_pausadas';\n  END IF;",
+          vezes: 1,
+        },
+        { texto: "IF v_vale IS NOT TRUE THEN\n    RETURN NULL;", vezes: 1 },
+      ],
+    },
+  ],
   // 20261658000000: o frete de ida so volta com reembolso. DUAS funcoes: solicitar_devolucao (a soma do frete de ida conta so esta
   // devolucao e as concluidas com reembolso; a lista negativa fica so na conta da quantidade) e devolucao_elegibilidade (o campo
   // ja_reembolsada ao lado de ja_devolvida). O corpo exato (md5), os atributos e a ACL sao da consulta 214a; o comportamento, da prova viva.
@@ -859,6 +1617,99 @@ const VERIFICACOES = {
         { texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 },
         { texto: "public.categoria__usos(p_id)", vezes: 1 },
         { texto: "DELETE FROM public.categorias WHERE id = p_id", vezes: 1 },
+      ],
+    },
+  ],
+  // 20261678000000: só devolução legada sem origem compensa residual, no ranking e no gráfico.
+  "20261678000000_o_lucro_desconta_as_saidas_distintas.sql": [
+    {
+      funcao: "get_admin_analytics_v2",
+      esperado: [
+        {
+          texto:
+            "AND dvp.refund_id IS NULL AND dvp.reembolso_manual AND dvp.origem_saida IS NULL) g",
+          vezes: 2,
+        },
+        { texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 },
+      ],
+    },
+  ],
+  // 20261679000000: o carimbo da saída do MP vale no extrato e na competência.
+  "20261679000000_o_estorno_vinculado_fica_no_mes_da_saida.sql": [
+    {
+      funcao: "fin__movimentos",
+      esperado: [
+        { texto: "COALESCE(dm.saida_registrada_em, r.concluido_em)", vezes: 2 },
+        {
+          texto:
+            "LEFT JOIN public.devolucoes dm ON dm.refund_id = r.id AND dm.origem_saida = 'mp_painel'",
+          vezes: 1,
+        },
+      ],
+    },
+  ],
+  // 20261683000000: a troca baixa do estoque a peca entregue. Quatro funcoes: a conclusao (+ p_entregues; a troca exige a peca e a
+  // tira do estoque com a guarda da compra, grava a linha e devolve 'entregues'), a porta com origem (repassa p_entregues), fin_dre (o
+  // custo da peca entregue entra no CMV do dia da entrega) e get_admin_analytics_v2 (a troca com peca entregue entra em devs, nas duas
+  // copias, e a peca entregue soma quantidade e custo ao proprio produto).
+  "20261683000000_a_troca_baixa_do_estoque_a_peca_entregue.sql": [
+    {
+      funcao: "admin_devolucao_concluir",
+      esperado: [
+        { texto: "'entregues', v_saida", vezes: 1 },
+        { texto: "INSERT INTO public.devolucao_itens_entregues", vezes: 1 },
+        { texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 },
+      ],
+    },
+    {
+      funcao: "admin_devolucao_concluir_com_origem",
+      esperado: [
+        {
+          texto:
+            "public.admin_devolucao_concluir(p_id, p_resolucao, p_itens, p_valor_reembolso, p_observacao, p_entregues)",
+          vezes: 1,
+        },
+      ],
+    },
+    {
+      funcao: "fin_dre",
+      esperado: [{ texto: "v_cmv := v_cmv + v_cmv_troca;", vezes: 1 }],
+    },
+    {
+      funcao: "get_admin_analytics_v2",
+      esperado: [
+        { texto: "WHEN dv.resolucao_final = 'troca' THEN 0", vezes: 2 },
+        {
+          texto: "COALESCE(pc.custo_entregue, oic_venda.custo) AS custo",
+          vezes: 2,
+        },
+      ],
+    },
+  ],
+  // 20261662000000: o lucro do ranking so desconta o reembolso que saiu, e o frete de ida so quando foi devolvido. UMA funcao:
+  // get_admin_analytics_v2 (corpo da 20261659000000), nas DUAS copias (ranking e grafico do dia): o reembolso pendente/falho/recusado vale 0
+  // (so a linha ligada 'concluido' ou a devolucao manual contam), o residual so desconta as linhas 'sistema' da devolucao manual, e o frete
+  // de ida so sai ate o que o reembolso pagou alem das pecas. Os marcadores sao essas decisoes (tiradas, volta o defeito). O corpo exato (md5)
+  // e da consulta 218a e do pos-voo; o comportamento, da prova viva o-frete-de-ida-so-sai-do-lucro-viva.cjs.
+  "20261662000000_o_frete_de_ida_so_sai_do_lucro_quando_foi_devolvido.sql": [
+    {
+      funcao: "get_admin_analytics_v2",
+      esperado: [
+        {
+          texto:
+            "THEN GREATEST(0, dv.valor_reembolso - LEAST(COALESCE(dv.valor_frete_ida, 0), GREATEST(dv.valor_reembolso - x.vv - x.va, 0)))",
+          vezes: 2,
+        },
+        {
+          texto:
+            "OR EXISTS (SELECT 1 FROM public.order_refunds rq WHERE rq.id = dv.refund_id AND rq.status = 'concluido'))",
+          vezes: 2,
+        },
+        {
+          texto: "AND dvp.refund_id IS NULL AND dvp.reembolso_manual) g",
+          vezes: 2,
+        },
+        { texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 },
       ],
     },
   ],
@@ -1909,6 +2760,64 @@ const VERIFICACOES = {
       ],
     },
   ],
+  // 20261710000000: Escala 300 Banco Fase 3 (T48-02, T48-03, T48-04) — hardening de paginacao e otimizacao das
+  // 4 RPCs paginadas e metricas do painel sem mudar assinatura, ACL, guardas de admin nem contrato de retorno.
+  "20261710000000_rpcs_paginadas_painel_escala.sql": [
+    {
+      funcao: "get_admin_orders_paged",
+      esperado: [
+        {
+          texto:
+            "v_page_size := LEAST(GREATEST(COALESCE(p_page_size, 20), 1), 100);",
+          vezes: 1,
+        },
+        {
+          texto:
+            "v_offset := LEAST(v_page::BIGINT * v_page_size::BIGINT, 2147483647::BIGINT);",
+          vezes: 1,
+        },
+        { texto: "WITH filtrados AS MATERIALIZED (", vezes: 1 },
+        { texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 },
+        {
+          texto: "'variacao_nome_na_compra', oi.variacao_nome_na_compra,",
+          vezes: 2,
+        },
+      ],
+    },
+    {
+      funcao: "get_admin_reviews_paged",
+      esperado: [
+        {
+          texto:
+            "v_page_size := LEAST(GREATEST(COALESCE(p_page_size, 10), 1), 100);",
+          vezes: 1,
+        },
+        { texto: "FILTER (WHERE r.status = 'publicada')", vezes: 8 },
+        { texto: "WITH filtradas AS MATERIALIZED (", vezes: 1 },
+        { texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 },
+      ],
+    },
+    {
+      funcao: "get_reviews_metrics",
+      esperado: [
+        { texto: "FROM public.public_profiles pp", vezes: 1 },
+        { texto: "FROM public.produtos pr", vezes: 1 },
+        { texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 },
+      ],
+    },
+    {
+      funcao: "get_admin_questions_paged",
+      esperado: [
+        {
+          texto:
+            "v_page_size := LEAST(GREATEST(COALESCE(p_page_size, 10), 1), 100);",
+          vezes: 1,
+        },
+        { texto: "WITH filtradas AS MATERIALIZED (", vezes: 1 },
+        { texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 },
+      ],
+    },
+  ],
   "20261410000000_a_lista_do_painel_e_o_rastreio_levam_o_nome_antigo_da_opcao.sql":
     [
       {
@@ -2040,6 +2949,34 @@ const VERIFICACOES = {
         ],
       },
     ],
+  // 20261706000000: analise por categoria filtra pedidos antes de ler marketplace_order_items (evita varrer 100% dos itens
+  // fora do periodo antes da window function de fatia). Preserva o maior resto no centavo, o filtro de pagamento e is_admin_atual.
+  "20261706000000_analise_por_categoria_filtra_pedidos_antes.sql": [
+    {
+      funcao: "get_category_analytics",
+      esperado: [
+        {
+          texto:
+            "JOIN public.marketplace_order_items oi ON oi.order_id = pe.id",
+          vezes: 1,
+        },
+        {
+          texto: "CASE WHEN c.fila_do_resto <= c.faltam THEN 1 ELSE 0 END",
+          vezes: 1,
+        },
+        {
+          texto: "ROUND(r.valor_total / r.num_pedidos, 2) AS ticket_medio",
+          vezes: 1,
+        },
+        {
+          texto:
+            "AND (o.payment_status IN ('pago', 'pago_apos_expirar', 'recebido_na_entrega'))",
+          vezes: 1,
+        },
+        { texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 },
+      ],
+    },
+  ],
   "20261412000000_o_crm_ignora_reembolso_integral.sql": [
     {
       funcao: "crm__vendas",

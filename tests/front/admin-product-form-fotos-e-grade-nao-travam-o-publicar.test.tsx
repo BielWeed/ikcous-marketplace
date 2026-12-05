@@ -409,6 +409,28 @@ describe("AdminProductFormView — foto e grade não prendem a lojista em silên
       expect(mensagem).toMatch(/tentar de novo/i);
     });
 
+    it("se a grade entrou mas o produto não ligou, Tentar de novo abre a ficha existente", async () => {
+      await montarPreenchido();
+      mocks.addProduct.mockResolvedValueOnce({
+        id: "p-1",
+        isActive: false,
+        ativacaoNaoConfirmada: { semResposta: false },
+      });
+      await act(async () => botaoPublicar().click());
+
+      expect(botaoPorTexto("Salvo")).toBeUndefined();
+      const [mensagem, opcoes] = mocks.toastError.mock.calls.at(-1) ?? [];
+      expect(mensagem).toMatch(/desligado/i);
+      expect(opcoes?.action?.label).toBe("Tentar de novo");
+      await act(async () => opcoes.action.onClick());
+      expect(onNavigate).toHaveBeenCalledExactlyOnceWith(
+        "admin-product-form",
+        "p-1",
+        true,
+      );
+      expect(mocks.addProduct).toHaveBeenCalledTimes(1);
+    });
+
     it("se a ida para a edição se perde (o App descarta navegação seguida), um segundo Publicar NÃO cria outro produto", async () => {
       await montarPreenchido();
       await publicarComGradeFalha();

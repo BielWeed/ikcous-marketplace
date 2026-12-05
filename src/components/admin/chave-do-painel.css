@@ -1,0 +1,190 @@
+/*
+ * Chave de liga/desliga do painel — UMA fonte para todas as chaves do painel
+ * (desenho aprovado pelo dono em 29/11/2026: docs/mockups/chaves-liga-desliga-hoje-x-novo.png).
+ *
+ * O que se VÊ: trilho 44×26 todo redondo e bolinha branca de 20 com sombra
+ * leve, a 3 px da borda (desligado) ou a 21 px (ligado). O que se TOCA: no
+ * mínimo 44×44.
+ *
+ * Três formas, o mesmo desenho:
+ *   - Switch do Radix (`.chave-do-painel[data-slot="switch"]`): o botão é a
+ *     área de toque 44×44 invisível, o trilho é o ::before e a bolinha é o
+ *     `switch-thumb`;
+ *   - caixa de marcar nativa (`input.chave-do-painel`, "Em promoção"): mesma
+ *     área, trilho no ::before e bolinha no ::after;
+ *   - só o desenho (`.chave-do-painel-trilho` + `.chave-do-painel-pino`, ver
+ *     `TrilhoDaChave`): quando a LINHA inteira já é o botão role="switch"; o
+ *     estado vem de `data-state` e o desabilitado, do botão em volta.
+ *
+ * Tudo exige `html.admin-mode` (a vitrine nunca recebe) e pesa mais que as
+ * variantes `dark:data-[state=…]` do switch base (0,3,0), sem !important.
+ *
+ * Cores por tema:
+ *   Escuro       ligado #22a982 · desligado #4a4a56 · desabilitado #2e2e36 / bolinha #6e6e7a
+ *   Claro        ligado = --admin-accent (6,38:1 sobre #FFF; o #22a982 dava 2,98:1)
+ *                desligado #4a4a56 (8,9:1 sobre o cartão #FFF, 8,0:1 sobre o fundo #F2F2F5)
+ *                desabilitado = --admin-raised / bolinha --admin-border-strong
+ *   Confortável  desligado = --admin-border-strong (o par quente do #4a4a56)
+ *                desabilitado = --admin-raised / bolinha #6b6254
+ */
+
+html.admin-mode :is(.chave-do-painel, .chave-do-painel-trilho) {
+  --chave-ligado: #22a982;
+  --chave-desligado: #4a4a56;
+  --chave-desabilitado: #2e2e36;
+  --chave-pino-desabilitado: #6e6e7a;
+}
+
+html.admin-mode[data-admin-tema="claro"]
+  :is(.chave-do-painel, .chave-do-painel-trilho) {
+  --chave-ligado: hsl(var(--admin-accent));
+  --chave-desabilitado: hsl(var(--admin-raised));
+  --chave-pino-desabilitado: hsl(var(--admin-border-strong));
+}
+
+html.admin-mode[data-admin-tema="confortavel"]
+  :is(.chave-do-painel, .chave-do-painel-trilho) {
+  --chave-desligado: hsl(var(--admin-border-strong));
+  --chave-desabilitado: hsl(var(--admin-raised));
+  --chave-pino-desabilitado: #6b6254;
+}
+
+/* A área de toque: 44×44, sem fundo, borda nem sombra próprios. */
+html.admin-mode .chave-do-painel[data-slot="switch"],
+html.admin-mode input.chave-do-painel {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  width: 44px;
+  height: 44px;
+  min-height: 44px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 13px;
+  background: transparent;
+  box-shadow: none;
+  opacity: 1;
+  transform: none;
+  appearance: none;
+  cursor: pointer;
+}
+
+/* O trilho visível. No botão de 44, centrado: (44 − 26) / 2 = 9. */
+html.admin-mode .chave-do-painel[data-slot="switch"]::before,
+html.admin-mode input.chave-do-painel::before,
+html.admin-mode .chave-do-painel-trilho {
+  width: 44px;
+  height: 26px;
+  border-radius: 13px;
+  background: var(--chave-desligado);
+  transition: background-color 150ms ease;
+}
+
+html.admin-mode .chave-do-painel[data-slot="switch"]::before,
+html.admin-mode input.chave-do-painel::before {
+  position: absolute;
+  top: 9px;
+  left: 0;
+  content: "";
+}
+
+html.admin-mode .chave-do-painel-trilho {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+}
+
+html.admin-mode
+  .chave-do-painel[data-slot="switch"][data-state="checked"]::before,
+html.admin-mode input.chave-do-painel:checked::before,
+html.admin-mode .chave-do-painel-trilho[data-state="checked"] {
+  background: var(--chave-ligado);
+}
+
+/* A bolinha: no Switch é o thumb e no trilho solto é o pino (ficam por cima
+   do trilho); na caixa nativa, o ::after. */
+html.admin-mode
+  .chave-do-painel[data-slot="switch"]
+  > [data-slot="switch-thumb"],
+html.admin-mode input.chave-do-painel::after,
+html.admin-mode .chave-do-painel-pino {
+  position: relative;
+  z-index: 1;
+  display: block;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.33);
+  transform: translateX(3px);
+  transition: transform 150ms ease;
+}
+
+html.admin-mode input.chave-do-painel::after {
+  position: absolute;
+  top: 12px;
+  left: 0;
+  content: "";
+}
+
+html.admin-mode
+  .chave-do-painel[data-slot="switch"][data-state="checked"]
+  > [data-slot="switch-thumb"],
+html.admin-mode input.chave-do-painel:checked::after,
+html.admin-mode
+  .chave-do-painel-trilho[data-state="checked"]
+  > .chave-do-painel-pino {
+  transform: translateX(21px);
+}
+
+/* Desabilitado: trilho apagado e bolinha cinza, sem sombra; a posição
+   continua dizendo se está ligado ou não. */
+html.admin-mode .chave-do-painel[data-slot="switch"]:disabled,
+html.admin-mode input.chave-do-painel:disabled {
+  cursor: not-allowed;
+}
+
+html.admin-mode .chave-do-painel[data-slot="switch"]:disabled::before,
+html.admin-mode input.chave-do-painel:disabled::before,
+html.admin-mode :disabled .chave-do-painel-trilho {
+  background: var(--chave-desabilitado);
+}
+
+html.admin-mode
+  .chave-do-painel[data-slot="switch"]:disabled
+  > [data-slot="switch-thumb"],
+html.admin-mode input.chave-do-painel:disabled::after,
+html.admin-mode :disabled .chave-do-painel-pino {
+  background: var(--chave-pino-desabilitado);
+  box-shadow: none;
+}
+
+/* Foco por teclado: o anel abraça o trilho que se vê, não a área de 44×44.
+   No trilho solto o anel é o do botão da linha (não muda). */
+html.admin-mode .chave-do-painel[data-slot="switch"]:focus-visible,
+html.admin-mode input.chave-do-painel:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+html.admin-mode .chave-do-painel[data-slot="switch"]:focus-visible::before,
+html.admin-mode input.chave-do-painel:focus-visible::before {
+  outline: 2px solid hsl(var(--admin-accent));
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html.admin-mode .chave-do-painel[data-slot="switch"]::before,
+  html.admin-mode
+    .chave-do-painel[data-slot="switch"]
+    > [data-slot="switch-thumb"],
+  html.admin-mode input.chave-do-painel::before,
+  html.admin-mode input.chave-do-painel::after,
+  html.admin-mode .chave-do-painel-trilho,
+  html.admin-mode .chave-do-painel-pino {
+    transition: none;
+  }
+}

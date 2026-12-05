@@ -1,5 +1,9 @@
 import { GRADE_DE_PRODUTOS_NO_COMPUTADOR } from "@/components/desktop/medidas";
 import { Button } from "@/components/ui/button";
+import {
+  FaixaDeCatalogoParcial,
+  TEXTO_DA_ORDEM_DE_CATALOGO_PARCIAL,
+} from "@/components/ui/custom/FaixaDeCatalogoParcial";
 import { ProductCard } from "@/components/ui/custom/ProductCard";
 import { Input } from "@/components/ui/input";
 import {
@@ -21,6 +25,10 @@ import {
   useSearch,
 } from "@/hooks/useSearch";
 import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
+import {
+  TEXTO_BUSCA_SEM_PRODUTOS,
+  TITULO_BUSCA_SEM_PRODUTOS,
+} from "@/lib/busca-de-produtos";
 import { promessasDeFrete } from "@/lib/estrategias-de-frete";
 import { soFotosReais } from "@/lib/foto-do-produto";
 import { cn } from "@/lib/utils";
@@ -77,7 +85,13 @@ interface SearchViewProps {
 interface SearchInputProps {
   value: string;
   onChange: (value: string) => void;
+  resetSignal?: number;
 }
+
+// Card leve da vitrine e a grade que ainda está medindo (regras no index.css;
+// o mesmo literal do card mora na ProductList — ver o comentário de lá).
+const CARTAO_DA_VITRINE = "vitrine-cartao";
+const GRADE_MEDINDO_CARTOES = "vitrine-grade-medindo";
 
 // Contraste de Escuro e Glass, separado das classes base da tela.
 const CONTRASTE_ESCURO = {
@@ -93,19 +107,22 @@ const CONTRASTE_ESCURO = {
 const SearchInput = React.memo(function SearchInput({
   value,
   onChange,
+  resetSignal = 0,
 }: SearchInputProps) {
   const [localValue, setLocalValue] = useState(value);
 
   useEffect(() => {
+    void resetSignal;
     setLocalValue(value);
-  }, [value]);
+  }, [value, resetSignal]);
 
   useEffect(() => {
+    if (localValue === value) return;
     const handler = setTimeout(() => {
       onChange(localValue);
     }, 300);
     return () => clearTimeout(handler);
-  }, [localValue, onChange]);
+  }, [localValue, onChange, value]);
 
   return (
     <div className="group relative flex-1">
@@ -153,15 +170,43 @@ export const SearchView = React.memo(function SearchView({
   quantidadeInicial,
   aoMudarQuantidade,
 }: SearchViewProps) {
-  const { config, catalogoErro, loadingProducts, fetchProducts } = useStore();
+  const {
+    config,
+    catalogoErro,
+    catalogoParcial,
+    loadingProducts,
+    fetchProducts,
+  } = useStore();
+  // 1ª visita de loja grande (02/12/2026): `products` é só a 1ª página e o
+  // resto baixa ou falhou. A busca aceita a meia lista, como a Home.
+  const listaParcial = catalogoParcial === true;
+  const listaIncompleta = listaParcial && catalogoErro;
   const [tentandoBusca, setTentandoBusca] = useState(false);
+  const tentandoBuscaRef = useRef(false);
   const tentarBusca = async () => {
-    if (tentandoBusca) return;
+    if (tentandoBuscaRef.current) return;
+    tentandoBuscaRef.current = true;
     setTentandoBusca(true);
     try {
       await fetchProducts();
     } finally {
+      tentandoBuscaRef.current = false;
       setTentandoBusca(false);
+    }
+  };
+  // Toque na faixa de lista incompleta: não troca os resultados por
+  // "Carregando busca…" (diferente do "Tentar de novo" de tela sem resultado).
+  const [tentandoFaixa, setTentandoFaixa] = useState(false);
+  const tentandoFaixaRef = useRef(false);
+  const tentarPelaFaixa = async () => {
+    if (tentandoFaixaRef.current) return;
+    tentandoFaixaRef.current = true;
+    setTentandoFaixa(true);
+    try {
+      await fetchProducts();
+    } finally {
+      tentandoFaixaRef.current = false;
+      setTentandoFaixa(false);
     }
   };
   // B3 do item 2 da fila (19/09): o selo "Frete Grátis" do card obedece ao
@@ -198,10 +243,18 @@ export const SearchView = React.memo(function SearchView({
       termoInicial: initialQuery,
     },
     {
-      carregando: loadingProducts || carregandoCategorias,
+      // Meia lista não prova que a categoria pedida não existe: segue
+      // "carregando" enquanto o catálogo não está inteiro.
+      carregando: loadingProducts || listaParcial || carregandoCategorias,
       categorias: categories,
     },
   );
+
+  // Com a meia lista na tela e ao menos um resultado, a busca mostra o que já
+  // chegou em vez de esperar o catálogo inteiro. Sem resultado na meia lista,
+  // segue "carregando": o termo pode estar numa página que não chegou.
+  const carregandoCatalogo =
+    loadingProducts && !(listaParcial && filteredProducts.length > 0);
 
   const { isFavorite, toggleFavorite } = useFavorites();
   const handleProductClick = useCallback(
@@ -249,6 +302,26 @@ export const SearchView = React.memo(function SearchView({
       : 12,
   );
   const observerRef = useRef<IntersectionObserver | null>(null);
+
+  // Voltou do produto com a lista guardada: o App devolve a rolagem em pixels.
+  // Se os cards acima dela pulassem o desenho já no primeiro quadro, o
+  // navegador usaria a altura ESTIMADA deles e a rolagem cairia em outro
+  // produto. Então o primeiro quadro desenha todos de verdade (o navegador
+  // anota a altura real de cada um) e só no segundo os de fora da tela passam
+  // a ser pulados — daí em diante com a altura anotada, sem deslocar nada.
+  const [medindoCartoes, setMedindoCartoes] = useState(visibleCount > 12);
+  const temResultados = filteredProducts.length > 0;
+  useEffect(() => {
+    if (!medindoCartoes || !temResultados) return;
+    let segundo = 0;
+    const primeiro = requestAnimationFrame(() => {
+      segundo = requestAnimationFrame(() => setMedindoCartoes(false));
+    });
+    return () => {
+      cancelAnimationFrame(primeiro);
+      cancelAnimationFrame(segundo);
+    };
+  }, [medindoCartoes, temResultados]);
 
   const observerTargetRef = useCallback(
     (node: HTMLDivElement | null) => {
@@ -387,12 +460,15 @@ export const SearchView = React.memo(function SearchView({
     setSort("newest");
   }, [setCategory, setMinPrice, setMaxPrice, setSort]);
 
+  const [limpezaVersao, setLimpezaVersao] = useState(0);
+
   // Filtros E termo — é o handler do "Limpar Tudo" do estado vazio ("Ué,
   // nenhum resultado?"). Avisa o pai (onQueryChange) porque a cópia "dona"
   // do termo mora fora desta tela, na barra de busca do Header.
   const handleClearSearch = useCallback(() => {
     handleClearFilters();
     setQuery("");
+    setLimpezaVersao((v) => v + 1);
     onQueryChange?.("");
   }, [handleClearFilters, setQuery, onQueryChange]);
 
@@ -480,7 +556,11 @@ export const SearchView = React.memo(function SearchView({
             >
               <ArrowLeft className="size-5 text-zinc-900" />
             </button>
-            <SearchInput value={query} onChange={mudarTermo} />
+            <SearchInput
+              value={query}
+              onChange={mudarTermo}
+              resetSignal={limpezaVersao}
+            />
           </div>
 
           {/* Quick Filters - Pill Style */}
@@ -507,7 +587,7 @@ export const SearchView = React.memo(function SearchView({
                     {activeFiltersCount > 0 && (
                       <button
                         onClick={handleClearFilters}
-                        className="-mr-2 min-h-11 px-2 text-[10px] font-black uppercase tracking-widest text-red-500"
+                        className="-mr-2 min-h-11 px-2 text-[10px] font-black uppercase tracking-widest text-red-700 dark:text-red-400"
                       >
                         Limpar Tudo
                       </button>
@@ -608,15 +688,32 @@ export const SearchView = React.memo(function SearchView({
         {/* Região viva SEMPRE montada: só o texto muda, então o leitor de tela
             anuncia o "nada encontrado" sem tirar o foco do campo. */}
         <p role="status" className="sr-only">
-          {!(loadingProducts || tentandoBusca) &&
+          {!(carregandoCatalogo || tentandoBusca) &&
           !catalogoErro &&
           filteredProducts.length === 0
             ? produtosAVenda.length === 0
-              ? "A loja ainda não tem produtos."
+              ? `${TITULO_BUSCA_SEM_PRODUTOS}.`
               : "Nenhum resultado para essa busca."
             : ""}
         </p>
-        {loadingProducts || tentandoBusca ? (
+        {listaIncompleta && (
+          <FaixaDeCatalogoParcial
+            tentando={tentandoFaixa || loadingProducts}
+            onTentarDeNovo={() => {
+              void tentarPelaFaixa();
+            }}
+            className="mb-6"
+          />
+        )}
+        {listaParcial && (sort === "price_asc" || sort === "price_desc") && (
+          <p
+            data-testid="ordem-so-entre-os-carregados"
+            className="mb-4 text-xs text-zinc-500"
+          >
+            {TEXTO_DA_ORDEM_DE_CATALOGO_PARCIAL}
+          </p>
+        )}
+        {carregandoCatalogo || tentandoBusca ? (
           <p
             role="status"
             className={cn(
@@ -667,6 +764,7 @@ export const SearchView = React.memo(function SearchView({
                 <h2 className="text-xl font-black tracking-tighter">
                   Encontramos {totalResults}{" "}
                   {totalResults === 1 ? "resultado" : "resultados"}
+                  {listaParcial ? " até agora" : ""}
                 </h2>
               </div>
             </div>
@@ -675,6 +773,7 @@ export const SearchView = React.memo(function SearchView({
                 "grid grid-cols-2 gap-6 md:grid-cols-3",
                 GRADE_DE_PRODUTOS_NO_COMPUTADOR,
                 "lg:gap-x-6 lg:gap-y-10",
+                medindoCartoes && GRADE_MEDINDO_CARTOES,
               )}
             >
               {filteredProducts.slice(0, visibleCount).map((product, index) => (
@@ -684,7 +783,10 @@ export const SearchView = React.memo(function SearchView({
                     animationDelay: `${(index % 8) * 50}ms`,
                     animationFillMode: "both",
                   }}
-                  className="animate-fade-in flex h-full flex-col"
+                  className={cn(
+                    "animate-fade-in flex h-full flex-col",
+                    CARTAO_DA_VITRINE,
+                  )}
                 >
                   <ProductCard
                     product={product}
@@ -737,7 +839,7 @@ export const SearchView = React.memo(function SearchView({
                       CONTRASTE_ESCURO.texto,
                     )}
                   >
-                    A loja ainda não tem produtos
+                    {TITULO_BUSCA_SEM_PRODUTOS}
                   </h2>
                   <p
                     className={cn(
@@ -745,7 +847,7 @@ export const SearchView = React.memo(function SearchView({
                       CONTRASTE_ESCURO.textoSecundario,
                     )}
                   >
-                    Volte em breve.
+                    {TEXTO_BUSCA_SEM_PRODUTOS}
                   </p>
                 </>
               ) : (

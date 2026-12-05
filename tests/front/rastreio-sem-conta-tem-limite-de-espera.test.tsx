@@ -162,7 +162,7 @@ describe("rastreio sem conta — limite de espera", () => {
   });
 
   const FRASE_DO_ENVIO_QUE_FALHOU =
-    "Não conseguimos enviar seu código agora. Tente de novo mais tarde. Se já pediu vários códigos hoje, o limite do dia pode levar até 24 horas para liberar: fale com a loja.";
+    "Não conseguimos enviar seu código agora. Tente de novo mais tarde, sem pressa: um pedido feito sem conta tem só 2 envios por dia, e uma falha como esta pode ter gastado um deles. Se já usou os envios de hoje, o limite do dia pode levar até 24 horas para liberar: fale com a loja.";
 
   it("envio: a falha comum (502, sem corpo) dá a frase de falha, não a de conexão lenta", async () => {
     invoke.mockResolvedValue({ data: null, error: new Error("boom") });
@@ -248,6 +248,7 @@ describe("rastreio sem conta — limite de espera", () => {
     expect(toastError).toHaveBeenCalledTimes(1);
     const texto = String(toastError.mock.calls[0][0]);
     expect(texto).toContain("A conexão está lenta");
+    expect(texto).toContain("Toque em “Verificar”;");
     // O código é de uso único e pode ter sido gasto: orienta pedir outro.
     expect(texto).toContain("peça um novo");
     expect(texto).not.toContain("Código inválido ou expirado");

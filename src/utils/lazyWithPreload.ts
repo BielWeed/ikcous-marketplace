@@ -13,29 +13,29 @@ export function lazyWithPreload<T extends ComponentType<any>>(
   let LoadedComponent: T | null = null;
   let factoryPromise: Promise<{ default: T }> | null = null;
 
-  const LazyComponent = lazy(() => {
+  const carregar = () => {
     if (LoadedComponent) {
       return Promise.resolve({ default: LoadedComponent });
     }
     if (!factoryPromise) {
-      factoryPromise = factory().then((module) => {
-        LoadedComponent = module.default;
-        return module;
-      });
+      const p = factory().then(
+        (module) => {
+          LoadedComponent = module.default;
+          return module;
+        },
+        (err) => {
+          if (factoryPromise === p) factoryPromise = null;
+          throw err;
+        },
+      );
+      factoryPromise = p;
     }
     return factoryPromise;
-  });
-
-  const preload = () => {
-    if (LoadedComponent) return Promise.resolve(LoadedComponent);
-    if (!factoryPromise) {
-      factoryPromise = factory().then((module) => {
-        LoadedComponent = module.default;
-        return module;
-      });
-    }
-    return factoryPromise.then((module) => module.default);
   };
+
+  const LazyComponent = lazy(carregar);
+
+  const preload = () => carregar().then((module) => module.default);
 
   const getLoaded = () => LoadedComponent;
 

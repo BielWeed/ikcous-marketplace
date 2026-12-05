@@ -226,7 +226,7 @@ describe("useAddresses — mutação em voo não atravessa troca de conta", () =
     if (op === "update") {
       return { data: { ...END_A, street: "Rua Editada" }, error: null };
     }
-    return { data: null, error: null };
+    return { data: [{ id: "end-a1" }], error: null };
   }
 
   async function resolverEmVoo(op: Op) {
@@ -340,9 +340,9 @@ describe("useAddresses — mutação em voo não atravessa troca de conta", () =
   it("troca de conta durante a RELEITURA do apagar: nada grava, nada promove, nada avisa", async () => {
     await renderizar();
     const { promessa } = await iniciar("delete");
-    // O DELETE da conta A responde; a releitura fica no ar.
+    // O DELETE da conta A confirma a linha; a releitura fica no ar.
     await act(async () => {
-      resolvidores.shift()!({ data: null, error: null });
+      resolvidores.shift()!({ data: [{ id: "end-a1" }], error: null });
       for (let i = 0; i < 10; i++) await Promise.resolve();
     });
     expect(resolvidores).toHaveLength(1);

@@ -1,18 +1,37 @@
-# A organização central do Supabase — criar, provar o token, transferir e desfazer
+# A organização central do Supabase — a org paga, provar o token, transferir a Savy e desfazer
 
 > Escrito em 27/11/2026 (A23 do plano da org central), a partir da seção 6 do plano
 > `PLANO-NOVA-LOJA-ORG-CENTRAL-26-11` e conferido no código de
 > [`scripts/frota/org-central.json`](../../scripts/frota/org-central.json),
 > [`scripts/frota/medir-token-da-org.cjs`](../../scripts/frota/medir-token-da-org.cjs) e
 > [`scripts/frota/copiar-banco.mjs`](../../scripts/frota/copiar-banco.mjs) nesta data.
-> **Nenhuma destas receitas foi executada ainda.** A abertura de loja nova está em
-> [ligar-loja-nova.md](ligar-loja-nova.md).
+> **Atualizado em 01/12/2026** com os fatos medidos nesse dia (plano `PLANO-E1-01-12`, F1 a F3 e
+> F11): a organização paga **não é nova**, e a IKCOUS **já está dentro dela**. A abertura de loja
+> nova está em [ligar-loja-nova.md](ligar-loja-nova.md).
 
 ## O que é, em uma frase
 
-A partir de 01/12/2026, a IKCOUS é dona de todos os bancos das lojas, numa organização paga só do
-Supabase, a **"IKCOUS Lojas"**. A IKCOUS e a Savy mudam para ela por **transferência de projeto**,
-que mantém os dados, o endereço e as chaves da loja.
+A IKCOUS é dona de todos os bancos das lojas, numa organização paga só do Supabase, a **"IKCOUS
+Lojas"**. Ela **não é uma organização nova e vazia**: é a antiga `gestaolojinha`, renomeada para
+"IKCOUS Lojas", no **plano Pro desde 01/12/2026** (pago pelo dono). O slug dela é
+`vtwznprwuptaquiysenb`. O projeto da loja IKCOUS **já mora nela** e não se transfere. A Savy
+continua numa organização grátis própria e muda para a central por **transferência de projeto**
+(tarefa 19 do plano, de madrugada), que mantém os dados, o endereço e as chaves da loja.
+
+## Situação em 01/12/2026
+
+| O quê | Situação |
+|---|---|
+| A organização "IKCOUS Lojas" (antiga `gestaolojinha`), slug `vtwznprwuptaquiysenb` | existe, no plano **Pro** desde 01/12 |
+| O projeto da IKCOUS (ref `cafkrm…`, região us-west-2, máquina Nano) | **já está dentro dela**; não precisa de transferência |
+| O slug em [`scripts/frota/org-central.json`](../../scripts/frota/org-central.json) | **gravado** (passo 7 do plano) |
+| A autorização OAuth com escrita (`autorizar`) | **próximo, do dono** (passo 8 do plano) |
+| O token com escopo só na organização (`SUPABASE_ACCESS_TOKEN_LOJAS`) | **próximo, do dono** (passo 9 do plano); o segredo ainda não existe |
+| A Savy | numa organização grátis própria; a transferência é a tarefa 19 do plano, de madrugada |
+
+**Sobre a máquina Nano (documentação do Supabase):** mudar a organização para o Pro não reinicia o
+banco. Numa organização paga, a Nano custa o mesmo que a Micro, e **mudar o tamanho da máquina tem
+queda**: isso fica fora destas receitas, para uma hora calma.
 
 ## O que a transferência faz e não faz (documentação do Supabase)
 
@@ -26,53 +45,53 @@ que mantém os dados, o endereço e as chaves da loja.
   de acesso total continuam valendo se o dono for membro da organização de destino.
 - **Os dois projetos de hoje se chamam "BielWeed's Project".** Na transferência, o projeto se
   identifica pelo **ref no endereço da página**, nunca pelo nome:
-  - IKCOUS: `cafkrminfnokvgjqtkle` (organização de hoje: `gestaolojinha`);
+  - IKCOUS: `cafkrminfnokvgjqtkle` (organização: "IKCOUS Lojas", a antiga `gestaolojinha`; já é
+    a central, **não se transfere**);
   - Savy: `gnjsrucsmjkajijrakzr` (organização de hoje: `loja-Savy-cliente-01`).
 
 ## As peças no repositório
 
 | Peça | Para que serve |
 |---|---|
-| [`scripts/frota/org-central.json`](../../scripts/frota/org-central.json) | O slug da organização central (`null` até ela existir), o nome dela, a chave do cofre (`org-ikcous-lojas`) e o NOME do segredo dos workflows (`SUPABASE_ACCESS_TOKEN_LOJAS`) |
+| [`scripts/frota/org-central.json`](../../scripts/frota/org-central.json) | O slug da organização central (`vtwznprwuptaquiysenb` desde 01/12; `null` só se for desfeito, ver [Desfazer](#desfazer--tudo-num-lugar-só)), o nome dela, a chave do cofre (`org-ikcous-lojas`) e o NOME do segredo dos workflows (`SUPABASE_ACCESS_TOKEN_LOJAS`) |
 | `node scripts/frota/nova-loja.mjs autorizar` | A autorização OAuth da organização, uma vez só, no PC do dono ([ligar-loja-nova.md](ligar-loja-nova.md#autorizar--a-autorização-da-organização-no-terminal-do-dono)) |
 | `.github/workflows/medir-token-da-org.yml` | A prova de que o segredo dos workflows enxerga **só** a organização central |
 | `node scripts/frota/copiar-banco.mjs` | A cópia do banco de uma loja no PC, antes da transferência |
 
 ---
 
-## 6.1 — 01/12: criar a organização e assinar o Pro
+## 6.1 — 01/12: a organização paga e o Pro
 
-1. **No Chrome, abra `supabase.com/dashboard`.**
-   - Vai aparecer: a lista de projetos, com o nome da organização no canto de cima à esquerda.
-2. **Clique no nome da organização (canto de cima à esquerda) e depois em "New organization".**
-   - Vai aparecer: um formulário com Name, Type e Plan.
-3. **Preencha:**
-   - Name: `IKCOUS Lojas`;
-   - Type: `Company`;
-   - Plan: `Pro`.
+**Não se cria organização nova.** A receita original (criar uma "IKCOUS Lojas" vazia em "New
+organization") ficou sem uso: em 01/12/2026 a organização paga é a antiga `gestaolojinha`,
+renomeada para "IKCOUS Lojas", e o dono assinou o Pro nela. O projeto da IKCOUS já estava dentro.
+O slug não mudou com o nome: continua `vtwznprwuptaquiysenb`.
 
-   Clique em "Create organization".
-   - Vai aparecer: a tela de pagamento. **O cartão é você quem digita.**
-   - **Deu certo se:** a organização "IKCOUS Lojas" aparece com a etiqueta "Pro", sem nenhum
-     projeto.
-   - **Se aparecer diferente:** se o plano Pro não aparecer no formulário, crie como Free e vá em
-     Billing → "Upgrade to Pro". Se ele pedir algo além do cartão, **pare e me mande um print**.
+1. ~~Criar a organização~~ — **feito**, pela renomeação da `gestaolojinha`.
+2. ~~Assinar o Pro~~ — **feito** em 01/12/2026, pelo dono.
+3. **Conferir (só olhar, se quiser):** no Chrome, `supabase.com/dashboard` → o nome da organização
+   no canto de cima à esquerda.
+   - **Deu certo se:** aparece "IKCOUS Lojas" com a etiqueta "Pro", e dentro dela o projeto da
+     IKCOUS ("BielWeed's Project", com `cafkrm…` no endereço).
+   - **Se aparecer diferente:** se a etiqueta não disser "Pro", ou se o projeto da IKCOUS não
+     estiver lá, **pare e me mande um print**.
 4. **Vercel Pro.** Abra `vercel.com` → o time `gabriels-projects` → Settings → Billing →
    "Upgrade to Pro".
    - **Deu certo se:** o time mostra "Pro" e o projeto `ickous-marketplace` continua na lista.
    - **Se aparecer diferente:** se a tela mandar **criar um time novo** ou mover o projeto,
      **pare**. Mover o projeto troca o id dele, e isso quebra o inventário da frota.
-5. **O slug da organização (eu).** Leio o slug da "IKCOUS Lojas" pelo login do CLI do Supabase
-   (`supabase orgs list`, só leitura) e gravo em `scripts/frota/org-central.json`, num PR (B2 do
-   plano). Até esse PR entrar, o `criar-projeto` e o `medir-token-da-org.yml` respondem que a
-   organização ainda não existe.
-6. **A autorização (você, uma vez).** É o `autorizar` do
+5. **O slug da organização (eu) — feito em 01/12/2026.** O slug `vtwznprwuptaquiysenb` já está
+   gravado em `scripts/frota/org-central.json` na base (passo 7 do plano), então o `criar-projeto` e
+   o `medir-token-da-org.yml` da base já reconhecem a organização central.
+6. **A autorização (você, uma vez) — próximo passo, o 8 do plano.** O OAuth App tem de ter
+   **escrita** (o da prova anterior era só leitura). É o `autorizar` do
    [ligar-loja-nova.md](ligar-loja-nova.md#autorizar--a-autorização-da-organização-no-terminal-do-dono):
    duas rodadas no PowerShell e, no meio, marcar **só "IKCOUS Lojas"** na tela "Authorize IKCOUS".
    - **Deu certo se:** a segunda rodada diz `SIM` (`autorização da org recebida`).
    - **Se aparecer diferente:** se um passo de loja depois disser "a autorização tem de cobrir
      exatamente a organização", rode o `autorizar` de novo e escolha a organização certa.
-7. **O token dos workflows** — a próxima seção.
+7. **O token dos workflows — próximo passo, o 9 do plano (você).** O segredo
+   `SUPABASE_ACCESS_TOKEN_LOJAS` ainda não existe. Receita na próxima seção.
 
 ## O token dos workflows e a prova do escopo
 
@@ -93,14 +112,21 @@ M3, pare antes do passo 1 abaixo e me chame: eu escrevo aqui as permissões cert
    - Permissões: as que eu deixar escritas aqui depois do M3.
    - Validade: a mais longa oferecida.
    - Copie o token.
-2. **No PowerShell, na pasta do repositório:**
+2. **No PowerShell, na pasta do repositório:** o segredo mora no ambiente `cofre-das-lojas`, que
+   é o que o `frota.yml` lê, e esse ambiente precisa existir antes (criado em Settings →
+   Environments, com só a branch base autorizada; receita em
+   [producao-unica-fonte.md](producao-unica-fonte.md)). O `medir-token-da-org.yml` ainda lê o
+   segredo do repositório, então grave nos dois lugares (um comando por vez, e cada um pergunta o
+   valor):
 
    ```powershell
-   gh secret set SUPABASE_ACCESS_TOKEN_LOJAS
+   gh secret set SUPABASE_ACCESS_TOKEN_LOJAS --env cofre-das-lojas --repo BielWeed/ikcous-marketplace
+   gh secret set SUPABASE_ACCESS_TOKEN_LOJAS --repo BielWeed/ikcous-marketplace
    ```
 
    - Vai aparecer: "Paste your secret". Cole e tecle Enter.
-   - **Deu certo se:** aparecer `✓ Set Actions secret`.
+   - **Deu certo se:** aparecer `✓ Set Actions secret` (para o ambiente, a mensagem cita
+     `cofre-das-lojas`), uma vez por comando.
    - **Feche a aba do token sem salvar o valor em lugar nenhum.**
 3. **A prova (eu).** Rodo o workflow, só leitura:
 
@@ -118,10 +144,12 @@ M3, pare antes do passo 1 abaixo e me chame: eu escrevo aqui as permissões cert
      slug em `org-central.json`, ou se uma loja do cadastro que usa o segredo da organização não
      aparece.
 
-   **O esperado logo depois de gravar (B3):** verde, com a organização central e **0 projetos**.
-   **O esperado depois de transferir a IKCOUS (B5):** verde, com a IKCOUS visível (`ikcous-publicada:
-   sim`). Isso prova que o token enxerga um projeto que chegou depois dele. **Se não enxergar,
-   nenhuma loja nova abre até trocar o token.**
+   **O esperado logo depois de gravar (B3):** verde, dizendo que enxerga só a organização
+   `vtwznprwuptaquiysenb`, com **1 projeto** dela: o da IKCOUS, que já está lá
+   (`ikcous-publicada: sim`). Não é mais "0 projetos": a organização não nasceu vazia.
+   **O esperado depois que um projeto chegar à organização** (a Savy, na tarefa 19, ou a primeira
+   loja nova): verde, com esse projeto também visível. Isso prova que o token enxerga um projeto
+   que chegou depois dele. **Se não enxergar, nenhuma loja nova abre até trocar o token.**
 
 **Se der "o segredo é amplo demais":** o token gravado alcança mais do que a organização. Nenhuma
 loja entra no cadastro com ele. Gere outro token com acesso só à "IKCOUS Lojas", grave por cima
@@ -130,60 +158,62 @@ Access Tokens (o botão de apagar ao lado dele).
 
 ---
 
-## 6.2 — Transferir a IKCOUS
+## 6.2 — A IKCOUS: não se transfere
+
+**Nada a fazer.** O projeto da IKCOUS (`cafkrminfnokvgjqtkle`) já mora na "IKCOUS Lojas": a
+organização paga é a própria `gestaolojinha` renomeada, então a IKCOUS nunca saiu do lugar. A
+receita original de transferência (Owner da `gestaolojinha` → "Transfer project" → "IKCOUS Lojas")
+ficou sem uso, e o passo B5 ("depois de transferir a IKCOUS") deixou de existir.
+
+**O que isso muda na prova do token:** o projeto da IKCOUS já aparece na primeira prova, logo depois
+de gravar o segredo (ver [O token dos workflows](#o-token-dos-workflows-e-a-prova-do-escopo)).
+
+## 6.3 — Transferir a Savy (de madrugada, tarefa 19 do plano)
+
+A Savy continua numa organização grátis própria (`loja-Savy-cliente-01`). Ela muda para a "IKCOUS
+Lojas" na tarefa 19 do plano, **de madrugada** (horário sem venda), e só quando:
+
+- o primeiro uso real do robô de release já passou (tarefa 16 do plano);
+- a IKCOUS está estável no Pro há **24 horas ou mais**.
 
 **Antes (eu, só leitura), e guardo as respostas:**
 
 - `supabase projects list`: organização, ref, região e status;
 - a lista de functions;
 - o registro de migrations aplicadas;
-- o `version.json` de `ickous-marketplace.vercel.app`;
+- o `version.json` do site da Savy;
 - a lista das tarefas agendadas do banco (`cron.job`);
-- **a cópia do banco no PC**, com o [`copiar-banco`](#a-cópia-do-banco-no-pc-copiar-banco).
+- **a cópia do banco no PC** (`copiar-banco --loja savy`), **obrigatória**, com o
+  [`copiar-banco`](#a-cópia-do-banco-no-pc-copiar-banco).
 
-**Antes (você):** no Chrome, organização `gestaolojinha` → Settings → Team. A sua linha tem de
-dizer **Owner**. Se não disser, pare.
+**Antes (você):** no Chrome, organização `loja-Savy-cliente-01` → Settings → Team. A sua linha tem
+de dizer **Owner**. Se não disser, pare.
 
-1. **Abra `supabase.com/dashboard/project/cafkrminfnokvgjqtkle/settings/general`.**
-   - O projeto se chama "BielWeed's Project", igual ao da Savy: confira o `cafkrm…` no endereço.
+1. **Abra `supabase.com/dashboard/project/gnjsrucsmjkajijrakzr/settings/general`.**
+   - O projeto se chama "BielWeed's Project", igual ao da IKCOUS: confira o `gnjsru…` no endereço.
    - Vai aparecer: as configurações gerais e, no fim da página, "Transfer project".
 2. **Clique em "Transfer project" e escolha "IKCOUS Lojas".**
    - Vai aparecer: uma lista de conferências.
    - **Só siga se todas estiverem verdes.** Se uma falhar ("GitHub connection", "Vercel",
      fatura), me mande o print. O botão fica cinza até tudo passar.
 3. **Clique em "Transfer Project".**
-   - **Deu certo se:** o projeto passa a aparecer dentro de "IKCOUS Lojas".
+   - **Deu certo se:** o projeto passa a aparecer dentro de "IKCOUS Lojas", ao lado do da IKCOUS.
 
 **Depois (eu):**
 
-- `GET /v1/projects/cafkrminfnokvgjqtkle`: a organização é a central, e o status é
+- `GET /v1/projects/gnjsrucsmjkajijrakzr`: a organização é a central, e o status é
   `ACTIVE_HEALTHY`;
 - o site abre e o `version.json` está igual ao de antes;
 - functions, migrations e tarefas agendadas iguais à fotografia de antes;
-- o `conferir-banco-da-loja.yml` só leitura em `ikcous-publicada`, com o segredo de hoje
-  (`SUPABASE_ACCESS_TOKEN_IKCOUS`). Se der 401 ou 403, o token era limitado à organização antiga,
+- só por leitura, o último pedido pago;
+- o `conferir-banco-da-loja.yml` só leitura em `savy`, com o segredo de hoje
+  (`SUPABASE_ACCESS_TOKEN_SAVY`). Se der 401 ou 403, o token era limitado à organização antiga,
   e você gera um novo pela receita de [rotacao-credenciais-supabase.md](rotacao-credenciais-supabase.md);
-- a prova do token de novo (B5), na seção [O token dos workflows](#o-token-dos-workflows-e-a-prova-do-escopo).
+- a prova do token de novo, na seção [O token dos workflows](#o-token-dos-workflows-e-a-prova-do-escopo):
+  agora com a Savy visível também.
 
-**Desfazer:** a mesma tela, "Transfer project" → `gestaolojinha`. A organização antiga fica,
-**não apague**. Os dados e as chaves não mudam em nenhum dos dois sentidos.
-
-## 6.3 — Transferir a Savy (de madrugada)
-
-É igual à 6.2, com três diferenças:
-
-- a organização de origem é `loja-Savy-cliente-01`, e a conferência de **Owner** é nela;
-- a cópia do banco no PC (`copiar-banco --loja savy`) é **obrigatória** antes;
-- vai num horário sem venda (madrugada), e só com a IKCOUS estável há 24 horas ou mais depois da
-  transferência dela.
-
-A página é `supabase.com/dashboard/project/gnjsrucsmjkajijrakzr/settings/general` (confira o
-`gnjsru…` no endereço).
-
-**Depois:** além das conferências da 6.2, eu confiro só por leitura o último pedido pago e o
-`conferir-banco-da-loja.yml` em `savy`, com `SUPABASE_ACCESS_TOKEN_SAVY`.
-
-**Desfazer:** transferir de volta para `loja-Savy-cliente-01`, que fica vazia e **não se apaga**.
+**Desfazer:** a mesma tela, "Transfer project" → `loja-Savy-cliente-01`. A organização antiga fica
+vazia e **não se apaga**. Os dados, o endereço e as chaves não mudam em nenhum dos dois sentidos.
 
 ---
 
@@ -203,19 +233,19 @@ a transferência der errado.
 Primeiro o ensaio (nada roda, nada se cria):
 
 ```powershell
-node scripts/frota/copiar-banco.mjs --loja ikcous-publicada
+node scripts/frota/copiar-banco.mjs --loja savy
 ```
 
-- **Vai aparecer:** `ENSAIO (nada rodou): copiaria o banco de ikcous-publicada (ref ...)`, os dois
+- **Vai aparecer:** `ENSAIO (nada rodou): copiaria o banco de savy (ref ...)`, os dois
   comandos que ele rodaria e os dois arquivos que ele criaria.
 
 Depois, de verdade:
 
 ```powershell
-node scripts/frota/copiar-banco.mjs --loja ikcous-publicada --aplicar
+node scripts/frota/copiar-banco.mjs --loja savy --aplicar
 ```
 
-(Na Savy, `--loja savy`.) Pode demorar alguns minutos.
+(Para outra loja, use o nome dela no `lojas.json`.) Pode demorar alguns minutos.
 
 - **Deu certo se** aparecer `SIM: cópia do banco de ... gravada:` e os dois arquivos, cada um com o
   tamanho em bytes, em `$env:LOCALAPPDATA\ikcous\copias\`:
@@ -248,11 +278,10 @@ Supabase e não muda dado nenhum.
 
 | O que foi feito | Como desfazer |
 |---|---|
-| Criar a organização "IKCOUS Lojas" | Enquanto ela estiver vazia: Billing → voltar ao Free, e depois apagar a organização (decisão do dono; para de cobrar). Com projeto dentro, primeiro transferir os projetos de volta. |
+| O Pro da "IKCOUS Lojas" (01/12) | Billing → voltar ao Free (decisão do dono; para de cobrar). **Nunca apague a organização:** ela é a antiga `gestaolojinha`, e o projeto da IKCOUS mora nela. O nome "IKCOUS Lojas" pode voltar a ser `gestaolojinha` em Settings; o slug não muda com o nome. |
 | Vercel Pro | Billing do time → voltar ao Hobby (decisão do dono). O projeto não muda de id. |
-| Slug em `org-central.json` (B2) | Um PR que volta o `slug` para `null`. Todo `criar-projeto` volta a responder NÃO. |
+| Slug em `org-central.json` (passo 7 do plano, 01/12) | Um PR que volta o `slug` para `null`. **Vale quando** o slug gravado se mostrar errado, ou quando for preciso parar de abrir loja na organização (por exemplo, a prova do token deu "o segredo é amplo demais" e não há conserto na hora). Efeito: todo `criar-projeto` volta a responder NÃO e o `medir-token-da-org.yml` fica vermelho sem rede. **Não vale** para "tirar a IKCOUS da organização": o arquivo não move projeto nenhum, e a IKCOUS continua lá, publicando com o próprio segredo (`SUPABASE_ACCESS_TOKEN_IKCOUS`). |
 | `autorizar` | Revogar no painel: "IKCOUS Lojas" → Organization settings → OAuth Apps → Authorized apps → Revoke (confira o nome na tela). Todo passo de loja para até um `autorizar` novo. |
-| `SUPABASE_ACCESS_TOKEN_LOJAS` | Revogar o token em Account → Access Tokens. O segredo do GitHub fica com um valor que não vale mais, e os workflows das lojas da organização param com 401 (falha fechada). Para trocar, grave um token novo por cima com `gh secret set` e rode a prova de novo. |
-| Transferir a IKCOUS | Transferir de volta para `gestaolojinha` (a mesma tela). Dados, endereço e chaves não mudam. |
+| `SUPABASE_ACCESS_TOKEN_LOJAS` | Revogar o token em Account → Access Tokens. O segredo do GitHub fica com um valor que não vale mais, e os workflows das lojas da organização param com 401 (falha fechada). Para trocar, grave um token novo por cima, nos dois lugares (`gh secret set` com `--env cofre-das-lojas` e sem ele, como na receita acima), e rode a prova de novo. |
 | Transferir a Savy | Transferir de volta para `loja-Savy-cliente-01`. Dados, endereço e chaves não mudam. |
 | A cópia do banco no PC | Os arquivos em `$env:LOCALAPPDATA\ikcous\copias\` ficam até o dono decidir apagar (dado de cliente; não apagar antes de a transferência estar confirmada). |

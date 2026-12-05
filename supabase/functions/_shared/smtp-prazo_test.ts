@@ -4,8 +4,9 @@ import {
   assertEquals,
   assertRejects,
 } from "https://deno.land/std@0.177.0/testing/asserts.ts";
-import nodemailer from "https://esm.sh/nodemailer@9.0.5?target=denonext";
-import { enviarEmail } from "./smtp.ts";
+import nodemailer from "https://esm.sh/nodemailer@10.1.4?target=denonext";
+import { classificarFalhaDeEnvio } from "./email-da-loja.ts";
+import { enviarEmail, ErroDeEnvio, verificarRemetente } from "./smtp.ts";
 import { handler } from "../auth-send-email/index.ts";
 import { AMBIENTE_HOOK, requisicaoAssinada } from "./auth-email_fixtures.ts";
 import {
@@ -186,6 +187,68 @@ Deno.test("hook SMTP real lento: 500 e socket encerrado dentro de cinco segundos
     assert(servidor.fechouEm()! - inicio < 5000);
     console.log(`Hook local completo: ${Math.round(ms)} ms; socket encerrado`);
   } finally {
+    await servidor.fechar();
+  }
+});
+
+for (const gotejar of [false, true]) {
+  Deno.test(`verificarRemetente prazo absoluto: derruba socket real ${gotejar ? "com bytes lentos" : "sem saudação"}`, async () => {
+    const servidor = smtpLento(gotejar);
+    const inicio = performance.now();
+    const guarda = setTimeout(() => void servidor.fechar(), 1000);
+    try {
+      const erro = await assertRejects(
+        () =>
+          verificarRemetente(REMETENTE, {
+            carregarNodemailer: servidor.carregarNodemailer,
+            prazoFinalMs: inicio + 300,
+          }),
+        ErroDeEnvio,
+      );
+      assertEquals(classificarFalhaDeEnvio(erro), "sem_conexao");
+      assert(
+        erro.codigo === "ETIMEDOUT" || erro.codigo === "ESOCKET",
+        `codigo inesperado no timeout do verify: ${erro.codigo}`,
+      );
+      const ms = performance.now() - inicio;
+      // A recusa tem de vir do prazo, não da guarda de emergência do TESTE.
+      assert(ms < 800, `verificarRemetente levou ${ms} ms`);
+      assert(servidor.recebeu());
+      await aguardarFechamento(servidor);
+      assert(
+        servidor.fechouEm() !== undefined,
+        "cliente não derrubou o socket no verificarRemetente",
+      );
+      assert(servidor.fechouEm()! - inicio < 800);
+      console.log(
+        `SMTP verify local (${gotejar ? "progresso" : "saudação"}): ${
+          Math.round(ms)
+        } ms; socket encerrado`,
+      );
+    } finally {
+      clearTimeout(guarda);
+      await servidor.fechar();
+    }
+  });
+}
+
+Deno.test("verificarRemetente prazo já vencido: falha com ETIMEDOUT antes de conectar ao servidor", async () => {
+  const servidor = smtpLento(false);
+  const guarda = setTimeout(() => void servidor.fechar(), 1000);
+  try {
+    const erro = await assertRejects(
+      () =>
+        verificarRemetente(REMETENTE, {
+          carregarNodemailer: servidor.carregarNodemailer,
+          prazoFinalMs: performance.now() - 1,
+        }),
+      ErroDeEnvio,
+      "ETIMEDOUT",
+    );
+    assertEquals(erro.codigo, "ETIMEDOUT");
+    assertEquals(servidor.recebeu(), false, "não deve abrir conexão com prazo já expirado");
+  } finally {
+    clearTimeout(guarda);
     await servidor.fechar();
   }
 });

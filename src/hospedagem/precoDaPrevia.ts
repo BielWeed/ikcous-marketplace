@@ -6,7 +6,7 @@
 //
 // Roda na BORDA: só importa por caminho relativo, sem API de navegador
 // (`tests/front/porteiro-grafo-da-borda-so-modulos-puros.test.ts`).
-import { precoDeVitrine } from "../lib/preco-de-vitrine";
+import { precoDeVitrine, precosPossiveis } from "../lib/preco-de-vitrine";
 
 // As quatro colunas que a regra de preço lê — a mesma leitura pública (chave
 // anônima) que a página do produto faz em `product_variants`.
@@ -19,9 +19,24 @@ export function montarConsultaDeVariacoes(origin: string, id: string): string {
 const ehRegistro = (valor: unknown): valor is Record<string, unknown> =>
   typeof valor === "object" && valor !== null;
 
+function parsePriceOverride(valor: unknown): number | undefined {
+  if (typeof valor === "number") {
+    if (!Number.isFinite(valor) || valor < 0) return undefined;
+    return valor === 0 ? 0 : valor;
+  }
+  if (typeof valor === "string") {
+    if (valor.trim() === "") return undefined;
+    const n = Number(valor);
+    if (!Number.isFinite(n) || n < 0) return undefined;
+    return n === 0 ? 0 : n;
+  }
+  return undefined;
+}
+
 // Mesma tradução de linha para variação que `mapVariantFromDB` faz no app
 // (nome padrão, estoque `Number(...) || 0`, `active` ausente = ativa, preço
-// próprio ausente/nulo = vale o preço do produto; ZERO é preço próprio válido).
+// próprio ausente/nulo/vazio/inválido = vale o preço do produto; ZERO é preço
+// próprio válido).
 function variacaoDaLinha(linha: Record<string, unknown>) {
   return {
     name:
@@ -30,8 +45,7 @@ function variacaoDaLinha(linha: Record<string, unknown>) {
         : "Padrão",
     active: Boolean(linha.active ?? true),
     stockIncrement: Number(linha.stock_increment) || 0,
-    priceOverride:
-      linha.price_override == null ? undefined : Number(linha.price_override),
+    priceOverride: parsePriceOverride(linha.price_override),
   };
 }
 
@@ -46,8 +60,14 @@ export function precoDaPrevia(precoBase: number, linhas: unknown): number {
   if (!Array.isArray(linhas)) return precoBase;
   const variants = linhas.filter(ehRegistro).map(variacaoDaLinha);
   if (variants.length === 0) return precoBase;
-  return precoDeVitrine({ price: precoBase, originalPrice: null, variants })
-    .preco;
+  const produto = { price: precoBase, originalPrice: null, variants };
+  if (
+    precosPossiveis(produto, true).length === 0 &&
+    precosPossiveis(produto, false).length === 0
+  ) {
+    return Number.NaN;
+  }
+  return precoDeVitrine(produto).preco;
 }
 
 /**

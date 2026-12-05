@@ -1,3 +1,5 @@
+import { obterEstadoDaAtualizacao } from "@/lib/atualizacao/estado-da-atualizacao";
+import { marcarPrefetchEspeculativo } from "@/lib/recuperacao-chunk";
 import { useCallback } from "react";
 import { useNetworkAdaptive } from "./useNetworkAdaptive";
 
@@ -18,7 +20,6 @@ const VIEW_PREFETCH_MAP: Record<string, () => Promise<unknown>> = {
   "product-detail": () => import("@/views/customer/ProductView"),
   checkout: () => import("@/views/customer/CheckoutView"),
   notifications: () => import("@/views/customer/NotificationsView"),
-  "order-success": () => import("@/views/customer/OrderSuccessView"),
   profile: () => import("@/views/customer/ProfileView"),
   auth: () => import("@/views/shared/AuthView"),
   "address-form": () => import("@/views/customer/AddressFormView"),
@@ -89,11 +90,16 @@ export function chavesParaPrefetchAll(
   return chaves.filter((chave) => !chave.startsWith("admin"));
 }
 
+function atualizacaoEmCurso(): boolean {
+  const fase = obterEstadoDaAtualizacao().fase;
+  return fase === "aguardando" || fase === "instalando";
+}
+
 export function usePrefetchOnHover() {
   const { isSlow } = useNetworkAdaptive();
   const prefetchView = useCallback(
     (view: string) => {
-      if (isSlow()) return; // skip prefetching on slow connections
+      if (isSlow() || atualizacaoEmCurso()) return; // skip prefetching on slow connections or pending update
       if (prefetched.has(view)) return; // already prefetched
       const factory = VIEW_PREFETCH_MAP[view];
       if (!factory) return;
@@ -103,15 +109,24 @@ export function usePrefetchOnHover() {
       // Use requestIdleCallback if available
       const warm = () => {
         // O aquecimento espera o navegador ficar ocioso (até 2 s): se nesse
-        // intervalo a cliente ligou a economia de dados ou a conexão virou
-        // 2G, não baixa — e a tela volta a poder ser aquecida no próximo hover.
-        if (isSlow()) {
+        // intervalo a cliente ligou a economia de dados, a conexão virou 2G ou
+        // uma atualização do app ficou pronta, não baixa — e a tela volta a
+        // poder ser aquecida no próximo hover.
+        if (isSlow() || atualizacaoEmCurso()) {
           prefetched.delete(view);
           return;
         }
-        factory().catch(() => {
+        const encerrarPrefetch = marcarPrefetchEspeculativo();
+        try {
+          void Promise.resolve(factory())
+            .catch(() => {
+              prefetched.delete(view);
+            }) // retry next hover if failed
+            .finally(encerrarPrefetch);
+        } catch {
           prefetched.delete(view);
-        }); // retry next hover if failed
+          encerrarPrefetch();
+        }
       };
 
       if ("requestIdleCallback" in window) {

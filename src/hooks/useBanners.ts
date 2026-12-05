@@ -1,6 +1,7 @@
 import { useAuth } from "@/hooks/useAuth";
 import { useSyncListener } from "@/hooks/useDataVault";
 import { useTelaDeComputador } from "@/hooks/useTelaDeComputador";
+import { rotaDoBackupDaArte } from "@/lib/backup-da-arte-do-banner";
 import {
   acompanharBannersDoRealtime,
   bannersEmCache,
@@ -12,6 +13,7 @@ import {
   semearBannersDoCofre,
 } from "@/lib/banners-da-vitrine";
 import { DataVault } from "@/lib/dataVault";
+import { destinoDoBanner } from "@/lib/destino-do-banner";
 import { mensagemDeErroDeSessaoDoPainel } from "@/lib/erro-de-sessao-do-painel";
 import {
   type OpcoesDoEnvioDeFoto,
@@ -26,6 +28,7 @@ import {
 import { arquivoJpegSemExif } from "@/lib/jpeg-sem-exif";
 import { marcaDe, nomesDasCopias } from "@/lib/piramide-da-foto-nomes";
 import {
+  PRAZO_DA_CONSULTA_DOS_BANNERS_MS,
   aguardarComPrazo,
   ehConsultaSemResposta,
   ehGravacaoIncerta,
@@ -34,10 +37,27 @@ import {
 import { redimensionarImagem } from "@/lib/redimensiona-imagem";
 import { supabase } from "@/lib/supabase";
 import type { Banner } from "@/types";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 const FETCH_THROTTLE = 60000; // 1 minute throttle for network checks
+const FETCH_BACKOFF_MAX_MS = 300_000; // teto de 5 min em erros consecutivos
+
+function atrasoDaReleituraDeBannersMs(falhasConsecutivas: number): number {
+  if (falhasConsecutivas <= 0) return FETCH_THROTTLE;
+  return Math.min(
+    FETCH_THROTTLE * 2 ** Math.min(falhasConsecutivas, 4),
+    FETCH_BACKOFF_MAX_MS,
+  );
+}
+
+function navegadorEstaOffline(): boolean {
+  try {
+    return typeof navigator !== "undefined" && navigator.onLine === false;
+  } catch {
+    return false;
+  }
+}
 
 // Prazo da ESPERA da tela numa gravação de banner (mesmos 20 s das demais
 // gravações do painel). Rede pendurada conecta e não responde: sem prazo o
@@ -239,11 +259,97 @@ function cofreFechado(vault: DataVault): boolean {
   return typeof vault.isClosed === "function" && vault.isClosed();
 }
 
+// Um id malformado faria o banco recusar o lote todo. Aceita exatamente o que
+// o Postgres aceita como uuid (hífen opcional depois de cada 4 dígitos, chaves
+// opcionais) e leva à forma com hífens.
+const SO_HEX = /^[0-9a-f]+$/;
+
+type SnapshotDeOrdem = Map<string, { order: Banner["order"]; indice: number }>;
+
+function capturarSnapshotDeOrdem(
+  lista: readonly Banner[],
+  posicoes: ReadonlySet<Banner["position"]>,
+): SnapshotDeOrdem {
+  const snap: SnapshotDeOrdem = new Map();
+  for (const pos of posicoes) {
+    let idx = 0;
+    for (const b of lista) {
+      if (b.position === pos) {
+        snap.set(b.id, { order: b.order, indice: idx++ });
+      }
+    }
+  }
+  return snap;
+}
+
+function restaurarOrdemDasPosicoes(
+  listaAtual: readonly Banner[],
+  posicoes: ReadonlySet<Banner["position"]>,
+  snapshot: SnapshotDeOrdem,
+): Banner[] {
+  let resultado = listaAtual.map((b) => {
+    if (!posicoes.has(b.position)) return b;
+    const item = snapshot.get(b.id);
+    return item !== undefined ? { ...b, order: item.order } : b;
+  });
+
+  for (const pos of posicoes) {
+    const ordenados = resultado
+      .filter((b) => b.position === pos)
+      .sort((a, b) => {
+        const diff = (a.order ?? 0) - (b.order ?? 0);
+        if (diff !== 0) return diff;
+        const idxA = snapshot.get(a.id)?.indice;
+        const idxB = snapshot.get(b.id)?.indice;
+        if (idxA !== undefined && idxB !== undefined) return idxA - idxB;
+        if (idxA !== undefined) return -1;
+        if (idxB !== undefined) return 1;
+        return 0;
+      });
+    let cursor = 0;
+    resultado = resultado.map((b) =>
+      b.position === pos ? (ordenados[cursor++] ?? b) : b,
+    );
+  }
+  return resultado;
+}
+
+function idDeProduto(bruto: string): string | undefined {
+  let texto = bruto.toLowerCase();
+  if (texto.startsWith("{")) texto = texto.slice(1);
+  if (texto.endsWith("}")) texto = texto.slice(0, -1);
+  // Cada trecho entre hífens tem de ter dígitos em múltiplos de 4: assim o
+  // hífen só cai depois de um bloco de 4, nunca duplo, no início ou no fim.
+  const trechos = texto.split("-");
+  if (trechos.some((t) => t.length % 4 !== 0 || !SO_HEX.test(t))) return;
+  const hex = trechos.join("");
+  if (hex.length !== 32) return;
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+function produtoDoDestino(link: Banner["link"]): string | undefined {
+  try {
+    const destino = destinoDoBanner(link);
+    if (!destino) return;
+    const origem = window.location.origin;
+    const url = new URL(destino, origem);
+    // Mesma leitura do roteador (App.tsx): sem barra final e sem maiúsculas.
+    const caminho = url.pathname.toLowerCase().replace(/\/$/, "");
+    if (url.origin !== origem || caminho !== "/product-detail") return;
+    const id = url.searchParams.get("id");
+    if (id) return idDeProduto(id);
+  } catch {
+    // Link inválido não impede a checagem dos outros banners.
+  }
+}
+
 export function useBanners(adminMode = false) {
   const computador = useTelaDeComputador();
   const { isAdmin } = useAuth();
   const vaultRef = useRef<DataVault | null>(null);
   const [banners, setBanners] = useState<Banner[]>(bannersEmCache() || []);
+  const bannersRef = useRef<Banner[]>(banners);
+  const mutacoesEmVooPorIdRef = useRef(new Set<string>());
   const [isLoaded, setIsLoaded] = useState(!!bannersEmCache());
   // A ÚLTIMA leitura na rede falhou. Sem isto a tela não distinguia "a loja
   // não tem banner" de "não deu para ler": com a leitura marcada como
@@ -251,6 +357,8 @@ export function useBanners(adminMode = false) {
   // Volta a false assim que uma leitura funciona.
   const [erroDeLeitura, setErroDeLeitura] = useState(false);
   const isFetchingRef = useRef(false);
+  const falhasConsecutivasRef = useRef(0);
+  const reagendarPollingAposSucessoRef = useRef<(() => void) | null>(null);
 
   // Persist to DataVault (non-blocking helper)
   const persistToVault = useCallback((items: Banner[]) => {
@@ -292,6 +400,7 @@ export function useBanners(adminMode = false) {
     (items: Banner[], gravacaoConfirmada = false) => {
       gravarBannersLocais(items);
       persistToVault(items);
+      bannersRef.current = items;
       setBanners(items);
       if (gravacaoConfirmada) setErroDeLeitura(false);
     },
@@ -351,6 +460,37 @@ export function useBanners(adminMode = false) {
     }
   }, []);
 
+  // Arte que SAI de um banner (banner excluído, ou arte trocada ao editar):
+  // guarda uma cópia em `backup/` ANTES de apagar, como o produto faz. A cópia
+  // que falha (erro ou exceção) SEGURA o apagar: sobrar um arquivo custa
+  // espaço, apagar sem cópia custa a arte da lojista. Quem decide se a arte
+  // ainda é usada por outro banner é de quem chama (`imagemDoBannerEmUso`).
+  // O envio que a lojista cancelou segue em `deleteStorageFileByUrl`: aquela
+  // arte nunca foi de banner nenhum.
+  const apagarArteGuardandoCopia = useCallback(
+    async (imageUrl: string) => {
+      const rota = rotaDoBackupDaArte(imageUrl, Date.now());
+      if (rota.tipo === "backup") return;
+      if (rota.tipo === "copiar") {
+        try {
+          const { error } = await supabase.storage
+            .from("banners")
+            .copy(rota.origem, rota.destino);
+          if (error) throw error;
+        } catch (err) {
+          console.warn(
+            "[useBanners] Sem cópia de segurança da arte; o arquivo fica onde está:",
+            rota.origem,
+            err,
+          );
+          return;
+        }
+      }
+      await deleteStorageFileByUrl(imageUrl);
+    },
+    [deleteStorageFileByUrl],
+  );
+
   // Load from DataVault on mount (instant, <5ms)
   useEffect(() => {
     let cancelled = false;
@@ -362,6 +502,7 @@ export function useBanners(adminMode = false) {
           const cached = await vault.getAll<Banner>("banners");
           // A rede pode ter confirmado uma lista vazia durante a leitura.
           if (cached.length > 0 && !cancelled && semearBannersDoCofre(cached)) {
+            bannersRef.current = cached;
             setBanners(cached);
             setIsLoaded(true);
           }
@@ -380,8 +521,12 @@ export function useBanners(adminMode = false) {
   // mudança otimista e o banco pode ter gravado outra coisa. Sai como consulta
   // nova, sem carona na que já estava em voo (começou antes da mudança e
   // devolveria o cache local).
-  const fetchBanners = useCallback(
-    async (_onlyActive = false, forceRefresh = false, doBanco = false) => {
+  const executarFetchBanners = useCallback(
+    async (
+      _onlyActive = false,
+      forceRefresh = false,
+      doBanco = false,
+    ): Promise<"ok" | "erro" | "pulado"> => {
       const geracao = geracaoDasMutacoesDeBanners();
       // If a network fetch is already active (a da tela ou a do boot), wait for
       // it (never duplicate parallel fetches)
@@ -389,25 +534,32 @@ export function useBanners(adminMode = false) {
       if (emVoo) {
         try {
           const data = await emVoo;
-          setBanners(
+          const proximos =
             geracao === geracaoDasMutacoesDeBanners()
               ? data
-              : bannersEmCache() || [],
-          );
+              : bannersEmCache() || [];
+          bannersRef.current = proximos;
+          setBanners(proximos);
           setErroDeLeitura(false);
           setIsLoaded(true);
+          const estavaEmBackoff = falhasConsecutivasRef.current > 0;
+          falhasConsecutivasRef.current = 0;
+          if (estavaEmBackoff) {
+            reagendarPollingAposSucessoRef.current?.();
+          }
+          return "ok";
         } catch {
           /* fallback */
           // A consulta que esta tela pegou carona falhou: sem isto a loja
           // sem banner ficava com o esqueleto ligado para sempre.
           setErroDeLeitura(true);
           setIsLoaded(true);
+          return "erro";
         }
-        return;
       }
 
       // Prevent duplicate concurrent fetches
-      if (isFetchingRef.current && !forceRefresh) return;
+      if (isFetchingRef.current && !forceRefresh) return "pulado";
 
       isFetchingRef.current = true;
 
@@ -415,21 +567,36 @@ export function useBanners(adminMode = false) {
         const mappedBanners = await (doBanco
           ? pedirBanners({ nova: true })
           : pedirBanners());
-        setBanners(
+        const proximos =
           geracao === geracaoDasMutacoesDeBanners()
             ? mappedBanners
-            : bannersEmCache() || [],
-        );
+            : bannersEmCache() || [];
+        bannersRef.current = proximos;
+        setBanners(proximos);
         setErroDeLeitura(false);
+        const estavaEmBackoff = falhasConsecutivasRef.current > 0;
+        falhasConsecutivasRef.current = 0;
+        if (estavaEmBackoff) {
+          reagendarPollingAposSucessoRef.current?.();
+        }
+        return "ok";
       } catch (error: any) {
         console.error("[Banners] Error fetching banners:", error.message);
         setErroDeLeitura(true);
+        return "erro";
       } finally {
         setIsLoaded(true);
         isFetchingRef.current = false;
       }
     },
     [],
+  );
+
+  const fetchBanners = useCallback(
+    async (_onlyActive = false, forceRefresh = false, doBanco = false) => {
+      await executarFetchBanners(_onlyActive, forceRefresh, doBanco);
+    },
+    [executarFetchBanners],
   );
 
   // Gravação que estourou o prazo: a tela é solta com o aviso da operação e a
@@ -467,24 +634,83 @@ export function useBanners(adminMode = false) {
   }, [fetchBanners, isLoaded, adminMode]);
 
   // A leitura pública omite banners futuros: o relógio local não consegue
-  // exibir um banner que ainda não recebeu.
+  // exibir um banner que ainda não recebeu. Usa `setTimeout` recursivo com
+  // recuo exponencial em erro consecutivo (60s -> 120s -> 240s -> 300s) e
+  // pausa quando `navigator.onLine === false`.
   useEffect(() => {
     if (adminMode) return;
+    let cancelado = false;
     let timer: number | undefined;
-    const acompanharVisibilidade = () => {
-      window.clearInterval(timer);
-      if (document.visibilityState !== "visible") return;
-      timer = window.setInterval(() => {
-        if (document.visibilityState === "visible") void fetchBanners();
-      }, FETCH_THROTTLE);
+    let ciclo = 0;
+
+    const cancelarTimer = () => {
+      if (timer !== undefined) {
+        window.clearTimeout(timer);
+        timer = undefined;
+      }
     };
+
+    const podeAgendar = () =>
+      !cancelado &&
+      document.visibilityState === "visible" &&
+      !navegadorEstaOffline();
+
+    const agendar = () => {
+      cancelarTimer();
+      if (!podeAgendar()) return;
+      const cicloAtual = ++ciclo;
+      const atraso = atrasoDaReleituraDeBannersMs(
+        falhasConsecutivasRef.current,
+      );
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        if (cicloAtual !== ciclo || !podeAgendar()) return;
+        void executarFetchBanners().then((resultado) => {
+          if (cancelado || cicloAtual !== ciclo) return;
+          if (resultado === "erro") {
+            falhasConsecutivasRef.current += 1;
+          } else if (resultado === "ok") {
+            falhasConsecutivasRef.current = 0;
+          }
+          agendar();
+        });
+      }, atraso);
+    };
+
+    const acompanharVisibilidade = () => {
+      if (document.visibilityState !== "visible") {
+        ciclo++;
+        cancelarTimer();
+        return;
+      }
+      agendar();
+    };
+
+    const aoFicarOffline = () => {
+      ciclo++;
+      cancelarTimer();
+    };
+
+    const aoVoltarOnline = () => {
+      falhasConsecutivasRef.current = 0;
+      agendar();
+    };
+
+    reagendarPollingAposSucessoRef.current = agendar;
     acompanharVisibilidade();
     document.addEventListener("visibilitychange", acompanharVisibilidade);
+    window.addEventListener("offline", aoFicarOffline);
+    window.addEventListener("online", aoVoltarOnline);
     return () => {
-      window.clearInterval(timer);
+      cancelado = true;
+      ciclo++;
+      cancelarTimer();
+      reagendarPollingAposSucessoRef.current = null;
       document.removeEventListener("visibilitychange", acompanharVisibilidade);
+      window.removeEventListener("offline", aoFicarOffline);
+      window.removeEventListener("online", aoVoltarOnline);
     };
-  }, [adminMode, fetchBanners]);
+  }, [adminMode, executarFetchBanners]);
 
   // Para banners já conhecidos, acerta a troca no horário exato.
   const [agora, setAgora] = useState(Date.now);
@@ -519,27 +745,97 @@ export function useBanners(adminMode = false) {
     };
   }, [banners, adminMode, agora]);
 
+  // Só a lista que alimenta os carrosséis é filtrada. O cache e o cofre
+  // continuam com todos os banners para o painel mostrar seus avisos.
+  const produtosDosBanners = useMemo(() => {
+    const porBanner = new Map<string, string>();
+    if (!adminMode) {
+      for (const banner of banners) {
+        if (!banner.active) continue;
+        const id = produtoDoDestino(banner.link);
+        if (id) porBanner.set(banner.id, id);
+      }
+    }
+    return porBanner;
+  }, [adminMode, banners]);
+  const [consultaDeProdutos, setConsultaDeProdutos] = useState<{
+    destinos: ReadonlyMap<string, string>;
+    indisponiveis: ReadonlySet<string>;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!produtosDosBanners.size) return;
+    let cancelada = false;
+    const ids = [...new Set(produtosDosBanners.values())];
+    const concluir = (indisponiveis: ReadonlySet<string>) => {
+      if (!cancelada) {
+        setConsultaDeProdutos({ destinos: produtosDosBanners, indisponiveis });
+      }
+    };
+    // StrictMode pode desmontar o primeiro efeito antes da consulta sair.
+    void Promise.resolve().then(async () => {
+      if (cancelada) return;
+      try {
+        const { data, error } = await aguardarComPrazo(
+          Promise.resolve(
+            supabase.from("vw_produtos_public").select("id").in("id", ids),
+          ),
+          PRAZO_DA_CONSULTA_DOS_BANNERS_MS,
+          () => erroDeConsultaSemResposta(),
+        );
+        // Se falhar, não esconda banners por falta de resposta do catálogo.
+        if (error || !data) {
+          concluir(new Set());
+          return;
+        }
+        const encontrados = new Set(data.map((p) => p.id));
+        concluir(new Set(ids.filter((id) => !encontrados.has(id))));
+      } catch {
+        concluir(new Set());
+      }
+    });
+    return () => {
+      cancelada = true;
+    };
+  }, [produtosDosBanners]);
+
   const agoraNaTela = Date.now();
+  const bannerElegivel = useCallback(
+    (b: Banner) => {
+      if (!b.active || !imagemDoBannerParaTela(b, computador)) return false;
+      if (b.startDate && agoraNaTela < Date.parse(b.startDate)) return false;
+      if (b.endDate && agoraNaTela > Date.parse(b.endDate)) return false;
+      return true;
+    },
+    [agoraNaTela, computador],
+  );
+  const aguardandoProdutos =
+    consultaDeProdutos?.destinos !== produtosDosBanners;
+  // A reserva pertence à posição e só vale para banners que poderiam aparecer
+  // agora: um banner futuro, vencido ou sem foto não deve ocupar espaço.
+  const posicoesComBannerPendente =
+    aguardandoProdutos && produtosDosBanners.size > 0
+      ? new Set(
+          banners
+            .filter((b) => produtosDosBanners.has(b.id) && bannerElegivel(b))
+            .map((b) => b.position),
+        )
+      : undefined;
+
   const getBannersByPosition = useCallback(
     (position: Banner["position"]) => {
-      const now = new Date(agoraNaTela);
       return banners
         .filter((b) => {
           if (b.position !== position) return false;
           if (adminMode) return true;
-          if (!imagemDoBannerParaTela(b, computador)) return false;
-          if (!b.active) return false;
-
-          if (b.startDate) {
-            const start = new Date(b.startDate);
-            if (now < start) return false;
-          }
-          if (b.endDate) {
-            const end = new Date(b.endDate);
-            if (now > end) return false;
-          }
-
-          return true;
+          if (!bannerElegivel(b)) return false;
+          const produto = produtosDosBanners.get(b.id);
+          // Uma resposta anterior não libera os destinos da lista atual.
+          return (
+            !produto ||
+            (!aguardandoProdutos &&
+              !consultaDeProdutos?.indisponiveis.has(produto))
+          );
         })
         .sort(
           (a, b) =>
@@ -547,7 +843,14 @@ export function useBanners(adminMode = false) {
             (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
         );
     },
-    [banners, adminMode, agoraNaTela, computador],
+    [
+      banners,
+      adminMode,
+      bannerElegivel,
+      aguardandoProdutos,
+      produtosDosBanners,
+      consultaDeProdutos,
+    ],
   );
 
   const uploadBannerImage = async (
@@ -711,7 +1014,7 @@ export function useBanners(adminMode = false) {
       // A lista relida depois da queda pode já trazer o banner recuperado.
       const updatedBanners = normalizeLocalBannersOrder(
         data.position as "home_top" | "home_middle" | "home_bottom",
-        [...banners.filter((b) => b.id !== newBanner.id), newBanner],
+        [...bannersRef.current.filter((b) => b.id !== newBanner.id), newBanner],
         data.id,
       );
       // Criar um banner não prova que a leitura funciona: o aviso de leitura
@@ -755,38 +1058,55 @@ export function useBanners(adminMode = false) {
       throw new Error(
         "Acesso negado: Apenas administradores podem atualizar banners.",
       );
+    if (mutacoesEmVooPorIdRef.current.has(id)) return;
+    mutacoesEmVooPorIdRef.current.add(id);
 
-    const oldBanner = banners.find((b) => b.id === id);
-    const salvoDepoisDoEmpate =
-      !!oldBanner &&
-      (!updates.position || updates.position === oldBanner.position) &&
-      typeof updates.order === "number" &&
-      updates.order > (oldBanner.order ?? 0);
-
-    // Optimistic Update
-    const previousBanners = [...banners];
-    let updated = banners.map((b) => (b.id === id ? { ...b, ...updates } : b));
-
-    if (
-      updates.position &&
-      oldBanner &&
-      updates.position !== oldBanner.position
-    ) {
-      updated = normalizeLocalBannersOrder(oldBanner.position, updated);
-      updated = normalizeLocalBannersOrder(updates.position, updated, id);
-    } else if (updates.order !== undefined && oldBanner) {
-      updated = normalizeLocalBannersOrder(
-        oldBanner.position,
-        updated,
-        id,
-        salvoDepoisDoEmpate,
-      );
-    }
-
-    applyLocalBanners(updated);
+    let oldBanner: Banner | undefined;
+    const posicoesAfetadas = new Set<Banner["position"]>();
+    let snapshotDaPosicao: SnapshotDeOrdem = new Map();
+    let mudouPosicaoOuOrdem = false;
     let salvandoOrdem = false;
 
     try {
+      const atuais = bannersRef.current;
+      oldBanner = atuais.find((b) => b.id === id);
+      mudouPosicaoOuOrdem = Boolean(
+        oldBanner &&
+          ((updates.position !== undefined &&
+            updates.position !== oldBanner.position) ||
+            updates.order !== undefined),
+      );
+      if (oldBanner && mudouPosicaoOuOrdem) {
+        posicoesAfetadas.add(oldBanner.position);
+        if (updates.position) posicoesAfetadas.add(updates.position);
+        snapshotDaPosicao = capturarSnapshotDeOrdem(atuais, posicoesAfetadas);
+      }
+      const salvoDepoisDoEmpate =
+        !!oldBanner &&
+        (!updates.position || updates.position === oldBanner.position) &&
+        typeof updates.order === "number" &&
+        updates.order > (oldBanner.order ?? 0);
+
+      // Optimistic Update sobre a lista viva em ref (preserva mutações paralelas de outros IDs)
+      let updated = atuais.map((b) => (b.id === id ? { ...b, ...updates } : b));
+
+      if (
+        updates.position &&
+        oldBanner &&
+        updates.position !== oldBanner.position
+      ) {
+        updated = normalizeLocalBannersOrder(oldBanner.position, updated);
+        updated = normalizeLocalBannersOrder(updates.position, updated, id);
+      } else if (updates.order !== undefined && oldBanner) {
+        updated = normalizeLocalBannersOrder(
+          oldBanner.position,
+          updated,
+          id,
+          salvoDepoisDoEmpate,
+        );
+      }
+
+      applyLocalBanners(updated);
       const dbUpdates: any = {};
       if (updates.imageUrl !== undefined)
         dbUpdates.image_url = updates.imageUrl;
@@ -847,8 +1167,8 @@ export function useBanners(adminMode = false) {
       // Uma versão (ou outra campanha) ainda pode usar a imagem substituída.
       if (oldBanner) {
         for (const url of imagensDoBanner(oldBanner)) {
-          if (!imagemDoBannerEmUso(url, updated)) {
-            deleteStorageFileByUrl(url).catch(() => {});
+          if (!imagemDoBannerEmUso(url, bannersRef.current)) {
+            apagarArteGuardandoCopia(url).catch(() => {});
           }
         }
       }
@@ -883,12 +1203,18 @@ export function useBanners(adminMode = false) {
       console.error("Error updating banner:", error);
       if (salvandoOrdem) {
         // A gravação principal já foi confirmada; a foto antiga pode ter sido
-        // apagada. Desfaz só a arrumação otimista, nunca o conteúdo salvo.
+        // apagada. Desfaz só a arrumação otimista, nunca o conteúdo salvo nem
+        // mutações confirmadas de outros banners.
+        const comBannerRevertido = bannersRef.current.map((b) =>
+          b.id === id && oldBanner
+            ? { ...b, order: oldBanner.order, position: oldBanner.position }
+            : b,
+        );
         applyLocalBanners(
-          previousBanners.map((b) =>
-            b.id === id
-              ? { ...b, ...updates, order: b.order, position: b.position }
-              : b,
+          restaurarOrdemDasPosicoes(
+            comBannerRevertido,
+            posicoesAfetadas,
+            snapshotDaPosicao,
           ),
         );
         toast.error(
@@ -903,7 +1229,20 @@ export function useBanners(adminMode = false) {
         void fetchBanners(false, true, true);
         throw falhaDaOrdem;
       }
-      applyLocalBanners(previousBanners);
+      // Rollback cirúrgico: restaura só o banner afetado sem desfazer
+      // mutações paralelas bem-sucedidas (ou exclusões) de outros banners.
+      const comOldBanner = bannersRef.current.map((b) =>
+        b.id === id && oldBanner ? oldBanner : b,
+      );
+      applyLocalBanners(
+        mudouPosicaoOuOrdem
+          ? restaurarOrdemDasPosicoes(
+              comOldBanner,
+              posicoesAfetadas,
+              snapshotDaPosicao,
+            )
+          : comOldBanner,
+      );
       // Sem carona: a leitura em voo devolveria o retrato desfeito.
       if (aoFicarSemResposta(error, true)) {
         // Aviso e releitura já saíram: nada a acrescentar.
@@ -919,6 +1258,8 @@ export function useBanners(adminMode = false) {
         );
       }
       throw error;
+    } finally {
+      mutacoesEmVooPorIdRef.current.delete(id);
     }
   };
 
@@ -936,20 +1277,30 @@ export function useBanners(adminMode = false) {
       return;
     }
 
-    const activeBanner = banners.find((b) => b.id === activeBannerId);
-    const overBanner = banners.find((b) => b.id === overBannerId);
+    if (activeBannerId === overBannerId) return;
+
+    const atuais = bannersRef.current;
+    const activeBanner = atuais.find((b) => b.id === activeBannerId);
+    const overBanner = atuais.find((b) => b.id === overBannerId);
     if (!activeBanner || !overBanner) return;
     if (activeBanner.position !== overBanner.position) return;
 
-    const previousBanners = banners.map((b) => ({ ...b }));
-    let newBanners = [...banners];
+    const activePosition = activeBanner.position;
+    const samePosBanners = atuais.filter((b) => b.position === activePosition);
+    const idsEnvolvidos = Array.from(new Set(samePosBanners.map((b) => b.id)));
+    if (idsEnvolvidos.some((id) => mutacoesEmVooPorIdRef.current.has(id))) {
+      return;
+    }
+    for (const id of idsEnvolvidos) {
+      mutacoesEmVooPorIdRef.current.add(id);
+    }
+
+    const posicoesAfetadas = new Set<Banner["position"]>([activePosition]);
+    const snapshotDaPosicao = capturarSnapshotDeOrdem(atuais, posicoesAfetadas);
+    let newBanners = [...atuais];
 
     try {
       // Resolve clashing orders locally before the optimistic swap
-      const activePosition = activeBanner.position;
-      const samePosBanners = banners.filter(
-        (b) => b.position === activePosition,
-      );
       const hasOrderCollision = samePosBanners.some((b, idx) => {
         const matchIndex = samePosBanners.findIndex((x) => x.order === b.order);
         return matchIndex !== idx;
@@ -1019,7 +1370,16 @@ export function useBanners(adminMode = false) {
         void fetchBanners(false, true, true);
       }
     } catch (error) {
-      applyLocalBanners(previousBanners);
+      // Rollback restrito à posição ativa: restaura `.order` e ordem relativa
+      // original (inclusive em empate) sem tocar outras posições nem descartar
+      // banners novos.
+      applyLocalBanners(
+        restaurarOrdemDasPosicoes(
+          bannersRef.current,
+          posicoesAfetadas,
+          snapshotDaPosicao,
+        ),
+      );
       console.error("Error reordering banners:", error);
       // Sem resposta: o aviso e a releitura já saíram por `aoFicarSemResposta`.
       if (aoFicarSemResposta(error, true)) return;
@@ -1033,6 +1393,10 @@ export function useBanners(adminMode = false) {
           : "Erro ao reordenar banners.",
       );
       void fetchBanners(false, true, true);
+    } finally {
+      for (const id of idsEnvolvidos) {
+        mutacoesEmVooPorIdRef.current.delete(id);
+      }
     }
   };
 
@@ -1041,6 +1405,8 @@ export function useBanners(adminMode = false) {
       throw new Error(
         "Acesso negado: Apenas administradores podem excluir banners.",
       );
+    if (mutacoesEmVooPorIdRef.current.has(id)) return;
+    mutacoesEmVooPorIdRef.current.add(id);
     try {
       // `.select("id")`: 0 linhas apagadas também vem como sucesso.
       const { data: apagadas, error } = await aguardarComPrazo(
@@ -1054,12 +1420,13 @@ export function useBanners(adminMode = false) {
       if (error) throw error;
       if (!apagadas?.length) throw new Error("Nenhum banner foi apagado.");
 
-      const deletedBanner = banners.find((b) => b.id === id);
+      const atuais = bannersRef.current;
+      const deletedBanner = atuais.find((b) => b.id === id);
 
-      let updated = banners.filter((b) => b.id !== id);
+      let updated = atuais.filter((b) => b.id !== id);
       for (const url of imagensDoBanner(deletedBanner ?? { imageUrl })) {
         if (!imagemDoBannerEmUso(url, updated)) {
-          deleteStorageFileByUrl(url).catch(() => {});
+          apagarArteGuardandoCopia(url).catch(() => {});
         }
       }
       if (deletedBanner) {
@@ -1073,6 +1440,8 @@ export function useBanners(adminMode = false) {
       console.error("Error deleting banner:", error);
       if (!aoFicarSemResposta(error)) toast.error("Erro ao excluir banner.");
       throw error;
+    } finally {
+      mutacoesEmVooPorIdRef.current.delete(id);
     }
   };
 
@@ -1097,6 +1466,7 @@ export function useBanners(adminMode = false) {
           }
           const fresh = await vaultRef.current.getAllOrThrow<Banner>("banners");
           acompanharBannersDoRealtime(fresh);
+          bannersRef.current = fresh;
           setBanners(fresh);
         } catch (err) {
           // Leitura do cofre falhou -- manter o que já está na tela é
@@ -1110,11 +1480,23 @@ export function useBanners(adminMode = false) {
     }, []),
   );
 
+  // O banner como o banco o guarda AGORA, lido sem carona numa consulta em voo.
+  // Para o editor conferir a data que a lojista não mexeu contra o que outro
+  // aparelho pode ter gravado depois que a tela abriu. `null`: o banner não
+  // está mais lá (excluído em outro aparelho). Falha de rede rejeita: quem
+  // chama decide se segue sem a conferência.
+  const lerBannerAtual = async (id: string): Promise<Banner | null> => {
+    const lista = await pedirBanners({ nova: true });
+    return lista.find((b) => b.id === id) ?? null;
+  };
+
   return {
     banners,
     isLoaded,
     erroDeLeitura,
+    lerBannerAtual,
     getBannersByPosition,
+    posicoesComBannerPendente,
     uploadBannerImage,
     addBanner,
     updateBanner,

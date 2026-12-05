@@ -278,7 +278,7 @@ function produtoDoCofre(id: string): Product {
 
 type Retrato = Pick<
   ReturnType<typeof useStore>,
-  "products" | "loadingProducts" | "catalogoErro"
+  "products" | "loadingProducts" | "catalogoErro" | "catalogoParcial"
 >;
 
 describe("StoreContext -- catálogo com mais de 200 produtos", () => {
@@ -287,10 +287,11 @@ describe("StoreContext -- catálogo com mais de 200 produtos", () => {
   let retrato: Retrato;
 
   function Capturador() {
-    const { products, loadingProducts, catalogoErro } = useStore();
+    const { products, loadingProducts, catalogoErro, catalogoParcial } =
+      useStore();
     useEffect(() => {
-      retrato = { products, loadingProducts, catalogoErro };
-    }, [products, loadingProducts, catalogoErro]);
+      retrato = { products, loadingProducts, catalogoErro, catalogoParcial };
+    }, [products, loadingProducts, catalogoErro, catalogoParcial]);
     return null;
   }
 
@@ -472,13 +473,17 @@ describe("StoreContext -- catálogo com mais de 200 produtos", () => {
     expect(idsNaTela()).toEqual(["salvo-1"]);
   });
 
-  it("falha na 2ª página sem cópia salva: tela segue vazia (não mostra 200 como se fosse tudo) e a nova tentativa completa o catálogo", async () => {
+  // 01/12/2026 (1ª visita de loja grande): a 1ª página aparece logo, como
+  // lista PARCIAL. Antes a tela seguia vazia até o fim. O que NÃO muda: os 200
+  // nunca passam por catálogo inteiro (marcados parciais, cofre intocado).
+  it("falha na 2ª página sem cópia salva: os 200 ficam como lista PARCIAL (nunca como tudo) e a nova tentativa completa o catálogo", async () => {
     controle.linhas = criarLinhas(450);
     controle.paginasQueFalham = new Set([1]);
 
     await renderizar();
 
-    expect(retrato.products).toEqual([]);
+    expect(retrato.products).toHaveLength(TAMANHO_DA_PAGINA);
+    expect(retrato.catalogoParcial).toBe(true);
     expect(controle.replaceAll).not.toHaveBeenCalled();
     expect(retrato.catalogoErro).toBe(true);
 
@@ -491,6 +496,7 @@ describe("StoreContext -- catálogo com mais de 200 produtos", () => {
 
     expect(retrato.products).toHaveLength(450);
     expect(retrato.catalogoErro).toBe(false);
+    expect(retrato.catalogoParcial).toBe(false);
     expect(controle.replaceAll).toHaveBeenCalledTimes(1);
     expect(controle.replaceAll.mock.calls[0][1]).toHaveLength(450);
   });
@@ -669,7 +675,9 @@ describe("StoreContext -- catálogo com mais de 200 produtos", () => {
     await renderizar();
 
     expect(pedidosDeProdutos()).toHaveLength(2);
-    expect(retrato.products).toEqual([]);
+    // A 1ª página fica na tela só como lista PARCIAL (01/12/2026).
+    expect(retrato.products).toHaveLength(TAMANHO_DA_PAGINA);
+    expect(retrato.catalogoParcial).toBe(true);
     expect(controle.replaceAll).not.toHaveBeenCalled();
     expect(retrato.catalogoErro).toBe(true);
   });

@@ -4,6 +4,8 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+const CLIENTE_FICTICIO = "00000000-0000-4000-8000-000000000001";
+
 const h = vi.hoisted(() => ({
   user: { id: "admin-ficticio" } as { id: string } | null,
   alvos: vi.fn(),
@@ -40,11 +42,11 @@ vi.mock("@/lib/supabase", () => ({
       if (tabela === "push_subscriptions") {
         return { select: async () => ({ count: 1, error: null }) };
       }
-      if (tabela === "public_profiles") {
+      if (tabela === "profiles") {
         return {
           select: () => ({
             eq: (coluna: string, id: string) => {
-              expect([coluna, id]).toEqual(["id", "cliente-ficticio"]);
+              expect([coluna, id]).toEqual(["id", CLIENTE_FICTICIO]);
               return {
                 single: async () => ({
                   data: { full_name: "Cliente fictício" },
@@ -83,11 +85,11 @@ vi.mock("@/lib/supabase", () => ({
       }
       expect(nome).toBe("get_segmented_push_targets");
       h.alvos(nome, args);
-      expect(args).toEqual({ p_segment: "cliente-ficticio" });
+      expect(args).toEqual({ p_segment: CLIENTE_FICTICIO });
       const p = Promise.resolve({
         data: [
           {
-            user_id: "cliente-ficticio",
+            user_id: CLIENTE_FICTICIO,
             endpoint: "https://push.example/um",
             p256dh: "chave-ficticia",
             auth: "auth-ficticia",
@@ -119,7 +121,7 @@ async function montarCampanha() {
   const desenhar = async () => {
     await act(async () =>
       raiz.render(
-        <AdminPushView onNavigate={vi.fn()} targetUserId="cliente-ficticio" />,
+        <AdminPushView onNavigate={vi.fn()} targetUserId={CLIENTE_FICTICIO} />,
       ),
     );
   };

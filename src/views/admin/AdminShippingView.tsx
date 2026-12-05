@@ -83,6 +83,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -351,6 +352,15 @@ interface AdminShippingViewProps {
   painelInicial?: "local" | "nacional";
 }
 
+function avisarSalvamentoParcial(
+  partesSalvas: readonly string[],
+  pendencia: string,
+) {
+  toast.error(
+    `Salvamos ${partesSalvas.join(" e ")}, mas ${pendencia}. Toque em Tentar de novo.`,
+  );
+}
+
 function normalizarWhatsappDoCampoMototaxi(valor: string): string | null {
   const digitado = valor.trim();
   const digitos = soDigitos(digitado);
@@ -419,7 +429,33 @@ export const AdminShippingView = memo(function AdminShippingView({
   const [isSaving, setIsSaving] = useState(false);
   const salvandoRef = useRef(false);
   const sincronizacaoSuspensaRef = useRef(false);
+  const montadoRef = useRef(true);
+  const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [falhaAoSalvar, setFalhaAoSalvar] = useState(false);
+
+  useEffect(() => {
+    montadoRef.current = true;
+    return () => {
+      montadoRef.current = false;
+      if (scrollTimerRef.current !== null) {
+        clearTimeout(scrollTimerRef.current);
+        scrollTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const agendarScrollParaElemento = useCallback((id: string) => {
+    if (scrollTimerRef.current !== null) {
+      clearTimeout(scrollTimerRef.current);
+    }
+    scrollTimerRef.current = setTimeout(() => {
+      scrollTimerRef.current = null;
+      if (!montadoRef.current) return;
+      document
+        .getElementById(id)
+        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 0);
+  }, []);
   const [recusaDaFaixa, setRecusaDaFaixa] = useState<{ faixa: string } | null>(
     null,
   );
@@ -484,14 +520,8 @@ export const AdminShippingView = memo(function AdminShippingView({
   );
   const abrirTransportadoras = useCallback(() => {
     setPainelAberto((prev) => ({ ...prev, nacional: true }));
-    setTimeout(
-      () =>
-        document
-          .getElementById("painel-frete-nacional")
-          ?.scrollIntoView({ behavior: "smooth", block: "start" }),
-      0,
-    );
-  }, []);
+    agendarScrollParaElemento("painel-frete-nacional");
+  }, [agendarScrollParaElemento]);
 
   // ── Formulário LOCAL (herdado, intacto) ───────────────────────────────
   const [formData, setFormData] = useState<FormularioLocal>({
@@ -848,9 +878,15 @@ export const AdminShippingView = memo(function AdminShippingView({
   // Um sinal só sai para o pai (gate de navegação do App) — ele nunca soube
   // que existiam duas metades. O token não salvo das Transportadoras soma
   // aqui também (H5): sair da tela não descarta a chave digitada em silêncio.
+  const onSetDirtyRef = useRef(onSetDirty);
+  useLayoutEffect(() => {
+    onSetDirtyRef.current = onSetDirty;
+  });
+  const dirty = isFormDirty || transportadorasPendentes;
   useEffect(() => {
-    onSetDirty?.(isFormDirty || transportadorasPendentes);
-  }, [isFormDirty, transportadorasPendentes, onSetDirty]);
+    onSetDirtyRef.current?.(dirty);
+  }, [dirty]);
+  useEffect(() => () => onSetDirtyRef.current?.(false), []);
 
   // ── Estratégia nacional: escolher e validar (T4, herdado) ──────────────
   const escolherEstrategiaNacional = useCallback(
@@ -902,14 +938,8 @@ export const AdminShippingView = memo(function AdminShippingView({
   const abrirEIrParaEstrategiaNacional = useCallback(() => {
     setPainelAberto((prev) => ({ ...prev, estrategiasLocais: true }));
     setAbaGratis("nacional");
-    setTimeout(
-      () =>
-        document
-          .getElementById("painel-frete-gratis")
-          ?.scrollIntoView({ behavior: "smooth", block: "start" }),
-      0,
-    );
-  }, []);
+    agendarScrollParaElemento("painel-frete-gratis");
+  }, [agendarScrollParaElemento]);
 
   // ── Salvar — LOCAL e NACIONAL na MESMA ação (pedido do dono, 23/09) ───
   const handleSave = async () => {
@@ -1056,6 +1086,10 @@ export const AdminShippingView = memo(function AdminShippingView({
       (Number.isNaN(formData.localDeliveryFee) ||
         formData.localDeliveryFee < 0);
     const taxaGravada = Number(config?.localDeliveryFee ?? 10);
+    // Centavos inteiros e teto da coluna numeric(10,2): mesmo valor enviado e gravado.
+    const taxaAjustada = valorDeFreteEmCentavos(
+      Math.max(0, formData.localDeliveryFee),
+    );
     const regrasParaGravar: Partial<StoreConfig> = {
       ...(mexeu.gratis
         ? { freeShippingMin: valorDoPreset(formData.preset, acimaDeAjustado) }
@@ -1065,10 +1099,7 @@ export const AdminShippingView = memo(function AdminShippingView({
         : {}),
       ...(mexeu.taxa && !taxaDescartada
         ? {
-            // Centavos inteiros: "7.556" gravava fração de centavo.
-            localDeliveryFee: valorDeFreteEmCentavos(
-              Math.max(0, formData.localDeliveryFee),
-            ),
+            localDeliveryFee: taxaAjustada,
           }
         : {}),
       ...(mexeu.alcance ? { localCepRange: alcance } : {}),
@@ -1139,12 +1170,14 @@ export const AdminShippingView = memo(function AdminShippingView({
           const lido = await lerContatoMototaxi();
           atual = { whatsapp: lido?.whatsapp ?? "", nome: lido?.nome ?? "" };
         } catch {
+          if (!montadoRef.current) return;
           setFalhaAoSalvar(true);
           toast.error(
             "Não deu para conferir o contato do mototáxi. Tente de novo.",
           );
           return;
         }
+        if (!montadoRef.current) return;
         const mudouWhatsapp = atual.whatsapp !== baseMototaxi.whatsapp;
         const mudouNome = atual.nome !== baseMototaxi.nome;
         if (mudouWhatsapp || mudouNome) {
@@ -1166,6 +1199,7 @@ export const AdminShippingView = memo(function AdminShippingView({
           ...contatoMototaxi,
           whatsapp: whatsappMototaxi,
         });
+        if (!montadoRef.current) return;
         if (!salvouMototaxi) {
           setFalhaAoSalvar(true);
           toast.error("Não foi possível salvar o mototáxi. Tente de novo.");
@@ -1190,9 +1224,15 @@ export const AdminShippingView = memo(function AdminShippingView({
             },
             { silentSuccess: true },
           );
+      if (!montadoRef.current) return;
       if (!salvou) {
         haptic.error();
         setFalhaAoSalvar(true);
+        if (mototaxiSalvoNestaRodada)
+          avisarSalvamentoParcial(
+            ["o contato do mototáxi"],
+            "não deu para confirmar as regras de frete",
+          );
         return;
       }
 
@@ -1207,8 +1247,8 @@ export const AdminShippingView = memo(function AdminShippingView({
           ...(mexeu.cobertura
             ? { shippingCoverage: formData.shippingCoverage }
             : {}),
-          ...(mexeu.taxa
-            ? { localDeliveryFee: formData.localDeliveryFee }
+          ...(mexeu.taxa && !taxaDescartada
+            ? { localDeliveryFee: taxaAjustada }
             : {}),
           ...(mexeu.alcance ? { localCepRange: alcance } : {}),
           ...(mexeu.modo ? { modo: formData.modo } : {}),
@@ -1274,6 +1314,20 @@ export const AdminShippingView = memo(function AdminShippingView({
             : prev,
         );
       }
+      if (
+        gravaRegras &&
+        mexeu.taxa &&
+        !taxaDescartada &&
+        taxaAjustada !== formData.localDeliveryFee
+      ) {
+        // O valor arredondado/limitado é o que ficou gravado: o campo o acompanha,
+        // mas preserva edições feitas durante o await e não toca em negativo descartado.
+        setFormData((prev) =>
+          Object.is(prev.localDeliveryFee, formData.localDeliveryFee)
+            ? { ...prev, localDeliveryFee: taxaAjustada }
+            : prev,
+        );
+      }
       if (alcance !== alcanceAntes) {
         // O alcance foi regravado: o formulário o acompanha, senão ficaria
         // "diferente do salvo" para sempre — mas só se o campo ainda é o de
@@ -1284,19 +1338,25 @@ export const AdminShippingView = memo(function AdminShippingView({
             : prev,
         );
       }
-      if (acaoTransportadoras?.mudou && !(await acaoTransportadoras.salvar())) {
-        setFalhaAoSalvar(true);
-        const partesSalvas = [];
-        if (mototaxiSalvoNestaRodada)
-          partesSalvas.push("o contato do mototáxi");
-        if (gravaRegras) partesSalvas.push("as regras");
-        toast.error(
-          partesSalvas.length
-            ? `Salvamos ${partesSalvas.join(" e ")}, mas as transportadoras não. Toque em Tentar de novo.`
-            : "As transportadoras não foram salvas. Toque em Tentar de novo.",
-        );
-        return;
+      if (acaoTransportadoras?.mudou) {
+        const salvouTransportadoras = await acaoTransportadoras.salvar();
+        if (!montadoRef.current) return;
+        if (!salvouTransportadoras) {
+          setFalhaAoSalvar(true);
+          const partesSalvas = [];
+          if (mototaxiSalvoNestaRodada)
+            partesSalvas.push("o contato do mototáxi");
+          if (gravaRegras) partesSalvas.push("as regras");
+          if (partesSalvas.length)
+            avisarSalvamentoParcial(partesSalvas, "as transportadoras não");
+          else
+            toast.error(
+              "As transportadoras não foram salvas. Toque em Tentar de novo.",
+            );
+          return;
+        }
       }
+      if (!montadoRef.current) return;
       setFalhaAoSalvar(false);
       // A guarda acompanha o dirty check e os tokens pendentes pelo efeito.
       haptic.success();
@@ -1318,6 +1378,7 @@ export const AdminShippingView = memo(function AdminShippingView({
         toast.success("Contato do mototáxi salvo");
     } catch (err) {
       console.error("[AdminShippingView] Error saving configs:", err);
+      if (!montadoRef.current) return;
       haptic.error();
       setFalhaAoSalvar(true);
       // Cada gravação com prazo explica o que pode ter sido gravado.
@@ -1328,7 +1389,7 @@ export const AdminShippingView = memo(function AdminShippingView({
       );
     } finally {
       salvandoRef.current = false;
-      setIsSaving(false);
+      if (montadoRef.current) setIsSaving(false);
     }
   };
 
@@ -1349,6 +1410,23 @@ export const AdminShippingView = memo(function AdminShippingView({
     (soMototaxiPendente ||
       (!erroLocal && !erroNacional && !retiradaSemEndereco && !soRetiroSemCep));
 
+  // Por que o Salvar está cinza quando o erro mora em "Na sua região" — painel
+  // que fecha com erro dentro. A mesma ordem de `podeClicarSalvar`: o mototáxi
+  // sempre trava; retirada sem endereço e só-retirada sem CEP só travam quando
+  // há outra mudança junto (o mototáxi sozinho salva). Sem mudança pendente o
+  // botão já diz "Salvo" e o aviso "Antes de vender" cobre a falta.
+  const motivoSalvarTravado = !isFormDirty
+    ? null
+    : erroMototaxi
+      ? 'Falta corrigir o WhatsApp do mototáxi em "Na sua região" para salvar.'
+      : soMototaxiPendente
+        ? null
+        : retiradaSemEndereco
+          ? 'Falta o endereço da loja para a retirada. Cadastre em Minha loja ou mude a forma de entrega em "Na sua região" para salvar.'
+          : soRetiroSemCep
+            ? 'Falta o CEP da loja para vender só com retirada. Cadastre em Minha loja ou mude a forma de entrega em "Na sua região" para salvar.'
+            : null;
+
   // Map (não Record indexado por variável): indexação dinâmica dispara
   // `security/detect-object-injection` do eslint e o teto do lint reprova
   // warning novo — mesmo padrão de `PONTO_TOM` em primitivas-direcao-d.tsx.
@@ -1360,7 +1438,7 @@ export const AdminShippingView = memo(function AdminShippingView({
       "limpo",
       {
         estilo:
-          "border border-admin-border bg-transparent text-[hsl(var(--admin-text-soft))]",
+          "border border-solid border-admin-border bg-transparent text-[hsl(var(--admin-text-soft))]",
         rotulo: "Salvo",
         icone: <Check className="size-3.5" />,
       },
@@ -1488,6 +1566,11 @@ export const AdminShippingView = memo(function AdminShippingView({
               {minimoLocalReservado
                 ? erroLocal
                 : "Corrija o valor em Frete grátis para salvar."}
+            </p>
+          )}
+          {motivoSalvarTravado && (
+            <p className="mt-2 text-xs text-red-300 lg:col-span-2">
+              {motivoSalvarTravado}
             </p>
           )}
         </header>
@@ -1649,7 +1732,7 @@ export const AdminShippingView = memo(function AdminShippingView({
                 <button
                   type="button"
                   onClick={() => onNavigate("admin-about-store")}
-                  className="min-h-11 rounded-xl border border-admin-border bg-admin-raised px-3 text-[13px] font-bold"
+                  className="min-h-11 rounded-xl border border-solid border-admin-border bg-admin-raised px-3 text-[13px] font-bold"
                 >
                   {faltaCep ? "Cadastrar" : "Alterar"}
                 </button>
@@ -1992,7 +2075,7 @@ export const AdminShippingView = memo(function AdminShippingView({
                 <button
                   type="button"
                   onClick={() => onNavigate("admin-orders")}
-                  className="mt-2 min-h-11 rounded-xl border border-admin-border px-3 text-xs font-bold"
+                  className="mt-2 min-h-11 rounded-xl border border-solid border-admin-border px-3 text-xs font-bold"
                 >
                   Abrir Pedidos
                 </button>
@@ -2065,7 +2148,7 @@ function AvisoDaEntrega({
               key={botao}
               type="button"
               onClick={onClick}
-              className="mt-2 min-h-11 rounded-lg border border-amber-500/30 px-3 text-xs font-bold"
+              className="mt-2 min-h-11 rounded-lg border border-solid border-amber-500/30 px-3 text-xs font-bold"
             >
               {botao}
             </button>

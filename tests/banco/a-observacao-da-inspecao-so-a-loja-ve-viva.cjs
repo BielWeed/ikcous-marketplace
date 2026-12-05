@@ -37,6 +37,9 @@ const {
   detectarTransacaoExplicita,
   removerRuido,
 } = require("../../scripts/db-prove-rollback.cjs");
+const {
+  desfazerOrigemDaDevolucaoNaTransacao,
+} = require("./origem-da-devolucao-posterior.cjs");
 
 const ARQ = "20261404000000_a_observacao_da_inspecao_so_a_loja_ve.sql";
 const ORIGEM =
@@ -621,6 +624,8 @@ async function main() {
 
   await c.query("BEGIN");
   try {
+    // A 1675 acrescenta colunas que o pre-voo da 404 nao reconhece.
+    await desfazerOrigemDaDevolucaoNaTransacao(c);
     // Chegou com a migration (CI: a fila inteira ja foi aplicada)? Desfaz DENTRO da transacao: o ANTES e' o estado de antes dela.
     if (tinha === H_DEPOIS) await c.query(ROLLBACK);
     await semear(c);
@@ -1088,6 +1093,8 @@ async function main() {
   // ---- 9. ATOMICIDADE de verdade: conexao SEM BEGIN (o arquivo vai como UMA mensagem), COMMIT no clone -----------------
   const a = await novoCliente();
   try {
+    // O ROLLBACK da primeira parte restaurou a 1675 no clone.
+    await desfazerOrigemDaDevolucaoNaTransacao(a);
     if ((await estado(a)).fn.h === H_DEPOIS) await a.query(ROLLBACK); // clone da fila inteira: volta ao ANTES, COMMITADO
     const E0 = await estado(a);
     assert.equal(E0.fn.h, H_ANTES);

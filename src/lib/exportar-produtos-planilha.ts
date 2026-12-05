@@ -140,6 +140,14 @@ export async function exportarProdutosPlanilha(
   return formato;
 }
 
+function numeroFinito(valor: unknown): number | undefined {
+  return typeof valor === "number" && Number.isFinite(valor)
+    ? valor === 0
+      ? 0
+      : valor
+    : undefined;
+}
+
 export function produtosEmCsv(produtos: Product[], comCustos: boolean): string {
   const linhas = linhasDosProdutos(produtos, comCustos);
   const cabecalho = linhas[0];
@@ -148,13 +156,14 @@ export function produtosEmCsv(produtos: Product[], comCustos: boolean): string {
       linha
         .map((valor, i) => {
           if (typeof valor === "number") {
+            if (!Number.isFinite(valor)) return '""';
+            const normalizado = valor === 0 ? 0 : valor;
             const decimal =
               String(cabecalho.at(i)).includes("(R$)") ||
               cabecalho.at(i) === "Margem (%)";
-            return (decimal ? valor.toFixed(2) : String(valor)).replace(
-              ".",
-              ",",
-            );
+            return (
+              decimal ? normalizado.toFixed(2) : String(normalizado)
+            ).replace(".", ",");
           }
           return `"${valor.replace(/"/g, '""')}"`;
         })
@@ -216,40 +225,45 @@ export function linhasDosProdutos(
     cabecalho,
     ...produtos.flatMap((p) => {
       const grade = p.variants ?? [];
+      const estoqueBase = numeroFinito(p.stock);
       const mostrarBase =
-        grade.length === 0 || (p.stock > 0 && !grade.some((v) => v.active));
+        grade.length === 0 ||
+        ((estoqueBase ?? 0) > 0 && !grade.some((v) => v.active));
       const variantes = mostrarBase ? [undefined, ...grade] : grade;
       return variantes.map((v) => {
-        const preco = v?.priceOverride ?? p.price;
-        const custo = p.costPrice;
+        const preco = numeroFinito(v?.priceOverride ?? p.price);
+        const custo = numeroFinito(p.costPrice);
         const lucro =
-          custo == null ? "" : Math.round((preco - custo) * 100) / 100;
+          preco !== undefined && custo !== undefined
+            ? numeroFinito(Math.round((preco - custo) * 100) / 100)
+            : undefined;
         const margem =
-          typeof lucro === "number" && preco > 0
-            ? Math.round((lucro / preco) * 10000) / 100
-            : "";
+          lucro !== undefined && preco !== undefined && preco > 0
+            ? numeroFinito(Math.round((lucro / preco) * 10000) / 100)
+            : undefined;
+        const estoqueLinha = v ? numeroFinito(v.stockIncrement) : estoqueBase;
         return [
           p.sku ?? "",
           p.name,
           p.category,
           !p.isActive
             ? "Oculto da loja"
-            : p.stock > 0
+            : (estoqueBase ?? 0) > 0
               ? "Em Operação"
               : "Esgotado",
-          preco,
-          p.originalPrice ?? "",
-          ...(comCustos ? [custo ?? "", lucro, margem] : []),
-          v ? v.stockIncrement : p.stock,
+          preco ?? "",
+          numeroFinito(p.originalPrice) ?? "",
+          ...(comCustos ? [custo ?? "", lucro ?? "", margem ?? ""] : []),
+          estoqueLinha ?? "",
           v ? `${v.name}: ${v.value}` : "",
           v?.sku ?? "",
           v ? (v.active ? "Sim" : "Não") : "",
           p.codigoBarras ?? "",
           v?.codigoBarras ?? "",
-          p.weightKg ?? "",
-          p.widthCm ?? "",
-          p.heightCm ?? "",
-          p.lengthCm ?? "",
+          numeroFinito(p.weightKg) ?? "",
+          numeroFinito(p.widthCm) ?? "",
+          numeroFinito(p.heightCm) ?? "",
+          numeroFinito(p.lengthCm) ?? "",
           p.description,
           p.images
             .filter((url) => {
@@ -264,7 +278,7 @@ export function linhasDosProdutos(
           p.isBestseller ? "Sim" : "Não",
           p.freeShipping ? "Sim" : "Não",
           p.tags?.join(", ") ?? "",
-          p.estoqueMinimo ?? "",
+          numeroFinito(p.estoqueMinimo) ?? "",
           p.id,
           v?.id ?? "",
           formato === "csv" ? dataLocal(p.createdAt ?? "") : p.createdAt,

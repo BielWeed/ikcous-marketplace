@@ -152,13 +152,69 @@ describe("Sobre a Loja — Horário de atendimento", () => {
     expect(pegarCampo("store-business-hours").value).toBe("Seg-Sáb: 9h às 18h");
   });
 
-  it("grava o horário que a lojista digitar", async () => {
+  it.each([
+    "Seg a Sex, 25:00 às 26:00",
+    "9:60",
+    "25h",
+    "25:00",
+    "Aberto das 9h às 25h",
+    "10:75",
+    "24:30",
+    "24h30",
+    // Meia-noite passada por UM minuto ainda é hora impossível (caça de mutação 02/12).
+    "24:01",
+    "24h01",
+    "Aberto até 25h",
+    "Item 25h",
+    "Entrega em até 48h, abrimos das 9h às 25h",
+    "Seg a sex, 25h30 às 18h",
+    "9h60",
+  ])("não grava %s e aponta o campo", async (horario) => {
+    updateConfig.mockResolvedValue(true);
+    await abrirTela();
+    const campo = pegarCampo("store-business-hours");
+    await act(async () => digitar(campo, horario));
+    await act(async () => pegarBotaoSalvar().click());
+    expect(updateConfig).not.toHaveBeenCalled();
+    expect(campo.value).toBe(horario);
+    expect(campo.getAttribute("aria-invalid")).toBe("true");
+    expect(
+      document.getElementById(campo.getAttribute("aria-describedby") ?? "")
+        ?.textContent,
+    ).toMatch(/horário/i);
+  });
+
+  it("o aviso ensina a escrever meia-noite", async () => {
+    await abrirTela();
+    const campo = pegarCampo("store-business-hours");
+    await act(async () => digitar(campo, "Aberto das 9h às 25h"));
+    expect(
+      document.getElementById(campo.getAttribute("aria-describedby") ?? "")
+        ?.textContent,
+    ).toMatch(/meia-noite.*24h ou 00h/i);
+  });
+
+  it.each([
+    "Ter-Sáb: 8h às 17h",
+    "9h",
+    "18h30",
+    "Sob agendamento",
+    "Aberto 24h",
+    "Seg a Dom, 9h às 24h",
+    "Seg a Sex 18:00 às 24:00",
+    "Seg a Sex 18h00 às 24h00",
+    "Respondemos em até 24h",
+    "Entrega em até 48h",
+    "Entrega em 48h",
+    // Prazo escrito em MAIÚSCULAS (e com "ATÉ" acentuado) segue sendo prazo, não hora.
+    "ENTREGA EM ATÉ 48H",
+    "ENTREGA EM 48H",
+    "Respondemos EM ATÉ 48H, abrimos das 9h às 18h",
+  ])("grava o horário que a lojista digitar: %s", async (horario) => {
     updateConfig.mockResolvedValue(true);
     await abrirTela();
 
-    await act(async () =>
-      digitar(pegarCampo("store-business-hours"), "Ter-Sáb: 8h às 17h"),
-    );
+    await act(async () => digitar(pegarCampo("store-business-hours"), horario));
     await act(async () => {
       pegarBotaoSalvar().click();
     });
@@ -167,7 +223,7 @@ describe("Sobre a Loja — Horário de atendimento", () => {
     });
 
     expect(updateConfig).toHaveBeenCalledWith(
-      { businessHours: "Ter-Sáb: 8h às 17h" },
+      { businessHours: horario },
       { isCurrent: expect.any(Function), silent: true },
     );
     expect(toastSuccess).toHaveBeenCalled();

@@ -85,20 +85,31 @@ vi.mock("@/lib/supabase", () => ({
         throw new Error(`tabela inesperada no dublê: ${tabela}`);
       }
       return {
-        upsert: (obj: { user_id: string; product_id: string }) => {
-          chamadasUpsert.push({ ...obj });
-          const chave = `${obj.user_id}|${obj.product_id}`;
-          if (segurarProduto.has(obj.product_id)) {
+        upsert: (
+          entrada:
+            | { user_id: string; product_id: string }
+            | Array<{ user_id: string; product_id: string }>,
+        ) => {
+          const itens = Array.isArray(entrada) ? entrada : [entrada];
+          for (const obj of itens) chamadasUpsert.push({ ...obj });
+          const retido = itens.find((obj) =>
+            segurarProduto.has(obj.product_id),
+          );
+          if (retido) {
             return new Promise((resolve) => {
-              const atual = resolvedoresPendentes.get(obj.product_id) ?? [];
+              const atual = resolvedoresPendentes.get(retido.product_id) ?? [];
               atual.push(() => {
-                dbRows.add(chave);
+                for (const obj of itens) {
+                  dbRows.add(`${obj.user_id}|${obj.product_id}`);
+                }
                 resolve({ data: [{}], error: null });
               });
-              resolvedoresPendentes.set(obj.product_id, atual);
+              resolvedoresPendentes.set(retido.product_id, atual);
             });
           }
-          dbRows.add(chave);
+          for (const obj of itens) {
+            dbRows.add(`${obj.user_id}|${obj.product_id}`);
+          }
           return Promise.resolve({ data: [{}], error: null });
         },
         select: () => ({
@@ -114,8 +125,14 @@ vi.mock("@/lib/supabase", () => ({
           eq: (_col1: string, userId: string) => ({
             eq: (_col2: string, productId: string) => {
               chamadasDelete.push({ user_id: userId, product_id: productId });
-              dbRows.delete(`${userId}|${productId}`);
-              return Promise.resolve({ error: null });
+              return {
+                select: async () => ({
+                  data: dbRows.delete(`${userId}|${productId}`)
+                    ? [{ product_id: productId }]
+                    : [],
+                  error: null,
+                }),
+              };
             },
           }),
         }),

@@ -183,7 +183,7 @@ describe("EstornoCard — enviando trava as três ações financeiras", () => {
         // Só o "Tentar de novo" leva o id da linha falhada; o "Devolver" comum não repete linha nenhuma.
         expect(h.solicitarEstorno).toHaveBeenCalledExactlyOnceWith(
           repetindo === undefined
-            ? { amount: valor, motivo: "" }
+            ? { amount: valor, motivo: "", quantidadeVista: 2 }
             : { amount: valor, motivo: "", repetindo },
         );
         expect(h.registrarPorForaAposEspera).not.toHaveBeenCalled();

@@ -56,10 +56,13 @@ export function ordenarParaVitrine<
     variants?: readonly OpcaoParaDisponibilidade[] | null;
   },
 >(produtos: readonly T[]): T[] {
-  const disponivel = (p: T) => (produtoDisponivel(p) ? 1 : 0);
+  const disponibilidadePorProduto = new Map<T, number>();
+  for (const produto of produtos) {
+    disponibilidadePorProduto.set(produto, produtoDisponivel(produto) ? 1 : 0);
+  }
   return [...produtos].sort((a, b) => {
-    const aAvailable = disponivel(a);
-    const bAvailable = disponivel(b);
+    const aAvailable = disponibilidadePorProduto.get(a) ?? 0;
+    const bAvailable = disponibilidadePorProduto.get(b) ?? 0;
     if (aAvailable !== bAvailable) {
       return bAvailable - aAvailable;
     }

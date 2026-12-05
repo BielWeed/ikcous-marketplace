@@ -22,6 +22,13 @@
  *  RASTREIO   v2: so conta tentativa quando o trio confere, e sem o trio a resposta e a mesma; um codigo de outro
  *             pedido com o mesmo e-mail nao atrapalha o do cliente; o limite de 5 continua para quem tem o
  *             trio. v1: a mesma de antes, sem `restantes`.
+ *  TRIO       as travas do trio que o corpo vigente de generate_order_otp_v2 e get_orders_by_otp_v2 ja tinha
+ *             e nenhum teste fixava (5 provas; cada uma traz um CONTROLE que passa): FRAGMENTO (gerar e
+ *             rastreio) o final do id com 5 a 1 caractere recusa como pedido inexistente, sem codigo, sem vaga
+ *             e sem tentativa, e com 6 o mesmo trio entra; DOIS CANAIS (so em gerar) e-mail ou WhatsApp vazio,
+ *             so com espacos ou nulo recusa e nao gera codigo, mesmo com pedido sem aquele canal; TRIO
+ *             AMBIGUO (gerar e rastreio) dois pedidos com o mesmo e-mail, WhatsApp e final de id recusam em
+ *             vez de escolher um, e um fragmento maior desfaz.
  *  MIGRATION  reaplicar e' o mesmo estado; o pre-voo (e o do rollback) recusa corpo desconhecido; o
  *             rollback devolve os tres corpos de antes (md5) e, com eles, os defeitos voltam (CONTROLE);
  *             privilegios das pecas novas.
@@ -38,6 +45,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { Client } = require("pg");
 const { lerDatabaseUrlEfemera, falhar } = require("./efemero.cjs");
+const {
+  desfazerCotaDosComprovantesNaTransacao,
+} = require("./cota-dos-comprovantes-posterior.cjs");
 // A 20261341 e a 20261342 redefinem a v2 depois da 20261217: o pre-voo da 1217 so aceita o corpo DELA na v2, entao as
 // provas que reaplicam ou desfazem a 1217 desfazem antes as duas (rollbacks-manuais, byte a byte, na transacao).
 const {
@@ -95,6 +105,7 @@ const prova = (nome, corpo) => PROVAS.push({ nome, corpo });
 async function emTransacao(fn) {
   await C.query("BEGIN");
   try {
+    await desfazerCotaDosComprovantesNaTransacao(C);
     if (ROLLBACK_220) await C.query(ROLLBACK_220);
     return await fn();
   } finally {
@@ -466,18 +477,28 @@ prova(
 );
 
 prova(
-  "CODIGO: o 6o codigo do MESMO pedido no dia da' erro generico e nada e' gravado",
+  "CODIGO: o 6o envio do MESMO pedido no dia da' erro generico, mesmo reutilizando o codigo",
   () =>
     emTransacao(async () => {
       const email = "pedido.teto@teste.invalid";
       const fone = "11977770002";
-      const id = await pedido({ email, fone });
+      const userId = novoId();
+      await C.query("INSERT INTO auth.users (id, email) VALUES ($1, $2)", [
+        userId,
+        email,
+      ]);
+      const id = await pedido({ email, fone, userId });
       for (let i = 1; i <= 5; i++) {
         const g = (await gerar(email, fone, id)).r;
-        assert.equal(g.ok, true, `codigo ${i}: ${JSON.stringify(g)}`);
+        assert.equal(g.ok, true, `envio ${i} falhou`);
         await passarUmMinuto(id);
       }
       const antes = await totalDeContadores();
+      assert.equal(
+        await codigosDoPedido(id),
+        1,
+        "os cinco envios reutilizam o codigo",
+      );
       const t = await tentarGerar(email, fone, id);
       assert.ok(t.erro, `o 6o passou: ${JSON.stringify(t.linha)}`);
       assert.match(t.erro, TETO);
@@ -485,7 +506,11 @@ prova(
         !t.erro.includes(email) && !t.erro.includes(id),
         "a mensagem leva e-mail ou pedido",
       );
-      assert.equal(await codigosDoPedido(id), 5, "o 6o codigo nao foi gravado");
+      assert.equal(
+        await codigosDoPedido(id),
+        1,
+        "o 6o envio nao gravou outro codigo",
+      );
       assert.equal(
         await totalDeContadores(),
         antes,
@@ -495,26 +520,17 @@ prova(
 );
 
 prova(
-  "CODIGO: o 11o e-mail para o MESMO destinatario (escrito de jeitos diferentes) da' erro",
+  "CODIGO: reenvio respeita o teto do destinatario mesmo com outra grafia do e-mail",
   () =>
     emTransacao(async () => {
-      const jeitos = [
-        "A.B+x@GMAIL.com",
-        "ab@gmail.com",
-        "ab@googlemail.com",
-        "a.b@gmail.com",
-        "AB+loja@gmail.com",
-      ];
-      for (let i = 1; i <= 10; i++) {
-        const email = jeitos[i % jeitos.length];
-        const fone = `119666600${String(i).padStart(2, "0")}`;
-        const id = await pedido({ email: email.toLowerCase(), fone });
-        const g = (await gerar(email, fone, id)).r;
-        assert.equal(g.ok, true, `envio ${i}: ${JSON.stringify(g)}`);
-      }
-      const id11 = await pedido({ email: "ab@gmail.com", fone: "11966660011" });
-      const t = await tentarGerar("ab@gmail.com", "11966660011", id11);
-      assert.match(String(t.erro), TETO);
+      const id = await pedido({ email: "ab@gmail.com", fone: "11966660011" });
+      await gasto(`codigo:pedido:${id}`, 1);
+      await gasto(`destinatario:${await chave("A.B+x@googlemail.com")}`, 10);
+      const t = await tentarGerar("ab@gmail.com", "11966660011", id);
+      assert.match(
+        String(t.erro),
+        /teto de envio de codigo atingido \(destinatario\)/,
+      );
       // outro destinatario segue recebendo
       const outro = await pedido({
         email: "outra@teste.invalid",
@@ -641,14 +657,16 @@ prova(
   () =>
     emTransacao(async () => {
       const email = "alvo.comprovante@teste.invalid";
-      for (let i = 1; i <= 10; i++) {
+      const id11 = await pedido({ email, fone: "11922220011" });
+      assert.equal((await gerar(email, "11922220011", id11)).r.ok, true);
+      await passarUmMinuto(id11);
+      for (let i = 1; i <= 9; i++) {
         const id = await pedido({
           email,
           fone: `119222200${String(i).padStart(2, "0")}`,
         });
         assert.equal(await reivindicar(id), true, `pedido ${i}`);
       }
-      const id11 = await pedido({ email, fone: "11922220011" });
       assert.equal(await reivindicar(id11), false);
       assert.equal(await reservadoEm(id11), null);
       assert.match(
@@ -915,6 +933,364 @@ prova(
         await como("anon", SQL_V1, [email, errado(codigo)]);
       const v = (await como("anon", SQL_V1, [email, codigo])).r;
       assert.equal(v.ok, false);
+    }),
+);
+
+// ---------------------------------------------------------------------------
+// O TRIO: tamanho minimo do fragmento, os dois canais obrigatorios e o trio ambiguo
+//
+// Estas travas JA existiam no corpo vigente das duas funcoes (generate_order_otp_v2 e
+// get_orders_by_otp_v2; ultima redefinicao em 20261665000000, 20261680000000 e 20261681000000), mas a
+// caca de mutacao de 02/12/2026 apagou/afrouxou cada uma e nenhum teste de CI caiu. Cada caso abaixo
+// usa o pedido REAL de uma fixture inventada (ids e contatos controlados) e traz, junto da recusa, um
+// CONTROLE com o mesmo trio que passa: a recusa e do motivo medido, nao de outro.
+// ---------------------------------------------------------------------------
+
+const RECUSA_GERAR = { ok: false, motivo: "nao_confere" };
+const RECUSA_V2 = { ok: false, error: "Código inválido ou expirado." };
+
+/** Grava um codigo valido (15 min) direto na tabela, sem passar pela generate (que recusa o trio ambiguo). */
+const gravarCodigo = (orderId, email, fone, codigo) =>
+  C.query(
+    `INSERT INTO public.otp_verifications (email, whatsapp, otp_code, expires_at, order_id)
+     VALUES ($1, $2, $3, now() + interval '15 minutes', $4)`,
+    [email, fone, codigo, orderId],
+  );
+
+prova(
+  "FRAGMENTO (gerar): os 5 ultimos caracteres de um pedido REAL, com e-mail e WhatsApp certos, recusam como pedido que nao existe; com 6 o mesmo trio entra",
+  () =>
+    emTransacao(async () => {
+      const email = "curto.gerar@teste.invalid";
+      const fone = "11987650201";
+      const id = await pedido({
+        email,
+        fone,
+        id: "7e7e0000-0000-4000-8000-0000000c0de5",
+      });
+      const semPedido = (
+        await como("service_role", SQL_GERAR, [
+          "ninguem@teste.invalid",
+          fone,
+          "abcdef",
+        ])
+      ).r;
+      assert.deepEqual(semPedido, RECUSA_GERAR);
+      // De 5 a 1 caractere: todos sao final REAL do id deste pedido e o trio (e-mail + WhatsApp) e unico.
+      for (let n = 5; n >= 1; n--) {
+        const r = (
+          await como("service_role", SQL_GERAR, [email, fone, id.slice(-n)])
+        ).r;
+        assert.deepEqual(
+          r,
+          semPedido,
+          `fragmento de ${n} caractere(s) ('${id.slice(-n)}') nao recusou como pedido inexistente: ${JSON.stringify(r)}`,
+        );
+      }
+      assert.equal(
+        await codigosDoPedido(id),
+        0,
+        "gerou codigo com fragmento curto",
+      );
+      assert.equal(
+        await totalDeContadores(),
+        0,
+        "gastou vaga com fragmento curto",
+      );
+      const controle = (await gerar(email, fone, id)).r;
+      assert.equal(
+        controle.ok,
+        true,
+        `CONTROLE (6 caracteres): ${JSON.stringify(controle)}`,
+      );
+      assert.equal(await codigosDoPedido(id), 1);
+    }),
+);
+
+prova(
+  "FRAGMENTO (rastreio): os 5 ultimos caracteres de um pedido REAL, com o codigo certo, recusam como pedido que nao existe e nao contam tentativa; com 6 entra",
+  () =>
+    emTransacao(async () => {
+      const email = "curto.rastreio@teste.invalid";
+      const fone = "11987650202";
+      const id = await pedido({
+        email,
+        fone,
+        id: "7e7e0000-0000-4000-8000-0000000c0de6",
+      });
+      const g = (await gerar(email, fone, id)).r;
+      assert.equal(g.ok, true, JSON.stringify(g));
+      const semPedido = (
+        await como("anon", SQL_V2, [
+          "ninguem@teste.invalid",
+          fone,
+          "abcdef",
+          g.otp_code,
+        ])
+      ).r;
+      assert.deepEqual(semPedido, RECUSA_V2);
+      for (let n = 5; n >= 1; n--) {
+        const r = (
+          await como("anon", SQL_V2, [email, fone, id.slice(-n), g.otp_code])
+        ).r;
+        assert.deepEqual(
+          r,
+          semPedido,
+          `fragmento de ${n} caractere(s) ('${id.slice(-n)}') com o codigo CERTO nao recusou como pedido inexistente: ${JSON.stringify(r)}`,
+        );
+      }
+      assert.equal(
+        await tentativasDe(id),
+        0,
+        "contou tentativa com fragmento curto",
+      );
+      const controle = (
+        await como("anon", SQL_V2, [email, fone, fragmento(id), g.otp_code])
+      ).r;
+      assert.equal(
+        controle.ok,
+        true,
+        `CONTROLE (6 caracteres): ${JSON.stringify(controle)}`,
+      );
+      assert.equal(controle.orders[0].id, id);
+    }),
+);
+
+prova(
+  "DOIS CANAIS (gerar): e-mail ou WhatsApp vazio, so com espacos ou nulo recusa e nao gera codigo, mesmo havendo pedido sem aquele canal que casaria com o vazio",
+  () =>
+    emTransacao(async () => {
+      // Pedido que nunca recebeu o e-mail (customer_data sem a chave) e pedido que nunca recebeu o
+      // WhatsApp: sem a trava, o canal vazio do pedido "confere" com o canal vazio digitado.
+      const foneSemEmail = "11987650301";
+      const semEmail = await pedido({ email: undefined, fone: foneSemEmail });
+      const emailSemFone = "sem.fone@teste.invalid";
+      const semFone = await pedido({ email: emailSemFone, fone: null });
+      const casos = [
+        ["e-mail so com espacos", "   ", foneSemEmail, semEmail],
+        ["e-mail vazio", "", foneSemEmail, semEmail],
+        ["e-mail nulo", null, foneSemEmail, semEmail],
+        ["WhatsApp so com espacos", emailSemFone, "   ", semFone],
+        ["WhatsApp vazio", emailSemFone, "", semFone],
+        ["WhatsApp nulo", emailSemFone, null, semFone],
+        ["os dois so com espacos", "   ", "   ", semEmail],
+      ];
+      for (const [nome, e, f, orderId] of casos) {
+        const r = (
+          await como("service_role", SQL_GERAR, [e, f, fragmento(orderId)])
+        ).r;
+        assert.deepEqual(r, RECUSA_GERAR, `${nome}: ${JSON.stringify(r)}`);
+      }
+      assert.equal(
+        await codigosDoPedido(semEmail),
+        0,
+        "gerou codigo sem e-mail",
+      );
+      assert.equal(
+        await codigosDoPedido(semFone),
+        0,
+        "gerou codigo sem WhatsApp",
+      );
+      assert.equal(
+        await totalDeContadores(),
+        0,
+        "gastou vaga sem os dois canais",
+      );
+      // CONTROLE: com os dois canais preenchidos o fluxo segue (a recusa acima e dos canais, nao do ambiente).
+      const email = "dois.canais@teste.invalid";
+      const fone = "11987650302";
+      const completo = await pedido({ email, fone });
+      assert.equal((await gerar(email, fone, completo)).r.ok, true);
+    }),
+);
+
+prova(
+  "DOIS CANAIS (rastreio): e-mail ou WhatsApp vazio, so com espacos ou nulo recusa como codigo invalido, mesmo com o codigo certo, sem devolver pedido nem contar tentativa; completo, o mesmo pedido e o mesmo codigo entram",
+  () =>
+    emTransacao(async () => {
+      // Tres pedidos que o canal vazio digitado "confere": sem e-mail (customer_data sem a chave), sem
+      // WhatsApp (customer_phone nulo) e sem nenhum dos dois. Cada um tem um codigo VALIDO e nao usado,
+      // para que sem a trava a v2 devolvesse o pedido (codigo certo) ou contasse tentativa (codigo errado).
+      const foneSemEmail = "11987650501";
+      const semEmail = await pedido({ email: undefined, fone: foneSemEmail });
+      const emailSemFone = "sem.fone.rastreio@teste.invalid";
+      const semFone = await pedido({ email: emailSemFone, fone: null });
+      const semNada = await pedido({ email: undefined, fone: null });
+      await gravarCodigo(semEmail, "x1@teste.invalid", foneSemEmail, "111111");
+      await gravarCodigo(semFone, emailSemFone, "11987650502", "222222");
+      await gravarCodigo(semNada, "x3@teste.invalid", "11987650503", "333333");
+      const casos = [
+        ["e-mail so com espacos", "   ", foneSemEmail, semEmail, "111111"],
+        ["e-mail vazio", "", foneSemEmail, semEmail, "111111"],
+        ["e-mail nulo", null, foneSemEmail, semEmail, "111111"],
+        ["WhatsApp so com espacos", emailSemFone, "   ", semFone, "222222"],
+        ["WhatsApp vazio", emailSemFone, "", semFone, "222222"],
+        ["WhatsApp nulo", emailSemFone, null, semFone, "222222"],
+        ["os dois so com espacos", "   ", "   ", semNada, "333333"],
+        ["os dois vazios", "", "", semNada, "333333"],
+        ["os dois nulos", null, null, semNada, "333333"],
+      ];
+      for (const [nome, e, f, orderId, certo] of casos) {
+        for (const [qual, codigo] of [
+          ["codigo certo", certo],
+          ["codigo errado", errado(certo)],
+        ]) {
+          const r = (
+            await como("anon", SQL_V2, [e, f, fragmento(orderId), codigo])
+          ).r;
+          // deepEqual com a recusa seca: sem `orders` (nao entrou) e sem `restantes` (nao contou tentativa).
+          assert.deepEqual(
+            r,
+            RECUSA_V2,
+            `${nome}, ${qual}: ${JSON.stringify(r)}`,
+          );
+        }
+      }
+      for (const [nome, orderId] of [
+        ["sem e-mail", semEmail],
+        ["sem WhatsApp", semFone],
+        ["sem nenhum dos dois", semNada],
+      ]) {
+        assert.equal(
+          await tentativasDe(orderId),
+          0,
+          `contou tentativa: ${nome}`,
+        );
+      }
+      assert.equal(
+        (
+          await C.query(
+            `SELECT count(*)::int AS n FROM public.otp_verifications
+              WHERE order_id = ANY($1::uuid[]) AND verified IS DISTINCT FROM false`,
+            [[semEmail, semFone, semNada]],
+          )
+        ).rows[0].n,
+        0,
+        "consumiu um codigo com canal vazio",
+      );
+      // CONTROLE: o MESMO pedido e o MESMO codigo, agora com o canal que faltava preenchido, entram --
+      // a recusa acima e do canal vazio, nao do codigo, do fragmento ou do ambiente.
+      const emailNovo = "ja.tem.email.rastreio@teste.invalid";
+      await C.query(
+        `UPDATE public.marketplace_orders
+            SET customer_data = jsonb_build_object('email', $2::text, 'whatsapp', customer_phone)
+          WHERE id = $1`,
+        [semEmail, emailNovo],
+      );
+      const c1 = (
+        await como("anon", SQL_V2, [
+          emailNovo,
+          foneSemEmail,
+          fragmento(semEmail),
+          "111111",
+        ])
+      ).r;
+      assert.equal(c1.ok, true, `CONTROLE (e-mail): ${JSON.stringify(c1)}`);
+      assert.equal(c1.orders[0].id, semEmail);
+      await C.query(
+        "UPDATE public.marketplace_orders SET customer_phone = $2 WHERE id = $1",
+        [semFone, "11987650502"],
+      );
+      const c2 = (
+        await como("anon", SQL_V2, [
+          emailSemFone,
+          "11987650502",
+          fragmento(semFone),
+          "222222",
+        ])
+      ).r;
+      assert.equal(c2.ok, true, `CONTROLE (WhatsApp): ${JSON.stringify(c2)}`);
+      assert.equal(c2.orders[0].id, semFone);
+    }),
+);
+
+prova(
+  "TRIO AMBIGUO (gerar): dois pedidos com o mesmo e-mail, WhatsApp e final de codigo recusam sem escolher um nem gastar vaga; um fragmento maior desfaz",
+  () =>
+    emTransacao(async () => {
+      const email = "gemeos.gerar@teste.invalid";
+      const fone = "11987650401";
+      const a = await pedido({
+        email,
+        fone,
+        id: "7e7e0000-0000-4000-8000-000000abcdef",
+      });
+      const b = await pedido({
+        email,
+        fone,
+        id: "7e7e0000-0000-4000-8000-100000abcdef",
+      });
+      assert.equal(fragmento(a), fragmento(b));
+      for (const frag of ["abcdef", "ABCDEF", "0abcdef"]) {
+        const r = (await como("service_role", SQL_GERAR, [email, fone, frag]))
+          .r;
+        assert.deepEqual(
+          r,
+          RECUSA_GERAR,
+          `fragmento '${frag}': ${JSON.stringify(r)}`,
+        );
+      }
+      assert.equal(
+        await codigosDoPedido(a),
+        0,
+        "gerou codigo para o primeiro dos dois",
+      );
+      assert.equal(
+        await codigosDoPedido(b),
+        0,
+        "gerou codigo para o segundo dos dois",
+      );
+      assert.equal(
+        await totalDeContadores(),
+        0,
+        "gastou vaga com o trio ambiguo",
+      );
+      // CONTROLE: o final inteiro do id de um deles ('000000abcdef') nao casa com o outro ('100000abcdef').
+      const controle = (
+        await como("service_role", SQL_GERAR, [email, fone, a.slice(-12)])
+      ).r;
+      assert.equal(controle.ok, true, `CONTROLE: ${JSON.stringify(controle)}`);
+      assert.equal(await codigosDoPedido(a), 1);
+      assert.equal(await codigosDoPedido(b), 0);
+    }),
+);
+
+prova(
+  "TRIO AMBIGUO (rastreio): dois pedidos com o mesmo e-mail, WhatsApp e final de codigo recusam mesmo com o codigo certo de qualquer um e nao contam tentativa; um fragmento maior desfaz",
+  () =>
+    emTransacao(async () => {
+      const email = "gemeos.rastreio@teste.invalid";
+      const fone = "11987650402";
+      const a = await pedido({
+        email,
+        fone,
+        id: "7e7e0000-0000-4000-8000-000000abcde1",
+      });
+      const b = await pedido({
+        email,
+        fone,
+        id: "7e7e0000-0000-4000-8000-100000abcde1",
+      });
+      assert.equal(fragmento(a), fragmento(b));
+      await gravarCodigo(a, email, fone, "111111");
+      await gravarCodigo(b, email, fone, "222222");
+      for (const codigo of ["111111", "222222"]) {
+        const r = (
+          await como("anon", SQL_V2, [email, fone, fragmento(a), codigo])
+        ).r;
+        assert.deepEqual(
+          r,
+          RECUSA_V2,
+          `codigo ${codigo}: ${JSON.stringify(r)}`,
+        );
+      }
+      assert.equal(await tentativasDe(a), 0);
+      assert.equal(await tentativasDe(b), 0);
+      const controle = (
+        await como("anon", SQL_V2, [email, fone, a.slice(-12), "111111"])
+      ).r;
+      assert.equal(controle.ok, true, `CONTROLE: ${JSON.stringify(controle)}`);
+      assert.equal(controle.orders[0].id, a);
     }),
 );
 

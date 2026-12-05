@@ -167,10 +167,14 @@ describe("ProductQA — resposta da loja no teto", () => {
       botaoEnviarResposta().click();
     });
 
-    expect(addAnswer).toHaveBeenCalledExactlyOnceWith({
-      questionId: "q1",
-      answer: "Temos em azul, sim.",
-    });
+    expect(addAnswer).toHaveBeenCalledExactlyOnceWith(
+      {
+        questionId: "q1",
+        answer: "Temos em azul, sim.",
+        versaoVista: null,
+      },
+      { onConflict: expect.any(Function) },
+    );
     expect(getQuestionsByProduct).toHaveBeenCalledExactlyOnceWith("prod-1");
     expect(document.getElementById("qa-reply-q1")).toBeNull();
   });
@@ -294,7 +298,7 @@ describe("ProductQA — caixa de resposta: cancelar, resposta lenta e sair da te
 });
 
 describe("ProductQA — falha ao carregar", () => {
-  it("erro com a lista VAZIA mostra o aviso; erro com perguntas já na tela mantém a lista", async () => {
+  it("mostra o aviso de erro com a lista vazia ou parcial, sem esconder as perguntas", async () => {
     estado.error = "rede caiu";
     estado.questions = [];
     await montar();
@@ -304,7 +308,13 @@ describe("ProductQA — falha ao carregar", () => {
 
     estado.questions = [pergunta("q1", { question: "Serve no tamanho M?" })];
     await montar();
-    expect(hospedeiro.querySelector('[role="alert"]')).toBeNull();
+    const avisoParcial = hospedeiro.querySelector('[role="alert"]');
+    expect(avisoParcial?.textContent).toContain(
+      "Não conseguimos carregar as outras perguntas",
+    );
+    expect(avisoParcial?.querySelector("button")?.textContent).toContain(
+      "Tentar de novo",
+    );
     expect(hospedeiro.textContent).toContain("Serve no tamanho M?");
   });
 });

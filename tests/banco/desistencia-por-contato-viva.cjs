@@ -17,7 +17,7 @@ const MARCAR = "SELECT public.admin_desistencia_marcar($1) AS r";
 const PEDIDO = "63400000-0000-4000-8000-000000a1b2c3";
 const EMAIL = "visita-634@exemplo.test";
 const WPP = "11900000634";
-const migration = "20261666000000_a_cliente_sem_conta_pede_desistencia.sql";
+const migration = "20261711000000_a_cliente_sem_conta_pede_desistencia.sql";
 const pastaSql = resolve(__dirname, "../../supabase/migrations");
 const pastaFichas = resolve(__dirname, "../../scripts/publicacao/consultas");
 

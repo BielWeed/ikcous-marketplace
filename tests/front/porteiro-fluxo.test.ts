@@ -1203,4 +1203,47 @@ describe("atenderPorteiro — caderneta CONFIGURADA: miss e chave anômala fecha
     const html = await resp.text();
     expect(html).toContain("Loja Principal");
   });
+
+  it("lerConfiguracaoPublicaComSinal: publishable envia so apikey (sem Authorization); anon-jwt envia apikey e Bearer", async () => {
+    const anonJwt = `eyJhbGciOiJIUzI1NiJ9.${Buffer.from(
+      JSON.stringify({ role: "anon" }),
+    ).toString("base64url")}.assinatura`;
+    const capturarHeadersConfig = async (ambiente: AmbientePorteiro) => {
+      const capturados: Headers[] = [];
+      const espiao: typeof fetch = (async (input, init) => {
+        const url = new URL(
+          input instanceof Request ? input.url : String(input),
+        );
+        if (
+          url.pathname === "/rest/v1/v_store_config" &&
+          url.searchParams.get("select") === SELECT_CONFIGURACAO_PUBLICA
+        ) {
+          capturados.push(new Headers(init?.headers));
+        }
+        return fetchImpl(input, init);
+      }) as typeof fetch;
+      const resp = await atenderPorteiro(
+        pedido("a.exemplo"),
+        ambiente,
+        deps(espiao),
+      );
+      expect(resp.status).toBe(200);
+      expect(capturados).toHaveLength(1);
+      return capturados[0];
+    };
+
+    const headersPublishable = await capturarHeadersConfig({
+      VITE_SUPABASE_URL: origem,
+      VITE_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_a",
+    });
+    expect(headersPublishable.get("apikey")).toBe("sb_publishable_a");
+    expect(headersPublishable.get("authorization")).toBeNull();
+
+    const headersAnonJwt = await capturarHeadersConfig({
+      VITE_SUPABASE_URL: origem,
+      VITE_SUPABASE_ANON_KEY: anonJwt,
+    });
+    expect(headersAnonJwt.get("apikey")).toBe(anonJwt);
+    expect(headersAnonJwt.get("authorization")).toBe(`Bearer ${anonJwt}`);
+  });
 });

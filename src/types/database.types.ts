@@ -713,6 +713,61 @@ export type Database = {
           },
         ];
       };
+      devolucao_itens_entregues: {
+        Row: {
+          custo_unitario: number | null;
+          devolucao_id: string;
+          entregue_em: string;
+          id: string;
+          preco_unitario: number | null;
+          product_id: string;
+          quantidade: number;
+          variant_id: string | null;
+        };
+        Insert: {
+          custo_unitario?: number | null;
+          devolucao_id: string;
+          entregue_em?: string;
+          id?: string;
+          preco_unitario?: number | null;
+          product_id: string;
+          quantidade: number;
+          variant_id?: string | null;
+        };
+        Update: {
+          custo_unitario?: number | null;
+          devolucao_id?: string;
+          entregue_em?: string;
+          id?: string;
+          preco_unitario?: number | null;
+          product_id?: string;
+          quantidade?: number;
+          variant_id?: string | null;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "devolucao_itens_entregues_devolucao_id_fkey";
+            columns: ["devolucao_id"];
+            isOneToOne: false;
+            referencedRelation: "devolucoes";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      devolucao_conferencia_mp: {
+        Row: { aviso: string; devolucao_id: string };
+        Insert: { aviso: string; devolucao_id: string };
+        Update: { aviso?: string; devolucao_id?: string };
+        Relationships: [
+          {
+            foreignKeyName: "devolucao_conferencia_mp_devolucao_id_fkey";
+            columns: ["devolucao_id"];
+            isOneToOne: true;
+            referencedRelation: "devolucoes";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
       devolucoes: {
         Row: {
           aprovada_em: string | null;
@@ -734,6 +789,7 @@ export type Database = {
           motivo: string;
           observacao_inspecao: string | null;
           order_id: string;
+          origem_saida: string | null;
           politica: Json;
           postada_em: string | null;
           prazo_ate: string;
@@ -743,6 +799,7 @@ export type Database = {
           refund_id: string | null;
           resolucao_desejada: string;
           resolucao_final: string | null;
+          saida_registrada_em: string | null;
           status: string;
           tipo: string;
           updated_at: string;
@@ -770,6 +827,7 @@ export type Database = {
           modalidade: string;
           motivo: string;
           observacao_inspecao?: string | null;
+          origem_saida?: string | null;
           order_id: string;
           politica: Json;
           postada_em?: string | null;
@@ -780,6 +838,7 @@ export type Database = {
           refund_id?: string | null;
           resolucao_desejada: string;
           resolucao_final?: string | null;
+          saida_registrada_em?: string | null;
           status?: string;
           tipo: string;
           updated_at?: string;
@@ -807,6 +866,7 @@ export type Database = {
           modalidade?: string;
           motivo?: string;
           observacao_inspecao?: string | null;
+          origem_saida?: string | null;
           order_id?: string;
           politica?: Json;
           postada_em?: string | null;
@@ -817,6 +877,7 @@ export type Database = {
           refund_id?: string | null;
           resolucao_desejada?: string;
           resolucao_final?: string | null;
+          saida_registrada_em?: string | null;
           status?: string;
           tipo?: string;
           updated_at?: string;
@@ -1463,6 +1524,8 @@ export type Database = {
           customer_name: string;
           customer_phone: string | null;
           discount: number | null;
+          // Retratos do pedido guardados antes da 1675 não trazem esta coluna.
+          estorno_manual_origem_saida?: string | null;
           estorno_manual_registrado_em: string | null;
           expires_at: string | null;
           gateway_payment_id: string | null;
@@ -1507,6 +1570,7 @@ export type Database = {
           customer_name: string;
           customer_phone?: string | null;
           discount?: number | null;
+          estorno_manual_origem_saida?: string | null;
           estorno_manual_registrado_em?: string | null;
           expires_at?: string | null;
           gateway_payment_id?: string | null;
@@ -1551,6 +1615,7 @@ export type Database = {
           customer_name?: string;
           customer_phone?: string | null;
           discount?: number | null;
+          estorno_manual_origem_saida?: string | null;
           estorno_manual_registrado_em?: string | null;
           expires_at?: string | null;
           gateway_payment_id?: string | null;
@@ -1898,6 +1963,42 @@ export type Database = {
             referencedColumns: ["id"];
           },
         ];
+      };
+      pagamentos_sem_registro: {
+        Row: {
+          mp_id: string;
+          origem: string;
+          pedido_id: string | null;
+          primeira_vez_em: string;
+          resolvida_em: string | null;
+          tipo: string;
+          ultima_vez_em: string;
+          valor: number | null;
+          vezes: number;
+        };
+        Insert: {
+          mp_id: string;
+          origem: string;
+          pedido_id?: string | null;
+          primeira_vez_em: string;
+          resolvida_em?: string | null;
+          tipo: string;
+          ultima_vez_em: string;
+          valor?: number | null;
+          vezes: number;
+        };
+        Update: {
+          mp_id?: string;
+          origem?: string;
+          pedido_id?: string | null;
+          primeira_vez_em?: string;
+          resolvida_em?: string | null;
+          tipo?: string;
+          ultima_vez_em?: string;
+          valor?: number | null;
+          vezes?: number;
+        };
+        Relationships: [];
       };
       pedidos_de_privacidade: {
         Row: {
@@ -3338,6 +3439,10 @@ export type Database = {
         Args: { p_whatsapp: string | null; p_nome: string | null };
         Returns: Json;
       };
+      answer_question_if_current: {
+        Args: { p_answer: string; p_question_id: string; p_versao_vista: Json };
+        Returns: boolean;
+      };
       answer_question_atomic:
         | {
             Args: { p_answer: string; p_question_id: string };
@@ -3362,9 +3467,22 @@ export type Database = {
       };
       admin_devolucao_concluir: {
         Args: {
+          p_entregues?: Json;
           p_id: string;
           p_itens: Json;
           p_observacao?: string | null;
+          p_resolucao: string;
+          p_valor_reembolso?: number | null;
+        };
+        Returns: Json;
+      };
+      admin_devolucao_concluir_com_origem: {
+        Args: {
+          p_entregues?: Json;
+          p_id: string;
+          p_itens: Json;
+          p_observacao?: string | null;
+          p_origem_saida?: string | null;
           p_resolucao: string;
           p_valor_reembolso?: number | null;
         };
@@ -3392,6 +3510,14 @@ export type Database = {
           p_confirmacao: string;
           p_devolucao_id: string;
           p_refund_esperado: string;
+        };
+        Returns: Json;
+      };
+      admin_devolucao_reembolso_por_fora_com_origem: {
+        Args: {
+          p_devolucao_id: string;
+          p_refund_esperado: string;
+          p_origem_saida?: string | null;
         };
         Returns: Json;
       };
@@ -4069,6 +4195,7 @@ export type Database = {
         Args: { p_banner_id: string; p_direcao: string; p_position: string };
         Returns: string;
       };
+      nivel_do_banco: { Args: never; Returns: number };
       nome_publico_de: { Args: { p_nome: string }; Returns: string };
       normalize_banners_atomic: {
         Args: {
@@ -4092,6 +4219,16 @@ export type Database = {
           gateway_payment_id: string;
           order_id: string;
         }[];
+      };
+      anotar_pagamento_sem_registro: {
+        Args: {
+          p_mp_id: string;
+          p_origem: string;
+          p_pedido_id: string | null;
+          p_tipo: string;
+          p_valor: number | null;
+        };
+        Returns: string;
       };
       painel_inicio: {
         Args: never;
@@ -4227,6 +4364,10 @@ export type Database = {
         };
         Returns: Json;
       };
+      registrar_estorno_manual_com_origem: {
+        Args: { p_order_id: string; p_origem_saida?: string | null };
+        Returns: Json;
+      };
       registrar_pagamento_recebido: {
         Args: { p_order_id: string; p_recebido: boolean };
         Returns: Json;
@@ -4338,6 +4479,16 @@ export type Database = {
           p_chave: string;
           p_motivo: string;
           p_order_id: string;
+        };
+        Returns: Json;
+      };
+      solicitar_estorno_com_estado_visto: {
+        Args: {
+          p_amount: number;
+          p_chave: string;
+          p_motivo: string;
+          p_order_id: string;
+          p_quantidade_vista: number;
         };
         Returns: Json;
       };

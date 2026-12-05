@@ -1,5 +1,6 @@
 import { opcaoMaisBarata } from "@/lib/auto-selecao-de-frete";
 import { modoDeEconomiaDoFrete } from "@/lib/economia-do-frete";
+import { chaveDaLinha } from "@/lib/escolhas-do-item";
 import { soDigitos } from "@/lib/reconciliacao-de-cep";
 import { supabase } from "@/lib/supabase";
 import type { CartItem, ShippingOption } from "@/types";
@@ -36,7 +37,7 @@ function assinaturaDoCarrinhoParaExibicao(cart: readonly CartItem[]): string {
   return [...cart]
     .map(
       (item) =>
-        `${item.product?.id ?? ""}:${item.variantId ?? ""}:${item.quantity ?? 1}`,
+        `${item.product?.id ?? ""}:${chaveDaLinha(item)}:${item.quantity ?? 1}`,
     )
     .sort()
     .join(",");

@@ -86,12 +86,14 @@ const base: Order = {
   cancelledAfterShipping: false,
 };
 
+// LOTE-758: a ficha escreve a data no formato curto do desenho ("9 nov
+// 2026 · 23:30"); o recibo continua "09/11/2026". O dia de Brasília é o mesmo.
 it.each([
-  ["2026-11-10T02:30:00Z", "09/11/2026", "23:30"],
-  ["2026-11-10T03:30:00Z", "10/11/2026", "00:30"],
+  ["2026-11-10T02:30:00Z", "9 nov 2026", "09/11/2026", "23:30"],
+  ["2026-11-10T03:30:00Z", "10 nov 2026", "10/11/2026", "00:30"],
 ])(
   "ficha e recibo usam o calendário de Brasília para %s",
-  async (instante, dia, hora) => {
+  async (instante, diaNaFicha, dia, hora) => {
     const pedido = { ...base, createdAt: instante, updatedAt: instante };
     const { OrderDetail } = await import(
       "@/components/admin/orders/OrderDetail"
@@ -99,8 +101,7 @@ it.each([
     await act(async () =>
       raiz.render(<OrderDetail order={pedido} onStatusChange={vi.fn()} />),
     );
-    expect(hospedeiro.textContent).toContain(dia);
-    expect(hospedeiro.textContent).toContain(hora);
+    expect(hospedeiro.textContent).toContain(`${diaNaFicha} · ${hora}`);
     await act(async () => raiz.render(<OrderReceipt order={pedido} />));
     expect(document.body.textContent).toContain(dia);
     expect(document.body.textContent).toContain(hora);

@@ -29,6 +29,7 @@
 --                vencida: o mesmo corpo com o estorno fora de contas_vencidas; lote 119): a linha aceita os QUATRO (quem distingue e a 119a).
 --                Ele tambem pode estar no corpo da sucessora da 3993, a 20261402000000 (o Inicio mostra o dinheiro a devolver e a margem do
 --                Financeiro: o mesmo corpo com as chaves dinheiro_a_devolver e mes.receita_liquida; lote 142): a linha aceita os CINCO.
+--                E no da sucessora da 1402, a 20261688000000 (o Inicio desconta o que pode ja ter saido: so o dinheiro a devolver muda): os SEIS.
 --   * marcador -- 'sim' se o corpo traz o corte na mesma hora (`::time <= v_hora`, que so existe nos
 --                corpos novos): leitura humana do mesmo fato do md5. No crm_visao, tambem a CTE `turma`
 --                (a turma de vendas da taxa de devolucao).
@@ -77,7 +78,7 @@ WITH alvo(chave, assinatura) AS (
   UNION ALL
   SELECT 'crm_visao: corpo e o da 20261227000000, com a taxa da turma e o corte na mesma hora (md5)',
          'c33073503fccc6caa5f1085265501eae',
-         COALESCE((SELECT CASE WHEN f.m = '0dfda3ea5129c6f8aabfcf0052fd2936' THEN 'c33073503fccc6caa5f1085265501eae' ELSE f.m END
+         COALESCE((SELECT CASE WHEN f.m IN ('0dfda3ea5129c6f8aabfcf0052fd2936', '03f22ccab2125d9618948f3a7b0dff51') THEN 'c33073503fccc6caa5f1085265501eae' ELSE f.m END
                      FROM fn f WHERE f.chave = 'crm'), 'AUSENTE')
   UNION ALL
   SELECT 'crm_visao: o corpo traz a turma de vendas e o corte na mesma hora',
@@ -94,7 +95,7 @@ WITH alvo(chave, assinatura) AS (
   UNION ALL
   SELECT 'painel_inicio: corpo e o da 20261228000000, com a semana passada cortada na mesma hora (md5)',
          'ad5620273997ba9266f240f272bf399b',
-         COALESCE((SELECT CASE WHEN f.m IN ('b4aa318b777824bd49aab4175d9133f8', '01d29aedf98b7f95851c1a1001b5c7ca', '8d58e15e7410afe0d254f37f38251df4', 'b4c3665bd806ae8fe8960e5f6d9dde29') THEN 'ad5620273997ba9266f240f272bf399b' ELSE f.m END
+         COALESCE((SELECT CASE WHEN f.m IN ('b4aa318b777824bd49aab4175d9133f8', '01d29aedf98b7f95851c1a1001b5c7ca', '8d58e15e7410afe0d254f37f38251df4', 'b4c3665bd806ae8fe8960e5f6d9dde29', 'e48683f152d1e166a0bc34e258131e04') THEN 'ad5620273997ba9266f240f272bf399b' ELSE f.m END
                      FROM fn f WHERE f.chave = 'painel'), 'AUSENTE')
   UNION ALL
   SELECT 'painel_inicio: o corpo traz o corte na mesma hora',

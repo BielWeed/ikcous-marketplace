@@ -28,6 +28,9 @@ const servidor = vi.hoisted(() => ({
   }[],
   segurar: new Map<string, Promise<void>>(),
   falhar: new Set<string>(),
+  // A linha de `produtos` que a leitura devolve (a fila a relê quando a
+  // versao-base ja nao e a do servidor); sem entrada = nao ha o que ler.
+  linhas: new Map<string, Record<string, unknown>>(),
   contador: 0,
 }));
 
@@ -66,6 +69,27 @@ vi.mock("@/lib/supabase", () => ({
       }),
     },
     from: () => ({
+      select: () => {
+        const filtros = new Map<string, unknown>();
+        const consulta = {
+          eq: (coluna: string, valor: unknown) => {
+            filtros.set(coluna, valor);
+            return consulta;
+          },
+          is: () => consulta,
+          maybeSingle: async () => {
+            const id = String(filtros.get("id"));
+            const linha = servidor.linhas.get(id);
+            return {
+              data: linha
+                ? { ...linha, ultima_atualizacao: servidor.versoes.get(id) }
+                : null,
+              error: null,
+            };
+          },
+        };
+        return consulta;
+      },
       update: (payload: Record<string, unknown>) => {
         const filtros = new Map<string, unknown>();
         const consulta = {
@@ -186,6 +210,7 @@ describe("fila offline de produtos — reedicao durante o envio do mesmo produto
     servidor.gravacoes = [];
     servidor.segurar = new Map();
     servidor.falhar = new Set();
+    servidor.linhas = new Map();
     servidor.contador = 0;
     produtosDaTela = [produto("p1", "Caneca"), produto("p2", "Bule")];
     root = createRoot(document.createElement("div"));
@@ -325,9 +350,17 @@ describe("fila offline de produtos — reedicao durante o envio do mesmo produto
     expect(item.baseUpdatedAt).not.toBe(sobra);
   });
 
-  it("(4) outro aparelho editou: a primeira conflita, nada avanca e o conflito segue como antes", async () => {
+  it("(4) outro aparelho mudou o MESMO campo: a primeira conflita, nada avanca e o conflito segue como antes", async () => {
     await editarSemInternet("p1", { price: 35 });
     servidor.versoes.set("p1", "2026-11-01T09:00:00+00:00");
+    // O outro aparelho pos o preco em R$ 31 (a edicao parte de R$ 30).
+    servidor.linhas.set("p1", {
+      id: "p1",
+      nome: "Caneca",
+      preco_venda: 31,
+      estoque: 8,
+      categoria: "Casa",
+    });
     const liberar = segurarEnvioDe("p1");
     const passada = _syncOfflineUpdatesParaTeste("lojista-1");
     await vi.waitFor(() => expect(servidor.tentativas).toHaveLength(1));
@@ -336,9 +369,11 @@ describe("fila offline de produtos — reedicao durante o envio do mesmo produto
     liberar();
     expect(await passada).toBe(false);
 
-    const aviso =
-      "O produto Caneca foi alterado em outro lugar; sua edição offline não foi aplicada.";
-    expect(toast.warning).toHaveBeenCalledWith(aviso);
+    const avisoFixo = [
+      expect.stringContaining("NÃO foi aplicada"),
+      expect.objectContaining({ duration: Number.POSITIVE_INFINITY }),
+    ];
+    expect(toast.warning).toHaveBeenCalledWith(...avisoFixo);
     expect(servidor.gravacoes).toEqual([]);
     // B segue com a base que tinha (V0): quem decide e o conflito de verdade.
     expect(lerFila()).toEqual([
@@ -347,7 +382,10 @@ describe("fila offline de produtos — reedicao durante o envio do mesmo produto
     expect(await _syncOfflineUpdatesParaTeste("lojista-1")).toBe(false);
     expect(servidor.gravacoes).toEqual([]);
     expect(toast.warning).toHaveBeenCalledTimes(2);
-    expect(localStorage.getItem(CHAVE)).toBeNull();
+    // O conflito de verdade NAO apaga a digitacao: segue na fila, marcado.
+    expect(lerFila()).toEqual([
+      expect.objectContaining({ id: "p1", conflito: expect.anything() }),
+    ]);
   });
 
   it("(5) item legado sem base continua sem base, mesmo reeditado durante o envio de outro", async () => {

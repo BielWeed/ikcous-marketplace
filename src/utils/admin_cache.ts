@@ -1,11 +1,16 @@
 import { cupomDoBanco } from "@/lib/cupom-do-banco";
+import { lerCuponsEmPaginas } from "@/lib/ler-cupons-em-paginas";
 import { supabase } from "@/lib/supabase";
+import {
+  avancarGeracaoDosCachesDeAdmin,
+  lerGeracaoDosCachesDeAdmin,
+} from "./admin-cache-generation";
+import {
+  CHAVE_INICIAL_DE_CLIENTES,
+  CONSULTA_INICIAL_DE_CLIENTES,
+} from "./admin-customers-query";
 
-let geracaoDosCachesDeAdmin = 0;
-
-export function lerGeracaoDosCachesDeAdmin() {
-  return geracaoDosCachesDeAdmin;
-}
+export { lerGeracaoDosCachesDeAdmin } from "./admin-cache-generation";
 
 export interface Customer {
   id: string;
@@ -22,6 +27,7 @@ export interface Customer {
 }
 
 export let cachedCustomersData: {
+  chave: string;
   customers: Customer[];
   total: number;
   stats: {
@@ -37,23 +43,18 @@ export function setCachedCustomersData(data: typeof cachedCustomersData) {
 }
 
 export async function prefetchCustomersData() {
-  if (cachedCustomersData && cachedCustomersData.customers.length > 0) {
+  if (cachedCustomersData?.chave === CHAVE_INICIAL_DE_CLIENTES) {
     return;
   }
-  const geracao = geracaoDosCachesDeAdmin;
+  const geracao = lerGeracaoDosCachesDeAdmin();
   try {
     const { data, error } = await (supabase.rpc as any)(
       "get_admin_customers_paged",
-      {
-        p_search: "",
-        p_sort_field: "total_spent",
-        p_sort_direction: "desc",
-        p_page: 0,
-        p_page_size: 10,
-      },
+      CONSULTA_INICIAL_DE_CLIENTES,
     );
-    if (!error && data && geracao === geracaoDosCachesDeAdmin) {
+    if (!error && data && geracao === lerGeracaoDosCachesDeAdmin()) {
       cachedCustomersData = {
+        chave: CHAVE_INICIAL_DE_CLIENTES,
         customers: data.data || [],
         total: data.total_count || 0,
         stats: data.stats,
@@ -68,6 +69,10 @@ export async function prefetchCustomersData() {
 export let cachedCouponsData: any[] | null = null;
 export let cachedReviewsData: any[] | null = null;
 export let cachedQuestionsData: any[] | null = null;
+let prefetchCuponsEmVoo: {
+  geracao: number;
+  promessa: Promise<void>;
+} | null = null;
 
 export function setCachedCouponsData(data: any[] | null) {
   cachedCouponsData = data;
@@ -92,8 +97,9 @@ export function setCachedQuestionsData(data: any[] | null) {
 // fallback de erro do `logout`) e também quando o `onAuthStateChange` detecta
 // troca de uid sem SIGNED_OUT explícito entre as duas sessões.
 export function limparCachesDeAdmin() {
-  // Prefetch iniciado na sessão anterior não pode repopular o cache limpo.
-  geracaoDosCachesDeAdmin++;
+  // Consultas iniciadas na sessão anterior não podem repopular o cache limpo.
+  avancarGeracaoDosCachesDeAdmin();
+  prefetchCuponsEmVoo = null;
   cachedCustomersData = null;
   cachedCouponsData = null;
   cachedReviewsData = null;
@@ -101,24 +107,49 @@ export function limparCachesDeAdmin() {
 }
 
 // Prefetch for coupons
-export async function prefetchCouponsData() {
+export function prefetchCouponsData(): Promise<void> {
   if (cachedCouponsData && cachedCouponsData.length > 0) {
-    return;
+    return Promise.resolve();
   }
-  const geracao = geracaoDosCachesDeAdmin;
-  try {
-    const { data, error } = await supabase
-      .from("coupons")
-      .select("*")
-      .order("created_at", { ascending: false });
+  const geracao = lerGeracaoDosCachesDeAdmin();
+  if (prefetchCuponsEmVoo?.geracao === geracao) {
+    return prefetchCuponsEmVoo.promessa;
+  }
 
-    if (!error && data && geracao === geracaoDosCachesDeAdmin) {
-      // PAINEL-12 + frente B: o mapeador único do cupom.
-      cachedCouponsData = data.map((c) => cupomDoBanco(c));
+  const entrada: {
+    geracao: number;
+    promessa: Promise<void>;
+  } = {
+    geracao,
+    promessa: Promise.resolve(),
+  };
+  let finalizada = false;
+
+  const rodar = async () => {
+    try {
+      const { data, error } = await lerCuponsEmPaginas({
+        deveInterromper: () => geracao !== lerGeracaoDosCachesDeAdmin(),
+      });
+
+      if (!error && data && geracao === lerGeracaoDosCachesDeAdmin()) {
+        // PAINEL-12 + frente B: o mapeador único do cupom.
+        cachedCouponsData = data.map((c) => cupomDoBanco(c));
+      }
+    } catch (e) {
+      console.error("Prefetch coupons failed:", e);
+    } finally {
+      finalizada = true;
+      if (prefetchCuponsEmVoo === entrada) {
+        prefetchCuponsEmVoo = null;
+      }
     }
-  } catch (e) {
-    console.error("Prefetch coupons failed:", e);
+  };
+
+  entrada.promessa = rodar();
+  if (!finalizada) {
+    prefetchCuponsEmVoo = entrada;
   }
+  return entrada.promessa;
 }
 
 // Prefetch for reviews
@@ -126,7 +157,7 @@ export async function prefetchReviewsData() {
   if (cachedReviewsData && cachedReviewsData.length > 0) {
     return;
   }
-  const geracao = geracaoDosCachesDeAdmin;
+  const geracao = lerGeracaoDosCachesDeAdmin();
   try {
     // Fetch first page of reviews via standard pagination RPC
     const { data, error } = await (supabase.rpc as any)(
@@ -139,7 +170,7 @@ export async function prefetchReviewsData() {
       },
     );
 
-    if (!error && data && geracao === geracaoDosCachesDeAdmin) {
+    if (!error && data && geracao === lerGeracaoDosCachesDeAdmin()) {
       const reviewsList = data.data || [];
 
       const formatted = reviewsList.map((item: any) => ({
@@ -171,22 +202,22 @@ export async function prefetchQAData() {
   if (cachedQuestionsData && cachedQuestionsData.length > 0) {
     return;
   }
-  const geracao = geracaoDosCachesDeAdmin;
+  const geracao = lerGeracaoDosCachesDeAdmin();
   try {
-    // Fetch first page of pending questions via standard select
-    const { data, error } = await supabase
-      .from("questions" as any)
-      .select(`
-                *,
-                user:public_profiles(full_name),
-                product:produtos(nome, imagem_url),
-                answers:answers(*)
-            `)
-      .order("created_at", { ascending: false })
-      .range(0, 9); // Page 0, PageSize 10
+    // Mesma primeira página do painel. A RPC lê o nome em profiles e
+    // confirma o papel atual antes de devolver os dados.
+    const { data, error } = await (supabase.rpc as any)(
+      "get_admin_questions_paged",
+      {
+        p_search: "",
+        p_filter: "all",
+        p_page: 0,
+        p_page_size: 10,
+      },
+    );
 
-    if (!error && data && geracao === geracaoDosCachesDeAdmin) {
-      const formatted = data.map((item: any) => ({
+    if (!error && data && geracao === lerGeracaoDosCachesDeAdmin()) {
+      const formatted = (data.data || []).map((item: any) => ({
         id: item.id,
         userId: item.user_id,
         productId: item.product_id,

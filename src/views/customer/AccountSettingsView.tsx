@@ -26,6 +26,10 @@ import {
   digitosDoTelefoneDoCampo,
 } from "@/lib/telefone-br";
 import {
+  MENSAGEM_SENHA_LONGA,
+  senhaPassaDoTetoDoServidor,
+} from "@/lib/teto-da-senha";
+import {
   PREDEFINED_AVATARS,
   compressImage,
   getPredefinedAvatarSvg,
@@ -142,6 +146,7 @@ export function AccountSettingsView() {
   } | null>(null);
   const cargaRef = useRef(0);
   const [updatingPassword, setUpdatingPassword] = useState(false);
+  const atualizandoSenhaRef = useRef(false);
   const [activeTab, setActiveTab] = useState<"profile" | "security">("profile");
   // "Privacidade e meus dados" é uma seção desta tela (sem rota): trocar de
   // seção não desmonta o componente, então nome, WhatsApp, CPF, senha e a aba
@@ -177,10 +182,12 @@ export function AccountSettingsView() {
   }, [secao]);
   const [isAvatarModalOpen, setIsAvatarModalOpen] = useState(false);
   const [isUpdatingAvatar, setIsUpdatingAvatar] = useState(false);
+  const atualizandoAvatarRef = useRef(false);
   const [modalTab, setModalTab] = useState<"avatars" | "upload">("avatars");
 
   const [isCoverModalOpen, setIsCoverModalOpen] = useState(false);
   const [isUpdatingCover, setIsUpdatingCover] = useState(false);
+  const atualizandoCapaRef = useRef(false);
   const [coverModalTab, setCoverModalTab] = useState<"presets" | "upload">(
     "presets",
   );
@@ -193,6 +200,8 @@ export function AccountSettingsView() {
 
   useEffect(() => {
     // O envio antigo não pode prender os controles da conta que entrou.
+    atualizandoAvatarRef.current = false;
+    atualizandoCapaRef.current = false;
     setIsUpdatingAvatar(false);
     setIsUpdatingCover(false);
     setAvisoDeReleitura(null);
@@ -220,6 +229,8 @@ export function AccountSettingsView() {
   };
 
   const handleSelectPredefinedAvatar = async (avatar: any) => {
+    if (atualizandoAvatarRef.current) return;
+    atualizandoAvatarRef.current = true;
     const contaDonaId = contaAtualIdRef.current;
     const contaAindaEhDona = () => contaAtualIdRef.current === contaDonaId;
     setIsUpdatingAvatar(true);
@@ -246,7 +257,10 @@ export function AccountSettingsView() {
       toast.error("Erro ao salvar avatar.");
     } finally {
       desmarcar();
-      if (contaAindaEhDona()) setIsUpdatingAvatar(false);
+      if (contaAindaEhDona()) {
+        atualizandoAvatarRef.current = false;
+        setIsUpdatingAvatar(false);
+      }
     }
   };
 
@@ -265,6 +279,8 @@ export function AccountSettingsView() {
       return;
     }
 
+    if (atualizandoAvatarRef.current) return;
+    atualizandoAvatarRef.current = true;
     setIsUpdatingAvatar(true);
     haptic.light();
     try {
@@ -274,6 +290,7 @@ export function AccountSettingsView() {
         const base64 = event.target?.result as string;
         if (!base64) {
           toast.error("Erro ao ler a imagem.");
+          atualizandoAvatarRef.current = false;
           setIsUpdatingAvatar(false);
           return;
         }
@@ -299,12 +316,21 @@ export function AccountSettingsView() {
           );
         } finally {
           desmarcar();
-          if (contaAindaEhDona()) setIsUpdatingAvatar(false);
+          if (contaAindaEhDona()) {
+            atualizandoAvatarRef.current = false;
+            setIsUpdatingAvatar(false);
+          }
         }
       };
       reader.onerror = () => {
         if (!contaAindaEhDona()) return;
         toast.error("Erro ao ler o arquivo.");
+        atualizandoAvatarRef.current = false;
+        setIsUpdatingAvatar(false);
+      };
+      reader.onabort = () => {
+        if (!contaAindaEhDona()) return;
+        atualizandoAvatarRef.current = false;
         setIsUpdatingAvatar(false);
       };
       reader.readAsDataURL(file);
@@ -312,15 +338,17 @@ export function AccountSettingsView() {
       if (!contaAindaEhDona()) return;
       console.error("Error uploading photo:", error);
       toast.error("Erro ao processar foto.");
+      atualizandoAvatarRef.current = false;
       setIsUpdatingAvatar(false);
     }
   };
 
   const handleRemoveAvatar = async () => {
-    if (!user) return;
+    if (!user || atualizandoAvatarRef.current) return;
     const contaDonaId = user.id;
     const contaAindaEhDona = () => contaAtualIdRef.current === contaDonaId;
 
+    atualizandoAvatarRef.current = true;
     setIsUpdatingAvatar(true);
     haptic.light();
     const desmarcar = marcarOperacaoSensivel("foto-de-perfil");
@@ -340,11 +368,16 @@ export function AccountSettingsView() {
       toast.error("Erro ao remover avatar.");
     } finally {
       desmarcar();
-      if (contaAindaEhDona()) setIsUpdatingAvatar(false);
+      if (contaAindaEhDona()) {
+        atualizandoAvatarRef.current = false;
+        setIsUpdatingAvatar(false);
+      }
     }
   };
 
   const handleSelectPredefinedCover = async (cover: any) => {
+    if (atualizandoCapaRef.current) return;
+    atualizandoCapaRef.current = true;
     const contaDonaId = contaAtualIdRef.current;
     const contaAindaEhDona = () => contaAtualIdRef.current === contaDonaId;
     setIsUpdatingCover(true);
@@ -369,7 +402,10 @@ export function AccountSettingsView() {
       console.error("Error setting cover:", error);
       toast.error("Erro ao salvar capa.");
     } finally {
-      if (contaAindaEhDona()) setIsUpdatingCover(false);
+      if (contaAindaEhDona()) {
+        atualizandoCapaRef.current = false;
+        setIsUpdatingCover(false);
+      }
     }
   };
 
@@ -388,6 +424,8 @@ export function AccountSettingsView() {
       return;
     }
 
+    if (atualizandoCapaRef.current) return;
+    atualizandoCapaRef.current = true;
     setIsUpdatingCover(true);
     haptic.light();
     try {
@@ -397,6 +435,7 @@ export function AccountSettingsView() {
         const base64 = event.target?.result as string;
         if (!base64) {
           toast.error("Erro ao ler imagem.");
+          atualizandoCapaRef.current = false;
           setIsUpdatingCover(false);
           return;
         }
@@ -420,12 +459,21 @@ export function AccountSettingsView() {
             mensagemDaFalhaDeImagem(error, "Erro ao processar imagem."),
           );
         } finally {
-          if (contaAindaEhDona()) setIsUpdatingCover(false);
+          if (contaAindaEhDona()) {
+            atualizandoCapaRef.current = false;
+            setIsUpdatingCover(false);
+          }
         }
       };
       reader.onerror = () => {
         if (!contaAindaEhDona()) return;
         toast.error("Erro ao ler arquivo.");
+        atualizandoCapaRef.current = false;
+        setIsUpdatingCover(false);
+      };
+      reader.onabort = () => {
+        if (!contaAindaEhDona()) return;
+        atualizandoCapaRef.current = false;
         setIsUpdatingCover(false);
       };
       reader.readAsDataURL(file);
@@ -433,15 +481,17 @@ export function AccountSettingsView() {
       if (!contaAindaEhDona()) return;
       console.error("Error uploading cover:", error);
       toast.error("Erro ao processar imagem.");
+      atualizandoCapaRef.current = false;
       setIsUpdatingCover(false);
     }
   };
 
   const handleRemoveCover = async () => {
-    if (!user) return;
+    if (!user || atualizandoCapaRef.current) return;
     const contaDonaId = user.id;
     const contaAindaEhDona = () => contaAtualIdRef.current === contaDonaId;
 
+    atualizandoCapaRef.current = true;
     setIsUpdatingCover(true);
     haptic.light();
     try {
@@ -459,7 +509,10 @@ export function AccountSettingsView() {
       console.error("Error removing cover:", error);
       toast.error("Erro ao remover capa.");
     } finally {
-      if (contaAindaEhDona()) setIsUpdatingCover(false);
+      if (contaAindaEhDona()) {
+        atualizandoCapaRef.current = false;
+        setIsUpdatingCover(false);
+      }
     }
   };
 
@@ -1012,6 +1065,7 @@ export function AccountSettingsView() {
 
   const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (atualizandoSenhaRef.current) return;
     if (passwordData.newPassword !== passwordData.confirmPassword) {
       toast.error("As senhas não coincidem");
       return;
@@ -1028,6 +1082,15 @@ export function AccountSettingsView() {
       return;
     }
 
+    // E o teto do servidor: mais de 72 BYTES (acento conta 2) volta 400. Aqui
+    // o aviso é toast, como o do mínimo logo acima (a tela não tem mensagem
+    // fixa embaixo do campo).
+    if (senhaPassaDoTetoDoServidor(passwordData.newPassword)) {
+      toast.error(MENSAGEM_SENHA_LONGA);
+      return;
+    }
+
+    atualizandoSenhaRef.current = true;
     setUpdatingPassword(true);
     try {
       // A mensagem por causa (senha fraca, senha repetida, sessão pedindo
@@ -1076,6 +1139,7 @@ export function AccountSettingsView() {
         duration: 10000,
       });
     } finally {
+      atualizandoSenhaRef.current = false;
       setUpdatingPassword(false);
     }
   };

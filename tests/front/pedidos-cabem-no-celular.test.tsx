@@ -23,6 +23,12 @@ import {
   vi,
 } from "vitest";
 
+import {
+  construtorDeContagens,
+  contagensDoTopo,
+  zerarContagensDoTopo,
+} from "./apoio/contagens-do-topo";
+
 vi.mock("@/contexts/StoreContext", () => ({
   useStore: () => ({
     config: {},
@@ -34,7 +40,7 @@ vi.mock("@/contexts/StoreContext", () => ({
 vi.mock("@/lib/supabase", () => ({
   supabase: {
     rpc: vi.fn(),
-    from: vi.fn(),
+    from: vi.fn(() => construtorDeContagens()),
     functions: { invoke: vi.fn() },
     channel: vi.fn(),
     removeChannel: vi.fn(),
@@ -51,22 +57,6 @@ vi.mock("@/hooks/useOrders", () => ({
     totalOrders: mockOrders.length,
     isLoaded: true,
     loading: false,
-  }),
-}));
-
-// `delivered_total` da RPC `get_admin_analytics_v2` chega ao front como
-// `stats.deliveredTotal` (mapeado em useAnalytics).
-// O objeto é ESTÁVEL entre renders (a view o põe em dependência de efeito:
-// um literal novo a cada chamada giraria o efeito sem parar).
-const { statsDoPainel, buscarResumo } = vi.hoisted(() => ({
-  statsDoPainel: { deliveredTotal: 1150, paidOnCancelled: 0 },
-  buscarResumo: vi.fn(),
-}));
-
-vi.mock("@/hooks/useAnalytics", () => ({
-  useAnalytics: () => ({
-    stats: statsDoPainel,
-    fetchExecutiveSummary: buscarResumo,
   }),
 }));
 
@@ -138,6 +128,9 @@ describe("AdminOrdersView — Pedidos cabe no celular (onda J, J2)", () => {
     document.body.appendChild(hospedeiro);
     raiz = createRoot(hospedeiro);
 
+    // "Finalizados" é a contagem de pedidos entregues (cabeçalho, status =
+    // 'delivered'), não mais o `deliveredTotal` da RPC analítica.
+    contagensDoTopo.entregues = 1150;
     const AdminOrdersView = Tela;
     await act(async () => {
       raiz.render(<AdminOrdersView onNavigate={vi.fn()} active={true} />);
@@ -151,6 +144,7 @@ describe("AdminOrdersView — Pedidos cabe no celular (onda J, J2)", () => {
     hospedeiro.remove();
     vi.unstubAllGlobals();
     mockOrders = [];
+    zerarContagensDoTopo();
   });
 
   it("'Finalizados' mostra 1.150 (milhar pt-BR), não 1150", () => {

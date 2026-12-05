@@ -47,6 +47,13 @@
  *      também BLOQUEIA, pelo nome.
  *   4. Qualquer falha das etapas 1–3 IMPEDE o promote e diz o alvo e o comando
  *      que resolve. Sem `--promover`, para aqui (ensaio).
+ *   4b. RESERVA DA CADERNETA (politica.json reservaDaCaderneta; `passoDaReserva`):
+ *      sem bloqueio, o ensaio só lê a reserva na Global Config e mostra a
+ *      diferença; o `--promover` grava ANTES do promote se a lista de lojas
+ *      mudou, espera a propagação e só então promove. Gravação que falha (cota
+ *      inclusive) ou endereço indeterminado IMPEDE o promote. Com a reserva
+ *      configurada, o "/" do candidato também tem de dizer
+ *      `x-ikcous-reserva: ligada`. `globalConfigId` null = só avisa.
  *   5. `--promover`: `vercel promote <deployment>` — leva TODOS os domínios de
  *      produção de uma vez, sem rebuild — e roda a conferência da frota com o
  *      SHA: versão, isolamento e destino canônico de cada endereço, e a
@@ -75,7 +82,17 @@
  * daquela loja (sondarBancoDaLoja, sem o porteiro) confirma: rede, 5xx ou 540
  * (projeto pausado). Banco que responde à sonda = o defeito é do front novo
  * (FALHOU, rollback); sonda que não roda = FALHOU. Antes do promote, o banco fora
- * BLOQUEIA: a loja não é pulada (voltaria com o front novo sobre o banco velho).
+ * BLOQUEIA (a loja não é pulada: voltaria com o front novo sobre o banco velho),
+ * salvo com quarentena ligada, exigência vazia e loja comum validada (C7 B6:
+ * vira aviso, preserva a reserva atual sem sobrescrever e, depois do promote,
+ * cai em INCERTO código 3 sem rollback se continuar 503).
+ * Depois do promote, CADERNETA NA RESERVA (com ou sem o banco da loja fora,
+ * provado pela mesma sonda direta) e nada mais = 1, mas SEM o rollback, só se a
+ * caderneta, perguntada de novo pelo endereço próprio do deployment promovido
+ * (sondarCadernetaDoDeployment), também não responder: o candidato só provou o
+ * caminho miss do porteiro novo, e caderneta respondendo (ou sonda que não
+ * roda) = a reserva pode ser do front novo, FALHOU com o rollback (ver
+ * cadernetaForaDepoisDoPromote).
  */
 
 import { execFile, execFileSync } from "node:child_process";
@@ -102,12 +119,46 @@ import {
   inventariar,
   lerPolitica,
   lojaForaDoAr,
+  normalizarQuarentena,
   problemasDoContrato,
   problemasLojasNaoSondadas,
   refDaLojaSondada,
   resolverCliVercel,
   validarVersao,
 } from "./conferir-frota.mjs";
+import {
+  arquivosEsperados,
+  baseUnicaDaFrota,
+  exigenciaDaRelease,
+  importsRelativos,
+  migrationsDaRelease,
+  verifyJwtDoConfig,
+} from "./exigencia-da-release.mjs";
+import {
+  refsProtegidosDe,
+  tetoDeParadas,
+} from "./orquestrador/disjuntor-geral.mjs";
+import { REPO_DA_FROTA } from "./orquestrador/esperar.mjs";
+import {
+  configDaReserva,
+  criarVercelApi,
+  descreverDiferenca,
+  diferenca,
+  enderecosIndeterminados,
+  gravarReserva,
+  lerReservaAtual,
+  mesmaListaDeLojas,
+  montarReserva,
+  problemasDaReserva,
+  problemasDosIndeterminados,
+} from "./reserva-da-caderneta.mjs";
+
+export {
+  arquivosEsperados,
+  importsRelativos,
+  migrationsDaRelease,
+  verifyJwtDoConfig,
+};
 
 const require = createRequire(import.meta.url);
 const {
@@ -135,12 +186,1245 @@ const CLASSES_FORA_DO_AR = new Set(["ADORMECIDA", "ENCERRADA"]);
 /** Saída quando o pós-promote só não sabe (endereço sem resposta): nem 0 nem 1. */
 export const CODIGO_INCERTO = 3;
 
-export function lerCanais(caminho = path.join(AQUI, "canais-de-backend.json")) {
+/**
+ * Lojas de TESTE (Almeida Store, Brand Meliz, Space Loja dos Kit): saíram do
+ * caminho de atualização em 16/10/2026 (politica.json) e nenhuma ferramenta da
+ * frota as toca, nunca. Os refs vêm do politica.json de antes do commit
+ * c5eb0197a (um ref por loja). A decisão é por REF, a única identidade que não
+ * se confunde: até 02/12/2026 ela era por NOME (/almeida/, /brand meliz/,
+ * /space/), e uma cliente real com "Almeida" ou "Space" no nome ("Almeida
+ * Modas", "Pet Space") fazia lerCanais lançar e travava a release da frota
+ * inteira, ou era recusada pelo job e exigida pelo portão. O nome não decide
+ * mais nada aqui. REFS_NUNCA_TOCADAS (transporte-local.mjs) é esta lista mais
+ * a IKCOUS e a Savy: uma fonte só para os três refs.
+ */
+export const REFS_DE_LOJA_DE_TESTE = Object.freeze({
+  cuemaffjmhkebhmghbap: "Almeida Store",
+  htblgvlosaihdgckokld: "Brand Meliz",
+  bgwpxpcbffxazrxjduns: "Space Loja dos Kit",
+});
+/** `hasOwn` recusa `__proto__`, `constructor` e afins (a lista é um objeto). */
+const refDeTeste = (ref) =>
+  typeof ref === "string" && Object.hasOwn(REFS_DE_LOJA_DE_TESTE, ref);
+/**
+ * A loja é de teste? A UMA função que todos os usos chamam: `{ ref,
+ * refDasFunctions? }`, onde qualquer um dos dois ser de uma loja de teste basta
+ * (o ref das functions é onde o deploy cai, e vale o mesmo que o ref do banco).
+ * Sem ref (ou ref torto) não é de teste POR REF: quem recusa loja sem ref é a
+ * regra própria dela (SEM_REF). Falha FECHADA no formato: passar texto (o uso
+ * antigo, `ehLojaDeTeste("Almeida Store")`) ou nada LANÇA, em vez de devolver
+ * `false` calado e deixar uma chamada esquecida na regra velha liberar tudo.
+ */
+export const ehLojaDeTeste = (loja) => {
+  if (loja === null || typeof loja !== "object" || Array.isArray(loja))
+    throw new TypeError(
+      "ehLojaDeTeste: a decisão é por ref; passe { ref, refDasFunctions? }, nunca o nome da loja",
+    );
+  return refDeTeste(loja.ref) || refDeTeste(loja.refDasFunctions);
+};
+
+/**
+ * A trava de texto do apply automático (D-2 do sócio, 26/11/2026; endurecida
+ * em 01/12/2026, achado do revisor de risco). Um lote marcado `aplicarSozinho`
+ * vai ao banco de TODAS as lojas sem um humano disparar: ela só libera o que é
+ * claramente ADITIVO. Recusa falsa vira apply manual (aceitável); liberação
+ * falsa apaga ou abre dado de cliente em todas as lojas (nunca). Não é a
+ * revisão do SQL (essa é Opus, no PR que marca o lote): é o piso que a marca
+ * não fura. Três camadas:
+ *
+ *  1. NORMALIZA o texto como o Postgres o lê (normalizarSqlDaTrava): comentário
+ *     `--` e de bloco (aninhado, como no Postgres) vira espaço; o miolo de
+ *     literal `'…'` (E'…' com barra inclusive) e de dollar-quote `$tag$…$tag$`
+ *     vira branco, para `;` e palavra lá dentro não contarem como comando;
+ *     identificador entre aspas vira palavra (`DROP"cpf"` é `DROP cpf`). Mesmo
+ *     comprimento e mesmas quebras de linha: a linha do achado é a do arquivo.
+ *     Comentário, literal ou aspas sem fim, e `$1` solto, recusam.
+ *  2. LISTA DO QUE PODE PASSAR, comando a comando (separados pelo `;` já
+ *     normalizado; motivoDaRecusa): SET LOCAL de lock_timeout,
+ *     statement_timeout e search_path; CREATE TABLE (sem AS, PARTITION OF nem
+ *     INHERITS; em public, com ENABLE ROW LEVEL SECURITY depois no mesmo
+ *     arquivo), INDEX, FUNCTION, TYPE, SCHEMA (sem elemento embutido, dono só
+ *     postgres); TRIGGER só em tabela que o lote criou antes; CREATE VIEW só
+ *     com security_invoker; CREATE POLICY restritiva (fora do esquema auth)
+ *     ou, TO authenticated/service_role, em tabela que o lote criou; ALTER
+ *     TABLE só com ADD COLUMN (sem chamada de função do banco no DEFAULT,
+ *     CHECK ou GENERATED) e ENABLE/FORCE ROW LEVEL SECURITY; COMMENT ON;
+ *     GRANT para authenticated e service_role só em objeto que o lote criou
+ *     (nunca ON ALL … IN SCHEMA nem no esquema auth); REVOKE de PUBLIC e anon,
+ *     ou em objeto do lote; DROP FUNCTION só da função que o lote recria
+ *     DEPOIS. SECURITY DEFINER exige SET search_path no próprio comando (só
+ *     pg_catalog, public, pg_temp — nunca antes do public — ou esquema do
+ *     lote) e, se a função é nova, REVOKE … FROM PUBLIC, anon depois, no
+ *     mesmo arquivo — nova inclui o CREATE OR REPLACE sem DROP antes cuja
+ *     assinatura nenhuma migration de versão menor no disco deixou viva, e o
+ *     que troca INVOKER por DEFINER numa que estava viva (01/12/2026; a
+ *     ausência no disco só exige o REVOKE, nunca libera GRANT; no
+ *     orquestrador, o disco é o do SHA do topo, nunca a pasta local).
+ *     "Criado pelo lote" é CREATE sem IF NOT EXISTS nem OR
+ *     REPLACE (função: ou derrubada antes por DROP FUNCTION da mesma
+ *     assinatura), num comando anterior. Função de PAPEL (FUNCOES_DE_PAPEL:
+ *     is_admin, is_admin_atual, handle_new_user, os gatilhos de profiles e as
+ *     que guardam o cargo) não se cria, troca nem derruba. Todo o resto
+ *     RECUSA — BEGIN/COMMIT,
+ *     DROP POLICY, DISABLE e NO FORCE ROW LEVEL SECURITY,
+ *     GRANT para anon ou PUBLIC, RENAME, MERGE, INSERT, SELECT f(), CALL, DO
+ *     com EXECUTE montado, DROP de outra coisa.
+ *  3. Os TERMOS do D-2 (TERMOS_DA_TRAVA) sobre o texto normalizado: fora de
+ *     comentário e literal, `ON DELETE CASCADE` e `BEFORE UPDATE` ainda
+ *     recusam — falso positivo vira apply manual, nunca apply errado. Pedaço
+ *     de identificador (`updated_at`, `on_delete_x`) não é o termo.
+ *
+ * O que ela NÃO julga (a guarda disso é a revisão Opus do PR que marca o
+ * lote): o CORPO de função (fora das de papel, CREATE OR REPLACE pode trocar
+ * uma função de segurança, e SECURITY DEFINER pode devolver dado de cliente),
+ * política RESTRICTIVE e ENABLE ROW LEVEL SECURITY em tabela que já
+ * existe (podem fechar o que hoje funciona), o USING de política para
+ * authenticated, expressão de índice e operador ou cast do banco dentro de
+ * um DEFAULT.
+ */
+/* eslint-disable security/detect-unsafe-regex, security/detect-non-literal-regexp -- a trava roda só sobre os arquivos de migration do próprio repositório (texto versionado, poucos KB, lido no SHA do topo), nunca sobre entrada externa; os RegExp montados juntam constantes deste arquivo (NOME), nada de quem chama. */
+// As duas regras de ALTER TABLE olham só até o fim do comando (`[^;]*?`, sobre
+// o texto normalizado: `;` de literal não corta): o grupo 1 é o começo do
+// ALTER TABLE, e o achado é a palavra depois dele.
+export const TERMOS_DA_TRAVA = [
+  ["DROP TABLE", /\bDROP\s+TABLE\b/gi],
+  ["DROP COLUMN", /\bDROP\s+COLUMN\b/gi],
+  [
+    "DROP COLUMN",
+    /(\bALTER\s+TABLE\b[^;]*?)\bDROP\s+(?!CONSTRAINT\b|DEFAULT\b|NOT\s+NULL\b|EXPRESSION\b|IDENTITY\b)/gi,
+  ],
+  ["DROP SCHEMA", /\bDROP\s+SCHEMA\b/gi],
+  ["CASCADE", /\bCASCADE\b/gi],
+  ["DELETE", /\bDELETE\b/gi],
+  ["TRUNCATE", /\bTRUNCATE\b/gi],
+  ["UPDATE", /\bUPDATE\b/gi],
+  [
+    "TIPO DE COLUNA",
+    /(\bALTER\s+TABLE\b[^;]*?)\bALTER\s+(?:COLUMN\s+)?[a-z0-9_$]+\s+(?:SET\s+DATA\s+)?TYPE\b/gi,
+  ],
+];
+
+// O lexer do Postgres: nome começa em letra, `_` ou não ASCII e continua com
+// dígito e `$` também — o nome inteiro é UMA palavra, então `$` e E' dentro
+// dele não abrem nada. Número (dígito no começo) para antes do `$`: `1$a$` é
+// o número 1 e um dollar-quote. Depois de literal, dollar-quote ou
+// pontuação começa palavra nova: `$a$x$a$$b$` são dois dollar-quotes e
+// `$a$x$a$E'…'` é dollar-quote e E'…'.
+const RE_COMECA_NOME = /[A-Za-z_\u0080-\u{10FFFF}]/u;
+const RE_CONTINUA_NOME = /[A-Za-z0-9_$\u0080-\u{10FFFF}]/u;
+const RE_DOLLAR_TAG =
+  /\$(?:[A-Za-z_\u0080-\u{10FFFF}][A-Za-z0-9_\u0080-\u{10FFFF}]*)?\$/uy;
+
+/**
+ * Camada 1: o SQL como o Postgres o lê. Devolve { texto } (mesmo comprimento,
+ * mesmas quebras de linha) ou { erro, i } quando algo abre e não fecha.
+ */
+export function normalizarSqlDaTrava(sql) {
+  const s = String(sql ?? "");
+  const n = s.length;
+  const branco = (t) => t.replace(/[^\n]/g, " ");
+  let out = "";
+  let i = 0;
+  while (i < n) {
+    const c = s[i];
+    if (c === "-" && s[i + 1] === "-") {
+      let j = i;
+      while (j < n && s[j] !== "\n" && s[j] !== "\r") j++;
+      out += branco(s.slice(i, j));
+      i = j;
+      continue;
+    }
+    if (c === "/" && s[i + 1] === "*") {
+      // o Postgres aninha: só o */ do nível de fora fecha
+      let prof = 0;
+      let j = i;
+      while (j < n) {
+        if (s[j] === "/" && s[j + 1] === "*") {
+          prof++;
+          j += 2;
+        } else if (s[j] === "*" && s[j + 1] === "/") {
+          prof--;
+          j += 2;
+          if (prof === 0) break;
+        } else j++;
+      }
+      if (prof !== 0) return { erro: "COMENTÁRIO SEM FIM", i };
+      out += branco(s.slice(i, j));
+      i = j;
+      continue;
+    }
+    // E'…' só no começo de palavra (nome inteiro já foi consumido abaixo)
+    const ehE = (c === "e" || c === "E") && s[i + 1] === "'";
+    if (ehE) {
+      out += c;
+      i++;
+    }
+    if (ehE || c === "'") {
+      // E'…' aceita barra: \' não fecha
+      const comBarra = ehE;
+      let j = i + 1;
+      for (;;) {
+        if (j >= n) return { erro: "LITERAL SEM FIM", i };
+        if (comBarra && s[j] === "\\") {
+          j += 2;
+          continue;
+        }
+        if (s[j] === "'") {
+          if (s[j + 1] === "'") {
+            j += 2;
+            continue;
+          }
+          break;
+        }
+        j++;
+      }
+      out += `'${branco(s.slice(i + 1, j))}'`;
+      i = j + 1;
+      continue;
+    }
+    if (RE_COMECA_NOME.test(c) || /\d/.test(c)) {
+      // a palavra inteira: nome (com `$`) ou número (sem `$`)
+      const re = RE_COMECA_NOME.test(c) ? RE_CONTINUA_NOME : /[0-9A-Za-z_.]/;
+      let j = i + 1;
+      while (j < n && re.test(s[j])) j++;
+      out += s.slice(i, j);
+      i = j;
+      continue;
+    }
+    if (c === "$") {
+      // $1 fora de função não existe em migration; e depois dele o Postgres
+      // abre dollar-quote num `$` que aqui pareceria continuação de nome
+      if (/\d/.test(s[i + 1] ?? "")) return { erro: "PARÂMETRO $n SOLTO", i };
+      RE_DOLLAR_TAG.lastIndex = i;
+      const tag = RE_DOLLAR_TAG.exec(s)?.[0];
+      if (tag) {
+        const fim = s.indexOf(tag, i + tag.length);
+        if (fim < 0) return { erro: "DOLLAR-QUOTE SEM FIM", i };
+        const ate = fim + tag.length;
+        out += `'${branco(s.slice(i + 1, ate - 1))}'`;
+        i = ate;
+        continue;
+      }
+    }
+    if (c === '"') {
+      let j = i + 1;
+      let nome = "";
+      for (;;) {
+        if (j >= n) return { erro: "ASPAS SEM FIM", i };
+        if (s[j] === '"') {
+          if (s[j + 1] === '"') {
+            nome += '"';
+            j += 2;
+            continue;
+          }
+          break;
+        }
+        nome += s[j];
+        j++;
+      }
+      const cru = s.slice(i + 1, j);
+      // nome simples em minúscula = a mesma palavra sem aspas; o resto vira
+      // palavra opaca de zeros (nome sem aspas nunca começa com dígito)
+      const palavra = /^[a-z_][a-z0-9_$]*$/.test(nome)
+        ? nome
+        : cru.replace(/[^\n]/g, "0");
+      out += ` ${palavra} `;
+      i = j + 1;
+      continue;
+    }
+    out += c;
+    i++;
+  }
+  return { texto: out };
+}
+
+/**
+ * Os comandos do texto normalizado, separados por `;`: [{ cmd, ini, fim }].
+ * `cmd` em maiúscula ASCII, um espaço entre palavras, `a . b` como `a.b`.
+ */
+function comandosDoTexto(texto) {
+  const lista = [];
+  let ini = 0;
+  for (let k = 0; k <= texto.length; k++) {
+    if (k < texto.length && texto[k] !== ";") continue;
+    const bruto = texto.slice(ini, k);
+    const cmd = bruto
+      .replace(/\s+/g, " ")
+      .trim()
+      .replace(/[a-z]+/g, (p) => p.toUpperCase())
+      .replace(/ ?\. ?/g, ".");
+    if (cmd) lista.push({ cmd, ini: ini + bruto.search(/\S/), fim: k });
+    ini = k + 1;
+  }
+  return lista;
+}
+
+/** O texto com o miolo de cada parêntese apagado (`f(a, b)` → `f()`), ou null. */
+function foraDosParenteses(cmd) {
+  let prof = 0;
+  let out = "";
+  for (const c of cmd) {
+    if (c === "(") {
+      if (prof === 0) out += c;
+      prof++;
+    } else if (c === ")") {
+      prof--;
+      if (prof < 0) return null;
+      if (prof === 0) out += c;
+    } else if (prof === 0) out += c;
+  }
+  return prof === 0 ? out.replace(/ +/g, " ") : null;
+}
+
+/** Partes separadas por vírgula fora de () e [], ou null. */
+function partesNoNivelDeFora(texto) {
+  const partes = [];
+  let prof = 0;
+  let atual = "";
+  for (const c of texto) {
+    if (c === "(" || c === "[") prof++;
+    else if (c === ")" || c === "]") prof--;
+    if (prof < 0) return null;
+    if (c === "," && prof === 0) {
+      partes.push(atual.trim());
+      atual = "";
+      continue;
+    }
+    atual += c;
+  }
+  partes.push(atual.trim());
+  return prof === 0 ? partes : null;
+}
+
+const NOME = String.raw`[^\s.(),'\[\]]+(?:\.[^\s.(),'\[\]]+)*`;
+const PAPEIS_FECHADOS = new Set(["AUTHENTICATED", "SERVICE_ROLE"]);
+const soPapeisFechados = (lista) =>
+  lista.split(",").every((p) => PAPEIS_FECHADOS.has(p.trim()));
+
+/**
+ * `public.f` canônico, ou null se o nome é opaco. Sem esquema vale `padrao`
+ * (public; null depois de um SET LOCAL search_path que não começa em public:
+ * aí o nome sem esquema não se sabe onde cai).
+ */
+function nomeCanonico(nome, padrao = "PUBLIC") {
+  const partes = nome.split(".");
+  if (partes.some((p) => !/^[A-Z_][A-Z0-9_$]*$/.test(p))) return null;
+  if (partes.length > 1) return partes.join(".");
+  return padrao ? `${padrao}.${partes[0]}` : null;
+}
+
+const RE_CRIA_FUNCAO = new RegExp(
+  String.raw`^CREATE (?:OR REPLACE )?FUNCTION (${NOME}) ?\(`,
+);
+
+/** O miolo do parêntese que abre em `i` (sem os parênteses), ou null. */
+function dentroDoParentese(cmd, i) {
+  let prof = 0;
+  for (let k = i; k < cmd.length; k++) {
+    if (cmd[k] === "(") prof++;
+    else if (cmd[k] === ")" && --prof === 0) return cmd.slice(i + 1, k);
+  }
+  return null;
+}
+
+/** Os tipos de uma assinatura (sem modo, sem DEFAULT, sem OUT), ou null. */
+function argumentosDaAssinatura(miolo) {
+  if (miolo.trim() === "") return [];
+  const partes = partesNoNivelDeFora(miolo);
+  if (!partes) return null;
+  const args = [];
+  for (const parte of partes) {
+    const p = parte.replace(/ ?(?:\bDEFAULT\b|=).*$/, "").trim();
+    const modo = /^(IN|OUT|INOUT|VARIADIC) (.+)$/.exec(p);
+    if (modo?.[1] === "OUT") continue;
+    args.push(modo ? modo[2] : p);
+  }
+  return args;
+}
+
+/**
+ * A assinatura `alvo` (de GRANT, REVOKE ou DROP; null = só o nome) aponta a
+ * função criada com `criada`? Cada tipo do alvo é o argumento inteiro ou o
+ * fim dele depois do nome (`p_id uuid` ↔ `uuid`). Sinônimo de tipo (`int` ↔
+ * `integer`) não confere: recusa falsa, nunca liberação falsa.
+ */
+const confere = (criada, alvo) =>
+  alvo === null ||
+  (criada !== null &&
+    criada.length === alvo.length &&
+    criada.every((c, i) => c === alvo[i] || c.endsWith(` ${alvo[i]}`)));
+
+/** `nome` ou `nome(args)` → { cru, nome canônico, args (null = sem parêntese) }, ou null. */
+function objetoComAssinatura(texto, padrao) {
+  const m = new RegExp(String.raw`^(${NOME})(?: ?(\(.*\)))?$`).exec(texto);
+  if (!m) return null;
+  const args =
+    m[2] === undefined ? null : argumentosDaAssinatura(m[2].slice(1, -1));
+  if (m[2] !== undefined && args === null) return null;
+  return { cru: m[1], nome: nomeCanonico(m[1], padrao), args };
+}
+
+/** Onde ` PALAVRA ` aparece no nível de fora dos parênteses. */
+function palavraForaDosParenteses(cmd, palavra) {
+  const achadas = [];
+  let prof = 0;
+  for (let k = 0; k < cmd.length; k++) {
+    if (cmd[k] === "(") prof++;
+    else if (cmd[k] === ")") prof--;
+    else if (prof === 0 && cmd.startsWith(` ${palavra} `, k)) achadas.push(k);
+  }
+  return achadas;
+}
+
+const RE_TIPO_DO_ALVO =
+  /^(?:(TABLE|SEQUENCE|FUNCTION|PROCEDURE|ROUTINE|SCHEMA|TYPE|DOMAIN|DATABASE|LANGUAGE|LARGE OBJECT|FOREIGN DATA WRAPPER|FOREIGN SERVER|TABLESPACE|PARAMETER) )?(.+)$/;
+
+/**
+ * GRANT/REVOKE de privilégio de OBJETO: { verbo, privs, opcao, todos, tipo,
+ * objetos, papeis }, ou null (papel inteiro, sem ON, ou fora da forma).
+ */
+function privilegioDoComando(cmd, padrao) {
+  const verbo = /^(GRANT|REVOKE) /.exec(cmd)?.[1];
+  if (!verbo) return null;
+  const para = verbo === "GRANT" ? "TO" : "FROM";
+  const on = palavraForaDosParenteses(cmd, "ON")[0];
+  const ate = palavraForaDosParenteses(cmd, para).at(-1);
+  if (on === undefined || ate === undefined || ate < on) return null;
+  let privs = cmd.slice(verbo.length + 1, on);
+  const opcao = privs.startsWith("GRANT OPTION FOR ");
+  if (opcao) privs = privs.slice("GRANT OPTION FOR ".length);
+  const papeis = cmd
+    .slice(ate + para.length + 2)
+    .replace(/ (?:RESTRICT|CASCADE)$/, "")
+    .replace(/ GRANTED BY \S+$/, "")
+    .replace(/ WITH GRANT OPTION$/, "")
+    .split(",")
+    .map((p) => p.trim());
+  const alvo = cmd.slice(on + 4, ate);
+  const base = { verbo, privs, opcao, papeis };
+  if (
+    /^ALL (?:TABLES|SEQUENCES|FUNCTIONS|PROCEDURES|ROUTINES) IN SCHEMA /.test(
+      alvo,
+    )
+  )
+    return { ...base, todos: true };
+  const t = RE_TIPO_DO_ALVO.exec(alvo);
+  const partes = t ? partesNoNivelDeFora(t[2]) : null;
+  if (!partes) return null;
+  const tipo = t[1] ?? "TABLE";
+  const objetos = partes.map((p) =>
+    tipo === "SCHEMA"
+      ? { cru: p, nome: /^[A-Z_][A-Z0-9_$]*$/.test(p) ? p : null, args: null }
+      : objetoComAssinatura(p, padrao),
+  );
+  return objetos.includes(null)
+    ? null
+    : { ...base, todos: false, tipo, objetos };
+}
+
+const noEsquemaAuth = (tipo, o) =>
+  tipo === "SCHEMA" ? o.cru === "AUTH" : o.cru.split(".")[0] === "AUTH";
+
+/**
+ * O que o comando cria, liga ou revoga, para as regras que olham o lote
+ * inteiro. Criada = sem IF NOT EXISTS e sem OR REPLACE (com eles o objeto
+ * pode ser o que já existe); a função de CREATE OR REPLACE é nova quando o
+ * lote a derrubou antes (veja `funcaoNova` em travaDeTextoDoLote).
+ */
+function fatosDoComando(cmd, padrao) {
+  const fatos = { padrao };
+  let m = new RegExp(
+    String.raw`^CREATE (?:UNLOGGED )?TABLE (IF NOT EXISTS )?(${NOME})`,
+  ).exec(cmd);
+  if (m) fatos.tabela = { nome: nomeCanonico(m[2], padrao), nova: !m[1] };
+  m = new RegExp(String.raw`^CREATE (OR REPLACE )?FUNCTION (${NOME}) ?\(`).exec(
+    cmd,
+  );
+  if (m) {
+    const miolo = dentroDoParentese(cmd, m[0].length - 1);
+    fatos.funcao = {
+      nome: nomeCanonico(m[2], padrao),
+      args: miolo === null ? null : argumentosDaAssinatura(miolo),
+      substitui: m[1] !== undefined,
+    };
+  }
+  m =
+    /^CREATE SCHEMA (?!IF NOT EXISTS )([A-Z_][A-Z0-9_$]*)(?: AUTHORIZATION |$)/.exec(
+      cmd,
+    );
+  if (m) fatos.esquemaNovo = m[1];
+  m = new RegExp(String.raw`^CREATE VIEW (${NOME})`).exec(cmd);
+  if (m) fatos.viewNova = nomeCanonico(m[1], padrao);
+  m = new RegExp(String.raw`^CREATE TYPE (${NOME})`).exec(cmd);
+  if (m) fatos.tipoNovo = nomeCanonico(m[1], padrao);
+  m = new RegExp(
+    String.raw`^ALTER TABLE (?:IF EXISTS )?(?:ONLY )?(${NOME}) (.+)$`,
+  ).exec(cmd);
+  if (m && partesNoNivelDeFora(m[2])?.includes("ENABLE ROW LEVEL SECURITY"))
+    fatos.rls = nomeCanonico(m[1], padrao);
+  m = /^DROP FUNCTION (?:IF EXISTS )?(.+?)(?: RESTRICT)?$/.exec(cmd);
+  if (m)
+    fatos.quedas = (partesNoNivelDeFora(m[1]) ?? [null]).map((p) =>
+      p === null ? null : objetoComAssinatura(p, padrao),
+    );
+  if (/^(?:GRANT|REVOKE) /.test(cmd))
+    fatos.privilegio = privilegioDoComando(cmd, padrao);
+  return fatos;
+}
+
+/**
+ * As listas de cada `search_path` do trecho [ini, fim) do arquivo, como o
+ * Postgres resolve: nome solto em minúscula, literal como está (o miolo vem
+ * do original). null quando algum valor não se lê (FROM CURRENT, E'…',
+ * dollar-quote, nome entre aspas que não é simples).
+ */
+function listasDeSearchPath(f, ini, fim) {
+  const t = f.texto;
+  const listas = [];
+  for (const m of t.slice(ini, fim).matchAll(/\bsearch_path\b/gi)) {
+    let k = ini + m.index + m[0].length;
+    const pula = () => {
+      while (k < fim && /\s/.test(t[k])) k++;
+    };
+    pula();
+    if (t[k] === "=") k++;
+    else if (/^to\b/i.test(t.slice(k, k + 3))) k += 2;
+    else return null;
+    const lista = [];
+    for (;;) {
+      pula();
+      if (t[k] === "'") {
+        const fecha = t.indexOf("'", k + 1);
+        if (fecha < 0 || fecha >= fim || f.original[k] !== "'") return null;
+        if (/[A-Za-z0-9_$&]/.test(t[k - 1] ?? "")) return null;
+        const valor = f.original.slice(k + 1, fecha);
+        if (/['\\]/.test(valor)) return null;
+        lista.push(valor);
+        k = fecha + 1;
+      } else {
+        const w = /^[A-Za-z_][A-Za-z0-9_$]*/.exec(t.slice(k, fim))?.[0];
+        if (!w) return null;
+        lista.push(w.toLowerCase());
+        k += w.length;
+      }
+      pula();
+      if (t[k] !== ",") break;
+      k++;
+    }
+    listas.push(lista);
+  }
+  return listas;
+}
+
+/**
+ * SECURITY DEFINER roda com o dono: o search_path dela tem de estar no
+ * próprio comando e só ter esquema que ninguém de fora escreve. pg_temp é do
+ * chamador — nunca antes do public.
+ */
+function motivoDoSearchPathDaDefiner(listas, esquemasDoLote) {
+  if (listas === null)
+    return "SECURITY DEFINER com SET search_path que não se lê (FROM CURRENT, E'…', nome entre aspas)";
+  if (listas.length === 0)
+    return "SECURITY DEFINER sem SET search_path no próprio comando";
+  for (const lista of listas) {
+    for (const e of lista)
+      if (
+        !["pg_catalog", "public", "pg_temp", ""].includes(e) &&
+        !esquemasDoLote.has(e)
+      )
+        return `SECURITY DEFINER com search_path em esquema que o lote não criou (${e})`;
+    const pub = lista.indexOf("public");
+    if (pub >= 0 && lista.slice(0, pub).includes("pg_temp"))
+      return "SECURITY DEFINER com pg_temp antes do public no search_path";
+  }
+  return null;
+}
+
+// Função do pg_catalog que um ADD COLUMN pode chamar (DEFAULT, CHECK): não
+// escreve. O lote não pode criar função com um destes nomes — uma sobrecarga
+// mais específica no public ganharia da do pg_catalog.
+const FUNCOES_DO_CATALOGO = new Set([
+  "NOW",
+  "GEN_RANDOM_UUID",
+  "CLOCK_TIMESTAMP",
+  "STATEMENT_TIMESTAMP",
+  "TRANSACTION_TIMESTAMP",
+  "TIMEZONE",
+  "JSONB_BUILD_OBJECT",
+  "JSONB_BUILD_ARRAY",
+  "JSON_BUILD_OBJECT",
+  "JSON_BUILD_ARRAY",
+  "LENGTH",
+  "CHAR_LENGTH",
+  "LOWER",
+  "UPPER",
+  "BTRIM",
+  "CARDINALITY",
+  "ARRAY_LENGTH",
+]);
+// O resto do que pode vir antes de um parêntese num ADD COLUMN: modificador
+// de tipo e palavra-chave da gramática (não se sombreiam). Qualquer outra
+// chamada é função do banco, e o DEFAULT ou o CHECK dela roda uma vez por
+// linha que já existe.
+const CHAMADAS_DO_ADD_COLUMN = new Set([
+  ...FUNCOES_DO_CATALOGO,
+  "NUMERIC",
+  "DECIMAL",
+  "VARCHAR",
+  "CHAR",
+  "CHARACTER",
+  "VARYING",
+  "BIT",
+  "TIME",
+  "TIMESTAMP",
+  "INTERVAL",
+  "FLOAT",
+  "COALESCE",
+  "NULLIF",
+  "GREATEST",
+  "LEAST",
+  "DEFAULT",
+  "CHECK",
+  "AS",
+  "IDENTITY",
+  "AND",
+  "OR",
+  "NOT",
+  "IN",
+]);
+
+// As funções que decidem PAPEL — que LEEM ou GRAVAM o papel (role/cargo) para
+// todo mundo, inclusive no INSERT do cadastro. O RLS, as RPCs de dinheiro e as
+// portas do painel perguntam a elas, e os gatilhos de auth.users e profiles
+// rodam em TODO cadastro e toda edição de perfil: um CREATE OR REPLACE que
+// troca o corpo (`SELECT true`, `role = 'admin'` no INSERT, `NEW.role :=`)
+// abre o painel de todas as lojas sem mudar linha nenhuma — as travas de
+// cargo são todas BEFORE UPDATE, nada confere o INSERT. Uma sobrecarga nova
+// muda a função que a chamada resolve, e um DROP derruba as políticas que a
+// chamam. O apply automático nunca as cria, troca nem derruba (vai à mão, com
+// revisão). Lista FECHADA, medida em 01/12/2026 sobre supabase/migrations:
+// (1) toda função ligada a gatilho em auth.users ou public.profiles; (2) toda
+// SECURITY DEFINER com `role`/`cargo` no corpo cujo PAPEL é responder quem é
+// admin, devolver o papel à sessão, gravá-lo ou guardá-lo. As RPCs que só
+// consultam o papel como porta antes de outro trabalho (get_admin_*,
+// answer_question_atomic, cancelar_pedido_com_cobranca…) ficam de fora: são o
+// CORPO de função, que é da revisão Opus. Não há tem_papel, e_dono nem
+// is_owner (dono_da_loja é tabela). Comparada pelo nome sem esquema: o nome
+// sem esquema depois de um search_path que não é o public pode cair no public.
+const FUNCOES_DE_PAPEL = new Set([
+  // respondem "é admin?" (baseline; 20261197000000)
+  "IS_ADMIN",
+  "IS_ADMIN_ATUAL",
+  "RLS_ADMIN_ATUAL",
+  "CHECK_IS_ADMIN",
+  // devolve o papel à sessão (baseline)
+  "GET_MY_COMPLETE_PROFILE",
+  // mudam o cargo (20261383000000)
+  "DEFINIR_CARGO",
+  // gatilhos de auth.users: AFTER INSERT, grava profiles.role no cadastro
+  "HANDLE_NEW_USER",
+  // gatilhos de public.profiles (baseline; 20261199000000; 20261218000000;
+  // 20261383000000): BEFORE UPDATE que guardam o cargo, AFTER INSERT/UPDATE
+  // que copia o role para o auth.users, e os demais (um BEFORE INSERT muda o
+  // NEW.role; um AFTER SECURITY DEFINER pode gravar profiles)
+  "PAPEL_SO_PELO_DEFINIR_CARGO",
+  "PREVENT_ROLE_CHANGE",
+  "TR_PREVENT_ROLE_CHANGE",
+  "ENSURE_ROLE_PROTECTION",
+  "HANDLE_PROFILE_ROLE_SYNC_TO_AUTH",
+  "HANDLE_PUBLIC_PROFILE_SYNC",
+  "PERFIL_RECUSA_IMAGEM_GRANDE",
+]);
+const ehFuncaoDePapel = (nomeCru) =>
+  FUNCOES_DE_PAPEL.has(String(nomeCru).split(".").at(-1));
+
+function chamadaDoBanco(definicao) {
+  for (const m of definicao.matchAll(/([^\s(),'[\]]+) ?\(/g)) {
+    // REFERENCES tabela(coluna) não é chamada
+    if (/\bREFERENCES $/.test(definicao.slice(0, m.index))) continue;
+    if (!CHAMADAS_DO_ADD_COLUMN.has(m[1].replace(/^PG_CATALOG\./, "")))
+      return m[1];
+  }
+  return null;
+}
+
+function motivoDoAlterTable(cmd) {
+  const m = new RegExp(
+    String.raw`^ALTER TABLE (?:IF EXISTS )?(?:ONLY )?${NOME} (.+)$`,
+  ).exec(cmd);
+  const acoes = m ? partesNoNivelDeFora(m[1]) : null;
+  if (!acoes) return "ALTER TABLE fora da forma";
+  for (const acao of acoes) {
+    if (/^(?:ENABLE|FORCE) ROW LEVEL SECURITY$/.test(acao)) continue;
+    const col = new RegExp(
+      String.raw`^ADD COLUMN (?:IF NOT EXISTS )?${NOME} (.+)$`,
+    ).exec(acao);
+    if (!col)
+      return `ALTER TABLE … ${acao.split(" ").slice(0, 3).join(" ")} (só ADD COLUMN e ENABLE/FORCE ROW LEVEL SECURITY passam)`;
+    const chamada = chamadaDoBanco(col[1]);
+    if (chamada) return `ADD COLUMN chama ${chamada}()`;
+  }
+  return null;
+}
+
+function viewComInvoker(cmd) {
+  const m = new RegExp(
+    String.raw`^CREATE (?:OR REPLACE )?VIEW ${NOME}(?: ?\([^()]*\))? WITH ?\(([^()]*)\) AS `,
+  ).exec(cmd);
+  if (!m) return false;
+  const opcoes = m[1].split(",").map((o) => o.trim());
+  const invoker = opcoes.filter((o) => /^SECURITY_INVOKER\b/.test(o));
+  return (
+    invoker.length > 0 &&
+    invoker.every((o) => /^SECURITY_INVOKER(?: ?= ?(?:TRUE|ON))?$/.test(o))
+  );
+}
+
+function motivoDaPolitica(fora, k, lote) {
+  const m = new RegExp(
+    String.raw`^CREATE POLICY ${NOME} ON (${NOME})(?: AS (PERMISSIVE|RESTRICTIVE))?(?: FOR (?:ALL|SELECT|INSERT|UPDATE|DELETE))?(?: TO (.+?))?(?: USING ?\(\))?(?: WITH CHECK ?\(\))?$`,
+  ).exec(fora);
+  if (!m) return "CREATE POLICY fora da forma";
+  if (m[1].split(".")[0] === "AUTH") return "CREATE POLICY no esquema auth";
+  // restritiva só estreita; permissiva sem TO vale para PUBLIC
+  if (m[2] === "RESTRICTIVE") return null;
+  if (m[3] === undefined || !soPapeisFechados(m[3]))
+    return "CREATE POLICY permissiva fora de TO authenticated/service_role";
+  const tabela = { nome: nomeCanonico(m[1], lote.fatos[k].padrao) };
+  return lote.doLoteAntes("TABELA", tabela, k)
+    ? null
+    : "CREATE POLICY permissiva em tabela que o lote não criou (abre linha que já existe; ali só AS RESTRICTIVE passa)";
+}
+
+function motivoDoGrant(k, lote) {
+  // sem ON é virar membro de um papel, não privilégio de objeto
+  const g = lote.fatos[k].privilegio;
+  if (!g || !g.papeis.every((p) => PAPEIS_FECHADOS.has(p)))
+    return "GRANT fora de privilégio de objeto para authenticated/service_role";
+  if (g.todos) return "GRANT … ON ALL … IN SCHEMA (abre o que já existe)";
+  if (g.objetos.some((o) => noEsquemaAuth(g.tipo, o)))
+    return "GRANT no esquema auth";
+  if (g.objetos.every((o) => lote.doLoteAntes(g.tipo, o, k))) return null;
+  return g.privs.includes("(")
+    ? "GRANT por coluna em tabela que o lote não criou"
+    : "GRANT em objeto que o lote não criou (abre o que já existe)";
+}
+
+// O que um REVOKE pode tirar sem ser do lote: só de PUBLIC e anon, e só de
+// objeto comum (CONNECT do banco, linguagem e afins ficam de fora).
+const TIPOS_DO_REVOKE = new Set([
+  "TABLE",
+  "SEQUENCE",
+  "FUNCTION",
+  "PROCEDURE",
+  "ROUTINE",
+  "SCHEMA",
+  "TYPE",
+  "DOMAIN",
+]);
+
+function motivoDoRevoke(k, lote) {
+  const r = lote.fatos[k].privilegio;
+  if (!r) return "REVOKE fora de privilégio de objeto";
+  if (r.todos)
+    return "REVOKE … ON ALL … IN SCHEMA (tira acesso do que já existe)";
+  if (!TIPOS_DO_REVOKE.has(r.tipo)) return `REVOKE … ON ${r.tipo}`;
+  if (r.objetos.some((o) => noEsquemaAuth(r.tipo, o)))
+    return "REVOKE no esquema auth";
+  if (r.papeis.every((p) => p === "PUBLIC" || p === "ANON")) return null;
+  return r.objetos.every((o) => lote.doLoteAntes(r.tipo, o, k))
+    ? null
+    : "REVOKE de authenticated/service_role em objeto que o lote não criou (tira acesso do que já existe)";
+}
+
+function searchPathSeguro(cmd) {
+  // pg_catalog depois de outro esquema deixa uma função do lote sombrear now()
+  const m = /^SET LOCAL SEARCH_PATH(?: TO | ?= ?)(.+)$/.exec(cmd);
+  if (!m) return false;
+  const esquemas = m[1].split(",").map((e) => e.trim());
+  const k = esquemas.indexOf("PG_CATALOG");
+  return k <= 0;
+}
+
+/**
+ * Camada 2: null quando o comando `k` do lote está na lista do que pode
+ * passar; senão o motivo. `lote` (montado em travaDeTextoDoLote) responde o
+ * que o lote criou antes e o que o mesmo arquivo faz depois.
+ */
+function motivoDaRecusa(cmd, k, lote) {
+  const fora = foraDosParenteses(cmd);
+  if (fora === null) return "parêntese sem par";
+  // o apply já abre a transação do arquivo: COMMIT no meio grava metade, e a
+  // prova (BEGIN … ROLLBACK) deixaria gravado o que vem antes dele
+  if (
+    /^(?:BEGIN|START TRANSACTION|COMMIT|END|ROLLBACK|ABORT|SAVEPOINT|RELEASE|PREPARE TRANSACTION)\b/.test(
+      cmd,
+    )
+  )
+    return "controle de transação no arquivo (migration aqui não leva BEGIN/COMMIT)";
+  if (/^SET LOCAL (?:LOCK_TIMEOUT|STATEMENT_TIMEOUT)(?: TO | ?= ?)/.test(cmd))
+    return null;
+  if (/^SET LOCAL SEARCH_PATH\b/.test(cmd))
+    return searchPathSeguro(cmd)
+      ? null
+      : "SET LOCAL search_path com pg_catalog depois de outro esquema";
+  if (/^COMMENT ON /.test(cmd))
+    // literais em linhas seguidas se juntam num só
+    return /^COMMENT ON [^']+ IS (?:(?:E|N|U&)?' *'(?: ' *')*|NULL)$/.test(cmd)
+      ? null
+      : "COMMENT ON fora da forma";
+  if (/^CREATE (?:UNLOGGED )?TABLE /.test(cmd)) {
+    if (/\b(?:AS|PARTITION|INHERITS)\b/.test(fora))
+      return "CREATE TABLE que copia, particiona ou herda (só tabela nova vazia passa)";
+    // o default privilege do Supabase dá a tabela nova a anon e authenticated
+    const nome = lote.fatos[k].tabela?.nome ?? null;
+    return (nome === null || nome.startsWith("PUBLIC.")) && !lote.rlsDepois(k)
+      ? "CREATE TABLE em public sem ALTER TABLE … ENABLE ROW LEVEL SECURITY depois, no mesmo arquivo"
+      : null;
+  }
+  if (/^CREATE (?:UNIQUE )?INDEX /.test(cmd)) return null;
+  if (/^CREATE (?:OR REPLACE )?FUNCTION /.test(cmd)) {
+    const nome = RE_CRIA_FUNCAO.exec(cmd)?.[1];
+    if (!nome || FUNCOES_DO_CATALOGO.has(nome.split(".").at(-1)))
+      return "CREATE FUNCTION com nome de função do pg_catalog (sombreia o DEFAULT)";
+    if (ehFuncaoDePapel(nome))
+      return `CREATE FUNCTION de função de papel (${nome}): quem é admin não se troca no apply automático`;
+    if (!/\bSECURITY DEFINER\b/.test(fora)) return null;
+    const motivo = motivoDoSearchPathDaDefiner(
+      lote.searchPaths(k),
+      lote.esquemasAntes(k),
+    );
+    if (motivo) return motivo;
+    // função nova nasce com EXECUTE para PUBLIC, anon e authenticated; a que
+    // já existia (CREATE OR REPLACE sem DROP antes, de assinatura que uma
+    // migration anterior cria) guarda a ACL dela — que, numa INVOKER, podia
+    // ser de PUBLIC e anon sem abrir nada, e passa a rodar como o dono. O
+    // REVOKE vem primeiro: com ele, o disco nem é lido.
+    if (lote.revogadaDepois(k)) return null;
+    const origem = lote.origemDaFuncao(k);
+    if (origem === "DEFINER") return null;
+    const semRevoke =
+      "função nova SECURITY DEFINER sem REVOKE … ON FUNCTION … FROM PUBLIC, anon depois, no mesmo arquivo";
+    if (origem === "LOTE") return semRevoke;
+    return origem === "INVOKER"
+      ? "SECURITY DEFINER sem REVOKE … ON FUNCTION … FROM PUBLIC, anon depois, no mesmo arquivo (o CREATE OR REPLACE troca INVOKER por DEFINER: a ACL antiga passa a rodar como o dono)"
+      : `${semRevoke} (CREATE OR REPLACE, mas nenhuma migration anterior no disco cria esta assinatura)`;
+  }
+  if (/^CREATE (?:OR REPLACE )?(?:CONSTRAINT )?TRIGGER /.test(cmd)) {
+    // o gatilho roda o corpo da função em cada linha que chega: só em tabela
+    // que o lote criou (vazia, sem cliente)
+    const m = new RegExp(
+      String.raw`^CREATE (?:OR REPLACE )?(?:CONSTRAINT )?TRIGGER ${NOME} (?:BEFORE|AFTER|INSTEAD OF) .+? ON (${NOME})(?: |$)`,
+    ).exec(fora);
+    const tabela = m
+      ? { nome: nomeCanonico(m[1], lote.fatos[k].padrao) }
+      : null;
+    return tabela && lote.doLoteAntes("TABELA", tabela, k)
+      ? null
+      : "CREATE TRIGGER em tabela que o lote não criou (roda em linha de cliente)";
+  }
+  if (/^CREATE TYPE /.test(cmd)) return null;
+  if (/^CREATE SCHEMA /.test(cmd)) {
+    const m = new RegExp(
+      String.raw`^CREATE SCHEMA (?:IF NOT EXISTS )?${NOME}(?: AUTHORIZATION (${NOME}))?$`,
+    ).exec(cmd);
+    if (!m) return "CREATE SCHEMA com elemento embutido";
+    return m[1] === undefined || m[1] === "POSTGRES"
+      ? null
+      : "CREATE SCHEMA com AUTHORIZATION de papel que não é postgres";
+  }
+  if (/^CREATE (?:OR REPLACE )?VIEW /.test(cmd))
+    return viewComInvoker(cmd)
+      ? null
+      : "CREATE VIEW sem WITH (security_invoker = true)";
+  if (/^CREATE POLICY /.test(cmd)) return motivoDaPolitica(fora, k, lote);
+  if (/^ALTER TABLE /.test(cmd)) return motivoDoAlterTable(cmd);
+  if (/^GRANT /.test(cmd)) return motivoDoGrant(k, lote);
+  if (/^REVOKE /.test(cmd)) return motivoDoRevoke(k, lote);
+  if (/^DROP FUNCTION /.test(cmd)) {
+    const quedas = lote.fatos[k].quedas ?? [];
+    const papel = quedas.find((q) => q && ehFuncaoDePapel(q.cru));
+    if (papel)
+      return `DROP FUNCTION de função de papel (${papel.cru}): quem é admin não se derruba no apply automático`;
+    const voltam =
+      quedas.length > 0 &&
+      quedas.every((q) => q?.nome != null && lote.recriadaDepois(q.nome, k));
+    return voltam
+      ? null
+      : "DROP FUNCTION de função que o lote não recria depois";
+  }
+  return `${cmd.split(" ").slice(0, 2).join(" ")} (fora da lista do que pode passar)`;
+}
+
+/** A versão do nome de arquivo de migration (`<versao>_*.sql`), ou null. */
+const versaoDoArquivo = (arquivo) =>
+  RE_MIGRATION.exec(String(arquivo ?? ""))?.[1] ?? null;
+
+/**
+ * As duas listas de tipos são a mesma assinatura? Como `confere`, mas dos dois
+ * lados (`p_id uuid` ↔ `uuid`, nas duas direções). Nome de argumento
+ * diferente dos dois lados, ou sinônimo de tipo, não confere: recusa falsa,
+ * nunca liberação falsa (e o Postgres nem deixa o OR REPLACE renomear).
+ */
+const mesmaAssinatura = (a, b) =>
+  a !== null &&
+  b !== null &&
+  a.length === b.length &&
+  a.every(
+    (x, i) => x === b[i] || x.endsWith(` ${b[i]}`) || b[i].endsWith(` ${x}`),
+  );
+
+/**
+ * Como a `funcao` ({ nome canônico, args }) está depois das migrations do
+ * `disco` ([{ arquivo, sql }]) de versão MENOR que `versao`: "AUSENTE",
+ * "INVOKER" ou "DEFINER" (a última definição viva). Elas rodam na ordem da
+ * versão (texto, como a release ordena), comando a comando: CREATE [OR
+ * REPLACE] da mesma assinatura a deixa viva, DEFINER se o comando diz
+ * SECURITY DEFINER; ALTER … SECURITY INVOKER que cita o nome a deixa INVOKER
+ * (o ALTER … SECURITY DEFINER não promove: liberaria por um nome parecido);
+ * DROP FUNCTION/ROUTINE/PROCEDURE e ALTER … RENAME TO/SET SCHEMA que a
+ * alcançam (ou que citam o nome e não se leem) a matam. Arquivo que cita o
+ * nome e não se lê (literal sem fim) a deixa AUSENTE: não se sabe. Nome sem
+ * esquema depois de um search_path que não começa no public (ou de
+ * set_config) não é dela. Sem versão, sem disco ou sem assinatura lida:
+ * "AUSENTE".
+ */
+function assinaturaNoDisco(disco, versao, funcao) {
+  if (!disco || versao === null || !funcao) return "AUSENTE";
+  const { nome, args } = funcao;
+  if (nome === null || args === null) return "AUSENTE";
+  const curto = nome.split(".").at(-1);
+  const anteriores = disco
+    .map((m) => ({ ...m, versao: versaoDoArquivo(m.arquivo) }))
+    .filter((m) => m.versao !== null && m.versao < versao)
+    .sort((x, y) => {
+      const [a, b] =
+        x.versao === y.versao ? [x.arquivo, y.arquivo] : [x.versao, y.versao];
+      return a < b ? -1 : a > b ? 1 : 0;
+    });
+  const alcanca = (q, cmd) =>
+    q === null || q.nome === null
+      ? cmd.includes(curto)
+      : q.nome === nome && (q.args === null || mesmaAssinatura(q.args, args));
+  let estado = "AUSENTE";
+  for (const m of anteriores) {
+    const sql = String(m.sql ?? "");
+    if (!sql.toUpperCase().includes(curto)) continue;
+    const lido = normalizarSqlDaTrava(sql);
+    if (lido.erro) {
+      estado = "AUSENTE";
+      continue;
+    }
+    const f = { original: sql, texto: lido.texto };
+    let padrao = "PUBLIC";
+    for (const c of comandosDoTexto(lido.texto)) {
+      if (/^SET (?:LOCAL |SESSION )?SEARCH_PATH\b/.test(c.cmd)) {
+        const listas = listasDeSearchPath(f, c.ini, c.fim);
+        padrao =
+          listas?.length === 1 && listas[0][0] === "public" ? "PUBLIC" : null;
+        continue;
+      }
+      if (/^RESET SEARCH_PATH\b|\bSET_CONFIG\b/.test(c.cmd)) {
+        padrao = null;
+        continue;
+      }
+      const g = fatosDoComando(c.cmd, padrao);
+      const alter =
+        /^ALTER (?:FUNCTION|ROUTINE|PROCEDURE) /.test(c.cmd) &&
+        c.cmd.includes(curto);
+      if (g.funcao?.nome === nome && mesmaAssinatura(g.funcao.args, args))
+        estado = /\bSECURITY DEFINER\b/.test(foraDosParenteses(c.cmd) ?? "")
+          ? "DEFINER"
+          : "INVOKER";
+      else if (g.quedas?.some((q) => alcanca(q, c.cmd))) estado = "AUSENTE";
+      else if (
+        (/^DROP (?:ROUTINE|PROCEDURE) /.test(c.cmd) && c.cmd.includes(curto)) ||
+        (alter && / (?:RENAME TO|SET SCHEMA) /.test(c.cmd))
+      )
+        estado = "AUSENTE";
+      else if (
+        alter &&
+        estado === "DEFINER" &&
+        / SECURITY INVOKER\b/.test(c.cmd)
+      )
+        estado = "INVOKER";
+    }
+  }
+  return estado;
+}
+
+/**
+ * O que as regras do lote perguntam, sobre `comandos` (todos os arquivos, em
+ * ordem). "Antes" é em qualquer arquivo anterior do lote (já aplicado quando
+ * este roda); "depois" é só no MESMO arquivo: o apply é uma transação por
+ * arquivo, e o REVOKE ou a RLS de um arquivo seguinte que falhar não chega.
+ */
+function regrasDoLote(arquivos, comandos, lerMigrationsDoDisco) {
+  const fatos = [];
+  let arquivo = -1;
+  let padrao = "PUBLIC";
+  for (const c of comandos) {
+    // SET LOCAL dura até o fim da transação: do arquivo
+    if (c.a !== arquivo) {
+      arquivo = c.a;
+      padrao = "PUBLIC";
+    }
+    if (/^SET LOCAL SEARCH_PATH\b/.test(c.cmd)) {
+      const listas = listasDeSearchPath(arquivos[c.a], c.ini, c.fim);
+      padrao =
+        listas?.length === 1 && listas[0][0] === "public" ? "PUBLIC" : null;
+    }
+    fatos.push(fatosDoComando(c.cmd, padrao));
+  }
+  const funcaoNova = fatos.map(
+    (f, k) =>
+      f.funcao !== undefined &&
+      (!f.funcao.substitui ||
+        (f.funcao.nome !== null &&
+          fatos
+            .slice(0, k)
+            .some((g) =>
+              g.quedas?.some(
+                (q) =>
+                  q?.nome === f.funcao.nome && confere(f.funcao.args, q.args),
+              ),
+            ))),
+  );
+  const depoisNoArquivo = (k) =>
+    fatos
+      .map((f, j) => ({ f, j }))
+      .filter(({ j }) => j > k && comandos[j].a === comandos[k].a)
+      .map(({ f }) => f);
+  const doLoteAntes = (tipo, o, k) => {
+    if (o.nome === null) return false;
+    const antes = fatos.slice(0, k);
+    switch (tipo) {
+      case "TABELA":
+        return antes.some((f) => f.tabela?.nova && f.tabela.nome === o.nome);
+      case "TABLE":
+        return antes.some(
+          (f) =>
+            (f.tabela?.nova && f.tabela.nome === o.nome) ||
+            f.viewNova === o.nome,
+        );
+      case "FUNCTION":
+      case "ROUTINE":
+      case "PROCEDURE":
+        return antes.some(
+          (f, j) =>
+            funcaoNova[j] &&
+            f.funcao.nome === o.nome &&
+            confere(f.funcao.args, o.args),
+        );
+      case "SCHEMA":
+        return antes.some((f) => f.esquemaNovo === o.nome);
+      case "TYPE":
+      case "DOMAIN":
+        return antes.some((f) => f.tipoNovo === o.nome);
+      default:
+        return false;
+    }
+  };
+  // o disco é lido uma vez, e só se alguma SECURITY DEFINER de CREATE OR
+  // REPLACE sem REVOKE depois perguntar; não ler é não saber (null)
+  let disco;
+  const doDisco = () => {
+    if (disco === undefined) {
+      try {
+        const lidas = lerMigrationsDoDisco();
+        disco = Array.isArray(lidas) ? lidas : null;
+      } catch {
+        disco = null;
+      }
+    }
+    return disco;
+  };
+  return {
+    fatos,
+    funcaoNova,
+    // Para a ACL, de onde vem a função deste comando? "LOTE" (funcaoNova:
+    // nasce aqui) ou, para o CREATE OR REPLACE sem DROP antes, como as
+    // migrations anteriores no disco a deixaram: "AUSENTE", "INVOKER" ou
+    // "DEFINER". Só EXIGE (o REVOKE da definer): o disco diz o que o
+    // repositório criou, não o que o banco tem (função feita à mão no banco
+    // não aparece), então a ausência nunca libera GRANT nem política como se
+    // o objeto fosse do lote — isso continua em doLoteAntes, com funcaoNova.
+    origemDaFuncao: (k) =>
+      funcaoNova[k]
+        ? "LOTE"
+        : assinaturaNoDisco(
+            doDisco(),
+            versaoDoArquivo(arquivos[comandos[k].a].arquivo),
+            fatos[k].funcao,
+          ),
+    doLoteAntes,
+    recriadaDepois: (nome, k) =>
+      fatos.some((f, j) => j > k && f.funcao?.nome === nome),
+    rlsDepois: (k) => {
+      const nome = fatos[k].tabela?.nome ?? null;
+      return nome !== null && depoisNoArquivo(k).some((f) => f.rls === nome);
+    },
+    revogadaDepois: (k) => {
+      const { nome, args } = fatos[k].funcao;
+      if (nome === null) return false;
+      const de = new Set();
+      for (const f of depoisNoArquivo(k)) {
+        const r = f.privilegio;
+        if (r?.verbo !== "REVOKE" || r.todos || r.opcao) continue;
+        if (!["FUNCTION", "ROUTINE"].includes(r.tipo)) continue;
+        if (!/^(?:ALL(?: PRIVILEGES)?|EXECUTE) ?$/.test(r.privs)) continue;
+        if (!r.objetos.some((o) => o.nome === nome && confere(args, o.args)))
+          continue;
+        for (const p of r.papeis) de.add(p);
+      }
+      return de.has("PUBLIC") && de.has("ANON");
+    },
+    searchPaths: (k) =>
+      listasDeSearchPath(
+        arquivos[comandos[k].a],
+        comandos[k].ini,
+        comandos[k].fim,
+      ),
+    esquemasAntes: (k) =>
+      new Set(
+        fatos
+          .slice(0, k)
+          .filter((f) => f.esquemaNovo)
+          .map((f) => f.esquemaNovo.toLowerCase()),
+      ),
+  };
+}
+
+/**
+ * `textos` = [{ arquivo, sql }] (os arquivos de migration do lote, na ordem).
+ * Devolve { ok, achados: [{ arquivo, termo, linha }] }, na ordem do texto.
+ * Achado repetido (mesmo arquivo, termo e linha) sai uma vez; comando que já
+ * caiu num termo do D-2 não sai de novo pela lista do que pode passar.
+ * `lerMigrationsDoDisco()` → [{ arquivo, sql }] das migrations do repositório
+ * (padrão: supabase/migrations): só é chamado se uma SECURITY DEFINER de
+ * CREATE OR REPLACE sem REVOKE depois perguntar se a assinatura já existia.
+ */
+export function travaDeTextoDoLote(
+  textos,
+  { lerMigrationsDoDisco = migrationsNoDisco } = {},
+) {
+  const arquivos = (textos ?? []).map(({ arquivo, sql }) => {
+    const original = String(sql ?? "");
+    return { arquivo, original, ...normalizarSqlDaTrava(original) };
+  });
+  // todos os comandos do lote, em ordem (DROP FUNCTION olha os de depois)
+  const comandos = [];
+  for (const [a, f] of arquivos.entries())
+    if (f.texto !== undefined)
+      for (const c of comandosDoTexto(f.texto)) comandos.push({ a, ...c });
+  const lote = regrasDoLote(arquivos, comandos, lerMigrationsDoDisco);
+
+  const achados = [];
+  const vistos = new Set();
+  for (const [a, f] of arquivos.entries()) {
+    const doArquivo = [];
+    const anotar = (i, termo) => {
+      const linha = f.original.slice(0, i).split("\n").length;
+      const chave = `${f.arquivo}\n${termo}\n${linha}`;
+      if (vistos.has(chave)) return;
+      vistos.add(chave);
+      doArquivo.push({ i, achado: { arquivo: f.arquivo, termo, linha } });
+    };
+    if (f.erro) {
+      anotar(f.i, f.erro);
+      achados.push(...doArquivo.map((x) => x.achado));
+      continue;
+    }
+    const porTermo = [];
+    for (const [termo, re] of TERMOS_DA_TRAVA) {
+      for (const m of f.texto.matchAll(re)) {
+        // o grupo 1 (quando existe) é o começo do ALTER TABLE: o achado é a
+        // palavra depois dele, e a linha é a dela
+        const i = m.index + (m[1]?.length ?? 0);
+        porTermo.push(i);
+        anotar(i, termo);
+      }
+    }
+    for (const [k, c] of comandos.entries()) {
+      if (c.a !== a) continue;
+      if (porTermo.some((i) => i >= c.ini && i < c.fim)) continue;
+      const motivo = motivoDaRecusa(c.cmd, k, lote);
+      if (motivo) anotar(c.ini, motivo);
+    }
+    doArquivo.sort((x, y) => x.i - y.i);
+    achados.push(...doArquivo.map((x) => x.achado));
+  }
+  return { ok: achados.length === 0, achados };
+}
+/* eslint-enable security/detect-unsafe-regex, security/detect-non-literal-regexp */
+
+/** O lote pode ir ao banco sem um humano disparar? Só com `aplicarSozinho: true`. */
+export const loteAplicaSozinho = (lote) =>
+  lote?.aplicarSozinho === true && lote?.nuncaAplicar !== true;
+
+/** O ref do canal canário (recebe a release primeiro e sozinho), ou null. */
+export const canarioDosCanais = (c) =>
+  Object.entries(c?.canais ?? {}).find(([, x]) => x?.canario === true)?.[0] ??
+  null;
+
+/** Os arquivos `<versao>_*.sql` de supabase/migrations: [{ arquivo, sql }]. */
+function sqlDaVersaoNoDisco(versao) {
+  if (!/^\d{13,14}$/.test(String(versao)))
+    throw new Error(`canais-de-backend.json: versão inválida ${versao}`);
+  const pasta = path.join(RAIZ, "supabase", "migrations");
+  return readdirSync(pasta)
+    .filter((n) => RE_MIGRATION.exec(n)?.[1] === versao)
+    .map((arquivo) => ({
+      arquivo,
+      sql: readFileSync(path.join(pasta, arquivo), "utf8"),
+    }));
+}
+
+/** Todas as migrations `<versao>_*.sql` de supabase/migrations: [{ arquivo, sql }]. */
+function migrationsNoDisco() {
+  const pasta = path.join(RAIZ, "supabase", "migrations");
+  return readdirSync(pasta)
+    .filter((n) => RE_MIGRATION.test(n))
+    .sort()
+    .map((arquivo) => ({
+      arquivo,
+      sql: readFileSync(path.join(pasta, arquivo), "utf8"),
+    }));
+}
+
+/**
+ * Lê e valida canais-de-backend.json. `lerSqlDaVersao(versao)` → [{ arquivo,
+ * sql }] só é chamado para lote marcado `aplicarSozinho` (padrão: o disco);
+ * `lerMigrationsDoDisco` vai para a trava de texto (travaDeTextoDoLote).
+ */
+export function lerCanais(
+  caminho = path.join(AQUI, "canais-de-backend.json"),
+  {
+    lerSqlDaVersao = sqlDaVersaoNoDisco,
+    lerMigrationsDoDisco = migrationsNoDisco,
+  } = {},
+) {
   const c = JSON.parse(readFileSync(caminho, "utf8"));
   for (const ref of Object.keys(c.canais ?? {})) {
     if (!RE_REF.test(ref))
       throw new Error(`canais-de-backend.json: ref inválido ${ref}`);
   }
+  const canarios = [];
+  for (const [ref, canal] of Object.entries(c.canais ?? {})) {
+    if (ehLojaDeTeste({ ref }))
+      throw new Error(
+        `canais-de-backend.json: o canal ${ref} (${canal?.nome}) é de uma loja de teste (Almeida, Brand Meliz, Space): elas saíram do caminho de atualização em 16/10/2026 e não entram em nada automático`,
+      );
+    if (canal?.canario !== undefined && typeof canal.canario !== "boolean")
+      throw new Error(
+        `canais-de-backend.json: canario do canal ${ref} precisa ser booleano`,
+      );
+    if (canal?.canario === true) canarios.push(ref);
+  }
+  if (canarios.length > 1)
+    throw new Error(
+      `canais-de-backend.json: mais de um canário (${canarios.join(", ")}): a release vai primeiro para um canário só`,
+    );
   for (const p of c.provasDeObjetos ?? []) {
     for (const consulta of [
       p.consulta,
@@ -173,6 +1457,43 @@ export function lerCanais(caminho = path.join(AQUI, "canais-de-backend.json")) {
       throw new Error(
         `canais-de-backend.json: o lote ${p.consulta} é nuncaAplicar e não pode declarar ausenciaConfirmadaPor nem conferenciasAntesDoApply`,
       );
+    // D-2: a marca de apply automático é por lote, padrão false, nunca junto
+    // de nuncaAplicar, e a trava de texto recusa a MARCA (o arquivo não
+    // carrega) quando o SQL do lote apaga ou reescreve dado.
+    if (p.aplicarSozinho !== undefined) {
+      if (typeof p.aplicarSozinho !== "boolean")
+        throw new Error(
+          `canais-de-backend.json: aplicarSozinho do lote ${p.consulta} precisa ser booleano`,
+        );
+      if (p.aplicarSozinho && p.nuncaAplicar === true)
+        throw new Error(
+          `canais-de-backend.json: o lote ${p.consulta} é nuncaAplicar e não pode ser aplicarSozinho`,
+        );
+    }
+    if (p.aplicarSozinho === true) {
+      if (!Array.isArray(p.versoes) || p.versoes.length === 0)
+        throw new Error(
+          `canais-de-backend.json: o lote ${p.consulta} é aplicarSozinho e não lista versões`,
+        );
+      const textos = [];
+      for (const versao of p.versoes) {
+        const achados = lerSqlDaVersao(versao);
+        if (!Array.isArray(achados) || achados.length === 0)
+          throw new Error(
+            `canais-de-backend.json: o lote ${p.consulta} é aplicarSozinho e a versão ${versao} está sem arquivo de migration`,
+          );
+        if (achados.length > 1)
+          throw new Error(
+            `canais-de-backend.json: o lote ${p.consulta} é aplicarSozinho e a versão ${versao} tem mais de um arquivo de migration`,
+          );
+        textos.push(...achados);
+      }
+      const t = travaDeTextoDoLote(textos, { lerMigrationsDoDisco });
+      if (!t.ok)
+        throw new Error(
+          `canais-de-backend.json: o lote ${p.consulta} está marcado aplicarSozinho, mas a trava de texto recusa: ${t.achados.map((a) => `${a.arquivo} linha ${a.linha} (${a.termo})`).join("; ")}. Tire a marca: esse lote se aplica à mão`,
+        );
+    }
     if (p.soNosRefs !== undefined) {
       if (!Array.isArray(p.soNosRefs) || p.soNosRefs.length === 0)
         throw new Error(
@@ -202,13 +1523,18 @@ const normalizar = (texto) =>
 
 // ------------------------------------------------------------------ etapa 1
 
-/** Confere o deployment candidato. Devolve { ok, deployment, problemas[] }. */
+/**
+ * Confere o deployment candidato. Devolve { ok, deployment, problemas[] }.
+ * `exigirReserva` (a reserva da caderneta configurada em politica.json): o
+ * "/" do candidato também tem de dizer `x-ikcous-reserva: ligada`.
+ */
 export async function conferirCandidato({
   sha,
   deploymentId,
   politica,
   vercelApi,
   fetchImpl,
+  exigirReserva = false,
 }) {
   const problemas = [];
   let d;
@@ -294,6 +1620,7 @@ export async function conferirCandidato({
       await res.text();
       const porteiro = res.headers.get("x-ikcous-porteiro");
       const caderneta = res.headers.get("x-ikcous-caderneta");
+      const reserva = res.headers.get("x-ikcous-reserva");
       if (!porteiro)
         problemas.push(
           `candidato respondeu a "/" (HTTP ${res.status}) sem x-ikcous-porteiro: o middleware (porteiro) não carregou na borda`,
@@ -301,6 +1628,13 @@ export async function conferirCandidato({
       else if (caderneta !== "miss" && caderneta !== "hit")
         problemas.push(
           `candidato respondeu a "/" (HTTP ${res.status}, x-ikcous-porteiro ${celula(porteiro)}) ${caderneta === null ? "sem x-ikcous-caderneta" : `com x-ikcous-caderneta=${celula(caderneta)}`}, esperado miss ou hit: a caderneta da frota não respondeu ao candidato (variáveis IKCOUS_FROTA_* erradas ou faltando, ou o banco da caderneta fora do ar); promover este deploy derrubaria todas as lojas`,
+        );
+      // Reserva configurada: o "não achei" do porteiro diz se o deploy novo
+      // enxerga a Global Config (`ligada`). Sem o cabeçalho, ou com outro
+      // valor, as lojas ficariam sem a reserva quando a caderneta cair.
+      else if (exigirReserva && reserva !== "ligada")
+        problemas.push(
+          `candidato respondeu a "/" (HTTP ${res.status}, x-ikcous-caderneta ${celula(caderneta)}) ${reserva === null ? "sem x-ikcous-reserva" : `com x-ikcous-reserva=${celula(reserva)}`}, esperado ligada: o deploy novo não enxerga a reserva da caderneta (variável GLOBAL_CONFIG ausente neste deploy, ou a Global Config não conectada em Production); promover este deploy deixaria as lojas sem a reserva se a caderneta cair`,
         );
     } catch (e) {
       problemas.push(`"/" do candidato não lida: ${e.message}`);
@@ -607,9 +1941,115 @@ export async function provarBancosFora(
   return provas;
 }
 
-/** O bloqueio de UM endereço com o banco da loja fora do ar, antes do promote. */
-export function motivoDoBancoForaAntes(dominio) {
-  return `o banco da loja em ${dominio} está fora do ar (pausado pelo Supabase ou incidente): o porteiro respondeu 503 banco-indisponivel. A loja NÃO é pulada: ela voltaria com o front novo sobre o banco velho. Saídas: (1) restaurar o projeto ("Restore project" no painel do Supabase; para loja OAuth, \`node scripts/frota/acordar-projeto.mjs\`) e rodar o ensaio de novo; (2) só se a loja NÃO for a IKCOUS nem a Savy, adormecê-la pela caderneta (\`node scripts/frota/estado-da-loja.mjs --adormecer ...\`, decisão do sócio) e rodar o ensaio de novo.`;
+const RE_URL_DO_DEPLOYMENT = /^[a-z0-9.-]+\.vercel\.app$/;
+
+/**
+ * Pergunta à caderneta central se ela responde, DEPOIS do promote, pelo
+ * endereço próprio do deployment promovido (`<url>.vercel.app`, que não é
+ * loja): GET "/" como a 1a abertura, e o porteiro diz em `x-ikcous-caderneta`
+ * o que a caderneta respondeu. É o caminho `miss` que `conferirCandidato` já
+ * provou ANTES do promote, com o mesmo código e as mesmas variáveis
+ * IKCOUS_FROTA_* deste deployment (a sonda não precisa saber onde a caderneta
+ * mora nem a chave dela). Devolve { estado, detalhe }:
+ *  - "no-ar": miss ou hit em alguma tentativa — a caderneta respondeu;
+ *  - "fora": `erro` em TODAS as tentativas (1 + no máximo 1 nova);
+ *  - "nao-rodou": endereço fora de `<x>.vercel.app`, rede, resposta sem
+ *    `x-ikcous-porteiro` ou qualquer outro valor (ausente, reserva): o que não
+ *    prova a caderneta fora. O `detalhe` nunca leva a mensagem do erro.
+ */
+export async function sondarCadernetaDoDeployment(
+  url,
+  { fetchImpl = fetch, timeoutMs = 15000, novasTentativas = 1 } = {},
+) {
+  if (typeof url !== "string" || !RE_URL_DO_DEPLOYMENT.test(url))
+    return {
+      estado: "nao-rodou",
+      detalhe: "sem o endereço próprio (.vercel.app) do deployment promovido",
+    };
+  let ultimo = null;
+  let todasErro = true;
+  for (let n = 0; n <= Math.min(1, Math.max(0, novasTentativas)); n++) {
+    try {
+      const res = await fetchImpl(`https://${url}/?t=${Date.now()}`, {
+        cache: "no-store",
+        redirect: "manual",
+        headers: CABECALHOS_DE_PRIMEIRA_ABERTURA,
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      await res.text().catch(() => "");
+      const porteiro = res.headers.get("x-ikcous-porteiro");
+      const caderneta = res.headers.get("x-ikcous-caderneta");
+      if (porteiro && (caderneta === "miss" || caderneta === "hit"))
+        return {
+          estado: "no-ar",
+          detalhe: `${url} respondeu HTTP ${res.status} com x-ikcous-caderneta: ${caderneta}`,
+        };
+      if (porteiro && caderneta === "erro") {
+        ultimo = `${url} respondeu HTTP ${res.status} com x-ikcous-caderneta: erro`;
+        continue;
+      }
+      todasErro = false;
+      ultimo = porteiro
+        ? `${url} respondeu HTTP ${res.status} com x-ikcous-caderneta: ${celula(caderneta ?? "(ausente)")}`
+        : `${url} respondeu HTTP ${res.status} sem x-ikcous-porteiro`;
+    } catch (e) {
+      todasErro = false;
+      ultimo = `${url} não respondeu (${e?.name === "TimeoutError" || e?.name === "AbortError" ? "tempo esgotado" : "erro de rede"})`;
+    }
+  }
+  return { estado: todasErro ? "fora" : "nao-rodou", detalhe: ultimo };
+}
+
+/**
+ * A prova de que a caderneta caiu, para a reserva depois do promote:
+ * `sondar(url)` (a dependência `sondarCaderneta`) protegida — dependência
+ * ausente, que lança ou que devolve algo fora do contrato = "nao-rodou", o
+ * lado seguro (o rollback fica).
+ */
+export async function provarCadernetaFora(url, sondar) {
+  if (typeof sondar !== "function")
+    return {
+      estado: "nao-rodou",
+      detalhe: "a sonda da caderneta não está disponível",
+    };
+  try {
+    const r = await sondar(url);
+    if (r?.estado === "fora" || r?.estado === "no-ar")
+      return { estado: r.estado, detalhe: String(r.detalhe ?? "") };
+    return {
+      estado: "nao-rodou",
+      detalhe: String(r?.detalhe ?? "sem resposta da sonda"),
+    };
+  } catch {
+    return {
+      estado: "nao-rodou",
+      detalhe: "a sonda da caderneta falhou ao rodar",
+    };
+  }
+}
+
+/**
+ * O motivo (bloqueio ou aviso de quarentena) de UM endereço com o banco da
+ * loja fora do ar, antes do promote (C7 Bloco B, B6).
+ * - Padrão (`pulada` false, sem `motivoDaRecusa`): texto original, usado com
+ *   exigência não vazia ou quarentena desligada.
+ * - `pulada: true`: quarentena ligada + exigência vazia + loja comum validada.
+ * - `motivoDaRecusa` (texto): quarentena ligada + exigência vazia, mas a loja
+ *   não pôde ser pulada (protegida, domínio sem dono provado, SHA ≠ base, etc.).
+ */
+export function motivoDoBancoForaAntes(dominio, opcoes = {}) {
+  const pulada = opcoes?.pulada === true;
+  const motivoDaRecusa =
+    typeof opcoes?.motivoDaRecusa === "string" && opcoes.motivoDaRecusa.trim()
+      ? opcoes.motivoDaRecusa.trim()
+      : null;
+  if (pulada) {
+    return `o banco da loja em ${dominio} está fora do ar (pausado pelo Supabase ou incidente): o porteiro respondeu 503 banco-indisponivel. Loja pulada nesta versão (quarentena ligada e a release não exige nada novo do banco nem das funções): quando o banco voltar, o site novo não pede nada que ela não tenha. Restaurar o projeto ("Restore project" no painel do Supabase; para loja OAuth, \`node scripts/frota/acordar-projeto.mjs\`) depois.`;
+  }
+  const regra = motivoDaRecusa
+    ? `A loja NÃO é pulada (${motivoDaRecusa}).`
+    : "A loja NÃO é pulada: ela voltaria com o front novo sobre o banco velho.";
+  return `o banco da loja em ${dominio} está fora do ar (pausado pelo Supabase ou incidente): o porteiro respondeu 503 banco-indisponivel. ${regra} Saídas: (1) restaurar o projeto ("Restore project" no painel do Supabase; para loja OAuth, \`node scripts/frota/acordar-projeto.mjs\`) e rodar o ensaio de novo; (2) só se a loja NÃO for a IKCOUS nem a Savy, adormecê-la pela caderneta (\`node scripts/frota/estado-da-loja.mjs --adormecer ...\`, decisão do sócio) e rodar o ensaio de novo.`;
 }
 
 /**
@@ -620,12 +2060,22 @@ export function motivoDoBancoForaAntes(dominio) {
  * (achado da revisão final, 06/10). Passam só:
  *   - ENDERECO_ANTIGO (o promote existe para isso);
  *   - ADORMECIDA/ENCERRADA (loja fora do ar por decisão, L8);
+ *   - BANCO_INDISPONIVEL somente nos domínios explicitamente listados em
+ *     `opcoes.aceitarBancoForaEm` (C7 Bloco B, B6: quarentena ligada, exigência
+ *     vazia e loja comum identificada; qualquer outro achado no mesmo domínio
+ *     continua bloqueando);
  *   - BUILD_DIVERGENTE de um endereço que NÃO serve o SHA da release — é o
  *     build velho que o promote substitui; no build da release, bloqueia.
  * Roteamento, ficha, isolamento, redirecionamento e estado esperado não mudam
  * com o promote: bloqueiam sempre.
  */
-export function problemasAntesDoPromote(conferencia, sha) {
+export function problemasAntesDoPromote(conferencia, sha, opcoes = {}) {
+  const aceitarBancoForaEm = opcoes?.aceitarBancoForaEm ?? null;
+  const permitidosBancoFora = new Set();
+  if (aceitarBancoForaEm instanceof Set || Array.isArray(aceitarBancoForaEm)) {
+    for (const d of aceitarBancoForaEm)
+      if (typeof d === "string" && d) permitidosBancoFora.add(d);
+  }
   const saida = [];
   for (const r of conferencia?.resultados ?? []) {
     const achados = Array.isArray(r.achados) ? r.achados : [];
@@ -637,15 +2087,23 @@ export function problemasAntesDoPromote(conferencia, sha) {
       RE_SHA.test(codeSha) &&
       codeSha !== sha
     );
+    const aceitaBancoFora = permitidosBancoFora.has(r.dominio);
     const bloqueiam = achados.filter((a) => {
       const classe = a?.classe ?? r.classe;
       if (classe === "ENDERECO_ANTIGO") return false;
       // Loja fora do ar por decisão (L8): não recebe a release, não bloqueia.
       if (CLASSES_FORA_DO_AR.has(classe)) return false;
+      // C7 Bloco B (B6): BANCO_INDISPONIVEL só passa no conjunto fechado de
+      // domínios já provados como loja comum elegível à quarentena.
+      if (classe === "BANCO_INDISPONIVEL" && aceitaBancoFora) return false;
       if (classe === "BUILD_DIVERGENTE" && !serveARelease) return false;
       return true;
     });
-    if (!achados.length && !CLASSES_ACEITAS_ANTES.has(r.classe))
+    if (
+      !achados.length &&
+      !CLASSES_ACEITAS_ANTES.has(r.classe) &&
+      !(r.classe === "BANCO_INDISPONIVEL" && aceitaBancoFora)
+    )
       bloqueiam.push({ classe: r.classe, motivo: "sem detalhe" });
     if (bloqueiam.length)
       saida.push(
@@ -653,6 +2111,54 @@ export function problemasAntesDoPromote(conferencia, sha) {
       );
   }
   return saida;
+}
+
+/**
+ * Domínios conhecidos de uma loja antes do promote: tanto os sondados ativos
+ * (`lojasAntes`) quanto os endereços com banco fora já pulados na quarentena
+ * (`bancoForaAntes`, cada entrada `{ ref, dominios }` ou `{ ref, dominio }`).
+ */
+function dominiosAntesDaLoja(ref, lojasAntes, bancoForaAntes) {
+  if (typeof ref !== "string" || !ref) return [];
+  const dominios = [];
+  if (Array.isArray(lojasAntes)) {
+    for (const l of lojasAntes) {
+      if (l?.ref !== ref || !Array.isArray(l.dominios)) continue;
+      for (const d of l.dominios)
+        if (typeof d === "string" && d) dominios.push(d);
+    }
+  }
+  if (Array.isArray(bancoForaAntes)) {
+    for (const b of bancoForaAntes) {
+      if (b?.ref !== ref) continue;
+      if (Array.isArray(b.dominios)) {
+        for (const d of b.dominios)
+          if (typeof d === "string" && d) dominios.push(d);
+      } else if (typeof b.dominio === "string" && b.dominio) {
+        dominios.push(b.dominio);
+      }
+    }
+  }
+  return dominios;
+}
+
+function donaDoDominioAntes(dominio, lojasAntes, bancoForaAntes) {
+  if (typeof dominio !== "string" || !dominio) return null;
+  if (Array.isArray(lojasAntes)) {
+    const ativa = lojasAntes.find(
+      (l) => Array.isArray(l?.dominios) && l.dominios.includes(dominio),
+    );
+    if (ativa && typeof ativa.ref === "string") return ativa;
+  }
+  if (Array.isArray(bancoForaAntes)) {
+    const fora = bancoForaAntes.find(
+      (b) =>
+        (Array.isArray(b?.dominios) && b.dominios.includes(dominio)) ||
+        b?.dominio === dominio,
+    );
+    if (fora && typeof fora.ref === "string") return fora;
+  }
+  return null;
 }
 
 /**
@@ -693,11 +2199,18 @@ export function soEnderecosSemResposta(pos, deploymentId) {
  *    página 503 sem marca nem ref não mostra loja de ninguém. Voltar a frota não
  *    traz o banco de volta.
  * Loja cadastrada que não apareceu só passa se, ANTES do promote (`lojasAntes`,
- * as lojas do inventário com seus domínios), um endereço dela está agora em
- * `bancoFora`: o 503 não traz ref, e essa é a única prova de quem ele é. Sem
- * `lojasAntes`, loja sumida é FALHOU. Endereço que sumiu do inventário é FALHOU.
+ * as lojas ativas do inventário, ou `bancoForaAntes`, as lojas já puladas por
+ * banco fora na quarentena com exigência vazia — C7 B6), um endereço dela está
+ * agora em `bancoFora`: o 503 não traz ref, e essa é a única prova de quem ele
+ * é. Sem `lojasAntes` nem `bancoForaAntes`, loja sumida é FALHOU. Endereço que
+ * sumiu do inventário é FALHOU.
  */
-export function incertezaDepoisDoPromote(pos, deploymentId, lojasAntes = []) {
+export function incertezaDepoisDoPromote(
+  pos,
+  deploymentId,
+  lojasAntes = [],
+  bancoForaAntes = [],
+) {
   if (pos?.ok === true || !Array.isArray(pos?.resultados)) return null;
   if (typeof deploymentId !== "string" || !deploymentId) return null;
   if (pos.vercel?.ok !== true || pos.inventario?.completo !== true) return null;
@@ -729,13 +2242,10 @@ export function incertezaDepoisDoPromote(pos, deploymentId, lojasAntes = []) {
     else return null;
   }
   const antes = Array.isArray(lojasAntes) ? lojasAntes : [];
+  const jaForaAntes = Array.isArray(bancoForaAntes) ? bancoForaAntes : [];
   for (const loja of cobertura.lojasNaoSondadas) {
-    const dela = antes.find((l) => l?.ref === loja?.ref);
-    if (
-      !Array.isArray(dela?.dominios) ||
-      !dela.dominios.some((d) => bancoFora.has(d))
-    )
-      return null;
+    const dominiosDela = dominiosAntesDaLoja(loja?.ref, antes, jaForaAntes);
+    if (!dominiosDela.some((d) => bancoFora.has(d))) return null;
   }
   if (!semResposta.size && !bancoFora.size) return null;
   return {
@@ -744,19 +2254,95 @@ export function incertezaDepoisDoPromote(pos, deploymentId, lojasAntes = []) {
   };
 }
 
-// ------------------------------------------------------------------ etapa 3: migrations
+/** Achados que, sozinhos, dizem "a caderneta e/ou o banco caiu", nunca "front errado". */
+const CLASSES_SEM_ROLLBACK = new Set([
+  "CADERNETA_NA_RESERVA",
+  "BANCO_INDISPONIVEL",
+]);
 
-export function migrationsDaRelease(nomesDeArquivo, politica) {
-  const fora = new Set(
-    (politica.migrationsForaDaRelease ?? []).map((m) => m.versao),
-  );
-  const versoes = [];
-  for (const nome of nomesDeArquivo) {
-    const m = RE_MIGRATION.exec(nome);
-    if (m && !fora.has(m[1])) versoes.push(m[1]);
+/**
+ * DEPOIS do promote: o que reprova a conferência é SÓ a caderneta central na
+ * reserva (CADERNETA_NA_RESERVA), com ou sem o banco da loja fora
+ * (BANCO_INDISPONIVEL)? Devolve { naReserva, bancoFora } (domínios, em ordem)
+ * ou null. É CANDIDATO a FALHOU (código 1) sem o rollback, e só isso: o
+ * candidato `.vercel.app` não é loja e só exercitou o caminho `miss` do
+ * porteiro novo (`conferirCandidato`), nunca o `hit`, então a reserva nas
+ * lojas pode ser um porteiro novo que não lê o hit, com a caderneta no ar.
+ * Quem chama ainda tem de provar a caderneta fora (`provarCadernetaFora`,
+ * pelo endereço próprio do deployment promovido); respondendo ela, ou sem
+ * prova, é o FALHOU com o rollback. Mesmas provas
+ * de `incertezaDepoisDoPromote`: Vercel lida, inventário completo, cada
+ * endereço que reprova aponta para `deploymentId` e só tem estes achados,
+ * nenhum endereço sumiu, endereço na reserva COM página serve a ficha
+ * (`ficha.refs`) exatamente da loja dona dele em `lojasAntes` (ou em
+ * `bancoForaAntes` — C7 B6) (sem ficha, sem dona ou com outro ref = null: a
+ * reserva abrindo a loja errada pede o rollback), e loja cadastrada que não
+ * apareceu tinha, antes do promote, um endereço agora na reserva (com a página
+ * dela) ou com o banco fora. Sem NENHUM endereço na reserva é null: só banco é
+ * o INCERTO de antes. O banco fora daqui ainda tem de ser provado pela sonda
+ * direta (quem chama), salvo os já pulados por banco fora antes do promote.
+ */
+export function cadernetaForaDepoisDoPromote(
+  pos,
+  deploymentId,
+  lojasAntes = [],
+  bancoForaAntes = [],
+) {
+  if (pos?.ok === true || !Array.isArray(pos?.resultados)) return null;
+  if (typeof deploymentId !== "string" || !deploymentId) return null;
+  if (pos.vercel?.ok !== true || pos.inventario?.completo !== true) return null;
+  const cobertura = pos.cobertura;
+  if (
+    !Array.isArray(cobertura?.lojasNaoSondadas) ||
+    !Array.isArray(cobertura?.dominiosNaoSondados) ||
+    cobertura.dominiosNaoSondados.length
+  )
+    return null;
+  const naReserva = new Set();
+  const bancoFora = new Set();
+  const antes = Array.isArray(lojasAntes) ? lojasAntes : [];
+  const jaForaAntes = Array.isArray(bancoForaAntes) ? bancoForaAntes : [];
+  for (const r of pos.resultados) {
+    if (CLASSES_SEM_FALHA.has(r?.classe)) continue;
+    const achados = Array.isArray(r?.achados) ? r.achados : [];
+    if (!achados.length || r.deploymentId !== deploymentId) return null;
+    if (!achados.every((a) => CLASSES_SEM_ROLLBACK.has(a?.classe))) return null;
+    const reserva = achados.some((a) => a.classe === "CADERNETA_NA_RESERVA");
+    const semBanco = achados.some((a) => a.classe === "BANCO_INDISPONIVEL");
+    // Na reserva COM página (sem o banco fora), a página tem de ser da loja
+    // DONA do endereço antes do promote: a reserva abrindo outra loja é
+    // isolamento quebrado, e pode ser do front novo. Só o 503 do banco fora
+    // não traz ref; esse passa pela sonda direta ao banco (quem chama).
+    if (reserva && !semBanco) {
+      const dona = donaDoDominioAntes(r.dominio, antes, jaForaAntes);
+      const refs = r.ficha?.refs;
+      if (
+        typeof dona?.ref !== "string" ||
+        !Array.isArray(refs) ||
+        refs.length !== 1 ||
+        refs[0] !== dona.ref
+      )
+        return null;
+    }
+    if (reserva) naReserva.add(r.dominio);
+    if (semBanco) bancoFora.add(r.dominio);
   }
-  return [...new Set(versoes)].sort();
+  if (!naReserva.size) return null;
+  // Loja sumida: um endereço dela está agora na reserva (com a página DELA,
+  // conferida acima) ou com o banco fora (503 sem ref).
+  for (const loja of cobertura.lojasNaoSondadas) {
+    const dominiosDela = dominiosAntesDaLoja(loja?.ref, antes, jaForaAntes);
+    if (!dominiosDela.some((d) => naReserva.has(d) || bancoFora.has(d)))
+      return null;
+  }
+  return {
+    naReserva: [...naReserva].sort(),
+    bancoFora: [...bancoFora].sort(),
+  };
 }
+
+// ------------------------------------------------------------------ etapa 3: migrations
+// (`migrationsDaRelease` vem de `./exigencia-da-release.mjs` e é re-exportada no topo.)
 
 /**
  * Devolve as versões REMOTAS (ledger) da saída de `supabase migration list`.
@@ -1140,10 +2726,86 @@ export const CONSULTAS_DE_ROL_FECHADO = new Set([
   "215b-antes-a-peca-de-produto-excluido-fica-fora-e-o-vale-nao-e-dinheiro-base-vigente",
   "216a-conferir-o-caixa-de-ontem-aberto-nao-some-do-saldo-aplicado",
   "216b-antes-o-caixa-de-ontem-aberto-nao-some-do-saldo-base-vigente",
+  "217a-conferir-a-loja-que-saiu-pausa-o-pedido-novo-aplicado",
+  "217b-antes-a-loja-que-saiu-pausa-o-pedido-novo-base-vigente",
+  "218a-conferir-o-frete-de-ida-so-sai-do-lucro-quando-foi-devolvido-aplicado",
+  "218b-antes-o-frete-de-ida-so-sai-do-lucro-quando-foi-devolvido-base-vigente",
   "219a-conferir-a-despesa-nao-entra-no-caixa-fechado-aplicado",
   "219b-antes-a-despesa-nao-entra-no-caixa-fechado-base-vigente",
   "220a-conferir-desistencia-por-contato",
   "220b-antes-desistencia-por-contato",
+  "221a-conferir-o-codigo-do-pedido-vale-nos-dois-celulares-aplicado",
+  "221b-antes-o-codigo-do-pedido-vale-nos-dois-celulares-base-vigente",
+  "223a-conferir-a-resposta-nao-apaga-a-mais-nova-aplicado",
+  "223b-antes-a-resposta-nao-apaga-a-mais-nova-base-vigente",
+  "225a-conferir-o-comprovante-nao-gasta-a-cota-do-codigo-aplicado",
+  "225b-antes-o-comprovante-nao-gasta-a-cota-do-codigo-base-vigente",
+  "226a-conferir-cada-pedido-tem-um-codigo-por-dia-garantido-aplicado",
+  "226b-antes-cada-pedido-tem-um-codigo-por-dia-garantido-base-vigente",
+  "227a-conferir-a-devolucao-confere-o-que-a-pessoa-viu-aplicado",
+  "227b-antes-a-devolucao-confere-o-que-a-pessoa-viu-base-vigente",
+  "228a-conferir-a-devolucao-por-fora-guarda-a-origem-aplicado",
+  "228b-antes-a-devolucao-por-fora-guarda-a-origem-base-vigente",
+  "229a-conferir-o-prazo-de-troca-vale-o-da-compra-aplicado",
+  "229b-antes-o-prazo-de-troca-vale-o-da-compra-base-vigente",
+  "230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado",
+  "230b-antes-o-estorno-concluido-avisa-a-cliente-base-vigente",
+  "231a-conferir-o-lucro-desconta-as-saidas-distintas-aplicado",
+  "231b-antes-o-lucro-desconta-as-saidas-distintas-base-vigente",
+  "232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado",
+  "232b-antes-o-estorno-vinculado-fica-no-mes-da-saida-base-vigente",
+  "233a-conferir-o-pedido-de-visitante-tem-dois-codigos-por-dia-aplicado",
+  "233b-antes-o-pedido-de-visitante-tem-dois-codigos-por-dia-base-vigente",
+  "234a-conferir-visitante-sem-confirmacao-vence-aplicado",
+  "234b-antes-visitante-sem-confirmacao-vence-base-vigente",
+  "235a-conferir-so-avalia-quem-recebeu-aplicado",
+  "235b-antes-so-avalia-quem-recebeu-base-vigente",
+  "236a-conferir-a-troca-baixa-do-estoque-a-peca-entregue-aplicado",
+  "236b-antes-a-troca-baixa-do-estoque-a-peca-entregue-base-vigente",
+  "237a-conferir-a-categoria-sem-troca-vale-a-da-compra-aplicado",
+  "237b-antes-a-categoria-sem-troca-vale-a-da-compra-base-vigente",
+  "239a-conferir-a-devolucao-por-fora-avisa-a-cliente-aplicado",
+  "239b-antes-a-devolucao-por-fora-avisa-a-cliente-base-vigente",
+  "241a-conferir-o-inicio-desconta-o-que-pode-ja-ter-saido-aplicado",
+  "241b-antes-o-inicio-desconta-o-que-pode-ja-ter-saido-base-vigente",
+  "242a-conferir-a-devolucao-em-duas-partes-fecha-o-pedido-aplicado",
+  "242b-antes-a-devolucao-em-duas-partes-fecha-o-pedido-base-vigente",
+  "243a-conferir-o-lucro-tira-o-dinheiro-do-pedido-cancelado-aplicado",
+  "243b-antes-o-lucro-tira-o-dinheiro-do-pedido-cancelado-base-vigente",
+  "244a-conferir-a-taxa-de-devolucao-nao-conta-o-cancelado-antes-do-envio-aplicado",
+  "244b-antes-a-taxa-de-devolucao-nao-conta-o-cancelado-antes-do-envio-base-vigente",
+  "245a-conferir-os-avisos-da-cliente-nao-afirmam-aplicado",
+  "245b-antes-os-avisos-da-cliente-nao-afirmam-base-vigente",
+  "246a-conferir-o-aviso-em-massa-nao-conta-a-equipe-aplicado",
+  "246b-antes-o-aviso-em-massa-nao-conta-a-equipe-base-vigente",
+  "247a-conferir-o-banco-diz-o-seu-nivel-aplicado",
+  "247b-antes-o-banco-diz-o-seu-nivel-ausente",
+  "248a-conferir-a-saude-da-loja-conta-os-aparelhos-do-aviso-aplicado",
+  "248b-antes-a-saude-da-loja-conta-os-aparelhos-do-aviso-base-vigente",
+  "249a-conferir-o-pedido-sem-item-e-recusado-aplicado",
+  "249b-antes-o-pedido-sem-item-e-recusado-base-vigente",
+  "250a-conferir-a-devolucao-inteira-devolve-o-que-foi-pago-aplicado",
+  "250b-antes-a-devolucao-inteira-devolve-o-que-foi-pago-base-vigente",
+  "251a-conferir-o-comprovante-aguenta-o-dia-forte-aplicado",
+  "251b-antes-o-comprovante-aguenta-o-dia-forte-base-vigente",
+  "252a-conferir-o-dinheiro-sem-registro-fica-anotado-aplicado",
+  "252b-antes-o-dinheiro-sem-registro-fica-anotado-ausente",
+  "256a-conferir-o-pedido-de-conta-sem-aceite-vence-em-7-dias-aplicado",
+  "256b-antes-o-pedido-de-conta-sem-aceite-vence-em-7-dias-base-vigente",
+  "257a-conferir-a-conta-com-tres-pedidos-pelo-app-sem-pagar-espera-aplicado",
+  "257b-antes-a-conta-com-tres-pedidos-pelo-app-sem-pagar-espera-base-vigente",
+  "254a-conferir-a-gestao-le-ha-quantos-dias-o-pedido-de-privacidade-espera-aplicado",
+  "254b-antes-a-gestao-le-ha-quantos-dias-o-pedido-de-privacidade-espera-ausente",
+  "258a-conferir-analise-por-categoria-filtra-pedidos-antes-aplicado",
+  "258b-antes-analise-por-categoria-filtra-pedidos-antes",
+  "260a-conferir-indices-banco-grande-aplicado",
+  "260b-antes-indices-banco-grande-ausente",
+  "261a-conferir-indices-banco-grande-fase2-aplicado",
+  "261b-antes-indices-banco-grande-fase2-ausente",
+  "262a-conferir-order-refunds-rls-initplan-aplicado",
+  "262b-antes-order-refunds-rls-initplan-base-vigente",
+  "263a-conferir-rpcs-paginadas-painel-escala-aplicado",
+  "263b-antes-rpcs-paginadas-painel-escala-base-vigente",
 ]);
 
 /** Lê a linha VEREDITO-CONSULTA que scripts/publicacao/conferir-banco.cjs imprime. */
@@ -1299,21 +2961,25 @@ export async function evidenciaDaProva({
   // que ainda não terminaram, de qualquer idade. A folga cobre o relógio daqui
   // diferente do relógio do GitHub.
   const ate = agora + FOLGA_DO_RELOGIO_MS;
+  // Os projetos cujos runs decidem ESTA prova: o leitor só descarta a lista em
+  // cache quando o robô dispara ou termina um run de um deles (invalidarRuns).
+  const projetosDaPergunta = [projeto, ...projetosNoMesmoBanco];
   let estouro = null;
   const lerRuns = (workflow, opcoes) =>
-    Promise.resolve(deps.listarRuns(workflow, { ...opcoes, ate })).catch(
-      (e) => {
-        // comUmaRetentativa embrulha a falha da 2ª tentativa num Error novo:
-        // o estouro chega como `cause` (rede caiu na 1ª, a 2ª estourou).
-        if (
-          e?.code !== "JANELA_ESTOUROU" &&
-          e?.cause?.code !== "JANELA_ESTOUROU"
-        )
-          throw e;
-        estouro = e;
-        return null;
-      },
-    );
+    Promise.resolve(
+      deps.listarRuns(workflow, {
+        ...opcoes,
+        ate,
+        projetos: projetosDaPergunta,
+      }),
+    ).catch((e) => {
+      // comUmaRetentativa embrulha a falha da 2ª tentativa num Error novo:
+      // o estouro chega como `cause` (rede caiu na 1ª, a 2ª estourou).
+      if (e?.code !== "JANELA_ESTOUROU" && e?.cause?.code !== "JANELA_ESTOUROU")
+        throw e;
+      estouro = e;
+      return null;
+    });
   const estourou = () => ({
     ok: false,
     estado: "JANELA_ESTOUROU",
@@ -1618,63 +3284,8 @@ export function decidirLote({
 }
 
 // ------------------------------------------------------------------ etapa 3: functions
-
-/** verify_jwt esperado por function, lido do config.toml do SHA (padrão do Supabase: true). */
-export function verifyJwtDoConfig(toml) {
-  const mapa = {};
-  let atual = null;
-  for (const linha of String(toml ?? "").split(/\r?\n/)) {
-    const cab = /^\s*\[functions\."?([a-z0-9_-]+)"?\]\s*$/.exec(linha);
-    if (cab) {
-      atual = cab[1];
-      continue;
-    }
-    if (/^\s*\[/.test(linha)) {
-      atual = null;
-      continue;
-    }
-    const v = /^\s*verify_jwt\s*=\s*(true|false)\s*$/.exec(linha);
-    if (atual && v) mapa[atual] = v[1] === "true";
-  }
-  return mapa;
-}
-
-/** Especificadores relativos importados/reexportados por um arquivo TS/JS. */
-export function importsRelativos(fonte) {
-  const especs = new Set();
-  // eslint-disable-next-line security/detect-unsafe-regex -- roda só sobre o código das functions do próprio repositório no SHA da release (texto versionado e limitado), nunca sobre entrada externa.
-  const re =
-    /(?:\bimport\s+(?:[^'"`;]*?\s+from\s+)?|\bexport\s+[^'"`;]*?\s+from\s+|\bimport\s*\(\s*)["']([^"']+)["']/g;
-  for (const m of String(fonte ?? "").matchAll(re)) {
-    if (m[1].startsWith("./") || m[1].startsWith("../")) especs.add(m[1]);
-  }
-  return [...especs];
-}
-
-/**
- * Conjunto de arquivos que o pacote de uma function deve ter num SHA:
- * supabase/functions/<nome>/index.ts e tudo o que ele importa por caminho
- * relativo, transitivo. Map caminho → conteúdo (null = importado mas ausente).
- */
-export function arquivosEsperados(nome, ler) {
-  const raiz = `supabase/functions/${nome}/index.ts`;
-  const vistos = new Map();
-  const fila = [raiz];
-  while (fila.length) {
-    const atual = fila.shift();
-    if (vistos.has(atual)) continue;
-    const conteudo = ler(atual);
-    vistos.set(atual, conteudo);
-    if (conteudo === null || !/\.(ts|tsx|js|mjs)$/.test(atual)) continue;
-    for (const espec of importsRelativos(conteudo)) {
-      const destino = path.posix.normalize(
-        path.posix.join(path.posix.dirname(atual), espec),
-      );
-      if (destino.startsWith("supabase/functions/")) fila.push(destino);
-    }
-  }
-  return vistos;
-}
+// (`verifyJwtDoConfig`, `importsRelativos` e `arquivosEsperados` vêm de
+// `./exigencia-da-release.mjs` e são re-exportados no topo.)
 
 /**
  * Compara o pacote baixado do ar com o conjunto esperado no SHA e na base.
@@ -1714,20 +3325,180 @@ export function classificarFuncao(baixados, esperadosSha, esperadosBase) {
   };
 }
 
+const CACHE_ARQUIVOS_ESPERADOS = new WeakMap();
+
+/**
+ * Calcula `arquivosEsperados(nome, ...)` com cache no escopo da referência
+ * `lerArquivoNoSha` (`WeakMap`: isola 100% entre rodadas/testes com leitores
+ * distintos e sem estado global vazando). Devolve sempre uma cópia rasa do
+ * `Map` para que nenhuma mutação externa corrompa a entrada em cache.
+ * Em erro de leitura, nada é gravado no cache.
+ */
+export function arquivosEsperadosNoSha(
+  lerArquivoNoSha,
+  sha,
+  nome,
+  { onde } = {},
+) {
+  if (typeof lerArquivoNoSha !== "function")
+    throw new TypeError(
+      "arquivosEsperadosNoSha: lerArquivoNoSha precisa ser função",
+    );
+  let porChave = CACHE_ARQUIVOS_ESPERADOS.get(lerArquivoNoSha);
+  if (!porChave) {
+    porChave = new Map();
+    CACHE_ARQUIVOS_ESPERADOS.set(lerArquivoNoSha, porChave);
+  }
+  const estrito = typeof onde === "string" && onde.length > 0;
+  const chave = `${estrito ? "1" : "0"}\0${sha}\0${nome}`;
+  const guardado = porChave.get(chave);
+  if (guardado) return new Map(guardado);
+  const ler = estrito
+    ? (c) => {
+        const v = lerArquivoNoSha(sha, c);
+        if (v !== null && typeof v !== "string")
+          throw new Error(
+            `${onde}: lerArquivoNoSha devolveu ${typeof v} para ${c} (precisa ser texto ou null, na hora)`,
+          );
+        return v;
+      }
+    : (c) => lerArquivoNoSha(sha, c);
+  const resultado = arquivosEsperados(nome, ler);
+  porChave.set(chave, resultado);
+  return new Map(resultado);
+}
+
 // ------------------------------------------------------------------ etapa 3: paralelo e nova tentativa
 
 /**
- * Quantas lojas a etapa 3 lê ao mesmo tempo. Cada loja custa ~16 comandos
+ * Quantas lojas a etapa 3 lê ao mesmo tempo. Cada loja custa ~17 comandos
  * (link, migration list, functions list e um download por function), e em
  * série 60 lojas levavam 1 a 2 horas de ensaio (auditoria de escala, 25/11/2026,
- * item B6). 4 é o teto: cada leitura já vai à API do Supabase e do GitHub, e
- * subir sem medir só troca lentidão por erro 429. `deps.lojasEmParalelo` só
- * pode DIMINUIR este número (os testes usam 1 para comparar com o serial).
+ * item B6; com 300 lojas, 75 a 150 min em 4 por vez, medido em 01/12/2026).
+ *
+ * 8 (era 4 até 01/12/2026). A base: o limite da Management API do Supabase
+ * (120 requisições/min) vale POR USUÁRIO, POR PROJETO e POR ENDPOINT, e cada
+ * loja é um projeto; então ler 8 lojas juntas não divide o limite de nenhuma
+ * delas (https://supabase.com/docs/guides/platform/management-api). O único
+ * limite compartilhado é o do GitHub (5.000 requisições/h por usuário, 100
+ * simultâneas; 1 `gh run view --log` por loja por migration nova), e 8 está
+ * longe dele. É um PASSO MEDIDO, não um chute: a próxima subida (12?) só vem
+ * depois de medir um ensaio real (as linhas de progresso mostram o tempo de
+ * cada loja) sem nenhum HTTP 429. `deps.lojasEmParalelo` só pode DIMINUIR este
+ * número (os testes usam 1 para comparar com o serial).
  */
-export const PRONTIDAO_LOJAS_EM_PARALELO = 4;
+export const PRONTIDAO_LOJAS_EM_PARALELO = 8;
+
+/**
+ * Quantas Edge Functions são baixadas/verificadas ao mesmo tempo dentro de
+ * UMA loja (`prontidaoDaLoja` e `functionsNoAr`). Nunca pula `baixarFuncao`
+ * de functions "inalteradas": todas seguem sendo baixadas e comparadas contra
+ * o código no ar (detecta drift manual, issue CLI #6247 e `DERIVA_ANTIGA`).
+ */
+export const DOWNLOADS_EM_PARALELO_POR_LOJA = 4;
+
+/**
+ * A linha de progresso de UMA loja da prontidão, para o STDERR (nunca o
+ * stdout nem o JSON, que outros scripts leem): `prontidão <n>/<total> <ref>
+ * ok|BLOQUEIO em <s>s`. O identificador é só o ref do projeto (o mesmo que o
+ * relatório já mostra) e qualquer caractere fora de [A-Za-z0-9_-] vira `?`:
+ * o ref vem do inventário, e nada dele pode dobrar a linha nem mandar
+ * controle de terminal. `ok|BLOQUEIO` repete o critério do laço do relatório
+ * (problema ou function NAO_PRONTA; sem canal = bloqueio); a linha só INFORMA,
+ * quem bloqueia de verdade é aquele laço. `indice` conta de 0.
+ */
+export function linhaDeProgressoDaProntidao({ indice, total, ref, pront, ms }) {
+  const bloqueia =
+    !pront ||
+    pront.problemas.length > 0 ||
+    pront.funcoes.some((f) => f.estado === "NAO_PRONTA");
+  const id = String(ref ?? "").replace(/[^A-Za-z0-9_-]/g, "?");
+  const segundos = (Number.isFinite(ms) && ms > 0 ? ms / 1000 : 0).toFixed(1);
+  return `prontidão ${indice + 1}/${total} ${id} ${bloqueia ? "BLOQUEIO" : "ok"} em ${segundos}s`;
+}
 
 /** Espera antes da única nova tentativa: o tempo de a rede/API respirar. */
 const ESPERA_DA_NOVA_TENTATIVA_MS = 2000;
+
+/** Teto seguro para a espera de retentativa (inclusive com Retry-After). */
+export const TETO_ESPERA_RETENTATIVA_MS = 30_000;
+
+/** A data HTTP do `Retry-After` (IMF-fixdate RFC 9110); o Date.parse do V8 é leniente demais. */
+const RE_DATA_HTTP_RETRY_AFTER =
+  /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}:\d{2} GMT$/;
+
+/** `Retry-After` em segundos ou data HTTP encontrado em stderr/mensagem de CLI. */
+const RE_RETRY_AFTER_DATA_NO_TEXTO =
+  /\bretry-after[ \t]*[:=][ \t]*((?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}:\d{2} GMT)/i;
+const RE_RETRY_AFTER_TOKEN_NO_TEXTO =
+  /\bretry-after[ \t]*[:=][ \t]*([^\s,;]{1,32})/i;
+
+/** Converte um valor de `Retry-After` (segundos ou IMF-fixdate) em ms >= 0, ou null. */
+function interpretarRetryAfterMs(valor, agora = Date.now) {
+  if (valor === null || valor === undefined) return null;
+  if (typeof valor === "number")
+    return Number.isFinite(valor) && valor >= 0
+      ? Math.round(valor * 1000)
+      : null;
+  if (typeof valor !== "string") return null;
+  const texto = valor.trim();
+  if (texto === "") return null;
+  const partes = texto.split(".");
+  if (
+    partes.length <= 2 &&
+    partes.every((p) => p.length > 0 && /^\d+$/.test(p))
+  ) {
+    const segundos = Number(texto);
+    return Number.isFinite(segundos) && segundos >= 0
+      ? Math.round(segundos * 1000)
+      : null;
+  }
+  if (!RE_DATA_HTTP_RETRY_AFTER.test(texto)) return null;
+  const alvoMs = Date.parse(texto);
+  const agoraMs = typeof agora === "function" ? agora() : Date.now();
+  if (
+    !Number.isFinite(alvoMs) ||
+    !Number.isFinite(agoraMs) ||
+    alvoMs <= agoraMs
+  )
+    return null;
+  return Math.round(alvoMs - agoraMs);
+}
+
+/** Extrai `Retry-After` de um texto (stderr/mensagem) em ms >= 0, ou null. */
+export function extrairRetryAfterDeTexto(texto, agora = Date.now) {
+  if (typeof texto !== "string" || texto === "") return null;
+  const mData = RE_RETRY_AFTER_DATA_NO_TEXTO.exec(texto);
+  if (mData) return interpretarRetryAfterMs(mData[1], agora);
+  const mTok = RE_RETRY_AFTER_TOKEN_NO_TEXTO.exec(texto);
+  if (mTok) return interpretarRetryAfterMs(mTok[1], agora);
+  return null;
+}
+
+/** Lê `Retry-After` de um erro (`retryAfterMs`, `retryAfter`, `headers` ou `message`). */
+export function lerRetryAfterMsDeErro(erro, agora = Date.now) {
+  if (!erro || typeof erro !== "object") return null;
+  if (
+    typeof erro.retryAfterMs === "number" &&
+    Number.isFinite(erro.retryAfterMs) &&
+    erro.retryAfterMs >= 0
+  )
+    return Math.round(erro.retryAfterMs);
+  if (erro.retryAfter !== undefined && erro.retryAfter !== null)
+    return interpretarRetryAfterMs(erro.retryAfter, agora);
+  const h = erro.headers;
+  if (h && typeof h === "object") {
+    const bruto =
+      typeof h.get === "function"
+        ? h.get("retry-after")
+        : Object.entries(h).find(
+            ([k]) => k.toLowerCase() === "retry-after",
+          )?.[1];
+    if (bruto !== undefined && bruto !== null)
+      return interpretarRetryAfterMs(bruto, agora);
+  }
+  return extrairRetryAfterDeTexto(erro.message, agora);
+}
 
 /**
  * Roda `fn(item, indice)` sobre a lista com no máximo `limite` ao mesmo tempo e
@@ -1788,20 +3559,42 @@ export function falhaDeComandoEhTransitoria(erro, stderr) {
 
 /**
  * Roda `fn` e, SÓ se ela falhar com a marca `transitorio === true` (posta por
- * `rodar` quando a falha foi de rede/tempo), repete UMA vez. A segunda falha
- * sobe com o aviso de que já houve nova tentativa (e sem a marca: ninguém acima
- * repete de novo). Erro sem a marca sobe na hora, sem repetir.
- * Só envolve LEITURAS: repetir uma delas não muda nada em lugar nenhum.
+ * `rodar` quando a falha foi de rede/tempo), repete UMA vez. Respeita
+ * `Retry-After` quando presente, limitado a `tetoEsperaMs` (30 s por padrão).
+ * A segunda falha sobe com o aviso de que já houve nova tentativa (e sem a
+ * marca: ninguém acima repete de novo). Erro sem a marca sobe na hora, sem
+ * repetir. Só envolve LEITURAS: repetir uma delas não muda nada em lugar nenhum.
  */
 export async function comUmaRetentativa(
   fn,
-  { esperaMs = ESPERA_DA_NOVA_TENTATIVA_MS } = {},
+  {
+    esperaMs = ESPERA_DA_NOVA_TENTATIVA_MS,
+    tetoEsperaMs = TETO_ESPERA_RETENTATIVA_MS,
+    dormir,
+    agora = Date.now,
+  } = {},
 ) {
   try {
     return await fn();
   } catch (e) {
     if (e?.transitorio !== true) throw e;
-    if (esperaMs > 0) await new Promise((r) => setTimeout(r, esperaMs));
+    const teto =
+      Number.isFinite(tetoEsperaMs) && tetoEsperaMs >= 0
+        ? tetoEsperaMs
+        : TETO_ESPERA_RETENTATIVA_MS;
+    const base =
+      Number.isFinite(esperaMs) && esperaMs >= 0
+        ? Math.min(esperaMs, teto)
+        : Math.min(ESPERA_DA_NOVA_TENTATIVA_MS, teto);
+    const retryAfterMs = lerRetryAfterMsDeErro(e, agora);
+    const quantoEsperar =
+      retryAfterMs === null
+        ? base
+        : Math.min(teto, Math.max(base, retryAfterMs));
+    if (quantoEsperar > 0) {
+      if (typeof dormir === "function") await dormir(quantoEsperar);
+      else await new Promise((r) => setTimeout(r, quantoEsperar));
+    }
     try {
       return await fn();
     } catch (e2) {
@@ -1813,13 +3606,63 @@ export async function comUmaRetentativa(
   }
 }
 
+/** Marca de função já embrulhada por retentativa (evita retentativa dupla 2×2). */
+const JA_COM_RETENTATIVA = Symbol("comRetentativa");
+
+/** As 4 leituras idempotentes do CLI do Supabase que admitem retentativa. */
+const LEITURAS_CLI_IDEMPOTENTES = Object.freeze([
+  "migrationList",
+  "listarFuncoes",
+  "baixarFuncao",
+  "listarSegredos",
+]);
+
+function envolverComRetentativa(f, contexto, opcoes) {
+  if (typeof f !== "function" || f[JA_COM_RETENTATIVA] === true) return f;
+  const embrulhada = (...args) =>
+    comUmaRetentativa(() => f.apply(contexto, args), opcoes);
+  embrulhada[JA_COM_RETENTATIVA] = true;
+  return embrulhada;
+}
+
+/**
+ * Envolve SOMENTE as leituras CLI idempotentes (`migrationList`,
+ * `listarFuncoes`, `baixarFuncao`, `listarSegredos`) presentes como funções em
+ * `deps`. Idempotente (não embrulha duas vezes) e devolve o próprio `deps` se
+ * nenhuma dessas chaves for função a embrulhar.
+ */
+export function comRetentativaNasLeiturasCli(deps, opcoes = {}) {
+  if (!deps || typeof deps !== "object") return deps;
+  const esperaMs = opcoes.esperaMs ?? deps.esperaDeRetentativaMs;
+  const cfg = {
+    ...(esperaMs === undefined ? {} : { esperaMs }),
+    ...(opcoes.tetoEsperaMs === undefined
+      ? {}
+      : { tetoEsperaMs: opcoes.tetoEsperaMs }),
+    ...(opcoes.dormir === undefined ? {} : { dormir: opcoes.dormir }),
+    ...(opcoes.agora === undefined ? {} : { agora: opcoes.agora }),
+  };
+  let mudou = false;
+  const trocas = {};
+  for (const chave of LEITURAS_CLI_IDEMPOTENTES) {
+    const original = deps[chave];
+    const embrulhada = envolverComRetentativa(original, deps, cfg);
+    if (embrulhada !== original) {
+      trocas[chave] = embrulhada;
+      mudou = true;
+    }
+  }
+  return mudou ? { ...deps, ...trocas } : deps;
+}
+
 /** As leituras por loja (CLI do Supabase e do GitHub) ganham a nova tentativa. */
 function comRetentativaNasLeituras(deps) {
-  const esperaMs = deps.esperaDeRetentativaMs;
-  const envolver = (f) =>
-    typeof f === "function"
-      ? (...args) => comUmaRetentativa(() => f.apply(deps, args), { esperaMs })
-      : f;
+  const cfg = {
+    ...(deps.esperaDeRetentativaMs === undefined
+      ? {}
+      : { esperaMs: deps.esperaDeRetentativaMs }),
+  };
+  const envolver = (f) => envolverComRetentativa(f, deps, cfg);
   return {
     ...deps,
     migrationList: envolver(deps.migrationList),
@@ -1832,6 +3675,37 @@ function comRetentativaNasLeituras(deps) {
 
 // ------------------------------------------------------------------ etapa 3: por loja
 
+/** As partes que a prontidão de uma loja lê, na ordem da release (banco → functions). */
+export const PARTES_DA_PRONTIDAO = ["banco", "functions"];
+
+/**
+ * `ctx.partes` validado: undefined = as duas (a resposta de sempre, sem o
+ * campo `partes`); senão uma lista sem repetição de PARTES_DA_PRONTIDAO,
+ * sempre com o banco (as functions só sobem com o banco pronto).
+ */
+function partesDaProntidao(partes) {
+  if (partes === undefined) return null;
+  if (
+    !Array.isArray(partes) ||
+    !partes.length ||
+    new Set(partes).size !== partes.length ||
+    partes.some((p) => !PARTES_DA_PRONTIDAO.includes(p)) ||
+    !partes.includes("banco")
+  )
+    throw new Error(
+      `prontidaoDaLoja: partes inválida ${JSON.stringify(partes)} — uma lista sem repetição de ${PARTES_DA_PRONTIDAO.join(", ")}, sempre com o banco`,
+    );
+  return PARTES_DA_PRONTIDAO.filter((p) => partes.includes(p));
+}
+
+/**
+ * A prontidão de UMA loja para a release: o banco (ledger, lotes e a decisão
+ * de cada um) e as functions. `ctx.partes: ["banco"]` lê SÓ o banco (o
+ * orquestrador da frota anda o banco de cada loja antes das functions):
+ * nenhuma leitura de function, `funcoes` vazio, nenhum problema de functions,
+ * e o campo `partes` na resposta diz o que foi lido. O banco sai igual ao do
+ * padrão. Sem `partes`, a resposta é a de sempre.
+ */
 export async function prontidaoDaLoja(loja, canal, ctx) {
   const {
     sha,
@@ -1843,6 +3717,7 @@ export async function prontidaoDaLoja(loja, canal, ctx) {
     agora,
     topo,
   } = ctx;
+  const partes = partesDaProntidao(ctx.partes);
   const r = {
     ref: loja.ref,
     ledgerLido: false,
@@ -1850,8 +3725,10 @@ export async function prontidaoDaLoja(loja, canal, ctx) {
     lotes: [],
     funcoes: [],
     problemas: [],
+    falhasDeLeitura: [],
     bancoPronto: false,
   };
+  if (partes) r.partes = partes;
   const base = loja.shasServidos.length === 1 ? loja.shasServidos[0] : null;
   if (!base)
     r.problemas.push(
@@ -1865,7 +3742,9 @@ export async function prontidaoDaLoja(loja, canal, ctx) {
     r.faltamMigrations = requeridas.filter((v) => !aplicadas.has(v));
     r.ledgerLido = true;
   } catch (e) {
-    r.problemas.push(`ledger não lido: ${e.message}`);
+    const msg = `ledger não lido: ${e.message}`;
+    r.problemas.push(msg);
+    r.falhasDeLeitura.push(msg);
   }
   // As NOVAS (ausentes do SHA que a loja serve) exigem prova de objetos fresca.
   let novas = requeridas;
@@ -1878,9 +3757,9 @@ export async function prontidaoDaLoja(loja, canal, ctx) {
       );
       novas = requeridas.filter((v) => !naBase.has(v));
     } catch (e) {
-      r.problemas.push(
-        `migrations da base ${base.slice(0, 8)} não lidas: ${e.message}`,
-      );
+      const msg = `migrations da base ${base.slice(0, 8)} não lidas: ${e.message}`;
+      r.problemas.push(msg);
+      r.falhasDeLeitura.push(msg);
     }
   }
   // Lote com `soNosRefs` só existe para esses refs (o 60-66 é só da CAF: a Savy
@@ -1958,151 +3837,243 @@ export async function prontidaoDaLoja(loja, canal, ctx) {
     }
   }
   r.bancoPronto = r.ledgerLido && r.problemas.length === problemasAntesDoBanco;
+  if (partes && !partes.includes("functions")) return r;
 
   // Functions.
   let noAr;
   try {
     noAr = await deps.listarFuncoes(loja.ref);
   } catch (e) {
-    r.problemas.push(`functions não listadas: ${e.message}`);
+    const msg = `functions não listadas: ${e.message}`;
+    r.problemas.push(msg);
+    r.falhasDeLeitura.push(msg);
     return r;
   }
   const porNome = new Map(noAr.map((f) => [f.slug, f]));
-  for (const nome of funcoesDoSha) {
-    const esperadosSha = arquivosEsperados(nome, (c) =>
-      deps.lerArquivoNoSha(sha, c),
-    );
-    const esperadosBase = base
-      ? arquivosEsperados(nome, (c) => deps.lerArquivoNoSha(base, c))
-      : null;
-    const viva = porNome.get(nome);
-    if (!viva) {
-      const mudou =
-        esperadosBase === null ||
-        [...esperadosSha].some(
-          ([c, v]) =>
-            normalizar(esperadosBase.get(c) ?? null) !== normalizar(v),
-        ) ||
-        esperadosBase.size !== esperadosSha.size;
-      // `ausente` separa a function que FALTA na loja da deriva de uma function
-      // presente com conteúdo velho: só a que falta ganha comando de publicar
-      // mesmo sem bloquear (loja nova; ver comandosDeConserto).
-      r.funcoes.push({
+  const resultadosFuncoes = await mapearEmParalelo(
+    funcoesDoSha,
+    DOWNLOADS_EM_PARALELO_POR_LOJA,
+    async (nome) => {
+      const esperadosSha = arquivosEsperadosNoSha(
+        deps.lerArquivoNoSha,
+        sha,
         nome,
-        estado: mudou ? "NAO_PRONTA" : "DERIVA_ANTIGA",
-        motivo: "não publicada nesta loja",
-        ausente: true,
-      });
-      continue;
-    }
-    const esperado = verifyJwt[nome] ?? true;
-    if (viva.verify_jwt !== esperado) {
-      r.funcoes.push({
-        nome,
-        estado: "NAO_PRONTA",
-        motivo: `verify_jwt ${viva.verify_jwt} no ar, config.toml do SHA diz ${esperado}`,
-      });
-      continue;
-    }
-    let baixados;
-    try {
-      baixados = new Map(
-        (await deps.baixarFuncao(loja.ref, nome)).map((a) => [
-          a.caminho,
-          a.conteudo,
-        ]),
       );
-    } catch (e) {
-      r.funcoes.push({
-        nome,
-        estado: "NAO_PRONTA",
-        motivo: `download falhou: ${e.message}`,
-      });
-      continue;
-    }
-    const c = classificarFuncao(baixados, esperadosSha, esperadosBase);
-    r.funcoes.push({
-      nome,
-      estado: c.estado,
-      motivo: c.divergentes.length ? c.divergentes.join(", ") : "",
-    });
+      const esperadosBase = base
+        ? arquivosEsperadosNoSha(deps.lerArquivoNoSha, base, nome)
+        : null;
+      const viva = porNome.get(nome);
+      if (!viva) {
+        const mudou =
+          esperadosBase === null ||
+          [...esperadosSha].some(
+            ([c, v]) =>
+              normalizar(esperadosBase.get(c) ?? null) !== normalizar(v),
+          ) ||
+          esperadosBase.size !== esperadosSha.size;
+        // `ausente` separa a function que FALTA na loja da deriva de uma function
+        // presente com conteúdo velho: só a que falta ganha comando de publicar
+        // mesmo sem bloquear (loja nova; ver comandosDeConserto).
+        return {
+          funcao: {
+            nome,
+            estado: mudou ? "NAO_PRONTA" : "DERIVA_ANTIGA",
+            motivo: "não publicada nesta loja",
+            ausente: true,
+          },
+          falhaDeLeitura: null,
+        };
+      }
+      const esperado = verifyJwt[nome] ?? true;
+      if (viva.verify_jwt !== esperado) {
+        return {
+          funcao: {
+            nome,
+            estado: "NAO_PRONTA",
+            motivo: `verify_jwt ${viva.verify_jwt} no ar, config.toml do SHA diz ${esperado}`,
+          },
+          falhaDeLeitura: null,
+        };
+      }
+      let baixados;
+      try {
+        baixados = new Map(
+          (await deps.baixarFuncao(loja.ref, nome)).map((a) => [
+            a.caminho,
+            a.conteudo,
+          ]),
+        );
+      } catch (e) {
+        const motivo = `download falhou: ${e.message}`;
+        return {
+          funcao: {
+            nome,
+            estado: "NAO_PRONTA",
+            motivo,
+            falhaDeLeitura: true,
+          },
+          falhaDeLeitura: `function ${nome}: ${motivo}`,
+        };
+      }
+      const c = classificarFuncao(baixados, esperadosSha, esperadosBase);
+      return {
+        funcao: {
+          nome,
+          estado: c.estado,
+          motivo: c.divergentes.length ? c.divergentes.join(", ") : "",
+        },
+        falhaDeLeitura: null,
+      };
+    },
+  );
+  for (const item of resultadosFuncoes) {
+    r.funcoes.push(item.funcao);
+    if (item.falhaDeLeitura !== null)
+      r.falhasDeLeitura.push(item.falhaDeLeitura);
   }
   return r;
 }
 
 /**
- * Os comandos do PRÓXIMO passo seguro de uma loja, prontos para colar: o SHA
- * efetivo do topo do ramo (o `expected_sha` que os workflows exigem igual ao
- * commit do run) e os nomes COMPLETOS dos arquivos de migration, nunca
- * marcador. Valores entre aspas (no PowerShell, vírgula solta vira lista).
- * Só um passo por vez: depois de cada run terminar, o ensaio roda de novo e
- * imprime o seguinte — apply e prova nunca saem juntos, porque a prova antes
- * do fim do apply mediria o banco errado.
+ * As etapas de um passo de conserto. Com disparo: `conferir` (prova SÓ
+ * LEITURA), `backfill` (grava só o registro do ledger), `aplicar` (o apply do
+ * lote ausente) e `publicar-functions`. Sem disparo: `parado` (decisão do dono
+ * ou diagnóstico antes de qualquer comando), `esperar-banco` (functions só
+ * depois do banco pronto) e `sem-comando` (function que falta na loja e o
+ * canal não publica; não bloqueia).
+ */
+export const ETAPAS_DE_CONSERTO = [
+  "conferir",
+  "backfill",
+  "aplicar",
+  "publicar-functions",
+  "parado",
+  "esperar-banco",
+  "sem-comando",
+];
+
+/**
+ * O PRÓXIMO passo seguro de uma loja, como DADO, na ordem em que o portão o
+ * imprime: [{ loja (ref), parte ("banco", "functions" ou null = a loja
+ * inteira), etapa (ETAPAS_DE_CONSERTO), consulta (a do lote, no banco; senão
+ * null), nota (o comentário, sem o "# "), disparos: [{ workflow, ref, inputs }]
+ * }]. O SHA efetivo do topo do ramo (o `expected_sha` que os workflows exigem
+ * igual ao commit do run) e os nomes COMPLETOS dos arquivos de migration,
+ * nunca marcador. Só um passo por vez: depois de cada run terminar, o ensaio
+ * roda de novo e devolve o seguinte — apply e prova nunca saem juntos, porque
+ * a prova antes do fim do apply mediria o banco errado. `comandosDeConserto` é
+ * esta lista em texto; o orquestrador da frota dispara daqui, sem reler texto.
+ * `inputs` vai na ordem dos `-f` (nenhuma chave é número, então a ordem de
+ * inserção vale).
  *
  * ctx: { ramo, topo (40 hex ou null), topoBancoIgual, topoFunctionsIgual, nomesPorVersao }
  */
-export function comandosDeConserto(loja, pront, canal, ctx) {
+export function passosDeConserto(loja, pront, canal, ctx) {
   const { ramo, topo, topoBancoIgual, topoFunctionsIgual, nomesPorVersao } =
     ctx;
   const quem = `${loja.titulo} (${loja.ref})`;
+  const passo = (
+    parte,
+    etapa,
+    nota,
+    { consulta = null, disparos = [] } = {},
+  ) => ({
+    loja: loja.ref,
+    parte,
+    etapa,
+    consulta,
+    nota,
+    disparos,
+  });
   if (!topo)
-    return [`# ${quem}: sem comandos — o topo de origin/${ramo} não foi lido`];
-  const cmds = [];
-  const f = (k, v) => `-f "${k}=${v}"`;
-  const conferir = (c, extra = []) =>
-    [
-      `gh workflow run conferir-banco-da-loja.yml --ref "${ramo}"`,
-      f("consulta", c),
-      f("projeto", canal.migrations),
-      f("expected_sha", topo),
+    return [
+      passo(
+        null,
+        "parado",
+        `${quem}: sem comandos — o topo de origin/${ramo} não foi lido`,
+      ),
+    ];
+  const passos = [];
+  const disparo = (workflow, inputs) => ({ workflow, ref: ramo, inputs });
+  const conferir = (c, extra = {}) =>
+    disparo("conferir-banco-da-loja.yml", {
+      consulta: c,
+      projeto: canal.migrations,
+      expected_sha: topo,
       ...extra,
-    ].join(" ");
+    });
   const pendentes = pront.lotes.filter((l) => l.decisao.acao !== "NADA");
   if (pendentes.length && !topoBancoIgual) {
-    cmds.push(
-      `# ${quem}: o topo ${topo} tem migrations ou consultas diferentes da release — nenhum comando de banco; publicar a partir de um ramo cujo topo bata com a release`,
+    passos.push(
+      passo(
+        "banco",
+        "parado",
+        `${quem}: o topo ${topo} tem migrations ou consultas diferentes da release — nenhum comando de banco; publicar a partir de um ramo cujo topo bata com a release`,
+      ),
     );
   } else {
     for (const l of pendentes) {
       const d = l.decisao;
+      const doLote = (etapa, nota, disparos = []) =>
+        passo("banco", etapa, nota, { consulta: l.consulta, disparos });
       if (d.acao === "CONFERIR") {
-        cmds.push(
-          `# ${quem} — ${l.consulta}: conferência SÓ LEITURA (${d.consultas.join(", ")}); qualquer ok=false PARA e vai ao dono`,
-          ...d.consultas.map((c) => conferir(c)),
+        passos.push(
+          doLote(
+            "conferir",
+            `${quem} — ${l.consulta}: conferência SÓ LEITURA (${d.consultas.join(", ")}); qualquer ok=false PARA e vai ao dono`,
+            d.consultas.map((c) => conferir(c)),
+          ),
         );
       } else if (d.acao === "BACKFILL") {
-        cmds.push(
-          `# ${quem} — grava SÓ o registro do ledger (${l.faltam.join(", ")}): a pré-checagem da ${l.consulta} roda antes de gravar; nenhuma migration é reaplicada`,
-          conferir(l.consulta, [
-            f("gravar_ledger", l.lote.backfillLedger),
-            f("confirmar", "GRAVAR"),
-          ]),
+        passos.push(
+          doLote(
+            "backfill",
+            `${quem} — grava SÓ o registro do ledger (${l.faltam.join(", ")}): a pré-checagem da ${l.consulta} roda antes de gravar; nenhuma migration é reaplicada`,
+            [
+              conferir(l.consulta, {
+                gravar_ledger: l.lote.backfillLedger,
+                confirmar: "GRAVAR",
+              }),
+            ],
+          ),
         );
       } else if (d.acao === "APLICAR" && l.lote.nuncaAplicar) {
         // Defesa em profundidade: decidirLote já não devolve APLICAR para lote
         // histórico, mas nenhum comando de apply sai dele em hipótese alguma.
-        cmds.push(
-          `# ${quem} — ${l.consulta}: lote histórico, NUNCA se aplica — sem comando de apply`,
+        passos.push(
+          doLote(
+            "parado",
+            `${quem} — ${l.consulta}: lote histórico, NUNCA se aplica — sem comando de apply`,
+          ),
         );
       } else if (d.acao === "APLICAR") {
         const nomes = d.versoes.map((v) => nomesPorVersao.get(v));
         if (nomes.some((n) => !n)) {
-          cmds.push(
-            `# ${quem}: arquivo de migration não achado no SHA para ${d.versoes.filter((_, i) => !nomes[i]).join(", ")} — nenhum apply`,
+          passos.push(
+            doLote(
+              "parado",
+              `${quem}: arquivo de migration não achado no SHA para ${d.versoes.filter((_, i) => !nomes[i]).join(", ")} — nenhum apply`,
+            ),
           );
         } else {
-          cmds.push(
-            `# ${quem} — aplicar o lote AUSENTE (${d.motivo}); o apply grava o ledger na mesma transação. Depois que ele terminar verde, o ensaio pede a prova ${l.consulta}`,
-            [
-              `gh workflow run aplicar-migrations.yml --ref "${ramo}"`,
-              f("projeto", canal.migrations),
-              f("expected_sha", topo),
-              f("migracoes", nomes.join(",")),
-            ].join(" "),
+          passos.push(
+            doLote(
+              "aplicar",
+              `${quem} — aplicar o lote AUSENTE (${d.motivo}); o apply grava o ledger na mesma transação. Depois que ele terminar verde, o ensaio pede a prova ${l.consulta}`,
+              [
+                disparo("aplicar-migrations.yml", {
+                  projeto: canal.migrations,
+                  expected_sha: topo,
+                  migracoes: nomes.join(","),
+                }),
+              ],
+            ),
           );
         }
       } else {
-        cmds.push(`# ${quem} — PARADO, sem comando: ${d.motivo}`);
+        passos.push(
+          doLote("parado", `${quem} — PARADO, sem comando: ${d.motivo}`),
+        );
       }
     }
   }
@@ -2115,8 +4086,12 @@ export function comandosDeConserto(loja, pront, canal, ctx) {
   const publicaveis = new Set(canal.functionsPublicaveis ?? []);
   const fora = naoProntas.filter((n) => !publicaveis.has(n));
   if (fora.length) {
-    cmds.push(
-      `# ${quem} — PARADO, sem comando: functions ${fora.join(", ")} mudaram na release, mas o canal ${canal.functions} só publica ${[...publicaveis].join(", ") || "(nenhuma declarada)"} — decisão do dono antes de publicar`,
+    passos.push(
+      passo(
+        "functions",
+        "parado",
+        `${quem} — PARADO, sem comando: functions ${fora.join(", ")} mudaram na release, mas o canal ${canal.functions} só publica ${[...publicaveis].join(", ") || "(nenhuma declarada)"} — decisão do dono antes de publicar`,
+      ),
     );
   }
   // A function que FALTA na loja e que a release não mudou (DERIVA_ANTIGA com
@@ -2129,8 +4104,12 @@ export function comandosDeConserto(loja, pront, canal, ctx) {
     .map((x) => x.nome);
   const ausentesFora = ausentes.filter((n) => !publicaveis.has(n));
   if (ausentesFora.length) {
-    cmds.push(
-      `# ${quem} — sem comando: functions ${ausentesFora.join(", ")} faltam nesta loja (a release não as mudou; não bloqueiam), mas o canal ${canal.functions} só publica ${[...publicaveis].join(", ") || "(nenhuma declarada)"} — decisão do dono antes de publicar`,
+    passos.push(
+      passo(
+        "functions",
+        "sem-comando",
+        `${quem} — sem comando: functions ${ausentesFora.join(", ")} faltam nesta loja (a release não as mudou; não bloqueiam), mas o canal ${canal.functions} só publica ${[...publicaveis].join(", ") || "(nenhuma declarada)"} — decisão do dono antes de publicar`,
+      ),
     );
   }
   // Na ordem de pront.funcoes (a do SHA): sem ausentes, a lista é a de antes.
@@ -2140,26 +4119,62 @@ export function comandosDeConserto(loja, pront, canal, ctx) {
     .filter((n) => aPublicar.has(n) && publicaveis.has(n));
   if (funcoes.length) {
     if (!pront.bancoPronto) {
-      cmds.push(
-        `# ${quem}: functions ${funcoes.join(", ")} SÓ depois do banco pronto (banco → functions → front); o ensaio seguinte imprime o comando`,
+      passos.push(
+        passo(
+          "functions",
+          "esperar-banco",
+          `${quem}: functions ${funcoes.join(", ")} SÓ depois do banco pronto (banco → functions → front); o ensaio seguinte imprime o comando`,
+        ),
       );
     } else if (!topoFunctionsIgual) {
-      cmds.push(
-        `# ${quem}: o topo ${topo} tem functions ou config.toml diferentes da release — nenhum comando de functions`,
+      passos.push(
+        passo(
+          "functions",
+          "parado",
+          `${quem}: o topo ${topo} tem functions ou config.toml diferentes da release — nenhum comando de functions`,
+        ),
       );
     } else {
-      cmds.push(
-        `# ${quem} — functions da release (banco já pronto)`,
-        [
-          `gh workflow run publicar-functions.yml --ref "${ramo}"`,
-          f("projeto", canal.functions),
-          f("functions", funcoes.join(",")),
-          f("expected_sha", topo),
-        ].join(" "),
+      passos.push(
+        passo(
+          "functions",
+          "publicar-functions",
+          `${quem} — functions da release (banco já pronto)`,
+          {
+            disparos: [
+              disparo("publicar-functions.yml", {
+                projeto: canal.functions,
+                functions: funcoes.join(","),
+                expected_sha: topo,
+              }),
+            ],
+          },
+        ),
       );
     }
   }
-  return cmds;
+  return passos;
+}
+
+/** Um disparo como comando para colar (valores entre aspas: no PowerShell, vírgula solta vira lista). */
+const linhaDoDisparo = (d) =>
+  [
+    `gh workflow run ${d.workflow} --ref "${d.ref}"`,
+    ...Object.entries(d.inputs).map(([k, v]) => `-f "${k}=${v}"`),
+  ].join(" ");
+
+/**
+ * Os comandos do PRÓXIMO passo seguro de uma loja, prontos para colar: cada
+ * passo de `passosDeConserto` vira o comentário (`# nota`) seguido dos seus
+ * comandos `gh workflow run`, na mesma ordem.
+ *
+ * ctx: { ramo, topo (40 hex ou null), topoBancoIgual, topoFunctionsIgual, nomesPorVersao }
+ */
+export function comandosDeConserto(loja, pront, canal, ctx) {
+  return passosDeConserto(loja, pront, canal, ctx).flatMap((p) => [
+    `# ${p.nota}`,
+    ...p.disparos.map(linhaDoDisparo),
+  ]);
 }
 
 /**
@@ -2193,7 +4208,13 @@ export function comandoDeConferirLogin(canal, ctx) {
  * leituras de antes. `problemas`: o topo não lido (o chamador o trata como
  * bloqueio); qualquer outra falha de leitura sobe como exceção.
  */
-export async function contextoDaRelease({ sha, politica, canais, deps }) {
+export async function contextoDaRelease({
+  sha,
+  politica,
+  canais,
+  deps,
+  base = null,
+}) {
   const problemas = [];
   const requeridas = migrationsDaRelease(
     await deps.listarMigrationsNoSha(sha),
@@ -2254,6 +4275,15 @@ export async function contextoDaRelease({ sha, politica, canais, deps }) {
         "supabase/config.toml",
       ])
     : false;
+  // C7 Bloco B (B3): calcula a exigência de backend contra a base única da
+  // frota uma única vez. Sem `base`, falha fechada sem leituras extras.
+  const exigencia = await exigenciaDaRelease({
+    base,
+    sha,
+    politica,
+    canais,
+    deps,
+  });
   const ctxConserto = {
     ramo,
     topo,
@@ -2270,9 +4300,248 @@ export async function contextoDaRelease({ sha, politica, canais, deps }) {
     topo,
     topoBancoIgual,
     topoFunctionsIgual,
+    exigencia,
     ctxConserto,
     problemas,
   };
+}
+
+// ------------------------------------------------------------------ passo 4b: reserva da caderneta
+
+/** Propagação da Global Config (até 10 s, doc da Vercel): grava, espera, promove. */
+export const ESPERA_DA_RESERVA_MS = 10000;
+
+/**
+ * O passo 4b (PLANO-RESERVA-DA-CADERNETA-26-11, T9), a partir do inventário
+ * que o portão JÁ leu. Só roda sem bloqueio nas etapas 1–3. Devolve
+ * { linhas, bloqueios }:
+ *  - desligada (politica.json globalConfigId null ou sem o bloco): só avisa;
+ *  - configuração fora do formato: bloqueia;
+ *  - ensaio: SÓ LÊ a store e mostra a diferença; bloqueia o que faria o
+ *    --promover recusar (endereço indeterminado, reserva recusada, store não
+ *    lida), para o "PRONTO" do ensaio continuar valendo para o --promover;
+ *  - --promover: `gravarReserva` (grava só se a LISTA de lojas mudou, relê e
+ *    confere); gravada = espera a propagação antes do promote; qualquer outro
+ *    desfecho (recusa, falha, cota) bloqueia e o front NÃO é promovido;
+ *  - C7 Bloco B (B6): quando há lojas puladas por banco fora (`bancoForaPulados`,
+ *    cada item `{ ref, nome, dominio }`), NUNCA grava/encolhe a store; só
+ *    libera se não houver outro indeterminado/recusa, a reserva atual for lida
+ *    e válida, preservar cada domínio pulado apontando para o mesmo `ref` e a
+ *    lista de lojas (ativas + preservadas) for idêntica à atual.
+ * `lojasObrigatorias` já vem SEM as lojas fora do ar por decisão: a reserva só
+ * leva loja ativa (D3), e loja adormecida não pode travar a publicação.
+ */
+export async function passoDaReserva({
+  config,
+  inventario,
+  politica,
+  sha,
+  agora,
+  lojasObrigatorias,
+  promover,
+  api,
+  esperar,
+  bancoForaPulados = [],
+}) {
+  const linhas = ["## 4b. Reserva da caderneta", ""];
+  const bloqueios = [];
+  const alvo = "reserva da caderneta";
+  if (config.globalConfigId === null) {
+    linhas.push(
+      `AVISO: ${config.motivo ?? "a reserva da caderneta não está configurada."} A publicação segue sem a reserva.`,
+      "",
+    );
+    return { linhas, bloqueios };
+  }
+  if (!config.configurada) {
+    bloqueios.push({
+      alvo: "scripts/frota/politica.json",
+      motivo: config.motivo,
+    });
+    linhas.push(`BLOQUEADO: ${config.motivo}`, "");
+    return { linhas, bloqueios };
+  }
+  const nova = montarReserva(inventario, { sha, agora, politica });
+  const indeterminados = enderecosIndeterminados(inventario, politica);
+  linhas.push(
+    `Montada: ${Object.keys(nova.hosts).length} endereços de lojas ativas.`,
+  );
+
+  const puladosBancoFora = Array.isArray(bancoForaPulados)
+    ? bancoForaPulados
+    : [];
+  if (puladosBancoFora.length > 0) {
+    const bloquearReserva = (motivo) => {
+      bloqueios.push({
+        alvo,
+        motivo: promover
+          ? `${motivo}. O front NÃO foi promovido: sem a reserva em dia, uma loja da lista nova ficaria fora do ar se a caderneta cair`
+          : `o --promover recusaria: ${motivo}`,
+      });
+    };
+    const entradaValida = puladosBancoFora.every(
+      (b) =>
+        typeof b?.dominio === "string" &&
+        b.dominio.length > 0 &&
+        typeof b?.ref === "string" &&
+        RE_REF.test(b.ref),
+    );
+    if (!entradaValida) {
+      bloquearReserva(
+        "lista de lojas puladas por banco fora inválida para conferência da reserva",
+      );
+      linhas.push("BLOQUEADO (entrada inválida).", "");
+      return { linhas, bloqueios };
+    }
+    const dominiosPulados = new Set(puladosBancoFora.map((b) => b.dominio));
+    const refsPulados = new Set(puladosBancoFora.map((b) => b.ref));
+    const indeterminadosOutros = indeterminados.filter(
+      (i) => !dominiosPulados.has(i.dominio),
+    );
+    const lojasObrigatoriasAtivas = lojasObrigatorias.filter(
+      (l) => !refsPulados.has(l.ref),
+    );
+    for (const p of [
+      ...problemasDosIndeterminados(indeterminadosOutros),
+      ...problemasDaReserva(nova, {
+        lojasObrigatorias: lojasObrigatoriasAtivas,
+      }),
+    ])
+      bloquearReserva(p);
+    let atual;
+    try {
+      atual = await lerReservaAtual(api, config);
+    } catch (e) {
+      bloquearReserva(
+        `reserva atual não lida (não é possível preservar lojas com banco fora): ${e.message}`,
+      );
+      linhas.push("Na store: NÃO LIDA.", "");
+      return { linhas, bloqueios };
+    }
+    if (atual === null) {
+      bloquearReserva(
+        `nenhuma reserva gravada ainda na store e há endereço(s) com banco fora do ar (${[...dominiosPulados].sort().join(", ")}): a reserva não pode ser gravada sem eles`,
+      );
+      linhas.push("Na store: nenhuma reserva gravada ainda.", "");
+      return { linhas, bloqueios };
+    }
+    const hostsAtuais =
+      atual && typeof atual.hosts === "object" && atual.hosts !== null
+        ? atual.hosts
+        : null;
+    const preservados = {};
+    let todosPreservados = true;
+    for (const b of puladosBancoFora) {
+      const esperadoU = `https://${b.ref}.supabase.co`;
+      const entrada =
+        hostsAtuais && Object.hasOwn(hostsAtuais, b.dominio)
+          ? hostsAtuais[b.dominio]
+          : null;
+      if (!entrada || typeof entrada !== "object" || entrada.u !== esperadoU) {
+        todosPreservados = false;
+        bloquearReserva(
+          `o endereço ${b.dominio} (${b.nome ?? b.ref}, ${b.ref}) está com o banco fora do ar e não está preservado com o mesmo ref na reserva atual da store`,
+        );
+      } else {
+        preservados[b.dominio] = entrada;
+      }
+    }
+    const novaPreservada = {
+      ...nova,
+      hosts: { ...nova.hosts, ...preservados },
+    };
+    const dif = diferenca(atual, novaPreservada);
+    if (todosPreservados && mesmaListaDeLojas(atual, novaPreservada)) {
+      linhas.push(
+        "Na store: reserva lida.",
+        `Preservada sem gravar: os endereços com banco fora do ar (${[...dominiosPulados].sort().join(", ")}) seguem na reserva atual, e nenhuma outra loja entra, sai ou muda.`,
+        "",
+        ...descreverDiferenca(dif),
+        "",
+      );
+    } else {
+      if (todosPreservados) {
+        bloquearReserva(
+          `a lista de lojas mudou ou a reserva atual está fora do formato enquanto há endereço(s) com banco fora do ar (${[...dominiosPulados].sort().join(", ")}): a reserva não é sobrescrita para não remover loja com banco fora`,
+        );
+      }
+      linhas.push(
+        "Na store: reserva lida (BLOQUEADO: não sobrescrita enquanto houver banco fora).",
+        "",
+        ...descreverDiferenca(dif),
+        "",
+      );
+    }
+    return { linhas, bloqueios };
+  }
+
+  if (!promover) {
+    for (const p of [
+      ...problemasDosIndeterminados(indeterminados),
+      ...problemasDaReserva(nova, { lojasObrigatorias }),
+    ])
+      bloqueios.push({ alvo, motivo: `o --promover recusaria: ${p}` });
+    let atual;
+    try {
+      atual = await lerReservaAtual(api, config);
+    } catch (e) {
+      bloqueios.push({
+        alvo,
+        motivo: `reserva atual não lida (o --promover também não gravaria): ${e.message}`,
+      });
+      linhas.push("Na store: NÃO LIDA.", "");
+      return { linhas, bloqueios };
+    }
+    linhas.push(
+      atual === null
+        ? "Na store: nenhuma reserva gravada ainda."
+        : "Na store: reserva lida.",
+      mesmaListaDeLojas(atual, nova)
+        ? "Igual à atual (só a lista de lojas conta): o --promover não gravaria nada."
+        : "Diferente da atual: o --promover gravaria a reserva antes de promover.",
+      "",
+      ...descreverDiferenca(diferenca(atual, nova)),
+      "",
+    );
+    return { linhas, bloqueios };
+  }
+
+  const r = await gravarReserva({
+    nova,
+    api,
+    config,
+    lojasObrigatorias,
+    indeterminados,
+  });
+  if (r.diferenca) linhas.push("", ...descreverDiferenca(r.diferenca));
+  if (r.estado === "igual")
+    linhas.push(
+      "",
+      "Igual à atual (só a lista de lojas conta): nada gravado.",
+      "",
+    );
+  else if (r.estado === "gravada") {
+    linhas.push(
+      "",
+      `Gravada e conferida na releitura. Esperando ${ESPERA_DA_RESERVA_MS / 1000} s para a Global Config propagar antes de promover.`,
+      "",
+    );
+    await esperar(ESPERA_DA_RESERVA_MS);
+  } else {
+    // Cota tem mensagem e alvo próprios: nada está quebrado, o plano grátis
+    // só não aceita mais gravações neste mês.
+    const alvoDaFalha =
+      r.estado === "cota"
+        ? "reserva da caderneta (cota de gravações da Vercel)"
+        : alvo;
+    for (const m of r.motivos)
+      bloqueios.push({
+        alvo: alvoDaFalha,
+        motivo: `${m}. O front NÃO foi promovido: sem a reserva em dia, uma loja da lista nova ficaria fora do ar se a caderneta cair`,
+      });
+    linhas.push(`BLOQUEADO (${r.estado}).`, "");
+  }
+  return { linhas, bloqueios };
 }
 
 // ------------------------------------------------------------------ orquestração
@@ -2290,6 +4559,10 @@ export async function publicarRelease(opcoes, deps) {
     "",
   ];
 
+  // A reserva da caderneta (passo 4b): desligada = politica.json sem a store
+  // (globalConfigId null, ou sem o bloco); aí nada a exige.
+  const configReserva = configDaReserva(politica);
+
   // 1. candidato
   const cand = await conferirCandidato({
     sha,
@@ -2297,6 +4570,7 @@ export async function publicarRelease(opcoes, deps) {
     politica,
     vercelApi: deps.vercelApi,
     fetchImpl: deps.fetchImpl,
+    exigirReserva: configReserva.globalConfigId !== null,
   });
   linhas.push(
     "## 1. Candidato",
@@ -2343,19 +4617,7 @@ export async function publicarRelease(opcoes, deps) {
     ...lojas.map((l) => l.ref),
     ...foraDoAr.map((l) => l.ref),
   ]);
-  // Banco da loja fora do ar: BLOQUEIA, endereço por endereço, com o motivo e
-  // as saídas. A loja que por isso não apareceu é nomeada junto (o 503 não traz
-  // o ref), em vez de "não foi sondada".
-  for (const dominio of bancoFora)
-    bloqueios.push({
-      alvo: `banco da loja em ${dominio}`,
-      motivo: motivoDoBancoForaAntes(dominio),
-    });
-  for (const p of [
-    ...probInv,
-    ...problemasLojasNaoSondadas(lojasObrigatorias, refsSondados, bancoFora),
-  ])
-    bloqueios.push({ alvo: "inventário", motivo: p });
+  for (const p of probInv) bloqueios.push({ alvo: "inventário", motivo: p });
   // IKCOUS e Savy nunca dormem: uma delas fora do ar é incidente, não decisão.
   // Sem a lista na política não dá para provar que a loja parada não é uma
   // delas: com loja fora do ar, bloqueia.
@@ -2390,8 +4652,6 @@ export async function publicarRelease(opcoes, deps) {
   const antes = await deps.conferirFrota(politica, sha, inventario, {
     lojasObrigatorias,
   });
-  for (const p of problemasAntesDoPromote(antes, sha))
-    bloqueios.push({ alvo: "frota (antes do promote)", motivo: p });
   linhas.push(
     "## 2. Inventário oficial (aliases do projeto + ficha do porteiro)",
     `${inventario.dominios?.length ?? 0} endereços; produção oficial antes: \`${producaoAnterior ?? "não lida"}\``,
@@ -2425,6 +4685,7 @@ export async function publicarRelease(opcoes, deps) {
   linhas.push("");
 
   // 3. prontidão
+  const baseDaFrota = baseUnicaDaFrota(lojas);
   const {
     requeridas,
     funcoesDoSha,
@@ -2433,10 +4694,16 @@ export async function publicarRelease(opcoes, deps) {
     topo,
     topoBancoIgual,
     topoFunctionsIgual,
+    exigencia,
     ctxConserto,
     problemas: problemasDoContexto,
-  } = await contextoDaRelease({ sha, politica, canais, deps });
-  bloqueios.push(...problemasDoContexto);
+  } = await contextoDaRelease({
+    sha,
+    politica,
+    canais,
+    deps,
+    base: baseDaFrota,
+  });
   const sobreOTopo = topo
     ? ` (migrations/consultas ${topoBancoIgual ? "iguais" : "DIFERENTES"} e functions ${topoFunctionsIgual ? "iguais" : "DIFERENTES"} às da release)`
     : "";
@@ -2447,6 +4714,175 @@ export async function publicarRelease(opcoes, deps) {
     "",
   );
   const consertos = [];
+  const avisos = [];
+  const puladasPendentes = [];
+  // C7 Bloco B (B5/B6): quarentena na troca do site — falha fechada se a chave
+  // estiver desligada/torta, se a exigência não for vazia, ou se não der para
+  // provar quem são o canário e as lojas que nunca dormem (IKCOUS/Savy).
+  const quarentena = normalizarQuarentena(politica?.quarentena);
+  const refsProtegidos = refsProtegidosDe(politica);
+  const canaisEntries = Object.entries(canais?.canais ?? {});
+  const canariosDosCanais = canaisEntries
+    .filter(([, c]) => c?.canario === true)
+    .map(([ref]) => ref);
+  const canarioValido =
+    canaisEntries.every(
+      ([, c]) => c?.canario === undefined || typeof c?.canario === "boolean",
+    ) &&
+    canariosDosCanais.length === 1 &&
+    RE_REF.test(canariosDosCanais[0]);
+  const protegidas =
+    refsProtegidos.length > 0 && canarioValido
+      ? new Set([...refsProtegidos, canariosDosCanais[0]])
+      : null;
+  const quarentenaPodePular =
+    quarentena.ativa === true &&
+    exigencia.vazia === true &&
+    protegidas !== null;
+
+  // C7 Bloco B (B6): banco da loja fora do ar (503 banco-indisponivel) antes
+  // do promote. Sem quarentena ligada + exigência vazia, bloqueia com o texto
+  // de hoje. Ligada e com exigência vazia, só vira aviso quando TODAS as
+  // provas fecham: todas as protegidas responderam ativas, o domínio é
+  // univocamente o `enderecoDeReserva` de uma loja assinante comum não
+  // sondada, serve a mesma `baseDaFrota`, e a conferência antes do promote não
+  // aponta nenhum outro problema além de BANCO_INDISPONIVEL.
+  const refsPorEndereco = new Map();
+  for (const [ref, canal] of canaisEntries) {
+    if (!RE_REF.test(ref)) continue;
+    const dom = canal?.enderecoDeReserva;
+    if (typeof dom !== "string" || !dom) continue;
+    const lista = refsPorEndereco.get(dom) ?? [];
+    lista.push(ref);
+    refsPorEndereco.set(dom, lista);
+  }
+  const refsAtivos = new Set(lojas.map((l) => l.ref));
+  const todasProtegidasAtivas =
+    protegidas !== null && [...protegidas].every((ref) => refsAtivos.has(ref));
+  const sondasPorDominio = new Map();
+  for (const s of inventario?.sondas ?? []) {
+    const lista = sondasPorDominio.get(s?.dominio) ?? [];
+    lista.push(s);
+    sondasPorDominio.set(s?.dominio, lista);
+  }
+  const antesPorDominio = new Map();
+  for (const r of antes?.resultados ?? []) {
+    const lista = antesPorDominio.get(r?.dominio) ?? [];
+    lista.push(r);
+    antesPorDominio.set(r?.dominio, lista);
+  }
+  const bancoForaPulados = [];
+  const bancoForaBloqueando = [];
+  const refsPuladosPorBancoFora = new Set();
+  const dominiosBancoForaPulados = new Set();
+  for (const dominio of bancoFora) {
+    if (!quarentenaPodePular) {
+      bloqueios.push({
+        alvo: `banco da loja em ${dominio}`,
+        motivo: motivoDoBancoForaAntes(dominio),
+      });
+      bancoForaBloqueando.push(dominio);
+      continue;
+    }
+    const refsDoDom = refsPorEndereco.get(dominio) ?? [];
+    const refDono = refsDoDom.length === 1 ? refsDoDom[0] : null;
+    const sondasDom = sondasPorDominio.get(dominio) ?? [];
+    const shaDom =
+      sondasDom.length === 1 ? (sondasDom[0]?.versao?.codeSha ?? null) : null;
+    const resAntes = antesPorDominio.get(dominio) ?? [];
+    const rAntes = resAntes.length === 1 ? resAntes[0] : null;
+    const achadosAntes = Array.isArray(rAntes?.achados) ? rAntes.achados : [];
+    const temBancoIndisponivel =
+      rAntes !== null &&
+      (achadosAntes.some((a) => a?.classe === "BANCO_INDISPONIVEL") ||
+        (!achadosAntes.length && rAntes.classe === "BANCO_INDISPONIVEL"));
+    const outrosProblemasAntes = rAntes
+      ? problemasAntesDoPromote({ resultados: [rAntes] }, sha, {
+          aceitarBancoForaEm: new Set([dominio]),
+        })
+      : ["sem resultado na conferência antes do promote"];
+
+    let motivoDaRecusa = null;
+    if (refDono === null) {
+      motivoDaRecusa =
+        "o endereço não corresponde univocamente ao enderecoDeReserva de uma loja assinante cadastrada";
+    } else if (protegidas.has(refDono)) {
+      motivoDaRecusa = "é loja protegida (canário ou lojasQueNuncaDormem)";
+    } else if (!todasProtegidasAtivas) {
+      motivoDaRecusa =
+        "nem todas as lojas protegidas (canário e lojasQueNuncaDormem) responderam ativas no inventário";
+    } else if (semBackend.has(refDono)) {
+      motivoDaRecusa = "loja fora da lista de assinantes gerenciados";
+    } else if (refsSondados.has(refDono)) {
+      motivoDaRecusa =
+        "a loja já respondeu em outro endereço do inventário (estado contraditório)";
+    } else if (refsPuladosPorBancoFora.has(refDono)) {
+      motivoDaRecusa = "loja já registrada em outro endereço com banco fora";
+    } else if (
+      typeof shaDom !== "string" ||
+      !RE_SHA.test(shaDom) ||
+      shaDom !== baseDaFrota
+    ) {
+      motivoDaRecusa = "o endereço não serve a base única da frota";
+    } else if (!temBancoIndisponivel || outrosProblemasAntes.length > 0) {
+      motivoDaRecusa =
+        "a conferência antes do promote apontou outro problema além de BANCO_INDISPONIVEL";
+    }
+
+    if (motivoDaRecusa !== null) {
+      bloqueios.push({
+        alvo: `banco da loja em ${dominio}`,
+        motivo: motivoDoBancoForaAntes(dominio, {
+          pulada: false,
+          motivoDaRecusa,
+        }),
+      });
+      bancoForaBloqueando.push(dominio);
+      continue;
+    }
+
+    const nome = canais.canais[refDono]?.nome || refDono;
+    const bloqueiosDaLoja = [
+      {
+        alvo: `banco da loja em ${dominio}`,
+        motivo: motivoDoBancoForaAntes(dominio, {
+          pulada: false,
+          motivoDaRecusa: "teto de lojas puladas atingido",
+        }),
+      },
+      ...problemasLojasNaoSondadas([{ ref: refDono, nome }], new Set(), [
+        dominio,
+      ]).map((p) => ({ alvo: "inventário", motivo: p })),
+      ...problemasAntesDoPromote({ resultados: [rAntes] }, sha).map((p) => ({
+        alvo: "frota (antes do promote)",
+        motivo: p,
+      })),
+    ];
+    avisos.push({
+      ref: refDono,
+      nome,
+      motivo: motivoDoBancoForaAntes(dominio, { pulada: true }),
+    });
+    puladasPendentes.push({ bloqueiosDaLoja, consertosDaLoja: [] });
+    bancoForaPulados.push({ ref: refDono, nome, dominio });
+    refsPuladosPorBancoFora.add(refDono);
+    dominiosBancoForaPulados.add(dominio);
+  }
+  const refsSondadosOuPulados = new Set([
+    ...refsSondados,
+    ...refsPuladosPorBancoFora,
+  ]);
+  for (const p of problemasLojasNaoSondadas(
+    lojasObrigatorias,
+    refsSondadosOuPulados,
+    bancoForaBloqueando,
+  ))
+    bloqueios.push({ alvo: "inventário", motivo: p });
+  for (const p of problemasAntesDoPromote(antes, sha, {
+    aceitarBancoForaEm: dominiosBancoForaPulados,
+  }))
+    bloqueios.push({ alvo: "frota (antes do promote)", motivo: p });
+  bloqueios.push(...problemasDoContexto);
   // Duas fases, para o resultado ser IGUAL ao do laço em série de antes:
   //  (1) as leituras de cada loja (rede, CLI) rodam em paralelo, até
   //      PRONTIDAO_LOJAS_EM_PARALELO por vez, e não mexem em nada compartilhado
@@ -2462,22 +4898,51 @@ export async function publicarRelease(opcoes, deps) {
       ? Number(deps.lojasEmParalelo)
       : PRONTIDAO_LOJAS_EM_PARALELO,
   );
+  // Progresso (stderr, via deps.progresso): UMA linha por loja lida, na ordem
+  // em que TERMINAM (n/total sobe de 1 até o total). Só informa: o destino que
+  // falhar nunca muda o que o portão decide, e a loja só-front não conta.
+  const totalComProntidao = lojas.filter((l) => !semBackend.has(l.ref)).length;
+  const relogioMs =
+    typeof deps.relogioMs === "function" ? deps.relogioMs : Date.now;
+  let terminadas = 0;
+  const avisarProgresso = (loja, pront, inicio) => {
+    const indice = terminadas++;
+    if (typeof deps.progresso !== "function") return;
+    try {
+      deps.progresso(
+        linhaDeProgressoDaProntidao({
+          indice,
+          total: totalComProntidao,
+          ref: loja.ref,
+          pront,
+          ms: relogioMs() - inicio,
+        }),
+      );
+    } catch {
+      // a linha de progresso nunca bloqueia nem libera a release
+    }
+  };
   const prontidoes = await mapearEmParalelo(
     lojas,
     limiteDeLojas,
     async (loja) => {
-      const canal = semBackend.has(loja.ref) ? null : canais.canais[loja.ref];
-      if (!canal) return null;
-      return prontidaoDaLoja(loja, canal, {
-        sha,
-        deps: depsDaProntidao,
-        requeridas,
-        funcoesDoSha,
-        verifyJwt,
-        canais,
-        agora,
-        topo,
-      });
+      if (semBackend.has(loja.ref)) return null;
+      const inicio = relogioMs();
+      const canal = canais.canais[loja.ref];
+      const pront = canal
+        ? await prontidaoDaLoja(loja, canal, {
+            sha,
+            deps: depsDaProntidao,
+            requeridas,
+            funcoesDoSha,
+            verifyJwt,
+            canais,
+            agora,
+            topo,
+          })
+        : null;
+      avisarProgresso(loja, pront, inicio);
+      return pront;
     },
   );
   for (const [indice, loja] of lojas.entries()) {
@@ -2513,15 +4978,73 @@ export async function publicarRelease(opcoes, deps) {
       ...pront.problemas.map((p) => `- problema: ${p}`),
       "",
     );
-    for (const p of pront.problemas)
-      bloqueios.push({ alvo: `${loja.titulo} (${loja.ref})`, motivo: p });
-    for (const f of naoProntas)
-      bloqueios.push({
+    // `origem: "prontidao"` + `ref`: o bloqueio é do banco/functions DESTA
+    // loja (o que o orquestrador da frota anda); o resto bloqueia a frota toda
+    const daProntidao = { ref: loja.ref, origem: "prontidao" };
+    const bloqueiosDaLoja = [
+      ...pront.problemas.map((p) => ({
+        alvo: `${loja.titulo} (${loja.ref})`,
+        motivo: p,
+        ...daProntidao,
+      })),
+      ...naoProntas.map((f) => ({
         alvo: `${loja.titulo} (${loja.ref})`,
         motivo: `function ${f.nome}: ${f.motivo}`,
+        ...daProntidao,
+      })),
+    ];
+    const consertosDaLoja = comandosDeConserto(loja, pront, canal, ctxConserto);
+    const falhasDeLeituraSet = new Set(pront.falhasDeLeitura ?? []);
+    const soFalhaDeLeitura =
+      bloqueiosDaLoja.length > 0 &&
+      falhasDeLeituraSet.size > 0 &&
+      pront.faltamMigrations.length === 0 &&
+      pront.lotes.every((l) => l.decisao?.acao === "NADA") &&
+      pront.problemas.every((p) => falhasDeLeituraSet.has(p)) &&
+      naoProntas.every((f) => f.falhaDeLeitura === true);
+    if (quarentenaPodePular && !protegidas.has(loja.ref) && soFalhaDeLeitura) {
+      avisos.push({
+        ref: loja.ref,
+        nome: canal.nome || loja.titulo || loja.ref,
+        motivo: bloqueiosDaLoja.map((b) => b.motivo).join("; "),
       });
-    const c = comandosDeConserto(loja, pront, canal, ctxConserto);
-    if (c.length) consertos.push(...c, "");
+      puladasPendentes.push({ bloqueiosDaLoja, consertosDaLoja });
+      continue;
+    }
+    bloqueios.push(...bloqueiosDaLoja);
+    if (consertosDaLoja.length) consertos.push(...consertosDaLoja, "");
+  }
+  // C7 Bloco B (B7): teto também na troca do site (denominador = lojas ativas
+  // assinantes sondadas + puladas por banco fora, sem adormecidas nem lojas de
+  // teste). Acima do teto, todos os avisos voltam a ser bloqueios + bloqueio global.
+  if (avisos.length) {
+    const totalAtivasParaTeto = totalComProntidao + bancoForaPulados.length;
+    const teto = tetoDeParadas(quarentena, totalAtivasParaTeto);
+    if (totalAtivasParaTeto < 1 || avisos.length > teto) {
+      const totalPuladas = avisos.length;
+      for (const p of puladasPendentes) {
+        bloqueios.push(...p.bloqueiosDaLoja);
+        if (p.consertosDaLoja.length) consertos.push(...p.consertosDaLoja, "");
+      }
+      bloqueios.push({
+        alvo: "quarentena",
+        motivo: `lojas puladas demais: problema da ferramenta ou da versão (${totalPuladas} de ${totalAtivasParaTeto} lojas ativas, teto ${teto})`,
+      });
+      avisos.length = 0;
+      bancoForaPulados.length = 0;
+    }
+  }
+  // C7 Bloco B (B8): seção nova antes da seção 4, só quando há lojas puladas.
+  if (avisos.length) {
+    linhas.push(
+      "## Lojas puladas nesta versão (continuam como estão; consertar depois)",
+      "",
+      "| Loja | Ref | Motivo |",
+      "|---|---|---|",
+    );
+    for (const a of avisos)
+      linhas.push(`| ${celula(a.nome)} | ${a.ref} | ${celula(a.motivo)} |`);
+    linhas.push("");
   }
   // Sem bloqueio, o único conserto possível é o de function que FALTA numa loja
   // e que a release não mudou (não bloqueia): os comandos saem aqui, porque a
@@ -2536,6 +5059,30 @@ export async function publicarRelease(opcoes, deps) {
       "```",
       "",
     );
+  }
+
+  // 4b. reserva da caderneta: só sem bloqueio (nunca grava para uma release
+  // que não vai ao ar). Ensaio só lê; --promover grava ANTES do promote, e o
+  // que ele recusar entra nos bloqueios abaixo: o front não é promovido.
+  if (!bloqueios.length) {
+    const foraDoArRefs = new Set(foraDoAr.map((l) => l.ref));
+    const passo = await passoDaReserva({
+      config: configReserva,
+      inventario,
+      politica,
+      sha,
+      agora,
+      lojasObrigatorias: lojasObrigatorias.filter(
+        (l) => !foraDoArRefs.has(l.ref),
+      ),
+      promover,
+      api: deps.reservaApi,
+      esperar:
+        deps.esperar ?? ((ms) => new Promise((ok) => setTimeout(ok, ms))),
+      bancoForaPulados,
+    });
+    linhas.push(...passo.linhas);
+    bloqueios.push(...passo.bloqueios);
   }
 
   // 4. portão
@@ -2565,6 +5112,7 @@ export async function publicarRelease(opcoes, deps) {
       codigo: 1,
       relatorio: linhas.join("\n"),
       bloqueios,
+      avisos,
       notasDaVersao,
       consertos,
       lojas,
@@ -2585,6 +5133,7 @@ export async function publicarRelease(opcoes, deps) {
       codigo: 0,
       relatorio: linhas.join("\n"),
       bloqueios,
+      avisos,
       notasDaVersao,
       lojas,
       lojasForaDoAr: foraDoAr,
@@ -2607,15 +5156,25 @@ export async function publicarRelease(opcoes, deps) {
       codigo: 1,
       relatorio: linhas.join("\n"),
       bloqueios: [{ alvo: "promote", motivo: e.message }],
+      avisos,
       notasDaVersao,
       lojas,
       lojasForaDoAr: foraDoAr,
       producaoAnterior,
     };
   }
+  const lojasBancoForaPuladas = bancoForaPulados.map(
+    ({ ref, nome, dominio }) => ({
+      ref,
+      titulo: nome,
+      dominios: [dominio],
+    }),
+  );
+  const bancoForaPuladosAntes = new Set(bancoForaPulados.map((b) => b.dominio));
+  const lojasConhecidasAntes = [...lojas, ...lojasBancoForaPuladas];
   const pos = await deps.conferirFrota(politica, sha, null, {
     lojasObrigatorias,
-    dominiosDeLojasAntes: [...lojas, ...foraDoAr].flatMap(
+    dominiosDeLojasAntes: [...lojasConhecidasAntes, ...foraDoAr].flatMap(
       (loja) => loja.dominios,
     ),
   });
@@ -2627,15 +5186,26 @@ export async function publicarRelease(opcoes, deps) {
   // O 503 banco-indisponivel SOZINHO não prova que o banco caiu: o porteiro é o
   // middleware DESTE deployment, e um defeito dele (montar a ficha, ler a
   // configuração) dá a mesma resposta. Só vira INCERTO o endereço cujo banco,
-  // perguntado DIRETO, está fora (rede, 5xx, 540 = pausado). Banco que responde
-  // ou sonda que não roda = FALHOU, com o rollback.
+  // perguntado DIRETO, está fora (rede, 5xx, 540 = pausado) — salvo o endereço
+  // que JÁ estava 503 banco-indisponivel sob o deployment anterior e foi pulado
+  // na quarentena com exigência vazia (C7 B6: sem ficha/chave anterior, mas já
+  // provado fora antes do promote). Banco que responde ou sonda que não roda em
+  // loja que estava no ar antes = FALHOU, com o rollback.
   let incerteza =
     ok || producaoDepois !== deploymentId
       ? null
-      : incertezaDepoisDoPromote(pos, deploymentId, lojas);
-  const provasDoBanco = incerteza?.bancoFora.length
+      : incertezaDepoisDoPromote(
+          pos,
+          deploymentId,
+          lojas,
+          lojasBancoForaPuladas,
+        );
+  const novosBancosFora = (incerteza?.bancoFora ?? []).filter(
+    (d) => !bancoForaPuladosAntes.has(d),
+  );
+  const provasDoBanco = novosBancosFora.length
     ? await provarBancosFora(
-        incerteza.bancoFora,
+        novosBancosFora,
         lojas,
         chavesPorRef,
         deps.sondarBanco,
@@ -2644,6 +5214,50 @@ export async function publicarRelease(opcoes, deps) {
   const bancoNaoProvado = provasDoBanco.filter((p) => p.estado !== "fora");
   if (bancoNaoProvado.length) incerteza = null;
   const incerto = incerteza !== null;
+  // Caderneta central na reserva (com ou sem o banco da loja fora) depois do
+  // promote: FALHOU, mas SEM o rollback, só com a PROVA de que a caderneta
+  // caiu. O candidato (.vercel.app, que não é loja) só exercitou o caminho
+  // `miss` do porteiro novo, nunca o `hit`: um porteiro novo que não lê o hit
+  // também cai na reserva, com a caderneta no ar. Então a caderneta é
+  // perguntada de novo pelo endereço próprio do deployment promovido
+  // (sondarCadernetaDoDeployment): respondeu = o defeito é do front novo,
+  // FALHOU com o rollback; sonda que não roda também. O banco fora daqui passa
+  // pela sonda direta ao banco (exceto os já pulados por banco fora antes do
+  // promote): banco que responde (ou sonda que não roda) = o 503 pode ser do
+  // front novo, FALHOU com rollback.
+  let cadernetaFora =
+    ok || incerto || producaoDepois !== deploymentId
+      ? null
+      : cadernetaForaDepoisDoPromote(
+          pos,
+          deploymentId,
+          lojas,
+          lojasBancoForaPuladas,
+        );
+  const novosBancosForaNaReserva = (cadernetaFora?.bancoFora ?? []).filter(
+    (d) => !bancoForaPuladosAntes.has(d),
+  );
+  const provasDoBancoNaReserva = novosBancosForaNaReserva.length
+    ? await provarBancosFora(
+        novosBancosForaNaReserva,
+        lojas,
+        chavesPorRef,
+        deps.sondarBanco,
+      )
+    : [];
+  const bancoSemProva = [
+    ...bancoNaoProvado,
+    ...provasDoBancoNaReserva.filter((p) => p.estado !== "fora"),
+  ];
+  if (bancoSemProva.length) cadernetaFora = null;
+  const provaDaCaderneta = cadernetaFora
+    ? await provarCadernetaFora(cand.deployment?.url, deps.sondarCaderneta)
+    : null;
+  const cadernetaSemProva =
+    provaDaCaderneta && provaDaCaderneta.estado !== "fora"
+      ? provaDaCaderneta
+      : null;
+  if (cadernetaSemProva) cadernetaFora = null;
   const acordou = lojasQueAcordaramNaPublicacao(foraDoAr, pos, inventario, sha);
   linhas.push(
     "",
@@ -2666,7 +5280,7 @@ export async function publicarRelease(opcoes, deps) {
     if (bancoForaDepois.length)
       linhas.push(
         "",
-        `**INCERTO.** Publicado: o front novo está no ar (a produção oficial é o deployment promovido e o version.json de cada endereço é o da release); ${lojasComBancoFora(bancoForaDepois, lojas).join("; ")} (pausado pelo Supabase ou incidente: o porteiro respondeu 503 banco-indisponivel). Voltar a frota não traz o banco de volta: restaure o banco e rode a conferência de novo ("Restore project" no painel do Supabase; para loja OAuth, \`node scripts/frota/acordar-projeto.mjs\`):`,
+        `**INCERTO.** Publicado: o front novo está no ar (a produção oficial é o deployment promovido e o version.json de cada endereço é o da release); ${lojasComBancoFora(bancoForaDepois, lojasConhecidasAntes).join("; ")} (pausado pelo Supabase ou incidente: o porteiro respondeu 503 banco-indisponivel). Voltar a frota não traz o banco de volta: restaure o banco e rode a conferência de novo ("Restore project" no painel do Supabase; para loja OAuth, \`node scripts/frota/acordar-projeto.mjs\`):`,
       );
     linhas.push(
       "```",
@@ -2677,21 +5291,72 @@ export async function publicarRelease(opcoes, deps) {
       linhas.push(
         "Se continuarem sem responder, vira falha da conferência: siga a Saida 3 em docs/runbooks/producao-unica-fonte.md.",
       );
-    if (bancoForaDepois.length)
-      linhas.push(
-        `A sonda direta ao banco (sem o porteiro) confirmou o banco fora: ${resumoDasProvas(provasDoBanco)}. Se depois de restaurado o banco a loja continuar com o 503 banco-indisponivel, rode este portão de novo: com o banco respondendo, ele diz FALHOU e o rollback.`,
+    if (bancoForaDepois.length) {
+      const jaForaAntes = bancoForaDepois.filter((d) =>
+        bancoForaPuladosAntes.has(d),
       );
-  } else if (!ok) {
-    if (bancoNaoProvado.length)
+      const partesDaProva = [];
+      if (provasDoBanco.length)
+        partesDaProva.push(
+          `A sonda direta ao banco (sem o porteiro) confirmou o banco fora: ${resumoDasProvas(provasDoBanco)}.`,
+        );
+      if (jaForaAntes.length)
+        partesDaProva.push(
+          `Já estava(m) com o banco fora antes do promote (pulada(s) na quarentena com exigência vazia; sem ficha anterior para sonda direta): ${jaForaAntes.join(", ")}.`,
+        );
+      linhas.push(
+        `${partesDaProva.join(" ")} Se depois de restaurado o banco a loja continuar com o 503 banco-indisponivel, rode este portão de novo: com o banco respondendo, ele diz FALHOU e o rollback.`,
+      );
+    }
+  } else if (cadernetaFora) {
+    const { naReserva, bancoFora: bancoForaNaReserva } = cadernetaFora;
+    linhas.push(
+      "",
+      `**FALHOU.** A caderneta central está fora: o porteiro abriu a loja pela reserva da caderneta (x-ikcous-caderneta: reserva) em ${naReserva.join(", ")}, e a caderneta, perguntada de novo pelo endereço próprio do deployment promovido (o caminho que o candidato provou antes do promote), também não respondeu: ${provaDaCaderneta.detalhe}. Voltar a frota não conserta a caderneta: NÃO é caso de rollback. Consertar a caderneta (IKCOUS_FROTA_URL/chave da caderneta, banco da caderneta no ar) e conferir de novo até os endereços voltarem a responder hit.`,
+    );
+    if (bancoForaNaReserva.length) {
+      const jaForaNaReserva = bancoForaNaReserva.filter((d) =>
+        bancoForaPuladosAntes.has(d),
+      );
+      const detalhes = [];
+      if (provasDoBancoNaReserva.length)
+        detalhes.push(
+          `a sonda direta ao banco confirmou: ${resumoDasProvas(provasDoBancoNaReserva)}`,
+        );
+      if (jaForaNaReserva.length)
+        detalhes.push(
+          `já estava(m) com o banco fora antes do promote: ${jaForaNaReserva.join(", ")}`,
+        );
       linhas.push(
         "",
-        `O porteiro respondeu 503 banco-indisponivel, mas a sonda direta ao banco (sem o porteiro) não confirmou banco fora: ${resumoDasProvas(bancoNaoProvado)}. ${bancoNaoProvado.some((p) => p.estado === "no-ar") ? "Onde o banco respondeu, ele está no ar e a causa é o front novo (o porteiro deste deployment não consegue montar a loja)." : ""}${bancoNaoProvado.some((p) => p.estado === "nao-rodou") ? " Onde a sonda direta ao banco não rodou, não há prova de que o banco caiu." : ""}`,
+        `Além disso, ${lojasComBancoFora(bancoForaNaReserva, lojasConhecidasAntes).join("; ")} (o porteiro respondeu 503 banco-indisponivel e ${detalhes.join("; ")}). Voltar a frota também não traz o banco de volta: restaure o banco ("Restore project" no painel do Supabase; para loja OAuth, \`node scripts/frota/acordar-projeto.mjs\`).`,
+      );
+    }
+    linhas.push(
+      "```",
+      `node scripts/frota/conferir-frota.mjs --sha ${sha} --vercel`,
+      "```",
+    );
+  } else if (!ok) {
+    if (bancoSemProva.length)
+      linhas.push(
+        "",
+        `O porteiro respondeu 503 banco-indisponivel, mas a sonda direta ao banco (sem o porteiro) não confirmou banco fora: ${resumoDasProvas(bancoSemProva)}. ${bancoSemProva.some((p) => p.estado === "no-ar") ? "Onde o banco respondeu, ele está no ar e a causa é o front novo (o porteiro deste deployment não consegue montar a loja)." : ""}${bancoSemProva.some((p) => p.estado === "nao-rodou") ? " Onde a sonda direta ao banco não rodou, não há prova de que o banco caiu." : ""}`,
+      );
+    if (cadernetaSemProva)
+      linhas.push(
+        "",
+        cadernetaSemProva.estado === "no-ar"
+          ? `O porteiro abriu as lojas pela reserva da caderneta, mas a caderneta respondeu ao deployment promovido (${cadernetaSemProva.detalhe}): ela está no ar e a causa é o porteiro novo (não lê a resposta da caderneta para uma loja), não a caderneta.`
+          : `O porteiro abriu as lojas pela reserva da caderneta, mas a sonda da caderneta pelo deployment promovido não provou que a caderneta caiu (${cadernetaSemProva.detalhe}): sem essa prova, a reserva pode ser do front novo.`,
       );
     linhas.push(
       "",
-      bancoNaoProvado.some((p) => p.estado === "no-ar")
+      bancoSemProva.some((p) => p.estado === "no-ar")
         ? "**FALHOU.** O front novo não monta a loja com o banco no ar: voltar AGORA a frota inteira:"
-        : "**FALHOU.** Se houver LOJA_TROCADA (isolamento), voltar AGORA a frota inteira:",
+        : cadernetaSemProva?.estado === "no-ar"
+          ? "**FALHOU.** O porteiro novo não lê a caderneta que está no ar: voltar AGORA a frota inteira:"
+          : "**FALHOU.** Se houver LOJA_TROCADA (isolamento), voltar AGORA a frota inteira:",
       "```",
       `vercel rollback ${producaoAnterior} --yes --scope ${politica.projetoVercel?.escopo ?? "<slug do time>"}`,
       "```",
@@ -2735,6 +5400,7 @@ export async function publicarRelease(opcoes, deps) {
     codigo,
     relatorio: linhas.join("\n"),
     bloqueios: bloqueiosDepois,
+    avisos,
     notasDaVersao,
     lojas,
     lojasForaDoAr: foraDoAr,
@@ -2848,7 +5514,7 @@ function comandoDepoisDeAcordarNaPublicacao(l) {
 
 // ------------------------------------------------------------------ dependências reais
 
-function rodar(comando, args, opcoes = {}) {
+export function rodar(comando, args, opcoes = {}) {
   return new Promise((resolve, reject) => {
     execFile(
       comando,
@@ -2871,9 +5537,23 @@ function rodar(comando, args, opcoes = {}) {
           const falha = new Error(
             `${path.basename(comando)} ${args[0]} falhou${linha ? `: ${linha.slice(0, 200)}` : ""}`,
           );
+          if (
+            typeof erro.code === "number" &&
+            erro.killed !== true &&
+            !erro.signal
+          ) {
+            falha.codigoSaida = erro.code;
+          }
           // rede/tempo esgotado: `comUmaRetentativa` repete UMA vez as leituras
-          if (falhaDeComandoEhTransitoria(erro, stderr))
+          if (falhaDeComandoEhTransitoria(erro, stderr)) {
             falha.transitorio = true;
+            const retryAfterMs = extrairRetryAfterDeTexto(String(stderr || ""));
+            if (retryAfterMs !== null)
+              falha.retryAfterMs = Math.min(
+                TETO_ESPERA_RETENTATIVA_MS,
+                retryAfterMs,
+              );
+          }
           reject(falha);
           return;
         }
@@ -3108,12 +5788,277 @@ export async function lerRunsEmFaixas({
 }
 
 /**
- * `rodarGh(args, opcoes)` e `rodarSupabase(args, opcoes)` existem só para os
- * testes trocarem o `gh` e o CLI do Supabase por dublês (nunca rede, nunca
- * token); em produção ninguém passa nada e valem os CLIs reais do PATH,
- * exatamente como antes.
+ * Quanto uma lista de runs já lida vale para a pergunta seguinte, medido no
+ * RELÓGIO DE QUEM PERGUNTA (a diferença entre os `ate` das duas perguntas, que
+ * são `agora + folga`): 60 s. É o tempo que um run criado POR OUTRO (um humano
+ * rodando um apply à mão, outra sessão) pode ficar sem aparecer; o que o
+ * próprio robô cria aparece na hora (invalidarRuns). Com a mesma janela
+ * (`agora` fixo, como no ensaio do portão) a lista vale a leitura inteira,
+ * como sempre valeu.
  */
-export function dependenciasReais({ rodarGh, rodarSupabase } = {}) {
+export const VALIDADE_DA_LISTA_DE_RUNS_MS = 60 * 1000;
+
+/** No máximo tantas listas guardadas por workflow (as velhas saem antes). */
+const LISTAS_GUARDADAS_POR_WORKFLOW = 16;
+
+/**
+ * O leitor da lista de runs do GitHub, COMPARTILHADO por todas as lojas de uma
+ * rodada (A1 da caça da frota de 300 lojas, 02/12/2026). Antes, a chave do cache
+ * levava o `agora` de cada volta: nunca acertava, e cada passo de cada loja
+ * relia 65 dias de applies (a cota de ~5.000 chamadas/hora do GitHub acabava
+ * com ~20 lojas).
+ *
+ * Uma lista lida serve a uma pergunta quando TODAS valem:
+ *  1. a janela dela COBRE a pedida (`desde` igual ou mais antigo, ou até
+ *     `validadeMs` mais novo: a ponta velha das janelas é margem da folga do
+ *     relógio) — a lista é a mesma que a leitura própria devolveria, com runs
+ *     a mais ou a menos só na margem, e a decisão (evidenciaDaProva) escolhe
+ *     por título, projeto e hora, nunca pela borda da janela;
+ *  2. é FRESCA: a pergunta é de até `validadeMs` depois da leitura (diferença
+ *     de `ate`), ou é a MESMA janela (`agora` fixo: o instantâneo do ensaio);
+ *  3. NINGUÉM a invalidou: `invalidarRuns({ workflow, projeto })` é chamado
+ *     pelo robô logo DEPOIS de disparar e logo DEPOIS de esperar um run. O aviso
+ *     vale para a lista lida ANTES dele (a geração vai junto com a leitura, e
+ *     uma leitura em voo conta como lida antes) e só para quem pergunta por
+ *     aquele projeto (`projetos`), porque o run de uma loja não muda a prova de
+ *     outra — sem isso nenhuma lista seria reaproveitada, porque cada volta de
+ *     cada loja vem logo depois de um disparo. Aviso sem projeto vale para o
+ *     workflow inteiro; sem workflow, para tudo; pergunta sem `projetos` é
+ *     "qualquer projeto". Na dúvida, relê.
+ * Perguntas em voo ao mesmo tempo dividem UMA leitura (a promessa fica na
+ * lista). Falha de rede não fica guardada. O estouro da janela (JANELA_ESTOUROU)
+ * fica, mas só vale para a MESMA janela: uma janela maior que estoura não prova
+ * que a menor estoure (quem pegou uma leitura em voo de janela maior e viu o
+ * estouro lê por conta própria).
+ * `validadeMs` 0 (ou inválido) = o comportamento de antes: só a mesma janela acerta.
+ */
+export function criarLeitorDeRuns({
+  executarGh,
+  repo = REPO_DA_FROTA,
+  validadeMs = VALIDADE_DA_LISTA_DE_RUNS_MS,
+}) {
+  // nunca mais que a folga do relógio: é ela que dá margem às janelas (abaixo)
+  const validade =
+    Number.isFinite(validadeMs) && validadeMs > 0
+      ? Math.min(validadeMs, FOLGA_DO_RELOGIO_MS)
+      : 0;
+  const listas = new Map(); // `${workflow}|${emAndamento}` → [leitura]
+  const avisos = new Map(); // `${workflow}\0${projeto}` → geração do último aviso
+  let avisoGeral = 0;
+  let geracao = 0;
+
+  const mesmaJanela = (l, desde, ate) =>
+    l.desde === (desde ?? null) && l.ate === (ate ?? null);
+  const cobre = (l, desde, ate) => {
+    if (mesmaJanela(l, desde, ate)) return true;
+    // estouro e janela sem limites só valem para a MESMA janela
+    if (l.estado === "estouro") return false;
+    if (![l.desde, l.ate, desde, ate].every(Number.isFinite)) return false;
+    // janela invertida (fim antes do começo) não é janela: nunca vem do cache,
+    // lê por conta (e estoura, com 1000+ runs, como sempre estourou)
+    if (desde > ate || l.desde > l.ate) return false;
+    // `ate - l.ate`: a pergunta é de até `validade` depois da leitura. E a janela
+    // guardada pode começar até `validade` DEPOIS da pedida: duas lojas que
+    // pedem juntas têm `agora` um pouco diferente (a que leu o ledger mais
+    // devagar tem o `agora` mais velho) e as janelas são `agora − vida − folga`:
+    // o que sobra na ponta velha é margem da folga (1 h), nunca run que decide.
+    return l.desde - desde <= validade && ate - l.ate <= validade;
+  };
+  const invalidada = (l, workflow, projetos) => {
+    if (avisoGeral > l.geracao) return true;
+    const qualquer = !Array.isArray(projetos) || projetos.length === 0;
+    for (const [marca, g] of avisos) {
+      if (g <= l.geracao) continue;
+      const [w, p] = marca.split("\u0000");
+      if (w !== workflow) continue;
+      if (p === "" || qualquer || projetos.includes(p)) return true;
+    }
+    return false;
+  };
+
+  const invalidarRuns = ({ workflow, projeto } = {}) => {
+    geracao += 1;
+    if (typeof workflow !== "string" || !workflow) avisoGeral = geracao;
+    else
+      avisos.set(
+        `${workflow}\u0000${typeof projeto === "string" ? projeto : ""}`,
+        geracao,
+      );
+  };
+
+  const listarRuns = async (
+    workflow,
+    { desde, ate, emAndamento = false, projetos } = {},
+  ) => {
+    const chave = `${workflow}|${emAndamento}`;
+    const guardadas = listas.get(chave) ?? [];
+    for (const l of [...guardadas].reverse()) {
+      if (!cobre(l, desde, ate) || invalidada(l, workflow, projetos)) continue;
+      try {
+        return await l.promessa;
+      } catch (e) {
+        if (e?.code !== "JANELA_ESTOUROU" || mesmaJanela(l, desde, ate))
+          throw e;
+        break; // a janela maior estourou; a minha pode caber: leio por conta
+      }
+    }
+    const buscar = async ({ created, status } = {}) =>
+      JSON.parse(
+        await executarGh([
+          "run",
+          "list",
+          "--workflow",
+          workflow,
+          ...(created ? ["--created", created] : []),
+          ...(status ? ["--status", status] : []),
+          "--limit",
+          String(RUNS_LIDOS_POR_WORKFLOW),
+          "--json",
+          "databaseId,displayTitle,headSha,createdAt,updatedAt,conclusion,status",
+          // o repositório da frota, nunca o padrão do diretório (fork, clone)
+          "--repo",
+          repo,
+        ]),
+      );
+    const nova = {
+      desde: desde ?? null,
+      ate: ate ?? null,
+      geracao,
+      estado: "lendo",
+      promessa: null,
+    };
+    // A promessa (não o resultado) fica guardada: quem chega com a leitura em
+    // voo espera a mesma `gh run list` em vez de abrir outra.
+    nova.promessa = lerRunsEmFaixas({ desde, ate, emAndamento, buscar }).then(
+      (runs) => {
+        nova.estado = "ok";
+        return runs;
+      },
+      (e) => {
+        if (e?.code === "JANELA_ESTOUROU") nova.estado = "estouro";
+        else {
+          // Falha de rede não fica guardada: a nova tentativa lê de novo.
+          const atual = listas.get(chave) ?? [];
+          listas.set(
+            chave,
+            atual.filter((x) => x !== nova),
+          );
+        }
+        throw e;
+      },
+    );
+    const mantidas = guardadas.filter(
+      (x) =>
+        x.estado === "lendo" ||
+        !Number.isFinite(x.ate) ||
+        !Number.isFinite(nova.ate) ||
+        nova.ate - x.ate <= validade,
+    );
+    listas.set(
+      chave,
+      [...mantidas, nova].slice(-LISTAS_GUARDADAS_POR_WORKFLOW),
+    );
+    return nova.promessa;
+  };
+
+  return { listarRuns, invalidarRuns };
+}
+
+/**
+ * Memoiza `git diff --quiet a b -- ...caminhos` dentro da instância de
+ * `dependenciasReais`, compartilhando a promessa em voo entre chamadas
+ * concorrentes para a mesma chave `${a}\0${b}\0${caminhos.join("\0")}`.
+ *
+ * Anti-envenenamento: só entram no cache permanente os resultados
+ * determinísticos do `git diff --quiet`:
+ *  - exit 0 → cacheia `true`
+ *  - exit 1 (não transitório, sem killed/signal) → cacheia `false`
+ *  - qualquer outro erro (exit 128/commit ausente antes de `git fetch`,
+ *    timeout, ENOENT, exceção) → devolve `false` sem gravar no cache e remove
+ *    da tabela em voo no `finally`.
+ */
+export function criarArvoreIgual(executarGit) {
+  const resolvidos = new Map();
+  const emVoo = new Map();
+  return async (a, b, caminhos) => {
+    if (
+      !RE_SHA.test(String(a)) ||
+      !RE_SHA.test(String(b)) ||
+      !Array.isArray(caminhos) ||
+      caminhos.some((c) => typeof c !== "string")
+    )
+      return false;
+    const lista = [...caminhos];
+    const chave = `${a}\0${b}\0${lista.join("\0")}`;
+    if (resolvidos.has(chave)) return resolvidos.get(chave);
+    if (emVoo.has(chave)) return emVoo.get(chave);
+    let finalizou = false;
+    const promessa = (async () => {
+      try {
+        await executarGit(["diff", "--quiet", a, b, "--", ...lista]);
+        resolvidos.set(chave, true);
+        return true;
+      } catch (e) {
+        const codigoSaida =
+          typeof e?.codigoSaida === "number"
+            ? e.codigoSaida
+            : typeof e?.exitCode === "number"
+              ? e.exitCode
+              : typeof e?.code === "number"
+                ? e.code
+                : null;
+        if (
+          codigoSaida === 1 &&
+          e?.transitorio !== true &&
+          e?.killed !== true &&
+          !e?.signal
+        ) {
+          resolvidos.set(chave, false);
+        }
+        return false; // diferença (exit 1) ou commit ausente/erro: sem evidência
+      } finally {
+        finalizou = true;
+        emVoo.delete(chave);
+      }
+    })();
+    if (!finalizou) emVoo.set(chave, promessa);
+    return promessa;
+  };
+}
+
+/**
+ * `rodarGh(args, opcoes)`, `rodarSupabase(args, opcoes)` e `rodarGit(args)`
+ * existem só para os testes trocarem o `gh`, o CLI do Supabase e o `git` por
+ * dublês (nunca rede, nunca token); em produção ninguém passa nada e valem os
+ * CLIs reais do PATH, exatamente como antes.
+ *
+ * `frota: { sha, relogio? }` (E2 T9): `sha` é a versão que o portão decide. Com
+ * ele, listarRuns/logDoRun passam a juntar à lista real do GitHub o livro de
+ * provas do ÚLTIMO frota.yml com sucesso, e só se a origem dele estiver provada
+ * (orquestrador/livro-da-frota.mjs: path, evento, ramo da base, versão, árvore
+ * do motor igual à do topo, artefato do próprio run, manifesto batendo). Sem a
+ * origem provada o livro NÃO entra, e todo frota.yml conta como apply de fora
+ * (orquestrador/evidencia-combinada.mjs, regra d). Sem `frota`, nada muda:
+ * nem o livro, nem a leitura de frota.yml. SHA inválido é erro na montagem.
+ * O módulo do livro é carregado sob demanda (import dinâmico): ele importa
+ * este arquivo, e o ciclo não pode mudar a ordem em que os dois se avaliam.
+ */
+export function dependenciasReais({
+  rodarGh,
+  rodarSupabase,
+  rodarGit,
+  validadeDaListaDeRunsMs,
+  frota,
+} = {}) {
+  if (
+    frota !== undefined &&
+    (frota === null ||
+      typeof frota !== "object" ||
+      !RE_SHA.test(String(frota.sha)))
+  )
+    throw new Error(
+      "dependenciasReais: `frota` pede { sha } com a versão (40 hex minúsculos)",
+    );
   const politica = lerPolitica();
   const canais = lerCanais();
   const executor = criarExecutorVercel();
@@ -3122,15 +6067,27 @@ export function dependenciasReais({ rodarGh, rodarSupabase } = {}) {
   const executarGh = rodarGh ?? ((args, opcoes) => rodar(gh, args, opcoes));
   const executarSupabase =
     rodarSupabase ?? ((args, opcoes) => rodar(supabase, args, opcoes));
-  const git = (args) => rodar("git", ["-C", RAIZ, ...args]);
+  const git = rodarGit ?? ((args) => rodar("git", ["-C", RAIZ, ...args]));
   const cache = new Map();
-  const cacheRuns = new Map();
-  return {
+  const leitorDeRuns = criarLeitorDeRuns({
+    executarGh,
+    ...(validadeDaListaDeRunsMs === undefined
+      ? {}
+      : { validadeMs: validadeDaListaDeRunsMs }),
+  });
+  const deps = {
     politica,
     canais,
     fetchImpl: fetch,
+    // Progresso da prontidão por loja: só o STDERR (o stdout é o relatório e
+    // o `--json` é o que outros scripts leem).
+    progresso: (linha) => {
+      process.stderr.write(`${linha}\n`);
+    },
     // Só leitura, chave publicável, 5 s, no máximo 1 nova tentativa.
     sondarBanco: (supabaseUrl, chave) => sondarBancoDaLoja(supabaseUrl, chave),
+    // GET "/" do endereço próprio do deployment promovido, 15 s, no máximo 1 nova tentativa.
+    sondarCaderneta: (url) => sondarCadernetaDoDeployment(url),
     vercelApi: executor,
     inventariar: (p) =>
       inventariar(p, { pedirVercel: true, executorVercel: executor }),
@@ -3150,6 +6107,9 @@ export function dependenciasReais({ rodarGh, rodarSupabase } = {}) {
       );
       return rodar(comando, args, { timeout: 400000 });
     },
+    // Passo 4b: a Global Config pela sessão da CLI vercel logada (D2).
+    reservaApi: criarVercelApi(),
+    esperar: (ms) => new Promise((ok) => setTimeout(ok, ms)),
     listarMigrationsNoSha: async (sha) =>
       (await git(["ls-tree", "--name-only", `${sha}:supabase/migrations`]))
         .split("\n")
@@ -3161,74 +6121,52 @@ export function dependenciasReais({ rodarGh, rodarSupabase } = {}) {
         .map((s) => s.trim())
         .filter(Boolean),
     lerArquivoNoSha: (sha, caminho) => lerNoSha(sha, caminho, cache),
-    arvoreIgual: async (a, b, caminhos) => {
-      if (!RE_SHA.test(String(a)) || !RE_SHA.test(String(b))) return false;
-      try {
-        await git(["diff", "--quiet", a, b, "--", ...caminhos]);
-        return true;
-      } catch {
-        return false; // diferença (exit 1) ou commit ausente: sem evidência
-      }
-    },
-    // `{ desde, ate, emAndamento }` é a janela que a decisão precisa (ms):
-    // lerRunsEmFaixas lê tudo dela, sem o corte de 1000 do GitHub.
-    listarRuns: async (workflow, { desde, ate, emAndamento = false } = {}) => {
-      // O cache guarda a PROMESSA (não o resultado): com várias lojas lendo ao
-      // mesmo tempo, quem chega depois espera a mesma leitura em vez de abrir
-      // outra `gh run list`. Falha não fica guardada: a nova tentativa lê de novo.
-      const chave = JSON.stringify([
-        workflow,
-        desde ?? null,
-        ate ?? null,
-        emAndamento,
-      ]);
-      if (!cacheRuns.has(chave)) {
-        const buscar = async ({ created, status } = {}) =>
-          JSON.parse(
-            await executarGh([
-              "run",
-              "list",
-              "--workflow",
-              workflow,
-              ...(created ? ["--created", created] : []),
-              ...(status ? ["--status", status] : []),
-              "--limit",
-              String(RUNS_LIDOS_POR_WORKFLOW),
-              "--json",
-              "databaseId,displayTitle,headSha,createdAt,updatedAt,conclusion,status",
-            ]),
-          );
-        const lida = lerRunsEmFaixas({ desde, ate, emAndamento, buscar });
-        cacheRuns.set(chave, lida);
-        // O estouro FICA no cache: a mesma janela estoura igual, e reler para
-        // cada loja de cada lote esgotaria a cota do token. Falha de rede sai.
-        lida.catch((e) => {
-          if (e?.code !== "JANELA_ESTOUROU" && cacheRuns.get(chave) === lida)
-            cacheRuns.delete(chave);
-        });
-      }
-      return cacheRuns.get(chave);
-    },
+    arvoreIgual: criarArvoreIgual(git),
+    // `{ desde, ate, emAndamento, projetos }` é a janela que a decisão precisa
+    // (ms) e os projetos que ela julga: lerRunsEmFaixas lê tudo dela, sem o
+    // corte de 1000 do GitHub, e a lista lida é COMPARTILHADA entre as lojas
+    // (criarLeitorDeRuns). O orquestrador chama `invalidarRuns` depois de cada
+    // disparo e de cada espera: o run que o robô criou aparece na leitura seguinte.
+    listarRuns: leitorDeRuns.listarRuns,
+    invalidarRuns: leitorDeRuns.invalidarRuns,
     logDoRun: (id) =>
-      executarGh(["run", "view", String(Number(id)), "--log"], {
-        timeout: 120000,
-      }),
+      executarGh(
+        ["run", "view", String(Number(id)), "--log", "--repo", REPO_DA_FROTA],
+        { timeout: 120000 },
+      ),
     // SHA do topo do ramo no GitHub (o commit que um `gh workflow run --ref` roda),
     // trazido para o repositório local se faltar, para comparar árvores com a release.
+    // Lido no REPOSITÓRIO DA FROTA (o mesmo dos disparos), nunca no `origin`
+    // do checkout: num fork ou clone o origin é outro repositório.
     topoDoRamo: async (ramo) => {
       if (!/^[A-Za-z0-9._/-]+$/.test(ramo))
         throw new Error(`ramo inválido ${ramo}`);
-      const linha =
-        (await git(["ls-remote", "origin", `refs/heads/${ramo}`]))
-          .trim()
-          .split(/\s+/)[0] ?? "";
-      if (!RE_SHA.test(linha)) throw new Error(`ls-remote sem o ramo ${ramo}`);
+      let sha = "";
       try {
-        await git(["cat-file", "-e", `${linha}^{commit}`]);
-      } catch {
-        await git(["fetch", "--quiet", "--no-tags", "origin", linha]);
+        const r = JSON.parse(
+          await executarGh([
+            "api",
+            `repos/${REPO_DA_FROTA}/git/ref/heads/${ramo}`,
+          ]),
+        );
+        if (r?.object?.type === "commit") sha = String(r.object.sha ?? "");
+      } catch (e) {
+        if (!(e instanceof SyntaxError)) throw e;
       }
-      return linha;
+      if (!RE_SHA.test(sha))
+        throw new Error(`${REPO_DA_FROTA} sem o ramo ${ramo}`);
+      try {
+        await git(["cat-file", "-e", `${sha}^{commit}`]);
+      } catch {
+        await git([
+          "fetch",
+          "--quiet",
+          "--no-tags",
+          `https://github.com/${REPO_DA_FROTA}.git`,
+          sha,
+        ]);
+      }
+      return sha;
     },
     migrationList: async (ref) => {
       if (!RE_REF.test(ref)) throw new Error(`ref inválido ${ref}`);
@@ -3276,9 +6214,44 @@ export function dependenciasReais({ rodarGh, rodarSupabase } = {}) {
       const lista = JSON.parse(saida.slice(ini, fim + 1));
       if (!Array.isArray(lista))
         throw new Error("functions list não é uma lista");
-      return lista.map((f) => ({ slug: f.slug, verify_jwt: f.verify_jwt }));
+      // version/updated_at: a âncora da retomada do orquestrador (functions.mjs)
+      return lista.map((f) => ({
+        slug: f.slug,
+        verify_jwt: f.verify_jwt,
+        version: f.version,
+        updated_at: f.updated_at,
+      }));
     },
     baixarFuncao: baixadorDeFuncaoPeloCli(executarSupabase),
+  };
+  if (frota === undefined) return deps;
+  // E2 T9: a fonte combinada (livro do último frota.yml com origem provada +
+  // lista real). Preguiçosa: nada é lido, nem o módulo carregado, até a 1ª prova.
+  let fonte = null;
+  const daFrota = () => {
+    fonte ??= import("./orquestrador/livro-da-frota.mjs").then((m) => ({
+      m,
+      f: m.criarFonteDaFrota({
+        sha: frota.sha,
+        ramo: canais.ramoDaRelease,
+        rodarGh: executarGh,
+        topoDoRamo: (ramo) => deps.topoDoRamo(ramo),
+        arvoreIgual: (a, b, caminhos) => deps.arvoreIgual(a, b, caminhos),
+        ...(frota.relogio ? { relogio: frota.relogio } : {}),
+      }),
+    }));
+    return fonte;
+  };
+  return {
+    ...deps,
+    listarRuns: async (workflow, janela) =>
+      (await daFrota()).f.listarRuns(workflow, janela),
+    logDoRun: async (id) => (await daFrota()).f.logDoRun(id),
+    diagnosticoDoLivroDaFrota: async () => (await daFrota()).f.diagnostico(),
+    descricaoDoLivroDaFrota: async () => {
+      const { m, f } = await daFrota();
+      return m.descreverLivroDaFrota(await f.diagnostico());
+    },
   };
 }
 
@@ -3389,6 +6362,9 @@ export function resumoEmJson(r, geradoEm) {
       geradoEm,
       codigo: r.codigo,
       bloqueios: r.bloqueios,
+      puladas: Array.isArray(r.avisos)
+        ? r.avisos.map(({ ref, nome, motivo }) => ({ ref, nome, motivo }))
+        : [],
       notasDaVersao: r.notasDaVersao,
       lojas: r.lojas,
       lojasForaDoAr: r.lojasForaDoAr ?? [],
@@ -3410,11 +6386,19 @@ export async function main(argv = process.argv.slice(2)) {
     console.error(`${e.message}\n${USO}`);
     return 2;
   }
+  const deps = dependenciasReais({ frota: { sha: a.sha } });
   const r = await publicarRelease(
     { sha: a.sha, deploymentId: a.deployment, promover: a.promover },
-    dependenciasReais(),
+    deps,
   );
   console.log(r.relatorio);
+  // de onde veio a prova do job (ou por que não entrou): sem isso, o
+  // SEM_EVIDENCIA do portão não diz se faltou o livro ou faltou a prova
+  try {
+    console.log(await deps.descricaoDoLivroDaFrota());
+  } catch (e) {
+    console.log(`livro da frota: NÃO lido (${e.message})`);
+  }
   if (a.json) writeFileSync(a.json, resumoEmJson(r, new Date().toISOString()));
   return r.codigo;
 }

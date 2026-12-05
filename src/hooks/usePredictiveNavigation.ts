@@ -1,5 +1,16 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { usePrefetchOnHover } from "./usePrefetchOnHover";
+
+function serviceWorkerControlando(): boolean {
+  try {
+    return (
+      typeof navigator !== "undefined" &&
+      navigator.serviceWorker?.controller != null
+    );
+  } catch {
+    return false;
+  }
+}
 
 /**
  * usePredictiveNavigation
@@ -9,12 +20,25 @@ import { usePrefetchOnHover } from "./usePrefetchOnHover";
  */
 export function usePredictiveNavigation(currentView: string) {
   const { prefetchView } = usePrefetchOnHover();
+  const viewInicialRef = useRef(currentView);
+  const jaNavegouRef = useRef(false);
 
   useEffect(() => {
+    if (currentView !== viewInicialRef.current) {
+      jaNavegouRef.current = true;
+    }
+
     let predictions: string[] = [];
 
     if (currentView === "home") {
-      predictions = ["cart", "favorites", "product-detail"];
+      // T51-02: na 1ª visita sem SW controlador, evita baixar chunks fora do
+      // núcleo ("cart", "favorites") só por abrir a vitrine. Mantém
+      // "product-detail" (já no núcleo) e libera ["cart", "favorites"] quando
+      // o SW já controla a página ou em navegações seguintes da sessão.
+      predictions =
+        serviceWorkerControlando() || jaNavegouRef.current
+          ? ["cart", "favorites", "product-detail"]
+          : ["product-detail"];
     } else if (currentView === "product-detail") {
       predictions = ["cart", "checkout"];
     } else if (currentView === "cart") {

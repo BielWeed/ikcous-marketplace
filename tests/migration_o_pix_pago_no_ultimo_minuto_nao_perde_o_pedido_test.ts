@@ -318,7 +318,32 @@ Deno.test("o cabecalho declara a regra, o custo aceito, os dados existentes, a o
   );
 });
 
-Deno.test("depois da 20261186000000 so este par redefine expirar_pedidos_vencidos", () => {
+const SUCESSORA = "20261681000000_visitante_sem_confirmacao_vence.sql";
+const SUCESSORA_CONTA =
+  "20261703000000_o_pedido_de_conta_sem_aceite_vence_em_7_dias.sql";
+
+Deno.test("as duas guardas do vencimento da visitante exigem pagamento sem registro", () => {
+  const sql = semComentarios(ler(SUCESSORA)).replace(/\s+/g, " ");
+  const selecao = sql
+    .split("WHERE o.user_id IS NULL")[1]
+    ?.split("ORDER BY o.created_at, o.id")[0];
+  const reconferencia = sql
+    .split("IF v_expira_visitante AND (")[1]
+    ?.split(") THEN")[0];
+  assert.deepEqual(
+    {
+      selecionaSoSemPagamento: selecao?.includes(
+        "AND o.payment_status IS NULL",
+      ),
+      recusaPagamentoSobTrava: reconferencia?.includes(
+        "OR v_payment_status IS NOT NULL",
+      ),
+    },
+    { selecionaSoSemPagamento: true, recusaPagamentoSobTrava: true },
+  );
+});
+
+Deno.test("depois da 20261186000000 só o PIX, o vencimento da visitante e o da conta redefinem a varredura", () => {
   const todas = [...Deno.readDirSync(new URL("supabase/migrations/", DIR))]
     .map((e) => e.name)
     .filter((n) => n.endsWith(".sql") && !n.startsWith("_"));
@@ -331,19 +356,31 @@ Deno.test("depois da 20261186000000 so este par redefine expirar_pedidos_vencido
       )
     )
       posteriores.push(n);
-  assert.deepEqual(posteriores.sort(), [NOME, `rollback-manual-${NOME}`]);
+  assert.deepEqual(posteriores.sort(), [
+    NOME,
+    SUCESSORA,
+    SUCESSORA_CONTA,
+    `rollback-manual-${NOME}`,
+    `rollback-manual-${SUCESSORA}`,
+    `rollback-manual-${SUCESSORA_CONTA}`,
+  ]);
 });
 
-Deno.test("a prova somente leitura da release (verificar-pagamentos-ikcous.cjs) pina o corpo DESTA migration para expirar_pedidos_vencidos", () => {
+Deno.test("a prova somente leitura da release pina o corpo sucessor sem perder a regra do Pix", () => {
   const {
     hashesEsperados,
   } = require("../scripts/publicacao/verificar-pagamentos-ikcous.cjs");
-  assert.equal(hashesEsperados().expirar, H_NOVO);
-  const script = Deno.readTextFileSync(
-    new URL("scripts/publicacao/verificar-pagamentos-ikcous.cjs", DIR),
+  assert.equal(hashesEsperados().expirar, "6673e97b1a8d9ac0face0c0c92fbb037");
+  assert.ok(
+    ler(SUCESSORA).includes(CORPO_NOVO.split("    RETURN v_expirados;")[0]),
   );
-  assert.ok(script.includes(NOME));
-  assert.ok(!script.includes(VIGENTE));
+  const blocoPix = CORPO_NOVO.slice(
+    CORPO_NOVO.indexOf("BEGIN"),
+    CORPO_NOVO.indexOf("    RETURN v_expirados;"),
+  );
+  assert.ok(blocoPix.includes("interval '10 minutes'"));
+  assert.ok(ler(SUCESSORA_CONTA).includes(blocoPix));
+  assert.ok(ler(`rollback-manual-${SUCESSORA_CONTA}`).includes(blocoPix));
 });
 
 Deno.test("as consultas 103a/103b existem, tem o rol fechado de 4 linhas, o md5 certo e estao registradas nos canais, no rpc-ci e no conferir-banco-da-loja", () => {

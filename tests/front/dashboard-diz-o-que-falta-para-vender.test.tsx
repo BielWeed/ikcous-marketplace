@@ -346,7 +346,7 @@ describe("LojaProntaEEstoqueBaixo — o painel diz o que falta para vender", () 
     expect(texto(0)).toMatch(/nome e logo/i);
     expect(texto(1)).toMatch(/endereço/i);
     expect(texto(2)).toMatch(/whatsapp/i);
-    expect(texto(3)).toMatch(/pix/i);
+    expect(texto(3)).toMatch(/chaves do mercado pago salvas/i);
     expect(texto(4)).toMatch(/entrega/i);
     expect(texto(5)).toMatch(/produto/i);
 
@@ -506,8 +506,11 @@ describe("LojaProntaEEstoqueBaixo — o painel diz o que falta para vender", () 
       expect(linha.querySelector("button")).toBeNull();
     }
     const textos = linhasDaLista().map((linha) => linha.textContent ?? "");
-    // PIX vem do build: resolve na hora, mesmo com a config carregando.
-    expect(textos[3]).toMatch(/pagamento pix configurado/i);
+    // PIX vem do build: resolve na hora, mesmo com a config carregando. O texto
+    // só diz o que se sabe (02/12/2026): as chaves estão salvas, não que o Pix
+    // funciona (a conta do Mercado Pago pode estar sem chave Pix).
+    expect(textos[3]).toMatch(/chaves do mercado pago salvas/i);
+    expect(textos[3]).not.toMatch(/pix configurado/i);
     // Os outros cinco dizem QUAL item estão conferindo (leitor de tela não
     // adivinha por posição) e são distintos entre si.
     const conferindo = textos.filter((texto) => /conferindo/i.test(texto));
@@ -645,9 +648,10 @@ describe("equivalência: o limiar do front é o MESMO literal gravado na migrati
     ).toEqual([]);
   });
 
-  it("a definição VIVA é a de maior carimbo — hoje, 20261659000000", () => {
+  // A 20261683000000 (a troca baixa do estoque a peca entregue) sucede a 1678: soma a peca entregue ao ranking e ao grafico.
+  it("a definição VIVA é a de maior carimbo — hoje, 20261683000000", () => {
     expect(CAMINHO_DA_VIVA).toContain(
-      "20261659000000_a_peca_de_produto_excluido_fica_fora_e_o_vale_nao_e_dinheiro.sql",
+      "20261683000000_a_troca_baixa_do_estoque_a_peca_entregue.sql",
     );
   });
 

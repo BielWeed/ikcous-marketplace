@@ -1,7 +1,7 @@
 import { gerarUuidV4 as gerarChaveDaTentativa } from "@/lib/uuid-v4";
 import { AlertTriangle } from "lucide-react";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import {
   LocalBufferedInput,
@@ -149,7 +149,7 @@ export function NovoLancamentoFolha({
   // "Sujo" = diferente do que abriu (desfazer à mão limpa o aviso). Tocar e
   // sair de um campo sem mudar nada não conta.
   const sujo = JSON.stringify(form) !== JSON.stringify(formInicial);
-  useEffect(() => {
+  useLayoutEffect(() => {
     aoMudarSujo(sujo);
   }, [sujo, aoMudarSujo]);
   const [tentouSalvar, setTentouSalvar] = useState(false);

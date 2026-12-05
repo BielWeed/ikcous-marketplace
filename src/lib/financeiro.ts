@@ -94,8 +94,10 @@ export function formatarBRLComSinal(valor: number): string {
 
 /** Eixo de gráfico: "R$ 1,2 mil". */
 export function formatarBRLCompacto(valor: number): string {
-  const sinal = valor < 0 ? SINAL_DE_MENOS : "";
-  return `${sinal}R$ ${FORMATADOR_COMPACTO.format(Math.abs(valor))}`;
+  if (!Number.isFinite(valor)) return `R$ ${FORMATADOR_COMPACTO.format(0)}`;
+  const normalizado = semMenosZero(valor, 1);
+  const sinal = normalizado < 0 ? SINAL_DE_MENOS : "";
+  return `${sinal}R$ ${FORMATADOR_COMPACTO.format(Math.abs(normalizado))}`;
 }
 
 /** "12,3%" ou "—" quando não há base. */
@@ -186,6 +188,7 @@ export function parseValorBR(entrada: string | number | null | undefined) {
 
   const reais = reaisOuNulo(Number(normalizado));
   if (reais === null) return null;
+  if (reais === 0) return 0;
   return negativo ? -reais : reais;
 }
 
@@ -196,7 +199,8 @@ export function parseValorBR(entrada: string | number | null | undefined) {
  */
 function reaisOuNulo(numero: number): number | null {
   const reais = deCentavos(paraCentavos(numero));
-  return Number.isFinite(reais) ? reais : null;
+  if (!Number.isFinite(reais)) return null;
+  return reais === 0 ? 0 : reais;
 }
 
 /**
@@ -207,10 +211,14 @@ export function valorDaParcela(
   total: number,
   parcelas: number,
 ): { readonly parcela: number; readonly exata: boolean } {
-  const n = Math.max(1, Math.trunc(parcelas));
   const centavos = paraCentavos(total);
+  if (!Number.isFinite(centavos)) {
+    return { parcela: 0, exata: false };
+  }
+  const n = Number.isFinite(parcelas) ? Math.max(1, Math.trunc(parcelas)) : 1;
+  const parcela = deCentavos(Math.floor(centavos / n));
   return {
-    parcela: deCentavos(Math.floor(centavos / n)),
+    parcela: parcela === 0 ? 0 : parcela,
     exata: centavos % n === 0,
   };
 }
@@ -942,6 +950,12 @@ export function parseDre(json: unknown): DreFinanceira {
     receitaOnline: numero(o.receita_online),
     receitaBalcao: numero(o.receita_balcao),
     deducoes: numero(o.deducoes),
+    ...(o.estornos_e_devolucoes_reais != null && {
+      estornosEDevolucoesReais: numero(o.estornos_e_devolucoes_reais),
+    }),
+    ...(o.cancelamentos != null && {
+      cancelamentos: numero(o.cancelamentos),
+    }),
     receitaLiquida: numero(o.receita_liquida),
     cmv: numero(o.cmv),
     cmvEstimado: booleano(o.cmv_estimado),

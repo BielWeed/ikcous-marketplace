@@ -133,7 +133,7 @@ export function useConfirmarAcao(
           </AlertDialogCancel>
           <AlertDialogAction
             onClick={() => responder(true)}
-            className="h-auto min-h-11 whitespace-normal rounded-xl border border-red-900/60 bg-transparent px-4 text-center text-sm font-semibold text-red-300 [overflow-wrap:anywhere] hover:bg-red-950/40"
+            className="h-auto min-h-11 whitespace-normal rounded-xl border border-solid border-red-900/60 bg-transparent px-4 text-center text-sm font-semibold text-red-300 [overflow-wrap:anywhere] hover:bg-red-950/40"
           >
             {pedido?.verbo}
           </AlertDialogAction>

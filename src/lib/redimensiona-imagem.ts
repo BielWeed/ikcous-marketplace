@@ -109,6 +109,8 @@ export function planoDaImagem(
 export async function redimensionarImagem(file: File): Promise<File> {
   try {
     if (!MIME_DE_SAIDA.has(file.type)) return file;
+    // Abaixo de 400 KB passa intacto sem decodificar a imagem inteira em RAM.
+    if (file.size < PESO_MINIMO_PARA_REDIMENSIONAR) return file;
     // WebP/AVIF animado: o canvas guardaria só o 1º quadro. Intacto.
     if (
       (file.type === "image/webp" || file.type === "image/avif") &&

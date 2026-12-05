@@ -37,12 +37,16 @@ vi.mock("@/lib/supabase", () => ({
       }),
     },
     from: () => ({
+      select: () => ({
+        eq: () => Promise.resolve({ data: [], error: null }),
+      }),
       update: () => ({
         // Fila: .eq(id).eq(versao).is(deleted_at).select(id).
         eq: () => {
           const encadeado = {
             eq: () => encadeado,
             is: () => encadeado,
+            filter: () => Promise.resolve({ error: null }),
             select: rede.update,
           };
           return encadeado;
@@ -237,6 +241,17 @@ describe("produtos vetam atualização nas imagens e na fila offline", () => {
   it.each([false, true])(
     "cópia para backup pendente veta e libera (erro=%s)",
     async (erro) => {
+      rede.update.mockResolvedValueOnce({
+        data: [
+          {
+            id: "produto-1",
+            deleted_at: "2026-11-26T19:00:00.000Z",
+            imagem_urls: [foto],
+            imagem_url: foto,
+          },
+        ],
+        error: null,
+      });
       await act(async () => {
         raiz.render(<Sonda />);
       });
@@ -284,10 +299,8 @@ describe("produtos vetam atualização nas imagens e na fila offline", () => {
       const envio = adiar<{ data: [{ id: "x" }]; error: null }>();
       rede.update.mockReturnValue(envio.promessa);
       const resultado = _syncOfflineUpdatesParaTeste("lojista-1");
-      await Promise.resolve();
-      await Promise.resolve();
       try {
-        expect(rede.update).toHaveBeenCalledTimes(1);
+        await vi.waitFor(() => expect(rede.update).toHaveBeenCalledTimes(1));
         expect(haOperacaoSensivel()).toBe(true);
         expect(motivosDeOperacaoSensivel()).toEqual([
           "fila-offline-de-produtos",

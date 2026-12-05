@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { haOperacaoSensivel } from "@/lib/atualizacao/operacao-sensivel";
 import {
   chaveDeSessaoSobreviveAPurga,
   chaveSobreviveAPurga,
@@ -7,6 +8,7 @@ import { gravaMotivoDeRecarga } from "@/lib/motivo-de-recarga";
 import {
   ehErroDeChunk,
   executarRecuperacaoChunk,
+  recuperarPorCicloDoSW,
   reportarErroChunk,
 } from "@/lib/recuperacao-chunk";
 import { AlertTriangle, RefreshCcw, WifiOff } from "lucide-react";
@@ -49,6 +51,7 @@ export class GlobalErrorBoundary extends Component<Props, State> {
   };
 
   private temporizadorSaidaChunk: ReturnType<typeof setTimeout> | null = null;
+  private controleRecargaManual: AbortController | null = null;
 
   public static getDerivedStateFromError(error: Error): Partial<State> {
     return { hasError: true, error };
@@ -79,7 +82,11 @@ export class GlobalErrorBoundary extends Component<Props, State> {
       // verificada). A execução é async, mas o dono NÃO cai no laudo de
       // crash abaixo — o motivo nominal correto é gravado por quem navega.
       if (decisao.dono) {
-        void executarRecuperacaoChunk(decisao).then((resultado) => {
+        // O App inteiro já desmontou neste boundary: ignora o veto passivo de
+        // tela/PIX pendente, mas preserva 100% qualquer operação sensível em voo.
+        void executarRecuperacaoChunk(decisao, {
+          ignorarVetoDeTela: true,
+        }).then((resultado) => {
           // Purge nomeado, mas a sonda recusou a rede (portal cativo, DNS
           // mentindo): NADA foi apagado — a tela honesta de offline vale
           // aqui também, não só quando o onLine já estava falso.
@@ -125,6 +132,10 @@ export class GlobalErrorBoundary extends Component<Props, State> {
       clearTimeout(this.temporizadorSaidaChunk);
       this.temporizadorSaidaChunk = null;
     }
+    if (this.controleRecargaManual !== null) {
+      this.controleRecargaManual.abort();
+      this.controleRecargaManual = null;
+    }
   }
 
   /** Só existe na tela de chunk com internet: passado o prazo, a espera vira
@@ -138,13 +149,35 @@ export class GlobalErrorBoundary extends Component<Props, State> {
   };
 
   private readonly handleRecarregarPagina = () => {
-    // Saída manual da espera: SÓ recarrega. Nada de handleReset nem de purga
-    // — carrinho e sessão do cliente não podem morrer por um chunk que não
-    // baixou.
-    // Motivo nominal: a causa é o módulo que não carregou, e não o crash
-    // genérico que o log forense gravou no caminho de fall-through.
-    gravaMotivoDeRecarga("recuperacao-erro-modulo");
-    window.location.reload();
+    // Saída manual da espera: tenta ativar o service worker novo antes do
+    // reload seco (sem handleReset nem purga — carrinho e sessão sobrevivem),
+    // preservando 100% qualquer operação sensível em voo.
+    if (this.controleRecargaManual !== null || haOperacaoSensivel()) return;
+    const recarregarSeco = () => {
+      if (haOperacaoSensivel()) return;
+      // Motivo nominal: a causa é o módulo que não carregou, e não o crash
+      // genérico que o log forense gravou no caminho de fall-through.
+      gravaMotivoDeRecarga("recuperacao-erro-modulo");
+      window.location.reload();
+    };
+    if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) {
+      recarregarSeco();
+      return;
+    }
+    const controle = new AbortController();
+    this.controleRecargaManual = controle;
+    void recuperarPorCicloDoSW(controle.signal, {
+      ignorarVetoDeTela: true,
+    })
+      .then((assumiu) => {
+        if (controle.signal.aborted || assumiu) return;
+        recarregarSeco();
+      })
+      .finally(() => {
+        if (this.controleRecargaManual === controle) {
+          this.controleRecargaManual = null;
+        }
+      });
   };
 
   private readonly handleReset = () => {

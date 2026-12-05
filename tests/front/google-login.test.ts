@@ -51,28 +51,121 @@ it.each([
   const { googleLigadoNestaLoja } = await import("@/lib/google-login");
   expect(await googleLigadoNestaLoja()).toBe(false);
 });
+const RESPOSTA_LIGADO = {
+  ok: true,
+  json: async () => ({ external: { google: true } }),
+};
+// Falha/timeout NÃO é a loja dizendo "Google desligado": guardar false aqui
+// escondia o botão pelo resto da vida da página (app instalado fica dias
+// aberto) em rede lenta. Só resposta de verdade é guardada; falha tenta de
+// novo, no máximo a cada 30 s para não martelar o banco.
 it.each(["fetch", "corpo"])(
-  "prazo cobre %s pendurado, aborta e cacheia false",
+  "prazo cobre %s pendurado, aborta e NÃO guarda false: tenta de novo depois de 30 s",
   async (onde) => {
     vi.useFakeTimers();
     const pendente = new Promise(() => {});
     const fetchFalso = vi
       .fn()
-      .mockReturnValue(
+      .mockReturnValueOnce(
         onde === "fetch"
           ? pendente
           : Promise.resolve({ ok: true, json: () => pendente }),
-      );
+      )
+      .mockResolvedValue(RESPOSTA_LIGADO);
     vi.stubGlobal("fetch", fetchFalso);
-    const { googleLigadoNestaLoja } = await import("@/lib/google-login");
+    const { googleLigadoNestaLoja, mensagemComDicaGoogle } = await import(
+      "@/lib/google-login"
+    );
     const resultado = googleLigadoNestaLoja();
     await vi.advanceTimersByTimeAsync(3000);
     expect(await resultado).toBe(false);
     expect(fetchFalso.mock.calls[0][1].signal.aborted).toBe(true);
+    expect(mensagemComDicaGoogle("Senha errada.")).toBe("Senha errada.");
+    // Dentro dos 30 s: não martela o banco.
     expect(await googleLigadoNestaLoja()).toBe(false);
     expect(fetchFalso).toHaveBeenCalledTimes(1);
+    // Passados os 30 s: tenta de novo e, agora respondendo, o botão volta.
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(await googleLigadoNestaLoja()).toBe(true);
+    expect(fetchFalso).toHaveBeenCalledTimes(2);
+    expect(mensagemComDicaGoogle("Senha errada.")).toContain("botão do Google");
+    // E a resposta de verdade fica guardada.
+    expect(await googleLigadoNestaLoja()).toBe(true);
+    expect(fetchFalso).toHaveBeenCalledTimes(2);
   },
 );
+it.each([
+  ["rede caiu (fetch rejeita)", () => Promise.reject(new TypeError("rede"))],
+  ["servidor com erro (ok false)", () => Promise.resolve({ ok: false })],
+  [
+    "corpo inválido (json lança)",
+    () =>
+      Promise.resolve({
+        ok: true,
+        json: async () => {
+          throw new Error("json inválido");
+        },
+      }),
+  ],
+])(
+  "%s não guarda false: a próxima tentativa depois de 30 s refaz a consulta",
+  async (_nome, falha) => {
+    vi.useFakeTimers();
+    const fetchFalso = vi
+      .fn()
+      .mockImplementationOnce(falha)
+      .mockResolvedValue(RESPOSTA_LIGADO);
+    vi.stubGlobal("fetch", fetchFalso);
+    const { googleLigadoNestaLoja } = await import("@/lib/google-login");
+    expect(await googleLigadoNestaLoja()).toBe(false);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(await googleLigadoNestaLoja()).toBe(true);
+    expect(fetchFalso).toHaveBeenCalledTimes(2);
+  },
+);
+// A janela é de exatamente 30 s: 29,999 s depois da falha ainda não martela o
+// banco; 30 s depois refaz a consulta.
+it("a janela de nova tentativa é de 30 s: 29,999 s depois não consulta, 30 s depois consulta", async () => {
+  vi.useFakeTimers();
+  const fetchFalso = vi
+    .fn()
+    .mockRejectedValueOnce(new TypeError("rede"))
+    .mockResolvedValue(RESPOSTA_LIGADO);
+  vi.stubGlobal("fetch", fetchFalso);
+  const { googleLigadoNestaLoja } = await import("@/lib/google-login");
+  expect(await googleLigadoNestaLoja()).toBe(false);
+  expect(fetchFalso).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(29_999);
+  expect(await googleLigadoNestaLoja()).toBe(false);
+  expect(fetchFalso).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(await googleLigadoNestaLoja()).toBe(true);
+  expect(fetchFalso).toHaveBeenCalledTimes(2);
+});
+it("a loja responder que o Google está desligado continua guardado, sem nova consulta", async () => {
+  vi.useFakeTimers();
+  const fetchFalso = vi.fn().mockResolvedValue({
+    ok: true,
+    json: async () => ({ external: { google: false } }),
+  });
+  vi.stubGlobal("fetch", fetchFalso);
+  const { googleLigadoNestaLoja } = await import("@/lib/google-login");
+  expect(await googleLigadoNestaLoja()).toBe(false);
+  await vi.advanceTimersByTimeAsync(10 * 60_000);
+  expect(await googleLigadoNestaLoja()).toBe(false);
+  expect(fetchFalso).toHaveBeenCalledTimes(1);
+});
+it("chamadas ao mesmo tempo dividem uma consulta só", async () => {
+  const fetchFalso = vi.fn().mockResolvedValue(RESPOSTA_LIGADO);
+  vi.stubGlobal("fetch", fetchFalso);
+  const { googleLigadoNestaLoja } = await import("@/lib/google-login");
+  const [um, dois] = await Promise.all([
+    googleLigadoNestaLoja(),
+    googleLigadoNestaLoja(),
+  ]);
+  expect([um, dois]).toEqual([true, true]);
+  expect(fetchFalso).toHaveBeenCalledTimes(1);
+});
 it.each([
   "?error=access_denied&error_description=privado",
   "#error=access_denied&error_description=privado&error_code=provider_error",

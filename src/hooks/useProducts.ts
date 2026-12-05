@@ -3,6 +3,15 @@ import { clearAnalyticsCache } from "@/hooks/useAnalytics";
 import { useAuth } from "@/hooks/useAuth";
 import { marcarOperacaoSensivel } from "@/lib/atualizacao/operacao-sensivel";
 import {
+  MOTIVO_REGRA_DO_PRODUTO,
+  MOTIVO_SEM_BASE_DOS_CAMPOS,
+  baseDosCamposEditados,
+  camposDaEdicao,
+  camposEmConflito,
+  mensagemDoConflitoDaEdicao,
+  motivoPorCampos,
+} from "@/lib/conflito-da-edicao-offline";
+import {
   caminhoDaCopia,
   caminhoDaCopiaSemMarca,
   caminhoDaImagemDoProduto,
@@ -51,6 +60,7 @@ import {
 } from "@/lib/religar-fila-offline";
 import { sessaoAindaEhDoDono } from "@/lib/sessao-ainda-e-do-dono";
 import { supabase } from "@/lib/supabase";
+import { ehTempoEsgotadoDoBanco } from "@/lib/tempo-esgotado-do-banco";
 import {
   PRAZO_DA_TRAVA_DA_FILA_MS,
   comTravaEntreAbas,
@@ -58,6 +68,10 @@ import {
 import { gerarUuidV4 } from "@/lib/uuid-v4";
 import type { Product, ProductVariant } from "@/types";
 import type { Database } from "@/types/database.types";
+import {
+  lerGeracaoDosCachesDeAdmin,
+  registrarLimpadorDeCachesDeAdmin,
+} from "@/utils/admin-cache-generation";
 import { LIMIAR_PADRAO_DE_ESTOQUE } from "@/utils/avisos-do-lojista";
 import { produtoSemCustoEmEstoque } from "@/utils/produtos-sem-custo";
 import { TruthGate } from "@/utils/truth_gate";
@@ -187,6 +201,9 @@ async function callRpcWithRetry<T>(
         }
       }
 
+      // Banco que cortou a consulta por tempo: repetir só piora loja grande.
+      if (ehTempoEsgotadoDoBanco(lastError)) break;
+
       if (
         i < retries &&
         (!lastError.status ||
@@ -199,6 +216,7 @@ async function callRpcWithRetry<T>(
       }
     } catch (err: any) {
       lastError = err;
+      if (ehTempoEsgotadoDoBanco(err)) break;
       if (i < retries) {
         await new Promise((resolve) => setTimeout(resolve, delay * 2 ** i));
       } else {
@@ -222,45 +240,18 @@ let cachedAdminProductsTamanho = -1;
 // ao aplicar, `loadProducts` compara com o valor de quando partiu.
 let versaoDaLista = 0;
 
-/**
- * O que a exclusão precisa de um produto que não está na página carregada de
- * `useProducts` (ex.: a visão "Sem custo", que varre o catálogo inteiro): o id
- * e as fotos dele e das variações, para mandá-las ao backup depois do
- * soft-delete. `undefined` = o produto não existe (ou já foi excluído). Erro de
- * rede lança: sem saber o que guardar, a exclusão não segue.
- */
-async function lerMidiaDoProdutoFora(
-  id: string,
-): Promise<{ id: string; images: string[]; variants: any[] } | undefined> {
-  const { data: produto, error } = await (
-    supabase.from("vw_produtos_admin") as any
-  )
-    .select("id, imagem_urls, imagem_url")
-    .eq("id", id)
-    .is("deleted_at", null)
-    .maybeSingle();
-  if (error) throw error;
-  if (!produto) return undefined;
+registrarLimpadorDeCachesDeAdmin(() => {
+  cachedAdminProducts = null;
+  cachedAdminProductsTotal = 0;
+  cachedAdminProductsPagina = -1;
+  cachedAdminProductsTamanho = -1;
+});
 
-  const { data: variantes, error: erroDasVariantes } = await (
-    supabase.from("product_variants") as any
-  )
-    .select("id, image_url")
-    .eq("product_id", id);
-  if (erroDasVariantes) throw erroDasVariantes;
-
-  return {
-    id: produto.id,
-    // Mesmo fallback do caminho da página (`extractProductImages`): produto
-    // antigo com `imagem_urls` nulo guarda a capa só em `imagem_url`.
-    images:
-      produto.imagem_urls ?? (produto.imagem_url ? [produto.imagem_url] : []),
-    variants: (variantes ?? []).map((v: any) => ({
-      id: v.id,
-      imageUrl: v.image_url ?? undefined,
-    })),
-  };
-}
+const COLUNAS_DO_PRODUTO_EXCLUIDO = "id, deleted_at, imagem_urls, imagem_url";
+type ProdutoExcluido = Pick<
+  Database["public"]["Tables"]["produtos"]["Row"],
+  "id" | "deleted_at" | "imagem_urls" | "imagem_url"
+>;
 
 /** Só para teste: o sync é privado e não tem outro ponto de entrada sem montar
  *  o hook inteiro e esperar o `setTimeout` do evento `online`. */
@@ -301,6 +292,20 @@ const ouvintesDaSincronizacao = new Set<(userId: string) => void>();
  * consegue sai sem avisar, igual a esta trava. O lock vence no mesmo prazo.
  * Sem `navigator.locks`, vale só a trava do módulo.
  */
+const MARGEM_PARADA_COOPERATIVA_MS = 30_000;
+
+type ControleDaTravaDaFila = {
+  ativa: () => boolean;
+  substituida: () => boolean;
+  tempoRestanteMs: () => number;
+};
+
+const CONTROLE_DA_TRAVA_SEMPRE_ATIVO: ControleDaTravaDaFila = {
+  ativa: () => true,
+  substituida: () => false,
+  tempoRestanteMs: () => PRAZO_DA_TRAVA_DA_FILA_MS,
+};
+
 const filasEmSincronizacao = new Map<string, { desde: number }>();
 
 async function syncOfflineUpdates(
@@ -314,11 +319,25 @@ async function syncOfflineUpdates(
   }
   const minhaMarca = { desde: Date.now() };
   filasEmSincronizacao.set(userId, minhaMarca);
+  const controleDaTrava: ControleDaTravaDaFila = {
+    ativa: () =>
+      filasEmSincronizacao.get(userId) === minhaMarca &&
+      Date.now() - minhaMarca.desde < PRAZO_DA_TRAVA_DA_FILA_MS,
+    substituida: () => filasEmSincronizacao.get(userId) !== minhaMarca,
+    tempoRestanteMs: () =>
+      PRAZO_DA_TRAVA_DA_FILA_MS - (Date.now() - minhaMarca.desde),
+  };
   try {
     return await comTravaEntreAbas(
       `ikcous-fila-produtos:${userId}`,
       false,
-      () => sincronizarFilaDoUsuario(userId, silenciosa, agendarContinuacao),
+      () =>
+        sincronizarFilaDoUsuario(
+          userId,
+          silenciosa,
+          agendarContinuacao,
+          controleDaTrava,
+        ),
       PRAZO_DA_TRAVA_DA_FILA_MS,
     );
   } finally {
@@ -358,12 +377,175 @@ function motivoDaRecusaDoBanco(err: unknown): string {
   return "o banco não aceitou esses valores";
 }
 
+/** Tentativas de gravar sobre a versão lida: cada venda que entra entre a
+ * leitura e o UPDATE invalida a versão e pede nova leitura. */
+const TENTATIVAS_SOBRE_A_VERSAO_LIDA = 3;
+
+type DesfechoDaVersaoQueMudou =
+  | { tipo: "aplicada"; versao: unknown }
+  | { tipo: "conflito"; campos: string[]; motivo: string }
+  | { tipo: "excluido" }
+  | { tipo: "corrida" };
+
+/**
+ * A versão-base já não é a do servidor (uma venda, outra aba, outro
+ * aparelho): em vez de descartar a edição, compara só os campos que ela mexeu
+ * (`conflito-da-edicao-offline.ts`). Sem conflito, grava sobre a versão que
+ * acabou de ler -- na mesma operação do UPDATE, então outra mudança no
+ * intervalo dá 0 linhas e a leitura é refeita. Com conflito (ou valores que
+ * já não combinam com o produto), NADA é gravado.
+ */
+async function aplicarEdicaoSobreAVersaoAtual(
+  item: {
+    id: string;
+    updates: Partial<Product>;
+    baseCampos?: Record<string, unknown>;
+  },
+  estaAtiva: () => boolean = () => true,
+): Promise<DesfechoDaVersaoQueMudou> {
+  for (
+    let tentativa = 0;
+    tentativa < TENTATIVAS_SOBRE_A_VERSAO_LIDA;
+    tentativa++
+  ) {
+    if (!estaAtiva()) return { tipo: "corrida" };
+    // A LEITURA sai da view do admin, não de `produtos`: `authenticated` não lê
+    // a coluna `custo` da tabela (migrations 20261070 e 20261160), então
+    // `select *` ali dá 42501 -- que `erroDoBancoEhPermanente` tomaria por "sem
+    // permissão" e jogaria a edição fora. A view mostra o custo ao admin (o
+    // TruthGate abaixo confere preço contra custo) e traz `deleted_at` e
+    // `ultima_atualizacao`. A GRAVAÇÃO segue em `produtos`.
+    const { data: linha, error: erroDeLeitura } = await aguardarComPrazo(
+      Promise.resolve(
+        supabase
+          .from("vw_produtos_admin")
+          .select("*")
+          .eq("id", item.id)
+          .is("deleted_at", null)
+          .maybeSingle(),
+      ),
+      PRAZO_DE_LER_O_PRODUTO_MS,
+      () => erroDeConsultaSemResposta(MENSAGEM_PRODUTO_LEITURA_SEM_RESPOSTA),
+    );
+    if (!estaAtiva()) return { tipo: "corrida" };
+    if (erroDeLeitura) throw erroDeLeitura;
+    if (!linha) return { tipo: "excluido" };
+    // Sem versão lida não há trava para o UPDATE (a view tipa a coluna como
+    // anulável): nada é gravado às cegas.
+    const versaoLida = linha.ultima_atualizacao;
+    if (typeof versaoLida !== "string") {
+      return {
+        tipo: "conflito",
+        campos: camposDaEdicao(item.updates),
+        motivo: MOTIVO_SEM_BASE_DOS_CAMPOS,
+      };
+    }
+
+    const doServidor = mapProductFromDB(linha);
+    const campos = camposEmConflito(item.updates, item.baseCampos, doServidor);
+    if (campos.length > 0) {
+      return {
+        tipo: "conflito",
+        campos,
+        motivo: item.baseCampos
+          ? motivoPorCampos(campos)
+          : MOTIVO_SEM_BASE_DOS_CAMPOS,
+      };
+    }
+    // A edição foi conferida contra o produto de QUANDO foi feita; o que mudou
+    // em outro campo desde então (custo, preço de antes) pode torná-la
+    // inválida junto com ele.
+    try {
+      TruthGate.verifyProductAxiom(
+        produtoParaConferir(doServidor, item.updates),
+      );
+    } catch {
+      return {
+        tipo: "conflito",
+        campos: camposDaEdicao(item.updates),
+        motivo: MOTIVO_REGRA_DO_PRODUTO,
+      };
+    }
+
+    const { data, error } = await aguardarComPrazo(
+      Promise.resolve(
+        supabase
+          .from("produtos")
+          .update(atualizacoesDoProdutoParaBanco(item.updates))
+          .eq("id", item.id)
+          .eq("ultima_atualizacao", versaoLida)
+          .is("deleted_at", null)
+          .select("id, ultima_atualizacao"),
+      ),
+      PRAZO_DE_GRAVAR_O_PRODUTO_MS,
+      () => erroDeConsultaSemResposta(MENSAGEM_PRODUTO_EDICAO_SEM_RESPOSTA),
+    );
+    if (!estaAtiva()) return { tipo: "corrida" };
+    if (error) throw error;
+    if (data?.length) {
+      return {
+        tipo: "aplicada",
+        versao: (data[0] as { ultima_atualizacao?: unknown })
+          .ultima_atualizacao,
+      };
+    }
+  }
+  return { tipo: "corrida" };
+}
+
+function idDoAvisoDoConflitoDaEdicao(idDoProduto: string): string {
+  return `conflito-edicao-offline:${idDoProduto}`;
+}
+
+/** Tira da fila a edição que ficou marcada como conflito (a lojista escolheu
+ * descartar). Só a MARCADA: se ela já reeditou o produto, o item novo é outro. */
+function descartarEdicaoEmConflito(chaveDaFila: string, idDoProduto: string) {
+  try {
+    const bruta = JSON.parse(localStorage.getItem(chaveDaFila) || "[]");
+    if (!Array.isArray(bruta)) return;
+    const restante = bruta.filter(
+      (i: any) => !(i?.id === idDoProduto && i.conflito),
+    );
+    if (restante.length > 0) {
+      localStorage.setItem(chaveDaFila, JSON.stringify(restante));
+    } else {
+      localStorage.removeItem(chaveDaFila);
+    }
+    toast.dismiss(idDoAvisoDoConflitoDaEdicao(idDoProduto));
+    toast.info("Edição offline descartada.");
+  } catch (err) {
+    console.error("[Offline Sync] Não consegui descartar a edição:", err);
+  }
+}
+
+/** Aviso FIXO (não some sozinho): a edição está guardada e não subiu. O mesmo
+ * `id` em toda passada troca o aviso no lugar em vez de empilhar. */
+function avisarConflitoDaEdicao(
+  chaveDaFila: string,
+  nomeDoProduto: string,
+  item: { id: string; updates: Partial<Product> },
+  motivo: string,
+) {
+  toast.warning(
+    mensagemDoConflitoDaEdicao(nomeDoProduto, item.updates, motivo),
+    {
+      id: idDoAvisoDoConflitoDaEdicao(item.id),
+      duration: Number.POSITIVE_INFINITY,
+      action: {
+        label: "Descartar edição",
+        onClick: () => descartarEdicaoEmConflito(chaveDaFila, item.id),
+      },
+    },
+  );
+}
+
 async function sincronizarFilaDoUsuario(
   userId: string,
   // Retentativa por renovação do token (`criarReligadorDaFila`): não pisca o
   // "Sincronizando…" a cada tentativa. O resultado (sucesso/falha) é avisado.
   silenciosa = false,
   agendarContinuacao?: () => void,
+  controleDaTrava: ControleDaTravaDaFila = CONTROLE_DA_TRAVA_SEMPRE_ATIVO,
 ): Promise<boolean> {
   const chaveDaFila = chaveDoUsuario(CHAVE_BASE_DA_FILA_DE_PRODUTOS, userId);
   paradasPelaRede.delete(chaveDaFila);
@@ -373,6 +555,14 @@ async function sincronizarFilaDoUsuario(
   if (!queueStr) return false;
 
   const desmarcar = marcarOperacaoSensivel("fila-offline-de-produtos");
+  // Declarado fora do try: se o storage falhar na ESCRITA, depois dos envios,
+  // o catch precisa resolver ESTE toast em vez de deixá-lo "Sincronizando…".
+  let toastId: string | number | undefined;
+  let concluida = false;
+  const estaAtiva = controleDaTrava.ativa;
+  const paradaPelaRedeNaSessao = () => {
+    if (!concluida && estaAtiva()) paradasPelaRede.add(chaveDaFila);
+  };
   try {
     const filaBruta = JSON.parse(queueStr);
     if (!Array.isArray(filaBruta) || filaBruta.length === 0) return false;
@@ -386,6 +576,12 @@ async function sincronizarFilaDoUsuario(
       "vencido",
     );
     if (vencidos.length > 0) {
+      // O aviso fixo de uma edição em conflito não sobrevive à edição.
+      for (const vencido of vencidos) {
+        if (typeof vencido?.id === "string") {
+          toast.dismiss(idDoAvisoDoConflitoDaEdicao(vencido.id));
+        }
+      }
       if (queue.length > 0) {
         localStorage.setItem(chaveDaFila, JSON.stringify(queue));
       } else {
@@ -400,6 +596,9 @@ async function sincronizarFilaDoUsuario(
     if (queue.length === 0) return false;
 
     const remainingQueue: any[] = [];
+    // Edição que NÃO subiu por conflito de campo: segue na fila, marcada
+    // (`conflito`), e não é reenviada até a lojista decidir ou os 72 h vencerem.
+    const emConflito: any[] = [];
     const discarded: string[] = [];
     // Só o que ESTA passada gravou (o `versoesAposSincronizar` do módulo pode
     // ter sobra de outra passada).
@@ -407,17 +606,51 @@ async function sincronizarFilaDoUsuario(
     let conflitos = 0;
     let syncedCount = 0;
     let interrompida = false;
+    let expirou = false;
+    let paradaCooperativa = false;
     let naoTentados: any[] = [];
-    const toastId = silenciosa
-      ? undefined
-      : toast.loading(
-          queue.length === 1
-            ? "Sincronizando 1 atualização pendente offline..."
-            : `Sincronizando ${queue.length} atualizações pendentes offline...`,
-        );
+    if (!silenciosa) {
+      toastId = toast.loading(
+        queue.length === 1
+          ? "Sincronizando 1 atualização pendente offline..."
+          : `Sincronizando ${queue.length} atualizações pendentes offline...`,
+      );
+    }
 
     for (const [indice, item] of queue.entries()) {
+      if (!estaAtiva()) {
+        expirou = true;
+        break;
+      }
+      if (
+        indice > 0 &&
+        controleDaTrava.tempoRestanteMs() < MARGEM_PARADA_COOPERATIVA_MS
+      ) {
+        // Para cooperativamente ainda sob a trava ativa: grava o progresso dos
+        // produtos já sincronizados no storage e continua na rodada seguinte.
+        paradaCooperativa = true;
+        naoTentados = queue.slice(indice);
+        break;
+      }
       const { id, updates } = item;
+
+      // Já marcada em outra passada: não relê nem regrava; o aviso fixo volta
+      // (mesmo `id`, troca no lugar) para quem abriu o painel agora.
+      if (item.conflito) {
+        conflitos += 1;
+        emConflito.push(item);
+        if (!silenciosa) {
+          avisarConflitoDaEdicao(
+            chaveDaFila,
+            item.productName || updates?.name || id,
+            item,
+            typeof item.conflito.motivo === "string"
+              ? item.conflito.motivo
+              : MOTIVO_SEM_BASE_DOS_CAMPOS,
+          );
+        }
+        continue;
+      }
 
       // TruthGate: a fila vive no localStorage e pode ter sido adulterada entre
       // o enfileiramento e o sync. Sem isto a alteração entra direto em
@@ -441,11 +674,19 @@ async function sincronizarFilaDoUsuario(
       // no meio (tablet de balcão). Se já não é a dele, o envio NÃO sai: o
       // resto fica na fila dele (entra na fila final abaixo, sem contar como
       // falha) e nada é gravado em outra chave.
-      if (
-        !(await sessaoAindaEhDoDono(userId, () =>
-          paradasPelaRede.add(chaveDaFila),
-        ))
-      ) {
+      const sessaoValida = await aguardarComPrazo(
+        Promise.resolve(sessaoAindaEhDoDono(userId, paradaPelaRedeNaSessao)),
+        PRAZO_DE_LER_O_PRODUTO_MS,
+        () => erroDeConsultaSemResposta(),
+      ).catch(() => {
+        paradaPelaRedeNaSessao();
+        return false;
+      });
+      if (!estaAtiva()) {
+        expirou = true;
+        break;
+      }
+      if (!sessaoValida) {
         interrompida = true;
         naoTentados = queue.slice(indice);
         break;
@@ -513,34 +754,87 @@ async function sincronizarFilaDoUsuario(
         // Compara e grava na mesma operação: uma leitura antes do UPDATE
         // deixaria outra aba alterar o produto no intervalo. Não converte a
         // data para ISO/Date: isso perderia os microssegundos do Postgres.
-        const { data, error } = await supabase
-          .from("produtos")
-          .update(dbUpdates)
-          .eq("id", id)
-          .eq("ultima_atualizacao", item.baseUpdatedAt)
-          .is("deleted_at", null)
-          .select("id, ultima_atualizacao");
+        const { data, error } = await aguardarComPrazo(
+          Promise.resolve(
+            supabase
+              .from("produtos")
+              .update(dbUpdates)
+              .eq("id", id)
+              .eq("ultima_atualizacao", item.baseUpdatedAt)
+              .is("deleted_at", null)
+              .select("id, ultima_atualizacao"),
+          ),
+          PRAZO_DE_GRAVAR_O_PRODUTO_MS,
+          () => erroDeConsultaSemResposta(MENSAGEM_PRODUTO_EDICAO_SEM_RESPOSTA),
+        );
+        if (!estaAtiva()) {
+          expirou = true;
+          break;
+        }
 
         if (error) throw error;
+        let novaVersao: unknown = (
+          data?.[0] as { ultima_atualizacao?: unknown } | undefined
+        )?.ultima_atualizacao;
         if (!data?.length) {
-          conflitos += 1;
-          toast.warning(
-            `O produto ${nomeDoProduto} foi alterado em outro lugar; sua edição offline não foi aplicada.`,
+          // A versão andou (uma venda, outra aba): confere campo a campo em
+          // vez de descartar a digitação por causa de um campo que ela não
+          // mexeu.
+          const desfecho = await aplicarEdicaoSobreAVersaoAtual(
+            item,
+            estaAtiva,
           );
-          continue;
+          if (!estaAtiva()) {
+            expirou = true;
+            break;
+          }
+          if (desfecho.tipo === "excluido") {
+            conflitos += 1;
+            toast.warning(
+              `O produto ${nomeDoProduto} foi excluído em outro lugar; sua edição offline não foi aplicada.`,
+            );
+            continue;
+          }
+          if (desfecho.tipo === "conflito") {
+            conflitos += 1;
+            emConflito.push({
+              ...item,
+              conflito: {
+                campos: desfecho.campos,
+                motivo: desfecho.motivo,
+                desde: Date.now(),
+              },
+            });
+            avisarConflitoDaEdicao(
+              chaveDaFila,
+              nomeDoProduto,
+              item,
+              desfecho.motivo,
+            );
+            continue;
+          }
+          if (desfecho.tipo === "corrida") {
+            // Mudanças seguidas no mesmo produto: não é conflito, é a vez
+            // seguinte (a fila volta e o recuo tenta de novo).
+            remainingQueue.push(item);
+            continue;
+          }
+          novaVersao = desfecho.versao;
         }
         syncedCount += 1;
         // A versão nova vira a base da PRÓXIMA edição offline deste produto:
         // sem isto, a lista (só a página 0 é recarregada) guardaria a versão
         // velha e a segunda edição seria descartada como "alterada em outro
         // lugar" por causa da própria sincronização.
-        const novaVersao = (data[0] as { ultima_atualizacao?: unknown })
-          .ultima_atualizacao;
         if (typeof novaVersao === "string") {
           versoesAposSincronizar.set(id, novaVersao);
           versoesDestaPassada.set(id, novaVersao);
         }
       } catch (err) {
+        if (!estaAtiva()) {
+          expirou = true;
+          break;
+        }
         console.error("[Offline Sync] Failed to sync product %s:", id, err);
         if (erroDoBancoEhPermanente(err)) {
           // O banco recusou o VALOR (unicidade, nulo, check, chave) ou a
@@ -557,6 +851,16 @@ async function sincronizarFilaDoUsuario(
       }
     }
 
+    if (expirou || !estaAtiva()) {
+      if (!controleDaTrava.substituida() && navigator.onLine) {
+        falhasPassageirasDaFila.add(chaveDaFila);
+      }
+      if (toastId !== undefined && typeof toast.dismiss === "function") {
+        toast.dismiss(toastId);
+      }
+      return false;
+    }
+
     // Edição enfileirada DURANTE o sync (a conexão oscilou e o lojista mexeu
     // em outro produto) não está em `queue`: relê a fila fresca e preserva o
     // que é novo ou foi reeditado depois do envio, em vez de apagá-lo.
@@ -564,12 +868,31 @@ async function sincronizarFilaDoUsuario(
       queue.map((i: any) => [i.id, Number(i.timestamp) || 0]),
     );
     let filaFresca: any[] = [];
+    let filaFrescaLegivel = false;
     try {
-      const bruta = JSON.parse(localStorage.getItem(chaveDaFila) || "[]");
-      if (Array.isArray(bruta)) filaFresca = bruta;
+      const bruto = localStorage.getItem(chaveDaFila);
+      const bruta = bruto === null ? [] : JSON.parse(bruto);
+      if (Array.isArray(bruta)) {
+        filaFresca = bruta;
+        filaFrescaLegivel = true;
+      }
     } catch {
       filaFresca = [];
     }
+    // "Descartar edição" ou outra aba pode ter removido itens DURANTE a
+    // passada: o item que já saiu da fila fresca não volta por `emConflito`,
+    // `remainingQueue` nem `naoTentados`. Fila ilegível não prova remoção:
+    // nesse caso ficam todos.
+    const idsNaFilaFresca = new Set(filaFresca.map((i: any) => i?.id));
+    const emConflitoQueSegue = filaFrescaLegivel
+      ? emConflito.filter((i: any) => idsNaFilaFresca.has(i.id))
+      : emConflito;
+    const remainingQueSeguem = filaFrescaLegivel
+      ? remainingQueue.filter((i: any) => idsNaFilaFresca.has(i.id))
+      : remainingQueue;
+    const naoTentadosQueSeguem = filaFrescaLegivel
+      ? naoTentados.filter((i: any) => idsNaFilaFresca.has(i.id))
+      : naoTentados;
     // Reedição de um produto que ESTA passada acabou de gravar: a primeira
     // gravação já mudou a versão no servidor, e a reedição (que já leva os
     // campos da primeira, fundidos) guarda a base antiga. Sem avançá-la, a
@@ -588,21 +911,25 @@ async function sincronizarFilaDoUsuario(
     // fila do dono como o que falhou volta: sem eles, `idsEnviados` os daria
     // por enviados. Fora isso, a conta é a de sempre.
     const filaFinal = [
-      ...[...remainingQueue, ...naoTentados].filter(
-        (i: any) => !idsNovos.has(i.id),
-      ),
+      ...[
+        ...remainingQueSeguem,
+        ...naoTentadosQueSeguem,
+        ...emConflitoQueSegue,
+      ].filter((i: any) => !idsNovos.has(i.id)),
       ...novos,
     ];
 
     if (filaFinal.length > 0) {
       localStorage.setItem(chaveDaFila, JSON.stringify(filaFinal));
+    } else {
+      localStorage.removeItem(chaveDaFila);
     }
     // Item devolvido por falha (servidor 500, estouro de tempo): o hook marca
     // nova passada (`criarRecuoDaFila`) -- com a rede estável nenhum `online`
     // novo viria. Só DEPOIS de a fila final estar gravada; passada
     // interrompida (conta trocada, rede ao ler a sessão) tem os seus próprios
     // caminhos. A versão-base (`baseUpdatedAt`) segue valendo em cada envio.
-    if (!interrompida && remainingQueue.length > 0) {
+    if (!interrompida && remainingQueSeguem.length > 0) {
       falhasPassageirasDaFila.add(chaveDaFila);
     }
     if (interrompida) {
@@ -618,17 +945,19 @@ async function sincronizarFilaDoUsuario(
       }
       return syncedCount > 0;
     }
-    if (remainingQueue.length > 0) {
+    if (remainingQueSeguem.length > 0) {
       toast.error(
-        `Falha ao sincronizar ${remainingQueue.length} ${remainingQueue.length === 1 ? "alteração" : "alterações"}. Tentando novamente mais tarde.`,
+        `Falha ao sincronizar ${remainingQueSeguem.length} ${remainingQueSeguem.length === 1 ? "alteração" : "alterações"}. Tentando novamente mais tarde.`,
         { id: toastId },
       );
     } else {
-      if (filaFinal.length === 0) {
-        localStorage.removeItem(chaveDaFila);
-      }
       if (syncedCount > 0) clearAnalyticsCache();
-      if (filaFinal.length > 0 || discarded.length > 0 || conflitos > 0) {
+      if (
+        filaFinal.length > 0 ||
+        discarded.length > 0 ||
+        conflitos > 0 ||
+        syncedCount === 0
+      ) {
         if (toastId !== undefined) toast.dismiss(toastId);
       } else {
         toast.success(
@@ -646,15 +975,41 @@ async function sincronizarFilaDoUsuario(
       );
     }
 
-    // Se já há retentativa por falha, ela também leva as edições novas.
-    if (novos.length > 0 && remainingQueue.length === 0 && navigator.onLine) {
-      agendarContinuacao?.();
+    // Se já há retentativa por falha, ela também leva as edições novas e o
+    // restante de uma parada cooperativa.
+    const temRestanteParaContinuar =
+      novos.length > 0 ||
+      (paradaCooperativa && naoTentadosQueSeguem.length > 0);
+    if (
+      temRestanteParaContinuar &&
+      remainingQueSeguem.length === 0 &&
+      navigator.onLine
+    ) {
+      if (agendarContinuacao) {
+        agendarContinuacao();
+      } else if (paradaCooperativa) {
+        falhasPassageirasDaFila.add(chaveDaFila);
+      }
     }
     return syncedCount > 0;
   } catch (e) {
     console.error("[Offline Sync] Error parsing offline updates queue:", e);
+    // Falha depois do toast de carregamento (escrita da fila no storage):
+    // resolve-o com a falha. A fila antiga continua no storage e é refeita
+    // na próxima tentativa; nunca se declara "sincronizado" nem se recarrega.
+    if (toastId !== undefined) {
+      if (estaAtiva()) {
+        toast.error(
+          "Não foi possível salvar a fila de produtos offline neste dispositivo. Tentando novamente mais tarde.",
+          { id: toastId },
+        );
+      } else if (typeof toast.dismiss === "function") {
+        toast.dismiss(toastId);
+      }
+    }
     return false;
   } finally {
+    concluida = true;
     desmarcar();
   }
 }
@@ -836,13 +1191,11 @@ const MSG_PRODUTO_EXCLUIDO =
   "Este produto foi excluído em outro aparelho. Recarregue a lista.";
 
 /**
- * O banco respondeu SEM erro mas não mexeu em linha nenhuma. É o que a regra de
- * segurança (RLS) faz quando a conta deixou de ser admin (rebaixada em outro
- * aparelho com o painel aberto): não recusa, só não toca em nada. Olhar só o
- * `error` dava "removido" para um produto que seguia à venda.
+ * Zero linhas pode ser uma exclusão já feita em outro aparelho ou perda de
+ * permissão (RLS). A resposta sozinha não distingue as duas situações.
  */
 const MSG_PRODUTO_NAO_EXCLUIDO =
-  "O produto não foi excluído: o banco não alterou nada. Sua conta pode ter perdido a permissão de administradora. Saia da conta, entre de novo e confira a lista de Produtos.";
+  "O produto não foi excluído agora. Ele já foi excluído em outro aparelho ou sua conta não tem mais permissão. Recarregue a lista de Produtos.";
 const MSG_PRODUTOS_NAO_ALTERADOS =
   "Nada foi alterado: o banco não mexeu em nenhum produto. Sua conta pode ter perdido a permissão de administradora. Saia da conta, entre de novo e confira a lista de Produtos.";
 const MSG_VARIACAO_NAO_EXCLUIDA =
@@ -899,7 +1252,12 @@ function traduzirRecusaConhecida(error: unknown): string | null {
     ehUnicoViolado &&
     INDICE_CODIGO_DE_BARRAS.test(`${textoOriginal} ${textoDetalhe}`)
   ) {
-    return "Este código de barras já está em outro produto ou variação.";
+    // A frase só diz o que o banco garante: o índice da variação NÃO olha se o
+    // produto dono foi excluído (migration 20261160000000:339-341) e a
+    // exclusão é soft (só `produtos.deleted_at`), então esse dono pode estar
+    // invisível na lista. O do produto (:335-337) e o gatilho só contam
+    // produto não excluído.
+    return "Este código de barras já está em outro produto ou variação, inclusive na variação de um produto excluído, que continua segurando o código. Use outro código.";
   }
   if (
     ehUnicoViolado &&
@@ -1127,14 +1485,16 @@ export function useProducts({
     catalogoErro,
     fetchProducts: refreshContext,
   } = useStore();
-  const [localProducts, setLocalProducts] = useState<Product[]>(() => {
-    return !autoFetch && cachedAdminProducts ? cachedAdminProducts : [];
-  });
-  const [loading, setLoading] = useState(false);
   // L10 — `user?.id` é o uid de GUARDAR a fila offline (continua certo no
   // tablet offline; `supabase.auth.getSession()` não serviria: sem rede e com
   // o token vencido devolve sessão nula).
   const { isAdmin, user } = useAuth();
+  const [localProducts, setLocalProducts] = useState<Product[]>(() => {
+    return !autoFetch && isAdmin && cachedAdminProducts
+      ? cachedAdminProducts
+      : [];
+  });
+  const [loading, setLoading] = useState(false);
   useEffect(() => {
     const userId = user?.id;
     if (!userId) return;
@@ -1321,6 +1681,7 @@ export function useProducts({
 
       const loadId = ++lastLoadId.current;
       const versaoNaPartida = versaoDaLista;
+      const geracaoAdmin = lerGeracaoDosCachesDeAdmin();
 
       try {
         if (!filters?.silent) {
@@ -1435,6 +1796,10 @@ export function useProducts({
           count = fetchCount;
         }
 
+        if (isAdmin && geracaoAdmin !== lerGeracaoDosCachesDeAdmin()) {
+          return null;
+        }
+
         if (data) {
           if (loadId !== lastLoadId.current) return null;
           // Uma gravação mexeu na lista com esta leitura no ar: a resposta pode
@@ -1474,7 +1839,8 @@ export function useProducts({
         if (
           err?.name === "AbortError" ||
           err?.message === "Fetch is aborted" ||
-          err?.message?.includes("aborted")
+          err?.message?.includes("aborted") ||
+          (isAdmin && geracaoAdmin !== lerGeracaoDosCachesDeAdmin())
         ) {
           return null;
         }
@@ -1496,6 +1862,7 @@ export function useProducts({
             !!filters?.search ||
             filtrou(filters?.category);
           if (
+            isAdmin &&
             cachedAdminProducts &&
             !pediuFiltro &&
             page === cachedAdminProductsPagina &&
@@ -1539,6 +1906,7 @@ export function useProducts({
       abortControllerRef.current = new AbortController();
       const signal = abortControllerRef.current.signal;
       const loadId = ++lastLoadId.current;
+      const geracaoAdmin = lerGeracaoDosCachesDeAdmin();
       const TAMANHO_DA_PAGINA = 200;
       const LIMITE_DE_PAGINAS = 50;
       const VARREDURAS_MAXIMAS = 3;
@@ -1577,6 +1945,7 @@ export function useProducts({
               PRAZO_DA_CONSULTA_DO_PAINEL_MS,
               () => erroDeConsultaSemResposta(),
             );
+            if (geracaoAdmin !== lerGeracaoDosCachesDeAdmin()) return null;
             if (error) throw error;
             if (loadId !== lastLoadId.current) return null;
             if (!data || !Array.isArray(data.data)) {
@@ -1604,6 +1973,7 @@ export function useProducts({
           }
           estavel = !mudou;
         }
+        if (geracaoAdmin !== lerGeracaoDosCachesDeAdmin()) return null;
         if (!estavel)
           throw new Error("catálogo mudou durante a leitura, tente de novo");
         if (!terminou)
@@ -1613,7 +1983,8 @@ export function useProducts({
         if (
           err?.name === "AbortError" ||
           err?.message === "Fetch is aborted" ||
-          err?.message?.includes("aborted")
+          err?.message?.includes("aborted") ||
+          geracaoAdmin !== lerGeracaoDosCachesDeAdmin()
         ) {
           return null;
         }
@@ -1683,6 +2054,7 @@ export function useProducts({
       if (encerrado) return;
       const timer = setTimeout(() => {
         timersPendentes.delete(timer);
+        const geracaoAdmin = lerGeracaoDosCachesDeAdmin();
         const sync = syncOfflineUpdates(userId, silenciosa, () =>
           agendarPassada(true),
         );
@@ -1692,7 +2064,10 @@ export function useProducts({
           if (synced) {
             const versoes = new Map(versoesAposSincronizar);
             versoesAposSincronizar.clear();
-            if (versoes.size > 0) {
+            if (
+              versoes.size > 0 &&
+              geracaoAdmin === lerGeracaoDosCachesDeAdmin()
+            ) {
               const comVersao = (lista: Product[]) =>
                 lista.map((p) => {
                   const nova = versoes.get(p.id);
@@ -1746,6 +2121,7 @@ export function useProducts({
       | (Product & {
           recuperadoAposConflito?: true;
           variantesNaoSalvas?: { motivo: string | null; semResposta?: boolean };
+          ativacaoNaoConfirmada?: { semResposta: boolean };
         })
       | undefined
     > => {
@@ -1753,6 +2129,7 @@ export function useProducts({
         toast.error("Permissão negada");
         return;
       }
+      const geracaoAdmin = lerGeracaoDosCachesDeAdmin();
       try {
         // TruthGate: modo `create` exige nome, preço e estoque presentes —
         // num patch a ausência significa "não mexe", na criação significa
@@ -1762,7 +2139,8 @@ export function useProducts({
         // As variantes são validadas ANTES do insert do produto: se uma delas
         // violar um axioma depois que o produto já entrou, sobra um produto
         // órfão sem variante nenhuma no banco.
-        for (const variant of productData.variants || []) {
+        const variantes = productData.variants ?? [];
+        for (const variant of variantes) {
           TruthGate.verifyVariantAxiom(variant, {
             costPrice: productData.costPrice,
           });
@@ -1772,9 +2150,7 @@ export function useProducts({
         // inteira: confere ANTES do insert do produto (ver
         // `conferirSkusDasVariacoes`), para um SKU repetido não deixar um
         // produto sem grade no catálogo.
-        const recusaDeSku = await conferirSkusDasVariacoes(
-          productData.variants || [],
-        );
+        const recusaDeSku = await conferirSkusDasVariacoes(variantes);
         if (recusaDeSku) throw new RecusaDoCadastroDeProduto(recusaDeSku);
 
         // O prazo solta a tela, não cancela o INSERT. O mesmo formulário
@@ -1804,7 +2180,8 @@ export function useProducts({
                 categoria: productData.category,
                 imagem_url: productData.images[0] || null,
                 imagem_urls: productData.images,
-                ativo: productData.isActive,
+                // Nunca aparece na loja antes de a grade entrar.
+                ativo: variantes.length === 0 && productData.isActive,
                 is_bestseller: productData.isBestseller,
                 frete_gratis: productData.freeShipping,
                 meta_title: productData.metaTitle,
@@ -1825,31 +2202,29 @@ export function useProducts({
           () => erroDeConsultaSemResposta(MENSAGEM_PRODUTO_NOVO_SEM_RESPOSTA),
         );
 
+        let recuperado: Product | null = null;
         if (error) {
           if (
             idDoFormulario &&
             error.code === "23505" &&
             error.message.includes('"produtos_pkey"')
           ) {
-            // O primeiro INSERT gravou. Só leia a ficha: regravar o produto
-            // ou inserir a grade aqui poderia desfazer alterações ou duplicar.
-            const produto = await fetchProduct(idDoFormulario);
-            if (produto) {
-              versaoDaLista++;
-              clearAnalyticsCache();
-              await esperarOQueSobraDepoisDeGravar(() => refreshContext());
-              return { ...produto, recuperadoAposConflito: true };
-            }
+            recuperado = await fetchProduct(idDoFormulario);
           }
-          throw error;
+          if (!recuperado) throw error;
         }
 
-        if (data) {
-          const newProduct = mapProductFromDB(data);
-          // Laudo 0109 (A3): true quando o insert das variações falhou — o
-          // produto existe, mas o lojista precisa saber que a grade ficou
-          // para trás (o toast de erro acima já disse; o de sucesso cala).
-          let variantesFalharam = false;
+        const produto = recuperado ?? (data ? mapProductFromDB(data) : null);
+        if (produto) {
+          let newProduct = produto;
+          // Em reenvio, só termine uma ficha nascida desligada e sem grade.
+          // Nunca regrave seus dados nem repita variações que já estão no banco.
+          const inserirGrade =
+            variantes.length > 0 &&
+            (!recuperado ||
+              (recuperado.isActive === false &&
+                recuperado.variants?.length === 0));
+          let ativacaoNaoConfirmada: { semResposta: boolean } | undefined;
           // Quando a grade falha, quem chamou precisa saber (o produto existe,
           // mas está sem variação) para NÃO dar "Salvo" nem sair da tela, e
           // para tentar de novo SEM criar outro produto.
@@ -1859,9 +2234,9 @@ export function useProducts({
             | { motivo: string | null; semResposta?: boolean }
             | undefined;
 
-          if (productData.variants && productData.variants.length > 0) {
-            const variantsToInsert = productData.variants.map((v) => ({
-              product_id: data.id as string,
+          if (inserirGrade) {
+            const variantsToInsert = variantes.map((v) => ({
+              product_id: produto.id,
               name: v.name,
               value: v.value,
               sku: v.sku || null,
@@ -1897,14 +2272,16 @@ export function useProducts({
               );
               insertedVariants = resposta.data;
               varErr = resposta.error;
+              gradeSemResposta =
+                resposta.status === 0 ||
+                resposta.status >= 500 ||
+                (!varErr && insertedVariants?.length !== variantes.length);
             } catch (erroDaGrade) {
-              if (!ehConsultaSemResposta(erroDaGrade)) throw erroDaGrade;
               gradeSemResposta = true;
               varErr = erroDaGrade;
             }
 
             if (gradeSemResposta) {
-              variantesFalharam = true;
               console.error("Variants on creation sem resposta:", varErr);
               gradeNaoSalva = {
                 motivo: MENSAGEM_PRODUTO_NOVO_GRADE_SEM_RESPOSTA,
@@ -1914,7 +2291,6 @@ export function useProducts({
                 duration: 30000,
               });
             } else if (varErr) {
-              variantesFalharam = true;
               console.error("Error adding variants on creation:", varErr);
               // Laudo 0109 (A3): o erro era só console — a tela dizia
               // "Produto cadastrado com sucesso!" e o produto nascia SEM a
@@ -1930,7 +2306,7 @@ export function useProducts({
               toast.error(
                 `O produto foi criado, mas as VARIAÇÕES não foram salvas.${
                   motivo ? ` ${motivo}` : ""
-                } Abra "${productData.name}" e cadastre as variações de novo.`,
+                } Ele está desligado. Abra "${recuperado?.name ?? productData.name}" e cadastre as variações de novo.`,
                 { duration: 10000 },
               );
             } else if (insertedVariants) {
@@ -1946,26 +2322,85 @@ export function useProducts({
                 active: v.active,
                 imageUrl: v.image_url || undefined,
               }));
+
+              if (productData.isActive) {
+                // A confirmação da grade vem ANTES da única escrita que põe
+                // a ficha na loja. Rejeição não deixa ficha ativa sem opções.
+                try {
+                  const resposta = await aguardarComPrazo(
+                    Promise.resolve(
+                      supabase
+                        .from("vw_produtos_admin")
+                        .update({ ativo: true })
+                        .eq("id", produto.id)
+                        .eq("ativo", false)
+                        .is("deleted_at", null)
+                        .select()
+                        .single(),
+                    ),
+                    PRAZO_DE_GRAVAR_O_PRODUTO_MS,
+                    () => erroDeConsultaSemResposta(),
+                  );
+                  if (resposta.error || !resposta.data) {
+                    console.error(
+                      "Error activating product with variants:",
+                      resposta.error,
+                    );
+                    ativacaoNaoConfirmada = {
+                      semResposta:
+                        !resposta.error ||
+                        resposta.status === 0 ||
+                        resposta.status >= 500 ||
+                        resposta.error.code === "PGRST116",
+                    };
+                  } else {
+                    newProduct = {
+                      ...mapProductFromDB(resposta.data),
+                      variants: newProduct.variants,
+                    };
+                  }
+                } catch (erroAoAtivar) {
+                  console.error(
+                    "Error activating product with variants:",
+                    erroAoAtivar,
+                  );
+                  ativacaoNaoConfirmada = { semResposta: true };
+                }
+              }
             }
           }
 
           versaoDaLista++;
-          cachedAdminProducts = [newProduct, ...(cachedAdminProducts || [])];
-          cachedAdminProductsTotal += 1;
-          setLocalProducts((prev) => [newProduct, ...prev]);
-          clearAnalyticsCache();
+          if (!recuperado && geracaoAdmin === lerGeracaoDosCachesDeAdmin()) {
+            if (cachedAdminProducts) {
+              cachedAdminProducts = [newProduct, ...cachedAdminProducts];
+              cachedAdminProductsTotal += 1;
+            }
+            setLocalProducts((prev) => [newProduct, ...prev]);
+          }
+          if (geracaoAdmin === lerGeracaoDosCachesDeAdmin()) {
+            clearAnalyticsCache();
+          }
           // O produto JÁ está criado: reler o catálogo não pode segurar o
           // botão nem, se falhar, virar "não consegui cadastrar".
           await esperarOQueSobraDepoisDeGravar(() => refreshContext());
           // Não dizer "sucesso" em cima do aviso de variação falha (laudo
           // 0109, A3): dois toasts com mensagens opostas na mesma tela é o
           // ruído que ensina o lojista a ignorar os dois.
-          if (!variantesFalharam && opcoes?.avisarSucesso !== false) {
+          if (
+            !gradeNaoSalva &&
+            !ativacaoNaoConfirmada &&
+            !recuperado &&
+            opcoes?.avisarSucesso !== false
+          ) {
             toast.success("Produto cadastrado com sucesso!");
           }
-          return gradeNaoSalva
-            ? { ...newProduct, variantesNaoSalvas: gradeNaoSalva }
-            : newProduct;
+          return {
+            ...newProduct,
+            ...(recuperado ? { recuperadoAposConflito: true as const } : {}),
+            ...(gradeNaoSalva ? { variantesNaoSalvas: gradeNaoSalva } : {}),
+            ...(ativacaoNaoConfirmada ? { ativacaoNaoConfirmada } : {}),
+          };
         }
       } catch (err: any) {
         console.error("Error adding product:", err);
@@ -1986,6 +2421,7 @@ export function useProducts({
         toast.error("Permissão negada");
         return;
       }
+      const geracaoAdmin = lerGeracaoDosCachesDeAdmin();
 
       if (typeof navigator !== "undefined" && !navigator.onLine) {
         if (semFilaOffline) {
@@ -2058,23 +2494,19 @@ export function useProducts({
         }
 
         try {
-          if (optimisticProduct) {
-            versaoDaLista++;
-            cachedAdminProducts = (cachedAdminProducts || []).map((p) =>
-              p.id === id ? optimisticProduct : p,
-            );
-            setLocalProducts((prev) =>
-              prev.map((p) => (p.id === id ? optimisticProduct : p)),
-            );
-          }
-
           // A fila lida e reescrita é a do USUÁRIO que grava: juntar as
           // alterações do mesmo produto acontece dentro dela, e o que outro
           // usuário deixou pendente nem é lido (não vaza para este item).
-          const queueStr = localStorage.getItem(chaveDaFila) || "[]";
-          const queue = JSON.parse(queueStr);
-          const cleanQueue = queue.filter((item: any) => item.id !== id);
-          const existingItem = queue.find((item: any) => item.id === id);
+          // Valida e grava no storage ANTES da mutação otimista: se a fila
+          // estiver corrompida ou a cota estourar, a tela não mente que salvou
+          // e não cai no caminho online estando sem rede.
+          const queueStr = localStorage.getItem(chaveDaFila);
+          const queue = queueStr === null ? [] : JSON.parse(queueStr);
+          if (!Array.isArray(queue)) {
+            throw new Error("Fila offline de produtos inválida.");
+          }
+          const cleanQueue = queue.filter((item: any) => item?.id !== id);
+          const existingItem = queue.find((item: any) => item?.id === id);
           const mergedUpdates = existingItem
             ? { ...existingItem.updates, ...updates }
             : updates;
@@ -2087,12 +2519,35 @@ export function useProducts({
             baseUpdatedAt: existingItem
               ? existingItem.baseUpdatedAt
               : oldProduct?.updatedAt,
+            // O valor que a tela via de cada campo editado: na volta da rede,
+            // uma venda que avançou a versão sem mexer nestes campos não
+            // derruba a edição (`conflito-da-edicao-offline.ts`).
+            baseCampos: baseDosCamposEditados(
+              oldProduct,
+              mergedUpdates,
+              existingItem?.baseCampos,
+            ),
             productName: existingItem
               ? existingItem.productName
               : oldProduct?.name || updates.name || id,
             timestamp: Date.now(),
           });
           localStorage.setItem(chaveDaFila, JSON.stringify(cleanQueue));
+
+          if (
+            optimisticProduct &&
+            geracaoAdmin === lerGeracaoDosCachesDeAdmin()
+          ) {
+            versaoDaLista++;
+            cachedAdminProducts = cachedAdminProducts
+              ? cachedAdminProducts.map((p) =>
+                  p.id === id ? optimisticProduct : p,
+                )
+              : null;
+            setLocalProducts((prev) =>
+              prev.map((p) => (p.id === id ? optimisticProduct : p)),
+            );
+          }
 
           toast.info("Alteração guardada offline.", {
             description:
@@ -2102,6 +2557,10 @@ export function useProducts({
           return optimisticProduct;
         } catch (err) {
           console.error("[useProducts] Error queuing offline update:", err);
+          toast.error(
+            "Não foi possível guardar a alteração offline neste aparelho. Tente novamente com conexão.",
+          );
+          return undefined;
         }
       }
 
@@ -2200,13 +2659,17 @@ export function useProducts({
           const updatedProduct = mapProductFromDB(data);
 
           versaoDaLista++;
-          cachedAdminProducts = (cachedAdminProducts || []).map((p) =>
-            p.id === id ? updatedProduct : p,
-          );
-          setLocalProducts((prev) =>
-            prev.map((p) => (p.id === id ? updatedProduct : p)),
-          );
-          clearAnalyticsCache();
+          if (geracaoAdmin === lerGeracaoDosCachesDeAdmin()) {
+            cachedAdminProducts = cachedAdminProducts
+              ? cachedAdminProducts.map((p) =>
+                  p.id === id ? updatedProduct : p,
+                )
+              : null;
+            setLocalProducts((prev) =>
+              prev.map((p) => (p.id === id ? updatedProduct : p)),
+            );
+            clearAnalyticsCache();
+          }
           // A gravação JÁ deu certo: copiar para o backup a foto removida (uma
           // de cada vez) e reler o catálogo não seguram o botão além do prazo.
           await esperarOQueSobraDepoisDeGravar(async () => {
@@ -2255,6 +2718,7 @@ export function useProducts({
         toast.error("Permissão negada");
         return;
       }
+      const geracaoAdmin = lerGeracaoDosCachesDeAdmin();
 
       let gradeGravada = false;
       try {
@@ -2379,13 +2843,15 @@ export function useProducts({
         if (!produto)
           throw new Error("Produto não encontrado após salvar a grade.");
         versaoDaLista++;
-        cachedAdminProducts = (cachedAdminProducts || []).map((p) =>
-          p.id === id ? produto : p,
-        );
-        setLocalProducts((prev) =>
-          prev.map((p) => (p.id === id ? produto : p)),
-        );
-        clearAnalyticsCache();
+        if (geracaoAdmin === lerGeracaoDosCachesDeAdmin()) {
+          cachedAdminProducts = cachedAdminProducts
+            ? cachedAdminProducts.map((p) => (p.id === id ? produto : p))
+            : null;
+          setLocalProducts((prev) =>
+            prev.map((p) => (p.id === id ? produto : p)),
+          );
+          clearAnalyticsCache();
+        }
         await esperarOQueSobraDepoisDeGravar(async () => {
           await copiasDeBackup;
           await refreshContext();
@@ -2421,24 +2887,45 @@ export function useProducts({
   // dois caminhos divergiriam de novo assim que o segundo ganhasse um
   // chamador.
   const backupProductMediaAfterDelete = useCallback(
-    async (product: { id: string; images?: string[]; variants?: any[] }) => {
+    async (product: ProdutoExcluido) => {
+      const { id, deleted_at, imagem_urls, imagem_url } = product;
+      if (!deleted_at) return;
       try {
-        // Guard de array vazio: produto sem imagens não tem imagem_urls
-        // zerado à toa (o código antigo escrevia `imagem_urls: []` mesmo
-        // quando não havia nenhuma imagem para mover).
-        if (product.images && product.images.length > 0) {
+        const { data: variants, error: readError } = await supabase
+          .from("product_variants")
+          .select("image_url")
+          .eq("product_id", id);
+        const imagens = imagem_urls?.filter(Boolean) ?? [];
+        if (!imagens.length && imagem_url) imagens.push(imagem_url);
+        if (imagens.length > 0) {
           const backedUpImages = await Promise.all(
-            product.images.map(
-              async (img) => (await backupStorageFile(img)) || img,
-            ),
+            imagens.map(async (img) => (await backupStorageFile(img)) || img),
           );
-          const { error: mediaError } = await supabase
+          // O UPDATE compara as duas colunas originais e a marca desta
+          // exclusão na mesma gravação. Nem o backup atrasado nem uma nova
+          // exclusão podem pisar no que outro aparelho salvou ou restaurou.
+          const atualizarMidia = supabase
             .from("produtos")
             .update({
               imagem_urls: backedUpImages,
               imagem_url: backedUpImages[0] || null,
             })
-            .eq("id", product.id);
+            .eq("id", id)
+            .eq("deleted_at", deleted_at);
+          const mesmaCapa =
+            imagem_url === null
+              ? atualizarMidia.is("imagem_url", null)
+              : atualizarMidia.eq("imagem_url", imagem_url);
+          // PostgREST recebe a igualdade de text[] como literal de array.
+          const mesmasFotos =
+            imagem_urls === null
+              ? mesmaCapa.is("imagem_urls", null)
+              : mesmaCapa.filter(
+                  "imagem_urls",
+                  "eq",
+                  `{${imagem_urls.map((url) => JSON.stringify(url)).join(",")}}`,
+                );
+          const { error: mediaError } = await mesmasFotos;
           if (mediaError) {
             console.error(
               "[useProducts] Error updating imagem_urls after backup on delete:",
@@ -2448,30 +2935,22 @@ export function useProducts({
           }
         }
 
-        const variants = product.variants || [];
+        if (readError) throw readError;
+        // A exclusão está na tabela do produto. Um filtro sobre essa tabela
+        // relacionada não protege o UPDATE da variante no PostgREST, e duas
+        // requisições abrem uma janela para a restauração. Só copiamos o
+        // arquivo: o original permanece no Storage e o link continua válido.
+        // A variação guarda o MESMO endereço da foto da galeria que escolheu:
+        // essa já ganhou a cópia acima. Copiar de novo (uma vez por variação)
+        // só enchia o backup/ de arquivos repetidos. Cada foto própria de
+        // variação ganha a sua cópia uma vez.
+        const fotosDasVariacoes = new Set(
+          (variants ?? [])
+            .map(({ image_url }) => image_url)
+            .filter((url): url is string => !!url && !imagens.includes(url)),
+        );
         await Promise.all(
-          variants.map(async (v) => {
-            if (!v.imageUrl) return;
-            const newUrl = await backupStorageFile(v.imageUrl);
-            // #99 (conserto 5): `backupStorageFile` nunca devolve `null` numa
-            // falha — ela é engolida e a URL ORIGINAL volta (verdadeira).
-            // `!newUrl` sozinho nunca barra o UPDATE numa falha; comparar
-            // contra `v.imageUrl` evita gravar em `product_variants` o mesmo
-            // valor que já estava lá quando o backup não mudou nada.
-            if (!newUrl || newUrl === v.imageUrl) return;
-            const { error: variantError } = await supabase
-              .from("product_variants")
-              .update({ image_url: newUrl } as any)
-              .eq("id", v.id);
-            // #99: o erro deste UPDATE não é mais descartado em silêncio.
-            if (variantError) {
-              console.error(
-                "[useProducts] Error updating variant image_url after backup on delete:",
-                variantError,
-                v.id,
-              );
-            }
-          }),
+          [...fotosDasVariacoes].map((url) => backupStorageFile(url)),
         );
       } catch (mediaErr) {
         console.error(
@@ -2490,6 +2969,7 @@ export function useProducts({
         toast.error("Permissão negada");
         return;
       }
+      const geracaoAdmin = lerGeracaoDosCachesDeAdmin();
       const originalProducts = [...localProducts];
       const originalCache = cachedAdminProducts
         ? [...cachedAdminProducts]
@@ -2498,24 +2978,16 @@ export function useProducts({
       const listasNaPartida = listasRecebidasRef.current;
 
       versaoDaLista++;
-      cachedAdminProducts = (cachedAdminProducts || []).filter(
-        (p) => p.id !== id,
-      );
+      cachedAdminProducts = cachedAdminProducts
+        ? cachedAdminProducts.filter((p) => p.id !== id)
+        : null;
       const cacheSemOProduto = cachedAdminProducts;
-      cachedAdminProductsTotal = Math.max(0, cachedAdminProductsTotal - 1);
+      if (cachedAdminProducts !== null) {
+        cachedAdminProductsTotal = Math.max(0, cachedAdminProductsTotal - 1);
+      }
       setLocalProducts((prev) => prev.filter((p) => p.id !== id));
 
       try {
-        // O produto pode não estar na página carregada (a visão "Sem custo"
-        // guarda a própria lista): então a exclusão busca por id só o que ela
-        // precisa — id e fotos — em vez de falhar com "não encontrado".
-        const product =
-          originalProducts.find((p) => p.id === id) ??
-          (await lerMidiaDoProdutoFora(id));
-        if (!product) {
-          throw new Error("Produto não encontrado");
-        }
-
         // #99 (ADMIN-070): soft-delete no banco PRIMEIRO. Antes, a mídia era
         // movida para backup/ no Storage ANTES deste UPDATE — se ele
         // falhasse, o catch abaixo restaurava o produto na listagem, mas as
@@ -2525,12 +2997,11 @@ export function useProducts({
         //
         // Com prazo: o UPDATE pendurado deixava a tela em "Recarregando…" para
         // sempre, sem dizer se excluiu. Estourou: não se sabe se excluiu (cai
-        // no `catch`: o produto volta à lista e a frase manda conferir). Repetir
-        // é seguro: é o mesmo UPDATE de `deleted_at`.
+        // no `catch`: o produto volta à lista e a frase manda conferir). Uma
+        // nova tentativa só grava se a exclusão anterior não foi aplicada.
         //
-        // `.select("id")`: com a conta já sem o cargo de admin o RLS não dá
-        // erro, só não mexe em linha nenhuma — e sem pedir as linhas de volta
-        // isso passava por "excluído".
+        // O retorno confirma a exclusão (RLS pode devolver zero linhas sem
+        // erro) e traz as fotos da linha realmente excluída, não as da lista.
         const { data: excluidas, error } = await aguardarComPrazo(
           Promise.resolve(
             supabase
@@ -2540,8 +3011,9 @@ export function useProducts({
                 ativo: false,
               })
               .eq("id", id)
-              .select("id"),
-          ) as Promise<{ data: any; error: any }>,
+              .is("deleted_at", null)
+              .select(COLUNAS_DO_PRODUTO_EXCLUIDO),
+          ),
           PRAZO_DE_GRAVAR_O_PRODUTO_MS,
           () =>
             erroDeConsultaSemResposta(MENSAGEM_PRODUTO_EXCLUSAO_SEM_RESPOSTA),
@@ -2553,7 +3025,9 @@ export function useProducts({
         }
 
         versaoDaLista++;
-        clearAnalyticsCache();
+        if (geracaoAdmin === lerGeracaoDosCachesDeAdmin()) {
+          clearAnalyticsCache();
+        }
         await refreshContext();
         toast.success("Produto removido");
 
@@ -2565,7 +3039,7 @@ export function useProducts({
         // sem prazo, e uma resposta que nunca vem deixava esta função sem
         // devolver — a tela ficava em "atualizando" e, ao excluir o último
         // produto, nunca chegava ao estado vazio.
-        void backupProductMediaAfterDelete(product);
+        void backupProductMediaAfterDelete(excluidas[0]);
 
         return true;
       } catch (err: any) {
@@ -2573,13 +3047,19 @@ export function useProducts({
         // Enquanto a exclusão esperava, uma leitura pode ter trazido outra
         // lista (a lojista trocou de categoria): ela é a verdade da tela e o
         // retrato de antes não a pisa. A cópia sem filtro só é devolvida se
-        // ninguém a trocou nesse intervalo.
+        // ninguém a trocou nesse intervalo e a sessão admin ainda é a mesma.
+        const mesmaSessao = geracaoAdmin === lerGeracaoDosCachesDeAdmin();
         const outraListaChegou = listasRecebidasRef.current !== listasNaPartida;
-        if (!outraListaChegou || cachedAdminProducts === cacheSemOProduto) {
+        if (
+          mesmaSessao &&
+          (!outraListaChegou || cachedAdminProducts === cacheSemOProduto)
+        ) {
           cachedAdminProducts = originalCache;
           cachedAdminProductsTotal = originalTotal;
         }
-        if (!outraListaChegou) setLocalProducts(originalProducts);
+        if (mesmaSessao && !outraListaChegou) {
+          setLocalProducts(originalProducts);
+        }
         if (ehConsultaSemResposta(err)) {
           toast.error(err.message, {
             duration: DURACAO_DO_AVISO_SEM_RESPOSTA_MS,
@@ -2604,6 +3084,7 @@ export function useProducts({
         toast.error("Permissão negada");
         return false;
       }
+      const geracaoAdmin = lerGeracaoDosCachesDeAdmin();
       const originalProducts = [...localProducts];
       const originalCache = cachedAdminProducts
         ? [...cachedAdminProducts]
@@ -2611,13 +3092,15 @@ export function useProducts({
       const originalTotal = cachedAdminProductsTotal;
 
       versaoDaLista++;
-      cachedAdminProducts = (cachedAdminProducts || []).filter(
-        (p) => !ids.includes(p.id),
-      );
-      cachedAdminProductsTotal = Math.max(
-        0,
-        cachedAdminProductsTotal - ids.length,
-      );
+      cachedAdminProducts = cachedAdminProducts
+        ? cachedAdminProducts.filter((p) => !ids.includes(p.id))
+        : null;
+      if (cachedAdminProducts !== null) {
+        cachedAdminProductsTotal = Math.max(
+          0,
+          cachedAdminProductsTotal - ids.length,
+        );
+      }
       setLocalProducts((prev) => prev.filter((p) => !ids.includes(p.id)));
 
       // Os que o banco JÁ excluiu: se o lote falhar no meio, eles não voltam
@@ -2633,8 +3116,7 @@ export function useProducts({
           const product = originalProducts.find((p) => p.id === id);
           if (!product) continue;
 
-          // `.select("id")`: sem o cargo de admin o RLS não dá erro, só não
-          // mexe em linha nenhuma (ver `MSG_PRODUTO_NAO_EXCLUIDO`).
+          // A linha devolvida confirma a exclusão e traz as fotos atuais.
           const { data: excluidas, error } = await supabase
             .from("produtos")
             .update({
@@ -2642,7 +3124,8 @@ export function useProducts({
               ativo: false,
             })
             .eq("id", id)
-            .select("id");
+            .is("deleted_at", null)
+            .select(COLUNAS_DO_PRODUTO_EXCLUIDO);
 
           if (error) throw error;
           if (!excluidas?.length) {
@@ -2654,7 +3137,7 @@ export function useProducts({
           // produto — mesma função usada por `deleteProduct`, e também sem
           // esperar: um backup pendurado parava o lote no meio e a lista
           // nunca era atualizada.
-          void backupProductMediaAfterDelete(product);
+          void backupProductMediaAfterDelete(excluidas[0]);
         }
 
         versaoDaLista++;
@@ -2667,13 +3150,15 @@ export function useProducts({
         return true;
       } catch (err) {
         console.error("Error deleting products:", err);
-        const aindaExiste = (p: { id: string }) => !excluidos.includes(p.id);
-        cachedAdminProducts = originalCache?.filter(aindaExiste) ?? null;
-        cachedAdminProductsTotal = Math.max(
-          0,
-          originalTotal - excluidos.length,
-        );
-        setLocalProducts(originalProducts.filter(aindaExiste));
+        if (geracaoAdmin === lerGeracaoDosCachesDeAdmin()) {
+          const aindaExiste = (p: { id: string }) => !excluidos.includes(p.id);
+          cachedAdminProducts = originalCache?.filter(aindaExiste) ?? null;
+          cachedAdminProductsTotal = Math.max(
+            0,
+            originalTotal - excluidos.length,
+          );
+          setLocalProducts(originalProducts.filter(aindaExiste));
+        }
         toast.error(
           err instanceof RecusaDoCadastroDeProduto
             ? err.message
@@ -2692,20 +3177,23 @@ export function useProducts({
         toast.error("Permissão negada");
         return false;
       }
+      const geracaoAdmin = lerGeracaoDosCachesDeAdmin();
       const originalProducts = [...localProducts];
       const originalCache = cachedAdminProducts
         ? [...cachedAdminProducts]
         : null;
 
       versaoDaLista++;
-      cachedAdminProducts = (cachedAdminProducts || []).map((p) => {
-        if (ids.includes(p.id)) {
-          const updated = Object.assign({}, p);
-          updated.isActive = isActive;
-          return updated;
-        }
-        return p;
-      });
+      cachedAdminProducts = cachedAdminProducts
+        ? cachedAdminProducts.map((p) => {
+            if (ids.includes(p.id)) {
+              const updated = Object.assign({}, p);
+              updated.isActive = isActive;
+              return updated;
+            }
+            return p;
+          })
+        : null;
       setLocalProducts((prev) =>
         prev.map((p) => {
           if (ids.includes(p.id)) {
@@ -2720,10 +3208,14 @@ export function useProducts({
       try {
         // `.select("id")`: sem o cargo de admin o RLS não dá erro, só não mexe
         // em linha nenhuma (ver `MSG_PRODUTO_NAO_EXCLUIDO`).
+        // `deleted_at IS NULL`: com a lista velha, ativar em lote um produto
+        // que outro aparelho já excluiu o deixava ativo (o mesmo filtro de
+        // `updateProduct`). Só excluídos no lote: zero linhas, cai na recusa.
         const { data: alteradas, error } = await supabase
           .from("produtos")
           .update({ ativo: isActive })
           .in("id", ids)
+          .is("deleted_at", null)
           .select("id");
 
         if (error) throw error;
@@ -2737,8 +3229,10 @@ export function useProducts({
         return true;
       } catch (err) {
         console.error("Error updating products status:", err);
-        cachedAdminProducts = originalCache;
-        setLocalProducts(originalProducts);
+        if (geracaoAdmin === lerGeracaoDosCachesDeAdmin()) {
+          cachedAdminProducts = originalCache;
+          setLocalProducts(originalProducts);
+        }
         toast.error(
           err instanceof RecusaDoCadastroDeProduto
             ? err.message
@@ -2755,15 +3249,18 @@ export function useProducts({
     async (id: string, currentStatus: boolean) => {
       if (statusEmGravacao.current.has(id)) return false;
       statusEmGravacao.current.add(id);
+      const geracaoAdmin = lerGeracaoDosCachesDeAdmin();
       versaoDaLista++;
-      cachedAdminProducts = (cachedAdminProducts || []).map((p) => {
-        if (p.id === id) {
-          const updated = Object.assign({}, p);
-          updated.isActive = !currentStatus;
-          return updated;
-        }
-        return p;
-      });
+      cachedAdminProducts = cachedAdminProducts
+        ? cachedAdminProducts.map((p) => {
+            if (p.id === id) {
+              const updated = Object.assign({}, p);
+              updated.isActive = !currentStatus;
+              return updated;
+            }
+            return p;
+          })
+        : null;
       setLocalProducts((prev) =>
         prev.map((p) => {
           if (p.id === id) {
@@ -2776,15 +3273,17 @@ export function useProducts({
       );
       try {
         const result = await updateProduct(id, { isActive: !currentStatus });
-        if (!result) {
-          cachedAdminProducts = (cachedAdminProducts || []).map((p) => {
-            if (p.id === id) {
-              const updated = Object.assign({}, p);
-              updated.isActive = currentStatus;
-              return updated;
-            }
-            return p;
-          });
+        if (!result && geracaoAdmin === lerGeracaoDosCachesDeAdmin()) {
+          cachedAdminProducts = cachedAdminProducts
+            ? cachedAdminProducts.map((p) => {
+                if (p.id === id) {
+                  const updated = Object.assign({}, p);
+                  updated.isActive = currentStatus;
+                  return updated;
+                }
+                return p;
+              })
+            : null;
           setLocalProducts((prev) =>
             prev.map((p) => {
               if (p.id === id) {
@@ -2798,24 +3297,28 @@ export function useProducts({
         }
         return result;
       } catch (err) {
-        cachedAdminProducts = (cachedAdminProducts || []).map((p) => {
-          if (p.id === id) {
-            const updated = Object.assign({}, p);
-            updated.isActive = currentStatus;
-            return updated;
-          }
-          return p;
-        });
-        setLocalProducts((prev) =>
-          prev.map((p) => {
-            if (p.id === id) {
-              const updated = Object.assign({}, p);
-              updated.isActive = currentStatus;
-              return updated;
-            }
-            return p;
-          }),
-        );
+        if (geracaoAdmin === lerGeracaoDosCachesDeAdmin()) {
+          cachedAdminProducts = cachedAdminProducts
+            ? cachedAdminProducts.map((p) => {
+                if (p.id === id) {
+                  const updated = Object.assign({}, p);
+                  updated.isActive = currentStatus;
+                  return updated;
+                }
+                return p;
+              })
+            : null;
+          setLocalProducts((prev) =>
+            prev.map((p) => {
+              if (p.id === id) {
+                const updated = Object.assign({}, p);
+                updated.isActive = currentStatus;
+                return updated;
+              }
+              return p;
+            }),
+          );
+        }
         throw err;
       } finally {
         statusEmGravacao.current.delete(id);

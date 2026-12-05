@@ -350,6 +350,43 @@ describe("AdminProductFormView — grade pendente do cadastro não duplica varia
     expect(novasMandadas()).toEqual([]);
   });
 
+  it("depois de adotar a grade do banco, o segundo Salvar grava o novo estoque da variação", async () => {
+    fetchProduct
+      .mockResolvedValueOnce(produtoDoBanco([]))
+      .mockResolvedValue(produtoDoBanco([P, M, G]));
+    armazem.set(CHAVE_EDICAO, rascunhoDoCadastro());
+    await montar();
+    await restaurar();
+    await salvar();
+    expect(salvarProdutoComGrade).not.toHaveBeenCalled();
+
+    await act(async () => {
+      hospedeiro
+        .querySelector<HTMLButtonElement>('[aria-label="Editar variação M"]')!
+        .click();
+    });
+    await act(async () => {
+      document
+        .querySelector<HTMLButtonElement>('[aria-label="Aumentar estoque"]')!
+        .click();
+    });
+    await act(async () => {
+      botaoPorTexto("Salvar variação")!.click();
+    });
+    await salvar();
+
+    expect(salvarProdutoComGrade).toHaveBeenCalledTimes(1);
+    expect(salvarProdutoComGrade).toHaveBeenLastCalledWith(
+      "p-1",
+      expect.any(Object),
+      expect.objectContaining({
+        variantes: expect.arrayContaining([
+          expect.objectContaining({ id: "vm", stockIncrement: 3 }),
+        ]),
+      }),
+    );
+  });
+
   it("controle: a grade de fato NÃO entrou: a tela diz que não foi salva e o salvar grava P/M/G uma vez", async () => {
     fetchProduct.mockResolvedValue(produtoDoBanco([]));
     armazem.set(CHAVE_EDICAO, rascunhoDoCadastro());

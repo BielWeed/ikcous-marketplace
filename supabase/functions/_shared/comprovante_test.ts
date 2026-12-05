@@ -2,9 +2,13 @@ import {
   assertEquals,
   assertStringIncludes,
 } from "https://deno.land/std@0.177.0/testing/asserts.ts";
+import { AVISO_DE_ACEITE_DA_VISITANTE } from "../../../src/lib/aviso-de-aceite-da-visitante.ts";
+import { avisoDeJurosDoParcelamento } from "../../../src/lib/forma-de-pagamento.ts";
+import { PRAZO_DO_VISITANTE_MS } from "./aviso-visitante-vence.ts";
 import {
   enviarComprovantePedido,
   fonteDoEnderecoDoComprovante,
+  htmlDoPedido,
   ORCAMENTO_DO_ENVIO_MS,
 } from "./comprovante.ts";
 
@@ -76,6 +80,12 @@ function clienteFalso(opts: {
   // "usuário sem e-mail" sem erro; os testes de falha passageira trocam por uma
   // função que devolve `{ error }` ou lança.
   getUserById?: (id: string) => Promise<{ data: unknown; error: unknown }>;
+  // Banco FIEL na projeção: devolve do pedido SÓ as colunas que o `select` pediu
+  // (como o PostgREST). Sem isto o fake entrega a linha inteira e uma coluna
+  // esquecida na lista do `select` passa batida (caça de mutação, 02/12/2026).
+  projetarPedido?: boolean;
+  // Cada lista de colunas pedida à tabela `marketplace_orders`, na ordem.
+  colunasDoPedido?: string[];
 }) {
   const chamadas = opts.chamadas ?? [];
 
@@ -139,6 +149,24 @@ function clienteFalso(opts: {
                   colunas === "confirmation_email_sent_at" && opts.erroReleituraPedido
                   ? { data: null, error: opts.erroReleituraPedido }
                   : resultadoPara(tabela);
+              // Espelha a projeção do banco para a coluna que alimenta o aviso.
+              const dados = resultado.data;
+              if (tabela === "marketplace_orders") opts.colunasDoPedido?.push(colunas);
+              if (tabela === "marketplace_orders" && dados && typeof dados === "object" &&
+                !colunas.split(",").some((coluna) => coluna.trim() === "parcelas")) {
+                const copia = { ...dados } as Record<string, unknown>;
+                delete copia.parcelas;
+                resultado.data = copia;
+              }
+              if (tabela === "marketplace_orders" && opts.projetarPedido && resultado.data &&
+                typeof resultado.data === "object") {
+                const pedidas = new Set(colunas.split(",").map((coluna) => coluna.trim()));
+                resultado.data = Object.fromEntries(
+                  Object.entries(resultado.data as Record<string, unknown>).filter(([chave]) =>
+                    pedidas.has(chave)
+                  ),
+                );
+              }
               return {
                 maybeSingle: async () => resultado,
                 then: (resolve: (v: unknown) => void) => resolve(resultado),
@@ -627,6 +655,32 @@ async function htmlDoComprovante(
   return enviados[0].html;
 }
 
+Deno.test("comprovante de crédito em 3x separa o total do pedido dos juros da fatura", async () => {
+  const html = await htmlDoComprovante("online", "online", {
+    metodo_online: "credito",
+    parcelas: 3,
+  });
+  assertStringIncludes(html, ">Total do pedido<");
+  assertStringIncludes(html, "Parcelado em 3x");
+  assertStringIncludes(html, avisoDeJurosDoParcelamento(3));
+});
+
+Deno.test("HTML do comprovante não muda no crédito 1x, PIX, débito ou balcão", async () => {
+  // SHA-256 do HTML inteiro gerado antes da correção, sem enviar e-mail.
+  const casos = [
+    ["online", "online", "credito", 1, "046e1448b85ef1a684220cb47687b8e2b3a04c60afdfcafc411d73417b4a03ab"],
+    ["online", "online", "pix", 3, "cac16a038eec9fbe3e3eed6b3db3c8a26124c3b365fe2c087ab657149015f132"],
+    ["online", "online", "debito", 3, "ee76957cc93a241974cdea5fd3be41afde10586bb56265ac3eabb6a0834a8195"],
+    ["card", "presencial", "credito", 3, "993a877165f688c242178305c9372c2067390a68ad173e58442552f68bfaac59"],
+  ] as const;
+  for (const [metodo, canal, metodoOnline, parcelas, esperado] of casos) {
+    const html = await htmlDoComprovante(metodo, canal, { metodo_online: metodoOnline, parcelas });
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(html));
+    const hash = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+    assertEquals(hash, esperado, `HTML de ${canal}/${metodo}/${metodoOnline} mudou`);
+  }
+});
+
 Deno.test("e-mail do BALCÃO diz a forma real paga na loja e nunca 'na entrega'", async () => {
   const dinheiro = await htmlDoComprovante("cash", "presencial");
   assertStringIncludes(dinheiro, "Forma de pagamento");
@@ -829,6 +883,77 @@ for (const status of [null, "aguardando", "recusado", "expirado", "estornado", "
     assertEquals(await enviarComprovantePedido(args), { ok: true });
     assertEquals(envios, 1);
     assertEquals(chamadas.filter(c => c.nome === "reivindicar_email_de_confirmacao").length, 1);
+  });
+}
+
+// --- Estado do pedido entre a reserva e o envio -----------------------------
+
+for (
+  const { caso, mudanca, esperado, totalDeEnvios } of [
+    {
+      caso: "pedido cancelado",
+      mudanca: { status: "cancelled" },
+      esperado: { ok: false, motivo: "pedido_cancelado" },
+      totalDeEnvios: 0,
+    },
+    {
+      caso: "pagamento estornado",
+      mudanca: { payment_status: "estornado" },
+      esperado: { ok: false, motivo: "pagamento_nao_confirmado" },
+      totalDeEnvios: 0,
+    },
+    {
+      caso: "pagamento muda para pago após expirar",
+      mudanca: { payment_status: "pago_apos_expirar" },
+      esperado: { ok: false, motivo: "pagamento_nao_confirmado" },
+      totalDeEnvios: 0,
+    },
+    {
+      caso: "pedido continua pago e ativo",
+      mudanca: {},
+      esperado: { ok: true },
+      totalDeEnvios: 1,
+    },
+  ]
+) {
+  Deno.test(`comprovante depois da reserva: ${caso}`, async () => {
+    const chamadas: Chamada[] = [];
+    const opts = {
+      pedido: {
+        id: UUID_PEDIDO,
+        status: "processing",
+        payment_method: "online",
+        payment_status: "pago",
+        customer_data: { email: "cliente@example.org" },
+        total: 100,
+      },
+      chamadas,
+    };
+    const supabase = clienteFalso(opts);
+    const from = supabase.from;
+    supabase.from = (tabela) => {
+      // A leitura da loja acontece após a reserva, quando o e-mail está
+      // quase pronto. A primeira leitura do pedido mantém a linha antiga.
+      if (tabela === "store_config") opts.pedido = { ...opts.pedido, ...mudanca };
+      return from(tabela);
+    };
+    let envios = 0;
+    const desfecho = await enviarComprovantePedido({
+      supabase: supabase as never,
+      orderId: UUID_PEDIDO,
+      deps: {
+        resolverRemetente: async () => REMETENTE_DE_TESTE,
+        enviarEmail: async () => {
+          envios++;
+        },
+      },
+    });
+
+    assertEquals(envios, totalDeEnvios);
+    assertEquals(desfecho, esperado);
+    assertEquals(chamadas.filter((c) => c.tipo === "rpc").map((c) => c.nome), [
+      "reivindicar_email_de_confirmacao",
+    ]);
   });
 }
 
@@ -1042,7 +1167,7 @@ function clienteComLiberacao(
   respostasDaLiberacao: Array<
     { error: unknown } | "rejeita"
   >,
-  opcoes: { erroLeituraItens?: unknown } = {},
+  opcoes: { erroLeituraItens?: unknown; erroNaReleituraDoPedido?: unknown } = {},
 ) {
   const chamadas: Chamada[] = [];
   const pedido = {
@@ -1050,16 +1175,26 @@ function clienteComLiberacao(
     customer_data: { email: "cliente@exemplo.com" },
     confirmation_email_sent_at: null as string | null,
   };
-  const base = clienteFalso({
+  const opcoesDoCliente: Parameters<typeof clienteFalso>[0] = {
     pedido,
     erroLeituraItens: opcoes.erroLeituraItens,
     itens: [{ product_name: "Produto", quantity: 1, price: 10 }],
     storeConfig: { store_name: "Loja Teste" },
     chamadas,
-  });
+  };
+  const base = clienteFalso(opcoesDoCliente);
   const estado = { reservado: false, liberacoes: 0 };
+  let leiturasDoPedido = 0;
   const supabase = {
     ...base,
+    from(tabela: string) {
+      if (tabela === "marketplace_orders") {
+        opcoesDoCliente.erroLeituraPedido = ++leiturasDoPedido === 2
+          ? opcoes.erroNaReleituraDoPedido
+          : undefined;
+      }
+      return base.from(tabela);
+    },
     rpc: async (nome: string, args: Record<string, unknown>) => {
       chamadas.push({ tipo: "rpc", nome, args });
       if (nome === "reivindicar_email_de_confirmacao") {
@@ -1094,6 +1229,26 @@ const enviarCom = (
     deps: { resolverRemetente: async () => REMETENTE_DE_TESTE, enviarEmail },
   });
 const FALHA_DE_REDE = { message: "connection reset" };
+
+Deno.test("falha na releitura do pedido libera a reserva, e a próxima tentativa envia", async () => {
+  const { supabase, chamadas } = clienteComLiberacao([], {
+    erroNaReleituraDoPedido: FALHA_DE_REDE,
+  });
+  let envios = 0;
+  const enviar = async () => {
+    envios++;
+  };
+
+  assertEquals(await enviarCom(supabase, enviar), { ok: false, motivo: "envio_falhou" });
+  assertEquals(envios, 0);
+  assertEquals(chamadas.filter((c) => c.tipo === "rpc"), [
+    { tipo: "rpc", nome: "reivindicar_email_de_confirmacao", args: { p_order_id: UUID_PEDIDO } },
+    { tipo: "rpc", nome: "liberar_email_de_confirmacao", args: { p_order_id: UUID_PEDIDO } },
+  ]);
+
+  assertEquals(await enviarCom(supabase, enviar), { ok: true });
+  assertEquals(envios, 1);
+});
 
 Deno.test("liberar a reserva devolve { error } (leitura dos itens falhou) -> tenta UMA vez mais, e a reserva volta", async () => {
   const { supabase, estado } = clienteComLiberacao(
@@ -1891,4 +2046,235 @@ Deno.test("e-mail de entrega: espaço duplo no nome do COMPRADOR não vira pesso
     },
   });
   assertEquals(html.includes("Recebe:"), false);
+});
+
+// --- Aviso de aceite: a visitante lê que a loja tem prazo para aceitar -------
+//
+// O banco cancela em 72 h o pedido de VISITANTE, fora do online, ainda
+// "pending" e sem pagamento marcado (`expirar_pedidos_vencidos`, migration
+// 20261681000000). Só quem está nesse caso lê o prazo; quem tem conta (esse
+// pedido não vence sozinho) e quem já passou da fila do aceite não. A frase é a
+// MESMA da tela "Pedido recebido!" (`src/lib/aviso-de-aceite-da-visitante.ts`).
+
+const FRASE_DO_ACEITE = "A loja tem até 3 dias para aceitar o pedido; sem aceite, ele é cancelado.";
+
+function htmlDoAceite(
+  pedido: Record<string, unknown> = {},
+  extra: { canal?: string; aguardandoPagamento?: boolean } = {},
+): string {
+  return htmlDoPedido({
+    pedido: {
+      id: UUID_PEDIDO,
+      user_id: null,
+      status: "pending",
+      payment_method: "cash",
+      payment_status: null,
+      ...pedido,
+    },
+    itens: [],
+    endereco: "",
+    nomeDaLoja: "Loja Teste",
+    aguardandoPagamento: extra.aguardandoPagamento ?? false,
+    canal: extra.canal ?? "online",
+  });
+}
+
+Deno.test("aceite: a frase do e-mail é a da tela e o '3 dias' é o prazo que o banco usa", () => {
+  assertEquals(AVISO_DE_ACEITE_DA_VISITANTE, FRASE_DO_ACEITE);
+  assertEquals(PRAZO_DO_VISITANTE_MS, 3 * 24 * 60 * 60 * 1000);
+});
+
+Deno.test("aceite: visitante, na entrega, pedido pendente sem pagamento marcado -> lê o prazo", () => {
+  assertStringIncludes(htmlDoAceite(), FRASE_DO_ACEITE);
+});
+
+Deno.test("aceite: o prazo vale também para a retirada da visitante", () => {
+  assertStringIncludes(
+    htmlDoAceite({ customer_data: { shipping_option_id: "store-pickup" } }),
+    FRASE_DO_ACEITE,
+  );
+});
+
+Deno.test("aceite: o pedido de quem TEM conta não vence sozinho -> não lê o prazo", () => {
+  assertEquals(htmlDoAceite({ user_id: "u-1" }).includes("aceitar o pedido"), false);
+});
+
+Deno.test("aceite: sem saber se é visitante (user_id ausente) não promete cancelamento", () => {
+  const html = htmlDoPedido({
+    pedido: { id: UUID_PEDIDO, status: "pending", payment_method: "cash", payment_status: null },
+    itens: [],
+    endereco: "",
+    nomeDaLoja: "Loja Teste",
+    aguardandoPagamento: false,
+  });
+  assertEquals(html.includes("aceitar o pedido"), false);
+});
+
+for (
+  const [nome, pedido, extra] of [
+    ["a loja já aceitou (status confirmado)", { status: "confirmed" }, {}],
+    ["a loja já marcou o pagamento", { payment_status: "recebido_na_entrega" }, {}],
+    ["pagamento online já pago", { payment_method: "online", payment_status: "pago" }, {}],
+    ["pagamento online, ainda sem estado de pagamento gravado (vence em 30 min, não em 3 dias)", { payment_method: "online" }, {}],
+    ["Pix aguardando pagamento", { payment_method: "online", payment_status: "aguardando" }, { aguardandoPagamento: true }],
+    ["o chamador marca 'aguardando pagamento' (mesmo sem método online)", {}, { aguardandoPagamento: true }],
+    ["compra no balcão", {}, { canal: "presencial" }],
+  ] as Array<[string, Record<string, unknown>, { canal?: string; aguardandoPagamento?: boolean }]>
+) {
+  Deno.test(`aceite: não aparece quando ${nome}`, () => {
+    assertEquals(htmlDoAceite(pedido, extra).includes("aceitar o pedido"), false);
+  });
+}
+
+Deno.test("aceite: o e-mail que sai de verdade (leitura do pedido pelo banco) leva a frase para a visitante", async () => {
+  const chamadasEnvio: Array<{ para: string; assunto: string; html: string }> = [];
+  const supabase = clienteFalso({
+    pedido: {
+      id: UUID_PEDIDO,
+      user_id: null,
+      status: "pending",
+      customer_data: { email: "cliente@exemplo.com" },
+      subtotal: 100,
+      total: 100,
+      payment_method: "cash",
+      payment_status: null,
+    },
+    itens: [{ product_name: "Blusa", quantity: 1, price: 100 }],
+    storeConfig: { store_name: "Loja Teste" },
+    reservou: true,
+  });
+  const desfecho = await enviarComprovantePedido({
+    supabase: supabase as never,
+    orderId: UUID_PEDIDO,
+    deps: {
+      resolverRemetente: async () => REMETENTE_DE_TESTE,
+      enviarEmail: async (args) => {
+        chamadasEnvio.push(args);
+      },
+    },
+  });
+  assertEquals(desfecho, { ok: true });
+  assertStringIncludes(chamadasEnvio[0].html, FRASE_DO_ACEITE);
+});
+
+// --- Lista de colunas lida do pedido: o contrato com o banco -----------------
+//
+// Caça de mutação de 02/12/2026: tirar `payment_status` ou `user_id` do `select`
+// de `enviarComprovantePedido` NÃO derrubava nenhum teste, porque o banco falso
+// devolvia a linha inteira. Estes testes usam o banco FIEL na projeção
+// (`projetarPedido`): só chega ao código o que o `select` pediu.
+
+const PEDIDO_ONLINE_PAGO = {
+  id: UUID_PEDIDO,
+  user_id: null,
+  status: "pending",
+  customer_data: { email: "cliente@exemplo.com" },
+  subtotal: 100,
+  total: 100,
+  payment_method: "online",
+  metodo_online: "pix",
+  payment_status: "pago",
+};
+
+async function enviarComBancoFiel(
+  pedido: Record<string, unknown>,
+  extra: Partial<Parameters<typeof clienteFalso>[0]> = {},
+) {
+  const colunasDoPedido: string[] = [];
+  const chamadasEnvio: Array<{ para: string; assunto: string; html: string }> = [];
+  const supabase = clienteFalso({
+    pedido,
+    itens: [{ product_name: "Blusa", quantity: 1, price: 100 }],
+    storeConfig: { store_name: "Loja Teste" },
+    reservou: true,
+    projetarPedido: true,
+    colunasDoPedido,
+    ...extra,
+  });
+  const desfecho = await enviarComprovantePedido({
+    supabase: supabase as never,
+    orderId: UUID_PEDIDO,
+    deps: {
+      resolverRemetente: async () => REMETENTE_DE_TESTE,
+      enviarEmail: async (args) => {
+        chamadasEnvio.push(args);
+      },
+    },
+  });
+  return { desfecho, chamadasEnvio, colunasDoPedido };
+}
+
+Deno.test("colunas do pedido: o select pede `payment_status` e `user_id` (a decisão do envio e o aviso de aceite dependem delas)", async () => {
+  const { colunasDoPedido } = await enviarComBancoFiel(PEDIDO_ONLINE_PAGO);
+  const primeira = colunasDoPedido[0].split(",").map((coluna) => coluna.trim());
+  assertEquals(primeira.includes("payment_status"), true);
+  assertEquals(primeira.includes("user_id"), true);
+});
+
+Deno.test("pedido online PAGO lido com a projeção do banco -> o comprovante sai (sem `payment_status` na lista, todo Pix pago ficaria 'não confirmado')", async () => {
+  const { desfecho, chamadasEnvio } = await enviarComBancoFiel(PEDIDO_ONLINE_PAGO);
+  assertEquals(desfecho, { ok: true });
+  assertEquals(chamadasEnvio.length, 1);
+});
+
+Deno.test("CONTROLE do banco fiel: pedido online AINDA aguardando, lido pela mesma projeção -> pagamento_nao_confirmado e nada é enviado", async () => {
+  const { desfecho, chamadasEnvio } = await enviarComBancoFiel({
+    ...PEDIDO_ONLINE_PAGO,
+    payment_status: "aguardando",
+  });
+  assertEquals(desfecho, { ok: false, motivo: "pagamento_nao_confirmado" });
+  assertEquals(chamadasEnvio.length, 0);
+});
+
+Deno.test("o banco fiel de fato esconde o que o select não pediu (prova de que a projeção do teste não é decorativa)", async () => {
+  const supabase = clienteFalso({
+    pedido: PEDIDO_ONLINE_PAGO,
+    projetarPedido: true,
+  });
+  const { data } = await supabase.from("marketplace_orders")
+    .select("id, user_id")
+    .eq("id", UUID_PEDIDO)
+    .maybeSingle();
+  assertEquals(data, { id: UUID_PEDIDO, user_id: null });
+});
+
+Deno.test("aceite: visitante, lida pela projeção do banco -> o e-mail leva a frase (sem `user_id` na lista ela sumiria de todas)", async () => {
+  const { desfecho, chamadasEnvio } = await enviarComBancoFiel({
+    id: UUID_PEDIDO,
+    user_id: null,
+    status: "pending",
+    customer_data: { email: "cliente@exemplo.com" },
+    subtotal: 100,
+    total: 100,
+    payment_method: "cash",
+    payment_status: null,
+  });
+  assertEquals(desfecho, { ok: true });
+  assertStringIncludes(chamadasEnvio[0].html, FRASE_DO_ACEITE);
+});
+
+Deno.test("conta: pedido de quem tem conta e sem e-mail no pedido -> a busca do e-mail da conta roda (sem `user_id` na lista ela nunca rodaria) e o aviso de aceite NÃO aparece", async () => {
+  const idsConsultados: string[] = [];
+  const { desfecho, chamadasEnvio } = await enviarComBancoFiel(
+    {
+      id: UUID_PEDIDO,
+      user_id: "conta-1",
+      status: "pending",
+      customer_data: {},
+      subtotal: 100,
+      total: 100,
+      payment_method: "cash",
+      payment_status: null,
+    },
+    {
+      getUserById: async (id: string) => {
+        idsConsultados.push(id);
+        return { data: { user: { email: "da-conta@exemplo.com" } }, error: null };
+      },
+    },
+  );
+  assertEquals(desfecho, { ok: true });
+  assertEquals(idsConsultados, ["conta-1"]);
+  assertEquals(chamadasEnvio[0].para, "da-conta@exemplo.com");
+  assertEquals(chamadasEnvio[0].html.includes("aceitar o pedido"), false);
 });

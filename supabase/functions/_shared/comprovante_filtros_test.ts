@@ -104,7 +104,9 @@ Deno.test("dois pedidos: comprovante de A usa somente o e-mail, total e assunto 
   assertEquals(enviados[0].assunto, "Pedido #AAAAAA · Loja Fictícia");
   assertStringIncludes(enviados[0].html, "123,45");
   assertEquals(enviados[0].html.includes("987,65"), false);
+  // A leitura inicial e a releitura antes do envio usam o mesmo pedido.
   assertEquals(filtros.filter((f) => f.tabela === "marketplace_orders"), [
+    { tabela: "marketplace_orders", coluna: "id", valor: PEDIDO_A },
     { tabela: "marketplace_orders", coluna: "id", valor: PEDIDO_A },
   ]);
 });

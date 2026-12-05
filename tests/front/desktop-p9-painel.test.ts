@@ -21,6 +21,10 @@ describe("P9 — painel no computador", () => {
   // `CampoDeEscolha`, com o desenho dentro do componente. A foto dos Banners
   // perdeu as classes dos `<select>` e dos `<Label>` que iam junto, e o filtro
   // de Situação ficou só com o `mt-3` (o `lg:max-w-sm` some do celular).
+  // LOTE-768 (29/11/2026): nas fotos de Cores e Banners, os botoes de contorno
+  // ganharam `border-solid` (o reset de src/index.css apagava a borda) e, nos
+  // Banners, as amostras de cor trocaram o `ring-1 ring-inset` pela borda forte:
+  // uma linha de contorno so. Nenhuma outra classe mudou.
   it.each(arquivos)("%s preserva todas as classes do celular", (caminho) => {
     const fonte = ts.createSourceFile(
       caminho,
@@ -68,9 +72,11 @@ describe("P9 — painel no computador", () => {
     expect(
       fonte.match(/h-12 w-full rounded-2xl bg-foreground[^"\n]*xl:col-span-2/g),
     ).toHaveLength(3);
+    // LOTE-768: os dois botoes de contorno ganharam `border-solid` (o reset
+    // `button { border: none }` de src/index.css apagava a borda).
     expect(
       fonte.match(
-        /\$\{ACAO\} w-full border-admin-border-strong bg-admin-bg text-zinc-50 xl:col-span-2/g,
+        /\$\{ACAO\} w-full border-solid border-admin-border-strong bg-admin-bg text-zinc-50 xl:col-span-2/g,
       ),
     ).toHaveLength(2);
     expect(
@@ -89,8 +95,10 @@ describe("P9 — painel no computador", () => {
     expect(fonte).toMatch(
       /<p className="[^"]*2xl:col-span-2">\s*Nenhum banner com este filtro/,
     );
+    // LOTE-768: `border-solid` no botao de contorno (o reset de src/index.css
+    // apagava a borda); a largura em 2xl nao mudou.
     expect(fonte).toMatch(
-      /className="min-h-11 w-full border-admin-border bg-admin-surface text-white 2xl:col-span-2"[\s\S]*?Adicionar Primeiro Banner/,
+      /className="min-h-11 w-full border-solid border-admin-border bg-admin-surface text-white 2xl:col-span-2"[\s\S]*?Adicionar Primeiro Banner/,
     );
   });
 

@@ -77,6 +77,9 @@ const {
   lerDatabaseUrlEfemera,
   anexarAoSummary,
 } = require("./efemero.cjs");
+const {
+  desfazerVencimentoDaVisitanteNaTransacao,
+} = require("./visitante-sem-confirmacao-posterior.cjs");
 
 const CAMINHO_MIGRATION_80 = path.join(
   __dirname,
@@ -689,6 +692,15 @@ async function criarPedidoComEstoque(
   [pedidoId, produtoId],
   { metodo, vaga, vencidoHaMinutos },
 ) {
+  // Conta propria por cenario de expiracao: a 20261704000000 limita 3 pedidos pelo
+  // app sem pagar em 24 h por conta; isolar a conta evita acumulo entre (e)/(x)/(x2).
+  const clienteId = pedidoId.replace(/^4ccccccc/, "41111111");
+  await cliente.query(
+    `INSERT INTO auth.users (id, email, raw_app_meta_data)
+     VALUES ($1, $2, '{}'::jsonb)
+     ON CONFLICT (id) DO NOTHING`,
+    [clienteId, `cliente-${pedidoId.slice(-4)}@cartao.teste`],
+  );
   await cliente.query(
     `INSERT INTO public.produtos (id, nome, custo, preco_venda, estoque, ativo, frete_gratis)
      VALUES ($1, 'Produto Expiracao', 10.00, 25.00, $2, true, false)`,
@@ -700,7 +712,7 @@ async function criarPedidoComEstoque(
         payment_method, payment_status, expires_at, metodo_online, gateway_payment_id)
      VALUES ($1, $2, 'Cliente Expiracao', '{}'::jsonb, 75, 75, 'pending', 'online',
              'online', 'aguardando', now() - make_interval(mins => $5::int), $3, $4)`,
-    [pedidoId, U_CLIENTE, metodo, vaga, vencidoHaMinutos],
+    [pedidoId, clienteId, metodo, vaga, vencidoHaMinutos],
   );
   await cliente.query(
     `INSERT INTO public.marketplace_order_items (order_id, product_id, product_name, quantity, price)
@@ -882,11 +894,11 @@ PROVAS.push({
 
     await cliente.query("BEGIN");
     try {
-      // 0. A 20261393000000 (a folga de 10 min do PIX com cobrança na vaga) sucede
-      // esta migration: o preflight da 186 só aceita o corpo da 901 ou o dela. A
-      // sucessora sai antes, DENTRO desta transação (desfeita no fim).
+      // 0. O preflight da 186 só aceita o corpo da 901 ou o dela. Desfazemos
+      // as sucessoras em ordem inversa (1681, depois 393), dentro da transação.
+      await desfazerVencimentoDaVisitanteNaTransacao(cliente);
       await cliente.query(CAMINHO_ROLLBACK_393_SQL);
-      // 1. Sem a sucessora, o corpo vivo é o desta migration: reaplicar o ARQUIVO
+      // 1. Sem as sucessoras, o corpo vivo é o desta migration: reaplicar o ARQUIVO
       // inteiro passa pelo preflight (o hash embutido é o md5 real do prosrc).
       const antes = await prosrc();
       await cliente.query(sql86);

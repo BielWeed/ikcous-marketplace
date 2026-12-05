@@ -11,6 +11,7 @@
 //  - várias transportadoras: um pedaço sem "<id>: " continua o anterior, o nome
 //    só é omitido quando o texto JÁ COMEÇA com ele, e corpo vazio não ganha "()".
 // Fixtures inventadas.
+import { GRUPOS_DE_AJUSTES } from "@/components/admin/settings/grupos-de-ajustes";
 import {
   motivoDaCotacao,
   nomeDoProvedorNoHistorico,
@@ -28,17 +29,35 @@ const GENERICA = "Não foi possível concluir a cotação.";
 const NAO_RESPONDEU = "A transportadora não respondeu direito";
 const TENTE = "Tente de novo mais tarde.";
 
+it("o histórico aponta para o grupo real de frete, inclusive em registros antigos", () => {
+  const grupo = GRUPOS_DE_AJUSTES.find(({ chave }) => chave === "entrega")!;
+  const caminho = `Ajustes → ${grupo.titulo} → Fora da sua região → Transportadoras`;
+  for (const motivo of [
+    "Token da SuperFrete ausente",
+    "Nenhuma transportadora ligada para entregas fora da cidade. Ligue ao menos uma em Ajustes > Transportadoras.",
+    "As transportadoras ligadas estão sem chave de acesso. Salve a chave em Ajustes > Transportadoras.",
+    "Falta o e-mail de contato técnico da SuperFrete — preencha em Ajustes > Transportadoras.",
+  ]) {
+    expect(motivoDaCotacao(motivo)).toContain(caminho);
+  }
+  expect(
+    motivoDaCotacao(
+      "Falta o e-mail de contato técnico da SuperFrete — preencha em Ajustes > Transportadoras.",
+    ),
+  ).toContain("“E-mail de contato”");
+});
+
 describe("frases acionáveis da edge passam sem alteração", () => {
   it.each([
     "Não foi possível ler os produtos do carrinho; a cotação de fora da cidade não foi feita.",
     "Não foi possível ler as credenciais das transportadoras agora. A cotação de fora da cidade não foi feita.",
     "Não foi possível ler a revisão da configuração do frete; a cotação de fora da cidade não foi feita.",
-    "As transportadoras ligadas estão sem chave de acesso. Salve a chave em Ajustes > Transportadoras.",
-    "Falta o e-mail de contato técnico da SuperFrete — preencha em Ajustes > Transportadoras.",
+    "As transportadoras ligadas estão sem chave de acesso. Salve a chave em Ajustes → Entrega e frete → Fora da sua região → Transportadoras.",
+    "Falta o e-mail da SuperFrete — preencha o campo “E-mail de contato” em Ajustes → Entrega e frete → Fora da sua região → Transportadoras.",
     "Melhor Envio não consultado: nenhum serviço válido na seleção salva.",
     "SuperFrete não consultada: nenhum serviço habilitado (sedex, pac ou jadlog) corresponde a um serviço da SuperFrete.",
     "Frenet não consultada: nenhum serviço válido na seleção salva.",
-    "Nenhuma transportadora ligada para entregas fora da cidade. Ligue ao menos uma em Ajustes > Transportadoras.",
+    "Nenhuma transportadora ligada para entregas fora da cidade. Ligue ao menos uma em Ajustes → Entrega e frete → Fora da sua região → Transportadoras.",
     "Loja sem transportadora conectada para entregas fora da cidade. Conecte Melhor Envio, Frenet ou SuperFrete.",
     "o corpo da resposta não pôde ser lido (tempo esgotado ou conexão caiu).",
     "Frenet: a transportadora recusou a chave de acesso",
@@ -64,7 +83,7 @@ describe("frases acionáveis da edge passam sem alteração", () => {
 
   it("'Token ... ausente' só vale com o texto inteiro, sem sobra antes nem depois", () => {
     expect(motivoDaCotacao("Token da Frenet ausente")).toBe(
-      "Falta a chave de acesso. Salve a chave em Ajustes > Transportadoras.",
+      "Falta a chave de acesso. Salve a chave em Ajustes → Entrega e frete → Fora da sua região → Transportadoras.",
     );
     expect(motivoDaCotacao("Token do Melhor Envio ausente e expirado")).toBe(
       `${GENERICA} (Token do Melhor Envio ausente e expirado)`,

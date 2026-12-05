@@ -268,7 +268,10 @@ describe("Minha loja › Dados da empresa", () => {
       expect(updateConfig).toHaveBeenCalledTimes(1);
       expect(updateConfig).toHaveBeenCalledWith(
         { storeLegalName: "Loja nova Ltda" },
-        { silentSuccess: true },
+        expect.objectContaining({
+          silentSuccess: true,
+          isCurrent: expect.any(Function),
+        }),
       );
       expect(email().value).toBe(emailLegado);
     },

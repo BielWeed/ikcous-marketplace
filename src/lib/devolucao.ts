@@ -11,7 +11,11 @@
  * Os rótulos moram em `Map` (e não em objeto indexado por chave dinâmica)
  * pela mesma razão do resto do painel: `security/detect-object-injection`.
  */
-import { dataNoFusoDaLoja, formatarDataHoraBrasilia } from "@/lib/data-da-loja";
+import {
+  FUSO_DA_LOJA,
+  dataNoFusoDaLoja,
+  formatarDataHoraBrasilia,
+} from "@/lib/data-da-loja";
 import { nomeTemConteudoVisivel } from "@/lib/nome-visivel";
 import { formatCurrency, reaisComVirgula } from "@/lib/utils";
 import type {
@@ -347,12 +351,20 @@ export function formatarDataHora(iso: string | null | undefined): string {
   });
 }
 
-/** Dias corridos de `hoje` (data local) até `dia` (`YYYY-MM-DD`). */
+/**
+ * Dias corridos de `hoje` até `dia` (`YYYY-MM-DD`), com `hoje` lido no
+ * calendário da loja: às 22h de 30/11 em Brasília um aparelho em UTC já está
+ * em 01/12 e dizia "venceu ontem" para o prazo que vence hoje.
+ */
 export function diasAte(dia: string, hoje: Date): number | null {
   const m = RE_DIA.exec(dia);
-  if (!m) return null;
+  if (!m || Number.isNaN(hoje.getTime())) return null;
+  const h = RE_DIA.exec(
+    hoje.toLocaleDateString("sv-SE", { timeZone: FUSO_DA_LOJA }),
+  );
+  if (!h) return null;
   const alvo = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
-  const base = Date.UTC(hoje.getFullYear(), hoje.getMonth(), hoje.getDate());
+  const base = Date.UTC(Number(h[1]), Number(h[2]) - 1, Number(h[3]));
   return Math.round((alvo - base) / 86_400_000);
 }
 
@@ -435,10 +447,13 @@ export function tipoPrevisto(
 
 /**
  * O aviso das categorias "sem troca", ANTES do envio. O banco
- * (`solicitar_devolucao`, corpo da 20261405400000) só confere
- * `categorias_sem_troca` quando o pedido é TROCA de política (fora da
- * desistência e sem defeito) e então recusa o envio inteiro se algum item é de
- * uma delas. Na desistência e no defeito a categoria não conta: sem aviso.
+ * (`solicitar_devolucao`) só confere `categorias_sem_troca` quando o pedido é
+ * TROCA de política (fora da desistência e sem defeito). Desde a
+ * 20261684000000 ele recusa um item só se o produto estava numa categoria sem
+ * troca na data da COMPRA (pela lista daquela data) E está numa hoje
+ * (`devolucao__produto_sem_troca`). A tela só tem a lista e a categoria de
+ * hoje, então o aviso diz "pode ser recusado": quem decide é o banco, item a
+ * item. Na desistência e no defeito a categoria não conta: sem aviso.
  */
 export function avisoDasCategoriasSemTroca(
   tipo: TipoDevolucao | null,
@@ -450,10 +465,10 @@ export function avisoDasCategoriasSemTroca(
     .filter((c) => c.length > 0);
   if (categorias.length === 0) return null;
   if (categorias.length === 1) {
-    return `A loja não troca por tamanho ou gosto produtos da categoria ${categorias[0]}. Se algum item escolhido for dela, o pedido será recusado.`;
+    return `A loja não troca por tamanho ou gosto produtos da categoria ${categorias[0]}. Se algum item escolhido for dela, o pedido pode ser recusado.`;
   }
   const lista = `${categorias.slice(0, -1).join(", ")} e ${categorias[categorias.length - 1]}`;
-  return `A loja não troca por tamanho ou gosto produtos das categorias ${lista}. Se algum item escolhido for de uma delas, o pedido será recusado.`;
+  return `A loja não troca por tamanho ou gosto produtos das categorias ${lista}. Se algum item escolhido for de uma delas, o pedido pode ser recusado.`;
 }
 
 /**
@@ -1039,8 +1054,8 @@ export function instrucaoParaOCliente(
           // o botão "Etiqueta" não existe (DevolucaoDoPedidoCard.tsx) — a
           // frase não pode prometê-lo enquanto isso.
           return d.etiqueta_url
-            ? `Imprima a declaração de conteúdo (botão Etiqueta) e leve o pacote a uma agência dos Correios${prazoSemData}, informando o código de postagem abaixo${validade} — ele também é o rastreio da devolução. Depois de postar, toque em “Já postei”.`
-            : `A loja está preparando a declaração de conteúdo (DC-e), obrigatória para postar. Ela aparece aqui como um botão “Etiqueta” assim que ficar pronta. O código de postagem está abaixo${validade}. Se você já postou o pacote, toque em “Já postei”.`;
+            ? `Imprima a declaração de conteúdo (botão Etiqueta) e leve o pacote a uma agência dos Correios${prazoSemData}, informando o código de postagem abaixo${validade} — ele também é o rastreio da devolução. Depois de postar, toque em “Já postei o pacote”.`
+            : `A loja está preparando a declaração de conteúdo (DC-e), obrigatória para postar. Ela aparece aqui como um botão “Etiqueta” assim que ficar pronta. O código de postagem está abaixo${validade}. Se você já postou o pacote, toque em “Já postei o pacote”.`;
         }
         default: {
           // Envio próprio: quem posta de outra cidade precisa saber PARA ONDE.
@@ -1647,6 +1662,11 @@ const MSG_SESSAO_VENCEU =
   "Sua sessão venceu. Entre de novo na conta e confira se a devolução já aparece na tela antes de tentar outra vez.";
 const MSG_TEMPO_ESGOTADO =
   "O servidor demorou para responder. Confira se a devolução já aparece na tela antes de tentar de novo; se aparecer, não envie outra vez.";
+// PGRST202: o PostgREST não achou a função no schema; 42883: o Postgres não a
+// achou. Nos dois a função não rodou, então nenhuma gravação aconteceu.
+const CODIGOS_DE_FUNCAO_AUSENTE = new Set(["PGRST202", "42883"]);
+const MSG_FUNCAO_AUSENTE =
+  "A devolução ainda não está ativada nesta loja (atualização em andamento). Nada foi registrado. Tente de novo em alguns minutos.";
 
 /**
  * A RPC já fala pt-BR com o leigo (as mensagens moram na migration) — a tela
@@ -1671,6 +1691,11 @@ export function mensagemDoErro(erro: unknown, generica: string): string {
     ehObjeto(erro) && typeof campo(erro, "code") === "string"
       ? String(campo(erro, "code"))
       : "";
+  // A função do banco não existe (site novo numa loja cujo banco ficou para
+  // trás). O servidor nem executou nada, então a frase pode dizer que nada foi
+  // registrado. SEM recuo: não se chama função antiga no lugar (reabriria o
+  // pagamento em dobro que a migration 20261674 fechou).
+  if (CODIGOS_DE_FUNCAO_AUSENTE.has(code)) return MSG_FUNCAO_AUSENTE;
   if (code === "22023") {
     const conclusao = msg.match(RE_STATUS_DO_PEDIDO_NA_CONCLUSAO);
     if (conclusao) {

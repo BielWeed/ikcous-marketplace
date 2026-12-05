@@ -139,6 +139,10 @@ afterEach(async () => {
 
 const chamadasDe = (tabela: string, metodo: string) =>
   h.chamadas.filter((c) => c[0] === tabela && c[1] === metodo);
+// O autor vem de `public_profiles(nome_publico)`; `full_name` é o nome do
+// perfil privado e não volta ao select (trem-255).
+const camposDoSelectDe = (tabela: string) =>
+  chamadasDe(tabela, "select").map((c) => String(c[2]).replace(/\s+/g, " "));
 
 describe("useReviews (real): voto Útil", () => {
   async function abrirProduto() {
@@ -288,6 +292,9 @@ describe("useReviews (real): leitura de reserva do painel (sem ser admin)", () =
     ]);
     expect(chamadasDe("reviews", "or")).toEqual([]);
     expect(chamadasDe("reviews", "eq")).toEqual([]);
+    const [campos] = camposDoSelectDe("reviews");
+    expect(campos).toContain("user:public_profiles(nome_publico)");
+    expect(campos).not.toContain("full_name");
     expect(h.rpc).toHaveBeenCalledWith("get_reviews_metrics", {
       p_search: null,
       p_rating: null,
@@ -334,7 +341,7 @@ describe("useReviews (real): leitura de reserva do painel (sem ser admin)", () =
     });
   });
 
-  it("busca: tira os caracteres que quebram o .or(), limita a 25 achados e junta comentário, cliente e produto", async () => {
+  it("busca sem admin: saneia o .or(), limita a 25 achados e junta comentário, nome público e produto", async () => {
     h.respostas.set("public_profiles", {
       data: [{ id: "perfil-1" }, { id: "perfil-2" }],
       error: null,
@@ -343,15 +350,33 @@ describe("useReviews (real): leitura de reserva do painel (sem ser admin)", () =
       data: [{ id: "prod-7" }],
       error: null,
     });
-    h.respostas.set("reviews", { data: [], error: null, count: 0 });
+    h.respostas.set("reviews", {
+      data: [
+        linha({ user_id: "perfil-1", user: { nome_publico: "Bolsax R." } }),
+      ],
+      error: null,
+      count: 1,
+    });
 
+    let retorno: Awaited<
+      ReturnType<ReturnType<typeof useReviews>["getAllReviews"]>
+    >;
     await act(async () => {
-      await hook().getAllReviews(0, 20, { search: "bol(sa),.:[x]\\" });
+      retorno = await hook().getAllReviews(0, 20, {
+        search: "bol(sa),.:[x]\\",
+      });
     });
 
     expect(chamadasDe("public_profiles", "ilike")).toEqual([
-      ["public_profiles", "ilike", "full_name", "%bolsax%"],
+      ["public_profiles", "ilike", "nome_publico", "%bolsax%"],
     ]);
+    const [campos] = camposDoSelectDe("reviews");
+    expect(campos).toContain("user:public_profiles(nome_publico)");
+    expect(campos).not.toContain("full_name");
+    expect(retorno?.reviews[0]).toMatchObject({
+      userId: "perfil-1",
+      customerName: "Bolsax R.",
+    });
     expect(chamadasDe("vw_produtos_admin", "ilike")).toEqual([
       ["vw_produtos_admin", "ilike", "nome", "%bolsax%"],
     ]);

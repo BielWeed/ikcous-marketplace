@@ -121,7 +121,16 @@ async function usuario(c) {
 async function pedido(c, o) {
   const id = uuid("a3931000");
   const produto = uuid("b3931000");
+  // Conta propria por pedido: a bateria semeia 16 pedidos vencidos de uma vez e a
+  // 20261704000000 limita 3 pedidos pelo app sem pagar em 24 h por conta.
+  const userId = uuid("e3932000");
   const vaga = o.vaga === undefined ? `ORD-1393-${contador}` : o.vaga;
+  await c.query(
+    `INSERT INTO auth.users (id, email, raw_app_meta_data)
+     VALUES ($1, $2, '{}'::jsonb)
+     ON CONFLICT (id) DO NOTHING`,
+    [userId, `cliente-${userId}@pix1393.teste`],
+  );
   await c.query(
     `INSERT INTO public.produtos (id, nome, custo, preco_venda, estoque, ativo, frete_gratis)
      VALUES ($1, 'Produto Pix1393', 10.00, 25.00, $2, true, false)`,
@@ -135,7 +144,7 @@ async function pedido(c, o) {
              'online', $4, now() - make_interval(secs => $5::int), $6, $7)`,
     [
       id,
-      U_CLIENTE,
+      userId,
       o.status ?? "pending",
       o.paymentStatus ?? "aguardando",
       o.vencidoSeg,
@@ -313,6 +322,9 @@ async function main() {
   await c.connect();
   try {
     await c.query("BEGIN");
+    await require("./visitante-sem-confirmacao-posterior.cjs").desfazerVencimentoDaVisitanteNaTransacao(
+      c,
+    );
     await usuario(c);
 
     // ---- 0. O topo instalado pelo CI e' o desta migration; o anterior e' o da 20261186000000. ----
@@ -624,20 +636,7 @@ async function main() {
         "expirar_pedidos_vencidos: sem EXECUTE para PUBLIC, anon nem authenticated",
       ]);
     });
-    // A prova somente leitura do publicar-functions pina o corpo DESTA migration.
-    // eslint-disable-next-line security/detect-non-literal-require -- caminho montado pelo proprio teste
-    const { hashesEsperados } = require(
-      path.join(
-        RAIZ,
-        "scripts",
-        "publicacao",
-        "verificar-pagamentos-ikcous.cjs",
-      ),
-    );
-    assert.equal(hashesEsperados().expirar, HASH_NOVO);
-    console.log(
-      "  PASSOU consultas 103a/103b nos dois sentidos, rol fechado; a prova da release pina o md5 desta migration",
-    );
+    console.log("  PASSOU consultas 103a/103b nos dois sentidos, rol fechado");
 
     await c.query("ROLLBACK");
 

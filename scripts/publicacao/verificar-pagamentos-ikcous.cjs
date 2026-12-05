@@ -93,13 +93,14 @@ function hashesEsperados() {
     ),
     "utf8",
   );
-  // O corpo vigente de expirar_pedidos_vencidos e o da 20261393000000 (o PIX pago no ultimo minuto nao perde o pedido: a folga de
-  // 10 minutos do PIX com cobranca na vaga); antes dela era o da 20261186000000. O banco tem de receber a migration ANTES desta prova.
+  // A 20261703000000 acrescenta o vencimento em 7 dias do pedido de conta sem
+  // aceite (apos a data de corte) sem mexer na folga do PIX nem nas 72 h da
+  // visitante. O banco recebe este corpo ANTES da prova da release.
   // eslint-disable-next-line security/detect-non-literal-fs-filename -- Caminho fixo do repositorio, sem input externo.
   const migrationExpirar = fs.readFileSync(
     path.join(
       ROOT,
-      "supabase/migrations/20261393000000_o_pix_pago_no_ultimo_minuto_nao_perde_o_pedido.sql",
+      "supabase/migrations/20261703000000_o_pedido_de_conta_sem_aceite_vence_em_7_dias.sql",
     ),
     "utf8",
   );

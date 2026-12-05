@@ -46,22 +46,39 @@ permissions:
   contents: read
 
 concurrency:
-  group: e2e-jornadas-${{ github.ref }}
-  cancel-in-progress: true
+  # 01/12/2026 (repo privado, minuto conta): push novo num PR comum cancela a rodada velha
+  # do MESMO PR (grupo por PR). Push na base e PR de release (claude/release-* ou
+  # claude/rel-*) ganham um grupo POR COMMIT: nunca cancelados nem enfileirados, cada SHA
+  # fica com a sua prova. `claude/rel` sozinho pegaria claude/relatorio-* (PR comum).
+  group: e2e-jornadas-${{ github.ref }}-${{ github.event_name == 'pull_request' && !(startsWith(github.head_ref, 'claude/release-') || startsWith(github.head_ref, 'claude/rel-')) && 'pr' || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && !(startsWith(github.head_ref, 'claude/release-') || startsWith(github.head_ref, 'claude/rel-')) }}
 
 env:
   # Mesma versão do gate (ci.yml) — se divergir, um passa e o outro mente.
   NODE_VERSION: "24"
+  # NODE_OPTIONS NAO mora aqui (de proposito): so' no passo do build, abaixo.
   # Mesma versão cravada pela expansão-ci no package.json (quando o PR deles
   # mergear, `npm ci` passa a instalar a mesma). Cravada AQUI de propósito:
   # este job não depende da ordem de merge dos dois PRs.
   PLAYWRIGHT_VERSION: "1.63.0"
 
+# Interruptor de runner (01/12/2026): `runs-on` le a variavel de repositorio CI_RUNNER e cai em
+# `ubuntu-latest` se ela nao existir. Explicacao completa em ci.yml; teste em
+# tests/ci_interruptor_de_runner_test.ts. Este workflow nao usa segredo.
 jobs:
   jornadas:
     name: Jornadas do cliente no navegador (informacional)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    # 01/12/2026 (repo privado, minuto conta): em PR, só no de trem (claude/trem-*) e no de release
+    # (claude/release-* ou claude/rel-*; `claude/rel` sozinho pegaria claude/relatorio-*).
+    # Medido: 78 de 100 PRs juntados tocam src/ (o filtro de caminho acima já
+    # deixava passar quase tudo) e cada rodada custa ~7-8 min cobrados. Lote comum continua coberto:
+    # o push na base (após o merge) roda este job, e o trem/release roda antes de publicar. Job
+    # pulado custa 0 min e aparece como "skipped". Para provar num lote que mexe nas jornadas:
+    # `gh workflow run e2e-jornadas.yml --ref <branch>` (workflow_dispatch passa por este if).
+    if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'claude/trem-') || startsWith(github.head_ref, 'claude/release-') || startsWith(github.head_ref, 'claude/rel-')
     continue-on-error: true
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -102,6 +119,10 @@ jobs:
           NODE_ENV: production
           IKCOUS_IDENTITY_MODE: fixture
           IKCOUS_CODE_SHA: ${{ github.sha }}
+          # 01/12/2026: o `tsc -b` do build estoura o heap padrao do Node no runner privado (2 CPU /
+          # 8 GB, heap padrao ~2 GB; exit 134). Teto de 4 GB SO neste passo — mesma causa e mesmo
+          # numero do job Build do ci.yml. Fora dele (Playwright e seus workers) fica o padrao.
+          NODE_OPTIONS: "--max-old-space-size=4096"
       # A ficha da loja fixture entra PELO TESTE (page.route em
       # tests/e2e/kit-jornadas.ts) — o caminho de ativação planejado pelo
       # smoke da expansão-ci. Nada de rede externa: o banco e a marca são

@@ -18,6 +18,7 @@
 // fato da venda: mora em estado local, não vai ao rascunho nem ao servidor.
 
 import { LocalBufferedInput } from "@/components/admin/LocalBufferedInput";
+import { RascunhosBufferizados } from "@/components/admin/rascunhos-bufferizados";
 import { AcaoDaBarra } from "@/components/layouts/AcaoDaBarra";
 import { Button } from "@/components/ui/button";
 import { useConfirmarAcao } from "@/hooks/useConfirmarAcao";
@@ -31,7 +32,6 @@ import {
   vendaPodeSerRegistrada,
 } from "@/hooks/useVendaPresencial";
 import {
-  type FalhaDaVendaTraduzida,
   MENSAGEM_DE_REDE_DA_VENDA,
   ORIENTACAO_PARA_CONFERIR_VENDA_NO_BALCAO,
   efeitoDaFalhaNaDuvida,
@@ -55,7 +55,13 @@ import {
   Wallet,
   WifiOff,
 } from "lucide-react";
-import { type ReactElement, useEffect, useRef, useState } from "react";
+import {
+  type ReactElement,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { AvisoDeCaixaFechado } from "./AvisoDeCaixaFechado";
 import "./pdv.css";
 
@@ -118,27 +124,33 @@ export function FechamentoDaVenda({
   // `isOffline`, nunca "isOnline", para não ler o `if` ao contrário.
   const isOffline = useOnlineStatus();
 
-  const [descontoStr, setDescontoStr] = useState(
-    estado.desconto > 0 ? estado.desconto.toFixed(2) : "",
-  );
+  const descontoInicial = estado.desconto > 0 ? estado.desconto.toFixed(2) : "";
+  const [descontoStr, setDescontoStr] = useState(descontoInicial);
   const [motivoStr, setMotivoStr] = useState(estado.motivoDoDesconto);
+  // Refs sincronizadas com os últimos valores entregues por `onFlush`: quando
+  // desconto e motivo entregam no mesmo ciclo (antes do próximo render), um
+  // flush nunca lê o valor velho da closure e sobrescreve o outro campo.
+  const descontoStrRef = useRef(descontoInicial);
+  const motivoStrRef = useRef(estado.motivoDoDesconto);
 
-  // A ÚLTIMA falha traduzida (mensagem + `podeTentarDeNovo`) — achado "ANTES
-  // DE CRESCER" da revisão: `podeTentarDeNovo` era calculado por
-  // `mensagemDaFalhaDaVenda` e nunca lido em lugar nenhum. Fica em estado
-  // LOCAL (não no reducer) porque é decisão de TELA sobre o que oferecer a
-  // seguir, não fato da venda — `estado.erro` (o reducer) continua sendo só
-  // a frase a mostrar.
-  const [ultimaFalha, setUltimaFalha] = useState<FalhaDaVendaTraduzida | null>(
-    null,
-  );
-  // Qualquer mudança de verdade no cupom (forma de pagamento, desconto,
-  // motivo) invalida a última falha: é o balconista tentando de outro jeito,
-  // não martelando o mesmo clique — por isso o botão volta a ficar
-  // disponível sem precisar sair da tela e voltar.
-  useEffect(() => {
-    setUltimaFalha(null);
-  }, [estado.pagamento, estado.desconto, estado.motivoDoDesconto]);
+  // Rascunhos bufferizados dos campos de desconto/motivo: mesmo com `delay={0}`
+  // o `LocalBufferedInput` agenda `setTimeout(..., 0)` — travar o botão e a
+  // guarda síncrona enquanto houver campo pendente impede enviar a venda com o
+  // valor anterior antes de o desconto entrar no estado (ex.: iOS sem `blur`).
+  const camposPendentesRef = useRef(new Set<string>());
+  const [temRascunhoPendente, setTemRascunhoPendente] = useState(false);
+  const informarRascunho = useCallback((campo: string, pendente: boolean) => {
+    const campos = camposPendentesRef.current;
+    const havia = campos.size > 0;
+    if (pendente) campos.add(campo);
+    else campos.delete(campo);
+    const agora = campos.size > 0;
+    if (havia !== agora) setTemRascunhoPendente(agora);
+  }, []);
+
+  // A última falha do envio mora no estado da máquina (`estado.falhaDoEnvio`)
+  // para sobreviver a "Voltar à venda" e voltar ao fechamento (T38-01).
+  const falhaDoEnvio = estado.falhaDoEnvio;
 
   const subtotal = subtotalDaVenda(estado.itens);
   const total = totalDaVenda(estado);
@@ -173,7 +185,7 @@ export function FechamentoDaVenda({
   // queimada; 42501: sem permissão), reenviar o MESMO clique só repete a
   // mesma recusa — o botão fica desabilitado e a saída passa a ser
   // "Começar uma venda nova" (chave nova) ou entrar de novo na conta.
-  const podeTentarDeNovo = ultimaFalha?.podeTentarDeNovo ?? true;
+  const podeTentarDeNovo = falhaDoEnvio?.podeTentarDeNovo ?? true;
   const faltaConferir = pedeConferencia && !conferiu;
 
   // TROCO NA TELA (decisão do sócio, 12/11/2026): com Dinheiro, a lojista pode
@@ -221,7 +233,8 @@ export function FechamentoDaVenda({
     estado.enviando ||
     isOffline ||
     !podeTentarDeNovo ||
-    faltaConferir;
+    faltaConferir ||
+    temRascunhoPendente;
 
   function atualizarDesconto(descontoTexto: string, motivo: string): void {
     const valor = descontoTexto.trim() === "" ? 0 : Number(descontoTexto);
@@ -247,10 +260,23 @@ export function FechamentoDaVenda({
     if (confirmado) limparCupom();
   }
 
+  // Trava síncrona contra duplo toque no mesmo tick (antes de o React
+  // re-renderizar `estado.enviando = true` e desabilitar o botão). Só liga
+  // depois de `if (desabilitado)` para nenhum early return de validação deixar
+  // a ref presa.
+  const registrandoRef = useRef(false);
+
   async function aoClicarRegistrar(): Promise<void> {
-    if (desabilitado) return;
-    despachar({ tipo: "envio_iniciado" });
+    if (
+      desabilitado ||
+      camposPendentesRef.current.size > 0 ||
+      registrandoRef.current
+    ) {
+      return;
+    }
+    registrandoRef.current = true;
     try {
+      despachar({ tipo: "envio_iniciado" });
       await aoRegistrarVenda();
     } catch (erro) {
       // Rede caindo, 22023/23505/42501/PGRST202 do servidor — D3 é
@@ -262,12 +288,15 @@ export function FechamentoDaVenda({
       // A DÚVIDA de uma resposta perdida antes (`estado.talvezGravada`) não cai
       // por falha passageira: `efeito` diz à máquina o que esta falha prova.
       const falha = mensagemDaFalhaDaVenda(erro, estado.talvezGravada);
-      setUltimaFalha(falha);
       despachar({
         tipo: "envio_falhou",
         mensagem: falha.mensagem,
         efeito: efeitoDaFalhaNaDuvida(erro),
+        podeTentarDeNovo: falha.podeTentarDeNovo,
+        precisaEntrarDeNovo: falha.precisaEntrarDeNovo,
       });
+    } finally {
+      registrandoRef.current = false;
     }
   }
 
@@ -286,355 +315,369 @@ export function FechamentoDaVenda({
   }, [estado.erro]);
 
   return (
-    <section className="pdv-layer pdv-checkout" aria-label="Cobrança da venda">
-      <div
-        ref={corpoRef}
-        className="pdv-checkout-body xl:!grid xl:!grid-cols-2 xl:content-start xl:items-start xl:!gap-6 xl:[&>*]:col-span-2 xl:[&>*]:min-w-0 xl:[&>.pdv-discount]:col-span-1 xl:[&>.pdv-discount]:!grid-cols-1 xl:[&>.pdv-payments]:col-span-1"
+    <RascunhosBufferizados.Provider value={informarRascunho}>
+      <section
+        className="pdv-layer pdv-checkout"
+        aria-label="Cobrança da venda"
       >
-        {estado.erro && (
-          <div role="alert" className="pdv-notice">
-            <p className="pdv-heading">
-              <AlertTriangle aria-hidden="true" className="pdv-icon pdv-red" />
-              {talvezTenhaEntrado
-                ? "Não sabemos se a venda foi registrada"
-                : "Não foi possível registrar a venda"}
-            </p>
-            <p className="pdv-muted">
-              {estado.erro}
-              {talvezTenhaEntrado && ` ${AVISO_DE_RECUPERACAO_DO_RECIBO}`}
-              {ultimaFalha?.precisaEntrarDeNovo &&
-                " Saia e entre de novo na conta."}
-            </p>
-          </div>
-        )}
-        {ultimaFalha && !ultimaFalha.podeTentarDeNovo && (
-          <Button
-            type="button"
-            variant="outline"
-            onClick={aoClicarComecarVendaNova}
-            className="pdv-secondary"
-          >
-            <ShoppingCart aria-hidden="true" className="pdv-purple size-5" />
-            Começar uma venda nova
-          </Button>
-        )}
-        {dialogo}
-        {isOffline && (
-          <div role="alert" className="pdv-notice">
-            <p className="pdv-heading">
-              <WifiOff aria-hidden="true" className="pdv-icon pdv-red" />
-              Sem internet
-            </p>
-            <p className="pdv-muted">
-              Sem internet agora. Mantenha esta tela aberta e registre a venda
-              quando a conexão voltar. Se você já tinha tocado em Registrar, a
-              venda pode ter entrado. {AVISO_DE_RECUPERACAO_DO_RECIBO}
-            </p>
-          </div>
-        )}
-
-        <div className="pdv-layer-heading">
-          <div className="flex items-center gap-3">
+        <div
+          ref={corpoRef}
+          className="pdv-checkout-body xl:!grid xl:!grid-cols-2 xl:content-start xl:items-start xl:!gap-6 xl:[&>*]:col-span-2 xl:[&>*]:min-w-0 xl:[&>.pdv-discount]:col-span-1 xl:[&>.pdv-discount]:!grid-cols-1 xl:[&>.pdv-payments]:col-span-1"
+        >
+          {estado.erro && (
+            <div role="alert" className="pdv-notice">
+              <p className="pdv-heading">
+                <AlertTriangle
+                  aria-hidden="true"
+                  className="pdv-icon pdv-red"
+                />
+                {talvezTenhaEntrado
+                  ? "Não sabemos se a venda foi registrada"
+                  : "Não foi possível registrar a venda"}
+              </p>
+              <p className="pdv-muted">
+                {estado.erro}
+                {talvezTenhaEntrado && ` ${AVISO_DE_RECUPERACAO_DO_RECIBO}`}
+                {falhaDoEnvio?.precisaEntrarDeNovo &&
+                  " Saia e entre de novo na conta."}
+              </p>
+            </div>
+          )}
+          {falhaDoEnvio && !falhaDoEnvio.podeTentarDeNovo && (
             <Button
               type="button"
               variant="outline"
-              className="pdv-secondary size-11 shrink-0"
-              aria-label="Voltar à venda"
-              onClick={() =>
-                despachar({ tipo: "etapa_pedida", etapa: "cupom" })
-              }
+              onClick={aoClicarComecarVendaNova}
+              className="pdv-secondary"
             >
-              <ChevronLeft aria-hidden="true" className="pdv-blue size-5" />
-              <span className="sr-only">Voltar à venda</span>
+              <ShoppingCart aria-hidden="true" className="pdv-purple size-5" />
+              Começar uma venda nova
             </Button>
-            <div>
-              <h2>Fechar venda</h2>
-              <p className="pdv-muted">Cobrança</p>
-            </div>
-          </div>
-        </div>
-
-        <section
-          className="pdv-cupom pdv-stack"
-          aria-label="Itens da venda"
-          data-resumo="true"
-        >
-          <div className="pdv-heading">
-            <ShoppingCart aria-hidden="true" className="size-5" />
-            <h3 className="flex-1">Venda atual</h3>
-            <span className="pdv-muted">
-              {estado.itens.length}{" "}
-              {estado.itens.length === 1 ? "item" : "itens"}
-            </span>
-            <strong className="text-sm">R$ {reais(subtotal)}</strong>
-          </div>
-          <p className="pdv-summary-names">
-            <span>
-              {estado.itens
-                .slice(0, 2)
-                .map((item) => item.nome)
-                .join(", ")}
-            </span>
-            {estado.itens.length > 2 && (
-              <span
-                role="img"
-                aria-label={`Mais ${estado.itens.length - 2} ${estado.itens.length === 3 ? "produto" : "produtos"} na venda`}
-              >
-                +{estado.itens.length - 2}
-              </span>
-            )}
-          </p>
-          {estado.cliente.tipo !== "sem_cliente" && (
-            <p className="pdv-muted">Cliente: {estado.cliente.nome}</p>
           )}
-        </section>
-
-        <div className="pdv-discount">
-          <div className="pdv-card">
-            <label htmlFor="desconto-da-venda" className="pdv-muted">
-              Desconto (R$)
-            </label>
-            <LocalBufferedInput
-              id="desconto-da-venda"
-              disabled={estado.enviando}
-              value={descontoStr}
-              mask="currency"
-              placeholder="0,00"
-              onFlush={(valor) => {
-                setDescontoStr(valor);
-                atualizarDesconto(valor, motivoStr);
-              }}
-              className="pdv-field"
-            />
-            <p className="pdv-muted mt-2">Até R$ {reais(subtotal)}</p>
-          </div>
-          {estado.desconto > 0 && (
-            <div className="pdv-card">
-              <label htmlFor="motivo-do-desconto" className="pdv-muted">
-                Motivo
-                <span className="pdv-detail"> do desconto (obrigatório)</span>
-              </label>
-              <LocalBufferedInput
-                id="motivo-do-desconto"
-                maxLength={2000}
-                disabled={estado.enviando}
-                value={motivoStr}
-                onFlush={(valor) => {
-                  setMotivoStr(valor);
-                  atualizarDesconto(descontoStr, valor);
-                }}
-                placeholder="Ex.: cliente fidelidade, mostruário"
-                className="pdv-field"
-              />
-              <p className="pdv-muted mt-2 flex items-center gap-1">
-                <LockKeyhole aria-hidden="true" className="pdv-pink size-4" />
-                Privado · {motivoStr.length}/2.000
+          {dialogo}
+          {isOffline && (
+            <div role="alert" className="pdv-notice">
+              <p className="pdv-heading">
+                <WifiOff aria-hidden="true" className="pdv-icon pdv-red" />
+                Sem internet
+              </p>
+              <p className="pdv-muted">
+                Sem internet agora. Mantenha esta tela aberta e registre a venda
+                quando a conexão voltar. Se você já tinha tocado em Registrar, a
+                venda pode ter entrado. {AVISO_DE_RECUPERACAO_DO_RECIBO}
               </p>
             </div>
           )}
-        </div>
 
-        <div className="pdv-stack pdv-payments">
-          <h3 className="pdv-heading">
-            <Wallet aria-hidden="true" className="pdv-icon pdv-teal" />
-            Forma de pagamento
-          </h3>
-          <div className="pdv-payment-grid">
-            {FORMAS_DE_PAGAMENTO.map(({ valor, rotulo, Icone }) => (
-              <button
-                key={valor}
+          <div className="pdv-layer-heading">
+            <div className="flex items-center gap-3">
+              <Button
                 type="button"
-                disabled={estado.enviando}
-                aria-pressed={estado.pagamento === valor}
+                variant="outline"
+                className="pdv-secondary size-11 shrink-0"
+                aria-label="Voltar à venda"
                 onClick={() =>
-                  despachar({ tipo: "pagamento_escolhido", pagamento: valor })
+                  despachar({ tipo: "etapa_pedida", etapa: "cupom" })
                 }
-                className="pdv-payment"
               >
-                <Icone aria-hidden="true" className="pdv-icon" />
-                <span>
-                  <strong>{rotulo}</strong>
-                  <small className="pdv-muted">
-                    {valor === "cash"
-                      ? "Recebido na mão"
-                      : valor === "pix"
-                        ? "Cliente paga pelo celular"
-                        : "Passe na maquininha"}
-                  </small>
-                </span>
-                <span className="pdv-payment-radio" aria-hidden="true" />
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {mostraCaixaFechado && (
-          <AvisoDeCaixaFechado
-            aoAbrirCaixa={aoAbrirCaixa}
-            desabilitado={estado.enviando}
-          />
-        )}
-
-        {mostraTroco && (
-          <div className="pdv-card pdv-change">
-            <div className="pdv-change-row">
-              <label htmlFor="dinheiro-recebido" className="pdv-muted">
-                Quanto a cliente deu?
-              </label>
-              <LocalBufferedInput
-                key={versaoDoCampoRecebido}
-                id="dinheiro-recebido"
-                disabled={estado.enviando}
-                value={recebidoTexto}
-                mask="currency"
-                zeroVazio
-                delay={0}
-                placeholder="0,00"
-                aria-describedby="troco-da-venda"
-                onFlush={setRecebidoTexto}
-                className="pdv-field"
-              />
-            </div>
-            <div className="pdv-change-notes">
-              {sugerirNotas(totalEmCentavos).map((centavos) => {
-                const nota = (centavos / 100).toLocaleString("pt-BR");
-                return (
-                  <Button
-                    key={centavos}
-                    type="button"
-                    variant="outline"
-                    disabled={estado.enviando}
-                    aria-label={`A cliente deu R$ ${nota}`}
-                    onClick={() => {
-                      setRecebidoTexto((centavos / 100).toFixed(2));
-                      setVersaoDoCampoRecebido((v) => v + 1);
-                    }}
-                    className="pdv-secondary"
-                  >
-                    R$ {nota}
-                  </Button>
-                );
-              })}
-            </div>
-            <p
-              id="troco-da-venda"
-              role="status"
-              aria-live="polite"
-              className={`pdv-change-result${troco?.tipo === "faltam" ? " pdv-red" : ""}`}
-            >
-              {troco &&
-                `${troco.tipo === "faltam" ? "Faltam" : "Troco:"} R$ ${reais(troco.centavos / 100)}`}
-            </p>
-          </div>
-        )}
-
-        {pedeConferencia && estado.pagamento !== null && (
-          <div className="pdv-stack pdv-conference">
-            <div className="pdv-check">
-              <input
-                id="conferi-o-pagamento"
-                type="checkbox"
-                checked={conferiu}
-                aria-describedby="conferi-o-pagamento-ajuda"
-                onChange={(e) =>
-                  setConferido(
-                    e.target.checked && estado.pagamento !== null
-                      ? { pagamento: estado.pagamento, total }
-                      : null,
-                  )
-                }
-              />
-              <div className="pdv-conference-copy">
-                <label htmlFor="conferi-o-pagamento">
-                  {ROTULO_DA_CONFERENCIA}
-                </label>
-                <p id="conferi-o-pagamento-ajuda" className="pdv-muted">
-                  <span className="pdv-detail">
-                    {estado.pagamento === "pix"
-                      ? "Abra o app do banco e veja o PIX de R$ "
-                      : "Abra o app do banco ou da maquininha e veja o pagamento de R$ "}
-                    {reais(total)} entrar antes de registrar.
-                  </span>
-                  <span className="pdv-compact-help" aria-hidden="true">
-                    Veja R$ {reais(total)} entrar antes de registrar.
-                  </span>
-                </p>
+                <ChevronLeft aria-hidden="true" className="pdv-blue size-5" />
+                <span className="sr-only">Voltar à venda</span>
+              </Button>
+              <div>
+                <h2>Fechar venda</h2>
+                <p className="pdv-muted">Cobrança</p>
               </div>
             </div>
           </div>
-        )}
-      </div>
-      <AcaoDaBarra aria-label="Registrar a venda">
-        <div className="pdv-footer">
-          <div className="pdv-checkout-status" role="status">
-            {!isOffline && !validacao.ok && (
-              <p className="pdv-muted flex items-center gap-2">
-                <AlertTriangle
-                  aria-hidden="true"
-                  className="pdv-orange size-4 shrink-0"
-                />
-                {validacao.motivo}
-              </p>
-            )}
-            {!isOffline && validacao.ok && faltaConferir && (
-              <p className="pdv-muted flex items-center gap-2">
-                <AlertTriangle
-                  aria-hidden="true"
-                  className="pdv-orange size-4 shrink-0"
-                />
-                <span className="pdv-detail">
-                  Marque &quot;{ROTULO_DA_CONFERENCIA}&quot; para registrar.
+
+          <section
+            className="pdv-cupom pdv-stack"
+            aria-label="Itens da venda"
+            data-resumo="true"
+          >
+            <div className="pdv-heading">
+              <ShoppingCart aria-hidden="true" className="size-5" />
+              <h3 className="flex-1">Venda atual</h3>
+              <span className="pdv-muted">
+                {estado.itens.length}{" "}
+                {estado.itens.length === 1 ? "item" : "itens"}
+              </span>
+              <strong className="text-sm">R$ {reais(subtotal)}</strong>
+            </div>
+            <p className="pdv-summary-names">
+              <span>
+                {estado.itens
+                  .slice(0, 2)
+                  .map((item) => item.nome)
+                  .join(", ")}
+              </span>
+              {estado.itens.length > 2 && (
+                <span
+                  role="img"
+                  aria-label={`Mais ${estado.itens.length - 2} ${estado.itens.length === 3 ? "produto" : "produtos"} na venda`}
+                >
+                  +{estado.itens.length - 2}
                 </span>
-                <span className="pdv-compact-help" aria-hidden="true">
-                  Confira o pagamento antes de registrar.
-                </span>
-              </p>
+              )}
+            </p>
+            {estado.cliente.tipo !== "sem_cliente" && (
+              <p className="pdv-muted">Cliente: {estado.cliente.nome}</p>
             )}
-            {!desabilitado && !faltaReceber && (
-              <p className="pdv-green flex items-center gap-2">
-                <Check aria-hidden="true" className="size-4 shrink-0" />
-                {pedeConferencia
-                  ? "Pagamento conferido. Tudo pronto para registrar."
-                  : "Tudo pronto para registrar."}
-              </p>
+          </section>
+
+          <div className="pdv-discount">
+            <div className="pdv-card">
+              <label htmlFor="desconto-da-venda" className="pdv-muted">
+                Desconto (R$)
+              </label>
+              <LocalBufferedInput
+                id="desconto-da-venda"
+                disabled={estado.enviando}
+                value={descontoStr}
+                mask="currency"
+                delay={0}
+                placeholder="0,00"
+                onFlush={(valor) => {
+                  descontoStrRef.current = valor;
+                  setDescontoStr(valor);
+                  atualizarDesconto(valor, motivoStrRef.current);
+                }}
+                className="pdv-field"
+              />
+              <p className="pdv-muted mt-2">Até R$ {reais(subtotal)}</p>
+            </div>
+            {estado.desconto > 0 && (
+              <div className="pdv-card">
+                <label htmlFor="motivo-do-desconto" className="pdv-muted">
+                  Motivo
+                  <span className="pdv-detail"> do desconto (obrigatório)</span>
+                </label>
+                <LocalBufferedInput
+                  id="motivo-do-desconto"
+                  maxLength={2000}
+                  disabled={estado.enviando}
+                  value={motivoStr}
+                  delay={0}
+                  onFlush={(valor) => {
+                    motivoStrRef.current = valor;
+                    setMotivoStr(valor);
+                    atualizarDesconto(descontoStrRef.current, valor);
+                  }}
+                  placeholder="Ex.: cliente fidelidade, mostruário"
+                  className="pdv-field"
+                />
+                <p className="pdv-muted mt-2 flex items-center gap-1">
+                  <LockKeyhole aria-hidden="true" className="pdv-pink size-4" />
+                  Privado · {motivoStr.length}/2.000
+                </p>
+              </div>
             )}
           </div>
-          <div className="pdv-total pdv-muted pdv-checkout-breakdown">
-            <span>Subtotal</span>
-            <span>R$ {reais(subtotal)}</span>
+
+          <div className="pdv-stack pdv-payments">
+            <h3 className="pdv-heading">
+              <Wallet aria-hidden="true" className="pdv-icon pdv-teal" />
+              Forma de pagamento
+            </h3>
+            <div className="pdv-payment-grid">
+              {FORMAS_DE_PAGAMENTO.map(({ valor, rotulo, Icone }) => (
+                <button
+                  key={valor}
+                  type="button"
+                  disabled={estado.enviando}
+                  aria-pressed={estado.pagamento === valor}
+                  onClick={() =>
+                    despachar({ tipo: "pagamento_escolhido", pagamento: valor })
+                  }
+                  className="pdv-payment"
+                >
+                  <Icone aria-hidden="true" className="pdv-icon" />
+                  <span>
+                    <strong>{rotulo}</strong>
+                    <small className="pdv-muted">
+                      {valor === "cash"
+                        ? "Recebido na mão"
+                        : valor === "pix"
+                          ? "Cliente paga pelo celular"
+                          : "Passe na maquininha"}
+                    </small>
+                  </span>
+                  <span className="pdv-payment-radio" aria-hidden="true" />
+                </button>
+              ))}
+            </div>
           </div>
-          {estado.desconto > 0 && (
-            <div className="pdv-total pdv-muted pdv-checkout-breakdown">
-              <span>Desconto</span>
-              <span>- R$ {reais(estado.desconto)}</span>
+
+          {mostraCaixaFechado && (
+            <AvisoDeCaixaFechado
+              aoAbrirCaixa={aoAbrirCaixa}
+              desabilitado={estado.enviando}
+            />
+          )}
+
+          {mostraTroco && (
+            <div className="pdv-card pdv-change">
+              <div className="pdv-change-row">
+                <label htmlFor="dinheiro-recebido" className="pdv-muted">
+                  Quanto a cliente deu?
+                </label>
+                <RascunhosBufferizados.Provider value={null}>
+                  <LocalBufferedInput
+                    key={versaoDoCampoRecebido}
+                    id="dinheiro-recebido"
+                    disabled={estado.enviando}
+                    value={recebidoTexto}
+                    mask="currency"
+                    zeroVazio
+                    delay={0}
+                    placeholder="0,00"
+                    aria-describedby="troco-da-venda"
+                    onFlush={setRecebidoTexto}
+                    className="pdv-field"
+                  />
+                </RascunhosBufferizados.Provider>
+              </div>
+              <div className="pdv-change-notes">
+                {sugerirNotas(totalEmCentavos).map((centavos) => {
+                  const nota = (centavos / 100).toLocaleString("pt-BR");
+                  return (
+                    <Button
+                      key={centavos}
+                      type="button"
+                      variant="outline"
+                      disabled={estado.enviando}
+                      aria-label={`A cliente deu R$ ${nota}`}
+                      onClick={() => {
+                        setRecebidoTexto((centavos / 100).toFixed(2));
+                        setVersaoDoCampoRecebido((v) => v + 1);
+                      }}
+                      className="pdv-secondary"
+                    >
+                      R$ {nota}
+                    </Button>
+                  );
+                })}
+              </div>
+              <p
+                id="troco-da-venda"
+                role="status"
+                aria-live="polite"
+                className={`pdv-change-result${troco?.tipo === "faltam" ? " pdv-red" : ""}`}
+              >
+                {troco &&
+                  `${troco.tipo === "faltam" ? "Faltam" : "Troco:"} R$ ${reais(troco.centavos / 100)}`}
+              </p>
             </div>
           )}
-          <div className="pdv-total">
-            <span className="pdv-muted">
-              {estado.desconto > 0 ? "Total com desconto" : "Total"}
-            </span>
-            <strong>R$ {reais(total)}</strong>
-          </div>
-          <Button
-            type="button"
-            disabled={desabilitado}
-            onClick={aoClicarRegistrar}
-            className="pdv-primary pdv-sale-action bg-green-600 text-white"
-          >
-            {desabilitado ? (
-              <LockKeyhole aria-hidden="true" className="size-5" />
-            ) : (
-              <Check aria-hidden="true" className="size-5" />
-            )}
-            {estado.enviando ? "Registrando…" : "Registrar venda"}
-          </Button>
-          {isOffline && (
-            <p className="pdv-muted">
-              Indisponível enquanto estiver sem internet.
-            </p>
+
+          {pedeConferencia && estado.pagamento !== null && (
+            <div className="pdv-stack pdv-conference">
+              <div className="pdv-check">
+                <input
+                  id="conferi-o-pagamento"
+                  type="checkbox"
+                  checked={conferiu}
+                  aria-describedby="conferi-o-pagamento-ajuda"
+                  onChange={(e) =>
+                    setConferido(
+                      e.target.checked && estado.pagamento !== null
+                        ? { pagamento: estado.pagamento, total }
+                        : null,
+                    )
+                  }
+                />
+                <div className="pdv-conference-copy">
+                  <label htmlFor="conferi-o-pagamento">
+                    {ROTULO_DA_CONFERENCIA}
+                  </label>
+                  <p id="conferi-o-pagamento-ajuda" className="pdv-muted">
+                    <span className="pdv-detail">
+                      {estado.pagamento === "pix"
+                        ? "Abra o app do banco e veja o PIX de R$ "
+                        : "Abra o app do banco ou da maquininha e veja o pagamento de R$ "}
+                      {reais(total)} entrar antes de registrar.
+                    </span>
+                    <span className="pdv-compact-help" aria-hidden="true">
+                      Veja R$ {reais(total)} entrar antes de registrar.
+                    </span>
+                  </p>
+                </div>
+              </div>
+            </div>
           )}
         </div>
-      </AcaoDaBarra>
-    </section>
+        <AcaoDaBarra aria-label="Registrar a venda">
+          <div className="pdv-footer">
+            <div className="pdv-checkout-status" role="status">
+              {!isOffline && !validacao.ok && (
+                <p className="pdv-muted flex items-center gap-2">
+                  <AlertTriangle
+                    aria-hidden="true"
+                    className="pdv-orange size-4 shrink-0"
+                  />
+                  {validacao.motivo}
+                </p>
+              )}
+              {!isOffline && validacao.ok && faltaConferir && (
+                <p className="pdv-muted flex items-center gap-2">
+                  <AlertTriangle
+                    aria-hidden="true"
+                    className="pdv-orange size-4 shrink-0"
+                  />
+                  <span className="pdv-detail">
+                    Marque &quot;{ROTULO_DA_CONFERENCIA}&quot; para registrar.
+                  </span>
+                  <span className="pdv-compact-help" aria-hidden="true">
+                    Confira o pagamento antes de registrar.
+                  </span>
+                </p>
+              )}
+              {!desabilitado && !faltaReceber && (
+                <p className="pdv-green flex items-center gap-2">
+                  <Check aria-hidden="true" className="size-4 shrink-0" />
+                  {pedeConferencia
+                    ? "Pagamento conferido. Tudo pronto para registrar."
+                    : "Tudo pronto para registrar."}
+                </p>
+              )}
+            </div>
+            <div className="pdv-total pdv-muted pdv-checkout-breakdown">
+              <span>Subtotal</span>
+              <span>R$ {reais(subtotal)}</span>
+            </div>
+            {estado.desconto > 0 && (
+              <div className="pdv-total pdv-muted pdv-checkout-breakdown">
+                <span>Desconto</span>
+                <span>- R$ {reais(estado.desconto)}</span>
+              </div>
+            )}
+            <div className="pdv-total">
+              <span className="pdv-muted">
+                {estado.desconto > 0 ? "Total com desconto" : "Total"}
+              </span>
+              <strong>R$ {reais(total)}</strong>
+            </div>
+            <Button
+              type="button"
+              disabled={desabilitado}
+              onClick={aoClicarRegistrar}
+              className="pdv-primary pdv-sale-action bg-green-600 text-white"
+            >
+              {desabilitado ? (
+                <LockKeyhole aria-hidden="true" className="size-5" />
+              ) : (
+                <Check aria-hidden="true" className="size-5" />
+              )}
+              {estado.enviando ? "Registrando…" : "Registrar venda"}
+            </Button>
+            {isOffline && (
+              <p className="pdv-muted">
+                Indisponível enquanto estiver sem internet.
+              </p>
+            )}
+          </div>
+        </AcaoDaBarra>
+      </section>
+    </RascunhosBufferizados.Provider>
   );
 }

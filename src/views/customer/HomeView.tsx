@@ -1,10 +1,16 @@
 import { RodapeDasPoliticas } from "@/components/politicas/RodapeDasPoliticas";
 import { AvisoDePedidoAguardandoPagamentoDaConta } from "@/components/ui/custom/AvisoDePedidoAguardandoPagamentoDaConta";
 import { BannerCarousel } from "@/components/ui/custom/BannerCarousel";
+import { BotaoWhatsapp } from "@/components/ui/custom/BotaoWhatsapp";
 import { CategoryFilter } from "@/components/ui/custom/CategoryFilter";
+import {
+  FaixaDeCatalogoParcial,
+  TEXTO_DA_ORDEM_DE_CATALOGO_PARCIAL,
+} from "@/components/ui/custom/FaixaDeCatalogoParcial";
 import { useStore } from "@/contexts/StoreContext";
 import { useBanners } from "@/hooks/useBanners";
 import { useCategories } from "@/hooks/useCategories";
+import { abrirWhatsapp } from "@/lib/abrir-whatsapp";
 import {
   pontuadorDaBusca,
   produtoCombinaComBusca,
@@ -16,16 +22,16 @@ import {
   type LayoutDeVitrine,
   normalizarLayoutDeVitrine,
 } from "@/lib/layout-de-ofertas";
+import { lojaTemWhatsapp } from "@/lib/loja-tem-whatsapp";
 import { nomeOuReserva, nomeTemConteudoVisivel } from "@/lib/nome-visivel";
-import { ordenacaoValida } from "@/lib/ordenacao-da-home";
-import { precoDeVitrine } from "@/lib/preco-de-vitrine";
+import { ordenacaoValida, ordenarListaDaHome } from "@/lib/ordenacao-da-home";
 import { cn } from "@/lib/utils";
-import { produtoDisponivel } from "@/lib/vitrine";
 import {
   destaquesDaVitrine,
   lancamentosDaVitrine,
   ofertasDaVitrine,
 } from "@/lib/vitrine-do-painel";
+import { linkWhatsappDoCliente } from "@/lib/whatsapp-do-cliente";
 import type { Product, SortOption, StoreConfig, View } from "@/types";
 import {
   ArrowDown,
@@ -57,6 +63,9 @@ import {
   useMemoriaDaHome,
 } from "@/hooks/useMemoriaDaHome";
 import { haptic } from "@/utils/haptic";
+
+const MENSAGEM_DA_VITRINE_VAZIA =
+  "Olá! Vi a vitrine da loja e queria saber quando tem novidades.";
 
 const SECOES_PADRAO: NonNullable<StoreConfig["homeSections"]> = [
   { id: "new_arrivals", title: "Últimos Lançamentos", active: true },
@@ -122,17 +131,29 @@ export const HomeView = React.memo(function HomeView({
     config,
     isLoaded: configLoaded,
     catalogoErro,
+    catalogoParcial,
     fetchProducts,
   } = useStore();
+  // 1ª visita de loja grande (StoreContext): `products` é só a 1ª página e o
+  // resto ainda baixa (ou falhou). A lista aparece já; a contagem e o "nenhum
+  // produto" esperam o catálogo inteiro.
+  const listaParcial = catalogoParcial === true;
+  // Parcial E uma página seguinte falhou: a cliente precisa saber que vê só
+  // parte da loja (baixando sem falha, a lista completa sozinha, sem aviso).
+  const listaIncompleta = listaParcial && catalogoErro;
   const [showSortMenu, setShowSortMenu] = useState(false);
   // "Tentar de novo" do catálogo: enquanto a consulta roda, o botão avisa e
   // não aceita toque repetido.
   const [tentandoCatalogo, setTentandoCatalogo] = useState(false);
+  const tentandoCatalogoRef = React.useRef(false);
   const tentarCatalogoDeNovo = useCallback(async () => {
+    if (tentandoCatalogoRef.current) return;
+    tentandoCatalogoRef.current = true;
     setTentandoCatalogo(true);
     try {
       await fetchProducts();
     } finally {
+      tentandoCatalogoRef.current = false;
       setTentandoCatalogo(false);
     }
   }, [fetchProducts]);
@@ -156,7 +177,11 @@ export const HomeView = React.memo(function HomeView({
     categories,
     isLoadingCategories,
   );
-  const { getBannersByPosition, isLoaded: bannersLoaded } = useBanners();
+  const {
+    getBannersByPosition,
+    isLoaded: bannersLoaded,
+    posicoesComBannerPendente,
+  } = useBanners();
   const sentinelRef = React.useRef<HTMLDivElement>(null);
   // Memória da última visita (desenho da frente cls-ressalva1-0409): lida
   // NO PRIMEIRO RENDER (localStorage síncrono) — decide a reserva do banner
@@ -176,44 +201,65 @@ export const HomeView = React.memo(function HomeView({
   );
 
   React.useEffect(() => {
-    if (!onHeaderDockChange) return;
+    if (!onHeaderDockChange || !isActive) return;
 
     const sentinel = sentinelRef.current;
     if (!sentinel) return;
 
-    const scrollContainer = sentinel.closest("main") || null;
+    const scrollContainer =
+      sentinel.closest(".admin-tab-pane") || sentinel.closest("main") || null;
     if (!scrollContainer) return;
 
     let isDocked = false;
+    let rafId: number | null = null;
+
+    const readDocked = () =>
+      sentinel.getBoundingClientRect().top <=
+      scrollContainer.getBoundingClientRect().top;
 
     const checkDock = () => {
-      const sentinelRect = sentinel.getBoundingClientRect();
-      const containerRect = scrollContainer.getBoundingClientRect();
-
       // Sentinel is docked if its top coordinate is less than or equal to the container's top coordinate
-      const currentlyDocked = sentinelRect.top <= containerRect.top;
+      const currentlyDocked = readDocked();
 
       if (currentlyDocked !== isDocked) {
         isDocked = currentlyDocked;
         onHeaderDockChange(currentlyDocked);
       }
+
+      return currentlyDocked;
     };
 
     // Check initial layout docking state
-    checkDock();
+    if (checkDock()) {
+      // Em React, o efeito do filho roda antes do useEffect([currentView]) do
+      // App (que zera isHeaderDocked ao trocar de tela). Quando a Home reabre
+      // já rolada, reconfirmamos no próximo frame para resgatar o estado do pai.
+      rafId = globalThis.requestAnimationFrame(() => {
+        rafId = null;
+        const currentlyDocked = readDocked();
+        isDocked = currentlyDocked;
+        onHeaderDockChange(currentlyDocked);
+      });
+    }
 
     scrollContainer.addEventListener("scroll", checkDock, { passive: true });
     globalThis.addEventListener("resize", checkDock);
 
     return () => {
+      if (rafId !== null) globalThis.cancelAnimationFrame(rafId);
       scrollContainer.removeEventListener("scroll", checkDock);
       globalThis.removeEventListener("resize", checkDock);
     };
-  }, [onHeaderDockChange]);
+  }, [onHeaderDockChange, isActive]);
 
   const topBanners = getBannersByPosition("home_top");
   const middleBanners = getBannersByPosition("home_middle");
   const bottomBanners = getBannersByPosition("home_bottom");
+  const topBannerPendente = posicoesComBannerPendente?.has("home_top") ?? false;
+  const middleBannerPendente =
+    posicoesComBannerPendente?.has("home_middle") ?? false;
+  const bottomBannerPendente =
+    posicoesComBannerPendente?.has("home_bottom") ?? false;
 
   // Removed derived uniqueCategories logic in favor of useCategories hook
 
@@ -277,30 +323,9 @@ export const HomeView = React.memo(function HomeView({
       ? new Map(result.map((p) => [p.id, pontuar(p)]))
       : null;
 
-    // Sort with availability (in-stock first) prioritization, preserving sort order
-    result.sort((a, b) => {
-      const aAvailable = produtoDisponivel(a) ? 1 : 0;
-      const bAvailable = produtoDisponivel(b) ? 1 : 0;
-      if (aAvailable !== bAvailable) {
-        return bAvailable - aAvailable;
-      }
-
-      const porData = (b.createdTime ?? 0) - (a.createdTime ?? 0);
-      const desempate = porData || a.id.localeCompare(b.id);
-      switch (sortBy) {
-        // Ordena pelo preço que o card ANUNCIA (menor das opções à venda).
-        case "price-asc":
-          return precoDeVitrine(a).preco - precoDeVitrine(b).preco || desempate;
-        case "price-desc":
-          return precoDeVitrine(b).preco - precoDeVitrine(a).preco || desempate;
-        default:
-          // Busca e preco nao dependem da ordem de chegada do cache ou Realtime.
-          // A data e depois o id desempatam tambem sem termo de busca.
-          return pontos
-            ? (pontos.get(b.id) ?? 0) - (pontos.get(a.id) ?? 0) || desempate
-            : desempate;
-      }
-    });
+    // Disponível antes de esgotado, depois a ordenação escolhida (preço e
+    // disponibilidade calculados uma vez por produto: loja grande).
+    ordenarListaDaHome(result, sortBy, pontos);
 
     return result;
   }, [produtosAVenda, selectedCategory, termoDaBusca, sortBy]);
@@ -423,6 +448,7 @@ export const HomeView = React.memo(function HomeView({
     // Carga que FALHOU não é "a loja ficou sem conteúdo": a lista vem vazia
     // por causa da rede e gravar isso apagaria a memória da última visita boa.
     if (catalogoErro) return;
+    if (topBannerPendente || middleBannerPendente) return;
     if (isLoading || !bannersLoaded || !configLoaded) return;
     gravarMemoriaDaHome({
       temBanner: topBanners.length > 0,
@@ -438,6 +464,8 @@ export const HomeView = React.memo(function HomeView({
     catalogoErro,
     isLoading,
     bannersLoaded,
+    topBannerPendente,
+    middleBannerPendente,
     configLoaded,
     layoutOfertas,
     vitrinesDaVisita,
@@ -576,16 +604,28 @@ export const HomeView = React.memo(function HomeView({
         ativo={isActive}
         className="mx-3 mb-2 mt-3 sm:mx-4 lg:mx-0"
       />
+      {/* Lista incompleta (02/12/2026): 1ª página na tela e uma página seguinte
+          falhou. Fica no topo, onde a cliente vê sem rolar; tocar retoma de
+          onde parou (StoreContext), sem apagar o que já está na tela. */}
+      {listaIncompleta && (
+        <FaixaDeCatalogoParcial
+          tentando={tentandoCatalogo || isLoading}
+          onTentarDeNovo={tentarCatalogoDeNovo}
+          className="mx-3 mb-2 mt-3 sm:mx-4 lg:mx-0"
+        />
+      )}
       {/* Top Banners - Full Width */}
       {!termoDaBusca &&
-        (!bannersLoaded && topBanners.length === 0 ? (
+        (topBanners.length === 0 && (!bannersLoaded || topBannerPendente) ? (
           // Memória da última visita (frente cls-ressalva1-0409, laudo
           // 6ab5s4): loja cuja última visita NÃO tinha banner não ganha
           // esqueleto — quando `bannersLoaded` confirmar o vazio, nada
           // colapsa (o colapso do esqueleto em loja sem banner era o
           // defeito dominante medido: 0,33-0,53 de CLS). Sem memória
           // (1ª visita) a aposta continua a de hoje: esqueleto.
-          memoriaDaUltimaVisita !== null && !memoriaDaUltimaVisita.temBanner ? (
+          !topBannerPendente &&
+          memoriaDaUltimaVisita !== null &&
+          !memoriaDaUltimaVisita.temBanner ? (
             blocoFreteSemBanner
           ) : (
             // Laudo de acessibilidade 03/09, achado 12: o banner vazio era
@@ -744,7 +784,9 @@ export const HomeView = React.memo(function HomeView({
 
       {/* Middle Banners - Full Width */}
       {!termoDaBusca &&
-        (!bannersLoaded && middleBanners.length === 0 ? (
+        (middleBanners.length === 0 &&
+        (!bannersLoaded || middleBannerPendente) ? (
+          !middleBannerPendente &&
           memoriaDaUltimaVisita?.temBannerMeio === false ? null : (
             <div className="w-full py-4">
               <div
@@ -793,7 +835,9 @@ export const HomeView = React.memo(function HomeView({
             <span className="text-muted-foreground">
               {isLoading
                 ? " · Carregando produtos…"
-                : ` · ${filteredProducts.length} ${filteredProducts.length === 1 ? "produto" : "produtos"}`}
+                : listaParcial
+                  ? ""
+                  : ` · ${filteredProducts.length} ${filteredProducts.length === 1 ? "produto" : "produtos"}`}
             </span>
           </p>
           <div
@@ -805,7 +849,7 @@ export const HomeView = React.memo(function HomeView({
                 categories={categories}
                 selectedCategory={selectedCategory}
                 onCategoryChange={onCategoryChange}
-                isLoading={isLoading || isLoadingCategories}
+                isLoading={(isLoading && !listaParcial) || isLoadingCategories}
               />
             </div>
             <div
@@ -958,7 +1002,9 @@ export const HomeView = React.memo(function HomeView({
             <p className="mx-auto mb-6 max-w-[240px] text-sm leading-relaxed text-zinc-500">
               {products.length > 0
                 ? "Pode haver produtos novos que ainda não aparecem. Toque em Tentar de novo."
-                : "Confira sua internet e tente de novo."}
+                : navigator.onLine === false
+                  ? "Confira sua internet e tente de novo."
+                  : "A loja não respondeu agora. Tente de novo em instantes."}
             </p>
             <button
               type="button"
@@ -993,32 +1039,82 @@ export const HomeView = React.memo(function HomeView({
                   : "Tente buscar por outro termo ou mudar a categoria."}
               </p>
             )}
+            {/* Só onde a frase "Nenhum produto disponível agora" aparece:
+                quem chegou pelo link ou pela bio e não achou nada fala com a
+                loja. O `open` roda no próprio toque (Safari bloqueia depois
+                de um await). */}
+            {!termoDaBusca &&
+              selectedCategory === "Todas" &&
+              lojaTemWhatsapp(config.whatsappNumber) && (
+                <BotaoWhatsapp
+                  className="mx-auto mt-6 h-auto min-h-12 max-w-xs whitespace-normal py-2 not-italic"
+                  onClick={() => {
+                    haptic.light();
+                    const link = linkWhatsappDoCliente(config.whatsappNumber);
+                    if (link)
+                      abrirWhatsapp(
+                        `${link}?text=${encodeURIComponent(MENSAGEM_DA_VITRINE_VAZIA)}`,
+                      );
+                  }}
+                >
+                  Falar com a loja no WhatsApp
+                </BotaoWhatsapp>
+              )}
           </div>
         ) : (
-          <ProductList
-            products={filteredProducts}
-            resetKey={JSON.stringify([selectedCategory, termoDaBusca, sortBy])}
-            isLoading={isLoading}
-            favorites={favorites}
-            onToggleFavorite={onToggleFavorite}
-            onProductClick={onProductClick}
-            onAddToCart={onAddToCart}
-            onAddToCartWithVariants={handleAddToCartWithVariants}
-            onQuickBuy={onQuickBuy}
-            selectedProductId={selectedProductId}
-          />
+          <>
+            {/* Preço só decide entre o que já chegou: quando o resto vem, a
+                lista pode reordenar. Avisa, sem travar a ordenação. */}
+            {listaParcial &&
+              (sortBy === "price-asc" || sortBy === "price-desc") && (
+                <p
+                  data-testid="ordem-so-entre-os-carregados"
+                  className="mb-2 text-xs text-zinc-600"
+                >
+                  {TEXTO_DA_ORDEM_DE_CATALOGO_PARCIAL}
+                </p>
+              )}
+            <ProductList
+              products={filteredProducts}
+              resetKey={JSON.stringify([
+                selectedCategory,
+                termoDaBusca,
+                sortBy,
+              ])}
+              // Meia lista com resultado aparece; sem resultado, esqueleto até o
+              // resto chegar (o termo pode estar numa página que não chegou).
+              isLoading={
+                isLoading && !(listaParcial && filteredProducts.length > 0)
+              }
+              favorites={favorites}
+              onToggleFavorite={onToggleFavorite}
+              onProductClick={onProductClick}
+              onAddToCart={onAddToCart}
+              onAddToCartWithVariants={handleAddToCartWithVariants}
+              onQuickBuy={onQuickBuy}
+              selectedProductId={selectedProductId}
+            />
+          </>
         )}
       </div>
 
-      {bottomBanners.length > 0 && !termoDaBusca && (
-        <div className="w-full py-4">
-          <BannerCarousel
-            banners={bottomBanners}
-            autoPlay={true}
-            interval={8000}
-          />
-        </div>
-      )}
+      {!termoDaBusca &&
+        (bottomBanners.length > 0 ? (
+          <div className="w-full py-4">
+            <BannerCarousel
+              banners={bottomBanners}
+              autoPlay={true}
+              interval={8000}
+            />
+          </div>
+        ) : bottomBannerPendente ? (
+          <div className="w-full py-4">
+            <div
+              data-testid="esqueleto-banner-rodape"
+              className="aspect-[2/1] w-full animate-pulse bg-zinc-100 md:mx-auto md:max-w-[1040px] lg:aspect-[4/1] lg:h-auto lg:max-w-none lg:rounded-3xl"
+            />
+          </div>
+        ) : null)}
 
       {/* Item 6 do laudo "o que falta" (29/08): o painel promete "Informa aos
           clientes no PWA" e o horário nunca chegava — o dado existia no

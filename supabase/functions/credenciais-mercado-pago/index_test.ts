@@ -213,7 +213,12 @@ globalThis.fetch = fetchNativo;
 // qualquer admin age. O `handler` daqui já injeta isso; os testes do dono (D1…)
 // usam `handlerSemDonoInjetado` com o `donoAtual` que querem.
 const handler = (req: Request, deps: Record<string, unknown> = {}) =>
-    handlerSemDonoInjetado(req, { donoAtual: async () => null, ...deps });
+    handlerSemDonoInjetado(req, {
+        donoAtual: async () => null,
+        // As 2 tentativas que confirmam chave recusada (3 s) não esperam de verdade.
+        esperar: async () => {},
+        ...deps,
+    });
 
 async function comFetch(
     fetchFalso: any,
@@ -654,7 +659,10 @@ Deno.test("credenciais-mercado-pago", async (t) => {
             const respostaSalvar = await comFetch(fetchAdminFalso, () =>
                 handler(
                     requisicao({ acao: "salvar", public_key: "APP_USR-22222222-2222-4222-8222-222222222222" }),
-                    { supabase: cliente },
+                    // Mudou só a Public Key: o teste roda com o MESMO token e,
+                    // sem resposta do MP (02/12/2026, D1), o salvar não grava
+                    // nada. O MP responde aqui para o salvar valer.
+                    { supabase: cliente, buscar: buscarMpFalso(200, contaReal()).buscar },
                 )
             );
             assertEquals(respostaSalvar.status, 200);
@@ -823,6 +831,7 @@ Deno.test("credenciais-mercado-pago", async (t) => {
                     { supabase: cliente },
                 )
             );
+            const valorAntes = estado.valor;
             const errosNoConsole: string[] = [];
             const consoleErrorOriginal = console.error;
             console.error = (...args: unknown[]) => {
@@ -836,33 +845,35 @@ Deno.test("credenciais-mercado-pago", async (t) => {
             } finally {
                 console.error = consoleErrorOriginal;
             }
-            assertEquals(resposta.status, 200);
+            // 02/12/2026: "o Mercado Pago não respondeu" NÃO é "chave recusada"
+            // e não grava nem desliga nada: 503 com o recado em `erro` (o
+            // formato que a tela já mostra) e o registro exatamente como estava.
+            assertEquals(resposta.status, 503);
             const corpo = await resposta.json();
-            assertEquals(corpo.conectado, false);
-            // A causa técnica (nome do erro e texto) sai da tela mas continua
-            // nos registros do servidor, que é onde quem mantém a loja olha.
+            assertEquals(corpo.conectado, undefined);
+            // T43-05: a causa técnica vai para os registros do servidor de forma
+            // fechada (código/nome seguro do erro, nunca err.message bruto nem token).
             const logDaCausa = errosNoConsole.join("\n");
             assertEquals(logDaCausa.includes("TypeError"), true);
-            assertEquals(logDaCausa.includes("falha de rede simulada"), true);
+            assertEquals(logDaCausa.includes("falha de rede simulada"), false);
             assertEquals(logDaCausa.includes(TOKEN_FALSO), false);
             // O recado diz QUEM falhou (o Mercado Pago não foi alcançado, não
-            // a internet do lojista) em português simples: sem nome de erro
-            // (TypeError), sem "API" e sem apontar para os registros da
-            // function, que a lojista não tem onde abrir. A causa técnica
-            // fica só no console.error do servidor.
+            // a internet do lojista) e que o pagamento ficou como estava, em
+            // português simples: sem nome de erro (TypeError), sem "API" e sem
+            // apontar para os registros da function, que a lojista não tem onde
+            // abrir. A causa técnica fica só no console.error do servidor.
             assertEquals(
-                corpo.mensagem,
-                "Não consegui falar com o Mercado Pago agora. Tente de novo em instantes.",
+                corpo.erro,
+                "Não conseguimos falar com o Mercado Pago agora. Seu pagamento ficou como estava. Tente de novo em alguns minutos.",
             );
-            assertEquals(corpo.mensagem.includes("TypeError"), false);
-            assertEquals(corpo.mensagem.includes("API"), false);
-            assertEquals(corpo.mensagem.includes("function"), false);
-            assertEquals(corpo.mensagem.includes("registros"), false);
-            assertEquals(corpo.mensagem.includes("Confira a internet"), false);
-            // A falha fica gravada como falha — e nada do token aparece.
+            assertEquals(corpo.erro.includes("TypeError"), false);
+            assertEquals(corpo.erro.includes("API"), false);
+            assertEquals(corpo.erro.includes("function"), false);
+            assertEquals(corpo.erro.includes("registros"), false);
+            assertEquals(corpo.erro.includes("Confira a internet"), false);
+            // Nada gravado: o último teste é o de antes, e o token não aparece.
             assertEquals(JSON.stringify(corpo).includes(TOKEN_FALSO), false);
-            const salvo = JSON.parse(estado.valor!);
-            assertEquals(salvo.ultimo_teste.conectado, false);
+            assertEquals(estado.valor, valorAntes);
         } finally {
             desfazerEnv();
         }
@@ -1005,9 +1016,10 @@ Deno.test("credenciais-mercado-pago", async (t) => {
         });
     }
 
-    for (const publica of [
-        PUBLICA_UUID,
-        "TEST-ABCDEF01-2345-4567-8ABC-DEF012345678",
+    for (const [publica, token] of [
+        [PUBLICA_UUID, TOKEN_FALSO],
+        // Public Key TEST- com token APP_USR- não é recusada (direção não provada inválida)
+        ["TEST-ABCDEF01-2345-4567-8ABC-DEF012345678", TOKEN_FALSO],
     ]) {
         await t.step(`salvar aceita UUID com prefixo ${publica.split("-")[0]}`, async () => {
             const desfazerEnv = prepararEnv();
@@ -1017,6 +1029,7 @@ Deno.test("credenciais-mercado-pago", async (t) => {
                 const resposta = await chamar(cliente, {
                     ...TRES_CHAVES,
                     public_key: publica,
+                    access_token: token,
                 }, buscar);
                 assertEquals(resposta.status, 200);
                 assertEquals(estado.loja.mp_public_key, publica);
@@ -1667,9 +1680,11 @@ Deno.test("credenciais-mercado-pago", async (t) => {
             );
             assertEquals(resposta.status, 200);
             const corpo = await resposta.json();
-            // O teste rodou, com o token JÁ SALVO (decifrado).
-            assertEquals(mp.anotacoes.length, 1);
+            // O teste rodou, com o token JÁ SALVO (decifrado). T1 (02/12/2026):
+            // a recusa só vale confirmada — o 401 se repete e são DUAS chamadas.
+            assertEquals(mp.anotacoes.length, 2);
             assertEquals(mp.anotacoes[0].bearer, `Bearer ${TOKEN_FALSO}`);
+            assertEquals(mp.anotacoes[1].bearer, `Bearer ${TOKEN_FALSO}`);
             assertEquals(corpo.pix_desligado, true);
             assertEquals(corpo.pix_ligado, false);
             assertEquals(estado.loja.pagamento_online, false);
@@ -2553,8 +2568,11 @@ Deno.test("credenciais-mercado-pago", async (t) => {
     const AVISO_CHAVES_DE_TESTE = `${AVISO_BASE_DE_TESTE} O PIX fica desligado até lá.`;
     const AVISO_SANDBOX_DECLARADO =
         "Chave de TESTE: o PIX não vai receber dinheiro de verdade.";
+    // Par de teste inteiro (TEST-/TEST-): o `salvar` recusa Public Key que não é
+    // TEST- com token TEST- (02/12/2026).
     const TRES_CHAVES_COM_TOKEN_DE_TESTE = {
         ...TRES_CHAVES,
+        public_key: "TEST-00000000-0000-4000-8000-000000000002",
         access_token: "TEST-token-falso-de-teste-5555",
     };
 

@@ -27,6 +27,7 @@ import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 let PEDIDOS_PENDENTES = 0;
+let devolucoesFalham = false;
 const handlersDoTempoReal = new Map<string, (payload?: unknown) => void>();
 const statusPorCanal = new Map<string, (status: string) => void>();
 
@@ -68,8 +69,8 @@ vi.mock("@/lib/supabase", () => ({
       return Promise.resolve(
         nome === "admin_devolucoes_listar"
           ? {
-              data: { total: 0, itens: [], contagem: { solicitada: 0 } },
-              error: null,
+              data: { total: 1, itens: [], contagem: { solicitada: 1 } },
+              error: devolucoesFalham ? { message: "Falha temporária" } : null,
             }
           : { data: { total_count: 0 }, error: null },
       );
@@ -149,6 +150,7 @@ describe("AdminLayout — o sino avisa a lista quando o numero muda", () => {
 
   beforeEach(async () => {
     PEDIDOS_PENDENTES = 0;
+    devolucoesFalham = false;
     avisos = 0;
     handlersDoTempoReal.clear();
     statusPorCanal.clear();
@@ -199,6 +201,7 @@ describe("AdminLayout — o sino avisa a lista quando o numero muda", () => {
     });
     hospedeiro.remove();
     vi.unstubAllGlobals();
+    vi.useRealTimers();
   });
 
   const pulsoDePedidos = () =>
@@ -290,6 +293,30 @@ describe("AdminLayout — o sino avisa a lista quando o numero muda", () => {
     });
     await passarAJanelaDeAgrupamento();
 
+    expect(avisos).toBe(1);
+  });
+
+  it("recuperação da consulta de devoluções com o mesmo total pede uma releitura", async () => {
+    vi.useFakeTimers();
+    devolucoesFalham = true;
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+      await vi.advanceTimersByTimeAsync(1300);
+    });
+    expect(hospedeiro.textContent).toContain("Falha ao conferir avisos");
+    expect(avisos).toBe(0);
+
+    devolucoesFalham = false;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4000);
+    });
+    expect(hospedeiro.textContent).not.toContain("Falha ao conferir avisos");
+    expect(avisos).toBe(1);
+
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+      await vi.advanceTimersByTimeAsync(1300);
+    });
     expect(avisos).toBe(1);
   });
 

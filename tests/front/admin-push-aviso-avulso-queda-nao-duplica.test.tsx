@@ -60,7 +60,7 @@ vi.mock("@/lib/supabase", () => ({
           select: () => Promise.resolve({ count: 0, error: null }),
         };
       }
-      if (tabela === "public_profiles") {
+      if (tabela === "profiles") {
         return {
           select: () => ({
             eq: () => ({
@@ -218,14 +218,15 @@ describe("Avisar clientes: aviso avulso no sino com a conexão caindo", () => {
   // O botão só habilita com alcance medido > 0: a cliente tem aparelho na
   // medição e o perde antes do toque (a mesma corrida dos testes irmãos),
   // e o envio cai no caminho do aviso só dentro do app.
+  const CLIENTE_ID = "00000000-0000-4000-8000-000000000001";
   async function abrirEscrever(texto: string, corpo: string) {
     estado.aparelhosDoCliente = [
-      { user_id: "cliente-1", endpoint: "e1", p256dh: "p", auth: "a" },
+      { user_id: CLIENTE_ID, endpoint: "e1", p256dh: "p", auth: "a" },
     ];
     const { AdminPushView } = await import("@/views/admin/AdminPushView");
     await act(async () => {
       raiz.render(
-        <AdminPushView onNavigate={vi.fn()} targetUserId="cliente-1" />,
+        <AdminPushView onNavigate={vi.fn()} targetUserId={CLIENTE_ID} />,
       );
     });
     await act(async () => {

@@ -223,7 +223,7 @@ Deno.test("1391200: o pre-voo vem antes da troca e a conferencia depois; o pre-v
   assert.ok(rollback.slice(iConfR).includes(`'${H_VIGENTE}'`));
 });
 
-Deno.test("1391200: so a 20261177 e este par definem fin__movimentos", () => {
+Deno.test("1391200: a cadeia de corpos de fin__movimentos tem a 77, a 1391200, a 1675 e a 1679", () => {
   const todas = [...Deno.readDirSync(new URL("supabase/migrations/", DIR))]
     .map((e) => e.name)
     .filter((n) => n.endsWith(".sql") && !n.startsWith("_"));
@@ -234,7 +234,15 @@ Deno.test("1391200: so a 20261177 e este par definem fin__movimentos", () => {
   );
   assert.deepEqual(
     definem.sort(),
-    [VIGENTE, NOME, `rollback-manual-${NOME}`].sort(),
+    [
+      VIGENTE,
+      NOME,
+      `rollback-manual-${NOME}`,
+      "20261675000000_a_devolucao_por_fora_guarda_de_onde_saiu_o_dinheiro.sql",
+      "rollback-manual-20261675000000_a_devolucao_por_fora_guarda_de_onde_saiu_o_dinheiro.sql",
+      "20261679000000_o_estorno_vinculado_fica_no_mes_da_saida.sql",
+      "rollback-manual-20261679000000_o_estorno_vinculado_fica_no_mes_da_saida.sql",
+    ].sort(),
   );
 });
 

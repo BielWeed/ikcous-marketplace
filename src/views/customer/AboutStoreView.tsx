@@ -117,7 +117,7 @@ export function AboutStoreView() {
   const [trocasAbertas, setTrocasAbertas] = useState(false);
   // Sem rede o mapa e o link do Google levam a uma página de erro: o endereço
   // em texto e o aviso "Sem internet" tomam o lugar.
-  const semInternet = useOnlineStatus();
+  const semInternet = useOnlineStatus({ passivo: true });
 
   const storeName = nomeDaLoja(config);
   const horario = config.businessHours?.trim() || "";
@@ -152,7 +152,11 @@ export function AboutStoreView() {
   // O Google geocodifica a query sozinho no embed — sem chave, sem serviço
   // pago, sem geocoder nosso. Por isso o chip segue "Localização
   // aproximada": query de texto, nunca coordenada cravada.
-  const onde = config.storeAddress?.trim() || config.originCep?.trim() || local;
+  // Vazio explícito = endereço retirado. Não voltar a expor o CEP do frete.
+  const onde =
+    config.storeAddress === ""
+      ? ""
+      : config.storeAddress?.trim() || config.originCep?.trim() || local;
   const queryMaps = onde ? encodeURIComponent(onde) : "";
 
   // Mesma cascata do Header: logo do banco → asset local do build → inicial.

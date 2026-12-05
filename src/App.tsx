@@ -12,6 +12,7 @@ import { CONTAINER_DO_COMPUTADOR } from "@/components/desktop/medidas";
 import { AdminAreaGate } from "@/components/layouts/AdminAreaGate";
 import { TelaDeVerificacaoFalhou } from "@/components/layouts/TelaDeVerificacaoFalhou";
 import { MaintenanceView } from "@/components/pwa/MaintenanceView";
+import { PWAUpdateManager } from "@/components/pwa/PWAUpdateGate";
 import { aoIniciarAposAtualizacao } from "@/components/pwa/ao-iniciar-apos-atualizacao";
 import { applyThemeColor, branding } from "@/config/branding";
 import { sessionStorageSeguro } from "@/lib/armazenamento-seguro";
@@ -30,6 +31,7 @@ import {
   haEnvioDoCheckoutEmCurso,
 } from "@/lib/envio-do-checkout-em-curso";
 import { nomeTemConteudoVisivel } from "@/lib/nome-visivel";
+import { chaveDaTelaDoCheckout } from "@/lib/pagamento-na-tela-quando-a-sessao-cai";
 import {
   PRAZO_DA_SESSAO_NA_RECARGA_MS,
   esquecerPedidoPendenteDoCheckout,
@@ -210,7 +212,11 @@ function AdminRouteLoading() {
 function AdminAccessDenied({
   onNavigate,
 }: {
-  readonly onNavigate: (view: View) => void;
+  readonly onNavigate: (
+    view: View,
+    id?: string,
+    bypassDirtyCheck?: boolean,
+  ) => void;
 }) {
   // #123 — três estados: "unknown" (a RPC `is_admin` ainda não respondeu)
   // não pode ser tratado como "não é admin". Um admin legítimo, no boot,
@@ -242,10 +248,12 @@ function AdminAccessDenied({
     if (adminStatus === "unknown") return;
 
     // Confirmado que não é admin: redireciona com aviso.
+    // O efeito do filho roda antes da limpeza do pai no commit da revogação,
+    // então o bypass impede o diálogo de formulário sujo de travar a expulsão.
     if (adminStatus !== "admin") {
       console.warn("[App] Admin access denied. Redirecting to home.");
       toast.error("Acesso restrito a administradores.");
-      onNavigate("home");
+      onNavigate("home", undefined, true);
     }
   }, [onNavigate, adminStatus, loading, user]);
 
@@ -257,7 +265,7 @@ function AdminAccessDenied({
     return (
       <TelaDeVerificacaoFalhou
         onTentarDeNovo={tentarVerificarAdminDeNovo}
-        onVoltar={() => onNavigate("home")}
+        onVoltar={() => onNavigate("home", undefined, true)}
       />
     );
   }
@@ -328,11 +336,6 @@ const CheckoutView = lazyWithPreload(() =>
 const NotificationsView = lazyWithPreload(() =>
   import("@/views/customer/NotificationsView").then((m) => ({
     default: m.NotificationsView,
-  })),
-);
-const OrderSuccessView = lazyWithPreload(() =>
-  import("@/views/customer/OrderSuccessView").then((m) => ({
-    default: m.OrderSuccessView,
   })),
 );
 const ProfileView = lazyWithPreload(() =>
@@ -442,7 +445,6 @@ const VIEW_COMPONENTS = {
   login: AuthView,
   favorites: FavoritesView,
   notifications: NotificationsView,
-  "order-success": OrderSuccessView,
   orders: CartView,
   "order-details": OrderDetailsView,
   "recently-viewed": HomeView,
@@ -618,6 +620,38 @@ const ADMIN_TABS_SET = new Set([
   "admin-customers",
   "admin-settings",
 ]);
+
+const VIEWS_COM_ID_NA_URL = new Set<View>([
+  "product-detail",
+  "user-profile",
+  "order-details",
+  "admin-product-form",
+  "admin-coupon-form",
+  "admin-user-detail",
+  "admin-orders",
+  "admin-devolucoes",
+  "admin-push",
+  "address-form",
+]);
+
+const limparEstadoDoHistorico = (
+  state: unknown,
+  view: View,
+  id?: string | null,
+): Record<string, unknown> => {
+  const base: Record<string, unknown> =
+    state && typeof state === "object"
+      ? (state as Record<string, unknown>)
+      : {};
+  const {
+    modal: _modal,
+    folhaDePolitica: _folha,
+    isBase: _isBase,
+    id: _id,
+    ...resto
+  } = base;
+  return id ? { ...resto, view, id } : { ...resto, view };
+};
 
 const AppBadgeSynchronizer = React.memo(function AppBadgeSynchronizer() {
   const { cartCount } = useCartState();
@@ -804,8 +838,9 @@ const AppContent = () => {
     usuarioAnteriorDaRecargaRef.current = idDoUsuarioDaRecarga;
     if (anterior && anterior !== idDoUsuarioDaRecarga) {
       esquecerPedidoPendenteDoCheckout(anterior);
-      // A chave de idempotência do pedido de A também sai com A (caça 7).
-      esquecerChaveDoPedidoDe(anterior);
+      // Na troca direta A → B, A sai. No logout A → visitante, o registro
+      // da compra em voo precisa sobreviver para A não criar um duplicado.
+      if (idDoUsuarioDaRecarga) esquecerChaveDoPedidoDe(anterior);
     }
   }, [idDoUsuarioDaRecarga]);
   const [selectedProductId, setSelectedProductId] = useState<string | null>(
@@ -832,14 +867,62 @@ const AppContent = () => {
     ReadonlyMap<View, number>
   >(() => new Map());
 
-  const isAdminDirtyRef = useRef(false);
+  const [publicacaoDeProdutoEmAndamento, setPublicacaoEmAndamento] =
+    useState(false);
+  const setPublicacaoDeProdutoEmAndamento = useCallback((pendente: boolean) => {
+    setPublicacaoEmAndamento(pendente);
+    // O aviso pede só para esperar, não deixa uma saída agendada.
+    if (!pendente) setPendingNavigation(null);
+  }, []);
+
+  const painelAdminMontado =
+    isAdmin && currentView.startsWith("admin") && currentView !== "admin-login";
+
+  const bloquearSaidaDoFormulario =
+    painelAdminMontado && (isAdminDirty || publicacaoDeProdutoEmAndamento);
+  const bloquearSaidaDoFormularioRef = useRef(false);
   useEffect(() => {
-    isAdminDirtyRef.current = isAdminDirty;
-  }, [isAdminDirty]);
+    bloquearSaidaDoFormularioRef.current = bloquearSaidaDoFormulario;
+  }, [bloquearSaidaDoFormulario]);
+
+  // Ao sair do painel, perder acesso admin ou trocar de conta admin na mesma
+  // aba, zera as guardas do painel para não prender `beforeunload`, o diálogo
+  // de saída nem o `PWAUpdateManager` fora do painel. O rastreio por
+  // `adminAnteriorRef` garante que um boot frio (`false -> true`) nunca apague
+  // rascunhos restaurados no mount dos formulários filhos (cujo efeito roda
+  // antes do efeito do pai). `backOverride` fica intacto porque o Checkout fora
+  // do painel também o utiliza.
+  const adminAnteriorRef = useRef<{
+    ativo: boolean;
+    userId: string | null;
+  }>({ ativo: false, userId: null });
+  useEffect(() => {
+    const userIdAtual = user?.id ?? null;
+    const anterior = adminAnteriorRef.current;
+    adminAnteriorRef.current = {
+      ativo: painelAdminMontado,
+      userId: painelAdminMontado ? userIdAtual : null,
+    };
+    const saiuDoPainel = anterior.ativo && !painelAdminMontado;
+    const trocouDeAdmin =
+      anterior.ativo &&
+      painelAdminMontado &&
+      anterior.userId !== null &&
+      anterior.userId !== userIdAtual;
+    if (!saiuDoPainel && !trocouDeAdmin) return;
+
+    setIsAdminDirty(false);
+    setPublicacaoEmAndamento(false);
+    setRascunhoDePedidoPendente(false);
+    setPendingNavigation(null);
+    bloquearSaidaDoFormularioRef.current = false;
+  }, [painelAdminMontado, user?.id]);
 
   // A ficha pode ficar montada atrás de outra aba. Sua guarda interna do
   // Voltar é própria; só o aviso nativo é compartilhado com os formulários.
-  const protegerSaidaDaPagina = isAdminDirty || rascunhoDePedidoPendente;
+  const protegerSaidaDaPagina =
+    bloquearSaidaDoFormulario ||
+    (painelAdminMontado && rascunhoDePedidoPendente);
   useEffect(() => {
     if (!protegerSaidaDaPagina) return;
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
@@ -962,9 +1045,11 @@ const AppContent = () => {
     if (pathname !== "/" && !/^\/home\/?$/i.test(pathname)) return;
     const state = globalThis.history.state;
     if ((state?.termoDaBuscaNaHome ?? "") !== searchQuery) {
-      globalThis.history.replaceState(
-        { ...state, termoDaBuscaNaHome: searchQuery },
-        "",
+      const novoEstado = { ...state, termoDaBuscaNaHome: searchQuery };
+      globalThis.history.replaceState(novoEstado, "");
+      estadoAtualDoHistoricoRef.current = limparEstadoDoHistorico(
+        novoEstado,
+        "home",
       );
     }
   }, [currentView, searchQuery]);
@@ -1088,10 +1173,33 @@ const AppContent = () => {
   const isTransitioningRef = useRef(false);
   const lastTransitionStartTimeRef = useRef(0);
   const latestTargetViewRef = useRef<{ view: View; id?: string } | null>(null);
+  const preloadSeqRef = useRef(0);
+  const estadoAtualDoHistoricoRef = useRef<Record<string, unknown> | null>(
+    null,
+  );
+  const descarteConsumidoRef = useRef<typeof pendingNavigation>(null);
   const activeTransitionRef = useRef<any>(null);
   const scrollPositionsRef = useRef<Record<string, number>>({});
   const loaderTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const safetyTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const cancelarPreloadPendente = useCallback(
+    (destinoAtual: { view: View; id?: string }) => {
+      preloadSeqRef.current += 1;
+      latestTargetViewRef.current = destinoAtual;
+      if (loaderTimeoutRef.current) {
+        clearTimeout(loaderTimeoutRef.current);
+        loaderTimeoutRef.current = null;
+      }
+      if (safetyTimeoutRef.current) {
+        clearTimeout(safetyTimeoutRef.current);
+        safetyTimeoutRef.current = null;
+      }
+      isTransitioningRef.current = false;
+      setIsRouteLoading(false);
+    },
+    [],
+  );
   const navigationDirectionRef = useRef<"forward" | "back" | "none">("forward");
   const swipeBackActiveRef = useRef(false);
   const [navigationDirection, setNavigationDirection] = useState<
@@ -1115,8 +1223,7 @@ const AppContent = () => {
 
   // useAppBadge is now consumed in AppBadgeSynchronizer to avoid root re-renders
 
-  const { prefetchView, prefetchAll, prefetchViewPromise } =
-    usePrefetchOnHover();
+  const { prefetchView, prefetchViewPromise } = usePrefetchOnHover();
 
   const saveCurrentScroll = useCallback(() => {
     const currView = currentViewRef.current;
@@ -1198,6 +1305,7 @@ const AppContent = () => {
         currentViewRef.current === view &&
         selectedProductIdRef.current === (id || null)
       ) {
+        cancelarPreloadPendente({ view, id });
         const scrollContainer = view.startsWith("admin")
           ? document.querySelector(".active-scroll-container")
           : mainRef.current;
@@ -1207,7 +1315,7 @@ const AppContent = () => {
         return;
       }
 
-      if (isAdminDirtyRef.current && !bypassDirtyCheck) {
+      if (bloquearSaidaDoFormularioRef.current && !bypassDirtyCheck) {
         setPendingNavigation({ view, id });
         return;
       }
@@ -1324,6 +1432,7 @@ const AppContent = () => {
 
       // Handle click on same active tab/view (Scroll to Top)
       if (!isReallyDifferent) {
+        cancelarPreloadPendente({ view: targetView, id });
         const scrollContainer = targetView.startsWith("admin")
           ? document.querySelector(".active-scroll-container")
           : mainRef.current;
@@ -1341,16 +1450,18 @@ const AppContent = () => {
       // produto, com a foto do card indo para a foto principal) o caminho
       // abaixo continua valendo.
       if (!isDifferentView && targetView === "admin-devolucoes") {
-        latestTargetViewRef.current = { view: targetView, id };
+        cancelarPreloadPendente({ view: targetView, id });
         setSelectedProductId(id || null);
         const path = id ? `/${targetView}?id=${id}` : `/${targetView}`;
         const currentPathAndSearch =
           globalThis.location.pathname + globalThis.location.search;
         if (currentPathAndSearch !== path) {
-          globalThis.history.pushState(
-            { view: targetView, id, from: currView },
-            "",
-            path,
+          const nextState = { view: targetView, id, from: currView };
+          globalThis.history.pushState(nextState, "", path);
+          estadoAtualDoHistoricoRef.current = limparEstadoDoHistorico(
+            nextState,
+            targetView,
+            id,
           );
         }
         return;
@@ -1381,21 +1492,22 @@ const AppContent = () => {
       const isTabToTabAdmin = isFromAdminTab && isToAdminTab;
 
       if (isCartOrdersTransition) {
+        cancelarPreloadPendente({ view: targetView, id });
         setSelectedProductId(id || null);
         setCurrentView(targetView);
         setBackOverride(null);
-        isTransitioningRef.current = false;
-        setIsRouteLoading(false);
 
         // Sync URL without full reload
         const path = targetView === "home" ? "/" : `/${targetView}`;
         const currentPathAndSearch =
           globalThis.location.pathname + globalThis.location.search;
         if (currentPathAndSearch !== path) {
-          globalThis.history.pushState(
-            { view: targetView, id, from: fromView },
-            "",
-            path,
+          const nextState = { view: targetView, id, from: fromView };
+          globalThis.history.pushState(nextState, "", path);
+          estadoAtualDoHistoricoRef.current = limparEstadoDoHistorico(
+            nextState,
+            targetView,
+            id,
           );
         }
         return;
@@ -1495,23 +1607,7 @@ const AppContent = () => {
         // Sync URL without full reload
         let path =
           targetView === "home" ? caminhoDaHomeRef.current() : `/${targetView}`;
-        if (
-          [
-            "product-detail",
-            "user-profile",
-            "order-details",
-            "admin-product-form",
-            "admin-coupon-form",
-            "admin-user-detail",
-            "admin-orders",
-            "admin-devolucoes",
-            "admin-push",
-            // Editar endereço: o id na URL é o que faz o link aberto em outra
-            // aba editar o endereço, em vez de abrir "Novo endereço".
-            "address-form",
-          ].includes(targetView) &&
-          id
-        ) {
+        if (VIEWS_COM_ID_NA_URL.has(targetView) && id) {
           path = `/${targetView}?id=${id}`;
         }
         if (targetView === "auth" && opts?.abrirRecuperacao) {
@@ -1583,9 +1679,21 @@ const AppContent = () => {
           } else {
             globalThis.history.pushState(state, "", path);
           }
+          estadoAtualDoHistoricoRef.current = limparEstadoDoHistorico(
+            state,
+            targetView,
+            id,
+          );
+        } else {
+          estadoAtualDoHistoricoRef.current = limparEstadoDoHistorico(
+            globalThis.history.state,
+            targetView,
+            id,
+          );
         }
       };
 
+      const seqDoPreload = ++preloadSeqRef.current;
       latestTargetViewRef.current = { view: targetView, id };
 
       if (isDifferentView) {
@@ -1624,6 +1732,7 @@ const AppContent = () => {
 
           Promise.all([prefetchPromise, preloadPromise])
             .then(() => {
+              if (preloadSeqRef.current !== seqDoPreload) return;
               if (safetyTimeoutRef.current) {
                 clearTimeout(safetyTimeoutRef.current);
                 safetyTimeoutRef.current = null;
@@ -1644,6 +1753,7 @@ const AppContent = () => {
               }
             })
             .catch((err) => {
+              if (preloadSeqRef.current !== seqDoPreload) return;
               if (safetyTimeoutRef.current) {
                 clearTimeout(safetyTimeoutRef.current);
                 safetyTimeoutRef.current = null;
@@ -1661,7 +1771,9 @@ const AppContent = () => {
               }
             })
             .finally(() => {
-              setIsRouteLoading(false);
+              if (preloadSeqRef.current === seqDoPreload) {
+                setIsRouteLoading(false);
+              }
             });
         }
       } else {
@@ -1674,6 +1786,7 @@ const AppContent = () => {
       prefetchViewPromise,
       saveCurrentScroll,
       cargaNoCheckout,
+      cancelarPreloadPendente,
     ],
   );
 
@@ -1728,9 +1841,9 @@ const AppContent = () => {
   useWebVitals();
 
   // Prefetch por hover/touch das views admin é feito dentro do AdminLayout
-  // (handleHoverTab). O prefetch em massa do boot (useEffect abaixo, com
-  // prefetchAll) só inclui essas views quando isAdminRef confirma o
-  // visitante como lojista — ver App-2114.
+  // (handleHoverTab). T51-02: sem aquecimento em massa no boot — o prefetch
+  // acontece sob demanda via usePredictiveNavigation, useBehavioralPrefetch
+  // e hover/touch (prefetchView), preservando scripts/precacheNucleo.ts.
 
   const favoriteIds = React.useMemo(
     () => favorites.map((p) => p.id),
@@ -2589,8 +2702,37 @@ const AppContent = () => {
           selectedProductIdRef.current === finalSelectedProductId
         ) {
           // Já estamos no mesmo destino. Evitar transições e renderizações redundantes.
-          isTransitioningRef.current = false;
+          estadoAtualDoHistoricoRef.current = limparEstadoDoHistorico(
+            globalThis.history.state,
+            targetView,
+            finalSelectedProductId,
+          );
+          if (origem === "popstate") {
+            cancelarPreloadPendente({
+              view: targetView,
+              id: finalSelectedProductId ?? undefined,
+            });
+          } else {
+            isTransitioningRef.current = false;
+          }
           return;
+        }
+
+        if (origem === "popstate") {
+          preloadSeqRef.current += 1;
+          latestTargetViewRef.current = {
+            view: targetView,
+            id: finalSelectedProductId ?? undefined,
+          };
+          if (loaderTimeoutRef.current) {
+            clearTimeout(loaderTimeoutRef.current);
+            loaderTimeoutRef.current = null;
+          }
+          if (safetyTimeoutRef.current) {
+            clearTimeout(safetyTimeoutRef.current);
+            safetyTimeoutRef.current = null;
+          }
+          setIsRouteLoading(false);
         }
 
         if (origem === "popstate" && targetView === "search") {
@@ -2620,6 +2762,11 @@ const AppContent = () => {
           (currentViewRef.current === "orders" && targetView === "cart");
 
         if (isCartOrdersTransition) {
+          estadoAtualDoHistoricoRef.current = limparEstadoDoHistorico(
+            globalThis.history.state,
+            targetView,
+            nextSelectedProductId,
+          );
           setCurrentView(targetView);
           if (!isGoingBackToHomeFromProduct) {
             setSelectedProductId(nextSelectedProductId);
@@ -2715,17 +2862,50 @@ const AppContent = () => {
             caminhoDaHomeRef.current(),
           );
         }
+        estadoAtualDoHistoricoRef.current = limparEstadoDoHistorico(
+          globalThis.history.state,
+          targetView,
+          finalSelectedProductId,
+        );
       } else {
         isTransitioningRef.current = false;
         // Endereço que o app não conhece (/produto/abc, /product/<id>): a
         // tela já é a Home; o endereço passa a ser o dela também. replaceState
         // (nunca pushState) para não empilhar entrada no histórico.
+        const estadoHome = { view: "home" };
         globalThis.history.replaceState(
-          { view: "home" },
+          estadoHome,
           "",
           caminhoDaHomeRef.current() + globalThis.location.hash,
         );
+        estadoAtualDoHistoricoRef.current = limparEstadoDoHistorico(
+          estadoHome,
+          "home",
+        );
+        if (origem === "popstate") {
+          cancelarPreloadPendente({ view: "home" });
+        }
       }
+    };
+
+    const reporEntradaAtual = (view: View, id: string | null) => {
+      const idSeguro =
+        view === "home" || view === "favorites" || view === "search"
+          ? null
+          : id;
+      const path =
+        view === "home"
+          ? caminhoDaHomeRef.current()
+          : VIEWS_COM_ID_NA_URL.has(view) && idSeguro
+            ? `/${view}?id=${idSeguro}`
+            : `/${view}`;
+      const base =
+        estadoAtualDoHistoricoRef.current?.view === view
+          ? estadoAtualDoHistoricoRef.current
+          : null;
+      const estado = limparEstadoDoHistorico(base, view, idSeguro);
+      estadoAtualDoHistoricoRef.current = estado;
+      globalThis.history.pushState(estado, "", path);
     };
 
     syncWithUrl("efeito");
@@ -2751,30 +2931,11 @@ const AppContent = () => {
         backOverrideRef.current();
         // Fall through to syncWithUrl to handle any potential URL changes
       } else {
-        if (isAdminDirtyRef.current) {
+        if (bloquearSaidaDoFormularioRef.current) {
           console.warn("[App] Popstate blocked by unsaved changes.");
-          const path =
-            currentViewRef.current === "home"
-              ? "/"
-              : [
-                    "product-detail",
-                    "user-profile",
-                    "order-details",
-                    "admin-product-form",
-                    "admin-coupon-form",
-                    "admin-user-detail",
-                    "admin-orders",
-                    "admin-devolucoes",
-                    "admin-push",
-                    "address-form",
-                  ].includes(currentViewRef.current) &&
-                  selectedProductIdRef.current
-                ? `/${currentViewRef.current}?id=${selectedProductIdRef.current}`
-                : `/${currentViewRef.current}`;
-          globalThis.history.pushState(
-            globalThis.history.state || { view: currentViewRef.current },
-            "",
-            path,
+          reporEntradaAtual(
+            currentViewRef.current,
+            selectedProductIdRef.current,
           );
 
           const targetState = e.state;
@@ -2797,27 +2958,9 @@ const AppContent = () => {
             "[App] Popstate blocked by transition lock. Reverting history to maintain sync.",
           );
           // Re-push the state to prevent URL getting out of sync with current locked view
-          const path =
-            currentView === "home"
-              ? caminhoDaHomeRef.current()
-              : [
-                    "product-detail",
-                    "user-profile",
-                    "order-details",
-                    "admin-product-form",
-                    "admin-coupon-form",
-                    "admin-user-detail",
-                    "admin-orders",
-                    "admin-devolucoes",
-                    "admin-push",
-                    "address-form",
-                  ].includes(currentView) && selectedProductId
-                ? `/${currentView}?id=${selectedProductId}`
-                : `/${currentView}`;
-          globalThis.history.pushState(
-            globalThis.history.state || { view: currentView },
-            "",
-            path,
+          reporEntradaAtual(
+            currentViewRef.current,
+            selectedProductIdRef.current,
           );
           return;
         }
@@ -2873,6 +3016,7 @@ const AppContent = () => {
     isTransitionSupported,
     selectedProductId,
     saveCurrentScroll,
+    cancelarPreloadPendente,
   ]);
 
   // A busca é limpa quando a cliente TROCA de tela (sair da Home/da busca para
@@ -3132,21 +3276,6 @@ const AppContent = () => {
     return () => clearTimeout(safetyTimer);
   }, [authLoading, productsLoading]);
 
-  // Preemptively prefetch all view chunks in background when network is idle.
-  // App-2114: as views "admin-*" só entram quando `isAdminRef` já confirma o
-  // visitante como lojista — antes disso, prefetchAll baixava o painel
-  // inteiro (1,23 MB + recharts do dashboard) para todo cliente. Lê o ref
-  // (não `isAdmin` direto) para não reiniciar este timer de boot toda vez
-  // que o status de admin mudar — só importa o valor no instante do disparo.
-  useEffect(() => {
-    if (!authLoading && !productsLoading) {
-      const timer = setTimeout(() => {
-        prefetchAll(isAdminRef.current);
-      }, 800); // 800ms delay to ensure first paint is completely done
-      return () => clearTimeout(timer);
-    }
-  }, [authLoading, productsLoading, prefetchAll]);
-
   const handleToggleFavorite = useCallback(
     (product: Product) => {
       toggleFavorite(product);
@@ -3224,7 +3353,9 @@ const AppContent = () => {
                   Não conseguimos carregar este produto
                 </h2>
                 <p className="max-w-[260px] text-sm leading-relaxed text-zinc-500">
-                  Confira sua internet e tente de novo.
+                  {navigator.onLine === false
+                    ? "Confira sua internet e tente de novo."
+                    : "A loja não respondeu agora. Tente de novo em instantes."}
                 </p>
                 <button
                   type="button"
@@ -3300,7 +3431,9 @@ const AppContent = () => {
           <PreloadedOrLazy
             component={CheckoutView}
             props={{
-              key: user?.id ? `checkout-${user.id}` : "checkout-guest",
+              // A conta na `key`: trocar de conta (ou a sessão cair) remonta a
+              // tela. Ver `pagamento-na-tela-quando-a-sessao-cai.ts`.
+              key: chaveDaTelaDoCheckout(user?.id),
               onNavigate: handleNavigate,
               onSetBackOverride: setBackOverride,
               // Frente 10: pedido retomado do card (OrderDetailsView) — o
@@ -3333,14 +3466,6 @@ const AppContent = () => {
               onNavigate: handleNavigate,
               onCategoryChange: handleCategoryChange,
             }}
-          />
-        );
-
-      case "order-success":
-        return (
-          <PreloadedOrLazy
-            component={OrderSuccessView}
-            props={{ onNavigate: handleNavigate }}
           />
         );
 
@@ -3472,7 +3597,7 @@ const AppContent = () => {
         typeof destino !== "string" ||
         !destino.startsWith("admin")
       ) {
-        return <MaintenanceView />;
+        return <MaintenanceView whatsappDaLoja={config.whatsappNumber} />;
       }
     }
 
@@ -3569,7 +3694,10 @@ const AppContent = () => {
               index={0}
               activeIndex={activeTabIdx}
             >
-              <LocalErrorBoundary variante="cliente">
+              <LocalErrorBoundary
+                variante="cliente"
+                telaAtiva={currentView === "home"}
+              >
                 <DeferredTabContent active={currentView === "home"}>
                   <PreloadedOrLazy
                     component={HomeView}
@@ -3607,7 +3735,10 @@ const AppContent = () => {
               index={1}
               activeIndex={activeTabIdx}
             >
-              <LocalErrorBoundary variante="cliente">
+              <LocalErrorBoundary
+                variante="cliente"
+                telaAtiva={currentView === "favorites"}
+              >
                 <DeferredTabContent active={currentView === "favorites"}>
                   <PreloadedOrLazy
                     component={FavoritesView}
@@ -3638,7 +3769,10 @@ const AppContent = () => {
               index={2}
               activeIndex={activeTabIdx}
             >
-              <LocalErrorBoundary variante="cliente">
+              <LocalErrorBoundary
+                variante="cliente"
+                telaAtiva={currentView === "cart" || currentView === "orders"}
+              >
                 <DeferredTabContent
                   active={currentView === "cart" || currentView === "orders"}
                 >
@@ -3665,7 +3799,10 @@ const AppContent = () => {
               index={3}
               activeIndex={activeTabIdx}
             >
-              <LocalErrorBoundary variante="cliente">
+              <LocalErrorBoundary
+                variante="cliente"
+                telaAtiva={currentView === "profile"}
+              >
                 <DeferredTabContent active={currentView === "profile"}>
                   <PreloadedOrLazy
                     component={ProfileView}
@@ -3696,7 +3833,10 @@ const AppContent = () => {
                 index={0}
                 activeIndex={activeTabIdx}
               >
-                <LocalErrorBoundary variante="cliente">
+                <LocalErrorBoundary
+                  variante="cliente"
+                  telaAtiva={currentView === "home"}
+                >
                   <DeferredTabContent active={currentView === "home"}>
                     <PreloadedOrLazy
                       component={HomeView}
@@ -3732,7 +3872,10 @@ const AppContent = () => {
                 index={1}
                 activeIndex={activeTabIdx}
               >
-                <LocalErrorBoundary variante="cliente">
+                <LocalErrorBoundary
+                  variante="cliente"
+                  telaAtiva={currentView === "favorites"}
+                >
                   <DeferredTabContent active={currentView === "favorites"}>
                     <PreloadedOrLazy
                       component={FavoritesView}
@@ -3761,7 +3904,10 @@ const AppContent = () => {
                 index={2}
                 activeIndex={activeTabIdx}
               >
-                <LocalErrorBoundary variante="cliente">
+                <LocalErrorBoundary
+                  variante="cliente"
+                  telaAtiva={currentView === "cart" || currentView === "orders"}
+                >
                   <DeferredTabContent
                     active={currentView === "cart" || currentView === "orders"}
                   >
@@ -3789,7 +3935,10 @@ const AppContent = () => {
                 index={3}
                 activeIndex={activeTabIdx}
               >
-                <LocalErrorBoundary variante="cliente">
+                <LocalErrorBoundary
+                  variante="cliente"
+                  telaAtiva={currentView === "profile"}
+                >
                   <DeferredTabContent active={currentView === "profile"}>
                     <PreloadedOrLazy
                       component={ProfileView}
@@ -4010,6 +4159,9 @@ const AppContent = () => {
                   onNavigate={handleNavigate}
                   selectedProductId={selectedProductId}
                   setIsAdminDirty={setIsAdminDirty}
+                  setPublicacaoDeProdutoEmAndamento={
+                    setPublicacaoDeProdutoEmAndamento
+                  }
                   setRascunhoDePedidoPendente={setRascunhoDePedidoPendente}
                   setBackOverride={setBackOverride}
                   handleAdminUserDetailBack={handleAdminUserDetailBack}
@@ -4040,134 +4192,134 @@ const AppContent = () => {
         </React.Suspense>
       )}
 
-      {!currentView.startsWith("admin") &&
-        currentView !== "order-success" &&
-        !isKeyboardOpen && (
-          <>
-            <React.Suspense fallback={null}>
-              <PushNotificationBanner
-                currentView={currentView}
-                isKeyboardOpen={isKeyboardOpen}
-                onVisibleChange={setConviteVisivel}
-              />
-            </React.Suspense>
-            {/* Fallback com a GEOMETRIA da barra (fixed bottom + 64px +
+      {!currentView.startsWith("admin") && !isKeyboardOpen && (
+        <>
+          <React.Suspense fallback={null}>
+            <PushNotificationBanner
+              currentView={currentView}
+              isKeyboardOpen={isKeyboardOpen}
+              onVisibleChange={setConviteVisivel}
+            />
+          </React.Suspense>
+          {/* Fallback com a GEOMETRIA da barra (fixed bottom + 64px +
                 safe-area + fundo, e as mesmas classes md: da barra real,
                 para o desktop não ver a faixa virar pílula): a barra é
                 fixed e não salta, mas sem reserva o toque no lugar do
                 carrinho cedia no card por baixo durante a janela do chunk
                 (achado b3 do laudo). As classes são cópia literal do
                 <nav> de BottomNav.tsx — se ele mudar, este fallback muda. */}
-            <React.Suspense
-              fallback={
-                <nav
-                  aria-label="Navegação principal"
-                  className="pb-safe fixed inset-x-0 bottom-0 z-[120] flex-shrink-0 border-t border-zinc-100 bg-white/95 shadow-sm backdrop-blur-xl md:bottom-6 md:left-1/2 md:right-auto md:w-full md:max-w-md md:-translate-x-1/2 md:rounded-2xl md:border md:border-zinc-200 md:shadow-md lg:hidden"
-                >
-                  <div className="h-[64px]" />
-                </nav>
-              }
-            >
-              <BottomNav
-                currentView={currentView}
-                onNavigate={handleNavigate}
-              />
-            </React.Suspense>
-          </>
-        )}
+          <React.Suspense
+            fallback={
+              <nav
+                aria-label="Navegação principal"
+                className="pb-safe fixed inset-x-0 bottom-0 z-[120] flex-shrink-0 border-t border-zinc-100 bg-white/95 shadow-sm backdrop-blur-xl md:bottom-6 md:left-1/2 md:right-auto md:w-full md:max-w-md md:-translate-x-1/2 md:rounded-2xl md:border md:border-zinc-200 md:shadow-md lg:hidden"
+              >
+                <div className="h-[64px]" />
+              </nav>
+            }
+          >
+            <BottomNav currentView={currentView} onNavigate={handleNavigate} />
+          </React.Suspense>
+        </>
+      )}
 
       <AlertDialog
         open={!!pendingNavigation}
         onOpenChange={(open) => !open && setPendingNavigation(null)}
       >
-        <AlertDialogContent className="max-w-md rounded-[2rem] border border-white/10 bg-zinc-950 shadow-2xl">
+        {/* Camada 130, a das perguntas do painel: no z-50 padrão o aviso abria
+            ATRÁS de uma folha aberta (FolhaDoPainel, z-100), invisível. */}
+        <AlertDialogContent
+          overlayClassName="z-[130]"
+          className="z-[130] max-w-md rounded-[2rem] border border-white/10 bg-zinc-950 shadow-2xl"
+        >
           <AlertDialogHeader>
             <AlertDialogTitle className="flex items-center gap-2 text-sm font-black uppercase tracking-wider text-white">
               <span className="size-1.5 animate-pulse rounded-full bg-red-500" />
-              Alterações Não Salvas
+              {publicacaoDeProdutoEmAndamento
+                ? "Publicação em andamento"
+                : "Alterações Não Salvas"}
             </AlertDialogTitle>
             <AlertDialogDescription className="mt-2 text-xs leading-relaxed text-zinc-400">
-              Você tem modificações pendentes que serão perdidas permanentemente
-              se você sair desta tela. Deseja sair mesmo assim?
+              {publicacaoDeProdutoEmAndamento
+                ? "Aguarde a publicação terminar para sair desta tela."
+                : "Você tem modificações pendentes que serão perdidas permanentemente se você sair desta tela. Deseja sair mesmo assim?"}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter className="mt-6 flex justify-end gap-3">
             <AlertDialogCancel className="rounded-xl border-white/5 bg-zinc-900 px-4 py-2 text-[10px] font-black uppercase tracking-widest text-zinc-400 hover:bg-zinc-800 hover:text-white">
               Permanecer
             </AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => {
-                setIsAdminDirty(false);
-                // A tela que ela está deixando (a atual, que o aviso segurou)
-                // pode ficar montada por baixo: manda-a de volta ao salvo.
-                setDescarteDaTela((antes) =>
-                  new Map(antes).set(
-                    currentView,
-                    (antes.get(currentView) ?? 0) + 1,
-                  ),
-                );
-                // "Descartar" é descartar: o rascunho do produto que ela está
-                // deixando sai do aparelho, senão voltaria como "Restaurar?".
-                if (currentView === "admin-product-form") {
-                  descartarRascunhoDoProduto(
-                    user?.id,
-                    selectedProductId || undefined,
+            {!publicacaoDeProdutoEmAndamento && (
+              <AlertDialogAction
+                onClick={() => {
+                  if (
+                    !pendingNavigation ||
+                    descarteConsumidoRef.current === pendingNavigation
+                  ) {
+                    return;
+                  }
+                  descarteConsumidoRef.current = pendingNavigation;
+                  setIsAdminDirty(false);
+                  // A tela que ela está deixando (a atual, que o aviso segurou)
+                  // pode ficar montada por baixo: manda-a de volta ao salvo.
+                  setDescarteDaTela((antes) =>
+                    new Map(antes).set(
+                      currentView,
+                      (antes.get(currentView) ?? 0) + 1,
+                    ),
                   );
-                }
-                // O mesmo para os textos longos com rascunho: a descrição de
-                // Minha loja (e o apelido Atendimento) e, em Ajustes, a política.
-                if (
-                  currentView === "admin-about-store" ||
-                  currentView === "admin-whatsapp-config"
-                ) {
-                  descartarRascunhoDeTexto("sobre-a-loja", user?.id);
-                } else if (currentView === "admin-settings") {
-                  descartarRascunhoDeTexto("politica-de-devolucao", user?.id);
-                }
-                if (pendingNavigation?.viaPopstate) {
-                  // A guarda já empurrou a entrada do formulário por cima do
-                  // destino em que o navegador pousou: um Voltar de verdade a
-                  // consome e o `popstate` normal leva à tela (lida da URL).
-                  // O ref cai junto por garantia: o efeito do estado também o
-                  // derruba, mas se ainda não tiver rodado o popstate leria o
-                  // "sujo" velho e reabriria este mesmo aviso.
-                  isAdminDirtyRef.current = false;
-                  globalThis.history.back();
-                } else if (pendingNavigation) {
-                  handleNavigate(
-                    pendingNavigation.view,
-                    pendingNavigation.id,
-                    true,
-                  );
-                }
-                setPendingNavigation(null);
-              }}
-              className="rounded-xl bg-red-500 px-4 py-2 text-[10px] font-black uppercase tracking-widest text-black hover:bg-red-600"
-            >
-              Descartar e Sair
-            </AlertDialogAction>
+                  // "Descartar" é descartar: o rascunho do produto que ela está
+                  // deixando sai do aparelho, senão voltaria como "Restaurar?".
+                  if (currentView === "admin-product-form") {
+                    descartarRascunhoDoProduto(
+                      user?.id,
+                      selectedProductId || undefined,
+                    );
+                  }
+                  // O mesmo para os textos longos com rascunho: a descrição de
+                  // Minha loja (e o apelido Atendimento) e, em Ajustes, a política.
+                  if (
+                    currentView === "admin-about-store" ||
+                    currentView === "admin-whatsapp-config"
+                  ) {
+                    descartarRascunhoDeTexto("sobre-a-loja", user?.id);
+                  } else if (currentView === "admin-settings") {
+                    descartarRascunhoDeTexto("politica-de-devolucao", user?.id);
+                  }
+                  bloquearSaidaDoFormularioRef.current = false;
+                  if (pendingNavigation.viaPopstate) {
+                    // A guarda já empurrou a entrada do formulário por cima do
+                    // destino em que o navegador pousou: um Voltar de verdade a
+                    // consome e o `popstate` normal leva à tela (lida da URL).
+                    globalThis.history.back();
+                  } else {
+                    handleNavigate(
+                      pendingNavigation.view,
+                      pendingNavigation.id,
+                      true,
+                    );
+                  }
+                  setPendingNavigation(null);
+                }}
+                className="rounded-xl bg-red-500 px-4 py-2 text-[10px] font-black uppercase tracking-widest text-black hover:bg-red-600"
+              >
+                Descartar e Sair
+              </AlertDialogAction>
+            )}
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
 
-      <React.Suspense fallback={null}>
-        {/* UpdateNotification-138: o mesmo sinal de dirty que arma o
-            beforeunload acima — o aviso de atualização não cobre a tela
-            com formulário do admin no meio da edição; fica armado e volta
-            quando o trabalho termina. */}
-        <PWAUpdateManager currentView={currentView} adminDirty={isAdminDirty} />
-      </React.Suspense>
+      {/* UpdateNotification-138 + T51-03: importado estaticamente (sem
+          framer-motion e retorna null) para registrar o SW desde o 1º boot e
+          entrar no núcleo do precache; recebe o mesmo sinal de dirty que arma
+          o beforeunload acima — não instala com formulário do admin sujo. */}
+      <PWAUpdateManager
+        currentView={currentView}
+        adminDirty={painelAdminMontado && isAdminDirty}
+      />
       <Toaster />
     </div>
   );
 };
-
-// O gerente do aviso de atualização (useUpdateCheck + realtime + o modal)
-// vive em @/components/pwa/PWAUpdateGate: desde 04/09/2026 ele recebe a view
-// atual e segura o aviso nas telas de compra (cart/checkout/address-form).
-// F1: o modal dele usa framer-motion — o gate inteiro é chunk lazy.
-const PWAUpdateManager = React.lazy(() =>
-  import("@/components/pwa/PWAUpdateGate").then((m) => ({
-    default: m.PWAUpdateManager,
-  })),
-);

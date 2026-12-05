@@ -9,8 +9,8 @@
 //    "Restaurar" + "Salvar" o banco voltava a 5 e a loja vendia peça que não
 //    existe). O resto do rascunho (nome, descrição, preço, fotos...) é
 //    trabalho da lojista e volta inteiro; o estoque vem SEMPRE do banco de hoje.
-//    Variação NOVA (id provisório `temp-…`, ainda sem linha no banco) mantém o
-//    número digitado: não há estoque de banco para ela.
+//    Variação NOVA (id provisório `temp-…`) conserva o número digitado. Se
+//    ela só herdou o estoque da ficha, herda de novo o número do banco de hoje.
 //
 // 2. O RASCUNHO VENCE. Passados 7 dias o rascunho é descartado ao abrir. Um
 //    rascunho de semanas atrás não é "onde ela parou", é um formulário de outra
@@ -19,10 +19,14 @@ import { chaveDoUsuario } from "@/lib/fila-offline-por-usuario";
 import { rotuloDaVariacao } from "@/lib/rotulo-da-variacao";
 import type { ProductVariant } from "@/types";
 import {
+  type ComEstoqueHerdado,
+  ESTOQUE_HERDADO,
   type VariacaoComparavel,
+  estoqueFoiHerdado,
   variacaoMudou,
 } from "@/utils/campos-mexidos-do-produto";
 import { estoqueDaVariacaoValido } from "@/utils/estoque-da-variacao";
+import { estoqueQueAPrimeiraVariacaoHerda } from "@/utils/estoque-das-variacoes";
 import { trocasJaGravadasNoBanco } from "@/utils/troca-de-valor-da-variacao";
 
 /**
@@ -68,6 +72,22 @@ export function apagarRascunhoDoProdutoPelaChave(chave: string): void {
   }
 }
 
+const ouvintesDeDescarte = new Set<(chave: string) => void>();
+
+/**
+ * Registra um ouvinte chamado quando `descartarRascunhoDoProduto` apaga uma
+ * chave (ex.: "Descartar e Sair" antes de o formulário desmontar). Devolve a
+ * função de cancelamento.
+ */
+export function aoDescartarRascunhoDoProduto(
+  ouvinte: (chave: string) => void,
+): () => void {
+  ouvintesDeDescarte.add(ouvinte);
+  return () => {
+    ouvintesDeDescarte.delete(ouvinte);
+  };
+}
+
 /** Apaga o rascunho (o do produto novo, se `productId` não vier). */
 export function descartarRascunhoDoProduto(
   userId: string | undefined,
@@ -76,6 +96,16 @@ export function descartarRascunhoDoProduto(
   const chave = chaveDoRascunhoDoProduto(userId, productId);
   if (!chave) return;
   apagarRascunhoDoProdutoPelaChave(chave);
+  for (const ouvinte of Array.from(ouvintesDeDescarte)) {
+    try {
+      ouvinte(chave);
+    } catch (erro) {
+      console.warn(
+        "[rascunho-do-produto] Não consegui avisar descarte do rascunho:",
+        erro,
+      );
+    }
+  }
 }
 
 /**
@@ -153,7 +183,8 @@ export function esvaziarEstoqueInvalidoDoRascunho(
  *  - já existe no banco: tudo o que a lojista editou no rascunho (nome, valor,
  *    ligada, preço, foto, códigos) fica; o estoque (`stockIncrement`/`stock`)
  *    é o do banco;
- *  - nova (`temp-…`): fica como digitada; estoque inválido volta em branco;
+ *  - nova (`temp-…`): fica como digitada; estoque inválido volta em branco.
+ *    Se veio da ficha sem edição, herda o saldo atual em vez de ressuscitar venda;
  *  - tem id de verdade mas já não existe no banco (saiu desde o rascunho):
  *    não volta — restaurá-la recriaria, pelo upsert, uma variação apagada com
  *    o estoque de antes;
@@ -164,16 +195,47 @@ export function esvaziarEstoqueInvalidoDoRascunho(
  *    salvar e gravava um segundo "GG" com o estoque copiado.
  */
 export function variacoesDoRascunhoComEstoqueDoBanco(
-  doRascunho: ProductVariant[],
+  doRascunho: (ProductVariant & ComEstoqueHerdado)[],
   doBanco: ProductVariant[],
   daBase: ProductVariant[] = [],
+  estoqueDoProduto?: { atual: string; naBase?: unknown },
 ): ProductVariant[] {
+  const saldoAtual =
+    estoqueDoProduto &&
+    estoqueQueAPrimeiraVariacaoHerda({
+      stock: estoqueDoProduto.atual,
+      variants: doBanco,
+    });
+  const base = estoqueDoProduto?.naBase;
+  const textoDaBase =
+    typeof base === "number" || typeof base === "string"
+      ? String(base).trim()
+      : "";
+  // Rascunho de antes do marcador: só presume herança na passagem de ficha
+  // sem grade para a primeira variação com o mesmo estoque da abertura.
+  const legadaHerdada =
+    doBanco.length === 0 && daBase.length === 0 && /^\d+$/.test(textoDaBase)
+      ? doRascunho.find(
+          (v) =>
+            ehVariacaoNova(v) &&
+            v.estoqueHerdado === undefined &&
+            v.stockIncrement === Number(textoDaBase),
+        )
+      : undefined;
   const bancoPorId = new Map(doBanco.map((v) => [v.id, v]));
   const jaTrocadas = new Set(
     trocasJaGravadasNoBanco(doRascunho, daBase, doBanco).map((t) => t.idAntigo),
   );
   return doRascunho.flatMap((v) => {
-    if (ehVariacaoNova(v)) return [esvaziarEstoqueInvalidoDoRascunho(v)];
+    if (ehVariacaoNova(v)) {
+      if (
+        saldoAtual !== undefined &&
+        (estoqueFoiHerdado(v) || v === legadaHerdada)
+      ) {
+        return [{ ...v, [ESTOQUE_HERDADO]: true, stockIncrement: saldoAtual }];
+      }
+      return [esvaziarEstoqueInvalidoDoRascunho(v)];
+    }
     const noBanco = bancoPorId.get(v.id);
     if (!noBanco) return [];
     if (jaTrocadas.has(v.id)) return [noBanco];
@@ -332,12 +394,18 @@ export function avisoDeVariacoesAlteradasEmOutroAparelho(
 export function estoqueDoRascunhoDifereDoBanco(
   rascunho: { stock?: unknown; variants?: unknown },
   banco: { stock: string; variants: ProductVariant[] },
+  reconciliadas: (ProductVariant & ComEstoqueHerdado)[] = [],
 ): boolean {
   const variantesDoRascunho = Array.isArray(rascunho.variants)
     ? (rascunho.variants as ProductVariant[])
     : banco.variants;
   const bancoPorId = new Map(banco.variants.map((v) => [v.id, v]));
+  const herdadasPorId = new Map(
+    reconciliadas.filter(estoqueFoiHerdado).map((v) => [v.id, v]),
+  );
   for (const v of variantesDoRascunho) {
+    const herdada = herdadasPorId.get(v.id);
+    if (herdada && herdada.stockIncrement !== v.stockIncrement) return true;
     const noBanco = bancoPorId.get(v.id);
     if (noBanco && noBanco.stockIncrement !== v.stockIncrement) return true;
   }

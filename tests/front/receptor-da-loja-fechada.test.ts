@@ -29,6 +29,7 @@ describe("receptor da loja fechada (app)", () => {
     for (const f of liberar.splice(0)) f();
     limparRecargaPendente();
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
   function receber(data: unknown) {
@@ -43,6 +44,18 @@ describe("receptor da loja fechada (app)", () => {
 
     expect(recarregar).toHaveBeenCalledOnce();
     expect(haRecargaPendente()).toBe(false);
+  });
+
+  it("sem recarga injetada, usa o reload da janela", () => {
+    // Este arquivo roda em Node; o jsdom não permite espiar location.reload.
+    const location = { reload() {} };
+    const reload = vi.spyOn(location, "reload");
+    vi.stubGlobal("window", { location });
+    desinstalar = instalarReceptorDaLojaFechada();
+
+    receber({ tipo: TIPO_LOJA_FECHADA });
+
+    expect(reload).toHaveBeenCalledOnce();
   });
 
   it("com gravação em curso: não recarrega agora, deixa a recarga pendente para o ponto seguro", () => {

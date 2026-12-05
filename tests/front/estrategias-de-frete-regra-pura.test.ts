@@ -486,6 +486,49 @@ describe("precoComDescontoNacional — mesma conta em centavos da edge (aplicarE
   it("percentual 100% zera o preço (nunca negativo)", () => {
     expect(precoComDescontoNacional(24.9, "percentual", 100)).toBe(0);
   });
+
+  it.each([
+    Number.POSITIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+    Number.NaN,
+    0,
+    -10,
+    1e307,
+    0.004,
+  ])(
+    "preço cheio inválido ou não positivo (%s) devolve 0 em qualquer tipo",
+    (cheio) => {
+      expect(precoComDescontoNacional(cheio, "percentual", 15)).toBe(0);
+      expect(precoComDescontoNacional(cheio, "fixo", 15)).toBe(0);
+    },
+  );
+
+  it.each([
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+    0,
+    -20,
+    -0.01,
+  ])(
+    "desconto inválido ou não positivo (%s) aplica desconto 0 e mantém o preço cheio",
+    (desconto) => {
+      expect(precoComDescontoNacional(24.9, "percentual", desconto)).toBe(24.9);
+      expect(precoComDescontoNacional(24.9, "fixo", desconto)).toBe(24.9);
+    },
+  );
+
+  it("desconto inválido com preço cheio com fração de centavo devolve o cheio arredondado ao centavo", () => {
+    expect(precoComDescontoNacional(24.904, "percentual", Number.NaN)).toBe(
+      24.9,
+    );
+    expect(precoComDescontoNacional(24.904, "fixo", -5)).toBe(24.9);
+  });
+
+  it("desconto finito gigante sofre clamp para 0 sem virar NaN nem negativo", () => {
+    expect(precoComDescontoNacional(24.9, "percentual", 1e308)).toBe(0);
+    expect(precoComDescontoNacional(24.9, "fixo", 1e308)).toBe(0);
+  });
 });
 
 describe("resumoDaEstrategiaNacional — texto curto do estado SALVO (botão 'Fora da cidade')", () => {

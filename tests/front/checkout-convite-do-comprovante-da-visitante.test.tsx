@@ -200,6 +200,18 @@ function digitarNoConvite(valor: string) {
   campo!.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
+function adiarRespostaDoComprovante() {
+  let responder!: (resposta: typeof respostaDaEdge) => void;
+  const pendente = new Promise<typeof respostaDaEdge>((resolve) => {
+    responder = resolve;
+  });
+  invoke.mockImplementationOnce((nome: string) => {
+    expect(nome).toBe("send-order-confirmation");
+    return pendente;
+  });
+  return responder;
+}
+
 async function enviarConvite() {
   const botao = localizarBotaoPorTexto(document.body, "Receber por e-mail");
   expect(botao).not.toBeUndefined();
@@ -248,14 +260,24 @@ describe("CheckoutView — a visitante deixa o e-mail na tela de sucesso (lote 5
     mockUser = null;
     mockWhatsappNumber = "34999998888";
     const armazem = new Map<string, string>();
+    const armazemSessao = new Map<string, string>();
     concluirBuscaDeCepSemEndereco();
     vi.stubGlobal("localStorage", {
       getItem: (chave: string) => armazem.get(chave) ?? null,
-      setItem: (chave: string, valor: string) => {
+      setItem: vi.fn((chave: string, valor: string) => {
         armazem.set(chave, valor);
-      },
+      }),
       removeItem: (chave: string) => {
         armazem.delete(chave);
+      },
+    });
+    vi.stubGlobal("sessionStorage", {
+      getItem: (chave: string) => armazemSessao.get(chave) ?? null,
+      setItem: vi.fn((chave: string, valor: string) => {
+        armazemSessao.set(chave, valor);
+      }),
+      removeItem: (chave: string) => {
+        armazemSessao.delete(chave);
       },
     });
     hospedeiro = document.createElement("div");
@@ -264,6 +286,7 @@ describe("CheckoutView — a visitante deixa o e-mail na tela de sucesso (lote 5
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     act(() => {
       raiz.unmount();
     });
@@ -333,6 +356,9 @@ describe("CheckoutView — a visitante deixa o e-mail na tela de sucesso (lote 5
     await act(async () => {
       digitarNoConvite(`  ${EMAIL} `);
     });
+    const campo = document.getElementById("convite-comprovante-email")!;
+    campo.focus();
+    expect(document.activeElement).toBe(campo);
     await enviarConvite();
 
     // O id COMPLETO do pedido vai para o banco; o e-mail vai aparado.
@@ -349,14 +375,101 @@ describe("CheckoutView — a visitante deixa o e-mail na tela de sucesso (lote 5
         { body: { orderId: "ped-999", comoVisitante: true } },
       ],
     ]);
-    expect(hospedeiro.textContent).toContain(
+    const mensagem = hospedeiro.querySelector('[role="status"]');
+    expect(mensagem?.textContent).toContain(
       `Pronto! Enviamos o comprovante para ${EMAIL}.`,
     );
+    expect(document.activeElement).toBe(mensagem);
     expect(document.getElementById("convite-comprovante-email")).toBeNull();
     expect(
       localizarBotaoPorTexto(hospedeiro, "Receber por e-mail"),
     ).toBeUndefined();
   });
+
+  it("mantém o botão de envio focado durante a espera e bloqueia novos envios", async () => {
+    await chegarNaTelaDeSucesso();
+    const responder = adiarRespostaDoComprovante();
+    await act(async () => {
+      digitarNoConvite(EMAIL);
+    });
+    const botao = localizarBotaoPorTexto(
+      hospedeiro,
+      "Receber por e-mail",
+    ) as HTMLButtonElement;
+    botao.focus();
+    expect(document.activeElement).toBe(botao);
+    await enviarConvite();
+    expect(comprovantes()).toHaveLength(1);
+
+    const desabilitado = botao.disabled;
+    const ariaDisabled = botao.getAttribute("aria-disabled");
+    // O Chrome devolve o foco ao body ao desabilitar o botão.
+    // No jsdom, blur() também não age em um botão já desabilitado.
+    if (desabilitado) {
+      botao.disabled = false;
+      botao.blur();
+      botao.disabled = true;
+    }
+    expect(document.activeElement).toBe(desabilitado ? document.body : botao);
+    await act(async () => {
+      botao.click();
+      // Enter no campo também chega ao onSubmit do mesmo formulário.
+      botao.form!.requestSubmit();
+    });
+    expect(gravacoes()).toHaveLength(1);
+    expect(comprovantes()).toHaveLength(1);
+
+    await act(async () => {
+      responder(respostaDaEdge);
+    });
+    const mensagem = hospedeiro.querySelector('[role="status"]');
+    expect(mensagem?.textContent).toContain("Enviamos o comprovante");
+    expect(document.activeElement).toBe(mensagem);
+    expect(desabilitado).toBe(false);
+    expect(ariaDisabled).toBe("true");
+  });
+
+  it.each(["botão do WhatsApp", "texto do pedido"])(
+    "não rouba o foco se a visitante foi para: %s",
+    async (destino) => {
+      await chegarNaTelaDeSucesso();
+      const regiaoAntes = hospedeiro.querySelector('[role="status"]');
+      const responder = adiarRespostaDoComprovante();
+      await act(async () => {
+        digitarNoConvite(EMAIL);
+      });
+      const campo = document.getElementById("convite-comprovante-email")!;
+      campo.focus();
+      await enviarConvite();
+      expect(comprovantes()).toHaveLength(1);
+      expect(document.activeElement).toBe(campo);
+
+      let focoEsperado: HTMLElement;
+      if (destino === "botão do WhatsApp") {
+        focoEsperado = localizarBotaoPorTexto(hospedeiro, "WhatsApp")!;
+        focoEsperado.focus();
+      } else {
+        const texto = Array.from(hospedeiro.querySelectorAll("p")).find((p) =>
+          p.textContent?.includes("Guarde o número do pedido."),
+        )!;
+        // jsdom não desfoca o campo automaticamente ao clicar em texto.
+        campo.blur();
+        texto.click();
+        focoEsperado = document.body;
+      }
+      expect(document.activeElement).toBe(focoEsperado);
+      await act(async () => {
+        responder(respostaDaEdge);
+      });
+
+      const mensagem = hospedeiro.querySelector('[role="status"]');
+      expect(mensagem?.textContent).toContain(
+        `Pronto! Enviamos o comprovante para ${EMAIL}.`,
+      );
+      expect(document.activeElement).toBe(focoEsperado);
+      expect(mensagem).toBe(regiaoAntes);
+    },
+  );
 
   it("e-mail com formato errado: a tela pede para conferir e não chama o banco", async () => {
     await chegarNaTelaDeSucesso();
@@ -424,5 +537,318 @@ describe("CheckoutView — a visitante deixa o e-mail na tela de sucesso (lote 5
     expect(document.getElementById("convite-comprovante-email")).toBeNull();
     expect(gravacoes()).toEqual([]);
     expect(comprovantes()).toEqual([]);
+  });
+
+  it("botão 'Tentar enviar de novo' aparece em envio_falhou e sem_resposta, nunca em teto_diario, enviado ou nao_guardado", async () => {
+    // 1. teto_diario -> nunca aparece
+    respostaDaEdge = {
+      data: { ok: false, motivo: "teto_diario" },
+      error: null,
+    };
+    await chegarNaTelaDeSucesso();
+    await act(async () => {
+      digitarNoConvite(EMAIL);
+    });
+    await enviarConvite();
+    expect(
+      localizarBotaoPorTexto(hospedeiro, "Tentar enviar de novo"),
+    ).toBeUndefined();
+
+    // 2. enviado -> nunca aparece
+    await act(async () => {
+      raiz.unmount();
+    });
+    raiz = createRoot(hospedeiro);
+    respostaDaEdge = { data: { ok: true }, error: null };
+    await chegarNaTelaDeSucesso();
+    await act(async () => {
+      digitarNoConvite(EMAIL);
+    });
+    await enviarConvite();
+    expect(
+      localizarBotaoPorTexto(hospedeiro, "Tentar enviar de novo"),
+    ).toBeUndefined();
+
+    // 3. nao_guardado (fora_do_prazo) -> nunca aparece
+    await act(async () => {
+      raiz.unmount();
+    });
+    raiz = createRoot(hospedeiro);
+    await chegarNaTelaDeSucesso();
+    rpc.mockImplementationOnce((nome: string) => {
+      expect(nome).toBe("informar_email_da_visitante");
+      return Promise.resolve({
+        data: { ok: false, motivo: "fora_do_prazo" },
+        error: null,
+      });
+    });
+    await act(async () => {
+      digitarNoConvite(EMAIL);
+    });
+    await enviarConvite();
+    expect(
+      localizarBotaoPorTexto(hospedeiro, "Tentar enviar de novo"),
+    ).toBeUndefined();
+
+    // 4. envio_falhou -> aparece
+    await act(async () => {
+      raiz.unmount();
+    });
+    raiz = createRoot(hospedeiro);
+    respostaDaEdge = {
+      data: { ok: false, motivo: "envio_falhou" },
+      error: null,
+    };
+    await chegarNaTelaDeSucesso();
+    await act(async () => {
+      digitarNoConvite(EMAIL);
+    });
+    await enviarConvite();
+    expect(
+      localizarBotaoPorTexto(hospedeiro, "Tentar enviar de novo"),
+    ).not.toBeUndefined();
+
+    // 3. sem_resposta (timeout) -> aparece
+    await act(async () => {
+      raiz.unmount();
+    });
+    raiz = createRoot(hospedeiro);
+    await chegarNaTelaDeSucesso();
+    vi.useFakeTimers();
+    invoke.mockImplementationOnce((nome: string) => {
+      expect(nome).toBe("send-order-confirmation");
+      return new Promise(() => {});
+    });
+    await act(async () => {
+      digitarNoConvite(EMAIL);
+    });
+    await enviarConvite();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20_000);
+    });
+    vi.useRealTimers();
+    expect(hospedeiro.textContent).toContain("Não deu para saber");
+    expect(
+      localizarBotaoPorTexto(hospedeiro, "Tentar enviar de novo"),
+    ).not.toBeUndefined();
+  });
+
+  it("clique em 'Tentar enviar de novo' chama só a edge, mostra sucesso, remove o botão, mantém mesmo nó role='status' e devolve o foco; zero escrita em storage", async () => {
+    respostaDaEdge = {
+      data: { ok: false, motivo: "envio_falhou" },
+      error: null,
+    };
+    await chegarNaTelaDeSucesso();
+    const regiaoAntes = hospedeiro.querySelector('[role="status"]');
+    const setItemLocal = localStorage.setItem as ReturnType<typeof vi.fn>;
+    const setItemSessao = sessionStorage.setItem as ReturnType<typeof vi.fn>;
+    setItemLocal.mockClear();
+    setItemSessao.mockClear();
+
+    await act(async () => {
+      digitarNoConvite(EMAIL);
+    });
+    await enviarConvite();
+    expect(gravacoes()).toHaveLength(1);
+    expect(comprovantes()).toHaveLength(1);
+
+    const botaoReenviar = localizarBotaoPorTexto(
+      hospedeiro,
+      "Tentar enviar de novo",
+    )!;
+    expect(botaoReenviar).not.toBeUndefined();
+    expect(hospedeiro.querySelector('[role="status"]')).toBe(regiaoAntes);
+    // Botão deve ser irmão fora do <p role="status">.
+    expect(regiaoAntes?.contains(botaoReenviar)).toBe(false);
+
+    botaoReenviar.focus();
+    expect(document.activeElement).toBe(botaoReenviar);
+
+    respostaDaEdge = { data: { ok: true }, error: null };
+    await act(async () => {
+      botaoReenviar.click();
+    });
+    for (let i = 0; i < 4; i++) {
+      await act(async () => {
+        await Promise.resolve();
+      });
+    }
+
+    expect(gravacoes()).toHaveLength(1);
+    expect(comprovantes()).toHaveLength(2);
+    const mensagem = hospedeiro.querySelector('[role="status"]');
+    expect(mensagem).toBe(regiaoAntes);
+    expect(mensagem?.textContent).toContain(
+      `Pronto! Enviamos o comprovante para ${EMAIL}.`,
+    );
+    expect(
+      localizarBotaoPorTexto(hospedeiro, "Tentar enviar de novo"),
+    ).toBeUndefined();
+    expect(document.activeElement).toBe(mensagem);
+    expect(setItemLocal).not.toHaveBeenCalled();
+    expect(setItemSessao).not.toHaveBeenCalled();
+  });
+
+  it("duplo clique síncrono em 'Tentar enviar de novo' dispara só 1 chamada, mantém foco com aria-disabled e devolve foco se falhar na 3ª tentativa", async () => {
+    respostaDaEdge = {
+      data: { ok: false, motivo: "envio_falhou" },
+      error: null,
+    };
+    await chegarNaTelaDeSucesso();
+    const regiaoAntes = hospedeiro.querySelector('[role="status"]');
+    await act(async () => {
+      digitarNoConvite(EMAIL);
+    });
+    await enviarConvite();
+    expect(comprovantes()).toHaveLength(1);
+
+    // 1ª tentativa de reenvio com duplo clique síncrono enquanto pendente
+    const responder = adiarRespostaDoComprovante();
+    const botao = localizarBotaoPorTexto(hospedeiro, "Tentar enviar de novo")!;
+    botao.focus();
+    expect(document.activeElement).toBe(botao);
+    await act(async () => {
+      botao.click();
+      botao.click();
+    });
+    expect(gravacoes()).toHaveLength(1);
+    expect(comprovantes()).toHaveLength(2);
+    expect(botao.disabled).toBe(false);
+    expect(botao.getAttribute("aria-disabled")).toBe("true");
+    expect(botao.textContent).toBe("Enviando…");
+    expect(document.activeElement).toBe(botao);
+
+    // 1ª falha -> botão continua montado e focado
+    await act(async () => {
+      responder({ data: { ok: false, motivo: "envio_falhou" }, error: null });
+    });
+    expect(localizarBotaoPorTexto(hospedeiro, "Tentar enviar de novo")).toBe(
+      botao,
+    );
+    expect(document.activeElement).toBe(botao);
+
+    // 2ª falha -> botão continua montado e focado
+    await act(async () => {
+      botao.click();
+    });
+    for (let i = 0; i < 4; i++) {
+      await act(async () => {
+        await Promise.resolve();
+      });
+    }
+    expect(comprovantes()).toHaveLength(3);
+    expect(localizarBotaoPorTexto(hospedeiro, "Tentar enviar de novo")).toBe(
+      botao,
+    );
+    expect(document.activeElement).toBe(botao);
+
+    // 3ª falha -> botão some e devolve foco para role="status"
+    await act(async () => {
+      botao.click();
+    });
+    for (let i = 0; i < 4; i++) {
+      await act(async () => {
+        await Promise.resolve();
+      });
+    }
+    expect(gravacoes()).toHaveLength(1);
+    expect(comprovantes()).toHaveLength(4);
+    expect(
+      localizarBotaoPorTexto(hospedeiro, "Tentar enviar de novo"),
+    ).toBeUndefined();
+    const mensagem = hospedeiro.querySelector('[role="status"]');
+    expect(mensagem).toBe(regiaoAntes);
+    expect(document.activeElement).toBe(mensagem);
+  });
+
+  it("não rouba o foco se a visitante mudou para o WhatsApp durante o reenvio e devolve o foco em teto_diario quando estava no botão", async () => {
+    respostaDaEdge = {
+      data: { ok: false, motivo: "envio_falhou" },
+      error: null,
+    };
+    await chegarNaTelaDeSucesso();
+    await act(async () => {
+      digitarNoConvite(EMAIL);
+    });
+    await enviarConvite();
+
+    // Caso 1: foco mudou para WhatsApp durante o reenvio -> não rouba
+    const responderOk = adiarRespostaDoComprovante();
+    const botao = localizarBotaoPorTexto(hospedeiro, "Tentar enviar de novo")!;
+    botao.focus();
+    await act(async () => {
+      botao.click();
+    });
+    const whatsapp = localizarBotaoPorTexto(hospedeiro, "WhatsApp")!;
+    whatsapp.focus();
+    expect(document.activeElement).toBe(whatsapp);
+
+    await act(async () => {
+      responderOk({ data: { ok: true }, error: null });
+    });
+    expect(
+      localizarBotaoPorTexto(hospedeiro, "Tentar enviar de novo"),
+    ).toBeUndefined();
+    expect(document.activeElement).toBe(whatsapp);
+
+    // Caso 2: teto_diario no reenvio remove botão e devolve foco para role="status"
+    await act(async () => {
+      raiz.unmount();
+    });
+    raiz = createRoot(hospedeiro);
+    respostaDaEdge = {
+      data: { ok: false, motivo: "envio_falhou" },
+      error: null,
+    };
+    await chegarNaTelaDeSucesso();
+    await act(async () => {
+      digitarNoConvite(EMAIL);
+    });
+    await enviarConvite();
+    const botao2 = localizarBotaoPorTexto(hospedeiro, "Tentar enviar de novo")!;
+    botao2.focus();
+    respostaDaEdge = {
+      data: { ok: false, motivo: "teto_diario" },
+      error: null,
+    };
+    await act(async () => {
+      botao2.click();
+    });
+    for (let i = 0; i < 4; i++) {
+      await act(async () => {
+        await Promise.resolve();
+      });
+    }
+    expect(
+      localizarBotaoPorTexto(hospedeiro, "Tentar enviar de novo"),
+    ).toBeUndefined();
+    const mensagem = hospedeiro.querySelector('[role="status"]');
+    expect(document.activeElement).toBe(mensagem);
+  });
+
+  it("desmontar durante o reenvio pendente não gera erro quando a resposta chega depois", async () => {
+    respostaDaEdge = {
+      data: { ok: false, motivo: "envio_falhou" },
+      error: null,
+    };
+    await chegarNaTelaDeSucesso();
+    await act(async () => {
+      digitarNoConvite(EMAIL);
+    });
+    await enviarConvite();
+
+    const errorSpy = vi.spyOn(console, "error");
+    const responder = adiarRespostaDoComprovante();
+    const botao = localizarBotaoPorTexto(hospedeiro, "Tentar enviar de novo")!;
+    await act(async () => {
+      botao.click();
+    });
+    await act(async () => {
+      raiz.unmount();
+    });
+    await act(async () => {
+      responder({ data: { ok: true }, error: null });
+    });
+    expect(errorSpy).not.toHaveBeenCalled();
   });
 });

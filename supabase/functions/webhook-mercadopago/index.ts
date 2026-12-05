@@ -76,6 +76,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 // com 500 antes da assinatura, porque o MP está assinando com o segredo DO
 // LOJISTA.
 import { resolverCredenciaisMp } from "../_shared/credenciais-mp.ts";
+import { lerJsonLimitado } from "../_shared/ler-json-limitado.ts";
 import {
   avaliarAssinatura,
   buscarOrdersDoPedido,
@@ -121,6 +122,13 @@ import {
   avisarAdminUmaVez as avisarAdminUmaVezCompartilhado,
   dispararPushContadoReal,
 } from "../_shared/aviso-ao-lojista.ts";
+// 02/12/2026: o dinheiro que entrou no MP sem registro no app ganha uma LINHA no banco (além do log e do aviso).
+// Anotar nunca lança e nunca muda a resposta deste webhook.
+import {
+  anotarPagamentoSemRegistro,
+  avisarPagamentoSemRegistro,
+  tipoDoDesfechoSemRegistro,
+} from "../_shared/pagamento-sem-registro.ts";
 import {
   aplicarEfeitosDoPagamentoConfirmado,
   type DepsDosEfeitos,
@@ -894,6 +902,8 @@ async function registrarDesfechoDoEstorno(args: {
 // em silêncio; agora as duas usam a MESMA função, importada de
 // `_shared/mercadopago.ts`.
 
+const LIMITE_CORPO_WEBHOOK_BYTES = 64 * 1024;
+
 async function handler(
   req: Request,
   deps: {
@@ -916,12 +926,35 @@ async function handler(
 ): Promise<Response> {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
 
-  let body: Record<string, unknown>;
-  try {
-    body = await req.json();
-  } catch {
+  // PORTA BARATA (tarefa mp-7, 16/09/2026; lote 204, 26/10/2026; escala 300,
+  // 03/12/2026): requisição que não tem NEM A FORMA de uma notificação do MP
+  // morre ANTES de ler um único byte do corpo, antes do client de service role,
+  // antes de resolver credenciais, antes do SELECT em `app_settings`.
+  // O MP manda `ts` só com dígitos (o timestamp da notificação) e `v1` com 64
+  // hex MINÚSCULOS (o `digest('hex')` do HMAC-SHA256); `avaliarAssinatura`
+  // compara o v1 byte a byte com esse hex minúsculo, então nada fora deste
+  // formato jamais passaria por ela — a decisão continua idêntica, só mais
+  // barata e imune a DoS de leitura de corpo sem assinatura.
+  const { ts: tsDoHeader, v1: v1Recebido } = camposDaAssinatura(req.headers.get("x-signature"));
+  if (
+    !tsDoHeader ||
+    !v1Recebido ||
+    !/^\d+$/.test(tsDoHeader) ||
+    !/^[0-9a-f]{64}$/.test(v1Recebido)
+  ) {
+    await req.body?.cancel("assinatura_invalida").catch(() => {});
+    console.warn("webhook-mercadopago: sem x-signature utilizável — recusado antes de tocar o banco");
+    return json({ error: "Assinatura inválida." }, 401);
+  }
+
+  const leitura = await lerJsonLimitado(req, LIMITE_CORPO_WEBHOOK_BYTES);
+  if (!leitura.ok) {
+    if (leitura.erro === "payload_grande") {
+      return json({ error: "Corpo grande demais." }, 413);
+    }
     return json({ error: "Corpo inválido." }, 400);
   }
+  const body = leitura.dados as Record<string, unknown>;
 
   // Do corpo saem exatamente dois campos: `data.id`, que diz QUAL COBRANÇA
   // perguntar ao MP, e `type` (abaixo), que só serve para descartar tópico
@@ -933,65 +966,25 @@ async function handler(
   if (dataId === undefined || dataId === null || dataId === "") {
     return json({ error: "data.id ausente." }, 400);
   }
+  if (typeof dataId !== "string" && typeof dataId !== "number") {
+    return json({ error: "data.id inválido." }, 400);
+  }
   const dataIdStr = String(dataId);
+  if (dataIdStr.trim() === "") {
+    return json({ error: "data.id inválido." }, 400);
+  }
 
-  // Log de ENTRADA, antes de qualquer validação: distingue "chegou e
-  // recusamos" (assinatura inválida) de "nunca chegou" (o MP não notificou).
-  // É o log que teria provado esta causa sem precisar reproduzir o bug.
-  //
-  // `dataIdCorpo` é TRUNCADO: este log roda ANTES de qualquer autenticação,
-  // então quem descobrir a URL escreve conteúdo próprio aqui em volume
-  // arbitrário se o valor não tiver limite (achado de revisão, 16/08/2026).
-  // 64 caracteres sobra folga sobre o maior `data.id` legítimo do MP (ULID
-  // de Order, 29 caracteres; id de payment clássico é numérico, menor ainda).
+  // Log de ENTRADA, antes de qualquer validação criptográfica: distingue
+  // "chegou e recusamos" (assinatura inválida) de "nunca chegou" (o MP não
+  // notificou). `dataIdCorpo`, `ts`, `x-request-id` e `v1` vão truncados em
+  // 64 caracteres (Auditoria L3, 12/10/2026).
   const LIMITE_LOG_DATA_ID = 64;
-  const { ts: tsDoHeader, v1: v1Recebido } = camposDaAssinatura(req.headers.get("x-signature"));
-  // Auditoria L3 (12/10/2026): `ts`, `x-request-id` e `v1` vão para o log com
-  // o MESMO corte do `data.id` — são cabeçalhos que qualquer um escreve, e
-  // estes logs rodam antes de a assinatura valer. Só o LOG é cortado: a
-  // porta barata e o HMAC, abaixo, usam os valores inteiros, como sempre.
   const cortarParaLog = (valor: string | null) => (valor === null ? null : valor.slice(0, LIMITE_LOG_DATA_ID));
   console.log("webhook-mercadopago: notificação recebida", {
     dataIdCorpo: dataIdStr.slice(0, LIMITE_LOG_DATA_ID),
     temXRequestId: req.headers.get("x-request-id") !== null,
     ts: cortarParaLog(tsDoHeader),
   });
-
-  // PORTA BARATA (tarefa mp-7, 16/09/2026): requisição que não tem NEM A
-  // FORMA de uma notificação do MP morre aqui — antes do client de service
-  // role, antes de resolver credenciais, antes do SELECT em `app_settings`.
-  // Até esta tarefa, TODA requisição que chegasse à URL pagava esse SELECT
-  // antes de qualquer autenticação (a função roda com `verify_jwt = false`),
-  // então quem descobrisse a URL fazia a loja gastar banco de graça. A
-  // decisão é IDÊNTICA à que `avaliarAssinatura` já tomaria — sem `ts` ou
-  // sem `v1` ela devolve `valido: false` sem sequer importar a chave do
-  // HMAC — só que agora sem pagar nada; por isso lê os campos pela MESMA
-  // função de parse, e não por uma segunda regra que pudesse divergir.
-  //
-  // `console.warn` CURTO e sem o bloco de diagnóstico da assinatura
-  // inválida (dataId, x-request-id, v1, candidatos): isto é o chão de ruído
-  // da internet, não um caso para investigar, e logar tudo aqui seria dar a
-  // quem varre a URL um jeito de encher o log.
-  //
-  // O que NÃO entra: cache/memoização da resolução de credenciais. O que
-  // barateia é recusar antes, não guardar segredo em memória entre
-  // requisições.
-  //
-  // FORMATO, não só presença (lote 204, 26/10/2026): `ts=1,v1=0` passava
-  // daqui e pagava o SELECT para o HMAC recusar depois. O MP manda `ts` só
-  // com dígitos (o timestamp da notificação) e `v1` com 64 hex MINÚSCULOS (o
-  // `digest('hex')` do HMAC-SHA256); `avaliarAssinatura` compara o v1 byte a
-  // byte com esse hex minúsculo, então nada fora deste formato jamais
-  // passaria por ela — a decisão continua idêntica, só mais barata.
-  if (
-    !tsDoHeader ||
-    !v1Recebido ||
-    !/^\d+$/.test(tsDoHeader) ||
-    !/^[0-9a-f]{64}$/.test(v1Recebido)
-  ) {
-    console.warn("webhook-mercadopago: sem x-signature utilizável — recusado antes de tocar o banco");
-    return json({ error: "Assinatura inválida." }, 401);
-  }
 
   // Tarefa mp-2 (15/09/2026): o client de service role SUBIU para cá — ele
   // era montado lá embaixo, depois da consulta ao MP, e agora é preciso
@@ -1963,20 +1956,27 @@ async function handler(
     statusMapeado = "pago";
   }
 
-  // A1: concluir_estorno fecha atomicamente a reserva nunca confirmada
-  // (paid_at + cancelamento + estoque). Se o ledger não conseguiu concluir
-  // nenhum refund, NÃO cair no confirmar_pagamento legado: ele encerraria a
-  // reserva sem a entrada financeira. 500 conserva o evento para reconsulta.
-  if (corpoConfiavelParaEstorno !== null && statusMapeado === "estornado" && linhaDoPedido &&
-    linhaDoPedido.paid_at === null && linhaDoPedido.status === "pending") {
-    return json({ error: "Estorno ainda não confirmado no ledger." }, 500);
-  }
-
   const brutoTotal = (linhaDoPedido as Record<string, unknown> | null)?.total ??
     (linhaDoPedido as Record<string, unknown> | null)?.total_amount;
   const estadoDoPedido = (linhaDoPedido as Record<string, unknown> | null)?.payment_status;
+  const confirmadoNoBanco = ["pago", "pago_apos_expirar", "estornado"].includes(
+    String(estadoDoPedido ?? ""),
+  );
+  // A1: concluir_estorno fecha atomicamente o pedido nunca confirmado
+  // (paid_at + payment_status='estornado' + cancelamento/estoque em pending).
+  // Se o ledger não conseguiu concluir nenhum refund, NÃO cair no
+  // confirmar_pagamento legado: ele encerraria o pedido sem entrada financeira
+  // em qualquer status. 500 conserva o evento na fila do MP para reconsulta.
+  if (
+    corpoConfiavelParaEstorno !== null && statusMapeado === "estornado" && linhaDoPedido &&
+    linhaDoPedido.paid_at === null &&
+    (!confirmadoNoBanco || (linhaDoPedido.status === "pending" && estadoDoPedido === "estornado"))
+  ) {
+    return json({ error: "Estorno ainda não confirmado no ledger." }, 500);
+  }
+
   const estornoDePedidoConfirmado = statusMapeado === "estornado" && linhaDoPedido &&
-    (linhaDoPedido.paid_at != null || ["pago", "pago_apos_expirar", "estornado"].includes(estadoDoPedido));
+    (linhaDoPedido.paid_at != null || confirmadoNoBanco);
   // L3a-W1: o status agregado não prova refund concluído. Só o ledger altera
   // o pedido, EXCETO a devolução integral COM JUROS: ela excede o principal
   // que cabe no ledger. A prova exige juros conferidos e refunds terminais
@@ -2026,6 +2026,45 @@ async function handler(
   );
   if (!conferencia.provado && (aprovado || (linhaDoPedido && conferencia.motivo === "valor_divergente"))) {
     if (!aprovado) return json({ ok: true, ignorado: "valor divergente" }, 200);
+    // 02/12/2026 (PAGSEM-2): leitura SEM erro e SEM linha = o pedido não existe
+    // (banco restaurado de um backup, ou apagado à mão). O dinheiro JÁ entrou no
+    // Mercado Pago e esta resposta é 200: o MP não reenvia e a conferência de
+    // 10 min só olha pedidos do banco — NINGUÉM tenta de novo. O aviso de baixo
+    // ("valor não conferido; tentando novamente") era falso aqui e levava a um
+    // pedido que não existe. Este ramo não confirma nada, não recria o pedido e
+    // não devolve dinheiro (decisão de produto, D18): só diz o que aconteceu e
+    // o que a lojista pode fazer. Pedido que EXISTE com total ilegível não entra
+    // aqui: o texto de baixo continua certo para ele, porque a conferência de
+    // 10 min o retoma.
+    if (linhaDoPedido === null) {
+      console.error(
+        "webhook-mercadopago: pagamento APROVADO SEM pedido correspondente — dinheiro no Mercado Pago, nenhum pedido no banco; o MP não reenvia (200) e ninguém tenta de novo; conferir no painel do MP",
+        { orderId, rota, paymentId: idParaRpc },
+      );
+      // B8: a linha no banco. O aviso, a chave dele e a resposta abaixo ficam como eram.
+      await anotarPagamentoSemRegistro({
+        supabase,
+        tipo: "aprovado_sem_pedido",
+        pedidoId: orderId,
+        mpId: idParaRpc,
+        valor: valorPagoMp,
+        origem: "webhook",
+        rotulo: "webhook-mercadopago",
+      });
+      const valorLegivel = typeof valorPagoMp === "number" && Number.isFinite(valorPagoMp) && valorPagoMp > 0;
+      await comTempoLimite(avisarAdminUmaVez({
+        supabase,
+        enviarPushContado: deps.enviarPushContado ?? disparoPushContadoReal,
+        // Ressalva: o mesmo pagamento chegando pelas rotas payment e order tem `idParaRpc` diferente — até 2 avisos.
+        chave: `pagamento_sem_pedido:${orderId}:${idParaRpc}`,
+        aviso: {
+          title: "Pagamento aprovado sem pedido",
+          body: `${valorLegivel ? `${formatarBRL(valorPagoMp)} ` : ""}pago no Mercado Pago, sem pedido no app (${numeroDoPedido(orderId)}). Confira no painel do Mercado Pago e devolva o valor ou refaça o pedido.`,
+          url: "/admin-orders",
+        },
+      }), 5000);
+      return json({ ok: true, ignorado: "pagamento aprovado sem pedido" }, 200);
+    }
     if (conferencia.motivo === "valor_divergente") {
       console.error(
         "webhook-mercadopago: VALOR pago diverge do total do pedido — pedido NÃO confirmado; conferir no painel do MP",
@@ -2415,8 +2454,9 @@ async function handler(
     // r210-h + lote-582: o push ao lojista da TRANSIÇÃO é um tiro; se ele
     // entregou a 0 (ninguém com push inscrito, VAPID falhou, push service fora),
     // a reentrega é a próxima chance. Só pedido 'pago_apos_expirar' (chave
-    // `pago_fora_do_fluxo:<pedido>`) ou 'pago' há até 24 h (chave
-    // `pedido_pago:<pedido>`), e só enquanto a chave não estiver 'enviado'
+    // `pago_fora_do_fluxo:<pedido>`) ou 'pago' há até 24 h e ainda em preparo
+    // (chave `pedido_pago:<pedido>`; lote-790: cancelado, enviado ou entregue não
+    // recebe "Pedido pago" atrasado), e só enquanto a chave não estiver 'enviado'
     // (reserva atômica): entregue uma vez, nunca repete. Nunca lança.
     await reavisarLojistaNaReentrega({
       supabase,
@@ -2457,6 +2497,31 @@ async function handler(
       "webhook-mercadopago: confirmar_pagamento devolveu resultado inesperado — dinheiro pode ter entrado sem registro",
       { orderId, paymentId: idParaRpc, resultado },
     );
+    // B9: além do log, a linha no banco. Aprovado SÓ anota (o plano não pede aviso novo aqui: a varredura
+    // horária avisa esse dinheiro); estorno que o banco não conhece anota E avisa, uma vez por cobrança.
+    const tipoSemRegistro = tipoDoDesfechoSemRegistro({ statusMapeado, resultado });
+    if (tipoSemRegistro !== null) {
+      await anotarPagamentoSemRegistro({
+        supabase,
+        tipo: tipoSemRegistro,
+        pedidoId: orderId,
+        mpId: idParaRpc,
+        valor: valorPagoMp,
+        origem: "webhook",
+        rotulo: "webhook-mercadopago",
+      });
+      if (tipoSemRegistro === "estorno_sem_registro") {
+        await avisarPagamentoSemRegistro({
+          supabase,
+          enviarPushContado: deps.enviarPushContado ?? disparoPushContadoReal,
+          tipo: tipoSemRegistro,
+          pedidoId: orderId,
+          mpId: idParaRpc,
+          valor: valorPagoMp,
+          rotulo: "webhook-mercadopago",
+        });
+      }
+    }
   } else if (resultado === "ignorado" && statusMapeado === "pago") {
     // Lote A (A5): pagamento APROVADO pelo MP que a RPC recusou aplicar — o
     // pedido já estava 'recusado'/'estornado' (ou NULL histórico) com este
@@ -2473,6 +2538,25 @@ async function handler(
         retorno: resultado,
       },
     );
+    // B10: a linha no banco e UM aviso por cobrança (a reentrega do MP não repete o push).
+    await anotarPagamentoSemRegistro({
+      supabase,
+      tipo: "aprovado_em_pedido_encerrado",
+      pedidoId: orderId,
+      mpId: idParaRpc,
+      valor: valorPagoMp,
+      origem: "webhook",
+      rotulo: "webhook-mercadopago",
+    });
+    await avisarPagamentoSemRegistro({
+      supabase,
+      enviarPushContado: deps.enviarPushContado ?? disparoPushContadoReal,
+      tipo: "aprovado_em_pedido_encerrado",
+      pedidoId: orderId,
+      mpId: idParaRpc,
+      valor: valorPagoMp,
+      rotulo: "webhook-mercadopago",
+    });
   }
 
   return json({ ok: true, resultado }, 200);

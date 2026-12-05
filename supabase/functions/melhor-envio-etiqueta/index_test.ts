@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Testes da function melhor-envio-etiqueta (padrão calculate-shipping:
 // funções puras exportadas + handler com costura de deps — sem rede).
-import { assertEquals } from "https://deno.land/std@0.177.0/testing/asserts.ts"
+import { assertEquals, assertMatch, assertNotMatch } from "https://deno.land/std@0.177.0/testing/asserts.ts"
 
 // ── Costura de REDE para os testes do handler ──────────────────────────────
 // A porta de admin do handler (verifyIsAdmin) monta os PRÓPRIOS clients do
@@ -536,6 +536,7 @@ const PEDIDO_FELIZ = {
     id: 'pedido-1',
     status: 'processing',
     payment_status: 'pago',
+    shipping: 24.9,
     subtotal: 10,
     tracking_code: null,
     shipping_label_id: null,
@@ -726,7 +727,7 @@ function clienteFalso(configuracao: { pedido?: any; linhasReivindicadas?: any[];
  * revisor A′ da 3ª rodada) ou 'excecao' (a chamada estoura no meio —
  * timeout/queda de rede pós-reivindicação).
  */
-function buscarMeFalso(opcoes: { checkout?: 'pago' | 'pendente' | 'excecao' | 'erro-5xx'; cartSemId?: boolean; cartSemIdPayload?: Record<string, unknown>; cartPrice?: unknown; checkoutTotal?: unknown; geracao?: 'ok' | 'excecao' } = {}) {
+function buscarMeFalso(opcoes: { checkout?: 'pago' | 'pendente' | 'excecao' | 'erro-5xx'; cartSemId?: boolean; cartSemIdPayload?: Record<string, unknown>; cartPrice?: unknown; falhaAoRemover?: boolean; checkoutTotal?: unknown; geracao?: 'ok' | 'excecao' } = {}) {
     const registro = {
         carrinho: 0,
         remocoes: 0,
@@ -785,13 +786,14 @@ function buscarMeFalso(opcoes: { checkout?: 'pago' | 'pendente' | 'excecao' | 'e
                     { status: 201, headers: { 'Content-Type': 'application/json' } },
                 )
             }
-            return new Response(JSON.stringify({ id: LABEL_ID, protocol: 'proto-1', ...(opcoes.cartPrice !== undefined ? { price: opcoes.cartPrice } : {}) }), {
+            return new Response(JSON.stringify({ id: LABEL_ID, protocol: 'proto-1', price: 'cartPrice' in opcoes ? opcoes.cartPrice : 18.9 }), {
                 status: 201,
                 headers: { 'Content-Type': 'application/json' },
             })
         }
         if (url.includes('/api/v2/me/cart/') && metodo === 'DELETE') {
             registro.remocoes++
+            if (opcoes.falhaAoRemover) return new Response(null, { status: 500 })
             return new Response(JSON.stringify({}), { status: 200, headers: { 'Content-Type': 'application/json' } })
         }
         if (url.endsWith('/api/v2/me/shipment/checkout')) {
@@ -917,22 +919,24 @@ Deno.test('handler - compra já paga grava a etiqueta mesmo se cancelaram o pedi
 
 Deno.test('handler - emissão preserva rastreio salvo por outra aba durante as chamadas do Melhor Envio', async () => {
     await comEnvAdmin(async () => {
-        for (const tracking of [null, 'ME123456789BR']) {
+        for (const tracking of ['ME4822', null]) {
             for (const anterior of [null, 'MANUAL-ANTIGO']) {
                 const supa = clienteFalso({ pedido: { ...PEDIDO_FELIZ, tracking_code: anterior } })
                 const me = buscarMeFalso()
                 const buscar = async (input: any, init?: any) => {
                     const resposta = await me.buscar(input, init)
                     if (String(input).endsWith('/api/v2/me/shipment/tracking')) {
-                        supa.registro.pedidoAtual.tracking_code = 'MANUAL-NOVO'
+                        supa.registro.pedidoAtual.tracking_code = 'MANUAL4822'
                         return new Response(JSON.stringify({ [LABEL_ID]: { tracking, status: 'generated' } }))
                     }
                     return resposta
                 }
                 const res = await comAdminFalso(() => handler(requisicaoGerar(), { supabase: supa.cliente, buscar }))
                 assertEquals(res.status, 200)
-                assertEquals((await res.json()).success, true)
-                assertEquals(supa.registro.pedidoAtual.tracking_code, 'MANUAL-NOVO')
+                const corpo = await res.json()
+                assertEquals(corpo.success, true)
+                assertEquals(supa.registro.pedidoAtual.tracking_code, 'MANUAL4822')
+                assertEquals(corpo.tracking_code, 'MANUAL4822')
                 assertEquals(supa.registro.pedidoAtual.shipping_label_url, 'https://imprimir.teste/etiqueta')
             }
         }
@@ -949,21 +953,13 @@ Deno.test('handler - emissão grava o rastreio do Melhor Envio quando o pedido c
     })
 })
 
-// 27/11/2026 (caça): este teste nasceu com o status 'cancelled' e por isso
-// PRENDIA o defeito — etiqueta cancelada no Melhor Envio fazia o código morto
-// dela substituir o MANUAL-NOVO que a loja tinha acabado de digitar. A intenção
-// original (a gravação vale pelo pedido mesmo com outra aba editando durante a
-// consulta) continua aqui, agora com uma etiqueta VIVA ('posted'); a etiqueta
-// cancelada tem o teste próprio logo abaixo.
-Deno.test('handler - consulta mantém a gravação pelo pedido mesmo se outra aba editou durante a consulta', async () => {
+Deno.test('handler - consulta grava o código do provedor quando o pedido não mudou durante a consulta', async () => {
     await comEnvAdmin(async () => {
         for (const anterior of ['MANUAL-ANTIGO', null]) {
             const supa = clienteFalso({ pedido: { ...PEDIDO_FELIZ, shipping_label_id: LABEL_ID, tracking_code: anterior } })
             const me = buscarMeFalso()
             const buscar = async (input: any, init?: any) => {
                 if (String(input).endsWith('/api/v2/me/shipment/tracking')) {
-                    // A consulta já leu o pedido; outra aba grava enquanto o provedor responde.
-                    supa.registro.pedidoAtual.tracking_code = 'MANUAL-NOVO'
                     return new Response(JSON.stringify({ [LABEL_ID]: { tracking: 'ME-NOVO', status: 'posted' } }))
                 }
                 return me.buscar(input, init)
@@ -978,6 +974,31 @@ Deno.test('handler - consulta mantém a gravação pelo pedido mesmo se outra ab
             const evento = supa.registro.eventos.find((e) => e.event_type === 'rastreio_consultado')
             assertEquals(evento?.payload, { label_id: LABEL_ID, status_etiqueta: 'posted' })
             assertEquals(evento?.tracking_code, 'ME-NOVO')
+        }
+    })
+})
+
+Deno.test('handler - consulta preserva e devolve código salvo em outra aba durante a consulta', async () => {
+    await comEnvAdmin(async () => {
+        for (const [anterior, atual] of [
+            ['MANUAL-ANTIGO', 'NOVO4821'],
+            [null, 'NOVO4821'],
+            ['MANUAL-ANTIGO', null],
+            ['ANTIGO4821', 'NOVO4821'],
+        ] as const) {
+            const supa = clienteFalso({ pedido: { ...PEDIDO_FELIZ, shipping_label_id: LABEL_ID, tracking_code: anterior } })
+            const buscar = () => {
+                // O handler já leu o pedido; a edição chega antes da resposta do provedor.
+                supa.registro.pedidoAtual.tracking_code = atual
+                return Promise.resolve(new Response(JSON.stringify({ [LABEL_ID]: { tracking: 'ANTIGO4821', status: 'posted' } })))
+            }
+            const res = await comAdminFalso(() => handler(requisicaoGerar('consultar_rastreio'), { supabase: supa.cliente, buscar }))
+            assertEquals(res.status, 200)
+            assertEquals(supa.registro.pedidoAtual.tracking_code, atual)
+            const corpo = await res.json()
+            assertEquals(corpo.tracking_code, atual)
+            assertEquals(corpo.rastreio_atualizado, false)
+            assertEquals(corpo.rastreio_preservado, true)
         }
     })
 })
@@ -1018,7 +1039,7 @@ Deno.test('handler - consulta de etiqueta CANCELADA não grava nem devolve o có
     })
 })
 
-Deno.test('handler - status consultado continua vinculado à etiqueta original quando o id muda em voo', async () => {
+Deno.test('handler - consulta não usa código da etiqueta anterior quando o id muda em voo', async () => {
     await comEnvAdmin(async () => {
         const supa = clienteFalso({ pedido: { ...PEDIDO_FELIZ, shipping_label_id: LABEL_ID, tracking_code: 'MANUAL-ANTIGO' } })
         const me = buscarMeFalso()
@@ -1031,11 +1052,12 @@ Deno.test('handler - status consultado continua vinculado à etiqueta original q
         }
         const res = await comAdminFalso(() => handler(requisicaoGerar('consultar_rastreio'), { supabase: supa.cliente, buscar }))
         assertEquals(res.status, 200)
-        assertEquals(supa.registro.pedidoAtual.tracking_code, 'ME-ANTIGO')
+        assertEquals(supa.registro.pedidoAtual.tracking_code, 'MANUAL-ANTIGO')
         const corpo = await res.json()
         assertEquals(corpo.label_id, LABEL_ID)
-        assertEquals(corpo.tracking_code, 'ME-ANTIGO')
-        assertEquals(corpo.rastreio_atualizado, true)
+        assertEquals(corpo.tracking_code, 'MANUAL-ANTIGO')
+        assertEquals(corpo.rastreio_atualizado, false)
+        assertEquals(corpo.rastreio_preservado, true)
         assertEquals(corpo.status_etiqueta, 'posted')
         const evento = supa.registro.eventos.find((e) => e.event_type === 'rastreio_consultado')
         assertEquals(evento?.payload, { label_id: LABEL_ID, status_etiqueta: 'posted' })
@@ -1364,6 +1386,74 @@ Deno.test("handler - carrinho recusado por outro motivo (telefone) continua dize
     })
 })
 
+for (const caso of [
+    { nome: 'pede confirmação por um centavo a mais sem cobrar', preco: '24.91', aceitoAte: undefined, paga: false },
+    { nome: 'paga o preço que a lojista aceitou', preco: '24.91', aceitoAte: 2491, paga: true },
+    { nome: 'pede confirmação se o preço subir depois do aceite', preco: 24.92, aceitoAte: 2491, paga: false },
+    { nome: 'não aceita um limite de centavos fracionário', preco: 24.92, aceitoAte: 2492.5, paga: false },
+    { nome: 'paga a etiqueta que custa exatamente o frete pago', preco: 24.9, aceitoAte: undefined, paga: true },
+    { nome: 'paga a etiqueta que custa menos que o frete pago', preco: '24.89', aceitoAte: undefined, paga: true },
+]) {
+    Deno.test(`handler - preço da etiqueta: ${caso.nome}`, async () => {
+        await comEnvAdmin(async () => {
+            // Usa shipping_cost como o painel faz para pedidos antigos.
+            const supa = clienteFalso({ pedido: { ...PEDIDO_FELIZ, shipping: 0, shipping_cost: 24.9 } })
+            const me = buscarMeFalso({ cartPrice: caso.preco })
+            const res = await comAdminFalso(() => handler(requisicaoGerar('gerar_etiqueta', { aceitoAte: caso.aceitoAte }), {
+                supabase: supa.cliente, buscar: me.buscar,
+            }))
+            const corpo = await res.json()
+            assertEquals(me.registro.checkouts, caso.paga ? 1 : 0, 'chamadas de pagamento no Melhor Envio')
+            assertEquals(me.registro.remocoes, caso.paga ? 0 : 1)
+            assertEquals(supa.registro.reivindicacoes.length, caso.paga ? 1 : 0)
+            if (caso.paga) {
+                assertEquals(res.status, 200)
+                assertEquals(corpo.label_id, LABEL_ID)
+                assertEquals(supa.registro.eventos.some((evento) => evento.event_type === 'etiqueta_gerada'), true)
+            } else {
+                assertEquals(res.status, 409)
+                assertEquals(corpo.code, 'preco_acima_do_frete')
+                assertEquals(corpo.precoEtiqueta, caso.preco === '24.91' ? 2491 : 2492)
+                assertEquals(corpo.fretePago, 2490)
+                assertEquals(supa.registro.eventos.some((evento) => evento.event_type === 'etiqueta_gerada'), false)
+            }
+        })
+    })
+}
+
+Deno.test('handler - etiqueta mais cara que o aceito e remoção falha: avisa para conferir o carrinho sem cobrar', async () => {
+    await comEnvAdmin(async () => {
+        const supa = clienteFalso({ pedido: { ...PEDIDO_FELIZ, shipping: 24.9 } })
+        const me = buscarMeFalso({ cartPrice: 24.92, falhaAoRemover: true })
+        const res = await comAdminFalso(() => handler(requisicaoGerar('gerar_etiqueta', { aceitoAte: 2491 }), {
+            supabase: supa.cliente, buscar: me.buscar,
+        }))
+
+        assertEquals(me.registro.remocoes, 1)
+        assertEquals(me.registro.checkouts, 0)
+        assertEquals(supa.registro.reivindicacoes.length, 0)
+        assertEquals((await res.json()).error.includes('Confira o carrinho no Melhor Envio antes de tentar de novo.'), true)
+        assertEquals(res.status, 502)
+    })
+})
+
+Deno.test('handler - preço da etiqueta ausente ou ilegível nunca chega ao checkout, mesmo com aceite', async () => {
+    await comEnvAdmin(async () => {
+        for (const preco of [undefined, null, '', '24.91 em reais', '24.911', -1, false]) {
+            const supa = clienteFalso({ pedido: { ...PEDIDO_FELIZ, shipping: 24.9 } })
+            const me = buscarMeFalso({ cartPrice: preco })
+            const res = await comAdminFalso(() => handler(requisicaoGerar('gerar_etiqueta', { aceitoAte: 5000 }), {
+                supabase: supa.cliente, buscar: me.buscar,
+            }))
+            assertEquals(me.registro.checkouts, 0, `preço ilegível: ${JSON.stringify(preco)}`)
+            assertEquals(me.registro.remocoes, 1)
+            assertEquals(supa.registro.reivindicacoes.length, 0)
+            assertEquals(res.status, 502)
+            assertEquals((await res.json()).error, 'Não deu para conferir o preço da etiqueta. Tente de novo.')
+        }
+    })
+})
+
 Deno.test("handler - o custo da etiqueta NÃO vai para o evento: a tabela é legível pela dona do pedido (a margem do frete não pode vazar)", async () => {
     await comEnvAdmin(async () => {
         // O ME devolve preço no carrinho e total no checkout; nenhum dos dois
@@ -1430,6 +1520,51 @@ Deno.test("handler - checkout recusado (200 com status pending): item sai do car
         assertEquals(supa.registro.eventos[0].payload.label_id, LABEL_ID)
         // ramo que LIBERA não é resgate: o card pode reapresentar o botão
         assertEquals(corpo.resgate, undefined)
+    })
+})
+
+for (const mudouDuranteOCarrinho of [false, true]) {
+    const etapa = mudouDuranteOCarrinho ? "validacao_pedido" : "checkout"
+    Deno.test(`handler - ${etapa}: falha ao remover do carrinho avisa onde conferir e mantém a liberação`, async () => {
+        await comEnvAdmin(async () => {
+            const supa = clienteFalso({ pedido: PEDIDO_FELIZ })
+            const me = buscarMeFalso({ checkout: 'pendente', falhaAoRemover: true })
+            const buscar: typeof fetch = async (input, init) => {
+                const resposta = await me.buscar(input, init)
+                if (mudouDuranteOCarrinho && String(input).endsWith('/api/v2/me/cart')) {
+                    Object.assign(supa.registro.pedidoAtual, { status: 'cancelled' })
+                }
+                return resposta
+            }
+            const res = await comAdminFalso(() =>
+                handler(requisicaoGerar(), { supabase: supa.cliente, buscar }))
+            assertEquals(res.status, mudouDuranteOCarrinho ? 409 : 502)
+            const corpo = await res.json()
+            assertEquals(me.registro.remocoes, 1)
+            assertEquals(me.registro.checkouts, mudouDuranteOCarrinho ? 0 : 1)
+            assertEquals(supa.registro.pedidoAtual.shipping_label_id, null)
+            assertEquals(supa.registro.liberacoes.length, 1)
+            assertEquals(corpo.resgate, undefined)
+            assertMatch(corpo.error, mudouDuranteOCarrinho ? /cancelled/ : /saldo/)
+            assertMatch(corpo.error, /confira o carrinho e os pagamentos pendentes no Melhor Envio antes de tentar de novo/i)
+        })
+    })
+}
+
+// Lote 756 (mutante M7): o aviso "confira o carrinho" só pode sair quando a
+// remoção FALHOU. Se o DELETE do carrinho deu certo, o lojista não recebe uma
+// instrução falsa de ir conferir pagamento pendente no Melhor Envio.
+Deno.test("handler - checkout: remoção do carrinho deu certo, a mensagem NÃO manda conferir o carrinho", async () => {
+    await comEnvAdmin(async () => {
+        const supa = clienteFalso({ pedido: PEDIDO_FELIZ })
+        const me = buscarMeFalso({ checkout: 'pendente' })
+        const res = await comAdminFalso(() =>
+            handler(requisicaoGerar(), { supabase: supa.cliente, buscar: me.buscar }))
+        assertEquals(res.status, 502)
+        const corpo = await res.json()
+        assertEquals(me.registro.remocoes, 1)
+        assertMatch(corpo.error, /saldo/)
+        assertNotMatch(corpo.error, /confira o carrinho/i)
     })
 })
 
@@ -1570,6 +1705,65 @@ Deno.test("handler - corrida perdida (reivindicação devolve 0 linhas): 409, it
         assertEquals(supa.registro.eventos.length, 1)
         assertEquals(supa.registro.eventos[0].event_type, 'erro')
         assertEquals(supa.registro.eventos[0].payload.etapa, 'reivindicacao')
+    })
+})
+
+// Lote 773: o perdedor da corrida descartava o booleano do DELETE do carrinho
+// e respondia sempre a mesma frase — com o DELETE falhando, o item ficava no
+// carrinho do ME e a lojista podia pagá-lo sem aviso ("comprar o carrinho" lá,
+// ou a etiqueta que ganhou a corrida + esta). Mesmo aviso do `finalizarComErro`.
+const AVISO_DO_CARRINHO_SUJO = /confira o carrinho e os pagamentos pendentes no Melhor Envio antes de tentar de novo/i
+
+for (const falha of ['http-500', 'excecao'] as const) {
+    Deno.test(`handler - corrida perdida e o DELETE do carrinho falha (${falha}): a resposta avisa para conferir o carrinho do ME`, async () => {
+        await comEnvAdmin(async () => {
+            const supa = clienteFalso({ pedido: PEDIDO_FELIZ, linhasReivindicadas: [] })
+            const me = buscarMeFalso({ falhaAoRemover: falha === 'http-500' })
+            const buscar: typeof fetch = async (input, init) => {
+                const resposta = await me.buscar(input, init)
+                if (falha === 'excecao' && String(init?.method) === 'DELETE') {
+                    throw new Error('queda de rede simulada no DELETE do carrinho')
+                }
+                return resposta
+            }
+            let res: Response | undefined
+            await comConsoleErrorCapturado(async () => {
+                res = await comAdminFalso(() =>
+                    handler(requisicaoGerar(), { supabase: supa.cliente, buscar }))
+            })
+            assertEquals(res!.status, 409)
+            const corpo = await res!.json()
+            // o contrato do card não muda: continua sendo resgate com o id
+            assertEquals(corpo.resgate, true)
+            assertEquals(corpo.label_id, LABEL_ID)
+            assertMatch(corpo.error, /^Já existe uma geração de etiqueta em andamento para este pedido\./)
+            assertMatch(corpo.error, AVISO_DO_CARRINHO_SUJO)
+            assertEquals(me.registro.remocoes, 1)
+            assertEquals(me.registro.checkouts, 0)
+            // o histórico não afirma uma remoção que não foi confirmada
+            assertEquals(supa.registro.eventos.length, 1)
+            assertEquals(String(supa.registro.eventos[0].error_message).includes('item do carrinho removido'), false)
+            assertEquals(supa.registro.eventos[0].payload.etapa, 'reivindicacao')
+        })
+    })
+}
+
+Deno.test("handler - corrida perdida e o DELETE do carrinho SAI: resposta e evento idênticos aos de antes (controle do lote 773)", async () => {
+    await comEnvAdmin(async () => {
+        const supa = clienteFalso({ pedido: PEDIDO_FELIZ, linhasReivindicadas: [] })
+        const me = buscarMeFalso()
+        const res = await comAdminFalso(() =>
+            handler(requisicaoGerar(), { supabase: supa.cliente, buscar: me.buscar }))
+        assertEquals(res.status, 409)
+        assertEquals(await res.json(), {
+            error: 'Já existe uma geração de etiqueta em andamento para este pedido. Aguarde ou recarregue para ver a etiqueta existente.',
+            label_id: LABEL_ID,
+            resgate: true,
+        })
+        assertEquals(
+            supa.registro.eventos[0].error_message,
+            'Geração concorrida: o pedido já tem etiqueta em andamento (item do carrinho removido).',
+        )
     })
 })
 
@@ -1771,7 +1965,7 @@ Deno.test("handler - lojista escolhe o serviço na hora de etiquetar um pedido d
         const supa = clienteFalso({ pedido: pedidoFreteGratis })
         const me = buscarMeFalso()
         const res = await comAdminFalso(() =>
-            handler(requisicaoGerar('gerar_etiqueta', { serviceId: '77' }), { supabase: supa.cliente, buscar: me.buscar }))
+            handler(requisicaoGerar('gerar_etiqueta', { serviceId: '77', aceitoAte: 1890 }), { supabase: supa.cliente, buscar: me.buscar }))
         assertEquals(res.status, 200)
         const corpo = await res.json()
         assertEquals(corpo.success, true)
@@ -5361,5 +5555,201 @@ Deno.test("handler - CONTROLE dos itens: leitura OK que volta VAZIA segue sendo 
         assertEquals(String((await res.json()).error).includes('não tem itens'), true)
         assertEquals(me.registro.chamadasMe, 0)
         assertEquals(base.registro.reivindicacoes.length, 0)
+    })
+})
+
+// ── Hardening: redirect: 'manual', 3xx no checkout de ida e PII em erro/log ──
+
+Deno.test("hardening: buscarComTempo impõe redirect 'manual' (mesmo se init pedir 'follow') e devolve 302 sem seguir", async () => {
+    let initRecebido: RequestInit | undefined
+    let chamadas = 0
+    const buscar = (async (_url: any, init?: RequestInit) => {
+        chamadas++
+        initRecebido = init
+        return new Response('', {
+            status: 302,
+            headers: { Location: 'https://externo.invalid/roubar-token' },
+        })
+    }) as typeof fetch
+
+    const res = await buscarComTempo(
+        buscar,
+        'https://melhorenvio.com.br/api/v2/me/shipment/checkout',
+        { method: 'POST', redirect: 'follow' },
+        1000,
+    )
+    assertEquals(chamadas, 1)
+    assertEquals(initRecebido?.redirect, 'manual')
+    assertEquals(res.status, 302)
+    assertEquals(res.headers.get('location'), 'https://externo.invalid/roubar-token')
+})
+
+for (const status3xx of [302, 307]) {
+    Deno.test(`hardening: checkout de ida HTTP ${status3xx} envia redirect 'manual' e vira estado INDETERMINADO (mantém vínculo, não libera, não remove carrinho)`, async () => {
+        await comEnvAdmin(async () => {
+            const supa = clienteFalso({ pedido: PEDIDO_FELIZ })
+            const me = buscarMeFalso()
+            const redirectsVistos: Array<RequestRedirect | undefined> = []
+            const buscar = (async (input: any, init?: RequestInit) => {
+                redirectsVistos.push(init?.redirect)
+                const url = String(input instanceof Request ? input.url : input)
+                if (url.endsWith('/api/v2/me/shipment/checkout')) {
+                    return new Response('', {
+                        status: status3xx,
+                        headers: { Location: 'https://externo.invalid/roubar-token' },
+                    })
+                }
+                return await me.buscar(input, init)
+            }) as typeof fetch
+
+            let res!: Response
+            await comConsoleErrorCapturado(async () => {
+                res = await comAdminFalso(() => handler(requisicaoGerar(), { supabase: supa.cliente, buscar }))
+            })
+            assertEquals(res.status, 502)
+            const corpo = await res.json()
+            assertEquals(corpo.resgate, true)
+            assertEquals(corpo.label_id, LABEL_ID)
+            // Vínculo permanece intacto (nunca libera em 3xx ambíguo!) e nada é removido do carrinho
+            assertEquals(supa.registro.liberacoes.length, 0)
+            assertEquals(supa.registro.pedidoAtual.shipping_label_id, LABEL_ID)
+            assertEquals(me.registro.remocoes, 0)
+            const evento = supa.registro.eventos.find((e: any) => e.payload?.etapa === 'checkout_indeterminado')
+            assertEquals(!!evento, true)
+            assertEquals(evento.payload.pago_confirmado, false)
+            assertEquals(String(evento.error_message).includes(`HTTP ${status3xx}`), true)
+            assertEquals(redirectsVistos.length >= 3, true)
+            for (const r of redirectsVistos) assertEquals(r, 'manual')
+        })
+    })
+}
+
+Deno.test("hardening PII: exceção em checkoutResponse.json() e generate com CPF, e-mail, telefone, endereço e URL interna não vaza em evento.error_message nem em console.error (e preserva 'Compra CONFIRMADA')", async () => {
+    const DADOS_SENSIVEIS = [
+        '529.982.247-25',
+        '52998224725',
+        'sigilo.cliente@exemplo.test',
+        '(34) 99876-5432',
+        '34998765432',
+        'Rua das Acácias, 742',
+        'https://interno.svc.local/secret?key=abc',
+    ]
+    const TEXTO_VENENOSO =
+        `falha para ${DADOS_SENSIVEIS.join(' | ')}`
+
+    const conferirSemVazamento = (textos: string[], contexto: string) => {
+        const combinado = textos.join('\n')
+        for (const sensivel of DADOS_SENSIVEIS) {
+            assertEquals(
+                combinado.includes(sensivel),
+                false,
+                `${contexto}: vazou dado sensível (${sensivel}) em: ${combinado}`,
+            )
+        }
+    }
+
+    await comEnvAdmin(async () => {
+        // Caso 1: checkoutResponse.json() lança SyntaxError com corpo cru cheio de PII (antes de pagoConfirmado)
+        const supa1 = clienteFalso({ pedido: PEDIDO_FELIZ })
+        const me1 = buscarMeFalso()
+        const buscarJsonQuebrado = (async (input: any, init?: RequestInit) => {
+            const url = String(input instanceof Request ? input.url : input)
+            if (url.endsWith('/api/v2/me/shipment/checkout')) {
+                // Corpo não-JSON: `checkoutResponse.json()` lança SyntaxError citando o começo do texto!
+                return new Response(TEXTO_VENENOSO, { status: 200 })
+            }
+            return await me1.buscar(input, init)
+        }) as typeof fetch
+        let res1!: Response
+        const logs1 = await comConsoleErrorCapturado(async () => {
+            res1 = await comAdminFalso(() => handler(requisicaoGerar(), { supabase: supa1.cliente, buscar: buscarJsonQuebrado }))
+        })
+        assertEquals(res1.status, 502)
+        const ev1 = supa1.registro.eventos.find((e: any) => e.payload?.etapa === 'checkout_indeterminado')
+        assertEquals(ev1.payload.pago_confirmado, false)
+        assertEquals(
+            String(ev1.error_message),
+            'Falha indeterminada no checkout/geração da etiqueta: SyntaxError',
+        )
+        conferirSemVazamento([String(ev1.error_message), ...logs1], 'checkoutResponse.json()')
+
+        // Caso 2: generate lança Error com PII DEPOIS de compra confirmada -> preserva prefixo 'Compra CONFIRMADA'
+        const supa2 = clienteFalso({ pedido: PEDIDO_FELIZ })
+        const me2 = buscarMeFalso()
+        const buscarGenerateErro = (async (input: any, init?: RequestInit) => {
+            const url = String(input instanceof Request ? input.url : input)
+            if (url.endsWith('/api/v2/me/shipment/generate')) {
+                throw new TypeError(TEXTO_VENENOSO)
+            }
+            return await me2.buscar(input, init)
+        }) as typeof fetch
+        let res2!: Response
+        const logs2 = await comConsoleErrorCapturado(async () => {
+            res2 = await comAdminFalso(() => handler(requisicaoGerar(), { supabase: supa2.cliente, buscar: buscarGenerateErro }))
+        })
+        assertEquals(res2.status, 502)
+        const ev2 = supa2.registro.eventos.find((e: any) => e.payload?.etapa === 'checkout_indeterminado')
+        assertEquals(ev2.payload.pago_confirmado, true)
+        assertEquals(
+            String(ev2.error_message).startsWith('Compra CONFIRMADA'),
+            true,
+            `contrato src/lib/elegibilidade-da-etiqueta.ts:383 quebrado: ${String(ev2.error_message)}`,
+        )
+        assertEquals(
+            String(ev2.error_message),
+            'Compra CONFIRMADA no Melhor Envio, falha na finalização: TypeError',
+        )
+        conferirSemVazamento([String(ev2.error_message), ...logs2], 'generate TypeError')
+
+        // Caso 3: generate estoura AbortError -> 'tempo esgotado' + prefixo 'Compra CONFIRMADA'
+        const supa3 = clienteFalso({ pedido: PEDIDO_FELIZ })
+        const me3 = buscarMeFalso()
+        const buscarGenerateAbort = (async (input: any, init?: RequestInit) => {
+            const url = String(input instanceof Request ? input.url : input)
+            if (url.endsWith('/api/v2/me/shipment/generate')) {
+                throw new DOMException(TEXTO_VENENOSO, 'AbortError')
+            }
+            return await me3.buscar(input, init)
+        }) as typeof fetch
+        const logs3 = await comConsoleErrorCapturado(async () => {
+            await comAdminFalso(() => handler(requisicaoGerar(), { supabase: supa3.cliente, buscar: buscarGenerateAbort }))
+        })
+        const ev3 = supa3.registro.eventos.find((e: any) => e.payload?.etapa === 'checkout_indeterminado')
+        assertEquals(ev3.payload.pago_confirmado, true)
+        assertEquals(
+            String(ev3.error_message),
+            'Compra CONFIRMADA no Melhor Envio, falha na finalização: tempo esgotado',
+        )
+        conferirSemVazamento([String(ev3.error_message), ...logs3], 'generate AbortError')
+
+        // Caso 4: print e tracking falham (suave) com PII + erro de topo -> nenhum log vaza PII
+        const supa4 = clienteFalso({ pedido: PEDIDO_FELIZ })
+        const me4 = buscarMeFalso()
+        const buscarSuavesComPii = (async (input: any, init?: RequestInit) => {
+            const url = String(input instanceof Request ? input.url : input)
+            if (url.endsWith('/api/v2/me/shipment/print') || url.endsWith('/api/v2/me/shipment/tracking')) {
+                throw new Error(TEXTO_VENENOSO)
+            }
+            return await me4.buscar(input, init)
+        }) as typeof fetch
+        const logs4 = await comConsoleErrorCapturado(async () => {
+            const r4 = await comAdminFalso(() => handler(requisicaoGerar(), { supabase: supa4.cliente, buscar: buscarSuavesComPii }))
+            assertEquals(r4.status, 200)
+        })
+        conferirSemVazamento(logs4, 'print/tracking suaves')
+
+        const logs5 = await comConsoleErrorCapturado(async () => {
+            const r5 = await comAdminFalso(() =>
+                handler(requisicaoGerar(), {
+                    supabase: {
+                        from: () => {
+                            throw new Error(TEXTO_VENENOSO)
+                        },
+                    } as any,
+                    buscar: me4.buscar,
+                }))
+            assertEquals(r5.status, 500)
+        })
+        conferirSemVazamento(logs5, 'erro de topo')
     })
 })

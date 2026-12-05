@@ -68,6 +68,12 @@ negam ao agente `vercel deploy/promote/rollback/alias` e `supabase db push`.)
    - BLOQUEADO: diz o alvo e imprime o PROXIMO PASSO SEGURO de cada loja, ja pronto para colar:
      `gh workflow run ...` com o SHA efetivo do topo do ramo em `expected_sha` e os nomes
      completos dos arquivos (nunca `<...>`). NADA foi promovido.
+   - **Exceção de quarentena (hoje DESLIGADA):** com `quarentena.ativa: true` em
+     `scripts/frota/politica.json` (hoje é `false`), numa release só de front (`exigencia.vazia`
+     verdadeira), lojas assinantes comuns só com falha de leitura ou com banco fora dentro do teto
+     podem sair em `## Lojas puladas nesta versão (continuam como estão; consertar depois)` sem
+     bloquear o promote — veja
+     [Quarentena no portão de publicação](#quarentena-no-portao-de-publicacao-troca-do-site).
 
 3. **Levar o backend a cada assinante que bloqueou: um passo por vez.** Se a mudança mexe em OTP/login,
    publique primeiro **só na IKCOUS de desenvolvimento** (`cafkrminfnokvgjqtkle`) e **pause**.
@@ -78,6 +84,291 @@ negam ao agente `vercel deploy/promote/rollback/alias` e `supabase db push`.)
    aplicar o banco antes de comprovar `criar-pagamento` e `webhook-mercadopago` no ar em cada
    loja.** O portao pode imprimir o apply sem exigir essa prova. Veja o
    [roteiro do PIX anulado](publicar-pix-anulado-devolve-cupom.md).
+
+   **Um comando no lugar das colagens: o orquestrador da frota (01/12/2026).** Faz o laço deste
+   passo sozinho (colar, esperar, ensaiar de novo), loja por loja:
+
+   ```powershell
+   node scripts/frota/orquestrar-release.mjs --sha <sha40> --deployment <dpl_...> --saida "$env:USERPROFILE\frota\<sha40>"
+   ```
+
+   - **Antes de disparar qualquer coisa** confere `gh` e `supabase` logados, o transporte da prova
+     de boot das functions e que o topo do ramo da release e o `<sha40>`. Faltou algo: sai com
+     codigo 2 e nada foi disparado. A pasta de `--saida` tem de ser absoluta e FORA do repositorio
+     (ali ficam o diario, a trava e o resumo). Se a lista das lojas da org nao se le, tambem sai
+     com 2: use `--sem-job` (veja a secao logo abaixo).
+   - Roda o ensaio do passo 2 UMA vez, sem promover. Leva a IKCOUS (canario) SOZINHA ate pronta, e
+     depois as lojas que NAO sao da org central (a Savy) pelo caminho antigo, ate 10 lojas por vez
+     (`--em-voo`, de 1 a 10). A primeira loja que nao fica pronta para a frota: nenhuma loja nova
+     comeca, e as que estavam no meio terminam o passo em curso. As lojas da org central NAO entram
+     nesse laco: elas vao todas num unico disparo do `frota.yml`, depois (secao abaixo).
+   - **Nunca promove.** O passo 4 continua igual, a mao.
+   - Codigo de saida: **0** tudo pronto (rode o passo 2 de novo e siga ao 4); **1** parou: abra
+     `resumo.md` na pasta (quem parou, em que versao cada loja ficou e o comando de conserto, so
+     texto); **2** argumento, pre-checagem, ou o `frota.yml` recusou a entrada ou a restauracao
+     antes de tocar em loja; **3** incerto: um run pode ter nascido sem resposta, confira o Actions
+     antes de rodar de novo; **4** pausa depois do canario; **5** suspeita de vazamento de segredo
+     (so vem do `frota.yml`: pare e avise o dono antes de qualquer outra coisa). O que cada um
+     quer dizer no `frota.yml` esta na secao abaixo.
+   - **Release que mexe no login** (`send-otp-email` ou `auth-send-email`): a frota para depois da
+     IKCOUS (codigo 4). Entre na IKCOUS com codigo por e-mail, em janela anonima. Deu certo: rode o
+     MESMO comando com `--depois-do-canario` no fim (so vale depois dessa pausa). Nao deu: nao siga,
+     e volte as functions pelo [Rollback](#rollback). Se essa execucao dividir a frota (outra loja
+     parou), a linha "Rodar de novo" do `resumo.md` ja vem com `--depois-do-canario`: o login ja foi
+     conferido, cole como veio.
+   - Rodar de novo com os mesmos argumentos continua de onde parou: run em voo e esperado, apply
+     nunca se repete.
+   - **Loja parada por um disparo sem desfecho ou que falhou** (`RESOLVER_A_MAO`, `FALHA_ANTERIOR`,
+     ou o codigo 3 com disparo no diario): rodar de novo **so repete a parada**. O `resumo.md` traz a
+     linha exata, com o id do disparo (`<ref>#<n>`). Confira o run no Actions e diga como foi:
+
+     ```powershell
+     node scripts/frota/orquestrar-release.mjs --resolver <ref>#<n> --como-foi nao-rodou --motivo "nenhum run do disparo das 14:05 no Actions" --sha <sha40> --saida "$env:USERPROFILE\frota\<sha40>"
+     ```
+
+     `--como-foi`: `rodou` (conta como feito), `nao-rodou` (o passo pode sair de novo) ou
+     `falhou-corrigido` (falhou, a causa foi consertada, refaz). O comando **so anota no diario**
+     (data, quem e o motivo) e nao dispara nada; depois, rode a frota de novo com a linha de sempre.
+     **Apply de migration** so se resolve com prova: ele le a ficha "a" do lote agora (a mesma
+     leitura do portao) e o ledger da loja. `rodou` exige a ficha POSITIVA; `nao-rodou` e
+     `falhou-corrigido` exigem a ficha NEGATIVA **e** o ledger sem nenhum arquivo do apply — as duas
+     de um run criado depois do disparo. Sem isso ele recusa (codigo 2), explica e imprime o
+     `gh workflow run conferir-banco-da-loja.yml ...` que tira a ficha fresca (so leitura): rode,
+     espere terminar verde e resolva de novo. Publicacao de function nao aceita `rodou` (sairia sem
+     prova de boot): use `nao-rodou`, a frota republica e prova. O backfill do ledger nao se resolve
+     por aqui: e com o dono.
+     Se ele recusar mesmo com o Actions conferido e a ficha lida, pode ser passo orfao: veja o item
+     "Passo orfao (codigo 3)" mais abaixo (a saida e uma versao nova, nao outra resolucao).
+   - **A prova de boot vale pela RESPOSTA** (01/12/2026, o mesmo padrao das releases 1.5.252 a
+     1.5.256): depois de publicar, o comando faz a chamada inofensiva (POST com corpo `{`) na
+     function de cada loja, com a chave PUBLICA que a vitrine dela serve (lida no ensaio; loja sem
+     chave publica valida = nada comeca). A resposta de validacao da function = subiu; 5xx,
+     BOOT_ERROR ou sem resposta no prazo = falhou (a loja para, com o comando de volta); rede ou
+     resposta ilegivel = incerto (codigo 3).
+   - **A `auth-send-email` sem o segredo** responde o mesmo 500 da recusa: a prova dela confere o
+     NOME `SEND_EMAIL_HOOK_SECRET` na lista de segredos da loja (`supabase secrets list
+     --project-ref <ref> -o json`, so o nome; o digest nunca e gravado nem impresso). Ausente = a loja
+     para com o comando de volta; a lista que nao se le = incerto (codigo 3).
+   - **Pendencias:** (1) os logs da function NAO sao lidos (pedem token); depois de uma release que
+     publica a `auth-send-email`, confira o login com codigo por e-mail na loja mesmo assim (o nome
+     do segredo existir nao prova que o valor e o do hook). (2) Function com `verify_jwt = true`
+     recebe so o `apikey` com a chave publicavel (como o app faz sem sessao): no primeiro uso real,
+     confira que a prova da IKCOUS nao parou em `GATEWAY` por isso.
+
+   **As lojas da org num disparo so: o `frota.yml` (01/12/2026).** Antes, cada loja da org custava
+   ~23 runs do GitHub e a frota travava perto de 100 lojas. Agora o MESMO comando acima leva as lojas
+   da org central todas de uma vez: UM disparo de `.github/workflows/frota.yml` por versao, com 1, 3
+   ou 300 lojas. As travas sao as de antes (canario primeiro, ficha "a" fresca antes de cada apply,
+   para no primeiro erro, no maximo `em_voo` lojas ao mesmo tempo); muda so quem executa: o proprio
+   job do GitHub percorre as lojas. Tres palavras que aparecem daqui em diante:
+
+   - **artefato**: a pasta que o GitHub guarda de um run depois que ele termina. Aqui e o que o
+     proximo `frota.yml` da mesma versao restaura e o que o portao le;
+   - **diario**: o arquivo `diario.json` onde cada passo disparado numa loja, e como terminou, fica
+     anotado, para rodar de novo continuar de onde parou. O do orquestrador fica na pasta de
+     `--saida`; o do job vai dentro do artefato;
+   - **livro**: o registro (`livro.json` e `logs/`, tambem no artefato) de cada passo que o job fez
+     numa loja, com o log. E ele que o portao (passos 2 e 4) le como prova de que o banco e as
+     functions da loja receberam a versao.
+
+   - **Quem vai por onde.** IKCOUS (canario) e Savy: caminho antigo, como antes. Lojas da org:
+     um unico `frota.yml`. Almeida, Brand Meliz e Space nunca sao tocadas, nem pelo job (lista fixa
+     por ref). O comando so dispara o `frota.yml` depois que o canario e as lojas do caminho antigo
+     ficaram PRONTA, sem pausa do login e sem disparo sem desfecho; antes disso ele para (codigos
+     1, 3 ou 4) e o `frota.yml` nem sai.
+   - **Onde roda.** So por disparo manual (`workflow_dispatch`: nunca por PR, push nem agenda), no
+     runner `ubuntu-latest` do GitHub (runner = a maquina do GitHub que roda o job; nunca num
+     runner de terceiro: o job enxerga o token de todos os bancos da org), no environment
+     `cofre-das-lojas` (environment = um cofre do GitHub com regras de quem pode usar o segredo
+     guardado nele; e la que mora o segredo `SUPABASE_ACCESS_TOKEN_LOJAS`). Teto de 330 min; nao abre
+     loja nova depois dos 270 min; o prazo interno para terminar de gravar e 315 min. Sem `--em-voo`, o job anda ate 5 lojas ao mesmo
+     tempo (o numero medido para os 2 nucleos do runner) e o caminho antigo ate 10; com
+     `--em-voo N`, o N vale para os dois.
+   - **Setup e segredo da org central (parte do DONO**; a hub nunca digita segredo): o
+     `.github/workflows/frota.yml` já está na base (restrito ao ramo
+     `claude/app-major-upgrade-wmc8x2` e usando o environment `cofre-das-lojas`) e
+     `scripts/frota/org-central.json` já traz `"slug": "vtwznprwuptaquiysenb"` (`null` só
+     se a organização central for desfeita). Para gravar ou renovar o token da org:
+     1. Garantir que o environment `cofre-das-lojas` existe restrito ao ramo
+        `claude/app-major-upgrade-wmc8x2` (GitHub → Settings → Environments → `cofre-das-lojas` →
+        "Selected branches and tags"). Ordem importa: se o `frota.yml` rodar apontando para um
+        environment que não existe, o GitHub o CRIA sozinho sem proteção.
+     2. Gravar o token da org no terminal do dono (o comando pergunta o valor; não o escreva em
+        arquivo nem o cole em conversa). **Atenção:** o `frota.yml` lê `SUPABASE_ACCESS_TOKEN_LOJAS`
+        do environment `cofre-das-lojas`, mas os workflows por loja (`aplicar-migrations.yml`,
+        `publicar-functions.yml`, `conferir-banco-da-loja.yml`) e `medir-token-da-org.yml` leem o
+        mesmo segredo do **repositório** (sem environment):
+
+        ```powershell
+        gh secret set SUPABASE_ACCESS_TOKEN_LOJAS --env cofre-das-lojas --repo BielWeed/ikcous-marketplace
+        gh secret set SUPABASE_ACCESS_TOKEN_LOJAS --repo BielWeed/ikcous-marketplace
+        ```
+
+        A cópia no nível do repositório só sai quando todos os workflows que a leem passarem a
+        ler do environment (decisão do dono, não automática).
+   - **Acompanhar.** O comando imprime `frota.yml disparado: run <id>` e espera o job ate 330 min
+     (deixe a janela aberta). Para olhar o job: `gh run watch <id> --repo BielWeed/ikcous-marketplace`.
+     Se a janela fechar, o run continua no GitHub: espere ele terminar e rode o comando de novo (ele
+     dispara um `frota.yml` novo, que restaura o diario do anterior, confere cada loja e termina
+     rapido). O desfecho fica em `frota-job.md` na pasta de `--saida` (e `frota-job-diario.json`
+     quando PRONTA). O `resumo.md` so cobre as lojas do caminho antigo e avisa que as da org estao
+     no `frota-job.md`.
+   - **`--sem-job`: o caminho antigo INTEIRO** (nenhum disparo de `frota.yml`; a org nem e lida).
+     Use quando o job nao e opcao (environment ou segredo ainda nao prontos, suspeita de
+     vazamento, GitHub com problema) ou para lojas que ja ficaram prontas fora do job. E a volta de
+     qualquer problema do job: o caminho antigo continua de pe. Nao combina com `--resolucoes` nem
+     com `--canario-prova`.
+   - **`--canario-prova <id>`**: o numero do run do GitHub que deixou o canario pronto nesta
+     versao (so digitos, sem zero a esquerda; e o fim do endereco `.../actions/runs/<id>`). So
+     precisa quando o diario da pasta de `--saida` nao tem esse run (por exemplo, o canario foi
+     levado em outra pasta ou em outro dia); sem o diario e sem a flag o comando para, sem
+     disparar nada. O job confere tudo de novo (titulo, commit, ramo, ficha "a" e a ultima
+     publicacao de functions do canario).
+   - **`--resolucoes '<json>'`: so do DONO, nunca da hub nem de agente.** E o `--resolver` de acima
+     para o job: resolve a mao um passo INCERTO (apply sem desfecho) depois de conferir o Actions e
+     o banco. Lista JSON de no maximo 20 itens
+     `{"id":"<ref>#<n>","como":"rodou|nao-rodou|falhou-corrigido","motivo":"<1 a 500 caracteres>"}`;
+     o id vem do resumo do job (aba Summary do run) e as regras de `como` sao as do `--resolver`
+     (apply so com prova). O motivo vira entrada do `workflow_dispatch` e fica VISIVEL na pagina do
+     run do GitHub: nunca ponha senha, token nem dado de cliente nele. O orquestrador nunca o
+     repete e o `frota-job-diario.json` o troca por um aviso. Se o job ja fechou o passo sozinho, a
+     resolucao do dono e recusada (codigo 2): leia a mensagem. Qualquer recusa das resolucoes = esse run nao
+     sobe diario nem livro. **No PowerShell 5.1 as aspas do JSON somem no caminho**: use `--%` e uma
+     barra antes de cada aspa do JSON (com `--%`, `%USERPROFILE%` no lugar de `$env:USERPROFILE`).
+     Dentro do `--%`, os caracteres `|`, `>`, `<` e `%` escritos no motivo quebram o comando: nao
+     os use no texto do motivo.
+
+     ```powershell
+     node --% scripts/frota/orquestrar-release.mjs --sha <sha40> --deployment <dpl_...> --saida "%USERPROFILE%\frota\<sha40>" --resolucoes "[{\"id\":\"<ref>#<n>\",\"como\":\"nao-rodou\",\"motivo\":\"nenhum run do disparo das 14:05 no Actions\"}]"
+     ```
+
+   - **O que cada codigo quer dizer quando o `frota.yml` esta no meio:**
+     - **0 PRONTA** so com as tres provas juntas: o run terminou verde, o artefato passou no leitor
+       do portao (run certo, motor igual ao do topo, manifesto e hashes) e o diario do job prova
+       CADA loja entregue a ele. Nada disso promove.
+     - **1 parou**: a janela dos 270 min fechou, uma loja parou ou a frota ficou dividida. Abra a
+       aba Summary do run (quem terminou, quem ficou NAO_ABERTA e o conserto de cada uma); rodar de
+       novo continua de onde parou. Tambem sai 1 quando o run foi cancelado ou recusado ANTES de o
+       programa da frota comecar (NAO_RODOU): nada foi aplicado e pode rodar de novo.
+     - **2 entrada ou restauracao recusada**, antes de tocar em loja: `RERUN_SEM_ARTEFATO` (alguem
+       usou "Re-run" no GitHub e o artefato da tentativa 1 nao esta mais la), `OUTRO_FROTA_ATIVO`
+       dentro do job, empates na restauracao (`EMPATE_DE_CRIACAO`) e as outras recusas dela. Outro
+       disparo da MESMA versao nao desfaz isso: **a saida e um COMMIT NOVO na base** (o sha muda e a
+       frota recomeca limpa). **NUNCA `gh run delete`**: apaga o run, que e a prova que o portao
+       le. (Cuidado: antes de disparar, o proprio comando tambem recusa com 2 e o mesmo nome
+       `OUTRO_FROTA_ATIVO` quando ja ha um `frota.yml` em andamento ou na fila; ai nada foi
+       disparado, e basta esperar esse terminar com `gh run watch <id>` e rodar de novo.)
+     - **3 incerto**: o job pode ter tocado em loja e nao se sabe como terminou (estourou os 330
+       min, foi cancelado no meio, saiu sem codigo legivel, terminou verde sem artefato, ou saiu 3
+       por um passo sem desfecho). Confira o Actions antes de rodar de novo; resolva o passo
+       incerto com `--resolucoes` (se a resolucao for recusada, e passo orfao: veja o item
+       "Passo orfao (codigo 3)" abaixo). **`LOJAS_SEM_PROVA`**: o job terminou verde e o artefato vale,
+       mas o diario dele nao prova alguma loja que TINHA trabalho a fazer (lista da org cortada,
+       loja que o job nao abriu). Ficam FORA dessa conta so as lojas que o ensaio de antes do
+       disparo PROVOU sem trabalho, porque nao tem passo nem linha no diario: a adormecida por
+       decisao e a ativa que ja estava na versao (nenhum bloqueio do ensaio cita a loja, de
+       qualquer origem). Qualquer duvida deixa a loja NA conta: a loja que o ensaio nem viu
+       (nem ativa, nem adormecida), a que tem bloqueio de outra origem, a so-front (listada em
+       `lojasSemBackendGerenciado` da `politica.json`: o ensaio nao le o banco dela, entao "sem
+       bloqueio" nao prova nada), tudo se o ensaio veio torto ou incompleto e tudo se essa lista
+       da `politica.json` estiver torta (nao for uma lista). O orquestrador conta no log quantas
+       ficaram de fora; se o job tocou numa delas, o ultimo passo dela ainda tem de ser sucesso.
+       Essas lojas podem
+       estar na versao antiga: NAO promova; confira com `--sem-job` (o caminho antigo olha cada
+       uma pelo portao e so mexe no que falta).
+     - **4 pausa depois do canario**: a release mexe no login e o job nao achou o login conferido.
+       Faca a conferencia do login (acima) e rode com `--depois-do-canario`: a flag vira a entrada
+       `login_conferido=sim` do job.
+     - **5 suspeita de vazamento**: a varredura do artefato achou o valor de um segredo (ou o passo
+       da varredura ficou vermelho sem se saber por que, tratado como se tivesse achado). O
+       artefato NAO sobe. **Avise o dono antes de qualquer outra coisa** e nao rode a frota de novo
+       ate ele decidir o que fazer com o token da org (que pode estar exposto).
+   - **Passo orfao (codigo 3): o que fazer.**
+     - **Sintoma:** o job sai com 3 e a mensagem diz que o run veio de uma execucao anterior que
+       parou no meio ("ninguem sabe como terminou"), ou um disparo caiu sem id de run; e a
+       resolucao (`--resolucoes`, `--resolver`) e recusada mesmo com o Actions conferido.
+     - **Por que acontece:** entre abrir o passo no livro e anotar o disparo no diario ha um
+       intervalo de milissegundos. Se o job morre ai, o livro fica com um run `in_progress` que o
+       diario nao conhece. Esse run vence a ficha "a" do banco (ela volta `SEM_EVIDENCIA`), e sem a
+       ficha nenhuma resolucao de apply passa. **Nao existe comando para "concluir no livro":**
+       preencher a resolucao a mao nao destrava este caso e rodar de novo so repete a parada.
+     - **Quem resolve:** o agente (Claude). O dono nao precisa fazer nada.
+     - **A saida:** publicar uma **versao nova** (commit novo na base). O livro dessa versao nasce
+       limpo e cada loja confere o banco de novo; a versao travada simplesmente nao vai ao ar.
+     - **O custo:** a versao travada atrasa ate a proxima rodada.
+     - **Gatilho para construir o conserto automatico:** o primeiro orfao real. Desenho em uma
+       linha: "conta transitoria" (fechar o run como "terminou sem confirmacao" e deixar o banco da
+       loja, conferido de novo, dizer se rodou; nunca uma pessoa afirmando).
+   - **Parar o `frota.yml` sem cancelar.** NUNCA cancele o run: cancelar no meio de um apply deixa o
+     banco em estado incerto. Para parar, crie a tag `frota-parar-<12 primeiros caracteres do sha>`
+     (nenhum workflow deste repositorio dispara por tag, conferido em 01/12/2026). O job procura
+     essa tag antes de abrir cada loja: as que estao em andamento terminam o passo em curso e
+     nenhuma nova abre (motivo `SINAL_DE_PARAR`), com um pequeno atraso.
+
+     ```powershell
+     git tag frota-parar-<12 primeiros caracteres do sha>
+     ```
+
+     ```powershell
+     git push origin frota-parar-<12 primeiros caracteres do sha>
+     ```
+
+     Enquanto a tag existir, todo `frota.yml` dessa versao para na primeira loja: apague-a antes de
+     rodar de novo.
+
+     ```powershell
+     git push origin --delete frota-parar-<12 primeiros caracteres do sha>
+     ```
+
+     **Desfazer functions no canario durante a versao** = crie a tag ANTES. A prova do canario so
+     vale se a ultima publicacao de functions dele for desta versao: depois de desfazer, o
+     `frota.yml` seguinte recusa a prova (falso alarme aceito de proposito).
+   - **Nada manual por cima do job.** Enquanto um `frota.yml` esta em andamento ou na fila,
+     nenhum `aplicar-migrations.yml`, `publicar-functions.yml` nem `conferir-banco-da-loja.yml`
+     (jobs `conferir` — inclusive sendo somente leitura — e `ledger`) de loja da org comeca: eles
+     recusam (trava mutua). E o `frota.yml` recusa comecar com um deles em andamento. Motivo: um apply de fora no meio
+     desmancharia a conta do job (apply posterior vence a prova). O orquestrador tambem nao
+     dispara um segundo `frota.yml` por cima de outro.
+   - **Segure o topo do ramo.** O `frota.yml` roda no topo do ramo base e confere, a cada loja, que
+     o topo continua sendo o `<sha40>`. Nao junte PR, nao empurre commit e nao deixe merge
+     automatico entrar em `claude/app-major-upgrade-wmc8x2` desde antes do disparo ate o
+     `--promover` do passo 4: nada entra entre o merge da release e o `--promover`. Se o topo andar,
+     o job fecha a janela (`RAMO_ANDOU`) e nenhuma loja nova abre; e mudar o motor do job depois
+     (`.github/workflows/frota.yml`, `scripts/frota/orquestrador/` ou
+     `scripts/frota/frota-no-job.mjs`) faz o portao recusar a prova dele (`MOTOR_DIFERENTE`).
+   - **O artefato do job.** Chama-se `frota-<sha>-run<id>-t1`: so a tentativa 1 sobe e "Re-run" do
+     GitHub e recusado sempre (para tentar de novo, rode o comando e deixe disparar outro). Leva so
+     `diario.json`, `livro.json`, `logs/` e `manifesto.json`, nunca trava nem segredo (antes de
+     subir, uma varredura procura o valor dos tokens). **Dura 7 dias** (`retention-days: 7` no
+     `frota.yml`) e o armazenamento de artefatos do plano e de 1 GB, dividido com outras coisas:
+     nao mexa na retencao sem decisao do dono. Artefato expirado nao vale como prova: rode o
+     comando de novo (o job entra no modo desconfiado: sem diario, le o ledger de cada loja e
+     refaz as fichas).
+   - **O `always()` so protege saida ordenada.** O passo que sobe o artefato roda mesmo com a
+     frota vermelha, mas estouro de tempo, falta de memoria no runner e cancelamento podem deixar
+     nada subir: nao conte com ele. Sem artefato, o proximo `frota.yml` da versao entra no modo
+     desconfiado e falha fechado: ledger divergente = `RESOLVER_A_MAO`, a frota nao anda sozinha.
+   - **`supabase functions deploy` com saida 0 nao prova deploy** (defeito conhecido da CLI,
+     issue 6247, visto com deploys em paralelo: saiu 0 e a function nao estava la). O que vale e
+     a conferencia, que le de volta o que ficou no ar: a prova de boot pela resposta (acima).
+   - **ANTES DE CRESCER** (sao limites conhecidos, nao defeitos de hoje):
+     1. `frotasAtivas` (a lista que o orquestrador le antes de disparar) pagina TODOS os
+        `frota.yml` e lanca se a pagina 10 (de 100 por pagina) vier cheia: ja a partir de 1.000
+        runs de `frota.yml` toda execucao trava com codigo 2 para sempre. Conserto: filtrar na API por
+        status (queued, in_progress, waiting, requested, pending).
+     2. O indice do livro regravado inteiro a cada passo: acima de ~2.000 passos no livro (~400
+        lojas) passa a gravar ~1 GB; o conserto e um indice so de acrescimo (muda o formato).
+     3. As 3 fases do refresco final (reler a ficha "a" das lojas) rodam em serie: com 150 lojas ou
+        mais e um conferir lento, a releitura so abre perto dos 315 min e uma parte das lojas fica
+        `REFRESCO_NAO_ALCANCOU` (lado seguro; rodar de novo resolve).
+   - **Ainda NAO medido** (a hub mede no primeiro ensaio real): o tempo real por loja no job
+     (estimado em 3 a 5 min); o formato de `supabase projects list -o json` e a paginacao com 150 a
+     300 lojas; se algum log de conferir imprime algo parecido com `TEST-` e 6 digitos (o livro
+     recusaria o log e a loja pararia); quantos deploys de function em paralelo os 2 nucleos
+     aguentam (`--em-voo` e a valvula). **No primeiro uso real, comece por UMA loja da org**, nao
+     pela frota toda. Nao existe flag para isso: so funciona se a org tiver uma unica loja
+     assinante naquele momento. Se tiver mais, o primeiro uso e o ensaio da T13, com a lista da org
+     vazia ou com uma loja de ensaio.
 
    **A fila do banco e POR BANCO (26/11/2026).** O apply (`aplicar-migrations.yml`) e a
    gravacao do ledger (`conferir-banco-da-loja.yml`, job `ledger`) dividem o grupo de
@@ -1984,32 +2275,48 @@ negam ao agente `vercel deploy/promote/rollback/alias` e `supabase db push`.)
    sai 1 (FALHOU).
 
    **Banco da loja fora do ar (`BANCO_INDISPONIVEL`).** O porteiro responde a pagina inicial com
-   HTTP 503 e `x-ikcous-porteiro: banco-indisponivel` (com `x-ikcous-caderneta: hit`) quando
-   conhece a loja mas o banco Supabase DELA nao respondeu: projeto pausado pelo Supabase ou
-   incidente. A conferencia da frota chama isso de `BANCO_INDISPONIVEL`, nunca de
-   `LOJA_TROCADA`. So o trio exato conta: um 503 sem esse marcador (a Vercel caindo, outro
-   motivo, a caderneta fora) continua como antes.
-   - **Antes do promote** (ensaio ou `--promover`): BLOQUEIA. A loja NAO e pulada, porque ela
-     voltaria com o front novo sobre o banco velho. Saidas: restaurar o projeto ("Restore
-     project" no painel do Supabase; para loja OAuth, `node scripts/frota/acordar-projeto.mjs`)
-     e rodar o ensaio de novo; ou, so para loja que NAO e a IKCOUS nem a Savy, adormece-la pela
-     caderneta (`node scripts/frota/estado-da-loja.mjs --adormecer ...`, decisao do socio; veja
-     [estado de vida da loja](estado-de-vida-da-loja.md)).
-   - **Depois do promote** o 503 sozinho nao basta: o porteiro e o middleware do MESMO
-     deployment promovido, e um defeito dele (montar a ficha, ler a configuracao da loja)
-     tambem responde `banco-indisponivel`. Por isso o portao pergunta ao banco DIRETO, sem o
-     porteiro: `GET https://<ref>.supabase.co/rest/v1/v_store_config?select=dominio_publico&id=eq.1`
-     com a chave publicavel da ficha de ANTES do promote (so leitura, 5 s, no maximo 1 nova
-     tentativa; a chave nunca sai no relatorio nem no `--json`).
-     - Erro de rede, tempo esgotado ou HTTP 5xx (540 = projeto pausado, 503 inclusive): Saida 3
-       (**INCERTO**), sem "FALHOU." e sem a ordem de rollback, desde que o resto esteja provado
-       (a Vercel liga o endereco ao deployment promovido, o `version.json` dele e o da release
-       e nao ha outro achado). O front novo esta no ar; restaure o banco e rode a conferencia de
-       novo (o relatorio imprime o comando). Rollback da frota nao traz o banco de volta.
-     - O banco respondeu (200 ou 4xx): o banco esta no ar e quem nao monta a loja e o front novo.
-       Saida 1 (**FALHOU**) com o [rollback](#rollback) da frota inteira.
-     - A sonda nao rodou (ficha de antes sem a chave publicavel, endereco que nao era de loja
-       nenhuma antes): Saida 1 (**FALHOU**) com o rollback, como sempre foi.
+   HTTP 503 e `x-ikcous-porteiro: banco-indisponivel` (com `x-ikcous-caderneta: hit`, ou `reserva`
+   quando a caderneta central tambem falhou — nesse caso tambem entra `CADERNETA_NA_RESERVA` —, sem
+   `x-ikcous-estado`/`x-ikcous-ref` e sem ref no HTML) quando conhece a loja mas o banco Supabase
+   DELA nao respondeu: projeto pausado pelo Supabase ou incidente. A conferencia da frota chama isso
+   de `BANCO_INDISPONIVEL`, nunca de `LOJA_TROCADA`. So essa combinacao exata conta: um 503 sem esse
+   marcador (a Vercel caindo, outro motivo, a caderneta fora) continua como antes.
+   - **Antes do promote** (ensaio ou `--promover`): com `quarentena.ativa: false` (estado atual em
+     `scripts/frota/politica.json`) ou em qualquer release que mude banco ou edge functions
+     (`exigencia.vazia` falsa), **BLOQUEIA**. A loja NAO e pulada, porque ela voltaria com o front
+     novo sobre o banco velho. Saidas: restaurar o projeto ("Restore project" no painel do Supabase;
+     para loja OAuth, `node scripts/frota/acordar-projeto.mjs`) e rodar o ensaio de novo; ou, so
+     para loja que NAO e a IKCOUS nem a Savy, adormece-la pela caderneta
+     (`node scripts/frota/estado-da-loja.mjs --adormecer ...`, decisao do socio; veja
+     [estado de vida da loja](estado-de-vida-da-loja.md)). A unica excecao e quando a quarentena do
+     portao estiver ligada (`quarentena.ativa: true`), a release for so de front
+     (`exigencia.vazia` verdadeira) e todas as travas de identidade, protecao, reserva e teto
+     fecharem: veja [Quarentena no portao de publicacao](#quarentena-no-portao-de-publicacao-troca-do-site).
+   - **Depois do promote** ha dois casos:
+     - **Loja que estava no ar antes do promote e cai para 503 `banco-indisponivel` depois:** o 503
+       sozinho nao basta, porque o porteiro e o middleware do MESMO deployment promovido e um
+       defeito dele (montar a ficha, ler a configuracao da loja) tambem responde `banco-indisponivel`.
+       Por isso o portao pergunta ao banco DIRETO, sem o porteiro:
+       `GET https://<ref>.supabase.co/rest/v1/v_store_config?select=dominio_publico&id=eq.1` com a
+       chave publicavel da ficha de ANTES do promote (so leitura, 5 s, no maximo 1 nova tentativa; a
+       chave nunca sai no relatorio nem no `--json`):
+       - Erro de rede, tempo esgotado ou HTTP 5xx (540 = projeto pausado, 503 inclusive): Saida 3
+         (**INCERTO**), sem "FALHOU." e sem a ordem de rollback, desde que o resto esteja provado (a
+         Vercel liga o endereco ao deployment promovido, o `version.json` dele e o da release e nao
+         ha outro achado). O front novo esta no ar; restaure o banco e rode a conferencia de novo (o
+         relatorio imprime o comando). Rollback da frota nao traz o banco de volta.
+       - O banco respondeu (200 ou 4xx): o banco esta no ar e quem nao monta a loja e o front novo.
+         Saida 1 (**FALHOU**) com o [rollback](#rollback) da frota inteira.
+       - A sonda nao rodou (ficha de antes sem a chave publicavel, endereco que nao era de loja
+         nenhuma antes): Saida 1 (**FALHOU**) com o rollback, como sempre foi.
+     - **Loja que ja estava em `BANCO_INDISPONIVEL` antes do promote (pulada pela quarentena com
+       exigencia vazia):** nao houve ficha nem chave anterior para a sonda direta, mas o banco ja
+       estava provado fora sob o deployment anterior. Se ela continuar `503 banco-indisponivel`
+       depois do promote, com o `version.json` da release e sem outro achado, termina em Saida 3
+       (**INCERTO**, sem falso `vercel rollback`); se o banco dela voltar no ar antes da conferencia
+       e o resto da frota estiver OK, termina em Saida 0; se servir SHA velho, sumir do inventario
+       ou apresentar outro achado, vira Saida 1 (**FALHOU**) com rollback. Detalhes e passo a passo
+       na secao abaixo.
    - `LOJA_TROCADA` de verdade (pagina com a ficha ou o ref de OUTRA loja, ou ficha que muda
      entre amostras) continua sendo rollback ja, mesmo que outra loja esteja com o banco fora.
 
@@ -2030,6 +2337,265 @@ negam ao agente `vercel deploy/promote/rollback/alias` e `supabase db push`.)
 
 5. **Depois:** PR do ramo para `production` com merge commit (registro do que esta no ar).
 
+## Quarentena no portao de publicacao (troca do site)
+
+Acrescentada em 03/12/2026 (plano C7, bloco B: `scripts/frota/publicar-release.mjs` e
+`scripts/frota/exigencia-da-release.mjs`). A quarentena do job que leva banco e edge functions
+(`frota.yml` / `orquestrar-release.mjs`) está documentada na Situação 9 de
+[frota parou no meio](frota-parou-no-meio.md); esta seção cobre exclusivamente o **portão que
+troca o site** (`scripts/frota/publicar-release.mjs`).
+
+> **Estado atual — DESLIGADA e ainda não verificada em loja real:** em
+> `scripts/frota/politica.json`, a chave hoje é
+> `"quarentena": { "ativa": false, "tetoDeLojas": 3, "tetoPercentual": 5 }`. Com `ativa: false`
+> (ou se a chave faltar ou estiver fora do formato: `ativa` não booleano, `tetoDeLojas` fora de
+> inteiro `1..1000`, `tetoPercentual` fora de `(0, 100]`), **nenhuma loja é pulada** e o portão
+> bloqueia exatamente como antes. A chave só passa para `ativa: true` na fatia `B-F5` (tarefa C2 do
+> plano C7), **depois do ensaio T13** com uma loja de ensaio, por commit novo na base. Desligar de
+> volta é trocar essa única linha para `false`.
+
+### O que é uma loja "pulada" — e por que ela continua como está
+
+Um único projeto Vercel serve todas as lojas: `vercel promote` leva o site novo a todos os
+endereços de uma vez. Por isso o portão **nunca** pula uma loja quando a versão pede algo novo do
+banco ou das edge functions.
+
+Uma loja assinante comum só pode entrar em quarentena no portão quando **todas** estas três
+condições globais são verdadeiras ao mesmo tempo (`quarentenaPodePular`):
+
+1. **`politica.json` › `quarentena.ativa === true`**, com `tetoDeLojas` e `tetoPercentual` válidos.
+2. **Exigência de backend vazia (`exigencia.vazia === true`):** a release é **só de front** (nada
+   mudou no banco nem nas edge functions em relação à `baseDaFrota`, o único SHA de 40 caracteres
+   servido por todas as lojas ativas sondadas). O cálculo lê `supabase/migrations/`,
+   `supabase/functions/` e `supabase/config.toml` do git na `base` e no `--sha`; quanto a
+   `migrationsForaDaRelease` (`politica.json`) e `funcoesNaoPublicadas` (`canais-de-backend.json`),
+   os da `base` são lidos do git e os do `--sha` vêm do checkout local (que coincide com `--sha` na
+   worktree limpa exigida nos passos 1 e 2):
+   - **Migrations:** mesmas versões exigidas em `supabase/migrations/` (descontando
+     `migrationsForaDaRelease` da `politica.json` de cada lado), sem migration nova, removida,
+     renomeada, duplicada ou com conteúdo alterado. Arquivos fora do padrão
+     `<13 ou 14 dígitos>_*.sql` (como `rollback-manual-*`) e versões em `migrationsForaDaRelease`
+     não geram exigência.
+   - **Edge functions:** mesma lista de functions publicáveis (descontando `funcoesNaoPublicadas` de
+     `canais-de-backend.json` de cada lado e `_shared`), mesmo pacote de arquivos por function
+     (`index.ts` e tudo o que ele importa por caminho relativo em `supabase/functions/`, de forma
+     transitiva, inclusive `_shared/`) e mesmo `verify_jwt` em `supabase/config.toml`. Mudanças só
+     em arquivos que nenhuma function importa (por exemplo, arquivos de teste `*_test.ts`) não
+     alteram o pacote.
+   - **Falha fechada:** se as lojas ativas servirem SHAs diferentes, se alguma loja servir 2 ou mais
+     SHAs, se nenhuma loja ativa for sondada, ou se qualquer leitura de `supabase/config.toml`,
+     `politica.json`, `canais-de-backend.json`, migrations ou functions falhar, `exigencia.vazia`
+     vira `false` e nada é pulado.
+3. **Lojas protegidas provadas:** `politica.json` › `lojasQueNuncaDormem` tem **ao menos um item e
+   todos com `ref` válido de 20 letras** (hoje IKCOUS e Savy; um único item torto desliga o pulo) e
+   `canais-de-backend.json` › `canais` tem **exatamente 1** canal com `canario: true` e `ref` válido
+   de 20 letras (hoje IKCOUS), sem nenhum campo `canario` fora de booleano.
+
+**Por que ela continua como está:** com `exigencia.vazia === true`, o site novo não pede nenhuma
+tabela, coluna, função SQL, edge function nem mudança de `verify_jwt` que a loja já não tenha na
+base. O banco e as functions dela permanecem intocados. **Pular não adormece nem encerra a loja:**
+nada altera `frota_lojas.estado` sozinho.
+
+### Os dois casos que podem ser pulados (dentro do teto)
+
+1. **Loja assinante ativa com falha só de LEITURA na prontidão:**
+   - A loja respondeu ativa no inventário, tem canal em `canais-de-backend.json`, não é protegida
+     (nem canário, nem IKCOUS, nem Savy) e **todos** os problemas da prontidão dela pertencem
+     exclusivamente às quatro falhas de leitura:
+     - `ledger não lido` (`supabase migration list` falhou);
+     - `migrations da base <sha> não lidas`;
+     - `functions não listadas` (`listarFuncoes` falhou);
+     - `download falhou` ao baixar o pacote de uma function.
+   - Não pode haver nenhuma migration faltando conhecida no ledger, nenhum lote de prova pedindo
+     ação, nem function classificada como `NAO_PRONTA` (por exemplo, `verify_jwt` diferente ou
+     `(download vazio)`). Function ausente ou com código divergente que a release não mudou cai em
+     `DERIVA_ANTIGA`, não bloqueia a release e não impede pular se houver falha de leitura junto.
+2. **Loja assinante comum com banco fora do ar (`503 banco-indisponivel`) antes do promote:**
+   - Além das três condições globais acima (`quarentenaPodePular`), o endereço em `bancoFora` só é
+     pulado quando **todas** estas sete verificações passam:
+     1. O domínio casa **univocamente** com `enderecoDeReserva` de um único canal em
+        `canais-de-backend.json` (o endereço `.vercel.app` da loja). **Limite do desenho atual:**
+        uma loja comum acessada por **domínio próprio (ex.: `.com.br`)** que entre em `bancoFora`
+        **continua bloqueando** (falha fechada), porque o 503 `banco-indisponivel` não devolve `ref`
+        e o portão só confia no vínculo unívoco por `enderecoDeReserva`.
+     2. O `ref` dono do endereço não é loja protegida (nem canário, nem IKCOUS, nem Savy).
+     3. **Todas** as lojas protegidas (`IKCOUS`, `Savy` e o canário) responderam **ativas** no
+        inventário.
+     4. A loja não está em `politica.json` › `lojasSemBackendGerenciado`.
+     5. O `ref` dela não respondeu em outro endereço do inventário (sem contradição) nem apareceu
+        em outro endereço com banco fora.
+     6. A sonda desse endereço lê `version.json` com `codeSha` igual à `baseDaFrota`.
+     7. A conferência da frota antes do promote aponta **somente** `BANCO_INDISPONIVEL` nesse
+        endereço (além do esperado `ENDERECO_ANTIGO` / `BUILD_DIVERGENTE` do build velho): qualquer
+        outro achado (`CADERNETA_NA_RESERVA`, `LOJA_TROCADA`, `CANONICO_INVALIDO`, `INALCANCAVEL`,
+        etc.) bloqueia.
+
+### Teto compartilhado (falha de leitura + banco fora)
+
+As lojas puladas por falha de leitura e as lojas puladas por banco fora somam na **mesma conta** e
+dividem o **mesmo teto**:
+
+```text
+teto = max(tetoDeLojas, ceil(tetoPercentual% × totalAtivasParaTeto))
+```
+
+- **Denominador (`totalAtivasParaTeto`):** lojas assinantes ativas sondadas **+** lojas assinantes
+  puladas por banco fora. **Ficam fora da conta** as lojas adormecidas/encerradas por decisão e as
+  lojas de teste / `lojasSemBackendGerenciado`.
+- Com a política atual (`tetoDeLojas: 3`, `tetoPercentual: 5`): até 60 lojas ativas → teto **3** (4
+  bloqueiam); 100 lojas → teto **5** (101 → teto **6**, arredondado para cima); 300 lojas → teto
+  **15**.
+- **Estourou o teto** (ou `totalAtivasParaTeto < 1`): **todas** as lojas puladas (dos dois casos)
+  voltam a virar bloqueios com seus comandos de conserto e achados de inventário/frota, a lista de
+  puladas é zerada e entra o bloqueio global `quarentena` com o motivo
+  `lojas puladas demais: problema da ferramenta ou da versão (<N> de <total> lojas ativas, teto <teto>)`.
+  O portão sai com código **1** (BLOQUEADO, sem promover). **Não aumente o teto no `politica.json`
+  para "forçar" uma release passar.**
+
+### Quando BLOQUEIA mesmo com `quarentena.ativa: true`
+
+| Situação | Resultado do portão | Por quê |
+|---|---|---|
+| `quarentena.ativa: false`, chave ausente ou com número fora da faixa | **BLOQUEIA** (saída 1) | Falha fechada: configuração desligada ou inválida nunca pula loja. |
+| Release altera qualquer migration exigida, arquivo importado de function publicável ou `verify_jwt` (`exigencia.vazia === false`) | **BLOQUEIA** (saída 1) | Regra "banco antes do site": site novo não sobe sobre loja cuja prontidão não foi provada quando o backend mudou. |
+| Lojas ativas servem SHAs diferentes, alguma serve 2+ SHAs, nenhuma loja ativa foi sondada ou leitura da base no git falha | **BLOQUEIA** (saída 1) | `baseUnicaDaFrota` vira `null` → `exigencia.vazia` é `false`. |
+| Qualquer problema na **IKCOUS**, na **Savy** ou no **canário** (falha de leitura, banco fora, adormecida, ausente do inventário) | **BLOQUEIA** (saída 1) | Lojas protegidas nunca são puladas. Em `bancoFora`, basta uma protegida não estar ativa para impedir o pulo de qualquer loja comum em `bancoFora`. |
+| Loja comum tem **falta conhecida** (migration faltando no ledger, lote de prova pedindo ação, ou function classificada como `NAO_PRONTA` — por exemplo `verify_jwt` diferente ou `(download vazio)`) — mesmo somada a falha de leitura | **BLOQUEIA** (saída 1) | Só falha pura de leitura pode ser pulada; falta conhecida nunca vira aviso. (Function ausente ou com código diferente que a release não mudou cai em `DERIVA_ANTIGA` e não bloqueia.) |
+| Loja assinante sem canal em `canais-de-backend.json` | **BLOQUEIA** (saída 1) | Canal de backend não cadastrado. |
+| Loja comum com **domínio próprio** (ex.: `.com.br`) ou endereço que não casa univocamente com `enderecoDeReserva` em `bancoFora` | **BLOQUEIA** (saída 1) | Falha fechada por desenho atual: o 503 não traz `ref` e o portão só aceita match unívoco por `enderecoDeReserva`. |
+| Endereço em `bancoFora` servindo SHA diferente da `baseDaFrota`, com outro achado além de `BANCO_INDISPONIVEL` (ex.: `CADERNETA_NA_RESERVA`, `LOJA_TROCADA`), ou cujo `ref` já respondeu em outro domínio | **BLOQUEIA** (saída 1) | Falha fechada: base, identidade ou isolamento não provados. |
+| Soma de puladas (`falhasDeLeitura` + `bancoFora`) passa do teto | **BLOQUEIA** (saída 1) | Todas voltam para bloqueio com o motivo `lojas puladas demais: problema da ferramenta ou da versão (...)`. |
+| Qualquer falha de identidade, isolamento, canônico, candidato inválido ou `CADERNETA_NA_RESERVA` | **BLOQUEIA** (saída 1) | `problemasAntesDoPromote` só aceita `BANCO_INDISPONIVEL` nos domínios pulados; todo o resto bloqueia sempre. |
+| Passo 4b (Reserva da caderneta) configurado com `bancoFora` pulado, mas store ilegível/vazia, domínio pulado ausente ou com `ref` diferente na reserva, outro endereço indeterminado, ou lista de lojas diferente | **BLOQUEIA** (saída 1) | Com `bancoFora` pulado o portão faz **0 `PATCH`** e recusa promover se a reserva atual não preservar tudo sem divergência. |
+
+### Reserva da caderneta (passo 4b / Global Config) com loja pulada
+
+Veja o roteiro completo da store em [reserva da caderneta](reserva-da-caderneta.md). Hoje
+`scripts/frota/politica.json` › `reservaDaCaderneta.globalConfigId` é `null` (o passo 4b só imprime
+um `AVISO` e segue).
+
+Quando a reserva estiver configurada (`globalConfigId` preenchido):
+
+- **Com ao menos uma loja pulada por banco fora (`bancoFora`):** o portão faz **0 `PATCH`** na
+  Global Config (tanto no ensaio quanto no `--promover` — **nunca sobrescreve nem encolhe** a store
+  para não remover uma loja cujo banco apenas pausou). Ele só libera o promote se todas estas
+  condições fecharem:
+  1. não há outro endereço indeterminado nem bloqueio nas lojas obrigatórias ativas;
+  2. a reserva atual foi lida da store e não está vazia;
+  3. **cada** domínio pulado por banco fora já está na reserva atual apontando para o **mesmo
+     `ref`** (`https://<ref>.supabase.co`);
+  4. somando as lojas ativas com as entradas preservadas, a lista de lojas é **idêntica** à reserva
+     atual (nenhuma outra loja entrou, saiu ou mudou, e o formato da store é válido).
+  - Tudo fechado: o relatório imprime
+    `Preservada sem gravar: os endereços com banco fora do ar (...) seguem na reserva atual, e nenhuma outra loja entra, sai ou muda.`
+    e o promote segue sem `PATCH`.
+  - Qualquer divergência **BLOQUEIA** (saída 1) e o front **não** é promovido:
+    - store ilegível ou vazia: `reserva atual não lida...` / `nenhuma reserva gravada ainda na store...`;
+    - domínio pulado ausente ou com `ref` trocado: `...não está preservado com o mesmo ref na reserva atual da store`;
+    - lista de lojas mudou (ex.: loja nova entrando na mesma release) ou reserva atual fora do
+      formato: `a lista de lojas mudou ou a reserva atual está fora do formato enquanto há endereço(s) com banco fora do ar (...): a reserva não é sobrescrita para não remover loja com banco fora`.
+- **Apenas com lojas puladas por falha de leitura (sem `bancoFora`):** a loja respondeu ativa no
+  inventário, então o passo 4b segue o comportamento padrão (ensaio só lê; `--promover` grava apenas
+  se a lista de lojas mudou e espera 10 s antes do promote).
+
+### Relatório, `--json` e códigos de saída
+
+- **Relatório Markdown:** sempre que houver ao menos uma loja pulada (dentro do teto), o portão
+  imprime, **antes da seção 4**, o bloco:
+  `## Lojas puladas nesta versão (continuam como estão; consertar depois)` com a tabela
+  `| Loja | Ref | Motivo |`. Essa seção também aparece em cenário misto (uma loja pulada enquanto
+  outra bloqueia a release). Sem puladas ou com teto estourado, a seção não aparece.
+- **Arquivo `--json`:** traz o campo `puladas` — lista de `{ ref, nome, motivo }` (sem chave nem
+  segredo; `[]` quando nenhuma loja foi pulada).
+- **Códigos de saída com lojas puladas:**
+  - **Ensaio (sem `--promover`):** sai **0** (`## 4. PRONTO — nenhum alvo bloqueia`) quando não há
+    outro bloqueio nem recusa no passo 4b, mesmo com lojas em `puladas`. No orquestrador do PC
+    (`orquestrar-release.mjs`), o `avaliarEnsaio` aceita saída `0` sem bloqueios e com avisos como
+    ensaio verde **somente** quando todas as lojas do inventário continuam presentes em `lojas`
+    (caso de falha de leitura) ou em `lojasForaDoAr`: se alguma loja do inventário foi pulada por
+    `bancoFora`, ela fica fora dessas duas listas e o `avaliarEnsaio` reprova (`verde: false`). Já
+    no job `frota.yml`, quem monta o ensaio é `montarEnsaioDoJob` (`ensaio-do-job.mjs`), que marca
+    lojas em `bancoFora` como `FORA_DO_ENSAIO` em `lojasForaDoAr` (contando no teto do job).
+  - **`--promover` apenas com lojas puladas por falha de leitura** (e conferência pós-promote `OK`
+    em todos os endereços): sai **0** (publicado e conferido); a loja segue listada em
+    `## Lojas puladas nesta versão` e em `puladas` no `--json`.
+  - **`--promover` com loja pulada por banco fora que continua `503 banco-indisponivel` depois do
+    promote:** sai **3 (`INCERTO`, sem `FALHOU` e sem falso `vercel rollback`)**, desde que a
+    produção oficial seja o deployment promovido, o inventário pós-promote esteja completo, o
+    domínio aponte na Vercel para esse deployment, sirva o `version.json` da release e nenhum outro
+    achado apareça. O relatório explica: `Já estava(m) com o banco fora antes do promote (pulada(s)
+    na quarentena com exigência vazia; sem ficha anterior para sonda direta): ...`.
+  - **`--promover` com loja pulada por banco fora cujo banco voltou no ar antes da conferência** (e
+    todos os demais endereços estão `OK`, com produção oficial igual ao deployment promovido): sai
+    **0** (publicado e conferido).
+  - **`--promover` com outra loja que estava no ar antes e cai para `503 banco-indisponivel`
+    depois:** continua exigindo a sonda direta ao banco (`provarBancosFora`). Banco fora confirmado
+    (rede, tempo esgotado ou HTTP 5xx, inclusive 540) → saída **3 (`INCERTO`, sem rollback)**; banco
+    respondendo (`200` ou `4xx`) ou sonda não executada → saída **1 (`FALHOU`) com `vercel rollback`**
+    da frota inteira.
+  - **`--promover` com `CADERNETA_NA_RESERVA` depois do promote** (com ou sem loja já em
+    `bancoFora`): se a sonda pelo endereço próprio do deployment promovido provar que a caderneta
+    caiu (e qualquer banco novo que caiu também for provado fora), sai **1 (`FALHOU`) sem
+    rollback**; se a caderneta responder no ar ou faltar prova, sai **1 (`FALHOU`) com
+    `vercel rollback`**.
+  - **`--promover` se o endereço pulado ficar no SHA velho (`ENDERECO_ANTIGO`), sumir do inventário
+    ou devolver `LOJA_TROCADA` / outro achado:** sai **1 (`FALHOU`) com `vercel rollback`**.
+
+### Como agir depois (loja fora do ar, loja pulada ou saída `3` `INCERTO`)
+
+**Se o `--promover` terminou em código `3` (`INCERTO`) — o que conferir ANTES de rodar qualquer
+comando de novo:**
+
+1. **Não rode `vercel rollback` no susto.** O front novo já está no ar (produção oficial =
+   deployment promovido) e voltar a frota inteira não traz de volta um banco pausado.
+2. **Preserve o PRIMEIRO arquivo `--json`** (`producaoAnterior`) sem sobrescrevê-lo, caso precise
+   reverter depois (regra do passo 4).
+3. **Abra a seção `## 6. Conferência da frota depois do promote`** do relatório e identifique qual
+   das duas causas gerou o código `3`:
+   - **Causa A — `version.json` sem resposta:** rode o comando só de leitura que o relatório imprime:
+
+     ```powershell
+     node scripts/frota/conferir-frota.mjs --sha <sha40> --vercel
+     ```
+
+     Se sair `0`, a publicação está conferida. Se o endereço continuar sem responder, trate como
+     falha pós-promote (Saída 1) e siga o [Rollback](#rollback) usando o `producaoAnterior` do
+     PRIMEIRO `--json`.
+   - **Causa B — `BANCO_INDISPONIVEL` (loja já pulada antes do promote ou loja que caiu depois com
+     sonda direta confirmando banco fora):**
+     1. Confira no painel do Supabase se o projeto da loja está pausado ou em incidente e restaure-o
+        (`Restore project` no painel do Supabase; para loja OAuth,
+        `node scripts/frota/acordar-projeto.mjs`).
+     2. Com o banco de volta, rode **primeiro a conferência só de leitura**:
+
+        ```powershell
+        node scripts/frota/conferir-frota.mjs --sha <sha40> --vercel
+        ```
+
+        Saída `0` = a loja voltou no ar com o SHA da release e a publicação está conferida.
+     3. **Se o banco Supabase já estiver confirmado no ar** (ativo no painel ou respondendo HTTP
+        `200`/`4xx` na sonda direta em
+        `https://<ref>.supabase.co/rest/v1/v_store_config?select=dominio_publico&id=eq.1`, com a
+        chave publicável da loja) **e o `conferir-frota.mjs` continuar acusando `BANCO_INDISPONIVEL`
+        (503):** o defeito é do porteiro/front novo. **Não repita `--promover`** para tentar
+        "reconfirmar" (numa segunda execução o `producaoAnterior` já seria o próprio candidato, e um
+        endereço já em `503` antes do promote não tem ficha anterior para a sonda direta): siga o
+        [Rollback](#rollback) usando o `producaoAnterior` do **PRIMEIRO** `--json`.
+     4. **Se o banco não puder ser restaurado agora** e a loja comum (nunca IKCOUS nem Savy) for
+        ficar fora do ar por decisão: adormeça-a pela caderneta
+        (`node scripts/frota/estado-da-loja.mjs --adormecer ...`, decisão do sócio — veja
+        [estado de vida da loja](estado-de-vida-da-loja.md)).
+
+**Se o portão saiu `0`, mas listou lojas em `## Lojas puladas nesta versão` (falha de leitura):**
+
+1. Anote, da tabela `Lojas puladas nesta versão` (ou do campo `puladas` no `--json`), o `ref` e a
+   falha de leitura (`ledger não lido`, `migrations da base ... não lidas`, `functions não listadas`
+   ou `download falhou`).
+2. Corrija a causa da leitura (acesso/token do Supabase, CLI, rede ou projeto da loja) e confirme
+   com um ensaio só de leitura (`node scripts/frota/publicar-release.mjs --sha <sha40> --deployment
+   <dpl_...>`) — ou antes da próxima release que altere banco ou edge functions, quando essa loja
+   voltará a bloquear até ser lida e ficar pronta.
+
 ## Conferir a frota a qualquer hora (so leitura)
 
 ```powershell
@@ -2040,8 +2606,53 @@ Classes: `OK`, `ENDERECO_ANTIGO` (aponta para outro deployment: recuperar com o 
 `alias set`), `LOJA_TROCADA` / `SUSPEITA_ISOLAMENTO` (isolamento: rollback ja),
 `BANCO_INDISPONIVEL` (o banco da loja caiu: restaurar o banco, nunca rollback do front; ver o passo
 4), `CANONICO_INVALIDO`, `BUILD_DIVERGENTE`, `INALCANCAVEL`, `ESTADO_INESPERADO`. No GitHub: workflow `frota-conferir.yml`
-(sem segredo; inventario PARCIAL porque o CI nao le a Vercel). Nao ha vigia agendado: o ramo
-padrao do GitHub e `develop`, e agendamento so dispara de la.
+(sem segredo; inventario PARCIAL porque o CI nao le a Vercel). A conferencia da frota nao tem
+agendamento, de proposito: so roda quando alguem a dispara (custo de minutos do plano e inventario
+parcial). O ramo padrao do GitHub hoje e `claude/app-major-upgrade-wmc8x2` (nao e mais o
+`develop`), e agendamento so dispara a partir dele. O unico workflow agendado por perto e o
+`vigia-do-vigia.yml`, que roda todo dia as 12:00 (UTC) e **nao confere versao de loja**: ele so
+olha se o vigia do app de gestao esta vivo (ultima rodada com menos de 2 horas) e se o aviso ao
+celular do dono funciona, e fica vermelho se nao. Ele so liga com a variavel `GESTAO_URL_PUBLICA`
+preenchida (vazia, sai verde dizendo "desligado"); nao conferi se ela esta preenchida. Passo do
+dono, depois de ativar os avisos no painel da gestao no celular dele, armar o vigia assim:
+
+1. No GitHub, abra o repositorio `BielWeed/ikcous-marketplace`.
+2. Va em Settings > Secrets and variables > Actions.
+3. Abra a aba **Variables** e clique em **New repository variable**.
+4. Em Name, escreva `GESTAO_AVISO_ARMADO`; em Value, escreva `1`; clique em **Add variable**.
+
+Para desligar depois: apagar a variavel (mesma aba Variables, botao de lixeira ao lado dela).
+
+Com ela, o estado `sem_inscricao` (celular trocado ou app
+limpo: a gestao apaga a inscricao e nenhum alerta chega mais) fica **vermelho**; sem ela continua
+verde ("aviso ainda nao armado"), porque a gestao nao diz se ja houve aparelho antes. Rearmar:
+abrir o painel da gestao no celular e tocar para ativar os avisos.
+
+### Ver a situacao da frota sem o PC (so informacao)
+
+No GitHub: Actions > "Situacao da frota" > Run workflow (`situacao-da-frota.yml`). O resumo do
+run traz um quadro com as lojas ATRAS, EM DIA e SEM RESPOSTA / FORA DO AR POR DECISAO (manutenção,
+adormecida, encerrada, domínio próprio com 308 não contam como atrás).
+
+- **Informe SEMPRE o `sha` da release** (campo `sha`, 40 caracteres) como referência. Sem ele a
+  régua é o canário (a loja IKCOUS): "atrás" passa a ser "diferente do que o canário serve", e o
+  quadro NÃO detecta frota inteira velha, porque com o canário velho todas aparecem "em dia".
+- **Leia a linha do topo**: `Endereços: N · lidos: x · NÃO LIDOS: k`. NÃO LIDOS é todo endereço que
+  cai no bloco SEM RESPOSTA e não é uma decisão provada: não respondeu, o `version.json` não foi
+  lido, a página não respondeu mesmo com a versão lida (porteiro fora do ar), o domínio próprio
+  não deu 308, ou o prazo acabou. Com `k` maior que zero o run também mostra um aviso
+  (`::warning::`). NÃO LIDOS é incerteza, nunca "em dia": não conclua nada sobre esses
+  endereços. Loja adormecida ou encerrada por decisão, banco fora, manutenção e domínio próprio
+  que deu 308 foram respondidos e provados: não entram nessa conta.
+- **Tempo**: o quadro tem um prazo próprio de 8 minutos. Passado o prazo, os endereços que
+  faltam entram em NÃO LIDOS ("prazo do quadro esgotado") e o quadro sai mesmo assim, em vez de
+  o run estourar o teto de 15 minutos sem quadro nenhum. Com 300 lojas saudáveis a estimativa é
+  de uns 2 minutos, mas isso é estimativa, não medido; com a frota inteira fora do ar o prazo é o
+  que manda.
+- **O que ele não vê**: o banco de cada loja e as edge functions (nem a tela do celular do
+  cliente). É só informação: NÃO libera release (o portão é o `--promover` do roteiro acima).
+
+Sem segredo, sem agenda. Local: `node scripts/frota/situacao-da-frota.mjs [--sha <sha40>]`.
 
 ## Loja adormecida, encerrada ou acordando
 
@@ -2068,20 +2679,27 @@ O cadastro de UMA vez, na entrada do cliente:
 
 1. projeto Supabase da loja com a cadeia de migrations inteira; linha em `frota_lojas`;
    dominio no projeto Vercel;
-2. segredo do token da conta dela no repositorio (o dono grava, com o NOME
-   `SUPABASE_ACCESS_TOKEN_<LOJA>`, em maiusculas) e **UMA entrada** em `scripts/frota/lojas.json`
-   (desde 25/11/2026 a lista de lojas e DADO: `ref` de 20 letras minusculas, `classe: "assinante"`,
-   `apelido`, `segredoDoToken` com o nome do segredo e `functionsNomeadas`, a decisao de seguranca
-   de a loja receber as oito functions nomeadas de `publicar-functions.yml`; copie a entrada da
-   Savy e troque os valores). Depois rode `node scripts/frota/lojas-nos-workflows.cjs --escrever`:
-   ele regrava SO os blocos `LOJAS-SEGREDO*` e `LOJAS-OPCOES*` dos workflows com o nome novo no menu `projeto` e a linha de env do segredo novo, sempre
-   com a guarda `inputs.projeto == '<loja>' && secrets.<NOME> || ''` (o GitHub so entrega ao job os
-   segredos escritos por extenso no YAML; `secrets[format(...)]` entregaria TODOS os segredos do
-   repositorio ao job). Nao ha mais lista fixa nem ramo por loja em `aplicar-migrations.yml`,
+2. segredo da org central no repositório (`SUPABASE_ACCESS_TOKEN_LOJAS`, definido em
+   `scripts/frota/org-central.json` — todas as lojas assinantes novas dividem esse segredo único
+   em vez de criar um `SUPABASE_ACCESS_TOKEN_<LOJA>` por loja, o que estouraria o teto de 100
+   segredos do repositório; apenas as antigas `ikcous-publicada` e `savy` mantêm segredos próprios)
+   e **UMA entrada** em `scripts/frota/lojas.json` (preferencialmente gerada junto com workflows,
+   canal e política via `node scripts/frota/cadastro-da-loja.mjs --loja <slug> --projeto <ref> --nome "<apelido>" ... --aplicar`;
+   desde 25/11/2026 a lista de lojas é DADO: `ref` de 20 letras minúsculas, `classe: "assinante"`,
+   `apelido`, `segredoDoToken: "SUPABASE_ACCESS_TOKEN_LOJAS"` e `functionsNomeadas: true`, a decisão
+   de segurança de a loja receber as oito functions nomeadas de `publicar-functions.yml`). Caso
+   edite manualmente, rode `node scripts/frota/lojas-nos-workflows.cjs --escrever`: ele regrava SÓ os
+   blocos `LOJAS-SEGREDO*` e `LOJAS-GRUPO-DO-BANCO` dos workflows. Para o segredo
+   da org central, grava uma linha de tamanho fixo com a guarda positiva
+   `steps.loja.outputs.segredo == 'SUPABASE_ACCESS_TOKEN_LOJAS' && secrets.SUPABASE_ACCESS_TOKEN_LOJAS || ''`
+   (ou `steps.alvo.outputs.segredo == ...` na cadeia `LOJAS-SEGREDO-UNICO` de `publicar-functions.yml`),
+   e para lojas com segredo próprio mantém `inputs.projeto == '<loja>' && secrets.<NOME> || ''`
+   (o GitHub só entrega ao job os segredos escritos por extenso no YAML; `secrets[format(...)]`
+   entregaria TODOS os segredos do repositório ao job). Nao ha mais lista fixa nem ramo por loja em `aplicar-migrations.yml`,
    `conferir-banco-da-loja.yml`, `publicar-functions.yml`, `instalar-chave-da-loja.yml`,
-   `medir-auth-da-loja.yml`, `ativar-email-do-login.yml`, `ativar-google-do-login.yml` nem em
-   `scripts/publicacao/*.cjs`: o menu do input `projeto` (choice) tambem e GERADO do cadastro pelo
-   mesmo comando (o GitHub recusa no disparo um nome fora do menu), um passo recusa "loja desconhecida"
+   `medir-auth-da-loja.yml`, `ativar-email-do-login.yml`, `ativar-google-do-login.yml`, `login-da-loja.yml`,
+   `objetos-da-frota.yml` nem em `scripts/publicacao/*.cjs`: o input `projeto` e `type: string` (sem
+   `choice`/`options`, para escalar a 300+ lojas), um passo recusa "loja desconhecida"
    tudo que nao esteja no cadastro, ANTES de qualquer segredo, e as travas (ref fixo, segredo
    proprio, `expected_sha`, 401/403 PARAM, ledger recusado) valem para toda entrada `assinante`.
    O teste `tests/frota_lojas_test.ts` barra o commit se o YAML ficar fora de sincronia com o
@@ -2091,8 +2709,23 @@ O cadastro de UMA vez, na entrada do cliente:
    `consulta=149a-conferir-o-cadastro-cria-o-perfil-em-toda-loja-aplicado` e `expected_sha` completo;
    esperado: 6 linhas, todas `ok = true` (so catalogo e uma contagem, nenhum dado de pessoa).
    `401/403` ali = token errado ou sem acesso: PARE, nao tente outro segredo.
-3. uma linha em `scripts/frota/canais-de-backend.json`. Se for loja de TESTE, a linha vai em
-   `scripts/frota/politica.json` (`lojasSemBackendGerenciado`).
+3. uma linha em `scripts/frota/canais-de-backend.json`. Isto vale so para loja ASSINANTE. Loja de
+   TESTE nao entra no caminho de atualizacao: o que a protege da frota e o REF do projeto dela na
+   constante `REFS_DE_LOJA_DE_TESTE` (`scripts/frota/publicar-release.mjs:201`), que a funcao
+   `ehLojaDeTeste` le (`:218`); NAO a ponha em `canais-de-backend.json` (`lerCanais` LANCA se o
+   canal for de loja de teste, `:1414`) nem decida pelo nome (o nome nao decide mais nada).
+   Com o ref na constante, o inventario recusa a loja como `LOJA_DE_TESTE`
+   (`scripts/frota/orquestrador/inventario.mjs:61`) e o job recusa o ref do banco e o das functions
+   (`scripts/frota/orquestrador/transporte-local.mjs:186` e `:528`, que juntam a constante a IKCOUS
+   e a Savy em `REFS_NUNCA_TOCADAS`). Ressalva: nao existe campo `"teste": true` no cadastro.
+   Uma loja de teste que nao esta em `scripts/frota/lojas.json` ja fica de fora da frota por nao
+   estar la; quem a cadastra la com nome generico PRECISA acrescentar o ref do banco (e, se for
+   outro, o das functions) em `REFS_DE_LOJA_DE_TESTE`, com revisao; senao nada na frota a recusa
+   como loja de teste. `scripts/frota/politica.json` (`lojasSemBackendGerenciado`) NAO decide
+   "loja de teste" (nao alimenta `ehLojaDeTeste`): hoje serve so as sentinelas de ensaio
+   `ikcous-sentinela-N`, que entram ali por `cadastro-da-loja.mjs --ensaio`
+   (`scripts/frota/cadastro-da-loja.mjs:79-84`, `:161-163`) e saem da conferencia do portao
+   (`scripts/frota/publicar-release.mjs:4369`, `:4689`, `:4709`).
 4. **Reconciliacao de pagamentos (sem isto o pagamento cujo aviso se perdeu nao e achado):** no Vault
    do banco da loja crie `reconciliacao_url` (endereco da function `reconciliar-pagamentos` DESSA loja)
    e `reconciliacao_secret`; instale o MESMO valor do segredo como `RECONCILIACAO_SECRET` nas
@@ -2122,13 +2755,15 @@ O cadastro de UMA vez, na entrada do cliente:
    workflow aceita toda loja assinante do `scripts/frota/lojas.json` (passo 2): nao ha lista a editar.
    **Antes do primeiro acesso — o dominio da ficha (NÃO ENSAIADO em loja nova):** a ficha
    `public.store_config` com `id = 1` ja nasce da migration `20261540000000` (vem na fila do
-   instalador, com os valores padrao e `dominio_publico` vazio). Falta so gravar o dominio canonico
-   da loja, pelo SQL Editor do projeto Supabase da loja (que roda como dono do banco; pelo app ou
-   pela API a gravacao e recusada com `DOMINIO_PUBLICO_SO_MUDA_PELA_FROTA`):
-   `UPDATE public.store_config SET dominio_publico = '<dominio da loja, minusculo, sem https://>' WHERE id = 1;`
-   A resposta tem de ser `UPDATE 1`. `UPDATE 0` = a ficha nao existe, ou seja, a `20261540000000`
-   nao rodou nesse banco: pare e confira o ledger antes de qualquer outra coisa (nao crie a linha a
-   mao). Confira que a leitura anonima de `public.v_store_config` para `id = 1` responde HTTP 200
+   instalador, com os valores padrao e `dominio_publico` vazio). Pelo app ou pela API comum a
+   gravacao e recusada com `DOMINIO_PUBLICO_SO_MUDA_PELA_FROTA`. Grave o dominio pelo comando
+   assistido da frota (`scripts/frota/nova-loja.mjs:24`, conforme
+   [ligar-loja-nova.md](ligar-loja-nova.md#passo-5--dominio)) — **não** grave pelo SQL Editor:
+   `node scripts/frota/nova-loja.mjs dominio --loja <slug> --aplicar`
+   Ele grava `<slug>.vercel.app` quando `dominio_publico` esta vazio (nunca sobrescreve um dominio
+   existente) e rele depois. Se responder `a ficha (public.store_config id = 1) não existe` (ou
+   faltar a `ficha` com SIM), a `20261540000000` nao rodou nesse banco: pare e confira o ledger
+   antes de qualquer outra coisa (nao crie a linha a mao). Confira que a leitura anonima de `public.v_store_config` para `id = 1` responde HTTP 200
    com uma unica ficha e o dominio da loja certa. Isso prova so a ficha: **sem marca valida, a
    vitrine e o Cadastro continuam em manutencao (HTTP 503)**. Se a ficha falhar, pare: nao abra
    excecao no porteiro.
@@ -2426,6 +3061,15 @@ O cadastro de UMA vez, na entrada do cliente:
    aparelho; NAO use a tela de campanhas para esse teste (ela abre com publico todos).
    No teste de pagamento, confira tambem o aviso ao lojista. **Se esquecer as chaves, o aviso de pagamento ao lojista nao sai; o erro fica so no
    log da function, sem erro visivel na compra.**
+   O aviso de PEDIDO NOVO tem o mesmo ponto cego quando a lojista nao tem nenhum aparelho ligado (trocou de
+   celular, limpou o app): o servidor so faz `console.warn`. Com a migration `20261695000000` a leitura publica
+   `saude_da_loja()` traz tambem `inscricoes_push_do_admin` (quantas inscricoes de push de ADMIN a loja tem):
+   **0 = ninguem recebe o aviso de pedido novo**; e o numero que o vigia do app de gestao pode usar para listar
+   essas lojas. N > 0 nao garante entrega (a inscricao morta so sai no proximo envio recusado pelo push service).
+   O pedido de PRIVACIDADE da cliente (excluir a conta, corrigir o e-mail; a tela da loja promete resposta em ate 15 dias) tem o mesmo ponto cego:
+   so aparece se a lojista abrir o painel. Com a migration `20261705000000` o app de gestao le, 1x por dia, ha quantos dias o pedido aberto mais
+   antigo espera, pela funcao `privacidade_da_loja_para_a_gestao(p_chave)` com a CHAVE PROPRIA da loja (a mesma da porta unica do plano: sem a
+   chave instalada ela recusa). O numero NAO sai por `saude_da_loja()` (leitura publica). Contrato em `docs/runbooks/assinatura-da-loja.md`.
 10. **Remetente de e-mail do comprovante:** antes do teste de ponta a ponta, deixe pelo menos UMA
    origem pronta: `SMTP_USER` e `SMTP_PASSWORD` nos Secrets das functions da loja, OU o Gmail da
    loja cadastrado no painel (Ajustes → Minha loja → E-mail da loja). No painel, siga o passo a
@@ -2490,6 +3134,23 @@ O cadastro de UMA vez, na entrada do cliente:
   Qualquer `ok=false` numa contagem = a migration se recusaria nessa loja: ela sai da release
   (`migrationsForaDaRelease`) ate a lojista corrigir o valor. Os mesmos alvos e parametros da 45m, uma loja por
   execucao. So contagens, nenhum dado de linha. Nao e portao.
+
+## Dinheiro aprovado no Mercado Pago que o app nao conhece (`20261701000000`)
+
+- **O que e:** a migration `20261701000000` cria a tabela fechada `pagamentos_sem_registro` (uma linha por cobranca do
+  Mercado Pago, chave `mp_id`; sem dado de cliente) e a porta `anotar_pagamento_sem_registro`, que so o `service_role`
+  executa. Aditiva: so objetos novos, a tabela nasce vazia. A tabela guarda o que as edges `webhook-mercadopago` e
+  `reconciliar-pagamentos` viram e o app nao tinha (pagamento aprovado sem pedido, sem a cobranca gravada, ainda nao
+  confirmado ou em pedido encerrado, e devolucao desconhecida). Ela so ANOTA: nada confirma, cria, cancela ou devolve.
+- **Ordem:** o banco de cada loja ANTES das edges do PR #2428 (ficha `252b` positiva, apply pelo
+  `aplicar-migrations.yml`, ficha `252a` positiva). Ao contrario nada quebra: a edge que chama a porta ausente recebe
+  `PGRST202`, loga so o codigo e responde como antes.
+- **Ler as pendencias (somente leitura, so com o papel dono, no editor SQL do projeto; nenhum papel de aplicacao le a tabela):**
+  `SELECT tipo, mp_id, pedido_id, valor, vezes, primeira_vez_em FROM public.pagamentos_sem_registro WHERE resolvida_em IS NULL ORDER BY primeira_vez_em;`
+  Cada linha pede CONFERENCIA no painel do Mercado Pago (pode ser de outro canal da mesma conta); a linha nao prova que o
+  dinheiro e desta loja nem pede nenhuma acao automatica.
+- **Rollback:** o comum (`rollback-manual-20261701000000_...`) tira so a funcao e mantem a tabela e as anotacoes. O
+  destrutivo apaga a tabela: so com o dono, so depois do comum, e RECUSA com pendencia aberta (`resolvida_em` nulo).
 
 ## Fora da release, de proposito
 

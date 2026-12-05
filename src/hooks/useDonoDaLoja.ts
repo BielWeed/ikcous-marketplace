@@ -13,6 +13,10 @@ import {
   erroDeConsultaSemResposta,
 } from "@/lib/prazo-da-requisicao";
 import { supabase } from "@/lib/supabase";
+import {
+  lerGeracaoDosCachesDeAdmin,
+  registrarLimpadorDeCachesDeAdmin,
+} from "@/utils/admin-cache-generation";
 import { useEffect, useState } from "react";
 
 export interface EstadoDoDono {
@@ -64,12 +68,21 @@ interface DonoLido {
 
 interface Leitura extends DonoLido {
   readonly uid: string;
+  readonly geracao: number;
 }
 
-// Cache de módulo, guardado COM o id de quem leu: outra conta que entra na
-// mesma aba nunca herda a resposta da anterior, e o logout apaga tudo.
+interface LeituraEmVoo {
+  readonly uid: string;
+  readonly geracao: number;
+  readonly marca: symbol;
+  readonly promessa: Promise<DonoLido>;
+}
+
+// Cache de módulo, guardado COM o id de quem leu e a geração da sessão: outra
+// conta que entra na mesma aba nunca herda a resposta da anterior, e o logout
+// (mesmo com a folha fechada) apaga tudo via `admin-cache-generation`.
 let leituraFeita: Leitura | null = null;
-let leituraEmVoo: { uid: string; promessa: Promise<DonoLido> } | null = null;
+let leituraEmVoo: LeituraEmVoo | null = null;
 
 /** Esquece o que foi lido (logout / troca de conta / testes). */
 export function limparDonoDaLoja(): void {
@@ -77,7 +90,13 @@ export function limparDonoDaLoja(): void {
   leituraEmVoo = null;
 }
 
-async function lerDono(uid: string): Promise<DonoLido> {
+registrarLimpadorDeCachesDeAdmin(limparDonoDaLoja);
+
+async function lerDono(
+  uid: string,
+  geracao: number,
+  marca: symbol,
+): Promise<DonoLido> {
   let donoId: string | null = null;
   let definitivo = false;
   // Só vira `false` quando o banco RESPONDEU sem erro (inclusive "tabela vazia").
@@ -107,24 +126,32 @@ async function lerDono(uid: string): Promise<DonoLido> {
     // Rede caiu, estourou o prazo, ou cliente sem a consulta: sem dono, e nada
     // gravado.
   }
-  if (definitivo && leituraEmVoo?.uid === uid) {
-    leituraFeita = { uid, donoId, falhou };
+  if (
+    definitivo &&
+    geracao === lerGeracaoDosCachesDeAdmin() &&
+    leituraEmVoo?.marca === marca
+  ) {
+    leituraFeita = { uid, geracao, donoId, falhou };
   }
   return { donoId, falhou };
 }
 
 function carregarDono(uid: string): Promise<DonoLido> {
-  if (leituraFeita?.uid === uid) {
+  const geracao = lerGeracaoDosCachesDeAdmin();
+  if (leituraFeita?.uid === uid && leituraFeita.geracao === geracao) {
     return Promise.resolve({
       donoId: leituraFeita.donoId,
       falhou: leituraFeita.falhou,
     });
   }
-  if (leituraEmVoo?.uid === uid) return leituraEmVoo.promessa;
-  const promessa = lerDono(uid).finally(() => {
-    if (leituraEmVoo?.promessa === promessa) leituraEmVoo = null;
+  if (leituraEmVoo?.uid === uid && leituraEmVoo.geracao === geracao) {
+    return leituraEmVoo.promessa;
+  }
+  const marca = Symbol("leitura-dono");
+  const promessa = lerDono(uid, geracao, marca).finally(() => {
+    if (leituraEmVoo?.marca === marca) leituraEmVoo = null;
   });
-  leituraEmVoo = { uid, promessa };
+  leituraEmVoo = { uid, geracao, marca, promessa };
   return promessa;
 }
 
@@ -141,7 +168,10 @@ interface Resolvido {
 
 function resolvidoInicial(uid: string | null): Resolvido {
   if (!uid) return { uid, donoId: null, falhou: false, carregando: false };
-  if (leituraFeita?.uid === uid) {
+  if (
+    leituraFeita?.uid === uid &&
+    leituraFeita.geracao === lerGeracaoDosCachesDeAdmin()
+  ) {
     return {
       uid,
       donoId: leituraFeita.donoId,
@@ -165,7 +195,8 @@ export function useDonoDaLoja(): EstadoDoDono {
       setResolvido({ uid, donoId: null, falhou: false, carregando: false });
       return;
     }
-    if (leituraFeita?.uid === uid) {
+    const geracao = lerGeracaoDosCachesDeAdmin();
+    if (leituraFeita?.uid === uid && leituraFeita.geracao === geracao) {
       setResolvido({
         uid,
         donoId: leituraFeita.donoId,
@@ -177,7 +208,9 @@ export function useDonoDaLoja(): EstadoDoDono {
     let vivo = true;
     setResolvido({ uid, donoId: null, falhou: false, carregando: true });
     carregarDono(uid).then(({ donoId, falhou }) => {
-      if (vivo) setResolvido({ uid, donoId, falhou, carregando: false });
+      if (vivo && geracao === lerGeracaoDosCachesDeAdmin()) {
+        setResolvido({ uid, donoId, falhou, carregando: false });
+      }
     });
     return () => {
       vivo = false;

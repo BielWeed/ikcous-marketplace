@@ -1,7 +1,8 @@
 import { Check, Landmark, Lock, Tags } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { LocalBufferedInput } from "@/components/admin/LocalBufferedInput";
+import { CHAVE_DO_PAINEL } from "@/components/admin/chaveDoPainel";
 import { CampoDeEscolha } from "@/components/admin/primitivos/lista-de-escolha/CampoDeEscolha";
 import { Switch } from "@/components/ui/switch";
 import { salvarCategoria, salvarConta } from "@/hooks/useFinanceiro";
@@ -111,7 +112,7 @@ function LinhaDoInterruptor({
         checked={ligado}
         disabled={desabilitado}
         onCheckedChange={aoMudar}
-        className="h-11 w-14 shrink-0 px-1 data-[state=checked]:bg-teal-400 [&>span[data-state=checked]]:translate-x-5 [&>span]:size-6"
+        className={CHAVE_DO_PAINEL}
       />
     </div>
   );
@@ -157,7 +158,7 @@ export function ContaFolha({
   const sistema = conta?.sistema ?? false;
 
   const sujo = JSON.stringify(form) !== JSON.stringify(inicial);
-  useEffect(() => {
+  useLayoutEffect(() => {
     aoMudarSujo(sujo);
   }, [sujo, aoMudarSujo]);
 
@@ -377,7 +378,7 @@ export function CategoriaFolha({
   const naturezaTravada = categoria !== null;
 
   const sujo = JSON.stringify(form) !== JSON.stringify(inicial);
-  useEffect(() => {
+  useLayoutEffect(() => {
     aoMudarSujo(sujo);
   }, [sujo, aoMudarSujo]);
 

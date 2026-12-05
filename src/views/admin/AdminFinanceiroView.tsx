@@ -67,6 +67,7 @@ import {
   EsqueletoDeLista,
   ReciboFinanceiro,
 } from "@/components/admin/financeiro/partes";
+import { RascunhosBufferizados } from "@/components/admin/rascunhos-bufferizados";
 import { LimiteDePedaco } from "@/components/ui/custom/LimiteDePedaco";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { NOMES_DO_PAINEL } from "@/config/nomes-do-painel";
@@ -206,6 +207,8 @@ export function AdminFinanceiroView({
   const gravouSemConfirmar = useRef(false);
   const [sujo, setSujo] = useState(false);
   const sujoRef = useRef(false);
+  const camposPendentes = useRef(new Set<string>());
+  const [temRascunhoPendente, setTemRascunhoPendente] = useState(false);
   // Pergunta "Descartar o que você escreveu?" na tela. O ref espelha o estado
   // para o Esc e o Voltar, que chegam por callbacks estáveis.
   const [perguntando, setPerguntando] = useState(false);
@@ -217,6 +220,7 @@ export function AdminFinanceiroView({
   const entradaDaFolha = useRef(false);
   const aoDevolver = useRef<(() => void) | null>(null);
   const relogioDaEntrada = useRef(0);
+  const relogioDoDepois = useRef(0);
   const [ocultos, alternarOcultos] = useValoresOcultos();
   const [confirmacao, setConfirmacao] = useState<ConfirmacaoFinanceira | null>(
     null,
@@ -243,8 +247,25 @@ export function AdminFinanceiroView({
     abertaRef.current = false;
     mostrarPergunta(false);
     setFolha(null);
+    sujoRef.current = false;
     setSujo(false);
+    camposPendentes.current.clear();
+    setTemRascunhoPendente(false);
   }, [mostrarPergunta]);
+  const aoMudarSujo = useCallback((alterado: boolean) => {
+    sujoRef.current = alterado;
+    setSujo(alterado);
+  }, []);
+  const informarRascunho = useCallback((campo: string, pendente: boolean) => {
+    const campos = camposPendentes.current;
+    const havia = campos.size > 0;
+    if (pendente) campos.add(campo);
+    else campos.delete(campo);
+    const agora = campos.size > 0;
+    if (havia !== agora) {
+      setTemRascunhoPendente(agora);
+    }
+  }, []);
   // Pedido de fechar de quem está olhando para a folha: X, toque no véu, arrasto
   // para baixo, Esc e Voltar. Com algo escrito ele pergunta antes; um segundo
   // Esc ou Voltar com a pergunta aberta vale "continuar escrevendo".
@@ -254,27 +275,31 @@ export function AdminFinanceiroView({
       mostrarPergunta(false);
       return;
     }
-    if (sujoRef.current) {
+    if (sujoRef.current || camposPendentes.current.size > 0) {
       mostrarPergunta(true);
       return;
     }
     fecharFolha();
   }, [fecharFolha, mostrarPergunta]);
+  const folhaSuja = sujo || temRascunhoPendente;
   const descarteDaFolha = useMemo(
     () => ({
-      sujo,
+      sujo: folhaSuja,
       perguntando,
       aoContinuar: () => mostrarPergunta(false),
       aoDescartar: fecharFolha,
     }),
-    [sujo, perguntando, mostrarPergunta, fecharFolha],
+    [folhaSuja, perguntando, mostrarPergunta, fecharFolha],
   );
   const abrirFolha = useCallback(
     (nova: FolhaDoFinanceiro) => {
       if (folhaEmEnvio.current) return;
       abertaRef.current = true;
       mostrarPergunta(false);
+      sujoRef.current = false;
       setSujo(false);
+      camposPendentes.current.clear();
+      setTemRascunhoPendente(false);
       geracaoDaFolha.current += 1;
       setNumeroDaFolha(geracaoDaFolha.current);
       setFolha(nova);
@@ -410,9 +435,8 @@ export function AdminFinanceiroView({
 
   // Formulário com digitação pendente → o roteador pergunta antes de sair.
   useEffect(() => {
-    sujoRef.current = sujo;
-    onSetDirty?.(sujo);
-  }, [sujo, onSetDirty]);
+    onSetDirty?.(sujoRef.current || camposPendentes.current.size > 0);
+  }, [folhaSuja, onSetDirty]);
   useEffect(() => () => onSetDirty?.(false), [onSetDirty]);
 
   // A folha aberta tem uma entrada PRÓPRIA no histórico (mesmo padrão dos
@@ -435,23 +459,27 @@ export function AdminFinanceiroView({
   }, [temDesvio]);
 
   // Folha aberta → o Voltar do celular fecha a folha, não a tela (e, com algo
-  // escrito, pergunta antes). Cancelar lançamento é só um motivo de uma linha,
-  // numa janela que não é folha: fecha direto como sempre. Se o Voltar do
-  // aparelho já consumiu a entrada e a folha continua aberta (pergunta, ou envio
-  // em andamento), empurra outra para o próximo Voltar valer de novo.
+  // escrito, pergunta antes). Se o aparelho já consumiu a entrada e a folha
+  // segue aberta, empurra outra para o próximo Voltar valer de novo.
   useEffect(() => {
     if (!onSetBackOverride) return;
     onSetBackOverride(
       folha
         ? () => () => {
-            (folha.tipo === "cancelar" ? fecharFolha : pedirParaFechar)();
+            pedirParaFechar();
             empurrarEntrada();
           }
         : null,
     );
-  }, [folha, fecharFolha, pedirParaFechar, empurrarEntrada, onSetBackOverride]);
+  }, [folha, pedirParaFechar, empurrarEntrada, onSetBackOverride]);
   useEffect(() => () => onSetBackOverride?.(null), [onSetBackOverride]);
-  useEffect(() => () => clearTimeout(relogioDaEntrada.current), []);
+  useEffect(
+    () => () => {
+      clearTimeout(relogioDaEntrada.current);
+      clearTimeout(relogioDoDepois.current);
+    },
+    [],
+  );
 
   // Abre → empurra a entrada; fecha por QUALQUER caminho (X, véu, Esc, Descartar,
   // salvar) → devolve ela com `history.back()`, só se ainda for a nossa (no Voltar
@@ -482,7 +510,11 @@ export function AdminFinanceiroView({
       clearTimeout(relogioDaEntrada.current);
       if (!abertaRef.current) onSetBackOverride?.(null);
       // Fora do tratamento do popstate: o App ainda vai conferir a rota.
-      window.setTimeout(depois, 0);
+      clearTimeout(relogioDoDepois.current);
+      relogioDoDepois.current = window.setTimeout(() => {
+        relogioDoDepois.current = 0;
+        depois();
+      }, 0);
     };
     onSetBackOverride?.(() => concluir);
     // Rede de segurança: se o popstate nunca chegar, não deixa o desvio preso.
@@ -546,7 +578,7 @@ export function AdminFinanceiroView({
             aoMudarEnviando={aoMudarEnviando}
             aoFechar={pedirParaFechar}
             aoSalvar={aoSalvar}
-            aoMudarSujo={setSujo}
+            aoMudarSujo={aoMudarSujo}
           />
         );
       case "detalhe":
@@ -568,7 +600,7 @@ export function AdminFinanceiroView({
             aoMudarEnviando={aoMudarEnviando}
             aoFechar={pedirParaFechar}
             aoSalvar={aoSalvar}
-            aoMudarSujo={setSujo}
+            aoMudarSujo={aoMudarSujo}
           />
         );
       case "cancelar":
@@ -577,8 +609,9 @@ export function AdminFinanceiroView({
             alvo={folha.alvo}
             aoMudarEnviando={aoMudarEnviando}
             aoFechar={fecharFolha}
+            aoPedirParaFechar={pedirParaFechar}
             aoSalvar={aoSalvar}
-            aoMudarSujo={setSujo}
+            aoMudarSujo={aoMudarSujo}
           />
         );
       case "caixa-abrir":
@@ -589,7 +622,7 @@ export function AdminFinanceiroView({
             aoMudarEnviando={aoMudarEnviando}
             aoFechar={pedirParaFechar}
             aoSalvar={aoSalvar}
-            aoMudarSujo={setSujo}
+            aoMudarSujo={aoMudarSujo}
           />
         );
       case "caixa-movimentar":
@@ -606,7 +639,7 @@ export function AdminFinanceiroView({
             contas={listaDeContas}
             aoFechar={pedirParaFechar}
             aoSalvar={aoSalvar}
-            aoMudarSujo={setSujo}
+            aoMudarSujo={aoMudarSujo}
           />
         );
       case "caixa-fechar":
@@ -629,7 +662,7 @@ export function AdminFinanceiroView({
                   "O caixa está fechado. Não deu para confirmar se foi agora ou antes; confira o histórico.",
                 );
             }}
-            aoMudarSujo={setSujo}
+            aoMudarSujo={aoMudarSujo}
           />
         );
       case "conta":
@@ -641,7 +674,7 @@ export function AdminFinanceiroView({
             aoSalvar={aoSalvar}
             aoSemResposta={marcarSemResposta}
             aoMudarEnviando={aoMudarEnviando}
-            aoMudarSujo={setSujo}
+            aoMudarSujo={aoMudarSujo}
           />
         );
       case "categoria":
@@ -652,7 +685,7 @@ export function AdminFinanceiroView({
             aoSalvar={aoSalvar}
             aoSemResposta={marcarSemResposta}
             aoMudarEnviando={aoMudarEnviando}
-            aoMudarSujo={setSujo}
+            aoMudarSujo={aoMudarSujo}
           />
         );
       default:
@@ -889,7 +922,9 @@ export function AdminFinanceiroView({
             </div>
 
             <ContextoDoDescarte.Provider value={descarteDaFolha}>
-              <div key={numeroDaFolha}>{renderizarFolha()}</div>
+              <RascunhosBufferizados.Provider value={informarRascunho}>
+                <div key={numeroDaFolha}>{renderizarFolha()}</div>
+              </RascunhosBufferizados.Provider>
             </ContextoDoDescarte.Provider>
           </div>
         </ContextoConfirmacaoFinanceira.Provider>

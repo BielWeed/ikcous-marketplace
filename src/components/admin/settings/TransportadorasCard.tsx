@@ -1,3 +1,4 @@
+import { CHAVE_DO_PAINEL } from "@/components/admin/chaveDoPainel";
 import { FolhaDoPainel } from "@/components/admin/primitivos/FolhaDoPainel";
 import { GuiaDaChaveDoProvedor } from "@/components/admin/settings/GuiaDaChaveDoProvedor";
 import {
@@ -515,8 +516,16 @@ export const TransportadorasSection = memo(function TransportadorasSection({
     ReadonlySet<ProvedorFrete>
   >(() => new Set());
   const salvandoLigadosRef = useRef(false);
+  const provedoresEmOperacaoRef = useRef<Set<ProvedorFrete>>(new Set());
   const ligadosSalvosRef = useRef<ReadonlySet<ProvedorFrete>>(new Set());
   const iniciouLeituraRef = useRef(false);
+  const montadoRef = useRef(true);
+  useEffect(() => {
+    montadoRef.current = true;
+    return () => {
+      montadoRef.current = false;
+    };
+  }, []);
   // PR #637: a recusa do "Salvar provedores" fica ESCRITA no bloco até a
   // escolha mudar — só o toast some no celular antes de ser lido.
   const [erroLigados, setErroLigados] = useState<{
@@ -583,9 +592,11 @@ export const TransportadorasSection = memo(function TransportadorasSection({
     async (
       resetarRascunhoDe: "tudo" | ProvedorFrete | "nenhum" = "tudo",
     ): Promise<boolean> => {
+      if (!montadoRef.current) return false;
       setErroCarga(false);
       setLeiturasPendentes((total) => total + 1);
       const resultado = await buscarConfiguracaoDeFrete();
+      if (!montadoRef.current) return false;
       setLeiturasPendentes((total) => total - 1);
       // Pedido efetivo desta leitura: o dela somado ao que ficou pendente.
       const reinicio = juntarReinicio(
@@ -736,6 +747,7 @@ export const TransportadorasSection = memo(function TransportadorasSection({
 
   const listarServicos = useCallback(
     async (provider: ProvedorFrete) => {
+      if (!montadoRef.current) return;
       const r = rascunhoDoProvider(provider);
       const digitada = r.tokenDigitado.trim();
       atualizarRascunho(provider, {
@@ -749,6 +761,7 @@ export const TransportadorasSection = memo(function TransportadorasSection({
           provider,
           ...(digitada ? { token: digitada } : {}),
         });
+        if (!montadoRef.current) return;
         if (error || !data?.success || !Array.isArray(data.servicos)) {
           atualizarRascunho(provider, {
             carregandoServicos: false,
@@ -799,6 +812,7 @@ export const TransportadorasSection = memo(function TransportadorasSection({
         });
       } catch (err) {
         console.error("[TransportadorasCard] Erro ao listar serviços:", err);
+        if (!montadoRef.current) return;
         atualizarRascunho(provider, {
           carregandoServicos: false,
           erroServicos: true,
@@ -838,6 +852,7 @@ export const TransportadorasSection = memo(function TransportadorasSection({
 
   const testarProvedor = useCallback(
     async (provider: ProvedorFrete) => {
+      if (desabilitado || provedoresEmOperacaoRef.current.has(provider)) return;
       const r = rascunhoDoProvider(provider);
       const digitada = r.tokenDigitado.trim();
       const temChaveSalva = provedoresSalvos.get(provider)?.tem_chave ?? false;
@@ -857,44 +872,47 @@ export const TransportadorasSection = memo(function TransportadorasSection({
           return;
         }
       }
-      atualizarRascunho(provider, { testando: true, resultadoTeste: null });
-      haptic.light();
+      provedoresEmOperacaoRef.current.add(provider);
+      try {
+        atualizarRascunho(provider, { testando: true, resultadoTeste: null });
+        haptic.light();
 
-      const servicos =
-        r.servicosSelecionados && r.servicosSelecionados.size > 0
-          ? Array.from(r.servicosSelecionados)
-          : undefined;
+        const servicos =
+          r.servicosSelecionados && r.servicosSelecionados.size > 0
+            ? Array.from(r.servicosSelecionados)
+            : undefined;
 
-      const corpoCredenciais =
-        provider === "frenet"
-          ? { token: digitada }
+        const corpoCredenciais =
+          provider === "frenet"
+            ? { token: digitada }
+            : {
+                token: digitada,
+                sandbox: sandboxAtual(provider),
+                ...(PROVEDORES_COM_EMAIL_EM_CONSULTA.has(provider) &&
+                emailDoTeste
+                  ? { contact_email: emailDoTeste }
+                  : {}),
+              };
+
+        const corpo = digitada
+          ? {
+              action: "test_credentials",
+              provider,
+              credentials: corpoCredenciais,
+              ...(servicos ? { servicos } : {}),
+            }
           : {
-              token: digitada,
-              sandbox: sandboxAtual(provider),
+              action: "test_credentials",
+              provider,
+              usarCredencialSalva: true,
               ...(PROVEDORES_COM_EMAIL_EM_CONSULTA.has(provider) && emailDoTeste
-                ? { contact_email: emailDoTeste }
+                ? { credentials: { contact_email: emailDoTeste } }
                 : {}),
+              ...(servicos ? { servicos } : {}),
             };
 
-      const corpo = digitada
-        ? {
-            action: "test_credentials",
-            provider,
-            credentials: corpoCredenciais,
-            ...(servicos ? { servicos } : {}),
-          }
-        : {
-            action: "test_credentials",
-            provider,
-            usarCredencialSalva: true,
-            ...(PROVEDORES_COM_EMAIL_EM_CONSULTA.has(provider) && emailDoTeste
-              ? { credentials: { contact_email: emailDoTeste } }
-              : {}),
-            ...(servicos ? { servicos } : {}),
-          };
-
-      try {
         const { data, error } = await chamarEdgeDeFrete(corpo);
+        if (!montadoRef.current) return;
         if (error) throw error;
         registrarServicosQueNaoCotaram(provider, data?.servicosTestados);
         if (data?.success) {
@@ -920,6 +938,7 @@ export const TransportadorasSection = memo(function TransportadorasSection({
         }
       } catch (err) {
         console.error("[TransportadorasCard] Erro ao testar:", err);
+        if (!montadoRef.current) return;
         atualizarRascunho(provider, {
           testando: false,
           resultadoTeste: {
@@ -932,13 +951,22 @@ export const TransportadorasSection = memo(function TransportadorasSection({
           },
         });
         toast.error("Erro ao testar credenciais");
+      } finally {
+        provedoresEmOperacaoRef.current.delete(provider);
       }
     },
-    [rascunhoDoProvider, provedoresSalvos, sandboxAtual, atualizarRascunho],
+    [
+      desabilitado,
+      rascunhoDoProvider,
+      provedoresSalvos,
+      sandboxAtual,
+      atualizarRascunho,
+    ],
   );
 
   const salvarProvedor = useCallback(
     async (provider: ProvedorFrete) => {
+      if (desabilitado || provedoresEmOperacaoRef.current.has(provider)) return;
       const r = rascunhoDoProvider(provider);
       const digitada = r.tokenDigitado.trim();
       const temChaveSalva = provedoresSalvos.get(provider)?.tem_chave ?? false;
@@ -1000,34 +1028,36 @@ export const TransportadorasSection = memo(function TransportadorasSection({
         return;
       }
 
-      atualizarRascunho(provider, { salvando: true });
-      haptic.medium();
-
-      const corpo: Record<string, unknown> = {
-        action: "save_credentials",
-        provider,
-      };
-      if (digitada) corpo.token = digitada;
-      if (provider !== "frenet") corpo.sandbox = sandboxAtual(provider);
-      // Vazio para o ME = `emailValido` fica `null` e o campo nem entra no
-      // corpo — o servidor mantém o que já tinha. Para a SuperFrete
-      // `emailValido` nunca chega aqui nulo (bloqueou acima).
-      if (emailValido) corpo.contact_email = emailValido;
-      // Ajuste do dono (rodada 4, 23/09/2026): o controle de seguro saiu
-      // da interface — a tela NUNCA envia "sem_seguro", sempre
-      // "valor_dos_produtos" (mesmo quando a config lida já veio
-      // "sem_seguro" por fora do painel: o próximo salvar corrige,
-      // porque manda o valor EXPLÍCITO em vez de omitir — omitir faria a
-      // edge preservar o "sem_seguro" já gravado por herança).
-      if (provider === "melhor_envio") corpo.seguro = "valor_dos_produtos";
-      if (r.servicosMexeu && r.servicosSelecionados) {
-        corpo.servicos = Array.from(r.servicosSelecionados);
-      }
-
+      provedoresEmOperacaoRef.current.add(provider);
       try {
+        atualizarRascunho(provider, { salvando: true });
+        haptic.medium();
+
+        const corpo: Record<string, unknown> = {
+          action: "save_credentials",
+          provider,
+        };
+        if (digitada) corpo.token = digitada;
+        if (provider !== "frenet") corpo.sandbox = sandboxAtual(provider);
+        // Vazio para o ME = `emailValido` fica `null` e o campo nem entra no
+        // corpo — o servidor mantém o que já tinha. Para a SuperFrete
+        // `emailValido` nunca chega aqui nulo (bloqueou acima).
+        if (emailValido) corpo.contact_email = emailValido;
+        // Ajuste do dono (rodada 4, 23/09/2026): o controle de seguro saiu
+        // da interface — a tela NUNCA envia "sem_seguro", sempre
+        // "valor_dos_produtos" (mesmo quando a config lida já veio
+        // "sem_seguro" por fora do painel: o próximo salvar corrige,
+        // porque manda o valor EXPLÍCITO em vez de omitir — omitir faria a
+        // edge preservar o "sem_seguro" já gravado por herança).
+        if (provider === "melhor_envio") corpo.seguro = "valor_dos_produtos";
+        if (r.servicosMexeu && r.servicosSelecionados) {
+          corpo.servicos = Array.from(r.servicosSelecionados);
+        }
+
         const { data, error } = await chamarEdgeDeFrete(corpo);
         if (error) throw error;
         if (!data?.success) {
+          if (!montadoRef.current) return;
           haptic.error();
           const mensagemErro =
             typeof data?.error === "string" && data.error
@@ -1051,13 +1081,15 @@ export const TransportadorasSection = memo(function TransportadorasSection({
         }
 
         window.dispatchEvent(new Event("admin:frete-salvo"));
-        if (data.cache === "pendente") {
-          toast.success("Transportadora salva!", {
-            description:
-              "Clientes que já calcularam o frete podem continuar vendo o preço antigo por até 2 horas.",
-          });
-        } else {
-          toast.success("Transportadora salva!");
+        if (montadoRef.current) {
+          if (data.cache === "pendente") {
+            toast.success("Transportadora salva!", {
+              description:
+                "Clientes que já calcularam o frete podem continuar vendo o preço antigo por até 2 horas.",
+            });
+          } else {
+            toast.success("Transportadora salva!");
+          }
         }
 
         // Descarta o cache de frete deste aparelho (R1-2/R2-8) — a rota
@@ -1078,13 +1110,16 @@ export const TransportadorasSection = memo(function TransportadorasSection({
           );
         }
 
+        if (!montadoRef.current) return;
         // Só o rascunho DESTE provedor volta limpo (ANOTADO, ver
         // `carregar`) — os demais cards mantêm o que a lojista ainda
         // estava digitando.
         await carregar(provider);
+        if (!montadoRef.current) return;
         haptic.success();
       } catch (err) {
         console.error("[TransportadorasCard] Erro ao salvar:", err);
+        if (!montadoRef.current) return;
         haptic.error();
         toast.error("Erro ao salvar a transportadora.", {
           description: mensagemAmigavelErroEdgeFunction(err as Error, {
@@ -1094,9 +1129,12 @@ export const TransportadorasSection = memo(function TransportadorasSection({
           }),
         });
         atualizarRascunho(provider, { salvando: false });
+      } finally {
+        provedoresEmOperacaoRef.current.delete(provider);
       }
     },
     [
+      desabilitado,
       rascunhoDoProvider,
       provedoresSalvos,
       sandboxAtual,
@@ -1123,8 +1161,10 @@ export const TransportadorasSection = memo(function TransportadorasSection({
     // A lista que esta tela MOSTRA como salva (última leitura ou gravação
     // confirmada) — a edge recusa se o banco já não estiver assim.
     const vistos = ligadosSalvosRef.current;
-    setErroLigados(null);
-    haptic.medium();
+    if (montadoRef.current) {
+      setErroLigados(null);
+      haptic.medium();
+    }
     try {
       const { data, error } = await aguardarComPrazo(
         chamarEdgeDeFrete({
@@ -1140,46 +1180,60 @@ export const TransportadorasSection = memo(function TransportadorasSection({
       );
       if (error) throw error;
       if (!data?.success && data?.motivo === MOTIVO_LIGADOS_MUDARAM) {
-        haptic.error();
-        // Nada gravou. Relê a lista do servidor e reaplica por cima dela o
-        // que a lojista mudou — a escolha dela continua visível.
-        if (await carregar("nenhum")) {
-          const doServidor = ligadosSalvosRef.current;
-          setLigadosEscolhidos((atual) =>
-            reaplicarEscolha(vistos, atual, doServidor),
-          );
+        if (montadoRef.current) {
+          haptic.error();
+          // Nada gravou. Relê a lista do servidor e reaplica por cima dela o
+          // que a lojista mudou — a escolha dela continua visível.
+          if (await carregar("nenhum")) {
+            if (montadoRef.current) {
+              const doServidor = ligadosSalvosRef.current;
+              setLigadosEscolhidos((atual) =>
+                reaplicarEscolha(vistos, atual, doServidor),
+              );
+            }
+          }
+          if (montadoRef.current) {
+            setErroLigados({ mensagem: AVISO_LIGADOS_MUDARAM });
+            toast.error(AVISO_LIGADOS_MUDARAM);
+          }
         }
-        setErroLigados({ mensagem: AVISO_LIGADOS_MUDARAM });
-        toast.error(AVISO_LIGADOS_MUDARAM);
         return false;
       }
       if (!data?.success) {
-        haptic.error();
-        // R1-8 (ANOTADO): `data.servicosTestados` vem quando a recusa foi
-        // no teste de um serviço específico do provedor que estava
-        // ENTRANDO na lista (acoes.ts, `salvarLigados` → `reprovado`).
-        const mensagemErro =
-          typeof data?.error === "string" && data.error
-            ? data.error
-            : "Não foi possível salvar os provedores ligados.";
-        const resumo = resumoServicosTestados(data?.servicosTestados);
-        setErroLigados({ mensagem: `Nada foi salvo. ${mensagemErro}`, resumo });
-        if (resumo) {
-          toast.error(mensagemErro, { description: resumo });
-        } else {
-          toast.error(mensagemErro);
+        if (montadoRef.current) {
+          haptic.error();
+          // R1-8 (ANOTADO): `data.servicosTestados` vem quando a recusa foi
+          // no teste de um serviço específico do provedor que estava
+          // ENTRANDO na lista (acoes.ts, `salvarLigados` → `reprovado`).
+          const mensagemErro =
+            typeof data?.error === "string" && data.error
+              ? data.error
+              : "Não foi possível salvar os provedores ligados.";
+          const resumo = resumoServicosTestados(data?.servicosTestados);
+          setErroLigados({
+            mensagem: `Nada foi salvo. ${mensagemErro}`,
+            resumo,
+          });
+          if (resumo) {
+            toast.error(mensagemErro, { description: resumo });
+          } else {
+            toast.error(mensagemErro);
+          }
         }
         return false;
       }
       window.dispatchEvent(new Event("admin:frete-salvo"));
-      const confirmados = new Set<ProvedorFrete>(data.ligados ?? []);
-      ligadosSalvosRef.current = confirmados;
-      setLigadosSalvos(confirmados);
-      setLigadosEscolhidos((atual) =>
-        atual.size === enviados.size && [...atual].every((p) => enviados.has(p))
-          ? confirmados
-          : atual,
-      );
+      if (montadoRef.current) {
+        const confirmados = new Set<ProvedorFrete>(data.ligados ?? []);
+        ligadosSalvosRef.current = confirmados;
+        setLigadosSalvos(confirmados);
+        setLigadosEscolhidos((atual) =>
+          atual.size === enviados.size &&
+          [...atual].every((p) => enviados.has(p))
+            ? confirmados
+            : atual,
+        );
+      }
 
       try {
         const { descartarCacheDeFreteDoNavegador } = await import(
@@ -1193,27 +1247,31 @@ export const TransportadorasSection = memo(function TransportadorasSection({
         );
       }
 
-      const avisos: string[] = [];
-      if (data.espelho === "pendente") {
-        avisos.push(
-          "Transportadoras salvas, mas a configuração antiga de frete da loja não foi atualizada. Salve de novo.",
-        );
+      if (montadoRef.current) {
+        const avisos: string[] = [];
+        if (data.espelho === "pendente") {
+          avisos.push(
+            "Transportadoras salvas, mas a configuração antiga de frete da loja não foi atualizada. Salve de novo.",
+          );
+        }
+        if (data.cache === "pendente") {
+          avisos.push(
+            "Clientes que já calcularam o frete podem continuar vendo o preço antigo por até 2 horas.",
+          );
+        }
+        haptic.success();
+        toast.success("Provedores atualizados!", {
+          description: avisos.length > 0 ? avisos.join(" ") : undefined,
+        });
       }
-      if (data.cache === "pendente") {
-        avisos.push(
-          "Clientes que já calcularam o frete podem continuar vendo o preço antigo por até 2 horas.",
-        );
-      }
-      haptic.success();
-      toast.success("Provedores atualizados!", {
-        description: avisos.length > 0 ? avisos.join(" ") : undefined,
-      });
       // Ligar/desligar NUNCA mexe em credencial nenhuma (ANOTADO, ver
       // `carregar`) — nenhum rascunho é tocado aqui.
       return true;
     } catch (err) {
       if (err instanceof Error && ehConsultaSemResposta(err)) {
-        setErroLigados({ mensagem: err.message });
+        if (montadoRef.current) {
+          setErroLigados({ mensagem: err.message });
+        }
         // Deixe o Salvar do cabeçalho avisar sem afirmar que não gravou.
         throw err;
       }
@@ -1221,19 +1279,21 @@ export const TransportadorasSection = memo(function TransportadorasSection({
         "[TransportadorasCard] Erro ao salvar provedores ligados:",
         err,
       );
-      haptic.error();
-      const descricao = mensagemAmigavelErroEdgeFunction(err as Error, {
-        mensagemGenerica:
-          "Não foi possível falar com o servidor. Tente de novo em instantes.",
-        mensagemSessaoOuPermissao: true,
-      });
-      setErroLigados({
-        mensagem: "Erro ao salvar os provedores ligados.",
-        resumo: descricao,
-      });
-      toast.error("Erro ao salvar os provedores ligados.", {
-        description: descricao,
-      });
+      if (montadoRef.current) {
+        haptic.error();
+        const descricao = mensagemAmigavelErroEdgeFunction(err as Error, {
+          mensagemGenerica:
+            "Não foi possível falar com o servidor. Tente de novo em instantes.",
+          mensagemSessaoOuPermissao: true,
+        });
+        setErroLigados({
+          mensagem: "Erro ao salvar os provedores ligados.",
+          resumo: descricao,
+        });
+        toast.error("Erro ao salvar os provedores ligados.", {
+          description: descricao,
+        });
+      }
       return false;
     } finally {
       salvandoLigadosRef.current = false;
@@ -1284,7 +1344,7 @@ export const TransportadorasSection = memo(function TransportadorasSection({
           type="button"
           // "nenhum" não rebaixa nada: `carregar` soma o pedido pendente.
           onClick={() => carregar("nenhum")}
-          className="min-h-11 self-start rounded-lg border border-admin-border bg-zinc-900 px-3 py-1.5 text-[11px] font-black uppercase tracking-widest text-white transition-colors hover:border-admin-gold/30"
+          className="min-h-11 self-start rounded-lg border border-solid border-admin-border bg-zinc-900 px-3 py-1.5 text-[11px] font-black uppercase tracking-widest text-white transition-colors hover:border-admin-gold/30"
         >
           Tentar de novo
         </button>
@@ -1395,6 +1455,15 @@ function CartaoDoProvedor({
   // terminou, então `salvo` aqui já é o dado real, nunca placeholder).
   const [aberto, setAberto] = useState(false);
   const abridorRef = useRef<HTMLButtonElement>(null);
+  const focoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    return () => {
+      if (focoTimerRef.current !== null) {
+        clearTimeout(focoTimerRef.current);
+        focoTimerRef.current = null;
+      }
+    };
+  }, []);
   const idModoDeTeste = useId();
   const quantidadeServicos =
     rascunho.servicosSelecionados?.size ?? salvo?.servicos?.length ?? 0;
@@ -1460,7 +1529,13 @@ function CartaoDoProvedor({
         aberta={aberto}
         onFechar={() => {
           setAberto(false);
-          setTimeout(() => abridorRef.current?.focus(), 0);
+          if (focoTimerRef.current !== null) {
+            clearTimeout(focoTimerRef.current);
+          }
+          focoTimerRef.current = setTimeout(() => {
+            focoTimerRef.current = null;
+            abridorRef.current?.focus();
+          }, 0);
         }}
         titulo={nomeDoProvedor(provider)}
         icone={Truck}
@@ -1491,7 +1566,7 @@ function CartaoDoProvedor({
                 disabled={ligado && !sandboxAtual}
                 aria-label={`Modo de teste — ${nomeDoProvedor(provider)}`}
                 onCheckedChange={(checked) => onModoDeTesteMudou(checked)}
-                className="scale-75 data-[state=checked]:bg-foreground"
+                className={CHAVE_DO_PAINEL}
               />
             </label>
           )}
@@ -1551,6 +1626,7 @@ function CartaoDoProvedor({
               type="button"
               disabled={
                 rascunho.testando ||
+                rascunho.salvando ||
                 rascunho.carregandoServicos ||
                 (!rascunho.tokenDigitado.trim() && !temChave)
               }
@@ -1786,7 +1862,7 @@ function CartaoDoProvedor({
               type="button"
               disabled={rascunho.salvando || rascunho.testando}
               onClick={onSalvar}
-              className="flex min-h-[50px] w-full shrink-0 select-none items-center justify-center gap-1.5 rounded-lg border border-admin-border bg-zinc-900 px-3.5 py-2 text-[11px] font-black uppercase tracking-widest text-zinc-300 transition-all hover:border-admin-gold/30 hover:text-white active:scale-95 disabled:pointer-events-none disabled:opacity-40"
+              className="flex min-h-[50px] w-full shrink-0 select-none items-center justify-center gap-1.5 rounded-lg border border-solid border-admin-border bg-zinc-900 px-3.5 py-2 text-[11px] font-black uppercase tracking-widest text-zinc-300 transition-all hover:border-admin-gold/30 hover:text-white active:scale-95 disabled:pointer-events-none disabled:opacity-40"
             >
               {rascunho.salvando ? (
                 <RefreshCw className="size-3 animate-spin text-admin-gold" />

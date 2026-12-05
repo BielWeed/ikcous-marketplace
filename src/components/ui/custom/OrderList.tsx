@@ -1,10 +1,12 @@
 import { CustomerPaymentBadge } from "@/components/ui/custom/CustomerPaymentBadge";
 import { PedidoQueNaoApareceAqui } from "@/components/ui/custom/PedidoQueNaoApareceAqui";
+import { useLojaInformouADevolucao } from "@/hooks/useLojaInformouADevolucao";
 import { avisoDeCartaoNoPedidoVencido } from "@/lib/aviso-de-cartao-no-pedido-vencido";
 import { AVISO_DE_PEDIDOS_SALVOS } from "@/lib/aviso-de-pedidos-salvos";
+import { canceladoPorFaltaDeConfirmacao } from "@/lib/cancelado-sem-confirmacao";
 import { copiarParaClipboard } from "@/lib/copiar-para-clipboard";
 import { dataNoFusoDaLoja } from "@/lib/data-da-loja";
-import { rotuloDaFormaDoPedido } from "@/lib/forma-de-pagamento";
+import { ePixOnline, rotuloDaFormaDoPedido } from "@/lib/forma-de-pagamento";
 import { usarImagemOriginal } from "@/lib/imageUrl";
 import {
   codigoDeRastreioTemLetraOuDigito,
@@ -28,7 +30,7 @@ import {
   Truck,
   WifiOff,
 } from "lucide-react";
-import { type ReactNode, memo, useState } from "react";
+import { type ReactNode, memo, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 function FotoDaListaDePedidos({
@@ -169,6 +171,8 @@ function fraseDoCancelado(
   paymentStatus: Order["paymentStatus"],
   metodoOnline: Order["metodoOnline"],
   noBalcao = false,
+  pagoNoPix = false,
+  lojaInformouDevolucao = false,
 ) {
   switch (paymentStatus) {
     case "expirado":
@@ -198,10 +202,39 @@ function fraseDoCancelado(
       // contestação no cartão (chargeback), inclusive a que a loja venceu e o
       // dinheiro ficou com ela. A lista não lê o livro de devoluções, então
       // não afirma que o dinheiro voltou: a ficha, que lê, decide.
+      // Mesmo critério da ficha (29/11/2026): o "Já estornei" avisado no sino
+      // é a palavra da loja ("informou"), e PIX não tem contestação no cartão.
+      if (lojaInformouDevolucao) {
+        return "A loja informou que devolveu o seu dinheiro. Toque para ver os detalhes.";
+      }
+      if (pagoNoPix) {
+        return "Pagamento estornado. Toque para ver os detalhes.";
+      }
       return "Pagamento estornado ou contestado no cartão. Toque para ver os detalhes.";
     default:
       return "Toque para ver os detalhes do pedido.";
   }
+}
+
+// Componente só para poder ler o sino por pedido (hook não roda dentro do
+// `map`): o aviso do "Já estornei" vem da lista que o sino JÁ carregou, sem
+// consulta nova; fora do provedor do sino a resposta é `false`.
+function FraseDoCancelado({
+  order,
+  noBalcao,
+}: Readonly<{ order: Order; noBalcao: boolean }>) {
+  const lojaInformouDevolucao = useLojaInformouADevolucao(order.id);
+  return (
+    <p className="mt-2 min-h-7 text-[15px] leading-5 text-muted-foreground">
+      {fraseDoCancelado(
+        order.paymentStatus,
+        order.metodoOnline,
+        noBalcao,
+        ePixOnline(order),
+        lojaInformouDevolucao,
+      )}
+    </p>
+  );
 }
 
 function OrderCardSkeleton() {
@@ -345,6 +378,19 @@ export const OrderList = memo(function OrderList({
   whatsappDaLoja,
 }: Readonly<OrderListProps>) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const montadoRef = useRef(true);
+
+  useEffect(() => {
+    montadoRef.current = true;
+    return () => {
+      montadoRef.current = false;
+      if (copiedTimerRef.current !== null) {
+        clearTimeout(copiedTimerRef.current);
+        copiedTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // Brief "o app não mente quando copia" (08/09/2026): copiava sem
   // await/catch e já comemorava ("Copiado!" + toast) mesmo quando a cópia
@@ -357,6 +403,7 @@ export const OrderList = memo(function OrderList({
   // caracteres que ele nunca viu.
   const copyToClipboard = async (orderId: string) => {
     const ok = await copiarParaClipboard(numeroDoPedido(orderId));
+    if (!montadoRef.current) return;
     if (!ok) {
       toast.error(
         "Não foi possível copiar. Selecione o texto e copie manualmente.",
@@ -365,8 +412,14 @@ export const OrderList = memo(function OrderList({
     }
     setCopiedId(orderId);
     toast.success("Número do pedido copiado");
-    setTimeout(() => {
-      setCopiedId(null);
+    if (copiedTimerRef.current !== null) {
+      clearTimeout(copiedTimerRef.current);
+    }
+    copiedTimerRef.current = setTimeout(() => {
+      copiedTimerRef.current = null;
+      if (montadoRef.current) {
+        setCopiedId(null);
+      }
     }, 2000);
   };
 
@@ -518,8 +571,9 @@ export const OrderList = memo(function OrderList({
         const codigoDeRastreio = normalizarCodigoDeRastreio(
           order.trackingCode ?? "",
         );
-        const desc =
-          noBalcao && order.status === "delivered"
+        const desc = canceladoPorFaltaDeConfirmacao(order)
+          ? "Cancelado: a loja não confirmou a tempo"
+          : noBalcao && order.status === "delivered"
             ? "Compra na loja"
             : ((order.retiradaNaLoja === true
                 ? frasesDaRetirada.get(order.status)
@@ -683,13 +737,7 @@ export const OrderList = memo(function OrderList({
                   </p>
                 ) : null}
                 {order.status === "cancelled" && (
-                  <p className="mt-2 min-h-7 text-[15px] leading-5 text-muted-foreground">
-                    {fraseDoCancelado(
-                      order.paymentStatus,
-                      order.metodoOnline,
-                      noBalcao,
-                    )}
-                  </p>
+                  <FraseDoCancelado order={order} noBalcao={noBalcao} />
                 )}
               </div>
 

@@ -2,16 +2,17 @@ import { useAuth } from "@/hooks/useAuth";
 import { useLeaderElection } from "@/hooks/useLeaderElection";
 import { marcarOperacaoSensivel } from "@/lib/atualizacao/operacao-sensivel";
 import { aoVoltarAAba } from "@/lib/atualizar-ao-voltar-a-aba";
+import {
+  geracaoDoCacheDePerguntas,
+  getQuestionsCache,
+  updateQuestionsCache,
+} from "@/lib/cache-de-perguntas";
 import { criarCanalDeAbas } from "@/lib/canal-de-abas";
 import {
   type OpcoesDaAssinaturaDoPainel,
   aoMudarOStatusDoCanalDoPainel,
   assinarEnquantoVisivel,
 } from "@/lib/canal-do-painel-independente";
-import {
-  PREFIXO_DE_PERGUNTAS,
-  gravarCopiaPorProduto,
-} from "@/lib/copias-por-produto";
 import { mensagemDeErroDeSessaoDoPainel } from "@/lib/erro-de-sessao-do-painel";
 import { nomePublicoDe } from "@/lib/nome-publico";
 import {
@@ -22,10 +23,15 @@ import {
   ehConsultaSemResposta,
   erroDeConsultaSemResposta,
 } from "@/lib/prazo-da-requisicao";
+import {
+  abrirAposSaidaDoCanal,
+  registrarSaidaDoCanal,
+} from "@/lib/realtime-saidas";
 import { supabase } from "@/lib/supabase";
 import { taxaDeResposta } from "@/lib/taxa-de-resposta";
 import { TETO_DA_RESPOSTA_DA_LOJA } from "@/lib/teto-da-resposta-da-loja";
 import { prepararTextoDeBuscaDoPainel } from "@/lib/texto-de-busca-do-painel";
+import { criarThrottleLeadingTrailing } from "@/lib/throttle-realtime";
 import { gerarUuidV4 } from "@/lib/uuid-v4";
 import type { Database } from "@/types/database.types";
 import {
@@ -33,7 +39,7 @@ import {
   lerGeracaoDosCachesDeAdmin,
   setCachedQuestionsData,
 } from "@/utils/admin_cache";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 export interface Question {
@@ -81,61 +87,6 @@ export type QAStatsResult =
     }
   | { status: "error"; error: unknown };
 
-const QUESTIONS_CACHE_KEY_PREFIX = PREFIXO_DE_PERGUNTAS;
-const memoryQuestionsCache = new Map<string, Question[]>();
-
-// d5 (caça 03/11/2026): o cache é separado por VISÃO. A logada guarda `userId`
-// e o selo "Comprador"; a pública nasce sem os dois de propósito. Com uma chave
-// só, o visitante recebia — antes da rede, ou sem rede — o que a pessoa que
-// acabou de sair tinha na tela. A chave antiga (sem sufixo) deixa de ser lida.
-const chaveDoCache = (productId: string, anonimo: boolean) =>
-  `${productId}:${anonimo ? "pub" : "auth"}`;
-
-const getQuestionsCache = (
-  productId: string,
-  anonimo: boolean,
-): Question[] | null => {
-  const chave = chaveDoCache(productId, anonimo);
-  if (memoryQuestionsCache.has(chave)) {
-    return memoryQuestionsCache.get(chave)!;
-  }
-  if (typeof window !== "undefined") {
-    try {
-      const stored = localStorage.getItem(
-        `${QUESTIONS_CACHE_KEY_PREFIX}${chave}`,
-      );
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        memoryQuestionsCache.set(chave, parsed);
-        return parsed;
-      }
-    } catch (e) {
-      console.error("Failed to parse questions cache", e);
-    }
-  }
-  return null;
-};
-
-const updateQuestionsCache = (
-  productId: string,
-  anonimo: boolean,
-  newQuestions: Question[],
-) => {
-  const chave = chaveDoCache(productId, anonimo);
-  memoryQuestionsCache.set(chave, newQuestions);
-  if (typeof window !== "undefined") {
-    try {
-      gravarCopiaPorProduto(
-        QUESTIONS_CACHE_KEY_PREFIX,
-        `${QUESTIONS_CACHE_KEY_PREFIX}${chave}`,
-        JSON.stringify(newQuestions),
-      );
-    } catch (e) {
-      console.error("Failed to update questions cache", e);
-    }
-  }
-};
-
 const bc = criarCanalDeAbas("ikcous_questions_sync");
 
 /**
@@ -174,7 +125,21 @@ const contarPerguntas = (soPendentes: boolean) => {
 // avaliações; o painel lista todas, em páginas.
 export const PERGUNTAS_POR_LEITURA = 20;
 
-export function useQuestions() {
+type ContextoDoProduto = { productId: string; conta: string | undefined };
+
+type ListaDoProduto = {
+  contexto: ContextoDoProduto;
+  lidas: Question[];
+  enviadasConfirmadas: ReadonlyMap<
+    string,
+    { pergunta: Question; ordemDaConfirmacao: number }
+  >;
+  listaLidaComSucesso: boolean | null;
+  carregando: boolean;
+  tentandoDeNovo: boolean;
+};
+
+export function useQuestions(produtoDaTela?: string) {
   const { user, isAdmin, profile } = useAuth();
   const temSessao = !!user;
   const { isLeader } = useLeaderElection();
@@ -183,21 +148,23 @@ export function useQuestions() {
     return isAdmin && cachedQuestionsData ? cachedQuestionsData : [];
   });
   const [loading, setLoading] = useState(() => isAdmin && !cachedQuestionsData);
-  // Falha de fetch ≠ produto sem perguntas: sem este estado, o catch abaixo
-  // deixava questions=[] e a tela convidava a cliente a "ser o primeiro" a
-  // perguntar num produto que podia ter dez perguntas respondidas.
-  const [error, setError] = useState<string | null>(null);
+  const [listaDoProduto, setListaDoProduto] = useState<ListaDoProduto | null>(
+    null,
+  );
+  const contextoDoProdutoRef = useRef<ContextoDoProduto | null>(null);
+  const tentativaManualRef = useRef(false);
+  // Relógio local: leitura e confirmação ocorridas no mesmo milissegundo
+  // ainda têm uma ordem inequívoca.
+  const ordemDaConfirmacaoRef = useRef(0);
   // Mesmo contrato do `erroDaListagemAdmin` de useReviews: a busca da LISTA do
   // painel falhou. Sem isto a tela mostrava a lista da busca anterior, ou
   // "Fila de perguntas limpa" com pergunta esperando resposta.
   const [erroDaListagemAdmin, setErroDaListagemAdmin] = useState<string | null>(
     null,
   );
-  const latestProductIdRef = useRef<string | null>(null);
   // Quantas perguntas a página do produto aberto pede ao banco: volta a uma
   // leva ao trocar de produto ou de conta e sobe a cada "Ver mais perguntas".
   const limiteDaListaRef = useRef(PERGUNTAS_POR_LEITURA);
-  const contaDoLimiteRef = useRef<string | undefined>(undefined);
   const [haMaisPerguntas, setHaMaisPerguntas] = useState(false);
   // O ref barra o segundo toque do mesmo instante (o estado ainda não mudou);
   // o símbolo é o do "ver mais" em voo, e só ele pode encerrar o carregando.
@@ -212,24 +179,67 @@ export function useQuestions() {
   );
   const allQuestionsAbortControllerRef = useRef<AbortController | null>(null);
 
+  const conta = user?.id;
+  const abrirListaDoProduto = useCallback(
+    (productId: string, carregarSemCopia: boolean) => {
+      const anterior = contextoDoProdutoRef.current;
+      if (anterior?.productId === productId && anterior.conta === conta)
+        return anterior;
+
+      const contexto = { productId, conta };
+      contextoDoProdutoRef.current = contexto;
+      tentativaManualRef.current = false;
+      limiteDaListaRef.current = PERGUNTAS_POR_LEITURA;
+      carregandoMaisRef.current = null;
+      setCarregandoMaisPerguntas(false);
+      setHaMaisPerguntas(false);
+
+      const copia = getQuestionsCache(productId, conta);
+      setListaDoProduto({
+        contexto,
+        lidas: copia ?? [],
+        enviadasConfirmadas: new Map(),
+        listaLidaComSucesso: null,
+        carregando: carregarSemCopia && copia === null,
+        tentandoDeNovo: false,
+      });
+      return contexto;
+    },
+    [conta],
+  );
+
+  const alterarListaDoProduto = useCallback(
+    (
+      contexto: ContextoDoProduto,
+      alterar: (anterior: ListaDoProduto) => ListaDoProduto,
+    ) => {
+      setListaDoProduto((anterior) =>
+        anterior?.contexto === contexto ? alterar(anterior) : anterior,
+      );
+    },
+    [],
+  );
+
   const getQuestionsByProduct = useCallback(
     // `mensagemDaFalha`: o "Ver mais" é silencioso para a lista (a que está
     // na tela fica), mas a cliente tocou no botão e precisa saber que falhou.
     async (
       productId: string,
-      opcoes?: { silencioso?: boolean; mensagemDaFalha?: string },
+      opcoes?: {
+        silencioso?: boolean;
+        mensagemDaFalha?: string;
+        tentativaManual?: boolean;
+      },
     ) => {
-      if (
-        latestProductIdRef.current !== productId ||
-        contaDoLimiteRef.current !== user?.id
-      ) {
-        limiteDaListaRef.current = PERGUNTAS_POR_LEITURA;
-        contaDoLimiteRef.current = user?.id;
-        carregandoMaisRef.current = null;
-        setCarregandoMaisPerguntas(false);
-        setHaMaisPerguntas(false);
+      const contexto = abrirListaDoProduto(productId, !opcoes?.silencioso);
+      if (opcoes?.tentativaManual) {
+        if (tentativaManualRef.current) return;
+        tentativaManualRef.current = true;
+        alterarListaDoProduto(contexto, (anterior) => ({
+          ...anterior,
+          tentandoDeNovo: true,
+        }));
       }
-      latestProductIdRef.current = productId;
       const limite = limiteDaListaRef.current;
       // Ressalva 1 da revisão da frente C4: durante a recarga o conjunto é
       // o ANTIGO — uma resposta a pergunta criada depois da última carga
@@ -238,21 +248,39 @@ export function useQuestions() {
       // semântica conservadora de página que ainda não carregou.
       questionIdsDoProdutoRef.current = null;
 
-      // 1. SWR Cache Sync
-      const cached = getQuestionsCache(productId, !user);
-      if (cached) {
-        setQuestions(cached);
-        setLoading(false);
-      } else if (!opcoes?.silencioso) {
-        setQuestions([]); // Clear previous product questions if not cached
-        setLoading(true);
-      }
-
       if (productQuestionsAbortControllerRef.current) {
         productQuestionsAbortControllerRef.current.abort();
       }
       productQuestionsAbortControllerRef.current = new AbortController();
       const signal = productQuestionsAbortControllerRef.current.signal;
+      const ultimaConfirmacaoNoInicio = ordemDaConfirmacaoRef.current;
+      const geracaoDaLeitura = geracaoDoCacheDePerguntas();
+
+      const registrarLeitura = (lidas: Question[], temMais: boolean) => {
+        if (
+          signal.aborted ||
+          contextoDoProdutoRef.current !== contexto ||
+          geracaoDaLeitura !== geracaoDoCacheDePerguntas()
+        )
+          return;
+        const idsLidos = new Set(lidas.map((q) => q.id));
+        questionIdsDoProdutoRef.current = idsLidos;
+        alterarListaDoProduto(contexto, (anterior) => ({
+          ...anterior,
+          lidas,
+          listaLidaComSucesso: true,
+          enviadasConfirmadas: new Map(
+            [...anterior.enviadasConfirmadas].filter(
+              ([id, enviada]) =>
+                !idsLidos.has(id) &&
+                (temMais ||
+                  enviada.ordemDaConfirmacao > ultimaConfirmacaoNoInicio),
+            ),
+          ),
+        }));
+        setHaMaisPerguntas(temMais);
+        updateQuestionsCache(productId, contexto.conta, lidas);
+      };
 
       // I-3 (brief hub-0809-g 08/09/2026): sem sessão, a leitura vai pela
       // vitrine pública (`vw_questions_public`, migration 20261110000000) —
@@ -362,15 +390,7 @@ export function useQuestions() {
               ),
           }));
 
-          if (latestProductIdRef.current === productId) {
-            questionIdsDoProdutoRef.current = new Set(
-              formattedQuestions.map((q) => q.id),
-            );
-            setQuestions(formattedQuestions);
-            setHaMaisPerguntas(temMais);
-            setError(null);
-          }
-          updateQuestionsCache(productId, true, formattedQuestions);
+          registrarLeitura(formattedQuestions, temMais);
           return;
         }
 
@@ -493,28 +513,10 @@ export function useQuestions() {
             ),
         }));
 
-        // C4 (laudo 0109): atualiza o conjunto que filtra o canal de
-        // `answers` — incluindo perguntas recém-criadas pela própria
-        // página (o refetch depois de `addQuestion` repassa por aqui).
-        //
-        // R-2 (laudo varredura 01/09): DENTRO da mesma guarda do
-        // `setQuestions`. Sem a guarda, uma carga velha (A, abortada por
-        // outra mais recente B) que terminasse DEPOIS da B sobrescrevia o
-        // conjunto com os ids DELA enquanto a tela mostrava as perguntas
-        // de B — resposta a pergunta de B parava de acordar a página e
-        // resposta a pergunta de A acordava a tela errada. Estado
-        // consistente: o conjunto é sempre o da carga que governa a tela.
-        if (latestProductIdRef.current === productId) {
-          questionIdsDoProdutoRef.current = new Set(
-            formattedQuestions.map((q) => q.id),
-          );
-          setQuestions(formattedQuestions);
-          setHaMaisPerguntas(temMais);
-          setError(null);
-        }
-        updateQuestionsCache(productId, false, formattedQuestions);
+        registrarLeitura(formattedQuestions, temMais);
       } catch (error: any) {
         if (
+          signal.aborted ||
           error?.name === "AbortError" ||
           error?.message === "Fetch is aborted" ||
           error?.message?.includes("aborted")
@@ -523,24 +525,27 @@ export function useQuestions() {
         }
         console.error("Error fetching questions:", error);
         if (!opcoes?.silencioso) toast.error("Erro ao carregar perguntas.");
-        // R-2 (laudo varredura 01/09): a carga que falhou, se ainda é a
-        // governante, deixa o conjunto NULO — o filtro passa tudo
-        // (comportamento conservador de "ainda não carregou": um refetch a
-        // mais é melhor que uma resposta invisível). Sob a MESMA guarda do
-        // setError: a falha de uma carga VELHA (a tela já recarregou com
-        // outra carga) não pode destruir o conjunto que a carga nova
-        // acabou de gravar.
-        if (latestProductIdRef.current === productId) {
+        if (contextoDoProdutoRef.current === contexto) {
           questionIdsDoProdutoRef.current = null;
-          if (!opcoes?.silencioso)
-            setError("Não conseguimos carregar as perguntas deste produto.");
+          // Paginação já tem seu próprio aviso.
           if (opcoes?.mensagemDaFalha) toast.error(opcoes.mensagemDaFalha);
+          else
+            alterarListaDoProduto(contexto, (anterior) => ({
+              ...anterior,
+              listaLidaComSucesso: false,
+            }));
         }
       } finally {
         // A recarga do mesmo produto também cancela a consulta anterior.
         // Só a consulta ainda ativa pode encerrar o carregamento.
-        if (!signal.aborted && latestProductIdRef.current === productId) {
-          setLoading(false);
+        if (!signal.aborted && contextoDoProdutoRef.current === contexto) {
+          productQuestionsAbortControllerRef.current = null;
+          tentativaManualRef.current = false;
+          alterarListaDoProduto(contexto, (anterior) => ({
+            ...anterior,
+            carregando: false,
+            tentandoDeNovo: false,
+          }));
         }
       }
     },
@@ -554,7 +559,7 @@ export function useQuestions() {
     // `user` inteiro reintroduziria o bug (mesma disciplina de
     // `useDataVault.ts:35`).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [isAdmin, user?.id],
+    [isAdmin, user?.id, abrirListaDoProduto, alterarListaDoProduto],
   );
 
   // "Ver mais perguntas": relê o produto aberto com uma leva a mais (a mesma
@@ -563,7 +568,7 @@ export function useQuestions() {
   // segundo toque, com uma leva já em voo, não pede de novo.
   const carregarMaisPerguntas = useCallback(
     async (productId: string) => {
-      if (latestProductIdRef.current !== productId) return;
+      if (contextoDoProdutoRef.current?.productId !== productId) return;
       if (carregandoMaisRef.current) return;
       const vez = Symbol();
       carregandoMaisRef.current = vez;
@@ -597,12 +602,20 @@ export function useQuestions() {
         question.question,
       ]);
       let idDaPergunta: string | undefined;
+      let contextoDoEnvio: ContextoDoProduto | null = null;
       try {
         // ZENITH v21.7: Rely on AuthContext's verified user
         if (!user) {
           toast.error("Você precisa estar logado para perguntar.");
           return null;
         }
+
+        const atual = contextoDoProdutoRef.current;
+        if (
+          !atual ||
+          (atual.productId === question.productId && atual.conta === user.id)
+        )
+          contextoDoEnvio = abrirListaDoProduto(question.productId, false);
 
         // A chave primária decide qual envio grava, mesmo se os dois chegarem juntos.
         idDaPergunta = pendentes.get(chave) ?? gerarUuidV4();
@@ -639,22 +652,27 @@ export function useQuestions() {
           createdAt: gravada.created_at,
           answers: [],
         };
-        const listaAnterior = getQuestionsCache(question.productId, false);
-        const atualizadas = [
-          nova,
-          ...(listaAnterior || []).filter((q) => q.id !== nova.id),
-        ];
-        // Sem uma carga completa, [nova] é só a confirmação local, não a lista do produto.
-        if (listaAnterior !== null)
-          updateQuestionsCache(question.productId, false, atualizadas);
         if (
-          !latestProductIdRef.current ||
-          latestProductIdRef.current === question.productId
+          contextoDoEnvio &&
+          contextoDoProdutoRef.current === contextoDoEnvio
         ) {
-          setQuestions(atualizadas);
-          if (listaAnterior !== null) setError(null);
+          const ordemDaConfirmacao = ++ordemDaConfirmacaoRef.current;
+          alterarListaDoProduto(contextoDoEnvio, (anterior) => {
+            if (anterior.lidas.some((q) => q.id === nova.id)) return anterior;
+            const enviadasConfirmadas = new Map(anterior.enviadasConfirmadas);
+            enviadasConfirmadas.set(nova.id, {
+              pergunta: nova,
+              ordemDaConfirmacao,
+            });
+            return { ...anterior, enviadasConfirmadas };
+          });
+          // Não cancele uma leitura que já está em voo: se ela for anterior
+          // à confirmação, sua resposta não pode descartar a pergunta nova.
+          if (!productQuestionsAbortControllerRef.current)
+            void getQuestionsByProduct(question.productId, {
+              silencioso: true,
+            });
         }
-        void getQuestionsByProduct(question.productId, { silencioso: true });
         return data;
       } catch (error: any) {
         console.error("Error adding question:", error);
@@ -676,8 +694,17 @@ export function useQuestions() {
           );
         if (idDaPergunta && (semResposta || repetiuId)) {
           pendentes.set(chave, idDaPergunta);
-          await getQuestionsByProduct(question.productId, { silencioso: true });
-          const confirmada = getQuestionsCache(question.productId, false)?.find(
+          if (
+            contextoDoEnvio &&
+            contextoDoProdutoRef.current === contextoDoEnvio
+          )
+            await getQuestionsByProduct(question.productId, {
+              silencioso: true,
+            });
+          const confirmada = getQuestionsCache(
+            question.productId,
+            user?.id,
+          )?.find(
             (q) =>
               q.id === idDaPergunta &&
               q.userId === user?.id &&
@@ -702,13 +729,27 @@ export function useQuestions() {
         desmarcar();
       }
     },
-    [getQuestionsByProduct, user, profile?.full_name],
+    [
+      getQuestionsByProduct,
+      user,
+      profile?.full_name,
+      abrirListaDoProduto,
+      alterarListaDoProduto,
+    ],
   );
 
   const addAnswer = useCallback(
     async (
-      answer: { questionId: string; answer: string },
-      options?: { silent?: boolean; onError?: (error: unknown) => void },
+      answer: {
+        questionId: string;
+        answer: string;
+        versaoVista?: Pick<Answer, "id" | "createdAt" | "answer"> | null;
+      },
+      options?: {
+        silent?: boolean;
+        onError?: (error: unknown) => void;
+        onConflict?: () => void;
+      },
     ) => {
       if (!isAdmin) {
         if (!options?.silent) toast.error("Permissão negada");
@@ -733,23 +774,33 @@ export function useQuestions() {
           return false;
         }
 
-        // Execute Atomic Answer & Log via RPC. A mesma chamada serve para
-        // responder E para "editar": desde a migration 20260812000000
-        // (issue #100) a RPC faz upsert por question_id no banco, então não
-        // há — e não deve haver — um segundo caminho de UPDATE aqui no
-        // front. Apagar uma resposta pela UI continua fora do escopo.
-        const { error } = await aguardarComPrazo(
-          Promise.resolve(
-            (supabase.rpc as any)("answer_question_atomic", {
-              p_question_id: answer.questionId,
-              p_answer: answer.answer,
-            }),
-          ) as Promise<{ error: unknown }>,
+        // undefined mantém a chamada do painel; null quer dizer que a
+        // vitrine abriu o editor sem resposta e também exige comparação.
+        const versaoVista = answer.versaoVista;
+        const args = {
+          p_question_id: answer.questionId,
+          p_answer: answer.answer,
+        };
+        const { data, error } = await aguardarComPrazo(
+          Promise.resolve<{ data: unknown; error: unknown }>(
+            versaoVista === undefined
+              ? supabase.rpc("answer_question_atomic", args)
+              : supabase.rpc("answer_question_if_current", {
+                  ...args,
+                  p_versao_vista: versaoVista,
+                }),
+          ),
           PRAZO_DAS_ACOES_DO_PEDIDO_MS,
-          () => erroDeConsultaSemResposta(),
+          erroDeConsultaSemResposta,
         );
 
         if (error) throw error;
+        if (versaoVista !== undefined && data !== true) {
+          if (data !== false)
+            throw new Error("Resposta do banco não confirmada");
+          options?.onConflict?.();
+          return false;
+        }
         if (!options?.silent) toast.success("Resposta enviada!");
         return true;
       } catch (err: any) {
@@ -775,7 +826,7 @@ export function useQuestions() {
       filter: "all" | "pending" = "all",
       search?: string,
       silent = false,
-    ) => {
+    ): Promise<{ questions: Question[]; total: number; falhou?: boolean }> => {
       if (allQuestionsAbortControllerRef.current) {
         allQuestionsAbortControllerRef.current.abort();
       }
@@ -783,6 +834,10 @@ export function useQuestions() {
       allQuestionsAbortControllerRef.current = controlador;
       const signal = controlador.signal;
       const geracao = lerGeracaoDosCachesDeAdmin();
+      const falhaVazia = { questions: [], total: 0, falhou: true };
+      const foiSuperada = () =>
+        signal.aborted ||
+        allQuestionsAbortControllerRef.current !== controlador;
 
       try {
         if (!silent) {
@@ -809,7 +864,9 @@ export function useQuestions() {
             erroDeConsultaSemResposta,
           );
 
-          if (geracao !== lerGeracaoDosCachesDeAdmin()) return;
+          if (foiSuperada() || geracao !== lerGeracaoDosCachesDeAdmin()) {
+            return falhaVazia;
+          }
           if (error) throw error;
 
           const rpcData = data as any;
@@ -849,154 +906,182 @@ export function useQuestions() {
           return { questions: formatted, total: totalCount };
         }
 
-        // Guest/Non-admin fallback flow (original)
-        let query: any = supabase.from(
-          "vw_questions_with_answers_count" as any,
+        // Guest/Non-admin fallback flow (original) com prazo único e checagem de abort entre etapas.
+        const respostaNaoAdmin = await aguardarComPrazo(
+          (async () => {
+            let query: any = supabase.from(
+              "vw_questions_with_answers_count" as any,
+            );
+
+            if (search) {
+              // Sanitizar a query para remover caracteres que quebram o parser do PostgREST no .or()
+              const sanitizedSearch = search.replace(/[()[\],.:\\]/g, "");
+              const q = `%${sanitizedSearch}%`;
+
+              // Pre-fetch profiles and products matching the search query to bypass PostgREST join OR limitation
+              // Limited to 25 to prevent URL length overflow (HTTP 414) in PostgREST
+              const { data: profiles } = await supabase
+                .from("public_profiles")
+                .select("id")
+                .ilike("nome_publico", q)
+                .limit(25)
+                .abortSignal(signal);
+              if (signal.aborted) return null;
+              const profileIds = profiles?.map((p: any) => p.id) || [];
+              const profileFilter =
+                profileIds.length > 0
+                  ? profileIds
+                  : ["00000000-0000-0000-0000-000000000000"];
+
+              const { data: products } = await supabase
+                .from("vw_produtos_public" as any)
+                .select("id")
+                .ilike("nome", q)
+                .limit(25)
+                .abortSignal(signal);
+              if (signal.aborted) return null;
+              const productIds = products?.map((p: any) => p.id) || [];
+              const productFilter =
+                productIds.length > 0
+                  ? productIds
+                  : ["00000000-0000-0000-0000-000000000000"];
+
+              const selectFields = `
+                  *,
+                  user:public_profiles(nome_publico, avatar_url),
+                  answers:answers(*)
+                `;
+
+              query = query
+                .select(selectFields, { count: "exact" })
+                .or(
+                  `question.ilike.${q},user_id.in.(${profileFilter.join(",")}),product_id.in.(${productFilter.join(",")})`,
+                );
+            } else {
+              const selectFields = `
+                  *,
+                  user:public_profiles(nome_publico, avatar_url),
+                  answers:answers(*)
+                `;
+
+              query = query.select(selectFields, { count: "exact" });
+            }
+
+            if (filter === "pending") {
+              query = query.eq("answers_count", 0);
+            }
+
+            const { data, error, count } = await query
+              .order("created_at", { ascending: false })
+              .range(page * pageSize, (page + 1) * pageSize - 1)
+              .abortSignal(signal);
+
+            if (signal.aborted) return null;
+            if (error) throw error;
+
+            const productMap = new Map<
+              string,
+              { nome: string; imagem_url: string }
+            >();
+            if (data && data.length > 0) {
+              const productIds = Array.from(
+                new Set(data.map((q: any) => q.product_id)),
+              );
+              const { data: prodData } = await supabase
+                .from("vw_produtos_public" as any)
+                .select("id, nome, imagem_url")
+                .in("id", productIds)
+                .abortSignal(signal);
+              if (signal.aborted) return null;
+              if (prodData) {
+                prodData.forEach((p: any) => {
+                  productMap.set(p.id, {
+                    nome: p.nome,
+                    imagem_url: p.imagem_url,
+                  });
+                });
+              }
+            }
+
+            const formatted: Question[] = (data || []).map((item: any) => {
+              const prod = productMap.get(item.product_id);
+              return {
+                id: item.id,
+                userId: item.user_id,
+                productId: item.product_id,
+                productName: prod?.nome || "Produto removido",
+                productImage: prod?.imagem_url,
+                customerName: item.user?.nome_publico || "Usuário Anônimo",
+                customerAvatar: item.user?.avatar_url || undefined,
+                question: item.question,
+                createdAt: item.created_at,
+                answers: (item.answers || [])
+                  .map((ans: any) => ({
+                    id: ans.id,
+                    questionId: ans.question_id,
+                    answer: ans.answer,
+                    createdAt: ans.created_at,
+                  }))
+                  .sort(
+                    (a: any, b: any) =>
+                      new Date(a.createdAt).getTime() -
+                      new Date(b.createdAt).getTime(),
+                  ),
+              };
+            });
+
+            return { formatted, total: count || 0 };
+          })(),
+          PRAZO_DA_CONSULTA_DO_PAINEL_MS,
+          erroDeConsultaSemResposta,
         );
 
-        if (search) {
-          // Sanitizar a query para remover caracteres que quebram o parser do PostgREST no .or()
-          const sanitizedSearch = search.replace(/[()[\],.:\\]/g, "");
-          const q = `%${sanitizedSearch}%`;
-
-          // Pre-fetch profiles and products matching the search query to bypass PostgREST join OR limitation
-          // Limited to 25 to prevent URL length overflow (HTTP 414) in PostgREST
-          const { data: profiles } = await supabase
-            .from("public_profiles")
-            .select("id")
-            .ilike("full_name", q)
-            .limit(25)
-            .abortSignal(signal);
-          const profileIds = profiles?.map((p: any) => p.id) || [];
-          const profileFilter =
-            profileIds.length > 0
-              ? profileIds
-              : ["00000000-0000-0000-0000-000000000000"];
-
-          const { data: products } = await supabase
-            .from("vw_produtos_public" as any)
-            .select("id")
-            .ilike("nome", q)
-            .limit(25)
-            .abortSignal(signal);
-          const productIds = products?.map((p: any) => p.id) || [];
-          const productFilter =
-            productIds.length > 0
-              ? productIds
-              : ["00000000-0000-0000-0000-000000000000"];
-
-          const selectFields = `
-                  *,
-                  user:public_profiles(full_name, avatar_url),
-                  answers:answers(*)
-                `;
-
-          query = query
-            .select(selectFields, { count: "exact" })
-            .or(
-              `question.ilike.${q},user_id.in.(${profileFilter.join(",")}),product_id.in.(${productFilter.join(",")})`,
-            );
-        } else {
-          const selectFields = `
-                  *,
-                  user:public_profiles(full_name, avatar_url),
-                  answers:answers(*)
-                `;
-
-          query = query.select(selectFields, { count: "exact" });
+        if (
+          !respostaNaoAdmin ||
+          foiSuperada() ||
+          geracao !== lerGeracaoDosCachesDeAdmin()
+        ) {
+          return falhaVazia;
         }
 
-        if (filter === "pending") {
-          query = query.eq("answers_count", 0);
-        }
-
-        const { data, error, count } = await query
-          .order("created_at", { ascending: false })
-          .range(page * pageSize, (page + 1) * pageSize - 1)
-          .abortSignal(signal);
-
-        if (error) throw error;
-
-        const productMap = new Map<
-          string,
-          { nome: string; imagem_url: string }
-        >();
-        if (data && data.length > 0) {
-          const productIds = Array.from(
-            new Set(data.map((q: any) => q.product_id)),
-          );
-          const { data: prodData } = await supabase
-            .from("vw_produtos_public" as any)
-            .select("id, nome, imagem_url")
-            .in("id", productIds)
-            .abortSignal(signal);
-          if (prodData) {
-            prodData.forEach((p: any) => {
-              productMap.set(p.id, { nome: p.nome, imagem_url: p.imagem_url });
-            });
-          }
-        }
-
-        const formatted: Question[] = (data || []).map((item: any) => {
-          const prod = productMap.get(item.product_id);
-          return {
-            id: item.id,
-            userId: item.user_id,
-            productId: item.product_id,
-            productName: prod?.nome || "Produto removido",
-            productImage: prod?.imagem_url,
-            customerName: item.user?.full_name || "Usuário Anônimo",
-            customerAvatar: item.user?.avatar_url || undefined,
-            question: item.question,
-            createdAt: item.created_at,
-            answers: (item.answers || [])
-              .map((ans: any) => ({
-                id: ans.id,
-                questionId: ans.question_id,
-                answer: ans.answer,
-                createdAt: ans.created_at,
-              }))
-              .sort(
-                (a: any, b: any) =>
-                  new Date(a.createdAt).getTime() -
-                  new Date(b.createdAt).getTime(),
-              ),
-          };
-        });
-
-        setQuestions(formatted);
+        setQuestions(respostaNaoAdmin.formatted);
         setErroDaListagemAdmin(null);
-        return { questions: formatted, total: count || 0 };
+        return {
+          questions: respostaNaoAdmin.formatted,
+          total: respostaNaoAdmin.total,
+        };
       } catch (error: any) {
         if (ehConsultaSemResposta(error)) {
           // Prazo vencido numa carga que a próxima já havia superado: é só
           // cancelamento, quem decide a tela é a nova. Vencido sem ninguém ter
           // superado: cancela a requisição abandonada e segue para o erro.
-          const superada = signal.aborted;
+          const superada = foiSuperada();
           controlador.abort();
-          if (superada) return { questions: [], total: 0, falhou: true };
-        }
-        // Carga cancelada (a próxima já saiu) não é falha: a que a substituiu
-        // é quem decide o que a tela mostra.
-        if (
+          if (superada) return falhaVazia;
+        } else if (
+          // Carga cancelada (a próxima já saiu) não é falha: a que a substituiu
+          // é quem decide o que a tela mostra.
+          foiSuperada() ||
           error?.name === "AbortError" ||
           error?.message === "Fetch is aborted" ||
           error?.message?.includes("aborted")
         ) {
-          return { questions: [], total: 0, falhou: true };
+          return falhaVazia;
         }
         console.error("Error fetching all questions:", error);
         // Releitura de bastidor: a última lista boa continua na tela e no cache.
-        if (silent) return { questions: [], total: 0, falhou: true };
+        if (silent) return falhaVazia;
         toast.error("Erro ao carregar perguntas.");
         // A lista e o cache da leitura anterior saem, para a falha não parecer
         // o resultado de outro filtro/busca (contrato do useReviews).
         setQuestions([]);
         if (isAdmin) setCachedQuestionsData(null);
         setErroDaListagemAdmin("Não foi possível carregar as perguntas.");
-        return { questions: [], total: 0, falhou: true };
+        return falhaVazia;
       } finally {
-        setLoading(false);
+        if (allQuestionsAbortControllerRef.current === controlador) {
+          setLoading(false);
+        }
       }
     },
     [isAdmin],
@@ -1061,6 +1146,33 @@ export function useQuestions() {
     [isAdmin],
   );
 
+  const removerPerguntaDaListaDoProduto = useCallback(
+    (productId: string | undefined, id: unknown) => {
+      const contexto = contextoDoProdutoRef.current;
+      if (
+        !productId ||
+        contexto?.productId !== productId ||
+        typeof id !== "string"
+      )
+        return;
+      alterarListaDoProduto(contexto, (anterior) => {
+        if (
+          !anterior.enviadasConfirmadas.has(id) &&
+          !anterior.lidas.some((q) => q.id === id)
+        )
+          return anterior;
+        const enviadasConfirmadas = new Map(anterior.enviadasConfirmadas);
+        enviadasConfirmadas.delete(id);
+        return {
+          ...anterior,
+          enviadasConfirmadas,
+          lidas: anterior.lidas.filter((q) => q.id !== id),
+        };
+      });
+    },
+    [alterarListaDoProduto],
+  );
+
   const subscribeToQuestions = useCallback(
     (
       onChange?: () => void,
@@ -1102,157 +1214,247 @@ export function useQuestions() {
       ) {
         return assinarEnquantoVisivel((reabertura) => {
           const nomeDoCanal = "questions_all_painel";
+          let encerrado = false;
+          let canalDoPainel: ReturnType<typeof supabase.channel> | null = null;
           const reler = () => {
+            if (encerrado) return;
             if (onChange) {
               onChange();
             } else {
               getAllQuestions();
             }
           };
-          const canalDoPainel = supabase
-            .channel(nomeDoCanal)
-            .on(
-              "postgres_changes",
-              { event: "*", schema: "public", table: "questions" },
-              reler,
-            )
-            .on(
-              "postgres_changes",
-              { event: "*", schema: "public", table: "answers" },
-              reler,
-            )
-            .subscribe(
-              aoMudarOStatusDoCanalDoPainel(nomeDoCanal, reler, reabertura),
-            );
+          const throttleReler = criarThrottleLeadingTrailing(reler);
+          abrirAposSaidaDoCanal(
+            nomeDoCanal,
+            () => !encerrado,
+            () => {
+              const novoCanal = supabase
+                .channel(nomeDoCanal)
+                .on(
+                  "postgres_changes",
+                  { event: "*", schema: "public", table: "questions" },
+                  () => throttleReler.disparar(),
+                )
+                .on(
+                  "postgres_changes",
+                  { event: "*", schema: "public", table: "answers" },
+                  () => throttleReler.disparar(),
+                );
+              novoCanal.subscribe(
+                aoMudarOStatusDoCanalDoPainel(nomeDoCanal, reler, reabertura),
+              );
+              canalDoPainel = novoCanal;
+            },
+          );
           return () => {
-            supabase.removeChannel(canalDoPainel).catch(() => {});
+            encerrado = true;
+            throttleReler.cancelar();
+            if (canalDoPainel) {
+              void registrarSaidaDoCanal(nomeDoCanal, canalDoPainel);
+              canalDoPainel = null;
+            }
           };
         });
       }
 
-      let channel: any = null;
+      let encerrado = false;
+      let channel: ReturnType<typeof supabase.channel> | null = null;
       let listener: any = null;
 
-      if (isLeader) {
-        console.log(
-          `[Realtime-Questions] Leader tab subscribing to: ${channelId}`,
-        );
-        channel = supabase
-          .channel(channelId)
-          .on(
-            "postgres_changes",
-            {
-              event: "*",
-              schema: "public",
-              table: "questions",
-              ...(productId ? { filter: `product_id=eq.${productId}` } : {}),
-            },
-            (payload) => {
-              console.log(
-                "[Realtime-Questions] Question change:",
-                payload.eventType,
-              );
-              bc?.postMessage({ type: "questions_change", productId, payload });
-              if (onChange) {
-                onChange();
-              } else if (productId) {
-                getQuestionsByProduct(productId);
-              } else {
-                getAllQuestions();
-              }
-            },
-          )
-          .on(
-            "postgres_changes",
-            {
-              event: "*",
-              schema: "public",
-              table: "answers",
-            },
-            (payload) => {
-              console.log(
-                "[Realtime-Questions] Answer change:",
-                payload.eventType,
-              );
-              // PAINEL-11: canal de answers SEM filtro de produto — resposta
-              // de QUALQUER produto chega aqui. O broadcast anterior etiquetava
-              // com o productId LOCAL (errado para outros produtos); agora vai
-              // sem productId (sinal genérico que todas as abas aceitam), com
-              // o question_id do evento para cada aba aplicar a guarda.
-              const questionIdDoEvento =
-                (payload as any).new?.question_id ??
-                (payload as any).old?.question_id ??
-                undefined;
-              bc?.postMessage({
-                type: "questions_change",
-                questionId: questionIdDoEvento,
-                payload,
-              });
-              // C4 (laudo 0109): página de produto só refaz a leitura quando
-              // a resposta é de pergunta DESTE produto.
-              if (
-                !respostaAcordaAPagina(
-                  questionIdDoEvento,
-                  questionIdsDoProdutoRef.current,
-                )
-              ) {
-                return;
-              }
-              if (onChange) {
-                onChange();
-              } else if (productId) {
-                getQuestionsByProduct(productId);
-              } else {
-                getAllQuestions();
-              }
-            },
-          );
+      const notificarMudanca = () => {
+        if (encerrado) return;
+        if (onChange) {
+          onChange();
+        } else if (productId) {
+          getQuestionsByProduct(productId);
+        } else {
+          getAllQuestions();
+        }
+      };
 
-        // Só o socket cai e volta (a rede segue): a resposta que entrou no
-        // intervalo não chega por evento. Voltando de uma queda, relê UMA vez
-        // e avisa as outras abas; a 1ª confirmação não relê (já foi lida).
-        let caiu = false;
-        channel.subscribe((status: any, err?: any) => {
-          if (status !== "SUBSCRIBED") caiu = true;
-          if (status === "SUBSCRIBED") {
-            console.log("[Realtime-Questions] Active: %s", channelId);
-            if (caiu) {
-              caiu = false;
-              bc?.postMessage({ type: "questions_change", productId });
-              if (onChange) {
-                onChange();
-              } else if (productId) {
-                getQuestionsByProduct(productId);
-              } else {
-                getAllQuestions();
-              }
-            }
-          } else if (status === "CHANNEL_ERROR") {
-            const errMessage =
-              err?.message || (typeof err === "string" ? err : "");
-            const isNormalClose =
-              errMessage.includes("1000") || errMessage.includes("normal");
-            const isAbnormalClose =
-              errMessage.includes("1006") || errMessage.includes("abnormal");
-            if (isNormalClose) {
-              console.log(
-                "[Realtime-Questions] Channel closed normally in %s (socket closed: 1000)",
-                channelId,
-              );
-            } else if (isAbnormalClose) {
-              console.warn(
-                "[Realtime-Questions] Channel closed abnormally in %s (socket closed: 1006). SDK will auto-reconnect.",
-                channelId,
-              );
-            } else {
-              console.error(
-                "[Realtime-Questions] Error in %s:",
-                channelId,
-                err?.message || err,
-              );
-            }
+      type MensagemBroadcastPerguntas = {
+        type: "questions_change";
+        productId?: string;
+        questionId?: string;
+        perguntaExcluidaId?: string;
+        payload?: unknown;
+      };
+
+      const throttleNotificar = criarThrottleLeadingTrailing(notificarMudanca);
+      const throttleBroadcast = criarThrottleLeadingTrailing<
+        [MensagemBroadcastPerguntas]
+      >(
+        (msg) => {
+          if (encerrado) return;
+          bc?.postMessage(msg);
+        },
+        undefined,
+        ([atual], [proximo]) => {
+          if (
+            atual.productId === proximo.productId &&
+            atual.questionId === proximo.questionId &&
+            !atual.perguntaExcluidaId &&
+            !proximo.perguntaExcluidaId
+          ) {
+            return [proximo];
           }
-        });
+          return [{ type: "questions_change", productId: undefined }];
+        },
+      );
+      const throttleSeguidora = criarThrottleLeadingTrailing(notificarMudanca);
+
+      if (isLeader) {
+        abrirAposSaidaDoCanal(
+          channelId,
+          () => !encerrado,
+          () => {
+            console.log(
+              `[Realtime-Questions] Leader tab subscribing to: ${channelId}`,
+            );
+            const novoCanal = supabase
+              .channel(channelId)
+              .on(
+                "postgres_changes",
+                {
+                  event: "*",
+                  schema: "public",
+                  table: "questions",
+                  ...(productId
+                    ? { filter: `product_id=eq.${productId}` }
+                    : {}),
+                },
+                (payload) => {
+                  if (encerrado) return;
+                  console.log(
+                    "[Realtime-Questions] Question change:",
+                    payload.eventType,
+                  );
+                  if (payload.eventType === "DELETE") {
+                    // No produto, o ouvinte sem filtro abaixo cuida da exclusão.
+                    if (productId) return;
+                    throttleBroadcast.disparar({
+                      type: "questions_change",
+                      perguntaExcluidaId: payload.old?.id,
+                    });
+                  } else {
+                    throttleBroadcast.disparar({
+                      type: "questions_change",
+                      productId,
+                      payload,
+                    });
+                  }
+                  throttleNotificar.disparar();
+                },
+              )
+              .on(
+                "postgres_changes",
+                {
+                  event: "*",
+                  schema: "public",
+                  table: "answers",
+                },
+                (payload) => {
+                  if (encerrado) return;
+                  console.log(
+                    "[Realtime-Questions] Answer change:",
+                    payload.eventType,
+                  );
+                  // PAINEL-11: canal de answers SEM filtro de produto — resposta
+                  // de QUALQUER produto chega aqui. O broadcast anterior etiquetava
+                  // com o productId LOCAL (errado para outros produtos); agora vai
+                  // sem productId (sinal genérico que todas as abas aceitam), com
+                  // o question_id do evento para cada aba aplicar a guarda.
+                  const questionIdDoEvento =
+                    (payload as any).new?.question_id ??
+                    (payload as any).old?.question_id ??
+                    undefined;
+                  throttleBroadcast.disparar({
+                    type: "questions_change",
+                    questionId: questionIdDoEvento,
+                    payload,
+                  });
+                  // C4 (laudo 0109): página de produto só refaz a leitura quando
+                  // a resposta é de pergunta DESTE produto.
+                  if (
+                    !respostaAcordaAPagina(
+                      questionIdDoEvento,
+                      questionIdsDoProdutoRef.current,
+                    )
+                  ) {
+                    return;
+                  }
+                  throttleNotificar.disparar();
+                },
+              );
+
+            if (productId) {
+              // Com replica identity default, o DELETE traz só a PK. O filtro por
+              // produto acima não identifica a linha: confira o id na lista local.
+              novoCanal.on(
+                "postgres_changes",
+                { event: "DELETE", schema: "public", table: "questions" },
+                (payload: { old?: { id?: string } }) => {
+                  if (encerrado) return;
+                  const perguntaExcluidaId = payload.old?.id;
+                  if (typeof perguntaExcluidaId !== "string") return;
+                  removerPerguntaDaListaDoProduto(
+                    productId,
+                    perguntaExcluidaId,
+                  );
+                  // Sem etiqueta de produto: a aba seguidora pode estar em outro.
+                  bc?.postMessage({
+                    type: "questions_change",
+                    perguntaExcluidaId,
+                  });
+                },
+              );
+            }
+
+            // Só o socket cai e volta (a rede segue): a resposta que entrou no
+            // intervalo não chega por evento. Voltando de uma queda, relê UMA vez
+            // e avisa as outras abas; a 1ª confirmação não relê (já foi lida).
+            let caiu = false;
+            novoCanal.subscribe((status: any, err?: any) => {
+              if (encerrado) return;
+              if (status !== "SUBSCRIBED") caiu = true;
+              if (status === "SUBSCRIBED") {
+                console.log("[Realtime-Questions] Active: %s", channelId);
+                if (caiu) {
+                  caiu = false;
+                  bc?.postMessage({ type: "questions_change", productId });
+                  notificarMudanca();
+                }
+              } else if (status === "CHANNEL_ERROR") {
+                const errMessage =
+                  err?.message || (typeof err === "string" ? err : "");
+                const isNormalClose =
+                  errMessage.includes("1000") || errMessage.includes("normal");
+                const isAbnormalClose =
+                  errMessage.includes("1006") ||
+                  errMessage.includes("abnormal");
+                if (isNormalClose) {
+                  console.log(
+                    "[Realtime-Questions] Channel closed normally in %s (socket closed: 1000)",
+                    channelId,
+                  );
+                } else if (isAbnormalClose) {
+                  console.warn(
+                    "[Realtime-Questions] Channel closed abnormally in %s (socket closed: 1006). SDK will auto-reconnect.",
+                    channelId,
+                  );
+                } else {
+                  console.error(
+                    "[Realtime-Questions] Error in %s:",
+                    channelId,
+                    err?.message || err,
+                  );
+                }
+              }
+            });
+            channel = novoCanal;
+          },
+        );
       } else {
         console.log(
           "[Realtime-Questions] Secondary tab listening via BroadcastChannel: %s",
@@ -1260,6 +1462,17 @@ export function useQuestions() {
         );
         if (bc) {
           listener = (event: MessageEvent) => {
+            if (
+              productId &&
+              event.data?.type === "questions_change" &&
+              typeof event.data.perguntaExcluidaId === "string"
+            ) {
+              removerPerguntaDaListaDoProduto(
+                productId,
+                event.data.perguntaExcluidaId,
+              );
+              return;
+            }
             if (
               (event.data?.type === "questions_change" &&
                 // PAINEL-11: answers chegam SEM productId (canal sem filtro) —
@@ -1283,13 +1496,7 @@ export function useQuestions() {
               console.log(
                 "[Realtime-Questions-Secondary] Received change signal from Leader tab",
               );
-              if (onChange) {
-                onChange();
-              } else if (productId) {
-                getQuestionsByProduct(productId);
-              } else {
-                getAllQuestions();
-              }
+              throttleSeguidora.disparar();
             }
           };
           bc.addEventListener("message", listener);
@@ -1297,9 +1504,14 @@ export function useQuestions() {
       }
 
       return () => {
+        encerrado = true;
+        throttleNotificar.cancelar();
+        throttleBroadcast.cancelar();
+        throttleSeguidora.cancelar();
         if (channel) {
           console.log(`[Realtime-Questions] Cleaning up channel: ${channelId}`);
-          supabase.removeChannel(channel).catch(() => {});
+          void registrarSaidaDoCanal(channelId, channel);
+          channel = null;
         }
         if (listener && bc) {
           console.log(
@@ -1309,13 +1521,22 @@ export function useQuestions() {
         }
       };
     },
-    [temSessao, isLeader, isAdmin, getQuestionsByProduct, getAllQuestions],
+    [
+      temSessao,
+      isLeader,
+      isAdmin,
+      getQuestionsByProduct,
+      getAllQuestions,
+      removerPerguntaDaListaDoProduto,
+    ],
   );
 
   useEffect(() => {
     return () => {
+      contextoDoProdutoRef.current = null;
       if (productQuestionsAbortControllerRef.current) {
         productQuestionsAbortControllerRef.current.abort();
+        productQuestionsAbortControllerRef.current = null;
       }
       if (allQuestionsAbortControllerRef.current) {
         allQuestionsAbortControllerRef.current.abort();
@@ -1361,10 +1582,35 @@ export function useQuestions() {
     };
   }, []);
 
+  const listaDaTela =
+    listaDoProduto?.contexto.conta === conta &&
+    (!produtoDaTela || listaDoProduto?.contexto.productId === produtoDaTela)
+      ? listaDoProduto
+      : null;
+  const lidas = listaDaTela?.lidas;
+  const enviadasConfirmadas = listaDaTela?.enviadasConfirmadas;
+  const perguntasVisiveis = useMemo(() => {
+    if (!lidas) return produtoDaTela ? [] : questions;
+    if (!enviadasConfirmadas?.size) return lidas;
+    const locais = Array.from(
+      enviadasConfirmadas.values(),
+      ({ pergunta }) => pergunta,
+    );
+    return locais.reverse().concat(lidas);
+  }, [lidas, enviadasConfirmadas, produtoDaTela, questions]);
+
   return {
-    questions,
-    loading,
-    error,
+    questions: perguntasVisiveis,
+    loading: listaDaTela
+      ? listaDaTela.carregando && perguntasVisiveis.length === 0
+      : produtoDaTela
+        ? true
+        : loading,
+    error:
+      listaDaTela?.listaLidaComSucesso === false
+        ? "Não conseguimos carregar as perguntas deste produto."
+        : null,
+    tentandoDeNovo: listaDaTela?.tentandoDeNovo ?? false,
     erroDaListagemAdmin,
     haMaisPerguntas,
     carregandoMaisPerguntas,

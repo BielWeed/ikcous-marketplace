@@ -178,16 +178,21 @@ async function modulosDoApp() {
 async function montarPagina() {
   const { LocalErrorBoundary, lazyWithPreload } = await modulosDoApp();
   const Aba = lazyWithPreload(() => navegador.importar("Favoritos-abc.js"));
-  await act(async () => {
-    raiz.render(
-      <LocalErrorBoundary>
-        <Suspense fallback={<div>carregando</div>}>
-          <Aba />
-        </Suspense>
-      </LocalErrorBoundary>,
-    );
-  });
-  await descarregar();
+  async function renderizar(telaAtiva: boolean) {
+    await act(async () => {
+      raiz.render(
+        <LocalErrorBoundary telaAtiva={telaAtiva}>
+          <Suspense fallback={<div>carregando</div>}>
+            <Aba />
+          </Suspense>
+        </LocalErrorBoundary>,
+      );
+    });
+    await descarregar();
+  }
+
+  await renderizar(true);
+  return renderizar;
 }
 
 /** O que o navegador faz depois do `location.reload()`: a pagina morre (os
@@ -267,6 +272,50 @@ describe("aba principal que falhou ao carregar - a cliente consegue se recuperar
     expect(botao?.className).toMatch(/\bborder\b/);
     expect(botao?.className).toContain("bg-background");
   });
+
+  it.each(["desmontou", "escondeu", "ficou"])(
+    "sonda do botão responde depois da espera (a tela %s): só recarrega se a tela ficou ativa",
+    async (destino) => {
+      definirOnLine(true);
+      instalarSondaDeRede(true);
+      const renderizar = await montarPagina();
+
+      const { promise, resolve } = Promise.withResolvers<Response>();
+      const buscar = vi.fn(() => promise);
+      vi.stubGlobal("fetch", buscar);
+      await tocarEmTentarDeNovo();
+      expect(buscar).toHaveBeenCalledTimes(1);
+      expect(reloadEspiao).not.toHaveBeenCalled();
+
+      if (destino === "desmontou") {
+        await act(async () => {
+          raiz.render(<div>Minha conta</div>);
+        });
+        expect(hospedeiro.textContent).toBe("Minha conta");
+      } else if (destino === "escondeu") {
+        await renderizar(false);
+        expect(hospedeiro.textContent).toContain(TELA_NAO_BAIXOU);
+      }
+
+      resolve(
+        new Response(JSON.stringify({ version: "1.0.0-x" }), {
+          headers: { "content-type": "application/json" },
+        }),
+      );
+      await descarregar();
+
+      const esperado = destino === "ficou" ? 1 : 0;
+      expect(reloadEspiao).toHaveBeenCalledTimes(esperado);
+      expect(recargasGastas()).toBe(esperado);
+
+      if (destino === "escondeu") {
+        instalarSondaDeRede(true);
+        await renderizar(true);
+        await tocarEmTentarDeNovo();
+        expect(reloadEspiao).toHaveBeenCalledTimes(1);
+      }
+    },
+  );
 
   it("rede boa: 'Tentar de novo' RECARREGA a pagina, sem gastar o orcamento de versao, e a aba carrega", async () => {
     definirOnLine(true);

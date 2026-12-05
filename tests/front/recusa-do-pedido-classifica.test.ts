@@ -263,7 +263,18 @@ describe("classificarRecusaDoPedido", () => {
   // achado que BLOQUEOU a primeira versao: sem eles, o painel dizia "confira se o
   // pedido apareceu" enquanto o toast, do lado, dizia "tente novamente" -- duas
   // instrucoes opostas para a MESMA falha, na MESMA tela.
-  it.each(["PGRST202", "PGRST301", "PGRST302", "PGRST303"])(
+  it.each(["PGRST301", "PGRST303", "SESSAO_DO_PEDIDO_AUSENTE"])(
+    "%s pede novo login e informa que nenhum pedido foi criado",
+    (code) => {
+      expect(classificarRecusaDoPedido({ code })).toEqual({
+        acao: "entrar_na_conta",
+        mensagem:
+          "Sua sessão venceu. Entre de novo e finalize; nenhum pedido foi criado.",
+      });
+    },
+  );
+
+  it.each(["PGRST202", "PGRST302"])(
     "%s prova que a chamada nem chegou ao banco -> tentar de novo, igual ao toast",
     (code) => {
       const r = classificarRecusaDoPedido({ code, message: "qualquer" });
@@ -444,6 +455,26 @@ describe("classificarRecusaDoPedido", () => {
     expect(r.mensagem).toBe(
       "Esta forma de pagamento não está disponível nesta loja. Escolha outra.",
     );
+  });
+
+  // O LIMITE DE PEDIDOS PELO APP SEM PAGAR (migration 20261704000000): a conta
+  // com 3 pedidos pelo app que terminaram sem pagamento nas últimas 24 h tem o
+  // próximo recusado. Nenhum pedido nasceu; a mensagem INTEIRA (com a hora de
+  // liberação) chega à cliente e a saída é pagar de outro jeito.
+  it("4º pedido pelo app sem pagar em 24 h -> trocar de forma de pagamento, com a frase inteira e a hora de liberação", () => {
+    const frase =
+      "Você já fez 3 pedidos pelo app nas últimas 24 horas que não chegaram a ser pagos, e cada um deixa as peças reservadas enquanto espera. Um novo pedido pelo app fica liberado em 03/12/2026 às 14:05. Se precisar antes, fale com a loja.";
+    const r = classificarRecusaDoPedido(p0001(frase));
+    expect(r.acao).toBe("trocar_pagamento");
+    expect(r.mensagem).toBe(frase);
+    expect(r.produto).toBeUndefined();
+  });
+
+  it("a frase do limite só casa pelo começo: outra frase parecida cai no caso genérico conferir_antes", () => {
+    const r = classificarRecusaDoPedido(
+      p0001("Você já fez pedidos demais. Tente depois."),
+    );
+    expect(r.acao).toBe("conferir_antes");
   });
 
   // A COMPRA QUE DÁ R$ 0,00 NÃO SE PAGA PELO APP (migration 20261236000000): a

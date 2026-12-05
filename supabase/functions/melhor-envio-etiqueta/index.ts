@@ -98,6 +98,18 @@ function readKey(newVar: string, legacyVar: string): string {
     return Deno.env.get(legacyVar) ?? ''
 }
 
+/** Orçamento global (ms) por invocação para chamadas externas ao Melhor Envio. */
+export const ORCAMENTO_GLOBAL_MS = 45_000
+const TEMPO_PADRAO_ME_MS = 20_000
+/** Reserva mínima preservada antes de etapas suaves (/print, /tracking, DACE)
+ *  para garantir tempo ao UPDATE final e registro de evento no banco. */
+const RESERVA_BANCO_FINAL_MS = 5_000
+const TEMPO_ETAPA_SUAVE_MS = 8_000
+const MAX_BODY_BYTES = 64 * 1024
+
+/** Status HTTP cuja resposta NUNCA pode carregar corpo na spec Fetch. */
+const STATUS_SEM_CORPO = new Set([101, 204, 205, 304])
+
 /**
  * MESMA costura do `calculate-shipping`: fetch com tempo de espera. A API do
  * Melhor Envio já pendurou de verdade; uma geração de etiqueta faz ATÉ SEIS
@@ -110,6 +122,9 @@ export async function buscarComTempo(
     init: RequestInit = {},
     tempoMs = 20000,
 ): Promise<Response> {
+    if (!(tempoMs > 0)) {
+        throw new DOMException('Tempo de espera do Melhor Envio esgotado.', 'AbortError')
+    }
     const controle = new AbortController()
     let despertar: ReturnType<typeof setTimeout>
     const prazo = new Promise<never>((_resolve, rejeitar) => {
@@ -120,7 +135,19 @@ export async function buscarComTempo(
     })
     try {
         return await Promise.race([prazo, (async () => {
-            const resposta = await buscar(url, { ...init, signal: controle.signal })
+            // `redirect: 'manual'` DEPOIS de `...init` impede redirecionamento
+            // automático levando `Authorization: Bearer <token>`.
+            const resposta = await buscar(url, { ...init, redirect: 'manual', signal: controle.signal })
+            // Status sem corpo (ex.: DELETE /cart/{id} -> 204) com stream vazio
+            // causaria TypeError em `new Response(arrayBuffer, { status: 204 })`.
+            if (STATUS_SEM_CORPO.has(resposta.status)) {
+                await resposta.body?.cancel().catch(() => {})
+                return new Response(null, {
+                    status: resposta.status,
+                    statusText: resposta.statusText,
+                    headers: resposta.headers,
+                })
+            }
             // O prazo cobre também o corpo; cabeçalhos recebidos não encerram a chamada.
             const corpo = await resposta.arrayBuffer()
             return new Response(resposta.body === null ? null : corpo, {
@@ -132,6 +159,21 @@ export async function buscarComTempo(
     } finally {
         clearTimeout(despertar)
     }
+}
+
+/**
+ * Código/tipo fechado de uma exceção para `order_shipping_events.error_message`
+ * (tabela exposta à cliente por RLS) e logs de servidor. Nunca inclui
+ * `err.message` nem `String(err)` — `SyntaxError` do V8 e erros de rede/driver
+ * podem ecoar CPF, e-mail, telefone, endereço ou URL interna.
+ */
+function tipoSeguroDoErro(erro: unknown): string {
+    if (erro instanceof DOMException && erro.name === 'AbortError') return 'tempo esgotado'
+    if (erro instanceof Error) {
+        const nome = sanitizarDadosPessoaisDoTexto(String(erro.name || '')).trim().slice(0, 80)
+        return nome || 'Error'
+    }
+    return 'erro inesperado'
 }
 
 /**
@@ -760,6 +802,18 @@ async function gravarEvento(
     }
 }
 
+// O ME documenta price em reais; converte a parte inteira e a decimal sem
+// arredondar um preço ilegível ou usar ponto flutuante na comparação.
+function reaisEmCentavos(valor: unknown): number | null {
+    if (typeof valor !== 'string' && typeof valor !== 'number') return null
+    const [inteira, fracao, ...resto] = String(valor).trim().split('.')
+    if (resto.length > 0 || !/^\d+$/.test(inteira) || (fracao !== undefined && !/^\d{1,2}$/.test(fracao))) {
+        return null
+    }
+    const centavos = Number(inteira + (fracao ?? '').padEnd(2, '0'))
+    return Number.isSafeInteger(centavos) ? centavos : null
+}
+
 /**
  * Remove a etiqueta NÃO PAGA do carrinho do Melhor Envio
  * (DELETE /api/v2/me/cart/{id}). Usada quando esta geração NÃO vai
@@ -771,23 +825,55 @@ async function gravarEvento(
  * retorno era `void` e a frase da reversa dizia "o envio saiu do carrinho"
  * mesmo quando o DELETE tinha falhado.
  */
+const REGEX_LABEL_ID_SEGURO = /^[a-zA-Z0-9_-]{1,128}$/
+
+/**
+ * Valida o id de etiqueta devolvido pelo Melhor Envio na ida: aceita UUIDs e
+ * identificadores alfanuméricos com `-`/`_` (até 128 chars), bloqueando
+ * traversal (`../`), barra, query string, fragmento e tipos não-string.
+ */
+export function ehLabelIdSeguro(valor: unknown): valor is string {
+    return typeof valor === 'string' && REGEX_LABEL_ID_SEGURO.test(valor)
+}
+
 async function removerDoCarrinho(
     buscar: typeof fetch,
     baseUrl: string,
     headersME: Record<string, string>,
     labelId: string,
+    tempoMs = 10_000,
 ): Promise<boolean> {
+    if (!ehLabelIdSeguro(labelId)) {
+        console.error('[melhor-envio-etiqueta] Recusando remoção do carrinho com id inválido')
+        return false
+    }
+    if (!(tempoMs > 0)) return false
     try {
-        const resposta = await buscarComTempo(buscar, `${baseUrl}/api/v2/me/cart/${labelId}`, {
-            method: 'DELETE',
-            headers: headersME,
-        })
+        const resposta = await buscarComTempo(
+            buscar,
+            `${baseUrl}/api/v2/me/cart/${encodeURIComponent(labelId)}`,
+            {
+                method: 'DELETE',
+                headers: headersME,
+            },
+            tempoMs,
+        )
         return resposta.ok
     } catch (err) {
-        console.error('[melhor-envio-etiqueta] Falha ao remover item do carrinho do ME (suave):', err)
+        console.error('[melhor-envio-etiqueta] Falha ao remover item do carrinho do ME (suave):', tipoSeguroDoErro(err))
         return false
     }
 }
+
+/**
+ * Frase que a etiqueta de IDA soma à resposta quando `removerDoCarrinho`
+ * devolveu `false`: o item NÃO pago pode ter ficado no carrinho do ME e a
+ * lojista pagaria por ele ao "comprar o carrinho" lá. Uma só fonte para os
+ * dois ramos que tiram o item (`finalizarComErro` e o perdedor da corrida,
+ * lote 773 — este descartava o booleano e o aviso sumia).
+ */
+const AVISO_CARRINHO_NAO_CONFIRMADO =
+    'Não foi possível confirmar a remoção da etiqueta do carrinho. Confira o carrinho e os pagamentos pendentes no Melhor Envio antes de tentar de novo.'
 
 // ============================================================================
 // LOGÍSTICA REVERSA — action `gerar_devolucao_reversa` (devolução nacional
@@ -1040,6 +1126,15 @@ type ContextoReversa = {
     headersME: Record<string, string>
     isSandbox: boolean
     devolucaoId: string
+    buscarNoOrcamento?: (url: string, init?: RequestInit, tempoPadraoMs?: number) => Promise<Response>
+    tempoParaEtapaSuave?: (tempoPadraoMs?: number) => number
+    restanteMs?: () => number
+}
+
+function buscarDaReversa(ctx: ContextoReversa, url: string, init?: RequestInit, tempoPadraoMs?: number): Promise<Response> {
+    return ctx.buscarNoOrcamento
+        ? ctx.buscarNoOrcamento(url, init, tempoPadraoMs)
+        : buscarComTempo(ctx.buscar, url, init, tempoPadraoMs)
 }
 
 const AVISO_SANDBOX_REVERSA = ' Atenção: no Sandbox do Melhor Envio a logística reversa não gera o código de postagem — só em produção.'
@@ -1199,7 +1294,7 @@ async function liberarVinculoReverso(ctx: ContextoReversa, valorAtual: string): 
 /** Código de postagem do envio reverso (falha suave: null). */
 async function lerCodigoDePostagem(ctx: ContextoReversa, meId: string): Promise<string | null> {
     try {
-        const resposta = await buscarComTempo(ctx.buscar, `${ctx.baseUrl}/api/v2/me/shipment/tracking`, {
+        const resposta = await buscarDaReversa(ctx, `${ctx.baseUrl}/api/v2/me/shipment/tracking`, {
             method: 'POST',
             headers: ctx.headersME,
             body: JSON.stringify({ orders: [meId] }),
@@ -1226,31 +1321,37 @@ function linkHttps(valor: unknown): string | null {
  */
 async function buscarLinkDaDeclaracao(ctx: ContextoReversa, meId: string): Promise<string | null> {
     const idNaUrl = encodeURIComponent(meId)
-    try {
-        const resposta = await buscarComTempo(ctx.buscar, `${ctx.baseUrl}/api/v2/me/imprimir/dace/pdf/${idNaUrl}`, {
-            method: 'GET',
-            headers: ctx.headersME,
-        })
-        if (resposta.ok) {
-            const dados = await resposta.json()
-            const link = linkHttps(dados?.pdf) ?? linkHttps(dados?.url)
-            if (link) return link
-        } else {
-            console.error('[melhor-envio-etiqueta] reversa DACE HTTP', resposta.status, motivoDoProvedor(await resposta.text()))
+    const tempoDace = ctx.tempoParaEtapaSuave ? ctx.tempoParaEtapaSuave() : TEMPO_ETAPA_SUAVE_MS
+    if (tempoDace > 0) {
+        try {
+            const resposta = await buscarComTempo(ctx.buscar, `${ctx.baseUrl}/api/v2/me/imprimir/dace/pdf/${idNaUrl}`, {
+                method: 'GET',
+                headers: ctx.headersME,
+            }, tempoDace)
+            if (resposta.ok) {
+                const dados = await resposta.json()
+                const link = linkHttps(dados?.pdf) ?? linkHttps(dados?.url)
+                if (link) return link
+            } else {
+                console.error('[melhor-envio-etiqueta] reversa DACE HTTP', resposta.status, motivoDoProvedor(await resposta.text()))
+            }
+        } catch (err) {
+            console.error('[melhor-envio-etiqueta] reversa: DACE falhou (suave):', sanitizarDadosPessoaisDoTexto(String(err)))
         }
-    } catch (err) {
-        console.error('[melhor-envio-etiqueta] reversa: DACE falhou (suave):', sanitizarDadosPessoaisDoTexto(String(err)))
     }
-    try {
-        const resposta = await buscarComTempo(ctx.buscar, `${ctx.baseUrl}/api/v2/me/shipment/print`, {
-            method: 'POST',
-            headers: ctx.headersME,
-            body: JSON.stringify({ orders: [meId], mode: 'public' }),
-        })
-        if (resposta.ok) return linkHttps((await resposta.json())?.url)
-        console.error('[melhor-envio-etiqueta] reversa print HTTP', resposta.status, motivoDoProvedor(await resposta.text()))
-    } catch (err) {
-        console.error('[melhor-envio-etiqueta] reversa: print falhou (suave):', sanitizarDadosPessoaisDoTexto(String(err)))
+    const tempoPrint = ctx.tempoParaEtapaSuave ? ctx.tempoParaEtapaSuave() : TEMPO_ETAPA_SUAVE_MS
+    if (tempoPrint > 0) {
+        try {
+            const resposta = await buscarComTempo(ctx.buscar, `${ctx.baseUrl}/api/v2/me/shipment/print`, {
+                method: 'POST',
+                headers: ctx.headersME,
+                body: JSON.stringify({ orders: [meId], mode: 'public' }),
+            }, tempoPrint)
+            if (resposta.ok) return linkHttps((await resposta.json())?.url)
+            console.error('[melhor-envio-etiqueta] reversa print HTTP', resposta.status, motivoDoProvedor(await resposta.text()))
+        } catch (err) {
+            console.error('[melhor-envio-etiqueta] reversa: print falhou (suave):', sanitizarDadosPessoaisDoTexto(String(err)))
+        }
     }
     return null
 }
@@ -1306,7 +1407,7 @@ async function gerarEnvioReversoVinculado(
     meId: string,
 ): Promise<{ desfecho: 'gerado' | 'recusado' | 'sem_resposta'; motivo: string }> {
     try {
-        const resposta = await buscarComTempo(ctx.buscar, `${ctx.baseUrl}/api/v2/me/shipment/generate`, {
+        const resposta = await buscarDaReversa(ctx, `${ctx.baseUrl}/api/v2/me/shipment/generate`, {
             method: 'POST',
             headers: ctx.headersME,
             body: JSON.stringify({ orders: [meId] }),
@@ -1760,7 +1861,13 @@ async function tratarVinculoNaoConfirmado(
     // antes, as três respostas abaixo afirmavam a remoção do carrinho como
     // fato consumado mesmo quando o DELETE tinha falhado (a A4 da rodada 1
     // só cobriu o outro caminho, deste mesmo defeito, em `gerarDevolucaoReversa`).
-    const removeuDoCarrinho = await removerDoCarrinho(ctx.buscar, ctx.baseUrl, ctx.headersME, meId)
+    const removeuDoCarrinho = await removerDoCarrinho(
+        ctx.buscar,
+        ctx.baseUrl,
+        ctx.headersME,
+        meId,
+        Math.min(10_000, ctx.restanteMs?.() ?? 10_000),
+    )
     await liberarVinculoReverso(ctx, reserva)
     if (releituraFalhou) await liberarVinculoReverso(ctx, meId)
 
@@ -1992,7 +2099,7 @@ async function gerarDevolucaoReversa(ctx: ContextoReversa): Promise<Response> {
     }
     let carrinho: Response
     try {
-        carrinho = await buscarComTempo(buscar, `${baseUrl}/api/v2/me/cart/reverse`, {
+        carrinho = await buscarDaReversa(ctx, `${baseUrl}/api/v2/me/cart/reverse`, {
             method: 'POST',
             headers: headersME,
             body: JSON.stringify(corpoReverso),
@@ -2056,7 +2163,7 @@ async function gerarDevolucaoReversa(ctx: ContextoReversa): Promise<Response> {
     let marcadorGravado = true
     try {
         // 9. Checkout — AQUI consome o saldo do lojista.
-        const checkoutResponse = await buscarComTempo(buscar, `${baseUrl}/api/v2/me/shipment/checkout`, {
+        const checkoutResponse = await buscarDaReversa(ctx, `${baseUrl}/api/v2/me/shipment/checkout`, {
             method: 'POST',
             headers: headersME,
             body: JSON.stringify({ orders: [meId] }),
@@ -2083,7 +2190,13 @@ async function gerarDevolucaoReversa(ctx: ContextoReversa): Promise<Response> {
             // aqui — só o ramo "recusado" (abaixo) capturava. Se
             // `liberarVinculoReverso` também falhar, `respostaFalhaAoSoltarVinculo`
             // precisa saber se o carrinho realmente esvaziou.
-            const removeuDoCarrinho = await removerDoCarrinho(buscar, baseUrl, headersME, meId)
+            const removeuDoCarrinho = await removerDoCarrinho(
+                buscar,
+                baseUrl,
+                headersME,
+                meId,
+                Math.min(10_000, ctx.restanteMs?.() ?? 10_000),
+            )
             if (!(await liberarVinculoReverso(ctx, meId))) {
                 await degradarParaReservaVencida(ctx, meId)
                 return respostaFalhaAoSoltarVinculo(meId, `status HTTP ${checkoutResponse.status}`, removeuDoCarrinho)
@@ -2108,7 +2221,13 @@ async function gerarDevolucaoReversa(ctx: ContextoReversa): Promise<Response> {
         if (checkout.tipo === 'recusado') {
             // Achado A4: a frase só afirma que o envio "saiu do carrinho" quando
             // o DELETE realmente respondeu ok — antes disso era dado como certo.
-            const removeuDoCarrinho = await removerDoCarrinho(buscar, baseUrl, headersME, meId)
+            const removeuDoCarrinho = await removerDoCarrinho(
+                buscar,
+                baseUrl,
+                headersME,
+                meId,
+                Math.min(10_000, ctx.restanteMs?.() ?? 10_000),
+            )
             if (!(await liberarVinculoReverso(ctx, meId))) {
                 await degradarParaReservaVencida(ctx, meId)
                 return respostaFalhaAoSoltarVinculo(meId, `status "${checkout.status}"`, removeuDoCarrinho)
@@ -2132,7 +2251,7 @@ async function gerarDevolucaoReversa(ctx: ContextoReversa): Promise<Response> {
         marcadorGravado = await gravarPagamentoConfirmadoReverso(ctx, String(devolucao.status), meId)
 
         // 10. Geração — obrigatória para o código existir.
-        const gerarResponse = await buscarComTempo(buscar, `${baseUrl}/api/v2/me/shipment/generate`, {
+        const gerarResponse = await buscarDaReversa(ctx, `${baseUrl}/api/v2/me/shipment/generate`, {
             method: 'POST',
             headers: headersME,
             body: JSON.stringify({ orders: [meId] }),
@@ -2176,6 +2295,62 @@ async function gerarDevolucaoReversa(ctx: ContextoReversa): Promise<Response> {
 }
 
 /**
+ * Leitura streaming limitada do corpo JSON (T22-03): recusa acima de `maxBytes`
+ * por `Content-Length` ou por bytes reais lidos do `ReadableStream`, cancelando
+ * o stream imediatamente sem carregar payloads gigantes na memória.
+ */
+async function lerCorpoJsonLimitado(
+    req: Request,
+    maxBytes: number,
+): Promise<{ ok: true; body: Record<string, any> } | { ok: false; motivo: 'payload_grande' | 'json_invalido' }> {
+    const contentLength = req.headers.get('content-length')
+    if (contentLength !== null) {
+        const declarado = Number(contentLength.trim())
+        if (Number.isFinite(declarado) && declarado > maxBytes) {
+            await req.body?.cancel().catch(() => {})
+            return { ok: false, motivo: 'payload_grande' }
+        }
+    }
+    if (!req.body) return { ok: false, motivo: 'json_invalido' }
+    const reader = req.body.getReader()
+    const chunks: Uint8Array[] = []
+    let total = 0
+    try {
+        while (true) {
+            const { done, value } = await reader.read()
+            if (done) break
+            if (!value || value.byteLength === 0) continue
+            total += value.byteLength
+            if (total > maxBytes) {
+                await reader.cancel().catch(() => {})
+                return { ok: false, motivo: 'payload_grande' }
+            }
+            chunks.push(value)
+        }
+    } catch {
+        return { ok: false, motivo: 'json_invalido' }
+    } finally {
+        reader.releaseLock()
+    }
+    if (total === 0) return { ok: false, motivo: 'json_invalido' }
+    const bytes = new Uint8Array(total)
+    let offset = 0
+    for (const chunk of chunks) {
+        bytes.set(chunk, offset)
+        offset += chunk.byteLength
+    }
+    try {
+        const parsed = JSON.parse(new TextDecoder().decode(bytes))
+        if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            return { ok: false, motivo: 'json_invalido' }
+        }
+        return { ok: true, body: parsed }
+    } catch {
+        return { ok: false, motivo: 'json_invalido' }
+    }
+}
+
+/**
  * Costura de teste (mesmo padrão de `criar-pagamento`/`calculate-shipping`):
  * o handler é exportado e o cliente do Supabase e o fetch podem ser
  * substituídos por dublês. Em produção nada muda.
@@ -2185,6 +2360,12 @@ export type EtiquetaDeps = {
     buscar?: typeof fetch
     /** Espera entre as tentativas de liberar a reivindicação (ms). Teste injeta um no-op. */
     esperar?: (ms: number) => Promise<void>
+    /** Orçamento global (ms) para chamadas ao Melhor Envio nesta invocação. Padrão: 45_000. */
+    orcamentoGlobalMs?: number
+    /** Reserva (ms) preservada para o UPDATE final antes de tentar etapas suaves (/print, /tracking). */
+    reservaBancoFinalMs?: number
+    /** Relógio monotônico em ms (para testes determinísticos). Padrão: performance.now. */
+    agoraMs?: () => number
 }
 
 export async function handler(req: Request, deps: EtiquetaDeps = {}): Promise<Response> {
@@ -2194,9 +2375,46 @@ export async function handler(req: Request, deps: EtiquetaDeps = {}): Promise<Re
 
     const buscar = deps.buscar ?? fetch
     const esperar = deps.esperar ?? ((ms: number) => new Promise<void>((resolver) => setTimeout(resolver, ms)))
+    const agoraMs = deps.agoraMs ?? (() => performance.now())
+    const orcamentoGlobalMs =
+        typeof deps.orcamentoGlobalMs === 'number' && Number.isFinite(deps.orcamentoGlobalMs) && deps.orcamentoGlobalMs > 0
+            ? deps.orcamentoGlobalMs
+            : ORCAMENTO_GLOBAL_MS
+    const reservaBancoFinalMs =
+        typeof deps.reservaBancoFinalMs === 'number' && Number.isFinite(deps.reservaBancoFinalMs) && deps.reservaBancoFinalMs >= 0
+            ? deps.reservaBancoFinalMs
+            : Math.min(RESERVA_BANCO_FINAL_MS, Math.floor(orcamentoGlobalMs / 4))
+    const prazoFinalMs = agoraMs() + orcamentoGlobalMs
+    const restanteMs = (): number => Math.max(0, Math.floor(prazoFinalMs - agoraMs()))
+    const buscarNoOrcamento = (
+        url: string,
+        init: RequestInit = {},
+        tempoPadraoMs = TEMPO_PADRAO_ME_MS,
+    ): Promise<Response> => {
+        const disponivel = Math.min(tempoPadraoMs, restanteMs())
+        if (disponivel <= 0) {
+            return Promise.reject(new DOMException('Tempo de espera do Melhor Envio esgotado.', 'AbortError'))
+        }
+        return buscarComTempo(buscar, url, init, disponivel)
+    }
+    const tempoParaEtapaSuave = (tempoPadraoMs = TEMPO_ETAPA_SUAVE_MS): number =>
+        Math.min(tempoPadraoMs, Math.max(0, restanteMs() - reservaBancoFinalMs))
 
     try {
-        const body = await req.json()
+        // Corpo acima de 64 KiB devolve 413 com CORS antes da porta de admin e sem
+        // rede; corpo vazio, JSON quebrado e JSON que não é objeto (`null` quebrava
+        // na desestruturação) continuam devolvendo 400 "Corpo inválido." (LOTE-708).
+        const leitura = await lerCorpoJsonLimitado(req, MAX_BODY_BYTES)
+        if (!leitura.ok) {
+            if (leitura.motivo === 'payload_grande') {
+                return respostaJson({ error: 'Corpo da requisição muito grande.' }, 413)
+            }
+            return new Response(
+                JSON.stringify({ error: 'Corpo inválido.' }),
+                { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+            )
+        }
+        const body = leitura.body
         // `serviceId` (índice-691): o serviço que o LOJISTA escolhe no card
         // quando o pedido não tem opção do Melhor Envio salva no checkout —
         // ver `erroDeServicoParaEtiqueta` / `normalizarServicoEscolhidoPeloLojista`.
@@ -2448,6 +2666,9 @@ export async function handler(req: Request, deps: EtiquetaDeps = {}): Promise<Re
                 headersME,
                 isSandbox,
                 devolucaoId: devolucaoIdDoCorpo,
+                buscarNoOrcamento,
+                tempoParaEtapaSuave,
+                restanteMs,
             })
         }
 
@@ -2474,7 +2695,7 @@ export async function handler(req: Request, deps: EtiquetaDeps = {}): Promise<Re
                 )
             }
 
-            const response = await buscarComTempo(buscar, `${baseUrl}/api/v2/me/shipment/tracking`, {
+            const response = await buscarNoOrcamento(`${baseUrl}/api/v2/me/shipment/tracking`, {
                 method: 'POST',
                 headers: headersME,
                 body: JSON.stringify({ orders: [labelId] }),
@@ -2501,7 +2722,22 @@ export async function handler(req: Request, deps: EtiquetaDeps = {}): Promise<Re
                 )
             }
 
-            const data = await response.json()
+            let data: any
+            try {
+                data = await response.json()
+            } catch (jsonErr) {
+                console.error('[melhor-envio-etiqueta] tracking JSON inválido:', tipoSeguroDoErro(jsonErr))
+                await gravarEvento(supabaseClient, {
+                    order_id: orderId,
+                    event_type: 'erro',
+                    error_message: 'tracking JSON inválido',
+                    payload: { etapa: 'tracking' },
+                })
+                return respostaJson(
+                    { error: 'O Melhor Envio devolveu uma resposta inválida ao consultar o rastreio. Tente novamente em instantes.' },
+                    502,
+                )
+            }
             const { tracking, status } = normalizarTracking(data, labelId)
             // 27/11/2026 (caça): etiqueta cancelada no Melhor Envio não traz
             // código que valha. Gravar o código dela por cima trazia de volta
@@ -2513,16 +2749,47 @@ export async function handler(req: Request, deps: EtiquetaDeps = {}): Promise<Re
                 ['canceled', 'cancelled'].includes(status.trim().toLowerCase())
             const trackingQueVale = etiquetaCancelada ? null : tracking
 
-            // Mantém a regra original: um código novo substitui o código do
-            // pedido, e ausência de código não apaga o que já estava salvo.
-            const atualizado = trackingQueVale !== null && trackingQueVale !== pedido.tracking_code
-            if (atualizado) {
-                const { error: rastreioError } = await supabaseClient
-                    .from('marketplace_orders')
-                    .update({ tracking_code: trackingQueVale })
-                    .eq('id', orderId)
-                if (rastreioError) {
-                    return respostaJson({ error: 'Não foi possível salvar o rastreio no pedido. Tente atualizar o rastreio novamente.' }, 500)
+            // O código do provedor só substitui o anterior se o rastreio e
+            // a etiqueta ainda forem os mesmos que lemos antes da consulta.
+            let atualizado = false
+            let preservado = false
+            let trackingSalvo = trackingQueVale
+            if (trackingQueVale !== null) {
+                const precisaGravar = trackingQueVale !== pedido.tracking_code
+                if (precisaGravar) {
+                    const atualizacao = supabaseClient
+                        .from('marketplace_orders')
+                        .update({ tracking_code: trackingQueVale })
+                        .eq('id', orderId)
+                        .eq('shipping_label_id', labelId)
+                    const { data: linhas, error: rastreioError } = await (pedido.tracking_code === null
+                        ? atualizacao.is('tracking_code', null)
+                        : atualizacao.eq('tracking_code', pedido.tracking_code))
+                        .select('id')
+                    if (rastreioError) {
+                        return respostaJson({ error: 'Não foi possível salvar o rastreio no pedido. Tente atualizar o rastreio novamente.' }, 500)
+                    }
+                    atualizado = linhas?.length === 1
+                }
+
+                // Mesmo sem precisar gravar, o código que coincidiu com a
+                // primeira leitura pode ter mudado enquanto o provedor respondia.
+                if (!atualizado) {
+                    const { data: pedidoAtual, error: releituraError } = await supabaseClient
+                        .from('marketplace_orders')
+                        .select('tracking_code, shipping_label_id')
+                        .eq('id', orderId)
+                        .maybeSingle()
+                    if (releituraError) {
+                        return respostaJson({ error: 'Não foi possível conferir o rastreio salvo no pedido. Tente novamente.' }, 500)
+                    }
+                    if (!pedidoAtual) {
+                        return respostaJson({ error: 'Pedido não encontrado.' }, 404)
+                    }
+                    trackingSalvo = pedidoAtual.tracking_code
+                    preservado = precisaGravar ||
+                        pedidoAtual.tracking_code !== pedido.tracking_code ||
+                        pedidoAtual.shipping_label_id !== labelId
                 }
             }
             // O evento guarda o que o provedor respondeu, cancelada ou não.
@@ -2535,8 +2802,9 @@ export async function handler(req: Request, deps: EtiquetaDeps = {}): Promise<Re
 
             return respostaJson({
                 success: true,
-                tracking_code: trackingQueVale,
+                tracking_code: trackingSalvo,
                 rastreio_atualizado: atualizado,
+                ...(preservado ? { rastreio_preservado: true } : {}),
                 status_etiqueta: status,
                 label_id: labelId,
             })
@@ -2824,7 +3092,7 @@ export async function handler(req: Request, deps: EtiquetaDeps = {}): Promise<Re
         )
 
         // 5. Remetente: a conta do lojista no Melhor Envio é a fonte.
-        const meResponse = await buscarComTempo(buscar, `${baseUrl}/api/v2/me`, {
+        const meResponse = await buscarNoOrcamento(`${baseUrl}/api/v2/me`, {
             method: 'GET',
             headers: headersME,
         })
@@ -2842,7 +3110,16 @@ export async function handler(req: Request, deps: EtiquetaDeps = {}): Promise<Re
                 { status: 502, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
             )
         }
-        const meData = await meResponse.json()
+        let meData: any
+        try {
+            meData = await meResponse.json()
+        } catch (jsonErr) {
+            console.error('[melhor-envio-etiqueta] /me JSON inválido:', tipoSeguroDoErro(jsonErr))
+            return respostaJson(
+                { error: 'O Melhor Envio devolveu uma resposta inválida ao ler os dados do remetente. Tente novamente em instantes.' },
+                502,
+            )
+        }
         const from = montarRemetente(meData)
         if (!from) {
             return new Response(
@@ -2869,7 +3146,7 @@ export async function handler(req: Request, deps: EtiquetaDeps = {}): Promise<Re
         }
 
         // 6. Carrinho do ME — cria a etiqueta (ainda SEM consumir saldo).
-        const cartResponse = await buscarComTempo(buscar, `${baseUrl}/api/v2/me/cart`, {
+        const cartResponse = await buscarNoOrcamento(`${baseUrl}/api/v2/me/cart`, {
             method: 'POST',
             headers: headersME,
             body: JSON.stringify({
@@ -2910,9 +3187,18 @@ export async function handler(req: Request, deps: EtiquetaDeps = {}): Promise<Re
                 { status: 502, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
             )
         }
-        const cartData = await cartResponse.json()
+        let cartData: any
+        try {
+            cartData = await cartResponse.json()
+        } catch (jsonErr) {
+            console.error('[melhor-envio-etiqueta] cart JSON inválido:', tipoSeguroDoErro(jsonErr))
+            return respostaJson(
+                { error: 'O Melhor Envio devolveu uma resposta inválida ao criar a etiqueta no carrinho. Tente novamente em instantes.' },
+                502,
+            )
+        }
         const labelId = cartData?.id
-        if (!labelId) {
+        if (!ehLabelIdSeguro(labelId)) {
             // 2ª rodada da revisão de risco, item D: sem `id`, o carrinho do
             // ME pode ecoar o CORPO INTEIRO que a function mandou — nome,
             // endereço e telefone do destinatário, não só o CPF. A versão
@@ -2930,6 +3216,36 @@ export async function handler(req: Request, deps: EtiquetaDeps = {}): Promise<Re
                 JSON.stringify({ error: 'O Melhor Envio não devolveu o id da etiqueta. Tente novamente.' }),
                 { status: 502, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
             )
+        }
+
+        // O POST do carrinho não consome saldo. Se precisar perguntar de novo,
+        // remove só o item desta tentativa, sem reivindicar nem gravar o custo
+        // no histórico de envio (que também é legível pela cliente).
+        const precoEtiqueta = reaisEmCentavos(cartData.price)
+        const fretePago = reaisEmCentavos(freteEfetivo) ?? 0
+        const aceitoAte = body.aceitoAte
+        const limite = typeof aceitoAte === 'number' && Number.isSafeInteger(aceitoAte) && aceitoAte >= 0
+            ? aceitoAte
+            : fretePago
+        if (precoEtiqueta === null || precoEtiqueta > limite) {
+            const removeu = await removerDoCarrinho(buscar, baseUrl, headersME, labelId, Math.min(10_000, restanteMs()))
+            const headers = { ...corsHeaders, 'Content-Type': 'application/json' }
+            if (!removeu) {
+                return new Response(JSON.stringify({
+                    error: 'Não pagamos a etiqueta, mas não deu para removê-la do carrinho. Confira o carrinho no Melhor Envio antes de tentar de novo.',
+                }), { status: 502, headers })
+            }
+            if (precoEtiqueta === null) {
+                return new Response(JSON.stringify({
+                    error: 'Não deu para conferir o preço da etiqueta. Tente de novo.',
+                }), { status: 502, headers })
+            }
+            return new Response(JSON.stringify({
+                error: 'O preço da etiqueta precisa de confirmação antes da compra.',
+                code: 'preco_acima_do_frete',
+                precoEtiqueta,
+                fretePago,
+            }), { status: 409, headers })
         }
 
         // 6.5 IDEMPOTÊNCIA DE DINHEIRO — a trava anti-duplo-pagamento (revisor,
@@ -2953,17 +3269,24 @@ export async function handler(req: Request, deps: EtiquetaDeps = {}): Promise<Re
             if (reivindicarError) {
                 console.error('[melhor-envio-etiqueta] Falha ao reivindicar o pedido:', reivindicarError)
             }
-            await removerDoCarrinho(buscar, baseUrl, headersME, labelId)
+            // Lote 773: o booleano do DELETE era descartado e a resposta era a
+            // mesma com o item preso no carrinho do ME — a lojista podia pagar
+            // por ele lá sem aviso. O DELETE termina ANTES de a frase ser
+            // montada; DELETE ok mantém resposta e evento como sempre foram.
+            const removeuDoCarrinho = await removerDoCarrinho(buscar, baseUrl, headersME, labelId, Math.min(10_000, restanteMs()))
             await gravarEvento(supabaseClient, {
                 order_id: orderId,
                 event_type: 'erro',
-                error_message: 'Geração concorrida: o pedido já tem etiqueta em andamento (item do carrinho removido).',
+                error_message: removeuDoCarrinho
+                    ? 'Geração concorrida: o pedido já tem etiqueta em andamento (item do carrinho removido).'
+                    : 'Geração concorrida: o pedido já tem etiqueta em andamento (remoção do item do carrinho NÃO confirmada).',
                 protocol: cartData?.protocol || null,
                 payload: { etapa: 'reivindicacao', label_id: labelId, sandbox: isSandbox },
             })
+            const mensagemDaCorrida = 'Já existe uma geração de etiqueta em andamento para este pedido. Aguarde ou recarregue para ver a etiqueta existente.'
             return new Response(
                 JSON.stringify({
-                    error: 'Já existe uma geração de etiqueta em andamento para este pedido. Aguarde ou recarregue para ver a etiqueta existente.',
+                    error: removeuDoCarrinho ? mensagemDaCorrida : `${mensagemDaCorrida} ${AVISO_CARRINHO_NAO_CONFIRMADO}`,
                     label_id: labelId,
                     resgate: true,
                 }),
@@ -2989,7 +3312,7 @@ export async function handler(req: Request, deps: EtiquetaDeps = {}): Promise<Re
                 // tentativas (espera de 150 ms e 400 ms), parando na primeira
                 // sem erro. Se as 3 falharem o vínculo FICA (nunca se libera
                 // um id potencialmente pago "por tempo") e o log diz.
-                await removerDoCarrinho(buscar, baseUrl, headersME, labelId)
+                const removeuDoCarrinho = await removerDoCarrinho(buscar, baseUrl, headersME, labelId, Math.min(10_000, restanteMs()))
                 const esperasEntreTentativas = [150, 400]
                 let erroLiberacao: unknown = null
                 for (let tentativa = 0; tentativa <= esperasEntreTentativas.length; tentativa++) {
@@ -3012,7 +3335,10 @@ export async function handler(req: Request, deps: EtiquetaDeps = {}): Promise<Re
                     protocol: cartData?.protocol || null,
                     payload: { etapa, label_id: labelId, service, sandbox: isSandbox },
                 })
-                return new Response(JSON.stringify({ error: mensagem }), {
+                const mensagemAoLojista = removeuDoCarrinho
+                    ? mensagem
+                    : `${mensagem} ${AVISO_CARRINHO_NAO_CONFIRMADO}`
+                return new Response(JSON.stringify({ error: mensagemAoLojista }), {
                     status: etapa === 'validacao_pedido' ? 409 : 502,
                     headers: { ...corsHeaders, 'Content-Type': 'application/json' },
                 })
@@ -3111,9 +3437,9 @@ export async function handler(req: Request, deps: EtiquetaDeps = {}): Promise<Re
                 : erroDePedidoParaEtiqueta(pedidoAtual) || erroDePagamentoParaEtiqueta(pedidoAtual.payment_status)
             if (erroAtual) return await finalizarComErro(erroAtual, 'validacao_pedido')
 
-            // 7. Checkout — AQUI consome o saldo. A confirmação explícita é na
-            //    tela; a function não re-confirma (a UI é a única porta).
-            const checkoutResponse = await buscarComTempo(buscar, `${baseUrl}/api/v2/me/shipment/checkout`, {
+            // 7. Checkout — AQUI consome o saldo. Só o dono da reivindicação
+            //    chega aqui, depois de conferir o preço do item no carrinho.
+            const checkoutResponse = await buscarNoOrcamento(`${baseUrl}/api/v2/me/shipment/checkout`, {
                 method: 'POST',
                 headers: headersME,
                 body: JSON.stringify({ orders: [labelId] }),
@@ -3122,9 +3448,10 @@ export async function handler(req: Request, deps: EtiquetaDeps = {}): Promise<Re
                 const detalhe = await checkoutResponse.text()
                 // Item 1 (3ª rodada): mesma troca do `/me HTTP` acima.
                 console.error('[melhor-envio-etiqueta] checkout HTTP', checkoutResponse.status, motivoDoProvedor(detalhe))
-                if (checkoutDeResultadoIncerto(checkoutResponse.status)) {
-                    // 5xx de gateway, 408, 409 ou 423: a compra PODE ter fechado
-                    // com a resposta perdida — indeterminado, NÃO "não pagou" (A′).
+                if (checkoutResponse.status < 400 || checkoutDeResultadoIncerto(checkoutResponse.status)) {
+                    // 3xx (redirect bloqueado), 5xx de gateway, 408, 409 ou 423:
+                    // a compra PODE ter fechado com a resposta perdida —
+                    // indeterminado, NÃO "não pagou" (alinhado à reversa).
                     return await finalizarIndeterminado(
                         `checkout respondeu HTTP ${checkoutResponse.status} — compra em estado indeterminado`,
                         false,
@@ -3146,7 +3473,7 @@ export async function handler(req: Request, deps: EtiquetaDeps = {}): Promise<Re
             pagoConfirmado = true
 
             // 8. Gera a etiqueta (obrigatório antes de imprimir).
-            const generateResponse = await buscarComTempo(buscar, `${baseUrl}/api/v2/me/shipment/generate`, {
+            const generateResponse = await buscarNoOrcamento(`${baseUrl}/api/v2/me/shipment/generate`, {
                 method: 'POST',
                 headers: headersME,
                 body: JSON.stringify({ orders: [labelId] }),
@@ -3174,39 +3501,50 @@ export async function handler(req: Request, deps: EtiquetaDeps = {}): Promise<Re
             }
 
             // 9. Link de impressão (fallo suave: sem link, a etiqueta existe e o
-            //    lojista reimprime pelo ME — não é motivo para falhar tudo).
+            //    lojista reimprime pelo ME — nunca consome a reserva do UPDATE final).
             let labelUrl: string | null = null
-            try {
-                const printResponse = await buscarComTempo(buscar, `${baseUrl}/api/v2/me/shipment/print`, {
-                    method: 'POST',
-                    headers: headersME,
-                    body: JSON.stringify({ orders: [labelId], mode: 'private' }),
-                })
-                if (printResponse.ok) {
-                    const printData = await printResponse.json()
-                    labelUrl = printData?.url || null
-                } else {
-                    // Item 1 (3ª rodada): mesma troca do `/me HTTP` acima.
-                    console.error('[melhor-envio-etiqueta] print HTTP', printResponse.status, motivoDoProvedor(await printResponse.text()))
+            const tempoPrint = tempoParaEtapaSuave()
+            if (tempoPrint > 0) {
+                try {
+                    const printResponse = await buscarComTempo(buscar, `${baseUrl}/api/v2/me/shipment/print`, {
+                        method: 'POST',
+                        headers: headersME,
+                        body: JSON.stringify({ orders: [labelId], mode: 'private' }),
+                    }, tempoPrint)
+                    if (printResponse.ok) {
+                        const printData = await printResponse.json()
+                        labelUrl = printData?.url || null
+                    } else {
+                        // Item 1 (3ª rodada): mesma troca do `/me HTTP` acima.
+                        console.error('[melhor-envio-etiqueta] print HTTP', printResponse.status, motivoDoProvedor(await printResponse.text()))
+                    }
+                } catch (printErr) {
+                    console.error('[melhor-envio-etiqueta] print falhou (suave):', tipoSeguroDoErro(printErr))
                 }
-            } catch (printErr) {
-                console.error('[melhor-envio-etiqueta] print falhou (suave):', printErr)
+            } else {
+                console.error('[melhor-envio-etiqueta] print pulado (suave): orçamento reservado para gravação final')
             }
 
-            // 10. Rastreio inicial (fallo suave igual: pode não ter nascido ainda).
+            // 10. Rastreio inicial (fallo suave igual: pode não ter nascido ainda
+            //     — nunca consome a reserva do UPDATE final).
             let trackingCode: string | null = null
-            try {
-                const trackingResponse = await buscarComTempo(buscar, `${baseUrl}/api/v2/me/shipment/tracking`, {
-                    method: 'POST',
-                    headers: headersME,
-                    body: JSON.stringify({ orders: [labelId] }),
-                })
-                if (trackingResponse.ok) {
-                    const trackingData = await trackingResponse.json()
-                    trackingCode = normalizarTracking(trackingData, labelId).tracking
+            const tempoTracking = tempoParaEtapaSuave()
+            if (tempoTracking > 0) {
+                try {
+                    const trackingResponse = await buscarComTempo(buscar, `${baseUrl}/api/v2/me/shipment/tracking`, {
+                        method: 'POST',
+                        headers: headersME,
+                        body: JSON.stringify({ orders: [labelId] }),
+                    }, tempoTracking)
+                    if (trackingResponse.ok) {
+                        const trackingData = await trackingResponse.json()
+                        trackingCode = normalizarTracking(trackingData, labelId).tracking
+                    }
+                } catch (trackingErr) {
+                    console.error('[melhor-envio-etiqueta] tracking falhou (suave):', tipoSeguroDoErro(trackingErr))
                 }
-            } catch (trackingErr) {
-                console.error('[melhor-envio-etiqueta] tracking falhou (suave):', trackingErr)
+            } else {
+                console.error('[melhor-envio-etiqueta] tracking pulado (suave): orçamento reservado para gravação final')
             }
 
             // 11. Completa o resultado no pedido e grava o histórico. O
@@ -3272,11 +3610,24 @@ export async function handler(req: Request, deps: EtiquetaDeps = {}): Promise<Re
                 },
             })
 
+            // A escrita acima preserva o código manual. Responda com o que
+            // ficou no pedido, não com o código bruto que veio do provedor.
+            const { data: pedidoEmitido, error: erroAoRelerRastreio } = await supabaseClient
+                .from('marketplace_orders')
+                .select('tracking_code')
+                .eq('id', orderId)
+                .maybeSingle()
+            if (erroAoRelerRastreio) {
+                // A etiqueta segue paga e vinculada; uma falha de leitura não
+                // deve transformar a compra em erro nem exibir código não confirmado.
+                console.error('[melhor-envio-etiqueta] Falha ao reler o rastreio salvo após a emissão:', erroAoRelerRastreio)
+            }
+
             return new Response(
                 JSON.stringify({
                     success: true,
                     already: false,
-                    tracking_code: trackingCode,
+                    tracking_code: erroAoRelerRastreio ? null : (pedidoEmitido?.tracking_code ?? null),
                     label_url: labelUrl,
                     label_id: labelId,
                     protocol: cartData?.protocol || null,
@@ -3285,15 +3636,18 @@ export async function handler(req: Request, deps: EtiquetaDeps = {}): Promise<Re
                 { headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
             )
         } catch (errFinalizacao) {
-            console.error('[melhor-envio-etiqueta] Falha indeterminada após a reivindicação:', errFinalizacao)
+            const detalheSeguro = tipoSeguroDoErro(errFinalizacao)
+            console.error('[melhor-envio-etiqueta] Falha indeterminada após a reivindicação:', detalheSeguro)
             // Mesmo caminho do 5xx do checkout (finalizarIndeterminado): NÃO
             // libera, NÃO mexe no carrinho, registra e manda conferir a conta
             // do ME. Se a compra já tinha FECHADO (`paid`), a mensagem é
-            // honesta sobre isso (pagoConfirmado).
-            return await finalizarIndeterminado(String(errFinalizacao), pagoConfirmado)
+            // honesta sobre isso (pagoConfirmado). `detalheSeguro` guarda só o
+            // tipo fechado do erro: `order_shipping_events` é exposta à cliente
+            // por RLS e não pode receber `String(err)` cru.
+            return await finalizarIndeterminado(detalheSeguro, pagoConfirmado)
         }
     } catch (err) {
-        console.error('[melhor-envio-etiqueta] Erro de topo:', err)
+        console.error('[melhor-envio-etiqueta] Erro de topo:', tipoSeguroDoErro(err))
         return new Response(
             JSON.stringify({ error: 'Não foi possível gerar a etiqueta agora. Tente novamente em instantes.' }),
             { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },

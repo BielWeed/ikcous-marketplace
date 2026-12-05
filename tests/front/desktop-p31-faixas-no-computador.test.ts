@@ -145,12 +145,27 @@ describe("P31 — faixas no fluxo e busca alinhada no computador", () => {
       // 27/11/2026: o Início ganha o aviso do pedido aguardando pagamento
       // ("mx-3 mb-2 mt-3 sm:mx-4", mais "lg:mx-0" só no PC); nenhuma classe
       // existente mudou.
-      "637ba4817b7652fde438eb5c39ce4cb2487b909e1cfb7934ade472ce661968c0",
+      // 29/11/2026 (#2171): entrou a reserva do banner do rodapé pendente;
+      // nenhuma classe existente mudou.
+      // 02/12/2026: entrou só o botão "Falar com a loja no WhatsApp" da vitrine
+      // sem produto ("mx-auto mt-6 h-auto min-h-12 max-w-xs whitespace-normal
+      // py-2 not-italic"); nenhuma classe existente mudou.
+      // 02/12/2026 (#2398): entrou a faixa de lista incompleta e a linha da
+      // ordem por preço; nenhuma classe existente mudou.
+      "7d4453362f1e8e45b7f432608d80f1aadd15003f467480d9026278c025f08faf",
     ],
     [
       "SearchView",
       busca,
-      "01e1f5d484ea7f385d52faf402087b19a749350f1f176f5109bf18a6de09f6ea",
+      // 02/12/2026 (#2413, contraste AA): "Limpar Tudo" trocou `text-red-500`
+      // por `text-red-700 dark:text-red-400`; nenhuma outra classe mudou (a
+      // mesma regra aplicada ao arquivo com a troca desfeita devolve 01e1f5d4…).
+      // 02/12/2026 (#2398): entrou a faixa de lista incompleta ("mb-6") e a
+      // linha da ordem por preço ("mb-4 text-xs text-zinc-500"); nenhuma classe
+      // existente mudou.
+      // Com as duas mudancas juntas (#2413 e #2398) a assinatura fica abaixo; sem as 2
+      // classes do #2398 ela volta a ser a do #2413 (09f6df3b…).
+      "026909e91db7629b37877742d79d308b223cacf4b15873959d974ee919cbfc3f",
     ],
   ])(
     "preserva a lista inteira de classes do celular de %s",

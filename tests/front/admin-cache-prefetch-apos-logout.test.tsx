@@ -40,8 +40,7 @@ describe("prefetch de admin após a limpeza da sessão", () => {
         .mockReturnValueOnce(b.promessa);
       h.from.mockReturnValue({
         select: () => ({
-          order: () =>
-            secao === "perguntas" ? { range: consulta } : consulta(),
+          order: consulta,
         }),
       });
       const prefetch =
@@ -63,9 +62,9 @@ describe("prefetch de admin após a limpeza da sessão", () => {
       const resposta =
         secao === "clientes"
           ? clientes
-          : secao === "avaliações"
-            ? { data: [{ id: "antigo" }] }
-            : [{ id: "antigo" }];
+          : secao === "cupons"
+            ? [{ id: "antigo" }]
+            : { data: [{ id: "antigo" }] };
 
       const antiga = prefetch();
       cache.limparCachesDeAdmin();
@@ -80,6 +79,51 @@ describe("prefetch de admin após a limpeza da sessão", () => {
       expect(ler()).not.toBeNull();
     },
   );
+
+  it("o painel aquece o cache com o nome completo vindo da RPC de perguntas", async () => {
+    h.rpc.mockImplementation(async (nome: string) => {
+      if (nome !== "get_admin_questions_paged") {
+        throw new Error(`RPC inesperada: ${nome}`);
+      }
+      return {
+        data: {
+          data: [
+            {
+              id: "pergunta-1",
+              user_id: "autora-1",
+              user: { full_name: "Ana Costa Fictícia" },
+              question: "Tem no tamanho M?",
+            },
+          ],
+          total_count: 1,
+        },
+        error: null,
+      };
+    });
+    h.from.mockImplementation(() => ({
+      select: () => ({
+        order: () => ({
+          range: async () => ({ data: null, error: { code: "42501" } }),
+        }),
+      }),
+    }));
+
+    await cache.prefetchQAData();
+
+    // Lote 756 (N5): a mesma primeira página do painel (10 perguntas), senão
+    // o cache aquecido não bate com a página que a tela Perguntas pede.
+    // LOTE-744: sem busca e sem filtro, como a tela abre (objeto exato).
+    expect(h.rpc).toHaveBeenCalledWith("get_admin_questions_paged", {
+      p_search: "",
+      p_filter: "all",
+      p_page: 0,
+      p_page_size: 10,
+    });
+    expect(cache.cachedQuestionsData?.[0]).toMatchObject({
+      id: "pergunta-1",
+      customerName: "Ana Costa Fictícia",
+    });
+  });
 
   it("a resposta dos clientes da conta anterior não substitui o snapshot da conta nova", async () => {
     const a = pendente();

@@ -36,13 +36,48 @@ describe("P12 — campanhas push no computador", () => {
     // a demora; só texto e lógica de resumo, as 208 classes ficam iguais.
     // O aviso do cupom citado reconhece o código com acento; só lógica, sem classe nova.
     // O aviso avulso no sino leva id do aparelho (queda não duplica); só lógica e texto.
+    // Falha parcial do aviso da campanha diz para quantos ficou registrado; só lógica e texto.
+    // LOTE-740, etapa 1: o nome completo do destinatário vem de profiles, não
+    // de public_profiles. A lógica de envio e as classes continuam iguais.
+    // LOTE-754: a chave liga/desliga vira a chave fina do painel (CHAVE_DO_PAINEL);
+    // só a classe da chave muda, a lógica de envio continua igual.
+    // Trem-256: hash recalculado sobre o arquivo juntado (#2279 + #2277); o mesmo
+    // método reproduz 59f8c54b… (base com o #2279) e cda9ef59… (#2277 sozinho).
+    // LOTE-778 (29/11/2026): `border-solid` no seletor do produto (o reset de
+    // src/index.css apagava o contorno); só essa classe muda, continuam 208. O
+    // mesmo método reproduz o hash anterior b27e9616… no arquivo da base.
+    // LOTE-800 (01/12/2026): o total de "Todos os clientes" passa a vir de
+    // get_segmented_push_count 'all' (a regra do envio); só lógica, continuam
+    // 208. O mesmo método reproduz o hash anterior 3431a5d4… no arquivo da base.
+    // LOTE-800 (revisão): o motivo do zero de "Todos" diz "nenhum aparelho de
+    // cliente cadastrado ainda"; só texto, continuam 208. O mesmo método
+    // reproduz o hash anterior bb1a1996… no arquivo da base.
+    // PR #2397 (02/12/2026): a tela avisa quando a loja está pausada ou em manutenção
+    // (useSituacaoDasVendas, só leitura, mais um <p> com ícone: +2 className, 208 -> 210).
+    // Nenhum handler nem a lógica de envio mudou; o botão não é travado. O mesmo método
+    // reproduz o hash anterior 71609273… no arquivo da base (parent do commit 53ee1ee7b).
+    // PR #2445 / Trem 6 (02/12/2026): trava síncrona de clique duplo no envio da campanha
+    // (useRef); só lógica de proteção contra duplo disparo, as 210 classes continuam iguais.
+    // O mesmo método reproduz o hash anterior 6395a9c3… na base 586a21f10.
+    // PR #2451 / Trem 8 (03/12/2026): guia de instalação no iOS fora do app
+    // (PASSOS_PARA_INSTALAR_NO_IOS quando naoEstaLigado && Apple && !standalone, +4 className:
+    // 210 -> 214). Nenhuma classe de computador, árvore ou lógica de envio mudou. O mesmo método
+    // reproduz o hash anterior 4c647306… na base d04c1b3c8.
+    // Territorio 7 / SPEC 2A (03/12/2026): protecoes contra corridas em fetchHistory,
+    // fetchSegmentCounts e loadProducts (refs de rodada + AbortController com timeout de 20s e
+    // descarte no unmount), throttle de 1500ms em remedirAoVoltar, e botao "Mudar para todos
+    // os clientes" desabilitado durante loading; as 214 classes ficam iguais. O mesmo metodo
+    // reproduz o hash anterior 5baf3c6a… na base 5b6a50786.
+    // Trem 16 / T33-A (03/12/2026): fatiamento do envio de push em lotes seguros (<= 200 tokens
+    // e <= 180 KB UTF-8) e validacao de UUID do destinatario; so logica de envio, as 214 classes
+    // permanecem identicas. O mesmo metodo reproduz o hash anterior 683008ce… na base cc3adfd9c.
     const semComputador = fonte
       .replace(/\s+\b(?:lg|xl|2xl):[^\s"'\x60]+/g, "")
       .replace(/\s+/g, " ")
       .trim();
-    expect(fonte.match(/\bclassName=/g)).toHaveLength(208);
+    expect(fonte.match(/\bclassName=/g)).toHaveLength(214);
     expect(createHash("sha256").update(semComputador).digest("hex")).toBe(
-      "32b9963d56ed75e0bb15760bc4c924c80fa1a4d6896470856a0c710f637c81cc",
+      "cd2e4081c69f7c7f898cfa5b1f84f41c0926fe21f04989ad4edbeb0e3f8c45e2",
     );
   });
 

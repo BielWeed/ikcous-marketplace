@@ -44,6 +44,8 @@ export const LOCALSTORAGE_PURGE_WHITELIST: readonly string[] = [
   // segundo pedido. Literal de proposito (este arquivo e so string in,
   // boolean out); o teste amarra o literal ao prefixo exportado pelo modulo.
   "ikcous-chave-do-pedido:",
+  // Recibo recém-concluído: evita que outra aba recrie a mesma compra.
+  "ikcous-pedido-concluido:",
   // Chave da devolucao do painel (src/lib/chave-da-devolucao.ts, validade de
   // 30 min): mesmo papel da chave da compra, do lado do ESTORNO. E ela que faz
   // o "Devolver" repetido depois de um "nao da para saber" devolver a MESMA

@@ -254,9 +254,26 @@ vi.mock("@/contexts/FavoritesContext", () => ({
   FavoritesProvider: ({ children }: { readonly children?: unknown }) =>
     children as never,
 }));
+const contaDoPix = { id: "conta-pix-pendente" };
+let clienteLogada: typeof contaDoPix | null = null;
+let navegadorTemTransicao = false;
+
+// Os dois modos montam o Início em ramos diferentes do App.
+vi.mock("@/hooks/useViewTransition", async (importOriginal) => {
+  const original =
+    await importOriginal<typeof import("@/hooks/useViewTransition")>();
+  return {
+    ...original,
+    useViewTransition: () => ({
+      ...original.useViewTransition(),
+      isSupported: navegadorTemTransicao,
+    }),
+  };
+});
+
 vi.mock("@/hooks/useAuth", () => ({
   useAuth: () => ({
-    user: null,
+    user: clienteLogada,
     isAdmin: false,
     adminStatus: "not-admin",
     loading: false,
@@ -371,7 +388,38 @@ vi.mock("@/lib/supabase", () => {
   );
   return {
     supabase: {
-      from: () => consulta,
+      from: (tabela: string) => {
+        if (!clienteLogada || tabela !== "marketplace_orders") return consulta;
+        let conta: string | undefined;
+        const pedidos = {
+          select: () => pedidos,
+          eq: (coluna: string, valor: string) => {
+            if (coluna === "user_id") conta = valor;
+            return pedidos;
+          },
+          order: () => pedidos,
+          limit: () => pedidos,
+          abortSignal: () =>
+            Promise.resolve({
+              data:
+                conta === contaDoPix.id
+                  ? [
+                      {
+                        id: "11111111-2222-3333-4444-55555500ab12",
+                        total: 50,
+                        status: "pending",
+                        payment_status: "aguardando",
+                        expires_at: new Date(Date.now() + 60_000).toISOString(),
+                        created_at: new Date().toISOString(),
+                      },
+                    ]
+                  : [],
+              error: null,
+            }),
+          in: () => consulta,
+        };
+        return pedidos;
+      },
       rpc: () => Promise.resolve({ data: false, error: null }),
       auth: { getSession: () => Promise.resolve({ data: { session: null } }) },
       channel: () => ({
@@ -420,6 +468,8 @@ let raiz: Root | null = null;
 let hospedeiro: HTMLDivElement | null = null;
 
 beforeEach(() => {
+  clienteLogada = null;
+  navegadorTemTransicao = false;
   lido.carrinho = [];
   vi.stubGlobal("localStorage", armazemFalso());
   vi.stubGlobal("sessionStorage", armazemFalso());
@@ -560,6 +610,24 @@ const folhaFechada = () =>
       document.body.querySelector('[data-testid="product-card-options-sheet"]'),
     ).toBeNull();
   });
+
+it.each([
+  { modo: "com transição", suporta: true },
+  { modo: "sem transição", suporta: false },
+])(
+  "App real ($modo): o Início avisa do Pix pendente da cliente logada",
+  async ({ suporta }) => {
+    navegadorTemTransicao = suporta;
+    clienteLogada = contaDoPix;
+    await abrir("/");
+    await aguardar(() => {
+      expect(hospedeiro?.textContent).toContain(
+        "Você tem um pedido aguardando pagamento",
+      );
+      expect(hospedeiro?.textContent).toContain("#00AB12");
+    });
+  },
+);
 
 describe("App real + carrinho real: o que os cards entregam chega ao carrinho", () => {
   it("BUSCA: pesquisa, 'Carrinho' do produto simples entra (id, quantidade 1, sem variação, preço)", async () => {

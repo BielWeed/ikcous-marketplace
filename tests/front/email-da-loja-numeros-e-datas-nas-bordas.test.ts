@@ -70,10 +70,10 @@ describe("textoDaContagem: segundos até 60, depois minutos (sempre para cima)",
   });
 });
 
-describe("dataCurta: DD/MM com dois dígitos, no fuso do aparelho", () => {
-  // Datas montadas no fuso local: o resultado não depende de onde o teste roda.
+describe("dataCurta: DD/MM com dois dígitos, no calendário da loja", () => {
+  // Meio-dia de Brasília: o resultado não depende de onde o teste roda.
   const local = (mes: number, dia: number) =>
-    new Date(2026, mes - 1, dia, 12, 0, 0).toISOString();
+    `2026-${String(mes).padStart(2, "0")}-${String(dia).padStart(2, "0")}T12:00:00-03:00`;
 
   it.each([
     [1, 5, "05/01"],
@@ -100,6 +100,7 @@ describe("textoDaSaudeDoEnvio: sem data conhecida não inventa o 'em ..'", () =>
     origem: "painel",
     cofrePronto: true,
     registroIlegivel: false,
+    tetoComprovantesAtingido: false,
     falha: { em, motivo: "senha_errada", origem: "painel" },
   });
 

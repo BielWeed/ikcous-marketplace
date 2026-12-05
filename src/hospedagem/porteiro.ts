@@ -25,6 +25,7 @@ import { readPublicStoreIdentity } from "../lib/publicStoreIdentity";
 import { assertPublicSupabaseKey } from "../lib/publicSupabaseKey";
 import type { PublicStoreIdentity } from "../lib/storeIdentity";
 import { identityRevision } from "../lib/storeIdentity";
+import { cabecalhosPostgrest } from "./cabecalhosPostgrest";
 import type { Cartaz } from "./cartaz";
 import {
   escolherBannerDoTopo,
@@ -37,6 +38,22 @@ import { ehPaginaContavel } from "./contador";
 import { montarDataBlock } from "./ficha";
 import { buscarIdsDosProdutos, robotsTxt, sitemapXml } from "./mapaDoSite";
 import { deployDoHtml, idDoDeploy } from "./marcaDoDeploy";
+// Lote Q, Q8b: o nível que este código exige. Espelho em TS de
+// `nivel-exigido.json` (de propósito NÃO um import de JSON: a borda nunca
+// importou JSON, o Deno dos testes recusa JSON sem atributo, e quebrar o
+// porteiro quebra TODAS as lojas só em produção). Um teste exige igualdade.
+import { NIVEL_EXIGIDO } from "./nivel-exigido";
+// Reserva da caderneta (T3/T4 do plano da reserva): a cópia da caderneta
+// guardada fora dela. Ordem das checagens em `resolverFichaViaRede`: (1) a
+// caderneta, e na falha/`miss` a reserva dá a conexão da loja; (2) a loja
+// resolvida (identidade + domínio, `decidirConcordancia`) no banco dela; (3)
+// SÓ ENTÃO a válvula de nível, que vale para a conexão venha de onde vier.
+import { entradaDaReserva } from "./reservaDaCaderneta";
+import {
+  decidirValvula,
+  respostaEmAtualizacao,
+  valvulaLigadaPara,
+} from "./valvula-de-nivel";
 
 // ─── Matcher: só DOCUMENTOS invocam o porteiro ─────────────────────────────
 //
@@ -183,12 +200,21 @@ export interface AmbientePorteiro {
    * porteiro só guarda em memória o `/index.html` marcado com ele (ver
    * `src/hospedagem/marcaDoDeploy.ts`). Ausente = nunca guarda. */
   readonly VERCEL_DEPLOYMENT_ID?: string;
+  /** Lote Q, Q8b: a VÁLVULA DE NÍVEL. Lista de `project_ref` (separados por
+   * vírgula e/ou espaço) das lojas em que o porteiro confere se o banco já
+   * recebeu o nível que o código exige (`nivel-exigido.json`). Ausente, vazia
+   * ou sem o ref da loja = a loja é atendida EXATAMENTE como antes (nenhuma
+   * chamada a mais). Não existe valor "todas": ligar para todas é decisão à
+   * parte (`valvulaLigadaPara`, `valvula-de-nivel.ts`). */
+  readonly IKCOUS_VALVULA_DE_NIVEL?: string;
 }
 
 export interface ConexaoResolvida {
   readonly supabaseUrl: string;
   readonly publishableKey: string;
-  readonly origem: "caderneta" | "projeto";
+  /** `reserva` = veio da reserva da caderneta (T3/T4 do plano da reserva),
+   * nunca sem a conferência de domínio no banco da própria loja. */
+  readonly origem: "caderneta" | "projeto" | "reserva";
 }
 
 /**
@@ -210,8 +236,16 @@ export interface ConexaoResolvida {
  * inteira em 60 s. `atenderPorteiro` escreve este valor em `x-ikcous-caderneta` em
  * toda resposta que produz — inclusive quando a resposta final é a ficha
  * antiga servida por stale-if-error.
+ *
+ * `reserva` (plano `PLANO-RESERVA-DA-CADERNETA-26-11.md`, T3/T4): a caderneta
+ * falhou (ou disse `miss` para um host que a reserva conhece), não havia ficha
+ * de até 1 h, e a conexão veio da RESERVA (`lerReserva`) — sempre conferida
+ * no banco da própria loja como qualquer outra. Vale também para a decisão
+ * tomada depois dela (`discorda`, `encaminha`, banco da loja fora do ar):
+ * diz que a conexão daquela tentativa veio da reserva. Reserva que não dá
+ * conexão deixa o estado da caderneta como estava (`erro` ou `miss`).
  */
-export type EstadoCaderneta = "hit" | "miss" | "erro" | "ausente";
+export type EstadoCaderneta = "hit" | "miss" | "erro" | "ausente" | "reserva";
 
 /** L8 (estado de vida da loja): os dois estados em que a caderneta CONHECE a
  * loja mas ela não abre — `adormecida` (parou de pagar; volta quando acordar)
@@ -260,10 +294,12 @@ export type ResultadoCaderneta =
 /**
  * Injeta a chamada real à RPC `resolver_loja` (T5) — nunca fetch direto
  * dentro deste arquivo, para o teste de unidade não precisar de rede.
- * Convenção de chamada (rodada B, decisão da hub): `apikey`/`Authorization`
- * levam a chave PÚBLICA do projeto da PRINCIPAL (`frotaApikey` — é o que o
- * PostgREST exige para sequer alcançar a RPC); o segredo (`frotaChave`)
- * viaja SÓ no corpo JSON, por `POST` — nunca em cabeçalho nem em URL.
+ * Convenção de chamada (rodada B, decisão da hub): `apikey` (e
+ * `Authorization: Bearer` só quando for `anon-jwt` legado, via
+ * `cabecalhosPostgrest`) leva a chave PÚBLICA do projeto da PRINCIPAL
+ * (`frotaApikey` — é o que o PostgREST exige para sequer alcançar a RPC); o
+ * segredo (`frotaChave`) viaja SÓ no corpo JSON, por `POST` — nunca em
+ * cabeçalho nem em URL.
  */
 export type ResolverLojaNaCaderneta = (
   host: string,
@@ -353,16 +389,24 @@ export async function resolverConexao(
       VITE_SUPABASE_PUBLISHABLE_KEY: ambiente.VITE_SUPABASE_PUBLISHABLE_KEY,
       VITE_SUPABASE_ANON_KEY: ambiente.VITE_SUPABASE_ANON_KEY,
     });
+    const urlNormalizada = supabaseUrl.replace(/\/+$/, "");
     if (
-      supabaseUrl === "" ||
+      urlNormalizada === "" ||
       chave.valor === "" ||
       !chaveEhPublica(chave.valor)
     )
       return null;
-    return { supabaseUrl, publishableKey: chave.valor, origem: "projeto" };
+    return {
+      supabaseUrl: urlNormalizada,
+      publishableKey: chave.valor,
+      origem: "projeto",
+    };
   };
 
-  const frotaUrl = cleanEnvVar(ambiente.IKCOUS_FROTA_URL ?? "");
+  const frotaUrl = cleanEnvVar(ambiente.IKCOUS_FROTA_URL ?? "").replace(
+    /\/+$/,
+    "",
+  );
   const frotaApikey = cleanEnvVar(ambiente.IKCOUS_FROTA_APIKEY ?? "");
   const frotaChave = cleanEnvVar(ambiente.IKCOUS_FROTA_CHAVE ?? "");
   if (
@@ -400,7 +444,14 @@ export async function resolverConexao(
   if (resultado.tipo === "erro") throw new FalhaRpcCaderneta(resultado.versao);
   if (!chaveEhPublica(resultado.conexao.publishableKey))
     return { conexao: null, caderneta: "erro", ...versao };
-  return { conexao: resultado.conexao, caderneta: "hit", ...versao };
+  return {
+    conexao: {
+      ...resultado.conexao,
+      supabaseUrl: resultado.conexao.supabaseUrl.replace(/\/+$/, ""),
+    },
+    caderneta: "hit",
+    ...versao,
+  };
 }
 
 function chaveEhPublica(chave: string): boolean {
@@ -565,11 +616,17 @@ export function injetarFichaNoHtml(html: string, ficha: FichaDaLoja): string {
 
 // ─── respostaManutencao ─────────────────────────────────────────────────────
 
-/** Todo valor que o porteiro escreve em `x-ikcous-porteiro` numa RECUSA. Os
- * dois de L8 (`adormecida`, `encerrada`) têm página própria
- * (`respostaForaDoAr`), nunca a de manutenção — por isso `respostaManutencao`
- * só aceita os outros quatro. O service worker lê este cabeçalho
- * (`src/sw/sw.ts`, `ehRecusaDoPorteiro`) e o teste dele cobre TODOS. */
+/** Os valores que o porteiro escreve em `x-ikcous-porteiro` numa RECUSA de
+ * manutenção ou de loja fora do ar. Os dois de L8 (`adormecida`, `encerrada`)
+ * têm página própria (`respostaForaDoAr`), nunca a de manutenção — por isso
+ * `respostaManutencao` só aceita os outros quatro. O service worker lê este
+ * cabeçalho (`src/sw/sw.ts`, `ehRecusaDoPorteiro`) e o teste dele cobre TODOS
+ * ESTES. FICA DE FORA, de propósito: `em-atualizacao` (lote Q, válvula de
+ * nível), que tem página própria (`respostaEmAtualizacao`) e NÃO é recusa
+ * duradoura: o service worker o trata como motivo desconhecido e preserva a
+ * página guardada (decisão do sócio, 02/12/2026: não mexer no SW). Quem fixa
+ * isso são os testes de caracterização do SW com `em-atualizacao` (lote Q,
+ * tarefa Q9), não este tipo. */
 export type MotivoManutencao =
   | "sem-loja"
   | "discorda"
@@ -704,6 +761,22 @@ export function marcarVersaoDaCaderneta(
   });
 }
 
+/** T4 da reserva: o "não achei" (`sem-loja` com `miss`) diz se havia reserva
+ * para tentar — `ligada` com leitor injetado, `desligada` sem. É o sinal que o
+ * portão da publicação confere no candidato (a reserva configurada). */
+function marcarReservaNoNaoAchei(
+  resposta: Response,
+  reservaLigada: boolean,
+): Response {
+  const cabecalhos = new Headers(resposta.headers);
+  cabecalhos.set("x-ikcous-reserva", reservaLigada ? "ligada" : "desligada");
+  return new Response(resposta.body, {
+    status: resposta.status,
+    statusText: resposta.statusText,
+    headers: cabecalhos,
+  });
+}
+
 // ─── respostaEncaminhamento ─────────────────────────────────────────────────
 
 /**
@@ -772,7 +845,7 @@ const LER_CONFIGURACAO_PUBLICA_MAX_BYTES = 256 * 1024;
  * materializando o corpo inteiro antes de checar) se o teto for excedido —
  * mesma defesa de `readBytes` em `publicStoreIdentity.ts`, sem o parâmetro
  * `exactBytes` (aqui não há tamanho esperado a priori). */
-async function lerCorpoComTeto(
+export async function lerCorpoComTeto(
   response: Response,
   signal: AbortSignal,
   maxBytes: number,
@@ -871,10 +944,7 @@ async function lerConfiguracaoPublicaComSinal(
 ): Promise<ConfiguracaoPublicaResolvida> {
   const url = `${conexao.supabaseUrl}/rest/v1/v_store_config?select=${SELECT_CONFIGURACAO_PUBLICA}&id=eq.1&limit=2`;
   const resposta = await fetchImpl(url, {
-    headers: {
-      apikey: conexao.publishableKey,
-      Authorization: `Bearer ${conexao.publishableKey}`,
-    },
+    headers: cabecalhosPostgrest(conexao.publishableKey),
     signal,
     redirect: "error",
     credentials: "omit",
@@ -968,6 +1038,133 @@ async function lerConfiguracaoPublica(
   }
 }
 
+// ─── válvula de nível (lote Q, Q8b) ─────────────────────────────────────────
+//
+// SUPOSIÇÕES DE ESTADO, ditas em voz alta:
+//   - DESLIGADA POR PADRÃO: `valvulaLigadaPara` só liga com o ref da loja na
+//     lista `IKCOUS_VALVULA_DE_NIVEL`. Desligada, NENHUMA linha desta seção
+//     executa (nem leitura, nem mapa): o porteiro faz as mesmas chamadas de
+//     antes e devolve os mesmos bytes.
+//   - A LEITURA É SEPARADA DA FICHA e NUNCA LANÇA: qualquer falha (prazo de
+//     1,5 s, rede, HTTP não-2xx, RPC ausente em loja ainda sem a migration,
+//     JSON torto, valor fora do formato) vira `null` = "não sei" = a loja
+//     serve como hoje. Só leitura LIMPA com banco < exigido fecha a loja.
+//     (Mesma ideia do cartaz, abaixo: o acréscimo nunca derruba a loja.)
+//   - Ela só começa depois que a caderneta devolveu uma CONEXÃO: loja
+//     adormecida/encerrada sai antes (não há banco para perguntar).
+//   - O resultado vale por host durante `CACHE_EM_ATUALIZACAO_MS`; a ficha
+//     velha do host sai do cache junto (senão uma falha depois serviria,
+//     por stale-if-error, código novo contra banco velho).
+
+/** Prazo da leitura do nível (e do contato da página "em atualização"). */
+const VALVULA_PRAZO_MS = 1_500;
+/** O nível é UM número de 14 dígitos: 1 KiB sobra, e passar disso é lixo. */
+const VALVULA_MAX_BYTES = 1024;
+const RE_NIVEL_EM_TEXTO = /^\d{14}$/;
+
+/** O `project_ref` do endereço do banco (`https://<ref>.supabase.co`), ou
+ * `null` para qualquer outro formato (local, domínio próprio, lixo). */
+function refDoBanco(supabaseUrl: string): string | null {
+  try {
+    return (
+      /^([^.]+)\.supabase\.co$/.exec(new URL(supabaseUrl).hostname)?.[1] ?? null
+    );
+  } catch {
+    return null;
+  }
+}
+
+/** Roda `leitura` com prazo e SEM nunca lançar: falha, prazo estourado ou
+ * dúvida viram `null`. `Promise.race` contra o temporizador (como
+ * `lerConfiguracaoPublica`): um `fetch` que ignora o sinal não pendura isto. */
+async function lerSemFalhar<T>(
+  leitura: (sinal: AbortSignal) => Promise<T | null>,
+): Promise<T | null> {
+  const controller = new AbortController();
+  let temporizador: ReturnType<typeof setTimeout> | undefined;
+  const prazoEsgotado = new Promise<null>((resolver) => {
+    temporizador = setTimeout(() => {
+      controller.abort();
+      resolver(null);
+    }, VALVULA_PRAZO_MS);
+  });
+  try {
+    return await Promise.race([
+      leitura(controller.signal).catch(() => null),
+      prazoEsgotado,
+    ]);
+  } finally {
+    clearTimeout(temporizador);
+  }
+}
+
+/** `public.nivel_do_banco()`: RPC SEM argumentos, chave PÚBLICA (a mesma da
+ * ficha), que devolve o maior número de migration do banco como escalar
+ * (`bigint` → número JSON). Devolve só inteiro seguro de número ou de TEXTO de
+ * exatamente 14 dígitos; o resto (nulo, texto solto, fração, lista...) é
+ * `null`. `decidirValvula` ainda confere os 14 dígitos. */
+async function lerNivelDoBanco(
+  conexao: ConexaoResolvida,
+  fetchImpl: typeof fetch,
+): Promise<number | null> {
+  return lerSemFalhar(async (sinal) => {
+    const resposta = await fetchImpl(
+      `${conexao.supabaseUrl}/rest/v1/rpc/nivel_do_banco`,
+      {
+        method: "POST",
+        headers: cabecalhosPostgrest(conexao.publishableKey, {
+          "content-type": "application/json",
+        }),
+        body: "{}",
+        signal: sinal,
+        redirect: "error",
+        credentials: "omit",
+      },
+    );
+    if (!resposta.ok) return null;
+    const valor: unknown = JSON.parse(
+      await lerCorpoComTeto(resposta, sinal, VALVULA_MAX_BYTES),
+    );
+    if (typeof valor === "number")
+      return Number.isSafeInteger(valor) ? valor : null;
+    return typeof valor === "string" && RE_NIVEL_EM_TEXTO.test(valor)
+      ? Number(valor)
+      : null;
+  });
+}
+
+/** O `whatsapp_number` que `v_store_config` já expõe, para a página "em
+ * atualização" dizer com quem falar. Só é lido quando a loja ACABOU de ser
+ * fechada (a loja em dia nunca paga esta leitura). Falha = sem contato. */
+async function lerContatoDaLoja(
+  conexao: ConexaoResolvida,
+  fetchImpl: typeof fetch,
+): Promise<string | null> {
+  return lerSemFalhar(async (sinal) => {
+    const resposta = await fetchImpl(
+      `${conexao.supabaseUrl}/rest/v1/v_store_config?select=whatsapp_number&id=eq.1&limit=2`,
+      {
+        headers: cabecalhosPostgrest(conexao.publishableKey),
+        signal: sinal,
+        redirect: "error",
+        credentials: "omit",
+      },
+    );
+    if (!resposta.ok) return null;
+    const linhas: unknown = JSON.parse(
+      await lerCorpoComTeto(
+        resposta,
+        sinal,
+        LER_CONFIGURACAO_PUBLICA_MAX_BYTES,
+      ),
+    );
+    if (!Array.isArray(linhas) || linhas.length !== 1) return null;
+    const contato = (linhas[0] as { whatsapp_number?: unknown } | null)
+      ?.whatsapp_number;
+    return typeof contato === "string" ? contato : null;
+  });
+}
+
 // ─── atenderPorteiro — o orquestrador (I/O; as peças acima são puras) ──────
 
 export interface EntradaCachePorteiro {
@@ -1006,8 +1203,11 @@ export interface RecuoAposFalha {
  *     (`RECUO_APOS_FALHA_MS`). O "não achei" (`miss`) com ficha de até 1 h
  *     segue o MESMO caminho (26/11/2026): zero linhas para a frota inteira
  *     não pode fechar todas as lojas; sem ficha que valha, ele fecha;
- *   - falha sem ficha que valha: 503 `banco-indisponivel`, e 10 s de recuo
- *     sem perguntar (`RECUO_SEM_FICHA_MS`), no mapa do host sem ficha;
+ *   - falha (ou `miss`) sem ficha que valha, com a reserva conhecendo o host
+ *     (`lerReserva`): a loja abre pela conexão da reserva, conferida no banco
+ *     dela, e a ficha nasce com `caderneta: "reserva"`;
+ *   - falha sem ficha que valha nem reserva: 503 `banco-indisponivel`, e 10 s
+ *     de recuo sem perguntar (`RECUO_SEM_FICHA_MS`), no mapa do host sem ficha;
  *   - cada recuo aberto escreve UMA linha `[porteiro]` no log (host, etapa,
  *     nome da causa, estado da caderneta, duração; nunca chave nem URL). */
 export const CACHE_FRESCO_MS = 60_000;
@@ -1022,6 +1222,19 @@ export interface EntradaCacheForaDoAr {
   readonly quando: number;
 }
 export const CACHE_FORA_DO_AR_MS = 60_000;
+
+/** Lote Q, Q8b: a DECISÃO "banco atrás do nível exigido", guardada por host
+ * por 60 s (uma leitura do nível por endereço a cada 60 s por instância), sem
+ * stale-if-error: passado o prazo, pergunta-se de novo. `contato` é o que a
+ * página mostra (texto cru da lojista, escapado só na resposta). Só a loja
+ * com a válvula LIGADA e leitura limpa escreve aqui. */
+export interface EntradaCacheEmAtualizacao {
+  readonly contato: string | null;
+  readonly caderneta: EstadoCaderneta;
+  readonly versaoCaderneta?: VersaoCaderneta;
+  readonly quando: number;
+}
+export const CACHE_EM_ATUALIZACAO_MS = 60_000;
 
 /** O mapa do host SEM ficha. Duas espécies de entrada, e nunca uma pela outra:
  *
@@ -1121,6 +1334,14 @@ export interface DependenciasPorteiro {
    * esperam a MESMA busca. Opcional: sem ele, cada pedido busca sozinho. */
   readonly indexHtmlEmVoo?: Map<string, Promise<IndexHtmlBaixado>>;
   readonly resolverNaCaderneta?: ResolverLojaNaCaderneta;
+  /** A RESERVA da caderneta (plano `PLANO-RESERVA-DA-CADERNETA-26-11.md`): lê
+   * o documento `reserva_v1` CRU — este arquivo o confere com
+   * `entradaDaReserva`, nunca confia no formato. Só é chamado quando a
+   * caderneta falhou (ou disse `miss`) e o host não tem ficha de até 1 h, uma
+   * vez por resolução compartilhada. Quem injeta garante que ele termina
+   * (prazo próprio): uma leitura pendurada segura a resolução do host. Lançar
+   * ou devolver nada = sem reserva. Ausente = reserva desligada. */
+  readonly lerReserva?: () => Promise<unknown>;
   /** Injetável só para teste; produção usa `readPublicStoreIdentity` real. */
   readonly lerIdentidade?: typeof readPublicStoreIdentity;
   /** `Map` de módulo — vive em `middleware.ts`, uma vez por isolate, e é
@@ -1130,6 +1351,10 @@ export interface DependenciasPorteiro {
   /** L8: decisões "loja fora do ar", 60 s por host (`Map` de módulo de
    * `middleware.ts`). Opcional: sem ele, cada pedido pergunta à caderneta. */
   readonly cacheForaDoAr?: Map<string, EntradaCacheForaDoAr>;
+  /** Lote Q, Q8b: decisões "em atualização" (válvula de nível), 60 s por host
+   * (`Map` de módulo de `middleware.ts`). Opcional: sem ele, cada pedido
+   * decide sozinho. Desligada, nunca recebe entrada. */
+  readonly cacheEmAtualizacao?: Map<string, EntradaCacheEmAtualizacao>;
   /** O "não achei" da caderneta, 60 s por host (`Map` de módulo de
    * `middleware.ts`). Opcional: sem ele, cada pedido pergunta à caderneta. */
   readonly cacheSemLoja?: Map<string, EntradaCacheSemLoja>;
@@ -1141,6 +1366,10 @@ export interface DependenciasPorteiro {
   /** Cache dos ids do sitemap, também um `Map` de módulo de `middleware.ts`.
    * Opcional: sem ele (teste, chamada avulsa) cada pedido lê o banco. */
   readonly cacheMapa?: Map<string, EntradaCacheMapa>;
+  /** Buscas dos ids do sitemap em andamento por `host|supabaseUrl`: pedidos
+   * simultâneos esperam a MESMA leitura do catálogo (nunca a `Response`).
+   * Opcional: sem ele, cada pedido lê sozinho. */
+  readonly mapaEmVoo?: Map<string, Promise<readonly string[]>>;
   /** Relógio injetável — testes avançam o tempo sem `sleep`. */
   readonly agora?: () => number;
   /** O `context.waitUntil` da borda: mantém a função viva depois da resposta.
@@ -1184,6 +1413,59 @@ class DecisaoForaDoAr extends Error {
     this.loja = loja;
     this.caderneta = caderneta;
   }
+}
+
+/** Lote Q, Q8b: o banco da loja está ATRÁS do nível exigido (leitura limpa).
+ * Decisão, não falha: vira a página própria `respostaEmAtualizacao` e é
+ * guardada por 60 s em `obterFichaValidada`. Não é um `MotivoManutencao`. */
+class DecisaoEmAtualizacao extends Error {
+  readonly contato: string | null;
+  readonly caderneta: EstadoCaderneta;
+  readonly versaoCaderneta: VersaoCaderneta | undefined;
+  constructor(
+    contato: string | null,
+    caderneta: EstadoCaderneta,
+    versaoCaderneta?: VersaoCaderneta,
+  ) {
+    super("em-atualizacao");
+    this.contato = contato;
+    this.caderneta = caderneta;
+    this.versaoCaderneta = versaoCaderneta;
+  }
+}
+
+/** A página 503 "em atualização", com a convenção de TODO 503 do porteiro:
+ * `x-ikcous-caderneta` diz o que a caderneta respondeu nesta resolução (e a
+ * marca de versão, quando a resolução veio da reserva). Sem header novo. */
+function respostaDaValvula(decisao: {
+  readonly contato: string | null;
+  readonly caderneta: EstadoCaderneta;
+  readonly versaoCaderneta?: VersaoCaderneta | undefined;
+}): Response {
+  const resposta = respostaEmAtualizacao(decisao.contato ?? undefined);
+  resposta.headers.set("x-ikcous-caderneta", decisao.caderneta);
+  return marcarVersaoDaCaderneta(resposta, decisao.versaoCaderneta);
+}
+
+/** Guarda a decisão e tira do host tudo que serviria a loja: a ficha velha
+ * (senão uma falha depois cairia no stale-if-error e serviria código novo
+ * contra banco velho), o "não achei" e o recuo sem ficha. */
+function guardarEmAtualizacao(
+  deps: DependenciasPorteiro,
+  host: string,
+  decisao: DecisaoEmAtualizacao,
+  momento: number,
+): void {
+  deps.cache.delete(host);
+  deps.cacheSemLoja?.delete(host);
+  guardarComTeto(deps.cacheEmAtualizacao, host, {
+    contato: decisao.contato,
+    caderneta: decisao.caderneta,
+    ...(decisao.versaoCaderneta === undefined
+      ? {}
+      : { versaoCaderneta: decisao.versaoCaderneta }),
+    quando: momento,
+  });
 }
 
 /**
@@ -1256,11 +1538,66 @@ export interface FichaResolvida {
  * falhas, igual a `resolverFichaViaRede`. */
 export type ResolucaoEmVoo = Promise<FichaResolvida>;
 
+/** A conexão que a reserva guarda para ESTE host, ou `null` (sem leitor, leitor
+ * que lança, documento ou entrada fora do formato, host ausente). Nunca lança:
+ * reserva que não responde é só "sem reserva". */
+async function conexaoDaReserva(
+  host: string,
+  deps: DependenciasPorteiro,
+): Promise<ConexaoResolvida | null> {
+  if (!deps.lerReserva) return null;
+  let documento: unknown;
+  try {
+    documento = await deps.lerReserva();
+  } catch {
+    return null;
+  }
+  const entrada = entradaDaReserva(documento, host);
+  if (!entrada) return null;
+  return { ...entrada, origem: "reserva" };
+}
+
+/**
+ * A caderneta não deu a loja — falhou de verdade (`FalhaRpcCaderneta`: rede,
+ * prazo, HTTP fora de 2xx, corpo malformado) ou disse `miss` — e o host não
+ * tem ficha de até 1 h (`permitirReserva`). Se a reserva conhece o host, a
+ * resolução segue com a conexão dela e `caderneta: "reserva"`, pelo MESMO
+ * caminho de qualquer conexão: identidade e `dominio_publico` lidos no banco
+ * da própria loja, `decidirConcordancia` decide. Se não conhece, `null`, e
+ * quem chama segue como antes (a falha relança; o `miss` fecha). A marca de
+ * versão da caderneta não viaja: quem deu a conexão foi a reserva.
+ *
+ * NUNCA chega aqui: loja adormecida/encerrada (decisão explícita, antes),
+ * chave anômala (retorno `erro` sem conexão, não falha), caderneta `ausente`
+ * (preview), falha no banco da loja que a caderneta apontou.
+ */
+async function resolucaoPelaReserva(
+  host: string,
+  deps: DependenciasPorteiro,
+  permitirReserva: boolean,
+): Promise<ResolucaoConexao | null> {
+  if (!permitirReserva) return null;
+  const conexao = await conexaoDaReserva(host, deps);
+  if (!conexao) return null;
+  return { conexao, caderneta: "reserva" };
+}
+
+/** A caderneta respondeu "não achei" — e só isso: sem conexão, sem estado de
+ * vida, rótulo `miss` (a chave anômala sai `erro` e nunca entra). */
+function ehMissDaCaderneta(resolucao: ResolucaoConexao): boolean {
+  return (
+    resolucao.caderneta === "miss" &&
+    resolucao.conexao === null &&
+    resolucao.foraDoAr === undefined
+  );
+}
+
 async function resolverFichaViaRede(
   host: string,
   url: URL,
   ambiente: AmbientePorteiro,
   deps: DependenciasPorteiro,
+  permitirReserva: boolean,
 ): Promise<FichaResolvida> {
   // `caderneta` só é conhecida DEPOIS de `resolverConexao` resolver (ou
   // lançar) — por isso a chamada entrou para DENTRO do `try` (ADENDO B.1):
@@ -1277,11 +1614,35 @@ async function resolverFichaViaRede(
   const relogio = deps.agora ?? Date.now;
   const inicio = relogio();
   try {
-    const resolucao = await resolverConexao(
-      host,
-      ambiente,
-      deps.resolverNaCaderneta,
-    );
+    let resolucao: ResolucaoConexao;
+    try {
+      resolucao = await resolverConexao(
+        host,
+        ambiente,
+        deps.resolverNaCaderneta,
+      );
+    } catch (falha) {
+      // A RPC falhou de verdade: a reserva, se valer e conhecer o host; senão
+      // a mesma falha segue para o `catch` de baixo (stale-if-error).
+      if (!(falha instanceof FalhaRpcCaderneta)) throw falha;
+      const pelaReserva = await resolucaoPelaReserva(
+        host,
+        deps,
+        permitirReserva,
+      );
+      if (!pelaReserva) throw falha;
+      resolucao = pelaReserva;
+    }
+    // "Não achei" sem ficha: a reserva, se conhecer o host; senão o `miss`
+    // fecha a loja como sempre (e é guardado 60 s).
+    if (ehMissDaCaderneta(resolucao)) {
+      const pelaReserva = await resolucaoPelaReserva(
+        host,
+        deps,
+        permitirReserva,
+      );
+      if (pelaReserva) resolucao = pelaReserva;
+    }
     caderneta = resolucao.caderneta;
     versao = resolucao.versaoCaderneta;
     etapa = "banco-da-loja";
@@ -1291,6 +1652,16 @@ async function resolverFichaViaRede(
     if (!resolucao.conexao)
       throw new DecisaoPorteiro("sem-loja", caderneta, versao);
     const conexao = resolucao.conexao;
+    // Lote Q, Q8b: a válvula de nível. Desligada (o normal), `nivelEmVoo` é
+    // `undefined` e NENHUMA leitura a mais acontece. Ligada, a leitura do
+    // nível começa JUNTO com as outras (paralelo, não soma tempo) e NUNCA
+    // lança (`lerSemFalhar`); só é esperada depois da concordância.
+    const nivelEmVoo = valvulaLigadaPara(
+      refDoBanco(conexao.supabaseUrl),
+      ambiente.IKCOUS_VALVULA_DE_NIVEL,
+    )
+      ? lerNivelDoBanco(conexao, deps.fetchImpl)
+      : undefined;
     const lerIdentidade = deps.lerIdentidade ?? readPublicStoreIdentity;
     const [identity, configuracaoPublica] = await Promise.all([
       lerIdentidade({
@@ -1328,6 +1699,20 @@ async function resolverFichaViaRede(
       );
     }
     if (decisao !== "ok") throw new DecisaoPorteiro(decisao, caderneta, versao);
+    // Só fecha com leitura LIMPA e banco < exigido (`decidirValvula`): nível
+    // ausente/ilegível (`null`) é "como hoje". O contato é lido só agora.
+    if (
+      nivelEmVoo !== undefined &&
+      decidirValvula({
+        nivelDoBanco: await nivelEmVoo,
+        nivelExigido: NIVEL_EXIGIDO,
+      }).emAtualizacao
+    )
+      throw new DecisaoEmAtualizacao(
+        await lerContatoDaLoja(conexao, deps.fetchImpl),
+        caderneta,
+        versao,
+      );
     // `publicUrl` preserva protocolo e porta do pedido atendido (rodada B,
     // item 4) — nunca `https://${host}` fixo, porque a prova ponta a ponta
     // (T6) roda em `http://loja-a.localhost:<porto>`.
@@ -1345,7 +1730,8 @@ async function resolverFichaViaRede(
     if (
       erro instanceof DecisaoPorteiro ||
       erro instanceof DecisaoEncaminhamento ||
-      erro instanceof DecisaoForaDoAr
+      erro instanceof DecisaoForaDoAr ||
+      erro instanceof DecisaoEmAtualizacao
     )
       throw erro;
     // A RPC da caderneta falhou DE VERDADE (ADENDO B.1) — o rótulo vem do
@@ -1368,16 +1754,24 @@ async function resolverFichaViaRede(
 /** Pedidos do mesmo host esperam a MESMA resolução (na hora ou em segundo
  * plano). Ela não depende do caminho do pedido (o encaminhamento monta o
  * destino por pedido) e a `publicUrl` é refeita por pedido. A entrada sai do
- * mapa quando a resolução termina, com sucesso ou erro. */
+ * mapa quando a resolução termina, com sucesso ou erro.
+ *
+ * `permitirReserva` é o de QUEM ABRIU a resolução; quem chega depois herda.
+ * Sem perigo nos dois sentidos: uma resolução aberta SEM ficha só é
+ * encontrada por pedidos também sem ficha (a ficha deste host só nasce do fim
+ * dela); uma aberta COM ficha (revalidação, ou ficha prestes a passar de 1 h)
+ * pode ser herdada por um pedido que já ficou sem — esse recebe, no máximo
+ * uma vez, o 503 de antes da reserva, e a próxima resolução já a permite. */
 function resolucaoCompartilhada(
   host: string,
   url: URL,
   ambiente: AmbientePorteiro,
   deps: DependenciasPorteiro,
+  permitirReserva: boolean,
 ): ResolucaoEmVoo {
   const emVoo = deps.resolucoesEmVoo?.get(host);
   if (emVoo) return emVoo;
-  const nova = resolverFichaViaRede(host, url, ambiente, deps);
+  const nova = resolverFichaViaRede(host, url, ambiente, deps, permitirReserva);
   const mapa = deps.resolucoesEmVoo;
   if (mapa) {
     mapa.set(host, nova);
@@ -1517,7 +1911,14 @@ function revalidarEmSegundoPlano(
   waitUntil: (promessa: Promise<unknown>) => void,
 ): void {
   const relogio = deps.agora ?? Date.now;
-  const revalidacao = resolucaoCompartilhada(host, url, ambiente, deps).then(
+  // Só revalida quem TEM ficha de até 1 h: a reserva nunca é lida aqui.
+  const revalidacao = resolucaoCompartilhada(
+    host,
+    url,
+    ambiente,
+    deps,
+    false,
+  ).then(
     (resolvida) => {
       guardarComTeto(deps.cache, host, {
         ficha: resolvida.ficha,
@@ -1528,10 +1929,17 @@ function revalidarEmSegundoPlano(
           : { versaoCaderneta: resolvida.versaoCaderneta }),
       });
       deps.cacheForaDoAr?.delete(host);
+      deps.cacheEmAtualizacao?.delete(host);
       deps.cacheSemLoja?.delete(host);
     },
     (erro: unknown) => {
       const momento = relogio();
+      // Lote Q, Q8b: o banco ficou atrás do nível exigido. A ficha velha sai
+      // (a próxima visita recebe a página "em atualização").
+      if (erro instanceof DecisaoEmAtualizacao) {
+        guardarEmAtualizacao(deps, host, erro, momento);
+        return;
+      }
       if (erro instanceof DecisaoForaDoAr) {
         deps.cache.delete(host);
         deps.cacheSemLoja?.delete(host);
@@ -1716,6 +2124,18 @@ export async function obterFichaValidada(
       ),
     };
   }
+  // Lote Q, Q8b: banco atrás do nível exigido, decidido há menos de 60 s -> a
+  // mesma página, sem ler o nível de novo. Desligada, o mapa está vazio.
+  const emAtualizacaoGuardada = deps.cacheEmAtualizacao?.get(host);
+  if (
+    emAtualizacaoGuardada &&
+    agora - emAtualizacaoGuardada.quando < CACHE_EM_ATUALIZACAO_MS
+  ) {
+    return {
+      tipo: "manutencao",
+      resposta: respostaDaValvula(emAtualizacaoGuardada),
+    };
+  }
   // O "não achei" guardado. Vem DEPOIS da ficha fresca: uma loja ativa com
   // ficha fresca nunca recebe 503 por causa deste cache (e uma resolução boa
   // apaga a entrada, abaixo). Entrada com `recuo` é FALHA, não "não achei":
@@ -1728,9 +2148,12 @@ export async function obterFichaValidada(
   ) {
     return {
       tipo: "manutencao",
-      resposta: marcarVersaoDaCaderneta(
-        respostaManutencao("sem-loja", "miss"),
-        semLojaGuardada.versaoCaderneta,
+      resposta: marcarReservaNoNaoAchei(
+        marcarVersaoDaCaderneta(
+          respostaManutencao("sem-loja", "miss"),
+          semLojaGuardada.versaoCaderneta,
+        ),
+        deps.lerReserva !== undefined,
       ),
     };
   }
@@ -1792,7 +2215,16 @@ export async function obterFichaValidada(
     };
   }
   try {
-    const resolvida = await resolucaoCompartilhada(host, url, ambiente, deps);
+    // A reserva só vale para quem não tem ficha de até 1 h: com ela, a ficha
+    // velha (stale-if-error, abaixo) é a resposta à falha, e a reserva nem é
+    // lida.
+    const resolvida = await resolucaoCompartilhada(
+      host,
+      url,
+      ambiente,
+      deps,
+      !fichaNaReserva,
+    );
     guardarComTeto(deps.cache, host, {
       ficha: resolvida.ficha,
       quando: agora,
@@ -1800,6 +2232,7 @@ export async function obterFichaValidada(
       ...comVersao(resolvida.versaoCaderneta),
     });
     deps.cacheForaDoAr?.delete(host);
+    deps.cacheEmAtualizacao?.delete(host);
     deps.cacheSemLoja?.delete(host);
     return {
       tipo: "ok",
@@ -1808,6 +2241,12 @@ export async function obterFichaValidada(
       ...comVersao(resolvida.versaoCaderneta),
     };
   } catch (erro) {
+    // Lote Q, Q8b: banco atrás do nível exigido (leitura limpa). Decisão, não
+    // falha: nunca cai no stale-if-error abaixo.
+    if (erro instanceof DecisaoEmAtualizacao) {
+      guardarEmAtualizacao(deps, host, erro, agora);
+      return { tipo: "manutencao", resposta: respostaDaValvula(erro) };
+    }
     // L8: loja adormecida/encerrada. A ficha ANTIGA deste host (de quando a
     // loja estava ativa) sai do cache AGORA: sem isso, uma falha da caderneta
     // daqui a pouco cairia no stale-if-error abaixo e serviria a vitrine
@@ -1873,17 +2312,21 @@ export async function obterFichaValidada(
       // Só o "não achei" DEFINITIVO da caderneta (`miss`) é guardado. A
       // chave anômala também vira `sem-loja`, mas com `caderneta: "erro"`:
       // é resposta estranha, não "não achei", e pergunta de novo.
-      if (ehNaoAchei(erro))
+      const naoAchei = ehNaoAchei(erro);
+      if (naoAchei)
         guardarComTeto(deps.cacheSemLoja, host, {
           quando: agora,
           ...comVersao(erro.versaoCaderneta),
         });
+      const resposta = marcarVersaoDaCaderneta(
+        respostaManutencao(erro.motivo, erro.caderneta),
+        erro.versaoCaderneta,
+      );
       return {
         tipo: "manutencao",
-        resposta: marcarVersaoDaCaderneta(
-          respostaManutencao(erro.motivo, erro.caderneta),
-          erro.versaoCaderneta,
-        ),
+        resposta: naoAchei
+          ? marcarReservaNoNaoAchei(resposta, deps.lerReserva !== undefined)
+          : resposta,
       };
     }
     // Falha de rede/schema (não é uma DECISÃO): stale-if-error por até 1h.
@@ -2068,15 +2511,32 @@ async function atenderMapaDoSite(
   if (guardado && agora - guardado.quando < CACHE_MAPA_FRESCO_MS)
     return responder(guardado.ids, "completo");
 
+  const emVoo = deps.mapaEmVoo;
+  let busca = emVoo?.get(chaveDoCache);
+  if (!busca) {
+    const novaBusca = (async (): Promise<readonly string[]> => {
+      const ids = await buscarIdsDosProdutos(
+        {
+          supabaseUrl: ficha.conexao.supabaseUrl,
+          publishableKey: ficha.conexao.publishableKey,
+        },
+        { fetchImpl: deps.fetchImpl },
+      );
+      guardarComTeto(deps.cacheMapa, chaveDoCache, { ids, quando: agora });
+      return ids;
+    })();
+    busca = novaBusca;
+    if (emVoo) {
+      emVoo.set(chaveDoCache, novaBusca);
+      const sair = () => {
+        if (emVoo.get(chaveDoCache) === novaBusca) emVoo.delete(chaveDoCache);
+      };
+      novaBusca.then(sair, sair);
+    }
+  }
+
   try {
-    const ids = await buscarIdsDosProdutos(
-      {
-        supabaseUrl: ficha.conexao.supabaseUrl,
-        publishableKey: ficha.conexao.publishableKey,
-      },
-      { fetchImpl: deps.fetchImpl },
-    );
-    guardarComTeto(deps.cacheMapa, chaveDoCache, { ids, quando: agora });
+    const ids = await busca;
     return responder(ids, "completo");
   } catch (erro) {
     // Falha de leitura NUNCA vira erro para o robô: o último mapa bom DESTA
@@ -2134,10 +2594,7 @@ async function lerBannersDoTopoComSinal(
   // servir, em `escolherBannerDoTopo`.
   const url = `${conexao.supabaseUrl}/rest/v1/banners?select=*&position=eq.home_top&active=eq.true&order=order.asc,id.asc&limit=${LIMITE_DE_BANNERS}`;
   const resposta = await fetchImpl(url, {
-    headers: {
-      apikey: conexao.publishableKey,
-      Authorization: `Bearer ${conexao.publishableKey}`,
-    },
+    headers: cabecalhosPostgrest(conexao.publishableKey),
     signal,
     redirect: "error",
     credentials: "omit",

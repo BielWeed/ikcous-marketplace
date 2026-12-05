@@ -174,15 +174,43 @@ describe("createOrder da visitante: a RPC sai sem sessão", () => {
     ).rejects.toBe(erro);
   });
 
-  it("sem semSessao (conta): a RPC segue com a sessão do cliente, sem cabeçalho fixo", async () => {
+  it("não envia a RPC de conta sem o token conferido", async () => {
     const { createOrder } = useOrders(false, false);
-    const pedido = await createOrder(DADOS_MINIMOS, {
-      comPagamentoOnline: false,
-    });
-    // O dublê devolve a promessa crua: se o código chamasse setHeader aqui,
-    // a chamada lançaria e o pedido não voltaria.
-    expect(pedido.id).toBe("ped-1");
+    await expect(
+      createOrder(DADOS_MINIMOS, {
+        comPagamentoOnline: false,
+        tokenDaConta: undefined,
+      }),
+    ).rejects.toMatchObject({ code: "SESSAO_DO_PEDIDO_AUSENTE" });
+    expect(supabase.rpc).not.toHaveBeenCalled();
   });
+
+  it.each([false, true])(
+    "compra de conta (online: %s) fixa o token conferido na própria RPC",
+    async (comPagamentoOnline) => {
+      const setHeader = vi
+        .fn()
+        .mockResolvedValue({ data: "ped-conta", error: null });
+      const chamada = Object.assign(
+        Promise.resolve({ data: "ped-visitante", error: null }),
+        { setHeader },
+      );
+      vi.mocked(supabase.rpc).mockReturnValueOnce(chamada as never);
+      const { createOrder } = useOrders(false, false);
+      const sessaoConferida = { tokenDaConta: "token-ficticio-da-conta" };
+
+      const pedido = await createOrder(DADOS_MINIMOS, {
+        comPagamentoOnline,
+        ...sessaoConferida,
+      });
+
+      expect(setHeader).toHaveBeenCalledExactlyOnceWith(
+        "Authorization",
+        "Bearer token-ficticio-da-conta",
+      );
+      expect(pedido.id).toBe("ped-conta");
+    },
+  );
 });
 
 describe("total do pagamento vem do pedido gravado", () => {
@@ -296,7 +324,7 @@ describe("pedido na entrega devolve o total que o banco gravou", () => {
       const pedido = await createOrder(NA_ENTREGA);
       expect(pedido.totalAmount).toBe(59.73);
       expect(supabase.from).toHaveBeenCalledWith("marketplace_orders");
-      expect(selecionarPedido).toHaveBeenCalledWith("total");
+      expect(selecionarPedido).toHaveBeenCalledWith("total, discount");
       expect(filtrarPedido).toHaveBeenCalledWith("id", "ped-1");
       // A RPC mandou o total da tela, como sempre: a leitura vem depois.
       expect(
@@ -305,6 +333,29 @@ describe("pedido na entrega devolve o total que o banco gravou", () => {
       ).toBe(59.7);
     },
   );
+
+  it("relê o desconto gravado junto com o total na entrega", async () => {
+    lerPedido.mockResolvedValueOnce({
+      data: { total: 59.71, discount: "0.99" },
+      error: null,
+    });
+    const { createOrder } = useOrders(false, false);
+    const pedido = await createOrder(NA_ENTREGA);
+    expect(pedido).toMatchObject({ totalAmount: 59.71, discount: 0.99 });
+    expect(selecionarPedido).toHaveBeenCalledWith("total, discount");
+  });
+
+  // Lote 756 (C1): desconto nulo gravado é "sem desconto". Ele tem de virar 0,
+  // senão a tela de sucesso volta ao desconto que o carrinho mandou.
+  it("desconto nulo gravado vira 0 (o banco não aplicou desconto)", async () => {
+    lerPedido.mockResolvedValueOnce({
+      data: { total: 59.7, discount: null },
+      error: null,
+    });
+    const { createOrder } = useOrders(false, false);
+    const pedido = await createOrder(NA_ENTREGA);
+    expect(pedido).toMatchObject({ totalAmount: 59.7, discount: 0 });
+  });
 
   it("pedido de R$ 0,00 (cupom de 100%) é total válido na entrega", async () => {
     lerPedido.mockResolvedValueOnce({ data: { total: 0 }, error: null });

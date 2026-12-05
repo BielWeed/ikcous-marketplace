@@ -223,6 +223,8 @@ export interface Order {
   paymentStatus?: PaymentStatus | null;
   /** Vencimento da cobrança online, quando presente na leitura. */
   expiraEm?: string;
+  /** Motivo público do último cancelamento, vindo da consulta por código. */
+  canceladoPorFaltaDeConfirmacao?: boolean;
   notes?: string;
   couponCode?: string;
   createdAt: string;
@@ -607,7 +609,6 @@ export type View =
   | "referral"
   | "account-settings"
   | "notifications"
-  | "order-success"
   | "admin"
   | "product-detail"
   | "address-form"
@@ -680,6 +681,8 @@ export interface Notification {
   created_at: string;
   action_url?: string;
   order_id?: string;
+  /** `dados.evento` do aviso (ex.: `estorno_manual_registrado`), quando há. */
+  evento?: string;
 }
 
 export interface NotificationContextType {

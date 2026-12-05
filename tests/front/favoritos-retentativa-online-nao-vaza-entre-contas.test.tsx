@@ -88,19 +88,31 @@ vi.mock("@/lib/supabase", () => ({
         throw new Error(`tabela inesperada no dublê: ${tabela}`);
       }
       return {
-        upsert: (obj: { user_id: string; product_id: string }) => {
-          chamadasUpsert.push({ ...obj });
-          if (segurarProduto.has(obj.product_id)) {
+        upsert: (
+          entrada:
+            | { user_id: string; product_id: string }
+            | Array<{ user_id: string; product_id: string }>,
+        ) => {
+          const itens = Array.isArray(entrada) ? entrada : [entrada];
+          for (const obj of itens) chamadasUpsert.push({ ...obj });
+          const retido = itens.find((obj) =>
+            segurarProduto.has(obj.product_id),
+          );
+          if (retido) {
             return new Promise((resolve) => {
-              const atual = resolvedoresPendentes.get(obj.product_id) ?? [];
+              const atual = resolvedoresPendentes.get(retido.product_id) ?? [];
               atual.push(() => {
-                const erro = resultadoPorProduto[obj.product_id];
+                const erro = itens
+                  .map((obj) => resultadoPorProduto[obj.product_id])
+                  .find(Boolean);
                 resolve({ data: erro ? null : [{}], error: erro ?? null });
               });
-              resolvedoresPendentes.set(obj.product_id, atual);
+              resolvedoresPendentes.set(retido.product_id, atual);
             });
           }
-          const erro = resultadoPorProduto[obj.product_id];
+          const erro = itens
+            .map((obj) => resultadoPorProduto[obj.product_id])
+            .find(Boolean);
           return Promise.resolve({
             data: erro ? null : [{}],
             error: erro ?? null,

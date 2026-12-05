@@ -21,6 +21,7 @@
 // defeito que `src/lib/preco-vendido.ts` existe para fechar (override zero
 // tratado como ausência de preço).
 
+import { chaveDoItemDoCupom } from "@/hooks/chave-do-item-do-cupom";
 import {
   type EfeitoDaFalhaNaDuvida,
   MENSAGEM_DE_REDE_DA_VENDA,
@@ -239,6 +240,10 @@ export interface ReciboDaVendaRegistrada {
      * quantidade). Ausente = nenhuma, ou a venda gravada não trouxe itens para
      * comparar (aí só valem as contagens e o total acima). */
     readonly aMaisNaTela?: readonly PecaDaDiferenca[];
+    /** Quanto custam as `aMaisNaTela`, pelo preço da tela e sem desconto — o
+     * valor do botão "vender só o que falta". Sai da MESMA conta
+     * (`itensQueFaltamNaVendaGravada`) que monta a lista e o cupom novo. */
+    readonly valorAMaisNaTela?: number;
     /** Peças que a venda GRAVADA tem a mais do que a tela. Mesma regra. */
     readonly aMenosNaTela?: readonly PecaDaDiferenca[];
   };
@@ -257,10 +262,20 @@ export interface PecaDaDiferenca {
   readonly quantidade: number;
 }
 
+/** O desfecho de TELA da última falha do envio — mora no estado da máquina
+ * (não em estado local do fechamento) para sobreviver a "Voltar à venda" e
+ * voltar ao fechamento sem reabilitar uma chave já queimada (23505) nem
+ * apagar o aviso de sessão vencida (42501/PGRST301). É só de sessão: nunca
+ * vai ao rascunho em `localStorage`. */
+export interface FalhaDoEnvioDaVenda {
+  readonly podeTentarDeNovo: boolean;
+  readonly precisaEntrarDeNovo: boolean;
+}
+
 /** O estado inteiro do caixa — é exatamente isto que o rascunho grava (menos
- * `recibo`/`enviando`/`erro`, que são de SESSÃO — com uma exceção: a incerteza
- * de rede do envio ("pode ter sido gravada") volta como `erro`; ver
- * `serializarRascunho`). */
+ * `recibo`/`enviando`/`erro`/`falhaDoEnvio`, que são de SESSÃO — com uma
+ * exceção: a incerteza de rede do envio ("pode ter sido gravada") volta como
+ * `erro`; ver `serializarRascunho`). */
 export interface EstadoDaVenda {
   readonly etapa: EtapaDaVenda;
   readonly itens: readonly ItemDoCupom[];
@@ -287,6 +302,7 @@ export interface EstadoDaVenda {
   readonly aviso: AvisoDaVenda | null;
   readonly enviando: boolean;
   readonly erro: string | null;
+  readonly falhaDoEnvio: FalhaDoEnvioDaVenda | null;
   /** A DÚVIDA do envio, PEGAJOSA: `true` desde que uma tentativa com a chave
    * deste cupom perdeu a resposta (rede, prazo, queda de conexão) — a venda pode
    * já estar no banco. Só cai por uma resposta DEFINITIVA com a MESMA chave: o
@@ -364,11 +380,21 @@ export type AcaoDaVenda =
       readonly tipo: "envio_falhou";
       readonly mensagem: string;
       readonly efeito: EfeitoDaFalhaNaDuvida;
+      /** Opcional para compatibilidade com chamadores existentes; padrão `true`. */
+      readonly podeTentarDeNovo?: boolean;
+      /** Opcional para compatibilidade com chamadores existentes; padrão `false`. */
+      readonly precisaEntrarDeNovo?: boolean;
     }
   | {
       readonly tipo: "precos_atualizados";
       readonly chaveDeIdempotencia: string;
       readonly itens: readonly PrecoAtualDaVenda[];
+    }
+  | {
+      readonly tipo: "estoques_atualizados";
+      readonly chaveDeIdempotencia: string;
+      readonly estoques: ReadonlyMap<string, number>;
+      readonly lidoEm: number;
     }
   | {
       readonly tipo: "venda_registrada";
@@ -385,6 +411,15 @@ export type AcaoDaVenda =
    * clique. A retentativa de rede nunca passa por aqui: ela segue com a chave
    * de antes. `novaChave` vem de quem despacha (o reducer continua puro). */
   | { readonly tipo: "cupom_refeito_com_a_tela"; readonly novaChave: string }
+  /** Depois de uma divergência (`ja_existia` com a tela diferente), SEM anular:
+   * a venda gravada continua valendo (pode ser a venda real de outra cliente,
+   * feita noutra aba com o mesmo cupom salvo) e volta ao cupom só o que a tela
+   * tem A MAIS do que ela (`itensQueFaltamNaVendaGravada`), com chave nova e
+   * sem desconto. `novaChave` vem de quem despacha. */
+  | {
+      readonly tipo: "diferenca_vendida_em_cupom_novo";
+      readonly novaChave: string;
+    }
   /** O F5: o hook lê o rascunho na montagem e substitui o estado inteiro
    * por este. */
   | { readonly tipo: "rascunho_restaurado"; readonly estado: EstadoDaVenda };
@@ -432,6 +467,7 @@ export function estadoInicialDaVenda(
     aviso: null,
     enviando: false,
     erro: null,
+    falhaDoEnvio: null,
     talvezGravada: false,
     recibo: null,
   };
@@ -440,15 +476,12 @@ export function estadoInicialDaVenda(
 // ============================================================================
 // A chave do item no cupom — um único lugar monta a string, para C3.1 e a
 // tela de C3.2 (que também precisa montar `ItemDoCupom` na busca manual)
-// nunca divergirem do formato.
+// nunca divergirem do formato. Mora em ./chave-do-item-do-cupom (a busca do
+// PDV também serve à troca da devolução); daqui segue exportada para quem já
+// a importava deste hook.
 // ============================================================================
 
-export function chaveDoItemDoCupom(
-  productId: string,
-  variantId: string | null,
-): string {
-  return `${productId}::${variantId ?? ""}`;
-}
+export { chaveDoItemDoCupom };
 
 // ============================================================================
 // PASSO 4 — O ESTOQUE EFETIVO (armadilha medida na revisão de C1.2)
@@ -562,42 +595,77 @@ export function totalDaVenda(estado: EstadoDaVenda): number {
   );
 }
 
+/** Soma a quantidade por item do cupom (mesma `chave`), na ordem em que cada
+ * item apareceu primeiro; o item guardado é o da primeira linha. */
+function somarPorChave(
+  itens: readonly ItemDoCupom[],
+): Map<string, { item: ItemDoCupom; quantidade: number }> {
+  const mapa = new Map<string, { item: ItemDoCupom; quantidade: number }>();
+  for (const item of itens) {
+    const atual = mapa.get(item.chave);
+    mapa.set(item.chave, {
+      item: atual?.item ?? item,
+      quantidade: (atual?.quantidade ?? 0) + item.quantidade,
+    });
+  }
+  return mapa;
+}
+
+/** O que a TELA tem a mais do que a venda gravada, como itens de cupom prontos
+ * para uma venda nova: por item (mesma `chave`), quantidade = tela − gravada,
+ * só o que sobra (> 0). Preço, estoque e imagem são os da tela.
+ *
+ * Venda gravada SEM itens = não dá para saber o que já saiu: devolve VAZIO, e
+ * nunca a tela inteira — vender a tela toda de novo duplicaria a venda que o
+ * banco já tem. É a MESMA regra de `pecasQueDiferem` (a lista do aviso sai
+ * desta função), para o texto e o botão nunca discordarem. */
+export function itensQueFaltamNaVendaGravada(
+  telaItens: readonly ItemDoCupom[],
+  reciboItens: readonly ItemDoCupom[],
+): ItemDoCupom[] {
+  if (reciboItens.length === 0) return [];
+  const gravados = somarPorChave(reciboItens);
+  return [...somarPorChave(telaItens).entries()].flatMap(
+    ([chave, { item, quantidade }]) => {
+      const falta = quantidade - (gravados.get(chave)?.quantidade ?? 0);
+      return falta > 0 ? [{ ...item, quantidade: falta }] : [];
+    },
+  );
+}
+
 /** Quais peças diferem entre a tela e a venda gravada, por item do cupom
  * (mesma `chave`). Venda gravada SEM itens = nada para comparar: devolve vazio
  * (a caixa fica só com as contagens e o total, em vez de uma lista que diria
- * "tudo a mais" por falta de dado). */
+ * "tudo a mais" por falta de dado). As peças a mais NA TELA saem de
+ * `itensQueFaltamNaVendaGravada` — a mesma conta do cupom novo. */
 function pecasQueDiferem(
   tela: readonly ItemDoCupom[],
   gravados: readonly ItemDoCupom[],
 ): {
   readonly aMais: readonly PecaDaDiferenca[];
   readonly aMenos: readonly PecaDaDiferenca[];
+  readonly valorAMais: number;
 } {
-  if (gravados.length === 0) return { aMais: [], aMenos: [] };
-  const somar = (itens: readonly ItemDoCupom[]) => {
-    const mapa = new Map<string, { item: ItemDoCupom; quantidade: number }>();
-    for (const item of itens) {
-      const atual = mapa.get(item.chave);
-      mapa.set(item.chave, {
-        item: atual?.item ?? item,
-        quantidade: (atual?.quantidade ?? 0) + item.quantidade,
-      });
-    }
-    return mapa;
-  };
-  const daTela = somar(tela);
-  const doBanco = somar(gravados);
-  const sobra = (
-    de: Map<string, { item: ItemDoCupom; quantidade: number }>,
-    contra: Map<string, { item: ItemDoCupom; quantidade: number }>,
-  ): PecaDaDiferenca[] =>
-    [...de.entries()].flatMap(([chave, { item, quantidade }]) => {
-      const diferenca = quantidade - (contra.get(chave)?.quantidade ?? 0);
+  if (gravados.length === 0) return { aMais: [], aMenos: [], valorAMais: 0 };
+  const faltam = itensQueFaltamNaVendaGravada(tela, gravados);
+  const daTela = somarPorChave(tela);
+  const aMenos = [...somarPorChave(gravados).entries()].flatMap(
+    ([chave, { item, quantidade }]) => {
+      const diferenca = quantidade - (daTela.get(chave)?.quantidade ?? 0);
       return diferenca > 0
         ? [{ nome: item.nome, variacao: item.variacao, quantidade: diferenca }]
         : [];
-    });
-  return { aMais: sobra(daTela, doBanco), aMenos: sobra(doBanco, daTela) };
+    },
+  );
+  return {
+    aMais: faltam.map((i) => ({
+      nome: i.nome,
+      variacao: i.variacao,
+      quantidade: i.quantidade,
+    })),
+    aMenos,
+    valorAMais: subtotalDaVenda(faltam),
+  };
 }
 
 /** Compara o pedido que o banco já tinha (`ja_existia`) com a tela: itens
@@ -621,12 +689,17 @@ function divergenciaDoPedidoJaGravado(
   ) {
     return undefined;
   }
-  const { aMais, aMenos } = pecasQueDiferem(tela.itens, recibo.itens);
+  const { aMais, aMenos, valorAMais } = pecasQueDiferem(
+    tela.itens,
+    recibo.itens,
+  );
   return {
     totalDaTela,
     unidadesDaTela: tela.itens.reduce((n, i) => n + i.quantidade, 0),
     pagamentoDaTela: tela.pagamento,
-    ...(aMais.length > 0 ? { aMaisNaTela: aMais } : {}),
+    ...(aMais.length > 0
+      ? { aMaisNaTela: aMais, valorAMaisNaTela: valorAMais }
+      : {}),
     ...(aMenos.length > 0 ? { aMenosNaTela: aMenos } : {}),
   };
 }
@@ -749,10 +822,26 @@ function entrarItemNoCupom(
     ...estado,
     itens,
     aviso: null,
+    erro: erroQueSobreviveAoCupom(estado),
+    falhaDoEnvio: null,
     ultimaEntrada: codigoQueEntrou
       ? { chave: item.chave, codigo: codigoQueEntrou, em }
       : estado.ultimaEntrada,
   };
+}
+
+function mesmoCliente(a: ClienteDaVenda, b: ClienteDaVenda): boolean {
+  if (a.tipo !== b.tipo) return false;
+  if (a.tipo === "sem_cliente") return true;
+  if (a.tipo === "cadastrado" && b.tipo === "cadastrado") {
+    return (
+      a.userId === b.userId && a.nome === b.nome && a.whatsapp === b.whatsapp
+    );
+  }
+  if (a.tipo === "avulso" && b.tipo === "avulso") {
+    return a.nome === b.nome && a.whatsapp === b.whatsapp;
+  }
+  return false;
 }
 
 /** Item vindo da LISTA da aba Buscar: se a mesma peça já está no cupom, quem
@@ -1011,6 +1100,7 @@ export function reducerDaVenda(
           aviso: null,
           // O cupom mudou de verdade: o erro da recusa antiga não vale mais.
           erro: erroQueSobreviveAoCupom(estado),
+          falhaDoEnvio: null,
           ultimaEntrada:
             estado.ultimaEntrada?.chave === acao.chave
               ? null
@@ -1041,6 +1131,7 @@ export function reducerDaVenda(
         ),
         aviso: null,
         erro: erroQueSobreviveAoCupom(estado),
+        falhaDoEnvio: null,
       };
     }
 
@@ -1048,12 +1139,14 @@ export function reducerDaVenda(
       // Mesmo motivo do `-1` acima: tirar item tem de limpar um aviso de
       // estoque que não faz mais sentido depois que a folga voltou, e
       // liberar a `ultimaEntrada` do item removido da janela de 1,5s de
-      // `deveIgnorarLeitura` (achado ANOTADO).
+      // `deveIgnorarLeitura` (achado ANOTADO). Chave ausente é no-op.
+      if (!estado.itens.some((i) => i.chave === acao.chave)) return estado;
       return {
         ...estado,
         itens: estado.itens.filter((i) => i.chave !== acao.chave),
         aviso: null,
         erro: erroQueSobreviveAoCupom(estado),
+        falhaDoEnvio: null,
         ultimaEntrada:
           estado.ultimaEntrada?.chave === acao.chave
             ? null
@@ -1079,6 +1172,7 @@ export function reducerDaVenda(
         aviso: null,
         recibo: null,
         erro: null,
+        falhaDoEnvio: null,
         // A chave gira: a dúvida era da chave velha.
         talvezGravada: false,
         // Achado ANOTADO: era o único campo de sessão que sobrevivia à
@@ -1091,13 +1185,33 @@ export function reducerDaVenda(
       };
 
     case "cliente_definido":
-      return { ...estado, cliente: acao.cliente };
+      if (mesmoCliente(estado.cliente, acao.cliente)) return estado;
+      return {
+        ...estado,
+        cliente: acao.cliente,
+        erro: erroQueSobreviveAoCupom(estado),
+        falhaDoEnvio: null,
+      };
 
     case "pagamento_escolhido":
-      return { ...estado, pagamento: acao.pagamento };
+      return {
+        ...estado,
+        pagamento: acao.pagamento,
+        falhaDoEnvio:
+          acao.pagamento !== estado.pagamento ? null : estado.falhaDoEnvio,
+      };
 
-    case "desconto_alterado":
-      return { ...estado, desconto: acao.valor, motivoDoDesconto: acao.motivo };
+    case "desconto_alterado": {
+      const valorMudou =
+        Math.round(acao.valor * 100) !== Math.round(estado.desconto * 100);
+      const motivoMudou = acao.motivo !== estado.motivoDoDesconto;
+      return {
+        ...estado,
+        desconto: acao.valor,
+        motivoDoDesconto: acao.motivo,
+        falhaDoEnvio: valorMudou || motivoMudou ? null : estado.falhaDoEnvio,
+      };
+    }
 
     case "etapa_pedida":
       // Pedido inválido devolve o estado como está, sem erro: a tela não
@@ -1130,14 +1244,35 @@ export function reducerDaVenda(
       };
     }
 
+    case "estoques_atualizados": {
+      if (
+        acao.chaveDeIdempotencia !== estado.chaveDeIdempotencia ||
+        estado.recibo
+      )
+        return estado;
+      return {
+        ...estado,
+        itens: estado.itens.map((item) => {
+          const estoque = acao.estoques.get(item.chave);
+          if (estoque === undefined || (item.estoqueLidoEm ?? 0) > acao.lidoEm)
+            return item;
+          return { ...item, estoque, estoqueLidoEm: acao.lidoEm };
+        }),
+      };
+    }
+
     case "envio_iniciado":
-      return { ...estado, enviando: true, erro: null };
+      return { ...estado, enviando: true, erro: null, falhaDoEnvio: null };
 
     case "envio_falhou":
       return {
         ...estado,
         enviando: false,
         erro: acao.mensagem,
+        falhaDoEnvio: {
+          podeTentarDeNovo: acao.podeTentarDeNovo ?? true,
+          precisaEntrarDeNovo: acao.precisaEntrarDeNovo ?? false,
+        },
         // `mantem` é o caso que importa: a falha passageira NÃO apaga a dúvida
         // deixada por uma resposta perdida antes, com a mesma chave.
         talvezGravada:
@@ -1153,6 +1288,7 @@ export function reducerDaVenda(
         ...estado,
         enviando: false,
         erro: null,
+        falhaDoEnvio: null,
         // O recibo É a resposta definitiva: a venda existe e está na tela.
         talvezGravada: false,
         recibo: acao.recibo.jaExistia
@@ -1200,6 +1336,45 @@ export function reducerDaVenda(
         aviso: null,
         recibo: null,
         erro: null,
+        falhaDoEnvio: null,
+        talvezGravada: false,
+        enviando: false,
+      };
+    }
+
+    case "diferenca_vendida_em_cupom_novo": {
+      // A venda gravada CONTINUA valendo: ela pode ser a venda real de outra
+      // cliente (o cupom salvo é da lojista, não da aba, e a chave só gira ao
+      // limpar). Todas as guardas são exigidas: recibo de um `ja_existia` que
+      // divergiu da tela, venda NÃO anulada (anulada, o caminho é refazer com a
+      // tela inteira) e alguma peça a mais na tela. Fora disso nada acontece —
+      // inclusive no segundo toque (o primeiro já tirou o recibo).
+      const recibo = estado.recibo;
+      if (
+        estado.etapa !== "recibo" ||
+        !recibo?.jaExistia ||
+        !recibo.divergenciaComATela ||
+        recibo.anulada
+      ) {
+        return estado;
+      }
+      const faltam = itensQueFaltamNaVendaGravada(estado.itens, recibo.itens);
+      if (faltam.length === 0) return estado;
+      // Cliente e pagamento ficam (é a mesma pessoa no balcão); o desconto e o
+      // motivo eram da conta inteira da tela e não se aplicam à sobra.
+      return {
+        ...estado,
+        etapa: "cupom",
+        itens: faltam,
+        desconto: 0,
+        motivoDoDesconto: "",
+        chaveDeIdempotencia: acao.novaChave,
+        escolhaDeVariacao: null,
+        ultimaEntrada: null,
+        aviso: null,
+        recibo: null,
+        erro: null,
+        falhaDoEnvio: null,
         talvezGravada: false,
         enviando: false,
       };
@@ -1226,11 +1401,11 @@ export const CHAVE_DO_RASCUNHO_DA_VENDA = "admin_pdv_venda_draft";
 
 type EstadoPersistidoNoRascunho = Omit<
   EstadoDaVenda,
-  "recibo" | "enviando" | "erro" | "talvezGravada"
+  "recibo" | "enviando" | "erro" | "falhaDoEnvio" | "talvezGravada"
 >;
 
 /**
- * `recibo`, `enviando` e `erro` são de SESSÃO, não da venda em si: gravá-los
+ * `recibo`, `enviando`, `erro` e `falhaDoEnvio` são de SESSÃO, não da venda em si: gravá-los
  * faria um F5 depois de uma venda registrada reabrir a tela de recibo como
  * se a venda ainda estivesse em curso (risco medido na tarefa).
  *
@@ -1252,6 +1427,7 @@ export function serializarRascunho(
     recibo: _recibo,
     enviando,
     erro,
+    falhaDoEnvio: _falhaDoEnvio,
     talvezGravada,
     ...persistido
   } = estado;
@@ -1393,10 +1569,12 @@ export function lerRascunhoComIdade(
     const {
       salvoEm: carimbo,
       talvezGravada,
+      falhaDoEnvio: _falhaDoEnvioDoDisco,
       ...persistido
     } = objeto as typeof objeto & {
       salvoEm?: unknown;
       talvezGravada?: unknown;
+      falhaDoEnvio?: unknown;
     };
     const salvoEm = lerCarimbo(carimbo);
     const velho = rascunhoEstaVelho(salvoEm, agora);
@@ -1407,6 +1585,7 @@ export function lerRascunhoComIdade(
       // Só o fato `true` exato volta, e volta como a constante do código —
       // nunca texto lido do disco.
       erro: talvezGravada === true ? MENSAGEM_DE_REDE_DA_VENDA : null,
+      falhaDoEnvio: null,
       talvezGravada: talvezGravada === true,
     };
     const etapaConhecida = ETAPAS_DA_VENDA.includes(restaurado.etapa)

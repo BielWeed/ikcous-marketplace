@@ -39,6 +39,10 @@ import {
   ehConsultaSemResposta,
   erroDeConsultaSemResposta,
 } from "@/lib/prazo-da-requisicao";
+import {
+  abrirAposSaidaDoCanal,
+  registrarSaidaDoCanal,
+} from "@/lib/realtime-saidas";
 import { supabase } from "@/lib/supabase";
 import type { Product } from "@/types";
 import type {
@@ -254,7 +258,10 @@ export const TABLE_CONFIGS: TableConfig[] = [
 
 // ─── Singleton ───────────────────────────────────────────────────────────────
 
+const NOME_DO_CANAL_DE_SINCRONIZACAO = "datavault-sync";
 let _channel: RealtimeChannel | null = null;
+let _iniciandoCanal = false;
+let _geracaoDoCanal = 0;
 let _bcListener: ((event: MessageEvent) => void) | null = null;
 let _isCatchingUp = false;
 // Geração (src/lib/geracao-do-cofre.ts) da rodada que detém a trava acima: uma
@@ -388,9 +395,10 @@ export const RealtimeSyncEngine = {
     isAdmin = false,
     comCanalDeCatalogo = true,
   ): () => void {
-    // `_connectivityListeners` entra no guarda: sem canal (não é lojista) o líder
-    // não tem `_channel`, e sem isto um segundo start empilharia ouvintes.
-    if (_channel || _bcListener || _connectivityListeners) {
+    // `_connectivityListeners` e `_iniciandoCanal` entram no guarda: sem canal
+    // (não é lojista) ou aguardando a saída do canal anterior, um segundo
+    // `start()` não pode empilhar ouvintes nem duplicar o canal.
+    if (_channel || _iniciandoCanal || _bcListener || _connectivityListeners) {
       console.warn("[RealtimeSyncEngine] Already running. Call stop() first.");
       return () => this.stop();
     }
@@ -408,88 +416,100 @@ export const RealtimeSyncEngine = {
       // atualizam pelas rodadas de catchUp (subida, volta à aba, `online`),
       // que já passam pela janela mínima abaixo.
       if (comCanalDeCatalogo) {
-        // Build a single channel with all table subscriptions
-        let channel = supabase.channel("datavault-sync");
+        const geracaoDesteStart = ++_geracaoDoCanal;
+        _iniciandoCanal = true;
+        abrirAposSaidaDoCanal(
+          NOME_DO_CANAL_DE_SINCRONIZACAO,
+          () => geracaoDesteStart === _geracaoDoCanal,
+          () => {
+            _iniciandoCanal = false;
+            // Build a single channel with all table subscriptions
+            let channel = supabase.channel(NOME_DO_CANAL_DE_SINCRONIZACAO);
 
-        for (const config of TABLE_CONFIGS) {
-          channel = channel.on(
-            "postgres_changes",
-            {
-              event: "*",
-              schema: "public",
-              table: config.table,
-            },
-            async (payload: RealtimePostgresChangesPayload<any>) => {
-              const eventType = payload.eventType as RealtimeEventType;
-              const raw = payload.new as any;
-              const old = payload.old as any;
-
-              // 1. Process locally on leader tab
-              await this._applyChangeAndNotify(
-                vault,
-                config,
-                eventType,
-                raw,
-                old,
-              );
-
-              // 2. Broadcast to secondary tabs
-              if (bc) {
-                bc.postMessage({
-                  type: "db_change",
+            for (const config of TABLE_CONFIGS) {
+              channel = channel.on(
+                "postgres_changes",
+                {
+                  event: "*",
+                  schema: "public",
                   table: config.table,
-                  eventType,
-                  raw,
-                  old,
-                });
-              }
-            },
-          );
-        }
+                },
+                async (payload: RealtimePostgresChangesPayload<any>) => {
+                  if (geracaoDesteStart !== _geracaoDoCanal) return;
+                  const eventType = payload.eventType as RealtimeEventType;
+                  const raw = payload.new as any;
+                  const old = payload.old as any;
 
-        channel.subscribe((status, err) => {
-          if (status === "SUBSCRIBED") {
-            console.log(
-              "[RealtimeSyncEngine] ✅ Subscribed to all tables:",
-              TABLE_CONFIGS.map((c) => c.table).join(", "),
-            );
-            // Perform catch-up on successful subscription (handles reconnects!)
-            this.catchUp(vault, isAdmin).catch((err) => {
-              console.error(
-                "[RealtimeSyncEngine] Catch-up failed after subscription/reconnect:",
-                err,
-              );
-            });
-          } else if (status === "CHANNEL_ERROR") {
-            const errMessage =
-              (err as any)?.message ||
-              (typeof (err as any) === "string" ? (err as any) : "");
-            const isNormalClose =
-              errMessage.includes("1000") || errMessage.includes("normal");
-            const isAbnormalClose =
-              errMessage.includes("1006") || errMessage.includes("abnormal");
-            if (isNormalClose) {
-              console.log(
-                "[RealtimeSyncEngine] Channel closed normally (socket closed: 1000)",
-              );
-            } else if (isAbnormalClose) {
-              console.warn(
-                "[RealtimeSyncEngine] Channel closed abnormally (socket closed: 1006). SDK will auto-reconnect.",
-              );
-            } else {
-              console.error(
-                "[RealtimeSyncEngine] Channel error:",
-                err?.message || "Unknown",
+                  // 1. Process locally on leader tab
+                  await this._applyChangeAndNotify(
+                    vault,
+                    config,
+                    eventType,
+                    raw,
+                    old,
+                  );
+
+                  // 2. Broadcast to secondary tabs
+                  if (bc) {
+                    bc.postMessage({
+                      type: "db_change",
+                      table: config.table,
+                      eventType,
+                      raw,
+                      old,
+                    });
+                  }
+                },
               );
             }
-          } else if (status === "TIMED_OUT") {
-            console.warn(
-              "[RealtimeSyncEngine] Subscription timed out. Supabase Realtime may be unavailable.",
-            );
-          }
-        });
 
-        _channel = channel;
+            channel.subscribe((status, err) => {
+              if (geracaoDesteStart !== _geracaoDoCanal) return;
+              if (status === "SUBSCRIBED") {
+                console.log(
+                  "[RealtimeSyncEngine] ✅ Subscribed to all tables:",
+                  TABLE_CONFIGS.map((c) => c.table).join(", "),
+                );
+                // Perform catch-up on successful subscription (handles reconnects!)
+                this.catchUp(vault, isAdmin).catch((err) => {
+                  console.error(
+                    "[RealtimeSyncEngine] Catch-up failed after subscription/reconnect:",
+                    err,
+                  );
+                });
+              } else if (status === "CHANNEL_ERROR") {
+                const errMessage =
+                  (err as any)?.message ||
+                  (typeof (err as any) === "string" ? (err as any) : "");
+                const isNormalClose =
+                  errMessage.includes("1000") || errMessage.includes("normal");
+                const isAbnormalClose =
+                  errMessage.includes("1006") ||
+                  errMessage.includes("abnormal");
+                if (isNormalClose) {
+                  console.log(
+                    "[RealtimeSyncEngine] Channel closed normally (socket closed: 1000)",
+                  );
+                } else if (isAbnormalClose) {
+                  console.warn(
+                    "[RealtimeSyncEngine] Channel closed abnormally (socket closed: 1006). SDK will auto-reconnect.",
+                  );
+                } else {
+                  console.error(
+                    "[RealtimeSyncEngine] Channel error:",
+                    err?.message || "Unknown",
+                  );
+                }
+              } else if (status === "TIMED_OUT") {
+                console.warn(
+                  "[RealtimeSyncEngine] Subscription timed out. Supabase Realtime may be unavailable.",
+                );
+              }
+            });
+
+            _channel = channel;
+          },
+        );
       } else {
         console.log(
           "[RealtimeSyncEngine] Sem canal de catálogo (não é lojista): atualiza ao voltar à aba.",
@@ -734,10 +754,16 @@ export const RealtimeSyncEngine = {
     // o custo dos produtos). A rodada da sessão seguinte, que `start()` dispara
     // logo depois, nasce na geração nova e grava normalmente.
     invalidarGravacoesEmVoo();
+    _geracaoDoCanal += 1;
+    _iniciandoCanal = false;
     if (_channel) {
       console.log("[RealtimeSyncEngine] Stopping leader realtime sync...");
-      supabase.removeChannel(_channel).catch(() => {});
+      const canalParaRemover = _channel;
       _channel = null;
+      void registrarSaidaDoCanal(
+        NOME_DO_CANAL_DE_SINCRONIZACAO,
+        canalParaRemover,
+      );
     }
     if (_bcListener && bc) {
       console.log(
@@ -923,6 +949,25 @@ export const RealtimeSyncEngine = {
             await vault.deleteById(config.store, deleteId);
             await vault.setLastSync(config.store);
 
+            // Ao excluir um produto (DELETE real ou soft-delete), limpa também
+            // as variantes filhas órfãs no cofre — mesmo comportamento do catchUp.
+            if (config.store === "products") {
+              const productVariants = await vault.getByIndex<any>(
+                "product_variants",
+                "by_product_id",
+                deleteId,
+              );
+              let variantesApagadas = 0;
+              for (const v of productVariants) {
+                if (!v?.id) continue;
+                await vault.deleteById("product_variants", v.id);
+                variantesApagadas += 1;
+              }
+              if (variantesApagadas > 0) {
+                await vault.setLastSync("product_variants");
+              }
+            }
+
             // Special handling for deleting a variant
             if (config.store === "product_variants" && productId) {
               const product = await vault.mutate<Product>(
@@ -1036,8 +1081,10 @@ export const RealtimeSyncEngine = {
       // 1ª visita: a config chega antes do catálogo e liga o motor; o cofre
       // ainda está vazio porque a vitrine só grava depois de baixar. Sem esta
       // espera a rodada baixaria o catálogo inteiro uma segunda vez, por id.
-      // Prazo estourado ou falha da vitrine = segue como sempre seguiu. Só
-      // espera (e só gasta um tique) quando há mesmo um catálogo em voo.
+      // Espera o download TERMINAR, por mais lento que seja (loja grande no
+      // celular passa dos 8 s do prazo antigo); falha da vitrine fecha o
+      // registro e a rodada segue como sempre seguiu. Só espera (e só gasta um
+      // tique) quando há mesmo um catálogo em voo.
       if (catalogoEmVoo()) {
         await esperarCatalogoEmVoo();
         if (caducou()) return;

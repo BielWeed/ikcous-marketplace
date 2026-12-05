@@ -144,6 +144,14 @@ function soltarVooDoCard(
   triggerFlyingCartAnimation(foto, imgSrc);
 }
 
+function mapasIguais(a: Map<string, string>, b: Map<string, string>): boolean {
+  if (a.size !== b.size) return false;
+  for (const [chave, valor] of a) {
+    if (b.get(chave) !== valor) return false;
+  }
+  return true;
+}
+
 // Global trackers for view transitions to prevent duplicate view-transition-names
 let activeTransitionCardId: string | null = null;
 
@@ -174,15 +182,29 @@ export const ProductCard = memo(function ProductCard({
   const fotoDoCardRef = useRef<HTMLDivElement>(null);
   // Timers do fluxo "Salvando... -> Salvo!" (dois setTimeout encadeados, ver
   // handleAddToCartClick/handleAdicionarComOpcoes) -- o card pode desmontar
-  // no MEIO dessa janela (a vitrine repagina, favoritos remove item com
-  // animação, realtime de estoque re-renderiza a lista) e um setState depois
-  // do unmount é o tipo de aviso que este cleanup existe para evitar.
-  const timersRef = useRef<number[]>([]);
+  // ou receber outro produto no MEIO dessa janela (a vitrine repagina,
+  // favoritos remove item com animação, realtime de estoque re-renderiza a
+  // lista) e um setState depois do unmount ou estado preso de outro produto
+  // são evitados aqui.
+  const timersRef = useRef(new Set<ReturnType<typeof setTimeout>>());
+  const [cartStatus, setCartStatus] = useState<"idle" | "loading" | "success">(
+    "idle",
+  );
+  const cartStatusRef = useRef<"idle" | "loading" | "success">("idle");
+  const produtoAnteriorRef = useRef(product.id);
   useEffect(() => {
+    const timers = timersRef.current;
+    if (produtoAnteriorRef.current !== product.id) {
+      produtoAnteriorRef.current = product.id;
+      cartStatusRef.current = "idle";
+      setCartStatus("idle");
+    }
     return () => {
-      timersRef.current.forEach((id) => window.clearTimeout(id));
+      for (const id of timers) clearTimeout(id);
+      timers.clear();
+      cartStatusRef.current = "idle";
     };
-  }, []);
+  }, [product.id]);
   // Foco: o diálogo da folha (Radix) leva o foco para dentro ao abrir e o
   // prende lá (focus trap) -- isso é dele (13/09). A DEVOLUÇÃO ao fechar NÃO
   // é: o Radix só devolve ao `Trigger`, e esta folha abre por ESTADO, sem
@@ -207,10 +229,6 @@ export const ProductCard = memo(function ProductCard({
     : product.freeShipping
       ? "Frete Grátis"
       : null;
-
-  const [cartStatus, setCartStatus] = useState<"idle" | "loading" | "success">(
-    "idle",
-  );
 
   // ── Escolha de opções no próprio card ──────────────────────────────────
   // Mesmas regras da página de produto (ProductView): só variantes ATIVAS
@@ -282,6 +300,10 @@ export const ProductCard = memo(function ProductCard({
   const [escolhasDosEixos, setEscolhasDosEixos] = useState<Map<string, string>>(
     () => new Map(),
   );
+  const escolhasValidas = useMemo(
+    () => escolherValorDoEixo(modeloDeEixos, escolhasDosEixos),
+    [modeloDeEixos, escolhasDosEixos],
+  );
   const [eixoAberto, setEixoAberto] = useState<string | null>(null);
   const [avisoDaEscolha, setAvisoDaEscolha] = useState<{
     chave: string;
@@ -324,14 +346,41 @@ export const ProductCard = memo(function ProductCard({
   }, [folhaOpcoesAberta, eixoAberto, idDaFolha]);
 
   // Estoque recebido em tempo real pode invalidar uma escolha já feita.
-  // Limpa só o valor incompatível e explica, sem selecionar um substituto.
+  // Com a folha aberta, limpa só o valor incompatível e explica, sem
+  // selecionar um substituto. Com a folha fechada, limpa em silêncio (sem
+  // aviso nem abrir eixo) para não manter escolha morta nem cair no preço base.
   useEffect(() => {
-    if (!folhaOpcoesAberta) return;
-    const validas = escolherValorDoEixo(modeloDeEixos, escolhasDosEixos);
+    if (!folhaOpcoesAberta) {
+      if (!mapasIguais(escolhasDosEixos, escolhasValidas)) {
+        setEscolhasDosEixos(escolhasValidas);
+      }
+      setSelecionadas((antes) => {
+        const proximas = resolverSelecaoDosEixos(
+          modeloDeEixos,
+          escolhasValidas,
+          antes,
+        );
+        return mapasIguais(antes, proximas) ? antes : proximas;
+      });
+      return;
+    }
     const removido = modeloDeEixos.eixos.find(
-      (e) => escolhasDosEixos.has(e.chave) && !validas.has(e.chave),
+      (e) => escolhasDosEixos.has(e.chave) && !escolhasValidas.has(e.chave),
     );
-    if (!removido) return;
+    if (!removido) {
+      if (!mapasIguais(escolhasDosEixos, escolhasValidas)) {
+        setEscolhasDosEixos(escolhasValidas);
+      }
+      setSelecionadas((antes) => {
+        const proximas = resolverSelecaoDosEixos(
+          modeloDeEixos,
+          escolhasValidas,
+          antes,
+        );
+        return mapasIguais(antes, proximas) ? antes : proximas;
+      });
+      return;
+    }
     const outros = modeloDeEixos.eixos
       .filter((e) => e.chave !== removido.chave)
       .flatMap((e) => escolhasDosEixos.get(e.chave) ?? [])
@@ -340,12 +389,17 @@ export const ProductCard = memo(function ProductCard({
       chave: removido.chave,
       texto: `${escolhasDosEixos.get(removido.chave)}${outros ? ` em ${outros}` : ""} acabou agora.`,
     });
-    setEscolhasDosEixos(validas);
-    setSelecionadas((antes) =>
-      resolverSelecaoDosEixos(modeloDeEixos, validas, antes),
-    );
+    setEscolhasDosEixos(escolhasValidas);
+    setSelecionadas((antes) => {
+      const proximas = resolverSelecaoDosEixos(
+        modeloDeEixos,
+        escolhasValidas,
+        antes,
+      );
+      return mapasIguais(antes, proximas) ? antes : proximas;
+    });
     setEixoAberto(removido.chave);
-  }, [modeloDeEixos, escolhasDosEixos, folhaOpcoesAberta]);
+  }, [modeloDeEixos, escolhasDosEixos, escolhasValidas, folhaOpcoesAberta]);
 
   const fotoDaCor = modeloDeEixos.grupos.flatMap((g) =>
     g.linhas.filter(
@@ -355,26 +409,37 @@ export const ProductCard = memo(function ProductCard({
           .filter(eixoEhCor)
           .some(
             (e) =>
-              escolhasDosEixos.has(e.chave) &&
-              l.valores[e.indice] === escolhasDosEixos.get(e.chave),
+              escolhasValidas.has(e.chave) &&
+              l.valores.at(e.indice) === escolhasValidas.get(e.chave),
           ),
     ),
   )[0]?.variante.imageUrl;
 
-  const selecionadasObjs = Array.from(selecionadas)
-    .map(([nome, valor]) =>
-      product.variants?.find((v) => v.name === nome && v.value === valor),
-    )
-    .filter(Boolean) as ProductVariant[];
+  const selecionadasObjs = useMemo(
+    () =>
+      Array.from(selecionadas)
+        .map(([nome, valor]) => {
+          const candidatas = product.variants?.filter(
+            (v) => v.active && v.name === nome && v.value === valor,
+          );
+          return (
+            candidatas?.find((v) => v.stockIncrement > 0) ?? candidatas?.[0]
+          );
+        })
+        .filter((v): v is ProductVariant => Boolean(v)),
+    [product.variants, selecionadas],
+  );
+  const selecaoCompleta =
+    temGruposDeOpcao && selecionadasObjs.length === variantGroups.size;
 
   // Preço da variação PRINCIPAL (a que vai ao carrinho e o servidor cobra).
   const precoAtual = precoDaEscolha(product, selecionadasObjs);
-  const estoqueAtual = temGruposDeOpcao
-    ? selecionadasObjs.length > 0
-      ? Math.min(...selecionadasObjs.map((v) => v?.stockIncrement || 0))
-      : product.stock
+  const estoqueAtual = selecaoCompleta
+    ? Math.min(...selecionadasObjs.map((v) => v?.stockIncrement || 0))
     : product.stock;
-  const imagemDaVariante = selecionadasObjs.find((v) => v?.imageUrl)?.imageUrl;
+  const imagemDaVariante = selecaoCompleta
+    ? selecionadasObjs.find((v) => v?.imageUrl)?.imageUrl
+    : undefined;
   // Mesma capa da página do produto: a primeira foto REAL. Cadastro antigo
   // guarda [marcador, foto real] e o cartão cinza aparecia aqui. Sem foto real,
   // fica o marcador que o mapper devolve ("Sem foto").
@@ -442,8 +507,7 @@ export const ProductCard = memo(function ProductCard({
   // O número anunciado nunca sai dessa escolha morta ("Restam 0" num card que
   // vende): volta ao total do produto, como quando nada foi escolhido. A folha
   // e o carrinho seguem usando `estoqueAtual`, e a folha limpa a escolha ao abrir.
-  const escolhaMortaNoCard =
-    temGruposDeOpcao && selecionadasObjs.length > 0 && estoqueAtual <= 0;
+  const escolhaMortaNoCard = selecaoCompleta && estoqueAtual <= 0;
   const estoqueAnunciado = escolhaMortaNoCard ? product.stock : estoqueAtual;
   const rotuloAcessivelDoBotao =
     cartStatus !== "idle"
@@ -471,12 +535,12 @@ export const ProductCard = memo(function ProductCard({
         ...product,
         variants: variantesCompativeis(
           modeloDeEixos,
-          escolhaMortaNoCard ? new Map() : escolhasDosEixos,
+          escolhaMortaNoCard ? new Map() : escolhasValidas,
         ),
       }),
-    [product, modeloDeEixos, escolhasDosEixos, escolhaMortaNoCard],
+    [product, modeloDeEixos, escolhasValidas, escolhaMortaNoCard],
   );
-  const escolhendo = selecionadasObjs.length > 0 && !escolhaMortaNoCard;
+  const escolhendo = selecaoCompleta && !escolhaMortaNoCard;
   const precoMostrado = escolhendo ? precoAtual : vitrine.preco;
   const aPartirDe = !escolhendo && vitrine.aPartirDe;
   const precoOriginalMostrado = escolhendo
@@ -499,7 +563,7 @@ export const ProductCard = memo(function ProductCard({
           ? "Carrinho"
           : cartStatus === "loading"
             ? "Salvando..."
-            : "Salvo!";
+            : "No carrinho";
   // Layout "linha": o nome do produto é o ÚNICO alvo focável de abrir; preço e
   // estoque entram no anúncio dele (aria-describedby), então cada linha é
   // lida como "nome, preço, estoque".
@@ -525,7 +589,7 @@ export const ProductCard = memo(function ProductCard({
     // `disabled`, para o leitor de tela não perder o foco) -- e `aria-disabled`
     // NÃO bloqueia clique. Quem bloqueia é esta guarda: o `disabled` de antes
     // calava TODOS os caminhos abaixo, inclusive o que abre o produto.
-    if (cartStatus !== "idle") return;
+    if (cartStatusRef.current !== "idle") return;
 
     // Card inteligente (folha, 13/09): o botão do card SÓ ABRE a folha — a
     // escolha e o "Adicionar" moram no rodapé dela. O rótulo do botão do
@@ -545,30 +609,33 @@ export const ProductCard = memo(function ProductCard({
       return;
     }
 
-    if (cartStatus !== "idle") return;
-
     // Pede ao carrinho ANTES de comemorar: se nada entrou (estoque no teto),
     // o botão fica como estava e o aviso de estoque do carrinho é a resposta.
     const entrou = onAddToCart?.(product, e);
     if (entrou === 0) return;
 
+    cartStatusRef.current = "loading";
     setCartStatus("loading");
+
+    const idLoading = setTimeout(() => {
+      timersRef.current.delete(idLoading);
+      cartStatusRef.current = "success";
+      setCartStatus("success");
+      const idSuccess = setTimeout(() => {
+        timersRef.current.delete(idSuccess);
+        cartStatusRef.current = "idle";
+        setCartStatus("idle");
+      }, 1500);
+      timersRef.current.add(idSuccess);
+    }, 600);
+    timersRef.current.add(idLoading);
 
     const startEl = (e.currentTarget as HTMLElement) || document.body;
     triggerFlyingCartAnimation(startEl, capaDoProduto);
-
-    const idLoading = window.setTimeout(() => {
-      setCartStatus("success");
-      const idSuccess = window.setTimeout(() => {
-        setCartStatus("idle");
-      }, 1500);
-      timersRef.current.push(idSuccess);
-    }, 600);
-    timersRef.current.push(idLoading);
   };
 
   const handleAdicionarComOpcoes = () => {
-    if (cartStatus !== "idle" || nenhumaOpcaoDisponivel) return;
+    if (cartStatusRef.current !== "idle" || nenhumaOpcaoDisponivel) return;
     if (primeiroEixoPendente) {
       setEixoAberto(primeiroEixoPendente.chave);
       focarEscolhaDaFolha(idDaFolha, primeiroEixoPendente.chave);
@@ -593,6 +660,7 @@ export const ProductCard = memo(function ProductCard({
       });
       return;
     }
+    if (!selecaoCompleta) return;
 
     // Produto de cadastro antigo com cor e tamanho separados: a chave leva as
     // DUAS escolhas (na ordem do cadastro) e o carrinho faz uma linha por
@@ -622,6 +690,7 @@ export const ProductCard = memo(function ProductCard({
     // opção -- o aviso de estoque já foi dado pelo carrinho.
     if (entrou === 0) return;
 
+    cartStatusRef.current = "loading";
     setCartStatus("loading");
     // A bolinha NÃO voa agora: com a folha aberta ela cruzaria o conteúdo
     // dela rumo a um carrinho coberto. Fica anotada e sai quando a folha
@@ -634,23 +703,27 @@ export const ProductCard = memo(function ProductCard({
     // fora, Escape e guardião do sheet.tsx seguem intactos). A escolha de
     // variação continua viva no card (reabrir mantém; ver teste irmão), e a
     // quantidade volta a 1 — pedido novo começa do um.
-    const idLoading = window.setTimeout(() => {
+    const idLoading = setTimeout(() => {
+      timersRef.current.delete(idLoading);
+      cartStatusRef.current = "success";
       setCartStatus("success");
       // 700 ms de "Salvo!" visível: o olho registra a confirmação antes da
       // folha deslizar para fora — e é quando ela termina de sair que a
       // bolinha voa (`soltarVooDoCard`).
-      const idFechar = window.setTimeout(() => {
+      const idFechar = setTimeout(() => {
+        timersRef.current.delete(idFechar);
+        cartStatusRef.current = "idle";
         setCartStatus("idle");
         setQuantidade(1);
         setFolhaOpcoesAberta(false);
       }, 700);
-      timersRef.current.push(idFechar);
+      timersRef.current.add(idFechar);
     }, 600);
-    timersRef.current.push(idLoading);
+    timersRef.current.add(idLoading);
   };
 
   const escolherOpcaoDoEixo = (chave: string, valor: string) => {
-    if (cartStatus !== "idle") return;
+    if (cartStatusRef.current !== "idle") return;
     if (escolhasDosEixos.get(chave) === valor) {
       // O marcado só recolhe; todos os demais valores com estoque global
       // continuam tocáveis, mesmo incompatíveis com a combinação atual.
@@ -1313,6 +1386,7 @@ export const ProductCard = memo(function ProductCard({
               aviso={avisoDaEscolha}
               imagem={imagemDaVariante || fotoDaCor || capaDoProduto}
               preco={precoMostrado}
+              aPartirDe={aPartirDe}
               estoque={estoqueAtual}
               quantidade={quantidade}
               indisponivel={nenhumaOpcaoDisponivel}

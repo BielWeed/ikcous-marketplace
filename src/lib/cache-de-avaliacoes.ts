@@ -13,8 +13,19 @@ import type { Review } from "@/types";
 // (lojista), ou as pendentes da cliente: por isso é dado de quem estava
 // logado e some no logout e na troca de conta.
 export const REVIEWS_CACHE_KEY_PREFIX = PREFIXO_DE_AVALIACOES;
+const LIMITE_EM_MEMORIA = 50;
 
 const memoryReviewsCache = new Map<string, Review[]>();
+
+const gravarNaMemoria = (productId: string, lista: Review[]) => {
+  memoryReviewsCache.delete(productId);
+  memoryReviewsCache.set(productId, lista);
+  while (memoryReviewsCache.size > LIMITE_EM_MEMORIA) {
+    const maisAntiga = memoryReviewsCache.keys().next().value;
+    if (maisAntiga === undefined) break;
+    memoryReviewsCache.delete(maisAntiga);
+  }
+};
 
 // Geração do cache: sobe a cada limpeza (logout, troca de conta). Quem começa
 // uma leitura captura o número e, quando a resposta chega, só grava se ele não
@@ -34,7 +45,10 @@ const ehListaDeAvaliacoes = (valor: unknown): valor is Review[] =>
 
 export const getReviewsCache = (productId: string): Review[] | null => {
   if (memoryReviewsCache.has(productId)) {
-    return memoryReviewsCache.get(productId) as Review[];
+    const lista = memoryReviewsCache.get(productId) as Review[];
+    memoryReviewsCache.delete(productId);
+    memoryReviewsCache.set(productId, lista);
+    return lista;
   }
   if (typeof window !== "undefined") {
     try {
@@ -44,7 +58,7 @@ export const getReviewsCache = (productId: string): Review[] | null => {
       if (stored) {
         const parsed: unknown = JSON.parse(stored);
         if (ehListaDeAvaliacoes(parsed)) {
-          memoryReviewsCache.set(productId, parsed);
+          gravarNaMemoria(productId, parsed);
           return parsed;
         }
         // Formato ruim (`{}`, texto, número, `[null]`): vale como "sem cache".
@@ -60,7 +74,7 @@ export const getReviewsCache = (productId: string): Review[] | null => {
 };
 
 export const updateReviewsCache = (productId: string, newReviews: Review[]) => {
-  memoryReviewsCache.set(productId, newReviews);
+  gravarNaMemoria(productId, newReviews);
   if (typeof window !== "undefined") {
     try {
       gravarCopiaPorProduto(
