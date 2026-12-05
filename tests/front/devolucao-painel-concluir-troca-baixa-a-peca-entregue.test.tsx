@@ -188,6 +188,7 @@ beforeEach(() => {
   respostas.clear();
   tabelas.clear();
   falhaDe.clear();
+  respostas.set("admin_desistencias_listar", { total: 0, itens: [] });
   respostas.set("admin_devolucoes_listar", {
     total: 1,
     contagem: { recebida: 1 },

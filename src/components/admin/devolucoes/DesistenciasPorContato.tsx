@@ -9,7 +9,7 @@ import { supabase } from "@/lib/supabase";
 import { useEffect, useId, useRef, useState } from "react";
 
 const BOTAO =
-  "min-h-11 rounded-xl border border-admin-border px-3 py-2 text-sm font-semibold disabled:opacity-50";
+  "min-h-11 rounded-xl border border-solid border-admin-border px-3 py-2 text-sm font-semibold disabled:opacity-50";
 const ERRO_DE_LEITURA = "Não consegui carregar as desistências.";
 const ERRO_DE_MARCACAO =
   "Não deu para confirmar a marcação. Atualize a lista antes de tentar de novo.";
