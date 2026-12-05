@@ -90,6 +90,18 @@ vi.mock("@/hooks/useLeaderElection", () => ({
   useLeaderElection: () => ({ isLeader: false }),
 }));
 
+vi.mock("@/hooks/useOnlineStatus", async (importOriginal) => {
+  const diagnostico = {
+    isOffline: false,
+    latency: 0,
+    quality: "excellent",
+  } as const;
+  return {
+    ...(await importOriginal<typeof import("@/hooks/useOnlineStatus")>()),
+    useConnectionDiagnostics: () => diagnostico,
+  };
+});
+
 vi.mock("@/hooks/useOrders", () => ({
   useOrders: () => ({ loadOrders: vi.fn() }),
 }));

@@ -424,6 +424,7 @@ const ORDEM_DE_URGENCIA: TipoDeAviso[] = [
   // Dinheiro que entrou com o pedido ja cancelado: a cliente espera a devolucao.
   "pago_depois",
   "devolucao",
+  "desistencia",
   // Pedido de privacidade tem prazo legal (15 dias) correndo, como a devolucao.
   "privacidade",
   // Marcar o recebimento destrava a cliente que quer devolver: logo depois da

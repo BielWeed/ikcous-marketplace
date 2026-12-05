@@ -110,6 +110,21 @@ describe("montarAvisos", () => {
     expect(montarAvisos({ ...VAZIO, devolucoesSolicitadas: 0 })).toEqual([]);
   });
 
+  it("ordena desistencias logo depois das devolucoes e antes da privacidade", () => {
+    const avisos = montarAvisos({
+      ...VAZIO,
+      devolucoesSolicitadas: 1,
+      desistenciasPorConferir: 1,
+      pedidosDePrivacidadeAbertos: 1,
+    });
+
+    expect(avisos.map((a) => a.tipo)).toEqual([
+      "devolucao",
+      "desistencia",
+      "privacidade",
+    ]);
+  });
+
   it("pedidos de privacidade abertos viram UM aviso que conta no cracha, abre Ajustes e vem depois da devolucao", () => {
     const um = montarAvisos({ ...VAZIO, pedidosDePrivacidadeAbertos: 1 });
     expect(um).toHaveLength(1);
