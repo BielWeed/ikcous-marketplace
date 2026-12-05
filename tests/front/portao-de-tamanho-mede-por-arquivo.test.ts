@@ -74,7 +74,7 @@ describe(".size-limit.cjs — o portão mede o que o servidor entrega", () => {
     expect(trechoCss).toContain("webpack: false");
   });
 
-  it("os tetos de JS são os fixados: cliente 734 kB, painel 654 kB", () => {
+  it("os tetos de JS são os fixados: cliente 738 kB, painel 654 kB", () => {
     // cliente 696 -> 700 em 21/11/2026 (1.5.230; o CI mediu 697,13 kB, 1,13 kB acima; regra do dono: o teto sobe).
     // Se algum PR precisar mexer num teto, que seja explícito AQUI: mudar o
     // número quebra este teste de propósito. cliente 652 -> 656 e painel 530 -> 534 em 12/11/2026 (1.5.173; a base ficou sem folga e cada PR novo reprovava; regra do dono: o teto sobe).
@@ -170,7 +170,8 @@ describe(".size-limit.cjs — o portão mede o que o servidor entrega", () => {
     // cliente 726 -> 728 em 03/12/2026 (trem 9 + escala 300, 14 pecas combinadas com #2452; build local mediu 725,78 kB, 0,22 kB abaixo de 726 kB, Math.ceil(725,78) + 2 = 728 kB; regra do dono: o teto sobe);
     // cliente 728 -> 730 em 03/12/2026 (trem 11 combinado com trem 10 #2456 na base 62d24315; antes 726,03 kB, combinado 726,82 kB no build local fixture, so 1,18 kB abaixo de 728 kB; novo teto 730 kB deixa 3,18 kB de margem para o Linux CI; regra do dono: o teto sobe);
     // cliente 730 -> 734 em 03/12/2026 (trem 16 sobre cc3adfd9c: T28-A, T29-A, T29-B, T34-A, T35-B, T40-A na vitrine; base pos-trem 14/15 ~729,1 kB, trem 16 mediu 730,59 kB no fixture local, +587 B acima de 730 kB; novo teto 734 kB deixa 3,41 kB de folga para ruido de brotli/hash no Linux CI e nota da 1.5.264; regra do dono: o teto sobe);
-    expect(entrada("cliente.map(")).toContain('limit: "734 kB"');
+    // PR #2152: cliente 734 -> 738 kB; CI mediu 737,20 kB.
+    expect(entrada("cliente.map(")).toContain('limit: "738 kB"');
     // painel 542 -> 546 em 15/11/2026 (1.5.192; medido 542,08 kB no build local, 84 B acima do teto; regra do dono: o teto sobe);
     // painel 546 -> 550 em 18/11/2026 (1.5.209; medido 546,09 kB no build local, 87 B acima do teto; regra do dono: o teto sobe);
     // painel 550 -> 554 em 20/11/2026 (1.5.228; medido 550,27 kB no build local, 274 B acima do teto; regra do dono: o teto sobe);
