@@ -6,6 +6,7 @@
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { aplicarModeloDeAvisoComUrl } from "./aplicar-modelo-de-aviso-com-url";
 
 const { estadoDoBanco } = vi.hoisted(() => ({
   estadoDoBanco: {
@@ -348,7 +349,11 @@ describe("AdminPushView — tela organizada e compacta", () => {
     const gatilho = hospedeiro.querySelector("#push-destination");
     expect(gatilho?.textContent).toContain("Página Inicial da Loja");
     expect(gatilho?.textContent).toContain("Mudar");
-    expect(texto()).toContain("Avançado: abrir outra página");
+    const avancado = botaoCom("Avançado: abrir outra página");
+    expect(avancado?.getAttribute("aria-expanded")).toBe("false");
+    expect(
+      hospedeiro.querySelector("#push-custom-path")?.closest("[hidden]"),
+    ).not.toBeNull();
 
     await act(async () => {
       historico.click();
@@ -391,18 +396,7 @@ describe("AdminPushView — tela organizada e compacta", () => {
     await act(async () => {
       botaoCom("Ao tocar na mensagem")!.click();
     });
-    await act(async () => {
-      botaoCom("Avançado: abrir outra página")!.click();
-    });
-    const campo =
-      hospedeiro.querySelector<HTMLInputElement>("#push-custom-path")!;
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(
-        window.HTMLInputElement.prototype,
-        "value",
-      )?.set?.call(campo, "/product-detail?id=p1");
-      campo.dispatchEvent(new Event("input", { bubbles: true }));
-    });
+    await aplicarModeloDeAvisoComUrl(hospedeiro, "/product-detail?id=p1");
     await act(async () => {
       await esperar(400);
     });

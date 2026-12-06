@@ -1422,7 +1422,7 @@ export const AdminProductsView = memo(function AdminProductsView({
         active !== false && expandedHelp["global-guide"] ? "aberto" : undefined
       }
     >
-      <header className="admin-topo-cabecalho flex h-[76px] items-center justify-between gap-3 px-5">
+      <header className="admin-topo-cabecalho produtos-cabecalho flex h-[76px] items-center justify-between gap-3 px-5">
         <div className="min-w-0">
           <AdminPageHeader
             titulo={NOMES_DO_PAINEL["admin-products"]}
@@ -1457,7 +1457,42 @@ export const AdminProductsView = memo(function AdminProductsView({
             </span>
           </div>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="produtos-cabecalho-acoes flex shrink-0 items-center gap-2">
+          <AcaoDaBarra ativa={active !== false} aria-label="Ações dos produtos">
+            {/* Na prateleira móvel o botão offline tem texto curto, incluído
+                no nome acessível. Fornecedores continua acessível offline. */}
+            <button
+              type="button"
+              onClick={() => handleLocalNavigate("admin-fornecedores")}
+              className="produto-secundario min-w-0 flex-1"
+            >
+              <Factory
+                aria-hidden="true"
+                className="size-5 shrink-0 max-[340px]:hidden"
+              />
+              <span className="min-w-0">Fornecedores</span>
+            </button>
+            <button
+              type="button"
+              disabled={isOffline}
+              aria-label={
+                isOffline ? "Novo produto indisponível sem internet" : undefined
+              }
+              title={
+                isOffline ? "Novo produto indisponível sem internet" : undefined
+              }
+              onClick={() => handleLocalNavigate("admin-product-form")}
+              className="produto-principal admin-barra-principal min-w-0 flex-1"
+            >
+              <Plus
+                aria-hidden="true"
+                className="size-5 shrink-0 max-[340px]:hidden"
+              />
+              <span className="min-w-0">
+                {isOffline ? "Sem internet" : "Novo produto"}
+              </span>
+            </button>
+          </AcaoDaBarra>
           <BaixarPlanilhaProdutos
             permitido={podeExportarProdutos}
             nomeLoja={nomeDaLoja}
@@ -1815,6 +1850,7 @@ export const AdminProductsView = memo(function AdminProductsView({
                 {viewMode === "detailed" ? (
                   <div
                     key="detailed-grid"
+                    data-produtos-detalhados=""
                     className="grid grid-cols-1 items-start gap-4 md:grid-cols-2 xl:grid-cols-3"
                   >
                     {effectiveLoading && lista.length === 0
@@ -1850,7 +1886,7 @@ export const AdminProductsView = memo(function AdminProductsView({
                 ) : (
                   <div
                     key="compact-grid"
-                    className="grid grid-cols-2 items-stretch gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5"
+                    className="produtos-grade grid grid-cols-2 items-stretch gap-4 sm:grid-cols-3"
                   >
                     {effectiveLoading && lista.length === 0
                       ? Array.from({ length: 12 }).map((_, i) => (
@@ -1891,6 +1927,7 @@ export const AdminProductsView = memo(function AdminProductsView({
           <div className="relative">
             {/* Missão 06 (C2): paginação única do painel */}
             <PaginacaoAdmin
+              aparencia="produtos"
               className="produtos-paginacao"
               pagina={paginaAtual}
               totalPaginas={totalPages}
@@ -1902,35 +1939,22 @@ export const AdminProductsView = memo(function AdminProductsView({
                 shouldScrollToTop.current = true;
               }}
             />
-            {totalDaLista > 0 &&
-              (totalPages > 1 ? (
-                <p className="produtos-pagina text-xs font-semibold">
-                  {Math.min(paginaAtual + 1, totalPages)} de {totalPages}
+            {totalDaLista > 0 && totalPages <= 1 && (
+              <div className="lg:hidden">
+                <div className="flex items-center justify-center gap-4 text-xs">
+                  <button type="button" disabled className="produto-secundario">
+                    Anterior
+                  </button>
+                  <span className="font-semibold">1 de 1</span>
+                  <button type="button" disabled className="produto-secundario">
+                    Próximo
+                  </button>
+                </div>
+                <p className="mt-3 text-center text-[11px] text-zinc-400">
+                  Todos os resultados estão nesta página.
                 </p>
-              ) : (
-                <>
-                  <div className="flex items-center justify-center gap-4 text-xs">
-                    <button
-                      type="button"
-                      disabled
-                      className="produto-secundario"
-                    >
-                      Anterior
-                    </button>
-                    <span className="font-semibold">1 de 1</span>
-                    <button
-                      type="button"
-                      disabled
-                      className="produto-secundario"
-                    >
-                      Próximo
-                    </button>
-                  </div>
-                  <p className="mt-3 text-center text-[11px] text-zinc-400">
-                    Todos os resultados estão nesta página.
-                  </p>
-                </>
-              ))}
+              </div>
+            )}
           </div>
 
           {/* Empty State — só depois que o servidor REALMENTE respondeu "nenhum" */}
@@ -2055,47 +2079,6 @@ export const AdminProductsView = memo(function AdminProductsView({
             </div>
           )}
         </div>
-        <AcaoDaBarra ativa={active !== false}>
-          {/* Central de Fornecedores (E1): dois botões lado a lado, como na
-              barra de Clientes. "Fornecedores" é secundário e fica à esquerda;
-              "Novo produto" segue sendo o ÚNICO amarelo da barra, à direita.
-              Sem internet a frase "Novo produto indisponível" não cabe em meia
-              barra: o botão diz "Sem internet" e leva o nome completo no
-              `aria-label` (o texto visível continua dentro do nome, regra de
-              acessibilidade "rótulo no nome") e no `title`. Fornecedores segue
-              ligado sem internet: a tela dele explica a falta de conexão. */}
-          <button
-            type="button"
-            onClick={() => handleLocalNavigate("admin-fornecedores")}
-            className="produto-secundario min-w-0 flex-1"
-          >
-            <Factory
-              aria-hidden="true"
-              className="size-5 shrink-0 max-[340px]:hidden"
-            />
-            <span className="min-w-0">Fornecedores</span>
-          </button>
-          <button
-            type="button"
-            disabled={isOffline}
-            aria-label={
-              isOffline ? "Novo produto indisponível sem internet" : undefined
-            }
-            title={
-              isOffline ? "Novo produto indisponível sem internet" : undefined
-            }
-            onClick={() => handleLocalNavigate("admin-product-form")}
-            className="produto-principal admin-barra-principal min-w-0 flex-1"
-          >
-            <Plus
-              aria-hidden="true"
-              className="size-5 shrink-0 max-[340px]:hidden"
-            />
-            <span className="min-w-0">
-              {isOffline ? "Sem internet" : "Novo produto"}
-            </span>
-          </button>
-        </AcaoDaBarra>
 
         {/* Modal de Ajuda Global */}
         <FolhaDoPainel
@@ -3401,7 +3384,7 @@ const AdminProductCard = memo(function AdminProductCard({
     );
   }
 
-  // Grade: nome inteiro e preço ancorado ao rodapé de cada linha.
+  // Grade: nome inteiro e ações alinhadas no fim dos cartões no desktop.
   return (
     <motion.div
       layout
@@ -3437,7 +3420,7 @@ const AdminProductCard = memo(function AdminProductCard({
         </MenuDoProduto>
         <h4 className="sr-only">{product.name}</h4>
         <div className="flex min-w-0 flex-1 flex-col px-2.5 pb-2.5">
-          <div className="mt-auto pt-3">
+          <div className="produto-compacto-dados mt-auto pt-3">
             <p className="break-words text-xl font-bold tabular-nums">
               {precoCobradoNaLista(product)}
             </p>
@@ -3464,7 +3447,7 @@ const AdminProductCard = memo(function AdminProductCard({
               )}
               <Badge
                 className={cn(
-                  "produto-status text-[11px]",
+                  "produto-status text-[11px] lg:text-inherit",
                   estado === "Em Operação" && "sr-only",
                 )}
               >

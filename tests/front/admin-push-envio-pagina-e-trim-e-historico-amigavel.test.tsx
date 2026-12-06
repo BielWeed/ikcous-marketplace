@@ -9,6 +9,7 @@
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { aplicarModeloDeAvisoComUrl } from "./aplicar-modelo-de-aviso-com-url";
 import { confirmarEnvioSePerguntar } from "./confirma-envio-para-todos";
 
 const { estado, invokeSendPush, chamadasDeRange, toastError } = vi.hoisted(
@@ -223,15 +224,8 @@ describe("Avisar clientes: envio paginado, texto em branco e historico amigavel"
     "não envia um aviso com link de pedido inválido: %s",
     async (caminho) => {
       await abrirTela();
+      await aplicarModeloDeAvisoComUrl(hospedeiro, caminho);
       await escrever("Seu pedido", "Veja os detalhes");
-      await act(async () => botao("Ao tocar na mensagem")!.click());
-      await act(async () => botao("Avançado: abrir outra página")!.click());
-      await act(async () => {
-        digitar(
-          hospedeiro.querySelector<HTMLInputElement>("#push-custom-path")!,
-          caminho,
-        );
-      });
       await enviar();
 
       expect(invokeSendPush).not.toHaveBeenCalled();

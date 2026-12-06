@@ -120,3 +120,32 @@ it("chip seleciona, folha repete a escolha, selo conta e limpar remove busca e c
     "Todas as categorias",
   );
 });
+
+it("revela o chip cortado sem rolar a aba verticalmente", async () => {
+  await act(async () => root.render(<Tela />));
+  const faixa = host.querySelector<HTMLDivElement>('[role="group"]')!;
+  const [primeiro, ultimo] = faixa.querySelectorAll("button");
+  Object.defineProperties(faixa, {
+    clientWidth: { value: 100 },
+    scrollWidth: { value: 200 },
+  });
+  faixa.getBoundingClientRect = () => new DOMRect(20, 300, 100, 44);
+  primeiro.getBoundingClientRect = () =>
+    new DOMRect(20 - faixa.scrollLeft, 300, 100, 44);
+  ultimo.getBoundingClientRect = () =>
+    new DOMRect(120 - faixa.scrollLeft, 300, 100, 44);
+  const scrollNaAba = () => {
+    host.scrollTop = 300;
+  };
+  primeiro.scrollIntoView = scrollNaAba;
+  ultimo.scrollIntoView = scrollNaAba;
+  host.scrollTop = 14;
+
+  await act(async () => ultimo.click());
+  expect(faixa.scrollLeft).toBe(100);
+  expect(host.scrollTop).toBe(14);
+
+  await act(async () => primeiro.click());
+  expect(faixa.scrollLeft).toBe(0);
+  expect(host.scrollTop).toBe(14);
+});

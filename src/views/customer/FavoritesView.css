@@ -69,3 +69,299 @@
     transition: none;
   }
 }
+
+/* O tablet continua com os cartões e as classes originais. A página no
+   computador já recebe as margens externas da casca. */
+@media (width >= 1024px) {
+  [data-favoritos-view] {
+    --favoritos-papel: hsl(var(--card));
+    --favoritos-suave: hsl(var(--muted));
+    --favoritos-borda: hsl(var(--border));
+    --favoritos-canto: 16px;
+    --favoritos-linha-altura: 114px;
+  }
+
+  [data-favoritos-view] [data-favoritos-cabecalho] {
+    padding-block: 1.5rem 1rem;
+  }
+
+  [data-favoritos-view="lista"] [data-favoritos-cabecalho] {
+    margin-block-end: 0.75rem;
+    border-block-end: 1px solid var(--favoritos-borda);
+  }
+
+  [data-favoritos-view] [data-favoritos-cabecalho] h1 {
+    font-size: clamp(1.875rem, 2.5vw, 2.25rem);
+    line-height: 1.12;
+    letter-spacing: -0.045em;
+  }
+
+  [data-favoritos-view] [data-favoritos-cabecalho] p {
+    font-size: 0.875rem;
+  }
+
+  [data-favoritos-view] .favorites-chip {
+    border-radius: 10px;
+  }
+
+  [data-favoritos-view] .favorites-atalhos {
+    gap: 0.5rem;
+    padding: 0.25rem;
+    scrollbar-width: thin;
+  }
+
+  [data-favoritos-view] .favorites-atalhos::-webkit-scrollbar {
+    display: block;
+  }
+
+  [data-favoritos-view] .favorites-atalhos .favorites-chip {
+    max-inline-size: 22rem;
+    min-inline-size: 0;
+    padding-block: 0.375rem;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
+  /* Avisos continuam no fluxo: não cobrem os atalhos nem os cartões.
+     O de indisponíveis pode ter texto longo e quebrar antes do botão. */
+  [data-favoritos-view] [data-favoritos-aviso] {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    min-block-size: 52px;
+    padding-block: 0.25rem;
+    gap: 0.25rem 0.75rem;
+  }
+
+  [data-favoritos-view] [data-favoritos-aviso] button {
+    margin-inline-start: auto;
+  }
+
+  [data-favoritos-view] [data-testid="faixa-catalogo-parcial"] > button {
+    justify-content: flex-start;
+    text-align: start;
+  }
+
+  /* Painel compacto: ícone, mensagem e próxima ação na mesma faixa. */
+  [data-favoritos-view="erro"],
+  [data-favoritos-view] [data-favoritos-painel] {
+    display: grid;
+    grid-template-columns: 60px minmax(0, 1fr) auto;
+    grid-template-rows: auto auto;
+    place-content: center stretch;
+    min-block-size: 116px;
+    padding: 1rem 1.25rem;
+    gap: 0.375rem 1rem;
+    border: 1px solid var(--favoritos-borda);
+    border-radius: var(--favoritos-canto);
+    background: var(--favoritos-papel);
+    text-align: start;
+  }
+
+  [data-favoritos-view="erro"] {
+    margin-block-start: 1.5rem;
+  }
+
+  [data-favoritos-view="erro"] > :first-child,
+  [data-favoritos-view] [data-favoritos-painel] > :first-child {
+    display: grid;
+    grid-area: 1 / 1 / 3 / 2;
+    place-items: center;
+    align-self: center;
+    inline-size: 60px;
+    block-size: 60px;
+    margin: 0;
+    border-radius: 14px;
+  }
+
+  [data-favoritos-view] [data-favoritos-painel] > :first-child {
+    background: var(--favoritos-suave);
+  }
+
+  [data-favoritos-view="erro"] > :first-child svg,
+  [data-favoritos-view] [data-favoritos-painel] > :first-child svg {
+    inline-size: 26px;
+    block-size: 26px;
+  }
+
+  [data-favoritos-view="erro"] > h2,
+  [data-favoritos-view] [data-favoritos-painel] > h2 {
+    grid-area: 1 / 2 / 2 / 3;
+    align-self: end;
+    margin: 0;
+    font-size: 1.25rem;
+    line-height: 1.25;
+  }
+
+  [data-favoritos-view="erro"] > p,
+  [data-favoritos-view] [data-favoritos-painel] > p {
+    grid-area: 2 / 2 / 3 / 3;
+    align-self: start;
+    max-inline-size: 48rem;
+    margin: 0;
+  }
+
+  [data-favoritos-view="erro"] > button,
+  [data-favoritos-view] [data-favoritos-painel] > button {
+    grid-area: 1 / 3 / 3 / 4;
+    align-self: center;
+    justify-content: center;
+    min-block-size: 44px;
+    margin: 0;
+    padding-inline: 1rem;
+    border-radius: 10px;
+  }
+
+  [data-favoritos-view] [data-favoritos-painel="filtro"] > p {
+    grid-row: 1 / 3;
+    align-self: center;
+    color: hsl(var(--foreground));
+    font-size: 1.125rem;
+    font-weight: 650;
+  }
+
+  [data-favoritos-view] [data-favoritos-sugestoes] {
+    margin-block-start: 1.75rem;
+    padding-block-start: 0;
+    border-block-start: 0;
+  }
+
+  [data-favoritos-view] [data-favoritos-sugestoes] h3:not(:has(button)) {
+    font-size: 1.375rem;
+    font-weight: 650;
+  }
+
+  /* O mesmo conselho já aparece no painel vazio, logo acima. */
+  [data-favoritos-view] [data-favoritos-sugestoes] > :first-child > p {
+    display: none;
+  }
+
+  [data-favoritos-view] [data-favoritos-grade-sugestoes] {
+    gap: 1rem;
+    padding-block-end: 1rem;
+  }
+
+  [data-favoritos-view] [data-favoritos-grade-sugestoes] > div {
+    border-color: var(--favoritos-borda);
+    border-radius: var(--favoritos-canto);
+    background: var(--favoritos-papel);
+  }
+
+  [data-favoritos-view]
+    [data-favoritos-grade-sugestoes]
+    [data-testid="product-card-photo"] {
+    aspect-ratio: 4 / 3;
+    background: var(--favoritos-suave);
+  }
+
+  [data-favoritos-view]
+    [data-favoritos-grade-sugestoes]
+    [data-testid="product-card-photo"]
+    img {
+    object-fit: contain;
+  }
+
+  [data-favoritos-view]
+    [data-favoritos-grade-sugestoes]
+    [data-testid="product-card-photo"]
+    > :has(> [data-botao-favorito]) {
+    transform: none;
+    opacity: 1;
+  }
+
+  [data-favoritos-view] [data-favoritos-secao-titulo] {
+    align-items: center;
+    margin-block-end: 0.625rem;
+  }
+
+  [data-favoritos-view] [data-favoritos-secao-titulo] h2 {
+    font-size: clamp(1.25rem, 1.6vw, 1.5rem);
+    font-weight: 650;
+    letter-spacing: -0.025em;
+    overflow-wrap: anywhere;
+  }
+
+  [data-favoritos-view] [data-favoritos-secao-titulo] > span {
+    padding: 0.375rem 0.625rem;
+    border-radius: 8px;
+    background: var(--favoritos-suave);
+    font-variant-numeric: tabular-nums;
+  }
+
+  [data-favoritos-view] [data-secao] + [data-secao] {
+    margin-block-start: 1.5rem;
+    border-block-start: 1px solid var(--favoritos-borda);
+  }
+
+  [data-favoritos-view]
+    :is(.favorites-product-card, [data-favoritos-cartao-esqueleto]) {
+    min-block-size: var(--favoritos-linha-altura);
+    padding: 12px;
+    gap: 14px;
+    border: 1px solid var(--favoritos-borda);
+    border-radius: var(--favoritos-canto);
+    background: var(--favoritos-papel);
+  }
+
+  [data-favoritos-view] .favorites-product-card {
+    block-size: 100%;
+  }
+
+  [data-favoritos-view] .favorites-product-card:hover {
+    border-color: hsl(var(--muted-foreground) / 45%);
+  }
+
+  [data-favoritos-view]
+    .favorites-product-card
+    [data-testid="product-card-photo"],
+  [data-favoritos-view] [data-favoritos-cartao-esqueleto] > :first-child {
+    border-radius: 12px;
+  }
+
+  [data-favoritos-view] .favorites-product-card h3 > button {
+    font-size: 0.9375rem;
+  }
+
+  [data-favoritos-view]
+    [data-favoritos-grade-sugestoes]
+    [data-testid="product-card-action"] {
+    font-size: 0.75rem;
+    font-weight: 650;
+    letter-spacing: 0;
+    text-transform: none;
+  }
+
+  [data-favoritos-view] .favorites-product-card > :has(> [data-botao-favorito]),
+  [data-favoritos-view] [data-favoritos-acoes-esqueleto] {
+    display: flex;
+    flex: 0 0 auto;
+    flex-direction: row;
+    gap: 0.5rem;
+  }
+
+  [data-favoritos-view] [data-favoritos-acoes-esqueleto] > span {
+    inline-size: 44px;
+    block-size: 44px;
+    border-radius: 10px;
+    background: var(--favoritos-suave);
+  }
+
+  [data-favoritos-view] .favorites-product-card [data-botao-favorito],
+  [data-favoritos-view] [data-testid="product-card-action"] {
+    border-radius: 10px;
+    box-shadow: none;
+  }
+
+  [data-favoritos-view] [data-favoritos-expandir],
+  [data-favoritos-view] [data-favoritos-rodape] {
+    justify-content: flex-start;
+    padding-inline: 0;
+  }
+
+  [data-favoritos-view] [data-favoritos-rodape] > button {
+    padding-inline: 0.75rem;
+    border-radius: 10px;
+    background: var(--favoritos-suave);
+  }
+}

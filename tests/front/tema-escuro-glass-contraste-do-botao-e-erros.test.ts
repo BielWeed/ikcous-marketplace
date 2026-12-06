@@ -92,21 +92,23 @@ const casos = [
     nome: "superfície do vazio de favoritos",
     arquivo: "src/views/customer/FavoritesView.tsx",
     trecho:
-      /<div className="(flex flex-col items-center px-6 pb-6 pt-10 text-center[^"]*)">\s*<div className="mb-6 grid size-28/,
+      /<div\s+data-favoritos-painel="vazio"\s+className="(flex flex-col items-center px-6 pb-6 pt-10 text-center[^"]*)"\s*>\s*<div[^>]*className="[^"]*grid size-28/,
     novas: ["[html[data-theme-mode=glass]_&]:bg-card"],
     antigas: [],
   },
   {
     nome: "superfície do erro de perfil",
     arquivo: "src/views/customer/UserProfileView.tsx",
-    trecho: /if \(loadError\) \{\s*return \(\s*<div className="([^"]*)"/,
+    trecho:
+      /if \(loadError\) \{\s*return \(\s*<div\s+data-perfil-desktop="publico"\s+data-perfil-peca="estado"\s+className="([^"]*)"/,
     novas: ["bg-card"],
     antigas: [],
   },
   {
     nome: "superfície do perfil inexistente",
     arquivo: "src/views/customer/UserProfileView.tsx",
-    trecho: /if \(!profile\) \{\s*return \(\s*<div className="([^"]*)"/,
+    trecho:
+      /if \(!profile\) \{\s*return \(\s*<div\s+data-perfil-desktop="publico"\s+data-perfil-peca="estado"\s+className="([^"]*)"/,
     novas: ["bg-card"],
     antigas: [],
   },

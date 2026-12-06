@@ -177,6 +177,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { toast } from "sonner";
+import "./pedidos-desktop.css";
 
 const CSV_SEM_TAMANHO_E_COR = "CSV_SEM_TAMANHO_E_COR";
 
@@ -2737,9 +2738,9 @@ export const AdminOrdersView = memo(function AdminOrdersView({
   return (
     <div
       ref={viewRef}
-      className="pb-admin h-auto bg-admin-bg font-sans text-white lg:pb-12"
+      className="pedidos-tela pb-admin h-auto bg-admin-bg font-sans text-white lg:pb-12"
     >
-      <header className="admin-topo-cabecalho flex h-[76px] items-center justify-between gap-3 px-5 max-[360px]:grid max-[360px]:h-auto max-[360px]:grid-cols-[minmax(0,1fr)_44px_44px] max-[360px]:gap-2 max-[360px]:py-4 min-[361px]:max-[390px]:gap-2 min-[361px]:max-[390px]:px-3">
+      <header className="pedidos-cabecalho admin-topo-cabecalho flex h-[76px] items-center justify-between gap-3 px-5 max-[360px]:grid max-[360px]:h-auto max-[360px]:grid-cols-[minmax(0,1fr)_44px_44px] max-[360px]:gap-2 max-[360px]:py-4 min-[361px]:max-[390px]:gap-2 min-[361px]:max-[390px]:px-3">
         <div className="min-w-0">
           <AdminPageHeader
             titulo={NOMES_DO_PAINEL["admin-orders"]}
@@ -2958,6 +2959,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
         >
           <DialogContent
             showCloseButton={false}
+            data-pedidos-filtros=""
             className="bottom-0 left-1/2 top-auto z-[80] max-h-[90dvh] max-w-full -translate-x-1/2 translate-y-0 gap-5 overflow-y-auto rounded-b-none rounded-t-[28px] border-admin-border-strong bg-admin-raised p-5 pb-[max(20px,env(safe-area-inset-bottom))] text-zinc-100 data-[state=closed]:slide-out-to-left-1/2 data-[state=open]:slide-in-from-left-1/2 sm:bottom-auto sm:top-1/2 sm:max-w-lg sm:-translate-y-1/2 sm:rounded-[28px] sm:data-[state=closed]:slide-out-to-top-1/2 sm:data-[state=open]:slide-in-from-top-1/2"
           >
             <div className="flex items-center justify-between gap-3">
@@ -3352,13 +3354,16 @@ export const AdminOrdersView = memo(function AdminOrdersView({
               )}
               {!isLoaded && paginatedOrders.length === 0 ? (
                 viewMode === "detailed" ? (
-                  <div className="grid grid-cols-1 gap-4 sm:[grid-template-columns:repeat(auto-fill,minmax(22rem,1fr))]">
+                  <div
+                    data-pedidos-cartoes=""
+                    className="grid grid-cols-1 gap-4 sm:[grid-template-columns:repeat(auto-fill,minmax(22rem,1fr))]"
+                  >
                     {Array.from({ length: 6 }).map((_, i) => (
                       <AdminOrderCardSkeleton key={i} viewMode="detailed" />
                     ))}
                   </div>
                 ) : (
-                  <div className="grid grid-cols-1 gap-6 sm:[grid-template-columns:repeat(auto-fill,minmax(20rem,1fr))]">
+                  <div className="pedidos-lista-compacta grid grid-cols-1 gap-6 sm:[grid-template-columns:repeat(auto-fill,minmax(20rem,1fr))]">
                     {Array.from({ length: 10 }).map((_, i) => (
                       <AdminOrderCardSkeleton key={i} viewMode="compact" />
                     ))}
@@ -3532,7 +3537,10 @@ export const AdminOrdersView = memo(function AdminOrdersView({
                   )}
                 </div>
               ) : viewMode === "detailed" ? (
-                <div className="grid grid-cols-1 gap-4 sm:[grid-template-columns:repeat(auto-fill,minmax(22rem,1fr))]">
+                <div
+                  data-pedidos-cartoes=""
+                  className="grid grid-cols-1 gap-4 sm:[grid-template-columns:repeat(auto-fill,minmax(22rem,1fr))]"
+                >
                   {paginatedOrders.map((order, indice) => (
                     <AdminOrderCard
                       key={order.id}
@@ -3557,7 +3565,17 @@ export const AdminOrdersView = memo(function AdminOrdersView({
                   ))}
                 </div>
               ) : (
-                <div className="grid grid-cols-1 gap-6 sm:[grid-template-columns:repeat(auto-fill,minmax(20rem,1fr))]">
+                <div className="pedidos-lista-compacta grid grid-cols-1 gap-6 sm:[grid-template-columns:repeat(auto-fill,minmax(20rem,1fr))]">
+                  {paginatedOrders.length > 0 && (
+                    <div className="pedidos-colunas hidden" aria-hidden="true">
+                      <span>Pedido</span>
+                      <span>Cliente e itens</span>
+                      <span>Pagamento</span>
+                      <span>Status</span>
+                      <span>Valor</span>
+                      <span>Ações</span>
+                    </div>
+                  )}
                   {paginatedOrders.map((order, indice) => (
                     <AdminOrderCard
                       key={order.id}
@@ -3590,6 +3608,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
             o contador "Exibindo X - Y de Z" é o retorno de total que faltava
             (com 8 pedidos a tela nunca dizia quantos existem). */}
         <PaginacaoAdmin
+          className="pedidos-paginacao"
           pagina={currentPage}
           totalPaginas={totalPages}
           totalItens={totalOrders}

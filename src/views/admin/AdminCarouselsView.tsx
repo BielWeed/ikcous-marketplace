@@ -56,6 +56,7 @@ import {
 } from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import "./portas-de-ajustes-desktop.css";
 
 interface AdminCarouselsViewProps {
   onNavigate: (view: View) => void;
@@ -843,9 +844,15 @@ export const AdminCarouselsView = memo(function AdminCarouselsView({
   ).length;
 
   return (
-    <div className="pb-admin relative h-auto w-full max-w-full overflow-x-hidden bg-admin-bg font-sans text-zinc-400 selection:bg-admin-gold/30 selection:text-white">
-      <div className="relative z-10 mx-auto max-w-5xl space-y-4 p-4 lg:max-w-7xl lg:space-y-6 lg:p-6">
-        <div>
+    <div
+      data-porta-ajustes="vitrines"
+      className="pb-admin relative h-auto w-full max-w-full overflow-x-hidden bg-admin-bg font-sans text-zinc-400 selection:bg-admin-gold/30 selection:text-white"
+    >
+      <div
+        data-ajuste-vitrines-grade=""
+        className="relative z-10 mx-auto max-w-5xl space-y-4 p-4 lg:max-w-7xl lg:space-y-6 lg:p-6"
+      >
+        <div data-ajuste-topo="">
           <div className="flex items-center justify-between gap-3">
             <AdminPageHeader
               titulo={NOMES_DO_PAINEL["admin-carousels"]}
@@ -977,12 +984,17 @@ export const AdminCarouselsView = memo(function AdminCarouselsView({
 
         <Reorder.Group
           as="div"
+          data-ajuste-vitrines-lista=""
           axis="y"
           aria-busy={salvandoVitrines}
           values={secoesNaLista}
           onReorder={handleReordenando}
           className="flex flex-col gap-2.5 lg:gap-4"
         >
+          <div data-ajuste-so-desktop="" data-ajuste-vitrines-titulo="">
+            <h2>Ordem na página inicial</h2>
+            <p>Arraste as vitrines para mudar a posição.</p>
+          </div>
           {secoesNaLista.map((sec, index) => (
             <CartaoDaVitrine
               key={sec.id}
@@ -1002,6 +1014,26 @@ export const AdminCarouselsView = memo(function AdminCarouselsView({
             />
           ))}
         </Reorder.Group>
+        <aside data-ajuste-so-desktop="" data-ajuste-vitrines-ordem="">
+          <h2>Ordem de exibição</h2>
+          {configFalhou ? (
+            <p>A ordem não está disponível no momento.</p>
+          ) : activeVitrinesCount > 0 ? (
+            <>
+              <p>Seções ativas, de cima para baixo.</p>
+              <ol>
+                {homeSections
+                  .filter((secao) => secao.active)
+                  .map((secao) => (
+                    <li key={secao.id}>{secao.title}</li>
+                  ))}
+              </ol>
+              <p>Vitrines ocultas não aparecem no app.</p>
+            </>
+          ) : (
+            <p>Nenhuma vitrine ativa.</p>
+          )}
+        </aside>
       </div>
 
       {/* Painel: nova vitrine */}
@@ -1161,6 +1193,7 @@ export const AdminCarouselsView = memo(function AdminCarouselsView({
       >
         <AlertDialogContent
           {...foco.dialogo}
+          data-ajuste-confirmar-exclusao=""
           className="max-w-md rounded-3xl border border-admin-border bg-zinc-950"
         >
           <AlertDialogHeader>

@@ -245,7 +245,7 @@ describe("modo relatório", () => {
 
   it("com 'movimento reduzido' ligado no aparelho o salto é imediato", async () => {
     vi.stubGlobal("matchMedia", (media: string) => ({
-      matches: true,
+      matches: media === "(prefers-reduced-motion: reduce)",
       media,
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
@@ -266,6 +266,38 @@ describe("modo relatório", () => {
     expect(embla.opcoes.at(-1)?.slidesToScroll).toBe(1);
     expect(embla.opcoes.at(-1)?.breakpoints).toBeUndefined();
     expect(embla.opcoes.at(-1)?.loop).toBe(false);
+  });
+
+  it("no desktop mostra os seis cartões sem carrossel e restaura o carrossel ao estreitar", async () => {
+    let larga = true;
+    let aoRedimensionar: (() => void) | undefined;
+    vi.stubGlobal("matchMedia", (media: string) => ({
+      media,
+      matches: media === "(min-width: 1280px)" && larga,
+      addEventListener: (_tipo: string, fn: () => void) => {
+        aoRedimensionar = fn;
+      },
+      removeEventListener: vi.fn(),
+    }));
+
+    await montar({ relatorio: true });
+    const secao = host.querySelector("section")!;
+    const ultimo = host.querySelector('[aria-label="Cartão 6 de 6"]');
+    expect(ultimo).not.toBeNull();
+    expect(secao.querySelectorAll('[role="group"]')).toHaveLength(6);
+    expect(secao.getAttribute("aria-roledescription")).toBeNull();
+    expect(secao.querySelector("button[aria-expanded]")).toBeNull();
+    expect(paginas()).toHaveLength(0);
+    expect(embla.ref).not.toHaveBeenCalled();
+
+    await act(async () => {
+      larga = false;
+      aoRedimensionar?.();
+    });
+    expect(host.querySelector('[aria-label="Cartão 6 de 6"]')).toBe(ultimo);
+    expect(secao.getAttribute("aria-roledescription")).toBe("carrossel");
+    expect(paginas()).toHaveLength(3);
+    expect(embla.ref.mock.calls.at(-1)?.[0]).toBeInstanceOf(HTMLElement);
   });
 
   it("o botão de expandir do relatório marca aria-expanded e esconde as páginas", async () => {

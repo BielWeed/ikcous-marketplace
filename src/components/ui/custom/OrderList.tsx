@@ -241,6 +241,7 @@ function OrderCardSkeleton() {
   return (
     <div
       data-testid="order-card-skeleton"
+      data-pedidos-cartao="reserva"
       aria-hidden="true"
       className="min-h-[278px] rounded-[18px] border border-border bg-background p-4 lg:grid lg:min-h-[251px] lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:gap-x-8 lg:rounded-3xl lg:p-6"
     >
@@ -251,7 +252,10 @@ function OrderCardSkeleton() {
           <div className="h-3 w-1/2 rounded bg-muted" />
         </div>
       </div>
-      <div className="mt-3 min-h-[136px] border-t border-border pt-3 lg:mt-0 lg:min-h-[124px] lg:border-l lg:border-t-0 lg:py-0 lg:pl-8">
+      <div
+        data-pedidos-situacao=""
+        className="mt-3 min-h-[136px] border-t border-border pt-3 lg:mt-0 lg:min-h-[124px] lg:border-l lg:border-t-0 lg:py-0 lg:pl-8"
+      >
         <div className="h-[18px] w-3/4 rounded bg-muted" />
         <div className="mt-2 h-6 w-40 rounded-full bg-muted" />
         <div className="mt-3 flex h-7 items-center justify-between">
@@ -262,7 +266,10 @@ function OrderCardSkeleton() {
         </div>
         <div className="mt-2 h-3.5 w-1/2 rounded bg-muted" />
       </div>
-      <div className="mt-3 flex items-center justify-between border-t border-border pt-3 lg:col-span-2 lg:mt-5">
+      <div
+        data-pedidos-cartao-rodape=""
+        className="mt-3 flex items-center justify-between border-t border-border pt-3 lg:col-span-2 lg:mt-5"
+      >
         <div className="h-3 w-24 rounded bg-muted" />
         <div className="h-11 w-28 rounded-2xl bg-muted" />
       </div>
@@ -291,10 +298,12 @@ function EstadoDaLista({
   return (
     <div
       role={alerta ? "alert" : undefined}
+      data-pedidos-estado=""
       className={cn("text-center px-6", compacto ? "py-2" : "py-8 xs:py-16")}
     >
       {aviso}
       <motion.div
+        data-pedidos-estado-glifo=""
         initial={{ scale: 0.5, opacity: 0 }}
         animate={{ scale: 1, opacity: 1 }}
         className={cn(
@@ -359,6 +368,11 @@ interface OrderListProps {
   onConsultarSemConta?: () => void;
   /** WhatsApp da loja, para quem comprou sem conta (o pedido não aparece aqui). */
   whatsappDaLoja?: string | null;
+  /** No Perfil o cartão é estreito, mesmo no desktop, e tem ações próprias. */
+  acoesDoPerfil?: (order: Order) => {
+    retomarPagamento?: ReactNode;
+    contato?: ReactNode;
+  };
 }
 
 export const OrderList = memo(function OrderList({
@@ -376,6 +390,7 @@ export const OrderList = memo(function OrderList({
   hasAnyOrders,
   onConsultarSemConta,
   whatsappDaLoja,
+  acoesDoPerfil,
 }: Readonly<OrderListProps>) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -551,7 +566,10 @@ export const OrderList = memo(function OrderList({
 
   return (
     <div
-      className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-1"
+      className={cn(
+        "grid grid-cols-1",
+        acoesDoPerfil ? "gap-3" : "gap-4 md:grid-cols-2 lg:grid-cols-1",
+      )}
       aria-busy={isLoadingOrders && orders.length === 0}
     >
       {avisoDeFalha && <div className="col-span-full">{avisoDeFalha}</div>}
@@ -563,6 +581,8 @@ export const OrderList = memo(function OrderList({
         </>
       )}
       {orders.map((order, idx) => {
+        const acoes = acoesDoPerfil?.(order);
+        const TituloDoPedido = acoes ? "h3" : "h4";
         const statusBase = statusConfig[order.status] || statusConfig.pending;
         const retirada =
           order.retiradaNaLoja === true && order.status === "shipping";
@@ -617,36 +637,64 @@ export const OrderList = memo(function OrderList({
                 então teclado e leitor de tela seguem vendo UM botão só. O
                 botão do #id fica acima dele (`relative z-10`) para copiar
                 sem abrir. */}
-            <div className="relative flex h-full flex-col overflow-hidden rounded-[18px] border border-border bg-background p-4 transition-colors duration-300 hover:border-foreground/30 active:scale-[0.99] lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:gap-x-8 lg:rounded-3xl lg:p-6">
+            <div
+              data-pedidos-cartao=""
+              className={cn(
+                "relative flex h-full flex-col overflow-hidden rounded-[18px] border border-border bg-background p-4 transition-colors duration-300 hover:border-foreground/30 active:scale-[0.99]",
+                !acoes &&
+                  "lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:gap-x-8 lg:rounded-3xl lg:p-6",
+              )}
+            >
               {/* Topo: foto, nome e resumo, e o valor. Uma foto só, com o
                   "+N" no canto: fotos lado a lado espremiam o nome e
                   quebravam o resumo em 3 linhas a 375px. */}
-              <div className="flex min-w-0 items-start gap-3">
-                <div className="relative size-14 flex-shrink-0 lg:size-20">
-                  <div className="flex size-full items-center justify-center overflow-hidden rounded-xl bg-muted">
-                    <FotoDaListaDePedidos item={order.items[0]} />
+              <div
+                data-pedidos-cartao-compra=""
+                className={cn(
+                  "flex min-w-0 items-start gap-3",
+                  acoes && "flex-wrap",
+                )}
+              >
+                <div
+                  className={
+                    acoes
+                      ? "flex min-w-[min(100%,11rem)] flex-1 items-start gap-3"
+                      : "contents"
+                  }
+                >
+                  <div
+                    className={cn(
+                      "relative size-14 shrink-0",
+                      !acoes && "lg:size-20",
+                    )}
+                  >
+                    <div className="flex size-full items-center justify-center overflow-hidden rounded-xl bg-muted">
+                      <FotoDaListaDePedidos item={order.items[0]} />
+                    </div>
+                    {order.items.length > 1 && (
+                      <span className="absolute -bottom-1 -right-1 flex h-5 min-w-5 items-center justify-center rounded-full border-2 border-background bg-foreground px-1 text-xs font-bold text-background">
+                        +{order.items.length - 1}
+                      </span>
+                    )}
                   </div>
-                  {order.items.length > 1 && (
-                    <span className="absolute -bottom-1 -right-1 flex h-5 min-w-5 items-center justify-center rounded-full border-2 border-background bg-foreground px-1 text-xs font-bold text-background">
-                      +{order.items.length - 1}
-                    </span>
-                  )}
+
+                  <div className="min-w-0 flex-1">
+                    <TituloDoPedido className="line-clamp-2 break-words text-base font-semibold leading-5 text-foreground">
+                      {order.items[0]?.name || "Pedido"}
+                    </TituloDoPedido>
+                    <p className="mt-1 text-[13px] leading-[18px] text-muted-foreground [overflow-wrap:anywhere]">
+                      {unidades} {unidades === 1 ? "item" : "itens"} ·{" "}
+                      {formaDePagamento}
+                      {order.customer.neighborhood
+                        ? ` · ${order.customer.neighborhood}`
+                        : ""}
+                    </p>
+                  </div>
                 </div>
 
-                <div className="min-w-0 flex-1">
-                  <h4 className="line-clamp-2 break-words text-base font-semibold leading-5 text-foreground">
-                    {order.items[0]?.name || "Pedido"}
-                  </h4>
-                  <p className="mt-1 text-[13px] leading-[18px] text-muted-foreground [overflow-wrap:anywhere]">
-                    {unidades} {unidades === 1 ? "item" : "itens"} ·{" "}
-                    {formaDePagamento}
-                    {order.customer.neighborhood
-                      ? ` · ${order.customer.neighborhood}`
-                      : ""}
-                  </p>
-                </div>
-
-                <div className="flex-shrink-0 text-right">
+                <div
+                  className={cn("flex-shrink-0 text-right", acoes && "ml-auto")}
+                >
                   <span className="block font-mono text-xs uppercase tracking-[0.12em] text-muted-foreground">
                     Total do pedido
                   </span>
@@ -664,11 +712,13 @@ export const OrderList = memo(function OrderList({
                   expirado e recusado, e por isso fica sempre visível aqui). */}
               <div
                 data-testid="order-status-panel"
+                data-pedidos-situacao=""
                 role="group"
                 aria-label="Situação do pedido"
                 className={cn(
                   "mt-3 border-t border-border py-3",
-                  "lg:mt-0 lg:min-h-0 lg:border-l lg:border-t-0 lg:py-0 lg:pl-8",
+                  !acoes &&
+                    "lg:mt-0 lg:min-h-0 lg:border-l lg:border-t-0 lg:py-0 lg:pl-8",
                   order.status === "delivered"
                     ? "min-h-[74px]"
                     : order.status === "cancelled"
@@ -741,8 +791,18 @@ export const OrderList = memo(function OrderList({
                 )}
               </div>
 
-              {/* Rodapé: número (toque copia) e data, e o botão */}
-              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-t border-border pt-3 lg:col-span-2 lg:mt-5">
+              {acoes?.retomarPagamento && (
+                <div className="pb-3">{acoes.retomarPagamento}</div>
+              )}
+
+              {/* Rodapé: número (toque copia), data e ações. */}
+              <div
+                data-pedidos-cartao-rodape=""
+                className={cn(
+                  "flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-t border-border pt-3",
+                  !acoes && "lg:col-span-2 lg:mt-5",
+                )}
+              >
                 <div className="flex min-w-0 items-center gap-1.5 font-mono text-xs text-muted-foreground">
                   <button
                     onClick={(e) => {
@@ -775,14 +835,22 @@ export const OrderList = memo(function OrderList({
                   <span>{dataNoFusoDaLoja(date)}</span>
                 </div>
 
-                <button
-                  onClick={() => onNavigate("order-details", order.id)}
-                  data-testid="order-card-open"
-                  aria-label={`Ver detalhes do pedido #${numeroDoPedido(order.id)}`}
-                  className="ml-auto flex h-11 flex-shrink-0 items-center justify-center rounded-2xl bg-foreground px-5 text-[15px] font-semibold text-background transition-opacity after:absolute after:inset-0 after:rounded-[18px] after:content-[''] hover:opacity-90 active:scale-[0.97]"
-                >
-                  Ver detalhes
-                </button>
+                <div className={acoes ? "ml-auto flex gap-2" : "contents"}>
+                  {acoes?.contato}
+                  <button
+                    onClick={() => onNavigate("order-details", order.id)}
+                    data-testid="order-card-open"
+                    aria-label={`Ver detalhes do pedido #${numeroDoPedido(order.id)}`}
+                    className={cn(
+                      "ml-auto flex h-11 flex-shrink-0 items-center justify-center rounded-2xl bg-foreground px-5 text-[15px] font-semibold text-background transition-opacity after:absolute after:inset-0 after:rounded-[18px] after:content-[''] hover:opacity-90",
+                      // No Perfil, só o cartão encolhe. Transformar o botão
+                      // recolhe seu ::after durante o toque fora do rodapé.
+                      !acoes && "active:scale-[0.97]",
+                    )}
+                  >
+                    Ver detalhes
+                  </button>
+                </div>
               </div>
             </div>
           </motion.div>

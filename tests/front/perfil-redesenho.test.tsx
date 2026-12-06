@@ -318,7 +318,8 @@ describe("ProfileView — redesenho aprovado", () => {
       const t = textos();
       expect(t).toContain("Pedidos em andamento");
       expect(t).toContain("Camiseta Teste");
-      expect(t).toContain("+1 outro item");
+      expect(t).toContain("+1");
+      expect(t).toContain("2 itens");
       expect(t).toContain("04/10/2026");
       expect(
         hospedeiro.querySelector('[data-testid="customer-payment-badge"]')
@@ -333,7 +334,11 @@ describe("ProfileView — redesenho aprovado", () => {
         "order-details",
         "pedido-de-teste-0001",
       );
-      expect(botaoQueContem("WhatsApp")).toBeDefined();
+      expect(
+        hospedeiro.querySelector(
+          'button[aria-label^="Falar pelo WhatsApp sobre o pedido #"]',
+        ),
+      ).not.toBeNull();
     });
 
     it("Tinta (24/10/2026): o pedido em andamento vem ANTES de Meus dados, e a ordem segue até Conta", async () => {
@@ -373,45 +378,29 @@ describe("ProfileView — redesenho aprovado", () => {
       expect(botaoQueContem("Ver menos")).toBeDefined();
     });
 
-    it("linha do tempo em barras mantém a lista nomeada e a etapa atual falada", async () => {
+    it("a trilha nomeada anuncia a etapa atual e a próxima", async () => {
       estado.orders = [pedido({ status: "processing" })];
       await renderizar();
-      const lista = hospedeiro.querySelector(
-        'ol[aria-label="Andamento do pedido"]',
+      const trilha = hospedeiro.querySelector(
+        '[role="progressbar"][aria-label="Andamento do pedido"]',
       );
-      expect(lista).not.toBeNull();
-      expect(lista!.querySelectorAll("li")).toHaveLength(4);
-      expect(
-        lista!.querySelector('li[aria-current="step"]')?.textContent,
-      ).toContain("Em separação");
+      expect(trilha?.getAttribute("aria-valuenow")).toBe("2");
+      expect(trilha?.getAttribute("aria-valuemax")).toBe("4");
+      expect(trilha?.getAttribute("aria-valuetext")).toMatch(
+        /Em separação.+Próxima: A caminho/,
+      );
     });
 
-    // Medido em navegador a 320 px (jsdom não calcula layout; aqui só se trava
-    // a CLASSE que o navegador mediu): colunas iguais faziam "Preparando"
-    // invadir o vizinho, e a linha "Ver detalhes" + "WhatsApp" vazava do cartão.
-    it("linha do tempo: colunas pelo tamanho do rótulo (sem grade de 4 iguais) e folga menor em tela estreita", async () => {
-      estado.orders = [pedido({ status: "processing" })];
-      await renderizar();
-      const lista = hospedeiro.querySelector(
-        'ol[aria-label="Andamento do pedido"]',
-      )!;
-      expect(lista.className).toContain("flex");
-      expect(lista.className).not.toContain("grid-cols-4");
-      expect(lista.className).toContain("max-[359px]:gap-1");
-      for (const li of lista.querySelectorAll("li")) {
-        expect(li.className).toContain("flex-auto");
-        // sem min-w-0: a coluna nunca encolhe abaixo da maior palavra
-        expect(li.className).not.toContain("min-w-0");
-      }
-    });
-
-    it("'Ver detalhes' e 'WhatsApp' quebram de linha em tela estreita em vez de vazar do cartão", async () => {
+    it("Ver detalhes e WhatsApp ficam juntos, ambos com alvo de 44 px", async () => {
       estado.orders = [pedido({})];
       await renderizar();
-      const linha = botaoQueContem("Ver detalhes")!.parentElement!;
-      expect(linha.className).toContain("flex-wrap");
-      for (const nome of ["Ver detalhes", "WhatsApp"])
-        expect(botaoQueContem(nome)!.className).toMatch(/(^|\s)h-12(\s|$)/);
+      const detalhes = botaoQueContem("Ver detalhes");
+      const whatsapp = hospedeiro.querySelector(
+        'button[aria-label^="Falar pelo WhatsApp sobre o pedido #"]',
+      );
+      expect(whatsapp?.nextElementSibling).toBe(detalhes);
+      expect(detalhes?.className).toMatch(ALVO_44);
+      expect(whatsapp?.className).toMatch(ALVO_44);
     });
   });
 

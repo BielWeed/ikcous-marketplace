@@ -2,6 +2,7 @@
 // direto nesta tela (2G/economia de dados: o prefetch é barrado) não passou pela tela de
 // Produtos, então a tela carrega o que precisa. É CSS só do painel (chunk lazy), nunca da vitrine.
 import "@/components/admin/products/catalogo-produtos.css";
+import "./fornecedores-desktop.css";
 import { AdminPageHeader } from "@/components/admin/AdminPageHeader";
 import {
   FOCO,
@@ -189,8 +190,14 @@ export const AdminFornecedoresView = memo(function AdminFornecedoresView({
   const textoDoBotaoNovo = offline ? "Sem internet" : "Novo fornecedor";
 
   return (
-    <div className="pb-admin relative h-auto bg-admin-bg font-sans text-zinc-400 duration-500 animate-in fade-in lg:pb-12">
-      <div className="sticky top-0 z-20 bg-admin-bg/95 px-5 py-4 backdrop-blur-xl">
+    <div
+      data-fornecedores-tela=""
+      className="pb-admin relative h-auto bg-admin-bg font-sans text-zinc-400 duration-500 animate-in fade-in lg:pb-12"
+    >
+      <div
+        data-fornecedores-cabecalho=""
+        className="sticky top-0 z-20 bg-admin-bg/95 px-5 py-4 backdrop-blur-xl"
+      >
         <div className="mx-auto max-w-5xl [&_h1]:font-bold [&_h1]:normal-case [&_h1]:tracking-tight">
           <AdminPageHeader
             titulo={NOMES_DO_PAINEL["admin-fornecedores"]}
@@ -199,7 +206,28 @@ export const AdminFornecedoresView = memo(function AdminFornecedoresView({
         </div>
       </div>
 
-      <div className="mx-auto max-w-5xl space-y-4 px-5 pb-6">
+      <AcaoDaBarra ativa={active !== false} aria-label="Ações dos fornecedores">
+        <button
+          type="button"
+          disabled={offline}
+          aria-label={
+            offline ? "Novo fornecedor indisponível sem internet" : undefined
+          }
+          title={
+            offline ? "Novo fornecedor indisponível sem internet" : undefined
+          }
+          onClick={abrirNovo}
+          className="produto-principal admin-barra-principal min-w-0 flex-1"
+        >
+          <Plus aria-hidden="true" className="size-5 shrink-0" />
+          <span className="min-w-0">{textoDoBotaoNovo}</span>
+        </button>
+      </AcaoDaBarra>
+
+      <div
+        data-fornecedores-corpo=""
+        className="mx-auto max-w-5xl space-y-4 px-5 pb-6"
+      >
         {offline && (
           <div
             role="status"
@@ -215,7 +243,10 @@ export const AdminFornecedoresView = memo(function AdminFornecedoresView({
         )}
 
         {!semLista && fornecedores.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2">
+          <div
+            data-fornecedores-filtros=""
+            className="flex flex-wrap items-center gap-2"
+          >
             <div className="relative min-w-0 flex-1 basis-56">
               <Search
                 aria-hidden="true"
@@ -335,7 +366,10 @@ export const AdminFornecedoresView = memo(function AdminFornecedoresView({
                 : `${visiveis.length} fornecedores`}
               {filtrando ? " na busca" : ""}
             </p>
-            <div className="grid gap-3 md:grid-cols-2">
+            <div
+              data-fornecedores-grade=""
+              className="grid gap-3 md:grid-cols-2"
+            >
               {visiveis.map((f) => (
                 <CartaoDoFornecedor
                   key={f.id}
@@ -350,24 +384,6 @@ export const AdminFornecedoresView = memo(function AdminFornecedoresView({
           </>
         )}
       </div>
-
-      <AcaoDaBarra ativa={active !== false} aria-label="Ações dos fornecedores">
-        <button
-          type="button"
-          disabled={offline}
-          aria-label={
-            offline ? "Novo fornecedor indisponível sem internet" : undefined
-          }
-          title={
-            offline ? "Novo fornecedor indisponível sem internet" : undefined
-          }
-          onClick={abrirNovo}
-          className="produto-principal admin-barra-principal min-w-0 flex-1"
-        >
-          <Plus aria-hidden="true" className="size-5 shrink-0" />
-          <span className="min-w-0">{textoDoBotaoNovo}</span>
-        </button>
-      </AcaoDaBarra>
 
       <FolhaDoFornecedor
         aberta={folha !== null}

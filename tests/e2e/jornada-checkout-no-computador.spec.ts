@@ -147,20 +147,24 @@ test("COMPUTADOR 1280x720: da vitrine ao Pix, o botão de continuar fica ao alca
   // 2. Carrinho: o resumo está na coluna lateral e o "Finalizar Compra" dela
   // ao alcance. O rodapé fixo do celular não existe aqui.
   await carrinhoDoCabecalho.click();
+  const carrinho = page.getByRole("region", { name: "Carrinho", exact: true });
+  const resumo = carrinho.locator('[data-carrinho-peca="resumo"]');
   await expect(
-    page.getByRole("heading", { name: "Resumo do Pedido" }),
+    resumo.getByRole("heading", { name: "Resumo do Pedido" }),
   ).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByText("1 item selecionado")).toBeVisible();
   await expect(
-    page
-      .getByRole("tabpanel", { name: /Carrinho/ })
-      .getByRole("heading", { name: PRODUTO_ACESSORIOS }),
+    carrinho.getByRole("heading", { name: PRODUTO_ACESSORIOS }),
+  ).toBeVisible();
+  await expect(
+    carrinho
+      .getByRole("group", { name: `Quantidade de ${PRODUTO_ACESSORIOS}` })
+      .getByText("1", { exact: true }),
   ).toBeVisible();
   await exigirSemBarraInferiorDoCelular(page);
   await expect(page.locator(".bottom-docked-navigation:visible")).toHaveCount(
     0,
   );
-  const finalizarCompra = page.getByRole("button", {
+  const finalizarCompra = resumo.getByRole("button", {
     name: "Finalizar Compra",
   });
   await exigirAoAlcance(finalizarCompra, "Carrinho: Finalizar Compra");

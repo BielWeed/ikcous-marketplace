@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import postcss from "postcss";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { classesDoCelular } from "./classes-do-celular";
@@ -19,8 +20,63 @@ function classeDepoisDoMarcador(marcador: string) {
 }
 
 describe("detalhe do pedido no computador — P10", () => {
+  it("mantém todos os estilos da ficha dentro do breakpoint de computador", () => {
+    const arquivo = "src/views/customer/pedido-detalhe-desktop.css";
+    const css = postcss.parse(readFileSync(arquivo, "utf8"), { from: arquivo });
+    const regras = css.nodes.filter((no) => no.type !== "comment");
+    expect(regras).toHaveLength(1);
+    expect(regras[0]).toMatchObject({
+      type: "atrule",
+      name: "media",
+      params: "(width >= 1024px)",
+    });
+    css.walkRules((regra) => {
+      for (const seletor of regra.selectors) {
+        expect(seletor).toMatch(/^\[data-pedido-detalhe(?:\b|-)/);
+      }
+    });
+  });
+
+  it("usa a cor de leitura forte sobre os fundos do andamento", () => {
+    const css = postcss.parse(
+      readFileSync("src/views/customer/pedido-detalhe-desktop.css", "utf8"),
+    );
+    const seletor = "[data-pedido-detalhe] [data-pedido-detalhe-status] p";
+    const cores: string[] = [];
+    css.walkRules((rule) => {
+      if (rule.selectors.includes(seletor)) {
+        rule.walkDecls("color", (decl) => {
+          cores.push(decl.value);
+        });
+      }
+    });
+    expect(cores).toEqual(["var(--detalhe-pedido-tinta)"]);
+  });
+
+  it("distribui as ações presentes em colunas sem exigir que todas existam", () => {
+    const css = postcss.parse(
+      readFileSync("src/views/customer/pedido-detalhe-desktop.css", "utf8"),
+    );
+    const acoes = '[data-pedido-detalhe] [data-pedido-detalhe-bloco="acoes"]';
+    const declaracoes = new Map<string, string>();
+    css.walkRules(acoes, (regra) => {
+      regra.walkDecls((declaracao) => {
+        declaracoes.set(declaracao.prop, declaracao.value);
+      });
+    });
+    expect(declaracoes.get("display")).toBe("grid");
+    expect(declaracoes.get("grid-template-columns")).toMatch(
+      /^repeat\(auto-fit,/,
+    );
+  });
+
   it("abre duas colunas internas sem duplicar o contêiner da casca", () => {
-    const classe = classeDepoisDoMarcador('<div className="mx-auto max-w-2xl');
+    const marcador = 'data-pedido-detalhe-grade=""';
+    expect(fonte).toContain(marcador);
+    const inicio = fonte.lastIndexOf("<div", fonte.indexOf(marcador));
+    const classe = classeDepoisDoMarcador(
+      fonte.slice(inicio, fonte.indexOf(marcador)),
+    );
     for (const token of [
       "lg:grid",
       "lg:grid-cols-2",

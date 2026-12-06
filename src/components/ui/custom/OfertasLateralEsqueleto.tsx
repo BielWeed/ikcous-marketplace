@@ -10,6 +10,7 @@ export function OfertasLateralEsqueleto({
   return (
     <div
       data-testid={testId}
+      data-vitrine-ofertas="lateral"
       style={{ minHeight: ALTURA_SECAO_LATERAL }}
       className="overflow-hidden py-4"
     >

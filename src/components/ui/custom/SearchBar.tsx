@@ -460,23 +460,17 @@ export function SearchBar({
         className,
       )}
     >
-      {/* Search Input Container */}
+      {/* Uma única borda para o campo inteiro, com foco por toque ou teclado. */}
       <div
         className={cn(
-          "absolute inset-0 bg-white shadow-xs border border-zinc-200/90 rounded-full transition-all duration-300",
-          showDropdown ? "shadow-md border-zinc-900 scale-[1.01]" : "",
-        )}
-      />
-
-      <div
-        className={cn(
-          "relative flex items-center h-10 transition-all duration-200",
+          "relative flex h-10 items-center rounded-full border border-solid border-zinc-200/90 bg-white shadow-xs transition-colors duration-150 focus-within:border-zinc-500 focus-within:shadow-none",
           showDropdown ? "z-[60]" : "z-10",
         )}
       >
         <Search
+          aria-hidden="true"
           className={cn(
-            "absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 transition-all duration-200 z-30",
+            "pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 transition-all duration-200 z-30",
             showDropdown ? "text-zinc-900 scale-110" : "text-zinc-400",
           )}
         />
@@ -501,18 +495,15 @@ export function SearchBar({
           onKeyDown={handleKeyDown}
           aria-label="Buscar produtos"
           title="Buscar produtos"
-          // Laudo 05/09 (onda 3, item invisível): as variantes do anel só
-          // para foco visível apagavam a marcação sem repor — mesmo padrão
-          // do BottomNav/Header (PR #437, M3): anel visível só para quem
-          // navega por teclado.
+          // O contorno interno fica visível no teclado, mesmo com a cápsula recortada.
           // 30/10/2026: no celular, com Voltar + logo + sino ao lado, o campo
           // sobra com ~140px e o texto de apoio saía cortado ("Buscar p"). A
           // reserva da direita (40px) só serve ao X de limpar, que só existe
           // com texto; a da esquerda acompanha o ícone (16 + 16px). O que
           // ainda não couber termina em reticências.
           className={cn(
-            "relative z-20 h-full rounded-full border-transparent bg-transparent pl-10 text-sm font-bold tracking-tight text-zinc-900 shadow-none placeholder:font-medium placeholder:text-ellipsis placeholder:text-zinc-500 focus:outline-none focus:ring-0 focus-visible:ring-2 focus-visible:ring-zinc-900/50",
-            localValue ? "pr-10" : "pr-3",
+            "relative z-20 h-full rounded-full border-0 bg-transparent pl-10 text-sm font-bold tracking-tight text-zinc-900 shadow-none placeholder:font-medium placeholder:text-zinc-500 focus-visible:-outline-offset-2 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-zinc-700 focus-visible:ring-0",
+            localValue ? "pr-10" : "pr-3 text-ellipsis",
           )}
           placeholder={placeholder}
           autoComplete="off"

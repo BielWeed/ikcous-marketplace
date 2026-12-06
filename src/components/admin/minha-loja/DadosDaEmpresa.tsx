@@ -187,7 +187,7 @@ export const DadosDaEmpresa = memo(function DadosDaEmpresa({
   const bloqueado = offline || salvando;
 
   return (
-    <div className="space-y-5">
+    <div data-minha-loja-empresa="" className="space-y-5">
       <div>
         <label
           htmlFor="empresa-razao-social"

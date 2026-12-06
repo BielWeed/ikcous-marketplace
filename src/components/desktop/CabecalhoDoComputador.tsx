@@ -70,13 +70,20 @@ export function CabecalhoDoComputador({
     cartCount > 0
       ? `Carrinho, ${cartCount} ${cartCount === 1 ? "item" : "itens"}`
       : "Carrinho";
+  const cabecalhoSegueTema =
+    currentView === "home" || currentView === "product-detail";
   const navegar = (view: View, id?: string) => {
     haptic.light();
     onNavigate(view, id);
   };
 
   return (
-    <header className="hidden lg:sticky lg:top-0 lg:z-[100] lg:block lg:min-h-[73px] lg:shrink-0 lg:border-b lg:border-border lg:bg-white">
+    <header
+      className={cn(
+        "hidden lg:sticky lg:top-0 lg:z-[100] lg:block lg:min-h-[73px] lg:shrink-0 lg:border-b lg:border-border lg:bg-white",
+        cabecalhoSegueTema && "lg:dark:bg-background",
+      )}
+    >
       <div
         className={cn(
           CONTAINER_DO_COMPUTADOR,
@@ -144,7 +151,10 @@ export function CabecalhoDoComputador({
               onCategorySelect={onCategorySelect}
               onProductClick={(id) => navegar("product-detail", id)}
               placeholder="Buscar produtos"
-              className="h-12 max-w-screen-sm rounded-full bg-muted lg:[&>div:first-child]:border-transparent lg:[&>div:first-child]:bg-muted lg:[&>div:first-child]:shadow-none lg:[&>div:nth-child(2)]:h-12 lg:[&_button[aria-label='Limpar_busca']]:size-11"
+              className={cn(
+                "h-12 max-w-screen-sm rounded-full bg-muted lg:[&>div:first-child]:border-transparent lg:[&>div:first-child]:bg-muted lg:[&>div:first-child]:shadow-none lg:[&>div:first-child]:h-12 lg:[&_button[aria-label='Limpar_busca']]:size-11",
+                cabecalhoSegueTema && "lg:dark:[&_input]:text-foreground",
+              )}
             />
           </div>
         )}

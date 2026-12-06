@@ -90,11 +90,15 @@ describe("Header — o logo baixa a versão reduzida, com o original de reserva"
     act(() => imagem().dispatchEvent(new Event("error")));
   }
 
-  it("reserva a largura antes da logo carregar e preserva o alinhamento à esquerda", async () => {
+  it("a logo usa largura natural, limitada sem reservar espaço de marca larga", async () => {
     await renderizar(LOGO_PNG);
-    expect(imagem().parentElement?.className).toContain("w-[100px]");
-    expect(imagem().parentElement?.className).toContain("xs:w-[120px]");
-    expect(imagem().className).toContain("object-left");
+    const caixa = imagem().parentElement!;
+    expect(caixa.classList.contains("max-w-[100px]")).toBe(true);
+    expect(caixa.classList.contains("xs:max-w-[120px]")).toBe(true);
+    expect(caixa.classList.contains("w-[100px]")).toBe(false);
+    expect(caixa.classList.contains("xs:w-[120px]")).toBe(false);
+    expect(imagem().classList.contains("w-auto")).toBe(true);
+    expect(imagem().classList.contains("object-left")).toBe(true);
   });
 
   it("logo PNG da loja: pede a versão de 240 px, não o arquivo original", async () => {

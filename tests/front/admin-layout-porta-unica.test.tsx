@@ -6,6 +6,7 @@
 // dizem o nome único da tela (`NOMES_DO_PAINEL`), não "Gerenciador de
 // Banners" / "Vitrines & Carrosséis". "Notificações" continua: é o sino, que
 // é outra função (receber, não enviar).
+import type { View } from "@/types";
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -26,8 +27,10 @@ function criarContagemBuilder() {
   return builder;
 }
 
+let configDaLoja: { storeName?: string; logoUrl?: string } = {};
+
 vi.mock("@/contexts/StoreContext", () => ({
-  useStore: () => ({ config: {} }),
+  useStore: () => ({ config: configDaLoja }),
 }));
 
 vi.mock("@/lib/supabase", () => ({
@@ -103,11 +106,19 @@ describe("AdminLayout — uma porta por função", () => {
     vi.unstubAllGlobals();
   });
 
-  async function montar(currentView: string) {
+  async function montar(
+    currentView: View,
+    onNavigate: (view: View) => void = vi.fn(),
+    onBack?: () => void,
+  ) {
     const { AdminLayout } = await import("@/components/layouts/AdminLayout");
     await act(async () => {
       raiz.render(
-        <AdminLayout currentView={currentView as never} onNavigate={vi.fn()}>
+        <AdminLayout
+          currentView={currentView}
+          onNavigate={onNavigate}
+          onBack={onBack}
+        >
           <div />
         </AdminLayout>,
       );
@@ -144,6 +155,149 @@ describe("AdminLayout — uma porta por função", () => {
     expect(
       hospedeiro.querySelector('header button[aria-label^="Notificações"]'),
     ).toBeTruthy();
+  });
+
+  it("prioriza Vender e Notificações sem duplicar destinos nem apagar a página atual", async () => {
+    const navegar = vi.fn();
+    await montar("admin-settings", navegar);
+
+    const lateral = hospedeiro.querySelector(
+      'aside nav[aria-label="Navegação do painel"]',
+    );
+    const botoes = [
+      ...(lateral?.querySelectorAll<HTMLButtonElement>("button") ?? []),
+    ];
+    expect(botoes.map((botao) => botao.textContent?.trim())).toEqual([
+      "Vender",
+      "Notificações",
+      "Início",
+      "Pedidos",
+      "Produtos",
+      "Clientes",
+      "Ajustes",
+    ]);
+    expect(lateral?.querySelector('[aria-current="page"]')?.textContent).toBe(
+      "Ajustes",
+    );
+    for (const botao of botoes.slice(0, 2)) act(() => botao.click());
+    expect(navegar.mock.calls).toEqual([
+      ["admin-pdv"],
+      ["admin-notifications"],
+    ]);
+  });
+
+  it("marca apenas Notificações na lateral quando a caixa de avisos está aberta", async () => {
+    await montar("admin-notifications");
+    const atuais = hospedeiro.querySelectorAll(
+      'aside nav [aria-current="page"]',
+    );
+    expect([...atuais].map((botao) => botao.textContent?.trim())).toEqual([
+      "Notificações",
+    ]);
+  });
+
+  it("mostra os detalhes da conexão no rodapé e devolve o foco ao fechar", async () => {
+    await montar("admin-settings");
+    const rodape = hospedeiro.querySelector("aside footer");
+    const conexao = rodape?.querySelector<HTMLButtonElement>(
+      "button[aria-expanded][aria-controls]",
+    );
+    if (!conexao)
+      throw new Error("Conexão não está no rodapé da barra lateral");
+    expect(conexao.textContent).toContain("Online");
+
+    act(() => conexao.click());
+    expect(conexao.getAttribute("aria-expanded")).toBe("true");
+    const detalhes = document.getElementById(
+      conexao.getAttribute("aria-controls") ?? "",
+    );
+    expect(rodape?.contains(detalhes)).toBe(true);
+    expect(detalhes?.textContent).toContain("A loja está conectada.");
+    const fechar = detalhes?.querySelector<HTMLButtonElement>(
+      '[aria-label="Fechar detalhes da conexão"]',
+    );
+    act(() => fechar?.click());
+    expect(conexao.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(conexao);
+  });
+
+  it("o rodapé da lateral abre o Perfil, mesmo em uma tela com retorno próprio", async () => {
+    const navegar = vi.fn();
+    const voltar = vi.fn();
+    await montar("admin-product-form", navegar, voltar);
+
+    const perfil = [
+      ...hospedeiro.querySelectorAll<HTMLButtonElement>("aside footer button"),
+    ].find((botao) => botao.textContent?.trim() === "Voltar ao perfil");
+    if (!perfil)
+      throw new Error("O rodapé da lateral não tem Voltar ao perfil");
+    act(() => perfil.click());
+    expect(navegar.mock.calls).toEqual([["profile"]]);
+    expect(voltar).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "admin-orders",
+    "admin-products",
+    "admin-customers",
+    "admin-settings",
+    "admin-pdv",
+  ] as const)(
+    "em %s, Voltar no desktop leva ao Início sem mudar o Perfil no celular",
+    async (view) => {
+      const navegar = vi.fn();
+      await montar(view, navegar);
+
+      const botoes = [
+        ...hospedeiro.querySelectorAll<HTMLButtonElement>("header button"),
+      ];
+      const voltar = botoes.find(
+        (botao) => botao.textContent?.trim() === "Voltar",
+      );
+      const perfil = botoes.find(
+        (botao) => botao.textContent?.trim() === "Perfil",
+      );
+      if (!voltar || !perfil)
+        throw new Error("Voltar e Perfil devem ser separados");
+      act(() => voltar.click());
+      act(() => perfil.click());
+      expect(navegar.mock.calls).toEqual([["admin-dashboard"], ["profile"]]);
+    },
+  );
+
+  it("mostra a logo cadastrada na lateral e usa as iniciais se a imagem falhar", async () => {
+    configDaLoja = {
+      storeName: "Loja Exemplo",
+      logoUrl: "/loja/logo-vitrine.svg",
+    };
+    try {
+      await montar("admin-dashboard");
+
+      const lateral = hospedeiro.querySelector("aside");
+      const imagem = lateral?.querySelector("img");
+      expect(imagem?.getAttribute("src")).toBe("/loja/logo-vitrine.svg");
+      expect(imagem?.getAttribute("alt")).toBe("");
+      act(() => imagem?.dispatchEvent(new Event("error")));
+      expect(lateral?.querySelector("img")).toBeNull();
+      expect(lateral?.textContent).toContain("LE");
+      expect(lateral?.textContent).toContain("Loja Exemplo");
+    } finally {
+      configDaLoja = {};
+    }
+  });
+
+  it("nas telas internas Voltar continua respeitando o retorno do painel", async () => {
+    const voltar = vi.fn();
+    const navegar = vi.fn();
+    await montar("admin-product-form", navegar, voltar);
+
+    const botoes = [
+      ...hospedeiro.querySelectorAll<HTMLButtonElement>("header button"),
+    ].filter((botao) => botao.textContent?.trim() === "Voltar");
+    expect(botoes).toHaveLength(2);
+    for (const botao of botoes) act(() => botao.click());
+    expect(voltar).toHaveBeenCalledTimes(2);
+    expect(navegar).not.toHaveBeenCalled();
   });
 
   it("o subcabeçalho de banners diz 'Banners'", async () => {

@@ -190,7 +190,7 @@ describe("cupons — resumo compacto sem perder valores e detalhes", () => {
   }
 
   it("o cartão compacto mantém superfície, borda e espaço para o conteúdo", () => {
-    const pos = fonte.indexOf('className="group min-w-0');
+    const pos = fonte.indexOf('className="cupom-cartao ');
     expect(pos).toBeGreaterThan(-1);
     const casca = fonte.slice(pos, fonte.indexOf(">", pos));
     expect(casca).toContain("rounded-[20px]");

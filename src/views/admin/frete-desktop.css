@@ -1,0 +1,224 @@
+[data-frete-ajuda-rotulo],
+[data-frete-descricao-desktop] {
+  display: none;
+}
+
+@media (width >= 1280px) {
+  [data-frete-painel] [data-frete-cabecalho] {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 0.85fr);
+    gap: 4px 16px;
+    padding: 4px 0 12px;
+    border: 0;
+    border-bottom: 1px solid hsl(var(--admin-border));
+    border-radius: 0;
+    background: transparent;
+  }
+
+  [data-frete-cabecalho] > :first-child {
+    flex-wrap: wrap;
+    gap: 6px 12px;
+    min-width: 0;
+  }
+
+  [data-frete-painel] [data-frete-cabecalho] h1 {
+    font-size: 1.75rem;
+    font-style: normal;
+    font-weight: 700;
+    text-transform: none;
+    overflow-wrap: anywhere;
+  }
+
+  [data-frete-cabecalho] [data-frete-ajuda] {
+    gap: 7px;
+    padding-inline: 10px;
+    border: 1px solid hsl(var(--admin-border));
+    border-radius: 10px;
+    background: hsl(var(--admin-raised));
+    color: hsl(var(--admin-text, 240 10% 96.1%));
+    font-size: 0.875rem;
+  }
+
+  [data-frete-cabecalho] [data-frete-ajuda]:hover {
+    background: hsl(var(--admin-hover));
+  }
+
+  [data-frete-ajuda-rotulo] {
+    display: inline;
+  }
+
+  [data-frete-descricao-desktop] {
+    display: block;
+    grid-area: 2 / 1;
+    margin-top: 2px;
+    color: hsl(var(--admin-text-soft, 240 6.8% 65.5%));
+    font-size: 0.875rem;
+    line-height: 1.5;
+  }
+
+  [data-frete-painel] [data-frete-acoes] {
+    grid-area: 1 / 2;
+    justify-content: flex-end;
+    min-width: 0;
+  }
+
+  [data-frete-painel] [data-frete-acoes] button {
+    min-width: 8rem;
+    border-radius: 10px;
+  }
+
+  /* Os seis trilhos deixam o par prévia/avisos em 2:1 e as regras em 1:1.
+     As regiões seguem no DOM na ordem em que são vistas e recebem foco. */
+  [data-frete-conteudo] {
+    display: grid;
+    align-items: start;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 14px 16px;
+    padding-block-start: 10px;
+  }
+
+  [data-frete-conteudo] > * {
+    grid-column: 1 / -1;
+    min-width: 0;
+  }
+
+  [data-frete-conteudo] > #painel-frete-local,
+  [data-frete-conteudo] > #painel-frete-nacional {
+    grid-column: span 3;
+  }
+
+  [data-frete-conteudo]:has(> [aria-label="Antes de vender"])
+    > [aria-label="Como fica para o cliente"] {
+    grid-column: 1 / 5;
+  }
+
+  [data-frete-conteudo]:has(> [aria-label="Como fica para o cliente"])
+    > [aria-label="Antes de vender"] {
+    grid-column: 5 / -1;
+  }
+
+  [data-frete-conteudo] [data-frete-titulo-secao] {
+    padding-top: 4px;
+    color: hsl(var(--admin-text, 240 10% 96.1%));
+    font-size: 1rem;
+    font-weight: 700;
+    letter-spacing: normal;
+    text-transform: none;
+  }
+
+  [data-frete-marcador] {
+    display: none;
+  }
+
+  [data-frete-conteudo] > [aria-label="Como fica para o cliente"] {
+    padding: 16px 18px;
+    border-radius: 16px;
+  }
+
+  [data-frete-conteudo]
+    > [aria-label="Como fica para o cliente"]:has(> [role="group"]) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, min(48%, 20rem));
+    align-items: center;
+    column-gap: 16px;
+  }
+
+  [data-frete-conteudo] > [aria-label="Como fica para o cliente"] > * {
+    grid-column: 1 / -1;
+  }
+
+  [data-frete-conteudo]
+    > [aria-label="Como fica para o cliente"]
+    > p:first-child {
+    grid-column: 1;
+    overflow-wrap: anywhere;
+  }
+
+  [data-frete-conteudo]
+    > [aria-label="Como fica para o cliente"]
+    > [role="group"] {
+    grid-column: 2;
+    gap: 4px;
+    margin: 0 0 10px;
+    border-radius: 10px;
+    background: hsl(var(--admin-raised));
+  }
+
+  [data-frete-conteudo] [aria-label="Valor do pedido"] > button {
+    border-radius: 7px;
+    padding-inline: 3px;
+    overflow-wrap: anywhere;
+  }
+
+  [data-frete-conteudo] [aria-label="Valor do pedido"] > button:hover {
+    background: hsl(var(--admin-hover));
+  }
+
+  [data-frete-conteudo]
+    [aria-label="Valor do pedido"]
+    > button[aria-pressed="true"] {
+    border-color: hsl(var(--admin-gold));
+    color: hsl(var(--admin-text, 240 10% 96.1%));
+  }
+
+  [data-frete-conteudo] [data-frete-aviso] {
+    padding: 12px 14px;
+    border-color: hsl(var(--admin-border));
+    border-inline-start: 3px solid hsl(var(--admin-gold));
+    background: hsl(var(--admin-surface));
+    color: hsl(var(--admin-text, 240 10% 96.1%));
+    overflow-wrap: anywhere;
+  }
+
+  [data-frete-conteudo] [data-frete-aviso] > p:first-child {
+    color: hsl(var(--admin-gold));
+  }
+
+  [data-frete-conteudo] [data-frete-aviso] > p + p {
+    color: hsl(var(--admin-text-soft));
+    line-height: 1.5;
+  }
+
+  [data-frete-conteudo] [data-frete-aviso] > button {
+    max-width: 100%;
+    margin-inline-end: 6px;
+    border-color: hsl(var(--admin-border));
+    background: hsl(var(--admin-raised));
+  }
+
+  [data-frete-conteudo] [data-frete-aviso] > button:hover {
+    background: hsl(var(--admin-hover));
+  }
+
+  [data-frete-conteudo] > [aria-label="De onde sai"] {
+    border-radius: 12px;
+    padding: 10px 16px;
+  }
+
+  [data-frete-conteudo]
+    > :is(
+      #painel-frete-local,
+      #painel-frete-nacional,
+      #painel-frete-gratis,
+      #painel-frete-avancado
+    ) {
+    border-radius: 12px;
+  }
+
+  [data-frete-painel] [data-frete-transportadoras] > div {
+    min-width: 0;
+    padding: 8px 12px;
+    border: 1px solid hsl(var(--admin-border));
+    border-radius: 10px;
+    background: hsl(var(--admin-raised));
+  }
+
+  [data-frete-painel] #historico-cotacoes-section table {
+    font-variant-numeric: tabular-nums;
+  }
+
+  [data-frete-painel] #historico-cotacoes-section th {
+    background: hsl(var(--admin-raised));
+    text-transform: none;
+    letter-spacing: normal;
+  }
+}

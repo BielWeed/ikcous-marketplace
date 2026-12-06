@@ -1,0 +1,32 @@
+.admin-voltar-desktop {
+  display: none;
+}
+
+@media (width >= 1024px) {
+  .admin-voltar-desktop {
+    display: flow-root;
+    container: admin-perfil / inline-size;
+  }
+
+  /* Se não couber ao lado do título, o botão ocupa uma linha própria. */
+  .admin-voltar-desktop > button {
+    margin-block: 8px 4px;
+    margin-inline-start: 4px;
+    color: hsl(var(--admin-text, 240 10% 96.1%));
+  }
+
+  .admin-voltar-desktop > button > svg {
+    color: var(--lit-t-b6a0f7, #b6a0f7);
+  }
+}
+
+/* Abaixo de 92rem de área útil, a faixa lateral do miolo (max-w-7xl,
+   80rem) pode não comportar o botão, sobretudo com texto ampliado. */
+@container admin-perfil (width >= 92rem) {
+  .admin-voltar-desktop > button {
+    position: absolute;
+    inset-block-start: 1.25rem;
+    inset-inline-end: calc(50% + 40rem + 0.25rem);
+    margin: 0;
+  }
+}

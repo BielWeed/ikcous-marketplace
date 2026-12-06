@@ -1,4 +1,5 @@
 import { paymentStatusKey } from "@/components/admin/orders/OrderStatusBadge";
+import "./pedido-detalhe-desktop.css";
 import { DevolucaoDoPedidoCard } from "@/components/devolucao/DevolucaoDoPedidoCard";
 import { SolicitarDevolucaoSheet } from "@/components/devolucao/SolicitarDevolucaoSheet";
 import {
@@ -1553,7 +1554,10 @@ export function OrderDetailsView({
   // ainda, e o convite de login abaixo não pode piscar para quem está logada.
   if (!linkIncompleto && (loading || (authLoading && !user && !order))) {
     return (
-      <div className="flex min-h-full flex-col items-center justify-center space-y-4 bg-zinc-50/30">
+      <div
+        data-pedido-detalhe="carregando"
+        className="flex min-h-full flex-col items-center justify-center space-y-4 bg-zinc-50/30"
+      >
         <div className="size-12 animate-spin rounded-full border-4 border-zinc-900 border-t-transparent" />
         <p className="text-sm font-semibold text-zinc-500">
           Sincronizando pedido…
@@ -1571,7 +1575,10 @@ export function OrderDetailsView({
       !linkIncompleto && Boolean(ordersLoadError || erroBuscaPontual);
     const semConta = !linkIncompleto && !user && !falhaDeCarregamento;
     return (
-      <div className="flex min-h-full flex-col items-center justify-center bg-white p-8 text-center">
+      <div
+        data-pedido-detalhe="indisponivel"
+        className="flex min-h-full flex-col items-center justify-center bg-white p-8 text-center"
+      >
         <div className="mb-6 flex size-20 items-center justify-center rounded-[2.5rem] bg-zinc-100">
           <XCircle className="size-10 text-zinc-300" />
         </div>
@@ -1788,10 +1795,16 @@ export function OrderDetailsView({
   );
 
   return (
-    <div className="pb-customer min-h-full bg-zinc-50/50">
+    <div
+      data-pedido-detalhe="pronto"
+      className="pb-customer min-h-full bg-zinc-50/50"
+    >
       {/* Cabeçalho */}
-      <div className="px-6 pb-2 pt-6 lg:px-0">
-        <div className="flex items-start justify-between gap-3">
+      <div data-pedido-detalhe-titulo="" className="px-6 pb-2 pt-6 lg:px-0">
+        <div
+          data-pedido-detalhe-cabecalho=""
+          className="flex items-start justify-between gap-3"
+        >
           <div className="min-w-0">
             <p className="text-xs font-semibold text-zinc-500">Meu pedido</p>
             <h1
@@ -1837,6 +1850,7 @@ export function OrderDetailsView({
         }) &&
           onRetomarPagamento && (
             <button
+              data-pedido-detalhe-retomar=""
               onClick={() => onRetomarPagamento(order.id)}
               className="mt-3 flex w-full items-center justify-center gap-2 rounded-2xl bg-zinc-900 px-4 py-3.5 text-sm font-bold text-white shadow-sm transition-all active:scale-95 lg:max-w-md"
             >
@@ -1846,7 +1860,10 @@ export function OrderDetailsView({
           )}
 
         {/* Chips: ID do pedido (copiável) e data */}
-        <div className="mt-3 flex flex-wrap items-center gap-2">
+        <div
+          data-pedido-detalhe-metadados=""
+          className="mt-3 flex flex-wrap items-center gap-2"
+        >
           <div
             role="button"
             tabIndex={0}
@@ -1878,7 +1895,10 @@ export function OrderDetailsView({
         </div>
       </div>
 
-      <div className="mx-auto max-w-2xl space-y-4 px-6 py-4 lg:grid lg:max-w-none lg:grid-cols-2 lg:items-start lg:gap-6 lg:space-y-0 lg:px-0">
+      <div
+        className="mx-auto max-w-2xl space-y-4 px-6 py-4 lg:grid lg:max-w-none lg:grid-cols-2 lg:items-start lg:gap-6 lg:space-y-0 lg:px-0"
+        data-pedido-detalhe-grade=""
+      >
         {/* Pedido achado pelo rastreio sem conta: o status é o RETRATO de quando
             a pessoa consultou e não atualiza sozinho. Diz de que hora é e leva
             de volta ao rastreio por código, que apaga o retrato. */}
@@ -1941,6 +1961,7 @@ export function OrderDetailsView({
         {/* Cartão de status (hero) */}
         <motion.div
           data-testid="cartao-status"
+          data-pedido-detalhe-situacao={order.status}
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           className={cn(
@@ -1959,7 +1980,10 @@ export function OrderDetailsView({
                 : "bg-gradient-to-br from-zinc-700 via-zinc-900 to-zinc-950 text-white",
           )}
         >
-          <div className="flex items-center gap-3.5">
+          <div
+            data-pedido-detalhe-status=""
+            className="flex items-center gap-3.5"
+          >
             <div
               className={cn(
                 "flex size-12 flex-shrink-0 items-center justify-center rounded-2xl",
@@ -1997,7 +2021,10 @@ export function OrderDetailsView({
           {/* Linha do tempo de 4 etapas — some no cancelado, que tem seu
               próprio quadro de aviso logo abaixo. */}
           {order.status !== "cancelled" && !noBalcao && (
-            <div className="mt-5 flex items-start justify-between gap-1">
+            <div
+              data-pedido-detalhe-trilha=""
+              className="mt-5 flex items-start justify-between gap-1"
+            >
               {TIMELINE_STEPS.map((step, i) => {
                 const isPast = timelineIndex > i;
                 const isCurrent = timelineIndex === i;
@@ -2012,6 +2039,9 @@ export function OrderDetailsView({
                 return (
                   <div
                     key={step.status}
+                    data-pedido-detalhe-etapa={
+                      isPast ? "concluida" : isCurrent ? "atual" : "pendente"
+                    }
                     className="relative flex flex-1 flex-col items-center gap-1.5"
                   >
                     {/* Trilha em SEGMENTOS entre nós, nunca uma linha única
@@ -2025,6 +2055,7 @@ export function OrderDetailsView({
                     {!isLast && (
                       <div
                         aria-hidden
+                        data-pedido-detalhe-segmento=""
                         className={cn(
                           "absolute top-[13px] h-0.5 rounded-full transition-colors duration-700",
                           isPast ? "bg-white" : "bg-white/20",
@@ -2036,6 +2067,7 @@ export function OrderDetailsView({
                       />
                     )}
                     <div
+                      data-pedido-detalhe-no=""
                       className={cn(
                         "flex size-7 items-center justify-center rounded-full transition-colors",
                         isPast
@@ -2054,6 +2086,7 @@ export function OrderDetailsView({
                       )}
                     </div>
                     <span
+                      data-pedido-detalhe-rotulo=""
                       className={cn(
                         "text-center text-[11px] font-semibold leading-none",
                         isPast || isCurrent ? "text-white" : "text-white/75",
@@ -2096,6 +2129,7 @@ export function OrderDetailsView({
           {order.status === "cancelled" && chaveDoPagamento === "expirado" && (
             <button
               type="button"
+              data-pedido-detalhe-loja=""
               onClick={() => onNavigate("home")}
               className="mt-3 flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-zinc-900 text-sm font-bold text-white transition-all active:scale-95"
             >
@@ -2110,6 +2144,7 @@ export function OrderDetailsView({
               pergunta que traz o cliente a esta tela: "onde está meu pedido?". */}
           {codigoDeRastreio && linkDoRastreio && (
             <div
+              data-pedido-detalhe-rastreio=""
               className={cn(
                 "mt-4 flex items-center gap-2 rounded-2xl p-3",
                 order.status === "cancelled" ? "bg-zinc-50" : "bg-white/10",
@@ -2224,7 +2259,7 @@ export function OrderDetailsView({
               </div>
             ) : (
               <>
-                <div className="space-y-4">
+                <div data-pedido-detalhe-avaliaveis="" className="space-y-4">
                   {produtosParaAvaliar.map((item) => {
                     const avaliado = reviewedProductIds.has(item.productId);
                     return (
@@ -2257,7 +2292,10 @@ export function OrderDetailsView({
                               Avaliado
                             </span>
                           ) : (
-                            <div className="mt-1.5 flex gap-1">
+                            <div
+                              data-pedido-detalhe-estrelas=""
+                              className="mt-1.5 flex gap-1"
+                            >
                               {[1, 2, 3, 4, 5].map((nota) => (
                                 <button
                                   key={nota}
@@ -2294,6 +2332,7 @@ export function OrderDetailsView({
                         productName: proximoProdutoNaoAvaliado.name,
                       });
                     }}
+                    data-pedido-detalhe-escrever=""
                     className="mt-4 flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-zinc-900 text-sm font-bold text-white transition-all active:scale-[0.98]"
                   >
                     <Star className="size-4 fill-amber-400 text-amber-400" />
@@ -2342,6 +2381,7 @@ export function OrderDetailsView({
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.1 }}
+          data-pedido-detalhe-bloco="itens"
           className="rounded-3xl border border-zinc-100 bg-white p-5 shadow-sm"
         >
           <div className="mb-4 flex items-center justify-between">
@@ -2353,7 +2393,7 @@ export function OrderDetailsView({
             </span>
           </div>
 
-          <div className="space-y-4">
+          <div data-pedido-detalhe-lista-itens="" className="space-y-4">
             {order.items.map((item: OrderItem, idx: number) => (
               <div
                 key={idx}
@@ -2420,6 +2460,7 @@ export function OrderDetailsView({
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.2 }}
+          data-pedido-detalhe-bloco="resumo"
           className="rounded-3xl border border-zinc-100 bg-white p-5 shadow-sm"
         >
           <h4 className="mb-3 text-[15px] font-extrabold tracking-tight text-zinc-900">
@@ -2459,7 +2500,10 @@ export function OrderDetailsView({
               </div>
             )}
             <div className="my-3 border-t border-dashed border-zinc-200" />
-            <div className="flex items-baseline justify-between">
+            <div
+              data-pedido-detalhe-total=""
+              className="flex items-baseline justify-between"
+            >
               <span className="text-sm font-semibold text-zinc-500">
                 {rotuloDoTotal}
               </span>
@@ -2487,6 +2531,7 @@ export function OrderDetailsView({
           initial={{ opacity: 0, scale: 0.98 }}
           animate={{ opacity: 1, scale: 1 }}
           transition={{ delay: 0.3 }}
+          data-pedido-detalhe-bloco="informacoes"
           className="rounded-3xl border border-zinc-100 bg-white p-5 shadow-sm lg:col-span-2"
         >
           {/* Destino */}
@@ -2602,10 +2647,14 @@ export function OrderDetailsView({
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.35 }}
+          data-pedido-detalhe-bloco="acoes"
           className="overflow-hidden rounded-3xl border border-zinc-100 bg-white shadow-sm lg:col-span-2"
         >
           {lojaTemWhatsappAgora && (
-            <div className="border-b border-zinc-100 p-3 last:border-b-0">
+            <div
+              data-pedido-detalhe-contato=""
+              className="border-b border-zinc-100 p-3 last:border-b-0"
+            >
               <BotaoWhatsapp onClick={handleWhatsAppSupport}>
                 Falar com a loja
               </BotaoWhatsapp>
@@ -2736,6 +2785,7 @@ export function OrderDetailsView({
           {podeCancelarPedido && (
             <button
               ref={botaoCancelarPedidoRef}
+              data-pedido-detalhe-cancelar=""
               onClick={handleCancelOrder}
               disabled={isCancelling}
               className="flex w-full items-center gap-3 border-b border-zinc-100 px-5 py-3.5 text-left text-sm font-semibold text-red-600 transition-colors last:border-b-0 hover:bg-red-50 active:bg-red-100 disabled:opacity-50"
@@ -2804,6 +2854,7 @@ export function OrderDetailsView({
             {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- padrão APG de dialog: Esc no próprio container fecha (mesmo precedente em ImageAdjuster.tsx:1151) */}
             <div
               ref={avaliacaoFolhaRef}
+              data-pedido-detalhe-dialogo="avaliacao"
               tabIndex={-1}
               className="relative z-10 max-h-[calc(100dvh-var(--folha-acima-da-barra)-72px)] w-full max-w-md overflow-y-auto rounded-t-[2.5rem] bg-zinc-50 p-6 shadow-2xl duration-300 animate-in slide-in-from-bottom lg:max-h-[85dvh] lg:rounded-3xl"
               role="dialog"
@@ -2893,7 +2944,11 @@ export function OrderDetailsView({
         open={confirmandoDescarteAvaliacao}
         onOpenChange={setConfirmandoDescarteAvaliacao}
       >
-        <AlertDialogContent overlayClassName="z-[130]" className="z-[130]">
+        <AlertDialogContent
+          data-pedido-detalhe-dialogo="confirmacao"
+          overlayClassName="z-[130]"
+          className="z-[130]"
+        >
           <AlertDialogHeader>
             <AlertDialogTitle>Descartar o que você escreveu?</AlertDialogTitle>
             <AlertDialogDescription>
@@ -2920,6 +2975,7 @@ export function OrderDetailsView({
         onOpenChange={setPerguntandoCancelar}
       >
         <AlertDialogContent
+          data-pedido-detalhe-dialogo="confirmacao"
           overlayClassName="z-[130]"
           className="z-[130] sm:max-w-sm"
           onCloseAutoFocus={(event) => {

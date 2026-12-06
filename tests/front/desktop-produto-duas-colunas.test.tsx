@@ -227,49 +227,37 @@ describe("F3 — produto no computador e celular preservado", () => {
   });
 
   it.each([false, true])(
-    "F3.4 conserva título e preço, inclusive promoção=%s",
+    "F3.4 conserva título, preço e a divisão da área de compra, com promoção=%s",
     async (promocao) => {
       await montar({ ...produto, originalPrice: promocao ? 150 : undefined });
-      classe(
-        "h1",
-        // Caça 30 (06/11): `break-words` entrou no título (nome com palavra ou
-        // link longo saía cortado na borda da tela).
-        "break-words text-xl font-black leading-tight tracking-tight text-foreground",
-        "lg:text-3xl",
-      );
-      classe(
-        "span[class*='text-[30px]']",
-        `text-[30px] font-bold tracking-tight ${promocao ? "text-emerald-600" : "text-foreground"}`,
-        "lg:text-4xl",
-      );
-      const comprar = [...host.querySelectorAll("button")].find((b) =>
-        b.textContent?.includes("Adicionar ao Carrinho"),
-      )!;
-      expect(comprar.classList.contains("lg:h-12")).toBe(true);
-      expect(comprar.classList.contains("lg:text-xs")).toBe(true);
-      // O CTA ocupa a linha inteira no desktop: dividindo a linha com
-      // quantidade e WhatsApp, o rótulo transbordava e era cortado pela
-      // borda do cartão (prévia 29/09, 1440px).
-      expect(comprar.classList.contains("lg:basis-full")).toBe(true);
-      const linhaDeAcao = comprar.parentElement!;
-      expect(classesDoCelular(linhaDeAcao.className)).toBe(
-        "mb-5 flex items-center gap-2",
-      );
-      expect(linhaDeAcao.classList.contains("lg:flex-wrap")).toBe(true);
+      const titulo = elemento("h1");
+      expect(titulo.textContent).toBe(produto.name);
+      expect(titulo.classList.contains("break-words")).toBe(true);
+      expect(titulo.classList.contains("lg:text-3xl")).toBe(true);
+
+      const preco = elemento("span[class*='text-[30px]']");
+      expect(preco.textContent).toBe("R$ 100,00");
+      expect(preco.classList.contains("lg:text-4xl")).toBe(true);
+      expect(
+        preco.classList.contains(
+          promocao ? "text-emerald-600" : "text-foreground",
+        ),
+      ).toBe(true);
+      const blocoDoPreco = preco.closest(".border-b");
+      expect(blocoDoPreco?.textContent).toContain("Em estoque: 10");
     },
   );
 
-  it("P33 mantém WhatsApp ao lado da quantidade antes da compra só no PC", async () => {
+  it("P33 mantém WhatsApp com a quantidade e o carrinho em linha própria", async () => {
     await montar();
     const whatsapp = elemento("button[aria-label='Dúvidas no WhatsApp']");
+    const quantidade = elemento('[role="group"][aria-label="Quantidade"]');
     const comprar = elemento("button[aria-label='Adicionar ao carrinho']");
-    expect(whatsapp.parentElement).toBe(comprar.parentElement);
-    expect(classesDoCelular(whatsapp.className)).toBe(
-      "flex items-center justify-center whitespace-nowrap bg-[#25D366] font-semibold text-[#0B141A] shadow-sm transition-[background-color,transform] duration-150 hover:bg-[#20C25E] active:scale-[0.98] active:bg-[#1DAE55] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50 shrink-0 rounded-full order-3 size-[52px]",
-    );
-    expect(whatsapp.classList.contains("lg:order-none")).toBe(true);
-    expect(whatsapp.classList.contains("lg:size-12")).toBe(true);
-    expect(comprar.classList.contains("lg:basis-full")).toBe(true);
+    const apoio = whatsapp.parentElement;
+    expect(apoio?.contains(quantidade)).toBe(true);
+    expect(apoio?.nextElementSibling).toBe(comprar);
+    expect(comprar.textContent).toBe("Adicionar ao Carrinho");
+    expect(comprar.classList.contains("w-full")).toBe(true);
   });
 
   it("F3.5 esconde a barra dockada e sua reserva só no desktop", async () => {

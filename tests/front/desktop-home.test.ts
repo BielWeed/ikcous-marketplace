@@ -1,5 +1,6 @@
 /* eslint-disable security/detect-non-literal-fs-filename -- lê somente fontes locais enumeradas por este teste, sem caminhos de entrada externa */
 import { readFileSync } from "node:fs";
+import postcss from "postcss";
 import { describe, expect, it } from "vitest";
 import { classesDoCelular } from "./classes-do-celular";
 
@@ -7,6 +8,50 @@ const fonte = (nome: string) =>
   readFileSync(new URL(`../../src/${nome}`, import.meta.url), "utf8");
 
 describe("Home no computador", () => {
+  it("isola toda a folha nova ao Início aberto no computador", () => {
+    const css = postcss.parse(fonte("views/customer/home-desktop.css"));
+    const blocos = css.nodes.filter((no) => no.type !== "comment");
+    expect(blocos).toHaveLength(1);
+    expect(blocos[0]).toMatchObject({
+      type: "atrule",
+      name: "media",
+      params: "(width >= 1024px)",
+    });
+    css.walkRules((regra) => {
+      for (const seletor of regra.selectors)
+        expect(seletor).toMatch(/^\[data-home-vitrine\](?:\s|$)/);
+    });
+  });
+
+  it("usa as mesmas molduras para banners, frete, vitrines e reservas", () => {
+    const home = fonte("views/customer/HomeView.tsx");
+    expect(home.match(/data-home-faixa="topo"/g)).toHaveLength(2);
+    expect(home.match(/data-estilo-frete=\{estiloFrete\}/g)).toHaveLength(2);
+    expect(home.match(/data-home-faixa="banner"/g)).toHaveLength(4);
+    expect(home).toContain('data-reserva-frete=""');
+    expect(fonte("components/ui/custom/InfoBlockCarousel.tsx")).toContain(
+      'data-home-frete=""',
+    );
+    for (const [componente, formato] of [
+      ["OfertasCompactas", "compactas"],
+      ["OfertasLateral", "lateral"],
+      ["OfertasLateralDuplo", "lateral-duplo"],
+    ]) {
+      for (const sufixo of ["", "Esqueleto"])
+        expect(
+          fonte(`components/ui/custom/${componente}${sufixo}.tsx`),
+        ).toContain(`data-vitrine-ofertas="${formato}"`);
+    }
+  });
+
+  it("reserva o mesmo atalho para o catálogo com o banner pronto ou carregando", () => {
+    const home = fonte("views/customer/HomeView.tsx");
+    expect(home).toContain("const atalhoCatalogo = computador ?");
+    expect(home.match(/\{atalhoCatalogo\}/g)).toHaveLength(2);
+    expect(home).toContain('aria-controls="catalogo"');
+    expect(home).toContain("titulo.focus({ preventScroll: true })");
+  });
+
   it("banner e as duas reservas usam a mesma altura de computador", () => {
     const banner = fonte("components/ui/custom/BannerCarousel.tsx");
     const home = fonte("views/customer/HomeView.tsx");
@@ -59,6 +104,27 @@ describe("Home no computador", () => {
     expect(home).toContain("lg:flex-initial");
     expect(categorias).toContain("lg:w-auto lg:min-w-[80px] lg:px-3");
     expect(categorias).toContain("lg:line-clamp-none lg:whitespace-nowrap");
+  });
+
+  it("separa a barra de categorias dos resultados e dá à lista rolagem própria", () => {
+    const home = fonte("views/customer/HomeView.tsx");
+    const css = postcss.parse(fonte("views/customer/home-desktop.css"));
+    const regras = new Map<string, string>();
+    css.walkRules((regra) => {
+      regra.walkDecls((decl) => {
+        regras.set(`${regra.selector}::${decl.prop}`, decl.value);
+      });
+    });
+    expect(home.includes("vertical={computador}")).toBe(true);
+    expect(
+      regras.get("[data-home-vitrine] [data-home-filtros]::position"),
+    ).toBe("sticky");
+    expect(
+      regras.get("[data-home-vitrine] [data-home-resultados]::grid-column"),
+    ).toBe("2");
+    expect(
+      regras.get("[data-home-vitrine] [data-home-lista-categorias]::overflow"),
+    ).toBe("hidden auto");
   });
 
   it("vitrines mantêm os quatro layouts com larguras limitadas no computador", () => {

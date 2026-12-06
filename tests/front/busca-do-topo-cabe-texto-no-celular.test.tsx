@@ -61,7 +61,7 @@ describe("SearchBar: a margem interna não rouba a largura do texto de apoio", (
     expect(input.classList.contains("pr-3")).toBe(true);
     expect(input.classList.contains("pr-10")).toBe(false);
     expect(input.classList.contains("pl-10")).toBe(true);
-    expect(input.classList.contains("placeholder:text-ellipsis")).toBe(true);
+    expect(input.classList.contains("text-ellipsis")).toBe(true);
   });
 
   it("com texto: a reserva do X volta, para o texto não ficar embaixo dele", async () => {

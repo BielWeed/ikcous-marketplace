@@ -57,7 +57,7 @@ function filhosDiretos(elemento: ts.JsxElement) {
 }
 
 const corpo = localizar((el) =>
-  atributo(el, "className").startsWith("mx-auto max-w-xl "),
+  atributo(el, "className").split(" ").includes("cupom-formulario"),
 );
 const grade = localizar((el) =>
   filhosDiretos(el).some(
@@ -69,7 +69,9 @@ const grade = localizar((el) =>
 describe("formulário de cupom no computador — P15", () => {
   it("usa a largura disponível, mas só divide as seções a partir de 1280 px", () => {
     const cabecalho = localizar((el) =>
-      atributo(el, "className").startsWith("mx-auto flex max-w-xl "),
+      atributo(el, "className").includes(
+        "cupons-largura mx-auto flex max-w-xl ",
+      ),
     );
     for (const el of [corpo, cabecalho]) {
       expect(atributo(el, "className").split(" ")).toContain("lg:max-w-none");
@@ -173,7 +175,7 @@ describe("formulário de cupom no computador — P15", () => {
     expect(filhos[4].elemento.getText(arvore)).toContain("Salvar Cupom");
   });
 
-  it("preserva as 78 classes móveis e condicionais da base, inclusive abaixo de 1024 px", () => {
+  it("preserva as classes móveis e condicionais do formulário, inclusive abaixo de 1024 px", () => {
     const classes: string[][] = [];
     function visitar(no: ts.Node) {
       if (ts.isJsxAttribute(no) && no.name.getText(arvore) === "className") {
@@ -191,10 +193,10 @@ describe("formulário de cupom no computador — P15", () => {
       ts.forEachChild(no, visitar);
     }
     visitar(arvore);
-    expect(classes).toHaveLength(78);
-    // Só classes (não hash da fonte): medido ANTES da mudança em 84a35d769.
+    expect(classes).toHaveLength(79);
+    // Só literais de classe, sem depender da formatação do arquivo.
     expect(
       createHash("sha256").update(JSON.stringify(classes)).digest("hex"),
-    ).toBe("61918e599b8aff760bdc9f3605bbaa2a645d3fa0000cf946df200cb0be7286eb");
+    ).toBe("f4c4d1e3fd8f13334fe125583f4a904f6e518203dd9f598f6bc65999f2b4e7a4");
   });
 });

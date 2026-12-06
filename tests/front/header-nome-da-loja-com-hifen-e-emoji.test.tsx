@@ -145,7 +145,7 @@ describe("Header — nome da loja com hífen sem espaço e com emoji", () => {
       expect(voltar.classList.contains("shrink-0")).toBe(true);
       const busca = hospedeiro.querySelector('[aria-label="Buscar produtos"]')!;
       const centro = busca.parentElement!;
-      expect(centro.classList.contains("min-w-[56px]")).toBe(true);
+      expect(centro.classList.contains("min-w-[min(140px,43vw)]")).toBe(true);
       expect(centro.classList.contains("flex-1")).toBe(true);
       const faixa = esquerda.parentElement!;
       expect(faixa.classList.contains("gap-1")).toBe(true);

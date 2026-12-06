@@ -33,11 +33,11 @@ describe("ProductView — caminho (breadcrumb)", () => {
     produto.indexOf("</nav>", produto.indexOf("{/* Breadcrumbs */}")),
   );
 
-  it("é um <nav> com nome e texto de 11 px em zinc-600", () => {
+  it("é um <nav> com nome e texto de 11 px na cor secundária do tema", () => {
     expect(nav).toContain('aria-label="Caminho"');
     expect(nav).toContain("text-[11px]");
     expect(nav).not.toContain("text-[9px]");
-    expect(nav).toContain("text-zinc-600");
+    expect(nav).toContain("text-muted-foreground");
     expect(nav).not.toMatch(/uppercase tracking-widest text-zinc-400/);
   });
 

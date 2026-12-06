@@ -743,6 +743,7 @@ function ConteudoDaGrade({
             tabIndex={-1}
             onKeyDown={aoTeclarNoDialogo}
             role="dialog"
+            data-produto-grade=""
             aria-modal="true"
             aria-labelledby="titulo-da-grade"
             className="produto-modal gpu-accelerated flex h-dvh max-h-dvh w-full max-w-lg flex-col overflow-hidden rounded-none border border-admin-border shadow-2xl sm:h-auto sm:max-h-[90dvh] sm:rounded-3xl"

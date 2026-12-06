@@ -172,9 +172,20 @@ export function CartaoDaVitrine({
           onClick={(evento) => aoAbrir(secao.id, evento.currentTarget)}
           disabled={travado}
           className="absolute inset-0 rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-admin-gold/60"
-        />
+        >
+          <span
+            aria-hidden="true"
+            data-ajuste-so-desktop=""
+            data-ajuste-vitrine-editar=""
+          >
+            Editar
+          </span>
+        </button>
 
-        <div className="pointer-events-none relative flex items-center gap-1.5 xl:col-span-2">
+        <div
+          data-ajuste-vitrine-cabecalho=""
+          className="pointer-events-none relative flex items-center gap-1.5 xl:col-span-2"
+        >
           <button
             type="button"
             tabIndex={-1}
@@ -277,7 +288,10 @@ export function CartaoDaVitrine({
           </p>
         ) : null}
 
-        <div className="pointer-events-none relative ml-7 mt-3 flex flex-wrap items-center gap-1.5 xl:col-start-2 xl:row-start-2 xl:ml-0">
+        <div
+          data-ajuste-vitrine-controles=""
+          className="pointer-events-none relative ml-7 mt-3 flex flex-wrap items-center gap-1.5 xl:col-start-2 xl:row-start-2 xl:ml-0"
+        >
           <span
             className={cn(
               "flex h-[30px] items-center whitespace-nowrap rounded-[10px] border border-admin-border bg-white/5 px-2.5 text-xs font-semibold text-zinc-300",

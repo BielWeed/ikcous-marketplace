@@ -228,6 +228,10 @@ describe.each(["compact", "detailed"] as const)(
         await montar();
         const indicador = hospedeiro.querySelector(".produtos-pagina");
         expect(indicador?.textContent).toBe(esperado);
+        expect(indicador?.previousElementSibling?.textContent).toContain(
+          "Anterior",
+        );
+        expect(indicador?.nextElementSibling?.textContent).toContain("Próximo");
         expect(texto()).not.toContain("Todos os resultados estão nesta página");
       });
 

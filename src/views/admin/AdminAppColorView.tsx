@@ -1,4 +1,5 @@
 import "./cor-do-app.css";
+import "./portas-de-ajustes-desktop.css";
 import { AdminHelpModal } from "@/components/admin/AdminHelpModal";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -128,7 +129,11 @@ function EscolhaDaCor({
   }
   return (
     <>
-      <section className={CARTAO} aria-label="Cor da marca">
+      <section
+        data-ajuste-cor-escolha=""
+        className={CARTAO}
+        aria-label="Cor da marca"
+      >
         <label
           htmlFor="app-color-hex"
           className="text-[11px] font-semibold uppercase tracking-[0.15em] text-zinc-400"
@@ -207,7 +212,11 @@ function EscolhaDaCor({
         </div>
       </section>
 
-      <section className={CARTAO} aria-labelledby="app-color-preview-title">
+      <section
+        data-ajuste-cor-previa=""
+        className={CARTAO}
+        aria-labelledby="app-color-preview-title"
+      >
         <h2 id="app-color-preview-title" className="text-[15px] font-bold">
           Como fica no app
         </h2>
@@ -349,8 +358,9 @@ function EscolhaDaCor({
           Conferir novamente
         </Button>
       ) : (
-        <>
+        <div data-ajuste-cor-acoes="" className="space-y-3 xl:col-span-2">
           <Button
+            data-ajuste-cor-salvar=""
             className="h-12 w-full rounded-2xl bg-foreground font-bold text-background hover:opacity-90 xl:col-span-2 2xl:ml-auto 2xl:w-72"
             disabled={
               offline || editor.locked || !editor.dirty || !validacao.ok
@@ -374,7 +384,7 @@ function EscolhaDaCor({
               Descartar alterações
             </Button>
           )}
-        </>
+        </div>
       )}
     </>
   );
@@ -400,8 +410,11 @@ export function AdminAppColorView({
   }, [active, editor.dirty]);
   useEffect(() => () => onSetDirtyRef.current?.(false), []);
   return (
-    <div className="pb-admin mx-auto max-w-lg space-y-3 px-4 pt-4 text-zinc-50 xl:grid xl:max-w-5xl xl:grid-cols-2 xl:items-start xl:gap-5 xl:space-y-0 2xl:max-w-7xl">
-      <header className="xl:col-span-2">
+    <div
+      data-porta-ajustes="cor"
+      className="pb-admin mx-auto max-w-lg space-y-3 px-4 pt-4 text-zinc-50 xl:grid xl:max-w-5xl xl:grid-cols-2 xl:items-start xl:gap-5 xl:space-y-0 2xl:max-w-7xl"
+    >
+      <header data-ajuste-topo="" className="xl:col-span-2">
         <div className="flex items-center justify-between">
           <h1 className="text-[22px] font-bold leading-7">
             {NOMES_DO_PAINEL["admin-app-color"]}
@@ -419,7 +432,7 @@ export function AdminAppColorView({
           Escolha a cor da sua marca no app.
         </p>
       </header>
-      <section className={`${CARTAO} xl:col-span-2`}>
+      <section data-ajuste-cor-nota="" className={`${CARTAO} xl:col-span-2`}>
         <h2 className="flex items-center gap-3 text-[15px] font-bold">
           <span className="flex size-9 items-center justify-center rounded-xl border border-amber-400/30 bg-amber-400/15 text-amber-300">
             <Droplet aria-hidden="true" className="size-5" />

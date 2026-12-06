@@ -289,7 +289,9 @@ module.exports = [
     // 730 -> 734 kB. A base pos-trem 14/15 ja estava sem folga (~729,1 kB); o trem 16 mediu 730,59 kB
     // no fixture local (+587 B acima de 730 kB). Teto = 734 kB (folga de 3,41 kB para ruido de
     // brotli/hash no Linux CI e nota da 1.5.264). Nenhuma protecao cortada. Regra do dono: o teto sobe.
-    limit: "734 kB",
+    // 06/12/2026 (redesenho da loja): 735,94 kB no build fixture, contra
+    // 732,43 kB na base. Mantém cerca de 3 kB para a variação de build.
+    limit: "739 kB",
     webpack: false,
     // Sem medida de TEMPO: o plugin `@size-limit/time` (que rodava o bundle em
     // Chrome headless e puxava o `extract-zip`) saiu das dependencias, entao

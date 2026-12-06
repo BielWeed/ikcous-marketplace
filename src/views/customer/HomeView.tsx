@@ -35,8 +35,10 @@ import { linkWhatsappDoCliente } from "@/lib/whatsapp-do-cliente";
 import type { Product, SortOption, StoreConfig, View } from "@/types";
 import {
   ArrowDown,
+  ArrowRight,
   ArrowUp,
   Clock,
+  LayoutGrid,
   PackageSearch,
   RotateCw,
   SlidersHorizontal,
@@ -62,7 +64,9 @@ import {
   gravarMemoriaDaHome,
   useMemoriaDaHome,
 } from "@/hooks/useMemoriaDaHome";
+import { useTelaDeComputador } from "@/hooks/useTelaDeComputador";
 import { haptic } from "@/utils/haptic";
+import "./home-desktop.css";
 
 const MENSAGEM_DA_VITRINE_VAZIA =
   "Olá! Vi a vitrine da loja e queria saber quando tem novidades.";
@@ -183,6 +187,8 @@ export const HomeView = React.memo(function HomeView({
     posicoesComBannerPendente,
   } = useBanners();
   const sentinelRef = React.useRef<HTMLDivElement>(null);
+  const tituloCatalogoRef = React.useRef<HTMLHeadingElement>(null);
+  const computador = useTelaDeComputador();
   // Memória da última visita (desenho da frente cls-ressalva1-0409): lida
   // NO PRIMEIRO RENDER (localStorage síncrono) — decide a reserva do banner
   // e das seções derivadas por filtro antes de qualquer paint.
@@ -574,8 +580,9 @@ export const HomeView = React.memo(function HomeView({
       <FreeShippingBlock onNavigate={onNavigate} />
     </InfoBlockCarousel>
   ) : (
-    <div className="relative mt-2 w-full px-4 lg:px-0">
+    <div data-home-frete="" className="relative mt-2 w-full px-4 lg:px-0">
       <div
+        data-reserva-frete=""
         className={`${config.freeShippingCardStyle === "compacto" ? "h-[66px] rounded-[18px]" : "h-[172px] rounded-[24px]"} w-full animate-pulse bg-zinc-100`}
       />
     </div>
@@ -586,11 +593,43 @@ export const HomeView = React.memo(function HomeView({
   // esqueleto, para a loja que não usa frete grátis não reservar 172px à toa.
   const blocoFreteSemBanner =
     configLoaded && config.freeShippingMin > 0 ? (
-      <div className="mb-2 w-full">{blocoFrete}</div>
+      <div data-home-faixa="frete" className="mb-2 w-full">
+        {blocoFrete}
+      </div>
     ) : null;
 
+  const estiloFrete =
+    config.freeShippingCardStyle === "compacto" ? "compacto" : "amplo";
+
+  const atalhoCatalogo = computador ? (
+    <div data-home-atalho-catalogo="">
+      <span data-home-atalho-icone="" aria-hidden="true">
+        <LayoutGrid size={20} />
+      </span>
+      <div>
+        <h2>Explore a loja</h2>
+        <p>Veja os produtos e filtre por categoria.</p>
+      </div>
+      <button
+        type="button"
+        aria-controls="catalogo"
+        onClick={() => {
+          const titulo = tituloCatalogoRef.current;
+          if (!titulo) return;
+          titulo.focus({ preventScroll: true });
+          titulo.scrollIntoView?.({ block: "start", behavior: "instant" });
+        }}
+      >
+        Ver catálogo <ArrowRight size={16} aria-hidden="true" />
+      </button>
+    </div>
+  ) : null;
+
   return (
-    <div className="pb-customer min-h-full lg:[container-type:inline-size]">
+    <div
+      data-home-vitrine=""
+      className="pb-customer min-h-full lg:[container-type:inline-size]"
+    >
       {/* Laudo de acessibilidade 05/09 (onda 3, item B1): a home começava em
           h2 — sem h1 nenhum na página, o leitor de tela nunca anuncia o
           nome da loja como título do documento. sr-only: zero pixel muda. */}
@@ -639,7 +678,12 @@ export const HomeView = React.memo(function HomeView({
             // O wrapper `mb-2` espelha o do banner real, e o bloco de frete
             // já entra aqui (esqueleto → real sem mudar de altura), para a
             // troca banner esqueleto→real ser 1:1.
-            <div data-testid="esqueleto-banner" className="mb-2 w-full">
+            <div
+              data-testid="esqueleto-banner"
+              data-home-faixa="topo"
+              data-estilo-frete={estiloFrete}
+              className="mb-2 w-full"
+            >
               <div
                 role="status"
                 className="flex aspect-[2/1] w-full animate-pulse items-center justify-center bg-zinc-100 md:mx-auto md:max-w-[1040px] lg:aspect-[4/1] lg:h-auto lg:max-w-none lg:rounded-3xl"
@@ -647,11 +691,16 @@ export const HomeView = React.memo(function HomeView({
                 <span className="sr-only">Carregando banners</span>
                 <div className="size-8 animate-spin rounded-full border-4 border-zinc-200 border-t-primary" />
               </div>
+              {atalhoCatalogo}
               {blocoFrete}
             </div>
           )
         ) : topBanners.length > 0 ? (
-          <div className="relative mb-2 w-full">
+          <div
+            data-home-faixa="topo"
+            data-estilo-frete={estiloFrete}
+            className="relative mb-2 w-full"
+          >
             <BannerCarousel
               banners={topBanners}
               autoPlay={true}
@@ -659,7 +708,7 @@ export const HomeView = React.memo(function HomeView({
               primeiraSemFade
             />
 
-            {/* Premium Info Carousel */}
+            {atalhoCatalogo}
             {blocoFrete}
           </div>
         ) : (
@@ -788,7 +837,7 @@ export const HomeView = React.memo(function HomeView({
         (!bannersLoaded || middleBannerPendente) ? (
           !middleBannerPendente &&
           memoriaDaUltimaVisita?.temBannerMeio === false ? null : (
-            <div className="w-full py-4">
+            <div data-home-faixa="banner" className="w-full py-4">
               <div
                 data-testid="esqueleto-banner-meio"
                 className="aspect-[2/1] w-full animate-pulse bg-zinc-100 md:mx-auto md:max-w-[1040px] lg:aspect-[4/1] lg:h-auto lg:max-w-none lg:rounded-3xl"
@@ -796,15 +845,17 @@ export const HomeView = React.memo(function HomeView({
             </div>
           )
         ) : middleBanners.length > 0 ? (
-          <div className="w-full py-4">
+          <div data-home-faixa="banner" className="w-full py-4">
             <BannerCarousel banners={middleBanners} autoPlay={false} />
           </div>
         ) : null)}
 
       {/* All Products */}
-      <div className="p-3 sm:p-4 lg:px-0 lg:py-6">
+      <div data-home-catalogo="" className="p-3 sm:p-4 lg:px-0 lg:py-6">
         <h2
           id="catalogo"
+          ref={tituloCatalogoRef}
+          tabIndex={-1}
           className="mb-8 scroll-mt-16 text-3xl font-black leading-none tracking-tighter text-zinc-900 dark:text-zinc-100"
         >
           {termoDaBusca ? "Resultados da busca" : "Catálogo"}
@@ -813,11 +864,17 @@ export const HomeView = React.memo(function HomeView({
         {/* Sentinel for sticky docking detection */}
         <div
           ref={sentinelRef}
+          data-home-catalogo-sentinela=""
           className="pointer-events-none h-0 w-full opacity-0"
         />
 
-        {/* Integrated Filter Bar - Premium Glassmorphism & STICKY */}
+        {/* Uma só lista de categorias: faixa no celular, barra lateral no desktop. */}
         <div
+          data-home-filtros=""
+          role={computador ? "complementary" : undefined}
+          aria-label={
+            computador ? "Categorias e filtros do catálogo" : undefined
+          }
           className={cn(
             "sticky top-[-2px] z-40 -mx-3 px-3 sm:-mx-4 sm:px-4 pb-1.5 pt-0 bg-background/95 backdrop-blur flex flex-col transition-all duration-200 mb-1.5 gpu-accelerated",
             "lg:mx-0 lg:px-0 lg:static",
@@ -826,6 +883,7 @@ export const HomeView = React.memo(function HomeView({
               : "border-b border-transparent",
           )}
         >
+          {computador && <h3 data-home-titulo-categorias="">Categorias</h3>}
           <p
             data-testid="resultado-categoria"
             aria-live="polite"
@@ -844,19 +902,25 @@ export const HomeView = React.memo(function HomeView({
             data-testid="faixa-categorias-filtros"
             className="flex h-[88px] items-start lg:w-fit lg:max-w-full"
           >
-            <div className="min-w-0 flex-1 lg:flex-initial">
+            <div
+              data-home-categorias=""
+              className="min-w-0 flex-1 lg:flex-initial"
+            >
               <CategoryFilter
                 categories={categories}
                 selectedCategory={selectedCategory}
                 onCategoryChange={onCategoryChange}
                 isLoading={(isLoading && !listaParcial) || isLoadingCategories}
+                vertical={computador}
               />
             </div>
             <div
+              data-home-divisor-filtros=""
               aria-hidden="true"
               className="mx-2 mt-1 h-12 w-px shrink-0 bg-border"
             />
             <div
+              data-home-controle-filtros=""
               className="relative shrink-0 py-1"
               onBlur={(e) => {
                 if (
@@ -884,6 +948,7 @@ export const HomeView = React.memo(function HomeView({
                   }
                 }}
                 className="flex h-[80px] w-[68px] flex-col items-center rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:scale-95"
+                data-home-botao-filtros=""
                 aria-expanded={showSortMenu}
                 aria-haspopup="listbox"
                 aria-label={rotuloFiltros}
@@ -921,6 +986,7 @@ export const HomeView = React.memo(function HomeView({
                   />
                   <div
                     ref={listboxOrdenarRef}
+                    data-home-menu-filtros=""
                     className="absolute right-0 top-full z-50 mt-1.5 w-56 rounded-3xl border border-white/20 bg-white/95 p-2 shadow-2xl backdrop-blur-2xl duration-300 animate-in fade-in zoom-in"
                     role="listbox"
                     // Sem isso, em alguns navegadores o blur desmonta a
@@ -986,121 +1052,127 @@ export const HomeView = React.memo(function HomeView({
           </div>
         </div>
 
-        {catalogoErro && filteredProducts.length === 0 && !isLoading ? (
-          <div
-            role="alert"
-            className="relative z-10 mt-16 rounded-[2.5rem] border border-zinc-100 bg-zinc-50/50 px-4 py-20 text-center"
-          >
-            <div className="mx-auto mb-6 flex size-20 items-center justify-center rounded-full bg-white shadow-sm ring-1 ring-zinc-100">
-              <PackageSearch className="size-10 text-zinc-300" />
-            </div>
-            <h3 className="mb-2 text-xl font-bold tracking-tight text-zinc-900">
-              {products.length > 0
-                ? "Não conseguimos atualizar a loja agora"
-                : "Não conseguimos carregar os produtos"}
-            </h3>
-            <p className="mx-auto mb-6 max-w-[240px] text-sm leading-relaxed text-zinc-500">
-              {products.length > 0
-                ? "Pode haver produtos novos que ainda não aparecem. Toque em Tentar de novo."
-                : navigator.onLine === false
-                  ? "Confira sua internet e tente de novo."
-                  : "A loja não respondeu agora. Tente de novo em instantes."}
-            </p>
-            <button
-              type="button"
-              onClick={tentarCatalogoDeNovo}
-              disabled={tentandoCatalogo}
-              className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-4 text-sm font-semibold text-zinc-900 underline underline-offset-2 hover:bg-zinc-100 disabled:opacity-60"
+        <div data-home-resultados="">
+          {catalogoErro && filteredProducts.length === 0 && !isLoading ? (
+            <div
+              role="alert"
+              data-home-estado-catalogo=""
+              className="relative z-10 mt-16 rounded-[2.5rem] border border-zinc-100 bg-zinc-50/50 px-4 py-20 text-center"
             >
-              <RotateCw
-                aria-hidden="true"
-                className={cn("size-3.5", tentandoCatalogo && "animate-spin")}
-              />
-              {tentandoCatalogo ? "Tentando..." : "Tentar de novo"}
-            </button>
-          </div>
-        ) : filteredProducts.length === 0 && !isLoading ? (
-          <div className="relative z-10 mt-16 rounded-[2.5rem] border border-zinc-100 bg-zinc-50/50 px-4 py-20 text-center italic">
-            <div className="mx-auto mb-6 flex size-20 items-center justify-center rounded-full bg-white shadow-sm ring-1 ring-zinc-100">
-              <PackageSearch className="size-10 text-zinc-300" />
-            </div>
-            <h3 className="mb-2 text-xl font-bold tracking-tight text-zinc-900">
-              {termoDaBusca || selectedCategory !== "Todas"
-                ? "Nenhum produto agora"
-                : "Nenhum produto disponível agora"}
-            </h3>
-            {(termoDaBusca || selectedCategory !== "Todas") && (
-              <p className="mx-auto max-w-[200px] text-sm leading-relaxed text-zinc-500">
-                {!termoDaBusca &&
-                categories.some(
-                  (c) => c.isActive && c.name === selectedCategory,
-                )
-                  ? "Ainda não há produtos nesta categoria."
-                  : "Tente buscar por outro termo ou mudar a categoria."}
+              <div className="mx-auto mb-6 flex size-20 items-center justify-center rounded-full bg-white shadow-sm ring-1 ring-zinc-100">
+                <PackageSearch className="size-10 text-zinc-300" />
+              </div>
+              <h3 className="mb-2 text-xl font-bold tracking-tight text-zinc-900">
+                {products.length > 0
+                  ? "Não conseguimos atualizar a loja agora"
+                  : "Não conseguimos carregar os produtos"}
+              </h3>
+              <p className="mx-auto mb-6 max-w-[240px] text-sm leading-relaxed text-zinc-500">
+                {products.length > 0
+                  ? "Pode haver produtos novos que ainda não aparecem. Toque em Tentar de novo."
+                  : navigator.onLine === false
+                    ? "Confira sua internet e tente de novo."
+                    : "A loja não respondeu agora. Tente de novo em instantes."}
               </p>
-            )}
-            {/* Só onde a frase "Nenhum produto disponível agora" aparece:
-                quem chegou pelo link ou pela bio e não achou nada fala com a
-                loja. O `open` roda no próprio toque (Safari bloqueia depois
-                de um await). */}
-            {!termoDaBusca &&
-              selectedCategory === "Todas" &&
-              lojaTemWhatsapp(config.whatsappNumber) && (
-                <BotaoWhatsapp
-                  className="mx-auto mt-6 h-auto min-h-12 max-w-xs whitespace-normal py-2 not-italic"
-                  onClick={() => {
-                    haptic.light();
-                    const link = linkWhatsappDoCliente(config.whatsappNumber);
-                    if (link)
-                      abrirWhatsapp(
-                        `${link}?text=${encodeURIComponent(MENSAGEM_DA_VITRINE_VAZIA)}`,
-                      );
-                  }}
-                >
-                  Falar com a loja no WhatsApp
-                </BotaoWhatsapp>
-              )}
-          </div>
-        ) : (
-          <>
-            {/* Preço só decide entre o que já chegou: quando o resto vem, a
-                lista pode reordenar. Avisa, sem travar a ordenação. */}
-            {listaParcial &&
-              (sortBy === "price-asc" || sortBy === "price-desc") && (
-                <p
-                  data-testid="ordem-so-entre-os-carregados"
-                  className="mb-2 text-xs text-zinc-600"
-                >
-                  {TEXTO_DA_ORDEM_DE_CATALOGO_PARCIAL}
+              <button
+                type="button"
+                onClick={tentarCatalogoDeNovo}
+                disabled={tentandoCatalogo}
+                className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-4 text-sm font-semibold text-zinc-900 underline underline-offset-2 hover:bg-zinc-100 disabled:opacity-60"
+              >
+                <RotateCw
+                  aria-hidden="true"
+                  className={cn("size-3.5", tentandoCatalogo && "animate-spin")}
+                />
+                {tentandoCatalogo ? "Tentando..." : "Tentar de novo"}
+              </button>
+            </div>
+          ) : filteredProducts.length === 0 && !isLoading ? (
+            <div
+              data-home-estado-catalogo=""
+              className="relative z-10 mt-16 rounded-[2.5rem] border border-zinc-100 bg-zinc-50/50 px-4 py-20 text-center italic"
+            >
+              <div className="mx-auto mb-6 flex size-20 items-center justify-center rounded-full bg-white shadow-sm ring-1 ring-zinc-100">
+                <PackageSearch className="size-10 text-zinc-300" />
+              </div>
+              <h3 className="mb-2 text-xl font-bold tracking-tight text-zinc-900">
+                {termoDaBusca || selectedCategory !== "Todas"
+                  ? "Nenhum produto agora"
+                  : "Nenhum produto disponível agora"}
+              </h3>
+              {(termoDaBusca || selectedCategory !== "Todas") && (
+                <p className="mx-auto max-w-[200px] text-sm leading-relaxed text-zinc-500">
+                  {!termoDaBusca &&
+                  categories.some(
+                    (c) => c.isActive && c.name === selectedCategory,
+                  )
+                    ? "Ainda não há produtos nesta categoria."
+                    : "Tente buscar por outro termo ou mudar a categoria."}
                 </p>
               )}
-            <ProductList
-              products={filteredProducts}
-              resetKey={JSON.stringify([
-                selectedCategory,
-                termoDaBusca,
-                sortBy,
-              ])}
-              // Meia lista com resultado aparece; sem resultado, esqueleto até o
-              // resto chegar (o termo pode estar numa página que não chegou).
-              isLoading={
-                isLoading && !(listaParcial && filteredProducts.length > 0)
-              }
-              favorites={favorites}
-              onToggleFavorite={onToggleFavorite}
-              onProductClick={onProductClick}
-              onAddToCart={onAddToCart}
-              onAddToCartWithVariants={handleAddToCartWithVariants}
-              onQuickBuy={onQuickBuy}
-              selectedProductId={selectedProductId}
-            />
-          </>
-        )}
+              {/* Só onde a frase "Nenhum produto disponível agora" aparece:
+                  quem chegou pelo link ou pela bio e não achou nada fala com a
+                  loja. O `open` roda no próprio toque (Safari bloqueia depois
+                  de um await). */}
+              {!termoDaBusca &&
+                selectedCategory === "Todas" &&
+                lojaTemWhatsapp(config.whatsappNumber) && (
+                  <BotaoWhatsapp
+                    className="mx-auto mt-6 h-auto min-h-12 max-w-xs whitespace-normal py-2 not-italic"
+                    onClick={() => {
+                      haptic.light();
+                      const link = linkWhatsappDoCliente(config.whatsappNumber);
+                      if (link)
+                        abrirWhatsapp(
+                          `${link}?text=${encodeURIComponent(MENSAGEM_DA_VITRINE_VAZIA)}`,
+                        );
+                    }}
+                  >
+                    Falar com a loja no WhatsApp
+                  </BotaoWhatsapp>
+                )}
+            </div>
+          ) : (
+            <>
+              {/* Preço só decide entre o que já chegou: quando o resto vem, a
+                  lista pode reordenar. Avisa, sem travar a ordenação. */}
+              {listaParcial &&
+                (sortBy === "price-asc" || sortBy === "price-desc") && (
+                  <p
+                    data-testid="ordem-so-entre-os-carregados"
+                    className="mb-2 text-xs text-zinc-600"
+                  >
+                    {TEXTO_DA_ORDEM_DE_CATALOGO_PARCIAL}
+                  </p>
+                )}
+              <ProductList
+                products={filteredProducts}
+                resetKey={JSON.stringify([
+                  selectedCategory,
+                  termoDaBusca,
+                  sortBy,
+                ])}
+                // Meia lista com resultado aparece; sem resultado, esqueleto até o
+                // resto chegar (o termo pode estar numa página que não chegou).
+                isLoading={
+                  isLoading && !(listaParcial && filteredProducts.length > 0)
+                }
+                favorites={favorites}
+                onToggleFavorite={onToggleFavorite}
+                onProductClick={onProductClick}
+                onAddToCart={onAddToCart}
+                onAddToCartWithVariants={handleAddToCartWithVariants}
+                onQuickBuy={onQuickBuy}
+                selectedProductId={selectedProductId}
+              />
+            </>
+          )}
+        </div>
       </div>
 
       {!termoDaBusca &&
         (bottomBanners.length > 0 ? (
-          <div className="w-full py-4">
+          <div data-home-faixa="banner" className="w-full py-4">
             <BannerCarousel
               banners={bottomBanners}
               autoPlay={true}
@@ -1108,7 +1180,7 @@ export const HomeView = React.memo(function HomeView({
             />
           </div>
         ) : bottomBannerPendente ? (
-          <div className="w-full py-4">
+          <div data-home-faixa="banner" className="w-full py-4">
             <div
               data-testid="esqueleto-banner-rodape"
               className="aspect-[2/1] w-full animate-pulse bg-zinc-100 md:mx-auto md:max-w-[1040px] lg:aspect-[4/1] lg:h-auto lg:max-w-none lg:rounded-3xl"
@@ -1121,7 +1193,10 @@ export const HomeView = React.memo(function HomeView({
           config (business_hours), nada o exibia. Bloco discreto no fim da
           vitrine, só quando a lojista preencheu. */}
       {config.businessHours?.trim() && (
-        <div className="relative z-10 mx-3 mt-4 flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 rounded-2xl border border-zinc-100 bg-zinc-50/50 px-4 py-2 text-center sm:mx-4 lg:mx-0">
+        <div
+          data-home-horario=""
+          className="relative z-10 mx-3 mt-4 flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 rounded-2xl border border-zinc-100 bg-zinc-50/50 px-4 py-2 text-center sm:mx-4 lg:mx-0"
+        >
           <p className="flex items-center justify-center gap-1.5 text-xs font-bold text-zinc-700">
             <Clock className="size-3.5 text-admin-gold" />
             Horário de atendimento
@@ -1155,6 +1230,7 @@ function SecaoCarrosselEsqueleto() {
   return (
     <div
       data-testid="esqueleto-carrossel"
+      data-vitrine-produtos=""
       className="overflow-hidden px-5 py-4 sm:px-6 lg:px-0"
     >
       {/* Mesmo header do real: mb-6 + h2 text-3xl leading-[0.9] = 27px. */}
@@ -1202,9 +1278,16 @@ function SecaoOfertasEsqueleto({
   return (
     // data-testid: âncora do teste comportamental "sem ofertas → nenhum
     // esqueleto de ofertas montado" (laudo edj3ka, E2) — sem efeito visual.
-    <div data-testid="esqueleto-ofertas" className="px-5 py-4 sm:px-6 lg:px-0">
+    <div
+      data-testid="esqueleto-ofertas"
+      data-vitrine-ofertas="destaque"
+      className="px-5 py-4 sm:px-6 lg:px-0"
+    >
       {/* Header do real: mb-4 + dot size-2 + h2 text-xl leading-none = 20px. */}
-      <div className="mb-4 flex items-center justify-between gap-3">
+      <div
+        data-vitrine-cabecalho=""
+        className="mb-4 flex items-center justify-between gap-3"
+      >
         <div className="flex items-center gap-1.5">
           <span className="size-2 rounded-full bg-zinc-200" />
           <Skeleton className="h-5 w-40" />

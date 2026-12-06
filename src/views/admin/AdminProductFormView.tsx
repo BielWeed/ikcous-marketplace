@@ -6422,7 +6422,10 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                   )}
                 </div>
                 {formData.images.length > 0 && (
-                  <div className="flex items-center gap-2">
+                  <div
+                    data-produto-envio-cheio=""
+                    className="flex items-center gap-2"
+                  >
                     {/* C5.3 — "Tirar foto": SEGUNDO input, com `capture`, para
                     não tirar a galeria do celular do input de cima (ver
                     comentário completo no estado vazio, abaixo). */}
@@ -6669,7 +6672,10 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                 )}
               </AnimatePresence>
 
-              <div className="grid grid-cols-2 gap-3 xl:gap-4">
+              <div
+                data-produto-campos=""
+                className="grid grid-cols-2 gap-3 xl:gap-4"
+              >
                 <div className="produto-campo col-span-2 space-y-1">
                   <label
                     htmlFor="product-name"
@@ -7176,7 +7182,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                 <h2 className="produto-rotulo-secao col-span-2 -mb-1 mt-3">
                   Mais detalhes
                 </h2>
-                <div className="col-span-2">
+                <div data-produto-opcional="" className="col-span-2">
                   <SecaoDoProduto
                     key={chaveDasVariacoes}
                     titulo="Variações"
@@ -7188,7 +7194,10 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                     abertaInicial={formData.variants.length > 0}
                   >
                     <div className="relative space-y-4">
-                      <div className="flex items-center justify-between">
+                      <div
+                        data-produto-variacoes-acoes=""
+                        className="flex items-center justify-between"
+                      >
                         <button
                           type="button"
                           onClick={() => toggleHelp("productVariants")}
@@ -7384,7 +7393,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                   </SecaoDoProduto>
                 </div>
 
-                <div className="col-span-2">
+                <div data-produto-opcional="" className="col-span-2">
                   {/* Custo e lucro (H1): o Preço de venda subiu para o básico; aqui
             ficam só o custo e a análise de lucro (a promoção De/Por, que o
             CLIENTE vê, mora junto do Preço de venda). MONTADA e
@@ -7582,7 +7591,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                 {/* Peso e medidas (H1): MONTADA e FECHADA. Com entrega local a
                 seção nem existe — como o campo já não existia. */}
                 {!isLocalShipping && (
-                  <div className="col-span-2">
+                  <div data-produto-opcional="" className="col-span-2">
                     <SecaoDoProduto
                       titulo="Peso e medidas"
                       aviso={avisoDasMedidas}
@@ -7767,7 +7776,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                     </SecaoDoProduto>
                   </div>
                 )}
-                <div className="col-span-2">
+                <div data-produto-opcional="" className="col-span-2">
                   {/* Códigos e câmera: código interno, código de barras e aviso de estoque
             — raros no dia a dia, mas nada se apaga. MONTADA e FECHADA; erro
             em qualquer um dos três (formato, duplicidade ou número inválido)
@@ -7921,7 +7930,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                   </SecaoDoProduto>
                 </div>
 
-                <div className="col-span-2">
+                <div data-produto-opcional="" className="col-span-2">
                   {/* Na loja: três chaves que o modelo já tinha e o salvar já gravava
             (`ativo`, `is_bestseller`, `frete_gratis`) — só não tinham tela.
             MONTADA e FECHADA, como as outras. */}
@@ -8159,7 +8168,10 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
               </p>
             ) : null,
           )}
-          <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2">
+          <div
+            data-produto-acoes-botoes=""
+            className="grid grid-cols-[minmax(0,1fr)_auto] gap-2"
+          >
             {/* O botão cinza não recebe toque (pointer-events: none): o toque
                 cai neste invólucro e leva ao primeiro campo que falta. Pelo
                 teclado, o caminho é a frase acima (botão de verdade). */}
@@ -8482,7 +8494,11 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
 export const AdminProductFormView = React.memo(function AdminProductFormView(
   props: AdminProductFormViewProps,
 ) {
-  return <FormularioDoProduto key={props.productId ?? "novo"} {...props} />;
+  return (
+    <div data-produto-superficie="">
+      <FormularioDoProduto key={props.productId ?? "novo"} {...props} />
+    </div>
+  );
 });
 
 interface VariantItemProps {

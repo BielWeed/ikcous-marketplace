@@ -63,6 +63,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import "./perfil-desktop.css";
 
 // Linguagem "Tinta" (redesenho de 23/10/2026): cor só pelas variáveis do tema.
 const ROTULO_MONO =
@@ -1152,11 +1153,19 @@ export function AccountSettingsView() {
   const nomeDoCartao = nomeSalvo || user.email || "";
 
   return (
-    <div ref={raizRef} className="pb-customer min-h-full bg-background">
-      <div className="mx-auto max-w-md space-y-6 px-4 py-6 sm:px-6 sm:py-8 lg:grid lg:max-w-none lg:grid-cols-[280px_1fr] lg:items-start lg:gap-8 lg:space-y-0">
+    <div
+      ref={raizRef}
+      data-perfil-desktop="conta"
+      className="pb-customer min-h-full bg-background"
+    >
+      <div
+        data-perfil-peca="grade"
+        className="mx-auto max-w-md space-y-6 px-4 py-6 sm:px-6 sm:py-8 lg:grid lg:max-w-none lg:grid-cols-[280px_1fr] lg:items-start lg:gap-8 lg:space-y-0"
+      >
         {secao === "privacidade" ? (
           <div
             ref={secaoPrivacidadeRef}
+            data-perfil-peca="privacidade"
             tabIndex={-1}
             className="space-y-4 outline-none lg:col-span-2 lg:mx-auto lg:w-full lg:max-w-2xl"
           >
@@ -1179,7 +1188,10 @@ export function AccountSettingsView() {
         ) : (
           <>
             {/* Cabeçalho */}
-            <header className="space-y-1 lg:col-start-1 lg:row-start-1">
+            <header
+              data-perfil-peca="titulo"
+              className="space-y-1 lg:col-start-1 lg:row-start-1"
+            >
               <p className={ROTULO_MONO}>
                 Conta · {activeTab === "profile" ? "Perfil" : "Segurança"}
               </p>
@@ -1234,7 +1246,10 @@ export function AccountSettingsView() {
                 className="space-y-5 lg:col-start-2 lg:row-span-3 lg:row-start-1 lg:min-w-0 lg:rounded-3xl lg:border lg:border-border lg:p-6"
               >
                 {/* Cartão de identidade: foto e capa se trocam pelos links */}
-                <div className="flex items-center gap-4 rounded-[18px] border border-border bg-muted/30 p-4">
+                <div
+                  data-perfil-peca="conta-identidade"
+                  className="flex items-center gap-4 rounded-[18px] border border-border bg-muted/30 p-4"
+                >
                   <div
                     role="button"
                     tabIndex={0}
@@ -1622,6 +1637,7 @@ export function AccountSettingsView() {
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               transition={{ delay: 0.2 }}
+              data-perfil-peca="selo-de-seguranca"
               className="text-center lg:col-start-2"
             >
               <div className="inline-flex items-center gap-2 rounded-full border border-border px-3 py-1">
@@ -1672,6 +1688,8 @@ export function AccountSettingsView() {
 
       <Dialog open={isAvatarModalOpen} onOpenChange={setIsAvatarModalOpen}>
         <DialogContent
+          data-perfil-desktop="dialogo"
+          data-perfil-peca="avatar"
           overlayClassName="z-[130]"
           className="z-[130] max-h-[85dvh] max-w-xs overflow-y-auto overflow-x-hidden rounded-[2.5rem] border border-zinc-100 bg-white p-6 shadow-premium dark:border-border dark:bg-card dark:text-foreground sm:max-w-md dark:[&>button[data-slot=dialog-close]]:text-foreground dark:[&>button[data-slot=dialog-close]]:opacity-100"
         >
@@ -1963,6 +1981,8 @@ export function AccountSettingsView() {
       {/* Custom Cover Sheet/Dialog Modal */}
       <Dialog open={isCoverModalOpen} onOpenChange={setIsCoverModalOpen}>
         <DialogContent
+          data-perfil-desktop="dialogo"
+          data-perfil-peca="editar-capa"
           overlayClassName="z-[130]"
           className="z-[130] mx-auto max-h-[85dvh] w-[90%] max-w-sm overflow-y-auto overflow-x-hidden rounded-[2.5rem] border border-zinc-100 bg-white p-6 text-slate-800 shadow-2xl"
         >
@@ -1978,7 +1998,10 @@ export function AccountSettingsView() {
           </DialogHeader>
 
           {/* Live Preview Banner */}
-          <div className="group relative mb-2 mt-3 h-20 w-full overflow-hidden rounded-2xl border border-zinc-100 shadow-inner">
+          <div
+            data-perfil-peca="previa-da-capa"
+            className="group relative mb-2 mt-3 h-20 w-full overflow-hidden rounded-2xl border border-zinc-100 shadow-inner"
+          >
             <img
               src={profile?.cover_url || CAPA_PADRAO_URL}
               alt="Capa de Perfil"
@@ -2117,6 +2140,7 @@ export function AccountSettingsView() {
                       scale: 1.01,
                     }}
                     whileTap={{ scale: 0.99 }}
+                    data-perfil-peca="envio-da-capa"
                     className="flex cursor-pointer flex-col items-center justify-center space-y-3 rounded-2xl border-2 border-dashed border-zinc-100 bg-zinc-50/10 p-6 text-center transition-colors hover:border-primary/25 hover:bg-primary/[0.04]"
                   >
                     <div className="flex size-10 items-center justify-center rounded-xl border border-zinc-100 bg-zinc-50 text-primary-legivel">

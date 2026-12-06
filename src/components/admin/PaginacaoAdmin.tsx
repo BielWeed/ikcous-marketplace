@@ -29,7 +29,7 @@ export function PaginacaoAdmin({
   aoMudar: (novaPagina: number) => void;
   ocupada?: boolean;
   className?: string;
-  aparencia?: "clientes";
+  aparencia?: "clientes" | "produtos";
 }) {
   const anteriorRef = useRef<HTMLButtonElement>(null);
   const proximoRef = useRef<HTMLButtonElement>(null);
@@ -78,7 +78,8 @@ export function PaginacaoAdmin({
       aria-busy={ocupada || undefined}
       className={cn(
         "mt-6 flex select-none items-center justify-between",
-        aparencia === "clientes" && "flex-col gap-2 text-center",
+        aparencia === "clientes" &&
+          "flex-col gap-2 text-center lg:grid lg:grid-cols-[minmax(0,1fr)_auto] lg:gap-x-4 lg:text-left",
         className,
       )}
     >
@@ -102,7 +103,8 @@ export function PaginacaoAdmin({
         <div
           className={cn(
             "flex gap-2",
-            aparencia === "clientes" && "w-full items-center justify-between",
+            aparencia === "clientes" &&
+              "w-full items-center justify-between lg:w-auto lg:gap-3",
           )}
         >
           <Button
@@ -126,8 +128,13 @@ export function PaginacaoAdmin({
           >
             <ChevronLeft className="mr-1.5 size-4" /> Anterior
           </Button>
-          {aparencia === "clientes" && (
-            <span className="text-xs font-semibold text-zinc-100">
+          {aparencia && (
+            <span
+              className={cn(
+                "text-xs font-semibold text-zinc-100",
+                aparencia === "produtos" && "produtos-pagina",
+              )}
+            >
               {paginaEfetiva + 1} de {totalPaginas}
             </span>
           )}
@@ -157,7 +164,7 @@ export function PaginacaoAdmin({
       {aparencia === "clientes" &&
         totalPaginas > 1 &&
         (paginaEfetiva === 0 || paginaEfetiva >= totalPaginas - 1) && (
-          <p className="text-[11px] text-zinc-400">
+          <p className="text-[11px] text-zinc-400 lg:col-start-2 lg:text-right">
             {paginaEfetiva === 0
               ? "Primeira página · Anterior indisponível"
               : "Última página · Próximo indisponível"}

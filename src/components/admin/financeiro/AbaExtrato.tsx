@@ -162,7 +162,7 @@ function CabecalhoDoDia({
   readonly comFiltroDeTipo?: boolean;
 }) {
   return (
-    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 pb-2 pt-4">
+    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 pb-2 pt-4 lg:border-b lg:border-admin-border lg:pb-3">
       <h3 className="min-w-0 text-base font-bold text-white">
         {tituloDoDia(grupo.dia, hoje, formatarDiaPorExtenso(grupo.dia))}
       </h3>
@@ -302,12 +302,13 @@ export function AbaExtrato({
   const houveSaida = paraCentavos(totais.saidas) > 0;
 
   return (
-    <div className="flex flex-col gap-4 lg:max-w-4xl">
+    <div className="flex min-w-0 flex-col gap-4 lg:gap-5">
       {extrato.erro && !extrato.dados ? null : !extrato.dados ? (
         <EsqueletoDoTopo />
       ) : (
         <section
           aria-label="Resultado do período"
+          data-financeiro-totais="extrato"
           className={CLASSE_CARTAO_DO_TOPO}
         >
           <h2 className={CLASSE_ROTULO_CAIXA_ALTA}>
@@ -351,24 +352,26 @@ export function AbaExtrato({
         </section>
       )}
 
-      <ChipDaConta
-        id="fin-extrato-conta"
-        valor={contaId}
-        aoMudar={setContaId}
-        contas={contas}
-      />
-      <Segmentado<FiltroDoTipo>
-        rotulo="Mostrar"
-        valor={filtro}
-        aoMudar={setFiltro}
-        className="lg:max-w-xl"
-        opcoes={[
-          { valor: "todos", rotulo: "Tudo" },
-          { valor: "entradas", rotulo: "Entradas" },
-          { valor: "saidas", rotulo: "Saídas" },
-          { valor: "previstos", rotulo: "Previstos" },
-        ]}
-      />
+      <div className="contents lg:flex lg:min-w-0 lg:flex-wrap lg:items-end lg:gap-3">
+        <ChipDaConta
+          id="fin-extrato-conta"
+          valor={contaId}
+          aoMudar={setContaId}
+          contas={contas}
+        />
+        <Segmentado<FiltroDoTipo>
+          rotulo="Mostrar"
+          valor={filtro}
+          aoMudar={setFiltro}
+          className="lg:w-full lg:max-w-md"
+          opcoes={[
+            { valor: "todos", rotulo: "Tudo" },
+            { valor: "entradas", rotulo: "Entradas" },
+            { valor: "saidas", rotulo: "Saídas" },
+            { valor: "previstos", rotulo: "Previstos" },
+          ]}
+        />
+      </div>
 
       {extrato.erro && !extrato.dados ? (
         <EstadoDeErro
@@ -418,7 +421,7 @@ export function AbaExtrato({
               <section
                 key={grupo.dia}
                 aria-label={formatarDiaPorExtenso(grupo.dia)}
-                className={cn(CLASSE_CARTAO_DA_LISTA, "px-4 pb-1")}
+                className={cn(CLASSE_CARTAO_DA_LISTA, "px-4 pb-1 lg:px-6")}
               >
                 <CabecalhoDoDia
                   grupo={grupo}

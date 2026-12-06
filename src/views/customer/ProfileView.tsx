@@ -11,9 +11,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { AddressList } from "@/components/ui/custom/AddressList";
 import { BotaoWhatsapp } from "@/components/ui/custom/BotaoWhatsapp";
-import { CustomerPaymentBadge } from "@/components/ui/custom/CustomerPaymentBadge";
 import { ImagemComFallback } from "@/components/ui/custom/ImagemComFallback";
-import { OrderTimeline } from "@/components/ui/custom/OrderTimeline";
+import { OrderList } from "@/components/ui/custom/OrderList";
 import { ProfileSkeleton } from "@/components/ui/custom/Skeletons";
 import {
   Dialog,
@@ -27,7 +26,6 @@ import { useAuth } from "@/hooks/useAuth";
 import { useOrders } from "@/hooks/useOrders";
 import { useReleituraDosEnderecosAoVoltar } from "@/hooks/useReleituraDosEnderecosAoVoltar";
 import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
-import { dataNoFusoDaLoja } from "@/lib/data-da-loja";
 import {
   TIPOS_DE_POLITICA,
   type TipoDePolitica,
@@ -56,7 +54,6 @@ import {
   CreditCard,
   Loader2,
   LogOut,
-  Package,
   Plus,
   Shield,
   Trash2,
@@ -102,6 +99,7 @@ import { limparTelefoneBrasileiro } from "@/lib/telefone-br";
 import { comPrazo } from "@/utils/com-prazo";
 import { haptic } from "@/utils/haptic";
 import { formatarWhatsAppParaExibicao } from "@/utils/telefone";
+import "./perfil-desktop.css";
 
 // Texto guardado na conta no cadastro (`user_metadata`): só vale string com
 // conteúdo; qualquer outra coisa vira "sem valor" e a tela cai no próximo plano.
@@ -717,8 +715,14 @@ export function ProfileView({
       ? estadoDoBotaoDePerfil.estado
       : null;
   return (
-    <div className="pb-customer min-h-full bg-background text-foreground">
-      <div className="relative h-[120px] w-full overflow-hidden bg-muted lg:rounded-3xl">
+    <div
+      data-perfil-desktop="perfil"
+      className="pb-customer min-h-full bg-background text-foreground"
+    >
+      <div
+        data-perfil-peca="capa"
+        className="relative h-[120px] w-full overflow-hidden bg-muted lg:rounded-3xl"
+      >
         <img
           src={profile?.cover_url || CAPA_PADRAO_URL}
           alt="Capa de Perfil"
@@ -747,16 +751,19 @@ export function ProfileView({
         variants={containerVariants}
         initial="hidden"
         animate="visible"
+        data-perfil-peca="grade"
         className="mx-auto max-w-md space-y-7 px-4 lg:grid lg:max-w-none lg:grid-cols-[280px_1fr] lg:gap-8 lg:space-y-0 lg:pb-8"
       >
         {/* Cabeçalho: avatar sobreposto à capa, nome e e-mail legíveis */}
         <motion.div
           variants={itemVariants}
+          data-perfil-peca="identidade"
           className="relative z-10 -mt-11 lg:col-span-2"
         >
-          <div className="flex items-end gap-4">
+          <div data-perfil-peca="foto-e-desde" className="flex items-end gap-4">
             <button
               type="button"
+              data-perfil-peca="foto"
               aria-label="Trocar foto de perfil"
               onClick={openAvatarModal}
               className="relative block size-[88px] shrink-0 cursor-pointer rounded-[28px] focus:outline-none focus:ring-2 focus:ring-ring"
@@ -799,7 +806,10 @@ export function ProfileView({
               </span>
             </button>
             {clienteDesde && (
-              <span className={`${ROTULO} mb-2 min-w-0 break-words`}>
+              <span
+                data-perfil-peca="desde"
+                className={`${ROTULO} mb-2 min-w-0 break-words`}
+              >
                 Cliente desde {clienteDesde}
               </span>
             )}
@@ -808,12 +818,18 @@ export function ProfileView({
           <h1 className="mt-4 break-words text-[26px] font-bold leading-8 tracking-tight text-foreground">
             {profileName}
           </h1>
-          <p className="mt-1 break-all text-sm text-muted-foreground">
+          <p
+            data-perfil-peca="email"
+            className="mt-1 break-all text-sm text-muted-foreground"
+          >
             {user.email}
           </p>
 
           {isAdmin && (
-            <div className="mt-5 flex items-center justify-between gap-3 rounded-[20px] bg-foreground p-3 text-background">
+            <div
+              data-perfil-peca="painel"
+              className="mt-5 flex items-center justify-between gap-3 rounded-[20px] bg-foreground p-3 text-background"
+            >
               <div className="flex min-w-0 items-center gap-3">
                 <span
                   aria-hidden="true"
@@ -847,6 +863,7 @@ export function ProfileView({
             variants={itemVariants}
             initial="hidden"
             animate="visible"
+            data-perfil-peca="pedidos-erro"
             className="space-y-3 rounded-3xl border border-border p-6 lg:col-start-2 lg:min-w-0"
           >
             <p role="status" className="text-sm text-muted-foreground">
@@ -864,6 +881,7 @@ export function ProfileView({
         {ordersLoadError && activeOrders.length > 0 && (
           <p
             role="status"
+            data-perfil-peca="pedidos-aviso"
             className="text-sm text-muted-foreground lg:col-start-2 lg:min-w-0"
           >
             {AVISO_DE_PEDIDOS_SALVOS}
@@ -876,6 +894,7 @@ export function ProfileView({
             variants={itemVariants}
             initial="hidden"
             animate="visible"
+            data-perfil-peca="pedidos"
             className="lg:col-start-2 lg:min-w-0 lg:rounded-3xl lg:border lg:border-border lg:p-6"
           >
             <div className={CABECALHO}>
@@ -889,108 +908,40 @@ export function ProfileView({
                 {activeOrders.length}
               </span>
             </div>
-            <div className="mt-1 space-y-3">
-              {(isOrdersExpanded ? activeOrders : activeOrders.slice(0, 1)).map(
-                (order) => {
-                  const firstItem = order.items?.[0];
-                  const firstItemImage = firstItem?.image;
-                  const firstItemName = firstItem?.name || "Pedido";
-
-                  return (
-                    <div
-                      key={order.id}
-                      className="space-y-4 rounded-[18px] border border-border bg-muted/30 p-4"
-                    >
-                      <div className="flex items-center gap-3">
-                        <div className="flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-[14px] bg-muted">
-                          <ImagemComFallback
-                            src={firstItemImage}
-                            alt={firstItemName}
-                            className="size-full object-cover"
-                            fallback={
-                              <Package
-                                aria-hidden="true"
-                                className="size-6 text-muted-foreground"
-                              />
-                            }
-                          />
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <h3 className="truncate text-base font-bold text-foreground">
-                            {firstItemName}
-                          </h3>
-                          <p className="text-sm text-muted-foreground">
-                            #{numeroDoPedido(order.id)} ·{" "}
-                            {dataNoFusoDaLoja(new Date(order.createdAt))}
-                            {order.items.length > 1 && (
-                              <>
-                                {" "}
-                                · +{order.items.length - 1}{" "}
-                                {order.items.length - 1 === 1
-                                  ? "outro item"
-                                  : "outros itens"}
-                              </>
-                            )}
-                          </p>
-                          {/* Pedido pago pelo app e ainda não pago: o cartão não
-                              pode parecer um pedido "Recebido" qualquer (em 30
-                              min ele é cancelado). Mesmo selo da lista de
-                              pedidos e mesma regra de "Retomar pagamento" do
-                              detalhe. Sem moldura: ponto/ícone e texto na cor. */}
-                          <CustomerPaymentBadge
-                            paymentStatus={order.paymentStatus}
-                            orderStatus={order.status}
-                            noBalcao={order.canal === "presencial"}
-                            variant="perfil"
-                            className="mt-1 border-transparent bg-transparent px-0"
-                          />
-                        </div>
-                      </div>
-
-                      <OrderTimeline
-                        compacto
-                        status={order.status}
-                        retiradaNaLoja={order.retiradaNaLoja}
-                      />
-
-                      {onRetomarPagamento &&
-                        podeRetomarPagamento({
-                          status: order.status,
-                          paymentStatus: order.paymentStatus,
-                          logado: !!user,
-                        }) && (
-                          <Button
-                            onClick={() => onRetomarPagamento(order.id)}
-                            aria-label={`Retomar pagamento do pedido #${numeroDoPedido(order.id)}`}
-                            className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-foreground text-base font-semibold text-background hover:bg-foreground/90"
-                          >
-                            <CreditCard className="size-4" aria-hidden="true" />
-                            Retomar pagamento
-                          </Button>
-                        )}
-
-                      <div className="flex flex-wrap gap-2">
-                        <Button
-                          onClick={() => onNavigate("order-details", order.id)}
-                          aria-label={`Ver detalhes do pedido #${numeroDoPedido(order.id)}`}
-                          className="h-12 flex-1 rounded-2xl bg-foreground text-base font-semibold text-background hover:bg-foreground/90"
-                        >
-                          Ver detalhes
-                        </Button>
-                        {lojaTemWhatsappAgora && (
-                          <BotaoWhatsapp
-                            onClick={() => handleWhatsAppSupport(order.id)}
-                            aria-label={`Falar pelo WhatsApp sobre o pedido #${numeroDoPedido(order.id)}`}
-                            className="flex-1"
-                          >
-                            WhatsApp
-                          </BotaoWhatsapp>
-                        )}
-                      </div>
-                    </div>
-                  );
-                },
-              )}
+            <div className="mt-1">
+              <OrderList
+                orders={
+                  isOrdersExpanded ? activeOrders : activeOrders.slice(0, 1)
+                }
+                onNavigate={onNavigate}
+                acoesDoPerfil={(order) => ({
+                  retomarPagamento:
+                    onRetomarPagamento &&
+                    podeRetomarPagamento({
+                      status: order.status,
+                      paymentStatus: order.paymentStatus,
+                      logado: !!user,
+                    }) ? (
+                      <Button
+                        onClick={() => onRetomarPagamento(order.id)}
+                        aria-label={`Retomar pagamento do pedido #${numeroDoPedido(order.id)}`}
+                        className="relative z-10 flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-foreground text-base font-semibold text-background hover:bg-foreground/90"
+                      >
+                        <CreditCard className="size-4" aria-hidden="true" />
+                        Retomar pagamento
+                      </Button>
+                    ) : null,
+                  contato: lojaTemWhatsappAgora ? (
+                    <BotaoWhatsapp
+                      somenteIcone
+                      onClick={() => handleWhatsAppSupport(order.id)}
+                      aria-label={`Falar pelo WhatsApp sobre o pedido #${numeroDoPedido(order.id)}`}
+                      title="WhatsApp"
+                      className="relative z-10 border border-solid border-border bg-background text-emerald-700 shadow-none hover:bg-muted active:bg-muted dark:text-emerald-400"
+                    />
+                  ) : null,
+                })}
+              />
             </div>
             {activeOrders.length > 1 && (
               <button
@@ -1018,6 +969,7 @@ export function ProfileView({
         {/* Meus dados: o que a conta já tem; Editar abre Segurança e conta */}
         <motion.section
           variants={itemVariants}
+          data-perfil-peca="dados"
           className="lg:col-start-2 lg:min-w-0 lg:rounded-3xl lg:border lg:border-border lg:p-6"
         >
           <div className={CABECALHO}>
@@ -1103,6 +1055,7 @@ export function ProfileView({
         {/* Endereços de entrega: carregando, erro, vazio ou lista */}
         <motion.section
           variants={itemVariants}
+          data-perfil-peca="enderecos"
           className="lg:col-start-2 lg:min-w-0 lg:rounded-3xl lg:border lg:border-border lg:p-6"
         >
           <div className={CABECALHO}>
@@ -1196,6 +1149,7 @@ export function ProfileView({
             outro ramo condicional). */}
         <motion.section
           variants={itemVariants}
+          data-perfil-peca="menu"
           className="lg:sticky lg:top-24 lg:col-start-1 lg:row-span-4 lg:row-start-2 lg:self-start"
         >
           <div className={CABECALHO}>
@@ -1231,6 +1185,7 @@ export function ProfileView({
             14/09): a ação destrutiva fica separada das navegações. */}
         <motion.div
           variants={itemVariants}
+          data-perfil-peca="saida"
           className="lg:col-start-2 lg:min-w-0"
         >
           <button
@@ -1248,6 +1203,8 @@ export function ProfileView({
 
       <AlertDialog open={confirmandoSaida} onOpenChange={setConfirmandoSaida}>
         <AlertDialogContent
+          data-perfil-desktop="dialogo"
+          data-perfil-peca="confirmacao"
           overlayClassName="z-[130]"
           className="z-[130] sm:max-w-sm"
         >
@@ -1274,6 +1231,8 @@ export function ProfileView({
       {/* Custom Avatar Sheet/Dialog Modal */}
       <Dialog open={isAvatarModalOpen} onOpenChange={setIsAvatarModalOpen}>
         <DialogContent
+          data-perfil-desktop="dialogo"
+          data-perfil-peca="avatar"
           onCloseAutoFocus={devolverFocoDaFoto}
           overlayClassName="z-[130]"
           className="z-[130] max-h-[85dvh] max-w-xs overflow-y-auto overflow-x-hidden rounded-[18px] border border-border bg-background p-5 text-foreground sm:max-w-md"
@@ -1560,6 +1519,8 @@ export function ProfileView({
       {/* Custom Cover Sheet/Dialog Modal */}
       <Dialog open={isCoverModalOpen} onOpenChange={setIsCoverModalOpen}>
         <DialogContent
+          data-perfil-desktop="dialogo"
+          data-perfil-peca="editar-capa"
           onCloseAutoFocus={devolverFocoDaFoto}
           overlayClassName="z-[130]"
           className="z-[130] mx-auto max-h-[85dvh] w-[90%] max-w-sm overflow-y-auto overflow-x-hidden rounded-[18px] border border-border bg-background p-5 text-foreground"
@@ -1575,7 +1536,10 @@ export function ProfileView({
           </DialogHeader>
 
           {/* Live Preview Banner */}
-          <div className="relative mb-2 mt-3 h-20 w-full overflow-hidden rounded-2xl border border-border">
+          <div
+            data-perfil-peca="previa-da-capa"
+            className="relative mb-2 mt-3 h-20 w-full overflow-hidden rounded-2xl border border-border"
+          >
             <img
               src={profile?.cover_url || CAPA_PADRAO_URL}
               alt="Capa de Perfil"

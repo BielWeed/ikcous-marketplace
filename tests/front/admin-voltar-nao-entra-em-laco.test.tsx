@@ -154,9 +154,9 @@ describe("AdminLayout — o Voltar nunca prende a pessoa num par de telas", () =
   const sino = () =>
     hospedeiro.querySelector('header button[aria-label^="Notificações"]');
   const voltar = () =>
-    Array.from(hospedeiro.querySelectorAll("header button")).find((b) =>
-      b.textContent?.includes("Voltar"),
-    );
+    Array.from(
+      hospedeiro.querySelectorAll('header > div[class~="lg:hidden"] button'),
+    ).find((b) => b.textContent?.trim() === "Voltar");
 
   it("Clientes > Avisar clientes > sino > Voltar > Voltar: sai para Clientes, sem laço", async () => {
     await montar("admin-customers");

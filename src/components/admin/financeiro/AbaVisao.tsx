@@ -430,7 +430,10 @@ export function AbaVisao({
   // `minmax(0, …)` para que nenhum bloco largo alargue a grade. O atributo no
   // seletor desempata a regra "todo filho ocupa 2" (mesma especificidade).
   return (
-    <div className="flex flex-col gap-4 xl:grid xl:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] xl:[&>*]:col-span-2 xl:[&>section[aria-label='Saldo_total']]:col-span-1 xl:[&>section[aria-label^=Movimentos]]:col-span-1">
+    <div
+      data-financeiro-visao=""
+      className="flex flex-col gap-4 xl:grid xl:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)] xl:[&>*]:col-span-2 xl:[&>section[aria-label='Saldo_total']]:col-span-1 xl:[&>section[aria-label^=Movimentos]]:col-span-1"
+    >
       {resumo.erro ? (
         <EstadoDeErro
           mensagem={resumo.erro}
@@ -461,7 +464,7 @@ export function AbaVisao({
       </section>
 
       <section aria-label="Movimentos do período">
-        <dl className="grid grid-cols-2 gap-3 xl:h-full xl:grid-cols-1">
+        <dl className="grid grid-cols-2 gap-3 xl:h-full">
           <div className={CLASSE_CARTAO}>
             <dt className={CLASSE_ROTULO_CAIXA_ALTA}>Entradas</dt>
             <dd className="mt-2">
@@ -583,7 +586,10 @@ export function AbaVisao({
         ) : null}
       </CartaoSecao>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      <div
+        data-financeiro-distribuicao=""
+        className="grid grid-cols-1 gap-4 lg:grid-cols-2"
+      >
         <RecebimentosPorForma resumo={dados} />
         <AppVersusLoja resumo={dados} />
       </div>

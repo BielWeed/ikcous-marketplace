@@ -17,7 +17,7 @@ function DivisaoAppBalcao({
 }: Readonly<{ online: number | null; presencial: number | null }>) {
   if (online == null && presencial == null) return null;
   return (
-    <dl className="grid grid-cols-2 gap-3 border-t border-admin-border pt-4 text-sm">
+    <dl className="inicio-canais grid grid-cols-2 gap-3 border-t border-admin-border pt-4 text-sm">
       <div className="min-w-0">
         <dt className="flex items-center gap-1.5 text-zinc-400">
           <Smartphone className="size-4" aria-hidden="true" />
@@ -118,7 +118,7 @@ export function HojeNaLoja({
               <button
                 type="button"
                 onClick={onPreparar}
-                className={ACAO_PRINCIPAL_INICIO}
+                className={`inicio-pedidos ${ACAO_PRINCIPAL_INICIO}`}
               >
                 <Package className="size-5 shrink-0" aria-hidden="true" />
                 <span className="min-w-0 flex-1 text-center">

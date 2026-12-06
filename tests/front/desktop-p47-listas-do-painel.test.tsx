@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 // @vitest-environment jsdom
 //
 // P47 (computador) — quatro listas do painel da lojista ganham melhor uso da
@@ -225,19 +226,34 @@ function quemOcupaDuasColunas(lista: Element, classe: string): Element[] {
   }
 }
 
-function provarImpar(lista: Element, classe: string) {
-  const itens = [...lista.children];
-  const esperado = itens.length % 2 === 1 ? [itens[itens.length - 1]] : [];
+function provarImpar(lista: Element, classe: string, esperado: Element[]) {
   expect(quemOcupaDuasColunas(lista, classe)).toEqual(esperado);
 }
 
-const GRADE_DE_DUAS_COLUNAS = [
-  "xl:grid",
-  "xl:grid-cols-2",
-  "xl:gap-6",
-  "xl:space-y-0",
-  "xl:items-start",
-];
+const cssDeAtendimento = readFileSync(
+  "src/views/admin/clientes-desktop.css",
+  "utf8",
+);
+
+function provarGradeDoAtendimento(lista: Element, modo: string) {
+  expect(lista.matches(modo)).toBe(true);
+  expect(cssDeAtendimento).toMatch(
+    /\.clientes-perguntas-lista,\s*\.clientes-atendimento \[data-avaliacoes-lista\] \{\s*display: grid;\s*grid-template-columns: minmax\(0, 1fr\);/,
+  );
+  const largo = cssDeAtendimento.split(
+    "@container atendimento-clientes (width >= 54rem)",
+  )[1];
+  expect(largo).toMatch(
+    /grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);/,
+  );
+  expect(largo).toMatch(
+    /li:last-child:nth-child\(odd\) \{\s*grid-column: 1 \/ -1;/,
+  );
+  const fim = lista.querySelectorAll(":scope > li:last-child:nth-child(odd)");
+  expect([...fim]).toEqual(
+    lista.children.length % 2 === 1 ? [lista.lastElementChild] : [],
+  );
+}
 
 function listaDe(texto: string): HTMLUListElement {
   const lista = [...hospedeiro.querySelectorAll("ul")].find((ul) =>
@@ -257,18 +273,8 @@ describe("P47 — avaliações", () => {
 
   it("a lista do celular continua igual, e a de PC vira duas colunas só a partir de 1280", async () => {
     const lista = await abrir(3);
-    expect(listaDoCelular(lista)).toBe("space-y-3");
-    const classe = lista.getAttribute("class") ?? "";
-    expect(fichas(classe)).toEqual(
-      expect.arrayContaining(GRADE_DE_DUAS_COLUNAS),
-    );
-    // Duas colunas nunca em `lg:` (1024 daria ~358 px por coluna).
-    expect(fichas(classe).some((f) => f.startsWith("lg:grid"))).toBe(false);
-    // O cartão em si não muda.
-    for (const li of lista.children)
-      expect(li.getAttribute("class")).toBe(
-        "rounded-2xl border border-solid border-admin-border bg-admin-surface p-3.5 lg:p-6",
-      );
+    expect(fichas(lista.className)).toContain("space-y-3");
+    provarGradeDoAtendimento(lista, '[data-avaliacoes-lista="compacto"]');
   });
 
   it.each([1, 2, 3, 4])(
@@ -276,7 +282,7 @@ describe("P47 — avaliações", () => {
     async (quantas) => {
       const lista = await abrir(quantas);
       expect(lista.children).toHaveLength(quantas);
-      provarImpar(lista, lista.getAttribute("class") ?? "");
+      provarGradeDoAtendimento(lista, '[data-avaliacoes-lista="compacto"]');
     },
   );
 
@@ -291,15 +297,6 @@ describe("P47 — avaliações", () => {
       expect.arrayContaining(["lg:flex-none", "lg:min-w-48"]),
     );
   });
-
-  it("CONTROLE: sem o col-span-2 do ímpar, a prova reprova", async () => {
-    const lista = await abrir(3);
-    const mutante = (lista.getAttribute("class") ?? "").replace(
-      "col-span-2",
-      "col-span-1",
-    );
-    expect(() => provarImpar(lista, mutante)).toThrow();
-  });
 });
 
 describe("P47 — perguntas", () => {
@@ -312,18 +309,8 @@ describe("P47 — perguntas", () => {
 
   it("a lista do celular continua igual, e a de PC vira duas colunas só a partir de 1280", async () => {
     const lista = await abrir(3);
-    expect(listaDoCelular(lista)).toBe(
-      "space-y-3 transition-opacity duration-300",
-    );
-    const classe = lista.getAttribute("class") ?? "";
-    expect(fichas(classe)).toEqual(
-      expect.arrayContaining([...GRADE_DE_DUAS_COLUNAS, "lg:space-y-4"]),
-    );
-    expect(fichas(classe).some((f) => f.startsWith("lg:grid"))).toBe(false);
-    for (const li of lista.children)
-      expect(li.getAttribute("class")).toBe(
-        "rounded-2xl border border-solid border-admin-border bg-admin-surface p-3.5 lg:rounded-3xl lg:p-6",
-      );
+    expect(fichas(lista.className)).toContain("space-y-3");
+    provarGradeDoAtendimento(lista, ".clientes-perguntas-lista");
   });
 
   it.each([1, 2, 3, 4])(
@@ -331,7 +318,7 @@ describe("P47 — perguntas", () => {
     async (quantas) => {
       const lista = await abrir(quantas);
       expect(lista.children).toHaveLength(quantas);
-      provarImpar(lista, lista.getAttribute("class") ?? "");
+      provarGradeDoAtendimento(lista, ".clientes-perguntas-lista");
     },
   );
 
@@ -353,15 +340,6 @@ describe("P47 — perguntas", () => {
     expect(fichas(botao?.getAttribute("class") ?? "")).toEqual(
       expect.arrayContaining(["lg:flex-none", "lg:min-w-48"]),
     );
-  });
-
-  it("CONTROLE: sem o col-span-2 do ímpar, a prova reprova", async () => {
-    const lista = await abrir(3);
-    const mutante = (lista.getAttribute("class") ?? "").replace(
-      "col-span-2",
-      "col-span-1",
-    );
-    expect(() => provarImpar(lista, mutante)).toThrow();
   });
 });
 
@@ -403,33 +381,27 @@ describe("P47 — Pagar e receber", () => {
     }
   });
 
-  it("cada seção cuida do SEU último ímpar, sem juntar uma com a outra", async () => {
-    await abrir(3, 2);
+  it("a seção inteira só é ocupada quando ela tem um único lançamento", async () => {
+    await abrir(3, 1);
     const [vencidos, daSemana] = [
       ...hospedeiro.querySelectorAll("section[aria-label] ul"),
-    ] as HTMLUListElement[];
+    ];
     expect(vencidos.children).toHaveLength(3);
-    expect(daSemana.children).toHaveLength(2);
-    provarImpar(vencidos, vencidos.getAttribute("class") ?? "");
-    provarImpar(daSemana, daSemana.getAttribute("class") ?? "");
-    expect(
-      quemOcupaDuasColunas(vencidos, vencidos.getAttribute("class") ?? ""),
-    ).toEqual([vencidos.children[2]]);
-    expect(
-      quemOcupaDuasColunas(daSemana, daSemana.getAttribute("class") ?? ""),
-    ).toEqual([]);
+    expect(daSemana.children).toHaveLength(1);
+    provarImpar(vencidos, vencidos.getAttribute("class") ?? "", []);
+    provarImpar(daSemana, daSemana.getAttribute("class") ?? "", [
+      daSemana.children[0],
+    ]);
   });
 
-  it("CONTROLE: sem o col-span-2 do ímpar, a prova reprova", async () => {
-    await abrir(3, 0);
-    const lista = hospedeiro.querySelector(
-      "section[aria-label] ul",
-    ) as HTMLUListElement;
+  it("CONTROLE: sem a classe de expansão em tela larga, a prova reprova", async () => {
+    await abrir(1, 0);
+    const lista = hospedeiro.querySelector("section[aria-label] ul") as Element;
     const mutante = (lista.getAttribute("class") ?? "").replace(
       "col-span-2",
       "col-span-1",
     );
-    expect(() => provarImpar(lista, mutante)).toThrow();
+    expect(() => provarImpar(lista, mutante, [lista.children[0]])).toThrow();
   });
 });
 
@@ -473,8 +445,8 @@ describe("P47 — Extrato", () => {
   it("a aba do celular continua igual e, no PC, a coluna tem largura de leitura (sem dividir os dias)", async () => {
     await abrir();
     const aba = hospedeiro.firstElementChild as Element;
-    expect(listaDoCelular(aba)).toBe("flex flex-col gap-4");
-    expect(fichas(aba.getAttribute("class") ?? "")).toContain("lg:max-w-4xl");
+    expect(listaDoCelular(aba)).toBe("flex min-w-0 flex-col gap-4");
+    expect(fichas(aba.getAttribute("class") ?? "")).toContain("lg:gap-5");
     const dias = hospedeiro.querySelector(
       '[role="group"][aria-label$="lançamento"]',
     ) as Element;

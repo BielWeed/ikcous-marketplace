@@ -10,10 +10,7 @@
 //     (768 px: x=384, 448 px de largura, 64 px além da borda). A barra agora
 //     se centraliza SEM transform: `fixed` com left/right e largura limitada,
 //     centrada por `mx-auto`.
-//
-// Abaixo de 768 px o className renderizado é o mesmo de antes: os literais
-// abaixo são a lista congelada do celular, escrita à mão (nunca lida do
-// histórico do git -- o CI clona só o último commit).
+// A barra deve permanecer fixa acima da navegação também no celular.
 import type { Product } from "@/types";
 import { ProductView } from "@/views/customer/ProductView";
 import { act } from "react";
@@ -108,14 +105,6 @@ function umProduto(id: string): Product {
 }
 const catalogo: Product[] = ["a", "b", "c", "d"].map(umProduto);
 
-/** Classes que valem ABAIXO de 768 px: tira tudo que liga em md/lg/xl/2xl. */
-function abaixoDe768(className: string): string {
-  return className
-    .split(/\s+/)
-    .filter(Boolean)
-    .filter((t) => !["md", "lg", "xl", "2xl"].includes(t.split(":")[0]))
-    .join(" ");
-}
 const tokens = (className: string) => className.split(/\s+/).filter(Boolean);
 
 describe("Tablet — barra flutuante do produto centrada sem transform", () => {
@@ -164,11 +153,10 @@ describe("Tablet — barra flutuante do produto centrada sem transform", () => {
     return el!;
   }
 
-  it("abaixo de 768 px a barra é a mesma de antes", async () => {
+  it("continua fixa no celular e fora do conteúdo que rola", async () => {
     const el = await barra();
-    expect(abaixoDe768(el.className)).toBe(
-      "bottom-docked-navigation fixed inset-x-4 z-50 mb-3 flex flex-wrap items-center gap-2 rounded-[40px] border border-border bg-background p-3 shadow-[0_10px_28px_rgba(11,11,12,0.15)]",
-    );
+    expect(el.classList.contains("fixed")).toBe(true);
+    expect(el.parentElement).toBe(document.body);
   });
 
   it("de 768 a 1023 px centraliza com margem automática, sem translate", async () => {

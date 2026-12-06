@@ -182,10 +182,11 @@ export const CartaoCliente = memo(function CartaoCliente({
   return (
     <div
       className={cn(
-        "group relative min-w-0 cursor-pointer rounded-2xl border border-admin-border bg-admin-surface px-3 py-2 text-zinc-400 hover:border-admin-border-strong",
+        "cliente-cartao group relative min-w-0 cursor-pointer rounded-2xl border border-admin-border bg-admin-surface px-3 py-2 text-zinc-400 hover:border-admin-border-strong",
         FOCO_CLIENTES,
-        detalhado &&
-          "rounded-[20px] py-4 md:grid md:grid-cols-12 md:items-center md:gap-4",
+        detalhado
+          ? "cliente-cartao-lista rounded-[20px] py-4 md:grid md:grid-cols-12 md:items-center md:gap-4"
+          : "lg:flex lg:flex-col lg:py-3",
       )}
       onClick={() => onNavigate("admin-user-detail", customer.id)}
       role="button"
@@ -203,13 +204,16 @@ export const CartaoCliente = memo(function CartaoCliente({
       onTouchStart={onPrefetch}
     >
       <div
-        className={cn("min-w-0 pr-12", detalhado && "md:col-span-4 md:pr-0")}
+        className={cn(
+          "cliente-cartao-identidade min-w-0 pr-12",
+          detalhado && "md:col-span-4 md:pr-0",
+        )}
       >
         <IdentidadeCliente customer={customer} detalhado={detalhado} />
       </div>
       <div
         className={cn(
-          "mt-2 flex min-w-0 flex-wrap gap-x-3 gap-y-1 text-xs",
+          "cliente-cartao-contatos mt-2 flex min-w-0 flex-wrap gap-x-3 gap-y-1 text-xs",
           detalhado && "flex-col md:col-span-3 md:mt-0",
         )}
       >
@@ -243,9 +247,10 @@ export const CartaoCliente = memo(function CartaoCliente({
       </div>
       <div
         className={cn(
-          "mt-1 flex min-w-0 flex-wrap items-end gap-x-5 gap-y-2",
-          detalhado &&
-            "mt-3 rounded-xl bg-admin-raised p-3 md:col-span-3 md:mt-0",
+          "cliente-cartao-compras mt-1 flex min-w-0 flex-wrap items-end gap-x-5 gap-y-2",
+          detalhado
+            ? "mt-3 rounded-xl bg-admin-raised p-3 md:col-span-3 md:mt-0"
+            : "lg:mt-auto lg:pt-2",
         )}
       >
         <div className="flex min-w-0 flex-[1_1_auto] flex-col">
@@ -310,9 +315,10 @@ export const CartaoCliente = memo(function CartaoCliente({
       )}
       <div
         className={cn(
-          "absolute right-3 top-2",
-          detalhado &&
-            "top-4 md:relative md:right-auto md:top-auto md:col-span-1 md:justify-self-end",
+          "cliente-cartao-gestao absolute right-3 top-2",
+          detalhado
+            ? "top-4 md:relative md:right-auto md:top-auto md:col-span-1 md:justify-self-end"
+            : "lg:top-3",
         )}
         onClick={(e) => e.stopPropagation()}
         role="presentation"

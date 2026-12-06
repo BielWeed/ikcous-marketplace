@@ -1,5 +1,6 @@
 import { AdminHelpModal } from "@/components/admin/AdminHelpModal";
 import { AdminPageHeader } from "@/components/admin/AdminPageHeader";
+import "./clientes-desktop.css";
 import {
   Avatar,
   AvisoDeProblema,
@@ -1059,9 +1060,9 @@ export const AdminReviewsView = memo(function AdminReviewsView({
     return (
       <li
         key={review.id}
-        className="rounded-2xl border border-solid border-admin-border bg-admin-surface p-3.5 lg:p-6"
+        className="clientes-avaliacao rounded-2xl border border-solid border-admin-border bg-admin-surface p-3.5 lg:p-6"
       >
-        <div className="flex items-start gap-3">
+        <div className="clientes-avaliacao-identidade flex items-start gap-3">
           <Avatar nome={review.customerName} />
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5">
@@ -1107,7 +1108,7 @@ export const AdminReviewsView = memo(function AdminReviewsView({
 
         <p
           className={cn(
-            "mt-3 break-words text-base italic text-zinc-100",
+            "clientes-avaliacao-comentario mt-3 break-words text-base italic text-zinc-100",
             aberto ? "whitespace-pre-wrap" : "line-clamp-3",
           )}
         >
@@ -1163,7 +1164,12 @@ export const AdminReviewsView = memo(function AdminReviewsView({
           </button>
         )}
 
-        <div className="mt-3">
+        <div
+          className="clientes-atendimento-acoes mt-3"
+          data-acao-expandida={
+            confirmDeleteId === review.id || replyingTo === review.id
+          }
+        >
           {confirmDeleteId === review.id ? (
             <ConfirmarExclusao
               frase={
@@ -1267,18 +1273,18 @@ export const AdminReviewsView = memo(function AdminReviewsView({
   return (
     <div
       ref={viewRef}
-      className="h-auto bg-admin-bg pb-admin text-zinc-100 lg:pb-12"
+      className="clientes-atendimento h-auto bg-admin-bg pb-admin text-zinc-100 lg:pb-12"
     >
       {/* O título da tela continua existindo para o leitor de tela (h1), mas
           some da vista: o alternador logo abaixo já diz "Avaliações". */}
-      <div className="sr-only">
+      <div className="clientes-atendimento-titulo sr-only">
         <AdminPageHeader titulo={NOMES_DO_PAINEL["admin-reviews"]} />
-        <h2 ref={tituloListaRef} tabIndex={-1}>
+        <h2 ref={tituloListaRef} tabIndex={-1} className="sr-only">
           Lista de avaliações
         </h2>
       </div>
 
-      <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-4 pt-3 lg:max-w-none lg:gap-4 lg:px-6 lg:pt-6 xl:grid xl:grid-cols-2 xl:gap-x-6 xl:[&>*]:col-span-2 xl:[&>*]:min-w-0 xl:[&>:nth-child(3)]:col-span-1 xl:[&>:nth-child(4)]:col-span-1">
+      <div className="clientes-atendimento-faixa mx-auto flex w-full max-w-3xl flex-col gap-3 px-4 pt-3 lg:max-w-none lg:gap-4 lg:px-6 lg:pt-6 xl:grid xl:grid-cols-2 xl:gap-x-6 xl:[&>*]:col-span-2 xl:[&>*]:min-w-0 xl:[&>:nth-child(3)]:col-span-1 xl:[&>:nth-child(4)]:col-span-1">
         {/* Perguntas e Avaliações dividem uma porta só (Clientes): o
             alternador leva de uma à outra, e a ajuda mora ao lado. */}
         <div className="flex items-center gap-2">
@@ -1488,7 +1494,7 @@ export const AdminReviewsView = memo(function AdminReviewsView({
         )}
       </div>
 
-      <main className="mx-auto mt-4 w-full max-w-3xl px-4 lg:mt-6 lg:max-w-none lg:px-6">
+      <main className="clientes-atendimento-faixa mx-auto mt-4 w-full max-w-3xl px-4 lg:mt-6 lg:max-w-none lg:px-6">
         {isOffline && (
           <div className="mb-3">
             <AvisoDeProblema>
@@ -1543,7 +1549,10 @@ export const AdminReviewsView = memo(function AdminReviewsView({
         ) : adminReviews.length === 0 ? (
           !erroDaListagemAdmin && renderEmpty()
         ) : (
-          <ul className="space-y-3 xl:grid xl:grid-cols-2 xl:items-start xl:gap-6 xl:space-y-0 xl:[&>li:last-child:nth-child(odd)]:col-span-2">
+          <ul
+            data-avaliacoes-lista={detalhado ? "detalhado" : "compacto"}
+            className="space-y-3 lg:space-y-0"
+          >
             {adminReviews.map(renderReview)}
           </ul>
         )}

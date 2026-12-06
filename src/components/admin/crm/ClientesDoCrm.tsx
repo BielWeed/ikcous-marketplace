@@ -520,7 +520,10 @@ function LinhaDoCliente({
           sem ele a borda não aparece de jeito nenhum — ver o comentário de
           `CLICAVEL_DO_CRM` em PecasDoCrm.tsx para o porquê (o reset global
           de `<button>` zera `border-style`). */}
-      <div className="col-span-2 flex gap-2 xl:col-span-1 xl:flex-wrap xl:justify-end xl:gap-2 xl:pl-2">
+      <div
+        data-relatorios-acoes-cliente=""
+        className="col-span-2 flex gap-2 xl:col-span-1 xl:flex-wrap xl:justify-end xl:gap-2 xl:pl-2"
+      >
         {whatsapp ? (
           <AcaoWhatsapp
             {...(acoesDesabilitadas
@@ -820,7 +823,10 @@ export function ClientesDoCrm({
           ),
         }}
       />
-      <div className="flex min-w-0 gap-2">
+      <h2 data-relatorios-so-desktop="" data-relatorios-titulo="">
+        Buscar clientes
+      </h2>
+      <div data-relatorios-busca="" className="flex min-w-0 gap-2">
         <div className="relative min-w-0 flex-1">
           <Search
             className="text-admin-text-soft pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2"
@@ -848,6 +854,7 @@ export function ClientesDoCrm({
           type="button"
           aria-expanded={gruposAbertos}
           aria-label="Grupos"
+          data-relatorios-abrir-grupos=""
           onClick={() => setGruposAbertos(!gruposAbertos)}
           className={cn(
             "flex size-12 shrink-0 items-center justify-center rounded-2xl border border-solid border-admin-border bg-admin-surface text-admin-text-2",
@@ -857,12 +864,13 @@ export function ClientesDoCrm({
           )}
         >
           <LayoutGrid className="size-4" aria-hidden="true" />
-          <span className="sr-only">Grupos</span>
+          <span className="sr-only xl:not-sr-only">Grupos</span>
         </button>
       </div>
       <div
         role="group"
         aria-label="Filtrar por grupo"
+        data-relatorios-grupos=""
         className="flex min-w-0 max-w-full gap-2 overflow-x-auto pb-1"
       >
         {[
@@ -935,6 +943,11 @@ export function ClientesDoCrm({
         }
         className="pt-1"
       >
+        <h2 data-relatorios-so-desktop="" data-relatorios-titulo="">
+          {nomeDoSegmento
+            ? `Clientes · ${nomeDoSegmento}`
+            : "Todos os clientes"}
+        </h2>
         <div className="space-y-3">
           {erro && !carregando ? (
             <div role="alert">
@@ -977,7 +990,7 @@ export function ClientesDoCrm({
               ))}
             </ul>
           ) : listaVisivel && listaVisivel.clientes.length > 0 ? (
-            <div className="space-y-2">
+            <div data-relatorios-tabela="" className="space-y-2">
               <div
                 aria-hidden="true"
                 className={cn(

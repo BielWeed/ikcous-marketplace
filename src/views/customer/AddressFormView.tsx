@@ -13,6 +13,7 @@ import { nomeDaLoja } from "@/lib/nome-da-loja";
 import { cn } from "@/lib/utils";
 import { useIsPresent } from "framer-motion";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import "./perfil-desktop.css";
 
 interface AddressFormViewProps {
   addressId?: string | null;
@@ -148,7 +149,11 @@ export function AddressFormView({
   if (addressId && !editingAddress) {
     const recarregando = tentandoDeNovo || Boolean(addressesLoading);
     return (
-      <div className="pb-customer flex min-h-full flex-col items-center justify-center gap-4 bg-background p-6 text-center">
+      <div
+        data-perfil-desktop="endereco"
+        data-perfil-peca="estado"
+        className="pb-customer flex min-h-full flex-col items-center justify-center gap-4 bg-background p-6 text-center"
+      >
         <p className="text-sm text-muted-foreground">
           {!buscou
             ? "Carregando…"
@@ -185,8 +190,14 @@ export function AddressFormView({
   }
 
   return (
-    <div className="pb-customer flex min-h-full flex-col bg-background">
-      <div className="mx-auto flex w-full max-w-md flex-1 flex-col px-5 pt-5 lg:max-w-2xl lg:pb-8">
+    <div
+      data-perfil-desktop="endereco"
+      className="pb-customer flex min-h-full flex-col bg-background"
+    >
+      <div
+        data-perfil-peca="formulario"
+        className="mx-auto flex w-full max-w-md flex-1 flex-col px-5 pt-5 lg:max-w-2xl lg:pb-8"
+      >
         <AddressForm
           initialData={editingAddress}
           onSubmit={handleSubmit}
@@ -194,7 +205,7 @@ export function AddressFormView({
           nomeDaConta={nomeDaConta}
           cepCompacto
           cabecalho={(passos) => (
-            <div className="mb-1">
+            <div data-perfil-peca="titulo" className="mb-1">
               {/* Barra de 3 passos (redesenho "Tinta"): decorativa, o texto
                   "N de 3" já informa. Em tinta o que está feito, em linha
                   fina o que falta. */}

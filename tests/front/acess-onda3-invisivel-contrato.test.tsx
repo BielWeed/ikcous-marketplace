@@ -51,27 +51,13 @@ describe("o glob casou os arquivos que a onda 3 toca (nada de prova vazia)", () 
   });
 });
 
-describe("item 1 — anel de foco do campo de busca", () => {
-  it("o input global-search repõe focus-visible:ring-2 (padrão do PR #437)", () => {
+describe("item 1 — foco visível no campo de busca", () => {
+  it("mantém contorno de teclado dentro do campo, inclusive com cores forçadas", () => {
     const src = fonte(SEARCH_BAR);
-    expect(src).toContain(
-      "focus-visible:ring-2 focus-visible:ring-zinc-900/50",
-    );
-    // O override que apagava o anel (M3 do laudo 05/09, aqui esquecido no
-    // input de busca) não pode sobreviver.
-    expect(src).not.toMatch(/focus-visible:ring-0/);
-    expect(src).not.toMatch(/focus-visible:outline-none/);
-  });
-
-  // 30/10/2026: a margem interna do campo (pl/pr) e as reticências do texto de
-  // apoio mudaram de propósito (busca cortava "Buscar p" no celular — ver
-  // busca-do-topo-cabe-texto-no-celular.test.tsx). O resto da classe, anel
-  // incluído, segue byte-idêntico.
-  it("só a margem interna e as reticências mudaram — o resto da classe do input é byte-idêntico", () => {
-    const src = fonte(SEARCH_BAR);
-    expect(src).toContain(
-      '"relative z-20 h-full rounded-full border-transparent bg-transparent pl-10 text-sm font-bold tracking-tight text-zinc-900 shadow-none placeholder:font-medium placeholder:text-ellipsis placeholder:text-zinc-500 focus:outline-none focus:ring-0 focus-visible:ring-2 focus-visible:ring-zinc-900/50"',
-    );
+    expect(src).toContain("focus-visible:outline-solid");
+    expect(src).toContain("focus-visible:outline-2");
+    expect(src).toContain("focus-visible:-outline-offset-2");
+    expect(src).not.toMatch(/focus-visible:(?:!outline-0|outline-none)/);
   });
 });
 
@@ -87,7 +73,7 @@ describe("item 2 — B1: h1 oculto na home e no carrinho", () => {
     // que também diz "Meus Pedidos" com initialTab="orders" — a checagem
     // aqui só confirma que o h1 sr-only continua existindo e mencionando
     // "Carrinho"; o contrato completo do ternário está no bloco da rodada 2.
-    const inicio = src.indexOf('<h1 className="sr-only">');
+    const inicio = src.search(/<h1\b[^>]*className="sr-only"[^>]*>/);
     const fim = src.indexOf("</h1>", inicio);
     expect(inicio).toBeGreaterThan(-1);
     expect(src.slice(inicio, fim)).toContain("Carrinho");
@@ -116,11 +102,20 @@ describe("item 3 — B2: abas semânticas do carrinho e do produto", () => {
     expect(blocoTabOrders).toContain('role="tab"');
     expect(blocoTabOrders).toContain('aria-selected={activeTab === "orders"}');
     expect(blocoTabOrders).toContain('aria-controls="painel-orders"');
-    expect(src).toContain('role="tabpanel"');
-    expect(src).toContain('id="painel-cart"');
-    expect(src).toContain('id="painel-orders"');
-    expect(src).toContain('aria-labelledby="tab-cart"');
-    expect(src).toContain('aria-labelledby="tab-orders"');
+    expect(src).toMatch(
+      /id="painel-cart"[\s\S]*?role=\{computador \? "region" : "tabpanel"\}/,
+    );
+    expect(src).toMatch(
+      /id="painel-orders"[\s\S]*?role=\{pedidosSemAbas \? "region" : "tabpanel"\}/,
+    );
+    expect(src).toContain(
+      'aria-labelledby={computador ? idTituloDaTela : "tab-cart"}',
+    );
+    // Só a tela isolada no computador aponta para o título; as abas do
+    // celular continuam nomeando seu painel pelo botão que o controla.
+    expect(src).toContain(
+      'aria-labelledby={pedidosSemAbas ? idTituloDaTela : "tab-orders"}',
+    );
   });
 
   // Revisado na rodada 2 (Codex, 08/09): as três seções do produto ficam
@@ -275,7 +270,7 @@ describe("Codex rodada 2, item 2 — o menu de ordenar recebe foco ao abrir; Esc
 describe("Codex rodada 2, item 4 — o h1 do carrinho acompanha a aba ativa", () => {
   it("fonte: o h1 sr-only deixa de ser fixo 'Carrinho' — depende de activeTab", () => {
     const src = fonte(CART);
-    const inicio = src.indexOf('<h1 className="sr-only">');
+    const inicio = src.search(/<h1\b[^>]*className="sr-only"[^>]*>/);
     const fim = src.indexOf("</h1>", inicio);
     expect(inicio).toBeGreaterThan(-1);
     const blocoH1 = src.slice(inicio, fim);
