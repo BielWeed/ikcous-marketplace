@@ -29,6 +29,7 @@ export function FolhaDoPainel({
   rodape,
   descricao,
   variante = "padrao",
+  className,
   children,
 }: {
   readonly aberta: boolean;
@@ -39,6 +40,7 @@ export function FolhaDoPainel({
   readonly rodape?: ReactNode;
   readonly descricao?: ReactNode;
   readonly variante?: "padrao" | "escolha";
+  readonly className?: string;
   readonly children: ReactNode;
 }) {
   const escolha = variante === "escolha";
@@ -95,6 +97,7 @@ export function FolhaDoPainel({
             escolha ? "z-[130]" : "z-[100]",
             "data-[state=closed]:animate-out data-[state=open]:animate-in data-[state=closed]:slide-out-to-bottom data-[state=open]:slide-in-from-bottom",
             "sm:inset-auto sm:left-1/2 sm:top-1/2 sm:max-h-[85vh] sm:max-w-2xl sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl sm:p-8 sm:pb-8 sm:data-[state=closed]:slide-out-to-bottom-0 sm:data-[state=open]:slide-in-from-bottom-0 sm:data-[state=closed]:zoom-out-95 sm:data-[state=open]:zoom-in-95",
+            className,
           )}
         >
           {escolha ? (

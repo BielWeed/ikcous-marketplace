@@ -781,7 +781,10 @@ function OrderActionBar({
   // competem. Linha separadora embaixo (border-b): ela é o teto da ficha.
   // Fundo OPACO: o conteúdo rola por baixo e não pode aparecer através.
   return (
-    <div className="sticky top-0 z-40 border-b border-admin-border bg-admin-bg">
+    <div
+      data-pedidos-acoes-ficha=""
+      className="sticky top-0 z-40 border-b border-admin-border bg-admin-bg"
+    >
       <div className="mx-auto flex w-full max-w-[600px] items-center gap-2 px-4 py-3 xl:max-w-none xl:px-6">
         {podeCancelar && (
           <Button
@@ -884,7 +887,11 @@ function OrderStepperPipeline({
   const currentStepperIndex = indiceAtivo;
 
   return (
-    <ol aria-label="Etapas do pedido" className="flex w-full items-start px-1">
+    <ol
+      aria-label="Etapas do pedido"
+      data-pedidos-etapas=""
+      className="flex w-full items-start px-1"
+    >
       {passos.map(({ step }, idx) => {
         const isCompleted = idx < currentStepperIndex;
         const isActive = idx === currentStepperIndex;
@@ -1468,7 +1475,10 @@ function OrderFinanceCard({
       </div>
 
       {onRegistrarPagamento && mostraRegistroDePagamento && (
-        <div className="flex items-center justify-between gap-2 border-t border-admin-border pt-4">
+        <div
+          data-pedidos-recebimento=""
+          className="flex items-center justify-between gap-2 border-t border-admin-border pt-4"
+        >
           {order.pagamentoRecebidoEm ? (
             <>
               <span className="text-sm font-medium text-emerald-400">
@@ -3173,7 +3183,10 @@ export const OrderDetail = memo(function OrderDetail({
   // virou espaço morto. lg:pb-28 é o respiro final padrão do painel (a
   // mesma régua do dashboard).
   return (
-    <div className="min-h-screen bg-admin-bg pb-[calc(7rem+var(--safe-area-bottom-fixed,env(safe-area-inset-bottom,0px)))] duration-500 animate-in fade-in lg:pb-28">
+    <div
+      data-pedidos-ficha=""
+      className="min-h-screen bg-admin-bg pb-[calc(7rem+var(--safe-area-bottom-fixed,env(safe-area-inset-bottom,0px)))] duration-500 animate-in fade-in lg:pb-28"
+    >
       {/* Pedido do dono (20/09/2026): a barra de ação nasce aqui, no topo da
           ficha, e gruda sob a barra "ADMIN" ao rolar (sticky). O pb da folha
           agora cobre só o menu inferior flutuante — a ação não mora mais no
@@ -3193,12 +3206,13 @@ export const OrderDetail = memo(function OrderDetail({
         onAdvance={requestStatusChange}
         onCancel={handleCancelarComConfirmacao}
       />
-      {/* Redesenho de 08/10/2026 — coluna ÚNICA (~600px centrados), na ordem
-          em que o lojista LÊ a ficha: ação (fixa no topo desde 20/09) →
-          cabeçalho → trilha → dinheiro (+ devolução do produto e do
-          dinheiro, coladas nele) → entrega → itens (com a conta) → envio
-          (etiqueta, rastreio e anotações em linhas). O grid de 2 colunas saiu. */}
-      <div className="mx-auto w-full max-w-[600px] space-y-4 px-4 pt-5 md:px-6 md:pt-6 xl:grid xl:max-w-none xl:grid-cols-2 xl:items-start xl:gap-6 xl:space-y-0 xl:[&>*]:col-span-2 xl:[&>*]:min-w-0 xl:[&>[data-testid=bloco-dinheiro]+[data-testid=bloco-entrega]]:col-span-1 xl:[&>[data-testid=bloco-dinheiro]:has(+[data-testid=bloco-entrega])]:col-span-1">
+      {/* A ordem de leitura é a mesma em todas as larguras. A grade só junta
+          blocos vizinhos quando cabem, sem separar pagamento dos avisos de
+          devolução ou estorno. */}
+      <div
+        data-pedidos-corpo-ficha=""
+        className="mx-auto w-full max-w-[600px] space-y-4 px-4 pt-5 md:px-6 md:pt-6 xl:grid xl:max-w-none xl:grid-cols-2 xl:items-start xl:gap-6 xl:space-y-0 xl:[&>*]:col-span-2 xl:[&>*]:min-w-0 xl:[&>[data-testid=bloco-dinheiro]+[data-testid=bloco-entrega]]:col-span-1 xl:[&>[data-testid=bloco-dinheiro]:has(+[data-testid=bloco-entrega])]:col-span-1"
+      >
         <OrderHeader
           order={order}
           devolucaoConcluida={devolucaoConcluida}

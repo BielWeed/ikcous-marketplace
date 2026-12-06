@@ -56,6 +56,7 @@ export default function OfertasCompactas({
   return (
     <section
       data-testid="ofertas-compactas"
+      data-vitrine-ofertas="compactas"
       className={cn("relative min-h-[392px] bg-white py-4", className)}
     >
       <div

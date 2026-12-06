@@ -172,6 +172,7 @@ export const ProductList = React.memo(function ProductList({
       // no leitor de tela (anti-padrão APG). Visual intacto.
       <div
         role="status"
+        data-vitrine-grade=""
         className={cn(
           "grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 lg:grid-cols-4",
           GRADE_DE_PRODUTOS_NO_COMPUTADOR,
@@ -189,6 +190,7 @@ export const ProductList = React.memo(function ProductList({
   return (
     <div className="space-y-8">
       <div
+        data-vitrine-grade=""
         className={cn(
           "grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 lg:grid-cols-4",
           GRADE_DE_PRODUTOS_NO_COMPUTADOR,

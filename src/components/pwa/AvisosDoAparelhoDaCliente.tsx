@@ -114,6 +114,7 @@ export function AvisosDoAparelhoDaCliente() {
   if (situacao === "ligados") {
     return (
       <section
+        data-notificacoes-aparelho=""
         aria-label="Avisos neste aparelho"
         className="mt-3 rounded-[18px] border border-solid border-border p-4"
       >
@@ -159,6 +160,7 @@ export function AvisosDoAparelhoDaCliente() {
   if (situacao === "bloqueado") {
     return (
       <section
+        data-notificacoes-aparelho=""
         aria-label="Avisos neste aparelho"
         className="mt-3 rounded-[18px] border border-solid border-border p-4"
       >
@@ -195,6 +197,7 @@ export function AvisosDoAparelhoDaCliente() {
   if (situacao === "instalar-no-ios") {
     return (
       <section
+        data-notificacoes-aparelho=""
         aria-label="Avisos neste aparelho"
         className="mt-3 rounded-[18px] border border-solid border-border p-4"
       >
@@ -229,6 +232,7 @@ export function AvisosDoAparelhoDaCliente() {
   if (situacao === "ios-antigo") {
     return (
       <section
+        data-notificacoes-aparelho=""
         aria-label="Avisos neste aparelho"
         className="mt-3 rounded-[18px] border border-solid border-border p-4"
       >
@@ -244,6 +248,7 @@ export function AvisosDoAparelhoDaCliente() {
 
   return (
     <section
+      data-notificacoes-aparelho=""
       aria-label="Avisos neste aparelho"
       className="mt-3 rounded-[18px] border border-solid border-border p-4"
     >

@@ -4,9 +4,8 @@
 // "Pronto para retirar" (gravado como `shipping`) mostrava a etapa "Em rota"
 // com caminhão -- a cliente vai BUSCAR, nada está a caminho (14/10/2026).
 //
-// Este teste usa a ProfileView de verdade com o OrderTimeline REAL (o teste
-// de `OrderTimeline` sozinho não prova que a tela passa a informação de
-// retirada para ele). Mesmo harness de perfil-busca-pedidos-ao-abrir.test.tsx.
+// Exercita a ProfileView e o cartão compartilhado com Meus pedidos, com a
+// opção de retirada vindo do pedido. Mesmo harness de perfil-busca-pedidos-ao-abrir.test.tsx.
 import type { View } from "@/types";
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
@@ -154,11 +153,11 @@ describe("ProfileView — o cartão do pedido pronto para retirar não diz 'Em r
     return hospedeiro.textContent ?? "";
   }
 
-  it("retirada pronta (shipping): o cartão mostra 'Pronto para retirar' e nada de 'A caminho'", async () => {
+  it("retirada pronta (shipping): o cartão avisa 'Venha retirar na loja' e não 'A caminho'", async () => {
     estado.linhas = [linhaDoPedido(true)];
     const texto = await renderizar();
     expect(texto).toContain("Pedidos em andamento");
-    expect(texto).toContain("Pronto para retirar");
+    expect(texto).toContain("Venha retirar na loja");
     expect(texto).not.toContain("A caminho");
   });
 
@@ -177,6 +176,6 @@ describe("ProfileView — o cartão do pedido pronto para retirar não diz 'Em r
     const texto = await renderizar();
     expect(texto).toContain("Pedidos em andamento");
     expect(texto).toContain("A caminho");
-    expect(texto).not.toContain("Pronto para retirar");
+    expect(texto).not.toContain("Venha retirar na loja");
   });
 });

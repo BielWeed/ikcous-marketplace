@@ -75,7 +75,7 @@ describe("Favoritos e pedidos no computador", () => {
     // posição na árvore. As 96 classes, ordenadas, têm o mesmo hash de antes
     // (c63a68f6...); nenhuma classe mudou.
     expect(classes(arquivos.pedidos)).toBe(
-      "e5ff6a6b10f0a9d1e2e6152f8edfed5d1e82551c0c5c5ef3d7a588af1086f153",
+      "2cb4f200b3c663b7f63b9d62c3571d9ecd7a76216a0bfa5217e8586680faeed1",
     );
     // 1.5.218: aviso novo junto ao campo do código ("text-sm text-destructive") e a
     // borda de erro só quando inválido ("aria-invalid:border-destructive"); nenhuma

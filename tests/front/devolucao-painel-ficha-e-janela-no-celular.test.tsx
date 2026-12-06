@@ -345,7 +345,58 @@ describe("Ficha da devolução — tela estreita vira janela de verdade", () => 
   });
 });
 
-describe("Ficha da devolução — computador (>= 1024 px) não muda", () => {
+describe("Devoluções no computador — lista e ficha não modal", () => {
+  it("não oferece escolher uma devolução quando a lista está vazia", async () => {
+    tela(true);
+    respostas.set("admin_devolucoes_listar", {
+      total: 0,
+      contagem: {},
+      itens: [],
+    });
+    await montar();
+
+    expect(lista()?.textContent).toContain("Nenhuma devolução ainda");
+    expect(hospedeiro.textContent).not.toContain(
+      "Escolha uma devolução para ver os detalhes.",
+    );
+  });
+
+  it("mantém a ficha do link direto mesmo quando a lista está vazia", async () => {
+    tela(true);
+    respostas.set("admin_devolucoes_listar", {
+      total: 0,
+      contagem: {},
+      itens: [],
+    });
+    await montar(true, "d-1");
+
+    expect(lista()?.textContent).toContain("Nenhuma devolução ainda");
+    expect(ficha()?.textContent).toContain(DETALHE.protocolo);
+    expect(janela()).toBeNull();
+    const fechar = botao("Fechar devolução");
+    fechar?.focus();
+    await clicar(fechar);
+    expect(ficha()).toBeNull();
+    expect(document.activeElement?.id).toBe("busca-devolucoes");
+  });
+
+  it("orienta a seleção com itens e devolve o foco ao fechar a ficha", async () => {
+    tela(true);
+    await montar();
+    expect(hospedeiro.textContent).toContain(
+      "Escolha uma devolução para ver os detalhes.",
+    );
+    await clicar(cartao());
+    expect(hospedeiro.textContent).not.toContain(
+      "Escolha uma devolução para ver os detalhes.",
+    );
+    const fechar = botao("Fechar devolução");
+    fechar?.focus();
+    await clicar(fechar);
+    expect(ficha()).toBeNull();
+    expect(document.activeElement).toBe(cartao());
+  });
+
   it("segue painel ao lado: sem papel de janela, sem inert, sem roubar o foco", async () => {
     tela(true);
     await abrirFicha();

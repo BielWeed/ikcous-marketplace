@@ -70,6 +70,7 @@ import {
   cachedCustomersData,
   setCachedCustomersData,
 } from "@/utils/admin_cache";
+import "./clientes-desktop.css";
 
 /** Ordenações da fileira de chips abaixo da busca (o funil dropdown virou
  * chips — pedido do Gabriel de 02/09; mesmos pares campo/direção de antes). */
@@ -647,9 +648,9 @@ export const AdminCustomersView = memo(function AdminCustomersView({
   return (
     <div
       ref={viewRef}
-      className="pb-admin h-auto bg-admin-bg text-white lg:pb-12"
+      className="clientes-painel pb-admin h-auto bg-admin-bg text-white lg:pb-12"
     >
-      <div className="admin-topo-cabecalho flex h-[76px] items-center justify-between gap-3 px-5">
+      <div className="clientes-cabecalho admin-topo-cabecalho flex h-[76px] items-center justify-between gap-3 px-5 lg:h-auto lg:min-h-[88px] lg:flex-wrap lg:py-4">
         <div className="min-w-0 [&_h1]:normal-case [&_h1]:tracking-tight [&_h1_span]:not-italic">
           <AdminPageHeader titulo={NOMES_DO_PAINEL["admin-customers"]} />
           <div
@@ -670,7 +671,33 @@ export const AdminCustomersView = memo(function AdminCustomersView({
             </span>
           </div>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2 lg:ml-auto lg:min-w-0 lg:shrink lg:flex-wrap lg:justify-end">
+          <AcaoDaBarra ativa={active !== false} aria-label="Ações dos clientes">
+            <button
+              type="button"
+              onClick={() => handleLocalNavigate("admin-qa")}
+              className={`flex min-h-14 min-w-0 flex-1 items-center justify-center gap-2.5 rounded-[1.125rem] border border-solid border-admin-border bg-admin-raised px-3.5 py-2 text-left text-sm font-bold leading-tight text-white ${FOCO_CLIENTES}`}
+            >
+              <MessageSquare
+                aria-hidden="true"
+                className="size-[22px] shrink-0 text-violet-300"
+                strokeWidth={1.9}
+              />
+              <span className="min-w-0">Perguntas e avaliações</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleLocalNavigate("admin-push")}
+              className={`admin-barra-principal flex min-h-14 min-w-0 flex-1 items-center justify-center gap-2.5 rounded-[1.125rem] bg-gradient-to-b from-[#F9D65C] to-[#E4AF16] px-3.5 py-2 text-left text-sm font-bold leading-tight text-[#1B1300] ${FOCO_CLIENTES}`}
+            >
+              <Megaphone
+                aria-hidden="true"
+                className="size-[22px] shrink-0"
+                strokeWidth={1.9}
+              />
+              <span>{NOMES_DO_PAINEL["admin-push"]}</span>
+            </button>
+          </AcaoDaBarra>
           <BaixarPlanilhaClientes offline={isOffline} />
           <FolhaClientes
             aberta={showHelpModal}
@@ -692,7 +719,7 @@ export const AdminCustomersView = memo(function AdminCustomersView({
           </FolhaClientes>
         </div>
       </div>
-      <div className="admin-topo-conteudo px-5">
+      <div className="clientes-area admin-topo-conteudo px-5">
         <div className="admin-topo-resumo">
           {analyticsStats && analyticsError && (
             <p role="status" className="text-admin-text-soft text-xs">
@@ -722,6 +749,7 @@ export const AdminCustomersView = memo(function AdminCustomersView({
           </LocalErrorBoundary>
         </div>
         <div className="relative z-30 flex flex-col">
+          <h2 className="clientes-base-titulo hidden">Base de clientes</h2>
           {/* Sticky de filha DIRETA deste bloco (que contém a lista): sticky
               só anda dentro do próprio containing block — embrulhada num
               wrapper da própria altura ela nunca gruda (achado 1 da revisão). */}
@@ -739,6 +767,7 @@ export const AdminCustomersView = memo(function AdminCustomersView({
             carregando={loading || isTyping}
             modo={viewMode}
             onMudarModo={setViewMode}
+            rotulosDesktop
             grupo="Ordenar clientes"
             tituloFiltro="Ordenar por"
             opcoes={ORDENACOES_CLIENTES.map((o) => ({
@@ -860,7 +889,7 @@ export const AdminCustomersView = memo(function AdminCustomersView({
                   ) : viewMode === "detailed" ? (
                     <>
                       {/* Cabeçalhos desktop: mesmos campos e handlers de ordenação. */}
-                      <div className="sticky top-[120px] z-20 hidden grid-cols-12 gap-4 border-b border-admin-border bg-admin-raised p-3 md:grid">
+                      <div className="clientes-colunas sticky top-[120px] z-20 hidden grid-cols-12 gap-4 border-b border-admin-border bg-admin-raised p-3 md:grid">
                         <div
                           className="group/th col-span-4 flex min-h-11 cursor-pointer items-center gap-2"
                           onClick={() => handleSort("full_name")}
@@ -928,6 +957,9 @@ export const AdminCustomersView = memo(function AdminCustomersView({
                             Pedidos
                           </span>
                         </div>
+                        <div className="clientes-colunas-data hidden">
+                          Último pedido
+                        </div>
                         <div className="col-span-2 flex items-center justify-end">
                           <span className="text-[11px] font-semibold text-zinc-300">
                             Gestão
@@ -936,7 +968,7 @@ export const AdminCustomersView = memo(function AdminCustomersView({
                       </div>
 
                       {/* Data Rows */}
-                      <div className="flex flex-col gap-3">
+                      <div className="clientes-lista flex flex-col gap-3">
                         {paginatedCustomers.map((customer) => (
                           <CartaoCliente
                             detalhado
@@ -952,7 +984,7 @@ export const AdminCustomersView = memo(function AdminCustomersView({
                       </div>
                     </>
                   ) : (
-                    <div className="grid grid-cols-1 gap-2 md:grid-cols-2 2xl:grid-cols-3">
+                    <div className="clientes-grade grid grid-cols-1 gap-2 md:grid-cols-2 lg:gap-3 min-[1440px]:grid-cols-3">
                       {paginatedCustomers.map((customer) => (
                         <CartaoCliente
                           key={customer.id}
@@ -989,32 +1021,6 @@ export const AdminCustomersView = memo(function AdminCustomersView({
             />
           </div>
         </div>
-        <AcaoDaBarra ativa={active !== false} aria-label="Ações dos clientes">
-          <button
-            type="button"
-            onClick={() => handleLocalNavigate("admin-qa")}
-            className={`flex min-h-14 min-w-0 flex-1 items-center justify-center gap-2.5 rounded-[1.125rem] border border-solid border-admin-border bg-admin-raised px-3.5 py-2 text-left text-sm font-bold leading-tight text-white ${FOCO_CLIENTES}`}
-          >
-            <MessageSquare
-              aria-hidden="true"
-              className="size-[22px] shrink-0 text-violet-300"
-              strokeWidth={1.9}
-            />
-            <span className="min-w-0">Perguntas e avaliações</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => handleLocalNavigate("admin-push")}
-            className={`admin-barra-principal flex min-h-14 min-w-0 flex-1 items-center justify-center gap-2.5 rounded-[1.125rem] bg-gradient-to-b from-[#F9D65C] to-[#E4AF16] px-3.5 py-2 text-left text-sm font-bold leading-tight text-[#1B1300] ${FOCO_CLIENTES}`}
-          >
-            <Megaphone
-              aria-hidden="true"
-              className="size-[22px] shrink-0"
-              strokeWidth={1.9}
-            />
-            <span>{NOMES_DO_PAINEL["admin-push"]}</span>
-          </button>
-        </AcaoDaBarra>
       </div>
     </div>
   );
@@ -1103,8 +1109,8 @@ function AjudaDaBaseClientes() {
         </p>
         <p>
           Avisar clientes abre os avisos sem destinatário. Perguntas e
-          avaliações abre a tela de dúvidas e avaliações. Ambos ficam acima da
-          navegação.
+          avaliações abre a tela de dúvidas e avaliações. No computador, os dois
+          atalhos ficam no cabeçalho; no celular, acima da navegação.
         </p>
       </section>
     </div>

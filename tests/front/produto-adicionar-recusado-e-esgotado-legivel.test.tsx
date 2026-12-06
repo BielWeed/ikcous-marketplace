@@ -168,21 +168,22 @@ describe("ProductView — adicionar recusado e esgotado legível", () => {
     expect(document.body.textContent).toMatch(/Adicionado/);
   });
 
-  it("esgotado: texto legível e pílula de estoque não verde", async () => {
+  it("esgotado: botão desabilitado e indicação de estoque legível, sem verde", async () => {
     await montar(() => 1, { ...produto, stock: 0 });
     const esgotados = botoes(/Esgotado/);
     expect(esgotados.length).toBeGreaterThanOrEqual(1);
     for (const b of esgotados) {
+      expect(b.disabled).toBe(true);
       expect(b.className).not.toMatch(/text-zinc-300/);
       expect(b.className).toMatch(/text-zinc-600/);
     }
-    const pilula = Array.from(document.querySelectorAll("div")).find(
-      (d) =>
-        d.className.includes("rounded-full") &&
-        d.className.includes("text-[11px]") &&
-        /Esgotado/.test(d.textContent ?? ""),
+    const aviso = Array.from(document.querySelectorAll("span")).find(
+      (span) => span.textContent === "Esgotado" && !span.closest("button"),
     );
-    expect(pilula).toBeTruthy();
-    expect(pilula?.className).not.toMatch(/bg-emerald-50/);
+    expect(aviso).toBeTruthy();
+    expect(
+      aviso?.parentElement?.querySelector('[aria-hidden="true"]')?.className,
+    ).not.toMatch(/emerald/);
+    expect(aviso?.className).not.toMatch(/emerald/);
   });
 });

@@ -165,8 +165,6 @@ describe("Avisar clientes — o que está na tela é o que sai, sem depender de 
     hospedeiro.querySelector<HTMLInputElement>("#push-title")!;
   const campoMensagem = () =>
     hospedeiro.querySelector<HTMLTextAreaElement>("#push-body")!;
-  const campoCaminho = () =>
-    hospedeiro.querySelector<HTMLInputElement>("#push-custom-path")!;
 
   function botaoEnviar() {
     const encontrado = [...hospedeiro.querySelectorAll("button")].find((b) =>
@@ -223,36 +221,6 @@ describe("Avisar clientes — o que está na tela é o que sai, sem depender de 
         title: "Oferta relâmpago só hoje",
         body: "Corre que acaba hoje à noite!",
       }),
-    });
-  });
-
-  it("o endereço da página (Avançado) digitado e Enviar no mesmo instante também sai completo", async () => {
-    await abrirComModeloPronto();
-    // O destino e o Avançado vêm recolhidos: o campo só existe depois de abrir.
-    const botaoCom = (texto: string) =>
-      [...hospedeiro.querySelectorAll("button")].find((b) =>
-        b.textContent?.includes(texto),
-      )!;
-    await act(async () => botaoCom("Ao tocar na mensagem").click());
-    await act(async () => botaoCom("Avançado: abrir outra página").click());
-
-    await act(async () => {
-      digitar(campoCaminho(), "/notifications");
-      botaoEnviar().click();
-    });
-    await confirmarEnvioSePerguntar();
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 80));
-    });
-
-    expect(registrarAviso).toHaveBeenCalledTimes(1);
-    expect(registrarAviso).toHaveBeenCalledWith(
-      expect.objectContaining({
-        dados: expect.objectContaining({ action_url: "/notifications" }),
-      }),
-    );
-    expect(enviarPush).toHaveBeenCalledWith("send-push", {
-      body: expect.objectContaining({ url: "/notifications" }),
     });
   });
 

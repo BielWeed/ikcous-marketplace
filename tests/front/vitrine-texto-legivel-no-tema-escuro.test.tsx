@@ -380,16 +380,14 @@ describe("vitrine — textos legíveis nos temas escuro e vidro", () => {
       return achados;
     };
 
-    it("nome do produto: token do tema no celular, e o escuro fixo só no computador (onde o cartão é lg:bg-white)", async () => {
+    it("nome do produto usa a cor do tema sobre o cartão temático", async () => {
       await montarProduto();
       const h1 = hospedeiro.querySelector("h1")!;
       expect(h1.textContent).toBe("Blusa de teste");
-      // Premissa que justifica o `lg:text-zinc-900`: no computador o nome mora
-      // num cartão branco FIXO, e só no computador (nunca `bg-white` no celular).
-      expect(ancestraisComFundoBranco(h1)).toEqual(["lg:bg-white"]);
-      expect(classesDe(h1)).toContain("text-foreground");
-      expect(classesDe(h1)).toContain("lg:text-zinc-900");
-      expect(coresFixas(h1)).toEqual([]);
+      expect(ancestraisComFundoBranco(h1)).toEqual([]);
+      const cartao = h1.closest('[data-produto-peca="compra"]');
+      expect(cartao?.classList.contains("lg:bg-background")).toBe(true);
+      usaToken(h1, "text-foreground");
     });
 
     it("descrição: fica sobre o fundo do tema (sem cartão branco atrás) e usa tokens", async () => {

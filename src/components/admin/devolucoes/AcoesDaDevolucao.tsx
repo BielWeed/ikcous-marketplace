@@ -624,9 +624,10 @@ export function AcoesDaDevolucao({
               O cliente espera a sua resposta. Aprovar envia as instruções; a
               recusa precisa de motivo — ele fica registrado e o cliente vê.
             </p>
-            <div className="grid grid-cols-2 gap-2">
+            <div data-devolucoes-opcoes="" className="grid grid-cols-2 gap-2">
               <button
                 type="button"
+                data-devolucoes-opcao-principal=""
                 aria-pressed={modo === "aprovar"}
                 onClick={() => escolherModo("aprovar")}
                 className={cn(
@@ -911,9 +912,10 @@ export function AcoesDaDevolucao({
               Confira cada item. O que voltou em condição de venda pode voltar
               ao estoque; a resolução fecha a devolução.
             </p>
-            <div className="grid grid-cols-2 gap-2">
+            <div data-devolucoes-opcoes="" className="grid grid-cols-2 gap-2">
               <button
                 type="button"
+                data-devolucoes-opcao-principal=""
                 aria-pressed={modo === "concluir"}
                 onClick={() => escolherModo("concluir")}
                 className={cn(

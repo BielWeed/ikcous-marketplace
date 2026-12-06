@@ -98,7 +98,7 @@ export function SeletorDePeriodo({
   readonly aoPedirOpcoes?: () => void;
 }) {
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-2 xl:flex-row xl:flex-wrap xl:items-center xl:justify-between">
       <button
         type="button"
         onClick={aoPedirOpcoes}
@@ -118,7 +118,7 @@ export function SeletorDePeriodo({
       <div
         role="group"
         aria-label="Período"
-        className="no-scrollbar hidden gap-2 overflow-x-auto lg:flex"
+        className="no-scrollbar hidden gap-2 overflow-x-auto lg:flex lg:flex-wrap"
       >
         {PRESETS.map((preset) => {
           const ativo = periodo.preset === preset.valor;

@@ -268,6 +268,38 @@ it("sem edição: uma única ação, desabilitada e acoplada à navegação, com
   ).toHaveLength(1);
 });
 
+it("o índice antecede os campos, leva o foco à seção e preserva o rascunho", async () => {
+  await abrir();
+  const indice = host.querySelector('nav[aria-label="Seções de Minha loja"]')!;
+  const primeiroCampo = host.querySelector("#store-name")!;
+  expect(
+    indice.compareDocumentPosition(primeiroCampo) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  const atalhos = [...indice.querySelectorAll("button")];
+  expect(atalhos.map((botao) => botao.getAttribute("aria-label"))).toEqual([
+    "Marca da loja",
+    "Endereço da loja",
+    "Horário de atendimento",
+    "Descrição da loja",
+    "Contato",
+    "Dados da empresa",
+  ]);
+  expect(atalhos[0].getAttribute("aria-current")).toBe("location");
+
+  await digitar("store-name", "Loja com rascunho");
+  act(() => atalhos[4].click());
+  expect(document.activeElement).toBe(bloco("Contato").querySelector("h2"));
+  expect(atalhos[4].getAttribute("aria-current")).toBe("location");
+  expect(atalhos[0].getAttribute("aria-current")).toBeNull();
+
+  act(() => atalhos[0].click());
+  expect(host.querySelector("#store-name")).toBe(primeiroCampo);
+  expect((primeiroCampo as HTMLInputElement).value).toBe("Loja com rascunho");
+  expect(h.update).not.toHaveBeenCalled();
+  expect(h.save).not.toHaveBeenCalled();
+});
+
 it("contato e horário: conta dois blocos, salva uma vez cada EM SEQUÊNCIA e não grava os demais", async () => {
   await abrir();
   await digitar("settings-whatsapp", "11988887777");

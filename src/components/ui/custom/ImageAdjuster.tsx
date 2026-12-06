@@ -17,7 +17,6 @@ import { cn } from "@/lib/utils";
 import { PrazoEsgotado, comPrazo } from "@/utils/com-prazo";
 import { motion } from "framer-motion";
 import {
-  AlertCircle,
   ArrowLeft,
   Check,
   RotateCw,
@@ -37,6 +36,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { toast } from "sonner";
+import "./ajuste-foto-produto.css";
 
 /** Quanto o recorte espera a foto ser baixada de novo antes de desistir. */
 const PRAZO_RECARGA_DA_FOTO_MS = 15_000;
@@ -172,37 +172,6 @@ export interface ImageStats {
   isTainted: boolean;
 }
 
-const renderPresetIcon = (preset: AspectRatioPreset, isActive: boolean) => {
-  const baseClass = cn(
-    "border rounded transition-all duration-300",
-    isActive
-      ? "border-emerald-500 bg-emerald-500/20"
-      : "border-zinc-800 bg-zinc-950/40",
-  );
-
-  switch (preset) {
-    case "4:5":
-      return <div className={cn(baseClass, "w-3 h-3.5")} />;
-    case "1:1":
-      return <div className={cn(baseClass, "w-3 h-3")} />;
-    case "2:1":
-      return <div className={cn(baseClass, "w-4.5 h-2.5")} />;
-    case "4:1":
-      return <div className={cn(baseClass, "w-6 h-1.5")} />;
-    default:
-      return (
-        <div
-          className={cn(
-            baseClass,
-            "w-4 h-3 border-dashed flex items-center justify-center",
-          )}
-        >
-          <span className="scale-90 text-[6px] font-bold text-zinc-650">L</span>
-        </div>
-      );
-  }
-};
-
 export function ImageAdjuster({
   isOpen,
   onClose,
@@ -217,6 +186,10 @@ export function ImageAdjuster({
 }: ImageAdjusterProps) {
   const corsImageUrl = getCorsImageUrl(imageUrl);
   const presets = allowedPresets || ["4:5", "1:1"];
+  const editorDeProduto = !bannerPreview;
+  const nomeDaPrevia = editorDeProduto
+    ? "Prévia do recorte"
+    : "Prévia do banner";
   const [aspectRatio, setAspectRatio] = useState<AspectRatioPreset>(() => {
     if (defaultPreset && presets.includes(defaultPreset)) return defaultPreset;
     return presets[0];
@@ -226,7 +199,7 @@ export function ImageAdjuster({
   const [rotation, setRotation] = useState<0 | 90 | 180 | 270>(0);
   const [isDragging, setIsDragging] = useState(false);
   const [isPinching, setIsPinching] = useState(false);
-  const [offset, setOffset] = useState({ x: 0, y: 0 });
+  const [deslocamentoNaFoto, setDeslocamentoNaFoto] = useState({ x: 0, y: 0 });
   const [imageSize, setImageSize] = useState({
     width: 0,
     height: 0,
@@ -439,24 +412,19 @@ export function ImageAdjuster({
   const baseScale = getBaseScale();
   const currentScale = baseScale * zoom;
 
-  // Reset positioning when image, aspect ratio or rotation changes
+  // Trocar foto, formato ou giro redefine o recorte; redimensionar só a janela não.
   useEffect(() => {
     if (!loading && imageSize.naturalWidth) {
       setZoom(1);
-
-      setOffset({
-        x: (viewportWidth - imageSize.naturalWidth) / 2,
-        y: (viewportHeight - imageSize.naturalHeight) / 2,
-      });
+      setDeslocamentoNaFoto({ x: 0, y: 0 });
     }
   }, [
     aspectRatio,
     rotation,
     loading,
+    imageUrl,
     imageSize.naturalWidth,
     imageSize.naturalHeight,
-    viewportWidth,
-    viewportHeight,
   ]);
 
   // Handle image load to check natural sizes and quality
@@ -516,23 +484,36 @@ export function ImageAdjuster({
     ],
   );
 
+  // Guarde a distância ao centro na escala base da foto, não em pixels da
+  // tela. Assim a prévia e o JPEG usam o mesmo ponto após um resize.
+  const centroX = (viewportWidth - imageSize.naturalWidth) / 2;
+  const centroY = (viewportHeight - imageSize.naturalHeight) / 2;
+  const offset =
+    deslocamentoNaFoto.x === 0 && deslocamentoNaFoto.y === 0
+      ? { x: centroX, y: centroY }
+      : clampOffset(
+          centroX + deslocamentoNaFoto.x * baseScale,
+          centroY + deslocamentoNaFoto.y * baseScale,
+          zoom,
+        );
+  const aplicarOffset = useCallback(
+    ({ x, y }: { x: number; y: number }) =>
+      setDeslocamentoNaFoto({
+        x: (x - centroX) / baseScale,
+        y: (y - centroY) / baseScale,
+      }),
+    [baseScale, centroX, centroY],
+  );
+
   // Helper to reset positioning
   const resetImagePositionAndZoom = useCallback(() => {
     if (!imageSize.naturalWidth) return;
     setZoom(1);
     setFineRotation(0);
 
-    setOffset({
-      x: (viewportWidth - imageSize.naturalWidth) / 2,
-      y: (viewportHeight - imageSize.naturalHeight) / 2,
-    });
+    setDeslocamentoNaFoto({ x: 0, y: 0 });
     toast.success("Enquadramento redefinido!");
-  }, [
-    imageSize.naturalWidth,
-    imageSize.naturalHeight,
-    viewportWidth,
-    viewportHeight,
-  ]);
+  }, [imageSize.naturalWidth]);
 
   // Dragging event handlers
   const handleStart = (clientX: number, clientY: number) => {
@@ -551,7 +532,7 @@ export function ImageAdjuster({
     const newY = initialOffset.current.y + dy;
 
     const clamped = clampOffset(newX, newY, zoom);
-    setOffset(clamped);
+    aplicarOffset(clamped);
   };
 
   const handleEnd = () => {
@@ -607,17 +588,14 @@ export function ImageAdjuster({
         const targetX = (viewportWidth - imageSize.naturalWidth) / 2 - focusX;
         const targetY = (viewportHeight - imageSize.naturalHeight) / 2 - focusY;
 
-        setOffset(clampOffset(targetX, targetY, 2.0));
+        aplicarOffset(clampOffset(targetX, targetY, 2.0));
         toast.success("Zoom aplicado (2x)!");
       } else {
         // Reset zoom and center
         setZoom(1.0);
         setFineRotation(0);
 
-        setOffset({
-          x: (viewportWidth - imageSize.naturalWidth) / 2,
-          y: (viewportHeight - imageSize.naturalHeight) / 2,
-        });
+        setDeslocamentoNaFoto({ x: 0, y: 0 });
         toast.success("Enquadramento redefinido!");
       }
     },
@@ -628,7 +606,7 @@ export function ImageAdjuster({
       viewportWidth,
       viewportHeight,
       clampOffset,
-      setFineRotation,
+      aplicarOffset,
     ],
   );
 
@@ -680,15 +658,14 @@ export function ImageAdjuster({
     });
   };
 
-  // Zoom slider adjustment
-  const handleZoomChange = (newZoom: number) => {
-    setZoom(newZoom);
-    // Recenter and clamp offsets after zoom changes
-    setOffset((prev) => {
-      const clamped = clampOffset(prev.x, prev.y, newZoom);
-      return clamped;
-    });
-  };
+  const { x: offsetX, y: offsetY } = offset;
+  const handleZoomChange = useCallback(
+    (newZoom: number) => {
+      setZoom(newZoom);
+      aplicarOffset(clampOffset(offsetX, offsetY, newZoom));
+    },
+    [aplicarOffset, clampOffset, offsetX, offsetY],
+  );
 
   // Zoom by mouse wheel natively to support non-passive event listener (avoiding Chrome passive listener console warnings)
   useEffect(() => {
@@ -1030,8 +1007,7 @@ export function ImageAdjuster({
     }) ||
     (!loading &&
       imageSize.naturalWidth > 0 &&
-      (offset.x !== (viewportWidth - imageSize.naturalWidth) / 2 ||
-        offset.y !== (viewportHeight - imageSize.naturalHeight) / 2));
+      (offset.x !== centroX || offset.y !== centroY));
   const [perguntandoDescarte, setPerguntandoDescarte] = useState(false);
   const pedirFechamento = () => {
     // Com a pergunta já na tela, Esc/Voltar = "continuar editando".
@@ -1234,6 +1210,55 @@ export function ImageAdjuster({
   if (!isOpen) return null;
   if (typeof document === "undefined") return null;
 
+  const botaoGirar = (
+    <button
+      type="button"
+      onClick={rotateImage}
+      data-slot="ajuste-girar"
+      className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/5 bg-zinc-950 py-2 text-[9px] font-black uppercase tracking-widest text-zinc-300 transition-all hover:bg-zinc-900 active:scale-95 sm:py-2.5"
+    >
+      <RotateCw aria-hidden="true" className="size-3.5" />
+      Girar 90°
+    </button>
+  );
+
+  const avisoDaFoto = (
+    <>
+      {loading && (
+        <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-zinc-950/80">
+          <span className="size-8 animate-spin rounded-full border-[3px] border-emerald-500/30 border-t-emerald-500" />
+          <span className="text-[10px] font-black uppercase tracking-widest text-zinc-400">
+            Carregando Imagem...
+          </span>
+        </div>
+      )}
+
+      {loadError && (
+        <div
+          role="alert"
+          className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-zinc-950/90 px-4 text-center"
+        >
+          <span className="text-xs font-bold text-zinc-300">
+            Não foi possível abrir esta foto. Verifique a internet e tente de
+            novo.
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setLoadError(false);
+              setLoading(true);
+              setTentativa((n) => n + 1);
+            }}
+            data-slot="ajuste-tentar-novamente"
+            className="min-h-11 rounded-xl px-4 py-2 active:scale-95"
+          >
+            Tentar de novo
+          </button>
+        </div>
+      )}
+    </>
+  );
+
   return createPortal(
     <div
       ref={camadaRef}
@@ -1241,44 +1266,31 @@ export function ImageAdjuster({
       aria-modal="true"
       aria-label="Ajustar imagem"
       tabIndex={-1}
+      data-editor-foto={editorDeProduto ? "produto" : "banner"}
+      data-proporcao={aspectRatio}
       className="pt-safe pb-safe fixed inset-0 z-[130] flex h-screen w-screen flex-col bg-zinc-950 outline-none"
     >
       <motion.div
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         inert={perguntandoDescarte}
+        data-tema-fixo=""
+        data-slot="ajuste-interface"
         className="relative flex size-full flex-col overflow-hidden bg-zinc-950"
       >
-        <style>{`
-          @keyframes adjust-shimmer {
-            0% { transform: translateX(-100%); }
-            100% { transform: translateX(100%); }
-          }
-          .animate-adjust-shimmer {
-            animation: adjust-shimmer 2s infinite linear;
-          }
-          /* Custom track styles to override standard browser accent colors and sizes */
-          input[type="range"]::-webkit-slider-runnable-track {
-            background: #1f1f23;
-            height: 4px;
-            border-radius: 9999px;
-          }
-          input[type="range"]::-moz-range-track {
-            background: #1f1f23;
-            height: 4px;
-            border-radius: 9999px;
-          }
-          input[type="range"]::-webkit-slider-thumb {
-            margin-top: -5px;
-          }
-        `}</style>
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-white/5 bg-zinc-900/50 px-4 py-3 sm:px-6 sm:py-4 md:px-8 md:py-6">
+        <div
+          data-slot="ajuste-cabecalho"
+          className="flex items-center justify-between border-b border-white/5 bg-zinc-900/50 px-4 py-3 sm:px-6 sm:py-4 md:px-8 md:py-6"
+        >
           <div className="flex items-center gap-2 sm:gap-4">
             <button
               onClick={pedirFechamento}
+              type="button"
+              data-slot="ajuste-voltar"
               className="flex size-8 min-h-11 min-w-11 items-center justify-center rounded-full border border-white/10 bg-zinc-900 text-white transition-all hover:border-white/20 hover:bg-zinc-800 active:scale-95 disabled:opacity-50 sm:w-auto sm:px-4 sm:py-2"
               disabled={isSubmitting}
+              aria-label="Voltar"
               title="Voltar"
             >
               <ArrowLeft className="size-4" />
@@ -1286,63 +1298,31 @@ export function ImageAdjuster({
                 Voltar
               </span>
             </button>
-            <div className="hidden h-6 w-px bg-white/5 sm:block" />
-            <div className="flex items-center gap-3">
-              <div className="hidden size-8 items-center justify-center rounded-lg border border-emerald-500/20 bg-emerald-500/10 md:flex">
-                <Sparkles className="size-4 text-emerald-400" />
-              </div>
-              <div>
-                <h3 className="text-xs font-black uppercase tracking-wider text-white sm:text-sm">
-                  Ajustar Imagem
-                </h3>
-                <p className="mt-0.5 hidden text-[10px] font-bold uppercase tracking-widest text-zinc-500 sm:block">
-                  Enquadramento ideal para o PWA
-                </p>
-              </div>
+            <div>
+              <h3>{editorDeProduto ? "Ajustar imagem" : "Ajustar Imagem"}</h3>
+              <p>{editorDeProduto ? "Fotos do produto" : "Imagem do banner"}</p>
             </div>
-          </div>
-          <div className="hidden items-center gap-2 sm:flex">
-            <span className="flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-2.5 py-1 text-[8px] font-black uppercase tracking-widest text-emerald-400">
-              <span className="size-1.5 animate-pulse rounded-full bg-emerald-500" />
-              Editor Ativo
-            </span>
           </div>
         </div>
 
-        {/* Workspace Content */}
+        {/* A prévia fica montada enquanto as ferramentas rolam. */}
         <div
-          className={cn(
-            "flex flex-1 flex-col items-center gap-4 sm:gap-6 overflow-y-auto min-h-0 w-full transition-all duration-300 md:p-8",
-            aspectRatio === "2:1" || aspectRatio === "4:1"
-              ? "px-0 py-3 sm:px-4 sm:py-4"
-              : "p-3 sm:p-4",
-            aspectRatio !== "4:1" &&
-              "lg:flex-row lg:items-start lg:justify-center lg:gap-8 lg:max-w-6xl lg:mx-auto",
-          )}
+          data-slot="ajuste-area"
+          className="min-h-0 w-full flex-1 overflow-y-auto"
         >
-          {/* Left Column: Image Canvas (Unified Pure Editor Card) */}
-          <div
-            className={cn(
-              "flex flex-col w-full bg-zinc-900/40 shadow-2xl shrink-0 transition-all duration-300",
-              aspectRatio === "2:1" || aspectRatio === "4:1"
-                ? "border-0 sm:border border-white/5 rounded-none sm:rounded-3xl overflow-hidden"
-                : "border border-white/5 rounded-3xl overflow-hidden",
-              aspectRatio === "4:1" && "max-w-7xl",
-              aspectRatio === "2:1" &&
-                "max-w-full sm:max-w-xl lg:max-w-[450px]",
-              aspectRatio === "1:1" &&
-                "max-w-[280px] xs:max-w-[320px] sm:max-w-[360px] md:max-w-md lg:max-w-[400px]",
-              aspectRatio === "4:5" &&
-                "max-w-[245px] xs:max-w-[280px] sm:max-w-[320px] md:max-w-sm lg:max-w-[360px]",
-              aspectRatio === "free" &&
-                "max-w-[245px] xs:max-w-[280px] sm:max-w-[320px] md:max-w-sm lg:max-w-[360px]",
-            )}
-          >
-            {/* Body: Canvas/Editor viewport */}
+          <section data-slot="ajuste-previa" aria-label={nomeDaPrevia}>
+            <div data-slot="ajuste-previa-cabecalho">
+              <span>{nomeDaPrevia}</span>
+              <span data-slot="ajuste-proporcao-ativa">
+                {aspectRatio === "free" ? "Livre" : aspectRatio}
+              </span>
+            </div>
+            {/* Só este quadro entra nas medidas do recorte. */}
             {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
             <div
               ref={containerRef}
               role="application"
+              data-slot="ajuste-quadro"
               aria-label="Ajustador de imagem: clique e arraste para posicionar"
               className={cn(
                 "relative flex w-full cursor-move touch-none items-center justify-center overflow-hidden bg-zinc-950/40 shadow-inner transition-all duration-300",
@@ -1361,38 +1341,6 @@ export function ImageAdjuster({
               onTouchEnd={handleEnd}
               onDoubleClick={handleDoubleClickOrTap}
             >
-              {loading && (
-                <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-zinc-950/80">
-                  <span className="size-8 animate-spin rounded-full border-[3px] border-emerald-500/30 border-t-emerald-500" />
-                  <span className="text-[10px] font-black uppercase tracking-widest text-zinc-400">
-                    Carregando Imagem...
-                  </span>
-                </div>
-              )}
-
-              {loadError && (
-                <div
-                  role="alert"
-                  className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-zinc-950/90 px-4 text-center"
-                >
-                  <span className="text-xs font-bold text-zinc-300">
-                    Não foi possível abrir esta foto. Verifique a internet e
-                    tente de novo.
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setLoadError(false);
-                      setLoading(true);
-                      setTentativa((n) => n + 1);
-                    }}
-                    className="min-h-11 rounded-xl bg-emerald-500 px-4 py-2 text-[10px] font-black uppercase tracking-widest text-emerald-950 active:scale-95"
-                  >
-                    Tentar de novo
-                  </button>
-                </div>
-              )}
-
               {/* Crop Viewfinder Corner L-Handles */}
               {!loading && !loadError && (
                 <>
@@ -1408,14 +1356,20 @@ export function ImageAdjuster({
                 showBannerSimulation &&
                 !loading &&
                 !loadError && (
-                  <div className="pointer-events-none absolute inset-0 z-10">
+                  <div
+                    data-slot="ajuste-textos-banner"
+                    className="pointer-events-none absolute inset-0 z-10"
+                  >
                     {renderBannerOverlay(1.0)}
                   </div>
                 )}
 
               {/* Grid Lines helper */}
               {!loading && !loadError && gridType === "thirds" && (
-                <div className="pointer-events-none absolute inset-0 z-10 grid grid-cols-3 grid-rows-3 opacity-30">
+                <div
+                  data-slot="ajuste-grade-tercos"
+                  className="pointer-events-none absolute inset-0 z-10 grid grid-cols-3 grid-rows-3 opacity-30"
+                >
                   <div className="col-span-1 border-r border-dashed border-emerald-400" />
                   <div className="col-span-1 border-r border-dashed border-emerald-400" />
                   <div className="absolute inset-x-0 top-1/3 col-span-3 row-span-1 border-b border-dashed border-emerald-400" />
@@ -1423,7 +1377,10 @@ export function ImageAdjuster({
                 </div>
               )}
               {!loading && !loadError && gridType === "golden" && (
-                <div className="pointer-events-none absolute inset-0 z-10 opacity-30">
+                <div
+                  data-slot="ajuste-grade-aurea"
+                  className="pointer-events-none absolute inset-0 z-10 opacity-30"
+                >
                   {/* Vertical golden ratio lines */}
                   <div
                     className="absolute inset-y-0 border-r border-dashed border-amber-400"
@@ -1488,22 +1445,29 @@ export function ImageAdjuster({
                 }}
               />
             </div>
-          </div>
-
-          {/* Controls Panel */}
-          <div
-            className={cn(
-              "space-y-4 sm:space-y-5 rounded-3xl border border-white/5 bg-zinc-900/40 p-4 sm:p-5 shrink-0 transition-all duration-300",
-              aspectRatio === "2:1" || aspectRatio === "4:1"
-                ? "w-[calc(100%-2rem)] mx-auto sm:w-full sm:mx-0"
-                : "w-full",
-              aspectRatio === "4:1" && "max-w-7xl",
-              aspectRatio === "2:1" && "max-w-xl lg:max-w-[380px]",
-              aspectRatio === "1:1" && "max-w-md lg:max-w-[380px]",
-              aspectRatio === "4:5" && "max-w-sm lg:max-w-[380px]",
-              aspectRatio === "free" && "max-w-sm lg:max-w-[380px]",
+            {editorDeProduto ? (
+              <p data-slot="ajuste-previa-instrucao">
+                Arraste a foto para enquadrar
+              </p>
+            ) : (
+              <button
+                type="button"
+                role="switch"
+                aria-checked={showBannerSimulation}
+                aria-label="Simular textos do banner"
+                disabled={loadError}
+                onClick={() => setShowBannerSimulation((prev) => !prev)}
+                data-slot="ajuste-simular"
+                className="focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                Simular textos do banner
+                <span data-slot="ajuste-simular-chave" aria-hidden="true" />
+              </button>
             )}
-          >
+            {avisoDaFoto}
+          </section>
+
+          <div data-slot="ajuste-ferramentas">
             {/* Tab Navigation */}
             <div
               data-slot="image-adjuster-tabs"
@@ -1516,6 +1480,7 @@ export function ImageAdjuster({
                     key={tab}
                     type="button"
                     onClick={() => setActiveTab(tab)}
+                    aria-pressed={isActive}
                     className={cn(
                       "relative flex-1 py-2 text-[10px] font-black uppercase tracking-wider transition-all text-center rounded-xl",
                       isActive
@@ -1523,19 +1488,8 @@ export function ImageAdjuster({
                         : "text-zinc-500 hover:text-zinc-300",
                     )}
                   >
-                    {isActive && (
-                      <motion.div
-                        layoutId="activeTabBackground"
-                        className="absolute inset-0 rounded-xl border border-emerald-500/20 bg-emerald-500/10"
-                        transition={{
-                          type: "spring",
-                          stiffness: 380,
-                          damping: 30,
-                        }}
-                      />
-                    )}
                     <span className="relative z-10 flex items-center justify-center gap-1.5">
-                      {tab === "crop" ? "Corte" : "Filtros"}
+                      {tab === "crop" ? "Enquadrar" : "Filtros"}
                       {tab === "filters" &&
                         (brightness !== 100 ||
                           contrast !== 100 ||
@@ -1553,7 +1507,8 @@ export function ImageAdjuster({
 
             <motion.div
               key={activeTab}
-              initial={{ opacity: 0, y: 8 }}
+              data-slot="ajuste-controles"
+              initial={{ opacity: 0 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.15 }}
               className="space-y-4"
@@ -1561,11 +1516,19 @@ export function ImageAdjuster({
               {activeTab === "crop" ? (
                 <>
                   {/* Presets Selectors */}
-                  <div className="space-y-2">
-                    <span className="block text-[9px] font-black uppercase tracking-widest text-zinc-500">
-                      Enquadramento / Proporção
+                  <div className="space-y-2" data-slot="ajuste-formatos">
+                    <span
+                      data-ajuste-rotulo
+                      className="block text-[9px] font-black uppercase tracking-widest text-zinc-500"
+                    >
+                      Proporção
                     </span>
-                    <div className="grid grid-cols-2 gap-2">
+                    <div
+                      className={cn(
+                        "grid gap-2",
+                        presets.length > 1 && "grid-cols-2",
+                      )}
+                    >
                       {presets.map((preset) => (
                         <button
                           key={preset}
@@ -1575,6 +1538,8 @@ export function ImageAdjuster({
                               : "image-adjuster-preset"
                           }
                           type="button"
+                          aria-label={PRESET_LABELS[preset]}
+                          aria-pressed={aspectRatio === preset}
                           onClick={() => setAspectRatio(preset)}
                           className={cn(
                             "flex flex-col items-center justify-center gap-2 rounded-2xl border py-2 px-1.5 sm:py-3 sm:px-2 text-[10px] font-black uppercase tracking-wider transition-all active:scale-95 text-center",
@@ -1583,27 +1548,36 @@ export function ImageAdjuster({
                               : "border-white/5 bg-zinc-950/40 text-zinc-550 hover:bg-zinc-900/60 hover:text-white",
                           )}
                         >
-                          {renderPresetIcon(preset, aspectRatio === preset)}
-                          <span>{PRESET_LABELS[preset]}</span>
+                          <span>{PRESET_LABELS[preset].split(" (")[0]}</span>
+                          {preset !== "free" && <small>{preset}</small>}
                         </button>
                       ))}
                     </div>
                   </div>
 
                   {/* Zoom Slider */}
-                  <div className="space-y-2">
+                  <div className="space-y-2" data-slot="ajuste-zoom">
                     <div
                       className="flex select-none items-center justify-between"
                       onDoubleClick={() => handleZoomChange(1)}
                     >
-                      <span className="cursor-pointer text-[9px] font-black uppercase tracking-widest text-zinc-500 transition-colors hover:text-zinc-300">
-                        Zoom da Imagem
+                      <span
+                        data-ajuste-rotulo
+                        className="cursor-pointer text-[9px] font-black uppercase tracking-widest text-zinc-500 transition-colors hover:text-zinc-300"
+                      >
+                        Zoom
                       </span>
-                      <span className="cursor-pointer text-[10px] font-black text-zinc-400 transition-colors hover:text-zinc-300">
+                      <span
+                        data-ajuste-valor
+                        className="cursor-pointer text-[10px] font-black text-zinc-400 transition-colors hover:text-zinc-300"
+                      >
                         {Math.round(zoom * 100)}%
                       </span>
                     </div>
-                    <div className="flex items-center gap-3">
+                    <div
+                      className="flex items-center gap-3"
+                      data-slot="ajuste-zoom-linha"
+                    >
                       <button
                         type="button"
                         aria-label="Diminuir zoom"
@@ -1627,9 +1601,7 @@ export function ImageAdjuster({
                         onChange={(e) =>
                           handleZoomChange(Number.parseFloat(e.target.value))
                         }
-                        className="h-1 flex-1 cursor-pointer appearance-none rounded-lg bg-zinc-950 accent-emerald-500
-                                   [&::-moz-range-thumb]:size-3.5 [&::-moz-range-thumb]:appearance-none [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-2 [&::-moz-range-thumb]:border-emerald-500 [&::-moz-range-thumb]:bg-white [&::-moz-range-thumb]:shadow-md [&::-moz-range-thumb]:transition-all [&::-moz-range-thumb]:hover:scale-110 [&::-moz-range-thumb]:active:scale-125
-                                   [&::-webkit-slider-thumb]:size-3.5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-emerald-500 [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:shadow-md [&::-webkit-slider-thumb]:transition-all [&::-webkit-slider-thumb]:hover:scale-110 [&::-webkit-slider-thumb]:active:scale-125"
+                        className="ajuste-foto-slider min-w-0 flex-1"
                       />
 
                       <button
@@ -1644,17 +1616,27 @@ export function ImageAdjuster({
                       </button>
                     </div>
                     {/* Rotator and Guides */}
-                    <div className="grid grid-cols-2 gap-3 border-t border-white/5 pt-3 sm:gap-4 sm:pt-4">
+                    <div
+                      data-slot="ajuste-guias"
+                      className="grid grid-cols-2 gap-3 border-t border-white/5 pt-3 sm:gap-4 sm:pt-4"
+                    >
                       <div className="space-y-2">
-                        <span className="block text-[9px] font-black uppercase tracking-widest text-zinc-500">
-                          Guias de Grade
+                        <span
+                          data-ajuste-rotulo
+                          className="block text-[9px] font-black uppercase tracking-widest text-zinc-500"
+                        >
+                          Guias
                         </span>
-                        <div className="flex gap-1.5">
+                        <div
+                          data-slot="ajuste-guias-opcoes"
+                          className="flex gap-1.5"
+                        >
                           {(["thirds", "golden", "none"] as const).map(
                             (type) => (
                               <button
                                 key={type}
                                 type="button"
+                                aria-pressed={gridType === type}
                                 onClick={() => setGridType(type)}
                                 className={cn(
                                   "flex-1 rounded-xl border py-1.5 text-[8px] font-black uppercase tracking-wider transition-all active:scale-95 text-center",
@@ -1667,70 +1649,27 @@ export function ImageAdjuster({
                                   ? "Terços"
                                   : type === "golden"
                                     ? "Áurea"
-                                    : "Sem Grade"}
+                                    : "Sem grade"}
                               </button>
                             ),
                           )}
                         </div>
                       </div>
-
-                      <div className="space-y-2">
-                        <span className="block text-[9px] font-black uppercase tracking-widest text-zinc-500">
-                          Rotacionar Imagem
-                        </span>
-                        <button
-                          type="button"
-                          onClick={rotateImage}
-                          className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/5 bg-zinc-950 py-2 text-[9px] font-black uppercase tracking-widest text-zinc-300 transition-all hover:bg-zinc-900 active:scale-95 sm:py-2.5"
-                        >
-                          <RotateCw className="size-3.5" />
-                          Girar 90°
-                        </button>
-                      </div>
-                    </div>{" "}
+                    </div>
                   </div>
 
-                  {/* Banner Simulation and Reset */}
-                  <div className="space-y-3 border-t border-white/5 pt-4">
-                    {bannerPreview && (
-                      <div className="flex items-center justify-between">
-                        <span className="text-[10px] font-bold text-zinc-300">
-                          Simular Textos do Banner
-                        </span>
-                        <button
-                          type="button"
-                          role="switch"
-                          aria-checked={showBannerSimulation}
-                          aria-label="Simular textos do banner"
-                          onClick={() =>
-                            setShowBannerSimulation((prev) => !prev)
-                          }
-                          className={cn(
-                            "relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background items-center",
-                            showBannerSimulation
-                              ? "bg-emerald-500"
-                              : "bg-zinc-700",
-                          )}
-                        >
-                          <span
-                            className={cn(
-                              "pointer-events-none inline-block size-4 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out",
-                              showBannerSimulation
-                                ? "translate-x-4"
-                                : "translate-x-0",
-                            )}
-                          />
-                        </button>
-                      </div>
-                    )}
-
-                    <div className="flex justify-start">
+                  <div data-slot="ajuste-raiz-acoes" className="space-y-3">
+                    <div
+                      data-slot="ajuste-acoes"
+                      className="flex justify-start"
+                    >
+                      {botaoGirar}
                       <button
                         type="button"
                         onClick={resetImagePositionAndZoom}
                         className="text-[9px] font-black uppercase tracking-widest text-zinc-500 transition-colors hover:text-white"
                       >
-                        Redefinir Posição
+                        Redefinir posição
                       </button>
                     </div>
                   </div>
@@ -1738,13 +1677,12 @@ export function ImageAdjuster({
               ) : (
                 <>
                   {/* Auto Enhance and Reset Filters */}
-                  <div className="flex gap-2">
+                  <div data-slot="ajuste-filtros-acoes" className="flex gap-2">
                     <button
                       type="button"
                       onClick={applyAutoEnhance}
                       className="group relative flex flex-1 items-center justify-center gap-2 overflow-hidden rounded-xl bg-gradient-to-r from-emerald-500 via-teal-500 to-emerald-500 py-2 text-[10px] font-black uppercase tracking-wider text-emerald-950 shadow-lg shadow-emerald-500/10 transition-all hover:opacity-90 active:scale-95"
                     >
-                      <span className="group-hover:animate-adjust-shimmer absolute inset-0 size-full -translate-x-full bg-gradient-to-r from-transparent via-white/20 to-transparent" />
                       <Sparkles className="size-3.5 text-emerald-950 transition-transform group-hover:rotate-12" />
                       Otimizar
                     </button>
@@ -1759,14 +1697,21 @@ export function ImageAdjuster({
 
                   {/* Presets Rápidos */}
                   <div className="space-y-2">
-                    <span className="text-[9px] font-black uppercase tracking-widest text-zinc-500">
-                      Presets de Filtros
+                    <span
+                      data-ajuste-rotulo
+                      className="text-[9px] font-black uppercase tracking-widest text-zinc-500"
+                    >
+                      Estilos de cor
                     </span>
-                    <div className="no-scrollbar flex gap-2 overflow-x-auto scroll-smooth pb-1">
+                    <div
+                      data-slot="ajuste-filtros-estilos"
+                      className="no-scrollbar flex gap-2 overflow-x-auto scroll-smooth pb-1"
+                    >
                       {COLOR_PRESETS.map((p) => (
                         <button
                           key={p.id}
                           type="button"
+                          aria-pressed={selectedPreset === p.id}
                           onClick={() => applyPreset(p.id)}
                           className={cn(
                             "flex-shrink-0 rounded-xl border px-3 py-1.5 text-[9px] font-black uppercase tracking-wider transition-all active:scale-95",
@@ -1782,7 +1727,11 @@ export function ImageAdjuster({
                   </div>
 
                   {/* Manual Sliders */}
-                  <div className="space-y-4 border-t border-white/5 pt-4">
+                  <div
+                    data-slot="ajuste-filtros-manuais"
+                    className="space-y-4 border-t border-white/5 pt-4"
+                  >
+                    <span data-ajuste-rotulo>Ajustes finos</span>
                     {/* Brightness Slider */}
                     <div className="space-y-1.5">
                       <div
@@ -1801,7 +1750,10 @@ export function ImageAdjuster({
                             <span className="ml-1.5 inline-block size-1.5 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.6)]" />
                           )}
                         </label>
-                        <span className="cursor-pointer text-[10px] font-black text-zinc-500 transition-colors hover:text-zinc-300">
+                        <span
+                          data-ajuste-valor
+                          className="cursor-pointer text-[10px] font-black text-zinc-500 transition-colors hover:text-zinc-300"
+                        >
                           {brightness}%
                         </span>
                       </div>
@@ -1816,9 +1768,7 @@ export function ImageAdjuster({
                           setBrightness(Number(e.target.value));
                           setSelectedPreset("custom");
                         }}
-                        className="h-1 w-full cursor-pointer appearance-none rounded-lg bg-zinc-950 accent-emerald-500
-                                   [&::-moz-range-thumb]:size-3.5 [&::-moz-range-thumb]:appearance-none [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-2 [&::-moz-range-thumb]:border-emerald-500 [&::-moz-range-thumb]:bg-white [&::-moz-range-thumb]:shadow-md [&::-moz-range-thumb]:transition-all [&::-moz-range-thumb]:hover:scale-110 [&::-moz-range-thumb]:active:scale-125
-                                   [&::-webkit-slider-thumb]:size-3.5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-emerald-500 [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:shadow-md [&::-webkit-slider-thumb]:transition-all [&::-webkit-slider-thumb]:hover:scale-110 [&::-webkit-slider-thumb]:active:scale-125"
+                        className="ajuste-foto-slider w-full"
                       />
                     </div>
 
@@ -1840,7 +1790,10 @@ export function ImageAdjuster({
                             <span className="ml-1.5 inline-block size-1.5 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.6)]" />
                           )}
                         </label>
-                        <span className="cursor-pointer text-[10px] font-black text-zinc-500 transition-colors hover:text-zinc-300">
+                        <span
+                          data-ajuste-valor
+                          className="cursor-pointer text-[10px] font-black text-zinc-500 transition-colors hover:text-zinc-300"
+                        >
                           {contrast}%
                         </span>
                       </div>
@@ -1855,9 +1808,7 @@ export function ImageAdjuster({
                           setContrast(Number(e.target.value));
                           setSelectedPreset("custom");
                         }}
-                        className="h-1 w-full cursor-pointer appearance-none rounded-lg bg-zinc-950 accent-emerald-500
-                                   [&::-moz-range-thumb]:size-3.5 [&::-moz-range-thumb]:appearance-none [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-2 [&::-moz-range-thumb]:border-emerald-500 [&::-moz-range-thumb]:bg-white [&::-moz-range-thumb]:shadow-md [&::-moz-range-thumb]:transition-all [&::-moz-range-thumb]:hover:scale-110 [&::-moz-range-thumb]:active:scale-125
-                                   [&::-webkit-slider-thumb]:size-3.5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-emerald-500 [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:shadow-md [&::-webkit-slider-thumb]:transition-all [&::-webkit-slider-thumb]:hover:scale-110 [&::-webkit-slider-thumb]:active:scale-125"
+                        className="ajuste-foto-slider w-full"
                       />
                     </div>
 
@@ -1879,7 +1830,10 @@ export function ImageAdjuster({
                             <span className="ml-1.5 inline-block size-1.5 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.6)]" />
                           )}
                         </label>
-                        <span className="cursor-pointer text-[10px] font-black text-zinc-500 transition-colors hover:text-zinc-300">
+                        <span
+                          data-ajuste-valor
+                          className="cursor-pointer text-[10px] font-black text-zinc-500 transition-colors hover:text-zinc-300"
+                        >
                           {saturation}%
                         </span>
                       </div>
@@ -1894,9 +1848,7 @@ export function ImageAdjuster({
                           setSaturation(Number(e.target.value));
                           setSelectedPreset("custom");
                         }}
-                        className="h-1 w-full cursor-pointer appearance-none rounded-lg bg-zinc-950 accent-emerald-500
-                                   [&::-moz-range-thumb]:size-3.5 [&::-moz-range-thumb]:appearance-none [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-2 [&::-moz-range-thumb]:border-emerald-500 [&::-moz-range-thumb]:bg-white [&::-moz-range-thumb]:shadow-md [&::-moz-range-thumb]:transition-all [&::-moz-range-thumb]:hover:scale-110 [&::-moz-range-thumb]:active:scale-125
-                                   [&::-webkit-slider-thumb]:size-3.5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-emerald-500 [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:shadow-md [&::-webkit-slider-thumb]:transition-all [&::-webkit-slider-thumb]:hover:scale-110 [&::-webkit-slider-thumb]:active:scale-125"
+                        className="ajuste-foto-slider w-full"
                       />
                     </div>
 
@@ -1918,7 +1870,10 @@ export function ImageAdjuster({
                             <span className="ml-1.5 inline-block size-1.5 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.6)]" />
                           )}
                         </label>
-                        <span className="cursor-pointer text-[10px] font-black text-zinc-500 transition-colors hover:text-zinc-300">
+                        <span
+                          data-ajuste-valor
+                          className="cursor-pointer text-[10px] font-black text-zinc-500 transition-colors hover:text-zinc-300"
+                        >
                           {grayscale}%
                         </span>
                       </div>
@@ -1933,9 +1888,7 @@ export function ImageAdjuster({
                           setGrayscale(Number(e.target.value));
                           setSelectedPreset("custom");
                         }}
-                        className="h-1 w-full cursor-pointer appearance-none rounded-lg bg-zinc-950 accent-emerald-500
-                                   [&::-moz-range-thumb]:size-3.5 [&::-moz-range-thumb]:appearance-none [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-2 [&::-moz-range-thumb]:border-emerald-500 [&::-moz-range-thumb]:bg-white [&::-moz-range-thumb]:shadow-md [&::-moz-range-thumb]:transition-all [&::-moz-range-thumb]:hover:scale-110 [&::-moz-range-thumb]:active:scale-125
-                                   [&::-webkit-slider-thumb]:size-3.5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-emerald-500 [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:shadow-md [&::-webkit-slider-thumb]:transition-all [&::-webkit-slider-thumb]:hover:scale-110 [&::-webkit-slider-thumb]:active:scale-125"
+                        className="ajuste-foto-slider w-full"
                       />
                     </div>
 
@@ -1957,7 +1910,10 @@ export function ImageAdjuster({
                             <span className="ml-1.5 inline-block size-1.5 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.6)]" />
                           )}
                         </label>
-                        <span className="cursor-pointer text-[10px] font-black text-zinc-500 transition-colors hover:text-zinc-300">
+                        <span
+                          data-ajuste-valor
+                          className="cursor-pointer text-[10px] font-black text-zinc-500 transition-colors hover:text-zinc-300"
+                        >
                           {sepia}%
                         </span>
                       </div>
@@ -1972,9 +1928,7 @@ export function ImageAdjuster({
                           setSepia(Number(e.target.value));
                           setSelectedPreset("custom");
                         }}
-                        className="h-1 w-full cursor-pointer appearance-none rounded-lg bg-zinc-950 accent-emerald-500
-                                   [&::-moz-range-thumb]:size-3.5 [&::-moz-range-thumb]:appearance-none [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-2 [&::-moz-range-thumb]:border-emerald-500 [&::-moz-range-thumb]:bg-white [&::-moz-range-thumb]:shadow-md [&::-moz-range-thumb]:transition-all [&::-moz-range-thumb]:hover:scale-110 [&::-moz-range-thumb]:active:scale-125
-                                   [&::-webkit-slider-thumb]:size-3.5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-emerald-500 [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:shadow-md [&::-webkit-slider-thumb]:transition-all [&::-webkit-slider-thumb]:hover:scale-110 [&::-webkit-slider-thumb]:active:scale-125"
+                        className="ajuste-foto-slider w-full"
                       />
                     </div>
                   </div>
@@ -1985,12 +1939,10 @@ export function ImageAdjuster({
         </div>
 
         {/* Footer actions */}
-        <div className="flex w-full items-center justify-between border-t border-white/5 bg-zinc-900/50 px-4 py-3 sm:px-6 sm:py-4 md:px-8 md:py-6">
-          <div className="hidden items-center gap-2 text-[10px] font-medium text-zinc-500 sm:flex">
-            <AlertCircle className="size-3.5 text-zinc-500" />
-            <span>O corte definitivo será processado e enviado.</span>
-          </div>
-
+        <div
+          data-slot="ajuste-rodape"
+          className="flex w-full items-center justify-between border-t border-white/5 bg-zinc-900/50 px-4 py-3 sm:px-6 sm:py-4 md:px-8 md:py-6"
+        >
           <div className="flex w-full items-center gap-3 sm:w-auto">
             <button
               type="button"
@@ -2003,6 +1955,7 @@ export function ImageAdjuster({
             <button
               type="button"
               onClick={handleCrop}
+              data-slot="ajuste-salvar"
               disabled={isSubmitting || loading || loadError}
               className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-500 px-6 py-2.5 text-[10px] font-black uppercase tracking-widest text-emerald-950 shadow-lg shadow-emerald-500/10 transition-all hover:bg-emerald-400 hover:shadow-emerald-500/20 active:scale-95 disabled:bg-zinc-800 disabled:text-zinc-600 disabled:shadow-none sm:flex-none"
             >

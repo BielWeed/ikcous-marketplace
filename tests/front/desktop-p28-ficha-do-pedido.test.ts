@@ -479,6 +479,14 @@ async function conferirEstados(texto: string) {
 }
 
 describe("P28 — Ficha do pedido no computador", () => {
+  it("o PostCSS lê o CSS desktop importado pela tela de Pedidos", () => {
+    const arquivo = "src/views/admin/pedidos-desktop.css";
+    // Compilar as classes Tailwind da ficha não verifica este arquivo separado.
+    expect(() =>
+      postcss.parse(readFileSync(arquivo, "utf8"), { from: arquivo }),
+    ).not.toThrow();
+  });
+
   it("preserva os 188 literais móveis, incluindo as caixas principais", () => {
     conferirPreservacao(fonte);
     expect(() =>

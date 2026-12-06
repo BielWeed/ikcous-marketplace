@@ -366,52 +366,59 @@ export const AdminDashboardView = memo(function AdminDashboardView({
       className="inicio-desktop pb-admin h-auto bg-admin-bg text-white selection:bg-emerald-500/30 lg:pb-12"
     >
       <div className="inicio-cabecalho flex items-start justify-between gap-3 px-5 pt-6">
-        <div className="inicio-titulo min-w-0 [&_h1]:text-[2rem] [&_h1]:font-bold [&_h1]:normal-case [&_h1]:tracking-tight [&_h1_span]:not-italic">
+        <div className="min-w-0 [&_h1]:text-[2rem] [&_h1]:font-bold [&_h1]:normal-case [&_h1]:tracking-tight [&_h1_span]:not-italic">
           <AdminPageHeader titulo={NOMES_DO_PAINEL["admin-dashboard"]} />
           <DataDeHoje className="mt-1.5 text-sm text-zinc-400" />
         </div>
-        <div className="inicio-estado flex shrink-0 flex-col items-end gap-1">
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              disabled={carregando || isOffline}
-              onClick={() => void atualizar()}
-              className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300 disabled:opacity-50"
-              aria-label="Sincronizar os números do Início"
-              title="Sincronizar os números do Início"
-            >
-              <span
-                aria-hidden="true"
-                className="flex size-10 items-center justify-center rounded-full border border-admin-border bg-admin-raised text-zinc-200"
-              >
-                <RefreshCw
-                  className={cn(
-                    "size-5",
-                    carregando && "animate-spin motion-reduce:animate-none",
-                  )}
-                />
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setMostrarAjuda(true)}
-              className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300"
-              title="Como ler o Início"
-              aria-label="Como ler o Início"
-            >
-              <span
-                aria-hidden="true"
-                className="flex size-10 items-center justify-center rounded-full border border-admin-border bg-admin-raised text-zinc-200"
-              >
-                <HelpCircle className="size-5" aria-hidden="true" />
-              </span>
-            </button>
-          </div>
-          <EstadoDaConexao
-            offline={isOffline}
-            carregando={carregando}
-            falhou={erro !== null || desatualizado}
+        <div className="inicio-acoes-topo contents">
+          <AtalhosDoInicio
+            ativa={ativo}
+            onNavigate={irPara}
+            aoPrepararDestino={prefetchView}
           />
+          <div className="inicio-estado flex shrink-0 flex-col items-end gap-1">
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                disabled={carregando || isOffline}
+                onClick={() => void atualizar()}
+                className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300 disabled:opacity-50"
+                aria-label="Sincronizar os números do Início"
+                title="Sincronizar os números do Início"
+              >
+                <span
+                  aria-hidden="true"
+                  className="flex size-10 items-center justify-center rounded-full border border-admin-border bg-admin-raised text-zinc-200"
+                >
+                  <RefreshCw
+                    className={cn(
+                      "size-5",
+                      carregando && "animate-spin motion-reduce:animate-none",
+                    )}
+                  />
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setMostrarAjuda(true)}
+                className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300"
+                title="Como ler o Início"
+                aria-label="Como ler o Início"
+              >
+                <span
+                  aria-hidden="true"
+                  className="flex size-10 items-center justify-center rounded-full border border-admin-border bg-admin-raised text-zinc-200"
+                >
+                  <HelpCircle className="size-5" aria-hidden="true" />
+                </span>
+              </button>
+            </div>
+            <EstadoDaConexao
+              offline={isOffline}
+              carregando={carregando}
+              falhou={erro !== null || desatualizado}
+            />
+          </div>
         </div>
       </div>
 
@@ -495,11 +502,6 @@ export const AdminDashboardView = memo(function AdminDashboardView({
             </div>
           </div>
           <div className="inicio-coluna min-w-0 space-y-6">
-            <AtalhosDoInicio
-              ativa={ativo}
-              onNavigate={irPara}
-              aoPrepararDestino={prefetchView}
-            />
             <div className="inicio-resultados">
               <LocalErrorBoundary>
                 <NumerosDoMes painel={painel} carregando={semNumeros}>
@@ -537,22 +539,35 @@ export const AdminDashboardView = memo(function AdminDashboardView({
               <div
                 className={`inicio-loja-conteudo ${CARTAO_LISTA_INICIO} divide-y divide-admin-border`}
               >
-                <LocalErrorBoundary
-                  fallback={
-                    <PerfilDaLoja
-                      nome={nomeDaLoja(null)}
-                      logoUrl={null}
-                      cidade={null}
-                      uf={null}
-                      responsavel={responsavel}
-                    />
-                  }
-                >
-                  <PerfilDaLojaComDados responsavel={responsavel} />
-                </LocalErrorBoundary>
-                <LocalErrorBoundary
-                  fallback={
-                    <CartaoDaAssinatura
+                <div className="inicio-loja-perfil">
+                  <LocalErrorBoundary
+                    fallback={
+                      <PerfilDaLoja
+                        nome={nomeDaLoja(null)}
+                        logoUrl={null}
+                        cidade={null}
+                        uf={null}
+                        responsavel={responsavel}
+                      />
+                    }
+                  >
+                    <PerfilDaLojaComDados responsavel={responsavel} />
+                  </LocalErrorBoundary>
+                </div>
+                <div className="inicio-loja-servicos divide-y divide-admin-border">
+                  <LocalErrorBoundary
+                    fallback={
+                      <CartaoDaAssinatura
+                        assinatura={assinatura}
+                        situacaoDasVendas={situacaoDasVendas}
+                        lida={assinaturaLida}
+                        carregando={carregando}
+                        erro={erroAssinatura}
+                        onTentarDeNovo={() => void atualizar()}
+                      />
+                    }
+                  >
+                    <CartaoDaAssinaturaDaLoja
                       assinatura={assinatura}
                       situacaoDasVendas={situacaoDasVendas}
                       lida={assinaturaLida}
@@ -560,24 +575,15 @@ export const AdminDashboardView = memo(function AdminDashboardView({
                       erro={erroAssinatura}
                       onTentarDeNovo={() => void atualizar()}
                     />
-                  }
-                >
-                  <CartaoDaAssinaturaDaLoja
-                    assinatura={assinatura}
-                    situacaoDasVendas={situacaoDasVendas}
-                    lida={assinaturaLida}
-                    carregando={carregando}
-                    erro={erroAssinatura}
-                    onTentarDeNovo={() => void atualizar()}
-                  />
-                </LocalErrorBoundary>
-                <div className="inicio-loja-preparo divide-y divide-admin-border">
+                  </LocalErrorBoundary>
                   {/* Montar só à vista preserva a releitura da permissão do aparelho. */}
                   {ativo ? (
                     <LocalErrorBoundary>
                       <CartaoDeAvisosDoAparelho aoFechar={focarNoTitulo} />
                     </LocalErrorBoundary>
                   ) : null}
+                </div>
+                <div className="inicio-loja-preparo divide-y divide-admin-border">
                   <LocalErrorBoundary>
                     <SecaoLojaProntaEEstoqueBaixo
                       estoqueBaixo={painel?.pendencias.estoqueBaixo ?? null}

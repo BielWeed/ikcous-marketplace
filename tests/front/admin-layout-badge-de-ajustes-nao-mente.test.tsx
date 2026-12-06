@@ -173,7 +173,7 @@ describe("AdminLayout — a engrenagem de Ajustes não carrega badge de pergunta
       'button[aria-label^="Notificações"]',
     );
     expect(sino).toBeTruthy();
-    // O dot vermelho de aviso — o caminho verdadeiro para as 2 perguntas.
-    expect(sino!.querySelector("span.animate-pulse.bg-red-500")).not.toBeNull();
+    // O indicador e o nome acessível avisam sobre a pendência.
+    expect(sino!.querySelector("span.admin-lateral-aviso")).not.toBeNull();
   });
 });

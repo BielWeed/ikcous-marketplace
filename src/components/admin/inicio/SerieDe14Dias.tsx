@@ -107,8 +107,8 @@ export function SerieDe14Dias({
           </div>
         )
       ) : (
-        <div className="space-y-3">
-          <div className="flex items-center gap-2">
+        <div className="inicio-serie-corpo space-y-3">
+          <div className="inicio-serie-leitura flex items-center gap-2">
             <button
               type="button"
               aria-label="Dia anterior"
@@ -145,7 +145,7 @@ export function SerieDe14Dias({
           </div>
           <div
             data-testid="serie-14d-barras"
-            className="flex touch-pan-y gap-1"
+            className="inicio-serie-barras flex touch-pan-y gap-1"
             onPointerMove={aoMoverPonteiro}
             onPointerDown={aoMoverPonteiro}
             aria-hidden="true"
@@ -167,7 +167,7 @@ export function SerieDe14Dias({
                 >
                   <div
                     data-testid="serie-14d-grafico"
-                    className="relative flex h-24 items-end rounded bg-white/[0.02]"
+                    className="inicio-serie-trilho relative flex h-24 items-end rounded bg-white/[0.02]"
                   >
                     {temVenda ? (
                       <div
@@ -206,7 +206,7 @@ export function SerieDe14Dias({
           <p className="text-sm leading-relaxed text-zinc-400">
             Deslize no gráfico ou use as setas para escolher um dia.
           </p>
-          <dl className="grid grid-cols-2 gap-3 border-t border-admin-border pt-3">
+          <dl className="inicio-serie-totais grid grid-cols-2 gap-3 border-t border-admin-border pt-3">
             <div className="min-w-0">
               <dt className="text-xs text-zinc-400">
                 Pico
@@ -232,7 +232,7 @@ export function SerieDe14Dias({
           </dl>
           <button
             type="button"
-            className={BOTAO_INICIO}
+            className={`inicio-serie-abrir-tabela ${BOTAO_INICIO}`}
             aria-expanded={tabelaAberta}
             aria-controls={tabelaId}
             onClick={() => setTabelaAberta((aberta) => !aberta)}

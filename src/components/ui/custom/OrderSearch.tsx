@@ -349,7 +349,10 @@ export function OrderSearch({
   };
 
   return (
-    <div className="space-y-4 xs:space-y-6 lg:mx-auto lg:mb-6 lg:w-full lg:max-w-2xl">
+    <div
+      data-pedidos-consulta=""
+      className="space-y-4 xs:space-y-6 lg:mx-auto lg:mb-6 lg:w-full lg:max-w-2xl"
+    >
       <div className="rounded-[18px] border border-border bg-background p-4 text-foreground xs:p-6">
         <div className="flex h-full flex-col">
           {/* Mode selector tab header */}
@@ -418,7 +421,11 @@ export function OrderSearch({
                 />
               )}
               {step === "request" ? (
-                <form onSubmit={handleSendOtp} className="space-y-4">
+                <form
+                  data-pedidos-consulta-dados=""
+                  onSubmit={handleSendOtp}
+                  className="space-y-4"
+                >
                   <div>
                     <h3 className="mb-2 text-xl font-bold tracking-tight">
                       Rastrear Pedido
@@ -429,7 +436,10 @@ export function OrderSearch({
                     </p>
                   </div>
 
-                  <div className="space-y-2 rounded-[14px] border border-border p-3">
+                  <div
+                    data-pedidos-consulta-ajuda=""
+                    className="space-y-2 rounded-[14px] border border-border p-3"
+                  >
                     <p className="font-mono text-xs uppercase tracking-[0.12em] text-amber-700 dark:text-amber-400">
                       Comprou sem criar conta?
                     </p>
@@ -475,7 +485,7 @@ export function OrderSearch({
                       some ao digitar e não é nome acessível confiável. Os
                       ícones ficam num wrapper `relative` só com o input, para
                       continuarem centrados no campo (o rótulo fica fora). */}
-                  <div className="space-y-3">
+                  <div data-pedidos-consulta-campos="" className="space-y-3">
                     <div className="space-y-1.5">
                       <label
                         htmlFor={idEmail}

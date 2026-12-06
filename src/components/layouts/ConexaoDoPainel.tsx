@@ -24,6 +24,7 @@ export function ConexaoDoPainel({
   const botao = useRef<HTMLButtonElement>(null);
   const visual = isOffline
     ? {
+        estado: "offline",
         rotulo: "Sem internet",
         titulo: "Sem conexão com o servidor",
         detalhe: "Aguarde o retorno do servidor.",
@@ -32,6 +33,7 @@ export function ConexaoDoPainel({
       }
     : showSyncFlash
       ? {
+          estado: "online",
           rotulo: "Sincronizado",
           titulo: "Sincronização concluída!",
           detalhe: "A conexão voltou a responder.",
@@ -40,6 +42,7 @@ export function ConexaoDoPainel({
         }
       : quality === "slow"
         ? {
+            estado: "lenta",
             rotulo: "Lenta",
             titulo: "Conexão lenta",
             detalhe: "As respostas podem demorar.",
@@ -47,6 +50,7 @@ export function ConexaoDoPainel({
             Icone: Clock,
           }
         : {
+            estado: "online",
             rotulo: "Online",
             titulo: "Conexão boa",
             detalhe: "A loja está conectada.",
@@ -72,7 +76,10 @@ export function ConexaoDoPainel({
   const anormal = isOffline || showSyncFlash || quality === "slow";
 
   return (
-    <div className={cn("min-w-0 flex-1", !nome && "relative")}>
+    <div
+      className={cn("min-w-0 flex-1", !nome && "relative")}
+      data-estado-da-conexao={nome ? undefined : visual.estado}
+    >
       <button
         ref={botao}
         type="button"
@@ -86,7 +93,7 @@ export function ConexaoDoPainel({
         className={cn(
           "flex min-h-11 w-full min-w-11 items-center gap-2 rounded-xl text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
           !nome &&
-            "border border-solid border-admin-border bg-admin-raised px-3",
+            "border border-solid border-admin-border bg-admin-raised px-2.5 hover:bg-admin-hover",
         )}
       >
         {nome ? (
@@ -135,11 +142,16 @@ export function ConexaoDoPainel({
         ) : (
           <>
             <span className="min-w-0 flex-1">
-              <span className="flex items-center gap-1 text-[11px] leading-4 text-muted-foreground">
-                <Icone
+              <span className="admin-lateral-conexao-texto flex items-center gap-2.5 text-[13px] font-medium leading-4">
+                <span
                   aria-hidden="true"
-                  className={cn("size-3.5 shrink-0", visual.cor)}
-                />
+                  className={cn(
+                    "grid size-7 shrink-0 place-items-center rounded-lg bg-admin-hover",
+                    visual.cor,
+                  )}
+                >
+                  <Icone className="size-4" />
+                </span>
                 <span
                   className={cn(
                     "cursor-help flex shrink-0 items-center gap-1",
@@ -148,7 +160,7 @@ export function ConexaoDoPainel({
                   )}
                   title={visual.titulo}
                 >
-                  <span className="text-[11px]">{visual.rotulo}</span>
+                  {visual.rotulo}
                 </span>
               </span>
             </span>
@@ -165,6 +177,7 @@ export function ConexaoDoPainel({
       {aberta && (
         <div
           id={id}
+          data-conexao-detalhes={nome ? undefined : ""}
           className={cn(
             "absolute top-full z-[110] mt-2 flex items-center gap-3 rounded-[18px] border border-admin-border-strong bg-admin-raised p-3 shadow-xl",
             nome ? "inset-x-5" : "inset-x-0",

@@ -169,7 +169,10 @@ export const ContatoDaLoja = memo(function ContatoDaLoja({
           desabilitado={offline}
         />
 
-        <div className="border-t border-admin-border pt-6">
+        <div
+          data-minha-loja-contato-mensagem=""
+          className="border-t border-admin-border pt-6"
+        >
           <MensagemDeCompartilhar
             texto={texto}
             carga={carga}

@@ -71,18 +71,13 @@ test('retomar pagamento com a leitura do pedido falhando: avisa sem cobrar, e "T
   await page
     .getByRole("button", { name: /^Ver detalhes do pedido #/i })
     .click();
-  // O cartão do pedido no Perfil também tem o seu "Retomar pagamento" (3fdbd6ba)
-  // e o Perfil fica montado, só escondido, quando o detalhe abre. Durante a
-  // transição (~0,7 s) há DOIS botões com esse nome; o Playwright prende o
-  // clique no primeiro que achou e, quando o Perfil esconde, ele espera um
-  // botão invisível até o tempo acabar. Esperar o cartão do Perfil sair da
-  // tela (o "Ver Detalhes" dele some) deixa só o botão do detalhe — que é o
-  // que esta jornada percorre.
+  // O Perfil continua montado durante a transição. O atalho do cartão traz
+  // o número do pedido no nome acessível; esta jornada abre a ação da ficha.
   await expect(
     page.getByRole("button", { name: /^Ver detalhes do pedido #/i }),
   ).toHaveCount(0, { timeout: 30_000 });
   await page
-    .getByRole("button", { name: "Retomar pagamento" })
+    .getByRole("button", { name: "Retomar pagamento", exact: true })
     .click({ timeout: 30_000 });
 
   // A leitura falhou: aviso honesto, "Tentar de novo" e "Ver meus pedidos".

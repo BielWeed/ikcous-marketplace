@@ -236,7 +236,7 @@ describe("AdminQAView — redesenho", () => {
       cartao.querySelector(
         '[aria-label="Mostrar detalhes da pergunta de Gabriel"]',
       ),
-    ).not.toBeNull();
+    ).toBeNull();
   });
 
   it("r66 após excluir pergunta de verdade o foco vai ao título da lista", async () => {
@@ -312,19 +312,20 @@ describe("AdminQAView — redesenho", () => {
     expect(botaoPorTexto("Responder")).toBeTruthy();
   });
 
-  it("a pergunta respondida esconde a resposta até tocar na seta e oferece Editar resposta", async () => {
+  it("mostra respostas no modo detalhado da lista, sem setas nos cartões", async () => {
     await montar();
     expect(norm(hospedeiro.textContent)).toContain("Respondida");
     expect(norm(hospedeiro.textContent)).not.toContain("Resposta da loja");
+    expect(
+      hospedeiro.querySelector(
+        '[aria-label^="Mostrar detalhes da pergunta de "]',
+      ),
+    ).toBeNull();
 
-    const setas = botoes().filter((b) =>
-      b
-        .getAttribute("aria-label")
-        ?.startsWith("Mostrar detalhes da pergunta de "),
-    );
-    expect(setas).toHaveLength(2);
-    expect(setas[1]?.getAttribute("aria-expanded")).toBe("false");
-    await tocar(setas[1] as HTMLElement);
+    const detalhar = hospedeiro.querySelector<HTMLButtonElement>(
+      '[aria-label="Visualização Detalhada"]',
+    )!;
+    await tocar(detalhar);
     expect(norm(hospedeiro.textContent)).toContain("Resposta da loja");
     expect(norm(hospedeiro.textContent)).toContain("caixinha de giz de cera");
     expect(botaoPorTexto("Editar resposta")).toBeTruthy();

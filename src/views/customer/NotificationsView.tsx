@@ -14,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import "./notificacoes-desktop.css";
 
 interface NotificationsViewProps {
   readonly onNavigate?: (view: any, id?: string) => void;
@@ -331,11 +332,17 @@ export function NotificationsView({
   );
 
   return (
-    <div className="pb-customer flex min-h-full flex-col bg-background">
+    <div
+      data-notificacoes-desktop=""
+      className="pb-customer flex min-h-full flex-col bg-background"
+    >
       {/* Cabeçalho fixo: título, "marcar como lidas" e abas (Tinta) */}
-      <div className="sticky top-[-2px] z-50 border-b border-border bg-background/90 px-4 pb-3 pt-4 backdrop-blur-xl lg:mx-auto lg:w-full lg:max-w-2xl">
+      <div
+        data-caixa-notif="cabecalho"
+        className="sticky top-[-2px] z-50 border-b border-border bg-background/90 px-4 pb-3 pt-4 backdrop-blur-xl lg:mx-auto lg:w-full lg:max-w-2xl"
+      >
         <div className="flex flex-wrap items-end justify-between gap-3">
-          <div className="min-w-0">
+          <div data-caixa-notif="titulo" className="min-w-0">
             {counts.todas > 0 && (
               <p className="mb-1 font-mono text-[11px] uppercase tracking-[0.12em] text-muted-foreground">
                 {counts.todas} não {counts.todas === 1 ? "lida" : "lidas"}
@@ -362,7 +369,10 @@ export function NotificationsView({
         </div>
 
         {/* Abas */}
-        <div className="scrollbar-none -mx-1 mt-3 flex gap-2 overflow-x-auto p-1">
+        <div
+          data-caixa-notif="filtros"
+          className="scrollbar-none -mx-1 mt-3 flex gap-2 overflow-x-auto p-1"
+        >
           {(
             [
               { id: "todas", label: "Todas" },
@@ -403,7 +413,10 @@ export function NotificationsView({
       </div>
 
       {/* Lista */}
-      <div className="flex flex-1 flex-col px-4 pt-2 lg:mx-auto lg:w-full lg:max-w-2xl">
+      <div
+        data-caixa-notif="corpo"
+        className="flex flex-1 flex-col px-4 pt-2 lg:mx-auto lg:w-full lg:max-w-2xl"
+      >
         {/* Estado dos avisos NESTE aparelho: só aparece quando bloqueado ou
          * desligado (caça r21, achado 5). */}
         <AvisosDoAparelhoDaCliente />
@@ -413,6 +426,7 @@ export function NotificationsView({
          * `erro` é limpo no próximo sucesso, e o recado some junto. */}
         {erro && filteredNotifications.length > 0 && (
           <div
+            data-caixa-notif="lista-antiga"
             role="status"
             className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 text-[13px] leading-5 text-amber-800 dark:text-amber-300"
           >
@@ -429,7 +443,7 @@ export function NotificationsView({
           </div>
         )}
         {filteredNotifications.length > 0 ? (
-          <motion.div layout role="list">
+          <motion.div layout role="list" data-caixa-notif="lista">
             <AnimatePresence mode="popLayout">
               {filteredNotifications.map((notif: any) => {
                 const config = getTypeConfig(notif.type, !!notif.order_id);
@@ -441,6 +455,7 @@ export function NotificationsView({
                   <motion.div
                     key={notif.id}
                     role="listitem"
+                    data-caixa-notif="item"
                     layout
                     initial={{ opacity: 0, y: 12 }}
                     animate={{ opacity: 1, y: 0 }}
@@ -451,6 +466,7 @@ export function NotificationsView({
                     {/* A linha inteira é o "ver detalhes": mesmo destino de antes */}
                     <div
                       role="button"
+                      data-caixa-notif="abrir"
                       tabIndex={0}
                       onClick={() => handleNotificationClick(notif)}
                       onKeyDown={(e) => {
@@ -468,7 +484,10 @@ export function NotificationsView({
                         />
                       </div>
 
-                      <div className="min-w-0 flex-1">
+                      <div
+                        data-caixa-notif="conteudo"
+                        className="min-w-0 flex-1"
+                      >
                         <h4
                           className={`break-words text-[16px] leading-6 text-foreground ${
                             notif.read ? "font-medium" : "font-semibold"
@@ -479,7 +498,10 @@ export function NotificationsView({
                         <p className="whitespace-pre-line break-words text-[14px] leading-5 text-muted-foreground">
                           {notif.message}
                         </p>
-                        <span className="mt-1 block font-mono text-[11px] uppercase tracking-[0.12em] text-muted-foreground">
+                        <span
+                          data-caixa-notif="data"
+                          className="mt-1 block font-mono text-[11px] uppercase tracking-[0.12em] text-muted-foreground"
+                        >
                           {formatNotificationTime(notif.created_at)}
                         </span>
                         {showAction && (
@@ -492,6 +514,7 @@ export function NotificationsView({
                     {!notif.read && (
                       <span
                         data-testid="notif-ponto-nao-lida"
+                        data-caixa-notif="nao-lida"
                         role="img"
                         aria-label="Não lida"
                         className="pointer-events-none absolute right-3 top-5 size-2 rounded-full bg-foreground"
@@ -512,6 +535,7 @@ export function NotificationsView({
                       }}
                       disabled={excluindo}
                       aria-busy={excluindo || undefined}
+                      data-caixa-notif="excluir"
                       className="absolute bottom-2 right-0 flex size-11 items-center justify-center rounded-xl text-muted-foreground opacity-100 transition-all after:absolute after:-inset-2 after:content-[''] hover:bg-muted/40 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring hover-hover:pointer-events-none hover-hover:opacity-0 hover-hover:focus-visible:pointer-events-auto hover-hover:focus-visible:opacity-100 hover-hover:group-hover:pointer-events-auto hover-hover:group-hover:opacity-100"
                       title="Excluir notificação"
                       aria-label={`Excluir notificação: ${notif.title}`}
@@ -536,6 +560,7 @@ export function NotificationsView({
            * Prendado por tests/front/sino-carregando-nao-mente.test.tsx. */
           <div
             data-testid="sino-carregando"
+            data-caixa-notif="carregando"
             role="status"
             aria-label="Carregando notificações"
           >
@@ -555,7 +580,10 @@ export function NotificationsView({
           </div>
         ) : erro && filteredNotifications.length === 0 ? (
           /* Estado de ERRO — falha de consulta não é caixa limpa. */
-          <div className="flex h-full flex-col items-center justify-center px-6 py-20 text-center">
+          <div
+            data-caixa-notif="estado"
+            className="flex h-full flex-col items-center justify-center px-6 py-20 text-center"
+          >
             <div className="mb-6 flex size-16 items-center justify-center rounded-[18px] border border-border bg-muted/30">
               <BellOff className="size-7 text-red-600 dark:text-red-400" />
             </div>
@@ -574,7 +602,10 @@ export function NotificationsView({
           </div>
         ) : (
           /* Estado vazio */
-          <div className="flex h-full flex-col items-center justify-center px-6 py-20 text-center">
+          <div
+            data-caixa-notif="estado"
+            className="flex h-full flex-col items-center justify-center px-6 py-20 text-center"
+          >
             <div className="mb-6 flex size-16 items-center justify-center rounded-[18px] border border-border bg-muted/30">
               <motion.div
                 animate={{
@@ -603,7 +634,10 @@ export function NotificationsView({
         {/* A consulta traz os 50 avisos mais recentes: sem este recado, quem
          * tem mais que isso acha que viu o histórico inteiro. */}
         {listaCortada && filteredNotifications.length > 0 && (
-          <p className="px-2 py-6 text-center text-[13px] leading-5 text-muted-foreground">
+          <p
+            data-caixa-notif="limite"
+            className="px-2 py-6 text-center text-[13px] leading-5 text-muted-foreground"
+          >
             Mostrando os 50 avisos mais recentes.
           </p>
         )}

@@ -410,22 +410,15 @@ describe("Ofertas Lateral em duas fileiras", () => {
     expect(por("zero").querySelector("[data-selo-desconto]")).toBeNull();
   });
 
-  it("selo verde sólido 'N% OFF' no canto de baixo da foto, e coração no de cima, na mesma foto", async () => {
+  it("mostra o desconto junto do nome e mantém só o favorito sobre a foto", async () => {
     await montar([produto("a"), produto("b")]);
     const c = por("a");
-    const selo = c.querySelector("[data-selo-desconto]") as HTMLElement;
-    expect(selo.textContent).toBe("50% OFF");
-    expect(selo.className).toContain("bg-emerald-700");
-    expect(selo.className).toContain("bottom-2");
-    expect(selo.className).toContain("left-2");
-    expect(selo.className).not.toContain("top-2");
-    expect(selo.firstElementChild?.className).toContain("text-white");
-    const coracao = c.querySelector("[data-botao-favorito]") as HTMLElement;
-    expect(coracao.className).toContain("top-2");
-    expect(coracao.className).toContain("right-2");
-    expect(coracao.className).not.toContain("bottom-2");
-    const foto = selo.parentElement as HTMLElement;
-    expect(foto.contains(coracao)).toBe(true);
+    const selo = c.querySelector("[data-selo-desconto]");
+    const foto = c.querySelector("img")?.parentElement?.parentElement;
+    expect(selo?.textContent).toBe("50% OFF");
+    expect(c.querySelector("h3")?.parentElement?.contains(selo)).toBe(true);
+    expect(foto?.contains(selo)).toBe(false);
+    expect(foto?.querySelector("[data-botao-favorito]")).not.toBeNull();
   });
 
   it("estoque âmbar para pouco, vermelho para esgotado, nada quando sobra; linha de 12px bold", async () => {
@@ -458,14 +451,15 @@ describe("Ofertas Lateral em duas fileiras", () => {
     ).toContain("h-4");
   });
 
-  it("sem foto: o aviso sobe (justify-start, pt-4) para não bater no selo", async () => {
+  it("sem foto: o aviso fica na coluna da foto e o desconto no cabeçalho", async () => {
     await montar([produto("a", { images: [] }), produto("b")]);
-    const sem = por("a").querySelector("[data-sem-foto]") as HTMLElement;
-    expect(sem.textContent).toContain("Sem foto");
-    expect(sem.className).toContain("justify-start");
-    expect(sem.className).toContain("pt-4");
-    expect(sem.parentElement?.className).toContain("w-[104px]");
-    expect(por("a").querySelector("[data-selo-desconto]")).not.toBeNull();
+    const c = por("a");
+    const sem = c.querySelector("[data-sem-foto]");
+    const selo = c.querySelector("[data-selo-desconto]");
+    expect(sem?.textContent).toContain("Sem foto");
+    expect(sem?.parentElement?.className).toContain("w-[104px]");
+    expect(selo?.textContent).toBe("50% OFF");
+    expect(c.querySelector("h3")?.parentElement?.contains(selo)).toBe(true);
   });
 
   it("esgotado: véu branco sobre a foto", async () => {

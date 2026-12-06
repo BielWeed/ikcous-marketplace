@@ -111,11 +111,9 @@ describe("o título de toda tela do painel vem do nome único", () => {
       expect(
         fonte,
         "o titulo do AdminPageHeader tem de citar NOMES_DO_PAINEL[…]",
-      ).toMatch(
-        /<AdminPageHeader[\s\S]{0,400}?titulo=\{[^\n]*NOMES_DO_PAINEL\[/,
-      );
+      ).toMatch(/<AdminPageHeader\b[^>]*?\btitulo=\{[^\n]*NOMES_DO_PAINEL\[/);
       expect(fonte, "titulo com texto solto no AdminPageHeader").not.toMatch(
-        /<AdminPageHeader[\s\S]{0,400}?titulo="/,
+        /<AdminPageHeader\b[^>]*?\btitulo="/,
       );
     });
   }

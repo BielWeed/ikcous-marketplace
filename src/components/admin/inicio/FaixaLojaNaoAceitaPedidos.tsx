@@ -69,7 +69,10 @@ export function FaixaLojaNaoAceitaPedidos() {
     : null;
   if (texto === null) return null;
   return (
-    <div role="status" className={`${CARTAO_INICIO} flex items-start gap-3`}>
+    <div
+      role="status"
+      className={`inicio-aviso ${CARTAO_INICIO} flex items-start gap-3`}
+    >
       <AlertCircle
         className="mt-0.5 size-5 shrink-0 text-amber-400"
         aria-hidden="true"

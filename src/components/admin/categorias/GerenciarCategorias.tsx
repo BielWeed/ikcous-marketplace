@@ -1,3 +1,5 @@
+import "./gerenciar-categorias-desktop.css";
+
 import { FolhaDoPainel } from "@/components/admin/primitivos/FolhaDoPainel";
 import { useCategories } from "@/hooks/useCategories";
 import { useIconesPeloNome } from "@/hooks/useIconesPeloNome";
@@ -281,7 +283,7 @@ function ConteudoDaGestao() {
   );
 
   return (
-    <div className="space-y-4">
+    <div data-gestao-categorias="" className="space-y-4">
       <p className="text-sm text-zinc-400">
         Renomeie, esconda da vitrine ou apague categorias. Ao renomear, os
         produtos, os banners e a regra de devolução dessa categoria acompanham o
@@ -324,7 +326,7 @@ function ConteudoDaGestao() {
         </p>
       ) : null}
 
-      <ul className="space-y-3">
+      <ul data-categorias-grade="" className="space-y-3 lg:space-y-0">
         {(usos ?? []).map((c) => {
           const categoria = categoriasPorId.get(c.id);
           const sugerido = pelosNomes.get(c.nome);
@@ -446,7 +448,10 @@ const LinhaDeCategoria = memo(function LinhaDeCategoria({
   const nomeReservado = esteEdita ? erroDoNomeReservado(valor) : null;
 
   return (
-    <li className="space-y-3 rounded-2xl border border-admin-border bg-zinc-950/60 p-4">
+    <li
+      data-categoria-em-contexto={esteEdita || esteApaga ? "" : undefined}
+      className="space-y-3 rounded-2xl border border-admin-border bg-zinc-950/60 p-4"
+    >
       <div className="flex flex-wrap items-center gap-2">
         <IconeDaCategoria
           icone={

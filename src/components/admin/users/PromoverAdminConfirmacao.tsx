@@ -122,7 +122,7 @@ export function PromoverAdminConfirmacao({
       }}
     >
       <AlertDialogContent
-        className="z-[70] max-h-[calc(100dvh-2rem)] max-w-[calc(100%-2rem)] gap-3 overflow-y-auto rounded-3xl border border-admin-border bg-admin-raised p-4 sm:max-w-md sm:gap-4 sm:p-6"
+        className="clientes-confirmar-cargo z-[70] max-h-[calc(100dvh-2rem)] max-w-[calc(100%-2rem)] gap-3 overflow-y-auto rounded-3xl border border-admin-border bg-admin-raised p-4 sm:max-w-md sm:gap-4 sm:p-6"
         onCloseAutoFocus={(e) => {
           e.preventDefault();
           retornoDoFoco.current?.focus();

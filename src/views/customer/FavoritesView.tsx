@@ -95,6 +95,7 @@ function AvisoDeFavoritosRetidos({
   return (
     <div
       role="status"
+      data-favoritos-aviso=""
       className="mx-4 mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:bg-amber-950/40 dark:text-amber-100 lg:mx-0"
     >
       <span>
@@ -142,6 +143,7 @@ function AvisoDeFavoritosIndisponiveis({
   return (
     <div
       role="status"
+      data-favoritos-aviso=""
       className="mx-4 mb-3 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:bg-amber-950/40 dark:text-amber-100 lg:mx-0"
     >
       {quantidade === 1
@@ -531,8 +533,11 @@ export const FavoritesView = React.memo(function FavoritesView({
 
   if (loading || (semCatalogo && (loadingProducts || tentandoCatalogo))) {
     return (
-      <div className="pb-customer min-h-full overflow-x-hidden bg-background">
-        <header className="px-4 pb-4 pt-5 lg:px-0">
+      <div
+        data-favoritos-view="carregando"
+        className="pb-customer min-h-full overflow-x-hidden bg-background"
+      >
+        <header data-favoritos-cabecalho="" className="px-4 pb-4 pt-5 lg:px-0">
           <h1 className="text-3xl font-bold tracking-tight">Favoritos</h1>
         </header>
         <div
@@ -543,12 +548,17 @@ export const FavoritesView = React.memo(function FavoritesView({
           {Array.from({ length: 4 }).map((_, idx) => (
             <div
               key={idx}
+              data-favoritos-cartao-esqueleto=""
               className="flex min-h-[112px] items-center gap-3 border-b border-border py-2"
             >
               <div className="size-[88px] shrink-0 animate-pulse rounded-xl bg-muted motion-reduce:animate-none" />
               <div className="flex-1 space-y-2">
                 <div className="h-4 w-3/4 animate-pulse rounded bg-muted motion-reduce:animate-none" />
                 <div className="h-4 w-1/3 animate-pulse rounded bg-muted motion-reduce:animate-none" />
+              </div>
+              <div hidden aria-hidden="true" data-favoritos-acoes-esqueleto="">
+                <span />
+                <span />
               </div>
             </div>
           ))}
@@ -559,7 +569,10 @@ export const FavoritesView = React.memo(function FavoritesView({
 
   if (favoritosErro && favorites.length === 0) {
     return (
-      <div className="pb-customer flex min-h-full flex-col items-center justify-center px-4 py-16 text-center">
+      <div
+        data-favoritos-view="erro"
+        className="pb-customer flex min-h-full flex-col items-center justify-center px-4 py-16 text-center"
+      >
         <div className="mb-5 flex size-20 items-center justify-center rounded-full bg-amber-50 dark:bg-amber-950/40">
           <Heart aria-hidden="true" className="size-9 text-amber-600" />
         </div>
@@ -584,6 +597,7 @@ export const FavoritesView = React.memo(function FavoritesView({
     return (
       <div
         role="alert"
+        data-favoritos-view="erro"
         className="pb-customer flex min-h-full flex-col items-center justify-center px-4 py-16 text-center"
       >
         <div className="mb-5 flex size-20 items-center justify-center rounded-full bg-amber-50 dark:bg-amber-950/40">
@@ -631,9 +645,12 @@ export const FavoritesView = React.memo(function FavoritesView({
       products?.filter((p) => p.isActive).slice(0, 4) || [];
 
     return (
-      <div className="pb-customer min-h-full min-w-0 overflow-x-hidden bg-background text-foreground">
+      <div
+        data-favoritos-view="vazio"
+        className="pb-customer min-h-full min-w-0 overflow-x-hidden bg-background text-foreground"
+      >
         {anuncioDosFavoritos}
-        <header className="px-4 pb-4 pt-5 lg:px-0">
+        <header data-favoritos-cabecalho="" className="px-4 pb-4 pt-5 lg:px-0">
           <h1
             ref={tituloFavoritosRef}
             tabIndex={-1}
@@ -657,7 +674,10 @@ export const FavoritesView = React.memo(function FavoritesView({
           onTentarAgora={() => retentarPendentes({ avisarFalha: true })}
         />
 
-        <div className="flex flex-col items-center px-6 pb-6 pt-10 text-center lg:items-center lg:px-0 lg:py-12 lg:text-center [html[data-theme-mode=glass]_&]:bg-card">
+        <div
+          data-favoritos-painel="vazio"
+          className="flex flex-col items-center px-6 pb-6 pt-10 text-center lg:items-center lg:px-0 lg:py-12 lg:text-center [html[data-theme-mode=glass]_&]:bg-card"
+        >
           <div className="mb-6 grid size-28 place-items-center rounded-full bg-muted">
             <Heart
               aria-hidden="true"
@@ -687,7 +707,10 @@ export const FavoritesView = React.memo(function FavoritesView({
 
         {/* Quick Suggestions Block */}
         {suggestedProducts.length > 0 && (
-          <div className="mx-4 mt-4 border-t border-border pt-6 lg:mx-0">
+          <div
+            data-favoritos-sugestoes=""
+            className="mx-4 mt-4 border-t border-border pt-6 lg:mx-0"
+          >
             <div className="mb-4">
               {/* UI-191 (G7): são só os 4 primeiros produtos ativos -- "Mais
                   Amados" afirmava um ranking que a loja não mede. */}
@@ -698,6 +721,7 @@ export const FavoritesView = React.memo(function FavoritesView({
             </div>
 
             <div
+              data-favoritos-grade-sugestoes=""
               className={cn(
                 "grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3",
                 GRADE_DE_PRODUTOS_NO_COMPUTADOR,
@@ -732,9 +756,15 @@ export const FavoritesView = React.memo(function FavoritesView({
   }
 
   return (
-    <div className="pb-customer min-h-full min-w-0 overflow-x-hidden bg-background text-foreground">
+    <div
+      data-favoritos-view="lista"
+      className="pb-customer min-h-full min-w-0 overflow-x-hidden bg-background text-foreground"
+    >
       {anuncioDosFavoritos}
-      <header className="flex flex-wrap items-center justify-between gap-3 px-4 pb-3 pt-5 lg:px-0">
+      <header
+        data-favoritos-cabecalho=""
+        className="flex flex-wrap items-center justify-between gap-3 px-4 pb-3 pt-5 lg:px-0"
+      >
         <div className="min-w-0">
           <h1
             ref={tituloFavoritosRef}
@@ -812,6 +842,7 @@ export const FavoritesView = React.memo(function FavoritesView({
       {favoritosErro && (
         <div
           role="status"
+          data-favoritos-aviso=""
           className="mx-4 mb-2 flex items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 text-[13px] leading-5 text-amber-800 dark:text-amber-300 lg:mx-0"
         >
           <p className="py-2">
@@ -848,7 +879,13 @@ export const FavoritesView = React.memo(function FavoritesView({
       )}
 
       {total === 0 && (
-        <div className="px-4 py-10 text-center text-sm">
+        <div
+          data-favoritos-painel="filtro"
+          className="px-4 py-10 text-center text-sm"
+        >
+          <div hidden aria-hidden="true">
+            <Heart />
+          </div>
           <p className="text-muted-foreground">
             Nenhum favorito com esses filtros.
           </p>
@@ -884,7 +921,10 @@ export const FavoritesView = React.memo(function FavoritesView({
               aria-labelledby={idTitulo}
               className="scroll-mt-4 pt-5"
             >
-              <div className="flex items-baseline justify-between gap-3">
+              <div
+                data-favoritos-secao-titulo=""
+                className="flex items-baseline justify-between gap-3"
+              >
                 <h2
                   id={idTitulo}
                   ref={indice === 0 ? tituloDaListaRef : undefined}
@@ -921,7 +961,10 @@ export const FavoritesView = React.memo(function FavoritesView({
                 ))}
               </ul>
               {temMais && (
-                <div className="mt-3 flex justify-center">
+                <div
+                  data-favoritos-expandir=""
+                  className="mt-3 flex justify-center"
+                >
                   <button
                     type="button"
                     className="favorites-chip"
@@ -945,7 +988,10 @@ export const FavoritesView = React.memo(function FavoritesView({
         })}
       </div>
 
-      <div className="flex justify-center px-4 pb-4 pt-6">
+      <div
+        data-favoritos-rodape=""
+        className="flex justify-center px-4 pb-4 pt-6"
+      >
         <button
           onClick={() => {
             haptic.medium();

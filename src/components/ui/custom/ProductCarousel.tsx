@@ -155,7 +155,10 @@ export const ProductCarousel = React.memo(function ProductCarousel({
   if (products.length === 0) return null;
 
   return (
-    <div className={cn("px-5 sm:px-6 py-4 overflow-hidden", className)}>
+    <div
+      data-vitrine-produtos=""
+      className={cn("px-5 sm:px-6 py-4 overflow-hidden", className)}
+    >
       <div className="mb-6 flex flex-col">
         {subtitle && (
           <div className="mb-1.5 flex items-center gap-2">
@@ -177,11 +180,12 @@ export const ProductCarousel = React.memo(function ProductCarousel({
         ) : null}
       </div>
 
-      <div className="relative -mx-6">
+      <div data-vitrine-trilho="" className="relative -mx-6">
         {/* Fotos 4:5 de 260px + 8px de respiro: centro em ~170px. */}
         {showLeftVignette && (
           <button
             type="button"
+            data-vitrine-seta="anterior"
             aria-label="Ver produtos anteriores"
             onClick={() => rolarPagina(-1)}
             className="absolute left-2 top-[170px] z-20 hidden size-11 -translate-y-1/2 items-center justify-center rounded-full border border-zinc-200 bg-white text-zinc-900 shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900 focus-visible:ring-offset-2 lg:flex lg:hover:border-zinc-300 lg:hover:bg-zinc-100"
@@ -192,6 +196,7 @@ export const ProductCarousel = React.memo(function ProductCarousel({
         {showRightVignette && (
           <button
             type="button"
+            data-vitrine-seta="proxima"
             aria-label="Ver próximos produtos"
             onClick={() => rolarPagina(1)}
             className="absolute right-2 top-[170px] z-20 hidden size-11 -translate-y-1/2 items-center justify-center rounded-full border border-zinc-200 bg-white text-zinc-900 shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900 focus-visible:ring-offset-2 lg:flex lg:hover:border-zinc-300 lg:hover:bg-zinc-100"
@@ -201,12 +206,14 @@ export const ProductCarousel = React.memo(function ProductCarousel({
         )}
         {/* Dynamic Vignettes - Improved White Gradient */}
         <div
+          data-vitrine-vinheta=""
           className={cn(
             "absolute left-0 top-0 bottom-4 w-8 bg-gradient-to-r from-white/90 via-white/40 to-transparent z-10 pointer-events-none transition-opacity duration-300",
             showLeftVignette ? "opacity-100" : "opacity-0",
           )}
         />
         <div
+          data-vitrine-vinheta=""
           className={cn(
             "absolute right-0 top-0 bottom-4 w-8 bg-gradient-to-l from-white/90 via-white/40 to-transparent z-10 pointer-events-none transition-opacity duration-300",
             showRightVignette ? "opacity-100" : "opacity-0",

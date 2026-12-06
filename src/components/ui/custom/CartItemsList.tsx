@@ -219,6 +219,7 @@ const CartItemCard = memo(function CartItemCard({
       className="relative overflow-hidden rounded-[18px]"
     >
       <div
+        data-carrinho-peca="linha"
         className={cn(
           "relative z-10 flex gap-3 rounded-[18px] border border-border bg-background p-3 transition-opacity",
           estaRemovendo && "opacity-50",
@@ -250,8 +251,14 @@ const CartItemCard = memo(function CartItemCard({
           />
         </div>
 
-        <div className="flex min-w-0 flex-1 flex-col">
-          <div className="flex items-start justify-between gap-2">
+        <div
+          data-carrinho-peca="dados-item"
+          className="flex min-w-0 flex-1 flex-col"
+        >
+          <div
+            data-carrinho-peca="nome-e-remover"
+            className="flex items-start justify-between gap-2"
+          >
             <h2 className="line-clamp-2 min-w-0 flex-1 break-words text-[15px] font-semibold leading-snug text-foreground">
               {item.product.name}
             </h2>
@@ -270,7 +277,10 @@ const CartItemCard = memo(function CartItemCard({
             </button>
           </div>
 
-          <p className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[13px] text-muted-foreground">
+          <p
+            data-carrinho-peca="variacao"
+            className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[13px] text-muted-foreground"
+          >
             <span className="min-w-0 break-words">
               {item.product.category}
               {variantText && (
@@ -303,7 +313,10 @@ const CartItemCard = memo(function CartItemCard({
             )}
           </p>
 
-          <div className="mt-auto flex flex-wrap items-end justify-between gap-2 pt-2">
+          <div
+            data-carrinho-peca="preco-e-quantidade"
+            className="mt-auto flex flex-wrap items-end justify-between gap-2 pt-2"
+          >
             <div className="flex flex-col justify-end">
               {hasDiscount && (
                 <div className="mb-0.5 flex items-center gap-1.5 text-xs leading-none">
@@ -377,7 +390,10 @@ export const CartItemsList = memo(function CartItemsList({
 
   return (
     <div>
-      <p className="mb-3 font-mono text-[11px] uppercase tracking-[0.12em] text-muted-foreground">
+      <p
+        data-carrinho-peca="contagem"
+        className="mb-3 font-mono text-[11px] uppercase tracking-[0.12em] text-muted-foreground"
+      >
         {cartCount} {cartCount === 1 ? "Item Adicionado" : "Itens Adicionados"}
       </p>
 

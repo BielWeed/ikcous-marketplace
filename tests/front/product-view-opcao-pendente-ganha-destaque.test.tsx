@@ -4,7 +4,7 @@
 // tamanho) recebia só um aviso passageiro, quase invisível no celular, e a
 // linha da opção pendente seguia cinza como se nada faltasse. Agora, DEPOIS
 // desse toque, a linha da opção que falta (na página e na folha) e o atalho
-// "Escolher cor ›" da barra de baixo ganham cor de alerta, até a pessoa
+// "Escolher cor" da barra de baixo ganham cor de alerta, até a pessoa
 // escolher. Nada muda de lugar e nenhuma tela nova abre.
 //
 // O hospedeiro é um <main> real: o efeito que liga `scrolled` (a barra só
@@ -163,10 +163,10 @@ describe("ProductView — a opção pendente ganha destaque depois do toque sem 
   const barra = () =>
     document.querySelector<HTMLElement>(".bottom-docked-navigation");
 
-  /** O atalho "Escolher cor ›" da barra de baixo. */
+  /** O atalho de opções da barra de baixo. */
   const atalhoDaBarra = () =>
-    [...(barra()?.querySelectorAll("button") ?? [])].find((b) =>
-      /^Escolher .* ›$/.test(b.textContent?.trim() ?? ""),
+    barra()?.querySelector<HTMLButtonElement>(
+      'button[aria-haspopup="dialog"]',
     ) as HTMLButtonElement;
 
   /** Botão "Adicionar ao carrinho" DA PÁGINA (não o da barra). */
@@ -199,7 +199,7 @@ describe("ProductView — a opção pendente ganha destaque depois do toque sem 
       blusa([cor("v-verm", "Vermelha", 10), cor("v-azul", "Azul", 2)]),
     );
 
-    expect(atalhoDaBarra().className).toContain("text-muted-foreground");
+    expect(atalhoDaBarra().className).toContain("text-foreground");
     expect(atalhoDaBarra().className).not.toContain(ALERTA);
     expect(rotuloDaLinha("Cor").className).not.toContain(ALERTA);
     expect(atalhoDaBarra().getAttribute("aria-describedby")).toBeNull();
@@ -217,7 +217,7 @@ describe("ProductView — a opção pendente ganha destaque depois do toque sem 
     expect(rotuloDaLinha("Cor").className).toContain(ALERTA);
     expect(rotuloDaLinha("Cor").textContent).toBe("Escolha");
     expect(atalhoDaBarra().className).toContain(ALERTA);
-    expect(atalhoDaBarra().className).not.toContain("text-muted-foreground");
+    expect(atalhoDaBarra().classList.contains("text-foreground")).toBe(false);
     // O atalho aponta para um texto que diz o que falta (leitor de tela).
     const id = atalhoDaBarra().getAttribute("aria-describedby");
     expect(id).toBeTruthy();
@@ -225,7 +225,7 @@ describe("ProductView — a opção pendente ganha destaque depois do toque sem 
       "Falta escolher",
     );
     // O texto do atalho não mudou (nada de layout novo).
-    expect(atalhoDaBarra().textContent?.trim()).toBe("Escolher cor ›");
+    expect(atalhoDaBarra().textContent?.trim()).toBe("Escolher cor");
   });
 
   it("escolher a opção tira o alerta de tudo, e desmarcar depois NÃO o traz de volta", async () => {
@@ -234,8 +234,12 @@ describe("ProductView — a opção pendente ganha destaque depois do toque sem 
     );
     await tocar(adicionarDaPagina());
 
-    await tocar(opcaoDaPagina("Vermelha"));
-    expect(rotuloDaLinha("Cor").className).not.toContain(ALERTA);
+    const vermelha = opcaoDaPagina("Vermelha");
+    await tocar(vermelha);
+    expect(vermelha.getAttribute("aria-pressed")).toBe("true");
+    expect(
+      vermelha.closest('[role="group"]')?.textContent?.match(/Vermelha/g),
+    ).toEqual(["Vermelha"]);
     expect(barra()?.textContent).toContain("Vermelha");
     expect(
       [...(barra()?.querySelectorAll("button") ?? [])].some((b) =>

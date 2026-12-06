@@ -351,7 +351,7 @@ export function LojaProntaEEstoqueBaixo({
           <div
             role="group"
             aria-label="Recomendado para vender"
-            className="border-t border-admin-border"
+            className="inicio-recomendados border-t border-admin-border"
           >
             <p className="pt-3 text-sm font-semibold text-zinc-300">
               Recomendado para vender

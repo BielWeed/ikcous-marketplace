@@ -9,6 +9,7 @@ import React, {
 import { CabecalhoCliente } from "@/components/desktop/CabecalhoCliente";
 import { PaginaDoComputador } from "@/components/desktop/PaginaDoComputador";
 import { CONTAINER_DO_COMPUTADOR } from "@/components/desktop/medidas";
+import "@/views/customer/produto-desktop.css";
 import { AdminAreaGate } from "@/components/layouts/AdminAreaGate";
 import { TelaDeVerificacaoFalhou } from "@/components/layouts/TelaDeVerificacaoFalhou";
 import { MaintenanceView } from "@/components/pwa/MaintenanceView";
@@ -3347,6 +3348,7 @@ const AppContent = () => {
             return (
               <div
                 role="alert"
+                data-produto-desktop="erro"
                 className="flex min-h-[60vh] flex-col items-center justify-center gap-4 px-6 text-center"
               >
                 <h2 className="text-xl font-bold tracking-tight text-zinc-900">
@@ -3360,6 +3362,7 @@ const AppContent = () => {
                 <button
                   type="button"
                   onClick={tentarProdutoDeNovo}
+                  data-produto-peca="tentar"
                   className="inline-flex min-h-11 items-center rounded-lg px-4 text-sm font-semibold text-zinc-900 underline underline-offset-2 hover:bg-zinc-100"
                 >
                   Tentar de novo
@@ -3381,6 +3384,7 @@ const AppContent = () => {
             <div
               aria-busy="true"
               aria-live="polite"
+              data-produto-desktop="carregando"
               className={cn(
                 "flex min-h-[60vh] flex-col gap-4 px-4 pt-4",
                 // No computador o esqueleto espelha a página carregada
@@ -3393,9 +3397,18 @@ const AppContent = () => {
               )}
             >
               <span className="sr-only">Carregando produto…</span>
-              <div className="aspect-square w-full animate-pulse rounded-2xl bg-zinc-100 lg:col-start-1 lg:row-span-3 lg:row-start-1 lg:max-h-[calc(100dvh-var(--header-height)-220px)] lg:self-start lg:rounded-3xl" />
-              <div className="h-6 w-2/3 animate-pulse rounded bg-zinc-100 lg:col-start-2 lg:row-start-1" />
-              <div className="h-4 w-1/3 animate-pulse rounded bg-zinc-100 lg:col-start-2 lg:row-start-2" />
+              <div
+                data-produto-peca="reserva-foto"
+                className="aspect-square w-full animate-pulse rounded-2xl bg-zinc-100 lg:col-start-1 lg:row-span-3 lg:row-start-1 lg:max-h-[calc(100dvh-var(--header-height)-220px)] lg:self-start lg:rounded-3xl"
+              />
+              <div
+                data-produto-peca="reserva-titulo"
+                className="h-6 w-2/3 animate-pulse rounded bg-zinc-100 lg:col-start-2 lg:row-start-1"
+              />
+              <div
+                data-produto-peca="reserva-preco"
+                className="h-4 w-1/3 animate-pulse rounded bg-zinc-100 lg:col-start-2 lg:row-start-2"
+              />
             </div>
           );
         }

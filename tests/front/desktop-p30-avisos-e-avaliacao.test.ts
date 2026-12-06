@@ -100,9 +100,7 @@ describe("P30 — avisos e avaliação no computador", () => {
     expect(sheet).toContain("fixed inset-0 z-[130] bg-black/50");
     // Descarte já usa 130 e é portalado depois da folha: não fica atrás dela.
     expect(
-      fonte.indexOf(
-        '<AlertDialogContent overlayClassName="z-[130]" className="z-[130]">',
-      ),
+      fonte.indexOf('data-pedido-detalhe-dialogo="confirmacao"'),
     ).toBeGreaterThan(fonte.indexOf("ref={avaliacaoFolhaRef}"));
   });
 

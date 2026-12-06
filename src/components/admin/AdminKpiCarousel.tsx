@@ -3,7 +3,15 @@ import useEmblaCarousel from "embla-carousel-react";
 import { ChevronLeft, ChevronRight, Maximize2, Minimize2 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type React from "react";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 
 export interface KpiCardConfig {
   id?: string;
@@ -41,6 +49,18 @@ interface AdminKpiCarouselProps {
  * dois nunca divergirem.
  */
 const ALTURA_MINIMA_DO_CARTAO = "min-h-[100px] sm:min-h-24";
+
+const TELA_LARGA_DO_RELATORIO = "(min-width: 1280px)";
+const semTelaLarga = () => false;
+const semAssinatura = () => () => {};
+const telaLargaDoRelatorio = () =>
+  globalThis.matchMedia?.(TELA_LARGA_DO_RELATORIO).matches ?? false;
+
+function acompanharTelaLargaDoRelatorio(avisar: () => void) {
+  const consulta = globalThis.matchMedia?.(TELA_LARGA_DO_RELATORIO);
+  consulta?.addEventListener?.("change", avisar);
+  return () => consulta?.removeEventListener?.("change", avisar);
+}
 
 /**
  * Fundo do cartão FORA do `cn()`: o `tailwind-merge` deste projeto trata
@@ -160,6 +180,11 @@ export const AdminKpiCarousel = memo(function AdminKpiCarousel({
   relatorio = false,
   renderCard,
 }: AdminKpiCarouselProps) {
+  const gradeDesktop = useSyncExternalStore(
+    relatorio ? acompanharTelaLargaDoRelatorio : semAssinatura,
+    relatorio ? telaLargaDoRelatorio : semTelaLarga,
+    semTelaLarga,
+  );
   const [isExpanded, setIsExpanded] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const [isHovered, setIsHovered] = useState(false);
@@ -300,7 +325,9 @@ export const AdminKpiCarousel = memo(function AdminKpiCarousel({
     return (
       <section
         aria-label={title}
-        aria-roledescription="carrossel"
+        aria-roledescription={gradeDesktop ? undefined : "carrossel"}
+        data-relatorios-indicadores=""
+        data-relatorios-grade={gradeDesktop || undefined}
         className="min-w-0"
       >
         <h2 className="text-admin-text-soft flex h-6 items-center gap-2 text-[11px] font-extrabold uppercase tracking-[0.12em]">
@@ -310,57 +337,65 @@ export const AdminKpiCarousel = memo(function AdminKpiCarousel({
           />
           {title}
         </h2>
-        <div className="flex h-11 items-center justify-end gap-2">
-          {!isExpanded && (
-            <div className="flex">
-              {Array.from({ length: paginas }, (_, i) => (
-                <button
-                  key={i}
-                  type="button"
-                  aria-label={`Página ${i + 1} de ${paginas}`}
-                  aria-current={i === activeIndex ? "true" : undefined}
-                  className="flex size-11 items-center justify-center"
-                  onClick={() =>
-                    emblaApi?.scrollTo(
-                      i,
-                      window.matchMedia?.("(prefers-reduced-motion: reduce)")
-                        .matches ?? false,
-                    )
-                  }
-                >
-                  <span
-                    className={cn(
-                      "h-1.5 rounded-full",
-                      i === activeIndex
-                        ? "w-[18px] bg-admin-gold"
-                        : "w-1.5 bg-admin-text-faint",
-                    )}
-                  />
-                </button>
-              ))}
-            </div>
-          )}
-          <button
-            type="button"
-            aria-expanded={isExpanded}
-            onClick={() => setIsExpanded(!isExpanded)}
-            className="text-admin-text flex min-h-11 items-center gap-1 rounded-full border border-solid border-admin-border bg-admin-raised px-3 text-xs font-bold"
-          >
-            {isExpanded ? (
-              <Minimize2 className="size-3.5" aria-hidden="true" />
-            ) : (
-              <Maximize2 className="size-3.5" aria-hidden="true" />
+        {!gradeDesktop && (
+          <div className="flex h-11 items-center justify-end gap-2">
+            {!isExpanded && (
+              <div className="flex">
+                {Array.from({ length: paginas }, (_, i) => (
+                  <button
+                    key={i}
+                    type="button"
+                    aria-label={`Página ${i + 1} de ${paginas}`}
+                    aria-current={i === activeIndex ? "true" : undefined}
+                    className="flex size-11 items-center justify-center"
+                    onClick={() =>
+                      emblaApi?.scrollTo(
+                        i,
+                        window.matchMedia?.("(prefers-reduced-motion: reduce)")
+                          .matches ?? false,
+                      )
+                    }
+                  >
+                    <span
+                      className={cn(
+                        "h-1.5 rounded-full",
+                        i === activeIndex
+                          ? "w-[18px] bg-admin-gold"
+                          : "w-1.5 bg-admin-text-faint",
+                      )}
+                    />
+                  </button>
+                ))}
+              </div>
             )}
-            {isExpanded ? "Recolher" : "Expandir"}
-          </button>
-        </div>
+            <button
+              type="button"
+              aria-expanded={isExpanded}
+              onClick={() => setIsExpanded(!isExpanded)}
+              className="text-admin-text flex min-h-11 items-center gap-1 rounded-full border border-solid border-admin-border bg-admin-raised px-3 text-xs font-bold"
+            >
+              {isExpanded ? (
+                <Minimize2 className="size-3.5" aria-hidden="true" />
+              ) : (
+                <Maximize2 className="size-3.5" aria-hidden="true" />
+              )}
+              {isExpanded ? "Recolher" : "Expandir"}
+            </button>
+          </div>
+        )}
         <div
-          className="mt-2 overflow-hidden"
-          ref={isExpanded ? undefined : emblaRef}
+          className={gradeDesktop ? "mt-2.5" : "mt-2 overflow-hidden"}
+          ref={isExpanded || gradeDesktop ? undefined : emblaRef}
         >
           <div
-            className={isExpanded ? "grid grid-cols-2 gap-2" : "-ml-2 flex"}
-            style={{ touchAction: "pan-y" }}
+            className={
+              gradeDesktop
+                ? "grid grid-cols-3 gap-3"
+                : isExpanded
+                  ? "grid grid-cols-2 gap-2"
+                  : "-ml-2 flex"
+            }
+            style={gradeDesktop ? undefined : { touchAction: "pan-y" }}
           >
             {cards.map((card, i) => (
               <div
@@ -368,7 +403,9 @@ export const AdminKpiCarousel = memo(function AdminKpiCarousel({
                 role="group"
                 aria-label={`Cartão ${i + 1} de ${cards.length}`}
                 className={
-                  isExpanded ? "min-w-0" : "min-w-0 flex-[0_0_50%] pl-2"
+                  isExpanded || gradeDesktop
+                    ? "min-w-0"
+                    : "min-w-0 flex-[0_0_50%] pl-2"
                 }
               >
                 {renderCard ? renderCard(card) : <KpiCard stat={card} />}

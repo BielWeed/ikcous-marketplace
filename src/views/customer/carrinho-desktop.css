@@ -1,0 +1,319 @@
+@media (width >= 1024px) {
+  [data-carrinho-desktop] {
+    --cart-papel: hsl(var(--card));
+    --cart-borda: hsl(var(--border));
+    --cart-fundo: color-mix(
+      in srgb,
+      hsl(var(--background)),
+      hsl(var(--muted)) 45%
+    );
+    --cart-canto: 18px;
+  }
+
+  [data-carrinho-desktop="tela"] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+    align-content: start;
+    inline-size: min(100%, 1440px);
+    margin-inline: auto;
+    padding: 1.125rem clamp(1rem, 2.25vw, 2rem) 0;
+    background: var(--cart-fundo);
+  }
+
+  [data-carrinho-desktop="tela"] > [data-pedidos-titulo] {
+    position: static;
+    align-self: center;
+    inline-size: auto;
+    block-size: auto;
+    margin: 0;
+    padding: 0;
+    overflow: visible;
+    font-size: clamp(1.875rem, 2.5vw, 2.25rem);
+    font-weight: 700;
+    line-height: 1.12;
+    letter-spacing: -0.035em;
+    white-space: normal;
+    clip: auto;
+  }
+
+  [data-carrinho-desktop="tela"] [data-carrinho-peca="corpo"] {
+    min-inline-size: 0;
+  }
+
+  [data-carrinho-desktop="tela"] [data-carrinho-peca="grade"] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(17rem, 28%, 22rem);
+    align-items: start;
+    padding: 1rem 0 2rem;
+    gap: 1.25rem;
+  }
+
+  [data-carrinho-desktop="tela"] [data-carrinho-peca="itens"] {
+    display: flex;
+    flex-direction: column;
+    gap: 0.875rem;
+  }
+
+  [data-carrinho-desktop="tela"] [data-carrinho-peca="itens"] > * {
+    margin-block: 0;
+  }
+
+  [data-carrinho-desktop="tela"] [data-carrinho-peca="contagem"] {
+    margin-block-end: 0.625rem;
+    font-family: inherit;
+    font-size: 0.875rem;
+    letter-spacing: normal;
+    text-transform: none;
+  }
+
+  [data-carrinho-desktop="tela"] [data-carrinho-peca="linha"] {
+    display: grid;
+    grid-template:
+      "foto nome preco qtd remover" auto
+      "foto variacao preco qtd remover" auto
+      / auto minmax(0, 1fr) max-content auto 44px;
+    align-items: center;
+    padding: 0.75rem;
+    gap: 0.125rem clamp(0.625rem, 1.25vw, 1rem);
+    border-radius: 14px;
+    background: var(--cart-papel);
+  }
+
+  [data-carrinho-desktop="tela"] [data-carrinho-peca="linha"] > :first-child {
+    grid-area: foto;
+    inline-size: 4.25rem;
+    block-size: 4.25rem;
+  }
+
+  /* Só apresentação: os mesmos botões, preços e metadados continuam no DOM. */
+  [data-carrinho-desktop="tela"]
+    :is(
+      [data-carrinho-peca="dados-item"],
+      [data-carrinho-peca="nome-e-remover"],
+      [data-carrinho-peca="preco-e-quantidade"]
+    ) {
+    display: contents;
+  }
+
+  [data-carrinho-desktop="tela"] [data-carrinho-peca="nome-e-remover"] > h2 {
+    display: block;
+    grid-area: nome;
+    align-self: end;
+    overflow: visible;
+    font-size: 1rem;
+    overflow-wrap: anywhere;
+  }
+
+  [data-carrinho-desktop="tela"] [data-carrinho-peca="variacao"] {
+    grid-area: variacao;
+    align-self: start;
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+
+  [data-carrinho-desktop="tela"]
+    [data-carrinho-peca="preco-e-quantidade"]
+    > :first-child {
+    grid-area: preco;
+    align-items: flex-end;
+    text-align: end;
+    font-variant-numeric: tabular-nums;
+  }
+
+  [data-carrinho-desktop="tela"]
+    [data-carrinho-peca="preco-e-quantidade"]
+    > [role="group"] {
+    grid-area: qtd;
+    min-block-size: 44px;
+    padding: 0;
+    border: 1px solid var(--cart-borda);
+    border-radius: 10px;
+  }
+
+  [data-carrinho-desktop="tela"]
+    [data-carrinho-peca="preco-e-quantidade"]
+    > [role="group"]
+    > button {
+    border-radius: 9px;
+  }
+
+  [data-carrinho-desktop="tela"]
+    [data-carrinho-peca="linha"]
+    [data-remover-item] {
+    grid-area: remover;
+    inline-size: 44px;
+    block-size: 44px;
+    margin: 0;
+  }
+
+  [data-carrinho-desktop="tela"]
+    [data-carrinho-peca="linha"]
+    [data-remover-item]::before {
+    inset: 0;
+  }
+
+  [data-carrinho-desktop="tela"]
+    [data-carrinho-peca="linha"]
+    :is([data-remover-item], [role="group"] > button):focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: -2px;
+  }
+
+  [data-carrinho-desktop="tela"]
+    :is(
+      [data-carrinho-peca="resumo"],
+      [data-carrinho-peca="convidado"],
+      [data-carrinho-peca="frete"] > section,
+      [data-carrinho-vazio]
+    ) {
+    border: 1px solid var(--cart-borda);
+    border-radius: var(--cart-canto);
+    background: var(--cart-papel);
+  }
+
+  [data-carrinho-desktop="tela"] [data-carrinho-peca="resumo"] {
+    inset-block-start: 1rem;
+    inline-size: 100%;
+    margin-block-start: 1.875rem;
+    padding: 1.25rem;
+  }
+
+  [data-carrinho-desktop="tela"] [data-carrinho-peca="resumo"] h3 {
+    font-size: 1.25rem;
+  }
+
+  [data-carrinho-desktop="tela"] [data-carrinho-peca="contagem-do-resumo"] {
+    display: none; /* a contagem já está junto dos itens */
+  }
+
+  [data-carrinho-desktop="tela"] [data-carrinho-peca="resumo"] [role="status"] {
+    font-size: clamp(1.5rem, 2.2vw, 1.875rem);
+    font-variant-numeric: tabular-nums;
+  }
+
+  [data-carrinho-desktop="tela"] [data-carrinho-peca="resumo"] > button {
+    border-radius: 11px;
+  }
+
+  [data-carrinho-desktop="tela"]
+    [data-carrinho-peca="frete"]
+    > section
+    > div:first-child
+    > div:first-child
+    span {
+    font-size: 0.8125rem;
+    color: hsl(var(--muted-foreground));
+    letter-spacing: normal;
+    text-transform: none;
+  }
+
+  [data-carrinho-desktop="tela"]
+    [data-carrinho-peca="frete"]
+    > section
+    > div:first-child
+    > div:first-child
+    span:first-child {
+    font-size: 1rem;
+    font-weight: 700;
+    color: hsl(var(--foreground));
+  }
+
+  [data-carrinho-desktop="tela"]
+    [data-carrinho-peca="frete"]
+    > section
+    button[aria-pressed] {
+    border-radius: 11px;
+  }
+
+  [data-carrinho-desktop="tela"]
+    [data-carrinho-peca="frete"]
+    > section
+    button[aria-expanded] {
+    min-block-size: 44px;
+  }
+
+  [data-carrinho-desktop="tela"] [data-carrinho-peca="frete-incompativel"] {
+    margin-block-start: 0.625rem;
+    border-inline-start: 3px solid hsl(32deg 88% 43%);
+    border-radius: 10px;
+    background: var(--cart-papel);
+  }
+
+  [data-carrinho-desktop="tela"]
+    :is(
+      [data-carrinho-peca="tipos-compra"],
+      [data-carrinho-peca="acoes-compra"]
+    ) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.875rem 1rem;
+  }
+
+  [data-carrinho-desktop="tela"] [data-carrinho-peca="tipos-compra"] > * {
+    margin-block: 0;
+  }
+
+  [data-carrinho-desktop="tela"] [data-carrinho-peca="acoes-compra"] > div {
+    display: none; /* o separador "ou" era necessário só no empilhamento */
+  }
+
+  [data-carrinho-desktop="tela"] [data-carrinho-peca="acoes-compra"] > button {
+    min-block-size: 44px;
+    block-size: auto;
+    padding: 0.5rem 0.75rem;
+    border-radius: 10px;
+  }
+
+  [data-carrinho-desktop="tela"] [data-carrinho-vazio] {
+    flex: none;
+    justify-content: flex-start;
+    min-block-size: 15rem;
+    margin-block: 1rem 2rem;
+  }
+
+  [data-carrinho-desktop="tela"] [data-carrinho-vazio] > div {
+    align-items: flex-start;
+    padding: 1.25rem;
+    text-align: start;
+  }
+
+  [data-carrinho-desktop="tela"] [data-carrinho-vazio] > div > p {
+    max-inline-size: 60ch;
+    margin-inline: 0;
+  }
+
+  [data-carrinho-desktop="tela"] [data-carrinho-vazio] > div > button {
+    min-block-size: 44px;
+    block-size: auto;
+    padding: 0.5rem 0.875rem;
+    border-radius: 10px;
+  }
+
+  [data-carrinho-desktop="dialogo"] {
+    border-color: var(--cart-borda);
+    background: var(--cart-papel);
+  }
+
+  [data-carrinho-desktop="dialogo"][data-carrinho-peca="endereco"] {
+    inline-size: min(100%, 31.25rem);
+    max-inline-size: none;
+  }
+
+  [data-carrinho-desktop="dialogo"] [data-slot="sheet-header"] {
+    border-block-end: 1px solid var(--cart-borda);
+  }
+
+  [data-carrinho-desktop="dialogo"] [data-slot="sheet-title"] {
+    font-size: 1.375rem;
+  }
+
+  [data-carrinho-desktop="dialogo"] [data-testid="seletor-endereco-lista"] {
+    padding-block-start: 0.875rem;
+  }
+
+  [data-carrinho-desktop="dialogo"][data-carrinho-peca="esvaziar"] {
+    max-inline-size: 30rem;
+    border-radius: var(--cart-canto);
+  }
+}

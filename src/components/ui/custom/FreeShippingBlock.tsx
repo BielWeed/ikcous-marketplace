@@ -111,7 +111,10 @@ export function AvisoDeFreteGratis({
     const anel = { cx: -20, cy: 20, r: 18.25, pathLength: 100 };
     const progresso = liberado ? 100 : Math.max(0, progressPercent || 0);
     return (
-      <div className="flex min-h-[66px] w-full items-center gap-2.5 rounded-[18px] border border-zinc-800 bg-zinc-950 px-3 py-2 text-white">
+      <div
+        data-cartao-frete="compacto"
+        className="flex min-h-[66px] w-full items-center gap-2.5 rounded-[18px] border border-zinc-800 bg-zinc-950 px-3 py-2 text-white"
+      >
         <div
           {...(sempre
             ? {}
@@ -153,7 +156,7 @@ export function AvisoDeFreteGratis({
             className={`absolute inset-0 m-auto ${liberado ? "text-emerald-400" : "text-zinc-400"}`}
           />
         </div>
-        <div className="min-w-0 flex-1">
+        <div data-frete-compacto-texto="" className="min-w-0 flex-1">
           <p className="text-[11px] font-semibold uppercase leading-[13px] tracking-[0.06em] text-zinc-400">
             Frete grátis{soLocal ? " na cidade" : ""}
           </p>
@@ -196,7 +199,10 @@ export function AvisoDeFreteGratis({
 
   if (preset === "sempre") {
     return (
-      <div className="group relative flex min-h-[172px] flex-col overflow-hidden rounded-[24px] border border-zinc-800 bg-zinc-950 p-3.5 shadow-md transition-all duration-300 hover:border-zinc-700">
+      <div
+        data-cartao-frete=""
+        className="group relative flex min-h-[172px] flex-col overflow-hidden rounded-[24px] border border-zinc-800 bg-zinc-950 p-3.5 shadow-md transition-all duration-300 hover:border-zinc-700"
+      >
         <div className="absolute -right-6 -top-6 size-24 rounded-full bg-emerald-500/10 blur-2xl transition-all duration-700 group-hover:bg-emerald-500/20" />
         <div className="relative z-10 flex flex-1 flex-col justify-center">
           <div className="flex gap-2.5">
@@ -328,7 +334,10 @@ export function AvisoDeFreteGratis({
   // (estado convidado com CTA ENTRAR) era a promessa falsa que a trava
   // `&& user` sustentava no carrinho.
   return (
-    <div className="group relative flex min-h-[172px] flex-col overflow-hidden rounded-[24px] border border-zinc-800 bg-zinc-950 p-3.5 shadow-md transition-all duration-300 hover:border-zinc-700">
+    <div
+      data-cartao-frete=""
+      className="group relative flex min-h-[172px] flex-col overflow-hidden rounded-[24px] border border-zinc-800 bg-zinc-950 p-3.5 shadow-md transition-all duration-300 hover:border-zinc-700"
+    >
       <div className="absolute -right-6 -top-6 size-24 rounded-full bg-emerald-500/10 blur-2xl transition-all duration-700 group-hover:bg-emerald-500/20" />
       <div className="relative z-10 flex flex-1 flex-col justify-center">
         <div className="flex gap-2.5">

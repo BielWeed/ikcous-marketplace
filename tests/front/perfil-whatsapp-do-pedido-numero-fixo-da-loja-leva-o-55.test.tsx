@@ -108,14 +108,10 @@ async function linkAbertoParaALoja(numeroDaLoja: string): Promise<string> {
     await Promise.resolve();
     await Promise.resolve();
   });
-  const botao = [...hospedeiro.querySelectorAll("button")].find(
-    (b) =>
-      b.textContent?.trim() === "WhatsApp" &&
-      [...(b.parentElement?.querySelectorAll("button") ?? [])].some((i) =>
-        i.textContent?.includes("Ver detalhes"),
-      ),
+  const botao = hospedeiro.querySelector<HTMLButtonElement>(
+    'button[aria-label^="Falar pelo WhatsApp sobre o pedido #"]',
   );
-  expect(botao).toBeDefined();
+  expect(botao).not.toBeNull();
   await act(async () => {
     botao?.click();
   });

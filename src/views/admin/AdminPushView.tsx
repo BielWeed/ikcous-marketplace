@@ -116,6 +116,8 @@ import {
 } from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import "./clientes-desktop.css";
+import "./menu-destino-do-aviso.css";
 
 /** Selo de ícone neutro: a cor fica para o que significa algo. */
 function SeloDeIcone({
@@ -1866,12 +1868,12 @@ export const AdminPushView = memo(function AdminPushView({
     (effectiveReach === 0 && !podeGravarAvisoSemPush);
 
   return (
-    <div className="min-h-screen bg-admin-bg pb-admin lg:pb-12 text-white motion-safe:duration-200 motion-safe:animate-in motion-safe:fade-in">
+    <div className="clientes-aviso min-h-screen bg-admin-bg pb-admin lg:pb-12 text-white motion-safe:duration-200 motion-safe:animate-in motion-safe:fade-in">
       {/* Cabeçalho enxuto: título, selo "No ar" e ajuda. `flex-wrap`
           (pedido do dono, 23/09/2026): em 320-390px o selo cai para a linha de
           baixo em vez de alargar a página. */}
       <div className="sticky top-0 z-20 border-b border-admin-border bg-admin-bg/90 px-4 py-3 backdrop-blur-xl lg:px-0">
-        <div className="mx-auto w-full max-w-4xl lg:max-w-6xl lg:px-8">
+        <div className="clientes-aviso-largura mx-auto w-full max-w-4xl lg:max-w-6xl lg:px-8">
           <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5">
             <AdminPageHeader
               titulo={NOMES_DO_PAINEL["admin-push"]}
@@ -1908,10 +1910,13 @@ export const AdminPushView = memo(function AdminPushView({
       </div>
 
       {/* Fluxo de composição v4; os controles e suas travas são os mesmos. */}
-      <div className="mx-auto w-full min-w-0 max-w-4xl space-y-5 px-5 pb-8 pt-4 lg:max-w-6xl lg:space-y-6 lg:px-8">
+      <div className="clientes-aviso-largura clientes-aviso-conteudo mx-auto w-full min-w-0 max-w-4xl space-y-5 px-5 pb-8 pt-4 lg:max-w-6xl lg:space-y-6 lg:px-8">
         <div className="min-w-0">
-          <div className="min-w-0 space-y-5 xl:grid xl:grid-cols-[minmax(0,1fr)_minmax(0,22rem)] xl:items-start xl:gap-6 xl:space-y-0">
-            <section className="min-w-0 space-y-4" aria-label="Mensagem">
+          <div className="clientes-aviso-composicao min-w-0 space-y-5 lg:space-y-0 xl:grid xl:grid-cols-[minmax(0,1fr)_minmax(0,22rem)] xl:items-start xl:gap-6 xl:space-y-0">
+            <section
+              className="clientes-aviso-secao min-w-0 space-y-4"
+              aria-label="Mensagem"
+            >
               <TituloDeSecao icone={Pencil}>Mensagem</TituloDeSecao>
               {/* Mensagens Prontas — pílulas (direção B). Os mesmos 3 arquétipos
                   de antes: o preenchimento, o registro VOR e o toast não mudam —
@@ -2117,7 +2122,7 @@ export const AdminPushView = memo(function AdminPushView({
                 )}
               </div>
             </section>
-            <div className="min-w-0 xl:sticky xl:top-24 xl:row-span-3">
+            <div className="clientes-aviso-previa min-w-0 xl:sticky xl:top-24 xl:row-span-3">
               <PreviaNoCelular
                 title={notification.title}
                 body={notification.body}
@@ -2126,7 +2131,10 @@ export const AdminPushView = memo(function AdminPushView({
             </div>
 
             {/* Zero medido continua desabilitado; desconhecido permite medir ao selecionar. */}
-            <section className="space-y-4" aria-label="Quem recebe">
+            <section
+              className="clientes-aviso-secao space-y-4"
+              aria-label="Quem recebe"
+            >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <TituloDeSecao icone={Target}>Quem recebe</TituloDeSecao>
                 <span className="text-xs text-zinc-400">
@@ -2293,10 +2301,8 @@ export const AdminPushView = memo(function AdminPushView({
             </section>
 
             {/* O destino fica recolhido (já vem com a página inicial). O
-                cartão e a pílula Mudar acionam o mesmo Select de antes. Os sete
-                destinos e a trava PAINEL-07 permanecem; o caminho manual
-                continua dentro do Avançado, e o bloco abre sozinho quando o
-                destino é uma página digitada à mão. */}
+                cartão e a pílula Mudar acionam o seletor. Os sete destinos
+                e a trava PAINEL-07 permanecem. */}
             <SecaoColapsavel
               titulo="Ao tocar na mensagem"
               icone={MousePointer2}
@@ -2313,8 +2319,7 @@ export const AdminPushView = memo(function AdminPushView({
               <div className="space-y-4">
                 <Select
                   name="destType"
-                  // "custom" (caminho digitado no Avançado) não é item da lista:
-                  // o seletor fica vazio e o placeholder diz onde está o destino.
+                  // O caminho manual fica editável no bloco Avançado.
                   value={destType === "custom" ? "" : destType}
                   onValueChange={handleDestTypeChange}
                   // PAINEL-07: sem o loadingProducts aqui, escolher
@@ -2347,26 +2352,24 @@ export const AdminPushView = memo(function AdminPushView({
                       Mudar
                     </span>
                   </SelectTrigger>
-                  <SelectContent className="rounded-[20px] border border-admin-border bg-admin-card text-white shadow-2xl motion-reduce:animate-none">
-                    <SelectItem className="min-h-12" value="home">
-                      Página Inicial da Loja
-                    </SelectItem>
-                    <SelectItem className="min-h-12" value="search">
+                  <SelectContent
+                    aria-label="Destinos do aviso"
+                    position="popper"
+                    align="start"
+                    collisionPadding={12}
+                    className="menu-destino-do-aviso shadow-2xl motion-reduce:animate-none"
+                  >
+                    <SelectItem value="home">Página Inicial da Loja</SelectItem>
+                    <SelectItem value="search">
                       Página de Busca de Produtos
                     </SelectItem>
-                    <SelectItem className="min-h-12" value="cart">
-                      Carrinho de Compras
-                    </SelectItem>
-                    <SelectItem className="min-h-12" value="favorites">
+                    <SelectItem value="cart">Carrinho de Compras</SelectItem>
+                    <SelectItem value="favorites">
                       Lista de Favoritos
                     </SelectItem>
-                    <SelectItem className="min-h-12" value="orders">
-                      Meus Pedidos
-                    </SelectItem>
-                    <SelectItem className="min-h-12" value="profile">
-                      Perfil do Cliente
-                    </SelectItem>
-                    <SelectItem className="min-h-12" value="product">
+                    <SelectItem value="orders">Meus Pedidos</SelectItem>
+                    <SelectItem value="profile">Perfil do Cliente</SelectItem>
+                    <SelectItem value="product">
                       Abrir um Produto Específico
                     </SelectItem>
                   </SelectContent>
@@ -2432,13 +2435,15 @@ export const AdminPushView = memo(function AdminPushView({
                           }
                         />
                       </SelectTrigger>
-                      <SelectContent className="max-h-56 overflow-y-auto rounded-[20px] border border-admin-border bg-admin-card text-white shadow-2xl motion-reduce:animate-none">
+                      <SelectContent
+                        aria-label="Produtos para abrir pelo aviso"
+                        position="popper"
+                        align="start"
+                        collisionPadding={12}
+                        className="menu-destino-do-aviso shadow-2xl motion-reduce:animate-none"
+                      >
                         {produtosVisiveis.map((p) => (
-                          <SelectItem
-                            className="min-h-12"
-                            key={p.id}
-                            value={p.id}
-                          >
+                          <SelectItem key={p.id} value={p.id}>
                             {p.nome}
                           </SelectItem>
                         ))}
@@ -2484,73 +2489,74 @@ export const AdminPushView = memo(function AdminPushView({
                 </div>
               </div>
             </SecaoColapsavel>
-          </div>
-        </div>
 
-        <div className="pt-1">
-          {fraseDaLojaParada ? (
-            <p
-              data-aviso-da-loja-parada=""
-              className="mb-3 flex items-start gap-2 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-3 text-sm leading-relaxed text-amber-200"
-            >
-              <AlertCircle
-                aria-hidden="true"
-                className="mt-0.5 size-4 shrink-0"
-              />
-              <span>
-                {fraseDaLojaParada} O aviso sai normalmente, mas quem tocar nele
-                não vai conseguir fazer pedido até a loja voltar a vender.
-              </span>
-            </p>
-          ) : null}
-          {/* Botão de Ação */}
-          <button
-            className="flex min-h-[60px] w-full items-center justify-center gap-2 rounded-[20px] bg-foreground p-3 text-base font-bold leading-snug text-background transition-opacity motion-reduce:transition-none hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-admin-bg disabled:cursor-not-allowed disabled:opacity-40"
-            onClick={handleSend}
-            disabled={botaoEnviarDesabilitado}
-          >
-            {loading ? (
-              <div className="flex items-center gap-2">
-                <div className="size-4 motion-safe:animate-spin rounded-full border-2 border-background/25 border-t-background" />
-                <span>Enviando Notificação...</span>
-              </div>
-            ) : (
-              <>
-                <Send aria-hidden="true" className="size-[22px] shrink-0" />
-                {/* Direção B: um botão só, com o número real do segmento
-                    escolhido — `textoDeAlcanceEmAparelhos` mantém o
-                    singular e o traço do desconhecido, como sempre. */}
-                Enviar agora para {textoDeAlcanceEmAparelhos(reachExibido)}
-              </>
-            )}
-          </button>
-          <p className="mt-3 flex items-center justify-center gap-1.5 text-center text-xs leading-relaxed text-zinc-400">
-            <Shield aria-hidden="true" className="size-4 shrink-0" />
-            Depois de enviar, não dá para desfazer.
-          </p>
-          <p
-            ref={anuncioDaContinuacao}
-            role="status"
-            tabIndex={-1}
-            className="text-sm text-zinc-400"
-          >
-            {estadoDaContinuacao ||
-              (lotePendente
-                ? `${lotePendente.tokens.length === 1 ? "Aparelho não tentado" : "Aparelhos não tentados"} no aviso “${lotePendente.mensagem.title}”: ${lotePendente.tokens.length}.`
-                : "")}
-          </p>
-          {lotePendente && (
-            <button
-              type="button"
-              onClick={() => void continuarEnvio()}
-              disabled={loading || isOffline}
-              className="min-h-12 rounded-full border border-solid border-admin-border bg-white/5 px-4 py-2 text-sm font-bold text-zinc-200 hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {lotePendente.tokens.length === 1
-                ? "Continuar para o aparelho não tentado"
-                : `Continuar para os ${lotePendente.tokens.length} não tentados`}
-            </button>
-          )}
+            <div className="clientes-aviso-envio pt-1">
+              {fraseDaLojaParada ? (
+                <p
+                  data-aviso-da-loja-parada=""
+                  className="mb-3 flex items-start gap-2 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-3 text-sm leading-relaxed text-amber-200"
+                >
+                  <AlertCircle
+                    aria-hidden="true"
+                    className="mt-0.5 size-4 shrink-0"
+                  />
+                  <span>
+                    {fraseDaLojaParada} O aviso sai normalmente, mas quem tocar
+                    nele não vai conseguir fazer pedido até a loja voltar a
+                    vender.
+                  </span>
+                </p>
+              ) : null}
+              {/* Botão de Ação */}
+              <button
+                className="flex min-h-[60px] w-full items-center justify-center gap-2 rounded-[20px] bg-foreground p-3 text-base font-bold leading-snug text-background transition-opacity motion-reduce:transition-none hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-admin-bg disabled:cursor-not-allowed disabled:opacity-40"
+                onClick={handleSend}
+                disabled={botaoEnviarDesabilitado}
+              >
+                {loading ? (
+                  <div className="flex items-center gap-2">
+                    <div className="size-4 motion-safe:animate-spin rounded-full border-2 border-background/25 border-t-background" />
+                    <span>Enviando Notificação...</span>
+                  </div>
+                ) : (
+                  <>
+                    <Send aria-hidden="true" className="size-[22px] shrink-0" />
+                    {/* Direção B: um botão só, com o número real do segmento
+                        escolhido — `textoDeAlcanceEmAparelhos` mantém o
+                        singular e o traço do desconhecido, como sempre. */}
+                    Enviar agora para {textoDeAlcanceEmAparelhos(reachExibido)}
+                  </>
+                )}
+              </button>
+              <p className="mt-3 flex items-center justify-center gap-1.5 text-center text-xs leading-relaxed text-zinc-400">
+                <Shield aria-hidden="true" className="size-4 shrink-0" />
+                Depois de enviar, não dá para desfazer.
+              </p>
+              <p
+                ref={anuncioDaContinuacao}
+                role="status"
+                tabIndex={-1}
+                className="text-sm text-zinc-400"
+              >
+                {estadoDaContinuacao ||
+                  (lotePendente
+                    ? `${lotePendente.tokens.length === 1 ? "Aparelho não tentado" : "Aparelhos não tentados"} no aviso “${lotePendente.mensagem.title}”: ${lotePendente.tokens.length}.`
+                    : "")}
+              </p>
+              {lotePendente && (
+                <button
+                  type="button"
+                  onClick={() => void continuarEnvio()}
+                  disabled={loading || isOffline}
+                  className="min-h-12 rounded-full border border-solid border-admin-border bg-white/5 px-4 py-2 text-sm font-bold text-zinc-200 hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {lotePendente.tokens.length === 1
+                    ? "Continuar para o aparelho não tentado"
+                    : `Continuar para os ${lotePendente.tokens.length} não tentados`}
+                </button>
+              )}
+            </div>
+          </div>
         </div>
 
         {/* O que já foi ao ar — seção colapsável (consulta), nasce FECHADA.

@@ -26,9 +26,9 @@ const BASE: Record<string, string> = {
   "components/ui/custom/OfertasCompactasEsqueleto.tsx":
     "424bbbcd9c8224bb315140889fcb00c27f501b0c77de69d0aff924a4fb812be6",
   "components/ui/custom/OfertasLateral.tsx":
-    "8a9321ee57934b9de1f7ca0fa5d71ea7465130af27a08c936cb0f5101437b242",
+    "b701e70c400433d7c4d552709e1aa396c521cc60d47ec3afcfb16dcd90450d03",
   "components/ui/custom/OfertasLateralDuplo.tsx":
-    "3f2542d35e0c70b8f8d73d0528e248cd2f8a5881326398454ae8f2557390d4b3",
+    "252c9f0e995b8903eceabb3d941833ce88acb07598cbad5b40f1e270bf44351d",
   "components/ui/custom/OfertasLateralDuploEsqueleto.tsx":
     "5f08f1fc7875a54e49755b41e151ed875c14d036ae2908b533488edc55dd1cc8",
   "components/ui/custom/OfertasLateralEsqueleto.tsx":

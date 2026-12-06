@@ -1,6 +1,6 @@
 {
   "1.5.266": {
-    "titulo": "Pedidos antigos sempre à mão, telas que não travam com internet lenta e preços e planilhas mais confiáveis",
+    "titulo": "Pedidos antigos sempre à mão, telas mais claras no computador e menos travamentos",
     "novidades": [
       "Na aba Meus Pedidos, quem tem muitos pedidos agora vê os mais recentes primeiro e pode tocar em \"Carregar mais pedidos\" para ver os anteriores, e um pedido antigo aberto por link continua sendo encontrado."
     ],
@@ -10,6 +10,7 @@
     ],
     "melhorias": [
       "As listas de pedidos, avaliações e perguntas do painel ficaram mais rápidas e seguras para lojas com muito movimento.",
+      "A vitrine, os produtos, os pedidos e as principais telas do painel ficaram mais fáceis de navegar no computador. A ficha do pedido destaca o andamento e separa os itens do resumo da compra.",
       "Banners e avaliações consultam menos a internet quando o aparelho está sem conexão ou já tem a informação recente, economizando dados e bateria."
     ]
   },

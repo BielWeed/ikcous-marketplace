@@ -453,8 +453,8 @@ describe("P76 — o mouse reage ao passar por cima, no elemento certo", () => {
 
   it("mutante: o hover da seta esquerda vai para o contêiner (relative -mx-6)", () => {
     const mutante = CARROSSEL.replace(
-      '<div className="relative -mx-6">',
-      '<div className="relative -mx-6 lg:hover:bg-zinc-100">',
+      '<div data-vitrine-trilho="" className="relative -mx-6">',
+      '<div data-vitrine-trilho="" className="relative -mx-6 lg:hover:bg-zinc-100">',
     );
     expect(mutante).not.toBe(CARROSSEL);
     expect(problemasDasSetas(mutante).join("\n")).toMatch(

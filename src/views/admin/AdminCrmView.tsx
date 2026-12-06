@@ -43,6 +43,7 @@ import {
   useState,
 } from "react";
 import { toast } from "sonner";
+import "./relatorios-desktop.css";
 
 interface AdminCrmViewProps {
   onNavigate: (view: View, id?: string) => void;
@@ -223,6 +224,7 @@ export function AdminCrmView({ onNavigate, active }: AdminCrmViewProps) {
   return (
     <div
       ref={viewRef}
+      data-relatorios=""
       // `overflow-x-clip`, não `overflow-x-hidden`: rede de segurança contra
       // rolagem lateral (achado do dono, 28/09/2026 — a tela do CRM
       // transbordava 56-64px por causa de um enfeite `absolute` com
@@ -233,7 +235,10 @@ export function AdminCrmView({ onNavigate, active }: AdminCrmViewProps) {
       // computado); `clip` não tem esse acoplamento.
       className="pb-admin h-auto overflow-x-clip bg-admin-bg text-white selection:bg-emerald-500/30 lg:pb-12"
     >
-      <div className="flex items-center justify-between gap-3 px-4 pb-2 pt-6 sm:gap-4 sm:px-6">
+      <div
+        data-relatorios-cabecalho=""
+        className="flex items-center justify-between gap-3 px-4 pb-2 pt-6 sm:gap-4 sm:px-6"
+      >
         <AdminPageHeader
           titulo={NOMES_DO_PAINEL["admin-crm"]}
           tituloEncolhe
@@ -242,6 +247,7 @@ export function AdminCrmView({ onNavigate, active }: AdminCrmViewProps) {
               type="button"
               disabled={sincronizando || isOffline}
               onClick={sincronizar}
+              data-relatorios-sincronizar=""
               className="group flex min-h-11 min-w-11 items-center justify-center gap-3 rounded-full border border-solid border-admin-border bg-admin-surface p-2 transition-all hover:bg-admin-raised disabled:opacity-50 sm:px-4"
               aria-label="Sincronizar os números do CRM"
             >
@@ -261,6 +267,7 @@ export function AdminCrmView({ onNavigate, active }: AdminCrmViewProps) {
           <button
             type="button"
             onClick={() => setMostrarAjuda(true)}
+            data-relatorios-ajuda=""
             className="group flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full active:scale-95"
             title="Guia de Ajuda e Informações"
             aria-label="Guia de Ajuda e Informações"
@@ -271,10 +278,16 @@ export function AdminCrmView({ onNavigate, active }: AdminCrmViewProps) {
             >
               <HelpCircle className="size-4.5" aria-hidden="true" />
             </span>
+            <span data-relatorios-so-desktop="" aria-hidden="true">
+              Ajuda
+            </span>
           </button>
         </AdminPageHeader>
       </div>
-      <p className="text-admin-text-soft px-4 text-xs sm:px-6">
+      <p
+        data-relatorios-subtitulo=""
+        className="text-admin-text-soft px-4 text-xs sm:px-6"
+      >
         Vendas pagas · app e balcão
         {atualizadoAs && ` · atualizado às ${atualizadoAs}`}
       </p>
@@ -295,7 +308,10 @@ export function AdminCrmView({ onNavigate, active }: AdminCrmViewProps) {
           período desce para a 2ª linha só nessa faixa estreita; em 1280/1440
           continua tudo numa linha só, idêntico a antes. */}
       <div className="sticky top-0 z-30 mt-2 border-b border-admin-border bg-admin-bg/95 backdrop-blur-md">
-        <div className="flex flex-col gap-2 pb-2 pt-1 lg:flex-row lg:flex-wrap lg:items-center lg:justify-between lg:px-6">
+        <div
+          data-relatorios-filtros=""
+          className="flex flex-col gap-2 pb-2 pt-1 lg:flex-row lg:flex-wrap lg:items-center lg:justify-between lg:px-6"
+        >
           <div
             role="tablist"
             aria-label="Seções do CRM"
@@ -348,7 +364,13 @@ export function AdminCrmView({ onNavigate, active }: AdminCrmViewProps) {
           </div>
 
           {aba !== "clientes" && (
-            <div className="px-4 sm:px-6 lg:ml-auto lg:px-0">
+            <div
+              data-relatorios-periodo=""
+              className="px-4 sm:px-6 lg:ml-auto lg:px-0"
+            >
+              <span data-relatorios-so-desktop="" aria-hidden="true">
+                Período
+              </span>
               <div
                 role="group"
                 aria-label="Período"

@@ -77,6 +77,7 @@ import {
   useState,
 } from "react";
 import { toast } from "sonner";
+import "@/components/admin/coupons/cupons-desktop.css";
 
 interface AdminCouponFormViewProps {
   couponId?: string;
@@ -249,7 +250,11 @@ function FormularioDoCupom({
   useLayoutEffect(() => {
     onSetDirtyRef.current = onSetDirty;
   });
-  const [previaAberta, setPreviaAberta] = useState(false);
+  const [previaAberta, setPreviaAberta] = useState(
+    () =>
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(min-width: 1280px)").matches === true,
+  );
   // null = ainda não editado: exibe o valor carregado sem alterar seus centavos.
   // Inválido permanece visível e vira NaN; só no mínimo vazio significa zero.
   const [textoValorFixo, setTextoValorFixo] = useState<string | null>(null);
@@ -985,7 +990,7 @@ function FormularioDoCupom({
     <RascunhosBufferizados.Provider value={informarRascunho}>
       <div className="pb-admin relative min-h-screen bg-admin-bg font-sans text-zinc-400 lg:pb-12">
         <div className="sticky top-0 z-20 bg-admin-bg/95 px-5 py-4 backdrop-blur-xl">
-          <div className="mx-auto flex max-w-xl flex-wrap items-center justify-between gap-3 lg:max-w-none [&_h1]:text-2xl [&_h1]:font-bold [&_h1]:normal-case [&_h1]:tracking-tight">
+          <div className="cupons-largura mx-auto flex max-w-xl flex-wrap items-center justify-between gap-3 lg:max-w-none [&_h1]:text-2xl [&_h1]:font-bold [&_h1]:normal-case [&_h1]:tracking-tight">
             <AdminPageHeader
               titulo={`${isEditing ? "Editar" : "Novo"} ${NOMES_DO_PAINEL["admin-coupon-form"].toLowerCase()}`}
             />
@@ -999,7 +1004,7 @@ function FormularioDoCupom({
             </button>
           </div>
         </div>
-        <div className="mx-auto max-w-xl space-y-7 px-5 py-4 lg:max-w-none">
+        <div className="cupons-largura cupom-formulario mx-auto max-w-xl space-y-7 px-5 py-4 lg:max-w-none">
           {isOffline && (
             <div
               role="status"
@@ -1040,15 +1045,15 @@ function FormularioDoCupom({
                 : "Não foi possível carregar os dados deste cupom. Recarregue a página antes de salvar."}
             </p>
           )}
-          <div className="space-y-7">
-            <div>
+          <div className="cupom-formulario-layout space-y-7 lg:space-y-0">
+            <div className="cupom-previa">
               <button
                 type="button"
                 aria-expanded={previaAberta}
                 aria-controls="coupon-preview"
                 ref={previaBotaoRef}
                 onClick={() => setPreviaAberta(!previaAberta)}
-                className={`flex min-h-11 w-full items-center justify-between gap-3 rounded-2xl border border-solid border-violet-200/15 bg-gradient-to-br from-[#2C2838] to-admin-raised px-3.5 py-3 text-left text-sm text-zinc-50 ${FOCO}`}
+                className={`cupom-previa-botao flex min-h-11 w-full items-center justify-between gap-3 rounded-2xl border border-solid border-violet-200/15 bg-gradient-to-br from-[#2C2838] to-admin-raised px-3.5 py-3 text-left text-sm text-zinc-50 ${FOCO}`}
               >
                 <span className="min-w-0 break-words">
                   {formData.code ? (
@@ -1073,7 +1078,7 @@ function FormularioDoCupom({
               </button>
               {previaAberta && (
                 <div id="coupon-preview" className="mt-3 space-y-3">
-                  <div className="space-y-4 rounded-[24px] border border-violet-200/20 bg-gradient-to-br from-[#2C2838] to-admin-raised p-5 shadow-xl">
+                  <div className="cupom-previa-cartao space-y-4 rounded-[24px] border border-violet-200/20 bg-gradient-to-br from-[#2C2838] to-admin-raised p-5 shadow-xl">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="flex items-center gap-2 text-xs font-bold text-zinc-400">
                         <Selo
@@ -1138,10 +1143,10 @@ function FormularioDoCupom({
               )}
             </div>
 
-            <div className="space-y-7 xl:grid xl:grid-cols-2 xl:items-start xl:gap-6 xl:space-y-0">
+            <div className="cupom-formulario-campos space-y-7 xl:grid xl:grid-cols-2 xl:items-start xl:gap-6 xl:space-y-0">
               <section
                 aria-labelledby="coupon-identification"
-                className="space-y-3"
+                className="cupom-formulario-secao cupom-formulario-principal space-y-3"
               >
                 <h2
                   id="coupon-identification"
@@ -1153,7 +1158,7 @@ function FormularioDoCupom({
                 <Label htmlFor="coupon-code" className="text-sm text-zinc-400">
                   Código do Cupom
                 </Label>
-                <div className="flex items-center gap-2">
+                <div className="cupom-campo-codigo flex items-center gap-2">
                   <div className="min-w-0 flex-1">
                     <LocalBufferedInput
                       id="coupon-code"
@@ -1199,7 +1204,7 @@ function FormularioDoCupom({
                     Código vazio · digite ou gere um código.
                   </p>
                 )}
-                <div className="flex items-center justify-between gap-3">
+                <div className="cupom-config-ativacao flex items-center justify-between gap-3">
                   <Label
                     htmlFor="coupon-active"
                     className="text-sm font-semibold text-zinc-50"
@@ -1221,7 +1226,10 @@ function FormularioDoCupom({
                 </div>
               </section>
 
-              <section aria-labelledby="coupon-discount" className="space-y-3">
+              <section
+                aria-labelledby="coupon-discount"
+                className="cupom-formulario-secao cupom-formulario-principal space-y-3"
+              >
                 <h2
                   id="coupon-discount"
                   className="flex items-center gap-2.5 text-lg font-bold text-zinc-50"
@@ -1230,7 +1238,7 @@ function FormularioDoCupom({
                   Tipo de Desconto
                 </h2>
                 <div
-                  className="grid grid-cols-2 gap-3"
+                  className="cupom-formulario-par grid grid-cols-2 gap-3"
                   role="group"
                   aria-label="Tipo de Desconto"
                 >
@@ -1328,7 +1336,7 @@ function FormularioDoCupom({
 
               <section
                 aria-labelledby="coupon-limits"
-                className="space-y-3 xl:col-span-2"
+                className="cupom-formulario-secao cupom-formulario-pareavel space-y-3 xl:col-span-2"
               >
                 <h2
                   id="coupon-limits"
@@ -1337,7 +1345,7 @@ function FormularioDoCupom({
                   <Selo icone={Users} matiz="#73BFFF" />
                   Limites
                 </h2>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="cupom-formulario-par grid grid-cols-2 gap-3">
                   <div className="space-y-1.5">
                     <Label
                       htmlFor="coupon-min-purchase"
@@ -1438,7 +1446,7 @@ function FormularioDoCupom({
                 <div
                   role="note"
                   data-testid="aviso-cupom-cobre-a-compra"
-                  className="flex items-start gap-3 rounded-[20px] border border-orange-300/20 bg-orange-300/5 p-4 xl:col-span-2"
+                  className="cupom-formulario-aviso flex items-start gap-3 rounded-[20px] border border-orange-300/20 bg-orange-300/5 p-4 xl:col-span-2"
                 >
                   <AlertTriangle
                     aria-hidden="true"
@@ -1457,7 +1465,7 @@ function FormularioDoCupom({
               {/* Validity date */}
               <section
                 aria-labelledby="coupon-validity"
-                className="space-y-3 xl:col-span-2"
+                className="cupom-formulario-secao cupom-formulario-pareavel space-y-3 xl:col-span-2"
               >
                 <h2
                   id="coupon-validity"
@@ -1472,7 +1480,7 @@ function FormularioDoCupom({
                 >
                   Validade (Opcional)
                 </Label>
-                <div className="relative lg:max-w-sm">
+                <div className="cupom-campo-validade relative lg:max-w-sm">
                   <Calendar
                     aria-hidden="true"
                     className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-sky-300"
@@ -1573,7 +1581,7 @@ function FormularioDoCupom({
                 </p>
               )}
               {alcanceSuportado && (
-                <div className="sm:col-span-2 xl:col-span-2">
+                <div className="cupom-formulario-secao sm:col-span-2 xl:col-span-2">
                   <QuemPodeUsarOCupom
                     alcance={formData.alcance ?? "codigo"}
                     onAlcance={(alcance) => {
@@ -1620,7 +1628,7 @@ function FormularioDoCupom({
           open={confirmarVencido}
           onOpenChange={(open) => !open && setConfirmarVencido(false)}
         >
-          <AlertDialogContent className="max-w-md rounded-3xl border border-admin-border bg-admin-surface">
+          <AlertDialogContent className="cupom-dialogo max-w-md rounded-3xl border border-admin-border bg-admin-surface">
             <AlertDialogHeader>
               <AlertDialogTitle className="text-lg font-black uppercase tracking-tight text-white">
                 Essa data já passou

@@ -1,6 +1,7 @@
 import { cn } from "@/lib/utils";
 import { coresDoNome } from "@/utils/cor-da-variacao";
 import type { FileiraDeVariacao } from "@/utils/fileiras-de-variacao";
+import { Check } from "lucide-react";
 import { type CSSProperties, useId } from "react";
 
 /** Uma cor vira fundo liso; duas ou mais, faixas iguais com paradas duras. */
@@ -22,6 +23,7 @@ export function FileirasDeVariacao({
   pendentes = [],
   aviso = "",
   id,
+  naFicha = false,
 }: {
   fileiras: FileiraDeVariacao[];
   escolha: Record<string, string>;
@@ -34,11 +36,17 @@ export function FileirasDeVariacao({
   aviso?: string;
   /** Id da raiz: quem chama acha as linhas para levar o foco ao que falta. */
   id?: string;
+  /** Na página do produto e na sua folha, a escolha aparece só no botão. */
+  naFicha?: boolean;
 }) {
   const selecionadas = new Map(Object.entries(escolha));
   const idBase = useId();
   return (
-    <div id={id} className="mb-4 space-y-5">
+    <div
+      id={id}
+      data-produto-peca={naFicha ? "opcoes" : undefined}
+      className="mb-4 space-y-5"
+    >
       {fileiras.map(({ nome, valores }, indice) => {
         const fileiraDeCor = /^(cor|cores|color)$/i.test(nome.trim());
         const selecionada = selecionadas.get(nome);
@@ -56,24 +64,31 @@ export function FileirasDeVariacao({
             <div className="mb-2 flex items-baseline justify-between gap-3">
               <span
                 id={idNome}
-                className="min-w-0 break-words font-mono text-[11px] uppercase tracking-[0.12em] text-muted-foreground"
+                className={cn(
+                  "min-w-0 break-words",
+                  naFicha
+                    ? "text-sm font-semibold text-foreground"
+                    : "font-mono text-[11px] uppercase tracking-[0.12em] text-muted-foreground",
+                )}
               >
                 {nome}
               </span>
-              <span
-                id={idEscolha}
-                className={cn(
-                  "min-w-0 break-words text-right text-[13px] font-semibold",
-                  !selecionada && "shrink-0",
-                  selecionada && "text-foreground",
-                  !selecionada &&
-                    (faltaEscolher
-                      ? "text-red-700 dark:text-red-400"
-                      : "text-muted-foreground"),
-                )}
-              >
-                {selecionada ?? "Escolha"}
-              </span>
+              {(!naFicha || !selecionada) && (
+                <span
+                  id={idEscolha}
+                  className={cn(
+                    "min-w-0 break-words text-right text-[13px] font-semibold",
+                    !selecionada && "shrink-0",
+                    selecionada && "text-foreground",
+                    !selecionada &&
+                      (faltaEscolher
+                        ? "text-red-700 dark:text-red-400"
+                        : "text-muted-foreground"),
+                  )}
+                >
+                  {selecionada ?? "Escolha"}
+                </span>
+              )}
             </div>
             <div className="flex min-w-0 flex-wrap gap-2">
               {valores.map(({ valor, disponivel, existe }) => {
@@ -108,7 +123,9 @@ export function FileirasDeVariacao({
                     className={cn(
                       "flex min-h-11 min-w-11 max-w-full items-center justify-center gap-2 rounded-[14px] border px-3.5 py-2 text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:border-border/60 disabled:bg-muted/30 disabled:text-muted-foreground",
                       ativa
-                        ? "border-foreground bg-foreground text-background"
+                        ? naFicha
+                          ? "border-foreground bg-muted text-foreground"
+                          : "border-foreground bg-foreground text-background"
                         : apagadoPelaCombinacao
                           ? // Esmaecido, borda tracejada e SEM risco: não se
                             // confunde com o esgotado de vez (riscado, liso).
@@ -123,7 +140,7 @@ export function FileirasDeVariacao({
                         aria-hidden="true"
                         className={cn(
                           "size-[18px] shrink-0 rounded-full border",
-                          ativa
+                          ativa && !naFicha
                             ? "border-transparent ring-1 ring-background"
                             : "border-foreground/50",
                         )}
@@ -133,6 +150,9 @@ export function FileirasDeVariacao({
                     <span className="min-w-0 break-words text-left">
                       {valor}
                     </span>
+                    {ativa && naFicha && (
+                      <Check aria-hidden="true" className="size-3.5 shrink-0" />
+                    )}
                   </button>
                 );
               })}

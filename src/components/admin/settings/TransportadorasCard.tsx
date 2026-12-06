@@ -1353,7 +1353,10 @@ export const TransportadorasSection = memo(function TransportadorasSection({
   }
 
   return (
-    <div className="flex flex-col gap-4 text-zinc-200">
+    <div
+      data-frete-transportadoras=""
+      className="flex flex-col gap-4 text-zinc-200"
+    >
       <p className="text-[11px] font-black uppercase tracking-[0.2em] text-[hsl(var(--admin-text-soft))]">
         Transportadoras
       </p>

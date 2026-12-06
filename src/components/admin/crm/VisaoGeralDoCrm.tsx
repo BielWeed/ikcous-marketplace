@@ -287,7 +287,7 @@ export function VisaoGeralDoCrm({
         />
       ) : (
         <AdminKpiCarousel
-          title="MAIS NÚMEROS"
+          title="Mais números"
           cards={cards}
           active={active}
           relatorio

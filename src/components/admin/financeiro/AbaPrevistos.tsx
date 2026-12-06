@@ -93,7 +93,10 @@ function CartaoDoPrevisto({
       : null;
 
   return (
-    <li className={cn(CLASSE_CARTAO_DA_LISTA, "flex flex-col p-4")}>
+    <li
+      data-financeiro-previsto=""
+      className={cn(CLASSE_CARTAO_DA_LISTA, "flex flex-col p-4")}
+    >
       <div className="flex items-start justify-between gap-3">
         <p className="min-w-0 flex-1 break-words text-base font-bold leading-snug text-white">
           {item.descricao}
@@ -134,7 +137,10 @@ function CartaoDoPrevisto({
         ) : null}
       </p>
       {editavel ? (
-        <div className="mt-4 grid grid-cols-2 gap-2">
+        <div
+          data-financeiro-acoes-previsto=""
+          className="mt-4 grid grid-cols-2 gap-2 lg:flex lg:flex-wrap"
+        >
           <button
             type="button"
             onClick={() =>
@@ -264,6 +270,7 @@ export function AbaPrevistos({
         <>
           <section
             aria-label={aReceber ? "Total a receber" : "Total a pagar"}
+            data-financeiro-totais="previstos"
             className={CLASSE_CARTAO_DO_TOPO}
           >
             <h2 className={CLASSE_ROTULO_CAIXA_ALTA}>
@@ -358,7 +365,7 @@ export function AbaPrevistos({
                 >
                   {secao.titulo} · {secao.itens.length}
                 </h2>
-                <ul className="grid grid-cols-1 gap-3 xl:grid-cols-2 xl:gap-6 xl:[&>li:last-child:nth-child(odd)]:col-span-2">
+                <ul className="grid grid-cols-1 gap-3 xl:grid-cols-2 xl:gap-6 xl:[&>li:only-child]:col-span-2">
                   {secao.itens.map((item) => (
                     <CartaoDoPrevisto
                       key={item.id}

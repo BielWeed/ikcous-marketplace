@@ -1,4 +1,4 @@
-import type { LucideIcon } from "lucide-react";
+import { ChevronRight, type LucideIcon } from "lucide-react";
 import { useSyncExternalStore } from "react";
 
 import {
@@ -57,6 +57,9 @@ export function NavegacaoDeAjustes({
 }) {
   return (
     <nav aria-label="Grupos de ajustes" className="ajustes-indice">
+      <p className="ajustes-indice-cabecalho">
+        Configurações <span>{GRUPOS_DE_AJUSTES.length} grupos</span>
+      </p>
       {GRUPOS_DE_AJUSTES.map((grupo) => {
         const visual = visuais.get(grupo.chave);
         return (
@@ -85,6 +88,12 @@ export function NavegacaoDeAjustes({
                 </span>
               )}
             </span>
+            {grupo.chave === "entrega" && (
+              <ChevronRight
+                aria-hidden="true"
+                className="size-4 shrink-0 text-zinc-400"
+              />
+            )}
           </button>
         );
       })}

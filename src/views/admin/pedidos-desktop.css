@@ -1,0 +1,598 @@
+@media (width >= 1024px) {
+  .pedidos-tela .pedidos-cabecalho {
+    height: auto;
+    min-height: 88px;
+    padding-block: 16px;
+  }
+
+  .pedidos-cabecalho h1 {
+    letter-spacing: -0.025em;
+    text-transform: none;
+  }
+
+  .pedidos-cabecalho h1 span {
+    font-style: normal;
+  }
+
+  .pedidos-tela [data-barra-de-busca] {
+    background: hsl(var(--admin-bg));
+    backdrop-filter: none;
+  }
+
+  .pedidos-tela .admin-topo-lista {
+    margin-top: 16px;
+  }
+
+  .pedidos-tela .pedidos-lista-compacta {
+    /* As larguras são compartilhadas pelo cabeçalho e pelas linhas. A
+       coluna do menu é fixa; nomes e avisos longos quebram, não somem. */
+    --pedidos-colunas: minmax(0, 1fr) minmax(0, 2.3fr) minmax(0, 1.35fr)
+      minmax(0, 1.1fr) minmax(0, 1fr) 3.25rem;
+
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    container: pedidos-lista / inline-size;
+  }
+
+  /* Com pouco espaço (inclusive texto ampliado), prioriza nome e itens
+     em vez da miniatura e da seta. O botão inteiro ainda abre a ficha. */
+  @container pedidos-lista (width < 47rem) {
+    .pedido-linha-cliente > :first-child,
+    .pedido-linha-cliente > svg:last-child {
+      display: none;
+    }
+  }
+
+  .pedidos-lista-compacta :is(.pedidos-colunas, .pedido-linha) {
+    display: grid;
+    grid-template-columns: var(--pedidos-colunas);
+    align-items: center;
+    column-gap: 12px;
+    padding-inline: 16px;
+  }
+
+  .pedidos-lista-compacta .pedidos-colunas {
+    border: 1px solid transparent;
+    border-bottom-color: hsl(var(--admin-border));
+    padding-block: 4px 8px;
+    color: hsl(var(--admin-text-2, 240 4.9% 83.9%));
+    font-size: 0.75rem;
+    font-weight: 600;
+  }
+
+  .pedidos-colunas > :nth-child(5) {
+    text-align: end;
+  }
+
+  .pedidos-colunas > :last-child {
+    text-align: center;
+  }
+
+  .pedidos-lista-compacta .pedido-linha {
+    row-gap: 4px;
+    padding-block: 10px;
+    border-radius: 14px;
+    overflow-wrap: anywhere;
+  }
+
+  /* Sem duplicar o cartão: os mesmos campos que formam os blocos no
+     celular ocupam as colunas no computador. */
+  .pedido-linha
+    :is(
+      .pedido-linha-cabecalho,
+      .pedido-linha-identificador,
+      .pedido-linha-valores
+    ) {
+    display: contents;
+  }
+
+  .pedido-linha .pedido-linha-numero {
+    grid-area: 1 / 1;
+    align-self: end;
+    margin-top: 0;
+  }
+
+  .pedido-linha :is(.pedido-linha-codigo, .pedido-linha-data) {
+    display: block;
+  }
+
+  .pedido-linha .pedido-linha-codigo {
+    color: hsl(var(--admin-text, 0 0% 100%));
+    font-size: 0.875rem;
+    font-weight: 700;
+    line-height: 1.35;
+  }
+
+  .pedido-linha .pedido-linha-separador,
+  .pedido-linha .pedido-linha-tempo[data-data-repetida] {
+    display: none;
+  }
+
+  .pedido-linha .pedido-linha-tempo {
+    grid-area: 2 / 1;
+    align-self: start;
+    padding-top: 0;
+    text-align: start;
+  }
+
+  .pedido-linha .pedido-linha-cliente {
+    grid-area: 1 / 2 / span 2;
+    min-width: 0;
+    margin-block: 0;
+  }
+
+  .pedido-linha .pedido-linha-cliente::after {
+    border-radius: 16px;
+  }
+
+  .pedido-linha .pedido-linha-pagamento {
+    grid-area: 1 / 3 / span 2;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .pedido-linha .pedido-linha-forma {
+    color: hsl(var(--admin-text, 0 0% 100%));
+    font-weight: 600;
+  }
+
+  .pedido-linha .pedido-linha-status {
+    grid-area: 1 / 4 / span 2;
+    min-width: 0;
+  }
+
+  .pedido-linha .pedido-linha-selo-status {
+    max-width: 100%;
+    background: color-mix(in srgb, currentcolor 10%, transparent);
+  }
+
+  .pedido-linha .pedido-linha-total {
+    grid-area: 1 / 5 / span 2;
+    min-width: 0;
+    text-align: end;
+    font-size: 1.125rem;
+  }
+
+  .pedido-linha-total > span {
+    display: block;
+  }
+
+  .pedido-linha .pedido-linha-menu {
+    grid-area: 1 / 6 / span 2;
+    justify-self: center;
+  }
+
+  .pedido-linha
+    > :not(
+      .pedido-linha-cabecalho,
+      .pedido-linha-cliente,
+      .pedido-linha-valores
+    ) {
+    grid-column: 1 / -1;
+  }
+
+  .pedido-linha .pedido-linha-aviso {
+    justify-self: start;
+    margin-block: 2px 0;
+    padding: 6px 10px;
+    border-radius: 8px;
+    background: color-mix(in srgb, currentcolor 10%, transparent);
+  }
+
+  .pedido-linha .pedido-linha-recebimento {
+    justify-content: flex-start;
+    column-gap: 12px;
+    margin-block: 2px 0;
+    border-top: 1px solid hsl(var(--admin-border));
+    padding-top: 4px;
+  }
+
+  .pedido-linha .pedido-linha-acoes {
+    align-items: center;
+    justify-content: flex-end;
+    margin-top: 0;
+  }
+
+  .pedido-linha .pedido-linha-acoes > button {
+    min-height: 44px;
+  }
+
+  .pedido-linha .pedido-linha-acoes > button:last-child {
+    flex: 0 1 auto;
+    min-width: min(100%, 11rem);
+    padding-block: 4px;
+    line-height: 1.25;
+  }
+
+  .pedido-linha .pedido-linha-cancelar {
+    width: auto;
+    justify-self: end;
+    margin-top: 0;
+  }
+
+  .pedidos-lista-compacta .pedido-linha-esqueleto {
+    display: grid;
+    min-height: 108px;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    align-items: center;
+    gap: 12px;
+  }
+
+  .pedido-linha-esqueleto.space-y-3 > :not([hidden]) {
+    min-width: 0;
+    max-width: 100%;
+    margin-block: 0;
+  }
+
+  .pedidos-tela .pedidos-paginacao {
+    flex-wrap: wrap;
+    gap: 12px;
+    border-top: 1px solid hsl(var(--admin-border));
+    padding-block: 12px;
+  }
+
+  .pedidos-paginacao > p:first-child {
+    color: hsl(var(--admin-text-soft, 240 6.8% 65.5%));
+    font-size: 0.75rem;
+    font-weight: 400;
+    letter-spacing: normal;
+    text-transform: none;
+  }
+
+  .pedidos-paginacao > div {
+    flex-wrap: wrap;
+    margin-inline-start: auto;
+  }
+}
+
+@container pedidos-lista (width >= 62rem) {
+  .pedidos-lista-compacta :is(.pedidos-colunas, .pedido-linha) {
+    --pedidos-colunas: minmax(0, 1fr) minmax(0, 2.3fr) minmax(0, 1.35fr)
+      minmax(0, 1.1fr) minmax(0, 1fr) 15rem 3.25rem;
+  }
+
+  .pedidos-colunas > :last-child {
+    grid-column: 6 / -1;
+  }
+
+  .pedido-linha .pedido-linha-acoes {
+    grid-area: 1 / 6 / span 2;
+    min-width: 0;
+  }
+
+  .pedido-linha .pedido-linha-acoes > button:last-child {
+    min-width: 0;
+    flex: 1 1 0;
+  }
+
+  .pedido-linha .pedido-linha-menu {
+    grid-column: 7;
+  }
+}
+
+/* O tamanho útil cai quando a lateral ocupa espaço ou o texto é ampliado. */
+@container pedidos-lista (width < 39rem) {
+  .pedidos-lista-compacta .pedidos-colunas {
+    display: none;
+  }
+
+  .pedidos-lista-compacta .pedido-linha {
+    display: flex;
+    align-items: stretch;
+    gap: 0.625rem;
+  }
+
+  .pedido-linha
+    :is(
+      .pedido-linha-cabecalho,
+      .pedido-linha-identificador,
+      .pedido-linha-valores
+    ) {
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  .pedido-linha .pedido-linha-identificador {
+    flex-direction: column;
+  }
+
+  .pedido-linha
+    :is(.pedido-linha-codigo, .pedido-linha-data, .pedido-linha-separador) {
+    display: inline;
+  }
+
+  .pedido-linha .pedido-linha-numero {
+    align-self: start;
+  }
+
+  .pedido-linha .pedido-linha-total {
+    text-align: start;
+  }
+
+  .pedido-linha .pedido-linha-acoes {
+    flex-wrap: wrap;
+  }
+}
+
+@media screen and (width >= 1024px) {
+  .pedidos-tela .admin-topo-conteudo {
+    padding-top: 0;
+  }
+
+  .pedidos-tela .admin-topo-resumo {
+    margin-bottom: 0.75rem;
+    container: pedidos-resumo / inline-size;
+  }
+
+  .pedidos-tela [data-barra-de-busca] {
+    height: auto;
+    padding-block: 0.625rem 0.75rem;
+  }
+
+  .pedidos-tela [data-barra-de-busca] [role="group"] {
+    height: auto;
+    min-height: 2.75rem;
+    flex-wrap: wrap;
+    overflow: visible;
+  }
+
+  .pedidos-tela [data-barra-de-busca] [role="group"] button {
+    height: auto;
+    min-height: 2.75rem;
+    max-width: 100%;
+    white-space: normal;
+  }
+
+  .pedidos-tela .metricas-painel {
+    height: auto;
+  }
+
+  .pedidos-tela .metricas-painel .metricas-painel-nota {
+    height: auto;
+    padding-block: 0.5rem;
+    overflow: visible;
+    line-height: 1.4;
+    white-space: normal;
+  }
+
+  .pedidos-tela .metricas-painel .metricas-painel-resumo {
+    background: hsl(var(--admin-surface));
+  }
+
+  .pedidos-tela
+    .metricas-painel[data-expandido="false"]
+    .metricas-painel-principais,
+  .pedidos-tela .metricas-painel .metricas-painel-secundarias {
+    height: auto;
+    min-height: 2.75rem;
+  }
+
+  .pedidos-tela .metricas-painel-grade {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+    grid-auto-rows: auto;
+    padding-bottom: 0.375rem;
+  }
+
+  .pedidos-tela .metricas-painel-grade article {
+    min-height: 5.25rem;
+    padding: 0.625rem;
+    border: 1px solid hsl(var(--admin-border));
+    background: hsl(var(--admin-raised));
+  }
+
+  .pedidos-tela [data-pedidos-cartoes] {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 25rem), 1fr));
+    gap: 1rem;
+  }
+
+  [data-pedidos-cartoes]
+    > :is([data-testid="pedido-card"], .pedido-linha-esqueleto) {
+    padding: 1rem;
+    border-radius: 1rem;
+  }
+
+  [data-pedidos-cartoes] .pedido-linha-valores {
+    padding-block: 0.625rem;
+    border-block: 1px solid hsl(var(--admin-border));
+  }
+
+  [data-pedidos-filtros] {
+    width: min(calc(100% - 2rem), 42rem);
+    max-width: none;
+  }
+
+  [data-pedidos-ficha] {
+    container: pedido-ficha / inline-size;
+  }
+
+  [data-pedidos-corpo-ficha],
+  [data-pedidos-acoes-ficha] > :is(div, p) {
+    width: 100%;
+    max-width: 80rem;
+    margin-inline: auto;
+    padding-inline: clamp(1rem, 2vw, 1.5rem);
+  }
+
+  [data-pedidos-acoes-ficha] > div {
+    flex-wrap: wrap;
+  }
+
+  [data-pedidos-acoes-ficha] button {
+    height: auto;
+    min-height: 2.75rem;
+    max-width: 100%;
+    min-width: 0;
+    padding-block: 0.5rem;
+    white-space: normal;
+  }
+
+  [data-pedidos-corpo-ficha] > header,
+  [data-pedidos-corpo-ficha] > [data-pedidos-etapas] {
+    padding: 1rem;
+    border: 1px solid hsl(var(--admin-border));
+    border-radius: 1rem;
+    background: hsl(var(--admin-surface));
+  }
+
+  [data-pedidos-corpo-ficha] > header h1 {
+    font-size: clamp(1.5rem, 2vw, 1.875rem);
+  }
+
+  [data-pedidos-corpo-ficha]
+    > :is(
+      [data-testid="bloco-dinheiro"],
+      [data-testid="bloco-entrega"],
+      [data-testid="bloco-itens"],
+      [data-testid="envio-lista"]
+    ) {
+    background: hsl(var(--admin-surface));
+  }
+
+  [data-pedidos-etapas] > li {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  [data-pedidos-recebimento] {
+    flex-wrap: wrap;
+  }
+
+  [data-pedidos-recebimento] > button:only-child {
+    width: auto;
+    max-width: 100%;
+    height: auto;
+    min-height: 2.75rem;
+    padding-block: 0.5rem;
+    padding-inline: 1rem;
+    white-space: normal;
+  }
+}
+
+@media screen and (width >= 1280px) {
+  @container pedido-ficha (width >= 58rem) {
+    [data-pedidos-ficha] [data-pedidos-corpo-ficha] {
+      gap: 1rem;
+      padding-block-start: 1rem;
+    }
+
+    /* Estado cancelado não renderiza a trilha: nesse caso o cabeçalho
+       continua inteiro. O atalho de etiqueta, quando houver, fica abaixo
+       da faixa, ainda antes de pagamento e entrega. */
+    [data-pedidos-corpo-ficha]:has(> [data-pedidos-etapas]) > header {
+      grid-area: 1 / 1;
+    }
+
+    [data-pedidos-corpo-ficha] > [data-pedidos-etapas] {
+      grid-area: 1 / 2;
+      align-self: stretch;
+      align-items: center;
+    }
+
+    [data-pedidos-corpo-ficha] > [data-pedidos-etapas] > li {
+      align-self: center;
+    }
+
+    [data-pedidos-corpo-ficha]
+      > [data-testid="bloco-itens"]:has(+ [data-testid="envio-lista"]),
+    [data-pedidos-corpo-ficha]
+      > [data-testid="bloco-itens"]
+      + [data-testid="envio-lista"] {
+      grid-column: span 1;
+    }
+  }
+
+  @container pedido-ficha (width < 52rem) {
+    [data-pedidos-ficha] [data-pedidos-corpo-ficha] {
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 1rem;
+    }
+  }
+}
+
+/* Mesmos quatro valores: juntos na linha ampla, em duas linhas no espaço curto. */
+@container pedidos-resumo (width >= 49rem) {
+  .pedidos-tela
+    .metricas-painel[data-expandido="false"]
+    .metricas-painel-resumo {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr)) auto auto;
+    align-items: center;
+    column-gap: 0.5rem;
+    padding-inline-end: 0.5rem;
+  }
+
+  .pedidos-tela .metricas-painel[data-expandido="false"] .metricas-painel-nota {
+    grid-column: 1 / -1;
+  }
+
+  .pedidos-tela
+    .metricas-painel[data-expandido="false"]
+    :is(.metricas-painel-principais, .metricas-painel-secundarias) {
+    display: contents;
+  }
+
+  .pedidos-tela
+    .metricas-painel[data-expandido="false"]
+    :is(
+      .metricas-painel-destaque,
+      .metricas-painel-detalhe,
+      .metricas-painel-controle,
+      .metricas-painel-secundarias > button
+    ) {
+    grid-row: 2;
+  }
+
+  .pedidos-tela .metricas-painel-destaque,
+  .pedidos-tela .metricas-painel-detalhe {
+    align-self: stretch;
+    padding: 0.625rem 0.75rem;
+    border-inline-end: 1px solid hsl(var(--admin-border));
+  }
+
+  .pedidos-tela
+    .metricas-painel
+    .metricas-painel-destaque
+    + .metricas-painel-destaque {
+    border-left: 0;
+  }
+
+  .pedidos-tela .metricas-painel-detalhe > div {
+    display: block;
+  }
+
+  .pedidos-tela
+    .metricas-painel
+    :is(.metricas-painel-legenda, .metricas-painel-detalhe span[aria-hidden]) {
+    display: block;
+    min-height: 1.75rem;
+    overflow: visible;
+    color: hsl(var(--admin-text-soft));
+    font-size: 0.75rem;
+    line-height: 1.15;
+    white-space: normal;
+  }
+
+  .pedidos-tela .metricas-painel .metricas-painel-detalhe h3 {
+    color: hsl(var(--admin-text));
+    font-size: 1.375rem;
+    line-height: 1.2;
+  }
+
+  .pedidos-tela
+    .metricas-painel[data-expandido="false"]
+    .metricas-painel-controle {
+    position: static;
+    grid-column: 5;
+  }
+
+  .pedidos-tela
+    .metricas-painel[data-expandido="false"]
+    .metricas-painel-secundarias
+    > button {
+    grid-column: 6;
+  }
+}

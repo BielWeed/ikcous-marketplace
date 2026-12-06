@@ -246,7 +246,10 @@ export function ProductQA({
   };
 
   return (
-    <div className="mx-auto max-w-2xl space-y-6 lg:mx-0">
+    <div
+      className="mx-auto max-w-2xl space-y-6 lg:mx-0"
+      data-produto-peca="perguntas"
+    >
       {/* Header */}
       <div className="flex flex-col gap-1">
         <h2
@@ -317,7 +320,10 @@ export function ProductQA({
           </p>
         </form>
       ) : (
-        <div className="rounded-2xl border border-border bg-muted/30 p-4">
+        <div
+          data-produto-peca="convite"
+          className="rounded-2xl border border-border bg-muted/30 p-4"
+        >
           <h4 className="text-sm font-bold text-zinc-950">
             Quer tirar uma dúvida?
           </h4>

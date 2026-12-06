@@ -91,10 +91,11 @@ describe("contraste no tema escuro sem alterar o tema claro", () => {
     }
   });
 
-  it("preço sobre o cartão branco no computador (fonte sem comentários)", () => {
+  it("preço segue a superfície temática no computador (fonte sem comentários)", () => {
     const fonte = semComentarios(fontes["/src/views/customer/ProductView.tsx"]);
-    expect(fonte).toContain("lg:bg-white");
-    expect(fonte).toContain("tracking-tight text-foreground lg:text-zinc-950");
+    expect(fonte).toContain("lg:bg-background");
+    expect(fonte).toMatch(/data-produto-peca="compra"[\s\S]*?lg:bg-background/);
+    expect(fonte).not.toContain("text-foreground lg:text-zinc-950");
   });
 
   it("aviso de retomada (fonte sem comentários)", () => {

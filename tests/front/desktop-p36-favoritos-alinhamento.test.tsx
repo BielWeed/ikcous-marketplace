@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
 import { PaginaDoComputador } from "@/components/desktop/PaginaDoComputador";
 import type { Product } from "@/types";
 import { FavoritesView } from "@/views/customer/FavoritesView";
+import postcss from "postcss";
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -94,6 +96,61 @@ function celular(elemento: Element) {
     .filter((classe) => !/^(lg|xl|2xl):/.test(classe))
     .join(" ");
 }
+
+describe("Favoritos redesenhados no computador", () => {
+  it("mantém todos os ajustes novos sob o lg e dentro de Favoritos", () => {
+    const css = postcss.parse(
+      readFileSync("src/views/customer/FavoritesView.css", "utf8"),
+    );
+    const regras: string[] = [];
+    css.walkRules((regra) => {
+      const escopo = regra.parent;
+      const noDesktop =
+        escopo?.type === "atrule" && escopo.params === "(width >= 1024px)";
+      const novo = regra.selector.includes("[data-favoritos-view");
+      if (!novo && !noDesktop) return;
+      expect(noDesktop).toBe(true);
+      for (const seletor of regra.selectors) {
+        expect(seletor).toMatch(/^\[data-favoritos-view[\]=]/);
+        regras.push(seletor);
+      }
+    });
+    expect(regras).toContain("[data-favoritos-view]");
+    expect(regras).toContain('[data-favoritos-view="erro"]');
+  });
+
+  it("o vazio reúne a mensagem e a ação; as sugestões continuam fora do painel", () => {
+    montar("vazio");
+    const painel = container.querySelector('[data-favoritos-painel="vazio"]')!;
+    expect(painel.querySelector("h2")?.textContent).toContain(
+      "Você ainda não tem favoritos",
+    );
+    expect(painel.querySelector("button")?.textContent).toContain(
+      "Ver produtos",
+    );
+    expect(
+      container.querySelector("[data-favoritos-grade-sugestoes] h3 button"),
+    ).not.toBeNull();
+    expect(painel.querySelector("[data-favoritos-grade-sugestoes]")).toBeNull();
+  });
+
+  it("o esqueleto reserva espaço para as duas ações sem criar alvos de foco", () => {
+    montar("carregando");
+    const reserva = container.querySelector(
+      "[data-favoritos-cartao-esqueleto]",
+    )!;
+    expect(
+      reserva.querySelectorAll("[data-favoritos-acoes-esqueleto] span"),
+    ).toHaveLength(2);
+    expect(reserva.querySelector("button, a, [tabindex]")).toBeNull();
+    montar("cheio");
+    const cartao = container.querySelector(".favorites-product-card")!;
+    expect(cartao.querySelector("[data-botao-favorito]")).not.toBeNull();
+    expect(
+      cartao.querySelector('[data-testid="product-card-action"]'),
+    ).not.toBeNull();
+  });
+});
 
 describe("P36 — Favoritos sem recuo lateral duplicado no computador", () => {
   // Remover lg:px-0 de qualquer cabeçalho ou da lista/esqueleto deve
