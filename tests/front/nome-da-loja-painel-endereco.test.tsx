@@ -119,15 +119,15 @@ describe("nome configurado no painel e no endereço", () => {
     });
   }
 
-  it("critério 2 — h1, aba e prévia do painel usam Savy Store", async () => {
+  it("critério 2 — identidade, aba e prévia do painel usam Savy Store", async () => {
     mockConfig = { storeName: "Savy Store" };
     await painel();
-    expect(hospedeiro.querySelector("h1")?.textContent).toBe(
-      "Savy Store Admin",
-    );
-    expect(hospedeiro.querySelector("h1 span")?.className).toContain(
-      "text-[#A1A1AD]",
-    );
+    expect(
+      hospedeiro.querySelector("aside .admin-lateral-loja")?.textContent,
+    ).toBe("Savy Store");
+    expect(
+      hospedeiro.querySelector("aside .admin-lateral-papel")?.textContent,
+    ).toBe("Painel administrativo");
     expect(document.title).toBe("Início | Savy Store");
     expect(
       document
@@ -136,11 +136,11 @@ describe("nome configurado no painel e no endereço", () => {
     ).toBe("Savy Store Admin");
   });
 
-  it("critério 2 — nome ausente usa a marca do build no h1 e na aba", async () => {
+  it("critério 2 — nome ausente usa a marca do build na identidade e na aba", async () => {
     await painel();
-    expect(hospedeiro.querySelector("h1")?.textContent).toBe(
-      `${branding.appName} Admin`,
-    );
+    expect(
+      hospedeiro.querySelector("aside .admin-lateral-loja")?.textContent,
+    ).toBe(branding.appName);
     expect(document.title).toBe(`Início | ${branding.appName}`);
   });
 
@@ -148,9 +148,9 @@ describe("nome configurado no painel e no endereço", () => {
     await painel();
     mockConfig = { storeName: "  Savy Store  " };
     await painel();
-    expect(hospedeiro.querySelector("h1")?.textContent).toBe(
-      "Savy Store Admin",
-    );
+    expect(
+      hospedeiro.querySelector("aside .admin-lateral-loja")?.textContent,
+    ).toBe("Savy Store");
     expect(document.title).toBe("Início | Savy Store");
   });
 

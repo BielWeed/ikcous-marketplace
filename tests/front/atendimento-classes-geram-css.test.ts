@@ -260,7 +260,10 @@ async function classesGeradas(candidatas: string[]): Promise<Set<string>> {
     caminho: string,
   ) => Record<string, unknown>;
   const config = carregar(resolve("tailwind.config.js"));
-  const css = readFileSync("src/index.css", "utf8");
+  const css = [
+    readFileSync("src/index.css", "utf8"),
+    readFileSync("src/views/admin/clientes-desktop.css", "utf8"),
+  ].join("\n");
   const resultado = await postcss([
     tailwindcss({
       ...config,

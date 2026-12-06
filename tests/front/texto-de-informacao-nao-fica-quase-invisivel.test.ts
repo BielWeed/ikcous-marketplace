@@ -80,13 +80,13 @@ describe("texto de informação legível (contraste e tamanho)", () => {
         expect(classes).not.toMatch(/hover:bg-primary\//);
       }
     });
-    it("o 'De:' do preço é zinc-500", () => {
+    it("o 'De:' do preço usa texto secundário do tema", () => {
       const classes = classesDe(
         produto,
-        /"([^"]*line-through)",\s*"lg:text-sm",\s*\)\}\s*>\s*De: /,
+        /className="([^"]*\bline-through)"\s*>\s*De: /,
       );
       expect(tem(classes, "text-zinc-400")).toBe(false);
-      expect(tem(classes, "text-zinc-500")).toBe(true);
+      expect(tem(classes, "text-muted-foreground")).toBe(true);
     });
     it("o subtítulo das Avaliações é zinc-600 e de 11 px", () => {
       const classes = classesDe(

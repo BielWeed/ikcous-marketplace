@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import type { View } from "@/types";
 // @vitest-environment jsdom
 //
@@ -310,14 +311,19 @@ describe("AdminLayout — selo de conexão em palavras de lojista", () => {
     }
   });
 
-  it("o nome da loja na barra lateral pode quebrar em vez de estourar a borda (selo é shrink-0)", async () => {
+  it("o nome da loja pode quebrar e o selo fica no rodapé da barra lateral", async () => {
     await montar();
-    const nome = hospedeiro.querySelector("aside h1") as HTMLElement;
-    const classes = nome.className.split(/\s+/);
-    expect(classes).toContain("min-w-0");
-    expect(classes).toContain("break-words");
-    const selo = selos()[0];
-    expect(selo.className.split(/\s+/)).toContain("shrink-0");
+    const nome = hospedeiro.querySelector("aside .admin-lateral-loja");
+    expect(nome?.textContent).toBeTruthy();
+    expect(nome?.parentElement?.classList.contains("min-w-0")).toBe(true);
+    const cssDaBarraLateral = readFileSync(
+      "src/components/layouts/admin-barra-lateral.css",
+      "utf8",
+    );
+    expect(cssDaBarraLateral).toMatch(
+      /\.admin-lateral-loja\s*\{[^}]*overflow-wrap:\s*anywhere;/,
+    );
+    expect(selos()[0]?.closest("aside footer")).toBeTruthy();
   });
 
   it("a barra lateral não carrega mais o rótulo 'Navegação Unificada'", async () => {
