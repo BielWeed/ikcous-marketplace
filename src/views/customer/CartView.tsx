@@ -8,6 +8,7 @@ import { useIrAoCarrinhoRelido } from "@/hooks/useIrAoCarrinhoRelido";
 import { useOrders } from "@/hooks/useOrders";
 import { useProducts } from "@/hooks/useProducts";
 import { useReleituraDosEnderecosAoVoltar } from "@/hooks/useReleituraDosEnderecosAoVoltar";
+import { useTelaDeComputador } from "@/hooks/useTelaDeComputador";
 import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
 import { atingiuOMinimo } from "@/lib/atingiu-o-minimo";
 import { haChaveDoPedidoVigente } from "@/lib/chave-do-pedido";
@@ -49,6 +50,7 @@ import {
   type KeyboardEvent,
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -97,6 +99,8 @@ import {
 } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useDeferredRender } from "@/hooks/useDeferredRender";
+import "./carrinho-desktop.css";
+import "./pedidos-lista-desktop.css";
 
 // A régua da sub-aba "Em andamento" — contadores, filtro e a escolha da aba
 // que abre com os pedidos achados usam a MESMA, senão a aba aberta e a lista
@@ -387,6 +391,9 @@ function ConteudoDoCarrinho({
   useReleituraDosEnderecosAoVoltar(user?.id, isActive, fetchAddresses);
 
   const [activeTab, setActiveTab] = useState<"cart" | "orders">(initialTab);
+  const computador = useTelaDeComputador();
+  const pedidosSemAbas = computador && activeTab === "orders";
+  const idTituloDaTela = useId();
 
   // Remoção pela lixeira: espera 300 ms pela animação de saída. O Map guarda
   // os metadados da entrada para permitir cancelar (unmount, troca de conta,
@@ -599,14 +606,16 @@ function ConteudoDoCarrinho({
   // montada por baixo do detalhe do pedido (o App passa `initialTab="cart"` e
   // `isActive=false`): trocar de aba ali e voltar depois faria o efeito de
   // "rolar ao topo" (abaixo) apagar a posição que o App restaura na volta.
+  const faixaDeAbasRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (isActive) setActiveTab(initialTab);
+    if (!isActive) return;
+    setActiveTab(initialTab);
   }, [initialTab, isActive]);
 
-  const faixaDeAbasRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
+    if (!isActive) return;
     const faixa = faixaDeAbasRef.current;
-    if (!isActive || !faixa) return;
+    if (!faixa) return;
 
     // Voltar/Avançar troca a seleção sem remontar a faixa. Só acompanha
     // a troca se a aba que ficou inativa ainda estiver com o foco.
@@ -616,7 +625,7 @@ function ConteudoDoCarrinho({
         .querySelector<HTMLButtonElement>(`#tab-${activeTab}`)
         ?.focus({ preventScroll: true });
     }
-  }, [activeTab, isActive]);
+  }, [activeTab, computador, isActive]);
 
   // Directional Tab Transitions
   const [tabDirection, setTabDirection] = useState<number>(0);
@@ -1288,6 +1297,8 @@ function ConteudoDoCarrinho({
   return (
     <div
       ref={regiaoDoCarrinhoRef}
+      data-carrinho-desktop={activeTab === "cart" ? "tela" : undefined}
+      data-pedidos-sem-abas={pedidosSemAbas ? "" : undefined}
       className="pb-customer-summary flex min-h-full flex-col bg-background text-foreground"
     >
       {/* Laudo de acessibilidade 05/09 (onda 3, item B1): o carrinho não
@@ -1295,82 +1306,95 @@ function ConteudoDoCarrinho({
           sr-only: zero pixel muda. Rodada 2 (Codex, 08/09, item 4): com
           initialTab="orders" a tela visível é "Meus Pedidos", mas o h1
           continuava dizendo "Carrinho" — agora acompanha a aba ativa. */}
-      <h1 className="sr-only">
-        {activeTab === "orders" ? "Meus Pedidos" : "Carrinho"}
+      <h1
+        id={idTituloDaTela}
+        tabIndex={pedidosSemAbas ? -1 : undefined}
+        data-pedidos-titulo=""
+        className="sr-only"
+      >
+        {activeTab === "orders"
+          ? pedidosSemAbas
+            ? "Meus pedidos"
+            : "Meus Pedidos"
+          : "Carrinho"}
       </h1>
-      {/* Abas Carrinho / Meus pedidos: o indicador de tinta desliza sob o
-          texto da aba ativa (estilo Tinta, 24/10/2026). */}
-      <div className="sticky top-[-2px] z-50 bg-background/95 px-4 py-3 backdrop-blur-md min-[380px]:px-5 lg:mx-auto lg:w-full lg:px-8 lg:has-[#tab-orders[aria-selected=true]]:min-w-[min(100%,1280px)] lg:has-[#tab-cart[aria-selected=true]]:max-w-7xl lg:has-[#tab-orders[aria-selected=true]]:max-w-[1216px] 2xl:has-[#tab-cart[aria-selected=true]]:max-w-[1440px] 2xl:has-[#tab-orders[aria-selected=true]]:max-w-[1440px]">
-        <div
-          className="relative flex overflow-hidden rounded-2xl bg-muted/60 p-1"
-          role="tablist"
-          ref={faixaDeAbasRef}
-        >
-          <motion.div
-            aria-hidden="true"
-            className="absolute inset-y-1 rounded-xl bg-foreground"
-            initial={false}
-            animate={{
-              left: activeTab === "cart" ? "4px" : "50%",
-              width: "calc(50% - 4px)",
-            }}
-            transition={{ type: "spring", bounce: 0.2, duration: 0.6 }}
-          />
-
-          <button
-            id="tab-cart"
-            role="tab"
-            aria-selected={activeTab === "cart"}
-            aria-controls="painel-cart"
-            tabIndex={activeTab === "cart" ? 0 : -1}
-            onKeyDown={navegarAbasPeloTeclado}
-            onClick={() => {
-              haptic.light();
-              setActiveTab("cart");
-              onNavigate("cart");
-            }}
-            className={cn(
-              "relative z-10 h-11 flex-1 rounded-xl px-3 text-[15px] font-semibold transition-colors duration-300",
-              activeTab === "cart"
-                ? "text-background"
-                : "text-muted-foreground",
-            )}
+      {/* No computador, Carrinho e Meus pedidos já têm acesso separado no cabeçalho. */}
+      {!computador && (
+        <div className="sticky top-[-2px] z-50 bg-background/95 px-4 py-3 backdrop-blur-md min-[380px]:px-5 lg:mx-auto lg:w-full lg:px-8 lg:has-[#tab-orders[aria-selected=true]]:min-w-[min(100%,1280px)] lg:has-[#tab-cart[aria-selected=true]]:max-w-7xl lg:has-[#tab-orders[aria-selected=true]]:max-w-[1216px] 2xl:has-[#tab-cart[aria-selected=true]]:max-w-[1440px] 2xl:has-[#tab-orders[aria-selected=true]]:max-w-[1440px]">
+          <div
+            className="relative flex overflow-hidden rounded-2xl bg-muted/60 p-1"
+            role="tablist"
+            ref={faixaDeAbasRef}
           >
-            Carrinho ({cartCount})
-          </button>
+            <motion.div
+              aria-hidden="true"
+              className="absolute inset-y-1 rounded-xl bg-foreground"
+              initial={false}
+              animate={{
+                left: activeTab === "cart" ? "4px" : "50%",
+                width: "calc(50% - 4px)",
+              }}
+              transition={{ type: "spring", bounce: 0.2, duration: 0.6 }}
+            />
 
-          <button
-            id="tab-orders"
-            role="tab"
-            aria-selected={activeTab === "orders"}
-            aria-controls="painel-orders"
-            tabIndex={activeTab === "orders" ? 0 : -1}
-            onKeyDown={navegarAbasPeloTeclado}
-            onClick={() => {
-              haptic.light();
-              setActiveTab("orders");
-              onNavigate("orders");
-            }}
-            className={cn(
-              "relative z-10 h-11 flex-1 rounded-xl px-3 text-[15px] font-semibold transition-colors duration-300",
-              activeTab === "orders"
-                ? "text-background"
-                : "text-muted-foreground",
-            )}
-          >
-            Meus pedidos
-          </button>
+            <button
+              id="tab-cart"
+              role="tab"
+              aria-selected={activeTab === "cart"}
+              aria-controls="painel-cart"
+              tabIndex={activeTab === "cart" ? 0 : -1}
+              onKeyDown={navegarAbasPeloTeclado}
+              onClick={() => {
+                haptic.light();
+                setActiveTab("cart");
+                onNavigate("cart");
+              }}
+              className={cn(
+                "relative z-10 h-11 flex-1 rounded-xl px-3 text-[15px] font-semibold transition-colors duration-300",
+                activeTab === "cart"
+                  ? "text-background"
+                  : "text-muted-foreground",
+              )}
+            >
+              Carrinho ({cartCount})
+            </button>
+
+            <button
+              id="tab-orders"
+              role="tab"
+              aria-selected={activeTab === "orders"}
+              aria-controls="painel-orders"
+              tabIndex={activeTab === "orders" ? 0 : -1}
+              onKeyDown={navegarAbasPeloTeclado}
+              onClick={() => {
+                haptic.light();
+                setActiveTab("orders");
+                onNavigate("orders");
+              }}
+              className={cn(
+                "relative z-10 h-11 flex-1 rounded-xl px-3 text-[15px] font-semibold transition-colors duration-300",
+                activeTab === "orders"
+                  ? "text-background"
+                  : "text-muted-foreground",
+              )}
+            >
+              Meus pedidos
+            </button>
+          </div>
         </div>
-      </div>
+      )}
 
-      <div className="relative flex w-full flex-1 flex-col overflow-hidden lg:overflow-visible">
+      <div
+        data-carrinho-peca="corpo"
+        className="relative flex w-full flex-1 flex-col overflow-hidden lg:overflow-visible"
+      >
         <AnimatePresence mode="wait" initial={false} custom={tabDirection}>
           {activeTab === "cart" ? (
             <motion.div
               key="cart-content"
               id="painel-cart"
-              role="tabpanel"
-              aria-labelledby="tab-cart"
+              role={computador ? "region" : "tabpanel"}
+              aria-labelledby={computador ? idTituloDaTela : "tab-cart"}
               custom={tabDirection}
               variants={tabVariants}
               initial="enter"
@@ -1431,9 +1455,15 @@ function ConteudoDoCarrinho({
                   )}
                 </div>
               ) : (
-                <div className="mx-auto flex w-full max-w-7xl flex-col items-stretch gap-6 px-4 pb-6 pt-1 min-[380px]:px-5 lg:flex-row lg:items-start lg:gap-8 lg:px-8 lg:py-6 2xl:max-w-[1440px]">
+                <div
+                  data-carrinho-peca="grade"
+                  className="mx-auto flex w-full max-w-7xl flex-col items-stretch gap-6 px-4 pb-6 pt-1 min-[380px]:px-5 lg:flex-row lg:items-start lg:gap-8 lg:px-8 lg:py-6 2xl:max-w-[1440px]"
+                >
                   {/* Coluna Esquerda: Itens, Frete Grátis e Checkout Convidado */}
-                  <div className="w-full min-w-0 flex-1 space-y-6">
+                  <div
+                    data-carrinho-peca="itens"
+                    className="w-full min-w-0 flex-1 space-y-6"
+                  >
                     {/* 20261655000000: a loja nova que ainda não tem como
                         receber pedido nenhum avisa no TOPO, antes do checkout. */}
                     <AvisoLojaSePreparando cart={cart} />
@@ -1473,7 +1503,7 @@ function ConteudoDoCarrinho({
                         checkout tem a própria. Fora da aba, esta desmonta —
                         o lacre do desmonte descarta a resposta em voo. */}
                     {cart.length > 0 && isActive && (
-                      <div className="space-y-3">
+                      <div data-carrinho-peca="frete" className="space-y-3">
                         <ShippingCalculator
                           key={user?.id ?? "convidado"}
                           cart={cart}
@@ -1542,6 +1572,7 @@ function ConteudoDoCarrinho({
                         {freteIncompativelComPagamentoNaEntrega && (
                           <p
                             role="alert"
+                            data-carrinho-peca="frete-incompativel"
                             className="rounded-xl border border-border bg-muted p-3 text-sm text-foreground"
                           >
                             Esta entrega precisa de pagamento pelo app, que esta
@@ -1572,6 +1603,8 @@ function ConteudoDoCarrinho({
                         >
                           <SheetContent
                             side="bottom"
+                            data-carrinho-desktop="dialogo"
+                            data-carrinho-peca="endereco"
                             data-testid="seletor-endereco-entrega"
                             className="mx-auto max-h-[85dvh] gap-0 rounded-t-3xl sm:max-w-md"
                             // A folha abre por ESTADO (sem SheetTrigger): o
@@ -1712,7 +1745,10 @@ function ConteudoDoCarrinho({
                       )}
 
                     {!user && cart.length > 0 && (
-                      <div className="rounded-[18px] border border-border bg-muted/30 p-5">
+                      <div
+                        data-carrinho-peca="convidado"
+                        className="rounded-[18px] border border-border bg-muted/30 p-5"
+                      >
                         {/* Header */}
                         <div className="mb-5 flex items-center gap-3">
                           <div className="flex size-11 items-center justify-center rounded-xl bg-foreground text-background">
@@ -1729,7 +1765,10 @@ function ConteudoDoCarrinho({
                         </div>
 
                         {/* Options/Benefits List */}
-                        <div className="mb-5 space-y-4 border-t border-border pt-4">
+                        <div
+                          data-carrinho-peca="tipos-compra"
+                          className="mb-5 space-y-4 border-t border-border pt-4"
+                        >
                           <div className="flex gap-3">
                             <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-background">
                               <Truck className="size-4 text-foreground/70" />
@@ -1779,7 +1818,10 @@ function ConteudoDoCarrinho({
                         </div>
 
                         {/* Button Actions */}
-                        <div className="flex flex-col gap-3">
+                        <div
+                          data-carrinho-peca="acoes-compra"
+                          className="flex flex-col gap-3"
+                        >
                           <button
                             onClick={() => {
                               haptic.medium();
@@ -1816,12 +1858,18 @@ function ConteudoDoCarrinho({
                   </div>
 
                   {/* Coluna Direita: Resumo do Pedido (Desktop Only) */}
-                  <div className="sticky top-24 hidden w-full shrink-0 space-y-5 rounded-[18px] border border-border bg-background p-6 lg:top-[88px] lg:block lg:w-[380px]">
+                  <div
+                    data-carrinho-peca="resumo"
+                    className="sticky top-24 hidden w-full shrink-0 space-y-5 rounded-[18px] border border-border bg-background p-6 lg:top-[88px] lg:block lg:w-[380px]"
+                  >
                     <div>
                       <h3 className="mb-1 text-lg font-bold tracking-tight text-foreground">
                         Resumo do Pedido
                       </h3>
-                      <p className="font-mono text-[11px] uppercase tracking-[0.12em] text-muted-foreground">
+                      <p
+                        data-carrinho-peca="contagem-do-resumo"
+                        className="font-mono text-[11px] uppercase tracking-[0.12em] text-muted-foreground"
+                      >
                         {cartCount}{" "}
                         {cartCount > 1
                           ? "itens selecionados"
@@ -1970,8 +2018,8 @@ function ConteudoDoCarrinho({
               key="orders-content"
               id="painel-orders"
               tabIndex={-1}
-              role="tabpanel"
-              aria-labelledby="tab-orders"
+              role={pedidosSemAbas ? "region" : "tabpanel"}
+              aria-labelledby={pedidosSemAbas ? idTituloDaTela : "tab-orders"}
               custom={tabDirection}
               variants={tabVariants}
               initial="enter"
@@ -2058,7 +2106,10 @@ function ConteudoDoCarrinho({
                   com pedidos na tela eles não esperam a rede, e sumir e voltar
                   empurrava os cartões para baixo. */}
               {orders.length > 0 && (
-                <div className="mb-4 flex flex-wrap gap-2">
+                <div
+                  data-pedidos-filtros=""
+                  className="mb-4 flex flex-wrap gap-2"
+                >
                   <button
                     aria-pressed={ordersTab === "active"}
                     onClick={() => {
@@ -2195,7 +2246,10 @@ function ConteudoDoCarrinho({
                 !consultaSemContaAberta &&
                 temMaisPedidosDoCliente &&
                 carregarMaisPedidosDoCliente && (
-                  <div className="mt-4 flex flex-col items-center gap-2">
+                  <div
+                    data-pedidos-paginacao=""
+                    className="mt-4 flex flex-col items-center gap-2"
+                  >
                     {erroCarregarMaisPedidosDoCliente && (
                       <p
                         role="alert"
@@ -2230,7 +2284,10 @@ function ConteudoDoCarrinho({
                   abas: não some ao trocar "Em andamento"/"Histórico". Com a
                   consulta aberta ele sai: ela já está na tela. */}
               {user && orders.length > 0 && !consultaSemContaAberta && (
-                <p className="mx-auto mt-6 max-w-[300px] text-center text-sm leading-relaxed text-muted-foreground">
+                <p
+                  data-pedidos-ajuda=""
+                  className="mx-auto mt-6 max-w-[300px] text-center text-sm leading-relaxed text-muted-foreground"
+                >
                   <PedidoQueNaoApareceAqui
                     whatsappDaLoja={config.whatsappNumber}
                     onConsultarOutraConta={() => {
@@ -2250,6 +2307,8 @@ function ConteudoDoCarrinho({
         onOpenChange={setConfirmandoEsvaziar}
       >
         <AlertDialogContent
+          data-carrinho-desktop="dialogo"
+          data-carrinho-peca="esvaziar"
           overlayClassName="z-[130]"
           className="z-[130] sm:max-w-sm"
           onCloseAutoFocus={(evento) => {

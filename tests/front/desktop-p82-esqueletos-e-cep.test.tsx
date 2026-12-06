@@ -191,7 +191,17 @@ describe("P82 A — esqueleto de Favoritos sem reserva de altura desconhecida", 
     expect(celular(lista)).toBe("px-4");
     // Nenhum elemento novo: a lista segue logo depois do cabeçalho.
     expect(lista.previousElementSibling?.tagName).toBe("HEADER");
-    expect(container.querySelector("[aria-hidden=true]")).toBeNull();
+    const acoes = [
+      ...container.querySelectorAll("[data-favoritos-acoes-esqueleto]"),
+    ];
+    expect(acoes).toHaveLength(lista.children.length);
+    expect(
+      acoes.every(
+        (el) =>
+          el.hasAttribute("hidden") &&
+          el.getAttribute("aria-hidden") === "true",
+      ),
+    ).toBe(true);
   });
 
   it.each([

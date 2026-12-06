@@ -2,9 +2,15 @@ import { Skeleton } from "@/components/ui/skeleton";
 
 export function ProductCardSkeleton() {
   return (
-    <div className="flex h-full flex-1 flex-col gap-0.5 overflow-hidden rounded-[2rem] border border-zinc-200/60 bg-zinc-50/30 p-2.5">
+    <div
+      data-vitrine-cartao="reserva"
+      className="flex h-full flex-1 flex-col gap-0.5 overflow-hidden rounded-[2rem] border border-zinc-200/60 bg-zinc-50/30 p-2.5"
+    >
       {/* Image Skeleton */}
-      <Skeleton className="mb-2 aspect-[4/5] w-full rounded-2xl" />
+      <Skeleton
+        data-vitrine-foto-reserva=""
+        className="mb-2 aspect-[4/5] w-full rounded-2xl"
+      />
 
       {/* Category Skeleton */}
       <Skeleton className="mb-1 h-3 w-1/3" />

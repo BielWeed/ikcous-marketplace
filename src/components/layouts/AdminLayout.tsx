@@ -7,6 +7,7 @@ import {
 import { ConexaoDoPainel } from "@/components/layouts/ConexaoDoPainel";
 import { IlhaDeAtualizacao } from "@/components/pwa/IlhaDeAtualizacao";
 import { Button } from "@/components/ui/button";
+import { buildIdentity } from "@/config/buildIdentity";
 import { NOMES_DO_PAINEL } from "@/config/nomes-do-painel";
 import { useStore } from "@/contexts/StoreContext";
 import { useAnalytics } from "@/hooks/useAnalytics";
@@ -25,6 +26,7 @@ import { pedirPedidosSemFiltroAntigo } from "@/lib/atalho-do-inicio-para-pedidos
 import { FILTRO_POSTGREST_AVALIACAO_PARA_ATENDER } from "@/lib/avaliacoes-para-atender";
 import { contagemDe, lerListaAdmin } from "@/lib/devolucao";
 import { marcarEscapeSintetico } from "@/lib/escape-sintetico";
+import { imagemRedimensionada, usarImagemOriginal } from "@/lib/imageUrl";
 import {
   INICIO_HISTORICO_CATEGORIAS,
   fimDoDiaUtcCategorias,
@@ -40,6 +42,7 @@ import {
   aguardarComPrazo,
   erroDeConsultaSemResposta,
 } from "@/lib/prazo-da-requisicao";
+import { primeiraLetra } from "@/lib/primeira-letra";
 import {
   aguardarSaidaDoCanal,
   registrarSaidaDoCanal,
@@ -61,6 +64,7 @@ import { avancarTrilha, origemDaTrilha } from "@/utils/trilha-do-painel";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowLeft,
+  ArrowRight,
   Bell,
   Layers,
   Lock,
@@ -71,11 +75,14 @@ import {
   ShoppingBag,
   Store,
   TriangleAlert,
+  UserRound,
   Users,
   WifiOff,
 } from "lucide-react";
 import React from "react";
 
+import "./admin-barra-lateral.css";
+import "./admin-perfil-no-topo.css";
 import "./temas-do-painel.css";
 import "./temas-do-painel-cores.css";
 
@@ -128,6 +135,40 @@ interface AdminLayoutProps {
   currentView: View;
   onNavigate: (view: View) => void;
   onBack?: () => void;
+}
+
+function LogoDaBarraDoPainel({
+  logoUrl,
+  iniciais,
+}: Readonly<{ logoUrl: string; iniciais: string }>) {
+  const [indisponivel, setIndisponivel] = React.useState(false);
+  const src = /\.svg(\?|$)/i.test(logoUrl)
+    ? logoUrl
+    : imagemRedimensionada(logoUrl, { width: 240, quality: 80 });
+
+  return (
+    <span aria-hidden="true" className="admin-lateral-monograma">
+      {src && !indisponivel ? (
+        <img
+          src={src}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          onError={(event) => {
+            if (
+              src !== logoUrl &&
+              usarImagemOriginal(event.currentTarget, logoUrl)
+            ) {
+              return;
+            }
+            setIndisponivel(true);
+          }}
+        />
+      ) : (
+        iniciais
+      )}
+    </span>
+  );
 }
 
 /**
@@ -852,7 +893,7 @@ export function AdminLayout({
   const notificationBellTarget: View = "admin-notifications";
 
   /**
-   * A bolinha vermelha acende quando ha algo esperando pelo lojista — OU
+   * O indicador do sino acende quando ha algo esperando pelo lojista — OU
    * quando o app nao conseguiu conferir se ha. `naoConseguiuConferirAvisos`
    * entra aqui pelo mesmo motivo da tela de Notificacoes (AdminNotifications
    * View) nunca mostrar "Tudo em dia" com uma fonte caida: falha e "nada
@@ -1035,7 +1076,23 @@ export function AdminLayout({
     paiDaTelaDoAdmin(view, origemDaView, !!isOrderDetailsSubView);
 
   const parentView = getParentView(currentView);
+  const estaNasNotificacoes =
+    currentView === notificationBellTarget ||
+    parentView === notificationBellTarget;
   const isSubView = parentView !== "profile" || isOrderDetailsSubView;
+  const estaNoInicio =
+    currentView === "admin" || currentView === "admin-dashboard";
+  // As abas sem um pai no painel voltam ao Início no desktop, não ao Perfil.
+  const destinoDoVoltarDesktop =
+    parentView === "profile" ? "admin-dashboard" : parentView;
+  const voltarPara = (destino: View) => {
+    haptic.light();
+    if (onBack) {
+      onBack();
+    } else {
+      onNavigate(destino);
+    }
+  };
 
   useDocumentMeta({
     title: `${Object.hasOwn(NOMES_DO_PAINEL, currentView) ? NOMES_DO_PAINEL[currentView as keyof typeof NOMES_DO_PAINEL] : "Painel"} | ${nomeDaLoja(config)}`,
@@ -1052,6 +1109,13 @@ export function AdminLayout({
   );
 
   const barraAcoplada = useBarraAcoplada();
+  const lojaDaBarra = nomeDaLoja(config);
+  const logoDaBarra = config.logoUrl?.trim() || buildIdentity.localUrls.header;
+  const nomesDaLoja = lojaDaBarra.trim().split(/\s+/);
+  const iniciaisDaLoja =
+    nomesDaLoja.length > 1
+      ? primeiraLetra(nomesDaLoja[0]) + primeiraLetra(nomesDaLoja.at(-1))
+      : primeiraLetra(nomesDaLoja[0], 2, "L");
 
   return React.createElement(
     ContextoDaBarra.Provider,
@@ -1073,7 +1137,7 @@ export function AdminLayout({
     >
       {/* No computador, os mesmos destinos e estados ficam na lateral. */}
       <aside
-        className="z-50 hidden w-64 shrink-0 flex-col justify-between gap-6 overflow-y-auto border-r border-admin-border bg-admin-nav p-5 lg:flex"
+        className="admin-barra-lateral z-50 hidden w-64 shrink-0 flex-col overflow-hidden border-r border-admin-border bg-admin-surface lg:flex"
         style={
           {
             viewTransitionName: isViewTransitionSupported
@@ -1082,20 +1146,22 @@ export function AdminLayout({
           } as React.CSSProperties
         }
       >
-        <div className="space-y-7">
-          <div className="space-y-5">
-            <h1 className="min-w-0 break-words text-xl font-semibold leading-tight text-zinc-50">
-              {nomeDaLoja(config)}{" "}
-              <span className="mt-1 block text-xs font-normal text-[#A1A1AD]">
-                Admin
-              </span>
-            </h1>
-            <ConexaoDoPainel estado={estadoDeOperacao} />
+        <div className="admin-lateral-corpo">
+          <div className="admin-lateral-identidade">
+            <LogoDaBarraDoPainel
+              key={logoDaBarra}
+              logoUrl={logoDaBarra}
+              iniciais={iniciaisDaLoja}
+            />
+            <div className="min-w-0">
+              <p className="admin-lateral-loja">{lojaDaBarra}</p>
+              <p className="admin-lateral-papel">Painel administrativo</p>
+            </div>
           </div>
-          <nav
-            aria-label="Navegação do painel"
-            className="flex flex-col gap-1.5"
-          >
+          <nav aria-label="Navegação do painel" className="admin-lateral-nav">
+            <p aria-hidden="true" className="admin-lateral-secao">
+              Operação
+            </p>
             <button
               type="button"
               aria-label="Vender"
@@ -1107,41 +1173,47 @@ export function AdminLayout({
               onMouseEnter={() => handleMouseEnter("admin-pdv")}
               onMouseLeave={handleMouseLeave}
               onTouchStart={() => handleMouseEnter("admin-pdv", true)}
-              className={cn(
-                "relative mb-3 flex min-h-14 w-full items-center gap-3 rounded-2xl border border-admin-border-strong px-3 text-left text-sm font-semibold transition-transform active:scale-95",
-                currentView === "admin-pdv"
-                  ? ABA_ATIVA
-                  : "bg-admin-raised text-zinc-50",
-              )}
+              className="admin-lateral-vender"
             >
-              {currentView === "admin-pdv" && (
-                <span aria-hidden="true" className={TRACO_ABA_ATIVA} />
-              )}
-              <span
-                className={cn(
-                  "flex size-8 items-center justify-center rounded-xl border",
-                  currentView === "admin-pdv"
-                    ? ICONE_ABA_ATIVA
-                    : "border-emerald-400/20 bg-emerald-400/10 text-emerald-400",
-                )}
-              >
-                <ScanBarcode aria-hidden="true" className="size-5" />
-              </span>
-              <span
-                className={
-                  currentView === "admin-pdv" ? "font-bold" : undefined
-                }
-              >
-                Vender
-              </span>
+              <ScanBarcode aria-hidden="true" />
+              <span>Vender</span>
+              <ArrowRight aria-hidden="true" className="admin-lateral-seta" />
             </button>
+            <button
+              type="button"
+              aria-label={nomeDoSino}
+              aria-current={estaNasNotificacoes ? "page" : undefined}
+              data-falha={naoConseguiuConferirAvisos ? "" : undefined}
+              title={
+                naoConseguiuConferirAvisos
+                  ? "Falha ao conferir avisos"
+                  : undefined
+              }
+              onClick={() => {
+                haptic.light();
+                onNavigate(notificationBellTarget);
+              }}
+              onMouseEnter={() => handleMouseEnter(notificationBellTarget)}
+              onMouseLeave={handleMouseLeave}
+              className="admin-lateral-notificacoes"
+            >
+              <Bell aria-hidden="true" />
+              <span>Notificações</span>
+              {temAvisoNoSino && (
+                <span aria-hidden="true" className="admin-lateral-aviso" />
+              )}
+            </button>
+            <p aria-hidden="true" className="admin-lateral-secao">
+              Navegação
+            </p>
             {navItems.map((item) => {
               const Icon = item.icon;
-              const parentView = getParentView(currentView);
               const isActive =
-                currentView === item.view ||
-                (item.view === "admin-dashboard" && currentView === "admin") ||
-                (parentView === item.view && currentView !== "admin-pdv");
+                !estaNasNotificacoes &&
+                (currentView === item.view ||
+                  (item.view === "admin-dashboard" &&
+                    currentView === "admin") ||
+                  (parentView === item.view && currentView !== "admin-pdv"));
               return (
                 <button
                   key={item.view}
@@ -1156,29 +1228,14 @@ export function AdminLayout({
                   onMouseEnter={() => handleMouseEnter(item.view)}
                   onMouseLeave={handleMouseLeave}
                   onTouchStart={() => handleMouseEnter(item.view, true)}
-                  className={cn(
-                    "relative flex min-h-11 w-full items-center gap-3 rounded-2xl px-3 py-2 text-left text-sm transition-[color,transform] active:scale-95",
-                    isActive ? ABA_ATIVA : "text-[#A1A1AD] hover:text-white",
-                  )}
+                  className="admin-lateral-aba"
                 >
-                  {isActive && (
-                    <span aria-hidden="true" className={TRACO_ABA_ATIVA} />
-                  )}
-                  <span
-                    className={cn(
-                      "flex size-8 shrink-0 items-center justify-center rounded-xl border",
-                      isActive ? ICONE_ABA_ATIVA : item.cor,
-                    )}
-                  >
-                    <Icon aria-hidden="true" className="size-5" />
-                  </span>
-                  <span className={cn("flex-1", isActive && "font-bold")}>
-                    {item.label}
-                  </span>
+                  <Icon aria-hidden="true" />
+                  <span>{item.label}</span>
                   {item.view === "admin-orders" && pendingOrdersCount > 0 && (
                     <span
                       aria-hidden="true"
-                      className="flex h-5 min-w-5 items-center justify-center rounded-full bg-[#B82243] px-1.5 text-[11px] font-bold text-white"
+                      className="admin-lateral-pendencias"
                     >
                       {pendingOrdersCount > 99 ? "99+" : pendingOrdersCount}
                     </span>
@@ -1188,58 +1245,21 @@ export function AdminLayout({
             })}
           </nav>
         </div>
-        <div className="flex flex-col gap-2 pt-5">
+        <footer className="admin-lateral-rodape">
+          <ConexaoDoPainel estado={estadoDeOperacao} />
           <Button
+            type="button"
             variant="ghost"
             onClick={() => {
               haptic.light();
-              if (onBack) {
-                onBack();
-              } else {
-                onNavigate(parentView as View);
-              }
+              onNavigate("profile");
             }}
-            onMouseEnter={() => handleMouseEnter(parentView as any)}
-            onMouseLeave={handleMouseLeave}
-            className="min-h-11 w-full justify-start gap-3 rounded-2xl border border-admin-border-strong bg-admin-raised px-3 text-xs text-zinc-50"
+            className="admin-lateral-perfil"
           >
-            <ArrowLeft aria-hidden="true" className="size-5 text-violet-300" />
-            {isSubView ? "Voltar" : "Perfil"}
+            <UserRound aria-hidden="true" />
+            Voltar ao perfil
           </Button>
-          <Button
-            variant="ghost"
-            aria-label={nomeDoSino}
-            title={
-              naoConseguiuConferirAvisos
-                ? "Falha ao conferir avisos"
-                : undefined
-            }
-            onClick={() => {
-              haptic.light();
-              onNavigate(notificationBellTarget);
-            }}
-            onMouseEnter={() => handleMouseEnter(notificationBellTarget)}
-            onMouseLeave={handleMouseLeave}
-            className="relative min-h-11 w-full justify-start gap-3 rounded-2xl border border-admin-border-strong bg-admin-raised px-3 text-xs text-zinc-50"
-          >
-            <Bell
-              aria-hidden="true"
-              className={cn(
-                "size-5",
-                naoConseguiuConferirAvisos
-                  ? "text-[#FFA1B0]"
-                  : "text-[#75DBFF]",
-              )}
-            />
-            <span>Notificações</span>
-            {temAvisoNoSino && (
-              <span
-                aria-hidden="true"
-                className="ml-auto size-2 animate-pulse rounded-full bg-red-500"
-              />
-            )}
-          </Button>
-        </div>
+        </footer>
       </aside>
 
       {/* Main Area Wrapper */}
@@ -1258,19 +1278,26 @@ export function AdminLayout({
             } as React.CSSProperties
           }
         >
+          {!estaNoInicio && (
+            <div className="admin-voltar-desktop">
+              <Button
+                variant="ghost"
+                onClick={() => voltarPara(destinoDoVoltarDesktop)}
+                onMouseEnter={() => handleMouseEnter(destinoDoVoltarDesktop)}
+                onMouseLeave={handleMouseLeave}
+                className="flex min-h-11 w-fit gap-1.5 rounded-xl border border-solid border-admin-border-strong bg-admin-raised px-3 text-sm font-semibold hover:bg-admin-hover has-[>svg]:px-3"
+              >
+                <ArrowLeft aria-hidden="true" className="size-5" />
+                Voltar
+              </Button>
+            </div>
+          )}
           <div className="mx-auto max-w-7xl lg:hidden">
             <div className="flex items-center gap-2 py-2.5 min-[360px]:gap-3">
               <Button
                 variant="ghost"
-                onClick={() => {
-                  haptic.light();
-                  if (onBack) {
-                    onBack();
-                  } else {
-                    onNavigate(parentView as View);
-                  }
-                }}
-                onMouseEnter={() => handleMouseEnter(parentView as any)}
+                onClick={() => voltarPara(parentView)}
+                onMouseEnter={() => handleMouseEnter(parentView)}
                 onMouseLeave={handleMouseLeave}
                 className="min-h-11 min-w-11 shrink-0 gap-1.5 rounded-2xl border border-solid border-admin-border-strong bg-admin-raised px-3 text-[15px] font-semibold text-foreground hover:bg-admin-hover min-[360px]:gap-2 min-[360px]:px-3.5 min-[360px]:text-base"
               >

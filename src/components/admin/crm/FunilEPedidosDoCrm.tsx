@@ -149,7 +149,7 @@ function estiloDoStatus(status: string): {
 
 function FunilEmEtapas({ medidas }: Readonly<{ medidas: EtapaMedida[] }>) {
   return (
-    <div className="flex items-stretch gap-1">
+    <div data-relatorios-etapas="" className="flex items-stretch gap-1">
       {medidas.map((etapa, i) => (
         <div
           key={etapa.chave}
@@ -164,6 +164,9 @@ function FunilEmEtapas({ medidas }: Readonly<{ medidas: EtapaMedida[] }>) {
             />
           )}
           <div className="min-h-14 min-w-0 flex-1 rounded-xl border border-admin-border bg-admin-raised py-1 text-center">
+            <span data-relatorios-so-desktop="" aria-hidden="true">
+              {etapa.rotulo}
+            </span>
             <p
               className={cn(
                 "text-admin-text font-extrabold tabular-nums",
@@ -341,7 +344,10 @@ export function FunilEPedidosDoCrm({
         ];
   });
   return (
-    <div className="space-y-4 xl:grid xl:grid-cols-2 xl:items-start xl:gap-6 xl:space-y-0 xl:[&:has(>[aria-hidden=true])>*]:col-span-2 xl:[&>*]:min-w-0 xl:[&>.metricas-painel]:col-span-2 xl:[&>[role=alert]]:col-span-2">
+    <div
+      data-relatorios-funil=""
+      className="space-y-4 xl:grid xl:grid-cols-2 xl:items-start xl:gap-6 xl:space-y-0 xl:[&:has(>[aria-hidden=true])>*]:col-span-2 xl:[&>*]:min-w-0 xl:[&>.metricas-painel]:col-span-2 xl:[&>[role=alert]]:col-span-2"
+    >
       {!carregando && erro && visao && !offline && (
         <div
           role="alert"

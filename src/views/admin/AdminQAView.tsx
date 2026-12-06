@@ -1,10 +1,10 @@
 import { AdminHelpModal } from "@/components/admin/AdminHelpModal";
 import { AdminPageHeader } from "@/components/admin/AdminPageHeader";
+import "./clientes-desktop.css";
 import { FolhaDeResposta } from "@/components/admin/atendimento/FolhaDeResposta";
 import {
   Avatar,
   AvisoDeProblema,
-  BOTAO_DE_ICONE,
   BOTAO_DE_ICONE_EXCLUIR,
   BOTAO_NEUTRO,
   BarraDeProporcao,
@@ -41,8 +41,6 @@ import { aoChegarPorAviso } from "@/utils/chegada-por-aviso";
 import {
   AlertCircle,
   Check,
-  ChevronDown,
-  ChevronUp,
   HelpCircle,
   MessageSquare,
   Search,
@@ -120,8 +118,7 @@ export const AdminQAView = memo(function AdminQAView({
     "",
   );
   const [isTyping, setIsTyping] = useState(false);
-  // "compact": cada cartão fecha os detalhes (a seta abre); "detailed": tudo
-  // aberto de uma vez. Mesma chave de antes — a escolha da lojista continua.
+  // O modo detalhado mostra perguntas e respostas completas em toda a lista.
   const [viewMode, setViewMode] = useLocalStorage<"detailed" | "compact">(
     "admin_qa_view_mode",
     "compact",
@@ -135,9 +132,6 @@ export const AdminQAView = memo(function AdminQAView({
     focoPendente.current?.()?.focus();
     focoPendente.current = null;
   }, [confirmDeleteId, active]);
-  const [expandedQuestionId, setExpandedQuestionId] = useState<string | null>(
-    null,
-  );
   const [refreshTrigger, setRefreshTrigger] = useState(0);
 
   const [totalCount, setTotalCount] = useState(() => cachedQAStats?.total || 0);
@@ -742,13 +736,11 @@ export const AdminQAView = memo(function AdminQAView({
   const renderQuestion = (q: Question) => {
     const isAnswered = q.answers.length > 0;
     const isConfirmingDelete = confirmDeleteId === q.id;
-    const aberto = detalhado || expandedQuestionId === q.id;
-    const alternar = () => setExpandedQuestionId(aberto ? null : q.id);
 
     return (
       <li
         key={q.id}
-        className="rounded-2xl border border-solid border-admin-border bg-admin-surface p-3.5 lg:rounded-3xl lg:p-6"
+        className="clientes-pergunta rounded-2xl border border-solid border-admin-border bg-admin-surface p-3.5 lg:rounded-3xl lg:p-6"
       >
         <div className="flex items-start gap-3">
           <Avatar nome={q.customerName} />
@@ -789,13 +781,13 @@ export const AdminQAView = memo(function AdminQAView({
         <p
           className={cn(
             "mt-3 break-words text-base italic text-zinc-100",
-            aberto ? "whitespace-pre-wrap" : "line-clamp-2",
+            detalhado ? "whitespace-pre-wrap" : "line-clamp-2",
           )}
         >
           “{q.question}”
         </p>
 
-        {aberto && isAnswered && (
+        {detalhado && isAnswered && (
           <div className="mt-3 space-y-2">
             {q.answers.map((ans) => (
               <div
@@ -819,7 +811,7 @@ export const AdminQAView = memo(function AdminQAView({
           </div>
         )}
 
-        <div className="mt-3">
+        <div className="clientes-atendimento-acoes mt-3">
           {isConfirmingDelete ? (
             <ConfirmarExclusao
               frase="Excluir esta pergunta? As respostas dela também serão apagadas. Não dá para desfazer."
@@ -865,21 +857,6 @@ export const AdminQAView = memo(function AdminQAView({
               >
                 <Trash2 aria-hidden="true" className="size-5" />
               </button>
-              {!detalhado && (
-                <button
-                  type="button"
-                  onClick={alternar}
-                  aria-expanded={aberto}
-                  aria-label={`Mostrar detalhes da pergunta de ${q.customerName}`}
-                  className={BOTAO_DE_ICONE}
-                >
-                  {aberto ? (
-                    <ChevronUp aria-hidden="true" className="size-5" />
-                  ) : (
-                    <ChevronDown aria-hidden="true" className="size-5" />
-                  )}
-                </button>
-              )}
             </div>
           )}
         </div>
@@ -901,7 +878,7 @@ export const AdminQAView = memo(function AdminQAView({
     return (
       <ul
         className={cn(
-          "space-y-3 transition-opacity duration-300 lg:space-y-4 xl:grid xl:grid-cols-2 xl:items-start xl:gap-6 xl:space-y-0 xl:[&>li:last-child:nth-child(odd)]:col-span-2",
+          "clientes-perguntas-lista space-y-3 transition-opacity duration-300 lg:space-y-0",
           loading && "pointer-events-none opacity-50",
         )}
       >
@@ -913,18 +890,18 @@ export const AdminQAView = memo(function AdminQAView({
   return (
     <div
       ref={viewRef}
-      className="h-auto bg-admin-bg pb-admin text-zinc-100 lg:pb-12"
+      className="clientes-atendimento h-auto bg-admin-bg pb-admin text-zinc-100 lg:pb-12"
     >
       {/* O título da tela continua existindo para o leitor de tela (h1), mas
           some da vista: o alternador logo abaixo já diz "Perguntas". */}
-      <div className="sr-only">
+      <div className="clientes-atendimento-titulo sr-only">
         <AdminPageHeader titulo={NOMES_DO_PAINEL["admin-qa"]} />
-        <h2 ref={tituloListaRef} tabIndex={-1}>
+        <h2 ref={tituloListaRef} tabIndex={-1} className="sr-only">
           Lista de perguntas
         </h2>
       </div>
 
-      <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-4 pt-3 lg:max-w-none lg:gap-4 lg:px-6 lg:pt-6 xl:grid xl:grid-cols-2 xl:gap-6 xl:[&>div:first-child]:col-span-2 xl:[&>section]:col-span-2">
+      <div className="clientes-atendimento-faixa mx-auto flex w-full max-w-3xl flex-col gap-3 px-4 pt-3 lg:max-w-none lg:gap-4 lg:px-6 lg:pt-6 xl:grid xl:grid-cols-2 xl:gap-6 xl:[&>div:first-child]:col-span-2 xl:[&>section]:col-span-2">
         {/* Perguntas e Avaliações dividem uma porta só (Clientes): o
             alternador leva de uma à outra, e a ajuda mora ao lado. */}
         <div className="flex items-center gap-2">
@@ -1029,7 +1006,7 @@ export const AdminQAView = memo(function AdminQAView({
             real (PAINEL-16 já o tinha deixado sem valor). */}
       </div>
 
-      <main className="mx-auto mt-4 w-full max-w-3xl px-4 lg:mt-6 lg:max-w-none lg:px-6">
+      <main className="clientes-atendimento-faixa mx-auto mt-4 w-full max-w-3xl px-4 lg:mt-6 lg:max-w-none lg:px-6">
         {isOffline && (
           <div className="mb-3">
             <AvisoDeProblema>

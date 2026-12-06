@@ -256,7 +256,10 @@ export function FolhaDoFornecedor({
     // eslint-disable-next-line security/detect-object-injection -- idem.
     const erro = erros[campo];
     return (
-      <div className="space-y-1.5">
+      <div
+        data-fornecedor-largura-toda={campo === "nome" ? "" : undefined}
+        className="space-y-1.5"
+      >
         <Label
           htmlFor={id(campo)}
           className="text-sm font-semibold text-zinc-200"
@@ -322,7 +325,8 @@ export function FolhaDoFornecedor({
             e.preventDefault();
             void salvar();
           }}
-          className="space-y-5"
+          data-fornecedor-formulario=""
+          className="space-y-5 lg:space-y-0"
         >
           {offline && (
             <p
@@ -363,7 +367,7 @@ export function FolhaDoFornecedor({
             aoMudar={(uf) => mudar("uf", uf)}
             erro={erros.uf}
           />
-          <div className="space-y-1.5">
+          <div data-fornecedor-largura-toda="" className="space-y-1.5">
             <Label
               htmlFor={id("observacoes")}
               className="text-sm font-semibold text-zinc-200"

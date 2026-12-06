@@ -147,7 +147,7 @@ class Observador {
 
 const TITULO = "Chegaram novidades";
 const MENSAGEM = "Veja os produtos que chegaram hoje";
-const CAMINHO = "/about-store";
+const CAMINHO = "/orders";
 
 function esperar(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -197,8 +197,6 @@ describe("Avisar clientes — falha não apaga a campanha", () => {
     hospedeiro.querySelector<HTMLInputElement>("#push-title")!;
   const campoMensagem = () =>
     hospedeiro.querySelector<HTMLTextAreaElement>("#push-body")!;
-  const campoCaminho = () =>
-    hospedeiro.querySelector<HTMLInputElement>("#push-custom-path")!;
   const seletorDestino = () =>
     hospedeiro.querySelector<HTMLSelectElement>('select[name="destType"]')!;
 
@@ -217,7 +215,7 @@ describe("Avisar clientes — falha não apaga a campanha", () => {
     campo.dispatchEvent(new Event("input", { bubbles: true }));
   }
 
-  async function prepararCampanha(destino: "cart" | "custom" = "custom") {
+  async function prepararCampanha(destino: "cart" | "orders" = "orders") {
     const { AdminPushView } = await import("@/views/admin/AdminPushView");
     await act(async () => {
       raiz.render(<AdminPushView onNavigate={vi.fn()} />);
@@ -231,12 +229,8 @@ describe("Avisar clientes — falha não apaga a campanha", () => {
     await act(async () => {
       digitar(campoTitulo(), TITULO);
       digitar(campoMensagem(), MENSAGEM);
-      if (destino === "custom") {
-        digitar(campoCaminho(), CAMINHO);
-      } else {
-        seletorDestino().value = destino;
-        seletorDestino().dispatchEvent(new Event("change", { bubbles: true }));
-      }
+      seletorDestino().value = destino;
+      seletorDestino().dispatchEvent(new Event("change", { bubbles: true }));
     });
     // Aguarda o formulário devolver o texto ao componente.
     await act(async () => {
@@ -267,13 +261,13 @@ describe("Avisar clientes — falha não apaga a campanha", () => {
   function conferirCampanhaPreservada() {
     expect(campoTitulo().value).toBe(TITULO);
     expect(campoMensagem().value).toBe(MENSAGEM);
-    expect(campoCaminho().value).toBe(CAMINHO);
+    expect(seletorDestino().value).toBe("orders");
     expect(invokeSendPush).toHaveBeenCalledWith("send-push", {
       body: expect.objectContaining({ url: CAMINHO }),
     });
   }
 
-  it.each(["cart", "custom"] as const)(
+  it.each(["cart", "orders"] as const)(
     "entrega confirmada limpa texto e destino %s",
     async (destino) => {
       await prepararCampanha(destino);
@@ -281,7 +275,6 @@ describe("Avisar clientes — falha não apaga a campanha", () => {
 
       expect(campoTitulo().value).toBe("");
       expect(campoMensagem().value).toBe("");
-      expect(campoCaminho().value).toBe("");
       expect(seletorDestino().value).toBe("home");
       expect(ajustarLog).toHaveBeenCalledWith({ recipient_count: 1 });
       const { toast } = await import("sonner");
@@ -389,7 +382,6 @@ describe("Avisar clientes — falha não apaga a campanha", () => {
 
     expect(campoTitulo().value).toBe("");
     expect(campoMensagem().value).toBe("");
-    expect(campoCaminho().value).toBe("");
     expect(seletorDestino().value).toBe("home");
     const { toast } = await import("sonner");
     expect(toast.warning).toHaveBeenCalledWith(

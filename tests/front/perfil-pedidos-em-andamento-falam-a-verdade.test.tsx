@@ -326,7 +326,7 @@ describe("ProfileView — cartão Pedidos em Andamento fala a verdade", () => {
 
   const formas: PaymentMethod[] = ["cash", "card", "pix"];
   it.each(formas)(
-    "retirada liberada (%s): a linha do tempo diz 'Pronto para retirar', não 'A caminho'",
+    "retirada liberada (%s): a trilha diz 'Pronto p/ retirar', não 'A caminho'",
     async (forma) => {
       await renderizar([
         pedido({
@@ -337,9 +337,11 @@ describe("ProfileView — cartão Pedidos em Andamento fala a verdade", () => {
         }),
       ]);
 
-      const lista = hospedeiro.querySelector("ol");
-      expect(lista?.textContent).toContain("Pronto para retirar");
-      expect(lista?.textContent).not.toContain("A caminho");
+      const trilha = hospedeiro.querySelector('[role="progressbar"]');
+      expect(trilha?.getAttribute("aria-valuetext")).toContain(
+        "Pronto p/ retirar",
+      );
+      expect(trilha?.textContent).not.toContain("A caminho");
     },
   );
 
@@ -353,8 +355,8 @@ describe("ProfileView — cartão Pedidos em Andamento fala a verdade", () => {
       }),
     ]);
 
-    const lista = hospedeiro.querySelector("ol");
-    expect(lista?.textContent).toContain("A caminho");
-    expect(lista?.textContent).not.toContain("Pronto para retirar");
+    const trilha = hospedeiro.querySelector('[role="progressbar"]');
+    expect(trilha?.getAttribute("aria-valuetext")).toContain("A caminho");
+    expect(trilha?.textContent).not.toContain("Pronto p/ retirar");
   });
 });

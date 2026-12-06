@@ -3,8 +3,8 @@
 // Caça por mutação no Perfil ("Meu perfil"): o cartão "Pedidos em andamento"
 // escreve DOIS números que a cliente lê como verdade, e nenhum teste os
 // prendia:
-//   1. "+N outro(s) item(ns)" ao lado do pedido: só aparece quando o pedido
-//      tem MAIS de um item (com 1 item não pode dizer "+0 outros itens").
+//   1. "+N" sobre a miniatura quando houver outros produtos, e unidades
+//      no resumo, como em Meus pedidos.
 //   2. A lista fechada mostra UM pedido só, o botão "Ver mais (N outro/outros)"
 //      conta os que ficaram escondidos, e com um único pedido o botão nem
 //      existe.
@@ -153,25 +153,42 @@ describe("ProfileView — o cartão Pedidos em andamento conta itens e pedidos e
       /^Ver (mais|menos)/.test(b.textContent?.trim() ?? ""),
     );
 
-  it("pedido com 1 item só: nenhuma frase de '+ outros itens'", async () => {
+  it("uma linha com 3 unidades diz '3 itens', sem selo de outros produtos", async () => {
+    const ordem = pedido("11111111-aaaa-bbbb-cccc-000000000001", 1);
+    ordem.items[0].quantity = 3;
+    await renderizar([ordem]);
+
+    expect(hospedeiro.textContent).toContain("3 itens");
+    expect(hospedeiro.textContent).not.toMatch(/\+\d/);
+  });
+
+  it.each([
+    [2, "+1"],
+    [4, "+3"],
+  ] as const)(
+    "pedido com %i produtos mostra %s na miniatura e o total no cartão",
+    async (itens, selo) => {
+      await renderizar([pedido("11111111-aaaa-bbbb-cccc-000000000004", itens)]);
+
+      expect(hospedeiro.textContent).toContain(selo);
+      expect(hospedeiro.textContent).not.toContain("outros itens");
+      expect(hospedeiro.textContent).toContain("Total do pedido");
+    },
+  );
+
+  it("usa a trilha e o botão de copiar do cartão de Meus pedidos", async () => {
     await renderizar([pedido("11111111-aaaa-bbbb-cccc-000000000001", 1)]);
 
-    expect(hospedeiro.textContent).not.toContain("outro item");
-    expect(hospedeiro.textContent).not.toContain("outros itens");
-    expect(hospedeiro.textContent).not.toContain("+0");
-  });
-
-  it("pedido com 2 itens diz '+1 outro item' (singular)", async () => {
-    await renderizar([pedido("11111111-aaaa-bbbb-cccc-000000000002", 2)]);
-
-    expect(hospedeiro.textContent).toContain("+1 outro item");
-    expect(hospedeiro.textContent).not.toContain("outros itens");
-  });
-
-  it("pedido com 4 itens diz '+3 outros itens' (plural)", async () => {
-    await renderizar([pedido("11111111-aaaa-bbbb-cccc-000000000004", 4)]);
-
-    expect(hospedeiro.textContent).toContain("+3 outros itens");
+    const trilha = hospedeiro.querySelector(
+      '[role="progressbar"][aria-label="Andamento do pedido"]',
+    );
+    expect(trilha).not.toBeNull();
+    expect(trilha?.getAttribute("aria-valuetext")).toContain("Em separação");
+    expect(hospedeiro.textContent).toContain("Próxima etapa:");
+    expect(
+      hospedeiro.querySelector('button[aria-label="Copiar número do pedido"]')
+        ?.textContent,
+    ).toBe("#000001");
   });
 
   it("item sem nome no pedido: o cartão chama o pedido de 'Pedido', nunca deixa o título vazio", async () => {

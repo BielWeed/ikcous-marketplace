@@ -65,10 +65,12 @@ describe("P9 — painel no computador", () => {
       "xl:grid xl:max-w-5xl xl:grid-cols-2 xl:items-start xl:gap-5 xl:space-y-0",
     );
     expect(fonte).not.toMatch(/\blg:/);
-    expect(fonte).toContain('<header className="xl:col-span-2">');
+    expect(fonte).toContain(
+      '<header data-ajuste-topo="" className="xl:col-span-2">',
+    );
     expect(fonte).toContain("className={`${CARTAO} xl:col-span-2`}");
     expect(fonte).toContain("text-xs leading-relaxed xl:col-span-2");
-    expect(fonte.match(/className={CARTAO} aria-/g)).toHaveLength(2);
+    expect(fonte.match(/className=\{CARTAO\}\s+aria-/g)).toHaveLength(2);
     expect(
       fonte.match(/h-12 w-full rounded-2xl bg-foreground[^"\n]*xl:col-span-2/g),
     ).toHaveLength(3);
@@ -112,7 +114,7 @@ describe("P9 — painel no computador", () => {
     (janela, colunasEsperadas, cartaoEsperado, textoEsperado) => {
       const fonte = ler(arquivos[2]);
       const grade =
-        fonte.match(/key={pos.value}\s+className="([^"]+)"/)?.[1] ?? "";
+        fonte.match(/key=\{pos.value\}\s+[^>]*?className="([^"]+)"/)?.[1] ?? "";
       const breakpoints = new Map([
         ["lg", 1024],
         ["xl", 1280],
@@ -146,6 +148,8 @@ describe("P9 — painel no computador", () => {
   it("categorias mantém uma coluna na folha estreita sem arrastar vertical", () => {
     const fonte = ler(arquivos[3]);
     expect(fonte).not.toMatch(/Reorder\.Group|axis="y"/);
-    expect(fonte).toContain('<ul className="space-y-3">');
+    expect(fonte).toContain(
+      '<ul data-categorias-grade="" className="space-y-3 lg:space-y-0">',
+    );
   });
 });

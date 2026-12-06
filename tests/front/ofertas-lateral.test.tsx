@@ -162,28 +162,14 @@ describe("Ofertas Lateral", () => {
     );
   });
 
-  it("selo verde sólido de desconto na foto, com texto branco; coração no canto da foto", async () => {
+  it("mostra o desconto junto do nome e mantém só o favorito sobre a foto", async () => {
     await montar([produto("a"), produto("b")]);
     const c = cartoes()[0];
-    const selo = c.querySelector("[data-selo-desconto]") as HTMLElement;
-    expect(selo.textContent).toBe("50% OFF");
-    expect(selo.className).toContain("bg-emerald-700");
-    expect(selo.className).toContain("left-2");
-    expect(selo.className).toContain("bottom-2");
-    expect(selo.className).not.toContain("top-2");
-    expect(selo.className).toContain("whitespace-nowrap");
-    expect(selo.className).toContain("max-w-");
-    expect(selo.firstElementChild?.className).toContain("text-white");
-    expect(selo.firstElementChild?.className).toContain("font-bold");
-    const coracao = c.querySelector("[data-botao-favorito]") as HTMLElement;
-    expect(coracao.className).toContain("absolute");
-    expect(coracao.className).toContain("right-2");
-    expect(coracao.className).toContain("z-20");
-    // Cantos diferentes: o coração (toque de 44px) nunca cobre o selo.
-    expect(coracao.className).toContain("top-2");
-    expect(coracao.className).not.toContain("bottom-2");
-    expect(coracao.className).not.toContain("left-2");
-    expect(coluna(c).contains(coracao)).toBe(true);
+    const selo = c.querySelector("[data-selo-desconto]");
+    expect(selo?.textContent).toBe("50% OFF");
+    expect(c.querySelector("h3")?.parentElement?.contains(selo)).toBe(true);
+    expect(coluna(c).contains(selo)).toBe(false);
+    expect(coluna(c).querySelector("[data-botao-favorito]")).not.toBeNull();
   });
 
   it("'Economiza' mostra a diferença certa e some sem preço antigo", async () => {

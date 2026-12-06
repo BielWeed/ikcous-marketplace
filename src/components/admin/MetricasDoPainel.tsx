@@ -131,6 +131,9 @@ export function MetricasDoPainel({
         aria-busy={loading}
         className="metricas-painel metricas-relatorio h-[148px] min-w-0"
       >
+        <h2 className="hidden" data-relatorios-titulo="">
+          {titulo}
+        </h2>
         <div className="metricas-painel-resumo h-full">
           <div
             className={cn(

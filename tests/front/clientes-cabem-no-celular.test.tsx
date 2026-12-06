@@ -417,7 +417,9 @@ describe("Clientes no celular (J4)", () => {
     expect(classes).not.toContain("overflow-hidden");
     expect(cartao!.parentElement?.className).toContain("grid-cols-1");
     expect(cartao!.parentElement?.className).toContain("md:grid-cols-2");
-    expect(cartao!.parentElement?.className).toContain("2xl:grid-cols-3");
+    expect(cartao!.parentElement?.className).toContain(
+      "min-[1440px]:grid-cols-3",
+    );
   });
 
   it("o menu diz 'Ver ficha do cliente' e não mais 'Ver Perfil Elite'", async () => {

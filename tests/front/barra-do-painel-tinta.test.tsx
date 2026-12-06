@@ -280,7 +280,9 @@ describe("AdminLayout — cabeçalho do celular", () => {
     await act(async () => {
       await new Promise((r) => setTimeout(r, 30));
     });
-    return host.querySelector("header") as HTMLElement;
+    return host.querySelector(
+      'header > div[class~="lg:hidden"]',
+    ) as HTMLElement;
   }
 
   const sinoDe = (cab: HTMLElement) =>

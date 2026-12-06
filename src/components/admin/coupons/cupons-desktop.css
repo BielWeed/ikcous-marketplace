@@ -1,0 +1,415 @@
+/* Cupons do painel: o espaço disponível é o da área útil, não o da janela. */
+@media (width >= 1024px) {
+  .cupons-largura {
+    width: 100%;
+    max-width: 88rem;
+  }
+
+  .cupons-conteudo {
+    container: cupons / inline-size;
+  }
+
+  .cupons-metricas-resumo {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
+
+  .cupons-metricas-resumo > div {
+    gap: 0.25rem;
+    padding: 0.875rem 1rem;
+    border: 1px solid hsl(var(--admin-border));
+    border-radius: 1rem;
+    background: hsl(var(--admin-surface));
+  }
+
+  .cupons-config {
+    padding-inline: 1rem;
+  }
+
+  .cupons-config-legenda {
+    display: none;
+  }
+
+  .cupons-lista {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 23rem), 1fr));
+  }
+
+  .cupom-cartao,
+  .cupom-esqueleto {
+    padding: 0.875rem 1rem;
+    border-radius: 1rem;
+  }
+
+  .cupom-cartao:focus-within {
+    border-color: hsl(var(--admin-border-strong));
+  }
+
+  .cupom-copiar {
+    background: transparent;
+  }
+
+  .cupom-copiar:hover {
+    background: hsl(var(--admin-hover));
+  }
+
+  .cupom-acoes > button {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .cupons-vazio {
+    display: grid;
+    justify-items: center;
+    padding: clamp(1.25rem, 4vw, 3rem);
+    text-align: center;
+  }
+
+  .cupons-vazio > p {
+    max-width: 40ch;
+  }
+
+  .cupons-vazio > button {
+    width: auto;
+    max-width: 100%;
+    white-space: normal;
+  }
+
+  .cupom-detalhes :is(.cupom-detalhes-codigo, .cupom-detalhes-uso) > * + * {
+    margin-block-start: 0.375rem;
+  }
+
+  .cupom-dialogo {
+    width: calc(100% - 2rem);
+    max-width: 33rem;
+    background: hsl(var(--admin-surface));
+  }
+
+  .cupom-dialogo [data-slot="alert-dialog-footer"] {
+    flex-wrap: wrap;
+  }
+
+  .cupom-dialogo [data-slot="alert-dialog-footer"] > button {
+    white-space: normal;
+  }
+
+  /* O guia existente mantém o mesmo diálogo, foco e rolagem. */
+  [role="dialog"]:has(.cupons-guia) {
+    max-width: min(calc(100% - 2rem), 50rem);
+  }
+
+  .cupons-guia {
+    overflow-wrap: anywhere;
+  }
+
+  .cupons-guia-item {
+    background: hsl(var(--admin-raised));
+  }
+
+  .cupom-formulario {
+    max-width: 78rem;
+    container: cupom-formulario / inline-size;
+  }
+
+  .cupom-formulario-layout,
+  .cupom-formulario-campos {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+    gap: 1rem;
+  }
+
+  .cupom-formulario-layout > *,
+  .cupom-formulario-campos > * {
+    min-width: 0;
+    margin-block: 0;
+    grid-column: auto;
+  }
+
+  .cupom-formulario-secao {
+    min-width: 0;
+    padding: 1rem;
+    border: 1px solid hsl(var(--admin-border));
+    border-radius: 1rem;
+    background: hsl(var(--admin-surface));
+  }
+
+  .cupom-formulario-secao :is(h2, legend) {
+    margin-block-end: 0.75rem;
+  }
+
+  .cupom-formulario-secao button {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .cupom-formulario-secao input {
+    min-width: 0;
+  }
+
+  .cupom-config-ativacao {
+    flex-wrap: wrap;
+    padding-block-start: 0.75rem;
+    border-top: 1px solid hsl(var(--admin-border));
+  }
+
+  .cupom-campo-codigo {
+    flex-wrap: wrap;
+  }
+
+  .cupom-campo-codigo > div {
+    flex-basis: min(100%, 11rem);
+  }
+
+  .cupom-formulario-par {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  }
+
+  .cupom-campo-validade {
+    max-width: 18rem;
+  }
+
+  .cupom-campo-validade > svg {
+    display: none;
+  }
+
+  .cupom-campo-validade > input {
+    padding-inline-start: 0.875rem;
+  }
+
+  .cupom-previa {
+    min-width: 0;
+  }
+
+  .cupom-previa-botao,
+  .cupom-previa-cartao {
+    border-color: hsl(var(--admin-border-strong));
+    background: hsl(var(--admin-surface));
+  }
+
+  .cupom-previa-botao:hover {
+    background: hsl(var(--admin-raised));
+  }
+
+  .cupom-previa-cartao {
+    border-top: 3px solid hsl(var(--admin-gold));
+    box-shadow: none;
+    overflow-wrap: anywhere;
+  }
+
+  .cupom-formulario > .admin-acao-inline {
+    width: 100%;
+    padding: 0.5rem;
+    border: 1px solid hsl(var(--admin-border));
+    border-radius: 1rem;
+  }
+
+  .cupom-formulario > .admin-acao-inline > button {
+    min-height: 2.75rem;
+    width: min(100%, 18rem);
+  }
+
+  .cupom-publico-opcoes {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 13.5rem), 1fr));
+    gap: 0.625rem;
+  }
+
+  .cupom-publico-opcoes > * {
+    margin-block: 0;
+  }
+
+  .cupom-publico-opcoes > button {
+    align-items: flex-start;
+    height: 100%;
+    padding: 0.75rem;
+  }
+
+  .cupom-publico-opcoes [aria-checked="true"]:not(:disabled) {
+    border-color: hsl(var(--admin-gold));
+  }
+
+  .cupom-publico-clientes {
+    background: hsl(var(--admin-bg));
+  }
+
+  .cupom-publico-busca li > button {
+    flex-wrap: wrap;
+  }
+}
+
+/* As quatro colunas são uma grade visual; cada cupom mantém seus controles
+   e detalhes numa única ordem de leitura, também sem esta folha. */
+@container cupons (width >= 58rem) {
+  .cupons-lista,
+  .cupons-colunas {
+    --cupom-colunas: minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, 1fr) 16.5rem;
+    --cupom-coluna-espaco: 0.875rem;
+  }
+
+  .cupons-lista:not(.cupons-lista-carregando) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.5rem;
+  }
+
+  .cupons-colunas {
+    display: grid;
+    grid-template-columns: var(--cupom-colunas);
+    gap: var(--cupom-coluna-espaco);
+    padding: 0 1rem 0.5rem;
+    border-inline: 1px solid transparent;
+    color: hsl(var(--admin-text-soft, 240 6.8% 65.5%));
+    font-size: 0.75rem;
+    font-weight: 600;
+  }
+
+  .cupom-cartao {
+    display: grid;
+    grid-template-columns: var(--cupom-colunas);
+    align-items: center;
+    gap: 0.5rem var(--cupom-coluna-espaco);
+  }
+
+  .cupom-identidade,
+  .cupom-beneficio,
+  .cupom-prazo-uso,
+  .cupom-acoes {
+    grid-row: 1;
+    min-width: 0;
+    margin-block: 0;
+  }
+
+  .cupom-identidade {
+    grid-column: 1;
+    align-items: center;
+  }
+
+  .cupom-beneficio {
+    grid-column: 2;
+    justify-content: flex-start;
+  }
+
+  .cupom-desconto {
+    font-size: 1.125rem;
+  }
+
+  .cupom-prazo-uso {
+    grid-column: 3;
+    flex-direction: column;
+    gap: 0.125rem;
+    font-size: 0.8125rem;
+  }
+
+  .cupom-acoes {
+    grid-column: 4;
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) 2.75rem;
+  }
+
+  .cupom-acoes > button {
+    white-space: nowrap;
+  }
+
+  .cupom-alerta,
+  .cupom-detalhes {
+    grid-column: 1 / -1;
+    margin-block-start: 0;
+  }
+
+  .cupom-detalhes {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    align-items: start;
+    gap: 0.75rem 1rem;
+    padding-block-start: 0.75rem;
+  }
+
+  .cupom-detalhes > * {
+    grid-column: 1 / -1;
+    min-width: 0;
+    margin-block: 0;
+  }
+
+  .cupom-detalhes > :is(
+    .cupom-detalhes-codigo,
+    .cupom-detalhes-minimo,
+    .cupom-detalhes-uso
+  ) {
+    grid-column: auto;
+  }
+
+  .cupom-detalhes-minimo {
+    align-items: start;
+    justify-content: flex-start;
+  }
+}
+
+@container cupom-formulario (width >= 56rem) {
+  .cupom-formulario-layout {
+    grid-template-columns: minmax(0, 1fr) minmax(17rem, 29%);
+  }
+
+  .cupom-previa {
+    grid-area: 1 / 2;
+  }
+
+  .cupom-formulario-campos {
+    grid-area: 1 / 1;
+  }
+
+  .cupom-formulario > .admin-acao-inline {
+    width: fit-content;
+    max-width: 100%;
+    margin-inline-start: auto;
+  }
+
+  .cupom-formulario > .admin-acao-inline > button {
+    width: min(18rem, 100%);
+    padding-inline: 1.5rem;
+  }
+
+  .cupom-publico-clientes {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: 0.875rem;
+  }
+
+  .cupom-publico-clientes > * {
+    margin-block: 0;
+  }
+
+  .cupom-publico-selecionados {
+    padding-block-start: 0;
+    padding-inline-start: 0.875rem;
+    border-top: 0;
+    border-inline-start: 1px solid hsl(var(--admin-border));
+  }
+}
+
+@container cupom-formulario (width >= 64rem) {
+  .cupom-formulario-campos {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch;
+  }
+
+  .cupom-formulario-campos > :not(.cupom-formulario-principal) {
+    grid-column: 1 / -1;
+  }
+
+  .cupom-formulario-campos:not(:has(.cupom-formulario-aviso)) > .cupom-formulario-pareavel {
+    grid-column: auto;
+  }
+}
+
+@media (height >= 45rem) {
+  @container cupom-formulario (width >= 56rem) {
+    .cupom-previa {
+      position: sticky;
+      top: 5.5rem;
+      max-height: calc(100dvh - 12rem);
+      overflow-y: auto;
+      scrollbar-gutter: stable;
+    }
+  }
+}

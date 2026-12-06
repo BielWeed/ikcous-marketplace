@@ -12,6 +12,7 @@ import { CHAVE_DO_PAINEL } from "@/components/admin/chaveDoPainel";
 import { conterTabNoDialogo } from "@/components/admin/primitivos/conterTabNoDialogo";
 import { CampoDeEscolha } from "@/components/admin/primitivos/lista-de-escolha/CampoDeEscolha";
 import { RascunhosBufferizados } from "@/components/admin/rascunhos-bufferizados";
+import { useAjustesDesktop } from "@/components/admin/settings/NavegacaoDeAjustes";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -147,6 +148,7 @@ import {
   useState,
 } from "react";
 import { toast } from "sonner";
+import "./portas-de-ajustes-desktop.css";
 
 type ContextoDoRecorteDoBanner = {
   campo: CampoDeImagemDoBanner;
@@ -547,6 +549,7 @@ const CartaoDoBanner = memo(function CartaoDoBanner({
 
   return (
     <div
+      data-ajuste-banner-cartao={detalhado ? "detalhado" : "compacto"}
       className={cn(
         "group relative w-full max-w-full overflow-hidden rounded-2xl border border-admin-border bg-admin-surface transition-colors duration-300 hover:border-white/[0.12] hover:bg-admin-raised",
         !banner.active && "bg-admin-bg",
@@ -566,6 +569,7 @@ const CartaoDoBanner = memo(function CartaoDoBanner({
           )}
         >
           <div
+            data-ajuste-banner-miniatura=""
             className={cn(
               "relative shrink-0 overflow-hidden rounded-xl border border-admin-border bg-zinc-900",
               detalhado
@@ -680,7 +684,10 @@ const CartaoDoBanner = memo(function CartaoDoBanner({
         </div>
 
         {/* Controles: ordem · exibir · editar · excluir */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-admin-border pt-2.5">
+        <div
+          data-ajuste-banner-acoes=""
+          className="flex flex-wrap items-center justify-between gap-2 border-t border-admin-border pt-2.5"
+        >
           <div className="flex flex-wrap items-center gap-1.5">
             <div className="flex items-center rounded-lg border border-admin-border bg-admin-raised p-0.5">
               <button
@@ -908,6 +915,8 @@ export const AdminBannersView = memo(function AdminBannersView({
     : null;
   const { categories } = useCategories();
 
+  const desktop = useAjustesDesktop();
+  const [opcoesDaListaAbertas, setOpcoesDaListaAbertas] = useState(false);
   const [searchQueryList, setSearchQueryList] = useState("");
   const [statusFilter, setStatusFilter] = useState<
     "all" | "active" | "paused" | "scheduled" | "expired"
@@ -2897,6 +2906,7 @@ export const AdminBannersView = memo(function AdminBannersView({
   return (
     <div
       ref={viewRef}
+      data-porta-ajustes="banners"
       className="min-h-full w-full bg-admin-bg pb-admin font-sans text-zinc-400"
     >
       <p role="status" aria-live="polite" className="sr-only">
@@ -2914,7 +2924,7 @@ export const AdminBannersView = memo(function AdminBannersView({
         )}
         {!isDialogOpen ? (
           <>
-            <header className="space-y-3">
+            <header data-ajuste-topo="" className="space-y-3">
               <div className="flex items-center justify-between">
                 <AdminPageHeader
                   titulo={NOMES_DO_PAINEL["admin-banners"]}
@@ -2967,83 +2977,93 @@ export const AdminBannersView = memo(function AdminBannersView({
                 O que aparece no topo, meio e base da sua loja.
               </p>
             </header>
-            <details className="rounded-2xl border border-admin-border bg-admin-surface p-3">
+            <details
+              data-ajuste-banner-filtros=""
+              open={desktop || opcoesDaListaAbertas}
+              onToggle={(evento) => {
+                if (!desktop)
+                  setOpcoesDaListaAbertas(evento.currentTarget.open);
+              }}
+              className="rounded-2xl border border-admin-border bg-admin-surface p-3"
+            >
               <summary className="flex min-h-11 cursor-pointer items-center text-sm text-white">
                 Opções da lista · {activeBanners} ligados de {totalBanners}
               </summary>
-              <p className="py-3 text-sm">
-                Preenchimento: {impactText}.{" "}
-                {banners.filter((b) => b.position === "home_top").length} no
-                topo ·{" "}
-                {banners.filter((b) => b.position === "home_middle").length} no
-                meio ·{" "}
-                {banners.filter((b) => b.position === "home_bottom").length} na
-                base.
-              </p>
-              <div className="flex flex-wrap gap-2">
-                {(
-                  [
-                    ["all", "Todos"],
-                    ["home_top", "Topo"],
-                    ["home_middle", "Meio"],
-                    ["home_bottom", "Base"],
-                  ] as const
-                ).map(([id, rotulo]) => (
+              <div data-ajuste-banner-filtros-conteudo="">
+                <p className="py-3 text-sm">
+                  Preenchimento: {impactText}.{" "}
+                  {banners.filter((b) => b.position === "home_top").length} no
+                  topo ·{" "}
+                  {banners.filter((b) => b.position === "home_middle").length}{" "}
+                  no meio ·{" "}
+                  {banners.filter((b) => b.position === "home_bottom").length}{" "}
+                  na base.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {(
+                    [
+                      ["all", "Todos"],
+                      ["home_top", "Topo"],
+                      ["home_middle", "Meio"],
+                      ["home_bottom", "Base"],
+                    ] as const
+                  ).map(([id, rotulo]) => (
+                    <Button
+                      key={id}
+                      variant="outline"
+                      aria-pressed={selectedTab === id}
+                      className="min-h-11 border-solid border-admin-border bg-admin-raised text-white"
+                      onClick={() => setSelectedTab(id)}
+                    >
+                      {rotulo}
+                    </Button>
+                  ))}
                   <Button
-                    key={id}
                     variant="outline"
-                    aria-pressed={selectedTab === id}
                     className="min-h-11 border-solid border-admin-border bg-admin-raised text-white"
-                    onClick={() => setSelectedTab(id)}
+                    onClick={() =>
+                      setViewMode((prev) =>
+                        prev === "detailed" ? "compact" : "detailed",
+                      )
+                    }
                   >
-                    {rotulo}
+                    {viewMode === "detailed"
+                      ? "Visualização Compacta"
+                      : "Visualização Detalhada"}
                   </Button>
-                ))}
+                </div>
+                <Input
+                  id="banner-search-input"
+                  className="mt-3 min-h-11 border-admin-border bg-admin-bg text-white lg:max-w-xl"
+                  placeholder="Buscar campanhas..."
+                  value={searchQueryList}
+                  onChange={(e) => setSearchQueryList(e.target.value)}
+                />
+                <CampoDeEscolha
+                  id="banner-status-filter"
+                  rotulo="Situação"
+                  className="mt-3 lg:max-w-sm"
+                  valor={statusFilter}
+                  aoMudar={setStatusFilter}
+                  opcoes={[
+                    { valor: "all", rotulo: "Todos" },
+                    { valor: "active", rotulo: "No ar" },
+                    { valor: "paused", rotulo: "Pausados" },
+                    { valor: "scheduled", rotulo: "Agendados" },
+                    { valor: "expired", rotulo: "Expirados" },
+                  ]}
+                />
                 <Button
-                  variant="outline"
-                  className="min-h-11 border-solid border-admin-border bg-admin-raised text-white"
-                  onClick={() =>
-                    setViewMode((prev) =>
-                      prev === "detailed" ? "compact" : "detailed",
-                    )
-                  }
+                  variant="ghost"
+                  className="min-h-11 text-white"
+                  onClick={() => {
+                    setSearchQueryList("");
+                    setStatusFilter("all");
+                  }}
                 >
-                  {viewMode === "detailed"
-                    ? "Visualização Compacta"
-                    : "Visualização Detalhada"}
+                  Limpar Filtros
                 </Button>
               </div>
-              <Input
-                id="banner-search-input"
-                className="mt-3 min-h-11 border-admin-border bg-admin-bg text-white lg:max-w-xl"
-                placeholder="Buscar campanhas..."
-                value={searchQueryList}
-                onChange={(e) => setSearchQueryList(e.target.value)}
-              />
-              <CampoDeEscolha
-                id="banner-status-filter"
-                rotulo="Situação"
-                className="mt-3 lg:max-w-sm"
-                valor={statusFilter}
-                aoMudar={setStatusFilter}
-                opcoes={[
-                  { valor: "all", rotulo: "Todos" },
-                  { valor: "active", rotulo: "No ar" },
-                  { valor: "paused", rotulo: "Pausados" },
-                  { valor: "scheduled", rotulo: "Agendados" },
-                  { valor: "expired", rotulo: "Expirados" },
-                ]}
-              />
-              <Button
-                variant="ghost"
-                className="min-h-11 text-white"
-                onClick={() => {
-                  setSearchQueryList("");
-                  setStatusFilter("all");
-                }}
-              >
-                Limpar Filtros
-              </Button>
             </details>
             {!isLoaded && banners.length === 0 ? (
               <div aria-label="Carregando banners" className="space-y-3">
@@ -3091,6 +3111,7 @@ export const AdminBannersView = memo(function AdminBannersView({
                 return (
                   <section
                     key={pos.value}
+                    data-ajuste-banner-lista=""
                     className="space-y-3 2xl:grid 2xl:grid-cols-2 2xl:items-start 2xl:gap-4 2xl:space-y-0"
                   >
                     <h2 className="flex justify-between text-xs font-semibold uppercase tracking-wider 2xl:col-span-2">
@@ -3159,6 +3180,7 @@ export const AdminBannersView = memo(function AdminBannersView({
           <RascunhosBufferizados.Provider value={informarRascunho}>
             <div
               inert={perguntandoDescarte}
+              data-ajuste-banner-etapa={tela}
               onInputCapture={() => {
                 revisaoDaDigitacao.current += 1;
               }}
@@ -3167,7 +3189,7 @@ export const AdminBannersView = memo(function AdminBannersView({
               {/* Sem seta de voltar aqui: o "Voltar" da barra superior do painel
                 (backOverride, mais abaixo) é o único e já fecha este editor,
                 ou volta uma etapa quando a pessoa está em Modelos ou IA. */}
-              <header className="flex items-center gap-3">
+              <header data-ajuste-topo="" className="flex items-center gap-3">
                 <AdminPageHeader
                   titulo={editingBanner ? "Editar Banner" : "Novo Banner"}
                   tituloEncolhe
@@ -3275,7 +3297,11 @@ export const AdminBannersView = memo(function AdminBannersView({
                 />
               ) : (
                 <>
-                  <section className="space-y-3" aria-label="Prévia ao vivo">
+                  <section
+                    data-ajuste-banner-previa=""
+                    className="space-y-3"
+                    aria-label="Prévia ao vivo"
+                  >
                     <div className="flex items-center justify-between text-sm">
                       <h2 className="font-medium text-white">
                         {modelo
@@ -4416,6 +4442,7 @@ export const AdminBannersView = memo(function AdminBannersView({
       >
         <AlertDialogContent
           {...foco.dialogo}
+          data-ajuste-confirmar-exclusao=""
           className="max-w-md rounded-3xl border border-admin-border bg-admin-surface"
         >
           <AlertDialogHeader className="min-w-0">

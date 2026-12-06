@@ -105,6 +105,69 @@ it("acompanha a troca interna entre Carrinho e Meus pedidos e a rota", async () 
   expect(document.title).toBe("Carrinho — Loja Fictícia");
 });
 
+function definirLargura(largura: number) {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query === "(min-width: 1024px)" && largura >= 1024,
+  }));
+}
+
+it("em 1024 px, Pedidos não monta o seletor e tem o próprio título acessível", async () => {
+  definirLargura(1024);
+  await mostrar("orders");
+  const titulo = host.querySelector("h1")!;
+  const painel = host.querySelector("#painel-orders")!;
+  expect(titulo.textContent).toBe("Meus pedidos");
+  expect(host.querySelector('[role="tablist"]')).toBeNull();
+  expect(host.querySelector("#tab-cart")).toBeNull();
+  expect(host.querySelector("#painel-cart")).toBeNull();
+  expect(painel.getAttribute("role")).toBe("region");
+  expect(painel.getAttribute("aria-labelledby")).toBe(titulo.id);
+});
+
+it("até 1023 px, o seletor continua alternando Carrinho e Pedidos", async () => {
+  definirLargura(1023);
+  await mostrar("orders");
+  const painel = host.querySelector("#painel-orders")!;
+  expect(painel.getAttribute("role")).toBe("tabpanel");
+  expect(painel.getAttribute("aria-labelledby")).toBe("tab-orders");
+  expect(host.querySelector("#tab-orders")?.getAttribute("aria-selected")).toBe(
+    "true",
+  );
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>("#tab-cart")!.click(),
+  );
+  expect(host.querySelector("#tab-cart")?.getAttribute("aria-selected")).toBe(
+    "true",
+  );
+  expect(document.title).toBe("Carrinho — Loja Fictícia");
+});
+
+it("em 1023 px, o painel do Carrinho continua ligado à aba", async () => {
+  definirLargura(1023);
+  await mostrar("cart");
+  const painel = host.querySelector("#painel-cart")!;
+  expect(painel.getAttribute("role")).toBe("tabpanel");
+  expect(painel.getAttribute("aria-labelledby")).toBe("tab-cart");
+  expect(host.querySelector("#tab-cart")?.getAttribute("aria-selected")).toBe(
+    "true",
+  );
+});
+
+it.each([1024, 1440])(
+  "em %i px, Carrinho não monta o seletor e usa o próprio título",
+  async (largura) => {
+    definirLargura(largura);
+    await mostrar("cart");
+    const titulo = host.querySelector("h1")!;
+    const painel = host.querySelector("#painel-cart")!;
+    expect(titulo.textContent).toBe("Carrinho");
+    expect(host.querySelector('[role="tablist"]')).toBeNull();
+    expect(host.querySelector("#tab-cart, #tab-orders")).toBeNull();
+    expect(painel.getAttribute("role")).toBe("region");
+    expect(painel.getAttribute("aria-labelledby")).toBe(titulo.id);
+  },
+);
+
 it.each([undefined, "", "   ", "​"])(
   "usa a identidade da loja quando o nome é %s",
   async (nome) => {

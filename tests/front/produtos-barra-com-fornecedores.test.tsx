@@ -158,6 +158,7 @@ describe("Produtos: barra com Fornecedores e Novo produto (E1)", () => {
 
   it("são DOIS botões, Fornecedores à esquerda e Novo produto à direita", async () => {
     await montar();
+    expect(barra().closest("header")).not.toBeNull();
     const botoes = botoesDaBarra();
     expect(botoes).toHaveLength(2);
     expect(botoes.map((b) => b.textContent?.trim())).toEqual([

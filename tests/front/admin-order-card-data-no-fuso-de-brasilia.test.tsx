@@ -20,6 +20,54 @@ afterEach(() => {
 // do dia UTC (12), então o fuso do aparelho muda o texto se a lista o usar.
 const CRIADO_EM = "2026-11-12T02:30:00.000Z";
 
+it.each([
+  { agora: "2026-11-12T02:35:00Z", tempo: "há 5 min", repetido: false },
+  { agora: "2026-11-20T12:00:00Z", tempo: "11/11", repetido: true },
+  { agora: "2027-01-02T12:00:00Z", tempo: "11/11/26", repetido: false },
+])(
+  "só sinaliza para ocultar o tempo no desktop se a data já estiver no cartão ($tempo)",
+  ({ agora, tempo, repetido }) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(agora));
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    limpar = () => {
+      act(() => root.unmount());
+      host.remove();
+    };
+    const props = {
+      order: {
+        id: "pedido-ficticio-data",
+        status: "pending",
+        items: [],
+        createdAt: CRIADO_EM,
+      } as unknown as Order,
+      onSelect: vi.fn(),
+      onWhatsApp: vi.fn(),
+      onRegistrarPagamento: vi.fn(),
+      registrandoPagamento: false,
+    };
+    act(() => root.render(<AdminOrderCard {...props} viewMode="compact" />));
+
+    const horario = host.querySelector(".pedido-linha-tempo");
+    expect(horario?.textContent).toBe(tempo);
+    expect(horario?.hasAttribute("data-data-repetida")).toBe(repetido);
+    expect(host.querySelector(".pedido-linha-data")?.textContent).toContain(
+      "11/11, 23:30",
+    );
+
+    act(() =>
+      root.render(
+        <AdminOrderCard {...props} viewMode="compact" changeType="UPDATE" />,
+      ),
+    );
+    expect(horario?.textContent).toBe(`${tempo} · atualizado`);
+    expect(horario?.hasAttribute("data-data-repetida")).toBe(false);
+  },
+);
+
 it.each(["UTC", "Asia/Tokyo", "America/Sao_Paulo"])(
   "a data do cartão é a de Brasília com o aparelho em %s, a mesma da ficha",
   (fusoDoAparelho) => {

@@ -1,5 +1,6 @@
 import { AdminHelpModal } from "@/components/admin/AdminHelpModal";
 import { AdminPageHeader } from "@/components/admin/AdminPageHeader";
+import "./clientes-desktop.css";
 import {
   PaymentStatusBadge,
   rotuloDoStatus,
@@ -889,7 +890,7 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
   }
 
   return (
-    <div className="pb-admin mx-auto max-w-7xl space-y-6 px-4 duration-200 animate-in fade-in md:px-0 lg:px-6 lg:pb-12">
+    <div className="cliente-ficha pb-admin mx-auto max-w-7xl space-y-6 px-4 duration-200 animate-in fade-in md:px-0 lg:px-6 lg:pb-12">
       {/* Header / Actions */}
       <div className="mt-6 flex min-w-0 items-center gap-4">
         <div className="w-full min-w-0">
@@ -943,9 +944,9 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
       ) : !fichaCarregada ? (
         renderContentSkeleton()
       ) : (
-        <div className="relative grid min-w-0 grid-cols-1 gap-5 lg:grid-cols-12">
+        <div className="cliente-ficha-layout relative grid min-w-0 grid-cols-1 gap-5 lg:grid-cols-12">
           {/* Left Column: Profile Card */}
-          <Card className="relative h-fit min-w-0 gap-0 overflow-hidden rounded-3xl border border-admin-border bg-admin-surface py-0 shadow-sm lg:col-span-4">
+          <Card className="cliente-ficha-perfil relative h-fit min-w-0 gap-0 overflow-hidden rounded-3xl border border-admin-border bg-admin-surface py-0 shadow-sm lg:col-span-4">
             <CardHeader className="relative flex flex-row flex-wrap items-center gap-x-4 gap-y-5 space-y-0 px-4 pb-0 pt-6">
               <div className="relative shrink-0 rounded-full">
                 <Avatar className="size-16 rounded-full border border-admin-border">
@@ -994,6 +995,9 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
             </CardHeader>
 
             <CardContent className="space-y-4 px-4 py-5">
+              <h2 className="cliente-ficha-contato-titulo hidden">
+                Dados da conta
+              </h2>
               {/* Info List */}
               <div className="divide-y divide-admin-border border-t border-admin-border">
                 {/* Email row */}
@@ -1082,11 +1086,11 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
           </Card>
 
           {/* Right Column: LTV, Financials and Tabs */}
-          <div className="min-w-0 space-y-5 lg:col-span-8">
+          <div className="cliente-ficha-historico min-w-0 space-y-5 lg:col-span-8">
             {/* Quick Stats Grid — o resumo responde "quem é este cliente" sem
                 abrir aba: quanto gastou, quantas vezes, qual o tíquete médio e
                 quando foi a última vez (frente ficha do cliente, 03/09). */}
-            <div className="grid min-w-0 grid-cols-3 overflow-hidden rounded-3xl border border-admin-border bg-admin-surface p-4 shadow-sm">
+            <div className="cliente-ficha-metricas grid min-w-0 grid-cols-3 overflow-hidden rounded-3xl border border-admin-border bg-admin-surface p-4 shadow-sm">
               {/* Cartão do "total gasto" do resumo. O rótulo é "Total já
                   comprado": o mesmo nome deste número na lista de Clientes,
                   e os testes vivos da tela leem o cartão por este rótulo. */}
@@ -1096,7 +1100,7 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
                     Total já comprado
                   </span>
                   <span
-                    className={`break-words text-3xl font-bold tracking-tight sm:text-4xl ${classeDoTexto(tomDoValor(resumo.totalGasto))}`}
+                    className={`cliente-ficha-total break-words text-3xl font-bold tracking-tight sm:text-4xl ${classeDoTexto(tomDoValor(resumo.totalGasto))}`}
                   >
                     {formatCurrency(resumo.totalGasto)}
                   </span>
@@ -1208,7 +1212,7 @@ export const AdminUserDetailView = memo(function AdminUserDetailView({
             {/* Operational Tabs */}
             <div className="min-w-0 space-y-4">
               <Tabs defaultValue="orders" className="w-full">
-                <TabsList className="mb-4 grid h-auto w-full grid-cols-4 gap-1 rounded-3xl border border-admin-border bg-admin-surface p-1">
+                <TabsList className="cliente-ficha-abas mb-4 grid h-auto w-full grid-cols-4 gap-1 rounded-3xl border border-admin-border bg-admin-surface p-1">
                   <TabsTrigger
                     value="orders"
                     className="relative flex min-h-11 min-w-0 flex-col items-center justify-center gap-1 rounded-2xl px-0 py-2.5 text-[11px] font-semibold text-zinc-400 transition-all data-[state=active]:bg-zinc-800 data-[state=active]:text-white"

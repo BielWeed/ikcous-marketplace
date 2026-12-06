@@ -17,8 +17,24 @@ vi.mock("sonner", () => ({
 // @ts-expect-error flag interna do React, sem tipo publico.
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
+let redimensionar: (width: number, height: number) => void;
+
 class ObserverStub {
-  observe() {}
+  private callback: ResizeObserverCallback;
+
+  constructor(callback: ResizeObserverCallback) {
+    this.callback = callback;
+  }
+
+  observe(elemento: Element) {
+    if (elemento.getAttribute("data-slot") !== "ajuste-quadro") return;
+    redimensionar = (width, height) =>
+      this.callback(
+        [{ contentRect: { width, height } } as ResizeObserverEntry],
+        this,
+      );
+  }
+
   unobserve() {}
   disconnect() {}
 }
@@ -39,21 +55,95 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function montar() {
+function montar(banner = true) {
   act(() => {
     raiz.render(
       <ImageAdjuster
         isOpen
         onClose={() => {}}
         onConfirm={async () => {}}
-        imageUrl="https://example.com/banner.jpg"
-        allowedPresets={["2:1"]}
-        defaultPreset="2:1"
-        bannerPreview={{ title: "Título" }}
+        imageUrl="https://example.com/foto.jpg"
+        allowedPresets={banner ? ["2:1"] : undefined}
+        defaultPreset={banner ? "2:1" : undefined}
+        bannerPreview={banner ? { title: "Título" } : undefined}
       />,
     );
   });
 }
+
+function botao(nome: string) {
+  return [...document.body.querySelectorAll("button")].find(
+    (b) => (b.getAttribute("aria-label") ?? b.textContent?.trim()) === nome,
+  );
+}
+
+describe("ImageAdjuster — editor de foto do produto", () => {
+  it("preserva o zoom e o mesmo ponto da foto ao redimensionar o quadro", () => {
+    montar(false);
+    const quadro = document.querySelector('[data-slot="ajuste-quadro"]')!;
+    const foto = quadro.querySelector("img")!;
+    const zoom = document.querySelector<HTMLInputElement>("#zoom-slider")!;
+    Object.defineProperties(foto, {
+      naturalWidth: { value: 800 },
+      naturalHeight: { value: 1000 },
+    });
+    act(() => {
+      redimensionar(400, 500);
+      foto.dispatchEvent(new Event("load"));
+    });
+    act(() => botao("Aumentar zoom")?.click());
+    const valor = zoom.value;
+    expect(Number(valor)).toBeGreaterThan(1);
+    const mover = (type: string, clientX: number, clientY: number) =>
+      act(() =>
+        quadro.dispatchEvent(
+          new MouseEvent(type, { bubbles: true, clientX, clientY }),
+        ),
+      );
+    mover("mousedown", 200, 250);
+    mover("mousemove", 240, 275);
+    mover("mouseup", 240, 275);
+    expect(foto.style.transform).toContain("translate(-160px, -225px)");
+
+    act(() => redimensionar(240, 300));
+    expect(zoom.value).toBe(valor);
+    expect(foto.style.transform).toContain("translate(-256px, -335px)");
+
+    act(() => botao("Detalhe (1:1)")?.click());
+    act(() => redimensionar(240, 240));
+    expect(zoom.value).toBe("1");
+    expect(foto.style.transform).toContain("translate(-280px, -380px)");
+  });
+
+  it("Enquadrar e Filtros conservam a mesma prévia montada", () => {
+    montar(false);
+    const previa = document.body.querySelector(
+      'section[aria-label="Prévia do recorte"]',
+    );
+    const img = previa?.querySelector("img");
+    expect(img).toBeTruthy();
+    expect(botao("Enquadrar")?.getAttribute("aria-pressed")).toBe("true");
+    act(() => botao("Filtros")?.click());
+    expect(botao("Filtros")?.getAttribute("aria-pressed")).toBe("true");
+    expect(botao("Enquadrar")?.getAttribute("aria-pressed")).toBe("false");
+    expect(previa?.querySelector("img")).toBe(img);
+    expect(
+      document.querySelector('input[aria-label="Zoom da imagem"]'),
+    ).toBeNull();
+    expect(document.querySelector('input[name="brightness"]')).not.toBeNull();
+  });
+
+  it("anuncia a proporção e a guia selecionadas ao trocar o enquadramento", () => {
+    montar(false);
+    expect(botao("Vitrine (4:5)")?.getAttribute("aria-pressed")).toBe("true");
+    act(() => botao("Detalhe (1:1)")?.click());
+    expect(botao("Detalhe (1:1)")?.getAttribute("aria-pressed")).toBe("true");
+    expect(botao("Vitrine (4:5)")?.getAttribute("aria-pressed")).toBe("false");
+    expect(botao("Terços")?.getAttribute("aria-pressed")).toBe("true");
+    act(() => botao("Sem grade")?.click());
+    expect(botao("Sem grade")?.getAttribute("aria-pressed")).toBe("true");
+  });
+});
 
 describe("ImageAdjuster — acessibilidade do zoom e do interruptor", () => {
   it("reserva o gesto à foto sem bloquear a rolagem fora dela", () => {
@@ -94,6 +184,21 @@ describe("ImageAdjuster — acessibilidade do zoom e do interruptor", () => {
       slider?.getAttribute("aria-labelledby");
     expect(nome, "o slider precisa de nome acessível").toBeTruthy();
     expect(nome).toMatch(/zoom/i);
+  });
+
+  it("a simulação fica junto da prévia do banner também na aba Filtros", () => {
+    montar();
+    const previa = document.querySelector(
+      'section[aria-label="Prévia do banner"]',
+    );
+    const simulacao = previa?.querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="Simular textos do banner"]',
+    );
+    expect(simulacao?.getAttribute("aria-checked")).toBe("true");
+    act(() => botao("Filtros")?.click());
+    expect(simulacao?.isConnected).toBe(true);
+    act(() => simulacao?.click());
+    expect(simulacao?.getAttribute("aria-checked")).toBe("false");
   });
 
   it("o interruptor 'Simular textos do banner' mostra o foco por teclado", () => {

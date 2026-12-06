@@ -1,0 +1,331 @@
+/* Só o menu lateral do desktop: nenhum seletor alcança a barra do celular. */
+.admin-barra-lateral {
+  --admin-lateral-texto: hsl(var(--admin-text, 240 10% 96.1%));
+  --admin-lateral-secundario: hsl(var(--admin-text-2, 240 4.9% 83.9%));
+  --admin-lateral-suave: hsl(var(--admin-text-soft, 240 6.8% 65.5%));
+  --admin-lateral-destaque: hsl(var(--admin-text, 240 10% 96.1%));
+  --admin-lateral-em-destaque: hsl(var(--admin-bg));
+  --admin-lateral-info: var(--lit-t-69c8ff, #9acdff);
+  --admin-lateral-perigo: #fda4af;
+  --admin-lateral-online: #80dbb3;
+  --admin-lateral-aviso: hsl(var(--admin-gold));
+}
+
+html[data-admin-tema="claro"] .admin-barra-lateral {
+  --admin-lateral-perigo: #9f1239;
+  --admin-lateral-online: #176747;
+}
+
+.admin-lateral-corpo {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-width: thin;
+  padding: 22px 16px 12px 20px;
+  scrollbar-gutter: stable;
+}
+
+.admin-lateral-identidade {
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid hsl(var(--admin-border));
+}
+
+.admin-lateral-monograma {
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  height: 38px;
+  overflow: hidden;
+  border: 1px solid hsl(var(--admin-border-strong));
+  border-radius: 10px;
+  background: hsl(var(--admin-raised));
+  color: var(--admin-lateral-texto);
+  font-size: 0.8125rem;
+  font-weight: 700;
+}
+
+.admin-lateral-monograma > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 3px;
+  object-fit: contain;
+}
+
+.admin-lateral-loja {
+  color: var(--admin-lateral-texto);
+  font-size: 0.875rem;
+  font-weight: 700;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.admin-lateral-papel {
+  margin-top: 3px;
+  color: var(--admin-lateral-suave);
+  font-size: 0.75rem;
+  line-height: 1.35;
+}
+
+.admin-lateral-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.admin-lateral-secao {
+  padding: 12px 2px 4px;
+  color: var(--admin-lateral-suave);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.055em;
+  text-transform: uppercase;
+}
+
+.admin-lateral-notificacoes + .admin-lateral-secao {
+  margin-top: 6px;
+  border-top: 1px solid hsl(var(--admin-border));
+}
+
+.admin-lateral-nav > button {
+  position: relative;
+  display: flex;
+  width: 100%;
+  min-height: 44px;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 12px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  font-size: 0.875rem;
+  line-height: 1.3;
+  text-align: start;
+  transition: color 150ms, background-color 150ms, border-color 150ms;
+}
+
+.admin-lateral-nav > button > span:first-of-type {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.admin-lateral-nav > button > svg {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  stroke-width: 1.65;
+}
+
+.admin-lateral-nav > button > .admin-lateral-seta {
+  width: 16px;
+  height: 16px;
+}
+
+.admin-lateral-nav > .admin-lateral-vender {
+  background: var(--admin-lateral-destaque);
+  color: var(--admin-lateral-em-destaque);
+  font-weight: 650;
+}
+
+.admin-lateral-nav > .admin-lateral-vender:hover {
+  background: color-mix(
+    in srgb,
+    var(--admin-lateral-destaque) 88%,
+    var(--admin-lateral-em-destaque)
+  );
+}
+
+.admin-lateral-notificacoes {
+  color: var(--admin-lateral-texto);
+}
+
+.admin-lateral-aba {
+  color: var(--admin-lateral-secundario);
+}
+
+.admin-lateral-nav > button:not(.admin-lateral-vender):hover {
+  background: hsl(var(--admin-hover));
+  color: var(--admin-lateral-texto);
+}
+
+.admin-lateral-nav > button:not(.admin-lateral-vender)[aria-current="page"] {
+  border-color: hsl(var(--admin-border-strong));
+  background: hsl(var(--admin-hover));
+  color: var(--admin-lateral-texto);
+  font-weight: 650;
+}
+
+.admin-lateral-nav > button[aria-current="page"]::before {
+  position: absolute;
+  inset-block: 7px;
+  inset-inline-start: -1px;
+  width: 3px;
+  border-radius: 2px;
+  background: currentcolor;
+  content: "";
+}
+
+.admin-lateral-aviso {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--admin-lateral-info);
+}
+
+.admin-lateral-notificacoes[data-falha] > svg,
+.admin-lateral-notificacoes[data-falha] > .admin-lateral-aviso {
+  color: var(--admin-lateral-perigo);
+}
+
+.admin-lateral-notificacoes[data-falha] > .admin-lateral-aviso {
+  background: currentcolor;
+}
+
+.admin-lateral-pendencias {
+  display: grid;
+  flex: none;
+  min-width: 24px;
+  min-height: 22px;
+  place-items: center;
+  padding-inline: 4px;
+  border-radius: 6px;
+  background: color-mix(
+    in srgb,
+    var(--admin-lateral-aviso) 12%,
+    hsl(var(--admin-raised))
+  );
+  color: var(--admin-lateral-aviso);
+  font-size: 0.75rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.admin-lateral-rodape {
+  flex: none;
+  padding: 0 20px 12px;
+}
+
+.admin-lateral-rodape > .admin-lateral-perfil {
+  width: 100%;
+  height: auto;
+  min-height: 44px;
+  justify-content: flex-start;
+  gap: 12px;
+  margin-top: 4px;
+  padding: 6px 12px;
+  border: 1px solid hsl(var(--admin-border-strong));
+  border-radius: 9px;
+  background: hsl(var(--admin-raised));
+  color: var(--admin-lateral-texto);
+  text-align: start;
+  white-space: normal;
+}
+
+.admin-lateral-rodape > .admin-lateral-perfil:hover {
+  background: hsl(var(--admin-hover));
+}
+
+.admin-lateral-rodape > .admin-lateral-perfil > svg {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  stroke-width: 1.65;
+}
+
+.admin-lateral-rodape > [data-estado-da-conexao] {
+  display: flex;
+  flex-direction: column;
+  padding-top: 8px;
+  border-top: 1px solid hsl(var(--admin-border));
+}
+
+.admin-lateral-rodape [data-estado-da-conexao] > button {
+  padding-inline: 12px;
+  border-color: transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--admin-lateral-texto);
+}
+
+.admin-lateral-rodape [data-estado-da-conexao] > button:is(:hover, [aria-expanded="true"]) {
+  border-color: hsl(var(--admin-border));
+  background: hsl(var(--admin-hover));
+}
+
+.admin-lateral-rodape .admin-lateral-conexao-texto {
+  gap: 12px;
+}
+
+.admin-lateral-rodape .admin-lateral-conexao-texto > [aria-hidden="true"] {
+  width: 20px;
+  height: 20px;
+  background: transparent;
+  color: var(--admin-lateral-online);
+}
+
+.admin-lateral-rodape [data-estado-da-conexao="lenta"] .admin-lateral-conexao-texto > [aria-hidden="true"] {
+  color: var(--admin-lateral-aviso);
+}
+
+.admin-lateral-rodape [data-estado-da-conexao="offline"] .admin-lateral-conexao-texto > [aria-hidden="true"] {
+  color: var(--admin-lateral-perigo);
+}
+
+.admin-lateral-rodape .admin-lateral-conexao-texto > [title] {
+  min-width: 0;
+  flex-shrink: 1;
+  color: var(--admin-lateral-texto);
+  overflow-wrap: anywhere;
+}
+
+.admin-lateral-rodape .admin-lateral-conexao-texto svg {
+  width: 20px;
+  height: 20px;
+}
+
+/* A explicação entra no fluxo acima do acionador. Ela reduz a área rolável
+   do menu em vez de cobrir os destinos ou sair da janela. O Tab ainda chega
+   primeiro ao acionador e, quando aberto, encontra o botão Fechar a seguir. */
+.admin-lateral-rodape [data-conexao-detalhes] {
+  position: static;
+  order: -1;
+  max-height: min(13rem, 36dvh);
+  overflow: auto;
+  gap: 8px;
+  align-items: start;
+  margin-top: 0;
+  margin-bottom: 8px;
+  border-radius: 10px;
+  box-shadow: none;
+}
+
+.admin-lateral-rodape [data-conexao-detalhes] > span:first-child {
+  width: 24px;
+  height: 24px;
+  margin-top: 2px;
+  border-color: transparent;
+  background: hsl(var(--admin-hover));
+}
+
+.admin-lateral-rodape [data-conexao-detalhes] > button {
+  flex: none;
+  border: 0;
+  background: transparent;
+}
+
+.admin-barra-lateral :is(button, a):focus-visible {
+  outline: 2px solid var(--admin-lateral-info);
+  outline-offset: -2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .admin-barra-lateral button {
+    transition: none;
+  }
+}

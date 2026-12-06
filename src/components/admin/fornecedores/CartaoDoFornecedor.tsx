@@ -54,7 +54,7 @@ export const CartaoDoFornecedor = memo(function CartaoDoFornecedor({
   return (
     <article
       data-fornecedor-id={fornecedor.id}
-      className="min-w-0 space-y-3 rounded-2xl border border-admin-border bg-admin-surface p-4"
+      className="min-w-0 space-y-3 rounded-2xl border border-admin-border bg-admin-surface p-4 lg:space-y-0"
     >
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
@@ -90,7 +90,7 @@ export const CartaoDoFornecedor = memo(function CartaoDoFornecedor({
       )}
 
       {(whatsapp || instagram || site) && (
-        <div className="flex flex-wrap gap-2">
+        <div data-fornecedor-contatos="" className="flex flex-wrap gap-2">
           {whatsapp && (
             <a
               href={whatsapp}
@@ -127,7 +127,7 @@ export const CartaoDoFornecedor = memo(function CartaoDoFornecedor({
         </div>
       )}
 
-      <div className="flex gap-2">
+      <div data-fornecedor-acoes="" className="flex gap-2">
         <button
           type="button"
           disabled={offline}

@@ -364,6 +364,7 @@ export function CanaisDoCrm({
           ),
           barra: (
             <div
+              data-relatorios-barra-canais=""
               className="absolute inset-x-3 bottom-1 flex h-[5px] gap-px overflow-hidden rounded-full bg-admin-raised"
               aria-hidden="true"
             >

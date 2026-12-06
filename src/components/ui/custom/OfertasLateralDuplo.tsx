@@ -2,7 +2,10 @@ import { LazyImage } from "@/components/LazyImage";
 import { BotaoDeFavorito } from "@/components/ui/custom/BotaoDeFavorito";
 import { usePrefetchOnHover } from "@/hooks/usePrefetchOnHover";
 import { useTelaDeComputador } from "@/hooks/useTelaDeComputador";
-import { CLASSE_PRECO_PROMOCIONAL_TEXTO_PEQUENO } from "@/lib/cor-do-preco-promocional";
+import {
+  CLASSE_PRECO_PROMOCIONAL_TEXTO_PEQUENO,
+  CLASSE_SELO_DESCONTO,
+} from "@/lib/cor-do-preco-promocional";
 import { cn, formatCurrency } from "@/lib/utils";
 import type { Product } from "@/types";
 import useEmblaCarousel from "embla-carousel-react";
@@ -78,6 +81,7 @@ export default function OfertasLateralDuplo({
   return (
     <section
       data-testid="ofertas-lateral-duplo"
+      data-vitrine-ofertas="lateral-duplo"
       style={{
         minHeight: alturaDaSecaoDuplo(fileirasDaFaixa(ofertas.length)),
       }}
@@ -249,7 +253,6 @@ function CartaoOfertaDuplo({
             />
           </div>
         ) : (
-          // O aviso sobe (justify-start + pt-4) para não bater no selo de desconto, que fica embaixo.
           <div
             data-sem-foto
             className="flex size-full flex-col items-center justify-start gap-2 pt-4 text-zinc-500"
@@ -260,17 +263,6 @@ function CartaoOfertaDuplo({
         )}
         {esgotado && (
           <div className="pointer-events-none absolute inset-0 bg-white/70" />
-        )}
-        {/* Verde escuro com texto branco (5,5:1): legível sobre qualquer foto. */}
-        {precoAntigo && discount > 0 && (
-          <div
-            data-selo-desconto
-            className="pointer-events-none absolute bottom-2 left-2 max-w-[calc(100%-16px)] whitespace-nowrap rounded-full bg-emerald-700 px-2.5 py-1"
-          >
-            <span className="text-xs font-bold leading-4 text-white">
-              {discount}% OFF
-            </span>
-          </div>
         )}
         {/* Visual de 30px; o ::after estende a área de toque a 44px (7px de cada lado), toda dentro da foto. */}
         <BotaoDeFavorito
@@ -285,9 +277,22 @@ function CartaoOfertaDuplo({
         style={medidasDoTexto(textoPreco)}
         className="flex min-w-0 flex-1 flex-col pb-1 pl-3 pr-2.5 pt-2 [container-type:inline-size]"
       >
-        <h3 className="line-clamp-2 h-8 break-words text-[13px] font-semibold leading-4 text-zinc-950">
-          {product.name}
-        </h3>
+        <div className="flex items-start justify-between gap-2">
+          <h3 className="line-clamp-2 h-8 min-w-0 break-words text-[13px] font-semibold leading-4 text-zinc-950">
+            {product.name}
+          </h3>
+          {precoAntigo && discount > 0 && (
+            <span
+              data-selo-desconto
+              className={cn(
+                "shrink-0 whitespace-nowrap rounded-full border border-solid px-2 py-[3px] text-[11px] font-bold leading-[14px]",
+                CLASSE_SELO_DESCONTO,
+              )}
+            >
+              {discount}% OFF
+            </span>
+          )}
+        </div>
         <div
           data-preco-oferta
           className={cn(

@@ -1,0 +1,729 @@
+/* Só o Início da loja e só a partir do mesmo lg usado pela vitrine. */
+@media (width >= 1024px) {
+  [data-home-vitrine] {
+    --home-borda: hsl(var(--border));
+    --home-papel: hsl(var(--card));
+    --home-texto: hsl(var(--foreground));
+    --home-secundario: hsl(var(--muted-foreground));
+    --home-suave: color-mix(in srgb, var(--home-papel), hsl(var(--muted)) 62%);
+    --home-realce: color-mix(in srgb, var(--home-papel), hsl(var(--primary)) 9%);
+    --home-canto: 18px;
+    --home-titulo: clamp(1.5rem, 2.3vw, 1.875rem);
+    --home-frete-suave: color-mix(in srgb, var(--home-papel), #29966b 11%);
+    --home-frete-borda: color-mix(in srgb, var(--home-borda), #29966b 36%);
+    --home-foto: 4 / 3;
+
+    padding-block-start: 1rem;
+  }
+
+  [data-home-vitrine] [data-home-faixa="topo"] {
+    margin-block-end: 0;
+  }
+
+  [data-home-vitrine] [data-home-faixa="banner"] {
+    padding-block: 1rem;
+  }
+
+  [data-home-vitrine] [data-home-faixa="banner"]:empty {
+    display: none;
+  }
+
+  [data-home-vitrine] [data-home-faixa] > :first-child:not([data-home-frete]) {
+    border-radius: var(--home-canto);
+    box-shadow: inset 0 0 0 1px var(--home-borda);
+  }
+
+  /* O componente pode não anunciar frete, mesmo com uma meta cadastrada. */
+  [data-home-vitrine] :is([data-home-frete], [data-home-faixa="frete"]):not(
+    :has([data-cartao-frete], [data-reserva-frete])
+  ) {
+    display: none;
+  }
+
+  [data-home-vitrine] [data-home-frete] {
+    margin-block-start: 0.75rem;
+  }
+
+  [data-home-vitrine] [data-home-frete] > div {
+    border-radius: var(--home-canto);
+  }
+
+  [data-home-vitrine] [data-cartao-frete] {
+    border-color: #2c453c;
+    border-radius: var(--home-canto);
+    background: #152822;
+    box-shadow: none;
+  }
+
+  [data-home-vitrine] :is([data-cartao-frete="compacto"], [data-estilo-frete="compacto"] [data-reserva-frete]) {
+    min-block-size: 4.375rem;
+  }
+
+  [data-home-vitrine] [data-cartao-frete="compacto"] {
+    padding-inline: 1rem;
+    border-color: var(--home-frete-borda);
+    background: var(--home-frete-suave);
+    color: var(--home-texto);
+  }
+
+  [data-home-vitrine] [data-cartao-frete="compacto"] :is(p, h3, svg) {
+    color: var(--home-texto);
+  }
+
+  [data-home-vitrine] [data-cartao-frete="compacto"] circle:first-child {
+    stroke: var(--home-frete-borda);
+  }
+
+  [data-home-vitrine] [data-cartao-frete="compacto"] circle:nth-child(2) {
+    stroke: #27865f;
+  }
+
+  [data-home-vitrine] [data-frete-compacto-texto] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(13rem, 30%);
+    align-items: center;
+    column-gap: 1.25rem;
+  }
+
+  [data-home-vitrine] [data-frete-compacto-texto] > p:last-child {
+    grid-area: 1 / 2 / span 2;
+    color: var(--home-secundario);
+    font-size: 0.875rem;
+    text-align: end;
+  }
+
+  [data-home-vitrine] [data-home-atalho-catalogo] {
+    display: none;
+  }
+
+  @container (width >= 1060px) {
+    /* O painel de navegação ocupa o lugar livre; quando há frete amplo,
+       a própria loja já escolheu o que fica ao lado da arte. */
+    [data-home-vitrine] [data-home-faixa="topo"]:not(
+      [data-estilo-frete="amplo"]:has(> [data-home-frete] :is([data-cartao-frete], [data-reserva-frete]))
+    ) {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) clamp(15rem, 23cqw, 19.5rem);
+      align-items: start;
+      gap: 0.875rem 1rem;
+    }
+
+    [data-home-vitrine] [data-home-faixa="topo"]:not(
+      [data-estilo-frete="amplo"]:has(> [data-home-frete] :is([data-cartao-frete], [data-reserva-frete]))
+    ) > [data-home-atalho-catalogo] {
+      display: flex;
+      align-self: stretch;
+    }
+
+    [data-home-vitrine] [data-home-faixa="topo"]:not(
+      [data-estilo-frete="amplo"]:has(> [data-home-frete] :is([data-cartao-frete], [data-reserva-frete]))
+    ) > [data-home-frete] {
+      grid-column: 1 / -1;
+      margin-block-start: 0;
+    }
+  }
+
+  [data-home-vitrine] [data-home-atalho-catalogo] {
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    padding: clamp(0.875rem, 1.8cqw, 1.5rem);
+    gap: 0.75rem;
+    border: 1px solid var(--home-borda);
+    border-radius: var(--home-canto);
+    background-color: var(--home-suave);
+    color: var(--home-texto);
+  }
+
+  [data-home-vitrine] [data-home-atalho-icone] {
+    display: grid;
+    inline-size: 2.5rem;
+    block-size: 2.5rem;
+    place-items: center;
+    border: 1px solid var(--home-borda);
+    border-radius: 10px;
+    background-color: var(--home-papel);
+  }
+
+  [data-home-vitrine] [data-home-atalho-catalogo] h2 {
+    font-size: clamp(1.25rem, 2cqw, 1.625rem);
+    font-weight: 680;
+    line-height: 1.15;
+    letter-spacing: -0.025em;
+  }
+
+  [data-home-vitrine] [data-home-atalho-catalogo] p {
+    margin-block-start: 0.375rem;
+    color: var(--home-secundario);
+    font-size: 0.875rem;
+  }
+
+  [data-home-vitrine] [data-home-atalho-catalogo] button {
+    display: inline-flex;
+    justify-content: space-between;
+    align-items: center;
+    min-block-size: 44px;
+    padding-inline: 0.875rem;
+    gap: 1rem;
+    border-radius: 10px;
+    background-color: var(--home-texto);
+    color: hsl(var(--background));
+    font-size: 0.875rem;
+    font-weight: 650;
+  }
+
+  [data-home-vitrine] [data-home-atalho-catalogo] button:hover {
+    background-color: color-mix(in srgb, var(--home-texto), hsl(var(--background)) 14%);
+  }
+
+  [data-home-vitrine] :is([data-home-atalho-catalogo] button, #catalogo):focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 3px;
+  }
+
+  /* O compacto mantém a faixa. O amplo vira um painel ao lado somente quando
+     há largura útil e conteúdo, tanto na reserva quanto na versão pronta. */
+  @container (width >= 900px) {
+    [data-home-vitrine] [data-home-faixa="topo"][data-estilo-frete="amplo"]:has(
+      > [data-home-frete]:not(:first-child) :is([data-cartao-frete], [data-reserva-frete])
+    ) {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) clamp(17rem, 24cqw, 20rem);
+      gap: 1rem;
+    }
+
+    [data-home-vitrine] [data-home-faixa="topo"][data-estilo-frete="amplo"] > :first-child {
+      align-self: start; /* nunca estica a arte se o texto do frete for longo */
+    }
+
+    [data-home-vitrine] [data-home-faixa="topo"][data-estilo-frete="amplo"] > [data-home-frete]:not(:first-child):has(
+      [data-cartao-frete], [data-reserva-frete]
+    ) {
+      display: flex;
+      flex-direction: column;
+      min-inline-size: 0;
+      margin-block-start: 0;
+    }
+
+    /* A coluna estica a reserva e o viewport do Embla, sem fixar altura nem
+       esconder texto se a regra de entrega ocupar mais linhas. */
+    [data-home-vitrine] [data-estilo-frete="amplo"] > [data-home-frete]:not(:first-child) > div {
+      display: flex;
+      flex: 1;
+      flex-direction: column;
+    }
+
+    [data-home-vitrine] [data-estilo-frete="amplo"] > [data-home-frete]:not(:first-child) > div > div {
+      flex: 1;
+    }
+
+    [data-home-vitrine] [data-estilo-frete="amplo"] > [data-home-frete]:not(:first-child) > div > div > div {
+      display: flex;
+    }
+
+    [data-home-vitrine] [data-estilo-frete="amplo"] > [data-home-frete]:not(:first-child) [data-reserva-frete] {
+      min-block-size: 172px;
+    }
+
+    [data-home-vitrine] [data-estilo-frete="amplo"] > [data-home-frete]:not(:first-child) [data-cartao-frete] {
+      flex: 1;
+      padding: clamp(0.875rem, 1.6cqw, 1.5rem);
+    }
+  }
+
+  /* Cabeçalhos e molduras das quatro vitrines, inclusive durante a carga. */
+  [data-home-vitrine] :is([data-vitrine-produtos], [data-vitrine-ofertas]) {
+    position: relative;
+    margin-block-start: 1.25rem;
+    padding-block: 1rem 0.875rem;
+    border-block-start: 1px solid var(--home-borda);
+    background: transparent;
+  }
+
+  [data-home-vitrine] [data-vitrine-produtos] > :first-child {
+    justify-content: center;
+    min-block-size: 44px;
+    margin-block-end: 0.5rem;
+    padding-inline-end: 6.75rem;
+  }
+
+  [data-home-vitrine] :is([data-vitrine-produtos], [data-vitrine-ofertas]) h2 {
+    color: var(--home-texto);
+    font-size: var(--home-titulo);
+    font-weight: 650;
+    line-height: 1.2;
+    letter-spacing: -0.035em;
+    overflow-wrap: anywhere;
+    text-wrap: balance;
+  }
+
+  [data-home-vitrine] [data-vitrine-trilho] {
+    position: static;
+  }
+
+  [data-home-vitrine] [data-vitrine-seta] {
+    inset-block-start: 1rem;
+    inset-inline: auto 0.25rem;
+    transform: none;
+    border: 1px solid var(--home-borda);
+    border-radius: 12px;
+    background-color: var(--home-papel);
+    color: var(--home-texto);
+    box-shadow: none;
+  }
+
+  [data-home-vitrine] [data-vitrine-seta="anterior"] {
+    inset-inline-end: 3.375rem;
+  }
+
+  [data-home-vitrine] [data-vitrine-seta]:hover {
+    background-color: var(--home-suave);
+  }
+
+  [data-home-vitrine] [data-vitrine-vinheta] {
+    display: none;
+  }
+
+  [data-home-vitrine] [data-vitrine-ofertas]:not([data-vitrine-ofertas="destaque"]) > :first-child,
+  [data-home-vitrine] [data-vitrine-ofertas] > [data-vitrine-cabecalho] {
+    min-block-size: 44px;
+    margin-block-end: 0.5rem;
+  }
+
+  [data-home-vitrine] [data-vitrine-destaque] {
+    border-color: var(--home-borda);
+    border-radius: var(--home-canto);
+    background: white;
+  }
+
+  [data-home-vitrine] [data-vitrine-ofertas] :is(
+    [data-oferta-compacta], [data-oferta-lateral], [data-oferta-lateral-duplo], [data-cartao-esqueleto]
+  ) {
+    border-radius: var(--home-canto);
+  }
+
+  [data-home-vitrine] [data-vitrine-ofertas] [data-compra-oferta] {
+    border-radius: 10px;
+    box-shadow: none;
+  }
+
+  /* As grades continuam com quatro/cinco colunas; foto e reserva têm
+     exatamente a mesma proporção. A foto inteira continua disponível. */
+  [data-home-vitrine] [data-vitrine-grade] {
+    gap: 1.25rem 1rem;
+  }
+
+  [data-home-vitrine] [data-vitrine-cartao] {
+    border-color: var(--home-borda);
+    border-radius: var(--home-canto);
+    background-color: var(--home-papel);
+  }
+
+  [data-home-vitrine] [data-vitrine-cartao]:hover {
+    border-color: hsl(var(--muted-foreground) / 42%);
+  }
+
+  [data-home-vitrine] [data-vitrine-cartao]:focus-within {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: -2px;
+  }
+
+  [data-home-vitrine] [data-vitrine-cartao] :is([data-testid="product-card-photo"], [data-vitrine-foto-reserva]) {
+    inline-size: auto;
+    margin: 0.5rem 0.5rem 0;
+    aspect-ratio: var(--home-foto);
+    border-radius: 12px;
+    background-color: var(--home-suave);
+  }
+
+  [data-home-vitrine] [data-vitrine-cartao] [data-testid="product-card-photo"] img {
+    object-fit: contain;
+  }
+
+  [data-home-vitrine] [data-vitrine-cartao] [data-vitrine-favorito] {
+    inset-block-start: 0.375rem;
+    inset-inline-end: 0.375rem;
+    transform: none;
+    opacity: 1;
+  }
+
+  [data-home-vitrine] [data-vitrine-meta] {
+    padding-inline: 0.75rem;
+    padding-block-start: 0.75rem;
+  }
+
+  [data-home-vitrine] [data-vitrine-meta] h3 button {
+    color: var(--home-texto);
+    font-size: 0.9375rem;
+    font-weight: 650;
+    line-height: 1.3;
+  }
+
+  [data-home-vitrine] [data-vitrine-meta] > div:first-child > p {
+    color: var(--home-secundario);
+    letter-spacing: 0.06em;
+  }
+
+  [data-home-vitrine] [data-vitrine-compra] {
+    padding-inline: 0.75rem;
+    padding-block-end: 0.75rem;
+  }
+
+  [data-home-vitrine] [data-vitrine-preco] {
+    font-size: clamp(0.875rem, 13cqi, 1.375rem);
+    font-weight: 700;
+  }
+
+  [data-home-vitrine] [data-vitrine-preco="normal"] {
+    color: var(--home-texto);
+  }
+
+  [data-home-vitrine] :is([data-vitrine-preco-anterior], [data-vitrine-estoque="esgotado"]) {
+    color: var(--home-secundario);
+  }
+
+  [data-home-vitrine] :is([data-vitrine-preco="promocional"], [data-vitrine-estoque="normal"]) {
+    color: color-mix(in srgb, var(--home-texto) 45%, #16805b);
+  }
+
+  [data-home-vitrine] [data-vitrine-estoque="baixo"] {
+    color: color-mix(in srgb, var(--home-texto) 45%, #d5244b);
+  }
+
+  [data-home-vitrine] [data-vitrine-cartao] [data-testid="product-card-action"] {
+    min-block-size: 44px;
+    border-radius: 10px;
+    box-shadow: none;
+    font-size: 0.8125rem;
+    font-weight: 650;
+    letter-spacing: 0;
+    text-transform: none;
+  }
+
+  [data-home-vitrine] [data-vitrine-cartao="reserva"] {
+    padding: 0 0 0.625rem;
+  }
+
+  [data-home-vitrine] [data-vitrine-cartao="reserva"] > div:not(:first-child) {
+    margin-inline: 0.625rem;
+  }
+
+  [data-home-vitrine] [data-vitrine-cartao="reserva"] > :last-child {
+    flex-direction: column;
+    align-items: stretch;
+    margin-block-start: auto;
+  }
+
+  [data-home-vitrine] [data-vitrine-cartao="reserva"] > :last-child > :last-child {
+    inline-size: 100%;
+  }
+
+  [data-home-vitrine] [data-home-catalogo] {
+    display: grid;
+    grid-template-columns: clamp(11.5rem, 17cqw, 14.25rem) minmax(0, 1fr);
+    align-items: start;
+    padding-block: 1.5rem 2rem;
+    column-gap: 1.25rem;
+  }
+
+  [data-home-vitrine] [data-home-catalogo] > h2 {
+    grid-column: 1 / -1;
+    min-block-size: 2.25rem;
+    margin-block-end: 1rem;
+    color: var(--home-texto);
+    font-size: clamp(1.75rem, 2.6vw, 2.125rem);
+    font-weight: 650;
+    line-height: 1.15;
+    letter-spacing: -0.04em;
+  }
+
+  [data-home-vitrine] [data-home-catalogo-sentinela] {
+    grid-column: 1 / -1;
+  }
+
+  [data-home-vitrine] [data-home-resultados] {
+    grid-column: 2;
+    min-inline-size: 0;
+  }
+
+  /* A reserva e o catálogo pronto usam a largura útil, já sem a lateral.
+     Não altera a grade de lançamentos nem as vitrines de ofertas. */
+  [data-home-vitrine] [data-home-resultados] [data-vitrine-grade] {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 13.25rem), 1fr));
+  }
+
+  [data-home-vitrine] [data-home-filtros] {
+    position: sticky;
+    inset-block-start: 1rem;
+    grid-column: 1;
+    min-inline-size: 0;
+    margin: 0;
+    padding: 0.875rem;
+    gap: 0.5rem;
+    transform: none;
+    border: 1px solid var(--home-borda);
+    border-radius: var(--home-canto);
+    background-color: var(--home-suave);
+    box-shadow: none;
+    backdrop-filter: none;
+    will-change: auto;
+  }
+
+  [data-home-vitrine] [data-home-titulo-categorias] {
+    color: var(--home-texto);
+    font-size: 1rem;
+    font-weight: 700;
+  }
+
+  [data-home-vitrine] [data-testid="resultado-categoria"] {
+    position: static;
+    inline-size: auto;
+    block-size: auto;
+    margin: 0 0 0.25rem;
+    padding: 0;
+    overflow: visible;
+    color: var(--home-secundario);
+    font-size: 0.8125rem;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    clip: auto;
+  }
+
+  [data-home-vitrine] [data-testid="faixa-categorias-filtros"] {
+    flex-direction: column;
+    align-items: stretch;
+    inline-size: 100%;
+    block-size: auto;
+    gap: 0.625rem;
+  }
+
+  [data-home-vitrine] [data-home-categorias] {
+    flex: none;
+  }
+
+  [data-home-vitrine] [data-home-lista-categorias] {
+    flex-direction: column;
+    max-block-size: min(46dvh, 24rem);
+    padding: 0;
+    gap: 0.375rem;
+    overflow: hidden auto;
+    scrollbar-width: thin;
+    overscroll-behavior-y: contain;
+  }
+
+  [data-home-vitrine] [data-home-divisor-filtros] {
+    inline-size: 100%;
+    block-size: 1px;
+    margin: 0;
+  }
+
+  [data-home-vitrine] [data-home-controle-filtros] {
+    position: static;
+    padding: 0;
+  }
+
+  [data-home-vitrine] :is(
+    [data-home-categorias] button[aria-pressed],
+    [data-testid="categoria-skeleton"],
+    [data-home-botao-filtros]
+  ) {
+    flex-direction: row;
+    justify-content: flex-start;
+    align-items: center;
+    inline-size: 100%;
+    min-inline-size: 0;
+    block-size: auto;
+    min-block-size: 44px;
+    padding: 0.5rem 0.625rem;
+    gap: 0.5rem;
+    border: 1px solid var(--home-borda);
+    border-radius: 10px;
+    background-color: var(--home-papel);
+  }
+
+  [data-home-vitrine] :is([data-home-categorias] button[aria-pressed]:hover, [data-home-botao-filtros]:hover) {
+    background-color: var(--home-suave);
+  }
+
+  [data-home-vitrine] [data-home-categorias] button[aria-pressed="true"] {
+    border-color: var(--home-texto);
+    background-color: var(--home-texto);
+    color: hsl(var(--background));
+  }
+
+  [data-home-vitrine] [data-home-categorias] button[aria-pressed="true"] > span {
+    color: inherit;
+  }
+
+  [data-home-vitrine] :is([data-home-categorias] button, [data-testid="categoria-skeleton"], [data-home-botao-filtros]) > :first-child {
+    inline-size: 1.125rem;
+    block-size: 1.125rem;
+    border: 0;
+    border-radius: 5px;
+    background-color: transparent;
+    color: var(--home-secundario);
+  }
+
+  [data-home-vitrine] [data-testid="categoria-skeleton"] > :first-child {
+    background-color: hsl(var(--muted));
+  }
+
+  [data-home-vitrine] :is([data-home-categorias] button, [data-home-botao-filtros]) > span > svg {
+    inline-size: 100%;
+    block-size: 100%;
+  }
+
+  [data-home-vitrine] :is([data-home-categorias] button, [data-testid="categoria-skeleton"], [data-home-botao-filtros]) > :nth-child(2) {
+    margin-block-start: 0;
+    padding-inline: 0;
+  }
+
+  [data-home-vitrine] [data-home-categorias] button[aria-pressed] > :nth-child(2) {
+    white-space: normal;
+    text-align: start;
+    overflow-wrap: anywhere;
+  }
+
+  [data-home-vitrine] [data-home-categorias] button[aria-pressed]:focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: -3px;
+  }
+
+  [data-home-vitrine] [data-home-categorias] button[aria-pressed="true"]:focus-visible {
+    outline-color: hsl(var(--background));
+  }
+
+  [data-home-vitrine] [data-home-categorias] button[aria-pressed] > :last-child {
+    display: none;
+  }
+
+  [data-home-vitrine] [data-home-botao-filtros] [data-testid="ordenacao-ativa"] {
+    inset-block-start: -3px;
+    inset-inline-end: -3px;
+  }
+
+  [data-home-vitrine] [data-home-menu-filtros] {
+    inset-block-start: 0;
+    inset-inline: calc(100% + 0.5rem) auto;
+    inline-size: min(19rem, 70cqw);
+    max-block-size: calc(100dvh - 7rem);
+    margin-block-start: 0;
+    padding: 0.5rem;
+    overflow-y: auto;
+    border-color: var(--home-borda);
+    border-radius: 14px;
+    background: var(--home-papel);
+    color: var(--home-texto);
+    box-shadow: 0 12px 28px hsl(var(--foreground) / 12%);
+  }
+
+  [data-home-vitrine] [data-home-menu-filtros] > div {
+    border-color: var(--home-borda);
+  }
+
+  [data-home-vitrine] [data-home-menu-filtros] > div > span {
+    color: var(--home-secundario);
+  }
+
+  [data-home-vitrine] [data-home-menu-filtros] [role="option"] {
+    transform: none;
+    border-radius: 8px;
+    font-size: 0.875rem;
+    letter-spacing: normal;
+    text-transform: none;
+  }
+
+  [data-home-vitrine] [data-home-menu-filtros] [role="option"][aria-selected="false"] {
+    color: var(--home-texto);
+  }
+
+  [data-home-vitrine] [data-home-menu-filtros] [role="option"][aria-selected="false"]:hover {
+    background-color: var(--home-suave);
+  }
+
+  [data-home-vitrine] [data-home-estado-catalogo] {
+    display: grid;
+    grid-template:
+      "icone titulo acao" auto
+      "icone detalhe acao" auto / auto minmax(0, 1fr) auto;
+    align-content: center;
+    align-items: center;
+    min-block-size: 9rem;
+    margin-block-start: 0;
+    padding: clamp(1.25rem, 2.5vw, 2rem);
+    gap: 0.25rem 1rem;
+    border-color: var(--home-borda);
+    border-radius: var(--home-canto);
+    background-color: var(--home-suave);
+    font-style: normal;
+    text-align: start;
+  }
+
+  [data-home-vitrine] [data-home-estado-catalogo] > div:first-child {
+    grid-area: icone;
+    inline-size: 3.25rem;
+    block-size: 3.25rem;
+    margin: 0;
+    border: 1px solid var(--home-borda);
+    border-radius: 12px;
+    background-color: var(--home-papel);
+    box-shadow: none;
+  }
+
+  [data-home-vitrine] [data-home-estado-catalogo] > div:first-child > svg {
+    inline-size: 1.5rem;
+    block-size: 1.5rem;
+    color: var(--home-secundario);
+  }
+
+  [data-home-vitrine] [data-home-estado-catalogo] h3 {
+    grid-area: titulo;
+    margin: 0;
+    color: var(--home-texto);
+  }
+
+  [data-home-vitrine] [data-home-estado-catalogo] p {
+    grid-area: detalhe;
+    max-inline-size: 36rem;
+    margin: 0;
+    color: var(--home-secundario);
+  }
+
+  [data-home-vitrine] [data-home-estado-catalogo] > button {
+    grid-area: acao;
+    max-inline-size: 15rem;
+    margin: 0;
+  }
+
+  [data-home-vitrine] [data-home-estado-catalogo][role="alert"] > button {
+    border: 1px solid var(--home-borda);
+    background-color: var(--home-papel);
+    color: var(--home-texto);
+    text-decoration: none;
+  }
+
+  [data-home-vitrine] [data-home-horario] {
+    justify-content: flex-start;
+    padding: 1rem;
+    gap: 0.5rem 1.5rem;
+    border-color: var(--home-borda);
+    border-radius: var(--home-canto);
+    background-color: var(--home-realce);
+    text-align: start;
+  }
+
+  [data-home-vitrine] [data-home-horario] p {
+    color: var(--home-texto);
+  }
+
+  [data-home-vitrine] [data-testid="rodape-das-politicas"] {
+    justify-content: flex-start;
+    margin-block-start: 1.25rem;
+  }
+
+  [data-home-vitrine] [data-testid="rodape-identidade-legal"] {
+    align-items: flex-start;
+    padding-inline: 0.5rem;
+    text-align: start;
+  }
+}

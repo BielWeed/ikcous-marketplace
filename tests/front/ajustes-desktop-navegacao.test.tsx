@@ -120,6 +120,20 @@ it("no desktop mostra os seis destinos e um único grupo, com conteúdo aberto",
     indice().querySelector('[aria-current="true"]')?.textContent,
   ).toContain("Aparência do app");
 });
+it("distingue o nome do grupo da ação de editar os dados da loja no desktop", async () => {
+  await montar();
+  expect(indice().textContent).toContain("6 grupos");
+  expect(grupo("minha-loja").querySelector("h2")?.textContent).toBe(
+    "Minha loja",
+  );
+  const dados = grupo("minha-loja").querySelector<HTMLElement>(
+    '[data-porta-ajustes="admin-about-store"]',
+  )!;
+  expect(dados.textContent).toContain("Editar dados da loja");
+  await act(async () => dados.click());
+  expect(navegar).toHaveBeenCalledWith("admin-about-store");
+});
+
 it("Entrega continua sendo porta direta sem trocar o grupo selecionado", async () => {
   await montar();
   await clicar("Entrega e frete", indice());

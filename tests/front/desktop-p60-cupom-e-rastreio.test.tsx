@@ -60,7 +60,7 @@ const tokens = (className: string) => className.split(/\s+/).filter(Boolean);
 // Lista literal do que cada elemento tocado tem no celular (sem `lg:`/`xl:`).
 // ---------------------------------------------------------------------------
 
-const INVOLUCRO_DA_VALIDADE_NO_CELULAR = "relative";
+const INVOLUCRO_DA_VALIDADE_NO_CELULAR = "cupom-campo-validade relative";
 const CAMPO_DO_RASTREIO_NO_CELULAR =
   "file:text-foreground placeholder:text-muted-foreground selection:bg-primary selection:text-primary-foreground dark:bg-input/30 w-full min-w-0 border px-3 py-1 shadow-xs transition-[color,box-shadow] outline-none file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive h-11 rounded-xl border-admin-border bg-zinc-950 font-mono text-sm text-white focus:border-admin-gold/30";
 const BOTOES_DO_RASTREIO_NO_CELULAR = "flex justify-end gap-2";
@@ -148,7 +148,7 @@ describe("P60 validade do cupom: o campo de data tem largura de leitura no PC", 
     return { campo, involucro: campo.parentElement as HTMLElement };
   }
 
-  it("o invólucro do ícone + input ganha `lg:max-w-sm` e o celular continua só `relative`", async () => {
+  it("o invólucro do ícone + input ganha `lg:max-w-sm` e mantém o ícone com o campo", async () => {
     const { campo, involucro } = await involucroDaValidade();
     // É mesmo o invólucro certo: o `relative` que guarda o ícone e o input.
     expect(involucro.querySelector("svg")).not.toBeNull();

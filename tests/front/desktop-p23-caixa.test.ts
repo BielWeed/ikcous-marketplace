@@ -213,7 +213,7 @@ describe("P23 — Caixa no computador", () => {
       "CartaoSecao:Movimentos desta sessão",
       "section:fechado",
       "AcaoDaBarra",
-      "CartaoSecao:Histórico do caixa",
+      "CartaoSecao:fin-historico-do-caixa",
     ]);
     conferirEstados(grade);
     expect(() =>

@@ -175,8 +175,9 @@ describe("ProductView — a barra fixa escolhe a variação como a página", () 
 
   /** Abre o menu da barra (o botão que mostra a cor escolhida) e devolve o item. */
   async function itemDoMenuDaBarra(escolhidaAgora: string, valor: string) {
-    const gatilho = [...(barra()?.querySelectorAll("button") ?? [])].find(
-      (b) => b.textContent?.trim() === `${escolhidaAgora} ›`,
+    const gatilho = barra()?.querySelector('button[aria-haspopup="dialog"]');
+    expect(gatilho?.getAttribute("aria-label")).toBe(
+      `Opções: ${escolhidaAgora}`,
     );
     await tocar(gatilho);
     // O item do menu vem DEPOIS do gatilho no DOM (que também tem um <span>
@@ -213,6 +214,18 @@ describe("ProductView — a barra fixa escolhe a variação como a página", () 
       blusa([cor("v-verm", "Vermelha", 10), cor("v-azul", "Azul", 2)]),
     );
     expect(barra()).not.toBeNull();
+  });
+
+  it("identifica o atalho de opção como o botão que abre a seleção", async () => {
+    await montar(
+      blusa([cor("v-verm", "Vermelha", 10), cor("v-azul", "Azul", 2)]),
+    );
+    const atalho = barra()?.querySelector('button[aria-haspopup="dialog"]');
+    expect(atalho?.textContent?.trim()).toBe("Escolher cor");
+    expect(atalho?.getAttribute("aria-expanded")).toBe("false");
+    await tocar(atalho);
+    expect(atalho?.getAttribute("aria-expanded")).toBe("true");
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
   });
 
   it("5 do vermelho (10), trocar para o azul (2) PELA BARRA: vira 2, avisa e manda 2", async () => {
@@ -277,7 +290,10 @@ describe("ProductView — a barra fixa escolhe a variação como a página", () 
     );
     await tocar(opcaoDaPagina("Azul"));
 
-    await tocar(await itemDoMenuDaBarra("Azul", "Azul"));
+    const azulNaFolha = await itemDoMenuDaBarra("Azul", "Azul");
+    expect(azulNaFolha.getAttribute("aria-pressed")).toBe("true");
+    expect(azulNaFolha.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+    await tocar(azulNaFolha);
 
     expect(opcaoDaPagina("Azul").getAttribute("aria-pressed")).toBe("false");
   });
@@ -427,22 +443,13 @@ describe("ProductView — a barra fixa escolhe a variação como a página", () 
     ).toBe(true);
   });
 
-  it("o botão principal tem rótulo curto abaixo de 380px sem perder o nome acessível", async () => {
+  it("o botão principal mostra o rótulo completo sem perder o nome acessível", async () => {
     await montar(blusa([]));
     const botao = hospedeiro.querySelector<HTMLButtonElement>(
       'button[aria-label="Adicionar ao carrinho"]',
     );
     expect(botao).not.toBeNull();
-    expect(botao?.classList.contains("min-h-[52px]")).toBe(true);
-    const curto = [...botao!.querySelectorAll("span")].find(
-      (el) => el.textContent === "Adicionar",
-    )!;
-    const completo = [...botao!.querySelectorAll("span")].find(
-      (el) => el.textContent === "Adicionar ao Carrinho",
-    )!;
-    expect(curto.classList.contains("min-[380px]:hidden")).toBe(true);
-    expect(completo.classList.contains("hidden")).toBe(true);
-    expect(completo.classList.contains("min-[380px]:inline")).toBe(true);
+    expect(botao?.textContent?.trim()).toBe("Adicionar ao Carrinho");
   });
 
   it("a barra distingue opção desligada de produto esgotado", async () => {

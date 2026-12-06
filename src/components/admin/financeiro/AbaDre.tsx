@@ -165,7 +165,7 @@ function TabelaDoPeriodo({
           </th>
           <th
             scope="col"
-            className={cn(CABECALHO_DA_TABELA, "w-14 pl-2 text-right")}
+            className={cn(CABECALHO_DA_TABELA, "w-14 pl-2 text-right lg:w-28")}
           >
             % rec. líq.
           </th>
@@ -225,7 +225,7 @@ function TabelaDoPeriodo({
                 </td>
                 <td
                   className={cn(
-                    "w-14 whitespace-nowrap py-2 pl-2 text-right align-middle text-xs font-normal tabular-nums text-zinc-400",
+                    "w-14 whitespace-nowrap py-2 pl-2 text-right align-middle text-xs font-normal tabular-nums text-zinc-400 lg:w-28",
                     divisoria,
                     linha.final &&
                       cn(
@@ -515,7 +515,10 @@ export function AbaDre({
         />
       ) : null}
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div
+        data-financeiro-indicadores-dre=""
+        className="grid grid-cols-2 gap-3 lg:grid-cols-4"
+      >
         <QuadroDoResultado
           rotulo="Lucro líquido"
           valor={dados.lucroLiquido}
@@ -546,12 +549,12 @@ export function AbaDre({
       </div>
 
       <CartaoSecao
-        className="overflow-x-auto"
+        className="overflow-x-auto lg:p-6"
         titulo="Demonstração do resultado"
         subtitulo={`${rotuloDoPeriodo} · pelo mês de referência`}
       >
         {dre.erro ? (
-          <div className="mb-3">
+          <div className="mb-3 lg:max-w-sm">
             <EstadoDeErro mensagem={dre.erro} aoTentarDeNovo={dre.recarregar} />
           </div>
         ) : null}

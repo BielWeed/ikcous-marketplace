@@ -173,7 +173,10 @@ export function DetalheDaDevolucao({
       className="flex h-full min-h-0 flex-col"
       data-testid="detalhe-devolucao"
     >
-      <div className="flex shrink-0 items-center gap-2 border-b border-admin-border bg-admin-bg/95 px-3 pb-3 pt-[calc(0.75rem+env(safe-area-inset-top,0px))] backdrop-blur-md lg:rounded-t-2xl lg:pt-3">
+      <div
+        data-devolucoes-ficha-cabecalho=""
+        className="flex shrink-0 items-center gap-2 border-b border-admin-border bg-admin-bg/95 px-3 pb-3 pt-[calc(0.75rem+env(safe-area-inset-top,0px))] backdrop-blur-md lg:rounded-t-2xl lg:pt-3"
+      >
         <button
           type="button"
           onClick={onFechar}
@@ -185,9 +188,12 @@ export function DetalheDaDevolucao({
           <X className="hidden size-4 lg:block" />
         </button>
         <div className="min-w-0 flex-1">
-          <p className="truncate font-mono text-sm font-black tracking-wide text-white">
+          <h2
+            data-devolucoes-protocolo=""
+            className="truncate font-mono text-sm font-black tracking-wide text-white"
+          >
             {detalhe?.protocolo ?? "Devolução"}
-          </p>
+          </h2>
           {detalhe && (
             <div className="mt-0.5 flex flex-wrap gap-1">
               <SeloDoStatus status={detalhe.status} />
@@ -205,16 +211,22 @@ export function DetalheDaDevolucao({
         </button>
       </div>
 
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-3 pb-[calc(2rem+var(--safe-area-bottom-fixed,env(safe-area-inset-bottom,0px)))] sm:p-4">
+      <div
+        data-devolucoes-ficha-corpo=""
+        className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-3 pb-[calc(2rem+var(--safe-area-bottom-fixed,env(safe-area-inset-bottom,0px)))] sm:p-4 lg:space-y-0"
+      >
         {!detalhe && carregando && (
-          <div className="flex items-center justify-center gap-2 py-16 text-xs font-bold text-zinc-500">
+          <div
+            role="status"
+            className="flex items-center justify-center gap-2 py-16 text-xs font-bold text-zinc-500"
+          >
             <Loader2 className="size-4 animate-spin" />
             Carregando devolução…
           </div>
         )}
 
         {!detalhe && erro && (
-          <div className={SECAO}>
+          <div data-devolucoes-secao="erro" className={SECAO}>
             <p className="text-xs font-bold text-red-300">
               Não consegui carregar esta devolução.
             </p>
@@ -266,7 +278,7 @@ export function DetalheDaDevolucao({
               </p>
             )}
 
-            <section className={SECAO}>
+            <section data-devolucoes-secao="pedido" className={SECAO}>
               <h3 className={TITULO_SECAO}>Pedido do cliente</h3>
               <dl className="space-y-1.5">
                 <Linha rotulo="Cliente">
@@ -329,7 +341,7 @@ export function DetalheDaDevolucao({
               </div>
             </section>
 
-            <section className={SECAO}>
+            <section data-devolucoes-secao="itens" className={SECAO}>
               <h3 className={TITULO_SECAO}>Itens</h3>
               <ul className="space-y-2">
                 {detalhe.itens.map((item) => (
@@ -417,7 +429,7 @@ export function DetalheDaDevolucao({
             </section>
 
             {detalhe.fotos.length > 0 && (
-              <section className={SECAO}>
+              <section data-devolucoes-secao="fotos" className={SECAO}>
                 <h3 className={TITULO_SECAO}>
                   Fotos do cliente ({detalhe.fotos.length})
                 </h3>
@@ -450,7 +462,7 @@ export function DetalheDaDevolucao({
               detalhe.coleta_em ||
               detalhe.mensagem_loja ||
               detalhe.observacao_inspecao) && (
-              <section className={SECAO}>
+              <section data-devolucoes-secao="logistica" className={SECAO}>
                 <h3 className={TITULO_SECAO}>Logística e mensagens</h3>
                 <dl className="space-y-1.5">
                   {detalhe.codigo_postagem && (
@@ -516,7 +528,7 @@ export function DetalheDaDevolucao({
               </section>
             )}
 
-            <section className={SECAO}>
+            <section data-devolucoes-secao="historico" className={SECAO}>
               <h3 className={TITULO_SECAO}>Histórico</h3>
               <ol className="space-y-3 border-l border-admin-border pl-4">
                 {detalhe.eventos.map((evento) => {

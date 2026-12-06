@@ -467,8 +467,9 @@ describe("Clientes — falha de leitura não vira vazio nem resultado de outra c
     const acoes = hospedeiro.querySelector(
       '[aria-label="Ações dos clientes"]',
     )!;
-    // Sem a casca do painel o componente usa o rodapé sticky de desktop.
-    // Dentro do AdminLayout, o teste da barra prova o portal na pílula.
+    // No desktop as ações fazem parte do cabeçalho. O portal para a
+    // prateleira do celular é coberto pelo teste da barra acoplada.
+    expect(acoes.closest(".admin-topo-cabecalho")).toBeTruthy();
     expect(acoes.className).toContain("admin-acao-inline");
     expect(acoes.className).not.toContain("fixed");
     expect(acoes.querySelectorAll("button")).toHaveLength(2);

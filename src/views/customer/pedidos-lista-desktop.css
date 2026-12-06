@@ -1,0 +1,202 @@
+/* A rota pública de pedidos não compartilha a faixa com o carrinho no PC.
+   Nenhuma regra alcança o cartão do Perfil nem o carrinho aberto. */
+@media (width >= 1024px) {
+  [data-pedidos-sem-abas] {
+    --pedidos-borda: hsl(var(--border));
+    --pedidos-papel: hsl(var(--card));
+    --pedidos-suave: color-mix(in srgb, hsl(var(--card)), hsl(var(--muted)) 75%);
+    --pedidos-canto: 16px;
+  }
+
+  [data-pedidos-sem-abas] [data-pedidos-titulo] {
+    position: static;
+    inline-size: min(100%, 1280px);
+    block-size: auto;
+    margin: 0 auto;
+    padding: 1.5rem 2rem 0.875rem;
+    overflow: visible;
+    font-size: clamp(1.875rem, 2.8vw, 2.25rem);
+    font-weight: 700;
+    line-height: 1.12;
+    letter-spacing: -0.045em;
+    white-space: normal;
+    clip: auto;
+  }
+
+  [data-pedidos-sem-abas] #painel-orders {
+    padding-block-start: 0;
+  }
+
+  [data-pedidos-sem-abas] [data-pedidos-filtros] > button {
+    border-radius: 10px;
+    font-size: 0.875rem;
+  }
+
+  [data-pedidos-sem-abas] [data-pedidos-cartao] {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    min-block-size: 0;
+    padding: 0.875rem 1rem;
+    gap: 0.625rem 1rem;
+    border-radius: var(--pedidos-canto);
+    background-color: var(--pedidos-papel);
+  }
+
+  [data-pedidos-sem-abas] [data-pedidos-cartao-compra] {
+    align-items: center;
+    flex-wrap: wrap;
+    align-self: start;
+    min-block-size: 5rem;
+  }
+
+  [data-pedidos-sem-abas] [data-pedidos-cartao-compra] > :last-child {
+    margin-inline-start: auto;
+  }
+
+  [data-pedidos-sem-abas] [data-pedidos-situacao] {
+    min-inline-size: 0;
+    min-block-size: 0;
+    margin: 0;
+    padding: 0.625rem 0.875rem;
+    border: 0;
+    border-radius: 11px;
+    background-color: var(--pedidos-suave);
+  }
+
+  [data-pedidos-sem-abas] [data-pedidos-situacao] > :first-child {
+    overflow-wrap: anywhere;
+  }
+
+  [data-pedidos-sem-abas] [data-pedidos-cartao-rodape] {
+    min-inline-size: 0;
+    margin-block-start: 0;
+    padding-block-start: 0.5rem;
+  }
+
+  [data-pedidos-sem-abas] [data-testid="order-card-open"] {
+    border: 1px solid var(--pedidos-borda);
+    border-radius: 10px;
+    background-color: var(--pedidos-papel);
+    color: hsl(var(--foreground));
+    font-size: 0.875rem;
+  }
+
+  [data-pedidos-sem-abas] [data-testid="order-card-open"]:hover {
+    border-color: hsl(var(--muted-foreground) / 45%);
+    background-color: var(--pedidos-suave);
+    opacity: 1;
+  }
+
+  [data-pedidos-sem-abas] [data-pedidos-cartao]:focus-within {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: -2px;
+  }
+
+  [data-pedidos-sem-abas] [data-pedidos-estado] {
+    padding: 1.125rem 1.25rem;
+    border: 1px solid var(--pedidos-borda);
+    border-radius: var(--pedidos-canto);
+    background-color: var(--pedidos-papel);
+    text-align: start;
+  }
+
+  [data-pedidos-sem-abas] [data-pedidos-estado] p {
+    max-inline-size: 72ch;
+    margin-inline: 0;
+  }
+
+  [data-pedidos-sem-abas] [data-pedidos-estado] > [data-pedidos-estado-glifo] {
+    inline-size: 56px;
+    block-size: 56px;
+    margin: 0 0 0.875rem;
+    border-radius: 12px;
+  }
+
+  [data-pedidos-sem-abas] [data-pedidos-paginacao] {
+    align-items: flex-start;
+  }
+
+  [data-pedidos-sem-abas] [data-pedidos-paginacao] > button {
+    border-radius: 10px;
+  }
+
+  [data-pedidos-sem-abas] [data-pedidos-ajuda] {
+    inline-size: 100%;
+    max-inline-size: none;
+    padding: 1rem;
+    border: 1px solid var(--pedidos-borda);
+    border-radius: var(--pedidos-canto);
+    background-color: var(--pedidos-suave);
+    text-align: start;
+  }
+
+  [data-pedidos-sem-abas] [data-pedidos-ajuda] > span {
+    display: inline-block;
+    margin: 0.25rem 0.5rem 0 0;
+  }
+
+  /* No rastreio, a ajuda vai para a direita dos campos; as duas etapas
+     continuam usando o mesmo formulário e os mesmos botões. */
+  [data-pedidos-sem-abas] [data-pedidos-consulta] {
+    max-inline-size: 48rem;
+    margin-inline: 0;
+  }
+
+  [data-pedidos-sem-abas] [data-pedidos-consulta]:has([data-pedidos-consulta-dados]) {
+    max-inline-size: none;
+  }
+
+  [data-pedidos-sem-abas] [data-pedidos-consulta-dados] {
+    display: grid;
+    grid-template:
+      "intro intro"
+      "campos ajuda"
+      "enviar ajuda"
+      "codigo ajuda"
+      / minmax(0, 1.3fr) minmax(0, 1fr);
+    align-items: start;
+    gap: 0.875rem 1.75rem;
+  }
+
+  [data-pedidos-sem-abas] [data-pedidos-consulta-dados] > * {
+    min-inline-size: 0;
+  }
+
+  [data-pedidos-sem-abas] [data-pedidos-consulta-dados] > :not([hidden]) ~ :not([hidden]) {
+    margin-block: 0;
+  }
+
+  [data-pedidos-sem-abas] [data-pedidos-consulta-dados] > :first-child {
+    grid-area: intro;
+  }
+
+  [data-pedidos-sem-abas] [data-pedidos-consulta-ajuda] {
+    grid-area: ajuda;
+    background-color: var(--pedidos-suave);
+  }
+
+  [data-pedidos-sem-abas] [data-pedidos-consulta-campos] {
+    grid-area: campos;
+  }
+
+  [data-pedidos-sem-abas] [data-pedidos-consulta-dados] > button[type="submit"] {
+    grid-area: enviar;
+    justify-self: start;
+    inline-size: auto;
+    min-inline-size: 11rem;
+    padding-inline: 1rem;
+    border-radius: 10px;
+  }
+
+  [data-pedidos-sem-abas] [data-pedidos-consulta-dados] > button[type="button"] {
+    grid-area: codigo;
+    justify-self: start;
+    inline-size: auto;
+    padding-inline: 0.5rem;
+  }
+}
+
+@media (width >= 1536px) {
+  [data-pedidos-sem-abas] [data-pedidos-titulo] {
+    inline-size: min(100%, 1440px);
+  }
+}

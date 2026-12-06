@@ -174,6 +174,41 @@ describe("AdminOrdersView — Pedidos cabe no celular (onda J, J2)", () => {
     expect(botao?.classList.contains("size-10")).toBe(false);
   });
 
+  it("a lista compacta usa os mesmos cartões e só mostra colunas visualmente no desktop", async () => {
+    const colunas = hospedeiro.querySelector(".pedidos-colunas")!;
+    expect(colunas.getAttribute("aria-hidden")).toBe("true");
+    expect(colunas.classList.contains("hidden")).toBe(true);
+    expect([...colunas.children].map((el) => el.textContent)).toEqual([
+      "Pedido",
+      "Cliente e itens",
+      "Pagamento",
+      "Status",
+      "Valor",
+      "Ações",
+    ]);
+
+    const cartao = hospedeiro.querySelector('[data-testid="pedido-card"]')!;
+    expect(cartao.parentElement).toBe(colunas.parentElement);
+    expect(
+      cartao.querySelector(".pedido-linha-cliente")?.textContent,
+    ).toContain("Cliente Teste");
+    expect(cartao.querySelector(".pedido-linha-total")?.textContent).toContain(
+      "R$ 100,00",
+    );
+
+    await act(async () =>
+      hospedeiro
+        .querySelector<HTMLButtonElement>(
+          'button[aria-label="Mostrar detalhado"]',
+        )!
+        .click(),
+    );
+    expect(hospedeiro.querySelector(".pedidos-colunas")).toBeNull();
+    expect(
+      hospedeiro.querySelector('[data-testid="pedido-card"]'),
+    ).not.toBeNull();
+  });
+
   it("P-J3: o botão de exportar continua escrito 'CSV' nas ferramentas", async () => {
     await act(async () =>
       hospedeiro

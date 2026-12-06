@@ -105,8 +105,10 @@ describe("P19 — Minha loja no computador", () => {
   it("preserva as classes do celular por elemento sem depender do histórico git", () => {
     const conferir = (texto: string) =>
       expect(
-        elementos(texto).map((no) => classesDoCelular(classes(no))),
-      ).toEqual(CLASSES_DO_CELULAR_NA_BASE);
+        elementos(texto)
+          .map((no) => classesDoCelular(classes(no)))
+          .filter(Boolean),
+      ).toEqual(CLASSES_DO_CELULAR_NA_BASE.filter(Boolean));
     conferir(fonte);
     expect(() =>
       conferir(fonte.replace('className="mt-5"', 'className="mt-6"')),

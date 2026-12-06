@@ -439,24 +439,32 @@ export function AbaImpostos({
 
   return (
     <div className="flex min-w-0 flex-col gap-4">
-      {cadastro ? (
-        <BlocoDaConta
-          cadastro={cadastro}
-          mesAtual={mesAtual}
-          anoDoMedidor={anoDoMedidor}
-          serie={serie}
-          receitas={receitas}
-          vendasBrutas={vendasBrutas}
+      <div
+        data-financeiro-regime=""
+        className={
+          cadastro
+            ? "contents xl:grid xl:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] xl:items-start xl:gap-5"
+            : "contents"
+        }
+      >
+        {cadastro ? (
+          <BlocoDaConta
+            cadastro={cadastro}
+            mesAtual={mesAtual}
+            anoDoMedidor={anoDoMedidor}
+            serie={serie}
+            receitas={receitas}
+            vendasBrutas={vendasBrutas}
+          />
+        ) : null}
+        <CadastroFiscal
+          consulta={consulta}
+          ativo={ativo}
+          versao={versao}
+          hoje={hoje}
+          aoIrParaMinhaLoja={aoIrParaMinhaLoja}
         />
-      ) : null}
-
-      <CadastroFiscal
-        consulta={consulta}
-        ativo={ativo}
-        versao={versao}
-        hoje={hoje}
-        aoIrParaMinhaLoja={aoIrParaMinhaLoja}
-      />
+      </div>
 
       {meses ? (
         <>

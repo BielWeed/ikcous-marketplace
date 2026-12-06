@@ -193,7 +193,7 @@ const SALVAR_CUPOM = {
   novas: ["lg:ml-auto", "lg:w-72"],
 };
 const QUEM_PODE_USAR = {
-  celular: "space-y-3",
+  celular: "cupom-publico-opcoes space-y-3",
   novas: ["xl:grid", "xl:grid-cols-3", "xl:gap-3", "xl:space-y-0"],
 };
 const DEVOLUCAO = {
@@ -207,7 +207,7 @@ const AVANCAR = {
 };
 const CLIENTE = {
   celular:
-    "pb-admin mx-auto max-w-7xl space-y-6 px-4 duration-200 animate-in fade-in md:px-0",
+    "cliente-ficha pb-admin mx-auto max-w-7xl space-y-6 px-4 duration-200 animate-in fade-in md:px-0",
   novas: ["lg:px-6"],
   // `lg:pb-12` já existia antes da P72.
   computador: ["lg:pb-12", "lg:px-6"],
@@ -232,10 +232,7 @@ const COR = {
     "2xl:max-w-7xl",
   ],
 };
-const BUSCA = {
-  celular: "group relative",
-  novas: ["lg:max-w-xl"],
-};
+const BUSCA = { celular: "group relative" };
 // Os dois Salvar da P72b: em 1536 px+ a faixa de 1120/1248 px vira 288 px à direita.
 const SALVAR_FRETE = {
   celular:
@@ -390,6 +387,11 @@ function busca(fonte: string): string[] {
   );
   if (alvo.length !== 1) return [`achou ${alvo.length} div inert com group`];
   const erros: string[] = [];
+  if (!l.atributo(alvo[0], "data-devolucoes-busca"))
+    erros.push("o seletor de largura não está no envoltório");
+  const css = readFileSync("src/views/admin/devolucoes-desktop.css", "utf8");
+  if (!/\[data-devolucoes-busca\] \{\s*max-width: 38rem;/.test(css))
+    erros.push("largura da busca sem limite no computador");
   // É o envoltório do campo de busca: carrega o <input> de pesquisa.
   const campo = l.elementos.filter(
     (e) =>
@@ -398,9 +400,7 @@ function busca(fonte: string): string[] {
   );
   if (campo.length !== 1)
     erros.push(`achou ${campo.length} campos de busca dentro`);
-  erros.push(
-    ...confere("busca", l, alvo[0], BUSCA.celular, BUSCA.novas, BUSCA.novas),
-  );
+  erros.push(...confere("busca", l, alvo[0], BUSCA.celular, [], []));
   return erros;
 }
 
@@ -414,10 +414,9 @@ function salvarFrete(fonte: string): string[] {
   );
   if (botoes.length !== 1) return [`achou ${botoes.length} botões Salvar`];
   const erros: string[] = [];
-  // Filho direto da raiz, que é um bloco (não flex): `ml-auto` só vale com `2xl:flex`.
   const pai = l.ancestrais(botoes[0])[0];
-  if (!pai || !l.pedacos(pai).includes("pb-admin"))
-    erros.push("o Salvar não é filho direto da raiz da tela");
+  if (!pai || !l.atributo(pai, "data-ajuste-frete-gratis-rodape"))
+    erros.push("o Salvar não está no rodapé da tela");
   erros.push(
     ...confere(
       "salvar frete",
@@ -515,7 +514,6 @@ describe("P72 — cada classe de largura está no elemento certo, com o celular 
       ["cliente", " lg:px-6", "", (f) => raizDaTela("c", f, CLIENTE)],
       ["frete", " 2xl:max-w-6xl", "", (f) => raizDaTela("f", f, FRETE)],
       ["cor", " 2xl:max-w-7xl", "", (f) => raizDaTela("r", f, COR)],
-      ["lista", " lg:max-w-xl", "", busca],
     ];
     for (const [chave, de, para, fn] of casos) {
       expect(fn(mutar(chave, de, para)).join("\n")).toMatch(
@@ -538,17 +536,11 @@ describe("P72 — cada classe de largura está no elemento certo, com o celular 
     );
     expect(devolucao(m2).join("\n")).toMatch(/lg:max-w-3xl está em/);
 
-    const m3 = mutar(
-      "lista",
-      "group relative lg:max-w-xl",
-      "group relative",
-    ).replace(
+    const m3 = mutar("lista", 'data-devolucoes-busca=""', "").replace(
       '<div className="pointer-events-none absolute inset-y-0 left-0',
-      '<div className="lg:max-w-xl pointer-events-none absolute inset-y-0 left-0',
+      '<div data-devolucoes-busca="" className="pointer-events-none absolute inset-y-0 left-0',
     );
-    expect(busca(m3).join("\n")).toMatch(
-      /lg:max-w-xl está em|classes de computador/,
-    );
+    expect(busca(m3)).toContain("o seletor de largura não está no envoltório");
 
     const m4 = mutar("cliente", " lg:px-6", "").replace(
       '<div className="mt-6 flex min-w-0 items-center gap-4">',
@@ -587,8 +579,8 @@ describe("P72 — cada classe de largura está no elemento certo, com o celular 
     );
 
     const m8 = mutar("cor", " 2xl:max-w-7xl", "").replace(
-      '<header className="xl:col-span-2">',
-      '<header className="xl:col-span-2 2xl:max-w-7xl">',
+      '<header data-ajuste-topo="" className="xl:col-span-2">',
+      '<header data-ajuste-topo="" className="xl:col-span-2 2xl:max-w-7xl">',
     );
     expect(raizDaTela("r", m8, COR).join("\n")).toMatch(
       /2xl:max-w-7xl está em/,
@@ -600,8 +592,8 @@ describe("P72 — cada classe de largura está no elemento certo, com o celular 
       ["cupom", "h-auto w-full", "h-auto w-1/2", salvarCupom],
       [
         "quem",
-        'className="space-y-3 xl:grid',
-        'className="space-y-4 xl:grid',
+        'className="cupom-publico-opcoes space-y-3 xl:grid',
+        'className="cupom-publico-opcoes space-y-4 xl:grid',
         quemPodeUsar,
       ],
       ["devolucao", "min-w-0 space-y-7", "min-w-0 space-y-6", devolucao],

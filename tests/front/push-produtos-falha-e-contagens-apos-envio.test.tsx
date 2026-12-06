@@ -17,6 +17,7 @@ import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { aplicarModeloDeAvisoComUrl } from "./aplicar-modelo-de-aviso-com-url";
 import { confirmarEnvioSePerguntar } from "./confirma-envio-para-todos";
 
 const PRODUTOS = [
@@ -357,10 +358,7 @@ describe("Avisar clientes — produtos que falham e contagens depois do envio", 
         "Nenhum produto disponível para escolher.",
       );
       expect(seletorDoDestino().value).toBe("home");
-      // O destino não pulou para "Outra página": o campo avançado segue vazio.
-      expect(
-        hospedeiro.querySelector<HTMLInputElement>("#push-custom-path")!.value,
-      ).toBe("");
+      expect(seletorDoProduto()).toBeNull();
 
       await enviar();
       const corpo = invokeSendPush.mock.calls[0][1].body as { url: string };
@@ -376,16 +374,8 @@ describe("Avisar clientes — produtos que falham e contagens depois do envio", 
       "/product-detail#?id=12345678-1234-4234-8234-123456789abc",
     ])("recusa o destino %s antes de enviar", async (url) => {
       await abrirTela();
+      await aplicarModeloDeAvisoComUrl(hospedeiro, url);
       await preencherMensagem();
-
-      const campo =
-        hospedeiro.querySelector<HTMLInputElement>("#push-custom-path")!;
-      await act(async () => {
-        digitar(campo, url);
-      });
-      await act(async () => {
-        await esperar(260);
-      });
       await enviar();
 
       expect(invokeSendPush).not.toHaveBeenCalled();
@@ -403,15 +393,10 @@ describe("Avisar clientes — produtos que falham e contagens depois do envio", 
       `/product-detail?id=${id}`,
       `/product-detail?id=${id}&utm_source=whatsapp`,
       `/product-detail?utm_source=whatsapp&id=${id}`,
-    ])("envia o endereço %s como foi digitado", async (url) => {
+    ])("preserva o endereço %s ao carregar um modelo", async (url) => {
       await abrirTela();
+      await aplicarModeloDeAvisoComUrl(hospedeiro, url);
       await preencherMensagem();
-
-      const campo =
-        hospedeiro.querySelector<HTMLInputElement>("#push-custom-path")!;
-      await act(async () => {
-        digitar(campo, url);
-      });
       await enviar();
 
       expect(invokeSendPush).toHaveBeenCalledTimes(1);

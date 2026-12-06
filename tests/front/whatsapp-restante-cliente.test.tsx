@@ -307,13 +307,11 @@ describe("produto (ProductView): 'Dúvidas no WhatsApp' com o desenho original",
       'button[aria-label="Dúvidas no WhatsApp"]',
     ) ?? undefined;
 
-  it("continua redondo, >= 48 px, ao lado do seletor, mas verde oficial com glifo ESCURO", async () => {
+  it("identifica o contato no próprio botão, com o verde e o glifo oficiais", async () => {
     await renderizar();
     const b = botao();
     confereDesenhoOriginal(b);
-    expect(b?.textContent).toBe("");
-    expect(temClasse(b, "rounded-full")).toBe(true);
-    expect(temClasse(b, "size-[52px]")).toBe(true);
+    expect(b?.textContent?.trim()).toBe("WhatsApp");
     expect(b?.getAttribute("title")).toBe("Dúvidas no WhatsApp");
   });
 

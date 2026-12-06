@@ -1,0 +1,552 @@
+@media (width >= 1024px) {
+  [data-perfil-desktop="perfil"],
+  [data-perfil-desktop="conta"],
+  [data-perfil-desktop="endereco"],
+  [data-perfil-desktop="publico"],
+  [data-perfil-desktop="dialogo"] {
+    --perfil-papel: hsl(var(--card));
+    --perfil-borda: hsl(var(--border));
+    --perfil-fundo: color-mix(in srgb, hsl(var(--background)), hsl(var(--muted)) 38%);
+    --perfil-canto: 18px;
+
+    color: hsl(var(--foreground));
+    background: var(--perfil-fundo);
+  }
+
+  /* Meu perfil: o menu continua estável, mesmo sem pedidos ou endereços. */
+  [data-perfil-desktop="perfil"] {
+    padding: 1rem 0 2rem;
+  }
+
+  [data-perfil-desktop="perfil"] > [data-perfil-peca="capa"],
+  [data-perfil-desktop="publico"] > [data-perfil-peca="capa"] {
+    block-size: clamp(7rem, 9vw, 7.5rem);
+    margin-inline: auto;
+    border-radius: var(--perfil-canto);
+    background: hsl(var(--muted));
+  }
+
+  [data-perfil-desktop="perfil"] > [data-perfil-peca="grade"] {
+    grid-template-columns: clamp(12rem, 20%, 16rem) repeat(2, minmax(0, 1fr));
+    padding-inline: 0;
+    gap: 1rem;
+  }
+
+  [data-perfil-desktop="perfil"] [data-perfil-peca="identidade"] {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template:
+      "foto . painel" 3rem
+      "foto nome painel" auto
+      "foto email painel" auto
+      "foto desde painel" auto
+      / auto minmax(0, 1fr) minmax(0, max-content);
+    align-items: start;
+    margin-block: -2.75rem 0.375rem;
+    padding-inline: 0.75rem;
+    column-gap: 1rem;
+  }
+
+  [data-perfil-desktop="perfil"] [data-perfil-peca="foto-e-desde"] {
+    display: contents;
+  }
+
+  [data-perfil-desktop="perfil"] [data-perfil-peca="foto"] {
+    grid-area: foto;
+    border-radius: 22px;
+  }
+
+  [data-perfil-desktop="perfil"] [data-perfil-peca="foto"] > span:first-child {
+    border-radius: inherit;
+  }
+
+  [data-perfil-desktop="perfil"] [data-perfil-peca="identidade"] > h1 {
+    grid-area: nome;
+    margin: 0;
+    font-size: clamp(1.625rem, 2.6vw, 2.125rem);
+    line-height: 1.12;
+    overflow-wrap: anywhere;
+  }
+
+  [data-perfil-desktop="perfil"] [data-perfil-peca="email"] {
+    grid-area: email;
+    word-break: normal;
+    overflow-wrap: anywhere;
+  }
+
+  [data-perfil-desktop="perfil"] [data-perfil-peca="desde"] {
+    grid-area: desde;
+    justify-self: start;
+    margin: 0.375rem 0 0;
+    padding: 0.25rem 0.5rem;
+    border-radius: 6px;
+    background: hsl(var(--muted));
+    letter-spacing: normal;
+    text-transform: none;
+  }
+
+  [data-perfil-desktop="perfil"] [data-perfil-peca="painel"] {
+    grid-area: painel;
+    align-self: end;
+    margin: 0;
+    border: 1px solid var(--perfil-borda);
+    border-radius: 14px;
+    color: hsl(var(--foreground));
+    background: var(--perfil-papel);
+  }
+
+  [data-perfil-desktop="perfil"] [data-perfil-peca="painel"] p + p {
+    color: hsl(var(--muted-foreground));
+  }
+
+  [data-perfil-desktop="perfil"] [data-perfil-peca="painel"] button {
+    color: hsl(var(--background));
+    background: hsl(var(--foreground));
+  }
+
+  [data-perfil-desktop="perfil"] [data-perfil-peca="painel"] button:hover {
+    opacity: 0.88;
+  }
+
+  [data-perfil-desktop="perfil"] :is([data-perfil-peca="pedidos"], [data-perfil-peca="pedidos-erro"], [data-perfil-peca="pedidos-aviso"], [data-perfil-peca="saida"]) {
+    grid-column: 2 / -1;
+  }
+
+  [data-perfil-desktop="perfil"] [data-perfil-peca="dados"] {
+    grid-column: 2;
+  }
+
+  [data-perfil-desktop="perfil"] [data-perfil-peca="enderecos"] {
+    grid-column: 3;
+  }
+
+  [data-perfil-desktop="perfil"] :is([data-perfil-peca="pedidos"], [data-perfil-peca="pedidos-erro"], [data-perfil-peca="dados"], [data-perfil-peca="enderecos"], [data-perfil-peca="menu"]) {
+    min-inline-size: 0;
+    padding: 0.875rem 1rem 1rem;
+    border: 1px solid var(--perfil-borda);
+    border-radius: var(--perfil-canto);
+    background: var(--perfil-papel);
+  }
+
+  [data-perfil-desktop="perfil"] [data-perfil-peca="grade"] h2 {
+    font-family: inherit;
+    font-size: clamp(1.0625rem, 1.5vw, 1.25rem);
+    font-weight: 700;
+    line-height: 1.2;
+    color: hsl(var(--foreground));
+    letter-spacing: -0.02em;
+    text-transform: none;
+  }
+
+  [data-perfil-desktop="perfil"] :is([data-perfil-peca="dados"], [data-perfil-peca="enderecos"], [data-perfil-peca="menu"]) > div + div {
+    padding-inline: 0;
+    border: 0;
+    background: transparent;
+  }
+
+  [data-perfil-desktop="perfil"] [data-perfil-peca="menu"] > div + div {
+    overflow: visible; /* o contorno de foco do primeiro e do último link não é cortado */
+  }
+
+  [data-perfil-desktop="perfil"] [data-perfil-peca="menu"] button {
+    padding-inline: 0.25rem;
+    border-radius: 8px;
+  }
+
+  [data-perfil-desktop="perfil"] [data-perfil-peca="menu"] button + button {
+    border-block-start: 1px solid var(--perfil-borda);
+  }
+
+  [data-perfil-desktop="perfil"] [data-perfil-peca="menu"] button > span > span {
+    font-size: 0.875rem;
+  }
+
+  [data-perfil-desktop="perfil"] [data-perfil-peca="menu"] button > span > span + span {
+    font-size: 0.8125rem;
+  }
+
+  [data-perfil-desktop="perfil"] [data-perfil-peca="dados"] > div + div > * {
+    padding-block: 0.625rem;
+  }
+
+  [data-perfil-desktop="perfil"] [data-perfil-peca="enderecos"] > div:first-child {
+    flex-wrap: wrap;
+  }
+
+  [data-perfil-desktop="perfil"] [data-pedidos-cartao] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+    align-items: start;
+    min-block-size: 0;
+    padding: 0.75rem;
+    gap: 0.625rem 1rem;
+    border-radius: 12px;
+  }
+
+  [data-perfil-desktop="perfil"] [data-pedidos-situacao] {
+    min-block-size: 0;
+    margin: 0;
+    padding: 0.625rem 0.75rem;
+    border: 0;
+    border-radius: 10px;
+    background: var(--perfil-fundo);
+    overflow-wrap: anywhere;
+  }
+
+  [data-perfil-desktop="perfil"] [data-pedidos-situacao] ~ div {
+    grid-column: 1 / -1;
+  }
+
+  [data-perfil-desktop="perfil"] [data-pedidos-cartao-rodape] [data-testid="order-card-open"] {
+    padding-inline: 0.875rem;
+    border: 1px solid var(--perfil-borda);
+    border-radius: 10px;
+    font-size: 0.875rem;
+    color: hsl(var(--foreground));
+    background: var(--perfil-papel);
+  }
+
+  [data-perfil-desktop="perfil"] [data-pedidos-cartao-rodape] [data-testid="order-card-open"]:hover {
+    opacity: 1;
+    background: hsl(var(--muted));
+  }
+
+  [data-perfil-desktop="perfil"] [data-perfil-peca="pedidos"] > button,
+  [data-perfil-desktop="perfil"] [data-perfil-peca="saida"] > button {
+    inline-size: auto;
+    font-size: 0.875rem;
+  }
+
+  [data-perfil-desktop="perfil"] [data-perfil-peca="saida"] > button {
+    min-block-size: 44px;
+    block-size: auto;
+    padding: 0.5rem 0.875rem;
+    border-radius: 10px;
+  }
+
+  /* A reserva do carregamento usa a mesma capa e trilhos da área carregada. */
+  [data-perfil-desktop="perfil"][data-perfil-peca="esqueleto"] {
+    display: grid;
+    grid-template-columns: clamp(12rem, 20%, 16rem) minmax(0, 1fr);
+    grid-template-rows: auto auto min-content;
+    align-content: start;
+    gap: 1rem;
+  }
+
+  [data-perfil-desktop="perfil"][data-perfil-peca="esqueleto"]::before {
+    grid-column: 1 / -1;
+    block-size: clamp(7rem, 9vw, 7.5rem);
+    border-radius: var(--perfil-canto);
+    background: hsl(var(--muted));
+    content: "";
+  }
+
+  [data-perfil-desktop="perfil"][data-perfil-peca="esqueleto"] > :first-child {
+    z-index: 1;
+    grid-column: 1 / -1;
+    flex-direction: row;
+    gap: 1rem;
+    margin-block: -3.5rem 0;
+    padding-inline: 0.75rem;
+  }
+
+  [data-perfil-desktop="perfil"][data-perfil-peca="esqueleto"] > :first-child > :first-child {
+    border: 4px solid var(--perfil-fundo);
+  }
+
+  [data-perfil-desktop="perfil"][data-perfil-peca="esqueleto"] > :nth-child(2) {
+    grid-column: 2;
+    margin: 0;
+  }
+
+  [data-perfil-desktop="perfil"][data-perfil-peca="esqueleto"] > :last-child {
+    grid-row: 3;
+    grid-column: 1;
+    margin: 0;
+    padding: 0;
+  }
+
+  /* Conta: os formulários, links e botão de submit continuam os mesmos. */
+  [data-perfil-desktop="conta"] [data-perfil-peca="grade"] {
+    max-inline-size: 68rem;
+    grid-template-columns: clamp(12rem, 25%, 16rem) minmax(0, 1fr);
+    padding: 1.5rem 0 2rem;
+    gap: 1rem 1.25rem;
+  }
+
+  [data-perfil-desktop="conta"] [data-perfil-peca="titulo"] {
+    grid-column: 1 / -1;
+  }
+
+  [data-perfil-desktop="conta"] [role="tablist"] {
+    padding: 0.375rem;
+    gap: 0.25rem;
+    border: 1px solid var(--perfil-borda);
+    background: var(--perfil-papel);
+  }
+
+  [data-perfil-desktop="conta"] [role="tab"] {
+    justify-content: flex-start;
+    padding-inline: 0.75rem;
+  }
+
+  [data-perfil-desktop="conta"] [role="tabpanel"] {
+    grid-row: 2;
+    padding: 1.25rem;
+    border-radius: var(--perfil-canto);
+    background: var(--perfil-papel);
+  }
+
+  [data-perfil-desktop="conta"] [data-perfil-peca="conta-identidade"] {
+    padding: 0.75rem;
+    border-radius: 12px;
+    background: var(--perfil-fundo);
+  }
+
+  [data-perfil-desktop="conta"] form {
+    max-inline-size: 41rem;
+  }
+
+  [data-perfil-desktop="conta"] [data-perfil-peca="selo-de-seguranca"] {
+    grid-column: 1;
+    margin-block: 0;
+    text-align: start;
+  }
+
+  [data-perfil-desktop="conta"] [data-perfil-peca="grade"] > .bottom-docked-navigation {
+    display: flex;
+    justify-content: flex-end;
+    margin: 0;
+    padding: 0.625rem;
+    border: 1px solid var(--perfil-borda);
+    border-radius: 12px;
+    background: var(--perfil-papel);
+  }
+
+  [data-perfil-desktop="conta"] [data-perfil-peca="grade"] > .bottom-docked-navigation > button {
+    inline-size: auto;
+    min-inline-size: 11rem;
+    block-size: 44px;
+    padding-inline: 1rem;
+    border-radius: 10px;
+  }
+
+  [data-perfil-desktop="conta"] [data-perfil-peca="privacidade"] {
+    max-inline-size: 48rem;
+    padding: 1rem 1.25rem 1.25rem;
+    border: 1px solid var(--perfil-borda);
+    border-radius: var(--perfil-canto);
+    background: var(--perfil-papel);
+  }
+
+  /* A tela da rota de endereço é dona do estilo, não o formulário compartilhado. */
+  [data-perfil-desktop="endereco"] {
+    padding: 1.5rem 0 2rem;
+  }
+
+  [data-perfil-desktop="endereco"] [data-perfil-peca="formulario"] {
+    flex: none;
+    max-inline-size: 47rem;
+    padding: 1.25rem;
+    border: 1px solid var(--perfil-borda);
+    border-radius: var(--perfil-canto);
+    background: var(--perfil-papel);
+  }
+
+  [data-perfil-desktop="endereco"] [data-perfil-peca="titulo"] {
+    padding-block-end: 0.75rem;
+    border-block-end: 1px solid var(--perfil-borda);
+  }
+
+  [data-perfil-desktop="endereco"] .bottom-docked-navigation {
+    margin-inline: 0;
+    padding-inline: 0;
+    background: var(--perfil-papel);
+  }
+
+  /* Perfil público: identidade, contagens e atividade, sem dados privados. */
+  [data-perfil-desktop="publico"] {
+    padding: 1rem 0 2rem;
+  }
+
+  [data-perfil-desktop="publico"][data-perfil-peca="estado"],
+  [data-perfil-desktop="endereco"][data-perfil-peca="estado"] {
+    padding: 2rem 1.25rem;
+  }
+
+  [data-perfil-desktop="publico"] > [data-perfil-peca="capa"],
+  [data-perfil-desktop="publico"] > [data-perfil-peca="grade"] {
+    inline-size: min(100%, 68rem);
+    max-inline-size: none;
+  }
+
+  [data-perfil-desktop="publico"] > [data-perfil-peca="grade"] {
+    display: grid;
+    grid-template-columns: clamp(12rem, 23%, 15rem) minmax(0, 1fr);
+    align-items: start;
+    padding-inline: 0;
+    gap: 1rem;
+  }
+
+  [data-perfil-desktop="publico"] [data-perfil-peca="identidade"] {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template:
+      "foto ." 3rem
+      "foto nome" auto
+      "foto desde" auto
+      / auto minmax(0, 1fr);
+    place-items: start;
+    margin-block: -2.75rem 0;
+    padding-inline: 0.75rem;
+    column-gap: 1rem;
+  }
+
+  [data-perfil-desktop="publico"] [data-perfil-peca="identidade"] > :first-child {
+    grid-area: foto;
+    margin: 0;
+    border-color: var(--perfil-fundo);
+    border-radius: 22px;
+    box-shadow: none;
+  }
+
+  [data-perfil-desktop="publico"] [data-perfil-peca="identidade"] > :nth-child(2) {
+    grid-area: nome;
+    color: hsl(var(--foreground));
+    overflow-wrap: anywhere;
+  }
+
+  [data-perfil-desktop="publico"] [data-perfil-peca="identidade"] > :nth-child(3) {
+    grid-area: desde;
+    color: hsl(var(--muted-foreground));
+    background: hsl(var(--muted));
+  }
+
+  [data-perfil-desktop="publico"] [data-perfil-peca="identidade"] > h1 {
+    display: block;
+    font-size: clamp(1.625rem, 2.6vw, 2.125rem);
+    font-weight: 700;
+    line-height: 1.12;
+    letter-spacing: -0.035em;
+  }
+
+  [data-perfil-desktop="publico"] [data-perfil-peca="identidade"] svg {
+    color: inherit;
+  }
+
+  [data-perfil-desktop="publico"] [data-perfil-peca="contagens"] {
+    grid-row: 2 / span 2;
+    grid-column: 1;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.5rem;
+  }
+
+  [data-perfil-desktop="publico"] [data-perfil-peca="contagens"] > div {
+    align-items: start;
+    min-block-size: 4.5rem;
+    padding: 0.875rem;
+    border: 1px solid var(--perfil-borda);
+    border-radius: 12px;
+    background: var(--perfil-papel);
+    box-shadow: none;
+  }
+
+  [data-perfil-desktop="publico"] [data-perfil-peca="contagens"] > div > span:first-child {
+    color: hsl(var(--foreground));
+    transform: none;
+  }
+
+  [data-perfil-desktop="publico"] [data-perfil-peca="contagens"] > div > span:last-child {
+    color: hsl(var(--muted-foreground));
+    letter-spacing: normal;
+    text-transform: none;
+  }
+
+  [data-perfil-desktop="publico"] [data-perfil-peca="atividade"] {
+    grid-column: 2;
+    min-inline-size: 0;
+    padding: 0.625rem 1rem 1rem;
+    border: 1px solid var(--perfil-borda);
+    border-radius: var(--perfil-canto);
+    background: var(--perfil-papel);
+  }
+
+  [data-perfil-desktop="publico"] [data-perfil-peca="grade"] > :not(:first-child) {
+    margin-block-start: 0;
+  }
+
+  [data-perfil-desktop="publico"] [role="tablist"] {
+    gap: 0.75rem;
+    border-color: var(--perfil-borda);
+  }
+
+  [data-perfil-desktop="publico"] [role="tab"] {
+    flex: none;
+    padding-inline: 0.5rem;
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: hsl(var(--muted-foreground));
+    letter-spacing: normal;
+    text-transform: none;
+  }
+
+  [data-perfil-desktop="publico"] [role="tab"][aria-selected="true"] {
+    color: hsl(var(--foreground));
+  }
+
+  [data-perfil-desktop="publico"] [role="tab"][aria-selected="true"] > div {
+    background: hsl(var(--foreground));
+  }
+
+  [data-perfil-desktop="publico"] [data-perfil-peca="publicacao"] {
+    border-color: var(--perfil-borda);
+    border-radius: 12px;
+    box-shadow: none;
+  }
+
+  /* Os diálogos são portais: o escopo começa no próprio DialogContent. */
+  [data-perfil-desktop="dialogo"] {
+    padding: 1.25rem;
+    border-color: var(--perfil-borda);
+    border-radius: var(--perfil-canto);
+    background: var(--perfil-papel);
+    box-shadow: 0 16px 48px hsl(0deg 0% 0% / 20%);
+  }
+
+  [data-perfil-desktop="dialogo"][data-perfil-peca="avatar"],
+  [data-perfil-desktop="dialogo"][data-perfil-peca="editar-capa"] {
+    inline-size: min(90vw, 34rem);
+    max-inline-size: none;
+  }
+
+  [data-perfil-desktop="dialogo"] [data-slot="dialog-title"] {
+    padding-inline-end: 1.75rem;
+    font-size: 1.1875rem;
+    color: hsl(var(--foreground));
+    text-align: start;
+    letter-spacing: -0.025em;
+    text-transform: none;
+  }
+
+  [data-perfil-desktop="dialogo"] [data-slot="dialog-description"]:not(.sr-only) {
+    font-size: 0.875rem;
+    color: hsl(var(--muted-foreground));
+  }
+
+  [data-perfil-desktop="dialogo"] [data-perfil-peca="previa-da-capa"] {
+    block-size: 7rem;
+  }
+
+  [data-perfil-desktop="dialogo"] [data-perfil-peca="envio-da-capa"] {
+    border-color: var(--perfil-borda);
+    color: hsl(var(--foreground));
+    background: var(--perfil-fundo);
+  }
+
+  [data-perfil-desktop="dialogo"] [data-perfil-peca="envio-da-capa"] p {
+    font-size: 0.8125rem;
+    color: inherit;
+    letter-spacing: normal;
+    text-transform: none;
+  }
+}

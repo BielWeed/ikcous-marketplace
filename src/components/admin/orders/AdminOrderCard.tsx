@@ -466,18 +466,20 @@ export const AdminOrderCard = memo(function AdminOrderCard({
       data-testid="pedido-card"
       className={cn(
         "relative flex h-full min-w-0 flex-col break-words rounded-[24px] border bg-admin-surface p-3 text-zinc-100",
+        !grande && "pedido-linha",
         changeType
           ? "border-sky-300/60 ring-1 ring-sky-300/30"
           : "border-admin-border",
       )}
     >
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-1.5">
+      <div className="pedido-linha-cabecalho flex items-start justify-between gap-2">
+        <div className="pedido-linha-identificador min-w-0 flex-1">
+          <div className="pedido-linha-status flex flex-wrap items-center gap-1.5">
             <OrderStatusBadge
               status={order.status}
               retiradaNaLoja={order.retiradaNaLoja}
               tamanho="cartao"
+              className="pedido-linha-selo-status"
             />
             {order.canal === "presencial" && (
               <span
@@ -507,12 +509,22 @@ export const AdminOrderCard = memo(function AdminOrderCard({
               </span>
             )}
           </div>
-          <p className="mt-1 text-xs tabular-nums text-zinc-400">
-            #{numero}
-            {criadoEm ? ` · ${criadoEm}` : ""}
+          <p className="pedido-linha-numero mt-1 text-xs tabular-nums text-zinc-400">
+            <span className="pedido-linha-codigo">#{numero}</span>
+            {criadoEm && (
+              <>
+                <span className="pedido-linha-separador"> · </span>
+                <span className="pedido-linha-data">{criadoEm}</span>
+              </>
+            )}
           </p>
         </div>
-        <span className="min-w-0 pt-1 text-right text-[11px] text-zinc-400">
+        <span
+          className="pedido-linha-tempo min-w-0 pt-1 text-right text-[11px] text-zinc-400"
+          data-data-repetida={
+            !changeType && criadoEm?.startsWith(`${tempo},`) ? "" : undefined
+          }
+        >
           {tempo}
           {changeType === "INSERT"
             ? " · novo"
@@ -525,7 +537,7 @@ export const AdminOrderCard = memo(function AdminOrderCard({
           type="button"
           aria-label={`Ações do pedido #${numero}`}
           onClick={() => setPainel("acoes")}
-          className={`${SECUNDARIO} size-11 shrink-0 p-0`}
+          className={`${SECUNDARIO} pedido-linha-menu size-11 shrink-0 p-0`}
         >
           <MoreHorizontal aria-hidden="true" className="size-5" />
         </button>
@@ -537,7 +549,7 @@ export const AdminOrderCard = memo(function AdminOrderCard({
         data-abrir-pedido={order.id}
         aria-label={`Ver detalhes do pedido #${numero}`}
         onClick={abrirFicha}
-        className={`my-1 flex min-h-11 w-full items-center gap-2.5 rounded-xl py-1 text-left after:absolute after:inset-0 after:rounded-[24px] after:content-[''] ${FOCO}`}
+        className={`pedido-linha-cliente my-1 flex min-h-11 w-full items-center gap-2.5 rounded-xl py-1 text-left after:absolute after:inset-0 after:rounded-[24px] after:content-[''] ${FOCO}`}
       >
         {itens[0]?.image ? (
           <LazyImage
@@ -584,15 +596,18 @@ export const AdminOrderCard = memo(function AdminOrderCard({
           )}
         </ul>
       )}
-      <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-        <p className="text-[22px] font-bold tabular-nums leading-tight text-white">
+      <div className="pedido-linha-valores mb-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <p className="pedido-linha-total text-[22px] font-bold tabular-nums leading-tight text-white">
           R$ {total}{" "}
           <span className="text-xs font-normal text-zinc-400">
             {unidades} un.
           </span>
         </p>
-        <div className="flex max-w-full flex-wrap items-center gap-x-1 text-xs text-zinc-300">
-          <span>{forma} ·</span>
+        <div className="pedido-linha-pagamento flex max-w-full flex-wrap items-center gap-x-1 text-xs text-zinc-300">
+          <span className="pedido-linha-forma">
+            {forma}
+            <span className="pedido-linha-separador"> ·</span>
+          </span>
           <PaymentStatusBadge
             paymentStatus={order.paymentStatus}
             orderStatus={order.status}
@@ -617,7 +632,7 @@ export const AdminOrderCard = memo(function AdminOrderCard({
       {aviso && (
         <p
           className={cn(
-            "mb-2 flex items-start gap-1.5 rounded-xl p-2 text-xs leading-relaxed",
+            "pedido-linha-aviso mb-2 flex items-start gap-1.5 rounded-xl p-2 text-xs leading-relaxed",
             order.status === "cancelled"
               ? classeDoTexto("negativo")
               : classeDoTexto("atencao"),
@@ -632,7 +647,7 @@ export const AdminOrderCard = memo(function AdminOrderCard({
         </p>
       )}
       {registra && order.pagamentoRecebidoEm && (
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400">
+        <div className="pedido-linha-recebimento mb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400">
           <span>
             Recebido em{" "}
             {new Date(order.pagamentoRecebidoEm).toLocaleDateString("pt-BR", {
@@ -665,7 +680,7 @@ export const AdminOrderCard = memo(function AdminOrderCard({
           </span>
         </p>
       )}
-      <div className="mt-auto flex items-stretch gap-2">
+      <div className="pedido-linha-acoes mt-auto flex items-stretch gap-2">
         <button
           type="button"
           title="WhatsApp"
@@ -744,7 +759,7 @@ export const AdminOrderCard = memo(function AdminOrderCard({
               botaoQueAbriuRef.current = evento.currentTarget;
               abrirCancelamento();
             }}
-            className={`${PERIGO} mt-2 w-full`}
+            className={`${PERIGO} pedido-linha-cancelar mt-2 w-full`}
           >
             <XCircle aria-hidden="true" className="size-4" />
             Cancelar pedido
@@ -1076,7 +1091,7 @@ export function AdminOrderCardSkeleton({
   return (
     <div
       aria-hidden="true"
-      className="space-y-3 rounded-[24px] border border-admin-border bg-admin-surface p-3"
+      className="pedido-linha-esqueleto space-y-3 rounded-[24px] border border-admin-border bg-admin-surface p-3"
     >
       <div className="flex justify-between">
         <Skeleton className="h-5 w-28 rounded-full" />

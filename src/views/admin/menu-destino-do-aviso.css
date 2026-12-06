@@ -1,0 +1,44 @@
+/* Os dois menus de Avisar clientes vivem num portal. Usar a paleta do
+   painel, não o accent da vitrine, e ficar acima da barra inferior (60). */
+.menu-destino-do-aviso[data-slot="select-content"] {
+  z-index: 70;
+  width: var(--radix-select-trigger-width);
+  max-width: var(--radix-popper-available-width);
+  max-height: min(24rem, var(--radix-select-content-available-height));
+  overflow: hidden;
+  border: 1px solid hsl(var(--admin-border-strong));
+  border-radius: 1rem;
+  background: hsl(var(--admin-card));
+  color: hsl(var(--admin-text, 240 10% 96.1%));
+}
+
+.menu-destino-do-aviso [data-radix-select-viewport] {
+  height: auto;
+  min-height: 0;
+  padding: 0.375rem;
+}
+
+.menu-destino-do-aviso [data-slot="select-item"] {
+  min-height: 3rem;
+  padding: 0.5rem 2rem 0.5rem 0.75rem;
+  border-radius: 0.625rem;
+  color: inherit;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.menu-destino-do-aviso [data-slot="select-item"][data-state="checked"] {
+  background: hsl(var(--admin-raised));
+  font-weight: 600;
+}
+
+.menu-destino-do-aviso [data-slot="select-item"]:focus {
+  outline: 1px solid hsl(var(--admin-accent));
+  outline-offset: -1px;
+  background: hsl(var(--admin-hover));
+  color: inherit;
+}
+
+.menu-destino-do-aviso [data-slot="select-item-indicator"] svg {
+  color: hsl(var(--admin-accent));
+}

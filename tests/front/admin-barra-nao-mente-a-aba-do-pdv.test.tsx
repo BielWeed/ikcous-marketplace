@@ -165,7 +165,7 @@ describe("AdminLayout — na tela de venda, a barra marca o Vender e não a aba 
     ["admin-settings", "Ajustes"],
     ["admin-pdv", "Vender"],
   ] as const)(
-    "em %s, destaca %s sem preencher a célula nas duas barras",
+    "em %s, marca %s nas duas barras e mantém o destaque do celular",
     async (view, rotulo) => {
       const { AdminLayout } = await import("@/components/layouts/AdminLayout");
       await act(async () => {
@@ -176,7 +176,18 @@ describe("AdminLayout — na tela de venda, a barra marca o Vender e não a aba 
         );
       });
 
-      for (const nav of hospedeiro.querySelectorAll("nav")) {
+      const lateral = hospedeiro.querySelector(
+        'nav[aria-label="Navegação do painel"]',
+      );
+      expect(
+        [
+          ...(lateral?.querySelectorAll('button[aria-current="page"]') ?? []),
+        ].map((botao) => botao.textContent?.trim()),
+      ).toEqual([rotulo]);
+
+      for (const nav of hospedeiro.querySelectorAll(
+        'nav[aria-label="Navegação inferior do painel"]',
+      )) {
         const ativo = nav.querySelector('button[aria-current="page"]');
         expect(ativo?.textContent?.trim()).toBe(rotulo);
         expect(ativo?.className).not.toContain("bg-");
@@ -202,7 +213,7 @@ describe("AdminLayout — na tela de venda, a barra marca o Vender e não a aba 
     },
   );
 
-  it("em admin-pdv, o botão do topo diz Perfil (a venda é aba da barra, não sub-tela)", async () => {
+  it("em admin-pdv no celular, o botão do topo diz Perfil (a venda é aba da barra)", async () => {
     const { AdminLayout } = await import("@/components/layouts/AdminLayout");
     await act(async () => {
       raiz.render(
@@ -212,9 +223,9 @@ describe("AdminLayout — na tela de venda, a barra marca o Vender e não a aba 
       );
     });
 
-    const textos = [...hospedeiro.querySelectorAll("header button")].map((b) =>
-      b.textContent?.trim(),
-    );
+    const textos = [
+      ...hospedeiro.querySelectorAll('header > div[class~="lg:hidden"] button'),
+    ].map((b) => b.textContent?.trim());
     expect(textos).toContain("Perfil");
     expect(textos).not.toContain("Voltar");
   });
@@ -229,12 +240,10 @@ describe("AdminLayout — na tela de venda, a barra marca o Vender e não a aba 
       );
     });
 
-    const clientes = botoesDasAbas(hospedeiro).find(
-      (b) => b.textContent?.trim() === "Clientes",
-    );
-    expect(clientes?.getAttribute("aria-current")).toBe("page");
-    expect(
-      clientes?.querySelector(".border-admin-gold.text-admin-gold"),
-    ).toBeTruthy();
+    for (const nav of hospedeiro.querySelectorAll("nav")) {
+      expect(
+        nav.querySelector('button[aria-current="page"]')?.textContent?.trim(),
+      ).toBe("Clientes");
+    }
   });
 });

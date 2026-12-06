@@ -808,6 +808,7 @@ export const ProductCard = memo(function ProductCard({
     // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions
     <div
       ref={cardRef}
+      data-vitrine-cartao={layout === "linha" ? undefined : ""}
       onClick={abrirProduto}
       onMouseEnter={() => {
         prefetchImage(imagemRedimensionada(srcImagem, { width: 640 }));
@@ -1051,7 +1052,10 @@ export const ProductCard = memo(function ProductCard({
               />
 
               {/* Action Buttons */}
-              <div className="absolute right-3 top-3 flex translate-x-0 flex-col gap-2 opacity-100 transition-all duration-500 ease-out hover-hover:translate-x-12 hover-hover:opacity-0 hover-hover:group-focus-within:translate-x-0 hover-hover:group-focus-within:opacity-100 hover-hover:group-hover:translate-x-0 hover-hover:group-hover:opacity-100">
+              <div
+                data-vitrine-favorito=""
+                className="absolute right-3 top-3 flex translate-x-0 flex-col gap-2 opacity-100 transition-all duration-500 ease-out hover-hover:translate-x-12 hover-hover:opacity-0 hover-hover:group-focus-within:translate-x-0 hover-hover:group-focus-within:opacity-100 hover-hover:group-hover:translate-x-0 hover-hover:group-hover:opacity-100"
+              >
                 <BotaoDeFavorito
                   nome={product.name}
                   favorito={isFavorite}
@@ -1061,7 +1065,7 @@ export const ProductCard = memo(function ProductCard({
             </div>
 
             {/* Meta: categoria, nome, avaliação/estoque */}
-            <div className="space-y-0.5 p-2.5 pb-1">
+            <div data-vitrine-meta="" className="space-y-0.5 p-2.5 pb-1">
               <div className="flex flex-wrap items-center gap-1.5">
                 <p className="max-w-[80%] truncate text-[11px] font-bold uppercase tracking-widest text-slate-600">
                   {product.category}
@@ -1135,6 +1139,13 @@ export const ProductCard = memo(function ProductCard({
                     )}
                   />
                   <span
+                    data-vitrine-estoque={
+                      seloEsgotado
+                        ? "esgotado"
+                        : estoqueAnunciado <= 5
+                          ? "baixo"
+                          : "normal"
+                    }
                     className={
                       seloEsgotado
                         ? "text-zinc-500"
@@ -1159,14 +1170,20 @@ export const ProductCard = memo(function ProductCard({
           nunca mais -- e o PREÇO continua dinâmico: reflete o
           `priceOverride` da escolha feita na folha, que é a promessa do
           card inteligente. */}
-          <div className="flex flex-1 flex-col gap-0.5 p-2.5 pt-1">
-            {/* Price. UI-191 (G4): o preço fica numa linha só por linha
-            (`whitespace-nowrap`) e os selos descem para a PRÓPRIA faixa, que
-            quebra de forma controlada dentro do card. Antes, preço e selos
-            dividiam uma linha `justify-between` sem quebra: em 320/375 px o
-            preço virava 2-3 linhas e o selo saía 7-23 px para fora do card. */}
-            <div className="mt-auto flex w-full min-w-0 flex-col gap-1.5 pt-1">
-              <div className="flex min-w-0 flex-col">
+          <div
+            data-vitrine-compra=""
+            className="flex flex-1 flex-col gap-0.5 p-2.5 pt-1"
+          >
+            {/* Os preços atuais têm o mesmo peso. Sem o preço antigo e o
+                desconto, centraliza o valor no espaço livre sem deslocar o
+                botão. Selos continuam numa faixa própria. */}
+            <div
+              className={cn(
+                "flex w-full min-w-0 flex-col gap-1.5 pt-1",
+                promocional ? "mt-auto" : "flex-1 justify-center pb-3",
+              )}
+            >
+              <div className="flex min-w-0 flex-col [container-type:inline-size]">
                 {/* Preço DINÂMICO: com variação escolhida no card, mostra o
                 priceOverride da escolha (mesma semântica da página do
                 produto: `??` preserva override zero); sem escolha, o menor
@@ -1175,7 +1192,10 @@ export const ProductCard = memo(function ProductCard({
                 no cartão estreito (320 px, fonte em 130%) o "De: R$ 12.999,90"
                 numa linha só perdia o último dígito sob o `overflow-hidden`. */}
                 {precoOriginalMostrado !== null && (
-                  <span className="text-[11px] font-bold uppercase leading-none tracking-wider text-slate-600">
+                  <span
+                    data-vitrine-preco-anterior=""
+                    className="text-[11px] font-bold uppercase leading-none tracking-wider text-slate-600"
+                  >
                     De:{" "}
                     <span className="whitespace-nowrap line-through">
                       {formatCurrency(precoOriginalMostrado)}
@@ -1193,8 +1213,9 @@ export const ProductCard = memo(function ProductCard({
                   </span>
                 )}
                 <span
+                  data-vitrine-preco={promocional ? "promocional" : "normal"}
                   className={cn(
-                    "whitespace-nowrap text-[15px] font-black leading-none tracking-tight max-[359px]:text-sm",
+                    "whitespace-nowrap font-black tracking-tight text-[length:clamp(0.875rem,14cqi,1.25rem)] leading-tight",
                     promocional
                       ? CLASSE_PRECO_PROMOCIONAL_TEXTO_PEQUENO
                       : "text-slate-900 dark:text-foreground dark:group-hover:text-slate-900",

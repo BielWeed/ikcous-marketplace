@@ -125,7 +125,10 @@ const BusinessHoursEditor = memo(function BusinessHoursEditor({
     }
   }
   return (
-    <div className={cn("space-y-3 text-sm text-zinc-300")}>
+    <div
+      data-minha-loja-horario=""
+      className={cn("space-y-3 text-sm text-zinc-300")}
+    >
       <label
         htmlFor="store-business-hours"
         className="block text-[11px] font-black uppercase tracking-wider text-zinc-400"
@@ -156,7 +159,7 @@ const BusinessHoursEditor = memo(function BusinessHoursEditor({
           preservado.
         </p>
       )}
-      <div className="flex flex-wrap gap-3">
+      <div data-minha-loja-horario-acoes="" className="flex flex-wrap gap-3">
         {!onRegistrarSalvamento && (
           <button
             type="button"
