@@ -85,7 +85,9 @@
 }
 
 @media (width >= 1280px) {
-  [data-financeiro-previsto]:only-child:has(> [data-financeiro-acoes-previsto]) {
+  [data-financeiro-previsto]:only-child:has(
+      > [data-financeiro-acoes-previsto]
+    ) {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     column-gap: 1.5rem;
@@ -108,11 +110,17 @@
 
 /* A área útil pode ser estreita mesmo no desktop, sobretudo com texto ampliado. */
 @container financeiro (max-width: 44rem) {
-  [data-financeiro-conteudo] :is([data-financeiro-visao], [data-financeiro-caixa], [data-financeiro-totais]) {
+  [data-financeiro-conteudo]
+    :is(
+      [data-financeiro-visao],
+      [data-financeiro-caixa],
+      [data-financeiro-totais]
+    ) {
     display: flex;
   }
 
-  [data-financeiro-conteudo] :is([data-financeiro-distribuicao], [data-financeiro-cadastros]) {
+  [data-financeiro-conteudo]
+    :is([data-financeiro-distribuicao], [data-financeiro-cadastros]) {
     grid-template-columns: minmax(0, 1fr);
   }
 
@@ -128,7 +136,10 @@
     align-self: stretch;
   }
 
-  [data-financeiro-conteudo] [data-financeiro-previsto]:only-child:has(> [data-financeiro-acoes-previsto]) {
+  [data-financeiro-conteudo]
+    [data-financeiro-previsto]:only-child:has(
+      > [data-financeiro-acoes-previsto]
+    ) {
     display: flex;
   }
 

@@ -34,9 +34,10 @@
   }
 
   /* O componente pode não anunciar frete, mesmo com uma meta cadastrada. */
-  [data-home-vitrine] :is([data-home-frete], [data-home-faixa="frete"]):not(
-    :has([data-cartao-frete], [data-reserva-frete])
-  ) {
+  [data-home-vitrine]
+    :is([data-home-frete], [data-home-faixa="frete"]):not(
+      :has([data-cartao-frete], [data-reserva-frete])
+    ) {
     display: none;
   }
 
@@ -55,7 +56,11 @@
     box-shadow: none;
   }
 
-  [data-home-vitrine] :is([data-cartao-frete="compacto"], [data-estilo-frete="compacto"] [data-reserva-frete]) {
+  [data-home-vitrine]
+    :is(
+      [data-cartao-frete="compacto"],
+      [data-estilo-frete="compacto"] [data-reserva-frete]
+    ) {
     min-block-size: 4.375rem;
   }
 
@@ -99,25 +104,36 @@
   @container (width >= 1060px) {
     /* O painel de navegação ocupa o lugar livre; quando há frete amplo,
        a própria loja já escolheu o que fica ao lado da arte. */
-    [data-home-vitrine] [data-home-faixa="topo"]:not(
-      [data-estilo-frete="amplo"]:has(> [data-home-frete] :is([data-cartao-frete], [data-reserva-frete]))
-    ) {
+    [data-home-vitrine]
+      [data-home-faixa="topo"]:not(
+        [data-estilo-frete="amplo"]:has(
+            > [data-home-frete] :is([data-cartao-frete], [data-reserva-frete])
+          )
+      ) {
       display: grid;
       grid-template-columns: minmax(0, 1fr) clamp(15rem, 23cqw, 19.5rem);
       align-items: start;
       gap: 0.875rem 1rem;
     }
 
-    [data-home-vitrine] [data-home-faixa="topo"]:not(
-      [data-estilo-frete="amplo"]:has(> [data-home-frete] :is([data-cartao-frete], [data-reserva-frete]))
-    ) > [data-home-atalho-catalogo] {
+    [data-home-vitrine]
+      [data-home-faixa="topo"]:not(
+        [data-estilo-frete="amplo"]:has(
+            > [data-home-frete] :is([data-cartao-frete], [data-reserva-frete])
+          )
+      )
+      > [data-home-atalho-catalogo] {
       display: flex;
       align-self: stretch;
     }
 
-    [data-home-vitrine] [data-home-faixa="topo"]:not(
-      [data-estilo-frete="amplo"]:has(> [data-home-frete] :is([data-cartao-frete], [data-reserva-frete]))
-    ) > [data-home-frete] {
+    [data-home-vitrine]
+      [data-home-faixa="topo"]:not(
+        [data-estilo-frete="amplo"]:has(
+            > [data-home-frete] :is([data-cartao-frete], [data-reserva-frete])
+          )
+      )
+      > [data-home-frete] {
       grid-column: 1 / -1;
       margin-block-start: 0;
     }
@@ -173,10 +189,15 @@
   }
 
   [data-home-vitrine] [data-home-atalho-catalogo] button:hover {
-    background-color: color-mix(in srgb, var(--home-texto), hsl(var(--background)) 14%);
+    background-color: color-mix(
+      in srgb,
+      var(--home-texto),
+      hsl(var(--background)) 14%
+    );
   }
 
-  [data-home-vitrine] :is([data-home-atalho-catalogo] button, #catalogo):focus-visible {
+  [data-home-vitrine]
+    :is([data-home-atalho-catalogo] button, #catalogo):focus-visible {
     outline: 2px solid hsl(var(--ring));
     outline-offset: 3px;
   }
@@ -184,21 +205,28 @@
   /* O compacto mantém a faixa. O amplo vira um painel ao lado somente quando
      há largura útil e conteúdo, tanto na reserva quanto na versão pronta. */
   @container (width >= 900px) {
-    [data-home-vitrine] [data-home-faixa="topo"][data-estilo-frete="amplo"]:has(
-      > [data-home-frete]:not(:first-child) :is([data-cartao-frete], [data-reserva-frete])
-    ) {
+    [data-home-vitrine]
+      [data-home-faixa="topo"][data-estilo-frete="amplo"]:has(
+        > [data-home-frete]:not(:first-child)
+          :is([data-cartao-frete], [data-reserva-frete])
+      ) {
       display: grid;
       grid-template-columns: minmax(0, 1fr) clamp(17rem, 24cqw, 20rem);
       gap: 1rem;
     }
 
-    [data-home-vitrine] [data-home-faixa="topo"][data-estilo-frete="amplo"] > :first-child {
+    [data-home-vitrine]
+      [data-home-faixa="topo"][data-estilo-frete="amplo"]
+      > :first-child {
       align-self: start; /* nunca estica a arte se o texto do frete for longo */
     }
 
-    [data-home-vitrine] [data-home-faixa="topo"][data-estilo-frete="amplo"] > [data-home-frete]:not(:first-child):has(
-      [data-cartao-frete], [data-reserva-frete]
-    ) {
+    [data-home-vitrine]
+      [data-home-faixa="topo"][data-estilo-frete="amplo"]
+      > [data-home-frete]:not(:first-child):has(
+        [data-cartao-frete],
+        [data-reserva-frete]
+      ) {
       display: flex;
       flex-direction: column;
       min-inline-size: 0;
@@ -207,25 +235,43 @@
 
     /* A coluna estica a reserva e o viewport do Embla, sem fixar altura nem
        esconder texto se a regra de entrega ocupar mais linhas. */
-    [data-home-vitrine] [data-estilo-frete="amplo"] > [data-home-frete]:not(:first-child) > div {
+    [data-home-vitrine]
+      [data-estilo-frete="amplo"]
+      > [data-home-frete]:not(:first-child)
+      > div {
       display: flex;
       flex: 1;
       flex-direction: column;
     }
 
-    [data-home-vitrine] [data-estilo-frete="amplo"] > [data-home-frete]:not(:first-child) > div > div {
+    [data-home-vitrine]
+      [data-estilo-frete="amplo"]
+      > [data-home-frete]:not(:first-child)
+      > div
+      > div {
       flex: 1;
     }
 
-    [data-home-vitrine] [data-estilo-frete="amplo"] > [data-home-frete]:not(:first-child) > div > div > div {
+    [data-home-vitrine]
+      [data-estilo-frete="amplo"]
+      > [data-home-frete]:not(:first-child)
+      > div
+      > div
+      > div {
       display: flex;
     }
 
-    [data-home-vitrine] [data-estilo-frete="amplo"] > [data-home-frete]:not(:first-child) [data-reserva-frete] {
+    [data-home-vitrine]
+      [data-estilo-frete="amplo"]
+      > [data-home-frete]:not(:first-child)
+      [data-reserva-frete] {
       min-block-size: 172px;
     }
 
-    [data-home-vitrine] [data-estilo-frete="amplo"] > [data-home-frete]:not(:first-child) [data-cartao-frete] {
+    [data-home-vitrine]
+      [data-estilo-frete="amplo"]
+      > [data-home-frete]:not(:first-child)
+      [data-cartao-frete] {
       flex: 1;
       padding: clamp(0.875rem, 1.6cqw, 1.5rem);
     }
@@ -284,7 +330,9 @@
     display: none;
   }
 
-  [data-home-vitrine] [data-vitrine-ofertas]:not([data-vitrine-ofertas="destaque"]) > :first-child,
+  [data-home-vitrine]
+    [data-vitrine-ofertas]:not([data-vitrine-ofertas="destaque"])
+    > :first-child,
   [data-home-vitrine] [data-vitrine-ofertas] > [data-vitrine-cabecalho] {
     min-block-size: 44px;
     margin-block-end: 0.5rem;
@@ -296,9 +344,14 @@
     background: white;
   }
 
-  [data-home-vitrine] [data-vitrine-ofertas] :is(
-    [data-oferta-compacta], [data-oferta-lateral], [data-oferta-lateral-duplo], [data-cartao-esqueleto]
-  ) {
+  [data-home-vitrine]
+    [data-vitrine-ofertas]
+    :is(
+      [data-oferta-compacta],
+      [data-oferta-lateral],
+      [data-oferta-lateral-duplo],
+      [data-cartao-esqueleto]
+    ) {
     border-radius: var(--home-canto);
   }
 
@@ -328,7 +381,9 @@
     outline-offset: -2px;
   }
 
-  [data-home-vitrine] [data-vitrine-cartao] :is([data-testid="product-card-photo"], [data-vitrine-foto-reserva]) {
+  [data-home-vitrine]
+    [data-vitrine-cartao]
+    :is([data-testid="product-card-photo"], [data-vitrine-foto-reserva]) {
     inline-size: auto;
     margin: 0.5rem 0.5rem 0;
     aspect-ratio: var(--home-foto);
@@ -336,7 +391,10 @@
     background-color: var(--home-suave);
   }
 
-  [data-home-vitrine] [data-vitrine-cartao] [data-testid="product-card-photo"] img {
+  [data-home-vitrine]
+    [data-vitrine-cartao]
+    [data-testid="product-card-photo"]
+    img {
     object-fit: contain;
   }
 
@@ -378,11 +436,13 @@
     color: var(--home-texto);
   }
 
-  [data-home-vitrine] :is([data-vitrine-preco-anterior], [data-vitrine-estoque="esgotado"]) {
+  [data-home-vitrine]
+    :is([data-vitrine-preco-anterior], [data-vitrine-estoque="esgotado"]) {
     color: var(--home-secundario);
   }
 
-  [data-home-vitrine] :is([data-vitrine-preco="promocional"], [data-vitrine-estoque="normal"]) {
+  [data-home-vitrine]
+    :is([data-vitrine-preco="promocional"], [data-vitrine-estoque="normal"]) {
     color: color-mix(in srgb, var(--home-texto) 45%, #16805b);
   }
 
@@ -390,7 +450,9 @@
     color: color-mix(in srgb, var(--home-texto) 45%, #d5244b);
   }
 
-  [data-home-vitrine] [data-vitrine-cartao] [data-testid="product-card-action"] {
+  [data-home-vitrine]
+    [data-vitrine-cartao]
+    [data-testid="product-card-action"] {
     min-block-size: 44px;
     border-radius: 10px;
     box-shadow: none;
@@ -414,7 +476,10 @@
     margin-block-start: auto;
   }
 
-  [data-home-vitrine] [data-vitrine-cartao="reserva"] > :last-child > :last-child {
+  [data-home-vitrine]
+    [data-vitrine-cartao="reserva"]
+    > :last-child
+    > :last-child {
     inline-size: 100%;
   }
 
@@ -522,11 +587,12 @@
     padding: 0;
   }
 
-  [data-home-vitrine] :is(
-    [data-home-categorias] button[aria-pressed],
-    [data-testid="categoria-skeleton"],
-    [data-home-botao-filtros]
-  ) {
+  [data-home-vitrine]
+    :is(
+      [data-home-categorias] button[aria-pressed],
+      [data-testid="categoria-skeleton"],
+      [data-home-botao-filtros]
+    ) {
     flex-direction: row;
     justify-content: flex-start;
     align-items: center;
@@ -541,7 +607,11 @@
     background-color: var(--home-papel);
   }
 
-  [data-home-vitrine] :is([data-home-categorias] button[aria-pressed]:hover, [data-home-botao-filtros]:hover) {
+  [data-home-vitrine]
+    :is(
+      [data-home-categorias] button[aria-pressed]:hover,
+      [data-home-botao-filtros]:hover
+    ) {
     background-color: var(--home-suave);
   }
 
@@ -551,11 +621,20 @@
     color: hsl(var(--background));
   }
 
-  [data-home-vitrine] [data-home-categorias] button[aria-pressed="true"] > span {
+  [data-home-vitrine]
+    [data-home-categorias]
+    button[aria-pressed="true"]
+    > span {
     color: inherit;
   }
 
-  [data-home-vitrine] :is([data-home-categorias] button, [data-testid="categoria-skeleton"], [data-home-botao-filtros]) > :first-child {
+  [data-home-vitrine]
+    :is(
+      [data-home-categorias] button,
+      [data-testid="categoria-skeleton"],
+      [data-home-botao-filtros]
+    )
+    > :first-child {
     inline-size: 1.125rem;
     block-size: 1.125rem;
     border: 0;
@@ -568,36 +647,57 @@
     background-color: hsl(var(--muted));
   }
 
-  [data-home-vitrine] :is([data-home-categorias] button, [data-home-botao-filtros]) > span > svg {
+  [data-home-vitrine]
+    :is([data-home-categorias] button, [data-home-botao-filtros])
+    > span
+    > svg {
     inline-size: 100%;
     block-size: 100%;
   }
 
-  [data-home-vitrine] :is([data-home-categorias] button, [data-testid="categoria-skeleton"], [data-home-botao-filtros]) > :nth-child(2) {
+  [data-home-vitrine]
+    :is(
+      [data-home-categorias] button,
+      [data-testid="categoria-skeleton"],
+      [data-home-botao-filtros]
+    )
+    > :nth-child(2) {
     margin-block-start: 0;
     padding-inline: 0;
   }
 
-  [data-home-vitrine] [data-home-categorias] button[aria-pressed] > :nth-child(2) {
+  [data-home-vitrine]
+    [data-home-categorias]
+    button[aria-pressed]
+    > :nth-child(2) {
     white-space: normal;
     text-align: start;
     overflow-wrap: anywhere;
   }
 
-  [data-home-vitrine] [data-home-categorias] button[aria-pressed]:focus-visible {
+  [data-home-vitrine]
+    [data-home-categorias]
+    button[aria-pressed]:focus-visible {
     outline: 2px solid hsl(var(--ring));
     outline-offset: -3px;
   }
 
-  [data-home-vitrine] [data-home-categorias] button[aria-pressed="true"]:focus-visible {
+  [data-home-vitrine]
+    [data-home-categorias]
+    button[aria-pressed="true"]:focus-visible {
     outline-color: hsl(var(--background));
   }
 
-  [data-home-vitrine] [data-home-categorias] button[aria-pressed] > :last-child {
+  [data-home-vitrine]
+    [data-home-categorias]
+    button[aria-pressed]
+    > :last-child {
     display: none;
   }
 
-  [data-home-vitrine] [data-home-botao-filtros] [data-testid="ordenacao-ativa"] {
+  [data-home-vitrine]
+    [data-home-botao-filtros]
+    [data-testid="ordenacao-ativa"] {
     inset-block-start: -3px;
     inset-inline-end: -3px;
   }
@@ -633,11 +733,15 @@
     text-transform: none;
   }
 
-  [data-home-vitrine] [data-home-menu-filtros] [role="option"][aria-selected="false"] {
+  [data-home-vitrine]
+    [data-home-menu-filtros]
+    [role="option"][aria-selected="false"] {
     color: var(--home-texto);
   }
 
-  [data-home-vitrine] [data-home-menu-filtros] [role="option"][aria-selected="false"]:hover {
+  [data-home-vitrine]
+    [data-home-menu-filtros]
+    [role="option"][aria-selected="false"]:hover {
     background-color: var(--home-suave);
   }
 

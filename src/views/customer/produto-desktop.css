@@ -8,7 +8,11 @@
     --produto-borda: hsl(var(--border));
     --produto-texto: hsl(var(--foreground));
     --produto-secundario: hsl(var(--muted-foreground));
-    --produto-suave: color-mix(in srgb, var(--produto-papel), hsl(var(--muted)) 70%);
+    --produto-suave: color-mix(
+      in srgb,
+      var(--produto-papel),
+      hsl(var(--muted)) 70%
+    );
     --produto-raio: 18px;
   }
 
@@ -37,7 +41,9 @@
     box-shadow: none;
   }
 
-  [data-produto-desktop] [data-produto-peca="foto"] :is(button[aria-label="Foto anterior"], button[aria-label="Próxima foto"]) {
+  [data-produto-desktop]
+    [data-produto-peca="foto"]
+    :is(button[aria-label="Foto anterior"], button[aria-label="Próxima foto"]) {
     inline-size: 44px;
     block-size: 44px;
     border: 1px solid var(--produto-borda);
@@ -47,7 +53,12 @@
     box-shadow: none;
   }
 
-  [data-produto-desktop] [data-produto-peca="foto"] :is(button[aria-label="Foto anterior"], button[aria-label="Próxima foto"]):hover {
+  [data-produto-desktop]
+    [data-produto-peca="foto"]
+    :is(
+      button[aria-label="Foto anterior"],
+      button[aria-label="Próxima foto"]
+    ):hover {
     background-color: var(--produto-suave);
   }
 
@@ -75,7 +86,9 @@
     box-shadow: none;
   }
 
-  [data-produto-desktop] [data-produto-peca="miniaturas"] > button[aria-current="true"] {
+  [data-produto-desktop]
+    [data-produto-peca="miniaturas"]
+    > button[aria-current="true"] {
     border-color: var(--produto-texto);
     box-shadow: inset 0 0 0 1px var(--produto-texto);
   }
@@ -122,7 +135,9 @@
     border-radius: 10px;
   }
 
-  [data-produto-desktop] [data-produto-peca="opcoes"] button[aria-pressed="true"] {
+  [data-produto-desktop]
+    [data-produto-peca="opcoes"]
+    button[aria-pressed="true"] {
     border-color: var(--produto-texto);
     box-shadow: inset 0 0 0 1px var(--produto-texto);
   }
@@ -131,7 +146,11 @@
     margin-block-end: 0.75rem;
   }
 
-  [data-produto-desktop] :is([data-produto-peca="adicionar"], button[aria-label="Dúvidas no WhatsApp"]) {
+  [data-produto-desktop]
+    :is(
+      [data-produto-peca="adicionar"],
+      button[aria-label="Dúvidas no WhatsApp"]
+    ) {
     border-radius: 12px;
   }
 
@@ -180,11 +199,19 @@
     overflow-wrap: anywhere;
   }
 
-  [data-produto-desktop] [data-produto-peca="barra-secoes"] nav > button > span {
+  [data-produto-desktop]
+    [data-produto-peca="barra-secoes"]
+    nav
+    > button
+    > span {
     color: var(--produto-secundario);
   }
 
-  [data-produto-desktop] [data-produto-peca="barra-secoes"] nav > button[aria-current="true"] > span {
+  [data-produto-desktop]
+    [data-produto-peca="barra-secoes"]
+    nav
+    > button[aria-current="true"]
+    > span {
     color: var(--produto-texto);
   }
 
@@ -215,7 +242,9 @@
     font-weight: 680;
   }
 
-  [data-produto-desktop] [data-produto-peca="secao"] [data-produto-peca="beneficio"] {
+  [data-produto-desktop]
+    [data-produto-peca="secao"]
+    [data-produto-peca="beneficio"] {
     color: var(--produto-secundario);
   }
 
@@ -232,7 +261,9 @@
     box-shadow: none;
   }
 
-  [data-produto-desktop] [data-produto-peca="resumo-avaliacoes"] > :first-child {
+  [data-produto-desktop]
+    [data-produto-peca="resumo-avaliacoes"]
+    > :first-child {
     display: none;
   }
 
@@ -240,7 +271,9 @@
     color: var(--produto-secundario);
   }
 
-  [data-produto-desktop] [data-produto-peca="resumo-avaliacoes"] span[data-produto-peca="nota"] {
+  [data-produto-desktop]
+    [data-produto-peca="resumo-avaliacoes"]
+    span[data-produto-peca="nota"] {
     background: none;
     color: var(--produto-texto);
   }
@@ -262,7 +295,9 @@
     max-inline-size: none;
   }
 
-  [data-produto-desktop] [data-produto-peca="perguntas"] :is(form, [data-produto-peca="convite"]) {
+  [data-produto-desktop]
+    [data-produto-peca="perguntas"]
+    :is(form, [data-produto-peca="convite"]) {
     padding: 1rem;
     border: 1px solid var(--produto-borda);
     border-radius: 12px;
@@ -311,7 +346,11 @@
     background: var(--produto-suave);
   }
 
-  [data-produto-desktop] :is([data-produto-peca="reserva-titulo"], [data-produto-peca="reserva-preco"]) {
+  [data-produto-desktop]
+    :is(
+      [data-produto-peca="reserva-titulo"],
+      [data-produto-peca="reserva-preco"]
+    ) {
     position: relative;
     max-inline-size: calc(100% - 3rem);
     margin-inline-start: 1.5rem;

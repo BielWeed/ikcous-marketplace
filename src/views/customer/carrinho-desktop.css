@@ -2,7 +2,11 @@
   [data-carrinho-desktop] {
     --cart-papel: hsl(var(--card));
     --cart-borda: hsl(var(--border));
-    --cart-fundo: color-mix(in srgb, hsl(var(--background)), hsl(var(--muted)) 45%);
+    --cart-fundo: color-mix(
+      in srgb,
+      hsl(var(--background)),
+      hsl(var(--muted)) 45%
+    );
     --cart-canto: 18px;
   }
 
@@ -83,7 +87,12 @@
   }
 
   /* Só apresentação: os mesmos botões, preços e metadados continuam no DOM. */
-  [data-carrinho-desktop="tela"] :is([data-carrinho-peca="dados-item"], [data-carrinho-peca="nome-e-remover"], [data-carrinho-peca="preco-e-quantidade"]) {
+  [data-carrinho-desktop="tela"]
+    :is(
+      [data-carrinho-peca="dados-item"],
+      [data-carrinho-peca="nome-e-remover"],
+      [data-carrinho-peca="preco-e-quantidade"]
+    ) {
     display: contents;
   }
 
@@ -103,14 +112,18 @@
     overflow-wrap: anywhere;
   }
 
-  [data-carrinho-desktop="tela"] [data-carrinho-peca="preco-e-quantidade"] > :first-child {
+  [data-carrinho-desktop="tela"]
+    [data-carrinho-peca="preco-e-quantidade"]
+    > :first-child {
     grid-area: preco;
     align-items: flex-end;
     text-align: end;
     font-variant-numeric: tabular-nums;
   }
 
-  [data-carrinho-desktop="tela"] [data-carrinho-peca="preco-e-quantidade"] > [role="group"] {
+  [data-carrinho-desktop="tela"]
+    [data-carrinho-peca="preco-e-quantidade"]
+    > [role="group"] {
     grid-area: qtd;
     min-block-size: 44px;
     padding: 0;
@@ -118,27 +131,42 @@
     border-radius: 10px;
   }
 
-  [data-carrinho-desktop="tela"] [data-carrinho-peca="preco-e-quantidade"] > [role="group"] > button {
+  [data-carrinho-desktop="tela"]
+    [data-carrinho-peca="preco-e-quantidade"]
+    > [role="group"]
+    > button {
     border-radius: 9px;
   }
 
-  [data-carrinho-desktop="tela"] [data-carrinho-peca="linha"] [data-remover-item] {
+  [data-carrinho-desktop="tela"]
+    [data-carrinho-peca="linha"]
+    [data-remover-item] {
     grid-area: remover;
     inline-size: 44px;
     block-size: 44px;
     margin: 0;
   }
 
-  [data-carrinho-desktop="tela"] [data-carrinho-peca="linha"] [data-remover-item]::before {
+  [data-carrinho-desktop="tela"]
+    [data-carrinho-peca="linha"]
+    [data-remover-item]::before {
     inset: 0;
   }
 
-  [data-carrinho-desktop="tela"] [data-carrinho-peca="linha"] :is([data-remover-item], [role="group"] > button):focus-visible {
+  [data-carrinho-desktop="tela"]
+    [data-carrinho-peca="linha"]
+    :is([data-remover-item], [role="group"] > button):focus-visible {
     outline: 2px solid hsl(var(--ring));
     outline-offset: -2px;
   }
 
-  [data-carrinho-desktop="tela"] :is([data-carrinho-peca="resumo"], [data-carrinho-peca="convidado"], [data-carrinho-peca="frete"] > section, [data-carrinho-vazio]) {
+  [data-carrinho-desktop="tela"]
+    :is(
+      [data-carrinho-peca="resumo"],
+      [data-carrinho-peca="convidado"],
+      [data-carrinho-peca="frete"] > section,
+      [data-carrinho-vazio]
+    ) {
     border: 1px solid var(--cart-borda);
     border-radius: var(--cart-canto);
     background: var(--cart-papel);
@@ -168,24 +196,40 @@
     border-radius: 11px;
   }
 
-  [data-carrinho-desktop="tela"] [data-carrinho-peca="frete"] > section > div:first-child > div:first-child span {
+  [data-carrinho-desktop="tela"]
+    [data-carrinho-peca="frete"]
+    > section
+    > div:first-child
+    > div:first-child
+    span {
     font-size: 0.8125rem;
     color: hsl(var(--muted-foreground));
     letter-spacing: normal;
     text-transform: none;
   }
 
-  [data-carrinho-desktop="tela"] [data-carrinho-peca="frete"] > section > div:first-child > div:first-child span:first-child {
+  [data-carrinho-desktop="tela"]
+    [data-carrinho-peca="frete"]
+    > section
+    > div:first-child
+    > div:first-child
+    span:first-child {
     font-size: 1rem;
     font-weight: 700;
     color: hsl(var(--foreground));
   }
 
-  [data-carrinho-desktop="tela"] [data-carrinho-peca="frete"] > section button[aria-pressed] {
+  [data-carrinho-desktop="tela"]
+    [data-carrinho-peca="frete"]
+    > section
+    button[aria-pressed] {
     border-radius: 11px;
   }
 
-  [data-carrinho-desktop="tela"] [data-carrinho-peca="frete"] > section button[aria-expanded] {
+  [data-carrinho-desktop="tela"]
+    [data-carrinho-peca="frete"]
+    > section
+    button[aria-expanded] {
     min-block-size: 44px;
   }
 
@@ -196,7 +240,11 @@
     background: var(--cart-papel);
   }
 
-  [data-carrinho-desktop="tela"] :is([data-carrinho-peca="tipos-compra"], [data-carrinho-peca="acoes-compra"]) {
+  [data-carrinho-desktop="tela"]
+    :is(
+      [data-carrinho-peca="tipos-compra"],
+      [data-carrinho-peca="acoes-compra"]
+    ) {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 0.875rem 1rem;

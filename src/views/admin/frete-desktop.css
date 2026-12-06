@@ -194,7 +194,13 @@
     padding: 10px 16px;
   }
 
-  [data-frete-conteudo] > :is(#painel-frete-local, #painel-frete-nacional, #painel-frete-gratis, #painel-frete-avancado) {
+  [data-frete-conteudo]
+    > :is(
+      #painel-frete-local,
+      #painel-frete-nacional,
+      #painel-frete-gratis,
+      #painel-frete-avancado
+    ) {
     border-radius: 12px;
   }
 

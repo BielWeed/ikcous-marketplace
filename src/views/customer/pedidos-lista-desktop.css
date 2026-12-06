@@ -141,7 +141,8 @@
     margin-inline: 0;
   }
 
-  [data-pedidos-sem-abas] [data-pedidos-consulta]:has([data-pedidos-consulta-dados]) {
+  [data-pedidos-sem-abas]
+    [data-pedidos-consulta]:has([data-pedidos-consulta-dados]) {
     max-inline-size: none;
   }
 
@@ -161,7 +162,10 @@
     min-inline-size: 0;
   }
 
-  [data-pedidos-sem-abas] [data-pedidos-consulta-dados] > :not([hidden]) ~ :not([hidden]) {
+  [data-pedidos-sem-abas]
+    [data-pedidos-consulta-dados]
+    > :not([hidden])
+    ~ :not([hidden]) {
     margin-block: 0;
   }
 
@@ -178,7 +182,9 @@
     grid-area: campos;
   }
 
-  [data-pedidos-sem-abas] [data-pedidos-consulta-dados] > button[type="submit"] {
+  [data-pedidos-sem-abas]
+    [data-pedidos-consulta-dados]
+    > button[type="submit"] {
     grid-area: enviar;
     justify-self: start;
     inline-size: auto;
@@ -187,7 +193,9 @@
     border-radius: 10px;
   }
 
-  [data-pedidos-sem-abas] [data-pedidos-consulta-dados] > button[type="button"] {
+  [data-pedidos-sem-abas]
+    [data-pedidos-consulta-dados]
+    > button[type="button"] {
     grid-area: codigo;
     justify-self: start;
     inline-size: auto;

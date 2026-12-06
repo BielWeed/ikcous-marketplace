@@ -101,7 +101,9 @@
     gap: 1rem;
   }
 
-  [data-devolucoes-grade]:has(> :is([data-devolucoes-ficha], [data-devolucoes-escolha])) {
+  [data-devolucoes-grade]:has(
+      > :is([data-devolucoes-ficha], [data-devolucoes-escolha])
+    ) {
     grid-template-columns: minmax(0, 0.82fr) minmax(0, 1.18fr);
   }
 
@@ -252,11 +254,12 @@
     grid-column: 1 / -1;
   }
 
-  [data-devolucoes-ficha-corpo] > :is(
-    [data-devolucoes-secao],
-    [data-testid="acoes-devolucao"],
-    [data-testid="reembolso-da-devolucao"]
-  ) {
+  [data-devolucoes-ficha-corpo]
+    > :is(
+      [data-devolucoes-secao],
+      [data-testid="acoes-devolucao"],
+      [data-testid="reembolso-da-devolucao"]
+    ) {
     min-width: 0;
     border-radius: 0.875rem;
     padding: 0.875rem;
@@ -268,11 +271,16 @@
   [data-devolucoes-ficha-corpo] > [data-testid="acoes-devolucao"] {
     border-color: hsl(var(--admin-gold) / 28%);
     border-inline-start: 3px solid hsl(var(--admin-gold));
-    background: color-mix(in srgb, hsl(var(--admin-gold)) 5%, hsl(var(--admin-bg)));
+    background: color-mix(
+      in srgb,
+      hsl(var(--admin-gold)) 5%,
+      hsl(var(--admin-bg))
+    );
   }
 
   /* Em fichas encerradas, esconda apenas a caixa sem conteúdo. */
-  [data-devolucoes-ficha-corpo] > [data-testid="acoes-devolucao"]:has(> h3:only-child) {
+  [data-devolucoes-ficha-corpo]
+    > [data-testid="acoes-devolucao"]:has(> h3:only-child) {
     display: none;
   }
 
@@ -294,7 +302,9 @@
     border-inline-start: 3px solid hsl(var(--admin-gold));
   }
 
-  [data-devolucoes-ficha-corpo] > :is([data-devolucoes-secao], [data-testid="acoes-devolucao"]) > h3 {
+  [data-devolucoes-ficha-corpo]
+    > :is([data-devolucoes-secao], [data-testid="acoes-devolucao"])
+    > h3 {
     font-size: 0.875rem;
     font-weight: 750;
     letter-spacing: normal;
@@ -332,7 +342,8 @@
     background: hsl(var(--admin-bg));
   }
 
-  [data-pedidos-devolucoes] :is(a, button, input, textarea, select):focus-visible {
+  [data-pedidos-devolucoes]
+    :is(a, button, input, textarea, select):focus-visible {
     outline: 2px solid hsl(var(--admin-text));
     outline-offset: 2px;
   }
@@ -343,7 +354,9 @@
 }
 
 @container devolucoes (width >= 53rem) {
-  [data-devolucoes-grade]:has(> :is([data-devolucoes-ficha], [data-devolucoes-escolha])) {
+  [data-devolucoes-grade]:has(
+      > :is([data-devolucoes-ficha], [data-devolucoes-escolha])
+    ) {
     grid-template-columns: minmax(0, 0.75fr) minmax(0, 1.25fr);
   }
 }

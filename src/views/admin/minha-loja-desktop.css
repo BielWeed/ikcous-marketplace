@@ -37,7 +37,10 @@
   }
 
   [data-porta-ajustes="loja"] > .admin-topo-cabecalho[data-ajuste-topo] h1,
-  [data-porta-ajustes="loja"] > .admin-topo-cabecalho[data-ajuste-topo] h1 span {
+  [data-porta-ajustes="loja"]
+    > .admin-topo-cabecalho[data-ajuste-topo]
+    h1
+    span {
     color: var(--ml-texto);
     font-size: 1.875rem;
     font-weight: 700;
@@ -101,7 +104,11 @@
 
   [data-minha-loja-indice] button[aria-current="location"] {
     border-color: color-mix(in srgb, var(--ml-destaque) 35%, transparent);
-    background: color-mix(in srgb, var(--ml-destaque) 14%, hsl(var(--admin-surface)));
+    background: color-mix(
+      in srgb,
+      var(--ml-destaque) 14%,
+      hsl(var(--admin-surface))
+    );
     color: var(--ml-texto);
     font-weight: 700;
   }
@@ -142,8 +149,16 @@
   }
 
   [data-minha-loja-bloco] [data-numero] {
-    border-color: color-mix(in srgb, var(--ml-destaque) 25%, hsl(var(--admin-border)));
-    background: color-mix(in srgb, var(--ml-destaque) 13%, hsl(var(--admin-surface)));
+    border-color: color-mix(
+      in srgb,
+      var(--ml-destaque) 25%,
+      hsl(var(--admin-border))
+    );
+    background: color-mix(
+      in srgb,
+      var(--ml-destaque) 13%,
+      hsl(var(--admin-surface))
+    );
     color: var(--ml-destaque);
   }
 
@@ -173,7 +188,8 @@
     border-top: 1px solid hsl(var(--admin-border));
   }
 
-  [data-minha-loja-corpo] :is(input:not([type="checkbox"], [type="radio"], [type="file"]), textarea) {
+  [data-minha-loja-corpo]
+    :is(input:not([type="checkbox"], [type="radio"], [type="file"]), textarea) {
     border-radius: 9px;
   }
 
@@ -385,7 +401,8 @@
 
 /* A 1280px o painel tem ~976px úteis, sem a antiga coluna de índice. */
 @media (width >= 1280px) {
-  [data-minha-loja-bloco="endereco"] > [data-minha-loja-corpo]:has(> [data-minha-loja-mapa]) {
+  [data-minha-loja-bloco="endereco"]
+    > [data-minha-loja-corpo]:has(> [data-minha-loja-mapa]) {
     display: grid;
     grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
     align-items: start;

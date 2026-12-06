@@ -987,7 +987,10 @@ body:has(.produto-formulario) [role="dialog"] h2 {
 }
 
 @container produto-dados (width >= 38rem) {
-  [data-produto-campos] > [data-produto-opcional]:not(:has(.produto-secao > section > button[aria-expanded="true"])) {
+  [data-produto-campos]
+    > [data-produto-opcional]:not(
+      :has(.produto-secao > section > button[aria-expanded="true"])
+    ) {
     grid-column: span 1;
   }
 }

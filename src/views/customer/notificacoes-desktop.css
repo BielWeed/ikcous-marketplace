@@ -3,13 +3,18 @@
     --notif-largura: 67.5rem;
     --notif-papel: hsl(var(--card));
     --notif-borda: hsl(var(--border));
-    --notif-fundo: color-mix(in srgb, hsl(var(--background)), hsl(var(--muted)) 48%);
+    --notif-fundo: color-mix(
+      in srgb,
+      hsl(var(--background)),
+      hsl(var(--muted)) 48%
+    );
     --notif-canto: 18px;
 
     background: var(--notif-fundo);
   }
 
-  [data-notificacoes-desktop] :is([data-caixa-notif="cabecalho"], [data-caixa-notif="corpo"]) {
+  [data-notificacoes-desktop]
+    :is([data-caixa-notif="cabecalho"], [data-caixa-notif="corpo"]) {
     max-inline-size: var(--notif-largura);
     padding-inline: 0;
   }
@@ -49,7 +54,10 @@
     font-size: 0.875rem;
   }
 
-  [data-notificacoes-desktop] [data-caixa-notif="filtros"] > button[aria-pressed="false"] > span {
+  [data-notificacoes-desktop]
+    [data-caixa-notif="filtros"]
+    > button[aria-pressed="false"]
+    > span {
     color: hsl(var(--muted-foreground));
   }
 
@@ -62,17 +70,26 @@
     gap: 0.75rem 1rem;
   }
 
-  [data-notificacoes-desktop] [data-caixa-notif="corpo"] > :not([data-notificacoes-aparelho]) {
+  [data-notificacoes-desktop]
+    [data-caixa-notif="corpo"]
+    > :not([data-notificacoes-aparelho]) {
     grid-column: 1;
     min-inline-size: 0;
   }
 
   /* Sem cartão de permissão, a lista usa toda a largura. Nenhum espaço fantasma. */
-  [data-notificacoes-desktop] [data-caixa-notif="corpo"]:has(> [data-notificacoes-aparelho]) {
+  [data-notificacoes-desktop]
+    [data-caixa-notif="corpo"]:has(> [data-notificacoes-aparelho]) {
     grid-template-columns: minmax(0, 1fr) clamp(16rem, 29%, 19.75rem);
   }
 
-  [data-notificacoes-desktop] :is([data-caixa-notif="lista"], [data-caixa-notif="estado"], [data-caixa-notif="carregando"], [data-notificacoes-aparelho]) {
+  [data-notificacoes-desktop]
+    :is(
+      [data-caixa-notif="lista"],
+      [data-caixa-notif="estado"],
+      [data-caixa-notif="carregando"],
+      [data-notificacoes-aparelho]
+    ) {
     border: 1px solid var(--notif-borda);
     border-radius: var(--notif-canto);
     background: var(--notif-papel);
@@ -93,11 +110,17 @@
     row-gap: 0.625rem;
   }
 
-  [data-notificacoes-desktop] [data-notificacoes-aparelho] > div > div:nth-child(2) {
+  [data-notificacoes-desktop]
+    [data-notificacoes-aparelho]
+    > div
+    > div:nth-child(2) {
     display: contents;
   }
 
-  [data-notificacoes-desktop] [data-notificacoes-aparelho] > div :is(p, ol, button) {
+  [data-notificacoes-desktop]
+    [data-notificacoes-aparelho]
+    > div
+    :is(p, ol, button) {
     grid-column: 1 / -1;
     margin-block: 0;
   }
@@ -120,7 +143,11 @@
     position: relative; /* referência para a saída absoluta de popLayout */
   }
 
-  [data-notificacoes-desktop] :is([data-caixa-notif="item"], [data-caixa-notif="carregando"] > div):last-child {
+  [data-notificacoes-desktop]
+    :is(
+      [data-caixa-notif="item"],
+      [data-caixa-notif="carregando"] > div
+    ):last-child {
     border-block-end: 0;
   }
 
@@ -186,18 +213,29 @@
     padding: 0.9375rem 3.625rem 0.9375rem 1.5rem;
   }
 
-  [data-notificacoes-desktop] [data-caixa-notif="carregando"] > div > div:last-child {
+  [data-notificacoes-desktop]
+    [data-caixa-notif="carregando"]
+    > div
+    > div:last-child {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(4rem, 7rem);
     align-content: start;
     gap: 0.5rem 1rem;
   }
 
-  [data-notificacoes-desktop] [data-caixa-notif="carregando"] > div > div:last-child > div {
+  [data-notificacoes-desktop]
+    [data-caixa-notif="carregando"]
+    > div
+    > div:last-child
+    > div {
     margin: 0;
   }
 
-  [data-notificacoes-desktop] [data-caixa-notif="carregando"] > div > div:last-child > div:last-child {
+  [data-notificacoes-desktop]
+    [data-caixa-notif="carregando"]
+    > div
+    > div:last-child
+    > div:last-child {
     grid-row: 1;
     grid-column: 2;
     inline-size: 100%;

@@ -438,7 +438,9 @@
     background: hsl(var(--admin-raised));
   }
 
-  .ajustes-grupos [data-conteudo-grupo] > .ajustes-secao:has(> button[aria-expanded="true"]) {
+  .ajustes-grupos
+    [data-conteudo-grupo]
+    > .ajustes-secao:has(> button[aria-expanded="true"]) {
     background: hsl(var(--admin-surface));
   }
 
@@ -546,7 +548,11 @@
     gap: 8px;
   }
 
-  .ajustes-grupos #conteudo-aparencia [role="radiogroup"] > :not([hidden]) ~ :not([hidden]) {
+  .ajustes-grupos
+    #conteudo-aparencia
+    [role="radiogroup"]
+    > :not([hidden])
+    ~ :not([hidden]) {
     margin-block: 0;
   }
 

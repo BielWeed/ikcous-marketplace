@@ -330,11 +330,8 @@
     margin-block: 0;
   }
 
-  .cupom-detalhes > :is(
-    .cupom-detalhes-codigo,
-    .cupom-detalhes-minimo,
-    .cupom-detalhes-uso
-  ) {
+  .cupom-detalhes
+    > :is(.cupom-detalhes-codigo, .cupom-detalhes-minimo, .cupom-detalhes-uso) {
     grid-column: auto;
   }
 
@@ -397,7 +394,8 @@
     grid-column: 1 / -1;
   }
 
-  .cupom-formulario-campos:not(:has(.cupom-formulario-aviso)) > .cupom-formulario-pareavel {
+  .cupom-formulario-campos:not(:has(.cupom-formulario-aviso))
+    > .cupom-formulario-pareavel {
     grid-column: auto;
   }
 }

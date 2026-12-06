@@ -253,7 +253,9 @@ html[data-admin-tema="claro"] .admin-barra-lateral {
   color: var(--admin-lateral-texto);
 }
 
-.admin-lateral-rodape [data-estado-da-conexao] > button:is(:hover, [aria-expanded="true"]) {
+.admin-lateral-rodape
+  [data-estado-da-conexao]
+  > button:is(:hover, [aria-expanded="true"]) {
   border-color: hsl(var(--admin-border));
   background: hsl(var(--admin-hover));
 }
@@ -269,11 +271,17 @@ html[data-admin-tema="claro"] .admin-barra-lateral {
   color: var(--admin-lateral-online);
 }
 
-.admin-lateral-rodape [data-estado-da-conexao="lenta"] .admin-lateral-conexao-texto > [aria-hidden="true"] {
+.admin-lateral-rodape
+  [data-estado-da-conexao="lenta"]
+  .admin-lateral-conexao-texto
+  > [aria-hidden="true"] {
   color: var(--admin-lateral-aviso);
 }
 
-.admin-lateral-rodape [data-estado-da-conexao="offline"] .admin-lateral-conexao-texto > [aria-hidden="true"] {
+.admin-lateral-rodape
+  [data-estado-da-conexao="offline"]
+  .admin-lateral-conexao-texto
+  > [aria-hidden="true"] {
   color: var(--admin-lateral-perigo);
 }
 
