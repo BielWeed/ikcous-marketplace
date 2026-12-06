@@ -349,7 +349,11 @@ describe("AdminPushView — tela organizada e compacta", () => {
     const gatilho = hospedeiro.querySelector("#push-destination");
     expect(gatilho?.textContent).toContain("Página Inicial da Loja");
     expect(gatilho?.textContent).toContain("Mudar");
-    expect(texto()).not.toContain("Avançado: abrir outra página");
+    const avancado = botaoCom("Avançado: abrir outra página");
+    expect(avancado?.getAttribute("aria-expanded")).toBe("false");
+    expect(
+      hospedeiro.querySelector("#push-custom-path")?.closest("[hidden]"),
+    ).not.toBeNull();
 
     await act(async () => {
       historico.click();

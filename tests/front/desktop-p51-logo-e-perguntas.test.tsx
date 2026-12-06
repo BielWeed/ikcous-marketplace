@@ -117,7 +117,9 @@ const classesDoEntrarNaFonte = (fonte: string) =>
     fonte,
   )?.[1] ?? "";
 const classesDoQaNaFonte = (fonte: string) =>
-  /<div className="(mx-auto max-w-2xl[^"]*)"/.exec(fonte)?.[1] ?? "";
+  /<div\s+className="(mx-auto max-w-2xl[^"]*)"\s+data-produto-peca="perguntas"/.exec(
+    fonte,
+  )?.[1] ?? "";
 
 let host: HTMLDivElement;
 let root: Root;
