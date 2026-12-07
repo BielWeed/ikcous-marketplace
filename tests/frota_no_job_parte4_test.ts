@@ -1023,7 +1023,10 @@ function ambienteDoPassoDeVarredura(pastaDoArtefato) {
     env[k] = v
       .replace("${{ runner.temp }}", path.dirname(pastaDoArtefato))
       .replace("${{ github.token }}", TOKEN_GH)
-      .replace("${{ secrets.SUPABASE_ACCESS_TOKEN_COFRE_DAS_LOJAS }}", TOKEN_LOJAS);
+      .replace(
+        "${{ secrets.SUPABASE_ACCESS_TOKEN_COFRE_DAS_LOJAS }}",
+        TOKEN_LOJAS,
+      );
   return env;
 }
 
