@@ -483,7 +483,10 @@ describe("porteiro — ficha na reserva sai na hora e a caderneta é perguntada 
     const anterior = cache.get(host)!;
     cache.set(host, {
       ...anterior,
-      ficha: { ...anterior.ficha, configuracao: { ...anterior.ficha.configuracao, manutencao: true } },
+      ficha: {
+        ...anterior.ficha,
+        configuracao: { ...anterior.ficha.configuracao, manutencao: true },
+      },
     });
     const emCurso = visitar(d);
     const pendente = await ouPreso(emCurso);

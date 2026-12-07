@@ -2198,7 +2198,12 @@ export async function obterFichaValidada(
   // conhecido: o da falha, se a ficha já passou por um recuo (vencido).
   // A primeira visita após vencer o prazo de uma ficha em manutenção
   // espera a nova leitura. Assim a saída da manutenção aparece nessa visita.
-  if (doCache && fichaNaReserva && deps.waitUntil && !doCache.ficha.configuracao?.manutencao) {
+  if (
+    doCache &&
+    fichaNaReserva &&
+    deps.waitUntil &&
+    !doCache.ficha.configuracao?.manutencao
+  ) {
     if (!deps.resolucoesEmVoo?.has(host))
       revalidarEmSegundoPlano(
         host,
