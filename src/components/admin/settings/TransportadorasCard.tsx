@@ -1,6 +1,7 @@
 import { CHAVE_DO_PAINEL } from "@/components/admin/chaveDoPainel";
 import { FolhaDoPainel } from "@/components/admin/primitivos/FolhaDoPainel";
 import { GuiaDaChaveDoProvedor } from "@/components/admin/settings/GuiaDaChaveDoProvedor";
+import { MODO_PREVIA_GUIAS } from "./previa-guias";
 import {
   registrarServicosQueNaoCotaram,
   textoDoServicoQueNaoCotou,
@@ -408,6 +409,7 @@ function resumoServicosTestados(
 /** Rascunho local de UM provedor — tudo que a lojista ainda não salvou. */
 interface RascunhoDoProvedor {
   tokenDigitado: string;
+  tokenDigitadoEmTeste?: boolean;
   sandboxEscolhido?: boolean;
   emailDigitado: string;
   seguroEscolhido?: "valor_dos_produtos" | "sem_seguro";
@@ -426,16 +428,30 @@ interface RascunhoDoProvedor {
   salvando: boolean;
 }
 
+function chaveDigitadaEmOutroAmbiente(
+  rascunho: RascunhoDoProvedor,
+  modoTeste: boolean,
+): boolean {
+  return (
+    Boolean(rascunho.tokenDigitado.trim()) &&
+    rascunho.tokenDigitadoEmTeste !== modoTeste
+  );
+}
+
+const SERVICOS_SEM_RASCUNHO = {
+  servicosCarregados: null,
+  servicosSelecionados: null,
+  servicosMexeu: false,
+  servicosDoCatalogo: false,
+  carregandoServicos: false,
+  erroServicos: false,
+} as const;
+
 function rascunhoVazio(): RascunhoDoProvedor {
   return {
     tokenDigitado: "",
     emailDigitado: "",
-    servicosCarregados: null,
-    servicosSelecionados: null,
-    servicosMexeu: false,
-    servicosDoCatalogo: false,
-    carregandoServicos: false,
-    erroServicos: false,
+    ...SERVICOS_SEM_RASCUNHO,
     testando: false,
     resultadoTeste: null,
     salvando: false,
@@ -745,10 +761,37 @@ export const TransportadorasSection = memo(function TransportadorasSection({
     onLeituraPendenteMudou?.(leiturasPendentes > 0);
   }, [leiturasPendentes, onLeituraPendenteMudou]);
 
+  const relerAposMudancaDeAmbiente = useCallback(
+    async (provider: ProvedorFrete, mensagem: string) => {
+      atualizarRascunho(provider, {
+        ...SERVICOS_SEM_RASCUNHO,
+        testando: false,
+        resultadoTeste: null,
+      });
+      toast.error(mensagem, {
+        description:
+          "A chave digitada foi mantida. Se você alterou os serviços, selecione de novo no ambiente atual.",
+      });
+      await carregar("nenhum");
+    },
+    [atualizarRascunho, carregar],
+  );
+
   const listarServicos = useCallback(
     async (provider: ProvedorFrete) => {
-      if (!montadoRef.current) return;
+      if (!montadoRef.current || MODO_PREVIA_GUIAS) return;
       const r = rascunhoDoProvider(provider);
+      const modoTeste = sandboxAtual(provider);
+      if (
+        PROVEDORES_COM_SANDBOX.has(provider) &&
+        (modoTeste !== (provedoresSalvos.get(provider)?.sandbox ?? false) ||
+          chaveDigitadaEmOutroAmbiente(r, modoTeste))
+      ) {
+        toast.error(
+          "Salve uma chave do ambiente escolhido antes de consultar os serviços.",
+        );
+        return;
+      }
       const digitada = r.tokenDigitado.trim();
       atualizarRascunho(provider, {
         carregandoServicos: true,
@@ -759,9 +802,16 @@ export const TransportadorasSection = memo(function TransportadorasSection({
         const { data, error } = await chamarEdgeDeFrete({
           action: "list_services",
           provider,
+          ...(PROVEDORES_COM_SANDBOX.has(provider)
+            ? { sandboxEsperado: modoTeste }
+            : {}),
           ...(digitada ? { token: digitada } : {}),
         });
         if (!montadoRef.current) return;
+        if (!error && data?.motivo === "ambiente_alterado") {
+          await relerAposMudancaDeAmbiente(provider, data.error);
+          return;
+        }
         if (error || !data?.success || !Array.isArray(data.servicos)) {
           atualizarRascunho(provider, {
             carregandoServicos: false,
@@ -826,7 +876,13 @@ export const TransportadorasSection = memo(function TransportadorasSection({
         );
       }
     },
-    [rascunhoDoProvider, provedoresSalvos, atualizarRascunho],
+    [
+      rascunhoDoProvider,
+      provedoresSalvos,
+      sandboxAtual,
+      atualizarRascunho,
+      relerAposMudancaDeAmbiente,
+    ],
   );
 
   const alternarServico = useCallback(
@@ -855,9 +911,19 @@ export const TransportadorasSection = memo(function TransportadorasSection({
       if (desabilitado || provedoresEmOperacaoRef.current.has(provider)) return;
       const r = rascunhoDoProvider(provider);
       const digitada = r.tokenDigitado.trim();
-      const temChaveSalva = provedoresSalvos.get(provider)?.tem_chave ?? false;
+      const salvo = provedoresSalvos.get(provider);
+      const temChaveSalva = salvo?.tem_chave ?? false;
       if (!digitada && !temChaveSalva) {
         toast.error("Informe a chave de acesso para testar.");
+        return;
+      }
+      const modoTeste = sandboxAtual(provider);
+      if (
+        PROVEDORES_COM_SANDBOX.has(provider) &&
+        (chaveDigitadaEmOutroAmbiente(r, modoTeste) ||
+          (!digitada && modoTeste !== (salvo?.sandbox ?? false)))
+      ) {
+        toast.error("Cole a chave do ambiente selecionado antes de testar.");
         return;
       }
       let emailDoTeste: string | null = null;
@@ -905,6 +971,9 @@ export const TransportadorasSection = memo(function TransportadorasSection({
               action: "test_credentials",
               provider,
               usarCredencialSalva: true,
+              ...(PROVEDORES_COM_SANDBOX.has(provider)
+                ? { sandboxEsperado: modoTeste }
+                : {}),
               ...(PROVEDORES_COM_EMAIL_EM_CONSULTA.has(provider) && emailDoTeste
                 ? { credentials: { contact_email: emailDoTeste } }
                 : {}),
@@ -914,6 +983,10 @@ export const TransportadorasSection = memo(function TransportadorasSection({
         const { data, error } = await chamarEdgeDeFrete(corpo);
         if (!montadoRef.current) return;
         if (error) throw error;
+        if (data?.motivo === "ambiente_alterado") {
+          await relerAposMudancaDeAmbiente(provider, data.error);
+          return;
+        }
         registrarServicosQueNaoCotaram(provider, data?.servicosTestados);
         if (data?.success) {
           atualizarRascunho(provider, {
@@ -961,6 +1034,7 @@ export const TransportadorasSection = memo(function TransportadorasSection({
       provedoresSalvos,
       sandboxAtual,
       atualizarRascunho,
+      relerAposMudancaDeAmbiente,
     ],
   );
 
@@ -969,7 +1043,19 @@ export const TransportadorasSection = memo(function TransportadorasSection({
       if (desabilitado || provedoresEmOperacaoRef.current.has(provider)) return;
       const r = rascunhoDoProvider(provider);
       const digitada = r.tokenDigitado.trim();
-      const temChaveSalva = provedoresSalvos.get(provider)?.tem_chave ?? false;
+      const salvo = provedoresSalvos.get(provider);
+      const temChaveSalva = salvo?.tem_chave ?? false;
+      const modoTeste = sandboxAtual(provider);
+      if (
+        PROVEDORES_COM_SANDBOX.has(provider) &&
+        (chaveDigitadaEmOutroAmbiente(r, modoTeste) ||
+          (!digitada &&
+            temChaveSalva &&
+            modoTeste !== (salvo?.sandbox ?? false)))
+      ) {
+        toast.error("Cole a chave do ambiente selecionado antes de salvar.");
+        return;
+      }
 
       if (!digitada && !temChaveSalva) {
         toast.error(
@@ -1375,22 +1461,40 @@ export const TransportadorasSection = memo(function TransportadorasSection({
           desabilitado={desabilitado}
           rascunho={rascunhoDoProvider(provider)}
           sandboxAtual={sandboxAtual(provider)}
-          onTokenMudou={(v) =>
+          onTokenMudou={(v) => {
+            const anterior = rascunhoDoProvider(provider);
+            const normalizado = v.trim();
+            const ambienteDaChave =
+              normalizado === anterior.tokenDigitado.trim()
+                ? anterior.tokenDigitadoEmTeste
+                : sandboxAtual(provider);
             atualizarRascunho(provider, {
               tokenDigitado: v,
+              tokenDigitadoEmTeste: normalizado ? ambienteDaChave : undefined,
+              resultadoTeste: null,
+            });
+          }}
+          onModoDeTesteMudou={(v) =>
+            atualizarRascunho(provider, {
+              ...SERVICOS_SEM_RASCUNHO,
+              sandboxEscolhido: v,
               resultadoTeste: null,
             })
           }
-          onModoDeTesteMudou={(v) =>
-            atualizarRascunho(provider, { sandboxEscolhido: v })
-          }
           onEmailMudou={(v) =>
-            atualizarRascunho(provider, { emailDigitado: v })
+            atualizarRascunho(provider, {
+              emailDigitado: v,
+              resultadoTeste: null,
+            })
           }
           onCarregarServicos={() => listarServicos(provider)}
           onAlternarServico={(codigo) => alternarServico(provider, codigo)}
-          onTestar={() => testarProvedor(provider)}
-          onSalvar={() => salvarProvedor(provider)}
+          onTestar={() => {
+            if (!MODO_PREVIA_GUIAS) void testarProvedor(provider);
+          }}
+          onSalvar={() => {
+            if (!MODO_PREVIA_GUIAS) void salvarProvedor(provider);
+          }}
         />
       ))}
 
@@ -1446,6 +1550,16 @@ function CartaoDoProvedor({
   readonly onSalvar: () => void;
 }) {
   const temChave = salvo?.tem_chave ?? false;
+  const ambienteMudou =
+    PROVEDORES_COM_SANDBOX.has(provider) &&
+    sandboxAtual !== (salvo?.sandbox ?? false);
+  const rascunhoDeOutroAmbiente =
+    PROVEDORES_COM_SANDBOX.has(provider) &&
+    chaveDigitadaEmOutroAmbiente(rascunho, sandboxAtual);
+  const chaveSalvaDeOutroAmbiente =
+    temChave && ambienteMudou && !rascunho.tokenDigitado.trim();
+  const faltaChaveDesteAmbiente =
+    rascunhoDeOutroAmbiente || chaveSalvaDeOutroAmbiente;
   const emailComAviso =
     PROVEDORES_COM_EMAIL_EM_CONSULTA.has(provider) &&
     rascunho.emailDigitado.trim() !== "" &&
@@ -1566,7 +1680,12 @@ function CartaoDoProvedor({
                 // senão a lojista fica presa: não dá para desligar o
                 // sandbox, e não dá para desligar a transportadora com o
                 // sandbox ligado (a edge também recusaria — acoes.ts §R3-8).
-                disabled={ligado && !sandboxAtual}
+                disabled={
+                  (ligado && !sandboxAtual) ||
+                  rascunho.testando ||
+                  rascunho.salvando ||
+                  rascunho.carregandoServicos
+                }
                 aria-label={`Modo de teste — ${nomeDoProvedor(provider)}`}
                 onCheckedChange={(checked) => onModoDeTesteMudou(checked)}
                 className={CHAVE_DO_PAINEL}
@@ -1600,14 +1719,34 @@ function CartaoDoProvedor({
             </p>
           )}
 
+          <GuiaDaChaveDoProvedor
+            provider={provider}
+            modoTeste={sandboxAtual}
+            progresso={{
+              temChaveSalva: temChave,
+              chaveDigitada: Boolean(rascunho.tokenDigitado.trim()),
+              chaveDeOutroAmbiente: faltaChaveDesteAmbiente,
+              emailPronto: Boolean(
+                emailDeContatoValido(rascunho.emailDigitado),
+              ),
+              cotacao: rascunho.resultadoTeste?.sucesso ?? null,
+            }}
+          />
+
           <label
             htmlFor={`chave-${provider}`}
-            className="block text-xs font-bold text-zinc-300"
+            className="block text-sm font-semibold text-foreground"
           >
             Chave de acesso
           </label>
-          <GuiaDaChaveDoProvedor provider={provider} />
-
+          {faltaChaveDesteAmbiente && (
+            <p role="status" className="text-xs text-amber-300">
+              A chave {rascunhoDeOutroAmbiente ? "digitada" : "salva"} é de{" "}
+              {sandboxAtual ? "produção" : "teste"}. Cole uma chave de{" "}
+              {sandboxAtual ? "teste" : "produção"} ou volte ao ambiente
+              anterior.
+            </p>
+          )}
           <div className="flex gap-2">
             <input
               type="password"
@@ -1628,6 +1767,8 @@ function CartaoDoProvedor({
             <button
               type="button"
               disabled={
+                MODO_PREVIA_GUIAS ||
+                faltaChaveDesteAmbiente ||
                 rascunho.testando ||
                 rascunho.salvando ||
                 rascunho.carregandoServicos ||
@@ -1668,6 +1809,7 @@ function CartaoDoProvedor({
                 maxLength={254}
                 value={rascunho.emailDigitado}
                 aria-invalid={emailComAviso}
+                disabled={rascunho.testando || rascunho.salvando}
                 onChange={(e) => onEmailMudou(e.target.value)}
                 placeholder="voce@sualoja.com.br"
                 className={`h-11 w-full rounded-lg border bg-zinc-950 px-3 text-xs text-white placeholder-[hsl(var(--admin-text-soft))] focus:outline-none ${
@@ -1760,7 +1902,11 @@ function CartaoDoProvedor({
             </div>
           )}
 
-          <div className="space-y-1.5 pt-1">
+          <div
+            id={`servicos-guia-${provider}`}
+            tabIndex={-1}
+            className="space-y-1.5 pt-1"
+          >
             <div className="flex items-center justify-between">
               <span className="block text-[11px] font-black uppercase tracking-[0.2em] text-[hsl(var(--admin-text-soft))]">
                 Serviços que você oferece
@@ -1769,6 +1915,9 @@ function CartaoDoProvedor({
                 type="button"
                 onClick={onCarregarServicos}
                 disabled={
+                  MODO_PREVIA_GUIAS ||
+                  ambienteMudou ||
+                  rascunhoDeOutroAmbiente ||
                   rascunho.carregandoServicos ||
                   rascunho.testando ||
                   (!temChave && !rascunho.tokenDigitado.trim())
@@ -1786,6 +1935,12 @@ function CartaoDoProvedor({
               </button>
             </div>
 
+            {ambienteMudou && (
+              <p className="text-xs text-amber-300">
+                Salve a chave deste ambiente antes de consultar os serviços da
+                conta.
+              </p>
+            )}
             {/* 23/09/2026, pedido do dono: a lista "Salvos nesta loja" (códigos
              * crus antes de "Ver serviços da conta") saiu da tela. A seleção
              * continua salva no servidor e aparece marcada ao abrir a lista. */}
@@ -1863,7 +2018,12 @@ function CartaoDoProvedor({
           <div className="flex justify-end border-t border-admin-border pt-3">
             <button
               type="button"
-              disabled={rascunho.salvando || rascunho.testando}
+              disabled={
+                MODO_PREVIA_GUIAS ||
+                faltaChaveDesteAmbiente ||
+                rascunho.salvando ||
+                rascunho.testando
+              }
               onClick={onSalvar}
               className="flex min-h-[50px] w-full shrink-0 select-none items-center justify-center gap-1.5 rounded-lg border border-solid border-admin-border bg-zinc-900 px-3.5 py-2 text-[11px] font-black uppercase tracking-widest text-zinc-300 transition-all hover:border-admin-gold/30 hover:text-white active:scale-95 disabled:pointer-events-none disabled:opacity-40"
             >

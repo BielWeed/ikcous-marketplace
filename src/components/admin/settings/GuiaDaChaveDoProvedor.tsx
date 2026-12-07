@@ -1,6 +1,7 @@
 import type { ProvedorFrete } from "@/components/admin/settings/TransportadorasCard";
 import { ChevronDown, ExternalLink, KeyRound } from "lucide-react";
 import { useId, useState } from "react";
+import { GuiaCredenciaisEtapas } from "./GuiaCredenciaisEtapas";
 
 /**
  * "Como pegar a chave" — passo a passo curto para lojista leigo, um guia por
@@ -99,6 +100,33 @@ const GUIA_POR_PROVEDOR: ReadonlyMap<ProvedorFrete, GuiaDoProvedor> = new Map([
   ],
 ]);
 
+const ACESSO_POR_PROVEDOR = {
+  melhor_envio: {
+    nome: "Melhor Envio",
+    producao: "https://app.melhorenvio.com.br/integracoes/permissoes-de-acesso",
+    teste: "https://sandbox.melhorenvio.com.br/",
+    caminho:
+      "Em Integrações, abra Permissões de Acesso e toque em Gerar novo token. Aceite os termos, dê um nome e use Selecionar todos. Gere e copie antes de fechar a tela.",
+    pedeEmail: true,
+  },
+  superfrete: {
+    nome: "SuperFrete",
+    producao: "https://web.superfrete.com/#/integrations",
+    teste: "https://sandbox.superfrete.com/#/integrations",
+    caminho:
+      "Em Integrações, escolha Integrar em Desenvolvedores. Confirme e copie o token que aparecer.",
+    pedeEmail: true,
+  },
+  frenet: {
+    nome: "Frenet",
+    producao: "https://www.frenet.com.br/",
+    teste: null,
+    caminho:
+      "Acesse Meu painel. No ícone de usuário, abra Dados Cadastrais. Na seção Chaves de acesso, copie o campo Token.",
+    pedeEmail: false,
+  },
+} as const;
+
 /**
  * Disclosure independente do cartão do provedor (fica dentro dele, mas
  * fechado por padrão mesmo quando o cartão nasce aberto) — passo a passo
@@ -109,18 +137,49 @@ const GUIA_POR_PROVEDOR: ReadonlyMap<ProvedorFrete, GuiaDoProvedor> = new Map([
  */
 export function GuiaDaChaveDoProvedor({
   provider,
+  modoTeste = false,
+  abertoInicial = false,
+  progresso,
 }: {
   readonly provider: ProvedorFrete;
+  readonly modoTeste?: boolean;
+  readonly abertoInicial?: boolean;
+  readonly progresso?: {
+    readonly temChaveSalva: boolean;
+    readonly chaveDigitada: boolean;
+    readonly chaveDeOutroAmbiente?: boolean;
+    readonly emailPronto: boolean;
+    readonly cotacao: boolean | null;
+  };
 }) {
-  const [aberto, setAberto] = useState(false);
+  const [aberto, setAberto] = useState(abertoInicial);
   const idCorpo = useId();
   const guia = GUIA_POR_PROVEDOR.get(provider);
-  if (!guia) return null;
+  if (!guia || !Object.hasOwn(ACESSO_POR_PROVEDOR, provider)) return null;
+
+  const acesso =
+    ACESSO_POR_PROVEDOR[provider as keyof typeof ACESSO_POR_PROVEDOR];
+  const modoSandbox = modoTeste && acesso.teste !== null;
+  const painel = (modoSandbox && acesso.teste) || acesso.producao;
+  const focoChave = () => document.getElementById(`chave-${provider}`)?.focus();
+  const focoEmail = () =>
+    document.getElementById(`email-contato-${provider}`)?.focus();
+  const focoServicos = () =>
+    document.getElementById(`servicos-guia-${provider}`)?.focus();
+  const estadoChave = progresso?.chaveDeOutroAmbiente
+    ? "Esta chave pertence ao outro ambiente. Cole a chave do ambiente selecionado ou volte ao anterior."
+    : progresso?.chaveDigitada
+      ? "Chave digitada. Falta salvar."
+      : progresso?.temChaveSalva
+        ? "Chave salva. Se ela continua a mesma, deixe o campo vazio."
+        : "Falta colar a chave desta transportadora.";
+  const faltaEmail = acesso.pedeEmail && progresso?.emailPronto === false;
 
   return (
     <div className="rounded-lg border border-admin-border bg-zinc-900/30">
       <button
         type="button"
+        id={`guia-frete-${provider}`}
         aria-expanded={aberto}
         aria-controls={idCorpo}
         onClick={() => setAberto((v) => !v)}
@@ -135,28 +194,147 @@ export function GuiaDaChaveDoProvedor({
           className={`size-3.5 shrink-0 transition-transform ${aberto ? "rotate-180" : ""}`}
         />
       </button>
-      <div id={idCorpo} hidden={!aberto} className="space-y-2 px-2.5 pb-2.5">
-        <ol className="list-decimal space-y-1 pl-4 text-[11px] leading-snug text-zinc-400">
-          {guia.passos.map((passo, i) => (
-            // Passos são estáticos (não vêm de dado do usuário nem da rede);
-            // a posição É a identidade do item.
-            <li key={i}>{passo}</li>
-          ))}
-        </ol>
-        {guia.nota && (
-          <p className="text-[11px] leading-snug text-amber-300/90">
-            {guia.nota}
-          </p>
-        )}
-        <a
-          href={guia.urlOficial}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex items-center gap-1 text-[11px] font-bold text-admin-gold hover:underline"
-        >
-          <span>{guia.rotuloLink}</span>
-          <ExternalLink className="size-3" />
-        </a>
+      <div id={idCorpo} hidden={!aberto} className="px-2.5 pb-2.5">
+        <GuiaCredenciaisEtapas
+          nome={acesso.nome}
+          tom="frete"
+          acaoFinal={{
+            rotulo: "Ir para os serviços",
+            executar: focoServicos,
+          }}
+          passos={[
+            {
+              rotulo: "Chave",
+              titulo: "Pegue a chave de acesso",
+              rotuloAvanco:
+                progresso?.temChaveSalva &&
+                !progresso.chaveDigitada &&
+                !progresso.chaveDeOutroAmbiente
+                  ? "Usar a chave salva"
+                  : "Já copiei a chave",
+              conteudo: (
+                <>
+                  {acesso.teste && (
+                    <div className="guia-credenciais__aviso">
+                      {modoSandbox ? "Modo de teste" : "Produção"} · use a chave
+                      deste ambiente.
+                    </div>
+                  )}
+                  <a
+                    className="guia-credenciais__link"
+                    href={painel}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    Abrir {acesso.nome}
+                    {modoSandbox ? " de teste" : ""}{" "}
+                    <ExternalLink aria-hidden="true" className="size-3.5" />
+                  </a>
+                  <div>{acesso.caminho}</div>
+                  <div>
+                    O painel abre em outra aba. Depois de copiar, volte a esta
+                    tela.
+                  </div>
+                  <details className="space-y-2">
+                    <summary className="min-h-8 cursor-pointer font-semibold">
+                      Ver instruções detalhadas
+                    </summary>
+                    <ol className="list-decimal space-y-1 pl-5">
+                      {guia.passos.map((passo) => (
+                        <li key={passo}>{passo}</li>
+                      ))}
+                    </ol>
+                    {guia.nota && (
+                      <p className="guia-credenciais__aviso">{guia.nota}</p>
+                    )}
+                    <a
+                      data-doc-guia
+                      className="guia-credenciais__link"
+                      href={guia.urlOficial}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      <span>{guia.rotuloLink}</span>
+                      <ExternalLink aria-hidden="true" className="size-3.5" />
+                    </a>
+                  </details>
+                </>
+              ),
+            },
+            {
+              rotulo: "Cotação",
+              titulo: "Cole a chave e teste a cotação",
+              conteudo: (
+                <>
+                  <div role="status" className="guia-credenciais__aviso">
+                    {progresso
+                      ? estadoChave
+                      : "Cole o token no campo Chave de acesso."}
+                    {faltaEmail && (
+                      <div>
+                        Preencha um e-mail de contato válido para testar a
+                        cotação.
+                      </div>
+                    )}
+                  </div>
+                  {acesso.pedeEmail && (
+                    <div>
+                      O e-mail é o contato da loja com a transportadora.
+                    </div>
+                  )}
+                  <div className="guia-credenciais__aviso">
+                    O botão Testar consulta um valor de frete. Nenhuma etiqueta
+                    é comprada.
+                  </div>
+                  <button
+                    className="guia-credenciais__link"
+                    type="button"
+                    onClick={focoChave}
+                  >
+                    Ir para a chave
+                  </button>
+                  {acesso.pedeEmail && (
+                    <button
+                      className="guia-credenciais__link"
+                      type="button"
+                      onClick={focoEmail}
+                    >
+                      Ir para o e-mail
+                    </button>
+                  )}
+                  {progresso?.cotacao === true && (
+                    <div>
+                      A cotação de teste passou. Você já pode conferir os
+                      serviços.
+                    </div>
+                  )}
+                  {progresso?.cotacao === false && (
+                    <div>
+                      Confira a mensagem do teste. Se o provedor recusou a
+                      chave, verifique se ela veio do ambiente escolhido.
+                    </div>
+                  )}
+                </>
+              ),
+            },
+            {
+              rotulo: "Serviços",
+              titulo: "Escolha os serviços e salve",
+              conteudo: (
+                <>
+                  <div>
+                    Use Ver serviços da conta para ver as opções do provedor e
+                    escolha as que quer oferecer.
+                  </div>
+                  <div>
+                    Toque em Salvar transportadora. A opção de ligar no checkout
+                    fica no painel de frete.
+                  </div>
+                </>
+              ),
+            },
+          ]}
+        />
       </div>
     </div>
   );

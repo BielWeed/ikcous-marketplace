@@ -47,7 +47,7 @@ const corpo = () =>
   ) as HTMLElement;
 const passos = () =>
   [...host.querySelectorAll("ol > li")].map((li) => li.textContent);
-const link = () => host.querySelector("a") as HTMLAnchorElement;
+const link = () => host.querySelector("a[data-doc-guia]") as HTMLAnchorElement;
 const nota = () => host.querySelector("p");
 
 const MELHOR_ENVIO = [
@@ -176,7 +176,9 @@ describe("GuiaDaChaveDoProvedor: abrir e fechar", () => {
         </>,
       );
     });
-    const [a, b] = [...host.querySelectorAll("button")];
+    const [a, b] = [
+      ...host.querySelectorAll<HTMLButtonElement>("button[aria-expanded]"),
+    ];
     const idA = a.getAttribute("aria-controls");
     const idB = b.getAttribute("aria-controls");
     expect(idA).toBeTruthy();

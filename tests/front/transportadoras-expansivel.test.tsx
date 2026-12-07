@@ -170,6 +170,140 @@ describe("Transportadoras — lista e folha por cima, sem duplicar o formulário
       )?.disabled,
     ).toBe(true);
   });
+  it("ao mudar para teste, pede a chave desse ambiente antes de testar ou salvar", async () => {
+    await abrir();
+    await clicar(nome("SuperFrete"));
+    const modo = folha().querySelector<HTMLButtonElement>(
+      '[aria-label="Modo de teste — SuperFrete"]',
+    )!;
+    await clicar(modo);
+    const botoes = [...folha().querySelectorAll<HTMLButtonElement>("button")];
+    const testar = botoes.find(
+      (botao) => botao.textContent?.trim() === "Testar",
+    )!;
+    const salvar = botoes.find(
+      (botao) => botao.textContent?.trim() === "Salvar transportadora",
+    )!;
+    expect(folha().textContent).toContain("A chave salva é de produção.");
+    expect(testar.disabled).toBe(true);
+    expect(salvar.disabled).toBe(true);
+    await clicar(testar);
+    await clicar(salvar);
+    expect(
+      invoke.mock.calls.every(
+        ([, opcoes]) => opcoes.body.action === "ler_configuracao_frete",
+      ),
+    ).toBe(true);
+    await digitar("chave-teste-ficticia");
+    expect(testar.disabled).toBe(false);
+    expect(salvar.disabled).toBe(false);
+    const servicos = botoes.find((botao) =>
+      botao.textContent?.includes("Ver serviços da conta"),
+    )!;
+    expect(servicos.disabled).toBe(true);
+
+    await clicar(modo);
+    expect(
+      folha().querySelector<HTMLInputElement>('input[type="password"]')?.value,
+    ).toBe("chave-teste-ficticia");
+    expect(folha().textContent).toContain("A chave digitada é de teste.");
+    await digitar("chave-teste-ficticia ");
+    expect(folha().textContent).toContain("A chave digitada é de teste.");
+    expect(testar.disabled).toBe(true);
+    expect(salvar.disabled).toBe(true);
+    expect(servicos.disabled).toBe(true);
+    await clicar(testar);
+    await clicar(salvar);
+    await clicar(servicos);
+    expect(
+      invoke.mock.calls.every(
+        ([, opcoes]) => opcoes.body.action === "ler_configuracao_frete",
+      ),
+    ).toBe(true);
+    await clicar(modo);
+    expect(testar.disabled).toBe(false);
+    expect(salvar.disabled).toBe(false);
+  });
+
+  it("recarrega o modo salvo e preserva a chave digitada quando outra aba muda o ambiente", async () => {
+    await abrir();
+    await clicar(nome("SuperFrete"));
+    await digitar("chave-producao-ficticia");
+    const consultar = () =>
+      [...folha().querySelectorAll<HTMLButtonElement>("button")].find((botao) =>
+        /Ver serviços da conta|Atualizar lista/.test(botao.textContent ?? ""),
+      )!;
+    invoke.mockResolvedValueOnce({
+      data: {
+        success: true,
+        servicos: [{ codigo: "1", transportadora: "Correios", servico: "PAC" }],
+      },
+    });
+    await clicar(consultar());
+    await clicar(
+      folha().querySelector<HTMLInputElement>('input[type="checkbox"]')!,
+    );
+    const alterada = {
+      ...RESPOSTA_MISTA,
+      provedores: {
+        ...RESPOSTA_MISTA.provedores,
+        superfrete: { ...RESPOSTA_MISTA.provedores.superfrete, sandbox: true },
+      },
+    };
+    invoke.mockImplementation(async (_: string, opcoes: any) => ({
+      data:
+        opcoes.body.action === "list_services"
+          ? {
+              success: false,
+              motivo: "ambiente_alterado",
+              error: "O ambiente mudou em outra aba.",
+            }
+          : alterada,
+    }));
+
+    const listar = consultar();
+    await clicar(listar);
+    expect(invoke.mock.calls.at(-2)?.[1].body).toMatchObject({
+      action: "list_services",
+      provider: "superfrete",
+      sandboxEsperado: false,
+    });
+    expect(invoke.mock.calls.at(-1)?.[1].body.action).toBe(
+      "ler_configuracao_frete",
+    );
+    expect(
+      folha()
+        .querySelector('[aria-label="Modo de teste — SuperFrete"]')
+        ?.getAttribute("aria-checked"),
+    ).toBe("true");
+    expect(
+      folha().querySelector<HTMLInputElement>('input[type="password"]')?.value,
+    ).toBe("chave-producao-ficticia");
+    expect(folha().textContent).toContain("A chave digitada é de produção.");
+    expect(listar.disabled).toBe(true);
+    expect(folha().querySelector('input[type="checkbox"]')).toBeNull();
+    await digitar("chave-teste-ficticia");
+    const email = folha().querySelector<HTMLInputElement>(
+      'input[type="email"]',
+    )!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!.call(email, "contato@exemplo.com");
+      email.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const salvar = [
+      ...folha().querySelectorAll<HTMLButtonElement>("button"),
+    ].find((botao) => botao.textContent?.trim() === "Salvar transportadora")!;
+    await clicar(salvar);
+    const pedido = invoke.mock.calls.find(
+      ([, o]) => o.body.action === "save_credentials",
+    )?.[1].body;
+    expect(pedido).toMatchObject({ provider: "superfrete", sandbox: true });
+    expect(pedido).not.toHaveProperty("servicos");
+  });
+
   it("nome abre a folha nomeada; fechar desmonta o formulário e devolve foco", async () => {
     await abrir();
     nome("Melhor Envio").focus();

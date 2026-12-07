@@ -44,6 +44,8 @@ import {
   montarPromptParaAgenteMp,
   urlDeNotificacoesDoWebhook,
 } from "./mercado-pago-conteudo";
+import { GuiaMercadoPagoEtapas } from "./GuiaMercadoPagoEtapas";
+import { MODO_PREVIA_GUIAS } from "./previa-guias";
 import { CARTAO_AJUSTES, CARTAO_DESTAQUE_AJUSTES } from "./visual-ajustes";
 
 /**
@@ -575,6 +577,7 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
   }, [pendenteAoSair, onDirtyMudou]);
 
   const salvar = async () => {
+    if (MODO_PREVIA_GUIAS) return;
     if (troca.travado) return;
     // Não salva no meio de outra operação (ler/salvar/testar/pausar/retomar).
     if (
@@ -716,6 +719,7 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
   };
 
   const testarConexao = async () => {
+    if (MODO_PREVIA_GUIAS) return;
     if (
       operacaoEmVooRef.current ||
       lendoRef.current ||
@@ -798,6 +802,7 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
    * estiver inteira — o recado dele vai para a tela como veio.
    */
   const pausarOuRetomar = async (retomar: boolean) => {
+    if (MODO_PREVIA_GUIAS) return;
     // Nunca pausa/retoma no meio de um teste ou de um salvar: as gravações
     // do servidor correm juntas, e a pausa perderia a corrida.
     if (
@@ -1024,6 +1029,7 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
   // Mesma trava do fluxo do dono nos DOIS botões de testar (o do formulário
   // e o do aviso âmbar): testar coisa diferente do que está salvo enganaria.
   const testeBloqueado =
+    MODO_PREVIA_GUIAS ||
     testando ||
     salvando ||
     carregando ||
@@ -1160,55 +1166,101 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
           passo e o botão de copiar o prompt) ──────────────────────────── */}
         <Expansor
           titulo="Como pegar suas chaves"
-          subtitulo="O passo a passo com o prompt pronto para o agente do app"
+          subtitulo="Credenciais de produção, avisos e conferência"
           icone={KeyRound}
           aberto={guiaAberto}
           onAlternar={() => setGuiaAberto((antes) => !antes)}
         >
-          <ol className="space-y-3">
-            {PASSOS_DO_GUIA.map((passo, indice) => (
-              <li key={passo.titulo} className="flex gap-3">
-                <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-sky-400/15 text-xs font-bold text-sky-300 ring-1 ring-sky-400/30">
-                  {indice + 1}
-                </span>
-                <span className="min-w-0">
-                  <span className="block text-xs font-bold text-white">
-                    {passo.titulo}
-                  </span>
-                  <span className="mt-0.5 block text-[11px] leading-relaxed text-zinc-400">
-                    {passo.descricao}
-                  </span>
-                </span>
-              </li>
-            ))}
-          </ol>
+          <GuiaMercadoPagoEtapas
+            endereco={urlDeNotificacoesDoWebhook(lerSupabaseUrl())}
+            irParaCampo={
+              troca.travado
+                ? undefined
+                : (campo) => {
+                    const id = {
+                      publica: "mp-public-key",
+                      token: "mp-access-token",
+                      avisos: "mp-webhook-secret",
+                    }[campo];
+                    setChavesAberto(true);
+                    requestAnimationFrame(() =>
+                      document.getElementById(id)?.focus(),
+                    );
+                  }
+            }
+            progresso={
+              carregando || erroCarga
+                ? undefined
+                : {
+                    publica: !publicKey.trim()
+                      ? "falta"
+                      : publicKey.trim() === config.public_key
+                        ? "salva"
+                        : "rascunho",
+                    token: accessToken.trim()
+                      ? "rascunho"
+                      : config.mascara_token
+                        ? "salva"
+                        : "falta",
+                    avisos: webhookSecret.trim()
+                      ? "rascunho"
+                      : config.mascara_webhook
+                        ? "salva"
+                        : "falta",
+                  }
+            }
+            ajuda={
+              <details className="space-y-3 rounded-lg border border-admin-border p-3">
+                <summary className="min-h-8 cursor-pointer font-semibold">
+                  Preciso de ajuda para achar as chaves
+                </summary>
+                <ol className="space-y-3">
+                  {PASSOS_DO_GUIA.map((passo, indice) => (
+                    <li key={passo.titulo} className="flex gap-3">
+                      <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-sky-400/15 text-xs font-bold text-sky-300 ring-1 ring-sky-400/30">
+                        {indice + 1}
+                      </span>
+                      <span className="min-w-0">
+                        <span className="block text-xs font-bold text-white">
+                          {passo.titulo}
+                        </span>
+                        <span className="mt-0.5 block text-[11px] leading-relaxed text-zinc-400">
+                          {passo.descricao}
+                        </span>
+                      </span>
+                    </li>
+                  ))}
+                </ol>
 
-          {/* O prompt pronto: o texto vive no arquivo de conteúdo; aqui só a
-            caixa e o botão de copiar, com o feedback "Copiado!". */}
-          <div className="space-y-2">
-            <span className="block text-[11px] font-black uppercase tracking-[0.2em] text-zinc-500">
-              Pedido pronto para colar no agente
-            </span>
-            <pre className="max-h-40 overflow-y-auto whitespace-pre-wrap rounded-xl border border-admin-border bg-zinc-900 p-3 font-mono text-[11px] leading-relaxed text-zinc-300">
-              {promptDoAgente}
-            </pre>
-            <button
-              type="button"
-              onClick={copiarPrompt}
-              className={`flex min-h-11 items-center gap-1.5 rounded-lg border border-solid px-3 py-1.5 text-xs font-bold transition-all active:scale-95 ${
-                copiado
-                  ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
-                  : "border-admin-border-strong bg-admin-raised text-zinc-100 hover:bg-admin-hover"
-              }`}
-            >
-              {copiado ? (
-                <CheckCircle2 className="size-3.5" />
-              ) : (
-                <Copy className="size-3.5" />
-              )}
-              <span>{copiado ? "Copiado!" : "Copiar prompt"}</span>
-            </button>
-          </div>
+                {/* O prompt pronto: o texto vive no arquivo de conteúdo; aqui só a
+                  caixa e o botão de copiar, com o feedback "Copiado!". */}
+                <div className="space-y-2">
+                  <span className="block text-[11px] font-black uppercase tracking-[0.2em] text-zinc-500">
+                    Pedido pronto para colar no agente
+                  </span>
+                  <pre className="max-h-40 overflow-y-auto whitespace-pre-wrap rounded-xl border border-admin-border bg-zinc-900 p-3 font-mono text-[11px] leading-relaxed text-zinc-300">
+                    {promptDoAgente}
+                  </pre>
+                  <button
+                    type="button"
+                    onClick={copiarPrompt}
+                    className={`flex min-h-11 items-center gap-1.5 rounded-lg border border-solid px-3 py-1.5 text-xs font-bold transition-all active:scale-95 ${
+                      copiado
+                        ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                        : "border-admin-border-strong bg-admin-raised text-zinc-100 hover:bg-admin-hover"
+                    }`}
+                  >
+                    {copiado ? (
+                      <CheckCircle2 className="size-3.5" />
+                    ) : (
+                      <Copy className="size-3.5" />
+                    )}
+                    <span>{copiado ? "Copiado!" : "Copiar prompt"}</span>
+                  </button>
+                </div>
+              </details>
+            }
+          />
         </Expansor>
 
         {/* ── Camada 2b: as chaves em si — campos, salvar e testar ──────── */}
@@ -1220,6 +1272,21 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
           onAlternar={() => setChavesAberto((antes) => !antes)}
         >
           <div className="space-y-3">
+            {guiaAberto && (
+              <button
+                type="button"
+                className="ajustes-secundario min-h-11"
+                onClick={() =>
+                  document
+                    .querySelector<HTMLElement>(
+                      '#guia-mercado-pago [aria-current="step"]',
+                    )
+                    ?.focus()
+                }
+              >
+                Voltar ao passo a passo
+              </button>
+            )}
             {troca.aviso && (
               <p
                 role="status"
@@ -1321,6 +1388,7 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
               <button
                 type="button"
                 disabled={
+                  MODO_PREVIA_GUIAS ||
                   salvando ||
                   testando ||
                   carregando ||
