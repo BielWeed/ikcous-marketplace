@@ -90,6 +90,7 @@ import {
 } from "react";
 import { toast } from "sonner";
 import "./frete-desktop.css";
+import "./ajustes-venda-desktop.css";
 
 /**
  * O prazo digitado como número, ou o padrão (1) se o campo está vazio. Texto
@@ -1547,6 +1548,9 @@ export const AdminShippingView = memo(function AdminShippingView({
           className="mx-auto max-w-4xl rounded-[20px] border border-admin-border bg-admin-surface p-4 lg:grid lg:max-w-none lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center lg:gap-x-6"
         >
           <div className="flex items-center gap-1">
+            <span data-quatro-so-desktop="" data-quatro-sobretitulo="">
+              Operação da loja
+            </span>
             <h1 className="min-w-0 break-words text-2xl font-black uppercase italic tracking-tight">
               {NOMES_DO_PAINEL["admin-shipping"]}
             </h1>
@@ -1622,6 +1626,7 @@ export const AdminShippingView = memo(function AdminShippingView({
             )}
             <h2
               data-frete-titulo-secao=""
+              data-quatro-titulo-previa-movel=""
               className="pt-2 text-[11px] font-extrabold uppercase tracking-[0.2em] text-[hsl(var(--admin-text-soft))]"
             >
               <span aria-hidden="true" data-frete-marcador="">

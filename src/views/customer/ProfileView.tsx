@@ -52,10 +52,15 @@ import {
   ChevronDown,
   ChevronRight,
   CreditCard,
+  FileText,
   Loader2,
+  LockKeyhole,
   LogOut,
+  type LucideIcon,
   Plus,
+  RotateCcw,
   Shield,
+  Store,
   Trash2,
   UploadCloud,
   User,
@@ -100,6 +105,7 @@ import { comPrazo } from "@/utils/com-prazo";
 import { haptic } from "@/utils/haptic";
 import { formatarWhatsAppParaExibicao } from "@/utils/telefone";
 import "./perfil-desktop.css";
+import "./conta-desktop.css";
 
 // Texto guardado na conta no cadastro (`user_metadata`): só vale string com
 // conteúdo; qualquer outra coisa vira "sem valor" e a tela cai no próximo plano.
@@ -118,10 +124,12 @@ const CABECALHO = "flex min-h-11 items-center justify-between gap-3";
 function LinhaDoMenu({
   titulo,
   descricao,
+  icone: Icone,
   onClick,
 }: {
   titulo: string;
   descricao: string;
+  icone: LucideIcon;
   onClick: () => void;
 }) {
   return (
@@ -130,6 +138,9 @@ function LinhaDoMenu({
       onClick={onClick}
       className="flex min-h-16 w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/50"
     >
+      <span data-conta-icone="" className="hidden" aria-hidden="true">
+        <Icone size={16} />
+      </span>
       <span className="min-w-0 flex-1">
         <span className="block text-base font-semibold text-foreground">
           {titulo}
@@ -143,6 +154,12 @@ function LinhaDoMenu({
     </button>
   );
 }
+
+const ICONE_DA_POLITICA = new Map<TipoDePolitica, LucideIcon>([
+  ["termos", FileText],
+  ["privacidade", LockKeyhole],
+  ["trocas", RotateCcw],
+]);
 
 function descricaoDaPolitica(tipo: TipoDePolitica): string {
   switch (tipo) {
@@ -1161,11 +1178,13 @@ export function ProfileView({
             <LinhaDoMenu
               titulo="Segurança e conta"
               descricao="Alterar senha e dados pessoais"
+              icone={Shield}
               onClick={() => onNavigate("account-settings")}
             />
             <LinhaDoMenu
               titulo="Sobre a loja"
               descricao="A loja por trás deste app"
+              icone={Store}
               onClick={() => onNavigate("about-store")}
             />
             {/* Termos, Privacidade e Trocas: no Início só aparecem no fim da
@@ -1175,6 +1194,7 @@ export function ProfileView({
                 key={tipo}
                 titulo={nomeDaPolitica(tipo)}
                 descricao={descricaoDaPolitica(tipo)}
+                icone={ICONE_DA_POLITICA.get(tipo) ?? FileText}
                 onClick={() => onNavigate(viewDaPolitica(tipo))}
               />
             ))}

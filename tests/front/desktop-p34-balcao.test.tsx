@@ -25,6 +25,8 @@ const classesDaView = [
   "sr-only",
   "pdv-muted",
   "pdv-modes",
+  // O título do computador fica no mesmo bloco e as abas mantêm a grade de três colunas.
+  "col-span-full grid grid-cols-3 [gap:inherit]",
   "pdv-cyan size-5",
   "size-5",
   "pdv-blue size-5",

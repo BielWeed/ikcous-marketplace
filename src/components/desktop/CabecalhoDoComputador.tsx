@@ -33,6 +33,17 @@ const LINKS: { view: View; label: string; relacionadas: View[] }[] = [
   },
 ];
 
+// Nessas telas o texto do cabeçalho já segue o tema. O fundo precisa
+// acompanhá-lo para que voltar, busca e navegação tenham contraste.
+const TELAS_DA_CONTA: readonly View[] = [
+  "profile",
+  "account-settings",
+  "about-store",
+  "terms",
+  "privacy",
+  "returns-policy",
+];
+
 export function CabecalhoDoComputador({
   currentView,
   onNavigate,
@@ -71,7 +82,9 @@ export function CabecalhoDoComputador({
       ? `Carrinho, ${cartCount} ${cartCount === 1 ? "item" : "itens"}`
       : "Carrinho";
   const cabecalhoSegueTema =
-    currentView === "home" || currentView === "product-detail";
+    currentView === "home" ||
+    currentView === "product-detail" ||
+    TELAS_DA_CONTA.includes(currentView);
   const navegar = (view: View, id?: string) => {
     haptic.light();
     onNavigate(view, id);

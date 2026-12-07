@@ -775,6 +775,10 @@ export const AdminCarouselsView = memo(function AdminCarouselsView({
     return count;
   }, [homeSections, previewProducts]);
 
+  const vitrinesNaLoja = homeSections.filter(
+    (sec) => sec.active && (previewProducts[sec.id]?.length ?? 0) > 0,
+  );
+
   // Vitrine aberta no painel de edição
   const secaoEmEdicao = useMemo(() => {
     if (!editingSectionId) return null;
@@ -853,6 +857,9 @@ export const AdminCarouselsView = memo(function AdminCarouselsView({
         className="relative z-10 mx-auto max-w-5xl space-y-4 p-4 lg:max-w-7xl lg:space-y-6 lg:p-6"
       >
         <div data-ajuste-topo="">
+          <p data-ajuste-so-desktop="" data-ajuste-vitrine-sobretitulo="">
+            Vitrine da loja
+          </p>
           <div className="flex items-center justify-between gap-3">
             <AdminPageHeader
               titulo={NOMES_DO_PAINEL["admin-carousels"]}
@@ -912,13 +919,25 @@ export const AdminCarouselsView = memo(function AdminCarouselsView({
           </p>
         </div>
 
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-stretch">
-          <div className="grid flex-1 grid-cols-2 overflow-hidden rounded-[20px] border border-admin-border bg-zinc-900/40">
+        <div
+          data-ajuste-vitrines-resumo=""
+          className="flex flex-col gap-3 sm:flex-row sm:items-stretch"
+        >
+          <div
+            data-ajuste-vitrines-numeros=""
+            className="grid flex-1 grid-cols-2 overflow-hidden rounded-[20px] border border-admin-border bg-zinc-900/40"
+          >
             <div className="px-4 py-3.5">
               <b className="block text-[22px] font-extrabold tabular-nums tracking-tight text-white">
                 {activeVitrinesCount}
                 <small className="ml-0.5 text-sm font-semibold text-zinc-500">
-                  /{homeSections.length}
+                  <span data-ajuste-vitrine-fracao="">
+                    /{homeSections.length}
+                  </span>
+                  <span data-ajuste-so-desktop="" data-ajuste-vitrine-de="">
+                    {" de "}
+                    {homeSections.length}
+                  </span>
                 </small>
               </b>
               <span className="text-xs font-medium text-zinc-400">
@@ -936,6 +955,7 @@ export const AdminCarouselsView = memo(function AdminCarouselsView({
           </div>
           <button
             type="button"
+            data-ajuste-vitrine-novo=""
             onClick={(evento) => {
               gatilhoDaNovaVitrine.current = evento.currentTarget;
               setShowAddVitrineModal(true);
@@ -993,7 +1013,7 @@ export const AdminCarouselsView = memo(function AdminCarouselsView({
         >
           <div data-ajuste-so-desktop="" data-ajuste-vitrines-titulo="">
             <h2>Ordem na página inicial</h2>
-            <p>Arraste as vitrines para mudar a posição.</p>
+            <p>Arraste ou use as setas para mudar a posição.</p>
           </div>
           {secoesNaLista.map((sec, index) => (
             <CartaoDaVitrine
@@ -1015,23 +1035,22 @@ export const AdminCarouselsView = memo(function AdminCarouselsView({
           ))}
         </Reorder.Group>
         <aside data-ajuste-so-desktop="" data-ajuste-vitrines-ordem="">
-          <h2>Ordem de exibição</h2>
+          <h2>Ordem na loja</h2>
           {configFalhou ? (
             <p>A ordem não está disponível no momento.</p>
-          ) : activeVitrinesCount > 0 ? (
+          ) : catalogoFora ? (
+            <p>A ordem fica disponível quando o catálogo carregar.</p>
+          ) : vitrinesNaLoja.length > 0 ? (
             <>
-              <p>Seções ativas, de cima para baixo.</p>
               <ol>
-                {homeSections
-                  .filter((secao) => secao.active)
-                  .map((secao) => (
-                    <li key={secao.id}>{secao.title}</li>
-                  ))}
+                {vitrinesNaLoja.map((secao) => (
+                  <li key={secao.id}>{tituloExibido(secao)}</li>
+                ))}
               </ol>
-              <p>Vitrines ocultas não aparecem no app.</p>
+              <p>Vitrines ocultas ou sem produtos não aparecem no app.</p>
             </>
           ) : (
-            <p>Nenhuma vitrine ativa.</p>
+            <p>Nenhuma vitrine em exibição.</p>
           )}
         </aside>
       </div>
@@ -1106,7 +1125,10 @@ export const AdminCarouselsView = memo(function AdminCarouselsView({
           if (!aberto) setVitrineParaAutomatico(null);
         }}
       >
-        <AlertDialogContent className="max-w-md rounded-3xl border border-admin-border bg-zinc-950">
+        <AlertDialogContent
+          data-ajuste-vitrine-confirmacao="automatico"
+          className="max-w-md rounded-3xl border border-admin-border bg-zinc-950"
+        >
           <AlertDialogHeader>
             <AlertDialogTitle>Voltar ao automático?</AlertDialogTitle>
             <AlertDialogDescription>
@@ -1142,7 +1164,10 @@ export const AdminCarouselsView = memo(function AdminCarouselsView({
         open={confirmarRestaurar}
         onOpenChange={setConfirmarRestaurar}
       >
-        <AlertDialogContent className="max-w-md rounded-3xl border border-admin-border bg-zinc-950">
+        <AlertDialogContent
+          data-ajuste-vitrine-confirmacao="restaurar"
+          className="max-w-md rounded-3xl border border-admin-border bg-zinc-950"
+        >
           <AlertDialogHeader>
             <div className="flex size-11 items-center justify-center rounded-[14px] bg-rose-500/10 text-rose-400">
               <RotateCcw className="size-5" />
@@ -1194,6 +1219,7 @@ export const AdminCarouselsView = memo(function AdminCarouselsView({
         <AlertDialogContent
           {...foco.dialogo}
           data-ajuste-confirmar-exclusao=""
+          data-ajuste-vitrine-confirmacao="excluir"
           className="max-w-md rounded-3xl border border-admin-border bg-zinc-950"
         >
           <AlertDialogHeader>

@@ -835,7 +835,13 @@ export const OrderList = memo(function OrderList({
                   <span>{dataNoFusoDaLoja(date)}</span>
                 </div>
 
-                <div className={acoes ? "ml-auto flex gap-2" : "contents"}>
+                <div
+                  className={
+                    acoes
+                      ? "ml-auto flex gap-2 max-sm:w-full max-sm:min-w-0"
+                      : "contents"
+                  }
+                >
                   {acoes?.contato}
                   <button
                     onClick={() => onNavigate("order-details", order.id)}
@@ -845,7 +851,9 @@ export const OrderList = memo(function OrderList({
                       "ml-auto flex h-11 flex-shrink-0 items-center justify-center rounded-2xl bg-foreground px-5 text-[15px] font-semibold text-background transition-opacity after:absolute after:inset-0 after:rounded-[18px] after:content-[''] hover:opacity-90",
                       // No Perfil, só o cartão encolhe. Transformar o botão
                       // recolhe seu ::after durante o toque fora do rodapé.
-                      !acoes && "active:scale-[0.97]",
+                      acoes
+                        ? "max-sm:h-auto max-sm:min-h-11 max-sm:min-w-0 max-sm:flex-1 max-sm:whitespace-normal max-sm:px-3 max-sm:py-2"
+                        : "active:scale-[0.97]",
                     )}
                   >
                     Ver detalhes

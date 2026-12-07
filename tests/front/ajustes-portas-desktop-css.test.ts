@@ -20,7 +20,8 @@ it("restringe o novo layout das portas de Ajustes ao desktop", () => {
     });
   });
 
-  for (const porta of ["banners", "vitrines", "cor", "frete-gratis"]) {
+  // Banners têm folha própria e cobertura em admin-banners-jornada-desktop.
+  for (const porta of ["vitrines", "cor", "frete-gratis"]) {
     expect(seletoresDeDesktop.some((s) => s.includes(`="${porta}"`))).toBe(
       true,
     );

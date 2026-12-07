@@ -1,5 +1,6 @@
 import "./cor-do-app.css";
 import "./portas-de-ajustes-desktop.css";
+import "./ajustes-venda-desktop.css";
 import { AdminHelpModal } from "@/components/admin/AdminHelpModal";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -22,7 +23,13 @@ import {
   RotateCcw,
   Save,
 } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
 interface AdminAppColorViewProps {
   onNavigate: (view: View) => void;
@@ -225,8 +232,20 @@ function EscolhaDaCor({
             ? "É assim que a cor aparece no app. Nada muda para os clientes antes de você salvar."
             : "Mostrando a última cor válida. Corrija o campo para ver a nova."}
         </p>
-        <div className="mt-3 divide-y divide-admin-border border-y border-admin-border">
-          <div data-previa-uso className="flex items-center gap-4 py-4">
+        <div
+          data-quatro-cor-amostra=""
+          style={
+            {
+              "--cor-amostra-fundo": cor,
+              "--cor-amostra-texto": texto,
+            } as CSSProperties
+          }
+          className="mt-3 divide-y divide-admin-border border-y border-admin-border"
+        >
+          <div
+            data-previa-uso="botoes"
+            className="flex items-center gap-4 py-4"
+          >
             <div
               data-previa-cor
               className="flex min-h-12 w-[52%] max-w-[170px] shrink-0 items-center justify-center rounded-full border border-admin-border-strong px-2 text-xs font-semibold"
@@ -246,7 +265,10 @@ function EscolhaDaCor({
               </p>
             </div>
           </div>
-          <div data-previa-uso className="flex items-center gap-4 py-4">
+          <div
+            data-previa-uso="abertura"
+            className="flex items-center gap-4 py-4"
+          >
             <div
               className="flex size-16 shrink-0 items-center justify-center rounded-2xl border border-admin-border-strong"
               style={{ backgroundColor: cor, color: texto }}
@@ -265,7 +287,7 @@ function EscolhaDaCor({
               </p>
             </div>
           </div>
-          <div data-previa-uso className="flex items-center gap-4 py-4">
+          <div data-previa-uso="barra" className="flex items-center gap-4 py-4">
             <span
               aria-hidden="true"
               className="h-3.5 w-16 shrink-0 rounded border border-admin-border-strong"
@@ -415,6 +437,9 @@ export function AdminAppColorView({
       className="pb-admin mx-auto max-w-lg space-y-3 px-4 pt-4 text-zinc-50 xl:grid xl:max-w-5xl xl:grid-cols-2 xl:items-start xl:gap-5 xl:space-y-0 2xl:max-w-7xl"
     >
       <header data-ajuste-topo="" className="xl:col-span-2">
+        <span data-quatro-so-desktop="" data-quatro-sobretitulo="">
+          Aparência da loja
+        </span>
         <div className="flex items-center justify-between">
           <h1 className="text-[22px] font-bold leading-7">
             {NOMES_DO_PAINEL["admin-app-color"]}
@@ -426,6 +451,9 @@ export function AdminAppColorView({
             onClick={() => setAjuda(true)}
           >
             <HelpCircle aria-hidden="true" className="size-5" />
+            <span aria-hidden="true" data-quatro-so-desktop="">
+              Ajuda
+            </span>
           </Button>
         </div>
         <p className="text-[13px] leading-[18px] text-zinc-400">

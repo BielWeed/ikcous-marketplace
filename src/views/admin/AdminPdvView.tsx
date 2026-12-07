@@ -84,6 +84,7 @@ import {
   useState,
 } from "react";
 import { toast } from "sonner";
+import "./ajustes-venda-desktop.css";
 
 /** Quanto o balconista espera pelo registro da venda antes de ver a frase de
  * rede e poder tentar de novo (a retentativa é idempotente). */
@@ -972,8 +973,18 @@ export function AdminPdvView({
       <div
         className={`pdv-page-heading ${estado.etapa === "cupom" ? "" : "sr-only"}`}
       >
+        {estado.etapa === "cupom" && (
+          <span data-quatro-so-desktop="" data-quatro-sobretitulo="">
+            Operação da loja
+          </span>
+        )}
         <AdminPageHeader titulo={NOMES_DO_PAINEL["admin-pdv"]} />
         <p className="pdv-muted">balcão</p>
+        {estado.etapa === "cupom" && (
+          <p data-quatro-so-desktop="" data-quatro-pdv-descricao="">
+            Bipe, digite ou busque produtos para montar a venda no balcão.
+          </p>
+        )}
       </div>
 
       {/* Cupom que voltou e NÃO é de hoje: a lojista decide (continuar ou
@@ -988,50 +999,55 @@ export function AdminPdvView({
       )}
 
       {estado.etapa === "cupom" && (
-        <div
-          className="pdv-modes"
-          role="tablist"
-          aria-label="Adicionar produto à venda"
-        >
-          <button
-            id="modo-bipar-produto"
-            type="button"
-            role="tab"
-            aria-selected={modoDeProduto === "bipar"}
-            tabIndex={modoDeProduto === "bipar" ? 0 : -1}
-            aria-controls="leitor-do-balcao"
-            onKeyDown={teclarNosModos}
-            onClick={() => setModoDeProduto("bipar")}
+        <div className="pdv-modes">
+          <h2 data-quatro-so-desktop="" data-quatro-pdv-adicionar="">
+            Adicionar produtos
+          </h2>
+          <div
+            role="tablist"
+            aria-label="Adicionar produto à venda"
+            className="col-span-full grid grid-cols-3 [gap:inherit]"
           >
-            <ScanBarcode aria-hidden="true" className="pdv-cyan size-5" />
-            <span>Câmera</span>
-          </button>
-          <button
-            id="modo-digitar-produto"
-            type="button"
-            role="tab"
-            aria-selected={modoDeProduto === "digitar"}
-            tabIndex={modoDeProduto === "digitar" ? 0 : -1}
-            aria-controls="leitor-do-balcao"
-            onKeyDown={teclarNosModos}
-            onClick={() => setModoDeProduto("digitar")}
-          >
-            <Keyboard aria-hidden="true" className="size-5" />
-            <span>Digitar</span>
-          </button>
-          <button
-            id="modo-buscar-produto"
-            type="button"
-            role="tab"
-            aria-selected={modoDeProduto === "buscar"}
-            tabIndex={modoDeProduto === "buscar" ? 0 : -1}
-            aria-controls="busca-do-balcao"
-            onKeyDown={teclarNosModos}
-            onClick={() => setModoDeProduto("buscar")}
-          >
-            <Search aria-hidden="true" className="pdv-blue size-5" />
-            <span>Buscar</span>
-          </button>
+            <button
+              id="modo-bipar-produto"
+              type="button"
+              role="tab"
+              aria-selected={modoDeProduto === "bipar"}
+              tabIndex={modoDeProduto === "bipar" ? 0 : -1}
+              aria-controls="leitor-do-balcao"
+              onKeyDown={teclarNosModos}
+              onClick={() => setModoDeProduto("bipar")}
+            >
+              <ScanBarcode aria-hidden="true" className="pdv-cyan size-5" />
+              <span>Câmera</span>
+            </button>
+            <button
+              id="modo-digitar-produto"
+              type="button"
+              role="tab"
+              aria-selected={modoDeProduto === "digitar"}
+              tabIndex={modoDeProduto === "digitar" ? 0 : -1}
+              aria-controls="leitor-do-balcao"
+              onKeyDown={teclarNosModos}
+              onClick={() => setModoDeProduto("digitar")}
+            >
+              <Keyboard aria-hidden="true" className="size-5" />
+              <span>Digitar</span>
+            </button>
+            <button
+              id="modo-buscar-produto"
+              type="button"
+              role="tab"
+              aria-selected={modoDeProduto === "buscar"}
+              tabIndex={modoDeProduto === "buscar" ? 0 : -1}
+              aria-controls="busca-do-balcao"
+              onKeyDown={teclarNosModos}
+              onClick={() => setModoDeProduto("buscar")}
+            >
+              <Search aria-hidden="true" className="pdv-blue size-5" />
+              <span>Buscar</span>
+            </button>
+          </div>
         </div>
       )}
       <div

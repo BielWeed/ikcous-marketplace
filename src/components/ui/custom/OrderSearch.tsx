@@ -19,6 +19,7 @@ import {
   KeyRound,
   Loader2,
   Mail,
+  Package,
   Phone,
   User,
 } from "lucide-react";
@@ -353,13 +354,20 @@ export function OrderSearch({
       data-pedidos-consulta=""
       className="space-y-4 xs:space-y-6 lg:mx-auto lg:mb-6 lg:w-full lg:max-w-2xl"
     >
-      <div className="rounded-[18px] border border-border bg-background p-4 text-foreground xs:p-6">
+      <div
+        data-pedidos-consulta-cartao=""
+        className="rounded-[18px] border border-border bg-background p-4 text-foreground xs:p-6"
+      >
         <div className="flex h-full flex-col">
           {/* Mode selector tab header */}
           {!somenteRastreio && (
-            <div className="mb-5 flex rounded-2xl bg-muted/40 p-1">
+            <div
+              data-pedidos-consulta-modos=""
+              className="mb-5 flex rounded-2xl bg-muted/40 p-1"
+            >
               <button
                 type="button"
+                aria-pressed={tab === "login"}
                 onClick={() => {
                   haptic.light();
                   setTab("login");
@@ -375,6 +383,7 @@ export function OrderSearch({
               </button>
               <button
                 type="button"
+                aria-pressed={tab === "guest"}
                 onClick={() => {
                   haptic.light();
                   setTab("guest");
@@ -392,7 +401,7 @@ export function OrderSearch({
           )}
 
           {tab === "login" ? (
-            <div className="space-y-4">
+            <div data-pedidos-consulta-entrar="" className="space-y-4">
               <div className="flex size-12 items-center justify-center rounded-[14px] bg-muted/40 text-foreground">
                 <User className="size-6" />
               </div>
@@ -411,6 +420,11 @@ export function OrderSearch({
                 Entrar
                 <ChevronRight className="size-4" />
               </button>
+              <aside hidden data-pedidos-consulta-visao="">
+                <Package aria-hidden="true" strokeWidth={1.35} />
+                <strong>Do pedido à entrega</strong>
+                <p>Consulte os detalhes de cada compra.</p>
+              </aside>
             </div>
           ) : (
             <div className="space-y-4">
@@ -602,8 +616,18 @@ export function OrderSearch({
                     )}
                 </form>
               ) : (
-                <form onSubmit={handleVerifyOtp} className="space-y-4">
-                  <div className="flex items-center gap-2 rounded-[14px] border border-border p-3 text-amber-700 dark:text-amber-400">
+                <form
+                  data-pedidos-consulta-codigo=""
+                  onSubmit={handleVerifyOtp}
+                  className="space-y-4"
+                >
+                  <h3 hidden data-pedidos-consulta-codigo-titulo="">
+                    Confirme o código
+                  </h3>
+                  <div
+                    data-pedidos-consulta-destino=""
+                    className="flex items-center gap-2 rounded-[14px] border border-border p-3 text-amber-700 dark:text-amber-400"
+                  >
                     <KeyRound className="size-4 flex-shrink-0" />
                     <span className="min-w-0 break-words text-sm font-medium">
                       {trioEnviado
@@ -615,7 +639,7 @@ export function OrderSearch({
                       cada reenvio gasta um (migration 20261680000000:34 e
                       :141; janela de até 24 h, :134). Mandar "reenviar" era
                       gastar a 2ª vaga à toa; falha de envio também a gasta. */}
-                  <p>
+                  <p data-pedidos-consulta-instrucoes="">
                     Não chegou? Confira o spam ou lixo eletrônico e espere
                     alguns minutos antes de pedir outro. Um pedido feito sem
                     conta tem só 2 envios de código por dia, e cada novo envio
@@ -626,7 +650,7 @@ export function OrderSearch({
                     com a loja.
                   </p>
 
-                  <div className="space-y-3">
+                  <div data-pedidos-consulta-digitos="" className="space-y-3">
                     <input
                       type="text"
                       inputMode="numeric"
@@ -664,7 +688,7 @@ export function OrderSearch({
                     )}
                   </div>
 
-                  <div className="flex gap-3">
+                  <div data-pedidos-consulta-acoes="" className="flex gap-3">
                     <button
                       type="button"
                       onClick={() => {

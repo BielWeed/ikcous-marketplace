@@ -227,6 +227,12 @@ export function CartaoDaVitrine({
                   oculta da loja
                 </span>
               )}
+              <span data-ajuste-so-desktop="" data-ajuste-vitrine-quantidade="">
+                Até {maximo}
+                {!secao.active && manual
+                  ? ` · ${pluralizar(escolhidos, "escolhido", "escolhidos")}`
+                  : ""}
+              </span>
             </div>
           </div>
 
@@ -246,6 +252,13 @@ export function CartaoDaVitrine({
             // dos 44 do trilho: o resto do cartão segue clicável para editar.
             className={cn(CHAVE_DO_PAINEL, "pointer-events-auto")}
           />
+          <span
+            aria-hidden="true"
+            data-ajuste-so-desktop=""
+            data-ajuste-vitrine-visibilidade=""
+          >
+            {secao.active ? "Visível" : "Oculta"}
+          </span>
         </div>
 
         <div
@@ -356,7 +369,10 @@ export function CartaoDaVitrine({
             </button>
           </div>
         </div>
-        <div className="pointer-events-none relative -mb-1.5 ml-7 mt-1.5 flex flex-wrap items-center gap-1 text-xs font-semibold text-zinc-300 xl:col-span-2 xl:row-start-4">
+        <div
+          data-ajuste-vitrine-layouts=""
+          className="pointer-events-none relative -mb-1.5 ml-7 mt-1.5 flex flex-wrap items-center gap-1 text-xs font-semibold text-zinc-300 xl:col-span-2 xl:row-start-4"
+        >
           Layout
           {OPCOES_DE_LAYOUT.map(({ layout, nome, icone }) => {
             const marcado = normalizarLayoutDeOfertas(secao.layout) === layout;

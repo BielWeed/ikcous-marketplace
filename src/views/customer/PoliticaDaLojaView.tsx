@@ -12,6 +12,7 @@ import {
 } from "@/lib/nomes-das-politicas";
 import type { View } from "@/types";
 import { haptic } from "@/utils/haptic";
+import "./conta-desktop.css";
 
 interface PoliticaDaLojaViewProps {
   readonly tipo: TipoDePolitica;
@@ -37,15 +38,34 @@ export function PoliticaDaLojaView({
   const outras = TIPOS_DE_POLITICA.filter((t) => t !== tipo);
 
   return (
-    <div className="pb-customer min-h-full bg-background">
-      <div className="mx-auto max-w-md space-y-6 px-4 py-6 sm:px-6 sm:py-8 lg:max-w-2xl">
-        <h1 className="text-2xl font-black tracking-tight text-foreground">
-          {nomeDaPolitica(tipo)}
-        </h1>
+    <div
+      data-politica-pagina=""
+      className="pb-customer min-h-full bg-background"
+    >
+      <div
+        data-conta-pagina-miolo=""
+        className="mx-auto max-w-md space-y-6 px-4 py-6 sm:px-6 sm:py-8 lg:max-w-2xl"
+      >
+        <header>
+          <p data-conta-sobretitulo="" className="hidden">
+            Documentos da loja
+          </p>
+          <h1
+            id="titulo-da-politica"
+            className="text-2xl font-black tracking-tight text-foreground"
+          >
+            {nomeDaPolitica(tipo)}
+          </h1>
+        </header>
 
-        <ConteudoDaPolitica tipo={tipo} />
+        <article data-conta-documento="" aria-labelledby="titulo-da-politica">
+          <ConteudoDaPolitica tipo={tipo} />
+        </article>
 
         <nav aria-label="Outras páginas da loja" className="space-y-1">
+          <h2 data-conta-titulo-painel="" className="hidden">
+            Outras páginas da loja
+          </h2>
           {outras.map((outra) => (
             <button
               key={outra}
@@ -57,7 +77,10 @@ export function PoliticaDaLojaView({
               className="flex min-h-12 w-full items-center justify-between rounded-2xl border border-border px-4 text-left text-sm font-semibold text-foreground"
             >
               {nomeDaPolitica(outra)}
-              <ChevronRight className="size-4 text-muted-foreground" />
+              <ChevronRight
+                aria-hidden="true"
+                className="size-4 shrink-0 text-muted-foreground"
+              />
             </button>
           ))}
         </nav>

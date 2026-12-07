@@ -74,8 +74,10 @@ describe("Favoritos e pedidos no computador", () => {
     // "mt-2 min-h-7 text-[15px] leading-5 text-muted-foreground" só mudou de
     // posição na árvore. As 96 classes, ordenadas, têm o mesmo hash de antes
     // (c63a68f6...); nenhuma classe mudou.
+    // 1.5.267: no cartão de pedido do Perfil, as ações podem ocupar a
+    // largura da linha e o rótulo pode quebrar em telas de até 639 px.
     expect(classes(arquivos.pedidos)).toBe(
-      "2cb4f200b3c663b7f63b9d62c3571d9ecd7a76216a0bfa5217e8586680faeed1",
+      "33d92d8f4a99a7d733dcdf088104e230cf26b8b2052915c14daa92ef72130c38",
     );
     // 1.5.218: aviso novo junto ao campo do código ("text-sm text-destructive") e a
     // borda de erro só quando inválido ("aria-invalid:border-destructive"); nenhuma

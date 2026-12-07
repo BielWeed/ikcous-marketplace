@@ -97,7 +97,14 @@ describe("conta e telas de foco no computador", () => {
     // Contrato conferido em HEAD f04669a6a: mesmos itens e mesmos callbacks,
     // inclusive o destino calculado de CADA política. Uma troca por auth falha.
     const itens = texto.match(/<LinhaDoMenu\b[\s\S]*?\/>/g) ?? [];
-    expect(itens.map((item) => item.replace(/\s+/g, " ").trim())).toEqual([
+    expect(
+      itens.map((item) =>
+        item
+          .replace(/\s+/g, " ")
+          .replace(/ icone=\{[^}]+\}/, "")
+          .trim(),
+      ),
+    ).toEqual([
       '<LinhaDoMenu titulo="Segurança e conta" descricao="Alterar senha e dados pessoais" onClick={() => onNavigate("account-settings")} />',
       '<LinhaDoMenu titulo="Sobre a loja" descricao="A loja por trás deste app" onClick={() => onNavigate("about-store")} />',
       "<LinhaDoMenu key={tipo} titulo={nomeDaPolitica(tipo)} descricao={descricaoDaPolitica(tipo)} onClick={() => onNavigate(viewDaPolitica(tipo))} />",

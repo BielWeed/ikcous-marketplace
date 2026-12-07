@@ -1306,6 +1306,7 @@ function ConteudoDoCarrinho({
           sr-only: zero pixel muda. Rodada 2 (Codex, 08/09, item 4): com
           initialTab="orders" a tela visível é "Meus Pedidos", mas o h1
           continuava dizendo "Carrinho" — agora acompanha a aba ativa. */}
+      {pedidosSemAbas && <p data-pedidos-selo="">Área do cliente</p>}
       <h1
         id={idTituloDaTela}
         tabIndex={pedidosSemAbas ? -1 : undefined}
@@ -1318,6 +1319,11 @@ function ConteudoDoCarrinho({
             : "Meus Pedidos"
           : "Carrinho"}
       </h1>
+      {pedidosSemAbas && (
+        <p data-pedidos-descricao="">
+          Acompanhe suas compras e consulte seu histórico.
+        </p>
+      )}
       {/* No computador, Carrinho e Meus pedidos já têm acesso separado no cabeçalho. */}
       {!computador && (
         <div className="sticky top-[-2px] z-50 bg-background/95 px-4 py-3 backdrop-blur-md min-[380px]:px-5 lg:mx-auto lg:w-full lg:px-8 lg:has-[#tab-orders[aria-selected=true]]:min-w-[min(100%,1280px)] lg:has-[#tab-cart[aria-selected=true]]:max-w-7xl lg:has-[#tab-orders[aria-selected=true]]:max-w-[1216px] 2xl:has-[#tab-cart[aria-selected=true]]:max-w-[1440px] 2xl:has-[#tab-orders[aria-selected=true]]:max-w-[1440px]">
@@ -2080,6 +2086,7 @@ function ConteudoDoCarrinho({
               {!user && orders.length > 0 && (
                 <div
                   data-testid="aviso-retrato-do-convidado"
+                  data-pedidos-retrato=""
                   className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-solid border-border bg-background px-4 py-3"
                 >
                   <p className="flex min-w-0 flex-1 items-start gap-2 text-[13px] font-medium text-foreground">
@@ -2156,7 +2163,10 @@ function ConteudoDoCarrinho({
                   <div aria-hidden="true" className="lg:mb-4 lg:h-11" />
                 )}
 
-              <div className="relative flex w-full flex-1 flex-col overflow-hidden">
+              <div
+                data-pedidos-lista-corpo=""
+                className="relative flex w-full flex-1 flex-col overflow-hidden"
+              >
                 <AnimatePresence
                   mode="wait"
                   initial={false}
