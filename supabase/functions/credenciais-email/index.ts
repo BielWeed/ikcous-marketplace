@@ -79,7 +79,7 @@ import {
   tentativasQueContam,
   validarUsuarioGmail,
 } from "../_shared/email-da-loja.ts";
-import { enviarEmail, verificarRemetente } from "../_shared/smtp.ts";
+import { enviarEmail, ErroDeEnvio, verificarRemetente } from "../_shared/smtp.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -89,6 +89,24 @@ const corsHeaders = {
 
 /** Quanto esperar pelo Google antes de desistir (a function não fica presa). */
 const TEMPO_DO_GOOGLE_MS = 25_000;
+/** A reconexão só vale se ainda houver tempo para completar o login. */
+const TEMPO_MINIMO_PARA_RECONECTAR_MS = 2_000;
+// DNS e abertura TCP falharam. Um reset ou timeout, por si só, pode ocorrer
+// depois do AUTH. Repeti-lo gastaria outro login sem respeitar a cota.
+const CODIGOS_ANTES_DO_LOGIN = new Set([
+  "EAI_AGAIN",
+  "ECONNREFUSED",
+  "EDNS",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "ENOTFOUND",
+]);
+const OUTROS_CODIGOS_DE_CONEXAO_SMTP = new Set([
+  "ECONNECTION",
+  "ETIMEDOUT",
+  "ESOCKET",
+  "ECONNRESET",
+]);
 /** Teto streaming de leitura do corpo HTTP (32 KiB). */
 const LIMITE_CORPO_BYTES = 32 * 1024;
 /** Prazo máximo de cada chamada PostgREST (app_settings e dono_da_loja). */
@@ -455,20 +473,40 @@ export async function handler(
         motivo: null,
         reserva: null,
       };
-      try {
-        await comPrazoSeguro(
-          verificar(remetente, {
-            prazoFinalMs: performance.now() + tempoDoEnvioMs,
-          }),
-          tempoDoEnvioMs,
-        );
-      } catch (erro) {
-        // Só a causa, em palavra fixa: o erro do SMTP carrega a configuração.
-        const motivo: MotivoDaFalha = erro instanceof Error &&
-            erro.message === "tempo_esgotado"
-          ? "sem_conexao"
-          : classificarFalhaDeEnvio(erro);
-        return json({ erro: mensagemDaFalha(motivo), motivo }, 422);
+      const prazoFinalMs = performance.now() + tempoDoEnvioMs;
+      for (const tentativa of [1, 2]) {
+        const inicio = performance.now();
+        const tempoRestanteMs = tentativa === 1 ? tempoDoEnvioMs : prazoFinalMs - inicio;
+        try {
+          await comPrazoSeguro(verificar(remetente, { prazoFinalMs }), tempoRestanteMs);
+          break;
+        } catch (erro) {
+          const expirou = erro instanceof Error && erro.message === "tempo_esgotado";
+          const codigo = erro instanceof ErroDeEnvio ? erro.codigo : null;
+          const antesDoLogin = codigo !== null && CODIGOS_ANTES_DO_LOGIN.has(codigo);
+          const motivo: MotivoDaFalha = expirou || antesDoLogin
+            ? "sem_conexao"
+            : classificarFalhaDeEnvio(erro);
+          if (motivo === "sem_conexao") {
+            // Só códigos fixos. O erro original do SMTP pode carregar a configuração.
+            console.warn("[credenciais-email] falha ao conectar ao Google", {
+              tentativa,
+              codigo: codigo && (antesDoLogin || OUTROS_CODIGOS_DE_CONEXAO_SMTP.has(codigo))
+                ? codigo
+                : expirou
+                ? "prazo_esgotado"
+                : "sem_codigo",
+              duracaoMs: Math.round(performance.now() - inicio),
+            });
+            if (
+              tentativa === 1 && antesDoLogin &&
+              prazoFinalMs - performance.now() >= TEMPO_MINIMO_PARA_RECONECTAR_MS
+            ) {
+              continue;
+            }
+          }
+          return json({ erro: mensagemDaFalha(motivo), motivo }, 422);
+        }
       }
 
       const { cifrado, iv } = await cifrar(senha.senha, chave);

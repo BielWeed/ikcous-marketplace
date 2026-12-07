@@ -9,6 +9,7 @@ import {
   assert,
   assertEquals,
 } from "https://deno.land/std@0.177.0/testing/asserts.ts";
+import { CHAVE_SETTINGS_EMAIL } from "../_shared/email-da-loja.ts";
 import {
   bancoFalso,
   CHAVE_CIFRA_TESTE,
@@ -142,4 +143,87 @@ Deno.test("credenciais-email salvar e testar: timeout pelo prazoFinalMs do SMTP 
   const corpoTestar = await rTestar.json();
   assertEquals(corpoTestar.ok, false);
   assertEquals(corpoTestar.motivo, "sem_conexao");
+});
+
+Deno.test("salvar Gmail reconecta uma vez dentro do mesmo prazo e só grava após o Google aceitar", async () => {
+  const banco = bancoComUpdate();
+  const prazos: number[] = [];
+  const r = await handler(req(SALVAR_BOM), {
+    supabase: banco,
+    adminAtual: () => Promise.resolve("uid-admin"),
+    donoAtual: () => Promise.resolve(null),
+    env: env(COFRE),
+    agora: () => T0,
+    verificarRemetente: (_remetente, deps) => {
+      assert(!banco.estado.valores.has(CHAVE_SETTINGS_EMAIL));
+      prazos.push(deps.prazoFinalMs);
+      return prazos.length === 1
+        ? Promise.reject(new ErroDeEnvio({ code: "EAI_AGAIN" }))
+        : Promise.resolve();
+    },
+  });
+  assertEquals(r.status, 200);
+  assertEquals(prazos.length, 2);
+  assertEquals(prazos[0], prazos[1]);
+  assert(banco.estado.valores.has(CHAVE_SETTINGS_EMAIL));
+});
+
+Deno.test("salvar Gmail limita a duas conexões e registra somente causas fixas", async () => {
+  const banco = bancoComUpdate();
+  const avisos: unknown[][] = [];
+  const original = console.warn;
+  let tentativas = 0;
+  try {
+    console.warn = (...args: unknown[]) => { avisos.push(args); };
+    const r = await handler(req(SALVAR_BOM), {
+      supabase: banco,
+      adminAtual: () => Promise.resolve("uid-admin"),
+      donoAtual: () => Promise.resolve(null),
+      env: env(COFRE),
+      agora: () => T0,
+      verificarRemetente: () => {
+        tentativas += 1;
+        const erro = new ErroDeEnvio({ code: "EDNS" });
+        erro.message = SALVAR_BOM.senha;
+        return Promise.reject(erro);
+      },
+    });
+    assertEquals(r.status, 422);
+    assertEquals((await r.json()).motivo, "sem_conexao");
+    assertEquals(tentativas, 2);
+    assert(!banco.estado.valores.has(CHAVE_SETTINGS_EMAIL));
+    const log = JSON.stringify(avisos);
+    assert(log.includes("EDNS"));
+    assert(!log.includes(SALVAR_BOM.senha));
+    assert(!log.includes(SALVAR_BOM.usuario));
+  } finally {
+    console.warn = original;
+  }
+});
+
+Deno.test("salvar Gmail mantém uma tentativa se o login pode ter chegado ao Google ou falta tempo", async () => {
+  for (const { code, tempoDoEnvioMs, motivo } of [
+    { code: "EAUTH", tempoDoEnvioMs: 25_000, motivo: "senha_errada" },
+    { code: "ECONNRESET", tempoDoEnvioMs: 25_000, motivo: "sem_conexao" },
+    { code: "ETIMEDOUT", tempoDoEnvioMs: 25_000, motivo: "sem_conexao" },
+    { code: "ECONNECTION", tempoDoEnvioMs: 25_000, motivo: "sem_conexao" },
+    { code: "ECONNREFUSED", tempoDoEnvioMs: 500, motivo: "sem_conexao" },
+  ]) {
+    let tentativas = 0;
+    const r = await handler(req(SALVAR_BOM), {
+      supabase: bancoComUpdate(),
+      adminAtual: () => Promise.resolve("uid-admin"),
+      donoAtual: () => Promise.resolve(null),
+      env: env(COFRE),
+      agora: () => T0,
+      tempoDoEnvioMs,
+      verificarRemetente: () => {
+        tentativas += 1;
+        return Promise.reject(new ErroDeEnvio({ code }));
+      },
+    });
+    assertEquals(r.status, 422);
+    assertEquals((await r.json()).motivo, motivo);
+    assertEquals(tentativas, 1);
+  }
 });
