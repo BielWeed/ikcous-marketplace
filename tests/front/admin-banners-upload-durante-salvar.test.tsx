@@ -3,7 +3,11 @@ import type { Banner } from "@/types";
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { abrirMaisOpcoes, configurarTextos } from "./helpers/editor-de-banner";
+import {
+  abrirMaisOpcoes,
+  configurarTextos,
+  descartarNaPergunta,
+} from "./helpers/editor-de-banner";
 
 const uploadBannerImage = vi.fn<(file: File) => Promise<string>>();
 const deleteStorageFile = vi.fn<(url: string) => Promise<void>>();
@@ -343,7 +347,7 @@ describe("upload normal e salvar banner não disputam a imagem", () => {
     });
     // A imagem X nova deixa o formulário alterado: o Esc pergunta antes de
     // descartar, e só o "Descartar" fecha o editor.
-    await act(async () => botao("Descartar").click());
+    await descartarNaPergunta();
     await act(async () => esperar());
     const editar = hospedeiro.querySelector<HTMLButtonElement>(
       'button[title="Editar"]',

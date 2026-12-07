@@ -401,6 +401,11 @@ describe("ProfileView — redesenho aprovado", () => {
       expect(whatsapp?.nextElementSibling).toBe(detalhes);
       expect(detalhes?.className).toMatch(ALVO_44);
       expect(whatsapp?.className).toMatch(ALVO_44);
+      // No telefone a data pode crescer sem disputar espaço com os botões.
+      expect(whatsapp?.parentElement?.classList.contains("max-sm:w-full")).toBe(
+        true,
+      );
+      expect(detalhes?.classList.contains("max-sm:min-w-0")).toBe(true);
     });
   });
 

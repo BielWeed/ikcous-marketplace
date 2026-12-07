@@ -141,8 +141,8 @@ export function classificarBundle(
 }
 
 /**
- * Plugin build-only: no `generateBundle`, classifica os chunks JS do output
- * (Rollup já resolveu `imports`/`dynamicImports`/`moduleIds` nesse ponto) e
+ * Plugin build-only: no fim de `generateBundle`, classifica os chunks JS do
+ * output depois que o Vite remove os chunks que só carregavam CSS e
  * grava o resultado FORA da entrega — nunca em `dist`/`dist-test`, que
  * `scripts/buildStore.mjs` valida e que é servido em produção. O caminho
  * inclui o nome da saída ("dist" ou "dist-test") porque database e fixture
@@ -160,24 +160,27 @@ export function portaoDividido(opcoes: {
   return {
     name: "portao-dividido-tamanho",
     apply: "build",
-    async generateBundle(_options, bundle) {
-      const chunks: ChunkParaClassificar[] = Object.values(bundle)
-        .filter((item): item is Rollup.OutputChunk => item.type === "chunk")
-        .map((chunk) => ({
-          fileName: chunk.fileName,
-          isEntry: chunk.isEntry,
-          isDynamicEntry: chunk.isDynamicEntry,
-          moduleIds: chunk.moduleIds,
-          imports: chunk.imports,
-          dynamicImports: chunk.dynamicImports,
-        }));
-      const classificacao = classificarBundle(chunks);
-      await fs.mkdir(path.dirname(destino), { recursive: true });
-      await fs.writeFile(
-        destino,
-        `${JSON.stringify(classificacao, null, 2)}\n`,
-        "utf8",
-      );
+    generateBundle: {
+      order: "post",
+      async handler(_options, bundle) {
+        const chunks: ChunkParaClassificar[] = Object.values(bundle)
+          .filter((item): item is Rollup.OutputChunk => item.type === "chunk")
+          .map((chunk) => ({
+            fileName: chunk.fileName,
+            isEntry: chunk.isEntry,
+            isDynamicEntry: chunk.isDynamicEntry,
+            moduleIds: chunk.moduleIds,
+            imports: chunk.imports,
+            dynamicImports: chunk.dynamicImports,
+          }));
+        const classificacao = classificarBundle(chunks);
+        await fs.mkdir(path.dirname(destino), { recursive: true });
+        await fs.writeFile(
+          destino,
+          `${JSON.stringify(classificacao, null, 2)}\n`,
+          "utf8",
+        );
+      },
     },
   };
 }

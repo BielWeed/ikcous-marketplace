@@ -15,6 +15,7 @@ import { motion, useIsPresent } from "framer-motion";
 import { ArrowUpRight, Clock, MapPin } from "lucide-react";
 import { useState } from "react";
 import { createPortal } from "react-dom";
+import "./conta-desktop.css";
 
 // Caixa do mapa embutido: o iframe sobe 56px para esconder o chip "Open in
 // Maps" do Google, e o centro GEOGRÁFICO do mapa (onde o Google desenha o
@@ -202,15 +203,23 @@ export function AboutStoreView() {
     haptic.light();
   };
 
+  const semInformacoes =
+    !queryMaps && !descricaoHtml && !horario && !temWhatsapp && !email;
+
   return (
-    <div className="pb-customer min-h-full bg-background text-foreground">
+    <div
+      data-sobre-pagina=""
+      className="pb-customer min-h-full bg-background text-foreground"
+    >
       <div
+        data-conta-pagina-miolo=""
         className={`mx-auto max-w-md space-y-6 px-4 pt-6 sm:px-6 sm:pt-8 lg:max-w-2xl ${temWhatsapp ? "pb-28" : "pb-6"}`}
       >
         {/* Cabeçalho Tinta: logo à esquerda; rótulo mono, nome (h1) e cidade à
             direita. `min-w-0` + `break-words` deixam o nome longo quebrar sem
             rolagem lateral em 320px. */}
         <motion.div
+          data-sobre-identidade=""
           initial={{ opacity: 0, y: -10 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.3 }}
@@ -248,7 +257,10 @@ export function AboutStoreView() {
         {/* Mapa. Ordem do dono (14/09): o mapa mora na área da marca. Clicar
             em QUALQUER ponto abre o Google Maps — sem botão separado. */}
         {queryMaps && semInternet && (
-          <div className="space-y-1 rounded-[18px] border border-border p-4">
+          <div
+            data-sobre-local=""
+            className="space-y-1 rounded-[18px] border border-border p-4"
+          >
             <p className="font-mono text-[11px] uppercase tracking-[0.12em] text-muted-foreground">
               Sem internet
             </p>
@@ -263,6 +275,7 @@ export function AboutStoreView() {
         )}
         {queryMaps && !semInternet && (
           <motion.div
+            data-sobre-local=""
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.3, delay: 0.05 }}
@@ -281,7 +294,10 @@ export function AboutStoreView() {
                   localização exata no painel (peça futura), o dado é o CEP de
                   origem: aproximação, com aviso. Altura fixa (h-52): o mapa
                   não pula quando o iframe carrega. */}
-              <div className="relative h-52 w-full overflow-hidden bg-muted/40">
+              <div
+                data-sobre-mapa=""
+                className="relative h-52 w-full overflow-hidden bg-muted/40"
+              >
                 {/* credentialless: mantido mesmo sem o COEP do app (removido do
                     vercel.json em 26/09/2026 — decisão do dono, travava o Card
                     Payment Brick). Sem o COEP do app o frame do Google não
@@ -305,70 +321,80 @@ export function AboutStoreView() {
                   Localização aproximada
                 </p>
               </div>
-              <span className="flex min-h-11 items-center justify-between gap-2 border-t border-border bg-background px-4 py-3 font-mono text-[11px] uppercase tracking-[0.12em] text-muted-foreground transition-colors group-hover:text-foreground">
-                Toque para abrir no Google Maps
-                <ArrowUpRight className="size-4 shrink-0" />
+              <span
+                data-sobre-mapa-acao=""
+                className="flex min-h-11 items-center justify-between gap-2 border-t border-border bg-background px-4 py-3 font-mono text-[11px] uppercase tracking-[0.12em] text-muted-foreground transition-colors group-hover:text-foreground"
+              >
+                <span className="lg:hidden">
+                  Toque para abrir no Google Maps
+                </span>
+                <span className="hidden lg:inline">Abrir no Google Maps</span>
+                <ArrowUpRight aria-hidden="true" className="size-4 shrink-0" />
               </span>
             </a>
           </motion.div>
         )}
 
-        {descricaoHtml && (
-          <motion.section
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.3, delay: 0.1 }}
-            className="space-y-3"
-          >
-            <h2 className="font-mono text-[11px] uppercase tracking-[0.12em] text-muted-foreground">
-              Nossa história
-            </h2>
-            <div
-              className="break-words text-base leading-relaxed text-foreground [&_a]:font-semibold [&_a]:text-foreground [&_a]:underline [&_h1]:mt-3 [&_h1]:text-lg [&_h1]:font-bold [&_h2]:mt-3 [&_h2]:text-lg [&_h2]:font-bold [&_h3]:mt-2 [&_h3]:text-base [&_h3]:font-bold [&_img]:my-3 [&_img]:h-auto [&_img]:max-w-full [&_img]:rounded-[14px] [&_li]:my-1 [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-3 [&_p]:whitespace-pre-line [&_strong]:font-semibold [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-5"
-              // biome-ignore lint/security/noDangerouslySetInnerHtml: o HTML vem do lojista e passa por DOMPurify ANTES (script/handlers/URLs perigosos removidos) — o teste da página prova o ataque inerte.
-              dangerouslySetInnerHTML={{ __html: descricaoHtml }}
-            />
-          </motion.section>
-        )}
+        {(descricaoHtml || horario || email || semInformacoes) && (
+          <div data-sobre-detalhes="" className="space-y-6">
+            {descricaoHtml && (
+              <motion.section
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.3, delay: 0.1 }}
+                className="space-y-3"
+              >
+                <h2 className="font-mono text-[11px] uppercase tracking-[0.12em] text-muted-foreground">
+                  Nossa história
+                </h2>
+                <div
+                  className="break-words text-base leading-relaxed text-foreground [&_a]:font-semibold [&_a]:text-foreground [&_a]:underline [&_h1]:mt-3 [&_h1]:text-lg [&_h1]:font-bold [&_h2]:mt-3 [&_h2]:text-lg [&_h2]:font-bold [&_h3]:mt-2 [&_h3]:text-base [&_h3]:font-bold [&_img]:my-3 [&_img]:h-auto [&_img]:max-w-full [&_img]:rounded-[14px] [&_li]:my-1 [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-3 [&_p]:whitespace-pre-line [&_strong]:font-semibold [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-5"
+                  // biome-ignore lint/security/noDangerouslySetInnerHtml: o HTML vem do lojista e passa por DOMPurify ANTES (script/handlers/URLs perigosos removidos) — o teste da página prova o ataque inerte.
+                  dangerouslySetInnerHTML={{ __html: descricaoHtml }}
+                />
+              </motion.section>
+            )}
 
-        {/* Horário de atendimento — só quando a loja preencheu (mesma fonte
-            do rodapé da home: config.businessHours) */}
-        {horario && (
-          <motion.div
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.3, delay: 0.15 }}
-            className="rounded-[18px] border border-border bg-muted/30 p-4"
-          >
-            <p className="flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.12em] text-muted-foreground">
-              <Clock className="size-4 shrink-0" />
-              Horário de atendimento
-            </p>
-            <p className="mt-2 break-words text-base leading-relaxed text-foreground">
-              {horario}
-            </p>
-          </motion.div>
-        )}
+            {/* Horário de atendimento — só quando a loja preencheu (mesma fonte
+                do rodapé da home: config.businessHours) */}
+            {horario && (
+              <motion.div
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.3, delay: 0.15 }}
+                className="rounded-[18px] border border-border bg-muted/30 p-4"
+              >
+                <p className="flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.12em] text-muted-foreground">
+                  <Clock className="size-4 shrink-0" />
+                  Horário de atendimento
+                </p>
+                <p className="mt-2 break-words text-base leading-relaxed text-foreground">
+                  {horario}
+                </p>
+              </motion.div>
+            )}
 
-        {email && (
-          <div className="rounded-[18px] border border-border bg-muted/30 p-4">
-            <p className="flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.12em] text-muted-foreground">
-              E-mail de atendimento
-            </p>
-            <a
-              href={hrefDoEmail}
-              className="flex min-h-11 w-full items-center gap-2 break-all text-sm font-semibold text-foreground underline underline-offset-2"
-            >
-              {email}
-            </a>
+            {email && (
+              <div className="rounded-[18px] border border-border bg-muted/30 p-4">
+                <p className="flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.12em] text-muted-foreground">
+                  E-mail de atendimento
+                </p>
+                <a
+                  href={hrefDoEmail}
+                  className="flex min-h-11 w-full items-center gap-2 break-all text-sm font-semibold text-foreground underline underline-offset-2"
+                >
+                  {email}
+                </a>
+              </div>
+            )}
+
+            {/* Sem mapa, história, horário ou contato, explica por que só há cabeçalho. */}
+            {semInformacoes && (
+              <p className="rounded-[18px] border border-border bg-muted/30 p-4 text-base leading-relaxed text-muted-foreground">
+                A loja ainda não preencheu estas informações. Volte em breve.
+              </p>
+            )}
           </div>
-        )}
-
-        {/* Sem mapa, história, horário ou contato, explica por que só há cabeçalho. */}
-        {!queryMaps && !descricaoHtml && !horario && !temWhatsapp && !email && (
-          <p className="rounded-[18px] border border-border bg-muted/30 p-4 text-base leading-relaxed text-muted-foreground">
-            A loja ainda não preencheu estas informações. Volte em breve.
-          </p>
         )}
       </div>
 
@@ -390,8 +416,9 @@ export function AboutStoreView() {
         createPortal(
           <BotaoWhatsapp
             onClick={falarComALoja}
+            data-sobre-contato=""
             aria-label="Falar com a loja no WhatsApp"
-            className="fixed left-1/2 z-[115] h-[52px] w-[calc(100%-2rem)] max-w-md -translate-x-1/2 shadow-lg lg:!bottom-6"
+            className="fixed left-1/2 z-[115] h-[52px] w-[calc(100%-2rem)] max-w-md -translate-x-1/2 shadow-lg lg:!bottom-6 lg:translate-x-0"
             style={{
               bottom:
                 "calc(var(--nav-height, 56px) + 16px + var(--safe-area-bottom, 0px))",

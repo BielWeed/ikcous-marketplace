@@ -7,6 +7,7 @@ import { Truck } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import "./portas-de-ajustes-desktop.css";
+import "./ajustes-venda-desktop.css";
 
 type Estilo = StoreConfig["freeShippingCardStyle"];
 interface AdminFreeShippingCardViewProps {
@@ -148,6 +149,9 @@ export function AdminFreeShippingCardView({
       className="pb-admin mx-auto max-w-lg space-y-4 px-4 pt-4 text-zinc-50 xl:max-w-4xl 2xl:max-w-6xl"
     >
       <header data-ajuste-topo="">
+        <span data-quatro-so-desktop="" data-quatro-sobretitulo="">
+          Aparência da loja
+        </span>
         <h1 className="text-[22px] font-bold leading-7">
           Card de frete grátis
         </h1>
@@ -202,10 +206,22 @@ export function AdminFreeShippingCardView({
                   Em uso
                 </span>
               )}
-              <span className="text-xs text-zinc-400">
-                {opcao === "completo"
-                  ? "O atual, com título e explicação"
-                  : "Uma faixa só, ocupa menos espaço"}
+              <span
+                data-quatro-card-detalhe=""
+                className="text-xs text-zinc-400"
+              >
+                {opcao === "completo" ? (
+                  <>
+                    <span data-quatro-detalhe-movel="">
+                      O atual, com título e explicação
+                    </span>
+                    <span data-quatro-so-desktop="">
+                      Título e explicação para orientar o cliente.
+                    </span>
+                  </>
+                ) : (
+                  "Uma faixa só, ocupa menos espaço"
+                )}
               </span>
             </span>
             <Previa compacto={opcao === "compacto"} />

@@ -1,0 +1,396 @@
+/* O bloco Conta e as páginas que ele abre, a partir do desktop da loja. */
+@media (width >= 1024px) {
+  :is(
+      [data-perfil-desktop="perfil"] [data-perfil-peca="menu"],
+      [data-perfil-desktop="conta"],
+      [data-sobre-pagina],
+      [data-politica-pagina]
+    ) {
+    --conta-papel: hsl(var(--card));
+    --conta-fundo: color-mix(
+      in srgb,
+      hsl(var(--background)),
+      hsl(var(--muted)) 38%
+    );
+    --conta-suave: hsl(var(--muted));
+    --conta-borda: hsl(var(--border));
+    --conta-texto: hsl(var(--foreground));
+    --conta-apoio: hsl(var(--muted-foreground));
+    --conta-raio: 16px;
+  }
+
+  :is([data-sobre-pagina], [data-politica-pagina]) {
+    background: var(--conta-fundo);
+  }
+
+  :is([data-sobre-pagina], [data-politica-pagina]) > [data-conta-pagina-miolo] {
+    display: grid;
+    inline-size: min(calc(100% - 3rem), 68rem);
+    max-inline-size: none;
+    align-items: start;
+    padding-inline: 0;
+    gap: 1.25rem;
+  }
+
+  :is([data-sobre-pagina], [data-politica-pagina])
+    > [data-conta-pagina-miolo]
+    > :not([hidden]) {
+    min-inline-size: 0;
+    margin-block: 0;
+  }
+
+  :is(
+      [data-conta-pagina-miolo] header,
+      [data-sobre-identidade],
+      [data-perfil-desktop="conta"] [data-perfil-peca="titulo"]
+    )
+    h1 {
+    font-size: clamp(1.875rem, 3vw, 2.25rem);
+    font-weight: 700;
+    line-height: 1.13;
+    letter-spacing: -0.035em;
+    overflow-wrap: anywhere;
+  }
+
+  [data-conta-sobretitulo] {
+    display: block;
+    margin-block-end: 0.375rem;
+    color: var(--conta-apoio);
+    font-size: 0.6875rem;
+    font-weight: 650;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+  }
+
+  [data-conta-titulo-painel] {
+    display: block;
+    color: var(--conta-texto);
+    font-size: 1.1875rem;
+    font-weight: 650;
+    line-height: 1.25;
+    letter-spacing: -0.02em;
+  }
+
+  /* Atalhos do Perfil: ícone de apoio, rótulo e descrição no mesmo botão. */
+  [data-perfil-desktop="perfil"] [data-perfil-peca="menu"] {
+    padding: 0.75rem;
+    border-radius: var(--conta-raio);
+  }
+
+  [data-perfil-desktop="perfil"] [data-perfil-peca="menu"] h2 {
+    padding-inline: 0.375rem;
+  }
+
+  [data-perfil-desktop="perfil"] [data-perfil-peca="menu"] button {
+    min-block-size: 3.5rem;
+    padding: 0.5rem 0.375rem;
+    gap: 0.375rem;
+  }
+
+  [data-perfil-desktop="perfil"]
+    [data-perfil-peca="menu"]
+    button
+    > span:nth-child(2)
+    > span {
+    line-height: 1.35;
+    letter-spacing: -0.01em;
+  }
+
+  [data-perfil-desktop="perfil"] [data-perfil-peca="menu"] button:first-child {
+    margin-block-end: 0.25rem;
+    background: var(--conta-fundo);
+  }
+
+  [data-perfil-desktop="perfil"] [data-perfil-peca="menu"] button:nth-child(2) {
+    border-block-start: 0;
+  }
+
+  [data-perfil-desktop="perfil"] [data-perfil-peca="menu"] button:hover {
+    background: var(--conta-suave);
+  }
+
+  [data-perfil-peca="menu"] button:focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: -2px;
+  }
+
+  [data-perfil-peca="menu"] button > svg {
+    inline-size: 0.875rem;
+    block-size: 0.875rem;
+  }
+
+  [data-perfil-peca="menu"] [data-conta-icone] {
+    display: grid;
+    inline-size: 1.625rem;
+    block-size: 1.625rem;
+    flex: none;
+    place-items: center;
+    border-radius: 7px;
+    background: var(--conta-suave);
+    color: var(--conta-texto);
+  }
+
+  /* Segurança e conta: uma coluna de navegação e o painel ativo com sua ação. */
+  [data-perfil-desktop="conta"] > [data-perfil-peca="grade"] {
+    inline-size: min(calc(100% - 3rem), 68rem);
+    grid-template-columns: clamp(12rem, 22%, 15rem) minmax(0, 1fr);
+    row-gap: 0;
+  }
+
+  [data-perfil-desktop="conta"] [data-perfil-peca="titulo"] {
+    padding-block-end: 1.25rem;
+  }
+
+  [data-perfil-desktop="conta"] [role="tablist"] {
+    inset-block-start: 1rem;
+    border-radius: var(--conta-raio);
+  }
+
+  [data-perfil-desktop="conta"] [role="tab"] {
+    gap: 0.625rem;
+    font-size: 0.9375rem;
+  }
+
+  [data-perfil-desktop="conta"] [role="tab"] [data-conta-icone] {
+    display: block;
+    inline-size: 1rem;
+    block-size: 1rem;
+    flex: none;
+  }
+
+  [data-perfil-desktop="conta"] [role="tab"]:focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 2px;
+  }
+
+  [data-perfil-desktop="conta"] [role="tabpanel"] {
+    grid-row: 2;
+    padding: 1.25rem;
+    border-block-end: 0;
+    border-radius: var(--conta-raio) var(--conta-raio) 0 0;
+    background: var(--conta-papel);
+  }
+
+  [data-perfil-desktop="conta"] [role="tabpanel"] input {
+    min-inline-size: 0;
+    block-size: 2.75rem;
+    border-radius: 9px;
+  }
+
+  [data-perfil-desktop="conta"] [data-perfil-peca="conta-identidade"] {
+    padding: 0.75rem;
+    border-radius: 11px;
+    background: var(--conta-fundo);
+  }
+
+  [data-perfil-desktop="conta"] [data-perfil-peca="conta-identidade"] p {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  [data-perfil-desktop="conta"] :is(#form-perfil, #form-senha) {
+    display: grid;
+    max-inline-size: 32rem;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: 0.875rem;
+  }
+
+  [data-perfil-desktop="conta"] :is(#form-perfil, #form-senha) > * {
+    min-inline-size: 0;
+    grid-column: 1 / -1;
+    margin-block: 0;
+  }
+
+  [data-perfil-desktop="conta"] #form-perfil > :has(> :is(#phone, #cpf)),
+  [data-perfil-desktop="conta"] #form-senha > :has(> input[type="password"]) {
+    grid-column: auto;
+  }
+
+  [data-conta-aviso-seguranca] {
+    background: color-mix(in srgb, var(--conta-papel), hsl(40deg 72% 54%) 7%);
+  }
+
+  [data-conta-privacidade] {
+    min-block-size: 2.75rem;
+    block-size: auto;
+    padding-block: 0.625rem;
+    border-radius: 9px;
+    gap: 0.625rem;
+  }
+
+  [data-perfil-desktop="conta"] [data-perfil-peca="selo-de-seguranca"] {
+    grid-row: 3;
+    align-self: center;
+  }
+
+  [data-perfil-desktop="conta"]
+    [data-perfil-peca="grade"]
+    > .bottom-docked-navigation {
+    grid-row: 3;
+    padding: 0.75rem 1.25rem;
+    border-radius: 0 0 var(--conta-raio) var(--conta-raio);
+  }
+
+  /* Sobre a loja: mapa de um lado; só as informações preenchidas do outro. */
+  [data-sobre-pagina]
+    [data-conta-pagina-miolo]:has(
+      > [data-sobre-local] + [data-sobre-detalhes]
+    ) {
+    grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  }
+
+  [data-sobre-identidade] {
+    grid-column: 1 / -1;
+    padding: clamp(1.25rem, 2.8vw, 1.875rem);
+    border: 1px solid var(--conta-borda);
+    border-radius: var(--conta-raio);
+    gap: 1.25rem;
+    background: var(--conta-papel);
+  }
+
+  [data-sobre-mapa] {
+    block-size: 18.5rem;
+  }
+
+  [data-sobre-mapa-acao] {
+    color: var(--conta-texto);
+    font-family: inherit;
+    font-size: 0.875rem;
+    font-weight: 650;
+    letter-spacing: normal;
+    text-transform: none;
+  }
+
+  [data-sobre-local] > a {
+    border-radius: var(--conta-raio);
+  }
+
+  [data-sobre-local]:not(:has(> a)) {
+    background: var(--conta-papel);
+  }
+
+  [data-sobre-pagina] [data-sobre-detalhes] {
+    display: grid;
+    gap: 0.875rem;
+  }
+
+  [data-sobre-pagina] [data-sobre-detalhes] > :not([hidden]) {
+    margin-block: 0;
+    padding: 1rem 1.125rem;
+    border: 1px solid var(--conta-borda);
+    border-radius: var(--conta-raio);
+    background: var(--conta-papel);
+  }
+
+  [data-sobre-detalhes] > section > h2 {
+    color: var(--conta-texto);
+    font-family: inherit;
+    font-size: 1.1875rem;
+    font-weight: 650;
+    letter-spacing: -0.02em;
+    text-transform: none;
+  }
+
+  [data-sobre-detalhes] > section > div > p:first-child {
+    margin-block-start: 0;
+  }
+
+  [data-sobre-detalhes] > section > div > p:last-child {
+    margin-block-end: 0;
+  }
+
+  /* O botão existente é portalado e continua fixo, sem ocupar toda a largura. */
+  [data-sobre-contato] {
+    /* Recuo da página: 2rem da casca + 1.5rem do miolo na largura mínima. */
+    inset-inline: auto max(3.5rem, calc((100vw - 68rem) / 2));
+    inline-size: auto;
+    min-inline-size: 11rem;
+    block-size: 2.75rem;
+    border-radius: 10px;
+  }
+
+  /* Documentos: leitura com comprimento de linha limitado; fora das folhas. */
+  [data-politica-pagina] [data-conta-pagina-miolo] {
+    grid-template-columns: minmax(0, 1fr) clamp(14rem, 23vw, 17rem);
+  }
+
+  [data-politica-pagina] header {
+    grid-column: 1 / -1;
+    padding-block-end: 0.875rem;
+    border-block-end: 1px solid var(--conta-borda);
+  }
+
+  [data-politica-pagina] :is([data-conta-documento], nav) {
+    padding: 1.125rem 1.25rem;
+    border: 1px solid var(--conta-borda);
+    border-radius: var(--conta-raio);
+    background: var(--conta-papel);
+  }
+
+  [data-conta-documento] [data-politica-versao] {
+    display: inline-block;
+    margin: 0;
+    padding: 0.25rem 0.625rem;
+    border-radius: 999px;
+    background: var(--conta-suave);
+  }
+
+  [data-conta-documento] > div > p:not([data-politica-versao]),
+  [data-conta-documento] section > p {
+    max-inline-size: 68ch;
+    font-size: 0.9375rem;
+    line-height: 1.65;
+  }
+
+  [data-conta-documento] > div > p:not([data-politica-versao], [role]) {
+    color: var(--conta-texto);
+  }
+
+  [data-conta-documento] > div > [data-politica-versao] + p:not([role]) {
+    margin-block-start: 0.875rem;
+  }
+
+  [data-conta-documento] > div > section:not(:last-child) {
+    padding-block-start: 1rem;
+    border-block-start: 1px solid var(--conta-borda);
+  }
+
+  [data-conta-documento] section > h2 {
+    margin-block-end: 0.5rem;
+    font-size: 1.0625rem;
+    font-weight: 650;
+  }
+
+  [data-politica-pagina] nav {
+    display: grid;
+    position: sticky;
+    inset-block-start: 1rem;
+    gap: 0.625rem;
+  }
+
+  [data-politica-pagina] nav > * {
+    margin-block: 0;
+  }
+
+  [data-politica-pagina] nav h2 {
+    margin-block-end: 0.25rem;
+    font-size: 1rem;
+  }
+
+  [data-politica-pagina] nav button {
+    padding: 0.625rem 0.75rem;
+    border-radius: 9px;
+    gap: 0.5rem;
+    background: var(--conta-fundo);
+  }
+
+  [data-politica-pagina] nav button:hover {
+    background: var(--conta-suave);
+  }
+
+  [data-politica-pagina] nav button:focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 2px;
+  }
+}

@@ -1,4 +1,15 @@
 {
+  "1.5.267": {
+    "titulo": "Conta, pedidos e painel mais fáceis de usar no computador",
+    "novidades": [],
+    "correcoes": [
+      "Ao continuar editando um banner depois da pergunta de descarte, o teclado volta ao controle que você estava usando."
+    ],
+    "melhorias": [
+      "Entrar, consultar pedidos e editar dados da conta ficou mais simples no computador. Sobre a loja, Termos de uso, Privacidade e Trocas ganharam um espaço de leitura mais confortável.",
+      "No painel, a ordem das vitrines fica visível ao lado da lista e a prévia do banner acompanha a edição. Os ajustes de cor, frete e venda de balcão ganharam mais espaço."
+    ]
+  },
   "1.5.266": {
     "titulo": "Pedidos antigos sempre à mão, telas mais claras no computador e menos travamentos",
     "novidades": [

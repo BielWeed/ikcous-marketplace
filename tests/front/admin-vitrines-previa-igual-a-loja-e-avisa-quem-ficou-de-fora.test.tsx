@@ -158,6 +158,35 @@ describe("Vitrines do painel: prévia igual à loja + 'ficaram de fora'", () => 
     expect(linhaDeFora("offers")).toBeNull();
   });
 
+  it("lista na ordem da loja só as vitrines ligadas com produtos em exibição", async () => {
+    PRODUTOS = [produto("a", "Alfa", 100)];
+    configDaLoja = {
+      homeSections: [
+        { id: "offers", title: "Sem ofertas", active: true },
+        {
+          id: "oculta",
+          title: "Tem produto, mas está oculta",
+          active: false,
+          productIds: ["a"],
+        },
+        {
+          id: "custom_1",
+          title: "Escolha da loja",
+          active: true,
+          productIds: ["a"],
+        },
+        { id: "new_arrivals", title: "Novidades", active: true },
+      ],
+    };
+    await montar();
+
+    const nomes = Array.from(
+      hospedeiro.querySelectorAll("[data-ajuste-vitrines-ordem] li"),
+      (linha) => linha.textContent,
+    );
+    expect(nomes).toEqual(["Escolha da loja", "Novidades"]);
+  });
+
   it("sem exclusões, sem linha", async () => {
     PRODUTOS = [produto("a", "Alfa", 100), produto("b", "Beta", 200)];
     configDaLoja = { homeSections: automaticas() };
