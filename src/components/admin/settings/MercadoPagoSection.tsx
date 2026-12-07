@@ -33,6 +33,7 @@ import {
   ERRO_FORMATO_CHAVE_PUBLICA_MP,
   FORMATO_CHAVE_PUBLICA_MP,
 } from "../../../../supabase/functions/_shared/formato-chave-publica-mp";
+import { GuiaMercadoPagoEtapas } from "./GuiaMercadoPagoEtapas";
 import {
   AVISO_BASE_CHAVES_DE_TESTE,
   AVISO_CHAVES_DE_TESTE,
@@ -44,7 +45,6 @@ import {
   montarPromptParaAgenteMp,
   urlDeNotificacoesDoWebhook,
 } from "./mercado-pago-conteudo";
-import { GuiaMercadoPagoEtapas } from "./GuiaMercadoPagoEtapas";
 import { MODO_PREVIA_GUIAS } from "./previa-guias";
 import { CARTAO_AJUSTES, CARTAO_DESTAQUE_AJUSTES } from "./visual-ajustes";
 

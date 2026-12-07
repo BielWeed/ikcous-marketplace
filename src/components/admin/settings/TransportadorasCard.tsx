@@ -1,7 +1,6 @@
 import { CHAVE_DO_PAINEL } from "@/components/admin/chaveDoPainel";
 import { FolhaDoPainel } from "@/components/admin/primitivos/FolhaDoPainel";
 import { GuiaDaChaveDoProvedor } from "@/components/admin/settings/GuiaDaChaveDoProvedor";
-import { MODO_PREVIA_GUIAS } from "./previa-guias";
 import {
   registrarServicosQueNaoCotaram,
   textoDoServicoQueNaoCotou,
@@ -41,6 +40,7 @@ import {
   useState,
 } from "react";
 import { toast } from "sonner";
+import { MODO_PREVIA_GUIAS } from "./previa-guias";
 
 /**
  * RELEASE 1.5.7 v2 — FRETE COM VÁRIOS PROVEDORES (ME + SuperFrete + Frenet).
