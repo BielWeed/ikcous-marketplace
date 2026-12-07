@@ -1177,11 +1177,12 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
               troca.travado
                 ? undefined
                 : (campo) => {
-                    const id = {
-                      publica: "mp-public-key",
-                      token: "mp-access-token",
-                      avisos: "mp-webhook-secret",
-                    }[campo];
+                    const id =
+                      campo === "publica"
+                        ? "mp-public-key"
+                        : campo === "token"
+                          ? "mp-access-token"
+                          : "mp-webhook-secret";
                     setChavesAberto(true);
                     requestAnimationFrame(() =>
                       document.getElementById(id)?.focus(),
