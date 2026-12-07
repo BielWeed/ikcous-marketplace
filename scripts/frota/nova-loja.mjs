@@ -833,8 +833,18 @@ function passosDoDono(url) {
 
 async function passoAutorizar(pedido, d) {
   const chave = pedido.slug; // o despachante pôs a chave da org aqui
-  const { acesso } = contexto(pedido, d);
+  const acesso = criarAcessoOAuth({
+    cofre: d.cofre,
+    fetch: d.fetch,
+    agora: d.agora,
+  });
   if (pedido.receber === true) {
+    const org = d.orgCentral().slug;
+    if (!org)
+      return resultado(
+        NAO,
+        "Preencha o slug da organização central antes de receber a autorização.",
+      );
     const e = await d.estado.ler(chave);
     if (e?.passos?.abrir?.veredito !== SIM) {
       return resultado(
@@ -848,7 +858,12 @@ async function passoAutorizar(pedido, d) {
     );
     let r;
     try {
-      r = await acesso.receber({ slug: chave, colado });
+      r = await acesso.receber({
+        slug: chave,
+        colado,
+        conferirAcesso: (token) =>
+          conferirOrganizacaoDaAutorizacao(token, org, d.fetch),
+      });
     } catch (erro) {
       await registrar(d, chave, "receber", {
         veredito: resultadoDoErro(erro).veredito,
@@ -894,6 +909,25 @@ async function passoAutorizar(pedido, d) {
     SIM,
     `autorização pendente da org guardada no cofre sob ${chave}; o link está acima.`,
   );
+}
+
+async function conferirOrganizacaoDaAutorizacao(token, org, fetch) {
+  const refazer =
+    "Abra uma nova autorização com autorizar --aplicar, selecione só a organização central e use um código novo. O arquivo do cofre fica como estava no início desta etapa.";
+  let orgs;
+  try {
+    // receber ainda segura a trava do cofre. Use o access token da troca, sem renovar.
+    orgs = await criarClienteGestao({ token, fetch }).pedir("organizacoes");
+  } catch {
+    throw new ErroDoComando(
+      `Não consegui conferir a organização desta autorização. Confira a permissão de leitura de organizações do OAuth App. ${refazer}`,
+      { codigo: ESTADO_DESCONHECIDO },
+    );
+  }
+  if (!Array.isArray(orgs) || orgs.length !== 1 || orgs[0]?.slug !== org)
+    throw new ErroDoComando(
+      `A autorização precisa cobrir exatamente a organização central. ${refazer}`,
+    );
 }
 
 // ─── receber ────────────────────────────────────────────────────────────────
@@ -1768,7 +1802,7 @@ async function criarProjeto(pedido, d, marca) {
   if (!(visiveis.length === 1 && visiveis[0] === org)) {
     return resultado(
       NAO,
-      `PARAR: a autorização tem de cobrir exatamente a organização ${org}, e cobre ${visiveis.length === 0 ? "nenhuma" : visiveis.map((v) => textoSeguro(v, 64)).join(", ")}. Autorize de novo escolhendo só a organização certa (autorizar). Nenhum projeto foi criado.`,
+      `PARAR: a autorização tem de cobrir exatamente a organização ${org}. Autorize de novo escolhendo só a organização certa (autorizar). Nenhum projeto foi criado.`,
     );
   }
 
@@ -4689,6 +4723,11 @@ async function ensaio(pedido, d) {
   const passos = e?.passos ?? {};
   if (passo === "autorizar") {
     if (pedido.receber === true) {
+      if (!d.orgCentral().slug)
+        return resultado(
+          NAO,
+          `${ENSAIO} preencha o slug da organização central antes de receber a autorização.`,
+        );
       if (passos.abrir?.veredito !== SIM)
         return resultado(
           NAO,
@@ -4696,7 +4735,7 @@ async function ensaio(pedido, d) {
         );
       return resultado(
         INCERTO,
-        `${ENSAIO} leria o código pela entrada, trocaria pelo acesso da org e gravaria o refresh no cofre DPAPI sob ${slug} antes de qualquer uso.`,
+        `${ENSAIO} leria o código pela entrada e conferiria a organização com o acesso recebido. Só depois gravaria o refresh no cofre DPAPI sob ${slug}.`,
       );
     }
     if (!pedido.clientId || !pedido.redirect)
