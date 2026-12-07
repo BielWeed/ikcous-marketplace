@@ -496,6 +496,7 @@ function apiFalsa({
     chamadas: [],
     linha,
     banco,
+    orgs,
     projetos: [...projetos],
     statusSeq: [...statusSeq],
     refreshValido: REFRESH_1,
@@ -531,7 +532,7 @@ function apiFalsa({
       if (campos.get("grant_type") === "authorization_code") {
         if (campos.get("code") !== CODIGO)
           return resposta(400, { error: "invalid_grant" });
-        s.refreshValido = REFRESH_1;
+        s.refreshValido = s.refreshDaAutorizacao ?? REFRESH_1;
       } else if (campos.get("refresh_token") === s.refreshValido) {
         s.nRefresh += 1;
         s.refreshValido = `refresh-FALSO-n${s.nRefresh}-0123456789`;
@@ -552,7 +553,7 @@ function apiFalsa({
     const falha = s.falharSe?.(metodo, u.pathname);
     if (falha) return resposta(falha, { message: "falha injetada" });
     if (metodo === "GET" && u.pathname === "/v1/organizations")
-      return resposta(200, orgs);
+      return resposta(200, s.orgs);
     if (metodo === "GET" && u.pathname === "/v1/projects")
       return resposta(200, s.projetos);
     if (metodo === "POST" && u.pathname === "/v1/projects") {
@@ -917,6 +918,7 @@ async function ambiente(o = {}) {
     dormir: relogio.dormir,
     arquivos: () => MIGRATIONS,
     lojasBrutas: () => structuredClone(LOJAS_BRUTAS),
+    orgCentral: () => ({ slug: ORG, nome: "IKCOUS Lojas" }),
     git: o.git ?? gitFalso(),
     baixarFuncao: api.baixar,
     vercel: async (args) => {
@@ -1052,27 +1054,27 @@ Deno.test("sem --aplicar com a loja já conectada e projeto criado: ainda 0 escr
 // ─── org ────────────────────────────────────────────────────────────────────
 
 Deno.test("criar-projeto: autorização de OUTRA org para antes de qualquer POST de projeto", async () => {
-  const amb = await ambiente({
-    apiOpcoes: { orgs: [{ id: OUTRA_ORG, slug: OUTRA_ORG, name: "x" }] },
-  });
+  const amb = await ambiente();
   await conectar(amb);
+  amb.api.orgs = [{ id: OUTRA_ORG, slug: OUTRA_ORG, name: "x" }];
   const r = await executarPasso(pedido("criar-projeto"), amb.deps);
   assertEquals(r.veredito, "NÃO");
   assertStringIncludes(r.mensagem, "organização");
+  assert(
+    !r.mensagem.includes(OUTRA_ORG),
+    "não expõe o slug da outra organização",
+  );
   assertEquals(amb.api.posts("/v1/projects").length, 0);
   assertEquals(amb.deps.cofreDoBanco.gravacoes, 0);
 });
 
 Deno.test("criar-projeto: autorização com DUAS orgs (mesmo contendo a certa) para", async () => {
-  const amb = await ambiente({
-    apiOpcoes: {
-      orgs: [
-        { id: ORG, slug: ORG, name: "a" },
-        { id: OUTRA_ORG, slug: OUTRA_ORG, name: "b" },
-      ],
-    },
-  });
+  const amb = await ambiente();
   await conectar(amb);
+  amb.api.orgs = [
+    { id: ORG, slug: ORG, name: "a" },
+    { id: OUTRA_ORG, slug: OUTRA_ORG, name: "b" },
+  ];
   const r = await executarPasso(pedido("criar-projeto"), amb.deps);
   assertEquals(r.veredito, "NÃO");
   assertEquals(amb.api.posts("/v1/projects").length, 0);
@@ -1080,8 +1082,9 @@ Deno.test("criar-projeto: autorização com DUAS orgs (mesmo contendo a certa) p
 
 Deno.test("criar-projeto: sem --org usa o slug GRAVADO em org-central.json (o arquivo real); autorização de outra org = NÃO, nenhum projeto nem senha", async () => {
   const SLUG_GRAVADO = "vtwznprwuptaquiysenb";
-  const amb = await ambiente(); // sem injetar orgCentral: lê o arquivo de verdade
+  const amb = await ambiente();
   await conectar(amb); // a autorização falsa cobre ORG, que não é a org paga
+  Reflect.deleteProperty(amb.deps, "orgCentral"); // criar-projeto lê o arquivo real nesta prova
   // ensaio: diz a org paga e não toca a rede
   const n = amb.api.chamadas.length;
   const e = await executarPasso(
@@ -1280,8 +1283,8 @@ Deno.test("retomar depois de HTTP 5xx no POST (sem projeto criado) reusa a MESMA
 
 Deno.test("A7: sem --org, com a org central sem slug (o desfazer do runbook: slug de volta a null) = NÃO antes de qualquer fetch", async () => {
   const amb = await ambiente();
-  amb.deps.orgCentral = () => ({ slug: null, nome: "IKCOUS Lojas" });
   await conectar(amb);
+  amb.deps.orgCentral = () => ({ slug: null, nome: "IKCOUS Lojas" });
   const n = amb.api.chamadas.length;
   for (const aplicar of [true, false]) {
     const r = await executarPasso(
@@ -1307,8 +1310,8 @@ Deno.test("A7: sem --org usa o slug de org-central.json — cria nela e confere 
   assertEquals(amb.api.corposDoPostProjeto[0].organization_slug, ORG);
   // a org central apontando OUTRA org que a autorizada: para antes do POST
   const outra = await ambiente();
-  outra.deps.orgCentral = () => ({ slug: OUTRA_ORG, nome: "IKCOUS Lojas" });
   await conectar(outra);
+  outra.deps.orgCentral = () => ({ slug: OUTRA_ORG, nome: "IKCOUS Lojas" });
   const r2 = await executarPasso(
     pedido("criar-projeto", { org: undefined }),
     outra.deps,
@@ -1991,7 +1994,7 @@ Deno.test("autorizar sem --aplicar: nenhum fetch, nada no cofre nem no estado; c
   assertEquals([...Deno.readDirSync(amb.pasta)].length, 0);
 });
 
-Deno.test("autorizar --receber troca o código e guarda o refresh sob a chave da org (nenhuma loja ganha cofre)", async () => {
+Deno.test("autorizar --receber usa o access token novo para conferir o escopo antes de guardar o refresh", async () => {
   const amb = await ambiente();
   await conectar(amb);
   const reg = JSON.parse(await amb.deps.cofre.ler(CHAVE_DA_ORG));
@@ -1999,6 +2002,99 @@ Deno.test("autorizar --receber troca o código e guarda o refresh sob a chave da
   assertEquals(reg.pendente, undefined);
   assertEquals(await amb.deps.cofre.ler(SLUG), null);
   assertEquals(amb.api.posts("/v1/oauth/token").length, 1);
+  assertEquals(
+    amb.api.chamadas.map(({ metodo, caminho }) => [metodo, caminho]),
+    [
+      ["POST", "/v1/oauth/token"],
+      ["GET", "/v1/organizations"],
+    ],
+  );
+  assertEquals(amb.api.chamadas[1].auth, `Bearer ${ACCESS}`);
+  const prova = amb.linha.indexOf("fetch GET /v1/organizations");
+  const gravacao = amb.linha.findIndex(
+    (evento) => evento.startsWith("cofre.gravar") && evento.includes(REFRESH_1),
+  );
+  assert(prova >= 0 && gravacao > prova);
+});
+
+const escoposInvalidos = [
+  ["vazio", []],
+  ["sem slug", [{ id: ORG }]],
+  ["organização desconhecida", [{ slug: OUTRA_ORG }]],
+  ["duas organizações", [{ slug: ORG }, { slug: OUTRA_ORG }]],
+  ["resposta fora do formato", { slug: ORG }],
+];
+
+for (const [caso, orgs] of escoposInvalidos) {
+  Deno.test(`autorizar --receber recusa escopo ${caso} e preserva o cofre anterior`, async () => {
+    const amb = await ambiente();
+    await conectar(amb);
+    amb.entradas.push(CLIENT_SECRET, CODIGO);
+    assertEquals(
+      (await executarPasso(pedido("autorizar"), amb.deps)).veredito,
+      "SIM",
+    );
+    const antes = await amb.deps.cofre.ler(CHAVE_DA_ORG);
+    amb.api.orgs = orgs;
+    amb.api.refreshDaAutorizacao = "refresh-novo-FALSO";
+    amb.api.chamadas.length = 0;
+    const r = await executarPasso(
+      pedido("autorizar", { receber: true }),
+      amb.deps,
+    );
+    assertEquals(r.veredito, "NÃO");
+    assertStringIncludes(r.mensagem, "código novo");
+    assertEquals(await amb.deps.cofre.ler(CHAVE_DA_ORG), antes);
+    assertEquals(amb.deps.cofre.apagamentos, 0);
+    assertEquals(
+      amb.api.chamadas.map(({ metodo, caminho }) => [metodo, caminho]),
+      [
+        ["POST", "/v1/oauth/token"],
+        ["GET", "/v1/organizations"],
+      ],
+    );
+    for (const dado of [OUTRA_ORG, ACCESS, amb.api.refreshDaAutorizacao])
+      assert(!r.mensagem.includes(dado));
+  });
+}
+
+Deno.test("autorizar --receber não troca código se a organização central não tem slug", async () => {
+  const amb = await ambiente();
+  amb.entradas.push(CLIENT_SECRET, CODIGO);
+  assertEquals(
+    (await executarPasso(pedido("autorizar"), amb.deps)).veredito,
+    "SIM",
+  );
+  amb.deps.orgCentral = () => ({ slug: null, nome: "IKCOUS Lojas" });
+  const antes = await amb.deps.cofre.ler(CHAVE_DA_ORG);
+  const r = await executarPasso(
+    pedido("autorizar", { receber: true }),
+    amb.deps,
+  );
+  assertEquals(r.veredito, "NÃO");
+  assertEquals(amb.api.chamadas, []);
+  assertEquals(amb.entradas.length, 1);
+  assertEquals(await amb.deps.cofre.ler(CHAVE_DA_ORG), antes);
+});
+
+Deno.test("autorizar --receber para quando a consulta de organizações falha", async () => {
+  const amb = await ambiente();
+  amb.entradas.push(CLIENT_SECRET, CODIGO);
+  assertEquals(
+    (await executarPasso(pedido("autorizar"), amb.deps)).veredito,
+    "SIM",
+  );
+  const antes = await amb.deps.cofre.ler(CHAVE_DA_ORG);
+  amb.api.falharSe = (metodo, caminho) =>
+    metodo === "GET" && caminho === "/v1/organizations" ? 503 : undefined;
+  const r = await executarPasso(
+    pedido("autorizar", { receber: true }),
+    amb.deps,
+  );
+  assertEquals(r.veredito, "INCERTO");
+  assertStringIncludes(r.mensagem, "permissão de leitura de organizações");
+  assertStringIncludes(r.mensagem, "código novo");
+  assertEquals(await amb.deps.cofre.ler(CHAVE_DA_ORG), antes);
 });
 
 Deno.test("autorizar --receber sem autorizar antes é NÃO e não lê token nenhum; autorizar com --loja é NÃO", async () => {

@@ -239,6 +239,8 @@ function supabaseFalso(o = {}) {
       }
       if (h.authorization !== `Bearer ${ACCESS}`)
         return resposta(401, { message: "no" });
+      if (metodo === "GET" && u.pathname === "/v1/organizations")
+        return resposta(200, [{ slug: ORG }]);
       if (metodo === "GET" && u.pathname === `/v1/projects/${REF}/api-keys`) {
         if (o.chavesStatus) return resposta(o.chavesStatus, { message: "x" });
         const revelar = u.searchParams.get("reveal") === "true";
