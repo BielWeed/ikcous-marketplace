@@ -158,7 +158,7 @@ Deno.test("salvar Gmail reconecta uma vez dentro do mesmo prazo e só grava apó
       assert(!banco.estado.valores.has(CHAVE_SETTINGS_EMAIL));
       prazos.push(deps.prazoFinalMs);
       return prazos.length === 1
-        ? Promise.reject(new ErroDeEnvio({ code: "ECONNRESET" }))
+        ? Promise.reject(new ErroDeEnvio({ code: "EAI_AGAIN" }))
         : Promise.resolve();
     },
   });
@@ -201,10 +201,13 @@ Deno.test("salvar Gmail limita a duas conexões e registra somente causas fixas"
   }
 });
 
-Deno.test("salvar Gmail mantém uma tentativa se o Google recusa a senha ou falta tempo", async () => {
+Deno.test("salvar Gmail mantém uma tentativa se o login pode ter chegado ao Google ou falta tempo", async () => {
   for (const { code, tempoDoEnvioMs, motivo } of [
     { code: "EAUTH", tempoDoEnvioMs: 25_000, motivo: "senha_errada" },
-    { code: "ECONNECTION", tempoDoEnvioMs: 500, motivo: "sem_conexao" },
+    { code: "ECONNRESET", tempoDoEnvioMs: 25_000, motivo: "sem_conexao" },
+    { code: "ETIMEDOUT", tempoDoEnvioMs: 25_000, motivo: "sem_conexao" },
+    { code: "ECONNECTION", tempoDoEnvioMs: 25_000, motivo: "sem_conexao" },
+    { code: "ECONNREFUSED", tempoDoEnvioMs: 500, motivo: "sem_conexao" },
   ]) {
     let tentativas = 0;
     const r = await handler(req(SALVAR_BOM), {

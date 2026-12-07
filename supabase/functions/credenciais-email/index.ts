@@ -91,11 +91,20 @@ const corsHeaders = {
 const TEMPO_DO_GOOGLE_MS = 25_000;
 /** A reconexão só vale se ainda houver tempo para completar o login. */
 const TEMPO_MINIMO_PARA_RECONECTAR_MS = 2_000;
-const CODIGOS_DE_CONEXAO_SMTP = new Set([
+// DNS e abertura TCP falharam. Um reset ou timeout, por si só, pode ocorrer
+// depois do AUTH. Repeti-lo gastaria outro login sem respeitar a cota.
+const CODIGOS_ANTES_DO_LOGIN = new Set([
+  "EAI_AGAIN",
+  "ECONNREFUSED",
+  "EDNS",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "ENOTFOUND",
+]);
+const OUTROS_CODIGOS_DE_CONEXAO_SMTP = new Set([
   "ECONNECTION",
   "ETIMEDOUT",
   "ESOCKET",
-  "EDNS",
   "ECONNRESET",
 ]);
 /** Teto streaming de leitura do corpo HTTP (32 KiB). */
@@ -473,13 +482,16 @@ export async function handler(
           break;
         } catch (erro) {
           const expirou = erro instanceof Error && erro.message === "tempo_esgotado";
-          const motivo: MotivoDaFalha = expirou ? "sem_conexao" : classificarFalhaDeEnvio(erro);
+          const codigo = erro instanceof ErroDeEnvio ? erro.codigo : null;
+          const antesDoLogin = codigo !== null && CODIGOS_ANTES_DO_LOGIN.has(codigo);
+          const motivo: MotivoDaFalha = expirou || antesDoLogin
+            ? "sem_conexao"
+            : classificarFalhaDeEnvio(erro);
           if (motivo === "sem_conexao") {
             // Só códigos fixos. O erro original do SMTP pode carregar a configuração.
-            const codigo = erro instanceof ErroDeEnvio ? erro.codigo : null;
             console.warn("[credenciais-email] falha ao conectar ao Google", {
               tentativa,
-              codigo: codigo && CODIGOS_DE_CONEXAO_SMTP.has(codigo)
+              codigo: codigo && (antesDoLogin || OUTROS_CODIGOS_DE_CONEXAO_SMTP.has(codigo))
                 ? codigo
                 : expirou
                 ? "prazo_esgotado"
@@ -487,7 +499,7 @@ export async function handler(
               duracaoMs: Math.round(performance.now() - inicio),
             });
             if (
-              tentativa === 1 && !expirou &&
+              tentativa === 1 && antesDoLogin &&
               prazoFinalMs - performance.now() >= TEMPO_MINIMO_PARA_RECONECTAR_MS
             ) {
               continue;
