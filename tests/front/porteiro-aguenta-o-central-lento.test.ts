@@ -477,6 +477,24 @@ describe("porteiro — ficha na reserva sai na hora e a caderneta é perguntada 
     expect(resolucoesEmVoo.size).toBe(0);
   });
 
+  it("a primeira visita após vencer o cache de manutenção espera a ficha atualizada", async () => {
+    const { adiada, cache, waitUntil, d } = montar();
+    const host = "loja-alfa.exemplo";
+    const anterior = cache.get(host)!;
+    cache.set(host, {
+      ...anterior,
+      ficha: { ...anterior.ficha, configuracao: { ...anterior.ficha.configuracao, manutencao: true } },
+    });
+    const emCurso = visitar(d);
+    const pendente = await ouPreso(emCurso);
+    adiada.soltar(HIT);
+    const r = await emCurso;
+    expect(pendente).toBe(PRESO);
+    expect(waitUntil).not.toHaveBeenCalled();
+    if (r.tipo !== "ok") throw new Error("esperava a ficha atualizada");
+    expect(r.ficha.configuracao.manutencao).toBe(false);
+  });
+
   it("sem waitUntil disponível, o comportamento é o de hoje: a visita espera a caderneta", async () => {
     const { adiada, d } = montar();
     const semWaitUntil: DependenciasPorteiro = { ...d, waitUntil: undefined };
