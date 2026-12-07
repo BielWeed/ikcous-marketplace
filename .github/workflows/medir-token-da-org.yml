@@ -21,13 +21,16 @@
 # visível prova que o token enxerga projeto que chegou depois dele).
 # Sem o `slug` gravado em org-central.json (B2), o run sai vermelho sem rede.
 #
-# CREDENCIAL: o segredo da org, e só ele. Sem menu de loja: a prova é da org
-# inteira, não de uma loja. O segredo só existe no ÚLTIMO passo (o do script);
+# CREDENCIAL: SUPABASE_ACCESS_TOKEN_COFRE_DAS_LOJAS no ambiente cofre-das-lojas,
+# usado também pela frota. O último passo recebe o valor na variável
+# SUPABASE_ACCESS_TOKEN_LOJAS, que o script espera. A prova é da org inteira;
+# o segredo só existe no ÚLTIMO passo (o do script);
 # o do `expected_sha` e o checkout não o veem, e nenhum passo imprime o
 # ambiente.
 #
 # GATILHO: `schedule` semanal em horário calmo (segunda-feira 07:00 UTC, sempre
-# no ramo padrão do GitHub) e `workflow_dispatch` manual. Nenhum
+# no ramo padrão do GitHub) e `workflow_dispatch` manual. Em ambos os casos,
+# o job só roda no ramo canônico claude/app-major-upgrade-wmc8x2. Nenhum
 # `pull_request_target`, nenhum código de PR roda aqui com o segredo. Fora do
 # `schedule` (`if: github.event_name != 'schedule'`, falha fechada),
 # `expected_sha` é OBRIGATÓRIO (40 hex, igual ao SHA do run) e é conferido no
@@ -35,7 +38,7 @@
 #
 # USO (gh):
 #   gh workflow run medir-token-da-org.yml --repo BielWeed/ikcous-marketplace \
-#     --ref <ramo> -f expected_sha=<SHA completo do topo do ramo>
+#     --ref claude/app-major-upgrade-wmc8x2 -f expected_sha=<SHA completo do topo do ramo>
 #
 # Testado por tests/ci_medir_token_da_org_test.ts.
 
@@ -63,6 +66,8 @@ concurrency:
 jobs:
   medir:
     name: Prova o escopo do segredo da org central
+    if: github.ref == 'refs/heads/claude/app-major-upgrade-wmc8x2'
+    environment: cofre-das-lojas
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -92,5 +97,5 @@ jobs:
       # de org-central.json) e PARA sem ele.
       - name: Prova que o segredo enxerga só a org central (só leitura)
         env:
-          SUPABASE_ACCESS_TOKEN_LOJAS: ${{ secrets.SUPABASE_ACCESS_TOKEN_LOJAS }}
+          SUPABASE_ACCESS_TOKEN_LOJAS: ${{ secrets.SUPABASE_ACCESS_TOKEN_COFRE_DAS_LOJAS }}
         run: node scripts/frota/medir-token-da-org.cjs

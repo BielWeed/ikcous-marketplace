@@ -9,17 +9,17 @@
 # dele é SPEC-T6-FROTA-NO-JOB-01-12.md; ESTE ARQUIVO SÓ O ENCAIXA NO ACTIONS.
 # (frota-no-job.mjs veio da T6v e já está nesta branch; o passo da frota o roda.)
 #
-# O RISCO É SEGREDO: este é o único job do repositório que enxerga o token de gestão
-# de TODOS os bancos da org (SUPABASE_ACCESS_TOKEN_LOJAS, o `segredoDoGitHub` de
-# scripts/frota/org-central.json). Por isso:
+# O RISCO É SEGREDO: o job enxerga o token de gestão de TODOS os bancos da org.
+# O cofre fornece SUPABASE_ACCESS_TOKEN_COFRE_DAS_LOJAS, e o job passa o valor como
+# SUPABASE_ACCESS_TOKEN_LOJAS, a variável esperada pelos scripts. Por isso:
 #  - GATILHO: só `workflow_dispatch`. Nada de pull_request, push, schedule,
 #    workflow_run nem workflow_call: nenhum código de PR roda aqui com o segredo.
 #  - ENVIRONMENT `cofre-das-lojas`: o segredo mora nele, não no repositório. O
 #    DONO cria o environment (restrito ao ramo base) e grava o segredo nele;
 #    este arquivo só o REFERENCIA. Se o environment citado não existir, o GitHub o
 #    CRIA sem nenhuma proteção e o job começa do mesmo jeito: NÃO juntar este
-#    arquivo antes de o dono criar `cofre-das-lojas` restrito ao ramo base e mover
-#    o segredo para lá.
+#    arquivo antes de o dono criar `cofre-das-lojas` restrito ao ramo base e
+#    gravar o segredo exclusivo nele.
 #  - RUNNER: `ubuntu-latest` por extenso, nunca uma expressão e nunca `vars.` em
 #    lugar nenhum: o segredo não pode ficar atrás do interruptor do Ubicloud (um
 #    runner de terceiro veria o token de todos os bancos).
@@ -205,7 +205,7 @@ jobs:
           FROTA_EM_VOO: ${{ inputs.em_voo }}
           FROTA_PASTA_DO_ARTEFATO: ${{ runner.temp }}/frota-artefato
           GH_TOKEN: ${{ github.token }}
-          SUPABASE_ACCESS_TOKEN_LOJAS: ${{ secrets.SUPABASE_ACCESS_TOKEN_LOJAS }}
+          SUPABASE_ACCESS_TOKEN_LOJAS: ${{ secrets.SUPABASE_ACCESS_TOKEN_COFRE_DAS_LOJAS }}
         run: node scripts/frota/frota-no-job.mjs
 
       # A VARREDURA, num passo próprio, com os segredos no ambiente SÓ dele: procura o
@@ -218,7 +218,7 @@ jobs:
         env:
           FROTA_PASTA_DO_ARTEFATO: ${{ runner.temp }}/frota-artefato
           GH_TOKEN: ${{ github.token }}
-          SUPABASE_ACCESS_TOKEN_LOJAS: ${{ secrets.SUPABASE_ACCESS_TOKEN_LOJAS }}
+          SUPABASE_ACCESS_TOKEN_LOJAS: ${{ secrets.SUPABASE_ACCESS_TOKEN_COFRE_DAS_LOJAS }}
         run: |
           set -euo pipefail
           if [ ! -d "$FROTA_PASTA_DO_ARTEFATO" ]; then

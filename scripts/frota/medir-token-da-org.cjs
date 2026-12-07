@@ -139,7 +139,7 @@ async function medir({ env, fetchImpl, saida, org, cadastro }) {
   const token = env[org.segredoDoGitHub];
   if (typeof token !== "string" || token === "") {
     saida.erro(
-      `FALHOU: o segredo ${segredo} não chegou a este passo (não gravado no repositório?). Nada foi lido.`,
+      `FALHOU: o segredo ${segredo} não chegou a este passo. Verifique SUPABASE_ACCESS_TOKEN_COFRE_DAS_LOJAS no ambiente cofre-das-lojas. Nada foi lido.`,
     );
     return 1;
   }
