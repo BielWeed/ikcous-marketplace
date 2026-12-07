@@ -307,7 +307,7 @@ describe("AdminBannersView — Escape com o ImageAdjuster aberto fecha só o rec
   });
 
   async function descartarAImagemNova() {
-    const pergunta = hospedeiro.querySelector('[role="alertdialog"]');
+    const pergunta = perguntaNaTela();
     expect(pergunta?.textContent).toContain("Descartar o que você escreveu?");
     expect(deleteStorageFile).not.toHaveBeenCalled();
     await act(async () =>

@@ -64,6 +64,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import "./perfil-desktop.css";
+import "./conta-desktop.css";
 
 // Linguagem "Tinta" (redesenho de 23/10/2026): cor só pelas variáveis do tema.
 const ROTULO_MONO =
@@ -1229,6 +1230,19 @@ export function AccountSettingsView() {
                       : "text-foreground/70 hover:text-foreground"
                   }`}
                 >
+                  {aba === "profile" ? (
+                    <User
+                      data-conta-icone=""
+                      className="hidden"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <Lock
+                      data-conta-icone=""
+                      className="hidden"
+                      aria-hidden="true"
+                    />
+                  )}
                   {rotulo}
                 </button>
               ))}
@@ -1245,6 +1259,9 @@ export function AccountSettingsView() {
                 transition={{ duration: 0.15 }}
                 className="space-y-5 lg:col-start-2 lg:row-span-3 lg:row-start-1 lg:min-w-0 lg:rounded-3xl lg:border lg:border-border lg:p-6"
               >
+                <h2 data-conta-titulo-painel="" className="hidden">
+                  Dados do perfil
+                </h2>
                 {/* Cartão de identidade: foto e capa se trocam pelos links */}
                 <div
                   data-perfil-peca="conta-identidade"
@@ -1512,6 +1529,7 @@ export function AccountSettingsView() {
                 {/* Linha-link: abre a seção de privacidade (sem rota). */}
                 <button
                   ref={linhaPrivacidadeRef}
+                  data-conta-privacidade=""
                   type="button"
                   onClick={() => {
                     rolagemAntesRef.current =
@@ -1538,8 +1556,14 @@ export function AccountSettingsView() {
                 transition={{ duration: 0.15 }}
                 className="space-y-5 lg:col-start-2 lg:row-span-3 lg:row-start-1 lg:min-w-0 lg:rounded-3xl lg:border lg:border-border lg:p-6"
               >
+                <h2 data-conta-titulo-painel="" className="hidden">
+                  Alterar senha
+                </h2>
                 {/* Dica de segurança: atenção em âmbar, sem fundo pintado */}
-                <div className="flex items-start gap-3 rounded-[14px] border border-border p-3.5">
+                <div
+                  data-conta-aviso-seguranca=""
+                  className="flex items-start gap-3 rounded-[14px] border border-border p-3.5"
+                >
                   <AlertTriangle
                     className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-400"
                     aria-hidden="true"

@@ -100,6 +100,9 @@ export function PreviaDoFrete({
       aria-label="Como fica para o cliente"
       className="rounded-[20px] border border-admin-border bg-admin-surface p-4"
     >
+      <h2 data-quatro-so-desktop="" data-quatro-titulo-previa="">
+        Como fica para o cliente
+      </h2>
       {!cepCompleto(config.originCep) ? (
         <p className="text-[12.5px] text-zinc-400">
           A prévia aparece quando o CEP de onde você envia estiver cadastrado.

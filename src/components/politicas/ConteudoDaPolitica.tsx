@@ -59,6 +59,7 @@ export function ConteudoDaPolitica({
       {tipo !== "trocas" && (
         <p
           data-testid="politica-versao"
+          data-politica-versao=""
           className="-mb-3 text-xs font-semibold text-muted-foreground"
         >
           {rotuloDaVersao()}

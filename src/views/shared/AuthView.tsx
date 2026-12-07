@@ -47,6 +47,7 @@ import {
   useState,
 } from "react";
 import { toast } from "sonner";
+import { ContextoDoAcessoDesktop } from "./ContextoDoAcessoDesktop";
 
 interface AuthViewProps {
   onNavigate: (view: View) => void;
@@ -176,6 +177,12 @@ export function AuthView({
 }: AuthViewProps) {
   const reduzirMovimento = useReducedMotion();
   const { config } = useStore();
+  const contextoDesktop = (
+    <ContextoDoAcessoDesktop
+      nome={config.storeName?.trim() || branding.appName}
+      logoUrl={config.logoUrl}
+    />
+  );
   const {
     user,
     login,
@@ -855,7 +862,11 @@ export function AuthView({
 
   if (showConfirmation) {
     return (
-      <div className="relative flex h-full flex-col items-center justify-center overflow-hidden bg-white p-6">
+      <div
+        data-acesso-desktop="cliente"
+        data-acesso-estado="confirmacao"
+        className="relative flex h-full flex-col items-center justify-center overflow-hidden bg-white p-6"
+      >
         {/* Decorative Elements */}
         <div className="absolute right-0 top-0 size-96 -translate-y-1/2 translate-x-1/2 rounded-full bg-zinc-100/10 blur-[100px]" />
         <div className="absolute bottom-0 left-0 size-96 -translate-x-1/2 translate-y-1/2 rounded-full bg-zinc-200/20 blur-[100px]" />
@@ -864,9 +875,14 @@ export function AuthView({
           initial={reduzirMovimento ? false : "hidden"}
           animate="visible"
           variants={reduzirMovimento ? {} : containerVariants}
+          data-acesso-quadro=""
           className="z-10 w-full max-w-md"
         >
-          <div className="flex flex-col items-center rounded-[2.5rem] border border-zinc-100 bg-white p-8 text-center shadow-[0_32px_64px_-16px_rgba(0,0,0,0.08)] sm:rounded-[3rem] sm:p-10">
+          {contextoDesktop}
+          <div
+            data-acesso-mensagem=""
+            className="flex flex-col items-center rounded-[2.5rem] border border-zinc-100 bg-white p-8 text-center shadow-[0_32px_64px_-16px_rgba(0,0,0,0.08)] sm:rounded-[3rem] sm:p-10"
+          >
             <motion.div
               variants={reduzirMovimento ? {} : itemVariants}
               className="mb-6 flex size-16 items-center justify-center rounded-2xl bg-amber-50 italic ring-1 ring-amber-100 sm:mb-8 sm:size-20 sm:rounded-[2rem]"
@@ -951,6 +967,7 @@ export function AuthView({
 
           <motion.div
             variants={reduzirMovimento ? {} : itemVariants}
+            data-acesso-rodape=""
             className="mt-6 flex justify-center sm:mt-8"
           >
             <button
@@ -968,7 +985,11 @@ export function AuthView({
 
   if (viewMode === "reset-prompt") {
     return (
-      <div className="relative flex h-full flex-col items-center justify-center overflow-hidden bg-white p-6">
+      <div
+        data-acesso-desktop="cliente"
+        data-acesso-estado="link-recuperacao"
+        className="relative flex h-full flex-col items-center justify-center overflow-hidden bg-white p-6"
+      >
         {/* Decorative Elements */}
         <div className="absolute right-0 top-0 size-96 -translate-y-1/2 translate-x-1/2 rounded-full bg-zinc-100/10 blur-[100px]" />
         <div className="absolute bottom-0 left-0 size-96 -translate-x-1/2 translate-y-1/2 rounded-full bg-zinc-200/20 blur-[100px]" />
@@ -977,9 +998,14 @@ export function AuthView({
           initial={reduzirMovimento ? false : "hidden"}
           animate="visible"
           variants={reduzirMovimento ? {} : containerVariants}
+          data-acesso-quadro=""
           className="z-10 w-full max-w-md"
         >
-          <div className="flex flex-col items-center rounded-[2.5rem] border border-zinc-100 bg-white p-8 text-center shadow-[0_32px_64px_-16px_rgba(0,0,0,0.08)] sm:rounded-[3rem] sm:p-10">
+          {contextoDesktop}
+          <div
+            data-acesso-mensagem=""
+            className="flex flex-col items-center rounded-[2.5rem] border border-zinc-100 bg-white p-8 text-center shadow-[0_32px_64px_-16px_rgba(0,0,0,0.08)] sm:rounded-[3rem] sm:p-10"
+          >
             <motion.div
               variants={reduzirMovimento ? {} : itemVariants}
               className="mb-6 flex size-16 items-center justify-center rounded-2xl bg-amber-50 italic ring-1 ring-amber-100 sm:mb-8 sm:size-20 sm:rounded-[2rem]"
@@ -1064,7 +1090,11 @@ export function AuthView({
   }
 
   return (
-    <div className="pb-customer relative flex min-h-full w-full flex-shrink-0 flex-col items-center overflow-hidden overflow-clip bg-white p-6 sm:pb-8">
+    <div
+      data-acesso-desktop="cliente"
+      data-acesso-estado={viewMode}
+      className="pb-customer relative flex min-h-full w-full flex-shrink-0 flex-col items-center overflow-hidden overflow-clip bg-white p-6 sm:pb-8"
+    >
       {/* Immersive Ambient Background - Enhanced for screen filling */}
       <div className="pointer-events-none absolute right-[-10%] top-[-20%] h-[800px] w-[800px] rounded-full bg-zinc-100/30 blur-[140px]" />
       <div className="pointer-events-none absolute bottom-[-10%] left-[-20%] h-[1000px] w-[1000px] rounded-full bg-zinc-200/20 blur-[180px]" />
@@ -1075,11 +1105,19 @@ export function AuthView({
         initial={reduzirMovimento ? false : "hidden"}
         animate="visible"
         variants={reduzirMovimento ? {} : containerVariants}
+        data-acesso-quadro=""
         className="z-10 flex w-full max-w-[440px] flex-1 flex-col justify-between"
       >
-        <div className="flex flex-1 flex-col justify-center sm:justify-start">
+        {contextoDesktop}
+        <div
+          data-acesso-conteudo=""
+          className="flex flex-1 flex-col justify-center sm:justify-start"
+        >
           {/* Header Section - Spaced out on taller screens */}
-          <div className="mb-4 flex flex-col items-center text-center sm:mb-10">
+          <div
+            data-acesso-cabecalho=""
+            className="mb-4 flex flex-col items-center text-center sm:mb-10"
+          >
             <motion.div
               variants={reduzirMovimento ? {} : itemVariants}
               className="mb-2 flex size-10 items-center justify-center rounded-xl border border-zinc-100 bg-white shadow-sm sm:mb-8 sm:size-20 sm:rounded-[2rem]"
@@ -1110,8 +1148,14 @@ export function AuthView({
           </div>
 
           {/* Login Card */}
-          <div className="relative overflow-hidden rounded-[2.5rem] border border-white/50 bg-white p-6 shadow-[0_32px_64px_-16px_rgba(0,0,0,0.06)] sm:rounded-[3rem] sm:p-10">
-            <div className="pointer-events-none absolute right-0 top-0 -translate-y-4 translate-x-4 transform p-8 opacity-[0.03]">
+          <div
+            data-acesso-formulario=""
+            className="relative overflow-hidden rounded-[2.5rem] border border-white/50 bg-white p-6 shadow-[0_32px_64px_-16px_rgba(0,0,0,0.06)] sm:rounded-[3rem] sm:p-10"
+          >
+            <div
+              data-acesso-efeito=""
+              className="pointer-events-none absolute right-0 top-0 -translate-y-4 translate-x-4 transform p-8 opacity-[0.03]"
+            >
               <Sparkles className="size-32 text-zinc-900" />
             </div>
 
@@ -1137,6 +1181,7 @@ export function AuthView({
                       variant="outline"
                       disabled={entrandoGoogle || enviandoFormulario}
                       onClick={entrarComGoogle}
+                      data-acesso-google=""
                       className="h-14 w-full gap-3 rounded-2xl border-zinc-300 bg-white font-bold text-zinc-900 focus-visible:ring-2 focus-visible:ring-zinc-900"
                     >
                       <svg
@@ -1165,7 +1210,10 @@ export function AuthView({
                         ? "Abrindo Google…"
                         : "Continuar com Google"}
                     </Button>
-                    <div className="my-4 flex items-center gap-3 text-sm text-zinc-500">
+                    <div
+                      data-acesso-divisor=""
+                      className="my-4 flex items-center gap-3 text-sm text-zinc-500"
+                    >
                       <span className="h-px flex-1 bg-zinc-200" />
                       ou
                       <span className="h-px flex-1 bg-zinc-200" />
@@ -1231,6 +1279,7 @@ export function AuthView({
                     initial={reduzirMovimento ? false : "hidden"}
                     animate="visible"
                     variants={reduzirMovimento ? {} : itemVariants}
+                    data-acesso-campo="telefone"
                     className="space-y-2"
                   >
                     <label
@@ -1276,6 +1325,7 @@ export function AuthView({
                     initial={reduzirMovimento ? false : "hidden"}
                     animate="visible"
                     variants={reduzirMovimento ? {} : itemVariants}
+                    data-acesso-campo="cpf"
                     className="space-y-2"
                   >
                     <label
@@ -1435,6 +1485,7 @@ export function AuthView({
                           if (emailNaoConfirmado) setEmailNaoConfirmado(false);
                           setViewMode("forgot");
                         }}
+                        data-acesso-esqueci=""
                         className="relative text-[10px] font-bold uppercase tracking-widest text-zinc-700 transition-colors after:absolute after:-inset-x-2 after:-inset-y-3.5 after:content-[''] hover:text-zinc-900"
                       >
                         Esqueceu?
@@ -1678,6 +1729,7 @@ export function AuthView({
 
           <motion.div
             variants={reduzirMovimento ? {} : itemVariants}
+            data-acesso-trocar=""
             className="mb-4 mt-6 flex flex-col items-center gap-2 sm:mb-0"
           >
             <span className="text-xs font-semibold text-zinc-600">
@@ -1752,6 +1804,7 @@ export function AuthView({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           transition={{ delay: 1, duration: 1 }}
+          data-acesso-rodape=""
           className="pointer-events-none mt-auto w-full py-4 text-center sm:mt-8 sm:py-4"
         >
           <p className="px-4 text-[10px] font-black uppercase tracking-[0.4em] text-zinc-300">
