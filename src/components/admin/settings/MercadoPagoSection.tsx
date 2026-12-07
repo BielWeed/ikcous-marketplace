@@ -886,8 +886,9 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
   // O prompt leva o endereço de notificações DESTA loja (peça 28): é o que
   // o lojista cola no painel do MP para o painel gerar a "Assinatura
   // secreta". Sem URL conhecida, o prompt pede o endereço em vez de inventar.
+  const enderecoDeAvisos = urlDeNotificacoesDoWebhook(lerSupabaseUrl());
   const promptDoAgente = montarPromptParaAgenteMp({
-    urlDeNotificacoes: urlDeNotificacoesDoWebhook(lerSupabaseUrl()),
+    urlDeNotificacoes: enderecoDeAvisos,
   });
 
   const copiarPrompt = async () => {
@@ -1172,7 +1173,7 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
           onAlternar={() => setGuiaAberto((antes) => !antes)}
         >
           <GuiaMercadoPagoEtapas
-            endereco={urlDeNotificacoesDoWebhook(lerSupabaseUrl())}
+            endereco={enderecoDeAvisos}
             irParaCampo={
               troca.travado
                 ? undefined

@@ -5,21 +5,18 @@ import { GuiaCredenciaisEtapas } from "./GuiaCredenciaisEtapas";
 const CAMPOS = [
   {
     id: "publica",
-    nome: "Public Key",
     rotulo: "Chave pública",
-    acao: "Ir para a Public Key",
+    acao: "Ir para a chave pública",
   },
   {
     id: "token",
-    nome: "Access Token",
     rotulo: "Chave secreta",
-    acao: "Ir para o Access Token",
+    acao: "Ir para a chave secreta",
   },
   {
     id: "avisos",
-    nome: "Assinatura secreta",
     rotulo: "Senha dos avisos",
-    acao: "Ir para a assinatura secreta",
+    acao: "Ir para a senha dos avisos",
   },
 ] as const;
 
@@ -71,8 +68,8 @@ export function GuiaMercadoPagoEtapas({
         {campos.map((campo) => (
           <li key={campo.id}>
             <div>
-              <strong>{campo.nome}</strong>
-              <span>{campo.rotulo} no app da loja</span>
+              <strong>{campo.rotulo}</strong>
+              <span>Campo no app da loja</span>
             </div>
             {irParaCampo && (
               <button
@@ -137,8 +134,8 @@ export function GuiaMercadoPagoEtapas({
           conteudo: (
             <>
               <p>
-                Na mesma aplicação, abra Webhooks, escolha Produção e cole o
-                endereço abaixo.
+                Na mesma aplicação, abra a configuração de notificações, escolha
+                Produção e cole o endereço abaixo.
               </p>
               {endereco ? (
                 <div className="guia-credenciais__aviso space-y-2">

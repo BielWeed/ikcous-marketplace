@@ -81,7 +81,6 @@
 :where(html.admin-mode[data-admin-tema="claro"]) .text-amber-200:where(:not([data-tema-fixo], [data-tema-fixo] *)){color:hsl(var(--admin-text))}
 :where(html.admin-mode[data-admin-tema="claro"]) .text-amber-200\/80:where(:not([data-tema-fixo], [data-tema-fixo] *)){color:hsl(var(--admin-text) / 0.8)}
 :where(html.admin-mode[data-admin-tema="claro"]) .text-amber-300:where(:not([data-tema-fixo], [data-tema-fixo] *)){color:hsl(var(--admin-text))}
-:where(html.admin-mode[data-admin-tema="claro"]) .text-amber-300\/90:where(:not([data-tema-fixo], [data-tema-fixo] *)){color:hsl(var(--admin-text) / 0.9)}
 :where(html.admin-mode[data-admin-tema="claro"]) .text-amber-400:where(:not([data-tema-fixo], [data-tema-fixo] *)){color:#92400e}
 :where(html.admin-mode[data-admin-tema="claro"]) .text-amber-500:where(:not([data-tema-fixo], [data-tema-fixo] *)){color:#92400e}
 :where(html.admin-mode[data-admin-tema="claro"]) .text-blue-300:where(:not([data-tema-fixo], [data-tema-fixo] *)){color:#1d4ed8}

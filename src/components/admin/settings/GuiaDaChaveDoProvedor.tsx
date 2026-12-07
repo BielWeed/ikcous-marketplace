@@ -159,8 +159,8 @@ export function GuiaDaChaveDoProvedor({
 
   const acesso =
     ACESSO_POR_PROVEDOR[provider as keyof typeof ACESSO_POR_PROVEDOR];
-  const modoSandbox = modoTeste && acesso.teste !== null;
-  const painel = (modoSandbox && acesso.teste) || acesso.producao;
+  const emTeste = modoTeste && acesso.teste !== null;
+  const painel = (emTeste && acesso.teste) || acesso.producao;
   const focoChave = () => document.getElementById(`chave-${provider}`)?.focus();
   const focoEmail = () =>
     document.getElementById(`email-contato-${provider}`)?.focus();
@@ -216,7 +216,7 @@ export function GuiaDaChaveDoProvedor({
                 <>
                   {acesso.teste && (
                     <div className="guia-credenciais__aviso">
-                      {modoSandbox ? "Modo de teste" : "Produção"} · use a chave
+                      {emTeste ? "Modo de teste" : "Produção"} · use a chave
                       deste ambiente.
                     </div>
                   )}
@@ -227,7 +227,7 @@ export function GuiaDaChaveDoProvedor({
                     rel="noopener noreferrer"
                   >
                     Abrir {acesso.nome}
-                    {modoSandbox ? " de teste" : ""}{" "}
+                    {emTeste ? " de teste" : ""}{" "}
                     <ExternalLink aria-hidden="true" className="size-3.5" />
                   </a>
                   <div>{acesso.caminho}</div>

@@ -31,10 +31,10 @@ it("direciona cada chave ao seu campo e mostra o que ainda falta", () => {
       expect(botao, texto).toBeDefined();
       act(() => botao!.click());
     };
-    clicar("Ir para a Public Key");
-    clicar("Ir para o Access Token");
+    clicar("Ir para a chave pública");
+    clicar("Ir para a chave secreta");
     clicar("Continuar para Avisos");
-    clicar("Ir para a assinatura secreta");
+    clicar("Ir para a senha dos avisos");
     expect(irParaCampo.mock.calls).toEqual([
       ["publica"],
       ["token"],
