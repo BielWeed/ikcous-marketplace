@@ -886,7 +886,7 @@ describe("TransportadorasSection — modelo por provedor (1.5.7 v2)", () => {
   // undefined && ... !== atual.sandbox` recusa) só se prova com um
   // provedor que JÁ TEM chave salva num ambiente — aqui o Melhor Envio,
   // não ligado nesta fixture (chave livre, sem a trava do R3-8). ──────────
-  it("trocar o sandbox de um provedor com chave SALVA, sem colar chave nova: a edge recusa (chave é por ambiente) e a tela mostra a frase EXATA dela, sem gravar", async () => {
+  it("trocar o sandbox requer chave nova antes de enviar para a edge", async () => {
     const RESPOSTA_ME_COM_CHAVE_NAO_LIGADO = {
       success: true,
       modo: "legado",
@@ -907,7 +907,6 @@ describe("TransportadorasSection — modelo por provedor (1.5.7 v2)", () => {
       return Promise.resolve({ data: { success: true }, error: null });
     });
     await abrir();
-    const { toast } = await import("sonner");
     const interruptorME = [
       ...hospedeiro.querySelectorAll('[role="switch"]'),
     ].find(
@@ -918,36 +917,18 @@ describe("TransportadorasSection — modelo por provedor (1.5.7 v2)", () => {
     expect(interruptorME.hasAttribute("disabled")).toBe(false);
     await clicar(interruptorME);
 
-    // A EXATA frase que a edge devolve (acoes.ts, comentário "A chave é
-    // POR AMBIENTE") — a tela nunca inventa a própria versão.
-    const MENSAGEM_DA_EDGE =
-      "Para trocar o modo de testes (Sandbox), cole a chave de acesso do ambiente escolhido — Sandbox e produção usam chaves diferentes.";
-    invoke.mockImplementation((_n: string, opcoes: any) => {
-      if (opcoes?.body?.action === "ler_configuracao_frete") {
-        return Promise.resolve({
-          data: RESPOSTA_ME_COM_CHAVE_NAO_LIGADO,
-          error: null,
-        });
-      }
-      if (opcoes?.body?.action === "save_credentials") {
-        return Promise.resolve({
-          data: { success: false, error: MENSAGEM_DA_EDGE },
-          error: null,
-        });
-      }
-      return Promise.resolve({ data: { success: true }, error: null });
-    });
+    expect(hospedeiro.textContent).toContain(
+      "A chave salva é de produção. Cole uma chave de teste ou volte ao ambiente anterior.",
+    );
+    const salvar = botoes(/^Salvar transportadora$/)[0] as HTMLButtonElement;
+    expect(salvar.disabled).toBe(true);
+    await clicar(salvar);
 
-    await clicar(botoes(/^Salvar transportadora$/)[0]);
-
-    const corpo = invoke.mock.calls.find(
-      (c: any[]) => c[1]?.body?.action === "save_credentials",
-    )?.[1]?.body;
-    // A tela manda o sandbox novo SEM token — é assim que a edge sabe que
-    // não houve chave nova colada para o ambiente escolhido.
-    expect(corpo).toMatchObject({ provider: "melhor_envio", sandbox: true });
-    expect(corpo).not.toHaveProperty("token");
-    expect(toast.error).toHaveBeenCalledWith(MENSAGEM_DA_EDGE);
+    expect(
+      invoke.mock.calls.some(
+        (c: any[]) => c[1]?.body?.action === "save_credentials",
+      ),
+    ).toBe(false);
     expect(descartarCache).not.toHaveBeenCalled();
   });
 

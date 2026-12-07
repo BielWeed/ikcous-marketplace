@@ -1,4 +1,14 @@
 {
+  "1.5.268": {
+    "titulo": "Chaves de pagamento e frete mais fáceis de configurar",
+    "novidades": [],
+    "correcoes": [
+      "Se o ambiente de frete mudar em outra aba, o painel atualiza a configuração e pede que você confira a chave antes de testar ou consultar os serviços."
+    ],
+    "melhorias": [
+      "Os guias do Mercado Pago e das transportadoras têm etapas curtas e atalhos para os campos certos no celular e no computador."
+    ]
+  },
   "1.5.267": {
     "titulo": "Conta, pedidos e painel mais fáceis de usar no computador",
     "novidades": [],
