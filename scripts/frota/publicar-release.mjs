@@ -5965,13 +5965,21 @@ export function criarLeitorDeRuns({
 }
 
 /**
+ * Caminhos por `git diff` de criarArvoreIgual (o mesmo número de
+ * exigencia-da-release.mjs): a linha de comando do Windows para em 32.767
+ * caracteres, e a lista inteira (migrations + consultas) já passou disso.
+ */
+const LOTE_ARVORE_IGUAL = 100;
+
+/**
  * Memoiza `git diff --quiet a b -- ...caminhos` dentro da instância de
  * `dependenciasReais`, compartilhando a promessa em voo entre chamadas
  * concorrentes para a mesma chave `${a}\0${b}\0${caminhos.join("\0")}`.
+ * A lista vai ao git em lotes de LOTE_ARVORE_IGUAL.
  *
  * Anti-envenenamento: só entram no cache permanente os resultados
  * determinísticos do `git diff --quiet`:
- *  - exit 0 → cacheia `true`
+ *  - exit 0 em todos os lotes → cacheia `true`
  *  - exit 1 (não transitório, sem killed/signal) → cacheia `false`
  *  - qualquer outro erro (exit 128/commit ausente antes de `git fetch`,
  *    timeout, ENOENT, exceção) → devolve `false` sem gravar no cache e remove
@@ -5995,7 +6003,18 @@ export function criarArvoreIgual(executarGit) {
     let finalizou = false;
     const promessa = (async () => {
       try {
-        await executarGit(["diff", "--quiet", a, b, "--", ...lista]);
+        // Um lote por vez; o que não sair 0 cai no catch e para o laço. O true
+        // só vem depois do último. Pathspec mágico (":(exclude)…") vale para a
+        // lista inteira: dividir mudaria a pergunta.
+        const passo = lista.some((c) => c.startsWith(":"))
+          ? lista.length
+          : LOTE_ARVORE_IGUAL;
+        let i = 0;
+        do {
+          const lote = lista.slice(i, i + passo);
+          await executarGit(["diff", "--quiet", a, b, "--", ...lote]);
+          i += passo;
+        } while (i < lista.length); // lista vazia = 1 chamada (a árvore toda)
         resolvidos.set(chave, true);
         return true;
       } catch (e) {
