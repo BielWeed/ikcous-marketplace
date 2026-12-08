@@ -1,6 +1,7 @@
 import { FolhaDoPainel } from "@/components/admin/primitivos/FolhaDoPainel";
 import { Label } from "@/components/ui/label";
 import { useStore } from "@/contexts/StoreContext";
+import { iniciaisDaLoja } from "@/lib/iniciais-da-loja";
 import { normalizeText } from "@/lib/utils";
 import {
   Check,
@@ -83,7 +84,7 @@ export const MensagemDeCompartilhar = memo(function MensagemDeCompartilhar({
   desabilitado = false,
   onSetBackOverride,
 }: MensagemDeCompartilharProps) {
-  const { products } = useStore();
+  const { products, config } = useStore();
   const editorRef = useRef<HTMLDivElement>(null);
   const [folhaAberta, setFolhaAberta] = useState(false);
   const [busca, setBusca] = useState("");
@@ -327,7 +328,7 @@ export const MensagemDeCompartilhar = memo(function MensagemDeCompartilhar({
           <div className="z-10 flex shrink-0 items-center justify-between border-b border-[#222e35]/50 bg-[#1f2c34] px-3.5 py-2">
             <div className="flex items-center gap-2.5">
               <div className="relative flex size-8 shrink-0 items-center justify-center rounded-full border border-admin-gold/30 bg-admin-gold/15 text-[11px] font-black text-admin-gold">
-                IK
+                {iniciaisDaLoja(config.storeName ?? "")}
                 <span className="absolute bottom-0 right-0 size-2 rounded-full border border-[#1f2c34] bg-[#25d366]" />
               </div>
               <div className="min-w-0">
