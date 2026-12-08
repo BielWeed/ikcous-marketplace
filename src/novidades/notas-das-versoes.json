@@ -1,4 +1,12 @@
 {
+  "1.5.273": {
+    "titulo": "Listas de escolha de cara nova",
+    "novidades": [],
+    "correcoes": [],
+    "melhorias": [
+      "A lista de ordem dos favoritos e a de parcelas do cartão agora abrem com um desenho mais limpo e fácil de tocar, no Chrome e no Edge. No iPhone continua a lista do próprio aparelho."
+    ]
+  },
   "1.5.272": {
     "titulo": "Avisos do topo de cara nova",
     "novidades": [],
