@@ -1,3 +1,8 @@
+import {
+  classeDaListaDaLoja,
+  protegerToqueFora,
+} from "@/components/ui/custom/lista-da-loja";
+import "@/components/ui/custom/lista-da-loja.css";
 import { chavePublicaMercadoPago } from "@/config/configuracaoDaLoja";
 import type {
   ArgsCriarPagamento,
@@ -1135,6 +1140,8 @@ export function PagamentoComCartao({
   // e dois-pontos atrapalham seletor CSS.
   const idCru = useId();
   const idDoContainer = `mp-cartao-${idCru.replace(/[^\w-]/g, "")}`;
+  // Fechar a lista de parcelas num toque fora não pode apertar o que está embaixo.
+  useEffect(() => protegerToqueFora(), []);
   const idTitulo = useId();
 
   const { credito, debito } = config;
@@ -2103,7 +2110,11 @@ export function PagamentoComCartao({
             fora do formulário, ou quando a carga falhou) para a desmontagem
             do Brick nunca acontecer com o contêiner já arrancado da página.
             Erro de pagamento NÃO esconde: a pessoa corrige o que digitou. */}
-        <div id={idDoContainer} hidden={brickEscondido} />
+        <div
+          id={idDoContainer}
+          className={classeDaListaDaLoja()}
+          hidden={brickEscondido}
+        />
       </div>
 
       {formularioAtivo && (
