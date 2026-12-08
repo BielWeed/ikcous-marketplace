@@ -9,13 +9,14 @@
 #
 # O DESENHO: DESENHO-VIGIA-DE-GASTO-SUPABASE-02-12.md. A decisão mora em
 # scripts/ci/vigia-de-gasto/ (regras.mjs, leitura.mjs, mensagem.mjs, estado.mjs,
-# coletar.mjs, avisar.mjs); os testes, em tests/ci_vigia_de_gasto_*_test.ts (servidor
+# cofre.mjs, coletar.mjs, avisar.mjs); os testes, em tests/ci_vigia_de_gasto_*_test.ts (servidor
 # falso local, nenhuma rede real).
 #
 # COMO LIGAR (é do dono, no navegador dele): Settings -> Secrets and variables ->
 # Actions -> aba Secrets -> "New repository secret", nome SUPABASE_ACCESS_TOKEN_VIGIA,
 # valor = um token do Supabase SÓ DE LEITURA dessa organização (não é o token das
-# lojas). Opcional, aba Variables: VIGIA_CICLO_DIA = o dia do mês em que o ciclo de
+# lojas), e VIGIA_CHAVE_ESTADO = 32 bytes aleatórios em base64 (a chave que cifra o
+# histórico). Opcional, aba Variables: VIGIA_CICLO_DIA = o dia do mês em que o ciclo de
 # cobrança do Supabase começa (1 a 31; sem a variável vale o mês civil, dia 1).
 # Enquanto o segredo não existir o job FALHA com uma frase em português e abre a
 # issue "o vigia de gasto ficou cego": isso é o alarme, não um verde.
@@ -25,16 +26,23 @@
 # novo e sobe o artefato de novo. Rodada que não pôde ler NÃO sobe estado (sai com
 # erro), então a seguinte parte do último estado bom.
 #
+# O REPOSITÓRIO É PÚBLICO (08/12/2026): nenhum número nem ref de loja pode aparecer
+# em issue, comentário, resumo, log ou artefato. A issue diz só o tipo do alarme; o
+# artefato de estado vai cifrado (VIGIA_CHAVE_ESTADO); os valores do último aviso
+# viajam cifrados num marcador oculto da própria issue, que o passo "aberta" baixa
+# para a coleta comparar ("só comenta de novo se piorar mais de 25%").
+#
 # SEGURANÇA (o segredo tem alcance de organização):
 #  - gatilhos: SÓ `schedule` e `workflow_dispatch`. Nenhum pull_request, nenhum
 #    pull_request_target, nenhum push: código de PR ou de fork nunca roda aqui com o
 #    segredo. O job ainda recusa fork, PR e qualquer ramo que não seja o padrão;
-#  - permissões mínimas por job: o job da coleta tem `contents: read` e `actions:
-#    read` (baixar o estado anterior) e NADA de escrita; `issues: write` existe só no
-#    job do aviso, que NÃO recebe o segredo;
-#  - o segredo só existe no passo da coleta (o último com ele): o checkout, a
-#    varredura, o upload e o job do aviso nunca o veem, e nenhum passo imprime o
-#    ambiente. O programa só o põe no cabeçalho de um GET para api.supabase.com;
+#  - permissões mínimas por job: o job da coleta tem `contents: read`, `actions:
+#    read` (baixar o estado anterior) e `issues: read` (ler o último aviso) e NADA de
+#    escrita; `issues: write` existe só no job do aviso, que NÃO recebe segredo;
+#  - o token e a chave só existem no passo da coleta: o checkout, a leitura da issue,
+#    a varredura, o upload e o job do aviso nunca os veem, e nenhum passo imprime o
+#    ambiente. O programa só põe o token no cabeçalho de um GET para
+#    api.supabase.com;
 #  - antes do upload uma varredura procura qualquer cara de token nas saídas, e o
 #    próprio programa já conferiu que o valor exato do segredo não está nelas;
 #  - tudo que vem de fora (vars, inputs) chega ao shell por variável de ambiente,
@@ -71,6 +79,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      issues: read
     outputs:
       vermelho: ${{ steps.coleta.outputs.vermelho }}
     steps:
@@ -121,12 +130,25 @@ jobs:
           echo "situacao=$situacao" >> "$GITHUB_OUTPUT"
           echo "Histórico da rodada anterior: $situacao."
 
-      # O ÚNICO passo com o segredo. Sem ele o programa sai com erro e frase em
-      # português, e deixa o aviso de "vigia cego" para o job seguinte.
+      # A issue aberta do vigia, com o último aviso cifrado nos marcadores. Nunca
+      # falha o passo: sem o arquivo a coleta trata como "nada foi avisado" (avisa).
+      # Não vê segredo nenhum.
+      - name: Lê a issue aberta do vigia
+        id: aberta
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORIO: ${{ github.repository }}
+        run: |
+          mkdir -p vigia-issue-aberta
+          gh issue list --repo "$REPOSITORIO" --label vigia-de-gasto --state open --limit 1 --json number,body,author,comments > vigia-issue-aberta/issue.json || rm -f vigia-issue-aberta/issue.json
+
+      # O ÚNICO passo com o token e a chave. Sem um deles o programa sai com erro e
+      # frase em português, e deixa o aviso de "vigia cego" para o job seguinte.
       - name: Lê o uso, avalia as regras e deixa o resumo
         id: coleta
         env:
           SUPABASE_ACCESS_TOKEN_VIGIA: ${{ secrets.SUPABASE_ACCESS_TOKEN_VIGIA }}
+          VIGIA_CHAVE_ESTADO: ${{ secrets.VIGIA_CHAVE_ESTADO }}
           VIGIA_HISTORICO: ${{ steps.historico.outputs.situacao }}
           VIGIA_CICLO_DIA: ${{ vars.VIGIA_CICLO_DIA }}
           VIGIA_LIMITE_USD_POR_LOJA: ${{ inputs.limite_usd_por_loja }}
@@ -165,8 +187,9 @@ jobs:
     name: Abre ou atualiza a issue do alarme
     needs: coletar
     # Também quando a coleta QUEBRA antes de deixar a saída (erro de import, saída
-    # barrada pela conferência do segredo): sem isso o vigia cego não abre issue.
-    if: ${{ always() && (needs.coletar.outputs.vermelho == 'true' || needs.coletar.result == 'failure') }}
+    # barrada pela conferência do segredo) ou estoura o tempo do job (o GitHub marca
+    # "cancelled"): sem isso o vigia cego não abre issue.
+    if: ${{ always() && (needs.coletar.outputs.vermelho == 'true' || needs.coletar.result == 'failure' || needs.coletar.result == 'cancelled') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     # O ÚNICO job com escrita, e ele NÃO recebe o segredo do Supabase.
@@ -190,8 +213,8 @@ jobs:
           name: vigia-de-gasto-aviso
           path: vigia-aviso
 
-      # Uma issue por vez: só comenta de novo se o quadro piorar mais de 25% (ou
-      # mudar de natureza). O dono é mencionado na issue nova.
+      # Uma issue por vez: só comenta de novo se o quadro piorar mais de 25% (a
+      # coleta é quem compara) ou mudar de natureza. O dono é mencionado na issue nova.
       - name: Abre ou comenta na issue do vigia
         env:
           GH_TOKEN: ${{ github.token }}

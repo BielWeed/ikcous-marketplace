@@ -3,85 +3,40 @@
 // issue de aviso. Função pura: não escreve em arquivo, não fala com o GitHub.
 // O teste é tests/ci_vigia_de_gasto_mensagem_test.ts.
 //
-// REGRAS DA MENSAGEM:
-//  - fala o que aconteceu, quanto, e quem puxou, sem jargão solto (a "saída de
-//    dados" é o que o Supabase chama de egress);
-//  - só VERMELHO gera `corpoDaIssue` (o amarelo é só resumo, sem e-mail);
-//  - loja aparece pelo `ref` (ou pelo rótulo que o chamador passar em `rotulos`),
-//    nunca pelo nome: este módulo nem recebe o nome;
-//  - o texto que vem da API (nome e tipo de adicional, descrição do preço) é dado
-//    NÃO confiável e entra LIMPO: uma issue com "@alguém", HTML ou linha nova
-//    vinda de fora notificaria gente ou quebraria a tabela;
-//  - listas são cortadas (a issue do GitHub aceita 65.536 caracteres; 300 lojas
-//    com adicional não podem estourá-la).
+// O REPOSITÓRIO É PÚBLICO (08/12/2026): tudo o que sai daqui é lido por qualquer
+// um. Por isso:
+//  - diz SÓ O TIPO do alarme (gasto, ritmo, adicional pago, vigia cego) e manda
+//    abrir a tela Usage da organização no Supabase;
+//  - nenhum valor, contagem, data, ref ou nome de loja, e nenhum texto vindo da
+//    API; a única coisa com número é o código da falha de leitura (HTTP 429);
+//  - as frases são fixas: do resultado só se usa QUAIS alarmes e motivos há.
+// Só VERMELHO gera `corpoDaIssue` (o amarelo é só resumo, sem e-mail).
 
-import { BYTES_POR_GB, LIMITES } from "./regras.mjs";
+/* eslint-disable security/detect-object-injection -- as chaves vêm de constantes (os tipos e as etapas conferidas com Object.hasOwn), nunca de entrada solta. */
+const ORDEM = ["dinheiro", "ritmo", "adicional", "cego"];
 
-/* eslint-disable security/detect-object-injection -- as chaves vêm de constantes e de refs/dias já validados pelo próprio módulo (RE_REF, AAAA-MM-DD), nunca de entrada solta. */
-const MAXIMO_NA_LISTA = 5;
-const MAXIMO_DE_ADICIONAIS = 10;
-const TAMANHO_DO_TEXTO = 60;
+const TITULOS = {
+  dinheiro: "Supabase: o gasto extra passou do limite do vigia",
+  ritmo: "Supabase: o ritmo de gasto saiu do normal",
+  adicional: "Supabase: apareceu um adicional pago inesperado",
+  cego: "Supabase: o vigia de gasto ficou cego",
+};
 
-/** 1.234,56: ponto de milhar e vírgula decimal, sem depender do ICU do Node. */
-function numero(valor, casas) {
-  const [inteiro, decimal] = Math.abs(valor).toFixed(casas).split(".");
-  let milhar = "";
-  for (let i = 0; i < inteiro.length; i++) {
-    if (i > 0 && (inteiro.length - i) % 3 === 0) milhar += ".";
-    milhar += inteiro[i];
-  }
-  const sinal = valor < 0 ? "-" : "";
-  return `${sinal}${milhar}${casas > 0 ? `,${decimal}` : ""}`;
-}
-export const formatarUsd = (valor) => `US$ ${numero(valor, 2)}`;
-export const formatarGb = (gb) => `${numero(gb, 1)} GB`;
-const gbDeBytes = (bytes) => bytes / BYTES_POR_GB;
-/** Número das regras no texto: inteiro sem casa, decimal com vírgula. */
-const enxuto = (n) => String(n).replace(".", ",");
+const FRASES = {
+  dinheiro:
+    "**Gasto:** o gasto extra estimado deste ciclo de cobrança passou do limite combinado.",
+  ritmo:
+    "**Ritmo:** o uso recente está bem acima do normal e pode fazer a conta passar do limite.",
+  adicional:
+    "**Adicional pago:** há um item pago ligado no Supabase que o vigia não esperava.",
+  cego: "**Vigia cego:** o vigia não conseguiu ler tudo o que precisa, e por isso NÃO pode garantir que está tudo bem. Silêncio não vale como tudo certo.",
+};
 
-const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
+const FRASE_AMARELA =
+  "**Atenção:** o gasto extra estimado está chegando perto do limite. Ainda não é alarme.";
 
-/** Texto vindo da API: só letras, números e pontuação simples, numa linha, curto. */
-function limpar(texto) {
-  const unico = String(texto ?? "")
-    .replace(/\s+/g, " ")
-    .trim();
-  return unico
-    .replace(/[^\p{L}\p{N} ._()+/,-]/gu, "?")
-    .slice(0, TAMANHO_DO_TEXTO);
-}
-
-/** Como a loja aparece: o rótulo do chamador (limpo) ou o próprio ref. */
-const nomeDaLoja = (ref, rotulos) => limpar(rotulos[ref] ?? ref);
-
-/** "a, b, c e mais 2": corta a lista e diz quantos ficaram de fora. */
-function lista(itens) {
-  const aparece = itens.slice(0, MAXIMO_NA_LISTA).join(", ");
-  const resto = itens.length - MAXIMO_NA_LISTA;
-  return resto > 0 ? `${aparece} e mais ${resto}` : aparece;
-}
-
-function textoDoPreco(preco) {
-  if (!preco || preco.valor === null || preco.valor === undefined) {
-    return "preço não informado pela API";
-  }
-  const valor = `US$ ${numero(preco.valor, preco.valor >= 1 ? 2 : 5)}`;
-  const quando =
-    preco.intervalo === "monthly"
-      ? " por mês"
-      : preco.intervalo === "hourly"
-        ? " por hora"
-        : "";
-  return `${valor}${quando}`;
-}
-
-function frasesDasCulpadas(culpadas, rotulos) {
-  if (!Array.isArray(culpadas) || culpadas.length === 0) return null;
-  const itens = culpadas.map(
-    (c) => `${nomeDaLoja(c.ref, rotulos)} (${formatarGb(gbDeBytes(c.bytes))})`,
-  );
-  return `Lojas que mais puxaram saída de dados: ${itens.join(", ")}.`;
-}
+export const ONDE_OLHAR =
+  '**Onde olhar:** abra o Supabase, entre na organização "IKCOUS Lojas" e clique em Usage (uso). Os valores e o nome da loja não são publicados aqui porque este repositório é aberto.';
 
 /**
  * O status vem de fora (da coleta, que o copia da resposta): só vale como código
@@ -92,13 +47,19 @@ function codigoHttp(valor) {
   const n = Number(valor);
   return Number.isInteger(n) && n >= 100 && n <= 599 ? n : null;
 }
+const rotuloDaFalha = (f) => {
+  const codigo = codigoHttp(f.status);
+  return codigo === null ? "sem resposta" : `HTTP ${codigo}`;
+};
 
-// Estas etapas são sinais gerados pela coleta (não leituras HTTP) e entram na lista
-// de falhas: hoje só "saida-sem-bytes" (leitura.mjs, sinalDeSaidaSemBytes). Cada uma
-// tem frase própria e não conta como "leitura que falhou".
+// Estas etapas são sinais gerados pela própria coleta (não leituras HTTP) e entram
+// na lista de falhas. Cada uma tem frase própria e não conta como "leitura que
+// falhou".
 const FRASES_DAS_ETAPAS_PROPRIAS = {
   "saida-sem-bytes":
-    "Todas as lojas com visitas vieram com 0 bytes de saída de dados nos logs: o formato dos logs pode ter mudado, e a saída de dados medida está subestimada.",
+    "As lojas com visitas vieram sem nenhum byte de saída de dados nos logs: o formato dos logs pode ter mudado, e a saída medida está por baixo.",
+  prazo:
+    "A rodada passou do tempo interno e parou de ler antes de terminar (o Supabase pode estar recusando por excesso de pedidos).",
 };
 const temFraseDaEtapa = (f) =>
   typeof f.etapa === "string" &&
@@ -108,6 +69,8 @@ const temFraseDaEtapa = (f) =>
 const FRASES_DA_COLETA = {
   "sem-token":
     "O segredo SUPABASE_ACCESS_TOKEN_VIGIA não está configurado neste repositório (ou está vazio). Sem ele o vigia não lê nada.",
+  "sem-chave":
+    "O segredo VIGIA_CHAVE_ESTADO não está configurado neste repositório (ou não está no formato certo). Sem ele o vigia não consegue guardar o histórico sem publicar números, e não leu nada.",
   org: "O arquivo da organização (org-central.json) não tem o endereço (slug) da organização do Supabase.",
   projetos:
     "Não consegui ler a lista de projetos da organização (a resposta veio com erro ou incompleta).",
@@ -124,6 +87,21 @@ export function fraseDaColeta(motivo) {
     : "A coleta não conseguiu rodar.";
 }
 
+/** Os motivos do vigia cego que têm frase fixa, sem dizer quantas nem quais lojas. */
+const FRASES_DOS_MOTIVOS = [
+  ["dia-faltando", "Faltam dados de ao menos um dia no histórico do vigia."],
+  ["sem-registro-do-dia", "Ao menos uma loja ficou sem o registro de ontem."],
+  [
+    "sem-adicionais",
+    "Ao menos uma loja ficou sem a leitura dos adicionais pagos.",
+  ],
+  ["sem-lojas", "A lista de lojas da organização veio vazia."],
+  [
+    "estado-ilegivel",
+    "O histórico guardado do vigia não pôde ser aberto (a chave do vigia mudou, o arquivo foi alterado ou está num formato antigo). O vigia recomeça com o que os logs ainda têm, e o total do ciclo pode ficar por baixo.",
+  ],
+];
+
 function frasesDoCego(motivos) {
   const frases = [];
   const por = (tipo) => motivos.filter((m) => m.tipo === tipo);
@@ -135,170 +113,49 @@ function frasesDoCego(motivos) {
     if (!frases.includes(frase)) frases.push(frase);
   }
   if (falhas.length > 0) {
-    const porStatus = new Map();
-    for (const f of falhas) {
-      const codigo = codigoHttp(f.status);
-      const chave = codigo === null ? "sem resposta" : `HTTP ${codigo}`;
-      porStatus.set(chave, (porStatus.get(chave) ?? 0) + 1);
-    }
-    const detalhe = [...porStatus]
-      .sort((a, b) => (a[0] < b[0] ? -1 : 1))
-      .map(([chave, n]) => `${chave}: ${n}`)
-      .join(", ");
-    frases.push(
-      `${plural(falhas.length, "leitura falhou", "leituras falharam")} (${detalhe}).`,
-    );
+    const codigos = [...new Set(falhas.map(rotuloDaFalha))].sort();
+    frases.push(`Houve leitura que falhou (${codigos.join(", ")}).`);
   }
-  const dias = por("dia-faltando").map((m) => m.dia);
-  if (dias.length > 0) {
-    frases.push(
-      `Faltam os dados de ${plural(dias.length, "dia", "dias")}: ${lista(dias)}.`,
-    );
-  }
-  const semRegistro = por("sem-registro-do-dia").map((m) => m.ref);
-  if (semRegistro.length > 0) {
-    frases.push(
-      `${plural(semRegistro.length, "loja ficou", "lojas ficaram")} sem registro de ontem: ${lista(semRegistro)}.`,
-    );
-  }
-  const semAdicionais = por("sem-adicionais").map((m) => m.ref);
-  if (semAdicionais.length > 0) {
-    frases.push(
-      `${plural(semAdicionais.length, "loja ficou", "lojas ficaram")} sem a leitura dos adicionais pagos: ${lista(semAdicionais)}.`,
-    );
-  }
-  if (por("sem-lojas").length > 0) {
-    frases.push("A lista de lojas da organização veio vazia.");
-  }
-  if (por("estado-ilegivel").length > 0) {
-    frases.push("O arquivo de histórico do vigia está ilegível.");
+  for (const [tipo, frase] of FRASES_DOS_MOTIVOS) {
+    if (por(tipo).length > 0) frases.push(frase);
   }
   return frases;
 }
 
-/** As frases de um alarme: [título curto, ...linhas de detalhe]. */
-function descreverAlarme(a, rotulos) {
-  if (a.regra === "dinheiro") {
-    const porLoja = a.nLojas > 0 ? a.limiteUsd / a.nLojas : 0;
-    const titulo =
-      a.nivel === "vermelho"
-        ? `Supabase: gasto extra estimado de ${formatarUsd(a.extraUsd)} passou do alarme de ${formatarUsd(a.limiteUsd)}`
-        : `Supabase: gasto extra estimado de ${formatarUsd(a.extraUsd)}, mais da metade do alarme de ${formatarUsd(a.limiteUsd)}`;
-    return [
-      titulo,
-      `O extra estimado deste ciclo de cobrança é ${formatarUsd(a.extraUsd)}. O alarme é ${formatarUsd(porLoja)} por loja, e hoje são ${plural(a.nLojas, "loja", "lojas")}: ${formatarUsd(a.limiteUsd)} no total.`,
-      frasesDasCulpadas(a.culpadas, rotulos),
-    ].filter(Boolean);
-  }
-  if (a.regra === "ritmo" && a.motivo === "pico") {
-    return [
-      `Supabase: a saída de dados de ontem foi de ${formatarGb(a.saidaOntemGb)}, bem acima do normal`,
-      `A saída de dados (o que as lojas enviaram para quem as usa) de ontem foi de ${formatarGb(a.saidaOntemGb)}. O normal é até ${formatarGb(a.limiarGb)}: ${enxuto(LIMITES.fatorDoRitmo)} vezes a mediana dos ${enxuto(LIMITES.diasDaMediana)} dias anteriores (${formatarGb(a.medianaGb)}), ou ${enxuto(LIMITES.pisoDoRitmoGb)} GB no mínimo.`,
-      frasesDasCulpadas(a.culpadas, rotulos),
-    ].filter(Boolean);
-  }
-  if (a.regra === "ritmo") {
-    return [
-      `Supabase: no ritmo dos últimos dias o gasto extra do mês chega a ${formatarUsd(a.extraProjetadoUsd)} (alarme de ${formatarUsd(a.limiteUsd)})`,
-      `Se o uso dos últimos ${enxuto(LIMITES.diasDaProjecao)} dias continuar pelos ${plural(a.diasQueFaltam, "dia que falta", "dias que faltam")} do ciclo, o gasto extra estimado chega a ${formatarUsd(a.extraProjetadoUsd)}, acima do alarme de ${formatarUsd(a.limiteUsd)}.`,
-      frasesDasCulpadas(a.culpadas, rotulos),
-    ].filter(Boolean);
-  }
-  if (a.regra === "adicional") {
-    const quem = nomeDaLoja(a.ref, rotulos);
-    const oQue = [limpar(a.nome), `${limpar(a.tipo)}/${limpar(a.id)}`]
-      .filter((t) => t !== "" && t !== "/")
-      .join(", ");
-    return [
-      "Supabase: adicional pago inesperado",
-      `A loja ${quem} tem um adicional pago fora do esperado: ${oQue} (${textoDoPreco(a.preco)}).`,
-    ];
-  }
-  // cego
-  return [
-    "Supabase: o vigia de gasto ficou cego",
-    "O vigia não conseguiu ler tudo o que precisa, e por isso NÃO pode garantir que está tudo bem. Silêncio não vale como tudo certo.",
-    ...frasesDoCego(a.motivos),
-  ];
-}
-
-const ORDEM = ["dinheiro", "ritmo", "adicional", "cego"];
-const porPrioridade = (a, b) => ORDEM.indexOf(a.regra) - ORDEM.indexOf(b.regra);
-
-/** O último dia do ciclo (o `fim` é exclusivo), para mostrar ao leitor. */
-function ultimoDiaDoCiclo(fim) {
-  return new Date(Date.parse(`${fim}T00:00:00Z`) - 86_400_000)
-    .toISOString()
-    .slice(0, 10);
-}
-
 /**
  * @param resultado o retorno de `avaliar`.
- * @param opcoes `{ rotulos }`: `{ [ref]: texto }` para mostrar outra coisa que o
- *   ref (o chamador decide se um nome de loja pode aparecer onde vai a mensagem).
  * @returns `{ veredito, titulo, resumo, corpoDaIssue }`: `resumo` é markdown
  *   para o resumo do run (sempre); `corpoDaIssue` é markdown para a issue, e só
  *   existe no vermelho (senão `null`).
  */
-export function formatarResultado(resultado, { rotulos = {} } = {}) {
-  const alarmes = [...resultado.alarmes].sort(porPrioridade);
-  const descritos = alarmes.map((a) => descreverAlarme(a, rotulos));
-  const adicionais = alarmes.filter((a) => a.regra === "adicional");
-  const lojasComAdicional = new Set(adicionais.map((a) => a.ref)).size;
+export function formatarResultado(resultado) {
   const veredito = resultado.veredito;
+  const vermelhos = resultado.alarmes.filter((a) => a.nivel === "vermelho");
+  const tipos = ORDEM.filter((t) => vermelhos.some((a) => a.regra === t));
+  const amarelo = resultado.alarmes.some((a) => a.nivel === "amarelo");
+  const titulo =
+    tipos.length > 0
+      ? TITULOS[tipos[0]]
+      : amarelo
+        ? "Supabase: o gasto extra está chegando perto do limite"
+        : "Supabase: gasto sob controle";
 
-  const extraUsd = resultado.extra ? resultado.extra.totalUsd : null;
-  const principal = descritos[0];
-  const titulo = principal
-    ? lojasComAdicional > 1 && alarmes[0].regra === "adicional"
-      ? `Supabase: adicional pago inesperado em ${lojasComAdicional} lojas`
-      : principal[0]
-    : `Supabase: gasto sob controle (extra estimado de ${formatarUsd(extraUsd ?? 0)} no ciclo)`;
+  const blocos = tipos.map((tipo) => {
+    if (tipo !== "cego") return `- ${FRASES[tipo]}`;
+    const motivos = vermelhos
+      .filter((a) => a.regra === "cego")
+      .flatMap((a) => a.motivos);
+    return `- ${[FRASES.cego, ...frasesDoCego(motivos)].join(" ")}`;
+  });
+  if (amarelo) blocos.push(`- ${FRASE_AMARELA}`);
 
-  // --- as linhas de cada alarme, com os adicionais cortados ---
-  const blocos = [];
-  let adicionaisMostrados = 0;
-  for (let i = 0; i < alarmes.length; i++) {
-    if (alarmes[i].regra === "adicional") {
-      adicionaisMostrados += 1;
-      if (adicionaisMostrados > MAXIMO_DE_ADICIONAIS) continue;
-    }
-    blocos.push(`- ${descritos[i].slice(1).join(" ")}`);
-  }
-  if (adicionais.length > MAXIMO_DE_ADICIONAIS) {
-    blocos.push(
-      `- E mais ${adicionais.length - MAXIMO_DE_ADICIONAIS} adicional(is) pago(s) inesperado(s) em outras lojas.`,
-    );
-  }
-
-  const ciclo = resultado.ciclo;
-  const tabela = [
-    "| o quê | valor |",
-    "| --- | --- |",
-    `| dia avaliado (UTC) | ${resultado.ontem} |`,
-    `| ciclo | ${ciclo.inicio} a ${ultimoDiaDoCiclo(ciclo.fim)} |`,
-    `| lojas | ${resultado.nLojas} |`,
-    `| extra estimado do ciclo | ${extraUsd === null ? "não calculado" : formatarUsd(extraUsd)} |`,
-    `| alarme vermelho | ${formatarUsd(resultado.limiteUsd)} |`,
-  ];
-  if (resultado.saida) {
-    tabela.push(
-      `| saída de dados de ontem | ${formatarGb(resultado.saida.ontemGb)} (normal: até ${formatarGb(resultado.saida.limiarGb)}) |`,
-    );
-  }
-  const naoMedidos = resultado.extra?.naoMedidos ?? [];
   const avisos = [
-    "A estimativa é um piso: não enxerga a saída de Realtime e do pooler, e o fator de calibração contra a tela Usage do Supabase ainda é a conta do dono.",
+    "A conta do vigia é uma estimativa por baixo; o que vale é a tela e a fatura do Supabase.",
   ];
   // posto pela coleta quando o primeiro dia com dado é depois do começo do ciclo
   if (resultado.contadoDesde) {
     avisos.push(
-      `O total deste ciclo só soma a partir de ${resultado.contadoDesde}: dos dias anteriores o vigia não tem dado (os logs do Supabase duram cerca de 7 dias), e o primeiro dia somado pode estar incompleto. O gasto real é igual ou maior.`,
-    );
-  }
-  if (naoMedidos.length > 0) {
-    avisos.push(
-      `Itens que não entraram na conta por falta de medida: ${naoMedidos.join(", ")}.`,
+      "O histórico do vigia ainda não cobre o ciclo inteiro: o gasto real é igual ou maior.",
     );
   }
 
@@ -308,31 +165,17 @@ export function formatarResultado(resultado, { rotulos = {} } = {}) {
       : veredito === "amarelo"
         ? "### Vigia de gasto do Supabase: atenção (amarelo)"
         : "### Vigia de gasto do Supabase: tudo certo";
-  const resumo = [
-    cabecalho,
-    "",
-    titulo,
-    "",
-    ...tabela,
-    "",
-    ...(blocos.length > 0 ? [...blocos, ""] : []),
-    ...avisos.map((t) => `_${t}_`),
-    "",
-  ].join("\n");
+  const detalhe = blocos.length > 0 ? [...blocos, "", ONDE_OLHAR, ""] : [];
+  const rodape = [...avisos.map((t) => `_${t}_`), ""];
+  const resumo = [cabecalho, "", titulo, "", ...detalhe, ...rodape].join("\n");
 
   const corpoDaIssue =
     veredito === "vermelho"
       ? [
           "O vigia diário de gasto do Supabase soou o alarme.",
           "",
-          ...blocos,
-          "",
-          ...tabela,
-          "",
-          "**O que olhar:** a tela Usage da organização no Supabase, para conferir qual item pesa mais; a tabela acima é uma estimativa feita pelo vigia, não a fatura.",
-          "",
-          ...avisos.map((t) => `_${t}_`),
-          "",
+          ...detalhe,
+          ...rodape,
         ].join("\n")
       : null;
 

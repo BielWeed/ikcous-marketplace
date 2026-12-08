@@ -11,13 +11,21 @@
 // arquivo e nunca de outro nome de variável (um fallback para o segredo das lojas
 // daria a este vigia o alcance dos bancos). Só vai no cabeçalho `Authorization` de
 // um GET para a API do Supabase; nunca entra em URL, log, resumo, estado ou aviso.
-// Antes de gravar qualquer saída o programa confere que o valor do token NÃO está
-// nela, e confere de novo no workflow (varredura antes do upload).
+// Antes de gravar qualquer saída o programa confere que o valor do token (e o da
+// chave da cifra) NÃO está nela, e confere de novo no workflow (varredura antes do
+// upload).
 //
-// O QUE VAI PARA O LOG: só frases fixas e contagens. Nada de corpo de resposta, de
-// mensagem de erro de rede (pode trazer endereço) nem nome de loja.
+// O REPOSITÓRIO É PÚBLICO (08/12/2026): log, resumo, issue e artefato são lidos por
+// qualquer um. Nenhum número nem ref de loja sai em claro: o log tem frases fixas
+// e o veredito; a mensagem (mensagem.mjs) diz só o tipo do alarme; o estado e os
+// valores do último aviso saem cifrados (cofre.mjs, segredo VIGIA_CHAVE_ESTADO).
+// Nada de corpo de resposta nem de mensagem de erro de rede (pode trazer endereço).
 //
-// NÃO É "TUDO CERTO" QUANDO NÃO LEU: segredo ausente, lista de projetos que não
+// O ÚLTIMO AVISO: o passo anterior do workflow deixa num arquivo a issue aberta do
+// vigia (gh issue list). A coleta abre o marcador cifrado dela, compara os valores
+// de agora e manda `piorou` no aviso; o job da issue só cola o marcador novo.
+//
+// NÃO É "TUDO CERTO" QUANDO NÃO LEU: segredo ou chave ausente, lista de projetos que não
 // veio, configuração inválida ou erro inesperado viram um resultado VERMELHO de
 // "vigia cego" (alarme, com issue) e o programa sai com código 1. Leitura de UMA
 // loja que falhou (401/403/429/5xx, rede, corpo ilegível) é uma entrada de `falhas`
@@ -25,17 +33,25 @@
 // vermelho; aí o programa termina com 0, porque a coleta rodou (o job precisa
 // ficar "bem-sucedido" para o estado dele ser o ponto de partida do dia seguinte).
 //
-// UM PEDIDO POR ENDPOINT, PROJETO E DIA: nenhuma repetição (429 vira falha, não
-// nova tentativa), e um limitador global de pedidos por minuto, com janela
-// deslizante. Mais um redirecionamento é falha (`redirect: "manual"`), para o
+// OS PEDIDOS: um por endpoint, projeto e dia, com um limitador global por minuto
+// (janela deslizante). Só o 429 é repetido. Limites da documentação
+// (https://supabase.com/docs/reference/api/start, lida em 08/12/2026): 120 por
+// minuto por usuário, escopo e endpoint, 30 nos de logs de analytics; o cabeçalho
+// `X-RateLimit-Reset` traz os SEGUNDOS até a janela zerar (`Retry-After` não é
+// documentado, mas é lido se vier, e um número grande no reset é lido como epoch).
+// A primeira rodada real recebeu 429 mesmo com 100 por minuto, daí 25. A espera
+// pausa o limitador INTEIRO (todos os trabalhadores), a repetição volta para a
+// fila, e há três tetos: 120 s por espera, 4 tentativas por pedido e 40 min por
+// rodada (o job tem 60). Passado o prazo, o que faltou vira falha e o programa
+// termina normalmente. Redirecionamento é falha (`redirect: "manual"`), para o
 // cabeçalho de autorização nunca ser seguido para outro endereço.
 //
 // SUPOSIÇÕES NÃO VERIFICADAS (só a prova real T0 do vigia as confirma):
 //  - os nomes de coluna dos logs em ClickHouse (`log_attributes[
 //    'response.headers.content_length']` e `...cf_cache_status`, `source =
 //    'edge_logs'`) e o `source` das funções (`function_edge_logs`);
-//  - o limite de pedidos por minuto (PEDIDOS_POR_MINUTO é a margem sob os 120 do
-//    desenho);
+//  - o limite real de pedidos por minuto do endpoint de logs que usamos (a
+//    documentação dá 30 para `logs.all`);
 //  - o que a API devolve para um dia que a retenção já apagou (vazio ou erro): a
 //    coleta aguenta os dois.
 //
@@ -56,7 +72,22 @@ import {
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { chavesDoAlarme } from "./avisar.mjs";
+import {
+  avisadoNaIssue,
+  chavesDoAlarme,
+  ehCofre,
+  issueDaLista,
+  piorou,
+  tiposDoAlarme,
+} from "./avisar.mjs";
+import {
+  NOME_DA_CHAVE,
+  abrirEstado,
+  abrirMarcador,
+  fecharEstado,
+  fecharMarcador,
+  lerChave,
+} from "./cofre.mjs";
 import {
   cicloPorDia,
   diasParaColetar,
@@ -77,10 +108,14 @@ import { avaliar, cicloDoMes, somarDias } from "./regras.mjs";
 
 export const BASE_DA_API = "https://api.supabase.com";
 export const NOME_DO_SEGREDO = "SUPABASE_ACCESS_TOKEN_VIGIA";
-/** Margem sob o limite oficial de 120 pedidos por minuto. */
-export const PEDIDOS_POR_MINUTO = 100;
-export const CONCORRENCIA = 8;
+/** Abaixo dos 30 por minuto dos endpoints de logs. */
+export const PEDIDOS_POR_MINUTO = 25;
+export const CONCORRENCIA = 2;
 export const TEMPO_LIMITE_MS = 20_000;
+export const TENTATIVAS_NO_429 = 4;
+export const ESPERA_SEM_CABECALHO_MS = 60_000;
+export const ESPERA_MAXIMA_MS = 120_000;
+export const PRAZO_DA_RODADA_MS = 40 * 60_000;
 /** Quantos dias antes de ontem a rodada ainda tenta ler (os logs duram 7 dias). */
 export const DIAS_DE_REPOSICAO = 6;
 const POR_PAGINA = 100;
@@ -131,7 +166,7 @@ export function lerToken(env) {
  * intervalo de 60 s. `agora` e `dormir` são injetáveis (o teste usa relógio falso).
  * Devolve `esperarVez()`, que resolve quando o pedido pode sair. As chamadas são
  * atendidas em ordem, uma de cada vez, então os trabalhadores concorrentes não
- * furam a janela.
+ * furam a janela. `esperarVez.pausar(ms)` (o 429) segura TODOS por esse tempo.
  */
 export function criarLimitador({
   porMinuto,
@@ -142,11 +177,16 @@ export function criarLimitador({
     throw new TypeError("`porMinuto` tem de ser um inteiro maior que zero");
   }
   const inicios = [];
+  let liberaEm = 0;
   let fila = Promise.resolve();
-  return function esperarVez() {
+  function esperarVez() {
     const minha = fila.then(async () => {
       for (;;) {
         const t = agora();
+        if (t < liberaEm) {
+          await dormir(liberaEm - t);
+          continue;
+        }
         while (inicios.length > 0 && t - inicios[0] >= 60_000) inicios.shift();
         if (inicios.length < porMinuto) {
           inicios.push(t);
@@ -157,7 +197,11 @@ export function criarLimitador({
     });
     fila = minha.catch(() => undefined);
     return minha;
+  }
+  esperarVez.pausar = (ms) => {
+    liberaEm = Math.max(liberaEm, agora() + ms);
   };
+  return esperarVez;
 }
 
 // ---------- os pedidos ----------
@@ -165,9 +209,36 @@ export function criarLimitador({
 const deuCerto = (status) =>
   Number.isInteger(status) && status >= 200 && status < 300;
 
-/** Um GET. Nunca lança: devolve `{ status, texto }`, com `null` nos dois se não houve resposta. */
-async function pedir(ctx, caminho) {
-  await ctx.limitador();
+/**
+ * Quanto esperar depois de um 429, em ms, ou `null` (não esperar: vira falha) se o
+ * cabeçalho pede mais que o teto ou não se lê. `Retry-After` (segundos ou data) vem
+ * antes de `X-RateLimit-Reset` (segundos, ou epoch em segundos ou ms); sem nenhum,
+ * 60 s.
+ */
+export function esperaDo429(cabecalhos, agoraMs) {
+  const retry = cabecalhos?.get("retry-after") ?? null;
+  const reset = cabecalhos?.get("x-ratelimit-reset") ?? null;
+  const texto = (retry ?? reset)?.trim();
+  if (texto === undefined) return ESPERA_SEM_CABECALHO_MS;
+  let ms = Number.NaN;
+  // um texto como "1.2.3" passa aqui, vira NaN e cai no `return null` abaixo
+  if (/^[\d.]+$/.test(texto)) {
+    const n = Number(texto);
+    if (retry === null && n >= 1e12) ms = n - agoraMs;
+    else if (retry === null && n >= 1e9) ms = n * 1000 - agoraMs;
+    else ms = n * 1000;
+  } else if (retry !== null && /^[A-Za-z]{3}, /.test(texto)) {
+    ms = Date.parse(texto) - agoraMs;
+  }
+  if (!Number.isFinite(ms)) return null;
+  if (ms > ESPERA_MAXIMA_MS) return null;
+  return Math.max(1_000, ms);
+}
+
+const SEM_RESPOSTA = { status: null, texto: null, cabecalhos: null };
+
+/** Um GET. Nunca lança por causa da rede: sem resposta, tudo `null`. */
+async function umPedido(ctx, caminho) {
   try {
     const r = await ctx.fetchFn(`${ctx.base}${caminho}`, {
       method: "GET",
@@ -179,11 +250,40 @@ async function pedir(ctx, caminho) {
       signal: AbortSignal.timeout(ctx.tempoLimiteMs),
     });
     const texto = await r.text();
-    if (texto.length > MAXIMO_DO_CORPO)
-      return { status: r.status, texto: null };
-    return { status: r.status, texto };
+    return {
+      status: r.status,
+      texto: texto.length > MAXIMO_DO_CORPO ? null : texto,
+      cabecalhos: r.headers,
+    };
   } catch {
-    return { status: null, texto: null };
+    return SEM_RESPOSTA;
+  }
+}
+
+/**
+ * O pedido na fila do limitador, repetido só no 429. Passado o prazo da rodada nada
+ * mais é pedido (`ctx.estourou`).
+ */
+async function pedir(ctx, caminho) {
+  const agora = ctx.agora ?? Date.now;
+  const prazo = ctx.prazo ?? Number.POSITIVE_INFINITY;
+  const semTempo = () => agora() >= prazo;
+  for (let tentativa = 1; ; tentativa++) {
+    if (!semTempo()) await ctx.limitador();
+    if (semTempo()) {
+      ctx.estourou = true;
+      return SEM_RESPOSTA;
+    }
+    const r = await umPedido(ctx, caminho);
+    if (r.status !== 429) return r;
+    const espera = esperaDo429(r.cabecalhos, agora());
+    if (espera === null) return r;
+    if (agora() + espera >= prazo) {
+      ctx.estourou = true;
+      return r;
+    }
+    ctx.limitador.pausar?.(espera);
+    if (tentativa >= TENTATIVAS_NO_429) return r;
   }
 }
 
@@ -238,8 +338,8 @@ export async function listarProjetos(ctx, slug) {
 
 /**
  * Lê os `dias` (saída de dados e funções) de todos os projetos e os adicionais
- * (uma vez por projeto). No máximo UM pedido por endpoint, projeto e dia, com
- * `CONCORRENCIA` projetos por vez.
+ * (uma vez por projeto). UM pedido por endpoint, projeto e dia (mais as repetições
+ * do 429), com `CONCORRENCIA` projetos por vez.
  *
  * @returns `{ lidos: { [dia]: { [ref]: registro } }, adicionais, falhas,
  *   saidas, diasComLog }`. Só há registro de (dia, loja) se a saída E as funções
@@ -337,42 +437,86 @@ function lerLimite(texto) {
   return texto.trim() !== "" && Number.isFinite(n) ? n : null;
 }
 
+/** Os valores do último aviso, abertos do marcador cifrado da issue aberta. */
+export function valoresDoUltimoAviso(textoDaIssue, chave) {
+  let aberta;
+  try {
+    aberta = issueDaLista(JSON.parse(textoDaIssue));
+  } catch {
+    return {};
+  }
+  const cofre = aberta ? avisadoNaIssue(aberta)?.cofre : null;
+  return cofre ? abrirMarcador(cofre, chave) : {};
+}
+
+/**
+ * Junta ao resultado o que o aviso precisa: os tipos (públicos), se piorou contra o
+ * último aviso e os valores de agora cifrados. Sem issue aberta (ou sem marcador
+ * que se abra) nada foi avisado: qualquer alarme é piora. Sem a chave não há como
+ * comparar nem cifrar: o job do aviso decide só pelos tipos.
+ */
+function fecharRodada(
+  { coletou, resultado, estado, motivo },
+  { chave, issue },
+) {
+  const chaves = chavesDoAlarme(resultado);
+  const tipos = tiposDoAlarme(resultado);
+  const anteriores = valoresDoUltimoAviso(issue, chave);
+  const cofre =
+    chave && tipos.length > 0 ? fecharMarcador(chaves, chave) : null;
+  return {
+    coletou,
+    resultado,
+    mensagem: formatarResultado(resultado),
+    estado,
+    chaves,
+    tipos,
+    piorou: chave !== null && piorou(chaves, anteriores),
+    cofre: ehCofre(cofre) ? cofre : null,
+    motivo,
+  };
+}
+
 /**
  * Uma rodada inteira. Não imprime nada e não grava nada: devolve o que o
  * `main` grava.
  *
  * @param entrada
- *  - `env`: o ambiente (só `SUPABASE_ACCESS_TOKEN_VIGIA`, `VIGIA_CICLO_DIA`,
- *    `VIGIA_LIMITE_USD_POR_LOJA` são lidos aqui);
+ *  - `env`: o ambiente (só `SUPABASE_ACCESS_TOKEN_VIGIA`, `VIGIA_CHAVE_ESTADO`,
+ *    `VIGIA_CICLO_DIA` e `VIGIA_LIMITE_USD_POR_LOJA` são lidos aqui);
  *  - `hoje`: "AAAA-MM-DD" (UTC); `slug`: o slug da org (ou `null`);
  *  - `historico`: `{ situacao: "primeira" | "baixado" | "erro", texto? }`, o
  *    arquivo de estado da rodada anterior;
- *  - `base`, `fetchFn`, `limitador`, `tempoLimiteMs`: a rede (injetáveis).
- * @returns `{ coletou, resultado, mensagem, estado, chaves }`; `estado` é o
- *   arquivo novo (`null` se nada foi lido).
+ *  - `issue`: o texto da saída de `gh issue list` com a issue aberta (ou `null`);
+ *  - `base`, `fetchFn`, `agora`, `limitador`, `tempoLimiteMs`, `prazoMs`: a rede e o
+ *    relógio (injetáveis).
+ * @returns `{ coletou, resultado, mensagem, estado, chaves, tipos, piorou, cofre,
+ *   motivo }`; `estado` é o arquivo novo, EM CLARO (`null` se nada foi lido), e
+ *   `chaves` são os valores EM CLARO: nenhum dos dois pode ser gravado assim.
  */
 export async function rodar({
   env,
   hoje,
   slug,
   historico,
+  issue = null,
   base = BASE_DA_API,
   fetchFn = fetch,
-  limitador = criarLimitador({ porMinuto: PEDIDOS_POR_MINUTO }),
+  agora = Date.now,
+  limitador = criarLimitador({ porMinuto: PEDIDOS_POR_MINUTO, agora }),
   tempoLimiteMs = TEMPO_LIMITE_MS,
+  prazoMs = PRAZO_DA_RODADA_MS,
 }) {
   const ontem = somarDias(hoje, -1);
-  const cego = (motivo, ciclo = cicloDoMes(ontem)) => {
-    const resultado = resultadoSemColeta({ hoje, ontem, ciclo, motivo });
-    return {
+  const chave = lerChave(env);
+  const fechar = (parte) => fecharRodada(parte, { chave, issue });
+  const cego = (motivo, ciclo = cicloDoMes(ontem)) =>
+    fechar({
       coletou: false,
-      resultado,
-      mensagem: formatarResultado(resultado),
+      resultado: resultadoSemColeta({ hoje, ontem, ciclo, motivo }),
       estado: null,
-      chaves: chavesDoAlarme(resultado),
       motivo,
-    };
-  };
+    });
 
   // --- a configuração e o segredo: sem eles não há o que ler ---
   const diaDoCiclo = lerDiaDoCiclo(env.VIGIA_CICLO_DIA);
@@ -380,6 +524,8 @@ export async function rodar({
   if (diaDoCiclo === null || limite === null) return cego("configuracao");
   const credencial = lerToken(env);
   if (credencial === null) return cego("sem-token");
+  // sem a chave o estado não pode ser guardado sem publicar números
+  if (chave === null) return cego("sem-chave");
   if (typeof slug !== "string" || !RE_SLUG.test(slug)) return cego("org");
   const ciclo = cicloPorDia(diaDoCiclo ?? 1, ontem);
 
@@ -389,7 +535,16 @@ export async function rodar({
   if (historico.situacao === "erro") return cego("historico", ciclo);
 
   // --- a lista de projetos ---
-  const ctx = { base, token: credencial, fetchFn, limitador, tempoLimiteMs };
+  const ctx = {
+    base,
+    token: credencial,
+    fetchFn,
+    limitador,
+    tempoLimiteMs,
+    agora,
+    prazo: agora() + prazoMs,
+    estourou: false,
+  };
   const listados = await listarProjetos(ctx, slug);
   if (listados.erro) return cego("projetos", ciclo);
   const { projetos } = listados;
@@ -398,7 +553,8 @@ export async function rodar({
   let anterior = null;
   let estadoIlegivel = false;
   if (historico.situacao === "baixado") {
-    const lido = lerEstadoAnterior(historico.texto ?? "");
+    const aberto = abrirEstado(historico.texto ?? "", chave, hoje);
+    const lido = aberto.erro ? aberto : lerEstadoAnterior(aberto.texto);
     if (lido.erro) {
       estadoIlegivel = true; // as regras dizem "estado ilegível" (cego)
     } else {
@@ -445,6 +601,7 @@ export async function rodar({
   const falhas = [...dados.falhas];
   const sinal = sinalDeSaidaSemBytes(dados.saidas);
   if (sinal) falhas.push(sinal);
+  if (ctx.estourou) falhas.push({ ref: null, etapa: "prazo", status: null });
 
   const resultado = avaliar({
     hoje,
@@ -458,44 +615,44 @@ export async function rodar({
   });
   // o ciclo começou antes do primeiro dia que há: a soma é parcial, e isso é dito
   if (estado.desde > ciclo.inicio) resultado.contadoDesde = estado.desde;
-  return {
-    coletou: true,
-    resultado,
-    mensagem: formatarResultado(resultado),
-    estado,
-    chaves: chavesDoAlarme(resultado),
-    motivo: null,
-  };
+  return fechar({ coletou: true, resultado, estado, motivo: null });
 }
 
 // ---------- o programa ----------
 
-/** O texto do arquivo de aviso (o que o passo da issue lê). */
-export function textoDoAviso({ mensagem, chaves }) {
+/** O texto do arquivo de aviso (o que o passo da issue lê). Nada em claro de loja. */
+export function textoDoAviso({ mensagem, tipos, piorou: houvePiora, cofre }) {
   return `${JSON.stringify({
-    versao: 1,
+    versao: 2,
     veredito: mensagem.veredito,
     titulo: mensagem.titulo,
     corpo: mensagem.corpoDaIssue,
-    chaves,
+    tipos,
+    piorou: houvePiora,
+    cofre,
   })}\n`;
 }
 
 /**
- * Grava as saídas. Antes, confere que o token não está em nenhuma. Devolve
- * `false` (e não grava nada) se estiver.
+ * Grava as saídas (o estado, cifrado). Antes, confere que nenhum segredo está nelas.
+ * Devolve `false` (e não grava nada) se estiver.
  */
-export function gravarSaidas({ saida, env, segredo, rodada }) {
+export function gravarSaidas({ saida, env, rodada }) {
+  const segredos = [lerToken(env), env[NOME_DA_CHAVE]?.trim()].filter(Boolean);
   const arquivos = [];
   if (rodada.estado) {
     arquivos.push([
       join(saida, "estado.json"),
-      `${JSON.stringify(rodada.estado)}\n`,
+      fecharEstado(rodada.estado, lerChave(env)),
     ]);
   }
   arquivos.push([join(saida, "aviso.json"), textoDoAviso(rodada)]);
-  const textos = [...arquivos.map(([, t]) => t), rodada.mensagem.resumo];
-  if (segredo && textos.some((t) => t.includes(segredo))) return false;
+  const textos = [
+    JSON.stringify(rodada.estado),
+    ...arquivos.map(([, t]) => t),
+    rodada.mensagem.resumo,
+  ];
+  if (textos.some((t) => segredos.some((v) => t.includes(v)))) return false;
   mkdirSync(saida, { recursive: true });
   for (const [caminho, texto] of arquivos) writeFileSync(caminho, texto);
   if (env.GITHUB_STEP_SUMMARY) {
@@ -506,6 +663,11 @@ export function gravarSaidas({ saida, env, segredo, rodada }) {
     appendFileSync(env.GITHUB_OUTPUT, `vermelho=${vermelho}\n`);
   }
   return true;
+}
+
+/** A issue aberta que o passo anterior deixou; `null` se ele não conseguiu ler. */
+function lerIssue(caminho) {
+  return existsSync(caminho) ? readFileSync(caminho, "utf8") : null;
 }
 
 function lerHistorico(env, caminho) {
@@ -534,6 +696,9 @@ export async function main(env = process.env, opcoes = {}) {
     opcoes.historico ?? join("vigia-estado-anterior", "estado.json");
   const hoje = opcoes.hoje ?? new Date().toISOString().slice(0, 10);
   if (!RE_DIA.test(hoje)) return 1;
+  const issue = lerIssue(
+    opcoes.issue ?? join("vigia-issue-aberta", "issue.json"),
+  );
   let rodada;
   try {
     rodada = await rodar({
@@ -541,6 +706,7 @@ export async function main(env = process.env, opcoes = {}) {
       hoje,
       slug: "slug" in opcoes ? opcoes.slug : slugDaOrg(),
       historico: lerHistorico(env, caminhoDoHistorico),
+      issue,
       ...(opcoes.rede ?? {}),
     });
   } catch {
@@ -552,34 +718,20 @@ export async function main(env = process.env, opcoes = {}) {
       ciclo: cicloDoMes(ontem),
       motivo: "inesperado",
     });
-    rodada = {
-      coletou: false,
-      resultado,
-      mensagem: formatarResultado(resultado),
-      estado: null,
-      chaves: chavesDoAlarme(resultado),
-      motivo: "inesperado",
-    };
+    rodada = fecharRodada(
+      { coletou: false, resultado, estado: null, motivo: "inesperado" },
+      { chave: lerChave(env), issue },
+    );
   }
-  const gravou = gravarSaidas({
-    saida,
-    env,
-    segredo: lerToken(env),
-    rodada,
-  });
+  const gravou = gravarSaidas({ saida, env, rodada });
   if (!gravou) {
     console.error(
       "::error::O valor do segredo apareceu numa saída do vigia: nada foi gravado.",
     );
     return 1;
   }
-  const falhas = rodada.resultado.alarmes
-    .filter((a) => a.regra === "cego")
-    .flatMap((a) => a.motivos)
-    .filter((m) => m.tipo === "falha-de-leitura").length;
-  console.log(
-    `Vigia de gasto: ${rodada.resultado.nLojas} lojas, veredito ${rodada.resultado.veredito}, ${falhas} leituras com falha.`,
-  );
+  // o log de um repositório público: só o veredito
+  console.log(`Vigia de gasto: veredito ${rodada.resultado.veredito}.`);
   if (!rodada.coletou) {
     console.error(
       `::error::Vigia de gasto cego. ${fraseDaColeta(rodada.motivo)}`,

@@ -6,7 +6,8 @@
 // Actions: `{ versao: 1, desde, dias: { [AAAA-MM-DD]: { lojas: { [ref]: {
 // bytesSemCache, bytesComCache, funcoes } } } } }`. O formato dos dias é o que
 // regras.mjs lê (`lerEstado`); `desde` é o primeiro dia em que o vigia esperava
-// dado (os dias de antes de o vigia existir não são lacuna).
+// dado (os dias de antes de o vigia existir não são lacuna). No artefato ele vai
+// CIFRADO (cofre.mjs, 08/12/2026: o repositório é público); aqui é sempre em claro.
 //
 // POR QUE O ESTADO GUARDA MAIS QUE 14 DIAS: o ritmo olha os 14 dias de antes de
 // ontem, mas o EXTRA do ciclo soma o ciclo inteiro (até 31 dias). Cortar em 14
