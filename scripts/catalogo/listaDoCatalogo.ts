@@ -30,7 +30,6 @@ export interface Variacao {
   /** `null` = herda o preço do produto (ou falta, ver `faltaPreco`). */
   preco: number | null;
   faltaPreco: boolean;
-  precoBruto: string | null;
   sku: string | null;
   codigoBarras: string | null;
 }
@@ -46,7 +45,6 @@ export interface Item {
   descricao: string | null;
   categoria: string | null;
   preco: number | null;
-  precoBruto: string | null;
   precoOriginal: number | null;
   fontePreco: string | null;
   estoque: number | null;
@@ -135,9 +133,6 @@ export function lerPreco(bruto: unknown): PrecoLido {
   }
   return { valor };
 }
-
-const brutoDe = (v: unknown): string | null =>
-  ausente(v) ? null : String(v).trim();
 
 interface Problemas {
   recusas: string[];
@@ -229,7 +224,6 @@ function lerVariacao(v: unknown, p: Problemas): Variacao | null {
     estoque: lerEstoque(v.estoque, de, p),
     preco: preco.valor,
     faltaPreco: preco.falta,
-    precoBruto: brutoDe(v.preco),
     sku: lerTexto(v.sku, "sku", p),
     codigoBarras: lerCodigo(v.codigoBarras, p),
   };
@@ -389,7 +383,6 @@ function lerItem(o: Objeto, numero: number): Item & Problemas {
     descricao: lerTexto(o.descricao, "descricao", p),
     categoria,
     preco: lido.valor,
-    precoBruto: brutoDe(o.preco),
     precoOriginal: original.valor,
     fontePreco: lerTexto(o.fontePreco, "fontePreco", p),
     estoque,
