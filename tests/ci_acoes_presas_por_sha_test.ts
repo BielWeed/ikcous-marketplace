@@ -13,9 +13,11 @@
  * ou `environment`. Arquivo novo NÃO entra sozinho; mas a trava de completude
  * (último teste) reprova qualquer workflow que passe a citar `secrets.`,
  * `secrets:` ou `environment:` sem estar na lista, então um segredo novo nunca
- * chega a uma ação solta. Os 7 sem segredo (db-ci, e2e-jornadas,
- * frota-conferir, pwa-ci, rodar-na-nuvem, rpc-ci, vigia-do-vigia) seguem por
- * etiqueta: decisão deles, fora desta trava.
+ * chega a uma ação solta. (vigia-de-gasto.yml, de 02/12/2026, entrou na lista
+ * ao nascer: o segredo do vigia tem alcance de organização. vigia-do-vigia.yml
+ * entrou em 08/12/2026: passou a entregar o token do run a um passo.) Os 6 sem
+ * segredo (db-ci, e2e-jornadas, frota-conferir, pwa-ci, rodar-na-nuvem, rpc-ci)
+ * seguem por etiqueta: decisão deles, fora desta trava.
  *
  * Regra: TODA linha `uses:` (ação de terceiro ou `actions/*` oficial) tem de ser
  * `dono/acao[/caminho]@<40 hex minúsculo> # <etiqueta>`. Só `./` (ação local,
@@ -52,6 +54,8 @@ const COBERTOS = [
   "medir-token-da-org.yml",
   "objetos-da-frota.yml",
   "publicar-functions.yml",
+  "vigia-de-gasto.yml",
+  "vigia-do-vigia.yml",
 ];
 
 const LINHA_USES = /^\s*-?\s*["']?uses["']?\s*:\s*(.*)$/;

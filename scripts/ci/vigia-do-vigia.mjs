@@ -139,23 +139,98 @@ export function decidir({ urlConfigurada, corpo, avisoArmado = false }) {
   return verde(`Tudo certo: o vigia rodou há ${quanto(idade)}.${aviso}`);
 }
 
+// ---------- o vigia diário de gasto do Supabase (02/12/2026) ----------
+//
+// O vigia de gasto (.github/workflows/vigia-de-gasto.yml) roda uma vez por dia, e
+// "silêncio nunca vale como tudo bem": se ele parar (agendamento desligado pelo
+// GitHub, workflow apagado, segredo que sumiu, minutos acabados), ninguém é avisado
+// do gasto. Este passo confere que ele teve uma rodada BEM-SUCEDIDA nas últimas 36
+// horas (um dia de agenda, mais o atraso que o GitHub costuma ter, mais uma folga).
+// Uma rodada vermelha de gasto, com issue aberta, ainda conta como bem-sucedida: o
+// vigia rodou e avisou. A entrada é uma lista `[{ "createdAt": ... }]` que o
+// workflow monta com o `gh run list` das rodadas agendadas e das disparadas à mão
+// (nunca as de PR), e a falha em obtê-la é VERMELHO (não dá para provar que ele
+// está vivo).
+
+/** Passou disto (36 h) sem uma rodada bem-sucedida do vigia de gasto, ele está parado. */
+export const LIMITE_GASTO_SEGUNDOS = 36 * 3600;
+/** Relógio de runner adiantado até 1 h não é erro; mais que isso, a data não é confiável. */
+const TOLERANCIA_DE_RELOGIO_SEGUNDOS = 3600;
+
+const ilegivelGasto = () =>
+  vermelho(
+    "Não consegui ler a lista de rodadas do vigia de gasto do Supabase. Sem prova de que ele está rodando, o alerta fica vermelho.",
+  );
+
+/**
+ * @param {{ corpo: string | null, agora: number }} entrada `corpo` é o texto do
+ *   `gh run list` (ou null se o gh falhou) e `agora` é `Date.now()`.
+ * @returns {{ veredito: "verde" | "vermelho", frase: string }}
+ */
+export function decidirGasto({ corpo, agora }) {
+  if (typeof corpo !== "string") {
+    return vermelho(
+      "Não consegui consultar as rodadas do vigia de gasto do Supabase (o GitHub não respondeu). Sem isso, não dá para saber se ele está rodando.",
+    );
+  }
+  let rodadas;
+  try {
+    rodadas = JSON.parse(corpo);
+  } catch {
+    return ilegivelGasto();
+  }
+  if (!Array.isArray(rodadas)) return ilegivelGasto();
+  if (rodadas.length === 0) {
+    return vermelho(
+      "O vigia de gasto do Supabase nunca teve uma rodada bem-sucedida. Sem ele, o gasto extra da organização não está sendo vigiado.",
+    );
+  }
+  const datas = [];
+  for (const r of rodadas) {
+    const texto = r !== null && typeof r === "object" ? r.createdAt : undefined;
+    if (typeof texto !== "string") return ilegivelGasto();
+    const ms = Date.parse(texto);
+    if (!Number.isFinite(ms)) return ilegivelGasto();
+    datas.push(ms);
+  }
+  const recente = Math.max(...datas);
+  const idade = Math.floor((agora - recente) / 1000);
+  if (idade < -TOLERANCIA_DE_RELOGIO_SEGUNDOS) return ilegivelGasto();
+  if (idade > LIMITE_GASTO_SEGUNDOS) {
+    return vermelho(
+      `O vigia de gasto do Supabase está parado: a última rodada bem-sucedida foi há ${quanto(idade)} (o limite é ${quanto(LIMITE_GASTO_SEGUNDOS)}).`,
+    );
+  }
+  return verde(
+    `Tudo certo: o vigia de gasto do Supabase rodou há ${quanto(Math.max(idade, 0))}.`,
+  );
+}
+
 function main(argv, env) {
-  const urlConfigurada = (env.GESTAO_URL_PUBLICA ?? "").trim() !== "";
-  const arquivo = argv[0];
+  const gasto = argv[0] === "--gasto";
+  const arquivo = gasto ? argv[1] : argv[0];
   const corpo =
     arquivo && existsSync(arquivo) ? readFileSync(arquivo, "utf8") : null;
-  const avisoArmado = lerAvisoArmado(env.GESTAO_AVISO_ARMADO);
-  const { veredito, frase } = decidir({ urlConfigurada, corpo, avisoArmado });
+  const { veredito, frase } = gasto
+    ? decidirGasto({ corpo, agora: Date.now() })
+    : decidir({
+        urlConfigurada: (env.GESTAO_URL_PUBLICA ?? "").trim() !== "",
+        corpo,
+        avisoArmado: lerAvisoArmado(env.GESTAO_AVISO_ARMADO),
+      });
 
   if (veredito === "vermelho") console.log(`::error::${frase}`);
   else console.log(frase);
   if (env.GITHUB_STEP_SUMMARY) {
+    const sujeito = gasto
+      ? "Vigia do vigia (vigia de gasto)"
+      : "Vigia do vigia";
     const titulo =
       veredito === "verde"
-        ? "Vigia do vigia: tudo certo"
+        ? `${sujeito}: tudo certo`
         : veredito === "desligado"
-          ? "Vigia do vigia: desligado"
-          : "Vigia do vigia: ATENÇÃO";
+          ? `${sujeito}: desligado`
+          : `${sujeito}: ATENÇÃO`;
     appendFileSync(env.GITHUB_STEP_SUMMARY, `### ${titulo}\n\n${frase}\n`);
   }
   return veredito === "vermelho" ? 1 : 0;

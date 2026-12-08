@@ -35,6 +35,15 @@
 # nem caminho secreto. Se um dia a URL carregar algo sensível, tem de virar
 # segredo do repositório (esse o GitHub mascara no log).
 # O agendamento só dispara a partir do ramo padrão do GitHub.
+#
+# O VIGIA DE GASTO DO SUPABASE (02/12/2026): um segundo passo confere que o
+# workflow vigia-de-gasto.yml teve uma rodada BEM-SUCEDIDA nas últimas 36 horas
+# (`gh run list`, só leitura, com o GITHUB_TOKEN do próprio run). É por isso que as
+# permissões ganham `actions: read` (listar as rodadas do outro workflow); nada de
+# escrita. Sem rodada recente, sem rodada nunca, ou sem conseguir consultar, o passo
+# fica VERMELHO. Roda mesmo se o passo da gestão falhar (`always()`), e o job fica
+# vermelho se qualquer um dos dois falhar. O token do run não é um segredo do
+# repositório e não aparece no `run:`.
 name: Vigia do vigia
 
 on:
@@ -44,6 +53,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   vigiar:
@@ -51,7 +61,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
@@ -69,3 +79,34 @@ jobs:
               --output "$corpo" -- "${GESTAO_URL_PUBLICA%/}/api/saude-publica" || rm -f "$corpo"
           fi
           node scripts/ci/vigia-do-vigia.mjs "$corpo"
+
+      # O vigia de gasto do Supabase rodou nas últimas 36 horas? Roda sempre, mesmo se
+      # o passo acima falhar. O resultado (ou a falta dele) vai para o script, que
+      # decide; se o `gh` falhar não há arquivo e o script lê "sem resposta". Só
+      # contam rodadas AGENDADAS ou disparadas À MÃO: `--branch` compara só o NOME do
+      # ramo, e um PR de fork com ramo de mesmo nome calaria este vigia.
+      - name: Confere que o vigia de gasto do Supabase rodou nas últimas 36 horas
+        if: ${{ always() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORIO: ${{ github.repository }}
+          # só rodadas do ramo padrão: rodada à mão noutro ramo pula a coleta e pode
+          # sair "success", e isso não prova que o vigia de gasto leu o Supabase
+          RAMO_PADRAO: ${{ github.event.repository.default_branch }}
+        run: |
+          corpo="$RUNNER_TEMP/rodadas-do-vigia-de-gasto.json"
+          rm -f "$corpo"
+          listar() {
+            gh run list --repo "$REPOSITORIO" --workflow vigia-de-gasto.yml --branch "$RAMO_PADRAO" --event "$1" --status success --limit 1 --json createdAt --jq '.[].createdAt' 2>/dev/null
+          }
+          if agendada="$(listar schedule)" && manual="$(listar workflow_dispatch)"; then
+            # a mais recente das duas (a data ISO em UTC se compara como texto)
+            recente="$agendada"
+            if [[ "$manual" > "$recente" ]]; then recente="$manual"; fi
+            if [ -n "$recente" ]; then
+              printf '[{"createdAt":"%s"}]\n' "$recente" > "$corpo"
+            else
+              echo '[]' > "$corpo"
+            fi
+          fi
+          node scripts/ci/vigia-do-vigia.mjs --gasto "$corpo"

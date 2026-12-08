@@ -1,0 +1,35 @@
+{
+  "selected_addons": [
+    {
+      "type": "compute_instance",
+      "variant": {
+        "id": "ci_micro",
+        "name": "Micro",
+        "price": {
+          "description": "micro",
+          "type": "usage",
+          "interval": "hourly",
+          "amount": 0.01344
+        }
+      }
+    },
+    {
+      "type": "pitr",
+      "variant": {
+        "id": "pitr_7",
+        "name": "PITR 7 dias",
+        "price": {
+          "description": "PITR 7 dias",
+          "type": "fixed",
+          "interval": "monthly",
+          "amount": 100
+        }
+      }
+    },
+    {
+      "type": "tipo_que_o_supabase_criar_amanha",
+      "variant": { "id": "novo_default", "name": "Novo" }
+    }
+  ],
+  "available_addons": []
+}

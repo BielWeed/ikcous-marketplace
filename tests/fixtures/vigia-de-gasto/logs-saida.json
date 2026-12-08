@@ -1,0 +1,9 @@
+{
+  "result": [
+    { "cf_cache_status": "HIT", "bytes": "1048576", "pedidos": "120" },
+    { "cf_cache_status": "MISS", "bytes": 2097152, "pedidos": 300 },
+    { "cf_cache_status": "DYNAMIC", "bytes": "524288", "pedidos": "40" },
+    { "cf_cache_status": null, "bytes": "1024", "pedidos": "2" },
+    { "cf_cache_status": "HIT", "bytes": null, "pedidos": "5" }
+  ]
+}

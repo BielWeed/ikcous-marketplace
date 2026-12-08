@@ -1,0 +1,199 @@
+# O VIGIA DIÁRIO DE GASTO DO SUPABASE (02/12/2026). O dono desligou o teto de gasto
+# (Spend Cap) da organização "IKCOUS Lojas" e este workflow é a rede de segurança:
+# uma vez por dia lê o USO de cada loja pela API de gestão do Supabase (SÓ LEITURA,
+# SÓ GET) e avisa quando (a) o gasto extra estimado da organização passa de US$ 2
+# por loja no ciclo, (b) a saída de dados de ontem dispara, (c) aparece um adicional
+# pago que ninguém contratou ou (d) o próprio vigia fica CEGO. Silêncio nunca vale
+# como "tudo bem": sem o segredo, sem a lista de projetos ou com uma leitura que
+# falhou o resultado é VERMELHO.
+#
+# O DESENHO: DESENHO-VIGIA-DE-GASTO-SUPABASE-02-12.md. A decisão mora em
+# scripts/ci/vigia-de-gasto/ (regras.mjs, leitura.mjs, mensagem.mjs, estado.mjs,
+# coletar.mjs, avisar.mjs); os testes, em tests/ci_vigia_de_gasto_*_test.ts (servidor
+# falso local, nenhuma rede real).
+#
+# COMO LIGAR (é do dono, no navegador dele): Settings -> Secrets and variables ->
+# Actions -> aba Secrets -> "New repository secret", nome SUPABASE_ACCESS_TOKEN_VIGIA,
+# valor = um token do Supabase SÓ DE LEITURA dessa organização (não é o token das
+# lojas). Opcional, aba Variables: VIGIA_CICLO_DIA = o dia do mês em que o ciclo de
+# cobrança do Supabase começa (1 a 31; sem a variável vale o mês civil, dia 1).
+# Enquanto o segredo não existir o job FALHA com uma frase em português e abre a
+# issue "o vigia de gasto ficou cego": isso é o alarme, não um verde.
+#
+# COMO O ESTADO VIAJA: o arquivo de estado (um registro por dia e por loja) é um
+# artefato de 90 dias; cada rodada baixa o da última rodada bem-sucedida, soma o dia
+# novo e sobe o artefato de novo. Rodada que não pôde ler NÃO sobe estado (sai com
+# erro), então a seguinte parte do último estado bom.
+#
+# SEGURANÇA (o segredo tem alcance de organização):
+#  - gatilhos: SÓ `schedule` e `workflow_dispatch`. Nenhum pull_request, nenhum
+#    pull_request_target, nenhum push: código de PR ou de fork nunca roda aqui com o
+#    segredo. O job ainda recusa fork, PR e qualquer ramo que não seja o padrão;
+#  - permissões mínimas por job: o job da coleta tem `contents: read` e `actions:
+#    read` (baixar o estado anterior) e NADA de escrita; `issues: write` existe só no
+#    job do aviso, que NÃO recebe o segredo;
+#  - o segredo só existe no passo da coleta (o último com ele): o checkout, a
+#    varredura, o upload e o job do aviso nunca o veem, e nenhum passo imprime o
+#    ambiente. O programa só o põe no cabeçalho de um GET para api.supabase.com;
+#  - antes do upload uma varredura procura qualquer cara de token nas saídas, e o
+#    próprio programa já conferiu que o valor exato do segredo não está nelas;
+#  - tudo que vem de fora (vars, inputs) chega ao shell por variável de ambiente,
+#    nunca interpolado no script; ações presas por SHA de 40 caracteres.
+name: Vigia de gasto do Supabase
+run-name: "vigia diário de gasto do Supabase"
+
+on:
+  schedule:
+    # todo dia, 09:23 UTC (06:23 em São Paulo); minuto quebrado para fugir do
+    # horário cheio, em que o GitHub atrasa os agendamentos
+    - cron: "23 9 * * *"
+  workflow_dispatch:
+    inputs:
+      limite_usd_por_loja:
+        description: "OPCIONAL, só para TESTAR o alarme: limite em dólar por loja (ex.: -1 força o vermelho). Vazio = o limite de verdade (2)."
+        required: false
+        default: ""
+
+permissions: {}
+
+concurrency:
+  group: vigia-de-gasto
+  cancel-in-progress: false
+
+jobs:
+  coletar:
+    name: Lê o uso e avalia o gasto
+    # Nunca em PR, nunca em fork, e só do ramo padrão do repositório (o segredo só
+    # chega a código que já foi revisado e juntado).
+    if: ${{ github.event_name != 'pull_request' && !github.event.repository.fork && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      vermelho: ${{ steps.coleta.outputs.vermelho }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      # Só o `fetch` do próprio Node: nenhum `npm ci` aqui.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: "24"
+
+      # O estado da rodada anterior. Nunca falha o passo: o resultado vai para a
+      # coleta, que trata "erro" como falha de leitura (vigia cego) e "primeira"
+      # como o começo do histórico. Não vê o segredo do Supabase. Só olha rodadas do
+      # RAMO PADRÃO: uma rodada à mão noutro ramo pula o job da coleta e pode sair
+      # "success" sem ter coletado nada, e o histórico seguinte viria vazio (cego).
+      # E só rodadas AGENDADAS ou disparadas À MÃO: `--branch` compara só o NOME do
+      # ramo, e num repositório público um PR de fork com ramo de mesmo nome entra
+      # na lista e envenenaria o histórico. O `--event` filtra no GitHub, então
+      # nenhuma quantidade de rodadas de PR empurra a verdadeira para fora.
+      - name: Baixa o histórico da rodada anterior
+        id: historico
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORIO: ${{ github.repository }}
+          RAMO_PADRAO: ${{ github.event.repository.default_branch }}
+        run: |
+          pasta="vigia-estado-anterior"
+          mkdir -p "$pasta"
+          situacao="erro"
+          listar() {
+            gh run list --repo "$REPOSITORIO" --workflow vigia-de-gasto.yml --branch "$RAMO_PADRAO" --event "$1" --status success --limit 1 --json createdAt,databaseId --jq '.[] | "\(.createdAt) \(.databaseId)"'
+          }
+          if agendada="$(listar schedule)" && manual="$(listar workflow_dispatch)"; then
+            # a mais recente das duas (a data ISO em UTC se compara como texto)
+            recente="$agendada"
+            if [[ "$manual" > "$recente" ]]; then recente="$manual"; fi
+            id="${recente##* }"
+            if [ -z "$id" ]; then
+              situacao="primeira"
+            elif gh run download "$id" --repo "$REPOSITORIO" --name vigia-de-gasto-estado --dir "$pasta" >/dev/null 2>&1 && achado="$(find "$pasta" -type f -name estado.json | head -n 1)" && [ -n "$achado" ]; then
+              # o gh pode pôr o arquivo numa subpasta: o programa lê sempre o mesmo caminho
+              [ "$achado" = "$pasta/estado.json" ] || mv -f "$achado" "$pasta/estado.json"
+              situacao="baixado"
+            fi
+          fi
+          echo "situacao=$situacao" >> "$GITHUB_OUTPUT"
+          echo "Histórico da rodada anterior: $situacao."
+
+      # O ÚNICO passo com o segredo. Sem ele o programa sai com erro e frase em
+      # português, e deixa o aviso de "vigia cego" para o job seguinte.
+      - name: Lê o uso, avalia as regras e deixa o resumo
+        id: coleta
+        env:
+          SUPABASE_ACCESS_TOKEN_VIGIA: ${{ secrets.SUPABASE_ACCESS_TOKEN_VIGIA }}
+          VIGIA_HISTORICO: ${{ steps.historico.outputs.situacao }}
+          VIGIA_CICLO_DIA: ${{ vars.VIGIA_CICLO_DIA }}
+          VIGIA_LIMITE_USD_POR_LOJA: ${{ inputs.limite_usd_por_loja }}
+        run: node scripts/ci/vigia-de-gasto/coletar.mjs
+
+      # Antes de qualquer upload: nenhuma saída pode ter cara de token. Não vê o
+      # segredo (o programa já conferiu o valor exato; aqui é a rede de baixo).
+      - name: Varre a saída em busca de segredo
+        id: varredura
+        if: ${{ always() }}
+        run: |
+          if [ -d vigia-saida ] && grep -rEq -e 'sbp_[A-Za-z0-9]{20,}' -e 'sb_secret_[A-Za-z0-9_-]{10,}' -e 'eyJ[A-Za-z0-9_-]{10,}[.][A-Za-z0-9_-]{10,}' -e 'Bearer [A-Za-z0-9._-]{10,}' -e '[Aa]uthorization' -- vigia-saida; then
+            echo "::error::A saída do vigia parece conter um segredo: nada será enviado como artefato."
+            exit 1
+          fi
+
+      - name: Guarda o estado para a próxima rodada
+        if: ${{ always() && steps.varredura.outcome == 'success' && hashFiles('vigia-saida/estado.json') != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: vigia-de-gasto-estado
+          path: vigia-saida/estado.json
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Guarda o aviso para o job da issue
+        if: ${{ always() && steps.varredura.outcome == 'success' && hashFiles('vigia-saida/aviso.json') != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: vigia-de-gasto-aviso
+          path: vigia-saida/aviso.json
+          retention-days: 7
+          if-no-files-found: error
+
+  avisar:
+    name: Abre ou atualiza a issue do alarme
+    needs: coletar
+    # Também quando a coleta QUEBRA antes de deixar a saída (erro de import, saída
+    # barrada pela conferência do segredo): sem isso o vigia cego não abre issue.
+    if: ${{ always() && (needs.coletar.outputs.vermelho == 'true' || needs.coletar.result == 'failure') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # O ÚNICO job com escrita, e ele NÃO recebe o segredo do Supabase.
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: "24"
+
+      # Sem aviso.json (a coleta quebrou antes de gravá-lo) o download falha e o job
+      # segue: o avisar.mjs abre a issue com o texto fixo de "vigia cego".
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        continue-on-error: true
+        with:
+          name: vigia-de-gasto-aviso
+          path: vigia-aviso
+
+      # Uma issue por vez: só comenta de novo se o quadro piorar mais de 25% (ou
+      # mudar de natureza). O dono é mencionado na issue nova.
+      - name: Abre ou comenta na issue do vigia
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VIGIA_DONO: ${{ github.repository_owner }}
+        run: node scripts/ci/vigia-de-gasto/avisar.mjs vigia-aviso/aviso.json

@@ -1,0 +1,63 @@
+{
+  "projects": [
+    {
+      "ref": "aaaaaaaaaaaaaaaaaaaa",
+      "name": "loja-ficticia-um",
+      "cloud_provider": "AWS",
+      "region": "sa-east-1",
+      "is_branch": false,
+      "status": "ACTIVE_HEALTHY",
+      "inserted_at": "2026-11-20T12:00:00.000Z",
+      "databases": [
+        {
+          "identifier": "aaaaaaaaaaaaaaaaaaaa",
+          "type": "PRIMARY",
+          "region": "sa-east-1",
+          "status": "ACTIVE_HEALTHY",
+          "cloud_provider": "AWS",
+          "infra_compute_size": "micro",
+          "disk_volume_size_gb": 8,
+          "disk_type": "gp3"
+        }
+      ]
+    },
+    {
+      "ref": "bbbbbbbbbbbbbbbbbbbb",
+      "name": "loja-ficticia-dois",
+      "cloud_provider": "AWS",
+      "region": "sa-east-1",
+      "is_branch": false,
+      "status": "ACTIVE_HEALTHY",
+      "inserted_at": "2026-11-21T12:00:00.000Z",
+      "databases": [
+        {
+          "identifier": "bbbbbbbbbbbbbbbbbbbb",
+          "type": "PRIMARY",
+          "region": "sa-east-1",
+          "status": "ACTIVE_HEALTHY",
+          "cloud_provider": "AWS",
+          "disk_volume_size_gb": 12
+        },
+        {
+          "identifier": "bbbbbbbbbbbbbbbbbbbb-rr",
+          "type": "READ_REPLICA",
+          "region": "sa-east-1",
+          "status": "ACTIVE_HEALTHY",
+          "cloud_provider": "AWS",
+          "disk_volume_size_gb": 8
+        }
+      ]
+    },
+    {
+      "ref": "cccccccccccccccccccc",
+      "name": "loja-ficticia-tres",
+      "cloud_provider": "AWS",
+      "region": "sa-east-1",
+      "is_branch": false,
+      "status": "INACTIVE",
+      "inserted_at": "2026-11-22T12:00:00.000Z",
+      "databases": []
+    }
+  ],
+  "pagination": { "count": 3, "limit": 100, "offset": 0 }
+}
