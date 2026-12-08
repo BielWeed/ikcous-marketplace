@@ -102,7 +102,17 @@ ele enxerga uma organização só, a central.
 
 **Que token é esse:** um "scoped personal access token" (começa com `sbp_fc`), só da organização
 "IKCOUS Lojas". As permissões abaixo são as mínimas escolhidas em 08/12/2026; **a escrita ainda não
-foi exercitada** (a prova só lê). Se um passo responder 403, aumente só a permissão que ele citar.
+foi exercitada** (a prova só lê). Se um passo responder 403, aumente só a permissão que ele citar,
+**menos a escrita em Project settings**: ela permite apagar e pausar qualquer loja da organização.
+
+O que este token **não** faz, de propósito:
+
+- **Ligar o gancho de e-mail pelo workflow** (`ativar-email-do-login.yml`), que pede escrita em Auth
+  config e Project settings. Na loja nova usa-se o `ligar-email`, no PC do dono
+  ([ligar-loja-nova.md, passo 16](ligar-loja-nova.md#passo-16--ligar-o-gancho-de-e-mail-e-subir-o-limite--ligar-email)).
+- **O `conferir-banco-da-loja.yml` com `consulta=backups`**, que é o padrão do campo: ele exige a
+  permissão Backups (leitura), que o token não tem. Numa loja que usa este token, escolha outra
+  `consulta` ou não rode essa.
 
 1. **No Chrome:** avatar (canto de cima à direita) → Account → Access Tokens → "Generate new
    token".
@@ -143,7 +153,7 @@ foi exercitada** (a prova só lê). Se um passo responder 403, aumente só a per
 
 **Se der "o segredo é amplo demais":** o token gravado alcança mais do que a organização. Nenhuma
 loja entra no cadastro com ele. Gere outro token com acesso só à "IKCOUS Lojas", grave por cima
-com o mesmo `gh secret set` e rode a prova de novo. Depois, **revogue o token largo** em Account →
+no mesmo segredo do repositório e rode a prova de novo. Depois, **revogue o token largo** em Account →
 Access Tokens (o botão de apagar ao lado dele).
 
 ---
@@ -272,6 +282,6 @@ Supabase e não muda dado nenhum.
 | Vercel Pro | Billing do time → voltar ao Hobby (decisão do dono). O projeto não muda de id. |
 | Slug em `org-central.json` (passo 7 do plano, 01/12) | Um PR que volta o `slug` para `null`. **Vale quando** o slug gravado se mostrar errado, ou quando for preciso parar de abrir loja na organização (por exemplo, a prova do token deu "o segredo é amplo demais" e não há conserto na hora). Efeito: todo `criar-projeto` volta a responder NÃO e o `medir-token-da-org.yml` fica vermelho sem rede. **Não vale** para "tirar a IKCOUS da organização": o arquivo não move projeto nenhum, e a IKCOUS continua lá, publicando com o próprio segredo (`SUPABASE_ACCESS_TOKEN_IKCOUS`). |
 | `autorizar` | Revogar no painel: "IKCOUS Lojas" → Organization settings → OAuth Apps → Authorized apps → Revoke (confira o nome na tela). Todo passo de loja para até um `autorizar` novo. |
-| `SUPABASE_ACCESS_TOKEN_LOJAS` | Revogar o token em Account → Access Tokens. O segredo do GitHub fica com um valor que não vale mais, e os workflows das lojas da organização param com 401 (falha fechada). Para trocar, grave um token novo por cima, nos dois lugares (`gh secret set` com `--env cofre-das-lojas` e sem ele, como na receita acima), e rode a prova de novo. |
+| `SUPABASE_ACCESS_TOKEN_LOJAS` | Revogar o token em Account → Access Tokens. O segredo do GitHub fica com um valor que não vale mais, e os workflows das lojas da organização param com 401 (falha fechada). Para trocar, grave um token novo por cima no segredo do **repositório** (passo 2 de [O token dos workflows](#o-token-dos-workflows-e-a-prova-do-escopo)) e rode a prova de novo. |
 | Transferir a Savy | Transferir de volta para `loja-Savy-cliente-01`. Dados, endereço e chaves não mudam. |
 | A cópia do banco no PC | Os arquivos em `$env:LOCALAPPDATA\ikcous\copias\` ficam até o dono decidir apagar (dado de cliente; não apagar antes de a transferência estar confirmada). |

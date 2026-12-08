@@ -48,7 +48,7 @@ ele nunca vê nem digita.
 | 13 | `primeira-admin` | Promove a conta | Digita o e-mail da lojista no terminal |
 | 14 | `definir-dono` | Grava a dona | Nada |
 | 15 | Gmail e Mercado Pago no painel | — | (a lojista) |
-| 16 | Ligar o gancho de e-mail | O workflow `ativar-email-do-login.yml` liga | Dispara o workflow (ou autoriza o agente a disparar) |
+| 16 | Ligar o gancho de e-mail | O `ligar-email` liga, neste PC, com a autorização do 0d | Nada (só acompanhar) |
 | 17 | `conferir` | Só lê | Nada |
 | — | `trocar-dono` (raro) | Troca a dona | Digita as 3 confirmações |
 
@@ -70,7 +70,7 @@ Nada disso o script faz por você. Os itens 1 a 3 são os passos **0c, 0d e 0e**
    ([receita](org-central-supabase.md#o-token-dos-workflows-e-a-prova-do-escopo)). Feito em
    08/12/2026; vence por volta de 08/03/2027. O `nova-loja` não
    usa esse token (ele usa a autorização do 0d): o token é dos workflows do GitHub, ou seja, do
-   cadastro da loja (passo 7), da release e do passo 16.
+   cadastro da loja (passo 7) e da release. O passo 16 também não usa esse token.
 4. **A CLI `vercel` logada** (para o `endereco-livre`, passo 1, e para o `endereco`): instalada global pelo npm (no Windows, o
    `vercel.cmd` com `node_modules\vercel\dist\vc.js` ao lado, no PATH; `npx` não serve) e logada
    numa conta com acesso ao time `gabriels-projects-5a19f6ee`.
@@ -80,7 +80,7 @@ Nada disso o script faz por você. Os itens 1 a 3 são os passos **0c, 0d e 0e**
    > leitura do domínio falhou sem um código legível", rode `vercel whoami` na mesma janela: tem
    > de mostrar o seu usuário.
 5. **A CLI `supabase` e a `gh`** instaladas e logadas: a `supabase` é o plano B do download do
-   código das functions (passo 8) e a `gh` dispara os workflows (passos 0e e 16).
+   código das functions (passo 8) e a `gh` dispara os workflows (o 0e e a chave do plano).
 6. **Um checkout limpo e no topo da release** (veja [Abrir o terminal](#abrir-o-terminal-no-lugar-certo)).
 7. **A fatura da organização central em dia** (senão o `criar-projeto` para com HTTP 402).
 
@@ -159,7 +159,7 @@ lugar nenhum além da própria loja.
 | 13 | Dono | `primeira-admin`: ela vira administradora | comando pronto |
 | 14 | Agente | `definir-dono`: a administradora única vira a dona | comando pronto |
 | 15 | Lojista | **Parte B**: liga o Gmail e o Mercado Pago no painel | — |
-| 16 | Agente | Ligar o gancho de e-mail e subir o limite de e-mails | depende do 7 |
+| 16 | Agente | `ligar-email`: liga o gancho de e-mail e sobe o limite de e-mails | comando pronto; depende do 8 e da Parte B |
 | 17 | Agente | `conferir`: a loja está pronta para vender? | comando pronto (só lê), mas **hoje nunca diz "pronta"** (veja o passo 17) |
 | 18 | Dono | Ligar a loja nova no app de gestão ("Lojas"): hoje é **manual** | **sem comando e sem alarme**: se for esquecido, nada acusa (veja o passo 18) |
 
@@ -191,7 +191,7 @@ fila inteira com os três feitos à mão. Conferida contra o código em 08/12/20
 
 **Antes de começar:** os itens de [Antes de começar](#antes-de-começar--o-que-o-dono-precisa-ter-pronto),
 inclusive o 0e: sem o segredo `SUPABASE_ACCESS_TOKEN_LOJAS` no repositório não junte o PR do
-cadastro (o workflow da chave do plano, o gancho de e-mail e a release dependem dele). Da lojista:
+cadastro (o workflow da chave do plano e a release dependem dele). Da lojista:
 nome da loja, 3 cores, cidade e UF (opcionais) e o logo (PNG, JPEG ou SVG até 20 MB; sem logo, sai
 um símbolo neutro).
 
@@ -222,7 +222,7 @@ Só siga com o passo anterior em SIM.
 | 18 | Dono | `primeira-admin` |
 | 19 | Agente | `definir-dono` |
 | 20 | Lojista | Parte B: Gmail e Mercado Pago |
-| 21 | Agente | [Ligar o gancho de e-mail](#passo-16--ligar-o-gancho-de-e-mail-e-subir-o-limite--depende-do-cadastro) e rodar `login` de novo |
+| 21 | Agente | [`ligar-email`: ligar o gancho de e-mail](#passo-16--ligar-o-gancho-de-e-mail-e-subir-o-limite--ligar-email) |
 | 22 | Agente e dono | **[Conferir à mão](#conferência-à-mão-passo-22)** |
 
 ### A marca (passo 8)
@@ -309,8 +309,9 @@ node scripts/identidade-bootstrap.mjs --alvo-novo $loja --ref $ref --dominio "$l
 $LASTEXITCODE
 ```
 
-**Deu certo:** `0` e `"prova": "ok"` no relatório. Se der erro, faça o item 7 e rode a simulação
-antes de repetir (o erro pode ter vindo depois da gravação). O `--saida` tem de ser um arquivo que
+**Deu certo:** `0` e `"prova": "ok"` no relatório. Se der erro, não repita a gravação direto (o
+erro pode ter vindo depois dela): refaça o item 4 e depois o 5, porque a simulação precisa da chave
+na janela. O item 7 fica para quando terminar ou desistir. O `--saida` tem de ser um arquivo que
 ainda não existe.
 
 **7. Tirar a chave da janela, sempre** (mesmo com erro ou desistência):
@@ -471,6 +472,7 @@ estiverem SIM (o veredito de cada um no andamento local; veja a linha do `estado
 | `dominio` | `ficha` deu SIM |
 | `functions` | `criar-projeto` deu SIM, o checkout está no topo da release, e a loja já está no `lojas.json` e no `canais-de-backend.json` **do commit** |
 | `login` | `criar-projeto` deu SIM |
+| `ligar-email` | `criar-projeto` deu SIM; o resto ele lê na loja antes de gravar (function, gancho preparado e Gmail), e a loja **não** é IKCOUS, Savy nem alvo legado |
 | `criar-dona`, `definir-dono`, `trocar-dono` | `criar-projeto` deu SIM e `banco` deu SIM **no andamento deste PC** (ou, se esse andamento sumiu e a loja já está no `lojas.json` com o **mesmo** projeto, o próprio banco prova a instalação: ver "E se o andamento sumir", abaixo), e a loja **não** é IKCOUS, Savy nem alvo legado |
 | `estado-da-loja --acordar` (não é passo do `nova-loja`) | O que o próprio comando já conferia (migrations, objetos e functions contra a release no ar) **e**, se este PC tem o andamento local da loja (`%LOCALAPPDATA%\ikcous\frota\nova-loja\<slug>.json`), `banco`, `segredos` e `login` com **SIM** nele. Sem o arquivo da loja (as lojas antigas: IKCOUS, Savy e as de teste), nada muda. Arquivo ilegível ou torto também recusa. Veja a recusa e a saída logo abaixo da tabela |
 | `conferir` | nada (lê o que houver; sem projeto, tudo vira NÃO) |
@@ -1302,34 +1304,46 @@ node scripts/frota/nova-loja.mjs definir-dono --loja <slug> --aplicar
   mais administradoras ...`, `a administradora ainda não confirmou o e-mail ...`. A mensagem diz o
   que fazer.
 
-### Passo 16 — Ligar o gancho de e-mail e subir o limite — depende do cadastro
+### Passo 16 — Ligar o gancho de e-mail e subir o limite — `ligar-email`
 
-**Depois que a lojista ligou o Gmail** (Parte B), o gancho de e-mail tem de ser ligado pelo
-workflow `ativar-email-do-login.yml`, e depois o `login --aplicar` roda de novo (o limite de 30
-e-mails por hora só é gravado com remetente próprio). **Não existe** subcomando do `nova-loja` que
-ligue o gancho: só o workflow.
+**Depois que a lojista ligou o Gmail** (Parte B), o gancho de e-mail se liga **neste PC**, com a
+autorização da organização (a do `autorizar`). Primeiro o ensaio (não vai à rede), depois de
+verdade:
 
-1. **Confira que a `auth-send-email` está no ar sem exigir login** (passo 8): ela tem de estar
-   `ACTIVE` e com `verify_jwt = false` (é o que o `supabase/config.toml` manda).
-2. **Meça primeiro**, só leitura (o SHA é o do topo da branch da release):
+```powershell
+node scripts/frota/nova-loja.mjs ligar-email --loja <slug>
+node scripts/frota/nova-loja.mjs ligar-email --loja <slug> --aplicar
+```
 
-   ```powershell
-   gh workflow run ativar-email-do-login.yml --repo BielWeed/ikcous-marketplace --ref claude/app-major-upgrade-wmc8x2 -f projeto=<slug> -f acao=medir -f expected_sha=<SHA completo do topo>
-   ```
+- **O que ele confere antes** (as mesmas conferências do workflow): a `auth-send-email` no ar
+  `ACTIVE` e com `verify_jwt = false` (passo 8), o gancho preparado para este projeto, com o segredo
+  nas duas pontas (passo 9), e o Gmail da loja cadastrado no painel (Parte B). Faltando qualquer uma,
+  responde **NÃO**, nada muda, e a linha `FALTA` diz qual é.
+- **O que ele grava:** liga o gancho e sobe o limite para 30 e-mails por hora (um limite maior nunca
+  é baixado). Não precisa rodar o `login` de novo.
+- **SIM** só depois de reler: gancho ligado, endereço do gancho continuando o desta loja e o resto da
+  configuração do login igual. **INCERTO:** rode o mesmo comando de novo (ele relê antes e só grava o
+  que falta).
+- Depois, `conferir --aplicar`: o item `e-mail de confirmação` tem de estar `[SIM]`.
+- Ele **recusa a IKCOUS e a Savy**: nelas o gancho é do workflow.
 
-3. **Ligue**, com a mesma linha trocando `acao=medir` por `acao=ativar`. O workflow confere antes
-   de ligar, e **para** (`FALHOU: ...`, sem mudar nada) com: `função auth-send-email ausente ou
-   inativa` ou `... precisa ser publicada sem verificação de login (verify_jwt=false)` (falta o
-   passo 8), `hook ainda não preparado` (falta o passo 9) ou `Gmail ainda não cadastrado no
-   painel` (falta a Parte B).
-4. Rode `login --aplicar` de novo e depois `conferir --aplicar`.
+**Para desfazer** (não há subcomando que desligue): no painel do Supabase, no projeto
+`ikcous-<slug>`, em Authentication > Hooks, desligue o gancho "Send Email".
 
-O workflow só aceita lojas que estão no `lojas.json`; com a loja cadastrada no segredo da
-organização (passo 7), o gerador `scripts/frota/lojas-nos-workflows.cjs` entrega a ela o segredo
-da organização. Para desfazer: o mesmo workflow com `acao=desativar`.
+**Alternativa, só para quem tem um token com escrita em Auth config e Project settings:** o workflow
+`ativar-email-do-login.yml`. O `SUPABASE_ACCESS_TOKEN_LOJAS` **não tem e não vai ter** essa escrita:
+Project settings com escrita permite apagar e pausar qualquer loja da organização. Com um token que
+tenha, meça com `acao=medir` e depois ligue com `acao=ativar` (o SHA é o do topo da branch da
+release), rode `login --aplicar` de novo (o limite de 30) e, para desfazer, `acao=desativar`:
 
-> ⚠ NÃO VERIFICADO EM LOJA REAL: nada disto foi medido numa loja da organização central (B6). O
-> prazo de 5 segundos do gancho de e-mail com partida fria também ainda não foi medido na loja.
+```powershell
+gh workflow run ativar-email-do-login.yml --repo BielWeed/ikcous-marketplace --ref claude/app-major-upgrade-wmc8x2 -f projeto=<slug> -f acao=medir -f expected_sha=<SHA completo do topo>
+```
+
+> ⚠ NÃO VERIFICADO EM LOJA REAL: nada disto foi medido numa loja da organização central (B6): nem se
+> a autorização da organização consegue ligar o gancho, nem o nome das telas do painel, nem o prazo
+> de 5 segundos do gancho com partida fria. Que o e-mail **chega** só se prova com um cadastro de
+> teste.
 
 ### Passo 17 — `conferir`
 
@@ -1506,7 +1520,7 @@ Colou o código e deu INCERTO? Não cole o mesmo código de novo. Rode a rodada 
 | `functions` | Sem comando de desfazer. Numa loja sem venda, uma function errada se corrige publicando de novo: rodar `functions --aplicar` republica toda function cujo código no ar difere do commit. |
 | `login` | Sem comando de desfazer. O gancho nasce desligado, então nada deixa de funcionar. |
 | `criar-dona` | **Sem comando de desfazer.** Conta com e-mail errado, numa loja sem venda: apague o usuário em Authentication > Users no painel do Supabase da loja e rode de novo. A senha provisória não se recupera: se perdeu, é apagar a conta e criar outra. |
-| Gancho de e-mail (passo 16) | O workflow `ativar-email-do-login.yml` com `acao=desativar` (só desliga o gancho). |
+| Gancho de e-mail (passo 16, `ligar-email`) | **Sem comando de desfazer.** No painel do Supabase do projeto, Authentication > Hooks, desligar o gancho "Send Email". Com um token que tenha a escrita, o workflow `ativar-email-do-login.yml` com `acao=desativar`. |
 | `primeira-admin` | **Não tem desfazer pelo script.** Se a pessoa errada virou administradora, pare e leve ao dono. |
 | `definir-dono` | Dona errada numa loja nova: o conserto é o `trocar-dono`, seguindo o procedimento de [Trocar a dona](#trocar-a-dona--trocar-dono-raro-só-com-o-pedido-escrito). |
 | `trocar-dono` | **Sem comando de desfazer.** Voltar à dona antiga é outra troca, com o mesmo procedimento. |

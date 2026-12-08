@@ -2892,7 +2892,7 @@ O cadastro de UMA vez, na entrada do cliente:
    (a) **Meca a configuracao do Auth da loja** pelas duas ferramentas de leitura da secao "E-mail do
    login (Supabase Auth) por loja", abaixo: `medir-auth-da-loja.yml` (o cadastro exige confirmacao por
    e-mail? ha remetente proprio?) e `ativar-email-do-login.yml` com `acao=medir` (o hook de e-mail esta
-   ativo? a function `auth-send-email` esta ativa e com segredo?; ela so le, `ativar-email-do-login.cjs:295-305`).
+   ativo? a function `auth-send-email` esta ativa e com segredo?; ela so le, `ativar-email-do-login.cjs:280-290`).
    Hoje as duas aceitam so `ikcous-publicada` e `savy` (`.github/workflows/medir-auth-da-loja.yml`,
    `.github/workflows/ativar-email-do-login.yml`): a loja nova entra nelas com as mesmas travas do
    passo 6 antes de medir. Este roteiro nao afirma se a confirmacao esta ligada em nenhuma loja: quem
@@ -2900,7 +2900,7 @@ O cadastro de UMA vez, na entrada do cliente:
    (b) Se a confirmacao for exigida ou o hook estiver ativo, o remetente (passo 10) tem de existir: Gmail
    cadastrado no painel da loja (ou os segredos de ambiente do remetente), senao o e-mail do cadastro
    nao sai. `ativar` PARA com "Gmail ainda nao cadastrado no painel" enquanto isso faltar
-   (`ativar-email-do-login.cjs:327-328`). NAO desligue a confirmacao por e-mail para "resolver": isso
+   (`ativar-email-do-login.cjs:312-313`). NAO desligue a confirmacao por e-mail para "resolver": isso
    e' decisao de produto, nao deste roteiro.
    (c) **Prova (so depois do passo 6A):** um cadastro real, pelo app da loja nova, com um e-mail
    FORA da equipe do projeto Supabase (sem remetente proprio o envio padrao so entrega para a equipe).

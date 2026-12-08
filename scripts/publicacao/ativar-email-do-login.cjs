@@ -43,6 +43,9 @@ const { createHmac, randomBytes, timingSafeEqual } = require("node:crypto");
 const { isDeepStrictEqual } = require("node:util");
 const { resolverRef } = require("./conferir-banco.cjs");
 const { ALVOS, escaparDadoDeComando } = require("./medir-auth-da-loja.cjs");
+// As conferências de "pode ligar" moram nas regras, divididas com o
+// `ligar-email` do nova-loja; chamadas pelo objeto, nunca copiadas aqui.
+const regras = require("./login-da-loja-regras.cjs");
 
 const ACOES = Object.freeze(["medir", "preparar", "ativar", "desativar"]);
 const NOME_SEGREDO = "SEND_EMAIL_HOOK_SECRET";
@@ -53,26 +56,12 @@ const CAMPOS_HOOK = Object.freeze([
 ]);
 // app_settings.value é TEXTO JSON (gravarValor, email-da-loja.ts:293).
 // Só EXISTS volta. JSON inválido provoca erro fechado; nenhum valor é devolvido.
-const CONSULTA_GMAIL = `SELECT EXISTS (
-  SELECT 1 FROM public.app_settings
-  WHERE key = 'email_da_loja'
-    AND jsonb_typeof(value::jsonb) = 'object'
-    AND jsonb_typeof(value::jsonb -> 'usuario') = 'string'
-    AND length(btrim(value::jsonb ->> 'usuario')) > 0
-    AND jsonb_typeof(value::jsonb -> 'senha_cifrada') = 'string'
-    AND length(btrim(value::jsonb ->> 'senha_cifrada')) > 0
-    AND jsonb_typeof(value::jsonb -> 'iv') = 'string'
-    AND length(btrim(value::jsonb ->> 'iv')) > 0
-) AS gmail_cadastrado`;
+const CONSULTA_GMAIL = `SELECT ${regras.GMAIL_CADASTRADO_SQL} AS gmail_cadastrado`;
 
 const objeto = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 const texto = (v) => typeof v === "string" && v.trim() !== "";
 const vazio = (v) => v === null || v === "";
 const formatoHash = (v) => typeof v === "string" && /^[a-f0-9]{64}$/.test(v);
-const hookPreparado = (config, uri, segredoPresente) =>
-  config.hook_send_email_uri === uri &&
-  formatoHash(config.hook_send_email_secrets) &&
-  segredoPresente;
 
 class Parada extends Error {}
 const parar = (mensagem) => {
@@ -121,7 +110,7 @@ function relatar({
   const linhas = [
     `hook ativado: ${simNao(config.hook_send_email_enabled === true)}`,
     `URI do hook: ${config.hook_send_email_uri === uri ? uri : vazio(config.hook_send_email_uri) ? "ausente" : "diferente da esperada"}`,
-    `hook preparado: ${segredo === undefined ? "não medido" : simNao(hookPreparado(config, uri, segredo))}`,
+    `hook preparado: ${segredo === undefined ? "não medido" : simNao(regras.ganchoPreparado(config, uri, segredo))}`,
     `campo do Auth: ${formatoHash(config.hook_send_email_secrets) ? "hash presente" : vazio(config.hook_send_email_secrets) ? "ausente" : "presente, mas fora do formato de hash"}`,
     `função ativa: ${funcao === undefined ? "não medido" : simNao(funcao)}`,
     `verify_jwt da função: ${typeof verifyJwt === "boolean" ? String(verifyJwt) : "desconhecido"}`,
@@ -246,7 +235,7 @@ async function executar({ projeto, acao, env, fetchImpl, saida }) {
 
     if (acao === "preparar") {
       let segredoConferido = false;
-      const preparado = hookPreparado(config, uri, segredoPresente());
+      const preparado = regras.ganchoPreparado(config, uri, segredoPresente());
       if (preparado) {
         if (config.hook_send_email_enabled === true) {
           const mensagem = "hook já ligado, nada a preparar";
@@ -283,14 +272,10 @@ async function executar({ projeto, acao, env, fetchImpl, saida }) {
     }
 
     const functions = conferirLista(await chamar("/functions"), "slug");
-    if (
-      !functions.every((f) =>
-        ["ACTIVE", "REMOVED", "THROTTLED"].includes(f.status),
-      )
-    )
+    if (!functions.every((f) => regras.STATUS_DE_FUNCAO.includes(f.status)))
       parar("estado da função inesperado");
     const authSendEmail = functions.find((f) => f.slug === "auth-send-email");
-    const funcao = authSendEmail?.status === "ACTIVE";
+    const funcao = regras.funcaoDoGanchoAtiva(authSendEmail);
     const verifyJwt = authSendEmail?.verify_jwt;
     if (acao === "medir") {
       relatar({
@@ -305,12 +290,12 @@ async function executar({ projeto, acao, env, fetchImpl, saida }) {
     }
 
     if (!funcao) parar("função auth-send-email ausente ou inativa");
-    if (verifyJwt !== false)
+    if (!regras.funcaoSemVerificacaoDeLogin(authSendEmail))
       parar(
         "função auth-send-email precisa ser publicada sem verificação de login (verify_jwt=false), porque o Auth chama com assinatura de webhook, não com login",
       );
     if (!segredoPresente()) parar("segredo da função ausente");
-    if (!hookPreparado(config, uri, segredoPresente()))
+    if (!regras.ganchoPreparado(config, uri, segredoPresente()))
       parar("hook ainda não preparado");
     const rows = await chamar("/database/query", "POST", {
       query: CONSULTA_GMAIL,

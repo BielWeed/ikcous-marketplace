@@ -7,8 +7,8 @@
  * Nesta versão: abrir, receber, endereco-livre, criar-projeto, banco, ficha,
  * dominio, segredos, functions, login, criar-dona, primeira-admin, definir-dono,
  * trocar-dono (uma
- * fase só, pelo acesso da org central, com a dupla confirmação; A15) e
- * conferir. cadastro, marca e chave-do-plano têm o nome
+ * fase só, pelo acesso da org central, com a dupla confirmação; A15),
+ * ligar-email e conferir. cadastro, marca e chave-do-plano têm o nome
  * guardado e recusam (NÃO, sem rede, AGUARDANDO): o cadastro ainda não está
  * ligado (sai pelo cadastro-da-loja.mjs); a marca e a chave-do-plano dependem
  * de a release alcançar loja só-OAuth (CACA-PORTAO-LE-LOJA-NOVA).
@@ -36,6 +36,8 @@
  *   definir-dono   (a administradora única vira a dona; só loja do nova-loja)
  *   trocar-dono    (o e-mail da nova dona, o nome da loja e as 2 primeiras
  *                   letras do e-mail da dona de HOJE, tudo pela ENTRADA)
+ *   ligar-email    (login-da-loja-nova.mjs: liga o gancho de e-mail do login,
+ *                   depois que a lojista cadastrou o Gmail no painel)
  *   conferir       (só leitura: a lista do que torna a loja pronta para
  *                   vender; "pronta" só com TODOS os itens SIM — o e-mail de
  *                   confirmação e o Mercado Pago inclusive; o que é da
@@ -185,6 +187,13 @@
  *    loja (politica.json, canais) = NÃO sem spawn, salvo a retomada da MESMA
  *    loja. Projeto, time, escopo e host passam por formato fechado antes de
  *    virar argumento;
+ *  - ligar-email (08/12/2026) liga o Send Email Hook pela autorização da ORG,
+ *    porque o token dos workflows não tem (nem vai ter) escrita em Auth config
+ *    e Project settings. Chama o ativarGanchoNovo: as MESMAS conferências de
+ *    antes do ativar-email-do-login.cjs (login-da-loja-regras.cjs), PATCH só
+ *    do gancho e do limite de e-mails (que só sobe), releitura de tudo; SIM só
+ *    com o gancho ligado, o endereço desta loja intocado e o resto do Auth
+ *    igual. NUNCA na IKCOUS, na Savy nem em alvo legado;
  *  - veredito de todo passo: SIM, NÃO ou INCERTO. INCERTO nunca vira SIM, e
  *    nenhuma mensagem leva token, código, segredo ou corpo cru de resposta.
  */
@@ -226,6 +235,7 @@ import {
   planejarInstalacao,
 } from "./instalador-banco.mjs";
 import {
+  ativarGanchoNovo,
   configurarLoginNovo,
   lerEmailDaLojaNova,
 } from "./login-da-loja-nova.mjs";
@@ -281,6 +291,7 @@ export const PASSOS = Object.freeze([
   "definir-dono",
   "trocar-dono",
   "redefinir-dona",
+  "ligar-email",
   "conferir",
 ]);
 /** Passos com o nome guardado e SEM execução (NÃO antes de qualquer rede,
@@ -423,6 +434,8 @@ export const CAMPOS_DO_ESTADO = Object.freeze({
   // aceita na leitura, para um estado antigo não travar a loja, e a troca
   // nova substitui a entrada inteira (nunca o grava)
   "trocar-dono": Object.freeze({ pedidoEm: (v) => ehDataIso(v) }),
+  // só o veredito: nem o segredo nem o hash do gancho entram aqui
+  "ligar-email": Object.freeze({}),
 });
 
 export class ErroDoComando extends Error {
@@ -1772,6 +1785,7 @@ const PASSOS_QUE_ESCREVEM = Object.freeze([
   "primeira-admin",
   "definir-dono",
   "trocar-dono",
+  "ligar-email",
   "marca",
   "chave-do-plano",
 ]);
@@ -2304,7 +2318,7 @@ const dominioDaLoja = (slug) => `${slug}.vercel.app`;
  * fetch): quem lê sem gravar aqui é o conferir (achado ANOTADO do C3). */
 function semMandarTirarOAplicar(texto, slug) {
   return String(texto).replace(
-    /(r)ode de novo sem --aplicar/gi,
+    /(r)ode de novo sem (?:--)?aplicar/gi,
     (_t, r) =>
       `${r}ode node scripts/frota/nova-loja.mjs conferir --loja ${slug} --aplicar (só leitura: não grava nada)`,
   );
@@ -2695,6 +2709,59 @@ async function passoLogin(pedido, d) {
     d,
     slug,
     "login",
+    resultado(veredito, resumoDoB4(linhas)),
+    repetir,
+  );
+}
+
+// ─── ligar-email ────────────────────────────────────────────────────────────
+
+/** Por que o ligar-email nunca roda numa loja de nome protegido ou legado (o
+ * ref é conferido de novo pela guarda A8 e pelo próprio ativarGanchoNovo). */
+const recusaDoLigarEmail = (slug) =>
+  `a loja ${slug} é uma das que já vendem (IKCOUS e Savy) ou um alvo legado de teste: o ligar-email só roda em loja aberta pelo nova-loja. Nas que já vendem o gancho é do workflow ativar-email-do-login.yml. Nada foi feito.`;
+
+/** O ativarGanchoNovo com o cliente OAuth desta rodada. Ele relê antes (nada
+ * muda se faltar pré-condição), grava só o que está fora do alvo e relê
+ * depois; o veredito dele é repassado (INCERTO nunca vira SIM). Repetir é
+ * seguro: com tudo no lugar não grava nada. */
+async function passoLigarEmail(pedido, d) {
+  const { slug } = pedido;
+  const pre = await projetoPronto(d, slug, "ligar-email");
+  if (pre.falta) return resultado(NAO, pre.falta);
+  const { gestao } = contexto(pedido, d);
+  const cadastro = d.lojasBrutas();
+  const repetir =
+    "Rode ligar-email de novo: ele relê antes e só grava o que ainda não está certo.";
+  let r;
+  try {
+    r = await ativarGanchoNovo({
+      cliente: gestao,
+      ref: pre.ref,
+      aplicar: true,
+      cadastro,
+    });
+  } catch (erro) {
+    return await fecharPasso(
+      d,
+      slug,
+      "ligar-email",
+      resultado(
+        INCERTO,
+        `o login-da-loja-nova parou no meio (${porque(erro)}): o gancho pode ter sido ligado. Rode conferir --aplicar (só leitura) e veja o item e-mail de confirmação.`,
+      ),
+      repetir,
+    );
+  }
+  const linhas = (Array.isArray(r?.linhas) ? r.linhas : []).map((l) =>
+    semMandarTirarOAplicar(l, slug),
+  );
+  for (const l of linhas) d.saida.out(l);
+  const veredito = VEREDITOS.has(r?.veredito) ? r.veredito : INCERTO;
+  return await fecharPasso(
+    d,
+    slug,
+    "ligar-email",
     resultado(veredito, resumoDoB4(linhas)),
     repetir,
   );
@@ -4424,13 +4491,13 @@ async function conferirNaLoja(pedido, d, ref, org, item) {
       item(
         "e-mail de confirmação",
         NAO,
-        "o Gmail da loja já está cadastrado, mas o gancho de e-mail continua desligado: ligar o gancho (passo 16 do roteiro ligar-loja-nova).",
+        `o Gmail da loja já está cadastrado, mas o gancho de e-mail continua desligado: rode node scripts/frota/nova-loja.mjs ligar-email --loja ${pedido.slug} --aplicar.`,
       );
     } else {
       item(
         "e-mail de confirmação",
         ATENCAO,
-        "a lojista ainda não cadastrou o Gmail no painel; até lá o gancho fica desligado e o e-mail de confirmação não sai pela loja (Parte B do roteiro; depois, o passo 16).",
+        "a lojista ainda não cadastrou o Gmail no painel; até lá o gancho fica desligado e o e-mail de confirmação não sai pela loja (Parte B do roteiro; depois, o ligar-email).",
       );
     }
   } catch (erro) {
@@ -4911,6 +4978,14 @@ async function ensaio(pedido, d) {
       `${ENSAIO} exigiria um terminal interativo, pediria o e-mail da dona DUAS vezes pela entrada (divergente = NÃO) e leria (só leitura) a conta e public.dono_da_loja no projeto ${pre.ref} (exigindo 1 conta confirmada, ativa e, se houver dona cadastrada, que seja a própria dona); depois leria a chave de serviço da loja pela autorização da org (só na memória), trocaria a senha pelo Auth da loja (PUT, jamais DELETE) por uma nova senha provisória forte, conferiria por releitura que o hash da senha mudou e mostraria a senha UMA vez, só na tela, dentro do texto pronto do WhatsApp (nunca na saída, no estado nem em log).${pre.nota ? ` ${pre.nota}` : ""}`,
     );
   }
+  if (passo === "ligar-email") {
+    if (passos["criar-projeto"]?.veredito !== SIM)
+      return resultado(NAO, `${ENSAIO} rode criar-projeto até dar SIM antes.`);
+    return resultado(
+      INCERTO,
+      `${ENSAIO} leria o Auth, os nomes dos secrets, as functions e (só leitura) se o Gmail da loja está cadastrado; só com tudo certo (auth-send-email ativa e sem exigir login, gancho preparado para este projeto, Gmail cadastrado) ligaria o gancho de e-mail e subiria o limite para 30 e-mails/h (nunca baixa um maior), e releria. Faltando qualquer coisa = NÃO sem gravar.`,
+    );
+  }
   // conferir
   return resultado(
     INCERTO,
@@ -4938,6 +5013,7 @@ const EXECUTORES = Object.freeze({
   "primeira-admin": passoPrimeiraAdmin,
   "definir-dono": passoDefinirDono,
   "trocar-dono": passoTrocarDono,
+  "ligar-email": passoLigarEmail,
   conferir: passoConferir,
 });
 
@@ -5048,6 +5124,11 @@ export async function executarPasso(pedidoRecebido, deps = {}) {
       LOJAS_LEGADAS.includes(pedido.slug)
     ) {
       r = resultado(NAO, recusaDoLegado(pedido.slug, passo));
+    } else if (
+      passo === "ligar-email" &&
+      [...LOJAS_PROTEGIDAS, ...LOJAS_LEGADAS].includes(pedido.slug)
+    ) {
+      r = resultado(NAO, recusaDoLigarEmail(pedido.slug));
     }
     if (!r) {
       d = completar(

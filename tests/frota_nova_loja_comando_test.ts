@@ -56,6 +56,8 @@ import {
 } from "../scripts/frota/instalador-banco.mjs";
 import {
   INTERVALO_CONSULTA_MS,
+  LOJAS_LEGADAS,
+  LOJAS_PROTEGIDAS,
   MARCA_DA_FICHA,
   PASSOS,
   PRAZO_ATIVO_MS,
@@ -1015,6 +1017,7 @@ const PASSOS_COM_ENSAIO = [
   "primeira-admin",
   "definir-dono",
   "trocar-dono",
+  "ligar-email",
   "conferir",
 ];
 
@@ -1395,6 +1398,7 @@ const PASSOS_QUE_ESCREVEM = [
   "primeira-admin",
   "definir-dono",
   "trocar-dono",
+  "ligar-email",
   "marca",
   "chave-do-plano",
 ];
@@ -2689,6 +2693,7 @@ const PASSOS_DE_LOJA = [
   "login",
   "primeira-admin",
   "definir-dono",
+  "ligar-email",
   "conferir",
 ];
 
@@ -3294,6 +3299,179 @@ Deno.test("login: INCERTO do B4 é repassado SEM mandar 'rodar sem --aplicar': a
     "a saída manda tirar o --aplicar",
   );
   assertStringIncludes(r.mensagem, "conferir");
+});
+
+// ─── ligar-email (passo 21 da entrega: o gancho pela autorização da org) ────
+
+/** A loja pronta para ligar: banco, login (gancho preparado DESLIGADO), a
+ * auth-send-email no ar sem exigir login e o Gmail cadastrado no painel. */
+async function ateOGancho({ gmail = true, funcao = {} } = {}) {
+  const amb = await ateFicha();
+  const l = await executarPasso(pedido("login"), amb.deps);
+  assertEquals(l.veredito, "SIM", l.mensagem);
+  if (funcao !== null)
+    amb.api.funcoes.set("auth-send-email", {
+      status: "ACTIVE",
+      verify_jwt: false,
+      version: 1,
+      ...funcao,
+    });
+  amb.api.banco.gmail = gmail;
+  return amb;
+}
+
+const patchesDesde = (amb, n) =>
+  amb.api.chamadas.slice(n).filter((c) => c.metodo === "PATCH");
+
+Deno.test("ligar-email: liga o gancho pela autorização da org, relê, dá SIM e sobe o limite; de novo = SIM sem gravar; nenhum segredo sai", async () => {
+  const amb = await ateOGancho();
+  const n = amb.api.chamadas.length;
+  const uri = amb.api.auth.hook_send_email_uri;
+  const r = await executarPasso(pedido("ligar-email"), amb.deps);
+  assertEquals(r.veredito, "SIM", r.mensagem);
+  assertEquals(amb.api.auth.hook_send_email_enabled, true);
+  assertEquals(amb.api.auth.rate_limit_email_sent, 30);
+  assertEquals(uri, `https://${REF}.supabase.co/functions/v1/auth-send-email`);
+  assertEquals(amb.api.auth.hook_send_email_uri, uri);
+  assertEquals(patchesDesde(amb, n).length, 2);
+  // releu o Auth depois da última escrita
+  const novas = amb.api.chamadas.slice(n);
+  const ultimo = novas.findLastIndex((c) => c.metodo === "PATCH");
+  assert(
+    novas
+      .slice(ultimo + 1)
+      .some((c) => c.metodo === "GET" && c.caminho.endsWith("/config/auth")),
+  );
+  for (const c of novas)
+    if (c.caminho !== "/v1/oauth/token")
+      assertEquals(c.auth, `Bearer ${ACCESS}`, c.caminho);
+  // a única consulta ao banco é só-leitura
+  for (const c of novas.filter((x) => x.caminho.endsWith("/database/query")))
+    assertEquals(c.somenteLeitura, true);
+  const estado = await lerArquivoDeEstado(amb.pasta);
+  assertEquals(JSON.parse(estado).passos["ligar-email"].veredito, "SIM");
+  const tudo = `${amb.saida.join("\n")}\n${estado}\n${r.mensagem}`;
+  for (const v of amb.api.valoresGravados) assert(!tudo.includes(v));
+  assert(!tudo.includes(amb.api.auth.hook_send_email_secrets));
+  assert(!tudo.includes(ACCESS));
+  const m = amb.api.chamadas.length;
+  const r2 = await executarPasso(pedido("ligar-email"), amb.deps);
+  assertEquals(r2.veredito, "SIM", r2.mensagem);
+  assertEquals(patchesDesde(amb, m).length, 0);
+});
+
+Deno.test("ligar-email: sem --aplicar é ensaio (0 pedidos, 0 estado) e diz o que faria", async () => {
+  const amb = await ateOGancho();
+  const n = amb.api.chamadas.length;
+  const estado = await lerArquivoDeEstado(amb.pasta);
+  const r = await executarPasso(
+    pedido("ligar-email", { aplicar: false }),
+    amb.deps,
+  );
+  assertEquals(r.veredito, "INCERTO", r.mensagem);
+  assertStringIncludes(r.mensagem, "ENSAIO");
+  assertStringIncludes(r.mensagem, "ligaria o gancho de e-mail");
+  assertEquals(amb.api.chamadas.length, n);
+  assertEquals(await lerArquivoDeEstado(amb.pasta), estado);
+});
+
+for (const [nome, o, falta] of [
+  ["sem o Gmail da loja", { gmail: false }, "Gmail"],
+  ["sem a function no ar", { funcao: null }, "function auth-send-email"],
+  ["function exigindo login", { funcao: { verify_jwt: true } }, "verify_jwt"],
+  ["function REMOVED", { funcao: { status: "REMOVED" } }, "function auth"],
+]) {
+  Deno.test(`ligar-email: ${nome}: NÃO, nenhum PATCH`, async () => {
+    const amb = await ateOGancho(o);
+    const n = amb.api.chamadas.length;
+    const r = await executarPasso(pedido("ligar-email"), amb.deps);
+    assertEquals(r.veredito, "NÃO", r.mensagem);
+    assertStringIncludes(r.mensagem, falta);
+    assertEquals(patchesDesde(amb, n).length, 0);
+    assertEquals(amb.api.auth.hook_send_email_enabled, false);
+  });
+}
+
+Deno.test("ligar-email: gancho apontando para outro endereço: NÃO, nenhum PATCH", async () => {
+  const amb = await ateOGancho();
+  amb.api.auth.hook_send_email_uri =
+    "https://zzzzzzzzzzzzzzzzzzzz.supabase.co/functions/v1/auth-send-email";
+  const n = amb.api.chamadas.length;
+  const r = await executarPasso(pedido("ligar-email"), amb.deps);
+  assertEquals(r.veredito, "NÃO", r.mensagem);
+  assertStringIncludes(r.mensagem, "gancho de e-mail preparado");
+  assertEquals(patchesDesde(amb, n).length, 0);
+});
+
+Deno.test("ligar-email: o endereço muda durante a escrita: INCERTO (nunca SIM), sem mandar 'rodar sem aplicar'", async () => {
+  const amb = await ateOGancho();
+  const fetchOriginal = amb.deps.fetch;
+  amb.deps.fetch = async (url, init = {}) => {
+    const resposta = await fetchOriginal(url, init);
+    if (init.method === "PATCH")
+      amb.api.auth.hook_send_email_uri = "https://outro.invalid/hook";
+    return resposta;
+  };
+  const r = await executarPasso(pedido("ligar-email"), amb.deps);
+  assertEquals(r.veredito, "INCERTO", r.mensagem);
+  const tudo = `${r.mensagem}\n${amb.saida.join("\n")}`;
+  assert(!/sem (--)?aplicar/i.test(tudo), tudo);
+  assertStringIncludes(tudo, `conferir --loja ${SLUG}`);
+  const estado = JSON.parse(await lerArquivoDeEstado(amb.pasta));
+  assertEquals(estado.passos["ligar-email"].veredito, "INCERTO");
+});
+
+Deno.test("ligar-email: ligou o gancho mas o limite caiu: INCERTO; repetir só grava o limite e dá SIM", async () => {
+  const amb = await ateOGancho();
+  let patches = 0;
+  amb.api.falharSe = (metodo) =>
+    metodo === "PATCH" && ++patches === 2 ? 500 : undefined;
+  const r = await executarPasso(pedido("ligar-email"), amb.deps);
+  assertEquals(r.veredito, "INCERTO", r.mensagem);
+  assertEquals(amb.api.auth.hook_send_email_enabled, true);
+  amb.api.falharSe = undefined;
+  const n = amb.api.chamadas.length;
+  const r2 = await executarPasso(pedido("ligar-email"), amb.deps);
+  assertEquals(r2.veredito, "SIM", r2.mensagem);
+  assertEquals(patchesDesde(amb, n).length, 1);
+});
+
+Deno.test("ligar-email: IKCOUS, Savy e alvo legado são recusados pelo nome, sem rede, cofre nem estado", async () => {
+  for (const slug of [...LOJAS_PROTEGIDAS, ...LOJAS_LEGADAS]) {
+    for (const aplicar of [true, false]) {
+      const amb = await ambiente();
+      const r = await executarPasso(
+        pedido("ligar-email", { slug, aplicar }),
+        amb.deps,
+      );
+      assertEquals(r.veredito, "NÃO", `${slug}: ${r.mensagem}`);
+      assertStringIncludes(r.mensagem, "ativar-email-do-login.yml");
+      assertEquals(amb.api.chamadas.length, 0);
+      assertEquals(amb.deps.cofre.gravacoes, 0);
+      assertEquals([...Deno.readDirSync(amb.pasta)].length, 0);
+    }
+  }
+});
+
+Deno.test("ligar-email: sem projeto no estado local, ou com outro comando da loja rodando: NÃO e nenhum pedido", async () => {
+  const semProjeto = await ambiente();
+  await conectar(semProjeto);
+  const n = semProjeto.api.chamadas.length;
+  const r = await executarPasso(pedido("ligar-email"), semProjeto.deps);
+  assertEquals(r.veredito, "NÃO", r.mensagem);
+  assertStringIncludes(r.mensagem, "criar-projeto");
+  assertEquals(semProjeto.api.chamadas.length, n);
+
+  const ocupada = await ateOGancho();
+  const liberar = await ocupada.deps.estado.travar(SLUG);
+  try {
+    const m = ocupada.api.chamadas.length;
+    const r2 = await executarPasso(pedido("ligar-email"), ocupada.deps);
+    assertEquals(r2.veredito, "NÃO", r2.mensagem);
+    assertEquals(ocupada.api.chamadas.length, m);
+  } finally {
+    await liberar();
+  }
 });
 
 // ─── C2: definir-dono ───────────────────────────────────────────────────────
