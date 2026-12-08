@@ -473,13 +473,24 @@ Deno.test("é puro: não altera a entrada (congelada fundo)", () => {
 
 // ------------------------------------------------- com os arquivos de VERDADE
 
-Deno.test("com os arquivos de VERDADE: nenhuma loja, canário IKCOUS, IKCOUS e Savy recusadas, sem problema", () => {
+Deno.test("com os arquivos de VERDADE: entram exatamente as assinantes do segredo da org, canário IKCOUS, IKCOUS e Savy recusadas, sem problema", () => {
+  const cadastro = carregarLojas();
   const inv = montarInventarioDoJob({
-    cadastro: carregarLojas(),
+    cadastro,
     canais: lerCanais(),
     orgCentral: carregarOrgCentral(),
   });
-  assertEquals(inv.lojas, []);
+  // a lista esperada sai do cadastro (loja nova da org entra por dado): o
+  // segredo é o literal, nunca o que o org-central disser
+  assertEquals(
+    projetos(inv).sort(),
+    Object.entries(cadastro.lojas)
+      .filter(([, l]) => l.segredoDoToken === DA_ORG)
+      .map(([projeto]) => projeto)
+      .sort(),
+  );
+  for (const protegida of ["ikcous-publicada", "savy", "loja", "sandbox"])
+    assert(!projetos(inv).includes(protegida), protegida);
   assertEquals(inv.canario, IKCOUS);
   assertEquals(
     inv.recusadas.map((r) => [r.ref, r.motivo]).sort(),

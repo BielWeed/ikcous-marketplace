@@ -30,6 +30,7 @@ import {
 import * as cadastro from "../scripts/frota/cadastro-da-loja.mjs";
 import { REFS_PROTEGIDOS } from "../scripts/frota/nova-loja.mjs";
 import { lerCanais } from "../scripts/frota/publicar-release.mjs";
+import { gravarPartida } from "./fixtures/frota-de-partida.ts";
 
 const require = createRequire(import.meta.url);
 const RAIZ = fromFileUrl(new URL("..", import.meta.url));
@@ -118,6 +119,9 @@ function arvore(): string {
   for (const e of Deno.readDirSync(join(RAIZ, ".github/workflows")))
     if (e.isFile && e.name.endsWith(".yml"))
       copiar(`.github/workflows/${e.name}`);
+  // os cadastros no ponto de partida: loja já cadastrada no repositório não
+  // muda o que o lote descreve
+  gravarPartida(raiz);
   return raiz;
 }
 

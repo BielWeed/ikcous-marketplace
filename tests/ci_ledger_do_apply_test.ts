@@ -27,6 +27,7 @@ import {
   assertEquals,
   assertStringIncludes,
 } from "https://deno.land/std@0.177.0/testing/asserts.ts";
+import { envDosSegredos } from "./fixtures/frota-de-partida.ts";
 
 const require = createRequire(import.meta.url);
 const RAIZ = fromFileUrl(new URL("..", import.meta.url));
@@ -549,13 +550,28 @@ Deno.test("conferir-banco-da-loja.yml: gravar_ledger tem a opção 92-202; o job
   const envs = [
     ...ledger.matchAll(/\$\{\{[^\n]*secrets\.SUPABASE_ACCESS_TOKEN\w*[^\n]*/g),
   ].map((m) => m[0]);
+  // o legado e UM por nome de segredo das assinantes (o da org central com a
+  // guarda do passo que validou a loja: tests/fixtures/frota-de-partida.ts)
+  const lojasMod = require("../scripts/frota/lojas.cjs");
+  const assinantes = lojasMod.assinantes(lojasMod.carregarLojas());
   assertEquals(
     envs.sort(),
     [
       "${{ (inputs.projeto == 'loja' || inputs.projeto == 'sandbox') && secrets.SUPABASE_ACCESS_TOKEN || '' }}",
-      "${{ inputs.projeto == 'ikcous-publicada' && secrets.SUPABASE_ACCESS_TOKEN_IKCOUS || '' }}",
-      "${{ inputs.projeto == 'savy' && secrets.SUPABASE_ACCESS_TOKEN_SAVY || '' }}",
+      ...Object.values(envDosSegredos(assinantes)),
     ].sort(),
+  );
+  for (const escrita of [
+    "${{ inputs.projeto == 'ikcous-publicada' && secrets.SUPABASE_ACCESS_TOKEN_IKCOUS || '' }}",
+    "${{ inputs.projeto == 'savy' && secrets.SUPABASE_ACCESS_TOKEN_SAVY || '' }}",
+  ])
+    assert(envs.includes(escrita), escrita);
+  // a guarda da org depende do passo `id: loja`, antes do passo com segredo
+  const iFonte = passos.indexOf("id: loja\n");
+  assert(iFonte > 0 && iFonte < passos.indexOf("secrets."), "passo `loja`");
+  assertStringIncludes(
+    passos,
+    'run: node scripts/frota/lojas.cjs validar "$PROJETO" --saida-do-passo',
   );
   assert(!/secrets\.SUPABASE_ACCESS_TOKEN\w*\s*\|\|\s*secrets/.test(ledger));
   // a expressão do `if`: loja/sandbox como sempre MENOS a 92-202; as explícitas só com 92-202; confirmar == GRAVAR sempre

@@ -35,6 +35,10 @@ import {
   assertEquals,
   assertStringIncludes,
 } from "https://deno.land/std@0.177.0/testing/asserts.ts";
+import {
+  cadastroDePartida,
+  jsonDePartida,
+} from "./fixtures/frota-de-partida.ts";
 
 const require = createRequire(import.meta.url);
 const RAIZ = fromFileUrl(new URL("..", import.meta.url));
@@ -73,11 +77,10 @@ const ORG_SEM_SLUG = validarOrgCentral({
   segredoDoGitHub: SEGREDO_DA_ORG,
 });
 
-/** O cadastro de hoje + uma loja assinante no segredo da org. */
+/** O cadastro do ponto de partida (nenhuma loja na org) + uma no segredo dela:
+ * quantas lojas o repositório já cadastrou não muda estes casos. */
 function cadastroComLojaNaOrg() {
-  const j = JSON.parse(
-    Deno.readTextFileSync(join(RAIZ, "scripts/frota/lojas.json")),
-  );
+  const j = jsonDePartida();
   j.lojas[LOJA_NA_ORG] = {
     ref: REF_NOVA,
     classe: "assinante",
@@ -87,9 +90,9 @@ function cadastroComLojaNaOrg() {
   };
   return lojasMod.validarCadastro(j);
 }
-const CADASTRO_REAL = lojasMod.carregarLojas();
-const REF_IKCOUS = CADASTRO_REAL.lojas["ikcous-publicada"].ref;
-const REF_SAVY = CADASTRO_REAL.lojas.savy.ref;
+const CADASTRO_DE_PARTIDA = cadastroDePartida();
+const REF_IKCOUS = CADASTRO_DE_PARTIDA.lojas["ikcous-publicada"].ref;
+const REF_SAVY = CADASTRO_DE_PARTIDA.lojas.savy.ref;
 
 // ---------------------------------------------------------------- utilitários
 
@@ -194,7 +197,7 @@ const projeto = (ref: string, slug: string, extra = {}) => ({
 async function rodarMedicao(
   mod,
   respostas,
-  { orgCentral = ORG, cadastro = CADASTRO_REAL, env = undefined } = {},
+  { orgCentral = ORG, cadastro = CADASTRO_DE_PARTIDA, env = undefined } = {},
 ) {
   const f = fetchFalso(respostas);
   const s = saidaFalsa();
@@ -603,6 +606,39 @@ Deno.test({
   ...SEM_SANITIZAR,
   fn: async () => {
     await verificarComportamento(carregarScript(FONTE_SCRIPT()));
+  },
+});
+
+Deno.test({
+  name: "o cadastro REAL: toda loja do segredo da org precisa estar visível, uma a uma, seja qual for o número delas",
+  ...SEM_SANITIZAR,
+  fn: async () => {
+    const mod = carregarScript(FONTE_SCRIPT());
+    const real = lojasMod.carregarLojas();
+    const daOrg = lojasMod
+      .assinantes(real)
+      .filter((l) => l.segredoDoToken === SEGREDO_DA_ORG);
+    const medirCom = (visiveis) =>
+      rodarMedicao(
+        mod,
+        {
+          "/v1/organizations": { corpo: [org(SLUG)] },
+          "/v1/projects": {
+            corpo: visiveis.map((l) => projeto(l.ref, SLUG)),
+          },
+        },
+        { cadastro: real },
+      );
+    const todas = await medirCom(daOrg);
+    assertEquals(todas.codigo, 0, todas.s.tudo());
+    for (const escondida of daOrg) {
+      const r = await medirCom(daOrg.filter((l) => l !== escondida));
+      assertEquals(r.codigo, 1, escondida.projeto);
+      assertStringIncludes(
+        r.s.tudo(),
+        `que o segredo NÃO enxerga: ${escondida.projeto} (`,
+      );
+    }
   },
 });
 

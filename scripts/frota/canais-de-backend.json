@@ -1308,6 +1308,28 @@
         "credenciais-email",
         "auth-send-email"
       ]
+    },
+    "qjkdjzxzpqzxcnljkwwu": {
+      "nome": "vitrine-k7m2",
+      "migrations": "vitrine-k7m2",
+      "functions": "vitrine-k7m2",
+      "enderecoDeReserva": "vitrine-k7m2.vercel.app",
+      "projetosNoMesmoBanco": [],
+      "functionsPublicaveis": [
+        "criar-pagamento",
+        "webhook-mercadopago",
+        "reconciliar-pagamentos",
+        "estornar-pagamento",
+        "credenciais-mercado-pago",
+        "send-order-confirmation",
+        "calculate-shipping",
+        "notify-new-order",
+        "send-otp-email",
+        "melhor-envio-etiqueta",
+        "send-push",
+        "credenciais-email",
+        "auth-send-email"
+      ]
     }
   }
 }

@@ -41,6 +41,7 @@ import {
   assertEquals,
   assertStringIncludes,
 } from "https://deno.land/std@0.177.0/testing/asserts.ts";
+import { cadeiaDosSegredos } from "./fixtures/frota-de-partida.ts";
 import { workflowExpandido } from "./publicar_functions_da_loja_corpo.ts";
 
 const WORKFLOW = fromFileUrl(
@@ -306,15 +307,10 @@ Deno.test("o workflow de publicação, do jeito que está no arquivo", async (t)
         "Publica loja assinante, uma function por vez",
         "Lista o que ficou publicado na loja assinante",
       ];
-      // a cadeia inteira, uma guarda por assinante do cadastro, e nela a IKCOUS
-      // e a Savy, cada uma com o SEU segredo, escritas por extenso
-      const guardas = assinantesDoCadastro()
-        .map(
-          (l) =>
-            `inputs.projeto == '${l.projeto}' && secrets.${l.segredoDoToken} || `,
-        )
-        .join("");
-      const cadeiaDoCadastro = `SUPABASE_ACCESS_TOKEN: \${{ ${guardas}'' }}`;
+      // a cadeia inteira, um elo por segredo das assinantes do cadastro (o da
+      // org central é UM, guardado pelo NOME que o passo `alvo` gravou), e nela
+      // a IKCOUS e a Savy, cada uma com o SEU segredo, escritas por extenso
+      const cadeiaDoCadastro = cadeiaDosSegredos(assinantesDoCadastro());
       for (const guarda of [
         "inputs.projeto == 'ikcous-publicada' && secrets.SUPABASE_ACCESS_TOKEN_IKCOUS || ",
         "inputs.projeto == 'savy' && secrets.SUPABASE_ACCESS_TOKEN_SAVY || ",
