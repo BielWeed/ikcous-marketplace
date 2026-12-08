@@ -48,6 +48,10 @@ import * as cadastro from "../scripts/frota/cadastro-da-loja.mjs";
 import { REFS_PROTEGIDOS } from "../scripts/frota/nova-loja.mjs";
 import { montarInventario } from "../scripts/frota/orquestrador/inventario.mjs";
 import { lerCanais } from "../scripts/frota/publicar-release.mjs";
+import {
+  cadastroDePartida,
+  gravarPartida,
+} from "./fixtures/frota-de-partida.ts";
 import { problemasDaListaDeEnsaio } from "./fixtures/frota-lista-de-ensaio.ts";
 
 const require = createRequire(import.meta.url);
@@ -126,7 +130,9 @@ const ARGS_NOVA = ["--loja", NOVA, "--projeto", REF_NOVA, "--nome", NOME_NOVO];
 
 const dec = new TextDecoder();
 
-/** Cópia da árvore mínima: scripts de frota, cadastros, política e workflows. */
+/** Cópia da árvore mínima: scripts de frota, cadastros, política e workflows,
+ * com os cadastros no ponto de partida (só as quatro de sempre): loja já
+ * cadastrada no repositório não muda o que estes testes descrevem. */
 function arvore(): string {
   const raiz = Deno.makeTempDirSync({ prefix: "cadastro-da-loja-" });
   const copiar = (rel: string) => {
@@ -138,6 +144,7 @@ function arvore(): string {
   for (const e of Deno.readDirSync(join(RAIZ, ".github/workflows")))
     if (e.isFile && e.name.endsWith(".yml"))
       copiar(`.github/workflows/${e.name}`);
+  gravarPartida(raiz);
   return raiz;
 }
 
@@ -351,6 +358,46 @@ Deno.test("com --aplicar: a loja entra em lojas.json, canais e nos 8 workflows, 
   });
 });
 
+Deno.test("a SEGUNDA e a TERCEIRA loja da org: só os três cadastros mudam, nenhum workflow (a linha do segredo da org já está lá)", async () => {
+  await noArvoreOriginal(async (raiz) => {
+    const primeira = await cadastrar(raiz, [...ARGS_NOVA, "--aplicar"]);
+    assertEquals(primeira.codigo, 0, primeira.saida);
+    for (const [slug, ref] of [
+      ["loja-da-bia", "zxcvbnmasdfghjklqwer"],
+      ["loja-da-cris", "plmoknijbuhvygctfxrz"],
+    ]) {
+      const antes = fotografia(raiz);
+      const r = await cadastrar(raiz, [
+        "--loja",
+        slug,
+        "--projeto",
+        ref,
+        "--nome",
+        slug,
+        "--aplicar",
+      ]);
+      assertEquals(r.codigo, 0, r.saida);
+      const depois = fotografia(raiz);
+      assertEquals(
+        Object.keys(depois)
+          .filter((k) => depois[k] !== antes[k])
+          .sort(),
+        [
+          "scripts/frota/canais-de-backend.json",
+          "scripts/frota/lojas.json",
+          "scripts/frota/politica.json",
+        ],
+        slug,
+      );
+      const { cad } = await passaNasGuardas(raiz);
+      assertEquals(
+        lojasMod.lojaDoProjeto(slug, cad).segredoDoToken,
+        SEGREDO_DA_ORG,
+      );
+    }
+  });
+});
+
 // ---------------------------------------------------------------------------
 // 3. As lojas que já existem: byte a byte
 // ---------------------------------------------------------------------------
@@ -471,10 +518,7 @@ Deno.test("as lojas que já existem ficam byte a byte iguais: o diff fora da loj
       );
       // sem a loja nova, o gerador devolve o arquivo de antes
       assertEquals(
-        gerador.sincronizar(
-          depois[rel],
-          lojasMod.carregarLojas(join(RAIZ, "scripts/frota/lojas.json")),
-        ),
+        gerador.sincronizar(depois[rel], cadastroDePartida()),
         antes[rel],
         nome,
       );

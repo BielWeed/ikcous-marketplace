@@ -43,7 +43,8 @@
   "aliasesDePreview": ["^ickous-marketplace-git-.+\\.vercel\\.app$"],
   "enderecosDeReserva": [
     "ickous-marketplace.vercel.app",
-    "savycollection.vercel.app"
+    "savycollection.vercel.app",
+    "vitrine-k7m2.vercel.app"
   ],
   "reservaDaCaderneta": { "globalConfigId": null, "chave": "reserva_v1" },
   "_comentario": {

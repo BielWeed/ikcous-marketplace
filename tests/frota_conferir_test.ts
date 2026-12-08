@@ -18,7 +18,11 @@
  *  - o script como subprocesso `node` contra um servidor stub local;
  *  - o workflow: sem segredo, contents: read, sem schedule.
  */
-import { fromFileUrl, join } from "https://deno.land/std@0.177.0/path/mod.ts";
+import {
+  fromFileUrl,
+  join,
+  toFileUrl,
+} from "https://deno.land/std@0.177.0/path/mod.ts";
 import {
   assert,
   assertEquals,
@@ -38,7 +42,6 @@ import {
   lerEnderecosDoArquivo,
   lerPolitica,
   lerTituloNoBanco,
-  main,
   maioriaEstrita,
   montarContexto,
   problemasDoContrato,
@@ -54,10 +57,18 @@ import {
   lojasDoInventario,
   problemasAntesDoPromote,
 } from "../scripts/frota/publicar-release.mjs";
+import {
+  conferirFrotaNaPartida,
+  politicaDePartida,
+} from "./fixtures/frota-de-partida.ts";
 import { problemasDaListaDeEnsaio } from "./fixtures/frota-lista-de-ensaio.ts";
 
 const RAIZ = fromFileUrl(new URL("..", import.meta.url));
-const SCRIPT = join(RAIZ, "scripts/frota/conferir-frota.mjs");
+// o script e o `main` leem o politica.json AO LADO deles: rodam de uma cópia no
+// ponto de partida, porque o "ar" simulado aqui só tem IKCOUS e Savy e a lista
+// de reserva real cresce a cada loja cadastrada
+const { script: SCRIPT } = conferirFrotaNaPartida();
+const { main } = await import(toFileUrl(SCRIPT).href);
 const WORKFLOW = join(RAIZ, ".github/workflows/frota-conferir.yml");
 const SEM_SANITIZAR = { sanitizeOps: false, sanitizeResources: false };
 
@@ -1026,7 +1037,10 @@ Deno.test("lerEnderecosDoArquivo: comentários, linhas vazias e domínio inváli
 
 // ------------------------------------------------------------------ inventário e orquestração (I/O injetado)
 
-const POLITICA = lerPolitica();
+// o comportamento se mede com a reserva no ponto de partida; as regras sobre o
+// DADO (testes "política: …") leem o arquivo real
+const POLITICA_REAL = lerPolitica();
+const POLITICA = politicaDePartida(POLITICA_REAL);
 
 const PROJETO = POLITICA.projetoVercel.id;
 
@@ -2379,7 +2393,10 @@ Deno.test("lista de ensaio: uma sentinela boa NÃO esconde a loja real ao lado d
 });
 
 Deno.test("política: só política (sem lista de clientes por release) e com o que o dono decidiu", () => {
-  assertEquals(POLITICA.projetoVercel.id, "prj_JMNo9fA1kfDS7pxalOjhVaEr7QKY");
+  assertEquals(
+    POLITICA_REAL.projetoVercel.id,
+    "prj_JMNo9fA1kfDS7pxalOjhVaEr7QKY",
+  );
   // A lista de "loja sem backend gerenciado" (fora da conferência de banco e
   // functions do portão) só pode ter as lojas de ENSAIO da frota, amarradas ao
   // cadastro (regra e motivo em problemasDaListaDeEnsaio). Pode estar vazia.
@@ -2387,11 +2404,11 @@ Deno.test("política: só política (sem lista de clientes por release) e com o 
     Deno.readTextFileSync(join(RAIZ, "scripts/frota/lojas.json")),
   );
   assertEquals(
-    problemasDaListaDeEnsaio(POLITICA.lojasSemBackendGerenciado, {
+    problemasDaListaDeEnsaio(POLITICA_REAL.lojasSemBackendGerenciado, {
       lojas: cadastro.lojas,
       refsReais: [
         ...REFS_PROTEGIDOS,
-        ...POLITICA.lojasQueNuncaDormem.map((l) => l.ref),
+        ...POLITICA_REAL.lojasQueNuncaDormem.map((l) => l.ref),
         ...Object.values(REF),
       ],
     }),
@@ -2400,35 +2417,46 @@ Deno.test("política: só política (sem lista de clientes por release) e com o 
   // as duas lojas reais estão na reserva; a loja de ensaio cadastrada junta o
   // próprio endereço, sem repetir nenhum (o frota_reserva_test confere o resto)
   for (const endereco of Object.keys(LOJAS))
-    assert(POLITICA.enderecosDeReserva.includes(endereco), endereco);
+    assert(POLITICA_REAL.enderecosDeReserva.includes(endereco), endereco);
   assertEquals(
-    new Set(POLITICA.enderecosDeReserva).size,
-    POLITICA.enderecosDeReserva.length,
+    new Set(POLITICA_REAL.enderecosDeReserva).size,
+    POLITICA_REAL.enderecosDeReserva.length,
   );
-  assertStringIncludes(POLITICA.motivoLojasSemBackendGerenciado, "16/10/2026");
+  assertStringIncludes(
+    POLITICA_REAL.motivoLojasSemBackendGerenciado,
+    "16/10/2026",
+  );
   // Os 4 enderecos de manutencao foram descontinuados (dono, 12/10/2026) e
   // saíram do projeto Vercel: a política não os declara mais, senão a
   // conferência os sondaria, leria 404 e bloquearia a release.
   assertEquals(
-    POLITICA.enderecosEsperados.filter((e) => e.estado === "manutencao"),
+    POLITICA_REAL.enderecosEsperados.filter((e) => e.estado === "manutencao"),
     [],
   );
   assertEquals(
-    POLITICA.enderecosEsperados.find((e) => e.estado === "redirecionamento")
-      .dominio,
+    POLITICA_REAL.enderecosEsperados.find(
+      (e) => e.estado === "redirecionamento",
+    ).dominio,
     REDIRECIONA,
   );
   assertEquals(
-    POLITICA.enderecosEsperados.find((e) => e.estado === "redirecionamento")
-      .para,
+    POLITICA_REAL.enderecosEsperados.find(
+      (e) => e.estado === "redirecionamento",
+    ).para,
     "ickous-marketplace.vercel.app",
   );
-  assertEquals(POLITICA.migrationsForaDaRelease[0].versao, "20261201000000");
   assertEquals(
-    POLITICA.migrationsForaDaRelease[0].conferencia,
+    POLITICA_REAL.migrationsForaDaRelease[0].versao,
+    "20261201000000",
+  );
+  assertEquals(
+    POLITICA_REAL.migrationsForaDaRelease[0].conferencia,
     "8f-conferir-201",
   );
-  assert(!("lojas" in POLITICA), "o inventário não vem de uma lista de lojas");
+  assert(
+    !("lojas" in POLITICA_REAL),
+    "o inventário não vem de uma lista de lojas",
+  );
 });
 
 // ------------------------------------------------- cartaz pre-impresso (lote B)
@@ -2843,7 +2871,9 @@ Deno.test("L8 política: lojasQueNuncaDormem = IKCOUS e Savy, os mesmos refs de 
   const porNome = Object.fromEntries(
     Object.entries(canais.canais).map(([ref, c]) => [c.nome, ref]),
   );
-  const refs = (POLITICA.lojasQueNuncaDormem ?? []).map((l) => l.ref).sort();
+  const refs = (POLITICA_REAL.lojasQueNuncaDormem ?? [])
+    .map((l) => l.ref)
+    .sort();
   assertEquals(refs, [porNome.IKCOUS, porNome.Savy].sort());
   assertEquals(refs, [REF.ikcous, REF.savy].sort());
 });
