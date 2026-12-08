@@ -150,12 +150,12 @@ lugar nenhum além da própria loja.
 | 5 | Agente | `dominio`: grava o domínio da loja na ficha | comando pronto |
 | 6 | Agente | `segredos`: os segredos da loja | comando pronto |
 | 9 | Agente | `login`: endereços do login e gancho de e-mail desligado | comando pronto |
+| 10 | Dono e agente | `marca` | o passo do comando **responde NÃO de propósito**: faz-se à mão ([a marca](#a-marca-passo-8)) |
 | 7 (1º) | Agente | A caderneta da frota: o SQL do `cadastro-da-loja.mjs`, rodado pelo MCP da sessão, faz a loja **nascer em preparo** (adormecida, fora do portão) | script avulso pronto; só imprime o SQL, e a caderneta só o MCP alcança (veja o passo 7) |
 | 1 (reserva) | Agente | `endereco`: reserva `<slug>.vercel.app` na Vercel, **só** com a loja adormecida na caderneta | comando pronto; precisa da CLI `vercel` logada |
 | 7 (2º) | Agente | O PR do cadastro: o `cadastro-da-loja.mjs --aplicar` grava a loja na frota (`lojas.json`, canais, reserva da política, workflows), com revisão Opus | **aguardando**: o passo `cadastro` do comando responde NÃO de propósito (veja o passo 7); o endereço de reserva (A10) já sai automático |
 | 8 | Agente | `functions`: publica as functions da loja | no comando, mas **depende do 7** |
 | — | Agente | `estado-da-loja --acordar`: confere a prontidão da loja contra a release no ar e a tira de "em preparo" | comando pronto (veja o passo 7, seção "Como a loja nasce na caderneta") |
-| 10 | Agente | `marca` | **aguardando**: responde NÃO de propósito |
 | 11 | Agente | `chave-do-plano` | **aguardando**: responde NÃO de propósito |
 | 12 | Dono e lojista | `criar-dona`: o dono cria a conta da dona, já confirmada, com **senha provisória** que manda pelo WhatsApp; a lojista entra e troca a senha (**Parte A**) | comando pronto; ⚠ NÃO VERIFICADO EM LOJA REAL (ensaio B6/M1); ver a [Limitação conhecida](#limitação-conhecida) |
 | 13 | Dono | `primeira-admin`: ela vira administradora | comando pronto |
@@ -166,13 +166,14 @@ lugar nenhum além da própria loja.
 | 18 | Dono | Ligar a loja nova no app de gestão ("Lojas"): hoje é **manual** | **sem comando e sem alarme**: se for esquecido, nada acusa (veja o passo 18) |
 
 **A ordem de 02/12/2026 (a loja nasce "em preparo"):** `endereco-livre` → `criar-projeto` → `banco` →
-`ficha` → `dominio` → `segredos` → `login` → caderneta (`cadastro-da-loja.mjs`: a loja nasce
+`ficha` → `dominio` → `segredos` → `login` → `marca` (à mão, desde 08/12) → caderneta (`cadastro-da-loja.mjs`: a loja nasce
 adormecida) → `endereco` (reserva o endereço, **só** com a loja adormecida na caderneta, e desfaz a
 reserva se o porteiro não responder "adormecida" com o ref da loja) → PR do cadastro → `functions`
 → `estado-da-loja --acordar`. **A tabela acima já está nesta ordem.** O número da primeira coluna
 é o do título do passo na [Parte 2](#parte-2--os-passos-do-agente-comando-por-comando), e não a
 posição na fila: por isso o `login` (9) vem antes do `cadastro` (7) e do `functions` (8). A ordem
-de 02/12 só vai até o `estado-da-loja --acordar`; de `marca` (10) em diante a fila é a de antes.
+de 02/12 só vai até o `estado-da-loja --acordar`; de `chave-do-plano` (11) em diante a fila é a de antes.
+A fila com os passos feitos à mão está em [Entrega da loja nº 1](#entrega-da-loja-nº-1-caminho-manual).
 
 **Hoje (01/12/2026) nenhuma loja real se abre por este caminho.** A organização central já existe
 e o slug está gravado, mas faltam o OAuth com escrita e o token por organização (0c a 0e; o token é
@@ -182,6 +183,228 @@ do dono). Do jeito que está, o comando anda de `endereco-livre` até `login` nu
 cadastro, e sem a `marca` a lojista não consegue entrar com a senha provisória (Parte A). Os passos
 12, 13 e 14 existem e funcionam no código, mas só têm o que fazer depois do `banco` (o `criar-dona`
 cria a conta; o `primeira-admin` e o `definir-dono` vêm depois dela).
+
+## Entrega da loja nº 1 (caminho manual)
+
+Os passos `cadastro`, `marca` e `chave-do-plano` do `nova-loja` respondem NÃO de propósito. Esta é a
+fila inteira com os três feitos à mão. Conferida contra o código em 08/12/2026.
+
+> ⚠ NÃO VERIFICADO EM LOJA REAL: esta fila nunca foi ensaiada de ponta a ponta.
+
+**Antes de começar:** os itens de [Antes de começar](#antes-de-começar--o-que-o-dono-precisa-ter-pronto),
+inclusive o 0e: sem o segredo `SUPABASE_ACCESS_TOKEN_LOJAS` no repositório não junte o PR do
+cadastro (o workflow da chave do plano, o gancho de e-mail e a release dependem dele). Da lojista:
+nome da loja, 3 cores, cidade e UF (opcionais) e o logo (PNG, JPEG ou SVG até 20 MB; sem logo, sai
+um símbolo neutro).
+
+### A fila
+
+Os comandos do `nova-loja` são os da [Parte 2](#parte-2--os-passos-do-agente-comando-por-comando).
+Só siga com o passo anterior em SIM.
+
+| # | Quem | O quê |
+|---|---|---|
+| 1 | Agente | `endereco-livre` |
+| 2 | Agente | `criar-projeto` |
+| 3 | Agente | `banco` |
+| 4 | Agente | `ficha`: guarde o `ref`, a chave pública `sb_publishable_...` e o comando do cadastro |
+| 5 | Agente | `dominio` |
+| 6 | Agente | `segredos` |
+| 7 | Agente | `login` |
+| 8 | Dono, com o agente | **[A marca](#a-marca-passo-8)** |
+| 9 | Agente | O SQL da caderneta (`cadastro-da-loja.mjs` **sem** `--aplicar`, com `--sha`), pelo MCP: a loja nasce em preparo |
+| 10 | Agente | `endereco` (com `--caderneta adormecida:<ref>`) |
+| 11 | Agente | O PR do cadastro (`cadastro-da-loja.mjs ... --aplicar`), com revisão Opus; juntar e **refazer o checkout** no novo topo |
+| 12 | Agente | `functions` |
+| 13 | Agente | **[Acordar a loja](#acordar-a-loja-passo-13)** |
+| 14 | Dono ou agente | **[Provar a marca no endereço](#provar-a-marca-no-endereço-passo-14)** |
+| 15 | Dono e agente | **[A chave do plano](#a-chave-do-plano-passo-15)** |
+| 16 | Dono | `criar-dona`; só agora mande a mensagem com a senha |
+| 17 | Lojista | Parte A: entra e troca a senha; responde "troquei" |
+| 18 | Dono | `primeira-admin` |
+| 19 | Agente | `definir-dono` |
+| 20 | Lojista | Parte B: Gmail e Mercado Pago |
+| 21 | Agente | [Ligar o gancho de e-mail](#passo-16--ligar-o-gancho-de-e-mail-e-subir-o-limite--depende-do-cadastro) e rodar `login` de novo |
+| 22 | Agente e dono | **[Conferir à mão](#conferência-à-mão-passo-22)** |
+
+### A marca (passo 8)
+
+Vem depois do `dominio` (o comando da gravação compara o endereço com o que está na ficha) e antes
+de acordar a loja. É a receita **6A** de
+[producao-unica-fonte.md](producao-unica-fonte.md), com o pacote gerado aqui.
+
+**Atenção:** este comando só faz a **primeira** gravação. Depois dela, ele não sobrescreve nem
+desfaz; a troca é pelo painel (Ajustes > Minha loja), já com a lojista administradora. Por isso olhe
+as imagens antes de gravar.
+
+Tudo na **mesma janela** do Windows PowerShell 5.1, na raiz do repositório, do início ao fim.
+
+**1. Gerar o pacote** (não usa chave nem internet). As cores vão entre aspas: sem elas, o PowerShell
+trata o `#` como comentário. Sem cidade, tire `--cidade` e `--uf`. Com logo, acrescente
+`--logo "<caminho do arquivo>"`. A pasta fica fora do repositório (ele é público).
+
+```powershell
+$loja = '<slug>'
+$ref = '<ref>'
+$kit = Join-Path $env:LOCALAPPDATA "ikcous\kits\$loja"
+node scripts/frota/kit-da-marca.mjs --dir "$kit" --loja $loja --nome "<nome da loja>" --primaria "#RRGGBB" --secundaria "#RRGGBB" --destaque "#RRGGBB" --cidade "<cidade>" --uf <UF>
+$LASTEXITCODE
+```
+
+- **Deu certo:** `pacote gerado (...)` e, na última linha, `0`.
+- **Se aparecer** `kit nao gerado: ...`: a frase diz o motivo (cor, nome, UF ou o arquivo do logo).
+  A cor primária não pode ser `#000000`.
+
+**2. Olhar as imagens** (abrem o logo e a imagem que aparece ao mandar o link no WhatsApp):
+
+```powershell
+$mapa = Get-Content "$kit\$loja\branding-assets.json" -Raw | ConvertFrom-Json
+Invoke-Item "$kit\objetos\$($mapa.header.sha256)\logo.png"
+Invoke-Item "$kit\objetos\$($mapa.og.sha256)\og-1200x630.png"
+```
+
+Se não gostar, rode o item 1 de novo com outras cores ou outro logo.
+
+**3. Endereços públicos** (a chave pública é a `sb_publishable_...` que o `ficha` mostrou):
+
+```powershell
+$env:VITE_SUPABASE_URL = "https://$ref.supabase.co"
+$env:VITE_SUPABASE_ANON_KEY = '<chave publica>'
+```
+
+**4. A chave de serviço: só o dono digita, nesta janela.** Ela está no painel do Supabase, no
+projeto `ikcous-<slug>` da organização IKCOUS Lojas, nas chaves de API (a **secreta**, nunca a
+pública). Não vai para o chat, para print nem para arquivo, e o agente não lê esta janela enquanto
+ela estiver carregada.
+
+> ⚠ NÃO VERIFICADO EM LOJA REAL: o nome das telas do Supabase, e a gravação com uma chave de serviço
+> de projeto novo (formato `sb_secret_...`).
+
+```powershell
+$chaveProtegida = Read-Host 'Chave de servico da loja nova' -AsSecureString
+try {
+  if ($chaveProtegida.Length -eq 0) { throw 'Nenhuma chave informada.' }
+  $env:SUPABASE_SERVICE_ROLE_KEY = [System.Net.NetworkCredential]::new('', $chaveProtegida).Password
+  Write-Host 'Chave carregada nesta sessao.'
+} finally {
+  $chaveProtegida.Dispose()
+  Remove-Variable chaveProtegida
+}
+```
+
+**Deu certo:** `Chave carregada nesta sessao.`, sem mostrar a chave. Senão, vá ao item 7.
+
+**5. Simular** (nada é gravado):
+
+```powershell
+node scripts/identidade-bootstrap.mjs --alvo-novo $loja --ref $ref --dominio "$loja.vercel.app" --kit "$kit" --valores "$kit\$loja\valores.json"
+$LASTEXITCODE
+```
+
+Só siga com o plano `bootstrap` e o número `0`. Plano `nada`: a marca já é essa, vá ao item 7.
+Qualquer outra saída: não grave, vá ao item 7.
+
+**6. Gravar:**
+
+```powershell
+node scripts/identidade-bootstrap.mjs --alvo-novo $loja --ref $ref --dominio "$loja.vercel.app" --kit "$kit" --valores "$kit\$loja\valores.json" --aplicar --saida "$kit\relatorio-marca.json"
+$LASTEXITCODE
+```
+
+**Deu certo:** `0` e `"prova": "ok"` no relatório. Se der erro, faça o item 7 e rode a simulação
+antes de repetir (o erro pode ter vindo depois da gravação). O `--saida` tem de ser um arquivo que
+ainda não existe.
+
+**7. Tirar a chave da janela, sempre** (mesmo com erro ou desistência):
+
+```powershell
+Remove-Item Env:SUPABASE_SERVICE_ROLE_KEY -ErrorAction SilentlyContinue
+Test-Path Env:SUPABASE_SERVICE_ROLE_KEY
+```
+
+Tem de aparecer `False`. Se aparecer `True`, feche a janela.
+
+### Acordar a loja (passo 13)
+
+`--base` é o `--sha` usado no cadastro (passo 9); `--sha` é a release que a produção serve **agora**.
+
+```powershell
+node scripts/frota/estado-da-loja.mjs --acordar --loja <slug> --ref <ref> --base <sha do cadastro> --sha <sha no ar> --motivo "por Gabriel: entrega da loja nova"
+```
+
+O comando só **imprime** o SQL: rode-o pelo MCP. Depois rode o `--depois-de-acordar` e, passados
+mais de 60 segundos, o `--depois-de-mudar` (o comando imprime os dois, já preenchidos). O
+`--acordar` **não confere a marca**: quem garante é o passo 8.
+
+### Provar a marca no endereço (passo 14)
+
+Só dá para provar agora: enquanto a loja está em preparo o endereço responde que ela está fechada.
+Numa janela anônima:
+
+1. `https://<slug>.vercel.app`: a vitrine abre com o nome e as cores certas; a tela de **Cadastro**
+   também. Nada de "Esta loja está em manutenção".
+2. `/identidade.json`: o nome em `identidade.identity.storeName` e o `ref` em
+   `identidade.identity.projectRef`.
+3. `/manifest.webmanifest`: devolve JSON, e os três ícones da marca abrem. O quarto (96x96,
+   `monochrome`) pode ser o neutro.
+
+Se algo falhar, **não** mande a mensagem da senha.
+
+### A chave do plano (passo 15)
+
+Vem depois do PR do cadastro: o workflow só aceita loja que está no `lojas.json`.
+
+1. No app de gestão (outro repositório), área "Lojas", ligue a loja nova. Ele gera a chave e mostra
+   só o **hash** (64 letras e números). Cole **só o hash**, nunca a chave.
+
+   > ⚠ NÃO VERIFICADO: os nomes dos botões do app de gestão.
+
+2. Dispare:
+
+   ```powershell
+   git fetch origin claude/app-major-upgrade-wmc8x2
+   $topo = (git ls-remote origin refs/heads/claude/app-major-upgrade-wmc8x2).Split()[0]
+   gh workflow run instalar-chave-da-loja.yml --repo BielWeed/ikcous-marketplace --ref claude/app-major-upgrade-wmc8x2 -f projeto=<slug> -f hash=<64 letras e numeros> -f "expected_sha=$topo"
+   ```
+
+3. **Deu certo:** a execução fica verde e termina com `VEREDITO-INSTALAR-CHAVE projeto=<slug> ...
+   definida=true substituiu=false`. `ja existe chave nesta loja`: nada mudou (ver
+   [assinatura-da-loja.md](assinatura-da-loja.md#como-o-hash-da-chave-entra-no-banco-de-cada-loja);
+   aquele roteiro ainda cita só a IKCOUS e a Savy).
+4. O primeiro envio do app de gestão é simulado: confira a prévia e aprove ("Está certo, ativar
+   envio").
+
+> A frase de pendência do `nova-loja` ("não alcança loja só-OAuth") é antiga: com a loja cadastrada
+> no segredo da organização, os workflows passam esse segredo a ela.
+
+### Conferência à mão (passo 22)
+
+```powershell
+node scripts/frota/nova-loja.mjs conferir --loja <slug> --caderneta ativa:<ref> --aplicar
+```
+
+**O veredito final sai NÃO, e é esperado.** O que tem de aparecer:
+
+- `[SIM]` em `projeto`, `banco`, `ficha`, `dominio`, `segredos`, `reconciliação`, `functions`,
+  `login`, `e-mail de confirmação`, `admin`, `definir-dono` e `portão`;
+- `[ATENÇÃO]` em `mercado pago` (sempre);
+- `[INCERTO]` em `depois-de-acordar` (o `--depois-de-acordar` tem de ter saído com 0);
+- `[NÃO]` em `cadastro`, `marca` e `chave-do-plano` (sempre). Estes três se conferem assim:
+
+| Item | Como conferir | Certo quando |
+|---|---|---|
+| `cadastro` | os dois comandos abaixo | os dois mostram pelo menos uma linha |
+| `marca` | o `relatorio-marca.json` do passo 8 e as três provas do passo 14 | `"prova": "ok"` e as três passam |
+| `chave-do-plano` | a execução do workflow e o app de gestão | `definida=true` e a prévia aprovada |
+
+```powershell
+git fetch origin claude/app-major-upgrade-wmc8x2
+git show origin/claude/app-major-upgrade-wmc8x2:scripts/frota/lojas.json | Select-String '<ref>'
+git show origin/claude/app-major-upgrade-wmc8x2:scripts/frota/canais-de-backend.json | Select-String '<ref>'
+```
+
+E, com a lojista: a senha trocada, o e-mail de teste em **Enviados** e o **Testar conexão** do
+Mercado Pago dizendo que está certo.
 
 ## Regras que valem em todos os passos
 
@@ -979,7 +1202,8 @@ O comando responde NÃO de propósito, sem tocar a rede.
   loja OAuth ...`
 
 Sem a marca, a vitrine mostra "Esta loja está em manutenção" e a lojista não consegue entrar com a
-senha provisória (Parte A).
+senha provisória (Parte A). **O caminho à mão dos dois** está em
+[Entrega da loja nº 1](#entrega-da-loja-nº-1-caminho-manual).
 
 ### Passo 12 — `criar-dona` (no terminal do dono)
 
