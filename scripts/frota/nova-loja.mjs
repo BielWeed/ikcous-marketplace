@@ -997,6 +997,14 @@ const RE_HOST_DA_LOJA = /^[a-z][a-z0-9-]{0,61}[a-z0-9]\.vercel\.app$/;
 const CODIGOS_DE_ENDERECO_ALHEIO = new Set(["domain_already_in_use"]);
 /** O código da leitura de um domínio que não está no projeto (GET 404). */
 const CODIGO_FORA_DO_PROJETO = "not_found";
+/** A CLI 53 não imprime o JSON do erro: todo HTTP fora de 2xx sai com código 1,
+ * stdout vazio e, no stderr, `Error: <mensagem do servidor> (<status>)`, sem o
+ * código (conferido no CLI 53.4.0 instalado; o GET medido em 08/12/2026).
+ * Esta é a ÚNICA linha que vale como "fora do projeto". */
+const FORA_DO_PROJETO_EM_TEXTO = "Error: Project Domain not found. (404)";
+/** A recusa (4xx) de um pedido, e a linha de link que a CLI pode pôr abaixo. */
+const RE_RECUSA_EM_TEXTO = /^Error: .+ \((4\d\d)\)$/;
+const RE_LINHA_DE_LINK = /^[A-Za-z ]{1,40}: https:\/\/\S+$/;
 const RE_CODIGO_DA_VERCEL = /^[a-z][a-z0-9_]{0,63}$/;
 
 const REPETIR_O_ENDERECO = (slug) =>
@@ -1127,6 +1135,28 @@ function codigoDaVercel(s) {
   return typeof c === "string" && RE_CODIGO_DA_VERCEL.test(c) ? c : null;
 }
 
+/** As linhas com texto da saída da CLI, sem as <claude-code-hint>. */
+const linhasDaCli = (texto) =>
+  String(texto ?? "")
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l !== "" && !/^<claude-code-hint\b/.test(l));
+
+/** As linhas do erro em texto (código 1 e nada no stdout), ou []. */
+const erroEmTexto = (s) =>
+  s?.codigo === 1 && linhasDaCli(s.saida).length === 0
+    ? linhasDaCli(s.erro)
+    : [];
+
+/** O status 4xx de uma recusa em texto, ou null. Nunca ecoa o texto. */
+function statusDaRecusaEmTexto(s) {
+  const [primeira, ...resto] = erroEmTexto(s);
+  const m = RE_RECUSA_EM_TEXTO.exec(primeira ?? "");
+  return m && resto.every((l) => RE_LINHA_DE_LINK.test(l))
+    ? Number(m[1])
+    : null;
+}
+
 const argsDaLeitura = (a) => [
   "api",
   `/v9/projects/${a.id}/domains/${a.host}?teamId=${a.time}`,
@@ -1156,6 +1186,9 @@ const argsDoDesfazer = (a) => [
   "--raw",
   "--scope",
   a.escopo,
+  // a CLI 53 pede confirmação em todo DELETE e, sem terminal, nem o manda. Só
+  // este pedido a pula: um host conferido, que ESTA rodada acabou de reservar.
+  "--dangerously-skip-permissions",
 ];
 
 /** Lê o domínio no projeto: { noProjeto, verificado } ou { ilegivel }. */
@@ -1173,7 +1206,13 @@ async function lerEnderecoNoProjeto(d, a) {
     }
     return { ilegivel: "a leitura do domínio voltou fora do formato" };
   }
-  if (codigoDaVercel(s) === CODIGO_FORA_DO_PROJETO) return { noProjeto: false };
+  const [linha, ...resto] = erroEmTexto(s);
+  if (
+    codigoDaVercel(s) === CODIGO_FORA_DO_PROJETO ||
+    (linha === FORA_DO_PROJETO_EM_TEXTO && resto.length === 0)
+  ) {
+    return { noProjeto: false };
+  }
   return { ilegivel: "a leitura do domínio falhou sem um código legível" };
 }
 
@@ -1587,6 +1626,19 @@ async function passoEndereco(pedido, d) {
       resultado(
         NAO,
         `a Vercel recusou reservar ${host} (${codigo}); a releitura confirma que nada ficou no projeto.`,
+      ),
+    );
+  }
+  const status = reserva ? statusDaRecusaEmTexto(reserva) : null;
+  if (status !== null) {
+    // 409 (API da Vercel): de outro projeto ou conta, nome não permitido ou
+    // projeto em transferência; a CLI 53 não diz qual deles
+    return await fechar(
+      resultado(
+        NAO,
+        status === 409
+          ? `a Vercel recusou reservar ${host} (HTTP 409): o endereço é de outro projeto ou conta, o nome não é permitido ou o projeto está em transferência. Escolha outro nome para a loja e comece de novo pelo endereco. Nada ficou no projeto.`
+          : `a Vercel recusou reservar ${host} (HTTP ${status}); a releitura confirma que nada ficou no projeto.`,
       ),
     );
   }

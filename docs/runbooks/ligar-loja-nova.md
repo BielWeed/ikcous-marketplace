@@ -148,7 +148,7 @@ lugar nenhum além da própria loja.
 | 5 | Agente | `dominio`: grava o domínio da loja na ficha | comando pronto |
 | 6 | Agente | `segredos`: os segredos da loja | comando pronto |
 | 9 | Agente | `login`: endereços do login e gancho de e-mail desligado | comando pronto |
-| 10 | Dono e agente | `marca` | o passo do comando **responde NÃO de propósito**: faz-se à mão ([a marca](#a-marca-passo-8)) |
+| 10 | Dono e agente | `marca` | o passo do comando **responde NÃO de propósito**: faz-se pelo script avulso `marca-da-base.mjs` ([a marca](#a-marca-passo-8)) |
 | 7 (1º) | Agente | A caderneta da frota: o SQL do `cadastro-da-loja.mjs`, rodado pelo MCP da sessão, faz a loja **nascer em preparo** (adormecida, fora do portão) | script avulso pronto; só imprime o SQL, e a caderneta só o MCP alcança (veja o passo 7) |
 | 1 (reserva) | Agente | `endereco`: reserva `<slug>.vercel.app` na Vercel, **só** com a loja adormecida na caderneta | comando pronto; precisa da CLI `vercel` logada |
 | 7 (2º) | Agente | O PR do cadastro: o `cadastro-da-loja.mjs --aplicar` grava a loja na frota (`lojas.json`, canais, reserva da política, workflows), com revisão Opus | **aguardando**: o passo `cadastro` do comando responde NÃO de propósito (veja o passo 7); o endereço de reserva (A10) já sai automático |
@@ -235,7 +235,8 @@ de acordar a loja. É a receita **6A** de
 desfaz; a troca é pelo painel (Ajustes > Minha loja), já com a lojista administradora. Por isso olhe
 as imagens antes de gravar.
 
-Tudo na **mesma janela** do Windows PowerShell 5.1, na raiz do repositório, do início ao fim.
+Tudo na **mesma janela** do Windows PowerShell 5.1, na raiz do repositório, do início ao fim, no
+PC do dono (é onde o cofre abre). Ninguém digita chave secreta.
 
 **1. Gerar o pacote** (não usa chave nem internet). As cores vão entre aspas: sem elas, o PowerShell
 trata o `#` como comentário. Sem cidade, tire `--cidade` e `--uf`. Com logo, acrescente
@@ -263,65 +264,47 @@ Invoke-Item "$kit\objetos\$($mapa.og.sha256)\og-1200x630.png"
 
 Se não gostar, rode o item 1 de novo com outras cores ou outro logo.
 
-**3. Endereços públicos** (a chave pública é a `sb_publishable_...` que o `ficha` mostrou):
+**3. Ensaiar** (não lê a chave secreta e não grava nada). Não há chave para copiar nem colar: o
+comando usa a autorização do 0d, que está no cofre deste PC.
 
 ```powershell
-$env:VITE_SUPABASE_URL = "https://$ref.supabase.co"
-$env:VITE_SUPABASE_ANON_KEY = '<chave publica>'
-```
-
-**4. A chave de serviço: só o dono digita, nesta janela.** Ela está no painel do Supabase, no
-projeto `ikcous-<slug>` da organização IKCOUS Lojas, nas chaves de API (a **secreta**, nunca a
-pública). Não vai para o chat, para print nem para arquivo, e o agente não lê esta janela enquanto
-ela estiver carregada.
-
-> ⚠ NÃO VERIFICADO EM LOJA REAL: o nome das telas do Supabase, e a gravação com uma chave de serviço
-> de projeto novo (formato `sb_secret_...`).
-
-```powershell
-$chaveProtegida = Read-Host 'Chave de servico da loja nova' -AsSecureString
-try {
-  if ($chaveProtegida.Length -eq 0) { throw 'Nenhuma chave informada.' }
-  $env:SUPABASE_SERVICE_ROLE_KEY = [System.Net.NetworkCredential]::new('', $chaveProtegida).Password
-  Write-Host 'Chave carregada nesta sessao.'
-} finally {
-  $chaveProtegida.Dispose()
-  Remove-Variable chaveProtegida
-}
-```
-
-**Deu certo:** `Chave carregada nesta sessao.`, sem mostrar a chave. Senão, vá ao item 7.
-
-**5. Simular** (nada é gravado):
-
-```powershell
-node scripts/identidade-bootstrap.mjs --alvo-novo $loja --ref $ref --dominio "$loja.vercel.app" --kit "$kit" --valores "$kit\$loja\valores.json"
+node scripts/frota/marca-da-base.mjs --loja $loja --ref $ref --kit "$kit"
 $LASTEXITCODE
 ```
 
-Só siga com o plano `bootstrap` e o número `0`. Plano `nada`: a marca já é essa, vá ao item 7.
-Qualquer outra saída: não grave, vá ao item 7.
+- **Deu certo:** `Loja <slug> (<slug>.vercel.app), projeto <ref>: em branco.`, depois `SIM: ensaio:
+  nada foi gravado ...` e, na última linha, `0`.
+- **NÃO** `a loja já tem ... conta(s) de usuário ...`: não é loja em branco. Pare; a marca de loja em
+  uso se troca no painel (Ajustes > Minha loja).
+- **NÃO** `a ficha deste projeto não tem o domínio ...`: confira o `$loja`, o `$ref` e se o
+  `dominio` (passo 5) saiu com SIM.
+- **INCERTO** `não deu para provar que a loja está em branco ...`, ou outra frase: não grave, leve ao
+  programador.
 
-**6. Gravar:**
+> ⚠ NÃO VERIFICADO EM LOJA REAL: este comando (a leitura das contas, a chave secreta no formato
+> `sb_secret_...` e a gravação) ainda não rodou contra um projeto de verdade.
+
+**4. Gravar:**
 
 ```powershell
-node scripts/identidade-bootstrap.mjs --alvo-novo $loja --ref $ref --dominio "$loja.vercel.app" --kit "$kit" --valores "$kit\$loja\valores.json" --aplicar --saida "$kit\relatorio-marca.json"
+node scripts/frota/marca-da-base.mjs --loja $loja --ref $ref --kit "$kit" --aplicar
 $LASTEXITCODE
 ```
 
-**Deu certo:** `0` e `"prova": "ok"` no relatório. Se der erro, não repita a gravação direto (o
-erro pode ter vindo depois dela): refaça o item 4 e depois o 5, porque a simulação precisa da chave
-na janela. O item 7 fica para quando terminar ou desistir. O `--saida` tem de ser um arquivo que
-ainda não existe.
+**Deu certo:** `SIM: a marca está na loja <slug>.`, `0` e `"prova": "ok"` no
+`$kit\relatorio-marca.json`. A chave secreta fica só na memória do comando: não vai para a tela, para
+arquivo, para variável da janela nem para o chat.
 
-**7. Tirar a chave da janela, sempre** (mesmo com erro ou desistência):
+- **NÃO:** a marca não foi gravada no banco; o motivo está na tela. Com `relatorio-marca.json` já na
+  pasta, o comando para antes de começar: leia o arquivo e, para conferir de novo, renomeie-o.
+- **INCERTO:** a marca **pode** ter sido gravada. Repetir não sobrescreve nada: se já gravou, a tela
+  mostra o plano `nada` e o relatório sai com `"prova": "nao-rodou"`; aí quem prova são as três
+  conferências do passo 14.
 
-```powershell
-Remove-Item Env:SUPABASE_SERVICE_ROLE_KEY -ErrorAction SilentlyContinue
-Test-Path Env:SUPABASE_SERVICE_ROLE_KEY
-```
-
-Tem de aparecer `False`. Se aparecer `True`, feche a janela.
+**Base em branco (entrega pelo celular):** a mesma receita, com o pacote gerado **sem** `--logo`
+(sai o símbolo neutro) e um nome e cores provisórios, por exemplo `--nome "Loja" --primaria
+"#18181B" --secundaria "#FFFFFF" --destaque "#A1A1AA"`. Tem de ser antes de existir qualquer conta
+na loja.
 
 ### Acordar a loja (passo 13)
 
@@ -837,8 +820,11 @@ node scripts/frota/nova-loja.mjs endereco --loja <slug> --caderneta adormecida:<
     pelo `endereco-livre`. Nada foi enviado à Vercel.
   - `o endereço ... é de outro projeto ou de outra conta da Vercel (domain_already_in_use)`: idem,
     escolha outro nome. Nada ficou no projeto.
-  - `a Vercel recusou reservar ... (<código>)`: a releitura confirma que nada ficou. Leve o código
-    ao programador.
+  - `a Vercel recusou reservar ... (HTTP 409)`: é o que a CLI 53 mostra no lugar do código quando
+    o endereço é de outro projeto ou conta (ou o nome não é permitido, ou o projeto está em
+    transferência). Escolha outro nome. Nada ficou no projeto.
+  - `a Vercel recusou reservar ... (<código>)` ou `(HTTP <número>)`: a releitura confirma que nada
+    ficou. Leve o código ou o número ao programador.
   - `o porteiro NÃO respondeu "loja adormecida" (503) com o ref desta loja ...` seguido de `A
     reserva de <slug>.vercel.app foi DESFEITA (a releitura confirma que o endereço saiu do
     projeto)`: o porteiro não confirmou a loja em preparo, e a reserva desta rodada foi tirada.
@@ -866,8 +852,9 @@ node scripts/frota/nova-loja.mjs endereco --loja <slug> --caderneta adormecida:<
     código legível`, `a resposta da reserva ... não diz o que houve`, `não consegui ler a
     caderneta`): rode o mesmo comando de novo. É seguro: ele lê antes.
 
-> ⚠ NÃO VERIFICADO EM LOJA REAL: nenhuma reserva foi feita na Vercel de verdade. Só o ensaio foi
-> rodado. Faltam medir: o que a CLI imprime num endereço de outra conta (ensaio M2 do plano), se
+> ⚠ NÃO VERIFICADO EM LOJA REAL: nenhuma reserva foi feita na Vercel de verdade. Na CLI 53.4.0 só
+> foi medida a leitura de um endereço que não está no projeto; os textos de recusa saem do código da
+> CLI. Faltam medir: o que a CLI imprime num endereço de outra conta (ensaio M2 do plano), se
 > a Vercel marca `<slug>.vercel.app` como verificado na hora (senão o primeiro resultado é
 > INCERTO `verified false`) e o que o porteiro responde num endereço recém-reservado.
 
@@ -1200,6 +1187,9 @@ O comando responde NÃO de propósito, sem tocar a rede.
 - `chave-do-plano` (A14): `pendente: a chave do plano vai pelo instalar-chave-da-loja.yml, que só
   usa o segredo fixo do repositório e não alcança loja só-OAuth; aguarda a decisão da release para
   loja OAuth ...`
+
+A marca já não pede a chave colada à mão: é o script avulso `marca-da-base.mjs`
+([a marca](#a-marca-passo-8)), e a frase de pendência acima é anterior a ele.
 
 Sem a marca, a vitrine mostra "Esta loja está em manutenção" e a lojista não consegue entrar com a
 senha provisória (Parte A). **O caminho à mão dos dois** está em

@@ -766,6 +766,13 @@ const ARGS_RESERVAR = [
   ESCOPO,
 ];
 
+/** O stderr medido em 08/12/2026 (CLI 53.4.0, rodando sob um agente). */
+const erroDaCli53 = (mensagem, status, resto = "") => ({
+  codigo: 1,
+  saida: "",
+  erro: `<claude-code-hint v="1" type="plugin" value="vercel@claude-plugins-official" />\nError: ${mensagem} (${status})\n${resto}`,
+});
+
 /**
  * A CLI `vercel` falsa, pelo runner injetado (deps.vercel): recebe os
  * argumentos e devolve { codigo, saida, erro } como o execFile. `dono` = onde
@@ -775,6 +782,8 @@ const ARGS_RESERVAR = [
  * não respondeu). `verificado` = o campo verified do domínio no projeto.
  * `respostaIlegivel` = a reserva ENTRA, com código 0, mas a saída dela vem
  * fora do formato (nada prova que o domínio criado foi o deste pedido).
+ * `cli53` = a CLI 53.4.0: erro HTTP sem JSON, em texto no stderr, e DELETE que
+ * não sai sem --dangerously-skip-permissions.
  */
 function vercelFalsa(o = {}) {
   const v = {
@@ -783,13 +792,15 @@ function vercelFalsa(o = {}) {
     chamadas: [],
     leituras: 0,
   };
-  const naoAchou = {
-    codigo: 1,
-    saida: "",
-    erro: JSON.stringify({
-      error: { code: "not_found", message: "not found" },
-    }),
-  };
+  const naoAchou = o.cli53
+    ? erroDaCli53("Project Domain not found.", 404)
+    : {
+        codigo: 1,
+        saida: "",
+        erro: JSON.stringify({
+          error: { code: "not_found", message: "not found" },
+        }),
+      };
   const noProjeto = () => ({
     codigo: 0,
     saida: `<claude-code-hint v=1 />
@@ -829,6 +840,8 @@ ${JSON.stringify({
           saida: "",
           erro: JSON.stringify({ error: { code: o.recusa, message: "x" } }),
         };
+      if (v.dono === "outra-conta" && o.cli53)
+        return erroDaCli53("Texto do servidor que nunca se repete.", 409);
       if (v.dono === "outra-conta")
         return {
           codigo: 1,
@@ -853,6 +866,12 @@ ${JSON.stringify({
     }
     if (metodo === "DELETE") {
       if (o.desfazerCai) throw new Error("timeout (falso)");
+      if (o.cli53 && !args.includes("--dangerously-skip-permissions"))
+        return {
+          codigo: 1,
+          saida: "",
+          erro: "Error: DELETE operations require confirmation. Use --dangerously-skip-permissions to skip confirmation in non-interactive mode.\n",
+        };
       // o DELETE aceito tira o endereço do projeto; `desfazerNaoTira` = a CLI
       // diz código 0 mas o endereço continua no projeto (a releitura é que prova)
       if (!o.desfazerNaoTira) v.dono = null;
@@ -5515,6 +5534,94 @@ Deno.test("endereco: recusa legível que não é de outra conta, com a releitura
   assert(!r.mensagem.includes("outro nome"), r.mensagem);
 });
 
+Deno.test("CLI 53: o 404 em texto de domínio fora do projeto vale como livre — endereco-livre dá SIM e endereco reserva", async () => {
+  const livre = await ambiente({ vercelOpcoes: { cli53: true } });
+  const l = await enderecoLivre(livre);
+  assertEquals(l.veredito, "SIM", l.mensagem);
+  assertEquals(escritasNaVercel(livre), []);
+
+  const amb = await ambiente({ vercelOpcoes: { cli53: true } });
+  const r = await endereco(amb);
+  assertEquals(r.veredito, "SIM", r.mensagem);
+  assertEquals(amb.vercel.chamadas, [ARGS_LER, ARGS_RESERVAR, ARGS_LER]);
+});
+
+Deno.test("CLI 53: só o 404 exato de 'Project Domain not found' é fora do projeto; qualquer outra falha continua ilegível", async () => {
+  const NAO_ACHOU = "Project Domain not found.";
+  const casos = {
+    "projeto errado": erroDaCli53("Project not found.", 404),
+    "404 genérico": erroDaCli53("Not Found", 404),
+    "mesma frase, outro status": erroDaCli53(NAO_ACHOU, 403),
+    "sem acesso": erroDaCli53("Not authorized", 403),
+    "servidor caído": erroDaCli53("Internal Server Error", 500),
+    "linha a mais": erroDaCli53(NAO_ACHOU, 404, "Error: outra coisa (500)\n"),
+    "frase no meio de outra": erroDaCli53(`Algo: ${NAO_ACHOU}`, 404),
+    "com saída no stdout": { ...erroDaCli53(NAO_ACHOU, 404), saida: "{}x" },
+    "outro código de saída": { ...erroDaCli53(NAO_ACHOU, 404), codigo: 2 },
+  };
+  for (const [nome, resposta] of Object.entries(casos)) {
+    const vercel = { chamadas: [], rodar: async () => resposta };
+    const amb = await ambiente({ vercel });
+    const r = await enderecoLivre(amb);
+    assertEquals(r.veredito, "INCERTO", `${nome}: ${r.mensagem}`);
+  }
+});
+
+Deno.test("CLI 53: reserva recusada (4xx em texto) com a releitura provando que nada ficou = NÃO, sem repetir o texto do servidor", async () => {
+  const outra = await ambiente({
+    vercelOpcoes: { cli53: true, dono: "outra-conta" },
+  });
+  const r = await endereco(outra);
+  assertEquals(r.veredito, "NÃO", r.mensagem);
+  assertStringIncludes(r.mensagem, "outro nome");
+  assertStringIncludes(r.mensagem, "409");
+  assert(!r.mensagem.includes("Texto do servidor"), r.mensagem);
+  assertEquals(outra.vercel.chamadas, [ARGS_LER, ARGS_RESERVAR, ARGS_LER]);
+
+  // status, linha de link do CLI, e o que NÃO é recusa legível
+  for (const [resposta, veredito] of [
+    [erroDaCli53("x", 403), "NÃO"],
+    [erroDaCli53("x", 400, "Learn More: https://vercel.link/x\n"), "NÃO"],
+    [erroDaCli53("x", 500), "INCERTO"],
+    [erroDaCli53("x", 400, "qualquer outra linha\n"), "INCERTO"],
+  ]) {
+    const base = vercelFalsa({ cli53: true });
+    const vercel = {
+      ...base,
+      rodar: async (args) =>
+        args[3] === "POST" ? resposta : await base.rodar(args),
+    };
+    const amb = await ambiente({ vercel });
+    const x = await endereco(amb);
+    assertEquals(x.veredito, veredito, `${resposta.erro}: ${x.mensagem}`);
+    assert(!x.mensagem.includes("outro nome"), x.mensagem);
+  }
+});
+
+Deno.test("CLI 53: o desfazer manda o DELETE com a confirmação e prova a saída pela releitura", async () => {
+  const amb = await ambiente({
+    vercelOpcoes: { cli53: true },
+    sonda: sondaDe({
+      status: 200,
+      porteiro: "ok",
+      estado: null,
+      refPorteiro: null,
+    }),
+  });
+  const r = await endereco(amb);
+  assertEquals(r.veredito, "NÃO", r.mensagem);
+  assertStringIncludes(r.mensagem, "DESFEITA");
+  assertEquals(amb.vercel.dono, null);
+  // a confirmação pulada vai SÓ no DELETE
+  for (const args of amb.vercel.chamadas) {
+    assertEquals(
+      args.includes("--dangerously-skip-permissions"),
+      args[3] === "DELETE",
+      args.join(" "),
+    );
+  }
+});
+
 Deno.test("endereco: saída ilegível = INCERTO (leitura antes: sem reservar; reserva ou releitura ilegível: nunca SIM nem NÃO)", async () => {
   const antes = await ambiente({ vercelOpcoes: { ilegivel: "ler" } });
   const a = await endereco(antes);
@@ -5914,6 +6021,8 @@ const ARGS_DESFAZER = [
   "--raw",
   "--scope",
   ESCOPO,
+  // CLI 53: sem isto o DELETE não sai (pede confirmação em terminal)
+  "--dangerously-skip-permissions",
 ];
 const OUTRO_REF = "refdeoutralojaaaaaaa";
 
