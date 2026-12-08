@@ -2366,6 +2366,21 @@ async function passoFicha(pedido, d) {
  * (cadastroGerado). Só o host, sem https://. */
 const dominioDaLoja = (slug) => `${slug}.vercel.app`;
 
+/** O endereço que a loja USA, para o conferir: o do canal dela no cadastro
+ * (o endereco-com-nome.mjs o troca pelo nome da lojista); sem canal desta loja
+ * legível, <slug>.vercel.app. */
+function dominioNoCadastro(d, slug, ref) {
+  try {
+    const canais = d.canaisBrutos()?.canais;
+    const c = Object.hasOwn(canais, ref) ? Reflect.get(canais, ref) : null;
+    const host = String(c?.enderecoDeReserva);
+    if (c?.nome === slug && RE_HOST_DA_LOJA.test(host)) return host;
+  } catch {
+    // cadastro ilegível: vale o endereço de nascença
+  }
+  return dominioDaLoja(slug);
+}
+
 /** Os scripts B, rodados à mão, mandam "rodar de novo SEM --aplicar" para ler
  * o estado. Pelo nova-loja isso não lê nada (sem --aplicar é ENSAIO, 0
  * fetch): quem lê sem gravar aqui é o conferir (achado ANOTADO do C3). */
@@ -4377,7 +4392,7 @@ async function conferirNaLoja(pedido, d, ref, org, item) {
           "a ficha id = 1 existe, mas sem a marca da migration 20261540000000: conferir quem a criou.",
         );
       else item("ficha", SIM, "store_config id = 1 com a marca da migration.");
-      const esperado = dominioDaLoja(pedido.slug);
+      const esperado = dominioNoCadastro(d, pedido.slug, ref);
       if (l.dominio_publico === esperado)
         item("dominio", SIM, `a ficha declara ${esperado}.`);
       else if (l.dominio_publico === null)
@@ -4510,10 +4525,11 @@ async function conferirNaLoja(pedido, d, ref, org, item) {
 
   // login: o B4 sem aplicar (só GET), no domínio da loja
   try {
+    const dominio = dominioNoCadastro(d, pedido.slug, ref);
     const r = await configurarLoginNovo({
       cliente: leitura,
       ref,
-      dominio: dominioDaLoja(pedido.slug),
+      dominio,
       aplicar: false,
     });
     const linhas = (Array.isArray(r?.linhas) ? r.linhas : []).map(String);
@@ -4522,7 +4538,7 @@ async function conferirNaLoja(pedido, d, ref, org, item) {
       "login",
       v,
       v === SIM
-        ? `endereços de https://${dominioDaLoja(pedido.slug)} e gancho de e-mail preparado conferidos.`
+        ? `endereços de https://${dominio} e gancho de e-mail preparado conferidos.`
         : resumoDoB4(linhas).slice(0, 600),
     );
   } catch (erro) {

@@ -4187,6 +4187,34 @@ Deno.test("conferir: todos os passos ligados dão SIM item a item; só cadastro,
   assert(!texto.includes(EMAIL));
 });
 
+Deno.test("conferir: loja que trocou o endereço pelo nome da lojista compara a ficha e o login com o endereço do cadastro", async () => {
+  const amb = await ateConferir();
+  const neutro = `${SLUG}.vercel.app`;
+  const novo = "atelie-exemplo.vercel.app";
+  amb.api.banco.dominio = novo;
+  amb.api.auth.site_url = amb.api.auth.site_url.replaceAll(neutro, novo);
+  amb.api.auth.uri_allow_list = amb.api.auth.uri_allow_list.replaceAll(
+    neutro,
+    novo,
+  );
+  const canal = (nome) => () => ({
+    canais: { [REF]: { nome, enderecoDeReserva: novo } },
+  });
+
+  amb.deps.canaisBrutos = canal(SLUG);
+  const r = await executarPasso(pedido("conferir"), amb.deps);
+  const v = porItem(r);
+  assertEquals(v.dominio, "SIM", JSON.stringify(r.itens));
+  assertEquals(v.login, "SIM", JSON.stringify(r.itens));
+  assertStringIncludes(itemDe(r, "dominio").detalhe, novo);
+  assertStringIncludes(itemDe(r, "login").detalhe, novo);
+
+  // o canal de outro nome não vale: segue comparando com <slug>.vercel.app
+  amb.deps.canaisBrutos = canal("outra-loja");
+  const outra = await executarPasso(pedido("conferir"), amb.deps);
+  assertEquals(porItem(outra).dominio, "NÃO", JSON.stringify(outra.itens));
+});
+
 // ─── conferir: pronta para VENDER (lote 566) ────────────────────────────────
 
 const itemDe = (r, nome) => r.itens.find((i) => i.item === nome);

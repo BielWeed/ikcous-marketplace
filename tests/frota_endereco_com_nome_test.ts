@@ -6,6 +6,9 @@
  * que este arquivo trava:
  *  - o ensaio é o padrão: nenhum pedido de rede, nenhum spawn, nada gravado;
  *  - IKCOUS, Savy e os alvos legados são recusados antes de qualquer rede;
+ *  - --aplicar só toca em algo com o atestado da caderneta: ela tem a porta de
+ *    troca e a loja está lá, ativa. Sem isso o SQL final falharia depois de a
+ *    Vercel já ter o alias, o que para a publicação de toda a frota;
  *  - só base sem conta e ainda não entregue; nome ocupado vira recusa com
  *    sugestão e nada mais muda;
  *  - o endereço neutro SAI da lista de voltas do login (um nome largado não
@@ -27,6 +30,7 @@ import {
   cadastroComNome,
   enderecoComNome,
   lerArgumentos,
+  sqlConferirCaderneta,
   sqlDaCadernetaNova,
   sqlDaLojaNova,
 } from "../scripts/frota/endereco-com-nome.mjs";
@@ -43,6 +47,8 @@ const REF_LEGADO = "refdosandboxaaaaaaaa";
 const REF_OUTRA = "refdeoutralojaaaaaaa";
 const ACCESS = ["sbp", "oauth", "ACCESS_FALSO_0123456789abcdef"].join("_");
 const AGORA = 1_800_000_000_000;
+/** O que o SELECT de conferência mostra numa caderneta pronta para a troca. */
+const ATESTADO = `com-troca:ativa:${REF}:${NEUTRO}`;
 
 const LOJAS = {
   lojas: {
@@ -285,7 +291,8 @@ async function montar(o = {}) {
       { loja: SLUG, nome: NOME, aplicar: false, ...pedido },
       deps,
     );
-  const aplicar = (pedido = {}) => rodar({ aplicar: true, ...pedido });
+  const aplicar = (pedido = {}) =>
+    rodar({ aplicar: true, caderneta: ATESTADO, ...pedido });
   return {
     m,
     arquivos,
@@ -326,6 +333,81 @@ Deno.test("ensaio (o padrão): sem rede, sem spawn, nada gravado", async () => {
   assertEquals(t.m.spawns, []);
   assertEquals(t.registros.size, 0);
   nadaMudou(t);
+  const tela = t.tela.join("\n");
+  assertStringIncludes(tela, sqlConferirCaderneta({ slug: SLUG }));
+  assertStringIncludes(tela, "IKCOUS_FROTA_URL");
+  assertStringIncludes(r.mensagem, "--caderneta");
+});
+
+Deno.test("sem o atestado da caderneta: nada é lido da rede nem tocado, e o SELECT aparece", async () => {
+  for (const caderneta of [
+    undefined,
+    "",
+    "ativa",
+    `ativa:${REF}`,
+    `com-troca:ativa:${REF}`,
+    `com-troca:ativa:${REF}:${NEUTRO} `,
+  ]) {
+    const t = await montar();
+    const r = await t.aplicar({ caderneta });
+    assertEquals(r.veredito, "INCERTO", `${caderneta}: ${r.mensagem}`);
+    assertStringIncludes(r.mensagem, "--caderneta");
+    assertStringIncludes(
+      t.tela.join("\n"),
+      sqlConferirCaderneta({ slug: SLUG }),
+    );
+    assertEquals(t.m.chamadas, [], String(caderneta));
+    assertEquals(t.m.spawns, [], String(caderneta));
+    assertEquals(t.registros.size, 0);
+    nadaMudou(t);
+  }
+});
+
+Deno.test("caderneta sem a porta de troca, sem a loja ou com ela fora do ar: NÃO antes de tocar", async () => {
+  const casos = [
+    [`sem-troca:ativa:${REF}:${NEUTRO}`, "frota_trocar_dominio"],
+    ["com-troca:sem-loja:-:-", "não está na caderneta"],
+    [`com-troca:adormecida:${REF}:${NEUTRO}`, "--acordar"],
+    [`com-troca:encerrada:${REF}:${NEUTRO}`, "encerrada"],
+    [`com-troca:desligada:${REF}:${NEUTRO}`, "desligada"],
+    [`com-troca:ativa:${REF_OUTRA}:${NEUTRO}`, REF_OUTRA],
+    [`com-troca:ativa:${REF}:terceiro.vercel.app`, "terceiro.vercel.app"],
+  ];
+  for (const [caderneta, aviso] of casos) {
+    const t = await montar();
+    const r = await t.aplicar({ caderneta });
+    assertEquals(r.veredito, "NÃO", `${caderneta}: ${r.mensagem}`);
+    assertStringIncludes(r.mensagem, aviso);
+    assertEquals(t.m.chamadas, [], caderneta);
+    assertEquals(t.m.spawns, [], caderneta);
+    assertEquals(t.registros.size, 0);
+    nadaMudou(t);
+  }
+});
+
+Deno.test("o atestado tirado depois de a caderneta já ter virado também serve", async () => {
+  const t = await montar();
+  await t.aplicar();
+  t.m.caderneta = NOVO;
+  const r = await t.aplicar({ caderneta: `com-troca:ativa:${REF}:${NOVO}` });
+  assertEquals(r.veredito, "SIM", r.mensagem);
+});
+
+Deno.test("SQL de conferência da caderneta: só leitura, uma linha mesmo sem a loja, com a porta e o estado", () => {
+  const sql = sqlConferirCaderneta({ slug: SLUG });
+  assert(sql.startsWith("SELECT"), sql);
+  assert(!/\b(BEGIN|INSERT|UPDATE|DELETE|ALTER|DROP|CREATE)\b/.test(sql), sql);
+  assertStringIncludes(
+    sql,
+    "to_regprocedure('public.frota_trocar_dominio(text, text, text, text, text, timestamptz)')",
+  );
+  assertStringIncludes(
+    sql,
+    `LEFT JOIN public.frota_lojas fl ON fl.id = '${SLUG}'`,
+  );
+  assertStringIncludes(sql, "fl.estado");
+  assertStringIncludes(sql, "NOT fl.ativa");
+  assertThrows(() => sqlConferirCaderneta({ slug: "x'; DROP" }));
 });
 
 Deno.test("IKCOUS, Savy e legados: recusa antes de qualquer rede", async () => {
@@ -523,6 +605,8 @@ Deno.test("primeira rodada: Vercel, banco e login mudam; falta a caderneta e o r
   ]);
   const tela = t.tela.join("\n");
   assertStringIncludes(tela, "frota_trocar_dominio");
+  assertStringIncludes(tela, "banco de IKCOUS_FROTA_URL");
+  assert(!tela.includes("projeto da IKCOUS"), tela);
   assertStringIncludes(tela, NOVO);
   assertEquals(t.gravados, []);
   assertEquals(t.registros.get(SLUG).nome, NOME);
@@ -536,6 +620,7 @@ Deno.test("depois da caderneta: SIM, cadastro do repositório atualizado; repeti
   t.m.caderneta = NOVO; // o SQL rodou pelo MCP
   const r = await t.aplicar();
   assertEquals(r.veredito, "SIM", r.mensagem);
+  assertStringIncludes(r.mensagem, `ligar-base.mjs --loja ${SLUG}`);
   assertEquals(posts(t.m).length, 1, "reservou de novo");
   assertEquals(patches(t.m).length, 1, "mexeu no login de novo");
   assertEquals(t.gravados, ["canais-de-backend.json", "politica.json"]);
@@ -564,7 +649,10 @@ Deno.test("base sem reserva de entrega: troca e avisa que a gestão ainda vai re
   const r = await t.aplicar();
   assertEquals(r.veredito, "INCERTO", r.mensagem);
   assertEquals(escritasNoBanco(t.m).length, 1);
-  assertStringIncludes(t.tela.join("\n"), "reservar-base");
+  assertStringIncludes(
+    t.tela.join("\n"),
+    `reservar-base.mjs --loja ${SLUG} --nome ${NOME}`,
+  );
 });
 
 Deno.test("a entrega começou entre a leitura e a gravação: o banco recusa e o login não muda", async () => {
@@ -748,6 +836,18 @@ Deno.test("argumentos: --aplicar é a única forma de gravar; resto desconhecido
   assertEquals(
     lerArgumentos(["--loja", SLUG, "--nome", NOME, "--aplicar"]).aplicar,
     true,
+  );
+  assertEquals(
+    lerArgumentos([
+      "--loja",
+      SLUG,
+      "--nome",
+      NOME,
+      "--caderneta",
+      ATESTADO,
+      "--aplicar",
+    ]).caderneta,
+    ATESTADO,
   );
   const e = assertThrows(() => lerArgumentos(["--senha-secreta-colada"]));
   assert(!e.message.includes("senha-secreta-colada"));

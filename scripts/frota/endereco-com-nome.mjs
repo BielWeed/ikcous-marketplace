@@ -5,18 +5,30 @@
  * depois da venda e ANTES da entrega. O slug interno da loja não muda.
  *
  *   node scripts/frota/endereco-com-nome.mjs --loja <slug> --nome <nome>
- *   node scripts/frota/endereco-com-nome.mjs --loja <slug> --nome <nome> --aplicar
+ *   node scripts/frota/endereco-com-nome.mjs --loja <slug> --nome <nome> \
+ *        --caderneta <atestado> --aplicar
  *
- * O padrão é o ENSAIO: lê só arquivos deste computador; nenhuma rede. Com
- * `--aplicar`, na ordem: confere a loja (sem conta, em manutenção, não
+ * O padrão é o ENSAIO: lê só arquivos deste computador; nenhuma rede. Ele
+ * imprime um SELECT para o banco da caderneta (o de IKCOUS_FROTA_URL, que só o
+ * MCP da sessão lê); o que ele devolve é o <atestado>. O `--aplicar` não toca
+ * em nada sem ele: a caderneta tem de ter a porta public.frota_trocar_dominio e
+ * a loja tem de estar lá, ATIVA (adormecida, o porteiro responde 503 e a troca
+ * nunca termina). Sem essa conferência o SQL final falharia com o endereço novo
+ * já no projeto da Vercel, o que para a publicação de toda a frota.
+ *
+ * Com `--aplicar`, na ordem: confere a loja (sem conta, em manutenção, não
  * entregue) e o login; reserva o nome no projeto da Vercel (nome de outro =
  * NÃO, e nada mais muda); grava a ficha (e a reserva de entrega) numa
  * transação; passa o login para o endereço novo; e pergunta ao porteiro. A
- * caderneta fica no banco da IKCOUS, que este comando não escreve: ele imprime
- * o SQL, a sessão roda, e o comando se REPETE. Só com o porteiro servindo a
+ * caderneta fica no banco de IKCOUS_FROTA_URL, que este comando não escreve:
+ * ele imprime o SQL, a sessão roda, e o comando se REPETE. Só com o porteiro
+ * servindo a
  * loja no endereço novo ele atualiza canais-de-backend.json e politica.json
  * (que precisam de PR). Enquanto a troca não termina e o PR não entra, a
  * publicação da frota para (o endereço novo está no projeto sem cadastro).
+ *
+ * Na gestão, a base passa a atender pelo nome novo ao rodar lá o
+ * `ligar-base.mjs --loja <slug>` (o slug não muda; o nome vem da reserva).
  *
  * Só serve ANTES da entrega: depois dela há conta, app instalado e links
  * compartilhados no endereço neutro, e este comando recusa.
@@ -79,7 +91,7 @@ const INCERTO = "INCERTO";
 const PRAZO_PADRAO_MS = 60_000;
 const PRAZO_DO_PORTEIRO_MS = 20_000;
 const USO =
-  "Uso: node scripts/frota/endereco-com-nome.mjs --loja <slug> --nome <nome> [--aplicar]";
+  "Uso: node scripts/frota/endereco-com-nome.mjs --loja <slug> --nome <nome> [--caderneta <atestado> --aplicar]";
 /** Os alvos legados que não podem depender de o lojas.json estar inteiro. */
 const REFS_LEGADOS = Object.freeze([
   "dekxabvqdsuukijblazl",
@@ -128,6 +140,7 @@ export function lerArgumentos(argv) {
     if (nome === "--aplicar") pedido.aplicar = true;
     else if (nome === "--loja") pedido.loja = resto.shift();
     else if (nome === "--nome") pedido.nome = resto.shift();
+    else if (nome === "--caderneta") pedido.caderneta = resto.shift();
     // o texto não volta para a tela: pode ser uma chave colada no lugar errado
     else throw errado("há um argumento que não conheço (não impresso).");
   }
@@ -287,7 +300,68 @@ SELECT true AS gravado;
 COMMIT;`;
 }
 
-/** Para a sessão rodar no banco da caderneta (IKCOUS), pelo MCP do Supabase.
+/** O SELECT (só leitura) para o banco da caderneta: UMA linha, uma coluna, no
+ * formato <porta>:<estado>:<ref>:<dominio>, mesmo quando a loja não está lá. */
+export function sqlConferirCaderneta({ slug }) {
+  if (!nomeNoFormato(slug)) {
+    throw new ErroDoEndereco("valor fora do formato para montar o SQL.");
+  }
+  return `SELECT concat_ws(':',
+  CASE WHEN to_regprocedure('public.frota_trocar_dominio(text, text, text, text, text, timestamptz)') IS NULL
+       THEN 'sem-troca' ELSE 'com-troca' END,
+  CASE WHEN fl.id IS NULL THEN 'sem-loja' WHEN NOT fl.ativa THEN 'desligada' ELSE fl.estado END,
+  coalesce(fl.project_ref, '-'),
+  coalesce(fl.dominio_publico, '-')
+) AS atestado
+FROM (SELECT 1) AS um
+LEFT JOIN public.frota_lojas fl ON fl.id = '${slug}';`;
+}
+
+const RE_ATESTADO =
+  /^(com-troca|sem-troca):(ativa|adormecida|encerrada|desligada|sem-loja):([a-z]{20}|-):([a-z0-9.-]{1,253})$/;
+
+const COMO_ATESTAR = (slug) =>
+  `Rode este SELECT (só leitura) no banco da caderneta, o banco de IKCOUS_FROTA_URL, pelo MCP do Supabase, e repita com --caderneta <o atestado que ele mostrar>:\n${sqlConferirCaderneta({ slug })}`;
+
+/** Antes de tocar em QUALQUER coisa: o SQL final da caderneta tem de poder
+ * funcionar. O atestado não é a prova final (o porteiro, no fim, é). */
+function exigirCaderneta(d, { loja, nome, ref }, atestado) {
+  const m = RE_ATESTADO.exec(String(atestado ?? ""));
+  if (!m) {
+    d.out(COMO_ATESTAR(loja));
+    throw new ErroDoEndereco(
+      "falta o --caderneta com o atestado do SELECT acima (a caderneta só o MCP da sessão lê). Nada foi feito.",
+      INCERTO,
+    );
+  }
+  const [, porta, estado, refLa, dominio] = m;
+  const nao = (motivo) => new ErroDoEndereco(`${motivo} Nada foi feito.`);
+  if (porta !== "com-troca") {
+    throw nao(
+      "a caderneta (banco de IKCOUS_FROTA_URL) não tem a função public.frota_trocar_dominio: aplique lá a migration 20261570000000 (prova 194b antes, 194a depois) e confira de novo.",
+    );
+  }
+  if (estado === "sem-loja") {
+    throw nao(`a loja ${loja} não está na caderneta (frota_lojas).`);
+  }
+  if (refLa !== ref) {
+    throw nao(
+      `a caderneta mostra a loja ${loja} com o ref ${refLa}, e o estado local tem o ref ${ref}: não é a mesma loja.`,
+    );
+  }
+  if (estado !== "ativa") {
+    throw nao(
+      `a caderneta mostra a loja ${loja} ${estado}: fora do ar, o porteiro não a serve e a troca nunca terminaria. Acorde-a antes (node scripts/frota/estado-da-loja.mjs --acordar).`,
+    );
+  }
+  if (dominio !== hostDe(loja) && dominio !== hostDe(nome)) {
+    throw nao(
+      `a caderneta mostra a loja ${loja} no endereço ${dominio}, não em ${hostDe(loja)} (nem em ${hostDe(nome)}).`,
+    );
+  }
+}
+
+/** Para a sessão rodar no banco da caderneta (IKCOUS_FROTA_URL), pelo MCP.
  * Usa a porta de troca da migration 20261570000000. Se ela não existir, ou o
  * nome for o endereço de outra loja, a transação inteira volta atrás. */
 export function sqlDaCadernetaNova({ ref, slug, nome }) {
@@ -725,7 +799,7 @@ async function trocar(d, pedido, cadastro, feito, andamento) {
   patchDoLogin(config, pedido);
   if (antes.reserva === null) {
     d.out(
-      `Atenção: esta base ainda não tem a reserva de entrega. Quando for preparar a gestão (reservar-base), use o nome ${nome}.`,
+      `Atenção: esta base ainda não tem a reserva de entrega. Na gestão, reserve-a com: node scripts/reservar-base.mjs --loja ${loja} --nome ${nome} --frota <pasta do marketplace> --aplicar (e só depois o ligar-base).`,
     );
   }
 
@@ -736,7 +810,7 @@ async function trocar(d, pedido, cadastro, feito, andamento) {
   const novo = hostDe(nome);
   if (!(await porteiroServe(d, novo, ref))) {
     d.out(
-      "Falta a caderneta. Rode no banco da caderneta (projeto da IKCOUS), pelo MCP do Supabase, e repita este mesmo comando:",
+      "Falta a caderneta. Rode no banco da caderneta, o banco de IKCOUS_FROTA_URL, pelo MCP do Supabase, e repita este mesmo comando:",
     );
     d.out(sqlDaCadernetaNova({ ref, slug: loja, nome }));
     return {
@@ -747,7 +821,7 @@ async function trocar(d, pedido, cadastro, feito, andamento) {
   gravarCadastro(d, cadastro.textos, pedido);
   return {
     veredito: SIM,
-    mensagem: `a loja ${loja} responde em https://${novo}. Falta: (1) PR com scripts/frota/canais-de-backend.json e politica.json, antes de qualquer publicação; (2) na gestão, a base tem de passar a se chamar ${nome} antes de tocar no botão de entrega.`,
+    mensagem: `a loja ${loja} responde em https://${novo}. Falta: (1) PR com scripts/frota/canais-de-backend.json e politica.json, antes de qualquer publicação; (2) antes de tocar no botão de entrega, na pasta da gestão: node scripts/ligar-base.mjs --loja ${loja} --vinculo <o BASE_n desta base> --frota <pasta do marketplace> --aplicar (a base passa a se chamar ${nome}).`,
   };
 }
 
@@ -776,11 +850,12 @@ async function executar(pedidoRecebido, d, andamento) {
   const { feito } = conferirCadastro(cadastro, pedido);
 
   if (!aplicar) {
+    d.out(COMO_ATESTAR(loja));
     return {
       veredito: INCERTO,
       mensagem: [
         `ENSAIO, sem rede e sem gravar nada. Loja ${loja}, projeto ${ref}: ${hostDe(loja)} passaria a ser ${hostDe(nome)}.`,
-        "Com --aplicar, depois de conferir que a loja está em branco e não entregue:",
+        "Com --caderneta <atestado do SELECT acima> e --aplicar, depois de conferir que a loja está em branco e não entregue:",
         `  1. reserva ${hostDe(nome)} no projeto da Vercel (se o nome for de outro, para aqui);`,
         "  2. grava o endereço na ficha da loja (e na reserva de entrega);",
         `  3. passa o login para ${hostDe(nome)} e tira ${hostDe(loja)} da lista;`,
@@ -790,6 +865,7 @@ async function executar(pedidoRecebido, d, andamento) {
     };
   }
 
+  exigirCaderneta(d, pedido, pedidoRecebido.caderneta);
   const soltar = await estado.travar(loja);
   try {
     return await trocar(d, pedido, cadastro, feito, andamento);
@@ -853,7 +929,8 @@ const arquivosDoRepositorio = () => {
 };
 
 /**
- * @param {{ loja: string, nome: string, aplicar?: boolean }} pedido
+ * @param {{ loja: string, nome: string, caderneta?: string,
+ *   aplicar?: boolean }} pedido
  * @returns {Promise<{ veredito: "SIM"|"NÃO"|"INCERTO", mensagem: string }>}
  */
 export async function enderecoComNome(pedido, deps = {}) {
