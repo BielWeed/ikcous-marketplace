@@ -206,6 +206,7 @@ Deno.test("salvar Gmail mantém uma tentativa se o login pode ter chegado ao Goo
     { code: "EAUTH", tempoDoEnvioMs: 25_000, motivo: "senha_errada" },
     { code: "ECONNRESET", tempoDoEnvioMs: 25_000, motivo: "sem_conexao" },
     { code: "ETIMEDOUT", tempoDoEnvioMs: 25_000, motivo: "sem_conexao" },
+    { code: "ESOCKET", tempoDoEnvioMs: 25_000, motivo: "sem_conexao" },
     { code: "ECONNECTION", tempoDoEnvioMs: 25_000, motivo: "sem_conexao" },
     { code: "ECONNREFUSED", tempoDoEnvioMs: 500, motivo: "sem_conexao" },
   ]) {

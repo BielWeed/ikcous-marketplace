@@ -54,6 +54,7 @@
  */
 
 import { connect } from "node:net";
+import { connect as conectarTls } from "node:tls";
 import { classificarFalhaDeEnvio } from "./email-da-loja.ts";
 
 const HOST = "smtp.gmail.com";
@@ -61,6 +62,20 @@ const PORTA = 465;
 
 /** Os unicos codigos estendidos que sobem (lista FECHADA; ver o cabecalho). */
 const CODIGOS_ESTENDIDOS = new Set(["5.7.8", "5.7.9", "5.7.14", "5.4.5"]);
+
+// Esses códigos são de DNS ou abertura TCP, antes de qualquer login no Gmail.
+const CODIGOS_DE_ABERTURA = new Set([
+  "EAI_AGAIN",
+  "ECONNREFUSED",
+  "EDNS",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "ENOTFOUND",
+]);
+
+export function falhouAntesDoLogin(codigo: string | null): boolean {
+  return codigo !== null && CODIGOS_DE_ABERTURA.has(codigo);
+}
 
 /**
  * A falha do transporte, sem o texto original. A mensagem e' FIXA (a mesma de
@@ -129,6 +144,39 @@ async function abrirTransporte({ usuario, senha }, deps, opcoesDoPrazo?) {
   });
 }
 
+function abrirSocketSmtp(opcoes, deps, callback) {
+  const destino = { host: opcoes.host, port: opcoes.port };
+  const seguro = opcoes.secure === true;
+  // No runtime da Supabase, adicionar TLS a um TCP já aberto trava no handshake.
+  // A porta 465 precisa de TLS desde o início, com validação do nome do Gmail.
+  const socket = seguro
+    ? (deps?.conectarTls ?? conectarTls)({
+      ...destino,
+      servername: destino.host,
+      rejectUnauthorized: true,
+    })
+    : connect(destino);
+  const evento = seguro ? "secureConnect" : "connect";
+  function falhou(erro) {
+    socket.removeListener(evento, pronto);
+    const codigo = typeof erro?.code === "string" ? erro.code : null;
+    // Não converte uma recusa de certificado ou outro erro do handshake em
+    // falha de DNS, nem envia o detalhe original ao chamador.
+    if (seguro && codigo !== "ETIMEDOUT" && !falhouAntesDoLogin(codigo)) {
+      callback(Object.assign(new Error("SMTP: falha na conexão TLS"), { code: "ESOCKET" }));
+    } else {
+      callback(erro);
+    }
+  }
+  function pronto() {
+    socket.removeListener("error", falhou);
+    callback(null, { connection: socket, secured: seguro });
+  }
+  socket.once(evento, pronto);
+  socket.once("error", falhou);
+  return socket;
+}
+
 async function executarNoTransporte(credencial, deps, acao) {
   let socket;
   let relogio;
@@ -149,22 +197,13 @@ async function executarNoTransporte(credencial, deps, acao) {
     dnsTimeout: restante(),
     // close() do transporte sem pool NÃO encerra envios ativos. O socket é
     // nosso para poder destruí-lo no prazo TOTAL, mesmo com bytes pingando.
-    // Nodemailer envolve este TCP em TLS quando secure=true (porta 465).
     getSocket(opcoes, callback) {
-      let devolveu = false;
-      const devolver = (erro, resultado?) => {
-        if (devolveu) return;
-        devolveu = true;
-        callback(erro, resultado);
-      };
       try {
         const ms = restante();
-        socket = connect({ host: opcoes.host, port: opcoes.port });
+        socket = abrirSocketSmtp(opcoes, deps, callback);
         relogio = setTimeout(() => socket.destroy(erroDePrazo()), ms);
-        socket.once("error", (erro) => devolver(erro));
-        socket.once("connect", () => devolver(null, { connection: socket }));
       } catch (erro) {
-        devolver(erro);
+        callback(erro);
       }
     },
   });
@@ -335,25 +374,17 @@ export async function abrirSessaoSmtp(
       socketTimeout: restante(),
       dnsTimeout: restante(),
       getSocket(opcoes, callback) {
-        let devolveu = false;
-        const devolver = (erro, resultado?) => {
-          if (devolveu) return;
-          devolveu = true;
-          callback(erro, resultado);
-        };
         try {
           if (encerrada) throw erroDePrazo();
           const ms = restante();
-          const socket = connect({ host: opcoes.host, port: opcoes.port });
+          const socket = abrirSocketSmtp(opcoes, deps, callback);
           sockets.add(socket);
           socket.once("close", () => sockets.delete(socket));
           if (relogio === undefined) {
             relogio = setTimeout(destruirSocketsPorPrazo, ms);
           }
-          socket.once("error", (erro) => devolver(erro));
-          socket.once("connect", () => devolver(null, { connection: socket }));
         } catch (erro) {
-          devolver(erro);
+          callback(erro);
         }
       },
     }),
