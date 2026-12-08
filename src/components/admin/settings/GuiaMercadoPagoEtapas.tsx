@@ -1,6 +1,7 @@
 import { Copy, ExternalLink } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
 import { GuiaCredenciaisEtapas } from "./GuiaCredenciaisEtapas";
+import { SENHA_DOS_AVISOS_LA } from "./mercado-pago-conteudo";
 
 const CAMPOS = [
   { id: "publica", rotulo: "Chave pública" },
@@ -132,8 +133,8 @@ export function GuiaMercadoPagoEtapas({
               <p>
                 Marque <strong>Pagamentos</strong> e <strong>Pedidos</strong>,
                 se disponível, e salve no Mercado Pago. Copie a{" "}
-                <strong>senha gerada para validar os avisos</strong> e cole
-                abaixo.
+                <strong>senha dos avisos</strong> (lá aparece como “
+                {SENHA_DOS_AVISOS_LA}”) e cole abaixo.
               </p>
               {senhaDosAvisos}
             </>
