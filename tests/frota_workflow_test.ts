@@ -49,10 +49,11 @@ import {
 const require = createRequire(import.meta.url);
 const RAIZ = fromFileUrl(new URL("..", import.meta.url));
 const WORKFLOW = join(RAIZ, ".github/workflows/frota.yml");
-/** O NOME do segredo da org (nunca o valor): vem do cadastro da org central. */
+/** O script espera a variável que vem do cadastro da org central. */
 const SEGREDO_DA_ORG = require(
   join(RAIZ, "scripts/frota/org-central.cjs"),
 ).carregarOrgCentral().segredoDoGitHub;
+const SEGREDO_DO_COFRE = "SUPABASE_ACCESS_TOKEN_COFRE_DAS_LOJAS";
 
 /** A base: o ramo em que a frota roda (RAMO_DA_FROTA de entradas.mjs, T6c). */
 const BASE = "claude/app-major-upgrade-wmc8x2";
@@ -310,12 +311,11 @@ function verificarEstrutura(yamlCru: string) {
   const nomesDeSegredo = [...yaml.matchAll(/secrets\.([A-Za-z0-9_]+)/g)].map(
     (m) => m[1],
   );
-  exigir("SEGREDO_UNICO", SEGREDO_DA_ORG.endsWith("_LOJAS"), "org-central");
   igual(
     "SEGREDO_UNICO",
     [...new Set(nomesDeSegredo)],
-    [SEGREDO_DA_ORG],
-    "segredos referenciados (o único é o da org)",
+    [SEGREDO_DO_COFRE],
+    "segredos referenciados (só a entrada exclusiva do cofre)",
   );
 
   const passos = job.steps;
@@ -472,7 +472,7 @@ function verificarEstrutura(yamlCru: string) {
     ["FROTA_RESOLUCOES", "${{ inputs.resolucoes }}"],
     ["FROTA_EM_VOO", "${{ inputs.em_voo }}"],
     ["GH_TOKEN", "${{ github.token }}"],
-    ["SUPABASE_ACCESS_TOKEN_LOJAS", `\${{ secrets.${SEGREDO_DA_ORG} }}`],
+    [SEGREDO_DA_ORG, `\${{ secrets.${SEGREDO_DO_COFRE} }}`],
   ]) {
     igual("FROTA_PASSO", frota.env[nome], valor, `env ${nome}`);
   }
@@ -536,6 +536,12 @@ function verificarEstrutura(yamlCru: string) {
     varredura.env.FROTA_PASTA_DO_ARTEFATO,
     pastaDoArtefato,
     "pasta",
+  );
+  igual(
+    "VARREDURA",
+    varredura.env[SEGREDO_DA_ORG],
+    `\${{ secrets.${SEGREDO_DO_COFRE} }}`,
+    "a varredura recebe o valor do cofre na variável da org",
   );
   // "subir=sim" só DEPOIS do node (a linha vem depois de `--varrer` no script)
   const scriptVarredura = String(varredura.run ?? "");
@@ -1010,6 +1016,15 @@ Deno.test({
       ],
       ["sem actions: read", mutar(real, "  actions: read\n", ""), "PERMISSOES"],
       [
+        "consumir o segredo legado",
+        mutar(
+          real,
+          "secrets.SUPABASE_ACCESS_TOKEN_COFRE_DAS_LOJAS",
+          "secrets.SUPABASE_ACCESS_TOKEN_LOJAS",
+        ),
+        "SEGREDO_UNICO",
+      ],
+      [
         "um 2º segredo (o da IKCOUS) no passo da frota",
         mutar(
           real,
@@ -1032,7 +1047,7 @@ Deno.test({
         mutar(
           real,
           /(\n(\s+)FROTA_SHA: \$\{\{ inputs\.sha \}\}\n)/,
-          "$1$2SUPABASE_ACCESS_TOKEN_LOJAS: ${{ secrets.SUPABASE_ACCESS_TOKEN_LOJAS }}\n",
+          "$1$2SUPABASE_ACCESS_TOKEN_LOJAS: ${{ secrets.SUPABASE_ACCESS_TOKEN_COFRE_DAS_LOJAS }}\n",
         ),
         "PRIMEIRO_PASSO",
       ],
@@ -1041,7 +1056,7 @@ Deno.test({
         mutar(
           real,
           "    environment: cofre-das-lojas\n",
-          "    environment: cofre-das-lojas\n    env:\n      SUPABASE_ACCESS_TOKEN_LOJAS: ${{ secrets.SUPABASE_ACCESS_TOKEN_LOJAS }}\n",
+          "    environment: cofre-das-lojas\n    env:\n      SUPABASE_ACCESS_TOKEN_LOJAS: ${{ secrets.SUPABASE_ACCESS_TOKEN_COFRE_DAS_LOJAS }}\n",
         ),
         "ENV_GLOBAL",
       ],
@@ -1050,7 +1065,7 @@ Deno.test({
         mutar(
           real,
           /(uses: actions\/upload-artifact@[^\n]*\n)/,
-          "$1        env:\n          SUPABASE_ACCESS_TOKEN_LOJAS: ${{ secrets.SUPABASE_ACCESS_TOKEN_LOJAS }}\n",
+          "$1        env:\n          SUPABASE_ACCESS_TOKEN_LOJAS: ${{ secrets.SUPABASE_ACCESS_TOKEN_COFRE_DAS_LOJAS }}\n",
         ),
         "SEGREDO_ESCOPO",
       ],

@@ -91,7 +91,7 @@ O slug não mudou com o nome: continua `vtwznprwuptaquiysenb`.
    - **Se aparecer diferente:** se um passo de loja depois disser "a autorização tem de cobrir
      exatamente a organização", rode o `autorizar` de novo e escolha a organização certa.
 7. **O token dos workflows — próximo passo, o 9 do plano (você).** O segredo
-   `SUPABASE_ACCESS_TOKEN_LOJAS` ainda não existe. Receita na próxima seção.
+   `SUPABASE_ACCESS_TOKEN_COFRE_DAS_LOJAS` ainda não existe. A receita abaixo cobre a prova e a frota protegida.
 
 ## O token dos workflows e a prova do escopo
 
@@ -112,26 +112,37 @@ M3, pare antes do passo 1 abaixo e me chame: eu escrevo aqui as permissões cert
    - Permissões: as que eu deixar escritas aqui depois do M3.
    - Validade: a mais longa oferecida.
    - Copie o token.
-2. **No PowerShell, na pasta do repositório:** o segredo mora no ambiente `cofre-das-lojas`, que
-   é o que o `frota.yml` lê, e esse ambiente precisa existir antes (criado em Settings →
-   Environments, com só a branch base autorizada; receita em
-   [producao-unica-fonte.md](producao-unica-fonte.md)). O `medir-token-da-org.yml` ainda lê o
-   segredo do repositório, então grave nos dois lugares (um comando por vez, e cada um pergunta o
-   valor):
+2. **No PowerShell, na pasta do repositório,** grave o segredo uma vez no ambiente
+   `cofre-das-lojas` com o nome `SUPABASE_ACCESS_TOKEN_COFRE_DAS_LOJAS`. O `frota.yml` e o
+   `medir-token-da-org.yml` passam o valor aos scripts na variável `SUPABASE_ACCESS_TOKEN_LOJAS`.
+   Crie antes o ambiente em Settings → Environments e autorize apenas o ramo
+   `claude/app-major-upgrade-wmc8x2`.
+   Reserve o nome `SUPABASE_ACCESS_TOKEN_COFRE_DAS_LOJAS` para esse ambiente. Os workflows
+   legados por loja continuam lendo `SUPABASE_ACCESS_TOKEN_LOJAS` do repositório.
+   Veja o [runbook de produção](producao-unica-fonte.md).
 
    ```powershell
-   gh secret set SUPABASE_ACCESS_TOKEN_LOJAS --env cofre-das-lojas --repo BielWeed/ikcous-marketplace
-   gh secret set SUPABASE_ACCESS_TOKEN_LOJAS --repo BielWeed/ikcous-marketplace
+   gh secret set SUPABASE_ACCESS_TOKEN_COFRE_DAS_LOJAS --env cofre-das-lojas --repo BielWeed/ikcous-marketplace
    ```
 
    - Vai aparecer: "Paste your secret". Cole e tecle Enter.
-   - **Deu certo se:** aparecer `✓ Set Actions secret` (para o ambiente, a mensagem cita
-     `cofre-das-lojas`), uma vez por comando.
+   - Confirme que a mensagem `✓ Set Actions secret` cita o ambiente `cofre-das-lojas`.
    - **Feche a aba do token sem salvar o valor em lugar nenhum.**
-3. **A prova (eu).** Rodo o workflow, só leitura:
+3. **A prova (eu).** Antes de rodar, confirme que `SUPABASE_ACCESS_TOKEN_COFRE_DAS_LOJAS`
+   aparece entre os nomes do ambiente `cofre-das-lojas`. A lista exibe apenas metadados:
 
    ```powershell
-   gh workflow run medir-token-da-org.yml --repo BielWeed/ikcous-marketplace --ref <ramo> -f expected_sha=<SHA completo do topo do ramo>
+   gh secret list --env cofre-das-lojas --repo BielWeed/ikcous-marketplace
+   ```
+
+   Se a entrada estiver ausente, pare. O GitHub pode fornecer um segredo homônimo do repositório
+   ou da organização do GitHub se o nome exclusivo for duplicado fora do cofre.
+   [Precedência de segredos no GitHub Actions](https://docs.github.com/en/actions/reference/security/secrets#naming-your-secrets).
+
+   Com a entrada confirmada, substitua `SHA_COMPLETO_DO_RAMO` pelo SHA do topo do ramo e rode:
+
+   ```powershell
+   gh workflow run medir-token-da-org.yml --repo BielWeed/ikcous-marketplace --ref claude/app-major-upgrade-wmc8x2 -f expected_sha=SHA_COMPLETO_DO_RAMO
    ```
 
    Ele faz duas leituras (`GET /v1/organizations` e `GET /v1/projects`) e:
@@ -282,6 +293,6 @@ Supabase e não muda dado nenhum.
 | Vercel Pro | Billing do time → voltar ao Hobby (decisão do dono). O projeto não muda de id. |
 | Slug em `org-central.json` (passo 7 do plano, 01/12) | Um PR que volta o `slug` para `null`. **Vale quando** o slug gravado se mostrar errado, ou quando for preciso parar de abrir loja na organização (por exemplo, a prova do token deu "o segredo é amplo demais" e não há conserto na hora). Efeito: todo `criar-projeto` volta a responder NÃO e o `medir-token-da-org.yml` fica vermelho sem rede. **Não vale** para "tirar a IKCOUS da organização": o arquivo não move projeto nenhum, e a IKCOUS continua lá, publicando com o próprio segredo (`SUPABASE_ACCESS_TOKEN_IKCOUS`). |
 | `autorizar` | Revogar no painel: "IKCOUS Lojas" → Organization settings → OAuth Apps → Authorized apps → Revoke (confira o nome na tela). Todo passo de loja para até um `autorizar` novo. |
-| `SUPABASE_ACCESS_TOKEN_LOJAS` | Revogar o token em Account → Access Tokens. O segredo do GitHub fica com um valor que não vale mais, e os workflows das lojas da organização param com 401 (falha fechada). Para trocar, grave um token novo por cima, nos dois lugares (`gh secret set` com `--env cofre-das-lojas` e sem ele, como na receita acima), e rode a prova de novo. |
+| `SUPABASE_ACCESS_TOKEN_COFRE_DAS_LOJAS` | Antes de trocar ou revogar o token, confira no [runbook de produção](producao-unica-fonte.md) os workflows legados que ainda leem o segredo do repositório. Eles continuam usando essa origem. Na troca, atualize a entrada de `cofre-das-lojas` e rode a prova de novo. Revogar um token em Account → Access Tokens faz com que os workflows que ainda usam aquele valor falhem com 401. |
 | Transferir a Savy | Transferir de volta para `loja-Savy-cliente-01`. Dados, endereço e chaves não mudam. |
 | A cópia do banco no PC | Os arquivos em `$env:LOCALAPPDATA\ikcous\copias\` ficam até o dono decidir apagar (dado de cliente; não apagar antes de a transferência estar confirmada). |

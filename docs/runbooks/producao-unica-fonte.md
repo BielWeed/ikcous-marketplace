@@ -180,7 +180,7 @@ negam ao agente `vercel deploy/promote/rollback/alias` e `supabase db push`.)
      runner `ubuntu-latest` do GitHub (runner = a maquina do GitHub que roda o job; nunca num
      runner de terceiro: o job enxerga o token de todos os bancos da org), no environment
      `cofre-das-lojas` (environment = um cofre do GitHub com regras de quem pode usar o segredo
-     guardado nele; e la que mora o segredo `SUPABASE_ACCESS_TOKEN_LOJAS`). Teto de 330 min; nao abre
+     guardado nele; é lá que mora `SUPABASE_ACCESS_TOKEN_COFRE_DAS_LOJAS`). Teto de 330 min; nao abre
      loja nova depois dos 270 min; o prazo interno para terminar de gravar e 315 min. Sem `--em-voo`, o job anda ate 5 lojas ao mesmo
      tempo (o numero medido para os 2 nucleos do runner) e o caminho antigo ate 10; com
      `--em-voo N`, o N vale para os dois.
@@ -193,19 +193,20 @@ negam ao agente `vercel deploy/promote/rollback/alias` e `supabase db push`.)
         `claude/app-major-upgrade-wmc8x2` (GitHub → Settings → Environments → `cofre-das-lojas` →
         "Selected branches and tags"). Ordem importa: se o `frota.yml` rodar apontando para um
         environment que não existe, o GitHub o CRIA sozinho sem proteção.
-     2. Gravar o token da org no terminal do dono (o comando pergunta o valor; não o escreva em
-        arquivo nem o cole em conversa). **Atenção:** o `frota.yml` lê `SUPABASE_ACCESS_TOKEN_LOJAS`
-        do environment `cofre-das-lojas`, mas os workflows por loja (`aplicar-migrations.yml`,
-        `publicar-functions.yml`, `conferir-banco-da-loja.yml`) e `medir-token-da-org.yml` leem o
-        mesmo segredo do **repositório** (sem environment):
+     2. Para a frota e a prova de escopo, grave o token no terminal do dono. O comando
+        pede o valor, que fica apenas no environment sob o nome `SUPABASE_ACCESS_TOKEN_COFRE_DAS_LOJAS`.
 
         ```powershell
-        gh secret set SUPABASE_ACCESS_TOKEN_LOJAS --env cofre-das-lojas --repo BielWeed/ikcous-marketplace
-        gh secret set SUPABASE_ACCESS_TOKEN_LOJAS --repo BielWeed/ikcous-marketplace
+        gh secret set SUPABASE_ACCESS_TOKEN_COFRE_DAS_LOJAS --env cofre-das-lojas --repo BielWeed/ikcous-marketplace
         ```
 
-        A cópia no nível do repositório só sai quando todos os workflows que a leem passarem a
-        ler do environment (decisão do dono, não automática).
+        `frota.yml` e `medir-token-da-org.yml` entregam esse valor aos scripts na variável
+        `SUPABASE_ACCESS_TOKEN_LOJAS`. Os workflows legados por loja (`aplicar-migrations.yml`,
+        `publicar-functions.yml`, `conferir-banco-da-loja.yml`) continuam lendo o segredo
+        `SUPABASE_ACCESS_TOKEN_LOJAS` do repositório quando a loja usa a organização central.
+        Antes de rotacionar ou revogar um token, confira quais workflows usam a credencial.
+        Para conferir a entrada no environment e rodar a prova, siga
+        [Organização central do Supabase](org-central-supabase.md).
    - **Acompanhar.** O comando imprime `frota.yml disparado: run <id>` e espera o job ate 330 min
      (deixe a janela aberta). Para olhar o job: `gh run watch <id> --repo BielWeed/ikcous-marketplace`.
      Se a janela fechar, o run continua no GitHub: espere ele terminar e rode o comando de novo (ele

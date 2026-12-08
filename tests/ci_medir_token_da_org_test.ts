@@ -10,7 +10,8 @@
  * O RISCO: um token PESSOAL do dono alcança a CONTA inteira (IKCOUS, Savy e
  * qualquer outro projeto). Guardado como segredo da org, ele daria a todo run
  * de toda loja da org o alcance da conta inteira. O que estes testes medem:
- *  - o workflow: só `workflow_dispatch`, permissões mínimas, `expected_sha`
+ *  - o workflow: só o ramo canônico, ambiente da frota, gatilhos `schedule` e
+ *    `workflow_dispatch`, permissões mínimas, `expected_sha`
  *    completo e igual ao do run no PRIMEIRO passo (o bloco `run:` é EXTRAÍDO e
  *    rodado em bash), checkout sem credencial gravada, nenhuma entrada
  *    interpolada em `run:`, e o segredo só no ÚLTIMO passo, com o nome que
@@ -46,6 +47,7 @@ const ORG_CJS = join(RAIZ, "scripts/frota/org-central.cjs");
 const lojasMod = require(LOJAS_CJS);
 const { carregarOrgCentral, validarOrgCentral } = require(ORG_CJS);
 const SEGREDO_DA_ORG = carregarOrgCentral().segredoDoGitHub;
+const SEGREDO_DO_COFRE = "SUPABASE_ACCESS_TOKEN_COFRE_DAS_LOJAS";
 
 const SHA = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
 const SEM_SANITIZAR = { sanitizeOps: false, sanitizeResources: false };
@@ -255,6 +257,12 @@ async function verificarWorkflow(yamlCru: string) {
 
   assertEquals(Object.keys(doc.jobs), ["medir"]);
   const job = doc.jobs.medir;
+  assertEquals(job.environment, "cofre-das-lojas", "mesmo ambiente da frota");
+  assertEquals(
+    job.if,
+    "github.ref == 'refs/heads/claude/app-major-upgrade-wmc8x2'",
+    "só o ramo canônico pode iniciar o job",
+  );
   assert(job.env === undefined, "sem env de job (o segredo fica num passo só)");
   const passos = job.steps;
 
@@ -310,7 +318,7 @@ async function verificarWorkflow(yamlCru: string) {
     );
   }
 
-  // SEGREDO: um passo só, o último, com o NOME de org-central.json
+  // SEGREDO: um passo só, o último, com fonte no cofre e alias de org-central.json
   const comSegredo = passos.filter((p) =>
     JSON.stringify(p).includes("secrets."),
   );
@@ -318,7 +326,7 @@ async function verificarWorkflow(yamlCru: string) {
   const ultimo = passos[passos.length - 1];
   assertEquals(comSegredo[0], ultimo, "e é o passo do script");
   assertEquals(ultimo.env, {
-    [SEGREDO_DA_ORG]: `\${{ secrets.${SEGREDO_DA_ORG} }}`,
+    [SEGREDO_DA_ORG]: `\${{ secrets.${SEGREDO_DO_COFRE} }}`,
   });
   assertEquals(ultimo.run, "node scripts/frota/medir-token-da-org.cjs");
   const usos = yaml.match(/secrets[.[]/g) ?? [];
@@ -587,7 +595,7 @@ const FONTE_SCRIPT = () => Deno.readTextFileSync(SCRIPT);
 const FONTE_WORKFLOW = () => Deno.readTextFileSync(WORKFLOW);
 
 Deno.test({
-  name: "o workflow: schedule semanal + dispatch, expected_sha no 1º passo fora do schedule, o segredo da org num passo só, sem imprimir ambiente",
+  name: "o workflow: ramo canônico, cofre da frota, schedule semanal + dispatch, expected_sha no 1º passo, segredo isolado",
   ...SEM_SANITIZAR,
   fn: async () => {
     await verificarWorkflow(FONTE_WORKFLOW());
@@ -767,8 +775,18 @@ Deno.test({
   ...SEM_SANITIZAR,
   fn: async () => {
     const real = FONTE_WORKFLOW();
-    const linhaDoSegredo = `${SEGREDO_DA_ORG}: \${{ secrets.${SEGREDO_DA_ORG} }}`;
+    const linhaDoSegredo = `${SEGREDO_DA_ORG}: \${{ secrets.${SEGREDO_DO_COFRE} }}`;
     const mutantes: Record<string, string> = {
+      "sem o cofre da frota": mutar(
+        real,
+        "    environment: cofre-das-lojas\n",
+        "",
+      ),
+      "sem restrição ao ramo canônico": mutar(
+        real,
+        "    if: github.ref == 'refs/heads/claude/app-major-upgrade-wmc8x2'\n",
+        "",
+      ),
       "gatilho pull_request_target": mutar(
         real,
         "  workflow_dispatch:",
@@ -803,6 +821,11 @@ Deno.test({
         real,
         "run: node scripts/frota/medir-token-da-org.cjs",
         "run: env; node scripts/frota/medir-token-da-org.cjs",
+      ),
+      "consumir o segredo legado": mutar(
+        real,
+        linhaDoSegredo,
+        `${SEGREDO_DA_ORG}: \${{ secrets.${SEGREDO_DA_ORG} }}`,
       ),
       "o segredo pessoal (outro nome)": mutar(
         real,
