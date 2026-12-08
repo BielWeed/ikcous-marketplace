@@ -30,6 +30,7 @@ import {
   assertRejects,
   assertStringIncludes,
 } from "https://deno.land/std@0.177.0/testing/asserts.ts";
+import { SEGREDO_DA_ORG, envDosSegredos } from "./fixtures/frota-de-partida.ts";
 
 const require = createRequire(import.meta.url);
 const RAIZ = fromFileUrl(new URL("..", import.meta.url));
@@ -48,15 +49,21 @@ const assinantesDoCadastro = (): string[] => {
     assert(lista.includes(p), `${p} sumiu das assinantes: ${lista.join(", ")}`);
   return lista;
 };
-/** A linha de env de cada assinante do cadastro: o segredo DELA, com a guarda
- * dela ao lado (gerada por scripts/frota/lojas-nos-workflows.cjs). */
+/** A linha de env de cada segredo das assinantes do cadastro: o próprio com a
+ * guarda da loja; o da org central, UMA linha, guardada pelo NOME que o passo
+ * que validou a loja gravou (tests/fixtures/frota-de-partida.ts). */
 const envDosSegredosDoCadastro = () =>
-  Object.fromEntries(
-    assinantes(carregarLojas()).map((l) => [
-      l.segredoDoToken,
-      `\${{ inputs.projeto == '${l.projeto}' && secrets.${l.segredoDoToken} || '' }}`,
-    ]),
-  );
+  envDosSegredos(assinantes(carregarLojas()));
+/** As duas de sempre e UMA da org central (a 1ª), se houver: as que rodam os
+ * passos de bash de verdade. */
+const lojasDosPassos = () => [
+  "ikcous-publicada",
+  "savy",
+  ...assinantes(carregarLojas())
+    .filter((l) => l.segredoDoToken === SEGREDO_DA_ORG)
+    .slice(0, 1)
+    .map((l) => l.projeto),
+];
 
 const REF_SAVY = "gnjsrucsmjkajijrakzr";
 const REF_CAF = "cafkrminfnokvgjqtkle";
@@ -270,7 +277,7 @@ async function verificarWorkflow(yamlCru: string) {
   );
 
   // o bloco do 1º passo, RODADO: 40 hex, igual ao GITHUB_SHA, nas duas lojas
-  for (const projeto of ["ikcous-publicada", "savy"]) {
+  for (const projeto of lojasDosPassos()) {
     const rodar = (esperado: string) =>
       rodarBash(primeiro.run, {
         PATH: Deno.env.get("PATH") ?? "",
@@ -313,6 +320,8 @@ async function verificarWorkflow(yamlCru: string) {
     passos[iCadastro].run,
     'node scripts/frota/lojas.cjs validar "$PROJETO" --assinante --saida-do-passo',
   );
+  // a guarda do segredo da org lê `steps.loja.outputs.segredo`
+  assertEquals(passos[iCadastro].id, "loja", "o passo do cadastro é o `loja`");
   assert(
     !JSON.stringify(passos[iCadastro]).includes("secrets."),
     "o passo do cadastro não vê segredo",
@@ -337,13 +346,37 @@ async function verificarWorkflow(yamlCru: string) {
     }
     assertEquals(saiu, 1, `projeto "${projeto}" devia ser recusado`);
   }
-  for (const projeto of ["ikcous-publicada", "savy"]) {
+  // as assinantes passam nas duas travas, e o que o passo GRAVA decide
+  // se o segredo da org chega: o nome do segredo
+  // DAQUELA loja, e só (o da org nunca para IKCOUS ou Savy)
+  const dirSaida = Deno.makeTempDirSync({ prefix: "saida-do-passo-" });
+  for (const projeto of lojasDosPassos()) {
+    const saidaDoPasso = join(dirSaida, projeto);
+    Deno.writeTextFileSync(saidaDoPasso, "");
     const v = await rodarBash(passos[iCadastro].run, {
       PATH: Deno.env.get("PATH") ?? "",
       PROJETO: projeto,
+      GITHUB_OUTPUT: saidaDoPasso,
     });
     assertEquals(v.codigo, 0, `${projeto}: ${v.saida}`);
+    assertEquals(
+      Deno.readTextFileSync(saidaDoPasso),
+      `segredo=${carregarLojas().lojas[projeto].segredoDoToken}\n`,
+      projeto,
+    );
   }
+  for (const projeto of ["loja", "sandbox", "almeida"]) {
+    const saidaDoPasso = join(dirSaida, `recusada-${projeto}`);
+    Deno.writeTextFileSync(saidaDoPasso, "");
+    const v = await rodarBash(passos[iCadastro].run, {
+      PATH: Deno.env.get("PATH") ?? "",
+      PROJETO: projeto,
+      GITHUB_OUTPUT: saidaDoPasso,
+    });
+    assertEquals(v.codigo, 1, projeto);
+    assertEquals(Deno.readTextFileSync(saidaDoPasso), "", projeto);
+  }
+  Deno.removeSync(dirSaida, { recursive: true });
 
   // checkout sem credencial gravada; node; e o passo final
   const checkout = passos.find((p) =>
@@ -385,8 +418,8 @@ async function verificarWorkflow(yamlCru: string) {
   const usos = yaml.match(/secrets[.[]/g) ?? [];
   assertEquals(
     usos.length,
-    assinantesDoCadastro().length,
-    "um segredo referenciado por assinante, e só",
+    Object.keys(envDosSegredosDoCadastro()).length,
+    "um segredo referenciado por NOME de segredo das assinantes, e só",
   );
   assert(!/secrets\.SUPABASE_ACCESS_TOKEN\s*[}|]/.test(yaml), "sem o legado");
   assert(!/toJSON\(secrets\)|secrets\[/.test(yaml), "sem coleção de segredos");
@@ -1164,6 +1197,26 @@ Deno.test({
         /\|\| \[ "\$\{EXPECTED_SHA,,\}" != "\$\{GITHUB_SHA,,\}" \]/,
         "",
       ),
+      "o passo do cadastro perde o id (a guarda da org fica cega)": mutar(
+        real,
+        "        id: loja\n",
+        "",
+      ),
+      // só existem enquanto há loja da org no cadastro (a linha é gerada)
+      ...(real.includes(`secrets.${SEGREDO_DA_ORG}`)
+        ? {
+            "o segredo da org sem guarda nenhuma": mutar(
+              real,
+              `steps.loja.outputs.segredo == '${SEGREDO_DA_ORG}' && secrets.`,
+              "secrets.",
+            ),
+            "o segredo da org para qualquer loja validada": mutar(
+              real,
+              `steps.loja.outputs.segredo == '${SEGREDO_DA_ORG}' && secrets.`,
+              "steps.loja.outputs.segredo != '' && secrets.",
+            ),
+          }
+        : {}),
       "Savy cai no segredo da CAF": mutar(
         real,
         /secrets\.SUPABASE_ACCESS_TOKEN_SAVY \|\| ''/,

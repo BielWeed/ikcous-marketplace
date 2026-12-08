@@ -8,7 +8,11 @@
  * 100% offline: usa `fetchImpl` mockado e `esperar` no-op.
  */
 import { createRequire } from "node:module";
-import { fromFileUrl, join } from "https://deno.land/std@0.177.0/path/mod.ts";
+import {
+  fromFileUrl,
+  join,
+  toFileUrl,
+} from "https://deno.land/std@0.177.0/path/mod.ts";
 import {
   assert,
   assertEquals,
@@ -20,11 +24,11 @@ import {
   conferirEmailHookDaFrota,
   main as mainEmailHook,
 } from "../scripts/frota/conferir-email-hook.mjs";
+import { lerPolitica } from "../scripts/frota/conferir-frota.mjs";
 import {
-  conferirFrota,
-  lerPolitica,
-  main as mainFrota,
-} from "../scripts/frota/conferir-frota.mjs";
+  conferirFrotaNaPartida,
+  politicaDePartida,
+} from "./fixtures/frota-de-partida.ts";
 
 const require = createRequire(import.meta.url);
 const RAIZ = fromFileUrl(new URL("..", import.meta.url));
@@ -33,6 +37,13 @@ const {
 } = require("../scripts/publicacao/login-da-loja-regras.cjs");
 const { assinantes, carregarLojas } = require("../scripts/frota/lojas.cjs");
 
+// o conferir-frota lê o politica.json e (com --email-hook) o lojas.json AO LADO
+// dele: roda de uma cópia no ponto de partida, porque o dublê daqui só serve
+// IKCOUS e Savy
+const { conferirFrota, main: mainFrota } = await import(
+  toFileUrl(conferirFrotaNaPartida().script).href
+);
+
 const SHA = "a1580759629ae0568f76923a0daff6287a21f780";
 const IDENT =
   "e624eb93691a856f01918d24c8cea4fecfb03b0c900c5c101c4734c3d4a4495c";
@@ -40,7 +51,9 @@ const IDENT =
 const REF_CAF = "cafkrminfnokvgjqtkle";
 const REF_SAVY = "gnjsrucsmjkajijrakzr";
 
-const POLITICA = lerPolitica(join(RAIZ, "scripts/frota/politica.json"));
+const POLITICA = politicaDePartida(
+  lerPolitica(join(RAIZ, "scripts/frota/politica.json")),
+);
 
 function refSintetico(i) {
   const a = String.fromCharCode(97 + Math.floor(i / 26));
@@ -1094,12 +1107,18 @@ Deno.test("Grupo 6 — Integração conferirFrota + main(['--sha', SHA, '--email
 });
 
 Deno.test("Grupo 7 — Standalone mainEmailHook, lista vazia falha fechado, CLI --help/inválido sai 2 sem rede e lojas reais de lojas.cjs", async () => {
+  // o cadastro REAL, qualquer que seja o tamanho: o dublê e o ambiente saem dele
   const reais = assinantes(carregarLojas());
   assert(reais.length >= 2);
-  const { fetchImpl, chamadas } = criarMockApi({
-    [REF_CAF]: {},
-    [REF_SAVY]: {},
-  });
+  const { fetchImpl, chamadas } = criarMockApi(
+    Object.fromEntries(reais.map((l) => [l.ref, {}])),
+  );
+  const tokens = Object.fromEntries(
+    reais.map((l) => [
+      l.segredoDoToken,
+      `tk-standalone-${l.segredoDoToken.toLowerCase()}`,
+    ]),
+  );
   const logs = [];
   const antes = console.log;
   const antesErr = console.error;
@@ -1111,14 +1130,10 @@ Deno.test("Grupo 7 — Standalone mainEmailHook, lista vazia falha fechado, CLI 
   let codigoVazio;
   let resVazio;
   try {
-    codigo = await mainEmailHook(
-      [],
-      {
-        SUPABASE_ACCESS_TOKEN_IKCOUS: "tk-caf-standalone",
-        SUPABASE_ACCESS_TOKEN_SAVY: "tk-savy-standalone",
-      },
-      { fetchImpl, esperar: () => Promise.resolve() },
-    );
+    codigo = await mainEmailHook([], tokens, {
+      fetchImpl,
+      esperar: () => Promise.resolve(),
+    });
     const chamadasAntesCli = chamadas.length;
     codigoHelp = await mainEmailHook(["--help"], {}, { fetchImpl });
     codigoArgInvalido = await mainEmailHook(
@@ -1145,6 +1160,12 @@ Deno.test("Grupo 7 — Standalone mainEmailHook, lista vazia falha fechado, CLI 
   assertEquals(codigoVazio, 1);
   const saida = logs.join("\n");
   assertStringIncludes(saida, "auth-send-email");
-  assert(!saida.includes("tk-caf-standalone"));
-  assert(!saida.includes("tk-savy-standalone"));
+  assert(!saida.includes("tk-standalone-"));
+  // cada assinante real foi lida, e só com o token do segredo dela
+  for (const l of reais) {
+    const dela = chamadas.filter((c) => c.pathname.includes(`/${l.ref}/`));
+    assert(dela.length > 0, `${l.projeto} não foi conferida`);
+    for (const c of dela)
+      assertEquals(c.auth, `Bearer ${tokens[l.segredoDoToken]}`, l.projeto);
+  }
 });

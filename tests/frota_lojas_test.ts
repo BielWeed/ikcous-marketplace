@@ -33,6 +33,10 @@ import {
   assertStringIncludes,
 } from "https://deno.land/std@0.177.0/testing/asserts.ts";
 import {
+  cadastroDePartida,
+  jsonDePartida,
+} from "./fixtures/frota-de-partida.ts";
+import {
   ARQUIVO_DA_LOJA,
   expandirWorkflow,
   workflowExpandido,
@@ -360,10 +364,12 @@ Deno.test("segredo da org central: duas (ou três) assinantes com ele passam; qu
     ...tres.lojas[OUTRA_NOVA],
     ref: "cdefghijklmnopqrstuv",
   };
-  assertEquals(
-    Object.keys(lojasMod.validarCadastro(tres).lojas).length,
-    AS_QUATRO_DE_SEMPRE.length + 3,
-  );
+  assertEquals(Object.keys(lojasMod.validarCadastro(tres).lojas), [
+    ...Object.keys(jsonDeHoje().lojas),
+    NOVA,
+    OUTRA_NOVA,
+    "loja-teste-def",
+  ]);
   // qualquer OUTRO nome repetido: "um segredo por loja", como sempre
   for (const outro of [
     SEGREDO_NOVO,
@@ -398,10 +404,12 @@ Deno.test("segredo da org central: loja legado com ele é recusada, e o lojas.js
     segredoDoToken: SEGREDO_DA_ORG,
   };
   assertStringIncludes(recusaDe(j), "classe legado usa só o segredo");
-  // o cadastro de hoje (sem nenhuma loja no segredo da org) passa igual
+  // o cadastro de hoje passa, com ou sem loja no segredo da org
   assertEquals(recusaDe(jsonDeHoje()), "");
+  assertEquals(recusaDe(jsonDePartida()), "");
+  assertEquals(Object.keys(jsonDePartida().lojas), AS_QUATRO_DE_SEMPRE);
   assertEquals(
-    Object.keys(lojasMod.carregarLojas().lojas),
+    Object.keys(lojasMod.carregarLojas().lojas).slice(0, 4),
     AS_QUATRO_DE_SEMPRE,
   );
 });
@@ -868,9 +876,10 @@ Deno.test("REGRA DA CASA: todo segredo de loja de cada workflow tem a guarda da 
 const LINHA_DA_ORG = `${SEGREDO_DA_ORG}: \${{ steps.loja.outputs.segredo == '${SEGREDO_DA_ORG}' && secrets.${SEGREDO_DA_ORG} || '' }}`;
 const ELO_DA_ORG_NA_CADEIA = `steps.alvo.outputs.segredo == '${SEGREDO_DA_ORG}' && secrets.${SEGREDO_DA_ORG}`;
 
-/** O cadastro de hoje + `n` lojas novas no segredo da org. */
+/** O cadastro do ponto de partida (nenhuma loja na org) + `n` lojas no segredo
+ * da org. */
 function cadastroComLojasNaOrg(n: number) {
-  const j = jsonDeHoje();
+  const j = jsonDePartida();
   const letras = "abcdefghijklmnopqrstuvwxyz";
   for (let i = 0; i < n; i++) {
     // "yz" + `i` em base 26 com letras (a = 0) em 18 posições: único por `i`,
@@ -913,7 +922,8 @@ function chavesRepetidasNosEnvs(texto: string): string[] {
 
 Deno.test("gerador, org central: 2 lojas no segredo da org dão UMA linha dele em LOJAS-SEGREDOS e UM elo na cadeia única; as linhas de hoje não mudam", () => {
   const cad = cadastroComLojasNaOrg(2);
-  const hoje = gerador.BLOCOS["LOJAS-SEGREDOS"](CADASTRO_REAL);
+  const partida = cadastroDePartida();
+  const hoje = gerador.BLOCOS["LOJAS-SEGREDOS"](partida);
   const comOrg = gerador.BLOCOS["LOJAS-SEGREDOS"](cad);
   assertEquals(comOrg, [...hoje, LINHA_DA_ORG]);
   assertEquals(
@@ -923,7 +933,7 @@ Deno.test("gerador, org central: 2 lojas no segredo da org dão UMA linha dele e
   // a guarda da org não cita loja nenhuma
   assert(!LINHA_DA_ORG.includes("inputs.projeto"));
   const [cadeia] = gerador.BLOCOS["LOJAS-SEGREDO-UNICO"](cad);
-  const [cadeiaDeHoje] = gerador.BLOCOS["LOJAS-SEGREDO-UNICO"](CADASTRO_REAL);
+  const [cadeiaDeHoje] = gerador.BLOCOS["LOJAS-SEGREDO-UNICO"](partida);
   assertEquals(cadeia.split(ELO_DA_ORG_NA_CADEIA).length - 1, 1);
   assertEquals(
     cadeia,
@@ -933,21 +943,20 @@ Deno.test("gerador, org central: 2 lojas no segredo da org dão UMA linha dele e
   // o LEGADO não muda
   assertEquals(
     gerador.BLOCOS["LOJAS-SEGREDO-LEGADO"](cad),
-    gerador.BLOCOS["LOJAS-SEGREDO-LEGADO"](CADASTRO_REAL),
+    gerador.BLOCOS["LOJAS-SEGREDO-LEGADO"](partida),
   );
 });
 
 Deno.test("gerador, org central: a linha da org é a MESMA com 1, 2 e 300 lojas (tamanho fixo), e não existe sem loja na org", () => {
+  const partida = cadastroDePartida();
   assert(
-    !gerador.BLOCOS["LOJAS-SEGREDOS"](CADASTRO_REAL).some((l) =>
+    !gerador.BLOCOS["LOJAS-SEGREDOS"](partida).some((l) =>
       l.startsWith(`${SEGREDO_DA_ORG}:`),
     ),
     "linha da org sem nenhuma loja na org",
   );
   assert(
-    !gerador.BLOCOS["LOJAS-SEGREDO-UNICO"](CADASTRO_REAL)[0].includes(
-      SEGREDO_DA_ORG,
-    ),
+    !gerador.BLOCOS["LOJAS-SEGREDO-UNICO"](partida)[0].includes(SEGREDO_DA_ORG),
   );
   for (const n of [1, 2, 300]) {
     const cad = cadastroComLojasNaOrg(n);
@@ -1044,11 +1053,20 @@ Deno.test("cada passo com segredo de loja só vê o da loja pedida: as linhas ge
       Deno.readTextFileSync(join(DIR_WF, nome)),
       cad,
     );
-    const doc = parse(novo);
+    // publicar-functions: o corpo do passo `alvo` mora no arquivo da loja
+    const doc = parse(
+      nome === "publicar-functions.yml"
+        ? expandirWorkflow(
+            novo,
+            Deno.readTextFileSync(join(RAIZ, ARQUIVO_DA_LOJA)),
+          )
+        : novo,
+    );
     for (const [idJob, job] of Object.entries(doc.jobs) as any) {
       // (os dois jobs de pagamentos IKCOUS usam um segredo fixo, sem `projeto`)
       if (JOBS_COM_SEGREDO_FIXO.has(idJob)) continue;
-      for (const passo of job.steps ?? []) {
+      const passos = job.steps ?? [];
+      for (const [iPasso, passo] of passos.entries()) {
         const t = JSON.stringify(passo);
         if (!/secrets\.SUPABASE_ACCESS_TOKEN/.test(t)) continue;
         for (const m of t.matchAll(/secrets\.(SUPABASE_ACCESS_TOKEN\w*)/g)) {
@@ -1061,7 +1079,10 @@ Deno.test("cada passo com segredo de loja só vê o da loja pedida: as linhas ge
           const noIf =
             typeof passo.if === "string" &&
             donos.every((d) => passo.if.includes(`inputs.projeto == '${d}'`));
-          assert(inline || noIf, `${nome}: ${m[1]} sem guarda`);
+          // o da org central (e só ele) pode vir com a guarda pelo passo que
+          // validou a loja; qualquer outro segredo continua exigindo a da loja
+          const daOrg = guardaDaOrgValida(passos, iPasso, antes, m[1]);
+          assert(inline || noIf || daOrg, `${nome}: ${m[1]} sem guarda`);
           // e a guarda é de UMA loja só: o segredo da loja nova só com a loja nova
           if (m[1] === SEGREDO_NOVO)
             assert(inline, `${nome}: ${SEGREDO_NOVO} precisa da guarda inline`);
