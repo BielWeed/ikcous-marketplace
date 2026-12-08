@@ -254,6 +254,24 @@ function verificarWorkflow(texto: string): string[] {
     p.push("RAMO_PADRAO vem do ramo padrão do repositório, por env:");
   }
 
+  // `--branch` compara só o NOME do ramo: um PR de fork com um ramo homônimo
+  // entra na lista. Só rodada agendada ou disparada à mão serve.
+  const listagens = historico
+    .split("\n")
+    .filter((l) => l.includes("gh run list"));
+  if (
+    listagens.length === 0 ||
+    !listagens.every((l) => l.includes(' --event "$1" '))
+  ) {
+    p.push("toda listagem do histórico filtra o evento (--event)");
+  }
+  const eventos = [...historico.matchAll(/\$\(listar (\w+)\)/g)].map(
+    (m) => m[1],
+  );
+  if (eventos.sort().join() !== "schedule,workflow_dispatch") {
+    p.push("o histórico só aceita rodada agendada ou disparada à mão");
+  }
+
   // --- o job do aviso ---
   const baixa = passos(avisarJob).find((s) =>
     String(s.uses ?? "").startsWith("actions/download-artifact"),
@@ -348,7 +366,14 @@ async function rodarBloco(
   }
 }
 
-/** Um `gh` falso: `run list` imprime FAKE_ID (ou falha) e `run download` cria o arquivo (ou falha). */
+/**
+ * Um `gh` falso. `run list` imprime "createdAt id" (o formato do `--jq`) conforme o
+ * `--event` pedido: FAKE_ID é a rodada agendada, FAKE_MANUAL ("quando id") a
+ * disparada à mão e FAKE_LIST=falha derruba (FAKE_LIST=falha-manual, só a da mão).
+ * Sem `--event`, como no GitHub, vem a mais recente de QUALQUER evento: a de um PR
+ * de fork com um ramo de mesmo nome (id 999). `run download` anota o id pedido e
+ * cria o arquivo (ou falha).
+ */
 const GH_FALSO = `#!/bin/bash
 case "$1 $2" in
   "run list")
@@ -356,9 +381,22 @@ case "$1 $2" in
     if [ -n "$EXIGE_RAMO" ]; then
       case " $* " in *" --branch $EXIGE_RAMO "*) ;; *) exit 1 ;; esac
     fi
-    printf '%s' "$FAKE_ID"
+    evento=""
+    while [ $# -gt 0 ]; do
+      if [ "$1" = "--event" ]; then evento="$2"; fi
+      shift
+    done
+    case "$evento" in
+      schedule) [ -z "$FAKE_ID" ] || echo "2026-12-10T09:23:00Z $FAKE_ID" ;;
+      workflow_dispatch)
+        [ "$FAKE_LIST" = "falha-manual" ] && exit 1
+        [ -z "$FAKE_MANUAL" ] || echo "$FAKE_MANUAL"
+        ;;
+      *) echo "2026-12-31T23:59:00Z 999" ;;
+    esac
     ;;
   "run download")
+    [ -z "$ANOTAR_ID" ] || echo "id=$3" >> "$GITHUB_OUTPUT"
     [ "$FAKE_DOWNLOAD" = "falha" ] && exit 1
     destino=""
     while [ $# -gt 0 ]; do
@@ -403,6 +441,11 @@ for (const [nome, extra, esperado] of [
     "erro",
   ],
   ["a listagem das rodadas falha", { FAKE_LIST: "falha" }, "erro"],
+  [
+    "a listagem das rodadas à mão falha (a agendada veio)",
+    { FAKE_ID: "123", FAKE_DOWNLOAD: "ok", FAKE_LIST: "falha-manual" },
+    "erro",
+  ],
 ] as Array<[string, Record<string, string>, string]>) {
   Deno.test(
     `workflow: histórico, ${nome} vira "${esperado}"`,
@@ -440,6 +483,43 @@ Deno.test(
       extra: { EXIGE_RAMO: "principal", RAMO_PADRAO: "principal", FAKE_ID: "" },
     });
     assertEquals(outro.outputs, "situacao=primeira\n");
+  },
+);
+
+Deno.test(
+  "workflow: histórico, rodada de PR de fork nunca é o ponto de partida, e vale a mais recente",
+  SEM_SANITIZAR,
+  async () => {
+    for (const [nome, extra, esperado] of [
+      ["só existe a do fork", {}, "situacao=primeira\n"],
+      [
+        "agendada, com uma do fork mais nova",
+        { FAKE_ID: "123" },
+        "id=123\nsituacao=baixado\n",
+      ],
+      [
+        "só a disparada à mão",
+        { FAKE_MANUAL: "2026-12-09T10:00:00Z 456" },
+        "id=456\nsituacao=baixado\n",
+      ],
+      [
+        "à mão mais nova que a agendada",
+        { FAKE_ID: "123", FAKE_MANUAL: "2026-12-10T15:00:00Z 456" },
+        "id=456\nsituacao=baixado\n",
+      ],
+      [
+        "agendada mais nova que a à mão",
+        { FAKE_ID: "123", FAKE_MANUAL: "2026-12-09T15:00:00Z 456" },
+        "id=123\nsituacao=baixado\n",
+      ],
+    ] as Array<[string, Record<string, string>, string]>) {
+      const r = await rodarBloco(blocoRun("historico"), {
+        gh: GH_FALSO,
+        extra: { FAKE_DOWNLOAD: "ok", ANOTAR_ID: "1", ...extra },
+      });
+      assertEquals(r.codigo, 0, `${nome}: ${r.saida}`);
+      assertEquals(r.outputs, esperado, nome);
+    }
   },
 );
 
@@ -692,6 +772,14 @@ const MUTANTES: Array<[string, (t: string) => string]> = [
   [
     "o histórico sem o filtro do ramo padrão",
     (t) => t.replace(' --branch "$RAMO_PADRAO"', ""),
+  ],
+  [
+    "o histórico sem o filtro de evento (rodada de fork entra)",
+    (t) => t.replace(' --event "$1"', ""),
+  ],
+  [
+    "o histórico aceita rodada de PR",
+    (t) => t.replace("$(listar workflow_dispatch)", "$(listar pull_request)"),
   ],
   [
     "o ramo padrão fixo no ambiente do passo, e não o do repositório",

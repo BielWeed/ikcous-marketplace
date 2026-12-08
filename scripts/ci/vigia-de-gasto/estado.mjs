@@ -104,12 +104,19 @@ export function diasParaColetar({ ontem, desde, diasDoEstado, reposicao }) {
  * ontem). Dia lido agora SUBSTITUI o dia do estado anterior. Não altera as
  * entradas.
  *
- * @param entrada `{ anterior: { desde, dias } | null, ontem, ciclo, lidos }`;
- *   `lidos` é `{ [dia]: { [ref]: { bytesSemCache, bytesComCache, funcoes } } }`.
- *   Sem `anterior` (primeira rodada), `desde` é ontem.
+ * @param entrada `{ anterior: { desde, dias } | null, ontem, ciclo, lidos,
+ *   comecoSemHistorico? }`; `lidos` é `{ [dia]: { [ref]: { bytesSemCache,
+ *   bytesComCache, funcoes } } }`. Sem `anterior` (primeira rodada), `desde` é o
+ *   `comecoSemHistorico` (o primeiro dia que os logs ainda tinham), ou ontem.
  */
-export function mesclarEstado({ anterior, ontem, ciclo, lidos }) {
-  const desde = anterior ? anterior.desde : ontem;
+export function mesclarEstado({
+  anterior,
+  ontem,
+  ciclo,
+  lidos,
+  comecoSemHistorico = ontem,
+}) {
+  const desde = anterior ? anterior.desde : comecoSemHistorico;
   const corte = Math.min(
     msDoDia(ciclo.inicio),
     msDoDia(somarDias(ontem, -LIMITES.diasDaMediana)),

@@ -147,9 +147,10 @@ export function decidir({ urlConfigurada, corpo, avisoArmado = false }) {
 // do gasto. Este passo confere que ele teve uma rodada BEM-SUCEDIDA nas últimas 36
 // horas (um dia de agenda, mais o atraso que o GitHub costuma ter, mais uma folga).
 // Uma rodada vermelha de gasto, com issue aberta, ainda conta como bem-sucedida: o
-// vigia rodou e avisou. A entrada é a saída de
-//   gh run list --workflow vigia-de-gasto.yml --status success --limit 1 --json createdAt
-// e a falha em obtê-la é VERMELHO (não dá para provar que ele está vivo).
+// vigia rodou e avisou. A entrada é uma lista `[{ "createdAt": ... }]` que o
+// workflow monta com o `gh run list` das rodadas agendadas e das disparadas à mão
+// (nunca as de PR), e a falha em obtê-la é VERMELHO (não dá para provar que ele
+// está vivo).
 
 /** Passou disto (36 h) sem uma rodada bem-sucedida do vigia de gasto, ele está parado. */
 export const LIMITE_GASTO_SEGUNDOS = 36 * 3600;

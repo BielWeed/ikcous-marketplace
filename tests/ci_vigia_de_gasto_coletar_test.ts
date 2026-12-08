@@ -109,6 +109,9 @@ function historicoCom({ desde, dias, lojas, registro }) {
 }
 const dia = (n) => `2026-12-${String(n).padStart(2, "0")}`;
 
+/** Ciclo que começa em ontem: sem histórico, a rodada lê só esse dia. */
+const SO_ONTEM = () => ({ env: ambiente({ VIGIA_CICLO_DIA: "14" }) });
+
 const motivosDoCego = (r) =>
   r.resultado.alarmes
     .filter((a) => a.regra === "cego")
@@ -474,7 +477,11 @@ caso(
   "rodada: o robô é nomeado, 1 pedido por endpoint, projeto e dia, janela de 24 h, concorrência 8",
   async (m) => {
     const todas = lista(40);
-    const s = await subirServidor({ refs: todas, robo: todas[17] });
+    const s = await subirServidor({
+      refs: todas,
+      // um pico de verdade: só ontem
+      gbDoDia: (ref, d) => (ref === todas[17] && d === ONTEM ? 40 : 0.02),
+    });
     try {
       const r = await rodada(m, s);
       assertEquals(r.coletou, true);
@@ -483,19 +490,19 @@ caso(
       const pico = r.resultado.alarmes.find((a) => a.motivo === "pico");
       assertEquals(pico.culpadas[0].ref, todas[17]);
       assertStringIncludes(r.mensagem.corpoDaIssue, `${todas[17]} (40,0 GB)`);
-      // 1 pedido por (ref, endpoint, dia): primeira rodada lê só ontem
+      // 1 pedido por (ref, endpoint, dia): sem histórico são 7 dias
       const contagem = new Map();
       for (const p of s.pedidos.filter((x) => x.ref)) {
         const k = `${p.ref}|${p.endpoint}|${p.dia}`;
         contagem.set(k, (contagem.get(k) ?? 0) + 1);
       }
       assertEquals(Math.max(...contagem.values()), 1);
-      assertEquals(s.pedidos.length, 1 + 40 * 3);
+      assertEquals(s.pedidos.length, 1 + 40 * (7 * 2 + 1));
       assert(
-        s.pedidos.filter((p) => p.dia).every((p) => p.dia === ONTEM),
-        "só o dia fechado de ontem foi pedido",
+        s.pedidos.filter((p) => p.dia).every((p) => p.dia <= ONTEM),
+        "nenhum dia ainda aberto foi pedido",
       );
-      assert(s.janelas.length === 80 && s.janelas.every((h) => h === 24));
+      assert(s.janelas.length === 560 && s.janelas.every((h) => h === 24));
       assert(s.maxSimultaneos() <= 8, `simultâneos: ${s.maxSimultaneos()}`);
       // o token só viajou no cabeçalho de autorização
       assert(s.cabecalhos.every((c) => c === `Bearer ${TOKEN_FALSO}`));
@@ -511,7 +518,7 @@ caso(
       falhas: { [R1]: { endpoint: "logs:saida", status: 429 } },
     });
     try {
-      const r = await rodada(m, s);
+      const r = await rodada(m, s, SO_ONTEM());
       assertEquals(r.coletou, true);
       assertEquals(
         pedidosDe(s, R1, "logs:saida").length,
@@ -546,7 +553,7 @@ caso(
       redirecionar: { [R1]: "logs:funcoes" },
     });
     try {
-      const r = await rodada(m, s);
+      const r = await rodada(m, s, SO_ONTEM());
       const falhas = motivosDoCego(r)
         .filter((x) => x.tipo === "falha-de-leitura")
         .map((f) => [f.ref, f.etapa, f.status])
@@ -570,7 +577,7 @@ caso(
     const s = await subirServidor({ lento: { [R1]: "logs:saida" } });
     try {
       const inicio = Date.now();
-      const r = await rodada(m, s, { tempoLimiteMs: 200 });
+      const r = await rodada(m, s, { ...SO_ONTEM(), tempoLimiteMs: 200 });
       assert(
         Date.now() - inicio < 5000,
         "esperou o tempo limite, não para sempre",
@@ -680,8 +687,22 @@ caso(
     }
   },
 );
+/** Os dias do mês 12 de `de` a `ate`. */
+const diasDe = (de, ate) =>
+  Array.from({ length: ate - de + 1 }, (_, i) => dia(de + i));
+const faltando = (r) =>
+  motivosDoCego(r)
+    .filter((x) => x.tipo === "dia-faltando")
+    .map((x) => x.dia);
+/** A rodada do dia seguinte, partindo do estado que `r` deixou. */
+const amanha = (m, s, r) =>
+  rodada(m, s, {
+    hoje: "2026-12-16",
+    historico: { situacao: "baixado", texto: JSON.stringify(r.estado) },
+  });
+
 caso(
-  "rodada: a primeira rodada começa em ontem (desde) e lojas calmas dão verde",
+  "rodada: sem histórico lê 7 dias para trás (ontem menos 6), e diz de onde a soma começa",
   async (m) => {
     const s = await subirServidor();
     try {
@@ -689,12 +710,130 @@ caso(
       assertEquals(r.coletou, true);
       assertEquals(r.resultado.veredito, "verde");
       assertEquals(r.estado.versao, 1);
-      assertEquals(r.estado.desde, ONTEM);
-      assertEquals(Object.keys(r.estado.dias), [ONTEM]);
+      for (const ref of [R0, R1, R2]) {
+        const pedidos = pedidosDe(s, ref, "logs:saida").map((p) => p.dia);
+        assertEquals(pedidos.sort(), diasDe(8, 14), ref);
+      }
+      assertEquals(r.estado.desde, dia(8));
+      assertEquals(Object.keys(r.estado.dias), diasDe(8, 14));
       // zero é gravado como zero: a loja sem saída de dados tem registro
       assertEquals(Object.keys(r.estado.dias[ONTEM].lojas).length, 3);
+      // a soma do ciclo é dos 7 dias, não só de ontem (3 lojas x 0,02 GB x 7)
+      const semCache = r.resultado.extra.itens.find(
+        (i) => i.item === "saidaSemCache",
+      );
+      assertEquals(Math.round(semCache.usado * 1000), 378);
       assertEquals(r.chaves, {});
       assertEquals(r.mensagem.corpoDaIssue, null);
+      // o ciclo começou em 01 e só há dado desde 08: isso é dito, não calado
+      assertStringIncludes(r.mensagem.resumo, "só soma a partir de 2026-12-08");
+    } finally {
+      await s.fechar();
+    }
+  },
+);
+caso(
+  "rodada: sem histórico, o começo do ciclo limita a leitura para trás, sem aviso de soma parcial",
+  async (m) => {
+    const s = await subirServidor();
+    try {
+      const r = await rodada(m, s, {
+        env: ambiente({ VIGIA_CICLO_DIA: "12" }),
+      });
+      const pedidos = pedidosDe(s, R0, "logs:saida").map((p) => p.dia);
+      assertEquals(pedidos.sort(), diasDe(12, 14));
+      assertEquals(r.estado.desde, dia(12));
+      assertEquals(r.resultado.veredito, "verde");
+      assertNotMatch(r.mensagem.resumo, /só soma a partir de/);
+    } finally {
+      await s.fechar();
+    }
+  },
+);
+caso(
+  "rodada: dia antigo sem NENHUM log não vira zero: a soma começa no primeiro dia com log, e não fica vermelho",
+  async (m) => {
+    const s = await subirServidor({ semLog: (d) => d <= dia(10) });
+    try {
+      const r = await rodada(m, s);
+      assertEquals(r.estado.desde, dia(11));
+      assertEquals(Object.keys(r.estado.dias), diasDe(11, 14));
+      assertEquals(r.resultado.veredito, "verde");
+      assertStringIncludes(r.mensagem.resumo, "só soma a partir de 2026-12-11");
+      const seguinte = await amanha(m, s, r);
+      assertEquals(faltando(seguinte), []);
+      assertEquals(seguinte.resultado.veredito, "verde");
+      assertEquals(seguinte.estado.desde, dia(11));
+    } finally {
+      await s.fechar();
+    }
+  },
+);
+caso(
+  "rodada: dia antigo que a API recusa acusa uma vez e não deixa o vigia vermelho para sempre",
+  async (m) => {
+    const s = await subirServidor({
+      recusar: (d) => (d <= dia(10) ? 400 : undefined),
+    });
+    try {
+      const r = await rodada(m, s);
+      assertEquals(r.resultado.veredito, "vermelho", "a recusa é dita");
+      assert(motivosDoCego(r).some((x) => x.status === 400));
+      assertEquals(r.estado.desde, dia(11));
+      assertEquals(faltando(r), []);
+      const seguinte = await amanha(m, s, r);
+      assertEquals(faltando(seguinte), []);
+      assertEquals(seguinte.resultado.veredito, "verde");
+    } finally {
+      await s.fechar();
+    }
+  },
+);
+caso(
+  "rodada: dia sem log DEPOIS de um dia com log é zero de verdade (a retenção só apaga o lado antigo)",
+  async (m) => {
+    const s = await subirServidor({ semLog: (d) => d === dia(11) });
+    try {
+      const r = await rodada(m, s);
+      assertEquals(r.estado.desde, dia(8));
+      assertEquals(r.estado.dias[dia(11)].lojas[R0], {
+        bytesSemCache: 0,
+        bytesComCache: 0,
+        funcoes: 0,
+      });
+      assertEquals(faltando(r), []);
+      assertEquals(r.resultado.veredito, "verde");
+    } finally {
+      await s.fechar();
+    }
+  },
+);
+caso("rodada: organização sem log nenhum começa em ontem", async (m) => {
+  const s = await subirServidor({ semLog: () => true });
+  try {
+    const r = await rodada(m, s);
+    assertEquals(r.estado.desde, ONTEM);
+    assertEquals(Object.keys(r.estado.dias), [ONTEM]);
+    assertEquals(r.resultado.veredito, "verde");
+  } finally {
+    await s.fechar();
+  }
+});
+caso(
+  "rodada: dia do meio que falhou na primeira rodada continua esperado e é relido na seguinte",
+  async (m) => {
+    let quebrado = true;
+    const s = await subirServidor({
+      recusar: (d) => (quebrado && d === dia(11) ? 500 : undefined),
+    });
+    try {
+      const r = await rodada(m, s);
+      assertEquals(r.estado.desde, dia(8));
+      assertEquals(faltando(r), [dia(11)]);
+      quebrado = false;
+      const seguinte = await amanha(m, s, r);
+      assert(seguinte.estado.dias[dia(11)], "o dia foi relido");
+      assertEquals(seguinte.resultado.veredito, "verde");
     } finally {
       await s.fechar();
     }
@@ -771,6 +910,7 @@ caso(
     const s = await subirServidor({ robo: R2 });
     try {
       const a = await rodada(m, s);
+      const daPrimeira = s.pedidos.length;
       const b = await rodada(m, s, {
         historico: { situacao: "baixado", texto: JSON.stringify(a.estado) },
       });
@@ -778,7 +918,7 @@ caso(
       assertEquals(b.resultado.veredito, a.resultado.veredito);
       assertEquals(b.chaves, a.chaves);
       // a segunda rodada só pediu ontem (nada faltava)
-      const segunda = s.pedidos.slice(1 + 3 * 3);
+      const segunda = s.pedidos.slice(daPrimeira);
       assert(segunda.filter((p) => p.dia).every((p) => p.dia === ONTEM));
     } finally {
       await s.fechar();
@@ -814,8 +954,8 @@ caso(
       assertEquals(ilegivel.resultado.veredito, "vermelho");
       assert(motivosDoCego(ilegivel).some((x) => x.tipo === "estado-ilegivel"));
       // o estado novo nasce limpo, para a rodada seguinte não herdar o torto
-      assertEquals(ilegivel.estado.desde, ONTEM);
-      assertEquals(Object.keys(ilegivel.estado.dias), [ONTEM]);
+      assertEquals(ilegivel.estado.desde, dia(8));
+      assertEquals(Object.keys(ilegivel.estado.dias), diasDe(8, 14));
     } finally {
       await s.fechar();
     }
@@ -879,7 +1019,7 @@ caso(
       },
     });
     try {
-      const r = await rodada(m, s);
+      const r = await rodada(m, s, SO_ONTEM());
       const saidas = [
         JSON.stringify(r.resultado),
         JSON.stringify(r.estado),
@@ -907,7 +1047,9 @@ caso(
 caso(
   "programa: grava estado, aviso, resumo e vermelho=true e sai 0; sem segredo sai 1 com alarme",
   async (m) => {
-    const s = await subirServidor({ robo: R1 });
+    const s = await subirServidor({
+      gbDoDia: (ref, d) => (ref === R1 && d === ONTEM ? 40 : 0.02),
+    });
     const dir = Deno.makeTempDirSync({ prefix: "vigia-coletar-" });
     try {
       const resumo = join(dir, "resumo.md");
@@ -1270,6 +1412,48 @@ const MUTANTES: Array<[string, string, string, string, string]> = [
     "rodada: dia que faltou dentro da janela é reposto (1 pedido por endpoint e dia) e o que passou da janela continua acusado",
   ],
   [
+    "sem histórico volta a ler só ontem",
+    "coletar.mjs",
+    "const limiteDosLogs = somarDias(ontem, -DIAS_DE_REPOSICAO);",
+    "const limiteDosLogs = ontem;",
+    "rodada: sem histórico lê 7 dias para trás (ontem menos 6), e diz de onde a soma começa",
+  ],
+  [
+    "sem histórico lê antes do começo do ciclo",
+    "coletar.mjs",
+    ": ciclo.inicio > limiteDosLogs",
+    ": ciclo.inicio < limiteDosLogs",
+    "rodada: sem histórico, o começo do ciclo limita a leitura para trás, sem aviso de soma parcial",
+  ],
+  [
+    "dia antigo sem log é gravado como zero",
+    "coletar.mjs",
+    "Object.entries(lidos).filter(([d]) => d >= comecoSemHistorico),",
+    "Object.entries(lidos),",
+    "rodada: dia antigo sem NENHUM log não vira zero: a soma começa no primeiro dia com log, e não fica vermelho",
+  ],
+  [
+    "o começo da soma não olha se o dia tinha log",
+    "coletar.mjs",
+    "dados.diasComLog.has(d) && Object.hasOwn(lidos, d)",
+    "Object.hasOwn(lidos, d)",
+    "rodada: dia antigo sem NENHUM log não vira zero: a soma começa no primeiro dia com log, e não fica vermelho",
+  ],
+  [
+    "o começo da soma é o primeiro dia pedido, lido ou não",
+    "coletar.mjs",
+    "dias.find((d) => dados.diasComLog.has(d) && Object.hasOwn(lidos, d)) ??",
+    "dias[0] ??",
+    "rodada: dia antigo que a API recusa acusa uma vez e não deixa o vigia vermelho para sempre",
+  ],
+  [
+    "soma parcial calada",
+    "coletar.mjs",
+    "if (estado.desde > ciclo.inicio) resultado.contadoDesde = estado.desde;",
+    "",
+    "rodada: sem histórico lê 7 dias para trás (ontem menos 6), e diz de onde a soma começa",
+  ],
+  [
     "o ciclo da assinatura ignorado",
     "coletar.mjs",
     "const ciclo = cicloPorDia(diaDoCiclo ?? 1, ontem);",
@@ -1363,8 +1547,8 @@ const MUTANTES: Array<[string, string, string, string, string]> = [
   [
     "mesclar: perde o `desde` da rodada anterior",
     "estado.mjs",
-    "const desde = anterior ? anterior.desde : ontem;",
-    "const desde = ontem;",
+    "const desde = anterior ? anterior.desde : comecoSemHistorico;",
+    "const desde = comecoSemHistorico;",
     "estado: mesclar guarda o ciclo inteiro, o dia lido substitui o do estado e `desde` não muda",
   ],
   [

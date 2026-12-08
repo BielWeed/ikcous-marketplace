@@ -35,8 +35,16 @@
 //    'response.headers.content_length']` e `...cf_cache_status`, `source =
 //    'edge_logs'`) e o `source` das funções (`function_edge_logs`);
 //  - o limite de pedidos por minuto (PEDIDOS_POR_MINUTO é a margem sob os 120 do
-//    desenho) e a retenção dos logs (DIAS_DE_REPOSICAO = 6, para o desenho de 7);
-//  - os escopos do token (`analytics:read`, `projects:read`, `billing:read`).
+//    desenho);
+//  - o que a API devolve para um dia que a retenção já apagou (vazio ou erro): a
+//    coleta aguenta os dois.
+//
+// A RETENÇÃO DOS LOGS (documentação do Supabase, lida em 08/12/2026): 7 dias no
+// plano Pro (1 no Free). Por isso DIAS_DE_REPOSICAO = 6. O dia mais antigo (ontem
+// menos 6) começou há mais de 7 dias na hora da rodada, então pode vir INCOMPLETO.
+//
+// AS PERMISSÕES DO TOKEN (só leitura): `organization_projects_read`,
+// `analytics_logs_read` e `infra_add_ons_read`.
 /* eslint-disable security/detect-object-injection, security/detect-non-literal-fs-filename -- as chaves vêm de refs/dias validados (RE_REF, AAAA-MM-DD) e os caminhos de arquivo são fixos do workflow ou injetados pelo teste, nunca entrada externa. */
 import {
   appendFileSync,
@@ -73,7 +81,7 @@ export const NOME_DO_SEGREDO = "SUPABASE_ACCESS_TOKEN_VIGIA";
 export const PEDIDOS_POR_MINUTO = 100;
 export const CONCORRENCIA = 8;
 export const TEMPO_LIMITE_MS = 20_000;
-/** Dias que faltam no estado e que a rodada tenta repor (logs de ~7 dias). */
+/** Quantos dias antes de ontem a rodada ainda tenta ler (os logs duram 7 dias). */
 export const DIAS_DE_REPOSICAO = 6;
 const POR_PAGINA = 100;
 const MAXIMO_DE_PAGINAS = 100;
@@ -234,15 +242,17 @@ export async function listarProjetos(ctx, slug) {
  * `CONCORRENCIA` projetos por vez.
  *
  * @returns `{ lidos: { [dia]: { [ref]: registro } }, adicionais, falhas,
- *   saidas }`. Só há registro de (dia, loja) se a saída E as funções vieram (zero
- *   é gravado como zero). `saidas` são as saídas de `ontem` (para o sinal de
- *   "saída sem bytes").
+ *   saidas, diasComLog }`. Só há registro de (dia, loja) se a saída E as funções
+ *   vieram (zero é gravado como zero). `saidas` são as saídas de `ontem` (para o
+ *   sinal de "saída sem bytes"). `diasComLog` são os dias em que alguma loja
+ *   teve ao menos uma linha de log.
  */
 export async function coletarDados(ctx, { projetos, dias, ontem }) {
   const lidos = {};
   const adicionais = {};
   const falhas = [];
   const saidas = [];
+  const diasComLog = new Set();
   const fila = projetos.map((p) => p.ref);
   const trabalhador = async () => {
     for (let ref = fila.shift(); ref; ref = fila.shift()) {
@@ -264,6 +274,7 @@ export async function coletarDados(ctx, { projetos, dias, ontem }) {
           lerLogsDeFuncoes,
         );
         if (saida && dia === ontem) saidas.push({ ref, ...saida });
+        if (saida?.pedidos > 0 || funcoes?.funcoes > 0) diasComLog.add(dia);
         if (saida && funcoes) {
           lidos[dia] ??= {};
           lidos[dia][ref] = {
@@ -285,7 +296,7 @@ export async function coletarDados(ctx, { projetos, dias, ontem }) {
     }
   };
   await Promise.all(Array.from({ length: CONCORRENCIA }, trabalhador));
-  return { lidos, adicionais, falhas, saidas };
+  return { lidos, adicionais, falhas, saidas, diasComLog };
 }
 
 // ---------- a rodada ----------
@@ -396,7 +407,14 @@ export async function rodar({
   }
 
   // --- a leitura ---
-  const desde = anterior ? anterior.desde : ontem;
+  // sem histórico, o ciclo é lido para trás até onde os logs alcançam (senão a
+  // soma do primeiro ciclo sairia por baixo)
+  const limiteDosLogs = somarDias(ontem, -DIAS_DE_REPOSICAO);
+  const desde = anterior
+    ? anterior.desde
+    : ciclo.inicio > limiteDosLogs
+      ? ciclo.inicio
+      : limiteDosLogs;
   const dias = diasParaColetar({
     ontem,
     desde,
@@ -404,7 +422,26 @@ export async function rodar({
     reposicao: DIAS_DE_REPOSICAO,
   });
   const dados = await coletarDados(ctx, { projetos, dias, ontem });
-  const estado = mesclarEstado({ anterior, ontem, ciclo, lidos: dados.lidos });
+  let { lidos } = dados;
+  let comecoSemHistorico = ontem;
+  if (!anterior) {
+    // a retenção só apaga o lado ANTIGO: a soma começa no primeiro dia que ainda
+    // tinha log e foi lido. O que vem antes não é gravado (não é zero, é sem
+    // dado) nem esperado depois (não pode ser mais relido); a mensagem o diz.
+    comecoSemHistorico =
+      dias.find((d) => dados.diasComLog.has(d) && Object.hasOwn(lidos, d)) ??
+      ontem;
+    lidos = Object.fromEntries(
+      Object.entries(lidos).filter(([d]) => d >= comecoSemHistorico),
+    );
+  }
+  const estado = mesclarEstado({
+    anterior,
+    ontem,
+    ciclo,
+    lidos,
+    comecoSemHistorico,
+  });
   const falhas = [...dados.falhas];
   const sinal = sinalDeSaidaSemBytes(dados.saidas);
   if (sinal) falhas.push(sinal);
@@ -419,6 +456,8 @@ export async function rodar({
     desde: estado.desde,
     ...(limite === undefined ? {} : { limiteUsdPorLoja: limite }),
   });
+  // o ciclo começou antes do primeiro dia que há: a soma é parcial, e isso é dito
+  if (estado.desde > ciclo.inicio) resultado.contadoDesde = estado.desde;
   return {
     coletou: true,
     resultado,

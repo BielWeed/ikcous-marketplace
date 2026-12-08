@@ -290,6 +290,12 @@ export function formatarResultado(resultado, { rotulos = {} } = {}) {
   const avisos = [
     "A estimativa é um piso: não enxerga a saída de Realtime e do pooler, e o fator de calibração contra a tela Usage do Supabase ainda é a conta do dono.",
   ];
+  // posto pela coleta quando o primeiro dia com dado é depois do começo do ciclo
+  if (resultado.contadoDesde) {
+    avisos.push(
+      `O total deste ciclo só soma a partir de ${resultado.contadoDesde}: dos dias anteriores o vigia não tem dado (os logs do Supabase duram cerca de 7 dias), e o primeiro dia somado pode estar incompleto. O gasto real é igual ou maior.`,
+    );
+  }
   if (naoMedidos.length > 0) {
     avisos.push(
       `Itens que não entraram na conta por falta de medida: ${naoMedidos.join(", ")}.`,

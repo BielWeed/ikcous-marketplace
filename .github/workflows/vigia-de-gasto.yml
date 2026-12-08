@@ -88,6 +88,10 @@ jobs:
       # como o começo do histórico. Não vê o segredo do Supabase. Só olha rodadas do
       # RAMO PADRÃO: uma rodada à mão noutro ramo pula o job da coleta e pode sair
       # "success" sem ter coletado nada, e o histórico seguinte viria vazio (cego).
+      # E só rodadas AGENDADAS ou disparadas À MÃO: `--branch` compara só o NOME do
+      # ramo, e num repositório público um PR de fork com ramo de mesmo nome entra
+      # na lista e envenenaria o histórico. O `--event` filtra no GitHub, então
+      # nenhuma quantidade de rodadas de PR empurra a verdadeira para fora.
       - name: Baixa o histórico da rodada anterior
         id: historico
         env:
@@ -98,7 +102,14 @@ jobs:
           pasta="vigia-estado-anterior"
           mkdir -p "$pasta"
           situacao="erro"
-          if id="$(gh run list --repo "$REPOSITORIO" --workflow vigia-de-gasto.yml --branch "$RAMO_PADRAO" --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')"; then
+          listar() {
+            gh run list --repo "$REPOSITORIO" --workflow vigia-de-gasto.yml --branch "$RAMO_PADRAO" --event "$1" --status success --limit 1 --json createdAt,databaseId --jq '.[] | "\(.createdAt) \(.databaseId)"'
+          }
+          if agendada="$(listar schedule)" && manual="$(listar workflow_dispatch)"; then
+            # a mais recente das duas (a data ISO em UTC se compara como texto)
+            recente="$agendada"
+            if [[ "$manual" > "$recente" ]]; then recente="$manual"; fi
+            id="${recente##* }"
             if [ -z "$id" ]; then
               situacao="primeira"
             elif gh run download "$id" --repo "$REPOSITORIO" --name vigia-de-gasto-estado --dir "$pasta" >/dev/null 2>&1 && achado="$(find "$pasta" -type f -name estado.json | head -n 1)" && [ -n "$achado" ]; then

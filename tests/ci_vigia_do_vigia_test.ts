@@ -616,17 +616,23 @@ Deno.test("vigia-do-vigia: o passo do vigia de gasto roda sempre, só lê e usa 
     RAMO_PADRAO: "${{ github.event.repository.default_branch }}",
   });
   assertNotMatch(passo.run, /\$\{\{/);
-  // só a última rodada BEM-SUCEDIDA do workflow certo, e só o instante
+  // só a última rodada BEM-SUCEDIDA do workflow certo, e só o instante; e só
+  // agendada ou à mão: `--branch` compara o NOME, e um PR de fork pode repeti-lo
   assertStringIncludes(
     passo.run,
-    'gh run list --repo "$REPOSITORIO" --workflow vigia-de-gasto.yml --branch "$RAMO_PADRAO" --status success --limit 1 --json createdAt',
+    'gh run list --repo "$REPOSITORIO" --workflow vigia-de-gasto.yml --branch "$RAMO_PADRAO" --event "$1" --status success --limit 1 --json createdAt',
+  );
+  assertEquals(passo.run.match(/gh run list/g).length, 1);
+  assertEquals(
+    [...passo.run.matchAll(/\$\(listar (\w+)\)/g)].map((m) => m[1]).sort(),
+    ["schedule", "workflow_dispatch"],
   );
   assertStringIncludes(
     passo.run,
     'node scripts/ci/vigia-do-vigia.mjs --gasto "$corpo"',
   );
-  // o gh que falha apaga o arquivo: o script lê "sem resposta" (vermelho)
-  assertMatch(passo.run, /\|\| rm -f "\$corpo"/);
+  // o arquivo velho é apagado antes: se o gh falhar, o script lê "sem resposta"
+  assertMatch(passo.run, /rm -f "\$corpo"/);
   // nada de escrita nas rodadas, e a gestão vem antes (o passo do gasto é o último)
   assertNotMatch(passo.run, /run (cancel|delete|rerun)|workflow (run|enable)/);
   assertEquals(passos().at(-1), passo);
@@ -670,8 +676,26 @@ ${passoDoGasto().run}`,
     Deno.removeSync(temp, { recursive: true });
   }
 }
-const ghQueImprime = (json: string) =>
-  `#!/bin/bash\ncat <<'FIM'\n${json}\nFIM\n`;
+/**
+ * `gh run list` falso: imprime os instantes (o formato do `--jq`) conforme o
+ * `--event`. Sem `--event`, como no GitHub, vem a rodada mais recente de qualquer
+ * evento: a de um PR de fork com ramo de mesmo nome, feita agora. "falha" derruba.
+ */
+const ghDoVigia = ({ agendada = "", manual = "" }) =>
+  `#!/bin/bash
+evento=""
+while [ $# -gt 0 ]; do
+  if [ "$1" = "--event" ]; then evento="$2"; fi
+  shift
+done
+responder() { [ "$1" = "falha" ] && exit 1; [ -z "$1" ] || printf '%s\\n' "$1"; }
+case "$evento" in
+  schedule) responder '${agendada}' ;;
+  workflow_dispatch) responder '${manual}' ;;
+  *) printf '%s\\n' '${new Date().toISOString()}' ;;
+esac
+exit 0
+`;
 
 Deno.test(
   "vigia-do-vigia: o fio do vigia de gasto, rodada recente verde; velha, vazia ou gh que falha, vermelho",
@@ -679,25 +703,40 @@ Deno.test(
   async () => {
     const agora = Date.now();
     const h = (n: number) => new Date(agora - n * 3_600_000).toISOString();
-    const verde = await rodarPassoDoGasto(
-      ghQueImprime(JSON.stringify([{ createdAt: h(5) }])),
-    );
-    assertEquals(verde.codigo, 0, verde.saida);
-    assertStringIncludes(verde.saida, "o vigia de gasto do Supabase rodou há");
-    assertStringIncludes(verde.resumo, "vigia de gasto");
+    for (const [nome, rodadas] of [
+      ["agendada há 5 h", { agendada: h(5) }],
+      ["à mão há 5 h, agendada velha", { agendada: h(90), manual: h(5) }],
+      ["agendada há 5 h, à mão velha", { agendada: h(5), manual: h(90) }],
+    ] as Array<[string, Record<string, string>]>) {
+      const verde = await rodarPassoDoGasto(ghDoVigia(rodadas));
+      assertEquals(verde.codigo, 0, `${nome}: ${verde.saida}`);
+      assertStringIncludes(
+        verde.saida,
+        "o vigia de gasto do Supabase rodou há 5 hora",
+      );
+      assertStringIncludes(verde.resumo, "vigia de gasto");
+    }
 
-    for (const [nome, gh] of [
+    for (const [nome, rodadas, frase] of [
+      ["rodada de 40 h atrás", { agendada: h(40) }, "está parado"],
+      ["só um PR de fork rodou agora", {}, "nunca teve"],
+      ["fork agora, a de verdade há 40 h", { manual: h(40) }, "está parado"],
+      ["gh que falha", { agendada: "falha" }, "não respondeu"],
       [
-        "rodada de 40 h atrás",
-        ghQueImprime(JSON.stringify([{ createdAt: h(40) }])),
+        "só a consulta à mão falha",
+        { agendada: h(5), manual: "falha" },
+        "não respondeu",
       ],
-      ["nenhuma rodada bem-sucedida", ghQueImprime("[]")],
-      ["gh que falha", "#!/bin/bash\nexit 1\n"],
-      ["gh que imprime lixo", ghQueImprime("<html>erro</html>")],
-    ] as Array<[string, string]>) {
-      const r = await rodarPassoDoGasto(gh);
+      [
+        "gh que imprime lixo",
+        { agendada: "<html>erro</html>" },
+        "não consegui",
+      ],
+    ] as Array<[string, Record<string, string>, string]>) {
+      const r = await rodarPassoDoGasto(ghDoVigia(rodadas));
       assertEquals(r.codigo, 1, `${nome}: ${r.saida}`);
       assertStringIncludes(r.saida, "::error::");
+      assertStringIncludes(r.saida.toLowerCase(), frase, nome);
       assertStringIncludes(r.resumo, "ATENÇÃO");
     }
   },
@@ -708,16 +747,12 @@ Deno.test(
   SEM_SANITIZAR,
   async () => {
     // o gh falso só responde se vier `--branch main`; sem o filtro, falha = vermelho
-    const exigeRamo = (json: string) =>
+    const exigeRamo = (instante: string) =>
       `#!/bin/bash
 case " $* " in *" --branch main "*) ;; *) exit 1 ;; esac
-cat <<'FIM'
-${json}
-FIM
+echo '${instante}'
 `;
-    const r = await rodarPassoDoGasto(
-      exigeRamo(JSON.stringify([{ createdAt: new Date().toISOString() }])),
-    );
+    const r = await rodarPassoDoGasto(exigeRamo(new Date().toISOString()));
     assertEquals(r.codigo, 0, r.saida);
     assertStringIncludes(r.saida, "o vigia de gasto do Supabase rodou há");
   },

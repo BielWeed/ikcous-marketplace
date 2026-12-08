@@ -53,7 +53,11 @@ function endpointDe(url) {
  *    coleta nunca copia corpo de resposta para as saídas);
  *  - `semBytes`: as linhas de saída vêm sem o campo `bytes`;
  *  - `limitePagina`: o servidor devolve no máximo isto por página;
- *  - `gbDoDia`: `(ref, dia) => GB` no lugar do padrão (robô/calmo).
+ *  - `gbDoDia`: `(ref, dia) => GB` no lugar do padrão (robô/calmo);
+ *  - `semLog`: `(dia) => boolean`: nesse dia nenhuma loja tem linha de log (o que
+ *    se vê quando a retenção já apagou o dia, se a API responder vazio);
+ *  - `recusar`: `(dia) => status | undefined`: as consultas de logs desse dia são
+ *    recusadas (a outra forma possível de um dia fora da retenção).
  */
 export async function subirServidor(opcoes = {}) {
   const lista = opcoes.refs ?? refs(3);
@@ -154,9 +158,13 @@ export async function subirServidor(opcoes = {}) {
         error: { code: 400, message: "janela maior que 24 horas" },
       });
     }
+    const recusa = opcoes.recusar?.(dia);
+    if (recusa) return responder(recusa, { message: "recusado" });
+    const vazio = opcoes.semLog?.(dia) === true;
     if (endpoint === "logs:funcoes") {
-      return responder(200, { result: [{ chamadas: "10" }] });
+      return responder(200, { result: [{ chamadas: vazio ? "0" : "10" }] });
     }
+    if (vazio) return responder(200, { result: [] });
     const gb = opcoes.gbDoDia
       ? opcoes.gbDoDia(ref, dia)
       : ref === robo
