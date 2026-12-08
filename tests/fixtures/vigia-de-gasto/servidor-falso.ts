@@ -20,6 +20,8 @@ export const GB = 1e9;
 export const SLUG = "abcdefghijorgcentral";
 // O token é montado em tempo de execução e não tem o formato de um token real.
 export const TOKEN_FALSO = `token-de-teste-${"x9".repeat(10)}`;
+// A chave da cifra de teste: 32 bytes em base64, montada em tempo de execução.
+export const CHAVE_FALSA = btoa("k".repeat(32));
 
 /** Refs inventados de 20 letras: 17 "a" e 3 letras que contam de 0 a 17575. */
 const letra = (n) => String.fromCharCode(97 + n);
@@ -43,9 +45,10 @@ function endpointDe(url) {
  * @param opcoes
  *  - `refs`: os projetos da org (padrão: 3);
  *  - `robo`: ref que puxa 40 GB por dia (os outros, 0,02 GB);
- *  - `falhas`: `{ [ref]: { endpoint, status, dia? } }`: essa loja responde esse
- *    status nesse endpoint (só no `dia`, se informado). Para a lista de projetos
- *    use a chave `"*"` com `endpoint: "projetos"`;
+ *  - `falhas`: `{ [ref]: { endpoint, status, dia?, vezes?, cabecalhos? } }`: essa
+ *    loja responde esse status nesse endpoint (só no `dia`, se informado; só nas
+ *    primeiras `vezes`, se informado; com os `cabecalhos`, para o 429). Para a
+ *    lista de projetos use a chave `"*"` com `endpoint: "projetos"`;
  *  - `corpoTorto`: `{ [ref]: endpoint }`: responde 200 com um corpo que não é JSON;
  *  - `redirecionar`: `{ [ref]: endpoint }`: responde 302 para outro lugar;
  *  - `lento`: `{ [ref]: endpoint }`: nunca responde (a coleta tem de desistir);
@@ -71,6 +74,12 @@ export async function subirServidor(opcoes = {}) {
   const cabecalhos = []; // authorization de cada pedido
   let simultaneos = 0;
   let maxSimultaneos = 0;
+  const usadas = new Map(); // falha com `vezes`: quantas já foram respondidas
+  const aindaFalha = (f) => {
+    const n = (usadas.get(f) ?? 0) + 1;
+    usadas.set(f, n);
+    return f.vezes === undefined || n <= f.vezes;
+  };
   const servidor = createServer((req, res) => {
     simultaneos += 1;
     maxSimultaneos = Math.max(maxSimultaneos, simultaneos);
@@ -95,8 +104,8 @@ export async function subirServidor(opcoes = {}) {
     if (orgs) {
       pedidos.push({ endpoint: "projetos", ref: null, dia: null });
       const f = falhas["*"];
-      if (f && f.endpoint === "projetos") {
-        return responder(f.status, { message: "recusado" });
+      if (f && f.endpoint === "projetos" && aindaFalha(f)) {
+        return responder(f.status, { message: "recusado" }, f.cabecalhos);
       }
       const pedido = Number(url.searchParams.get("limit"));
       const limit = Math.min(pedido, opcoes.limitePagina ?? pedido);
@@ -119,10 +128,17 @@ export async function subirServidor(opcoes = {}) {
     const dia = inicio ? inicio.slice(0, 10) : null;
     pedidos.push({ endpoint, ref, dia });
     const f = falhas[ref];
-    if (f && f.endpoint === endpoint && (!f.dia || f.dia === dia)) {
-      return responder(f.status, {
-        message: opcoes.ecoar ? req.headers.authorization : "recusado",
-      });
+    if (
+      f &&
+      f.endpoint === endpoint &&
+      (!f.dia || f.dia === dia) &&
+      aindaFalha(f)
+    ) {
+      return responder(
+        f.status,
+        { message: opcoes.ecoar ? req.headers.authorization : "recusado" },
+        f.cabecalhos,
+      );
     }
     if (lento[ref] === endpoint) return;
     if (redirecionar[ref] === endpoint) {

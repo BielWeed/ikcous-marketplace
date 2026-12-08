@@ -9,8 +9,13 @@
  * O que estes testes provam (e que o esqueleto das peças puras não provava):
  *  - o token só vem de `SUPABASE_ACCESS_TOKEN_VIGIA` e nunca aparece em nenhuma
  *    saída, nem quando o servidor o devolve no corpo de um erro;
- *  - no máximo 1 pedido por endpoint, projeto e dia (429 vira falha, não nova
- *    tentativa), com a janela de logs de 24 h e o limitador de pedidos por minuto;
+ *  - 1 pedido por endpoint, projeto e dia, com a janela de logs de 24 h e o
+ *    limitador de pedidos por minuto; só o 429 é repetido, depois da espera que o
+ *    cabeçalho manda (com teto de espera, de tentativas e de tempo da rodada), e
+ *    a pausa vale para todos os trabalhadores;
+ *  - o repositório é público: nenhum ref nem número de loja em título, resumo,
+ *    corpo, aviso ou log; o estado e os valores do último aviso saem CIFRADOS
+ *    com `VIGIA_CHAVE_ESTADO`;
  *  - leitura que falha vira entrada de `falhas` (status HTTP, ou `null` quando
  *    não houve resposta ou ela não se lê) e deixa o vigia CEGO; sem segredo, sem
  *    lista de projetos ou com configuração torta o resultado é vermelho e o
@@ -39,6 +44,7 @@ import {
   assertThrows,
 } from "https://deno.land/std@0.177.0/testing/asserts.ts";
 import {
+  CHAVE_FALSA,
   GB,
   SLUG,
   TOKEN_FALSO,
@@ -62,29 +68,69 @@ async function carregar(dir) {
     coletar: await import(url("coletar.mjs")),
     estado: await import(url("estado.mjs")),
     avisar: await import(url("avisar.mjs")),
+    cofre: await import(url("cofre.mjs")),
     pasta: dir,
   };
 }
 
 const ambiente = (extra = {}) => ({
   SUPABASE_ACCESS_TOKEN_VIGIA: TOKEN_FALSO,
+  VIGIA_CHAVE_ESTADO: CHAVE_FALSA,
   ...extra,
 });
-const limitadorRapido = (m) =>
-  m.coletar.criarLimitador({ porMinuto: 1_000_000 });
+
+/** Relógio falso: `dormir` só anda o ponteiro, nada espera de verdade. */
+function relogio() {
+  let t = Date.parse("2026-12-15T09:23:00Z");
+  const dormidas = [];
+  return {
+    dormidas,
+    agora: () => t,
+    dormir: (ms) => {
+      dormidas.push(ms);
+      // um limitador que não progride (mutante) não pode travar o teste
+      if (dormidas.length > 5000) throw new Error("o relógio não progride");
+      t += ms;
+      return Promise.resolve();
+    },
+  };
+}
+/** O relógio falso e o limitador DE VERDADE montado sobre ele. */
+function rede(m, porMinuto = 1_000_000) {
+  const r = relogio();
+  return {
+    relogio: r,
+    agora: r.agora,
+    limitador: m.coletar.criarLimitador({
+      porMinuto,
+      agora: r.agora,
+      dormir: r.dormir,
+    }),
+  };
+}
+const limitadorRapido = (m) => rede(m).limitador;
 
 /** Uma rodada contra o servidor falso. */
 async function rodada(m, s, extra = {}) {
+  const { agora, limitador } = rede(m);
   return await m.coletar.rodar({
     env: ambiente(),
     hoje: HOJE,
     slug: SLUG,
     historico: { situacao: "primeira" },
     base: s.base,
-    limitador: limitadorRapido(m),
+    agora,
+    limitador,
     ...extra,
   });
 }
+
+const chaveDe = (m) => m.cofre.lerChave(ambiente());
+/** O histórico como a rodada anterior o deixa: cifrado. */
+const guardado = (m, estado) => ({
+  situacao: "baixado",
+  texto: m.cofre.fecharEstado(estado, chaveDe(m)),
+});
 
 /** O texto de um estado anterior com `dias` (cada loja em `lojas`) e `desde`. */
 function historicoCom({ desde, dias, lojas, registro }) {
@@ -211,15 +257,19 @@ caso(
     }
   },
 );
-caso(
-  "limitador: o padrão fica abaixo do limite oficial de 120 por minuto",
-  (m) => {
-    assert(m.coletar.PEDIDOS_POR_MINUTO <= 120);
-    assert(m.coletar.PEDIDOS_POR_MINUTO >= 30);
-    assertEquals(m.coletar.CONCORRENCIA, 8);
-    assertEquals(m.coletar.DIAS_DE_REPOSICAO, 6);
-  },
-);
+caso("limitador: os padrões ficam abaixo dos limites da API", (m) => {
+  assert(m.coletar.PEDIDOS_POR_MINUTO >= 10);
+  // abaixo dos 30 por minuto dos endpoints de logs (a rodada real deu 429
+  // mesmo com 100 por minuto)
+  assert(m.coletar.PEDIDOS_POR_MINUTO < 30);
+  assert(m.coletar.CONCORRENCIA <= 4);
+  assertEquals(m.coletar.DIAS_DE_REPOSICAO, 6);
+  assertEquals(m.coletar.TENTATIVAS_NO_429, 4);
+  assertEquals(m.coletar.ESPERA_SEM_CABECALHO_MS, 60_000);
+  assertEquals(m.coletar.ESPERA_MAXIMA_MS, 120_000);
+  // o job do workflow tem 60 min
+  assertEquals(m.coletar.PRAZO_DA_RODADA_MS, 40 * 60_000);
+});
 
 // ---------- o ciclo e o estado (função pura) ----------
 
@@ -474,7 +524,7 @@ caso(
 // ---------- a rodada, contra o servidor falso ----------
 
 caso(
-  "rodada: o robô é nomeado, 1 pedido por endpoint, projeto e dia, janela de 24 h, concorrência 8",
+  "rodada: o robô é achado, 1 pedido por endpoint, projeto e dia, janela de 24 h, concorrência 2",
   async (m) => {
     const todas = lista(40);
     const s = await subirServidor({
@@ -489,7 +539,8 @@ caso(
       assertEquals(r.resultado.veredito, "vermelho");
       const pico = r.resultado.alarmes.find((a) => a.motivo === "pico");
       assertEquals(pico.culpadas[0].ref, todas[17]);
-      assertStringIncludes(r.mensagem.corpoDaIssue, `${todas[17]} (40,0 GB)`);
+      assert(!r.mensagem.corpoDaIssue.includes(todas[17]));
+      assert(!r.mensagem.resumo.includes(todas[17]));
       // 1 pedido por (ref, endpoint, dia): sem histórico são 7 dias
       const contagem = new Map();
       for (const p of s.pedidos.filter((x) => x.ref)) {
@@ -503,7 +554,7 @@ caso(
         "nenhum dia ainda aberto foi pedido",
       );
       assert(s.janelas.length === 560 && s.janelas.every((h) => h === 24));
-      assert(s.maxSimultaneos() <= 8, `simultâneos: ${s.maxSimultaneos()}`);
+      assert(s.maxSimultaneos() <= 2, `simultâneos: ${s.maxSimultaneos()}`);
       // o token só viajou no cabeçalho de autorização
       assert(s.cabecalhos.every((c) => c === `Bearer ${TOKEN_FALSO}`));
     } finally {
@@ -512,18 +563,21 @@ caso(
   },
 );
 caso(
-  "rodada: 429 vira falha com o status, sem repetir o pedido, e as outras lojas seguem",
+  "rodada: 429 persistente repete até o teto e então vira falha com o status; as outras lojas seguem",
   async (m) => {
     const s = await subirServidor({
       falhas: { [R1]: { endpoint: "logs:saida", status: 429 } },
     });
     try {
-      const r = await rodada(m, s, SO_ONTEM());
+      const { relogio: r1, agora, limitador } = rede(m);
+      const r = await rodada(m, s, { ...SO_ONTEM(), agora, limitador });
       assertEquals(r.coletou, true);
-      assertEquals(
-        pedidosDe(s, R1, "logs:saida").length,
-        1,
-        "429 não é repetido",
+      assertEquals(pedidosDe(s, R1, "logs:saida").length, 4);
+      // sem cabeçalho, cada espera é de 60 s
+      assert(r1.dormidas.length >= 3, `${r1.dormidas}`);
+      assert(
+        r1.dormidas.every((ms) => ms === 60_000),
+        `${r1.dormidas}`,
       );
       const falha = motivosDoCego(r).filter(
         (x) => x.tipo === "falha-de-leitura",
@@ -545,6 +599,195 @@ caso(
     }
   },
 );
+caso(
+  "429 passageiro: espera o que X-RateLimit-Reset ou Retry-After mandam, repete e a rodada fica verde",
+  async (m) => {
+    for (const [cabecalhos, ms] of [
+      [{ "x-ratelimit-reset": "30" }, 30_000],
+      [{ "retry-after": "7" }, 7_000],
+    ]) {
+      const s = await subirServidor({
+        falhas: {
+          [R1]: {
+            endpoint: "logs:saida",
+            status: 429,
+            vezes: 1,
+            cabecalhos,
+          },
+        },
+      });
+      try {
+        const { relogio: r1, agora, limitador } = rede(m);
+        const r = await rodada(m, s, { ...SO_ONTEM(), agora, limitador });
+        assertEquals(pedidosDe(s, R1, "logs:saida").length, 2);
+        assertEquals(r1.dormidas, [ms]);
+        assertEquals(r.resultado.veredito, "verde");
+        assertEquals(Object.keys(r.estado.dias[ONTEM].lojas).length, 3);
+      } finally {
+        await s.fechar();
+      }
+    }
+  },
+);
+caso(
+  "429: espera maior que o teto, ou cabeçalho ilegível, vira falha sem esperar nem repetir",
+  async (m) => {
+    for (const cabecalhos of [
+      { "x-ratelimit-reset": "121" },
+      { "retry-after": "3600" },
+      { "x-ratelimit-reset": "logo" },
+    ]) {
+      const s = await subirServidor({
+        falhas: {
+          [R1]: { endpoint: "logs:saida", status: 429, cabecalhos },
+        },
+      });
+      try {
+        const { relogio: r1, agora, limitador } = rede(m);
+        const r = await rodada(m, s, { ...SO_ONTEM(), agora, limitador });
+        assertEquals(pedidosDe(s, R1, "logs:saida").length, 1);
+        assertEquals(r1.dormidas, []);
+        assert(motivosDoCego(r).some((x) => x.status === 429));
+      } finally {
+        await s.fechar();
+      }
+    }
+  },
+);
+caso(
+  "429: o tempo de espera se lê de segundos, de epoch e de data, com piso e teto",
+  (m) => {
+    const agora = Date.parse("2026-12-15T09:23:00Z");
+    const emSegundos = agora / 1000;
+    const ler = (c) => m.coletar.esperaDo429(new Headers(c), agora);
+    assertEquals(ler({}), 60_000);
+    assertEquals(ler({ "x-ratelimit-reset": "45" }), 45_000);
+    assertEquals(ler({ "x-ratelimit-reset": "0" }), 1_000);
+    assertEquals(ler({ "x-ratelimit-reset": "120" }), 120_000);
+    assertEquals(ler({ "x-ratelimit-reset": "121" }), null);
+    // epoch em segundos e em milissegundos
+    assertEquals(ler({ "x-ratelimit-reset": `${emSegundos + 20}` }), 20_000);
+    assertEquals(ler({ "x-ratelimit-reset": `${agora + 15_000}` }), 15_000);
+    assertEquals(ler({ "x-ratelimit-reset": `${emSegundos - 5}` }), 1_000);
+    assertEquals(ler({ "x-ratelimit-reset": `${emSegundos + 500}` }), null);
+    // Retry-After vem primeiro; pode ser uma data HTTP
+    assertEquals(ler({ "retry-after": "5", "x-ratelimit-reset": "50" }), 5_000);
+    assertEquals(
+      ler({ "retry-after": "Tue, 15 Dec 2026 09:23:10 GMT" }),
+      10_000,
+    );
+    for (const ruim of ["", "-1", "abc", "1e3"]) {
+      assertEquals(ler({ "x-ratelimit-reset": ruim }), null, ruim);
+    }
+  },
+);
+caso(
+  "429: a pausa vale para todos os que esperam a vez no limitador",
+  async (m) => {
+    const r1 = relogio();
+    const esperarVez = m.coletar.criarLimitador({
+      porMinuto: 100,
+      agora: r1.agora,
+      dormir: r1.dormir,
+    });
+    const t0 = r1.agora();
+    await esperarVez();
+    esperarVez.pausar(30_000);
+    esperarVez.pausar(10_000); // pausa menor não encurta a maior
+    const inicios = [];
+    await Promise.all(
+      Array.from({ length: 4 }, async () => {
+        await esperarVez();
+        inicios.push(r1.agora() - t0);
+      }),
+    );
+    assertEquals(inicios, [30_000, 30_000, 30_000, 30_000]);
+  },
+);
+caso(
+  "429: depois da recusa nenhum outro trabalhador pede antes do fim da pausa",
+  async (m) => {
+    const s = await subirServidor({
+      falhas: {
+        [R0]: {
+          endpoint: "logs:saida",
+          status: 429,
+          vezes: 1,
+          cabecalhos: { "x-ratelimit-reset": "30" },
+        },
+      },
+    });
+    try {
+      const { agora, limitador } = rede(m);
+      let liberaEm = 0;
+      const cedo = [];
+      const r = await rodada(m, s, {
+        agora,
+        limitador,
+        fetchFn: async (url, opcoes) => {
+          if (agora() < liberaEm) cedo.push(url);
+          const resposta = await fetch(url, opcoes);
+          if (resposta.status === 429) liberaEm = agora() + 30_000;
+          return resposta;
+        },
+      });
+      assert(liberaEm > 0, "houve um 429");
+      assertEquals(cedo, []);
+      assertEquals(r.resultado.veredito, "verde");
+    } finally {
+      await s.fechar();
+    }
+  },
+);
+caso(
+  "prazo: passado o tempo interno nada mais é pedido, o que faltou vira falha e o programa sai limpo",
+  async (m) => {
+    const s = await subirServidor();
+    const dir = Deno.makeTempDirSync({ prefix: "vigia-coletar-" });
+    try {
+      const { agora, limitador } = rede(m, 5);
+      const codigo = await m.coletar.main(ambiente(), {
+        saida: join(dir, "x"),
+        historico: join(dir, "nao-existe.json"),
+        issue: join(dir, "nao-existe-issue.json"),
+        hoje: HOJE,
+        slug: SLUG,
+        rede: { base: s.base, agora, limitador, prazoMs: 3 * 60_000 },
+      });
+      assertEquals(codigo, 0, "sai limpo, para o estado valer");
+      assert(s.pedidos.length <= 20, `pedidos: ${s.pedidos.length}`);
+      const aviso = JSON.parse(
+        Deno.readTextFileSync(join(dir, "x", "aviso.json")),
+      );
+      assertStringIncludes(aviso.corpo, "passou do tempo interno");
+    } finally {
+      await s.fechar();
+      Deno.removeSync(dir, { recursive: true });
+    }
+  },
+);
+caso("prazo: 429 em tudo não passa do tempo da rodada", async (m) => {
+  const s = await subirServidor();
+  try {
+    const { agora, limitador } = rede(m);
+    const t0 = agora();
+    const r = await rodada(m, s, {
+      agora,
+      limitador,
+      fetchFn: (url, opcoes) =>
+        url.includes("/v1/projects/")
+          ? Promise.resolve(new Response("{}", { status: 429 }))
+          : fetch(url, opcoes),
+    });
+    const gasto = agora() - t0;
+    assert(gasto <= 42 * 60_000, `esperou ${gasto / 60_000} min`);
+    assertEquals(r.coletou, true);
+    assertEquals(r.resultado.veredito, "vermelho");
+    assert(motivosDoCego(r).some((x) => x.etapa === "prazo"));
+  } finally {
+    await s.fechar();
+  }
+});
 caso(
   "rodada: resposta que não se lê e redirecionamento viram falha (status null e 302), sem seguir o redirecionamento",
   async (m) => {
@@ -698,7 +941,7 @@ const faltando = (r) =>
 const amanha = (m, s, r) =>
   rodada(m, s, {
     hoje: "2026-12-16",
-    historico: { situacao: "baixado", texto: JSON.stringify(r.estado) },
+    historico: guardado(m, r.estado),
   });
 
 caso(
@@ -726,7 +969,10 @@ caso(
       assertEquals(r.chaves, {});
       assertEquals(r.mensagem.corpoDaIssue, null);
       // o ciclo começou em 01 e só há dado desde 08: isso é dito, não calado
-      assertStringIncludes(r.mensagem.resumo, "só soma a partir de 2026-12-08");
+      assertStringIncludes(
+        r.mensagem.resumo,
+        "ainda não cobre o ciclo inteiro",
+      );
     } finally {
       await s.fechar();
     }
@@ -744,7 +990,7 @@ caso(
       assertEquals(pedidos.sort(), diasDe(12, 14));
       assertEquals(r.estado.desde, dia(12));
       assertEquals(r.resultado.veredito, "verde");
-      assertNotMatch(r.mensagem.resumo, /só soma a partir de/);
+      assertNotMatch(r.mensagem.resumo, /ainda não cobre/);
     } finally {
       await s.fechar();
     }
@@ -759,7 +1005,10 @@ caso(
       assertEquals(r.estado.desde, dia(11));
       assertEquals(Object.keys(r.estado.dias), diasDe(11, 14));
       assertEquals(r.resultado.veredito, "verde");
-      assertStringIncludes(r.mensagem.resumo, "só soma a partir de 2026-12-11");
+      assertStringIncludes(
+        r.mensagem.resumo,
+        "ainda não cobre o ciclo inteiro",
+      );
       const seguinte = await amanha(m, s, r);
       assertEquals(faltando(seguinte), []);
       assertEquals(seguinte.resultado.veredito, "verde");
@@ -911,9 +1160,7 @@ caso(
     try {
       const a = await rodada(m, s);
       const daPrimeira = s.pedidos.length;
-      const b = await rodada(m, s, {
-        historico: { situacao: "baixado", texto: JSON.stringify(a.estado) },
-      });
+      const b = await rodada(m, s, { historico: guardado(m, a.estado) });
       assertEquals(b.estado, a.estado);
       assertEquals(b.resultado.veredito, a.resultado.veredito);
       assertEquals(b.chaves, a.chaves);
@@ -972,7 +1219,7 @@ caso(
       assert(falha, "o sinal de saída sem bytes tem de aparecer");
       assertStringIncludes(
         r.mensagem.corpoDaIssue,
-        "0 bytes de saída de dados",
+        "sem nenhum byte de saída de dados",
       );
     } finally {
       await s.fechar();
@@ -1035,6 +1282,7 @@ caso(
       );
       for (const texto of saidas) {
         assertNotMatch(texto, /token-de-teste|Bearer|loja-ficticia/);
+        assert(!texto.includes(CHAVE_FALSA), "a chave da cifra não sai");
       }
     } finally {
       await s.fechar();
@@ -1067,20 +1315,20 @@ caso(
       });
       const codigo = await m.coletar.main(env, opcoes("ok"));
       assertEquals(codigo, 0, "coletou: sai 0 mesmo vermelho");
-      const estado = JSON.parse(
+      const aberto = m.cofre.abrirEstado(
         Deno.readTextFileSync(join(dir, "ok", "estado.json")),
+        chaveDe(m),
+        HOJE,
       );
-      assertEquals(
-        m.estado.lerEstadoAnterior(JSON.stringify(estado)).erro,
-        undefined,
-      );
+      assertEquals(m.estado.lerEstadoAnterior(aberto.texto).erro, undefined);
       const lido = m.avisar.lerAviso(
         Deno.readTextFileSync(join(dir, "ok", "aviso.json")),
       );
       assertEquals(lido.erro, undefined);
       assertEquals(lido.aviso.veredito, "vermelho");
       assert(typeof lido.aviso.corpo === "string");
-      assert(Object.keys(lido.aviso.chaves).includes("ritmo-pico"));
+      assert(lido.aviso.tipos.includes("ritmo"));
+      assertEquals(lido.aviso.piorou, true, "sem issue aberta, é novidade");
       assertStringIncludes(Deno.readTextFileSync(resumo), "VERMELHO");
       assertEquals(Deno.readTextFileSync(saidaDoGh), "vermelho=true\n");
 
@@ -1096,7 +1344,7 @@ caso(
       const avisoSem = m.avisar.lerAviso(
         Deno.readTextFileSync(join(dir, "sem", "aviso.json")),
       ).aviso;
-      assertEquals(avisoSem.chaves, { cego: 1 });
+      assertEquals(avisoSem.tipos, ["cego"]);
       assertStringIncludes(avisoSem.corpo, "SUPABASE_ACCESS_TOKEN_VIGIA");
       assertEquals(Deno.readTextFileSync(saidaDoGh), "vermelho=true\n");
       assertEquals(
@@ -1119,7 +1367,7 @@ caso(
           Deno.readTextFileSync(join(dir, "verde", "aviso.json")),
         ).aviso;
         assertEquals(avisoVerde.corpo, null);
-        assertEquals(avisoVerde.chaves, {});
+        assertEquals(avisoVerde.tipos, []);
       } finally {
         await s2.fechar();
       }
@@ -1155,7 +1403,7 @@ caso(
       const aviso = m.avisar.lerAviso(
         Deno.readTextFileSync(join(dir, "x", "aviso.json")),
       ).aviso;
-      assertEquals(aviso.chaves, { cego: 1 });
+      assertEquals(aviso.tipos, ["cego"]);
       assertNotMatch(
         Deno.readTextFileSync(join(dir, "x", "aviso.json")),
         /explodiu|token-de-teste/,
@@ -1167,14 +1415,16 @@ caso(
   },
 );
 caso(
-  "programa: se o valor do segredo estivesse numa saída, nada é gravado",
+  "programa: se o valor de um segredo estivesse numa saída, nada é gravado",
   (m) => {
     const dir = Deno.makeTempDirSync({ prefix: "vigia-coletar-" });
     try {
       const saida = join(dir, "saida");
-      const rodadaFalsa = (resumo) => ({
-        estado: null,
-        chaves: {},
+      const rodadaFalsa = (resumo, estado = null) => ({
+        estado,
+        tipos: [],
+        piorou: false,
+        cofre: null,
         mensagem: {
           veredito: "verde",
           titulo: "t",
@@ -1182,22 +1432,23 @@ caso(
           corpoDaIssue: null,
         },
       });
-      const env = { GITHUB_OUTPUT: join(dir, "out.txt") };
+      const env = ambiente({ GITHUB_OUTPUT: join(dir, "out.txt") });
+      for (const ruim of [
+        rodadaFalsa(`vazou ${TOKEN_FALSO} aqui`),
+        rodadaFalsa(`vazou ${CHAVE_FALSA} aqui`),
+        // mesmo dentro do estado, que sairia cifrado
+        rodadaFalsa("ok", { versao: 1, x: TOKEN_FALSO }),
+      ]) {
+        assertEquals(
+          m.coletar.gravarSaidas({ saida, env, rodada: ruim }),
+          false,
+        );
+        assertEquals([...Deno.readDirSync(dir)].length, 0, "nada gravado");
+      }
       assertEquals(
         m.coletar.gravarSaidas({
           saida,
           env,
-          segredo: TOKEN_FALSO,
-          rodada: rodadaFalsa(`vazou ${TOKEN_FALSO} aqui`),
-        }),
-        false,
-      );
-      assertEquals([...Deno.readDirSync(dir)].length, 0, "nada gravado");
-      assertEquals(
-        m.coletar.gravarSaidas({
-          saida,
-          env,
-          segredo: TOKEN_FALSO,
           rodada: rodadaFalsa("sem segredo"),
         }),
         true,
@@ -1217,16 +1468,315 @@ caso(
     assertEquals(fonte.match(/SUPABASE_ACCESS_TOKEN\w*/g)?.sort(), [
       "SUPABASE_ACCESS_TOKEN_VIGIA",
     ]);
-    // o único arquivo lido é o estado da rodada anterior
+    // os únicos arquivos lidos são o estado anterior e a issue aberta
     const leituras = fonte.match(/readFileSync\([^)]*\)/g) ?? [];
-    assertEquals(leituras.length, 1);
-    assertStringIncludes(leituras[0], "caminho");
+    assertEquals(leituras.length, 2);
+    for (const l of leituras) assertStringIncludes(l, "caminho");
     // nada de eco do ambiente nem de URL com segredo
     assertNotMatch(
       fonte,
       /console\.\w+\([^)]*\$\{[^}]*(token|segredo|credencial|env)/i,
     );
     assertNotMatch(fonte, /JSON\.stringify\(env\)|process\.env\b[^\n]*console/);
+  },
+);
+
+// ---------- o repositório é público ----------
+
+/** Roda `fn` guardando o que o programa imprime. */
+async function comLog(fn) {
+  const linhas = [];
+  const { log, error, warn } = console;
+  const guardar = (...a) => linhas.push(a.join(" "));
+  console.log = guardar;
+  console.error = guardar;
+  console.warn = guardar;
+  try {
+    await fn();
+  } finally {
+    Object.assign(console, { log, error, warn });
+  }
+  return linhas.join("\n");
+}
+const semNumero = (texto, nome) =>
+  assertNotMatch(
+    texto.replace(/HTTP \d{3}/g, ""),
+    /\d/,
+    `${nome} com número: ${texto}`,
+  );
+/** Quantos bytes tem um texto em base64. */
+const bytesDe = (b64) => atob(b64).length;
+
+/** Robô que estoura o dinheiro e o pico: 40 GB por dia numa loja e 400 ontem. */
+const CARO = {
+  gbDoDia: (ref, d) => (ref === R1 ? (d === ONTEM ? 400 : 40) : 0.02),
+};
+
+caso(
+  "público: nem ref nem número de loja no aviso, no resumo, no log ou no estado",
+  async (m) => {
+    const s = await subirServidor({
+      ...CARO,
+      falhas: { [R2]: { endpoint: "addons", status: 429 } },
+    });
+    const dir = Deno.makeTempDirSync({ prefix: "vigia-coletar-" });
+    try {
+      const resumo = join(dir, "resumo.md");
+      let codigo;
+      const log = await comLog(async () => {
+        codigo = await m.coletar.main(
+          ambiente({ GITHUB_STEP_SUMMARY: resumo }),
+          {
+            saida: join(dir, "x"),
+            historico: join(dir, "nao-existe.json"),
+            issue: join(dir, "nao-existe-issue.json"),
+            hoje: HOJE,
+            slug: SLUG,
+            rede: { base: s.base, ...rede(m) },
+          },
+        );
+      });
+      assertEquals(codigo, 0);
+      const bruto = Deno.readTextFileSync(join(dir, "x", "aviso.json"));
+      const aviso = JSON.parse(bruto);
+      const estado = Deno.readTextFileSync(join(dir, "x", "estado.json"));
+      const doResumo = Deno.readTextFileSync(resumo);
+      assertEquals(aviso.tipos, ["dinheiro", "ritmo", "cego"]);
+      for (const [nome, texto] of [
+        ["aviso", bruto],
+        ["resumo", doResumo],
+        ["log", log],
+        ["estado", estado],
+      ]) {
+        for (const ref of [R0, R1, R2]) {
+          assert(!texto.includes(ref), `ref de loja no ${nome}`);
+        }
+      }
+      for (const [nome, texto] of [
+        ["título", aviso.titulo],
+        ["corpo", aviso.corpo],
+        ["tipos", aviso.tipos.join()],
+        ["resumo", doResumo],
+        ["log", log],
+      ]) {
+        semNumero(texto, nome);
+      }
+      assertNotMatch(estado, /bytesSemCache|funcoes|desde|dias/);
+      assertNotMatch(bruto, /dinheiro":\d|adicional-/);
+      // os valores existem, mas só cifrados, em blocos de tamanho fixo
+      assertEquals((bytesDe(aviso.cofre) - 28) % 1024, 0);
+      const valores = m.cofre.abrirMarcador(aviso.cofre, chaveDe(m));
+      assert(valores.dinheiro > 10, JSON.stringify(valores));
+    } finally {
+      await s.fechar();
+      Deno.removeSync(dir, { recursive: true });
+    }
+  },
+);
+
+// ---------- a chave e o estado cifrado ----------
+
+caso(
+  "chave: sem VIGIA_CHAVE_ESTADO, ou fora do formato, é vigia cego, sem rede e sem estado",
+  async (m) => {
+    const s = await subirServidor();
+    const dir = Deno.makeTempDirSync({ prefix: "vigia-coletar-" });
+    try {
+      for (const valor of [
+        undefined,
+        "",
+        "curta",
+        btoa("k".repeat(16)),
+        btoa("k".repeat(33)),
+        `${CHAVE_FALSA.slice(0, 20)} ${CHAVE_FALSA.slice(20)}`,
+      ]) {
+        const env = ambiente({ VIGIA_CHAVE_ESTADO: valor });
+        const r = await rodada(m, s, { env });
+        assertEquals(r.coletou, false, String(valor));
+        assertEquals(motivosDoCego(r), [
+          { tipo: "coleta-falhou", motivo: "sem-chave" },
+        ]);
+        assertStringIncludes(r.mensagem.corpoDaIssue, "VIGIA_CHAVE_ESTADO");
+        assertEquals(r.estado, null);
+        assertEquals(r.cofre, null);
+        assertEquals(r.piorou, false);
+      }
+      assertEquals(s.pedidos.length, 0);
+      const codigo = await m.coletar.main(
+        ambiente({ VIGIA_CHAVE_ESTADO: "" }),
+        {
+          saida: join(dir, "x"),
+          historico: join(dir, "nao-existe.json"),
+          issue: join(dir, "nao-existe-issue.json"),
+          hoje: HOJE,
+          slug: SLUG,
+          rede: { base: s.base, ...rede(m) },
+        },
+      );
+      assertEquals(codigo, 1);
+      assertEquals(
+        [...Deno.readDirSync(join(dir, "x"))].map((e) => e.name),
+        ["aviso.json"],
+        "nunca um estado em claro",
+      );
+    } finally {
+      await s.fechar();
+      Deno.removeSync(dir, { recursive: true });
+    }
+  },
+);
+caso(
+  "cifra: o estado vai e volta, em blocos de 64 KiB e com um IV novo a cada gravação",
+  (m) => {
+    const { fecharEstado, abrirEstado } = m.cofre;
+    const chave = chaveDe(m);
+    const estado = { versao: 1, desde: dia(1), dias: {} };
+    const um = fecharEstado(estado, chave);
+    const dois = fecharEstado(estado, chave);
+    const envelope = JSON.parse(um);
+    assertEquals(Object.keys(envelope), ["versao", "cifrado"]);
+    assertEquals(envelope.versao, 2);
+    assertEquals(bytesDe(envelope.cifrado), 28 + 65_536);
+    const ivDe = (t) => atob(JSON.parse(t).cifrado).slice(0, 12);
+    assert(ivDe(um) !== ivDe(dois), "IV repetido");
+    assertEquals(JSON.parse(abrirEstado(um, chave, HOJE).texto), estado);
+    // um estado maior ocupa mais um bloco inteiro, nunca um tamanho solto
+    const grande = fecharEstado({ x: "y".repeat(70_000) }, chave);
+    assertEquals(bytesDe(JSON.parse(grande).cifrado), 28 + 2 * 65_536);
+    assertThrows(() => fecharEstado(estado, null), TypeError);
+  },
+);
+caso(
+  "cifra: chave trocada, bit alterado ou etiqueta cortada não abrem",
+  (m) => {
+    const { fecharEstado, abrirEstado, lerChave, abrirMarcador } = m.cofre;
+    const chave = chaveDe(m);
+    const outra = lerChave({ VIGIA_CHAVE_ESTADO: btoa("z".repeat(32)) });
+    const texto = fecharEstado({ versao: 1 }, chave);
+    assert(typeof abrirEstado(texto, outra, HOJE).erro === "string");
+    const bytes = atob(JSON.parse(texto).cifrado);
+    const com = (b) => JSON.stringify({ versao: 2, cifrado: btoa(b) });
+    const trocado = `${bytes.slice(0, 100)}${String.fromCharCode(bytes.charCodeAt(100) ^ 1)}${bytes.slice(101)}`;
+    for (const ruim of [
+      com(trocado),
+      com(bytes.slice(0, 20)),
+      com(bytes.slice(0, -1)),
+      com(""),
+      JSON.stringify({ versao: 2 }),
+      JSON.stringify({ versao: 3, cifrado: btoa(bytes) }),
+      "{",
+      "null",
+    ]) {
+      const r = abrirEstado(ruim, chave, HOJE);
+      assert(typeof r.erro === "string", ruim.slice(0, 40));
+    }
+    // o texto do marcador e o do estado não servem um no lugar do outro
+    assertEquals(abrirMarcador(JSON.parse(texto).cifrado, chave), {});
+  },
+);
+caso(
+  "histórico que não abre fica vermelho com a causa, grava estado novo e a rodada seguinte volta ao normal",
+  async (m) => {
+    const s = await subirServidor();
+    try {
+      const outra = m.cofre.lerChave({
+        VIGIA_CHAVE_ESTADO: btoa("z".repeat(32)),
+      });
+      const r = await rodada(m, s, {
+        historico: {
+          situacao: "baixado",
+          texto: m.cofre.fecharEstado(
+            { versao: 1, desde: dia(1), dias: {} },
+            outra,
+          ),
+        },
+      });
+      assertEquals(r.coletou, true);
+      assertEquals(r.resultado.veredito, "vermelho");
+      assert(motivosDoCego(r).some((x) => x.tipo === "estado-ilegivel"));
+      assertStringIncludes(r.mensagem.resumo, "não pôde ser aberto");
+      assertStringIncludes(r.mensagem.corpoDaIssue, "não pôde ser aberto");
+      assert(r.chaves["cego-historico"] === 1);
+      const seguinte = await amanha(m, s, r);
+      assertEquals(seguinte.resultado.veredito, "verde");
+    } finally {
+      await s.fechar();
+    }
+  },
+);
+caso(
+  "estado em claro antigo: aceito até 15/12/2026, ilegível depois",
+  async (m) => {
+    const s = await subirServidor();
+    try {
+      const historico = historicoCom({
+        desde: dia(1),
+        dias: diasDe(1, 13),
+        lojas: [R0, R1, R2],
+      });
+      const ate = await rodada(m, s, { historico });
+      assertEquals(ate.resultado.veredito, "verde");
+      assertEquals(ate.estado.desde, dia(1), "os dias do ciclo não se perdem");
+      assertEquals(Object.keys(ate.estado.dias), diasDe(1, 14));
+      const depois = await rodada(m, s, { historico, hoje: dia(16) });
+      assert(motivosDoCego(depois).some((x) => x.tipo === "estado-ilegivel"));
+    } finally {
+      await s.fechar();
+    }
+  },
+);
+
+// ---------- o último aviso, cifrado na própria issue ----------
+
+/** A saída do `gh issue list` com a issue aberta do vigia. */
+const issueCom = (m, valores, { autor = "github-actions", chave } = {}) =>
+  JSON.stringify([
+    {
+      number: 7,
+      body: `aviso\n\n${m.avisar.marcador(
+        ["dinheiro", "ritmo"],
+        valores === null
+          ? null
+          : m.cofre.fecharMarcador(valores, chave ?? chaveDe(m)),
+      )}\n`,
+      author: { login: autor },
+      comments: [],
+    },
+  ]);
+
+caso(
+  "último aviso: só é piora contra o marcador cifrado da issue ABERTA; sem ele, avisa",
+  async (m) => {
+    const s = await subirServidor(CARO);
+    try {
+      const primeira = await rodada(m, s, { issue: "[]" });
+      assertEquals(primeira.piorou, true);
+      assert(primeira.chaves.dinheiro > 10);
+      const piorou = async (issue) => (await rodada(m, s, { issue })).piorou;
+      // o mesmo quadro já avisado: calado
+      assertEquals(await piorou(issueCom(m, primeira.chaves)), false);
+      // o marcador na issue não mudou (o job do aviso falhou): a piora continua vista
+      const antigo = issueCom(m, { ...primeira.chaves, dinheiro: 1 });
+      assertEquals(await piorou(antigo), true);
+      assertEquals(await piorou(antigo), true);
+      // issue fechada à mão, passo que não leu, marcador de gente, de outra chave,
+      // sem texto cifrado ou formato antigo: nada foi avisado, avisa
+      const outra = m.cofre.lerChave({
+        VIGIA_CHAVE_ESTADO: btoa("z".repeat(32)),
+      });
+      for (const issue of [
+        "[]",
+        null,
+        "{ torto",
+        issueCom(m, primeira.chaves, { autor: "intruso" }),
+        issueCom(m, primeira.chaves, { chave: outra }),
+        issueCom(m, null),
+      ]) {
+        assertEquals(await piorou(issue), true, String(issue).slice(0, 60));
+      }
+    } finally {
+      await s.fechar();
+    }
   },
 );
 
@@ -1260,10 +1810,94 @@ async function carregarMutante(arquivo, velho, novo, nome) {
 }
 
 const SO_AGORA =
-  "rodada: o robô é nomeado, 1 pedido por endpoint, projeto e dia, janela de 24 h, concorrência 8";
+  "rodada: o robô é achado, 1 pedido por endpoint, projeto e dia, janela de 24 h, concorrência 2";
 
 /** [nome, arquivo, trecho original, trecho mutado, caso que TEM de reprovar] */
 const MUTANTES: Array<[string, string, string, string, string]> = [
+  [
+    "o 429 não é repetido",
+    "coletar.mjs",
+    "export const TENTATIVAS_NO_429 = 4;",
+    "export const TENTATIVAS_NO_429 = 1;",
+    "429 passageiro: espera o que X-RateLimit-Reset ou Retry-After mandam, repete e a rodada fica verde",
+  ],
+  [
+    "o 429 não pausa o limitador (repete na hora)",
+    "coletar.mjs",
+    "ctx.limitador.pausar?.(espera);",
+    "",
+    "429: depois da recusa nenhum outro trabalhador pede antes do fim da pausa",
+  ],
+  [
+    "a pausa é ignorada por quem espera a vez",
+    "coletar.mjs",
+    "if (t < liberaEm) {",
+    "if (false) {",
+    "429: a pausa vale para todos os que esperam a vez no limitador",
+  ],
+  [
+    "espera sem teto",
+    "coletar.mjs",
+    "if (ms > ESPERA_MAXIMA_MS) return null;",
+    "",
+    "429: o tempo de espera se lê de segundos, de epoch e de data, com piso e teto",
+  ],
+  [
+    "o prazo da rodada é ignorado",
+    "coletar.mjs",
+    "const semTempo = () => agora() >= prazo;",
+    "const semTempo = () => false;",
+    "prazo: passado o tempo interno nada mais é pedido, o que faltou vira falha e o programa sai limpo",
+  ],
+  [
+    "segue sem a chave da cifra",
+    "coletar.mjs",
+    'if (chave === null) return cego("sem-chave");',
+    "",
+    "chave: sem VIGIA_CHAVE_ESTADO, ou fora do formato, é vigia cego, sem rede e sem estado",
+  ],
+  [
+    "histórico que não abre vira primeira rodada calada",
+    "coletar.mjs",
+    "const lido = aberto.erro ? aberto : lerEstadoAnterior(aberto.texto);",
+    "const lido = aberto.erro ? { desde: ontem, dias: {} } : lerEstadoAnterior(aberto.texto);",
+    "histórico que não abre fica vermelho com a causa, grava estado novo e a rodada seguinte volta ao normal",
+  ],
+  [
+    "estado em claro aceito para sempre",
+    "cofre.mjs",
+    "bruto?.versao === 1 && hoje <= ESTADO_EM_CLARO_ATE",
+    "bruto?.versao === 1",
+    "estado em claro antigo: aceito até 15/12/2026, ilegível depois",
+  ],
+  [
+    "o estado cifrado sem blocos (o tamanho conta as lojas)",
+    "cofre.mjs",
+    "export const BLOCO_DO_ESTADO = 65_536;",
+    "export const BLOCO_DO_ESTADO = 1;",
+    "cifra: o estado vai e volta, em blocos de 64 KiB e com um IV novo a cada gravação",
+  ],
+  [
+    "IV fixo",
+    "cofre.mjs",
+    "const iv = randomBytes(BYTES_DO_IV);",
+    "const iv = Buffer.alloc(BYTES_DO_IV);",
+    "cifra: o estado vai e volta, em blocos de 64 KiB e com um IV novo a cada gravação",
+  ],
+  [
+    "o mesmo uso para estado e marcador",
+    "cofre.mjs",
+    'const USO_DO_MARCADOR = "ikcous/vigia-de-gasto/marcador/v1";',
+    'const USO_DO_MARCADOR = "ikcous/vigia-de-gasto/estado/v1";',
+    "cifra: chave trocada, bit alterado ou etiqueta cortada não abrem",
+  ],
+  [
+    "o último aviso da issue é ignorado (comenta todo dia)",
+    "coletar.mjs",
+    "const anteriores = valoresDoUltimoAviso(issue, chave);",
+    "const anteriores = {};",
+    "último aviso: só é piora contra o marcador cifrado da issue ABERTA; sem ele, avisa",
+  ],
   [
     "o token cai no segredo das lojas quando falta o do vigia",
     "coletar.mjs",
@@ -1318,7 +1952,7 @@ const MUTANTES: Array<[string, string, string, string, string]> = [
     "coletar.mjs",
     "Number.isInteger(status) && status >= 200 && status < 300;",
     "Number.isInteger(status) && status >= 200 && status < 600;",
-    "rodada: 429 vira falha com o status, sem repetir o pedido, e as outras lojas seguem",
+    "rodada: 429 persistente repete até o teto e então vira falha com o status; as outras lojas seguem",
   ],
   [
     "resposta ilegível não vira falha",
@@ -1335,9 +1969,9 @@ const MUTANTES: Array<[string, string, string, string, string]> = [
     "rodada: loja que nunca responde vira falha com status null (tempo limite) e não trava a rodada",
   ],
   [
-    "concorrência de 80 em vez de 8",
+    "concorrência de 80 em vez de 2",
     "coletar.mjs",
-    "export const CONCORRENCIA = 8;",
+    "export const CONCORRENCIA = 2;",
     "export const CONCORRENCIA = 80;",
     SO_AGORA,
   ],
@@ -1470,9 +2104,9 @@ const MUTANTES: Array<[string, string, string, string, string]> = [
   [
     "a conferência do segredo nas saídas removida",
     "coletar.mjs",
-    "if (segredo && textos.some((t) => t.includes(segredo))) return false;",
+    "if (textos.some((t) => segredos.some((v) => t.includes(v)))) return false;",
     "",
-    "programa: se o valor do segredo estivesse numa saída, nada é gravado",
+    "programa: se o valor de um segredo estivesse numa saída, nada é gravado",
   ],
   [
     "coleta que não rodou sai 0",

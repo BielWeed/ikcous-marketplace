@@ -7,9 +7,11 @@
  * anota cada chamada.
  *
  * O que é medido:
- *  - a gravidade de cada alarme vermelho (chaves) e o marcador que a issue guarda;
+ *  - a gravidade de cada alarme vermelho (chaves, que SÓ saem daqui cifradas) e o
+ *    marcador público da issue: os TIPOS e o texto cifrado, nunca valor nem ref;
  *  - a regra dos 25%: estrita (1,25 vezes exato NÃO é piora), alarme de outro tipo
- *    é piora, marcador ausente ou torto vale "nada foi avisado" (avisa);
+ *    é piora; quem compara é a coleta (tem a chave) e o aviso recebe `piorou`;
+ *    sem issue aberta SEMPRE abre; marcador ausente ou torto vale "nada avisado";
  *  - só vale marcador escrito pelo GitHub Actions: comentário de outra pessoa com
  *    um marcador enorme não pode calar o vigia (silêncio nunca vale como "tudo
  *    bem");
@@ -120,6 +122,20 @@ caso(
     assertEquals(m.avisar.chavesDoAlarme(amarelo), {});
     // verde: nada
     assertEquals(m.avisar.chavesDoAlarme(avaliar(dezembro())), {});
+    // o histórico que não abriu é um alarme de natureza própria: comenta mesmo
+    // com uma issue de "cego" já aberta
+    assertEquals(
+      m.avisar.chavesDoAlarme(avaliar({ ...dezembro(), estado: null })),
+      { cego: 1, "cego-historico": 1 },
+    );
+    // os TIPOS são o que pode aparecer em público: sem ref e sem repetição
+    assertEquals(m.avisar.tiposDoAlarme(r), [
+      "dinheiro",
+      "ritmo",
+      "adicional",
+      "cego",
+    ]);
+    assertEquals(m.avisar.tiposDoAlarme(amarelo), []);
     // projeção também tem a sua chave
     const proj = {
       alarmes: [
@@ -137,20 +153,31 @@ caso(
 caso("marcador: vai no fim do texto e o mais recente vence", (m) => {
   const { marcador, avisadoNaIssue } = m.avisar;
   assertEquals(
-    marcador({ dinheiro: 3 }),
-    '<!-- vigia-de-gasto {"chaves":{"dinheiro":3}} -->',
+    marcador(["dinheiro"], "QUJD"),
+    '<!-- vigia-de-gasto {"tipos":["dinheiro"],"cofre":"QUJD"} -->',
+  );
+  assertEquals(
+    marcador(["cego"], null),
+    '<!-- vigia-de-gasto {"tipos":["cego"]} -->',
   );
   const i = issue({
-    corpo: `aviso\n\n${marcador({ dinheiro: 3 })}\n`,
+    corpo: `aviso\n\n${marcador(["dinheiro"], "QUJD")}\n`,
     comentarios: [
-      { corpo: `de novo\n${marcador({ dinheiro: 5, cego: 2 })}`, autor: BOT },
+      {
+        corpo: `de novo\n${marcador(["dinheiro", "cego"], "REVG")}`,
+        autor: BOT,
+      },
       { corpo: "uma conversa sem marcador", autor: BOT },
     ],
   });
-  assertEquals(avisadoNaIssue(i), { dinheiro: 5, cego: 2 });
-  // só o corpo
-  assertEquals(avisadoNaIssue(issue({ corpo: marcador({ dinheiro: 3 }) })), {
-    dinheiro: 3,
+  assertEquals(avisadoNaIssue(i), {
+    tipos: ["dinheiro", "cego"],
+    cofre: "REVG",
+  });
+  // só o corpo, e marcador sem texto cifrado (o aviso fixo de vigia cego)
+  assertEquals(avisadoNaIssue(issue({ corpo: marcador(["cego"], null) })), {
+    tipos: ["cego"],
+    cofre: null,
   });
   // sem nenhum marcador
   assertEquals(avisadoNaIssue(issue()), null);
@@ -160,28 +187,27 @@ caso(
   "marcador: só vale o escrito pelo GitHub Actions (comentário de gente não cala o vigia)",
   (m) => {
     const { marcador, avisadoNaIssue } = m.avisar;
+    const falso = marcador(["dinheiro", "ritmo", "adicional", "cego"], "WFla");
     const i = issue({
-      corpo: marcador({ dinheiro: 3 }),
+      corpo: marcador(["dinheiro"], "QUJD"),
       comentarios: [
-        {
-          corpo: marcador({ dinheiro: 1_000_000 }),
-          autor: "alguem-com-acesso",
-        },
-        { corpo: marcador({ dinheiro: 1_000_000 }), autor: undefined },
+        { corpo: falso, autor: "alguem-com-acesso" },
+        { corpo: falso, autor: undefined },
       ],
     });
-    assertEquals(avisadoNaIssue(i), { dinheiro: 3 });
+    assertEquals(avisadoNaIssue(i), { tipos: ["dinheiro"], cofre: "QUJD" });
     for (const autor of [
       "github-actions",
       "github-actions[bot]",
       "app/github-actions",
     ]) {
       assertEquals(
-        avisadoNaIssue(issue({ corpo: marcador({ cego: 2 }), autor })),
-        { cego: 2 },
+        avisadoNaIssue(issue({ corpo: marcador(["cego"], null), autor })),
+        { tipos: ["cego"], cofre: null },
         autor,
       );
     }
+    // inclusive o corpo de issue aberta por gente
     for (const autor of [
       "alguem",
       "github-actions-fake",
@@ -191,29 +217,24 @@ caso(
       42,
     ]) {
       assertEquals(
-        avisadoNaIssue(issue({ corpo: marcador({ cego: 2 }), autor })),
+        avisadoNaIssue(issue({ corpo: marcador(["cego"], null), autor })),
         null,
         String(autor),
       );
     }
-    // corpo de issue aberta por gente também não vale
-    assertEquals(
-      avisadoNaIssue(issue({ corpo: marcador({ cego: 2 }), autor: "alguem" })),
-      null,
-    );
   },
 );
-caso("marcador: torto ou com valor impossível vale como nada avisado", (m) => {
+caso("marcador: torto ou fora do formato vale como nada avisado", (m) => {
   const { avisadoNaIssue } = m.avisar;
   const com = (texto) => avisadoNaIssue(issue({ corpo: texto }));
   for (const ruim of [
     "<!-- vigia-de-gasto {nao json} -->",
-    '<!-- vigia-de-gasto {"chaves":[1]} -->',
-    '<!-- vigia-de-gasto {"chaves":{"dinheiro":-1}} -->',
-    '<!-- vigia-de-gasto {"chaves":{"dinheiro":"3"}} -->',
-    '<!-- vigia-de-gasto {"chaves":{"Dinheiro!":3}} -->',
-    '<!-- vigia-de-gasto {"chaves":{"__proto__x":3,"a b":1}} -->',
-    '<!-- vigia-de-gasto {"semchaves":{}} -->',
+    '<!-- vigia-de-gasto {"tipos":{}} -->',
+    '<!-- vigia-de-gasto {"tipos":["outro"]} -->',
+    '<!-- vigia-de-gasto {"tipos":["cego"],"cofre":3} -->',
+    '<!-- vigia-de-gasto {"tipos":["cego"],"cofre":"nao base64!"} -->',
+    // o formato antigo, com valores em claro
+    '<!-- vigia-de-gasto {"chaves":{"cego":1}} -->',
     "<!-- vigia-de-gasto -->",
     undefined,
     null,
@@ -221,9 +242,7 @@ caso("marcador: torto ou com valor impossível vale como nada avisado", (m) => {
   ]) {
     assertEquals(com(ruim), null, String(ruim));
   }
-  // um marcador torto NO FIM não apaga o bom que veio antes? Não: vale o último LIDO,
-  // e o torto vira null (o bom anterior fica). A regra é: o último marcador legível.
-  const duplo = `<!-- vigia-de-gasto {"chaves":{"cego":1}} -->\n<!-- vigia-de-gasto {lixo} -->`;
+  const duplo = `<!-- vigia-de-gasto {"tipos":["cego"]} -->\n<!-- vigia-de-gasto {lixo} -->`;
   assertEquals(
     com(duplo),
     null,
@@ -269,69 +288,54 @@ caso(
 );
 caso("decisão: nada, abrir ou comentar", (m) => {
   const { decidirAviso, marcador } = m.avisar;
+  const decidir = (tipos, piorou, issueAberta) =>
+    decidirAviso({ tipos, piorou, issueAberta });
   // nada vermelho: nada, com ou sem issue aberta
-  assertEquals(decidirAviso({ chaves: {}, issueAberta: null }), {
-    acao: "nada",
-  });
-  assertEquals(decidirAviso({ chaves: {}, issueAberta: issue() }), {
-    acao: "nada",
-  });
-  // vermelho e nenhuma issue aberta: abrir
-  assertEquals(decidirAviso({ chaves: { cego: 1 }, issueAberta: null }), {
-    acao: "abrir",
-  });
+  assertEquals(decidir([], true, null), { acao: "nada" });
+  assertEquals(decidir([], true, issue()), { acao: "nada" });
+  // vermelho e nenhuma issue aberta: SEMPRE abre (issue fechada à mão incluída)
+  assertEquals(decidir(["cego"], false, null), { acao: "abrir" });
+  assertEquals(decidir(["cego"], true, null), { acao: "abrir" });
   // issue aberta sem marcador (ou de outro autor): comenta (errar para o lado de avisar)
-  assertEquals(
-    decidirAviso({ chaves: { cego: 1 }, issueAberta: issue({ numero: 9 }) }),
-    { acao: "comentar", numero: 9 },
-  );
-  // issue aberta, mesmo quadro: nada
-  const aberta = issue({ numero: 9, corpo: marcador({ dinheiro: 100 }) });
-  assertEquals(
-    decidirAviso({ chaves: { dinheiro: 110 }, issueAberta: aberta }),
-    { acao: "nada" },
-  );
-  // piorou mais de 25%: comenta na MESMA issue
-  assertEquals(
-    decidirAviso({ chaves: { dinheiro: 130 }, issueAberta: aberta }),
-    { acao: "comentar", numero: 9 },
-  );
-  // o último comentário do bot é o novo ponto de partida (130 já foi avisado)
-  const depois = issue({
+  assertEquals(decidir(["cego"], false, issue({ numero: 9 })), {
+    acao: "comentar",
     numero: 9,
-    corpo: marcador({ dinheiro: 100 }),
-    comentarios: [{ corpo: marcador({ dinheiro: 130 }), autor: BOT }],
   });
-  assertEquals(
-    decidirAviso({ chaves: { dinheiro: 150 }, issueAberta: depois }),
-    { acao: "nada" },
-  );
-  assertEquals(
-    decidirAviso({ chaves: { dinheiro: 170 }, issueAberta: depois }),
-    { acao: "comentar", numero: 9 },
-  );
+  const aberta = issue({ numero: 9, corpo: marcador(["dinheiro"], "QUJD") });
+  // mesmo tipo e a coleta não viu piora: nada
+  assertEquals(decidir(["dinheiro"], false, aberta), { acao: "nada" });
+  // a coleta viu piora: comenta na MESMA issue
+  assertEquals(decidir(["dinheiro"], true, aberta), {
+    acao: "comentar",
+    numero: 9,
+  });
+  // alarme de natureza nova: comenta mesmo sem a coleta dizer
+  assertEquals(decidir(["dinheiro", "cego"], false, aberta), {
+    acao: "comentar",
+    numero: 9,
+  });
   // marcador falsificado por gente não faz o vigia calar
   const falsa = issue({
     numero: 9,
-    corpo: marcador({ dinheiro: 100 }),
-    comentarios: [{ corpo: marcador({ dinheiro: 1e9 }), autor: "intruso" }],
+    corpo: marcador(["dinheiro"], "QUJD"),
+    comentarios: [{ corpo: marcador(["cego"], null), autor: "intruso" }],
   });
-  assertEquals(
-    decidirAviso({ chaves: { dinheiro: 200 }, issueAberta: falsa }),
-    { acao: "comentar", numero: 9 },
-  );
+  assertEquals(decidir(["cego"], false, falsa), {
+    acao: "comentar",
+    numero: 9,
+  });
 });
 
 // ---------- o texto da issue e do comentário ----------
 
 caso(
-  "texto: menção ao dono só com login válido, marcador sempre no fim",
+  "texto: menção ao dono só com login válido, marcador sempre no fim e sem valores",
   (m) => {
     const { corpoDaIssueNova, corpoDoComentario, avisadoNaIssue } = m.avisar;
-    const chaves = { dinheiro: 3 };
+    const marca = { tipos: ["dinheiro"], cofre: "QUJD" };
     const nova = corpoDaIssueNova({
       corpo: "O vigia soou.",
-      chaves,
+      ...marca,
       dono: "BielWeed",
     });
     assert(nova.startsWith("@BielWeed O vigia soou."));
@@ -339,7 +343,7 @@ caso(
       nova.trimEnd().split("\n").at(-1),
       "<!-- vigia-de-gasto",
     );
-    assertEquals(avisadoNaIssue(issue({ corpo: nova })), chaves);
+    assertEquals(avisadoNaIssue(issue({ corpo: nova })), marca);
     for (const dono of [
       undefined,
       null,
@@ -352,14 +356,16 @@ caso(
       "-",
       "x;y",
     ]) {
-      const n = corpoDaIssueNova({ corpo: "O vigia soou.", chaves, dono });
+      const n = corpoDaIssueNova({ corpo: "O vigia soou.", ...marca, dono });
       assertNotMatch(n, /@/, String(dono));
       assert(n.startsWith("O vigia soou."));
     }
-    const comentario = corpoDoComentario({ corpo: "Novo quadro.", chaves });
-    assertStringIncludes(comentario, "piorou mais de 25%");
+    const comentario = corpoDoComentario({ corpo: "Novo quadro.", ...marca });
+    assertStringIncludes(comentario, "O vigia soou de novo");
     assertStringIncludes(comentario, "Novo quadro.");
-    assertEquals(avisadoNaIssue(issue({ corpo: comentario })), chaves);
+    // o texto fixo do comentário não carrega número nenhum
+    assertNotMatch(comentario.split("<!--")[0], /\d/);
+    assertEquals(avisadoNaIssue(issue({ corpo: comentario })), marca);
   },
 );
 caso(
@@ -367,13 +373,13 @@ caso(
   (m) => {
     const { corpoDaIssueNova, corpoDoComentario, avisadoNaIssue } = m.avisar;
     const grande = "x".repeat(200_000);
-    const chaves = { cego: 4 };
+    const marca = { tipos: ["cego"], cofre: "Q".repeat(40_000) };
     for (const texto of [
-      corpoDaIssueNova({ corpo: grande, chaves, dono: "BielWeed" }),
-      corpoDoComentario({ corpo: grande, chaves }),
+      corpoDaIssueNova({ corpo: grande, ...marca, dono: "BielWeed" }),
+      corpoDoComentario({ corpo: grande, ...marca }),
     ]) {
       assert(texto.length < 65_536, `${texto.length}`);
-      assertEquals(avisadoNaIssue(issue({ corpo: texto })), chaves);
+      assertEquals(avisadoNaIssue(issue({ corpo: texto })), marca);
       assertStringIncludes(texto, "texto cortado");
     }
   },
@@ -384,15 +390,18 @@ caso(
 caso("aviso.json: leitura estrita", (m) => {
   const { lerAviso } = m.avisar;
   const bom = {
-    versao: 1,
+    versao: 2,
     veredito: "vermelho",
     titulo: "t",
     corpo: "c",
-    chaves: { cego: 1 },
+    tipos: ["cego"],
+    piorou: false,
+    cofre: "QUJD",
   };
   assertEquals(lerAviso(JSON.stringify(bom)).erro, undefined);
   assertEquals(
-    lerAviso(JSON.stringify({ ...bom, corpo: null, chaves: {} })).erro,
+    lerAviso(JSON.stringify({ ...bom, corpo: null, tipos: [], cofre: null }))
+      .erro,
     undefined,
   );
   for (const ruim of [
@@ -400,13 +409,14 @@ caso("aviso.json: leitura estrita", (m) => {
     "{",
     "null",
     "[]",
-    JSON.stringify({ ...bom, versao: 2 }),
+    JSON.stringify({ ...bom, versao: 1 }),
     JSON.stringify({ ...bom, titulo: 3 }),
     JSON.stringify({ ...bom, corpo: 3 }),
-    JSON.stringify({ ...bom, chaves: [] }),
-    JSON.stringify({ ...bom, chaves: { cego: -1 } }),
-    JSON.stringify({ ...bom, chaves: { cego: "1" } }),
-    JSON.stringify({ ...bom, chaves: { "Chave Torta": 1 } }),
+    JSON.stringify({ ...bom, tipos: {} }),
+    JSON.stringify({ ...bom, tipos: ["outro"] }),
+    JSON.stringify({ ...bom, piorou: "sim" }),
+    JSON.stringify({ ...bom, cofre: 3 }),
+    JSON.stringify({ ...bom, cofre: "x -->\n@alguem" }),
   ]) {
     assert(typeof lerAviso(ruim).erro === "string", ruim);
   }
@@ -427,11 +437,13 @@ function ghFalso(listaDeIssues) {
   return { gh, chamadas };
 }
 const aviso = (extra = {}) => ({
-  versao: 1,
+  versao: 2,
   veredito: "vermelho",
   titulo: "Supabase: o vigia de gasto ficou cego",
   corpo: "Corpo do aviso.",
-  chaves: { cego: 2 },
+  tipos: ["cego"],
+  piorou: false,
+  cofre: "QUJD",
   ...extra,
 });
 const daIssue = ({ corpo, comentarios = [], numero = 12 }) => ({
@@ -474,7 +486,7 @@ caso(
     assert(cria.entrada.startsWith("@BielWeed Corpo do aviso."));
     assertStringIncludes(
       cria.entrada,
-      '<!-- vigia-de-gasto {"chaves":{"cego":2}} -->',
+      '<!-- vigia-de-gasto {"tipos":["cego"],"cofre":"QUJD"} -->',
     );
     // o rótulo é criado idempotente (--force) antes de listar
     assert(chamadas[0].args.includes("--force"));
@@ -486,7 +498,9 @@ caso(
 caso(
   "executar: issue aberta e quadro igual não faz nada além de olhar",
   async (m) => {
-    const aberta = daIssue({ corpo: `x\n${m.avisar.marcador({ cego: 2 })}` });
+    const aberta = daIssue({
+      corpo: `x\n${m.avisar.marcador(["cego"], "QUJD")}`,
+    });
     const { gh, chamadas } = ghFalso([aberta]);
     const r = await m.avisar.avisar({
       aviso: aviso(),
@@ -502,15 +516,15 @@ caso(
   },
 );
 caso(
-  "executar: piorou mais de 25% comenta na issue aberta, sem abrir outra",
+  "executar: com piora comenta na issue aberta, sem abrir outra",
   async (m) => {
     const aberta = daIssue({
-      corpo: `x\n${m.avisar.marcador({ cego: 2 })}`,
+      corpo: `x\n${m.avisar.marcador(["cego"], "QUJD")}`,
       numero: 31,
     });
     const { gh, chamadas } = ghFalso([aberta]);
     const r = await m.avisar.avisar({
-      aviso: aviso({ chaves: { cego: 3 } }),
+      aviso: aviso({ piorou: true, cofre: "REVG" }),
       gh,
       repo: REPO,
       dono: "BielWeed",
@@ -526,8 +540,8 @@ caso(
       "--body-file",
       "-",
     ]);
-    assertStringIncludes(comenta.entrada, "piorou mais de 25%");
-    assertStringIncludes(comenta.entrada, '{"chaves":{"cego":3}}');
+    assertStringIncludes(comenta.entrada, "O vigia soou de novo");
+    assertStringIncludes(comenta.entrada, '"cofre":"REVG"');
     assert(
       !chamadas.some((c) => c.args[1] === "create" && c.args[0] === "issue"),
     );
@@ -535,9 +549,9 @@ caso(
 );
 caso("executar: verde ou sem corpo não chama o gh nenhuma vez", async (m) => {
   for (const a of [
-    aviso({ chaves: {} }),
+    aviso({ tipos: [] }),
     aviso({ corpo: null }),
-    aviso({ corpo: null, chaves: {} }),
+    aviso({ corpo: null, tipos: [] }),
   ]) {
     const { gh, chamadas } = ghFalso([]);
     const r = await m.avisar.avisar({
@@ -574,11 +588,13 @@ caso(
       Deno.writeTextFileSync(
         bom,
         JSON.stringify({
-          versao: 1,
+          versao: 2,
           veredito: "verde",
           titulo: "t",
           corpo: null,
-          chaves: {},
+          tipos: [],
+          piorou: false,
+          cofre: null,
         }),
       );
       const env = { GITHUB_REPOSITORY: REPO };
@@ -620,7 +636,8 @@ caso(
         "o título é o do vigia cego (mesma issue de sempre)",
       );
       assertStringIncludes(cria.entrada, "vigia de gasto ficou cego");
-      assertStringIncludes(cria.entrada, '{"chaves":{"cego":1}}');
+      assertStringIncludes(cria.entrada, 'organização "IKCOUS Lojas"');
+      assertStringIncludes(cria.entrada, '{"tipos":["cego"]}');
       // o texto fixo é um aviso válido: o mesmo formato que a coleta grava
       assertEquals(
         typeof m.avisar.lerAviso(JSON.stringify(m.avisar.AVISO_DE_CEGUEIRA))
@@ -628,9 +645,9 @@ caso(
         "object",
       );
 
-      // com issue do cego já aberta, o texto fixo (cego: 1) não repete o aviso
+      // com issue do cego já aberta, o texto fixo não repete o aviso
       const aberta = daIssue({
-        corpo: `x\n\n${m.avisar.marcador({ cego: 2 })}\n`,
+        corpo: `x\n\n${m.avisar.marcador(["cego"], "QUJD")}\n`,
       });
       const outra = ghFalso([aberta]);
       assertEquals(
@@ -723,6 +740,18 @@ const MUTANTES: Array<[string, string, string, string]> = [
     "piora: mais de 25% acima do último aviso, estrito (1,25x exato não é piora)",
   ],
   [
+    "a piora vista pela coleta é ignorada",
+    "if (houvePiora || tipos.some((t) => !ditos.includes(t))) {",
+    "if (tipos.some((t) => !ditos.includes(t))) {",
+    "decisão: nada, abrir ou comentar",
+  ],
+  [
+    "alarme de natureza nova deixa de comentar",
+    "if (houvePiora || tipos.some((t) => !ditos.includes(t))) {",
+    "if (houvePiora) {",
+    "decisão: nada, abrir ou comentar",
+  ],
+  [
     "qualquer autor vale para o marcador",
     "!RE_AUTOR_DO_ACTIONS.test(t.autor)",
     "false",
@@ -735,20 +764,20 @@ const MUTANTES: Array<[string, string, string, string]> = [
     "marcador: vai no fim do texto e o mais recente vence",
   ],
   [
-    "marcador com valor negativo aceito",
-    "!numeroFinito(v) || v < 0) return null;",
-    "!numeroFinito(v)) return null;",
-    "marcador: torto ou com valor impossível vale como nada avisado",
+    "marcador com tipo desconhecido aceito",
+    "bruto.tipos.every((t) => TIPOS.includes(t))",
+    "true",
+    "marcador: torto ou fora do formato vale como nada avisado",
   ],
   [
-    "marcador com chave fora do padrão aceita",
-    "if (!RE_CHAVE.test(k) || !numeroFinito(v) || v < 0) return null;",
-    "if (!numeroFinito(v) || v < 0) return null;",
-    "marcador: torto ou com valor impossível vale como nada avisado",
+    "marcador com texto cifrado fora do formato aceito",
+    "if (cofre !== null && !ehCofre(cofre)) return null;",
+    "",
+    "marcador: torto ou fora do formato vale como nada avisado",
   ],
   [
     "sem alarme vermelho ainda abre issue",
-    'if (Object.keys(chaves).length === 0) return { acao: "nada" };',
+    'if (tipos.length === 0) return { acao: "nada" };',
     "",
     "decisão: nada, abrir ou comentar",
   ],
@@ -760,8 +789,8 @@ const MUTANTES: Array<[string, string, string, string]> = [
   ],
   [
     "sem marcador vale como já avisado",
-    "const anteriores = avisadoNaIssue(issueAberta) ?? {};",
-    "const anteriores = avisadoNaIssue(issueAberta) ?? { cego: 1e12, dinheiro: 1e12 };",
+    "const ditos = avisadoNaIssue(issueAberta)?.tipos ?? [];",
+    "const ditos = avisadoNaIssue(issueAberta)?.tipos ?? TIPOS;",
     "decisão: nada, abrir ou comentar",
   ],
   [
@@ -774,19 +803,19 @@ const MUTANTES: Array<[string, string, string, string]> = [
     "login do dono sem validação",
     'RE_LOGIN.test(dono ?? "") ? `@${dono} ` : ""',
     'dono ? `@${dono} ` : ""',
-    "texto: menção ao dono só com login válido, marcador sempre no fim",
+    "texto: menção ao dono só com login válido, marcador sempre no fim e sem valores",
   ],
   [
     "texto sem corte",
-    "texto.length <= LIMITE_DO_CORPO",
+    "texto.length <= limite",
     "true",
     "texto: o que passa do limite da issue é cortado e o marcador continua no fim",
   ],
   [
     "o marcador some da issue nova",
-    "return `${limitar(`${mencao}${corpo}`)}\\n\\n${marcador(chaves)}\\n`;",
-    "return `${limitar(`${mencao}${corpo}`)}\\n`;",
-    "texto: menção ao dono só com login válido, marcador sempre no fim",
+    "return comMarcador(`${mencao}${corpo}`, tipos, cofre);",
+    "return `${mencao}${corpo}\\n`;",
+    "texto: menção ao dono só com login válido, marcador sempre no fim e sem valores",
   ],
   [
     "o rótulo é criado sem --force (quebra se já existe)",
@@ -804,18 +833,18 @@ const MUTANTES: Array<[string, string, string, string]> = [
     "o comentário vai para outra issue",
     "String(decisao.numero),",
     "String(decisao.numero + 1),",
-    "executar: piorou mais de 25% comenta na issue aberta, sem abrir outra",
+    "executar: com piora comenta na issue aberta, sem abrir outra",
   ],
   [
     "aviso verde ainda chama o gh",
-    "if (Object.keys(aviso.chaves).length === 0 || aviso.corpo === null) {",
+    "if (aviso.tipos.length === 0 || aviso.corpo === null) {",
     "if (false) {",
     "executar: verde ou sem corpo não chama o gh nenhuma vez",
   ],
   [
-    "aviso com chave fora do formato aceito",
-    'if (!RE_CHAVE.test(k) || !numeroFinito(v) || v < 0) {\n      return { erro: "o arquivo de aviso tem uma chave',
-    'if (false) {\n      return { erro: "o arquivo de aviso tem uma chave',
+    "aviso com texto cifrado fora do formato aceito",
+    "(bruto.cofre !== null && !ehCofre(bruto.cofre))",
+    "false",
     "aviso.json: leitura estrita",
   ],
   [
