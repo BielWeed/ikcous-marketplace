@@ -1,7 +1,9 @@
 # Pedido de loja nova que chega da gestão
 
-O app de gestão entrega ao dono um arquivo `01-pedido.md` (ou `pedido-<endereço>.md`), com a logo e
-as fotos ou o PDF da loja quando ele anexou. A primeira linha do arquivo manda ler esta página.
+O app de gestão entrega ao dono um arquivo só, `pedido-loja-<nome>.zip`, ou apenas o texto do pedido
+(`.md`). Dentro do `.zip` vêm `00-pedido.md` (os dados), `01-logo.<ext>` (se ela mandou logo) e
+`NN-catalogo-MM.<ext>` (as fotos ou PDFs dela). A primeira linha do texto manda ler esta página.
+Extraia o `.zip` numa pasta nova, fora do repositório.
 
 O repositório é público: o arquivo do pedido, a logo, o catálogo e qualquer dado da lojista ficam
 **fora** dele e nunca entram em commit, PR ou issue.
@@ -62,7 +64,8 @@ node scripts/frota/kit-da-marca.mjs --dir "$kit" --loja $loja --nome "<Nome da l
   do nome e confere a vitrine por ele.
 - Cores: as do pedido, quando vierem; senão, tire da logo. A primária não pode ser `#000000`.
 - Cidade e UF do pedido entram com `--cidade` e `--uf`.
-- A logo precisa ser PNG, JPG ou SVG. Sem logo, tire `--logo` (sai o símbolo neutro nas cores dela).
+- A logo precisa ser PNG, JPG ou SVG (se vier `.webp`, converta antes). Sem logo, tire `--logo` (sai
+  o símbolo neutro nas cores dela).
 
 Olhe a logo e a imagem do WhatsApp ([como abrir](ligar-loja-nova.md#a-marca-passo-8), item 2).
 Depois ensaie e grave:
@@ -80,6 +83,18 @@ para outro pedido (use outra, ou limpe esta pela
 própria loja mudou: volte antes a marca neutra. Um `NÃO` diz o motivo; não contorne.
 
 Faça a marca **sempre**, mesmo sem logo: é ela que marca de quem é a base.
+
+**O banner de boas-vindas**, com a logo dela, para a loja não nascer vazia em cima. Só quando há
+logo. Ensaie, olhe `banner-celular.jpg` e `banner-computador.jpg` na pasta da prévia e só então grave
+(`--sem-nome` quando a própria logo já traz o nome):
+
+```powershell
+$previa = Join-Path $env:LOCALAPPDATA "ikcous\kits\$loja-banner"
+node scripts/frota/banner-da-loja.mjs --loja $loja --ref $ref --logo "<arquivo da logo>" --nome "<Nome da loja>" --primaria "#RRGGBB" --destaque "#RRGGBB" --previa "$previa"
+node scripts/frota/banner-da-loja.mjs --loja $loja --ref $ref --logo "<arquivo da logo>" --nome "<Nome da loja>" --primaria "#RRGGBB" --destaque "#RRGGBB" --aplicar
+```
+
+A ferramenta não troca uma arte já gravada. Se terminar em `INCERTO`, rode de novo o mesmo comando.
 
 ### 2b. Os produtos
 
@@ -163,7 +178,7 @@ Diga o que entrou (quantos produtos), o que ficou de fora e por quê, e o que ai
 
 ## O que fica com a lojista, no painel
 
-Mercado Pago, Gmail da loja, razão social e CNPJ ou CPF, frete, cupons, banners, política de troca e
-a senha dela. Nenhuma senha ou chave passa pela sessão.
+Mercado Pago, Gmail da loja, razão social e CNPJ ou CPF, frete, cupons, os outros banners, política
+de troca e a senha dela. Nenhuma senha ou chave passa pela sessão.
 
 O `@` do Instagram no arquivo serve de referência. Preço e foto vêm do que a lojista mandou.
