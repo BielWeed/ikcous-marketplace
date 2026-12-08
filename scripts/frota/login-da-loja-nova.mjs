@@ -21,8 +21,10 @@
  *    ligar antes do Gmail da loja faria todo e-mail de login falhar (a function
  *    responde 500 sem remetente), inclusive a confirmação da conta da lojista
  *    (plano, L2). Quem liga, depois que a lojista cadastra o Gmail no painel,
- *    é o `ativarGanchoNovo` deste arquivo (pelo OAuth da lojista; as lojas
- *    com token fixo seguem no ativar-email-do-login.yml, acao=ativar).
+ *    é o `ativarGanchoNovo` deste arquivo, chamado pelo passo `ligar-email` do
+ *    nova-loja.mjs (autorização OAuth da org; as lojas com token fixo seguem
+ *    no ativar-email-do-login.yml, acao=ativar). As conferências de antes são
+ *    as MESMAS do workflow: moram em login-da-loja-regras.cjs.
  *  Nunca liga o Google (passo da lojista), nunca mexe em SMTP nem em mailer.
  *
  * O SEGREDO DO GANCHO: `v1,whsec_<base64 de 32 bytes aleatórios>` (doc
@@ -225,10 +227,8 @@ async function lerSegredos(cliente, ref) {
  */
 function estadoDoGancho(config, nomes, ref) {
   const secret = nomes.includes(NOME_SEGREDO);
-  const noAuth =
-    config.hook_send_email_uri === regras.uriDoHook(ref) &&
-    formatoHash(config.hook_send_email_secrets);
-  if (secret && noAuth) return { estado: "pronto" };
+  if (regras.ganchoPreparado(config, regras.uriDoHook(ref), secret))
+    return { estado: "pronto" };
   const motivos = [];
   if (secret) motivos.push(`o secret ${NOME_SEGREDO} já existe na função`);
   if (config.hook_send_email_enabled === true)
@@ -334,7 +334,7 @@ function conferir({ config, nomes, ref, dominio, segredo }) {
     config.hook_send_email_enabled === true ? OK : ATENCAO,
     config.hook_send_email_enabled === true
       ? "sim"
-      : "desligado até a lojista cadastrar o Gmail; depois, ativar-email-do-login.yml (acao=ativar)",
+      : "desligado até a lojista cadastrar o Gmail; depois, node scripts/frota/nova-loja.mjs ligar-email --loja <slug> --aplicar",
   );
   return itens;
 }
@@ -530,9 +530,6 @@ export async function configurarLoginNovo({ cliente, ref, dominio, aplicar }) {
 // ---------------------------------------------------------------------------
 
 const FUNCAO_DO_GANCHO = "auth-send-email";
-/** Os status de function que a API documenta (os mesmos do
- * ativar-email-do-login.cjs); qualquer outro é leitura inesperada. */
-const STATUS_DE_FUNCAO = Object.freeze(["ACTIVE", "REMOVED", "THROTTLED"]);
 /** As ÚNICAS chaves que o ativarGanchoNovo manda, UMA por PATCH, nesta
  * ordem: o gancho primeiro, porque o limite só sobe com remetente próprio
  * (regras.remetenteProprio) e o Supabase pode recusá-lo antes disso. */
@@ -604,7 +601,7 @@ async function lerFuncaoDoGancho(cliente, ref) {
   const slugs = lista.map((f) => f.slug);
   if (new Set(slugs).size !== slugs.length)
     parar("lista de functions com nomes repetidos");
-  if (!lista.every((f) => STATUS_DE_FUNCAO.includes(f.status)))
+  if (!lista.every((f) => regras.STATUS_DE_FUNCAO.includes(f.status)))
     parar("estado de function inesperado (não impresso)");
   return lista.find((f) => f.slug === FUNCAO_DO_GANCHO) ?? null;
 }
@@ -648,8 +645,8 @@ export async function lerEmailDaLojaNova({ cliente, ref }) {
   return { ligado: config.hook_send_email_enabled === true, gmail };
 }
 
-/** As três pré-condições, só lidas. Nenhum detalhe leva valor remoto além
- * do status (já conferido contra STATUS_DE_FUNCAO). */
+/** As pré-condições, só lidas. Nenhum detalhe leva valor remoto além do
+ * status (já conferido contra regras.STATUS_DE_FUNCAO). */
 function preCondicoes({ config, nomes, funcao, gmail, ref }) {
   const itens = [];
   const item = (nome, estado, detalhe) => itens.push({ nome, estado, detalhe });
@@ -658,17 +655,18 @@ function preCondicoes({ config, nomes, funcao, gmail, ref }) {
     gmail ? OK : FALTA,
     gmail ? "sim" : "a lojista ainda não cadastrou o Gmail no painel",
   );
-  const ativa = funcao?.status === "ACTIVE";
+  const ativa = regras.funcaoDoGanchoAtiva(funcao);
   item(
     `function ${FUNCAO_DO_GANCHO} publicada e ativa`,
     ativa ? OK : FALTA,
     funcao === null ? "ausente" : ativa ? "ACTIVE" : `${funcao.status}`,
   );
   const jwt = funcao?.verify_jwt;
+  const semLogin = regras.funcaoSemVerificacaoDeLogin(funcao);
   item(
     `verify_jwt da ${FUNCAO_DO_GANCHO}`,
-    jwt === false ? OK : FALTA,
-    jwt === false
+    semLogin ? OK : FALTA,
+    semLogin
       ? "desligado"
       : jwt === true
         ? "LIGADO: precisa ser false (o Auth chama com assinatura de webhook, não com login)"

@@ -30,6 +30,7 @@
  *    qualquer rede; nenhum segredo (senha de app, gancho, token) na saída.
  */
 import { createHash, createHmac } from "node:crypto";
+import { createRequire } from "node:module";
 import {
   assert,
   assertEquals,
@@ -1596,4 +1597,137 @@ Deno.test("main (cofre em memória, sem obterToken): loja nova usa org-ikcous-lo
   assertEquals(codigo2, 3, saida2.linhas.join("\n"));
   assertEquals(cofre2.chavesLidas, ["loja-propria"]);
   assertEquals(api2.chamadas.length, 0);
+});
+
+// ---------------------------------------------------------------------------
+// as MESMAS regras do workflow (ativar-email-do-login.cjs, acao=ativar)
+// ---------------------------------------------------------------------------
+
+const require_ = createRequire(import.meta.url);
+const regrasDoLogin = require_(
+  "../scripts/publicacao/login-da-loja-regras.cjs",
+);
+const workflow = require_("../scripts/publicacao/ativar-email-do-login.cjs");
+
+const REF_DO_WORKFLOW = "gnjsrucsmjkajijrakzr";
+
+/** Roda o acao=ativar do workflow com fetch falso. `outroEndereco` e
+ * `semHash` são os mesmos defeitos aplicados ao dublê do caminho local. */
+async function peloWorkflow(defeito = {}) {
+  const config = {
+    hook_send_email_enabled: false,
+    hook_send_email_uri: `https://${REF_DO_WORKFLOW}.supabase.co/functions/v1/auth-send-email`,
+    hook_send_email_secrets: hmac(SEGREDO_ANTIGO),
+    ...defeito.config,
+  };
+  const patches = [];
+  const consultas = [];
+  const linhas = [];
+  const fetchImpl = async (url, init) => {
+    const caminho = new URL(url).pathname;
+    if (caminho.endsWith("/config/auth")) {
+      if (init.method === "PATCH") {
+        patches.push(JSON.parse(init.body));
+        Object.assign(config, JSON.parse(init.body));
+      }
+      return json(200, config);
+    }
+    if (caminho.endsWith("/secrets"))
+      return json(200, defeito.secrets ?? [secretDaFuncao()]);
+    if (caminho.endsWith("/functions"))
+      return json(200, defeito.funcoes ?? [funcaoDoGancho()]);
+    consultas.push(JSON.parse(init.body).query);
+    return json(201, [{ gmail_cadastrado: defeito.gmail ?? true }]);
+  };
+  const codigo = await workflow.executar({
+    projeto: "savy",
+    acao: "ativar",
+    env: {
+      EXPECTED_SHA: "a".repeat(40),
+      GITHUB_SHA: "a".repeat(40),
+      SUPABASE_ACCESS_TOKEN_SAVY: TOKEN,
+    },
+    fetchImpl,
+    saida: {
+      log: (l) => linhas.push(l),
+      erro: (l) => linhas.push(l),
+      resumo: () => {},
+      mascarar: () => {},
+    },
+  });
+  return { ligou: codigo === 0, patches, consultas, linhas };
+}
+
+async function pelaLojaNova(defeito = {}) {
+  const api = apiDaAtivacao({
+    config: configPreparada(defeito.config),
+    ...(defeito.secrets ? { secrets: defeito.secrets } : {}),
+    ...(defeito.funcoes ? { funcoes: defeito.funcoes } : {}),
+    ...(defeito.gmail === undefined ? {} : { gmail: defeito.gmail }),
+  });
+  const r = await ativar(api);
+  return { ligou: r.veredito === "SIM", patches: api.corposDoPatch };
+}
+
+for (const [nome, defeito, liga] of [
+  ["tudo certo", {}, true],
+  ["sem a function", { funcoes: [] }, false],
+  [
+    "function REMOVED",
+    { funcoes: [funcaoDoGancho({ status: "REMOVED" })] },
+    false,
+  ],
+  [
+    "status de function desconhecido",
+    { funcoes: [funcaoDoGancho({ status: "UNKNOWN" })] },
+    false,
+  ],
+  [
+    "verify_jwt ligado",
+    { funcoes: [funcaoDoGancho({ verify_jwt: true })] },
+    false,
+  ],
+  ["sem o secret", { secrets: [] }, false],
+  [
+    "endereço de outro lugar",
+    { config: { hook_send_email_uri: "https://outro.invalid/hook" } },
+    false,
+  ],
+  ["sem hash no Auth", { config: { hook_send_email_secrets: "" } }, false],
+  ["sem Gmail", { gmail: false }, false],
+]) {
+  Deno.test(`paridade com o workflow: ${nome}: os dois caminhos decidem igual`, async () => {
+    for (const [quem, rodar] of [
+      ["workflow", peloWorkflow],
+      ["loja nova", pelaLojaNova],
+    ]) {
+      const r = await rodar(defeito);
+      assertEquals(r.ligou, liga, quem);
+      assertEquals(r.patches.length > 0, liga, `${quem}: escritas`);
+    }
+  });
+}
+
+Deno.test("regra única: os dois caminhos leem as conferências de login-da-loja-regras.cjs (mudar lá muda nos dois)", async () => {
+  for (const nome of [
+    "funcaoDoGanchoAtiva",
+    "funcaoSemVerificacaoDeLogin",
+    "ganchoPreparado",
+  ]) {
+    const original = Reflect.get(regrasDoLogin, nome);
+    assertEquals(typeof original, "function", nome);
+    Reflect.set(regrasDoLogin, nome, () => false);
+    try {
+      assertEquals((await peloWorkflow()).ligou, false, `workflow: ${nome}`);
+      assertEquals((await pelaLojaNova()).ligou, false, `loja nova: ${nome}`);
+    } finally {
+      Reflect.set(regrasDoLogin, nome, original);
+    }
+  }
+  const filtro = regrasDoLogin.GMAIL_CADASTRADO_SQL;
+  assertEquals(typeof filtro, "string");
+  assertStringIncludes(regrasDoLogin.CONSULTA_GMAIL, filtro);
+  const w = await peloWorkflow();
+  assertEquals(w.consultas.length, 1);
+  assertStringIncludes(w.consultas[0], filtro);
 });

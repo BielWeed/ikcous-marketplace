@@ -94,7 +94,9 @@ const rotuloValido = (rotulo: string) =>
   !rotulo.startsWith("-") &&
   !rotulo.endsWith("-");
 
-const slugValido = (slug: string) => slug.length <= 63 && rotuloValido(slug);
+// Exportada para scripts/kitDaMarca.ts: o gerador do kit usa a mesma regra de quem o le.
+export const slugValido = (slug: string) =>
+  slug.length <= 63 && rotuloValido(slug);
 
 function dominioValido(dominio: string): boolean {
   const rotulos = dominio.split(".");
