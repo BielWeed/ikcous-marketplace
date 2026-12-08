@@ -25,6 +25,7 @@ const cabecalho = readFileSync(
 );
 const alturaDoCabecalho = Number(cabecalho.match(/lg:min-h-\[(\d+)px\]/)?.[1]);
 const recuoEsperado = { top: alturaDoCabecalho + 16 };
+const recuoSemComputador = { top: "calc(var(--safe-area-top, 0px) + 64px)" };
 let host: HTMLDivElement;
 let root: Root;
 let largura = 320;
@@ -64,13 +65,15 @@ function propsAtuais(): ToasterProps {
 
 describe("P30 — offset público do Sonner só no computador", () => {
   it.each([320, 600, 601, 768, 1023, 1024, 1440])(
-    "%i px: preserva o celular/tablet e afasta o aviso do cabeçalho no PC",
+    "%i px: afasta o aviso do cabeçalho no celular, no tablet e no PC",
     (pixels) => {
       largura = pixels;
       act(() => root.render(createElement(Toaster)));
       const props = propsAtuais();
       expect(Number.isFinite(alturaDoCabecalho)).toBe(true);
-      expect(props.offset).toEqual(pixels >= 1024 ? recuoEsperado : undefined);
+      expect(props.offset).toEqual(
+        pixels >= 1024 ? recuoEsperado : recuoSemComputador,
+      );
       expect(props.mobileOffset).toEqual({
         top: "calc(var(--safe-area-top, 0px) + 64px)",
       });
@@ -84,7 +87,7 @@ describe("P30 — offset público do Sonner só no computador", () => {
 
   it("acompanha a troca de largura nos dois sentidos sem remontar o Toaster", () => {
     act(() => root.render(createElement(Toaster)));
-    expect(propsAtuais().offset).toBeUndefined();
+    expect(propsAtuais().offset).toEqual(recuoSemComputador);
     act(() => {
       largura = 1440;
       for (const notificar of ouvintes) notificar();
@@ -94,7 +97,7 @@ describe("P30 — offset público do Sonner só no computador", () => {
       largura = 768;
       for (const notificar of ouvintes) notificar();
     });
-    expect(propsAtuais().offset).toBeUndefined();
+    expect(propsAtuais().offset).toEqual(recuoSemComputador);
   });
 
   it("mantém a precedência das props explícitas de quem chama", () => {

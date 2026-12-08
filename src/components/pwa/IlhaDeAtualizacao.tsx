@@ -68,7 +68,7 @@ export function IlhaDeAtualizacao({
           className={cn(
             // Entrada por CSS (tailwindcss-animate), sem framer-motion no
             // primeiro paint; `motion-safe:` já respeita "menos movimento".
-            "inline-flex min-h-9 min-w-0 max-w-full motion-safe:duration-300 motion-safe:animate-in motion-safe:fade-in motion-safe:zoom-in-90 items-center gap-2 overflow-hidden rounded-full border border-zinc-700 bg-gradient-to-r from-zinc-950 via-zinc-900 to-zinc-950 py-1.5 pl-2 pr-3.5 text-white shadow-[0_8px_25px_rgba(0,0,0,0.4)]",
+            "inline-flex min-h-9 min-w-0 max-w-full motion-safe:duration-300 motion-safe:animate-in motion-safe:fade-in motion-safe:zoom-in-90 items-center gap-2 overflow-hidden rounded-xl border border-solid border-border bg-card py-1.5 pl-2 pr-3.5 text-card-foreground shadow-lg",
             variante === "painel" && "min-h-6 gap-1 px-2 py-0.5 shadow-sm",
             fase === "pendente" && "max-w-[min(9rem,40vw)]",
             className,
@@ -79,7 +79,9 @@ export function IlhaDeAtualizacao({
             className={cn(
               "shrink-0",
               variante === "painel" ? "size-3.5" : "size-5",
-              fase === "concluida" ? "text-emerald-300" : "text-zinc-200",
+              fase === "concluida"
+                ? "text-emerald-600"
+                : "text-muted-foreground",
               fase === "instalando" && "motion-safe:animate-spin",
             )}
           />
