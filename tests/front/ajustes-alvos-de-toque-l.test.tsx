@@ -22,6 +22,8 @@ const AJUSTES = "src/views/admin/AdminSettingsView.tsx";
 const PIX = "src/views/admin/StatusPagamentoPix.tsx";
 const FORMAS = "src/components/admin/settings/FormasDePagamentoCard.tsx";
 const MERCADO_PAGO = "src/components/admin/settings/MercadoPagoSection.tsx";
+const GUIA_CREDENCIAIS = "src/components/admin/settings/guia-credenciais.css";
+const SECAO_RECOLHIVEL = "src/components/admin/primitivos/SecaoRecolhivel.tsx";
 
 /** Posição da última abertura de `<tag` antes de `indice` (-1 se não houver). */
 function ultimaAbertura(fonte: string, tag: string, indice: number): number {
@@ -169,9 +171,19 @@ describe("L1 · Formas de pagamento: interruptores dentro de <label> de 44px (es
 describe("L1 · Mercado Pago: botões e campos com 44px (estático)", () => {
   const fonte = lerFonte(MERCADO_PAGO);
 
-  it("(a) o cabeçalho do Expansor tem min-h-11", () => {
-    const [tag] = aberturasComMarcador(fonte, "button", "onClick={onAlternar}");
-    expect(tag).toContain("aria-expanded={aberto}");
+  it("(a) o cabeçalho de Configurar Mercado Pago tem min-h-11", () => {
+    expect(
+      aberturasComMarcador(
+        fonte,
+        "SecaoRecolhivel",
+        'titulo="Configurar Mercado Pago"',
+      ),
+    ).toHaveLength(1);
+    const [tag] = aberturasComMarcador(
+      lerFonte(SECAO_RECOLHIVEL),
+      "button",
+      "aria-expanded={aberta}",
+    );
     expect(tag).toMatch(MIN_H_11);
   });
 
@@ -227,11 +239,13 @@ describe("L1 · Mercado Pago: botões e campos com 44px (estático)", () => {
   });
 
   it.each(["mp-public-key", "mp-access-token", "mp-webhook-secret"])(
-    "(c) o campo %s tem h-11 (não h-9)",
+    "(c) o campo %s tem altura mínima de 44px pela classe do guia",
     (id) => {
       const [tag] = aberturasComMarcador(fonte, "input", `id="${id}"`);
-      expect(tag).toMatch(/\bh-11\b/);
-      expect(tag).not.toMatch(/\bh-9\b/);
+      expect(tag).toContain('className="guia-credenciais-campo"');
+      expect(lerFonte(GUIA_CREDENCIAIS)).toMatch(
+        /\.guia-credenciais-campo\s*\{[^}]*\bmin-height:\s*44px\s*;/,
+      );
     },
   );
 });

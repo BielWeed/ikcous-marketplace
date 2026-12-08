@@ -2196,7 +2196,14 @@ export async function obterFichaValidada(
   // em segundo plano (uma só por host: se já há resolução em voo para este
   // host, ela é que vai renovar a ficha). O estado servido é o último
   // conhecido: o da falha, se a ficha já passou por um recuo (vencido).
-  if (doCache && fichaNaReserva && deps.waitUntil) {
+  // A primeira visita após vencer o prazo de uma ficha em manutenção
+  // espera a nova leitura. Assim a saída da manutenção aparece nessa visita.
+  if (
+    doCache &&
+    fichaNaReserva &&
+    deps.waitUntil &&
+    !doCache.ficha.configuracao?.manutencao
+  ) {
     if (!deps.resolucoesEmVoo?.has(host))
       revalidarEmSegundoPlano(
         host,

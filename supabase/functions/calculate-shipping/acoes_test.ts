@@ -882,3 +882,56 @@ Deno.test("hardening: list_services e cotação da Frenet enviam redirect 'manua
     assertEquals(cot302.resposta.status, 503)
     assert(semSegredo(cot302.texto))
 })
+
+// Uma aba leu produção, enquanto outra já salvou teste (ou vice-versa).
+// O token fictício da aba antiga não pode sair para nenhuma transportadora.
+Deno.test("duas abas: lista de serviços recusa o ambiente alterado antes de usar a chave", async () => {
+    for (const linha of [LINHA_ME, LINHA_SF]) {
+        for (const sandbox of [false, true]) {
+            const banco = bancoFalso({
+                credenciais: [{ ...linha, credentials: { ...linha.credentials, sandbox } }],
+            })
+            for (const token of [undefined, TOKEN_NOVO]) {
+                const { corpo, chamadas, texto } = await rodar({
+                    action: "list_services",
+                    provider: linha.provider,
+                    sandboxEsperado: !sandbox,
+                    ...(token ? { token } : {}),
+                }, { banco })
+                assertEquals(corpo.success, false)
+                assertEquals(corpo.motivo, "ambiente_alterado")
+                assertEquals(chamadas.length, 0)
+                assert(semSegredo(texto) && !texto.includes(TOKEN_NOVO))
+            }
+        }
+    }
+})
+
+Deno.test("duas abas: testar chave salva recusa ambiente alterado, sem cotar", async () => {
+    const banco = bancoFalso({
+        credenciais: [{ ...LINHA_ME, credentials: { ...LINHA_ME.credentials, sandbox: true } }],
+    })
+    const { corpo, chamadas } = await rodar({
+        action: "test_credentials",
+        provider: "melhor_envio",
+        usarCredencialSalva: true,
+        sandboxEsperado: false,
+    }, { banco })
+    assertEquals(corpo.success, false)
+    assertEquals(corpo.motivo, "ambiente_alterado")
+    assertEquals(chamadas.length, 0)
+})
+
+Deno.test("duas abas: lista com ambiente conferido usa o ambiente salvo correto", async () => {
+    const banco = bancoFalso({
+        credenciais: [{ ...LINHA_ME, credentials: { ...LINHA_ME.credentials, sandbox: true } }],
+    })
+    const { corpo, chamadas } = await rodar({
+        action: "list_services",
+        provider: "melhor_envio",
+        sandboxEsperado: true,
+    }, { banco })
+    assertEquals(corpo.success, true)
+    assertEquals(chamadas.length, 1)
+    assertEquals(new URL(chamadas[0].url).hostname, "sandbox.melhorenvio.com.br")
+})
