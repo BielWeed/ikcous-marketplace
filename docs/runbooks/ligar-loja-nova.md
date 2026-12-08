@@ -1233,6 +1233,10 @@ node scripts/frota/nova-loja.mjs criar-dona --loja <slug> --aplicar
   (passo 10; sem ela o porteiro mostra "Esta loja está em manutenção"). O `criar-dona` **não
   confere a marca**: hoje só esta ordem segura isso. Pode criar a conta antes, mas guarde o texto
   para depois.
+- **Loja vinda de uma base em branco, entregue à mão: tire da manutenção antes de mandar a
+  mensagem.** A base nasce com `store_config.manutencao = true` e, nesse estado, só a entrada de
+  administrador abre: a lojista não chega à tela de trocar a senha, porque até o `primeira-admin`
+  ela é cliente comum.
 - **SIM:** a conta já está confirmada. **Antes** de `primeira-admin`, faça a conferência da troca de
   senha (começo do passo 13).
 - **NÃO, "já existe conta":** nada foi alterado. Se é a conta da dona, faça a conferência da troca de senha e siga para
