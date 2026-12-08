@@ -995,7 +995,7 @@ const RE_HOST_DA_LOJA = /^[a-z][a-z0-9-]{0,61}[a-z0-9]\.vercel\.app$/;
  * "este endereço é de OUTRO projeto ou de OUTRA conta". O que a CLI imprime
  * de verdade num endereço alheio sai do ensaio M2; código fora daqui nunca
  * vira "escolha outro nome". */
-const CODIGOS_DE_ENDERECO_ALHEIO = new Set(["domain_already_in_use"]);
+export const CODIGOS_DE_ENDERECO_ALHEIO = new Set(["domain_already_in_use"]);
 /** O código da leitura de um domínio que não está no projeto (GET 404). */
 const CODIGO_FORA_DO_PROJETO = "not_found";
 /** A CLI 53 não imprime o JSON do erro: todo HTTP fora de 2xx sai com código 1,
@@ -1019,7 +1019,7 @@ const CONFERIR_QUEM_ADICIONOU = (slug, alvo) =>
   `Confira no painel da Vercel, no registro Activity do time (time ${alvo.escopo}, projeto ${alvo.id}), quem adicionou ${alvo.host} e quando. Se foi você, nesta loja (o registro de adição é seu): tire ${alvo.host} do projeto em Settings > Domains e repita node scripts/frota/nova-loja.mjs endereco --loja ${slug} --aplicar; a próxima rodada reserva de novo e confirma. Se não foi este operador nesta loja, escolha outro nome.`;
 
 /** O alvo na Vercel: { alvo } ou { r } (NÃO, nada rodou). */
-function alvoNaVercel(d, slug) {
+export function alvoNaVercel(d, slug) {
   let p;
   try {
     p = d.politica()?.projetoVercel;
@@ -1115,7 +1115,7 @@ function enderecoOcupadoNoCadastro(d, slug, e) {
 
 /** O JSON que a CLI imprimiu (sem as linhas <claude-code-hint> que ela
  * intercala); undefined se não for JSON. Nunca ecoa o texto. */
-function jsonDaCli(texto) {
+export function jsonDaCli(texto) {
   const limpo = String(texto ?? "")
     .split("\n")
     .filter((l) => !/^<claude-code-hint\b/.test(l))
@@ -1130,7 +1130,7 @@ function jsonDaCli(texto) {
 }
 
 /** O código de erro da Vercel na saída da CLI (stdout ou stderr), se legível. */
-function codigoDaVercel(s) {
+export function codigoDaVercel(s) {
   const j = jsonDaCli(s?.saida) ?? jsonDaCli(s?.erro);
   const c = j?.error?.code;
   return typeof c === "string" && RE_CODIGO_DA_VERCEL.test(c) ? c : null;
@@ -1150,7 +1150,7 @@ const erroEmTexto = (s) =>
     : [];
 
 /** O status 4xx de uma recusa em texto, ou null. Nunca ecoa o texto. */
-function statusDaRecusaEmTexto(s) {
+export function statusDaRecusaEmTexto(s) {
   const [primeira, ...resto] = erroEmTexto(s);
   const m = RE_RECUSA_EM_TEXTO.exec(primeira ?? "");
   return m && resto.every((l) => RE_LINHA_DE_LINK.test(l))
@@ -1167,7 +1167,7 @@ const argsDaLeitura = (a) => [
   "--scope",
   a.escopo,
 ];
-const argsDaReserva = (a) => [
+export const argsDaReserva = (a) => [
   "api",
   `/v10/projects/${a.id}/domains?teamId=${a.time}`,
   "-X",
@@ -1193,7 +1193,7 @@ const argsDoDesfazer = (a) => [
 ];
 
 /** Lê o domínio no projeto: { noProjeto, verificado } ou { ilegivel }. */
-async function lerEnderecoNoProjeto(d, a) {
+export async function lerEnderecoNoProjeto(d, a) {
   let s;
   try {
     s = await d.vercel(argsDaLeitura(a));
