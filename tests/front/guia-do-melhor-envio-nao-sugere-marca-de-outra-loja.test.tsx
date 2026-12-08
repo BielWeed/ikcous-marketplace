@@ -30,7 +30,14 @@ describe("guia da chave do Melhor Envio", () => {
 
   it("sugere o nome da loja e não cita a marca de outra loja", () => {
     act(() => {
-      raiz.render(<GuiaDaChaveDoProvedor provider="melhor_envio" />);
+      raiz.render(
+        <GuiaDaChaveDoProvedor
+          provider="melhor_envio"
+          credenciais={null}
+          cotacao={null}
+          servicos={null}
+        />,
+      );
     });
     const texto = hospedeiro.textContent ?? "";
     expect(texto).toContain("o nome da sua loja");

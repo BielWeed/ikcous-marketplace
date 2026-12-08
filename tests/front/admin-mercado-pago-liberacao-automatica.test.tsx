@@ -46,6 +46,13 @@
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  abrirConferenciaMp,
+  abrirConfiguracaoMp,
+  avancarPassoMp,
+  botaoVisivelMp,
+  cabecalhoDaConfiguracaoMp,
+} from "./mercado-pago-fluxo";
 
 const PUBLICA_FALSA = "APP_USR-11111111-1111-4111-8111-111111111111";
 
@@ -143,17 +150,7 @@ function temBotao(texto: string): boolean {
   );
 }
 
-async function abrirExpansor(texto: string) {
-  const cabecalho = [
-    ...document.body.querySelectorAll("button[aria-expanded]"),
-  ].find((b) => b.textContent?.includes(texto));
-  if (!cabecalho) throw new Error(`Expansor "${texto}" não está na tela.`);
-  // Abrir, não alternar: com pendência a camada já abre sozinha (H6).
-  if (cabecalho.getAttribute("aria-expanded") === "true") return;
-  await clique(cabecalho as HTMLButtonElement);
-}
-
-async function montarSecaoComChavesAbertas(
+async function montarSecao(
   onPixAlternado?: (ligado: boolean, chaveNaLoja?: boolean) => void,
 ): Promise<Root> {
   const hospedeiro = document.createElement("div");
@@ -163,10 +160,6 @@ async function montarSecaoComChavesAbertas(
     raiz.render(<MercadoPagoSection onPixAlternado={onPixAlternado} />);
   });
   await assentar();
-  // O formulário vive na camada "Suas chaves" (dentro de "Avançado: chaves
-  // do Mercado Pago" desde H6) — e a camada nasce FECHADA (desenho da peça
-  // 20). O bloco do estado (Pausar/Retomar, o que falta) fica fora, à vista.
-  await abrirExpansor("Suas chaves");
   return raiz;
 }
 
@@ -260,7 +253,7 @@ describe("MercadoPagoSection — liberação automática do pagamento pelo app",
 
   it("A1 — recebendo pelo app: estado à vista, botão Pausar e NENHUM interruptor", async () => {
     cenario.salvo = { ...RECEBENDO };
-    raiz = await montarSecaoComChavesAbertas();
+    raiz = await montarSecao();
 
     expect(recebendo()).toBe(true);
     expect(temBotao("Pausar")).toBe(true);
@@ -277,7 +270,7 @@ describe("MercadoPagoSection — liberação automática do pagamento pelo app",
     // então o texto é o mesmo com cartão ligado ou desligado e é verdadeiro
     // nos dois: nunca diz que o cartão "está funcionando".
     cenario.salvo = { ...RECEBENDO };
-    raiz = await montarSecaoComChavesAbertas();
+    raiz = await montarSecao();
 
     const estado = estadoDoRecebimento().textContent ?? "";
     expect(recebendo()).toBe(true);
@@ -302,7 +295,7 @@ describe("MercadoPagoSection — liberação automática do pagamento pelo app",
 
   it("A1c — pausado: o texto também fala de Pix e cartão", async () => {
     cenario.salvo = { ...PAUSADO };
-    raiz = await montarSecaoComChavesAbertas();
+    raiz = await montarSecao();
 
     const estado = estadoDoRecebimento().textContent ?? "";
     expect(estado).toContain("Receber pelo app (Pix e cartão)");
@@ -322,7 +315,7 @@ describe("MercadoPagoSection — liberação automática do pagamento pelo app",
       public_key_na_loja: true,
     };
     const onPixAlternado = vi.fn();
-    raiz = await montarSecaoComChavesAbertas(onPixAlternado);
+    raiz = await montarSecao(onPixAlternado);
     // O eco do `ler` do mount já veio: só o que vem DEPOIS do clique importa.
     onPixAlternado.mockClear();
 
@@ -350,7 +343,7 @@ describe("MercadoPagoSection — liberação automática do pagamento pelo app",
       public_key_na_loja: true,
       aviso: "Chave de TESTE: o PIX não vai receber dinheiro de verdade.",
     };
-    raiz = await montarSecaoComChavesAbertas();
+    raiz = await montarSecao();
     expect(estadoDoRecebimento().textContent).toContain("Pausado por você");
 
     await clique(botaoPorTexto("Retomar"));
@@ -373,7 +366,7 @@ describe("MercadoPagoSection — liberação automática do pagamento pelo app",
       name: "FunctionsHttpError",
       context: new Response(JSON.stringify({ erro: RECADO }), { status: 409 }),
     });
-    raiz = await montarSecaoComChavesAbertas();
+    raiz = await montarSecao();
 
     await clique(botaoPorTexto("Retomar"));
 
@@ -391,7 +384,7 @@ describe("MercadoPagoSection — liberação automática do pagamento pelo app",
       ultimo_teste: null,
       faltando: ["chave_notificacoes", "teste"],
     };
-    raiz = await montarSecaoComChavesAbertas();
+    raiz = await montarSecao();
 
     const estado = estadoDoRecebimento().textContent ?? "";
     expect(estado).toContain("Falta para receber pelo app:");
@@ -417,7 +410,7 @@ describe("MercadoPagoSection — liberação automática do pagamento pelo app",
       ultimo_teste: null,
       faltando: ["teste"],
     };
-    raiz = await montarSecaoComChavesAbertas();
+    raiz = await montarSecao();
 
     expect(recebendo()).toBe(true);
     expect(document.body.textContent).toContain("ainda falta");
@@ -426,22 +419,22 @@ describe("MercadoPagoSection — liberação automática do pagamento pelo app",
     expect(document.body.textContent).not.toContain("colar a chave pública");
     expect(document.body.textContent).not.toContain("colar a chave secreta");
     expect(document.body.textContent).not.toContain("colar a senha dos avisos");
-    // O conserto (testar) tem de estar ao alcance da mão, não em outra camada.
-    const testes = [...document.body.querySelectorAll("button")].filter((b) =>
-      b.textContent?.includes("Testar conexão"),
+    expect(cabecalhoDaConfiguracaoMp().getAttribute("aria-expanded")).toBe(
+      "true",
     );
-    expect(testes.length).toBeGreaterThan(1);
+    await abrirConferenciaMp();
+    expect(botaoVisivelMp("Testar conexão").disabled).toBe(false);
   });
 
   it("A6b — ligado sem nenhuma falta: nada de aviso âmbar", async () => {
     cenario.salvo = { ...RECEBENDO };
-    raiz = await montarSecaoComChavesAbertas();
+    raiz = await montarSecao();
     expect(document.body.textContent).not.toContain("ainda falta");
   });
 
   it("A7 — tudo preenchido, desligado e sem pausa: a tela diz o que fazer", async () => {
     cenario.salvo = { ...BASE };
-    raiz = await montarSecaoComChavesAbertas();
+    raiz = await montarSecao();
     const estado = estadoDoRecebimento().textContent ?? "";
     expect(estado).toContain("Tudo preenchido");
     expect(estado).toContain("Testar conexão");
@@ -464,14 +457,21 @@ describe("MercadoPagoSection — liberação automática do pagamento pelo app",
       testou: true,
     };
     const onPixAlternado = vi.fn();
-    raiz = await montarSecaoComChavesAbertas(onPixAlternado);
+    raiz = await montarSecao(onPixAlternado);
     expect(estadoDoRecebimento().textContent).toContain("Falta para receber");
     onPixAlternado.mockClear();
 
-    digitar("mp-public-key", PUBLICA_FALSA);
-    digitar("mp-access-token", "APP_USR-token-falso-de-teste-9999");
-    digitar("mp-webhook-secret", "segredo-falso-de-webhook-7777");
-    await clique(botaoPorTexto("Salvar chaves"));
+    await abrirConfiguracaoMp();
+    await act(async () => {
+      digitar("mp-public-key", PUBLICA_FALSA);
+      digitar("mp-access-token", "APP_USR-token-falso-de-teste-9999");
+    });
+    await avancarPassoMp();
+    await act(async () => {
+      digitar("mp-webhook-secret", "segredo-falso-de-webhook-7777");
+    });
+    await avancarPassoMp();
+    await clique(botaoVisivelMp("Salvar chaves"));
 
     const salvar = chamadas.find((c) => c.corpo.acao === "salvar");
     expect(salvar).toBeTruthy();
@@ -500,9 +500,10 @@ describe("MercadoPagoSection — liberação automática do pagamento pelo app",
       aviso:
         "Salvei as chaves, mas o pagamento pelo app não ligou: o teste de conexão não passou. Confira o Access Token e salve de novo.",
     };
-    raiz = await montarSecaoComChavesAbertas();
+    raiz = await montarSecao();
 
-    await clique(botaoPorTexto("Salvar chaves"));
+    await abrirConferenciaMp();
+    await clique(botaoVisivelMp("Salvar chaves"));
 
     expect(document.body.textContent).toContain("recusou a chave");
     expect(document.body.textContent).toContain(
@@ -528,11 +529,12 @@ describe("MercadoPagoSection — liberação automática do pagamento pelo app",
     // `aria-checked` sozinho não provaria o eco: o mock de `onPixAlternado`
     // é o que prova que o painel de Ajustes (fora daqui) FICOU SABENDO.
     const onPixAlternado = vi.fn();
-    raiz = await montarSecaoComChavesAbertas(onPixAlternado);
+    raiz = await montarSecao(onPixAlternado);
     expect(recebendo()).toBe(true);
     onPixAlternado.mockClear();
 
-    await clique(botaoPorTexto("Salvar chaves"));
+    await abrirConferenciaMp();
+    await clique(botaoVisivelMp("Salvar chaves"));
 
     expect(recebendo()).toBe(false);
     expect(document.body.textContent).toContain(
@@ -555,10 +557,11 @@ describe("MercadoPagoSection — liberação automática do pagamento pelo app",
       public_key_na_loja: true,
     };
     const onPixAlternado = vi.fn();
-    raiz = await montarSecaoComChavesAbertas(onPixAlternado);
+    raiz = await montarSecao(onPixAlternado);
     onPixAlternado.mockClear();
 
-    await clique(botaoPorTexto("Testar conexão"));
+    await abrirConferenciaMp();
+    await clique(botaoVisivelMp("Testar conexão"));
 
     expect(chamadas.some((c) => c.corpo.acao === "testar")).toBe(true);
     expect(recebendo()).toBe(true);
@@ -578,7 +581,7 @@ describe("MercadoPagoSection — liberação automática do pagamento pelo app",
       aviso: "Desliguei o pagamento pelo app: o teste de conexão não passou.",
     };
     onPixAlternado.mockClear();
-    await clique(botaoPorTexto("Testar conexão"));
+    await clique(botaoVisivelMp("Testar conexão"));
 
     expect(estadoDoRecebimento().textContent).toContain("Falta para receber");
     expect(document.body.textContent).toContain(
@@ -593,8 +596,9 @@ describe("MercadoPagoSection — liberação automática do pagamento pelo app",
       mascara_webhook: null,
       faltando: ["chave_notificacoes"],
     };
-    raiz = await montarSecaoComChavesAbertas();
-    await abrirExpansor("Como pegar suas chaves");
+    raiz = await montarSecao();
+    await abrirConfiguracaoMp();
+    await avancarPassoMp();
 
     const texto = document.body.textContent ?? "";
     expect(texto).toContain(
@@ -625,7 +629,7 @@ describe("MercadoPagoSection — liberação automática do pagamento pelo app",
       mascara_webhook: null,
       faltando: ["chave_notificacoes"],
     };
-    raiz = await montarSecaoComChavesAbertas();
+    raiz = await montarSecao();
     const estado = estadoDoRecebimento().textContent ?? "";
     expect(estado).toContain("Pausado por você");
     expect(estado).toContain("colar a senha dos avisos");
@@ -643,7 +647,7 @@ describe("MercadoPagoSection — liberação automática do pagamento pelo app",
       public_key_na_loja: true,
     };
     const onPixAlternado = vi.fn();
-    raiz = await montarSecaoComChavesAbertas(onPixAlternado);
+    raiz = await montarSecao(onPixAlternado);
     const estado = estadoDoRecebimento().textContent ?? "";
     expect(estado).toContain(
       "O sistema de pagamentos desta loja ainda não foi atualizado. Enquanto isso, o Pix e o cartão seguem como estão; fale com o suporte para atualizar.",
@@ -677,7 +681,7 @@ describe("MercadoPagoSection — liberação automática do pagamento pelo app",
     // A edge antiga responde só { pix_ligado, quando }.
     cenario.respostaRetomar = { pix_ligado: true, quando: "x" };
     const onPixAlternado = vi.fn();
-    raiz = await montarSecaoComChavesAbertas(onPixAlternado);
+    raiz = await montarSecao(onPixAlternado);
     onPixAlternado.mockClear();
 
     await clique(botaoPorTexto("Ligar"));
@@ -704,7 +708,7 @@ describe("MercadoPagoSection — liberação automática do pagamento pelo app",
       pix_ligado: false,
       public_key_na_loja: true,
     };
-    raiz = await montarSecaoComChavesAbertas();
+    raiz = await montarSecao();
     expect(temBotao("Ligar")).toBe(false);
     expect(estadoDoRecebimento().textContent).toContain(
       "ainda não foi atualizado",
@@ -714,9 +718,10 @@ describe("MercadoPagoSection — liberação automática do pagamento pelo app",
   it("A8b — re-salvar sem mudar nada não diz que o teste passou (a edge informou `testou: false`)", async () => {
     cenario.salvo = { ...RECEBENDO };
     cenario.respostaSalvar = { ...RECEBENDO, testou: false };
-    raiz = await montarSecaoComChavesAbertas();
+    raiz = await montarSecao();
 
-    await clique(botaoPorTexto("Salvar chaves"));
+    await abrirConferenciaMp();
+    await clique(botaoVisivelMp("Salvar chaves"));
 
     const [, opcoes] = toastSuccess.mock.calls[0];
     expect(opcoes.description).not.toContain("teste de conexão");
@@ -740,11 +745,12 @@ describe("MercadoPagoSection — liberação automática do pagamento pelo app",
       pausado: false,
       public_key_na_loja: true,
     };
-    raiz = await montarSecaoComChavesAbertas();
+    raiz = await montarSecao();
 
     // Testar em andamento (resposta segurada): Pausar não pode sair.
+    await abrirConferenciaMp();
     await act(async () => {
-      botaoPorTexto("Testar conexão").click();
+      botaoVisivelMp("Testar conexão").click();
     });
     expect(botaoPorTexto("Pausar").disabled).toBe(true);
     await clique(botaoPorTexto("Pausar"));
@@ -769,18 +775,18 @@ describe("MercadoPagoSection — liberação automática do pagamento pelo app",
     await act(async () => {
       botaoPorTexto("Pausar").click();
     });
-    expect(botaoPorTexto("Testar conexão").disabled).toBe(true);
-    expect(botaoPorTexto("Salvar chaves").disabled).toBe(true);
+    expect(botaoVisivelMp("Testar conexão").disabled).toBe(true);
+    expect(botaoVisivelMp("Salvar chaves").disabled).toBe(true);
     await act(async () => {
       soltarPausa();
     });
     await assentar();
-    expect(botaoPorTexto("Testar conexão").disabled).toBe(false);
+    expect(botaoVisivelMp("Testar conexão").disabled).toBe(false);
   });
 
   it("A16 — ligado sem a Public Key na ficha da loja continua sendo contado na tela", async () => {
     cenario.salvo = { ...RECEBENDO, public_key_na_loja: false };
-    raiz = await montarSecaoComChavesAbertas();
+    raiz = await montarSecao();
     expect(document.body.textContent).toContain("ficha da loja");
   });
 });

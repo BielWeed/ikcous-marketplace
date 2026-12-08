@@ -24,6 +24,13 @@
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  abrirConferenciaMp,
+  abrirConfiguracaoMp,
+  avancarPassoMp,
+  botaoVisivelMp,
+  voltarPassoMp,
+} from "./mercado-pago-fluxo";
 
 const { invokeFalso, leitura } = vi.hoisted(() => ({
   invokeFalso: vi.fn(),
@@ -82,27 +89,6 @@ async function assentar() {
   await act(async () => {
     await new Promise((r) => setTimeout(r, 10));
   });
-}
-
-async function abrirExpansor(texto: string) {
-  const cabecalho = [
-    ...document.body.querySelectorAll("button[aria-expanded]"),
-  ].find((b) => b.textContent?.includes(texto));
-  if (!cabecalho) throw new Error(`Expansor "${texto}" não está na tela.`);
-  // "Abrir", não "alternar": com pendência a camada já nasce aberta.
-  if (cabecalho.getAttribute("aria-expanded") === "true") return;
-  await act(async () => {
-    (cabecalho as HTMLButtonElement).click();
-  });
-  await assentar();
-}
-
-function botaoPorTexto(texto: string): HTMLButtonElement {
-  const botao = [...document.body.querySelectorAll("button")].find((b) =>
-    b.textContent?.includes(texto),
-  );
-  if (!botao) throw new Error(`Botão "${texto}" não está na tela.`);
-  return botao;
 }
 
 function digitar(id: string, valor: string) {
@@ -248,7 +234,7 @@ describe("MercadoPagoSection — as chaves com o nome que a loja entende", () =>
       montada.render(<MercadoPagoSection />);
     });
     await assentar();
-    await abrirExpansor("Suas chaves");
+    await abrirConfiguracaoMp();
   }
 
   it("L2 — o que falta sai como chave pública, chave secreta e senha dos avisos", async () => {
@@ -277,6 +263,7 @@ describe("MercadoPagoSection — as chaves com o nome que a loja entende", () =>
 
     expect(rotuloDe("mp-public-key")).toBe("Chave pública (Public Key)");
     expect(rotuloDe("mp-access-token")).toBe("Chave secreta (Access Token)");
+    await avancarPassoMp();
     expect(rotuloDe("mp-webhook-secret")).toBe(
       "Senha dos avisos (Chave de notificações) — obrigatória para receber pelo app",
     );
@@ -307,6 +294,7 @@ describe("MercadoPagoSection — as chaves com o nome que a loja entende", () =>
     const token = document.getElementById(
       "mp-access-token",
     ) as HTMLInputElement;
+    await avancarPassoMp();
     const senha = document.getElementById(
       "mp-webhook-secret",
     ) as HTMLInputElement;
@@ -337,18 +325,22 @@ describe("MercadoPagoSection — as chaves com o nome que a loja entende", () =>
     await montarComChavesAbertas();
     invokeFalso.mockClear();
 
+    await abrirConferenciaMp();
     await act(async () => {
-      botaoPorTexto("Salvar chaves").click();
+      botaoVisivelMp("Salvar chaves").click();
     });
     expect(toastError).toHaveBeenLastCalledWith(
       "Cole a chave pública do Mercado Pago.",
     );
 
+    await voltarPassoMp();
+    await voltarPassoMp();
     await act(async () => {
       digitar("mp-public-key", "APP_USR-11111111-1111-4111-8111-111111111111");
     });
+    await abrirConferenciaMp();
     await act(async () => {
-      botaoPorTexto("Salvar chaves").click();
+      botaoVisivelMp("Salvar chaves").click();
     });
     expect(toastError).toHaveBeenLastCalledWith(
       "Cole também a chave secreta — é ela que processa os pagamentos.",

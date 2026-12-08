@@ -1,26 +1,14 @@
-import { ArrowDown, Copy, ExternalLink } from "lucide-react";
+import { Copy, ExternalLink } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
 import { GuiaCredenciaisEtapas } from "./GuiaCredenciaisEtapas";
+import { SENHA_DOS_AVISOS_LA } from "./mercado-pago-conteudo";
 
 const CAMPOS = [
-  {
-    id: "publica",
-    rotulo: "Chave pública",
-    acao: "Ir para a chave pública",
-  },
-  {
-    id: "token",
-    rotulo: "Chave secreta",
-    acao: "Ir para a chave secreta",
-  },
-  {
-    id: "avisos",
-    rotulo: "Senha dos avisos",
-    acao: "Ir para a senha dos avisos",
-  },
+  { id: "publica", rotulo: "Chave pública" },
+  { id: "token", rotulo: "Chave secreta" },
+  { id: "avisos", rotulo: "Senha dos avisos" },
 ] as const;
 
-export type CampoGuiaMercadoPago = (typeof CAMPOS)[number]["id"];
 type EstadoCampo = "falta" | "rascunho" | "salva";
 
 const TEXTO_DO_ESTADO = {
@@ -28,20 +16,42 @@ const TEXTO_DO_ESTADO = {
   rascunho: "Falta salvar",
   salva: "Salva",
 } as const;
+const PAINEL_MERCADO_PAGO =
+  "https://www.mercadopago.com.br/developers/panel/app";
+
+function AbrirMercadoPago() {
+  return (
+    <a
+      className="guia-credenciais-link"
+      href={PAINEL_MERCADO_PAGO}
+      target="_blank"
+      rel="noopener noreferrer"
+    >
+      Abrir Mercado Pago <ExternalLink aria-hidden="true" size={15} />
+    </a>
+  );
+}
 
 export function GuiaMercadoPagoEtapas({
   endereco,
   ajuda,
-  irParaCampo,
+  chaves,
+  senhaDosAvisos,
+  conferencia,
   progresso,
 }: {
   readonly endereco: string | null | undefined;
   readonly ajuda?: ReactNode;
-  readonly irParaCampo?: (campo: CampoGuiaMercadoPago) => void;
-  readonly progresso?: Readonly<Record<CampoGuiaMercadoPago, EstadoCampo>>;
+  readonly chaves: ReactNode;
+  readonly senhaDosAvisos: ReactNode;
+  readonly conferencia: ReactNode;
+  readonly progresso?: Readonly<
+    Record<(typeof CAMPOS)[number]["id"], EstadoCampo>
+  >;
 }) {
   const [retorno, setRetorno] = useState("");
   const campoEndereco = useRef<HTMLInputElement>(null);
+
   async function copiarEndereco() {
     if (!endereco) return;
     try {
@@ -54,76 +64,31 @@ export function GuiaMercadoPagoEtapas({
     }
   }
 
-  const faltando =
-    progresso && CAMPOS.find((campo) => progresso[campo.id] === "falta");
-  const proximoCampo =
-    faltando?.id ??
-    (progresso &&
-      CAMPOS.find((campo) => progresso[campo.id] === "rascunho")?.id) ??
-    "publica";
-
-  function destinos(campos: readonly (typeof CAMPOS)[number][]) {
-    return (
-      <ul className="guia-credenciais__destinos">
-        {campos.map((campo) => (
-          <li key={campo.id}>
-            <div>
-              <strong>{campo.rotulo}</strong>
-              <span>Campo no app da loja</span>
-            </div>
-            {irParaCampo && (
-              <button
-                type="button"
-                className="guia-credenciais__link"
-                onClick={() => irParaCampo(campo.id)}
-              >
-                <ArrowDown aria-hidden="true" size={14} /> {campo.acao}
-              </button>
-            )}
-          </li>
-        ))}
-      </ul>
-    );
-  }
-
   return (
     <GuiaCredenciaisEtapas
       nome="Mercado Pago"
       id="guia-mercado-pago"
       tom="pagamento"
-      acaoFinal={
-        irParaCampo
-          ? {
-              rotulo: faltando
-                ? "Preencher o que falta"
-                : "Abrir minhas chaves",
-              executar: () => irParaCampo(proximoCampo),
-            }
-          : undefined
-      }
       passos={[
         {
-          rotulo: "Credenciais",
-          titulo: "Pegue as credenciais de produção",
+          rotulo: "Chaves",
+          titulo: "Pegue e cole as chaves de produção",
           conteudo: (
             <>
-              <a
-                className="guia-credenciais__link"
-                href="https://www.mercadopago.com.br/developers/panel/app"
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                Abrir Mercado Pago <ExternalLink aria-hidden="true" size={15} />
-              </a>
-              <p>
-                Abra Suas integrações, escolha a aplicação desta loja e entre em
-                Credenciais de produção. Ative-as se o painel pedir.
-              </p>
-              <p>
-                Copie uma chave por vez no Mercado Pago. Volte aqui e toque no
-                campo correspondente para colar.
-              </p>
-              {destinos(CAMPOS.slice(0, 2))}
+              <AbrirMercadoPago />
+              <ol className="list-decimal space-y-1 pl-5">
+                <li>
+                  Em <strong>Suas integrações</strong>, abra a aplicação desta
+                  loja e entre em <strong>Credenciais de produção</strong>.
+                  Ative as credenciais se o painel pedir.
+                </li>
+                <li>
+                  Copie a <strong>chave pública</strong> e a{" "}
+                  <strong>chave secreta</strong>, uma de cada vez, e cole nos
+                  campos abaixo.
+                </li>
+              </ol>
+              {chaves}
               {ajuda}
             </>
           ),
@@ -133,23 +98,25 @@ export function GuiaMercadoPagoEtapas({
           titulo: "Configure os avisos de pagamento",
           conteudo: (
             <>
+              <AbrirMercadoPago />
               <p>
-                Na mesma aplicação, abra a configuração de notificações, escolha
-                Produção e cole o endereço abaixo.
+                Na mesma aplicação, abra <strong>Notificações</strong> e entre
+                na configuração dos avisos de pagamento. Escolha{" "}
+                <strong>Produção</strong> e cole o endereço abaixo.
               </p>
               {endereco ? (
-                <div className="guia-credenciais__aviso space-y-2">
+                <div className="guia-credenciais-aviso space-y-2">
                   <label className="block font-semibold">
                     Endereço de notificações da loja
                     <input
                       ref={campoEndereco}
-                      className="guia-credenciais__endereco"
+                      className="guia-credenciais-endereco"
                       value={endereco}
                       readOnly
                     />
                   </label>
                   <button
-                    className="guia-credenciais__link"
+                    className="guia-credenciais-link"
                     type="button"
                     onClick={copiarEndereco}
                   >
@@ -158,26 +125,28 @@ export function GuiaMercadoPagoEtapas({
                   <div role="status">{retorno}</div>
                 </div>
               ) : (
-                <p className="guia-credenciais__aviso">
+                <p className="guia-credenciais-aviso">
                   O endereço de notificações ainda não está disponível para esta
                   loja.
                 </p>
               )}
               <p>
-                Marque Pagamentos e Pedidos, se disponível, e salve. Depois,
-                copie a assinatura gerada e volte aqui para colar.
+                Marque <strong>Pagamentos</strong> e <strong>Pedidos</strong>,
+                se disponível, e salve no Mercado Pago. Copie a{" "}
+                <strong>senha dos avisos</strong> (lá aparece como “
+                {SENHA_DOS_AVISOS_LA}”) e cole abaixo.
               </p>
-              {destinos(CAMPOS.slice(2))}
+              {senhaDosAvisos}
             </>
           ),
         },
         {
-          rotulo: "Conferir",
-          titulo: "Salve e confira antes de receber",
+          rotulo: "Conferência",
+          titulo: "Salve e teste a conexão",
           conteudo: (
             <>
-              {progresso ? (
-                <dl className="guia-credenciais__resumo">
+              {progresso && (
+                <dl className="guia-credenciais-resumo">
                   {CAMPOS.map((campo) => (
                     <div key={campo.id}>
                       <dt>{campo.rotulo}</dt>
@@ -187,21 +156,16 @@ export function GuiaMercadoPagoEtapas({
                     </div>
                   ))}
                 </dl>
-              ) : (
-                <p>
-                  Confira a chave pública, a chave secreta e a senha dos avisos
-                  em Suas chaves.
-                </p>
               )}
               <p>
-                Toque em Salvar chaves. O teste de conexão confere o Access
-                Token. Para conferir os avisos, envie uma notificação de teste
-                no Mercado Pago.
+                Ao salvar chaves novas, o app testa a conexão. Use{" "}
+                <strong>Testar conexão</strong> para conferir de novo.
               </p>
-              <p className="guia-credenciais__aviso">
-                Confira também se a conta do Mercado Pago tem uma chave Pix
-                cadastrada.
+              <p>
+                Testar conexão não confere os avisos. Para isso, envie uma
+                notificação de teste no painel do Mercado Pago.
               </p>
+              {conferencia}
             </>
           ),
         },

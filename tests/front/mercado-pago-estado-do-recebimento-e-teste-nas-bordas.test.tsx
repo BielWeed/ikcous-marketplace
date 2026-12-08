@@ -8,7 +8,7 @@
 //       "desligado" inventado;
 //   P2  "ligado" na ficha vence "pausado" (é o que o cliente vê): estado
 //       inconsistente mostra "Pausar", não "Retomar";
-//   P3  falha ao LER as chaves: a camada "Suas chaves" não abre sozinha (não há
+//   P3  falha ao LER as chaves: a configuração não abre sozinha (não há
 //       o que afirmar) e o bloco do recebimento some;
 //   P4  "Testar conexão" fica travado sem internet e sem chave salva;
 //   P6  o aviso "a ficha da loja ainda não carrega esta chave pública" só
@@ -21,6 +21,11 @@
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  abrirConferenciaMp,
+  botaoVisivelMp,
+  cabecalhoDaConfiguracaoMp,
+} from "./mercado-pago-fluxo";
 
 const PUBLICA = "APP_USR-11111111-1111-4111-8111-111111111111";
 
@@ -145,8 +150,9 @@ describe("teste de conexão com a edge ANTIGA", () => {
     expect(onPixAlternado).toHaveBeenCalledTimes(1); // só o eco do `ler`
     expect(onPixAlternado).toHaveBeenLastCalledWith(true, true);
 
+    await abrirConferenciaMp();
     await act(async () => {
-      botao("Testar conexão")?.click();
+      botaoVisivelMp("Testar conexão").click();
     });
     await assentar();
     expect(invokeFalso.mock.calls.map(([, o]) => o.body.acao)).toContain(
@@ -169,8 +175,9 @@ describe("teste de conexão com a edge ANTIGA", () => {
     await montar();
     expect(estadoDoRecebimento()).toBe("faltando");
 
+    await abrirConferenciaMp();
     await act(async () => {
-      botao("Testar conexão")?.click();
+      botaoVisivelMp("Testar conexão").click();
     });
     await assentar();
     expect(estadoDoRecebimento()).toBe("recebendo");
@@ -198,7 +205,7 @@ describe("estado inconsistente: ligado e pausado ao mesmo tempo", () => {
 });
 
 describe("falha ao LER as chaves", () => {
-  it("P3 a camada 'Suas chaves' não abre sozinha e o bloco do recebimento some", async () => {
+  it("P3 a configuração não abre sozinha e o bloco do recebimento some", async () => {
     cenario.lerErro = {
       name: "FunctionsHttpError",
       message: "Edge Function returned a non-2xx status code",
@@ -208,20 +215,18 @@ describe("falha ao LER as chaves", () => {
     expect(document.body.textContent).toContain(
       "Não consegui ler as chaves salvas agora.",
     );
-    const camada = [
-      ...document.body.querySelectorAll("button[aria-expanded]"),
-    ].find((b) => b.textContent?.includes("Suas chaves"));
-    expect(camada?.getAttribute("aria-expanded")).toBe("false");
+    expect(cabecalhoDaConfiguracaoMp().getAttribute("aria-expanded")).toBe(
+      "false",
+    );
     expect(estadoDoRecebimento()).toBeUndefined();
   });
 
   it("P3b sem falha de leitura e com chave por testar, a camada abre sozinha (o conserto mora lá dentro)", async () => {
     cenario.ler = { ...LIGADO, pix_ligado: false, faltando: ["teste"] };
     await montar(0);
-    const camada = [
-      ...document.body.querySelectorAll("button[aria-expanded]"),
-    ].find((b) => b.textContent?.includes("Suas chaves"));
-    expect(camada?.getAttribute("aria-expanded")).toBe("true");
+    expect(cabecalhoDaConfiguracaoMp().getAttribute("aria-expanded")).toBe(
+      "true",
+    );
   });
 });
 
@@ -229,19 +234,22 @@ describe("'Testar conexão' travado", () => {
   it("P4 sem internet: travado (e o Salvar também)", async () => {
     offlineFalso.valor = true;
     await montar();
-    expect(botao("Testar conexão")?.disabled).toBe(true);
-    expect(botao("Salvar chaves")?.disabled).toBe(true);
+    await abrirConferenciaMp();
+    expect(botaoVisivelMp("Testar conexão").disabled).toBe(true);
+    expect(botaoVisivelMp("Salvar chaves").disabled).toBe(true);
   });
 
   it("P4b loja sem chave salva: travado mesmo com internet e nada digitado", async () => {
     cenario.ler = { configurado: false, faltando: [], pausado: false };
     await montar();
-    expect(botao("Testar conexão")?.disabled).toBe(true);
+    await abrirConferenciaMp();
+    expect(botaoVisivelMp("Testar conexão").disabled).toBe(true);
   });
 
   it("P4c loja com chave, online, nada digitado: liberado", async () => {
     await montar();
-    expect(botao("Testar conexão")?.disabled).toBe(false);
+    await abrirConferenciaMp();
+    expect(botaoVisivelMp("Testar conexão").disabled).toBe(false);
   });
 });
 
@@ -258,13 +266,14 @@ describe("enquanto as chaves ainda estão sendo lidas", () => {
       return { data: null, error: null };
     });
     await montar();
+    await abrirConferenciaMp();
     const campos = ["mp-public-key", "mp-access-token", "mp-webhook-secret"];
     for (const id of campos) {
       expect((document.getElementById(id) as HTMLInputElement).disabled).toBe(
         true,
       );
     }
-    expect(botao("Salvar chaves")?.disabled).toBe(true);
+    expect(botaoVisivelMp("Salvar chaves").disabled).toBe(true);
     expect(document.body.textContent).toContain("Lendo as chaves salvas");
 
     await act(async () => {
@@ -276,7 +285,7 @@ describe("enquanto as chaves ainda estão sendo lidas", () => {
         false,
       );
     }
-    expect(botao("Salvar chaves")?.disabled).toBe(false);
+    expect(botaoVisivelMp("Salvar chaves").disabled).toBe(false);
   });
 });
 

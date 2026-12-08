@@ -36,6 +36,8 @@ it("mostra uma etapa por vez e mantém o rascunho na volta", () => {
       ...host.querySelectorAll<HTMLElement>("[data-etapa-guia]"),
     ];
     expect(paineis.map((el) => el.hidden)).toEqual([false, true]);
+    expect(host.textContent).toContain("Passo 1 de 2");
+    expect(host.querySelector("nav")).toBeNull();
     const chave = host.querySelector<HTMLInputElement>(
       'input[aria-label="Chave"]',
     )!;
@@ -44,10 +46,10 @@ it("mostra uma etapa por vez e mantém o rascunho na volta", () => {
       [...host.querySelectorAll("button")].find(
         (el) => el.textContent?.trim() === texto,
       )!;
-    act(() => controle("Continuar para Avisos").click());
+    act(() => controle("Já fiz, próximo passo").click());
     expect(paineis.map((el) => el.hidden)).toEqual([true, false]);
     expect(host.querySelector('[aria-current="step"]')?.textContent).toContain(
-      "Avisos",
+      "Passo 2 de 2",
     );
     act(() => controle("Voltar").click());
     expect(paineis.map((el) => el.hidden)).toEqual([false, true]);

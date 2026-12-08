@@ -60,6 +60,9 @@ export type PassoDoGuia = {
   readonly descricao: string;
 };
 
+/** Como o campo da senha dos avisos se chama no site do Mercado Pago. */
+export const SENHA_DOS_AVISOS_LA = "Assinatura secreta";
+
 /** Os 5 passos do guia, na ordem em que o lojista vive eles. */
 export const PASSOS_DO_GUIA: readonly PassoDoGuia[] = [
   {
@@ -84,8 +87,7 @@ export const PASSOS_DO_GUIA: readonly PassoDoGuia[] = [
   },
   {
     titulo: "Volte aqui: cole as três chaves e salve",
-    descricao:
-      'Copie a chave pública (Public Key) e a chave secreta (Access Token) de produção. Na mesma aplicação do Mercado Pago, ligue o aviso automático de pagamento de produção (lá se chama "Webhooks") com o endereço de notificações da sua loja e copie a senha dos avisos (lá aparece como "Assinatura secreta") para o campo "Senha dos avisos (Chave de notificações)". Ao salvar as três chaves, o app testa a conexão sozinho e, se der certo, libera o Pix pelo app automaticamente — não existe botão de ligar. O cartão pelo app se liga ou desliga em Formas de pagamento. Esse teste confirma a chave secreta, não a senha dos avisos: sem a senha dos avisos da sua loja, o pagamento pelo app não é liberado, e a chave global do app não substitui a sua. Se quiser parar de receber por um tempo, use "Pausar" nesta tela; "Retomar" volta ao normal. A vitrine reflete a mudança em até 1 minuto. O teste de conexão não confere se a sua conta do Mercado Pago tem uma CHAVE PIX cadastrada: sem ela, o Mercado Pago não gera o Pix para o cliente. O passo a passo para conferir está logo abaixo do botão "Testar conexão".',
+    descricao: `Copie a chave pública (Public Key) e a chave secreta (Access Token) de produção. Na mesma aplicação do Mercado Pago, ligue o aviso automático de pagamento de produção (lá se chama "Webhooks") com o endereço de notificações da sua loja e copie a senha dos avisos (lá aparece como "${SENHA_DOS_AVISOS_LA}") para o campo "Senha dos avisos (Chave de notificações)". Ao salvar as três chaves, o app testa a conexão sozinho e, se der certo, libera o Pix pelo app automaticamente — não existe botão de ligar. O cartão pelo app se liga ou desliga em Formas de pagamento. Esse teste confirma a chave secreta, não a senha dos avisos: sem a senha dos avisos da sua loja, o pagamento pelo app não é liberado, e a chave global do app não substitui a sua. Se quiser parar de receber por um tempo, use "Pausar" nesta tela; "Retomar" volta ao normal. A vitrine reflete a mudança em até 1 minuto. O teste de conexão não confere se a sua conta do Mercado Pago tem uma CHAVE PIX cadastrada: sem ela, o Mercado Pago não gera o Pix para o cliente. O passo a passo para conferir está logo abaixo do botão "Testar conexão".`,
   },
 ];
 
@@ -185,7 +187,7 @@ COMO EU QUERO QUE VOCÊ ME GUIE
 - Se eu fizer uma pergunta no meio, responda e depois volte para o passo em que paramos.
 - Se algo não aparecer no app do celular, me leve pelo site: entrar em developers.mercadopago.com com a minha conta, abrir "Suas integrações", criar a aplicação da minha loja (se ainda não existir) e abrir "Credenciais de produção".
 - Se aparecer o botão "Ativar credenciais de produção", me ajude a concluir esse passo (aceitar os termos e o reCAPTCHA). Sem isso as chaves não recebem dinheiro de verdade.
-- Quando eu chegar nas credenciais, me mostre o botão de copiar de cada uma: primeiro a Public Key, depois o Access Token. Depois me guie para configurar a assinatura de Webhooks. Me lembre de colar as três no aplicativo da minha loja, em Ajustes, Pagamentos, Mercado Pago, na parte "Suas chaves", e depois tocar em "Salvar chaves": o aplicativo testa a conexão sozinho e libera o Pix pelo app quando as três chaves estiverem salvas (o cartão pelo app se liga em Formas de pagamento). Testar conexão não valida a assinatura do webhook.
+- Quando eu chegar nas credenciais, me mostre o botão de copiar de cada uma: primeiro a Public Key, depois o Access Token. Depois me guie para configurar a assinatura de Webhooks. Me lembre de colar as três no aplicativo da minha loja, em Ajustes, Pagamentos, Mercado Pago, em "Configurar Mercado Pago", e depois tocar em "Salvar chaves": o aplicativo testa a conexão sozinho e libera o Pix pelo app quando as três chaves estiverem salvas (o cartão pelo app se liga em Formas de pagamento). Testar conexão não valida a assinatura do webhook.
 - Me lembre de conferir se a minha conta do Mercado Pago tem uma CHAVE PIX cadastrada (na área do Pix do app). Sem ela, o Mercado Pago não gera o Pix para os meus clientes, e o teste de conexão do aplicativo não confere isso.
 
 NO FINAL: CONFIGURE A CHAVE DE NOTIFICAÇÕES ANTES DE RECEBER PELO APP
