@@ -1,10 +1,10 @@
 import { AdminHelpModal } from "@/components/admin/AdminHelpModal";
 import { AdminPageHeader } from "@/components/admin/AdminPageHeader";
+import "./clientes-desktop.css";
 import { FolhaDeResposta } from "@/components/admin/atendimento/FolhaDeResposta";
 import {
   Avatar,
   AvisoDeProblema,
-  BOTAO_DE_ICONE,
   BOTAO_DE_ICONE_EXCLUIR,
   BOTAO_NEUTRO,
   BarraDeProporcao,
@@ -33,12 +33,14 @@ import { taxaDeResposta } from "@/lib/taxa-de-resposta";
 import { classeDoTexto } from "@/lib/tons-de-estado";
 import { cn } from "@/lib/utils";
 import type { View } from "@/types";
+import {
+  lerGeracaoDosCachesDeAdmin,
+  registrarLimpadorDeCachesDeAdmin,
+} from "@/utils/admin-cache-generation";
 import { aoChegarPorAviso } from "@/utils/chegada-por-aviso";
 import {
   AlertCircle,
   Check,
-  ChevronDown,
-  ChevronUp,
   HelpCircle,
   MessageSquare,
   Search,
@@ -67,6 +69,10 @@ let cachedQAStats: {
   pending: number;
   answered: number;
 } | null = null;
+
+registrarLimpadorDeCachesDeAdmin(() => {
+  cachedQAStats = null;
+});
 
 // Scroll cache is managed by useScrollRestoration hook centrally
 
@@ -112,8 +118,7 @@ export const AdminQAView = memo(function AdminQAView({
     "",
   );
   const [isTyping, setIsTyping] = useState(false);
-  // "compact": cada cartão fecha os detalhes (a seta abre); "detailed": tudo
-  // aberto de uma vez. Mesma chave de antes — a escolha da lojista continua.
+  // O modo detalhado mostra perguntas e respostas completas em toda a lista.
   const [viewMode, setViewMode] = useLocalStorage<"detailed" | "compact">(
     "admin_qa_view_mode",
     "compact",
@@ -127,9 +132,6 @@ export const AdminQAView = memo(function AdminQAView({
     focoPendente.current?.()?.focus();
     focoPendente.current = null;
   }, [confirmDeleteId, active]);
-  const [expandedQuestionId, setExpandedQuestionId] = useState<string | null>(
-    null,
-  );
   const [refreshTrigger, setRefreshTrigger] = useState(0);
 
   const [totalCount, setTotalCount] = useState(() => cachedQAStats?.total || 0);
@@ -165,10 +167,16 @@ export const AdminQAView = memo(function AdminQAView({
   // --- 3. CALLBACKS ---
   const fetchStats = useCallback(async () => {
     const rodada = ++rodadaStatsRef.current;
+    const geracaoAdmin = lerGeracaoDosCachesDeAdmin();
     leiturasEmVooRef.current += 1;
     try {
       const stats = await getQAStats();
-      if (rodada !== rodadaStatsRef.current) return;
+      if (
+        rodada !== rodadaStatsRef.current ||
+        geracaoAdmin !== lerGeracaoDosCachesDeAdmin()
+      ) {
+        return;
+      }
       if (stats.status === "error") {
         console.error("Error fetching QA stats:", stats.error);
         // Mantém os últimos números bons no cache, mas marca a tela:
@@ -182,7 +190,12 @@ export const AdminQAView = memo(function AdminQAView({
       setAnsweredCount(stats.answered);
       setStatsUnavailable(false);
     } catch (error) {
-      if (rodada !== rodadaStatsRef.current) return;
+      if (
+        rodada !== rodadaStatsRef.current ||
+        geracaoAdmin !== lerGeracaoDosCachesDeAdmin()
+      ) {
+        return;
+      }
       console.error("Error fetching QA stats:", error);
       setStatsUnavailable(true);
     } finally {
@@ -212,10 +225,16 @@ export const AdminQAView = memo(function AdminQAView({
   const loadQuestions = useCallback(
     (pageToFetch: number, silent = false) => {
       const rodada = ++rodadaListaRef.current;
+      const geracaoAdmin = lerGeracaoDosCachesDeAdmin();
       leiturasEmVooRef.current += 1;
       return getAllQuestions(pageToFetch, pageSize, filter, searchQuery, silent)
         .then((result) => {
-          if (rodada !== rodadaListaRef.current) return;
+          if (
+            rodada !== rodadaListaRef.current ||
+            geracaoAdmin !== lerGeracaoDosCachesDeAdmin()
+          ) {
+            return;
+          }
           if (result && !result.falhou) {
             setConsultaDaLista(consultaDaTela);
             setTotalQuestions(result.total);
@@ -227,7 +246,12 @@ export const AdminQAView = memo(function AdminQAView({
           firstLoadRef.current = false;
         })
         .catch(() => {
-          if (rodada === rodadaListaRef.current) firstLoadRef.current = false;
+          if (
+            rodada === rodadaListaRef.current &&
+            geracaoAdmin === lerGeracaoDosCachesDeAdmin()
+          ) {
+            firstLoadRef.current = false;
+          }
         })
         .finally(() => {
           leiturasEmVooRef.current -= 1;
@@ -287,6 +311,7 @@ export const AdminQAView = memo(function AdminQAView({
   // Pergunta cuja mudança em outro aparelho já foi avisada: o segundo toque em
   // "Publicar resposta" publica de propósito.
   const mudancaAvisadaRef = useRef<string | null>(null);
+  const enviosEmVooRef = useRef<Set<string>>(new Set());
 
   // Sincronizar preenchimento com selectedQuestion e resetar ao fechar
   useEffect(() => {
@@ -324,6 +349,11 @@ export const AdminQAView = memo(function AdminQAView({
     }
   }, [questions]);
 
+  const onSetDirtyRef = useRef(onSetDirty);
+  useLayoutEffect(() => {
+    onSetDirtyRef.current = onSetDirty;
+  }, [onSetDirty]);
+
   // Fechar a folha nunca deixa alteração pendente. Efeito à parte para não
   // refazer o preenchimento acima se `onSetDirty` mudar de identidade. Sem
   // isto, resposta publicada apagada e descartada deixava o sinal sujo:
@@ -336,6 +366,14 @@ export const AdminQAView = memo(function AdminQAView({
   useEffect(() => {
     onSetDirty?.(answer.trim() !== initialAnswerRef.current.trim());
   }, [answer, onSetDirty]);
+
+  // Limpa dirty somente no unmount real (mesma fase `useEffect` do sync, com
+  // deps vazias para troca de referência do callback nunca disparar `false`).
+  useEffect(() => {
+    return () => {
+      onSetDirtyRef.current?.(false);
+    };
+  }, []);
 
   // Reset modal and overlay states when view becomes inactive to avoid focus traps and scroll lock
   useEffect(() => {
@@ -406,6 +444,9 @@ export const AdminQAView = memo(function AdminQAView({
   );
 
   const handleSendAnswer = async () => {
+    if (selectedQuestion && enviosEmVooRef.current.has(selectedQuestion.id)) {
+      return;
+    }
     if (isOffline) {
       toast.error("Você está offline", {
         description:
@@ -441,12 +482,14 @@ export const AdminQAView = memo(function AdminQAView({
       }
     }
 
+    const questionId = selectedQuestion.id;
+    enviosEmVooRef.current.add(questionId);
     setIsSubmitting(true);
     try {
       let erroDoEnvio: unknown;
       const success = await addAnswer(
         {
-          questionId: selectedQuestion.id,
+          questionId,
           answer: cleanAnswer,
         },
         {
@@ -486,6 +529,7 @@ export const AdminQAView = memo(function AdminQAView({
       console.error("Error answering:", error);
       toast.error("Erro ao processar resposta");
     } finally {
+      enviosEmVooRef.current.delete(questionId);
       setIsSubmitting(false);
     }
   };
@@ -496,14 +540,19 @@ export const AdminQAView = memo(function AdminQAView({
   // andamento): é o que o Voltar do aparelho precisa saber para devolver a
   // entrada de histórico que consumiu.
   const handleCloseDialog = useCallback(() => {
-    if (isSubmitting) return false;
+    if (
+      isSubmitting ||
+      (selectedQuestion && enviosEmVooRef.current.has(selectedQuestion.id))
+    ) {
+      return false;
+    }
     const isDirty = answer.trim() !== initialAnswerRef.current.trim();
     if (isDirty) {
       setConfirmandoDescarte(true);
       return false;
     }
     setSelectedQuestion(null);
-  }, [answer, isSubmitting]);
+  }, [answer, isSubmitting, selectedQuestion]);
 
   // Com texto digitado o roteador tem o aviso dele de "alterações não salvas"
   // no Voltar do aparelho. Ele não pode abrir POR CIMA da pergunta de descarte
@@ -687,13 +736,11 @@ export const AdminQAView = memo(function AdminQAView({
   const renderQuestion = (q: Question) => {
     const isAnswered = q.answers.length > 0;
     const isConfirmingDelete = confirmDeleteId === q.id;
-    const aberto = detalhado || expandedQuestionId === q.id;
-    const alternar = () => setExpandedQuestionId(aberto ? null : q.id);
 
     return (
       <li
         key={q.id}
-        className="rounded-2xl border border-solid border-admin-border bg-admin-surface p-3.5 lg:rounded-3xl lg:p-6"
+        className="clientes-pergunta rounded-2xl border border-solid border-admin-border bg-admin-surface p-3.5 lg:rounded-3xl lg:p-6"
       >
         <div className="flex items-start gap-3">
           <Avatar nome={q.customerName} />
@@ -734,13 +781,13 @@ export const AdminQAView = memo(function AdminQAView({
         <p
           className={cn(
             "mt-3 break-words text-base italic text-zinc-100",
-            aberto ? "whitespace-pre-wrap" : "line-clamp-2",
+            detalhado ? "whitespace-pre-wrap" : "line-clamp-2",
           )}
         >
           “{q.question}”
         </p>
 
-        {aberto && isAnswered && (
+        {detalhado && isAnswered && (
           <div className="mt-3 space-y-2">
             {q.answers.map((ans) => (
               <div
@@ -764,7 +811,7 @@ export const AdminQAView = memo(function AdminQAView({
           </div>
         )}
 
-        <div className="mt-3">
+        <div className="clientes-atendimento-acoes mt-3">
           {isConfirmingDelete ? (
             <ConfirmarExclusao
               frase="Excluir esta pergunta? As respostas dela também serão apagadas. Não dá para desfazer."
@@ -810,21 +857,6 @@ export const AdminQAView = memo(function AdminQAView({
               >
                 <Trash2 aria-hidden="true" className="size-5" />
               </button>
-              {!detalhado && (
-                <button
-                  type="button"
-                  onClick={alternar}
-                  aria-expanded={aberto}
-                  aria-label={`Mostrar detalhes da pergunta de ${q.customerName}`}
-                  className={BOTAO_DE_ICONE}
-                >
-                  {aberto ? (
-                    <ChevronUp aria-hidden="true" className="size-5" />
-                  ) : (
-                    <ChevronDown aria-hidden="true" className="size-5" />
-                  )}
-                </button>
-              )}
             </div>
           )}
         </div>
@@ -846,7 +878,7 @@ export const AdminQAView = memo(function AdminQAView({
     return (
       <ul
         className={cn(
-          "space-y-3 transition-opacity duration-300 lg:space-y-4 xl:grid xl:grid-cols-2 xl:items-start xl:gap-6 xl:space-y-0 xl:[&>li:last-child:nth-child(odd)]:col-span-2",
+          "clientes-perguntas-lista space-y-3 transition-opacity duration-300 lg:space-y-0",
           loading && "pointer-events-none opacity-50",
         )}
       >
@@ -858,18 +890,18 @@ export const AdminQAView = memo(function AdminQAView({
   return (
     <div
       ref={viewRef}
-      className="h-auto bg-admin-bg pb-admin text-zinc-100 lg:pb-12"
+      className="clientes-atendimento h-auto bg-admin-bg pb-admin text-zinc-100 lg:pb-12"
     >
       {/* O título da tela continua existindo para o leitor de tela (h1), mas
           some da vista: o alternador logo abaixo já diz "Perguntas". */}
-      <div className="sr-only">
+      <div className="clientes-atendimento-titulo sr-only">
         <AdminPageHeader titulo={NOMES_DO_PAINEL["admin-qa"]} />
-        <h2 ref={tituloListaRef} tabIndex={-1}>
+        <h2 ref={tituloListaRef} tabIndex={-1} className="sr-only">
           Lista de perguntas
         </h2>
       </div>
 
-      <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-4 pt-3 lg:max-w-none lg:gap-4 lg:px-6 lg:pt-6 xl:grid xl:grid-cols-2 xl:gap-6 xl:[&>div:first-child]:col-span-2 xl:[&>section]:col-span-2">
+      <div className="clientes-atendimento-faixa mx-auto flex w-full max-w-3xl flex-col gap-3 px-4 pt-3 lg:max-w-none lg:gap-4 lg:px-6 lg:pt-6 xl:grid xl:grid-cols-2 xl:gap-6 xl:[&>div:first-child]:col-span-2 xl:[&>section]:col-span-2">
         {/* Perguntas e Avaliações dividem uma porta só (Clientes): o
             alternador leva de uma à outra, e a ajuda mora ao lado. */}
         <div className="flex items-center gap-2">
@@ -974,7 +1006,7 @@ export const AdminQAView = memo(function AdminQAView({
             real (PAINEL-16 já o tinha deixado sem valor). */}
       </div>
 
-      <main className="mx-auto mt-4 w-full max-w-3xl px-4 lg:mt-6 lg:max-w-none lg:px-6">
+      <main className="clientes-atendimento-faixa mx-auto mt-4 w-full max-w-3xl px-4 lg:mt-6 lg:max-w-none lg:px-6">
         {isOffline && (
           <div className="mb-3">
             <AvisoDeProblema>

@@ -15,8 +15,8 @@ import { X } from "lucide-react";
 
 /**
  * A folha das Vitrines: sobe de baixo (o polegar alcança), corpo que rola
- * sozinho e rodapé com a ação principal sempre à vista. No computador o
- * Sheet compartilhado a posiciona como gaveta à direita.
+ * sozinho e rodapé com a ação principal sempre à vista. No computador vira
+ * gaveta pelo Sheet compartilhado e, a partir de 1280 px, janela central.
  *
  * Quem fecha é SEMPRE `aoFechar` (X, véu e Esc) — a folha não guarda estado.
  *
@@ -116,6 +116,9 @@ export function FolhaInferior({
           />
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
+              <p data-ajuste-so-desktop="" data-ajuste-vitrine-sobretitulo="">
+                Vitrine da loja
+              </p>
               <SheetTitle className="text-lg font-extrabold tracking-tight text-white">
                 {titulo}
               </SheetTitle>
@@ -131,7 +134,10 @@ export function FolhaInferior({
             </SheetClose>
           </div>
         </SheetHeader>
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-4">
+        <div
+          data-ajuste-vitrine-corpo=""
+          className="min-h-0 flex-1 overflow-y-auto px-5 pb-4"
+        >
           {children}
         </div>
         <SheetFooter className="mt-0 flex-row items-center gap-2.5 border-t border-admin-border px-5 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] pt-3">

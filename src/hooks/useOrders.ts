@@ -45,10 +45,16 @@ import {
   PRAZO_DE_LER_O_CORPO_DO_ERRO_MS,
   PRAZO_DO_REENVIO_DO_COMPROVANTE_MS,
   aguardarComPrazo,
+  ehConexaoCaiuSemResposta,
   ehConsultaSemResposta,
   ehGravacaoIncerta,
   erroDeConsultaSemResposta,
 } from "@/lib/prazo-da-requisicao";
+import {
+  aguardarSaidaDoCanal,
+  registrarSaidaDoCanal,
+  temSaidaDoCanalEmCurso,
+} from "@/lib/realtime-saidas";
 import {
   criarRecuoDaFila,
   falhasPassageirasDaFila,
@@ -62,6 +68,10 @@ import {
   paradasPelaRede,
 } from "@/lib/religar-fila-offline";
 import { sessaoAindaEhDoDono } from "@/lib/sessao-ainda-e-do-dono";
+import {
+  MENSAGEM_SESSAO_VENCIDA_AO_CANCELAR,
+  situacaoDaSessao,
+} from "@/lib/situacao-da-sessao";
 import { CHAVE_PUBLICA_DO_SUPABASE, supabase } from "@/lib/supabase";
 import {
   normalizarTextoDeBuscaDoPainel,
@@ -74,11 +84,16 @@ import {
 import { normalizeText } from "@/lib/utils";
 import { versaoMaisVelhaQueAMemoria } from "@/lib/versao-do-pedido";
 import type { DashboardSummary, Order, OrderStatus } from "@/types";
+import {
+  lerGeracaoDosCachesDeAdmin,
+  registrarLimpadorDeCachesDeAdmin,
+} from "@/utils/admin-cache-generation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 interface SharedSubscription {
-  channel: any;
+  channel: any | null;
+  criandoCanal?: boolean;
   refCount: number;
   callbacks: Set<(payload: any) => void>;
   // Quem está VIVO e precisa saber do status do canal. O callback que o SDK
@@ -499,13 +514,36 @@ export async function lerRespostaDoCancelamento(
         : {}),
     };
   }
+  // Sessão perdida (caça 02/12/2026): sem renovar o token, a chamada sai só
+  // com a chave pública e o servidor recusa ANTES de qualquer efeito. Só a
+  // FRASE muda — o desfecho de cada resposta fica o de sempre (404 `recusado`,
+  // 401/403 `recuperavel`) e nada vira `cancelado`. 401 é o gateway recusando
+  // o token (a edge nunca devolve 401): sempre sessão. 404 e 403 só viram
+  // "sessão venceu" com a leitura local CONFIRMANDO que não há sessão; com
+  // sessão válida o 404 é pedido alheio, e "não sei" mantém a frase antiga.
+  if (httpStatus === 401) {
+    return {
+      desfecho: "recuperavel",
+      mensagem: MENSAGEM_SESSAO_VENCIDA_AO_CANCELAR,
+    };
+  }
+  const ehNaoEncontrado = httpStatus === 404 && Boolean(textoDoServidor);
+  const semSessao =
+    (ehNaoEncontrado || httpStatus === 403) &&
+    (await situacaoDaSessao()) === "sem_sessao";
+  const mensagemDaSessao = semSessao
+    ? MENSAGEM_SESSAO_VENCIDA_AO_CANCELAR
+    : null;
   // 404 da edge = "não é seu / não existe" (terminal); o resto é passageiro.
-  if (httpStatus === 404 && textoDoServidor) {
-    return { desfecho: "recusado", mensagem: textoDoServidor };
+  if (ehNaoEncontrado && textoDoServidor) {
+    return {
+      desfecho: "recusado",
+      mensagem: mensagemDaSessao ?? textoDoServidor,
+    };
   }
   return {
     desfecho: "recuperavel",
-    mensagem: MENSAGEM_CANCELAMENTO_RECUPERAVEL,
+    mensagem: mensagemDaSessao ?? MENSAGEM_CANCELAMENTO_RECUPERAVEL,
   };
 }
 
@@ -621,14 +659,38 @@ export function mesclarFilaOfflineAposPassada(
 // sob um Web Lock por dono da fila (`comTravaEntreAbas`): a aba que não o
 // consegue sai sem avisar — a passada em curso já leva a fila inteira, e a
 // segunda passada (item que entrou durante a primeira) acontece DENTRO do mesmo
-// lock. O que entrar durante a segunda agenda outra rodada. O lock vence em
-// `PRAZO_DA_TRAVA_DA_FILA_MS` (2 min): a RPC e a releitura
-// daqui não têm prazo próprio, e uma passada pendurada não pode segurar a fila
-// de TODAS as abas do usuário (depois do prazo, raras vezes, duas passadas
-// coexistem — `avancar_status_do_pedido` com `p_status_esperado` deixa só uma
-// valer). Sem `navigator.locks`, vale só a passada em voo da aba.
-let sincronizacaoEmVoo: { userId: string; promise: Promise<boolean> } | null =
-  null;
+// lock. O que entrar durante a segunda agenda outra rodada. A sessão, a
+// releitura e as RPCs têm prazo próprio (`aguardarComPrazo`), e uma fila longa
+// para cooperativamente antes do vencimento da trava salvando o progresso para
+// a próxima rodada. O lock de `PRAZO_DA_TRAVA_DA_FILA_MS` (2 min) segue como
+// teto de segurança caso uma operação isolada cruze o prazo (nesse caso, raras
+// vezes, duas passadas coexistem — `avancar_status_do_pedido` com
+// `p_status_esperado` deixa só uma valer). Sem `navigator.locks`, vale só a
+// passada em voo da aba.
+const MARGEM_PARADA_COOPERATIVA_MS = 30_000;
+
+type ControleDaTravaDaFila = {
+  ativa: () => boolean;
+  substituida: () => boolean;
+  tempoRestanteMs: () => number;
+};
+
+const CONTROLE_DA_TRAVA_SEMPRE_ATIVO: ControleDaTravaDaFila = {
+  ativa: () => true,
+  substituida: () => false,
+  tempoRestanteMs: () => PRAZO_DA_TRAVA_DA_FILA_MS,
+};
+
+let sincronizacaoEmVoo: {
+  userId: string;
+  desde: number;
+  promise: Promise<boolean>;
+} | null = null;
+
+// Passada efetivamente em EXECUÇÃO por dono (preenchida dentro do callback do
+// lock, não na fila de espera): evita que uma troca rápida `A -> B -> A`
+// invalide a passada saudável de `A` enquanto `A2` ainda espera atrás de `B`.
+const passadaEmExecucaoPorUsuario = new Map<string, { desde: number }>();
 
 // Mudanças da fila cujo aviso à cliente já saiu nesta aba (dono, pedido,
 // carimbo e destino do item). A garantia principal é do banco: a gravação
@@ -643,27 +705,74 @@ function syncOfflineOrderUpdates(
   silenciosa = false,
   agendarContinuacao?: () => void,
 ): Promise<boolean> {
-  if (sincronizacaoEmVoo?.userId === userId) return sincronizacaoEmVoo.promise;
-  const anterior = sincronizacaoEmVoo?.promise.catch(() => false);
+  const agora = Date.now();
+  const emVooAtiva =
+    sincronizacaoEmVoo !== null &&
+    agora - sincronizacaoEmVoo.desde < PRAZO_DA_TRAVA_DA_FILA_MS
+      ? sincronizacaoEmVoo
+      : null;
+  if (emVooAtiva?.userId === userId) return emVooAtiva.promise;
+  const restanteAnterior = emVooAtiva
+    ? Math.max(0, PRAZO_DA_TRAVA_DA_FILA_MS - (agora - emVooAtiva.desde))
+    : 0;
+  const anterior = emVooAtiva
+    ? aguardarComPrazo(
+        emVooAtiva.promise.catch(() => false),
+        restanteAnterior,
+        () => erroDeConsultaSemResposta(),
+      ).catch(() => false)
+    : undefined;
+  const entrada: {
+    userId: string;
+    desde: number;
+    promise: Promise<boolean>;
+  } = {
+    userId,
+    desde: agora,
+    promise: Promise.resolve(false),
+  };
+  sincronizacaoEmVoo = entrada;
   const passada = () =>
     comTravaEntreAbas(
       `ikcous-fila-pedidos:${userId}`,
       false,
-      () =>
-        processarFilaOfflineDePedidos(
-          userId,
-          false,
-          silenciosa,
-          agendarContinuacao,
-        ),
+      async () => {
+        const inicio = Date.now();
+        entrada.desde = inicio;
+        const minhaMarca = { desde: inicio };
+        passadaEmExecucaoPorUsuario.set(userId, minhaMarca);
+        const controleDaTrava: ControleDaTravaDaFila = {
+          ativa: () =>
+            passadaEmExecucaoPorUsuario.get(userId) === minhaMarca &&
+            Date.now() - inicio < PRAZO_DA_TRAVA_DA_FILA_MS,
+          substituida: () =>
+            passadaEmExecucaoPorUsuario.get(userId) !== minhaMarca,
+          tempoRestanteMs: () =>
+            PRAZO_DA_TRAVA_DA_FILA_MS - (Date.now() - inicio),
+        };
+        try {
+          return await processarFilaOfflineDePedidos(
+            userId,
+            false,
+            silenciosa,
+            agendarContinuacao,
+            undefined,
+            controleDaTrava,
+          );
+        } finally {
+          if (passadaEmExecucaoPorUsuario.get(userId) === minhaMarca) {
+            passadaEmExecucaoPorUsuario.delete(userId);
+          }
+        }
+      },
       PRAZO_DA_TRAVA_DA_FILA_MS,
     );
   const promise: Promise<boolean> = (
     anterior ? anterior.then(passada) : passada()
   ).finally(() => {
-    if (sincronizacaoEmVoo?.promise === promise) sincronizacaoEmVoo = null;
+    if (sincronizacaoEmVoo === entrada) sincronizacaoEmVoo = null;
   });
-  sincronizacaoEmVoo = { userId, promise };
+  entrada.promise = promise;
   return promise;
 }
 
@@ -696,15 +805,34 @@ async function processarFilaOfflineDePedidos(
   silenciosa = false,
   agendarContinuacao?: () => void,
   falhasAdiadas?: ReadonlyMap<string, number>,
+  controleDaTrava: ControleDaTravaDaFila = CONTROLE_DA_TRAVA_SEMPRE_ATIVO,
 ): Promise<boolean> {
   const chaveDaFila = chaveDoUsuario(CHAVE_BASE_DA_FILA_DE_PEDIDOS, userId);
-  if (!segundaPassada) paradasPelaRede.delete(chaveDaFila);
-  falhasPassageirasDaFila.delete(chaveDaFila);
+  if (!segundaPassada) {
+    paradasPelaRede.delete(chaveDaFila);
+    falhasPassageirasDaFila.delete(chaveDaFila);
+  }
   if (typeof window === "undefined" || !navigator.onLine) return false;
   // Declarado fora do try: se o storage falhar na ESCRITA, depois das RPCs, o
   // catch precisa resolver ESTE toast em vez de deixá-lo "Sincronizando…".
   let toastId: string | number | undefined;
-  const paradaPelaRedeNaSessao = () => paradasPelaRede.add(chaveDaFila);
+  let concluida = false;
+  const passadaAindaAtiva = controleDaTrava.ativa;
+  const paradaPelaRedeNaSessao = () => {
+    if (!concluida && passadaAindaAtiva()) paradasPelaRede.add(chaveDaFila);
+  };
+  const conferirSessaoDaFila = async () => {
+    try {
+      return await aguardarComPrazo(
+        Promise.resolve(sessaoAindaEhDoDono(userId, paradaPelaRedeNaSessao)),
+        PRAZO_DA_RELEITURA_DE_STATUS_MS,
+        () => erroDeConsultaSemResposta(),
+      );
+    } catch {
+      paradaPelaRedeNaSessao();
+      return false;
+    }
+  };
 
   try {
     // A leitura vive dentro do try: storage bloqueado (SecurityError) é
@@ -747,6 +875,8 @@ async function processarFilaOfflineDePedidos(
     let conflitosDeStatus = 0;
     let cancelamentosSemEtapa = 0;
     let interrompida = false;
+    let expirou = false;
+    let paradaCooperativa = false;
     if (!silenciosa) {
       toastId = toast.loading(
         queue.length === 1
@@ -756,6 +886,20 @@ async function processarFilaOfflineDePedidos(
     }
 
     for (const [indice, item] of queue.entries()) {
+      if (!passadaAindaAtiva()) {
+        expirou = true;
+        break;
+      }
+      if (
+        indice > 0 &&
+        controleDaTrava.tempoRestanteMs() < MARGEM_PARADA_COOPERATIVA_MS
+      ) {
+        // Para cooperativamente ainda sob a trava ativa: grava o progresso dos
+        // itens já sincronizados no storage e passa o restante à próxima rodada.
+        paradaCooperativa = true;
+        remainingQueue.push(...queue.slice(indice));
+        break;
+      }
       const { orderId, status, notes } = item;
       let esperado = item.statusEsperado;
       // Da releitura abaixo: a quem avisar quando a gravação for aceita.
@@ -782,7 +926,12 @@ async function processarFilaOfflineDePedidos(
       // conta saiu no meio da passada, a releitura (sem login) falharia e o
       // item viraria "falha transitória": aviso falso para quem vier depois.
       // Aqui a passada só encerra, sem gravar fora da fila do dono nem avisar.
-      if (!(await sessaoAindaEhDoDono(userId, paradaPelaRedeNaSessao))) {
+      const sessaoAntesDaReleitura = await conferirSessaoDaFila();
+      if (!passadaAindaAtiva()) {
+        expirou = true;
+        break;
+      }
+      if (!sessaoAntesDaReleitura) {
         interrompida = true;
         remainingQueue.push(...queue.slice(indice));
         break;
@@ -812,13 +961,24 @@ async function processarFilaOfflineDePedidos(
           // Junto da etapa vêm o dono do pedido e o retrato da retirada: é o
           // que o aviso à cliente precisa, lido do banco na hora (a tela de
           // pedidos pode nem estar aberta, nem ter este pedido carregado).
-          const { data: linhaAtual, error: erroReleitura } = await supabase
-            .from("marketplace_orders")
-            .select(
-              "status, user_id, endereco_de_retirada:customer_data->pickup_address",
-            )
-            .eq("id", orderId)
-            .single();
+          const { data: linhaAtual, error: erroReleitura } =
+            await aguardarComPrazo(
+              Promise.resolve(
+                supabase
+                  .from("marketplace_orders")
+                  .select(
+                    "status, user_id, endereco_de_retirada:customer_data->pickup_address",
+                  )
+                  .eq("id", orderId)
+                  .single(),
+              ),
+              PRAZO_DA_RELEITURA_DE_STATUS_MS,
+              () => erroDeConsultaSemResposta(),
+            );
+          if (!passadaAindaAtiva()) {
+            expirou = true;
+            break;
+          }
 
           if (erroReleitura) throw erroReleitura;
 
@@ -854,6 +1014,10 @@ async function processarFilaOfflineDePedidos(
               }) !== "",
           };
         } catch (err) {
+          if (!passadaAindaAtiva()) {
+            expirou = true;
+            break;
+          }
           // "Não sei" nunca vira "pode avançar" (mesma regra do L-9 em
           // `updateOrderStatus`): sem confirmar o status atual, o item
           // volta para a fila e tenta de novo na próxima reconexão, em vez
@@ -876,22 +1040,37 @@ async function processarFilaOfflineDePedidos(
       // meio. Se a sessão já não é a dele, o envio NÃO sai: a passada
       // encerra, o que já saiu é tirado da fila DELE (abaixo, mesma
       // mescla), o resto continua lá, e nada é gravado em outra chave.
-      if (!(await sessaoAindaEhDoDono(userId, paradaPelaRedeNaSessao))) {
+      const sessaoAntesDaRpc = await conferirSessaoDaFila();
+      if (!passadaAindaAtiva()) {
+        expirou = true;
+        break;
+      }
+      if (!sessaoAntesDaRpc) {
         interrompida = true;
         remainingQueue.push(...queue.slice(indice));
         break;
       }
 
       try {
-        const { data: linhaGravada, error } =
-          status !== "cancelled"
-            ? await supabase.rpc("avancar_status_do_pedido", {
-                p_order_id: orderId,
-                p_status_esperado: esperado as string,
-                p_new_status: status,
-                p_notes: notes || null,
-              })
-            : await cancelarPedidoDoPainel(orderId, esperado as string, notes);
+        const { data: linhaGravada, error } = await aguardarComPrazo(
+          Promise.resolve(
+            status !== "cancelled"
+              ? supabase.rpc("avancar_status_do_pedido", {
+                  p_order_id: orderId,
+                  p_status_esperado: esperado as string,
+                  p_new_status: status,
+                  p_notes: notes || null,
+                })
+              : cancelarPedidoDoPainel(orderId, esperado as string, notes),
+          ),
+          PRAZO_DO_AVANCO_DE_STATUS_MS,
+          () =>
+            erroDeConsultaSemResposta(MENSAGEM_AVANCO_DE_STATUS_SEM_RESPOSTA),
+        );
+        if (!passadaAindaAtiva()) {
+          expirou = true;
+          break;
+        }
 
         if (error) throw error;
         syncedAny = true;
@@ -922,6 +1101,10 @@ async function processarFilaOfflineDePedidos(
           );
         }
       } catch (err) {
+        if (!passadaAindaAtiva()) {
+          expirou = true;
+          break;
+        }
         if (erroDeSincronizacaoEhTerminal(err)) {
           if (
             typeof err === "object" &&
@@ -947,9 +1130,20 @@ async function processarFilaOfflineDePedidos(
       }
     }
 
+    if (expirou || !passadaAindaAtiva()) {
+      if (!controleDaTrava.substituida() && navigator.onLine) {
+        falhasPassageirasDaFila.add(chaveDaFila);
+      }
+      if (toastId !== undefined && typeof toast.dismiss === "function") {
+        toast.dismiss(toastId);
+      }
+      return false;
+    }
+
     let filaFresca: unknown = null;
     try {
-      filaFresca = JSON.parse(localStorage.getItem(chaveDaFila) ?? "null");
+      const bruto = localStorage.getItem(chaveDaFila);
+      filaFresca = bruto === null ? [] : JSON.parse(bruto);
     } catch {
       // A reserva em memória conserva as falhas se o storage foi corrompido.
     }
@@ -975,8 +1169,12 @@ async function processarFilaOfflineDePedidos(
     const temFalhaPendente = final.some((item) =>
       aguardaRecuo(item.orderId, item.timestamp ?? Number.NEGATIVE_INFINITY),
     );
-    if (!interrompida && temFalhaPendente) {
-      falhasPassageirasDaFila.add(chaveDaFila);
+    if (!interrompida) {
+      if (temFalhaPendente) {
+        falhasPassageirasDaFila.add(chaveDaFila);
+      } else if (segundaPassada) {
+        falhasPassageirasDaFila.delete(chaveDaFila);
+      }
     }
 
     if (interrompida) {
@@ -990,7 +1188,7 @@ async function processarFilaOfflineDePedidos(
 
     const avisoReconfirmar =
       "Não foi possível conferir a etapa de um cancelamento offline. Abra o pedido e confirme o cancelamento novamente.";
-    if (falhasTransitorias > 0) {
+    if (falhasTransitorias > 0 && temFalhaPendente) {
       toast.error(
         `Falha ao sincronizar ${pluralizar(falhasTransitorias, "alteração de pedido", "alterações de pedidos")}. Tentando novamente mais tarde.${
           descartesTerminais > 0
@@ -1011,10 +1209,18 @@ async function processarFilaOfflineDePedidos(
         { id: toastId },
       );
     } else if (final.length === 0) {
-      toast.success(
-        "Todas as atualizações de status de pedidos foram sincronizadas!",
-        { id: toastId },
-      );
+      if (syncedAny) {
+        toast.success(
+          "Todas as atualizações de status de pedidos foram sincronizadas!",
+          { id: toastId },
+        );
+      } else if (toastId !== undefined && typeof toast.dismiss === "function") {
+        toast.dismiss(toastId);
+      }
+    } else if (paradaCooperativa) {
+      if (toastId !== undefined && typeof toast.dismiss === "function") {
+        toast.dismiss(toastId);
+      }
     } else {
       toast.info(
         temFalhaPendente
@@ -1033,20 +1239,44 @@ async function processarFilaOfflineDePedidos(
       );
     });
     const filaAvancou = syncedAny || descartesTerminais > 0;
-    if (!segundaPassada && temItemNovo && navigator.onLine) {
+    if (paradaCooperativa) {
+      if (final.length > 0 && navigator.onLine) {
+        if (filaAvancou && !temFalhaPendente && agendarContinuacao) {
+          agendarContinuacao();
+        } else {
+          falhasPassageirasDaFila.add(chaveDaFila);
+        }
+      }
+      return filaAvancou;
+    }
+    if (
+      !segundaPassada &&
+      temItemNovo &&
+      navigator.onLine &&
+      controleDaTrava.tempoRestanteMs() >= MARGEM_PARADA_COOPERATIVA_MS
+    ) {
       const sincronizouNaSegunda = await processarFilaOfflineDePedidos(
         userId,
         true,
         silenciosa,
         agendarContinuacao,
         falhasDaRodada,
+        controleDaTrava,
       );
       return sincronizouNaSegunda || filaAvancou;
     }
     // Mantém o limite de duas passadas por trava. Se outra edição entrou na
-    // segunda, ela vai numa nova rodada (ou na retentativa por falha).
+    // segunda (ou não há margem segura de trava para abrir a segunda), ela vai
+    // numa nova rodada (ou na retentativa por falha).
     if (temItemNovo && !temFalhaPendente && navigator.onLine) {
-      agendarContinuacao?.();
+      if (agendarContinuacao) {
+        agendarContinuacao();
+      } else if (
+        !segundaPassada &&
+        controleDaTrava.tempoRestanteMs() < MARGEM_PARADA_COOPERATIVA_MS
+      ) {
+        falhasPassageirasDaFila.add(chaveDaFila);
+      }
     }
 
     return filaAvancou;
@@ -1056,18 +1286,29 @@ async function processarFilaOfflineDePedidos(
     // resolve-o com a falha. A fila antiga continua no storage e é refeita
     // na próxima tentativa; nunca se declara "sincronizado" nem se recarrega.
     if (toastId !== undefined) {
-      toast.error(
-        "Não foi possível salvar a fila de pedidos offline neste dispositivo. Tentando novamente mais tarde.",
-        { id: toastId },
-      );
+      if (passadaAindaAtiva()) {
+        toast.error(
+          "Não foi possível salvar a fila de pedidos offline neste dispositivo. Tentando novamente mais tarde.",
+          { id: toastId },
+        );
+      } else if (typeof toast.dismiss === "function") {
+        toast.dismiss(toastId);
+      }
     }
     return false;
+  } finally {
+    concluida = true;
   }
 }
 
 // Memory cache for Admin Orders (SWR Pattern)
 let cachedAdminOrders: Order[] | null = null;
 let cachedAdminTotalOrders = 0;
+
+registrarLimpadorDeCachesDeAdmin(() => {
+  cachedAdminOrders = null;
+  cachedAdminTotalOrders = 0;
+});
 
 /**
  * CHECKOUT-080 (#213): o conjunto fechado que `criar-pagamento` (edge
@@ -1172,11 +1413,20 @@ export type EstadoDaVerificacao =
  * afirma ausência de cobrança (o portão roda antes do ramo "reconsultar" da
  * edge) — serve só para a tela trocar a configuração e oferecer PIX pela
  * guarda da vaga.
+ *
+ * `pix-indisponivel-na-loja` (02/12/2026): o 502 do PIX quando o Mercado Pago
+ * recusou criar a cobrança de um jeito compatível com conta SEM chave Pix. É
+ * ADITIVO e NÃO terminal — o mesmo erro já apareceu numa conta que tinha chave
+ * e sumiu sozinho, então a tela segue oferecendo "Tentar de novo"; a frase que
+ * a cliente lê vem em `error` (a edge a escreve, para o app velho que ignora o
+ * código mostrar o mesmo texto). Aqui o código só é transportado, para o
+ * checkout poder distinguir este 502 dos outros sem comparar texto.
  */
 export type CodigoDoErroDePagamento =
   | "CARTAO_FORMA_DESLIGADA"
   | "pagamento_pausado"
-  | "parcelas_acima_do_limite";
+  | "parcelas_acima_do_limite"
+  | "pix-indisponivel-na-loja";
 
 /**
  * Só o literal EXATO vira código; qualquer outra coisa (ausente, outro texto,
@@ -1188,7 +1438,8 @@ function codigoDoErroDePagamento(
 ): CodigoDoErroDePagamento | undefined {
   return valor === "CARTAO_FORMA_DESLIGADA" ||
     valor === "pagamento_pausado" ||
-    valor === "parcelas_acima_do_limite"
+    valor === "parcelas_acima_do_limite" ||
+    valor === "pix-indisponivel-na-loja"
     ? valor
     : undefined;
 }
@@ -1654,6 +1905,132 @@ export function mesclarAtualizacaoRealtime(
     customer: pedidoAtual.customer,
   };
   return { ...pedidoAtual, ...mapeado, ...preservados };
+}
+
+// Comparação estrutural leve usada para manter a mesma referência de `orders`
+// quando o conteúdo não mudou (PEDIDO-040, #84) sem pagar `JSON.stringify`
+// duplicado em cada leitura. Ignora propriedades com valor `undefined`, mesma
+// semântica de `JSON.stringify`, e evita indexação dinâmica por chave.
+function valoresIguais(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (
+    a === null ||
+    b === null ||
+    typeof a !== "object" ||
+    typeof b !== "object"
+  ) {
+    return false;
+  }
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
+      return false;
+    }
+    return a.every((item, indice) => valoresIguais(item, b.at(indice)));
+  }
+  const entradasA = Object.entries(a).filter(
+    ([, valor]) => valor !== undefined,
+  );
+  const mapaB = new Map(
+    Object.entries(b).filter(([, valor]) => valor !== undefined),
+  );
+  if (entradasA.length !== mapaB.size) return false;
+  return entradasA.every(
+    ([chave, valor]) =>
+      mapaB.has(chave) && valoresIguais(valor, mapaB.get(chave)),
+  );
+}
+
+// Ordenação equivalente à consulta SQL da cliente: `created_at DESC, id DESC`.
+function compararOrdemPedidoCliente(a: Order, b: Order): number {
+  const ta = Date.parse(a.createdAt);
+  const tb = Date.parse(b.createdAt);
+  if (Number.isFinite(ta) && Number.isFinite(tb) && ta !== tb) {
+    return tb - ta;
+  }
+  if (a.createdAt !== b.createdAt) {
+    return a.createdAt < b.createdAt ? 1 : -1;
+  }
+  if (a.id === b.id) return 0;
+  return a.id < b.id ? 1 : -1;
+}
+
+// Mescla um refresh da 1ª página da cliente com a lista já em memória:
+// - Protege atualizações mais novas do Realtime (`updatedAt` maior) e pedidos
+//   que chegaram durante o voo (`mesclarPedidosDaConsulta`).
+// - Inclui `idsDePaginasExtras` nos ids já conhecidos para impedir que páginas
+//   antigas carregadas em paralelo por `carregarMaisPedidosDoCliente` entrem em
+//   `chegaramNoVoo` (`unshift`) no topo da lista ou sobrescrevam o localStorage.
+// - Quando a 1ª página veio truncada (`temMaisNaPaginaUm === true`), preserva
+//   os pedidos mais antigos já carregados na sessão ao final (`lista`), mas
+//   devolve `base` separado para o cache local e para o retorno de
+//   `fetchUserOrders` (apenas os pedidos efetivamente revalidados na 1ª página).
+function mesclarPrimeiraPaginaDoCliente(
+  atuais: Order[],
+  paginaUm: Order[],
+  idsNoInicio: Set<string>,
+  temMaisNaPaginaUm: boolean,
+  idsDePaginasExtras: ReadonlySet<string>,
+): { base: Order[]; lista: Order[] } {
+  const idsJaConhecidosOuExtras =
+    idsDePaginasExtras.size > 0
+      ? new Set([...idsNoInicio, ...idsDePaginasExtras])
+      : idsNoInicio;
+  const base = mesclarPedidosDaConsulta(
+    atuais,
+    paginaUm,
+    idsJaConhecidosOuExtras,
+  );
+  if (!temMaisNaPaginaUm || paginaUm.length === 0) {
+    return { base, lista: base };
+  }
+  const idsNaBase = new Set(base.map((pedido) => pedido.id));
+  const corteDaPaginaUm = paginaUm.at(-1);
+  if (!corteDaPaginaUm) return { base, lista: base };
+  const antigosPreservados = atuais.filter(
+    (pedido) =>
+      !idsNaBase.has(pedido.id) &&
+      (idsDePaginasExtras.has(pedido.id) ||
+        compararOrdemPedidoCliente(pedido, corteDaPaginaUm) >= 0),
+  );
+  if (antigosPreservados.length === 0) {
+    return { base, lista: base };
+  }
+  return { base, lista: [...base, ...antigosPreservados] };
+}
+
+// Anexa uma página seguinte de pedidos da cliente sem duplicar itens da
+// fronteira (caso um pedido novo tenha entrado no topo entre páginas) e sem
+// regredir atualizações mais novas vindas do Realtime.
+function anexarPaginaDePedidosDoCliente(
+  atuais: Order[],
+  proximaPagina: Order[],
+): Order[] {
+  if (proximaPagina.length === 0) return atuais;
+  const indicePorId = new Map<string, number>();
+  atuais.forEach((pedido, indice) => {
+    indicePorId.set(pedido.id, indice);
+  });
+  let mudou = false;
+  const atualizados = [...atuais];
+  const novos: Order[] = [];
+  for (const pedido of proximaPagina) {
+    const idxExistente = indicePorId.get(pedido.id);
+    if (idxExistente !== undefined) {
+      const existente = atualizados.at(idxExistente);
+      if (
+        existente &&
+        Date.parse(pedido.updatedAt) > Date.parse(existente.updatedAt)
+      ) {
+        atualizados.splice(idxExistente, 1, pedido);
+        mudou = true;
+      }
+      continue;
+    }
+    indicePorId.set(pedido.id, atualizados.length + novos.length);
+    novos.push(pedido);
+    mudou = true;
+  }
+  return mudou ? [...atualizados, ...novos] : atuais;
 }
 
 // Uma leitura iniciada antes do realtime não pode apagar a versão mais nova.
@@ -2257,30 +2634,63 @@ export function atualizacaoPodeMudarOResultadoDaBusca(
 export const MENSAGEM_FALHA_AO_CARREGAR_PEDIDOS =
   "Não conseguimos carregar seus pedidos agora.";
 
-// A consulta dos pedidos DA CLIENTE (pedidos + itens + produto + endereço, sem
-// limite) é pesada. As abas Carrinho e Perfil ficam montadas no fundo, cada uma
-// com a sua instância de `useOrders`, e ao voltar para o app TODAS recarregam em
-// silêncio: N consultas idênticas. Aqui a consulta de REDE em voo é dividida por
-// usuário; cada instância continua aplicando o resultado no seu estado.
+/**
+ * Texto da falha ao carregar páginas mais antigas de pedidos da cliente.
+ */
+export const MENSAGEM_FALHA_CARREGAR_MAIS_PEDIDOS =
+  "Não conseguimos carregar mais pedidos agora.";
+
+/**
+ * Tamanho de cada página da lista de pedidos da cliente e teto do snapshot
+ * gravado em `localStorage`. Busca sempre `TAMANHO_PAGINA_PEDIDOS_CLIENTE + 1`
+ * linhas (`.range(inicio, inicio + 50)`) para detectar se há próxima página
+ * sem precisar de `COUNT(*)` extra no banco.
+ */
+export const TAMANHO_PAGINA_PEDIDOS_CLIENTE = 50;
+
+/**
+ * Seleção compartilhada entre a lista paginada do cliente e a busca pontual
+ * fallback em `OrderDetailsView` (mesmas colunas e junções de `mapOrderFromDB`).
+ */
+export const SELECT_PEDIDOS_CLIENTE =
+  "*, items:marketplace_order_items(*, product:produtos(imagem_url, imagem_urls)), address:user_addresses(*)";
+
+/**
+ * Prazo da busca pontual fallback por `orderId` em `OrderDetailsView` quando o
+ * pedido não está na 1ª página já carregada.
+ */
+export const PRAZO_BUSCA_PONTUAL_PEDIDO_MS = 15_000;
+
+// A consulta dos pedidos DA CLIENTE (pedidos + itens + produto + endereço,
+// paginada em blocos de 50) é pesada. As abas Carrinho e Perfil ficam montadas
+// no fundo, cada uma com a sua instância de `useOrders`, e ao voltar para o
+// app TODAS recarregam em silêncio: N consultas idênticas. Aqui a consulta de
+// REDE em voo da 1ª página é dividida por usuário; cada instância continua
+// aplicando o resultado no seu estado.
 // - O cancelamento é por instância: quem cancela só deixa de esperar; a consulta
 //   é abortada de verdade quando não resta ninguém esperando por ela.
 // - Só a leitura silenciosa (recarga de fundo) pega carona numa consulta que já
 //   voava; a pedida pela cliente (ex.: logo depois de pagar) abre a sua, para
 //   nunca devolver um retrato anterior ao pedido.
-function iniciarConsultaDoCliente(userId: string, signal: AbortSignal) {
-  return supabase
+function iniciarConsultaDoCliente(
+  userId: string,
+  signal: AbortSignal,
+  inicio = 0,
+  fim = inicio + TAMANHO_PAGINA_PEDIDOS_CLIENTE,
+) {
+  const consultaBase = supabase
     .from("marketplace_orders")
-    .select(
-      `
-            *,
-            items:marketplace_order_items(*, product:produtos(imagem_url, imagem_urls)),
-            address:user_addresses(*)
-          `,
-    )
+    .select(SELECT_PEDIDOS_CLIENTE)
     .eq("user_id", userId)
     .order("created_at", { ascending: false })
-    .order("id", { ascending: false })
-    .abortSignal(signal);
+    .order("id", { ascending: false });
+  const consultaComFaixa =
+    typeof consultaBase.range === "function"
+      ? consultaBase.range(inicio, fim)
+      : typeof consultaBase.limit === "function"
+        ? consultaBase.limit(fim - inicio + 1)
+        : consultaBase;
+  return consultaComFaixa.abortSignal(signal);
 }
 
 type RespostaDosPedidosDoCliente = Awaited<
@@ -2422,6 +2832,7 @@ export function useOrders(
   const { user, isAdmin: isUserAdmin } = useAuth();
   const { isLeader } = useLeaderElection();
   const userOrdersAbortControllerRef = useRef<AbortController | null>(null);
+  const maisPedidosAbortControllerRef = useRef<AbortController | null>(null);
   const adminOrdersAbortControllerRef = useRef<AbortController | null>(null);
   const recarregarAdminDepoisDoVooRef = useRef(false);
   const [orders, setOrders] = useState<Order[]>(() => {
@@ -2433,7 +2844,9 @@ export function useOrders(
       if (cached) {
         const parsed = JSON.parse(cached);
         if (Array.isArray(parsed)) {
-          return parsed;
+          return parsed.length > TAMANHO_PAGINA_PEDIDOS_CLIENTE
+            ? parsed.slice(0, TAMANHO_PAGINA_PEDIDOS_CLIENTE)
+            : parsed;
         }
       }
     } catch (e) {
@@ -2449,6 +2862,23 @@ export function useOrders(
   // falha pendente. Só uma resposta ok limpa; o aborto (troca de conta, busca
   // nova por cima) não prova nada sobre o servidor e não mexe aqui.
   const [ordersLoadError, setOrdersLoadError] = useState<string | null>(null);
+  // Paginação da lista de pedidos DO CLIENTE: `temMaisPedidosDoCliente` fica
+  // verdadeiro quando a consulta de `TAMANHO_PAGINA_PEDIDOS_CLIENTE + 1`
+  // linhas devolveu mais do que uma página e a cliente ainda não esgotou as
+  // páginas antigas nesta sessão.
+  const [temMaisPedidosDoCliente, setTemMaisPedidosDoCliente] = useState(false);
+  const [carregandoMaisPedidosDoCliente, setCarregandoMaisPedidosDoCliente] =
+    useState(false);
+  const [
+    erroCarregarMaisPedidosDoCliente,
+    setErroCarregarMaisPedidosDoCliente,
+  ] = useState<string | null>(null);
+  const temMaisPedidosDoClienteRef = useRef(false);
+  const ultimaLeituraDoClienteFalhouRef = useRef(false);
+  const carregandoMaisRef = useRef(false);
+  const geracaoPaginacaoClienteRef = useRef(0);
+  const idsDePaginasExtrasRef = useRef(new Set<string>());
+  const paginasAntigasEsgotadasRef = useRef(false);
   // Falha do painel, independente dos pedidos do cliente.
   const [erroDaListagem, setErroDaListagem] = useState<string | null>(null);
   const [totalOrders, setTotalOrders] = useState(() => {
@@ -2496,6 +2926,10 @@ export function useOrders(
     const falhasDoOtp = falhasDoOtpRef.current;
     return () => {
       userOrdersAbortControllerRef.current?.abort();
+      maisPedidosAbortControllerRef.current?.abort();
+      maisPedidosAbortControllerRef.current = null;
+      geracaoPaginacaoClienteRef.current += 1;
+      carregandoMaisRef.current = false;
       falhasDoOtp.clear();
     };
   }, [user?.id]);
@@ -2515,8 +2949,22 @@ export function useOrders(
     // loop da PEDIDO-040 por este caminho.
     // Outra conta (ou ninguém): a falha da conta anterior não é desta.
     setOrdersLoadError(null);
+    ultimaLeituraDoClienteFalhouRef.current = false;
+    const limparEstadoDePaginacaoDaCliente = () => {
+      maisPedidosAbortControllerRef.current?.abort();
+      maisPedidosAbortControllerRef.current = null;
+      geracaoPaginacaoClienteRef.current += 1;
+      carregandoMaisRef.current = false;
+      idsDePaginasExtrasRef.current.clear();
+      paginasAntigasEsgotadasRef.current = false;
+      temMaisPedidosDoClienteRef.current = false;
+      setTemMaisPedidosDoCliente(false);
+      setCarregandoMaisPedidosDoCliente(false);
+      setErroCarregarMaisPedidosDoCliente(null);
+    };
     if (!user?.id) {
       contaDaListaRef.current = null;
+      limparEstadoDePaginacaoDaCliente();
       setOrders((atual) => (atual.length === 0 ? atual : []));
       return;
     }
@@ -2525,6 +2973,9 @@ export function useOrders(
     // bloco abaixo não escreve nada e os pedidos da A ficariam na tela da B.
     const trocouDeConta = contaDaListaRef.current !== user.id;
     contaDaListaRef.current = user.id;
+    if (trocouDeConta) {
+      limparEstadoDePaginacaoDaCliente();
+    }
     const cacheKey = `ikcous_orders_cache_${user.id}`;
     let substituiu = false;
     try {
@@ -2532,9 +2983,13 @@ export function useOrders(
       if (cached) {
         const parsed = JSON.parse(cached);
         if (Array.isArray(parsed)) {
+          const recortado =
+            parsed.length > TAMANHO_PAGINA_PEDIDOS_CLIENTE
+              ? parsed.slice(0, TAMANHO_PAGINA_PEDIDOS_CLIENTE)
+              : parsed;
           substituiu = true;
           setOrders((atual) =>
-            JSON.stringify(atual) === JSON.stringify(parsed) ? atual : parsed,
+            valoresIguais(atual, recortado) ? atual : recortado,
           );
         }
       }
@@ -2599,25 +3054,54 @@ export function useOrders(
         if (error) throw error;
 
         if (data) {
-          const mappedOrders = mesclarPedidosDaConsulta(
-            ordersRef.current,
-            data.map((item) => mapOrderFromDB(item as any)),
-            idsNoInicio,
+          const temMaisNaPaginaUm =
+            data.length > TAMANHO_PAGINA_PEDIDOS_CLIENTE;
+          const paginaBruta = temMaisNaPaginaUm
+            ? data.slice(0, TAMANHO_PAGINA_PEDIDOS_CLIENTE)
+            : data;
+          const paginaMapeada = paginaBruta.map((item) =>
+            mapOrderFromDB(item as any),
           );
-          const serializado = JSON.stringify(mappedOrders);
+          const idsExtras = idsDePaginasExtrasRef.current;
+          if (!temMaisNaPaginaUm) {
+            paginasAntigasEsgotadasRef.current = false;
+            idsExtras.clear();
+          }
+          const temMaisEfetivo =
+            temMaisNaPaginaUm &&
+            !(paginasAntigasEsgotadasRef.current && idsExtras.size > 0);
+          const { base: pedidosDaPrimeiraPagina } =
+            mesclarPrimeiraPaginaDoCliente(
+              ordersRef.current,
+              paginaMapeada,
+              idsNoInicio,
+              temMaisNaPaginaUm,
+              idsExtras,
+            );
+          const snapshotParaCache =
+            pedidosDaPrimeiraPagina.length > TAMANHO_PAGINA_PEDIDOS_CLIENTE
+              ? pedidosDaPrimeiraPagina.slice(0, TAMANHO_PAGINA_PEDIDOS_CLIENTE)
+              : pedidosDaPrimeiraPagina;
+          // Uma única serialização (limitada ao teto da 1ª página) para o cache:
+          // a comparação de igualdade do estado React abaixo é estrutural e não
+          // repete `JSON.stringify`.
+          const serializado = JSON.stringify(snapshotParaCache);
           // O updater também confere o estado mais recente do React, inclusive
           // quando o evento e esta resposta são processados no mesmo lote.
           setOrders((atual) => {
-            const mesclados = mesclarPedidosDaConsulta(
+            const { lista: mesclados } = mesclarPrimeiraPaginaDoCliente(
               atual,
-              mappedOrders,
+              paginaMapeada,
               idsNoInicio,
+              temMaisNaPaginaUm,
+              idsExtras,
             );
             // Mantém a referência quando nada mudou, evitando loops no cliente.
-            return JSON.stringify(atual) === JSON.stringify(mesclados)
-              ? atual
-              : mesclados;
+            return valoresIguais(atual, mesclados) ? atual : mesclados;
           });
+          temMaisPedidosDoClienteRef.current = temMaisEfetivo;
+          ultimaLeituraDoClienteFalhouRef.current = false;
+          setTemMaisPedidosDoCliente(temMaisEfetivo);
           // Resposta ok (inclusive com 0 pedidos): a falha anterior acabou.
           setOrdersLoadError(null);
           // E a espera pela sessão, se havia, também.
@@ -2636,7 +3120,11 @@ export function useOrders(
           } catch (e) {
             console.error("Error caching orders (storage full?):", e);
           }
-          return mappedOrders;
+          // Devolve apenas `base` (pedidos efetivamente revalidados na 1ª
+          // página + chegados no voo pelo Realtime), nunca `antigosPreservados`
+          // stale — assim `OrderDetailsView` dispara a busca pontual para
+          // qualquer pedido empurrado para a página 2+.
+          return pedidosDaPrimeiraPagina;
         }
         return [];
       } catch (err: any) {
@@ -2678,6 +3166,7 @@ export function useOrders(
         }
         // Falha que chegou depois da troca de conta é da conta ANTERIOR.
         if (userIdAtualRef.current !== (user.id ?? null)) return [];
+        ultimaLeituraDoClienteFalhouRef.current = true;
         // Vazia sem a sessão da dona: segue como falha (a lista e a cópia
         // ficam), e a releitura sai quando a sessão desta conta voltar.
         if (
@@ -2755,6 +3244,121 @@ export function useOrders(
     [lerPedidosDoCliente, user, enabled],
   );
 
+  // Carrega a próxima página de pedidos antigos da cliente (blocos de 50 + 1
+  // sentinela). Deduplica cliques simultâneos, aplica prazo via
+  // `aguardarComPrazo`, descarta resposta após troca de conta/desmonte e não
+  // regrava o cache do `localStorage` (que permanece limitado à 1ª página).
+  const carregarMaisPedidosDoCliente = useCallback(async (): Promise<
+    Order[]
+  > => {
+    if (!user?.id || !enabled || isAdmin) return [];
+    if (carregandoMaisRef.current || !temMaisPedidosDoClienteRef.current) {
+      return [];
+    }
+
+    const userIdNaChamada = user.id;
+    const geracaoNaChamada = geracaoPaginacaoClienteRef.current;
+    const offset = ordersRef.current.length;
+    const controlador = new AbortController();
+    maisPedidosAbortControllerRef.current?.abort();
+    maisPedidosAbortControllerRef.current = controlador;
+    carregandoMaisRef.current = true;
+    setCarregandoMaisPedidosDoCliente(true);
+    setErroCarregarMaisPedidosDoCliente(null);
+
+    try {
+      const resposta = await aguardarComPrazo(
+        Promise.resolve(
+          iniciarConsultaDoCliente(
+            userIdNaChamada,
+            controlador.signal,
+            offset,
+            offset + TAMANHO_PAGINA_PEDIDOS_CLIENTE,
+          ),
+        ),
+        PRAZO_DA_CONSULTA_DE_PEDIDOS_MS,
+        () => erroDeConsultaSemResposta(),
+      );
+
+      if (
+        !resposta.error &&
+        Array.isArray(resposta.data) &&
+        resposta.data.length === 0 &&
+        typeof (supabase as { auth?: { getSession?: unknown } }).auth
+          ?.getSession === "function"
+      ) {
+        await confirmarListaVaziaDaConta(userIdNaChamada);
+      }
+
+      if (
+        desmontadoRef.current ||
+        userIdAtualRef.current !== userIdNaChamada ||
+        geracaoPaginacaoClienteRef.current !== geracaoNaChamada
+      ) {
+        return [];
+      }
+
+      if (resposta.error) throw resposta.error;
+
+      if (Array.isArray(resposta.data)) {
+        const temMais = resposta.data.length > TAMANHO_PAGINA_PEDIDOS_CLIENTE;
+        const paginaBruta = temMais
+          ? resposta.data.slice(0, TAMANHO_PAGINA_PEDIDOS_CLIENTE)
+          : resposta.data;
+        const paginaMapeada = paginaBruta.map((item) =>
+          mapOrderFromDB(item as any),
+        );
+        for (const pedido of paginaMapeada) {
+          idsDePaginasExtrasRef.current.add(pedido.id);
+        }
+        paginasAntigasEsgotadasRef.current = !temMais;
+        temMaisPedidosDoClienteRef.current = temMais;
+        setTemMaisPedidosDoCliente(temMais);
+        setOrders((atual) =>
+          anexarPaginaDePedidosDoCliente(atual, paginaMapeada),
+        );
+        setErroCarregarMaisPedidosDoCliente(null);
+        return paginaMapeada;
+      }
+      return [];
+    } catch (err: any) {
+      if (
+        desmontadoRef.current ||
+        userIdAtualRef.current !== userIdNaChamada ||
+        geracaoPaginacaoClienteRef.current !== geracaoNaChamada ||
+        err?.name === "AbortError" ||
+        err?.message === "Fetch is aborted" ||
+        err?.message?.includes("aborted")
+      ) {
+        return [];
+      }
+      if (ehConsultaSemResposta(err)) controlador.abort();
+      console.error("Error loading more user orders:", err);
+      setErroCarregarMaisPedidosDoCliente(MENSAGEM_FALHA_CARREGAR_MAIS_PEDIDOS);
+      return [];
+    } finally {
+      if (maisPedidosAbortControllerRef.current === controlador) {
+        maisPedidosAbortControllerRef.current = null;
+        carregandoMaisRef.current = false;
+        if (
+          !desmontadoRef.current &&
+          geracaoPaginacaoClienteRef.current === geracaoNaChamada
+        ) {
+          setCarregandoMaisPedidosDoCliente(false);
+        }
+      }
+    }
+  }, [user, enabled, isAdmin]);
+
+  // Leitura síncrona do estado de truncamento da 1ª página logo após o
+  // `await fetchUserOrders(...)` (sem depender de um re-render intermediário).
+  const verificarSeTemMaisPedidosDoCliente = useCallback(
+    () =>
+      temMaisPedidosDoClienteRef.current &&
+      !ultimaLeituraDoClienteFalhouRef.current,
+    [],
+  );
+
   // Load orders with pagination (Admin) - Optimized
   const loadOrders = useCallback(
     async (
@@ -2799,6 +3403,7 @@ export function useOrders(
       // Quem o realtime já tinha inserido quando esta leitura saiu: a resposta
       // o conta; só os que entrarem DEPOIS precisam ser somados ao total.
       const inseridosNoInicio = new Set(idsInseridosPeloRealtimeRef.current);
+      const geracaoAdmin = lerGeracaoDosCachesDeAdmin();
 
       try {
         if (!silent) {
@@ -2830,6 +3435,10 @@ export function useOrders(
           PRAZO_DA_LISTA_DO_PAINEL_MS,
           () => erroDeConsultaSemResposta(),
         );
+
+        if (geracaoAdmin !== lerGeracaoDosCachesDeAdmin()) {
+          return { orders: [], total: 0 };
+        }
 
         if (error) throw error;
 
@@ -2879,7 +3488,8 @@ export function useOrders(
           err?.message?.includes("aborted") ||
           // Consulta já substituída por outra (troca de filtro): o prazo
           // dela estourando não é falha da lista que está na tela.
-          signal.aborted
+          signal.aborted ||
+          geracaoAdmin !== lerGeracaoDosCachesDeAdmin()
         ) {
           return { orders: [], total: 0 };
         }
@@ -2912,7 +3522,11 @@ export function useOrders(
           recarregarAdminDepoisDoVooRef.current = false;
           // O pedido ausente pode vir no retrato antigo. Relê só DEPOIS dele,
           // para a resposta atrasada não sobrescrever a recarga corretiva.
-          if (precisaRecarregar && !signal.aborted) {
+          if (
+            precisaRecarregar &&
+            !signal.aborted &&
+            geracaoAdmin === lerGeracaoDosCachesDeAdmin()
+          ) {
             if (debounceRecarregarInsertRef.current) {
               clearTimeout(debounceRecarregarInsertRef.current);
             }
@@ -2958,10 +3572,13 @@ export function useOrders(
       // devolveu, com microssegundos e fuso: passar por `Date` cortaria para
       // milissegundos. A posição (`p_page`) só anda DENTRO de um mesmo
       // instante maior que a página (importação, lote), ordenado pelo id.
-      // Como a chave é inclusiva, toda página depois da primeira relê pelo
-      // menos o último pedido: rende no máximo PAGE_SIZE - 1 novos. O + 2:
-      // a 1ª página e a que confere o fim depois de uma página cheia.
-      const MAX_PAGES = Math.ceil(MAX_ORDERS / (PAGE_SIZE - 1)) + 2;
+      // Com a chave inclusiva, uma página cheia que relê K pedidos deixa
+      // no máximo PAGE_SIZE - K já lidos na próxima fronteira (se a data
+      // mudar). Se a data não mudar, a página seguinte avança pelo offset
+      // e não relê a atual. Assim, com o filtro estável, cada par de páginas
+      // cheias soma pelo menos PAGE_SIZE pedidos novos, mesmo com empates.
+      // A folga cobre a confirmação final por página curta ou vazia.
+      const MAX_PAGES = 2 * Math.ceil(MAX_ORDERS / PAGE_SIZE) + 2;
       const pedidos: Order[] = [];
       const ids = new Set<string>();
       let totalEsperado: number | undefined;
@@ -3981,6 +4598,7 @@ export function useOrders(
 
   const handleRealtimeDelete = useCallback((oldId: string | undefined) => {
     if (oldId) {
+      idsDePaginasExtrasRef.current.delete(oldId);
       // P-2 (laudo varredura 01/09): SEM gravação de cache aqui — mesmo
       // motivo do insert/update acima. O cache se renova no fetch.
       setOrders((prev) => prev.filter((o) => o.id !== oldId));
@@ -4370,33 +4988,60 @@ export function useOrders(
     const setupRealtime = async () => {
       if (isUnmounting || isConnecting) return;
 
-      const existing = globalOrderSubscriptions.get(channelId);
-      if (existing) {
-        entrarNoCanal(existing);
-        return;
+      let subObj = globalOrderSubscriptions.get(channelId);
+      if (subObj) {
+        entrarNoCanal(subObj);
+        if (subObj.channel || subObj.criandoCanal) {
+          return;
+        }
+      } else {
+        subObj = {
+          channel: null,
+          refCount: 1,
+          callbacks: new Set([onEvent]),
+          statusHandlers: new Set([aoMudarOStatus]),
+        };
+        globalOrderSubscriptions.set(channelId, subObj);
       }
 
+      const subAlvo = subObj;
+      subAlvo.criandoCanal = true;
       isConnecting = true;
-      try {
-        console.log(
-          `[Realtime] Creating new order channel (${isAdmin ? "Admin" : "User"}): ${channelId}`,
-        );
-        const channel = supabase.channel(channelId);
 
-        channel.on(
-          "postgres_changes",
-          {
-            event: "*",
-            schema: "public",
-            table: "marketplace_orders",
-            ...(isAdmin ? {} : { filter: `user_id=eq.${user.id}` }),
-          },
-          async (payload) => {
-            // Leader posts message to other tabs
-            publicarNoBc({ type: "order_change", channelId, payload });
+      const abrirCanal = () => {
+        const subAtual = globalOrderSubscriptions.get(channelId);
+        if (
+          subAtual !== subAlvo ||
+          subAtual.channel ||
+          subAtual.refCount <= 0
+        ) {
+          subAlvo.criandoCanal = false;
+          isConnecting = false;
+          return;
+        }
 
-            const sub = globalOrderSubscriptions.get(channelId);
-            if (sub) {
+        let channel: ReturnType<typeof supabase.channel> | null = null;
+        try {
+          console.log(
+            `[Realtime] Creating new order channel (${isAdmin ? "Admin" : "User"}): ${channelId}`,
+          );
+          channel = supabase.channel(channelId);
+
+          channel.on(
+            "postgres_changes",
+            {
+              event: "*",
+              schema: "public",
+              table: "marketplace_orders",
+              ...(isAdmin ? {} : { filter: `user_id=eq.${user.id}` }),
+            },
+            async (payload) => {
+              const sub = globalOrderSubscriptions.get(channelId);
+              if (!sub || sub.channel !== channel) return;
+
+              // Leader posts message to other tabs
+              publicarNoBc({ type: "order_change", channelId, payload });
+
               const cbPromises = Array.from(sub.callbacks).map((cb) => {
                 try {
                   return Promise.resolve(cb(payload));
@@ -4406,35 +5051,34 @@ export function useOrders(
                 }
               });
               await Promise.all(cbPromises);
-            }
-          },
-        );
+            },
+          );
 
-        const subObj: SharedSubscription = {
-          channel,
-          refCount: 1,
-          callbacks: new Set([onEvent]),
-          statusHandlers: new Set([aoMudarOStatus]),
-        };
-        globalOrderSubscriptions.set(channelId, subObj);
+          subAtual.channel = channel;
+          subAtual.criandoCanal = false;
 
-        channel.subscribe(async (status: any, err?: any) => {
-          isConnecting = false;
-
-          // B1 (revisão de 26/08/2026): a ESCRITA do estado vem ANTES da
-          // guarda de instância, condicionada à IDENTIDADE DO CANAL —
-          // `podeEscreverStatusDoCanal` (ver o docstring dela, acima) nunca
-          // olha `isUnmounting`. O canal físico sobrevive ao desmonte de
-          // quem o criou (remount reaproveita via refCount++, sem chamar
-          // `channel.subscribe` de novo), e este callback continua sendo a
-          // ÚNICA fonte de status daquele canal.
-          if (
-            podeEscreverStatusDoCanal(
+          channel.subscribe(async (status: any, err?: any) => {
+            const subDoMapa = globalOrderSubscriptions.get(channelId);
+            const ehCanalAtual = podeEscreverStatusDoCanal(
               channelId,
               channel,
               globalOrderSubscriptions,
-            )
-          ) {
+            );
+            // Canal já substituído, fechado ou removido (inclusive reentrância
+            // síncrona de `channel.leave() -> onClose("CLOSED")` dentro de
+            // `registrarSaidaDoCanal`): descarta antes de tocar `isConnecting`
+            // ou `statusHandlers`.
+            if (!ehCanalAtual) return;
+
+            isConnecting = false;
+
+            // B1 (revisão de 26/08/2026): a ESCRITA do estado vem ANTES da
+            // guarda de instância, condicionada à IDENTIDADE DO CANAL —
+            // `podeEscreverStatusDoCanal` (ver o docstring dela, acima) nunca
+            // olha `isUnmounting`. O canal físico sobrevive ao desmonte de
+            // quem o criou (remount reaproveita via refCount++, sem chamar
+            // `channel.subscribe` de novo), e este callback continua sendo a
+            // ÚNICA fonte de status daquele canal.
             const novoStatus = proximoEstadoConexao(status);
             definirStatusConexao(channelId, novoStatus);
             // C2: a aba NÃO-líder aprende a saúde deste socket pelo MESMO
@@ -4445,30 +5089,62 @@ export function useOrders(
               channelId,
               status: novoStatus,
             });
-          }
-
-          // O tratamento (reconexão, recarga ao confirmar) é de quem está VIVO
-          // no canal, não de quem o criou: este callback nasceu na montagem
-          // criadora, que pode já ter saído. Cada montagem viva responde por
-          // si (`aoMudarOStatus`, que mantém a guarda por instância); a
-          // encerrada já saiu da lista e não volta a trabalhar.
-          for (const tratar of Array.from(subObj.statusHandlers)) {
-            try {
-              tratar(status, err);
-            } catch (e) {
-              console.error("[Realtime] Order status handler error:", e);
+            if (status === "CLOSED" && channel) {
+              // Canal morreu: solta a instância morta preservando os
+              // assinantes vivos (`refCount`, `callbacks`, `statusHandlers`)
+              // e registra a saída antes de `handleReconnect -> setupRealtime`
+              // abrir um canal novo sem colidir no estado `"leaving"`.
+              if (subDoMapa && subDoMapa.channel === channel) {
+                subDoMapa.channel = null;
+              }
+              void registrarSaidaDoCanal(channelId, channel);
             }
+
+            // O tratamento (reconexão, recarga ao confirmar) é de quem está VIVO
+            // no canal, não de quem o criou: este callback nasceu na montagem
+            // criadora, que pode já ter saído. Cada montagem viva responde por
+            // si (`aoMudarOStatus`, que mantém a guarda por instância); a
+            // encerrada já saiu da lista e não volta a trabalhar.
+            for (const tratar of Array.from(subAtual.statusHandlers)) {
+              try {
+                tratar(status, err);
+              } catch (e) {
+                console.error("[Realtime] Order status handler error:", e);
+              }
+            }
+          });
+        } catch (err) {
+          console.error("[Realtime] Orders critical setup error:", err);
+          if (channel && subAtual.channel === channel) {
+            subAtual.channel = null;
           }
-        });
-      } catch (err) {
-        console.error("[Realtime] Orders critical setup error:", err);
-        isConnecting = false;
-        // A criação do canal falhou antes de chegar a `channel.subscribe` —
-        // não há status do SDK para traduzir aqui, mas `handleReconnect()`,
-        // logo abaixo, vai tentar de novo do mesmo jeito.
-        definirStatusConexao(channelId, "reconectando");
-        handleReconnect();
+          subAlvo.criandoCanal = false;
+          isConnecting = false;
+          // A criação do canal falhou antes de chegar a `channel.subscribe` —
+          // não há status do SDK para traduzir aqui, mas a reconexão vai
+          // tentar de novo do mesmo jeito.
+          definirStatusConexao(channelId, "reconectando");
+          if (isUnmounting && subAtual.refCount > 0) {
+            // A montagem criadora desmontou durante `aguardarSaidaDoCanal`, mas
+            // há outra montagem viva no canal: despacha para os handlers vivos
+            // assumirem o `handleReconnect()` em vez de ficar preso.
+            for (const tratar of Array.from(subAtual.statusHandlers)) {
+              try {
+                tratar("CHANNEL_ERROR", err);
+              } catch (e) {
+                console.error("[Realtime] Order status handler error:", e);
+              }
+            }
+          } else {
+            handleReconnect();
+          }
+        }
+      };
+
+      if (temSaidaDoCanalEmCurso(channelId)) {
+        await aguardarSaidaDoCanal(channelId);
       }
+      abrirCanal();
     };
 
     const handleReconnect = (initialDelay?: number) => {
@@ -4484,9 +5160,9 @@ export function useOrders(
           if (isUnmounting) return;
           try {
             await recarregarAposReconexaoRef.current();
-            if (!isUnmounting) setupRealtime();
+            if (!isUnmounting) void setupRealtime();
           } catch {
-            if (!isUnmounting) setupRealtime();
+            if (!isUnmounting) void setupRealtime();
           }
         },
         timeout + Math.random() * 1000,
@@ -4510,8 +5186,18 @@ export function useOrders(
         }
         existing.refCount++;
         entrarNoCanal(existing);
+        if (!existing.channel && !existing.criandoCanal) {
+          void setupRealtime();
+        }
       } else {
-        setupRealtime();
+        const subObj: SharedSubscription = {
+          channel: null,
+          refCount: 1,
+          callbacks: new Set([onEvent]),
+          statusHandlers: new Set([aoMudarOStatus]),
+        };
+        globalOrderSubscriptions.set(channelId, subObj);
+        void setupRealtime();
       }
       // Avisa as abas que estão perguntando: daqui para a frente esta aba serve
       // a tela (o pedido de status delas pode ter chegado antes de eu ligar).
@@ -4563,12 +5249,16 @@ export function useOrders(
       clearTimeout(onlineTimeout);
       onlineTimeout = setTimeout(() => {
         const sub = globalOrderSubscriptions.get(channelId);
-        if ((!sub || sub.refCount <= 0) && !isUnmounting && !isConnecting) {
+        if (
+          (!sub || !sub.channel || sub.refCount <= 0) &&
+          !isUnmounting &&
+          !isConnecting
+        ) {
           console.log("[Realtime] Orders online. Checking...");
           retryCount = 0;
           clearTimeout(reconnectTimeout);
           recarregarAposReconexaoRef.current().then(() => {
-            if (!isUnmounting) setupRealtime();
+            if (!isUnmounting) void setupRealtime();
           });
         }
       }, 500);
@@ -4605,7 +5295,11 @@ export function useOrders(
                 // de qualquer canal novo existir. Ver o docstring de
                 // `limparStatusConexao`, acima.
                 limparStatusConexao(channelId);
-                supabase.removeChannel(currentSub.channel).catch(() => {});
+                if (currentSub.channel) {
+                  const canalParaRemover = currentSub.channel;
+                  currentSub.channel = null;
+                  void registrarSaidaDoCanal(channelId, canalParaRemover);
+                }
                 console.log(
                   `[Realtime] Cleaned up shared channel after debounce: ${channelId}`,
                 );
@@ -5001,9 +5695,11 @@ export function useOrders(
               (geracaoDoPedidoNoRealtimeRef.current.get(orderId) ?? 0) !==
               geracaoAntesDaReleitura;
             if (!chegouMaisNovoDuranteAReleitura) {
-              cachedAdminOrders = (cachedAdminOrders || []).map((o) =>
-                o.id === orderId ? { ...o, status: statusVerdadeiro } : o,
-              );
+              cachedAdminOrders = cachedAdminOrders
+                ? cachedAdminOrders.map((o) =>
+                    o.id === orderId ? { ...o, status: statusVerdadeiro } : o,
+                  )
+                : null;
               setOrders((prev) =>
                 prev.map((o) =>
                   o.id === orderId ? { ...o, status: statusVerdadeiro } : o,
@@ -5075,29 +5771,32 @@ export function useOrders(
           updatedAt: pedidoNaTela.updatedAt,
         };
         atualizacaoOtimistaAplicada = true;
-        cachedAdminOrders = (cachedAdminOrders || []).map((o) => {
-          if (o.id === orderId) {
-            const updatedOrder = Object.assign({}, o);
-            updatedOrder.status = status;
-            // Achado da Task 5 (26/08/2026): sem isto, cancelar pelo painel
-            // um pedido JÁ ENVIADO entrava no cache com
-            // `cancelledAfterShipping: false` até o servidor responder.
-            // Achado da revisão de 26/08/2026 (rodada 4): isto NÃO alimenta
-            // `baldeDeEstorno` — desde o BLOQUEIA 1 da rodada anterior os
-            // dois baldes leem `pedidosCancelados` (a consulta PRÓPRIA, ver
-            // `fetchPedidosCancelados`), nunca `orders`/`cachedAdminOrders`.
-            // A derivação aqui continua certa por manter ESTE campo coerente
-            // nesta fatia de estado enquanto o servidor não responde — só a
-            // razão de existir mudou.
-            updatedOrder.cancelledAfterShipping = derivarCancelledAfterShipping(
-              o.status,
-              status,
-              o.cancelledAfterShipping,
-            );
-            return updatedOrder;
-          }
-          return o;
-        });
+        cachedAdminOrders = cachedAdminOrders
+          ? cachedAdminOrders.map((o) => {
+              if (o.id === orderId) {
+                const updatedOrder = Object.assign({}, o);
+                updatedOrder.status = status;
+                // Achado da Task 5 (26/08/2026): sem isto, cancelar pelo painel
+                // um pedido JÁ ENVIADO entrava no cache com
+                // `cancelledAfterShipping: false` até o servidor responder.
+                // Achado da revisão de 26/08/2026 (rodada 4): isto NÃO alimenta
+                // `baldeDeEstorno` — desde o BLOQUEIA 1 da rodada anterior os
+                // dois baldes leem `pedidosCancelados` (a consulta PRÓPRIA, ver
+                // `fetchPedidosCancelados`), nunca `orders`/`cachedAdminOrders`.
+                // A derivação aqui continua certa por manter ESTE campo coerente
+                // nesta fatia de estado enquanto o servidor não responde — só a
+                // razão de existir mudou.
+                updatedOrder.cancelledAfterShipping =
+                  derivarCancelledAfterShipping(
+                    o.status,
+                    status,
+                    o.cancelledAfterShipping,
+                  );
+                return updatedOrder;
+              }
+              return o;
+            })
+          : null;
 
         setOrders((prev) =>
           prev.map((o) => {
@@ -5386,9 +6085,11 @@ export function useOrders(
             ? data.returned_to_seller_at
             : new Date().toISOString();
 
-        cachedAdminOrders = (cachedAdminOrders || []).map((o) =>
-          o.id === orderId ? { ...o, returnedToSellerAt: returnedAt } : o,
-        );
+        cachedAdminOrders = cachedAdminOrders
+          ? cachedAdminOrders.map((o) =>
+              o.id === orderId ? { ...o, returnedToSellerAt: returnedAt } : o,
+            )
+          : null;
 
         setOrders((prev) =>
           prev.map((o) =>
@@ -5531,13 +6232,15 @@ export function useOrders(
         // A cópia guardada não recebe o evento ao vivo: se a lista da tela
         // já tem versão mais nova, a cópia recebe ESSA, não a resposta antiga.
         const naTela = ordersRef.current.find((o) => o.id === orderId);
-        cachedAdminOrders = (cachedAdminOrders || []).map((o) =>
-          o.id !== orderId
-            ? o
-            : naTela && maisNovo(naTela, naLista)
-              ? naTela
-              : { ...o, ...camposDoRecebimento },
-        );
+        cachedAdminOrders = cachedAdminOrders
+          ? cachedAdminOrders.map((o) =>
+              o.id !== orderId
+                ? o
+                : naTela && maisNovo(naTela, naLista)
+                  ? naTela
+                  : { ...o, ...camposDoRecebimento },
+            )
+          : null;
 
         setOrders((prev) =>
           prev.map((o) =>
@@ -6059,6 +6762,7 @@ export function useOrders(
           ...(codigo ? { codigo } : {}),
           ...(verificacao ? { verificacao } : {}),
           ...(typeof httpStatus === "number" ? { httpStatus } : {}),
+          ...(ehConexaoCaiuSemResposta(error) ? { conexaoCaiu: true } : {}),
         });
       }
       if (data?.error) {
@@ -6105,12 +6809,13 @@ export function useOrders(
       //
       // Agora quem envia é a edge function, e ela responde. `true` aqui passa
       // a significar "o e-mail saiu", que é o que a tela sempre afirmou.
-      // Sem prometer "minutos": o teto de envios (5 por pedido, 10 por
-      // e-mail, 40 por loja, em janela de 24 h) volta da edge como a mesma
+      // Sem prometer "minutos": o teto de envios (2 por pedido de visitante,
+      // 5 por pedido de conta, 10 por e-mail, 40 por loja, em janela de 24 h;
+      // migration 20261680000000) volta da edge como a mesma
       // falha de uma pane de e-mail, e a tela não os distingue. Tentar de novo
       // em minutos não resolve o teto, que pode durar até 24 horas.
       const NAO_ENVIOU =
-        "Não conseguimos enviar seu código agora. Tente de novo mais tarde. Se já pediu vários códigos hoje, o limite do dia pode levar até 24 horas para liberar: fale com a loja.";
+        "Não conseguimos enviar seu código agora. Tente de novo mais tarde, sem pressa: um pedido feito sem conta tem só 2 envios por dia, e uma falha como esta pode ter gastado um deles. Se já usou os envios de hoje, o limite do dia pode levar até 24 horas para liberar: fale com a loja.";
       // Mensagem única para "pedido não existe", "e-mail não bate" e
       // "fragmento curto demais": distinguir os três diria a quem está
       // adivinhando qual metade ele já acertou (AUTH-010, #118).
@@ -6443,6 +7148,9 @@ export function useOrders(
       if (userOrdersAbortControllerRef.current) {
         userOrdersAbortControllerRef.current.abort();
       }
+      if (maisPedidosAbortControllerRef.current) {
+        maisPedidosAbortControllerRef.current.abort();
+      }
       if (adminOrdersAbortControllerRef.current) {
         adminOrdersAbortControllerRef.current.abort();
       }
@@ -6475,6 +7183,9 @@ export function useOrders(
     // Falha pendente do carregamento dos pedidos do cliente (ver o estado,
     // acima). Campo ACRESCENTADO: nenhum dos existentes mudou de forma.
     ordersLoadError,
+    temMaisPedidosDoCliente,
+    carregandoMaisPedidosDoCliente,
+    erroCarregarMaisPedidosDoCliente,
     erroDaListagem,
     totalOrders,
     // Estado da conexão realtime (auditoria de 26/08/2026) — ver o
@@ -6483,6 +7194,8 @@ export function useOrders(
     // colapsar num booleano na tela que consumir isto.
     realtimeConnectionStatus: connectionStatus,
     fetchUserOrders,
+    carregarMaisPedidosDoCliente,
+    verificarSeTemMaisPedidosDoCliente,
     loadOrders, // New pagination function
     buscarPedidosDoFiltroParaExportar,
     fetchOrders, // Legacy alias

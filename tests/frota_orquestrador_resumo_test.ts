@@ -259,6 +259,44 @@ Deno.test("semChaves troca as três famílias e deixa o resto como veio", () => 
   assertEquals(semChaves("sem nada de chave"), "sem nada de chave");
 });
 
+Deno.test("semChaves troca CADA família que o cabeçalho promete, uma por uma e dentro de uma frase de erro da API (valores inventados, nenhum segredo real)", () => {
+  const amostras = {
+    "sb_secret_ (chave secreta do Supabase)": "sb_secret_FALSA_00",
+    sb_publishable_: "sb_publishable_FALSA_0000_falsa",
+    "sbp_ (token de acesso do Supabase)": "sbp_FALSA0000falsa",
+    "ghp_ (token pessoal do GitHub)": "ghp_FALSA0000falsa",
+    "ghs_ (GITHUB_TOKEN do job)": "ghs_FALSA0000falsa",
+    "ghr_ (token de renovação do GitHub)": "ghr_FALSA0000falsa",
+    gho_: "gho_FALSA0000falsa",
+    ghu_: "ghu_FALSA0000falsa",
+    "github_pat_ (token fino do GitHub)": "github_pat_FALSA_0000_falsa",
+    "JWT (eyJ…)": "eyJFALSO0000.falso0000.falso0000",
+  };
+  for (const [familia, chave] of Object.entries(amostras)) {
+    assertEquals(semChaves(chave), "[chave removida]", familia);
+    const frase = `HTTP 401 da API: {"detalhe":"credencial ${chave} recusada"} (loja x)`;
+    const saida = semChaves(frase);
+    assert(!saida.includes(chave), `${familia}: a chave saiu em ${saida}`);
+    assertEquals(
+      saida,
+      'HTTP 401 da API: {"detalhe":"credencial [chave removida] recusada"} (loja x)',
+      familia,
+    );
+  }
+  // duas chaves de famílias diferentes na mesma linha: as duas somem
+  assertEquals(
+    semChaves(
+      `${amostras["ghs_ (GITHUB_TOKEN do job)"]} e ${amostras["sb_secret_ (chave secreta do Supabase)"]}`,
+    ),
+    "[chave removida] e [chave removida]",
+  );
+  // o que parece, mas não é chave, fica como veio
+  assertEquals(
+    semChaves("github_pat e sb_secret sem sufixo"),
+    "github_pat e sb_secret sem sufixo",
+  );
+});
+
 Deno.test("pasta relativa ou dentro do repositório é recusada, e nada é gravado", () => {
   const p = pastas();
   // relativa e única: se a guarda falhar, a sobra sai no finally
@@ -392,5 +430,107 @@ Deno.test("achado 1: a loja que NÃO é a da parada mas tem disparo a destravar 
     assert(!md4.includes("--resolver"));
   } finally {
     p.limpar();
+  }
+});
+
+// ------------- Escala 300 (A4): refsParaGravar O(1) para checkpoints
+
+Deno.test("A4: refsParaGravar: [] grava só resumo.json e resumo.md (2 arquivos), com EM_ANDAMENTO e Rodar de novo", () => {
+  const p = pastas();
+  try {
+    const r = { ...resultadoDividido(), estado: "EM_ANDAMENTO", parada: null };
+    const gravado = gravarResumo({
+      pasta: p.saida,
+      resultado: r,
+      retomada: RETOMADA,
+      raizDoRepo: p.raiz,
+      agora: () => Date.parse("2026-12-03T12:00:00Z"),
+      refsParaGravar: [],
+    });
+    const nomes = fs.readdirSync(p.saida).sort();
+    assertEquals(nomes, [ARQUIVO_DO_RESUMO_JSON, ARQUIVO_DO_RESUMO_MD].sort());
+    assertEquals(gravado.arquivos.length, 2);
+    const md = fs.readFileSync(
+      path.join(p.saida, ARQUIVO_DO_RESUMO_MD),
+      "utf8",
+    );
+    assertStringIncludes(md, "**Estado: EM_ANDAMENTO**");
+    assertStringIncludes(md, "## Rodar de novo");
+    assertStringIncludes(md, RETOMADA);
+    const json = JSON.parse(
+      fs.readFileSync(path.join(p.saida, ARQUIVO_DO_RESUMO_JSON), "utf8"),
+    );
+    assertEquals(json.estado, "EM_ANDAMENTO");
+    assertEquals(json.lojas.length, 4);
+  } finally {
+    p.limpar();
+  }
+});
+
+Deno.test("A4: refsParaGravar: [ref] (e Set / duplicado) grava só 3 arquivos e preserva loja-*.md anteriores", () => {
+  const p = pastas();
+  try {
+    // 1ª loja concluída: grava resumo.json, resumo.md e loja-C.md (3 arquivos)
+    const g1 = gravarResumo({
+      pasta: p.saida,
+      resultado: resultadoDividido(),
+      retomada: RETOMADA,
+      raizDoRepo: p.raiz,
+      refsParaGravar: [C, C],
+    });
+    assertEquals(g1.arquivos.length, 3);
+    assertEquals(
+      fs.readdirSync(p.saida).sort(),
+      [`loja-${C}.md`, ARQUIVO_DO_RESUMO_JSON, ARQUIVO_DO_RESUMO_MD].sort(),
+    );
+
+    // 2ª loja concluída (via Set): grava só 3 arquivos (reaproveita loja-C.md no disco)
+    const g2 = gravarResumo({
+      pasta: p.saida,
+      resultado: resultadoDividido(),
+      retomada: RETOMADA,
+      raizDoRepo: p.raiz,
+      refsParaGravar: new Set([L2]),
+    });
+    assertEquals(g2.arquivos.length, 3);
+    assert(g2.arquivos.some((c) => c.endsWith(`loja-${L2}.md`)));
+    assert(!g2.arquivos.some((c) => c.endsWith(`loja-${C}.md`)));
+    assertEquals(
+      fs.readdirSync(p.saida).sort(),
+      [
+        `loja-${C}.md`,
+        `loja-${L2}.md`,
+        ARQUIVO_DO_RESUMO_JSON,
+        ARQUIVO_DO_RESUMO_MD,
+      ].sort(),
+    );
+  } finally {
+    p.limpar();
+  }
+});
+
+Deno.test("A4: refsParaGravar inválido (null, texto, ref fora do formato) recusa ANTES de gravar qualquer arquivo", () => {
+  for (const invalido of [null, "canario", 42, {}, ["../../fora"], ["CURTO"]]) {
+    const p = pastas();
+    try {
+      assertThrows(
+        () =>
+          gravarResumo({
+            pasta: p.saida,
+            resultado: resultadoDividido(),
+            raizDoRepo: p.raiz,
+            refsParaGravar: invalido,
+          }),
+        Error,
+        "resumo",
+        JSON.stringify(invalido),
+      );
+      assert(
+        !fs.existsSync(p.saida) || fs.readdirSync(p.saida).length === 0,
+        `gravou com ${JSON.stringify(invalido)}`,
+      );
+    } finally {
+      p.limpar();
+    }
   }
 });

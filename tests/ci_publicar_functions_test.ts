@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { createRequire } from "node:module";
+import { parse } from "https://deno.land/std@0.177.0/encoding/yaml.ts";
 import { fromFileUrl } from "https://deno.land/std@0.177.0/path/mod.ts";
 /**
  * O workflow "Publicar edge functions (Supabase)" só publica o que foi pedido,
@@ -27,17 +28,27 @@ import { fromFileUrl } from "https://deno.land/std@0.177.0/path/mod.ts";
  *
  * Extraído e não copiado: copiado, o teste passaria enquanto o arquivo
  * apodrece.
+ *
+ * 01/12/2026 (T1-bis do plano E2): o corpo da validação e o dos passos da loja
+ * assinante moram em scripts/publicacao/publicar-functions-da-loja.sh, e cada
+ * passo chama a sua etapa. Os testes daqui leem o workflow EXPANDIDO (cada
+ * chamada trocada pelo corpo da etapa, na forma que o passo tinha:
+ * tests/publicar_functions_da_loja_corpo.ts) — o código que o runner executa.
+ * O gerador (lojas-nos-workflows.cjs) continua medido no arquivo cru.
  */
 import {
   assert,
   assertEquals,
   assertStringIncludes,
 } from "https://deno.land/std@0.177.0/testing/asserts.ts";
+import { workflowExpandido } from "./publicar_functions_da_loja_corpo.ts";
 
 const WORKFLOW = fromFileUrl(
   new URL("../.github/workflows/publicar-functions.yml", import.meta.url),
 );
 const RAIZ = fromFileUrl(new URL("..", import.meta.url));
+/** O workflow com cada chamada ao arquivo da loja trocada pelo corpo da etapa. */
+const lerWorkflow = () => workflowExpandido(RAIZ);
 const REF_IKCOUS_PUBLICADA = "cafkrminfnokvgjqtkle";
 const REF_LOJA = "dekxabvqdsuukijblazl";
 const REF_SAVY = "gnjsrucsmjkajijrakzr";
@@ -106,7 +117,7 @@ async function validar(
   expectedSha = "",
   actualSha = "a".repeat(40),
 ) {
-  const yaml = await Deno.readTextFile(WORKFLOW);
+  const yaml = lerWorkflow();
   const bloco = blocoRunDoStep(yaml, "Resolve o projeto e valida os nomes");
   const saida = await Deno.makeTempFile({ prefix: "publicar_out_" });
   const proc = new Deno.Command("bash", {
@@ -139,7 +150,7 @@ async function validar(
 }
 
 Deno.test("o workflow de publicação, do jeito que está no arquivo", async (t) => {
-  const yaml = semComentarios(await Deno.readTextFile(WORKFLOW));
+  const yaml = semComentarios(lerWorkflow());
 
   await t.step(
     "só dispara à mão: workflow_dispatch e nenhum gatilho automático",
@@ -216,32 +227,24 @@ Deno.test("o workflow de publicação, do jeito que está no arquivo", async (t)
   );
 
   await t.step(
-    "os destinos são fechados pelo cadastro de lojas (CAF, Savy, sandbox e loja hoje): menu gerado dele e validação de novo",
+    "os destinos são fechados pelo cadastro de lojas (CAF, Savy, sandbox e loja hoje): projeto é string obrigatório validado por lojas.cjs validar",
     async () => {
-      // 25/11/2026: o ref de cada destino saiu do YAML e mora em
-      // scripts/frota/lojas.json; o menu (choice) é GERADO do mesmo cadastro
-      // (bloco LOJAS-OPCOES-ASSINANTES-PRIMEIRO: as lojas no ar primeiro) e o
-      // passo "Resolve o projeto" recusa de novo o que não está lá ("loja
-      // desconhecida") ANTES de qualquer segredo. Os refs de cada destino são
-      // provados rodando o bloco (abaixo, em "o bloco de validação, rodado de
-      // verdade").
+      // T46-07: o ref de cada destino mora em scripts/frota/lojas.json;
+      // `projeto` é `type: string` obrigatório (sem `choice`/`options`, para
+      // escalar a 300+ lojas) e o passo "Resolve o projeto" recusa tudo que não
+      // está lá ("loja desconhecida") ANTES de qualquer segredo. Os refs de cada
+      // destino são provados rodando o bloco (abaixo, em "o bloco de validação,
+      // rodado de verdade").
       assert(!/\n\s+(loja|savy|sandbox)\) REF=/.test(yaml));
       assert(!yaml.includes("ikcous-publicada) REF="));
-      // (`yaml` aqui já vem sem comentários)
-      // assinantes primeiro (na ordem do cadastro), loja e sandbox no fim
-      const opcoes = [
-        ...assinantesDoCadastro().map((l) => l.projeto),
-        "loja",
-        "sandbox",
-      ];
-      assertStringIncludes(
-        yaml,
-        `type: choice\n        default: ikcous-publicada\n        options:\n${opcoes.map((o) => `          - ${o}\n`).join("")}`,
-      );
-      assertStringIncludes(
-        await Deno.readTextFile(WORKFLOW),
-        "# LOJAS-OPCOES-ASSINANTES-PRIMEIRO-INICIO",
-      );
+      const cru = lerWorkflow();
+      const doc = parse(cru);
+      const projeto = (doc.on ?? doc[true]).workflow_dispatch.inputs.projeto;
+      assertEquals(projeto.type, "string");
+      assertEquals(projeto.required, true);
+      assertEquals(projeto.default, "ikcous-publicada");
+      assert(!Object.hasOwn(projeto, "options"));
+      assert(!cru.includes("LOJAS-OPCOES"));
       assertStringIncludes(
         yaml,
         'node scripts/frota/lojas.cjs validar "$PROJETO"',
@@ -367,13 +370,20 @@ Deno.test("o workflow de publicação, do jeito que está no arquivo", async (t)
   );
 
   await t.step(
-    "um deploy por projeto de cada vez, nunca cancelado no meio",
+    "um deploy por projeto de cada vez, nunca cancelado no meio e sem descartar pendentes da fila (queue: max)",
     () => {
+      const m = yaml.match(/^concurrency:\r?\n([\s\S]*?)(?=^jobs:)/m);
+      assert(m, "bloco concurrency não encontrado em publicar-functions.yml");
+      const blocoConcurrency = m[1];
       assertStringIncludes(
-        yaml,
+        blocoConcurrency,
         "group: publicar-functions-${{ inputs.projeto }}",
       );
-      assertStringIncludes(yaml, "cancel-in-progress: false");
+      assertStringIncludes(blocoConcurrency, "cancel-in-progress: false");
+      assert(
+        /^\s*queue:\s*max\s*$/m.test(blocoConcurrency),
+        "concurrency precisa de `queue: max` para não cancelar silenciosamente o 2º disparo pendente quando entra o 3º",
+      );
     },
   );
 });
@@ -671,7 +681,7 @@ Deno.test("o bloco de validação, rodado de verdade", async (t) => {
   await t.step(
     "CAF usa apenas segredo dedicado e prova readonly antes do deploy",
     () => {
-      const yaml = semComentarios(Deno.readTextFileSync(WORKFLOW));
+      const yaml = semComentarios(lerWorkflow());
       const nomes = [
         "Confere o segredo IKCOUS publicada",
         "Prova somente leitura do banco CAF antes de publicar",
@@ -763,7 +773,7 @@ function seRoda(passo: string, projeto: string, modo: string): boolean {
 }
 
 Deno.test("publicar-functions: o passo 'Lista o que está no ar ANTES' da IKCOUS usa só o token IKCOUS, roda antes do deploy e também no modo listar", async () => {
-  const yaml = await Deno.readTextFile(WORKFLOW);
+  const yaml = lerWorkflow();
   const passos = passosDoWorkflow(yaml);
   const nomes = passos.map(([n]) => n);
   const iAntes = nomes.indexOf("Lista o que está no ar ANTES");
@@ -828,7 +838,7 @@ const linhaDoToken = (passo: string) =>
   passo.match(/^\s*SUPABASE_ACCESS_TOKEN: .+$/m)?.[0].trim() ?? null;
 
 Deno.test("publicar-functions: toda loja que o workflow publica registra o ANTES no resumo do run, com o MESMO token do deploy, antes dele", async () => {
-  const passos = passosDoWorkflow(await Deno.readTextFile(WORKFLOW));
+  const passos = passosDoWorkflow(lerWorkflow());
   for (const projeto of PROJETOS_QUE_PUBLICAM) {
     const rodam = passos
       .map(([n, p], i) => ({ n, p, i }))
@@ -868,7 +878,7 @@ Deno.test("publicar-functions: toda loja que o workflow publica registra o ANTES
  * bash, que ganha de qualquer binário do PATH), e devolve o resumo gravado. */
 async function rodarAntes(nomeDoPasso: string, supabase: string) {
   // pelo nome EXATO: "Lista o que está no ar ANTES" (IKCOUS) é prefixo dos outros
-  const passo = passosDoWorkflow(await Deno.readTextFile(WORKFLOW)).find(
+  const passo = passosDoWorkflow(lerWorkflow()).find(
     ([n]) => n === nomeDoPasso,
   );
   assert(passo, `passo "${nomeDoPasso}" ausente`);
@@ -932,7 +942,7 @@ Deno.test("publicar-functions: o ANTES grava a lista do CLI no resumo; se a list
 });
 
 Deno.test("publicar-functions: passo que falha antes do deploy impede o deploy (nenhum deploy com always/failure/cancelled nem continue-on-error)", async () => {
-  const yaml = await Deno.readTextFile(WORKFLOW);
+  const yaml = lerWorkflow();
   // Sem função de status no `if`, o GitHub põe `success() &&` na frente: um
   // passo anterior que falhou (o ANTES) pula o deploy.
   const deploys = passosDoWorkflow(yaml).filter(([, p]) =>
@@ -954,7 +964,7 @@ Deno.test("publicar-functions: passo que falha antes do deploy impede o deploy (
 });
 
 Deno.test("publicar-functions: com `listar` NENHUM passo de deploy (nem a prova do banco) roda; com nome real o comportamento é o de sempre", async () => {
-  const yaml = await Deno.readTextFile(WORKFLOW);
+  const yaml = lerWorkflow();
   const passos = passosDoWorkflow(yaml);
   const deploys = passos.filter(([, p]) =>
     p.includes("supabase functions deploy"),
@@ -1172,11 +1182,7 @@ Deno.test("publicar-functions: send-order-confirmation sobe na IKCOUS e na Savy,
   await t.step(
     "nenhum passo do workflow passa --no-verify-jwt (a verdade é o config.toml)",
     () => {
-      assert(
-        !semComentarios(Deno.readTextFileSync(WORKFLOW)).includes(
-          "--no-verify-jwt",
-        ),
-      );
+      assert(!semComentarios(lerWorkflow()).includes("--no-verify-jwt"));
     },
   );
 });
@@ -1602,7 +1608,7 @@ const DEPLOY_DA_ASSINANTE = "Publica loja assinante, uma function por vez";
 const ehProva = (nome: string) => nome.startsWith("Prova somente leitura");
 
 Deno.test("publicar-functions: a prova do dinheiro roda antes do deploy em toda assinante do ramo genérico (Savy e lojas novas), com --loja e o MESMO token do deploy", async () => {
-  const yaml = await Deno.readTextFile(WORKFLOW);
+  const yaml = lerWorkflow();
   const passos = passosDoWorkflow(yaml);
   const nomes = passos.map(([n]) => n);
   const iProva = nomes.indexOf(PROVA_DA_ASSINANTE);
@@ -1728,7 +1734,7 @@ Deno.test({
   sanitizeOps: false,
   sanitizeResources: false,
   fn: async () => {
-    const passo = passosDoWorkflow(await Deno.readTextFile(WORKFLOW)).find(
+    const passo = passosDoWorkflow(lerWorkflow()).find(
       ([n]) => n === PROVA_DA_ASSINANTE,
     );
     assert(passo, "passo da prova ausente");

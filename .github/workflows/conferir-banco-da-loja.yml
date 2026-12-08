@@ -19,7 +19,7 @@
 # job que ESCREVE é o `ledger`, e só quando `confirmar` for exatamente
 # `GRAVAR` — e só depois de uma pré-checagem do schema da própria faixa.
 #
-# PROJETO: menu fechado (choice) GERADO de scripts/frota/lojas.json e VALIDADO de novo contra ele (as chaves de
+# PROJETO: chave de loja (string) validada contra scripts/frota/lojas.json (as chaves de
 # `lojas`: hoje "loja"/"sandbox"/"ikcous-publicada"/"savy"; "loja desconhecida"
 # ANTES de qualquer segredo). Nunca um ref de texto livre — a rodada 2 da revisão
 # provou que `projeto_ref` cru habilitava "<ref>/restart#" e
@@ -470,6 +470,8 @@ on:
           - 218b-antes-o-frete-de-ida-so-sai-do-lucro-quando-foi-devolvido-base-vigente
           - 219a-conferir-a-despesa-nao-entra-no-caixa-fechado-aplicado
           - 219b-antes-a-despesa-nao-entra-no-caixa-fechado-base-vigente
+          - 220a-conferir-desistencia-por-contato
+          - 220b-antes-desistencia-por-contato
           - 221a-conferir-o-codigo-do-pedido-vale-nos-dois-celulares-aplicado
           - 221b-antes-o-codigo-do-pedido-vale-nos-dois-celulares-base-vigente
           - 223a-conferir-a-resposta-nao-apaga-a-mais-nova-aplicado
@@ -516,19 +518,42 @@ on:
           - 246b-antes-o-aviso-em-massa-nao-conta-a-equipe-base-vigente
           - 247a-conferir-o-banco-diz-o-seu-nivel-aplicado
           - 247b-antes-o-banco-diz-o-seu-nivel-ausente
+          - 248a-conferir-a-saude-da-loja-conta-os-aparelhos-do-aviso-aplicado
+          - 248b-antes-a-saude-da-loja-conta-os-aparelhos-do-aviso-base-vigente
+          - 249a-conferir-o-pedido-sem-item-e-recusado-aplicado
+          - 249b-antes-o-pedido-sem-item-e-recusado-base-vigente
+          - 250a-conferir-a-devolucao-inteira-devolve-o-que-foi-pago-aplicado
+          - 250b-antes-a-devolucao-inteira-devolve-o-que-foi-pago-base-vigente
+          - 251a-conferir-o-comprovante-aguenta-o-dia-forte-aplicado
+          - 251b-antes-o-comprovante-aguenta-o-dia-forte-base-vigente
+          - 252a-conferir-o-dinheiro-sem-registro-fica-anotado-aplicado
+          - 252b-antes-o-dinheiro-sem-registro-fica-anotado-ausente
+          - 259m-medir-devolucoes-por-fora-sem-origem-com-aviso-mp
+          - 256a-conferir-o-pedido-de-conta-sem-aceite-vence-em-7-dias-aplicado
+          - 256b-antes-o-pedido-de-conta-sem-aceite-vence-em-7-dias-base-vigente
+          - 256m-medir-o-pedido-de-conta-sem-aceite-antes-dos-7-dias
+          - 257a-conferir-a-conta-com-tres-pedidos-pelo-app-sem-pagar-espera-aplicado
+          - 257b-antes-a-conta-com-tres-pedidos-pelo-app-sem-pagar-espera-base-vigente
+          - 257m-medir-pedidos-pelo-app-sem-pagar-por-conta-90-dias
+          - 257n-medir-login-anonimo-e-pedidos-de-conta-anonima
+          - 254a-conferir-a-gestao-le-ha-quantos-dias-o-pedido-de-privacidade-espera-aplicado
+          - 254b-antes-a-gestao-le-ha-quantos-dias-o-pedido-de-privacidade-espera-ausente
+          - 258a-conferir-analise-por-categoria-filtra-pedidos-antes-aplicado
+          - 258b-antes-analise-por-categoria-filtra-pedidos-antes
+          - 260a-conferir-indices-banco-grande-aplicado
+          - 260b-antes-indices-banco-grande-ausente
+          - 261a-conferir-indices-banco-grande-fase2-aplicado
+          - 261b-antes-indices-banco-grande-fase2-ausente
+          - 262a-conferir-order-refunds-rls-initplan-aplicado
+          - 262b-antes-order-refunds-rls-initplan-base-vigente
+          - 263a-conferir-rpcs-paginadas-painel-escala-aplicado
+          - 263b-antes-rpcs-paginadas-painel-escala-base-vigente
           - backups
       projeto:
-        description: "Projeto de destino: o nome EXATO de uma loja de scripts/frota/lojas.json (hoje loja, sandbox, ikcous-publicada ou savy); todas as lojas assinantes exigem expected_sha; nome desconhecido e recusado antes de qualquer segredo — achado da rodada 2"
+        description: "Chave da loja em scripts/frota/lojas.json (ex.: loja, sandbox, ikcous-publicada, savy); todas as lojas assinantes exigem expected_sha; chave desconhecida e recusada antes de qualquer segredo"
         required: false
-        type: choice
+        type: string
         default: loja
-        options:
-          # LOJAS-OPCOES-INICIO (gerado de scripts/frota/lojas.json por scripts/frota/lojas-nos-workflows.cjs --escrever; nao editar a mao)
-          - loja
-          - sandbox
-          - ikcous-publicada
-          - savy
-          # LOJAS-OPCOES-FIM
       expected_sha:
         description: "So para loja assinante (todas menos loja e sandbox): o SHA completo (40 hex) do commit deste run (igual ao GITHUB_SHA); vazio em loja e sandbox"
         required: false
@@ -553,6 +578,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   conferir:
@@ -595,6 +621,19 @@ jobs:
         env:
           PROJETO: ${{ inputs.projeto }}
         run: node scripts/frota/lojas.cjs validar "$PROJETO" --saida-do-passo
+
+      # TRAVA MÚTUA COM A FROTA (T8 do plano E2, 01/12/2026; A11 do crítico): conferir
+      # também recusa, não só o apply. Loja da org (a que usa o segredo da org no
+      # cadastro) não é conferida à mão enquanto o frota.yml está em andamento ou na
+      # fila: a ficha que sairia daqui seria lida no meio do apply da frota. Falha
+      # CEDO, antes de qualquer segredo, e fechada (lista de runs ilegível = recusa).
+      # Lojas de fora da org passam sem consulta. Sem `if:` nem `continue-on-error`.
+      # Código: scripts/frota/orquestrador/trava-mutua.mjs (só `node:`).
+      - name: Recusa começar com a frota das lojas em andamento (loja da org)
+        env:
+          PROJETO: ${{ inputs.projeto }}
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/frota/orquestrador/trava-mutua.mjs recusar-se-frota "$PROJETO"
 
       # Cada alvo enxerga SÓ o seu segredo: a expressão `&& … || ''` nunca cai
       # no outro (segredo vazio dá '', não o segredo do vizinho).
@@ -698,6 +737,15 @@ jobs:
         env:
           PROJETO: ${{ inputs.projeto }}
         run: node scripts/frota/lojas.cjs validar "$PROJETO" --saida-do-passo
+
+      # TRAVA MÚTUA COM A FROTA (T8): o mesmo passo do job `conferir`. Hoje o ledger
+      # só grava em loja e sandbox, IKCOUS e Savy (fora da org), então a trava é
+      # inerte aqui; fica por defesa, para o dia em que uma loja da org ganhar faixa.
+      - name: Recusa começar com a frota das lojas em andamento (loja da org)
+        env:
+          PROJETO: ${{ inputs.projeto }}
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/frota/orquestrador/trava-mutua.mjs recusar-se-frota "$PROJETO"
 
       # Cada alvo enxerga SÓ o seu segredo (mesmas expressões do job `conferir`).
       # O script recusa, antes de qualquer requisição, qualquer faixa que não seja

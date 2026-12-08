@@ -19,6 +19,7 @@ interface CanalFiel {
   nome: string;
   estado: "fechado" | "juntado" | "saindo";
   ouvintes: Array<{ tabela: string; ouvinte: Ouvinte }>;
+  aoMudar?: (status: string) => void;
   on: (tipo: string, filtro: { table: string }, ouvinte: Ouvinte) => CanalFiel;
   subscribe: (aoMudar?: (status: string) => void) => CanalFiel;
 }
@@ -41,6 +42,7 @@ export function criarTempoRealFiel() {
       subscribe: (aoMudar) => {
         if (canal.estado === "fechado") {
           canal.estado = "juntado";
+          canal.aoMudar = aoMudar;
           queueMicrotask(() => aoMudar?.("SUBSCRIBED"));
         }
         return canal;
@@ -72,11 +74,23 @@ export function criarTempoRealFiel() {
       return lista.filter((c) => c.nome === nome && c.estado === "juntado");
     },
     /** Uma mudança na tabela chega só a quem está JUNTADO, como no servidor. */
-    emitir(tabela: string) {
+    emitir(tabela: string, payload?: unknown) {
       for (const canal of lista) {
         if (canal.estado !== "juntado") continue;
-        for (const o of canal.ouvintes) if (o.tabela === tabela) o.ouvinte();
+        for (const o of canal.ouvintes)
+          if (o.tabela === tabela) o.ouvinte(payload);
       }
+    },
+    /** Simula uma transição de status entregue pelo SDK ao canal atual. */
+    simularStatus(nome: string, status: string) {
+      const canal = lista.find((c) => c.nome === nome);
+      if (!canal) return;
+      if (status === "CLOSED") {
+        canal.estado = "fechado";
+      } else if (status === "SUBSCRIBED" && canal.estado !== "saindo") {
+        canal.estado = "juntado";
+      }
+      canal.aoMudar?.(status);
     },
   };
 }

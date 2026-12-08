@@ -300,6 +300,21 @@ async function lerConfiguracao(supabase: any, responder: Responder): Promise<Res
     return responder({ success: true, modo, ligados, provedores: Object.fromEntries(provedores) })
 }
 
+// Clientes anteriores não enviam a expectativa. Para a tela nova, confira a
+// mesma leitura que fornece a chave e define a origem da consulta ao provedor.
+function conferirAmbienteDaAba(esperado: unknown, salvo: unknown, responder: Responder): Response | null {
+    if (esperado === undefined) return null
+    if (typeof esperado !== 'boolean') {
+        return responder({ success: false, error: 'O ambiente esperado desta transportadora é inválido.' })
+    }
+    if (esperado === (salvo === true)) return null
+    return responder({
+        success: false,
+        motivo: 'ambiente_alterado',
+        error: 'O ambiente desta transportadora mudou em outra aba. Confira o modo e a chave antes de tentar de novo.',
+    })
+}
+
 // ── list_services ───────────────────────────────────────────────────────────
 
 async function listarServicos(body: any, supabase: any, responder: Responder): Promise<Response> {
@@ -307,6 +322,10 @@ async function listarServicos(body: any, supabase: any, responder: Responder): P
     const lidas = await lerCredenciais(supabase)
     if (!lidas.ok) return responder({ success: false, error: FALHA_DE_LEITURA }, 503)
     const salvas = lidas.linhas.get(provider)?.credentials ?? {}
+    if (provider !== 'frenet') {
+        const conflito = conferirAmbienteDaAba(body.sandboxEsperado, salvas.sandbox, responder)
+        if (conflito) return conflito
+    }
     const token = tokenDe({ token: body.token }) ?? tokenDe(salvas)
     if (contatoComControle(body.contact_email)) return responder({ success: false, error: MOTIVO_EMAIL_DE_CONTATO_INVALIDO })
 
@@ -431,6 +450,10 @@ async function testarPelaTela(body: any, supabase: any, responder: Responder): P
     if (!lidas.ok || !config) return responder({ success: false, error: FALHA_DE_LEITURA }, 503)
     const salvas = ehObjeto(lidas.linhas.get(provider)?.credentials) ? lidas.linhas.get(provider).credentials : {}
     const tokenDigitado = tokenDe({ token: digitadas.token })
+    if (!tokenDigitado && provider !== 'frenet') {
+        const conflito = conferirAmbienteDaAba(body.sandboxEsperado, salvas.sandbox, responder)
+        if (conflito) return conflito
+    }
     const credenciais = { ...salvas }
     if (tokenDigitado) credenciais.token = tokenDigitado
     if (typeof digitadas.sandbox === 'boolean' && tokenDigitado) credenciais.sandbox = digitadas.sandbox

@@ -285,9 +285,8 @@ export const Header = memo(function Header({
         } as React.CSSProperties
       }
     >
-      {/* Com Voltar: nome = tela - padding - gaps - sino - busca - Voltar/gap - selo/gap.
-          320/360/390: W-24-8-36-56-44-40 = 112/152/182px; 480: W-32-20-40-56-52-40 = 240px.
-          Sem Voltar sobram +44/+52px. Busca tem piso; nome usa largura natural, sem teto. */}
+      {/* Logo e nome partem da largura natural; a busca reserva espaço para
+          digitar e a marca cede quando Voltar e sino apertam a faixa. */}
       <div className="relative flex h-[var(--header-height)] items-center justify-between gap-1 px-3 xs:gap-2.5 xs:px-4 md:grid md:grid-cols-[minmax(0,max-content)_minmax(56px,1fr)_auto]">
         {/* LEFT: Logo and optional Back Button */}
         <div className="z-[70] flex min-w-0 shrink basis-auto items-center gap-2 xs:gap-3">
@@ -308,7 +307,10 @@ export const Header = memo(function Header({
           <button
             // Laudo 05/09, M3: `outline-none` apagava o anel de foco sem
             // repor — anel só para teclado, padrão do BottomNav (onda 1).
-            className="relative flex min-w-0 shrink cursor-pointer appearance-none items-center gap-2 border-none bg-transparent p-0 text-left outline-none transition-all duration-150 after:absolute after:-inset-x-1 after:-inset-y-2 after:content-[''] hover:opacity-80 focus-visible:ring-2 focus-visible:ring-zinc-900/50 active:scale-95"
+            className={cn(
+              "relative flex min-w-0 shrink cursor-pointer appearance-none items-center gap-2 border-none bg-transparent p-0 text-left outline-none transition-all duration-150 after:absolute after:-inset-x-1 after:-inset-y-2 after:content-[''] hover:opacity-80 focus-visible:ring-2 focus-visible:ring-zinc-900/50 active:scale-95",
+              logoSrc && "min-w-9",
+            )}
             onClick={() => {
               haptic.light();
               onNavigate("home");
@@ -316,12 +318,12 @@ export const Header = memo(function Header({
             aria-label="Ir para o Início"
           >
             {logoSrc ? (
-              <div className="flex h-8 w-[100px] items-center overflow-hidden rounded-[8px] xs:w-[120px]">
+              <div className="flex h-8 min-w-0 max-w-[100px] items-center overflow-hidden rounded-[8px] xs:max-w-[120px]">
                 <img
                   key={`${logoSelection.revision}:${logoState}`}
                   src={logoSrc}
                   alt={storeName}
-                  className="size-full object-contain object-left"
+                  className="h-8 w-auto min-w-0 max-w-full object-contain object-left [aspect-ratio:auto_1/1]"
                   onError={() => {
                     setLogoSelection((current) => {
                       // Falha só avança a candidata/revisão que a originou.
@@ -416,10 +418,10 @@ export const Header = memo(function Header({
               mass: 0.8,
             }}
             className={cn(
-              "mx-auto flex min-w-[56px] flex-1 justify-center px-1 sm:px-4 md:w-full overflow-hidden",
+              "mx-auto flex flex-1 justify-center px-1 sm:px-4 md:w-full overflow-hidden",
               activeToast
-                ? "max-w-[110px] xs:max-w-[145px] sm:max-w-[220px]"
-                : "max-w-lg",
+                ? "min-w-[56px] max-w-[110px] xs:max-w-[145px] sm:max-w-[220px]"
+                : "min-w-[min(140px,43vw)] max-w-[22rem] sm:max-w-lg",
               atualizacaoAtiva && "hidden",
             )}
           >
@@ -437,7 +439,9 @@ export const Header = memo(function Header({
         {/* RIGHT: Notification Morphing Container (Bell expands into Vinho Nobre rounded capsule) */}
         <div
           className={cn(
-            "z-[70] flex items-center justify-end gap-1.5 md:min-w-[100px]",
+            "z-[70] flex items-center justify-end gap-1.5",
+            (hideSearch || activeToast || atualizacaoAtiva) &&
+              "md:min-w-[100px]",
             atualizacaoAtiva ? "min-w-0" : "shrink-0",
           )}
         >

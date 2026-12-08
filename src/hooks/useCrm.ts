@@ -18,10 +18,18 @@ import {
   mensagemDeErroDoPainel,
 } from "@/lib/crm";
 import {
+  INICIO_HISTORICO_CATEGORIAS,
+  fimDoDiaUtcCategorias,
+} from "@/lib/intervalo-categorias";
+import {
   PRAZO_DA_CONSULTA_DO_PAINEL_MS,
   aguardarComPrazo,
   erroDeConsultaSemResposta,
 } from "@/lib/prazo-da-requisicao";
+import {
+  abrirAposSaidaDoCanal,
+  registrarSaidaDoCanal,
+} from "@/lib/realtime-saidas";
 import { supabase } from "@/lib/supabase";
 import { prepararTextoDeBuscaDoPainel } from "@/lib/texto-de-busca-do-painel";
 import type {
@@ -31,6 +39,10 @@ import type {
   VisaoDoCrm,
   VisitasDoCrm,
 } from "@/types/crm";
+import {
+  lerGeracaoDosCachesDeAdmin,
+  registrarLimpadorDeCachesDeAdmin,
+} from "@/utils/admin-cache-generation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 // ═══ crm_visao ═══════════════════════════════════════════════════════════
@@ -93,6 +105,7 @@ export function useCrmVisao(
   // consulta mesmo com o cache fresco.
   const recargaAtendidaRef = useRef(0);
   const consultasEmVooRef = useRef(0);
+  const releituraPorInvalidacaoRef = useRef<number | null>(null);
   const [revalidacao, setRevalidacao] = useState(0);
   useRevalidarAoVoltar(
     active && temSessao,
@@ -121,9 +134,21 @@ export function useCrmVisao(
     const timer = setTimeout(async () => {
       consultasEmVooRef.current += 1;
       const geracao = lerGeracaoDaVisaoDoCrm();
+      const geracaoAdmin = lerGeracaoDosCachesDeAdmin();
       const rodada = Symbol();
       leiturasDaVisaoEmVoo.set(chave, rodada);
       recargaAtendidaRef.current = pedidoDeRecarga;
+      let reagendouPorInvalidacao = false;
+      const tentarReagendarPorInvalidacao = () => {
+        const geracaoAtual = lerGeracaoDaVisaoDoCrm();
+        if (geracao === geracaoAtual) return false;
+        if (!cancelada && releituraPorInvalidacaoRef.current !== geracaoAtual) {
+          releituraPorInvalidacaoRef.current = geracaoAtual;
+          reagendouPorInvalidacao = true;
+          setRevalidacao((n) => n + 1);
+        }
+        return true;
+      };
       try {
         // Rede que conecta e não responde: sem prazo, `consultasEmVooRef` ficava
         // em 1 para sempre (o "carregando" não saía, o Sincronizar ficava preso
@@ -139,9 +164,12 @@ export function useCrmVisao(
           PRAZO_DA_CONSULTA_DO_PAINEL_MS,
           () => erroDeConsultaSemResposta(),
         );
+        // Saída/troca de conta/revogação descarta sem reagendar releitura.
+        if (geracaoAdmin !== lerGeracaoDosCachesDeAdmin()) return;
         // Cancelamento/estorno durante a consulta invalida também a resposta
         // em voo: ela não pode devolver o retrato antigo ao cache ou à tela.
-        if (geracao !== lerGeracaoDaVisaoDoCrm()) return;
+        // Se a tela continua ativa, reagenda uma nova leitura para não travar em "—".
+        if (tentarReagendarPorInvalidacao()) return;
         const lida = error ? null : lerVisaoDoCrm(data);
         const lidoEm = Date.now();
         // Guarda no período dela, mesmo após trocar de chip. Uma leitura
@@ -164,6 +192,8 @@ export function useCrmVisao(
         setVisao(lida);
         setAtualizadoEm(lidoEm);
       } catch (falha) {
+        if (geracaoAdmin !== lerGeracaoDosCachesDeAdmin()) return;
+        if (tentarReagendarPorInvalidacao()) return;
         if (cancelada) return;
         console.error("[useCrmVisao] consulta falhou:", falha);
         setErro(mensagemDeErroDoPainel(falha, "carregar o CRM"));
@@ -171,7 +201,7 @@ export function useCrmVisao(
         consultasEmVooRef.current -= 1;
         if (leiturasDaVisaoEmVoo.get(chave) === rodada)
           leiturasDaVisaoEmVoo.delete(chave);
-        if (!cancelada) setCarregando(false);
+        if (!cancelada && !reagendouPorInvalidacao) setCarregando(false);
       }
     }, ESPERA_DO_PERIODO_MS);
 
@@ -200,6 +230,25 @@ const cacheDasVisitas = new Map<
   string,
   { visitas: VisitasDoCrm | null; lidoEm: number }
 >();
+const leiturasDasVisitasEmVoo = new Map<string, symbol>();
+
+registrarLimpadorDeCachesDeAdmin(() => {
+  leiturasDaVisaoEmVoo.clear();
+  cacheDasVisitas.clear();
+  leiturasDasVisitasEmVoo.clear();
+});
+
+function guardarVisitasNoCache(
+  chave: string,
+  valor: { visitas: VisitasDoCrm | null; lidoEm: number },
+) {
+  cacheDasVisitas.delete(chave);
+  cacheDasVisitas.set(chave, valor);
+  if (cacheDasVisitas.size > LIMITE_DO_CACHE) {
+    const maisAntiga = cacheDasVisitas.keys().next().value;
+    if (maisAntiga !== undefined) cacheDasVisitas.delete(maisAntiga);
+  }
+}
 
 /**
  * Separado de `useCrmVisao`: o número de visitas nunca atrasa nem derruba a
@@ -241,21 +290,39 @@ export function useCrmVisitas(intervalo: IntervaloDeDatas, active: boolean) {
     const timer = setTimeout(async () => {
       let visitas: VisitasDoCrm | null = null;
       let erro = false;
+      const geracaoAdmin = lerGeracaoDosCachesDeAdmin();
+      const rodada = Symbol();
+      leiturasDasVisitasEmVoo.set(chave, rodada);
       consultasEmVooRef.current += 1;
       try {
-        const { data, error } = await supabase.rpc("crm_visitas", {
-          p_inicio: intervalo.inicio,
-          p_fim: intervalo.fim,
-        });
+        const { data, error } = await aguardarComPrazo(
+          Promise.resolve(
+            supabase.rpc("crm_visitas", {
+              p_inicio: intervalo.inicio,
+              p_fim: intervalo.fim,
+            }),
+          ),
+          PRAZO_DA_CONSULTA_DO_PAINEL_MS,
+          () => erroDeConsultaSemResposta(),
+        );
+        if (geracaoAdmin !== lerGeracaoDosCachesDeAdmin()) return;
         if (error) erro = !["PGRST202", "42883"].includes(error.code);
         else erro = (visitas = lerVisitasDoCrm(data)) === null;
+        if (!erro && leiturasDasVisitasEmVoo.get(chave) === rodada) {
+          guardarVisitasNoCache(chave, { visitas, lidoEm: Date.now() });
+        }
       } catch {
+        if (geracaoAdmin !== lerGeracaoDosCachesDeAdmin()) return;
         erro = true;
       } finally {
         consultasEmVooRef.current -= 1;
+        if (leiturasDasVisitasEmVoo.get(chave) === rodada) {
+          leiturasDasVisitasEmVoo.delete(chave);
+        }
       }
-      if (!erro) cacheDasVisitas.set(chave, { visitas, lidoEm: Date.now() });
-      if (!cancelada) setFalha({ chave, erro });
+      if (!cancelada && geracaoAdmin === lerGeracaoDosCachesDeAdmin()) {
+        setFalha({ chave, erro });
+      }
     }, ESPERA_DO_PERIODO_MS);
     return () => {
       cancelada = true;
@@ -342,6 +409,7 @@ export function useCrmClientes({
     setErro(null);
     const timer = setTimeout(async () => {
       consultasEmVooRef.current += 1;
+      const geracaoAdmin = lerGeracaoDosCachesDeAdmin();
       try {
         const { data, error } = await aguardarComPrazo(
           Promise.resolve(
@@ -355,7 +423,7 @@ export function useCrmClientes({
           PRAZO_DA_CONSULTA_DO_PAINEL_MS,
           erroDeConsultaSemResposta,
         );
-        if (cancelada) return;
+        if (cancelada || geracaoAdmin !== lerGeracaoDosCachesDeAdmin()) return;
         if (error) {
           console.error("[useCrmClientes] crm_clientes falhou:", error);
           setErro(mensagemDeErroDoPainel(error, "carregar os clientes"));
@@ -370,7 +438,7 @@ export function useCrmClientes({
         }
         setLista(lida);
       } catch (falha) {
-        if (cancelada) return;
+        if (cancelada || geracaoAdmin !== lerGeracaoDosCachesDeAdmin()) return;
         console.error("[useCrmClientes] consulta falhou:", falha);
         setErro(mensagemDeErroDoPainel(falha, "carregar os clientes"));
       } finally {
@@ -473,8 +541,8 @@ export function useDashboardClassico(
         await Promise.all([
           fetchExecutiveSummary(force),
           fetchCategoryAnalytics(
-            "2020-01-01T00:00:00.000Z",
-            new Date().toISOString(),
+            INICIO_HISTORICO_CATEGORIAS,
+            fimDoDiaUtcCategorias(),
             force,
           ),
         ]);
@@ -482,7 +550,7 @@ export function useDashboardClassico(
         console.error("Error loading dashboard data:", err);
       } finally {
         leiturasEmVooRef.current -= 1;
-        setIsLoading(false);
+        if (leiturasEmVooRef.current === 0) setIsLoading(false);
       }
     },
     [fetchExecutiveSummary, fetchCategoryAnalytics],
@@ -521,35 +589,58 @@ export function useDashboardClassico(
     // evento, e a trava de 30 s do `useRevalidarAoVoltar` pode não deixar reler.
     if (isAdmin && !isLeader) {
       return assinarEnquantoVisivel((reabertura) => {
-        const aoMudar = () => triggerRealtimeRefresh();
+        let encerrado = false;
+        const abertos: Array<{
+          nome: string;
+          canal: ReturnType<typeof supabase.channel>;
+        }> = [];
+        const aoMudar = () => {
+          if (!encerrado) triggerRealtimeRefresh();
+        };
         if (reabertura) triggerRealtimeRefresh();
-        const canais = [
-          supabase
-            .channel("admin-dashboard-orders-painel")
-            .on(
-              "postgres_changes",
-              { event: "*", schema: "public", table: "marketplace_orders" },
-              aoMudar,
-            )
-            .subscribe(),
-          supabase
-            .channel("admin-dashboard-products-painel")
-            .on(
-              "postgres_changes",
-              { event: "*", schema: "public", table: "produtos" },
-              aoMudar,
-            )
-            .subscribe(),
-          supabase
-            .channel("admin-dashboard-reviews-painel")
-            .on(
-              "postgres_changes",
-              { event: "*", schema: "public", table: "reviews" },
-              aoMudar,
-            )
-            .subscribe(),
-          supabase
-            .channel("admin-dashboard-qa-painel")
+
+        const abrirCanal = (
+          nome: string,
+          configurar: (
+            canal: ReturnType<typeof supabase.channel>,
+          ) => ReturnType<typeof supabase.channel>,
+        ) => {
+          abrirAposSaidaDoCanal(
+            nome,
+            () => !encerrado,
+            () => {
+              const canal = configurar(supabase.channel(nome));
+              canal.subscribe(
+                aoMudarOStatusDoCanalDoPainel(nome, aoMudar, reabertura),
+              );
+              abertos.push({ nome, canal });
+            },
+          );
+        };
+
+        abrirCanal("admin-dashboard-orders-painel", (c) =>
+          c.on(
+            "postgres_changes",
+            { event: "*", schema: "public", table: "marketplace_orders" },
+            aoMudar,
+          ),
+        );
+        abrirCanal("admin-dashboard-products-painel", (c) =>
+          c.on(
+            "postgres_changes",
+            { event: "*", schema: "public", table: "produtos" },
+            aoMudar,
+          ),
+        );
+        abrirCanal("admin-dashboard-reviews-painel", (c) =>
+          c.on(
+            "postgres_changes",
+            { event: "*", schema: "public", table: "reviews" },
+            aoMudar,
+          ),
+        );
+        abrirCanal("admin-dashboard-qa-painel", (c) =>
+          c
             .on(
               "postgres_changes",
               { event: "*", schema: "public", table: "questions" },
@@ -559,11 +650,14 @@ export function useDashboardClassico(
               "postgres_changes",
               { event: "*", schema: "public", table: "answers" },
               aoMudar,
-            )
-            .subscribe(),
-        ];
+            ),
+        );
+
         return () => {
-          for (const canal of canais) supabase.removeChannel(canal);
+          encerrado = true;
+          for (const { nome, canal } of abertos.splice(0)) {
+            void registrarSaidaDoCanal(nome, canal);
+          }
           if (debounceTimerRef.current) {
             clearTimeout(debounceTimerRef.current);
           }
@@ -572,62 +666,78 @@ export function useDashboardClassico(
     }
 
     const bc = criarCanalDeAbas("ikcous_admin_dashboard_realtime");
-    let ordersChannel: ReturnType<typeof supabase.channel> | null = null;
-    let productsChannel: ReturnType<typeof supabase.channel> | null = null;
-    let reviewsChannel: ReturnType<typeof supabase.channel> | null = null;
-    let qaChannel: ReturnType<typeof supabase.channel> | null = null;
+    let encerrado = false;
+    const abertos: Array<{
+      nome: string;
+      canal: ReturnType<typeof supabase.channel>;
+    }> = [];
 
     if (isLeader) {
       const handleDbChange = () => {
+        if (encerrado) return;
         triggerRealtimeRefresh();
         bc?.postMessage({ type: "dashboard_refresh" });
       };
       // O socket caiu e voltou (notebook dormiu, rede trocou): o que mudou no
       // meio não chegou por evento. Cada canal pede UMA releitura ao confirmar
       // de novo; a espera de 1,5 s junta os quatro numa leitura só.
+      const relerSeAtivo = () => {
+        if (!encerrado) triggerRealtimeRefresh();
+      };
       const aoMudarOStatus = (nome: string) =>
-        aoMudarOStatusDoCanalDoPainel(nome, triggerRealtimeRefresh);
+        aoMudarOStatusDoCanalDoPainel(nome, relerSeAtivo);
 
-      ordersChannel = supabase
-        .channel("admin-dashboard-orders")
-        .on(
+      const abrirCanal = (
+        nome: string,
+        configurar: (
+          canal: ReturnType<typeof supabase.channel>,
+        ) => ReturnType<typeof supabase.channel>,
+      ) => {
+        abrirAposSaidaDoCanal(
+          nome,
+          () => !encerrado,
+          () => {
+            const canal = configurar(supabase.channel(nome));
+            canal.subscribe(aoMudarOStatus(nome));
+            abertos.push({ nome, canal });
+          },
+        );
+      };
+
+      abrirCanal("admin-dashboard-orders", (c) =>
+        c.on(
           "postgres_changes",
           { event: "*", schema: "public", table: "marketplace_orders" },
           handleDbChange,
-        )
-        .subscribe(aoMudarOStatus("admin-dashboard-orders"));
-
-      productsChannel = supabase
-        .channel("admin-dashboard-products")
-        .on(
+        ),
+      );
+      abrirCanal("admin-dashboard-products", (c) =>
+        c.on(
           "postgres_changes",
           { event: "*", schema: "public", table: "produtos" },
           handleDbChange,
-        )
-        .subscribe(aoMudarOStatus("admin-dashboard-products"));
-
-      reviewsChannel = supabase
-        .channel("admin-dashboard-reviews")
-        .on(
+        ),
+      );
+      abrirCanal("admin-dashboard-reviews", (c) =>
+        c.on(
           "postgres_changes",
           { event: "*", schema: "public", table: "reviews" },
           handleDbChange,
-        )
-        .subscribe(aoMudarOStatus("admin-dashboard-reviews"));
-
-      qaChannel = supabase
-        .channel("admin-dashboard-qa")
-        .on(
-          "postgres_changes",
-          { event: "*", schema: "public", table: "questions" },
-          handleDbChange,
-        )
-        .on(
-          "postgres_changes",
-          { event: "*", schema: "public", table: "answers" },
-          handleDbChange,
-        )
-        .subscribe(aoMudarOStatus("admin-dashboard-qa"));
+        ),
+      );
+      abrirCanal("admin-dashboard-qa", (c) =>
+        c
+          .on(
+            "postgres_changes",
+            { event: "*", schema: "public", table: "questions" },
+            handleDbChange,
+          )
+          .on(
+            "postgres_changes",
+            { event: "*", schema: "public", table: "answers" },
+            handleDbChange,
+          ),
+      );
     } else if (bc) {
       bc.onmessage = (event) => {
         if (event.data?.type === "dashboard_refresh") {
@@ -637,11 +747,11 @@ export function useDashboardClassico(
     }
 
     return () => {
+      encerrado = true;
       bc?.close();
-      if (ordersChannel) supabase.removeChannel(ordersChannel);
-      if (productsChannel) supabase.removeChannel(productsChannel);
-      if (reviewsChannel) supabase.removeChannel(reviewsChannel);
-      if (qaChannel) supabase.removeChannel(qaChannel);
+      for (const { nome, canal } of abertos.splice(0)) {
+        void registrarSaidaDoCanal(nome, canal);
+      }
       if (debounceTimerRef.current) {
         clearTimeout(debounceTimerRef.current);
       }

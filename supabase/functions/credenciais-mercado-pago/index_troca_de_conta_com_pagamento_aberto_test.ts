@@ -17,6 +17,8 @@ import { assert, assertEquals } from "https://deno.land/std@0.177.0/testing/asse
 const URL_SUPA_TESTE = "https://supa-fake.local";
 const ID_ADMIN = "admin-troca-de-conta-fixture";
 const PUBLIC_KEY_FALSA = "APP_USR-11111111-1111-4111-8111-111111111111";
+// Par de teste inteiro: o `salvar` recusa Public Key que não é TEST- com token TEST-.
+const PUBLIC_KEY_DE_TESTE = "TEST-11111111-1111-4111-8111-111111111111";
 const WEBHOOK_FALSO = "notificacoes-fixture-troca-de-conta";
 // Tokens FALSOS de mentira; cada um "pertence" a uma conta do dublê abaixo.
 const TOKEN_PF = "APP_USR-token-fixture-pessoa-fisica";
@@ -363,6 +365,34 @@ Deno.test("troca de conta do Mercado Pago com pagamento em aberto", async (t) =>
             assertEquals(corpo, { erro: RECUSA_CONTA_INCERTA });
         });
 
+        // Os DOIS lados sem id da conta: a chave nova que o MP recusa não tem id, e o
+        // registro antigo (de antes de gravar o id) também não. `null === null` não é
+        // "mesma conta": sem a guarda `contaNova !== null` a troca saía sem o 409 e
+        // sem nem consultar a fila (mutante C7 da caça de 02/12/2026 sobrevivia).
+        await t.step("registro LEGADO (sem id) + chave nova RECUSADA pelo MP + pedido aguardando -> 409 (conta incerta), consulta a fila e nada gravado", async () => {
+            const { salvar, estado } = await lojaVendendoNaContaPf();
+            comoRegistroLegado(estado);
+            const registroLegado = estado.valor;
+            estado.fila = { data: PEDIDOS_AGUARDANDO, error: null };
+
+            const resposta = await salvar(TOKEN_RECUSADO);
+            const corpo = await resposta.json();
+            assertEquals(estado.consultasDaFila, 1, "dois ids ausentes não provam 'mesma conta': a fila tem de ser lida");
+            nadaGravado(estado, registroLegado, { pagamento_online: true, mp_public_key: PUBLIC_KEY_FALSA });
+            assertEquals(resposta.status, 409);
+            assertEquals(corpo, { erro: RECUSA_CONTA_INCERTA });
+        });
+
+        await t.step("registro LEGADO (sem id) + chave nova RECUSADA pelo MP + NENHUM pedido aguardando -> a fila é lida e a troca segue (o 409 só vale com pedido em aberto)", async () => {
+            const { salvar, estado } = await lojaVendendoNaContaPf();
+            comoRegistroLegado(estado);
+
+            const resposta = await salvar(TOKEN_RECUSADO);
+            assertEquals(estado.consultasDaFila, 1);
+            assertEquals(resposta.status, 200);
+            assertEquals(estado.upserts.length, 1);
+        });
+
         await t.step("fila da reconciliação ilegível -> 503 e nada gravado (falha nunca libera)", async () => {
             const { salvar, estado, registroAnterior, fichaAnterior } = await lojaVendendoNaContaPf();
             estado.fila = { data: null, error: { message: "fixture: banco fora" } };
@@ -493,7 +523,7 @@ Deno.test("troca de conta do Mercado Pago com pagamento em aberto", async (t) =>
             const { salvar, estado, registroAnterior, fichaAnterior } = await lojaVendendoNaContaPf();
             estado.fila = { data: PEDIDOS_AGUARDANDO, error: null };
 
-            const resposta = await salvar(TOKEN_PF_TESTE);
+            const resposta = await salvar(TOKEN_PF_TESTE, { public_key: PUBLIC_KEY_DE_TESTE });
             const corpo = await resposta.json();
             nadaGravado(estado, registroAnterior, fichaAnterior);
             assertEquals(resposta.status, 409);
@@ -513,7 +543,7 @@ Deno.test("troca de conta do Mercado Pago com pagamento em aberto", async (t) =>
         await t.step("MESMO id em OUTRO ambiente + fila VAZIA -> troca", async () => {
             const { salvar, estado } = await lojaVendendoNaContaPf();
 
-            const resposta = await salvar(TOKEN_PF_TESTE);
+            const resposta = await salvar(TOKEN_PF_TESTE, { public_key: PUBLIC_KEY_DE_TESTE });
             assertEquals(resposta.status, 200);
             assertEquals(estado.consultasDaFila, 1);
         });

@@ -122,6 +122,9 @@ const {
   desfazerSucessorasDa99,
 } = require("./sucessoras-da-99.cjs");
 const { LISTAS_DO_PAINEL } = require("./as-listas-do-painel-posterior.cjs");
+const {
+  RPCS_PAGINADAS_PAINEL,
+} = require("./rpcs-paginadas-painel-escala-posterior.cjs");
 
 const REPO = path.resolve(__dirname, "..", "..");
 process.chdir(REPO);
@@ -1703,6 +1706,41 @@ async function main() {
         "20261693000000_o_aviso_em_massa_nao_conta_a_equipe_da_loja.sql",
         "public.get_segmented_push_targets(text,numeric,integer)",
       ],
+      // A 20261696000000 (o pedido sem item e recusado): UMA migration, duas funcoes de fora destas tres (as duas portas de compra, que ela
+      // SUCEDE a 3997, como a 3997 acima); a 17a nao as le. O rollback dela devolve os dois corpos de uma vez (a primeira entrada desfaz; a
+      // outra ja encontra o corpo anterior).
+      [
+        "20261696000000_pedido_sem_item_e_recusado.sql",
+        "public.create_marketplace_order_v23(jsonb, numeric, numeric, text, uuid, text, text, text, text, jsonb, text, text, uuid)",
+      ],
+      [
+        "20261696000000_pedido_sem_item_e_recusado.sql",
+        "public.create_marketplace_order_v24(jsonb, numeric, numeric, text, uuid, text, text, text, text, jsonb, text, text, uuid)",
+      ],
+      // A 20261706000000 (analise por categoria filtra pedidos antes) sucede a 1620 em get_category_analytics;
+      // a 17a nao le get_category_analytics. Fica no fim: a lista comparada vem ordenada pelo nome.
+      [
+        "20261706000000_analise_por_categoria_filtra_pedidos_antes.sql",
+        "public.get_category_analytics(timestamp with time zone,timestamp with time zone)",
+      ],
+      // A 20261710000000 (Escala 300 Banco Fase 3: 4 RPCs paginadas e metricas do painel) sucede a 1410 em
+      // get_admin_orders_paged e as 1381/1641 nas outras tres; a 17a nao le nenhuma das quatro.
+      [
+        "20261710000000_rpcs_paginadas_painel_escala.sql",
+        "public.get_admin_orders_paged(text,text,text,text,integer,integer,text,text)",
+      ],
+      [
+        "20261710000000_rpcs_paginadas_painel_escala.sql",
+        "public.get_admin_questions_paged(text,text,integer,integer)",
+      ],
+      [
+        "20261710000000_rpcs_paginadas_painel_escala.sql",
+        "public.get_admin_reviews_paged(text,text,integer,integer,text)",
+      ],
+      [
+        "20261710000000_rpcs_paginadas_painel_escala.sql",
+        "public.get_reviews_metrics(text,integer)",
+      ],
     ],
     "as migrations posteriores ao lote 17 mudaram: reveja esta prova e a 17a",
   );
@@ -1745,9 +1783,13 @@ async function main() {
     for (const s of [...POSTERIORES].reverse()) {
       // As tres entradas da 3998 ja sairam ali em cima, de uma vez (o modulo confere os tres corpos anteriores byte a byte); depois da cadeia
       // do ex-admin (381/385/3992) o corpo de get_admin_products_paged ja nao e o da 3992, entao a conferencia por entrada nao se aplica.
-      // O mesmo helper já desfez a 1410 e o rollback conferiu os dois corpos.
-      // Depois de desfazer a 3998, pedidos já não está no corpo intermediário.
-      if (s.nome === LISTAS_DO_PAINEL.nome || s.nome === ROTULOS_HISTORICOS)
+      // O mesmo helper já desfez a 1710 e a 1410, e o rollback conferiu todos os corpos.
+      // Depois de desfazer a 3998 e a 1381, pedidos/reviews/questions/metrics já não estão nos corpos intermediários.
+      if (
+        s.nome === LISTAS_DO_PAINEL.nome ||
+        s.nome === ROTULOS_HISTORICOS ||
+        s.nome === RPCS_PAGINADAS_PAINEL.nome
+      )
         continue;
       const vivo = (await c.query(`SELECT ${MD5_VIVO(s.assinatura)} AS h`))
         .rows[0].h;

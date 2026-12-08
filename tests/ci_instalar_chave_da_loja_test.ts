@@ -295,12 +295,21 @@ async function verificarWorkflow(yamlCru: string) {
     "projeto",
     "substituir",
   ]);
-  // 25/11/2026: o menu (choice) é GERADO de scripts/frota/lojas.json (bloco
-  // LOJAS-OPCOES-ASSINANTES), o mesmo de antes; o passo "Confere a loja no
-  // cadastro" recusa de novo a não assinante ANTES do segredo.
-  assertEquals(entradas.projeto.type, "choice", "projeto é escolha fechada");
-  assertEquals(entradas.projeto.options, assinantesDoCadastro());
+  // T46-07: `projeto` é `type: string` obrigatório (sem `choice`/`options`, para
+  // escalar a 300+ lojas); o passo "Confere a loja no cadastro" recusa
+  // desconhecida ou não assinante ANTES do segredo.
+  assertEquals(
+    entradas.projeto.type,
+    "string",
+    "projeto é string validado por lojas.cjs",
+  );
+  assert(!Object.hasOwn(entradas.projeto, "options"), "projeto sem options");
+  assert(!yaml.includes("LOJAS-OPCOES"), "sem bloco LOJAS-OPCOES");
   assertEquals(entradas.projeto.required, true);
+  assert(
+    assinantesDoCadastro().includes(entradas.projeto.default),
+    `default de projeto fora das assinantes: ${entradas.projeto.default}`,
+  );
   assertEquals(entradas.hash.type, "string");
   assertEquals(entradas.hash.required, true);
   assertEquals(entradas.substituir.type, "boolean");
@@ -310,18 +319,16 @@ async function verificarWorkflow(yamlCru: string) {
     true,
     "expected_sha obrigatório",
   );
-  // 26/11/2026: os legados (`loja`, `sandbox`) por NOME exato, porque uma
-  // assinante nova pode ter "loja" no nome; as lojas de teste por trecho
+  // 26/11/2026: os legados (`loja`, `sandbox`) por NOME exato e as lojas de teste por trecho
   for (const legado of ["loja", "sandbox"]) {
     assert(
-      !entradas.projeto.options.includes(legado) &&
-        entradas.projeto.default !== legado,
+      entradas.projeto.default !== legado,
       `loja de teste/legado no projeto: ${legado}`,
     );
   }
   for (const proibida of ["almeida", "brand", "space"]) {
     assert(
-      !JSON.stringify([entradas.projeto.options, entradas.projeto.default])
+      !JSON.stringify([entradas.projeto.default, entradas.projeto.description])
         .toLowerCase()
         .includes(proibida),
       `loja de teste/legado no projeto: ${proibida}`,
@@ -859,6 +866,8 @@ async function verificarComportamento(mod) {
     erroDoBanco("ERROR: 22023: hash_invalido"),
     { status: 202, corpo: "[]" },
     { status: 201, corpo: '{"message":"corpo-secreto de 201"}' },
+    { status: 200, corpo: '{"message": "timeout"}' },
+    { status: 200, corpo: '{"error": "falha interna"}' },
   ]) {
     const f = fetchFalso([existia(false), resposta, bate(true)]);
     const s = saidaFalsa();
@@ -867,6 +876,32 @@ async function verificarComportamento(mod) {
     assertStringIncludes(s.tudo(), "ESTADO DESCONHECIDO");
     assert(!s.tudo().includes("corpo-secreto"), "corpo não impresso");
     assert(!s.tudo().includes("VEREDITO"), "sem veredito sem estado conhecido");
+  }
+
+  // (i2) HTTP 200 com array JSON contendo colunas "error"/"message" NÃO é erro de topo
+  {
+    const f = fetchFalso([
+      {
+        status: 200,
+        corpo: '[{"existia": false, "error": false, "message": "ok"}]',
+      },
+      { status: 200, corpo: '[{"error": false, "message": "ok"}]' },
+      {
+        status: 200,
+        corpo: '[{"bate": true, "error": false, "message": "ok"}]',
+      },
+    ]);
+    const s = saidaFalsa();
+    assertEquals(
+      await chamarInstalar(mod, f, s),
+      0,
+      `array com error/message não é erro: ${s.tudo()}`,
+    );
+    assertEquals(f.chamadas.length, 3);
+    assertEquals(
+      s.linhas[s.linhas.length - 1],
+      `VEREDITO-INSTALAR-CHAVE projeto=savy sha=${SHA} definida=true substituiu=false`,
+    );
   }
 
   // (j) a escrita que lança (queda de rede/timeout): não carrega token nem mensagem ao log
@@ -1284,16 +1319,25 @@ Deno.test({
         /\non:\n/,
         "\non:\n  pull_request_target:\n    branches: [main]\n",
       ),
-      "projeto em texto livre": mutar(real, /type: choice/, "type: string"),
-      "opção a mais no projeto (loja)": mutar(
+      "projeto volta a choice com options": mutar(
         real,
-        /(\n\s+- savy\n)/,
-        "$1          - loja\n",
+        /(projeto:[\s\S]*?)type: string/,
+        "$1type: choice\n        options:\n          - savy",
       ),
-      "opção a mais no projeto (almeida)": mutar(
+      "projeto opcional (required false)": mutar(
         real,
-        /(\n\s+- savy\n)/,
-        "$1          - almeida\n",
+        /(projeto:[\s\S]*?required: )true/,
+        "$1false",
+      ),
+      "default legado no projeto (loja)": mutar(
+        real,
+        /(projeto:[\s\S]*?default: )savy/,
+        "$1loja",
+      ),
+      "default de teste no projeto (almeida)": mutar(
+        real,
+        /(projeto:[\s\S]*?default: )savy/,
+        "$1almeida",
       ),
       "sem o passo que confere a loja no cadastro": mutar(
         real,

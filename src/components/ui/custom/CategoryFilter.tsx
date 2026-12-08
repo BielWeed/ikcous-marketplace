@@ -9,6 +9,7 @@ interface CategoryFilterProps {
   selectedCategory: string;
   onCategoryChange: (category: string) => void;
   isLoading?: boolean;
+  vertical?: boolean;
 }
 
 // Mesma altura de 80px nos estados vazio, carregando e pronto: o catálogo não salta.
@@ -21,38 +22,39 @@ export const CategoryFilter = memo(function CategoryFilter({
   selectedCategory,
   onCategoryChange,
   isLoading,
+  vertical = false,
 }: CategoryFilterProps) {
   // Sem ícone salvo na categoria, o do catálogo que combina com o nome (chega depois; antes vale o de sempre).
   const pelosNomes = useIconesPeloNome(categories, !isLoading);
   const faixaRef = useRef<HTMLDivElement>(null);
 
-  // Categoria aberta por banner ou link chega marcada, mas a faixa rola na
-  // horizontal e o chip podia ficar fora da tela. Centraliza só a faixa: nada de
-  // `scrollIntoView`, que rolaria a página junto.
+  // Uma categoria aberta por link pode estar fora da parte visível da
+  // lista. Centraliza só dentro dela: scrollIntoView rolaria a página junto.
   useEffect(() => {
     const faixa = faixaRef.current;
     const chip = faixa?.querySelector<HTMLElement>('[aria-pressed="true"]');
     if (isLoading || !faixa || !chip) return;
-    // A posição do chip na fila vem da tela (não de `offsetLeft`, que depende de
-    // quem é o pai posicionado).
-    const naFila =
-      chip.getBoundingClientRect().left -
-      faixa.getBoundingClientRect().left +
-      faixa.scrollLeft;
+    const area = faixa.getBoundingClientRect();
+    const botao = chip.getBoundingClientRect();
     const semMovimento = globalThis.matchMedia?.(
       "(prefers-reduced-motion: reduce)",
     )?.matches;
+    const inicio = vertical ? botao.top - area.top : botao.left - area.left;
+    const rolagem = vertical ? faixa.scrollTop : faixa.scrollLeft;
+    const janela = vertical ? faixa.clientHeight : faixa.clientWidth;
+    const tamanho = vertical ? chip.offsetHeight : chip.offsetWidth;
+    const centro = Math.max(0, inicio + rolagem - (janela - tamanho) / 2);
     faixa.scrollTo?.({
-      left: Math.max(0, naFila - (faixa.clientWidth - chip.offsetWidth) / 2),
+      ...(vertical ? { top: centro } : { left: centro }),
       behavior: semMovimento ? "auto" : "smooth",
     });
-  }, [selectedCategory, isLoading]);
+  }, [selectedCategory, isLoading, vertical]);
 
   if (isLoading) {
     return (
       <div role="status" className="flex w-full items-center">
         <span className="sr-only">Carregando categorias</span>
-        <div className={FAIXA} aria-hidden="true">
+        <div data-home-lista-categorias="" className={FAIXA} aria-hidden="true">
           {[1, 2, 3, 4, 5].map((i) => (
             <div
               key={i}
@@ -74,7 +76,7 @@ export const CategoryFilter = memo(function CategoryFilter({
   ];
   return (
     <div className="flex w-full items-center">
-      <div ref={faixaRef} className={FAIXA}>
+      <div ref={faixaRef} data-home-lista-categorias="" className={FAIXA}>
         {allCategories.map((category) => {
           const isActive = selectedCategory === category.name;
           const sugerido =

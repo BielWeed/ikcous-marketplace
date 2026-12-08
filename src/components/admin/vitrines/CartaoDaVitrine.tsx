@@ -172,9 +172,20 @@ export function CartaoDaVitrine({
           onClick={(evento) => aoAbrir(secao.id, evento.currentTarget)}
           disabled={travado}
           className="absolute inset-0 rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-admin-gold/60"
-        />
+        >
+          <span
+            aria-hidden="true"
+            data-ajuste-so-desktop=""
+            data-ajuste-vitrine-editar=""
+          >
+            Editar
+          </span>
+        </button>
 
-        <div className="pointer-events-none relative flex items-center gap-1.5 xl:col-span-2">
+        <div
+          data-ajuste-vitrine-cabecalho=""
+          className="pointer-events-none relative flex items-center gap-1.5 xl:col-span-2"
+        >
           <button
             type="button"
             tabIndex={-1}
@@ -216,6 +227,12 @@ export function CartaoDaVitrine({
                   oculta da loja
                 </span>
               )}
+              <span data-ajuste-so-desktop="" data-ajuste-vitrine-quantidade="">
+                Até {maximo}
+                {!secao.active && manual
+                  ? ` · ${pluralizar(escolhidos, "escolhido", "escolhidos")}`
+                  : ""}
+              </span>
             </div>
           </div>
 
@@ -235,6 +252,13 @@ export function CartaoDaVitrine({
             // dos 44 do trilho: o resto do cartão segue clicável para editar.
             className={cn(CHAVE_DO_PAINEL, "pointer-events-auto")}
           />
+          <span
+            aria-hidden="true"
+            data-ajuste-so-desktop=""
+            data-ajuste-vitrine-visibilidade=""
+          >
+            {secao.active ? "Visível" : "Oculta"}
+          </span>
         </div>
 
         <div
@@ -277,7 +301,10 @@ export function CartaoDaVitrine({
           </p>
         ) : null}
 
-        <div className="pointer-events-none relative ml-7 mt-3 flex flex-wrap items-center gap-1.5 xl:col-start-2 xl:row-start-2 xl:ml-0">
+        <div
+          data-ajuste-vitrine-controles=""
+          className="pointer-events-none relative ml-7 mt-3 flex flex-wrap items-center gap-1.5 xl:col-start-2 xl:row-start-2 xl:ml-0"
+        >
           <span
             className={cn(
               "flex h-[30px] items-center whitespace-nowrap rounded-[10px] border border-admin-border bg-white/5 px-2.5 text-xs font-semibold text-zinc-300",
@@ -342,7 +369,10 @@ export function CartaoDaVitrine({
             </button>
           </div>
         </div>
-        <div className="relative -mb-1.5 ml-7 mt-1.5 flex flex-wrap items-center gap-1 text-xs font-semibold text-zinc-300 xl:col-span-2 xl:row-start-4">
+        <div
+          data-ajuste-vitrine-layouts=""
+          className="pointer-events-none relative -mb-1.5 ml-7 mt-1.5 flex flex-wrap items-center gap-1 text-xs font-semibold text-zinc-300 xl:col-span-2 xl:row-start-4"
+        >
           Layout
           {OPCOES_DE_LAYOUT.map(({ layout, nome, icone }) => {
             const marcado = normalizarLayoutDeOfertas(secao.layout) === layout;
@@ -354,7 +384,7 @@ export function CartaoDaVitrine({
                 aria-pressed={marcado}
                 disabled={travado}
                 onClick={() => aoAlterarLayout(secao.id, layout)}
-                className="h-11 disabled:opacity-50"
+                className="pointer-events-auto h-11 disabled:opacity-50"
               >
                 <span
                   className={cn(

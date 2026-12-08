@@ -22,6 +22,8 @@ import {
 } from "react";
 import { toast } from "sonner";
 
+import "./financeiro-desktop.css";
+
 import { AdminPageHeader } from "@/components/admin/AdminPageHeader";
 import { AbaCaixa } from "@/components/admin/financeiro/AbaCaixa";
 import { AbaContasECategorias } from "@/components/admin/financeiro/AbaContasECategorias";
@@ -67,6 +69,7 @@ import {
   EsqueletoDeLista,
   ReciboFinanceiro,
 } from "@/components/admin/financeiro/partes";
+import { RascunhosBufferizados } from "@/components/admin/rascunhos-bufferizados";
 import { LimiteDePedaco } from "@/components/ui/custom/LimiteDePedaco";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { NOMES_DO_PAINEL } from "@/config/nomes-do-painel";
@@ -206,6 +209,8 @@ export function AdminFinanceiroView({
   const gravouSemConfirmar = useRef(false);
   const [sujo, setSujo] = useState(false);
   const sujoRef = useRef(false);
+  const camposPendentes = useRef(new Set<string>());
+  const [temRascunhoPendente, setTemRascunhoPendente] = useState(false);
   // Pergunta "Descartar o que você escreveu?" na tela. O ref espelha o estado
   // para o Esc e o Voltar, que chegam por callbacks estáveis.
   const [perguntando, setPerguntando] = useState(false);
@@ -217,6 +222,7 @@ export function AdminFinanceiroView({
   const entradaDaFolha = useRef(false);
   const aoDevolver = useRef<(() => void) | null>(null);
   const relogioDaEntrada = useRef(0);
+  const relogioDoDepois = useRef(0);
   const [ocultos, alternarOcultos] = useValoresOcultos();
   const [confirmacao, setConfirmacao] = useState<ConfirmacaoFinanceira | null>(
     null,
@@ -243,11 +249,24 @@ export function AdminFinanceiroView({
     abertaRef.current = false;
     mostrarPergunta(false);
     setFolha(null);
+    sujoRef.current = false;
     setSujo(false);
+    camposPendentes.current.clear();
+    setTemRascunhoPendente(false);
   }, [mostrarPergunta]);
-  const aoDigitarMotivoDoCancelamento = useCallback((alterado: boolean) => {
+  const aoMudarSujo = useCallback((alterado: boolean) => {
     sujoRef.current = alterado;
     setSujo(alterado);
+  }, []);
+  const informarRascunho = useCallback((campo: string, pendente: boolean) => {
+    const campos = camposPendentes.current;
+    const havia = campos.size > 0;
+    if (pendente) campos.add(campo);
+    else campos.delete(campo);
+    const agora = campos.size > 0;
+    if (havia !== agora) {
+      setTemRascunhoPendente(agora);
+    }
   }, []);
   // Pedido de fechar de quem está olhando para a folha: X, toque no véu, arrasto
   // para baixo, Esc e Voltar. Com algo escrito ele pergunta antes; um segundo
@@ -258,27 +277,31 @@ export function AdminFinanceiroView({
       mostrarPergunta(false);
       return;
     }
-    if (sujoRef.current) {
+    if (sujoRef.current || camposPendentes.current.size > 0) {
       mostrarPergunta(true);
       return;
     }
     fecharFolha();
   }, [fecharFolha, mostrarPergunta]);
+  const folhaSuja = sujo || temRascunhoPendente;
   const descarteDaFolha = useMemo(
     () => ({
-      sujo,
+      sujo: folhaSuja,
       perguntando,
       aoContinuar: () => mostrarPergunta(false),
       aoDescartar: fecharFolha,
     }),
-    [sujo, perguntando, mostrarPergunta, fecharFolha],
+    [folhaSuja, perguntando, mostrarPergunta, fecharFolha],
   );
   const abrirFolha = useCallback(
     (nova: FolhaDoFinanceiro) => {
       if (folhaEmEnvio.current) return;
       abertaRef.current = true;
       mostrarPergunta(false);
+      sujoRef.current = false;
       setSujo(false);
+      camposPendentes.current.clear();
+      setTemRascunhoPendente(false);
       geracaoDaFolha.current += 1;
       setNumeroDaFolha(geracaoDaFolha.current);
       setFolha(nova);
@@ -414,9 +437,8 @@ export function AdminFinanceiroView({
 
   // Formulário com digitação pendente → o roteador pergunta antes de sair.
   useEffect(() => {
-    sujoRef.current = sujo;
-    onSetDirty?.(sujo);
-  }, [sujo, onSetDirty]);
+    onSetDirty?.(sujoRef.current || camposPendentes.current.size > 0);
+  }, [folhaSuja, onSetDirty]);
   useEffect(() => () => onSetDirty?.(false), [onSetDirty]);
 
   // A folha aberta tem uma entrada PRÓPRIA no histórico (mesmo padrão dos
@@ -453,7 +475,13 @@ export function AdminFinanceiroView({
     );
   }, [folha, pedirParaFechar, empurrarEntrada, onSetBackOverride]);
   useEffect(() => () => onSetBackOverride?.(null), [onSetBackOverride]);
-  useEffect(() => () => clearTimeout(relogioDaEntrada.current), []);
+  useEffect(
+    () => () => {
+      clearTimeout(relogioDaEntrada.current);
+      clearTimeout(relogioDoDepois.current);
+    },
+    [],
+  );
 
   // Abre → empurra a entrada; fecha por QUALQUER caminho (X, véu, Esc, Descartar,
   // salvar) → devolve ela com `history.back()`, só se ainda for a nossa (no Voltar
@@ -484,7 +512,11 @@ export function AdminFinanceiroView({
       clearTimeout(relogioDaEntrada.current);
       if (!abertaRef.current) onSetBackOverride?.(null);
       // Fora do tratamento do popstate: o App ainda vai conferir a rota.
-      window.setTimeout(depois, 0);
+      clearTimeout(relogioDoDepois.current);
+      relogioDoDepois.current = window.setTimeout(() => {
+        relogioDoDepois.current = 0;
+        depois();
+      }, 0);
     };
     onSetBackOverride?.(() => concluir);
     // Rede de segurança: se o popstate nunca chegar, não deixa o desvio preso.
@@ -548,7 +580,7 @@ export function AdminFinanceiroView({
             aoMudarEnviando={aoMudarEnviando}
             aoFechar={pedirParaFechar}
             aoSalvar={aoSalvar}
-            aoMudarSujo={setSujo}
+            aoMudarSujo={aoMudarSujo}
           />
         );
       case "detalhe":
@@ -570,7 +602,7 @@ export function AdminFinanceiroView({
             aoMudarEnviando={aoMudarEnviando}
             aoFechar={pedirParaFechar}
             aoSalvar={aoSalvar}
-            aoMudarSujo={setSujo}
+            aoMudarSujo={aoMudarSujo}
           />
         );
       case "cancelar":
@@ -581,7 +613,7 @@ export function AdminFinanceiroView({
             aoFechar={fecharFolha}
             aoPedirParaFechar={pedirParaFechar}
             aoSalvar={aoSalvar}
-            aoMudarSujo={aoDigitarMotivoDoCancelamento}
+            aoMudarSujo={aoMudarSujo}
           />
         );
       case "caixa-abrir":
@@ -592,7 +624,7 @@ export function AdminFinanceiroView({
             aoMudarEnviando={aoMudarEnviando}
             aoFechar={pedirParaFechar}
             aoSalvar={aoSalvar}
-            aoMudarSujo={setSujo}
+            aoMudarSujo={aoMudarSujo}
           />
         );
       case "caixa-movimentar":
@@ -609,7 +641,7 @@ export function AdminFinanceiroView({
             contas={listaDeContas}
             aoFechar={pedirParaFechar}
             aoSalvar={aoSalvar}
-            aoMudarSujo={setSujo}
+            aoMudarSujo={aoMudarSujo}
           />
         );
       case "caixa-fechar":
@@ -632,7 +664,7 @@ export function AdminFinanceiroView({
                   "O caixa está fechado. Não deu para confirmar se foi agora ou antes; confira o histórico.",
                 );
             }}
-            aoMudarSujo={setSujo}
+            aoMudarSujo={aoMudarSujo}
           />
         );
       case "conta":
@@ -644,7 +676,7 @@ export function AdminFinanceiroView({
             aoSalvar={aoSalvar}
             aoSemResposta={marcarSemResposta}
             aoMudarEnviando={aoMudarEnviando}
-            aoMudarSujo={setSujo}
+            aoMudarSujo={aoMudarSujo}
           />
         );
       case "categoria":
@@ -655,7 +687,7 @@ export function AdminFinanceiroView({
             aoSalvar={aoSalvar}
             aoSemResposta={marcarSemResposta}
             aoMudarEnviando={aoMudarEnviando}
-            aoMudarSujo={setSujo}
+            aoMudarSujo={aoMudarSujo}
           />
         );
       default:
@@ -670,21 +702,20 @@ export function AdminFinanceiroView({
           <div
             className={cn(
               "h-auto bg-admin-bg text-white",
-              // O botão redondo flutua 56px acima da pílula: o conteúdo ganha
-              // folga para o último item nunca ficar por baixo dele. Na aba
-              // Caixa (ação na pílula) vale a folga de sempre.
+              // O botão flutuante precisa de folga para não cobrir o último item.
+              // Na aba Caixa, a ação já faz parte da seção da gaveta.
               aba === "caixa"
                 ? "pb-admin lg:pb-12"
                 : "pb-[calc(var(--admin-tab-pb,6.25rem)_+_4rem)] lg:pb-28",
             )}
           >
-            <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-5 pb-2 pt-4 [&_h1]:text-[28px] [&_h1]:font-bold [&_h1]:normal-case [&_h1]:leading-8 [&_h1]:tracking-tight [&_h1_span]:not-italic">
+            <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-5 pb-2 pt-4 lg:gap-4 lg:pb-4 lg:pt-6 lg:[&>div]:min-w-0 lg:[&>div]:shrink [&_h1]:text-[28px] [&_h1]:font-bold [&_h1]:normal-case [&_h1]:leading-8 [&_h1]:tracking-tight [&_h1_span]:not-italic">
               <AdminPageHeader
                 titulo={NOMES_DO_PAINEL["admin-financeiro"]}
                 acoes={
                   // Chips compactos (px-2.5, 6px entre eles): título e chips ficam
                   // na mesma linha quando cabem e quebram para a de baixo quando não.
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1.5 lg:flex-wrap lg:gap-2">
                     <button
                       type="button"
                       onClick={() =>
@@ -722,7 +753,10 @@ export function AdminFinanceiroView({
               />
             </div>
 
-            <div className="mx-auto flex max-w-7xl flex-col gap-4 px-5">
+            <div
+              data-financeiro-conteudo=""
+              className="mx-auto flex max-w-7xl flex-col gap-4 px-5"
+            >
               {confirmacao ? (
                 <ReciboFinanceiro
                   confirmacao={confirmacao}
@@ -756,9 +790,12 @@ export function AdminFinanceiroView({
                 onValueChange={(valor) =>
                   setAba(ehAba(valor) ? valor : "visao")
                 }
-                className="min-w-0 gap-4"
+                className="min-w-0 gap-4 lg:gap-5"
               >
-                <div className="sticky top-0 z-20 -mx-5 border-b border-admin-border bg-admin-bg/95 px-5 backdrop-blur-sm before:pointer-events-none before:absolute before:inset-y-0 before:left-0 before:w-5 before:bg-gradient-to-r before:from-admin-bg before:to-transparent after:pointer-events-none after:absolute after:inset-y-0 after:right-0 after:w-5 after:bg-gradient-to-l after:from-admin-bg after:to-transparent">
+                <div
+                  data-financeiro-abas=""
+                  className="sticky top-0 z-20 -mx-5 border-b border-admin-border bg-admin-bg/95 px-5 backdrop-blur-sm before:pointer-events-none before:absolute before:inset-y-0 before:left-0 before:w-5 before:bg-gradient-to-r before:from-admin-bg before:to-transparent after:pointer-events-none after:absolute after:inset-y-0 after:right-0 after:w-5 after:bg-gradient-to-l after:from-admin-bg after:to-transparent"
+                >
                   <TabsList
                     ref={listaDeAbas}
                     aria-label="Abas do Financeiro"
@@ -883,16 +920,23 @@ export function AdminFinanceiroView({
                   type="button"
                   onClick={() => novoLancamento()}
                   aria-label="Novo lançamento"
-                  className={CLASSE_BOTAO_REDONDO_DO_FINANCEIRO}
+                  className={cn(
+                    CLASSE_BOTAO_REDONDO_DO_FINANCEIRO,
+                    "lg:h-auto lg:min-h-11 lg:w-auto lg:gap-2 lg:rounded-xl lg:px-4 lg:py-2 lg:text-sm lg:font-semibold",
+                  )}
                 >
-                  <Plus aria-hidden="true" className="size-7" />
-                  <span className="sr-only">Novo lançamento</span>
+                  <Plus aria-hidden="true" className="size-7 lg:size-4" />
+                  <span className="sr-only lg:not-sr-only">
+                    Novo lançamento
+                  </span>
                 </button>
               ) : null}
             </div>
 
             <ContextoDoDescarte.Provider value={descarteDaFolha}>
-              <div key={numeroDaFolha}>{renderizarFolha()}</div>
+              <RascunhosBufferizados.Provider value={informarRascunho}>
+                <div key={numeroDaFolha}>{renderizarFolha()}</div>
+              </RascunhosBufferizados.Provider>
             </ContextoDoDescarte.Provider>
           </div>
         </ContextoConfirmacaoFinanceira.Provider>

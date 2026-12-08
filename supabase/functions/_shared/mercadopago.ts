@@ -65,7 +65,9 @@ export async function fetchComTempo(
   });
   try {
     return await Promise.race([prazo, (async () => {
-      const resposta = await buscar(url, { ...init, signal: controle.signal });
+      // `redirect: "manual"` DEPOIS de `...init` para impedir que qualquer
+      // 3xx redirecione a requisição levando `Authorization: Bearer <token>`.
+      const resposta = await buscar(url, { ...init, redirect: "manual", signal: controle.signal });
       // EST-EDGE-DIN-1 (16/10/2026): o prazo cobre TAMBÉM o corpo. Antes o
       // timer era desarmado assim que os cabeçalhos chegavam, e um 200 que
       // nunca entregava o corpo deixava `json()` pendurado para sempre
@@ -914,6 +916,59 @@ export function recusaPorPagarASiMesma(
 }
 
 /**
+ * Conta do Mercado Pago SEM chave Pix (02/12/2026). A doc oficial do MP exige
+ * chave Pix ATIVA na conta da integração (produção) para gerar um Pix; sem ela
+ * a criação da order é recusada e, até hoje, a cliente lia "Não foi possível
+ * gerar a cobrança." com "Tentar de novo" em ciclo, e a lojista nunca soube.
+ *
+ * O QUE SE SABE e o que NÃO se sabe (pesquisa de 02/12/2026, sem nenhuma
+ * chamada a conta real do MP):
+ *   - relatos públicos de 2021 (repositório do próprio MP) e de 2024 mostram
+ *     HTTP 400 `bad_request` com `cause[0].code: 13253` e a frase "Collector
+ *     user without key enabled for QR render" — da API ANTIGA de pagamentos. A
+ *     tabela oficial de erros da Orders API não lista esse código, então o
+ *     formato exato AQUI não está verificado: o reconhecedor lê `cause[]`,
+ *     `errors[]` (código numérico ou texto) e a frase solta em `message`/
+ *     `details`/`description`, e o teste prova os três;
+ *   - o mesmo 13253 apareceu em 2021 numa conta que TINHA chave e sumiu no dia
+ *     seguinte sem ação do usuário: é SINAL, não prova. Por isso quem usa isto
+ *     fala hedgeado com a cliente e NÃO marca `terminal`;
+ *   - o 403 `PA_UNAUTHORIZED_RESULT_FROM_POLICIES` (a FAQ do MP o junta com o
+ *     13253) é, na tabela da Orders API, "conta bloqueada, chaves revogadas":
+ *     é credencial recusada e segue em `respostaCredencialRecusada`. Por isso
+ *     SÓ o HTTP 400 vale aqui (falha fechada: qualquer outra coisa fica como
+ *     era).
+ * Só devolve sim/não: o texto do MP (que pode ecoar dado do pagador) não vai
+ * para a resposta nem para o log.
+ */
+export const CODIGO_PIX_INDISPONIVEL_NA_LOJA = "pix-indisponivel-na-loja";
+
+export const MENSAGEM_PIX_INDISPONIVEL_NA_LOJA =
+  "Não conseguimos gerar o Pix agora. Fale com a loja ou escolha outro jeito de pagar.";
+
+const FRASE_CONTA_SEM_CHAVE_PIX = "without key enabled for qr render";
+
+function codigoEh13253(codigo: unknown): boolean {
+  return codigo === 13253 || codigo === "13253";
+}
+
+export function recusaPorContaSemChavePix(status: number, corpoDoErro: unknown): boolean {
+  if (status !== 400) return false;
+  if (!corpoDoErro || typeof corpoDoErro !== "object" || Array.isArray(corpoDoErro)) return false;
+  const corpo = corpoDoErro as Record<string, unknown>;
+  const erros = listaDeErros(corpo.errors);
+  const causas = listaDeErros(corpo.cause);
+  const objeto = (v: unknown) => (v && typeof v === "object" ? v as Record<string, unknown> : undefined);
+  if ([...erros, ...causas].some((e) => codigoEh13253(objeto(e)?.code))) return true;
+  const frases: unknown[] = [
+    corpo.message,
+    ...erros.flatMap(frasesDoErroDoMp),
+    ...causas.flatMap((c) => [objeto(c)?.description, objeto(c)?.message]),
+  ];
+  return frases.some((f) => typeof f === "string" && f.toLowerCase().includes(FRASE_CONTA_SEM_CHAVE_PIX));
+}
+
+/**
  * Prefixo do SENTINELA que `criar-pagamento` grava na vaga (`gateway_
  * payment_id`) quando o MP responde 409 `idempotency_key_already_used`
  * (`idempotencyKeyJaUsado`, acima) — a cobrança da tentativa ANTERIOR pode
@@ -1615,6 +1670,8 @@ export async function consultarOrder(args: {
   // reconsultas de vaga que também podem ser PIX); os chamadores NOVOS de
   // cartão passam `corpoNoLog: false` explicitamente.
   corpoNoLog?: boolean;
+  /** Política de redirecionamento do `fetch` (ex.: `"manual"` na varredura para nunca encaminhar o Authorization). */
+  redirect?: RequestRedirect;
 }): Promise<ResultadoOrder> {
   const f = args.fetchImpl ?? fetch;
   const base = args.baseUrl ?? BASE_URL_PADRAO;
@@ -1627,6 +1684,7 @@ export async function consultarOrder(args: {
       {
         method: "GET",
         headers: { Authorization: `Bearer ${args.token}` },
+        ...(args.redirect ? { redirect: args.redirect } : {}),
       },
       args.tempoLimiteMs,
     );
@@ -1829,6 +1887,211 @@ export async function buscarOrdersDoPedido(args: {
       return String((o as Record<string, unknown>).external_reference ?? "") === args.pedidoId;
     }),
   };
+}
+
+/** Teto de UMA chamada da busca por período (02/12/2026): 6 s, não os 15 s do resto do arquivo — a varredura soma até 3. */
+export const TETO_DA_BUSCA_POR_PERIODO_MS = 6_000;
+/** Quantas páginas (de 100) a busca por período pede, no máximo. Passou disso, a lista volta `completa: false`. */
+export const PAGINAS_MAXIMAS_DA_BUSCA_POR_PERIODO = 3;
+/** A faixa máxima de `begin_date`/`end_date` da busca de orders: 30 dias FIXOS (página oficial "Search orders"). */
+const FAIXA_MAXIMA_DA_BUSCA_POR_PERIODO_MS = 30 * 24 * 60 * 60_000;
+
+export type ResultadoDaBuscaPorPeriodo =
+  | {
+    ok: true;
+    /** Só as orders `processed` E `online` (o refiltro é DESTA função). */
+    orders: Record<string, unknown>[];
+    /** `false` = a lista pode ter mais coisa do que veio (3 páginas, prazo, falha depois da 1ª, API que repete a página). */
+    completa: boolean;
+    paginas: number;
+    parouPorFaltaDeTempo: boolean;
+  }
+  | { ok: false };
+
+/**
+ * `buscarOrdersAprovadasDoPeriodo` — GET /v1/orders?begin_date=&end_date=&status=processed&type=online&
+ * page_size=100&sort_by=created_date&sort_order=desc&page=N (02/12/2026, a varredura horária do dinheiro
+ * sem registro).
+ *
+ * POR QUE ISTO EXISTE: quando o banco volta de uma cópia de segurança, a venda paga depois da cópia some e o
+ * MP não reenvia a notificação. Só PERGUNTAR ao MP "o que você recebeu neste período?" acha essa venda.
+ * `buscarOrdersDoPedido` (acima) procura um pedido CONHECIDO; esta procura o que o app NÃO conhece.
+ *
+ * O CONTRATO EXTERNO (página oficial "Search orders", lida em 02/12/2026): `begin_date` e `end_date` são
+ * obrigatórios, em RFC 3339, filtram pela data de CRIAÇÃO, e a faixa vai até 30 dias; `external_reference` é
+ * opcional (aqui não vai: a busca é por período); a resposta é `{ data, paging: { total, ... } }` com `paging`
+ * em texto. NÃO VERIFICADO contra a API viva: se `status`, `type` e `page_size=100` são respeitados e se `type`
+ * vem em cada order da lista — por isso o REFILTRO é do nosso lado (`status === "processed"` e
+ * `type === "online"`) e a completude conta o que o servidor mandou, não o que sobrou do refiltro. A primeira
+ * hora de produção mede isso (a linha de resumo da varredura diz quantas orders vieram).
+ *
+ * PAGINAÇÃO: de 1 a 3 páginas, da mais nova para a mais velha. Para quando a lista está completa
+ * (`paging.total` alcançado; sem `total`, página com menos de 20; página vazia). Passou de 3, ou a API
+ * repetiu a página (ignora `page`), ou acabou o tempo, ou uma página depois da 1ª falhou: devolve o que veio
+ * com `completa: false` — nunca finge que viu tudo, e o corte cai nas orders MAIS ANTIGAS.
+ *
+ * FALHA NUNCA É LISTA VAZIA: 4xx, 5xx, 429, redirecionamento, rede, timeout, corpo torto ou sem lista na
+ * 1ª página devolvem `{ ok: false }` (quem chama trata "não consegui perguntar" e "não há nada" como coisas
+ * diferentes). Faixa de mais de 30 dias (com a margem de relógio) e datas ilegíveis são recusadas ANTES de
+ * chamar.
+ *
+ * O PRAZO: `tempoRestante` (opcional) diz quantos ms sobram à varredura; sem tempo para uma chamada INTEIRA
+ * (`tempoLimiteMs`), não começa página nova.
+ *
+ * Nunca rejeita. O corpo da resposta (traz e-mail e CPF do pagador) NUNCA vai ao log — só status e contagens.
+ * `redirect: "manual"`: o Authorization nunca acompanha um redirecionamento.
+ */
+export async function buscarOrdersAprovadasDoPeriodo(args: {
+  token: string;
+  /** Instante inicial (ms de calendário); a margem de relógio é somada aqui dentro. */
+  desdeMs: number;
+  /** Instante final (ms de calendário); a margem de relógio é somada aqui dentro. */
+  ateMs: number;
+  fetchImpl?: typeof fetch;
+  baseUrl?: string;
+  tempoLimiteMs?: number;
+  tempoRestante?: () => number;
+}): Promise<ResultadoDaBuscaPorPeriodo> {
+  const f = args.fetchImpl ?? fetch;
+  const base = args.baseUrl ?? BASE_URL_PADRAO;
+  const limite = args.tempoLimiteMs ?? TETO_DA_BUSCA_POR_PERIODO_MS;
+
+  if (
+    typeof args.desdeMs !== "number" || typeof args.ateMs !== "number" ||
+    !Number.isFinite(args.desdeMs) || !Number.isFinite(args.ateMs) || args.desdeMs >= args.ateMs
+  ) {
+    console.error("mercadopago: busca por período com datas ilegíveis ou invertidas — não chamada");
+    return { ok: false };
+  }
+  const beginMs = args.desdeMs - MARGEM_RELOGIO_BUSCA_MS;
+  const endMs = args.ateMs + MARGEM_RELOGIO_BUSCA_MS;
+  if (endMs - beginMs > FAIXA_MAXIMA_DA_BUSCA_POR_PERIODO_MS) {
+    console.error("mercadopago: busca por período com faixa maior que 30 dias — recusada antes de chamar");
+    return { ok: false };
+  }
+  const dataInicial = new Date(beginMs);
+  const dataFinal = new Date(endMs);
+  if (!Number.isFinite(dataInicial.getTime()) || !Number.isFinite(dataFinal.getTime())) {
+    console.error("mercadopago: busca por período com datas fora do intervalo representável — não chamada");
+    return { ok: false };
+  }
+  const beginDate = dataInicial.toISOString();
+  const endDate = dataFinal.toISOString();
+
+  /** Uma página: a lista crua e o `paging`, ou `null` (e o motivo no log, sem corpo). */
+  const lerPagina = async (numero: number): Promise<{ lista: unknown[]; paging: unknown } | null> => {
+    const params = new URLSearchParams({
+      begin_date: beginDate,
+      end_date: endDate,
+      status: "processed",
+      type: "online",
+      page_size: String(PAGE_SIZE_BUSCA_ORDERS),
+      sort_by: "created_date",
+      sort_order: "desc",
+      page: String(numero),
+    });
+    let resposta: Response;
+    try {
+      resposta = await fetchComTempo(
+        f,
+        `${base}/v1/orders?${params.toString()}`,
+        { method: "GET", headers: { Authorization: `Bearer ${args.token}` }, redirect: "manual" },
+        limite,
+      );
+    } catch {
+      console.error("mercadopago: busca de orders por período sem resposta (rede/timeout)", { pagina: numero });
+      return null;
+    }
+    if (!resposta.ok) {
+      console.error("mercadopago: busca de orders por período recusada", { pagina: numero, status: resposta.status });
+      return null;
+    }
+    let json: unknown;
+    try {
+      json = await resposta.json();
+    } catch {
+      console.error("mercadopago: busca de orders por período com corpo ilegível", { pagina: numero });
+      return null;
+    }
+    const corpo = json && typeof json === "object" ? json as Record<string, unknown> : null;
+    const lista = Array.isArray(corpo?.data)
+      ? corpo.data
+      : Array.isArray(corpo?.results)
+        ? corpo.results
+        : Array.isArray(corpo?.elements)
+          ? corpo.elements
+          : Array.isArray(json)
+            ? json
+            : null;
+    if (!lista) {
+      console.error("mercadopago: busca de orders por período com corpo sem lista reconhecível", { pagina: numero });
+      return null;
+    }
+    return { lista, paging: corpo?.paging };
+  };
+
+  const vistos = new Set<string>();
+  const orders: Record<string, unknown>[] = [];
+  let recebidas = 0;
+  let paginas = 0;
+  let completa = false;
+  let parouPorFaltaDeTempo = false;
+
+  for (let numero = 1; numero <= PAGINAS_MAXIMAS_DA_BUSCA_POR_PERIODO; numero++) {
+    if (args.tempoRestante && args.tempoRestante() < limite) {
+      parouPorFaltaDeTempo = true;
+      console.warn("mercadopago: busca de orders por período parou por falta de tempo", { paginasLidas: paginas });
+      break;
+    }
+    const pagina = await lerPagina(numero);
+    if (!pagina) {
+      if (paginas === 0) return { ok: false };
+      break;
+    }
+    paginas++;
+    const { lista } = pagina;
+    const novas = lista.filter((item) => {
+      const id = (item as Record<string, unknown> | null)?.id;
+      if (typeof id !== "string" || id === "") return true;
+      if (vistos.has(id)) return false;
+      vistos.add(id);
+      return true;
+    });
+    if (lista.length > 0 && novas.length === 0) {
+      console.error("mercadopago: busca de orders por período repetiu a página (a API ignora `page`?) — parada");
+      break;
+    }
+    recebidas += novas.length;
+    for (const item of novas) {
+      if (!item || typeof item !== "object") continue;
+      const o = item as Record<string, unknown>;
+      if (o.status === "processed" && o.type === "online") orders.push(o);
+    }
+    if (lista.length === 0) {
+      completa = true;
+      break;
+    }
+    const total = totalDoPaging(pagina.paging);
+    if (total !== null) {
+      if (recebidas >= total) {
+        completa = true;
+        break;
+      }
+    } else if (lista.length < PAGE_SIZE_PADRAO_BUSCA_ORDERS) {
+      completa = true;
+      break;
+    }
+  }
+
+  // Nenhuma página lida (sem tempo para a 1ª chamada) NÃO é "lista vazia": é "não consegui perguntar".
+  if (paginas === 0) return { ok: false };
+  if (!completa && !parouPorFaltaDeTempo) {
+    console.warn("mercadopago: busca de orders por período com lista incompleta — a varredura não viu tudo", {
+      paginasLidas: paginas,
+      recebidas,
+    });
+  }
+  return { ok: true, orders, completa, paginas, parouPorFaltaDeTempo };
 }
 
 /**

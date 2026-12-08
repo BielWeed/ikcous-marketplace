@@ -107,7 +107,9 @@ describe("AdminLayout — Voltar e sino do cabeçalho móvel têm alvo de 44px",
         </AdminLayout>,
       );
     });
-    const cabecalho = hospedeiro.querySelector("header") as HTMLElement | null;
+    const cabecalho = hospedeiro.querySelector<HTMLElement>(
+      'header > [class~="lg:hidden"]',
+    );
     expect(cabecalho).toBeTruthy();
     return cabecalho!;
   }

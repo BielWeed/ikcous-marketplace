@@ -27,10 +27,10 @@
  *     mais não conserta (e o laço seria pior); a tela pede para fechar e
  *     abrir o app, sem prometer rede.
  */
+import { haOperacaoSensivel } from "@/lib/atualizacao/operacao-sensivel";
 import { gravaMotivoDeRecarga } from "@/lib/motivo-de-recarga";
 import {
-  PRAZO_CICLO_DO_SW_MS,
-  assumirServiceWorkerNovoERecarregar,
+  recuperarPorCicloDoSW,
   verificarRedeDeVerdade,
 } from "@/lib/recuperacao-chunk";
 
@@ -91,63 +91,14 @@ export function reservarRecargaDeAbaQueFalhou(
  * aceito: quem cancela o aviso gasta 1 das recargas da janela de 5 min. */
 export const PRAZO_DA_PAGINA_SAIR_MS = 3500;
 
-/** Quanto esperar o `update()` do service worker (a busca do arquivo novo
- * dele) antes de desistir e recarregar mesmo assim. Sem este teto, um update
- * pendurado em rede ruim deixaria o botão girando para sempre. */
-export const PRAZO_UPDATE_DO_SW_MS = 3000;
-
-/** Tenta fazer o service worker NOVO assumir antes de recarregar: sem isso, o
- * service worker antigo ainda entrega o HTML velho do cache na recarga e a
- * mesma tela que não baixou abre de novo (versão nova ainda esperando).
- * `true` = o novo assumiu (a recarga acontece no controllerchange, ou ficou
- * pendente no gate se a compra vetou); `false` = nada a ativar, momento
- * ocupado ou prazo estourado — quem chama recarrega seco, como sempre. Nunca
- * desregistra o service worker nem apaga cache. */
-async function tentarAtivarServiceWorkerNovo(
-  signal?: AbortSignal,
-): Promise<boolean> {
-  if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) {
-    return false;
-  }
-  try {
-    const registro = await navigator.serviceWorker.getRegistration();
-    if (!registro) return false;
-    if (!registro.waiting) {
-      // Ainda não há versão nova esperando: pede a busca dela (a checagem
-      // automática é de 20 em 20 minutos). Teto de tempo e erro engolidos —
-      // sem versão nova, o assumir abaixo devolve `false`.
-      let prazo: ReturnType<typeof setTimeout> | undefined = undefined;
-      try {
-        await Promise.race([
-          registro.update(),
-          new Promise<void>((resolve) => {
-            prazo = setTimeout(resolve, PRAZO_UPDATE_DO_SW_MS);
-          }),
-        ]);
-      } catch {
-        // update() recusado: segue para o assumir, que checa o waiting.
-      } finally {
-        clearTimeout(prazo);
-      }
-    }
-  } catch {
-    return false;
-  }
-  // A procura pelo novo worker pode acabar depois que a tela já saiu.
-  if (signal?.aborted) return false;
-  return assumirServiceWorkerNovoERecarregar({
-    motivo: "recuperacao-erro-modulo",
-    prazoMs: PRAZO_CICLO_DO_SW_MS,
-    signal,
-  });
-}
-
 /** A reserva da guarda nasce ANTES de qualquer recarga (check-and-set; segura
  * mesmo que a página morra na hora) e fica gasta. Primeiro tenta ativar o
- * service worker novo (que recarrega por conta própria); sem ele, `reload()`
- * seco. Se a recarga acontece, a página some antes e a promessa nunca resolve
- * (de propósito); se a página continua viva passado o prazo, resolve
- * "pagina-ficou" só para o botão voltar. */
+ * service worker novo via ciclo compartilhado (`update()` com teto + espera de
+ * `installing` → `installed` + `SKIP_WAITING` + `controllerchange`, sem nunca
+ * desregistrar SW nem apagar cache); sem ele, `reload()` seco. Se a recarga
+ * acontece, a página some antes e a promessa nunca resolve (de propósito); se
+ * a página continua viva passado o prazo, resolve "pagina-ficou" só para o
+ * botão voltar. */
 export async function tentarDeNovoAbaQueNaoBaixou(
   signal?: AbortSignal,
 ): Promise<ResultadoDoTentarDeNovo> {
@@ -155,12 +106,25 @@ export async function tentarDeNovoAbaQueNaoBaixou(
   const temRede = await verificarRedeDeVerdade();
   if (signal?.aborted) return "pagina-ficou";
   if (!temRede) return "sem-rede";
+  // Operação sensível em voo (envio de pedido/pagamento, gravação, upload)
+  // não pode ser interrompida pela recarga — nem consome a guarda de laço.
+  if (haOperacaoSensivel()) return "pagina-ficou";
   if (!reservarRecargaDeAbaQueFalhou()) return "esgotado";
-  const assumiu = await tentarAtivarServiceWorkerNovo(signal);
+  // A própria aba falhou ao montar e a cliente pediu explicitamente "Tentar de
+  // novo": ignora o veto passivo de tela (TELAS_DE_COMPRA / PIX pendente), mas
+  // preserva 100% `haOperacaoSensivel()`.
+  const assumiu = await recuperarPorCicloDoSW(signal, {
+    ignorarVetoDeTela: true,
+  });
   if (signal?.aborted) return "pagina-ficou";
   if (!assumiu) {
+    // Se uma operação sensível começou durante o ciclo do SW, não recarrega e
+    // destrava o botão imediatamente (sem esperar PRAZO_DA_PAGINA_SAIR_MS).
+    if (haOperacaoSensivel()) return "pagina-ficou";
     gravaMotivoDeRecarga("recuperacao-erro-modulo");
     window.location.reload();
+  } else if (haOperacaoSensivel()) {
+    return "pagina-ficou";
   }
   await new Promise<void>((resolve) =>
     setTimeout(resolve, PRAZO_DA_PAGINA_SAIR_MS),

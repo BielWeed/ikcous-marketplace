@@ -130,7 +130,9 @@ vi.mock("@/lib/supabase", () => ({
               data:
                 nome === "admin_devolucoes_listar"
                   ? { total: 0, itens: [], contagem: { solicitada: 0 } }
-                  : { total_count: 0 },
+                  : nome === "admin_desistencias_listar"
+                    ? { total: 0, itens: [] }
+                    : { total_count: 0 },
               error: null,
             },
       ),

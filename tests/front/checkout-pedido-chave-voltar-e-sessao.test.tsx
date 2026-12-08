@@ -175,6 +175,21 @@ function esperarMicrotarefas(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
+/**
+ * Espera o EFEITO, não um número de tiques: roda `act` curtos (cada um solta a
+ * fila do React) até a condição valer, com limite real de 5 s. Contar tiques
+ * de 1 ms dependia da carga da máquina: no CI (e na 1ª rodada, a fria) o prazo
+ * encolhido de 12 s para 1 ms ainda não tinha vencido quando o teste olhava.
+ */
+async function esperarAte(condicao: () => boolean, limiteMs = 5_000) {
+  const fim = Date.now() + limiteMs;
+  while (!condicao() && Date.now() < fim) {
+    await act(async () => {
+      await esperarMicrotarefas();
+    });
+  }
+}
+
 function digitar(id: string, valor: string) {
   const el = document.getElementById(id) as HTMLInputElement;
   const setter = Object.getOwnPropertyDescriptor(
@@ -882,6 +897,10 @@ describe("CheckoutView — caça 7: chave que sobrevive ao app fechado, voltar r
           agendar(callback, prazo === 12_000 ? 1 : prazo, ...args),
       );
       await clicarFinalizar();
+      // O botão só volta a dizer "Finalizar Pedido" quando o prazo venceu e o
+      // envio se soltou. Sem o prazo ele nunca volta e o `expect` abaixo cai.
+      await esperarAte(() => botaoFinalizar() !== undefined);
+      expect(botaoFinalizar()).toBeDefined();
 
       expect(createOrder).not.toHaveBeenCalled();
       expect(botaoFinalizar()!.disabled).toBe(false);
@@ -1392,5 +1411,53 @@ describe("CheckoutView — caça 7: chave que sobrevive ao app fechado, voltar r
         tokenDaConta: "token-ficticio-1",
       });
     });
+  });
+
+  it("diálogo 'Fazer outro pedido igual?' aberto e outra aba põe a 101ª linha: tocar em 'Fazer outro pedido' NÃO envia (teto de 100 linhas)", async () => {
+    estado.user = { id: "user-1" };
+    estado.enderecos = [ENDERECO_DA_CONTA];
+    createOrder.mockResolvedValueOnce({
+      id: "pedido-1234abcd",
+      totalAmount: 100,
+    });
+    await abrirOApp();
+    await preencherComoConta();
+    await clicarFinalizar();
+    expect(createOrder).toHaveBeenCalledTimes(1);
+
+    estado.cart = [{ product: produto, quantity: 1 }];
+    estado.cartTotal = 100;
+    await fecharEAbrirOApp();
+    await preencherComoConta();
+    await clicarFinalizar();
+    expect(
+      document.querySelector('[role="alertdialog"]')?.textContent,
+    ).toContain("Quer fazer outro igual?");
+
+    // Outra aba soma linhas até passar de 100; esta aba recebe o carrinho novo
+    // com o diálogo ainda aberto.
+    estado.cart = Array.from({ length: 101 }, (_, i) => ({
+      product: { ...produto, id: `prod-${i}` },
+      quantity: 1,
+    }));
+    estado.cartTotal = 101 * 100;
+    await abrirOApp();
+
+    createOrder.mockResolvedValueOnce({
+      id: "pedido-9876dcba",
+      totalAmount: 100,
+    });
+    const fazerOutro = botaoPorTexto("Fazer outro pedido");
+    expect(fazerOutro).toBeDefined(); // o diálogo segue aberto: o toque é de verdade
+    await act(async () => {
+      fazerOutro!.click();
+      await esperarMicrotarefas();
+      await esperarMicrotarefas();
+    });
+
+    // Nenhum segundo pedido sai. Quem barra é a trava do teto de linhas no
+    // handler (`carrinhoComLinhasDemais`); sem ela, a conferência da impressão
+    // ("O pedido mudou") barraria o mesmo caso, como segunda guarda.
+    expect(createOrder).toHaveBeenCalledTimes(1);
   });
 });

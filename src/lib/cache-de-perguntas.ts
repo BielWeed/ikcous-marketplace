@@ -5,7 +5,33 @@ import {
 } from "@/lib/copias-por-produto";
 
 const QUESTIONS_CACHE_KEY_PREFIX = PREFIXO_DE_PERGUNTAS;
+const LIMITE_EM_MEMORIA = 50;
 const memoryQuestionsCache = new Map<string, Question[]>();
+
+const gravarNaMemoria = (chave: string, lista: Question[]) => {
+  memoryQuestionsCache.delete(chave);
+  memoryQuestionsCache.set(chave, lista);
+  while (memoryQuestionsCache.size > LIMITE_EM_MEMORIA) {
+    const maisAntiga = memoryQuestionsCache.keys().next().value;
+    if (maisAntiga === undefined) break;
+    memoryQuestionsCache.delete(maisAntiga);
+  }
+};
+
+const ehObjeto = (valor: unknown): valor is Record<string, unknown> =>
+  typeof valor === "object" && valor !== null && !Array.isArray(valor);
+
+const ehListaDePerguntas = (valor: unknown): valor is Question[] =>
+  Array.isArray(valor) &&
+  valor.every(
+    (item) =>
+      ehObjeto(item) &&
+      typeof item.id === "string" &&
+      typeof item.question === "string" &&
+      (item.customerName == null || typeof item.customerName === "string") &&
+      Array.isArray(item.answers) &&
+      item.answers.every((r) => ehObjeto(r) && typeof r.answer === "string"),
+  );
 
 // A visão pública não inclui autor nem selo. Cada conta logada tem sua
 // própria cópia; não reutilize a antiga chave compartilhada ":auth".
@@ -18,17 +44,22 @@ export const getQuestionsCache = (
 ): Question[] | null => {
   const chave = chaveDoCache(productId, conta);
   if (memoryQuestionsCache.has(chave)) {
-    return memoryQuestionsCache.get(chave)!;
+    const lista = memoryQuestionsCache.get(chave) as Question[];
+    memoryQuestionsCache.delete(chave);
+    memoryQuestionsCache.set(chave, lista);
+    return lista;
   }
   if (typeof window !== "undefined") {
+    const chaveCompleta = `${QUESTIONS_CACHE_KEY_PREFIX}${chave}`;
     try {
-      const stored = localStorage.getItem(
-        `${QUESTIONS_CACHE_KEY_PREFIX}${chave}`,
-      );
+      const stored = localStorage.getItem(chaveCompleta);
       if (stored) {
-        const parsed = JSON.parse(stored);
-        memoryQuestionsCache.set(chave, parsed);
-        return parsed;
+        const parsed: unknown = JSON.parse(stored);
+        if (ehListaDePerguntas(parsed)) {
+          gravarNaMemoria(chave, parsed);
+          return parsed;
+        }
+        localStorage.removeItem(chaveCompleta);
       }
     } catch (e) {
       console.error("Failed to parse questions cache", e);
@@ -43,7 +74,7 @@ export const updateQuestionsCache = (
   newQuestions: Question[],
 ) => {
   const chave = chaveDoCache(productId, conta);
-  memoryQuestionsCache.set(chave, newQuestions);
+  gravarNaMemoria(chave, newQuestions);
   if (typeof window !== "undefined") {
     try {
       gravarCopiaPorProduto(

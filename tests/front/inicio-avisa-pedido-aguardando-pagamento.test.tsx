@@ -14,7 +14,9 @@
 // BANCO (nunca do armazenamento da aba): "Você tem um pedido aguardando
 // pagamento — #XXXX · R$ Y" com "Ver e pagar" (leva ao detalhe do pedido, onde
 // já existe "Retomar pagamento"). A regra é a MESMA do botão "Retomar
-// pagamento" (`podeRetomarPagamento`) mais o prazo do Pix (`prazoDoPixPassou`).
+// pagamento" (`podeRetomarPagamento`): só o BANCO decide se o pedido expirou
+// (`status = 'pending'` + `payment_status` aguardando/recusado), nunca o
+// relógio do aparelho (caça "relógio do aparelho errado", 02/12/2026).
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import {
@@ -231,10 +233,6 @@ describe("Início avisa do pedido aguardando pagamento", () => {
     ["pago", { payment_status: "pago" }],
     ["cancelado", { status: "cancelled", payment_status: "aguardando" }],
     ["vencido pelo banco", { payment_status: "expirado" }],
-    [
-      "vencido pelo horário (o banco ainda não virou)",
-      { expires_at: new Date(Date.now() - 60_000).toISOString() },
-    ],
     ["pagamento na entrega", { payment_status: null }],
   ])("%s: sem aviso", async (_nome, parcial) => {
     bancoDevolve([linha(parcial as Partial<Linha>)]);
@@ -243,6 +241,35 @@ describe("Início avisa do pedido aguardando pagamento", () => {
     expect(alvo.textContent).not.toContain("aguardando pagamento");
     expect(botao(/Ver e pagar/)).toBeUndefined();
   });
+
+  // 02/12/2026 — caça "relógio do aparelho errado" (L6-19): celular 30 min ou
+  // 2 h adiantado via `Date.now() >= expires_at` e escondia o único atalho de
+  // retorno ao Pix/cartão enquanto o pedido ainda estava `pending` no banco.
+  it.each([
+    ["30 min adiantado", 30 * 60_000],
+    ["2 h adiantado", 120 * 60_000],
+  ])(
+    "relógio do aparelho %s (expires_at no passado local, banco ainda pending/aguardando): mantém o aviso",
+    async (_rotulo, adiantamentoMs) => {
+      bancoDevolve([
+        linha({
+          expires_at: new Date(Date.now() - adiantamentoMs).toISOString(),
+        }),
+      ]);
+      await montarAviso();
+
+      expect(alvo.textContent).toContain(
+        "Você tem um pedido aguardando pagamento",
+      );
+      expect(alvo.textContent).toContain("#0ABC12");
+      const verEPagar = botao(/Ver e pagar/);
+      expect(verEPagar).toBeDefined();
+      act(() => {
+        verEPagar?.click();
+      });
+      expect(navegar).toHaveBeenCalledWith("order-details", ID_A);
+    },
+  );
 
   it("cartão recusado com o pedido ainda pendente: avisa (a mesma regra do Retomar pagamento)", async () => {
     bancoDevolve([linha({ payment_status: "recusado" })]);
@@ -291,6 +318,241 @@ describe("Início avisa do pedido aguardando pagamento", () => {
     expect(alvo.textContent).not.toContain("aguardando pagamento");
   });
 
+  // 02/12/2026 — rede ruim. O aviso é a rede de proteção de quem pagou o Pix no
+  // banco: uma leitura que falha NÃO pode apagar o que já está na tela, e a
+  // leitura tem de ser tentada de novo quando a rede volta.
+  function voltarAFicarVisivel() {
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => "visible",
+    });
+    return act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+  }
+
+  it("a leitura falha por rede com o aviso já na tela: o aviso continua", async () => {
+    bancoDevolve([linha()]);
+    await montarAviso();
+    expect(alvo.textContent).toContain("aguardando pagamento");
+
+    h.resposta = () => Promise.reject(new TypeError("Failed to fetch"));
+    await voltarAFicarVisivel();
+    await esperar();
+
+    expect(alvo.textContent).toContain("aguardando pagamento");
+    expect(alvo.textContent).toContain("#0ABC12");
+  });
+
+  it("trocou a conta e a leitura da nova falhou: o aviso da conta anterior não aparece", async () => {
+    bancoDevolve([linha()]);
+    await montarAviso();
+    expect(alvo.textContent).toContain("aguardando pagamento");
+
+    h.resposta = () => Promise.reject(new TypeError("Failed to fetch"));
+    const { AvisoDePedidoAguardandoPagamento } = await import(
+      "@/components/ui/custom/AvisoDePedidoAguardandoPagamento"
+    );
+    await act(async () => {
+      raiz.render(
+        <AvisoDePedidoAguardandoPagamento
+          userId="conta-2"
+          onNavigate={navegar}
+        />,
+      );
+    });
+    await esperar();
+
+    expect(alvo.textContent).not.toContain("aguardando pagamento");
+  });
+
+  it("a rede volta (evento online): relê o banco e o aviso aparece", async () => {
+    h.resposta = () => Promise.reject(new TypeError("Failed to fetch"));
+    await montarAviso();
+    expect(alvo.textContent).not.toContain("aguardando pagamento");
+
+    bancoDevolve([linha()]);
+    await act(async () => {
+      globalThis.dispatchEvent(new Event("online"));
+    });
+    await esperar();
+
+    expect(alvo.textContent).toContain("aguardando pagamento");
+  });
+
+  it("a leitura falhou e a rede voltou sozinha: tenta de novo em segundos e o aviso aparece", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    h.resposta = () => Promise.reject(new TypeError("Failed to fetch"));
+    await montarAviso();
+    expect(alvo.textContent).not.toContain("aguardando pagamento");
+
+    bancoDevolve([linha()]);
+    await act(async () => {
+      vi.advanceTimersByTime(3_000);
+    });
+    await esperar();
+
+    expect(alvo.textContent).toContain("aguardando pagamento");
+  });
+
+  it("rede fora de vez: no máximo 3 retentativas, com espera crescente, sem laço infinito", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    h.resposta = () => Promise.reject(new TypeError("Failed to fetch"));
+    await montarAviso();
+    const leituras = () =>
+      h.consultas.filter((c) => c.tabela === "marketplace_orders").length;
+    expect(leituras()).toBe(1);
+
+    // A primeira espera é de 3 s: 2 s depois ainda não leu de novo.
+    await act(async () => {
+      vi.advanceTimersByTime(2_000);
+    });
+    await esperar();
+    expect(leituras()).toBe(1);
+
+    await act(async () => {
+      vi.advanceTimersByTime(1_000);
+    });
+    await esperar();
+    expect(leituras()).toBe(2);
+
+    // A espera cresce: 5 s depois da segunda falha ainda não há terceira leitura.
+    await act(async () => {
+      vi.advanceTimersByTime(5_000);
+    });
+    await esperar();
+    expect(leituras()).toBe(2);
+
+    for (let i = 0; i < 6; i++) {
+      await act(async () => {
+        vi.advanceTimersByTime(60_000);
+      });
+      await esperar();
+    }
+    // 1 leitura inicial + 3 retentativas, e para.
+    expect(leituras()).toBe(4);
+  });
+
+  // 02/12/2026 — caça de mutantes: ninguém provava que a VOLTA DA REDE zera a
+  // conta das retentativas. Sem o zero, depois de gastar as 3 tentativas o
+  // `online` faria UMA leitura e, falhando de novo, o aviso nunca mais tentaria:
+  // a pessoa que pagou no banco e perdeu o app ficaria sem a rede de proteção.
+  it("gastou as 3 retentativas e a rede volta (online) ainda falhando: a contagem recomeça do 3 s", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    h.resposta = () => Promise.reject(new TypeError("Failed to fetch"));
+    await montarAviso();
+    const leituras = () =>
+      h.consultas.filter((c) => c.tabela === "marketplace_orders").length;
+    const passar = async (ms: number) => {
+      await act(async () => {
+        vi.advanceTimersByTime(ms);
+      });
+      await esperar();
+    };
+
+    // Esgota: 1 leitura inicial + retentativas em 3 s, 8 s e 20 s, e para.
+    await passar(3_000);
+    await passar(8_000);
+    await passar(20_000);
+    expect(leituras()).toBe(4);
+    await passar(120_000);
+    expect(leituras()).toBe(4);
+
+    // A rede volta, mas a leitura ainda falha: é uma leitura nova...
+    await act(async () => {
+      globalThis.dispatchEvent(new Event("online"));
+    });
+    await esperar();
+    expect(leituras()).toBe(5);
+
+    // ...e a contagem recomeçou: a 1ª retentativa volta em 3 s (não em nunca).
+    await passar(2_000);
+    expect(leituras()).toBe(5);
+    await passar(1_000);
+    expect(leituras()).toBe(6);
+    // A espera também recomeçou do começo: a 2ª só depois de 8 s.
+    await passar(7_000);
+    expect(leituras()).toBe(6);
+    await passar(1_000);
+    expect(leituras()).toBe(7);
+  });
+
+  it("desmontou durante a espera da retentativa: nenhuma leitura depois", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    h.resposta = () => Promise.reject(new TypeError("Failed to fetch"));
+    await montarAviso();
+    const leituras = () =>
+      h.consultas.filter((c) => c.tabela === "marketplace_orders").length;
+    expect(leituras()).toBe(1);
+
+    await act(async () => {
+      raiz.unmount();
+    });
+    // O afterEach desmonta a raiz de novo: dá a ele uma raiz viva.
+    raiz = createRoot(alvo);
+    for (let i = 0; i < 3; i++) {
+      await act(async () => {
+        vi.advanceTimersByTime(60_000);
+      });
+      await esperar();
+    }
+    expect(leituras()).toBe(1);
+  });
+
+  it("a rede volta durante a espera da retentativa: lê uma vez só, a espera pendente não lê por cima", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    h.resposta = () => Promise.reject(new TypeError("Failed to fetch"));
+    await montarAviso();
+    const leituras = () =>
+      h.consultas.filter((c) => c.tabela === "marketplace_orders").length;
+    expect(leituras()).toBe(1);
+
+    await act(async () => {
+      vi.advanceTimersByTime(1_000);
+    });
+    bancoDevolve([linha()]);
+    await act(async () => {
+      globalThis.dispatchEvent(new Event("online"));
+    });
+    await esperar();
+    expect(leituras()).toBe(2);
+    expect(alvo.textContent).toContain("aguardando pagamento");
+
+    // Os 3 s da espera antiga já passaram e nada leu por cima.
+    for (let i = 0; i < 3; i++) {
+      await act(async () => {
+        vi.advanceTimersByTime(60_000);
+      });
+      await esperar();
+    }
+    expect(leituras()).toBe(2);
+  });
+
+  it("a aba voltou a ficar OCULTA (visibilitychange): não lê o banco", async () => {
+    bancoDevolve([linha()]);
+    await montarAviso();
+    const leituras = () =>
+      h.consultas.filter((c) => c.tabela === "marketplace_orders").length;
+    expect(leituras()).toBe(1);
+
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => "hidden",
+    });
+    try {
+      await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await esperar();
+      expect(leituras()).toBe(1);
+    } finally {
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        get: () => "visible",
+      });
+    }
+  });
+
   it("voltar à aba depois de pagar: relê o banco e o aviso some", async () => {
     bancoDevolve([linha()]);
     await montarAviso();
@@ -309,7 +571,7 @@ describe("Início avisa do pedido aguardando pagamento", () => {
     expect(alvo.textContent).not.toContain("aguardando pagamento");
   });
 
-  it("o prazo do Pix passa com a tela aberta: o aviso some sozinho", async () => {
+  it("horário de expires_at passa no relógio local com a tela aberta: não some pelo relógio, só quando o banco expirar e reler", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     bancoDevolve([
       linha({ expires_at: new Date(Date.now() + 60_000).toISOString() }),
@@ -320,6 +582,13 @@ describe("Início avisa do pedido aguardando pagamento", () => {
     await act(async () => {
       vi.advanceTimersByTime(61_000);
     });
+    // Relógio local não derruba o aviso enquanto o servidor não mudou o status.
+    expect(alvo.textContent).toContain("aguardando pagamento");
+
+    // Quando o servidor expira o pedido e a cliente volta à aba, aí sim some.
+    bancoDevolve([linha({ payment_status: "expirado", status: "cancelled" })]);
+    await voltarAFicarVisivel();
+    await esperar();
     expect(alvo.textContent).not.toContain("aguardando pagamento");
   });
 

@@ -490,6 +490,10 @@ function clienteFalso(opts: {
         if (apaga) avisos.delete(chave);
         return { data: apaga, error: null };
       }
+      // 02/12/2026 (B8-B10): o webhook anota o dinheiro sem registro. Este dublê responde como o banco
+      // responderia, para a anotação não deixar um console.error a mais nos testes que contam os logs.
+      // O que a anotação grava é provado em index_pagamento_sem_registro_test.ts.
+      if (nome === "anotar_pagamento_sem_registro") return { data: "nova", error: null };
       throw new Error(`rpc inesperada nos testes: ${nome}`);
     },
     from(tabela: string) {
@@ -980,6 +984,181 @@ Deno.test("MP diz approved SEM valor, gateway_payment_id gravado é ORD -> NÃO 
   assertEquals(registro.chamadasFrom[0].valor, UUID_PEDIDO);
 });
 
+// --- PAGAMENTO APROVADO SEM PEDIDO (02/12/2026, achado PAGSEM-2) -----------
+//
+// Banco restaurado de um backup, ou pedido apagado à mão: o MP aprova o
+// pagamento e o pedido NÃO existe. A função responde 200 e o MP NÃO reenvia —
+// então o aviso que a lojista recebe não pode prometer "tentando novamente"
+// (era falso: ninguém tentava), e tem de dizer o que fazer com o dinheiro.
+//
+// O que cada teste prova, e por que ele cairia se a correção sumisse:
+//   - o texto diz "sem pedido", pede para conferir no MP e devolver/refazer, e
+//     NÃO diz "tentando novamente" (volta o texto antigo -> vermelho);
+//   - o link não aponta para um pedido que não existe;
+//   - reentrega do MP não repete o aviso (chave própria);
+//   - o CONTROLE: pedido que existe, com total ilegível, segue com o texto de
+//     antes ("tentando novamente" é verdade ali: a conferência de 10 min o pega);
+//   - pagamento que não é aprovação não avisa nada.
+
+for (const rota of ["payment", "order"] as const) {
+  Deno.test(`pagamento aprovado SEM pedido — webhook ${rota}: o aviso diz a verdade (sem pedido; conferir no MP; devolver ou refazer) e não promete nova tentativa`, async () => {
+    const registro = { chamadasRpc: [], chamadasAviso: [] };
+    const supabase = clienteFalso({ pedido: null, registro });
+    const corpoMp = rota === "payment"
+      ? { id: ID_PAGAMENTO_DO_MP, status: "approved", transaction_amount: 180 }
+      : { id: ID_ORDER_DO_MP, status: "processed", status_detail: "accredited", total_amount: "180.00" };
+    const id = rota === "payment" ? String(ID_PAGAMENTO_DO_MP) : ID_ORDER_DO_MP;
+    const alertas: Array<{ title: string; body: string; url: string }> = [];
+    const erros: unknown[][] = [];
+    const erroReal = console.error;
+    console.error = (...args: unknown[]) => { erros.push(args); };
+    let resposta: Response;
+    try {
+      resposta = await handler(
+        await requisicaoAssinada(rota === "payment" ? "999" : ID_ORDER_TESTE, { corpoExtra: { type: rota } }),
+        {
+          supabase,
+          fetchImpl: fetchConsulta(200, { ...corpoMp, external_reference: UUID_PEDIDO }),
+          enviarPushContado: async ({ aviso }) => { alertas.push(aviso); return 1; },
+        },
+      );
+    } finally {
+      console.error = erroReal;
+    }
+    assertEquals(resposta.status, 200, "continua 200: o MP não reenviaria de qualquer jeito");
+    assertEquals((await resposta.json()).ignorado, "pagamento aprovado sem pedido");
+    assertEquals(registro.chamadasRpc.length, 0, "sem pedido não há o que confirmar");
+    assertEquals(alertas.length, 1);
+    assertEquals(alertas[0].title, "Pagamento aprovado sem pedido");
+    assertStringIncludes(alertas[0].body, "R$ 180,00");
+    assertStringIncludes(alertas[0].body, "sem pedido");
+    assertStringIncludes(alertas[0].body, "Mercado Pago");
+    assertStringIncludes(alertas[0].body, "devolva");
+    assertStringIncludes(alertas[0].body, "refaça");
+    // A lojista acha o pagamento no painel do MP pelo número do pedido que não existe.
+    assertStringIncludes(alertas[0].body, `(${numeroDoPedidoEsperado(UUID_PEDIDO)})`);
+    assertEquals(alertas[0].body.includes("tentando novamente"), false, "o MP não tenta de novo: não pode prometer");
+    assertEquals(alertas[0].url, "/admin-orders", "o pedido não existe: o link não pode abrir um pedido");
+    assertEquals(registro.chamadasAviso.map((c) => c.nome), ["reservar_aviso_ao_lojista", "confirmar_aviso_ao_lojista"]);
+    assertEquals(registro.chamadasAviso[0].args.p_chave, `pagamento_sem_pedido:${UUID_PEDIDO}:${id}`);
+    assertEquals(
+      erros.some((a) => String(a[0]).includes("SEM pedido")),
+      true,
+      "o log técnico também diz a verdade (nada de 'aguardando reconsulta')",
+    );
+  });
+}
+
+Deno.test("pagamento aprovado SEM pedido: a reentrega do MP não repete o aviso à lojista", async () => {
+  const avisos = new Map<string, { enviado: boolean }>();
+  const alertas: unknown[] = [];
+  for (let entrega = 0; entrega < 2; entrega++) {
+    const registro = { chamadasRpc: [], chamadasAviso: [] };
+    const supabase = clienteFalso({ pedido: null, registro, avisos });
+    const resposta = await handler(await requisicaoAssinada("999", { corpoExtra: { type: "payment" } }), {
+      supabase,
+      fetchImpl: fetchConsulta(200, {
+        id: ID_PAGAMENTO_DO_MP, status: "approved", transaction_amount: 180, external_reference: UUID_PEDIDO,
+      }),
+      enviarPushContado: async ({ aviso }) => { alertas.push(aviso); return 1; },
+    });
+    assertEquals(resposta.status, 200);
+  }
+  assertEquals(alertas.length, 1, "uma vez só por pedido+pagamento");
+});
+
+Deno.test("pagamento aprovado SEM pedido e sem valor legível: continua dizendo 'sem pedido', sem inventar valor", async () => {
+  const registro = { chamadasRpc: [], chamadasAviso: [] };
+  const alertas: Array<{ title: string; body: string; url: string }> = [];
+  const resposta = await handler(await requisicaoAssinada("999", { corpoExtra: { type: "payment" } }), {
+    supabase: clienteFalso({ pedido: null, registro }),
+    fetchImpl: fetchConsulta(200, { id: ID_PAGAMENTO_DO_MP, status: "approved", external_reference: UUID_PEDIDO }),
+    enviarPushContado: async ({ aviso }) => { alertas.push(aviso); return 1; },
+  });
+  assertEquals(resposta.status, 200);
+  assertEquals(alertas.length, 1);
+  assertEquals(alertas[0].title, "Pagamento aprovado sem pedido");
+  assertEquals(alertas[0].body.includes("R$"), false, "valor ilegível não vira 'R$ 0,00'");
+  assertEquals(alertas[0].body.includes("tentando novamente"), false);
+});
+
+Deno.test("CONTROLE: pedido que EXISTE com total ilegível segue com o aviso de antes ('tentando novamente' é verdade: a conferência de 10 min o retoma)", async () => {
+  const registro = { chamadasRpc: [], chamadasAviso: [] };
+  const alertas: Array<{ title: string; body: string; url: string }> = [];
+  const resposta = await handler(await requisicaoAssinada("999", { corpoExtra: { type: "payment" } }), {
+    supabase: clienteFalso({
+      pedido: { total: 0, total_amount: null, gateway_payment_id: String(ID_PAGAMENTO_DO_MP) },
+      registro,
+    }),
+    fetchImpl: fetchConsulta(200, {
+      id: ID_PAGAMENTO_DO_MP, status: "approved", transaction_amount: 180, external_reference: UUID_PEDIDO,
+    }),
+    enviarPushContado: async ({ aviso }) => { alertas.push(aviso); return 1; },
+  });
+  assertEquals(resposta.status, 200);
+  assertEquals((await resposta.json()).ignorado, "total do pedido inválido");
+  assertEquals(alertas.length, 1);
+  assertEquals(alertas[0].title, "Pagamento precisa de conferência");
+  assertStringIncludes(alertas[0].body, "valor não conferido; tentando novamente");
+  assertEquals(alertas[0].url, `/admin-orders?id=${encodeURIComponent(UUID_PEDIDO)}`);
+});
+
+// O aviso "sem pedido" é o ÚNICO sinal de dinheiro que entrou no MP sem pedido
+// no app, e o MP não reenvia (200). Por isso a função tem de ESPERAR o envio
+// terminar antes de responder, dentro do teto de 5 s. Os dublês dos testes de
+// cima respondem na hora, então eles apareceriam em `alertas` mesmo que o código
+// largasse o envio para trás. Aqui o push DEMORA (30 ms): o aviso só está em
+// `alertas` logo depois do `await handler(...)` se o código de fato esperou.
+//   - tirar o `await` do ramo "sem pedido"          -> `alertas` vazio -> vermelho;
+//   - zerar o teto de 5000 ms desse ramo            -> a espera acaba antes dos
+//     30 ms e o handler responde sem o aviso -> vermelho.
+for (const rota of ["payment", "order"] as const) {
+  Deno.test(`pagamento aprovado SEM pedido — webhook ${rota}: a função ESPERA o envio do aviso (push lento) antes de responder`, async () => {
+    const registro = { chamadasRpc: [], chamadasAviso: [] };
+    const corpoMp = rota === "payment"
+      ? { id: ID_PAGAMENTO_DO_MP, status: "approved", transaction_amount: 180 }
+      : { id: ID_ORDER_DO_MP, status: "processed", status_detail: "accredited", total_amount: "180.00" };
+    const alertas: Array<{ title: string; body: string; url: string }> = [];
+    let pushTerminou = false;
+    const resposta = await handler(
+      await requisicaoAssinada(rota === "payment" ? "999" : ID_ORDER_TESTE, { corpoExtra: { type: rota } }),
+      {
+        supabase: clienteFalso({ pedido: null, registro }),
+        fetchImpl: fetchConsulta(200, { ...corpoMp, external_reference: UUID_PEDIDO }),
+        enviarPushContado: async ({ aviso }) => {
+          await new Promise((r) => setTimeout(r, 30));
+          alertas.push(aviso);
+          pushTerminou = true;
+          return 1;
+        },
+      },
+    );
+    assertEquals(resposta.status, 200);
+    assertEquals((await resposta.json()).ignorado, "pagamento aprovado sem pedido");
+    assertEquals(pushTerminou, true, "a resposta só sai depois que o envio do aviso terminou");
+    assertEquals(alertas.length, 1);
+    assertEquals(alertas[0].title, "Pagamento aprovado sem pedido");
+    assertEquals(
+      registro.chamadasAviso.map((c) => c.nome),
+      ["reservar_aviso_ao_lojista", "confirmar_aviso_ao_lojista"],
+      "a reserva E a confirmação do aviso já foram gravadas quando a resposta sai",
+    );
+  });
+}
+
+Deno.test("sem pedido mas o pagamento NÃO é aprovação (pendente): nenhum aviso de 'pagamento aprovado sem pedido'", async () => {
+  const registro = { chamadasRpc: [], chamadasAviso: [] };
+  const alertas: Array<{ title: string; body: string; url: string }> = [];
+  await handler(await requisicaoAssinada("999", { corpoExtra: { type: "payment" } }), {
+    supabase: clienteFalso({ pedido: null, rpcResultado: "inexistente", registro }),
+    fetchImpl: fetchConsulta(200, {
+      id: ID_PAGAMENTO_DO_MP, status: "pending", transaction_amount: 180, external_reference: UUID_PEDIDO,
+    }),
+    enviarPushContado: async ({ aviso }) => { alertas.push(aviso); return 1; },
+  });
+  assertEquals(alertas.filter((a) => a.title === "Pagamento aprovado sem pedido").length, 0);
+});
+
 // --- 3.5 CONFERÊNCIA DE VALOR (laudo caça-bugs 31/08, achado A3) -----------
 //
 // O que se prova aqui: o valor que o MP APROVOU (na resposta autenticada)
@@ -1417,7 +1596,9 @@ Deno.test("corpo sem data.id -> 400, sem tocar MP nem banco", async () => {
   };
   const registro = { chamadasRpc: [] };
   const supabase = clienteFalso({ rpcResultado: "pago", registro });
-  const req = requisicao({});
+  // A porta barata de `x-signature` agora barra sem-assinatura antes de ler o corpo;
+  // um cabeçalho com formato válido permite alcançar a validação de `data.id` (400).
+  const req = requisicao({}, { "x-signature": `ts=1700000000,v1=${"a".repeat(64)}` });
 
   const resposta = await handler(req, { supabase, fetchImpl });
 
@@ -4267,6 +4448,222 @@ Deno.test("Lote A R2 - erro de banco na RPC do refund externo (inclusive 23505 d
   assertEquals(resposta.status, 500);
   semEscritaDireta(registro);
 });
+
+// ── Caça "teste que não prova nada" (02/12/2026): quando o banco falha ao FECHAR
+// um estorno (`concluir_estorno`), a edge engole SÓ o erro nomeado
+// 'estorno_acima_do_total' (200 + log) e relança qualquer outro (500, o MP
+// reenvia). Os dois pontos (recuperação da linha 'sistema' órfã e linhas
+// pendentes do lojista) tinham o dublê de erro só como "rede de segurança" que
+// nunca disparava: virar a condição para `true` (engole tudo, inclusive queda de
+// conexão, e o MP nunca reenvia) ou `false` (o erro nomeado passa a dar 500)
+// deixava a suíte verde. Aqui o erro é FORÇADO nos dois pontos.
+
+/** Order com refunds `processed` (sem acumulado: a adoção de identidade fica de fora). */
+function orderComRefunds(...refunds: Array<[string, string]>): Record<string, unknown> {
+  return {
+    id: ID_ORDER_TESTE,
+    external_reference: UUID_PEDIDO,
+    status: "processed",
+    status_detail: "partially_refunded",
+    total_amount: "100.00",
+    transactions: {
+      payments: [{ id: ID_PAGAMENTO_DA_ORDER, status: "processed" }],
+      refunds: refunds.map(([id, amount]) => ({ id, amount, status: "processed" })),
+    },
+  };
+}
+
+const ERRO_ACIMA_DO_TOTAL = {
+  message: "estorno_acima_do_total: a linha somaria 130 e o acumulado passaria do total 100.",
+};
+// Qualquer erro de banco que NÃO é o nomeado: queda de conexão, e um erro sem `message`.
+const ERROS_GENERICOS_DO_BANCO: Array<[string, unknown]> = [
+  ["queda de conexão", { message: "terminating connection due to administrator command (dublê)" }],
+  ["erro sem message", { code: "57014" }],
+];
+
+/** Roda o handler capturando os `console.error` (o ramo engolido TEM de deixar log). */
+async function entregarCapturandoErros(
+  supabase: ReturnType<typeof clienteFalso>,
+  order: Record<string, unknown>,
+) {
+  const erros: unknown[][] = [];
+  const [e, w, l] = [console.error, console.warn, console.log];
+  console.error = (...args: unknown[]) => {
+    erros.push(args);
+  };
+  console.warn = () => {};
+  console.log = () => {};
+  try {
+    const req = await requisicaoAssinada(ID_ORDER_TESTE, { corpoExtra: { type: "order" } });
+    const resposta = await handler(req, {
+      supabase,
+      fetchImpl: fetchConsulta(200, order),
+      enviarPushContado: async () => 1,
+      enviarPush: async () => {},
+    } as any);
+    return { resposta, erros };
+  } finally {
+    console.error = e;
+    console.warn = w;
+    console.log = l;
+  }
+}
+
+function linhaOrfaDaJanelaDeFalha(): Record<string, unknown> {
+  return {
+    id: "linha-orfa-30",
+    order_id: UUID_PEDIDO,
+    amount: 30,
+    status: "concluido",
+    solicitado_por: "sistema",
+    mp_refund_id: "r-orfa-30",
+    concluido_em: null,
+    created_at: "2026-10-03T00:00:00.000Z",
+  };
+}
+
+function linhaPendenteDoApp(id: string, amount: number, criadaEm: string): Record<string, unknown> {
+  return {
+    id,
+    order_id: UUID_PEDIDO,
+    amount,
+    status: "solicitado",
+    solicitado_por: "cliente",
+    mp_refund_id: null,
+    tentativas: 0,
+    concluido_em: null,
+    created_at: criadaEm,
+  };
+}
+
+for (const [rotulo, erroDoBanco] of ERROS_GENERICOS_DO_BANCO) {
+  Deno.test(`Caça 02/12 - recuperação da linha órfã: concluir_estorno falha com ${rotulo} -> 500 (o MP reenvia), nada mais é registrado nesta entrega`, async () => {
+    const registro = registroDoLedger();
+    const supabase = clienteFalso({
+      pedido: pedidoPago(),
+      registro,
+      orderRefundsRows: [linhaOrfaDaJanelaDeFalha()],
+      erroConcluirEstorno: () => erroDoBanco,
+    });
+    const { resposta } = await entregarCapturandoErros(
+      supabase,
+      orderComRefunds(["r-orfa-30", "30.00"], ["r-ext-20", "20.00"]),
+    );
+
+    assertEquals(resposta.status, 500);
+    assertEquals((await resposta.json()).error, "Erro ao registrar o desfecho do estorno.");
+    assertEquals(registro.chamadasConcluirEstorno.map((c: any) => c.args.p_refund_id), ["linha-orfa-30"]);
+    assertEquals(registro.chamadasExternoDoMp.length, 0, "o resto do passo não roda: o MP reenvia tudo");
+    assertEquals(linhasDoRefund(registro, "r-ext-20").length, 0);
+  });
+}
+
+Deno.test("Caça 02/12 - recuperação da linha órfã: 'estorno_acima_do_total' é engolido (200 + log), a linha fica intocada e o resto do passo SEGUE", async () => {
+  const registro = registroDoLedger();
+  const supabase = clienteFalso({
+    pedido: pedidoPago(),
+    registro,
+    orderRefundsRows: [linhaOrfaDaJanelaDeFalha()],
+    erroConcluirEstorno: () => ERRO_ACIMA_DO_TOTAL,
+  });
+  const { resposta, erros } = await entregarCapturandoErros(
+    supabase,
+    orderComRefunds(["r-orfa-30", "30.00"], ["r-ext-20", "20.00"]),
+  );
+
+  assertEquals(resposta.status, 200);
+  assertEquals(registro.chamadasConcluirEstorno.map((c: any) => c.args.p_refund_id), ["linha-orfa-30"]);
+  const orfa = ((registro as any).filaOrderRefunds as Array<Record<string, unknown>>)
+    .find((r) => r.id === "linha-orfa-30");
+  assertEquals(orfa?.concluido_em, null, "a linha órfã continua sem carimbo: ninguém a concluiu");
+  // O refund externo seguinte NÃO é perdido por causa do erro engolido.
+  assertEquals(registro.chamadasExternoDoMp.map((c: any) => [c.args.p_mp_refund_id, c.args.p_valor]), [["r-ext-20", 20]]);
+  assert(
+    erros.some((a) => String(a[0]).includes("recuperação da janela de falha") && String(a[0]).includes("acima do total")),
+    "o erro engolido tem de deixar log para o admin achar",
+  );
+});
+
+for (const [rotulo, erroDoBanco] of ERROS_GENERICOS_DO_BANCO) {
+  Deno.test(`Caça 02/12 - linha pendente do app: concluir_estorno falha com ${rotulo} -> 500 (o MP reenvia), a linha continua 'solicitado' e nada é registrado por fora`, async () => {
+    const registro = registroDoLedger();
+    const supabase = clienteFalso({
+      pedido: pedidoPago(),
+      registro,
+      orderRefundsRows: [linhaPendenteDoApp("linha-pend-30", 30, "2026-10-01T00:00:00.000Z")],
+      erroConcluirEstorno: () => erroDoBanco,
+    });
+    const { resposta } = await entregarCapturandoErros(supabase, orderComRefunds(["r-30", "30.00"]));
+
+    assertEquals(resposta.status, 500);
+    assertEquals((await resposta.json()).error, "Erro ao registrar o desfecho do estorno.");
+    assertEquals(registro.chamadasConcluirEstorno.map((c: any) => c.args.p_refund_id), ["linha-pend-30"]);
+    const fila = (registro as any).filaOrderRefunds as Array<Record<string, unknown>>;
+    assertEquals(fila.find((r) => r.id === "linha-pend-30")?.status, "solicitado");
+    assertEquals(registro.chamadasExternoDoMp.length, 0, "o refund não vira 'estorno de fora' por causa do erro");
+  });
+}
+
+Deno.test("Caça 02/12 - linha pendente do app: 'estorno_acima_do_total' é engolido (200 + log) SÓ para aquela linha — a linha fica 'solicitado' e a PRÓXIMA do lote ainda conclui", async () => {
+  const registro = registroDoLedger();
+  const supabase = clienteFalso({
+    pedido: pedidoPago(),
+    registro,
+    orderRefundsRows: [
+      linhaPendenteDoApp("linha-velha-30", 30, "2026-10-01T00:00:00.000Z"),
+      linhaPendenteDoApp("linha-nova-20", 20, "2026-10-02T00:00:00.000Z"),
+    ],
+    // A RPC recusa SÓ a mais velha; a outra conclui normalmente no dublê.
+    erroConcluirEstorno: (args) => args.p_refund_id === "linha-velha-30" ? ERRO_ACIMA_DO_TOTAL : null,
+  });
+  const { resposta, erros } = await entregarCapturandoErros(
+    supabase,
+    orderComRefunds(["r-30", "30.00"], ["r-20", "20.00"]),
+  );
+
+  assertEquals(resposta.status, 200);
+  assertEquals(
+    registro.chamadasConcluirEstorno.map((c: any) => c.args.p_refund_id),
+    ["linha-velha-30", "linha-nova-20"],
+    "a mais velha primeiro; a recusa dela não interrompe o lote",
+  );
+  const fila = (registro as any).filaOrderRefunds as Array<Record<string, unknown>>;
+  assertEquals(fila.find((r) => r.id === "linha-velha-30")?.status, "solicitado", "recusada: continua pendente");
+  assertEquals(fila.find((r) => r.id === "linha-nova-20")?.status, "concluido");
+  assert(
+    erros.some((a) => String(a[0]).includes("concluir_estorno recusou") && String(a[0]).includes("acima do total")),
+    "o erro engolido tem de deixar log para o admin achar",
+  );
+});
+
+// O retorno da RPC `registrar_estorno_externo_do_mp` que a edge não entende NÃO é
+// sucesso: 500 e o MP reenvia (a identidade do refund não é reivindicada, então a
+// reentrega tenta de novo). A cópia equivalente em `_shared/devolucao-parcial.ts`
+// já tinha teste; a do webhook não (mutante X5 da caça de 02/12: `if (false)`).
+for (
+  const [rotulo, data] of [
+    ["nulo", null],
+    ["objeto vazio (sem 'resultado')", {}],
+    ["'resultado' que não é texto", { resultado: 42, valor_estornado: 20 }],
+    ["'resultado' nulo", { resultado: null, valor_estornado: 20 }],
+  ] as Array<[string, unknown]>
+) {
+  Deno.test(`Caça 02/12 - refund externo: a RPC devolve retorno ilegível (${rotulo}) -> 500 (o MP reenvia), nunca sucesso`, async () => {
+    const registro = registroDoLedger();
+    const supabase = clienteFalso({
+      pedido: pedidoPago(),
+      registro,
+      orderRefundsRows: [],
+      estornoExternoDoMp: () => ({ data, error: null }),
+    });
+    const { resposta } = await entregarCapturandoErros(supabase, orderComRefundExterno());
+
+    assertEquals(resposta.status, 500);
+    assertEquals((await resposta.json()).error, "Erro ao registrar o desfecho do estorno.");
+    assertEquals(registro.chamadasExternoDoMp.length, 1, "a RPC foi chamada; foi o retorno que não prestou");
+  });
+}
 
 // ── R1 (ledger da contestação) — decide pelo CASO, corroborado pelo PAGAMENTO
 // contestado; identidade = chargebacks[].id (CBK), com índice único parcial
@@ -8693,6 +9090,47 @@ for (const estado of ["pago", "pago_apos_expirar", "estornado"]) {
     });
     assertEquals(r.status, 200);
     assertEquals(registro.chamadasRpc, [], "não pode depender só de paid_at");
+  });
+}
+
+// Par que faltava do L3a-R2-W1 (acima só cobre `paid_at: null` com status "delivered"):
+// `confirmar_pagamento` mantém status 'pending' num pedido JÁ PAGO e ainda não
+// preparado (20261195000000:251-265) — cliente desiste antes do envio. A guarda do
+// 500 ("Estorno ainda não confirmado no ledger") é só para pedido nunca pago
+// (`paid_at === null`); se perdesse essa condição, devolução de pedido pago e
+// pendente viraria 500 e o MP reenviaria o aviso sem fim.
+for (const statusDoRefund of ["processing", "processed"]) {
+  Deno.test(`L3a-R2-W1b: pedido pago (paid_at preenchido) com status pending recebendo devolução ${statusDoRefund} responde 200, nunca 500`, async () => {
+    ambienteDoWebhook();
+    const pedido = {
+      id: UUID_PEDIDO, total: 37.27, valor_estornado: 0, gateway_payment_id: ID_ORDER_CARTAO_MP,
+      payment_status: "pago", paid_at: "2026-10-21T00:00:00Z", status: "pending",
+    };
+    const registro = { chamadasRpc: [], chamadasAviso: [], chamadasExternoDoMp: [] };
+    const supabase = clienteFalso({ rpcResultado: "estornado", registro, pedido });
+    const rpc = supabase.rpc.bind(supabase);
+    supabase.rpc = async (nome, args) => {
+      const retorno = await rpc(nome, args);
+      if (nome === "confirmar_pagamento" && !retorno.error) pedido.payment_status = "estornado";
+      return retorno;
+    };
+    const o = orderFinanciadaDevolvida(statusDoRefund);
+    const respostas = [];
+    for (let entrega = 0; entrega < 2; entrega++) {
+      const resposta = await handler(
+        await requisicaoAssinada(ID_ORDER_TESTE, { corpoExtra: { type: "order" } }),
+        { supabase, fetchImpl: fetchConsulta(200, o), enviarPushContado: async () => 1 },
+      );
+      respostas.push(resposta.status);
+      assertEquals(
+        (await resposta.json()).error,
+        undefined,
+        "pedido já pago não pode receber o erro de estorno não confirmado",
+      );
+    }
+    assertEquals(respostas, [200, 200]);
+    // processing nunca alcança confirmar_pagamento; processed confirma UMA vez.
+    assertEquals(registro.chamadasRpc.length, statusDoRefund === "processed" ? 1 : 0);
   });
 }
 

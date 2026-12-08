@@ -72,8 +72,11 @@ const ALTURA = 73;
 /** Só a faixa de texto do cabeçalho, sem falar do resto da fonte. */
 const temFaixaNaFonte = (fonte: string) =>
   fonte.includes('aria-label="Categorias da loja"');
-const classesDoHeader = (fonte: string) =>
-  /<header className="([^"]*)"/.exec(fonte)?.[1] ?? "";
+const classesDoHeader = (fonte: string) => {
+  const inicio = fonte.indexOf("<header");
+  const abertura = fonte.slice(inicio, fonte.indexOf(">", inicio));
+  return abertura.match(/"hidden lg:sticky [^"]*"/)?.[0] ?? "";
+};
 const alturaDoHeader = (fonte: string) =>
   Number(/lg:min-h-\[(\d+)px\]/.exec(classesDoHeader(fonte))?.[1]);
 const alturaDoEspacador = (fonte: string) =>
@@ -234,7 +237,7 @@ describe("P80 -- a fonte e os mutantes", () => {
 
   it("mutante: recolocar a faixa de categorias é pego", () => {
     const mutante = FONTE_CABECALHO.replace(
-      '<nav\n          aria-label="Navegação do computador"',
+      /<nav\s+aria-label="Navegação do computador"/,
       '<nav aria-label="Categorias da loja" />\n        <nav\n          aria-label="Navegação do computador"',
     );
     expect(mutante).not.toBe(FONTE_CABECALHO);

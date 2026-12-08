@@ -11,9 +11,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { AddressList } from "@/components/ui/custom/AddressList";
 import { BotaoWhatsapp } from "@/components/ui/custom/BotaoWhatsapp";
-import { CustomerPaymentBadge } from "@/components/ui/custom/CustomerPaymentBadge";
 import { ImagemComFallback } from "@/components/ui/custom/ImagemComFallback";
-import { OrderTimeline } from "@/components/ui/custom/OrderTimeline";
+import { OrderList } from "@/components/ui/custom/OrderList";
 import { ProfileSkeleton } from "@/components/ui/custom/Skeletons";
 import {
   Dialog,
@@ -27,7 +26,6 @@ import { useAuth } from "@/hooks/useAuth";
 import { useOrders } from "@/hooks/useOrders";
 import { useReleituraDosEnderecosAoVoltar } from "@/hooks/useReleituraDosEnderecosAoVoltar";
 import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
-import { dataNoFusoDaLoja } from "@/lib/data-da-loja";
 import {
   TIPOS_DE_POLITICA,
   type TipoDePolitica,
@@ -54,11 +52,15 @@ import {
   ChevronDown,
   ChevronRight,
   CreditCard,
+  FileText,
   Loader2,
+  LockKeyhole,
   LogOut,
-  Package,
+  type LucideIcon,
   Plus,
+  RotateCcw,
   Shield,
+  Store,
   Trash2,
   UploadCloud,
   User,
@@ -102,6 +104,8 @@ import { limparTelefoneBrasileiro } from "@/lib/telefone-br";
 import { comPrazo } from "@/utils/com-prazo";
 import { haptic } from "@/utils/haptic";
 import { formatarWhatsAppParaExibicao } from "@/utils/telefone";
+import "./perfil-desktop.css";
+import "./conta-desktop.css";
 
 // Texto guardado na conta no cadastro (`user_metadata`): só vale string com
 // conteúdo; qualquer outra coisa vira "sem valor" e a tela cai no próximo plano.
@@ -120,10 +124,12 @@ const CABECALHO = "flex min-h-11 items-center justify-between gap-3";
 function LinhaDoMenu({
   titulo,
   descricao,
+  icone: Icone,
   onClick,
 }: {
   titulo: string;
   descricao: string;
+  icone: LucideIcon;
   onClick: () => void;
 }) {
   return (
@@ -132,6 +138,9 @@ function LinhaDoMenu({
       onClick={onClick}
       className="flex min-h-16 w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/50"
     >
+      <span data-conta-icone="" className="hidden" aria-hidden="true">
+        <Icone size={16} />
+      </span>
       <span className="min-w-0 flex-1">
         <span className="block text-base font-semibold text-foreground">
           {titulo}
@@ -145,6 +154,12 @@ function LinhaDoMenu({
     </button>
   );
 }
+
+const ICONE_DA_POLITICA = new Map<TipoDePolitica, LucideIcon>([
+  ["termos", FileText],
+  ["privacidade", LockKeyhole],
+  ["trocas", RotateCcw],
+]);
 
 function descricaoDaPolitica(tipo: TipoDePolitica): string {
   switch (tipo) {
@@ -191,6 +206,27 @@ export function ProfileView({
     erroAoCarregar,
   } = useAddresses();
   const { orders, fetchUserOrders, ordersLoadError } = useOrders(true, false);
+  const montadoRef = useRef(true);
+  const avatarReaderRef = useRef<FileReader | null>(null);
+  const coverReaderRef = useRef<FileReader | null>(null);
+  const contaAtualIdRef = useRef<string | undefined>(user?.id);
+  const geracaoSessaoRef = useRef(0);
+  const contaAindaAtiva = (contaDonaId: string | undefined, geracao: number) =>
+    montadoRef.current &&
+    contaAtualIdRef.current === contaDonaId &&
+    geracaoSessaoRef.current === geracao;
+
+  useEffect(() => {
+    montadoRef.current = true;
+    return () => {
+      montadoRef.current = false;
+      avatarReaderRef.current?.abort?.();
+      avatarReaderRef.current = null;
+      coverReaderRef.current?.abort?.();
+      coverReaderRef.current = null;
+    };
+  }, []);
+
   // "Encerrar sessão" espera a limpeza do aviso (push) da conta, até 3 s: sem
   // reação na tela a pessoa tocava de novo e a saída rodava duas vezes. O ref
   // barra o segundo toque no mesmo instante (o estado só muda no render).
@@ -198,6 +234,8 @@ export function ProfileView({
   const saidaEmCursoRef = useRef(false);
   const encerrarSessao = async () => {
     if (saidaEmCursoRef.current) return;
+    const contaDonaId = user?.id;
+    const geracao = geracaoSessaoRef.current;
     saidaEmCursoRef.current = true;
     setSaindo(true);
     try {
@@ -205,12 +243,16 @@ export function ProfileView({
     } catch (err) {
       // `logout` não costuma lançar (a falha do servidor vira toast lá dentro);
       // se lançar, que não vire erro solto do clique.
-      console.error("[Profile] Erro ao encerrar a sessão:", err);
+      if (contaAindaAtiva(contaDonaId, geracao)) {
+        console.error("[Profile] Erro ao encerrar a sessão:", err);
+      }
     } finally {
       // Normalmente a tela sai de cena com a sessão; se continuar montada
-      // (a saída falhou), o botão volta a servir.
-      saidaEmCursoRef.current = false;
-      setSaindo(false);
+      // na mesma conta e geração (a saída falhou), o botão volta a servir.
+      if (contaAindaAtiva(contaDonaId, geracao)) {
+        saidaEmCursoRef.current = false;
+        setSaindo(false);
+      }
     }
   };
   // "Encerrar sessão" só pede a confirmação; quem encerra é o "Sim, sair".
@@ -226,13 +268,34 @@ export function ProfileView({
   };
   const [isAvatarModalOpen, setIsAvatarModalOpen] = useState(false);
   const [isUpdatingAvatar, setIsUpdatingAvatar] = useState(false);
+  const atualizandoAvatarRef = useRef(false);
   const [modalTab, setModalTab] = useState<"avatars" | "upload">("avatars");
 
   const [isCoverModalOpen, setIsCoverModalOpen] = useState(false);
   const [isUpdatingCover, setIsUpdatingCover] = useState(false);
+  const atualizandoCapaRef = useRef(false);
   const [coverModalTab, setCoverModalTab] = useState<"presets" | "upload">(
     "presets",
   );
+
+  useEffect(() => {
+    const contaAnterior = contaAtualIdRef.current;
+    contaAtualIdRef.current = user?.id;
+    if (contaAnterior !== user?.id) {
+      geracaoSessaoRef.current += 1;
+      // O envio antigo não pode abortar nem travar os controles da conta nova.
+      avatarReaderRef.current?.abort?.();
+      avatarReaderRef.current = null;
+      coverReaderRef.current?.abort?.();
+      coverReaderRef.current = null;
+      atualizandoAvatarRef.current = false;
+      atualizandoCapaRef.current = false;
+      saidaEmCursoRef.current = false;
+      setIsUpdatingAvatar(false);
+      setIsUpdatingCover(false);
+      setSaindo(false);
+    }
+  }, [user?.id]);
 
   // O Voltar do celular fecha só a janela aberta (foto, capa ou a pergunta de
   // sair) e a tela de Perfil fica: cada uma ganha a sua entrada de histórico.
@@ -248,6 +311,10 @@ export function ProfileView({
   };
 
   const handleSelectPredefinedAvatar = async (avatar: any) => {
+    if (atualizandoAvatarRef.current) return;
+    const contaDonaId = user?.id;
+    const geracao = geracaoSessaoRef.current;
+    atualizandoAvatarRef.current = true;
     setIsUpdatingAvatar(true);
     haptic.light();
     const desmarcar = marcarOperacaoSensivel("foto-de-perfil");
@@ -257,22 +324,28 @@ export function ProfileView({
         avatar.start,
         avatar.end,
       );
-      const success = await updateProfile({ avatar_url: svgUrl });
+      const success = await updateProfile({ avatar_url: svgUrl }, contaDonaId);
+      if (!contaAindaAtiva(contaDonaId, geracao)) return;
       if (success) {
         toast.success("Avatar atualizado com sucesso!");
         setIsAvatarModalOpen(false);
       }
     } catch (error) {
+      if (!contaAindaAtiva(contaDonaId, geracao)) return;
       console.error("Error setting avatar:", error);
       toast.error("Erro ao salvar avatar.");
     } finally {
       desmarcar();
-      setIsUpdatingAvatar(false);
+      if (contaAindaAtiva(contaDonaId, geracao)) {
+        atualizandoAvatarRef.current = false;
+        setIsUpdatingAvatar(false);
+      }
     }
   };
 
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const contaDonaId = user?.id;
+    const geracao = geracaoSessaoRef.current;
     const file = e.target.files?.[0];
     // Sem zerar, escolher a MESMA foto de novo não dispara nada.
     e.target.value = "";
@@ -283,14 +356,23 @@ export function ProfileView({
       return;
     }
 
+    if (atualizandoAvatarRef.current) return;
+    atualizandoAvatarRef.current = true;
     setIsUpdatingAvatar(true);
     haptic.light();
+    let reader: FileReader | null = null;
     try {
-      const reader = new FileReader();
-      reader.onload = async (event) => {
+      avatarReaderRef.current?.abort?.();
+      const leitor = new FileReader();
+      reader = leitor;
+      avatarReaderRef.current = leitor;
+      leitor.onload = async (event) => {
+        if (avatarReaderRef.current === leitor) avatarReaderRef.current = null;
+        if (!contaAindaAtiva(contaDonaId, geracao)) return;
         const base64 = event.target?.result as string;
         if (!base64) {
           toast.error("Erro ao ler a imagem.");
+          atualizandoAvatarRef.current = false;
           setIsUpdatingAvatar(false);
           return;
         }
@@ -298,57 +380,92 @@ export function ProfileView({
         const desmarcar = marcarOperacaoSensivel("foto-de-perfil");
         try {
           const compressed = await compressImage(base64, 200, 200);
+          if (!contaAindaAtiva(contaDonaId, geracao)) return;
           const success = await updateProfile(
             { avatar_url: compressed },
             contaDonaId,
           );
+          if (!contaAindaAtiva(contaDonaId, geracao)) return;
           if (success) {
             toast.success("Foto de perfil atualizada!");
             setIsAvatarModalOpen(false);
           }
-          setIsUpdatingAvatar(false);
         } catch (error) {
+          if (!contaAindaAtiva(contaDonaId, geracao)) return;
           console.error("Error uploading photo:", error);
           toast.error(
             mensagemDaFalhaDeImagem(error, "Erro ao processar foto."),
           );
-          setIsUpdatingAvatar(false);
         } finally {
           desmarcar();
+          if (contaAindaAtiva(contaDonaId, geracao)) {
+            atualizandoAvatarRef.current = false;
+            setIsUpdatingAvatar(false);
+          }
         }
       };
-      reader.onerror = () => {
+      leitor.onerror = () => {
+        if (avatarReaderRef.current === leitor) avatarReaderRef.current = null;
+        if (!contaAindaAtiva(contaDonaId, geracao)) return;
         toast.error("Erro ao ler o arquivo.");
+        atualizandoAvatarRef.current = false;
         setIsUpdatingAvatar(false);
       };
-      reader.readAsDataURL(file);
+      leitor.onabort = () => {
+        if (avatarReaderRef.current === leitor) avatarReaderRef.current = null;
+        if (!contaAindaAtiva(contaDonaId, geracao)) return;
+        atualizandoAvatarRef.current = false;
+        setIsUpdatingAvatar(false);
+      };
+      leitor.readAsDataURL(file);
     } catch (error) {
+      if (reader && avatarReaderRef.current === reader) {
+        avatarReaderRef.current = null;
+      }
+      if (!contaAindaAtiva(contaDonaId, geracao)) return;
       console.error("Error uploading photo:", error);
       toast.error("Erro ao processar foto.");
+      atualizandoAvatarRef.current = false;
       setIsUpdatingAvatar(false);
     }
   };
 
   const handleRemoveAvatar = async () => {
+    if (atualizandoAvatarRef.current) return;
+    const contaDonaId = user?.id;
+    const geracao = geracaoSessaoRef.current;
+    atualizandoAvatarRef.current = true;
     setIsUpdatingAvatar(true);
     haptic.light();
     const desmarcar = marcarOperacaoSensivel("foto-de-perfil");
     try {
-      const success = await updateProfile({ avatar_url: "REMOVE" });
+      const success = await updateProfile(
+        { avatar_url: "REMOVE" },
+        contaDonaId,
+      );
+      if (!contaAindaAtiva(contaDonaId, geracao)) return;
       if (success) {
         toast.success("Foto de perfil removida.");
         setIsAvatarModalOpen(false);
       }
     } catch (error) {
+      if (!contaAindaAtiva(contaDonaId, geracao)) return;
       console.error("Error removing avatar:", error);
       toast.error("Erro ao remover avatar.");
     } finally {
       desmarcar();
-      setIsUpdatingAvatar(false);
+      if (contaAindaAtiva(contaDonaId, geracao)) {
+        atualizandoAvatarRef.current = false;
+        setIsUpdatingAvatar(false);
+      }
     }
   };
 
   const handleSelectPredefinedCover = async (cover: any) => {
+    if (atualizandoCapaRef.current) return;
+    const contaDonaId = user?.id;
+    const geracao = geracaoSessaoRef.current;
+    atualizandoCapaRef.current = true;
     setIsUpdatingCover(true);
     haptic.light();
     try {
@@ -357,21 +474,27 @@ export function ProfileView({
         cover.end,
         cover.patternType,
       );
-      const success = await updateProfile({ cover_url: svgUrl });
+      const success = await updateProfile({ cover_url: svgUrl }, contaDonaId);
+      if (!contaAindaAtiva(contaDonaId, geracao)) return;
       if (success) {
         toast.success("Capa de perfil atualizada!");
         setIsCoverModalOpen(false);
       }
     } catch (error) {
+      if (!contaAindaAtiva(contaDonaId, geracao)) return;
       console.error("Error setting cover:", error);
       toast.error("Erro ao salvar capa.");
     } finally {
-      setIsUpdatingCover(false);
+      if (contaAindaAtiva(contaDonaId, geracao)) {
+        atualizandoCapaRef.current = false;
+        setIsUpdatingCover(false);
+      }
     }
   };
 
   const handleCoverUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const contaDonaId = user?.id;
+    const geracao = geracaoSessaoRef.current;
     const file = e.target.files?.[0];
     // Sem zerar, escolher a MESMA foto de novo não dispara nada.
     e.target.value = "";
@@ -382,62 +505,101 @@ export function ProfileView({
       return;
     }
 
+    if (atualizandoCapaRef.current) return;
+    atualizandoCapaRef.current = true;
     setIsUpdatingCover(true);
     haptic.light();
+    let reader: FileReader | null = null;
     try {
-      const reader = new FileReader();
-      reader.onload = async (event) => {
+      coverReaderRef.current?.abort?.();
+      const leitor = new FileReader();
+      reader = leitor;
+      coverReaderRef.current = leitor;
+      leitor.onload = async (event) => {
+        if (coverReaderRef.current === leitor) coverReaderRef.current = null;
+        if (!contaAindaAtiva(contaDonaId, geracao)) return;
         const base64 = event.target?.result as string;
         if (!base64) {
           toast.error("Erro ao ler imagem.");
+          atualizandoCapaRef.current = false;
           setIsUpdatingCover(false);
           return;
         }
 
         try {
           const compressed = await compressCoverImage(base64);
+          if (!contaAindaAtiva(contaDonaId, geracao)) return;
           const success = await updateProfile(
             { cover_url: compressed },
             contaDonaId,
           );
+          if (!contaAindaAtiva(contaDonaId, geracao)) return;
           if (success) {
             toast.success("Capa de perfil personalizada atualizada!");
             setIsCoverModalOpen(false);
           }
         } catch (error) {
+          if (!contaAindaAtiva(contaDonaId, geracao)) return;
           console.error("Error uploading cover:", error);
           toast.error(
             mensagemDaFalhaDeImagem(error, "Erro ao processar imagem."),
           );
+        } finally {
+          if (contaAindaAtiva(contaDonaId, geracao)) {
+            atualizandoCapaRef.current = false;
+            setIsUpdatingCover(false);
+          }
         }
-        setIsUpdatingCover(false);
       };
-      reader.onerror = () => {
+      leitor.onerror = () => {
+        if (coverReaderRef.current === leitor) coverReaderRef.current = null;
+        if (!contaAindaAtiva(contaDonaId, geracao)) return;
         toast.error("Erro ao ler arquivo.");
+        atualizandoCapaRef.current = false;
         setIsUpdatingCover(false);
       };
-      reader.readAsDataURL(file);
+      leitor.onabort = () => {
+        if (coverReaderRef.current === leitor) coverReaderRef.current = null;
+        if (!contaAindaAtiva(contaDonaId, geracao)) return;
+        atualizandoCapaRef.current = false;
+        setIsUpdatingCover(false);
+      };
+      leitor.readAsDataURL(file);
     } catch (error) {
+      if (reader && coverReaderRef.current === reader) {
+        coverReaderRef.current = null;
+      }
+      if (!contaAindaAtiva(contaDonaId, geracao)) return;
       console.error("Error uploading cover:", error);
       toast.error("Erro ao processar imagem.");
+      atualizandoCapaRef.current = false;
       setIsUpdatingCover(false);
     }
   };
 
   const handleRemoveCover = async () => {
+    if (atualizandoCapaRef.current) return;
+    const contaDonaId = user?.id;
+    const geracao = geracaoSessaoRef.current;
+    atualizandoCapaRef.current = true;
     setIsUpdatingCover(true);
     haptic.light();
     try {
-      const success = await updateProfile({ cover_url: "REMOVE" });
+      const success = await updateProfile({ cover_url: "REMOVE" }, contaDonaId);
+      if (!contaAindaAtiva(contaDonaId, geracao)) return;
       if (success) {
         toast.success("Capa de perfil removida.");
         setIsCoverModalOpen(false);
       }
     } catch (error) {
+      if (!contaAindaAtiva(contaDonaId, geracao)) return;
       console.error("Error removing cover:", error);
       toast.error("Erro ao remover capa.");
     } finally {
-      setIsUpdatingCover(false);
+      if (contaAindaAtiva(contaDonaId, geracao)) {
+        atualizandoCapaRef.current = false;
+        setIsUpdatingCover(false);
+      }
     }
   };
 
@@ -570,8 +732,14 @@ export function ProfileView({
       ? estadoDoBotaoDePerfil.estado
       : null;
   return (
-    <div className="pb-customer min-h-full bg-background text-foreground">
-      <div className="relative h-[120px] w-full overflow-hidden bg-muted lg:rounded-3xl">
+    <div
+      data-perfil-desktop="perfil"
+      className="pb-customer min-h-full bg-background text-foreground"
+    >
+      <div
+        data-perfil-peca="capa"
+        className="relative h-[120px] w-full overflow-hidden bg-muted lg:rounded-3xl"
+      >
         <img
           src={profile?.cover_url || CAPA_PADRAO_URL}
           alt="Capa de Perfil"
@@ -600,16 +768,19 @@ export function ProfileView({
         variants={containerVariants}
         initial="hidden"
         animate="visible"
+        data-perfil-peca="grade"
         className="mx-auto max-w-md space-y-7 px-4 lg:grid lg:max-w-none lg:grid-cols-[280px_1fr] lg:gap-8 lg:space-y-0 lg:pb-8"
       >
         {/* Cabeçalho: avatar sobreposto à capa, nome e e-mail legíveis */}
         <motion.div
           variants={itemVariants}
+          data-perfil-peca="identidade"
           className="relative z-10 -mt-11 lg:col-span-2"
         >
-          <div className="flex items-end gap-4">
+          <div data-perfil-peca="foto-e-desde" className="flex items-end gap-4">
             <button
               type="button"
+              data-perfil-peca="foto"
               aria-label="Trocar foto de perfil"
               onClick={openAvatarModal}
               className="relative block size-[88px] shrink-0 cursor-pointer rounded-[28px] focus:outline-none focus:ring-2 focus:ring-ring"
@@ -652,7 +823,10 @@ export function ProfileView({
               </span>
             </button>
             {clienteDesde && (
-              <span className={`${ROTULO} mb-2 min-w-0 break-words`}>
+              <span
+                data-perfil-peca="desde"
+                className={`${ROTULO} mb-2 min-w-0 break-words`}
+              >
                 Cliente desde {clienteDesde}
               </span>
             )}
@@ -661,12 +835,18 @@ export function ProfileView({
           <h1 className="mt-4 break-words text-[26px] font-bold leading-8 tracking-tight text-foreground">
             {profileName}
           </h1>
-          <p className="mt-1 break-all text-sm text-muted-foreground">
+          <p
+            data-perfil-peca="email"
+            className="mt-1 break-all text-sm text-muted-foreground"
+          >
             {user.email}
           </p>
 
           {isAdmin && (
-            <div className="mt-5 flex items-center justify-between gap-3 rounded-[20px] bg-foreground p-3 text-background">
+            <div
+              data-perfil-peca="painel"
+              className="mt-5 flex items-center justify-between gap-3 rounded-[20px] bg-foreground p-3 text-background"
+            >
               <div className="flex min-w-0 items-center gap-3">
                 <span
                   aria-hidden="true"
@@ -693,9 +873,14 @@ export function ProfileView({
           )}
         </motion.div>
 
+        {/* Seções condicionais levam initial/animate próprios: montam após o
+            container pai e, herdando variantes, podem ficar presas em opacity: 0. */}
         {ordersLoadError && orders.length === 0 && (
           <motion.section
             variants={itemVariants}
+            initial="hidden"
+            animate="visible"
+            data-perfil-peca="pedidos-erro"
             className="space-y-3 rounded-3xl border border-border p-6 lg:col-start-2 lg:min-w-0"
           >
             <p role="status" className="text-sm text-muted-foreground">
@@ -713,6 +898,7 @@ export function ProfileView({
         {ordersLoadError && activeOrders.length > 0 && (
           <p
             role="status"
+            data-perfil-peca="pedidos-aviso"
             className="text-sm text-muted-foreground lg:col-start-2 lg:min-w-0"
           >
             {AVISO_DE_PEDIDOS_SALVOS}
@@ -723,6 +909,9 @@ export function ProfileView({
         {activeOrders.length > 0 && (
           <motion.section
             variants={itemVariants}
+            initial="hidden"
+            animate="visible"
+            data-perfil-peca="pedidos"
             className="lg:col-start-2 lg:min-w-0 lg:rounded-3xl lg:border lg:border-border lg:p-6"
           >
             <div className={CABECALHO}>
@@ -736,108 +925,40 @@ export function ProfileView({
                 {activeOrders.length}
               </span>
             </div>
-            <div className="mt-1 space-y-3">
-              {(isOrdersExpanded ? activeOrders : activeOrders.slice(0, 1)).map(
-                (order) => {
-                  const firstItem = order.items?.[0];
-                  const firstItemImage = firstItem?.image;
-                  const firstItemName = firstItem?.name || "Pedido";
-
-                  return (
-                    <div
-                      key={order.id}
-                      className="space-y-4 rounded-[18px] border border-border bg-muted/30 p-4"
-                    >
-                      <div className="flex items-center gap-3">
-                        <div className="flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-[14px] bg-muted">
-                          <ImagemComFallback
-                            src={firstItemImage}
-                            alt={firstItemName}
-                            className="size-full object-cover"
-                            fallback={
-                              <Package
-                                aria-hidden="true"
-                                className="size-6 text-muted-foreground"
-                              />
-                            }
-                          />
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <h3 className="truncate text-base font-bold text-foreground">
-                            {firstItemName}
-                          </h3>
-                          <p className="text-sm text-muted-foreground">
-                            #{numeroDoPedido(order.id)} ·{" "}
-                            {dataNoFusoDaLoja(new Date(order.createdAt))}
-                            {order.items.length > 1 && (
-                              <>
-                                {" "}
-                                · +{order.items.length - 1}{" "}
-                                {order.items.length - 1 === 1
-                                  ? "outro item"
-                                  : "outros itens"}
-                              </>
-                            )}
-                          </p>
-                          {/* Pedido pago pelo app e ainda não pago: o cartão não
-                              pode parecer um pedido "Recebido" qualquer (em 30
-                              min ele é cancelado). Mesmo selo da lista de
-                              pedidos e mesma regra de "Retomar pagamento" do
-                              detalhe. Sem moldura: ponto/ícone e texto na cor. */}
-                          <CustomerPaymentBadge
-                            paymentStatus={order.paymentStatus}
-                            orderStatus={order.status}
-                            noBalcao={order.canal === "presencial"}
-                            variant="perfil"
-                            className="mt-1 border-transparent bg-transparent px-0"
-                          />
-                        </div>
-                      </div>
-
-                      <OrderTimeline
-                        compacto
-                        status={order.status}
-                        retiradaNaLoja={order.retiradaNaLoja}
-                      />
-
-                      {onRetomarPagamento &&
-                        podeRetomarPagamento({
-                          status: order.status,
-                          paymentStatus: order.paymentStatus,
-                          logado: !!user,
-                        }) && (
-                          <Button
-                            onClick={() => onRetomarPagamento(order.id)}
-                            aria-label={`Retomar pagamento do pedido #${numeroDoPedido(order.id)}`}
-                            className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-foreground text-base font-semibold text-background hover:bg-foreground/90"
-                          >
-                            <CreditCard className="size-4" aria-hidden="true" />
-                            Retomar pagamento
-                          </Button>
-                        )}
-
-                      <div className="flex flex-wrap gap-2">
-                        <Button
-                          onClick={() => onNavigate("order-details", order.id)}
-                          aria-label={`Ver detalhes do pedido #${numeroDoPedido(order.id)}`}
-                          className="h-12 flex-1 rounded-2xl bg-foreground text-base font-semibold text-background hover:bg-foreground/90"
-                        >
-                          Ver detalhes
-                        </Button>
-                        {lojaTemWhatsappAgora && (
-                          <BotaoWhatsapp
-                            onClick={() => handleWhatsAppSupport(order.id)}
-                            aria-label={`Falar pelo WhatsApp sobre o pedido #${numeroDoPedido(order.id)}`}
-                            className="flex-1"
-                          >
-                            WhatsApp
-                          </BotaoWhatsapp>
-                        )}
-                      </div>
-                    </div>
-                  );
-                },
-              )}
+            <div className="mt-1">
+              <OrderList
+                orders={
+                  isOrdersExpanded ? activeOrders : activeOrders.slice(0, 1)
+                }
+                onNavigate={onNavigate}
+                acoesDoPerfil={(order) => ({
+                  retomarPagamento:
+                    onRetomarPagamento &&
+                    podeRetomarPagamento({
+                      status: order.status,
+                      paymentStatus: order.paymentStatus,
+                      logado: !!user,
+                    }) ? (
+                      <Button
+                        onClick={() => onRetomarPagamento(order.id)}
+                        aria-label={`Retomar pagamento do pedido #${numeroDoPedido(order.id)}`}
+                        className="relative z-10 flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-foreground text-base font-semibold text-background hover:bg-foreground/90"
+                      >
+                        <CreditCard className="size-4" aria-hidden="true" />
+                        Retomar pagamento
+                      </Button>
+                    ) : null,
+                  contato: lojaTemWhatsappAgora ? (
+                    <BotaoWhatsapp
+                      somenteIcone
+                      onClick={() => handleWhatsAppSupport(order.id)}
+                      aria-label={`Falar pelo WhatsApp sobre o pedido #${numeroDoPedido(order.id)}`}
+                      title="WhatsApp"
+                      className="relative z-10 border border-solid border-border bg-background text-emerald-700 shadow-none hover:bg-muted active:bg-muted dark:text-emerald-400"
+                    />
+                  ) : null,
+                })}
+              />
             </div>
             {activeOrders.length > 1 && (
               <button
@@ -865,6 +986,7 @@ export function ProfileView({
         {/* Meus dados: o que a conta já tem; Editar abre Segurança e conta */}
         <motion.section
           variants={itemVariants}
+          data-perfil-peca="dados"
           className="lg:col-start-2 lg:min-w-0 lg:rounded-3xl lg:border lg:border-border lg:p-6"
         >
           <div className={CABECALHO}>
@@ -950,6 +1072,7 @@ export function ProfileView({
         {/* Endereços de entrega: carregando, erro, vazio ou lista */}
         <motion.section
           variants={itemVariants}
+          data-perfil-peca="enderecos"
           className="lg:col-start-2 lg:min-w-0 lg:rounded-3xl lg:border lg:border-border lg:p-6"
         >
           <div className={CABECALHO}>
@@ -1043,6 +1166,7 @@ export function ProfileView({
             outro ramo condicional). */}
         <motion.section
           variants={itemVariants}
+          data-perfil-peca="menu"
           className="lg:sticky lg:top-24 lg:col-start-1 lg:row-span-4 lg:row-start-2 lg:self-start"
         >
           <div className={CABECALHO}>
@@ -1054,11 +1178,13 @@ export function ProfileView({
             <LinhaDoMenu
               titulo="Segurança e conta"
               descricao="Alterar senha e dados pessoais"
+              icone={Shield}
               onClick={() => onNavigate("account-settings")}
             />
             <LinhaDoMenu
               titulo="Sobre a loja"
               descricao="A loja por trás deste app"
+              icone={Store}
               onClick={() => onNavigate("about-store")}
             />
             {/* Termos, Privacidade e Trocas: no Início só aparecem no fim da
@@ -1068,6 +1194,7 @@ export function ProfileView({
                 key={tipo}
                 titulo={nomeDaPolitica(tipo)}
                 descricao={descricaoDaPolitica(tipo)}
+                icone={ICONE_DA_POLITICA.get(tipo) ?? FileText}
                 onClick={() => onNavigate(viewDaPolitica(tipo))}
               />
             ))}
@@ -1078,6 +1205,7 @@ export function ProfileView({
             14/09): a ação destrutiva fica separada das navegações. */}
         <motion.div
           variants={itemVariants}
+          data-perfil-peca="saida"
           className="lg:col-start-2 lg:min-w-0"
         >
           <button
@@ -1095,6 +1223,8 @@ export function ProfileView({
 
       <AlertDialog open={confirmandoSaida} onOpenChange={setConfirmandoSaida}>
         <AlertDialogContent
+          data-perfil-desktop="dialogo"
+          data-perfil-peca="confirmacao"
           overlayClassName="z-[130]"
           className="z-[130] sm:max-w-sm"
         >
@@ -1121,6 +1251,8 @@ export function ProfileView({
       {/* Custom Avatar Sheet/Dialog Modal */}
       <Dialog open={isAvatarModalOpen} onOpenChange={setIsAvatarModalOpen}>
         <DialogContent
+          data-perfil-desktop="dialogo"
+          data-perfil-peca="avatar"
           onCloseAutoFocus={devolverFocoDaFoto}
           overlayClassName="z-[130]"
           className="z-[130] max-h-[85dvh] max-w-xs overflow-y-auto overflow-x-hidden rounded-[18px] border border-border bg-background p-5 text-foreground sm:max-w-md"
@@ -1407,6 +1539,8 @@ export function ProfileView({
       {/* Custom Cover Sheet/Dialog Modal */}
       <Dialog open={isCoverModalOpen} onOpenChange={setIsCoverModalOpen}>
         <DialogContent
+          data-perfil-desktop="dialogo"
+          data-perfil-peca="editar-capa"
           onCloseAutoFocus={devolverFocoDaFoto}
           overlayClassName="z-[130]"
           className="z-[130] mx-auto max-h-[85dvh] w-[90%] max-w-sm overflow-y-auto overflow-x-hidden rounded-[18px] border border-border bg-background p-5 text-foreground"
@@ -1422,7 +1556,10 @@ export function ProfileView({
           </DialogHeader>
 
           {/* Live Preview Banner */}
-          <div className="relative mb-2 mt-3 h-20 w-full overflow-hidden rounded-2xl border border-border">
+          <div
+            data-perfil-peca="previa-da-capa"
+            className="relative mb-2 mt-3 h-20 w-full overflow-hidden rounded-2xl border border-border"
+          >
             <img
               src={profile?.cover_url || CAPA_PADRAO_URL}
               alt="Capa de Perfil"

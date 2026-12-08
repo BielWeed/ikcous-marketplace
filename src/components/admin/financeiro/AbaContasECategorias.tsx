@@ -242,7 +242,10 @@ export function AbaContasECategorias({
   readonly abrirFolha: AbrirFolha;
 }) {
   return (
-    <div className="grid grid-cols-1 gap-7 lg:grid-cols-2">
+    <div
+      data-financeiro-cadastros=""
+      className="grid grid-cols-1 gap-7 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] lg:items-start lg:gap-5"
+    >
       <CartaoSecao
         titulo="Contas"
         subtitulo="Gaveta, banco, Mercado Pago — o saldo de cada uma"

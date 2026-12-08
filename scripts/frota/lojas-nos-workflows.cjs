@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /* eslint-disable security/detect-object-injection, security/detect-non-literal-fs-filename -- as chaves de BLOCOS vêm do texto do marcador e passam por `Object.hasOwn` antes do acesso; os caminhos são os workflows de .github/workflows (diretório fixo deste repositório), nunca entrada externa. */
 /**
- * Regrava, nos workflows por loja, SÓ os blocos marcados com LOJAS-SEGREDO*,
- * LOJAS-OPCOES* e LOJAS-GRUPO-DO-BANCO, a partir de scripts/frota/lojas.json. Loja assinante nova = uma entrada no JSON +
+ * Regrava, nos workflows por loja, SÓ os blocos marcados com LOJAS-SEGREDO* e
+ * LOJAS-GRUPO-DO-BANCO, a partir de scripts/frota/lojas.json. Loja assinante nova = uma entrada no JSON +
  * `node scripts/frota/lojas-nos-workflows.cjs --escrever`; nenhuma edição à mão.
  *
  * POR QUE GERAR, e não ler o nome do segredo em tempo de execução
@@ -30,10 +30,6 @@
  *   LOJAS-SEGREDO-UNICO-INICIO/FIM  uma linha SUPABASE_ACCESS_TOKEN com a cadeia
  *                                   `a && s1 || b && s2 || ''` (publicar-functions);
  *                                   o segredo da org central entra como UM elo
- *   LOJAS-OPCOES-INICIO/FIM         as `options:` do input `projeto` (choice):
- *                                   todas as lojas, na ordem do cadastro
- *   LOJAS-OPCOES-ASSINANTES-INICIO/FIM          só as assinantes
- *   LOJAS-OPCOES-ASSINANTES-PRIMEIRO-INICIO/FIM assinantes, depois as legado
  *   LOJAS-GRUPO-DO-BANCO-INICIO/FIM uma linha `group:` do `concurrency` dos jobs
  *                                   que gravam no banco (apply e ledger):
  *                                   `banco-da-loja-<nome canônico do banco>`
@@ -57,8 +53,8 @@
  * [inputs.projeto] || inputs.projeto`. Loja nova de banco próprio deixa a
  * linha byte a byte igual. tests/frota_expressoes_test.ts reprova qualquer
  * expressão que volte a crescer com loja. Nome fora do cadastro cai no grupo
- * com o próprio nome, que nunca é o de um banco real (o menu e o 1º passo já o
- * recusam de qualquer forma).
+ * com o próprio nome, que nunca é o de um banco real (o 1º passo e `lojas.cjs
+ * validar` já o recusam antes de qualquer segredo).
  *
  * O SEGREDO DA ORG CENTRAL (scripts/frota/org-central.json, modelo de
  * 01/12/2026): toda loja assinante da org usa o MESMO segredo. A guarda
@@ -73,13 +69,15 @@
  * com segredo próprio, legado ou fora do cadastro nunca casa o nome da org.
  * Segredo repetido que NÃO é o da org falha fechado (seria chave repetida).
  *
- * POR QUE O MENU CONTINUA `choice` (e não texto livre): o GitHub recusa no
- * disparo um valor fora de `options` ("Provided value ... not in the list of
- * allowed values"), antes de existir runner — a trava que a rodada 2 da revisão
- * pôs no lugar do `projeto_ref` livre. A lista não pode vir do JSON em tempo de
- * execução (o GitHub não lê arquivo para montar o formulário), então ela é
- * GERADA daqui, como as linhas de segredo; o passo "Confere a loja no cadastro"
- * dos workflows continua como 2ª trava.
+ * POR QUE `projeto` É `type: string` (e não mais `choice`, T46-07): com 300
+ * lojas assinantes, um input `choice` com 300 itens estoura os limites do
+ * GitHub Actions (validação/UI de `workflow_dispatch`) e infla os 9 YAMLs a
+ * cada loja cadastrada. A validação fail-closed continua garantida ANTES de
+ * qualquer segredo ser lido: o 1º passo confere o formato (`^[a-z][a-z0-9-]{1,39}$`)
+ * e `expected_sha`, e o passo "Confere a loja no cadastro" (`lojas.cjs validar`)
+ * recusa com "loja desconhecida" tudo que não está em `scripts/frota/lojas.json`.
+ * Marcadores `LOJAS-OPCOES*` antigos continuam casando `RE_MARCADOR_INICIO` para
+ * falhar fechado ("bloco desconhecido") caso sejam reintroduzidos por engano.
  *
  * Uso: node scripts/frota/lojas-nos-workflows.cjs [--conferir|--escrever]
  * `--conferir` (padrão) sai 1 se algum workflow estiver fora de sincronia.
@@ -193,16 +191,6 @@ const BLOCOS = Object.freeze({
       .join(" || ");
     return [`SUPABASE_ACCESS_TOKEN: \${{ ${cadeia} || '' }}`];
   },
-  // As opções do menu `projeto` (`type: choice`). O GitHub recusa no disparo
-  // (antes de qualquer runner) um valor fora de `options` — é a 1ª trava, a
-  // mesma de antes do cadastro; o passo "Confere a loja no cadastro" é a 2ª.
-  "LOJAS-OPCOES": (cad) =>
-    Object.values(cad.lojas).map((l) => `- ${l.projeto}`),
-  "LOJAS-OPCOES-ASSINANTES": (cad) =>
-    assinantes(cad).map((l) => `- ${l.projeto}`),
-  // publicar-functions: as lojas no ar primeiro (o padrão é a mais travada).
-  "LOJAS-OPCOES-ASSINANTES-PRIMEIRO": (cad) =>
-    [...assinantes(cad), ...legados(cad)].map((l) => `- ${l.projeto}`),
   // O grupo de concorrência POR BANCO (ver o cabeçalho). Nomes já passaram
   // pelos regex do cadastro (sem aspas, sem `}`), então o JSON entra literal
   // na string da expressão; a checagem abaixo falha fechada se não.
@@ -216,6 +204,8 @@ const BLOCOS = Object.freeze({
   },
 });
 
+// OPCOES permanece na regex para falhar fechado ("bloco desconhecido") se algum
+// marcador LOJAS-OPCOES* voltar a ser inserido por engano num workflow.
 const RE_MARCADOR_INICIO =
   /^(\s*)# (LOJAS-(?:SEGREDO|OPCOES|GRUPO)[A-Z-]*)-INICIO\b/;
 

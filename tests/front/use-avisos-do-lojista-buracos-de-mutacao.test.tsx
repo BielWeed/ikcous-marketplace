@@ -86,6 +86,9 @@ vi.mock("@/lib/supabase", () => ({
     from: vi.fn((tabela: string) => construir(tabela)),
     rpc: vi.fn((nome: string, args: unknown) => {
       h.rpcs.push([nome, args]);
+      if (nome === "admin_desistencias_listar") {
+        return Promise.resolve({ data: { total: 0, itens: [] }, error: null });
+      }
       return Promise.resolve(
         nome === "admin_devolucoes_listar"
           ? (h.respostaDevolucoes ?? {

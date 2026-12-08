@@ -54,7 +54,11 @@ import { dispararPushContadoReal } from "../_shared/aviso-ao-lojista.ts";
 // `reconciliar-pagamentos` também usa para a nova tentativa.
 import { avisarPedidoNovoUmaVez, montarAvisoDePedidoNovo } from "../_shared/aviso-de-pedido-novo.ts";
 import { formatarBRL, numeroDoPedido } from "../_shared/pedido.ts";
+import { lerJsonLimitado } from "../_shared/ler-json-limitado.ts";
 import { corsHeaders, dispararSemEsperarCliente, readKey } from "../_shared/webpush.ts";
+
+/** Teto de bytes do corpo JSON recebido de fora (proteção contra OOM/CPU). */
+const LIMITE_CORPO_BYTES = 64 * 1024;
 
 /**
  * Quanto tempo depois de criado um pedido ainda vale avisar.
@@ -142,7 +146,18 @@ export async function handler(req: Request, deps: NotifyNewOrderDeps = {}): Prom
   }
 
   try {
-    const { orderId } = await req.json().catch(() => ({}));
+    const leitura = await lerJsonLimitado(req, LIMITE_CORPO_BYTES);
+    if (!leitura.ok) {
+      if (leitura.erro === "payload_grande") {
+        return json({ ok: false, erro: "Corpo grande demais." }, 413);
+      }
+      return json({ ok: false, erro: "orderId ausente ou fora do formato UUID" }, 400);
+    }
+    const raw = leitura.dados;
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+      return json({ ok: false, erro: "orderId ausente ou fora do formato UUID" }, 400);
+    }
+    const { orderId } = raw as { orderId?: unknown };
 
     if (!pareceUuid(orderId)) {
       return json({ ok: false, erro: "orderId ausente ou fora do formato UUID" }, 400);

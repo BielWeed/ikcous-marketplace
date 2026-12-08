@@ -6,9 +6,15 @@
  * do dono está quebrado.
  *
  *   (a) a decisão (`scripts/ci/vigia-do-vigia.mjs`, função `decidir`): idade da
- *       última rodada > 7200 s = vermelho (7200 exato ainda é verde); aviso
- *       "quebrado" = vermelho; qualquer resposta ilegível = vermelho (falha
- *       FECHADA); URL não configurada = verde "desligado";
+ *       última rodada (`ultimaRodadaHaSegundos`) > 7200 s = vermelho (7200 exato
+ *       ainda é verde); `aviso` (TEXTO): "falhando" = vermelho, "ligado" = verde,
+ *       "sem_chaves" = verde (o dono ainda não armou o aviso); "sem_inscricao" =
+ *       verde SÓ se o dono nunca armou o aviso, e VERMELHO quando a variável
+ *       `GESTAO_AVISO_ARMADO` diz que ele já armou (celular trocado ou app
+ *       limpo: o serviço de push devolve 404/410, a gestão apaga a inscrição e
+ *       o estado volta a "sem_inscricao" sem nenhum alerta chegar mais);
+ *       qualquer resposta ilegível = vermelho (falha FECHADA); URL não
+ *       configurada = verde "desligado";
  *   (b) o workflow: cron diário, 2 min, sem segredo, sem environment,
  *       permissões mínimas, a URL só por `env:` (nunca dentro do script), curl
  *       com `--fail` e `--max-time 20`, e nada no `run:` que imprima a URL (o
@@ -17,8 +23,8 @@
  *       (URL vazia = verde; endereço que recusa conexão = vermelho).
  *
  * MUTANTES: a mesma bateria que julga o script de verdade roda sobre cópias com
- * um defeito plantado (`>` virou `>=`; "quebrado" ignorado; resposta ilegível
- * tratada como verde) e TEM de reprovar cada uma.
+ * um defeito plantado (`>` virou `>=`; "quebrado"/"falhando" ignorado; resposta
+ * ilegível tratada como verde) e TEM de reprovar cada uma.
  */
 import { parse } from "https://deno.land/std@0.177.0/encoding/yaml.ts";
 import {
@@ -39,14 +45,15 @@ const SCRIPT = join(RAIZ, "scripts/ci/vigia-do-vigia.mjs");
 const WORKFLOW = join(RAIZ, ".github/workflows/vigia-do-vigia.yml");
 const SEM_SANITIZAR = { sanitizeOps: false, sanitizeResources: false };
 
-const corpo = (vigia: unknown, aviso: unknown) =>
-  JSON.stringify({ vigia, aviso });
-const OK = { estado: "ok" };
+/** O corpo REAL de GET /api/saude-publica do app de gestão (avisos.mjs, obterSaudePublica). */
+const corpo = (ultimaRodadaHaSegundos: unknown, aviso: unknown) =>
+  JSON.stringify({ ultimaRodadaHaSegundos, aviso });
+const LIGADO = "ligado";
 
 /** A bateria que julga QUALQUER implementação de `decidir`. Lança se errar. */
 function bateria(decidir: (e: unknown) => { veredito: string; frase: string }) {
-  const com = (c: string | null, urlConfigurada = true) =>
-    decidir({ urlConfigurada, corpo: c });
+  const com = (c: string | null, urlConfigurada = true, avisoArmado = false) =>
+    decidir({ urlConfigurada, corpo: c, avisoArmado });
   const quer = (
     r: { veredito: string; frase: string },
     veredito: string,
@@ -67,31 +74,65 @@ function bateria(decidir: (e: unknown) => { veredito: string; frase: string }) {
   assertStringIncludes(desligado.frase, "GESTAO_URL_PUBLICA");
   assertStringIncludes(desligado.frase, "desligado");
 
+  // O corpo literal que o app de gestão publicado devolve hoje (medido 02/12/2026).
+  quer(
+    com('{"ultimaRodadaHaSegundos":144,"aviso":"sem_chaves"}'),
+    "verde",
+    "corpo real publicado",
+  );
+
   // A idade da última rodada: o limite é 7200 s e só o que PASSA dele reprova.
-  quer(com(corpo({ idadeSegundos: 0 }, OK)), "verde", "idade 0");
-  quer(com(corpo({ idadeSegundos: 7199 }, OK)), "verde", "idade 7199");
-  quer(com(corpo({ idadeSegundos: 7200 }, OK)), "verde", "idade 7200 exata");
-  const parado = com(corpo({ idadeSegundos: 7201 }, OK));
+  quer(com(corpo(0, LIGADO)), "verde", "idade 0");
+  quer(com(corpo(7199, LIGADO)), "verde", "idade 7199");
+  quer(com(corpo(7200, LIGADO)), "verde", "idade 7200 exata");
+  const parado = com(corpo(7201, LIGADO));
   quer(parado, "vermelho", "idade 7201");
   assertStringIncludes(parado.frase, "vigia");
-  quer(com(corpo({ idadeSegundos: 999999 }, OK)), "vermelho", "idade enorme");
+  quer(com(corpo(99999, LIGADO)), "vermelho", "idade enorme");
+  quer(com(corpo(99999, "sem_chaves")), "vermelho", "idade enorme sem chaves");
 
-  // O aviso ao celular.
-  const quebrado = com(corpo({ idadeSegundos: 60 }, { estado: "quebrado" }));
-  quer(quebrado, "vermelho", "aviso quebrado");
+  // O aviso ao celular: `aviso` é TEXTO (ligado | falhando | sem_chaves | sem_inscricao).
+  quer(com(corpo(60, "ligado")), "verde", "aviso ligado");
+  const quebrado = com(corpo(60, "falhando"));
+  quer(quebrado, "vermelho", "aviso falhando");
   assertStringIncludes(quebrado.frase, "aviso");
+  quer(com(corpo(60, " Falhando ")), "vermelho", "falhando com caixa/espaço");
+  // Ainda não armado pelo dono: não é queda do vigia, não é vermelho.
+  quer(com(corpo(144, "sem_chaves")), "verde", "aviso sem chaves");
+  quer(com(corpo(144, "sem_inscricao")), "verde", "aviso sem inscrição");
+  // Nunca armado (avisoArmado ausente/falso) continua verde e diz como armar.
+  const nuncaArmado = com(corpo(144, "sem_inscricao"), true, false);
+  quer(nuncaArmado, "verde", "sem inscrição, nunca armado");
+  assertStringIncludes(nuncaArmado.frase, "GESTAO_AVISO_ARMADO");
+  // JÁ armado e a inscrição sumiu: o celular do dono não recebe mais nada.
+  const perdido = com(corpo(144, "sem_inscricao"), true, true);
+  quer(perdido, "vermelho", "sem inscrição, mas já armado");
+  assertStringIncludes(perdido.frase, "celular");
+  assertStringIncludes(perdido.frase, "avisos");
+  assertStringIncludes(perdido.frase, "painel da gestão");
   quer(
-    com(corpo({ idadeSegundos: 60 }, { estado: " Quebrado " })),
+    com(corpo(144, " Sem_Inscricao "), true, true),
     "vermelho",
-    "quebrado com caixa/espaço",
+    "sem inscrição já armado, com caixa/espaço",
   );
+  // "Armado" só muda o sem_inscricao: os outros estados seguem iguais.
+  quer(com(corpo(144, "ligado"), true, true), "verde", "ligado e armado");
   quer(
-    com(corpo({ idadeSegundos: 60 }, { estado: "desligado" })),
+    com(corpo(144, "sem_chaves"), true, true),
     "verde",
-    "aviso desligado de propósito",
+    "sem chaves e armado",
   );
+  quer(com(corpo(60, "falhando"), true, true), "vermelho", "falhando e armado");
+  quer(com(corpo(9000, "ligado"), true, true), "vermelho", "parado e armado");
+  const armadoSemUrl = com(null, false, true);
+  quer(armadoSemUrl, "desligado", "armado mas sem URL");
+  // Sem inscrição + vigia parado: a frase cita os dois.
+  const duplo = com(corpo(9000, "sem_inscricao"), true, true);
+  quer(duplo, "vermelho", "sem inscrição armado e vigia parado");
+  assertStringIncludes(duplo.frase, "parado");
+  assertStringIncludes(duplo.frase, "celular");
   // Os dois problemas juntos: a frase cita os dois.
-  const ambos = com(corpo({ idadeSegundos: 9000 }, { estado: "quebrado" }));
+  const ambos = com(corpo(9000, "falhando"));
   quer(ambos, "vermelho", "os dois problemas");
   assertStringIncludes(ambos.frase, "vigia");
   assertStringIncludes(ambos.frase, "aviso");
@@ -100,8 +141,8 @@ function bateria(decidir: (e: unknown) => { veredito: string; frase: string }) {
   quer(
     com(
       JSON.stringify({
-        vigia: { idadeSegundos: 5, rodadas: 3 },
-        aviso: { estado: "ok", canal: "x" },
+        ultimaRodadaHaSegundos: 5,
+        aviso: "ligado",
         extra: 1,
       }),
     ),
@@ -114,26 +155,33 @@ function bateria(decidir: (e: unknown) => { veredito: string; frase: string }) {
     ["sem resposta (curl falhou)", null],
     ["corpo vazio", ""],
     ["só espaços", "   \n"],
-    ["JSON torto", '{ "vigia": '],
+    ["JSON torto", '{ "ultimaRodadaHaSegundos": '],
     ["não é JSON", "<html>502 Bad Gateway</html>"],
     ["null", "null"],
     ["lista", "[]"],
     ["número", "42"],
     ["texto", '"ok"'],
-    ["sem vigia", JSON.stringify({ aviso: OK })],
-    ["vigia nulo", corpo(null, OK)],
-    ["sem idade", corpo({}, OK)],
-    ["idade nula (nunca rodou)", corpo({ idadeSegundos: null }, OK)],
-    ["idade em texto", corpo({ idadeSegundos: "10" }, OK)],
-    ["idade negativa", corpo({ idadeSegundos: -5 }, OK)],
+    ["sem a idade (campo faltando)", JSON.stringify({ aviso: LIGADO })],
+    ["idade nula (o vigia nunca rodou)", corpo(null, LIGADO)],
+    ["idade em texto", corpo("10", LIGADO)],
+    ["idade negativa", corpo(-5, LIGADO)],
     [
       "idade fora da escala",
-      '{"vigia":{"idadeSegundos":1e999},"aviso":{"estado":"ok"}}',
+      '{"ultimaRodadaHaSegundos":1e999,"aviso":"ligado"}',
     ],
-    ["sem aviso", JSON.stringify({ vigia: { idadeSegundos: 5 } })],
-    ["aviso sem estado", corpo({ idadeSegundos: 5 }, {})],
-    ["estado desconhecido", corpo({ idadeSegundos: 5 }, { estado: "talvez" })],
-    ["estado não é texto", corpo({ idadeSegundos: 5 }, { estado: 1 })],
+    [
+      "formato antigo inventado",
+      JSON.stringify({ vigia: { idadeSegundos: 5 }, aviso: { estado: "ok" } }),
+    ],
+    [
+      "sem aviso (campo faltando)",
+      JSON.stringify({ ultimaRodadaHaSegundos: 5 }),
+    ],
+    ["aviso nulo", corpo(5, null)],
+    ["aviso desconhecido", corpo(5, "talvez")],
+    ["aviso com nome herdado do Object", corpo(5, "constructor")],
+    ["aviso não é texto", corpo(5, 1)],
+    ["aviso é objeto", corpo(5, { estado: "ligado" })],
   ];
   for (const [nome, c] of ilegiveis)
     quer(com(c), "vermelho", `ilegível: ${nome}`);
@@ -241,6 +289,16 @@ async function carregarMutante(velho: string, novo: string, nome: string) {
 
 const MUTANTES: Array<[string, string, string]> = [
   [
+    "sem_inscricao já armado deixa de ser vermelho",
+    'estado === "sem_aparelho" && avisoArmado',
+    'estado === "sem_aparelho" && false',
+  ],
+  [
+    "sem_inscricao passa a ser vermelho mesmo sem ter sido armado",
+    'estado === "sem_aparelho" && avisoArmado',
+    'estado === "sem_aparelho"',
+  ],
+  [
     "`>` virou `>=` (7200 exato passaria a ser vermelho)",
     "idade > LIMITE_IDADE_SEGUNDOS",
     "idade >= LIMITE_IDADE_SEGUNDOS",
@@ -249,6 +307,16 @@ const MUTANTES: Array<[string, string, string]> = [
     'aviso "quebrado" ignorado',
     'estado === "quebrado"',
     'estado === "__nunca__"',
+  ],
+  [
+    'aviso "falhando" deixa de contar como quebrado',
+    '["falhando", "quebrado"]',
+    '["falhando", "ok"]',
+  ],
+  [
+    'aviso "sem_chaves" passa a contar como quebrado',
+    '["sem_chaves", "desligado"]',
+    '["sem_chaves", "quebrado"]',
   ],
   [
     "resposta ilegível tratada como verde",
@@ -315,6 +383,26 @@ for (const [nome, velho, novo] of MUTANTES_DO_GASTO) {
     },
   );
 }
+
+// ---------- a variável do dono ----------
+
+Deno.test("vigia-do-vigia: GESTAO_AVISO_ARMADO — vazio = não armado; qualquer outra coisa liga, menos 0/false/nao", async () => {
+  const { lerAvisoArmado } = await import(toFileUrl(SCRIPT).href);
+  for (const v of [
+    undefined,
+    "",
+    "   ",
+    "0",
+    "false",
+    "FALSE",
+    "nao",
+    "não",
+    "no",
+  ])
+    assertEquals(lerAvisoArmado(v), false, `valor ${JSON.stringify(v)}`);
+  for (const v of ["1", "true", "sim", "SIM", " 1 ", "armado"])
+    assertEquals(lerAvisoArmado(v), true, `valor ${JSON.stringify(v)}`);
+});
 
 for (const [nome, velho, novo] of MUTANTES) {
   Deno.test(
@@ -385,14 +473,22 @@ Deno.test("vigia-do-vigia: sem segredo, sem environment, permissões mínimas", 
 Deno.test("vigia-do-vigia: a URL entra só por env:, nunca dentro do script", () => {
   const util = semComentarios(BRUTO());
   const usos = util.match(/\$\{\{[^}]*\}\}/g) ?? [];
-  // a URL, o `always()` do passo do gasto e o token/repositório/ramo padrão do próprio run
+  // a URL e o "armado" da gestão, o `always()` do passo do gasto e o
+  // token/repositório/ramo padrão do próprio run
   assertEquals(usos, [
     "${{ vars.GESTAO_URL_PUBLICA }}",
+    "${{ vars.GESTAO_AVISO_ARMADO }}",
     "${{ always() }}",
     "${{ github.token }}",
     "${{ github.repository }}",
     "${{ github.event.repository.default_branch }}",
   ]);
+  const armado = passos().find((p) => p.env?.GESTAO_AVISO_ARMADO !== undefined);
+  assert(armado, "o passo tem de receber GESTAO_AVISO_ARMADO por env:");
+  assertEquals(
+    armado.env.GESTAO_AVISO_ARMADO,
+    "${{ vars.GESTAO_AVISO_ARMADO }}",
+  );
   const passo = passos().find((p) => p.env?.GESTAO_URL_PUBLICA !== undefined);
   assert(passo, "algum passo tem de receber a URL por env:");
   assertEquals(passo.env.GESTAO_URL_PUBLICA, "${{ vars.GESTAO_URL_PUBLICA }}");
@@ -472,7 +568,7 @@ Deno.test(
   async () => {
     const temp = Deno.makeTempDirSync({ prefix: "vigia-cli-" });
     const arq = join(temp, "saude.json");
-    const rodar = async (conteudo: string) => {
+    const rodar = async (conteudo: string, armado?: string) => {
       Deno.writeTextFileSync(arq, conteudo);
       const r = await new Deno.Command("node", {
         args: [SCRIPT, arq],
@@ -481,19 +577,23 @@ Deno.test(
           PATH: Deno.env.get("PATH") ?? "",
           SystemRoot: Deno.env.get("SystemRoot") ?? "",
           GESTAO_URL_PUBLICA: "https://exemplo.invalid",
+          ...(armado === undefined ? {} : { GESTAO_AVISO_ARMADO: armado }),
         },
         stdout: "piped",
         stderr: "piped",
       }).output();
       return r.code;
     };
-    assertEquals(await rodar(corpo({ idadeSegundos: 100 }, OK)), 0);
-    assertEquals(await rodar(corpo({ idadeSegundos: 7201 }, OK)), 1);
-    assertEquals(
-      await rodar(corpo({ idadeSegundos: 100 }, { estado: "quebrado" })),
-      1,
-    );
+    assertEquals(await rodar(corpo(100, LIGADO)), 0);
+    assertEquals(await rodar(corpo(144, "sem_chaves")), 0);
+    assertEquals(await rodar(corpo(7201, LIGADO)), 1);
+    assertEquals(await rodar(corpo(100, "falhando")), 1);
     assertEquals(await rodar("{ torto"), 1);
+    // O aviso já armado e a inscrição perdida: o job fica vermelho (exit 1).
+    assertEquals(await rodar(corpo(144, "sem_inscricao")), 0);
+    assertEquals(await rodar(corpo(144, "sem_inscricao"), ""), 0);
+    assertEquals(await rodar(corpo(144, "sem_inscricao"), "1"), 1);
+    assertEquals(await rodar(corpo(144, "ligado"), "1"), 0);
   },
 );
 

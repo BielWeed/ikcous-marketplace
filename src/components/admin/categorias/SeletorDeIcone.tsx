@@ -165,59 +165,281 @@ export function SeletorDeIcone({
     };
   }, [aberto, tentativa]);
 
-  const lista = catalogo.estado === "pronto" ? catalogo.lista : null;
-  const classicoGravado = iconeEscolhido({ icone: gravado.icone });
-  const formaGravada = formaDeIconeValida(gravado.forma) ? gravado.forma : null;
-  const semEscolha = classicoGravado === null && formaGravada === null;
+  let painel: ReactNode = null;
+  if (aberto) {
+    const lista = catalogo.estado === "pronto" ? catalogo.lista : null;
+    const classicoGravado = iconeEscolhido({ icone: gravado.icone });
+    const formaGravada = formaDeIconeValida(gravado.forma)
+      ? gravado.forma
+      : null;
+    const semEscolha = classicoGravado === null && formaGravada === null;
 
-  const itemGravado = lista?.find((item) => item.d === formaGravada);
-  // (o React Compiler do projeto já memoiza estas contas)
-  const sugerida = sugerirPeloNome(lista ?? [], nomeParaSugerir);
-  // A faixa some quando a lojista escolheu OUTRO ícone; se escolheu o sugerido, ela fica marcada "Usado".
-  const sugestaoUsada =
-    sugerida !== null &&
-    !semEscolha &&
-    (sugerida.tipo === "catalogo"
-      ? formaGravada === sugerida.item.d
-      : classicoGravado === sugerida.chave && formaGravada === null);
-  const sugestao = semEscolha || sugestaoUsada ? sugerida : null;
+    const itemGravado = lista?.find((item) => item.d === formaGravada);
+    // Sem React Compiler neste repo: só calcula sugestões, busca e grupos com a gaveta aberta.
+    const sugerida = sugerirPeloNome(lista ?? [], nomeParaSugerir);
+    // A faixa some quando a lojista escolheu OUTRO ícone; se escolheu o sugerido, ela fica marcada "Usado".
+    const sugestaoUsada =
+      sugerida !== null &&
+      !semEscolha &&
+      (sugerida.tipo === "catalogo"
+        ? formaGravada === sugerida.item.d
+        : classicoGravado === sugerida.chave && formaGravada === null);
+    const sugestao = semEscolha || sugestaoUsada ? sugerida : null;
 
-  const termo = busca.trim();
-  const classicos = CHAVES_DE_ICONES.filter((c) =>
-    classicoCombinaComBusca(c, termo),
-  );
-  const doCatalogo = lista ? buscarNoCatalogo(lista, termo) : [];
-  const grupos = lista ? gruposDoCatalogo(lista) : [];
-  const gruposAExibir =
-    grupo === GRUPO_DOS_CLASSICOS
-      ? []
-      : grupos.filter((g) => grupo === TODOS || grupo === g);
-  const mostraClassicos = grupo === TODOS || grupo === GRUPO_DOS_CLASSICOS;
-  const algumResultado =
-    (mostraClassicos && classicos.length > 0) ||
-    gruposAExibir.some((g) => doCatalogo.some((item) => item.grupo === g));
+    const termo = busca.trim();
+    const classicos = CHAVES_DE_ICONES.filter((c) =>
+      classicoCombinaComBusca(c, termo),
+    );
+    const doCatalogo = lista ? buscarNoCatalogo(lista, termo) : [];
+    const grupos = lista ? gruposDoCatalogo(lista) : [];
+    const gruposAExibir =
+      grupo === GRUPO_DOS_CLASSICOS
+        ? []
+        : grupos.filter((g) => grupo === TODOS || grupo === g);
+    const mostraClassicos = grupo === TODOS || grupo === GRUPO_DOS_CLASSICOS;
+    const algumResultado =
+      (mostraClassicos && classicos.length > 0) ||
+      gruposAExibir.some((g) => doCatalogo.some((item) => item.grupo === g));
 
-  // Prévia do "Automático": a mesma regra da vitrine (sugestão pelo nome, depois o genérico).
-  const automatico = sugerirPeloNome(lista ?? [], nomeDaCategoria);
-  const previa =
-    classicoGravado ??
-    (automatico?.tipo === "classico"
-      ? automatico.chave
-      : iconeDaCategoria({ name: nomeDaCategoria }));
-  const formaDaPrevia =
-    formaGravada ??
-    (classicoGravado === null && automatico?.tipo === "catalogo"
-      ? automatico.item.d
-      : null);
-  let rotuloAtual = "Automático, pelo nome da categoria";
-  if (formaGravada) rotuloAtual = itemGravado?.nome ?? "Ícone escolhido";
-  else if (classicoGravado) rotuloAtual = nomeDoIcone(classicoGravado);
+    // Prévia do "Automático": a mesma regra da vitrine (sugestão pelo nome, depois o genérico).
+    const automatico =
+      nomeDaCategoria === nomeParaSugerir
+        ? sugerida
+        : sugerirPeloNome(lista ?? [], nomeDaCategoria);
+    const previa =
+      classicoGravado ??
+      (automatico?.tipo === "classico"
+        ? automatico.chave
+        : iconeDaCategoria({ name: nomeDaCategoria }));
+    const formaDaPrevia =
+      formaGravada ??
+      (classicoGravado === null && automatico?.tipo === "catalogo"
+        ? automatico.item.d
+        : null);
+    let rotuloAtual = "Automático, pelo nome da categoria";
+    if (formaGravada) rotuloAtual = itemGravado?.nome ?? "Ícone escolhido";
+    else if (classicoGravado) rotuloAtual = nomeDoIcone(classicoGravado);
 
-  function escolherClassico(chave: ChaveDeIcone | null) {
-    aoEscolher({ icone: chave, forma: null });
-  }
-  function escolherDoCatalogo(item: IconeDoCatalogo) {
-    aoEscolher({ icone: null, forma: item.d });
+    const escolherClassico = (chave: ChaveDeIcone | null) => {
+      aoEscolher({ icone: chave, forma: null });
+    };
+    const escolherDoCatalogo = (item: IconeDoCatalogo) => {
+      aoEscolher({ icone: null, forma: item.d });
+    };
+
+    painel = (
+      <div
+        id={`${id}-painel`}
+        className="mt-2 min-w-0 space-y-3 rounded-xl border border-admin-border bg-admin-bg p-3"
+      >
+        <div className="flex items-center gap-3">
+          <span className="flex size-16 shrink-0 items-center justify-center rounded-2xl border border-admin-border bg-admin-surface text-foreground">
+            <IconeDaCategoria
+              icone={previa}
+              forma={formaDaPrevia}
+              className="size-10"
+            />
+          </span>
+          <div className="min-w-0">
+            <p className="text-xs text-muted-foreground">Ícone atual</p>
+            <p className="break-words text-sm font-bold text-foreground">
+              {rotuloAtual}
+            </p>
+          </div>
+        </div>
+
+        {sugestao ? (
+          <div
+            role="group"
+            aria-label={`Sugestão de ícone para ${nomeParaSugerir}`}
+            className="flex flex-wrap items-center gap-3 rounded-xl border border-admin-border-strong bg-admin-surface p-3"
+          >
+            <span className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-admin-border bg-admin-raised text-foreground">
+              <IconeDaCategoria
+                icone={
+                  sugestao.tipo === "classico" ? sugestao.chave : "etiqueta"
+                }
+                forma={sugestao.tipo === "catalogo" ? sugestao.item.d : null}
+                className="size-7"
+              />
+            </span>
+            <p className="min-w-0 flex-1 basis-40 text-sm text-foreground">
+              <span className="flex items-center gap-1 text-xs text-muted-foreground">
+                Sugerimos pelo nome “{nomeParaSugerir}”
+              </span>
+              <strong className="font-black">
+                {sugestao.tipo === "classico"
+                  ? nomeDoIcone(sugestao.chave)
+                  : sugestao.item.nome}
+              </strong>
+            </p>
+            <button
+              type="button"
+              disabled={desabilitado || sugestaoUsada}
+              aria-label={sugestaoUsada ? "Usado: sugestão" : "Usar sugestão"}
+              className={BOTAO_SECUNDARIO}
+              onClick={() =>
+                sugestao.tipo === "classico"
+                  ? escolherClassico(sugestao.chave)
+                  : escolherDoCatalogo(sugestao.item)
+              }
+            >
+              {sugestaoUsada ? (
+                <Check aria-hidden="true" className="size-4" />
+              ) : null}
+              {sugestaoUsada ? "Usado" : "Usar"}
+            </button>
+          </div>
+        ) : null}
+
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-base font-bold text-foreground">
+            Ícone da categoria
+          </h3>
+          <button
+            type="button"
+            aria-label={`Ícone Automático para ${nomeDaCategoria}`}
+            aria-pressed={semEscolha}
+            disabled={desabilitado}
+            onClick={() => escolherClassico(null)}
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-xl px-2 text-sm font-bold text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40"
+          >
+            Automático
+            {semEscolha ? (
+              <Check aria-hidden="true" className="size-4" />
+            ) : null}
+          </button>
+        </div>
+
+        <div className="relative">
+          <Search
+            aria-hidden="true"
+            className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+          />
+          <label htmlFor={`${id}-busca`} className="sr-only">
+            Buscar ícone para {nomeDaCategoria}
+          </label>
+          <input
+            id={`${id}-busca`}
+            type="search"
+            value={busca}
+            maxLength={40}
+            autoComplete="off"
+            placeholder="Buscar ícone: bolsa, tênis, vestido…"
+            onChange={(e) => setBusca(e.target.value)}
+            className="min-h-11 w-full rounded-xl border border-admin-border bg-admin-surface pl-9 pr-3 text-sm font-bold text-foreground placeholder:font-normal placeholder:text-muted-foreground focus:border-ring focus:outline-none focus:ring-2 focus:ring-ring"
+          />
+        </div>
+
+        <div
+          role="group"
+          aria-label="Grupos de ícones"
+          className="flex gap-2 overflow-x-auto overscroll-x-contain pb-1"
+        >
+          {[TODOS, GRUPO_DOS_CLASSICOS, ...grupos].map((nome) => (
+            <button
+              type="button"
+              key={nome}
+              aria-pressed={grupo === nome}
+              onClick={() => setGrupo(nome)}
+              className={`${FICHA} ${
+                grupo === nome
+                  ? "border-foreground bg-foreground text-background"
+                  : "border-admin-border bg-admin-surface text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              {nome}
+            </button>
+          ))}
+        </div>
+
+        {catalogo.estado === "carregando" ? (
+          <p role="status" className="text-xs text-muted-foreground">
+            Carregando mais ícones…
+          </p>
+        ) : null}
+        {catalogo.estado === "erro" ? (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-500/40 px-3 py-2 text-xs text-foreground"
+          >
+            <p className="min-w-0 flex-1 basis-40">
+              Não deu para carregar os ícones novos agora. Os ícones clássicos
+              continuam disponíveis.
+            </p>
+            <button
+              type="button"
+              className={BOTAO_SECUNDARIO}
+              onClick={() => setTentativa((n) => n + 1)}
+            >
+              Tentar de novo
+            </button>
+          </div>
+        ) : null}
+
+        <fieldset
+          disabled={desabilitado}
+          className="custom-scrollbar max-h-80 min-w-0 space-y-4 overflow-y-auto pr-1"
+        >
+          <legend className="sr-only">Ícone de {nomeDaCategoria}</legend>
+
+          {mostraClassicos && classicos.length > 0 ? (
+            <Secao titulo={GRUPO_DOS_CLASSICOS} quantidade={classicos.length}>
+              {classicos.map((chave) => (
+                <Peca
+                  key={chave}
+                  rotulo={nomeDoIcone(chave)}
+                  categoria={nomeDaCategoria}
+                  escolhida={classicoGravado === chave && formaGravada === null}
+                  desabilitada={desabilitado}
+                  aoTocar={() => escolherClassico(chave)}
+                >
+                  <IconeDaCategoria icone={chave} className="size-6" />
+                </Peca>
+              ))}
+            </Secao>
+          ) : null}
+
+          {gruposAExibir.map((nomeDoGrupo) => {
+            const itens = doCatalogo.filter(
+              (item) => item.grupo === nomeDoGrupo,
+            );
+            if (itens.length === 0) return null;
+            return (
+              <Secao
+                key={nomeDoGrupo}
+                titulo={nomeDoGrupo}
+                quantidade={itens.length}
+              >
+                {itens.map((item) => (
+                  <Peca
+                    key={item.chave}
+                    rotulo={item.nome}
+                    categoria={nomeDaCategoria}
+                    escolhida={formaGravada === item.d}
+                    desabilitada={desabilitado}
+                    aoTocar={() => escolherDoCatalogo(item)}
+                  >
+                    <IconeDaCategoria
+                      icone="etiqueta"
+                      forma={item.d}
+                      className="size-6"
+                    />
+                  </Peca>
+                ))}
+              </Secao>
+            );
+          })}
+
+          {!algumResultado && catalogo.estado !== "carregando" ? (
+            <p role="status" className="text-sm text-muted-foreground">
+              Nenhum ícone com “{termo}”. Tente outra palavra ou escolha um
+              grupo.
+            </p>
+          ) : null}
+        </fieldset>
+      </div>
+    );
   }
 
   return (
@@ -238,221 +460,7 @@ export function SeletorDeIcone({
         </button>
       ) : null}
 
-      {aberto ? (
-        <div
-          id={`${id}-painel`}
-          className="mt-2 min-w-0 space-y-3 rounded-xl border border-admin-border bg-admin-bg p-3"
-        >
-          <div className="flex items-center gap-3">
-            <span className="flex size-16 shrink-0 items-center justify-center rounded-2xl border border-admin-border bg-admin-surface text-foreground">
-              <IconeDaCategoria
-                icone={previa}
-                forma={formaDaPrevia}
-                className="size-10"
-              />
-            </span>
-            <div className="min-w-0">
-              <p className="text-xs text-muted-foreground">Ícone atual</p>
-              <p className="break-words text-sm font-bold text-foreground">
-                {rotuloAtual}
-              </p>
-            </div>
-          </div>
-
-          {sugestao ? (
-            <div
-              role="group"
-              aria-label={`Sugestão de ícone para ${nomeParaSugerir}`}
-              className="flex flex-wrap items-center gap-3 rounded-xl border border-admin-border-strong bg-admin-surface p-3"
-            >
-              <span className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-admin-border bg-admin-raised text-foreground">
-                <IconeDaCategoria
-                  icone={
-                    sugestao.tipo === "classico" ? sugestao.chave : "etiqueta"
-                  }
-                  forma={sugestao.tipo === "catalogo" ? sugestao.item.d : null}
-                  className="size-7"
-                />
-              </span>
-              <p className="min-w-0 flex-1 basis-40 text-sm text-foreground">
-                <span className="flex items-center gap-1 text-xs text-muted-foreground">
-                  Sugerimos pelo nome “{nomeParaSugerir}”
-                </span>
-                <strong className="font-black">
-                  {sugestao.tipo === "classico"
-                    ? nomeDoIcone(sugestao.chave)
-                    : sugestao.item.nome}
-                </strong>
-              </p>
-              <button
-                type="button"
-                disabled={desabilitado || sugestaoUsada}
-                aria-label={sugestaoUsada ? "Usado: sugestão" : "Usar sugestão"}
-                className={BOTAO_SECUNDARIO}
-                onClick={() =>
-                  sugestao.tipo === "classico"
-                    ? escolherClassico(sugestao.chave)
-                    : escolherDoCatalogo(sugestao.item)
-                }
-              >
-                {sugestaoUsada ? (
-                  <Check aria-hidden="true" className="size-4" />
-                ) : null}
-                {sugestaoUsada ? "Usado" : "Usar"}
-              </button>
-            </div>
-          ) : null}
-
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="text-base font-bold text-foreground">
-              Ícone da categoria
-            </h3>
-            <button
-              type="button"
-              aria-label={`Ícone Automático para ${nomeDaCategoria}`}
-              aria-pressed={semEscolha}
-              disabled={desabilitado}
-              onClick={() => escolherClassico(null)}
-              className="inline-flex min-h-11 items-center gap-1.5 rounded-xl px-2 text-sm font-bold text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40"
-            >
-              Automático
-              {semEscolha ? (
-                <Check aria-hidden="true" className="size-4" />
-              ) : null}
-            </button>
-          </div>
-
-          <div className="relative">
-            <Search
-              aria-hidden="true"
-              className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
-            />
-            <label htmlFor={`${id}-busca`} className="sr-only">
-              Buscar ícone para {nomeDaCategoria}
-            </label>
-            <input
-              id={`${id}-busca`}
-              type="search"
-              value={busca}
-              maxLength={40}
-              autoComplete="off"
-              placeholder="Buscar ícone: bolsa, tênis, vestido…"
-              onChange={(e) => setBusca(e.target.value)}
-              className="min-h-11 w-full rounded-xl border border-admin-border bg-admin-surface pl-9 pr-3 text-sm font-bold text-foreground placeholder:font-normal placeholder:text-muted-foreground focus:border-ring focus:outline-none focus:ring-2 focus:ring-ring"
-            />
-          </div>
-
-          <div
-            role="group"
-            aria-label="Grupos de ícones"
-            className="flex gap-2 overflow-x-auto overscroll-x-contain pb-1"
-          >
-            {[TODOS, GRUPO_DOS_CLASSICOS, ...grupos].map((nome) => (
-              <button
-                type="button"
-                key={nome}
-                aria-pressed={grupo === nome}
-                onClick={() => setGrupo(nome)}
-                className={`${FICHA} ${
-                  grupo === nome
-                    ? "border-foreground bg-foreground text-background"
-                    : "border-admin-border bg-admin-surface text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                {nome}
-              </button>
-            ))}
-          </div>
-
-          {catalogo.estado === "carregando" ? (
-            <p role="status" className="text-xs text-muted-foreground">
-              Carregando mais ícones…
-            </p>
-          ) : null}
-          {catalogo.estado === "erro" ? (
-            <div
-              role="alert"
-              className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-500/40 px-3 py-2 text-xs text-foreground"
-            >
-              <p className="min-w-0 flex-1 basis-40">
-                Não deu para carregar os ícones novos agora. Os ícones clássicos
-                continuam disponíveis.
-              </p>
-              <button
-                type="button"
-                className={BOTAO_SECUNDARIO}
-                onClick={() => setTentativa((n) => n + 1)}
-              >
-                Tentar de novo
-              </button>
-            </div>
-          ) : null}
-
-          <fieldset
-            disabled={desabilitado}
-            className="custom-scrollbar max-h-80 min-w-0 space-y-4 overflow-y-auto pr-1"
-          >
-            <legend className="sr-only">Ícone de {nomeDaCategoria}</legend>
-
-            {mostraClassicos && classicos.length > 0 ? (
-              <Secao titulo={GRUPO_DOS_CLASSICOS} quantidade={classicos.length}>
-                {classicos.map((chave) => (
-                  <Peca
-                    key={chave}
-                    rotulo={nomeDoIcone(chave)}
-                    categoria={nomeDaCategoria}
-                    escolhida={
-                      classicoGravado === chave && formaGravada === null
-                    }
-                    desabilitada={desabilitado}
-                    aoTocar={() => escolherClassico(chave)}
-                  >
-                    <IconeDaCategoria icone={chave} className="size-6" />
-                  </Peca>
-                ))}
-              </Secao>
-            ) : null}
-
-            {gruposAExibir.map((nomeDoGrupo) => {
-              const itens = doCatalogo.filter(
-                (item) => item.grupo === nomeDoGrupo,
-              );
-              if (itens.length === 0) return null;
-              return (
-                <Secao
-                  key={nomeDoGrupo}
-                  titulo={nomeDoGrupo}
-                  quantidade={itens.length}
-                >
-                  {itens.map((item) => (
-                    <Peca
-                      key={item.chave}
-                      rotulo={item.nome}
-                      categoria={nomeDaCategoria}
-                      escolhida={formaGravada === item.d}
-                      desabilitada={desabilitado}
-                      aoTocar={() => escolherDoCatalogo(item)}
-                    >
-                      <IconeDaCategoria
-                        icone="etiqueta"
-                        forma={item.d}
-                        className="size-6"
-                      />
-                    </Peca>
-                  ))}
-                </Secao>
-              );
-            })}
-
-            {!algumResultado && catalogo.estado !== "carregando" ? (
-              <p role="status" className="text-sm text-muted-foreground">
-                Nenhum ícone com “{termo}”. Tente outra palavra ou escolha um
-                grupo.
-              </p>
-            ) : null}
-          </fieldset>
-        </div>
-      ) : null}
+      {painel}
     </div>
   );
 }

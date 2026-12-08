@@ -88,10 +88,12 @@ describe("a proteção está ligada ao mapa e ao boot reais", () => {
     }
   });
 
-  it("App passa o papel atual ao prefetch, não autoriza todo visitante", () => {
-    // Âncora da ligação, não uma montagem artificial do App: os imports das
-    // views são exercitados pelo hook real no caso abaixo.
-    expect(/prefetchAll\(isAdminRef\.current\)/.test(fonteApp)).toBe(true);
+  it("App não chama prefetchAll no boot (T51-02: prefetch só sob demanda)", () => {
+    // T51-02: o prefetch em massa no boot anulava scripts/precacheNucleo.ts ao
+    // baixar todas as 12 views de cliente (e 27 do painel para admins) 800 ms
+    // após abrir a vitrine. O hook usePrefetchOnHover mantém prefetchAll
+    // exportado e testado abaixo, mas App.tsx não o dispara no boot.
+    expect(/prefetchAll\s*\(/.test(fonteApp)).toBe(false);
     expect(/isAdminRef\.current\s*=\s*isAdmin/.test(fonteApp)).toBe(true);
     expect(/prefetchAll\(true\)/.test(fonteApp)).toBe(false);
   });

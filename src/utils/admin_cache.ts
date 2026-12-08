@@ -1,4 +1,5 @@
 import { cupomDoBanco } from "@/lib/cupom-do-banco";
+import { lerCuponsEmPaginas } from "@/lib/ler-cupons-em-paginas";
 import { supabase } from "@/lib/supabase";
 import {
   avancarGeracaoDosCachesDeAdmin,
@@ -68,6 +69,10 @@ export async function prefetchCustomersData() {
 export let cachedCouponsData: any[] | null = null;
 export let cachedReviewsData: any[] | null = null;
 export let cachedQuestionsData: any[] | null = null;
+let prefetchCuponsEmVoo: {
+  geracao: number;
+  promessa: Promise<void>;
+} | null = null;
 
 export function setCachedCouponsData(data: any[] | null) {
   cachedCouponsData = data;
@@ -94,6 +99,7 @@ export function setCachedQuestionsData(data: any[] | null) {
 export function limparCachesDeAdmin() {
   // Consultas iniciadas na sessão anterior não podem repopular o cache limpo.
   avancarGeracaoDosCachesDeAdmin();
+  prefetchCuponsEmVoo = null;
   cachedCustomersData = null;
   cachedCouponsData = null;
   cachedReviewsData = null;
@@ -101,24 +107,49 @@ export function limparCachesDeAdmin() {
 }
 
 // Prefetch for coupons
-export async function prefetchCouponsData() {
+export function prefetchCouponsData(): Promise<void> {
   if (cachedCouponsData && cachedCouponsData.length > 0) {
-    return;
+    return Promise.resolve();
   }
   const geracao = lerGeracaoDosCachesDeAdmin();
-  try {
-    const { data, error } = await supabase
-      .from("coupons")
-      .select("*")
-      .order("created_at", { ascending: false });
-
-    if (!error && data && geracao === lerGeracaoDosCachesDeAdmin()) {
-      // PAINEL-12 + frente B: o mapeador único do cupom.
-      cachedCouponsData = data.map((c) => cupomDoBanco(c));
-    }
-  } catch (e) {
-    console.error("Prefetch coupons failed:", e);
+  if (prefetchCuponsEmVoo?.geracao === geracao) {
+    return prefetchCuponsEmVoo.promessa;
   }
+
+  const entrada: {
+    geracao: number;
+    promessa: Promise<void>;
+  } = {
+    geracao,
+    promessa: Promise.resolve(),
+  };
+  let finalizada = false;
+
+  const rodar = async () => {
+    try {
+      const { data, error } = await lerCuponsEmPaginas({
+        deveInterromper: () => geracao !== lerGeracaoDosCachesDeAdmin(),
+      });
+
+      if (!error && data && geracao === lerGeracaoDosCachesDeAdmin()) {
+        // PAINEL-12 + frente B: o mapeador único do cupom.
+        cachedCouponsData = data.map((c) => cupomDoBanco(c));
+      }
+    } catch (e) {
+      console.error("Prefetch coupons failed:", e);
+    } finally {
+      finalizada = true;
+      if (prefetchCuponsEmVoo === entrada) {
+        prefetchCuponsEmVoo = null;
+      }
+    }
+  };
+
+  entrada.promessa = rodar();
+  if (!finalizada) {
+    prefetchCuponsEmVoo = entrada;
+  }
+  return entrada.promessa;
 }
 
 // Prefetch for reviews

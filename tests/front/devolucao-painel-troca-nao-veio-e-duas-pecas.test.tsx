@@ -178,6 +178,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   respostas.clear();
   tabelas.clear();
+  respostas.set("admin_desistencias_listar", { total: 0, itens: [] });
   respostas.set("admin_devolucoes_listar", {
     total: 1,
     contagem: { recebida: 1 },
@@ -669,5 +670,108 @@ describe("troca: a peça acrescentada sugere o que falta", () => {
     expect(
       hospedeiro.querySelectorAll('[data-testid="tirar-peca-entregue"]'),
     ).toHaveLength(1);
+  });
+});
+
+// Dois tamanhos do MESMO produto: o chip de um produto devolvido TROCA a peça
+// daquele produto, mas a busca ACRESCENTA outro tamanho (só troca a do mesmo
+// produto E tamanho). Sem isto a cliente leva Blusa M e Blusa G, e só uma das
+// duas sai do estoque.
+describe("troca: dois tamanhos do mesmo produto escolhidos pela busca", () => {
+  const tamanhoDaBusca = (id: string, value: string) => ({
+    id,
+    name: "Tamanho",
+    value,
+    price_override: null,
+    stock_increment: 3,
+    active: true,
+    image_url: null,
+  });
+
+  beforeEach(() => {
+    respostas.set("get_admin_products_paged", {
+      data: [
+        {
+          id: "p-1",
+          nome: "Blusa",
+          preco_venda: 100,
+          estoque: 6,
+          imagem_url: null,
+          imagem_urls: null,
+          product_variants: [
+            tamanhoDaBusca("v-m", "M"),
+            tamanhoDaBusca("v-g", "G"),
+          ],
+        },
+      ],
+      total_count: 1,
+    });
+  });
+
+  /** Abre a busca, abre o produto (tem tamanhos) e escolhe o tamanho. */
+  async function escolherTamanhoNaBusca(produto: string, tamanho: string) {
+    await escolherNaBusca(produto);
+    await clicar(
+      Array.from(
+        hospedeiro.querySelectorAll<HTMLButtonElement>(
+          '[data-testid="busca-da-peca-entregue"] button',
+        ),
+      ).find((b) => b.querySelector("strong")?.textContent === tamanho),
+    );
+  }
+
+  const linhasDaTroca = () =>
+    Array.from(
+      hospedeiro.querySelectorAll<HTMLElement>(
+        '[data-testid="peca-entregue-escolhida"] p',
+      ),
+    )
+      .map((p) => p.textContent ?? "")
+      .filter((frase) => frase.startsWith("Sai do estoque"));
+
+  it("Blusa M (chip) e Blusa G (busca) ficam as DUAS; 'Tirar' e +/- mexem só na linha certa", async () => {
+    await abrirConclusao();
+    await clicar(condicao(0, "Nova, sem uso"));
+    await clicar(condicao(1, "Nova, sem uso"));
+    await clicar(chip("M"));
+    await escolherTamanhoNaBusca("Blusa", "Tamanho G");
+
+    expect(linhasDaTroca()).toEqual([
+      "Sai do estoque: 1 Blusa M",
+      "Sai do estoque: 1 Blusa G",
+    ]);
+
+    // "Uma peça a mais" da G (a segunda linha) não mexe na M.
+    const mais = hospedeiro.querySelectorAll<HTMLElement>(
+      '[aria-label="Uma peça a mais"]',
+    );
+    expect(mais).toHaveLength(2);
+    await clicar(mais[1]);
+    expect(linhasDaTroca()).toEqual([
+      "Sai do estoque: 1 Blusa M",
+      "Sai do estoque: 2 Blusa G",
+    ]);
+
+    // "Tirar" a G não leva a M junto.
+    const tirar = hospedeiro.querySelectorAll<HTMLElement>(
+      '[data-testid="tirar-peca-entregue"]',
+    );
+    expect(tirar).toHaveLength(2);
+    await clicar(tirar[1]);
+    expect(linhasDaTroca()).toEqual(["Sai do estoque: 1 Blusa M"]);
+
+    await clicar(botao("Concluir devolução"));
+    expect(chamadasDaConclusao()[0][1]).toEqual(
+      expect.objectContaining({
+        p_entregues: [{ product_id: "p-1", variant_id: "v-m", quantidade: 1 }],
+      }),
+    );
+  });
+
+  it("escolher na busca o MESMO tamanho de novo troca a linha, não duplica", async () => {
+    await abrirConclusao();
+    await escolherTamanhoNaBusca("Blusa", "Tamanho G");
+    await escolherTamanhoNaBusca("Blusa", "Tamanho G");
+    expect(linhasDaTroca()).toEqual(["Sai do estoque: 1 Blusa G"]);
   });
 });

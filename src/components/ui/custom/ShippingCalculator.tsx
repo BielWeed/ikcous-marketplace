@@ -13,6 +13,7 @@ import {
   resolverEscolhaDoFrete,
 } from "@/lib/auto-selecao-de-frete";
 import { destaquesDoFrete } from "@/lib/destaques-do-frete";
+import { chaveDaLinha } from "@/lib/escolhas-do-item";
 import { precoFinalDaOpcao } from "@/lib/estrategias-de-frete";
 import { ehModalidadeDaLoja, ehRetiradaNaLoja } from "@/lib/guarda-de-frete";
 import { lojaTemWhatsapp } from "@/lib/loja-tem-whatsapp";
@@ -476,7 +477,7 @@ export function ShippingCalculator({
   const mensagemSemEntrega = temWhatsappDaLoja
     ? "Esta loja ainda não entrega neste CEP pelo site. Combine com a loja."
     : "Esta loja ainda não entrega neste CEP. Confira se o CEP está certo.";
-  const isOffline = useOnlineStatus();
+  const isOffline = useOnlineStatus({ passivo: true });
   // Contexto da loja da cotação (cache v2). Fora do StoreProvider (peça
   // montada sozinha) vale o contexto "sem config" — estável, o cache segue
   // servindo.
@@ -909,8 +910,10 @@ export function ShippingCalculator({
   };
 
   // Assinatura estável do carrinho: muda quando produto, variante, QUANTIDADE
-  // OU PREÇO mudam. Itens ordenados por `productId+variantId`, cada um
-  // `${productId}:${variantId}:${quantity}:${preço vendido}:${1|0 frete grátis
+  // OU PREÇO mudam. Itens ordenados por `productId` + `chaveDaLinha` (mesma
+  // identidade byte a byte para 0/1 variação e desempate determinístico quando
+  // há 2 escolhas separadas), cada um
+  // `${productId}:${chaveDaLinha}:${quantity}:${preço vendido}:${1|0 frete grátis
   // do produto}`, juntos por vírgula. Só a TELA usa esta forma (a edge tem o `getCartHash` dela, sem
   // preço, e já invalida o próprio cache pelo valor lido do banco). O preço
   // entra porque o frete grátis e o desconto da transportadora dependem do
@@ -921,9 +924,11 @@ export function ShippingCalculator({
   const cartSignature = useMemo(() => {
     if (cart.length === 0) return "";
     const sorted = [...cart].sort((a, b) => {
-      const idA = (a.product?.id || "") + (a.variantId || "");
-      const idB = (b.product?.id || "") + (b.variantId || "");
-      return idA.localeCompare(idB);
+      const porProduto = (a.product?.id || "").localeCompare(
+        b.product?.id || "",
+      );
+      if (porProduto !== 0) return porProduto;
+      return chaveDaLinha(a).localeCompare(chaveDaLinha(b));
     });
     return sorted
       .map((item) => {
@@ -933,7 +938,7 @@ export function ShippingCalculator({
               item.product.variants?.find((v) => v.id === item.variantId),
             )
           : "";
-        return `${item.product?.id}:${item.variantId || ""}:${item.quantity || 1}:${preco}:${item.product?.freeShipping ? 1 : 0}`;
+        return `${item.product?.id}:${chaveDaLinha(item)}:${item.quantity || 1}:${preco}:${item.product?.freeShipping ? 1 : 0}`;
       })
       .join(",");
   }, [cart]);
@@ -952,8 +957,16 @@ export function ShippingCalculator({
     if (assinaturaVistaRef.current === cartSignature) return;
     assinaturaVistaRef.current = cartSignature;
     const alvo = cepAdotadoRef.current;
-    if (!alvo || cart.length === 0) return;
+    if (!alvo) return;
+    if (cart.length === 0) {
+      invalidarCotacao();
+      return;
+    }
 
+    // Lacre síncrono: aposenta qualquer cotação em voo antes mesmo de apagar
+    // o cache e agendar o debounce — resposta antiga que chegar na janela de
+    // 700 ms não derruba o spinner nem sobrescreve o frete.
+    reqRef.current += 1;
     // Invalida CEDO (síncrono), não dentro do timer: o cache é indexado pelo
     // CEP e uma cotação que começasse na janela do debounce não pode achar o
     // preço da quantidade anterior.
@@ -1766,7 +1779,7 @@ export function ShippingCalculator({
                   className={
                     modoResumo
                       ? "min-h-11 w-full select-none py-2 text-center text-xs font-semibold text-zinc-600 underline-offset-2 hover:text-zinc-900 hover:underline"
-                      : "w-full select-none py-1 text-center text-[10px] font-semibold text-zinc-400 underline-offset-2 hover:text-zinc-600 hover:underline md:flex md:min-h-11 md:items-center md:justify-center"
+                      : "w-full select-none py-1 text-center text-[10px] font-semibold text-zinc-600 underline-offset-2 hover:text-zinc-900 hover:underline md:flex md:min-h-11 md:items-center md:justify-center"
                   }
                 >
                   {outrasExpandidas

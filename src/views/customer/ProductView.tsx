@@ -72,6 +72,7 @@ import {
 import { AnimatePresence, motion } from "framer-motion";
 import {
   Check,
+  ChevronDown,
   ChevronRight,
   Flame,
   Share2,
@@ -113,6 +114,26 @@ function painelDaAba(tabId: "description" | "reviews" | "questions"): string {
   }
 }
 
+function fotoDaCorNoModelo(
+  modelo: ReturnType<typeof criarEixosDaVariacao>,
+  escolha: Record<string, string>,
+): string | undefined {
+  const escolhido = new Map(Object.entries(escolha));
+  return modelo.grupos.flatMap((g) =>
+    g.linhas.filter(
+      (l) =>
+        l.variante.imageUrl &&
+        g.eixos
+          .filter(eixoEhCor)
+          .some(
+            (e) =>
+              escolhido.has(e.nome) &&
+              l.valores.at(e.indice) === escolhido.get(e.nome),
+          ),
+    ),
+  )[0]?.variante.imageUrl;
+}
+
 interface ProductViewProps {
   product: Product;
   isFavorite: boolean;
@@ -152,18 +173,35 @@ export const ProductView = React.memo(function ProductView({
   const [cartStatus, setCartStatus] = useState<"idle" | "loading" | "success">(
     "idle",
   );
+  const cartStatusRef = useRef<"idle" | "loading" | "success">("idle");
   // Relógios do botão Adicionar (750 ms "Adicionando" -> "Adicionado", 1500 ms
-  // -> "Adicionar"). Ficam guardados para serem cancelados ao desmontar: sem
-  // isso, o relógio dispara com a tela já fechada (nos testes, depois do
-  // ambiente desmontado, e derrubava a rodada com "window is not defined").
+  // -> "Adicionar"). Ficam guardados para serem cancelados ao desmontar ou ao
+  // trocar o produto: sem isso, o relógio dispara com a tela já fechada ou
+  // em cima do novo produto.
   const cartStatusTimersRef = useRef(new Set<ReturnType<typeof setTimeout>>());
   useEffect(() => {
     const timers = cartStatusTimersRef.current;
+    cartStatusRef.current = "idle";
+    setCartStatus("idle");
     return () => {
       for (const id of timers) clearTimeout(id);
       timers.clear();
+      cartStatusRef.current = "idle";
     };
-  }, []);
+  }, [product.id]);
+  // Plano B do "Compartilhar": se o menu do aparelho falha E a cópia também, o
+  // link vai para um campo selecionável da própria página (como o código Pix).
+  // No celular o Sonner some e a cápsula do topo só mostra descrição em texto,
+  // e é um botão (texto de botão não se seleciona); o link num elemento do
+  // aviso nunca chegava à cliente. Objeto novo a cada falha: a segunda falha
+  // seguida também leva o foco ao campo.
+  const [linkParaCopiar, setLinkParaCopiar] = useState<{ url: string } | null>(
+    null,
+  );
+  const campoDoLinkRef = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (linkParaCopiar) campoDoLinkRef.current?.focus();
+  }, [linkParaCopiar]);
 
   const [activeTab, setActiveTab] = useState<
     "description" | "reviews" | "questions"
@@ -600,9 +638,13 @@ export const ProductView = React.memo(function ProductView({
   const soEmAnalise = !temPublicadas && reviews.length > 0;
   const notaComVirgula = averageRating.toFixed(1).replace(".", ",");
 
-  const { fileiras, variante } = fileirasDeVariacao(
-    product.variants,
-    selectedVariants,
+  const modeloDeEixos = useMemo(
+    () => criarEixosDaVariacao(product.variants ?? []),
+    [product.variants],
+  );
+  const { fileiras, variante } = useMemo(
+    () => fileirasDeVariacao(product.variants, selectedVariants),
+    [product.variants, selectedVariants],
   );
   const variantGroups = Object.fromEntries(
     fileiras.map((f) => [f.nome, f.valores]),
@@ -617,22 +659,32 @@ export const ProductView = React.memo(function ProductView({
   useEffect(() => {
     if (!faltaAlgo) setTentouSemEscolher(false);
   }, [faltaAlgo]);
-  const legadoIndependente =
-    new Set(product.variants?.filter((v) => v.active).map((v) => v.name)).size >
-    1;
-  const variantesDoLegado = (escolha: Record<string, string>) =>
-    Object.entries(escolha)
-      .map(([name, value]) =>
-        product.variants?.find(
-          (v) => v.active && v.name === name && v.value === value,
-        ),
-      )
-      .filter((v): v is ProductVariant => !!v);
-  const selectedVariantObjects = legadoIndependente
-    ? variantesDoLegado(selectedVariants)
-    : variante
-      ? [variante]
-      : [];
+  const legadoIndependente = useMemo(
+    () =>
+      new Set(product.variants?.filter((v) => v.active).map((v) => v.name))
+        .size > 1,
+    [product.variants],
+  );
+  const variantesDoLegado = useCallback(
+    (escolha: Record<string, string>) =>
+      Object.entries(escolha)
+        .map(([name, value]) =>
+          product.variants?.find(
+            (v) => v.active && v.name === name && v.value === value,
+          ),
+        )
+        .filter((v): v is ProductVariant => !!v),
+    [product.variants],
+  );
+  const selectedVariantObjects = useMemo(
+    () =>
+      legadoIndependente
+        ? variantesDoLegado(selectedVariants)
+        : variante
+          ? [variante]
+          : [],
+    [legadoIndependente, selectedVariants, variante, variantesDoLegado],
+  );
 
   // Laudo 31/08 (menor E): `||` tratava o override ZERO como ausência — o
   // preço exibido de uma variação-brinde era o do produto. `??` só cai no
@@ -685,25 +737,40 @@ export const ProductView = React.memo(function ProductView({
   const variantesDaEscolha = (
     escolha: Record<string, string>,
   ): ProductVariant[] => {
+    if (escolha === selectedVariants) return selectedVariantObjects;
     if (legadoIndependente) return variantesDoLegado(escolha);
     const escolhida = fileirasDeVariacao(product.variants, escolha).variante;
     return escolhida ? [escolhida] : [];
   };
   const estoqueDaEscolha = (escolha: Record<string, string>): number => {
     if (Object.keys(variantGroups).length === 0) return product.stock;
-    const escolhidas = variantesDaEscolha(escolha);
-    if (escolhidas.length > 0) {
-      return Math.min(...escolhidas.map((v) => v.stockIncrement || 0));
+    let fileirasDaEscolha: typeof fileiras;
+    if (legadoIndependente) {
+      const escolhidas = variantesDaEscolha(escolha);
+      if (escolhidas.length > 0) {
+        return Math.min(...escolhidas.map((v) => v.stockIncrement || 0));
+      }
+      fileirasDaEscolha =
+        escolha === selectedVariants
+          ? fileiras
+          : fileirasDeVariacao(product.variants, escolha).fileiras;
+    } else {
+      const resolvido =
+        escolha === selectedVariants
+          ? { fileiras, variante }
+          : fileirasDeVariacao(product.variants, escolha);
+      if (resolvido.variante) {
+        return resolvido.variante.stockIncrement || 0;
+      }
+      fileirasDaEscolha = resolvido.fileiras;
     }
     // Escolha PARCIAL (só o tamanho, sem a cor): cada valor marcado já traz o
     // estoque das combinações que ainda cabem; vale o menor deles. Só sem
     // nenhuma marcação vale o total do produto.
-    const marcados = fileirasDeVariacao(
-      product.variants,
-      escolha,
-    ).fileiras.flatMap((f) =>
+    const escolhidos = new Map(Object.entries(escolha));
+    const marcados = fileirasDaEscolha.flatMap((f) =>
       f.valores
-        .filter((v) => v.valor === escolha[f.nome])
+        .filter((v) => v.valor === escolhidos.get(f.nome))
         .map((v) => v.estoque),
     );
     return marcados.length > 0 ? Math.min(...marcados) : product.stock;
@@ -714,26 +781,21 @@ export const ProductView = React.memo(function ProductView({
   // a primeira linha ativa com foto cujo valor no eixo de cor bate com a
   // escolha. A foto da cor costuma estar numa linha só da grade. Mesma regra
   // do card da vitrine (`fotoDaCor` do ProductCard).
-  const fotoDaCorEscolhida = (escolha: Record<string, string>) => {
-    const escolhido = new Map(Object.entries(escolha));
-    return criarEixosDaVariacao(product.variants ?? []).grupos.flatMap((g) =>
-      g.linhas.filter(
-        (l) =>
-          l.variante.imageUrl &&
-          g.eixos
-            .filter(eixoEhCor)
-            .some(
-              (e) =>
-                escolhido.has(e.nome) &&
-                l.valores[e.indice] === escolhido.get(e.nome),
-            ),
-      ),
-    )[0]?.variante.imageUrl;
-  };
+  const fotoDaCorEscolhida = (escolha: Record<string, string>) =>
+    fotoDaCorNoModelo(modeloDeEixos, escolha);
+  const fotosApontadasPelaSelecao = useMemo(() => {
+    const dasLinhas = selectedVariantObjects
+      .map((v) => v.imageUrl)
+      .filter((url): url is string => !!url);
+    if (dasLinhas.length > 0) return dasLinhas;
+    const daCor = fotoDaCorNoModelo(modeloDeEixos, selectedVariants);
+    return daCor ? [daCor] : [];
+  }, [modeloDeEixos, selectedVariantObjects, selectedVariants]);
   // A foto que a escolha aponta: a da variação escolhida e, sem ela, a da cor.
   const fotosQueAEscolhaAponta = (
     escolha: Record<string, string>,
   ): string[] => {
+    if (escolha === selectedVariants) return fotosApontadasPelaSelecao;
     const dasLinhas = variantesDaEscolha(escolha)
       .map((v) => v.imageUrl)
       .filter((url): url is string => !!url);
@@ -742,21 +804,34 @@ export const ProductView = React.memo(function ProductView({
     return daCor ? [daCor] : [];
   };
 
+  const fotosReais = useMemo(
+    () => soFotosReais(product.images),
+    [product.images],
+  );
   // As fotos da galeria: as do produto e, se uma variação escolhida aponta
   // uma foto que o produto não tem mais, essa foto no fim. A variação com
   // foto NÃO esconde as outras -- só leva a galeria até a dela.
-  const fotosDaEscolha = (escolha: Record<string, string>): string[] => {
-    const doProduto = soFotosReais(product.images);
-    const extras = fotosQueAEscolhaAponta(escolha).filter(
-      (url) => !doProduto.includes(url),
+  const fotosDaGaleria = useMemo(() => {
+    const extras = fotosApontadasPelaSelecao.filter(
+      (url) => !fotosReais.includes(url),
     );
-    return [...doProduto, ...new Set(extras)];
+    return [...fotosReais, ...new Set(extras)];
+  }, [fotosApontadasPelaSelecao, fotosReais]);
+  const fotosDaEscolha = (escolha: Record<string, string>): string[] => {
+    if (escolha === selectedVariants) return fotosDaGaleria;
+    const extras = fotosQueAEscolhaAponta(escolha).filter(
+      (url) => !fotosReais.includes(url),
+    );
+    return [...fotosReais, ...new Set(extras)];
   };
-  const fotosDaGaleria = fotosDaEscolha(selectedVariants);
   // Onde a galeria para para uma escolha (-1: a escolha não aponta foto).
   const posicaoDaFotoDaEscolha = (escolha: Record<string, string>) => {
-    const foto = fotosQueAEscolhaAponta(escolha)[0];
-    return foto ? fotosDaEscolha(escolha).indexOf(foto) : -1;
+    const apontadas = fotosQueAEscolhaAponta(escolha);
+    const foto = apontadas[0];
+    if (!foto) return -1;
+    if (escolha === selectedVariants) return fotosDaGaleria.indexOf(foto);
+    const extras = apontadas.filter((url) => !fotosReais.includes(url));
+    return [...fotosReais, ...new Set(extras)].indexOf(foto);
   };
   // Opção única já marcada ao abrir: a galeria nasce na foto dela.
   const [currentImageIndex, setCurrentImageIndex] = useState(() =>
@@ -843,7 +918,7 @@ export const ProductView = React.memo(function ProductView({
     const posicao = fotosDaEscolha(proxima).indexOf(fotoAtual);
     if (posicao >= 0) setCurrentImageIndex(posicao);
   };
-  const variantImage = fotosQueAEscolhaAponta(selectedVariants)[0];
+  const variantImage = fotosApontadasPelaSelecao[0];
   const fotoDaMiniatura = soFotosReais([
     variantImage,
     ...(product.images ?? []),
@@ -881,8 +956,12 @@ export const ProductView = React.memo(function ProductView({
   // Cadastro antigo com grupos separados (Cor e Tamanho): se UM grupo não tem
   // nenhuma opção com estoque, nenhuma combinação se compra, mesmo que o
   // outro grupo tenha unidades. Mesma conta de `disponivel` das fileiras.
-  const grupoSemEstoque = fileirasDeVariacao(product.variants).fileiras.some(
-    (f) => f.valores.every((v) => !v.disponivel),
+  const grupoSemEstoque = useMemo(
+    () =>
+      fileirasDeVariacao(product.variants).fileiras.some((f) =>
+        f.valores.every((v) => !v.disponivel),
+      ),
+    [product.variants],
   );
   // Pausado pela lojista com a ficha aberta: nada de compra.
   const produtoPausado = product.isActive === false;
@@ -909,11 +988,14 @@ export const ProductView = React.memo(function ProductView({
     product.freeShipping,
   );
 
-  const handleAddToCart = (e?: React.MouseEvent<HTMLButtonElement>) => {
-    if (isOutOfStock) return;
-    if (cartStatus !== "idle") {
+  const handleAddToCart = (
+    e?: React.MouseEvent<HTMLButtonElement>,
+  ): boolean => {
+    if (isOutOfStock) return false;
+    const statusAtual = cartStatusRef.current;
+    if (statusAtual !== "idle") {
       toast.info(
-        cartStatus === "success"
+        statusAtual === "success"
           ? "Adicionado ao carrinho"
           : "Adicionando ao carrinho",
         {
@@ -921,7 +1003,7 @@ export const ProductView = React.memo(function ProductView({
             "Aguarde o botão voltar a Adicionar para incluir outra opção.",
         },
       );
-      return;
+      return false;
     }
 
     const missingVariations = Object.keys(variantGroups).filter(
@@ -954,7 +1036,7 @@ export const ProductView = React.memo(function ProductView({
           ?.querySelector<HTMLButtonElement>("button:not(:disabled)")
           ?.focus();
       }
-      return;
+      return false;
     }
 
     // Produto de cadastro antigo com cor e tamanho separados: as DUAS
@@ -979,96 +1061,102 @@ export const ProductView = React.memo(function ProductView({
       ) || undefined,
       variantNames,
     );
-    if (entrou === 0) return;
+    if (entrou === 0) return false;
 
+    cartStatusRef.current = "loading";
     setCartStatus("loading");
-
-    if (e?.currentTarget) {
-      triggerFlyingCartAnimation(e.currentTarget, imgSrc);
-    }
 
     const adicionadoTimerId = setTimeout(() => {
       cartStatusTimersRef.current.delete(adicionadoTimerId);
+      cartStatusRef.current = "success";
       setCartStatus("success");
       const idleTimerId = setTimeout(() => {
         cartStatusTimersRef.current.delete(idleTimerId);
+        cartStatusRef.current = "idle";
         setCartStatus("idle");
       }, 1500);
       cartStatusTimersRef.current.add(idleTimerId);
     }, 750);
     cartStatusTimersRef.current.add(adicionadoTimerId);
+
+    if (e?.currentTarget) {
+      triggerFlyingCartAnimation(e.currentTarget, imgSrc);
+    }
+    return true;
   };
 
   const urlDoProduto = `${globalThis.location?.origin || "https://ickous-marketplace.vercel.app"}/product-detail?id=${encodeURIComponent(product.id)}`;
+  const compartilhandoRef = useRef(false);
 
   const handleShare = async (e?: React.MouseEvent) => {
     e?.stopPropagation();
     e?.preventDefault();
-    // O texto de compartilhar vem dos presets de Minha loja (mensagem pronta
-    // com [nome], [preco] e [link]); a regra de montagem é a MESMA da prévia
-    // que a lojista aprova (`montarMensagemDeCompartilhar`).
-    const {
-      texto: textoDoShare,
-      temLink: temMarcadorDeLink,
-      completa: textoParaCopiar,
-    } = montarMensagemDeCompartilhar(config.shareText, {
-      nome: product.name,
-      preco: reais(precoExibido),
-      link: urlDoProduto,
-    });
-    const shareData = {
-      title: product.name,
-      text: textoDoShare,
-      url: urlDoProduto,
-    };
+    if (compartilhandoRef.current) return;
+    compartilhandoRef.current = true;
+    try {
+      // Tentativa nova = campo do plano B de uma falha anterior sai da página.
+      setLinkParaCopiar(null);
+      // O texto de compartilhar vem dos presets de Minha loja (mensagem pronta
+      // com [nome], [preco] e [link]); a regra de montagem é a MESMA da prévia
+      // que a lojista aprova (`montarMensagemDeCompartilhar`).
+      const {
+        texto: textoDoShare,
+        temLink: temMarcadorDeLink,
+        completa: textoParaCopiar,
+      } = montarMensagemDeCompartilhar(config.shareText, {
+        nome: product.name,
+        preco: reais(precoExibido),
+        link: urlDoProduto,
+      });
+      const shareData = {
+        title: product.name,
+        text: textoDoShare,
+        url: urlDoProduto,
+      };
 
-    const copiarOLink = async () => {
-      try {
-        await navigator.clipboard.writeText(textoParaCopiar);
-        toast.success("Link copiado!", {
-          description:
-            "O link do produto foi copiado para a área de transferência.",
-        });
-      } catch {
-        toast.error("Não consegui copiar", {
-          description: (
-            <>
-              Seu navegador bloqueou a cópia. Segure o link abaixo para copiar:
-              <span className="block select-all break-all">
-                {shareData.url}
-              </span>
-            </>
-          ),
-          duration: 15_000,
-          dismissible: false,
-        });
-      }
-    };
-
-    if (navigator.share) {
-      try {
-        // O menu de compartilhar do celular (WhatsApp no Android, por
-        // exemplo) costuma juntar `text` e `url` numa mensagem só. Quando o
-        // modelo da lojista já trouxe [link], a URL está dentro do texto —
-        // mandá-la também no campo `url` a repetiria. Sem [link], o texto
-        // não tem URL e ela segue no campo `url`, uma vez só.
-        await navigator.share(
-          temMarcadorDeLink
-            ? { title: shareData.title, text: shareData.text }
-            : shareData,
-        );
-      } catch (err) {
-        // Cancelar a folha do aparelho (AbortError) é escolha da cliente:
-        // silêncio. Qualquer outra falha da folha cai na cópia do link, o
-        // mesmo caminho de quem não tem menu de compartilhar.
-        if ((err as { name?: string } | null)?.name === "AbortError") {
-          console.log("Share cancelled");
-          return;
+      const copiarOLink = async () => {
+        try {
+          await navigator.clipboard.writeText(textoParaCopiar);
+          toast.success("Link copiado!", {
+            description:
+              "O link do produto foi copiado para a área de transferência.",
+          });
+        } catch {
+          setLinkParaCopiar({ url: shareData.url });
+          toast.error("Não consegui copiar", {
+            description:
+              "Seu navegador bloqueou a cópia. O link está no campo logo abaixo do nome do produto: toque nele e copie.",
+          });
         }
+      };
+
+      if (navigator.share) {
+        try {
+          // O menu de compartilhar do celular (WhatsApp no Android, por
+          // exemplo) costuma juntar `text` e `url` numa mensagem só. Quando o
+          // modelo da lojista já trouxe [link], a URL está dentro do texto —
+          // mandá-la também no campo `url` a repetiria. Sem [link], o texto
+          // não tem URL e ela segue no campo `url`, uma vez só.
+          await navigator.share(
+            temMarcadorDeLink
+              ? { title: shareData.title, text: shareData.text }
+              : shareData,
+          );
+        } catch (err) {
+          // Cancelar a folha do aparelho (AbortError) é escolha da cliente:
+          // silêncio. Qualquer outra falha da folha cai na cópia do link, o
+          // mesmo caminho de quem não tem menu de compartilhar.
+          if ((err as { name?: string } | null)?.name === "AbortError") {
+            console.log("Share cancelled");
+            return;
+          }
+          await copiarOLink();
+        }
+      } else {
         await copiarOLink();
       }
-    } else {
-      await copiarOLink();
+    } finally {
+      compartilhandoRef.current = false;
     }
   };
 
@@ -1096,8 +1184,6 @@ export const ProductView = React.memo(function ProductView({
     const url = `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
     abrirWhatsapp(url);
   };
-
-  const fotosReais = soFotosReais(product.images);
 
   // Schema.org JSON-LD
   const structuredData = {
@@ -1156,8 +1242,15 @@ export const ProductView = React.memo(function ProductView({
     jsonLdId: "product-structured-data",
   });
 
+  const temWhatsapp = lojaTemWhatsapp(config.whatsappNumber);
+  const opcoesEscolhidasNaBarra =
+    scrolled && variante
+      ? fileiras.map((f) => selectedVariants[f.nome]).join(" · ")
+      : null;
+
   return (
     <div
+      data-produto-desktop="tela"
       className={cn(
         "pb-customer relative min-h-full bg-background text-foreground",
         // lg:pb-0 (revisão F3, 28/09): no desktop o rodapé da loja fecha a
@@ -1174,20 +1267,27 @@ export const ProductView = React.memo(function ProductView({
       )}
     >
       <div
+        data-produto-peca="grade"
         className={cn(
           CONTAINER_DO_COMPUTADOR,
           "lg:grid lg:grid-cols-[minmax(0,1fr)_420px] lg:gap-x-12 lg:gap-y-8 lg:pt-8 xl:grid-cols-[minmax(0,1fr)_440px]",
         )}
       >
         {/* Image Gallery */}
-        <div className="mx-4 mt-4 overflow-hidden rounded-[28px] lg:col-start-1 lg:row-start-1 lg:mx-0 lg:mt-0 lg:min-w-0">
+        <div
+          data-produto-peca="galeria"
+          className="mx-4 mt-4 overflow-hidden rounded-[28px] lg:col-start-1 lg:row-start-1 lg:mx-0 lg:mt-0 lg:min-w-0"
+        >
           <GaleriaDoProduto
             fotos={fotosDaGaleria}
             nome={product.name}
             indice={indiceDaFoto}
             onMudarIndice={setCurrentImageIndex}
             acoes={
-              <div className="absolute right-4 top-4 z-10 flex gap-2">
+              <div
+                data-produto-peca="acoes-foto"
+                className="absolute right-4 top-4 z-10 flex gap-2"
+              >
                 {/* Laudo de acessibilidade 03/09, achado 2: o botão tem nome
                     (o mesmo padrão do "Compartilhar" ao lado). */}
                 <BotaoDeFavorito
@@ -1214,9 +1314,10 @@ export const ProductView = React.memo(function ProductView({
         {/* Product Info */}
         <div className={cn("px-5 py-4", "lg:contents")}>
           <div
+            data-produto-peca="compra"
             className={cn(
               COLUNA_FIXA_NO_COMPUTADOR,
-              "lg:col-start-2 lg:row-start-1 lg:row-span-2 lg:min-w-0 lg:rounded-3xl lg:border lg:border-zinc-200 lg:bg-white lg:p-8",
+              "lg:col-start-2 lg:row-start-1 lg:row-span-2 lg:min-w-0 lg:rounded-3xl lg:border lg:border-border lg:bg-background lg:p-8",
               // Elevação discreta no desktop: o cartão de compra é o ponto
               // de ação da página -- a sombra o destaca do fundo sem peso
               // (spec §3.1: cartões arredondados, sem blocos pesados).
@@ -1225,16 +1326,17 @@ export const ProductView = React.memo(function ProductView({
           >
             {/* Breadcrumbs */}
             <nav
+              data-produto-peca="caminho"
               aria-label="Caminho"
               className={cn(
-                "scrollbar-hide mb-3 flex items-center gap-1.5 overflow-x-auto whitespace-nowrap text-[11px] font-bold uppercase tracking-widest text-zinc-600",
-                "lg:mb-4 lg:gap-2 lg:text-[11px] lg:text-zinc-500",
+                "scrollbar-hide mb-1 flex items-center gap-1.5 overflow-x-auto whitespace-nowrap text-[11px] font-bold uppercase tracking-widest text-muted-foreground",
+                "lg:mb-2 lg:gap-2",
               )}
             >
               <button
                 type="button"
                 onClick={() => onNavigate?.("home")}
-                className="min-h-11 rounded-sm py-2 transition-colors hover:text-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="min-h-11 rounded-sm py-2 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 Início
               </button>
@@ -1252,7 +1354,7 @@ export const ProductView = React.memo(function ProductView({
               <ChevronRight className="size-2.5" />
               <span
                 className={cn(
-                  "max-w-[150px] truncate text-zinc-900",
+                  "max-w-[150px] truncate text-foreground",
                   "lg:max-w-[260px]",
                 )}
               >
@@ -1260,121 +1362,102 @@ export const ProductView = React.memo(function ProductView({
               </span>
             </nav>
 
-            {/* Name, Rating & Stock Row */}
-            <div className="mb-3 flex flex-col gap-1">
-              <h1
-                className={cn(
-                  "break-words text-xl font-black leading-tight tracking-tight text-foreground",
-                  // No computador o nome mora no cartão `lg:bg-white` (fixo, não muda
-                  // com o tema): ali o escuro fixo é o certo.
-                  "lg:text-3xl lg:tracking-tighter lg:text-zinc-900",
-                )}
-              >
+            <div className="mb-3 space-y-1.5">
+              <h1 className="break-words text-2xl font-black leading-tight tracking-tight text-foreground lg:text-3xl">
                 {product.name}
               </h1>
-              <div className="flex flex-wrap items-center gap-3">
-                {config.enableReviews && reviewCount > 0 && (
-                  <div className="flex items-center gap-1">
-                    <StarRating rating={averageRating} size={12} />
-                    <span className="text-[11px] font-medium text-zinc-500">
-                      {notaComVirgula} ({reviewCount})
-                    </span>
-                  </div>
-                )}
-              </div>
+              {config.enableReviews && reviewCount > 0 && (
+                <div className="flex flex-wrap items-center gap-1">
+                  <StarRating rating={averageRating} size={12} />
+                  <span className="text-xs font-medium text-muted-foreground">
+                    {notaComVirgula} ({reviewCount})
+                  </span>
+                </div>
+              )}
             </div>
 
-            {/* Price & Promo Badges Row */}
+            {linkParaCopiar && (
+              <div className="mb-3 space-y-1.5 rounded-xl border border-zinc-200 bg-zinc-50 p-3">
+                <p
+                  role="status"
+                  aria-live="polite"
+                  className="text-sm text-zinc-700"
+                >
+                  Não consegui copiar sozinho. Segure no link abaixo, selecione
+                  e copie.
+                </p>
+                <textarea
+                  ref={campoDoLinkRef}
+                  readOnly
+                  aria-label="Link do produto para copiar manualmente"
+                  value={linkParaCopiar.url}
+                  onFocus={(e) => e.currentTarget.select()}
+                  rows={3}
+                  className="w-full resize-none break-all rounded-lg border border-zinc-200 bg-white p-2 font-mono text-sm text-zinc-900"
+                />
+              </div>
+            )}
+
+            {/* A divisória separa o preço dos controles, mesmo sem variações. */}
             <div
-              className={cn(
-                "mb-4 flex flex-wrap items-center justify-between gap-4",
-                // Desktop (prévia 29/09): preço e selos dividiam a MESMA
-                // linha com justify-between -- em promoção o riscado encavalava
-                // na baseline do preço grande e os selos apertavam à direita.
-                // No desktop o bloco empilha: preço (com riscado na mesma
-                // baseline) e, abaixo, a fileira de selos.
-                "lg:mb-6 lg:gap-3",
-              )}
+              data-produto-peca="valor"
+              className="mb-4 space-y-2 border-b border-border pb-4 lg:mb-5"
             >
-              {originalExibido && originalExibido > precoExibido ? (
-                <div
+              {vitrine?.aPartirDe && (
+                <p className="text-xs font-semibold text-muted-foreground">
+                  A partir de
+                </p>
+              )}
+              <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-1">
+                <span
                   className={cn(
-                    // `flex-wrap` também no celular (27/11/2026): em 320-360 px
-                    // com fonte em 130%, "A partir de" + preço + "De:" passavam
-                    // da tela.
-                    "flex flex-wrap items-baseline gap-2",
-                    "lg:gap-3",
+                    "min-w-0 break-words text-[30px] font-bold leading-tight tracking-tight tabular-nums lg:text-4xl",
+                    originalExibido && originalExibido > precoExibido
+                      ? cn(
+                          CLASSE_PRECO_PROMOCIONAL_TEXTO_GRANDE,
+                          "dark:text-emerald-400",
+                        )
+                      : "text-foreground",
                   )}
                 >
-                  {vitrine?.aPartirDe && (
-                    <span className="text-xs font-bold uppercase text-zinc-500">
-                      A partir de
-                    </span>
-                  )}
-                  <span
-                    className={cn(
-                      "text-[30px] font-bold tracking-tight",
-                      CLASSE_PRECO_PROMOCIONAL_TEXTO_GRANDE,
-                      "lg:text-4xl",
-                    )}
-                  >
-                    {reais(precoExibido)}
-                  </span>
-                  <span
-                    className={cn(
-                      "text-xs font-bold text-zinc-500 line-through",
-                      "lg:text-sm",
-                    )}
-                  >
+                  {reais(precoExibido)}
+                </span>
+                {originalExibido && originalExibido > precoExibido && (
+                  <span className="min-w-0 break-words text-sm font-medium text-muted-foreground line-through">
                     De: {reais(originalExibido)}
                   </span>
-                </div>
-              ) : (
-                <div className="flex items-baseline gap-2">
-                  {vitrine?.aPartirDe && (
-                    <span className="text-xs font-bold uppercase text-zinc-500">
-                      A partir de
-                    </span>
-                  )}
+                )}
+                {discount > 0 && (
                   <span
                     className={cn(
-                      "text-[30px] font-bold tracking-tight text-foreground lg:text-zinc-950",
-                      "lg:text-4xl",
+                      "rounded-md border px-2 py-0.5 text-[11px] font-bold uppercase",
+                      CLASSE_SELO_DESCONTO,
                     )}
                   >
-                    {reais(precoExibido)}
+                    {discount}% OFF
                   </span>
-                </div>
-              )}
-
-              <div
-                className={cn(
-                  "flex shrink-0 items-center gap-1.5 rounded-full px-3 py-2 text-[11px] font-semibold",
-                  isOutOfStock
-                    ? "bg-zinc-100"
-                    : isLowStock
-                      ? "bg-amber-50"
-                      : "bg-emerald-50",
                 )}
-              >
+              </div>
+
+              <div className="flex min-w-0 items-center gap-2 text-sm font-medium">
                 <span
                   aria-hidden="true"
                   className={cn(
-                    "size-1.5 rounded-full",
+                    "size-1.5 shrink-0 rounded-full",
                     isOutOfStock
-                      ? "bg-zinc-500"
+                      ? "bg-muted-foreground"
                       : isLowStock
-                        ? "bg-amber-500"
-                        : "bg-emerald-500",
+                        ? "bg-amber-600 dark:bg-amber-400"
+                        : "bg-emerald-600 dark:bg-emerald-400",
                   )}
                 />
                 <span
                   className={
                     isOutOfStock
-                      ? "text-zinc-600"
+                      ? "text-muted-foreground"
                       : isLowStock
-                        ? "text-amber-800"
-                        : "text-emerald-700"
+                        ? "text-amber-800 dark:text-amber-300"
+                        : "text-emerald-700 dark:text-emerald-400"
                   }
                 >
                   {isOutOfStock
@@ -1386,30 +1469,23 @@ export const ProductView = React.memo(function ProductView({
                       : `Em estoque: ${currentStock}`}
                 </span>
               </div>
-              <div className="flex basis-full flex-wrap items-center gap-1.5">
-                {discount > 0 && (
-                  <span
-                    className={cn(
-                      "rounded-md border px-2 py-0.5 text-[9px] font-extrabold uppercase tracking-wider",
-                      CLASSE_SELO_DESCONTO,
-                    )}
-                  >
-                    {discount}% OFF
-                  </span>
-                )}
-                {product.isBestseller && (
-                  <span className="flex items-center gap-1 rounded-md border border-amber-100 bg-amber-50 px-2 py-0.5 text-[9px] font-extrabold uppercase tracking-wider text-amber-700">
-                    <Flame className="size-3 fill-orange-500/20 text-orange-500" />
-                    EM ALTA
-                  </span>
-                )}
-                {fraseDoSelo && (
-                  <span className="flex items-center gap-1 rounded-md border border-emerald-100 bg-emerald-50 px-2 py-0.5 text-[9px] font-extrabold uppercase tracking-wider text-emerald-700">
-                    <Truck className="animate-bounce-subtle size-3 text-emerald-600" />
-                    {fraseDoSelo}
-                  </span>
-                )}
-              </div>
+
+              {(product.isBestseller || fraseDoSelo) && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {product.isBestseller && (
+                    <span className="flex items-center gap-1 rounded-md border border-amber-100 bg-amber-50 px-2 py-0.5 text-[11px] font-bold uppercase text-amber-700">
+                      <Flame className="size-3 fill-orange-500/20 text-orange-500" />
+                      EM ALTA
+                    </span>
+                  )}
+                  {fraseDoSelo && (
+                    <span className="flex items-center gap-1 rounded-md border border-emerald-100 bg-emerald-50 px-2 py-0.5 text-[11px] font-bold uppercase text-emerald-700">
+                      <Truck className="animate-bounce-subtle size-3 text-emerald-600" />
+                      {fraseDoSelo}
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
 
             {fileiras.length > 0 && (
@@ -1420,11 +1496,12 @@ export const ProductView = React.memo(function ProductView({
                 onEscolher={alternarVariante}
                 pendentes={pendentes}
                 aviso={avisoDaEscolha}
+                naFicha
               />
             )}
 
             {indisponivel && (
-              <p role="status" className="mb-3 text-sm text-zinc-600">
+              <p role="status" className="mb-3 text-sm text-muted-foreground">
                 {produtoPausado ? (
                   "Produto indisponível no momento"
                 ) : (
@@ -1436,49 +1513,40 @@ export const ProductView = React.memo(function ProductView({
               </p>
             )}
 
-            {/* Purchase Console (All in a single row) */}
+            {/* O carrinho não divide a linha com os controles de apoio. */}
             <div
-              className={cn(
-                "mb-5 flex items-center gap-2",
-                // Desktop (prévia 29/09): quantidade + WhatsApp + CTA numa
-                // ÚNICA linha de 356px úteis fazia o rótulo "ADICIONAR AO
-                // CARRINHO" (whitespace-nowrap) transbordar e ser CORTADO
-                // pela borda do cartão. No desktop a linha quebra: quantidade
-                // e WhatsApp ficam juntos; o CTA ocupa a linha inteira abaixo.
-                "lg:mb-6 lg:flex-wrap lg:gap-3",
-              )}
+              data-produto-peca="fitas-compra"
+              className="mb-5 flex flex-col gap-3 lg:mb-6"
             >
-              {!isOutOfStock && (
-                <div className="flex-shrink-0">
-                  <QuantitySelector
-                    quantity={quantity}
-                    maxQuantity={currentStock}
-                    onChange={setQuantity}
-                    size="pill"
-                  />
+              {(!isOutOfStock || temWhatsapp) && (
+                <div className="flex flex-wrap items-end justify-between gap-2">
+                  {!isOutOfStock && (
+                    <div className="space-y-1.5">
+                      <p className="text-sm font-semibold">Quantidade</p>
+                      <QuantitySelector
+                        quantity={quantity}
+                        maxQuantity={currentStock}
+                        onChange={setQuantity}
+                        size="pill"
+                      />
+                    </div>
+                  )}
+
+                  {temWhatsapp && (
+                    <BotaoWhatsapp
+                      onClick={handleWhatsApp}
+                      title="Dúvidas no WhatsApp"
+                      aria-label="Dúvidas no WhatsApp"
+                      className="ms-auto size-auto min-h-[52px] gap-1.5 rounded-xl px-3 py-2 text-sm shadow-none [&>svg]:size-4"
+                    >
+                      WhatsApp
+                    </BotaoWhatsapp>
+                  )}
                 </div>
               )}
 
-              {/* O botão de WhatsApp só existe com número configurado pela loja —
-              sem cadastro ele SOME, nunca aponta para número inventado
-              (laudo caça-bugs 30/08 + decisão do Gabriel no mesmo dia). */}
-              {lojaTemWhatsapp(config.whatsappNumber) && (
-                <BotaoWhatsapp
-                  somenteIcone
-                  redondo
-                  onClick={handleWhatsApp}
-                  title="Dúvidas no WhatsApp"
-                  aria-label="Dúvidas no WhatsApp"
-                  className={cn(
-                    "order-3 size-[52px]",
-                    // Altura do CTA no desktop: os dois botões da linha de
-                    // cima ficam alinhados (48px) em vez de 44 vs 48.
-                    "lg:size-12 lg:order-none",
-                  )}
-                />
-              )}
-
               <button
+                data-produto-peca="adicionar"
                 onClick={handleAddToCart}
                 aria-label={
                   !isOutOfStock && cartStatus === "idle"
@@ -1495,18 +1563,16 @@ export const ProductView = React.memo(function ProductView({
                   !isOutOfStock && cartStatus !== "idle" ? true : undefined
                 }
                 className={cn(
-                  "flex min-h-[52px] min-w-0 flex-1 items-center justify-center gap-2 rounded-full px-3 py-2 text-center text-sm font-bold leading-tight text-primary-foreground transition-colors",
-                  // lg:basis-full: no desktop o CTA não divide a linha com
-                  // nada -- largura inteira do cartão, rótulo nunca cortado
-                  // (a jornada C12 a 1280 exige "Adicionar ao Carrinho" visível).
-                  "lg:h-12 lg:basis-full lg:text-xs lg:tracking-wider",
+                  "flex min-h-[52px] w-full items-center justify-center gap-2 rounded-xl px-3 py-2.5 text-center text-sm font-bold leading-tight text-primary-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
                   cartStatus === "idle"
                     ? "bg-primary enabled:hover:shadow-md active:scale-[0.98]"
                     : "bg-primary/80",
                   // "Adicionado" pinta de verde (não é a cor da loja): o texto
-                  // sobre o verde é branco, não o da cor da loja.
+                  // sobre o verde é branco, não o da cor da loja. 700 e não
+                  // 600: com a frase à vista, o branco sobre 600 dá 3,77:1
+                  // (AA pede 4,5:1 para texto pequeno); sobre 700 dá 5,48:1.
                   cartStatus === "success" &&
-                    "bg-emerald-600 text-white shadow-emerald-200",
+                    "bg-emerald-700 text-white shadow-emerald-200",
                   isOutOfStock &&
                     "bg-zinc-100 text-zinc-600 cursor-not-allowed hover:bg-zinc-100 shadow-none active:scale-100",
                 )}
@@ -1531,15 +1597,12 @@ export const ProductView = React.memo(function ProductView({
                       aria-hidden="true"
                       className="size-4 flex-shrink-0 duration-300 animate-in zoom-in"
                     />
-                    <span className="sr-only">Adicionado</span>
+                    {/* Texto à vista (02/12/2026): só o ✓ não dizia à cliente
+                        que o item entrou, e ela tocava de novo. */}
+                    <span>Adicionado ao carrinho</span>
                   </>
                 ) : (
-                  <>
-                    <span className="hidden min-[380px]:inline">
-                      Adicionar ao Carrinho
-                    </span>
-                    <span className="min-[380px]:hidden">Adicionar</span>
-                  </>
+                  "Adicionar ao Carrinho"
                 )}
               </button>
               {/* Região viva SEMPRE montada e invisível (sr-only): fala o
@@ -1557,7 +1620,7 @@ export const ProductView = React.memo(function ProductView({
             {/* A cliente que vai comprar acha as regras de troca AQUI, sem
                 sair da página: abre em folha, então o tamanho e a cor que
                 ela escolheu ficam como estão. Discreto de propósito. */}
-            <LinkDeTrocas />
+            <LinkDeTrocas className="text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" />
           </div>
           <div
             className={cn(
@@ -1577,6 +1640,7 @@ export const ProductView = React.memo(function ProductView({
 
             {/* Luxury Segmented Tabs - iOS Style & STICKY */}
             <div
+              data-produto-peca="barra-secoes"
               className={cn(
                 "sticky top-0 z-40 transition-all duration-300 -mx-5 px-5 py-1 flex flex-col border-b mb-4",
                 scrolled
@@ -1639,6 +1703,7 @@ export const ProductView = React.memo(function ProductView({
                     >
                       {isActive && (
                         <motion.div
+                          data-produto-peca="indicador-secao"
                           layoutId="activeDetailTabPill"
                           className={cn(
                             "absolute inset-0 z-0 rounded-full border border-zinc-200/50 bg-white shadow-[0_2px_8px_rgba(0,0,0,0.06)]",
@@ -1673,6 +1738,7 @@ export const ProductView = React.memo(function ProductView({
             {/* Sequential Sections */}
             <div
               id="details-section"
+              data-produto-peca="secao"
               ref={detailsSectionRef}
               className="mb-12 scroll-mt-[64px]"
             >
@@ -1697,7 +1763,10 @@ export const ProductView = React.memo(function ProductView({
                   {config.storeCity &&
                     config.shippingCoverage === "local" &&
                     entregaPropriaLigada(config.localDeliveryEnabled) && (
-                      <div className="flex items-center gap-3 text-sm text-gray-700">
+                      <div
+                        data-produto-peca="beneficio"
+                        className="flex items-center gap-3 text-sm text-gray-700"
+                      >
                         <div
                           className={cn(
                             "flex size-8 items-center justify-center rounded-full bg-gray-100",
@@ -1719,7 +1788,10 @@ export const ProductView = React.memo(function ProductView({
                   922-947, `isOutOfStock`) e "em estoque" aqui embaixo, para o
                   mesmo produto (achado ProductView-1253). */}
                   {!isOutOfStock && (
-                    <div className="flex items-center gap-3 text-sm text-gray-700">
+                    <div
+                      data-produto-peca="beneficio"
+                      className="flex items-center gap-3 text-sm text-gray-700"
+                    >
                       <div
                         className={cn(
                           "flex size-8 items-center justify-center rounded-full bg-gray-100",
@@ -1740,6 +1812,7 @@ export const ProductView = React.memo(function ProductView({
             {config.enableReviews && (
               <div
                 id="reviews-section"
+                data-produto-peca="secao"
                 ref={reviewsSectionRef}
                 className="mb-12 scroll-mt-[64px] border-t border-zinc-100 pt-8"
               >
@@ -1822,7 +1895,10 @@ export const ProductView = React.memo(function ProductView({
                     <>
                       {/* Rating Distribution Chart */}
                       {temPublicadas && (
-                        <div className="group relative mb-6 overflow-hidden rounded-3xl border border-zinc-800 bg-gradient-to-br from-zinc-900 via-zinc-950 to-black p-6 text-white shadow-xl">
+                        <div
+                          data-produto-peca="resumo-avaliacoes"
+                          className="group relative mb-6 overflow-hidden rounded-3xl border border-zinc-800 bg-gradient-to-br from-zinc-900 via-zinc-950 to-black p-6 text-white shadow-xl"
+                        >
                           {/* Subtle blur highlights */}
                           <div className="absolute right-0 top-0 size-48 -translate-y-1/2 translate-x-1/2 rounded-full bg-amber-500/10 blur-[60px]" />
 
@@ -1830,7 +1906,10 @@ export const ProductView = React.memo(function ProductView({
                             {/* Left Panel */}
                             <div className="flex flex-col items-center text-center md:items-start md:text-left">
                               <div className="flex items-baseline justify-center gap-1.5 md:justify-start">
-                                <span className="bg-gradient-to-br from-white to-zinc-400 bg-clip-text text-5xl font-extrabold tracking-tighter text-transparent">
+                                <span
+                                  data-produto-peca="nota"
+                                  className="bg-gradient-to-br from-white to-zinc-400 bg-clip-text text-5xl font-extrabold tracking-tighter text-transparent"
+                                >
                                   {notaComVirgula}
                                 </span>
                                 <span className="text-xs font-bold uppercase tracking-wider text-zinc-400">
@@ -1855,7 +1934,10 @@ export const ProductView = React.memo(function ProductView({
                             {/* Right Panel: Bars — com mais no banco e sem a
                                 contagem por estrela, não há barra honesta. */}
                             {(!resumoDoBanco || porNotaDoBanco) && (
-                              <div className="w-full flex-1 space-y-2 md:border-l md:border-zinc-800 md:pl-6">
+                              <div
+                                data-produto-peca="barras-nota"
+                                className="w-full flex-1 space-y-2 md:border-l md:border-zinc-800 md:pl-6"
+                              >
                                 {[5, 4, 3, 2, 1].map((star) => {
                                   const count = porNotaDoBanco
                                     ? (porNotaDoBanco.at(star - 1) ?? 0)
@@ -1874,7 +1956,10 @@ export const ProductView = React.memo(function ProductView({
                                       <span className="w-3 text-xs font-bold text-zinc-400 transition-colors group-hover/row:text-white">
                                         {star}
                                       </span>
-                                      <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-zinc-800/60 p-px">
+                                      <div
+                                        data-produto-peca="trilho-nota"
+                                        className="h-1.5 flex-1 overflow-hidden rounded-full bg-zinc-800/60 p-px"
+                                      >
                                         <div
                                           className="h-full rounded-full bg-gradient-to-r from-amber-500 to-amber-300 shadow-[0_0_8px_rgba(245,158,11,0.2)] transition-all duration-700 ease-out"
                                           style={{ width: `${percentage}%` }}
@@ -1934,6 +2019,7 @@ export const ProductView = React.memo(function ProductView({
 
             <div
               id="chat-section"
+              data-produto-peca="secao"
               ref={chatSectionRef}
               onFocusCapture={(e) => {
                 if (
@@ -1962,7 +2048,10 @@ export const ProductView = React.memo(function ProductView({
             grid vazio convidava a nada. */}
             <div ref={recsRef} aria-hidden="true" />
             {(!recsConsultado || recommendations.length > 0) && (
-              <div className="mt-20 border-t border-zinc-100 pt-10">
+              <div
+                data-produto-peca="relacionados"
+                className="mt-20 border-t border-zinc-100 pt-10"
+              >
                 <div
                   className={cn(
                     "mb-10 flex flex-col items-center text-center",
@@ -2026,9 +2115,12 @@ export const ProductView = React.memo(function ProductView({
             setFolhaAberta(false);
           }}
           onPointerDown={arrastoDaAlca.aoApertar}
-          className="flex min-h-11 w-full shrink-0 touch-none items-center justify-center"
+          className="group flex min-h-11 w-full shrink-0 touch-none items-center justify-center focus-visible:!outline-none"
         >
-          <span className="h-1 w-10 rounded-full bg-muted-foreground/40" />
+          {/* O foco de teclado contorna só a alça, não a faixa inteira. */}
+          <span className="flex h-5 w-14 items-center justify-center rounded-full outline-offset-2 group-focus-visible:outline group-focus-visible:outline-2 group-focus-visible:outline-ring">
+            <span className="h-1 w-10 rounded-full bg-muted-foreground/40" />
+          </span>
         </button>
         <div
           className={cn(
@@ -2070,6 +2162,7 @@ export const ProductView = React.memo(function ProductView({
             onEscolher={alternarVariante}
             pendentes={pendentes}
             aviso={avisoDaEscolha}
+            naFicha
           />
           <QuantitySelector
             quantity={quantity}
@@ -2082,8 +2175,7 @@ export const ProductView = React.memo(function ProductView({
             disabled={isOutOfStock}
             aria-disabled={cartStatus !== "idle" || undefined}
             onClick={(e) => {
-              handleAddToCart(e);
-              if (variante) setFolhaAberta(false);
+              if (handleAddToCart(e)) setFolhaAberta(false);
             }}
             className={cn(
               "min-h-[52px] w-full rounded-full bg-primary px-4 py-3 text-sm font-bold text-primary-foreground disabled:opacity-40",
@@ -2113,78 +2205,109 @@ export const ProductView = React.memo(function ProductView({
                 // `transform` inline e isso apagaria qualquer `-translate-x-1/2`
                 // (medido: a barra saía 64 px pela direita em 768 px).
                 className={cn(
-                  "bottom-docked-navigation fixed inset-x-4 z-50 mb-3 flex flex-wrap items-center gap-2 rounded-[40px] border border-border bg-background p-3 shadow-[0_10px_28px_rgba(11,11,12,0.15)] md:inset-x-0 md:mx-auto md:w-[calc(100%-32px)] md:max-w-md",
+                  "bottom-docked-navigation fixed inset-x-3 z-50 mb-2 flex flex-wrap items-center gap-2 rounded-2xl border border-border bg-background p-2 shadow-[0_6px_20px_rgba(11,11,12,0.12)] md:inset-x-0 md:mx-auto md:w-[calc(100%-32px)] md:max-w-md",
                   "lg:hidden",
                 )}
               >
-                {fotoDaMiniatura ? (
-                  <ImagemComFallback
-                    src={miniaturaReduzida}
-                    original={fotoDaMiniatura}
-                    alt={product.name}
-                    className="size-[52px] shrink-0 rounded-full border border-border object-cover"
-                  />
-                ) : (
-                  <div
-                    role="img"
-                    aria-label={product.name}
-                    className="flex size-[52px] shrink-0 items-center justify-center rounded-full border border-border bg-zinc-100 dark:bg-zinc-900/50"
-                  >
-                    <span className="text-center text-[10px] text-zinc-600 dark:text-zinc-500">
-                      Sem foto
-                    </span>
-                  </div>
-                )}
-                <div className="min-w-[80px] flex-1">
-                  {vitrine?.aPartirDe && (
-                    <span className="block text-xs font-bold uppercase leading-tight text-zinc-500">
-                      A partir de
-                    </span>
-                  )}
-                  <p
-                    className={cn(
-                      "break-words text-lg font-bold leading-tight",
-                      originalExibido && originalExibido > precoExibido
-                        ? CLASSE_PRECO_PROMOCIONAL_TEXTO_PEQUENO
-                        : "text-foreground",
+                <div className="flex min-w-0 flex-[1_1_11rem] flex-wrap items-center gap-2">
+                  <div className="flex min-w-0 max-w-full items-center gap-2">
+                    {fotoDaMiniatura ? (
+                      <ImagemComFallback
+                        src={miniaturaReduzida}
+                        original={fotoDaMiniatura}
+                        alt={product.name}
+                        className="size-8 shrink-0 rounded-lg border border-border object-cover min-[360px]:size-10"
+                      />
+                    ) : (
+                      <div
+                        role="img"
+                        aria-label={product.name}
+                        className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-muted min-[360px]:size-10"
+                      >
+                        <span className="text-center text-[10px] leading-tight text-muted-foreground">
+                          Sem foto
+                        </span>
+                      </div>
                     )}
-                  >
-                    {reais(precoExibido)}
-                  </p>
+                    <div className="min-w-0">
+                      {vitrine?.aPartirDe && (
+                        <span className="block text-xs font-semibold leading-tight text-muted-foreground">
+                          A partir de
+                        </span>
+                      )}
+                      <p
+                        className={cn(
+                          "break-words text-base font-bold leading-tight tracking-tight tabular-nums min-[360px]:text-lg",
+                          originalExibido && originalExibido > precoExibido
+                            ? cn(
+                                CLASSE_PRECO_PROMOCIONAL_TEXTO_PEQUENO,
+                                "dark:text-emerald-400",
+                              )
+                            : "text-foreground",
+                        )}
+                      >
+                        {reais(precoExibido)}
+                      </p>
+                    </div>
+                  </div>
                   {fileiras.length > 0 && (
-                    <>
+                    <div className="min-w-0 flex-[1_1_3.25rem] text-center">
                       <button
                         ref={escolhaDaBarraRef}
                         type="button"
                         onClick={() => setFolhaAberta(true)}
+                        aria-haspopup="dialog"
+                        aria-expanded={folhaAberta}
+                        aria-label={
+                          opcoesEscolhidasNaBarra
+                            ? `Opções: ${opcoesEscolhidasNaBarra}`
+                            : undefined
+                        }
                         aria-describedby={
                           escolhaPendente ? idDoAvisoDaEscolha : undefined
                         }
                         className={cn(
-                          "min-h-11 w-full py-1 text-left text-[13px] leading-tight [overflow-wrap:anywhere]",
+                          "inline-flex min-h-11 w-full min-w-11 max-w-32 items-center justify-center gap-1.5 rounded-lg border border-solid border-foreground/45 bg-muted/40 px-1.5 py-1 text-center text-xs font-bold leading-tight [overflow-wrap:anywhere] hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring min-[360px]:justify-between min-[360px]:px-2 min-[360px]:text-left",
                           escolhaPendente
-                            ? "font-semibold text-red-700 dark:text-red-400"
-                            : "text-muted-foreground",
+                            ? "text-red-700 dark:text-red-400"
+                            : "text-foreground",
                         )}
                       >
-                        {variante
-                          ? fileiras
-                              .map((f) => selectedVariants[f.nome])
-                              .join(" · ")
-                          : `Escolher ${fileiras.map((f) => f.nome.toLowerCase()).join(" e ")}`}{" "}
-                        ›
+                        <span className="min-w-0">
+                          {opcoesEscolhidasNaBarra && (
+                            <span
+                              aria-hidden="true"
+                              className="hidden text-[10px] font-semibold text-muted-foreground min-[360px]:block"
+                            >
+                              Opções
+                            </span>
+                          )}
+                          <span className="block">
+                            {opcoesEscolhidasNaBarra ??
+                              `Escolher ${fileiras.map((f) => f.nome.toLowerCase()).join(" e ")}`}
+                          </span>
+                        </span>
+                        <ChevronDown
+                          aria-hidden="true"
+                          className="hidden size-3.5 shrink-0 min-[360px]:block"
+                        />
                       </button>
                       {escolhaPendente && (
                         <span id={idDoAvisoDaEscolha} className="sr-only">
                           Falta escolher a opção antes de adicionar ao carrinho.
                         </span>
                       )}
-                    </>
+                    </div>
                   )}
                 </div>
                 <button
                   type="button"
                   disabled={isOutOfStock}
+                  aria-label={
+                    !isOutOfStock && cartStatus === "idle"
+                      ? "Adicionar ao carrinho"
+                      : undefined
+                  }
                   aria-disabled={cartStatus !== "idle" || undefined}
                   onClick={(e) => {
                     if (fileiras.length > 0 && !variante) {
@@ -2195,24 +2318,34 @@ export const ProductView = React.memo(function ProductView({
                     handleAddToCart(e);
                   }}
                   className={cn(
-                    "ml-auto min-h-[52px] max-w-full shrink-0 rounded-full px-4 py-3 text-sm font-bold text-primary-foreground [overflow-wrap:anywhere]",
+                    "ml-auto inline-flex min-h-11 max-w-full shrink-0 items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-sm font-bold leading-tight text-primary-foreground [overflow-wrap:anywhere] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background max-[359px]:grow",
                     cartStatus === "idle"
                       ? "bg-primary enabled:hover:shadow-md"
                       : "bg-primary/80",
-                    cartStatus === "success" && "bg-emerald-600 text-white",
+                    cartStatus === "success" && "bg-emerald-700 text-white",
                     isOutOfStock &&
                       "bg-zinc-100 text-zinc-600 cursor-not-allowed hover:bg-zinc-100",
                   )}
                 >
-                  {isOutOfStock
-                    ? indisponivel
-                      ? "Indisponível"
-                      : "Esgotado"
-                    : cartStatus === "loading"
-                      ? "Adicionando…"
-                      : cartStatus === "success"
-                        ? "Adicionado"
-                        : "Adicionar"}
+                  {isOutOfStock ? (
+                    indisponivel ? (
+                      "Indisponível"
+                    ) : (
+                      "Esgotado"
+                    )
+                  ) : cartStatus === "loading" ? (
+                    "Adicionando…"
+                  ) : cartStatus === "success" ? (
+                    "Adicionado"
+                  ) : (
+                    <>
+                      <ShoppingCart
+                        aria-hidden="true"
+                        className="hidden size-4 shrink-0 min-[360px]:block"
+                      />
+                      Adicionar
+                    </>
+                  )}
                 </button>
               </motion.div>
             )}

@@ -1,4 +1,5 @@
 import { paymentStatusKey } from "@/components/admin/orders/OrderStatusBadge";
+import "./pedido-detalhe-desktop.css";
 import { DevolucaoDoPedidoCard } from "@/components/devolucao/DevolucaoDoPedidoCard";
 import { SolicitarDevolucaoSheet } from "@/components/devolucao/SolicitarDevolucaoSheet";
 import {
@@ -21,7 +22,14 @@ import { useDevolucaoCliente } from "@/hooks/useDevolucaoCliente";
 import { useDevolucaoDoPedidoCliente } from "@/hooks/useDevolucaoDoPedidoCliente";
 import { useLojaInformouADevolucao } from "@/hooks/useLojaInformouADevolucao";
 import { useMarcarAvisosDoPedidoComoLidos } from "@/hooks/useMarcarAvisosDoPedidoComoLidos";
-import { ErroCancelamentoNaoConcluido, useOrders } from "@/hooks/useOrders";
+import {
+  ErroCancelamentoNaoConcluido,
+  MENSAGEM_FALHA_AO_CARREGAR_PEDIDOS,
+  PRAZO_BUSCA_PONTUAL_PEDIDO_MS,
+  SELECT_PEDIDOS_CLIENTE,
+  mesclarAtualizacaoRealtime,
+  useOrders,
+} from "@/hooks/useOrders";
 import {
   chaveDoRotuloDaVariacao,
   useRotulosDasVariacoes,
@@ -47,6 +55,7 @@ import {
   normalizarCodigoDeRastreio,
 } from "@/lib/link-de-rastreio";
 import { lojaTemWhatsapp } from "@/lib/loja-tem-whatsapp";
+import { mapOrderFromDB } from "@/lib/mappers";
 import { mesmoIdDePedido, numeroDoPedido } from "@/lib/numero-do-pedido";
 import { pluralizar } from "@/lib/pluralizar";
 import { podeReenviarComprovante } from "@/lib/pode-reenviar-comprovante";
@@ -54,6 +63,7 @@ import { podeRetomarPagamento } from "@/lib/pode-retomar-pagamento";
 import {
   MENSAGEM_REENVIO_DO_COMPROVANTE_SEM_RESPOSTA,
   aguardarComPrazo,
+  ehConsultaSemResposta,
   erroDeConsultaSemResposta,
 } from "@/lib/prazo-da-requisicao";
 import { quemVaiReceberSeForOutro } from "@/lib/quem-vai-receber";
@@ -541,19 +551,30 @@ function cancelledDescription(
     : statusConfig.cancelled.description;
 }
 
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export function OrderDetailsView({
   orderId,
   onBack,
   onNavigate,
   onRetomarPagamento,
 }: OrderDetailsViewProps) {
+  const onRealtimeFallbackRef = useRef<((payload: any) => void) | null>(null);
+  const aoReceberEventoRealtime = useCallback((payload: any) => {
+    onRealtimeFallbackRef.current?.(payload);
+  }, []);
   const {
     orders,
     ordersLoadError,
+    temMaisPedidosDoCliente,
     fetchUserOrders,
+    verificarSeTemMaisPedidosDoCliente,
     updateOrderStatus,
     reenviarComprovante,
-  } = useOrders(true, false);
+  } = useOrders(true, false, {
+    onRealtimeEvent: aoReceberEventoRealtime,
+  });
   const { config } = useStore();
   const { user, profile, loading: authLoading } = useAuth();
   const [order, setOrder] = useState<Order | null>(null);
@@ -591,7 +612,13 @@ export function OrderDetailsView({
     return porLinha;
   }, [order?.items, rotulosDasVariacoes]);
   const [loading, setLoading] = useState(true);
+  // Falha da busca pontual fallback (quando o pedido está fora da 1ª página de
+  // 50 e a consulta direta por `id` + `user_id` falhou ou estourou 15 s). Sem
+  // isto, `ordersLoadError` seria `null` (a 1ª página carregou) e a tela
+  // mostraria falsamente "Pedido não encontrado".
+  const [erroBuscaPontual, setErroBuscaPontual] = useState<string | null>(null);
   const [relendoPedido, setRelendoPedido] = useState(false);
+  const relendoPedidoRef = useRef(false);
   const [isCancelling, setIsCancelling] = useState(false);
   // Espelho de `isCancelling` para o efeito que acompanha a lista (ele não
   // pode depender do estado: religar o efeito ao terminar o cancelamento
@@ -601,6 +628,7 @@ export function OrderDetailsView({
   // durava (o efeito que acompanha a lista a guarda aqui em vez de aplicar).
   const emitidoDuranteOCancelamentoRef = useRef<Order | null>(null);
   const [copiedTracking, setCopiedTracking] = useState(false);
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [reviewedProductIds, setReviewedProductIds] = useState<Set<string>>(
     new Set(),
   );
@@ -876,32 +904,148 @@ export function OrderDetailsView({
     ordersRef.current = orders;
   }, [orders]);
 
+  const orderAtualRef = useRef<Order | null>(order);
+  useEffect(() => {
+    orderAtualRef.current = order;
+  }, [order]);
+
+  const retratoDoConvidadoRef = useRef(retratoDoConvidado);
+  useEffect(() => {
+    retratoDoConvidadoRef.current = retratoDoConvidado;
+  }, [retratoDoConvidado]);
+
+  const temMaisPedidosDoClienteRef = useRef(Boolean(temMaisPedidosDoCliente));
+  useEffect(() => {
+    temMaisPedidosDoClienteRef.current = Boolean(temMaisPedidosDoCliente);
+  }, [temMaisPedidosDoCliente]);
+
+  const ordersLoadErrorRef = useRef<string | null>(ordersLoadError ?? null);
+  useEffect(() => {
+    ordersLoadErrorRef.current = ordersLoadError ?? null;
+  }, [ordersLoadError]);
+
+  const desmontadoRef = useRef(false);
+  const fallbackAbortControllerRef = useRef<AbortController | null>(null);
+  const buscaPontualGeracaoRef = useRef(0);
+  useEffect(() => {
+    desmontadoRef.current = false;
+    return () => {
+      desmontadoRef.current = true;
+      buscaPontualGeracaoRef.current += 1;
+      fallbackAbortControllerRef.current?.abort();
+      fallbackAbortControllerRef.current = null;
+    };
+  }, []);
+
+  const userIdAtualRef = useRef<string | null>(user?.id ?? null);
+  useEffect(() => {
+    userIdAtualRef.current = user?.id ?? null;
+    buscaPontualGeracaoRef.current += 1;
+    fallbackAbortControllerRef.current?.abort();
+    fallbackAbortControllerRef.current = null;
+    setErroBuscaPontual(null);
+  }, [user?.id]);
+
   // Uma consulta antiga pode seguir a substituta mesmo após trocar de pedido.
   const orderIdAtualRef = useRef<string | null>(orderId);
   useEffect(() => {
     orderIdAtualRef.current = orderId;
+    buscaPontualGeracaoRef.current += 1;
+    fallbackAbortControllerRef.current?.abort();
+    fallbackAbortControllerRef.current = null;
+    setErroBuscaPontual(null);
+    relendoPedidoRef.current = false;
+    setRelendoPedido(false);
+    setCopiedTracking(false);
+    if (copiedTimerRef.current !== null) {
+      clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = null;
+    }
     return () => {
       orderIdAtualRef.current = null;
+      fallbackAbortControllerRef.current?.abort();
+      fallbackAbortControllerRef.current = null;
+      if (copiedTimerRef.current !== null) {
+        clearTimeout(copiedTimerRef.current);
+        copiedTimerRef.current = null;
+      }
+    };
+  }, [orderId]);
+
+  // Mantém atualizado ao vivo o pedido carregado via busca pontual fallback
+  // (que não está na 1ª página de `orders`). Pedidos presentes em `orders`
+  // continuam sendo acompanhados pelo efeito de `doPedidoNaLista`, abaixo.
+  useEffect(() => {
+    onRealtimeFallbackRef.current = (payload: any) => {
+      if (
+        payload?.eventType !== "UPDATE" ||
+        !payload?.new?.id ||
+        !mesmoIdDePedido(payload.new.id, orderId)
+      ) {
+        return;
+      }
+      if (ordersRef.current.some((o) => mesmoIdDePedido(o.id, orderId))) {
+        return;
+      }
+      if (cancelandoRef.current) {
+        const atual = orderAtualRef.current;
+        if (atual && mesmoIdDePedido(atual.id, orderId)) {
+          emitidoDuranteOCancelamentoRef.current = mesclarAtualizacaoRealtime(
+            atual,
+            payload.new,
+          );
+        }
+        return;
+      }
+      setOrder((prev) =>
+        prev && mesmoIdDePedido(prev.id, orderId)
+          ? mesclarAtualizacaoRealtime(prev, payload.new)
+          : prev,
+      );
+    };
+    return () => {
+      onRealtimeFallbackRef.current = null;
     };
   }, [orderId]);
 
   const loadOrder = useCallback(async () => {
-    setLoading(true);
-    // 1. Pinta com o que já está em memória (vem do cache do localStorage),
-    //    para a tela não ficar branca enquanto a rede responde.
+    const geracaoDaBusca = ++buscaPontualGeracaoRef.current;
+    fallbackAbortControllerRef.current?.abort();
+    fallbackAbortControllerRef.current = null;
+    setErroBuscaPontual(null);
+
+    const idLimpo = orderId.trim();
+    if (!idLimpo) {
+      setLoading(false);
+      return;
+    }
+
+    const userIdNaChamada = userIdAtualRef.current;
+    // 1. Pinta com o que já está em memória (vem do cache do localStorage ou do
+    //    próprio pedido já carregado via busca pontual na mesma conta), para a
+    //    tela não ficar branca nem piscar spinner enquanto a rede revalida.
     //
     //    Todo `setOrder` que traz uma versão de FORA (esta, e a do passo 2)
     //    passa por `escolherVersaoDoPedido`: a tela pode já ter recebido uma
     //    versão mais nova pela lista do tempo real (efeito logo abaixo), e a
     //    resposta de uma busca que nasceu antes do pagamento não a desfaz.
-    const emMemoria = ordersRef.current.find((o) =>
-      mesmoIdDePedido(o.id, orderId),
-    );
+    const pedidoJaNaTela =
+      orderAtualRef.current &&
+      mesmoIdDePedido(orderAtualRef.current.id, orderId) &&
+      !retratoDoConvidadoRef.current &&
+      (!userIdNaChamada || orderAtualRef.current.userId === userIdNaChamada)
+        ? orderAtualRef.current
+        : undefined;
+    const emMemoria =
+      ordersRef.current.find((o) => mesmoIdDePedido(o.id, orderId)) ??
+      pedidoJaNaTela;
     if (emMemoria) {
       setOrder((prev) =>
         prev ? escolherVersaoDoPedido(prev, emMemoria) : emMemoria,
       );
       setLoading(false);
+    } else {
+      setLoading(true);
     }
 
     // 2. Revalida no servidor SEMPRE, uma vez por abertura. Antes, ter cache
@@ -916,8 +1060,108 @@ export function OrderDetailsView({
     const doServidor = await fetchUserOrders(false, {
       aguardarSubstituta: true,
     });
-    if (orderIdAtualRef.current !== orderId) return;
+    if (
+      desmontadoRef.current ||
+      orderIdAtualRef.current !== orderId ||
+      userIdAtualRef.current !== userIdNaChamada ||
+      buscaPontualGeracaoRef.current !== geracaoDaBusca
+    ) {
+      return;
+    }
     let encontrado = doServidor.find((o) => mesmoIdDePedido(o.id, orderId));
+
+    // 2.5. Busca pontual fallback para cliente autenticada quando a 1ª página
+    //      de 50 pedidos ficou truncada (ex.: pedido nº 55 aberto por link ou
+    //      notificação). Só roda quando há mais páginas além da 1ª — contas com
+    //      <= 50 pedidos já receberam todos em `doServidor`, evitando 1 query
+    //      desnecessária no banco na escala de 300 lojas.
+    const podeEstarEmOutraPagina =
+      typeof verificarSeTemMaisPedidosDoCliente === "function"
+        ? verificarSeTemMaisPedidosDoCliente()
+        : Boolean(temMaisPedidosDoClienteRef.current) &&
+          !ordersLoadErrorRef.current;
+
+    if (!encontrado && userIdNaChamada && podeEstarEmOutraPagina) {
+      const controladorFallback = new AbortController();
+      fallbackAbortControllerRef.current = controladorFallback;
+      const idConsulta = UUID_REGEX.test(idLimpo)
+        ? idLimpo.toLowerCase()
+        : idLimpo;
+      try {
+        const consultaBase = supabase
+          .from("marketplace_orders")
+          .select(SELECT_PEDIDOS_CLIENTE)
+          .eq("id", idConsulta)
+          .eq("user_id", userIdNaChamada);
+        const consultaComSinal =
+          typeof (consultaBase as { abortSignal?: unknown }).abortSignal ===
+          "function"
+            ? consultaBase.abortSignal(controladorFallback.signal)
+            : consultaBase;
+        const consultaFinal =
+          typeof (consultaComSinal as { maybeSingle?: unknown }).maybeSingle ===
+          "function"
+            ? consultaComSinal.maybeSingle()
+            : consultaComSinal;
+        const { data: linhaUnica, error: erroUnico } = await aguardarComPrazo(
+          Promise.resolve(consultaFinal),
+          PRAZO_BUSCA_PONTUAL_PEDIDO_MS,
+          () => erroDeConsultaSemResposta(),
+        );
+        if (
+          desmontadoRef.current ||
+          orderIdAtualRef.current !== orderId ||
+          userIdAtualRef.current !== userIdNaChamada ||
+          buscaPontualGeracaoRef.current !== geracaoDaBusca
+        ) {
+          return;
+        }
+        if (erroUnico) {
+          // Erro 22P02 = sintaxe inválida de UUID: o pedido não existe no banco
+          // (não é falha de rede nem recuperável com "Tentar de novo").
+          if ((erroUnico as { code?: string }).code !== "22P02") {
+            throw erroUnico;
+          }
+        } else if (linhaUnica && !Array.isArray(linhaUnica)) {
+          const registro = linhaUnica as { id?: string; user_id?: string };
+          if (
+            mesmoIdDePedido(registro.id, idLimpo) &&
+            registro.user_id === userIdNaChamada
+          ) {
+            encontrado = mapOrderFromDB(linhaUnica as any);
+          }
+        }
+      } catch (err: any) {
+        const buscaDescartada =
+          desmontadoRef.current ||
+          orderIdAtualRef.current !== orderId ||
+          userIdAtualRef.current !== userIdNaChamada ||
+          buscaPontualGeracaoRef.current !== geracaoDaBusca;
+        if (buscaDescartada) {
+          return;
+        }
+        // Só trata como cancelamento silencioso quando o NOSSO AbortController
+        // disparou o aborto. Um AbortError externo (troca Wi-Fi/4G, proxy ou
+        // suspensão do SO) com geração vigente precisa cair no erro recuperável
+        // e liberar `loading` (nunca congelar em "Sincronizando pedido…").
+        if (controladorFallback.signal.aborted) {
+          if (
+            !desmontadoRef.current &&
+            buscaPontualGeracaoRef.current === geracaoDaBusca
+          ) {
+            setLoading(false);
+          }
+          return;
+        }
+        if (ehConsultaSemResposta(err)) controladorFallback.abort();
+        console.error("Error fetching fallback order by id:", err);
+        setErroBuscaPontual(MENSAGEM_FALHA_AO_CARREGAR_PEDIDOS);
+      } finally {
+        if (fallbackAbortControllerRef.current === controladorFallback) {
+          fallbackAbortControllerRef.current = null;
+        }
+      }
+    }
 
     // 3. Convidado que rastreou pedido por OTP não tem linha em
     //    marketplace_orders para o user_id dele; o pedido fica no
@@ -952,8 +1196,13 @@ export function OrderDetailsView({
           : (novo ?? (mesmoIdDePedido(prev?.id, orderId) ? prev : null)),
       );
     }
-    setLoading(false);
-  }, [orderId, fetchUserOrders]);
+    if (
+      !desmontadoRef.current &&
+      buscaPontualGeracaoRef.current === geracaoDaBusca
+    ) {
+      setLoading(false);
+    }
+  }, [orderId, fetchUserOrders, verificarSeTemMaisPedidosDoCliente]);
 
   useEffect(() => {
     loadOrder();
@@ -1070,38 +1319,44 @@ export function OrderDetailsView({
         // catálogo) não tem como ser avaliado e não entra na consulta. Sem
         // nenhum item avaliável não há o que conferir: zera o conjunto e o
         // aviso de falha em vez de consultar uma lista vazia.
-        const productIds = order.items
-          .map((item) => item.productId)
-          .filter(Boolean);
+        const productIds = Array.from(
+          new Set(order.items.map((item) => item.productId).filter(Boolean)),
+        );
         if (productIds.length === 0) {
           setReviewedProductIds(new Set());
           setConferenciaFalhou(false);
           return;
         }
-        const { data, error } = await aguardarComPrazo(
-          Promise.resolve(
-            supabase
-              .from("reviews" as any)
-              .select("product_id")
-              .eq("user_id", contaDona.id)
-              .in("product_id", productIds),
-          ),
-          15000,
-          erroDeConsultaSemResposta,
-        );
+        const avaliados: string[] = [];
+        // Cem ids por endereço, sem ultrapassar o limite do gateway.
+        for (let i = 0; i < productIds.length; i += 100) {
+          const lote = productIds.slice(i, i + 100);
+          const { data, error } = await aguardarComPrazo(
+            Promise.resolve(
+              supabase
+                .from("reviews" as any)
+                .select("product_id")
+                .eq("user_id", contaDona.id)
+                .in("product_id", lote),
+            ),
+            15000,
+            erroDeConsultaSemResposta,
+          );
+
+          if (cancelado) return;
+          if (error || !data) {
+            setConferenciaFalhou(true);
+            return;
+          }
+          for (const r of data as unknown as Array<{ product_id: string }>) {
+            avaliados.push(r.product_id);
+          }
+        }
 
         if (cancelado) return;
-        if (!error && data) {
-          const reviewedSet = new Set<string>(
-            data.map((r: any) => r.product_id),
-          );
-          setReviewedProductIds(
-            (atuais) => new Set([...atuais, ...reviewedSet]),
-          );
-          setConferenciaFalhou(false);
-        } else {
-          setConferenciaFalhou(true);
-        }
+        const reviewedSet = new Set<string>(avaliados);
+        setReviewedProductIds((atuais) => new Set([...atuais, ...reviewedSet]));
+        setConferenciaFalhou(false);
       } catch (e) {
         if (!cancelado) {
           console.error("Failed to check existing reviews:", e);
@@ -1153,7 +1408,9 @@ export function OrderDetailsView({
 
   const handleCopyTracking = async () => {
     if (!codigoDeRastreio) return;
+    const idDaCopia = orderId;
     const ok = await copiarParaClipboard(codigoDeRastreio);
+    if (orderIdAtualRef.current !== idDaCopia) return;
     if (!ok) {
       toast.error(
         "Não foi possível copiar. Selecione o texto e copie manualmente.",
@@ -1163,7 +1420,15 @@ export function OrderDetailsView({
     setCopiedTracking(true);
     toast.success("Código de rastreio copiado!");
     haptic.light();
-    globalThis.setTimeout(() => setCopiedTracking(false), 2000);
+    if (copiedTimerRef.current !== null) {
+      clearTimeout(copiedTimerRef.current);
+    }
+    copiedTimerRef.current = globalThis.setTimeout(() => {
+      copiedTimerRef.current = null;
+      if (orderIdAtualRef.current === idDaCopia) {
+        setCopiedTracking(false);
+      }
+    }, 2000);
   };
 
   // O ÚNICO montador do link do WhatsApp da loja nesta tela: o "Falar com a
@@ -1201,8 +1466,11 @@ export function OrderDetailsView({
   // os desfechos dela viram frases honestas: enviado de novo, já tinha
   // saido, loja sem e-mail configurado, ou falha de agora.
   const [isResendingReceipt, setIsResendingReceipt] = useState(false);
+  const reenviandoComprovanteRef = useRef(false);
   const handleResendReceipt = async () => {
-    if (!order || isResendingReceipt) return;
+    if (!order || reenviandoComprovanteRef.current || isResendingReceipt)
+      return;
+    reenviandoComprovanteRef.current = true;
     setIsResendingReceipt(true);
     try {
       const desfecho = await reenviarComprovante(order.id);
@@ -1230,6 +1498,7 @@ export function OrderDetailsView({
         );
       }
     } finally {
+      reenviandoComprovanteRef.current = false;
       setIsResendingReceipt(false);
     }
   };
@@ -1285,7 +1554,10 @@ export function OrderDetailsView({
   // ainda, e o convite de login abaixo não pode piscar para quem está logada.
   if (!linkIncompleto && (loading || (authLoading && !user && !order))) {
     return (
-      <div className="flex min-h-full flex-col items-center justify-center space-y-4 bg-zinc-50/30">
+      <div
+        data-pedido-detalhe="carregando"
+        className="flex min-h-full flex-col items-center justify-center space-y-4 bg-zinc-50/30"
+      >
         <div className="size-12 animate-spin rounded-full border-4 border-zinc-900 border-t-transparent" />
         <p className="text-sm font-semibold text-zinc-500">
           Sincronizando pedido…
@@ -1299,10 +1571,14 @@ export function OrderDetailsView({
     // pedido não é "inexistente": a lista dele só aparece para quem entrou.
     // O convidado que rastreou por código já achou o pedido no sessionStorage
     // acima e nem chega aqui. Falha de rede continua sendo falha de rede.
-    const falhaDeCarregamento = !linkIncompleto && ordersLoadError;
+    const falhaDeCarregamento =
+      !linkIncompleto && Boolean(ordersLoadError || erroBuscaPontual);
     const semConta = !linkIncompleto && !user && !falhaDeCarregamento;
     return (
-      <div className="flex min-h-full flex-col items-center justify-center bg-white p-8 text-center">
+      <div
+        data-pedido-detalhe="indisponivel"
+        className="flex min-h-full flex-col items-center justify-center bg-white p-8 text-center"
+      >
         <div className="mb-6 flex size-20 items-center justify-center rounded-[2.5rem] bg-zinc-100">
           <XCircle className="size-10 text-zinc-300" />
         </div>
@@ -1519,10 +1795,16 @@ export function OrderDetailsView({
   );
 
   return (
-    <div className="pb-customer min-h-full bg-zinc-50/50">
+    <div
+      data-pedido-detalhe="pronto"
+      className="pb-customer min-h-full bg-zinc-50/50"
+    >
       {/* Cabeçalho */}
-      <div className="px-6 pb-2 pt-6 lg:px-0">
-        <div className="flex items-start justify-between gap-3">
+      <div data-pedido-detalhe-titulo="" className="px-6 pb-2 pt-6 lg:px-0">
+        <div
+          data-pedido-detalhe-cabecalho=""
+          className="flex items-start justify-between gap-3"
+        >
           <div className="min-w-0">
             <p className="text-xs font-semibold text-zinc-500">Meu pedido</p>
             <h1
@@ -1568,6 +1850,7 @@ export function OrderDetailsView({
         }) &&
           onRetomarPagamento && (
             <button
+              data-pedido-detalhe-retomar=""
               onClick={() => onRetomarPagamento(order.id)}
               className="mt-3 flex w-full items-center justify-center gap-2 rounded-2xl bg-zinc-900 px-4 py-3.5 text-sm font-bold text-white shadow-sm transition-all active:scale-95 lg:max-w-md"
             >
@@ -1577,7 +1860,10 @@ export function OrderDetailsView({
           )}
 
         {/* Chips: ID do pedido (copiável) e data */}
-        <div className="mt-3 flex flex-wrap items-center gap-2">
+        <div
+          data-pedido-detalhe-metadados=""
+          className="mt-3 flex flex-wrap items-center gap-2"
+        >
           <div
             role="button"
             tabIndex={0}
@@ -1609,7 +1895,10 @@ export function OrderDetailsView({
         </div>
       </div>
 
-      <div className="mx-auto max-w-2xl space-y-4 px-6 py-4 lg:grid lg:max-w-none lg:grid-cols-2 lg:items-start lg:gap-6 lg:space-y-0 lg:px-0">
+      <div
+        className="mx-auto max-w-2xl space-y-4 px-6 py-4 lg:grid lg:max-w-none lg:grid-cols-2 lg:items-start lg:gap-6 lg:space-y-0 lg:px-0"
+        data-pedido-detalhe-grade=""
+      >
         {/* Pedido achado pelo rastreio sem conta: o status é o RETRATO de quando
             a pessoa consultou e não atualiza sozinho. Diz de que hora é e leva
             de volta ao rastreio por código, que apaga o retrato. */}
@@ -1635,7 +1924,7 @@ export function OrderDetailsView({
           </div>
         )}
 
-        {ordersLoadError && !retratoDoConvidado && (
+        {(ordersLoadError || erroBuscaPontual) && !retratoDoConvidado && (
           <div
             role="status"
             className="flex items-center justify-between gap-3 rounded-[14px] border border-border px-3 py-2 text-left text-xs font-medium text-amber-700 dark:text-amber-400 lg:col-span-2"
@@ -1647,12 +1936,17 @@ export function OrderDetailsView({
             <button
               type="button"
               onClick={async () => {
-                if (relendoPedido) return;
+                if (relendoPedidoRef.current || relendoPedido) return;
+                const idDaReleitura = orderId;
+                relendoPedidoRef.current = true;
                 setRelendoPedido(true);
                 try {
                   await loadOrder();
                 } finally {
-                  setRelendoPedido(false);
+                  if (orderIdAtualRef.current === idDaReleitura) {
+                    relendoPedidoRef.current = false;
+                    setRelendoPedido(false);
+                  }
                 }
               }}
               disabled={relendoPedido}
@@ -1667,6 +1961,7 @@ export function OrderDetailsView({
         {/* Cartão de status (hero) */}
         <motion.div
           data-testid="cartao-status"
+          data-pedido-detalhe-situacao={order.status}
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           className={cn(
@@ -1685,7 +1980,10 @@ export function OrderDetailsView({
                 : "bg-gradient-to-br from-zinc-700 via-zinc-900 to-zinc-950 text-white",
           )}
         >
-          <div className="flex items-center gap-3.5">
+          <div
+            data-pedido-detalhe-status=""
+            className="flex items-center gap-3.5"
+          >
             <div
               className={cn(
                 "flex size-12 flex-shrink-0 items-center justify-center rounded-2xl",
@@ -1723,7 +2021,10 @@ export function OrderDetailsView({
           {/* Linha do tempo de 4 etapas — some no cancelado, que tem seu
               próprio quadro de aviso logo abaixo. */}
           {order.status !== "cancelled" && !noBalcao && (
-            <div className="mt-5 flex items-start justify-between gap-1">
+            <div
+              data-pedido-detalhe-trilha=""
+              className="mt-5 flex items-start justify-between gap-1"
+            >
               {TIMELINE_STEPS.map((step, i) => {
                 const isPast = timelineIndex > i;
                 const isCurrent = timelineIndex === i;
@@ -1738,6 +2039,9 @@ export function OrderDetailsView({
                 return (
                   <div
                     key={step.status}
+                    data-pedido-detalhe-etapa={
+                      isPast ? "concluida" : isCurrent ? "atual" : "pendente"
+                    }
                     className="relative flex flex-1 flex-col items-center gap-1.5"
                   >
                     {/* Trilha em SEGMENTOS entre nós, nunca uma linha única
@@ -1751,6 +2055,7 @@ export function OrderDetailsView({
                     {!isLast && (
                       <div
                         aria-hidden
+                        data-pedido-detalhe-segmento=""
                         className={cn(
                           "absolute top-[13px] h-0.5 rounded-full transition-colors duration-700",
                           isPast ? "bg-white" : "bg-white/20",
@@ -1762,6 +2067,7 @@ export function OrderDetailsView({
                       />
                     )}
                     <div
+                      data-pedido-detalhe-no=""
                       className={cn(
                         "flex size-7 items-center justify-center rounded-full transition-colors",
                         isPast
@@ -1780,6 +2086,7 @@ export function OrderDetailsView({
                       )}
                     </div>
                     <span
+                      data-pedido-detalhe-rotulo=""
                       className={cn(
                         "text-center text-[11px] font-semibold leading-none",
                         isPast || isCurrent ? "text-white" : "text-white/75",
@@ -1791,6 +2098,13 @@ export function OrderDetailsView({
                             step.status === "delivered"
                           ? RETIRADO_NA_LOJA.label
                           : step.label}
+                    </span>
+                    <span className="sr-only">
+                      {isPast
+                        ? "etapa concluída"
+                        : isCurrent
+                          ? "etapa atual"
+                          : "etapa ainda não alcançada"}
                     </span>
                   </div>
                 );
@@ -1815,6 +2129,7 @@ export function OrderDetailsView({
           {order.status === "cancelled" && chaveDoPagamento === "expirado" && (
             <button
               type="button"
+              data-pedido-detalhe-loja=""
               onClick={() => onNavigate("home")}
               className="mt-3 flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-zinc-900 text-sm font-bold text-white transition-all active:scale-95"
             >
@@ -1829,6 +2144,7 @@ export function OrderDetailsView({
               pergunta que traz o cliente a esta tela: "onde está meu pedido?". */}
           {codigoDeRastreio && linkDoRastreio && (
             <div
+              data-pedido-detalhe-rastreio=""
               className={cn(
                 "mt-4 flex items-center gap-2 rounded-2xl p-3",
                 order.status === "cancelled" ? "bg-zinc-50" : "bg-white/10",
@@ -1943,7 +2259,7 @@ export function OrderDetailsView({
               </div>
             ) : (
               <>
-                <div className="space-y-4">
+                <div data-pedido-detalhe-avaliaveis="" className="space-y-4">
                   {produtosParaAvaliar.map((item) => {
                     const avaliado = reviewedProductIds.has(item.productId);
                     return (
@@ -1976,7 +2292,10 @@ export function OrderDetailsView({
                               Avaliado
                             </span>
                           ) : (
-                            <div className="mt-1.5 flex gap-1">
+                            <div
+                              data-pedido-detalhe-estrelas=""
+                              className="mt-1.5 flex gap-1"
+                            >
                               {[1, 2, 3, 4, 5].map((nota) => (
                                 <button
                                   key={nota}
@@ -2013,6 +2332,7 @@ export function OrderDetailsView({
                         productName: proximoProdutoNaoAvaliado.name,
                       });
                     }}
+                    data-pedido-detalhe-escrever=""
                     className="mt-4 flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-zinc-900 text-sm font-bold text-white transition-all active:scale-[0.98]"
                   >
                     <Star className="size-4 fill-amber-400 text-amber-400" />
@@ -2061,6 +2381,7 @@ export function OrderDetailsView({
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.1 }}
+          data-pedido-detalhe-bloco="itens"
           className="rounded-3xl border border-zinc-100 bg-white p-5 shadow-sm"
         >
           <div className="mb-4 flex items-center justify-between">
@@ -2072,7 +2393,7 @@ export function OrderDetailsView({
             </span>
           </div>
 
-          <div className="space-y-4">
+          <div data-pedido-detalhe-lista-itens="" className="space-y-4">
             {order.items.map((item: OrderItem, idx: number) => (
               <div
                 key={idx}
@@ -2139,6 +2460,7 @@ export function OrderDetailsView({
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.2 }}
+          data-pedido-detalhe-bloco="resumo"
           className="rounded-3xl border border-zinc-100 bg-white p-5 shadow-sm"
         >
           <h4 className="mb-3 text-[15px] font-extrabold tracking-tight text-zinc-900">
@@ -2178,7 +2500,10 @@ export function OrderDetailsView({
               </div>
             )}
             <div className="my-3 border-t border-dashed border-zinc-200" />
-            <div className="flex items-baseline justify-between">
+            <div
+              data-pedido-detalhe-total=""
+              className="flex items-baseline justify-between"
+            >
               <span className="text-sm font-semibold text-zinc-500">
                 {rotuloDoTotal}
               </span>
@@ -2206,6 +2531,7 @@ export function OrderDetailsView({
           initial={{ opacity: 0, scale: 0.98 }}
           animate={{ opacity: 1, scale: 1 }}
           transition={{ delay: 0.3 }}
+          data-pedido-detalhe-bloco="informacoes"
           className="rounded-3xl border border-zinc-100 bg-white p-5 shadow-sm lg:col-span-2"
         >
           {/* Destino */}
@@ -2321,10 +2647,14 @@ export function OrderDetailsView({
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.35 }}
+          data-pedido-detalhe-bloco="acoes"
           className="overflow-hidden rounded-3xl border border-zinc-100 bg-white shadow-sm lg:col-span-2"
         >
           {lojaTemWhatsappAgora && (
-            <div className="border-b border-zinc-100 p-3 last:border-b-0">
+            <div
+              data-pedido-detalhe-contato=""
+              className="border-b border-zinc-100 p-3 last:border-b-0"
+            >
               <BotaoWhatsapp onClick={handleWhatsAppSupport}>
                 Falar com a loja
               </BotaoWhatsapp>
@@ -2455,6 +2785,7 @@ export function OrderDetailsView({
           {podeCancelarPedido && (
             <button
               ref={botaoCancelarPedidoRef}
+              data-pedido-detalhe-cancelar=""
               onClick={handleCancelOrder}
               disabled={isCancelling}
               className="flex w-full items-center gap-3 border-b border-zinc-100 px-5 py-3.5 text-left text-sm font-semibold text-red-600 transition-colors last:border-b-0 hover:bg-red-50 active:bg-red-100 disabled:opacity-50"
@@ -2523,6 +2854,7 @@ export function OrderDetailsView({
             {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- padrão APG de dialog: Esc no próprio container fecha (mesmo precedente em ImageAdjuster.tsx:1151) */}
             <div
               ref={avaliacaoFolhaRef}
+              data-pedido-detalhe-dialogo="avaliacao"
               tabIndex={-1}
               className="relative z-10 max-h-[calc(100dvh-var(--folha-acima-da-barra)-72px)] w-full max-w-md overflow-y-auto rounded-t-[2.5rem] bg-zinc-50 p-6 shadow-2xl duration-300 animate-in slide-in-from-bottom lg:max-h-[85dvh] lg:rounded-3xl"
               role="dialog"
@@ -2612,7 +2944,11 @@ export function OrderDetailsView({
         open={confirmandoDescarteAvaliacao}
         onOpenChange={setConfirmandoDescarteAvaliacao}
       >
-        <AlertDialogContent overlayClassName="z-[130]" className="z-[130]">
+        <AlertDialogContent
+          data-pedido-detalhe-dialogo="confirmacao"
+          overlayClassName="z-[130]"
+          className="z-[130]"
+        >
           <AlertDialogHeader>
             <AlertDialogTitle>Descartar o que você escreveu?</AlertDialogTitle>
             <AlertDialogDescription>
@@ -2639,6 +2975,7 @@ export function OrderDetailsView({
         onOpenChange={setPerguntandoCancelar}
       >
         <AlertDialogContent
+          data-pedido-detalhe-dialogo="confirmacao"
           overlayClassName="z-[130]"
           className="z-[130] sm:max-w-sm"
           onCloseAutoFocus={(event) => {

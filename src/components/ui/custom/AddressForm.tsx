@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { LinkNaoSeiMeuCep } from "@/components/ui/custom/LinkNaoSeiMeuCep";
 import { Switch } from "@/components/ui/switch";
 import { useStore } from "@/contexts/StoreContext";
 import type { ConfrontoDaEdicaoDoEndereco } from "@/hooks/useAddresses";
@@ -17,15 +18,7 @@ import {
 import { cn } from "@/lib/utils";
 import type { Address } from "@/types";
 import { zodResolver } from "@hookform/resolvers/zod";
-import {
-  AlertCircle,
-  ArrowUpRight,
-  Check,
-  Loader2,
-  Lock,
-  MapPin,
-  Plus,
-} from "lucide-react";
+import { AlertCircle, Check, Loader2, Lock, MapPin, Plus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Controller, useForm } from "react-hook-form";
 import * as z from "zod";
@@ -223,11 +216,6 @@ function escolhaDoApelido(
 // Melhor Envio usa 'S/N' quando o número falta).
 const SEM_NUMERO = "S/N";
 
-// Busca de CEP dos Correios para quem não sabe o próprio CEP. É só um link:
-// nenhum dado da pessoa sai do aparelho.
-const URL_DESCOBRIR_CEP =
-  "https://buscacepinter.correios.com.br/app/endereco/index.php";
-
 // Classes de campo — tokens do tema (claro/escuro e a cor da loja), nunca cor
 // fixa. Os estados de erro e de "achado" usam vermelho/esmeralda com variante
 // escura, o mesmo par que o resto do app já usa.
@@ -335,13 +323,15 @@ export function AddressForm({
     const limpo = formatarCep(form.getValues("cep")).limpo;
     if (limpo.length === 8) cepDoPreenchimentoAMaoRef.current = limpo;
   };
-  // Rua e bairro que a pessoa digitou à mão para o CEP atual. Apagar e digitar
-  // de novo o MESMO CEP refaz a busca, e a resposta não pode escrever por cima
-  // do que ela corrigiu (o checkout de convidado faz igual). Esvazia quando o
-  // CEP muda de verdade: o que ela digitou valia para o CEP anterior.
-  const camposEditadosAMaoRef = useRef(new Set<"street" | "neighborhood">());
+  // Rua, bairro, cidade e UF que a pessoa digitou à mão para o CEP atual.
+  // Apagar e digitar de novo o MESMO CEP refaz a busca, e a resposta não pode
+  // escrever por cima do que ela corrigiu (o checkout de convidado faz igual).
+  // Esvazia quando o CEP muda de verdade: o que ela digitou valia para o CEP anterior.
+  const camposEditadosAMaoRef = useRef(
+    new Set<"street" | "neighborhood" | "city" | "state">(),
+  );
   const escreverCampoDoCep = (
-    campo: "street" | "neighborhood",
+    campo: "street" | "neighborhood" | "city" | "state",
     valor: string,
   ) => {
     if (
@@ -401,10 +391,8 @@ export function AddressForm({
       } else if (eraDeOutroCep) {
         escreverCampoDoCep("neighborhood", "");
       }
-      if (endereco.localidade)
-        form.setValue("city", endereco.localidade, { shouldValidate: true });
-      if (endereco.uf)
-        form.setValue("state", endereco.uf, { shouldValidate: true });
+      if (endereco.localidade) escreverCampoDoCep("city", endereco.localidade);
+      if (endereco.uf) escreverCampoDoCep("state", endereco.uf);
 
       cepAssociadoRef.current = cepDaResposta;
       cepDoPreenchimentoAMaoRef.current = null;
@@ -571,6 +559,7 @@ export function AddressForm({
   const campoUf = form.register("state", {
     onChange: () => {
       setEditandoUf(true);
+      camposEditadosAMaoRef.current.add("state");
       marcarPreenchimentoAMao();
     },
   });
@@ -898,17 +887,7 @@ export function AddressForm({
             </p>
           )}
         </div>
-        {(!cepPronto || cepComProblema) && !buscandoCep && (
-          <a
-            href={URL_DESCOBRIR_CEP}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="ml-0.5 mt-2.5 inline-flex min-h-11 items-center gap-1 text-[12.5px] font-semibold text-foreground underline decoration-border underline-offset-4"
-          >
-            Não sei meu CEP
-            <ArrowUpRight className="size-3.5" />
-          </a>
-        )}
+        {(!cepPronto || cepComProblema) && !buscandoCep && <LinkNaoSeiMeuCep />}
       </div>
 
       {/* Cartão fantasma (antes do CEP) e cartão carregando (durante a busca) */}
@@ -1179,7 +1158,10 @@ export function AddressForm({
                   <input
                     id="city"
                     {...form.register("city", {
-                      onChange: marcarPreenchimentoAMao,
+                      onChange: () => {
+                        camposEditadosAMaoRef.current.add("city");
+                        marcarPreenchimentoAMao();
+                      },
                     })}
                     placeholder="Cidade"
                     disabled={loading}
@@ -1217,6 +1199,7 @@ export function AddressForm({
                       );
                       if (!sigla) return;
                       e.preventDefault();
+                      camposEditadosAMaoRef.current.add("state");
                       marcarPreenchimentoAMao();
                       form.setValue("state", sigla, {
                         shouldDirty: true,
@@ -1418,6 +1401,17 @@ export function AddressForm({
             "Salvar endereço"
           )}
         </Button>
+        {/* Só na edição: o pedido guarda a CÓPIA do endereço da compra (de
+            propósito), e quem corrige o endereço depois de pagar acha que a
+            correção vale para o pedido já feito. Pedido aberto ANTIGO (sem a
+            cópia) passa a usar o endereço novo; por isso a frase manda falar
+            com a loja em vez de prometer que o pedido não muda. */}
+        {initialData && (
+          <p className="mt-2 text-center text-[11.5px] font-medium text-muted-foreground">
+            Pedidos que você já fez guardam o endereço da compra. Para mudar a
+            entrega de um pedido em andamento, fale com a loja.
+          </p>
+        )}
         <p className="mt-2 flex items-center justify-center gap-1.5 text-[11.5px] font-medium text-muted-foreground">
           <Lock className="size-3" />
           Usado só para a entrega do seu pedido.

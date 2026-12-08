@@ -19,6 +19,7 @@ import {
   chaveDaTelaDoCheckout,
   esquecerAvisoDeSessaoQueCaiu,
   haAvisoDeSessaoQueCaiu,
+  registrarPagamentoDaContaNaTela,
 } from "@/lib/pagamento-na-tela-quando-a-sessao-cai";
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
@@ -364,5 +365,21 @@ describe("Checkout — a sessão cai com o Pix na tela (o caminho real, pela key
       await vi.advanceTimersByTimeAsync(0);
     });
     expect(hospedeiro.textContent).not.toContain(AVISO);
+  });
+
+  it("uma saída SEM tela de pagamento aberta apaga o aviso de uma queda anterior (não gruda)", () => {
+    const baixa = registrarPagamentoDaContaNaTela();
+    anotarSessaoQueCaiu();
+    expect(haAvisoDeSessaoQueCaiu()).toBe(true);
+    baixa();
+    anotarSessaoQueCaiu(); // saiu da conta de novo, agora sem Pix aberto
+    expect(haAvisoDeSessaoQueCaiu()).toBe(false);
+  });
+
+  it("a key do checkout é uma por conta: trocar de conta, ou sair, remonta a tela", () => {
+    expect(chaveDaTelaDoCheckout("u1")).not.toBe(chaveDaTelaDoCheckout("u2"));
+    expect(chaveDaTelaDoCheckout("u1")).not.toBe(chaveDaTelaDoCheckout(null));
+    expect(chaveDaTelaDoCheckout("u1")).toBe(chaveDaTelaDoCheckout("u1"));
+    expect(chaveDaTelaDoCheckout(null)).toBe(chaveDaTelaDoCheckout(undefined));
   });
 });

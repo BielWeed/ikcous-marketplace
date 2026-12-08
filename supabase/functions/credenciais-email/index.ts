@@ -57,6 +57,8 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { adminAtualDaSessao } from "../_shared/admin-atual.ts";
 import { chaveDeCifra, cifrar, decifrar } from "../_shared/credenciais-mp.ts";
 import { conferirDono, lerDonoDaLoja } from "../_shared/dono-da-loja.ts";
+import { codigoSeguroDoErro } from "../_shared/erro-seguro.ts";
+import { lerJsonLimitado } from "../_shared/ler-json-limitado.ts";
 import {
   avaliarLimiteDeTeste,
   classificarFalhaDeEnvio,
@@ -77,7 +79,7 @@ import {
   tentativasQueContam,
   validarUsuarioGmail,
 } from "../_shared/email-da-loja.ts";
-import { enviarEmail, verificarRemetente } from "../_shared/smtp.ts";
+import { enviarEmail, ErroDeEnvio, falhouAntesDoLogin, verificarRemetente } from "../_shared/smtp.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -87,6 +89,57 @@ const corsHeaders = {
 
 /** Quanto esperar pelo Google antes de desistir (a function não fica presa). */
 const TEMPO_DO_GOOGLE_MS = 25_000;
+/** A reconexão só vale se ainda houver tempo para completar o login. */
+const TEMPO_MINIMO_PARA_RECONECTAR_MS = 2_000;
+// Um reset ou timeout, por si só, pode ocorrer depois do AUTH.
+const OUTROS_CODIGOS_DE_CONEXAO_SMTP = new Set([
+  "ECONNECTION",
+  "ETIMEDOUT",
+  "ESOCKET",
+  "ECONNRESET",
+]);
+/** Teto streaming de leitura do corpo HTTP (32 KiB). */
+const LIMITE_CORPO_BYTES = 32 * 1024;
+/** Prazo máximo de cada chamada PostgREST (app_settings e dono_da_loja). */
+const TEMPO_DO_BANCO_MS = 4_000;
+/** Lista fechada de prefixos de erro interno permitidos no log do catch geral. */
+const CODIGOS_INTERNOS_SEGUROS = new Set([
+  "storage_leitura",
+  "storage_escrita",
+  "registro_ilegivel",
+  "tempo_esgotado",
+]);
+
+/**
+ * Impõe prazo máximo a qualquer `PromiseLike`, absorvendo eventual rejeição
+ * tardia após o estouro e opcionalmente disparando `aoEstourar` (ex.: abortar
+ * `AbortController` do fetch de autenticação).
+ */
+function comPrazoSeguro<T>(
+  promessa: PromiseLike<T>,
+  ms: number,
+  aoEstourar?: () => void,
+): Promise<T> {
+  const alvo = Promise.resolve(promessa);
+  alvo.catch(() => {});
+  if (!aoEstourar) {
+    return comTempoLimite(alvo, ms);
+  }
+  let relogio: ReturnType<typeof setTimeout> | undefined;
+  const estouro = new Promise<never>((_, rejeitar) => {
+    relogio = setTimeout(() => {
+      rejeitar(new Error("tempo_esgotado"));
+      try {
+        aoEstourar();
+      } catch {
+        // aborto melhor-esforço
+      }
+    }, ms);
+  });
+  return Promise.race([alvo, estouro]).finally(() => {
+    clearTimeout(relogio);
+  });
+}
 
 const json = (corpo: unknown, status: number): Response =>
   new Response(JSON.stringify(corpo), {
@@ -127,6 +180,8 @@ export type CredenciaisEmailDeps = {
   /** Relógio em ms. */
   agora?: () => number;
   tempoDoEnvioMs?: number;
+  /** Só o teste encurta; em produção vale `TEMPO_DO_BANCO_MS` (4 s). */
+  tempoDoBancoMs?: number;
 };
 
 /** O que a lojista lê quando o Google responde "tudo certo" ao teste. */
@@ -166,22 +221,57 @@ export async function handler(
   const env = deps.env ?? Deno.env;
   const agora = deps.agora ?? Date.now;
   const tempoDoEnvioMs = deps.tempoDoEnvioMs ?? TEMPO_DO_GOOGLE_MS;
+  const tempoDoBancoMs = deps.tempoDoBancoMs ?? TEMPO_DO_BANCO_MS;
   const enviar = deps.enviarEmail ?? enviarEmail;
   const verificar = deps.verificarRemetente ?? verificarRemetente;
+  const comPrazoDoBanco = <T>(promessa: PromiseLike<T>): Promise<T> =>
+    comPrazoSeguro(promessa, tempoDoBancoMs);
 
   // Porta de admin ANTES de qualquer leitura, escrita ou conversa com o Google.
   const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
   const serviceRoleKey = readKey("SUPABASE_SECRET_KEYS", "SUPABASE_SERVICE_ROLE_KEY");
+  const controleAuth = new AbortController();
+  const fetchAuth: typeof fetch = (input, init) => {
+    const base = deps.fetchImpl ?? globalThis.fetch;
+    const sinalExterno = init?.signal;
+    if (!sinalExterno) {
+      return base(input, { ...init, signal: controleAuth.signal });
+    }
+    const propagarAborto = () => controleAuth.abort();
+    if (sinalExterno.aborted) {
+      controleAuth.abort();
+    } else {
+      sinalExterno.addEventListener("abort", propagarAborto, { once: true });
+    }
+    return Promise.resolve(base(input, { ...init, signal: controleAuth.signal }))
+      .finally(() => sinalExterno.removeEventListener("abort", propagarAborto));
+  };
   const adminAtual = deps.adminAtual ??
     ((authorization: string | null) =>
       adminAtualDaSessao(authorization, {
         url: supabaseUrl,
         chavePublica: readKey("SUPABASE_PUBLISHABLE_KEYS", "SUPABASE_ANON_KEY"),
         chaveDeServico: serviceRoleKey,
-        fetchImpl: deps.fetchImpl,
+        fetchImpl: fetchAuth,
         rotulo: "[credenciais-email]",
       }));
-  const uidAdmin = await adminAtual(req.headers.get("Authorization"));
+  let uidAdmin: string | null;
+  try {
+    uidAdmin = await comPrazoSeguro(
+      Promise.resolve().then(() => adminAtual(req.headers.get("Authorization"))),
+      tempoDoBancoMs,
+      () => controleAuth.abort(),
+    );
+  } catch (err) {
+    console.error(
+      "[credenciais-email] falha ao verificar admin:",
+      codigoSeguroDoErro(err),
+    );
+    return json(
+      { erro: "Serviço temporariamente indisponível. Tente de novo em instantes." },
+      503,
+    );
+  }
   if (!uidAdmin) {
     return json(
       { erro: "Não autorizado: só o dono da loja mexe no e-mail da loja." },
@@ -189,22 +279,48 @@ export async function handler(
     );
   }
 
-  let corpo: any;
-  try {
-    corpo = await req.json();
-  } catch {
+  const leitura = await lerJsonLimitado(req, LIMITE_CORPO_BYTES);
+  if (!leitura.ok) {
+    if (leitura.erro === "payload_grande") {
+      return json(
+        { erro: "Corpo grande demais. Envie apenas os dados necessários." },
+        413,
+      );
+    }
     return json({ erro: "Corpo inválido: esperado JSON." }, 400);
   }
+  const dados = leitura.dados;
+  if (typeof dados !== "object" || dados === null || Array.isArray(dados)) {
+    return json({ erro: "Corpo inválido: esperado JSON." }, 400);
+  }
+  const corpo = dados as Record<string, any>;
 
-  const supabase = deps.supabase ?? createClient(supabaseUrl, serviceRoleKey);
+  let supabase: any;
+  if (deps.supabase) {
+    supabase = deps.supabase;
+  } else {
+    try {
+      supabase = createClient(supabaseUrl, serviceRoleKey);
+    } catch (err) {
+      console.error(
+        "[credenciais-email] falha ao criar o client do Supabase:",
+        codigoSeguroDoErro(err),
+      );
+      return json(
+        { erro: "Serviço temporariamente indisponível. Tente de novo em instantes." },
+        503,
+      );
+    }
+  }
 
   // Porta do DONO (24/11/2026): quem MUDA o e-mail da loja é só o dono. Só
   // `status` e `testar` ficam abertos a qualquer admin — a lista é das ações
   // ABERTAS, não das fechadas: ação nova ou desconhecida nasce restrita.
   if (!ACOES_ABERTAS_AO_ADMIN.has(corpo?.acao)) {
+    const leitorDoDono = deps.donoAtual ?? (() => lerDonoDaLoja(supabase));
     const permissao = await conferirDono(
       uidAdmin,
-      deps.donoAtual ?? (() => lerDonoDaLoja(supabase)),
+      () => comPrazoDoBanco(Promise.resolve().then(leitorDoDono)),
       "[credenciais-email]",
     );
     if (permissao === "so_o_dono") {
@@ -223,7 +339,7 @@ export async function handler(
     let registro: RegistroEmail | null = null;
     let problema: string | null = null;
     try {
-      registro = await lerRegistroEmail(supabase);
+      registro = await comPrazoDoBanco(lerRegistroEmail(supabase));
     } catch (erro) {
       if (erro instanceof Error && erro.message === "registro_ilegivel") {
         problema = "registro_ilegivel";
@@ -232,14 +348,32 @@ export async function handler(
       }
     }
     // A MESMA definição de quem envia (um lugar só): `origem` sai do resolvedor.
-    const remetente = await resolverRemetente(supabase, { env });
-    let saude: SaudeDoEnvio | null = null;
-    try {
-      saude = await lerSaudeDoEnvio(supabase);
-    } catch {
-      saude = null;
-    }
-    const cofrePronto = (await chaveDeCifra(env).catch(() => null)) !== null;
+    const remetente = await resolverRemetente(supabase, {
+      env,
+      tempoMs: Math.min(3_000, tempoDoBancoMs),
+    });
+    const [saude, cofrePronto, tetoComprovantesAtingido] = await Promise.all([
+      (async (): Promise<SaudeDoEnvio | null> => {
+        try {
+          return await comPrazoDoBanco(lerSaudeDoEnvio(supabase));
+        } catch {
+          return null;
+        }
+      })(),
+      chaveDeCifra(env).then((chave) => chave !== null).catch(() => false),
+      (async (): Promise<boolean> => {
+        if (typeof supabase?.rpc !== "function") return false;
+        try {
+          const resposta = await comPrazoSeguro(
+            supabase.rpc("o_teto_do_comprovante_da_loja_foi_atingido"),
+            3_000,
+          );
+          return !resposta?.error && resposta?.data === true;
+        } catch {
+          return false;
+        }
+      })(),
+    ]);
     return {
       usuario: registro?.usuario ?? null,
       senha_guardada: registro !== null,
@@ -249,6 +383,7 @@ export async function handler(
       painel_legivel: remetente.origem === "painel",
       cofre_pronto: cofrePronto,
       problema,
+      teto_comprovantes_atingido: tetoComprovantesAtingido,
       saude: saude
         ? {
           ultimo_envio_ok_em: saude.ultimo_envio_ok_em,
@@ -269,7 +404,7 @@ export async function handler(
    * Google). Devolve a Response de recusa, ou null quando pode seguir.
    */
   async function reservarTentativa(): Promise<Response | null> {
-    const saude = await lerSaudeDoEnvio(supabase);
+    const saude = await comPrazoDoBanco(lerSaudeDoEnvio(supabase));
     const agoraMs = agora();
     const limite = avaliarLimiteDeTeste(saude.tentativas_em, agoraMs);
     if (!limite.permitido) {
@@ -285,19 +420,19 @@ export async function handler(
       ...tentativasQueContam(saude.tentativas_em, agoraMs),
       new Date(agoraMs).toISOString(),
     ];
-    await gravarSaudeDoEnvio(supabase, saude); // se não grava, lança: não fala com o Google
+    await comPrazoDoBanco(gravarSaudeDoEnvio(supabase, saude)); // se não grava, lança: não fala com o Google
     return null;
   }
 
   /** Tira da saúde a falha do PAINEL (credencial nova ou removida: história nova). Melhor esforço. */
   async function limparFalhaDoPainel() {
     try {
-      const saude = await lerSaudeDoEnvio(supabase);
+      const saude = await comPrazoDoBanco(lerSaudeDoEnvio(supabase));
       if (saude.ultima_falha_origem !== "painel") return;
       saude.ultima_falha_em = null;
       saude.ultima_falha_origem = null;
       saude.codigo_falha = null;
-      await gravarSaudeDoEnvio(supabase, saude);
+      await comPrazoDoBanco(gravarSaudeDoEnvio(supabase, saude));
     } catch {
       console.error("[credenciais-email] não consegui limpar a saúde do envio");
     }
@@ -329,34 +464,61 @@ export async function handler(
         motivo: null,
         reserva: null,
       };
-      try {
-        await comTempoLimite(verificar(remetente), tempoDoEnvioMs);
-      } catch (erro) {
-        // Só a causa, em palavra fixa: o erro do SMTP carrega a configuração.
-        const motivo: MotivoDaFalha = erro instanceof Error &&
-            erro.message === "tempo_esgotado"
-          ? "sem_conexao"
-          : classificarFalhaDeEnvio(erro);
-        return json({ erro: mensagemDaFalha(motivo), motivo }, 422);
+      const prazoFinalMs = performance.now() + tempoDoEnvioMs;
+      for (const tentativa of [1, 2]) {
+        const inicio = performance.now();
+        const tempoRestanteMs = tentativa === 1 ? tempoDoEnvioMs : prazoFinalMs - inicio;
+        try {
+          await comPrazoSeguro(verificar(remetente, { prazoFinalMs }), tempoRestanteMs);
+          break;
+        } catch (erro) {
+          const expirou = erro instanceof Error && erro.message === "tempo_esgotado";
+          const codigo = erro instanceof ErroDeEnvio ? erro.codigo : null;
+          const antesDoLogin = falhouAntesDoLogin(codigo);
+          const motivo: MotivoDaFalha = expirou || antesDoLogin
+            ? "sem_conexao"
+            : classificarFalhaDeEnvio(erro);
+          if (motivo === "sem_conexao") {
+            // Só códigos fixos. O erro original do SMTP pode carregar a configuração.
+            console.warn("[credenciais-email] falha ao conectar ao Google", {
+              tentativa,
+              codigo: codigo && (antesDoLogin || OUTROS_CODIGOS_DE_CONEXAO_SMTP.has(codigo))
+                ? codigo
+                : expirou
+                ? "prazo_esgotado"
+                : "sem_codigo",
+              duracaoMs: Math.round(performance.now() - inicio),
+            });
+            if (
+              tentativa === 1 && antesDoLogin &&
+              prazoFinalMs - performance.now() >= TEMPO_MINIMO_PARA_RECONECTAR_MS
+            ) {
+              continue;
+            }
+          }
+          return json({ erro: mensagemDaFalha(motivo), motivo }, 422);
+        }
       }
 
       const { cifrado, iv } = await cifrar(senha.senha, chave);
       const em = new Date(agora()).toISOString();
-      await gravarRegistroEmail(supabase, {
-        usuario: usuario.usuario,
-        senha_cifrada: cifrado,
-        iv,
-        atualizado_em: em,
-        // O login foi aceito agora há pouco: é o primeiro "teste" desta credencial.
-        ultimo_teste: { ok: true, em, motivo: null },
-      });
+      await comPrazoDoBanco(
+        gravarRegistroEmail(supabase, {
+          usuario: usuario.usuario,
+          senha_cifrada: cifrado,
+          iv,
+          atualizado_em: em,
+          // O login foi aceito agora há pouco: é o primeiro "teste" desta credencial.
+          ultimo_teste: { ok: true, em, motivo: null },
+        }),
+      );
       await limparFalhaDoPainel();
       return json(await montarStatus(), 200);
     }
 
     // ── testar: UM e-mail, só para o próprio Gmail cadastrado ────────────────
     if (corpo?.acao === "testar") {
-      const registro = await lerRegistroEmail(supabase);
+      const registro = await comPrazoDoBanco(lerRegistroEmail(supabase));
       if (!registro) {
         return json(
           { erro: "Salve o Gmail e a senha de app antes de mandar o e-mail de teste." },
@@ -384,11 +546,14 @@ export async function handler(
         // Sem reserva: o teste prova a credencial do PAINEL, não a do ambiente.
         reserva: null,
         registrarSaude: (resultado) =>
-          registrarSaudeDoEnvio(supabase, resultado, { agora }),
+          registrarSaudeDoEnvio(supabase, resultado, {
+            agora,
+            tempoMs: Math.min(3_000, tempoDoBancoMs),
+          }),
       };
       let motivo: MotivoDaFalha | null = null;
       try {
-        await comTempoLimite(
+        await comPrazoSeguro(
           enviar(
             {
               para: registro.usuario,
@@ -396,6 +561,7 @@ export async function handler(
               html: htmlDoTeste(),
             },
             remetente,
+            { prazoFinalMs: performance.now() + tempoDoEnvioMs },
           ),
           tempoDoEnvioMs,
         );
@@ -406,9 +572,11 @@ export async function handler(
       }
 
       const em = new Date(agora()).toISOString();
-      const gravou = await gravarResultadoDoTesteEmail(supabase, registro, {
-        ok: motivo === null, em, motivo,
-      });
+      const gravou = await comPrazoDoBanco(
+        gravarResultadoDoTesteEmail(supabase, registro, {
+          ok: motivo === null, em, motivo,
+        }),
+      );
       if (!gravou) {
         console.log("[credenciais-email] cadastro alterado; resultado não persistido");
       }
@@ -422,7 +590,7 @@ export async function handler(
 
     // ── remover: apaga o registro; o que vale volta a ser o ambiente ─────────
     if (corpo?.acao === "remover") {
-      await removerRegistroEmail(supabase);
+      await comPrazoDoBanco(removerRegistroEmail(supabase));
       await limparFalhaDoPainel();
       return json(await montarStatus(), 200);
     }
@@ -436,7 +604,9 @@ export async function handler(
     // texto de erro do banco (que pode carregar a linha) nunca sobe.
     const prefixo = erro instanceof Error ? erro.message.split(":")[0] : "erro";
     console.error(
-      `[credenciais-email] falha interna (${prefixo.startsWith("storage_") || prefixo === "registro_ilegivel" ? prefixo : "inesperada"})`,
+      `[credenciais-email] falha interna (${
+        CODIGOS_INTERNOS_SEGUROS.has(prefixo) ? prefixo : "inesperada"
+      })`,
     );
     return json({ erro: MENSAGEM_FALHA_INTERNA }, 500);
   }

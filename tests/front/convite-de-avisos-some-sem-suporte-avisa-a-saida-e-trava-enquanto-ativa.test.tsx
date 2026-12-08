@@ -118,7 +118,6 @@ describe("convite de avisos: sai sem suporte, avisa a saída e trava enquanto at
   it.each([
     "admin",
     "admin-orders",
-    "order-success",
     "cart",
     "checkout",
     "product-detail",

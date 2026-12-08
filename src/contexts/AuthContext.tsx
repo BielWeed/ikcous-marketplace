@@ -43,7 +43,9 @@ import {
   MENSAGEM_CADASTRO_LOJA_SEM_ENVIO,
   MENSAGEM_LIMITE_DE_EMAIL_DA_LOJA,
   MENSAGEM_RECUPERACAO_ENVIO_DA_LOJA_FALHOU,
+  MENSAGEM_RECUPERACAO_ENVIO_DA_LOJA_FALHOU_PAINEL,
   MENSAGEM_RECUPERACAO_LOJA_SEM_ENVIO,
+  MENSAGEM_RECUPERACAO_LOJA_SEM_ENVIO_PAINEL,
   MENSAGEM_REENVIO_ENVIO_DA_LOJA_FALHOU,
   MENSAGEM_REENVIO_LOJA_SEM_ENVIO,
   falhaDeEnvioDeEmail,
@@ -87,6 +89,10 @@ import {
 import { apagarRetratoDoConvidado } from "@/lib/retrato-do-convidado";
 import { sessaoAindaEhDoDono } from "@/lib/sessao-ainda-e-do-dono";
 import { supabase } from "@/lib/supabase";
+import {
+  MENSAGEM_SENHA_LONGA,
+  erroDeSenhaLongaDoServidor,
+} from "@/lib/teto-da-senha";
 import { limparCachesDeAdmin } from "@/utils/admin_cache";
 import { PrazoEsgotado, comPrazo } from "@/utils/com-prazo";
 import { AvisoWhatsappGoogle } from "@/views/shared/AvisoWhatsappGoogle";
@@ -154,6 +160,15 @@ function enderecoEhDoPainel(caminho: string): boolean {
 // exceção segue exatamente o caminho que já tinha.
 const PRAZO_DA_AUTENTICACAO_MS = 15_000;
 
+// PRAZO DE LEITURA DO PERFIL E VERIFICAÇÃO DA CONTA NO BOOT (T53-05):
+// `getSession`/`get_my_complete_profile` em `fetchProfile()` e `getUser()` na
+// verificação em segundo plano do boot (normal e sessão tardia). Rede
+// "pendurada" (socket half-open) travava chamadores de `fetchProfile()` e
+// prendia `isVerifying`/`isFirstMount` em `true`. 15 s: generoso para rede
+// lenta; estouro em `getUser()` cai no `catch` preservando CONTA-02 (nunca
+// desloga por lentidão ou falha de rede) e libera as travas no `finally`.
+const PRAZO_LEITURA_PERFIL_E_CONTA_MS = 15_000;
+
 const MENSAGEM_LOGIN_SEM_RESPOSTA =
   "A conexão está lenta e a entrada não foi confirmada. Tente de novo em instantes.";
 const MENSAGEM_CADASTRO_SEM_RESPOSTA =
@@ -180,6 +195,39 @@ function comPrazoDeAutenticacao<T>(
   return aguardarComPrazo(requisicao, PRAZO_DA_AUTENTICACAO_MS, () =>
     erroDeConsultaSemResposta(mensagemSemResposta),
   );
+}
+
+// Depois de trocar a senha, as OUTRAS sessões da conta caem (02/12/2026): sem
+// isto, o celular perdido ou roubado seguia logado com a sessão antiga — cancelando
+// pedido e pedindo estorno — mesmo com a senha antiga já morta. `scope: 'others'`
+// (@supabase/auth-js, GoTrueClient.signOut) revoga todas as sessões da conta MENOS
+// esta e NÃO dispara `SIGNED_OUT` aqui; `global` e `local` tirariam ESTE aparelho,
+// justamente o de quem acabou de trocar a senha. Efeito aceito: o PC do balcão
+// pede login de novo.
+//
+// NUNCA lança e nunca devolve erro: a senha JÁ foi trocada quando isto roda, e a
+// falha da derrubada (rede, prazo, resposta fora do protocolo) não pode desfazer a
+// troca nem virar "erro" na tela — só fica registrada no console. Sem aviso
+// na tela de propósito: este arquivo não tem aviso de "feito, mas faltou uma parte"
+// para a troca de senha (só toast de sucesso ou de erro), e um erro aqui mentiria.
+async function encerrarOutrasSessoesDaConta(): Promise<void> {
+  try {
+    const { error } = await comPrazoDeAutenticacao(
+      supabase.auth.signOut({ scope: "others" }),
+      "Encerrar as outras sessões sem resposta no prazo.",
+    );
+    if (error) {
+      console.error(
+        "[Auth] Senha trocada, mas não foi possível encerrar as outras sessões:",
+        error.message,
+      );
+    }
+  } catch (err) {
+    console.error(
+      "[Auth] Senha trocada, mas não foi possível encerrar as outras sessões:",
+      err instanceof Error ? err.message : err,
+    );
+  }
 }
 
 interface AuthContextType {
@@ -309,6 +357,23 @@ function gravarAtalhoDeLojista(chave: string, valor: string): void {
 // `sb-<ref>-auth-token` (+ `-user`) e `sb-<ref>-auth-token-code-verifier`.
 const ehChaveDaSessaoDoSupabase = (chave: string) =>
   chave.includes("-auth-token") || chave.includes("-code-verifier");
+
+function limparChavesDaSessaoDoSupabase() {
+  // A sessão que só existe na cópia em memória (aparelho cheio) não aparece
+  // na varredura abaixo; `getSession` a leria e RENOVARIA a conta que saiu.
+  esquecerDaMemoriaDoLocal(ehChaveDaSessaoDoSupabase);
+  if (typeof window === "undefined") return;
+  try {
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const key = localStorage.key(i);
+      if (key && ehChaveDaSessaoDoSupabase(key)) {
+        localStorage.removeItem(key);
+      }
+    }
+  } catch {
+    // Armazenamento bloqueado: não há token local que se alcance.
+  }
+}
 
 function clearLocalUserData() {
   // lote-752: a sessão caiu com a tela de pagamento da conta aberta? O checkout
@@ -881,7 +946,14 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       let currentUser = passedUser;
       if (!currentUser) {
         const contaAntesDaLeitura = activeUserIdRef.current;
-        const { data, error } = await supabase.auth.getSession();
+        const { data, error } = await aguardarComPrazo(
+          supabase.auth.getSession(),
+          PRAZO_LEITURA_PERFIL_E_CONTA_MS,
+          () =>
+            erroDeConsultaSemResposta(
+              "Leitura da sessão no perfil sem resposta no prazo.",
+            ),
+        );
         if (error) throw error;
         currentUser = data.session?.user;
         if (!currentUser && activeUserIdRef.current === contaAntesDaLeitura) {
@@ -893,7 +965,12 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       }
 
       const consulta = ++consultaDoPerfilRef.current;
-      const { data, error } = await supabase.rpc("get_my_complete_profile");
+      const { data, error } = await aguardarComPrazo(
+        Promise.resolve(supabase.rpc("get_my_complete_profile")),
+        PRAZO_LEITURA_PERFIL_E_CONTA_MS,
+        () =>
+          erroDeConsultaSemResposta("Leitura do perfil sem resposta no prazo."),
+      );
       // A resposta pertence à conta que iniciou a leitura, mesmo chegando após a troca.
       if (activeUserIdRef.current !== currentUser.id) return false;
       if (error) {
@@ -924,6 +1001,52 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const isFirstMount = useRef(true);
 
   useEffect(() => {
+    // Encerramento local disparado pelo boot (normal ou sessão tardia) quando o
+    // servidor prova que a sessão em cache não vale mais. Se `signOut` falhar,
+    // lançar ou concluir sem emitir `SIGNED_OUT`, ainda limpamos estado React,
+    // dados locais e chaves do Supabase — sem `toast.error` e sem derrubar uma
+    // outra conta que tenha entrado concorrentemente enquanto `signOut` corria.
+    const encerrarSessaoLocalDoBoot = async (contaVerificadaId: string) => {
+      const encerramentosAntes = encerramentosDaSessaoRef.current;
+      let signOutFalhou = false;
+      try {
+        const { error } = await supabase.auth.signOut({ scope: "local" });
+        if (error) {
+          signOutFalhou = true;
+          console.error("[Auth] Boot local signOut failed:", error.message);
+        }
+      } catch (err) {
+        signOutFalhou = true;
+        console.error("[Auth] Boot local signOut exception:", err);
+      }
+
+      if (
+        activeUserIdRef.current !== null &&
+        activeUserIdRef.current !== contaVerificadaId
+      ) {
+        return;
+      }
+
+      activeUserIdRef.current = null;
+      adminConfirmadoRef.current = null;
+      contaDaRecuperacaoRef.current = null;
+      setSession(null);
+      setUser(null);
+      setProfile(null);
+      setAdminStatus("not-admin");
+      setAdminVerificacaoFalhou(false);
+      setIsPasswordRecovery(false);
+
+      if (
+        signOutFalhou ||
+        encerramentosDaSessaoRef.current === encerramentosAntes
+      ) {
+        encerramentosDaSessaoRef.current++;
+        clearLocalUserData();
+        limparChavesDaSessaoDoSupabase();
+      }
+    };
+
     // Immediate session resolution with internal timeout guard
     const initAuth = async () => {
       if (hasInited.current) return;
@@ -987,7 +1110,14 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
                   const {
                     data: { user: verifiedUser },
                     error: verifyError,
-                  } = await supabase.auth.getUser();
+                  } = await aguardarComPrazo(
+                    supabase.auth.getUser(),
+                    PRAZO_LEITURA_PERFIL_E_CONTA_MS,
+                    () =>
+                      erroDeConsultaSemResposta(
+                        "Verificação da sessão tardia sem resposta no prazo.",
+                      ),
+                  );
 
                   const sessaoSegueAtiva =
                     activeUserIdRef.current === sessaoTardia.user.id;
@@ -1007,11 +1137,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
                       console.warn(
                         "[Auth] Stale/Invalid late session detected. Forcing signOut.",
                       );
-                      await supabase.auth.signOut({ scope: "local" });
-                      setSession(null);
-                      setUser(null);
-                      activeUserIdRef.current = null;
-                      setAdminStatus("not-admin");
+                      await encerrarSessaoLocalDoBoot(sessaoTardia.user.id);
                       return;
                     }
 
@@ -1052,13 +1178,15 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
                     }
                   } else if (sessaoSegueAtiva) {
                     // O servidor respondeu que não há user para esta sessão.
-                    await supabase.auth.signOut({ scope: "local" });
-                    setSession(null);
-                    setUser(null);
-                    activeUserIdRef.current = null;
-                    setAdminStatus("not-admin");
+                    await encerrarSessaoLocalDoBoot(sessaoTardia.user.id);
                   }
                 } catch (err) {
+                  if (ehConsultaSemResposta(err)) {
+                    console.warn(
+                      "[Auth] Late session verification timed out. Keeping cached session.",
+                    );
+                    return;
+                  }
                   console.error("[Auth] Late session verify exception:", err);
                 }
               })();
@@ -1087,7 +1215,14 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
               const {
                 data: { user: verifiedUser },
                 error: verifyError,
-              } = await supabase.auth.getUser();
+              } = await aguardarComPrazo(
+                supabase.auth.getUser(),
+                PRAZO_LEITURA_PERFIL_E_CONTA_MS,
+                () =>
+                  erroDeConsultaSemResposta(
+                    "Verificação da sessão no boot sem resposta no prazo.",
+                  ),
+              );
 
               // A resposta é da conta que abriu o boot (`initSes`). Se a
               // pessoa saiu ou entrou em outra conta enquanto ela vinha, é
@@ -1111,11 +1246,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
                   console.warn(
                     "[Auth] Stale/Invalid session detected. Forcing signOut.",
                   );
-                  await supabase.auth.signOut({ scope: "local" });
-                  setSession(null);
-                  setUser(null);
-                  activeUserIdRef.current = null;
-                  setAdminStatus("not-admin");
+                  await encerrarSessaoLocalDoBoot(initSes.user.id);
                   return;
                 }
 
@@ -1180,10 +1311,15 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
                   console.error("[Auth] init checkAdmin error:", err),
                 );
               } else {
-                await supabase.auth.signOut({ scope: "local" });
-                activeUserIdRef.current = null;
+                await encerrarSessaoLocalDoBoot(initSes.user.id);
               }
             } catch (err) {
+              if (ehConsultaSemResposta(err)) {
+                console.warn(
+                  "[Auth] Session verification timed out. Keeping cached session.",
+                );
+                return;
+              }
               console.error("[Auth] Background verify exception:", err);
             } finally {
               isVerifying.current = false;
@@ -1501,6 +1637,13 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
             // defeito que este lote existe para matar: a tela nomeando um
             // conserto que não conserta.
             "Senha muito fraca. Escolha outra senha.";
+        } else if (erroDeSenhaLongaDoServidor(error)) {
+          // Senha com mais de 72 BYTES (o teto do bcrypt no GoTrue). A tela já
+          // confere antes de enviar; esta é a rede de segurança. Só vale com a
+          // MENSAGEM do teto: o `validation_failed` em si segue de fora (ver
+          // abaixo) e este caso não revela se há conta (a conferência de
+          // senha roda antes de olhar o e-mail).
+          message = MENSAGEM_SENHA_LONGA;
         } else if (error.code === "email_address_invalid") {
           // E-mail digitado errado ("maria@gmial"): causa única e que não
           // revela se há conta. `validation_failed` fica de fora de
@@ -1578,7 +1721,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       const { error } = await comPrazoDeAutenticacao(
         supabase.auth.signInWithOAuth({
           provider: "google",
-          options: { redirectTo },
+          // select_account: o Google mostra a lista de contas, em vez de
+          // entrar direto na que o navegador ainda mantém (aparelho comum).
+          options: { redirectTo, queryParams: { prompt: "select_account" } },
         }),
         MENSAGEM_LOGIN_SEM_RESPOSTA,
       );
@@ -1599,14 +1744,32 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       let resposta: Awaited<
         ReturnType<typeof supabase.auth.signInWithPassword>
       >;
-      try {
-        resposta = await comPrazoDeAutenticacao(
-          supabase.auth.signInWithPassword({
-            email,
-            password: senha,
-          }),
+      const entrarCom = (password: string) =>
+        comPrazoDeAutenticacao(
+          supabase.auth.signInWithPassword({ email, password }),
           MENSAGEM_LOGIN_SEM_RESPOSTA,
         );
+      try {
+        // 1ª tentativa: a senha EXATAMENTE como veio (quem tem espaço de
+        // verdade na senha entra aqui, sem passar pela 2ª).
+        resposta = await entrarCom(senha);
+        // 2ª tentativa, UMA só: a senha provisória chega por WhatsApp e a
+        // colagem costuma deixar espaço ou quebra de linha nas pontas. Só se a
+        // 1ª voltou "credenciais inválidas" (nunca conta banida, e-mail não
+        // confirmado, 429 ou erro de servidor, que não dependem da senha) e a
+        // senha aparada difere e não é vazia. Nunca há 3ª chamada. O aparo é só
+        // de LOGIN: cadastro e troca de senha seguem gravando a senha crua.
+        // Sem contador de tentativas no cliente; o limite é o do GoTrue, por IP.
+        const aparada = senha.trim();
+        if (
+          resposta.error &&
+          (resposta.error.code === "invalid_credentials" ||
+            resposta.error.message?.includes("Invalid login credentials")) &&
+          aparada !== senha &&
+          aparada !== ""
+        ) {
+          resposta = await entrarCom(aparada);
+        }
       } catch (erroDeRede) {
         if (!ehConsultaSemResposta(erroDeRede)) {
           if (audience === "admin") throw erroDeRede;
@@ -1749,21 +1912,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       setAdminVerificacaoFalhou(false);
       setIsPasswordRecovery(false);
       clearLocalUserData();
-      // A sessão que só existe na cópia em memória (aparelho cheio) não aparece
-      // na varredura abaixo; `getSession` a leria e RENOVARIA a conta que saiu.
-      esquecerDaMemoriaDoLocal(ehChaveDaSessaoDoSupabase);
-      if (typeof window !== "undefined") {
-        try {
-          for (let i = localStorage.length - 1; i >= 0; i--) {
-            const key = localStorage.key(i);
-            if (key && ehChaveDaSessaoDoSupabase(key)) {
-              localStorage.removeItem(key);
-            }
-          }
-        } catch {
-          // Armazenamento bloqueado: não há token local que se alcance.
-        }
-      }
+      limparChavesDaSessaoDoSupabase();
     } else {
       activeUserIdRef.current = null;
       setSession(null);
@@ -1864,10 +2013,11 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           window.location.origin + window.location.pathname,
         );
         retorno.searchParams.set("type", "recovery");
-        if (
+        const pedidoDoPainel =
           retorno.pathname === "/auth" &&
-          new URLSearchParams(window.location.search).get("origem") === "painel"
-        ) {
+          new URLSearchParams(window.location.search).get("origem") ===
+            "painel";
+        if (pedidoDoPainel) {
           retorno.searchParams.set("origem", "painel");
         }
         const { error } = await comPrazoDeAutenticacao(
@@ -1900,9 +2050,13 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
             status: "error",
             message:
               falhaDeEnvio === "loja_sem_envio"
-                ? MENSAGEM_RECUPERACAO_LOJA_SEM_ENVIO
+                ? pedidoDoPainel
+                  ? MENSAGEM_RECUPERACAO_LOJA_SEM_ENVIO_PAINEL
+                  : MENSAGEM_RECUPERACAO_LOJA_SEM_ENVIO
                 : falhaDeEnvio === "envio_da_loja_falhou"
-                  ? MENSAGEM_RECUPERACAO_ENVIO_DA_LOJA_FALHOU
+                  ? pedidoDoPainel
+                    ? MENSAGEM_RECUPERACAO_ENVIO_DA_LOJA_FALHOU_PAINEL
+                    : MENSAGEM_RECUPERACAO_ENVIO_DA_LOJA_FALHOU
                   : falhaDeEnvio === "limite_da_loja"
                     ? MENSAGEM_LIMITE_DE_EMAIL_DA_LOJA
                     : MENSAGEM_LINK_DE_RECUPERACAO_NAO_ENVIADO,
@@ -2023,6 +2177,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
             // defeito que este lote existe para matar: a tela nomeando um
             // conserto que não conserta.
             "Senha muito fraca. Escolha outra senha.";
+        } else if (erroDeSenhaLongaDoServidor(error)) {
+          // Mais de 72 BYTES: rede de segurança, a tela já confere antes.
+          message = MENSAGEM_SENHA_LONGA;
         } else if (error.code === "reauthentication_needed") {
           message =
             "Por segurança, é preciso fazer login novamente antes de trocar a senha.";
@@ -2032,6 +2189,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       }
       toast.success("Senha atualizada com sucesso!");
       setIsPasswordRecovery(false);
+      // Só aqui, com a troca CONFIRMADA: recusa ou prazo estourado acima já
+      // retornaram (a senha pode não ter mudado, não há o que proteger).
+      await encerrarOutrasSessoesDaConta();
       return true;
     },
     [],

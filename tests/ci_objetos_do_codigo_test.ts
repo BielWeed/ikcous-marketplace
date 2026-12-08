@@ -189,18 +189,19 @@ Deno.test("objetos-da-frota: só leitura (contents: read), só disparo manual, n
   assert(!/:\s*write\b/.test(textoFrota()), "alguma permissão de escrita");
 });
 
-Deno.test("objetos-da-frota: UMA loja por execução, pelo menu FECHADO gerado do cadastro (só assinantes), com expected_sha obrigatório", () => {
+Deno.test("objetos-da-frota: UMA loja por execução, com projeto string obrigatório validado pelo cadastro (só assinantes) e expected_sha obrigatório", () => {
   const inputs = gatilhosDe(docFrota()).workflow_dispatch.inputs;
-  assertEquals(inputs.projeto.type, "choice");
-  assertEquals(
-    inputs.projeto.options,
-    lojasFrota.assinantes(lojasFrota.carregarLojas()).map((l) => l.projeto),
-  );
-  assert(inputs.projeto.options.includes(inputs.projeto.default));
+  const assinantes = lojasFrota
+    .assinantes(lojasFrota.carregarLojas())
+    .map((l) => l.projeto);
+  assertEquals(inputs.projeto.type, "string");
+  assertEquals(inputs.projeto.required, true);
+  assert(!Object.hasOwn(inputs.projeto, "options"));
+  assert(assinantes.includes(inputs.projeto.default));
   for (const p of ["ikcous-publicada", "savy"])
-    assert(inputs.projeto.options.includes(p), `${p} fora do menu`);
+    assert(assinantes.includes(p), `${p} fora das assinantes do cadastro`);
   assertEquals(inputs.expected_sha.required, true);
-  assertStringIncludes(textoFrota(), "# LOJAS-OPCOES-ASSINANTES-INICIO");
+  assert(!textoFrota().includes("LOJAS-OPCOES"));
 });
 
 Deno.test("objetos-da-frota: na ordem, sha antes de tudo, loja no cadastro antes do segredo, e o detector com --loja e o segredo gerado", () => {
@@ -272,8 +273,10 @@ Deno.test("objetos-da-frota: em sincronia com o cadastro, e o gerador cobre o ar
   const cad = lojasFrota.validarCadastro(bruto);
   const novo = geradorFrota.sincronizar(atual, cad);
   const inputs = gatilhosDe(parse(novo)).workflow_dispatch.inputs;
+  assertEquals(inputs.projeto.type, "string");
+  assert(!Object.hasOwn(inputs.projeto, "options"));
   for (const l of ["loja-propria-x", "loja-org-a", "loja-org-b"])
-    assert(inputs.projeto.options.includes(l), `${l} fora do menu`);
+    assert(lojasFrota.lojaDoProjeto(l, cad)?.classe === "assinante", l);
   assertStringIncludes(
     novo,
     "SUPABASE_ACCESS_TOKEN_PROPRIA_X: ${{ inputs.projeto == 'loja-propria-x' && secrets.SUPABASE_ACCESS_TOKEN_PROPRIA_X || '' }}",

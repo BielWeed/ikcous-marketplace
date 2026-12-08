@@ -8,6 +8,7 @@
 import {
   linkWhatsappDoCliente,
   linkWhatsappDoClienteDoBalcao,
+  removerSurrogatesOrfaos,
 } from "@/lib/whatsapp-do-cliente";
 import { describe, expect, it } from "vitest";
 
@@ -133,5 +134,44 @@ describe("linkWhatsappDoCliente — zero de tronco, operadora e 0055 (painel de 
   it("zero na frente de número curto demais continua sem link", () => {
     expect(linkWhatsappDoCliente("099999-9999")).toBeNull();
     expect(linkWhatsappDoCliente("034 9999")).toBeNull();
+  });
+});
+
+describe("removerSurrogatesOrfaos", () => {
+  const ALTO = "\uD83D";
+  const ALTO_2 = "\uD83C";
+  const BAIXO = "\uDE00";
+  const PAR_MIN = "\uD800\uDC00";
+  const PAR_MAX = "\uDBFF\uDFFF";
+
+  it("preserva string vazia, emojis válidos, acentos, pontuação e quebras de linha", () => {
+    expect(removerSurrogatesOrfaos("")).toBe("");
+    const texto = "Olá, Ana! 👋\nPedido #123 🎉\r\nSacola 🛍️ — 👩🏽\u200d🍳";
+    expect(removerSurrogatesOrfaos(texto)).toBe(texto);
+  });
+
+  it("remove substitutos órfãos em todas as bordas sem perder pares válidos nem vizinhos", () => {
+    expect(removerSurrogatesOrfaos(`Ana${ALTO}`)).toBe("Ana");
+    expect(removerSurrogatesOrfaos(`${ALTO}Ana`)).toBe("Ana");
+    expect(removerSurrogatesOrfaos(`${BAIXO}Ana${BAIXO}`)).toBe("Ana");
+    expect(removerSurrogatesOrfaos(`A${ALTO_2}${ALTO}B`)).toBe("AB");
+    expect(removerSurrogatesOrfaos(`A${ALTO_2}😀B`)).toBe("A😀B");
+    expect(removerSurrogatesOrfaos(`A😀${BAIXO}B`)).toBe("A😀B");
+    expect(removerSurrogatesOrfaos(`A${BAIXO}${ALTO}B`)).toBe("AB");
+    expect(removerSurrogatesOrfaos("\uD800\uDBFF\uDC00\uDFFF")).toBe(
+      "\uDBFF\uDC00",
+    );
+    expect(
+      removerSurrogatesOrfaos(`\uD7FF${PAR_MIN}\uD800${PAR_MAX}\uDFFF\uE000`),
+    ).toBe(`\uD7FF${PAR_MIN}${PAR_MAX}\uE000`);
+  });
+
+  it("é idempotente e garante encodeURIComponent sem URIError", () => {
+    const sujo = `Linha 1 ${ALTO} 🎉\nLinha 2 ${BAIXO}${ALTO_2} 👋\nFim ${ALTO}`;
+    const limpo = removerSurrogatesOrfaos(sujo);
+    expect(limpo).toBe("Linha 1  🎉\nLinha 2  👋\nFim ");
+    expect(removerSurrogatesOrfaos(limpo)).toBe(limpo);
+    expect(() => encodeURIComponent(limpo)).not.toThrow();
+    expect(decodeURIComponent(encodeURIComponent(limpo))).toBe(limpo);
   });
 });

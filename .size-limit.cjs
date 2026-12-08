@@ -244,7 +244,56 @@ module.exports = [
     // reagrupamento de pedacos do #2327. Proximo 1 kB. Nenhum codigo cortado. Regra do dono: o teto sobe.
     // Com o lote-800 (aviso em massa) no fim do trem, o build local mediu 717,11 kB (o reagrupamento de
     // pedacos passou 717): os 718 ficam com 0,89 kB de folga.
-    limit: "718 kB",
+    // 02/12/2026 (edicao offline do produto, #2377): 718 -> 719 kB. O CI mediu 718,09 kB (94 B acima):
+    // a releitura por campo e a regra de conflito da fila offline (src/lib/conflito-da-edicao-offline.ts)
+    // entram no pedaco do painel de produtos. Proximo 1 kB para o ruido de hash dos chunks. Nenhum codigo
+    // cortado. Regra do dono: o teto sobe, nada foi trocado por algo mais arriscado.
+    // 02/12/2026 (trem 1, banner que guarda a arte): 719 -> 720 kB. Medido 718,72 kB com todas as pecas
+    // do trem juntas (folga de 0,28 kB, menos que o ruido de hash dos chunks). Nenhum codigo cortado.
+    // Regra do dono: o teto sobe, nada foi trocado por algo mais arriscado.
+    // 02/12/2026 (vitrine avisa quando mostra so parte da loja, #2398): 720 -> 721 kB. O build local
+    // (fixture) depois de juntar com a base nova (trem 1 + #2441 + #2442) mediu 720,4 kB (painel 639,38 kB):
+    // 0,4 kB acima dos 720 kB da base e 0,6 kB abaixo de 721 kB. O aviso de lista incompleta
+    // (FaixaDeCatalogoParcial), a continuacao de onde parou no StoreContext e a linha da ordem por preco na
+    // Home e na Busca nao viram React.lazy: o aviso aparece justo quando a rede falhou, e um pedaco
+    // carregado sob demanda nao chegaria. Nada do painel entrou na vitrine. Nenhum codigo cortado. Regra do
+    // dono: o teto sobe, nada foi trocado por algo mais arriscado.
+    // 02/12/2026 (trem 5, #2398 + canais realtime que nao ficam surdos): 721 -> 722 kB. O build local
+    // (fixture) do lote combinado mediu 721,06 kB (58 B acima de 721 kB; painel 639,24 kB, folga 0,76 kB):
+    // soma a faixa/retomada de catalogo parcial (#2398) com a fila de saidas e reconexao realtime
+    // (realtime-saidas, realtimeSyncEngine e hooks compartilhados). 722 kB deixa 0,94 kB de folga para
+    // ruido de brotli/hash no CI. Nenhum codigo cortado. Regra do dono: o teto sobe.
+    // 03/12/2026 (trem 8, blindagens de navegacao, produto, perfil e perguntas): 722 -> 724 kB. O build local
+    // (fixture) do lote combinado mediu 722,68 kB (679 B acima de 722 kB; painel 640,5 kB, folga 0,5 kB):
+    // soma as blindagens de View Transitions/historico/preload no App, folha/share em ProductView,
+    // UserProfileView, useQuestions, useOnlineStatus e upload de capa/avatar. 724 kB deixa ~1,32 kB de
+    // folga acima do ruido de brotli/hash no Linux CI. Nenhum codigo cortado. Regra do dono: o teto sobe.
+    // 03/12/2026 (Trem Front Hardening sobre app-major-upgrade-wmc8x2, 65ada741): 724 -> 726 kB. O build
+    // local (fixture) do trem integrado mediu 724,05 kB (47 B acima de 724 kB; painel 640,81 kB, folga
+    // 0,19 kB abaixo de 641 kB): soma as blindagens de AuthContext, CartContext, useOrders/useProducts/
+    // useEstornosDoPedido, PrivacidadeEMeusDados, AccountSettingsView, CartView e recuperacao de chunk.
+    // Teto = Math.ceil(724,05) + 1 = 726 kB (folga de 1,95 kB para o ruido de brotli/hash no Linux CI).
+    // Nenhuma protecao de seguranca cortada. Regra do dono: o teto sobe.
+    // 03/12/2026 (trem 9 + escala 300, 14 pecas, combinado com #2452): 726 -> 728 kB. O build local
+    // (fixture) combinado mediu 725,78 kB (so 0,22 kB abaixo de 726 kB; painel 642,22 kB, 1,78 kB abaixo
+    // de 644 kB): soma ProfileView/useBanners/FavoritesContext, modo passivo do useOnlineStatus, comparador
+    // do StoreContext, throttle/LRU de perguntas/avaliacoes e pool de estornos sobre o Trem Front Hardening.
+    // Teto = Math.ceil(725,78) + 2 = 728 kB (folga de 2,22 kB para ruido de brotli/hash no Linux CI).
+    // Nenhum codigo cortado. Regra do dono: o teto sobe.
+    // 03/12/2026 (trem 11 combinado com trem 10 #2456 na base 62d24315): 728 -> 730 kB. Antes (base
+    // pos-trem 10): 726,03 kB; combinado (trem 10 + trem 11, checkout/carrinho/rascunhos/L19a/MP) mediu
+    // 726,82 kB no build local (fixture) — so 1,18 kB abaixo de 728 kB (abaixo da variacao historica
+    // de ~1,78 kB do brotli no Linux CI). Teto = 730 kB (folga de 3,18 kB). Nenhum codigo cortado.
+    // Regra do dono: o teto sobe.
+    // 03/12/2026 (trem 16 sobre cc3adfd9c: T28-A, T29-A, T29-B, T34-A, T35-B, T40-A na vitrine):
+    // 730 -> 734 kB. A base pos-trem 14/15 ja estava sem folga (~729,1 kB); o trem 16 mediu 730,59 kB
+    // no fixture local (+587 B acima de 730 kB). Teto = 734 kB (folga de 3,41 kB para ruido de
+    // brotli/hash no Linux CI e nota da 1.5.264). Nenhuma protecao cortada. Regra do dono: o teto sobe.
+    // 06/12/2026 (redesenho da loja): 735,94 kB no build fixture, contra
+    // 732,43 kB na base. Teto de 739 kB.
+    // Após juntar a base ao PR #2152, o fixture mediu 740,89 kB Brotli.
+    // Teto de 743 kB (2,11 kB de margem); os outros limites ficam iguais.
+    limit: "743 kB",
     webpack: false,
     // Sem medida de TEMPO: o plugin `@size-limit/time` (que rodava o bundle em
     // Chrome headless e puxava o `extract-zip`) saiu das dependencias, entao
@@ -459,7 +508,35 @@ module.exports = [
     // (ficha da cliente), #2335 (fotos), lote-802 (pergunta de descarte) e a nota da 1.5.257. Proximo 1 kB
     // acima da medida. Nenhum codigo cortado. Regra do dono: o teto sobe. Com o lote-800 (aviso em massa)
     // no fim do trem, o build local mediu 637,11 kB (o reagrupamento de pedacos mudou): 0,89 kB de folga.
-    limit: "638 kB",
+    // 02/12/2026 (apos a 1.5.261): 638 -> 640 kB. O CI da propria base (PR so de ferramenta, #2403) mediu
+    // 638,08 kB, 84 B acima do teto: o painel cresceu com as correcoes ja juntadas (edicao de produto
+    // feita sem internet, categoria apagada em outro aparelho, avisos do painel). Sem teto novo, todo PR
+    // abre vermelho em "Build e tamanho" sem ter mexido no painel. 2 kB: cobre o ruido maquina/CI e os
+    // PRs de painel ja aprovados e na fila. Nenhum codigo cortado. Regra do dono: o teto sobe.
+    // 02/12/2026 (trem 6): 640 -> 641 kB. O build local (fixture) mediu 640,1 kB (103 B acima de 640 kB)
+    // pelas travas reais de concorrencia, rollback e fail-closed em 12 arquivos do painel nas pecas 1, 5
+    // e 6 (hooks de fornecedores/cupons/banners/analytics, push, frete, devolucao e horario). Vitrine
+    // segue em 722 kB (medida 721,32 kB). Proximo 1 kB. Nenhum codigo cortado. Regra do dono: o teto sobe.
+    // 03/12/2026 (trem 9 + escala 300, 14 pecas, combinado com #2452): 641 -> 644 kB. O build local (fixture)
+    // do trem antes do #2452 mediu 642 kB e o combinado mediu 642,22 kB (1,22 kB acima de 641 kB): soma as
+    // blindagens de AdminUserDetailView, AdminBannersView, AdminShippingView, TransportadorasCard, paginacao de
+    // cupons e teto de recebimentos por marcar. 644 kB deixa 1,78 kB de margem para hash/brotli no Linux CI.
+    // Nenhum codigo cortado. Regra do dono: o teto sobe.
+    // 03/12/2026 (trem 11 combinado com trem 10 #2456 na base 62d24315): 644 -> 647 kB. Antes (base
+    // pos-trem 10): 643,37 kB; combinado (trem 10 + trem 11: rascunhos produto/politica, L19a caches
+    // admin/portao e MercadoPagoSection) mediu 643,73 kB no build local (fixture) — so 0,27 kB abaixo
+    // de 644 kB (estouraria com a variacao do brotli no Linux CI). Teto = 647 kB (folga de 3,27 kB).
+    // Nenhum codigo cortado. Regra do dono: o teto sobe.
+    // 03/12/2026 (trem 13 combinado com #2187 e trem 12 #2459 na base 12e8b0da): 647 -> 650 kB. Antes
+    // (trem 13 sobre cbb68d581): 644,7 kB; pos-merge com #2187 (origem do reembolso) e trem 12 #2459
+    // (EmailDaLoja/AdminPushView) mediu 646,69 kB no build local (fixture) — so 0,31 kB abaixo de
+    // 647 kB (estouraria com a variacao do brotli no Linux CI). Vitrine mediu 728,37 kB e segue em
+    // 730 kB. Teto = 650 kB (folga de 3,31 kB). Nenhuma protecao cortada. Regra do dono: o teto sobe.
+    // 03/12/2026 (trem 16 sobre cc3adfd9c: T33-A fatiamento de push + T38-Front-A PDV): 650 -> 654 kB.
+    // A base pos-trem 14/15 ja estava sem folga (~649,6 kB); o trem 16 mediu 650,5 kB no fixture local
+    // (+505 B acima de 650 kB). Teto = 654 kB (folga de 3,5 kB para ruido de brotli/hash no Linux CI e
+    // nota da 1.5.264). Nenhuma protecao cortada. Regra do dono: o teto sobe.
+    limit: "654 kB",
     webpack: false,
   },
   { path: `${output}/assets/*.css`, limit: "100 kB", webpack: false },

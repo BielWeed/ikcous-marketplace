@@ -135,8 +135,11 @@ vi.mock("@/lib/supabase", () => ({
         tabela,
       ),
     ),
-    rpc: vi.fn((nome: string) =>
-      Promise.resolve(
+    rpc: vi.fn((nome: string) => {
+      if (nome === "admin_desistencias_listar") {
+        return Promise.resolve({ data: { total: 0, itens: [] }, error: null });
+      }
+      return Promise.resolve(
         nome === "admin_devolucoes_listar"
           ? {
               data: FALHA_DEVOLUCOES
@@ -160,8 +163,8 @@ vi.mock("@/lib/supabase", () => ({
               data: { total_count: PERGUNTAS_PENDENTES },
               error: null,
             },
-      ),
-    ),
+      );
+    }),
     channel: vi.fn(() => ({
       on: vi.fn().mockReturnThis(),
       subscribe: vi.fn(),
@@ -180,6 +183,18 @@ vi.mock("@/hooks/useAnalytics", () => ({
 vi.mock("@/hooks/useLeaderElection", () => ({
   useLeaderElection: () => ({ isLeader: false }),
 }));
+
+vi.mock("@/hooks/useOnlineStatus", async (importOriginal) => {
+  const diagnostico = {
+    isOffline: false,
+    latency: 0,
+    quality: "excellent",
+  } as const;
+  return {
+    ...(await importOriginal<typeof import("@/hooks/useOnlineStatus")>()),
+    useConnectionDiagnostics: () => diagnostico,
+  };
+});
 
 vi.mock("@/hooks/useOrders", () => ({
   useOrders: () => ({ loadOrders: vi.fn() }),
@@ -297,6 +312,34 @@ describe("AdminLayout — o sino abre as Notificações do lojista", () => {
       await Promise.resolve();
     });
   }
+
+  it("mantém Notificações acima das abas e Perfil no rodapé do computador", async () => {
+    const { onNavigate } = await montarPainel();
+    await esperarContagensChegarem();
+    const lateral = hospedeiro.querySelector("aside")!;
+    const nav = lateral.querySelector("nav")!;
+    const botoes = [...nav.querySelectorAll("button")];
+    const sino = nav.querySelector<HTMLButtonElement>(
+      'button[aria-label^="Notificações"]',
+    )!;
+    expect(botoes.slice(0, 3).map((botao) => botao.textContent)).toEqual([
+      "Vender",
+      "Notificações",
+      "Início",
+    ]);
+    expect(botoes[1]).toBe(sino);
+    const perfil = [
+      ...lateral.querySelectorAll<HTMLButtonElement>("footer button"),
+    ].find((botao) => botao.textContent?.trim() === "Voltar ao perfil")!;
+    expect(perfil).toBeTruthy();
+    expect(sino.textContent).toBe("Notificações");
+    await act(async () => perfil.click());
+    await act(async () => sino.click());
+    expect(onNavigate.mock.calls).toEqual([
+      ["profile"],
+      ["admin-notifications"],
+    ]);
+  });
 
   it("com pedido pendente, o sino abre as Notificações — não a lista de Pedidos", async () => {
     PEDIDOS_PENDENTES = 3;
@@ -511,6 +554,7 @@ describe("AdminLayout — o sino abre as Notificações do lojista", () => {
     // Controle negativo da bolinha: os outros casos so provam que ela ACENDE.
     // Uma bolinha acesa sem condicao nenhuma passaria em todos eles.
     expect(sino.querySelector("span")).toBeNull();
+    expect(hospedeiro.querySelector("aside .admin-lateral-aviso")).toBeNull();
   });
 
   it("só com devolução solicitada, acende o sino e o aviso da barra lateral", async () => {
@@ -523,7 +567,9 @@ describe("AdminLayout — o sino abre as Notificações do lojista", () => {
       (b) => b.textContent?.includes("Notificações"),
     );
     expect(porta).toBeTruthy();
-    expect(porta?.querySelector(".bg-red-500")).toBeTruthy();
+    expect(
+      porta?.querySelector('.admin-lateral-aviso[aria-hidden="true"]'),
+    ).toBeTruthy();
     const { supabase } = await import("@/lib/supabase");
     expect(supabase.rpc).toHaveBeenCalledWith("admin_devolucoes_listar", {
       p_status: "solicitada",
@@ -563,7 +609,9 @@ describe("AdminLayout — o sino abre as Notificações do lojista", () => {
     const porta = Array.from(hospedeiro.querySelectorAll("aside button")).find(
       (b) => b.textContent?.includes("Notificações"),
     );
-    expect(porta?.querySelector(".bg-red-500")).toBeTruthy();
+    expect(
+      porta?.querySelector('.admin-lateral-aviso[aria-hidden="true"]'),
+    ).toBeTruthy();
     // Sem este filtro a bolinha ficaria acesa para sempre depois de a loja
     // responder todos os pedidos.
     expect(FILTROS_DA_PRIVACIDADE).toContainEqual(["situacao", "aberto"]);

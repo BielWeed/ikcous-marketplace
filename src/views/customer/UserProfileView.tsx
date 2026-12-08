@@ -1,6 +1,8 @@
+import { ImagemComFallback } from "@/components/ui/custom/ImagemComFallback";
 import { StarRating } from "@/components/ui/custom/StarRating";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useStore } from "@/contexts/StoreContext";
+import { ehMarcadorDeFoto } from "@/lib/foto-do-produto";
 import {
   PRAZO_DA_CONSULTA_DO_PAINEL_MS,
   aguardarComPrazo,
@@ -23,6 +25,7 @@ import {
   User,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import "./perfil-desktop.css";
 
 interface PublicProfile {
   id: string;
@@ -331,43 +334,55 @@ export function UserProfileView({ userId, onNavigate }: UserProfileViewProps) {
   };
 
   const getProductImage = (product: ProductInfo | null) => {
-    if (!product) return "https://placehold.co/600x400?text=Sem+Imagem";
-    if (Array.isArray(product.imagem_url)) {
-      return (
-        product.imagem_url[0] || "https://placehold.co/600x400?text=Sem+Imagem"
-      );
-    }
-    return product.imagem_url || "https://placehold.co/600x400?text=Sem+Imagem";
+    const primeira = Array.isArray(product?.imagem_url)
+      ? product.imagem_url[0]
+      : product?.imagem_url;
+    return primeira && !ehMarcadorDeFoto(primeira) ? primeira : "";
   };
 
   if (loading) {
     return (
-      <div className="pb-customer min-h-full bg-gradient-to-b from-white to-zinc-50/50">
+      <div
+        data-perfil-desktop="publico"
+        className="pb-customer min-h-full bg-gradient-to-b from-white to-zinc-50/50"
+      >
         {/* Banner Skeleton */}
-        <div className="relative h-44 w-full animate-pulse bg-zinc-100" />
+        <div
+          data-perfil-peca="capa"
+          className="relative h-44 w-full animate-pulse bg-zinc-100"
+        />
 
-        <div className="relative z-10 mx-auto -mt-12 max-w-md space-y-6 px-4 lg:max-w-2xl">
+        <div
+          data-perfil-peca="grade"
+          className="relative z-10 mx-auto -mt-12 max-w-md space-y-6 px-4 lg:max-w-2xl"
+        >
           {/* Header Skeleton */}
-          <div className="flex flex-col items-center">
+          <div
+            data-perfil-peca="identidade"
+            className="flex flex-col items-center"
+          >
             <Skeleton className="size-24 rounded-[28px] border-[6px] border-white bg-zinc-200 shadow-premium" />
             <Skeleton className="mt-4 h-7 w-48 rounded-lg" />
             <Skeleton className="mt-2 h-4 w-36 rounded-lg" />
           </div>
 
           {/* Stats Skeleton */}
-          <div className="grid grid-cols-2 gap-4">
+          <div data-perfil-peca="contagens" className="grid grid-cols-2 gap-4">
             <Skeleton className="h-16 rounded-2xl bg-zinc-100" />
             <Skeleton className="h-16 rounded-2xl bg-zinc-100" />
           </div>
 
           {/* Tabs Skeleton */}
-          <div className="flex border-b border-zinc-100">
+          <div
+            data-perfil-peca="atividade"
+            className="flex border-b border-zinc-100"
+          >
             <Skeleton className="h-10 w-1/2 rounded-t-lg" />
             <Skeleton className="h-10 w-1/2 rounded-t-lg" />
           </div>
 
           {/* Content List Skeleton */}
-          <div className="space-y-4">
+          <div data-perfil-peca="atividade" className="space-y-4">
             {[1, 2].map((i) => (
               <Skeleton
                 key={i}
@@ -382,7 +397,11 @@ export function UserProfileView({ userId, onNavigate }: UserProfileViewProps) {
 
   if (loadError) {
     return (
-      <div className="pb-customer flex min-h-full flex-col items-center justify-center bg-card p-6 text-center">
+      <div
+        data-perfil-desktop="publico"
+        data-perfil-peca="estado"
+        className="pb-customer flex min-h-full flex-col items-center justify-center bg-card p-6 text-center"
+      >
         <div className="mb-4 flex size-16 items-center justify-center rounded-3xl bg-amber-50 text-amber-500">
           <User className="size-8" />
         </div>
@@ -404,7 +423,11 @@ export function UserProfileView({ userId, onNavigate }: UserProfileViewProps) {
 
   if (!profile) {
     return (
-      <div className="pb-customer flex min-h-full flex-col items-center justify-center bg-card p-6 text-center">
+      <div
+        data-perfil-desktop="publico"
+        data-perfil-peca="estado"
+        className="pb-customer flex min-h-full flex-col items-center justify-center bg-card p-6 text-center"
+      >
         <div className="mb-4 flex size-16 items-center justify-center rounded-3xl bg-red-50 text-red-500">
           <User className="size-8" />
         </div>
@@ -429,9 +452,15 @@ export function UserProfileView({ userId, onNavigate }: UserProfileViewProps) {
   }
 
   return (
-    <div className="pb-customer min-h-full bg-gradient-to-b from-white to-zinc-50/50">
+    <div
+      data-perfil-desktop="publico"
+      className="pb-customer min-h-full bg-gradient-to-b from-white to-zinc-50/50"
+    >
       {/* Header Cover Banner */}
-      <div className="group relative h-44 w-full overflow-hidden bg-zinc-100 shadow-inner lg:mx-auto lg:max-w-2xl lg:rounded-3xl">
+      <div
+        data-perfil-peca="capa"
+        className="group relative h-44 w-full overflow-hidden bg-zinc-100 shadow-inner lg:mx-auto lg:max-w-2xl lg:rounded-3xl"
+      >
         <img
           src={profile.cover_url || CAPA_PADRAO_URL}
           alt="Capa de Perfil"
@@ -444,11 +473,13 @@ export function UserProfileView({ userId, onNavigate }: UserProfileViewProps) {
         variants={containerVariants}
         initial="hidden"
         animate="visible"
+        data-perfil-peca="grade"
         className="mx-auto max-w-md space-y-6 px-4 lg:max-w-2xl"
       >
         {/* Avatar and Main Info - Overlapping Cover */}
         <motion.div
           variants={itemVariants}
+          data-perfil-peca="identidade"
           className="relative z-10 -mt-12 flex flex-col items-center justify-center pb-2"
         >
           <div className="hover:scale-102 mb-3 flex size-24 items-center justify-center overflow-hidden rounded-[28px] border-[6px] border-white bg-white shadow-premium transition-transform duration-300">
@@ -480,6 +511,7 @@ export function UserProfileView({ userId, onNavigate }: UserProfileViewProps) {
         {/* Profile Stats Grid */}
         <motion.div
           variants={itemVariants}
+          data-perfil-peca="contagens"
           className="grid grid-cols-2 gap-3.5"
         >
           <div className="group flex flex-col items-center justify-center rounded-3xl border border-zinc-100 bg-white p-4 text-center shadow-sm transition-all duration-300 hover:shadow-md">
@@ -502,7 +534,11 @@ export function UserProfileView({ userId, onNavigate }: UserProfileViewProps) {
         </motion.div>
 
         {/* Activity Tabs */}
-        <motion.div variants={itemVariants} className="space-y-4">
+        <motion.div
+          variants={itemVariants}
+          data-perfil-peca="atividade"
+          className="space-y-4"
+        >
           {/* Tab Navigation */}
           <div
             role="tablist"
@@ -577,6 +613,7 @@ export function UserProfileView({ userId, onNavigate }: UserProfileViewProps) {
                     reviews.map((rev) => (
                       <div
                         key={rev.id}
+                        data-perfil-peca="publicacao"
                         className="space-y-3.5 rounded-3xl border border-zinc-100 bg-white p-4 shadow-sm transition-all duration-300 hover:shadow-md"
                       >
                         {/* Product Header (Clickable) */}
@@ -593,7 +630,7 @@ export function UserProfileView({ userId, onNavigate }: UserProfileViewProps) {
                             }}
                             className="flex cursor-pointer items-center gap-2.5 rounded-2xl border border-zinc-200/30 bg-zinc-50/60 p-2 transition-colors duration-200 hover:bg-zinc-50 focus:outline-none focus:ring-1 focus:ring-zinc-900 active:scale-[0.99]"
                           >
-                            <img
+                            <ImagemComFallback
                               src={getProductImage(rev.product)}
                               alt={rev.product.nome}
                               className="size-10 rounded-xl border border-zinc-200/50 bg-white object-cover"
@@ -692,6 +729,7 @@ export function UserProfileView({ userId, onNavigate }: UserProfileViewProps) {
                     questions.map((q) => (
                       <div
                         key={q.id}
+                        data-perfil-peca="publicacao"
                         className="space-y-3.5 rounded-3xl border border-zinc-100 bg-white p-4 shadow-sm transition-all duration-300 hover:shadow-md"
                       >
                         {/* Product Header (Clickable) */}
@@ -708,7 +746,7 @@ export function UserProfileView({ userId, onNavigate }: UserProfileViewProps) {
                             }}
                             className="flex cursor-pointer items-center gap-2.5 rounded-2xl border border-zinc-200/30 bg-zinc-50/60 p-2 transition-colors duration-200 hover:bg-zinc-50 focus:outline-none focus:ring-1 focus:ring-zinc-900 active:scale-[0.99]"
                           >
-                            <img
+                            <ImagemComFallback
                               src={getProductImage(q.product)}
                               alt={q.product.nome}
                               className="size-10 rounded-xl border border-zinc-200/50 bg-white object-cover"

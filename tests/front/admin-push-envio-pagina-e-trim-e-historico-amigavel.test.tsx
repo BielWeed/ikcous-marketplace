@@ -9,6 +9,7 @@
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { aplicarModeloDeAvisoComUrl } from "./aplicar-modelo-de-aviso-com-url";
 import { confirmarEnvioSePerguntar } from "./confirma-envio-para-todos";
 
 const { estado, invokeSendPush, chamadasDeRange, toastError } = vi.hoisted(
@@ -131,10 +132,16 @@ describe("Avisar clientes: envio paginado, texto em branco e historico amigavel"
       p256dh: "p",
       auth: "a",
     }));
-    invokeSendPush.mockResolvedValue({
-      data: { enviados: 1500, falharam: 0, falhas: [] },
-      error: null,
-    });
+    invokeSendPush.mockImplementation(
+      async (_fn: string, opcoes?: { body?: { tokens?: unknown[] } }) => ({
+        data: {
+          enviados: opcoes?.body?.tokens?.length ?? 0,
+          falharam: 0,
+          falhas: [],
+        },
+        error: null,
+      }),
+    );
     const armazem = new Map<string, string>();
     vi.stubGlobal("localStorage", {
       getItem: (c: string) => armazem.get(c) ?? null,
@@ -217,15 +224,8 @@ describe("Avisar clientes: envio paginado, texto em branco e historico amigavel"
     "não envia um aviso com link de pedido inválido: %s",
     async (caminho) => {
       await abrirTela();
+      await aplicarModeloDeAvisoComUrl(hospedeiro, caminho);
       await escrever("Seu pedido", "Veja os detalhes");
-      await act(async () => botao("Ao tocar na mensagem")!.click());
-      await act(async () => botao("Avançado: abrir outra página")!.click());
-      await act(async () => {
-        digitar(
-          hospedeiro.querySelector<HTMLInputElement>("#push-custom-path")!,
-          caminho,
-        );
-      });
       await enviar();
 
       expect(invokeSendPush).not.toHaveBeenCalled();
@@ -247,8 +247,13 @@ describe("Avisar clientes: envio paginado, texto em branco e historico amigavel"
     await escrever("Novidade", "Chegou colecao nova");
     await enviar();
 
-    expect(invokeSendPush).toHaveBeenCalledTimes(1);
-    const { tokens } = invokeSendPush.mock.calls[0][1].body;
+    expect(invokeSendPush).toHaveBeenCalledTimes(8);
+    const tokens = invokeSendPush.mock.calls.flatMap(
+      (chamada) => chamada[1].body.tokens as { endpoint: string }[],
+    );
+    for (const chamada of invokeSendPush.mock.calls) {
+      expect(chamada[1].body.tokens.length).toBeLessThanOrEqual(200);
+    }
     expect(tokens).toHaveLength(1500);
     expect(
       new Set(tokens.map((t: { endpoint: string }) => t.endpoint)).size,

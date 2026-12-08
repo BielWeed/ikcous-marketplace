@@ -15,6 +15,9 @@ import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { confirmarEnvioSePerguntar } from "./confirma-envio-para-todos";
 
+const USUARIO_NA_LISTA = "00000000-0000-4000-8000-000000000001";
+const USUARIO_FORA_DA_LISTA = "00000000-0000-4000-8000-000000000002";
+
 const { estado } = vi.hoisted(() => ({
   estado: {
     cupons: [] as Record<string, unknown>[],
@@ -24,7 +27,7 @@ const { estado } = vi.hoisted(() => ({
     // Banco de loja de teste, sem a coluna `coupons.alcance`: pedir a coluna
     // responde 42703 (undefined_column), como o PostgREST.
     bancoSemAlcance: false,
-    clientesDoCupom: ["u1"] as string[],
+    clientesDoCupom: ["00000000-0000-4000-8000-000000000001"] as string[],
     erroDaLista: false,
     consultasDaLista: [] as Record<string, string>[],
     cuponsLigadosNaLoja: true,
@@ -234,7 +237,7 @@ describe("AdminPushView — modelo pronto não promete cupom que a loja não cri
     estado.consultasDeCupom = [];
     estado.colunasPedidas = [];
     estado.bancoSemAlcance = false;
-    estado.clientesDoCupom = ["u1"];
+    estado.clientesDoCupom = [USUARIO_NA_LISTA];
     estado.erroDaLista = false;
     estado.consultasDaLista = [];
     estado.cuponsLigadosNaLoja = true;
@@ -553,20 +556,20 @@ describe("AdminPushView — modelo pronto não promete cupom que a loja não cri
 
   it("cupom exclusivo citado em mensagem para UM cliente não avisa", async () => {
     estado.cupons = [cupomExclusivo];
-    await abrirTela("u1");
+    await abrirTela(USUARIO_NA_LISTA);
     await escrever("Oferta", "Use o cupom VERAO10 hoje.");
 
     await enviar();
     expect(await avisosDeErro()).toEqual([]);
     expect(estado.consultasDaLista).toEqual([
-      { coupon_id: "cupom-vip", user_id: "u1" },
+      { coupon_id: "cupom-vip", user_id: USUARIO_NA_LISTA },
     ]);
     expect(invokeSendPush).toHaveBeenCalledTimes(1);
   });
 
   it("cliente fora da lista recebe um aviso antes; insistir permite o envio", async () => {
     estado.cupons = [cupomExclusivo];
-    await abrirTela("u2");
+    await abrirTela(USUARIO_FORA_DA_LISTA);
     await escrever("Oferta", "Use o cupom VERAO10 hoje.");
     await enviar();
     expect(invokeSendPush).not.toHaveBeenCalled();
@@ -574,7 +577,7 @@ describe("AdminPushView — modelo pronto não promete cupom que a loja não cri
       expect.stringContaining("este cliente não está na lista do cupom"),
     );
     expect(estado.consultasDaLista).toEqual([
-      { coupon_id: "cupom-vip", user_id: "u2" },
+      { coupon_id: "cupom-vip", user_id: USUARIO_FORA_DA_LISTA },
     ]);
     await enviar();
     expect(invokeSendPush).toHaveBeenCalledTimes(1);
@@ -583,7 +586,7 @@ describe("AdminPushView — modelo pronto não promete cupom que a loja não cri
   it("falha ao ler a lista não vira autorização para enviar calado", async () => {
     estado.cupons = [cupomExclusivo];
     estado.erroDaLista = true;
-    await abrirTela("u1");
+    await abrirTela(USUARIO_NA_LISTA);
     await escrever("Oferta", "Use o cupom VERAO10 hoje.");
     await enviar();
     expect(invokeSendPush).not.toHaveBeenCalled();

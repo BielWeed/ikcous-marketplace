@@ -103,6 +103,8 @@ const FRASE_JA_CADASTRADO =
 const FRASE_GENERICA_CADASTRO =
   "Não foi possível concluir o cadastro. Tente novamente.";
 const FRASE_SENHA_FRACA = "Senha muito fraca. Escolha outra senha.";
+const FRASE_SENHA_LONGA =
+  "Use uma senha de até 72 letras e números (acentos contam em dobro).";
 
 describe("AuthContext — cadastro e nova senha: cada sinal do erro, sozinho", () => {
   let raiz: Root;
@@ -263,6 +265,67 @@ describe("AuthContext — cadastro e nova senha: cada sinal do erro, sozinho", (
       },
     );
 
+    // O GoTrue recusa senha com mais de 72 BYTES: 400 `validation_failed` +
+    // "Password cannot be longer than 72 characters". Rede de segurança para a
+    // tela que deixar passar (ex.: aparelho com a tela velha em cache).
+    it.each([
+      [
+        "o erro real (400 + validation_failed + mensagem)",
+        {
+          status: 400,
+          code: "validation_failed",
+          message: "Password cannot be longer than 72 characters",
+        },
+      ],
+      [
+        "só o status 400 + a mensagem, sem código",
+        {
+          status: 400,
+          message: "Password cannot be longer than 72 characters",
+        },
+      ],
+      [
+        "só o código validation_failed + a mensagem, sem status, em maiúsculas",
+        {
+          code: "validation_failed",
+          message: "PASSWORD CANNOT BE LONGER THAN 72 CHARACTERS",
+        },
+      ],
+    ])("senha longa demais por %s: frase clara", async (_sinal, erro) => {
+      const { supabase, toast, signUp } = await montar();
+      vi.mocked(supabase.auth.signUp).mockResolvedValue(respostaComErro(erro));
+
+      let resultado = true;
+      await act(async () => {
+        resultado = await signUp(
+          "a@exemplo.com",
+          "é".repeat(40),
+          "Pessoa Ficticia",
+          "11999999999",
+        );
+      });
+
+      expect(resultado).toBe(false);
+      expect(ultimaFrase(toast)).toBe(FRASE_SENHA_LONGA);
+    });
+
+    it("outro 400 validation_failed (sem a mensagem do teto) segue na frase genérica", async () => {
+      const { supabase, toast, signUp } = await montar();
+      vi.mocked(supabase.auth.signUp).mockResolvedValue(
+        respostaComErro({
+          status: 400,
+          code: "validation_failed",
+          message: "Signup requires a valid password",
+        }),
+      );
+
+      await act(async () => {
+        await signUp("a@exemplo.com", "x", "Pessoa Ficticia", "11999999999");
+      });
+
+      expect(ultimaFrase(toast)).toBe(FRASE_GENERICA_CADASTRO);
+    });
+
     it("vai ao servidor com o e-mail e a senha exatamente como recebidos, e o nome e o WhatsApp nos dados da conta", async () => {
       const { supabase, signUp } = await montar();
       vi.mocked(supabase.auth.signUp).mockResolvedValue({
@@ -338,6 +401,58 @@ describe("AuthContext — cadastro e nova senha: cada sinal do erro, sozinho", (
         expect(ultimaFrase(toast)).toBe(frase);
       },
     );
+
+    it.each([
+      [
+        "o erro real (400 + validation_failed + mensagem)",
+        {
+          status: 400,
+          code: "validation_failed",
+          message: "Password cannot be longer than 72 characters",
+        },
+      ],
+      [
+        "só o status 400 + a mensagem, sem código",
+        {
+          status: 400,
+          message: "Password cannot be longer than 72 characters",
+        },
+      ],
+    ])("senha longa demais por %s: frase clara", async (_sinal, erro) => {
+      const { supabase, toast, updatePassword } = await montar();
+      vi.mocked(supabase.auth.updateUser).mockResolvedValue({
+        data: { user: null },
+        error: erro,
+      } as never);
+
+      let resultado = true;
+      await act(async () => {
+        resultado = await updatePassword("é".repeat(40));
+      });
+
+      expect(resultado).toBe(false);
+      expect(ultimaFrase(toast)).toBe(FRASE_SENHA_LONGA);
+    });
+
+    it("outro 400 validation_failed (sem a mensagem do teto) segue na frase genérica", async () => {
+      const { supabase, toast, updatePassword } = await montar();
+      vi.mocked(supabase.auth.updateUser).mockResolvedValue({
+        data: { user: null },
+        error: {
+          status: 400,
+          code: "validation_failed",
+          message: "mensagem-desconhecida",
+        },
+      } as never);
+
+      await act(async () => {
+        await updatePassword("senha-ficticia-1");
+      });
+
+      expect(ultimaFrase(toast)).toBe(
+        "Não foi possível atualizar sua senha. Tente novamente.",
+      );
+    });
 
     it("erro sem causa conhecida: frase genérica", async () => {
       const { supabase, toast, updatePassword } = await montar();

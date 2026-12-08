@@ -296,7 +296,7 @@ export const MensagemDeCompartilhar = memo(function MensagemDeCompartilhar({
   }, [busca]);
 
   return (
-    <div className="space-y-4">
+    <div data-minha-loja-mensagem="" className="space-y-4">
       <div className="space-y-1">
         <h3 className="text-sm font-black text-white">
           Mensagem de compartilhamento
@@ -311,7 +311,7 @@ export const MensagemDeCompartilhar = memo(function MensagemDeCompartilhar({
       {/* Prévia ao vivo — EM CIMA do campo: o lojista digita embaixo e vê a
           mensagem montando aqui em tempo real. Fiel: cabeçalho, papel de
           parede, bolha com o card do produto e o domínio real da loja. */}
-      <div className="space-y-2">
+      <div data-minha-loja-mensagem-previa="" className="space-y-2">
         <span className="flex flex-wrap items-center gap-2 text-sm font-bold text-zinc-400">
           <span className="flex items-center gap-1.5 rounded-full border border-emerald-500/20 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-black uppercase tracking-wider text-emerald-400">
             <span className="size-1.5 animate-pulse rounded-full bg-emerald-400" />
@@ -416,7 +416,10 @@ export const MensagemDeCompartilhar = memo(function MensagemDeCompartilhar({
         </div>
       </div>
 
-      <div className="space-y-2 border-t border-admin-border pt-4">
+      <div
+        data-minha-loja-mensagem-editor=""
+        className="space-y-2 border-t border-admin-border pt-4"
+      >
         <Label
           id="rotulo-texto-mensagem"
           className="block text-sm font-bold text-white"
@@ -466,6 +469,7 @@ export const MensagemDeCompartilhar = memo(function MensagemDeCompartilhar({
 
       <button
         ref={botaoQueAbriuRef}
+        data-minha-loja-modelos-botao=""
         type="button"
         disabled={desabilitado}
         onClick={() => {
@@ -483,6 +487,7 @@ export const MensagemDeCompartilhar = memo(function MensagemDeCompartilhar({
         onFechar={fecharFolha}
         titulo="Modelos prontos de mensagem"
         icone={Copy}
+        className="minha-loja-folha-modelos"
       >
         <p className="text-xs text-zinc-400">
           Selecione um dos {PRESETS.length} modelos prontos de compartilhamento
@@ -499,7 +504,10 @@ export const MensagemDeCompartilhar = memo(function MensagemDeCompartilhar({
           autoComplete="off"
           className="h-11 w-full rounded-xl border border-admin-border bg-black/40 px-4 text-sm font-bold text-white outline-none transition-all placeholder:text-zinc-500 focus:border-purple-500/50 focus:bg-black/60"
         />
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div
+          data-minha-loja-modelos-lista=""
+          className="grid grid-cols-1 gap-3 sm:grid-cols-2"
+        >
           {modelosFiltrados.length > 0 ? (
             modelosFiltrados.map((modelo) => (
               <button

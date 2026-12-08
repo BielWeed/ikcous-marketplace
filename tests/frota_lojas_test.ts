@@ -32,6 +32,11 @@ import {
   assertEquals,
   assertStringIncludes,
 } from "https://deno.land/std@0.177.0/testing/asserts.ts";
+import {
+  ARQUIVO_DA_LOJA,
+  expandirWorkflow,
+  workflowExpandido,
+} from "./publicar_functions_da_loja_corpo.ts";
 
 const require = createRequire(import.meta.url);
 const RAIZ = fromFileUrl(new URL("..", import.meta.url));
@@ -112,8 +117,16 @@ function runDoPasso(doc: any, prefixo: string): string {
       if (String(p.name ?? "").startsWith(prefixo)) return p.run;
   throw new Error(`passo não achado: ${prefixo}`);
 }
+// publicar-functions.yml: os passos da validação e da loja assinante chamam
+// scripts/publicacao/publicar-functions-da-loja.sh (01/12/2026, T1-bis do plano
+// E2); o documento é o workflow EXPANDIDO (cada chamada trocada pelo corpo da
+// etapa), o código que o runner executa.
 const docDe = (nome: string) =>
-  parse(Deno.readTextFileSync(join(DIR_WF, nome)));
+  parse(
+    nome === "publicar-functions.yml"
+      ? workflowExpandido(RAIZ)
+      : Deno.readTextFileSync(join(DIR_WF, nome)),
+  );
 
 // ---------------------------------------------------------------------------
 // 1. O cadastro de hoje é o que os workflows tinham
@@ -969,7 +982,15 @@ Deno.test("gerador, org central: os 8 workflows regerados com 2 lojas na org nã
     const atual = Deno.readTextFileSync(join(DIR_WF, nome));
     const novo = gerador.sincronizar(atual, cad);
     assertEquals(chavesRepetidasNosEnvs(novo), [], nome);
-    const doc = parse(novo); // lança em chave repetida
+    // publicar-functions: o corpo do passo `alvo` mora no arquivo da loja
+    const doc = parse(
+      nome === "publicar-functions.yml"
+        ? expandirWorkflow(
+            novo,
+            Deno.readTextFileSync(join(RAIZ, ARQUIVO_DA_LOJA)),
+          )
+        : novo,
+    ); // lança em chave repetida
     for (const [idJob, job] of Object.entries(doc.jobs) as any) {
       if (JOBS_COM_SEGREDO_FIXO.has(idJob)) continue;
       const passos = job.steps ?? [];
@@ -1050,10 +1071,10 @@ Deno.test("cada passo com segredo de loja só vê o da loja pedida: as linhas ge
   }
 });
 
-/** O menu `projeto` que cada workflow tem de ter, a partir do cadastro: todas as
- * lojas (banco), só as assinantes (chave, auth, login) ou assinantes primeiro
- * (publicar-functions). O GitHub recusa no disparo um valor fora dele. */
-function menuEsperado(nome: string, cad = CADASTRO_REAL): string[] {
+/** Os alvos aceitos por cada workflow, a partir do cadastro: todas as lojas
+ * (banco), só as assinantes (chave, auth, login, objetos) ou assinantes
+ * primeiro (publicar-functions). A trava fail-closed roda em `lojas.cjs validar`. */
+function alvosEsperados(nome: string, cad = CADASTRO_REAL): string[] {
   const todas = Object.values(cad.lojas);
   const ass = todas.filter((l) => l.classe === "assinante");
   const leg = todas.filter((l) => l.classe === "legado");
@@ -1068,7 +1089,7 @@ function menuEsperado(nome: string, cad = CADASTRO_REAL): string[] {
 }
 const inputsDe = (doc: any) => (doc.on ?? doc[true]).workflow_dispatch.inputs;
 
-Deno.test("todo workflow por loja tem `projeto` como menu FECHADO (choice) gerado do cadastro, com o padrão dentro dele — o mesmo menu de antes para IKCOUS e Savy", () => {
+Deno.test("todo workflow por loja tem `projeto` como `string` (sem `choice`/`options`, escala 300 lojas) com o padrão dentro dos alvos do cadastro e `required` preservado", () => {
   const padraoDeSempre = {
     "aplicar-migrations.yml": "loja",
     "conferir-banco-da-loja.yml": "loja",
@@ -1080,25 +1101,40 @@ Deno.test("todo workflow por loja tem `projeto` como menu FECHADO (choice) gerad
     "login-da-loja.yml": "ikcous-publicada",
     "objetos-da-frota.yml": "savy",
   };
+  const opcionalPorLegado = new Set([
+    "aplicar-migrations.yml",
+    "conferir-banco-da-loja.yml",
+  ]);
   for (const nome of WORKFLOWS_POR_LOJA) {
+    const bruto = Deno.readTextFileSync(join(DIR_WF, nome));
+    assert(!bruto.includes("LOJAS-OPCOES"), `${nome}: ainda tem LOJAS-OPCOES`);
     const p = inputsDe(docDe(nome)).projeto;
-    assertEquals(p.type, "choice", `${nome}: projeto voltou a ser texto livre`);
-    assertEquals(p.options, menuEsperado(nome), nome);
+    assertEquals(
+      p.type,
+      "string",
+      `${nome}: projeto deve ser string (sem choice com lista de lojas)`,
+    );
+    assert(
+      !Object.hasOwn(p, "options"),
+      `${nome}: projeto não pode ter options`,
+    );
+    assertEquals(p.required, !opcionalPorLegado.has(nome), nome);
     assertEquals(p.default, padraoDeSempre[nome], nome);
-    assert(p.options.includes(p.default), `${nome}: padrão fora do menu`);
+    assert(
+      alvosEsperados(nome).includes(p.default),
+      `${nome}: padrão fora dos alvos do cadastro`,
+    );
   }
-  // a forma dos menus de sempre (o que existia antes do cadastro, exceto a
-  // ordem loja/sandbox no fim do menu de publicar-functions), com as
-  // assinantes lidas do cadastro: IKCOUS e Savy obrigatórias em todos
+  // os alvos do cadastro (com IKCOUS e Savy obrigatórias em todos)
   const ass = lojasMod.assinantes(CADASTRO_REAL).map((l) => l.projeto);
   exigirIkcousESavy(ass, "assinantes do cadastro");
-  assertEquals(menuEsperado("aplicar-migrations.yml"), [
+  assertEquals(alvosEsperados("aplicar-migrations.yml"), [
     "loja",
     "sandbox",
     ...ass,
   ]);
-  assertEquals(menuEsperado("medir-auth-da-loja.yml"), ass);
-  assertEquals(menuEsperado("publicar-functions.yml"), [
+  assertEquals(alvosEsperados("medir-auth-da-loja.yml"), ass);
+  assertEquals(alvosEsperados("publicar-functions.yml"), [
     ...ass,
     "loja",
     "sandbox",
@@ -1215,18 +1251,15 @@ Deno.test("loja nova só por dado (workflows): o gerador acrescenta SÓ a linha 
         novasLinhas.every(
           (l) =>
             l.includes(SEGREDO_NOVO) ||
-            l.includes("SUPABASE_ACCESS_TOKEN: ${{") ||
-            l === `          - ${NOVA}`,
+            l.includes("SUPABASE_ACCESS_TOKEN: ${{"),
         ),
       `${nome}: linhas novas inesperadas:\n${novasLinhas.join("\n")}`,
     );
-    // o menu ganha a loja nova (assinante: entra em todos os oito menus)
-    assertEquals(
-      inputsDe(parse(comNova)).projeto.options,
-      menuEsperado(nome, nova),
-      nome,
-    );
-    assert(menuEsperado(nome, nova).includes(NOVA), nome);
+    // `projeto` segue `type: string` sem `options` (nenhuma lista de lojas no YAML)
+    const pNovo = inputsDe(parse(comNova)).projeto;
+    assertEquals(pNovo.type, "string", nome);
+    assert(!Object.hasOwn(pNovo, "options"), nome);
+    assert(alvosEsperados(nome, nova).includes(NOVA), nome);
     for (const l of novasLinhas.filter((x) => x.includes(SEGREDO_NOVO)))
       assertStringIncludes(
         l,

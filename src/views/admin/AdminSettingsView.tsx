@@ -29,6 +29,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -78,6 +79,7 @@ import { useOnlineStatus } from "@/hooks/useOnlineStatus";
 import { transportadoraVendeForaDaCidade } from "@/lib/aviso-transportadora-sem-pagamento";
 import { pagamentoOnlineLigado } from "@/lib/flags";
 import { formasPagamentoNaEntregaValidas } from "@/lib/formas-de-pagamento-na-entrega";
+import { AINDA_NAO_APARECE_PARA_AS_CLIENTES } from "@/lib/loja-pronta";
 import { publicarPagamentoPeloApp } from "@/lib/pagamento-pelo-app-no-painel";
 import { pixConfiguradoNoBuild } from "@/lib/pix-configurado-no-build";
 import { supabase } from "@/lib/supabase";
@@ -417,7 +419,7 @@ function SecaoColapsavel({
   }, [abrirGatilho]);
 
   return (
-    <div className="min-w-0 rounded-2xl border border-admin-border bg-admin-surface p-3">
+    <div className="ajustes-secao min-w-0 rounded-2xl border border-admin-border bg-admin-surface p-3">
       <button
         type="button"
         onClick={() => {
@@ -544,6 +546,15 @@ const ICONE_DA_PORTA = new Map<TelaDoPainel, React.ReactNode>([
 
 const GRUPO_POR_CHAVE = new Map(GRUPOS_DE_AJUSTES.map((g) => [g.chave, g]));
 
+const DESCRICOES_DESKTOP: Record<ChaveDoGrupoDeAjustes, string> = {
+  "minha-loja": "Dados da loja, e-mail e privacidade dos clientes.",
+  aparencia: "Personalize o que os clientes veem no app.",
+  entrega: "Configure a entrega, a retirada e as transportadoras.",
+  pagamentos: "Escolha como os clientes podem pagar.",
+  devolucao: "Defina as regras que os clientes consultam no app.",
+  ferramentas: "Confira a conexão e diagnostique problemas na loja.",
+};
+
 /**
  * Cartão-porta de um grupo: leva a outra tela do painel. Continua
  * role="button" com onNavigate (o guard `ajustes-grupos-e-portas` clica em
@@ -551,9 +562,11 @@ const GRUPO_POR_CHAVE = new Map(GRUPOS_DE_AJUSTES.map((g) => [g.chave, g]));
  */
 function PortaDeAjustes({
   porta,
+  desktop,
   onNavigate,
 }: {
   readonly porta: PortaDoGrupoDeAjustes;
+  readonly desktop?: boolean;
   readonly onNavigate: (view: View) => void;
 }) {
   return (
@@ -577,7 +590,9 @@ function PortaDeAjustes({
       </div>
       <div className="min-w-0 flex-1">
         <h3 className="text-[15px] font-bold leading-tight text-white">
-          {NOMES_DO_PAINEL[porta.tela]}
+          {desktop && porta.tela === "admin-about-store"
+            ? "Editar dados da loja"
+            : NOMES_DO_PAINEL[porta.tela]}
         </h3>
         <p className="mt-0.5 text-xs text-zinc-400">{porta.descricao}</p>
       </div>
@@ -661,7 +676,10 @@ function GrupoDeAjustes({
       className={`${CARTAO_AJUSTES} scroll-mt-4 !p-0`}
     >
       {desktop ? (
-        <h2 className="ajustes-titulo-do-grupo">{grupo.titulo}</h2>
+        <div className="ajustes-cabecalho-do-grupo">
+          <h2 className="ajustes-titulo-do-grupo">{grupo.titulo}</h2>
+          <p>{DESCRICOES_DESKTOP[chave]}</p>
+        </div>
       ) : (
         <h2>
           <button
@@ -746,6 +764,7 @@ function GrupoDeAjustes({
             <PortaDeAjustes
               key={porta.tela}
               porta={porta}
+              desktop={desktop}
               onNavigate={onNavigate}
             />
           ))}
@@ -846,15 +865,22 @@ export const AdminSettingsView = memo(function AdminSettingsView({
   // tela foram removidos — a edição (e a pendência dela) mora só em
   // AdminAboutStoreView agora. As Transportadoras saíram em 09/10/2026 (H5):
   // a pendência do token é somada pela tela de Frete, onde a seção mora.
+  const onSetDirtyRef = useRef(onSetDirty);
+  useLayoutEffect(() => {
+    onSetDirtyRef.current = onSetDirty;
+  }, [onSetDirty]);
   useEffect(() => {
-    if (active !== false)
-      onSetDirty?.(
-        pagamentosPendente ||
-          formasPagamentoPendente ||
-          politicaDevolucaoPendente ||
-          emailPendente ||
-          privacidadePendente,
-      );
+    if (active === false) {
+      onSetDirtyRef.current?.(false);
+      return;
+    }
+    onSetDirtyRef.current?.(
+      pagamentosPendente ||
+        formasPagamentoPendente ||
+        politicaDevolucaoPendente ||
+        emailPendente ||
+        privacidadePendente,
+    );
   }, [
     active,
     pagamentosPendente,
@@ -862,8 +888,8 @@ export const AdminSettingsView = memo(function AdminSettingsView({
     politicaDevolucaoPendente,
     emailPendente,
     privacidadePendente,
-    onSetDirty,
   ]);
+  useEffect(() => () => onSetDirtyRef.current?.(false), []);
 
   // Reset helper modals when tab becomes inactive
   useEffect(() => {
@@ -1024,7 +1050,7 @@ export const AdminSettingsView = memo(function AdminSettingsView({
         <button
           type="button"
           onClick={() => setShowHelpModal(true)}
-          className="group flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full active:scale-95"
+          className="ajustes-ajuda-do-topo group flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full active:scale-95"
           title="Guia de Configurações e Ajuda"
           aria-label="Guia de Configurações e Ajuda"
         >
@@ -1033,6 +1059,9 @@ export const AdminSettingsView = memo(function AdminSettingsView({
             className="flex size-11 items-center justify-center rounded-full border border-admin-border bg-admin-surface text-zinc-300 transition-all duration-300 group-hover:border-admin-border-strong group-hover:text-white"
           >
             <HelpCircle aria-hidden="true" className="size-5" />
+          </span>
+          <span aria-hidden="true" className="ajustes-ajuda-rotulo">
+            Ajuda
           </span>
         </button>
       </header>
@@ -1092,8 +1121,8 @@ export const AdminSettingsView = memo(function AdminSettingsView({
                   aria-busy={estadoDoCartao === "carregando"}
                   className={`${CARTAO_AJUSTES} ajustes-recebimentos mb-7 space-y-3 !p-3`}
                 >
-                  <div className="flex items-center justify-between gap-3">
-                    <h3 className="text-base font-bold">Recebimentos</h3>
+                  <div className="ajustes-recebimentos-cabecalho flex items-center justify-between gap-3">
+                    <h2 className="text-base font-bold">Recebimentos</h2>
                     <button
                       type="button"
                       aria-label="Gerenciar recebimentos"
@@ -1111,9 +1140,15 @@ export const AdminSettingsView = memo(function AdminSettingsView({
                           0,
                         );
                       }}
-                      className="flex min-h-11 items-center gap-2 text-xs text-zinc-400"
+                      className="ajustes-gerenciar flex min-h-11 items-center gap-2 text-xs text-zinc-400"
                     >
-                      Gerenciar{" "}
+                      <span>
+                        Gerenciar
+                        <span className="ajustes-gerenciar-rotulo">
+                          {" "}
+                          recebimentos
+                        </span>
+                      </span>
                       <ChevronRight aria-hidden="true" className="size-4" />
                     </button>
                   </div>
@@ -1138,18 +1173,20 @@ export const AdminSettingsView = memo(function AdminSettingsView({
                         Na entrega
                       </dt>
                       <dd className="pt-1 text-right text-xs text-zinc-400">
-                        {formasNaEntrega.length
-                          ? formasNaEntrega
-                              .map((forma) =>
-                                forma === "pix"
-                                  ? "PIX"
-                                  : forma === "card"
-                                    ? "cartão"
-                                    : "dinheiro",
-                              )
-                              .join(", ")
-                              .replace(/, ([^,]*)$/, " e $1")
-                          : "Nenhuma forma ligada"}
+                        {config.pagamentoConfirmado === false
+                          ? AINDA_NAO_APARECE_PARA_AS_CLIENTES
+                          : formasNaEntrega.length
+                            ? formasNaEntrega
+                                .map((forma) =>
+                                  forma === "pix"
+                                    ? "PIX"
+                                    : forma === "card"
+                                      ? "cartão"
+                                      : "dinheiro",
+                                )
+                                .join(", ")
+                                .replace(/, ([^,]*)$/, " e $1")
+                            : "Nenhuma forma ligada"}
                       </dd>
                     </div>
                   </dl>
@@ -1165,9 +1202,11 @@ export const AdminSettingsView = memo(function AdminSettingsView({
                     </button>
                   )}
                 </section>
-                <p className="py-1 text-[11px] font-bold tracking-wider text-zinc-400 2xl:col-span-2">
-                  CONFIGURAÇÕES · 6 GRUPOS
-                </p>
+                {!desktop && (
+                  <p className="py-1 text-[11px] font-bold tracking-wider text-zinc-400 2xl:col-span-2">
+                    CONFIGURAÇÕES · {GRUPOS_DE_AJUSTES.length} GRUPOS
+                  </p>
+                )}
                 {/* ── Os grupos com o que o lojista edita. O cartão "Como está
                 sua loja" (4 indicadores) SAIU em 09/10/2026 (painel simples,
                 E5): o estado de cada grupo é a linha sob o título dele,
@@ -1336,7 +1375,11 @@ export const AdminSettingsView = memo(function AdminSettingsView({
                         titulo="Formas de pagamento"
                         aoAbrir={relerCartao}
                         abrirGatilho={abrirPagamentosGatilho}
-                        subtitulo={`${formasNaEntrega.length} na entrega`}
+                        subtitulo={
+                          config.pagamentoConfirmado === false
+                            ? "Ainda não confirmado"
+                            : `${formasNaEntrega.length} na entrega`
+                        }
                         icone={Banknote}
                         comPendencia={formasPagamentoPendente}
                       >
@@ -1509,7 +1552,7 @@ export const AdminSettingsView = memo(function AdminSettingsView({
                 <button
                   type="button"
                   onClick={() => setShowHelpModal(true)}
-                  className="flex min-h-11 w-full min-w-11 items-center justify-between gap-3 py-4 text-left text-xs text-zinc-300 2xl:col-span-2"
+                  className="ajustes-ajuda-do-rodape flex min-h-11 w-full min-w-11 items-center justify-between gap-3 py-4 text-left text-xs text-zinc-300 2xl:col-span-2"
                 >
                   Guia de Configurações e Ajuda{" "}
                   <HelpCircle aria-hidden="true" className="size-5 shrink-0" />

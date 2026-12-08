@@ -54,11 +54,12 @@ vi.mock("@/hooks/useAuth", () => ({
 // Upsert de `pAP` fica retido ate `liberarUpsertDeA` — resolve com o `erro`
 // escolhido pelo teste (`null` = o servidor aceitou).
 let chamadasUpsert: { user_id: string; product_id: string }[] = [];
-let liberarUpsertDeA: ((erro: { message: string } | null) => void) | null =
-  null;
+let liberarUpsertDeA:
+  | ((erro: { code?: string; message: string } | null) => void)
+  | null = null;
 // `false` = o upsert de `pAP` responde na hora com `erroImediatoDeA`.
 let retendoUpsertDeA = true;
-let erroImediatoDeA: { message: string } | null = null;
+let erroImediatoDeA: { code?: string; message: string } | null = null;
 // `select` de B retido ate `liberarSelectDeB` (janela do "carregando" de B).
 let segurarSelectDeB = false;
 let liberarSelectDeB: (() => void) | null = null;
@@ -70,23 +71,47 @@ vi.mock("@/lib/supabase", () => ({
         throw new Error(`tabela inesperada no dublê: ${tabela}`);
       }
       return {
-        upsert: (obj: { user_id: string; product_id: string }) => {
-          chamadasUpsert.push({ ...obj });
-          if (obj.user_id === "userA" && obj.product_id === "pAP") {
+        upsert: (
+          entrada:
+            | { user_id: string; product_id: string }
+            | Array<{ user_id: string; product_id: string }>,
+        ) => {
+          const itens = Array.isArray(entrada) ? entrada : [entrada];
+          for (const obj of itens) chamadasUpsert.push({ ...obj });
+          const itemAP = itens.find(
+            (obj) => obj.user_id === "userA" && obj.product_id === "pAP",
+          );
+          if (itemAP) {
             if (!retendoUpsertDeA) {
+              if (Array.isArray(entrada) && erroImediatoDeA) {
+                return Promise.resolve({
+                  data: null,
+                  error: { code: "23503", message: "rejeicao parcial" },
+                });
+              }
               return Promise.resolve({
                 data: erroImediatoDeA ? null : [{}],
                 error: erroImediatoDeA,
               });
             }
             return new Promise((resolve) => {
-              liberarUpsertDeA = (erro) =>
+              liberarUpsertDeA = (erro) => {
+                if (Array.isArray(entrada) && erro) {
+                  retendoUpsertDeA = false;
+                  erroImediatoDeA = erro;
+                  resolve({
+                    data: null,
+                    error: { code: "23503", message: "rejeicao parcial" },
+                  });
+                  return;
+                }
                 resolve({ data: erro ? null : [{}], error: erro });
+              };
             });
           }
           // O pendente de B nunca sincroniza: fica na fila de B de proposito,
           // para o controle de `pendingCount` de B valer algo.
-          if (obj.product_id === "pB") {
+          if (itens.some((obj) => obj.product_id === "pB")) {
             return Promise.resolve({
               data: null,
               error: { message: "rede caiu" },
@@ -352,9 +377,9 @@ describe("FavoritesContext — a fila de A que termina de drenar depois da troca
       [],
     );
 
-    // pAQ sincroniza na hora; pAP (retido) falha por ultimo.
+    // pAQ sincroniza na hora; pAP (retido) falha por rejeicao de item (FK).
     await act(async () => {
-      liberarUpsertDeA?.({ message: "rede caiu" });
+      liberarUpsertDeA?.({ code: "23503", message: "item rejeitado" });
     });
     await flush();
 

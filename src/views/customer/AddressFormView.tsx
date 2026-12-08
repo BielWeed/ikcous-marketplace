@@ -13,6 +13,7 @@ import { nomeDaLoja } from "@/lib/nome-da-loja";
 import { cn } from "@/lib/utils";
 import { useIsPresent } from "framer-motion";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import "./perfil-desktop.css";
 
 interface AddressFormViewProps {
   addressId?: string | null;
@@ -37,6 +38,7 @@ export function AddressFormView({
   const { user, profile } = useAuth();
   const {
     addresses,
+    loading: addressesLoading,
     erroAoCarregar,
     fetchAddresses,
     addAddress,
@@ -44,6 +46,28 @@ export function AddressFormView({
   } = useAddresses();
   // A busca já terminou (com ou sem sucesso)? Só então "não achei" é verdade.
   const [buscou, setBuscou] = useState(false);
+  const [tentandoDeNovo, setTentandoDeNovo] = useState(false);
+  const tentandoDeNovoRef = useRef(false);
+  const montadoRef = useRef(true);
+
+  useEffect(() => {
+    montadoRef.current = true;
+    return () => {
+      montadoRef.current = false;
+    };
+  }, []);
+
+  const tentarCarregarDeNovo = async () => {
+    if (tentandoDeNovoRef.current || addressesLoading) return;
+    tentandoDeNovoRef.current = true;
+    setTentandoDeNovo(true);
+    try {
+      await fetchAddresses();
+    } finally {
+      tentandoDeNovoRef.current = false;
+      if (montadoRef.current) setTentandoDeNovo(false);
+    }
+  };
 
   useEffect(() => {
     let vivo = true;
@@ -123,8 +147,13 @@ export function AddressFormView({
   // Editar um endereço que não está na lista (apagado em outro aparelho ou
   // link antigo) não abre formulário em branco com título "Editar endereço".
   if (addressId && !editingAddress) {
+    const recarregando = tentandoDeNovo || Boolean(addressesLoading);
     return (
-      <div className="pb-customer flex min-h-full flex-col items-center justify-center gap-4 bg-background p-6 text-center">
+      <div
+        data-perfil-desktop="endereco"
+        data-perfil-peca="estado"
+        className="pb-customer flex min-h-full flex-col items-center justify-center gap-4 bg-background p-6 text-center"
+      >
         <p className="text-sm text-muted-foreground">
           {!buscou
             ? "Carregando…"
@@ -133,21 +162,42 @@ export function AddressFormView({
               : ENDERECO_INDISPONIVEL}
         </p>
         {buscou && (
-          <button
-            type="button"
-            onClick={onBack}
-            className="rounded-full border border-solid border-border px-6 py-3 text-xs font-bold uppercase tracking-wider text-foreground"
-          >
-            Voltar
-          </button>
+          <div className="flex flex-wrap items-center justify-center gap-3">
+            {erroAoCarregar && (
+              <button
+                type="button"
+                disabled={recarregando}
+                aria-busy={recarregando}
+                onClick={() => {
+                  void tentarCarregarDeNovo();
+                }}
+                className="min-h-11 rounded-full bg-foreground px-6 py-3 text-xs font-bold uppercase tracking-wider text-background disabled:opacity-60"
+              >
+                {recarregando ? "Tentando…" : "Tentar de novo"}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onBack}
+              className="min-h-11 rounded-full border border-solid border-border px-6 py-3 text-xs font-bold uppercase tracking-wider text-foreground"
+            >
+              Voltar
+            </button>
+          </div>
         )}
       </div>
     );
   }
 
   return (
-    <div className="pb-customer flex min-h-full flex-col bg-background">
-      <div className="mx-auto flex w-full max-w-md flex-1 flex-col px-5 pt-5 lg:max-w-2xl lg:pb-8">
+    <div
+      data-perfil-desktop="endereco"
+      className="pb-customer flex min-h-full flex-col bg-background"
+    >
+      <div
+        data-perfil-peca="formulario"
+        className="mx-auto flex w-full max-w-md flex-1 flex-col px-5 pt-5 lg:max-w-2xl lg:pb-8"
+      >
         <AddressForm
           initialData={editingAddress}
           onSubmit={handleSubmit}
@@ -155,7 +205,7 @@ export function AddressFormView({
           nomeDaConta={nomeDaConta}
           cepCompacto
           cabecalho={(passos) => (
-            <div className="mb-1">
+            <div data-perfil-peca="titulo" className="mb-1">
               {/* Barra de 3 passos (redesenho "Tinta"): decorativa, o texto
                   "N de 3" já informa. Em tinta o que está feito, em linha
                   fina o que falta. */}

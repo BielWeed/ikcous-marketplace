@@ -1,0 +1,372 @@
+/* O layout móvel continua na view. A ficha desktop só abre em duas
+   colunas internas quando há espaço nela, não apenas na tela. */
+@media (width >= 1024px) {
+  [data-pedidos-devolucoes] > div {
+    width: 100%;
+    max-width: 80rem;
+    margin-inline: auto;
+    padding-inline: clamp(1rem, 2vw, 1.5rem);
+  }
+
+  [data-devolucoes-cabecalho] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.375rem 1rem;
+    padding-block: 1.5rem 1rem;
+  }
+
+  [data-devolucoes-cabecalho] :is(h1, h1 span) {
+    text-transform: none;
+    font-style: normal;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  [data-devolucoes-cabecalho] > div {
+    grid-area: 1 / 2 / span 2;
+  }
+
+  [data-devolucoes-subtitulo] {
+    color: hsl(var(--admin-text-soft));
+    font-size: 0.875rem;
+  }
+
+  [data-devolucoes-atualizar] {
+    width: auto;
+    gap: 0.5rem;
+    padding-inline: 0.875rem;
+    color: hsl(var(--admin-text-2));
+    font-size: 0.8125rem;
+    font-weight: 650;
+  }
+
+  [data-devolucoes-corpo] {
+    container: devolucoes / inline-size;
+  }
+
+  [data-devolucoes-controles] {
+    display: grid;
+    gap: 0.5rem;
+    padding: 0.5rem;
+    border: 1px solid hsl(var(--admin-border));
+    border-radius: 1rem;
+    background: hsl(var(--admin-surface));
+  }
+
+  [data-devolucoes-filtros] {
+    gap: 0.25rem;
+    overflow: visible;
+    padding: 0;
+  }
+
+  [data-devolucoes-filtros] button {
+    max-width: 100%;
+    gap: 0.375rem;
+    border-radius: 0.65rem;
+    padding-inline: 0.5rem;
+    color: hsl(var(--admin-text-2));
+    font-size: 0.75rem;
+    overflow-wrap: anywhere;
+  }
+
+  [data-devolucoes-filtros] button[aria-pressed="true"] {
+    border-color: hsl(var(--admin-gold) / 55%);
+    background: hsl(var(--admin-gold) / 12%);
+    color: hsl(var(--admin-text));
+  }
+
+  [data-devolucoes-filtros] button:hover:not([aria-pressed="true"]),
+  [data-devolucoes-atualizar]:hover {
+    background: hsl(var(--admin-hover));
+  }
+
+  [data-devolucoes-busca] {
+    max-width: 38rem;
+  }
+
+  [data-devolucoes-busca] input {
+    background: hsl(var(--admin-bg));
+    font-size: 0.8125rem;
+    font-weight: 500;
+  }
+
+  [data-devolucoes-busca] input::placeholder {
+    color: hsl(var(--admin-text-soft));
+  }
+
+  [data-devolucoes-grade] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+    gap: 1rem;
+  }
+
+  [data-devolucoes-grade]:has(
+      > :is([data-devolucoes-ficha], [data-devolucoes-escolha])
+    ) {
+    grid-template-columns: minmax(0, 0.82fr) minmax(0, 1.18fr);
+  }
+
+  [data-devolucoes-lista-titulo] {
+    align-items: baseline;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.75rem;
+    padding: 0.125rem 0.25rem 0.375rem;
+    color: hsl(var(--admin-text-soft));
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+  }
+
+  [data-devolucoes-lista-titulo] h2 {
+    color: hsl(var(--admin-text));
+    font-size: 0.9375rem;
+    font-weight: 750;
+  }
+
+  [data-devolucoes-lista] [data-devolucao] {
+    padding: 0.75rem;
+    border-radius: 0.875rem;
+    border-style: solid;
+    background: hsl(var(--admin-surface));
+    overflow-wrap: anywhere;
+  }
+
+  [data-devolucoes-lista] [data-devolucao]:hover {
+    border-color: hsl(var(--admin-border-strong));
+    background: hsl(var(--admin-raised));
+  }
+
+  [data-devolucoes-lista] [data-devolucao][aria-current="true"] {
+    border-color: hsl(var(--admin-gold) / 60%);
+    background: hsl(var(--admin-gold) / 8%);
+    box-shadow: inset 3px 0 hsl(var(--admin-gold));
+  }
+
+  [data-devolucoes-lista] [data-devolucao] p {
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
+  }
+
+  [data-devolucoes-lista] [data-devolucao] :is(.text-zinc-400, .text-zinc-500) {
+    color: hsl(var(--admin-text-soft));
+  }
+
+  [data-devolucoes-estado] {
+    border: 1px solid hsl(var(--admin-border));
+    background: hsl(var(--admin-surface));
+    box-shadow: none;
+    overflow-wrap: anywhere;
+  }
+
+  [data-devolucoes-estado="erro"] {
+    border-inline-start: 3px solid currentcolor;
+    color: hsl(var(--destructive));
+  }
+
+  [data-devolucoes-estado="carregando"] {
+    min-height: 8rem;
+    border-radius: 1rem;
+    color: hsl(var(--admin-text-soft));
+  }
+
+  [data-devolucoes-estado="vazio"] {
+    min-height: 14rem;
+    justify-content: center;
+    gap: 0.625rem;
+    padding: 1.75rem 1rem;
+  }
+
+  [data-devolucoes-estado="vazio"] > div {
+    width: 3rem;
+    height: 3rem;
+    background: hsl(var(--admin-gold) / 9%);
+    color: hsl(var(--admin-gold));
+  }
+
+  [data-devolucoes-estado-titulo] {
+    font-size: 1rem;
+  }
+
+  [data-devolucoes-estado="vazio"] > p:not([data-devolucoes-estado-titulo]) {
+    max-width: 42ch;
+    color: hsl(var(--admin-text-soft));
+    font-size: 0.8125rem;
+  }
+
+  [data-devolucoes-escolha] {
+    position: sticky;
+    top: 1rem;
+    min-height: 12rem;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    padding: 1rem;
+    border: 1px dashed hsl(var(--admin-border-strong));
+    border-radius: 1rem;
+    color: hsl(var(--admin-text-soft));
+    text-align: center;
+    font-size: 0.8125rem;
+  }
+
+  [data-devolucoes-escolha] svg {
+    width: 1.125rem;
+    height: 1.125rem;
+  }
+
+  [data-devolucoes-ficha] {
+    background: hsl(var(--admin-surface));
+  }
+
+  [data-devolucoes-ficha-cabecalho] {
+    padding: 0.625rem 0.875rem;
+    background: hsl(var(--admin-raised));
+  }
+
+  [data-devolucoes-ficha-cabecalho] button {
+    width: 2.5rem;
+    height: 2.5rem;
+  }
+
+  [data-devolucoes-protocolo] {
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-size: 0.9375rem;
+  }
+
+  [data-devolucoes-ficha-corpo] {
+    container: ficha-devolucao / inline-size;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-content: start;
+    align-items: start;
+    gap: 0.75rem;
+    padding: 0.875rem;
+    overflow-wrap: anywhere;
+  }
+
+  [data-devolucoes-ficha-corpo] > * {
+    margin-block: 0;
+    grid-column: 1 / -1;
+  }
+
+  [data-devolucoes-ficha-corpo]
+    > :is(
+      [data-devolucoes-secao],
+      [data-testid="acoes-devolucao"],
+      [data-testid="reembolso-da-devolucao"]
+    ) {
+    min-width: 0;
+    border-radius: 0.875rem;
+    padding: 0.875rem;
+    background: hsl(var(--admin-bg));
+    box-shadow: none;
+    backdrop-filter: none;
+  }
+
+  [data-devolucoes-ficha-corpo] > [data-testid="acoes-devolucao"] {
+    border-color: hsl(var(--admin-gold) / 28%);
+    border-inline-start: 3px solid hsl(var(--admin-gold));
+    background: color-mix(
+      in srgb,
+      hsl(var(--admin-gold)) 5%,
+      hsl(var(--admin-bg))
+    );
+  }
+
+  /* Em fichas encerradas, esconda apenas a caixa sem conteúdo. */
+  [data-devolucoes-ficha-corpo]
+    > [data-testid="acoes-devolucao"]:has(> h3:only-child) {
+    display: none;
+  }
+
+  [data-devolucoes-opcoes] {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  }
+
+  [data-devolucoes-opcao-principal] {
+    border-color: hsl(var(--admin-gold) / 45%);
+    background: hsl(var(--admin-gold) / 10%);
+  }
+
+  [data-devolucoes-opcao-principal]:is(:hover, [aria-pressed="true"]) {
+    border-color: hsl(var(--admin-gold));
+    background: hsl(var(--admin-gold) / 18%);
+  }
+
+  [data-devolucoes-ficha-corpo] > [data-testid="reembolso-da-devolucao"] {
+    border-inline-start: 3px solid hsl(var(--admin-gold));
+  }
+
+  [data-devolucoes-ficha-corpo]
+    > :is([data-devolucoes-secao], [data-testid="acoes-devolucao"])
+    > h3 {
+    font-size: 0.875rem;
+    font-weight: 750;
+    letter-spacing: normal;
+    text-transform: none;
+  }
+
+  [data-devolucoes-secao] > h3 {
+    color: hsl(var(--admin-text));
+  }
+
+  [data-devolucoes-secao] dl > div {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  }
+
+  [data-devolucoes-secao] dt {
+    color: hsl(var(--admin-text-soft));
+  }
+
+  [data-devolucoes-secao="itens"] li p {
+    white-space: normal;
+  }
+
+  [data-devolucoes-secao="itens"] li + li {
+    border-top: 1px solid hsl(var(--admin-border));
+    padding-top: 0.5rem;
+  }
+
+  [data-devolucoes-secao="fotos"] > div {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 5.5rem), 1fr));
+    max-width: 33rem;
+  }
+
+  [data-devolucoes-secao="historico"] li > span {
+    background: hsl(var(--admin-bg));
+  }
+
+  [data-pedidos-devolucoes]
+    :is(a, button, input, textarea, select):focus-visible {
+    outline: 2px solid hsl(var(--admin-text));
+    outline-offset: 2px;
+  }
+
+  [data-devolucoes-lista] [data-devolucao]:focus-visible {
+    outline-offset: -4px;
+  }
+}
+
+@container devolucoes (width >= 53rem) {
+  [data-devolucoes-grade]:has(
+      > :is([data-devolucoes-ficha], [data-devolucoes-escolha])
+    ) {
+    grid-template-columns: minmax(0, 0.75fr) minmax(0, 1.25fr);
+  }
+}
+
+@container ficha-devolucao (width >= 36rem) {
+  [data-devolucoes-ficha-corpo] > [data-devolucoes-secao="pedido"] {
+    grid-column: 1;
+  }
+
+  [data-devolucoes-ficha-corpo] > [data-devolucoes-secao="itens"] {
+    grid-column: 2;
+  }
+}

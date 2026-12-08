@@ -38,7 +38,7 @@ vi.mock("@/utils/haptic", () => ({
 // As classes de CELULAR do botão, congeladas como literal (não vêm do
 // histórico do git: o CI clona só o último commit).
 const CLASSES_DO_CELULAR =
-  "w-full select-none py-1 text-center text-[10px] font-semibold text-zinc-400 underline-offset-2 hover:text-zinc-600 hover:underline";
+  "w-full select-none py-1 text-center text-[10px] font-semibold text-zinc-600 underline-offset-2 hover:text-zinc-900 hover:underline";
 
 // O que o PC (md:) acrescenta: altura de toque de 44 px, texto centrado no
 // mesmo lugar (flex + items-center + justify-center).

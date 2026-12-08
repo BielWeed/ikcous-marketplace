@@ -68,7 +68,9 @@ vi.mock("@/lib/supabase", () => {
                 data: { total: 0, itens: [], contagem: { solicitada: 0 } },
                 error: null,
               }
-            : { data: { total_count: 0 }, error: null },
+            : nome === "admin_desistencias_listar"
+              ? { data: { total: 0, itens: [] }, error: null }
+              : { data: { total_count: 0 }, error: null },
         ),
       ),
       channel: vi.fn(() => ({
@@ -280,7 +282,9 @@ describe("AdminLayout — cabeçalho do celular", () => {
     await act(async () => {
       await new Promise((r) => setTimeout(r, 30));
     });
-    return host.querySelector("header") as HTMLElement;
+    return host.querySelector(
+      'header > div[class~="lg:hidden"]',
+    ) as HTMLElement;
   }
 
   const sinoDe = (cab: HTMLElement) =>

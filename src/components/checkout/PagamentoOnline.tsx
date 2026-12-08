@@ -15,6 +15,7 @@ import type { MetodoOnline } from "@/lib/forma-de-pagamento";
 import { numeroDoPedido } from "@/lib/numero-do-pedido";
 import { PRAZO_DA_CONSULTA_DO_CHECKOUT_MS } from "@/lib/prazo-da-requisicao";
 import { lerPrazoDoPixEmMs, prazoDoPixPassou } from "@/lib/prazo-do-pix";
+import { situacaoDaSessao } from "@/lib/situacao-da-sessao";
 import { cn, formatCurrency } from "@/lib/utils";
 import { AlertCircle, Check, Clock, Copy, Loader2 } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
@@ -382,22 +383,52 @@ export function dispararPagamentoPix({
       // nunca cria uma segunda cobrança. Mesma régua do cartão
       // (confirmacao-do-cartao.ts, achado M1): `terminal` com 409/404/403 e
       // sem status legível segue terminal como sempre foi.
-      const terminal = err?.terminal === true && err?.httpStatus !== 503;
-      const mensagem = err?.message ?? "Não foi possível gerar a cobrança.";
-      const categoria = terminal ? "terminal" : "recuperavel";
-      // Terceiro argumento OMITIDO quando não há sinal (não `undefined`
-      // explícito): testes existentes fixam `onErro` com dois argumentos
-      // exatos (`toHaveBeenCalledWith(msg, categoria)`), e um argumento
-      // extra quebraria essa igualdade estrita sem mudar nada de real — quem
-      // lê o callback (CheckoutView) já trata "ausente" como "sem sinal"
-      // (achado B3, revisão de risco pré-publicação).
-      if (err?.cartaoEmAnalise === true) {
-        onErro(mensagem, categoria, "cartaoEmAnalise");
-      } else if (err?.codigo === "pagamento_pausado") {
-        onErro(mensagem, "terminal", "pagamentoPausado");
-      } else {
-        onErro(mensagem, categoria);
+      const entregarErroDaEdge = () => {
+        const terminal = err?.terminal === true && err?.httpStatus !== 503;
+        const mensagem = err?.message ?? "Não foi possível gerar a cobrança.";
+        const categoria = terminal ? "terminal" : "recuperavel";
+        // Terceiro argumento OMITIDO quando não há sinal (não `undefined`
+        // explícito): testes existentes fixam `onErro` com dois argumentos
+        // exatos (`toHaveBeenCalledWith(msg, categoria)`), e um argumento
+        // extra quebraria essa igualdade estrita sem mudar nada de real — quem
+        // lê o callback (CheckoutView) já trata "ausente" como "sem sinal"
+        // (achado B3, revisão de risco pré-publicação).
+        if (err?.cartaoEmAnalise === true) {
+          onErro(mensagem, categoria, "cartaoEmAnalise");
+        } else if (err?.codigo === "pagamento_pausado") {
+          onErro(mensagem, "terminal", "pagamentoPausado");
+        } else {
+          onErro(mensagem, categoria);
+        }
+      };
+      // Sessão perdida (caça 02/12/2026): na janela em que a renovação do token
+      // falha, a chamada sai só com a chave pública, o servidor não sabe de
+      // quem é o pedido e responde 404 terminal "Pedido não encontrado." — ou o
+      // gateway barra com 401, sem corpo nosso. Nos dois a tela mostrava um
+      // erro que não era (sem "Tentar de novo", ou a frase genérica sem fim).
+      // Com a MESMA frase da verificação do PIX e como recuperável, a cliente
+      // vê o motivo e o "Tentar de novo" volta (o botão repete a MESMA criação,
+      // que a edge reconsulta pela vaga: nenhuma cobrança nova). 401 é sempre
+      // sessão (a edge nunca devolve 401). 404 só com a leitura local
+      // CONFIRMANDO que não há sessão: com sessão válida é pedido alheio
+      // (terminal, como sempre), e "não sei" também fica como sempre foi.
+      // Nada aqui repete a chamada nem muda o pedido: só decide a frase.
+      const httpStatus = err?.httpStatus;
+      if (
+        httpStatus === 401 ||
+        (httpStatus === 404 && err?.terminal === true)
+      ) {
+        void (async () => {
+          const semSessao =
+            httpStatus === 401 || (await situacaoDaSessao()) === "sem_sessao";
+          // A tela pode ter saído enquanto a sessão era lida.
+          if (cancelado) return;
+          if (semSessao) onErro(AVISO_PIX_SEM_SESSAO, "recuperavel");
+          else entregarErroDaEdge();
+        })();
+        return;
       }
+      entregarErroDaEdge();
     });
 
   return () => {
@@ -760,6 +791,7 @@ function VerificarPix({
   );
   const [verificando, setVerificando] = useState(false);
   const [semConfirmacao, setSemConfirmacao] = useState(false);
+  const [semConexao, setSemConexao] = useState(false);
   const [sessaoRecusada, setSessaoRecusada] = useState(false);
   const avisarDaSessao = sessaoRecusada || sessaoRecusadaNaReleitura;
   const idAviso = useId();
@@ -801,9 +833,11 @@ function VerificarPix({
     verificacoesPixEmVoo.add(tentativaId);
     setVerificando(true);
     setSemConfirmacao(false);
+    setSemConexao(false);
 
     let confirmado = false;
     let sessaoVencida = false;
+    let conexaoCaiu = false;
     try {
       const resposta = await comTempoLimite(
         criarPagamento({ orderId, metodo: "verificar" }),
@@ -823,19 +857,29 @@ function VerificarPix({
       // A edge pode recusar a sessão antes de chegar à releitura do pedido.
       sessaoVencida =
         (erro as { httpStatus?: unknown } | null)?.httpStatus === 401;
+      // A rede falhou sem resposta. O pedido PODE ter chegado ao servidor (o
+      // iPhone trocando de app no meio do envio; 546/504 do gateway sem CORS),
+      // mas aqui a chamada é só LEITURA — verificar não cobra nada —, então não
+      // gastar a tentativa é seguro. Esta marca NÃO autoriza "repetir sem
+      // risco" num fluxo que grava (criar Pix/cartão): lá a resposta perdida
+      // pode já ter cobrado.
+      conexaoCaiu =
+        (erro as { conexaoCaiu?: unknown } | null)?.conexaoCaiu === true;
       // Outros erros são incerteza, nunca recusa nem nova cobrança.
     }
     verificacoesPixEmVoo.delete(tentativaId);
-    if (!sessaoVencida) tentativasDeVerificarPix.set(tentativaId, tentativa);
+    const gasta = !sessaoVencida && !conexaoCaiu;
+    if (gasta) tentativasDeVerificarPix.set(tentativaId, tentativa);
     if (!montadoRef.current) return;
-    if (!sessaoVencida) {
+    if (gasta) {
       setTotal(tentativa.total);
       setLiberaEm(
         tentativa.liberaEm > performance.now() ? tentativa.liberaEm : 0,
       );
     }
     setSessaoRecusada(sessaoVencida);
-    setSemConfirmacao(!sessaoVencida && !confirmado);
+    setSemConfirmacao(gasta && !confirmado);
+    setSemConexao(conexaoCaiu);
     setVerificando(false);
   };
 
@@ -873,6 +917,9 @@ function VerificarPix({
         terminava em silêncio para o leitor de tela. */}
       <p id={idAviso} aria-live="polite" className="text-sm text-zinc-600">
         {avisarDaSessao && AVISO_SESSAO_VENCIDA_NO_PIX}
+        {!avisarDaSessao &&
+          semConexao &&
+          "Sem conexão agora: esta tentativa não foi gasta. Se já pagou, não pague de novo: confira a internet e toque de novo."}
         {!avisarDaSessao &&
           semConfirmacao &&
           !esgotou &&

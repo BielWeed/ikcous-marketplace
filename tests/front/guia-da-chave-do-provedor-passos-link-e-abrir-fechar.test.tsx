@@ -1,16 +1,7 @@
 // @vitest-environment jsdom
 //
-// "Como pegar a chave" (GuiaDaChaveDoProvedor): o passo a passo de cada
-// provedor de frete, o link oficial (abre em outra aba SEM entregar a janela
-// de origem ao site de fora), a nota de ambiente (só Melhor Envio e SuperFrete)
-// e o abrir/fechar. Caça por mutação (25/11/2026): o teste que existia só
-// conferia o nome sugerido para o token; trocar o endereço do link oficial,
-// tirar o `noreferrer`, abrir o guia já aberto ou perder um passo passava em
-// branco.
-//
-// Nota de leitura: o guia nasce FECHADO mesmo dentro de um cartão aberto; o
-// painel fechado continua montado (só `hidden`), para o leitor de tela e o
-// `aria-controls` apontarem para um elemento que existe.
+// Os passos e links oficiais de cada transportadora aparecem no primeiro
+// passo, que abre junto com a folha. A navegação continua no mesmo guia.
 import { GuiaDaChaveDoProvedor } from "@/components/admin/settings/GuiaDaChaveDoProvedor";
 import type { ProvedorFrete } from "@/components/admin/settings/TransportadorasCard";
 import { act } from "react";
@@ -34,21 +25,29 @@ afterEach(() => {
   host.remove();
 });
 
+const campos = { credenciais: null, cotacao: null, servicos: null };
+
 function montar(provider: ProvedorFrete) {
   act(() => {
-    raiz.render(<GuiaDaChaveDoProvedor provider={provider} />);
+    raiz.render(<GuiaDaChaveDoProvedor {...campos} provider={provider} />);
   });
 }
 
-const cabecalho = () => host.querySelector("button") as HTMLButtonElement;
-const corpo = () =>
-  document.getElementById(
-    cabecalho().getAttribute("aria-controls") ?? "",
-  ) as HTMLElement;
+function painelAtivo(guia: ParentNode) {
+  return guia.querySelector<HTMLElement>("[data-etapa-guia]:not([hidden])")!;
+}
+
+function clicar(guia: ParentNode, texto: string) {
+  const botao = [...guia.querySelectorAll<HTMLButtonElement>("button")].find(
+    (el) => el.textContent?.trim() === texto && !el.closest("[hidden]"),
+  );
+  expect(botao).toBeDefined();
+  act(() => botao!.click());
+}
 const passos = () =>
   [...host.querySelectorAll("ol > li")].map((li) => li.textContent);
-const link = () => host.querySelector("a") as HTMLAnchorElement;
-const nota = () => host.querySelector("p");
+const link = () => host.querySelector("a[data-doc-guia]") as HTMLAnchorElement;
+const nota = () => host.querySelector("details p");
 
 const MELHOR_ENVIO = [
   "Acesse o painel do Melhor Envio e faça login.",
@@ -115,7 +114,7 @@ describe("GuiaDaChaveDoProvedor: o passo a passo de cada provedor", () => {
     for (const provedor of ["melhor_envio", "superfrete", "frenet"] as const) {
       montar(provedor);
       expect(host.querySelector("button")).not.toBeNull();
-      expect(host.textContent).toContain("Como pegar a chave");
+      expect(painelAtivo(host).textContent).toContain("Pegue e cole a chave");
     }
   });
 
@@ -135,56 +134,38 @@ describe("GuiaDaChaveDoProvedor: o link oficial", () => {
   });
 });
 
-describe("GuiaDaChaveDoProvedor: abrir e fechar", () => {
-  it("nasce FECHADO: aria-expanded falso, corpo escondido, seta para baixo", () => {
+describe("GuiaDaChaveDoProvedor: navegação", () => {
+  it("mostra o primeiro passo e permite rever as instruções ao voltar", () => {
     montar("frenet");
-    expect(cabecalho().getAttribute("aria-expanded")).toBe("false");
-    expect(corpo().hidden).toBe(true);
-    expect(
-      cabecalho().querySelector("svg:last-child")?.getAttribute("class"),
-    ).not.toContain("rotate-180");
+    expect(painelAtivo(host).getAttribute("data-etapa-guia")).toBe("0");
+    expect(painelAtivo(host).contains(link())).toBe(true);
+    const detalhes = host.querySelector("details")!;
+    expect(detalhes.open).toBe(false);
+    detalhes.open = true;
+
+    clicar(host, "Continuar para o teste");
+    expect(painelAtivo(host).getAttribute("data-etapa-guia")).toBe("1");
+    clicar(host, "Voltar");
+    expect(painelAtivo(host).contains(detalhes)).toBe(true);
+    expect(detalhes.open).toBe(true);
   });
 
-  it("o cabeçalho é um botão de verdade que aponta (aria-controls) para o corpo, e o corpo guarda os passos", () => {
-    montar("frenet");
-    expect(cabecalho().type).toBe("button");
-    expect(corpo()).toBeTruthy();
-    expect(corpo().contains(link())).toBe(true);
-    expect(corpo().querySelectorAll("li")).toHaveLength(FRENET.length);
-    expect(cabecalho().textContent).toContain("Como pegar a chave");
-  });
-
-  it("um clique abre; o segundo fecha de novo", () => {
-    montar("frenet");
-    act(() => cabecalho().click());
-    expect(cabecalho().getAttribute("aria-expanded")).toBe("true");
-    expect(corpo().hidden).toBe(false);
-    expect(
-      cabecalho().querySelector("svg:last-child")?.getAttribute("class"),
-    ).toContain("rotate-180");
-    act(() => cabecalho().click());
-    expect(cabecalho().getAttribute("aria-expanded")).toBe("false");
-    expect(corpo().hidden).toBe(true);
-  });
-
-  it("cada instância tem o SEU corpo: dois guias abertos não se confundem", () => {
+  it("mantém a navegação independente entre dois guias montados", () => {
     act(() => {
       raiz.render(
         <>
-          <GuiaDaChaveDoProvedor provider="frenet" />
-          <GuiaDaChaveDoProvedor provider="superfrete" />
+          <GuiaDaChaveDoProvedor {...campos} provider="frenet" />
+          <GuiaDaChaveDoProvedor {...campos} provider="superfrete" />
         </>,
       );
     });
-    const [a, b] = [...host.querySelectorAll("button")];
-    const idA = a.getAttribute("aria-controls");
-    const idB = b.getAttribute("aria-controls");
-    expect(idA).toBeTruthy();
-    expect(idA).not.toBe(idB);
-    act(() => a.click());
-    expect(a.getAttribute("aria-expanded")).toBe("true");
-    expect(b.getAttribute("aria-expanded")).toBe("false");
-    expect(document.getElementById(idA ?? "")?.hidden).toBe(false);
-    expect(document.getElementById(idB ?? "")?.hidden).toBe(true);
+    const [frenet, superfrete] = [...host.querySelectorAll("section")];
+    expect(frenet.id).toBe("guia-frete-frenet");
+    expect(superfrete.id).toBe("guia-frete-superfrete");
+
+    clicar(frenet, "Continuar para o teste");
+    clicar(frenet, "Continuar para os serviços");
+    expect(painelAtivo(frenet).getAttribute("data-etapa-guia")).toBe("2");
+    expect(painelAtivo(superfrete).getAttribute("data-etapa-guia")).toBe("0");
   });
 });

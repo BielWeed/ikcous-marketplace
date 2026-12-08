@@ -47,6 +47,8 @@ import {
   nomesDosSegredos,
   provarBoot,
 } from "../scripts/frota/orquestrador/prova-de-boot.mjs";
+import { handler as handlerCredenciaisMercadoPago } from "../supabase/functions/credenciais-mercado-pago/index.ts";
+import { handler as handlerWebhookMercadoPago } from "../supabase/functions/webhook-mercadopago/index.ts";
 
 const T0 = Date.parse("2026-11-29T18:00:00Z");
 const REF = "qwertyuiopasdfghjklz";
@@ -146,7 +148,7 @@ Deno.test("verify_jwt vai à chamada como veio (o transporte põe a chave públi
   const b = cenario({
     funcao: "webhook-mercadopago",
     verifyJwt: false,
-    r: resposta(400, { error: "Corpo inválido." }),
+    r: resposta(401, { error: "Assinatura inválida." }),
   });
   assertEquals((await b.rodar()).ok, true);
   assertEquals(b.chamadas[0].verifyJwt, false);
@@ -1014,4 +1016,178 @@ Deno.test("achado 3: nomesDosSegredos aceita a lista do CLI (também embrulhada 
     assert(erro, `aceitou ${ruim}`);
     assert(!String(erro.message).includes(DIGEST), erro.message);
   }
+});
+
+Deno.test("escala 300: listarSegredosPeloSupabase preserva transitorio=true e retryAfterMs sanitizado sem vazar digest, e não marca erro não-transitório", async () => {
+  const listarTransitorio = listarSegredosPeloSupabase({
+    executarArquivo: async () => {
+      throw Object.assign(
+        new Error(`HTTP 429; Retry-After: 5; digest=${DIGEST}`),
+        { code: 1, transitorio: true },
+      );
+    },
+  });
+  const e1 = await assertRejects(() => listarTransitorio({ ref: REF }), Error);
+  assertEquals(e1.transitorio, true);
+  assertEquals(e1.retryAfterMs, 5000);
+  assert(!String(e1.message).includes(DIGEST), "digest não pode vazar");
+
+  const listarNaoTransitorio = listarSegredosPeloSupabase({
+    executarArquivo: async () => {
+      throw Object.assign(new Error(`HTTP 401; digest=${DIGEST}`), { code: 1 });
+    },
+  });
+  const e2 = await assertRejects(
+    () => listarNaoTransitorio({ ref: REF }),
+    Error,
+  );
+  assertEquals(e2.transitorio, undefined);
+  assertEquals(e2.retryAfterMs, undefined);
+  assert(!String(e2.message).includes(DIGEST));
+});
+
+Deno.test("costura real: handler real de webhook-mercadopago responde 401 ao PEDIDO_INOFENSIVO sem x-signature e satisfaz provarBoot (e 400 antigo falha)", async () => {
+  const supabaseIntocavel = new Proxy(
+    {},
+    {
+      get() {
+        throw new Error("não pode tocar o banco na chamada inofensiva");
+      },
+    },
+  );
+  const fetchIntocavel = () => {
+    throw new Error("não pode chamar o MP na chamada inofensiva");
+  };
+  let statusReal = 0;
+  let corpoReal = "";
+  const chamar = chamarPelaRede({
+    chavePublicaDe: () => {
+      throw new Error("verify_jwt = false não pode pedir chave pública");
+    },
+    fetchImpl: async (url, init) => {
+      const resp = await handlerWebhookMercadoPago(new Request(url, init), {
+        supabase: supabaseIntocavel,
+        fetchImpl: fetchIntocavel,
+      });
+      statusReal = resp.status;
+      corpoReal = await resp.clone().text();
+      return resp;
+    },
+  });
+
+  const p = await provarBoot({
+    ref: REF,
+    funcao: "webhook-mercadopago",
+    verifyJwt: false,
+    desdeMs: T0,
+    relogio: relogioFalso(),
+    chamar,
+  });
+
+  assertEquals(statusReal, 401);
+  assertEquals(JSON.parse(corpoReal), { error: "Assinatura inválida." });
+  assertEquals(p.ok, true, JSON.stringify(p));
+  assertEquals(p.evidencia.status, 401);
+
+  // borda: o contrato antigo (400 Corpo inválido) não é mais aceito como prova
+  const antigo = await cenario({
+    funcao: "webhook-mercadopago",
+    verifyJwt: false,
+    r: resposta(400, { error: "Corpo inválido." }),
+  }).rodar();
+  assertEquals(antigo.ok, false);
+  assertEquals(antigo.motivo, "RESPOSTA_ESTRANHA");
+
+  // borda: 401 do gateway continua GATEWAY, não prova da function
+  const gw = await cenario({
+    funcao: "webhook-mercadopago",
+    verifyJwt: false,
+    r: resposta(401, { code: 401, message: "Missing authorization header" }),
+  }).rodar();
+  assertEquals(gw.ok, false);
+  assertEquals(gw.motivo, "GATEWAY");
+});
+
+Deno.test("costura real: handler real de credenciais-mercado-pago responde 401 ao PEDIDO_INOFENSIVO antes de ler o corpo e satisfaz provarBoot (e 400 antigo falha)", async () => {
+  const supabaseIntocavel = new Proxy(
+    {},
+    {
+      get() {
+        throw new Error("não pode tocar o banco na chamada inofensiva");
+      },
+    },
+  );
+  const envAnterior = [
+    ["SUPABASE_URL", Deno.env.get("SUPABASE_URL")],
+    ["SUPABASE_PUBLISHABLE_KEYS", Deno.env.get("SUPABASE_PUBLISHABLE_KEYS")],
+    ["SUPABASE_SECRET_KEYS", Deno.env.get("SUPABASE_SECRET_KEYS")],
+  ];
+  Deno.env.set("SUPABASE_URL", "https://supa-fake.local");
+  Deno.env.set(
+    "SUPABASE_PUBLISHABLE_KEYS",
+    JSON.stringify({ default: PUBLICAVEL }),
+  );
+  Deno.env.set("SUPABASE_SECRET_KEYS", JSON.stringify({ default: SECRETA }));
+  let statusReal = 0;
+  let corpoReal = "";
+  try {
+    const chamar = chamarPelaRede({
+      chavePublicaDe: () => PUBLICAVEL,
+      fetchImpl: async (url, init) => {
+        const resp = await handlerCredenciaisMercadoPago(
+          new Request(url, init),
+          {
+            supabase: supabaseIntocavel,
+            fetchImpl: async () =>
+              new Response(JSON.stringify({ message: "invalid JWT" }), {
+                status: 401,
+                headers: { "Content-Type": "application/json" },
+              }),
+          },
+        );
+        statusReal = resp.status;
+        corpoReal = await resp.clone().text();
+        return resp;
+      },
+    });
+
+    const p = await provarBoot({
+      ref: REF,
+      funcao: "credenciais-mercado-pago",
+      verifyJwt: true,
+      desdeMs: T0,
+      relogio: relogioFalso(),
+      chamar,
+    });
+
+    assertEquals(statusReal, 401);
+    assertEquals(JSON.parse(corpoReal), {
+      erro: "Não autorizado: só o dono da loja mexe nas chaves de pagamento.",
+    });
+    assertEquals(p.ok, true, JSON.stringify(p));
+    assertEquals(p.evidencia.status, 401);
+  } finally {
+    for (const [k, v] of envAnterior) {
+      if (v === undefined) Deno.env.delete(k);
+      else Deno.env.set(k, v);
+    }
+  }
+
+  // borda: o contrato antigo (400 Corpo inválido) não é mais aceito como prova
+  const antigo = await cenario({
+    funcao: "credenciais-mercado-pago",
+    verifyJwt: true,
+    r: resposta(400, { erro: "Corpo inválido: esperado JSON." }),
+  }).rodar();
+  assertEquals(antigo.ok, false);
+  assertEquals(antigo.motivo, "RESPOSTA_ESTRANHA");
+
+  // borda: 401 do gateway continua GATEWAY, não prova da function
+  const gw = await cenario({
+    funcao: "credenciais-mercado-pago",
+    verifyJwt: true,
+    r: resposta(401, { code: 401, message: "Invalid JWT" }),
+  }).rodar();
+  assertEquals(gw.ok, false);
+  assertEquals(gw.motivo, "GATEWAY");
 });

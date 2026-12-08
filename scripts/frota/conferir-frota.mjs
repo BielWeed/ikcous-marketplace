@@ -65,11 +65,17 @@
 // os outros.
 //
 // ENV (só para teste): FROTA_URL_MODELO (padrão "https://{dominio}"),
-//                      FROTA_TIMEOUT_MS (padrão 15000).
+//                      FROTA_TIMEOUT_MS (padrão 15000),
+//                      FROTA_PRAZO_GLOBAL_MS (padrão 1500000 = 25 min).
 //
 // CLASSES (a mais grave vence): LOJA_TROCADA > SUSPEITA_ISOLAMENTO >
-// INALCANCAVEL > ENDERECO_ANTIGO > BANCO_INDISPONIVEL > CANONICO_INVALIDO >
-// BUILD_DIVERGENTE > ESTADO_INESPERADO > ENCERRADA > ADORMECIDA > OK.
+// INALCANCAVEL > CADERNETA_NA_RESERVA > ENDERECO_ANTIGO > BANCO_INDISPONIVEL >
+// CANONICO_INVALIDO > BUILD_DIVERGENTE > ESTADO_INESPERADO > NAO_SONDADO >
+// ENCERRADA > ADORMECIDA > OK. CADERNETA_NA_RESERVA fica acima de
+// BANCO_INDISPONIVEL: a caderneta central é de TODAS as lojas (decide qual
+// loja cada endereço abre), o banco fora é de UMA loja e não mexe no
+// roteamento. NAO_SONDADO marca endereços que não iniciaram sonda porque o
+// prazo global da conferência esgotou (sempre falha fechada: ok=false, exit 1).
 // SAÍDA: 0 só se TUDO está OK (ou fora do ar por decisão: ADORMECIDA/ENCERRADA);
 // 1 em qualquer outro caso (inclui pedir --vercel e a consulta falhar); 2 = erro
 // de uso. Inventário PARCIAL (sem --vercel) com tudo OK sai 0, mas o relatório
@@ -85,6 +91,14 @@
 // e loja de politica.json lojasQueNuncaDormem fora do ar também.
 // x-ikcous-caderneta-versao: 1 (porteiro na caderneta antiga, que não conhece o
 // estado) vira AVISO no relatório.
+//
+// CADERNETA NA RESERVA (PLANO-RESERVA-DA-CADERNETA-26-11.md, T10): amostra de
+// "/" com x-ikcous-caderneta: reserva = a caderneta central falhou e o porteiro
+// abriu a loja pela reserva (Global Config). A loja está no ar, mas NÃO conta
+// como loja ativa (`refDaLojaSondada` só aceita hit): CADERNETA_NA_RESERVA
+// bloqueia antes do promote e reprova depois. Amostras que diferem SÓ na
+// caderneta (hit numa instância, reserva noutra: caches diferentes da MESMA
+// loja) não são LOJA_TROCADA; ref, título, HTTP ou publicUrl diferentes, sim.
 //
 // BANCO DA LOJA FORA DO AR (projeto Supabase pausado ou incidente): a caderneta
 // conhece a loja (hit), mas o banco DELA não respondeu e o porteiro não tem ficha
@@ -111,11 +125,13 @@ export const GRAVIDADE = [
   "LOJA_TROCADA",
   "SUSPEITA_ISOLAMENTO",
   "INALCANCAVEL",
+  "CADERNETA_NA_RESERVA",
   "ENDERECO_ANTIGO",
   "BANCO_INDISPONIVEL",
   "CANONICO_INVALIDO",
   "BUILD_DIVERGENTE",
   "ESTADO_INESPERADO",
+  "NAO_SONDADO",
   "ENCERRADA",
   "ADORMECIDA",
   "OK",
@@ -136,6 +152,9 @@ const RE_REF_SUPABASE = /^[a-z]{20}$/;
 /** O motivo que o porteiro escreve em `x-ikcous-porteiro` quando o banco da loja
  * não respondeu (o MESMO literal de `MotivoManutencao` em src/hospedagem/porteiro.ts). */
 export const PORTEIRO_BANCO_INDISPONIVEL = "banco-indisponivel";
+/** O marcador que o porteiro escreve em `x-ikcous-porteiro` num 308 de
+ * encaminhamento (`respostaEncaminhamento` em src/hospedagem/porteiro.ts). */
+export const PORTEIRO_ENCAMINHA = "encaminha";
 
 const RE_SHA = /^[0-9a-f]{40}$/;
 const RE_DOMINIO = {
@@ -157,10 +176,22 @@ const AMOSTRAS = 3;
  * aceito e aceitar a resposta sem `x-ikcous-cartaz`, porque banner com texto,
  * botão ou modelo pronto fica legitimamente sem cartaz. Fica de fora o
  * service worker (`dest=empty`).
+ *
+ * `x-purpose: preview` (achado de 02/12/2026): o `fetch` do Node se apresenta
+ * como `node` e, com os dois `sec-fetch-*` acima, o contador de visitas do
+ * porteiro (`classificarEntrada`, src/hospedagem/contador.ts) a gravava como
+ * `pessoa/direto`: ~3 visitas falsas por endereço a cada passagem, no painel
+ * da lojista. `x-purpose` com "preview" é o sinal que o contador JÁ lê para
+ * mandar a entrada para `previa` ("Fora da conta"); nada mais no porteiro nem
+ * no middleware o lê, então a página servida é a mesma. NÃO trocar isto por
+ * um user-agent de robô: o porteiro trata robô de prévia de link por UA
+ * (`ehRoboDaPrevia`) e a sonda deixaria de provar o app. O teste
+ * tests/front/sonda-da-frota-nao-conta-como-visita.test.ts amarra os dois.
  */
 export const CABECALHOS_DE_PRIMEIRA_ABERTURA = Object.freeze({
   "sec-fetch-dest": "document",
   "sec-fetch-mode": "navigate",
+  "x-purpose": "preview",
 });
 
 export const COMO_RECUPERAR = {
@@ -175,18 +206,102 @@ export const COMO_RECUPERAR = {
   BUILD_DIVERGENTE:
     "publicar de novo do mesmo SHA, de worktree limpa (version.json fora do contrato do build: campo ausente ou malformado).",
   INALCANCAVEL: "repetir a conferência; persistindo, abrir o endereço.",
+  CADERNETA_NA_RESERVA:
+    "NÃO promover: a caderneta central (frota_lojas no banco da caderneta) falhou e o porteiro está abrindo a loja pela reserva da caderneta (x-ikcous-caderneta: reserva). Consertar a caderneta (IKCOUS_FROTA_URL/chave da caderneta, banco no ar) e repetir a conferência até o endereço voltar a responder hit.",
   BANCO_INDISPONIVEL:
     'NÃO é caso de rollback do front: o banco da loja deste endereço está fora do ar (pausado pelo Supabase ou incidente) e o porteiro respondeu 503 banco-indisponivel. Restaurar o projeto ("Restore project" no painel do Supabase; para loja OAuth, `node scripts/frota/acordar-projeto.mjs`) e conferir de novo. Só para loja que não é a IKCOUS nem a Savy, a outra saída é adormecê-la pela caderneta (`node scripts/frota/estado-da-loja.mjs --adormecer ...`, decisão do sócio). Se o painel mostrar o projeto no ar e a loja continuar 503, a causa não é o banco: abrir o endereço.',
   ESTADO_INESPERADO:
     "abrir o endereço: ou ele mudou de papel (declarar em scripts/frota/politica.json, enderecosEsperados), ou é uma loja que perdeu a ficha (caderneta). Se a resposta traz x-ikcous-porteiro/x-ikcous-estado de loja fora do ar, o porteiro saiu do contrato (503 adormecida / 410 encerrada, estado igual, x-ikcous-ref de 20 letras); se é uma loja de lojasQueNuncaDormem, acordá-la no cadastro (frota_lojas.estado) antes de publicar.",
+  NAO_SONDADO:
+    "NÃO promover nem tratar como verde: o prazo global da conferência esgotou antes de sondar estes endereços (provável incidente massivo nos endereços anteriores). Conferir os endereços INALCANCAVEL acima e repetir a conferência quando a rede/hospedagem normalizar.",
   ENCERRADA:
     "nada a fazer nesta publicação: a loja foi encerrada por decisão (frota_lojas.estado = encerrada) e não recebe a release. Reabrir é decisão do dono, pelo cadastro, depois de conferir a prontidão do backend dela.",
   ADORMECIDA:
     "nada a fazer nesta publicação: a loja está adormecida por decisão (frota_lojas.estado = adormecida) e não recebe a release. Ao acordar (cadastro, só depois da prontidão do backend dela) ela recebe tudo o que saiu enquanto dormia.",
 };
 
+/** Os tetos da quarentena quando a chave falta ou está torta (e o que o arquivo traz hoje). */
+const TETO_DE_LOJAS_PADRAO = 3;
+const TETO_PERCENTUAL_PADRAO = 5;
+/** O maior tetoDeLojas que se aceita: sem limite de cima, 1e300 desligaria o teto. */
+export const TETO_DE_LOJAS_MAXIMO = 1000;
+
+/**
+ * A chave `quarentena` do politica.json (LOTE Q, 02/12/2026): se a frota passa
+ * a tolerar a falha de poucas lojas ruins sem fechar a janela inteira (o
+ * disjuntor geral, orquestrador/disjuntor-geral.mjs). `ativa:false` = o
+ * comportamento de hoje (a 1ª loja que não fica PRONTA fecha tudo).
+ *
+ * FALHA PARA O LADO DE HOJE: chave ausente, torta, `ativa` que não é booleano,
+ * `tetoDeLojas` que não é inteiro de 1 a 1000 ou `tetoPercentual` que não é número em
+ * (0,100] viram `ativa:false` (com os tetos padrão) e um `aviso` em português.
+ * Nunca devolve `ativa:true` a partir de uma chave que não deu para entender.
+ * Pura: não lê arquivo nem escreve nada (o aviso é quem chama que mostra).
+ * Devolve sempre { ativa, tetoDeLojas, tetoPercentual, aviso }.
+ */
+export function normalizarQuarentena(bruto) {
+  const desligada = (aviso) => ({
+    ativa: false,
+    tetoDeLojas: TETO_DE_LOJAS_PADRAO,
+    tetoPercentual: TETO_PERCENTUAL_PADRAO,
+    aviso,
+  });
+  if (bruto === undefined)
+    return desligada(
+      "politica.json sem a chave `quarentena`: tratada como DESLIGADA (a 1ª loja que não fica pronta fecha a janela, como sempre)",
+    );
+  if (bruto === null || typeof bruto !== "object" || Array.isArray(bruto))
+    return desligada(
+      "politica.json: `quarentena` não é um objeto {ativa, tetoDeLojas, tetoPercentual}: tratada como DESLIGADA",
+    );
+  const problemas = [];
+  if (typeof bruto.ativa !== "boolean")
+    problemas.push("`ativa` precisa ser true ou false");
+  if (
+    !Number.isInteger(bruto.tetoDeLojas) ||
+    bruto.tetoDeLojas < 1 ||
+    bruto.tetoDeLojas > TETO_DE_LOJAS_MAXIMO
+  )
+    problemas.push(
+      `\`tetoDeLojas\` precisa ser um inteiro de 1 a ${TETO_DE_LOJAS_MAXIMO}`,
+    );
+  if (
+    typeof bruto.tetoPercentual !== "number" ||
+    !Number.isFinite(bruto.tetoPercentual) ||
+    !(bruto.tetoPercentual > 0) ||
+    bruto.tetoPercentual > 100
+  )
+    problemas.push(
+      "`tetoPercentual` precisa ser um número maior que 0 e até 100",
+    );
+  if (problemas.length)
+    return desligada(
+      `politica.json: \`quarentena\` inválida (${problemas.join("; ")}): tratada como DESLIGADA`,
+    );
+  return {
+    ativa: bruto.ativa,
+    tetoDeLojas: bruto.tetoDeLojas,
+    tetoPercentual: bruto.tetoPercentual,
+    aviso: null,
+  };
+}
+
+/**
+ * Lê o politica.json. A chave `quarentena` volta SEMPRE normalizada (ver
+ * normalizarQuarentena), com o aviso também no stderr quando falta ou está
+ * torta; o resto da política volta como está no arquivo.
+ */
 export function lerPolitica(caminho = path.join(AQUI, "politica.json")) {
-  return JSON.parse(readFileSync(caminho, "utf8"));
+  const politica = JSON.parse(readFileSync(caminho, "utf8"));
+  if (
+    politica === null ||
+    typeof politica !== "object" ||
+    Array.isArray(politica)
+  )
+    return politica;
+  const quarentena = normalizarQuarentena(politica.quarentena);
+  if (quarentena.aviso) console.warn(`aviso: ${quarentena.aviso}`);
+  return { ...politica, quarentena };
 }
 
 // ---------------------------------------------------------------- HTML
@@ -376,7 +491,15 @@ const esperarDeVerdade = (ms) => new Promise((r) => setTimeout(r, ms));
 export const TIMEOUT_DA_SONDA_MS = 15000;
 /** Quantos endereços a sonda abre ao mesmo tempo. O teto de tempo do
  * workflow frota-conferir.yml é calculado a partir disto (teste do 2'). */
-export const CONCORRENCIA_DA_SONDA = 6;
+export const CONCORRENCIA_DA_SONDA = 12;
+/** Quantas leituras simultâneas de título no banco (v_store_config) a
+ * conferência abre em `lerTitulosNoBanco` quando várias lojas repetem título. */
+export const CONCORRENCIA_LEITURA_BANCO = 10;
+/** Prazo global gracioso da conferência (25 min): fica 5 min abaixo do
+ * `timeout-minutes: 30` do workflow `frota-conferir.yml` (e acima do mínimo de
+ * 21 min para 600 endereços com 10% mortos), permitindo drenar sondas em voo e
+ * emitir relatório completo com `ok: false` sob incidente massivo. */
+export const PRAZO_GLOBAL_MS = 25 * 60 * 1000;
 
 /**
  * Faz `pedido(n)` (n = 0 na 1ª vez; 1, 2… nas novas) e repete SÓ enquanto o
@@ -514,6 +637,9 @@ export async function sondarEndereco(dominio, opcoes = {}) {
         refPorteiro: res.headers.get("x-ikcous-ref"),
         // "1" = o porteiro caiu na caderneta antiga (resolver_loja, sem estado).
         cadernetaVersao: res.headers.get("x-ikcous-caderneta-versao"),
+        // Destino de um 3xx (a reserva só aceita encaminhamento para loja da
+        // frota). Fora de `chaveDaAmostra`: não muda a estabilidade da ficha.
+        location: res.headers.get("location"),
         titulo: extrairTitulo(html),
         refs: extrairRefsSupabase(html),
         publicUrl: extrairPublicUrl(html),
@@ -633,27 +759,76 @@ export function lojaForaDoAr(sonda) {
  * O banco da loja deste endereço está fora do ar, dito pelo PORTEIRO em TODAS as
  * amostras de "/": HTTP 503, x-ikcous-porteiro = banco-indisponivel,
  * x-ikcous-caderneta = hit (a caderneta conhece a loja; o que caiu foi o banco
- * DELA), sem x-ikcous-estado nem x-ikcous-ref e sem ref Supabase no HTML.
- * Qualquer outra combinação (503 da Vercel sem o marcador, caderneta erro =
- * a caderneta é que caiu, amostras que discordam) devolve false.
+ * DELA) ou reserva (a caderneta TAMBÉM caiu e a reserva deu a conexão: as duas
+ * classes valem), sem x-ikcous-estado nem x-ikcous-ref e sem ref Supabase no
+ * HTML. Amostras que diferem SÓ entre hit e reserva são a mesma loja
+ * (`soACadernetaOscila`). Qualquer outra combinação (503 da Vercel sem o
+ * marcador, caderneta erro = a caderneta é que caiu sem reserva, amostras que
+ * discordam) devolve false.
  */
 export function bancoIndisponivel(sonda) {
   const ficha = sonda?.ficha;
-  if (!ficha || ficha.estavel === false) return false;
+  if (!ficha) return false;
   const amostras =
     Array.isArray(sonda.amostras) && sonda.amostras.length
       ? sonda.amostras
       : [ficha];
+  if (ficha.estavel === false && !soACadernetaOscila(amostras)) return false;
   return amostras.every(
     (a) =>
       a.status === 503 &&
       a.porteiro === PORTEIRO_BANCO_INDISPONIVEL &&
-      a.caderneta === "hit" &&
+      (a.caderneta === "hit" || a.caderneta === CADERNETA_RESERVA) &&
       (a.estado ?? null) === null &&
       (a.refPorteiro ?? null) === null &&
       Array.isArray(a.refs) &&
       a.refs.length === 0,
   );
+}
+
+/**
+ * O endereço respondeu 308 de encaminhamento do PORTEIRO em TODAS as amostras
+ * de "/": HTTP 308, x-ikcous-porteiro = encaminha, sem x-ikcous-estado nem
+ * x-ikcous-ref e sem ref Supabase no corpo (308 tem corpo vazio). Amostras que
+ * diferem SÓ entre caderneta hit e reserva continuam coerentes
+ * (`soACadernetaOscila`). Qualquer outra combinação (308 sem selo, HTML com
+ * ref, amostras divergentes) devolve false.
+ */
+export function enderecoEncaminha(sonda) {
+  const ficha = sonda?.ficha;
+  if (!ficha) return false;
+  const amostras =
+    Array.isArray(sonda.amostras) && sonda.amostras.length
+      ? sonda.amostras
+      : [ficha];
+  if (ficha.estavel === false && !soACadernetaOscila(amostras)) return false;
+  return amostras.every(
+    (a) =>
+      a.status === 308 &&
+      a.porteiro === PORTEIRO_ENCAMINHA &&
+      (a.estado ?? null) === null &&
+      (a.refPorteiro ?? null) === null &&
+      Array.isArray(a.refs) &&
+      a.refs.length === 0,
+  );
+}
+
+function hostDeDestinoHttps(location) {
+  if (typeof location !== "string" || !location) return null;
+  try {
+    const u = new URL(location);
+    if (
+      u.protocol === "https:" &&
+      !u.username &&
+      !u.password &&
+      !u.port &&
+      RE_DOMINIO.test(u.host)
+    )
+      return u.host;
+  } catch {
+    return null;
+  }
+  return null;
 }
 
 // Valor da maioria ESTRITA (> 50%); null se não há (empate ou nenhum).
@@ -695,14 +870,56 @@ const norm = (s) =>
     .trim()
     .toLowerCase();
 
-// Fichas comparáveis entre endereços: estáveis, caderneta hit, UM ref e título.
+/** Valor de x-ikcous-caderneta quando o porteiro abriu pela reserva (T3). */
+const CADERNETA_RESERVA = "reserva";
+
+/**
+ * As amostras divergem SÓ na caderneta, entre hit e reserva (uma instância
+ * ainda com a ficha, outra já aberta pela reserva)? Então é a MESMA loja e a
+ * divergência é a caderneta caindo, não ficha trocada. Qualquer outro campo
+ * da comparação de estabilidade (`chaveDaAmostra`: HTTP, título, refs,
+ * publicUrl) diferente, ou outra caderneta (erro, miss), continua divergente.
+ */
+function soACadernetaOscila(amostras) {
+  if (amostras.length === 0) return false;
+  const semCaderneta = (a) =>
+    JSON.stringify([a.status, a.titulo, a.refs, a.publicUrl]);
+  const primeira = semCaderneta(amostras[0]);
+  return amostras.every(
+    (a) =>
+      (a.caderneta === "hit" || a.caderneta === CADERNETA_RESERVA) &&
+      semCaderneta(a) === primeira,
+  );
+}
+
+const amostrasDe = (sonda) =>
+  Array.isArray(sonda?.amostras) && sonda.amostras.length
+    ? sonda.amostras
+    : sonda?.ficha
+      ? [sonda.ficha]
+      : [];
+
+/**
+ * A ficha serve uma página de loja que entra nas conferências ENTRE
+ * endereços (isolamento cruzado e canônico)? Caderneta hit OU reserva, e
+ * estável OU divergindo só na caderneta (`soACadernetaOscila`). A reserva não
+ * pode tirar o endereço dessas conferências: senão um LOJA_TROCADA entre
+ * endereços some atrás de CADERNETA_NA_RESERVA (revisão Opus da T10).
+ */
+function fichaDeLojaConferivel(sonda) {
+  const f = sonda?.ficha;
+  if (!f) return false;
+  if (f.caderneta !== "hit" && f.caderneta !== CADERNETA_RESERVA) return false;
+  return f.estavel === true || soACadernetaOscila(amostrasDe(sonda));
+}
+
+// Fichas comparáveis entre endereços: conferíveis (hit ou reserva), UM ref e título.
 function fichasComparaveis(sondas, ignorar) {
   return sondas
     .filter(
       (s) =>
         !ignorar.has(s.dominio) &&
-        s.ficha?.estavel &&
-        s.ficha.caderneta === "hit" &&
+        fichaDeLojaConferivel(s) &&
         s.ficha.refs.length === 1 &&
         s.ficha.titulo,
     )
@@ -901,7 +1118,11 @@ export async function lerTituloNoBanco(
  * Só para os refs que caem num grupo de título repetido (frota normal = zero
  * leituras): { [ref]: título no banco | null }. A chave de cada ref é a da
  * ficha de um endereço que serve aquele ref; chave de outro projeto dá 401 no
- * banco e vira null (não confirma).
+ * banco e vira null (não confirma). Executa em lotes de concorrência limitada
+ * (`CONCORRENCIA_LEITURA_BANCO`, ou `opcoes.concorrencia`) para evitar rajada
+ * ilimitada de conexões ao Supabase com 300 lojas, preservando a ordem das
+ * chaves e respeitando o prazo global (se informado: refs não lidos viram null,
+ * fail-closed).
  */
 export async function lerTitulosNoBanco(
   sondas,
@@ -912,18 +1133,39 @@ export async function lerTitulosNoBanco(
   for (const { lista } of gruposDeTituloRepetido(sondas, ignorar))
     for (const f of lista)
       if (!chaves.get(f.ref)) chaves.set(f.ref, f.chavePublica);
-  const titulos = {};
-  await Promise.all(
-    [...chaves].map(async ([ref, chave]) => {
-      titulos[ref] = await lerTituloNoBanco(ref, chave, opcoes);
-    }),
+  const entradas = [...chaves];
+  if (entradas.length === 0) return {};
+  const concorrencia =
+    Number.isInteger(opcoes.concorrencia) && opcoes.concorrencia >= 1
+      ? opcoes.concorrencia
+      : CONCORRENCIA_LEITURA_BANCO;
+  const deveParar =
+    typeof opcoes.prazoEsgotado === "function" ? opcoes.prazoEsgotado : null;
+  const aoCortarPorPrazo =
+    typeof opcoes.aoCortarPorPrazo === "function"
+      ? opcoes.aoCortarPorPrazo
+      : null;
+  const pares = await emLotes(
+    entradas,
+    concorrencia,
+    async ([ref, chave]) => [ref, await lerTituloNoBanco(ref, chave, opcoes)],
+    {
+      deveParar,
+      aoPular: ([ref]) => {
+        aoCortarPorPrazo?.(ref);
+        return [ref, null];
+      },
+    },
   );
+  const titulos = {};
+  for (const [ref, titulo] of pares) titulos[ref] = titulo;
   return titulos;
 }
 
 /**
  * O endereço CANÔNICO de cada loja é o publicUrl da ficha (dominio_publico do
- * cadastro frota_lojas). Para cada loja com caderneta hit:
+ * cadastro frota_lojas). Para cada loja com caderneta hit (ou reserva:
+ * `fichaDeLojaConferivel`):
  *  - a ficha tem de trazer publicUrl https, sem caminho, query nem credencial;
  *  - o host dele tem de ser um endereço do inventário que responde 200 hit
  *    (senão o cliente cai num endereço que não serve a loja);
@@ -940,11 +1182,12 @@ export function verificarCanonico(sondas, ignorar = new Set()) {
   const canonicos = new Set();
   for (const s of sondas) {
     const f = s.ficha;
-    if (ignorar.has(s.dominio) || !f?.estavel || f.caderneta !== "hit")
+    if (ignorar.has(s.dominio) || !fichaDeLojaConferivel(s)) continue;
+    // Página de loja fora do ar (válida ou não), banco fora do ar ou 308 de
+    // encaminhamento não serve loja, então não tem canônico a provar: quem a
+    // reprova é `classificar`.
+    if (alegaForaDoAr(f) || bancoIndisponivel(s) || enderecoEncaminha(s))
       continue;
-    // Página de loja fora do ar (válida ou não) ou de banco fora do ar não
-    // serve loja, então não tem canônico a provar: quem a reprova é `classificar`.
-    if (alegaForaDoAr(f) || bancoIndisponivel(s)) continue;
     if (!f.publicUrl) {
       add(s.dominio, "ficha sem publicUrl (cadastro sem dominio_publico)");
       continue;
@@ -974,7 +1217,18 @@ export function verificarCanonico(sondas, ignorar = new Set()) {
         s.dominio,
         `publicUrl aponta para ${u.host}, que não é endereço do inventário`,
       );
-    } else if (!df || df.status !== 200 || df.caderneta !== "hit") {
+    } else if (destino.naoSondadoPorPrazo === true) {
+      add(
+        s.dominio,
+        `publicUrl aponta para ${u.host}, que não foi sondado (prazo global esgotado)`,
+      );
+    } else if (
+      !df ||
+      df.status !== 200 ||
+      (df.caderneta !== "hit" && df.caderneta !== CADERNETA_RESERVA)
+    ) {
+      // Canônico aberto pela reserva serve a loja: vale aqui; a reserva em si
+      // já reprova o PRÓPRIO endereço dele (CADERNETA_NA_RESERVA).
       add(
         s.dominio,
         `publicUrl aponta para ${u.host}, que não responde 200 hit (HTTP ${df?.status ?? "-"}, caderneta ${df?.caderneta ?? "-"})`,
@@ -1069,13 +1323,37 @@ export function montarContexto(
  * ctx  : saída de montarContexto().ctx
  */
 export function classificar(alvo, sonda, ctx) {
+  if (sonda?.naoSondadoPorPrazo === true) {
+    return {
+      classe: "NAO_SONDADO",
+      achados: [
+        {
+          classe: "NAO_SONDADO",
+          motivo:
+            sonda.motivoNaoSondado ??
+            "prazo global da conferência esgotado antes de sondar este endereço",
+        },
+      ],
+    };
+  }
   const achados = [];
   const add = (classe, motivo) => achados.push({ classe, motivo });
   const { ficha, versao } = sonda;
+  const amostrasDaPagina = amostrasDe(sonda);
+  const naReserva = amostrasDaPagina.filter(
+    (a) => a.caderneta === CADERNETA_RESERVA,
+  ).length;
+
+  // 0) A caderneta central caiu e o porteiro abriu pela reserva (T10).
+  if (naReserva)
+    add(
+      "CADERNETA_NA_RESERVA",
+      `x-ikcous-caderneta: reserva em ${naReserva} de ${amostrasDaPagina.length} amostras de "/" (HTTP ${ficha?.status ?? "-"}): a caderneta central falhou e o porteiro abriu pela reserva`,
+    );
 
   // 1) A ficha que o porteiro serve.
   if (ficha) {
-    if (!ficha.estavel) {
+    if (!ficha.estavel && !soACadernetaOscila(amostrasDaPagina)) {
       const resumo = [
         ...new Set(
           sonda.amostras.map(
@@ -1108,24 +1386,40 @@ export function classificar(alvo, sonda, ctx) {
     } else if (!alvo.esperado && bancoIndisponivel(sonda)) {
       add(
         "BANCO_INDISPONIVEL",
-        `o banco da loja deste endereço está fora do ar (HTTP 503, x-ikcous-porteiro: ${PORTEIRO_BANCO_INDISPONIVEL}, caderneta hit): a caderneta conhece a loja, mas o banco Supabase dela não respondeu (projeto pausado ou incidente)`,
+        naReserva
+          ? `o banco da loja deste endereço está fora do ar (HTTP 503, x-ikcous-porteiro: ${PORTEIRO_BANCO_INDISPONIVEL}, caderneta reserva): a reserva da caderneta deu a conexão da loja, mas o banco Supabase dela não respondeu (projeto pausado ou incidente)`
+          : `o banco da loja deste endereço está fora do ar (HTTP 503, x-ikcous-porteiro: ${PORTEIRO_BANCO_INDISPONIVEL}, caderneta hit): a caderneta conhece a loja, mas o banco Supabase dela não respondeu (projeto pausado ou incidente)`,
+      );
+    } else if (!alvo.esperado && enderecoEncaminha(sonda)) {
+      const destino = hostDeDestinoHttps(ficha.location) ?? "<destino>";
+      add(
+        "ESTADO_INESPERADO",
+        `endereço que encaminha sem declaração em politica.json: adicione { "dominio": "${alvo.dominio}", "estado": "redirecionamento", "para": "${destino}" } em enderecosEsperados`,
       );
     } else if (!alvo.esperado) {
-      if (ficha.caderneta !== "hit") {
+      // Na reserva a página é de loja: confere-se como hit (refs, título,
+      // HTTP, selo); a reserva em si já virou CADERNETA_NA_RESERVA acima.
+      const comPagina =
+        ficha.caderneta === "hit" || ficha.caderneta === CADERNETA_RESERVA;
+      if (!comPagina) {
         add(
           "ESTADO_INESPERADO",
           `endereço sem ficha de loja (caderneta=${ficha.caderneta ?? "(ausente)"}, HTTP ${ficha.status}) e fora de enderecosEsperados da política`,
         );
       } else {
+        const cad = ficha.caderneta;
         if (ficha.refs.length === 0)
-          add("LOJA_TROCADA", "caderneta hit mas o HTML não traz ref Supabase");
+          add(
+            "LOJA_TROCADA",
+            `caderneta ${cad} mas o HTML não traz ref Supabase`,
+          );
         else if (ficha.refs.length > 1)
           add(
             "LOJA_TROCADA",
-            `caderneta hit com mais de um ref Supabase no HTML (${ficha.refs.join(", ")})`,
+            `caderneta ${cad} com mais de um ref Supabase no HTML (${ficha.refs.join(", ")})`,
           );
         if (!ficha.titulo)
-          add("LOJA_TROCADA", "caderneta hit mas a página não tem <title>");
+          add("LOJA_TROCADA", `caderneta ${cad} mas a página não tem <title>`);
         if (ficha.status !== 200)
           add(
             "ESTADO_INESPERADO",
@@ -1386,6 +1680,11 @@ const ehObjeto = (v) =>
  *  - todo item tem `alias` texto.
  * Devolve { erro } ou { itens, proximo }. Resposta {} nunca vira "lista vazia".
  */
+export const MAX_PAGINAS_ALIASES = 200;
+/** Quantas consultas individuais `/v4/aliases/<dominio>` (para extras ausentes
+ * da listagem paginada) rodam em paralelo em `consultarVercel`. */
+export const CONCORRENCIA_ALIASES_EXTRAS = 8;
+
 function lerPaginaDeAliases(resposta) {
   if (!ehObjeto(resposta)) return { erro: "resposta não é um objeto" };
   if (!Array.isArray(resposta.aliases))
@@ -1399,6 +1698,12 @@ function lerPaginaDeAliases(resposta) {
     typeof next !== "number" &&
     typeof next !== "string"
   ) {
+    return { erro: "pagination.next fora do formato" };
+  }
+  if (typeof next === "number" && !Number.isFinite(next)) {
+    return { erro: "pagination.next fora do formato" };
+  }
+  if (typeof next === "string" && next.length > 0 && next.trim() === "") {
     return { erro: "pagination.next fora do formato" };
   }
   if (
@@ -1424,9 +1729,10 @@ function lerPaginaDeAliases(resposta) {
  *    projeto é o campo projectId que a própria listagem por projeto devolve em
  *    cada item (medido: 454 de 454); alias sem projectId também reprova;
  *  - produção oficial: targets.production.id existe e é dpl_*.
- * Falha de REDE numa página depois da primeira só deixa a lista INCOMPLETA
- * (ok:true, listaCompleta:false): o inventário sai PARCIAL e quem publica
- * tem de recusar.
+ * Falha de REDE numa página depois da primeira, página repetida sem item novo,
+ * cursor pagination.next estagnado/repetido ou teto de 200 páginas só deixa a
+ * lista INCOMPLETA (ok:true, listaCompleta:false): o inventário sai PARCIAL e
+ * quem publica tem de recusar.
  */
 export async function consultarVercel(
   politica,
@@ -1439,14 +1745,19 @@ export async function consultarVercel(
   const previews = (politica.aliasesDePreview ?? []).map((p) => new RegExp(p));
   const aliasesProjeto = [];
   const vistos = new Set();
+  const vistosUid = new Set();
   const avisos = [];
+  const cursoresUsados = new Set();
   let proximo = null;
+  let ultimoNextNumerico = null;
   let listaCompleta = true;
-  for (let pagina = 0; pagina < 60; pagina++) {
+  for (let pagina = 0; pagina < MAX_PAGINAS_ALIASES; pagina++) {
+    const untilAtual = proximo;
+    if (untilAtual !== null) cursoresUsados.add(String(untilAtual));
     let resposta;
     try {
       resposta = await executor(
-        `/v4/aliases?projectId=${encodeURIComponent(id)}&teamId=${encodeURIComponent(time)}&limit=${tamanhoDaPagina}${proximo ? `&until=${encodeURIComponent(proximo)}` : ""}`,
+        `/v4/aliases?projectId=${encodeURIComponent(id)}&teamId=${encodeURIComponent(time)}&limit=${tamanhoDaPagina}${untilAtual !== null ? `&until=${encodeURIComponent(untilAtual)}` : ""}`,
       );
     } catch (e) {
       if (pagina === 0)
@@ -1466,8 +1777,10 @@ export async function consultarVercel(
       };
     let novos = 0;
     for (const a of lida.itens) {
-      if (vistos.has(a.alias)) continue;
+      const uid = typeof a.uid === "string" && a.uid ? a.uid : null;
+      if (vistos.has(a.alias) || (uid !== null && vistosUid.has(uid))) continue;
       vistos.add(a.alias);
+      if (uid !== null) vistosUid.add(uid);
       novos++;
       aliasesProjeto.push({
         alias: a.alias,
@@ -1476,21 +1789,50 @@ export async function consultarVercel(
         projectId: typeof a.projectId === "string" ? a.projectId : null,
       });
     }
-    proximo = lida.proximo;
-    if (!proximo) break;
+    const proximoBruto = lida.proximo;
+    if (!proximoBruto) break;
     // `until` da Vercel é "estritamente menor": pedir a próxima página com o
     // próprio `next` PERDE todo alias que empata em createdAt com o último da
     // página (28/10/2026: o alias principal sumiu do inventário). Pedimos
-    // `next + 1` (o último item volta repetido, e `vistos` o descarta).
-    const numero = Number(proximo);
-    if (Number.isFinite(numero)) proximo = numero + 1;
+    // `next + 1` (o último item volta repetido, e `vistos`/`vistosUid` descarta).
+    const ehNumerico =
+      typeof proximoBruto === "number" ||
+      (typeof proximoBruto === "string" &&
+        proximoBruto.trim() !== "" &&
+        Number.isFinite(Number(proximoBruto)));
+    const numero = ehNumerico ? Number(proximoBruto) : Number.NaN;
+    const proximoCalculado = ehNumerico ? numero + 1 : proximoBruto;
+    // Cursor numérico da Vercel tem de recuar ESTRITAMENTE no tempo (createdAt
+    // decrescente): `next >= anterior` (cobre `next === anterior`, `next === until`
+    // e `next > until`) ou cursor já usado (inclusive opaco) indica estagnação —
+    // p.ex. >100 aliases com o mesmo createdAt em ms após promote em lote.
+    const cursorNumericoEstagnou =
+      ehNumerico && ultimoNextNumerico !== null && numero >= ultimoNextNumerico;
+    const cursorRepetido = cursoresUsados.has(String(proximoCalculado));
+    const cursorEstagnou = cursorNumericoEstagnou || cursorRepetido;
+    const avisoEstagnacao = cursorNumericoEstagnou
+      ? `cursor pagination.next estagnado na página ${pagina + 1} (${numero} >= ${ultimoNextNumerico}; possível empate de createdAt acima de ${tamanhoDaPagina} aliases)`
+      : `cursor pagination.next repetido na página ${pagina + 1} (${proximoCalculado})`;
     // Página que só repete o que já veio não avança: não é "completo".
     if (novos === 0) {
       listaCompleta = false;
       avisos.push(`página ${pagina + 1} dos aliases não trouxe nada novo`);
+      if (cursorEstagnou) avisos.push(avisoEstagnacao);
       break;
     }
-    if (pagina === 59) listaCompleta = false;
+    if (cursorEstagnou) {
+      listaCompleta = false;
+      avisos.push(avisoEstagnacao);
+      break;
+    }
+    if (ehNumerico) ultimoNextNumerico = numero;
+    proximo = proximoCalculado;
+    if (pagina === MAX_PAGINAS_ALIASES - 1) {
+      listaCompleta = false;
+      avisos.push(
+        `limite de ${MAX_PAGINAS_ALIASES} páginas da lista de aliases atingido com mais páginas pendentes`,
+      );
+    }
   }
   if (aliasesProjeto.length === 0) {
     return {
@@ -1552,7 +1894,14 @@ export async function consultarVercel(
       }
     }
   };
-  await Promise.all([trabalhador(), trabalhador(), trabalhador()]);
+  await Promise.all(
+    Array.from(
+      {
+        length: Math.min(CONCORRENCIA_ALIASES_EXTRAS, Math.max(1, fila.length)),
+      },
+      () => trabalhador(),
+    ),
+  );
 
   let producaoOficial;
   try {
@@ -1594,18 +1943,79 @@ export function lerEnderecosDoArquivo(texto) {
   return dominios;
 }
 
-async function emLotes(itens, concorrencia, fn) {
+function validarPrazoGlobalMs(prazoGlobalMs) {
+  if (
+    !(
+      typeof prazoGlobalMs === "number" &&
+      Number.isFinite(prazoGlobalMs) &&
+      prazoGlobalMs >= 0
+    )
+  ) {
+    throw new Error(
+      "prazoGlobalMs precisa ser um número finito de milissegundos, 0 ou mais",
+    );
+  }
+  return prazoGlobalMs;
+}
+
+/**
+ * Controlador monotônico (latch irreversível) do prazo global da conferência.
+ * Aceita `agora` tanto como função `() => number` (relógio injetável) quanto
+ * como número (carimbo legado `?t=NOW` de testes existentes; nesse caso o
+ * relógio do prazo segue `Date.now`). Relógio que devolve NaN/não-finito ou
+ * `prazoGlobalMs <= 0` falha fechado imediatamente.
+ */
+function criarControleDePrazo({ prazoGlobalMs = PRAZO_GLOBAL_MS, agora } = {}) {
+  const limiteMs = validarPrazoGlobalMs(prazoGlobalMs);
+  const relogio = typeof agora === "function" ? agora : Date.now;
+  const inicio = relogio();
+  const carimboBase = typeof agora === "number" ? agora : inicio;
+  let estourou = false;
+  const prazoEsgotado = () => {
+    if (estourou) return true;
+    if (limiteMs <= 0) {
+      estourou = true;
+      return true;
+    }
+    const decorrido = relogio() - inicio;
+    if (!(Number.isFinite(decorrido) && decorrido < limiteMs)) {
+      estourou = true;
+      return true;
+    }
+    return false;
+  };
+  return { limiteMs, carimboBase, prazoEsgotado };
+}
+
+async function emLotes(
+  itens,
+  concorrencia,
+  fn,
+  { deveParar = null, aoPular = null } = {},
+) {
+  const limite =
+    Number.isInteger(concorrencia) && concorrencia >= 1 ? concorrencia : 1;
   const resultados = new Array(itens.length);
   let proximo = 0;
+  let parou = false;
   const trabalhador = async () => {
     while (proximo < itens.length) {
+      if (parou || deveParar?.()) {
+        parou = true;
+        break;
+      }
       const i = proximo++;
       resultados[i] = await fn(itens[i], i);
     }
   };
   await Promise.all(
-    Array.from({ length: Math.min(concorrencia, itens.length) }, trabalhador),
+    Array.from({ length: Math.min(limite, itens.length) }, trabalhador),
   );
+  if (aoPular) {
+    for (let i = proximo; i < itens.length; i++) {
+      resultados[i] = aoPular(itens[i], i);
+    }
+  }
   return resultados;
 }
 
@@ -1615,6 +2025,9 @@ async function emLotes(itens, concorrencia, fn) {
  * fetchImpl, executorVercel). Com `pedirVercel`, a fonte é a lista de aliases do
  * projeto (sem os de preview); sem ele, a lista de reserva da política e o
  * inventário sai PARCIAL. Nunca lança por falha do Vercel: devolve vercel.ok=false.
+ * Quando o prazo global (`prazoGlobalMs`, padrão `PRAZO_GLOBAL_MS` = 25 min)
+ * esgota entre sondas/lotes, para de iniciar novas sondas graciosamente e marca
+ * os endereços restantes como `naoSondadoPorPrazo: true` (`completo: false`).
  */
 export async function inventariar(politica, opcoes = {}) {
   const {
@@ -1624,11 +2037,15 @@ export async function inventariar(politica, opcoes = {}) {
     modelo = "https://{dominio}",
     timeoutMs = TIMEOUT_DA_SONDA_MS,
     fetchImpl = fetch,
-    agora = Date.now(),
+    agora,
     concorrencia = CONCORRENCIA_DA_SONDA,
     esperasDeNovaTentativaMs = ESPERAS_DA_NOVA_TENTATIVA_MS,
     esperar = esperarDeVerdade,
+    prazoGlobalMs = PRAZO_GLOBAL_MS,
+    _controleDePrazo = null,
   } = opcoes;
+  const controle =
+    _controleDePrazo ?? criarControleDePrazo({ prazoGlobalMs, agora });
   const esperados = politica.enderecosEsperados.map((e) => e.dominio);
   const obrigatorios = [...esperados, ...enderecosExtras];
 
@@ -1683,18 +2100,60 @@ export async function inventariar(politica, opcoes = {}) {
       .filter((e) => e.estado === "redirecionamento")
       .map((e) => e.dominio),
   );
-  const sondas = await emLotes(dominios, concorrencia, (d) =>
-    sondarEndereco(d, {
-      modelo,
-      timeoutMs,
-      fetchImpl,
-      agora,
-      redirecionamento: redirecionam.has(d),
-      esperasDeNovaTentativaMs,
-      esperar,
-    }),
+  const dominiosNaoSondadosPorPrazo = [];
+  const motivoPrazo = `prazo global da conferência (${controle.limiteMs} ms) esgotado antes de sondar este endereço`;
+  const sondas = await emLotes(
+    dominios,
+    concorrencia,
+    (d) =>
+      sondarEndereco(d, {
+        modelo,
+        timeoutMs,
+        fetchImpl,
+        agora: controle.carimboBase,
+        redirecionamento: redirecionam.has(d),
+        esperasDeNovaTentativaMs,
+        esperar,
+      }),
+    {
+      deveParar: controle.prazoEsgotado,
+      aoPular: (d) => {
+        dominiosNaoSondadosPorPrazo.push(d);
+        return {
+          dominio: d,
+          versao: null,
+          erroVersao: null,
+          versaoTropecou: false,
+          ficha: null,
+          errosPagina: [],
+          errosPaginaTropecouEm: [],
+          amostras: [],
+          redirecionamento: null,
+          chavePublica: null,
+          naoSondadoPorPrazo: true,
+          motivoNaoSondado: motivoPrazo,
+        };
+      },
+    },
   );
-  return { origem, completo, motivoParcial, dominios, vercel, sondas };
+  const prazoGlobalEsgotado = dominiosNaoSondadosPorPrazo.length > 0;
+  if (prazoGlobalEsgotado) {
+    completo = false;
+    const motivoDoPrazo = `prazo global esgotado (${dominiosNaoSondadosPorPrazo.length} de ${dominios.length} endereço(s) não sondado(s))`;
+    motivoParcial = motivoParcial
+      ? `${motivoParcial}; ${motivoDoPrazo}`
+      : motivoDoPrazo;
+  }
+  return {
+    origem,
+    completo,
+    motivoParcial,
+    dominios,
+    vercel,
+    sondas,
+    prazoGlobalEsgotado,
+    dominiosNaoSondadosPorPrazo,
+  };
 }
 
 // ---------------------------------------------------------------- relatório
@@ -1713,6 +2172,8 @@ export function montarRelatorio({
   vercelPedido,
   politica,
   problemasDeCobertura = [],
+  emailHook = null,
+  prazoGlobal = null,
 }) {
   const linhas = [];
   const ok = resultados.filter((r) => r.classe === "OK").length;
@@ -1734,6 +2195,29 @@ export function montarRelatorio({
     `**Resultado: ${ok} de ${resultados.length} endereços OK${foraDoAr.length ? ` (+ ${foraDoAr.length} fora do ar por decisão)` : ""}.**`,
     "",
   );
+  if (prazoGlobal?.esgotado === true) {
+    const limiteMin = Math.round((prazoGlobal.limiteMs / 60000) * 10) / 10;
+    linhas.push("## Prazo global esgotado — conferência interrompida", "");
+    linhas.push(
+      `O prazo global da conferência (${prazoGlobal.limiteMs} ms / ~${limiteMin} min) esgotou antes de concluir todas as sondas: a conferência parou graciosamente de iniciar novas sondas para emitir este relatório completo. **Esta conferência FALHOU (não é verde).**`,
+    );
+    if (prazoGlobal.dominiosNaoSondados?.length) {
+      linhas.push(
+        `- Endereços não sondados (${prazoGlobal.dominiosNaoSondados.length}): ${prazoGlobal.dominiosNaoSondados.map(celula).join(", ")}`,
+      );
+    }
+    if (prazoGlobal.bancosNaoLidos?.length) {
+      linhas.push(
+        `- Leituras de banco interrompidas (${prazoGlobal.bancosNaoLidos.length}): ${prazoGlobal.bancosNaoLidos.map(celula).join(", ")}`,
+      );
+    }
+    if (prazoGlobal.emailHookIgnoradoPorPrazo === true) {
+      linhas.push(
+        "- Conferência `--email-hook` não foi iniciada porque o prazo global já havia esgotado.",
+      );
+    }
+    linhas.push("");
+  }
   if (problemasDeCobertura.length) {
     linhas.push("## Cobertura da frota — FALHOU", "");
     for (const problema of problemasDeCobertura)
@@ -1834,15 +2318,19 @@ export function montarRelatorio({
   }
   for (const aviso of vercel?.avisos ?? []) linhas.push(`- AVISO: ${aviso}`);
 
+  // O conserto de CADA classe do endereço, não só da mais grave: com a
+  // caderneta na reserva E o banco fora, os dois consertos aparecem.
+  const temClasse = (r, c) =>
+    r.classe === c || (r.achados ?? []).some((a) => a.classe === c);
   const presentes = GRAVIDADE.filter(
-    (c) => c !== "OK" && resultados.some((r) => r.classe === c),
+    (c) => c !== "OK" && resultados.some((r) => temClasse(r, c)),
   );
   if (presentes.length) {
     linhas.push("", "## Como recuperar", "");
     for (const c of presentes) {
       linhas.push(
         `- **${c}** (${resultados
-          .filter((r) => r.classe === c)
+          .filter((r) => temClasse(r, c))
           .map((r) => r.dominio)
           .join(", ")}): ${COMO_RECUPERAR[c]}`,
       );
@@ -1859,6 +2347,9 @@ export function montarRelatorio({
       linhas.push(
         `- Lojas sem backend gerenciado: ${[...semBackend.values()].join(", ")} — ${politica.motivoLojasSemBackendGerenciado ?? ""}`,
       );
+  }
+  if (emailHook) {
+    linhas.push("", emailHook.relatorio.trimEnd());
   }
   linhas.push("");
   return linhas.join("\n");
@@ -1904,20 +2395,43 @@ export async function conferirFrota(politica, opcoes = {}) {
   const {
     sha,
     pedirVercel = false,
+    emailHook = false,
     inventarioPronto = null,
     lojasObrigatorias = [],
     dominiosDeLojasAntes = [],
+    prazoGlobalMs = PRAZO_GLOBAL_MS,
+    agora,
   } = opcoes;
   if (!RE_SHA.test(String(sha)))
     throw new Error("--sha precisa ter 40 caracteres hexadecimais");
+  const controle = criarControleDePrazo({ prazoGlobalMs, agora });
   const inventario =
     inventarioPronto ??
-    (await inventariar(politica, { ...opcoes, pedirVercel }));
+    (await inventariar(politica, {
+      ...opcoes,
+      pedirVercel,
+      prazoGlobalMs: controle.limiteMs,
+      _controleDePrazo: controle,
+    }));
+  const dominiosNaoSondadosPorPrazo = [
+    ...new Set([
+      ...(inventario.dominiosNaoSondadosPorPrazo ?? []),
+      ...(inventario.sondas ?? [])
+        .filter((s) => s?.naoSondadoPorPrazo === true)
+        .map((s) => s.dominio),
+    ]),
+  ];
+  const prazoJaCortouInventario =
+    inventario.prazoGlobalEsgotado === true ||
+    dominiosNaoSondadosPorPrazo.length > 0;
   const declarados = new Map(
     politica.enderecosEsperados.map((e) => [e.dominio, e]),
   );
   const esperados = new Map([...declarados].map(([d, e]) => [d, e.estado]));
   const ignorarNoCruzamento = new Set(esperados.keys());
+  const refsBancoNaoLidosPorPrazo = [];
+  const prazoEsgotadoNaConferencia = () =>
+    prazoJaCortouInventario || controle.prazoEsgotado();
   const titulosNoBanco = await lerTitulosNoBanco(
     inventario.sondas,
     ignorarNoCruzamento,
@@ -1926,6 +2440,9 @@ export async function conferirFrota(politica, opcoes = {}) {
       timeoutMs: opcoes.timeoutMs ?? 15000,
       esperasDeNovaTentativaMs: opcoes.esperasDeNovaTentativaMs,
       esperar: opcoes.esperar,
+      concorrencia: opcoes.concorrenciaLeituraBanco,
+      prazoEsgotado: prazoEsgotadoNaConferencia,
+      aoCortarPorPrazo: (ref) => refsBancoNaoLidosPorPrazo.push(ref),
     },
   );
   const { grupos, ctx } = montarContexto(inventario.sondas, {
@@ -1980,7 +2497,9 @@ export async function conferirFrota(politica, opcoes = {}) {
       .filter((r) => !declarados.has(r.dominio))
       .map((r) => r.foraDoAr?.ref ?? refDaLojaSondada(r.ficha)),
   );
-  const dominiosSondados = new Set(resultados.map((r) => r.dominio));
+  const dominiosSondados = new Set(
+    resultados.filter((r) => r.classe !== "NAO_SONDADO").map((r) => r.dominio),
+  );
   // Estruturado para quem decide depois do promote (publicar-release.mjs):
   // loja não sondada porque nenhum endereço dela respondeu é "não sei", não
   // "errado"; endereço que sumiu do inventário é errado.
@@ -2006,42 +2525,122 @@ export async function conferirFrota(politica, opcoes = {}) {
         `${dominio}: endereço de loja sondado antes do promote, mas não depois`,
     ),
   ];
+  let emailHookResultado = null;
+  let emailHookIgnoradoPorPrazo = false;
+  if (emailHook === true) {
+    if (
+      prazoJaCortouInventario ||
+      refsBancoNaoLidosPorPrazo.length > 0 ||
+      controle.prazoEsgotado()
+    ) {
+      emailHookIgnoradoPorPrazo = true;
+    } else {
+      const { conferirEmailHookDaFrota } = await import(
+        "./conferir-email-hook.mjs"
+      );
+      const refsNuncaDormem = new Set(
+        (politica.lojasQueNuncaDormem ?? []).map((l) => l.ref),
+      );
+      const refsAtivos = new Set(
+        resultados
+          .filter((r) => !declarados.has(r.dominio))
+          .map((r) => refDaLojaSondada(r.ficha))
+          .filter(Boolean),
+      );
+      const refsIgnorados = new Set(
+        resultados
+          .filter(
+            (r) =>
+              r.foraDoAr?.ref &&
+              !refsNuncaDormem.has(r.foraDoAr.ref) &&
+              !refsAtivos.has(r.foraDoAr.ref),
+          )
+          .map((r) => r.foraDoAr.ref),
+      );
+      emailHookResultado = await conferirEmailHookDaFrota({
+        env: opcoes.env ?? {},
+        ...(opcoes.lojasEmailHook ? { lojas: opcoes.lojasEmailHook } : {}),
+        refsIgnorados,
+        ...(opcoes.fetchImpl ? { fetchImpl: opcoes.fetchImpl } : {}),
+        ...(opcoes.esperar ? { esperar: opcoes.esperar } : {}),
+        ...(opcoes.timeoutMs ? { timeoutMs: opcoes.timeoutMs } : {}),
+        ...(opcoes.esperasDeNovaTentativaMs
+          ? { esperasDeNovaTentativaMs: opcoes.esperasDeNovaTentativaMs }
+          : {}),
+      });
+    }
+  }
+  const prazoGlobalEsgotado =
+    prazoJaCortouInventario ||
+    refsBancoNaoLidosPorPrazo.length > 0 ||
+    emailHookIgnoradoPorPrazo;
+  const prazoGlobal = {
+    limiteMs: controle.limiteMs,
+    esgotado: prazoGlobalEsgotado,
+    dominiosNaoSondados: dominiosNaoSondadosPorPrazo,
+    bancosNaoLidos: refsBancoNaoLidosPorPrazo,
+    ...(emailHookIgnoradoPorPrazo ? { emailHookIgnoradoPorPrazo: true } : {}),
+  };
+  const inventarioCompleto = prazoJaCortouInventario
+    ? false
+    : inventario.completo;
+  const inventarioMotivoParcial =
+    prazoJaCortouInventario && !inventario.motivoParcial
+      ? `prazo global esgotado (${dominiosNaoSondadosPorPrazo.length} endereço(s) não sondado(s))`
+      : inventario.motivoParcial;
   const ok =
+    !prazoGlobalEsgotado &&
     problemasDeCobertura.length === 0 &&
     resultados.every((r) => CLASSES_SEM_FALHA.has(r.classe)) &&
-    (!pedirVercel || (inventario.vercel?.ok === true && inventario.completo));
+    (!pedirVercel || (inventario.vercel?.ok === true && inventarioCompleto)) &&
+    (emailHookResultado === null || emailHookResultado.ok === true);
   const relatorio = montarRelatorio({
     resultados,
     sha,
     grupos,
-    inventario,
+    inventario: {
+      ...inventario,
+      completo: inventarioCompleto,
+      motivoParcial: inventarioMotivoParcial,
+    },
     vercel: vercelInfo,
     vercelPedido: pedirVercel,
     politica,
     problemasDeCobertura,
+    emailHook: emailHookResultado,
+    prazoGlobal,
   });
   return {
     ok,
     sha,
     inventario: {
       origem: inventario.origem,
-      completo: inventario.completo,
-      motivoParcial: inventario.motivoParcial,
+      completo: inventarioCompleto,
+      motivoParcial: inventarioMotivoParcial,
       dominios: inventario.dominios,
     },
+    prazoGlobal,
     grupos,
     resultados,
     cobertura,
     vercel: vercelInfo,
+    ...(emailHookResultado ? { emailHook: emailHookResultado } : {}),
     relatorio,
   };
 }
 
 function lerArgumentos(argv) {
-  const args = { sha: null, json: null, vercel: false, enderecos: null };
+  const args = {
+    sha: null,
+    json: null,
+    vercel: false,
+    enderecos: null,
+    emailHook: false,
+  };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--vercel") args.vercel = true;
+    else if (a === "--email-hook") args.emailHook = true;
     else if (a === "--sha" || a === "--json" || a === "--enderecos") {
       const valor = argv[++i];
       if (!valor || valor.startsWith("--"))
@@ -2060,9 +2659,9 @@ function lerArgumentos(argv) {
 }
 
 const USO =
-  "Uso: node scripts/frota/conferir-frota.mjs --sha <40hex> [--json <arquivo>] [--vercel] [--enderecos <arquivo>]";
+  "Uso: node scripts/frota/conferir-frota.mjs --sha <40hex> [--json <arquivo>] [--vercel] [--enderecos <arquivo>] [--email-hook]";
 
-// `deps` ({ fetchImpl, executorVercel, esperar }) existe só para teste: injeta o I/O.
+// `deps` ({ fetchImpl, executorVercel, esperar, prazoGlobalMs, agora }) existe só para teste: injeta o I/O.
 export async function main(
   argv = process.argv.slice(2),
   env = process.env,
@@ -2079,18 +2678,29 @@ export async function main(
     return 2;
   }
   const politica = lerPolitica();
+  const prazoGlobalEnv = Number(env.FROTA_PRAZO_GLOBAL_MS);
+  const prazoGlobalMs =
+    deps.prazoGlobalMs !== undefined
+      ? deps.prazoGlobalMs
+      : Number.isFinite(prazoGlobalEnv) && prazoGlobalEnv > 0
+        ? prazoGlobalEnv
+        : PRAZO_GLOBAL_MS;
   const resultado = await conferirFrota(politica, {
     sha: args.sha,
     pedirVercel: args.vercel,
+    ...(args.emailHook ? { emailHook: true, env } : {}),
     enderecosExtras: extras,
     modelo: env.FROTA_URL_MODELO || "https://{dominio}",
     timeoutMs:
       Number(env.FROTA_TIMEOUT_MS) > 0
         ? Number(env.FROTA_TIMEOUT_MS)
         : TIMEOUT_DA_SONDA_MS,
+    prazoGlobalMs,
+    ...(deps.agora !== undefined ? { agora: deps.agora } : {}),
     ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
     ...(deps.executorVercel ? { executorVercel: deps.executorVercel } : {}),
     ...(deps.esperar ? { esperar: deps.esperar } : {}),
+    ...(deps.lojasEmailHook ? { lojasEmailHook: deps.lojasEmailHook } : {}),
   });
   console.log(resultado.relatorio);
   if (env.GITHUB_STEP_SUMMARY)

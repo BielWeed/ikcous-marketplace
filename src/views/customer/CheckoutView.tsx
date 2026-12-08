@@ -53,6 +53,7 @@ import { BotaoWhatsapp } from "@/components/ui/custom/BotaoWhatsapp";
 import { CarrinhoSalvoNaoLido } from "@/components/ui/custom/CarrinhoSalvoNaoLido";
 import { HEADER_CENTER_SLOT_ID } from "@/components/ui/custom/Header";
 import { ImagemComFallback } from "@/components/ui/custom/ImagemComFallback";
+import { LinkNaoSeiMeuCep } from "@/components/ui/custom/LinkNaoSeiMeuCep";
 import { SaidaDaRecusa } from "@/components/ui/custom/SaidaDaRecusa";
 import {
   ShippingCalculator,
@@ -86,6 +87,7 @@ import {
   localStorageSeguro,
   sessionStorageSeguro,
 } from "@/lib/armazenamento-seguro";
+import { AVISO_DE_ACEITE_DA_VISITANTE } from "@/lib/aviso-de-aceite-da-visitante";
 import { cepEhLocal } from "@/lib/cep-local";
 import {
   type GerenciadorDeChaveDaCompra,
@@ -116,6 +118,7 @@ import {
   resumoDoEndereco,
 } from "@/lib/endereco-de-entrega";
 import {
+  AVISO_CANCELAMENTO_DO_CHECKOUT_EM_CURSO,
   AVISO_CARTAO_DO_CHECKOUT_NO_AR,
   AVISO_ENVIO_DO_CHECKOUT_EM_CURSO,
   marcarEnvioDoCheckout,
@@ -150,6 +153,10 @@ import {
   retiradaLivreParaQualquerCep,
 } from "@/lib/guarda-de-frete";
 import { imagemRedimensionada, usarImagemOriginal } from "@/lib/imageUrl";
+import {
+  MAX_LINHAS_DO_CARRINHO,
+  avisoDeLinhasDemais,
+} from "@/lib/limite-de-quantidade";
 import {
   fatosDoPedidoPossivel,
   formasNaEntregaOferecidas,
@@ -1008,6 +1015,7 @@ const AVISO_CUPOM_SEM_CONFERENCIA =
 interface GatilhoDoResumoDoPedidoProps {
   readonly cart: CartItem[];
   readonly isOpen: boolean;
+  readonly disabled?: boolean;
   readonly onToggle: () => void;
   readonly triggerRef: React.Ref<HTMLButtonElement>;
   // Achado 3 do bloqueante (12/09/2026): true enquanto a cápsula de aviso
@@ -1031,6 +1039,7 @@ interface GatilhoDoResumoDoPedidoProps {
 function GatilhoDoResumoDoPedido({
   cart,
   isOpen,
+  disabled = false,
   onToggle,
   triggerRef,
   compacto,
@@ -1069,7 +1078,9 @@ function GatilhoDoResumoDoPedido({
     <button
       type="button"
       ref={triggerRef}
+      disabled={disabled}
       onClick={() => {
+        if (disabled) return;
         haptic.light();
         onToggle();
       }}
@@ -3591,6 +3602,10 @@ export function CheckoutViewDaConta({
   // campo que a pessoa acabou de tocar. Esta bandeira avisa o efeito de
   // foco para não brigar com o teclado do celular.
   const fechandoPorFocoDoFormularioRef = useRef(false);
+  // Evita disparar dois `history.back()` na mesma interação de fechamento do
+  // resumo (ex.: duplo clique na setinha/Escape ou `pointerdown` seguido de
+  // resize `<1024px -> >=1024px` antes do `popstate` do primeiro retorno).
+  const fechamentoDoResumoNoHistoricoPendenteRef = useRef(false);
 
   // O Header (lazy) expõe `HEADER_CENTER_SLOT_ID` só quando não há busca —
   // pode ainda não estar no DOM no primeiro render deste componente (chunk
@@ -3726,21 +3741,20 @@ export function CheckoutViewDaConta({
     }
   }, [isAddressModalOpen]);
 
-  // Mesmo mecanismo acima, para o painel de resumo do pedido — sem isto o
-  // voltar do Android sairia da tela de checkout (apagando o que o cliente
-  // já digitou) em vez de só fechar o painel.
-  useEffect(() => {
-    if (isSummaryPanelOpen && !hasPushedSummaryPanelState.current) {
-      globalThis.history.pushState(
-        { modal: "checkout-summary" },
-        "",
-        globalThis.location.pathname,
-      );
-      hasPushedSummaryPanelState.current = true;
-    } else if (!isSummaryPanelOpen) {
-      hasPushedSummaryPanelState.current = false;
+  const painelDeResumoAberto = isSummaryPanelOpen && !telaDeComputador;
+
+  const fecharPainelDeResumoPeloUsuario = useCallback(() => {
+    if (fechamentoDoResumoNoHistoricoPendenteRef.current) return;
+    if (
+      hasPushedSummaryPanelState.current &&
+      globalThis.history.state?.modal === "checkout-summary"
+    ) {
+      fechamentoDoResumoNoHistoricoPendenteRef.current = true;
+      globalThis.history.back();
+    } else {
+      setIsSummaryPanelOpen(false);
     }
-  }, [isSummaryPanelOpen]);
+  }, []);
 
   // Voltar durante o ENVIO (caça 7, 26/10/2026): sem isto o Voltar do celular
   // desmontava a tela com o pedido a caminho, a resposta de sucesso era
@@ -3754,19 +3768,102 @@ export function CheckoutViewDaConta({
   // Cartão no ar (caça "voltar do navegador", 27/11/2026): a mesma guarda.
   // Sem ela o Voltar cairia na entrada ANTES do checkout (o carrinho), e a
   // sincronização da URL levaria a cliente para lá mesmo com o Voltar retido.
-  const envioOuCartaoNoAr = isSubmitting || cartaoNoAr;
+  //
+  // Roda ANTES do efeito do painel de resumo para reaproveitar via
+  // `replaceState` uma eventual entrada `{ modal: "checkout-summary" }` no
+  // topo quando o envio começa com o painel ainda aberto, sem empilhar lixo
+  // extra nem disparar `history.back()` assíncrono contra o override do envio.
+  const envioOuCartaoNoAr = isSubmitting || cartaoNoAr || isCancelandoPedido;
   useEffect(() => {
     if (envioOuCartaoNoAr && !hasPushedEnvioState.current) {
-      globalThis.history.pushState(
-        { modal: "checkout-enviando" },
-        "",
-        globalThis.location.pathname,
-      );
+      if (
+        hasPushedSummaryPanelState.current &&
+        !fechamentoDoResumoNoHistoricoPendenteRef.current &&
+        globalThis.history.state?.modal === "checkout-summary"
+      ) {
+        globalThis.history.replaceState(
+          { modal: "checkout-enviando" },
+          "",
+          globalThis.location.pathname,
+        );
+        hasPushedSummaryPanelState.current = false;
+      } else {
+        globalThis.history.pushState(
+          { modal: "checkout-enviando" },
+          "",
+          globalThis.location.pathname,
+        );
+      }
       hasPushedEnvioState.current = true;
     } else if (!envioOuCartaoNoAr) {
       hasPushedEnvioState.current = false;
     }
   }, [envioOuCartaoNoAr]);
+
+  // Mesmo mecanismo acima, para o painel de resumo do pedido — sem isto o
+  // voltar do Android sairia da tela de checkout (apagando o que o cliente
+  // já digitou) em vez de só fechar o painel. Ao cruzar `<1024px -> >=1024px`
+  // ou fechar programaticamente, fecha o estado e consome limpo eventual
+  // entrada `{ modal: "checkout-summary" }` no topo sem deixá-la órfã.
+  useEffect(() => {
+    if (telaDeComputador && isSummaryPanelOpen) {
+      setIsSummaryPanelOpen(false);
+    }
+    if (
+      painelDeResumoAberto &&
+      !envioOuCartaoNoAr &&
+      !showSuccess &&
+      !aguardandoPagamento
+    ) {
+      fechamentoDoResumoNoHistoricoPendenteRef.current = false;
+      if (!hasPushedSummaryPanelState.current) {
+        globalThis.history.pushState(
+          { modal: "checkout-summary" },
+          "",
+          globalThis.location.pathname,
+        );
+        hasPushedSummaryPanelState.current = true;
+      }
+      return;
+    }
+    if (hasPushedSummaryPanelState.current) {
+      hasPushedSummaryPanelState.current = false;
+      if (
+        !fechamentoDoResumoNoHistoricoPendenteRef.current &&
+        globalThis.history.state?.modal === "checkout-summary"
+      ) {
+        if (
+          isAddressModalOpen ||
+          envioOuCartaoNoAr ||
+          showSuccess ||
+          aguardandoPagamento
+        ) {
+          // Outro override de Voltar já assumiu: `history.back()` dispararia
+          // o override errado via `popstate`. `replaceState` remove o marcador
+          // `modal` do topo sem disparar `popstate`.
+          globalThis.history.replaceState(
+            null,
+            "",
+            globalThis.location.pathname,
+          );
+        } else {
+          fechamentoDoResumoNoHistoricoPendenteRef.current = true;
+          globalThis.history.back();
+        }
+      }
+    }
+    if (!isSummaryPanelOpen) {
+      fechamentoDoResumoNoHistoricoPendenteRef.current = false;
+    }
+  }, [
+    painelDeResumoAberto,
+    telaDeComputador,
+    isSummaryPanelOpen,
+    isAddressModalOpen,
+    envioOuCartaoNoAr,
+    showSuccess,
+    aguardandoPagamento,
+  ]);
 
   // Navegar durante o ENVIO (caça 8, 03/11/2026): o Voltar já era retido acima,
   // mas a barra de baixo e o cabeçalho passam por `handleNavigate` (App.tsx), que
@@ -3802,7 +3899,9 @@ export function CheckoutViewDaConta({
     // tela mostra esse erro, e "continua reservado" contradiria a tela.
     erroPagamento?.categoria !== "terminal";
 
-  // Handle back button override for address modal
+  // Handle back button override for address modal, payment/submission guards,
+  // and mobile summary panel (payment/submission guards always take precedence
+  // over `isSummaryPanelOpen`, and the summary panel only overrides on mobile).
   useEffect(() => {
     if (isAddressModalOpen) {
       onSetBackOverride(() => () => {
@@ -3813,8 +3912,6 @@ export function CheckoutViewDaConta({
         setIsAddressModalOpen(false);
         setEditingAddressId(null);
       });
-    } else if (isSummaryPanelOpen) {
-      onSetBackOverride(() => () => setIsSummaryPanelOpen(false));
     } else if (cartaoNoAr) {
       // Cartão sendo cobrado (caça "voltar do navegador", 27/11/2026): ANTES
       // do ramo de aguardando pagamento, que levaria ao Início e descartaria a
@@ -3826,6 +3923,28 @@ export function CheckoutViewDaConta({
           globalThis.location.pathname,
         );
         toast.info(AVISO_CARTAO_DO_CHECKOUT_NO_AR);
+      });
+    } else if (isCancelandoPedido) {
+      // Cancelamento em curso: ANTES do ramo de aguardando pagamento, que
+      // levaria ao Início com a RPC e a releitura ainda no ar.
+      onSetBackOverride(() => () => {
+        globalThis.history.pushState(
+          { modal: "checkout-enviando" },
+          "",
+          globalThis.location.pathname,
+        );
+        toast.info(AVISO_CANCELAMENTO_DO_CHECKOUT_EM_CURSO);
+      });
+    } else if (isSubmitting) {
+      onSetBackOverride(() => () => {
+        // O Voltar já gastou a entrada de guarda: devolve-a, para o próximo
+        // toque também ser retido em vez de sair da tela.
+        globalThis.history.pushState(
+          { modal: "checkout-enviando" },
+          "",
+          globalThis.location.pathname,
+        );
+        toast.info(AVISO_ENVIO_DO_CHECKOUT_EM_CURSO);
       });
     } else if (showSuccess || aguardandoPagamento) {
       // Sucesso ou aguardando pagamento: o pedido já foi criado e o carrinho
@@ -3842,17 +3961,8 @@ export function CheckoutViewDaConta({
         }
         onNavigate("home");
       });
-    } else if (isSubmitting) {
-      onSetBackOverride(() => () => {
-        // O Voltar já gastou a entrada de guarda: devolve-a, para o próximo
-        // toque também ser retido em vez de sair da tela.
-        globalThis.history.pushState(
-          { modal: "checkout-enviando" },
-          "",
-          globalThis.location.pathname,
-        );
-        toast.info(AVISO_ENVIO_DO_CHECKOUT_EM_CURSO);
-      });
+    } else if (painelDeResumoAberto) {
+      onSetBackOverride(() => () => setIsSummaryPanelOpen(false));
     } else {
       onSetBackOverride(null);
     }
@@ -3860,8 +3970,9 @@ export function CheckoutViewDaConta({
     return () => onSetBackOverride(null);
   }, [
     isAddressModalOpen,
-    isSummaryPanelOpen,
+    painelDeResumoAberto,
     cartaoNoAr,
+    isCancelandoPedido,
     showSuccess,
     aguardandoPagamento,
     pixAindaAbertoNaTela,
@@ -3874,15 +3985,15 @@ export function CheckoutViewDaConta({
   // Escape. Mesmo caminho da setinha e do fundo (achado 5): `history.back()`
   // consome a entrada empurrada acima e deixa o `popstate` fechar o painel.
   useEffect(() => {
-    if (!isSummaryPanelOpen) return;
+    if (!painelDeResumoAberto) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        globalThis.history.back();
+        fecharPainelDeResumoPeloUsuario();
       }
     };
     globalThis.addEventListener("keydown", handleKeyDown);
     return () => globalThis.removeEventListener("keydown", handleKeyDown);
-  }, [isSummaryPanelOpen]);
+  }, [painelDeResumoAberto, fecharPainelDeResumoPeloUsuario]);
 
   // Achado 2 do BLOQUEANTE (12/09/2026): o fundo com `onClick` (removido
   // acima) comia o toque inteiro — a pessoa precisava tocar DUAS vezes para
@@ -3897,7 +4008,7 @@ export function CheckoutViewDaConta({
   // chamariam `history.back()` na mesma interação e consumiriam uma
   // entrada de histórico A MAIS.
   useEffect(() => {
-    if (!isSummaryPanelOpen) return;
+    if (!painelDeResumoAberto) return;
     const handlePointerDown = (event: PointerEvent) => {
       const alvo = event.target as Node | null;
       if (!alvo) return;
@@ -3906,7 +4017,7 @@ export function CheckoutViewDaConta({
       if (dentroDoPainel || dentroDoGatilho) return;
       if (fechandoPorFocoDoFormularioRef.current) return;
       fechandoPorFocoDoFormularioRef.current = true;
-      globalThis.history.back();
+      fecharPainelDeResumoPeloUsuario();
     };
     document.addEventListener("pointerdown", handlePointerDown, {
       capture: true,
@@ -3915,14 +4026,14 @@ export function CheckoutViewDaConta({
       document.removeEventListener("pointerdown", handlePointerDown, {
         capture: true,
       });
-  }, [isSummaryPanelOpen]);
+  }, [painelDeResumoAberto, fecharPainelDeResumoPeloUsuario]);
 
   // Achado 8 da revisão: mover o foco para dentro do painel ao abrir, e
   // devolvê-lo ao botão do total ao fechar — sem isto quem navega por
   // teclado ficava preso no formulário atrás do fundo. `wasOpenRef` evita
   // "devolver" o foco na montagem, quando o painel nunca esteve aberto.
   useEffect(() => {
-    if (isSummaryPanelOpen) {
+    if (painelDeResumoAberto) {
       summaryPanelWasOpenRef.current = true;
       summaryPanelRef.current?.focus();
     } else if (summaryPanelWasOpenRef.current) {
@@ -3932,11 +4043,11 @@ export function CheckoutViewDaConta({
       // teclado do celular fecha e reabre sozinho a cada toque.
       if (fechandoPorFocoDoFormularioRef.current) {
         fechandoPorFocoDoFormularioRef.current = false;
-      } else {
+      } else if (!telaDeComputador) {
         summaryPanelTriggerRef.current?.focus();
       }
     }
-  }, [isSummaryPanelOpen]);
+  }, [painelDeResumoAberto, telaDeComputador]);
 
   // Guest checkout enabled - no redirect
   useEffect(() => {
@@ -4502,8 +4613,20 @@ export function CheckoutViewDaConta({
     // do usuário. Contar as duas juntas faria quem alterna de aba com
     // frequência esgotar o teto bem antes dos 60 min reais de vida.
     let ticks = 0;
+    // Uma consulta em voo por vez por tela de pagamento (Escala 300):
+    // - "intervalo": pula se já há consulta em voo (não empilha em 3G);
+    // - "visibilidade": não interrompe "imediata", mas aborta consulta anterior
+    //   de intervalo/visibilidade (mata socket zumbi em 3G/segundo plano);
+    // - "imediata" ("Já paguei — verificar" e realtime C6/L1b): aborta qualquer
+    //   consulta anterior e abre leitura fresca imediatamente.
+    let consultaAtual: {
+      controle: AbortController;
+      origem: "intervalo" | "visibilidade" | "imediata";
+    } | null = null;
 
-    const verificarPagamento = async () => {
+    const verificarPagamento = async (
+      origem: "intervalo" | "visibilidade" | "imediata",
+    ): Promise<ResultadoDaLeituraPix> => {
       if (parado) return;
       if (
         typeof document !== "undefined" &&
@@ -4512,171 +4635,219 @@ export function CheckoutViewDaConta({
         return;
       }
 
+      if (origem === "intervalo") {
+        if (consultaAtual !== null) return;
+      } else if (origem === "visibilidade") {
+        if (consultaAtual?.origem === "imediata") return;
+        consultaAtual?.controle.abort();
+      } else {
+        consultaAtual?.controle.abort();
+      }
+
+      const controle = new AbortController();
+      const estaConsulta = { controle, origem };
+      consultaAtual = estaConsulta;
+
       // C6 (P1): o número desta leitura sai ANTES do `await` — é a cerca
       // contra a leitura que saiu antes do aviso da tentativa e chega depois.
       const leitura = ++leiturasDaVagaRef.current;
-      const { data, error, status } = await supabase
-        .from("marketplace_orders")
-        .select(
-          "payment_status, expires_at, gateway_payment_id, status, metodo_online, parcelas",
-        )
-        .eq("id", orderId)
-        .single();
-
-      if (parado) return;
-      if (status === 401 || ehRecusaDeTokenDoPostgrest(error?.code)) {
-        if (leitura === leiturasDaVagaRef.current) {
-          setPedidoComSessaoRecusada(orderId);
-        }
-        return "sessao_vencida" as const;
-      }
-      if (error || !data) return;
-      if (leitura === leiturasDaVagaRef.current)
-        setPedidoComSessaoRecusada(null);
-
-      // Ver o comentário do estado `statusPagamentoPix`, acima: os dois
-      // status são finais e mutuamente exclusivos.
-      // Um cancelamento da loja não apaga o pagamento, mas impede a
-      // confirmação que promete separar o pedido. O pagamento após expirar
-      // continua com seu próprio aviso: a reserva já venceu nesse caso.
-      if (data.status === "cancelled" && data.payment_status === "pago") {
-        setStatusPagamentoPix("pedido-cancelado");
-        return true;
-      }
-      if (data.payment_status === "pago") {
-        setParcelamentoConfirmado(parcelamentoDoCreditoPago(data));
-        setStatusPagamentoPix((atual) =>
-          atual === "pedido-cancelado" ? atual : "confirmado",
+      let aoAbortar: (() => void) | undefined;
+      try {
+        const consulta = supabase
+          .from("marketplace_orders")
+          .select(
+            "payment_status, expires_at, gateway_payment_id, status, metodo_online, parcelas",
+          )
+          .eq("id", orderId);
+        const comSinal =
+          typeof consulta.abortSignal === "function"
+            ? consulta.abortSignal(controle.signal)
+            : consulta;
+        const promessaDaConsulta = Promise.resolve(
+          (comSinal ?? consulta).single(),
         );
-        return true;
-      }
-      if (data.payment_status === "pago_apos_expirar") {
-        setParcelamentoConfirmado(parcelamentoDoCreditoPago(data));
-        setStatusPagamentoPix("fora-do-prazo");
-        return true;
-      }
-
-      // F1: o pedido morto no servidor — mesma definição de "fechado" que a
-      // regra L1, abaixo, usa para o cartão (que não é tocada por isto).
-      if (
-        data.payment_status === "expirado" ||
-        (data.payment_status === "aguardando" && data.status === "cancelled")
-      ) {
-        setPedidoMortoNoServidorId(orderId);
-      }
-
-      // C6 (P1, achado B1): a tentativa de cartão terminou sem pagamento.
-      //
-      // INVARIANTE de que esta regra depende (mudança obrigatória 3 do
-      // revisor financeiro): só a RPC `liberar_cobranca_do_pedido` esvazia a
-      // vaga (`gateway_payment_id`), e só por prova (order recusada,
-      // cancelada ou expirada no Mercado Pago) ou por cancelamento confirmado
-      // (o ramo f do `criar-pagamento`, que o cliente pediu ao tocar "Pagar
-      // com PIX"). Qualquer escrita futura que esvazie a vaga por outro
-      // motivo QUEBRA esta regra: a tela mostraria "não foi concluído" — e
-      // ofereceria outro cartão ou PIX — para um cartão que pode estar vivo.
-      //
-      // Por isso a regra exige as quatro coisas juntas:
-      // - a tentativa armada é DESTE pedido (chave pedido + token de cerca);
-      // - esta leitura SAIU depois do aviso da tentativa — o servidor grava a
-      //   order na vaga ANTES de responder o 200 com o `paymentId`, então só
-      //   uma leitura posterior ao aviso prova que a vaga foi esvaziada
-      //   depois da order (cerca: a leitura velha nunca encerra nada);
-      // - o pedido ainda espera pagamento (`aguardando` + `pending`) — vaga
-      //   vazia num pedido expirado ou cancelado não é recusa;
-      // - a vaga está vazia de fato (`null`; ausente não conta).
-      const cartao = cartaoEmCursoRef.current;
-      if (
-        cartao !== null &&
-        cartao.orderId === orderId &&
-        leitura > cartao.desdeLeitura &&
-        data.payment_status === "aguardando" &&
-        data.status === "pending" &&
-        data.gateway_payment_id === null
-      ) {
-        cartaoEncerradoRef.current = {
-          orderId: cartao.orderId,
-          paymentId: cartao.paymentId,
-        };
-        setCartaoEncerrado({
-          orderId: cartao.orderId,
-          paymentId: cartao.paymentId,
+        const consultaCancelavel = new Promise<
+          Awaited<typeof promessaDaConsulta>
+        >((resolve, reject) => {
+          if (controle.signal.aborted) {
+            reject(erroDeConsultaSemResposta());
+            return;
+          }
+          aoAbortar = () => reject(erroDeConsultaSemResposta());
+          controle.signal.addEventListener("abort", aoAbortar, { once: true });
+          promessaDaConsulta.then(resolve, reject);
         });
-      }
-
-      // Lacuna L1 (02/10/2026): a tentativa terminou sem pagamento e DEPOIS
-      // o pedido fechou — a varredura `expirar_pedidos_vencidos` (20261186)
-      // grava `expirado`/`cancelled` sem tocar a vaga, ou o pedido foi
-      // cancelado. Sem esta regra a tela ficava presa em "Confirmando com o
-      // banco…" (a regra do C6, acima, exige `aguardando` + `pending`).
-      //
-      // Por que isto PROVA que o cartão morreu antes do fechamento: só a RPC
-      // `liberar_cobranca_do_pedido` esvazia a vaga, por prova, e ela EXIGE
-      // `payment_status = 'aguardando'` (20261176000000) — depois de expirado
-      // ninguém esvazia. A expiração e o cancelamento não tocam a vaga, e o
-      // cartão VIVO segura a expiração (20261186) com o id NA vaga: nunca
-      // casa com vaga vazia.
-      //
-      // As guardas, juntas:
-      // - a tentativa é DESTE pedido e esta leitura saiu depois do aviso dela
-      //   (a MESMA cerca do C6 — mantida mesmo sendo redundante aqui: uma
-      //   leitura velha não vê `expirado` de um pedido que ainda aceitou o
-      //   cartão), OU é a tentativa que o C6 já encerrou (L1b);
-      // - vaga vazia de fato (`null`; ausente não conta);
-      // - pedido fechado: `expirado`, ou `aguardando` + `cancelled`;
-      // - o pedido NÃO tem cobrança incerta (houve tentativa de desfecho
-      //   desconhecido: a tela não afirma nada sobre ela).
-      // O texto nunca diz "nada foi cobrado" — a prova é sobre ESTA
-      // tentativa, não sobre o que o banco mostra ao cliente. E a verificação
-      // continua: um `pago_apos_expirar` tardio ainda troca a tela (acima).
-      const tentativaProvada =
-        (cartao !== null &&
-          cartao.orderId === orderId &&
-          leitura > cartao.desdeLeitura) ||
-        cartaoEncerradoRef.current?.orderId === orderId;
-      const expirou = data.payment_status === "expirado";
-      const cancelado =
-        data.payment_status === "aguardando" && data.status === "cancelled";
-      if (
-        tentativaProvada &&
-        data.gateway_payment_id === null &&
-        (expirou || cancelado) &&
-        pedidoComCobrancaIncertaRef.current !== orderId
-      ) {
-        setErroPagamento((atual) =>
-          // O terminal que já está na tela GANHA (revisão financeira do
-          // desenho L1): um 409 "pode ter sido cobrado", ou qualquer outra
-          // frase definitiva da edge, nunca vira "não foi concluído".
-          atual?.categoria === "terminal"
-            ? atual
-            : {
-                mensagem: expirou
-                  ? MENSAGEM_CARTAO_NAO_CONCLUIDO_PRAZO_ACABOU
-                  : MENSAGEM_CARTAO_NAO_CONCLUIDO_PEDIDO_CANCELADO,
-                categoria: "terminal",
-                cartaoEmAnalise: false,
-                semCobranca: false,
-                anunciar: true,
-              },
+        const { data, error, status } = await aguardarComPrazo(
+          consultaCancelavel,
+          PRAZO_DA_CONSULTA_DO_CHECKOUT_MS,
+          () => erroDeConsultaSemResposta(),
         );
-      }
 
-      // Recusa e estorno encerram este código: não há confirmação a esperar.
-      if (
-        data.payment_status === "recusado" ||
-        data.payment_status === "estornado"
-      ) {
-        setStatusPagamentoPix("nao-concluido");
-        parado = true;
-        clearInterval(intervalId);
+        if (parado || controle.signal.aborted) return;
+        if (status === 401 || ehRecusaDeTokenDoPostgrest(error?.code)) {
+          if (leitura === leiturasDaVagaRef.current) {
+            setPedidoComSessaoRecusada(orderId);
+          }
+          return "sessao_vencida" as const;
+        }
+        if (error || !data) return;
+        if (leitura === leiturasDaVagaRef.current)
+          setPedidoComSessaoRecusada(null);
+
+        // Ver o comentário do estado `statusPagamentoPix`, acima: os dois
+        // status são finais e mutuamente exclusivos.
+        // Um cancelamento da loja não apaga o pagamento, mas impede a
+        // confirmação que promete separar o pedido. O pagamento após expirar
+        // continua com seu próprio aviso: a reserva já venceu nesse caso.
+        if (data.status === "cancelled" && data.payment_status === "pago") {
+          setStatusPagamentoPix("pedido-cancelado");
+          return true;
+        }
+        if (data.payment_status === "pago") {
+          setParcelamentoConfirmado(parcelamentoDoCreditoPago(data));
+          setStatusPagamentoPix((atual) =>
+            atual === "pedido-cancelado" ? atual : "confirmado",
+          );
+          return true;
+        }
+        if (data.payment_status === "pago_apos_expirar") {
+          setParcelamentoConfirmado(parcelamentoDoCreditoPago(data));
+          setStatusPagamentoPix("fora-do-prazo");
+          return true;
+        }
+
+        // F1: o pedido morto no servidor — mesma definição de "fechado" que a
+        // regra L1, abaixo, usa para o cartão (que não é tocada por isto).
+        if (
+          data.payment_status === "expirado" ||
+          (data.payment_status === "aguardando" && data.status === "cancelled")
+        ) {
+          setPedidoMortoNoServidorId(orderId);
+        }
+
+        // C6 (P1, achado B1): a tentativa de cartão terminou sem pagamento.
+        //
+        // INVARIANTE de que esta regra depende (mudança obrigatória 3 do
+        // revisor financeiro): só a RPC `liberar_cobranca_do_pedido` esvazia a
+        // vaga (`gateway_payment_id`), e só por prova (order recusada,
+        // cancelada ou expirada no Mercado Pago) ou por cancelamento confirmado
+        // (o ramo f do `criar-pagamento`, que o cliente pediu ao tocar "Pagar
+        // com PIX"). Qualquer escrita futura que esvazie a vaga por outro
+        // motivo QUEBRA esta regra: a tela mostraria "não foi concluído" — e
+        // ofereceria outro cartão ou PIX — para um cartão que pode estar vivo.
+        //
+        // Por isso a regra exige as quatro coisas juntas:
+        // - a tentativa armada é DESTE pedido (chave pedido + token de cerca);
+        // - esta leitura SAIU depois do aviso da tentativa — o servidor grava a
+        //   order na vaga ANTES de responder o 200 com o `paymentId`, então só
+        //   uma leitura posterior ao aviso prova que a vaga foi esvaziada
+        //   depois da order (cerca: a leitura velha nunca encerra nada);
+        // - o pedido ainda espera pagamento (`aguardando` + `pending`) — vaga
+        //   vazia num pedido expirado ou cancelado não é recusa;
+        // - a vaga está vazia de fato (`null`; ausente não conta).
+        const cartao = cartaoEmCursoRef.current;
+        if (
+          cartao !== null &&
+          cartao.orderId === orderId &&
+          leitura > cartao.desdeLeitura &&
+          data.payment_status === "aguardando" &&
+          data.status === "pending" &&
+          data.gateway_payment_id === null
+        ) {
+          cartaoEncerradoRef.current = {
+            orderId: cartao.orderId,
+            paymentId: cartao.paymentId,
+          };
+          setCartaoEncerrado({
+            orderId: cartao.orderId,
+            paymentId: cartao.paymentId,
+          });
+        }
+
+        // Lacuna L1 (02/10/2026): a tentativa terminou sem pagamento e DEPOIS
+        // o pedido fechou — a varredura `expirar_pedidos_vencidos` (20261186)
+        // grava `expirado`/`cancelled` sem tocar a vaga, ou o pedido foi
+        // cancelado. Sem esta regra a tela ficava presa em "Confirmando com o
+        // banco…" (a regra do C6, acima, exige `aguardando` + `pending`).
+        //
+        // Por que isto PROVA que o cartão morreu antes do fechamento: só a RPC
+        // `liberar_cobranca_do_pedido` esvazia a vaga, por prova, e ela EXIGE
+        // `payment_status = 'aguardando'` (20261176000000) — depois de expirado
+        // ninguém esvazia. A expiração e o cancelamento não tocam a vaga, e o
+        // cartão VIVO segura a expiração (20261186) com o id NA vaga: nunca
+        // casa com vaga vazia.
+        //
+        // As guardas, juntas:
+        // - a tentativa é DESTE pedido e esta leitura saiu depois do aviso dela
+        //   (a MESMA cerca do C6 — mantida mesmo sendo redundante aqui: uma
+        //   leitura velha não vê `expirado` de um pedido que ainda aceitou o
+        //   cartão), OU é a tentativa que o C6 já encerrou (L1b);
+        // - vaga vazia de fato (`null`; ausente não conta);
+        // - pedido fechado: `expirado`, ou `aguardando` + `cancelled`;
+        // - o pedido NÃO tem cobrança incerta (houve tentativa de desfecho
+        //   desconhecido: a tela não afirma nada sobre ela).
+        // O texto nunca diz "nada foi cobrado" — a prova é sobre ESTA
+        // tentativa, não sobre o que o banco mostra ao cliente. E a verificação
+        // continua: um `pago_apos_expirar` tardio ainda troca a tela (acima).
+        const tentativaProvada =
+          (cartao !== null &&
+            cartao.orderId === orderId &&
+            leitura > cartao.desdeLeitura) ||
+          cartaoEncerradoRef.current?.orderId === orderId;
+        const expirou = data.payment_status === "expirado";
+        const cancelado =
+          data.payment_status === "aguardando" && data.status === "cancelled";
+        if (
+          tentativaProvada &&
+          data.gateway_payment_id === null &&
+          (expirou || cancelado) &&
+          pedidoComCobrancaIncertaRef.current !== orderId
+        ) {
+          setErroPagamento((atual) =>
+            // O terminal que já está na tela GANHA (revisão financeira do
+            // desenho L1): um 409 "pode ter sido cobrado", ou qualquer outra
+            // frase definitiva da edge, nunca vira "não foi concluído".
+            atual?.categoria === "terminal"
+              ? atual
+              : {
+                  mensagem: expirou
+                    ? MENSAGEM_CARTAO_NAO_CONCLUIDO_PRAZO_ACABOU
+                    : MENSAGEM_CARTAO_NAO_CONCLUIDO_PEDIDO_CANCELADO,
+                  categoria: "terminal",
+                  cartaoEmAnalise: false,
+                  semCobranca: false,
+                  anunciar: true,
+                },
+          );
+        }
+
+        // Recusa e estorno encerram este código: não há confirmação a esperar.
+        if (
+          data.payment_status === "recusado" ||
+          data.payment_status === "estornado"
+        ) {
+          setStatusPagamentoPix("nao-concluido");
+          parado = true;
+          clearInterval(intervalId);
+          return;
+        }
+
+        // `data.expires_at` continua sendo LIDO (é o único caminho até
+        // 'pago_apos_expirar'), mas não decide mais quando parar — ver o
+        // comentário grande de `TETO_TICKS_VERIFICACAO_PAGAMENTO`, no topo do
+        // arquivo, sobre por que comparar com o relógio do cliente é o mesmo
+        // defeito por outra porta.
+      } catch {
+        controle.abort();
         return;
+      } finally {
+        if (aoAbortar) {
+          controle.signal.removeEventListener("abort", aoAbortar);
+        }
+        if (consultaAtual === estaConsulta) {
+          consultaAtual = null;
+        }
       }
-
-      // `data.expires_at` continua sendo LIDO (é o único caminho até
-      // 'pago_apos_expirar'), mas não decide mais quando parar — ver o
-      // comentário grande de `TETO_TICKS_VERIFICACAO_PAGAMENTO`, no topo do
-      // arquivo, sobre por que comparar com o relógio do cliente é o mesmo
-      // defeito por outra porta.
     };
 
     const intervalId = setInterval(() => {
@@ -4716,7 +4887,7 @@ export function CheckoutViewDaConta({
       // `parado` fica para desmontagem, 'recusado'/'estornado' e a cerca do
       // `await`.
       const tickDesteCiclo = ticks;
-      verificarPagamento().finally(() => {
+      verificarPagamento("intervalo").finally(() => {
         if (tickDesteCiclo >= TETO_TICKS_VERIFICACAO_PAGAMENTO) {
           clearInterval(intervalId);
         }
@@ -4733,7 +4904,7 @@ export function CheckoutViewDaConta({
         typeof document !== "undefined" &&
         document.visibilityState === "visible"
       ) {
-        verificarPagamento();
+        void verificarPagamento("visibilidade");
       }
     };
 
@@ -4744,12 +4915,14 @@ export function CheckoutViewDaConta({
     // avulsa, sem contar como tick do intervalo.
     const lerAgora = (pedidoEsperado?: string) =>
       pedidoEsperado === undefined || pedidoEsperado === orderId
-        ? verificarPagamento()
+        ? verificarPagamento("imediata")
         : undefined;
     lerAVagaAgoraRef.current = lerAgora;
 
     return () => {
       parado = true;
+      consultaAtual?.controle.abort();
+      consultaAtual = null;
       if (lerAVagaAgoraRef.current === lerAgora)
         lerAVagaAgoraRef.current = null;
       clearInterval(intervalId);
@@ -4837,6 +5010,14 @@ export function CheckoutViewDaConta({
     !user &&
     cart.reduce((soma, item) => soma + item.quantity, 0) >
       LIMITE_DE_UNIDADES_DO_VISITANTE;
+
+  // TETO DE LINHAS DO PEDIDO (migration 20261696000000): o banco recusa mais de
+  // 100 linhas com "Quantidade inválida para um dos itens.", que não diz o
+  // motivo. O carrinho já não deixa passar de 100, mas um carrinho SALVO antes
+  // disso (aparelho velho, ou duas listas juntadas ao entrar na conta) pode
+  // chegar aqui com mais: avisa e trava o Finalizar, sem apagar nem cortar nada.
+  // Vale para visitante e para quem tem conta.
+  const carrinhoComLinhasDemais = cart.length > MAX_LINHAS_DO_CARRINHO;
 
   // GUARDA DE FRETE DO FINALIZAR — a história e o que vale hoje.
   // Origem (18/08/2026): a `calculate-shipping` passou a recusar cotar quando a
@@ -5050,6 +5231,7 @@ export function CheckoutViewDaConta({
     aguardandoConferenciaDaRecusa ||
     convidadoForaDaCidade ||
     convidadoComUnidadesDemais ||
+    carrinhoComLinhasDemais ||
     pagamentoIncompativel ||
     formaDePagamentoDesligada ||
     lojaSePreparando ||
@@ -5317,8 +5499,12 @@ export function CheckoutViewDaConta({
     // Protege o envio também no handler, não só no botão.
     if (buscandoEnderecoDaEntrega || avisoDeTroco || lojaSePreparando) return;
     // Este handler cria uma compra nova; retomada paga o pedido já existente.
+    // `carrinhoComLinhasDemais`: o botão apagado não cobre o "Fazer outro pedido"
+    // do diálogo do recibo, que chama este handler direto (e o carrinho pode ter
+    // passado de 100 linhas em outra aba com o diálogo aberto); o banco recusaria.
     if (
       cart.length === 0 ||
+      carrinhoComLinhasDemais ||
       aplicandoCupom ||
       aplicacaoDoCupomEmVooRef.current ||
       cupomEmConferencia
@@ -5393,6 +5579,7 @@ export function CheckoutViewDaConta({
     const data = form.getValues();
 
     setIsSubmitting(true);
+    setIsSummaryPanelOpen(false);
 
     // Trava de rede, mesmo espírito da trava de frete logo abaixo: o
     // `disabled` do botão já impede o clique de mouse/toque quando
@@ -6024,7 +6211,18 @@ export function CheckoutViewDaConta({
       // carrinho que acabou de ser limpo, e o primeiro "voltar" naquela
       // tela fechava um painel invisível em vez de agir pelo ramo de
       // `showSuccess || aguardandoPagamento`.
+      // Trem 14 Lote 4A: se a entrada `{ modal: "checkout-summary" }` ainda
+      // estiver no topo (ex.: resposta imediata antes do commit de
+      // `isSubmitting`), limpa via `replaceState` sem disparar `popstate`
+      // contra o override da tela de sucesso/pagamento.
       setIsSummaryPanelOpen(false);
+      if (
+        hasPushedSummaryPanelState.current &&
+        globalThis.history.state?.modal === "checkout-summary"
+      ) {
+        hasPushedSummaryPanelState.current = false;
+        globalThis.history.replaceState(null, "", globalThis.location.pathname);
+      }
     };
     try {
       const order = await aguardarComPrazo(
@@ -6346,6 +6544,7 @@ export function CheckoutViewDaConta({
     if (!travaDeEnvioRef.current.tentarEntrar()) return;
     setRecusaDoUltimoClique(null);
     setIsSubmitting(true);
+    setIsSummaryPanelOpen(false);
     // A TELA não basta (caça 28/11/2026): o token que vai na RPC é o da sessão
     // do aparelho AGORA. Outra aba que entrou numa conta enquanto a leitura
     // desta espera a trava dela (segundos, com rede lenta) faria o reenvio
@@ -6383,6 +6582,7 @@ export function CheckoutViewDaConta({
   };
 
   const voltarAoCarrinhoComItensDoPedido = () => {
+    if (!montadoRef.current) return;
     const itens = itensDoPedidoParaRestaurarRef.current;
     itensDoPedidoParaRestaurarRef.current = [];
     for (const item of itens) {
@@ -6421,6 +6621,7 @@ export function CheckoutViewDaConta({
     // aqui não pegaria o segundo clique a tempo. Mutação de ref é síncrona.
     if (isCancelandoPedidoRef.current) return;
     isCancelandoPedidoRef.current = true;
+    const contaQueCancelou = contaRef.current;
     devolverFocoDoCancelarRef.current = true;
     setTentativasDeCancelar((n) => n + 1);
 
@@ -6465,6 +6666,8 @@ export function CheckoutViewDaConta({
         erroRpc = erro;
       }
 
+      if (!montadoRef.current || contaRef.current !== contaQueCancelou) return;
+
       const { data, error: erroLeitura } = await aguardarComPrazo(
         Promise.resolve(
           supabase
@@ -6476,6 +6679,8 @@ export function CheckoutViewDaConta({
         PRAZO_DA_CONSULTA_DO_CHECKOUT_MS,
         () => erroDeConsultaSemResposta(),
       ).catch((erro: unknown) => ({ data: null, error: erro }));
+
+      if (!montadoRef.current || contaRef.current !== contaQueCancelou) return;
 
       const statusFinal = data?.status;
       if (erroLeitura || statusFinal !== "cancelled") {
@@ -6526,10 +6731,18 @@ export function CheckoutViewDaConta({
         return;
       }
 
+      // Solta a bandeira ANTES de navegar: `voltarAoCarrinhoComItensDoPedido`
+      // chama `onNavigate("cart")` ainda neste `try`, antes do `finally` e do
+      // `useLayoutEffect`. No App real, `handleNavigate("cart")` consulta
+      // `haEnvioDoCheckoutEmCurso()` sincronamente e barraria o próprio
+      // retorno ao carrinho se a bandeira ainda estivesse ligada.
+      marcarEnvioDoCheckout(false);
+      isCancelandoPedidoRef.current = false;
+      setIsCancelandoPedido(false);
       voltarAoCarrinhoComItensDoPedido();
     } finally {
       isCancelandoPedidoRef.current = false;
-      setIsCancelandoPedido(false);
+      if (montadoRef.current) setIsCancelandoPedido(false);
     }
   };
 
@@ -7866,11 +8079,14 @@ export function CheckoutViewDaConta({
           Header (lazy) montou e expôs `HEADER_CENTER_SLOT_ID`; até lá, ou se
           o carrinho estiver vazio, o gatilho não porta nada em lugar
           nenhum. */}
-      {headerSlotEl &&
+      {!telaDeComputador &&
+        headerSlotEl &&
+        headerSlotEl.isConnected &&
         createPortal(
           <GatilhoDoResumoDoPedido
             cart={cart}
             isOpen={isSummaryPanelOpen}
+            disabled={isSubmitting}
             // Achado 1 do BLOQUEANTE (12/09/2026): fechar ("ver menos") tinha
             // um `setState` direto por baixo do mesmo botão que abre — dois
             // caminhos diferentes para o MESMO painel. Abrir empurra uma
@@ -7882,11 +8098,14 @@ export function CheckoutViewDaConta({
             // é o MESMO caminho que a setinha, o Escape e o toque fora já
             // usam — só abrir continua sendo `setState` direto (não existe
             // entrada para consumir antes de abrir).
-            onToggle={() =>
-              isSummaryPanelOpen
-                ? globalThis.history.back()
-                : setIsSummaryPanelOpen(true)
-            }
+            onToggle={() => {
+              if (isSubmitting) return;
+              if (isSummaryPanelOpen) {
+                fecharPainelDeResumoPeloUsuario();
+              } else {
+                setIsSummaryPanelOpen(true);
+              }
+            }}
             triggerRef={summaryPanelTriggerRef}
             compacto={avisoDoHeaderAtivo}
           />,
@@ -7923,9 +8142,12 @@ export function CheckoutViewDaConta({
             // painel empurrou), jogando a pessoa para fora da tela de
             // checkout. Fica só para o caso que o toque não cobre: foco por
             // TECLADO (Tab), sem pointerdown nenhum.
-            if (isSummaryPanelOpen && !fechandoPorFocoDoFormularioRef.current) {
+            if (
+              painelDeResumoAberto &&
+              !fechandoPorFocoDoFormularioRef.current
+            ) {
               fechandoPorFocoDoFormularioRef.current = true;
-              globalThis.history.back();
+              fecharPainelDeResumoPeloUsuario();
             }
           }}
         >
@@ -8487,6 +8709,13 @@ export function CheckoutViewDaConta({
                           {erroDoCampo("cep")?.message}
                         </p>
                       )}
+                      {/* CEP que a busca não achou (digitou um número errado)
+                        mantém o link: é quem mais precisa dele. */}
+                      {(soDigitos(cepDigitadoNoFormulario ?? "").length !== 8 ||
+                        (resultadoCep !== null &&
+                          resultadoCep.tipo !== "achou")) && (
+                        <LinkNaoSeiMeuCep />
+                      )}
                     </div>
                     {/* RETIRADA NA LOJA (12/11/2026): o visitante que busca no
                       balcão só informa o CEP — de onde nasce a opção "Retirar
@@ -8757,7 +8986,7 @@ export function CheckoutViewDaConta({
                     >
                       <span className="sr-only">Carregando endereços</span>
                       <div className="mb-3 size-6 animate-spin rounded-full border-[3px] border-zinc-100 border-t-zinc-900" />
-                      <p className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-zinc-600">
                         Sincronizando endereços...
                       </p>
                     </div>
@@ -8838,6 +9067,8 @@ export function CheckoutViewDaConta({
                             : "Para receber em casa, toque em Novo e cadastre o endereço."}
                         </p>
                       )}
+                      {soDigitos(cepDigitadoNoFormulario ?? "").length !==
+                        8 && <LinkNaoSeiMeuCep />}
                     </div>
                   ) : (
                     <AddressList
@@ -9362,7 +9593,7 @@ export function CheckoutViewDaConta({
                 visualmente o gatilho "ver mais"/"ver menos" que mora DENTRO
                 do header. */}
             <AnimatePresence>
-              {isSummaryPanelOpen && (
+              {painelDeResumoAberto && (
                 <motion.div
                   key="checkout-summary-backdrop"
                   initial={{ opacity: 0 }}
@@ -9433,7 +9664,7 @@ export function CheckoutViewDaConta({
                         // Mesmo motivo do fundo: consumir a entrada do
                         // histórico via `history.back()`, não fechar
                         // direto pelo estado.
-                        onClick={() => globalThis.history.back()}
+                        onClick={fecharPainelDeResumoPeloUsuario}
                         aria-label="Fechar resumo do pedido"
                         // `after:-inset-2` amplia a área de toque para
                         // 44px (28px do ícone + 16px) sem mudar o visual
@@ -9592,7 +9823,7 @@ export function CheckoutViewDaConta({
                         </span>
                       </div>
                       {discount > 0 && (
-                        <div className="flex items-center justify-between text-red-500">
+                        <div className="flex items-center justify-between text-red-700">
                           <span>Desconto</span>
                           <span>-{reais(discount)}</span>
                         </div>
@@ -9777,13 +10008,34 @@ export function CheckoutViewDaConta({
                         onClick={() => finalizarPedido()}
                         disabled={botaoFinalizarDesabilitado}
                         aria-label="Finalizar pedido"
+                        aria-busy={isSubmitting || undefined}
                         className={cn(
                           "checkout-finalizar w-full",
                           "lg:rounded-full",
                         )}
                       >
                         {isSubmitting ? (
-                          <div className="size-4 animate-spin rounded-full border-2 border-primary-foreground/20 border-t-primary-foreground" />
+                          // Rede lenta: o envio pode levar até ~1 minuto (as
+                          // etapas rodam em série, cada uma com o seu prazo).
+                          // Só um círculo girando parecia travado. O rótulo
+                          // do botão segue "Finalizar pedido" (o leitor de
+                          // tela já ouve "Enviando pedido…" na região de
+                          // status) e a altura (h-12) não muda: duas linhas
+                          // pequenas cabem sem a barra pular.
+                          <>
+                            <div
+                              aria-hidden="true"
+                              className="size-4 shrink-0 animate-spin rounded-full border-2 border-zinc-300 border-t-zinc-600"
+                            />
+                            <span className="flex min-w-0 flex-col items-start text-left leading-tight text-zinc-600">
+                              <span className="text-sm">
+                                Enviando seu pedido…
+                              </span>
+                              <span className="text-[11px] font-medium">
+                                Pode levar até 1 minuto
+                              </span>
+                            </span>
+                          </>
                         ) : (
                           <>
                             <span>Finalizar Pedido</span>
@@ -10017,6 +10269,30 @@ export function CheckoutViewDaConta({
                           Crie sua conta para receber em outro CEP — assim você
                           também acompanha seu pedido por aqui.
                         </p>
+                      </div>
+                    )}
+                    {carrinhoComLinhasDemais && (
+                      // Botão apagado SEM motivo vira desistência silenciosa: a
+                      // frase conta as linhas e diz o que fazer, e a remoção é
+                      // no carrinho (o checkout não tira itens), por isso a porta.
+                      <div className="mx-auto mt-1.5 flex max-w-md flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-xl border border-amber-500/30 bg-amber-500/10 p-2.5">
+                        <p
+                          role="alert"
+                          className="flex items-start gap-1.5 text-xs font-semibold leading-snug text-amber-800"
+                        >
+                          <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
+                          {avisoDeLinhasDemais(cart.length)}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            haptic.light();
+                            onNavigate("cart");
+                          }}
+                          className="flex min-h-11 items-center rounded-lg border border-solid border-primary/40 bg-primary/10 px-4 text-[11px] font-black uppercase tracking-widest text-zinc-900 transition-colors hover:bg-primary/20"
+                        >
+                          Voltar ao carrinho
+                        </button>
                       </div>
                     )}
                     {convidadoComUnidadesDemais &&
@@ -10390,6 +10666,13 @@ function SuccessView({
               <LinhaDePrevisaoDeEntrega previsao={previsaoDeEntrega} />
             )}
           </p>
+          {/* Só quem não tem conta: o pedido da visitante (fora do online) o banco
+              cancela em 72 h se a loja não o aceitar; o de quem tem conta não vence. */}
+          {!user && (
+            <p className="mt-2 text-sm font-medium leading-relaxed text-zinc-500">
+              {AVISO_DE_ACEITE_DA_VISITANTE}
+            </p>
+          )}
           {/* createOrder não retorna o endereço gravado; a cotação não o confirma. */}
           {ehRetirada && (
             <p className="mt-2 break-words text-sm font-medium text-zinc-700">

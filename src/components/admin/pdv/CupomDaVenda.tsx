@@ -18,7 +18,10 @@ import type {
   ItemDoCupom,
 } from "@/hooks/useVendaPresencial";
 import { guardarCodigoParaCadastro } from "@/lib/codigo-para-cadastro";
-import { ORIENTACAO_PARA_CONFERIR_VENDA_NO_BALCAO } from "@/lib/erro-da-venda-presencial";
+import {
+  MENSAGEM_DE_REDE_DA_VENDA,
+  ORIENTACAO_PARA_CONFERIR_VENDA_NO_BALCAO,
+} from "@/lib/erro-da-venda-presencial";
 import {
   type FeedbackDoLeitor,
   criarFeedbackDoLeitor,
@@ -41,6 +44,9 @@ import {
 } from "lucide-react";
 import { type ReactElement, useEffect, useRef, useState } from "react";
 import "./pdv.css";
+
+const AVISO_DE_RECUPERACAO_DO_RECIBO =
+  "Se a venda já foi registrada e não foi anulada, reenviar o mesmo cupom sem limpar a tela pode recuperar o recibo.";
 
 export interface PropsDoCupomDaVenda {
   readonly estado: EstadoDaVenda;
@@ -236,6 +242,9 @@ export function CupomDaVenda({
     else if (escolha) despachar({ tipo: "variacao_cancelada" });
   }
 
+  const talvezTenhaEntrado =
+    estado.talvezGravada || estado.erro === MENSAGEM_DE_REDE_DA_VENDA;
+
   return (
     <div className="pdv-flow" data-etapa={estado.etapa}>
       {limparCupom && temVendaParaCancelar && !confirmandoCancelamento && (
@@ -424,6 +433,28 @@ export function CupomDaVenda({
             estado.cliente.tipo !== "sem_cliente" && (
               <p className="pdv-muted">Cliente: {estado.cliente.nome}</p>
             )}
+          {estado.etapa === "cupom" && estado.erro && (
+            <div
+              role="alert"
+              className={`pdv-notice${talvezTenhaEntrado ? " pdv-notice-red" : ""}`}
+            >
+              <p className="pdv-heading">
+                <AlertTriangle
+                  aria-hidden="true"
+                  className="pdv-icon pdv-red"
+                />
+                {talvezTenhaEntrado
+                  ? "Não sabemos se a venda foi registrada"
+                  : "Não foi possível registrar a venda"}
+              </p>
+              <p className="pdv-muted">
+                {estado.erro}
+                {talvezTenhaEntrado && ` ${AVISO_DE_RECUPERACAO_DO_RECIBO}`}
+                {estado.falhaDoEnvio?.precisaEntrarDeNovo &&
+                  " Saia e entre de novo na conta."}
+              </p>
+            </div>
+          )}
           {estado.itens.length === 0 ? (
             <div className="pdv-card pdv-stack pdv-empty">
               <p className="pdv-heading">Bipe o primeiro produto</p>

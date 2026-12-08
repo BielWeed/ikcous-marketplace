@@ -80,10 +80,9 @@ O slug não mudou com o nome: continua `vtwznprwuptaquiysenb`.
    - **Deu certo se:** o time mostra "Pro" e o projeto `ickous-marketplace` continua na lista.
    - **Se aparecer diferente:** se a tela mandar **criar um time novo** ou mover o projeto,
      **pare**. Mover o projeto troca o id dele, e isso quebra o inventário da frota.
-5. **O slug da organização (eu) — feito em 01/12/2026.** O slug `vtwznprwuptaquiysenb` está
-   gravado em `scripts/frota/org-central.json` (passo 7 do plano). Enquanto esse PR não entra na
-   base, o `criar-projeto` e o `medir-token-da-org.yml` da base continuam respondendo que a
-   organização ainda não existe.
+5. **O slug da organização (eu) — feito em 01/12/2026.** O slug `vtwznprwuptaquiysenb` já está
+   gravado em `scripts/frota/org-central.json` na base (passo 7 do plano), então o `criar-projeto` e
+   o `medir-token-da-org.yml` da base já reconhecem a organização central.
 6. **A autorização (você, uma vez) — próximo passo, o 8 do plano.** O OAuth App tem de ter
    **escrita** (o da prova anterior era só leitura). É o `autorizar` do
    [ligar-loja-nova.md](ligar-loja-nova.md#autorizar--a-autorização-da-organização-no-terminal-do-dono):
@@ -113,14 +112,21 @@ M3, pare antes do passo 1 abaixo e me chame: eu escrevo aqui as permissões cert
    - Permissões: as que eu deixar escritas aqui depois do M3.
    - Validade: a mais longa oferecida.
    - Copie o token.
-2. **No PowerShell, na pasta do repositório:**
+2. **No PowerShell, na pasta do repositório:** o segredo mora no ambiente `cofre-das-lojas`, que
+   é o que o `frota.yml` lê, e esse ambiente precisa existir antes (criado em Settings →
+   Environments, com só a branch base autorizada; receita em
+   [producao-unica-fonte.md](producao-unica-fonte.md)). O `medir-token-da-org.yml` ainda lê o
+   segredo do repositório, então grave nos dois lugares (um comando por vez, e cada um pergunta o
+   valor):
 
    ```powershell
-   gh secret set SUPABASE_ACCESS_TOKEN_LOJAS
+   gh secret set SUPABASE_ACCESS_TOKEN_LOJAS --env cofre-das-lojas --repo BielWeed/ikcous-marketplace
+   gh secret set SUPABASE_ACCESS_TOKEN_LOJAS --repo BielWeed/ikcous-marketplace
    ```
 
    - Vai aparecer: "Paste your secret". Cole e tecle Enter.
-   - **Deu certo se:** aparecer `✓ Set Actions secret`.
+   - **Deu certo se:** aparecer `✓ Set Actions secret` (para o ambiente, a mensagem cita
+     `cofre-das-lojas`), uma vez por comando.
    - **Feche a aba do token sem salvar o valor em lugar nenhum.**
 3. **A prova (eu).** Rodo o workflow, só leitura:
 
@@ -276,6 +282,6 @@ Supabase e não muda dado nenhum.
 | Vercel Pro | Billing do time → voltar ao Hobby (decisão do dono). O projeto não muda de id. |
 | Slug em `org-central.json` (passo 7 do plano, 01/12) | Um PR que volta o `slug` para `null`. **Vale quando** o slug gravado se mostrar errado, ou quando for preciso parar de abrir loja na organização (por exemplo, a prova do token deu "o segredo é amplo demais" e não há conserto na hora). Efeito: todo `criar-projeto` volta a responder NÃO e o `medir-token-da-org.yml` fica vermelho sem rede. **Não vale** para "tirar a IKCOUS da organização": o arquivo não move projeto nenhum, e a IKCOUS continua lá, publicando com o próprio segredo (`SUPABASE_ACCESS_TOKEN_IKCOUS`). |
 | `autorizar` | Revogar no painel: "IKCOUS Lojas" → Organization settings → OAuth Apps → Authorized apps → Revoke (confira o nome na tela). Todo passo de loja para até um `autorizar` novo. |
-| `SUPABASE_ACCESS_TOKEN_LOJAS` | Revogar o token em Account → Access Tokens. O segredo do GitHub fica com um valor que não vale mais, e os workflows das lojas da organização param com 401 (falha fechada). Para trocar, grave um token novo por cima com `gh secret set` e rode a prova de novo. |
+| `SUPABASE_ACCESS_TOKEN_LOJAS` | Revogar o token em Account → Access Tokens. O segredo do GitHub fica com um valor que não vale mais, e os workflows das lojas da organização param com 401 (falha fechada). Para trocar, grave um token novo por cima, nos dois lugares (`gh secret set` com `--env cofre-das-lojas` e sem ele, como na receita acima), e rode a prova de novo. |
 | Transferir a Savy | Transferir de volta para `loja-Savy-cliente-01`. Dados, endereço e chaves não mudam. |
 | A cópia do banco no PC | Os arquivos em `$env:LOCALAPPDATA\ikcous\copias\` ficam até o dono decidir apagar (dado de cliente; não apagar antes de a transferência estar confirmada). |

@@ -375,6 +375,10 @@ describe("AdminBannersView — Voltar do celular com o diálogo aberto fecha só
     act(() => cancelarDoEditor()!.click());
     const pergunta = document.querySelector('[role="alertdialog"]');
     expect(pergunta?.textContent).toContain("Descartar o que você escreveu?");
+    // O painel cria uma camada própria. A pergunta precisa ficar fora dela
+    // para o rodapé do painel não cobrir o botão Descartar.
+    expect(hospedeiro.contains(pergunta)).toBe(false);
+    expect(document.body.contains(pergunta)).toBe(true);
     act(() => localizarBotaoPorTexto(pergunta!, "Continuar editando")!.click());
     expect(document.querySelector('[role="alertdialog"]')).toBeNull();
     expect(document.getElementById("banner-title")).toBe(campo);
@@ -571,11 +575,13 @@ describe("AdminBannersView — Voltar do celular com o diálogo aberto fecha só
     await apertarEscNoCampo(campo);
     const pergunta = document.querySelector('[role="alertdialog"]');
     expect(pergunta?.textContent).toContain("Descartar o que você escreveu?");
+    expect(document.activeElement?.textContent).toBe("Continuar editando");
     act(() => localizarBotaoPorTexto(pergunta!, "Continuar editando")!.click());
     expect(document.querySelector('[role="alertdialog"]')).toBeNull();
     expect(naTelaDaIa()).toBe(true);
     expect(campo.isConnected).toBe(true);
     expect(campo.value).toBe(texto);
+    expect(document.activeElement).toBe(campo);
 
     await apertarEscNoCampo(campo);
     await descartarNaPergunta();
@@ -583,44 +589,33 @@ describe("AdminBannersView — Voltar do celular com o diálogo aberto fecha só
     expect(localizarBotaoPorTexto(hospedeiro, "Criar com IA")).toBeUndefined();
   });
 
-  it.each(["Voltar da barra", "Voltar da tela"] as const)(
-    "na tela da IA com nome digitado, o %s pergunta; Continuar mantém, Descartar volta UMA etapa",
-    async (qual) => {
-      await montar();
-      const campo = await abrirTelaDaIa();
-      const texto = "Camiseta azul";
-      await digitarNaIa(campo, texto);
-      const voltar = async () => {
-        if (qual === "Voltar da barra") {
-          await act(async () => {
-            overrideAtual?.();
-          });
-        } else {
-          await act(async () => {
-            hospedeiro
-              .querySelector<HTMLButtonElement>('[aria-label="Voltar"]')!
-              .click();
-          });
-        }
-      };
+  it("na tela da IA com nome digitado, o Voltar da barra pergunta; Continuar mantém, Descartar volta UMA etapa", async () => {
+    await montar();
+    const campo = await abrirTelaDaIa();
+    const texto = "Camiseta azul";
+    await digitarNaIa(campo, texto);
+    // Só o Voltar da barra superior existe: a tela da IA não tem um próprio.
+    expect(hospedeiro.querySelector('[aria-label="Voltar"]')).toBeNull();
+    const voltar = async () => {
+      await act(async () => {
+        overrideAtual?.();
+      });
+    };
 
-      await voltar();
-      const pergunta = document.querySelector('[role="alertdialog"]');
-      expect(pergunta?.textContent).toContain("Descartar o que você escreveu?");
-      act(() =>
-        localizarBotaoPorTexto(pergunta!, "Continuar editando")!.click(),
-      );
-      expect(naTelaDaIa()).toBe(true);
-      expect(campo.value).toBe(texto);
+    await voltar();
+    const pergunta = document.querySelector('[role="alertdialog"]');
+    expect(pergunta?.textContent).toContain("Descartar o que você escreveu?");
+    act(() => localizarBotaoPorTexto(pergunta!, "Continuar editando")!.click());
+    expect(naTelaDaIa()).toBe(true);
+    expect(campo.value).toBe(texto);
 
-      await voltar();
-      await descartarNaPergunta();
-      // Voltou para "Como criar": o editor segue aberto, sem o texto da IA.
-      expect(naTelaDaIa()).toBe(false);
-      expect(localizarBotaoPorTexto(hospedeiro, "Criar com IA")).toBeDefined();
-      expect(overrideAtual).toBeInstanceOf(Function);
-    },
-  );
+    await voltar();
+    await descartarNaPergunta();
+    // Voltou para "Como criar": o editor segue aberto, sem o texto da IA.
+    expect(naTelaDaIa()).toBe(false);
+    expect(localizarBotaoPorTexto(hospedeiro, "Criar com IA")).toBeDefined();
+    expect(overrideAtual).toBeInstanceOf(Function);
+  });
 
   it("no Voltar da barra em Modelo pronto, não empurra outra entrada", async () => {
     await montar();

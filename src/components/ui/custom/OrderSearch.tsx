@@ -1,3 +1,4 @@
+import { EntradaDaDesistencia } from "@/components/devolucao/EntradaDaDesistencia";
 import { BotaoWhatsapp } from "@/components/ui/custom/BotaoWhatsapp";
 import { useOrders } from "@/hooks/useOrders";
 import { copiarParaClipboard } from "@/lib/copiar-para-clipboard";
@@ -18,6 +19,7 @@ import {
   KeyRound,
   Loader2,
   Mail,
+  Package,
   Phone,
   User,
 } from "lucide-react";
@@ -127,6 +129,10 @@ export function OrderSearch({
   // pedido, não grava o retrato nem mexe no estado (o "carregando" agora é da
   // rodada nova, não da velha).
   const rodadaDaConsulta = useRef(0);
+  // Rodada da verificação atualmente em voo (acoplada a `rodadaDaConsulta`):
+  // bloqueia duplo submit síncrono na mesma rodada sem prender novas tentativas
+  // depois de "Voltar" ou troca de conta (ambos avançam `rodadaDaConsulta`).
+  const rodadaVerificacaoEmCurso = useRef<number | null>(null);
 
   useEffect(() => {
     if (step === "verify") {
@@ -265,6 +271,7 @@ export function OrderSearch({
 
   const handleVerifyOtp = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (rodadaVerificacaoEmCurso.current === rodadaDaConsulta.current) return;
     haptic.medium();
 
     if (otp.length < 6) {
@@ -273,6 +280,7 @@ export function OrderSearch({
     }
 
     const rodada = ++rodadaDaConsulta.current;
+    rodadaVerificacaoEmCurso.current = rodada;
     const vigente = () => rodada === rodadaDaConsulta.current;
     setIsLoading(true);
     try {
@@ -334,19 +342,32 @@ export function OrderSearch({
     } catch (error) {
       console.error(error);
     } finally {
-      if (vigente()) setIsLoading(false);
+      if (vigente()) {
+        rodadaVerificacaoEmCurso.current = null;
+        setIsLoading(false);
+      }
     }
   };
 
   return (
-    <div className="space-y-4 xs:space-y-6 lg:mx-auto lg:mb-6 lg:w-full lg:max-w-2xl">
-      <div className="rounded-[18px] border border-border bg-background p-4 text-foreground xs:p-6">
+    <div
+      data-pedidos-consulta=""
+      className="space-y-4 xs:space-y-6 lg:mx-auto lg:mb-6 lg:w-full lg:max-w-2xl"
+    >
+      <div
+        data-pedidos-consulta-cartao=""
+        className="rounded-[18px] border border-border bg-background p-4 text-foreground xs:p-6"
+      >
         <div className="flex h-full flex-col">
           {/* Mode selector tab header */}
           {!somenteRastreio && (
-            <div className="mb-5 flex rounded-2xl bg-muted/40 p-1">
+            <div
+              data-pedidos-consulta-modos=""
+              className="mb-5 flex rounded-2xl bg-muted/40 p-1"
+            >
               <button
                 type="button"
+                aria-pressed={tab === "login"}
                 onClick={() => {
                   haptic.light();
                   setTab("login");
@@ -362,6 +383,7 @@ export function OrderSearch({
               </button>
               <button
                 type="button"
+                aria-pressed={tab === "guest"}
                 onClick={() => {
                   haptic.light();
                   setTab("guest");
@@ -379,7 +401,7 @@ export function OrderSearch({
           )}
 
           {tab === "login" ? (
-            <div className="space-y-4">
+            <div data-pedidos-consulta-entrar="" className="space-y-4">
               <div className="flex size-12 items-center justify-center rounded-[14px] bg-muted/40 text-foreground">
                 <User className="size-6" />
               </div>
@@ -398,11 +420,26 @@ export function OrderSearch({
                 Entrar
                 <ChevronRight className="size-4" />
               </button>
+              <aside hidden data-pedidos-consulta-visao="">
+                <Package aria-hidden="true" strokeWidth={1.35} />
+                <strong>Do pedido à entrega</strong>
+                <p>Consulte os detalhes de cada compra.</p>
+              </aside>
             </div>
           ) : (
             <div className="space-y-4">
+              {!somenteRastreio && step === "request" && (
+                <EntradaDaDesistencia
+                  origem="rastreio"
+                  whatsappDaLoja={whatsappDaLoja}
+                />
+              )}
               {step === "request" ? (
-                <form onSubmit={handleSendOtp} className="space-y-4">
+                <form
+                  data-pedidos-consulta-dados=""
+                  onSubmit={handleSendOtp}
+                  className="space-y-4"
+                >
                   <div>
                     <h3 className="mb-2 text-xl font-bold tracking-tight">
                       Rastrear Pedido
@@ -413,7 +450,10 @@ export function OrderSearch({
                     </p>
                   </div>
 
-                  <div className="space-y-2 rounded-[14px] border border-border p-3">
+                  <div
+                    data-pedidos-consulta-ajuda=""
+                    className="space-y-2 rounded-[14px] border border-border p-3"
+                  >
                     <p className="font-mono text-xs uppercase tracking-[0.12em] text-amber-700 dark:text-amber-400">
                       Comprou sem criar conta?
                     </p>
@@ -459,7 +499,7 @@ export function OrderSearch({
                       some ao digitar e não é nome acessível confiável. Os
                       ícones ficam num wrapper `relative` só com o input, para
                       continuarem centrados no campo (o rótulo fica fora). */}
-                  <div className="space-y-3">
+                  <div data-pedidos-consulta-campos="" className="space-y-3">
                     <div className="space-y-1.5">
                       <label
                         htmlFor={idEmail}
@@ -576,8 +616,18 @@ export function OrderSearch({
                     )}
                 </form>
               ) : (
-                <form onSubmit={handleVerifyOtp} className="space-y-4">
-                  <div className="flex items-center gap-2 rounded-[14px] border border-border p-3 text-amber-700 dark:text-amber-400">
+                <form
+                  data-pedidos-consulta-codigo=""
+                  onSubmit={handleVerifyOtp}
+                  className="space-y-4"
+                >
+                  <h3 hidden data-pedidos-consulta-codigo-titulo="">
+                    Confirme o código
+                  </h3>
+                  <div
+                    data-pedidos-consulta-destino=""
+                    className="flex items-center gap-2 rounded-[14px] border border-border p-3 text-amber-700 dark:text-amber-400"
+                  >
                     <KeyRound className="size-4 flex-shrink-0" />
                     <span className="min-w-0 break-words text-sm font-medium">
                       {trioEnviado
@@ -585,13 +635,22 @@ export function OrderSearch({
                         : "Digite o código recebido por e-mail."}
                     </span>
                   </div>
-                  <p>
-                    Não chegou? Confira o spam ou lixo eletrônico. Para
-                    reenviar, toque em Voltar e depois em Enviar Código. Pode
-                    ser preciso esperar até 1 minuto.
+                  {/* Pedido de visitante tem 2 envios de código por dia, e
+                      cada reenvio gasta um (migration 20261680000000:34 e
+                      :141; janela de até 24 h, :134). Mandar "reenviar" era
+                      gastar a 2ª vaga à toa; falha de envio também a gasta. */}
+                  <p data-pedidos-consulta-instrucoes="">
+                    Não chegou? Confira o spam ou lixo eletrônico e espere
+                    alguns minutos antes de pedir outro. Um pedido feito sem
+                    conta tem só 2 envios de código por dia, e cada novo envio
+                    conta, mesmo que repita o mesmo código. Por isso não toque
+                    em Voltar e Enviar Código à toa. Se o envio falhar por um
+                    instante, essa tentativa também pode ser gasta. Se já usou
+                    os 2, o limite pode levar até 24 horas para liberar: fale
+                    com a loja.
                   </p>
 
-                  <div className="space-y-3">
+                  <div data-pedidos-consulta-digitos="" className="space-y-3">
                     <input
                       type="text"
                       inputMode="numeric"
@@ -629,7 +688,7 @@ export function OrderSearch({
                     )}
                   </div>
 
-                  <div className="flex gap-3">
+                  <div data-pedidos-consulta-acoes="" className="flex gap-3">
                     <button
                       type="button"
                       onClick={() => {

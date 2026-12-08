@@ -365,7 +365,7 @@ describe("useProducts — C5.1 codigoBarras percorre o caminho inteiro do dado",
       });
       expect(erroCapturado?.code).toBe("23505");
       expect(mock.toastError).toHaveBeenCalledWith(
-        "Este código de barras já está em outro produto ou variação.",
+        "Este código de barras já está em outro produto ou variação, inclusive na variação de um produto excluído, que continua segurando o código. Use outro código.",
       );
     });
 
@@ -401,7 +401,7 @@ describe("useProducts — C5.1 codigoBarras percorre o caminho inteiro do dado",
         ),
       );
       expect(mock.toastError).not.toHaveBeenCalledWith(
-        "Este código de barras já está em outro produto ou variação.",
+        "Este código de barras já está em outro produto ou variação, inclusive na variação de um produto excluído, que continua segurando o código. Use outro código.",
       );
     });
   });

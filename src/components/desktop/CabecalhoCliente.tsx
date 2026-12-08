@@ -1,6 +1,7 @@
 import { useTelaDeComputador } from "@/hooks/useTelaDeComputador";
 import type { View } from "@/types";
 import { type ReactNode, Suspense, lazy } from "react";
+import { TelaDoCabecalhoContext } from "./telaDoCabecalhoContext";
 
 export interface CabecalhoClienteProps {
   currentView: View;
@@ -29,17 +30,25 @@ export function CabecalhoCliente({
   ...props
 }: CabecalhoClienteProps) {
   const computador = useTelaDeComputador();
-  if (!computador) return children;
+  if (!computador) {
+    return (
+      <TelaDoCabecalhoContext.Provider value={props.currentView}>
+        {children}
+      </TelaDoCabecalhoContext.Provider>
+    );
+  }
   return (
-    <Suspense
-      fallback={
-        <div
-          aria-hidden="true"
-          className="hidden lg:block lg:h-[73px] lg:shrink-0 lg:bg-white"
-        />
-      }
-    >
-      <CabecalhoDoComputador {...props} />
-    </Suspense>
+    <TelaDoCabecalhoContext.Provider value={props.currentView}>
+      <Suspense
+        fallback={
+          <div
+            aria-hidden="true"
+            className="hidden lg:block lg:h-[73px] lg:shrink-0 lg:bg-white"
+          />
+        }
+      >
+        <CabecalhoDoComputador {...props} />
+      </Suspense>
+    </TelaDoCabecalhoContext.Provider>
   );
 }

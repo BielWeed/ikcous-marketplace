@@ -603,6 +603,56 @@ export type Database = {
           },
         ];
       };
+      desistencias_por_contato: {
+        Row: {
+          conferida_em: string | null;
+          contato: string;
+          contato_tipo: string;
+          email_enviado: boolean;
+          id: string;
+          motivo: string | null;
+          numero_digitado: string | null;
+          pedido_id: string | null;
+          protocolo: string;
+          recebida_em: string;
+          status: string;
+        };
+        Insert: {
+          conferida_em?: string | null;
+          contato: string;
+          contato_tipo: string;
+          email_enviado?: boolean;
+          id?: string;
+          motivo?: string | null;
+          numero_digitado?: string | null;
+          pedido_id?: string | null;
+          protocolo: string;
+          recebida_em?: string;
+          status?: string;
+        };
+        Update: {
+          conferida_em?: string | null;
+          contato?: string;
+          contato_tipo?: string;
+          email_enviado?: boolean;
+          id?: string;
+          motivo?: string | null;
+          numero_digitado?: string | null;
+          pedido_id?: string | null;
+          protocolo?: string;
+          recebida_em?: string;
+          status?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "desistencias_por_contato_pedido_id_fkey";
+            columns: ["pedido_id"];
+            isOneToOne: false;
+            referencedRelation: "marketplace_orders";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
       devolucao_itens: {
         Row: {
           condicao: string | null;
@@ -1913,6 +1963,42 @@ export type Database = {
             referencedColumns: ["id"];
           },
         ];
+      };
+      pagamentos_sem_registro: {
+        Row: {
+          mp_id: string;
+          origem: string;
+          pedido_id: string | null;
+          primeira_vez_em: string;
+          resolvida_em: string | null;
+          tipo: string;
+          ultima_vez_em: string;
+          valor: number | null;
+          vezes: number;
+        };
+        Insert: {
+          mp_id: string;
+          origem: string;
+          pedido_id?: string | null;
+          primeira_vez_em: string;
+          resolvida_em?: string | null;
+          tipo: string;
+          ultima_vez_em: string;
+          valor?: number | null;
+          vezes: number;
+        };
+        Update: {
+          mp_id?: string;
+          origem?: string;
+          pedido_id?: string | null;
+          primeira_vez_em?: string;
+          resolvida_em?: string | null;
+          tipo?: string;
+          ultima_vez_em?: string;
+          valor?: number | null;
+          vezes?: number;
+        };
+        Relationships: [];
       };
       pedidos_de_privacidade: {
         Row: {
@@ -3371,6 +3457,14 @@ export type Database = {
             Returns: undefined;
           };
       check_is_admin: { Args: never; Returns: boolean };
+      admin_desistencia_marcar: {
+        Args: { p_id: string };
+        Returns: boolean;
+      };
+      admin_desistencias_listar: {
+        Args: { p_ler_itens?: boolean; p_pagina?: number };
+        Returns: Json;
+      };
       admin_devolucao_concluir: {
         Args: {
           p_entregues?: Json;
@@ -4126,6 +4220,16 @@ export type Database = {
           order_id: string;
         }[];
       };
+      anotar_pagamento_sem_registro: {
+        Args: {
+          p_mp_id: string;
+          p_origem: string;
+          p_pedido_id: string | null;
+          p_tipo: string;
+          p_valor: number | null;
+        };
+        Returns: string;
+      };
       painel_inicio: {
         Args: never;
         Returns: Json;
@@ -4239,6 +4343,15 @@ export type Database = {
           p_mp_status_detail: string;
           p_order_id: string;
           p_valor: number;
+        };
+        Returns: Json;
+      };
+      registrar_desistencia_por_contato: {
+        Args: {
+          p_numero: string;
+          p_contato_tipo: string;
+          p_contato: string;
+          p_motivo: string;
         };
         Returns: Json;
       };

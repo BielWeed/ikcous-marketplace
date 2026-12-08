@@ -285,6 +285,8 @@ describe("P82 — contrato do CEP nos consumidores reais", () => {
         ["@/hooks/useAuth", await import("@/hooks/useAuth")],
         ["@/lib/nome-da-loja", await import("@/lib/nome-da-loja")],
         ["@/lib/utils", await import("@/lib/utils")],
+        // A folha não interfere na mutação da opção de largura do CEP.
+        ["./perfil-desktop.css", {}],
       ]);
       const saida: {
         AddressFormView?: React.ComponentType<{ onBack: () => void }>;

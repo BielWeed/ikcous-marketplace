@@ -1,3 +1,4 @@
+import { TelaDoCabecalhoContext } from "@/components/desktop/telaDoCabecalhoContext";
 import { Button } from "@/components/ui/button";
 import { LimiteDePedaco } from "@/components/ui/custom/LimiteDePedaco";
 import { Input } from "@/components/ui/input";
@@ -20,13 +21,14 @@ import { nomeTemConteudoVisivel } from "@/lib/nome-visivel";
 import { precoDeVitrine } from "@/lib/preco-de-vitrine";
 import { cn, formatCurrency, normalizeText } from "@/lib/utils";
 import { produtoDisponivel } from "@/lib/vitrine";
-import type { Product } from "@/types";
+import type { Product, View } from "@/types";
 import { haptic } from "@/utils/haptic";
 import { ArrowRight, Search, Sparkles, Tag, X } from "lucide-react";
 import {
   Suspense,
   lazy,
   useCallback,
+  useContext,
   useDeferredValue,
   useEffect,
   useMemo,
@@ -48,6 +50,7 @@ interface SearchBarProps {
   readonly onCategorySelect?: (category: string) => void;
   readonly placeholder?: string;
   readonly className?: string;
+  readonly telaAtual?: View;
 }
 
 interface ScoredProduct extends Product {
@@ -96,7 +99,33 @@ export function SearchBar({
   // texto que a tela não mostra.
   placeholder = "Buscar produtos",
   className = "",
+  telaAtual,
 }: SearchBarProps) {
+  const telaDoContexto = useContext(TelaDoCabecalhoContext);
+  const chaveDeTela = telaAtual ?? telaDoContexto;
+  const chaveDeTelaRef = useRef(chaveDeTela);
+  chaveDeTelaRef.current = chaveDeTela;
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const enviouNaTelaRef = useRef<View | null>(null);
+  const telaAnteriorRef = useRef<View | null>(chaveDeTela);
+  const valueRef = useRef(value);
+  valueRef.current = value;
+  const cancelarDebounce = useCallback(() => {
+    if (debounceTimerRef.current !== null) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+  }, []);
+  const marcarEnvioParaHome = useCallback((texto: string) => {
+    const tela = chaveDeTelaRef.current;
+    enviouNaTelaRef.current =
+      nomeTemConteudoVisivel(texto) &&
+      tela !== null &&
+      tela !== "home" &&
+      tela !== "search"
+        ? tela
+        : null;
+  }, []);
   const [fotosComErro, setFotosComErro] = useState<string[]>([]);
   const [localValue, setLocalValue] = useState(value);
   const deferredLocalValue = useDeferredValue(localValue);
@@ -156,14 +185,46 @@ export function SearchBar({
 
   // Debounced update to parent for catalog filter
   useEffect(() => {
+    cancelarDebounce();
     const timer = setTimeout(() => {
+      debounceTimerRef.current = null;
       if (localValue !== value) {
+        marcarEnvioParaHome(localValue);
         onChange(localValue);
       }
     }, 150);
+    debounceTimerRef.current = timer;
 
-    return () => clearTimeout(timer);
-  }, [localValue, onChange, value]);
+    return () => {
+      clearTimeout(timer);
+      if (debounceTimerRef.current === timer) {
+        debounceTimerRef.current = null;
+      }
+    };
+  }, [localValue, onChange, value, cancelarDebounce, marcarEnvioParaHome]);
+
+  // Ao mudar de tela, descarta o rascunho não enviado e cancela o debounce,
+  // exceto quando a própria busca recém-emitida na tela anterior provocou a ida
+  // para a Home (protege quem continuou digitando durante a transição).
+  useEffect(() => {
+    const prev = telaAnteriorRef.current;
+    telaAnteriorRef.current = chaveDeTela;
+    if (prev === chaveDeTela) return;
+
+    if (
+      prev !== null &&
+      chaveDeTela === "home" &&
+      enviouNaTelaRef.current === prev
+    ) {
+      enviouNaTelaRef.current = null;
+      return;
+    }
+
+    enviouNaTelaRef.current = null;
+    cancelarDebounce();
+    setLocalValue(valueRef.current);
+    setIsOpen(false);
+  }, [chaveDeTela, cancelarDebounce]);
 
   // Handle clicking outside the container to dismiss dropdown
   useEffect(() => {
@@ -206,6 +267,8 @@ export function SearchBar({
 
   const handleClear = () => {
     haptic.light();
+    enviouNaTelaRef.current = null;
+    cancelarDebounce();
     setLocalValue("");
     onChange("");
     setIsOpen(false);
@@ -229,6 +292,8 @@ export function SearchBar({
       setIsOpen(false);
       return;
     }
+    marcarEnvioParaHome(suggestion);
+    cancelarDebounce();
     setLocalValue(suggestion);
     onChange(suggestion);
     setIsOpen(false);
@@ -239,6 +304,8 @@ export function SearchBar({
       setIsOpen(false);
     } else if (e.key === "Enter") {
       haptic.light();
+      marcarEnvioParaHome(localValue);
+      cancelarDebounce();
       onChange(localValue);
       setIsOpen(false);
       if (inputRef.current) inputRef.current.blur();
@@ -393,23 +460,17 @@ export function SearchBar({
         className,
       )}
     >
-      {/* Search Input Container */}
+      {/* Uma única borda para o campo inteiro, com foco por toque ou teclado. */}
       <div
         className={cn(
-          "absolute inset-0 bg-white shadow-xs border border-zinc-200/90 rounded-full transition-all duration-300",
-          showDropdown ? "shadow-md border-zinc-900 scale-[1.01]" : "",
-        )}
-      />
-
-      <div
-        className={cn(
-          "relative flex items-center h-10 transition-all duration-200",
+          "relative flex h-10 items-center rounded-full border border-solid border-zinc-200/90 bg-white shadow-xs transition-colors duration-150 focus-within:border-zinc-500 focus-within:shadow-none",
           showDropdown ? "z-[60]" : "z-10",
         )}
       >
         <Search
+          aria-hidden="true"
           className={cn(
-            "absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 transition-all duration-200 z-30",
+            "pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 transition-all duration-200 z-30",
             showDropdown ? "text-zinc-900 scale-110" : "text-zinc-400",
           )}
         />
@@ -434,18 +495,15 @@ export function SearchBar({
           onKeyDown={handleKeyDown}
           aria-label="Buscar produtos"
           title="Buscar produtos"
-          // Laudo 05/09 (onda 3, item invisível): as variantes do anel só
-          // para foco visível apagavam a marcação sem repor — mesmo padrão
-          // do BottomNav/Header (PR #437, M3): anel visível só para quem
-          // navega por teclado.
+          // O contorno interno fica visível no teclado, mesmo com a cápsula recortada.
           // 30/10/2026: no celular, com Voltar + logo + sino ao lado, o campo
           // sobra com ~140px e o texto de apoio saía cortado ("Buscar p"). A
           // reserva da direita (40px) só serve ao X de limpar, que só existe
           // com texto; a da esquerda acompanha o ícone (16 + 16px). O que
           // ainda não couber termina em reticências.
           className={cn(
-            "relative z-20 h-full rounded-full border-transparent bg-transparent pl-10 text-sm font-bold tracking-tight text-zinc-900 shadow-none placeholder:font-medium placeholder:text-ellipsis placeholder:text-zinc-500 focus:outline-none focus:ring-0 focus-visible:ring-2 focus-visible:ring-zinc-900/50",
-            localValue ? "pr-10" : "pr-3",
+            "relative z-20 h-full rounded-full border-0 bg-transparent pl-10 text-sm font-bold tracking-tight text-zinc-900 shadow-none placeholder:font-medium placeholder:text-zinc-500 focus-visible:-outline-offset-2 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-zinc-700 focus-visible:ring-0",
+            localValue ? "pr-10" : "pr-3 text-ellipsis",
           )}
           placeholder={placeholder}
           autoComplete="off"
@@ -488,7 +546,7 @@ export function SearchBar({
               if (e.detail === 0) fecharEVoltarAoCampo();
               else setIsOpen(false);
             }}
-            className="backdrop-blur-xs fixed inset-x-0 bottom-0 top-[calc(var(--header-height)+var(--safe-area-top))] z-[80] w-full cursor-default border-none bg-black/25 p-0 text-left duration-200 animate-in fade-in"
+            className="backdrop-blur-xs fixed inset-x-0 bottom-0 top-[calc(var(--header-height)+var(--safe-area-top))] z-[80] w-full cursor-default border-none bg-black/25 p-0 text-left duration-200 animate-in fade-in lg:top-[73px]"
           />
 
           {/* Floating Solid White Card directly under Search Input */}
@@ -546,6 +604,8 @@ export function SearchBar({
                       type="button"
                       onClick={() => {
                         haptic.medium();
+                        enviouNaTelaRef.current = null;
+                        cancelarDebounce();
                         onCategorySelect?.(cat);
                         onChange("");
                         setLocalValue("");
@@ -716,6 +776,8 @@ export function SearchBar({
                 type="button"
                 onClick={() => {
                   haptic.medium();
+                  marcarEnvioParaHome(localValue);
+                  cancelarDebounce();
                   onChange(localValue, true);
                   setIsOpen(false);
                 }}

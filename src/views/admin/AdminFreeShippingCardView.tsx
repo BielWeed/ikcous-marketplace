@@ -4,8 +4,10 @@ import { useStore } from "@/contexts/StoreContext";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
 import type { StoreConfig } from "@/types";
 import { Truck } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import "./portas-de-ajustes-desktop.css";
+import "./ajustes-venda-desktop.css";
 
 type Estilo = StoreConfig["freeShippingCardStyle"];
 interface AdminFreeShippingCardViewProps {
@@ -17,6 +19,7 @@ function Previa({ compacto }: { compacto: boolean }) {
   return (
     <div
       aria-hidden="true"
+      data-ajuste-frete-gratis-previa=""
       className="rounded-2xl bg-zinc-950 p-3.5 text-left text-white"
     >
       {!compacto && (
@@ -87,9 +90,26 @@ export function AdminFreeShippingCardView({
     });
   }
   const dirty = edicao.valor !== edicao.base;
+  const onSetDirtyRef = useRef(onSetDirty);
+  useLayoutEffect(() => {
+    onSetDirtyRef.current = onSetDirty;
+  }, [onSetDirty]);
+  const wasActiveRef = useRef(active);
   useEffect(() => {
-    if (active) onSetDirty?.(dirty);
-  }, [active, dirty, onSetDirty]);
+    if (active) {
+      wasActiveRef.current = true;
+      onSetDirtyRef.current?.(dirty);
+    } else if (wasActiveRef.current) {
+      wasActiveRef.current = false;
+      onSetDirtyRef.current?.(false);
+    }
+  }, [active, dirty]);
+  useEffect(
+    () => () => {
+      if (wasActiveRef.current) onSetDirtyRef.current?.(false);
+    },
+    [],
+  );
 
   async function salvar() {
     if (
@@ -124,8 +144,14 @@ export function AdminFreeShippingCardView({
   }
 
   return (
-    <div className="pb-admin mx-auto max-w-lg space-y-4 px-4 pt-4 text-zinc-50 xl:max-w-4xl 2xl:max-w-6xl">
-      <header>
+    <div
+      data-porta-ajustes="frete-gratis"
+      className="pb-admin mx-auto max-w-lg space-y-4 px-4 pt-4 text-zinc-50 xl:max-w-4xl 2xl:max-w-6xl"
+    >
+      <header data-ajuste-topo="">
+        <span data-quatro-so-desktop="" data-quatro-sobretitulo="">
+          Aparência da loja
+        </span>
         <h1 className="text-[22px] font-bold leading-7">
           Card de frete grátis
         </h1>
@@ -141,10 +167,17 @@ export function AdminFreeShippingCardView({
         />
       )}
       <fieldset
+        data-ajuste-frete-gratis-comparacao=""
         className="space-y-3 xl:grid xl:grid-cols-2 xl:items-start xl:gap-4 xl:space-y-0"
         disabled={!active || !configLoaded || configFalhou || salvando}
       >
         <legend className="sr-only">Estilo do card de frete grátis</legend>
+        <div data-ajuste-so-desktop="" data-ajuste-frete-gratis-titulo="">
+          <h2>Compare os dois formatos</h2>
+          <p>
+            A escolha muda a aparência do card, não a regra do frete grátis.
+          </p>
+        </div>
         {(["completo", "compacto"] as const).map((opcao) => (
           <label
             key={opcao}
@@ -165,10 +198,30 @@ export function AdminFreeShippingCardView({
               <span className="text-[15px] font-bold">
                 {opcao === "completo" ? "Completo" : "Compacto"}
               </span>
-              <span className="text-xs text-zinc-400">
-                {opcao === "completo"
-                  ? "O atual, com título e explicação"
-                  : "Uma faixa só, ocupa menos espaço"}
+              {configLoaded && !configFalhou && edicao.base === opcao && (
+                <span
+                  data-ajuste-so-desktop=""
+                  data-ajuste-frete-gratis-em-uso=""
+                >
+                  Em uso
+                </span>
+              )}
+              <span
+                data-quatro-card-detalhe=""
+                className="text-xs text-zinc-400"
+              >
+                {opcao === "completo" ? (
+                  <>
+                    <span data-quatro-detalhe-movel="">
+                      O atual, com título e explicação
+                    </span>
+                    <span data-quatro-so-desktop="">
+                      Título e explicação para orientar o cliente.
+                    </span>
+                  </>
+                ) : (
+                  "Uma faixa só, ocupa menos espaço"
+                )}
               </span>
             </span>
             <Previa compacto={opcao === "compacto"} />
@@ -186,28 +239,35 @@ export function AdminFreeShippingCardView({
           Carregando a escolha da loja…
         </p>
       )}
-      <Button
-        disabled={
-          offline ||
-          !active ||
-          !configLoaded ||
-          configFalhou ||
-          salvando ||
-          !dirty
-        }
-        onClick={() => void salvar()}
-        className="h-[52px] w-full rounded-full bg-zinc-50 font-bold text-zinc-950 hover:bg-zinc-200 2xl:ml-auto 2xl:flex 2xl:w-72"
-      >
-        <Truck aria-hidden="true" className="size-4" />
-        {salvando ? "Salvando…" : "Salvar"}
-      </Button>
-      <p role="status" className="text-center text-xs text-zinc-400">
-        {dirty ? "Ainda não salvo" : salvo ? "Salvo" : "Sem alterações"}
-      </p>
-      <p className="text-center text-xs text-zinc-400">
-        A escolha vale para esta loja, no celular de todos os clientes. Só muda
-        a aparência do card, não a regra do frete grátis.
-      </p>
+      <div data-ajuste-frete-gratis-rodape="" className="space-y-4">
+        <Button
+          data-ajuste-frete-gratis-salvar=""
+          disabled={
+            offline ||
+            !active ||
+            !configLoaded ||
+            configFalhou ||
+            salvando ||
+            !dirty
+          }
+          onClick={() => void salvar()}
+          className="h-[52px] w-full rounded-full bg-zinc-50 font-bold text-zinc-950 hover:bg-zinc-200 2xl:ml-auto 2xl:flex 2xl:w-72"
+        >
+          <Truck aria-hidden="true" className="size-4" />
+          {salvando ? "Salvando…" : "Salvar"}
+        </Button>
+        <p
+          data-ajuste-frete-gratis-estado=""
+          role="status"
+          className="text-center text-xs text-zinc-400"
+        >
+          {dirty ? "Ainda não salvo" : salvo ? "Salvo" : "Sem alterações"}
+        </p>
+        <p className="text-center text-xs text-zinc-400">
+          A escolha vale para esta loja, no celular de todos os clientes. Só
+          muda a aparência do card, não a regra do frete grátis.
+        </p>
+      </div>
     </div>
   );
 }

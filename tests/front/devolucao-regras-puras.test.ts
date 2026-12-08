@@ -439,6 +439,76 @@ describe("mensagens de erro", () => {
     expect(mensagemDoErro(null, "genérica")).toBe("genérica");
   });
 
+  it("função ausente no banco (PGRST202/42883): frase de atualização em andamento; sem o código do banco continua a genérica", () => {
+    const frase =
+      "A devolução ainda não está ativada nesta loja (atualização em andamento). Nada foi registrado. Tente de novo em alguns minutos.";
+    expect(
+      mensagemDoErro(
+        {
+          message:
+            "Could not find the function public.solicitar_estorno_com_estado_visto in the schema cache",
+          code: "PGRST202",
+        },
+        "x",
+      ),
+    ).toBe(frase);
+    expect(
+      mensagemDoErro(
+        {
+          message: "function public.alguma_rpc(uuid) does not exist",
+          code: "42883",
+        },
+        "x",
+      ),
+    ).toBe(frase);
+    // Só o código, sem texto: ainda é a função que falta.
+    expect(mensagemDoErro({ message: "?", code: "PGRST202" }, "x")).toBe(frase);
+    // Sem o código do banco, a mensagem em inglês cai na genérica da ação.
+    expect(
+      mensagemDoErro(
+        { message: "Could not find the function public.x in the schema cache" },
+        "genérica",
+      ),
+    ).toBe("genérica");
+    // Outros códigos não mudam: sessão e frase escrita à mão seguem como antes.
+    expect(
+      mensagemDoErro({ message: "JWT expired", code: "PGRST301" }, "x"),
+    ).toContain("Sua sessão venceu");
+    expect(
+      mensagemDoErro({ message: "Valor invalido.", code: "22023" }, "x"),
+    ).toBe("Valor invalido.");
+  });
+
+  it.each([
+    ["42P01", 'relation "public.devolucoes" does not exist'],
+    ["42703", 'column "valor_itens" does not exist'],
+    ["42P02", "there is no parameter $1"],
+  ])(
+    "outro código da família 42 (%s) NÃO é função ausente: a frase de 'nada foi registrado' é só para PGRST202 e 42883",
+    (code, message) => {
+      // Tabela ou coluna que falta é outro problema: a frase de "nada foi registrado" seria uma afirmação sem prova.
+      expect(mensagemDoErro({ message, code }, "genérica")).toBe("genérica");
+    },
+  );
+
+  it("função ausente SEM texto: mensagem vazia, só espaços ou sem o campo cai na genérica, mesmo com PGRST202 (hoje o texto vazio vence o código)", () => {
+    // DIVERGÊNCIA registrada: o teste de cima diz "só o código, sem texto: ainda é a função que falta", mas isso só vale com ALGUM
+    // texto (o "?"); sem texto nenhum a função devolve a genérica antes de olhar o código. Este teste FIXA o comportamento de hoje.
+    for (const message of ["", "   ", "\n"]) {
+      expect(mensagemDoErro({ message, code: "PGRST202" }, "genérica")).toBe(
+        "genérica",
+      );
+      expect(mensagemDoErro({ message, code: "42883" }, "genérica")).toBe(
+        "genérica",
+      );
+    }
+    expect(mensagemDoErro({ code: "PGRST202" }, "genérica")).toBe("genérica");
+    // Com um único caractere de texto o código passa a mandar.
+    expect(
+      mensagemDoErro({ message: "?", code: "PGRST202" }, "genérica"),
+    ).toContain("ainda não está ativada");
+  });
+
   it("erro de sessão/permissão do banco vira frase em português (nunca JWT/RLS cru)", () => {
     const frases = [
       mensagemDoErro({ message: "JWT expired", code: "PGRST301" }, "x"),

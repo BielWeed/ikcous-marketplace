@@ -28,7 +28,7 @@
 # aparece como *** no log dos passos seguintes. O resumo do run mostra so os 8
 # primeiros caracteres do hash.
 #
-# PROJETO: menu fechado (choice) GERADO de scripts/frota/lojas.json e VALIDADO de novo contra ele (so lojas
+# PROJETO: chave de loja assinante (string) validada contra scripts/frota/lojas.json (so lojas
 # assinantes; "loja desconhecida" ANTES de qualquer segredo; nunca Almeida, Brand
 # Meliz nem Space). O ref e resolvido DENTRO do script (`resolverRef`, o mesmo de
 # conferir-banco-da-loja.yml), a partir do mesmo cadastro.
@@ -70,15 +70,10 @@ on:
   workflow_dispatch:
     inputs:
       projeto:
-        description: "Loja real: o nome EXATO de uma loja assinante de scripts/frota/lojas.json (ex.: ikcous-publicada ou savy); loja desconhecida e recusada antes de qualquer segredo"
+        description: "Chave de loja assinante em scripts/frota/lojas.json (ex.: ikcous-publicada, savy); loja desconhecida ou nao assinante e recusada antes de qualquer segredo"
         required: true
-        type: choice
+        type: string
         default: savy
-        options:
-          # LOJAS-OPCOES-ASSINANTES-INICIO (gerado de scripts/frota/lojas.json por scripts/frota/lojas-nos-workflows.cjs --escrever; nao editar a mao)
-          - ikcous-publicada
-          - savy
-          # LOJAS-OPCOES-ASSINANTES-FIM
       hash:
         description: "SO o hash (SHA-256 da chave, 64 hex MINUSCULOS) que o app de gestao mostra; nunca a chave"
         required: true

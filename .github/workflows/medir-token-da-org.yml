@@ -26,10 +26,12 @@
 # o do `expected_sha` e o checkout não o veem, e nenhum passo imprime o
 # ambiente.
 #
-# GATILHO: só `workflow_dispatch`. Nenhum `pull_request_target`, nenhum código
-# de PR roda aqui com o segredo. `expected_sha` é OBRIGATÓRIO (40 hex, igual
-# ao SHA do run) e é conferido no PRIMEIRO passo, antes do checkout e de
-# qualquer rede.
+# GATILHO: `schedule` semanal em horário calmo (segunda-feira 07:00 UTC, sempre
+# no ramo padrão do GitHub) e `workflow_dispatch` manual. Nenhum
+# `pull_request_target`, nenhum código de PR roda aqui com o segredo. Fora do
+# `schedule` (`if: github.event_name != 'schedule'`, falha fechada),
+# `expected_sha` é OBRIGATÓRIO (40 hex, igual ao SHA do run) e é conferido no
+# PRIMEIRO passo, antes do checkout e de qualquer rede.
 #
 # USO (gh):
 #   gh workflow run medir-token-da-org.yml --repo BielWeed/ikcous-marketplace \
@@ -41,6 +43,10 @@ name: Medir o token da org central
 run-name: "medir o token da org central"
 
 on:
+  schedule:
+    # Semanal em horário calmo: segunda-feira 07:00 UTC (04:00 BRT).
+    # O agendamento só dispara a partir do ramo padrão do GitHub.
+    - cron: "0 7 * * 1"
   workflow_dispatch:
     inputs:
       expected_sha:
@@ -60,10 +66,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      # PRIMEIRO passo, antes de checkout e de qualquer requisição: expected_sha
-      # completo e igual ao GITHUB_SHA (o mesmo padrão de medir-auth-da-loja.yml).
+      # PRIMEIRO passo, antes de checkout e de qualquer requisição: fora do
+      # agendamento semanal (que só roda no ramo padrão e não tem inputs), exige
+      # expected_sha completo e igual ao GITHUB_SHA (padrão de medir-auth-da-loja.yml).
       # Não vê segredo.
       - name: Confere o alvo (expected_sha completo e igual ao do run)
+        if: github.event_name != 'schedule'
         env:
           EXPECTED_SHA: ${{ inputs.expected_sha }}
         run: |

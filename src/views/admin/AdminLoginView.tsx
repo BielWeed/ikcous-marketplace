@@ -6,6 +6,7 @@ import type { View } from "@/types";
 import { ArrowRight, Eye, EyeOff, Loader2, Lock } from "lucide-react";
 import type React from "react";
 import { useRef, useState } from "react";
+import { ContextoDoAcessoDesktop } from "../shared/ContextoDoAcessoDesktop";
 
 interface AdminLoginViewProps {
   readonly onLogin: () => void;
@@ -118,10 +119,13 @@ export function AdminLoginView({
   const [error, setError] = useState("");
   const { login } = useAuth();
   const [isLoading, setIsLoading] = useState(false);
+  const envioEmCurso = useRef(false);
   const camposEditados = useRef({ email: false, senha: false });
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (envioEmCurso.current) return;
+    envioEmCurso.current = true;
     setError("");
     setIsLoading(true);
     const editado = { email: false, senha: false };
@@ -163,12 +167,16 @@ export function AdminLoginView({
       setError(MENSAGEM_ERRO_LOGIN_GENERICA_LOJISTA);
       console.error(err);
     } finally {
+      envioEmCurso.current = false;
       setIsLoading(false);
     }
   };
 
   return (
-    <div className="flex min-h-screen flex-col bg-admin-bg text-zinc-100 selection:bg-admin-gold/30">
+    <div
+      data-acesso-desktop="painel"
+      className="flex min-h-screen flex-col bg-admin-bg text-zinc-100 selection:bg-admin-gold/30"
+    >
       {/* Header */}
       <div className="admin-glass flex items-center justify-between border-b border-admin-border px-6 py-4">
         <button
@@ -184,10 +192,14 @@ export function AdminLoginView({
       </div>
 
       {/* Login Form */}
-      <div className="flex flex-1 flex-col items-center justify-center px-4">
-        <div className="w-full max-w-sm">
+      <div
+        data-acesso-admin-corpo=""
+        className="flex flex-1 flex-col items-center justify-center px-4"
+      >
+        <div data-acesso-quadro="" className="w-full max-w-sm">
+          <ContextoDoAcessoDesktop nome={branding.appName} painel />
           {/* Logo */}
-          <div className="mb-10 text-center">
+          <div data-acesso-cabecalho="" className="mb-10 text-center">
             <div className="mx-auto mb-6 flex size-20 items-center justify-center rounded-[20px] border border-admin-border bg-zinc-950 text-white shadow-premium">
               <span className="text-3xl font-black italic">
                 {primeiraLetra(branding.appName)}

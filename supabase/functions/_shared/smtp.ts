@@ -54,6 +54,7 @@
  */
 
 import { connect } from "node:net";
+import { connect as conectarTls } from "node:tls";
 import { classificarFalhaDeEnvio } from "./email-da-loja.ts";
 
 const HOST = "smtp.gmail.com";
@@ -62,12 +63,30 @@ const PORTA = 465;
 /** Os unicos codigos estendidos que sobem (lista FECHADA; ver o cabecalho). */
 const CODIGOS_ESTENDIDOS = new Set(["5.7.8", "5.7.9", "5.7.14", "5.4.5"]);
 
+// Esses códigos são de DNS ou abertura TCP, antes de qualquer login no Gmail.
+const CODIGOS_DE_ABERTURA = new Set([
+  "EAI_AGAIN",
+  "ECONNREFUSED",
+  "EDNS",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "ENOTFOUND",
+]);
+
+export function falhouAntesDoLogin(codigo: string | null): boolean {
+  return codigo !== null && CODIGOS_DE_ABERTURA.has(codigo);
+}
+
 /**
  * A falha do transporte, sem o texto original. A mensagem e' FIXA (a mesma de
  * sempre: `SMTP: envio recusado (<codigo>)`); o resto sao campos tipados que
  * `classificarFalhaDeEnvio` transforma numa causa que a lojista entende.
  */
 export class ErroDeEnvio extends Error {
+  codigo: string | null;
+  respostaSmtp: number | null;
+  codigoEstendido: string | null;
+
   constructor(e) {
     super(`SMTP: envio recusado (${e?.code ?? "sem codigo"})`);
     this.codigo = typeof e?.code === "string" ? e.code : null;
@@ -125,7 +144,40 @@ async function abrirTransporte({ usuario, senha }, deps, opcoesDoPrazo?) {
   });
 }
 
-async function enviarPor(credencial, { para, assunto, html, texto }, deps) {
+function abrirSocketSmtp(opcoes, deps, callback) {
+  const destino = { host: opcoes.host, port: opcoes.port };
+  const seguro = opcoes.secure === true;
+  // No runtime da Supabase, adicionar TLS a um TCP já aberto trava no handshake.
+  // A porta 465 precisa de TLS desde o início, com validação do nome do Gmail.
+  const socket = seguro
+    ? (deps?.conectarTls ?? conectarTls)({
+      ...destino,
+      servername: destino.host,
+      rejectUnauthorized: true,
+    })
+    : connect(destino);
+  const evento = seguro ? "secureConnect" : "connect";
+  function falhou(erro) {
+    socket.removeListener(evento, pronto);
+    const codigo = typeof erro?.code === "string" ? erro.code : null;
+    // Não converte uma recusa de certificado ou outro erro do handshake em
+    // falha de DNS, nem envia o detalhe original ao chamador.
+    if (seguro && codigo !== "ETIMEDOUT" && !falhouAntesDoLogin(codigo)) {
+      callback(Object.assign(new Error("SMTP: falha na conexão TLS"), { code: "ESOCKET" }));
+    } else {
+      callback(erro);
+    }
+  }
+  function pronto() {
+    socket.removeListener("error", falhou);
+    callback(null, { connection: socket, secured: seguro });
+  }
+  socket.once(evento, pronto);
+  socket.once("error", falhou);
+  return socket;
+}
+
+async function executarNoTransporte(credencial, deps, acao) {
   let socket;
   let relogio;
   let transporter;
@@ -136,7 +188,8 @@ async function enviarPor(credencial, { para, assunto, html, texto }, deps) {
     if (ms === 0) throw erroDePrazo();
     return ms;
   };
-  // Opt-in do hook: pedidos existentes mantêm seus timeouts e sua reserva.
+  // Opt-in de prazo: sem `prazoFinalMs`, `createTransport` recebe só as chaves
+  // base (host, port, secure, auth), preservando os testes existentes.
   const opcoesDoPrazo = prazo === undefined ? undefined : () => ({
     connectionTimeout: restante(),
     greetingTimeout: restante(),
@@ -144,35 +197,20 @@ async function enviarPor(credencial, { para, assunto, html, texto }, deps) {
     dnsTimeout: restante(),
     // close() do transporte sem pool NÃO encerra envios ativos. O socket é
     // nosso para poder destruí-lo no prazo TOTAL, mesmo com bytes pingando.
-    // Nodemailer envolve este TCP em TLS quando secure=true (porta 465).
     getSocket(opcoes, callback) {
-      let devolveu = false;
-      const devolver = (erro, resultado?) => {
-        if (devolveu) return;
-        devolveu = true;
-        callback(erro, resultado);
-      };
       try {
         const ms = restante();
-        socket = connect({ host: opcoes.host, port: opcoes.port });
+        socket = abrirSocketSmtp(opcoes, deps, callback);
         relogio = setTimeout(() => socket.destroy(erroDePrazo()), ms);
-        socket.once("error", (erro) => devolver(erro));
-        socket.once("connect", () => devolver(null, { connection: socket }));
       } catch (erro) {
-        devolver(erro);
+        callback(erro);
       }
     },
   });
   try {
-    // Reconfere o prazo DEPOIS do import tardio: nunca inicia envio atrasado.
+    // Reconfere o prazo DEPOIS do import tardio: nunca inicia operação atrasada.
     transporter = await abrirTransporte(credencial, deps, opcoesDoPrazo);
-    await transporter.sendMail({
-      from: credencial.usuario,
-      to: para,
-      subject: assunto,
-      html,
-      ...(texto === undefined ? {} : { text: texto }),
-    });
+    await acao(transporter);
   } catch (e) {
     // Reembrulha: o erro do nodemailer carrega o objeto de configuracao, e com
     // ele a senha, para o log de quem chamar.
@@ -182,6 +220,18 @@ async function enviarPor(credencial, { para, assunto, html, texto }, deps) {
     socket?.destroy();
     transporter?.close?.();
   }
+}
+
+async function enviarPor(credencial, { para, assunto, html, texto }, deps) {
+  await executarNoTransporte(credencial, deps, (transporter) =>
+    transporter.sendMail({
+      from: credencial.usuario,
+      to: para,
+      subject: assunto,
+      html,
+      ...(texto === undefined ? {} : { text: texto }),
+    })
+  );
 }
 
 /** Saude do envio: melhor esforco, nunca lanca e nunca atrasa o envio por erro dela. */
@@ -248,12 +298,132 @@ export async function enviarEmail(
  */
 export async function verificarRemetente(remetente, deps?): Promise<void> {
   conferirRemetente(remetente);
-  const transporter = await abrirTransporte(remetente, deps);
+  await executarNoTransporte(remetente, deps, (transporter) =>
+    transporter.verify()
+  );
+}
+
+/**
+ * Abre UMA sessao SMTP reutilizavel (`pool: true`, 1 conexao, sem requeue)
+ * para enviar mais de uma mensagem em sequencia (ex.: `email_change` com
+ * confirmacao dupla no `auth-send-email`), pagando TCP+TLS+AUTH uma unica vez.
+ *
+ * Quem chama E' responsavel por chamar `fechar()` em `finally` — o transporte
+ * pooled mantem o socket aberto ate `close()`. `maxRequeues: 0` impede que o
+ * pool reenvie sozinho quando o prazo absoluto derruba o socket.
+ */
+export async function abrirSessaoSmtp(
+  remetente,
+  deps?,
+): Promise<{
+  enviar: (
+    mensagem: { para: string; assunto: string; html: string; texto?: string },
+  ) => Promise<{ origem: string }>;
+  fechar: () => void;
+}> {
+  conferirRemetente(remetente);
+  const sockets = new Set();
+  let relogio;
+  let transporter;
+  let encerrada = false;
+  const prazo = deps?.prazoFinalMs;
+  const erroDePrazo = () =>
+    Object.assign(new Error("SMTP: prazo esgotado"), { code: "ETIMEDOUT" });
+  const restante = () => {
+    const ms = msAtePrazo(prazo);
+    if (ms === 0) throw erroDePrazo();
+    return ms;
+  };
+  const fechar = () => {
+    if (encerrada) return;
+    encerrada = true;
+    clearTimeout(relogio);
+    relogio = undefined;
+    for (const s of sockets) {
+      try {
+        s.destroy();
+      } catch {
+        // ja fechado
+      }
+    }
+    sockets.clear();
+    try {
+      transporter?.close?.();
+    } catch {
+      // ja fechado
+    }
+  };
+  const destruirSocketsPorPrazo = () => {
+    relogio = undefined;
+    for (const s of sockets) {
+      try {
+        s.destroy(erroDePrazo());
+      } catch {
+        // ja fechado
+      }
+    }
+  };
+  const opcoesDaSessao = () => ({
+    pool: true,
+    maxConnections: 1,
+    maxMessages: 10,
+    maxRequeues: 0,
+    ...(prazo === undefined ? {} : {
+      connectionTimeout: restante(),
+      greetingTimeout: restante(),
+      socketTimeout: restante(),
+      dnsTimeout: restante(),
+      getSocket(opcoes, callback) {
+        try {
+          if (encerrada) throw erroDePrazo();
+          const ms = restante();
+          const socket = abrirSocketSmtp(opcoes, deps, callback);
+          sockets.add(socket);
+          socket.once("close", () => sockets.delete(socket));
+          if (relogio === undefined) {
+            relogio = setTimeout(destruirSocketsPorPrazo, ms);
+          }
+        } catch (erro) {
+          callback(erro);
+        }
+      },
+    }),
+  });
   try {
-    await transporter.verify();
+    // Reconfere o prazo DEPOIS do import tardio: nunca inicia operacao atrasada.
+    transporter = await abrirTransporte(remetente, deps, opcoesDaSessao);
   } catch (e) {
+    fechar();
     throw new ErroDeEnvio(e);
-  } finally {
-    transporter.close?.();
   }
+  return {
+    async enviar(mensagem) {
+      if (!mensagem?.para) {
+        throw new Error("SMTP: destinatario vazio");
+      }
+      if (encerrada) {
+        throw new ErroDeEnvio(
+          Object.assign(new Error("SMTP: sessao encerrada"), {
+            code: "ECONNECTION",
+          }),
+        );
+      }
+      if (prazo !== undefined && msAtePrazo(prazo) === 0) {
+        throw new ErroDeEnvio(erroDePrazo());
+      }
+      try {
+        await transporter.sendMail({
+          from: remetente.usuario,
+          to: mensagem.para,
+          subject: mensagem.assunto,
+          html: mensagem.html,
+          ...(mensagem.texto === undefined ? {} : { text: mensagem.texto }),
+        });
+        return { origem: remetente.origem };
+      } catch (e) {
+        throw new ErroDeEnvio(e);
+      }
+    },
+    fechar,
+  };
 }

@@ -623,17 +623,18 @@ Deno.test("middleware: produto sem imagem usa o og-image do Storage da ficha (lo
   );
 });
 
-// ── 10. Laudo Opus O2: o `id` vai codificado para o PostgREST — caractere
-// com significado ali (`&`, `,`) não pode chegar cru na URL da consulta. O
-// defeito era pré-existente e MORTO (a consulta batia na tabela `produtos`
-// e morria no 42501 antes de qualquer coisa); este diff trocou para a view
-// pública e ativou o caminho.
+// ── 10. Laudo Opus O2 + SPEC 2B (`idValido`): antes da trava de UUID, o `id`
+// ia codificado para o PostgREST (`&`, `,` não chegavam crus na URL). Agora a
+// defesa é AINDA mais forte: `idValido` recusa qualquer não-UUID na entrada
+// antes de tocar o banco (0 idas a `vw_produtos_public`/`product_variants`),
+// devolvendo o documento da loja com `x-ikcous-og: sem-produto` (mantendo
+// `encodeURIComponent(productId)` como defesa em profundidade para UUIDs).
 
-Deno.test("middleware: id com '&' do PostgREST vai codificado na URL da consulta", async () => {
+Deno.test("middleware: id com '&' do PostgREST é barrado antes do banco (sem-produto, 0 consultas)", async () => {
   const urls: string[] = [];
   const idMalicioso = "1&limit=0";
 
-  await comEnvAsync(ENV_SUPABASE_BASE, () =>
+  const resp = await comEnvAsync(ENV_SUPABASE_BASE, () =>
     comFetch(fetchRoboComFicha({ produto: produtoFake() }, urls), () =>
       middleware(
         request(
@@ -644,21 +645,25 @@ Deno.test("middleware: id com '&' do PostgREST vai codificado na URL da consulta
     ),
   );
 
-  const urlsProduto = urls.filter((u) => u.includes("vw_produtos_public"));
-  assertEquals(urlsProduto.length, 1);
-  assert(
-    !urlsProduto[0].includes("&limit="),
-    `a URL da consulta nao deveria conter "&limit=" cru: ${urlsProduto[0]}`,
+  assertEquals(resp.status, 200);
+  assertEquals(resp.headers.get("x-ikcous-og"), "sem-produto");
+  const urlsProduto = urls.filter(
+    (u) => u.includes("vw_produtos_public") || u.includes("product_variants"),
   );
-  assertStringIncludes(urlsProduto[0], encodeURIComponent(idMalicioso));
-  assertStringIncludes(urlsProduto[0], "vw_produtos_public");
+  assertEquals(urlsProduto.length, 0);
+  const html = await resp.text();
+  assertStringIncludes(html, "<title>Loja Teste</title>");
+  assert(
+    !html.includes(MARCA_DO_BUILD),
+    "o HTML assado do build nao pode chegar ao robo",
+  );
 });
 
-Deno.test("middleware: id com ',' do PostgREST vai codificado na URL da consulta", async () => {
+Deno.test("middleware: id com ',' do PostgREST é barrado antes do banco (sem-produto, 0 consultas)", async () => {
   const urls: string[] = [];
   const idComVirgula = "1,2";
 
-  await comEnvAsync(ENV_SUPABASE_BASE, () =>
+  const resp = await comEnvAsync(ENV_SUPABASE_BASE, () =>
     comFetch(fetchRoboComFicha({ produto: produtoFake() }, urls), () =>
       middleware(
         request(
@@ -669,13 +674,18 @@ Deno.test("middleware: id com ',' do PostgREST vai codificado na URL da consulta
     ),
   );
 
-  const urlsProduto = urls.filter((u) => u.includes("vw_produtos_public"));
-  assertEquals(urlsProduto.length, 1);
-  assert(
-    !urlsProduto[0].includes(","),
-    `a URL da consulta nao deveria conter "," cru: ${urlsProduto[0]}`,
+  assertEquals(resp.status, 200);
+  assertEquals(resp.headers.get("x-ikcous-og"), "sem-produto");
+  const urlsProduto = urls.filter(
+    (u) => u.includes("vw_produtos_public") || u.includes("product_variants"),
   );
-  assertStringIncludes(urlsProduto[0], "vw_produtos_public");
+  assertEquals(urlsProduto.length, 0);
+  const html = await resp.text();
+  assertStringIncludes(html, "<title>Loja Teste</title>");
+  assert(
+    !html.includes(MARCA_DO_BUILD),
+    "o HTML assado do build nao pode chegar ao robo",
+  );
 });
 
 // ── 11. Decisão do dono (11/09/2026): imagem_urls=[] (default da coluna) não

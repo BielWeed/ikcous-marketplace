@@ -1,35 +1,7 @@
 // @vitest-environment jsdom
 //
-// Pedido do dono (23/09/2026): os cartões de provedor (TransportadorasCard)
-// ficaram longos demais no celular. Este arquivo prende o comportamento do
-// cartão EXPANSÍVEL — fechado mostra só nome + estado em palavras; clique
-// (ou Enter/Espaço) no cabeçalho revela chave, e-mail, modo de teste,
-// serviços e botões — sem mexer em NENHUMA regra de negócio já provada nos
-// outros arquivos `transportadoras-*.test.tsx` (que continuam passando sem
-// alteração: o padrão escolhido — `hidden` no corpo do cartão, nunca
-// desmontar — mantém todo campo/botão presente no DOM, só invisível).
-//
-// O que este arquivo prende:
-//   1. cartão CONFIGURADO e sem pendência nasce FECHADO — mostra resumo
-//      (nome + estado), mas o corpo (chave, e-mail, botões) fica com
-//      `hidden`, então não é alcançável por quem usa mouse ou leitor de
-//      tela mesmo estando no DOM;
-//   2. cartão INCOMPLETO (sem chave; ou, só para a SuperFrete, com chave
-//      mas sem e-mail de contato válido — a única que EXIGE e-mail para
-//      salvar) nasce ABERTO — a pendência tem de aparecer sem clique;
-//   3. clique no cabeçalho expande (aria-expanded muda, `hidden` some);
-//   4. Enter e Espaço no cabeçalho fazem o mesmo que o clique (é um
-//      `<button>` de verdade — o navegador ativa sozinho; aqui só provamos
-//      que o elemento é mesmo um `<button>` focável, disparando o clique
-//      nativo que o handler entende);
-//   5. o rascunho digitado sobrevive a fechar e reabrir o cartão (o estado
-//      mora no PAI — `TransportadorasSection` —, o corpo do cartão só fica
-//      `hidden`, nunca desmonta);
-//   6. o guia "Como pegar a chave" de cada provedor abre por conta própria
-//      (independente do cartão), tem passos numerados e um link para a
-//      fonte oficial com `target="_blank"` e `rel="noopener noreferrer"`;
-//   7. a chave salva nunca aparece em texto, nem com o cartão aberto.
-//
+// A folha real de cada transportadora preserva o rascunho e o foco ao fechar.
+// Inclui o caminho pelas três etapas com os controles de frete do formulário.
 // Tokens e e-mails abaixo são FICTÍCIOS.
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
@@ -170,6 +142,150 @@ describe("Transportadoras — lista e folha por cima, sem duplicar o formulário
       )?.disabled,
     ).toBe(true);
   });
+  it("ao mudar para teste, pede a chave desse ambiente antes de testar ou salvar", async () => {
+    await abrir();
+    await clicar(nome("SuperFrete"));
+    const modo = folha().querySelector<HTMLButtonElement>(
+      '[aria-label="Modo de teste — SuperFrete"]',
+    )!;
+    await clicar(modo);
+    expect(folha().querySelector("a")?.getAttribute("href")).toBe(
+      "https://sandbox.superfrete.com/#/integrations",
+    );
+    const botoes = [...folha().querySelectorAll<HTMLButtonElement>("button")];
+    const testar = botoes.find(
+      (botao) => botao.textContent?.trim() === "Testar",
+    )!;
+    const salvar = botoes.find(
+      (botao) => botao.textContent?.trim() === "Salvar transportadora",
+    )!;
+    expect(folha().textContent).toContain("A chave salva é de produção.");
+    await clicar(botaoVisivel("Continuar para o teste"));
+    expect(
+      folha().querySelector("[data-etapa-guia]:not([hidden])")?.textContent,
+    ).toContain("Preencha um e-mail de contato válido");
+    expect(testar.disabled).toBe(true);
+    await clicar(testar);
+    await clicar(botaoVisivel("Continuar para os serviços"));
+    expect(salvar.disabled).toBe(true);
+    await clicar(salvar);
+    await clicar(botaoVisivel("Voltar"));
+    await clicar(botaoVisivel("Voltar"));
+    expect(
+      invoke.mock.calls.every(
+        ([, opcoes]) => opcoes.body.action === "ler_configuracao_frete",
+      ),
+    ).toBe(true);
+    await digitar("chave-teste-ficticia");
+    expect(testar.disabled).toBe(false);
+    expect(salvar.disabled).toBe(false);
+    const servicos = botoes.find((botao) =>
+      botao.textContent?.includes("Ver serviços da conta"),
+    )!;
+    expect(servicos.disabled).toBe(true);
+
+    await clicar(modo);
+    expect(
+      folha().querySelector<HTMLInputElement>('input[type="password"]')?.value,
+    ).toBe("chave-teste-ficticia");
+    expect(folha().textContent).toContain("A chave digitada é de teste.");
+    await digitar("chave-teste-ficticia ");
+    expect(folha().textContent).toContain("A chave digitada é de teste.");
+    expect(testar.disabled).toBe(true);
+    expect(salvar.disabled).toBe(true);
+    expect(servicos.disabled).toBe(true);
+    await clicar(testar);
+    await clicar(salvar);
+    await clicar(servicos);
+    expect(
+      invoke.mock.calls.every(
+        ([, opcoes]) => opcoes.body.action === "ler_configuracao_frete",
+      ),
+    ).toBe(true);
+    await clicar(modo);
+    expect(testar.disabled).toBe(false);
+    expect(salvar.disabled).toBe(false);
+  });
+
+  it("recarrega o modo salvo e preserva a chave digitada quando outra aba muda o ambiente", async () => {
+    await abrir();
+    await clicar(nome("SuperFrete"));
+    await digitar("chave-producao-ficticia");
+    const consultar = () =>
+      [...folha().querySelectorAll<HTMLButtonElement>("button")].find((botao) =>
+        /Ver serviços da conta|Atualizar lista/.test(botao.textContent ?? ""),
+      )!;
+    invoke.mockResolvedValueOnce({
+      data: {
+        success: true,
+        servicos: [{ codigo: "1", transportadora: "Correios", servico: "PAC" }],
+      },
+    });
+    await clicar(consultar());
+    await clicar(
+      folha().querySelector<HTMLInputElement>('input[type="checkbox"]')!,
+    );
+    const alterada = {
+      ...RESPOSTA_MISTA,
+      provedores: {
+        ...RESPOSTA_MISTA.provedores,
+        superfrete: { ...RESPOSTA_MISTA.provedores.superfrete, sandbox: true },
+      },
+    };
+    invoke.mockImplementation(async (_: string, opcoes: any) => ({
+      data:
+        opcoes.body.action === "list_services"
+          ? {
+              success: false,
+              motivo: "ambiente_alterado",
+              error: "O ambiente mudou em outra aba.",
+            }
+          : alterada,
+    }));
+
+    const listar = consultar();
+    await clicar(listar);
+    expect(invoke.mock.calls.at(-2)?.[1].body).toMatchObject({
+      action: "list_services",
+      provider: "superfrete",
+      sandboxEsperado: false,
+    });
+    expect(invoke.mock.calls.at(-1)?.[1].body.action).toBe(
+      "ler_configuracao_frete",
+    );
+    expect(
+      folha()
+        .querySelector('[aria-label="Modo de teste — SuperFrete"]')
+        ?.getAttribute("aria-checked"),
+    ).toBe("true");
+    expect(
+      folha().querySelector<HTMLInputElement>('input[type="password"]')?.value,
+    ).toBe("chave-producao-ficticia");
+    expect(folha().textContent).toContain("A chave digitada é de produção.");
+    expect(listar.disabled).toBe(true);
+    expect(folha().querySelector('input[type="checkbox"]')).toBeNull();
+    await digitar("chave-teste-ficticia");
+    const email = folha().querySelector<HTMLInputElement>(
+      'input[type="email"]',
+    )!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!.call(email, "contato@exemplo.com");
+      email.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const salvar = [
+      ...folha().querySelectorAll<HTMLButtonElement>("button"),
+    ].find((botao) => botao.textContent?.trim() === "Salvar transportadora")!;
+    await clicar(salvar);
+    const pedido = invoke.mock.calls.find(
+      ([, o]) => o.body.action === "save_credentials",
+    )?.[1].body;
+    expect(pedido).toMatchObject({ provider: "superfrete", sandbox: true });
+    expect(pedido).not.toHaveProperty("servicos");
+  });
+
   it("nome abre a folha nomeada; fechar desmonta o formulário e devolve foco", async () => {
     await abrir();
     nome("Melhor Envio").focus();
@@ -209,35 +325,125 @@ describe("Transportadoras — lista e folha por cima, sem duplicar o formulário
       ),
     ).toHaveLength(1);
   });
-  it("guia da chave abre com passos e link oficial seguro", async () => {
+  function botaoVisivel(texto: string) {
+    return [...folha().querySelectorAll<HTMLButtonElement>("button")].find(
+      (botao) =>
+        !botao.closest("[hidden]") && botao.textContent?.trim() === texto,
+    )!;
+  }
+
+  it.each(["Melhor Envio", "SuperFrete", "Frenet"])(
+    "abre a folha de %s diretamente com a chave no primeiro passo",
+    async (provedor) => {
+      await abrir();
+      await clicar(nome(provedor));
+
+      const passo = folha().querySelector("[data-etapa-guia]:not([hidden])");
+      expect(passo?.querySelector('input[type="password"]')).toBeTruthy();
+      expect(passo?.querySelector("ol li")).toBeTruthy();
+      expect(passo?.querySelector('input[type="email"]') !== null).toBe(
+        provedor !== "Frenet",
+      );
+      const link = passo?.querySelector<HTMLAnchorElement>("a");
+      expect(link?.target).toBe("_blank");
+      expect(link?.rel).toBe("noopener noreferrer");
+      expect(link?.href).toMatch(/^https:/);
+      expect(botaoVisivel("Como pegar a chave")).toBeUndefined();
+      expect(botaoVisivel("Testar")).toBeUndefined();
+      expect(botaoVisivel("Salvar transportadora")).toBeUndefined();
+    },
+  );
+
+  it("testa a cotação, verifica os serviços selecionados e salva pela própria folha", async () => {
+    invoke.mockImplementation(async (_: string, { body }: any) => {
+      if (body.action === "ler_configuracao_frete")
+        return { data: RESPOSTA_MISTA };
+      if (body.action === "list_services") {
+        return {
+          data: {
+            success: true,
+            servicos: [
+              { codigo: "PAC", transportadora: "Correios", servico: "PAC" },
+            ],
+          },
+        };
+      }
+      if (body.action === "test_credentials" && body.servicos) {
+        return {
+          data: {
+            success: true,
+            servicosTestados: [{ codigo: "JTE_INT", ok: true }],
+          },
+        };
+      }
+      return { data: { success: true } };
+    });
     await abrir();
-    await clicar(nome("Melhor Envio"));
-    const guia = [
-      ...folha().querySelectorAll<HTMLButtonElement>("button"),
-    ].find((b) => b.textContent?.includes("Como pegar a chave"))!;
-    await clicar(guia);
-    expect(guia.getAttribute("aria-expanded")).toBe("true");
-    expect(folha().querySelectorAll("ol li").length).toBeGreaterThan(0);
-    const link = folha().querySelector("a")!;
-    expect(link.target).toBe("_blank");
-    expect(link.rel).toBe("noopener noreferrer");
-    expect(link.href).toMatch(/^https:/);
-  });
-  it("o guia da outra transportadora não herda a abertura anterior", async () => {
-    await abrir();
-    await clicar(nome("Melhor Envio"));
-    await clicar(
-      [...folha().querySelectorAll<HTMLButtonElement>("button")].find((b) =>
-        b.textContent?.includes("Como pegar a chave"),
-      )!,
+    await clicar(nome("Frenet"));
+    await digitar("chave-frenet-ficticia");
+    await clicar(botaoVisivel("Continuar para o teste"));
+
+    const cotacao = folha().querySelector("[data-etapa-guia]:not([hidden])");
+    expect(cotacao?.querySelector('input[type="password"]')).toBeNull();
+    await clicar(botaoVisivel("Testar"));
+    expect(cotacao?.textContent).toContain("Credenciais válidas e conectadas!");
+    expect(invoke.mock.calls.at(-1)?.[1].body).toMatchObject({
+      action: "test_credentials",
+      provider: "frenet",
+      credentials: { token: "chave-frenet-ficticia" },
+    });
+
+    await clicar(botaoVisivel("Voltar"));
+    expect(
+      folha().querySelector<HTMLInputElement>(
+        '[data-etapa-guia]:not([hidden]) input[type="password"]',
+      )?.value,
+    ).toBe("chave-frenet-ficticia");
+    await clicar(botaoVisivel("Continuar para o teste"));
+    await clicar(botaoVisivel("Continuar para os serviços"));
+    await clicar(botaoVisivel("Ver serviços da conta"));
+    const servicos = folha().querySelector("[data-etapa-guia]:not([hidden])");
+    const jt = [...servicos!.querySelectorAll("label")].find((lista) =>
+      lista.textContent?.includes("J&T Express"),
     );
+    await clicar(
+      jt!.querySelector<HTMLInputElement>('input[type="checkbox"]')!,
+    );
+    await clicar(botaoVisivel("Testar serviços"));
+    expect(servicos?.textContent).toContain("cotou certo");
+    expect(invoke.mock.calls.at(-1)?.[1].body).toMatchObject({
+      action: "test_credentials",
+      servicos: ["JTE_INT"],
+    });
+
+    await clicar(botaoVisivel("Salvar transportadora"));
+    const pedido = invoke.mock.calls.find(
+      ([, opcoes]) => opcoes.body.action === "save_credentials",
+    )?.[1].body;
+    expect(pedido).toMatchObject({
+      provider: "frenet",
+      token: "chave-frenet-ficticia",
+      servicos: ["JTE_INT"],
+    });
+  });
+
+  it("reinicia o guia ao reabrir e mantém a chave digitada", async () => {
+    await abrir();
+    await clicar(nome("Melhor Envio"));
+    await digitar("chave-ficticia-pendente");
+    await clicar(botaoVisivel("Continuar para o teste"));
+    await clicar(botaoVisivel("Continuar para os serviços"));
     await fechar();
     await clicar(nome("SuperFrete"));
+    expect(botaoVisivel("Continuar para o teste")).toBeTruthy();
+    await fechar();
+    await clicar(nome("Melhor Envio"));
+    expect(botaoVisivel("Continuar para o teste")).toBeTruthy();
     expect(
-      [...folha().querySelectorAll("button")]
-        .find((b) => b.textContent?.includes("Como pegar a chave"))
-        ?.getAttribute("aria-expanded"),
-    ).toBe("false");
+      folha().querySelector<HTMLInputElement>(
+        '[data-etapa-guia]:not([hidden]) input[type="password"]',
+      )?.value,
+    ).toBe("chave-ficticia-pendente");
   });
   it("nenhuma das três folhas revela a chave salva", async () => {
     await abrir();

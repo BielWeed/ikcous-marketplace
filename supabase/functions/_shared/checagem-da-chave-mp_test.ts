@@ -14,6 +14,7 @@
  * NENHUMA chamada real: `fetch` global bloqueado, banco em memória, token de mentira.
  */
 import { assert, assertEquals, assertRejects } from "https://deno.land/std@0.177.0/testing/asserts.ts";
+import { FakeTime } from "jsr:@std/testing@1.0.21/time";
 import {
   AVISO_DA_CHAVE_RECUSADA,
   conferirAChaveDaLoja,
@@ -27,6 +28,14 @@ import {
   mpRoteirizado,
   type RespostaRoteirizada,
 } from "./checagem-da-chave-mp_fixtures.ts";
+
+// O `setTimeout` de verdade, capturado ANTES de qualquer `FakeTime` (os testes dos prazos padrão
+// esperam o trabalho real do `Response` com ele, enquanto o relógio falso fica parado).
+const setTimeoutReal = globalThis.setTimeout;
+const esperaReal = (ms: number) => new Promise<void>((r) => setTimeoutReal(r, ms));
+async function ate(condicao: () => boolean, tetoMs = 3_000) {
+  for (let t = 0; t < tetoMs && !condicao(); t += 5) await esperaReal(5);
+}
 
 // Nenhum teste deste arquivo pode falar com a rede de verdade.
 globalThis.fetch = () => {
@@ -141,6 +150,86 @@ Deno.test("(A) cada pergunta tem teto próprio: um MP que nunca responde não pr
 Deno.test("(A) os tetos padrão cabem no que o plano prometeu: <= 4 s por pergunta e <= 12 s no total", () => {
   // O orçamento total da etapa (checagem + contador + push) é 12 s de perguntas + o teto do push (5 s).
   assertEquals(ORCAMENTO_DA_CHECAGEM_MS, 12_000 + 5_000);
+});
+
+// Os PRAZOS PADRÃO (sem passar `pausaEntreAsDuasMs` nem `tempoLimiteDaChamadaMs`) em tempo falso: o relógio só
+// anda quando o teste manda, e cada `setTimeout` armado é gravado (o prazo de 4 s de uma pergunta é armado
+// pelo `fetchComTempo`; a pausa de 3 s, por `perguntarSeAChaveValeu`). Nenhum outro teste usa os padrões.
+// ATENÇÃO: o `FakeTime` devolve o `setTimeout` dele a cada `tickAsync`, então a gravação só enxerga o que foi
+// armado ANTES do 1º tick (a 1ª pergunta e a pausa); o teto da 2ª pergunta é provado pelo relógio, não por ela.
+async function comRelogioFalsoEPrazosGravados(
+  corpo: (relogio: FakeTime, prazos: number[]) => Promise<void>,
+) {
+  using relogio = new FakeTime();
+  const prazos: number[] = [];
+  const setTimeoutFalso = globalThis.setTimeout;
+  globalThis.setTimeout = ((fn: () => void, ms?: number, ...resto: unknown[]) => {
+    prazos.push(Number(ms));
+    return setTimeoutFalso(fn, ms, ...resto);
+  }) as typeof setTimeout;
+  try {
+    await corpo(relogio, prazos);
+  } finally {
+    globalThis.setTimeout = setTimeoutFalso;
+  }
+}
+
+Deno.test("(A) padrão: 401 e a 2ª pergunta só sai depois de 3 s de pausa (nem antes, nem depois)", async () => {
+  const mp = mpRoteirizado([J(401), J(401)]);
+  await comRelogioFalsoEPrazosGravados(async (relogio, prazos) => {
+    let resultado: string | undefined;
+    const andamento = perguntarSeAChaveValeu({ token: TOKEN, fetchImpl: mp.fetchImpl })
+      .then((r) => { resultado = r; });
+    await ate(() => prazos.length >= 2);
+    assertEquals(prazos.slice(0, 2), [4_000, 3_000], "1ª pergunta com teto de 4 s, depois a pausa de 3 s");
+    assertEquals(mp.chamadas.length, 1, "a 2ª pergunta ainda não saiu: está na pausa");
+    await relogio.tickAsync(2_999);
+    await esperaReal(30);
+    assertEquals(mp.chamadas.length, 1, "faltando 1 ms para os 3 s, a pausa ainda segura a 2ª pergunta");
+    await relogio.tickAsync(1);
+    await ate(() => mp.chamadas.length >= 2);
+    assertEquals(mp.chamadas.length, 2, "aos 3 s exatos a 2ª pergunta sai");
+    await andamento;
+    assertEquals(resultado, "recusada");
+  });
+});
+
+Deno.test("(A) padrão: um MP que nunca responde é cortado aos 4 s da 1ª pergunta (não aos 40 s) e vira 'não sei'", async () => {
+  const mp = mpRoteirizado(["timeout"]);
+  await comRelogioFalsoEPrazosGravados(async (relogio, prazos) => {
+    let resultado: string | undefined;
+    const andamento = perguntarSeAChaveValeu({ token: TOKEN, fetchImpl: mp.fetchImpl })
+      .then((r) => { resultado = r; });
+    await ate(() => prazos.length >= 1);
+    assertEquals(prazos, [4_000]);
+    await relogio.tickAsync(3_999);
+    await esperaReal(30);
+    assertEquals(resultado, undefined, "faltando 1 ms, a pergunta ainda espera");
+    await relogio.tickAsync(1);
+    await andamento;
+    assertEquals(resultado, "nao_sei", "estourou o teto na 1ª pergunta: 'não sei', sem 2ª pergunta");
+    assertEquals(mp.chamadas.length, 1);
+  });
+});
+
+Deno.test("(A) padrão: 401 e depois um MP que nunca responde é cortado aos 4 s da 2ª pergunta", async () => {
+  const mp = mpRoteirizado([J(401), "timeout"]);
+  await comRelogioFalsoEPrazosGravados(async (relogio, prazos) => {
+    let resultado: string | undefined;
+    const andamento = perguntarSeAChaveValeu({ token: TOKEN, fetchImpl: mp.fetchImpl })
+      .then((r) => { resultado = r; });
+    await ate(() => prazos.length >= 2);
+    assertEquals(prazos, [4_000, 3_000]);
+    await relogio.tickAsync(3_000); // fim da pausa
+    await ate(() => mp.chamadas.length >= 2); // a 2ª pergunta saiu, com o teto dela já armado
+    await relogio.tickAsync(3_999);
+    await esperaReal(30);
+    assertEquals(resultado, undefined, "faltando 1 ms, a 2ª pergunta ainda espera");
+    await relogio.tickAsync(1);
+    await andamento;
+    assertEquals(resultado, "nao_sei", "a 2ª pergunta estourou o teto: nada fica marcado como recusado");
+    assertEquals(mp.chamadas.length, 2);
+  });
 });
 
 // ── (B) quem é checado ──────────────────────────────────────────────────
@@ -287,6 +376,16 @@ Deno.test("(C) a sequência velha não vale: sem rodada recusada há mais de 35 
   await rodar(e, { roteiro: RECUSA, agora: T0 + 3 * 60 * MINUTO });
   assertEquals(e.pushes, []);
   assertEquals(JSON.parse(e.banco.configuracoes.get(CHAVE_DO_CONTADOR_FALSA)).seguidas, 1);
+});
+
+Deno.test("(C) relógio que andou para trás (última rodada no FUTURO): a sequência não vale, recomeça do 1 e nenhum aviso sai", async () => {
+  // 2 seguidas, marcadas 10 min À FRENTE de agora: sem a guarda `>= 0`, a diferença negativa cabia
+  // na janela de 35 min, a conta virava 3 e o aviso saía com uma sequência que nunca existiu.
+  const e = ambienteDaChecagem({ contadorInicial: { seguidas: 2, ultima_em: T0 + 10 * MINUTO } });
+  const r = await rodar(e, { roteiro: RECUSA, agora: T0 });
+  assertEquals(r.estado, "recusada");
+  assertEquals(e.pushes, [], "uma marca no futuro não completa a 3ª rodada seguida");
+  assertEquals(JSON.parse(e.banco.configuracoes.get(CHAVE_DO_CONTADOR_FALSA)), { seguidas: 1, ultima_em: T0 });
 });
 
 Deno.test("(C) contador corrompido ou com forma estranha vale como zero (e é reescrito), sem lançar", async () => {

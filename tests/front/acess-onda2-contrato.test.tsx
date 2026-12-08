@@ -103,11 +103,10 @@ describe("achado 9 — recusas anunciadas: cupom e frete pendente", () => {
 describe("achado 12 — carregando em silêncio: skeletons viram status", () => {
   it("o grid de skeletons da vitrine é UMA região de status", () => {
     const src = fonte(PRODUCT_LIST);
+    expect(src.match(/role="status"/g)).toHaveLength(1);
     expect(src).toMatch(
-      /<div\s+role="status"\s+className=\{cn\(\s*"grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 lg:grid-cols-4",/,
+      /<div(?=[^>]*\brole="status")(?=[^>]*\bdata-vitrine-grade="")[^>]*>\s*<span className="sr-only">Carregando produtos<\/span>/,
     );
-    expect(src).toContain("Carregando produtos");
-    expect(src).toContain('className="sr-only"');
     // Classes originais do grid preservadas (o computador só acrescenta
     // literais separados depois delas, dentro do `cn`).
     expect(src).toContain(

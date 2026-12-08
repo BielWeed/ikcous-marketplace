@@ -23,6 +23,9 @@ const h = vi.hoisted(() => ({
   canais: [] as { nome: string; tabelas: string[] }[],
   removidos: [] as string[],
   lojaCarregada: true,
+  entregaLocalLiberada: true,
+  // Liga a falha do contexto da loja SÓ para o cartão da assinatura.
+  contextoFalhaNoCartao: false,
 }));
 
 vi.mock("@/lib/supabase", () => ({
@@ -60,20 +63,32 @@ vi.mock("@/hooks/useAuth", () => ({
   }),
 }));
 vi.mock("@/contexts/StoreContext", () => ({
-  useStore: () => ({
-    config: {
-      storeName: "Loja do Gabriel",
-      storeCity: "Manaus",
-      storeState: "AM",
-      // Logo larga cadastrada (como a da Savy): o cartão tem de preferir o
-      // ícone do app mesmo assim — o teste do ícone trava essa prioridade.
-      logoUrl: "https://exemplo.test/logo-larga.png",
-      originCep: "69000-000",
-    },
-    isLoaded: h.lojaCarregada,
-    products: [{ isActive: true }],
-    loadingProducts: false,
-  }),
+  useStore: () => {
+    // Só quem chama de dentro de `CartaoDaAssinaturaDaLoja` recebe a falha:
+    // o resto da tela segue lendo a loja normalmente.
+    if (
+      h.contextoFalhaNoCartao &&
+      new Error().stack?.includes("CartaoDaAssinaturaDaLoja")
+    ) {
+      throw new Error("contexto da loja fora do ar");
+    }
+    return {
+      config: {
+        storeName: "Loja do Gabriel",
+        storeCity: "Manaus",
+        storeState: "AM",
+        // Logo larga cadastrada (como a da Savy): o cartão tem de preferir o
+        // ícone do app mesmo assim — o teste do ícone trava essa prioridade.
+        logoUrl: "https://exemplo.test/logo-larga.png",
+        originCep: "69000-000",
+        entregaLocalLiberada: h.entregaLocalLiberada,
+        shippingCoverage: "local",
+      },
+      isLoaded: h.lojaCarregada,
+      products: [{ isActive: true }],
+      loadingProducts: false,
+    };
+  },
 }));
 vi.mock("@/hooks/useOnlineStatus", () => ({ useOnlineStatus: () => false }));
 vi.mock("@/hooks/useScrollRestoration", () => ({
@@ -159,6 +174,8 @@ describe("Início do painel", () => {
     h.removidos.length = 0;
     onNavigate.mockClear();
     h.lojaCarregada = true;
+    h.entregaLocalLiberada = true;
+    h.contextoFalhaNoCartao = false;
     hospedeiro = document.createElement("div");
     document.body.appendChild(hospedeiro);
     raiz = createRoot(hospedeiro);
@@ -172,12 +189,31 @@ describe("Início do painel", () => {
       .forEach((no) => no.remove());
   });
 
-  async function montar() {
+  async function montar(prateleira?: HTMLDivElement) {
     const { AdminDashboardView } = await import(
       "@/views/admin/AdminDashboardView"
     );
+    const { ContextoDaBarra } = await import(
+      "@/components/layouts/AcaoDaBarra"
+    );
+    const pagina = <AdminDashboardView active={true} onNavigate={onNavigate} />;
     await act(async () => {
-      raiz.render(<AdminDashboardView active={true} onNavigate={onNavigate} />);
+      raiz.render(
+        prateleira ? (
+          <ContextoDaBarra.Provider
+            value={{
+              destino: prateleira,
+              receberPrateleira: vi.fn(),
+              larga: false,
+              altura: 0,
+            }}
+          >
+            {pagina}
+          </ContextoDaBarra.Provider>
+        ) : (
+          pagina
+        ),
+      );
     });
     await esperarAte(() => h.rpc.mock.calls.length >= 2);
   }
@@ -299,6 +335,45 @@ describe("Início do painel", () => {
     expect(suporte?.getAttribute("href")).toBe(
       `https://wa.me/5511987654321?text=${encodeURIComponent(
         `Olá! Sou da loja Loja do Gabriel (${window.location.host}) e preciso de ajuda com: `,
+      )}`,
+    );
+  });
+
+  it("o contexto da loja falha dentro do cartão: o cartão da assinatura aparece sem os dados da loja", async () => {
+    // O erro do boundary vai para o console por desenho; aqui é esperado.
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    h.contextoFalhaNoCartao = true;
+    h.respostas.set("painel_inicio", { data: PAINEL, error: null });
+    h.respostas.set("assinatura_da_loja_ler", {
+      data: {
+        plano: "Loja Pro",
+        status: "atrasada",
+        valor_mensal: 99.9,
+        ciclo: "mensal",
+        proxima_cobranca_em: "2026-10-01",
+        recursos: ["PDV", "CRM"],
+        gerenciar_url: "https://cobranca.exemplo.com/loja",
+        suporte_whatsapp: "11987654321",
+      },
+      error: null,
+    });
+    await montar();
+    await esperarAte(() => texto(hospedeiro).includes("Loja Pro"));
+
+    // O cartão continua inteiro (plano, cobrança em aberto, gerenciar)...
+    const pagina = texto(hospedeiro);
+    expect(pagina).toContain("Atrasada");
+    expect(pagina).toContain("Valor em abertoR$ 99,90");
+    expect(
+      hospedeiro.querySelector('a[href="https://cobranca.exemplo.com/loja"]'),
+    ).not.toBeNull();
+    // ...e o suporte cai na mensagem genérica, sem nome nem endereço da loja.
+    const suporte = hospedeiro.querySelector<HTMLAnchorElement>(
+      'a[href^="https://wa.me/5511987654321"]',
+    );
+    expect(suporte?.getAttribute("href")).toBe(
+      `https://wa.me/5511987654321?text=${encodeURIComponent(
+        "Olá! Preciso de ajuda com a minha loja: ",
       )}`,
     );
   });
@@ -537,16 +612,19 @@ describe("Início do painel", () => {
 
   it("preserva a ordem móvel e as três pilhas originais", async () => {
     h.respostas.set("painel_inicio", { data: PAINEL, error: null });
-    await montar();
+    const prateleira = document.createElement("div");
+    await montar(prateleira);
+    const seletorAtalhos = '[role="group"][aria-label="Atalhos do painel"]';
+    expect(hospedeiro.querySelector(seletorAtalhos)).toBeNull();
+    expect(
+      prateleira.querySelectorAll(`${seletorAtalhos} button`),
+    ).toHaveLength(2);
     const ids = Array.from(
-      hospedeiro.querySelectorAll(
-        'section[aria-labelledby^="inicio-"], [role="group"][aria-label="Atalhos do painel"]',
-      ),
-    ).map((secao) => secao.getAttribute("aria-labelledby") ?? "atalhos");
+      hospedeiro.querySelectorAll('section[aria-labelledby^="inicio-"]'),
+    ).map((secao) => secao.getAttribute("aria-labelledby"));
     expect(ids).toEqual([
       "inicio-hoje-titulo",
       "inicio-para-fazer-titulo",
-      "atalhos",
       "inicio-mes-titulo",
       "inicio-serie-titulo",
       "inicio-contas-titulo",
@@ -580,8 +658,11 @@ describe("Início do painel", () => {
         .map((no) => {
           if (no.type === "rule") return no.toString();
           if (no.type !== "atrule" || no.name !== "media") return "";
-          expect(no.params).toBe("(width >= 1280px)");
-          return largura >= 1280 ? no.nodes?.map(String).join("\n") : "";
+          const limite = /^\(width >= (1024|1280)px\)$/.exec(no.params);
+          expect(limite, no.params).not.toBeNull();
+          return largura >= Number(limite?.[1])
+            ? no.nodes?.map(String).join("\n")
+            : "";
         })
         .join("\n") + base;
     document.head
@@ -625,12 +706,12 @@ describe("Início do painel", () => {
         expect(
           getComputedStyle(hospedeiro.querySelector(seletor)!).marginTop,
           seletor,
-        ).toBe("20px");
+        ).toBe("14px");
       }
       expect(
         getComputedStyle(hospedeiro.querySelector(".inicio-mes-explicacao")!)
           .marginBottom,
-      ).toBe("20px");
+      ).toBe("var(--inicio-respiro)");
       estilo.remove();
     }
     const estilo = aplicarCssDoInicio(390);
@@ -640,7 +721,23 @@ describe("Início do painel", () => {
     estilo.remove();
   });
 
-  it("compõe operação primeiro e série 2/3 + resumo 1/3 só no desktop, sem perder as pontes", async () => {
+  it("mantém o aviso de loja nova em uma faixa inteira antes dos cartões", async () => {
+    h.entregaLocalLiberada = false;
+    h.respostas.set("painel_inicio", { data: PAINEL, error: null });
+    await montar();
+    const aviso = Array.from(
+      hospedeiro.querySelectorAll('[role="status"]'),
+    ).find((elemento) =>
+      elemento.textContent?.includes("Sua loja ainda não aceita pedidos."),
+    );
+    expect(aviso).toBeDefined();
+    const estilo = aplicarCssDoInicio(1280);
+    expect(getComputedStyle(aviso!).gridColumn).toBe("1 / -1");
+    expect(getComputedStyle(aviso!).order).toBe("1");
+    estilo.remove();
+  });
+
+  it("dá mais espaço a Hoje e alinha a série e o resumo com os cartões no desktop", async () => {
     h.respostas.set("painel_inicio", { data: PAINEL, error: null });
     await montar();
     const pagina = hospedeiro.firstElementChild as HTMLElement;
@@ -665,7 +762,17 @@ describe("Início do painel", () => {
       expect(pagina.classList.contains("inicio-desktop")).toBe(true);
       expect(getComputedStyle(pagina).display).toBe("grid");
       expect(getComputedStyle(pagina).gridTemplateColumns).toBe(
-        "repeat(6, minmax(0, 1fr))",
+        "var(--inicio-colunas-desktop)",
+      );
+      expect(getComputedStyle(mes).gridTemplateColumns).toBe(
+        getComputedStyle(pagina).gridTemplateColumns,
+      );
+      expect(
+        getComputedStyle(pagina)
+          .getPropertyValue("--inicio-colunas-desktop")
+          .replace(/\s+/g, ""),
+      ).toBe(
+        "repeat(2,minmax(0,1.22fr))repeat(2,minmax(0,1fr))repeat(2,minmax(0,1.05fr))",
       );
       for (const [secao, coluna] of [
         [hoje, "1 / 3"],
@@ -682,15 +789,10 @@ describe("Início do painel", () => {
           ponte = ponte.parentElement!;
         }
       }
-      expect(getComputedStyle(atalhos).gridColumn).toBe("3 / 6");
-      expect(getComputedStyle(atalhos).order).toBe("0");
-      expect(getComputedStyle(atalhos).gridRow).toBe("1");
-      expect(
-        getComputedStyle(hospedeiro.querySelector(".inicio-titulo")!).gridRow,
-      ).toBe("1");
-      expect(
-        getComputedStyle(hospedeiro.querySelector(".inicio-estado")!).gridRow,
-      ).toBe("1");
+      const cabecalho = atalhos.closest(".inicio-cabecalho")!;
+      const estado = cabecalho.querySelector(".inicio-estado")!;
+      expect(getComputedStyle(cabecalho).gridColumn).toBe("1 / -1");
+      expect(atalhos.nextElementSibling).toBe(estado);
       expect(getComputedStyle(atalhos).position).toBe("static");
       expect(getComputedStyle(atalhos).backgroundColor).toBe(
         "rgba(0, 0, 0, 0)",
@@ -703,6 +805,35 @@ describe("Início do painel", () => {
       expect(getComputedStyle(loja.lastElementChild!).display).toBe("grid");
       estilo.remove();
     }
+  });
+
+  it("destaca o perfil em largura inteira e dá mais espaço à operação da loja só no desktop", async () => {
+    h.respostas.set("painel_inicio", { data: PAINEL, error: null });
+    await montar();
+    const loja = hospedeiro.querySelector(".inicio-loja-conteudo")!;
+    const perfil = loja.querySelector(".inicio-loja-perfil")!;
+    const servicos = loja.querySelector(".inicio-loja-servicos")!;
+    const preparo = loja.querySelector(".inicio-loja-preparo")!;
+
+    expect(Array.from(loja.children)).toEqual([perfil, servicos, preparo]);
+    expect(
+      perfil.querySelector('[aria-label="Compartilhar o link da loja"]'),
+    ).not.toBeNull();
+    expect(servicos.querySelector("#inicio-assinatura-titulo")).not.toBeNull();
+    expect(preparo.querySelector("#inicio-checklist-titulo")).not.toBeNull();
+
+    const movel = aplicarCssDoInicio(390);
+    expect(getComputedStyle(loja).display).not.toBe("grid");
+    movel.remove();
+
+    const desktop = aplicarCssDoInicio(1280);
+    expect(getComputedStyle(loja).display).toBe("grid");
+    expect(getComputedStyle(loja).gridTemplateColumns).toBe(
+      "minmax(0, 1fr) minmax(0, 2fr)",
+    );
+    expect(getComputedStyle(perfil).gridColumn).toBe("1 / -1");
+    expect(getComputedStyle(loja).alignItems).toBe("start");
+    desktop.remove();
   });
 
   it("boas-vindas que retorna null não reserva faixa nem respiro antes de Hoje", async () => {

@@ -1,0 +1,478 @@
+/* O índice não existe na apresentação de celular. Os mesmos editores e a
+   mesma ação de salvar permanecem montados em todas as larguras. */
+[data-minha-loja-indice],
+[data-minha-loja-sobretitulo],
+[data-minha-loja-subtitulo] {
+  display: none;
+}
+
+@media (width >= 1024px) {
+  [data-porta-ajustes="loja"] {
+    --ml-recuo: clamp(1rem, 2vw, 1.5rem);
+    --ml-texto: hsl(var(--admin-text, 240 10% 96.1%));
+    --ml-secundario: hsl(var(--admin-text-2, 240 4.9% 83.9%));
+    --ml-suave: hsl(var(--admin-text-soft, 240 6.8% 65.5%));
+    --ml-destaque: var(--lit-t-b6a0f7, #b6a0f7);
+
+    padding-bottom: 0;
+  }
+
+  [data-porta-ajustes="loja"] > .admin-topo-cabecalho[data-ajuste-topo] {
+    width: auto;
+    height: auto;
+    min-height: 0;
+    margin-inline: var(--ml-recuo);
+    padding: 8px 0 16px;
+    border: 0;
+  }
+
+  [data-minha-loja-sobretitulo] {
+    display: block;
+    margin-bottom: 4px;
+    color: var(--ml-destaque);
+    font-size: 0.6875rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+
+  [data-porta-ajustes="loja"] > .admin-topo-cabecalho[data-ajuste-topo] h1,
+  [data-porta-ajustes="loja"]
+    > .admin-topo-cabecalho[data-ajuste-topo]
+    h1
+    span {
+    color: var(--ml-texto);
+    font-size: 1.875rem;
+    font-weight: 700;
+    line-height: 1.15;
+  }
+
+  [data-porta-ajustes="loja"] > .admin-topo-cabecalho[data-ajuste-topo] p {
+    display: block;
+    margin-top: 5px;
+    color: var(--ml-secundario);
+    font-size: 0.875rem;
+    line-height: 1.45;
+  }
+
+  [data-minha-loja-indice] {
+    position: sticky;
+    z-index: 21;
+    top: 0;
+    display: block;
+    overflow-x: auto;
+    margin-inline: var(--ml-recuo);
+    padding: 5px;
+    border: 1px solid hsl(var(--admin-border));
+    border-radius: 12px;
+    background: hsl(var(--admin-surface));
+    scrollbar-width: thin;
+  }
+
+  [data-minha-loja-indice] ul {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(max-content, 1fr));
+    gap: 4px;
+  }
+
+  [data-minha-loja-indice] button {
+    display: flex;
+    width: 100%;
+    min-height: 44px;
+    align-items: center;
+    gap: clamp(5px, 0.8vw, 13px);
+    padding: 6px clamp(8px, 1.1vw, 16px);
+    border: 1px solid transparent;
+    border-radius: 8px;
+    color: var(--ml-secundario);
+    font-size: 0.875rem;
+    text-align: start;
+    white-space: nowrap;
+  }
+
+  [data-minha-loja-indice] button span {
+    color: var(--ml-suave);
+    font-size: 0.6875rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+
+  [data-minha-loja-indice] button:hover {
+    background: hsl(var(--admin-hover));
+    color: var(--ml-texto);
+  }
+
+  [data-minha-loja-indice] button[aria-current="location"] {
+    border-color: color-mix(in srgb, var(--ml-destaque) 35%, transparent);
+    background: color-mix(
+      in srgb,
+      var(--ml-destaque) 14%,
+      hsl(var(--admin-surface))
+    );
+    color: var(--ml-texto);
+    font-weight: 700;
+  }
+
+  [data-minha-loja-indice] button[aria-current="location"] span {
+    color: var(--ml-destaque);
+  }
+
+  [data-minha-loja-indice] button:focus-visible {
+    outline: 2px solid var(--ml-destaque);
+    outline-offset: -2px;
+  }
+
+  [data-porta-ajustes="loja"] [data-ajuste-loja-grade] {
+    display: block;
+    margin: 16px var(--ml-recuo) 0;
+  }
+
+  [data-porta-ajustes="loja"] [data-ajuste-loja-formulario] {
+    display: flex;
+    width: 100%;
+    flex-direction: column;
+    gap: 14px;
+    margin: 0;
+    padding: 0;
+  }
+
+  [data-ajuste-loja-formulario] > * {
+    margin-block: 0;
+  }
+
+  [data-minha-loja-bloco] {
+    min-width: 0;
+    padding: clamp(1rem, 1.6vw, 1.5rem);
+    border-radius: 14px;
+    background: hsl(var(--admin-surface));
+    box-shadow: none;
+  }
+
+  [data-minha-loja-bloco] [data-numero] {
+    border-color: color-mix(
+      in srgb,
+      var(--ml-destaque) 25%,
+      hsl(var(--admin-border))
+    );
+    background: color-mix(
+      in srgb,
+      var(--ml-destaque) 13%,
+      hsl(var(--admin-surface))
+    );
+    color: var(--ml-destaque);
+  }
+
+  [data-minha-loja-bloco] > div:first-child h2 {
+    color: var(--ml-texto);
+    font-size: 1.1875rem;
+    font-weight: 680;
+    line-height: 1.35;
+  }
+
+  /* O foco por atalho e por erro deve aparecer entre as duas barras. */
+  [data-minha-loja-bloco] :is(h2, input, textarea, button, [role="textbox"]) {
+    scroll-margin-block: 4.75rem 5.5rem;
+  }
+
+  [data-minha-loja-intro] {
+    max-width: 82ch;
+    margin-block-start: 7px;
+    color: var(--ml-secundario);
+    font-size: 0.875rem;
+    line-height: 1.55;
+  }
+
+  [data-minha-loja-corpo] {
+    margin-top: 16px;
+    padding-top: 15px;
+    border-top: 1px solid hsl(var(--admin-border));
+  }
+
+  [data-minha-loja-corpo]
+    :is(input:not([type="checkbox"], [type="radio"], [type="file"]), textarea) {
+    border-radius: 9px;
+  }
+
+  [data-minha-loja-identidade] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(15rem, 34%);
+    align-items: end;
+    gap: 14px;
+  }
+
+  [data-minha-loja-identidade] > * {
+    grid-column: 1 / -1;
+    min-width: 0;
+    margin-block: 0;
+  }
+
+  [data-minha-loja-identidade] > [data-minha-loja-nome] {
+    grid-column: 1;
+  }
+
+  [data-minha-loja-identidade] > [data-minha-loja-aparencia] {
+    grid-column: 2;
+    border-radius: 9px;
+    background: hsl(var(--admin-raised));
+    font-size: 0.8125rem;
+  }
+
+  [data-minha-loja-logos] {
+    gap: 12px;
+  }
+
+  [data-minha-loja-logos] > section {
+    min-width: 0;
+    padding: 14px;
+    border-radius: 10px;
+    background: hsl(var(--admin-raised));
+    box-shadow: none;
+  }
+
+  [data-minha-loja-logos] h3 {
+    color: var(--ml-texto);
+    font-size: 0.9375rem;
+    font-weight: 650;
+    letter-spacing: normal;
+    text-transform: none;
+  }
+
+  [data-minha-loja-logo] {
+    min-height: 5rem;
+    flex-direction: row;
+    border: 1px solid hsl(var(--admin-border));
+    border-radius: 8px;
+    background: hsl(var(--admin-bg));
+  }
+
+  [data-minha-loja-logo] img {
+    width: auto;
+    max-width: min(9rem, 56%);
+    height: 3.25rem;
+  }
+
+  [data-minha-loja-logo] span {
+    display: -webkit-box;
+    overflow: hidden;
+    font-size: 0.8125rem;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+
+  [data-minha-loja-logos] input[type="file"] {
+    min-width: 0;
+    min-height: 44px;
+    border-color: hsl(var(--admin-border-strong));
+    border-radius: 8px;
+    background: hsl(var(--admin-bg));
+    color: var(--ml-texto);
+    font-size: 0.75rem;
+  }
+
+  [data-minha-loja-logos] input[type="file"]::file-selector-button {
+    margin-inline-end: 7px;
+    color: var(--ml-texto);
+    font-weight: 650;
+  }
+
+  [data-minha-loja-horario] {
+    display: grid;
+    max-width: 44rem;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: end;
+    gap: 8px 12px;
+  }
+
+  [data-minha-loja-horario] > * {
+    min-width: 0;
+    margin-block: 0;
+  }
+
+  [data-minha-loja-horario] > :is(label, p) {
+    grid-column: 1 / -1;
+  }
+
+  [data-minha-loja-horario-acoes] {
+    grid-area: 2 / 2;
+  }
+
+  [data-minha-loja-bloco="descricao"] textarea {
+    display: block;
+    min-height: 9rem;
+    resize: vertical;
+  }
+
+  [data-minha-loja-ajuda-descricao] {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 4px 12px;
+    color: var(--ml-suave);
+    font-size: 0.8125rem;
+  }
+
+  [data-minha-loja-ajuda-descricao] span {
+    font-variant-numeric: tabular-nums;
+  }
+
+  [data-minha-loja-bloco="contato"] #settings-whatsapp {
+    max-width: 34rem;
+  }
+
+  [data-minha-loja-contato-mensagem] {
+    padding-top: 16px;
+  }
+
+  [data-porta-ajustes="loja"] > .admin-acao-inline {
+    margin: 16px var(--ml-recuo) 0;
+    padding: 0;
+    border: 1px solid hsl(var(--admin-border-strong));
+    border-radius: 12px 12px 0 0;
+    background: hsl(var(--admin-nav));
+  }
+
+  [data-porta-ajustes="loja"] [data-ajuste-loja-acoes] {
+    display: flex;
+    min-height: 60px;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 16px;
+    padding: 8px 12px;
+  }
+
+  [data-ajuste-loja-acoes] [role="status"] {
+    min-width: 0;
+    justify-content: flex-start;
+    gap: 5px 12px;
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+
+  [data-ajuste-loja-acoes] button {
+    width: auto;
+    max-width: 100%;
+    margin-inline-start: auto;
+    border-radius: 9px;
+  }
+
+  /* A folha é portaleada: classe exclusiva, não alcança os demais diálogos. */
+  .minha-loja-folha-modelos {
+    max-width: min(48rem, calc(100vw - 3rem));
+    max-height: min(86dvh, 48rem);
+    padding: 20px 24px;
+  }
+
+  .minha-loja-folha-modelos [id^="radix-"]:is(h2, h3) {
+    color: hsl(var(--admin-text, 240 10% 96.1%));
+    font-size: 1.25rem;
+    font-weight: 700;
+    letter-spacing: normal;
+    line-height: 1.3;
+    text-transform: none;
+  }
+
+  .minha-loja-folha-modelos #preset-search-input {
+    position: sticky;
+    z-index: 1;
+    top: 0;
+    background: hsl(var(--admin-raised));
+  }
+
+  [data-minha-loja-modelos-lista] > button {
+    min-width: 0;
+    border-radius: 10px;
+    background: hsl(var(--admin-raised));
+    overflow-wrap: anywhere;
+  }
+
+  [data-minha-loja-modelos-lista] > button:hover {
+    background: hsl(var(--admin-hover));
+  }
+
+  [data-minha-loja-modelos-lista] > button > p {
+    padding: 8px 10px;
+    border: 1px solid hsl(var(--admin-border));
+    background: hsl(var(--admin-bg));
+    color: hsl(var(--admin-text-2, 240 4.9% 83.9%));
+    font-family: inherit;
+  }
+}
+
+/* A 1280px o painel tem ~976px úteis, sem a antiga coluna de índice. */
+@media (width >= 1280px) {
+  [data-minha-loja-bloco="endereco"]
+    > [data-minha-loja-corpo]:has(> [data-minha-loja-mapa]) {
+    display: grid;
+    grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
+    align-items: start;
+    gap: 20px;
+  }
+
+  [data-minha-loja-mapa] {
+    min-width: 0;
+    margin: 0;
+    border-radius: 10px;
+  }
+
+  [data-minha-loja-mapa] > div {
+    height: 17.5rem;
+  }
+
+  [data-minha-loja-bloco="contato"] [data-minha-loja-mensagem] {
+    display: grid;
+    grid-template-columns: minmax(0, 0.94fr) minmax(0, 1.06fr);
+    grid-template-rows: auto 1fr auto;
+    align-items: start;
+    gap: 12px 20px;
+  }
+
+  [data-minha-loja-mensagem] > * {
+    grid-column: 1 / -1;
+    min-width: 0;
+    margin-block: 0;
+  }
+
+  [data-minha-loja-mensagem] > [data-minha-loja-mensagem-previa] {
+    grid-area: 2 / 1 / span 2;
+  }
+
+  [data-minha-loja-mensagem-previa] > [data-tema-fixo] {
+    max-width: none;
+    height: clamp(16.5rem, 32dvh, 22rem);
+    box-shadow: none;
+  }
+
+  [data-minha-loja-mensagem] > [data-minha-loja-mensagem-editor] {
+    grid-area: 2 / 2;
+    padding-top: 0;
+    border: 0;
+  }
+
+  [data-minha-loja-mensagem] > [data-minha-loja-modelos-botao] {
+    grid-area: 3 / 2;
+    justify-content: flex-start;
+  }
+
+  [data-minha-loja-empresa] {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    align-items: start;
+    gap: 12px 16px;
+  }
+
+  [data-minha-loja-empresa] > * {
+    min-width: 0;
+    margin-block: 0;
+  }
+
+  [data-minha-loja-empresa] > :not(div:has(> input)) {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (width >= 1536px) {
+  [data-minha-loja-logos] {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}

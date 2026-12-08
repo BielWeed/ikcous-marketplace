@@ -1,9 +1,16 @@
-import { PRAZO_MS } from "./src/hospedagem/compartilhamento";
+import { cabecalhosPostgrest } from "./src/hospedagem/cabecalhosPostgrest";
+import {
+  CORPO_MAXIMO,
+  PRAZO_MS,
+  idValido,
+} from "./src/hospedagem/compartilhamento";
 import {
   classificarEntrada,
   registrarEntrada,
 } from "./src/hospedagem/contador";
 import type { CanalDeEntrada } from "./src/hospedagem/contador";
+import type { AmbienteDaReserva } from "./src/hospedagem/leitorDaReserva";
+import { leitorDaReservaDoAmbiente } from "./src/hospedagem/leitorDaReserva";
 import type {
   AmbientePorteiro,
   EntradaCacheCartaz,
@@ -20,6 +27,7 @@ import type {
 import {
   atenderPorteiro,
   documentoDaLoja,
+  lerCorpoComTeto,
   marcarVersaoDaCaderneta,
   obterFichaValidada,
   respostaManutencao,
@@ -30,6 +38,14 @@ import {
   precoDaPrevia,
 } from "./src/hospedagem/precoDaPrevia";
 import { VARY_DA_PREVIA, ehRoboDaPrevia } from "./src/hospedagem/roboDaPrevia";
+import type {
+  AmbienteDaSonda,
+  JanelaDaSonda,
+} from "./src/hospedagem/sondaDoCandidato";
+import {
+  CAMINHO_DA_SONDA,
+  atenderSonda,
+} from "./src/hospedagem/sondaDoCandidato";
 import { resumoParaPrevia } from "./src/lib/resumo-para-previa";
 
 // O `matcher` PRECISA ser um array-LITERAL bem aqui — a Vercel/Next lê
@@ -115,8 +131,10 @@ const cacheSemLoja = new Map<string, EntradaCacheSemLoja>();
 const resolucoesEmVoo = new Map<string, ResolucaoEmVoo>();
 
 // Ids públicos do sitemap por loja (10 min frescos, 1h de stale-if-error,
-// chave = `host|supabaseUrl` da ficha): ver `CACHE_MAPA_FRESCO_MS` no porteiro.
+// chave = `host|supabaseUrl` da ficha) e buscas dele em voo (pedidos
+// simultâneos esperam a mesma leitura): ver `CACHE_MAPA_FRESCO_MS` no porteiro.
 const cacheMapaDoSite = new Map<string, EntradaCacheMapa>();
+const mapaEmVoo = new Map<string, Promise<readonly string[]>>();
 
 // Banners do topo por loja (15 s; falha 10 s), para o cartaz pré-impresso da
 // 1ª visita: ver `CACHE_CARTAZ_FRESCO_MS` no porteiro. Chave `host|supabaseUrl`.
@@ -133,6 +151,10 @@ const indexHtmlEmVoo = new Map<string, Promise<IndexHtmlBaixado>>();
 // banco ainda nao tem `contar_entrada` (404) ficam 10 min caladas, por
 // `supabaseUrl` -- ver `registrarEntrada` em `src/hospedagem/contador.ts`.
 const silencioDoContador = new Map<string, number>();
+
+// O teto da sonda do candidato (plano `PLANO-RESERVA-DA-CADERNETA-26-11.md`,
+// T7), por instancia: ver `TETO_DA_SONDA_POR_JANELA` em `sondaDoCandidato.ts`.
+const janelaDaSonda: JanelaDaSonda = { inicio: 0, usados: 0 };
 
 // O segundo argumento que a Vercel entrega ao `middleware` em qualquer
 // framework que nao seja o Next (doc oficial "Routing Middleware", `context`
@@ -297,32 +319,57 @@ export const resolverNaCaderneta: ResolverLojaNaCaderneta = async (
   frotaApikey,
   frotaChave,
 ) => {
+  let cabecalhos: Record<string, string>;
+  try {
+    cabecalhos = cabecalhosPostgrest(frotaApikey, {
+      "content-type": "application/json",
+    });
+  } catch {
+    return { tipo: "erro" };
+  }
+  const baseUrl = frotaUrl.replace(/\/+$/, "");
   const controller = new AbortController();
-  const temporizador = setTimeout(() => controller.abort(), PRAZO_CADERNETA_MS);
+  let temporizador: ReturnType<typeof setTimeout> | undefined;
+  let pelaReserva = false;
+  const erroAtual = (): Awaited<ReturnType<ResolverLojaNaCaderneta>> =>
+    pelaReserva ? { tipo: "erro", versao: 1 } : { tipo: "erro" };
   const perguntar = (funcao: string) =>
-    fetch(`${frotaUrl}/rest/v1/rpc/${funcao}`, {
+    fetch(`${baseUrl}/rest/v1/rpc/${funcao}`, {
       method: "POST",
-      headers: {
-        "content-type": "application/json",
-        apikey: frotaApikey,
-        Authorization: `Bearer ${frotaApikey}`,
-      },
+      headers: cabecalhos,
       body: JSON.stringify({ p_host: host, p_chave: frotaChave }),
       signal: controller.signal,
       redirect: "error",
       credentials: "omit",
     });
-  let pelaReserva = false;
+  const executar = async (): Promise<
+    Awaited<ReturnType<ResolverLojaNaCaderneta>>
+  > => {
+    try {
+      const resposta = await perguntar(RPC_COM_ESTADO);
+      if (controller.signal.aborted) return erroAtual();
+      if (resposta.ok) return lerRespostaComEstado(await resposta.json());
+      if (!(await funcaoNovaAusente(resposta))) return { tipo: "erro" };
+      if (controller.signal.aborted) return erroAtual();
+      pelaReserva = true;
+      const antiga = await perguntar(RPC_ANTIGA);
+      if (controller.signal.aborted) return erroAtual();
+      if (!antiga.ok) return { tipo: "erro", versao: 1 };
+      return lerRespostaAntiga(await antiga.json());
+    } catch {
+      return erroAtual();
+    }
+  };
+  const prazoEsgotado = new Promise<
+    Awaited<ReturnType<ResolverLojaNaCaderneta>>
+  >((resolve) => {
+    temporizador = setTimeout(() => {
+      controller.abort();
+      resolve(erroAtual());
+    }, PRAZO_CADERNETA_MS);
+  });
   try {
-    const resposta = await perguntar(RPC_COM_ESTADO);
-    if (resposta.ok) return lerRespostaComEstado(await resposta.json());
-    if (!(await funcaoNovaAusente(resposta))) return { tipo: "erro" };
-    pelaReserva = true;
-    const antiga = await perguntar(RPC_ANTIGA);
-    if (!antiga.ok) return { tipo: "erro", versao: 1 };
-    return lerRespostaAntiga(await antiga.json());
-  } catch {
-    return pelaReserva ? { tipo: "erro", versao: 1 } : { tipo: "erro" };
+    return await Promise.race([executar().catch(erroAtual), prazoEsgotado]);
   } finally {
     clearTimeout(temporizador);
   }
@@ -392,10 +439,24 @@ async function comPrazoDaPrevia<T>(
     }, PRAZO_MS);
   });
   try {
-    return await Promise.race([ler(controle.signal), prazoEsgotado]);
+    const leitura = ler(controle.signal);
+    leitura.catch(() => {});
+    return await Promise.race([leitura, prazoEsgotado]);
   } finally {
     clearTimeout(temporizador);
   }
+}
+
+// Lê JSON sob teto de bytes (mesma defesa de `lerConfiguracaoPublica` e do
+// Worker da Cloudflare): cancela o stream assim que estourar `maxBytes`, sem
+// materializar um corpo gigante na memória da borda.
+async function lerJsonComTeto(
+  resposta: Response,
+  signal: AbortSignal,
+  maxBytes: number,
+): Promise<unknown> {
+  const texto = await lerCorpoComTeto(resposta, signal, maxBytes);
+  return JSON.parse(texto);
 }
 
 export default async function middleware(
@@ -414,8 +475,26 @@ export default async function middleware(
     typeof context?.waitUntil === "function"
       ? (promessa: Promise<unknown>) => context.waitUntil(promessa)
       : undefined;
+  // A reserva da caderneta (plano `PLANO-RESERVA-DA-CADERNETA-26-11.md`, T6):
+  // `undefined` sem `GLOBAL_CONFIG`/`EDGE_CONFIG` aceita = reserva desligada
+  // (o porteiro marca `x-ikcous-reserva: desligada`). O MESMO leitor vale para
+  // o documento e para o ramo de robô: um cliente e um cache por instância.
+  const lerReserva = leitorDaReservaDoAmbiente(
+    process.env as AmbienteDaReserva,
+  );
+  // A sonda do candidato (T7): so responde no `.vercel.app` do proprio deploy
+  // com `IKCOUS_SONDA_DO_CANDIDATO=1` em producao; fora disso, 404 sem tocar
+  // em nada. Usa o MESMO `lerReserva` (cache por instancia) e caches novos.
+  if (url.pathname === CAMINHO_DA_SONDA)
+    return atenderSonda(request, process.env as AmbienteDaSonda, {
+      fetchImpl: fetch,
+      resolverNaCaderneta,
+      lerReserva,
+      janela: janelaDaSonda,
+    });
   const caminhoDaPrevia = url.pathname.replace(/\/$/, "");
   if (
+    (request.method === "GET" || request.method === "HEAD") &&
     caminhoDaPrevia === "/product-detail" &&
     ehRoboDaPrevia(request.headers)
   ) {
@@ -434,6 +513,7 @@ export default async function middleware(
       {
         fetchImpl: fetch,
         resolverNaCaderneta,
+        lerReserva,
         cache: cachePorteiro,
         cacheForaDoAr,
         cacheEmAtualizacao,
@@ -451,23 +531,28 @@ export default async function middleware(
     if (resultado.tipo === "manutencao") return resultado.resposta;
     const { ficha, caderneta: estadoCaderneta } = resultado;
     // L8: resolução pela reserva (função antiga) -> `x-ikcous-caderneta-versao`.
-    const marcar = (resposta: Response): Response =>
-      marcarVersaoDaCaderneta(resposta, resultado.versaoCaderneta);
-    // Contador de visitas, pelo MESMO classificador do documento. O robô do
-    // WhatsApp (sem Sec-Fetch) conta como `previa`; o navegador embutido segue
-    // pelo documento normal abaixo. Loja em manutenção não conta.
-    if (gravarEntrada !== undefined && !ficha.configuracao.manutencao) {
-      const entrada = classificarEntrada({
-        metodo: request.method,
-        url,
-        cabecalhos: request.headers,
-      });
-      if (entrada !== null)
-        gravarEntrada(
-          ficha.conexao,
-          entrada.tipo === "pessoa" ? entrada.canal : "previa",
-        );
-    }
+    // Contador de visitas, pelo MESMO classificador do documento, disparado
+    // SOMENTE quando a resposta final sai com 200 (nunca em 503
+    // `html-indisponivel`). Loja em manutenção não conta.
+    const responder = (resposta: Response): Response => {
+      if (
+        resposta.status === 200 &&
+        gravarEntrada !== undefined &&
+        !ficha.configuracao.manutencao
+      ) {
+        const entrada = classificarEntrada({
+          metodo: request.method,
+          url,
+          cabecalhos: request.headers,
+        });
+        if (entrada !== null)
+          gravarEntrada(
+            ficha.conexao,
+            entrada.tipo === "pessoa" ? entrada.canal : "previa",
+          );
+      }
+      return marcarVersaoDaCaderneta(resposta, resultado.versaoCaderneta);
+    };
     const { supabaseUrl, publishableKey: supabaseKey } = ficha.conexao;
     // Nome da marca no HTML servido a crawlers: T5 (11/09/2026) tira o
     // último valor ASSADO do ramo de robô (antes: `process.env.VITE_APP_NAME`
@@ -507,8 +592,9 @@ export default async function middleware(
           request,
           ficha,
           estadoCaderneta,
-          { fetchImpl: fetch },
+          { fetchImpl: fetch, cacheIndexHtml, indexHtmlEmVoo },
           { "x-ikcous-og": "sem-produto" },
+          { deploy: process.env.VERCEL_DEPLOYMENT_ID },
         );
       } catch (error) {
         console.error("[Middleware] Error serving store document:", error);
@@ -516,16 +602,13 @@ export default async function middleware(
       }
     };
 
-    if (productId) {
+    if (idValido(productId)) {
       try {
         // Causa 2 (medida): o papel anônimo NÃO tem SELECT na tabela
         // `produtos` (42501 permission denied) — o caminho público de
         // verdade é a VIEW `vw_produtos_public`, a mesma que
         // src/lib/realtimeSyncEngine.ts usa para quem não é admin.
-        const cabecalhosDaLeitura = {
-          apikey: supabaseKey,
-          Authorization: `Bearer ${supabaseKey}`,
-        };
+        const cabecalhosDaLeitura = cabecalhosPostgrest(supabaseKey);
         // As variações saem JUNTO com o produto: o preço da prévia é o de
         // vitrine (menor preço das opções à venda, o do card e da página), e
         // não o `preco_venda` base. Falha aqui (rede, permissão, formato) vira
@@ -538,10 +621,15 @@ export default async function middleware(
             return await comPrazoDaPrevia(async (signal) => {
               const respostaVariacoes = await fetch(
                 montarConsultaDeVariacoes(supabaseUrl, productId),
-                { headers: cabecalhosDaLeitura, signal },
+                {
+                  headers: cabecalhosDaLeitura,
+                  signal,
+                  redirect: "error",
+                  credentials: "omit",
+                },
               );
               return respostaVariacoes.ok
-                ? await respostaVariacoes.json()
+                ? await lerJsonComTeto(respostaVariacoes, signal, CORPO_MAXIMO)
                 : null;
             });
           } catch (error) {
@@ -552,10 +640,17 @@ export default async function middleware(
         const lerProduto = (): Promise<unknown> =>
           comPrazoDaPrevia(async (signal) => {
             const response = await fetch(
-              `${supabaseUrl}/rest/v1/vw_produtos_public?id=eq.${encodeURIComponent(productId)}&select=*`,
-              { headers: cabecalhosDaLeitura, signal },
+              `${supabaseUrl}/rest/v1/vw_produtos_public?id=eq.${encodeURIComponent(productId)}&select=*&limit=1`,
+              {
+                headers: cabecalhosDaLeitura,
+                signal,
+                redirect: "error",
+                credentials: "omit",
+              },
             );
-            return response.ok ? await response.json() : null;
+            return response.ok
+              ? await lerJsonComTeto(response, signal, CORPO_MAXIMO)
+              : null;
           });
         const [products, variacoes] = await Promise.all([
           lerProduto(),
@@ -655,11 +750,12 @@ export default async function middleware(
 </body>
 </html>`;
 
-          return marcar(
-            new Response(html, {
+          return responder(
+            new Response(request.method === "HEAD" ? null : html, {
               headers: {
                 "content-type": "text/html; charset=utf-8",
-                vary: VARY_DA_PREVIA,
+                "cache-control": "no-store",
+                vary: `host, ${VARY_DA_PREVIA}`,
                 "x-ikcous-og": "produto",
                 "x-ikcous-caderneta": estadoCaderneta,
               },
@@ -674,7 +770,7 @@ export default async function middleware(
     // É robô, é /product-detail, mas a consulta não devolveu produto
     // (fetch falhou, resposta não-ok — ex.: a Causa 2 acima — ou lista
     // vazia). Regressão do defeito original: isto NÃO pode virar "produto".
-    return marcar(await semProduto());
+    return responder(await semProduto());
   }
 
   // Todo o resto (não é robô no caminho de produto) é um DOCUMENTO — o
@@ -685,6 +781,7 @@ export default async function middleware(
   return atenderPorteiro(request, process.env as AmbientePorteiro, {
     fetchImpl: fetch,
     resolverNaCaderneta,
+    lerReserva,
     cache: cachePorteiro,
     cacheForaDoAr,
     cacheEmAtualizacao,
@@ -692,6 +789,7 @@ export default async function middleware(
     resolucoesEmVoo,
     waitUntil,
     cacheMapa: cacheMapaDoSite,
+    mapaEmVoo,
     cacheCartaz: cacheCartazDaLoja,
     cacheIndexHtml,
     indexHtmlEmVoo,

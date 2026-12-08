@@ -173,14 +173,17 @@ describe("AdminBannersView — Voltar com o recorte aberto", () => {
 
     await voltarFisico();
 
-    const pergunta = hospedeiro.querySelector('[role="alertdialog"]');
+    const pergunta = document.body.querySelector('[role="alertdialog"]');
     expect(pergunta?.textContent).toContain("Descartar o que você escreveu?");
     expect(botao("Salvar Alterações")).toBeDefined();
     expect(deleteStorageFile).not.toHaveBeenCalled();
     expect(window.history.state?.modal).toBe("banner");
     expect(voltarNoHistorico).not.toHaveBeenCalled();
 
-    await act(async () => botao("Descartar")!.click());
+    const descartar = [...pergunta!.querySelectorAll("button")].find(
+      (b) => b.textContent?.trim() === "Descartar",
+    );
+    await act(async () => descartar!.click());
     expect(botao("Salvar Alterações")).toBeUndefined();
     expect(deleteStorageFile).toHaveBeenCalledExactlyOnceWith(urlEnviada);
     expect(voltarNoHistorico).toHaveBeenCalledTimes(1);

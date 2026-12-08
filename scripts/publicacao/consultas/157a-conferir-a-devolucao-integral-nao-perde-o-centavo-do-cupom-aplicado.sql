@@ -20,7 +20,7 @@ WITH fn AS (
   UNION ALL
   -- aceita os corpos EXATOS desta migration e das sucessoras 20261658000000, 20261676000000 e 20261684000000.
   SELECT 'solicitar_devolucao: corpo exato (md5)', '94ecd75ba32dd0a8ce7d433f4b6f7961',
-    COALESCE((SELECT CASE WHEN h IN ('94ecd75ba32dd0a8ce7d433f4b6f7961', 'e3f83a07f0a4909fb879ac653c115871', '9a86881fe8aebc93e6373e278f2b528b', 'c7909c6b766ba20c6ed681d46072e8c8') THEN '94ecd75ba32dd0a8ce7d433f4b6f7961' ELSE h END FROM fn), 'AUSENTE')
+    COALESCE((SELECT CASE WHEN h IN ('94ecd75ba32dd0a8ce7d433f4b6f7961', 'e3f83a07f0a4909fb879ac653c115871', '9a86881fe8aebc93e6373e278f2b528b', 'c7909c6b766ba20c6ed681d46072e8c8', '2419b89c75e56b081d99c5ed943a8aef') THEN '94ecd75ba32dd0a8ce7d433f4b6f7961' ELSE h END FROM fn), 'AUSENTE')
   UNION ALL
   SELECT 'solicitar_devolucao: uma so, atributos conhecidos (plpgsql, SECURITY DEFINER, VOLATILE, search_path=public, retorno jsonb) e EXECUTE de authenticated, sem PUBLIC nem anon', 'sim',
     CASE WHEN COALESCE((SELECT ok FROM fn), false) THEN 'sim' ELSE 'nao' END

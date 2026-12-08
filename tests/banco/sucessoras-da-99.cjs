@@ -254,6 +254,18 @@ const NOMES = [
   // O aviso em massa nao conta a equipe da loja (01/12/2026): get_segmented_push_targets e get_segmented_push_count sucedem, cada uma,
   // o corpo da 99 (o mesmo rollback devolve as duas).
   "20261693000000_o_aviso_em_massa_nao_conta_a_equipe_da_loja.sql",
+  // O pedido sem item e recusado (02/12/2026): create_marketplace_order_v23 e v24 sucedem o corpo da 3997 (a CADEIA 394 -> 394200 -> 397 -> 3997 -> 1696 na v23 e 394 -> 397 -> 3997 -> 1696
+  // na v24: o `hashVigente` da 1696 e o `hashDesta` da 3997). Nenhuma e dos 42 da 99, mas o rollback da 3997 recusa com o corpo novo no ar: ela cai antes (e, na ordem inversa, primeiro).
+  // O preflight dela traz o NOME antes da assinatura (quatro colunas); duas entradas, o rollback-manual dela desfaz as duas de uma vez.
+  "20261696000000_pedido_sem_item_e_recusado.sql",
+  // get_category_analytics: 99 -> 409 -> 1620 -> 1706 (o `hashVigente` da 1706 e o `hashDesta` da 1620). O rollback da 1620 recusa com o corpo
+  // novo no ar: ela cai antes (e, na ordem inversa, primeiro).
+  "20261706000000_analise_por_categoria_filtra_pedidos_antes.sql",
+  // Escala 300 Banco Fase 3 (03/12/2026): UMA migration, QUATRO funcoes (o rollback desfaz as quatro de uma vez).
+  // get_admin_orders_paged sucede o corpo da 1410 (a CADEIA 99 -> 387 -> 3999 -> 3998 -> 1410 -> 1710);
+  // get_admin_questions_paged (1381), get_admin_reviews_paged (1641) e get_reviews_metrics (1641) nao sao das 42,
+  // mas entram porque o rollback-manual dela desfaz as quatro juntas e a conferencia "devolveu o corpo anterior" vale para todas.
+  "20261710000000_rpcs_paginadas_painel_escala.sql",
 ];
 // Quantos pares (vigente, desta) o preflight de cada migration cita: UM, salvo as que redefinem mais de uma
 // função (a mesma migration vira uma entrada por função; o rollback-manual dela desfaz todas de uma vez).
@@ -297,10 +309,12 @@ const PARES_POR_MIGRATION = new Map([
     2,
   ],
   ["20261399997000_o_pedido_guarda_quem_vai_receber.sql", 2],
+  ["20261696000000_pedido_sem_item_e_recusado.sql", 2],
   [
     "20261403000000_o_total_comprado_do_cliente_e_o_mesmo_no_crm_na_lista_e_na_ficha.sql",
     2,
   ],
+  ["20261710000000_rpcs_paginadas_painel_escala.sql", 4],
 ]);
 
 const ler = (nome) => fs.readFileSync(path.join(DIR_MIGRATIONS, nome), "utf8");
@@ -505,6 +519,10 @@ async function reaplicarSucessorasDa99(c) {
     MIGRATION_VENCIMENTO_VISITANTE,
   } = require("./visitante-sem-confirmacao-posterior.cjs");
   await c.query(ler(MIGRATION_VENCIMENTO_VISITANTE));
+  // A 1703 (o pedido de conta vence em 7 dias) sucede os dois corpos da 1681 e caiu antes dela: volta por cima (estado da árvore).
+  await require("./o-pedido-de-conta-sem-aceite-vence-em-7-dias-posterior.cjs").reaplicarOPedidoDeContaSemAceiteVenceNaTransacao(
+    c,
+  );
   // A sucessora da 1676 que desfazerSucessorasDa99 tirou antes volta depois dela (estado da árvore).
   await require("./a-categoria-sem-troca-vale-a-da-compra-posterior.cjs").reaplicarCategoriaDaCompraNaTransacao(
     c,

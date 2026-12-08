@@ -151,7 +151,7 @@ afterEach(() => {
 
 const texto = () => (hospedeiro.textContent ?? "").replace(/\s+/g, " ");
 const botao = (alvo: string) =>
-  Array.from(hospedeiro.querySelectorAll("button")).find((b) =>
+  Array.from(document.querySelectorAll("button")).find((b) =>
     (b.textContent ?? "").includes(alvo),
   ) as HTMLButtonElement;
 
@@ -201,6 +201,7 @@ describe("'Já devolvi por fora' com erro de rede no servidor", () => {
     await montar();
     respostaDaAcao = { data: null, error: { message: "Failed to fetch" } };
     await clicar("Já devolvi por fora");
+    await clicar("PIX ou transferência");
     expect(toast.error).toHaveBeenCalledTimes(1);
     expect(toast.error).toHaveBeenCalledWith(
       "Sem conexão com a internet. Confira a rede e tente de novo.",
@@ -272,6 +273,7 @@ describe("a conexão cai antes da resposta", () => {
       error: { message: "TypeError: Failed to fetch", code: "" },
     };
     await clicar("Já devolvi por fora");
+    await clicar("PIX ou transferência");
     expect(toast.error).not.toHaveBeenCalled();
     expect(toast.success).not.toHaveBeenCalled();
     const avisos = toast.warning.mock.calls.filter(([m]) =>

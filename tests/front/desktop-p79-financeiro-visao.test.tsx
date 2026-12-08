@@ -267,10 +267,10 @@ const TOKEN_DE_ANTES_NA_VISAO = ["lg:grid-cols-2"];
 const SALDO = "xl:[&>section[aria-label='Saldo_total']]:col-span-1";
 const MOVIMENTOS = "xl:[&>section[aria-label^=Movimentos]]:col-span-1";
 const TODOS_FILHOS = "xl:[&>*]:col-span-2";
-const COLUNAS = "xl:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]";
+const COLUNAS = "xl:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)]";
 const NA_RAIZ = ["xl:grid", COLUNAS, TODOS_FILHOS, SALDO, MOVIMENTOS];
-const NA_LISTA_DE_MOVIMENTOS = ["xl:h-full", "xl:grid-cols-1"];
-const NO_BOTAO_FECHAR = ["lg:flex-none", "lg:min-w-[16rem]"];
+const NA_LISTA_DE_MOVIMENTOS = ["xl:h-full"];
+const NO_BOTAO_FECHAR = ["lg:flex-none"];
 
 const PREFIXOS = new Set(["lg", "xl", "2xl"]);
 const dosTokensDeComputador = (texto: string) =>
@@ -396,7 +396,7 @@ describe("P79 -- cada token novo está no elemento certo", () => {
     expect(iguaisAoEsqueleto).toHaveLength(1);
   });
 
-  it("a lista de Entradas/Saídas (a grade dentro de 'Movimentos do período') leva a coluna única; a grade de canais e as demais não", () => {
+  it("a lista de Entradas/Saídas (a grade dentro de 'Movimentos do período') tem altura cheia em xl; a grade de canais e as demais não", () => {
     const arvore = arvoreDe(FONTE_VISAO);
     const achados: { dl: string; classe: string }[] = [];
     (function visitar(no: ts.Node) {
@@ -517,7 +517,7 @@ describe("P79 -- o Tailwind real gera cada regra, na largura certa", () => {
     expect(colunas).toHaveLength(1);
     expect(colunas[0].minLargura).toBe(1280);
     expect(colunas[0].decl).toEqual([
-      "grid-template-columns: minmax(0,1.4fr) minmax(0,1fr)",
+      "grid-template-columns: minmax(0,1fr) minmax(0,1.6fr)",
     ]);
 
     const todos = doToken(TODOS_FILHOS);
@@ -551,33 +551,22 @@ describe("P79 -- o Tailwind real gera cada regra, na largura certa", () => {
     expect(semEscape(todos[0].seletor)).not.toContain("[aria-label");
   }, 60_000);
 
-  it("a lista de Entradas/Saídas: coluna única e altura cheia em xl", async () => {
+  it("a lista de Entradas/Saídas: duas colunas e altura cheia em xl", async () => {
     const regras = await compilarFonte(FONTE_VISAO);
-    for (const [token, decl] of [
-      ["xl:h-full", "height: 100%"],
-      ["xl:grid-cols-1", "grid-template-columns: repeat(1, minmax(0, 1fr))"],
-    ] as const) {
-      const achadas = regras.filter(
-        (r) => semEscape(r.seletor) === `.${token}`,
-      );
-      expect(achadas, token).toHaveLength(1);
-      expect(achadas[0].minLargura).toBe(1280);
-      expect(achadas[0].decl).toEqual([decl]);
-    }
+    const altura = regras.find((r) => semEscape(r.seletor) === ".xl:h-full");
+    expect(altura?.minLargura).toBe(1280);
+    expect(altura?.decl).toEqual(["height: 100%"]);
+    expect(
+      regras.find((r) => semEscape(r.seletor) === ".grid-cols-2")?.decl,
+    ).toEqual(["grid-template-columns: repeat(2, minmax(0, 1fr))"]);
   }, 60_000);
 
-  it("o 'Fechar caixa' deixa de crescer em lg (1024 px) e ganha piso de 16rem", async () => {
+  it("o 'Fechar caixa' deixa de crescer em lg (1024 px)", async () => {
     const regras = await compilarFonte(FONTE_CAIXA);
     const flex = regras.filter((r) => semEscape(r.seletor) === ".lg:flex-none");
     expect(flex).toHaveLength(1);
     expect(flex[0].minLargura).toBe(1024);
     expect(flex[0].decl).toEqual(["flex: none"]);
-    const piso = regras.filter(
-      (r) => semEscape(r.seletor) === ".lg:min-w-[16rem]",
-    );
-    expect(piso).toHaveLength(1);
-    expect(piso[0].minLargura).toBe(1024);
-    expect(piso[0].decl).toEqual(["min-width: 16rem"]);
   }, 60_000);
 });
 
@@ -681,7 +670,7 @@ describe("P79 -- os seletores de coluna acertam o filho certo da raiz", () => {
     const lista = movimentos[0].querySelector("dl");
     expect(lista).not.toBeNull();
     expect(lista?.className).toContain("xl:h-full");
-    expect(lista?.className).toContain("xl:grid-cols-1");
+    expect(lista?.classList.contains("grid-cols-2")).toBe(true);
     expect(lista?.children).toHaveLength(2);
   });
 

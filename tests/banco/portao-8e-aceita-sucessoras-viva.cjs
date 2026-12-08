@@ -94,6 +94,7 @@ const {
 const {
   NOME_RELATORIO_DE_CATEGORIAS,
   NOME_CATEGORIAS_NO_CENTAVO,
+  NOME_CATEGORIAS_FILTRA_PEDIDOS_ANTES,
   desfazerRelatorioDeCategoriasNaTransacao,
 } = require("./relatorio-de-categorias-posterior.cjs");
 // Esta prova mede as dez sucessoras originais, a 20261246 (fin_lancamento_salvar), a 20261249 (motivo privado do PDV), a 20261370 (fin_caixa_abrir), a 20261380 (get_admin_orders_cancelados_recentes) e a 20261387 (get_admin_orders_paged). A 20261242000000 (o custo do dia: sucessora de
@@ -270,10 +271,15 @@ const SUCESSORAS_DA_99 = TODAS_AS_SUCESSORAS_DA_99.filter(
     s.nome !== NOME_RELATORIO_DE_CATEGORIAS &&
     // A 1620 (a soma das categorias fecha no centavo) sucede a 1409 e tem a mesma prova própria; o mesmo helper a desfaz primeiro.
     s.nome !== NOME_CATEGORIAS_NO_CENTAVO &&
+    // A 1706 (analise por categoria filtra pedidos antes) sucede a 1620 e tem a mesma prova própria; o mesmo helper a desfaz primeiro.
+    s.nome !== NOME_CATEGORIAS_FILTRA_PEDIDOS_ANTES &&
     // A 1410 tem prova própria em rotulo-historico-na-lista-e-no-rastreio-viva.cjs.
     // O helper das listas do painel a desfaz antes de montar o estado histórico.
     s.nome !==
       "20261410000000_a_lista_do_painel_e_o_rastreio_levam_o_nome_antigo_da_opcao.sql" &&
+    // A 1710 sucede a 1410 em get_admin_orders_paged (e as outras 3 funcoes do painel) e tem prova propria em
+    // tests/banco/rpcs-paginadas-painel-escala-viva.cjs; o helper de rotulos historicos a desfaz antes.
+    s.nome !== "20261710000000_rpcs_paginadas_painel_escala.sql" &&
     // A 20261399900000 (a busca de Pedidos acha o telefone colado com o +55) e a SEGUNDA sucessora de get_admin_orders_paged (99 -> 387 -> 3999) e a 20261399910000
     // (a busca de devolucao ignora o acento) a SEGUNDA de admin_devolucoes_listar (99 -> 395 -> 3999100): tem a PROVA PROPRIA do que as consultas 125a/125b e 126a/126b
     // fazem com elas (a-busca-de-pedidos-acha-o-telefone-colado-com-o-55-viva.cjs e a-busca-de-devolucao-ignora-o-acento-viva.cjs); `noEstado` as desfaz antes
@@ -321,6 +327,9 @@ const SUCESSORAS_DA_99 = TODAS_AS_SUCESSORAS_DA_99.filter(
     // A 20261399997000 (o pedido guarda quem vai receber) so redefine a v23 e a v24, em cima da 397; nenhuma e funcao da 8e. Entra em sucessoras-da-99.cjs so para cair antes da 397
     // (o-desconto-do-cupom-posterior.cjs chama o-pedido-guarda-quem-vai-receber-posterior.cjs primeiro); aqui sai do rol pela mesma razao da 397.
     s.nome !== "20261399997000_o_pedido_guarda_quem_vai_receber.sql" &&
+    // A 20261696000000 (o pedido sem item e recusado) so redefine a v23 e a v24, em cima da 3997; nenhuma e funcao da 8e. Entra em sucessoras-da-99.cjs so para cair antes da 3997
+    // (o-pedido-guarda-quem-vai-receber-posterior.cjs chama o-pedido-sem-item-e-recusado-posterior.cjs primeiro); aqui sai do rol pela mesma razao da 3997.
+    s.nome !== "20261696000000_pedido_sem_item_e_recusado.sql" &&
     // A 20261404000000 (a observacao da inspecao da devolucao e so da loja) e a TERCEIRA sucessora de devolucao_detalhe (99 -> 3992 -> 404): tem a PROVA PROPRIA em
     // tests/banco/a-observacao-da-inspecao-so-a-loja-ve-viva.cjs; `noEstado` a desfaz antes (a-observacao-da-inspecao-posterior.cjs, o rollback dela devolve o corpo da 3992 e o GRANT de tabela inteira), como a 3992.
     s.nome !== "20261404000000_a_observacao_da_inspecao_so_a_loja_ve.sql" &&

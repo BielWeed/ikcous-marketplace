@@ -59,13 +59,28 @@ const MAXIMO_DO_LINK_DO_SUPORTE = 1500;
 const MENSAGEM_GENERICA_DO_SUPORTE = "Olá! Preciso de ajuda com a minha loja: ";
 
 /**
+ * Remove substitutos UTF-16 órfãos ("letra solta" de emoji) sem alterar
+ * emojis válidos, acentos, pontuação nem quebras de linha `\n`.
+ *
+ * `encodeURIComponent` lança `URIError` diante de qualquer substituto isolado
+ * (`\uD800`–`\uDFFF` sem par). Sem lookbehind de propósito: Safari/iOS < 16.4
+ * não o entende e a regex LANÇA em execução (derrubava o Início do painel no
+ * iPhone antigo). O par válido casa primeiro e é devolvido; qualquer
+ * substituto que sobra sozinho some.
+ */
+export function removerSurrogatesOrfaos(valor: string): string {
+  return valor.replace(
+    /[\uD800-\uDBFF][\uDC00-\uDFFF]|[\uD800-\uDFFF]/g,
+    (par) => (par.length === 2 ? par : ""),
+  );
+}
+
+/**
  * Texto de uma linha só: sem controle, sem espaço repetido e sem "letra solta"
  * de emoji (substituto órfão), que faria `encodeURIComponent` lançar.
  */
 function textoDeUmaLinha(valor: string | null | undefined): string {
-  return (valor ?? "")
-    .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/g, "")
-    .replace(/(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "")
+  return removerSurrogatesOrfaos(valor ?? "")
     .replace(/[\p{Cc}\s]+/gu, " ")
     .trim();
 }

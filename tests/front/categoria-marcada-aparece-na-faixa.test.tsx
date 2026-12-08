@@ -82,6 +82,7 @@ function renderizar(
   selectedCategory: string,
   isLoading = false,
   categories = CATEGORIAS,
+  vertical = false,
 ) {
   act(() =>
     root.render(
@@ -90,6 +91,7 @@ function renderizar(
         selectedCategory={selectedCategory}
         onCategoryChange={vi.fn()}
         isLoading={isLoading}
+        vertical={vertical}
       />,
     ),
   );
@@ -122,6 +124,29 @@ describe("CategoryFilter: o chip marcado aparece na faixa", () => {
     // no meio de 300px: 412 - (300 - 68) / 2 = 296.
     expect(rolar).toHaveBeenCalledTimes(1);
     expect(rolar).toHaveBeenCalledWith({ left: 296, behavior: "smooth" });
+  });
+
+  it("centraliza na vertical dentro da barra lateral, sem rolar a página", () => {
+    renderizar("Todas", false, CATEGORIAS, true);
+    const botao = host.querySelector<HTMLButtonElement>(
+      'button[aria-label="Selecionar categoria Sapatos"]',
+    )!;
+    const faixa = botao.parentElement!;
+    Object.defineProperties(faixa, {
+      clientHeight: { value: 180 },
+      scrollTop: { value: 30 },
+      getBoundingClientRect: { value: () => ({ top: 80 }) },
+    });
+    Object.defineProperties(botao, {
+      offsetHeight: { value: 44 },
+      getBoundingClientRect: { value: () => ({ top: 270 }) },
+    });
+    rolar.mockClear();
+
+    renderizar("Sapatos", false, CATEGORIAS, true);
+
+    expect(rolar).toHaveBeenCalledTimes(1);
+    expect(rolar).toHaveBeenCalledWith({ top: 152, behavior: "smooth" });
   });
 
   it("soma a rolagem que a faixa já tem (o chip mede em tela, não em fila)", () => {

@@ -6,6 +6,10 @@ import {
   mensagemDeErroDoPainel,
 } from "@/lib/crm";
 import { hojeEmSaoPaulo } from "@/lib/financeiro";
+import {
+  abrirAposSaidaDoCanal,
+  registrarSaidaDoCanal,
+} from "@/lib/realtime-saidas";
 import { lerSituacaoDasVendas } from "@/lib/situacao-das-vendas";
 import { supabase } from "@/lib/supabase";
 import type {
@@ -13,6 +17,10 @@ import type {
   PainelInicio,
   SituacaoDasVendas,
 } from "@/types/painel";
+import {
+  lerGeracaoDosCachesDeAdmin,
+  registrarLimpadorDeCachesDeAdmin,
+} from "@/utils/admin-cache-generation";
 import { PrazoEsgotado, comPrazo } from "@/utils/com-prazo";
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -101,6 +109,13 @@ let buscaEmVoo: Promise<RetratoDoPainel> | null = null;
 let geracaoDaBuscaEmVoo = 0;
 // Recarga FORÇADA pedida com uma busca em voo: roda uma busca depois dela.
 let buscaForcadaSeguinte: Promise<RetratoDoPainel> | null = null;
+
+registrarLimpadorDeCachesDeAdmin(() => {
+  retratoEmCache = null;
+  buscaEmVoo = null;
+  buscaForcadaSeguinte = null;
+  geracaoDoPainel += 1;
+});
 
 // O prazo vale POR leitura: a que estoura vira o erro DELA (`error`) e a outra
 // continua valendo — a assinatura pendurada não apaga os números de hoje.
@@ -204,8 +219,12 @@ function buscarCoalescido(forcar = false): Promise<RetratoDoPainel> {
     // fresco, um retrato anterior à mudança. Enfileira UMA busca nova para
     // depois dela; forçadas simultâneas compartilham essa mesma busca.
     if (!buscaForcadaSeguinte) {
-      const seguinte: Promise<RetratoDoPainel> = buscaEmVoo.then(() => {
-        buscaForcadaSeguinte = null;
+      const geracaoAdminSeguinte = lerGeracaoDosCachesDeAdmin();
+      const seguinte: Promise<RetratoDoPainel> = buscaEmVoo.then((retrato) => {
+        if (buscaForcadaSeguinte === seguinte) buscaForcadaSeguinte = null;
+        if (geracaoAdminSeguinte !== lerGeracaoDosCachesDeAdmin()) {
+          return retrato;
+        }
         return buscarCoalescido();
       });
       buscaForcadaSeguinte = seguinte;
@@ -214,6 +233,7 @@ function buscarCoalescido(forcar = false): Promise<RetratoDoPainel> {
   }
   const iniciadaEm = Date.now();
   const geracao = geracaoDoPainel;
+  const geracaoAdmin = lerGeracaoDosCachesDeAdmin();
   geracaoDaBuscaEmVoo = geracao;
   // Rede que conecta e não responde: sem prazo, esta promessa ficaria em
   // `buscaEmVoo` por minutos e toda recarga (Sincronizar, volta ao Início, aviso
@@ -238,6 +258,10 @@ function buscarCoalescido(forcar = false): Promise<RetratoDoPainel> {
       };
     })
     .then((retrato) => {
+      // Logout/troca de conta/revogação durante o voo: não regrava o cache.
+      if (geracaoAdmin !== lerGeracaoDosCachesDeAdmin()) {
+        return retrato;
+      }
       // Falha não apaga o último retrato bom: os números anteriores ficam
       // na tela, com o aviso de erro por cima — mas só os DE HOJE: o "Hoje"
       // de ontem nunca fica na tela como se fosse o de agora.
@@ -315,9 +339,6 @@ export function usePainelInicio(active: boolean): EstadoDoPainelInicio {
   const montadoRef = useRef(true);
   // O respiro da abertura ainda não terminou: a consulta inicial não saiu.
   const aberturaPendenteRef = useRef(false);
-  // Saída do canal de pedidos ainda sem confirmação do servidor (ver o efeito
-  // do tempo real). `null` = nada saindo.
-  const saidaDoCanalRef = useRef<Promise<unknown> | null>(null);
 
   useEffect(() => {
     montadoRef.current = true;
@@ -334,6 +355,7 @@ export function usePainelInicio(active: boolean): EstadoDoPainelInicio {
   // Sem nada em mãos (ou só com números de ontem, que nunca valem como
   // "Hoje"), a falha aparece como sempre.
   const carregar = useCallback(async (forcar: boolean, silenciosa = false) => {
+    const geracaoAdmin = lerGeracaoDosCachesDeAdmin();
     if (!forcar && retratoEmCache && retratoFresco(retratoEmCache)) {
       setRetrato(retratoEmCache);
       return;
@@ -342,12 +364,14 @@ export function usePainelInicio(active: boolean): EstadoDoPainelInicio {
     if (!silenciosa) setCarregando(true);
     try {
       let novo = await buscarCoalescido(forcar);
+      if (geracaoAdmin !== lerGeracaoDosCachesDeAdmin()) return;
       // A busca saiu num dia e voltou em outro (virou a meia-noite durante o
       // voo): o retrato é de ontem. Refaz UMA vez — a nova já sai no dia de
       // hoje — em vez de deixar a tela em esqueleto até alguém mexer. Sem
       // `forcar`: quem esperava a mesma busca entra na MESMA busca nova.
       if (diaDaLeitura(novo) !== hojeEmSaoPaulo()) {
         novo = await buscarCoalescido();
+        if (geracaoAdmin !== lerGeracaoDosCachesDeAdmin()) return;
       }
       // Só o painel decide: com o painel novo bom, ele entra mesmo que a
       // assinatura tenha falhado (o erro dela segue o caminho de sempre).
@@ -410,8 +434,10 @@ export function usePainelInicio(active: boolean): EstadoDoPainelInicio {
     let geracaoDoCanal = 0;
 
     const recarregarJa = (silenciosa = canalJaCaiu) => {
+      if (encerrado) return;
       if (espera) clearTimeout(espera);
       espera = setTimeout(() => {
+        if (encerrado) return;
         espera = null;
         const geracao = geracaoDoCanal;
         void carregar(true, silenciosa).then(() => {
@@ -424,6 +450,7 @@ export function usePainelInicio(active: boolean): EstadoDoPainelInicio {
     };
 
     const aoMudarPedido = () => {
+      if (encerrado) return;
       if (
         typeof document !== "undefined" &&
         document.visibilityState === "hidden"
@@ -452,6 +479,7 @@ export function usePainelInicio(active: boolean): EstadoDoPainelInicio {
 
     let canal: ReturnType<typeof supabase.channel> | null = null;
     const assinar = () => {
+      if (encerrado) return;
       canal = supabase
         .channel("admin-inicio-pedidos")
         .on(
@@ -492,34 +520,26 @@ export function usePainelInicio(active: boolean): EstadoDoPainelInicio {
         setCanalVivo(false);
       }
     };
-    // Voltou à tela antes de o servidor confirmar a saída do canal de antes:
-    // `supabase.channel(nome)` devolveria o canal ANTIGO (o realtime-js
-    // devolve o que ainda está na lista com o mesmo nome) e o `.subscribe()`
-    // dele não faria nada (só entra canal fechado) — os números paravam até a
-    // próxima entrada. Espera a saída e assina.
-    const saidaAnterior = saidaDoCanalRef.current;
-    if (saidaAnterior) {
-      void saidaAnterior.then(() => {
-        if (!encerrado) assinar();
-      });
-    } else {
-      assinar();
-    }
+    // Voltou à tela (ou remontou) antes de o servidor confirmar a saída do
+    // canal de antes: `supabase.channel(nome)` devolveria o canal ANTIGO (o
+    // realtime-js devolve o que ainda está na lista com o mesmo nome) e o
+    // `.subscribe()` dele não faria nada (só entra canal fechado) — os números
+    // paravam até a próxima entrada. Espera a saída no registro do módulo e
+    // só assina se este efeito ainda estiver ativo.
+    abrirAposSaidaDoCanal("admin-inicio-pedidos", () => !encerrado, assinar);
     document.addEventListener("visibilitychange", aoMudarVisibilidade);
 
     return () => {
       encerrado = true;
-      if (espera) clearTimeout(espera);
+      if (espera) {
+        clearTimeout(espera);
+        espera = null;
+      }
       document.removeEventListener("visibilitychange", aoMudarVisibilidade);
-      if (!canal) return;
-      // `allSettled`: saída que falha ou expira também termina (o realtime-js
-      // fecha o canal no "timed out"); a espera nunca fica pendurada.
-      const saida: Promise<unknown> = Promise.allSettled([
-        supabase.removeChannel(canal),
-      ]).then(() => {
-        if (saidaDoCanalRef.current === saida) saidaDoCanalRef.current = null;
-      });
-      saidaDoCanalRef.current = saida;
+      if (canal) {
+        void registrarSaidaDoCanal("admin-inicio-pedidos", canal);
+        canal = null;
+      }
     };
   }, [active, temSessao, carregar]);
 
@@ -574,4 +594,40 @@ export function usePainelInicio(active: boolean): EstadoDoPainelInicio {
     desatualizado: !canalVivo || releituraFalhou,
     atualizar,
   };
+}
+
+/**
+ * A loja aceita pedido novo agora? Só a pergunta, para telas que não são o
+ * Início (hoje, "Avisar clientes"): a mesma `situacao_das_vendas_da_loja()` e
+ * a mesma leitura do cartão da assinatura, sem puxar o resto do painel nem o
+ * canal de tempo real. Lê uma vez ao abrir. Falha, prazo, rede ou resposta
+ * torta viram `null` ("não sei"): a tela que usa isto nunca afirma pausa sem o
+ * banco dizer.
+ */
+export function useSituacaoDasVendas(ativo: boolean): SituacaoDasVendas | null {
+  const [situacao, setSituacao] = useState<SituacaoDasVendas | null>(null);
+
+  useEffect(() => {
+    if (!ativo) return;
+    let cancelado = false;
+    void (async () => {
+      try {
+        const resposta = await comPrazoDaLeitura(
+          supabase.rpc("situacao_das_vendas_da_loja"),
+        );
+        if (cancelado) return;
+        setSituacao(
+          resposta.error ? null : lerSituacaoDasVendas(resposta.data),
+        );
+      } catch (erro) {
+        console.warn("[useSituacaoDasVendas] leitura falhou:", erro);
+        if (!cancelado) setSituacao(null);
+      }
+    })();
+    return () => {
+      cancelado = true;
+    };
+  }, [ativo]);
+
+  return situacao;
 }

@@ -433,13 +433,13 @@ describe("AdminPushView — o envio não engole o aviso do app, e o histórico n
     // meio da corrida em vez de num cliente já sem aparelho desde sempre.
     estadoDoBanco.alvosDoClienteEspecifico = [
       {
-        user_id: "cliente-sem-aparelho",
+        user_id: "00000000-0000-4000-8000-000000000001",
         endpoint: "e1",
         p256dh: "p1",
         auth: "a1",
       },
     ];
-    await abrirTela("cliente-sem-aparelho");
+    await abrirTela("00000000-0000-4000-8000-000000000001");
     await preencherMensagem("Oferta especial", "Corre que acaba hoje!");
 
     estadoDoBanco.alvosDoClienteEspecifico = [];
@@ -448,7 +448,7 @@ describe("AdminPushView — o envio não engole o aviso do app, e o histórico n
 
     expect(inserts.notificacoes).toHaveLength(1);
     expect(inserts.notificacoes[0]).toMatchObject({
-      usuario_id: "cliente-sem-aparelho",
+      usuario_id: "00000000-0000-4000-8000-000000000001",
       titulo: "Oferta especial",
       mensagem: "Corre que acaba hoje!",
     });
@@ -485,13 +485,13 @@ describe("AdminPushView — o envio não engole o aviso do app, e o histórico n
   it("cliente específico COM aparelho: continua criando o log de envio e o aviso no app (sem regressão)", async () => {
     estadoDoBanco.alvosDoClienteEspecifico = [
       {
-        user_id: "cliente-com-aparelho",
+        user_id: "00000000-0000-4000-8000-000000000002",
         endpoint: "https://push.example/2",
         p256dh: "p2",
         auth: "a2",
       },
     ];
-    await abrirTela("cliente-com-aparelho");
+    await abrirTela("00000000-0000-4000-8000-000000000002");
     await preencherMensagem("Chegou novidade", "Confere lá na loja!");
 
     await clicarEnviar();
@@ -500,7 +500,7 @@ describe("AdminPushView — o envio não engole o aviso do app, e o histórico n
     expect(invokeSendPush).toHaveBeenCalledTimes(1);
     expect(inserts.notificacoes).toHaveLength(1);
     expect(inserts.notificacoes[0]).toMatchObject({
-      usuario_id: "cliente-com-aparelho",
+      usuario_id: "00000000-0000-4000-8000-000000000002",
     });
   });
 
@@ -575,7 +575,7 @@ describe("AdminPushView — o envio não engole o aviso do app, e o histórico n
   describe("Conserto 3 — cliente específico sem aparelho não trava mais o botão", () => {
     it("cliente específico sem aparelho, medido como zero (sem corrida): o botão fica HABILITADO e a tela avisa antes do clique", async () => {
       estadoDoBanco.alvosDoClienteEspecifico = [];
-      await abrirTela("cliente-sem-aparelho");
+      await abrirTela("00000000-0000-4000-8000-000000000001");
 
       expect(botaoEnviar()?.disabled).toBe(false);
       expect(texto()).toMatch(/não tem aparelho/i);
@@ -601,6 +601,7 @@ describe("AdminPushView — o envio não engole o aviso do app, e o histórico n
     });
 
     it("alcance desconhecido (a medição falhou): o botão continua DESABILITADO, mesmo com cliente específico", async () => {
+      const idSemMedicao = "00000000-0000-4000-8000-000000000003";
       const { supabase } = await import("@/lib/supabase");
       const original = supabase.rpc;
       (supabase as any).rpc = vi.fn(
@@ -608,7 +609,7 @@ describe("AdminPushView — o envio não engole o aviso do app, e o histórico n
           if (
             (nome === "get_segmented_push_targets" ||
               nome === "get_segmented_push_count") &&
-            args.p_segment === "cliente-sem-medicao"
+            args.p_segment === idSemMedicao
           ) {
             // A medição agora usa a count — as DUAS falham para este
             // cliente, que é o cenário (o banco não conseguiu medir).
@@ -625,7 +626,7 @@ describe("AdminPushView — o envio não engole o aviso do app, e o histórico n
         },
       );
 
-      await abrirTela("cliente-sem-medicao");
+      await abrirTela(idSemMedicao);
 
       expect(botaoEnviar()?.disabled).toBe(true);
       // Sem medição não há como saber se falta aparelho — não afirma isso.
@@ -642,7 +643,7 @@ describe("AdminPushView — o envio não engole o aviso do app, e o histórico n
   describe("Conserto 4 — insert do aviso recusado pelo banco não vira sucesso", () => {
     it("cliente específico sem aparelho: se o banco recusar o insert do aviso, a tela NÃO diz que registrou, e o texto continua no formulário", async () => {
       estadoDoBanco.alvosDoClienteEspecifico = [];
-      await abrirTela("cliente-sem-aparelho");
+      await abrirTela("00000000-0000-4000-8000-000000000001");
       await preencherMensagem("Oferta especial", "Corre que acaba hoje!");
 
       // Recusa de verdade do banco traz código (RLS = 42501). Erro SEM código

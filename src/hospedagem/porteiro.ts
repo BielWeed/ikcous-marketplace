@@ -25,6 +25,7 @@ import { readPublicStoreIdentity } from "../lib/publicStoreIdentity";
 import { assertPublicSupabaseKey } from "../lib/publicSupabaseKey";
 import type { PublicStoreIdentity } from "../lib/storeIdentity";
 import { identityRevision } from "../lib/storeIdentity";
+import { cabecalhosPostgrest } from "./cabecalhosPostgrest";
 import type { Cartaz } from "./cartaz";
 import {
   escolherBannerDoTopo,
@@ -42,6 +43,12 @@ import { deployDoHtml, idDoDeploy } from "./marcaDoDeploy";
 // importou JSON, o Deno dos testes recusa JSON sem atributo, e quebrar o
 // porteiro quebra TODAS as lojas só em produção). Um teste exige igualdade.
 import { NIVEL_EXIGIDO } from "./nivel-exigido";
+// Reserva da caderneta (T3/T4 do plano da reserva): a cópia da caderneta
+// guardada fora dela. Ordem das checagens em `resolverFichaViaRede`: (1) a
+// caderneta, e na falha/`miss` a reserva dá a conexão da loja; (2) a loja
+// resolvida (identidade + domínio, `decidirConcordancia`) no banco dela; (3)
+// SÓ ENTÃO a válvula de nível, que vale para a conexão venha de onde vier.
+import { entradaDaReserva } from "./reservaDaCaderneta";
 import {
   decidirValvula,
   respostaEmAtualizacao,
@@ -205,7 +212,9 @@ export interface AmbientePorteiro {
 export interface ConexaoResolvida {
   readonly supabaseUrl: string;
   readonly publishableKey: string;
-  readonly origem: "caderneta" | "projeto";
+  /** `reserva` = veio da reserva da caderneta (T3/T4 do plano da reserva),
+   * nunca sem a conferência de domínio no banco da própria loja. */
+  readonly origem: "caderneta" | "projeto" | "reserva";
 }
 
 /**
@@ -227,8 +236,16 @@ export interface ConexaoResolvida {
  * inteira em 60 s. `atenderPorteiro` escreve este valor em `x-ikcous-caderneta` em
  * toda resposta que produz — inclusive quando a resposta final é a ficha
  * antiga servida por stale-if-error.
+ *
+ * `reserva` (plano `PLANO-RESERVA-DA-CADERNETA-26-11.md`, T3/T4): a caderneta
+ * falhou (ou disse `miss` para um host que a reserva conhece), não havia ficha
+ * de até 1 h, e a conexão veio da RESERVA (`lerReserva`) — sempre conferida
+ * no banco da própria loja como qualquer outra. Vale também para a decisão
+ * tomada depois dela (`discorda`, `encaminha`, banco da loja fora do ar):
+ * diz que a conexão daquela tentativa veio da reserva. Reserva que não dá
+ * conexão deixa o estado da caderneta como estava (`erro` ou `miss`).
  */
-export type EstadoCaderneta = "hit" | "miss" | "erro" | "ausente";
+export type EstadoCaderneta = "hit" | "miss" | "erro" | "ausente" | "reserva";
 
 /** L8 (estado de vida da loja): os dois estados em que a caderneta CONHECE a
  * loja mas ela não abre — `adormecida` (parou de pagar; volta quando acordar)
@@ -277,10 +294,12 @@ export type ResultadoCaderneta =
 /**
  * Injeta a chamada real à RPC `resolver_loja` (T5) — nunca fetch direto
  * dentro deste arquivo, para o teste de unidade não precisar de rede.
- * Convenção de chamada (rodada B, decisão da hub): `apikey`/`Authorization`
- * levam a chave PÚBLICA do projeto da PRINCIPAL (`frotaApikey` — é o que o
- * PostgREST exige para sequer alcançar a RPC); o segredo (`frotaChave`)
- * viaja SÓ no corpo JSON, por `POST` — nunca em cabeçalho nem em URL.
+ * Convenção de chamada (rodada B, decisão da hub): `apikey` (e
+ * `Authorization: Bearer` só quando for `anon-jwt` legado, via
+ * `cabecalhosPostgrest`) leva a chave PÚBLICA do projeto da PRINCIPAL
+ * (`frotaApikey` — é o que o PostgREST exige para sequer alcançar a RPC); o
+ * segredo (`frotaChave`) viaja SÓ no corpo JSON, por `POST` — nunca em
+ * cabeçalho nem em URL.
  */
 export type ResolverLojaNaCaderneta = (
   host: string,
@@ -370,16 +389,24 @@ export async function resolverConexao(
       VITE_SUPABASE_PUBLISHABLE_KEY: ambiente.VITE_SUPABASE_PUBLISHABLE_KEY,
       VITE_SUPABASE_ANON_KEY: ambiente.VITE_SUPABASE_ANON_KEY,
     });
+    const urlNormalizada = supabaseUrl.replace(/\/+$/, "");
     if (
-      supabaseUrl === "" ||
+      urlNormalizada === "" ||
       chave.valor === "" ||
       !chaveEhPublica(chave.valor)
     )
       return null;
-    return { supabaseUrl, publishableKey: chave.valor, origem: "projeto" };
+    return {
+      supabaseUrl: urlNormalizada,
+      publishableKey: chave.valor,
+      origem: "projeto",
+    };
   };
 
-  const frotaUrl = cleanEnvVar(ambiente.IKCOUS_FROTA_URL ?? "");
+  const frotaUrl = cleanEnvVar(ambiente.IKCOUS_FROTA_URL ?? "").replace(
+    /\/+$/,
+    "",
+  );
   const frotaApikey = cleanEnvVar(ambiente.IKCOUS_FROTA_APIKEY ?? "");
   const frotaChave = cleanEnvVar(ambiente.IKCOUS_FROTA_CHAVE ?? "");
   if (
@@ -417,7 +444,14 @@ export async function resolverConexao(
   if (resultado.tipo === "erro") throw new FalhaRpcCaderneta(resultado.versao);
   if (!chaveEhPublica(resultado.conexao.publishableKey))
     return { conexao: null, caderneta: "erro", ...versao };
-  return { conexao: resultado.conexao, caderneta: "hit", ...versao };
+  return {
+    conexao: {
+      ...resultado.conexao,
+      supabaseUrl: resultado.conexao.supabaseUrl.replace(/\/+$/, ""),
+    },
+    caderneta: "hit",
+    ...versao,
+  };
 }
 
 function chaveEhPublica(chave: string): boolean {
@@ -727,6 +761,22 @@ export function marcarVersaoDaCaderneta(
   });
 }
 
+/** T4 da reserva: o "não achei" (`sem-loja` com `miss`) diz se havia reserva
+ * para tentar — `ligada` com leitor injetado, `desligada` sem. É o sinal que o
+ * portão da publicação confere no candidato (a reserva configurada). */
+function marcarReservaNoNaoAchei(
+  resposta: Response,
+  reservaLigada: boolean,
+): Response {
+  const cabecalhos = new Headers(resposta.headers);
+  cabecalhos.set("x-ikcous-reserva", reservaLigada ? "ligada" : "desligada");
+  return new Response(resposta.body, {
+    status: resposta.status,
+    statusText: resposta.statusText,
+    headers: cabecalhos,
+  });
+}
+
 // ─── respostaEncaminhamento ─────────────────────────────────────────────────
 
 /**
@@ -795,7 +845,7 @@ const LER_CONFIGURACAO_PUBLICA_MAX_BYTES = 256 * 1024;
  * materializando o corpo inteiro antes de checar) se o teto for excedido —
  * mesma defesa de `readBytes` em `publicStoreIdentity.ts`, sem o parâmetro
  * `exactBytes` (aqui não há tamanho esperado a priori). */
-async function lerCorpoComTeto(
+export async function lerCorpoComTeto(
   response: Response,
   signal: AbortSignal,
   maxBytes: number,
@@ -894,10 +944,7 @@ async function lerConfiguracaoPublicaComSinal(
 ): Promise<ConfiguracaoPublicaResolvida> {
   const url = `${conexao.supabaseUrl}/rest/v1/v_store_config?select=${SELECT_CONFIGURACAO_PUBLICA}&id=eq.1&limit=2`;
   const resposta = await fetchImpl(url, {
-    headers: {
-      apikey: conexao.publishableKey,
-      Authorization: `Bearer ${conexao.publishableKey}`,
-    },
+    headers: cabecalhosPostgrest(conexao.publishableKey),
     signal,
     redirect: "error",
     credentials: "omit",
@@ -1065,11 +1112,9 @@ async function lerNivelDoBanco(
       `${conexao.supabaseUrl}/rest/v1/rpc/nivel_do_banco`,
       {
         method: "POST",
-        headers: {
-          apikey: conexao.publishableKey,
-          Authorization: `Bearer ${conexao.publishableKey}`,
+        headers: cabecalhosPostgrest(conexao.publishableKey, {
           "content-type": "application/json",
-        },
+        }),
         body: "{}",
         signal: sinal,
         redirect: "error",
@@ -1099,10 +1144,7 @@ async function lerContatoDaLoja(
     const resposta = await fetchImpl(
       `${conexao.supabaseUrl}/rest/v1/v_store_config?select=whatsapp_number&id=eq.1&limit=2`,
       {
-        headers: {
-          apikey: conexao.publishableKey,
-          Authorization: `Bearer ${conexao.publishableKey}`,
-        },
+        headers: cabecalhosPostgrest(conexao.publishableKey),
         signal: sinal,
         redirect: "error",
         credentials: "omit",
@@ -1161,8 +1203,11 @@ export interface RecuoAposFalha {
  *     (`RECUO_APOS_FALHA_MS`). O "não achei" (`miss`) com ficha de até 1 h
  *     segue o MESMO caminho (26/11/2026): zero linhas para a frota inteira
  *     não pode fechar todas as lojas; sem ficha que valha, ele fecha;
- *   - falha sem ficha que valha: 503 `banco-indisponivel`, e 10 s de recuo
- *     sem perguntar (`RECUO_SEM_FICHA_MS`), no mapa do host sem ficha;
+ *   - falha (ou `miss`) sem ficha que valha, com a reserva conhecendo o host
+ *     (`lerReserva`): a loja abre pela conexão da reserva, conferida no banco
+ *     dela, e a ficha nasce com `caderneta: "reserva"`;
+ *   - falha sem ficha que valha nem reserva: 503 `banco-indisponivel`, e 10 s
+ *     de recuo sem perguntar (`RECUO_SEM_FICHA_MS`), no mapa do host sem ficha;
  *   - cada recuo aberto escreve UMA linha `[porteiro]` no log (host, etapa,
  *     nome da causa, estado da caderneta, duração; nunca chave nem URL). */
 export const CACHE_FRESCO_MS = 60_000;
@@ -1289,6 +1334,14 @@ export interface DependenciasPorteiro {
    * esperam a MESMA busca. Opcional: sem ele, cada pedido busca sozinho. */
   readonly indexHtmlEmVoo?: Map<string, Promise<IndexHtmlBaixado>>;
   readonly resolverNaCaderneta?: ResolverLojaNaCaderneta;
+  /** A RESERVA da caderneta (plano `PLANO-RESERVA-DA-CADERNETA-26-11.md`): lê
+   * o documento `reserva_v1` CRU — este arquivo o confere com
+   * `entradaDaReserva`, nunca confia no formato. Só é chamado quando a
+   * caderneta falhou (ou disse `miss`) e o host não tem ficha de até 1 h, uma
+   * vez por resolução compartilhada. Quem injeta garante que ele termina
+   * (prazo próprio): uma leitura pendurada segura a resolução do host. Lançar
+   * ou devolver nada = sem reserva. Ausente = reserva desligada. */
+  readonly lerReserva?: () => Promise<unknown>;
   /** Injetável só para teste; produção usa `readPublicStoreIdentity` real. */
   readonly lerIdentidade?: typeof readPublicStoreIdentity;
   /** `Map` de módulo — vive em `middleware.ts`, uma vez por isolate, e é
@@ -1313,6 +1366,10 @@ export interface DependenciasPorteiro {
   /** Cache dos ids do sitemap, também um `Map` de módulo de `middleware.ts`.
    * Opcional: sem ele (teste, chamada avulsa) cada pedido lê o banco. */
   readonly cacheMapa?: Map<string, EntradaCacheMapa>;
+  /** Buscas dos ids do sitemap em andamento por `host|supabaseUrl`: pedidos
+   * simultâneos esperam a MESMA leitura do catálogo (nunca a `Response`).
+   * Opcional: sem ele, cada pedido lê sozinho. */
+  readonly mapaEmVoo?: Map<string, Promise<readonly string[]>>;
   /** Relógio injetável — testes avançam o tempo sem `sleep`. */
   readonly agora?: () => number;
   /** O `context.waitUntil` da borda: mantém a função viva depois da resposta.
@@ -1481,11 +1538,66 @@ export interface FichaResolvida {
  * falhas, igual a `resolverFichaViaRede`. */
 export type ResolucaoEmVoo = Promise<FichaResolvida>;
 
+/** A conexão que a reserva guarda para ESTE host, ou `null` (sem leitor, leitor
+ * que lança, documento ou entrada fora do formato, host ausente). Nunca lança:
+ * reserva que não responde é só "sem reserva". */
+async function conexaoDaReserva(
+  host: string,
+  deps: DependenciasPorteiro,
+): Promise<ConexaoResolvida | null> {
+  if (!deps.lerReserva) return null;
+  let documento: unknown;
+  try {
+    documento = await deps.lerReserva();
+  } catch {
+    return null;
+  }
+  const entrada = entradaDaReserva(documento, host);
+  if (!entrada) return null;
+  return { ...entrada, origem: "reserva" };
+}
+
+/**
+ * A caderneta não deu a loja — falhou de verdade (`FalhaRpcCaderneta`: rede,
+ * prazo, HTTP fora de 2xx, corpo malformado) ou disse `miss` — e o host não
+ * tem ficha de até 1 h (`permitirReserva`). Se a reserva conhece o host, a
+ * resolução segue com a conexão dela e `caderneta: "reserva"`, pelo MESMO
+ * caminho de qualquer conexão: identidade e `dominio_publico` lidos no banco
+ * da própria loja, `decidirConcordancia` decide. Se não conhece, `null`, e
+ * quem chama segue como antes (a falha relança; o `miss` fecha). A marca de
+ * versão da caderneta não viaja: quem deu a conexão foi a reserva.
+ *
+ * NUNCA chega aqui: loja adormecida/encerrada (decisão explícita, antes),
+ * chave anômala (retorno `erro` sem conexão, não falha), caderneta `ausente`
+ * (preview), falha no banco da loja que a caderneta apontou.
+ */
+async function resolucaoPelaReserva(
+  host: string,
+  deps: DependenciasPorteiro,
+  permitirReserva: boolean,
+): Promise<ResolucaoConexao | null> {
+  if (!permitirReserva) return null;
+  const conexao = await conexaoDaReserva(host, deps);
+  if (!conexao) return null;
+  return { conexao, caderneta: "reserva" };
+}
+
+/** A caderneta respondeu "não achei" — e só isso: sem conexão, sem estado de
+ * vida, rótulo `miss` (a chave anômala sai `erro` e nunca entra). */
+function ehMissDaCaderneta(resolucao: ResolucaoConexao): boolean {
+  return (
+    resolucao.caderneta === "miss" &&
+    resolucao.conexao === null &&
+    resolucao.foraDoAr === undefined
+  );
+}
+
 async function resolverFichaViaRede(
   host: string,
   url: URL,
   ambiente: AmbientePorteiro,
   deps: DependenciasPorteiro,
+  permitirReserva: boolean,
 ): Promise<FichaResolvida> {
   // `caderneta` só é conhecida DEPOIS de `resolverConexao` resolver (ou
   // lançar) — por isso a chamada entrou para DENTRO do `try` (ADENDO B.1):
@@ -1502,11 +1614,35 @@ async function resolverFichaViaRede(
   const relogio = deps.agora ?? Date.now;
   const inicio = relogio();
   try {
-    const resolucao = await resolverConexao(
-      host,
-      ambiente,
-      deps.resolverNaCaderneta,
-    );
+    let resolucao: ResolucaoConexao;
+    try {
+      resolucao = await resolverConexao(
+        host,
+        ambiente,
+        deps.resolverNaCaderneta,
+      );
+    } catch (falha) {
+      // A RPC falhou de verdade: a reserva, se valer e conhecer o host; senão
+      // a mesma falha segue para o `catch` de baixo (stale-if-error).
+      if (!(falha instanceof FalhaRpcCaderneta)) throw falha;
+      const pelaReserva = await resolucaoPelaReserva(
+        host,
+        deps,
+        permitirReserva,
+      );
+      if (!pelaReserva) throw falha;
+      resolucao = pelaReserva;
+    }
+    // "Não achei" sem ficha: a reserva, se conhecer o host; senão o `miss`
+    // fecha a loja como sempre (e é guardado 60 s).
+    if (ehMissDaCaderneta(resolucao)) {
+      const pelaReserva = await resolucaoPelaReserva(
+        host,
+        deps,
+        permitirReserva,
+      );
+      if (pelaReserva) resolucao = pelaReserva;
+    }
     caderneta = resolucao.caderneta;
     versao = resolucao.versaoCaderneta;
     etapa = "banco-da-loja";
@@ -1618,16 +1754,24 @@ async function resolverFichaViaRede(
 /** Pedidos do mesmo host esperam a MESMA resolução (na hora ou em segundo
  * plano). Ela não depende do caminho do pedido (o encaminhamento monta o
  * destino por pedido) e a `publicUrl` é refeita por pedido. A entrada sai do
- * mapa quando a resolução termina, com sucesso ou erro. */
+ * mapa quando a resolução termina, com sucesso ou erro.
+ *
+ * `permitirReserva` é o de QUEM ABRIU a resolução; quem chega depois herda.
+ * Sem perigo nos dois sentidos: uma resolução aberta SEM ficha só é
+ * encontrada por pedidos também sem ficha (a ficha deste host só nasce do fim
+ * dela); uma aberta COM ficha (revalidação, ou ficha prestes a passar de 1 h)
+ * pode ser herdada por um pedido que já ficou sem — esse recebe, no máximo
+ * uma vez, o 503 de antes da reserva, e a próxima resolução já a permite. */
 function resolucaoCompartilhada(
   host: string,
   url: URL,
   ambiente: AmbientePorteiro,
   deps: DependenciasPorteiro,
+  permitirReserva: boolean,
 ): ResolucaoEmVoo {
   const emVoo = deps.resolucoesEmVoo?.get(host);
   if (emVoo) return emVoo;
-  const nova = resolverFichaViaRede(host, url, ambiente, deps);
+  const nova = resolverFichaViaRede(host, url, ambiente, deps, permitirReserva);
   const mapa = deps.resolucoesEmVoo;
   if (mapa) {
     mapa.set(host, nova);
@@ -1767,7 +1911,14 @@ function revalidarEmSegundoPlano(
   waitUntil: (promessa: Promise<unknown>) => void,
 ): void {
   const relogio = deps.agora ?? Date.now;
-  const revalidacao = resolucaoCompartilhada(host, url, ambiente, deps).then(
+  // Só revalida quem TEM ficha de até 1 h: a reserva nunca é lida aqui.
+  const revalidacao = resolucaoCompartilhada(
+    host,
+    url,
+    ambiente,
+    deps,
+    false,
+  ).then(
     (resolvida) => {
       guardarComTeto(deps.cache, host, {
         ficha: resolvida.ficha,
@@ -1997,9 +2148,12 @@ export async function obterFichaValidada(
   ) {
     return {
       tipo: "manutencao",
-      resposta: marcarVersaoDaCaderneta(
-        respostaManutencao("sem-loja", "miss"),
-        semLojaGuardada.versaoCaderneta,
+      resposta: marcarReservaNoNaoAchei(
+        marcarVersaoDaCaderneta(
+          respostaManutencao("sem-loja", "miss"),
+          semLojaGuardada.versaoCaderneta,
+        ),
+        deps.lerReserva !== undefined,
       ),
     };
   }
@@ -2042,7 +2196,14 @@ export async function obterFichaValidada(
   // em segundo plano (uma só por host: se já há resolução em voo para este
   // host, ela é que vai renovar a ficha). O estado servido é o último
   // conhecido: o da falha, se a ficha já passou por um recuo (vencido).
-  if (doCache && fichaNaReserva && deps.waitUntil) {
+  // A primeira visita após vencer o prazo de uma ficha em manutenção
+  // espera a nova leitura. Assim a saída da manutenção aparece nessa visita.
+  if (
+    doCache &&
+    fichaNaReserva &&
+    deps.waitUntil &&
+    !doCache.ficha.configuracao?.manutencao
+  ) {
     if (!deps.resolucoesEmVoo?.has(host))
       revalidarEmSegundoPlano(
         host,
@@ -2061,7 +2222,16 @@ export async function obterFichaValidada(
     };
   }
   try {
-    const resolvida = await resolucaoCompartilhada(host, url, ambiente, deps);
+    // A reserva só vale para quem não tem ficha de até 1 h: com ela, a ficha
+    // velha (stale-if-error, abaixo) é a resposta à falha, e a reserva nem é
+    // lida.
+    const resolvida = await resolucaoCompartilhada(
+      host,
+      url,
+      ambiente,
+      deps,
+      !fichaNaReserva,
+    );
     guardarComTeto(deps.cache, host, {
       ficha: resolvida.ficha,
       quando: agora,
@@ -2149,17 +2319,21 @@ export async function obterFichaValidada(
       // Só o "não achei" DEFINITIVO da caderneta (`miss`) é guardado. A
       // chave anômala também vira `sem-loja`, mas com `caderneta: "erro"`:
       // é resposta estranha, não "não achei", e pergunta de novo.
-      if (ehNaoAchei(erro))
+      const naoAchei = ehNaoAchei(erro);
+      if (naoAchei)
         guardarComTeto(deps.cacheSemLoja, host, {
           quando: agora,
           ...comVersao(erro.versaoCaderneta),
         });
+      const resposta = marcarVersaoDaCaderneta(
+        respostaManutencao(erro.motivo, erro.caderneta),
+        erro.versaoCaderneta,
+      );
       return {
         tipo: "manutencao",
-        resposta: marcarVersaoDaCaderneta(
-          respostaManutencao(erro.motivo, erro.caderneta),
-          erro.versaoCaderneta,
-        ),
+        resposta: naoAchei
+          ? marcarReservaNoNaoAchei(resposta, deps.lerReserva !== undefined)
+          : resposta,
       };
     }
     // Falha de rede/schema (não é uma DECISÃO): stale-if-error por até 1h.
@@ -2344,15 +2518,32 @@ async function atenderMapaDoSite(
   if (guardado && agora - guardado.quando < CACHE_MAPA_FRESCO_MS)
     return responder(guardado.ids, "completo");
 
+  const emVoo = deps.mapaEmVoo;
+  let busca = emVoo?.get(chaveDoCache);
+  if (!busca) {
+    const novaBusca = (async (): Promise<readonly string[]> => {
+      const ids = await buscarIdsDosProdutos(
+        {
+          supabaseUrl: ficha.conexao.supabaseUrl,
+          publishableKey: ficha.conexao.publishableKey,
+        },
+        { fetchImpl: deps.fetchImpl },
+      );
+      guardarComTeto(deps.cacheMapa, chaveDoCache, { ids, quando: agora });
+      return ids;
+    })();
+    busca = novaBusca;
+    if (emVoo) {
+      emVoo.set(chaveDoCache, novaBusca);
+      const sair = () => {
+        if (emVoo.get(chaveDoCache) === novaBusca) emVoo.delete(chaveDoCache);
+      };
+      novaBusca.then(sair, sair);
+    }
+  }
+
   try {
-    const ids = await buscarIdsDosProdutos(
-      {
-        supabaseUrl: ficha.conexao.supabaseUrl,
-        publishableKey: ficha.conexao.publishableKey,
-      },
-      { fetchImpl: deps.fetchImpl },
-    );
-    guardarComTeto(deps.cacheMapa, chaveDoCache, { ids, quando: agora });
+    const ids = await busca;
     return responder(ids, "completo");
   } catch (erro) {
     // Falha de leitura NUNCA vira erro para o robô: o último mapa bom DESTA
@@ -2410,10 +2601,7 @@ async function lerBannersDoTopoComSinal(
   // servir, em `escolherBannerDoTopo`.
   const url = `${conexao.supabaseUrl}/rest/v1/banners?select=*&position=eq.home_top&active=eq.true&order=order.asc,id.asc&limit=${LIMITE_DE_BANNERS}`;
   const resposta = await fetchImpl(url, {
-    headers: {
-      apikey: conexao.publishableKey,
-      Authorization: `Bearer ${conexao.publishableKey}`,
-    },
+    headers: cabecalhosPostgrest(conexao.publishableKey),
     signal,
     redirect: "error",
     credentials: "omit",

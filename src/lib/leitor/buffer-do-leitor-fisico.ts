@@ -25,6 +25,7 @@ export interface TeclaDoLeitor {
   readonly ctrlKey?: boolean;
   readonly metaKey?: boolean;
   readonly altKey?: boolean;
+  readonly repeat?: boolean;
   readonly target?: EventTarget | null;
   preventDefault?: () => void;
 }
@@ -111,6 +112,13 @@ export function criarBufferDoLeitorFisico(
       return;
     }
 
+    // 1b. Tecla segurada no teclado (auto-repeat do SO) dispara mais rápido
+    // que `intervaloMaximoMs` e não é leitura de pistola física.
+    if (evento.repeat === true) {
+      limpar();
+      return;
+    }
+
     // 2. Quem está digitando num formulário do admin tem prioridade sobre
     // o leitor físico — ver `focoEstaEmCampoEditavel`.
     if (focoEstaEmCampoEditavel(evento.target)) {
@@ -124,18 +132,20 @@ export function criarBufferDoLeitorFisico(
     }
 
     if (evento.key === "Enter") {
-      if (
+      const codigo = buffer;
+      const valido =
         !burstEmExcesso &&
-        buffer.length >= tamanhoMinimo &&
-        agora() - instanteDaUltimaTecla <= intervaloMaximoMs
-      ) {
+        codigo.trim().length > 0 &&
+        codigo.length >= tamanhoMinimo &&
+        agora() - instanteDaUltimaTecla <= intervaloMaximoMs;
+      limpar();
+      if (valido) {
         // Sem isso o Enter também submeteria o formulário que estiver por
         // perto (o leitor físico manda Enter de verdade, não um evento
         // sintético isolado).
         evento.preventDefault?.();
-        opcoes.aoLer(buffer);
+        opcoes.aoLer(codigo);
       }
-      limpar();
       return;
     }
 

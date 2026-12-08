@@ -22,8 +22,10 @@ const css = readFileSync("src/index.css", "utf8");
 //   "group flex flex-wrap items-center gap-x-3.5 gap-y-1"; na coluna `min-w-0` vira
 //   `min-w-24`; o total ganha `ml-auto`; entra 1 className novo, "whitespace-nowrap",
 //   no preço unitário. Total 211 -> 212; nenhuma outra classe antiga mudou.
+// + linha do tempo do cartão de topo (02/12/2026): entra 1 className novo, "sr-only",
+//   com o estado de cada etapa para leitor de tela. Total 212 -> 213; nenhuma outra mudou.
 const assinaturaDoCelular =
-  "6c64ade19bdf2d9e3af2dcb9310c9087031e89d3053ab78357fb770e81ecc1b9";
+  "731d3a2e711a1996e608cb526c656f99a6dfc25225c88f43c0e7fc75e97387dc";
 const classesOriginais = [
   "fixed inset-x-0 bottom-[var(--folha-acima-da-barra)] top-0 z-50 flex items-end justify-center bg-black/60 backdrop-blur-sm duration-300 animate-in fade-in",
   "relative z-10 max-h-[calc(100dvh-var(--folha-acima-da-barra)-72px)] w-full max-w-md overflow-y-auto rounded-t-[2.5rem] bg-zinc-50 p-6 shadow-2xl duration-300 animate-in slide-in-from-bottom",
@@ -98,15 +100,13 @@ describe("P30 — avisos e avaliação no computador", () => {
     expect(sheet).toContain("fixed inset-0 z-[130] bg-black/50");
     // Descarte já usa 130 e é portalado depois da folha: não fica atrás dela.
     expect(
-      fonte.indexOf(
-        '<AlertDialogContent overlayClassName="z-[130]" className="z-[130]">',
-      ),
+      fonte.indexOf('data-pedido-detalhe-dialogo="confirmacao"'),
     ).toBeGreaterThan(fonte.indexOf("ref={avaliacaoFolhaRef}"));
   });
 
-  it("preserva os 212 literais de celular, inclusive os dois elementos tocados", () => {
+  it("preserva os 213 literais de celular, inclusive os dois elementos tocados", () => {
     const lista = literaisDasClasses(fonte).map(classesDoCelular);
-    expect(lista).toHaveLength(212);
+    expect(lista).toHaveLength(213);
     expect(
       createHash("sha256").update(JSON.stringify(lista)).digest("hex"),
       "classes do celular divergiram da base 251753360; confira a lista de className, não atualize o hash sem investigar",

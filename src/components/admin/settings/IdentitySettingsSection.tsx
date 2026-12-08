@@ -8,7 +8,10 @@ import {
 } from "@/hooks/useStoreIdentityEditor";
 import { nomeTemConteudoVisivel } from "@/lib/nome-visivel";
 import type { IdentityAsset, IdentityAssetRole } from "@/lib/storeIdentity";
-import type { IdentityDraftFields } from "@/lib/storeIdentityDraft";
+import {
+  type IdentityDraftFields,
+  papeisSaoLogo,
+} from "@/lib/storeIdentityDraft";
 import type { View } from "@/types";
 import type { EditorDeMinhaLoja } from "@/views/admin/AdminAboutStoreView";
 import { ChevronRight, Droplet } from "lucide-react";
@@ -69,6 +72,11 @@ export function IdentitySettingsSection({
   const editor = useStoreIdentityEditor(active);
   const [alsoOpening, setAlsoOpening] = useState(false);
   const [discardRequested, setDiscardRequested] = useState(false);
+  useEffect(() => {
+    if (!editor.dirty || !active || editor.phase !== "editing") {
+      setDiscardRequested(false);
+    }
+  }, [editor.dirty, active, editor.phase]);
   useEffect(() => {
     onDirtyChange?.(editor.dirty);
   }, [editor.dirty, onDirtyChange]);
@@ -142,19 +150,23 @@ export function IdentitySettingsSection({
         }}
       />
       <p className="text-xs text-zinc-400">
-        {hint}. Até 20 MB, sem alterar o arquivo original.
+        {hint}.{" "}
+        {target.kind === "asset" && papeisSaoLogo(target.roles)
+          ? "Fotos até 50 MB, reduzidas para 1024 px; SVG até 20 MB."
+          : "Até 20 MB, sem alterar o arquivo original."}
       </p>
     </div>
   );
   const hasConflict = editor.phase === "conflict";
   const waiting = editor.phase === "pending";
   return (
-    <div className="space-y-5 text-zinc-200">
+    <div data-minha-loja-identidade="" className="space-y-5 text-zinc-200">
       <p className="text-sm text-zinc-400">
         A cidade e a UF vêm do endereço da loja, no bloco abaixo. Confira o
         rascunho antes de salvar.
       </p>
       <fieldset
+        data-minha-loja-nome=""
         disabled={editor.locked}
         className="grid grid-cols-1 gap-3 sm:grid-cols-2"
       >
@@ -187,6 +199,7 @@ export function IdentitySettingsSection({
       </fieldset>
       <button
         type="button"
+        data-minha-loja-aparencia=""
         className="flex min-h-11 w-full items-center gap-2 rounded-xl border border-solid border-admin-border px-3 text-left text-xs text-zinc-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-admin-gold"
         disabled={!active}
         onClick={() => onNavigate?.("admin-app-color")}
@@ -198,7 +211,10 @@ export function IdentitySettingsSection({
         <span className="flex-1">A cor do app fica em Aparência do app</span>
         <ChevronRight aria-hidden="true" className="size-4 shrink-0" />
       </button>
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+      <div
+        data-minha-loja-logos=""
+        className="grid grid-cols-1 gap-4 sm:grid-cols-2"
+      >
         {previews.map(([role, label, hint]) => {
           // role comes from the closed preview list.
           // eslint-disable-next-line security/detect-object-injection
@@ -212,7 +228,10 @@ export function IdentitySettingsSection({
               <h3 className="text-[11px] font-black uppercase tracking-[0.2em] text-zinc-500">
                 {label}
               </h3>
-              <div className="flex min-h-32 flex-col items-center justify-center gap-2 rounded-xl bg-admin-surface p-3">
+              <div
+                data-minha-loja-logo=""
+                className="flex min-h-32 flex-col items-center justify-center gap-2 rounded-xl bg-admin-surface p-3"
+              >
                 <img
                   src={url(editor.origin, asset)}
                   alt={`${label} — ${draft.fields.storeName}`}
@@ -502,39 +521,42 @@ export function IdentitySettingsSection({
           </Button>
         )}
       </div>
-      {discardRequested && editor.phase === "editing" && (
-        <div
-          role="group"
-          aria-label="Descartar rascunho de identidade"
-          className="space-y-3 rounded-2xl border border-amber-400/30 bg-amber-400/5 p-4"
-        >
-          <p>
-            Descartar as alterações deste rascunho? Os arquivos enviados
-            permanecem guardados.
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              type="button"
-              className="min-h-11"
-              disabled={editor.locked}
-              onClick={() => {
-                editor.discard();
-                setDiscardRequested(false);
-              }}
-            >
-              Sim, descartar rascunho
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              className="min-h-11 border-solid"
-              onClick={() => setDiscardRequested(false)}
-            >
-              Continuar editando
-            </Button>
+      {discardRequested &&
+        editor.phase === "editing" &&
+        editor.dirty &&
+        active && (
+          <div
+            role="group"
+            aria-label="Descartar rascunho de identidade"
+            className="space-y-3 rounded-2xl border border-amber-400/30 bg-amber-400/5 p-4"
+          >
+            <p>
+              Descartar as alterações deste rascunho? Os arquivos enviados
+              permanecem guardados.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                className="min-h-11"
+                disabled={editor.locked}
+                onClick={() => {
+                  editor.discard();
+                  setDiscardRequested(false);
+                }}
+              >
+                Sim, descartar rascunho
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                className="min-h-11 border-solid"
+                onClick={() => setDiscardRequested(false)}
+              >
+                Continuar editando
+              </Button>
+            </div>
           </div>
-        </div>
-      )}
+        )}
     </div>
   );
 }

@@ -394,12 +394,13 @@ Deno.test("pausa manual da lojista VENCE: chave válida não religa; chave recus
 
 // ── O recado e o log nunca carregam segredo ─────────────────────────────────
 
-Deno.test("falha de rede: o log do servidor guarda a causa técnica, mas NUNCA o token nem a chave de notificações", async () => {
+Deno.test("falha de rede: o log do servidor guarda o código seguro da causa técnica, nunca err.message bruto, token nem chave de notificações", async () => {
     await comAmbiente(async () => {
         const ctx = await lojaVendendo();
         const r = await chamar(ctx, { acao: "testar" }, roteiro("rede").buscar);
         assertEquals(r.status, 503);
-        assertStringIncludes(r.logs, "falha de rede simulada");
+        assertStringIncludes(r.logs, "TypeError");
+        assertEquals(r.logs.includes("falha de rede simulada"), false);
         semSegredo(r.logs + JSON.stringify(r.corpo));
         assertEquals(r.corpo.erro.includes("Bearer"), false);
         assertEquals(Object.keys(r.corpo), ["erro"]);
@@ -987,36 +988,67 @@ Deno.test("T2 (controle): sem ninguém mexendo, re-salvar a mesma Public Key (se
 // responde ao sinal de aborto) e o `setTimeout` é espiado para ler o prazo que o
 // `fetchComTempo` armou — e disparado logo, para o teste não esperar segundos.
 
-/** Roda `executar` com o `fetch` do MP pendurado e devolve os prazos (ms >= 1 s) armados no `setTimeout`. */
+/**
+ * Roda `executar` com o `fetch` global interceptado e devolve APENAS os prazos
+ * (ms) armados pelo `fetchComTempo` imediatamente antes de cada chamada a
+ * `api.mercadopago.com` — ignorando timers de auth/DB (ex.: `comTempoLimite`
+ * de 4 s no banco ou futuros timers em `_shared/admin-atual.ts`), mantendo
+ * 100% da prova original de que o prazo do orçamento chega ao fetch do MP.
+ */
 async function comMpPenduradoNoFetchGlobal(
     corpoDoMp: (init: RequestInit | undefined) => Promise<Response>,
     executar: () => Promise<unknown>,
+    opcoes: { acelerarDisparoDoMp?: boolean } = {},
 ): Promise<number[]> {
     const prazosArmados: number[] = [];
     const setTimeoutReal = globalThis.setTimeout;
+    const clearTimeoutReal = globalThis.clearTimeout;
     const fetchAnterior = globalThis.fetch;
+    const timersAtivos = new Map<
+        ReturnType<typeof setTimeout>,
+        { ms: number; fn: (...args: unknown[]) => unknown; args: unknown[] }
+    >();
+    let ultimoTimerId: ReturnType<typeof setTimeout> | undefined;
+
     globalThis.setTimeout = ((fn: any, ms?: number, ...resto: unknown[]) => {
+        const id = setTimeoutReal(fn, ms, ...resto);
         if (typeof ms === "number" && ms >= 1000) {
-            prazosArmados.push(ms);
-            return setTimeoutReal(fn, 1, ...resto);
+            timersAtivos.set(id, { ms, fn, args: resto });
+            ultimoTimerId = id;
         }
-        return setTimeoutReal(fn, ms, ...resto);
+        return id;
+    }) as any;
+    globalThis.clearTimeout = ((id?: ReturnType<typeof setTimeout>) => {
+        if (id !== undefined) timersAtivos.delete(id);
+        return clearTimeoutReal(id);
+    }) as any;
+    globalThis.fetch = ((input: any, init?: RequestInit) => {
+        const url = String(input instanceof Request ? input.url : input);
+        if (url.includes("api.mercadopago.com")) {
+            const ativo = ultimoTimerId !== undefined
+                ? timersAtivos.get(ultimoTimerId)
+                : undefined;
+            if (ativo) {
+                prazosArmados.push(ativo.ms);
+                if (opcoes.acelerarDisparoDoMp) {
+                    const idOriginal = ultimoTimerId!;
+                    timersAtivos.delete(idOriginal);
+                    clearTimeoutReal(idOriginal);
+                    setTimeoutReal(ativo.fn, 1, ...ativo.args);
+                }
+            }
+            return corpoDoMp(init);
+        }
+        return fetchAdminFalso(input, init);
     }) as any;
     try {
         await executar();
     } finally {
         globalThis.setTimeout = setTimeoutReal;
+        globalThis.clearTimeout = clearTimeoutReal;
         globalThis.fetch = fetchAnterior;
     }
     return prazosArmados;
-}
-
-function fetchGlobalComMp(corpoDoMp: (init: RequestInit | undefined) => Promise<Response>) {
-    return ((input: any, init?: RequestInit) => {
-        const url = String(input instanceof Request ? input.url : input);
-        if (url.includes("api.mercadopago.com")) return corpoDoMp(init);
-        return fetchAdminFalso(input, init);
-    }) as any;
 }
 
 /** Um fetch que nunca responde: só termina se o sinal for abortado. */
@@ -1049,10 +1081,13 @@ Deno.test("L1: o 'Testar conexão' SEM buscar injetado arma no fetch de produç�
         console.log = console.warn = console.error = console.info = () => {};
         let prazos: number[];
         try {
-            prazos = await comMpPenduradoNoFetchGlobal(mpPendurado, async () => {
-                globalThis.fetch = fetchGlobalComMp(mpPendurado);
-                resposta = await chamarSemBuscarInjetado(ctx, { acao: "testar" });
-            });
+            prazos = await comMpPenduradoNoFetchGlobal(
+                mpPendurado,
+                async () => {
+                    resposta = await chamarSemBuscarInjetado(ctx, { acao: "testar" });
+                },
+                { acelerarDisparoDoMp: true },
+            );
         } finally {
             Object.assign(console, silencio);
         }
@@ -1071,7 +1106,6 @@ Deno.test("L1: o 'salvar' do mesmo token SEM buscar injetado arma 7 s e 8 s no f
         let prazos: number[];
         try {
             prazos = await comMpPenduradoNoFetchGlobal(mp401, async () => {
-                globalThis.fetch = fetchGlobalComMp(mp401);
                 resposta = await chamarSemBuscarInjetado(ctx, { acao: "salvar", public_key: OUTRA_PUBLIC_KEY });
             });
         } finally {
@@ -1080,5 +1114,33 @@ Deno.test("L1: o 'salvar' do mesmo token SEM buscar injetado arma 7 s e 8 s no f
         assertEquals(resposta!.status, 200);
         assertEquals(resposta!.corpo.pix_desligado, true, "401 + 401 desliga");
         assertEquals(prazos, [7000, 8000]);
+    });
+});
+
+Deno.test("hardening: executarTesteDeConexao envia redirect 'manual' e trata 302 sem seguir nem desligar a loja", async () => {
+    await comAmbiente(async () => {
+        const ctx = await lojaVendendo();
+        const antes = foto(ctx);
+        let initRecebido: RequestInit | undefined;
+        let chamadas = 0;
+        const buscar302 = (_url: string, init?: RequestInit) => {
+            chamadas++;
+            initRecebido = init;
+            return Promise.resolve(
+                new Response("", {
+                    status: 302,
+                    headers: { Location: "https://externo.invalid/roubar-token" },
+                }),
+            );
+        };
+
+        const r = await chamar(ctx, { acao: "testar" }, buscar302);
+        assertEquals(chamadas, 1);
+        assertEquals(initRecebido?.redirect, "manual");
+        assertEquals(r.status, 503);
+        assertEquals(r.corpo, { erro: RECADO_SEM_RESPOSTA });
+        assertEquals(ctx.b.estado.loja.pagamento_online, true);
+        assertEquals(foto(ctx), antes, "302 não desliga a loja nem altera a configuração");
+        semSegredo(JSON.stringify(r.corpo) + r.logs);
     });
 });

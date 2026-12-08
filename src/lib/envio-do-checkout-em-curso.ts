@@ -24,6 +24,14 @@ export const AVISO_ENVIO_DO_CHECKOUT_EM_CURSO =
  */
 export const AVISO_CARTAO_DO_CHECKOUT_NO_AR = "Aguarde a resposta do cartão.";
 
+/**
+ * O Voltar durante o cancelamento do pedido na tela de pagamento: o servidor
+ * está anulando a cobrança / devolvendo estoque; sair da tela no meio
+ * descartaria a resposta e o retorno ao carrinho.
+ */
+export const AVISO_CANCELAMENTO_DO_CHECKOUT_EM_CURSO =
+  "Aguarde, estamos cancelando seu pedido.";
+
 let envioEmCurso = false;
 
 export function marcarEnvioDoCheckout(emCurso: boolean): void {

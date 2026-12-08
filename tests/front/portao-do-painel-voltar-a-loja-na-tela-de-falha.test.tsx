@@ -85,7 +85,7 @@ describe("Portão do painel — 'Voltar à loja' na tela de falha", () => {
       voltar?.click();
     });
 
-    expect(onNavigate).toHaveBeenCalledExactlyOnceWith("home");
+    expect(onNavigate).toHaveBeenCalledExactlyOnceWith("home", undefined, true);
     expect(toastError).not.toHaveBeenCalled();
     expect(
       hospedeiro.querySelector('[data-testid="painel-de-verdade"]'),

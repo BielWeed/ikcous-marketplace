@@ -202,6 +202,93 @@ describe("primeira visita a uma rota — não grava HTML novo no cache velho", (
     await navegar();
     expect(gravacoes).toEqual([{ nome: CACHE_APP, url: ROTA }]);
   });
+
+  it("sem atualização detectada (waiting e installing nulos), HTML da v2 fora do precache v1 NÃO é gravado na 1ª visita", async () => {
+    const { fetchMock, gravacoes, ler, navegar } = await importarSw(
+      { waiting: null, installing: null },
+      [{ url: "/assets/index-v1.js" }],
+    );
+    fetchMock.mockResolvedValue(htmlDaRede(HTML_DA_V2));
+
+    const resposta = await navegar();
+
+    expect(resposta.status).toBe(200);
+    expect(await resposta.text()).toBe(HTML_DA_V2);
+    expect(gravacoes).toEqual([]);
+    expect(ler(CACHE_APP, ROTA)).toBeUndefined();
+  });
+
+  it("sem atualização detectada, HTML compatível com o precache v1 É gravado na 1ª visita", async () => {
+    const { fetchMock, gravacoes, navegar } = await importarSw(
+      { waiting: null, installing: null },
+      [{ url: "/assets/index-v1.js" }],
+    );
+    fetchMock.mockResolvedValue(htmlDaRede(HTML_SO_COM_O_PRECACHE));
+
+    const resposta = await navegar();
+
+    expect(resposta.status).toBe(200);
+    expect(await resposta.text()).toBe(HTML_SO_COM_O_PRECACHE);
+    expect(gravacoes).toEqual([{ nome: CACHE_APP, url: ROTA }]);
+  });
+
+  it("se uma atualização aparece enquanto o HTML está sendo lido, não grava na 1ª visita", async () => {
+    const registration: Registro = { waiting: null, installing: null };
+    const { fetchMock, gravacoes, ler, navegar } = await importarSw(
+      registration,
+      [{ url: "/assets/index-v1.js" }],
+    );
+    const respostaOriginal = htmlDaRede(HTML_SO_COM_O_PRECACHE);
+    const cloneOriginal = respostaOriginal.clone.bind(respostaOriginal);
+    vi.spyOn(respostaOriginal, "clone").mockImplementation(() => {
+      const copia = cloneOriginal();
+      const cloneDaCopia = copia.clone.bind(copia);
+      vi.spyOn(copia, "clone").mockImplementation(() => {
+        const paraLeitura = cloneDaCopia();
+        vi.spyOn(paraLeitura, "text").mockImplementation(async () => {
+          registration.installing = {};
+          return HTML_SO_COM_O_PRECACHE;
+        });
+        return paraLeitura;
+      });
+      return copia;
+    });
+    fetchMock.mockResolvedValue(respostaOriginal);
+
+    const resposta = await navegar();
+
+    expect(await resposta.text()).toBe(HTML_SO_COM_O_PRECACHE);
+    expect(gravacoes).toEqual([]);
+    expect(ler(CACHE_APP, ROTA)).toBeUndefined();
+  });
+
+  it("se a leitura do corpo falhar ao validar o precache, falha fechado e não grava na 1ª visita", async () => {
+    const { fetchMock, gravacoes, ler, navegar } = await importarSw(
+      { waiting: null, installing: null },
+      [{ url: "/assets/index-v1.js" }],
+    );
+    const respostaOriginal = htmlDaRede(HTML_SO_COM_O_PRECACHE);
+    const cloneOriginal = respostaOriginal.clone.bind(respostaOriginal);
+    vi.spyOn(respostaOriginal, "clone").mockImplementation(() => {
+      const copia = cloneOriginal();
+      const cloneDaCopia = copia.clone.bind(copia);
+      vi.spyOn(copia, "clone").mockImplementation(() => {
+        const paraLeitura = cloneDaCopia();
+        vi.spyOn(paraLeitura, "text").mockRejectedValue(
+          new Error("falha de stream"),
+        );
+        return paraLeitura;
+      });
+      return copia;
+    });
+    fetchMock.mockResolvedValue(respostaOriginal);
+
+    const resposta = await navegar();
+
+    expect(await resposta.text()).toBe(HTML_SO_COM_O_PRECACHE);
+    expect(gravacoes).toEqual([]);
+    expect(ler(CACHE_APP, ROTA)).toBeUndefined();
+  });
 });
 
 describe("aquecimento (WARM_CACHE) — HTML novo não entra no cache velho", () => {

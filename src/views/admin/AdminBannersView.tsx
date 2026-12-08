@@ -12,6 +12,7 @@ import { CHAVE_DO_PAINEL } from "@/components/admin/chaveDoPainel";
 import { conterTabNoDialogo } from "@/components/admin/primitivos/conterTabNoDialogo";
 import { CampoDeEscolha } from "@/components/admin/primitivos/lista-de-escolha/CampoDeEscolha";
 import { RascunhosBufferizados } from "@/components/admin/rascunhos-bufferizados";
+import { useAjustesDesktop } from "@/components/admin/settings/NavegacaoDeAjustes";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -63,6 +64,7 @@ import {
   estaNoAr,
   fimDoBannerEmTexto,
   instanteDoCampoDoBanner,
+  mensagemDataMudouEmOutroAparelho,
   periodoDoAtalhoDoBanner,
   problemaDasDatas,
 } from "@/lib/datas-do-banner";
@@ -145,7 +147,10 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { toast } from "sonner";
+import "./portas-de-ajustes-desktop.css";
+import "./banners-desktop.css";
 
 type ContextoDoRecorteDoBanner = {
   campo: CampoDeImagemDoBanner;
@@ -546,6 +551,7 @@ const CartaoDoBanner = memo(function CartaoDoBanner({
 
   return (
     <div
+      data-ajuste-banner-cartao={detalhado ? "detalhado" : "compacto"}
       className={cn(
         "group relative w-full max-w-full overflow-hidden rounded-2xl border border-admin-border bg-admin-surface transition-colors duration-300 hover:border-white/[0.12] hover:bg-admin-raised",
         !banner.active && "bg-admin-bg",
@@ -565,6 +571,7 @@ const CartaoDoBanner = memo(function CartaoDoBanner({
           )}
         >
           <div
+            data-ajuste-banner-miniatura=""
             className={cn(
               "relative shrink-0 overflow-hidden rounded-xl border border-admin-border bg-zinc-900",
               detalhado
@@ -679,7 +686,10 @@ const CartaoDoBanner = memo(function CartaoDoBanner({
         </div>
 
         {/* Controles: ordem · exibir · editar · excluir */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-admin-border pt-2.5">
+        <div
+          data-ajuste-banner-acoes=""
+          className="flex flex-wrap items-center justify-between gap-2 border-t border-admin-border pt-2.5"
+        >
           <div className="flex flex-wrap items-center gap-1.5">
             <div className="flex items-center rounded-lg border border-admin-border bg-admin-raised p-0.5">
               <button
@@ -883,6 +893,7 @@ export const AdminBannersView = memo(function AdminBannersView({
     deleteStorageFile,
     reorderBanners,
     refreshBanners,
+    lerBannerAtual,
     erroDeLeitura,
   } = useBanners(true);
   // "Tentar de novo" na lista que não carregou: segura o botão enquanto a
@@ -906,6 +917,8 @@ export const AdminBannersView = memo(function AdminBannersView({
     : null;
   const { categories } = useCategories();
 
+  const desktop = useAjustesDesktop();
+  const [opcoesDaListaAbertas, setOpcoesDaListaAbertas] = useState(false);
   const [searchQueryList, setSearchQueryList] = useState("");
   const [statusFilter, setStatusFilter] = useState<
     "all" | "active" | "paused" | "scheduled" | "expired"
@@ -955,6 +968,8 @@ export const AdminBannersView = memo(function AdminBannersView({
   const [confirmarFimVencido, setConfirmarFimVencido] = useState(false);
   const fimVencidoConfirmadoRef = useRef(false);
   const botaoDoBannerVencido = useRef<HTMLButtonElement | null>(null);
+  const acoesEmVooRef = useRef(new Set<string>());
+  const reordenandoRef = useRef(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const [anuncioDaOrdem, setAnuncioDaOrdem] = useState("");
   const movimentoPendente = useRef<{ id: string; indice: number } | null>(null);
@@ -1016,10 +1031,20 @@ export const AdminBannersView = memo(function AdminBannersView({
   const descarteDaEtapaRef = useRef<(() => void) | null>(null);
   const [perguntandoDescarte, setPerguntandoDescarte] = useState(false);
   const perguntaDeDescarteRef = useRef<HTMLDivElement>(null);
+  const focoAntesDoDescarte = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (perguntandoDescarte) return;
+    const alvo = focoAntesDoDescarte.current;
+    focoAntesDoDescarte.current = null;
+    // Aqui o editor já perdeu o inert e pode receber o foco novamente.
+    if (isDialogOpen && alvo?.isConnected) alvo.focus({ preventScroll: true });
+  }, [isDialogOpen, perguntandoDescarte]);
   const camposPendentes = useRef(new Set<string>());
+  const [temRascunhoPendente, setTemRascunhoPendente] = useState(false);
   const informarRascunho = useCallback((campo: string, pendente: boolean) => {
     if (pendente) camposPendentes.current.add(campo);
     else camposPendentes.current.delete(campo);
+    setTemRascunhoPendente(camposPendentes.current.size > 0);
   }, []);
   // O que se digita/escolhe na tela da IA entra na mesma conta do editor.
   const informarTelaDaIa = useCallback(
@@ -1669,6 +1694,8 @@ export const AdminBannersView = memo(function AdminBannersView({
   useEffect(() => {
     if (!active) {
       geracaoDoEditor.current += 1;
+      camposPendentes.current.clear();
+      setTemRascunhoPendente(false);
       setIsDialogOpen(false);
       setPerguntandoDescarte(false);
       setShowHelpModal(false);
@@ -1815,23 +1842,35 @@ export const AdminBannersView = memo(function AdminBannersView({
 
   // Analyze image brightness and extract colors when imageUrl changes
   useEffect(() => {
+    let cancelado = false;
     if (formData.imageUrl) {
       analyzeImageBrightness(formData.imageUrl).then((result) => {
-        setBgBrightnessType(result);
+        if (!cancelado) {
+          setBgBrightnessType(result);
+        }
       });
       extractImageColors(formData.imageUrl).then((colors) => {
-        setExtractedColors(colors);
+        if (!cancelado) {
+          setExtractedColors(colors);
+        }
       });
     } else {
       setExtractedColors([]);
     }
+    return () => {
+      cancelado = true;
+    };
   }, [formData.imageUrl]);
+
+  const onSetDirtyRef = useRef(onSetDirty);
+  useLayoutEffect(() => {
+    onSetDirtyRef.current = onSetDirty;
+  });
 
   // Controlar estado dirty do formulário para evitar descarte involuntário
   useEffect(() => {
-    if (!onSetDirty) return;
     if (!isDialogOpen) {
-      onSetDirty(false);
+      onSetDirtyRef.current?.(false);
       return;
     }
 
@@ -1845,8 +1884,10 @@ export const AdminBannersView = memo(function AdminBannersView({
       ...defaultBannerFor(defaultPosition, defaultOrder),
     };
 
-    onSetDirty(
-      edicaoPendenteAposSalvar || isBannerFormDirty(formData, initial),
+    onSetDirtyRef.current?.(
+      temRascunhoPendente ||
+        edicaoPendenteAposSalvar ||
+        isBannerFormDirty(formData, initial),
     );
   }, [
     isDialogOpen,
@@ -1854,9 +1895,11 @@ export const AdminBannersView = memo(function AdminBannersView({
     editingBanner,
     banners,
     selectedTab,
-    onSetDirty,
     edicaoPendenteAposSalvar,
+    temRascunhoPendente,
   ]);
+
+  useEffect(() => () => onSetDirtyRef.current?.(false), []);
 
   // State to manage draft recovery
   const [draftToRecover, setDraftToRecover] = useState<RascunhoDoBanner | null>(
@@ -1959,6 +2002,8 @@ export const AdminBannersView = memo(function AdminBannersView({
 
   const handleOpenDialog = (banner?: Banner) => {
     geracaoDoEditor.current += 1;
+    camposPendentes.current.clear();
+    setTemRascunhoPendente(false);
     imagemEnviadaNaoSalvaRef.current = null;
     imagemDesktopEnviadaNaoSalvaRef.current = null;
     setCampoDeImagem("imageUrl");
@@ -2077,6 +2122,8 @@ export const AdminBannersView = memo(function AdminBannersView({
       // falha ele segue aberto com o toast de erro e o lojista decide.
       if (isSubmittingRef.current) return;
       efetuouFechamentoRef.current = true;
+      camposPendentes.current.clear();
+      setTemRascunhoPendente(false);
       setPerguntandoDescarte(false);
       geracaoDoEditor.current += 1;
       setUploading(false);
@@ -2137,6 +2184,9 @@ export const AdminBannersView = memo(function AdminBannersView({
         (inicial && isBannerFormDirty(formData, inicial));
     if (perderia) {
       descarteDaEtapaRef.current = etapa?.aoDescartar ?? null;
+      const ativo = document.activeElement;
+      focoAntesDoDescarte.current =
+        ativo instanceof HTMLElement && ativo !== document.body ? ativo : null;
       setPerguntandoDescarte(true);
       return true;
     }
@@ -2504,9 +2554,46 @@ export const AdminBannersView = memo(function AdminBannersView({
             ...editingBanner,
           }),
         );
-        const mexidos = Object.fromEntries(
+        const mexidos: Record<string, unknown> = Object.fromEntries(
           Object.entries(dataToSubmit).filter(([k]) => k in mudou),
         );
+        // Mexeu numa ponta do período: relê o banner e confere a OUTRA ponta
+        // contra o banco, não contra a tela (que pode ser velha). As duas
+        // datas viajam juntas, e a que ela não mexeu é a do banco.
+        const mexeuNoInicio = "startDate" in mudou;
+        const mexeuNoFim = "endDate" in mudou;
+        if (mexeuNoInicio || mexeuNoFim) {
+          let gravado: Banner | null | undefined;
+          try {
+            gravado = await lerBannerAtual(editingBanner.id);
+          } catch {
+            // Sem rede para reler: salva como sempre (só o que ela mexeu).
+          }
+          if (gravado) {
+            const inicioFinal = mexeuNoInicio
+              ? (dataToSubmit.startDate ?? null)
+              : (gravado.startDate ?? null);
+            const fimFinal = mexeuNoFim
+              ? (dataToSubmit.endDate ?? null)
+              : (gravado.endDate ?? null);
+            if (
+              !(mexeuNoInicio && mexeuNoFim) &&
+              problemaDasDatas(inicioFinal, fimFinal) === "fim-antes-do-inicio"
+            ) {
+              toast.error(
+                mensagemDataMudouEmOutroAparelho(
+                  mexeuNoFim ? "inicio" : "fim",
+                  mexeuNoFim ? gravado.startDate : gravado.endDate,
+                ),
+              );
+              setIsSubmitting(false);
+              isSubmittingRef.current = false;
+              return;
+            }
+            mexidos.startDate = inicioFinal;
+            mexidos.endDate = fimFinal;
+          }
+        }
         if (Object.keys(mexidos).length > 0) {
           await updateBanner(editingBanner.id, mexidos);
         }
@@ -2546,11 +2633,13 @@ export const AdminBannersView = memo(function AdminBannersView({
         if (editingBanner) {
           setEditingBanner({ ...editingBanner, ...dataToSubmit });
         }
-        onSetDirty?.(true);
+        onSetDirtyRef.current?.(true);
         return;
       }
       isSavedRef.current = true;
       geracaoDoEditor.current += 1;
+      camposPendentes.current.clear();
+      setTemRascunhoPendente(false);
       setEdicaoPendenteAposSalvar(false);
       // Depois de o banner estar salvo: apagar o rascunho nunca vira "erro ao
       // salvar" (o armazenamento pode estar bloqueado).
@@ -2611,19 +2700,22 @@ export const AdminBannersView = memo(function AdminBannersView({
   };
 
   const confirmDeleteBanner = async () => {
-    if (!bannerToDelete) return;
+    if (!bannerToDelete || acoesEmVooRef.current.has(bannerToDelete.id)) return;
+    const alvo = bannerToDelete;
+    acoesEmVooRef.current.add(alvo.id);
     setIsProcessing(true);
-    setActiveAction({ id: bannerToDelete.id, type: "delete" });
+    setActiveAction({ id: alvo.id, type: "delete" });
     try {
-      await deleteBanner(bannerToDelete.id, bannerToDelete.imageUrl);
+      await deleteBanner(alvo.id, alvo.imageUrl);
     } catch (error) {
       console.error("Erro ao deletar banner:", error);
       // Sem resposta: o hook já avisou que não se sabe se excluiu.
       if (!ehConsultaSemResposta(error))
         toast.error("Erro ao excluir o banner.");
     } finally {
-      setIsProcessing(false);
-      setActiveAction(null);
+      acoesEmVooRef.current.delete(alvo.id);
+      setIsProcessing(acoesEmVooRef.current.size > 0 || reordenandoRef.current);
+      setActiveAction((prev) => (prev?.id === alvo.id ? null : prev));
       setBannerToDelete(null);
     }
   };
@@ -2636,6 +2728,8 @@ export const AdminBannersView = memo(function AdminBannersView({
       });
       return;
     }
+    if (acoesEmVooRef.current.has(banner.id) || reordenandoRef.current) return;
+    acoesEmVooRef.current.add(banner.id);
     setIsProcessing(true);
     setActiveAction({ id: banner.id, type: "toggle" });
     try {
@@ -2650,15 +2744,22 @@ export const AdminBannersView = memo(function AdminBannersView({
         toast.error("Erro ao alternar status do banner.");
       }
     } finally {
-      setIsProcessing(false);
-      setActiveAction(null);
+      acoesEmVooRef.current.delete(banner.id);
+      setIsProcessing(acoesEmVooRef.current.size > 0 || reordenandoRef.current);
+      setActiveAction((prev) => (prev?.id === banner.id ? null : prev));
     }
   };
 
   const reordenacaoFiltrada =
     searchQueryList.trim() !== "" || statusFilter !== "all";
   const moveBanner = async (banner: Banner, direction: "up" | "down") => {
-    if (isProcessing || reordenacaoFiltrada) return;
+    if (
+      reordenandoRef.current ||
+      acoesEmVooRef.current.size > 0 ||
+      isProcessing ||
+      reordenacaoFiltrada
+    )
+      return;
     if (isOffline) {
       toast.error("Sem conexão com a internet", {
         description:
@@ -2676,6 +2777,7 @@ export const AdminBannersView = memo(function AdminBannersView({
 
     if (targetIndex >= 0 && targetIndex < bannersInPosition.length) {
       const targetBanner = bannersInPosition[targetIndex];
+      reordenandoRef.current = true;
       setAnuncioDaOrdem("");
       movimentoPendente.current = { id: banner.id, indice: targetIndex };
       setIsProcessing(true);
@@ -2692,8 +2794,9 @@ export const AdminBannersView = memo(function AdminBannersView({
         console.error("Erro ao reordenar banners:", error);
         toast.error("Erro ao reordenar banners.");
       } finally {
-        setIsProcessing(false);
-        setActiveAction(null);
+        reordenandoRef.current = false;
+        setIsProcessing(acoesEmVooRef.current.size > 0);
+        setActiveAction((prev) => (prev?.id === banner.id ? null : prev));
       }
     }
   };
@@ -2816,12 +2919,16 @@ export const AdminBannersView = memo(function AdminBannersView({
   return (
     <div
       ref={viewRef}
+      data-porta-ajustes="banners"
       className="min-h-full w-full bg-admin-bg pb-admin font-sans text-zinc-400"
     >
       <p role="status" aria-live="polite" className="sr-only">
         {anuncioDaOrdem}
       </p>
-      <div className="mx-auto w-full max-w-3xl space-y-6 p-4 sm:p-6 lg:max-w-7xl">
+      <div
+        data-ajuste-banner-pagina=""
+        className="mx-auto w-full max-w-3xl space-y-6 p-4 sm:p-6 lg:max-w-7xl"
+      >
         {isOffline && (
           <p
             id="aviso-offline-banners"
@@ -2833,7 +2940,7 @@ export const AdminBannersView = memo(function AdminBannersView({
         )}
         {!isDialogOpen ? (
           <>
-            <header className="space-y-3">
+            <header data-ajuste-topo="" className="space-y-3">
               <div className="flex items-center justify-between">
                 <AdminPageHeader
                   titulo={NOMES_DO_PAINEL["admin-banners"]}
@@ -2849,6 +2956,7 @@ export const AdminBannersView = memo(function AdminBannersView({
                   */}
                   <button
                     type="button"
+                    data-ajuste-banner-novo=""
                     disabled={isOffline}
                     aria-describedby={
                       isOffline ? "aviso-offline-banners" : undefined
@@ -2886,83 +2994,98 @@ export const AdminBannersView = memo(function AdminBannersView({
                 O que aparece no topo, meio e base da sua loja.
               </p>
             </header>
-            <details className="rounded-2xl border border-admin-border bg-admin-surface p-3">
+            <details
+              data-ajuste-banner-filtros=""
+              open={desktop || opcoesDaListaAbertas}
+              onToggle={(evento) => {
+                if (!desktop)
+                  setOpcoesDaListaAbertas(evento.currentTarget.open);
+              }}
+              className="rounded-2xl border border-admin-border bg-admin-surface p-3"
+            >
               <summary className="flex min-h-11 cursor-pointer items-center text-sm text-white">
                 Opções da lista · {activeBanners} ligados de {totalBanners}
               </summary>
-              <p className="py-3 text-sm">
-                Preenchimento: {impactText}.{" "}
-                {banners.filter((b) => b.position === "home_top").length} no
-                topo ·{" "}
-                {banners.filter((b) => b.position === "home_middle").length} no
-                meio ·{" "}
-                {banners.filter((b) => b.position === "home_bottom").length} na
-                base.
-              </p>
-              <div className="flex flex-wrap gap-2">
-                {(
-                  [
-                    ["all", "Todos"],
-                    ["home_top", "Topo"],
-                    ["home_middle", "Meio"],
-                    ["home_bottom", "Base"],
-                  ] as const
-                ).map(([id, rotulo]) => (
-                  <Button
-                    key={id}
-                    variant="outline"
-                    aria-pressed={selectedTab === id}
-                    className="min-h-11 border-solid border-admin-border bg-admin-raised text-white"
-                    onClick={() => setSelectedTab(id)}
-                  >
-                    {rotulo}
-                  </Button>
-                ))}
-                <Button
-                  variant="outline"
-                  className="min-h-11 border-solid border-admin-border bg-admin-raised text-white"
-                  onClick={() =>
-                    setViewMode((prev) =>
-                      prev === "detailed" ? "compact" : "detailed",
-                    )
-                  }
+              <div data-ajuste-banner-filtros-conteudo="">
+                <p data-ajuste-banner-resumo="" className="py-3 text-sm">
+                  Preenchimento: {impactText}.{" "}
+                  {banners.filter((b) => b.position === "home_top").length} no
+                  topo ·{" "}
+                  {banners.filter((b) => b.position === "home_middle").length}{" "}
+                  no meio ·{" "}
+                  {banners.filter((b) => b.position === "home_bottom").length}{" "}
+                  na base.
+                </p>
+                <div
+                  data-ajuste-banner-posicoes=""
+                  className="flex flex-wrap gap-2"
                 >
-                  {viewMode === "detailed"
-                    ? "Visualização Compacta"
-                    : "Visualização Detalhada"}
+                  {(
+                    [
+                      ["all", "Todos"],
+                      ["home_top", "Topo"],
+                      ["home_middle", "Meio"],
+                      ["home_bottom", "Base"],
+                    ] as const
+                  ).map(([id, rotulo]) => (
+                    <Button
+                      key={id}
+                      variant="outline"
+                      aria-pressed={selectedTab === id}
+                      className="min-h-11 border-solid border-admin-border bg-admin-raised text-white"
+                      onClick={() => setSelectedTab(id)}
+                    >
+                      {rotulo}
+                    </Button>
+                  ))}
+                  <Button
+                    variant="outline"
+                    data-ajuste-banner-modo=""
+                    className="min-h-11 border-solid border-admin-border bg-admin-raised text-white"
+                    onClick={() =>
+                      setViewMode((prev) =>
+                        prev === "detailed" ? "compact" : "detailed",
+                      )
+                    }
+                  >
+                    {viewMode === "detailed"
+                      ? "Visualização Compacta"
+                      : "Visualização Detalhada"}
+                  </Button>
+                </div>
+                <Input
+                  id="banner-search-input"
+                  aria-label="Buscar campanhas"
+                  className="mt-3 min-h-11 border-admin-border bg-admin-bg text-white lg:max-w-xl"
+                  placeholder="Buscar campanhas..."
+                  value={searchQueryList}
+                  onChange={(e) => setSearchQueryList(e.target.value)}
+                />
+                <CampoDeEscolha
+                  id="banner-status-filter"
+                  rotulo="Situação"
+                  className="mt-3 lg:max-w-sm"
+                  valor={statusFilter}
+                  aoMudar={setStatusFilter}
+                  opcoes={[
+                    { valor: "all", rotulo: "Todos" },
+                    { valor: "active", rotulo: "No ar" },
+                    { valor: "paused", rotulo: "Pausados" },
+                    { valor: "scheduled", rotulo: "Agendados" },
+                    { valor: "expired", rotulo: "Expirados" },
+                  ]}
+                />
+                <Button
+                  variant="ghost"
+                  className="min-h-11 text-white"
+                  onClick={() => {
+                    setSearchQueryList("");
+                    setStatusFilter("all");
+                  }}
+                >
+                  Limpar Filtros
                 </Button>
               </div>
-              <Input
-                id="banner-search-input"
-                className="mt-3 min-h-11 border-admin-border bg-admin-bg text-white lg:max-w-xl"
-                placeholder="Buscar campanhas..."
-                value={searchQueryList}
-                onChange={(e) => setSearchQueryList(e.target.value)}
-              />
-              <CampoDeEscolha
-                id="banner-status-filter"
-                rotulo="Situação"
-                className="mt-3 lg:max-w-sm"
-                valor={statusFilter}
-                aoMudar={setStatusFilter}
-                opcoes={[
-                  { valor: "all", rotulo: "Todos" },
-                  { valor: "active", rotulo: "No ar" },
-                  { valor: "paused", rotulo: "Pausados" },
-                  { valor: "scheduled", rotulo: "Agendados" },
-                  { valor: "expired", rotulo: "Expirados" },
-                ]}
-              />
-              <Button
-                variant="ghost"
-                className="min-h-11 text-white"
-                onClick={() => {
-                  setSearchQueryList("");
-                  setStatusFilter("all");
-                }}
-              >
-                Limpar Filtros
-              </Button>
             </details>
             {!isLoaded && banners.length === 0 ? (
               <div aria-label="Carregando banners" className="space-y-3">
@@ -2989,7 +3112,10 @@ export const AdminBannersView = memo(function AdminBannersView({
                 </Button>
               </div>
             ) : filteredBannersList.length === 0 ? (
-              <div className="rounded-3xl border border-dashed border-admin-border bg-admin-surface p-6 text-center">
+              <div
+                data-ajuste-banner-estado=""
+                className="rounded-3xl border border-dashed border-admin-border bg-admin-surface p-6 text-center"
+              >
                 <h2 className="font-semibold text-white">
                   Nenhum Banner encontrado
                 </h2>
@@ -3010,6 +3136,7 @@ export const AdminBannersView = memo(function AdminBannersView({
                 return (
                   <section
                     key={pos.value}
+                    data-ajuste-banner-lista={viewMode}
                     className="space-y-3 2xl:grid 2xl:grid-cols-2 2xl:items-start 2xl:gap-4 2xl:space-y-0"
                   >
                     <h2 className="flex justify-between text-xs font-semibold uppercase tracking-wider 2xl:col-span-2">
@@ -3075,1096 +3202,1149 @@ export const AdminBannersView = memo(function AdminBannersView({
           // lado seguro (no pior caso pede salvar de novo). Hoje nenhuma lista
           // do editor tem busca (todas têm menos de 10 opções); a escolha em
           // si chega pelo `formData`, que o envio compara inteiro.
-          <div
-            inert={perguntandoDescarte}
-            onInputCapture={() => {
-              revisaoDaDigitacao.current += 1;
-            }}
-            className="space-y-6 lg:mx-auto lg:w-full lg:max-w-2xl"
-          >
-            {/* Sem seta de voltar aqui: o "Voltar" da barra superior do painel
+          <RascunhosBufferizados.Provider value={informarRascunho}>
+            <div
+              inert={perguntandoDescarte}
+              data-ajuste-banner-etapa={tela}
+              onInputCapture={() => {
+                revisaoDaDigitacao.current += 1;
+              }}
+              className="space-y-6 lg:mx-auto lg:w-full lg:max-w-2xl"
+            >
+              {/* Sem seta de voltar aqui: o "Voltar" da barra superior do painel
                 (backOverride, mais abaixo) é o único e já fecha este editor,
                 ou volta uma etapa quando a pessoa está em Modelos ou IA. */}
-            <header className="flex items-center gap-3">
-              <AdminPageHeader
-                titulo={editingBanner ? "Editar Banner" : "Novo Banner"}
-                tituloEncolhe
-              />
-            </header>
-            {draftToRecover && (
-              <aside className="space-y-3 rounded-2xl border border-admin-border bg-admin-surface p-4">
-                <p className="text-sm text-white">
-                  Rascunho salvo {distanciaCurta(draftToRecover.savedAt)}.
-                  Deseja recuperar?
-                </p>
-                {bannerMudouDepoisDoRascunho(
-                  draftToRecover.base,
-                  editingBanner,
-                ) && (
+              <header data-ajuste-topo="" className="flex items-center gap-3">
+                <AdminPageHeader
+                  titulo={editingBanner ? "Editar Banner" : "Novo Banner"}
+                  tituloEncolhe
+                />
+              </header>
+              {draftToRecover && (
+                <aside className="space-y-3 rounded-2xl border border-admin-border bg-admin-surface p-4">
                   <p className="text-sm text-white">
-                    {AVISO_BANNER_ALTERADO_DEPOIS}
+                    Rascunho salvo {distanciaCurta(draftToRecover.savedAt)}.
+                    Deseja recuperar?
                   </p>
-                )}
-                <div className="flex gap-2">
-                  <Button
-                    variant="outline"
-                    className="min-h-11 border-solid border-admin-border bg-admin-raised text-white"
-                    onClick={() => {
-                      if (chaveDoRascunho)
-                        localStorage.removeItem(chaveDoRascunho);
-                      setDraftToRecover(null);
-                    }}
-                  >
-                    Descartar
-                  </Button>
-                  <Button
-                    className="min-h-11 bg-white text-zinc-950 ring-1 ring-inset ring-admin-border-strong hover:ring-current"
-                    onClick={() => {
-                      // O banner de AGORA com só o que ela editou por cima.
-                      const recuperado = rascunhoSobreOBannerDeHoje(
-                        draftToRecover,
-                        {
-                          ...defaultBannerFor(
-                            editingBanner?.position || "home_top",
-                            editingBanner?.order || 1,
-                          ),
-                          ...formData,
-                        },
-                      );
-                      // O marcador de upload no rascunho não prova que o arquivo
-                      // CONTINUA órfão: uma gravação pode ter sido aceita sem
-                      // resposta. Recuperar nunca concede permissão de apagá-lo.
-                      // Só conserva propriedade de um envio desta abertura que
-                      // a recuperação não substituiu.
-                      if (recuperado.imageUrl !== formData.imageUrl) {
-                        imagemEnviadaNaoSalvaRef.current = null;
-                      }
-                      if (
-                        recuperado.desktopImageUrl !== formData.desktopImageUrl
-                      ) {
-                        imagemDesktopEnviadaNaoSalvaRef.current = null;
-                      }
-                      setFormData(recuperado);
-                      setBannerMode((m) =>
-                        modeloDoBanner(recuperado.templateType)
-                          ? "complete"
-                          : modoAoAbrirOBanner(recuperado, m),
-                      );
-                      setTela("editor");
-                      setDraftToRecover(null);
-                    }}
-                  >
-                    Recuperar
-                  </Button>
-                </div>
-              </aside>
-            )}
-            {tela === "jeito" ? (
-              <EscolherCriacaoDoBanner aoEscolher={setTela} />
-            ) : tela === "modelos" ? (
-              <GaleriaDeBanners
-                fotoUrl={products[0]?.images?.[0]}
-                aoEscolher={(m) => {
-                  setBannerMode("complete");
-                  setFormData((prev) => ({
-                    ...prev,
-                    templateType: templateTypeDoModelo(m),
-                    overlayColor:
-                      m === "claro" || m === "vitrine" ? "#EDEDF0" : "#2A2A31",
-                    buttonText: "Comprar agora",
-                    badgeText: m === "lancamento" ? "LANÇAMENTO" : "",
-                    showTextOverlay: true,
-                  }));
-                  setTela("editor");
-                }}
-              />
-            ) : tela === "ia" ? (
-              <CriarBannerComIa
-                nomeDaLoja={config?.storeName ?? undefined}
-                produtoInicial={selectedProduct?.name}
-                aoVoltar={voltarDaTelaDaIa}
-                aoTerAlgoParaPerder={informarTelaDaIa}
-                aoEscolherImagem={(file) => {
-                  setTela("editor");
-                  enviarArquivo(file);
-                }}
-              />
-            ) : (
-              <>
-                <section className="space-y-3" aria-label="Prévia ao vivo">
-                  <div className="flex items-center justify-between text-sm">
-                    <h2 className="font-medium text-white">
-                      {modelo
-                        ? `Modelo ${INFO_DOS_MODELOS.find((m) => m.id === modelo)?.nome}`
-                        : "Imagem própria"}
-                    </h2>
-                    <Button
-                      variant="ghost"
-                      className="min-h-11 text-zinc-400"
-                      onClick={() => setIsPreviewCollapsed((prev) => !prev)}
-                    >
-                      {isPreviewCollapsed
-                        ? "Expandir pré-visualização"
-                        : "Recolher pré-visualização"}
-                    </Button>
-                  </div>
-                  {!isPreviewCollapsed &&
-                    (modelo ? (
-                      <div
-                        data-tema-fixo=""
-                        className={cn(
-                          "overflow-hidden rounded-2xl",
-                          computadorSelecionado
-                            ? "aspect-[4/1]"
-                            : "aspect-[2/1]",
-                        )}
-                      >
-                        <BannerPronto
-                          banner={{
-                            ...defaultBannerFor("home_top", 1),
-                            ...dadosDaPrevia,
-                            id: "previa",
-                          }}
-                        />
-                      </div>
-                    ) : (
-                      <PreviaImagemPropria
-                        formData={dadosDaPrevia}
-                        computador={computadorSelecionado}
-                        comTexto={bannerMode === "complete"}
-                      />
-                    ))}
-                </section>
-                {(modelo || destinationMode === "product") && (
-                  <section
-                    className="space-y-3"
-                    aria-labelledby="produto-do-banner"
-                  >
-                    <h2
-                      id="produto-do-banner"
-                      className="text-sm font-semibold text-white"
-                    >
-                      Produto
-                    </h2>
-                    {selectedProduct && (
-                      <div className="flex items-center gap-3 rounded-2xl border border-admin-border bg-admin-surface p-3">
-                        {selectedProduct.images?.[0] && (
-                          <img
-                            src={selectedProduct.images[0]}
-                            alt=""
-                            className="size-12 rounded-xl object-cover"
-                          />
-                        )}
-                        <div className="min-w-0 flex-1">
-                          <p className="line-clamp-2 break-words text-sm text-white">
-                            {selectedProduct.name}
-                          </p>
-                          <p className="text-sm">
-                            {formatCurrency(
-                              Number(precoDeVitrine(selectedProduct).preco),
-                            )}{" "}
-                            · foto e link do produto
-                          </p>
-                        </div>
-                        <Button
-                          variant="ghost"
-                          className="min-h-11 text-white"
-                          disabled={ocupadoComImagem}
-                          onClick={() => {
-                            setProductSearch("");
-                            setMostrarProdutos(true);
-                          }}
-                        >
-                          Trocar
-                        </Button>
-                      </div>
-                    )}
-                    {selectedProduct?.isActive === false && (
-                      <p
-                        role="status"
-                        className="text-sm font-medium text-amber-400"
-                      >
-                        {AVISO_PRODUTO_PAUSADO}
-                      </p>
-                    )}
-                    {(!modelo || !selectedProduct || mostrarProdutos) && (
-                      <>
-                        <Label
-                          htmlFor="banner-product-search"
-                          className="sr-only"
-                        >
-                          Buscar produto
-                        </Label>
-                        <Input
-                          id="banner-product-search"
-                          className="min-h-11 border-admin-border bg-admin-surface text-white"
-                          placeholder="Pesquise o produto pelo nome para vincular..."
-                          value={productSearch}
-                          onChange={(e) => setProductSearch(e.target.value)}
-                        />
-                        <div className="max-h-60 space-y-2 overflow-y-auto">
-                          {filteredProducts.slice(0, 20).map((p) => (
-                            <div
-                              key={p.id}
-                              className="flex items-center justify-between gap-2 rounded-xl border border-admin-border bg-admin-surface px-3"
-                            >
-                              <button
-                                type="button"
-                                className="line-clamp-2 min-h-11 min-w-0 flex-1 break-words py-2 text-left text-sm text-white"
-                                disabled={ocupadoComImagem}
-                                onClick={() => escolherProduto(p)}
-                              >
-                                {p.name}
-                              </button>
-                              {p.isActive === false && (
-                                <span className="text-xs font-medium text-amber-400">
-                                  Pausado
-                                </span>
-                              )}
-                              <span className="text-xs">
-                                {formatCurrency(
-                                  Number(precoDeVitrine(p).preco),
-                                )}
-                              </span>
-                            </div>
-                          ))}
-                          {filteredProducts.length > 20 && (
-                            <p className="text-xs text-zinc-400" role="status">
-                              mostrando 20 de {filteredProducts.length}: refine
-                              a busca
-                            </p>
-                          )}
-                          {filteredProducts.length === 0 && (
-                            <p className="text-sm">
-                              Nenhum produto correspondente encontrado. Você
-                              também pode usar outra foto.
-                            </p>
-                          )}
-                        </div>
-                      </>
-                    )}
-                  </section>
-                )}
-                <section
-                  className="space-y-3"
-                  aria-label="Imagem por dispositivo"
-                >
-                  <div
-                    className="flex flex-wrap gap-2"
-                    role="group"
-                    aria-label="Versão da imagem"
-                  >
-                    {(["imageUrl", "desktopImageUrl"] as const).map((campo) => (
-                      <Button
-                        key={campo}
-                        type="button"
-                        variant="outline"
-                        className="min-h-11 border-solid border-admin-border bg-admin-surface text-white"
-                        disabled={ocupadoComImagem}
-                        aria-pressed={campoDeImagem === campo}
-                        style={
-                          campoDeImagem === campo
-                            ? {
-                                outline: "2px solid currentColor",
-                                outlineOffset: "-2px",
-                              }
-                            : undefined
-                        }
-                        onClick={() => setCampoDeImagem(campo)}
-                      >
-                        {campo === "imageUrl"
-                          ? "Celular (2:1)"
-                          : "Computador (4:1)"}
-                      </Button>
-                    ))}
-                  </div>
-                  <p className="text-xs">
-                    Cada versão tem sua própria imagem e seu próprio recorte.
-                  </p>
-                  <div className="flex flex-wrap gap-2">
-                    <Button
-                      id="banner-enviar-imagem"
-                      variant="outline"
-                      className="min-h-11 border-solid border-admin-border bg-admin-surface text-white"
-                      disabled={ocupadoComImagem}
-                      onClick={() =>
-                        document.getElementById("banner-upload")?.click()
-                      }
-                    >
-                      {modelo ? "Usar outra foto" : "Enviar imagem"}
-                    </Button>
-                    {imagemSelecionada && (
-                      <Button
-                        variant="outline"
-                        className="min-h-11 border-solid border-admin-border bg-admin-surface text-white"
-                        disabled={ocupadoComImagem}
-                        onClick={() => openAdjuster(imagemSelecionada!)}
-                      >
-                        Ajustar
-                      </Button>
-                    )}
-                  </div>
-                  {computadorSelecionado &&
-                    (formData.desktopImageUrl ? (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        disabled={ocupadoComImagem}
-                        onClick={removerImagemDoComputador}
-                        className="min-h-11"
-                      >
-                        Remover versão de computador
-                      </Button>
-                    ) : (
-                      <p role="status" className="text-xs">
-                        Este banner não aparece no computador enquanto você não
-                        configurar esta versão.
-                      </p>
-                    ))}
-                  {imagemSelecionada && !modelo && (
-                    <img
-                      src={imagemSelecionada}
-                      alt={
-                        computadorSelecionado
-                          ? "Imagem do computador"
-                          : "Miniatura do banner"
-                      }
-                      className={cn(
-                        "h-16 rounded-xl object-cover",
-                        computadorSelecionado ? "w-64" : "w-32",
-                      )}
-                    />
+                  {bannerMudouDepoisDoRascunho(
+                    draftToRecover.base,
+                    editingBanner,
+                  ) && (
+                    <p className="text-sm text-white">
+                      {AVISO_BANNER_ALTERADO_DEPOIS}
+                    </p>
                   )}
-                  <Input
-                    id="banner-upload"
-                    name="banner-upload"
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    disabled={ocupadoComImagem}
-                    onChange={handleFileUpload}
-                  />
-                  <p className="text-xs">
-                    {computadorSelecionado
-                      ? "Computador · recomendado 1920 × 480 px (4:1)."
-                      : "Celular · recomendado 1200 × 600 px (2:1)."}
-                  </p>
-                </section>
-                {modelo && (
-                  <CamposDeTextoDoBanner
-                    formData={formData}
-                    aoMudar={setFormData}
-                  />
-                )}
-                {modelo && (
-                  <section className="space-y-3">
-                    <h2 className="text-sm font-semibold text-white">
-                      Cor do modelo
-                    </h2>
-                    <div className="flex flex-wrap gap-2">
-                      {[
-                        ...CORES_DO_MODELO,
-                        {
-                          id: "loja",
-                          rotulo: "Loja",
-                          hex: config?.primaryColor || "#2A2A31",
-                        },
-                      ].map((c) => (
-                        <button
-                          type="button"
-                          key={c.id}
-                          aria-pressed={formData.overlayColor === c.hex}
-                          onClick={() =>
-                            setFormData((prev) => ({
-                              ...prev,
-                              overlayColor: c.hex,
-                            }))
-                          }
-                          className="flex min-h-11 min-w-11 flex-col items-center gap-1 rounded-xl border border-solid border-admin-border-strong bg-admin-surface p-2 text-xs text-white"
-                        >
-                          <span
-                            className={cn(
-                              "size-8 rounded-full shadow-[inset_0_0_0_1px_hsl(var(--admin-border-strong))]",
-                              formData.overlayColor === c.hex &&
-                                "ring-2 ring-current ring-offset-2 ring-offset-admin-bg",
-                            )}
-                            style={{ backgroundColor: c.hex }}
-                            aria-hidden="true"
-                          />
-                          {c.rotulo}
-                        </button>
-                      ))}
-                    </div>
-                  </section>
-                )}
-                <details className="rounded-2xl border border-admin-border bg-admin-surface p-4">
-                  <summary className="flex min-h-11 cursor-pointer items-center font-medium text-white">
-                    Mais opções
-                  </summary>
-                  <div className="space-y-5 pt-4">
-                    <CampoDeEscolha
-                      id="banner-position"
-                      rotulo="Onde aparece"
-                      valor={formData.position ?? ""}
-                      opcoes={positions.map((p) => ({
-                        valor: p.value,
-                        rotulo: p.label,
-                      }))}
-                      aoMudar={(valor) => {
-                        const position = valor as Banner["position"];
-                        setFormData((prev) => ({
-                          ...prev,
-                          position,
-                          order:
-                            editingBanner && position === editingBanner.position
-                              ? editingBanner.order || 1
-                              : banners.filter(
-                                  (b) =>
-                                    b.position === position &&
-                                    b.id !== editingBanner?.id,
-                                ).length + 1,
-                        }));
+                  <div className="flex gap-2">
+                    <Button
+                      variant="outline"
+                      className="min-h-11 border-solid border-admin-border bg-admin-raised text-white"
+                      onClick={() => {
+                        if (chaveDoRascunho)
+                          localStorage.removeItem(chaveDoRascunho);
+                        setDraftToRecover(null);
                       }}
-                    />
-                    <Label
-                      htmlFor={
-                        bannerMode === "simple"
-                          ? "banner-simple-order"
-                          : "banner-order"
-                      }
                     >
-                      Ordem de exibição
-                    </Label>
-                    <Input
-                      id={
-                        bannerMode === "simple"
-                          ? "banner-simple-order"
-                          : "banner-order"
-                      }
-                      type="number"
-                      min={1}
-                      max={ORDEM_MAXIMA_DO_BANNER}
-                      step={1}
-                      className="min-h-11 border-admin-border bg-admin-bg text-white"
-                      value={formData.order ?? ""}
-                      onChange={(e) =>
-                        setFormData((prev) => ({
-                          ...prev,
-                          order: Number(e.target.value),
-                        }))
-                      }
-                    />
-                    <div className="flex min-h-11 items-center justify-between">
-                      <Label htmlFor="banner-active">Banner ativo</Label>
-                      <InterruptorDoBanner
-                        id="banner-active"
-                        checked={formData.active ?? true}
-                        onCheckedChange={(active) =>
-                          setFormData((prev) => ({ ...prev, active }))
+                      Descartar
+                    </Button>
+                    <Button
+                      className="min-h-11 bg-white text-zinc-950 ring-1 ring-inset ring-admin-border-strong hover:ring-current"
+                      onClick={() => {
+                        // O banner de AGORA com só o que ela editou por cima.
+                        const recuperado = rascunhoSobreOBannerDeHoje(
+                          draftToRecover,
+                          {
+                            ...defaultBannerFor(
+                              editingBanner?.position || "home_top",
+                              editingBanner?.order || 1,
+                            ),
+                            ...formData,
+                          },
+                        );
+                        // O marcador de upload no rascunho não prova que o arquivo
+                        // CONTINUA órfão: uma gravação pode ter sido aceita sem
+                        // resposta. Recuperar nunca concede permissão de apagá-lo.
+                        // Só conserva propriedade de um envio desta abertura que
+                        // a recuperação não substituiu.
+                        if (recuperado.imageUrl !== formData.imageUrl) {
+                          imagemEnviadaNaoSalvaRef.current = null;
                         }
-                      />
-                    </div>
-                    <section className="space-y-3">
-                      <h2 className="text-sm font-semibold text-white">
-                        Ao tocar no banner
+                        if (
+                          recuperado.desktopImageUrl !==
+                          formData.desktopImageUrl
+                        ) {
+                          imagemDesktopEnviadaNaoSalvaRef.current = null;
+                        }
+                        setFormData(recuperado);
+                        setBannerMode((m) =>
+                          modeloDoBanner(recuperado.templateType)
+                            ? "complete"
+                            : modoAoAbrirOBanner(recuperado, m),
+                        );
+                        setTela("editor");
+                        setDraftToRecover(null);
+                      }}
+                    >
+                      Recuperar
+                    </Button>
+                  </div>
+                </aside>
+              )}
+              {tela === "jeito" ? (
+                <EscolherCriacaoDoBanner aoEscolher={setTela} />
+              ) : tela === "modelos" ? (
+                <GaleriaDeBanners
+                  fotoUrl={products[0]?.images?.[0]}
+                  aoEscolher={(m) => {
+                    setBannerMode("complete");
+                    setFormData((prev) => ({
+                      ...prev,
+                      templateType: templateTypeDoModelo(m),
+                      overlayColor:
+                        m === "claro" || m === "vitrine"
+                          ? "#EDEDF0"
+                          : "#2A2A31",
+                      buttonText: "Comprar agora",
+                      badgeText: m === "lancamento" ? "LANÇAMENTO" : "",
+                      showTextOverlay: true,
+                    }));
+                    setTela("editor");
+                  }}
+                />
+              ) : tela === "ia" ? (
+                <CriarBannerComIa
+                  nomeDaLoja={config?.storeName ?? undefined}
+                  produtoInicial={selectedProduct?.name}
+                  aoTerAlgoParaPerder={informarTelaDaIa}
+                  aoEscolherImagem={(file) => {
+                    setTela("editor");
+                    enviarArquivo(file);
+                  }}
+                />
+              ) : (
+                <div data-ajuste-banner-estudio="" className="space-y-6">
+                  <section
+                    data-ajuste-banner-previa=""
+                    className="space-y-3"
+                    aria-label="Prévia ao vivo"
+                  >
+                    <p hidden data-ajuste-banner-rotulo-previa="">
+                      Prévia ao vivo
+                    </p>
+                    <div className="flex items-center justify-between text-sm">
+                      <h2 className="font-medium text-white">
+                        {modelo
+                          ? `Modelo ${INFO_DOS_MODELOS.find((m) => m.id === modelo)?.nome}`
+                          : "Imagem própria"}
                       </h2>
+                      <Button
+                        variant="ghost"
+                        className="min-h-11 text-zinc-400"
+                        onClick={() => setIsPreviewCollapsed((prev) => !prev)}
+                      >
+                        {isPreviewCollapsed
+                          ? "Expandir pré-visualização"
+                          : "Recolher pré-visualização"}
+                      </Button>
+                    </div>
+                    {!isPreviewCollapsed &&
+                      (modelo ? (
+                        <div
+                          data-tema-fixo=""
+                          className={cn(
+                            "overflow-hidden rounded-2xl",
+                            computadorSelecionado
+                              ? "aspect-[4/1]"
+                              : "aspect-[2/1]",
+                          )}
+                        >
+                          <BannerPronto
+                            banner={{
+                              ...defaultBannerFor("home_top", 1),
+                              ...dadosDaPrevia,
+                              id: "previa",
+                            }}
+                          />
+                        </div>
+                      ) : (
+                        <PreviaImagemPropria
+                          formData={dadosDaPrevia}
+                          computador={computadorSelecionado}
+                          comTexto={bannerMode === "complete"}
+                        />
+                      ))}
+                  </section>
+                  <div data-ajuste-banner-campos="" className="space-y-6">
+                    {(modelo || destinationMode === "product") && (
+                      <section
+                        className="space-y-3"
+                        aria-labelledby="produto-do-banner"
+                      >
+                        <h2
+                          id="produto-do-banner"
+                          className="text-sm font-semibold text-white"
+                        >
+                          Produto
+                        </h2>
+                        {selectedProduct && (
+                          <div className="flex items-center gap-3 rounded-2xl border border-admin-border bg-admin-surface p-3">
+                            {selectedProduct.images?.[0] && (
+                              <img
+                                src={selectedProduct.images[0]}
+                                alt=""
+                                className="size-12 rounded-xl object-cover"
+                              />
+                            )}
+                            <div className="min-w-0 flex-1">
+                              <p className="line-clamp-2 break-words text-sm text-white">
+                                {selectedProduct.name}
+                              </p>
+                              <p className="text-sm">
+                                {formatCurrency(
+                                  Number(precoDeVitrine(selectedProduct).preco),
+                                )}{" "}
+                                · foto e link do produto
+                              </p>
+                            </div>
+                            <Button
+                              variant="ghost"
+                              className="min-h-11 text-white"
+                              disabled={ocupadoComImagem}
+                              onClick={() => {
+                                setProductSearch("");
+                                setMostrarProdutos(true);
+                              }}
+                            >
+                              Trocar
+                            </Button>
+                          </div>
+                        )}
+                        {selectedProduct?.isActive === false && (
+                          <p
+                            role="status"
+                            className="text-sm font-medium text-amber-400"
+                          >
+                            {AVISO_PRODUTO_PAUSADO}
+                          </p>
+                        )}
+                        {(!modelo || !selectedProduct || mostrarProdutos) && (
+                          <>
+                            <Label
+                              htmlFor="banner-product-search"
+                              className="sr-only"
+                            >
+                              Buscar produto
+                            </Label>
+                            <Input
+                              id="banner-product-search"
+                              className="min-h-11 border-admin-border bg-admin-surface text-white"
+                              placeholder="Pesquise o produto pelo nome para vincular..."
+                              value={productSearch}
+                              onChange={(e) => setProductSearch(e.target.value)}
+                            />
+                            <div className="max-h-60 space-y-2 overflow-y-auto">
+                              {filteredProducts.slice(0, 20).map((p) => (
+                                <div
+                                  key={p.id}
+                                  className="flex items-center justify-between gap-2 rounded-xl border border-admin-border bg-admin-surface px-3"
+                                >
+                                  <button
+                                    type="button"
+                                    className="line-clamp-2 min-h-11 min-w-0 flex-1 break-words py-2 text-left text-sm text-white"
+                                    disabled={ocupadoComImagem}
+                                    onClick={() => escolherProduto(p)}
+                                  >
+                                    {p.name}
+                                  </button>
+                                  {p.isActive === false && (
+                                    <span className="text-xs font-medium text-amber-400">
+                                      Pausado
+                                    </span>
+                                  )}
+                                  <span className="text-xs">
+                                    {formatCurrency(
+                                      Number(precoDeVitrine(p).preco),
+                                    )}
+                                  </span>
+                                </div>
+                              ))}
+                              {filteredProducts.length > 20 && (
+                                <p
+                                  className="text-xs text-zinc-400"
+                                  role="status"
+                                >
+                                  mostrando 20 de {filteredProducts.length}:
+                                  refine a busca
+                                </p>
+                              )}
+                              {filteredProducts.length === 0 && (
+                                <p className="text-sm">
+                                  Nenhum produto correspondente encontrado. Você
+                                  também pode usar outra foto.
+                                </p>
+                              )}
+                            </div>
+                          </>
+                        )}
+                      </section>
+                    )}
+                    <section
+                      className="space-y-3"
+                      aria-label="Imagem por dispositivo"
+                    >
+                      <h2 hidden data-ajuste-banner-titulo-imagem="">
+                        Imagem por dispositivo
+                      </h2>
+                      <div
+                        className="flex flex-wrap gap-2"
+                        role="group"
+                        aria-label="Versão da imagem"
+                      >
+                        {(["imageUrl", "desktopImageUrl"] as const).map(
+                          (campo) => (
+                            <Button
+                              key={campo}
+                              type="button"
+                              variant="outline"
+                              className="min-h-11 border-solid border-admin-border bg-admin-surface text-white"
+                              disabled={ocupadoComImagem}
+                              aria-pressed={campoDeImagem === campo}
+                              style={
+                                campoDeImagem === campo
+                                  ? {
+                                      outline: "2px solid currentColor",
+                                      outlineOffset: "-2px",
+                                    }
+                                  : undefined
+                              }
+                              onClick={() => setCampoDeImagem(campo)}
+                            >
+                              {campo === "imageUrl"
+                                ? "Celular (2:1)"
+                                : "Computador (4:1)"}
+                            </Button>
+                          ),
+                        )}
+                      </div>
+                      <p className="text-xs">
+                        Cada versão tem sua própria imagem e seu próprio
+                        recorte.
+                      </p>
                       <div className="flex flex-wrap gap-2">
                         <Button
+                          id="banner-enviar-imagem"
                           variant="outline"
-                          className="min-h-11 border-solid border-admin-border bg-admin-raised text-white"
-                          onClick={() => {
-                            setDestinationMode("none");
-                            setFormData((prev) => ({
-                              ...prev,
-                              link: "",
-                              productId: "",
-                            }));
-                          }}
+                          className="min-h-11 border-solid border-admin-border bg-admin-surface text-white"
+                          disabled={ocupadoComImagem}
+                          onClick={() =>
+                            document.getElementById("banner-upload")?.click()
+                          }
                         >
-                          Apenas Foto
+                          {modelo ? "Usar outra foto" : "Enviar imagem"}
                         </Button>
-                        <Button
-                          variant="outline"
-                          className="min-h-11 border-solid border-admin-border bg-admin-raised text-white"
-                          onClick={() => setDestinationMode("product")}
-                        >
-                          Abrir Produto
-                        </Button>
-                        <Button
-                          variant="outline"
-                          className="min-h-11 border-solid border-admin-border bg-admin-raised text-white"
-                          onClick={() => {
-                            setDestinationMode("route");
-                            setFormData((prev) => ({
-                              ...prev,
-                              link: LINK_DA_PAGINA_DA_LOJA,
-                              productId: "",
-                            }));
-                          }}
-                        >
-                          Página da Loja · Home, Ofertas
-                        </Button>
-                        <Button
-                          variant="outline"
-                          className="min-h-11 border-solid border-admin-border bg-admin-raised text-white"
-                          onClick={() => setDestinationMode("custom")}
-                        >
-                          Link / URL
-                        </Button>
+                        {imagemSelecionada && (
+                          <Button
+                            variant="outline"
+                            className="min-h-11 border-solid border-admin-border bg-admin-surface text-white"
+                            disabled={ocupadoComImagem}
+                            onClick={() => openAdjuster(imagemSelecionada!)}
+                          >
+                            Ajustar
+                          </Button>
+                        )}
                       </div>
-                      {destinationMode === "route" && (
+                      {computadorSelecionado &&
+                        (formData.desktopImageUrl ? (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            disabled={ocupadoComImagem}
+                            onClick={removerImagemDoComputador}
+                            className="min-h-11"
+                          >
+                            Remover versão de computador
+                          </Button>
+                        ) : (
+                          <p role="status" className="text-xs">
+                            Este banner não aparece no computador enquanto você
+                            não configurar esta versão.
+                          </p>
+                        ))}
+                      {imagemSelecionada && !modelo && (
+                        <img
+                          src={imagemSelecionada}
+                          alt={
+                            computadorSelecionado
+                              ? "Imagem do computador"
+                              : "Miniatura do banner"
+                          }
+                          className={cn(
+                            "h-16 rounded-xl object-cover",
+                            computadorSelecionado ? "w-64" : "w-32",
+                          )}
+                        />
+                      )}
+                      <Input
+                        id="banner-upload"
+                        name="banner-upload"
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        disabled={ocupadoComImagem}
+                        onChange={handleFileUpload}
+                      />
+                      <p className="text-xs">
+                        {computadorSelecionado
+                          ? "Computador · recomendado 1920 × 480 px (4:1)."
+                          : "Celular · recomendado 1200 × 600 px (2:1)."}
+                      </p>
+                    </section>
+                    {modelo && (
+                      <CamposDeTextoDoBanner
+                        formData={formData}
+                        aoMudar={setFormData}
+                      />
+                    )}
+                    {modelo && (
+                      <section className="space-y-3">
+                        <h2 className="text-sm font-semibold text-white">
+                          Cor do modelo
+                        </h2>
                         <div className="flex flex-wrap gap-2">
-                          {dynamicRouteSuggestions.map((r) => (
-                            <Button
-                              key={r.path}
-                              variant="outline"
-                              aria-pressed={formData.link === r.path}
-                              className="min-h-11 border-solid border-admin-border bg-admin-raised text-white"
+                          {[
+                            ...CORES_DO_MODELO,
+                            {
+                              id: "loja",
+                              rotulo: "Loja",
+                              hex: config?.primaryColor || "#2A2A31",
+                            },
+                          ].map((c) => (
+                            <button
+                              type="button"
+                              key={c.id}
+                              aria-pressed={formData.overlayColor === c.hex}
                               onClick={() =>
                                 setFormData((prev) => ({
                                   ...prev,
-                                  link: r.path,
-                                  productId: "",
+                                  overlayColor: c.hex,
                                 }))
                               }
+                              className="flex min-h-11 min-w-11 flex-col items-center gap-1 rounded-xl border border-solid border-admin-border-strong bg-admin-surface p-2 text-xs text-white"
                             >
-                              {r.label} {r.path && `(${r.path})`}
-                            </Button>
+                              <span
+                                className={cn(
+                                  "size-8 rounded-full shadow-[inset_0_0_0_1px_hsl(var(--admin-border-strong))]",
+                                  formData.overlayColor === c.hex &&
+                                    "ring-2 ring-current ring-offset-2 ring-offset-admin-bg",
+                                )}
+                                style={{ backgroundColor: c.hex }}
+                                aria-hidden="true"
+                              />
+                              {c.rotulo}
+                            </button>
                           ))}
                         </div>
-                      )}
-                      <Label htmlFor="banner-link-custom">Link</Label>
-                      <RascunhosBufferizados.Provider value={informarRascunho}>
-                        <LocalBufferedInput
-                          id="banner-link-custom"
-                          value={formData.link || ""}
-                          useShadcn
-                          className="min-h-11 border-admin-border bg-admin-bg text-white"
-                          validate={avisoDoLinkDigitado}
-                          onFlush={(val) =>
+                      </section>
+                    )}
+                    <details className="rounded-2xl border border-admin-border bg-admin-surface p-4">
+                      <summary className="flex min-h-11 cursor-pointer items-center font-medium text-white">
+                        Mais opções
+                      </summary>
+                      <div className="space-y-5 pt-4">
+                        <CampoDeEscolha
+                          id="banner-position"
+                          rotulo="Onde aparece"
+                          valor={formData.position ?? ""}
+                          opcoes={positions.map((p) => ({
+                            valor: p.value,
+                            rotulo: p.label,
+                          }))}
+                          aoMudar={(valor) => {
+                            const position = valor as Banner["position"];
                             setFormData((prev) => ({
                               ...prev,
-                              link: linkDoBannerParaSalvar(val)?.startsWith(
-                                "https://",
-                              )
-                                ? linkDoBannerParaSalvar(val)!
-                                : val,
+                              position,
+                              order:
+                                editingBanner &&
+                                position === editingBanner.position
+                                  ? editingBanner.order || 1
+                                  : banners.filter(
+                                      (b) =>
+                                        b.position === position &&
+                                        b.id !== editingBanner?.id,
+                                    ).length + 1,
+                            }));
+                          }}
+                        />
+                        <Label
+                          htmlFor={
+                            bannerMode === "simple"
+                              ? "banner-simple-order"
+                              : "banner-order"
+                          }
+                        >
+                          Ordem de exibição
+                        </Label>
+                        <Input
+                          id={
+                            bannerMode === "simple"
+                              ? "banner-simple-order"
+                              : "banner-order"
+                          }
+                          type="number"
+                          min={1}
+                          max={ORDEM_MAXIMA_DO_BANNER}
+                          step={1}
+                          className="min-h-11 border-admin-border bg-admin-bg text-white"
+                          value={formData.order ?? ""}
+                          onChange={(e) =>
+                            setFormData((prev) => ({
+                              ...prev,
+                              order: Number(e.target.value),
                             }))
                           }
                         />
-                      </RascunhosBufferizados.Provider>
-                    </section>
-                    <section className="space-y-3">
-                      <div className="flex min-h-11 items-center justify-between">
-                        <Label htmlFor="banner-scheduling-toggle">
-                          Programar datas
-                        </Label>
-                        <InterruptorDoBanner
-                          id="banner-scheduling-toggle"
-                          checked={!!(formData.startDate || formData.endDate)}
-                          onCheckedChange={(checked) => {
-                            if (checked) handleApplyDatePreset("24h");
-                            else
-                              setFormData((prev) => ({
-                                ...prev,
-                                startDate: null,
-                                endDate: null,
-                              }));
-                          }}
-                        />
-                      </div>
-                      {(formData.startDate || formData.endDate) && (
-                        <>
-                          <div className="flex flex-wrap gap-2">
-                            {(
-                              [
-                                ["24h", "Próximas 24h"],
-                                ["weekend", "Fim de Semana"],
-                                ["7d", "7 Dias"],
-                                ["30d", "30 Dias"],
-                              ] as const
-                            ).map(([valor, rotulo]) => (
-                              <Button
-                                key={valor}
-                                variant="outline"
-                                className="min-h-11 border-solid border-admin-border bg-admin-raised text-white"
-                                onClick={() => handleApplyDatePreset(valor)}
-                              >
-                                {rotulo}
-                              </Button>
-                            ))}
-                          </div>
-                          <Label htmlFor="banner-start-date">
-                            Data/Hora de Início (horário de Brasília)
-                          </Label>
-                          <Input
-                            id="banner-start-date"
-                            type="datetime-local"
-                            className="min-h-11 border-admin-border bg-admin-bg text-white"
-                            value={campoDoBannerDoInstante(formData.startDate)}
-                            aria-invalid={inicioIncompleto || undefined}
-                            aria-describedby={
-                              inicioIncompleto
-                                ? "banner-start-date-error"
-                                : undefined
-                            }
-                            onChange={(e) =>
-                              atualizarDataDoBanner(
-                                e.currentTarget,
-                                "startDate",
-                              )
-                            }
-                            onBlur={(e) =>
-                              conferirDataAoSairDoCampo(
-                                e.currentTarget,
-                                "startDate",
-                              )
-                            }
-                            // A validade pode mudar enquanto value continua vazio.
-                            onInput={(e) => {
-                              if (e.currentTarget.value === "") {
-                                atualizarDataDoBanner(
-                                  e.currentTarget,
-                                  "startDate",
-                                );
-                              }
-                            }}
-                          />
-                          {inicioIncompleto && (
-                            <p
-                              id="banner-start-date-error"
-                              role="alert"
-                              className="text-sm text-rose-400"
-                            >
-                              {MENSAGEM_DATA_INCOMPLETA}
-                            </p>
-                          )}
-                          <Label htmlFor="banner-end-date">
-                            Data/Hora de Fim (horário de Brasília)
-                          </Label>
-                          <Input
-                            id="banner-end-date"
-                            type="datetime-local"
-                            className="min-h-11 border-admin-border bg-admin-bg text-white"
-                            value={campoDoBannerDoInstante(formData.endDate)}
-                            aria-invalid={fimIncompleto || undefined}
-                            aria-describedby={
-                              fimIncompleto
-                                ? "banner-end-date-error"
-                                : undefined
-                            }
-                            onChange={(e) =>
-                              atualizarDataDoBanner(e.currentTarget, "endDate")
-                            }
-                            onBlur={(e) =>
-                              conferirDataAoSairDoCampo(
-                                e.currentTarget,
-                                "endDate",
-                              )
-                            }
-                            onInput={(e) => {
-                              if (e.currentTarget.value === "") {
-                                atualizarDataDoBanner(
-                                  e.currentTarget,
-                                  "endDate",
-                                );
-                              }
-                            }}
-                          />
-                          {fimIncompleto && (
-                            <p
-                              id="banner-end-date-error"
-                              role="alert"
-                              className="text-sm text-rose-400"
-                            >
-                              {MENSAGEM_DATA_INCOMPLETA}
-                            </p>
-                          )}
-                          {!inicioIncompleto &&
-                            !fimIncompleto &&
-                            (problemaDasDatas(
-                              formData.startDate,
-                              formData.endDate,
-                            ) === "fim-antes-do-inicio" ? (
-                              <p role="alert" className="text-sm text-rose-400">
-                                {MENSAGEM_FIM_ANTES_DO_INICIO}
-                              </p>
-                            ) : (
-                              formData.endDate && (
-                                <p className="text-sm">
-                                  {fimDoBannerEmTexto(formData.endDate)}
-                                </p>
-                              )
-                            ))}
-                          {schedulingConflicts.activeCount > 0 && (
-                            <p className="text-sm">
-                              Neste período: {schedulingConflicts.activeCount}{" "}
-                              banners ligados neste setor.{" "}
-                              {schedulingConflicts.list
-                                .map((b) => b.title || "Sem título")
-                                .join(", ")}
-                            </p>
-                          )}
-                        </>
-                      )}
-                    </section>
-                    {!modelo && (
-                      <>
                         <div className="flex min-h-11 items-center justify-between">
-                          <Label htmlFor="banner-textos">
-                            Textos sobre a imagem
-                          </Label>
+                          <Label htmlFor="banner-active">Banner ativo</Label>
                           <InterruptorDoBanner
-                            id="banner-textos"
-                            checked={bannerMode === "complete"}
-                            onCheckedChange={(checked) =>
-                              escolherOModo(checked ? "complete" : "simple")
+                            id="banner-active"
+                            checked={formData.active ?? true}
+                            onCheckedChange={(active) =>
+                              setFormData((prev) => ({ ...prev, active }))
                             }
                           />
                         </div>
-                        {bannerMode === "complete" && (
-                          <>
-                            <RascunhosBufferizados.Provider
-                              value={informarRascunho}
+                        <section className="space-y-3">
+                          <h2 className="text-sm font-semibold text-white">
+                            Ao tocar no banner
+                          </h2>
+                          <div className="flex flex-wrap gap-2">
+                            <Button
+                              variant="outline"
+                              className="min-h-11 border-solid border-admin-border bg-admin-raised text-white"
+                              onClick={() => {
+                                setDestinationMode("none");
+                                setFormData((prev) => ({
+                                  ...prev,
+                                  link: "",
+                                  productId: "",
+                                }));
+                              }}
                             >
-                              <CamposDeTextoDoBanner
-                                formData={formData}
-                                aoMudar={setFormData}
-                              />
-                            </RascunhosBufferizados.Provider>
-                            <div
-                              className="flex flex-wrap gap-2"
-                              aria-label="Sugestões de botão"
+                              Apenas Foto
+                            </Button>
+                            <Button
+                              variant="outline"
+                              className="min-h-11 border-solid border-admin-border bg-admin-raised text-white"
+                              onClick={() => setDestinationMode("product")}
                             >
-                              {[
-                                "Ver Produto",
-                                "Comprar Agora",
-                                "Aproveitar Oferta",
-                                "Confira",
-                                "",
-                              ].map((texto) => (
+                              Abrir Produto
+                            </Button>
+                            <Button
+                              variant="outline"
+                              className="min-h-11 border-solid border-admin-border bg-admin-raised text-white"
+                              onClick={() => {
+                                setDestinationMode("route");
+                                setFormData((prev) => ({
+                                  ...prev,
+                                  link: LINK_DA_PAGINA_DA_LOJA,
+                                  productId: "",
+                                }));
+                              }}
+                            >
+                              Página da Loja · Home, Ofertas
+                            </Button>
+                            <Button
+                              variant="outline"
+                              className="min-h-11 border-solid border-admin-border bg-admin-raised text-white"
+                              onClick={() => setDestinationMode("custom")}
+                            >
+                              Link / URL
+                            </Button>
+                          </div>
+                          {destinationMode === "route" && (
+                            <div className="flex flex-wrap gap-2">
+                              {dynamicRouteSuggestions.map((r) => (
                                 <Button
-                                  key={texto}
+                                  key={r.path}
                                   variant="outline"
+                                  aria-pressed={formData.link === r.path}
                                   className="min-h-11 border-solid border-admin-border bg-admin-raised text-white"
                                   onClick={() =>
                                     setFormData((prev) => ({
                                       ...prev,
-                                      buttonText: texto,
+                                      link: r.path,
+                                      productId: "",
                                     }))
                                   }
                                 >
-                                  {texto || "Limpar botão"}
+                                  {r.label} {r.path && `(${r.path})`}
                                 </Button>
                               ))}
                             </div>
-                            {productSuggestions && (
-                              <div className="space-y-2">
-                                <p className="text-xs">Sugestões do produto</p>
-                                {/* O botão mostra o texto que vai ser gravado:
-                                    cortado em letra inteira e com "…". */}
-                                {productSuggestions.titles.map((t) => (
+                          )}
+                          <Label htmlFor="banner-link-custom">Link</Label>
+                          <LocalBufferedInput
+                            id="banner-link-custom"
+                            value={formData.link || ""}
+                            useShadcn
+                            className="min-h-11 border-admin-border bg-admin-bg text-white"
+                            validate={avisoDoLinkDigitado}
+                            onFlush={(val) =>
+                              setFormData((prev) => ({
+                                ...prev,
+                                link: linkDoBannerParaSalvar(val)?.startsWith(
+                                  "https://",
+                                )
+                                  ? linkDoBannerParaSalvar(val)!
+                                  : val,
+                              }))
+                            }
+                          />
+                        </section>
+                        <section className="space-y-3">
+                          <div className="flex min-h-11 items-center justify-between">
+                            <Label htmlFor="banner-scheduling-toggle">
+                              Programar datas
+                            </Label>
+                            <InterruptorDoBanner
+                              id="banner-scheduling-toggle"
+                              checked={
+                                !!(formData.startDate || formData.endDate)
+                              }
+                              onCheckedChange={(checked) => {
+                                if (checked) handleApplyDatePreset("24h");
+                                else
+                                  setFormData((prev) => ({
+                                    ...prev,
+                                    startDate: null,
+                                    endDate: null,
+                                  }));
+                              }}
+                            />
+                          </div>
+                          {(formData.startDate || formData.endDate) && (
+                            <>
+                              <div className="flex flex-wrap gap-2">
+                                {(
+                                  [
+                                    ["24h", "Próximas 24h"],
+                                    ["weekend", "Fim de Semana"],
+                                    ["7d", "7 Dias"],
+                                    ["30d", "30 Dias"],
+                                  ] as const
+                                ).map(([valor, rotulo]) => (
                                   <Button
-                                    key={t}
+                                    key={valor}
                                     variant="outline"
-                                    className="min-h-11 max-w-full whitespace-normal border-solid border-admin-border bg-admin-raised text-white"
-                                    onClick={() =>
-                                      setFormData((prev) => ({
-                                        ...prev,
-                                        title: cortarTexto(t, 60),
-                                      }))
-                                    }
+                                    className="min-h-11 border-solid border-admin-border bg-admin-raised text-white"
+                                    onClick={() => handleApplyDatePreset(valor)}
                                   >
-                                    {cortarTexto(t, 60)}
-                                  </Button>
-                                ))}
-                                {productSuggestions.subtitles.map((t) => (
-                                  <Button
-                                    key={t}
-                                    variant="outline"
-                                    className="min-h-11 max-w-full whitespace-normal border-solid border-admin-border bg-admin-raised text-white"
-                                    onClick={() =>
-                                      setFormData((prev) => ({
-                                        ...prev,
-                                        subtitle: cortarTexto(t, 80),
-                                      }))
-                                    }
-                                  >
-                                    {cortarTexto(t, 80)}
+                                    {rotulo}
                                   </Button>
                                 ))}
                               </div>
-                            )}
+                              <Label htmlFor="banner-start-date">
+                                Data/Hora de Início (horário de Brasília)
+                              </Label>
+                              <Input
+                                id="banner-start-date"
+                                type="datetime-local"
+                                className="min-h-11 border-admin-border bg-admin-bg text-white"
+                                value={campoDoBannerDoInstante(
+                                  formData.startDate,
+                                )}
+                                aria-invalid={inicioIncompleto || undefined}
+                                aria-describedby={
+                                  inicioIncompleto
+                                    ? "banner-start-date-error"
+                                    : undefined
+                                }
+                                onChange={(e) =>
+                                  atualizarDataDoBanner(
+                                    e.currentTarget,
+                                    "startDate",
+                                  )
+                                }
+                                onBlur={(e) =>
+                                  conferirDataAoSairDoCampo(
+                                    e.currentTarget,
+                                    "startDate",
+                                  )
+                                }
+                                // A validade pode mudar enquanto value continua vazio.
+                                onInput={(e) => {
+                                  if (e.currentTarget.value === "") {
+                                    atualizarDataDoBanner(
+                                      e.currentTarget,
+                                      "startDate",
+                                    );
+                                  }
+                                }}
+                              />
+                              {inicioIncompleto && (
+                                <p
+                                  id="banner-start-date-error"
+                                  role="alert"
+                                  className="text-sm text-rose-400"
+                                >
+                                  {MENSAGEM_DATA_INCOMPLETA}
+                                </p>
+                              )}
+                              <Label htmlFor="banner-end-date">
+                                Data/Hora de Fim (horário de Brasília)
+                              </Label>
+                              <Input
+                                id="banner-end-date"
+                                type="datetime-local"
+                                className="min-h-11 border-admin-border bg-admin-bg text-white"
+                                value={campoDoBannerDoInstante(
+                                  formData.endDate,
+                                )}
+                                aria-invalid={fimIncompleto || undefined}
+                                aria-describedby={
+                                  fimIncompleto
+                                    ? "banner-end-date-error"
+                                    : undefined
+                                }
+                                onChange={(e) =>
+                                  atualizarDataDoBanner(
+                                    e.currentTarget,
+                                    "endDate",
+                                  )
+                                }
+                                onBlur={(e) =>
+                                  conferirDataAoSairDoCampo(
+                                    e.currentTarget,
+                                    "endDate",
+                                  )
+                                }
+                                onInput={(e) => {
+                                  if (e.currentTarget.value === "") {
+                                    atualizarDataDoBanner(
+                                      e.currentTarget,
+                                      "endDate",
+                                    );
+                                  }
+                                }}
+                              />
+                              {fimIncompleto && (
+                                <p
+                                  id="banner-end-date-error"
+                                  role="alert"
+                                  className="text-sm text-rose-400"
+                                >
+                                  {MENSAGEM_DATA_INCOMPLETA}
+                                </p>
+                              )}
+                              {!inicioIncompleto &&
+                                !fimIncompleto &&
+                                (problemaDasDatas(
+                                  formData.startDate,
+                                  formData.endDate,
+                                ) === "fim-antes-do-inicio" ? (
+                                  <p
+                                    role="alert"
+                                    className="text-sm text-rose-400"
+                                  >
+                                    {MENSAGEM_FIM_ANTES_DO_INICIO}
+                                  </p>
+                                ) : (
+                                  formData.endDate && (
+                                    <p className="text-sm">
+                                      {fimDoBannerEmTexto(formData.endDate)}
+                                    </p>
+                                  )
+                                ))}
+                              {schedulingConflicts.activeCount > 0 && (
+                                <p className="text-sm">
+                                  Neste período:{" "}
+                                  {schedulingConflicts.activeCount} banners
+                                  ligados neste setor.{" "}
+                                  {schedulingConflicts.list
+                                    .map((b) => b.title || "Sem título")
+                                    .join(", ")}
+                                </p>
+                              )}
+                            </>
+                          )}
+                        </section>
+                        {!modelo && (
+                          <>
                             <div className="flex min-h-11 items-center justify-between">
-                              <Label htmlFor="banner-show-overlay">
-                                Exibir textos e botão
+                              <Label htmlFor="banner-textos">
+                                Textos sobre a imagem
                               </Label>
                               <InterruptorDoBanner
-                                id="banner-show-overlay"
-                                checked={formData.showTextOverlay !== false}
-                                onCheckedChange={(showTextOverlay) =>
-                                  setFormData((prev) => ({
-                                    ...prev,
-                                    showTextOverlay,
-                                  }))
+                                id="banner-textos"
+                                checked={bannerMode === "complete"}
+                                onCheckedChange={(checked) =>
+                                  escolherOModo(checked ? "complete" : "simple")
                                 }
                               />
                             </div>
-                            <CampoDeEscolha
-                              id="banner-old-layout"
-                              rotulo="Disposição do texto"
-                              valor={formData.templateType || "default"}
-                              aoMudar={(templateType) =>
-                                setFormData((prev) => ({
-                                  ...prev,
-                                  templateType,
-                                }))
-                              }
-                              opcoes={[
-                                {
-                                  valor: "default",
-                                  rotulo: "Inferior esquerda",
-                                },
-                                {
-                                  valor: "split_center",
-                                  rotulo: "Centralizado",
-                                },
-                                { valor: "split_left", rotulo: "À esquerda" },
-                                { valor: "split_right", rotulo: "À direita" },
-                                { valor: "neon_glow", rotulo: "Neon" },
-                                { valor: "glassmorphic", rotulo: "Vidro" },
-                              ]}
-                            />
-                            <CampoDeEscolha
-                              id="banner-font"
-                              rotulo="Fonte"
-                              valor={formData.fontFamily || "system"}
-                              aoMudar={(fontFamily) =>
-                                setFormData((prev) => ({
-                                  ...prev,
-                                  fontFamily,
-                                }))
-                              }
-                              opcoes={[
-                                { valor: "system", rotulo: "Sem serifa" },
-                                { valor: "font-serif", rotulo: "Serifa" },
-                                { valor: "font-mono", rotulo: "Mono" },
-                                { valor: "font-display", rotulo: "Display" },
-                              ]}
-                            />
-                            <details>
-                              <summary className="flex min-h-11 cursor-pointer items-center text-sm text-white">
-                                Cores e filtro da imagem
-                              </summary>
-                              <div className="space-y-3 pt-3">
-                                <CampoDeEscolha
-                                  id="banner-color-element"
-                                  rotulo="O que colorir"
-                                  valor={targetColorEl}
-                                  aoMudar={setActiveColorElement}
-                                  opcoes={colorElements.map((c) => ({
-                                    valor: c.id,
-                                    rotulo: c.label,
-                                  }))}
+                            {bannerMode === "complete" && (
+                              <>
+                                <CamposDeTextoDoBanner
+                                  formData={formData}
+                                  aoMudar={setFormData}
                                 />
-                                <Input
-                                  type="color"
-                                  aria-label="Cor personalizada"
-                                  className="min-h-11 w-full bg-admin-bg"
-                                  value={formData[targetColorEl] || "#FFFFFF"}
-                                  onChange={(e) =>
-                                    setFormData((prev) => ({
-                                      ...prev,
-                                      [targetColorEl]: e.target.value,
-                                    }))
-                                  }
-                                />
-                                <div className="flex flex-wrap gap-2">
+                                <div
+                                  className="flex flex-wrap gap-2"
+                                  aria-label="Sugestões de botão"
+                                >
                                   {[
-                                    ...brandingColors,
-                                    ...presetColors,
-                                    ...extractedColors.map((hex) => ({
-                                      name: hex,
-                                      hex,
-                                    })),
-                                  ].map((c, i) => (
-                                    <button
-                                      key={`${c.name}-${i}`}
-                                      type="button"
-                                      title={c.name}
-                                      aria-label={c.name}
-                                      className="min-h-11 min-w-11 rounded-xl border border-solid border-admin-border-strong"
-                                      style={{ backgroundColor: c.hex }}
-                                      onClick={() =>
-                                        setFormData((prev) => ({
-                                          ...prev,
-                                          [targetColorEl]: c.hex,
-                                        }))
-                                      }
-                                    />
-                                  ))}
-                                </div>
-                                <Label htmlFor="banner-overlay-opacity">
-                                  Intensidade do filtro:{" "}
-                                  {formData.overlayOpacity ?? 40}%
-                                </Label>
-                                <Input
-                                  id="banner-overlay-opacity"
-                                  type="range"
-                                  min="0"
-                                  max="100"
-                                  className="min-h-11 w-full"
-                                  value={formData.overlayOpacity ?? 40}
-                                  onChange={(e) =>
-                                    setFormData((prev) => ({
-                                      ...prev,
-                                      overlayOpacity: Number(e.target.value),
-                                    }))
-                                  }
-                                />
-                                <div className="flex flex-wrap gap-2">
-                                  {[20, 40, 70].map((n) => (
+                                    "Ver Produto",
+                                    "Comprar Agora",
+                                    "Aproveitar Oferta",
+                                    "Confira",
+                                    "",
+                                  ].map((texto) => (
                                     <Button
-                                      key={n}
+                                      key={texto}
                                       variant="outline"
                                       className="min-h-11 border-solid border-admin-border bg-admin-raised text-white"
                                       onClick={() =>
                                         setFormData((prev) => ({
                                           ...prev,
-                                          overlayOpacity: n,
+                                          buttonText: texto,
                                         }))
                                       }
                                     >
-                                      {n}%
+                                      {texto || "Limpar botão"}
                                     </Button>
                                   ))}
                                 </div>
-                                <p className="text-xs">
-                                  Contraste estimado: título{" "}
-                                  {computedTitleRatio}:1 · subtítulo{" "}
-                                  {computedSubtitleRatio}:1 · botão{" "}
-                                  {computedButtonRatio}:1
-                                </p>
-                                <Button
-                                  variant="outline"
-                                  className="min-h-11 border-solid border-admin-border bg-admin-raised text-white"
-                                  onClick={handleOptimizeContrast}
-                                >
-                                  Melhorar contraste
-                                </Button>
-                                <Button
-                                  variant="outline"
-                                  className="min-h-11 border-solid border-admin-border bg-admin-raised text-white"
-                                  onClick={handleAutoThemeFromImage}
-                                >
-                                  Usar cores da imagem
-                                </Button>
-                                {/* Modo ação: escolher aplica as cores e o
-                                    campo volta ao convite; escolher a mesma
-                                    combinação de novo reaplica. */}
-                                <CampoDeEscolha
-                                  id="banner-theme"
-                                  rotulo="Combinações prontas"
-                                  modo="acao"
-                                  placeholder="Escolha uma combinação"
-                                  opcoes={themePresets.map((p) => ({
-                                    valor: p.name,
-                                    rotulo: p.name,
-                                    subinfo: p.description,
-                                  }))}
-                                  aoEscolher={(nome) => {
-                                    const preset = themePresets.find(
-                                      (p) => p.name === nome,
-                                    );
-                                    if (preset) {
-                                      const {
-                                        name: _nome,
-                                        description: _descricao,
-                                        ...cores
-                                      } = preset;
+                                {productSuggestions && (
+                                  <div className="space-y-2">
+                                    <p className="text-xs">
+                                      Sugestões do produto
+                                    </p>
+                                    {/* O botão mostra o texto que vai ser gravado:
+                                      cortado em letra inteira e com "…". */}
+                                    {productSuggestions.titles.map((t) => (
+                                      <Button
+                                        key={t}
+                                        variant="outline"
+                                        className="min-h-11 max-w-full whitespace-normal border-solid border-admin-border bg-admin-raised text-white"
+                                        onClick={() =>
+                                          setFormData((prev) => ({
+                                            ...prev,
+                                            title: cortarTexto(t, 60),
+                                          }))
+                                        }
+                                      >
+                                        {cortarTexto(t, 60)}
+                                      </Button>
+                                    ))}
+                                    {productSuggestions.subtitles.map((t) => (
+                                      <Button
+                                        key={t}
+                                        variant="outline"
+                                        className="min-h-11 max-w-full whitespace-normal border-solid border-admin-border bg-admin-raised text-white"
+                                        onClick={() =>
+                                          setFormData((prev) => ({
+                                            ...prev,
+                                            subtitle: cortarTexto(t, 80),
+                                          }))
+                                        }
+                                      >
+                                        {cortarTexto(t, 80)}
+                                      </Button>
+                                    ))}
+                                  </div>
+                                )}
+                                <div className="flex min-h-11 items-center justify-between">
+                                  <Label htmlFor="banner-show-overlay">
+                                    Exibir textos e botão
+                                  </Label>
+                                  <InterruptorDoBanner
+                                    id="banner-show-overlay"
+                                    checked={formData.showTextOverlay !== false}
+                                    onCheckedChange={(showTextOverlay) =>
                                       setFormData((prev) => ({
                                         ...prev,
-                                        ...cores,
-                                      }));
+                                        showTextOverlay,
+                                      }))
                                     }
-                                  }}
+                                  />
+                                </div>
+                                <CampoDeEscolha
+                                  id="banner-old-layout"
+                                  rotulo="Disposição do texto"
+                                  valor={formData.templateType || "default"}
+                                  aoMudar={(templateType) =>
+                                    setFormData((prev) => ({
+                                      ...prev,
+                                      templateType,
+                                    }))
+                                  }
+                                  opcoes={[
+                                    {
+                                      valor: "default",
+                                      rotulo: "Inferior esquerda",
+                                    },
+                                    {
+                                      valor: "split_center",
+                                      rotulo: "Centralizado",
+                                    },
+                                    {
+                                      valor: "split_left",
+                                      rotulo: "À esquerda",
+                                    },
+                                    {
+                                      valor: "split_right",
+                                      rotulo: "À direita",
+                                    },
+                                    { valor: "neon_glow", rotulo: "Neon" },
+                                    { valor: "glassmorphic", rotulo: "Vidro" },
+                                  ]}
                                 />
-                              </div>
-                            </details>
+                                <CampoDeEscolha
+                                  id="banner-font"
+                                  rotulo="Fonte"
+                                  valor={formData.fontFamily || "system"}
+                                  aoMudar={(fontFamily) =>
+                                    setFormData((prev) => ({
+                                      ...prev,
+                                      fontFamily,
+                                    }))
+                                  }
+                                  opcoes={[
+                                    { valor: "system", rotulo: "Sem serifa" },
+                                    { valor: "font-serif", rotulo: "Serifa" },
+                                    { valor: "font-mono", rotulo: "Mono" },
+                                    {
+                                      valor: "font-display",
+                                      rotulo: "Display",
+                                    },
+                                  ]}
+                                />
+                                <details>
+                                  <summary className="flex min-h-11 cursor-pointer items-center text-sm text-white">
+                                    Cores e filtro da imagem
+                                  </summary>
+                                  <div className="space-y-3 pt-3">
+                                    <CampoDeEscolha
+                                      id="banner-color-element"
+                                      rotulo="O que colorir"
+                                      valor={targetColorEl}
+                                      aoMudar={setActiveColorElement}
+                                      opcoes={colorElements.map((c) => ({
+                                        valor: c.id,
+                                        rotulo: c.label,
+                                      }))}
+                                    />
+                                    <Input
+                                      type="color"
+                                      aria-label="Cor personalizada"
+                                      className="min-h-11 w-full bg-admin-bg"
+                                      value={
+                                        formData[targetColorEl] || "#FFFFFF"
+                                      }
+                                      onChange={(e) =>
+                                        setFormData((prev) => ({
+                                          ...prev,
+                                          [targetColorEl]: e.target.value,
+                                        }))
+                                      }
+                                    />
+                                    <div className="flex flex-wrap gap-2">
+                                      {[
+                                        ...brandingColors,
+                                        ...presetColors,
+                                        ...extractedColors.map((hex) => ({
+                                          name: hex,
+                                          hex,
+                                        })),
+                                      ].map((c, i) => (
+                                        <button
+                                          key={`${c.name}-${i}`}
+                                          type="button"
+                                          title={c.name}
+                                          aria-label={c.name}
+                                          className="min-h-11 min-w-11 rounded-xl border border-solid border-admin-border-strong"
+                                          style={{ backgroundColor: c.hex }}
+                                          onClick={() =>
+                                            setFormData((prev) => ({
+                                              ...prev,
+                                              [targetColorEl]: c.hex,
+                                            }))
+                                          }
+                                        />
+                                      ))}
+                                    </div>
+                                    <Label htmlFor="banner-overlay-opacity">
+                                      Intensidade do filtro:{" "}
+                                      {formData.overlayOpacity ?? 40}%
+                                    </Label>
+                                    <Input
+                                      id="banner-overlay-opacity"
+                                      type="range"
+                                      min="0"
+                                      max="100"
+                                      className="min-h-11 w-full"
+                                      value={formData.overlayOpacity ?? 40}
+                                      onChange={(e) =>
+                                        setFormData((prev) => ({
+                                          ...prev,
+                                          overlayOpacity: Number(
+                                            e.target.value,
+                                          ),
+                                        }))
+                                      }
+                                    />
+                                    <div className="flex flex-wrap gap-2">
+                                      {[20, 40, 70].map((n) => (
+                                        <Button
+                                          key={n}
+                                          variant="outline"
+                                          className="min-h-11 border-solid border-admin-border bg-admin-raised text-white"
+                                          onClick={() =>
+                                            setFormData((prev) => ({
+                                              ...prev,
+                                              overlayOpacity: n,
+                                            }))
+                                          }
+                                        >
+                                          {n}%
+                                        </Button>
+                                      ))}
+                                    </div>
+                                    <p className="text-xs">
+                                      Contraste estimado: título{" "}
+                                      {computedTitleRatio}:1 · subtítulo{" "}
+                                      {computedSubtitleRatio}:1 · botão{" "}
+                                      {computedButtonRatio}:1
+                                    </p>
+                                    <Button
+                                      variant="outline"
+                                      className="min-h-11 border-solid border-admin-border bg-admin-raised text-white"
+                                      onClick={handleOptimizeContrast}
+                                    >
+                                      Melhorar contraste
+                                    </Button>
+                                    <Button
+                                      variant="outline"
+                                      className="min-h-11 border-solid border-admin-border bg-admin-raised text-white"
+                                      onClick={handleAutoThemeFromImage}
+                                    >
+                                      Usar cores da imagem
+                                    </Button>
+                                    {/* Modo ação: escolher aplica as cores e o
+                                      campo volta ao convite; escolher a mesma
+                                      combinação de novo reaplica. */}
+                                    <CampoDeEscolha
+                                      id="banner-theme"
+                                      rotulo="Combinações prontas"
+                                      modo="acao"
+                                      placeholder="Escolha uma combinação"
+                                      opcoes={themePresets.map((p) => ({
+                                        valor: p.name,
+                                        rotulo: p.name,
+                                        subinfo: p.description,
+                                      }))}
+                                      aoEscolher={(nome) => {
+                                        const preset = themePresets.find(
+                                          (p) => p.name === nome,
+                                        );
+                                        if (preset) {
+                                          const {
+                                            name: _nome,
+                                            description: _descricao,
+                                            ...cores
+                                          } = preset;
+                                          setFormData((prev) => ({
+                                            ...prev,
+                                            ...cores,
+                                          }));
+                                        }
+                                      }}
+                                    />
+                                  </div>
+                                </details>
+                              </>
+                            )}
                           </>
                         )}
-                      </>
-                    )}
+                      </div>
+                    </details>
+                    <div
+                      data-ajuste-banner-salvar=""
+                      className="flex flex-col gap-2"
+                    >
+                      <Button
+                        className="min-h-12 w-full rounded-2xl bg-white text-zinc-950 ring-1 ring-inset ring-admin-border-strong hover:ring-current hover:bg-white"
+                        onClick={(evento) =>
+                          void handleSubmit(evento.currentTarget)
+                        }
+                        disabled={ocupadoComImagem || isOffline}
+                      >
+                        {isOffline
+                          ? "Modo Offline"
+                          : uploading || isUploadingAdjusted
+                            ? "Enviando Imagem..."
+                            : isSubmitting
+                              ? "Salvando..."
+                              : modelo
+                                ? editingBanner
+                                  ? "Salvar Alterações"
+                                  : "Salvar Banner"
+                                : bannerMode === "complete"
+                                  ? "Salvar Alterações"
+                                  : "Salvar Banner"}
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        className="min-h-11 text-zinc-400"
+                        disabled={isSubmitting}
+                        // Mesma regra do Esc/Voltar: com algo digitado,
+                        // pergunta antes de jogar fora.
+                        onClick={() => solicitarFechamentoRef.current()}
+                      >
+                        Cancelar
+                      </Button>
+                    </div>
                   </div>
-                </details>
-                <div className="flex flex-col gap-2">
-                  <Button
-                    className="min-h-12 w-full rounded-2xl bg-white text-zinc-950 ring-1 ring-inset ring-admin-border-strong hover:ring-current hover:bg-white"
-                    onClick={(evento) =>
-                      void handleSubmit(evento.currentTarget)
-                    }
-                    disabled={ocupadoComImagem || isOffline}
-                  >
-                    {isOffline
-                      ? "Modo Offline"
-                      : uploading || isUploadingAdjusted
-                        ? "Enviando Imagem..."
-                        : isSubmitting
-                          ? "Salvando..."
-                          : modelo
-                            ? editingBanner
-                              ? "Salvar Alterações"
-                              : "Salvar Banner"
-                            : bannerMode === "complete"
-                              ? "Salvar Alterações"
-                              : "Salvar Banner"}
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    className="min-h-11 text-zinc-400"
-                    disabled={isSubmitting}
-                    // Mesma regra do Esc/Voltar: com algo digitado,
-                    // pergunta antes de jogar fora.
-                    onClick={() => solicitarFechamentoRef.current()}
-                  >
-                    Cancelar
-                  </Button>
                 </div>
-              </>
-            )}
-          </div>
+              )}
+            </div>
+          </RascunhosBufferizados.Provider>
         )}
       </div>
-      {isDialogOpen && perguntandoDescarte ? (
-        // Só a moldura que prende a pergunta à tela inteira: não recebe toque.
-        // Quem bloqueia o editor é o véu da própria pergunta (o filho), que
-        // volta a receber toque e envolve o alertdialog anunciado ao leitor.
-        <div
-          ref={perguntaDeDescarteRef}
-          className="pointer-events-none fixed inset-0 z-[130] [&>*]:pointer-events-auto"
-        >
-          <PerguntaDeDescarte
-            aoContinuar={() => setPerguntandoDescarte(false)}
-            aoDescartar={() => {
-              const descartarEtapa = descarteDaEtapaRef.current;
-              descarteDaEtapaRef.current = null;
-              if (!descartarEtapa) {
-                handleCloseDialog();
-                return;
-              }
-              setPerguntandoDescarte(false);
-              descartarEtapa();
-            }}
-          />
-        </div>
-      ) : null}
+      {isDialogOpen && perguntandoDescarte
+        ? createPortal(
+            // Na raiz, o véu e a pergunta ficam acima da barra do painel.
+            // Dentro da área animada do editor, o z-index só valia ali.
+            <div
+              ref={perguntaDeDescarteRef}
+              data-ajuste-banner-dialogo="descarte"
+              className="pointer-events-none fixed inset-0 z-[130] [&>*]:pointer-events-auto"
+            >
+              <PerguntaDeDescarte
+                aoContinuar={() => setPerguntandoDescarte(false)}
+                aoDescartar={() => {
+                  focoAntesDoDescarte.current = null;
+                  const descartarEtapa = descarteDaEtapaRef.current;
+                  descarteDaEtapaRef.current = null;
+                  if (!descartarEtapa) {
+                    handleCloseDialog();
+                    return;
+                  }
+                  setPerguntandoDescarte(false);
+                  descartarEtapa();
+                }}
+              />
+            </div>,
+            document.body,
+          )
+        : null}
       {/* Modal de Ajuda */}
       <AdminHelpModal
         isOpen={showHelpModal}
         onClose={() => setShowHelpModal(false)}
         title={`Como usar os ${NOMES_DO_PAINEL["admin-banners"]}`}
       >
-        <div className="space-y-4">
+        <div data-ajuste-banner-ajuda="" className="space-y-4">
           <p className="leading-relaxed">
             Aqui você escolhe os banners rotativos na página inicial do
             aplicativo do cliente. Essa seção é a principal vitrine de promoções
@@ -4268,6 +4448,7 @@ export const AdminBannersView = memo(function AdminBannersView({
         onOpenChange={(open) => !open && setConfirmarFimVencido(false)}
       >
         <AlertDialogContent
+          data-ajuste-banner-dialogo="fim"
           onCloseAutoFocus={(evento) => {
             evento.preventDefault();
             const gatilho = botaoDoBannerVencido.current;
@@ -4321,6 +4502,8 @@ export const AdminBannersView = memo(function AdminBannersView({
       >
         <AlertDialogContent
           {...foco.dialogo}
+          data-ajuste-confirmar-exclusao=""
+          data-ajuste-banner-dialogo="excluir"
           className="max-w-md rounded-3xl border border-admin-border bg-admin-surface"
         >
           <AlertDialogHeader className="min-w-0">
@@ -4338,9 +4521,10 @@ export const AdminBannersView = memo(function AdminBannersView({
                 ` De ${formatarDataHoraBrasilia(bannerEmExclusao.startDate)}.`}
               {bannerEmExclusao?.endDate &&
                 ` Até ${formatarDataHoraBrasilia(bannerEmExclusao.endDate)}.`}{" "}
-              A campanha sairá do catálogo. As artes de celular e computador que
-              não estiverem em uso em outro banner também poderão ser apagadas.
-              Não dá para desfazer.
+              A campanha sairá do catálogo e não dá para desfazer. As artes de
+              celular e computador que não estiverem em uso em outro banner
+              também poderão ser apagadas. Só quer tirar do ar por um tempo?
+              Cancele e desligue “Exibir” no banner: ele fica guardado.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter className="mt-4 gap-2">
@@ -4348,7 +4532,13 @@ export const AdminBannersView = memo(function AdminBannersView({
               Cancelar
             </AlertDialogCancel>
             <AlertDialogAction
+              disabled={isProcessing}
               onClick={() => {
+                if (
+                  !bannerToDelete ||
+                  acoesEmVooRef.current.has(bannerToDelete.id)
+                )
+                  return;
                 foco.marcarExclusao();
                 confirmDeleteBanner();
               }}

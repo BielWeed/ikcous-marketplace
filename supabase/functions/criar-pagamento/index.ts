@@ -119,6 +119,7 @@ import {
   buscarOrdersDoPedido,
   cancelarOrder,
   chaveDoCartaoDaTentativa,
+  CODIGO_PIX_INDISPONIVEL_NA_LOJA,
   consultarOrder,
   consultarPagamento,
   criarOrder,
@@ -133,6 +134,7 @@ import {
   mapearStatus,
   mapearStatusOrder,
   MENSAGEM_PAGAR_A_SI_MESMA,
+  MENSAGEM_PIX_INDISPONIVEL_NA_LOJA,
   metodoDeCartaoValido,
   minutosDaExpiracaoPix,
   montarCorpoCartaoOrders,
@@ -146,6 +148,7 @@ import {
   orderEhDeCartao,
   parcelasDaOrder,
   parcelasValidas,
+  recusaPorContaSemChavePix,
   recusaPorPagarASiMesma,
   resolverSentinela,
   sentinelaDaChave,
@@ -2987,6 +2990,23 @@ async function handler(
   // Vale igual para PIX e cartão.
   const respostaPagarASiMesma = () => json({ error: MENSAGEM_PAGAR_A_SI_MESMA }, 502);
 
+  // Conta do MP sem chave Pix (02/12/2026): a recusa 400 de "Collector user
+  // without key enabled for QR render" (`recusaPorContaSemChavePix`). MESMO 502
+  // sem `terminal` de sempre — quem ignora `codigo` (app velho no aparelho)
+  // segue lendo `error` e oferecendo "Tentar de novo" — mais um `codigo` ADITIVO
+  // e uma frase que NÃO afirma a causa: o 13253 já apareceu numa conta que
+  // TINHA chave (relato de 2021, sumiu sozinho), e `terminal` esconderia o retry
+  // que funciona quando a lojista cadastra a chave. Só PIX (o cartão não depende
+  // de chave Pix). Nada é gravado no pedido. O log leva uma marca fixa e
+  // pesquisável, só com a origem da credencial: nunca o corpo do MP (traz o
+  // pagador) nem o token.
+  const respostaPixIndisponivelNaLoja = () => {
+    console.error(
+      `criar-pagamento: pix_sem_chave_na_conta (suspeita: recusa 400 compatível com conta sem chave Pix, origem: ${credenciaisMp.origem})`,
+    );
+    return json({ error: MENSAGEM_PIX_INDISPONIVEL_NA_LOJA, codigo: CODIGO_PIX_INDISPONIVEL_NA_LOJA }, 502);
+  };
+
   // BLOQUEIO 1 da revisão (CHECKOUT-070): a detecção de ambiente pelo
   // PREFIXO do MP_ACCESS_TOKEN ("TEST-") era NÃO-DISCRIMINANTE — medido
   // contra o painel do MP que a aplicação criada escolhendo "API de
@@ -3123,6 +3143,9 @@ async function handler(
       }
       if (!r.ok) {
         if (recusaPorPagarASiMesma(r.status, r.corpoDoErro, { sandbox: emSandbox })) return respostaPagarASiMesma();
+        // Depois do "pagar a si mesma" (frase mais específica e que a própria
+        // cliente resolve) e do 409 de idempotência acima: só o 400 chega aqui.
+        if (recusaPorContaSemChavePix(r.status, r.corpoDoErro)) return respostaPixIndisponivelNaLoja();
         return json({ error: r.erro }, 502);
       }
     }
@@ -3709,10 +3732,12 @@ async function handler(
       // próprio MP): OUTRA requisição com a MESMA chave ainda está em
       // andamento, e ela pode já ter criado uma order pagável. Não é recusa:
       // é resultado desconhecido, então nunca solta a reserva.
-      // 2xx sem corpo legível ou sem id: o MP pode já ter criado a cobrança.
-      // Soltar a reserva avançaria a chave e permitiria uma segunda cobrança.
+      // 2xx sem corpo legível/sem id ou 3xx (redirect bloqueado com
+      // `redirect: "manual"`): o MP pode já ter criado a cobrança ou o gateway
+      // devolveu resposta ambígua. Soltar a reserva avançaria a chave e
+      // permitiria uma segunda cobrança.
       if (
-        (r.status >= 200 && r.status < 300) ||
+        (r.status >= 200 && r.status < 400) ||
         r.status === 0 || r.status >= 500 || r.status === 408 || r.status === 409 || r.status === 423
       ) {
         return await respostaCartaoAmbiguoNaCriacao(r.erro);

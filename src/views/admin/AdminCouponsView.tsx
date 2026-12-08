@@ -69,6 +69,7 @@ import {
   AdminKpiCarousel,
   type KpiCardConfig,
 } from "@/components/admin/AdminKpiCarousel";
+import "@/components/admin/coupons/cupons-desktop.css";
 
 const containerVariants: Variants = {
   hidden: { opacity: 0 },
@@ -188,6 +189,18 @@ export const AdminCouponsView = memo(function AdminCouponsView({
   };
   const [showHelpModal, setShowHelpModal] = useState(false);
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
+  const copiadoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const montadoRef = useRef(true);
+  useEffect(() => {
+    montadoRef.current = true;
+    return () => {
+      montadoRef.current = false;
+      if (copiadoTimerRef.current !== null) {
+        clearTimeout(copiadoTimerRef.current);
+        copiadoTimerRef.current = null;
+      }
+    };
+  }, []);
   const [couponToDelete, setCouponToDelete] = useState<string | null>(null);
   const exclusoesEmVooRef = useRef(new Set<string>());
   const [exclusoesEmVoo, setExclusoesEmVoo] = useState<Set<string>>(
@@ -230,6 +243,10 @@ export const AdminCouponsView = memo(function AdminCouponsView({
   // Reset states when active is false to prevent focus traps and scroll lock
   useEffect(() => {
     if (!active) {
+      if (copiadoTimerRef.current !== null) {
+        clearTimeout(copiadoTimerRef.current);
+        copiadoTimerRef.current = null;
+      }
       setCouponToDelete(null);
       setCopiedCode(null);
       setShowHelpModal(false);
@@ -240,13 +257,20 @@ export const AdminCouponsView = memo(function AdminCouponsView({
   // "copiado" em verde aparecia até com a API recusando.
   const handleCopyCode = async (code: string) => {
     const ok = await copiarParaClipboard(code);
+    if (!montadoRef.current) return;
     if (!ok) {
       toast.error("Não foi possível copiar.");
       return;
     }
+    if (copiadoTimerRef.current !== null) {
+      clearTimeout(copiadoTimerRef.current);
+    }
     setCopiedCode(code);
     toast.success(`Código "${code}" copiado!`);
-    setTimeout(() => setCopiedCode(null), 2000);
+    copiadoTimerRef.current = setTimeout(() => {
+      copiadoTimerRef.current = null;
+      setCopiedCode(null);
+    }, 2000);
   };
 
   const handleDelete = (id: string) => {
@@ -358,11 +382,11 @@ export const AdminCouponsView = memo(function AdminCouponsView({
   );
 
   const renderSkeleton = () => (
-    <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+    <div className="cupons-lista cupons-lista-carregando grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
       {[1, 2, 3, 4, 5, 6].map((i) => (
         <div
           key={i}
-          className="flex min-h-[156px] animate-pulse flex-col justify-between gap-4 rounded-[20px] border border-admin-border bg-admin-surface p-3"
+          className="cupom-esqueleto flex min-h-[156px] animate-pulse flex-col justify-between gap-4 rounded-[20px] border border-admin-border bg-admin-surface p-3"
         >
           <div className="flex items-start justify-between">
             <div className="flex items-center gap-4">
@@ -393,7 +417,7 @@ export const AdminCouponsView = memo(function AdminCouponsView({
       className="pb-admin relative h-auto bg-admin-bg font-sans text-zinc-400 duration-500 animate-in fade-in selection:bg-emerald-500/30 selection:text-emerald-200 lg:pb-12"
     >
       <div className="sticky top-0 z-20 bg-admin-bg/95 px-5 py-4 backdrop-blur-xl">
-        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3 [&_h1]:font-bold [&_h1]:normal-case [&_h1]:tracking-tight">
+        <div className="cupons-largura mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3 [&_h1]:font-bold [&_h1]:normal-case [&_h1]:tracking-tight">
           <AdminPageHeader
             titulo={NOMES_DO_PAINEL["admin-coupons"]}
             propsDoTitulo={foco.propsDoTitulo}
@@ -411,7 +435,7 @@ export const AdminCouponsView = memo(function AdminCouponsView({
         </div>
       </div>
 
-      <div className="mx-auto max-w-5xl space-y-7 px-5 py-3">
+      <div className="cupons-largura cupons-conteudo mx-auto max-w-5xl space-y-7 px-5 py-3 lg:space-y-4">
         <section aria-label="Métricas de Campanhas" className="space-y-3">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-sm font-semibold text-zinc-400">
@@ -469,7 +493,7 @@ export const AdminCouponsView = memo(function AdminCouponsView({
             ) : (
               <div
                 id="coupon-metrics"
-                className="grid grid-cols-3 gap-3 rounded-[20px] border border-admin-border bg-admin-surface p-3"
+                className="cupons-metricas-resumo grid grid-cols-3 gap-3 rounded-[20px] border border-admin-border bg-admin-surface p-3"
               >
                 {kpiCards.map((stat) => (
                   <div key={stat.id} className="flex min-w-0 flex-col gap-2">
@@ -508,7 +532,7 @@ export const AdminCouponsView = memo(function AdminCouponsView({
           />
         )}
         {configLoaded && (
-          <section className="rounded-[20px] border border-admin-border bg-admin-surface p-3.5">
+          <section className="cupons-config rounded-[20px] border border-admin-border bg-admin-surface p-3.5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="min-w-0 flex-1">
                 <Label
@@ -528,7 +552,7 @@ export const AdminCouponsView = memo(function AdminCouponsView({
                 </p>
               </div>
               <div className="flex flex-col items-center">
-                <span className="text-[11px] text-zinc-400">
+                <span className="cupons-config-legenda text-[11px] text-zinc-400">
                   Na finalização da compra
                 </span>
                 <Switch
@@ -656,7 +680,7 @@ export const AdminCouponsView = memo(function AdminCouponsView({
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
-              className="rounded-[20px] border border-admin-border bg-admin-surface p-5"
+              className="cupons-vazio rounded-[20px] border border-admin-border bg-admin-surface p-5"
             >
               <Selo icone={Ticket} matiz="#FF91B9" />
               <h3 className="mt-5 text-2xl font-bold text-zinc-50">
@@ -683,11 +707,19 @@ export const AdminCouponsView = memo(function AdminCouponsView({
                 loading && "opacity-50 pointer-events-none",
               )}
             >
+              {coupons.length > 0 && (
+                <div aria-hidden="true" className="cupons-colunas hidden">
+                  <span>Código e ativação</span>
+                  <span>Desconto e status</span>
+                  <span>Validade e uso</span>
+                  <span>Ações</span>
+                </div>
+              )}
               <motion.div
                 variants={containerVariants}
                 initial="hidden"
                 animate="visible"
-                className="grid grid-cols-1 items-start gap-3 md:grid-cols-2 xl:grid-cols-3"
+                className="cupons-lista grid grid-cols-1 items-start gap-3 md:grid-cols-2 xl:grid-cols-3"
               >
                 {coupons.map((coupon) => {
                   const rotulo = rotuloDoCupom(coupon);
@@ -700,16 +732,18 @@ export const AdminCouponsView = memo(function AdminCouponsView({
                     <motion.div
                       key={coupon.id}
                       variants={itemVariants}
+                      initial="hidden"
+                      animate="visible"
                       layout
-                      className="group min-w-0 rounded-[20px] border border-admin-border bg-admin-surface p-3"
+                      className="cupom-cartao group min-w-0 rounded-[20px] border border-admin-border bg-admin-surface p-3"
                     >
-                      <div className="flex items-start gap-2">
+                      <div className="cupom-identidade flex items-start gap-2">
                         <button
                           type="button"
                           onClick={() => handleCopyCode(coupon.code)}
                           title="Copiar Código"
                           aria-label={`Copiar código ${coupon.code}`}
-                          className={`flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-xl bg-admin-raised p-2 text-left ${FOCO}`}
+                          className={`cupom-copiar flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-xl bg-admin-raised p-2 text-left ${FOCO}`}
                         >
                           <Selo
                             icone={
@@ -754,10 +788,10 @@ export const AdminCouponsView = memo(function AdminCouponsView({
                           className={INTERRUPTOR}
                         />
                       </div>
-                      <div className="mt-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                      <div className="cupom-beneficio mt-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
                         <p
                           className={cn(
-                            "min-w-0 break-words text-2xl font-bold tabular-nums",
+                            "cupom-desconto min-w-0 break-words text-2xl font-bold tabular-nums",
                             coupon.active ? "text-zinc-50" : "text-zinc-400",
                           )}
                         >
@@ -772,7 +806,7 @@ export const AdminCouponsView = memo(function AdminCouponsView({
                           className="px-2.5 py-1 text-xs font-bold"
                         />
                       </div>
-                      <div className="mt-1 flex flex-wrap justify-between gap-x-3 gap-y-1 text-xs leading-relaxed text-zinc-400">
+                      <div className="cupom-prazo-uso mt-1 flex flex-wrap justify-between gap-x-3 gap-y-1 text-xs leading-relaxed text-zinc-400">
                         <span>
                           {coupon.validUntil ? (
                             <>
@@ -795,7 +829,7 @@ export const AdminCouponsView = memo(function AdminCouponsView({
                       </div>
                       {indisponivel && (
                         <p
-                          className={`mt-1 flex items-center gap-1.5 text-xs ${classeDoTexto("atencao")}`}
+                          className={`cupom-alerta mt-1 flex items-center gap-1.5 text-xs ${classeDoTexto("atencao")}`}
                         >
                           <LockKeyhole
                             aria-hidden="true"
@@ -808,7 +842,7 @@ export const AdminCouponsView = memo(function AdminCouponsView({
                       )}
                       {cupomPodeCobrirACompraInteira(coupon) && (
                         <p
-                          className={`mt-1 flex items-center gap-1.5 text-xs ${classeDoTexto("atencao")}`}
+                          className={`cupom-alerta mt-1 flex items-center gap-1.5 text-xs ${classeDoTexto("atencao")}`}
                         >
                           <AlertCircle
                             aria-hidden="true"
@@ -817,7 +851,7 @@ export const AdminCouponsView = memo(function AdminCouponsView({
                           Confira as formas de pagamento
                         </p>
                       )}
-                      <div className="mt-2 grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_44px] gap-2">
+                      <div className="cupom-acoes mt-2 grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_44px] gap-2">
                         <button
                           type="button"
                           aria-label={`Detalhes do cupom ${coupon.code}`}
@@ -871,17 +905,19 @@ export const AdminCouponsView = memo(function AdminCouponsView({
                       {aberto && (
                         <div
                           id={`coupon-details-${coupon.id}`}
-                          className="mt-4 space-y-3 border-t border-admin-border pt-4 text-sm text-zinc-400"
+                          className="cupom-detalhes mt-4 space-y-3 border-t border-admin-border pt-4 text-sm text-zinc-400"
                         >
-                          <p className="break-all font-bold text-zinc-50">
-                            {coupon.code}
-                          </p>
-                          <p>
-                            {coupon.type === "percentage"
-                              ? "Desconto Percentual"
-                              : "Desconto Fixo"}
-                          </p>
-                          <div className="flex flex-wrap items-end justify-between gap-3">
+                          <div className="cupom-detalhes-codigo space-y-3">
+                            <p className="break-all font-bold text-zinc-50">
+                              {coupon.code}
+                            </p>
+                            <p>
+                              {coupon.type === "percentage"
+                                ? "Desconto Percentual"
+                                : "Desconto Fixo"}
+                            </p>
+                          </div>
+                          <div className="cupom-detalhes-minimo flex flex-wrap items-end justify-between gap-3">
                             <div>
                               <p className="text-xs">Mínimo Compra</p>
                               <p className="mt-1 text-lg font-bold tabular-nums text-zinc-50">
@@ -899,24 +935,26 @@ export const AdminCouponsView = memo(function AdminCouponsView({
                               </span>
                             )}
                           </div>
-                          <p>
-                            Aproveitamento · {coupon.usageCount} /{" "}
-                            {coupon.usageLimit || "∞"}{" "}
-                            {coupon.usageLimit === 1 ? "uso" : "usos"}
-                          </p>
-                          {coupon.usageLimit && coupon.usageLimit > 0 ? (
-                            <div className="h-1.5 overflow-hidden rounded-full bg-zinc-800">
-                              <div
-                                className="h-full rounded-full bg-violet-300"
-                                style={{
-                                  width: `${Math.min(((coupon.usageCount || 0) / coupon.usageLimit) * 100, 100)}%`,
-                                }}
-                              />
-                            </div>
-                          ) : (
-                            <p>Sem limite de utilizações.</p>
-                          )}
-                          <p>
+                          <div className="cupom-detalhes-uso space-y-3">
+                            <p>
+                              Aproveitamento · {coupon.usageCount} /{" "}
+                              {coupon.usageLimit || "∞"}{" "}
+                              {coupon.usageLimit === 1 ? "uso" : "usos"}
+                            </p>
+                            {coupon.usageLimit && coupon.usageLimit > 0 ? (
+                              <div className="h-1.5 overflow-hidden rounded-full bg-zinc-800">
+                                <div
+                                  className="h-full rounded-full bg-violet-300"
+                                  style={{
+                                    width: `${Math.min(((coupon.usageCount || 0) / coupon.usageLimit) * 100, 100)}%`,
+                                  }}
+                                />
+                              </div>
+                            ) : (
+                              <p>Sem limite de utilizações.</p>
+                            )}
+                          </div>
+                          <p className="text-zinc-400">
                             Ativação manual ·{" "}
                             {coupon.active ? "Ligada" : "Desligada"}
                           </p>
@@ -964,7 +1002,7 @@ export const AdminCouponsView = memo(function AdminCouponsView({
         onClose={() => setShowHelpModal(false)}
         title="Guia de Campanhas Promocionais"
       >
-        <div className="space-y-4">
+        <div className="cupons-guia space-y-4">
           <p className="text-sm leading-relaxed text-zinc-400">
             Nesta tela você pode criar e gerenciar cupons de desconto para
             campanhas de marketing e promoções especiais da sua loja.
@@ -975,7 +1013,7 @@ export const AdminCouponsView = memo(function AdminCouponsView({
               Configurações dos Cupons
             </h4>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div className="space-y-1 rounded-2xl border border-admin-border bg-zinc-900/40 p-4">
+              <div className="cupons-guia-item space-y-1 rounded-2xl border border-admin-border bg-zinc-900/40 p-4">
                 <div className="flex items-center gap-2 text-sm font-bold text-zinc-50">
                   <Selo icone={Ticket} matiz="#FF91B9" />
                   Código do Cupom
@@ -986,7 +1024,7 @@ export const AdminCouponsView = memo(function AdminCouponsView({
                 </p>
               </div>
 
-              <div className="space-y-1 rounded-2xl border border-admin-border bg-zinc-900/40 p-4">
+              <div className="cupons-guia-item space-y-1 rounded-2xl border border-admin-border bg-zinc-900/40 p-4">
                 <div className="flex items-center gap-2 text-sm font-bold text-zinc-50">
                   <Selo icone={Users} matiz="#73BFFF" />
                   Limite de Uso & Mínimos
@@ -999,7 +1037,7 @@ export const AdminCouponsView = memo(function AdminCouponsView({
                 </p>
               </div>
 
-              <div className="space-y-1 rounded-2xl border border-admin-border bg-zinc-900/40 p-4">
+              <div className="cupons-guia-item space-y-1 rounded-2xl border border-admin-border bg-zinc-900/40 p-4">
                 <div className="flex items-center gap-2 text-sm font-bold text-zinc-50">
                   <Selo icone={Calendar} matiz="#FFA45C" />
                   Validade
@@ -1015,7 +1053,7 @@ export const AdminCouponsView = memo(function AdminCouponsView({
                 </p>
               </div>
 
-              <div className="space-y-1 rounded-2xl border border-admin-border bg-zinc-900/40 p-4">
+              <div className="cupons-guia-item space-y-1 rounded-2xl border border-admin-border bg-zinc-900/40 p-4">
                 <div className="flex items-center gap-2 text-sm font-bold text-zinc-50">
                   <Selo icone={Percent} matiz="#BAA0FF" />
                   Tipos de Desconto
@@ -1039,7 +1077,7 @@ export const AdminCouponsView = memo(function AdminCouponsView({
       >
         <AlertDialogContent
           {...foco.dialogo}
-          className="max-w-md rounded-3xl border border-admin-border bg-zinc-950"
+          className="cupom-dialogo max-w-md rounded-3xl border border-admin-border bg-zinc-950"
         >
           <AlertDialogHeader>
             <Selo icone={Trash} matiz="#FF6868" />

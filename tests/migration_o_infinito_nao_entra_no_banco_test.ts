@@ -263,6 +263,69 @@ const SUCESSORAS = [
     versao: "20261694000000",
     consulta: "247a-conferir-o-banco-diz-o-seu-nivel-aplicado",
   },
+  {
+    versao: "20261695000000",
+    consulta:
+      "248a-conferir-a-saude-da-loja-conta-os-aparelhos-do-aviso-aplicado",
+  },
+  {
+    versao: "20261696000000",
+    consulta: "249a-conferir-o-pedido-sem-item-e-recusado-aplicado",
+  },
+  {
+    versao: "20261698000000",
+    consulta:
+      "250a-conferir-a-devolucao-inteira-devolve-o-que-foi-pago-aplicado",
+  },
+  {
+    versao: "20261700000000",
+    consulta: "251a-conferir-o-comprovante-aguenta-o-dia-forte-aplicado",
+  },
+  {
+    versao: "20261701000000",
+    consulta: "252a-conferir-o-dinheiro-sem-registro-fica-anotado-aplicado",
+  },
+  {
+    versao: "20261703000000",
+    consulta:
+      "256a-conferir-o-pedido-de-conta-sem-aceite-vence-em-7-dias-aplicado",
+  },
+  {
+    versao: "20261704000000",
+    consulta:
+      "257a-conferir-a-conta-com-tres-pedidos-pelo-app-sem-pagar-espera-aplicado",
+  },
+  {
+    versao: "20261705000000",
+    consulta:
+      "254a-conferir-a-gestao-le-ha-quantos-dias-o-pedido-de-privacidade-espera-aplicado",
+  },
+  {
+    versao: "20261706000000",
+    consulta:
+      "258a-conferir-analise-por-categoria-filtra-pedidos-antes-aplicado",
+  },
+  {
+    versao: "20261707000000",
+    consulta: "260a-conferir-indices-banco-grande-aplicado",
+  },
+  {
+    versao: "20261708000000",
+    consulta: "261a-conferir-indices-banco-grande-fase2-aplicado",
+  },
+  {
+    versao: "20261709000000",
+    consulta: "262a-conferir-order-refunds-rls-initplan-aplicado",
+  },
+  {
+    versao: "20261710000000",
+    consulta: "263a-conferir-rpcs-paginadas-painel-escala-aplicado",
+  },
+  // 20261711000000: a cliente sem conta pede desistência.
+  {
+    versao: "20261711000000",
+    consulta: "220a-conferir-desistencia-por-contato",
+  },
 ];
 const lerBruto = (n) =>
   Deno.readTextFileSync(new URL(`supabase/migrations/${n}`, DIR));

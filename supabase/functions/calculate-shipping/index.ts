@@ -2,6 +2,7 @@
 import { serve } from "https://deno.land/std@0.177.0/http/server.ts"
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2"
 import { adminAtualDaSessao } from "../_shared/admin-atual.ts"
+import { lerJsonLimitado } from "../_shared/ler-json-limitado.ts"
 import { ID_RETIRADA_NA_LOJA } from "../_shared/retirada-na-loja.ts"
 import { idCanonico, textoSemSegredo } from './regua.ts'
 import {
@@ -242,13 +243,19 @@ export function validarOrigemEFrete(originCep: string | null | undefined): strin
  * tanto a rejeição quanto o `{ error }` que o PostgREST devolve sem rejeitar.
  */
 function fireAndForget(query: PromiseLike<unknown>, label: string): void {
-    Promise.resolve(query).then(
+    const tarefa = Promise.resolve(query).then(
         (result) => {
             const error = (result as { error?: unknown } | null)?.error
             if (error) console.error(label, error)
         },
         (err) => console.error(label, err),
     )
+    try {
+        const runtime = (globalThis as { EdgeRuntime?: { waitUntil?: (p: Promise<unknown>) => void } }).EdgeRuntime
+        runtime?.waitUntil?.(tarefa)
+    } catch (err) {
+        console.error(label, err)
+    }
 }
 
 /**
@@ -672,11 +679,14 @@ export function getCartHash(cart: any[]): string {
  * enorme sobre um carrinho online real. O id não precisa ser UUID (as fixtures
  * usam "p1"); só não passa de 64 caracteres (um UUID tem 36).
  *
- * NÃO há teto de bytes no corpo: o carrinho honesto carrega o `product`
- * inteiro (`description`, `images`, `variants`) sem limite conhecido, e um teto
- * em KB recusaria carrinho legítimo do app que já está no ar. O que enchia o
- * banco era gravar o carrinho cru — ver `carrinhoParaOHistorico`.
+ * Há também um teto de streaming em bytes (`LIMITE_CORPO_BYTES = 2 MB`) para
+ * proteger o isolado contra OOM/CPU em payloads abusivos de dezenas de MB sem
+ * rejeitar carrinhos legítimos do app já em produção (`ShippingCalculator.tsx`
+ * e `useEconomiaDoFreteExibida.ts` enviam `CartItem[]` completo com `variants`,
+ * `description` e `images` — pior caso de 100 itens × ~20 KB cabe em 2 MB). O
+ * que enchia o banco era gravar o carrinho cru — ver `carrinhoParaOHistorico`.
  */
+export const LIMITE_CORPO_BYTES = 2 * 1024 * 1024
 export const MAX_LINHAS_DO_CARRINHO = 200
 export const MAX_TAMANHO_DO_ID = 64
 // Mesmo teto por item de MAX_ITEM_QUANTITY em src/lib/limite-de-quantidade.ts.
@@ -906,16 +916,18 @@ export async function handler(req: Request, deps: CalculateShippingDeps = {}): P
     // junto com o caminho de taxa fixa — exceção inesperada é falha fechada
     // (500), sem preço nenhum.
     try {
-        // JSON quebrado é erro de QUEM CHAMOU (400), não falha da loja: sem este
-        // try próprio ele caía no `catch` de topo e voltava como 500 "Tente de novo".
+        // JSON quebrado é erro de QUEM CHAMOU (400), payload acima de 2 MB
+        // é 413 — nenhum dos dois cai no `catch` de topo (500).
         // `null`, lista, número e texto são JSON válido e seguem as regras de
         // sempre (`body ?? {}` → sem CEP → 400).
-        let body: any
-        try {
-            body = await req.json()
-        } catch {
+        const leitura = await lerJsonLimitado(req, LIMITE_CORPO_BYTES)
+        if (!leitura.ok) {
+            if (leitura.erro === 'payload_grande') {
+                return respostaJson({ error: 'Corpo grande demais.', codigo: 'payload_grande' }, 413)
+            }
             return respostaJson({ error: 'Corpo inválido.' }, 400)
         }
+        const body: any = leitura.dados
         const { cep, cart, action } = body ?? {}
         // Só o booleano `true` EXATO: "true", 1, objeto… = app que não pediu.
         const aceitaRetirada = body?.aceitaRetirada === true

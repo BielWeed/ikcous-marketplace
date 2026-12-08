@@ -118,13 +118,27 @@ import {
   ORCAMENTO_DA_CHECAGEM_MS,
   TEXTO_DA_ETAPA,
 } from "../_shared/checagem-da-chave-mp.ts";
+// 02/12/2026: e a lojista também é avisada quando o Gmail da loja quebra (a saúde do envio só era
+// gravada; ninguém a lia fora da tela de Ajustes). Mesmo mecanismo do aviso da chave do MP.
+import {
+  avisarSeOEmailDaLojaQuebrou,
+  type DepsDoAvisoDoEmailDaLoja,
+  ORCAMENTO_DO_AVISO_DO_EMAIL_MS,
+} from "../_shared/aviso-do-email-da-loja.ts";
+// 02/12/2026: uma vez por hora a rodada pergunta ao MP o que ele recebeu e o app não conhece (só anota e avisa).
+import {
+  type DepsDaVarredura,
+  ORCAMENTO_DA_VARREDURA_MS,
+  varrerOMercadoPago,
+} from "../_shared/varredura-do-mercado-pago.ts";
+import { anotarPagamentoSemRegistro, tipoDoDesfechoSemRegistro } from "../_shared/pagamento-sem-registro.ts";
 import {
   aplicarDiagnosticoDoPost,
   autorizacaoPeloBanco,
   cicloSemEnvioPorPrevoo,
   confirmarPorConsulta,
+  consultarOrderDoEstorno,
   consultarReembolsoDoPedido,
-  consultarTransacaoDaOrder,
   decidirLinhaTravada,
   executarEstorno,
   type LinhaEstorno,
@@ -230,7 +244,8 @@ async function gravarDesfechoDoEstorno(
           updated_at: new Date().toISOString(),
         })
         .eq("id", refundId)
-        .in("status", ["em_processamento"]);
+        .in("status", ["em_processamento"])
+        .eq("tentativas", tentativasAtuais);
       if (erroIncremento) {
         console.error(
           "reconciliar-pagamentos: falha ao gravar o incremento de tentativas do registro pendente",
@@ -505,10 +520,11 @@ async function avisarDevolucoesQueNaoCabem(args: {
 // Os 115 s são o orçamento de admissão dos laços, descontados 5 s para
 // arranque/resposta. Os limites de início são 45 s para pagamentos e 70 s
 // para estornos; esses limites não cancelam itens já em andamento.
-// Os 30 s reservados para contestações servem só para a etapa final começar.
-// Ela reconsulta até 10 pedidos em sequência, com até dois GETs ao MP
-// de 15 s cada por pedido (order + caso), sem teto próprio de término.
-// Assim, o ciclo pode durar além da espera do pg_net.
+// Os 30 s reservados para contestações permitem iniciar a etapa final, que
+// agora tem orçamento próprio de admissão (`ORCAMENTO_DA_RECONSULTA_MS`, 25 s)
+// composto com `tempoRestanteDaRodada` (reservando o teto do batimento) e
+// teto de 5 s por aviso ao admin, garantindo progresso em ao menos 1 pedido
+// (um item já em andamento não é cancelado).
 // https://supabase.com/docs/guides/functions/limits
 const ORCAMENTO_TOTAL_MS = 120_000 - 5_000;
 const RESERVA_DAS_CONTESTACOES_MS = 2 * TEMPO_LIMITE_MS;
@@ -542,6 +558,10 @@ type DepsDaReconciliacao = {
   avisoDoVisitante?: DepsDoAvisoDoVisitante;
   // 02/12/2026: a checagem da chave do MP (os testes injetam pergunta, relógio e tetos).
   checagemDaChave?: DepsDaChecagemDaChave;
+  // 02/12/2026: a varredura horária do Mercado Pago (os testes desligam, injetam o relógio de calendário ou um dublê).
+  varredura?: DepsDaVarredura;
+  // 02/12/2026: o aviso do Gmail da loja quebrado (os testes injetam relógio e teto).
+  avisoDoEmailDaLoja?: DepsDoAvisoDoEmailDaLoja;
 };
 
 const MINUTO_MS = 60_000;
@@ -1437,6 +1457,22 @@ async function reconciliarFilaDePagamentos(
             candidato.order_id,
             resultado,
           );
+          // 02/12/2026: além do log, ANOTA o dinheiro que o MP aprovou e o app não conhece
+          // (`pagamentos_sem_registro`, origem 'reconciliacao'). SEM aviso: o aviso é da varredura horária e do
+          // webhook (chave única por cobrança). Nunca lança, nunca muda `ignorados` nem a resposta; a função
+          // SQL pode ainda não existir (PGRST202) e então só o código vai ao log.
+          const tipoSemRegistro = tipoDoDesfechoSemRegistro({ statusMapeado, resultado });
+          if (tipoSemRegistro !== null) {
+            await anotarPagamentoSemRegistro({
+              supabase,
+              tipo: tipoSemRegistro,
+              pedidoId: candidato.order_id,
+              mpId: candidato.gateway_payment_id,
+              valor: valorAprovado,
+              origem: "reconciliacao",
+              rotulo: "reconciliar-pagamentos",
+            });
+          }
         }
         ignorados++;
       }
@@ -1519,10 +1555,12 @@ async function handler(req: Request, deps: DepsDaReconciliacao = {}): Promise<Re
   const tempoDecorrido = () => agora() - inicioDoCiclo;
   let tokenMp: string | null = null;
   let origemDaCredencial: string | null = null;
+  let motivoDaCredencial: string | null = null;
   try {
     const credenciaisMp = await resolverCredenciaisMp(supabase);
     tokenMp = credenciaisMp.token;
     origemDaCredencial = credenciaisMp.origem;
+    motivoDaCredencial = credenciaisMp.motivo ?? null;
     if (!tokenMp) {
       console.error(
         `reconciliar-pagamentos: sem credencial do Mercado Pago (origem: ${credenciaisMp.origem}, motivo: ${credenciaisMp.motivo ?? "sem_token"})`,
@@ -1660,8 +1698,12 @@ async function handler(req: Request, deps: DepsDaReconciliacao = {}): Promise<Re
       supabase.rpc(nome, argumentos)
     );
 
-    const consultarTransacaoDaOrderDoCron = (orderId: string) =>
-      consultarTransacaoDaOrder({
+    // A order INTEIRA (não só o id da transação): o mesmo GET dá a transação e a
+    // lista de reembolsos que o MP já fez, e o executor confere essa lista antes
+    // do POST (A1 da caça de 02/12/2026: reembolso feito no painel do MP antes de
+    // o aviso chegar). Passar só `consultarTransacaoDaOrder` desliga a conferência.
+    const consultarOrderDoCron = (orderId: string) =>
+      consultarOrderDoEstorno({
         orderId,
         token: mpToken,
         buscar: deps.fetchImpl ?? fetch,
@@ -1784,7 +1826,7 @@ async function handler(req: Request, deps: DepsDaReconciliacao = {}): Promise<Re
             pedido,
             token: mpToken,
             buscar: buscarEstorno,
-            consultarTransacaoDaOrder: consultarTransacaoDaOrderDoCron,
+            consultarOrderDoEstorno: consultarOrderDoCron,
             idsJaReivindicados,
             autorizarAntesDoPost: autorizarPostDoCron,
           });
@@ -1904,25 +1946,32 @@ async function handler(req: Request, deps: DepsDaReconciliacao = {}): Promise<Re
           continue;
         }
 
-        // Marca a NOVA tentativa ANTES do POST: se o processo cair no meio,
-        // a contagem já reflete que houve uma chamada — nunca reprocessa a
-        // mesma tentativa como se fosse a primeira.
-        const { error: erroTentativa } = await supabase
+        // Marca a NOVA tentativa ANTES do POST com CAS: se outro executor
+        // (ex.: estornar-pagamento ou webhook) mudou `status` ou `tentativas`
+        // desde a leitura da fila, 0 linhas voltam e este ciclo adia sem
+        // sobrescrever a contagem nem executar o MP em paralelo.
+        const { data: marcadaRetry, error: erroTentativa } = await supabase
           .from("order_refunds")
           .update({
             tentativas: tentativasAtuais + 1,
             updated_at: new Date().toISOString(),
           })
           .eq("id", refund.id)
-          .in("status", ["em_processamento"]);
+          .in("status", ["em_processamento"])
+          .eq("tentativas", tentativasAtuais)
+          .select();
         if (erroTentativa) throw erroTentativa;
+        if (!Array.isArray(marcadaRetry) || marcadaRetry.length === 0) {
+          refundsAdiados++;
+          continue;
+        }
 
         const resultadoRetry = await executarEstorno({
           linha: { ...linhaAtual, tentativas: tentativasAtuais + 1 },
           pedido,
           token: mpToken,
           buscar: buscarEstorno,
-          consultarTransacaoDaOrder: consultarTransacaoDaOrderDoCron,
+          consultarOrderDoEstorno: consultarOrderDoCron,
           idsJaReivindicados,
           autorizarAntesDoPost: autorizarPostDoCron,
         });
@@ -1977,6 +2026,9 @@ async function handler(req: Request, deps: DepsDaReconciliacao = {}): Promise<Re
   // falha aqui não apaga o resultado dos pagamentos nem dos estornos acima.
   // Sem token (credencial do lojista ilegível) não consulta o MP com a chave
   // errada — a mesma falha FECHADA dos dois passos anteriores.
+  const tempoRestanteDaRodada = () =>
+    ORCAMENTO_TOTAL_MS - tempoDecorrido() - (deps.tetoDoBatimentoMs ?? TETO_DO_PUSH_MS);
+
   let contestacoes: ResumoDaReconsulta = { vistas: 0, reconsultadas: 0, emAberto: 0, resolvidasAntes: 0, conservadas: 0, falhas: 0 };
   let erroDasContestacoes: string | undefined;
   if (tokenMp) {
@@ -1995,6 +2047,8 @@ async function handler(req: Request, deps: DepsDaReconciliacao = {}): Promise<Re
             aviso,
             rotulo: "reconciliar-pagamentos",
           }),
+        agora,
+        tempoRestante: tempoRestanteDaRodada,
         rotulo: "reconciliar-pagamentos",
       });
     } catch (erro) {
@@ -2006,8 +2060,6 @@ async function handler(req: Request, deps: DepsDaReconciliacao = {}): Promise<Re
   // E-mail é efeito auxiliar: fica depois das filas críticas e não altera o
   // batimento delas. Usa só o tempo que sobrou, preservando o teto do batimento.
   const tetoDoEmailMs = deps.tetoDoEmailMs ?? TETO_DO_EMAIL_MS;
-  const tempoRestanteDaRodada = () =>
-    ORCAMENTO_TOTAL_MS - tempoDecorrido() - (deps.tetoDoBatimentoMs ?? TETO_DO_PUSH_MS);
   const esperaDosComprovantesMs = Math.min(
     tetoDoEmailMs + FOLGA_PARA_BUSCAR_COMPROVANTES_MS,
     tempoRestanteDaRodada(),
@@ -2095,6 +2147,41 @@ async function handler(req: Request, deps: DepsDaReconciliacao = {}): Promise<Re
     }
   }
 
+  // 02/12/2026 — VARREDURA DO MP: uma vez por hora (minuto UTC 0 a 9, decidido DENTRO da varredura), só com a chave
+  // da LOJISTA, pergunta ao MP as cobranças aprovadas das últimas 72 h e cruza com os pedidos do banco: o que o MP
+  // recebeu e o app não conhece vira anotação (`pagamentos_sem_registro`) e aviso à lojista. Roda ANTES da checagem
+  // da chave e só com a SOBRA do orçamento (o da varredura MAIS o da checagem: a varredura nunca tira o lugar dela).
+  // NUNCA muda a resposta nem a saúde da rodada: try próprio e teto próprio, qualquer erro/prazo só vai ao log, e
+  // anomalia achada NÃO marca etapa como falha (o vigia do dono leria "Pix parado"). Não confirma, não cria, não
+  // cancela e não devolve pedido: só lê o MP e o banco, anota e avisa.
+  const orcamentoDaVarreduraMs = deps.varredura?.orcamentoMs ?? ORCAMENTO_DA_VARREDURA_MS;
+  if (
+    !deps.varredura?.desligada &&
+    tempoRestanteDaRodada() >= orcamentoDaVarreduraMs + ORCAMENTO_DA_CHECAGEM_MS
+  ) {
+    try {
+      const prazoDaVarredura = performance.now() + orcamentoDaVarreduraMs;
+      const varrer = deps.varredura?.varrer ?? varrerOMercadoPago;
+      const varredura = await comTempoLimite(
+        varrer({
+          supabase,
+          origem: origemDaCredencial,
+          token: tokenMp,
+          fetchImpl: deps.fetchImpl,
+          enviarPushContado: deps.enviarPushContado ??
+            ((a) => dispararPushContadoReal({ ...a, rotulo: "reconciliar-pagamentos", logsSemDetalhes: true })),
+          deps: deps.varredura,
+          tempoRestante: () => Math.min(prazoDaVarredura - performance.now(), tempoRestanteDaRodada()),
+          rotulo: "reconciliar-pagamentos",
+        }),
+        orcamentoDaVarreduraMs,
+      );
+      if (varredura === undefined) console.warn("reconciliar-pagamentos: prazo da varredura do Mercado Pago esgotado");
+    } catch {
+      console.error("reconciliar-pagamentos: varredura do Mercado Pago falhou (não fatal)");
+    }
+  }
+
   // 02/12/2026 — CHECAGEM DA CHAVE DO MP: o ÚLTIMO passo antes de gravar a saúde da rodada. Pergunta
   // ao MP (`GET /users/me`) se a chave da lojista ainda vale; só 401/403 duas vezes seguidas vira
   // "recusada" e então (e só então) acrescenta a falha na etapa "pagamentos" abaixo. Só usa a SOBRA do
@@ -2126,6 +2213,24 @@ async function handler(req: Request, deps: DepsDaReconciliacao = {}): Promise<Re
     }
   }
 
+  // 02/12/2026 — O GMAIL DA LOJA QUEBROU: lê a saúde do envio (só leitura) e, se a última falha é recente
+  // e de um motivo que a lojista resolve, manda UM push por dia e por motivo. Roda DEPOIS da checagem da
+  // chave (o dinheiro tem a vez e a sobra do orçamento primeiro) e antes do batimento. Auxiliar como os
+  // outros avisos: o módulo nunca lança, mas o try/catch daqui garante que nada muda a resposta.
+  if (!deps.avisoDoEmailDaLoja?.desligado && tempoRestanteDaRodada() >= ORCAMENTO_DO_AVISO_DO_EMAIL_MS) {
+    try {
+      await avisarSeOEmailDaLojaQuebrou({
+        supabase,
+        enviarPushContado: deps.enviarPushContado ??
+          ((a) => dispararPushContadoReal({ ...a, rotulo: "reconciliar-pagamentos", logsSemDetalhes: true })),
+        deps: deps.avisoDoEmailDaLoja,
+        rotulo: "reconciliar-pagamentos",
+      });
+    } catch {
+      console.error("reconciliar-pagamentos: aviso do e-mail da loja falhou (não fatal)");
+    }
+  }
+
   // INVARIANTE (não quebrar): confirmados + ignorados + falhas === verificados.
   // Todo `continue` e todo fim de iteração do loop acima incrementa
   // exatamente um dos três — inclusive o status que o MP devolve fora do
@@ -2138,16 +2243,59 @@ async function handler(req: Request, deps: DepsDaReconciliacao = {}): Promise<Re
   // o laço NEM ABRIU por falta de orçamento: fora de `verificados`, e
   // verificados + adiadosPorTempo === o tamanho da fila entregue pela RPC.
   const { todasConsultasFalharam, ...contagensDePagamento } = pagamentos;
+
+  // 02/12/2026 (PRIMSEM-4) — LOJA SEM CHAVE QUE NÃO VENDE ONLINE não é loja quebrada. Sem isso, toda
+  // loja nova (e toda loja que nunca usará o Mercado Pago) marcava "pagamentos", "estornos" e
+  // "contestacoes" como falha em TODA rodada, e o vigia do dono lia 3 rodadas assim como "Pix parado"
+  // para sempre — alarme falso que esconde o verdadeiro. Só deixa de contar quando TUDO vale: nenhuma
+  // chave (cadastrada ou da plataforma: `ambiente_sem_token`, NÃO "chave que não decifra"), a ficha LÊ
+  // `pagamento_online = false`, e as filas de pagamentos e de estornos vieram vazias (pedido esperando
+  // pagamento, ou dinheiro a devolver, sem chave para resolver = falha de verdade, e segue contando).
+  // Qualquer dúvida (ficha ilegível, ausente, não booleana, leitura que lança ou estoura o prazo) mantém
+  // o alarme de sempre. Contestação presa (contagem != 0) também mantém. Só LÊ, e só quando falta a chave: loja com chave nunca passa por aqui.
+  let faltaDeChaveQueNaoSeAplica = false;
+  if (
+    erroDeCredencial && origemDaCredencial === "ambiente" && motivoDaCredencial === "ambiente_sem_token" &&
+    !erroDaFilaDePagamentos && pagamentos.verificados === 0 && pagamentos.adiadosPorTempo === 0 &&
+    refundsVistos === 0 && !erroDosEstornos && estornosAdiadosPorTempo === 0
+  ) {
+    try {
+      const ficha = (await comTempoLimite(
+        Promise.resolve(supabase.from("store_config").select("pagamento_online").limit(1).maybeSingle()),
+        deps.tetoDoBatimentoMs ?? TETO_DO_PUSH_MS,
+      )) as { data?: { pagamento_online?: unknown } | null; error?: unknown } | undefined;
+      const vendeSoNaEntrega = !!ficha && !ficha.error && ficha.data?.pagamento_online === false;
+      if (vendeSoNaEntrega) {
+        // CONTESTAÇÃO (chargeback) PRESA = linha `sistema` em `em_processamento`: a fila de estornos a exclui
+        // (`.neq sistema`) e o passo das contestações só roda COM chave — sem esta contagem, chave apagada +
+        // pagamento desligado esconderia uma disputa esquecida. Só libera com EXATAMENTE 0 (mais largo que a
+        // seleção do passo, de propósito: sem filtro de idade nem de mp_status); erro, prazo ou resposta
+        // ilegível mantêm o alarme.
+        const presas = (await comTempoLimite(
+          Promise.resolve(
+            supabase.from("order_refunds").select("id", { count: "exact", head: true })
+              .eq("solicitado_por", "sistema").eq("status", "em_processamento"),
+          ),
+          deps.tetoDoBatimentoMs ?? TETO_DO_PUSH_MS,
+        )) as { count?: unknown; error?: unknown } | undefined;
+        faltaDeChaveQueNaoSeAplica = !!presas && !presas.error && presas.count === 0;
+      }
+    } catch {
+      console.error("reconciliar-pagamentos: não conseguiu ler pagamento_online da ficha (mantém o alarme de sem chave)");
+    }
+  }
+  const erroDaCredencialQueSeAplica = faltaDeChaveQueNaoSeAplica ? undefined : erroDeCredencial;
+
   const etapas = {
     pagamentos: resumirEtapa(
       pagamentos.verificados, pagamentos.falhas,
-      erroDaFilaDePagamentos ?? erroDeCredencial ??
+      erroDaFilaDePagamentos ?? erroDaCredencialQueSeAplica ??
         (chaveRecusada ? TEXTO_DA_ETAPA : undefined) ??
         (todasConsultasFalharam ? "Todas as consultas de pagamentos ao Mercado Pago falharam." : undefined),
     ),
     cancelamentos: resumirEtapa(cancelamentos.candidatos, cancelamentos.falhas, erroDosCancelamentos),
-    estornos: resumirEtapa(refundsVistos, refundsFalhos, erroDosEstornos ?? erroDeCredencial),
-    contestacoes: resumirEtapa(contestacoes.vistas, contestacoes.falhas, erroDasContestacoes ?? erroDeCredencial),
+    estornos: resumirEtapa(refundsVistos, refundsFalhos, erroDosEstornos ?? erroDaCredencialQueSeAplica),
+    contestacoes: resumirEtapa(contestacoes.vistas, contestacoes.falhas, erroDasContestacoes ?? erroDaCredencialQueSeAplica),
   };
   const degradado = Object.values(etapas).some((etapa) => !etapa.ok);
   // Fila ilegível, etapa não executada ou trabalho adiado não é fila vazia.

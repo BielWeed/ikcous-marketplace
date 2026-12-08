@@ -119,6 +119,24 @@ function sqlConferir(hash) {
   return `select coalesce(count(*) = 1 and bool_or(chave_hash = '${hash}'), false) as bate from public.assinatura_da_loja_chave`;
 }
 
+/** Detecta objeto JSON de erro no topo da resposta (`{"error":...}` ou
+ * `{"message":...}`), sem confundir arrays de linhas que tenham colunas com
+ * esses nomes. */
+function corpoTemErroDeTopo(texto) {
+  let p;
+  try {
+    p = JSON.parse(texto);
+  } catch {
+    return false;
+  }
+  return (
+    !Array.isArray(p) &&
+    p !== null &&
+    typeof p === "object" &&
+    ("error" in p || "message" in p)
+  );
+}
+
 /** A linha única de uma leitura de UM booleano. Qualquer outra forma é falha. */
 function lerBooleano(resposta, campo) {
   if (resposta.tipo !== "ok") return { ok: false, resposta };
@@ -241,7 +259,7 @@ async function instalar({
     }
     // Sucesso = 201 (o documentado) ou 200 (tolerado); corpo com erro não é sucesso.
     const aceito = status === 201 || status === 200;
-    if (!aceito || corpo.includes('"error"') || corpo.includes('"message":"')) {
+    if (!aceito || corpoTemErroDeTopo(corpo)) {
       return { tipo: "http", status, corpo };
     }
     return { tipo: "ok", corpo };

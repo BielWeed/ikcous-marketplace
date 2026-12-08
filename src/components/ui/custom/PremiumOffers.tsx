@@ -13,6 +13,7 @@ import {
   promessasDeFrete,
 } from "@/lib/estrategias-de-frete";
 import type { LayoutDeOfertas } from "@/lib/layout-de-ofertas";
+import { miniaturaDeCompra } from "@/lib/miniatura-de-compra";
 import { precoDeVitrine } from "@/lib/preco-de-vitrine";
 import { cn, formatCurrency } from "@/lib/utils";
 import { produtoDisponivel } from "@/lib/vitrine";
@@ -254,6 +255,7 @@ const PremiumOffersPadrao = React.memo(function PremiumOffersPadrao({
 
   return (
     <div
+      data-vitrine-ofertas="destaque"
       className="relative overflow-hidden bg-gradient-to-b from-zinc-50/20 via-zinc-50/10 to-transparent px-5 py-4 sm:px-6 lg:px-0"
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
@@ -272,7 +274,10 @@ const PremiumOffersPadrao = React.memo(function PremiumOffersPadrao({
       <div className="pointer-events-none absolute bottom-0 right-1/4 size-80 translate-y-1/2 rounded-full bg-orange-100/5 blur-3xl" />
 
       {/* Compact Header: Single-Row Layout */}
-      <div className="relative z-10 mb-4 flex items-center justify-between gap-3">
+      <div
+        data-vitrine-cabecalho=""
+        className="relative z-10 mb-4 flex items-center justify-between gap-3"
+      >
         <div className="flex items-center gap-1.5">
           <span className="relative flex size-2 shrink-0">
             <span className="absolute inline-flex size-full animate-ping rounded-full bg-secondary opacity-75" />
@@ -421,6 +426,22 @@ export function useAcoesDaOferta({
   const [cartStatus, setCartStatus] = useState<"idle" | "loading" | "success">(
     "idle",
   );
+  const cartStatusRef = useRef<"idle" | "loading" | "success">("idle");
+  const timersRef = useRef(new Set<ReturnType<typeof setTimeout>>());
+  const produtoAnteriorRef = useRef(product.id);
+  useEffect(() => {
+    const timers = timersRef.current;
+    if (produtoAnteriorRef.current !== product.id) {
+      produtoAnteriorRef.current = product.id;
+      cartStatusRef.current = "idle";
+      setCartStatus("idle");
+    }
+    return () => {
+      for (const id of timers) clearTimeout(id);
+      timers.clear();
+      cartStatusRef.current = "idle";
+    };
+  }, [product.id]);
 
   const handleCardClick = () => {
     haptic.light();
@@ -441,7 +462,7 @@ export function useAcoesDaOferta({
       return;
     }
 
-    if (cartStatus !== "idle") return;
+    if (cartStatusRef.current !== "idle") return;
 
     // Pede ao carrinho ANTES de comemorar: com o estoque já todo lá dentro
     // nada entra, e "Salvo!"/voo/vibração seriam mentira -- fica só o aviso
@@ -449,16 +470,32 @@ export function useAcoesDaOferta({
     const entrou = onAddToCart?.(product);
     if (entrou === 0) return;
 
-    haptic.medium();
+    cartStatusRef.current = "loading";
     setCartStatus("loading");
 
-    const startEl = (e.currentTarget as HTMLElement) || document.body;
-    triggerFlyingCartAnimation(startEl, product.images[0]);
-
-    setTimeout(() => {
+    const idLoading = setTimeout(() => {
+      timersRef.current.delete(idLoading);
+      cartStatusRef.current = "success";
       setCartStatus("success");
-      setTimeout(() => setCartStatus("idle"), 1500);
+      const idSuccess = setTimeout(() => {
+        timersRef.current.delete(idSuccess);
+        cartStatusRef.current = "idle";
+        setCartStatus("idle");
+      }, 1500);
+      timersRef.current.add(idSuccess);
     }, 600);
+    timersRef.current.add(idLoading);
+
+    haptic.medium();
+    const startEl = (e.currentTarget as HTMLElement) || document.body;
+    // A bolinha dura 0,75 s e mede 50 px: voa com a miniatura da compra (a
+    // mesma do carrinho), não com o arquivo original. A original só entra se
+    // a miniatura falhar.
+    triggerFlyingCartAnimation(
+      startEl,
+      miniaturaDeCompra(product.images[0]),
+      product.images[0],
+    );
   };
 
   const handleQuickBuyClick = (e: React.MouseEvent) => {
@@ -548,6 +585,7 @@ function HeroOfferCard({
       onClick={handleCardClick}
       onMouseEnter={onMouseEnter}
       onTouchStart={onTouchStart}
+      data-vitrine-destaque=""
       className="gpu-accelerated group relative flex h-full flex-1 cursor-pointer flex-col gap-4 overflow-hidden rounded-[2rem] border border-zinc-100/40 bg-gradient-to-br from-zinc-50/60 via-orange-50/15 to-white p-4 transition-all duration-300 hover:-translate-y-1 hover:shadow-[0_24px_48px_-15px_rgba(24,24,27,0.06)] active:scale-[0.995] sm:p-5"
     >
       {/* Floating Sparkle / Highlight elements */}

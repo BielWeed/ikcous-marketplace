@@ -692,6 +692,15 @@ async function criarPedidoComEstoque(
   [pedidoId, produtoId],
   { metodo, vaga, vencidoHaMinutos },
 ) {
+  // Conta propria por cenario de expiracao: a 20261704000000 limita 3 pedidos pelo
+  // app sem pagar em 24 h por conta; isolar a conta evita acumulo entre (e)/(x)/(x2).
+  const clienteId = pedidoId.replace(/^4ccccccc/, "41111111");
+  await cliente.query(
+    `INSERT INTO auth.users (id, email, raw_app_meta_data)
+     VALUES ($1, $2, '{}'::jsonb)
+     ON CONFLICT (id) DO NOTHING`,
+    [clienteId, `cliente-${pedidoId.slice(-4)}@cartao.teste`],
+  );
   await cliente.query(
     `INSERT INTO public.produtos (id, nome, custo, preco_venda, estoque, ativo, frete_gratis)
      VALUES ($1, 'Produto Expiracao', 10.00, 25.00, $2, true, false)`,
@@ -703,7 +712,7 @@ async function criarPedidoComEstoque(
         payment_method, payment_status, expires_at, metodo_online, gateway_payment_id)
      VALUES ($1, $2, 'Cliente Expiracao', '{}'::jsonb, 75, 75, 'pending', 'online',
              'online', 'aguardando', now() - make_interval(mins => $5::int), $3, $4)`,
-    [pedidoId, U_CLIENTE, metodo, vaga, vencidoHaMinutos],
+    [pedidoId, clienteId, metodo, vaga, vencidoHaMinutos],
   );
   await cliente.query(
     `INSERT INTO public.marketplace_order_items (order_id, product_id, product_name, quantity, price)

@@ -13,6 +13,9 @@
  *       runner de 2 CPU é UM trabalhador. O dono liga o runner de 4 vCPU só
  *       neste job (`vars.CI_RUNNER_FRONT`, depois `vars.CI_RUNNER`, depois
  *       `ubuntu-latest`) e sobe `CI_FRONT_WORKERS` junto, sem PR.
+ *   (b2) todo job do ci.yml e o das Jornadas têm `timeout-minutes`: o padrão
+ *       do GitHub é 360 min, e dois `npm ci` travados já gastaram 307 min
+ *       (02/12/2026). O teto de cada job está em TETO_DE_MINUTOS abaixo.
  *   (c) concurrency: push novo num PR comum cancela a rodada velha do MESMO
  *       PR; push na base e PR de release (claude/release-*) nunca são
  *       cancelados nem enfileirados (um grupo por commit).
@@ -287,3 +290,112 @@ for (const [nome, jobId, buildsEsperados] of [
     assertEquals(job["continue-on-error"], true);
   });
 }
+
+/**
+ * Teto de `timeout-minutes` de cada job do ci.yml (02/12/2026). Sem ele o
+ * GitHub deixa o job rodar 360 min: dois `npm ci` travados gastaram 307 min e
+ * seguraram PRs por horas. Os tetos têm folga sobre o medido (shard do front
+ * já chegou a 45 min no runner ubuntu-latest de 2 vCPU).
+ */
+const TETO_DE_MINUTOS = {
+  typecheck: 15,
+  "test-deno": 15,
+  "test-front": 60,
+  build: 15,
+  secrets: 10,
+  lint: 20,
+  docs: 5,
+  objetos: 10,
+};
+
+Deno.test("ci.yml: todo job tem timeout-minutes, com o teto combinado", () => {
+  const { jobs } = ler("ci.yml");
+  // Job novo no ci.yml sem teto combinado aqui também reprova: decida o teto.
+  assertEquals(Object.keys(jobs).sort(), Object.keys(TETO_DE_MINUTOS).sort());
+  for (const [id, teto] of Object.entries(TETO_DE_MINUTOS)) {
+    assertEquals(jobs[id]["timeout-minutes"], teto, `job ${id}`);
+  }
+});
+
+Deno.test("e2e-jornadas.yml: o job das Jornadas tem timeout-minutes de 20 (como o pwa-ci.yml)", () => {
+  assertEquals(ler("e2e-jornadas.yml").jobs.jornadas["timeout-minutes"], 20);
+  assertEquals(ler("pwa-ci.yml").jobs.pwa["timeout-minutes"], 20);
+});
+
+/**
+ * Os testes de tela (os 2 shards, ~15-30 min cada) só começam depois de Tipos
+ * e Build passarem (02/12/2026). O Build falha em ~2 min e, sem `needs:`, os
+ * shards rodavam inteiros à toa (~996 min em 24 h medidos). Seguro porque
+ * "Build e tamanho" e "Tipos" são verificações EXIGIDAS pelo ruleset: Build
+ * vermelho já deixa o PR vermelho, e o shard pulado não esconde nada.
+ */
+Deno.test("ci.yml: os shards do front esperam Tipos e Build", () => {
+  const { jobs } = ler("ci.yml");
+  const needs = [].concat(jobs["test-front"].needs ?? []).sort();
+  assertEquals(needs, ["build", "typecheck"]);
+  // Cada id citado existe, e os nomes exigidos pelo ruleset seguem os mesmos.
+  assertEquals(jobs.build.name, "Build e tamanho");
+  assertEquals(jobs.typecheck.name, "Tipos");
+  assertEquals(
+    jobs["test-front"].name,
+    "Testes front (shard ${{ matrix.shard }}/2)",
+  );
+});
+
+Deno.test("ci.yml: só os shards do front esperam outro job (nada ganha needs por engano)", () => {
+  for (const [id, job] of Object.entries(ler("ci.yml").jobs)) {
+    if (id === "test-front") continue;
+    assertEquals(job.needs, undefined, `job ${id}`);
+  }
+});
+
+/**
+ * Dependabot (02/12/2026): 734 min de CI em 24 h, 4 PRs novos de uma vez e 3
+ * reprovados no Build (lucide-react 0.562 -> 1.80, framer-motion 12 -> 13 e o
+ * grupo minor-patch). Cada PR dele roda o CI inteiro (~49 min cobrados).
+ *   - major de lucide-react e de framer-motion fica de fora (cada um pede
+ *     revisão própria; o framer-motion 14 já foi aberto e fechado, PR #830);
+ *   - no máximo 2 PRs abertos por ecossistema;
+ *   - `rebase-strategy: disabled` segue (cada rebase dispara o CI de novo).
+ */
+const dependabot = () =>
+  parse(
+    Deno.readTextFileSync(
+      new URL("../.github/dependabot.yml", import.meta.url),
+    ),
+  );
+const dependabotTexto = () =>
+  Deno.readTextFileSync(new URL("../.github/dependabot.yml", import.meta.url));
+
+Deno.test("dependabot.yml: major de lucide-react e framer-motion ignorado, minor e patch não", () => {
+  const npm = dependabot().updates.find(
+    (u) => u["package-ecosystem"] === "npm",
+  );
+  for (const nome of ["lucide-react", "framer-motion"]) {
+    const regra = npm.ignore.find((i) => i["dependency-name"] === nome);
+    assert(regra, `${nome} sem regra em ignore`);
+    assertEquals(regra["update-types"], ["version-update:semver-major"], nome);
+  }
+  // O motivo está escrito junto (o arquivo exige: "Cada linha tem o motivo").
+  for (const nome of ["lucide-react", "framer-motion"]) {
+    const comentarios = dependabotTexto()
+      .split("\n")
+      .filter((linha) => linha.trim().startsWith("#"));
+    assert(
+      comentarios.some((linha) => linha.includes(nome)),
+      `sem comentário com o motivo citando ${nome}`,
+    );
+  }
+});
+
+Deno.test("dependabot.yml: no máximo 2 PRs abertos por ecossistema e sem rebase automático", () => {
+  const { updates } = dependabot();
+  assertEquals(updates.map((u) => u["package-ecosystem"]).sort(), [
+    "github-actions",
+    "npm",
+  ]);
+  for (const u of updates) {
+    assertEquals(u["open-pull-requests-limit"], 2, u["package-ecosystem"]);
+    assertEquals(u["rebase-strategy"], "disabled", u["package-ecosystem"]);
+  }
+});

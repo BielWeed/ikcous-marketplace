@@ -37,7 +37,10 @@ import {
   assertStringIncludes,
   assertThrows,
 } from "https://deno.land/std@0.177.0/testing/asserts.ts";
+import { URL_TOKEN } from "../scripts/frota/acesso-oauth.mjs";
+import { criarCofreMemoria } from "../scripts/frota/cofre-local.mjs";
 import {
+  AlvoProtegido,
   CHAVES_DA_ATIVACAO,
   CHAVES_DO_PATCH,
   NOME_SEGREDO,
@@ -45,6 +48,8 @@ import {
   configurarLoginNovo,
   lerArgumentos,
   main,
+  resolverChaveDoCofre,
+  tokenDoCofre,
 } from "../scripts/frota/login-da-loja-nova.mjs";
 import {
   LOJAS_LEGADAS,
@@ -1151,4 +1156,444 @@ Deno.test("ativar: gancho JÁ ligado e a pré-condição cai (Gmail apagado): N�
   // desligado e a pré-condição cai: continua o texto de "não foi ligado"
   const desligado = await ativar(apiDaAtivacao({ gmail: false }));
   assertMatch(desligado.linhas.join("\n"), /NÃO foi ligado/);
+});
+
+// ---------------------------------------------------------------------------
+// guarda de alvo protegido/legado e org central na CLI (main)
+// ---------------------------------------------------------------------------
+
+Deno.test("main: recusa REFS_PROTEGIDOS, LOJAS_PROTEGIDAS, LOJAS_LEGADAS e legado do lojas.json ANTES de pedir token/abrir cofre", async () => {
+  const bloqueados = [
+    [
+      "--projeto",
+      REFS_PROTEGIDOS[0],
+      "--loja",
+      "qualquer-coisa",
+      "--dominio",
+      SITE,
+    ],
+    [
+      "--projeto",
+      REFS_PROTEGIDOS[1],
+      "--loja",
+      "qualquer-coisa",
+      "--dominio",
+      SITE,
+    ],
+    ["--projeto", REF, "--loja", LOJAS_PROTEGIDAS[0], "--dominio", SITE],
+    ["--projeto", REF, "--loja", LOJAS_PROTEGIDAS[1], "--dominio", SITE],
+    ["--projeto", REF, "--loja", LOJAS_LEGADAS[0], "--dominio", SITE],
+    ["--projeto", REF, "--loja", LOJAS_LEGADAS[1], "--dominio", SITE],
+    // ref e refDasFunctions de protegidas/legado no cadastro injetado
+    [
+      "--projeto",
+      "pppppppppppppppppppa",
+      "--loja",
+      "qualquer-coisa",
+      "--dominio",
+      SITE,
+    ],
+    [
+      "--projeto",
+      "pppppppppppppppppppb",
+      "--loja",
+      "qualquer-coisa",
+      "--dominio",
+      SITE,
+    ],
+    [
+      "--projeto",
+      "llllllllllllllllllla",
+      "--loja",
+      "qualquer-coisa",
+      "--dominio",
+      SITE,
+    ],
+    [
+      "--projeto",
+      "llllllllllllllllllld",
+      "--loja",
+      "qualquer-coisa",
+      "--dominio",
+      SITE,
+    ],
+    ["--projeto", REF, "--loja", "outro-legado", "--dominio", SITE],
+  ];
+  for (const argv of bloqueados) {
+    const api = apiFalsa({ config: configNova() });
+    let pediuToken = 0;
+    const saida = saidaFalsa();
+    const codigo = await main([...argv, "--aplicar"], {
+      cadastro: cadastroInventado(),
+      obterToken: async () => {
+        pediuToken++;
+        return TOKEN;
+      },
+      fetch: api.fetch,
+      saida,
+    });
+    assertEquals(codigo, 1, `${argv.join(" ")}: ${saida.linhas.join("\n")}`);
+    assertEquals(pediuToken, 0, `${argv.join(" ")} pediu token/cofre`);
+    assertEquals(api.chamadas.length, 0, `${argv.join(" ")} tocou a rede`);
+    assertMatch(saida.linhas.join("\n"), /veredito: NÃO/);
+  }
+});
+
+Deno.test("main: lojas.json ou org-central.json inválido falha fechado (INCERTO) ANTES de pedir token/abrir cofre", async () => {
+  const invalidos = [
+    { cadastro: null },
+    { cadastro: { lojas: {} } },
+    {
+      cadastro: () => {
+        throw new Error("lojas.json quebrado");
+      },
+    },
+    { cadastro: cadastroInventado(), orgCentral: null },
+    {
+      cadastro: cadastroInventado(),
+      orgCentral: () => {
+        throw new Error("org-central.json quebrado");
+      },
+    },
+    {
+      cadastro: cadastroInventado(),
+      orgCentral: {
+        chaveDoCofre: "org-ikcous-lojas",
+        segredoDoGitHub: "SUPABASE_ACCESS_TOKEN",
+      },
+    },
+  ];
+  for (const extra of invalidos) {
+    const api = apiFalsa({ config: configNova() });
+    let pediuToken = 0;
+    const saida = saidaFalsa();
+    const codigo = await main([...BASE, "--aplicar"], {
+      ...extra,
+      obterToken: async () => {
+        pediuToken++;
+        return TOKEN;
+      },
+      fetch: api.fetch,
+      saida,
+    });
+    assertEquals(codigo, 3, saida.linhas.join("\n"));
+    assertEquals(pediuToken, 0);
+    assertEquals(api.chamadas.length, 0);
+    assertMatch(saida.linhas.join("\n"), /veredito: INCERTO/);
+  }
+});
+
+const CHAVE_ORG = "org-ikcous-lojas";
+const CLIENT_ID_TESTE = "b5f97263-0000-4000-8000-000000000000";
+const CLIENT_SECRET_TESTE = "sba_SEGREDO_APP_FALSO_login_123";
+const REFRESH_TESTE = "refresh-FALSO-login-0123456789";
+
+function cadastroComOrgEPropria() {
+  return {
+    lojas: {
+      ...cadastroInventado().lojas,
+      "loja-da-org": {
+        classe: "assinante",
+        ref: REF,
+        segredoDoToken: "SUPABASE_ACCESS_TOKEN_LOJAS",
+      },
+      "loja-propria": {
+        classe: "assinante",
+        ref: "rrrrrrrrrrrrrrrrrrrr",
+        segredoDoToken: "SUPABASE_ACCESS_TOKEN_PROPRIA",
+      },
+    },
+  };
+}
+
+function orgCentralTeste(extra = {}) {
+  return Object.freeze({
+    slug: "vtwznprwuptaquiysenb",
+    nome: "IKCOUS Lojas",
+    chaveDoCofre: CHAVE_ORG,
+    segredoDoGitHub: "SUPABASE_ACCESS_TOKEN_LOJAS",
+    ...extra,
+  });
+}
+
+async function cofreMemoriaEspiao(chave) {
+  const base = criarCofreMemoria();
+  if (chave) {
+    await base.gravar(
+      chave,
+      JSON.stringify({
+        versao: 1,
+        clientId: CLIENT_ID_TESTE,
+        clientSecret: CLIENT_SECRET_TESTE,
+        redirectUri: "https://gestao.exemplo.test/autorizado",
+        refresh: REFRESH_TESTE,
+      }),
+    );
+  }
+  const chavesLidas = [];
+  return {
+    chavesLidas,
+    ler: async (slug) => {
+      chavesLidas.push(slug);
+      return await base.ler(slug);
+    },
+    gravar: (slug, txt) => base.gravar(slug, txt),
+    apagar: (slug) => base.apagar(slug),
+    listar: () => base.listar(),
+    travar: (slug) => base.travar(slug),
+  };
+}
+
+Deno.test("resolverChaveDoCofre: determinística (org central, nova fora de lojas.json, segredo próprio) e recusa protegidas mesmo sem lojas.json", async () => {
+  const cad = cadastroComOrgEPropria();
+  const org = orgCentralTeste();
+  assertEquals(
+    await resolverChaveDoCofre({
+      projeto: REF,
+      loja: "loja-da-org",
+      cadastro: cad,
+      orgCentral: org,
+    }),
+    CHAVE_ORG,
+  );
+  // loja nova em preparo (fora de lojas.json) usa a chave da org central
+  assertEquals(
+    await resolverChaveDoCofre({
+      projeto: REF,
+      loja: "loja-em-preparo",
+      cadastro: cad,
+      orgCentral: org,
+    }),
+    CHAVE_ORG,
+  );
+  // loja com segredo próprio usa <slug>, sem fallback
+  assertEquals(
+    await resolverChaveDoCofre({
+      projeto: "rrrrrrrrrrrrrrrrrrrr",
+      loja: "loja-propria",
+      cadastro: cad,
+      orgCentral: org,
+    }),
+    "loja-propria",
+  );
+  // listas fixas recusam AlvoProtegido mesmo com lojas.json ausente/quebrado
+  for (const par of [
+    { projeto: REFS_PROTEGIDOS[0], loja: "qualquer-coisa" },
+    { projeto: REFS_PROTEGIDOS[1], loja: "qualquer-coisa" },
+    { projeto: REF, loja: LOJAS_PROTEGIDAS[0] },
+    { projeto: REF, loja: LOJAS_PROTEGIDAS[1] },
+    { projeto: REF, loja: LOJAS_LEGADAS[0] },
+    { projeto: REF, loja: LOJAS_LEGADAS[1] },
+  ]) {
+    let erro;
+    try {
+      await resolverChaveDoCofre({ ...par, cadastro: null, orgCentral: null });
+    } catch (e) {
+      erro = e;
+    }
+    assert(
+      erro instanceof AlvoProtegido,
+      `${JSON.stringify(par)} não deu AlvoProtegido`,
+    );
+  }
+  // segredo próprio de IKCOUS/Savy nunca é aceito como orgCentral
+  let erroOrg;
+  try {
+    await resolverChaveDoCofre({
+      projeto: REF,
+      loja: "loja-em-preparo",
+      cadastro: cad,
+      orgCentral: orgCentralTeste({
+        segredoDoGitHub: "SUPABASE_ACCESS_TOKEN_IKCOUS",
+      }),
+    });
+  } catch (e) {
+    erroOrg = e;
+  }
+  assert(erroOrg, "aceitou segredo próprio da IKCOUS como orgCentral");
+});
+
+Deno.test("tokenDoCofre: sem fallback silencioso (org central vs segredo próprio) e recusa protegidas ANTES de abrir o cofre", async () => {
+  const cad = cadastroComOrgEPropria();
+  const org = orgCentralTeste();
+  const fetchToken = async (url) => {
+    assertEquals(String(url), URL_TOKEN);
+    return json(200, { access_token: TOKEN, expires_in: 86400 });
+  };
+
+  // 1. loja cadastrada na org central lê SOMENTE org-ikcous-lojas
+  const c1 = await cofreMemoriaEspiao(CHAVE_ORG);
+  assertEquals(
+    await tokenDoCofre({
+      projeto: REF,
+      loja: "loja-da-org",
+      abrirCofre: () => c1,
+      fetch: fetchToken,
+      cadastro: cad,
+      orgCentral: org,
+    }),
+    TOKEN,
+  );
+  assertEquals(c1.chavesLidas, [CHAVE_ORG]);
+
+  // 2. loja nova fora de lojas.json lê SOMENTE org-ikcous-lojas
+  const c2 = await cofreMemoriaEspiao(CHAVE_ORG);
+  assertEquals(
+    await tokenDoCofre({
+      projeto: REF,
+      loja: "loja-em-preparo",
+      abrirCofre: () => c2,
+      fetch: fetchToken,
+      cadastro: cad,
+      orgCentral: org,
+    }),
+    TOKEN,
+  );
+  assertEquals(c2.chavesLidas, [CHAVE_ORG]);
+
+  // 3. loja da org sem org-ikcous-lojas (mesmo com <slug> no cofre) NÃO faz fallback
+  const c3 = await cofreMemoriaEspiao("loja-da-org");
+  let chamadas3 = 0;
+  let erro3;
+  try {
+    await tokenDoCofre({
+      projeto: REF,
+      loja: "loja-da-org",
+      abrirCofre: () => c3,
+      fetch: async () => {
+        chamadas3++;
+        return json(200, { access_token: TOKEN, expires_in: 86400 });
+      },
+      cadastro: cad,
+      orgCentral: org,
+    });
+  } catch (e) {
+    erro3 = e;
+  }
+  assert(erro3, "fez fallback indevido da org para <slug>");
+  assertEquals(c3.chavesLidas, [CHAVE_ORG]);
+  assertEquals(chamadas3, 0);
+
+  // 4. loja com segredo próprio sem <slug> (mesmo com org-ikcous-lojas no cofre) NÃO faz fallback
+  const c4 = await cofreMemoriaEspiao(CHAVE_ORG);
+  let chamadas4 = 0;
+  let erro4;
+  try {
+    await tokenDoCofre({
+      projeto: "rrrrrrrrrrrrrrrrrrrr",
+      loja: "loja-propria",
+      abrirCofre: () => c4,
+      fetch: async () => {
+        chamadas4++;
+        return json(200, { access_token: TOKEN, expires_in: 86400 });
+      },
+      cadastro: cad,
+      orgCentral: org,
+    });
+  } catch (e) {
+    erro4 = e;
+  }
+  assert(erro4, "loja própria caiu em org-ikcous-lojas");
+  assertEquals(c4.chavesLidas, ["loja-propria"]);
+  assertEquals(chamadas4, 0);
+
+  // 5. protegida/legada recusa ANTES de abrir o cofre
+  for (const par of [
+    { projeto: "cafkrminfnokvgjqtkle", loja: "qualquer-coisa" },
+    { projeto: "gnjsrucsmjkajijrakzr", loja: "qualquer-coisa" },
+    { projeto: REF, loja: "ikcous-publicada" },
+    { projeto: REF, loja: "savy" },
+    { projeto: REF, loja: "outro-legado" },
+  ]) {
+    let abriu = 0;
+    let erro;
+    try {
+      await tokenDoCofre({
+        ...par,
+        abrirCofre: () => {
+          abriu++;
+          return criarCofreMemoria();
+        },
+        fetch: fetchToken,
+        cadastro: cad,
+        orgCentral: org,
+      });
+    } catch (e) {
+      erro = e;
+    }
+    assert(erro instanceof AlvoProtegido, JSON.stringify(par));
+    assertEquals(abriu, 0, `${JSON.stringify(par)} abriu o cofre`);
+  }
+});
+
+Deno.test("main (cofre em memória, sem obterToken): loja nova usa org-ikcous-lojas (SIM) e loja própria nunca cai em org-ikcous-lojas", async () => {
+  const cad = cadastroComOrgEPropria();
+  const org = orgCentralTeste();
+
+  // 1. loja nova em preparo renova pela chave org-ikcous-lojas e conclui SIM sem vazar segredos
+  const api = apiFalsa({ config: configNova() });
+  const cofre1 = await cofreMemoriaEspiao(CHAVE_ORG);
+  const saida1 = saidaFalsa();
+  const fetchMisto = async (url, init) => {
+    if (String(url) === URL_TOKEN) {
+      return json(200, { access_token: TOKEN, expires_in: 86400 });
+    }
+    return await api.fetch(url, init);
+  };
+  const codigo1 = await main(
+    [
+      "--projeto",
+      REF,
+      "--loja",
+      "loja-em-preparo",
+      "--dominio",
+      SITE,
+      "--aplicar",
+    ],
+    {
+      abrirCofre: () => cofre1,
+      fetch: fetchMisto,
+      cadastro: cad,
+      orgCentral: org,
+      saida: saida1,
+    },
+  );
+  assertEquals(codigo1, 0, saida1.linhas.join("\n"));
+  assertEquals(cofre1.chavesLidas, [CHAVE_ORG]);
+  assertSemSegredo({ linhas: saida1.linhas }, api);
+  const texto1 = saida1.linhas.join("\n");
+  for (const s of [REFRESH_TESTE, CLIENT_SECRET_TESTE]) {
+    assert(!texto1.includes(s), "vazou segredo do cofre");
+  }
+
+  // 2. loja com segredo próprio sem <slug> no cofre (mesmo com org-ikcous-lojas) falha sem tocar a API
+  const api2 = apiFalsa({ config: configNova() });
+  const cofre2 = await cofreMemoriaEspiao(CHAVE_ORG);
+  const saida2 = saidaFalsa();
+  const codigo2 = await main(
+    [
+      "--projeto",
+      "rrrrrrrrrrrrrrrrrrrr",
+      "--loja",
+      "loja-propria",
+      "--dominio",
+      SITE,
+      "--aplicar",
+    ],
+    {
+      abrirCofre: () => cofre2,
+      fetch: async (url, init) => {
+        if (String(url) === URL_TOKEN) {
+          return json(200, { access_token: TOKEN, expires_in: 86400 });
+        }
+        return await api2.fetch(url, init);
+      },
+      cadastro: cad,
+      orgCentral: org,
+      saida: saida2,
+    },
+  );
+  assertEquals(codigo2, 3, saida2.linhas.join("\n"));
+  assertEquals(cofre2.chavesLidas, ["loja-propria"]);
+  assertEquals(api2.chamadas.length, 0);
 });

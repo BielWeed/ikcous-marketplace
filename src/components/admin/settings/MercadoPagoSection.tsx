@@ -11,13 +11,12 @@ import {
 import { lerSupabaseUrl } from "@/lib/env-valores";
 import { mensagemAmigavelErroEdgeFunction } from "@/lib/mensagens-erro";
 import { supabase } from "@/lib/supabase";
-import { cn } from "@/lib/utils";
 import { PrazoEsgotado, comPrazo } from "@/utils/com-prazo";
 import { haptic } from "@/utils/haptic";
 import {
   AlertCircle,
   CheckCircle2,
-  ChevronDown,
+  Clock,
   Copy,
   KeyRound,
   Loader2,
@@ -32,16 +31,19 @@ import {
   ERRO_FORMATO_CHAVE_PUBLICA_MP,
   FORMATO_CHAVE_PUBLICA_MP,
 } from "../../../../supabase/functions/_shared/formato-chave-publica-mp";
+import { GuiaMercadoPagoEtapas } from "./GuiaMercadoPagoEtapas";
 import {
   AVISO_BASE_CHAVES_DE_TESTE,
   AVISO_CHAVES_DE_TESTE,
   AVISO_CHAVE_DE_TESTE_EM_MODO_DE_TESTE,
   AVISO_MODO_DE_TESTE_EM_PRODUCAO,
+  CONFERIR_CHAVE_PIX,
   PASSOS_DO_GUIA,
   RECADO_DE_SEGURANCA,
   montarPromptParaAgenteMp,
   urlDeNotificacoesDoWebhook,
 } from "./mercado-pago-conteudo";
+import { MODO_PREVIA_GUIAS } from "./previa-guias";
 import { CARTAO_AJUSTES, CARTAO_DESTAQUE_AJUSTES } from "./visual-ajustes";
 
 /**
@@ -85,7 +87,7 @@ import { CARTAO_AJUSTES, CARTAO_DESTAQUE_AJUSTES } from "./visual-ajustes";
  * - (H6, painel simples) Um status do PIX só: o termômetro no topo de
  *   Pagamentos. Esta seção não repete "Pix liberado" — fica com a AÇÃO
  *   (Pausar/Retomar) e com a lista do que falta, sempre à vista. O guia e as
- *   chaves moram em "Avançado: chaves do Mercado Pago" (`SecaoRecolhivel`
+ *   chaves moram em "Configurar Mercado Pago" (`SecaoRecolhivel`
  *   montada; abre sozinha quando falta alguma coisa).
  *
  * Fluxo do dono, ditado por voz: a lojista cola as chaves, ELA SALVA e ELA
@@ -211,6 +213,25 @@ const SERVICO_DE_CHAVES_INATIVO =
   "O serviço de chaves do Mercado Pago ainda não está ativado nesta instalação. Fale com o suporte para ativá-lo no servidor.";
 
 /**
+ * Quanto vale o "Conectado" do último teste. Nenhuma tela refaz o teste sozinha:
+ * depois disto o resumo deixa de ser verde e convida a testar de novo (só o que
+ * se EXIBE; nada vai ao servidor).
+ */
+const VALIDADE_DO_TESTE_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** O fuso do painel: o mesmo para o dia e para a hora do último teste. */
+const FUSO_DO_PAINEL = "America/Sao_Paulo";
+
+/** O dia (DD/MM, calendário de São Paulo) de um instante ISO. */
+function diaEMesDoTeste(quando: string): string {
+  return new Date(quando).toLocaleDateString("pt-BR", {
+    day: "2-digit",
+    month: "2-digit",
+    timeZone: FUSO_DO_PAINEL,
+  });
+}
+
+/**
  * PRAZOS DA SEÇÃO (07/11/2026). Rede "pendurada" conecta e não responde: sem
  * prazo a leitura ficava em "Lendo…" para sempre (sem "Tentar de novo") e os
  * botões de salvar, testar e pausar ficavam girando e travando uns aos outros.
@@ -274,68 +295,6 @@ async function erroAmigavel(
   });
 }
 
-/**
- * Expansor de SEGUNDA camada (pedido do dono, 14/09 à noite vendo a tela:
- * o grupo "Mercado Pago" aberto despejava guia + formulário de uma vez e
- * poluía a tela). Nasce FECHADO, como o grupo que o abriga (decisão do dono
- * de 02/09); abrir/fechar é um clique no cabeçalho. O conteúdo DESMONTA
- * quando fecha — mesma semântica do SecaoColapsavel da view — mas o estado
- * do formulário mora no componente pai: fechar e reabrir não perde o que
- * foi digitado (e a trava "Salve antes de fechar" do grupo segue de pé
- * enquanto houver pendência).
- */
-function Expansor({
-  titulo,
-  subtitulo,
-  icone: Icone,
-  aberto,
-  onAlternar,
-  children,
-}: {
-  readonly titulo: string;
-  readonly subtitulo: string;
-  readonly icone: React.ElementType;
-  readonly aberto: boolean;
-  readonly onAlternar: () => void;
-  readonly children: React.ReactNode;
-}) {
-  return (
-    <div className="overflow-hidden rounded-2xl border border-admin-border bg-zinc-950/60">
-      <button
-        type="button"
-        onClick={onAlternar}
-        aria-expanded={aberto}
-        className="group flex min-h-11 w-full items-center justify-between gap-3 p-3 text-left"
-      >
-        <span className="flex min-w-0 items-center gap-2.5">
-          <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-sky-400/15 text-sky-300 ring-1 ring-sky-400/30">
-            <Icone className="size-3.5" strokeWidth={2.25} />
-          </span>
-          <span className="min-w-0">
-            <span className="block text-base font-bold text-white">
-              {titulo}
-            </span>
-            <span className="block truncate text-[11px] normal-case tracking-normal text-zinc-500">
-              {subtitulo}
-            </span>
-          </span>
-        </span>
-        <ChevronDown
-          className={cn(
-            "size-4 shrink-0 text-zinc-500 transition-transform duration-200 group-hover:text-zinc-300",
-            aberto && "rotate-180",
-          )}
-        />
-      </button>
-      {aberto && (
-        <div className="space-y-3 border-t border-admin-border p-3.5 duration-200 animate-in fade-in">
-          {children}
-        </div>
-      )}
-    </div>
-  );
-}
-
 export const MercadoPagoSection = memo(function MercadoPagoSection({
   onDirtyMudou,
   onPixAlternado,
@@ -362,7 +321,7 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
   readonly onPixAlternado?: (ligado: boolean, chaveNaLoja?: boolean) => void;
   /** Contador que só CRESCE (H6): o atalho "Configurar credenciais" de
    * "Formas de pagamento" pede para cair direto nos campos das chaves —
-   * abre "Avançado" e "Suas chaves" de uma vez. 0 = ninguém pediu. */
+   * abre o guia no primeiro passo. 0 = ninguém pediu. */
   readonly abrirChavesGatilho?: number;
   /** A loja tem transportadora de fato OFERECIDA ao cliente de outra cidade
    * (14/10/2026). O checkout recusa o envio por transportadora sem pagamento
@@ -406,19 +365,6 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
   // voltaria aberto na próxima vez que o pagamento fosse retomado.
   const [confirmandoPausa, setConfirmandoPausa] = useState(false);
 
-  // Segunda camada (pedido do dono, 14/09 à noite): guia e chaves em
-  // expandidores próprios, ambos FECHADOS por padrão — o grupo abre
-  // mostrando só o resumo do status.
-  const [guiaAberto, setGuiaAberto] = useState(false);
-  // (H6) "Suas chaves" também abre sozinha quando há pendência (efeito mais
-  // abaixo) ou quando o atalho "Configurar credenciais" pediu os campos.
-  const [chavesAberto, setChavesAberto] = useState(
-    () => abrirChavesGatilho > 0,
-  );
-  useEffect(() => {
-    if (abrirChavesGatilho > 0) setChavesAberto(true);
-  }, [abrirChavesGatilho]);
-
   const copiadoTimer = useRef<number | null>(null);
   useEffect(
     () => () => {
@@ -448,9 +394,31 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
   // (e o aviso ao painel de Ajustes) que ela confirmou. Mesmo molde de
   // `geracaoDaConfigRef` no StoreContext.
   const geracaoRef = useRef(0);
+  const montadoRef = useRef(true);
+  const lendoRef = useRef(false);
+
+  // Trava síncrona compartilhada entre salvar, testarConexao e
+  // pausarOuRetomar: fecha cliques simultâneos no mesmo tick antes de o React
+  // re-renderizar os estados `salvando`/`testando`/`alternandoPix`. Só liga
+  // após todos os early returns de validação e sempre solta no `finally`.
+  const operacaoEmVooRef = useRef(false);
+
+  // Ciclo de vida (seguro em React 19 StrictMode): o cleanup invalida a
+  // geração em voo e libera `lendoRef` para o remount não travar em
+  // `carregando = true`.
+  useEffect(() => {
+    montadoRef.current = true;
+    return () => {
+      montadoRef.current = false;
+      geracaoRef.current += 1;
+      lendoRef.current = false;
+    };
+  }, []);
 
   const ler = useCallback(async () => {
-    geracaoRef.current += 1;
+    if (lendoRef.current || operacaoEmVooRef.current) return;
+    lendoRef.current = true;
+    const geracao = ++geracaoRef.current;
     setCarregando(true);
     setErroCarga(null);
     try {
@@ -458,6 +426,7 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
         { acao: "ler" },
         PRAZO_DE_LER_MS,
       );
+      if (!montadoRef.current || geracao !== geracaoRef.current) return;
       if (error) throw error;
       const lida = comoConfig(data);
       setConfig(lida);
@@ -475,16 +444,20 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
       // comentário do prop `onPixAlternado`, acima).
       onPixAlternadoRef.current?.(lida.pix_ligado, lida.public_key_na_loja);
     } catch (err) {
-      setErroCarga(
-        await erroAmigavel(
-          err,
-          "Não consegui ler as chaves salvas agora. Tente de novo em instantes.",
-          SEM_RESPOSTA_AO_LER,
-          PRAZO_DE_LER_MS,
-        ),
+      if (!montadoRef.current || geracao !== geracaoRef.current) return;
+      const mensagem = await erroAmigavel(
+        err,
+        "Não consegui ler as chaves salvas agora. Tente de novo em instantes.",
+        SEM_RESPOSTA_AO_LER,
+        PRAZO_DE_LER_MS,
       );
+      if (!montadoRef.current || geracao !== geracaoRef.current) return;
+      setErroCarga(mensagem);
     } finally {
-      setCarregando(false);
+      if (montadoRef.current && geracao === geracaoRef.current) {
+        lendoRef.current = false;
+        setCarregando(false);
+      }
     }
   }, []);
 
@@ -504,8 +477,8 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
         { acao: "ler" },
         PRAZO_DE_LER_MS,
       );
+      if (!montadoRef.current || geracao !== geracaoRef.current) return;
       if (error) return;
-      if (geracao !== geracaoRef.current) return;
       const lida = comoConfig(data);
       setConfig(lida);
       onPixAlternadoRef.current?.(lida.pix_ligado, lida.public_key_na_loja);
@@ -527,15 +500,25 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
   }, [pendenteAoSair, onDirtyMudou]);
 
   const salvar = async () => {
+    if (MODO_PREVIA_GUIAS) return;
     if (troca.travado) return;
+    // Não salva no meio de outra operação (ler/salvar/testar/pausar/retomar).
+    if (
+      operacaoEmVooRef.current ||
+      lendoRef.current ||
+      salvando ||
+      testando ||
+      alternandoPix ||
+      carregando
+    ) {
+      return;
+    }
     if (isOffline) {
       toast.error("Sem conexão com a internet", {
         description: "Você precisa estar online para salvar.",
       });
       return;
     }
-    // Não salva no meio de um pausar/retomar (as duas gravações correm juntas).
-    if (salvando || alternandoPix) return;
     const chavePublica = publicKey.trim();
     const tokenSecreto = accessToken.trim();
     if (!chavePublica) {
@@ -557,10 +540,11 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
       return;
     }
 
-    geracaoRef.current += 1;
+    operacaoEmVooRef.current = true;
+    const geracao = ++geracaoRef.current;
     setSalvando(true);
-    haptic.medium();
     try {
+      haptic.medium();
       // Segredo vazio NÃO vai na carga: servidor interpreta ausência como
       // "mantém a salva" — o campo vazio nunca apaga chave de verdade.
       const corpo: Record<string, unknown> = {
@@ -571,10 +555,12 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
       if (webhookSecret.trim()) corpo.webhook_secret = webhookSecret.trim();
 
       const { data, error } = await chamarEdge(corpo, PRAZO_DE_GRAVAR_MS);
+      if (!montadoRef.current || geracao !== geracaoRef.current) return;
       if (error) throw error;
 
       const salva = comoConfig(data);
       const ligadoAntes = config.pix_ligado;
+      setErroCarga(null);
       setConfig(salva);
       setPublicKey(salva.public_key ?? "");
       setAccessToken("");
@@ -589,7 +575,7 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
       const devolvido = (data ?? {}) as EstadoDevolvido;
       setAvisoPix(devolvido.aviso ?? null);
       setEcoDaVitrine(salva.pix_ligado !== ligadoAntes);
-      onPixAlternado?.(salva.pix_ligado, salva.public_key_na_loja);
+      onPixAlternadoRef.current?.(salva.pix_ligado, salva.public_key_na_loja);
       haptic.success();
       // Só fala do TESTE quando ele rodou (`testou`): re-salvar sem mudar
       // nada não chama o Mercado Pago, e dizer "o teste passou" seria mentira.
@@ -606,17 +592,19 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
               : "Veja abaixo o que ainda falta para receber pelo app.",
       });
     } catch (err) {
+      if (!montadoRef.current || geracao !== geracaoRef.current) return;
       haptic.error();
-      toast.error(
-        await erroAmigavel(
-          err,
-          "Não consegui salvar as chaves agora. Tente de novo.",
-          SEM_RESPOSTA_AO_SALVAR,
-        ),
+      const mensagem = await erroAmigavel(
+        err,
+        "Não consegui salvar as chaves agora. Tente de novo.",
+        SEM_RESPOSTA_AO_SALVAR,
       );
+      if (!montadoRef.current || geracao !== geracaoRef.current) return;
+      toast.error(mensagem);
       if (err instanceof PrazoEsgotado) void reler();
     } finally {
-      setSalvando(false);
+      operacaoEmVooRef.current = false;
+      if (montadoRef.current) setSalvando(false);
     }
   };
 
@@ -649,25 +637,38 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
     }));
     setAvisoPix(resposta.aviso ?? null);
     setEcoDaVitrine(mudou);
-    if (chaveNaLoja === undefined) onPixAlternado?.(ligado);
-    else onPixAlternado?.(ligado, chaveNaLoja);
+    if (chaveNaLoja === undefined) onPixAlternadoRef.current?.(ligado);
+    else onPixAlternadoRef.current?.(ligado, chaveNaLoja);
   };
 
   const testarConexao = async () => {
+    if (MODO_PREVIA_GUIAS) return;
+    if (
+      operacaoEmVooRef.current ||
+      lendoRef.current ||
+      testando ||
+      salvando ||
+      alternandoPix ||
+      carregando
+    ) {
+      return;
+    }
     if (isOffline) {
       toast.error("Sem conexão com a internet");
       return;
     }
-    if (testando || alternandoPix || dirty || !config.configurado) return;
+    if (dirty || !config.configurado) return;
 
-    geracaoRef.current += 1;
+    operacaoEmVooRef.current = true;
+    const geracao = ++geracaoRef.current;
     setTestando(true);
-    haptic.light();
     try {
+      haptic.light();
       const { data, error } = await chamarEdge(
         { acao: "testar" },
         PRAZO_DE_GRAVAR_MS,
       );
+      if (!montadoRef.current || geracao !== geracaoRef.current) return;
       if (error) throw error;
       const resultado = (data ?? {}) as EstadoDevolvido & {
         conectado: boolean;
@@ -701,17 +702,19 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
       if (resultado.conectado) haptic.success();
       else haptic.error();
     } catch (err) {
+      if (!montadoRef.current || geracao !== geracaoRef.current) return;
       haptic.error();
-      toast.error(
-        await erroAmigavel(
-          err,
-          "Não consegui testar a conexão agora. Tente de novo.",
-          SEM_RESPOSTA_AO_TESTAR,
-        ),
+      const mensagem = await erroAmigavel(
+        err,
+        "Não consegui testar a conexão agora. Tente de novo.",
+        SEM_RESPOSTA_AO_TESTAR,
       );
+      if (!montadoRef.current || geracao !== geracaoRef.current) return;
+      toast.error(mensagem);
       if (err instanceof PrazoEsgotado) void reler();
     } finally {
-      setTestando(false);
+      operacaoEmVooRef.current = false;
+      if (montadoRef.current) setTestando(false);
     }
   };
 
@@ -722,6 +725,19 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
    * estiver inteira — o recado dele vai para a tela como veio.
    */
   const pausarOuRetomar = async (retomar: boolean) => {
+    if (MODO_PREVIA_GUIAS) return;
+    // Nunca pausa/retoma no meio de um teste ou de um salvar: as gravações
+    // do servidor correm juntas, e a pausa perderia a corrida.
+    if (
+      operacaoEmVooRef.current ||
+      lendoRef.current ||
+      alternandoPix ||
+      carregando ||
+      testando ||
+      salvando
+    ) {
+      return;
+    }
     if (isOffline) {
       toast.error("Sem conexão com a internet", {
         description:
@@ -729,38 +745,39 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
       });
       return;
     }
-    // Nunca pausa/retoma no meio de um teste ou de um salvar: as gravações
-    // do servidor correm juntas, e a pausa perderia a corrida.
-    if (alternandoPix || carregando || testando || salvando) return;
 
-    geracaoRef.current += 1;
+    operacaoEmVooRef.current = true;
+    const geracao = ++geracaoRef.current;
     setAlternandoPix(true);
     setAvisoPix(null);
     setEcoDaVitrine(false);
     setConfirmandoPausa(false);
-    haptic.medium();
     try {
+      haptic.medium();
       const { data, error } = await chamarEdge(
         { acao: retomar ? "ligar_pix" : "desligar_pix" },
         PRAZO_DE_GRAVAR_MS,
       );
+      if (!montadoRef.current || geracao !== geracaoRef.current) return;
       if (error) throw error;
       aplicarEstadoDoServidor((data ?? {}) as EstadoDevolvido);
       haptic.success();
     } catch (err) {
+      if (!montadoRef.current || geracao !== geracaoRef.current) return;
       haptic.error();
-      toast.error(
-        await erroAmigavel(
-          err,
-          retomar
-            ? "Não consegui retomar o pagamento pelo app agora. Tente de novo."
-            : "Não consegui pausar o pagamento pelo app agora. Tente de novo.",
-          SEM_RESPOSTA_AO_PAUSAR_OU_RETOMAR,
-        ),
+      const mensagem = await erroAmigavel(
+        err,
+        retomar
+          ? "Não consegui retomar o pagamento pelo app agora. Tente de novo."
+          : "Não consegui pausar o pagamento pelo app agora. Tente de novo.",
+        SEM_RESPOSTA_AO_PAUSAR_OU_RETOMAR,
       );
+      if (!montadoRef.current || geracao !== geracaoRef.current) return;
+      toast.error(mensagem);
       if (err instanceof PrazoEsgotado) void reler();
     } finally {
-      setAlternandoPix(false);
+      operacaoEmVooRef.current = false;
+      if (montadoRef.current) setAlternandoPix(false);
     }
   };
 
@@ -772,6 +789,16 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
    * sempre. O aviso nunca bloqueia — pausar é o lado seguro.
    */
   const pedirPausa = () => {
+    if (
+      operacaoEmVooRef.current ||
+      lendoRef.current ||
+      alternandoPix ||
+      carregando ||
+      testando ||
+      salvando
+    ) {
+      return;
+    }
     if (transportadoraVende) {
       setConfirmandoPausa(true);
       return;
@@ -782,8 +809,9 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
   // O prompt leva o endereço de notificações DESTA loja (peça 28): é o que
   // o lojista cola no painel do MP para o painel gerar a "Assinatura
   // secreta". Sem URL conhecida, o prompt pede o endereço em vez de inventar.
+  const enderecoDeAvisos = urlDeNotificacoesDoWebhook(lerSupabaseUrl());
   const promptDoAgente = montarPromptParaAgenteMp({
-    urlDeNotificacoes: urlDeNotificacoesDoWebhook(lerSupabaseUrl()),
+    urlDeNotificacoes: enderecoDeAvisos,
   });
 
   const copiarPrompt = async () => {
@@ -807,6 +835,17 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
   const chaveDeTeste = teste?.conectado === true && teste.ambiente === "teste";
   const modoDeTesteEmProducao =
     config.modo_de_teste === true && teste?.ambiente === "producao";
+  // "Conectado" de um teste com mais de 7 dias: o quadro deixa de ser verde.
+  // Só vale para o verde: teste que falhou ou conta de teste seguem como estão
+  // (avisos mais fortes). Data ilegível: não dá para saber a idade, fica como
+  // antes.
+  const quandoDoTeste = teste ? Date.parse(teste.quando) : Number.NaN;
+  const testeAntigo =
+    teste?.conectado === true &&
+    !chaveDeTeste &&
+    !modoDeTesteEmProducao &&
+    Number.isFinite(quandoDoTeste) &&
+    Date.now() - quandoDoTeste > VALIDADE_DO_TESTE_MS;
   // O aviso fica no topo; embaixo só resta algum recado adicional da edge.
   const avisoComplementar = modoDeTesteEmProducao
     ? avisoPix?.replace(AVISO_MODO_DE_TESTE_EM_PRODUCAO, "").trim()
@@ -894,7 +933,7 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
     ) : null;
   const listaDoQueFalta = faltando.map(textoDaFalta);
   const faltaTestar = faltando.includes("teste");
-  // Pendência que abre "Avançado: chaves do Mercado Pago" sozinho (H6): nada
+  // Pendência que abre "Configurar Mercado Pago" sozinho (H6): nada
   // salvo ainda, alguma falta (chave ou teste) ou tudo preenchido mas
   // desligado sem pausa (o conserto é Testar conexão, que mora lá dentro).
   // Só depois da leitura: durante o `ler` não há o que afirmar.
@@ -904,17 +943,12 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
     (!config.configurado ||
       faltando.length > 0 ||
       estadoDoRecebimento === "pronto");
-  // Com pendência, a camada "Suas chaves" abre junto: o "Testar conexão"
-  // que o bloco do recebimento manda tocar mora nela — abrir só o Avançado
-  // deixaria o conserto a um clique a mais.
-  useEffect(() => {
-    if (pendenciaNasChaves) setChavesAberto(true);
-  }, [pendenciaNasChaves]);
-
   // Mesma trava do fluxo do dono nos DOIS botões de testar (o do formulário
   // e o do aviso âmbar): testar coisa diferente do que está salvo enganaria.
   const testeBloqueado =
+    MODO_PREVIA_GUIAS ||
     testando ||
+    salvando ||
     carregando ||
     isOffline ||
     alternandoPix ||
@@ -936,6 +970,7 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
           </span>
           <button
             type="button"
+            disabled={salvando || testando || alternandoPix || carregando}
             onClick={ler}
             className="ajustes-secundario min-h-11"
           >
@@ -950,22 +985,33 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
               ? "items-center border-red-500/30 bg-red-500/10 text-red-300"
               : chaveDeTeste || modoDeTesteEmProducao
                 ? "items-start border-orange-500/30 bg-orange-500/10 text-orange-300"
-                : "items-center border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                : testeAntigo
+                  ? "items-center border-admin-border bg-admin-surface text-zinc-300"
+                  : "items-center border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
           }`}
         >
-          {teste.conectado && !chaveDeTeste && !modoDeTesteEmProducao ? (
+          {testeAntigo ? (
+            <Clock className="size-4 shrink-0" />
+          ) : teste.conectado && !chaveDeTeste && !modoDeTesteEmProducao ? (
             <CheckCircle2 className="size-4 shrink-0" />
           ) : (
             <AlertCircle className="size-4 shrink-0" />
           )}
           <span className="space-y-1">
-            <span className="block">{teste.mensagem}</span>
+            <span className="block">
+              {testeAntigo
+                ? `Testado em ${diaEMesDoTeste(teste.quando)}; toque em Testar conexão para conferir de novo.`
+                : teste.mensagem}
+            </span>
             {teste.quando && !Number.isNaN(Date.parse(teste.quando)) && (
               <time
                 dateTime={teste.quando}
                 className="block text-xs text-zinc-300"
               >
-                Último teste: {new Date(teste.quando).toLocaleString("pt-BR")}
+                Último teste:{" "}
+                {new Date(teste.quando).toLocaleString("pt-BR", {
+                  timeZone: FUSO_DO_PAINEL,
+                })}
               </time>
             )}
             {modoDeTesteEmProducao && (
@@ -1018,147 +1064,157 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
           </p>
         )}
 
-      {/* ── Avançado (H6, painel simples): o guia e as chaves — o lado
-          técnico, feito uma vez — numa seção recolhível MONTADA (fechar só
-          esconde; o formulário e o estado dele moram aqui no componente).
-          Abre sozinha quando falta alguma coisa para receber pelo app: aí
-          a lojista precisa mesmo das chaves e do teste — e também quando há
-          chave digitada e não salva (`dirty`). O atalho "Configurar
-          credenciais" remonta a seção já aberta (`key` pelo gatilho; nada se
-          perde: o formulário mora neste componente). ───────────────── */}
       <SecaoRecolhivel
-        key={`avancado-${abrirChavesGatilho}`}
-        titulo="Avançado: chaves do Mercado Pago"
-        resumo="O passo a passo, as chaves e o teste de conexão"
+        key={abrirChavesGatilho}
+        titulo="Configurar Mercado Pago"
+        resumo="Chaves, avisos e teste de conexão"
         abertaInicial={abrirChavesGatilho > 0}
         temErro={pendenciaNasChaves || dirty}
       >
-        {/* ── Camada 2a: o guia, escondido até pedido (expande o passo a
-          passo e o botão de copiar o prompt) ──────────────────────────── */}
-        <Expansor
-          titulo="Como pegar suas chaves"
-          subtitulo="O passo a passo com o prompt pronto para o agente do app"
-          icone={KeyRound}
-          aberto={guiaAberto}
-          onAlternar={() => setGuiaAberto((antes) => !antes)}
-        >
-          <ol className="space-y-3">
-            {PASSOS_DO_GUIA.map((passo, indice) => (
-              <li key={passo.titulo} className="flex gap-3">
-                <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-sky-400/15 text-xs font-bold text-sky-300 ring-1 ring-sky-400/30">
-                  {indice + 1}
-                </span>
-                <span className="min-w-0">
-                  <span className="block text-xs font-bold text-white">
-                    {passo.titulo}
-                  </span>
-                  <span className="mt-0.5 block text-[11px] leading-relaxed text-zinc-400">
-                    {passo.descricao}
-                  </span>
-                </span>
-              </li>
-            ))}
-          </ol>
-
-          {/* O prompt pronto: o texto vive no arquivo de conteúdo; aqui só a
-            caixa e o botão de copiar, com o feedback "Copiado!". */}
-          <div className="space-y-2">
-            <span className="block text-[11px] font-black uppercase tracking-[0.2em] text-zinc-500">
-              Pedido pronto para colar no agente
-            </span>
-            <pre className="max-h-40 overflow-y-auto whitespace-pre-wrap rounded-xl border border-admin-border bg-zinc-900 p-3 font-mono text-[11px] leading-relaxed text-zinc-300">
-              {promptDoAgente}
-            </pre>
-            <button
-              type="button"
-              onClick={copiarPrompt}
-              className={`flex min-h-11 items-center gap-1.5 rounded-lg border border-solid px-3 py-1.5 text-xs font-bold transition-all active:scale-95 ${
-                copiado
-                  ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
-                  : "border-admin-border-strong bg-admin-raised text-zinc-100 hover:bg-admin-hover"
-              }`}
-            >
-              {copiado ? (
-                <CheckCircle2 className="size-3.5" />
-              ) : (
-                <Copy className="size-3.5" />
-              )}
-              <span>{copiado ? "Copiado!" : "Copiar prompt"}</span>
-            </button>
-          </div>
-        </Expansor>
-
-        {/* ── Camada 2b: as chaves em si — campos, salvar e testar ──────── */}
-        <Expansor
-          titulo="Suas chaves"
-          subtitulo="Cole as chaves, salve e teste a conexão"
-          icone={Lock}
-          aberto={chavesAberto}
-          onAlternar={() => setChavesAberto((antes) => !antes)}
-        >
-          <div className="space-y-3">
-            {troca.aviso && (
-              <p
-                role="status"
-                data-troca-travada=""
-                className="flex items-start gap-1.5 rounded-lg border border-orange-500/30 bg-orange-500/10 p-2 text-[11px] leading-relaxed text-orange-300"
-              >
-                <Lock aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
-                <span>{troca.aviso}</span>
-              </p>
-            )}
-            <div className="space-y-1.5">
-              <label
-                htmlFor="mp-public-key"
-                className="block text-[11px] font-black uppercase tracking-[0.2em] text-zinc-500"
-              >
-                Chave pública (Public Key)
-              </label>
-              <input
-                id="mp-public-key"
-                type="text"
-                disabled={carregando || troca.travado}
-                value={publicKey}
-                onChange={(e) => setPublicKey(e.target.value)}
-                placeholder="APP_USR-…"
-                autoComplete="off"
-                spellCheck={false}
-                className="h-11 w-full rounded-lg border border-admin-border bg-zinc-950 px-3 font-mono text-xs text-white placeholder-zinc-600 focus:border-violet-300 focus:outline-none disabled:cursor-not-allowed disabled:opacity-40"
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <label
-                htmlFor="mp-access-token"
-                className="flex items-center justify-between gap-2 text-[11px] font-black uppercase tracking-[0.2em] text-zinc-500"
-              >
-                <span>Chave secreta (Access Token)</span>
-                {config.mascara_token && (
-                  <span className="font-mono normal-case tracking-normal text-zinc-400">
-                    salva: {config.mascara_token}
-                  </span>
-                )}
-              </label>
-              <input
-                id="mp-access-token"
-                type="password"
-                disabled={carregando || troca.travado}
-                value={accessToken}
-                onChange={(e) => setAccessToken(e.target.value)}
-                placeholder={
-                  config.mascara_token
-                    ? "Deixe vazio para manter a chave salva"
-                    : "Cole aqui a chave secreta de produção…"
+        {troca.aviso && (
+          <p
+            role="status"
+            data-troca-travada=""
+            className="flex items-start gap-1.5 rounded-lg border border-orange-500/30 bg-orange-500/10 p-2 text-[11px] leading-relaxed text-orange-300"
+          >
+            <Lock aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+            <span>{troca.aviso}</span>
+          </p>
+        )}
+        <GuiaMercadoPagoEtapas
+          endereco={enderecoDeAvisos}
+          progresso={
+            carregando || erroCarga
+              ? undefined
+              : {
+                  publica: !publicKey.trim()
+                    ? "falta"
+                    : publicKey.trim() === config.public_key
+                      ? "salva"
+                      : "rascunho",
+                  token: accessToken.trim()
+                    ? "rascunho"
+                    : config.mascara_token
+                      ? "salva"
+                      : "falta",
+                  avisos: webhookSecret.trim()
+                    ? "rascunho"
+                    : config.mascara_webhook
+                      ? "salva"
+                      : "falta",
                 }
-                autoComplete="new-password"
-                className="h-11 w-full rounded-lg border border-admin-border bg-zinc-950 px-3 font-mono text-xs text-white placeholder-zinc-600 focus:border-violet-300 focus:outline-none disabled:cursor-not-allowed disabled:opacity-40"
-              />
-            </div>
+          }
+          ajuda={
+            <details className="space-y-3 rounded-lg border border-admin-border p-3">
+              <summary className="min-h-8 cursor-pointer font-semibold">
+                Ajuda para achar as chaves
+              </summary>
+              <ol className="space-y-3">
+                {PASSOS_DO_GUIA.map((passo, indice) => (
+                  <li key={passo.titulo} className="flex gap-3">
+                    <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-sky-400/15 text-xs font-bold text-sky-300 ring-1 ring-sky-400/30">
+                      {indice + 1}
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block text-xs font-bold text-white">
+                        {passo.titulo}
+                      </span>
+                      <span className="mt-0.5 block text-[11px] leading-relaxed text-zinc-400">
+                        {passo.descricao}
+                      </span>
+                    </span>
+                  </li>
+                ))}
+              </ol>
 
+              {/* O prompt pronto: o texto vive no arquivo de conteúdo; aqui só a
+                  caixa e o botão de copiar, com o feedback "Copiado!". */}
+              <div className="space-y-2">
+                <span className="block text-[11px] font-black uppercase tracking-[0.2em] text-zinc-500">
+                  Pedido pronto para colar no agente
+                </span>
+                <pre className="max-h-40 overflow-y-auto whitespace-pre-wrap rounded-xl border border-admin-border bg-zinc-900 p-3 font-mono text-[11px] leading-relaxed text-zinc-300">
+                  {promptDoAgente}
+                </pre>
+                <button
+                  type="button"
+                  onClick={copiarPrompt}
+                  className={`flex min-h-11 items-center gap-1.5 rounded-lg border border-solid px-3 py-1.5 text-xs font-bold transition-all active:scale-95 ${
+                    copiado
+                      ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                      : "border-admin-border-strong bg-admin-raised text-zinc-100 hover:bg-admin-hover"
+                  }`}
+                >
+                  {copiado ? (
+                    <CheckCircle2 className="size-3.5" />
+                  ) : (
+                    <Copy className="size-3.5" />
+                  )}
+                  <span>{copiado ? "Copiado!" : "Copiar prompt"}</span>
+                </button>
+              </div>
+            </details>
+          }
+          chaves={
+            <div className="guia-credenciais-formulario">
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="mp-public-key"
+                  className="guia-credenciais-rotulo"
+                >
+                  Chave pública (Public Key)
+                </label>
+                <input
+                  id="mp-public-key"
+                  type="text"
+                  disabled={carregando || troca.travado}
+                  value={publicKey}
+                  onChange={(e) => setPublicKey(e.target.value)}
+                  placeholder="APP_USR-…"
+                  autoComplete="off"
+                  spellCheck={false}
+                  className="guia-credenciais-campo"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="mp-access-token"
+                  className="guia-credenciais-rotulo"
+                >
+                  <span>Chave secreta (Access Token)</span>
+                  {config.mascara_token && (
+                    <span className="font-mono normal-case tracking-normal text-zinc-400">
+                      salva: {config.mascara_token}
+                    </span>
+                  )}
+                </label>
+                <input
+                  id="mp-access-token"
+                  type="password"
+                  disabled={carregando || troca.travado}
+                  value={accessToken}
+                  onChange={(e) => setAccessToken(e.target.value)}
+                  placeholder={
+                    config.mascara_token
+                      ? "Deixe vazio para manter a chave salva"
+                      : "Cole aqui a chave secreta de produção…"
+                  }
+                  autoComplete="new-password"
+                  className="guia-credenciais-campo"
+                />
+              </div>
+              <p className="flex items-start gap-1.5 text-xs leading-relaxed">
+                <Lock aria-hidden="true" className="mt-0.5 size-3 shrink-0" />{" "}
+                {RECADO_DE_SEGURANCA}
+              </p>
+            </div>
+          }
+          senhaDosAvisos={
             <div className="space-y-1.5">
               <label
                 htmlFor="mp-webhook-secret"
-                className="flex items-center justify-between gap-2 text-[11px] font-black uppercase tracking-[0.2em] text-zinc-500"
+                className="guia-credenciais-rotulo"
               >
                 <span>
                   Senha dos avisos (Chave de notificações) — obrigatória para
@@ -1182,70 +1238,93 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
                     : "Cole aqui a senha dos avisos da sua loja"
                 }
                 autoComplete="new-password"
-                className="h-11 w-full rounded-lg border border-admin-border bg-zinc-950 px-3 font-mono text-xs text-white placeholder-zinc-600 focus:border-violet-300 focus:outline-none disabled:cursor-not-allowed disabled:opacity-40"
+                className="guia-credenciais-campo"
               />
-              <p className="text-[11px] leading-relaxed text-orange-300">
-                {config.mascara_webhook
-                  ? null
-                  : "Sem a senha dos avisos da sua loja, o pagamento pelo app não é liberado; a chave global do app não substitui a sua. "}
-                Testar conexão não confere os avisos. Para conferir o
-                recebimento, envie uma notificação de teste no painel do Mercado
-                Pago.
-              </p>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2 pt-1">
-              <button
-                type="button"
-                disabled={
-                  salvando ||
-                  carregando ||
-                  isOffline ||
-                  alternandoPix ||
-                  troca.travado
-                }
-                onClick={salvar}
-                className={`flex min-h-11 items-center gap-2 ${dirty ? "ajustes-primario" : "ajustes-secundario"}`}
-              >
-                {salvando ? (
-                  <Loader2 className="size-3.5 animate-spin" />
-                ) : (
-                  <Save className="size-3.5" />
-                )}
-                <span>Salvar chaves</span>
-              </button>
-
-              <button
-                type="button"
-                disabled={testeBloqueado}
-                onClick={testarConexao}
-                title={
-                  dirty
-                    ? "Salve as chaves primeiro — o teste fala com o Mercado Pago usando o que está salvo."
-                    : undefined
-                }
-                className={`flex min-h-11 items-center gap-2 ${dirty ? "ajustes-secundario" : "ajustes-primario"}`}
-              >
-                {testando ? (
-                  <RefreshCw className="size-3.5 animate-spin" />
-                ) : (
-                  <RefreshCw aria-hidden="true" className="size-3.5" />
-                )}
-                <span>Testar conexão</span>
-              </button>
-
-              {dirty && (
-                <span className="text-[11px] font-bold uppercase tracking-widest text-orange-400">
-                  Salve para testar
-                </span>
+              {!config.mascara_webhook && (
+                <p className="text-xs leading-relaxed text-orange-300">
+                  Sem a senha dos avisos da sua loja, o pagamento pelo app não é
+                  liberado.
+                </p>
               )}
             </div>
+          }
+          conferencia={
+            <>
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={
+                    MODO_PREVIA_GUIAS ||
+                    salvando ||
+                    testando ||
+                    carregando ||
+                    isOffline ||
+                    alternandoPix ||
+                    troca.travado
+                  }
+                  onClick={salvar}
+                  className={`flex min-h-11 items-center gap-2 ${dirty ? "ajustes-primario" : "ajustes-secundario"}`}
+                >
+                  {salvando ? (
+                    <Loader2 className="size-3.5 animate-spin" />
+                  ) : (
+                    <Save className="size-3.5" />
+                  )}
+                  <span>Salvar chaves</span>
+                </button>
 
-            <p className="flex items-start gap-1.5 text-[11px] leading-relaxed text-zinc-500">
-              <Lock className="mt-0.5 size-3 shrink-0" /> {RECADO_DE_SEGURANCA}
-            </p>
-          </div>
-        </Expansor>
+                <button
+                  type="button"
+                  disabled={testeBloqueado}
+                  onClick={testarConexao}
+                  title={
+                    dirty
+                      ? "Salve as chaves primeiro — o teste fala com o Mercado Pago usando o que está salvo."
+                      : undefined
+                  }
+                  className={`flex min-h-11 items-center gap-2 ${dirty ? "ajustes-secundario" : "ajustes-primario"}`}
+                >
+                  {testando ? (
+                    <RefreshCw className="size-3.5 animate-spin" />
+                  ) : (
+                    <RefreshCw aria-hidden="true" className="size-3.5" />
+                  )}
+                  <span>Testar conexão</span>
+                </button>
+
+                {dirty && (
+                  <span className="text-[11px] font-bold uppercase tracking-widest text-orange-400">
+                    Salve para testar
+                  </span>
+                )}
+              </div>
+
+              {/* Chave Pix da conta (02/12/2026): o teste acima só prova as
+                chaves (`GET /users/me`) e nenhuma chamada de leitura prova a
+                chave Pix — então o texto diz isso e ensina onde conferir. Só
+                texto, sem botão: o teste segue como era. */}
+              <div
+                data-conferir-chave-pix=""
+                className="space-y-1.5 rounded-lg border border-admin-border bg-zinc-950/60 p-3"
+              >
+                <p className="text-xs font-bold text-white">
+                  {CONFERIR_CHAVE_PIX.titulo}
+                </p>
+                <p className="text-[11px] leading-relaxed text-zinc-400">
+                  {CONFERIR_CHAVE_PIX.aviso}
+                </p>
+                <ol className="list-decimal space-y-1 pl-5 text-[11px] leading-relaxed text-zinc-400">
+                  {CONFERIR_CHAVE_PIX.passos.map((passo) => (
+                    <li key={passo}>{passo}</li>
+                  ))}
+                </ol>
+                <p className="text-[11px] leading-relaxed text-zinc-500">
+                  {CONFERIR_CHAVE_PIX.seJaTem}
+                </p>
+              </div>
+            </>
+          }
+        />
       </SecaoRecolhivel>
 
       {/* ── Receber pelo app: o que o lojista FAZ — Pausar/Retomar e o
@@ -1254,7 +1333,7 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
               passou, e a tela só mostra o que ele decidiu. Desde H6 (painel
               simples) este bloco não repete o estado ("Pix liberado"): o
               status do PIX é só o termômetro no topo de Pagamentos, que
-              recebe o eco por `onPixAlternado`. Fica FORA do Avançado: a
+              recebe o eco por `onPixAlternado`. Fica fora do guia: a
               pausa e o que falta ficam sempre à vista. ─────────────── */}
       {!carregando && !erroCarga && (
         <div
@@ -1402,8 +1481,8 @@ export const MercadoPagoSection = memo(function MercadoPagoSection({
                 Tudo preenchido.
               </p>
               <p className="text-[11px] leading-relaxed text-zinc-400">
-                Toque em Testar conexão (em Avançado) para liberar o pagamento
-                pelo app.
+                Toque em Testar conexão (na configuração) para liberar o
+                pagamento pelo app.
               </p>
             </div>
           )}

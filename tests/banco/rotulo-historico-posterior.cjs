@@ -89,6 +89,9 @@ async function desfazerReenvioNaTransacao(c) {
 
 // O chamador controla a transação. Os dois corpos voltam juntos, nunca apenas um.
 async function desfazerRotulosHistoricosNaTransacao(c) {
+  await require("./rpcs-paginadas-painel-escala-posterior.cjs").desfazerRpcsPaginadasPainelNaTransacao(
+    c,
+  );
   await desfazerReenvioNaTransacao(c);
   for (const alvo of [PAINEL, RASTREIO]) {
     const { rows } = await c.query(

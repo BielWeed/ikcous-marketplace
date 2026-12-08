@@ -1,0 +1,103 @@
+@media (width >= 1024px) {
+  [data-fornecedores-tela] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 0.75rem;
+    max-width: 80rem;
+    margin-inline: auto;
+    padding: 0.875rem clamp(1rem, 2vw, 1.5rem) 3rem;
+  }
+
+  [data-fornecedores-cabecalho] {
+    position: static;
+    padding: 0.625rem 0;
+    backdrop-filter: none;
+  }
+
+  [data-fornecedores-cabecalho] h1 span {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-style: normal;
+  }
+
+  [data-fornecedores-tela] > .admin-acao-inline {
+    position: static;
+    grid-area: 1 / 2;
+    order: 0;
+    margin: 0;
+    padding: 0;
+    background: transparent;
+  }
+
+  [data-fornecedores-tela] > .admin-acao-inline > button {
+    min-height: 2.75rem;
+    max-width: min(16rem, 38vw);
+    border-radius: 0.75rem;
+  }
+
+  [data-fornecedores-corpo] {
+    grid-column: 1 / -1;
+    width: 100%;
+    min-width: 0;
+    max-width: none;
+    padding-inline: 0;
+  }
+
+  [data-fornecedores-filtros] {
+    padding: 0.5rem;
+    border: 1px solid hsl(var(--admin-border));
+    border-radius: 1rem;
+    background: hsl(var(--admin-surface));
+  }
+
+  [data-fornecedores-filtros] input {
+    height: 2.75rem;
+    background: hsl(var(--admin-bg));
+    font-size: 0.875rem;
+  }
+
+  [data-fornecedores-grade] {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr));
+  }
+
+  [data-fornecedores-grade] [data-fornecedor-id] {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    border-radius: 1rem;
+    overflow-wrap: anywhere;
+  }
+
+  [data-fornecedor-contatos] a {
+    width: auto;
+    max-width: 100%;
+  }
+
+  [data-fornecedores-grade] [data-fornecedor-id] > [data-fornecedor-acoes] {
+    flex-wrap: wrap;
+    margin-top: auto;
+    padding-top: 0.75rem;
+    border-top: 1px solid hsl(var(--admin-border));
+  }
+
+  [role="dialog"]:has(> div > [data-fornecedor-formulario]) {
+    max-width: min(100% - 2rem, 48rem);
+    padding: clamp(1rem, 2vw, 1.5rem);
+  }
+
+  [data-fornecedor-formulario] {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: 0.875rem;
+  }
+
+  [data-fornecedor-formulario] > * {
+    min-width: 0;
+  }
+
+  [data-fornecedor-formulario] > :is(p, [data-fornecedor-largura-toda]) {
+    grid-column: 1 / -1;
+  }
+}

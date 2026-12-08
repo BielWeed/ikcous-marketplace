@@ -297,27 +297,45 @@ export const TruthGate = {
     const violations: string[] = [];
     const warnings: string[] = [];
 
-    const price = variant.priceOverride;
-    const stock = variant.stockIncrement;
+    const price = toFiniteNumber(variant.priceOverride);
+    const stock = toFiniteNumber(variant.stockIncrement);
+
+    // Axioma 0: valor presente (exceto null/undefined, que limpam ou preservam
+    // o campo no patch) tem que ser número finito — `NaN`, `Infinity` e texto
+    // escapavam das comparações e viravam `null` em JSON.stringify, e decimal
+    // em `stockIncrement` quebrava cast `::integer` na RPC.
+    if (
+      variant.priceOverride !== undefined &&
+      variant.priceOverride !== null &&
+      price === null
+    ) {
+      violations.push("Axiom violation: variant_price_override_not_numeric");
+    }
+    if (
+      variant.stockIncrement !== undefined &&
+      variant.stockIncrement !== null
+    ) {
+      if (stock === null) {
+        violations.push("Axiom violation: variant_stock_not_numeric");
+      } else if (!Number.isInteger(stock)) {
+        violations.push("Axiom violation: variant_stock_not_integer");
+      }
+    }
 
     // Axioma 1: Override de preço não pode ser negativo
-    if (price !== undefined && price !== null && price < 0) {
+    if (price !== null && price < 0) {
       violations.push("Axiom violation: variant_price_override_negative");
     }
 
     // Axioma 2: Estoque da variante dentro do limite termodinâmico
-    if (
-      stock !== undefined &&
-      stock !== null &&
-      stock > ESTOQUE_MAXIMO_DA_VARIACAO
-    ) {
+    if (stock !== null && stock > ESTOQUE_MAXIMO_DA_VARIACAO) {
       violations.push("Axiom violation: variant_stock_limit_exceeded");
     }
 
     // Axioma 3: Estoque da variante não pode ser negativo. `stock_increment`
     // alimenta direto a checagem de disponibilidade da RPC de pedido, e o
     // banco tem CHECK equivalente — validar aqui dá erro legível antes do 400.
-    if (stock !== undefined && stock !== null && stock < 0) {
+    if (stock !== null && stock < 0) {
       violations.push("Axiom violation: variant_stock_negative");
     }
 
@@ -341,7 +359,6 @@ export const TruthGate = {
     if (
       cost !== undefined &&
       cost !== null &&
-      price !== undefined &&
       price !== null &&
       price > 0 &&
       cost >= price

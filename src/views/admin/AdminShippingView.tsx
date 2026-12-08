@@ -83,11 +83,14 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
 import { toast } from "sonner";
+import "./frete-desktop.css";
+import "./ajustes-venda-desktop.css";
 
 /**
  * O prazo digitado como número, ou o padrão (1) se o campo está vazio. Texto
@@ -428,7 +431,33 @@ export const AdminShippingView = memo(function AdminShippingView({
   const [isSaving, setIsSaving] = useState(false);
   const salvandoRef = useRef(false);
   const sincronizacaoSuspensaRef = useRef(false);
+  const montadoRef = useRef(true);
+  const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [falhaAoSalvar, setFalhaAoSalvar] = useState(false);
+
+  useEffect(() => {
+    montadoRef.current = true;
+    return () => {
+      montadoRef.current = false;
+      if (scrollTimerRef.current !== null) {
+        clearTimeout(scrollTimerRef.current);
+        scrollTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const agendarScrollParaElemento = useCallback((id: string) => {
+    if (scrollTimerRef.current !== null) {
+      clearTimeout(scrollTimerRef.current);
+    }
+    scrollTimerRef.current = setTimeout(() => {
+      scrollTimerRef.current = null;
+      if (!montadoRef.current) return;
+      document
+        .getElementById(id)
+        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 0);
+  }, []);
   const [recusaDaFaixa, setRecusaDaFaixa] = useState<{ faixa: string } | null>(
     null,
   );
@@ -493,14 +522,8 @@ export const AdminShippingView = memo(function AdminShippingView({
   );
   const abrirTransportadoras = useCallback(() => {
     setPainelAberto((prev) => ({ ...prev, nacional: true }));
-    setTimeout(
-      () =>
-        document
-          .getElementById("painel-frete-nacional")
-          ?.scrollIntoView({ behavior: "smooth", block: "start" }),
-      0,
-    );
-  }, []);
+    agendarScrollParaElemento("painel-frete-nacional");
+  }, [agendarScrollParaElemento]);
 
   // ── Formulário LOCAL (herdado, intacto) ───────────────────────────────
   const [formData, setFormData] = useState<FormularioLocal>({
@@ -857,9 +880,15 @@ export const AdminShippingView = memo(function AdminShippingView({
   // Um sinal só sai para o pai (gate de navegação do App) — ele nunca soube
   // que existiam duas metades. O token não salvo das Transportadoras soma
   // aqui também (H5): sair da tela não descarta a chave digitada em silêncio.
+  const onSetDirtyRef = useRef(onSetDirty);
+  useLayoutEffect(() => {
+    onSetDirtyRef.current = onSetDirty;
+  });
+  const dirty = isFormDirty || transportadorasPendentes;
   useEffect(() => {
-    onSetDirty?.(isFormDirty || transportadorasPendentes);
-  }, [isFormDirty, transportadorasPendentes, onSetDirty]);
+    onSetDirtyRef.current?.(dirty);
+  }, [dirty]);
+  useEffect(() => () => onSetDirtyRef.current?.(false), []);
 
   // ── Estratégia nacional: escolher e validar (T4, herdado) ──────────────
   const escolherEstrategiaNacional = useCallback(
@@ -911,14 +940,8 @@ export const AdminShippingView = memo(function AdminShippingView({
   const abrirEIrParaEstrategiaNacional = useCallback(() => {
     setPainelAberto((prev) => ({ ...prev, estrategiasLocais: true }));
     setAbaGratis("nacional");
-    setTimeout(
-      () =>
-        document
-          .getElementById("painel-frete-gratis")
-          ?.scrollIntoView({ behavior: "smooth", block: "start" }),
-      0,
-    );
-  }, []);
+    agendarScrollParaElemento("painel-frete-gratis");
+  }, [agendarScrollParaElemento]);
 
   // ── Salvar — LOCAL e NACIONAL na MESMA ação (pedido do dono, 23/09) ───
   const handleSave = async () => {
@@ -1065,6 +1088,10 @@ export const AdminShippingView = memo(function AdminShippingView({
       (Number.isNaN(formData.localDeliveryFee) ||
         formData.localDeliveryFee < 0);
     const taxaGravada = Number(config?.localDeliveryFee ?? 10);
+    // Centavos inteiros e teto da coluna numeric(10,2): mesmo valor enviado e gravado.
+    const taxaAjustada = valorDeFreteEmCentavos(
+      Math.max(0, formData.localDeliveryFee),
+    );
     const regrasParaGravar: Partial<StoreConfig> = {
       ...(mexeu.gratis
         ? { freeShippingMin: valorDoPreset(formData.preset, acimaDeAjustado) }
@@ -1074,10 +1101,7 @@ export const AdminShippingView = memo(function AdminShippingView({
         : {}),
       ...(mexeu.taxa && !taxaDescartada
         ? {
-            // Centavos inteiros: "7.556" gravava fração de centavo.
-            localDeliveryFee: valorDeFreteEmCentavos(
-              Math.max(0, formData.localDeliveryFee),
-            ),
+            localDeliveryFee: taxaAjustada,
           }
         : {}),
       ...(mexeu.alcance ? { localCepRange: alcance } : {}),
@@ -1148,12 +1172,14 @@ export const AdminShippingView = memo(function AdminShippingView({
           const lido = await lerContatoMototaxi();
           atual = { whatsapp: lido?.whatsapp ?? "", nome: lido?.nome ?? "" };
         } catch {
+          if (!montadoRef.current) return;
           setFalhaAoSalvar(true);
           toast.error(
             "Não deu para conferir o contato do mototáxi. Tente de novo.",
           );
           return;
         }
+        if (!montadoRef.current) return;
         const mudouWhatsapp = atual.whatsapp !== baseMototaxi.whatsapp;
         const mudouNome = atual.nome !== baseMototaxi.nome;
         if (mudouWhatsapp || mudouNome) {
@@ -1175,6 +1201,7 @@ export const AdminShippingView = memo(function AdminShippingView({
           ...contatoMototaxi,
           whatsapp: whatsappMototaxi,
         });
+        if (!montadoRef.current) return;
         if (!salvouMototaxi) {
           setFalhaAoSalvar(true);
           toast.error("Não foi possível salvar o mototáxi. Tente de novo.");
@@ -1199,6 +1226,7 @@ export const AdminShippingView = memo(function AdminShippingView({
             },
             { silentSuccess: true },
           );
+      if (!montadoRef.current) return;
       if (!salvou) {
         haptic.error();
         setFalhaAoSalvar(true);
@@ -1221,8 +1249,8 @@ export const AdminShippingView = memo(function AdminShippingView({
           ...(mexeu.cobertura
             ? { shippingCoverage: formData.shippingCoverage }
             : {}),
-          ...(mexeu.taxa
-            ? { localDeliveryFee: formData.localDeliveryFee }
+          ...(mexeu.taxa && !taxaDescartada
+            ? { localDeliveryFee: taxaAjustada }
             : {}),
           ...(mexeu.alcance ? { localCepRange: alcance } : {}),
           ...(mexeu.modo ? { modo: formData.modo } : {}),
@@ -1288,6 +1316,20 @@ export const AdminShippingView = memo(function AdminShippingView({
             : prev,
         );
       }
+      if (
+        gravaRegras &&
+        mexeu.taxa &&
+        !taxaDescartada &&
+        taxaAjustada !== formData.localDeliveryFee
+      ) {
+        // O valor arredondado/limitado é o que ficou gravado: o campo o acompanha,
+        // mas preserva edições feitas durante o await e não toca em negativo descartado.
+        setFormData((prev) =>
+          Object.is(prev.localDeliveryFee, formData.localDeliveryFee)
+            ? { ...prev, localDeliveryFee: taxaAjustada }
+            : prev,
+        );
+      }
       if (alcance !== alcanceAntes) {
         // O alcance foi regravado: o formulário o acompanha, senão ficaria
         // "diferente do salvo" para sempre — mas só se o campo ainda é o de
@@ -1298,20 +1340,25 @@ export const AdminShippingView = memo(function AdminShippingView({
             : prev,
         );
       }
-      if (acaoTransportadoras?.mudou && !(await acaoTransportadoras.salvar())) {
-        setFalhaAoSalvar(true);
-        const partesSalvas = [];
-        if (mototaxiSalvoNestaRodada)
-          partesSalvas.push("o contato do mototáxi");
-        if (gravaRegras) partesSalvas.push("as regras");
-        if (partesSalvas.length)
-          avisarSalvamentoParcial(partesSalvas, "as transportadoras não");
-        else
-          toast.error(
-            "As transportadoras não foram salvas. Toque em Tentar de novo.",
-          );
-        return;
+      if (acaoTransportadoras?.mudou) {
+        const salvouTransportadoras = await acaoTransportadoras.salvar();
+        if (!montadoRef.current) return;
+        if (!salvouTransportadoras) {
+          setFalhaAoSalvar(true);
+          const partesSalvas = [];
+          if (mototaxiSalvoNestaRodada)
+            partesSalvas.push("o contato do mototáxi");
+          if (gravaRegras) partesSalvas.push("as regras");
+          if (partesSalvas.length)
+            avisarSalvamentoParcial(partesSalvas, "as transportadoras não");
+          else
+            toast.error(
+              "As transportadoras não foram salvas. Toque em Tentar de novo.",
+            );
+          return;
+        }
       }
+      if (!montadoRef.current) return;
       setFalhaAoSalvar(false);
       // A guarda acompanha o dirty check e os tokens pendentes pelo efeito.
       haptic.success();
@@ -1333,6 +1380,7 @@ export const AdminShippingView = memo(function AdminShippingView({
         toast.success("Contato do mototáxi salvo");
     } catch (err) {
       console.error("[AdminShippingView] Error saving configs:", err);
+      if (!montadoRef.current) return;
       haptic.error();
       setFalhaAoSalvar(true);
       // Cada gravação com prazo explica o que pode ter sido gravado.
@@ -1343,7 +1391,7 @@ export const AdminShippingView = memo(function AdminShippingView({
       );
     } finally {
       salvandoRef.current = false;
-      setIsSaving(false);
+      if (montadoRef.current) setIsSaving(false);
     }
   };
 
@@ -1363,6 +1411,23 @@ export const AdminShippingView = memo(function AdminShippingView({
     !erroMototaxi &&
     (soMototaxiPendente ||
       (!erroLocal && !erroNacional && !retiradaSemEndereco && !soRetiroSemCep));
+
+  // Por que o Salvar está cinza quando o erro mora em "Na sua região" — painel
+  // que fecha com erro dentro. A mesma ordem de `podeClicarSalvar`: o mototáxi
+  // sempre trava; retirada sem endereço e só-retirada sem CEP só travam quando
+  // há outra mudança junto (o mototáxi sozinho salva). Sem mudança pendente o
+  // botão já diz "Salvo" e o aviso "Antes de vender" cobre a falta.
+  const motivoSalvarTravado = !isFormDirty
+    ? null
+    : erroMototaxi
+      ? 'Falta corrigir o WhatsApp do mototáxi em "Na sua região" para salvar.'
+      : soMototaxiPendente
+        ? null
+        : retiradaSemEndereco
+          ? 'Falta o endereço da loja para a retirada. Cadastre em Minha loja ou mude a forma de entrega em "Na sua região" para salvar.'
+          : soRetiroSemCep
+            ? 'Falta o CEP da loja para vender só com retirada. Cadastre em Minha loja ou mude a forma de entrega em "Na sua região" para salvar.'
+            : null;
 
   // Map (não Record indexado por variável): indexação dinâmica dispara
   // `security/detect-object-injection` do eslint e o teto do lint reprova
@@ -1473,23 +1538,43 @@ export const AdminShippingView = memo(function AdminShippingView({
           : `Faltam ${pendencias} coisas`;
 
   return (
-    <div className="pb-admin min-h-screen bg-admin-bg text-zinc-100">
+    <div
+      data-frete-painel=""
+      className="pb-admin min-h-screen bg-admin-bg text-zinc-100"
+    >
       <div className="sticky top-0 z-30 bg-admin-bg/90 px-4 py-3 backdrop-blur-md sm:px-6">
-        <header className="mx-auto max-w-4xl rounded-[20px] border border-admin-border bg-admin-surface p-4 lg:grid lg:max-w-none lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center lg:gap-x-6">
+        <header
+          data-frete-cabecalho=""
+          className="mx-auto max-w-4xl rounded-[20px] border border-admin-border bg-admin-surface p-4 lg:grid lg:max-w-none lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center lg:gap-x-6"
+        >
           <div className="flex items-center gap-1">
+            <span data-quatro-so-desktop="" data-quatro-sobretitulo="">
+              Operação da loja
+            </span>
             <h1 className="min-w-0 break-words text-2xl font-black uppercase italic tracking-tight">
               {NOMES_DO_PAINEL["admin-shipping"]}
             </h1>
             <button
               type="button"
               title="Ajuda e explicação desta tela"
+              aria-label="Ajuda e explicação desta tela"
+              data-frete-ajuda=""
               onClick={() => setShowHelpModal(true)}
               className="flex min-h-11 min-w-11 shrink-0 items-center justify-center text-[hsl(var(--admin-text-soft))]"
             >
-              <HelpCircle className="size-5" />
+              <HelpCircle aria-hidden="true" className="size-5" />
+              <span aria-hidden="true" data-frete-ajuda-rotulo="">
+                Ajuda
+              </span>
             </button>
           </div>
-          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 lg:mt-0 lg:gap-4">
+          <p data-frete-descricao-desktop="">
+            Configure a entrega local, a retirada e os envios nacionais.
+          </p>
+          <div
+            data-frete-acoes=""
+            className="mt-2 flex flex-wrap items-center justify-between gap-2 lg:mt-0 lg:gap-4"
+          >
             <span
               role="status"
               className={`rounded-full border border-admin-border px-2.5 py-1 text-xs font-bold ${pendencias || confirmarTransportadoras ? "text-amber-300" : "text-emerald-300"}`}
@@ -1505,9 +1590,17 @@ export const AdminShippingView = memo(function AdminShippingView({
                 : "Corrija o valor em Frete grátis para salvar."}
             </p>
           )}
+          {motivoSalvarTravado && (
+            <p className="mt-2 text-xs text-red-300 lg:col-span-2">
+              {motivoSalvarTravado}
+            </p>
+          )}
         </header>
       </div>
-      <main className="mx-auto max-w-4xl space-y-4 p-4 sm:px-6 lg:max-w-none xl:grid xl:grid-cols-2 xl:items-start xl:gap-6 xl:space-y-0 xl:[&>#painel-frete-local]:col-span-1 xl:[&>#painel-frete-nacional]:col-span-1 xl:[&>*]:col-span-2">
+      <main
+        data-frete-conteudo=""
+        className="mx-auto max-w-4xl space-y-4 p-4 sm:px-6 lg:max-w-none xl:space-y-0"
+      >
         {!isLoaded ? (
           <div aria-busy="true" className="animate-pulse space-y-4">
             <div className="h-72 rounded-[20px] bg-admin-raised" />
@@ -1531,8 +1624,15 @@ export const AdminShippingView = memo(function AdminShippingView({
                 online para salvar.
               </p>
             )}
-            <h2 className="pt-2 text-[11px] font-extrabold uppercase tracking-[0.2em] text-[hsl(var(--admin-text-soft))]">
-              • Como fica para o cliente
+            <h2
+              data-frete-titulo-secao=""
+              data-quatro-titulo-previa-movel=""
+              className="pt-2 text-[11px] font-extrabold uppercase tracking-[0.2em] text-[hsl(var(--admin-text-soft))]"
+            >
+              <span aria-hidden="true" data-frete-marcador="">
+                {"• "}
+              </span>
+              Como fica para o cliente
             </h2>
             {configDaPrevia && (
               <PreviaDoFrete
@@ -1550,8 +1650,14 @@ export const AdminShippingView = memo(function AdminShippingView({
             )}
             {pendencias > 0 && (
               <section aria-label="Antes de vender" className="space-y-3">
-                <h2 className="pt-2 text-[11px] font-extrabold uppercase tracking-[0.2em] text-[hsl(var(--admin-text-soft))]">
-                  • Antes de vender
+                <h2
+                  data-frete-titulo-secao=""
+                  className="pt-2 text-[11px] font-extrabold uppercase tracking-[0.2em] text-[hsl(var(--admin-text-soft))]"
+                >
+                  <span aria-hidden="true" data-frete-marcador="">
+                    {"• "}
+                  </span>
+                  Antes de vender
                 </h2>
                 {faltaEndereco && (
                   <AvisoDaEntrega
@@ -1635,8 +1741,14 @@ export const AdminShippingView = memo(function AdminShippingView({
                 )}
               </section>
             )}
-            <h2 className="pt-2 text-[11px] font-extrabold uppercase tracking-[0.2em] text-[hsl(var(--admin-text-soft))]">
-              • O que você escolhe
+            <h2
+              data-frete-titulo-secao=""
+              className="pt-2 text-[11px] font-extrabold uppercase tracking-[0.2em] text-[hsl(var(--admin-text-soft))]"
+            >
+              <span aria-hidden="true" data-frete-marcador="">
+                {"• "}
+              </span>
+              O que você escolhe
             </h2>
             <section
               aria-label="De onde sai"
@@ -2066,6 +2178,7 @@ function AvisoDaEntrega({
   return (
     <div
       role="status"
+      data-frete-aviso=""
       className="rounded-[14px] border border-amber-500/30 bg-amber-500/10 p-3 text-amber-300"
     >
       <p className="flex items-start gap-2 text-[13px] font-bold">

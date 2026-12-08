@@ -102,6 +102,10 @@ const READY_STATE_MINIMO = 2;
 /** O WASM não precisa de 1280x720 a cada quadro — reduz o custo do canvas. */
 const LARGURA_MAXIMA_DO_CANVAS = 640;
 
+/** Limite de religações automáticas seguidas quando a track encerra sozinha
+ * (evita loop infinito se o aparelho derrubar o stream logo ao abrir). */
+const MAX_REINICIOS_AUTOMATICOS_SEGUIDOS = 1;
+
 // Mesmo molde de src/hooks/usePushNotifications.ts:53 e de
 // src/lib/leitor/decodificador.ts:108: `switch` exaustivo (não `Record` +
 // indexação, que acordaria `security/detect-object-injection`), frase JÁ
@@ -211,6 +215,7 @@ export function useLeitorDeCodigo(
   // câmera no modo "único" sem o efeito da câmera e o de teclado precisarem
   // se conhecer.
   const pararCameraRef = useRef<() => void>(() => {});
+  const tentativasAutomaticasSeguidasRef = useRef(0);
 
   const processar = useCallback(
     (leitura: Leitura, deCamera: boolean) => {
@@ -220,9 +225,12 @@ export function useLeitorDeCodigo(
       if (deCamera && !debounce.aceita(leitura.codigo)) return;
       feedback?.confirmar();
       setUltimaLeitura(leitura);
-      opcoesRef.current.aoLer(leitura);
-      if ((opcoesRef.current.modo ?? "continuo") === "unico") {
-        pararCameraRef.current();
+      try {
+        opcoesRef.current.aoLer(leitura);
+      } finally {
+        if ((opcoesRef.current.modo ?? "continuo") === "unico") {
+          pararCameraRef.current();
+        }
       }
     },
     [debounce, feedback],
@@ -241,6 +249,7 @@ export function useLeitorDeCodigo(
   );
 
   const tentarDeNovo = useCallback(() => {
+    tentativasAutomaticasSeguidasRef.current = 0;
     setTentativa((t) => t + 1);
   }, []);
 
@@ -256,24 +265,58 @@ export function useLeitorDeCodigo(
     let streamAtual: MediaStream | null = null;
     let decodificadorAtual: Decodificador | null = null;
     let cancelarQuadroAgendado: (() => void) | null = null;
-    let pausado = false;
+    let pausado = typeof document !== "undefined" && document.hidden;
+    let streamMorreuEmSegundoPlano = false;
+    let reinicioSolicitado = false;
     let ultimoQuadroEm = 0;
     let avisoDeQuadroRuimEmitido = false;
+
+    function algumaTrackEncerrada(stream: MediaStream | null): boolean {
+      if (!stream) return false;
+      return stream.getTracks().some((track) => track.readyState === "ended");
+    }
 
     function cancelarQuadro(): void {
       cancelarQuadroAgendado?.();
       cancelarQuadroAgendado = null;
     }
 
+    function desanexarListenersDasTracks(stream: MediaStream): void {
+      for (const track of stream.getTracks()) {
+        if (typeof track.removeEventListener === "function") {
+          track.removeEventListener("ended", aoEncerrarTrack);
+        }
+      }
+    }
+
+    function anexarListenersDasTracks(stream: MediaStream): void {
+      for (const track of stream.getTracks()) {
+        if (typeof track.addEventListener === "function") {
+          track.addEventListener("ended", aoEncerrarTrack);
+        }
+      }
+    }
+
     function pararTudo(): void {
       laçoAtivo = false;
+      document.removeEventListener("visibilitychange", aoMudarVisibilidade);
       cancelarQuadro();
-      if (streamAtual) {
-        for (const track of streamAtual.getTracks()) track.stop();
-        streamAtual = null;
+      const streamAnterior = streamAtual;
+      streamAtual = null;
+      if (streamAnterior) {
+        desanexarListenersDasTracks(streamAnterior);
+        for (const track of streamAnterior.getTracks()) track.stop();
+        if (
+          refDoVideo.current &&
+          refDoVideo.current.srcObject === streamAnterior
+        ) {
+          refDoVideo.current.srcObject = null;
+        }
       }
-      if (refDoVideo.current) {
-        refDoVideo.current.srcObject = null;
+      if (canvasRef.current) {
+        canvasRef.current.width = 0;
+        canvasRef.current.height = 0;
+        canvasRef.current = null;
       }
       if (decodificadorAtual) {
         decodificadorAtual.encerrar();
@@ -286,28 +329,6 @@ export function useLeitorDeCodigo(
     // teclado) precisa dele mesmo quando este efeito nem chega a ligar a
     // câmera (ex.: `ativo === false`).
     pararCameraRef.current = pararTudo;
-
-    function aoMudarVisibilidade(): void {
-      pausado = document.hidden;
-      // As tracks CONTINUAM VIVAS — só a decodificação pára. Soltar a
-      // câmera aqui reabriria o balão de permissão em alguns navegadores no
-      // meio de uma venda (divergência registrada no plano do lote C2).
-      setEstado((atual) => {
-        if (pausado) return atual === "lendo" ? "pausado" : atual;
-        return atual === "pausado" ? "lendo" : atual;
-      });
-    }
-
-    if (!ativo) {
-      pararTudo();
-      return () => {
-        cancelado = true;
-      };
-    }
-
-    document.addEventListener("visibilitychange", aoMudarVisibilidade);
-    setEstado("preparando");
-    setErro(null);
 
     function falhar(origem: OrigemDoErroDoLeitor, causaBruta?: unknown): void {
       if (causaBruta !== undefined) {
@@ -322,13 +343,85 @@ export function useLeitorDeCodigo(
       setEstado("erro");
     }
 
+    function religarStreamMorto(): void {
+      if (cancelado || !laçoAtivo || reinicioSolicitado) return;
+      reinicioSolicitado = true;
+      tentativasAutomaticasSeguidasRef.current += 1;
+      if (
+        tentativasAutomaticasSeguidasRef.current >
+        MAX_REINICIOS_AUTOMATICOS_SEGUIDOS
+      ) {
+        pararTudo();
+        falhar("desconhecido");
+        return;
+      }
+      pararTudo();
+      setTentativa((t) => t + 1);
+    }
+
+    function aoEncerrarTrack(): void {
+      if (cancelado || !laçoAtivo) return;
+      if (typeof document !== "undefined" && document.hidden) {
+        streamMorreuEmSegundoPlano = true;
+        return;
+      }
+      religarStreamMorto();
+    }
+
+    function aoMudarVisibilidade(): void {
+      if (cancelado || !laçoAtivo) return;
+      pausado = document.hidden;
+      if (pausado) {
+        if (streamAtual && !algumaTrackEncerrada(streamAtual)) {
+          tentativasAutomaticasSeguidasRef.current = 0;
+        }
+        // As tracks CONTINUAM VIVAS — só a decodificação pára. Soltar a
+        // câmera aqui reabriria o balão de permissão em alguns navegadores no
+        // meio de uma venda (divergência registrada no plano do lote C2).
+        setEstado((atual) => (atual === "lendo" ? "pausado" : atual));
+        return;
+      }
+
+      if (streamMorreuEmSegundoPlano || algumaTrackEncerrada(streamAtual)) {
+        streamMorreuEmSegundoPlano = false;
+        religarStreamMorto();
+        return;
+      }
+
+      const videoAtual = refDoVideo.current;
+      if (videoAtual && streamAtual && videoAtual.srcObject === streamAtual) {
+        try {
+          Promise.resolve(videoAtual.play()).catch(() => {});
+        } catch {
+          // Retomar `play()` ao voltar do segundo plano é melhor-esforço.
+        }
+      }
+      setEstado((atual) => (atual === "pausado" ? "lendo" : atual));
+    }
+
+    if (!ativo) {
+      tentativasAutomaticasSeguidasRef.current = 0;
+      pararTudo();
+      return () => {
+        cancelado = true;
+      };
+    }
+
+    document.addEventListener("visibilitychange", aoMudarVisibilidade);
+    setEstado("preparando");
+    setErro(null);
+
     function agendarProximoQuadro(
       video: HTMLVideoElement,
       passo: () => void,
     ): void {
       if (typeof video.requestVideoFrameCallback === "function") {
         const id = video.requestVideoFrameCallback(passo);
-        cancelarQuadroAgendado = () => video.cancelVideoFrameCallback(id);
+        cancelarQuadroAgendado = () => {
+          if (typeof video.cancelVideoFrameCallback === "function") {
+            video.cancelVideoFrameCallback(id);
+          }
+        };
         return;
       }
       const intervaloMs = opcoesRef.current.intervaloMs ?? INTERVALO_PADRAO_MS;
@@ -357,8 +450,8 @@ export function useLeitorDeCodigo(
       const escala = Math.min(1, LARGURA_MAXIMA_DO_CANVAS / larguraNatural);
       const largura = Math.max(1, Math.round(larguraNatural * escala));
       const altura = Math.max(1, Math.round(alturaNatural * escala));
-      canvas.width = largura;
-      canvas.height = altura;
+      if (canvas.width !== largura) canvas.width = largura;
+      if (canvas.height !== altura) canvas.height = altura;
       const ctx = canvas.getContext("2d", {
         willReadFrequently: true,
       }) as CanvasRenderingContext2D | null;
@@ -379,11 +472,17 @@ export function useLeitorDeCodigo(
         typeof globalThis.isSecureContext === "boolean" &&
         !globalThis.isSecureContext
       ) {
-        if (!cancelado) falhar("contexto_inseguro");
+        if (!cancelado && laçoAtivo) {
+          pararTudo();
+          falhar("contexto_inseguro");
+        }
         return;
       }
       if (!midia || typeof midia.getUserMedia !== "function") {
-        if (!cancelado) falhar("sem_suporte");
+        if (!cancelado && laçoAtivo) {
+          pararTudo();
+          falhar("sem_suporte");
+        }
         return;
       }
 
@@ -401,34 +500,45 @@ export function useLeitorDeCodigo(
           audio: false,
         });
       } catch (erroBruto) {
-        if (!cancelado) falhar(origemDoErroDeCamera(erroBruto), erroBruto);
+        if (!cancelado && laçoAtivo) {
+          pararTudo();
+          falhar(origemDoErroDeCamera(erroBruto), erroBruto);
+        }
         return;
       }
 
-      if (cancelado) {
+      if (cancelado || !laçoAtivo) {
         // VAZAMENTO clássico: a resposta chegou depois do desmonte/da
-        // desativação — a câmera não pode continuar acesa com o leitor já
-        // morto.
+        // desativação (ou após o modo "único" já ter lido por teclado) — a
+        // câmera não pode continuar acesa.
         for (const track of streamObtido.getTracks()) track.stop();
         return;
       }
 
-      streamAtual = streamObtido;
       const video = refDoVideo.current;
-      if (video) {
-        // NUNCA `URL.createObjectURL(stream)`: além de obsoleto, a CSP
-        // desta loja tem `media-src 'self'` (vercel.json:36) e não libera
-        // `blob:` — só `srcObject` (que não passa pela CSP) funciona.
-        video.srcObject = streamObtido;
-        try {
-          await video.play();
-        } catch {
-          // A promessa de `play()` rejeita quando a aba perde o foco no
-          // meio — não é erro de leitor.
-        }
+      if (!video) {
+        for (const track of streamObtido.getTracks()) track.stop();
+        pararTudo();
+        return;
       }
 
-      if (cancelado) {
+      streamAtual = streamObtido;
+      anexarListenersDasTracks(streamObtido);
+      // NUNCA `URL.createObjectURL(stream)`: além de obsoleto, a CSP
+      // desta loja tem `media-src 'self'` (vercel.json:36) e não libera
+      // `blob:` — só `srcObject` (que não passa pela CSP) funciona.
+      video.srcObject = streamObtido;
+      try {
+        await video.play();
+      } catch {
+        // A promessa de `play()` rejeita quando a aba perde o foco no
+        // meio — não é erro de leitor.
+      }
+
+      if (cancelado || !laçoAtivo) {
+        return;
+      }
+      if (refDoVideo.current !== video) {
         pararTudo();
         return;
       }
@@ -441,7 +551,7 @@ export function useLeitorDeCodigo(
         // o zxing-wasm de verdade.
         decodificador = await criar({ carregarFallback: undefined });
       } catch (erroBruto) {
-        if (cancelado) return;
+        if (cancelado || !laçoAtivo) return;
         const origem: OrigemDoErroDoLeitor =
           erroBruto instanceof ErroDoDecodificador &&
           erroBruto.origem === "sem_suporte"
@@ -452,7 +562,11 @@ export function useLeitorDeCodigo(
         return;
       }
 
-      if (cancelado) {
+      if (cancelado || !laçoAtivo) {
+        decodificador.encerrar();
+        return;
+      }
+      if (refDoVideo.current !== video) {
         decodificador.encerrar();
         pararTudo();
         return;
@@ -460,73 +574,106 @@ export function useLeitorDeCodigo(
 
       decodificadorAtual = decodificador;
       setMotor(decodificador.motor);
-      setEstado("lendo");
 
-      if (!video) return;
+      if (algumaTrackEncerrada(streamAtual)) {
+        if (pausado) {
+          streamMorreuEmSegundoPlano = true;
+          setEstado("pausado");
+          return;
+        }
+        religarStreamMorto();
+        return;
+      }
+
+      setEstado(pausado ? "pausado" : "lendo");
 
       async function passo(): Promise<void> {
         cancelarQuadroAgendado = null;
         if (!laçoAtivo || cancelado) return;
 
-        if (!pausado && video && video.readyState >= READY_STATE_MINIMO) {
-          const agoraEm = Date.now();
-          const intervaloMs =
-            opcoesRef.current.intervaloMs ?? INTERVALO_PADRAO_MS;
-          if (agoraEm - ultimoQuadroEm >= intervaloMs) {
-            ultimoQuadroEm = agoraEm;
+        try {
+          if (!pausado && video && video.readyState >= READY_STATE_MINIMO) {
+            const agoraEm = Date.now();
+            const intervaloMs =
+              opcoesRef.current.intervaloMs ?? INTERVALO_PADRAO_MS;
+            if (agoraEm - ultimoQuadroEm >= intervaloMs) {
+              ultimoQuadroEm = agoraEm;
 
-            let fonte: FonteDeImagem;
-            if (decodificador.entrada === "video") {
-              fonte = video;
-            } else {
-              const resultado = obterQuadroImageData(video);
-              if (resultado === "sem_contexto") {
-                pararTudo();
-                falhar("sem_suporte");
-                return;
+              let fonte: FonteDeImagem;
+              if (decodificador.entrada === "video") {
+                fonte = video;
+              } else {
+                let resultado: ImageData | "sem_contexto";
+                try {
+                  resultado = obterQuadroImageData(video);
+                } catch (erroBruto) {
+                  if (!avisoDeQuadroRuimEmitido) {
+                    avisoDeQuadroRuimEmitido = true;
+                    console.warn(
+                      "Leitor de código falhou ao capturar um quadro; ignorando.",
+                      erroBruto,
+                    );
+                  }
+                  return;
+                }
+                if (resultado === "sem_contexto") {
+                  pararTudo();
+                  falhar("sem_suporte");
+                  return;
+                }
+                fonte = resultado;
               }
-              fonte = resultado;
-            }
 
-            let leituras: readonly Leitura[];
-            try {
-              leituras = await decodificador.detectar(fonte);
-            } catch (erroBruto) {
+              let leituras: readonly Leitura[];
+              try {
+                leituras = await decodificador.detectar(fonte);
+              } catch (erroBruto) {
+                if (!laçoAtivo || cancelado) return;
+                // O leitor (WASM) não baixou: sem ele a câmera ficaria
+                // "ligada e morta", sem aviso. Solta tudo e mostra a frase
+                // pronta, com o Tentar de novo.
+                if (
+                  erroBruto instanceof ErroDoDecodificador &&
+                  erroBruto.origem === "falha_do_fallback"
+                ) {
+                  pararTudo();
+                  falhar("leitor_nao_carregou", erroBruto);
+                  return;
+                }
+                // Qualquer outro erro é um quadro ruim: o laço segue, e o
+                // aviso sai uma vez só (são vários quadros por segundo).
+                if (!avisoDeQuadroRuimEmitido) {
+                  avisoDeQuadroRuimEmitido = true;
+                  console.warn(
+                    "Leitor de código falhou ao decodificar um quadro; ignorando.",
+                    erroBruto,
+                  );
+                }
+                leituras = [];
+              }
               if (!laçoAtivo || cancelado) return;
-              // O leitor (WASM) não baixou: sem ele a câmera ficaria
-              // "ligada e morta", sem aviso. Solta tudo e mostra a frase
-              // pronta, com o Tentar de novo.
-              if (
-                erroBruto instanceof ErroDoDecodificador &&
-                erroBruto.origem === "falha_do_fallback"
-              ) {
-                pararTudo();
-                falhar("leitor_nao_carregou", erroBruto);
-                return;
+              if (leituras.length > 0) {
+                tentativasAutomaticasSeguidasRef.current = 0;
               }
-              // Qualquer outro erro é um quadro ruim: o laço segue, e o
-              // aviso sai uma vez só (são vários quadros por segundo).
-              if (!avisoDeQuadroRuimEmitido) {
-                avisoDeQuadroRuimEmitido = true;
-                console.warn(
-                  "Leitor de código falhou ao decodificar um quadro; ignorando.",
-                  erroBruto,
-                );
+              for (const leitura of leituras) {
+                try {
+                  processar(leitura, true);
+                } catch (erroAoLer) {
+                  console.warn(
+                    "Leitor de código falhou ao entregar a leitura.",
+                    erroAoLer,
+                  );
+                }
+                // `processar` já chamou `pararTudo()` no modo "único" — não
+                // agenda mais nada nem olha as leituras restantes do quadro.
+                if (!laçoAtivo) break;
               }
-              leituras = [];
-            }
-            if (!laçoAtivo || cancelado) return;
-            for (const leitura of leituras) {
-              processar(leitura, true);
-              // `processar` já chamou `pararTudo()` no modo "único" — não
-              // agenda mais nada nem olha as leituras restantes do quadro.
-              if (!laçoAtivo) break;
             }
           }
-        }
-
-        if (laçoAtivo && !cancelado && video) {
-          agendarProximoQuadro(video, passo);
+        } finally {
+          if (laçoAtivo && !cancelado && video) {
+            agendarProximoQuadro(video, passo);
+          }
         }
       }
 
@@ -537,7 +684,6 @@ export function useLeitorDeCodigo(
 
     return () => {
       cancelado = true;
-      document.removeEventListener("visibilitychange", aoMudarVisibilidade);
       pararTudo();
     };
   }, [ativo, tentativa, processar]);
@@ -554,8 +700,14 @@ export function useLeitorDeCodigo(
   useEffect(() => {
     if (!lerTeclado) return;
     const buffer = criarBufferDoLeitorFisico({
-      aoLer: (codigo) =>
-        processar({ codigo, formato: "desconhecido", deTeclado: true }, false),
+      aoLer: (codigo) => {
+        const codigoLimpo = normalizarCodigoBarras(codigo);
+        if (codigoLimpo === "") return;
+        processar(
+          { codigo: codigoLimpo, formato: "desconhecido", deTeclado: true },
+          false,
+        );
+      },
     });
     function aoPressionarTecla(evento: KeyboardEvent): void {
       buffer.aoPressionarTecla(evento);

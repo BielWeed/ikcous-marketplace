@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import postcss from "postcss";
 import { act, createElement } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,6 +10,20 @@ import { classesDoCelular } from "./classes-do-celular";
 const raizDoRepo = resolve(import.meta.dirname, "../..");
 const caminho = "src/views/admin/AdminShippingView.tsx";
 const fonte = readFileSync(resolve(raizDoRepo, caminho), "utf8");
+const folhaDesktop = postcss.parse(
+  readFileSync(
+    resolve(raizDoRepo, "src/views/admin/frete-desktop.css"),
+    "utf8",
+  ),
+);
+// O jsdom não avalia media queries. Aplica as regras do breakpoint para
+// verificar a cascata; a geometria e a responsividade são verificadas no Chrome.
+const regrasDesktop = folhaDesktop.nodes
+  .filter((n) => n.type === "atrule" && n.params === "(width >= 1280px)")
+  .flatMap((n) => (n.type === "atrule" ? (n.nodes ?? []).map(String) : []))
+  .join("\n");
+const seletorPrevia = '[aria-label="Como fica para o cliente"]';
+const seletorAvisos = '[aria-label="Antes de vender"]';
 // Literais extraídos de git show 84a35d769:src/views/admin/AdminShippingView.tsx.
 // Sem executar git no teste: o checkout raso do CI não contém essa base.
 const classesDaBase = [
@@ -27,6 +42,8 @@ const classesDaBase = [
   "size-5",
   "mt-2 flex flex-wrap items-center justify-between gap-2",
   'rounded-full border border-admin-border px-2.5 py-1 text-xs font-bold ${pendencias || confirmarTransportadoras ? "text-amber-300" : "text-emerald-300"}',
+  "mt-2 text-xs text-red-300",
+  // Frase do porquê o Salvar está cinza (painel fechado): mesma classe da acima.
   "mt-2 text-xs text-red-300",
   "mx-auto max-w-4xl space-y-4 p-4 sm:px-6",
   "animate-pulse space-y-4",
@@ -190,9 +207,10 @@ vi.mock("sonner", () => ({
 // @ts-expect-error flag interna de teste do React.
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
-describe("P18 — Frete no computador, só classes", () => {
+describe("P18 — Frete no computador sem mudar o celular", () => {
   let root: Root;
   let host: HTMLDivElement;
+  let css: HTMLStyleElement;
 
   beforeEach(() => {
     Object.assign(estado, {
@@ -209,11 +227,15 @@ describe("P18 — Frete no computador, só classes", () => {
     host = document.createElement("div");
     document.body.appendChild(host);
     root = createRoot(host);
+    css = document.createElement("style");
+    css.textContent = regrasDesktop;
+    document.head.appendChild(css);
   });
 
   afterEach(() => {
     act(() => root.unmount());
     host.remove();
+    css.remove();
     localStorage.clear();
   });
 
@@ -232,7 +254,7 @@ describe("P18 — Frete no computador, só classes", () => {
   }
 
   it("preserva cada literal de classes do celular da base", () => {
-    expect(classesLiterais(fonte)).toHaveLength(62);
+    expect(classesLiterais(fonte)).toHaveLength(63);
     expect(classesLiterais(fonte)).toEqual(classesDaBase);
   });
 
@@ -251,6 +273,23 @@ describe("P18 — Frete no computador, só classes", () => {
     expect(header.querySelector("button[disabled]")).not.toBeNull();
     expect(header.className).not.toMatch(/overflow-hidden|h-screen|max-h-/);
     expect(main.className).not.toMatch(/overflow-hidden|h-screen|max-h-/);
+  });
+
+  it("junta a prévia e os avisos no desktop sem reservar coluna quando não há avisos", async () => {
+    const main = await montar();
+    const previa = main.querySelector(seletorPrevia)!;
+    const avisos = main.querySelector(seletorAvisos)!;
+    expect(previa.nextElementSibling).toBe(avisos);
+    expect(getComputedStyle(previa).gridColumn).toBe("1 / 5");
+    expect(getComputedStyle(avisos).gridColumn).toBe("5 / -1");
+    // Teste de cascata: a largura inteira volta quando o aviso sai.
+    const depois = avisos.nextElementSibling;
+    avisos.remove();
+    try {
+      expect(getComputedStyle(previa).gridColumn).toBe("1 / -1");
+    } finally {
+      main.insertBefore(avisos, depois);
+    }
   });
 
   it.each([
@@ -280,40 +319,38 @@ describe("P18 — Frete no computador, só classes", () => {
       if (cenario === "erro das transportadoras")
         estado.erroTransportadoras = true;
       const main = await montar();
-      expect(main.classList.contains("xl:grid")).toBe(true);
-      expect(main.classList.contains("xl:grid-cols-2")).toBe(true);
       expect(main.classList.contains("xl:space-y-0")).toBe(true);
-      expect(main.classList.contains("xl:gap-6")).toBe(true);
-      expect(main.className).not.toMatch(
-        /(?:^|\s)lg:grid(?:\s|$)|lg:grid-cols-2/,
-      );
-      // 1024: 720px, uma coluna (nenhuma grade em lg:, verificado acima).
-      // 1280: (976 - 24) / 2 = 476px por coluna, só a partir de xl:.
+      expect(main.className).not.toMatch(/(?:^|\s)(?:lg:)?grid(?:\s|$)/);
+      const grade = getComputedStyle(main);
+      expect(grade.display).toBe("grid");
+      expect(grade.gridTemplateColumns).toBe("repeat(6, minmax(0, 1fr))");
 
-      // Aplica os seletores reais da classe do main aos filhos REAIS renderizados.
-      const regras = [
-        ...main.className.matchAll(/xl:\[&>([^\]]+)\]:col-span-([12])/g),
-      ].sort((a, b) => Number(a[1] !== "*") - Number(b[1] !== "*"));
       const filhos = [...main.children];
       expect(filhos.length).toBeGreaterThan(0);
-      let ocupado = 0;
-      const estreitos: string[] = [];
-      for (const filho of filhos) {
-        let span = 1;
-        for (const regra of regras) {
-          if (filho.matches(regra[1])) span = Number(regra[2]);
-        }
-        if (span === 1) estreitos.push(filho.id);
-        expect(
-          ocupado + span,
-          filho.outerHTML.slice(0, 160),
-        ).toBeLessThanOrEqual(2);
-        ocupado = (ocupado + span) % 2;
+      const previa = main.querySelector(seletorPrevia);
+      const avisos = main.querySelector(seletorAvisos);
+      const local = main.querySelector("#painel-frete-local");
+      const nacional = main.querySelector("#painel-frete-nacional");
+      if (estado.carregado) {
+        expect(local).not.toBeNull();
+        expect(local?.nextElementSibling).toBe(nacional);
+        expect(nacional).not.toBeNull();
+      } else {
+        expect(local).toBeNull();
+        expect(nacional).toBeNull();
       }
-      expect(ocupado, "a última linha também deve estar completa").toBe(0);
-      expect(estreitos).toEqual(
-        estado.carregado ? ["painel-frete-local", "painel-frete-nacional"] : [],
-      );
+      if (previa && avisos) expect(previa.nextElementSibling).toBe(avisos);
+      for (const filho of filhos) {
+        const coluna =
+          filho === local || filho === nacional
+            ? "span 3"
+            : previa && avisos && filho === previa
+              ? "1 / 5"
+              : previa && avisos && filho === avisos
+                ? "5 / -1"
+                : "1 / -1";
+        expect(getComputedStyle(filho).gridColumn).toBe(coluna);
+      }
       if (estado.erro)
         expect(
           main.querySelector("[data-aviso-loja-sem-dados]"),

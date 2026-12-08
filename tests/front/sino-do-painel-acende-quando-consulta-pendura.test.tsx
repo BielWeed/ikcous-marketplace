@@ -47,16 +47,19 @@ vi.mock("@/contexts/StoreContext", () => ({
 vi.mock("@/lib/supabase", () => ({
   supabase: {
     from: vi.fn((tabela: string) => criarContagemBuilder(tabela)),
-    rpc: vi.fn((nome: string) =>
-      Promise.resolve(
+    rpc: vi.fn((nome: string) => {
+      if (nome === "admin_desistencias_listar") {
+        return Promise.resolve({ data: { total: 0, itens: [] }, error: null });
+      }
+      return Promise.resolve(
         nome === "admin_devolucoes_listar"
           ? {
               data: { total: 0, itens: [], contagem: { solicitada: 0 } },
               error: null,
             }
           : { data: { total_count: 0 }, error: null },
-      ),
-    ),
+      );
+    }),
     channel: vi.fn(() => {
       const canal: any = {};
       canal.on = vi.fn(() => canal);
@@ -85,6 +88,29 @@ vi.mock("@/hooks/useOrders", () => ({
 vi.mock("@/hooks/useProducts", () => ({
   useProducts: () => ({ loadProducts: vi.fn() }),
 }));
+
+// O sino testa as consultas simuladas, não a sonda de conexão do painel.
+vi.mock("@/hooks/useOnlineStatus", () => ({
+  useConnectionDiagnostics: () => ({
+    isOffline: false,
+    latency: 0,
+    quality: "good",
+  }),
+}));
+
+// Impede também que um fetch fora do mock do Supabase escape para a rede.
+const fetchBloqueado = vi.fn(() => {
+  throw new Error("Fetch inesperado no teste do sino");
+});
+
+beforeEach(() => {
+  fetchBloqueado.mockClear();
+  vi.stubGlobal("fetch", fetchBloqueado);
+});
+
+afterEach(() => {
+  expect(fetchBloqueado.mock.calls.length).toBe(0);
+});
 
 // @ts-expect-error flag interna do React, sem tipo público.
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;

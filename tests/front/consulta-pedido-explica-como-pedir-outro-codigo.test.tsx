@@ -10,7 +10,7 @@ vi.mock("@/hooks/useOrders", () => ({
 }));
 vi.mock("@/utils/haptic", () => ({ haptic: { light: () => {} } }));
 
-it("depois de enviar o código, explica onde procurar e como pedir outro sem esconder o botão Voltar", async () => {
+it("depois de enviar o código, diz a verdade sobre os 2 envios do dia, pede para esperar e não manda reenviar à toa", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const tela = document.createElement("div");
   document.body.appendChild(tela);
@@ -43,9 +43,14 @@ it("depois de enviar o código, explica onde procurar e como pedir outro sem esc
       "Código enviado para pessoa@example.com",
     );
     expect(botao("Voltar")).toBeDefined();
+    // O servidor dá 2 envios de código por dia a pedido de visitante
+    // (`v_teto_por_pedido_visitante`, migration 20261680000000:34), conta
+    // cada reenvio, inclusive o do mesmo código, e a janela anda por até 24 h
+    // (linha 134). A tela não pode mandar "reenviar" como se fosse de graça.
     expect(tela.textContent).toContain(
-      "Não chegou? Confira o spam ou lixo eletrônico. Para reenviar, toque em Voltar e depois em Enviar Código. Pode ser preciso esperar até 1 minuto.",
+      "Não chegou? Confira o spam ou lixo eletrônico e espere alguns minutos antes de pedir outro. Um pedido feito sem conta tem só 2 envios de código por dia, e cada novo envio conta, mesmo que repita o mesmo código. Por isso não toque em Voltar e Enviar Código à toa. Se o envio falhar por um instante, essa tentativa também pode ser gasta. Se já usou os 2, o limite pode levar até 24 horas para liberar: fale com a loja.",
     );
+    expect(tela.textContent).not.toContain("Para reenviar, toque em Voltar");
     await act(async () => botao("Voltar")?.click());
     expect(botao("Enviar Código")).toBeDefined();
   } finally {

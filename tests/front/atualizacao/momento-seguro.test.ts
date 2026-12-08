@@ -53,7 +53,6 @@ describe("o que NUNCA pode ser interrompido, mesmo num ponto de parada", () => {
         "cart",
         "checkout",
         "login",
-        "order-success",
       ].sort(),
     );
   });
@@ -62,7 +61,6 @@ describe("o que NUNCA pode ser interrompido, mesmo num ponto de parada", () => {
     "cart",
     "checkout",
     "address-form",
-    "order-success",
     "auth",
     "login",
     "admin-login",

@@ -1,6 +1,7 @@
 import type { ProvedorFrete } from "@/components/admin/settings/TransportadorasCard";
-import { ChevronDown, ExternalLink, KeyRound } from "lucide-react";
-import { useId, useState } from "react";
+import { ExternalLink } from "lucide-react";
+import type { ReactNode } from "react";
+import { GuiaCredenciaisEtapas } from "./GuiaCredenciaisEtapas";
 
 /**
  * "Como pegar a chave" — passo a passo curto para lojista leigo, um guia por
@@ -43,6 +44,10 @@ import { useId, useState } from "react";
  * a data do artigo, este guia pode ficar um passo atrás até o dono avisar.
  */
 interface GuiaDoProvedor {
+  readonly nome: string;
+  readonly producao: string;
+  readonly teste: string | null;
+  readonly caminho: string;
   readonly passos: readonly string[];
   readonly urlOficial: string;
   readonly rotuloLink: string;
@@ -53,6 +58,12 @@ const GUIA_POR_PROVEDOR: ReadonlyMap<ProvedorFrete, GuiaDoProvedor> = new Map([
   [
     "melhor_envio",
     {
+      nome: "Melhor Envio",
+      producao:
+        "https://app.melhorenvio.com.br/integracoes/permissoes-de-acesso",
+      teste: "https://sandbox.melhorenvio.com.br/",
+      caminho:
+        "Em Integrações, abra Permissões de Acesso e toque em Gerar novo token. Aceite os termos, dê um nome e use Selecionar todos. Gere e copie antes de fechar a tela.",
       passos: [
         "Acesse o painel do Melhor Envio e faça login.",
         'No menu à esquerda, clique em "Integrações" e depois em "Permissões de Acesso".',
@@ -72,6 +83,11 @@ const GUIA_POR_PROVEDOR: ReadonlyMap<ProvedorFrete, GuiaDoProvedor> = new Map([
   [
     "superfrete",
     {
+      nome: "SuperFrete",
+      producao: "https://web.superfrete.com/#/integrations",
+      teste: "https://sandbox.superfrete.com/#/integrations",
+      caminho:
+        "Em Integrações, escolha Integrar em Desenvolvedores. Confirme e copie o token que aparecer.",
       passos: [
         'Faça login na SuperFrete e abra a página de integrações: "web.superfrete.com/#/integrations" (com o Modo de teste ligado: "sandbox.superfrete.com/#/integrations").',
         'Clique em "Integrar em Desenvolvedores".',
@@ -86,6 +102,11 @@ const GUIA_POR_PROVEDOR: ReadonlyMap<ProvedorFrete, GuiaDoProvedor> = new Map([
   [
     "frenet",
     {
+      nome: "Frenet",
+      producao: "https://www.frenet.com.br/",
+      teste: null,
+      caminho:
+        "Acesse Meu painel. No ícone de usuário, abra Dados Cadastrais. Na seção Chaves de acesso, copie o campo Token.",
       passos: [
         'No site da Frenet, clique em "ACESSAR MEU PAINEL" e faça login.',
         "No canto superior direito, clique no ícone de usuário.",
@@ -99,65 +120,93 @@ const GUIA_POR_PROVEDOR: ReadonlyMap<ProvedorFrete, GuiaDoProvedor> = new Map([
   ],
 ]);
 
-/**
- * Disclosure independente do cartão do provedor (fica dentro dele, mas
- * fechado por padrão mesmo quando o cartão nasce aberto) — passo a passo
- * curto para quem nunca gerou uma chave de API. `<button aria-expanded
- * aria-controls>` + painel com `hidden` (mesmo padrão do cartão, ver
- * `TransportadorasCard.tsx`): Enter/Espaço funcionam nativamente porque o
- * cabeçalho é um `<button>` de verdade.
- */
 export function GuiaDaChaveDoProvedor({
   provider,
+  modoTeste = false,
+  controlesDeAmbiente,
+  credenciais,
+  cotacao,
+  servicos,
 }: {
   readonly provider: ProvedorFrete;
+  readonly modoTeste?: boolean;
+  readonly controlesDeAmbiente?: ReactNode;
+  readonly credenciais: ReactNode;
+  readonly cotacao: ReactNode;
+  readonly servicos: ReactNode;
 }) {
-  const [aberto, setAberto] = useState(false);
-  const idCorpo = useId();
   const guia = GUIA_POR_PROVEDOR.get(provider);
   if (!guia) return null;
 
+  const painelDeTeste = modoTeste ? guia.teste : null;
+  const painel = painelDeTeste ?? guia.producao;
+
   return (
-    <div className="rounded-lg border border-admin-border bg-zinc-900/30">
-      <button
-        type="button"
-        aria-expanded={aberto}
-        aria-controls={idCorpo}
-        onClick={() => setAberto((v) => !v)}
-        className="flex min-h-11 w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[11px] font-bold text-zinc-300 transition-colors hover:text-admin-gold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-admin-gold/60"
-      >
-        <KeyRound
-          aria-hidden="true"
-          className="size-3.5 shrink-0 text-admin-gold"
-        />
-        <span className="flex-1">Como pegar a chave</span>
-        <ChevronDown
-          className={`size-3.5 shrink-0 transition-transform ${aberto ? "rotate-180" : ""}`}
-        />
-      </button>
-      <div id={idCorpo} hidden={!aberto} className="space-y-2 px-2.5 pb-2.5">
-        <ol className="list-decimal space-y-1 pl-4 text-[11px] leading-snug text-zinc-400">
-          {guia.passos.map((passo, i) => (
-            // Passos são estáticos (não vêm de dado do usuário nem da rede);
-            // a posição É a identidade do item.
-            <li key={i}>{passo}</li>
-          ))}
-        </ol>
-        {guia.nota && (
-          <p className="text-[11px] leading-snug text-amber-300/90">
-            {guia.nota}
-          </p>
-        )}
-        <a
-          href={guia.urlOficial}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex items-center gap-1 text-[11px] font-bold text-admin-gold hover:underline"
-        >
-          <span>{guia.rotuloLink}</span>
-          <ExternalLink className="size-3" />
-        </a>
-      </div>
-    </div>
+    <GuiaCredenciaisEtapas
+      id={`guia-frete-${provider}`}
+      nome={guia.nome}
+      tom="frete"
+      passos={[
+        {
+          rotulo: "Chave",
+          titulo: "Pegue e cole a chave",
+          rotuloAvanco: "Continuar para o teste",
+          conteudo: (
+            <>
+              {controlesDeAmbiente}
+              <a
+                className="guia-credenciais-link"
+                href={painel}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Abrir {guia.nome}
+                {painelDeTeste ? " de teste" : ""}
+                <ExternalLink aria-hidden="true" className="size-3.5" />
+              </a>
+              <div>{guia.caminho}</div>
+              <div>
+                Depois de copiar a chave na outra aba, volte para colar aqui.
+              </div>
+              <details className="space-y-2">
+                <summary className="min-h-8 cursor-pointer font-semibold">
+                  Ver instruções detalhadas
+                </summary>
+                <ol className="list-decimal space-y-1 pl-5">
+                  {guia.passos.map((passo) => (
+                    <li key={passo}>{passo}</li>
+                  ))}
+                </ol>
+                {guia.nota && (
+                  <p className="guia-credenciais-aviso">{guia.nota}</p>
+                )}
+                <a
+                  data-doc-guia
+                  className="guia-credenciais-link"
+                  href={guia.urlOficial}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <span>{guia.rotuloLink}</span>
+                  <ExternalLink aria-hidden="true" className="size-3.5" />
+                </a>
+              </details>
+              {credenciais}
+            </>
+          ),
+        },
+        {
+          rotulo: "Cotação",
+          titulo: "Teste a cotação",
+          rotuloAvanco: "Continuar para os serviços",
+          conteudo: cotacao,
+        },
+        {
+          rotulo: "Serviços",
+          titulo: "Escolha os serviços e salve",
+          conteudo: servicos,
+        },
+      ]}
+    />
   );
 }

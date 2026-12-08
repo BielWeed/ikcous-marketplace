@@ -218,7 +218,7 @@ export function QuemPodeUsarOCupom({
       </legend>
       <GrupoDeOpcoes
         aria-label="Quem pode usar"
-        className="space-y-3 xl:grid xl:grid-cols-3 xl:gap-3 xl:space-y-0"
+        className="cupom-publico-opcoes space-y-3 xl:grid xl:grid-cols-3 xl:gap-3 xl:space-y-0"
       >
         {OPCOES.map(({ valor, titulo, explicacao, Icone, matiz }) => {
           const marcado = alcance === valor;
@@ -300,107 +300,118 @@ export function QuemPodeUsarOCupom({
       )}
 
       {alcance === "exclusivo" && (
-        <div className="space-y-3 rounded-[20px] border border-admin-border bg-admin-surface p-4">
-          <label
-            htmlFor="coupon-clientes-busca"
-            className="block text-sm text-zinc-400"
-          >
-            Adicionar cliente
-          </label>
-          <div className="relative">
-            <Search
-              aria-hidden="true"
-              className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-zinc-400"
-            />
-            <input
-              id="coupon-clientes-busca"
-              type="search"
-              disabled={listaTravada}
-              autoComplete="off"
-              value={termo}
-              onChange={(e) => aoDigitar(e.target.value)}
-              placeholder="Nome, e-mail ou WhatsApp"
-              aria-invalid={erro ? true : undefined}
-              aria-describedby={
-                erro
-                  ? `coupon-clientes-busca-help ${erroId}`
-                  : "coupon-clientes-busca-help"
-              }
-              className={`${CAMPO} border pl-9 pr-3 ${FOCO}`}
-            />
-          </div>
-
-          <p id="coupon-clientes-busca-help" className="text-xs text-zinc-400">
-            Nome, e-mail ou WhatsApp · 2 caracteres
-          </p>
-          {buscando && (
-            <p className="text-sm text-sky-300" aria-live="polite">
-              Buscando…
-            </p>
-          )}
-          {erroDaBusca && (
-            <div className="space-y-1">
-              <p role="alert" className="text-sm leading-relaxed text-red-300">
-                {erroDaBusca}
-              </p>
-              <button
-                type="button"
-                onClick={() => aoDigitar(termo)}
+        <div className="cupom-publico-clientes space-y-3 rounded-[20px] border border-admin-border bg-admin-surface p-4">
+          <div className="cupom-publico-busca min-w-0 space-y-3">
+            <label
+              htmlFor="coupon-clientes-busca"
+              className="block text-sm text-zinc-400"
+            >
+              Adicionar cliente
+            </label>
+            <div className="relative">
+              <Search
+                aria-hidden="true"
+                className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-zinc-400"
+              />
+              <input
+                id="coupon-clientes-busca"
+                type="search"
                 disabled={listaTravada}
-                className={`min-h-11 text-sm font-semibold text-zinc-200 underline ${FOCO}`}
-              >
-                Tentar de novo
-              </button>
+                autoComplete="off"
+                value={termo}
+                onChange={(e) => aoDigitar(e.target.value)}
+                placeholder="Nome, e-mail ou WhatsApp"
+                aria-invalid={erro ? true : undefined}
+                aria-describedby={
+                  erro
+                    ? `coupon-clientes-busca-help ${erroId}`
+                    : "coupon-clientes-busca-help"
+                }
+                className={`${CAMPO} border pl-9 pr-3 ${FOCO}`}
+              />
             </div>
-          )}
-          {!buscando &&
-            termo.trim().length >= 2 &&
-            resultados.length === 0 &&
-            !erroDaBusca && (
-              <p className="text-sm text-zinc-400">
-                Nenhum cliente encontrado.
+
+            <p
+              id="coupon-clientes-busca-help"
+              className="text-xs text-zinc-400"
+            >
+              Nome, e-mail ou WhatsApp · 2 caracteres
+            </p>
+            {buscando && (
+              <p className="text-sm text-sky-300" aria-live="polite">
+                Buscando…
               </p>
             )}
-          {resultados.length > 0 && (
-            <ul aria-label="Clientes encontrados" className="space-y-1">
-              {resultados.map((c) => {
-                const jaEsta = clientes.some((x) => x.id === c.id);
-                return (
-                  <li key={c.id}>
-                    <button
-                      type="button"
-                      onClick={() => adicionar(c)}
-                      disabled={jaEsta || listaTravada}
-                      className={`flex min-h-11 w-full items-center justify-between gap-2 rounded-lg px-2 py-1 text-left hover:bg-white/[0.05] disabled:text-zinc-400 ${FOCO}`}
-                    >
-                      <span className="min-w-0">
-                        <span className="block break-words text-sm font-semibold text-zinc-50 [overflow-wrap:anywhere]">
-                          {c.full_name || "Sem nome"}
-                        </span>
-                        {c.email && (
-                          <span className="block break-all text-xs text-zinc-400">
-                            {c.email}
+            {erroDaBusca && (
+              <div className="space-y-1">
+                <p
+                  role="alert"
+                  className="text-sm leading-relaxed text-red-300"
+                >
+                  {erroDaBusca}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => aoDigitar(termo)}
+                  disabled={listaTravada}
+                  className={`min-h-11 text-sm font-semibold text-zinc-200 underline ${FOCO}`}
+                >
+                  Tentar de novo
+                </button>
+              </div>
+            )}
+            {!buscando &&
+              termo.trim().length >= 2 &&
+              resultados.length === 0 &&
+              !erroDaBusca && (
+                <p className="text-sm text-zinc-400">
+                  Nenhum cliente encontrado.
+                </p>
+              )}
+            {resultados.length > 0 && (
+              <ul aria-label="Clientes encontrados" className="space-y-1">
+                {resultados.map((c) => {
+                  const jaEsta = clientes.some((x) => x.id === c.id);
+                  return (
+                    <li key={c.id}>
+                      <button
+                        type="button"
+                        onClick={() => adicionar(c)}
+                        disabled={jaEsta || listaTravada}
+                        className={`flex min-h-11 w-full items-center justify-between gap-2 rounded-lg px-2 py-1 text-left hover:bg-white/[0.05] disabled:text-zinc-400 ${FOCO}`}
+                      >
+                        <span className="min-w-0">
+                          <span className="block break-words text-sm font-semibold text-zinc-50 [overflow-wrap:anywhere]">
+                            {c.full_name || "Sem nome"}
                           </span>
-                        )}
-                      </span>
-                      <span className="flex min-h-11 shrink-0 items-center gap-1 rounded-2xl border border-admin-border-strong bg-admin-raised px-3 text-sm font-semibold text-zinc-100">
-                        <UserPlus aria-hidden="true" className="size-3.5" />
-                        {jaEsta ? "Na lista" : "Adicionar"}
-                      </span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-          {resultados.length > 0 && totalDaBusca > resultados.length && (
-            <p className="text-sm leading-relaxed text-zinc-400" role="status">
-              Mostrando {resultados.length} de {totalDaBusca}. Digite o nome
-              completo, o e-mail ou o WhatsApp para achar a pessoa.
-            </p>
-          )}
+                          {c.email && (
+                            <span className="block break-all text-xs text-zinc-400">
+                              {c.email}
+                            </span>
+                          )}
+                        </span>
+                        <span className="flex min-h-11 shrink-0 items-center gap-1 rounded-2xl border border-admin-border-strong bg-admin-raised px-3 text-sm font-semibold text-zinc-100">
+                          <UserPlus aria-hidden="true" className="size-3.5" />
+                          {jaEsta ? "Na lista" : "Adicionar"}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            {resultados.length > 0 && totalDaBusca > resultados.length && (
+              <p
+                className="text-sm leading-relaxed text-zinc-400"
+                role="status"
+              >
+                Mostrando {resultados.length} de {totalDaBusca}. Digite o nome
+                completo, o e-mail ou o WhatsApp para achar a pessoa.
+              </p>
+            )}
+          </div>
 
-          <div className="border-t border-admin-border pt-2">
+          <div className="cupom-publico-selecionados min-w-0 border-t border-admin-border pt-2">
             <p className="mb-3 text-sm font-bold text-zinc-50">
               {carregandoClientes
                 ? "Carregando a lista…"

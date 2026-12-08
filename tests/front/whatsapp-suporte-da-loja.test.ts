@@ -171,10 +171,116 @@ describe("linkDeSuporteWhatsappDaLoja", () => {
     });
     expect(textoDe(link)).toContain("loja.example.com");
   });
+
+  it("espaço dentro do endereço não entra na mensagem: só entra domínio sem espaços", () => {
+    expect(
+      textoDe(
+        linkDeSuporteWhatsappDaLoja(NUMERO, {
+          nome: "X",
+          endereco: "loja exemplo .com",
+        }),
+      ),
+    ).toBe("Olá! Sou da loja X (lojaexemplo.com) e preciso de ajuda com: ");
+    expect(
+      textoDe(
+        linkDeSuporteWhatsappDaLoja(NUMERO, { endereco: "loja exemplo .com" }),
+      ),
+    ).toBe(
+      "Olá! Sou da loja do endereço lojaexemplo.com e preciso de ajuda com: ",
+    );
+  });
+
+  describe("a fronteira do limite do link (1500)", () => {
+    const NOME = "🍓".repeat(MAXIMO_DO_NOME_NO_SUPORTE);
+
+    /** Endereço (de "あ" + "a") que leva o link a EXATAMENTE `alvo` caracteres. */
+    function enderecoParaLinkDe(alvo: number): string {
+      const semEndereco = (endereco: string) =>
+        `${BASE}?text=${encodeURIComponent(
+          `Olá! Sou da loja ${NOME} (${endereco}) e preciso de ajuda com: `,
+        )}`.length;
+      const falta = alvo - semEndereco("");
+      // "あ" custa 9 caracteres codificados; "a" custa 1.
+      const endereco =
+        "あ".repeat(Math.floor(falta / 9)) + "a".repeat(falta % 9);
+      expect(semEndereco(endereco)).toBe(alvo);
+      expect(endereco.length).toBeLessThanOrEqual(100);
+      return endereco;
+    }
+
+    it("link com exatamente 1500 caracteres mantém o nome e o endereço", () => {
+      const endereco = enderecoParaLinkDe(1500);
+      const link = linkDeSuporteWhatsappDaLoja(NUMERO, {
+        nome: NOME,
+        endereco,
+      }) as string;
+      expect(link.length).toBe(1500);
+      expect(textoDe(link)).toBe(
+        `Olá! Sou da loja ${NOME} (${endereco}) e preciso de ajuda com: `,
+      );
+    });
+
+    it("link com 1501 caracteres cai para a mensagem genérica", () => {
+      const link = linkDeSuporteWhatsappDaLoja(NUMERO, {
+        nome: NOME,
+        endereco: enderecoParaLinkDe(1501),
+      }) as string;
+      expect(textoDe(link)).toBe("Olá! Preciso de ajuda com a minha loja: ");
+      expect(link.length).toBeLessThanOrEqual(1500);
+    });
+  });
 });
 
 describe("linkWhatsappDoCliente continua igual (sem texto)", () => {
   it("devolve o link puro, sem ?text=", () => {
     expect(linkWhatsappDoCliente(NUMERO)).toBe(BASE);
+  });
+});
+
+// A limpeza de "letra solta" de emoji (substituto órfão) tem de ficar IDÊNTICA
+// à versão anterior, que usava lookbehind: iPhone antigo (Safari < 16.4) não
+// entende lookbehind e a regex LANÇAVA no desenho do painel. Estes casos
+// travam o comportamento; a ausência de lookbehind em si é travada em
+// `sem-lookbehind-em-regex-do-src.test.ts`.
+describe("limpeza de substituto órfão no nome da loja", () => {
+  const ALTO = "\uD83C"; // metade de cima de um emoji, sozinha
+  const BAIXO = "\uDE00"; // metade de baixo de um emoji, sozinha
+  const EMOJI = "\uD83D\uDE00"; // 😀 inteiro (par válido)
+
+  const casos: Array<[string, string, string]> = [
+    ["emoji válido fica inteiro", `Loja ${EMOJI}`, `Loja ${EMOJI}`],
+    ["emoji válido no meio fica inteiro", `A${EMOJI}B`, `A${EMOJI}B`],
+    ["alto órfão no fim some", `Loja ${ALTO}`, "Loja"],
+    ["alto órfão no meio some", `Loja${ALTO}Doce`, "LojaDoce"],
+    ["baixo órfão no começo some", `${BAIXO}Loja`, "Loja"],
+    ["baixo órfão no meio some", `Loja${BAIXO}Doce`, "LojaDoce"],
+    ["alto seguido de par: só o órfão some", `A${ALTO}${EMOJI}`, `A${EMOJI}`],
+    [
+      "par seguido de baixo: só o órfão some",
+      `A${EMOJI}${BAIXO}B`,
+      `A${EMOJI}B`,
+    ],
+    ["baixo seguido de alto invertidos somem", `A${BAIXO}${ALTO}B`, "AB"],
+    ["texto sem emoji não muda", "Doces da Ana", "Doces da Ana"],
+  ];
+
+  it.each(casos)("%s", (_nome, entrada, esperado) => {
+    const texto = textoDe(
+      linkDeSuporteWhatsappDaLoja(NUMERO, { nome: entrada }),
+    );
+    expect(texto).toBe(`Olá! Sou da loja ${esperado} e preciso de ajuda com: `);
+  });
+
+  it("string vazia, só órfãos invertidos e null caem na mensagem genérica", () => {
+    const generica = "Olá! Preciso de ajuda com a minha loja: ";
+    expect(textoDe(linkDeSuporteWhatsappDaLoja(NUMERO, { nome: "" }))).toBe(
+      generica,
+    );
+    expect(
+      textoDe(linkDeSuporteWhatsappDaLoja(NUMERO, { nome: BAIXO + ALTO })),
+    ).toBe(generica);
+    expect(textoDe(linkDeSuporteWhatsappDaLoja(NUMERO, { nome: null }))).toBe(
+      generica,
+    );
   });
 });

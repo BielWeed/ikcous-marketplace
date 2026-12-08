@@ -1,5 +1,6 @@
 import { AdminHelpModal } from "@/components/admin/AdminHelpModal";
 import { AdminPageHeader } from "@/components/admin/AdminPageHeader";
+import "./clientes-desktop.css";
 import {
   Avatar,
   AvisoDeProblema,
@@ -148,12 +149,15 @@ export const AdminReviewsView = memo(function AdminReviewsView({
   const isOffline = useOnlineStatus();
   const { config, isLoaded: configLoaded, updateConfig } = useStore();
   const [isUpdatingConfig, setIsUpdatingConfig] = useState(false);
+  const configEmVooRef = useRef(false);
 
   const handleToggleReviews = async (checked: boolean) => {
+    if (configEmVooRef.current) return;
     if (isOffline) {
       toast.error("Você está offline");
       return;
     }
+    configEmVooRef.current = true;
     haptic.light();
     setIsUpdatingConfig(true);
     try {
@@ -173,6 +177,7 @@ export const AdminReviewsView = memo(function AdminReviewsView({
       console.error(err);
       toast.error("Erro ao atualizar a configuração");
     } finally {
+      configEmVooRef.current = false;
       setIsUpdatingConfig(false);
     }
   };
@@ -212,6 +217,18 @@ export const AdminReviewsView = memo(function AdminReviewsView({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [replyingTo, setReplyingTo] = useState<string | null>(null);
   const campoRespostaRef = useRef<HTMLTextAreaElement>(null);
+  const scrollRespostaTimerRef = useRef<number | null>(null);
+  const limparScrollRespostaTimer = useCallback(() => {
+    if (scrollRespostaTimerRef.current !== null) {
+      window.clearTimeout(scrollRespostaTimerRef.current);
+      scrollRespostaTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(
+    () => () => limparScrollRespostaTimer(),
+    [limparScrollRespostaTimer],
+  );
   const botoesResposta = useRef(new Map<string, HTMLButtonElement>());
   const botoesExcluir = useRef(new Map<string, HTMLButtonElement>());
   const tituloListaRef = useRef<HTMLHeadingElement>(null);
@@ -308,6 +325,7 @@ export const AdminReviewsView = memo(function AdminReviewsView({
 
   const fecharResposta = () => {
     if (envioDeRespostaRef.current) return;
+    limparScrollRespostaTimer();
     editorAtualRef.current = null;
     // Cancelar uma edição que não mudou nada não deixa rascunho velho para trás.
     const emEdicao = replyingTo;
@@ -362,6 +380,7 @@ export const AdminReviewsView = memo(function AdminReviewsView({
         setRascunhos((anteriores) => ({ ...anteriores, [id]: "" }));
         // Uma resposta tardia só fecha o editor que fez o envio.
         if (editorAtualRef.current === id) {
+          limparScrollRespostaTimer();
           editorAtualRef.current = null;
           setReplyingTo(null);
         }
@@ -555,13 +574,33 @@ export const AdminReviewsView = memo(function AdminReviewsView({
     ],
   );
 
+  const onReviewEventRef = useRef<() => void>(() => {});
+  useLayoutEffect(() => {
+    onReviewEventRef.current = () => {
+      void loadReviews(page, true);
+    };
+  }, [loadReviews, page]);
+
   useEffect(() => {
     if (!active) return;
     loadReviews(page, false);
+  }, [
+    page,
+    ratingFilter,
+    searchQuery,
+    statusFilter,
+    active,
+    loadReviews,
+    refreshTrigger,
+  ]);
 
+  // Assinatura de tempo real separada da paginação/filtros (mesmo padrão de
+  // AdminQAView): mudar página, busca ou filtro não derruba nem reabre o canal.
+  useEffect(() => {
+    if (!active) return;
     const unsubscribe = subscribeToReviews(
       () => {
-        loadReviews(page, true);
+        onReviewEventRef.current();
       },
       undefined,
       // Tela do painel: assina o próprio canal mesmo numa aba seguidora.
@@ -571,16 +610,7 @@ export const AdminReviewsView = memo(function AdminReviewsView({
     return () => {
       unsubscribe();
     };
-  }, [
-    page,
-    ratingFilter,
-    searchQuery,
-    statusFilter,
-    active,
-    loadReviews,
-    refreshTrigger,
-    subscribeToReviews,
-  ]);
+  }, [active, subscribeToReviews]);
 
   useRevalidarAoVoltar(
     active && !isOffline,
@@ -633,6 +663,7 @@ export const AdminReviewsView = memo(function AdminReviewsView({
         return restantes;
       });
       if (editorAtualRef.current === id) {
+        limparScrollRespostaTimer();
         editorAtualRef.current = null;
         setReplyingTo(null);
       }
@@ -640,7 +671,7 @@ export const AdminReviewsView = memo(function AdminReviewsView({
     window.addEventListener(EVENTO_AVALIACAO_EXCLUIDA, aoExcluir);
     return () =>
       window.removeEventListener(EVENTO_AVALIACAO_EXCLUIDA, aoExcluir);
-  }, []);
+  }, [limparScrollRespostaTimer]);
 
   // Comunicar estado dirty para o roteador global
   useEffect(() => {
@@ -665,6 +696,7 @@ export const AdminReviewsView = memo(function AdminReviewsView({
   // Reset helper modals when tab becomes inactive to prevent focus traps
   useEffect(() => {
     if (!active) {
+      limparScrollRespostaTimer();
       setShowHelpModal(false);
       setConfirmDeleteId(null);
       editorAtualRef.current = null;
@@ -674,7 +706,7 @@ export const AdminReviewsView = memo(function AdminReviewsView({
     return () => {
       onSetDirty?.(false);
     };
-  }, [active, onSetDirty]);
+  }, [active, onSetDirty, limparScrollRespostaTimer]);
 
   const totalPages = Math.ceil(totalReviews / pageSize);
 
@@ -945,10 +977,13 @@ export const AdminReviewsView = memo(function AdminReviewsView({
         onFocus={(e) => {
           // O teclado do celular se sobrepõe à página: traz o campo à vista.
           const campo = e.currentTarget;
-          window.setTimeout(
-            () => campo.scrollIntoView?.({ block: "center" }),
-            300,
-          );
+          limparScrollRespostaTimer();
+          scrollRespostaTimerRef.current = window.setTimeout(() => {
+            scrollRespostaTimerRef.current = null;
+            if (campo.isConnected) {
+              campo.scrollIntoView?.({ block: "center" });
+            }
+          }, 300);
         }}
         maxLength={TETO_DA_RESPOSTA_DA_LOJA}
         aria-label="Sua resposta"
@@ -1025,9 +1060,9 @@ export const AdminReviewsView = memo(function AdminReviewsView({
     return (
       <li
         key={review.id}
-        className="rounded-2xl border border-solid border-admin-border bg-admin-surface p-3.5 lg:p-6"
+        className="clientes-avaliacao rounded-2xl border border-solid border-admin-border bg-admin-surface p-3.5 lg:p-6"
       >
-        <div className="flex items-start gap-3">
+        <div className="clientes-avaliacao-identidade flex items-start gap-3">
           <Avatar nome={review.customerName} />
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5">
@@ -1073,7 +1108,7 @@ export const AdminReviewsView = memo(function AdminReviewsView({
 
         <p
           className={cn(
-            "mt-3 break-words text-base italic text-zinc-100",
+            "clientes-avaliacao-comentario mt-3 break-words text-base italic text-zinc-100",
             aberto ? "whitespace-pre-wrap" : "line-clamp-3",
           )}
         >
@@ -1129,7 +1164,12 @@ export const AdminReviewsView = memo(function AdminReviewsView({
           </button>
         )}
 
-        <div className="mt-3">
+        <div
+          className="clientes-atendimento-acoes mt-3"
+          data-acao-expandida={
+            confirmDeleteId === review.id || replyingTo === review.id
+          }
+        >
           {confirmDeleteId === review.id ? (
             <ConfirmarExclusao
               frase={
@@ -1233,18 +1273,18 @@ export const AdminReviewsView = memo(function AdminReviewsView({
   return (
     <div
       ref={viewRef}
-      className="h-auto bg-admin-bg pb-admin text-zinc-100 lg:pb-12"
+      className="clientes-atendimento h-auto bg-admin-bg pb-admin text-zinc-100 lg:pb-12"
     >
       {/* O título da tela continua existindo para o leitor de tela (h1), mas
           some da vista: o alternador logo abaixo já diz "Avaliações". */}
-      <div className="sr-only">
+      <div className="clientes-atendimento-titulo sr-only">
         <AdminPageHeader titulo={NOMES_DO_PAINEL["admin-reviews"]} />
-        <h2 ref={tituloListaRef} tabIndex={-1}>
+        <h2 ref={tituloListaRef} tabIndex={-1} className="sr-only">
           Lista de avaliações
         </h2>
       </div>
 
-      <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-4 pt-3 lg:max-w-none lg:gap-4 lg:px-6 lg:pt-6 xl:grid xl:grid-cols-2 xl:gap-x-6 xl:[&>*]:col-span-2 xl:[&>*]:min-w-0 xl:[&>:nth-child(3)]:col-span-1 xl:[&>:nth-child(4)]:col-span-1">
+      <div className="clientes-atendimento-faixa mx-auto flex w-full max-w-3xl flex-col gap-3 px-4 pt-3 lg:max-w-none lg:gap-4 lg:px-6 lg:pt-6 xl:grid xl:grid-cols-2 xl:gap-x-6 xl:[&>*]:col-span-2 xl:[&>*]:min-w-0 xl:[&>:nth-child(3)]:col-span-1 xl:[&>:nth-child(4)]:col-span-1">
         {/* Perguntas e Avaliações dividem uma porta só (Clientes): o
             alternador leva de uma à outra, e a ajuda mora ao lado. */}
         <div className="flex items-center gap-2">
@@ -1454,7 +1494,7 @@ export const AdminReviewsView = memo(function AdminReviewsView({
         )}
       </div>
 
-      <main className="mx-auto mt-4 w-full max-w-3xl px-4 lg:mt-6 lg:max-w-none lg:px-6">
+      <main className="clientes-atendimento-faixa mx-auto mt-4 w-full max-w-3xl px-4 lg:mt-6 lg:max-w-none lg:px-6">
         {isOffline && (
           <div className="mb-3">
             <AvisoDeProblema>
@@ -1509,7 +1549,10 @@ export const AdminReviewsView = memo(function AdminReviewsView({
         ) : adminReviews.length === 0 ? (
           !erroDaListagemAdmin && renderEmpty()
         ) : (
-          <ul className="space-y-3 xl:grid xl:grid-cols-2 xl:items-start xl:gap-6 xl:space-y-0 xl:[&>li:last-child:nth-child(odd)]:col-span-2">
+          <ul
+            data-avaliacoes-lista={detalhado ? "detalhado" : "compacto"}
+            className="space-y-3 lg:space-y-0"
+          >
             {adminReviews.map(renderReview)}
           </ul>
         )}

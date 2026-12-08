@@ -1,12 +1,6 @@
 {
   "$schema": "https://unpkg.com/knip@5/schema.json",
-  "entry": [
-    "src/main.tsx",
-    "src/sw/sw.ts",
-    "src/state-worker.ts",
-    "src/shared-brain.ts",
-    "supabase/functions/*/index.ts"
-  ],
+  "entry": ["src/main.tsx", "src/sw/sw.ts", "supabase/functions/*/index.ts"],
   "project": ["src/**/*.{ts,tsx}", "supabase/functions/**/*.ts"],
   "ignore": ["src/**/*.d.ts"]
 }

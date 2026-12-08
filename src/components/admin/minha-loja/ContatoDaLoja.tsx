@@ -1,3 +1,4 @@
+import { RascunhosBufferizados } from "@/components/admin/rascunhos-bufferizados";
 import { AcaoDaBarra } from "@/components/layouts/AcaoDaBarra";
 import { useStore } from "@/contexts/StoreContext";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
@@ -5,7 +6,14 @@ import { mensagemDeErroDoPainel } from "@/lib/erro-do-painel";
 import { normalizarFraseDeCompartilhar } from "@/lib/mensagem-de-compartilhar";
 import type { EditorDeMinhaLoja } from "@/views/admin/AdminAboutStoreView";
 import { RefreshCw, Save } from "lucide-react";
-import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { toast } from "sonner";
 import { MensagemDeCompartilhar } from "./MensagemDeCompartilhar";
 import { WhatsAppDaLoja } from "./WhatsAppDaLoja";
@@ -45,6 +53,14 @@ export const ContatoDaLoja = memo(function ContatoDaLoja({
   const [texto, setTexto] = useState(baseTexto);
   const [carga, setCarga] = useState({ texto: baseTexto, id: 0 });
   const [salvando, setSalvando] = useState(false);
+  const camposPendentesRef = useRef(new Set<string>());
+  const [temRascunhoPendente, setTemRascunhoPendente] = useState(false);
+  const informarRascunho = useCallback((campo: string, pendente: boolean) => {
+    const campos = camposPendentesRef.current;
+    if (pendente) campos.add(campo);
+    else campos.delete(campo);
+    setTemRascunhoPendente(campos.size > 0);
+  }, []);
   const fraseParaGravar = normalizarFraseDeCompartilhar(texto);
 
   // Config que chega depois (carga assíncrona, salvamento): o campo adota o
@@ -77,13 +93,15 @@ export const ContatoDaLoja = memo(function ContatoDaLoja({
   // O sinal que liga a guarda do App: com alteração não salva (ou salvando) o
   // App sabe que há trabalho em aberto antes de a lojista sair da tela. Nada
   // aqui desmonta ao navegar — este sinal é a guarda.
-  const pendente = alterado || salvando;
+  const onDirtyChangeRef = useRef(onDirtyChange);
+  useLayoutEffect(() => {
+    onDirtyChangeRef.current = onDirtyChange;
+  });
+  const pendente = alterado || temRascunhoPendente || salvando;
   useEffect(() => {
-    onDirtyChange?.(pendente);
-  }, [pendente, onDirtyChange]);
-  useEffect(() => {
-    return () => onDirtyChange?.(false);
-  }, [onDirtyChange]);
+    onDirtyChangeRef.current?.(pendente);
+  }, [pendente]);
+  useEffect(() => () => onDirtyChangeRef.current?.(false), []);
 
   useLayoutEffect(() => {
     onRegistrarSalvamento?.({ alterado, salvar });
@@ -143,46 +161,54 @@ export const ContatoDaLoja = memo(function ContatoDaLoja({
   }
 
   return (
-    <div className="space-y-6">
-      <WhatsAppDaLoja
-        valor={whatsapp}
-        onMudar={setWhatsapp}
-        desabilitado={offline}
-      />
-
-      <div className="border-t border-admin-border pt-6">
-        <MensagemDeCompartilhar
-          texto={texto}
-          carga={carga}
-          onMudar={setTexto}
+    <RascunhosBufferizados.Provider value={informarRascunho}>
+      <div className="space-y-6">
+        <WhatsAppDaLoja
+          valor={whatsapp}
+          onMudar={setWhatsapp}
           desabilitado={offline}
-          onSetBackOverride={onSetBackOverride}
         />
-      </div>
 
-      {!onRegistrarSalvamento && (
-        <AcaoDaBarra ativa={ativa} aria-label="Ações do contato da loja">
-          <button
-            type="button"
-            onClick={() => void salvar()}
-            disabled={!isLoaded || offline || salvando || !alterado}
-            title="Salva o WhatsApp e a mensagem de compartilhamento"
-            className="admin-barra-principal flex min-h-14 w-full items-center justify-center gap-2 rounded-xl bg-foreground px-5 text-xs font-black uppercase tracking-[0.12em] text-background transition-all hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-admin-bg active:scale-[0.98] disabled:pointer-events-none disabled:opacity-50 disabled:grayscale"
-          >
-            {salvando ? (
-              <>
-                <RefreshCw aria-hidden="true" className="size-4 animate-spin" />
-                <span>Salvando...</span>
-              </>
-            ) : (
-              <>
-                <Save aria-hidden="true" className="size-4" />
-                <span>Salvar contato</span>
-              </>
-            )}
-          </button>
-        </AcaoDaBarra>
-      )}
-    </div>
+        <div
+          data-minha-loja-contato-mensagem=""
+          className="border-t border-admin-border pt-6"
+        >
+          <MensagemDeCompartilhar
+            texto={texto}
+            carga={carga}
+            onMudar={setTexto}
+            desabilitado={offline}
+            onSetBackOverride={onSetBackOverride}
+          />
+        </div>
+
+        {!onRegistrarSalvamento && (
+          <AcaoDaBarra ativa={ativa} aria-label="Ações do contato da loja">
+            <button
+              type="button"
+              onClick={() => void salvar()}
+              disabled={!isLoaded || offline || salvando || !alterado}
+              title="Salva o WhatsApp e a mensagem de compartilhamento"
+              className="admin-barra-principal flex min-h-14 w-full items-center justify-center gap-2 rounded-xl bg-foreground px-5 text-xs font-black uppercase tracking-[0.12em] text-background transition-all hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-admin-bg active:scale-[0.98] disabled:pointer-events-none disabled:opacity-50 disabled:grayscale"
+            >
+              {salvando ? (
+                <>
+                  <RefreshCw
+                    aria-hidden="true"
+                    className="size-4 animate-spin"
+                  />
+                  <span>Salvando...</span>
+                </>
+              ) : (
+                <>
+                  <Save aria-hidden="true" className="size-4" />
+                  <span>Salvar contato</span>
+                </>
+              )}
+            </button>
+          </AcaoDaBarra>
+        )}
+      </div>
+    </RascunhosBufferizados.Provider>
   );
 });

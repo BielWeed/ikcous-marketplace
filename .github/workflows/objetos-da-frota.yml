@@ -10,9 +10,8 @@
 # é a loja de desenvolvimento. Rodar todas as lojas a cada PR seria caro e
 # instável; aqui é UMA loja por execução, escolhida no menu.
 #
-# PROJETO: menu fechado (choice) GERADO de scripts/frota/lojas.json (só lojas
-# assinantes) e VALIDADO de novo contra ele antes de qualquer segredo. Nunca um
-# ref de texto livre: o script recebe só `--loja <nome>` e tira o ref E o nome do
+# PROJETO: chave de loja assinante (string) validada contra scripts/frota/lojas.json
+# antes de qualquer segredo. Nunca um ref de texto livre: o script recebe só `--loja <nome>` e tira o ref E o nome do
 # segredo do cadastro; loja legado ou desconhecida é recusada antes de qualquer
 # fetch.
 #
@@ -40,15 +39,10 @@ on:
   workflow_dispatch:
     inputs:
       projeto:
-        description: "Loja a conferir: o nome EXATO de uma loja assinante de scripts/frota/lojas.json; loja desconhecida e recusada antes de qualquer segredo"
+        description: "Chave de loja assinante em scripts/frota/lojas.json (ex.: ikcous-publicada, savy); loja desconhecida ou nao assinante e recusada antes de qualquer segredo"
         required: true
-        type: choice
+        type: string
         default: savy
-        options:
-          # LOJAS-OPCOES-ASSINANTES-INICIO (gerado de scripts/frota/lojas.json por scripts/frota/lojas-nos-workflows.cjs --escrever; nao editar a mao)
-          - ikcous-publicada
-          - savy
-          # LOJAS-OPCOES-ASSINANTES-FIM
       expected_sha:
         description: "OBRIGATORIO: o SHA completo (40 hex) do commit deste run (igual ao GITHUB_SHA)"
         required: true

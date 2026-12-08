@@ -357,6 +357,7 @@ export function GaleriaDoProduto({
   return (
     <>
       <div
+        data-produto-peca="foto"
         className={cn(
           "group relative aspect-[4/3] overflow-hidden rounded-b-[2rem] bg-[#F8F9FA] sm:aspect-[4/3]",
           "lg:aspect-square lg:w-full lg:max-h-[calc(100dvh-var(--header-height)-220px)] lg:rounded-3xl",
@@ -497,6 +498,7 @@ export function GaleriaDoProduto({
 
       {computador && varias && (
         <div
+          data-produto-peca="miniaturas"
           className="lg:mt-4 lg:flex lg:flex-wrap lg:gap-3"
           role="group"
           aria-label="Fotos do produto"

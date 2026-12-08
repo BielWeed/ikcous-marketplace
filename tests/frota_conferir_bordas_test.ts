@@ -18,7 +18,7 @@
  *  - o destino canônico (publicUrl): cada defeito de formato, destino fora do
  *    inventário, destino que não responde 200 hit, destino de OUTRA loja;
  *  - a lista de aliases da Vercel: `next` fora do formato, item sem alias,
- *    teto de 60 páginas (lista incompleta), falha na 2ª página, página que
+ *    teto de páginas (MAX_PAGINAS_ALIASES; lista incompleta), falha na 2ª página, página que
  *    repete, alias fora do contrato (só 3 nomes na mensagem), extras resolvidos
  *    um a um, produção oficial ilegível.
  *
@@ -32,7 +32,10 @@ import {
   assertThrows,
 } from "https://deno.land/std@0.177.0/testing/asserts.ts";
 import {
+  MAX_PAGINAS_ALIASES,
+  PORTEIRO_BANCO_INDISPONIVEL,
   agruparPorSha,
+  bancoIndisponivel,
   classificar,
   conferirFrota,
   consultarVercel,
@@ -40,6 +43,7 @@ import {
   extrairRefsSupabase,
   extrairTitulo,
   inventariar,
+  lojaForaDoAr,
   main,
   maioriaEstrita,
   montarContexto,
@@ -1179,40 +1183,44 @@ Deno.test("aliases: um item ruim no meio da página (sem alias, vazio, não-obje
   }
 });
 
-Deno.test("aliases: o teto é de 60 páginas — no 60º pedido a lista sai INCOMPLETA (nunca completa) e o 61º não acontece", async () => {
+Deno.test("aliases: o teto é MAX_PAGINAS_ALIASES páginas — no último pedido a lista sai INCOMPLETA (nunca completa) e o seguinte não acontece", async () => {
+  const totalFalsas = MAX_PAGINAS_ALIASES + 40;
   const { executor, chamadas } = executorFalso({
-    paginas: Array.from({ length: 100 }, (_, i) => ({
+    paginas: Array.from({ length: totalFalsas }, (_, i) => ({
       aliases: [aliasOk(`a${i}.example.app`)],
-      pagination: { next: 1000 - i },
+      pagination: { next: totalFalsas * 10 - i },
     })),
   });
   const r = await consultarVercel(POLITICA, [], executor);
   assertEquals(r.ok, true);
-  assertEquals(chamadas.paginas.length, 60);
-  assertEquals(r.aliasesProjeto.length, 60);
+  assertEquals(chamadas.paginas.length, MAX_PAGINAS_ALIASES);
+  assertEquals(r.aliasesProjeto.length, MAX_PAGINAS_ALIASES);
   assertEquals(r.listaCompleta, false);
   assert(
     r.avisos.some((a) => a.includes("lista de aliases do projeto INCOMPLETA")),
   );
 });
 
-Deno.test("aliases: acabar exatamente na página 60 (sem next) ainda é lista COMPLETA", async () => {
+Deno.test("aliases: acabar exatamente na página MAX_PAGINAS_ALIASES (sem next) ainda é lista COMPLETA", async () => {
   const { executor, chamadas } = executorFalso({
-    paginas: Array.from({ length: 60 }, (_, i) => ({
+    paginas: Array.from({ length: MAX_PAGINAS_ALIASES }, (_, i) => ({
       aliases: [aliasOk(`a${i}.example.app`)],
-      pagination: { next: i === 59 ? null : 1000 - i },
+      pagination: {
+        next:
+          i === MAX_PAGINAS_ALIASES - 1 ? null : MAX_PAGINAS_ALIASES * 10 - i,
+      },
     })),
   });
   const r = await consultarVercel(POLITICA, [], executor);
-  assertEquals(chamadas.paginas.length, 60);
+  assertEquals(chamadas.paginas.length, MAX_PAGINAS_ALIASES);
   assertEquals(r.listaCompleta, true);
 });
 
 Deno.test("aliases: o 'until' da página seguinte é next+1 (o alias que empata com o último não se perde)", async () => {
   const { executor, chamadas } = executorFalso({
     paginas: [
-      { aliases: [aliasOk("a.example.app")], pagination: { next: 1000 } },
-      { aliases: [aliasOk("b.example.app")], pagination: { next: "2000" } },
+      { aliases: [aliasOk("a.example.app")], pagination: { next: 2000 } },
+      { aliases: [aliasOk("b.example.app")], pagination: { next: "1000" } },
       {
         aliases: [aliasOk("c.example.app")],
         pagination: { next: "token-opaco" },
@@ -1222,8 +1230,8 @@ Deno.test("aliases: o 'until' da página seguinte é next+1 (o alias que empata 
   });
   await consultarVercel(POLITICA, [], executor);
   assertEquals(chamadas.paginas.length, 4);
-  assertStringIncludes(chamadas.paginas[1], "&until=1001");
-  assertStringIncludes(chamadas.paginas[2], "&until=2001");
+  assertStringIncludes(chamadas.paginas[1], "&until=2001");
+  assertStringIncludes(chamadas.paginas[2], "&until=1001");
   assertStringIncludes(chamadas.paginas[3], "&until=token-opaco");
   assert(!chamadas.paginas[0].includes("until"));
 });
@@ -2002,4 +2010,98 @@ Deno.test("main: FROTA_URL_MODELO troca o endereço sondado; FROTA_TIMEOUT_MS va
       `FROTA_TIMEOUT_MS=${valor}`,
     );
   }
+});
+
+// ---------------------------------------------------- caça de mutantes 3 (02/12): o contrato de "fora do ar" em TODAS as amostras
+
+/** Uma sonda de "/" com as amostras dadas; a ficha é a da 1ª e as amostras já passaram pela comparação (estavel: true). */
+const sondaComAmostras = (amostras) => ({
+  dominio: "a.example.app",
+  amostras,
+  ficha: { ...amostras[0], estavel: true },
+});
+
+const PARADA = {
+  status: 503,
+  caderneta: "hit",
+  porteiro: "adormecida",
+  estado: "adormecida",
+  refPorteiro: REF_A,
+  titulo: "Loja fechada",
+  refs: [],
+};
+
+Deno.test("lojaForaDoAr: o contrato vale em CADA amostra (status, porteiro, ESTADO e ref), não só na primeira (mutante C07)", () => {
+  assertEquals(lojaForaDoAr(sondaComAmostras([PARADA, PARADA, PARADA])), {
+    estado: "adormecida",
+    ref: REF_A,
+  });
+  // uma loja que paga e responde 503 + x-ikcous-porteiro: adormecida SEM o x-ikcous-estado na 2ª ou 3ª amostra não é "dormindo"
+  for (const [campo, ruim] of [
+    ["estado", undefined],
+    ["estado", "encerrada"],
+    ["porteiro", "ok"],
+    ["status", 200],
+    ["refPorteiro", REF_B],
+  ]) {
+    for (const posicao of [1, 2]) {
+      const amostras = [PARADA, PARADA, PARADA].map((a, i) =>
+        i === posicao ? { ...a, [campo]: ruim } : a,
+      );
+      assertEquals(
+        lojaForaDoAr(sondaComAmostras(amostras)),
+        null,
+        `${campo}=${ruim} na amostra ${posicao + 1}`,
+      );
+    }
+  }
+});
+
+Deno.test("classificar: loja com a 2ª amostra de '/' sem x-ikcous-estado NÃO é ADORMECIDA (alega fora do ar sem provar: ESTADO_INESPERADO)", () => {
+  const amostras = [PARADA, { ...PARADA, estado: undefined }, PARADA];
+  const r = classificar(
+    ALVO_LOJA,
+    { ...sondaDeLoja(versaoDe()), ...sondaComAmostras(amostras) },
+    CTX,
+  );
+  assert(r.classe !== "ADORMECIDA", JSON.stringify(r));
+  assertEquals(r.classe, "ESTADO_INESPERADO", JSON.stringify(r));
+});
+
+const BANCO_FORA = {
+  status: 503,
+  caderneta: "hit",
+  porteiro: PORTEIRO_BANCO_INDISPONIVEL,
+  estado: null,
+  refPorteiro: null,
+  titulo: "Manutenção",
+  refs: [],
+};
+
+Deno.test("bancoIndisponivel: as TRÊS amostras têm de dizer banco-indisponivel; uma só não basta (mutante C14)", () => {
+  assertEquals(
+    bancoIndisponivel(sondaComAmostras([BANCO_FORA, BANCO_FORA, BANCO_FORA])),
+    true,
+  );
+  // 503 nas três, mas só a 1ª com o marcador (as chaves de comparação da ficha não veem o porteiro: estavel segue true)
+  const outro = { ...BANCO_FORA, porteiro: "vercel" };
+  for (const amostras of [
+    [BANCO_FORA, outro, outro],
+    [outro, BANCO_FORA, BANCO_FORA],
+    [BANCO_FORA, BANCO_FORA, outro],
+  ])
+    assertEquals(bancoIndisponivel(sondaComAmostras(amostras)), false);
+});
+
+Deno.test("classificar: loja com HTTP 500, caderneta hit e porteiro ok é ESTADO_INESPERADO (mutante C18: o 200 se exige)", () => {
+  const r = classificar(
+    ALVO_LOJA,
+    sondaDeLoja(versaoDe(), { status: 500 }),
+    CTX,
+  );
+  assertEquals(r.classe, "ESTADO_INESPERADO", JSON.stringify(r));
+  assert(
+    resumo(r).some((l) => l.includes("loja respondeu HTTP 500, esperado 200")),
+    resumo(r).join("\n"),
+  );
 });

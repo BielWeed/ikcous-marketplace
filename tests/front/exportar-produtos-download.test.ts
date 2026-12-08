@@ -160,6 +160,43 @@ describe("download do catálogo pela porta já usada no painel", () => {
     expect(await exportarProdutosPlanilha(opcoes)).toBe("csv");
     expect(links[0].download).toMatch(/\.csv$/);
   });
+  it("campos numéricos corrompidos vindos da RPC geram XLSX válido em vez de derrubar para CSV com NaN", async () => {
+    rpc.mockReturnValue(
+      resposta({
+        data: [
+          {
+            ...linha("p1"),
+            custo: "",
+            preco_original: "Infinity",
+            peso_kg: "abc",
+          },
+          {
+            ...linha("p2"),
+            custo: "abc",
+            preco_venda: "Infinity",
+            estoque: "abc",
+            largura_cm: "",
+          },
+        ],
+        total_count: 2,
+      }),
+    );
+    const gerar = vi.spyOn(planilha, "gerarXlsx");
+    expect(await exportarProdutosPlanilha(opcoes)).toBe("xlsx");
+    expect(links[0].download).toMatch(/\.xlsx$/);
+    const linhas = gerar.mock.calls[0][0];
+    const indice = (titulo: string) => linhas[0].indexOf(titulo);
+    // p1: custo "" virou vazio (não 0), lucro e margem vazios, preço preservado
+    expect(linhas[1][indice("Custo (R$)")]).toBe("");
+    expect(linhas[1][indice("Lucro por unidade (R$)")]).toBe("");
+    expect(linhas[1][indice("Margem (%)")]).toBe("");
+    expect(linhas[1][indice("Preço original (R$)")]).toBe("");
+    expect(linhas[1][indice("Peso (kg)")]).toBe("");
+    // p2: nenhum NaN ou Infinity chega ao gerador de XLSX
+    expect(
+      linhas.flat().some((v) => typeof v === "number" && !Number.isFinite(v)),
+    ).toBe(false);
+  });
   it("permissão perdida na geração do XLSX impede também o fallback e o download", async () => {
     rpc.mockReturnValue(resposta({ data: [linha("p1")], total_count: 1 }));
     vi.spyOn(planilha, "gerarXlsx").mockImplementationOnce(() => {

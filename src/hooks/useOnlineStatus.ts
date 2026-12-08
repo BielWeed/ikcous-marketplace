@@ -75,10 +75,18 @@ function releaseChecking(gen: number): void {
   if (checkingGen === gen) checkingGen = null;
 }
 
+function clearRetryTimeout(): void {
+  if (retryTimeoutId !== null) {
+    clearTimeout(retryTimeoutId);
+    retryTimeoutId = null;
+  }
+}
+
 async function verifyConnection(gen: number, isRetry = false): Promise<void> {
   if (gen !== generation) return;
   if (checkingGen !== null) return;
   checkingGen = gen;
+  clearRetryTimeout();
 
   if (!navigator.onLine) {
     publish({ isOffline: true, latency: 0, quality: "offline" });
@@ -113,21 +121,27 @@ async function verifyConnection(gen: number, isRetry = false): Promise<void> {
     }, PRAZO_DA_SONDA_MS);
 
     const startTime = Date.now();
-    const res = await fetch(`${url}/rest/v1/banners?select=id&limit=1`, {
-      method: "GET",
-      headers: {
-        apikey: anonKey,
-        Authorization: `Bearer ${anonKey}`,
+    const res = await fetch(
+      `${url.replace(/\/$/, "")}/rest/v1/banners?select=id&limit=1`,
+      {
+        method: "GET",
+        headers: {
+          apikey: anonKey,
+          Authorization: `Bearer ${anonKey}`,
+        },
+        cache: "no-store",
+        signal: controller.signal,
       },
-      cache: "no-store",
-      signal: controller.signal,
-    });
+    );
 
     const latency = Date.now() - startTime;
 
     if (gen !== generation) return;
 
-    const isGatewayError = res.status >= 502 && res.status <= 504;
+    // 502-504 do gateway e 520+ da borda do Supabase (540 projeto pausado, 544
+    // tempo esgotado, 546). 500/501/505 seguem fora: erro da consulta, não queda.
+    const isGatewayError =
+      (res.status >= 502 && res.status <= 504) || res.status >= 520;
 
     // Um 502/503/504 isolado é o SERVIDOR com problema, não a internet da
     // cliente — ela pode estar perfeitamente online. Antes de virar
@@ -136,6 +150,7 @@ async function verifyConnection(gen: number, isRetry = false): Promise<void> {
     // falha persistir na confirmação.
     if (isGatewayError && !isRetry) {
       releaseChecking(gen);
+      clearRetryTimeout();
       retryTimeoutId = setTimeout(() => {
         retryTimeoutId = null;
         verifyConnection(gen, true);
@@ -154,11 +169,13 @@ async function verifyConnection(gen: number, isRetry = false): Promise<void> {
       quality = "good";
     }
 
+    clearRetryTimeout();
     publish({ isOffline, latency, quality });
   } catch {
     if (gen !== generation) return;
     if (!isRetry) {
       releaseChecking(gen);
+      clearRetryTimeout();
       retryTimeoutId = setTimeout(() => {
         retryTimeoutId = null;
         verifyConnection(gen, true);
@@ -190,6 +207,7 @@ function handleOnline(): void {
 }
 
 function handleOffline(): void {
+  clearRetryTimeout();
   publish({ isOffline: true, latency: 0, quality: "offline" });
 }
 
@@ -241,10 +259,7 @@ function stop(): void {
     clearInterval(heartbeatId);
     heartbeatId = null;
   }
-  if (retryTimeoutId !== null) {
-    clearTimeout(retryTimeoutId);
-    retryTimeoutId = null;
-  }
+  clearRetryTimeout();
   if (sondaEmVoo !== null) {
     // A geração já foi invalidada acima: o `catch` da sonda abortada vira
     // no-op e o `finally` dela limpa o prazo.
@@ -274,6 +289,71 @@ function getServerSnapshot(): Diagnostics {
   return { isOffline: false, latency: 0, quality: "excellent" };
 }
 
+function computeInitialPassiveOffline(): boolean {
+  try {
+    return typeof navigator !== "undefined" && navigator.onLine === false;
+  } catch {
+    return false;
+  }
+}
+
+let passiveOffline: boolean = computeInitialPassiveOffline();
+const passiveListeners = new Set<() => void>();
+
+function publishPassive(next: boolean): void {
+  if (passiveOffline === next) return;
+  passiveOffline = next;
+  for (const listener of passiveListeners) listener();
+}
+
+function handlePassiveOnline(): void {
+  publishPassive(false);
+}
+
+function handlePassiveOffline(): void {
+  publishPassive(true);
+}
+
+function startPassive(): void {
+  if (typeof window === "undefined") return;
+  passiveOffline = computeInitialPassiveOffline();
+  window.addEventListener("online", handlePassiveOnline);
+  window.addEventListener("offline", handlePassiveOffline);
+}
+
+function stopPassive(): void {
+  if (typeof window === "undefined") return;
+  window.removeEventListener("online", handlePassiveOnline);
+  window.removeEventListener("offline", handlePassiveOffline);
+}
+
+function subscribePassive(onStoreChange: () => void): () => void {
+  passiveListeners.add(onStoreChange);
+  if (passiveListeners.size === 1) {
+    startPassive();
+  }
+  return () => {
+    passiveListeners.delete(onStoreChange);
+    if (passiveListeners.size === 0) {
+      stopPassive();
+    }
+  };
+}
+
+function getPassiveOfflineSnapshot(): boolean {
+  return passiveListeners.size > 0
+    ? passiveOffline
+    : computeInitialPassiveOffline();
+}
+
+function getActiveOfflineSnapshot(): boolean {
+  return currentDiagnostics.isOffline;
+}
+
+function getOfflineServerSnapshot(): boolean {
+  return false;
+}
+
 /**
  * useConnectionDiagnostics - Hook para obter dados detalhados da qualidade de conexão.
  * Mede latência (RTT) real contra a API do Supabase e retorna métricas detalhadas.
@@ -286,10 +366,16 @@ export function useConnectionDiagnostics(): Diagnostics {
 }
 
 /**
- * useOnlineStatus - Hook legado para detectar reativamente se a conexão caiu.
- * Mantido para compatibilidade total com os componentes existentes.
+ * useOnlineStatus - Hook para detectar reativamente se a conexão caiu.
+ * Sem opções (ou `{ passivo: false }`), compartilha a sonda ativa de 15s.
+ * Com `{ passivo: true }`, escuta apenas `navigator.onLine` e eventos
+ * `online`/`offline` do navegador, sem disparar `fetch` nem `setInterval`.
  */
-export function useOnlineStatus(): boolean {
-  const { isOffline } = useConnectionDiagnostics();
-  return isOffline;
+export function useOnlineStatus(opcoes?: { passivo?: boolean }): boolean {
+  const passivo = opcoes?.passivo === true;
+  return useSyncExternalStore(
+    passivo ? subscribePassive : subscribe,
+    passivo ? getPassiveOfflineSnapshot : getActiveOfflineSnapshot,
+    getOfflineServerSnapshot,
+  );
 }

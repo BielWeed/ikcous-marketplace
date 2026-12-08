@@ -32,6 +32,7 @@ import { useConfirmarAcao } from "@/hooks/useConfirmarAcao";
 import { useDevolucaoConcluidaDoPedido } from "@/hooks/useDevolucaoConcluidaDoPedido";
 import { useDevolucoesDoPedidoAdmin } from "@/hooks/useDevolucoesDoPedidoAdmin";
 import { instanteDoDia, useDiaDeSaoPaulo } from "@/hooks/useDiaDeSaoPaulo";
+import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
 import { abrirWhatsapp } from "@/lib/abrir-whatsapp";
 import {
   DEPOIS_DO_DIA_COM_CLIENTE,
@@ -85,6 +86,7 @@ import { textoCancelamentoDoPainel } from "@/lib/texto-cancelamento-do-painel";
 import { textoSemControlesDeDirecao } from "@/lib/texto-sem-controles-de-direcao";
 import { tipoDeEntregaDoPedido } from "@/lib/tipo-de-entrega-do-pedido";
 import { cn } from "@/lib/utils";
+import { DIAS_PARA_VENCER_PEDIDO_DE_CONTA } from "@/lib/vagas-de-visitante";
 import { linkWhatsappDoCliente } from "@/lib/whatsapp-do-cliente";
 import type { Order, OrderStatus, PaymentStatus } from "@/types";
 import {
@@ -112,6 +114,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { toast } from "sonner";
+import { AvisoDeReembolsoEmDobro } from "./AvisoDeReembolsoEmDobro";
 import {
   AvisoFalhaNaLeituraDasDevolucoes,
   DevolucaoDoPedidoAdminCard,
@@ -134,6 +137,26 @@ const statusFlow: OrderStatus[] = [
   "shipping",
   "delivered",
 ];
+
+function adicionarId(
+  atual: ReadonlySet<string>,
+  id: string,
+): ReadonlySet<string> {
+  if (atual.has(id)) return atual;
+  const proximo = new Set(atual);
+  proximo.add(id);
+  return proximo;
+}
+
+function removerId(
+  atual: ReadonlySet<string>,
+  id: string,
+): ReadonlySet<string> {
+  if (!atual.has(id)) return atual;
+  const proximo = new Set(atual);
+  proximo.delete(id);
+  return proximo;
+}
 
 // Os três estados em que a cobrança online não se resolveu a favor do
 // lojista: dinheiro ainda não entrou (ou não vai entrar). Avançar o pedido
@@ -422,8 +445,11 @@ const lerNotaInterna = async (pedidoId: string, sinal?: AbortSignal) => {
     .from("marketplace_order_internal_notes")
     .select("note, updated_at")
     .eq("order_id", pedidoId);
-  if (sinal) consulta.abortSignal(sinal);
-  const { data, error } = await consulta.maybeSingle();
+  const comSinal =
+    (sinal && typeof consulta.abortSignal === "function"
+      ? consulta.abortSignal(sinal)
+      : undefined) ?? consulta;
+  const { data, error } = await comSinal.maybeSingle();
   if (error) throw error;
   return {
     note: data?.note || "",
@@ -590,9 +616,12 @@ function OrderHeader({
     order.canal,
     devolucaoConcluida,
   ).includes("precisa de atenção");
-  // lote-792: o pedido de visitante que ninguém aceitou em 72 h é cancelado
-  // pelo banco; sem o motivo, a lojista não sabia por que a venda sumiu.
+  // lote-792: o pedido que ninguém aceitou a tempo (visitante 72 h, conta
+  // 7 dias) é cancelado pelo banco; sem o motivo, a lojista não sabia por que
+  // a venda sumiu.
   const canceladoSozinho = useCanceladoSozinhoDoPedido(order);
+  const prazoDoCancelamentoSozinho =
+    order.userId == null ? "72 h" : `${DIAS_PARA_VENCER_PEDIDO_DE_CONTA} dias`;
 
   return (
     <header className="space-y-2">
@@ -657,7 +686,7 @@ function OrderHeader({
             <p className="text-sm font-medium text-red-400">Pedido cancelado</p>
             <p className="mt-0.5 text-xs text-zinc-400">
               {canceladoSozinho
-                ? "Cancelado sozinho: ninguém aceitou em 72 h."
+                ? `Cancelado sozinho: ninguém aceitou em ${prazoDoCancelamentoSozinho}.`
                 : "Este pedido foi cancelado e não pode prosseguir."}
             </p>
           </div>
@@ -752,7 +781,10 @@ function OrderActionBar({
   // competem. Linha separadora embaixo (border-b): ela é o teto da ficha.
   // Fundo OPACO: o conteúdo rola por baixo e não pode aparecer através.
   return (
-    <div className="sticky top-0 z-40 border-b border-admin-border bg-admin-bg">
+    <div
+      data-pedidos-acoes-ficha=""
+      className="sticky top-0 z-40 border-b border-admin-border bg-admin-bg"
+    >
       <div className="mx-auto flex w-full max-w-[600px] items-center gap-2 px-4 py-3 xl:max-w-none xl:px-6">
         {podeCancelar && (
           <Button
@@ -855,7 +887,11 @@ function OrderStepperPipeline({
   const currentStepperIndex = indiceAtivo;
 
   return (
-    <ol aria-label="Etapas do pedido" className="flex w-full items-start px-1">
+    <ol
+      aria-label="Etapas do pedido"
+      data-pedidos-etapas=""
+      className="flex w-full items-start px-1"
+    >
       {passos.map(({ step }, idx) => {
         const isCompleted = idx < currentStepperIndex;
         const isActive = idx === currentStepperIndex;
@@ -1278,6 +1314,7 @@ function OrderItemsCard({
 
 interface OrderFinanceCardProps {
   order: Order;
+  active?: boolean;
   /** Prova de devolução concluída (ver `OrderHeaderProps.devolucaoConcluida`). */
   devolucaoConcluida: boolean;
   leituraDeDevolucoes: ReturnType<typeof useDevolucoesDoPedidoAdmin>;
@@ -1295,6 +1332,7 @@ interface OrderFinanceCardProps {
 // para o bloco "Itens".
 function OrderFinanceCard({
   order,
+  active = true,
   devolucaoConcluida,
   leituraDeDevolucoes,
   onRegistrarPagamento,
@@ -1306,8 +1344,9 @@ function OrderFinanceCard({
   // está anulando ou digitou é amarrado ao ID do pedido, nunca a um booleano:
   //  - `anuladoId` segura o aviso de sucesso mesmo depois que o pedido muda
   //    para cancelado (a regra do botão passa a dizer não e o aviso sumiria);
-  //  - `anulandoId` segura a peça no ar enquanto a chamada está em voo (o
-  //    tempo real pode trazer o pedido cancelado antes da resposta);
+  //  - `anulandoIds` segura cada pedido no ar enquanto a chamada está em voo
+  //    (o tempo real pode trazer o pedido cancelado antes da resposta, e trocar
+  //    para B e concluir B não pode destravar A);
   //  - `key={order.id}` na peça zera a pergunta aberta e o motivo digitado.
   const { anular } = useAnularVendaDoBalcao();
   const dia = useDiaDeSaoPaulo(order.canal === "presencial");
@@ -1315,7 +1354,9 @@ function OrderFinanceCard({
   const podeAnular = podeAnularVendaDoBalcao(order, hoje);
   const prazoEncerrado = anulacaoDoBalcaoPassouDoDia(order, hoje);
   const [anuladoId, setAnuladoId] = useState<string | null>(null);
-  const [anulandoId, setAnulandoId] = useState<string | null>(null);
+  const [anulandoIds, setAnulandoIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   // Trocou de pedido: o aviso de A não volta quando se reabre A (A já está
   // cancelada; a peça, remontada, ofereceria anular de novo). Ajuste de estado
   // durante a renderização, o padrão documentado do React para isto.
@@ -1326,13 +1367,13 @@ function OrderFinanceCard({
   }
   const anularEstePedido = async (motivo: string) => {
     const id = order.id;
-    setAnulandoId(id);
+    setAnulandoIds((atual) => adicionarId(atual, id));
     try {
       const resultado = await anular(id, motivo);
       setAnuladoId(id);
       return resultado;
     } finally {
-      setAnulandoId(null);
+      setAnulandoIds((atual) => removerId(atual, id));
     }
   };
   // T3 (lote B, 12/09) — a frase-situação do dinheiro responde "esse pedido
@@ -1434,7 +1475,10 @@ function OrderFinanceCard({
       </div>
 
       {onRegistrarPagamento && mostraRegistroDePagamento && (
-        <div className="flex items-center justify-between gap-2 border-t border-admin-border pt-4">
+        <div
+          data-pedidos-recebimento=""
+          className="flex items-center justify-between gap-2 border-t border-admin-border pt-4"
+        >
           {order.pagamentoRecebidoEm ? (
             <>
               <span className="text-sm font-medium text-emerald-400">
@@ -1451,9 +1495,10 @@ function OrderFinanceCard({
               <DesfazerRecebimento
                 key={order.id}
                 order={order}
+                active={active}
                 leituraDeDevolucoes={leituraDeDevolucoes}
                 aoDesfazer={() => onRegistrarPagamento(order.id, false)}
-                disabled={registrandoPagamento}
+                disabled={registrandoPagamento || anulandoIds.has(order.id)}
                 className="h-11 shrink-0 rounded-xl border border-solid border-admin-border bg-white/5 px-4 text-sm font-medium text-zinc-300 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-50"
               />
             </>
@@ -1482,7 +1527,7 @@ function OrderFinanceCard({
       )}
 
       {(anuladoId === order.id ||
-        anulandoId === order.id ||
+        anulandoIds.has(order.id) ||
         podeAnular ||
         prazoEncerrado) && (
         <div
@@ -1495,12 +1540,14 @@ function OrderFinanceCard({
           {/* Some ao anular (e durante a chamada): o hook não atualiza o
               pedido local, e com o tempo real atrasado "anule hoje" ficaria
               ao lado de "Venda anulada". */}
-          {podeAnular && anuladoId !== order.id && anulandoId !== order.id && (
-            <p className="mb-3 text-xs leading-relaxed text-zinc-400">
-              Venda do balcão não se cancela: se foi engano, anule hoje — o
-              estoque volta e o Financeiro desconta.
-            </p>
-          )}
+          {podeAnular &&
+            anuladoId !== order.id &&
+            !anulandoIds.has(order.id) && (
+              <p className="mb-3 text-xs leading-relaxed text-zinc-400">
+                Venda do balcão não se cancela: se foi engano, anule hoje — o
+                estoque volta e o Financeiro desconta.
+              </p>
+            )}
           <AnularVendaDoBalcao
             key={order.id}
             total={order.total}
@@ -1900,18 +1947,32 @@ export const OrderDetail = memo(function OrderDetail({
   // componente tem que morar AQUI, não só dentro do card.
   const orderIdAtualRef = useRef(order.id);
   orderIdAtualRef.current = order.id;
+  const activeRef = useRef(active);
+  activeRef.current = active;
   // Cada salvamento ganha um número; trocar de pedido invalida os
   // que estavam no ar (ir de A para B e voltar a A não revive a resposta).
   const salvamentoNotasRef = useRef(0);
   const encerrarEsperaDaNotaRef = useRef<(() => void) | null>(null);
+  const montadoRef = useRef(true);
+  const controladorEdicaoNotaRef = useRef<{
+    pedidoId: string;
+    controlador: AbortController;
+  } | null>(null);
   const salvamentoRastreioRef = useRef(0);
+  const salvamentoRastreioEmVooRef = useRef<{
+    pedidoId: string;
+    salvamento: number;
+  } | null>(null);
 
   // Ao fechar a ficha, invalida as respostas antes que possam mudar o
   // carimbo compartilhado. Só a espera da tela acaba, não a gravação.
   useLayoutEffect(
     () => () => {
+      montadoRef.current = false;
       salvamentoNotasRef.current++;
       encerrarEsperaDaNotaRef.current?.();
+      controladorEdicaoNotaRef.current?.controlador.abort();
+      controladorEdicaoNotaRef.current = null;
     },
     [],
   );
@@ -1972,7 +2033,36 @@ export const OrderDetail = memo(function OrderDetail({
 
   const [copiedAddress, setCopiedAddress] = useState(false);
   const [copiedTracking, setCopiedTracking] = useState(false);
-  const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
+  const copiedAddressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
+  const copiedTrackingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
+  useEffect(() => {
+    montadoRef.current = true;
+    return () => {
+      montadoRef.current = false;
+      if (copiedAddressTimerRef.current !== null) {
+        clearTimeout(copiedAddressTimerRef.current);
+        copiedAddressTimerRef.current = null;
+      }
+      if (copiedTrackingTimerRef.current !== null) {
+        clearTimeout(copiedTrackingTimerRef.current);
+        copiedTrackingTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const [atualizandoStatusIds, setAtualizandoStatusIds] = useState<
+    ReadonlySet<string>
+  >(() => new Set());
+  const [registrandoPagamentoIds, setRegistrandoPagamentoIds] = useState<
+    ReadonlySet<string>
+  >(() => new Set());
+  const operacaoEmVooRef = useRef(new Set<string>());
+  const pedidoOcupado =
+    atualizandoStatusIds.has(order.id) || registrandoPagamentoIds.has(order.id);
 
   // A mesma caixa pergunta sobre pedido não pago, pagamento fora do fluxo
   // ou recebimento na entrega. Sem avanço pendente, fica fechada.
@@ -1988,6 +2078,26 @@ export const OrderDetail = memo(function OrderDetail({
     pagamentoOrigem: Order["paymentStatus"];
     motivo: "naoPago" | "foraDoFluxo" | "recebimento";
   } | null>(null);
+
+  useVoltarFechaAFolha(
+    active && pendingAdvance !== null,
+    () => setPendingAdvance(null),
+    true,
+  );
+  useEffect(() => {
+    if (active) return;
+    setPendingAdvance(null);
+    if (copiedAddressTimerRef.current !== null) {
+      clearTimeout(copiedAddressTimerRef.current);
+      copiedAddressTimerRef.current = null;
+    }
+    if (copiedTrackingTimerRef.current !== null) {
+      clearTimeout(copiedTrackingTimerRef.current);
+      copiedTrackingTimerRef.current = null;
+    }
+    setCopiedAddress(false);
+    setCopiedTracking(false);
+  }, [active]);
 
   const avancoDesatualizado =
     pendingAdvance !== null &&
@@ -2007,39 +2117,41 @@ export const OrderDetail = memo(function OrderDetail({
     nextStatus: OrderStatus,
     statusEsperado = order.status,
   ) => {
-    if (isUpdatingStatus) return;
-    setIsUpdatingStatus(true);
+    if (operacaoEmVooRef.current.has(orderId)) return;
+    operacaoEmVooRef.current.add(orderId);
+    setAtualizandoStatusIds((prev) => adicionarId(prev, orderId));
     try {
       await onStatusChange(orderId, nextStatus, statusEsperado);
     } catch {
       // parent component handles error
     } finally {
-      setIsUpdatingStatus(false);
+      operacaoEmVooRef.current.delete(orderId);
+      setAtualizandoStatusIds((prev) => removerId(prev, orderId));
     }
   };
 
   // 🔴 Task 4b — a ordem não se negocia: grava o dinheiro PRIMEIRO, avança o
   // status DEPOIS, e SÓ SE a gravação não tiver lançado. `onRegistrarPagamento`
   // já mostra o próprio toast de erro (ver `useOrders.registrarPagamentoRecebido`)
-  // — o catch aqui só ABORTA, sem chamar `handleStatusChange`: o pedido
+  // — o catch aqui só ABORTA, sem chamar `onStatusChange`: o pedido
   // continua "em aberto" e o botão de registrar continua na tela, em vez de
   // ficar "entregue" e sem registro nenhum — o dano silencioso que esta
   // tarefa existe pra evitar.
   //
-  // Trava de reentrada: duplo clique em "Avançar" (pedido de R$ 0, que não
-  // abre caixinha) chamaria o registro e a mudança de status duas vezes. Uma
-  // `ref` — não depende de re-render, vale já no segundo clique — fica presa
-  // até o fim do registro E do avanço, e sempre solta no `finally`, então
-  // depois de uma falha a lojista pode tentar de novo.
-  const registrandoEAvancandoRef = useRef(false);
+  // Trava de reentrada por orderId: `OrderDetail` não desmonta ao trocar A→B,
+  // então a trava mora em `operacaoEmVooRef` por pedido. Adquire UMA vez para
+  // cobrir dinheiro + status sem auto-bloqueio (não chama `handleStatusChange`),
+  // migra o estado visual de pagamento para status sem janela aberta e sempre
+  // limpa tudo no `finally`.
   const registrarRecebimentoEAvancar = async (
     orderId: string,
     status: OrderStatus,
-    statusEsperado?: OrderStatus,
+    statusEsperado = order.status,
   ) => {
     if (!onRegistrarPagamento) return;
-    if (registrandoEAvancandoRef.current) return;
-    registrandoEAvancandoRef.current = true;
+    if (operacaoEmVooRef.current.has(orderId)) return;
+    operacaoEmVooRef.current.add(orderId);
+    setRegistrandoPagamentoIds((prev) => adicionarId(prev, orderId));
     try {
       try {
         await onRegistrarPagamento(orderId, true);
@@ -2050,9 +2162,17 @@ export const OrderDetail = memo(function OrderDetail({
         );
         return;
       }
-      await handleStatusChange(orderId, status, statusEsperado);
+      setRegistrandoPagamentoIds((prev) => removerId(prev, orderId));
+      setAtualizandoStatusIds((prev) => adicionarId(prev, orderId));
+      try {
+        await onStatusChange(orderId, status, statusEsperado);
+      } catch {
+        // parent component handles error
+      }
     } finally {
-      registrandoEAvancandoRef.current = false;
+      operacaoEmVooRef.current.delete(orderId);
+      setRegistrandoPagamentoIds((prev) => removerId(prev, orderId));
+      setAtualizandoStatusIds((prev) => removerId(prev, orderId));
     }
   };
 
@@ -2063,6 +2183,7 @@ export const OrderDetail = memo(function OrderDetail({
     nextStatus: OrderStatus,
     botao: HTMLButtonElement,
   ) => {
+    if (operacaoEmVooRef.current.has(orderId)) return;
     botaoQueAvancouRef.current = botao;
     if (
       pagoForaDoFluxo ||
@@ -2144,20 +2265,22 @@ export const OrderDetail = memo(function OrderDetail({
   // (Consolidado Financeiro), independente da pergunta acima: em qualquer
   // momento, não só no instante de avançar para "delivered". Mesmo molde de
   // `AdminOrdersView.handleRegistrarPagamento` — engole o erro (o hook já
-  // mostra o próprio toast) e só desabilita o botão durante a chamada.
-  const [registrandoPagamento, setRegistrandoPagamento] = useState(false);
+  // mostra o próprio toast) e trava o pedido por id durante a chamada.
   const handleRegistrarPagamento = async (
     orderId: string,
     recebido: boolean,
   ) => {
     if (!onRegistrarPagamento) return;
-    setRegistrandoPagamento(true);
+    if (operacaoEmVooRef.current.has(orderId)) return;
+    operacaoEmVooRef.current.add(orderId);
+    setRegistrandoPagamentoIds((prev) => adicionarId(prev, orderId));
     try {
       await onRegistrarPagamento(orderId, recebido);
     } catch (err) {
       console.error("[OrderDetail] Erro ao registrar pagamento recebido:", err);
     } finally {
-      setRegistrandoPagamento(false);
+      operacaoEmVooRef.current.delete(orderId);
+      setRegistrandoPagamentoIds((prev) => removerId(prev, orderId));
     }
   };
 
@@ -2270,9 +2393,22 @@ export const OrderDetail = memo(function OrderDetail({
     setNotaDeOutroAparelho(null);
     setIsSavingNotes(false);
     setAbrindoEdicao(false);
+    if (copiedAddressTimerRef.current !== null) {
+      clearTimeout(copiedAddressTimerRef.current);
+      copiedAddressTimerRef.current = null;
+    }
+    if (copiedTrackingTimerRef.current !== null) {
+      clearTimeout(copiedTrackingTimerRef.current);
+      copiedTrackingTimerRef.current = null;
+    }
+    setCopiedAddress(false);
+    setCopiedTracking(false);
     salvamentoNotasRef.current++;
     encerrarEsperaDaNotaRef.current?.();
+    controladorEdicaoNotaRef.current?.controlador.abort();
+    controladorEdicaoNotaRef.current = null;
     salvamentoRastreioRef.current++;
+    salvamentoRastreioEmVooRef.current = null;
   }, [order.id]);
 
   const itemsSerialized = JSON.stringify(
@@ -2526,28 +2662,64 @@ export const OrderDetail = memo(function OrderDetail({
       toast.error("Este pedido não tem endereço para copiar.");
       return;
     }
+    const pedidoId = order.id;
     const ok = await copiarParaClipboard(displayAddress);
+    if (
+      !montadoRef.current ||
+      !activeRef.current ||
+      orderIdAtualRef.current !== pedidoId
+    ) {
+      return;
+    }
     if (!ok) {
       toast.error("Não foi possível copiar.");
       return;
     }
     setCopiedAddress(true);
     toast.success("Endereço copiado para a área de transferência!");
-    setTimeout(() => setCopiedAddress(false), 2000);
+    if (copiedAddressTimerRef.current !== null) {
+      clearTimeout(copiedAddressTimerRef.current);
+    }
+    copiedAddressTimerRef.current = setTimeout(() => {
+      copiedAddressTimerRef.current = null;
+      setCopiedAddress(false);
+    }, 2000);
   };
 
   const handleCopyTracking = async () => {
+    const pedidoId = order.id;
     const ok = await copiarParaClipboard(localTrackingCode);
+    if (
+      !montadoRef.current ||
+      !activeRef.current ||
+      orderIdAtualRef.current !== pedidoId
+    ) {
+      return;
+    }
     if (!ok) {
       toast.error("Não foi possível copiar.");
       return;
     }
     setCopiedTracking(true);
     toast.success("Código de rastreio copiado!");
-    setTimeout(() => setCopiedTracking(false), 2000);
+    if (copiedTrackingTimerRef.current !== null) {
+      clearTimeout(copiedTrackingTimerRef.current);
+    }
+    copiedTrackingTimerRef.current = setTimeout(() => {
+      copiedTrackingTimerRef.current = null;
+      setCopiedTracking(false);
+    }, 2000);
   };
 
   const handleSaveTracking = async () => {
+    const emVoo = salvamentoRastreioEmVooRef.current;
+    if (
+      emVoo !== null &&
+      emVoo.pedidoId === order.id &&
+      emVoo.salvamento === salvamentoRastreioRef.current
+    ) {
+      return;
+    }
     const pedidoId = order.id;
     const codigo = normalizarCodigoDeRastreio(trackingValue);
     if (codigoDeRastreioPareceLink(codigo)) {
@@ -2561,6 +2733,7 @@ export const OrderDetail = memo(function OrderDetail({
       return;
     }
     const salvamento = ++salvamentoRastreioRef.current;
+    salvamentoRastreioEmVooRef.current = { pedidoId, salvamento };
     const vigente = () =>
       orderIdAtualRef.current === pedidoId &&
       salvamentoRastreioRef.current === salvamento;
@@ -2666,6 +2839,9 @@ export const OrderDetail = memo(function OrderDetail({
       }
       toast.error("Erro ao salvar código de rastreio.");
     } finally {
+      if (salvamentoRastreioEmVooRef.current?.salvamento === salvamento) {
+        salvamentoRastreioEmVooRef.current = null;
+      }
       if (vigente()) setIsSavingTracking(false);
     }
   };
@@ -2674,24 +2850,44 @@ export const OrderDetail = memo(function OrderDetail({
   // ficha abriu, e salvar por cima apagaria o que esta aba nunca viu.
   const handleEditNotes = async () => {
     const pedidoId = order.id;
+    if (controladorEdicaoNotaRef.current?.pedidoId === pedidoId) return;
     const salvamento = salvamentoNotasRef.current;
+    const controlador = new AbortController();
+    controladorEdicaoNotaRef.current?.controlador.abort();
+    const entrada = { pedidoId, controlador };
+    controladorEdicaoNotaRef.current = entrada;
     const vigente = () =>
+      montadoRef.current &&
       orderIdAtualRef.current === pedidoId &&
       salvamentoNotasRef.current === salvamento;
+    const abortado = new Promise<null>((resolve) => {
+      controlador.signal.addEventListener("abort", () => resolve(null), {
+        once: true,
+      });
+    });
     setAbrindoEdicao(true);
     try {
-      const { note, updatedAt } = await lerNotaInterna(pedidoId);
-      if (!vigente()) return;
+      const leitura = await aguardarComPrazo(
+        Promise.race([lerNotaInterna(pedidoId, controlador.signal), abortado]),
+        PRAZO_DAS_ACOES_DO_PEDIDO_MS,
+        () => erroDeConsultaSemResposta(),
+      );
+      if (!vigente() || leitura === null) return;
+      const { note, updatedAt } = leitura;
       versoesDasNotas.set(pedidoId, updatedAt);
       setLocalNotes(note);
       setNotesValue(note);
       setNotaDeOutroAparelho(null);
       setIsEditingNotes(true);
     } catch {
+      controlador.abort();
       if (vigente()) {
         toast.error("Não consegui abrir a edição. Tente de novo.");
       }
     } finally {
+      if (controladorEdicaoNotaRef.current === entrada) {
+        controladorEdicaoNotaRef.current = null;
+      }
       if (vigente()) setAbrindoEdicao(false);
     }
   };
@@ -2874,6 +3070,7 @@ export const OrderDetail = memo(function OrderDetail({
     toast.warning("O pedido mudou de situação. Confira antes de cancelar.");
   }, [chaveDoTextoDeCancelar, fecharConfirmacao]);
   const handleCancelarComConfirmacao = async (id: string) => {
+    if (operacaoEmVooRef.current.has(id)) return;
     // Pergunta já aberta: o clique repetido não pode trocar a foto da janela.
     if (cancelamentoEmConfirmacaoRef.current) return;
     const foto = { chave: chaveDoTextoDeCancelar, avisado: false };
@@ -2986,7 +3183,10 @@ export const OrderDetail = memo(function OrderDetail({
   // virou espaço morto. lg:pb-28 é o respiro final padrão do painel (a
   // mesma régua do dashboard).
   return (
-    <div className="min-h-screen bg-admin-bg pb-[calc(7rem+var(--safe-area-bottom-fixed,env(safe-area-inset-bottom,0px)))] duration-500 animate-in fade-in lg:pb-28">
+    <div
+      data-pedidos-ficha=""
+      className="min-h-screen bg-admin-bg pb-[calc(7rem+var(--safe-area-bottom-fixed,env(safe-area-inset-bottom,0px)))] duration-500 animate-in fade-in lg:pb-28"
+    >
       {/* Pedido do dono (20/09/2026): a barra de ação nasce aqui, no topo da
           ficha, e gruda sob a barra "ADMIN" ao rolar (sticky). O pb da folha
           agora cobre só o menu inferior flutuante — a ação não mora mais no
@@ -3002,16 +3202,17 @@ export const OrderDetail = memo(function OrderDetail({
             : undefined
         }
         isOffline={isOffline}
-        isUpdatingStatus={isUpdatingStatus}
+        isUpdatingStatus={pedidoOcupado}
         onAdvance={requestStatusChange}
         onCancel={handleCancelarComConfirmacao}
       />
-      {/* Redesenho de 08/10/2026 — coluna ÚNICA (~600px centrados), na ordem
-          em que o lojista LÊ a ficha: ação (fixa no topo desde 20/09) →
-          cabeçalho → trilha → dinheiro (+ devolução do produto e do
-          dinheiro, coladas nele) → entrega → itens (com a conta) → envio
-          (etiqueta, rastreio e anotações em linhas). O grid de 2 colunas saiu. */}
-      <div className="mx-auto w-full max-w-[600px] space-y-4 px-4 pt-5 md:px-6 md:pt-6 xl:grid xl:max-w-none xl:grid-cols-2 xl:items-start xl:gap-6 xl:space-y-0 xl:[&>*]:col-span-2 xl:[&>*]:min-w-0 xl:[&>[data-testid=bloco-dinheiro]+[data-testid=bloco-entrega]]:col-span-1 xl:[&>[data-testid=bloco-dinheiro]:has(+[data-testid=bloco-entrega])]:col-span-1">
+      {/* A ordem de leitura é a mesma em todas as larguras. A grade só junta
+          blocos vizinhos quando cabem, sem separar pagamento dos avisos de
+          devolução ou estorno. */}
+      <div
+        data-pedidos-corpo-ficha=""
+        className="mx-auto w-full max-w-[600px] space-y-4 px-4 pt-5 md:px-6 md:pt-6 xl:grid xl:max-w-none xl:grid-cols-2 xl:items-start xl:gap-6 xl:space-y-0 xl:[&>*]:col-span-2 xl:[&>*]:min-w-0 xl:[&>[data-testid=bloco-dinheiro]+[data-testid=bloco-entrega]]:col-span-1 xl:[&>[data-testid=bloco-dinheiro]:has(+[data-testid=bloco-entrega])]:col-span-1"
+      >
         <OrderHeader
           order={order}
           devolucaoConcluida={devolucaoConcluida}
@@ -3044,14 +3245,25 @@ export const OrderDetail = memo(function OrderDetail({
           vendaDeBalcao={tipoDeEntregaDoPedido(order) === "balcao"}
         />
 
+        {active &&
+          leituraDeDevolucoes.devolucoes.some(
+            (d) => d.status === "concluida",
+          ) && (
+            <AvisoDeReembolsoEmDobro
+              key={order.id}
+              pedidoId={order.id}
+              revisao={order.updatedAt}
+            />
+          )}
         <OrderFinanceCard
           order={order}
+          active={active}
           devolucaoConcluida={devolucaoConcluida}
           leituraDeDevolucoes={leituraDeDevolucoes}
           onRegistrarPagamento={
             onRegistrarPagamento ? handleRegistrarPagamento : undefined
           }
-          registrandoPagamento={registrandoPagamento}
+          registrandoPagamento={pedidoOcupado}
         />
         {/* Devolução de PRODUTO (plano 2026-09-26, seção "Devoluções"):
             só existe para pedido entregue — e mora logo antes da devolução

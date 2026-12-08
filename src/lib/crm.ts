@@ -16,7 +16,10 @@
 import { paraCentavos } from "@/lib/financeiro";
 import { NOME_DE_VENDA_SEM_CLIENTE } from "@/lib/nome-da-cliente-no-balcao";
 import { semMenosZero } from "@/lib/percentual";
-import { linkWhatsappDoCliente } from "@/lib/whatsapp-do-cliente";
+import {
+  linkWhatsappDoCliente,
+  removerSurrogatesOrfaos,
+} from "@/lib/whatsapp-do-cliente";
 import type {
   CanalDoCrm,
   ClienteDoCrm,
@@ -614,8 +617,9 @@ export function classesDoTom(tom: TomDoCrm): ClassesDoTom {
 // O literal que o balcão grava para quem não tem nome não é nome de gente: a
 // cliente sem nome no perfil chega aqui com ele, e é saudada como nome vazio.
 function primeiroNome(nome: string | null | undefined): string | null {
-  if (nome?.trim() === NOME_DE_VENDA_SEM_CLIENTE) return null;
-  const primeiro = nome?.trim().split(/\s+/)[0];
+  const limpo = nome == null ? nome : removerSurrogatesOrfaos(nome);
+  if (limpo?.trim() === NOME_DE_VENDA_SEM_CLIENTE) return null;
+  const primeiro = limpo?.trim().split(/\s+/)[0];
   return primeiro ? primeiro : null;
 }
 
@@ -632,9 +636,10 @@ export function mensagemDoSegmento(
   }: { nome: string | null; loja: string; valorEmAberto?: number | null },
 ): string {
   const quem = primeiroNome(nome);
+  const lojaLimpa = removerSurrogatesOrfaos(loja);
   const oi = quem
-    ? `Oi, ${quem}! Aqui é da ${loja}.`
-    : `Oi! Aqui é da ${loja}.`;
+    ? `Oi, ${quem}! Aqui é da ${lojaLimpa}.`
+    : `Oi! Aqui é da ${lojaLimpa}.`;
   switch (segmento) {
     case "campeoes":
     case "leais":
@@ -676,7 +681,7 @@ export function linkWhatsappDoCrm(
 ): string | null {
   const base = linkWhatsappDoCliente(whatsapp);
   if (!base) return null;
-  return `${base}?text=${encodeURIComponent(texto)}`;
+  return `${base}?text=${encodeURIComponent(removerSurrogatesOrfaos(texto))}`;
 }
 
 // ─── Período ─────────────────────────────────────────────────────────────

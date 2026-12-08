@@ -41,6 +41,7 @@ interface BarraDeBuscaProps {
   readonly modo: "compact" | "detailed";
   readonly onMudarModo: (modo: "compact" | "detailed") => void;
   readonly produtos?: boolean;
+  readonly rotulosDesktop?: boolean;
   readonly grupo: string;
   readonly opcoes: readonly Opcao[];
   readonly tituloFiltro?: string;
@@ -131,6 +132,7 @@ export function BarraDeBusca({
   modo,
   onMudarModo,
   produtos = false,
+  rotulosDesktop = false,
   grupo,
   opcoes,
   tituloFiltro,
@@ -156,9 +158,18 @@ export function BarraDeBusca({
   // Escolha vinda de fora (alerta, valor salvo) pode estar além da borda: traz
   // a opção ligada para a vista, para o lojista ver qual filtro está valendo.
   useEffect(() => {
-    faixaDeOpcoes.current
-      ?.querySelector('[aria-pressed="true"]')
-      ?.scrollIntoView?.({ inline: "nearest", block: "nearest" });
+    const faixa = faixaDeOpcoes.current;
+    if (!faixa || faixa.scrollWidth <= faixa.clientWidth) return;
+    const opcao = faixa.querySelector('[aria-pressed="true"]');
+    if (!opcao) return;
+
+    // Só a faixa precisa andar. scrollIntoView também move a aba no eixo
+    // vertical, podendo cortar o cabeçalho ao selecionar uma ordenação.
+    const inicio = faixa.getBoundingClientRect().left + faixa.clientLeft;
+    const fim = inicio + faixa.clientWidth;
+    const { left, right } = opcao.getBoundingClientRect();
+    if (left < inicio) faixa.scrollLeft += left - inicio;
+    else if (right > fim) faixa.scrollLeft += right - fim;
   }, [escolhida]);
   const abrindoCategorias = useRef(false);
   const detalhada = modo === "detailed";
@@ -213,6 +224,20 @@ export function BarraDeBusca({
           className={cn(BOTAO, "size-12 shrink-0 rounded-2xl p-0 text-sky-300")}
         >
           <IconeModo aria-hidden="true" className="size-5" />
+          {(produtos || rotulosDesktop) && (
+            <span
+              data-catalogo-rotulo-botao={produtos ? "" : undefined}
+              data-busca-rotulo={rotulosDesktop ? "" : undefined}
+              aria-hidden="true"
+              className="hidden"
+            >
+              {produtos
+                ? detalhada
+                  ? "Ver cartões"
+                  : "Ver detalhes"
+                : proximoModo}
+            </span>
+          )}
         </button>
         <button
           ref={botaoFiltros}
@@ -234,6 +259,16 @@ export function BarraDeBusca({
               {filtrosAtivos}
             </span>
           )}
+          {(produtos || rotulosDesktop) && (
+            <span
+              data-catalogo-rotulo-botao={produtos ? "" : undefined}
+              data-busca-rotulo={rotulosDesktop ? "" : undefined}
+              aria-hidden="true"
+              className="hidden"
+            >
+              {produtos ? "Filtros" : nomeFiltros}
+            </span>
+          )}
         </button>
       </div>
       <div
@@ -249,6 +284,7 @@ export function BarraDeBusca({
         <Dialog open={aberta} onOpenChange={setAberta}>
           <DialogContent
             showCloseButton={false}
+            data-filtros-produtos={produtos ? "" : undefined}
             aria-describedby={undefined}
             onCloseAutoFocus={(event) => {
               event.preventDefault();

@@ -386,6 +386,8 @@ const SUCESSORA_397 =
 // A OITAVA SUCESSORA (13/11/2026): a 20261399997000 (o pedido guarda quem vai receber) redefine a v23 e a v24, uma chave a mais cada, em cima do corpo da 397.
 const SUCESSORA_QUEM_RECEBE =
   "20261399997000_o_pedido_guarda_quem_vai_receber.sql";
+// A NONA SUCESSORA (02/12/2026): a 20261696000000 (o pedido sem item e recusado) redefine a v23 e a v24, uma guarda a mais cada, em cima do corpo da 3997.
+const SUCESSORA_SEM_ITEM = "20261696000000_pedido_sem_item_e_recusado.sql";
 
 Deno.test("so a 20261174000000 define o corpo vivo de v23 e v24 antes deste par (nenhuma migration posterior a redefine); depois dele, so este par e a sucessora da v24 (20261236000000)", () => {
   const dir = new URL("supabase/migrations/", DIR);
@@ -419,6 +421,8 @@ Deno.test("so a 20261174000000 define o corpo vivo de v23 e v24 antes deste par 
       `${SUCESSORA_397}:${V24}`,
       `${SUCESSORA_QUEM_RECEBE}:${V23}`,
       `${SUCESSORA_QUEM_RECEBE}:${V24}`,
+      `${SUCESSORA_SEM_ITEM}:${V23}`,
+      `${SUCESSORA_SEM_ITEM}:${V24}`,
     ].sort(),
   );
 });

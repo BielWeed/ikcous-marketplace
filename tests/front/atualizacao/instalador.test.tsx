@@ -250,13 +250,7 @@ describe("instalador no ponto de parada", () => {
     expect(instalar).toHaveBeenCalledTimes(1);
   });
 
-  for (const tela of [
-    "cart",
-    "address-form",
-    "order-success",
-    "auth",
-    "login",
-  ]) {
+  for (const tela of ["cart", "address-form", "auth", "login"]) {
     it(`tela de compra '${tela}': não instala`, async () => {
       montar();
       await navegarPara(tela);

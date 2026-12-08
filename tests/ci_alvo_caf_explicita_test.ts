@@ -22,6 +22,7 @@
  * tests/ci_aplicar_migrations_test.ts.
  */
 import { createRequire } from "node:module";
+import { parse } from "https://deno.land/std@0.177.0/encoding/yaml.ts";
 import { fromFileUrl, join } from "https://deno.land/std@0.177.0/path/mod.ts";
 import {
   assert,
@@ -104,15 +105,26 @@ const WORKFLOWS: [string, string, string][] = [
 ];
 
 for (const [nome, caminho, job] of WORKFLOWS) {
-  Deno.test(`${nome}: a opção ikcous-publicada existe depois de loja e sandbox (que não mudam) e expected_sha é um input opcional`, async () => {
+  Deno.test(`${nome}: projeto é string validado por lojas.json (com ikcous-publicada, loja e sandbox no cadastro, default loja e sem options) e expected_sha é um input opcional`, async () => {
     const yaml = await Deno.readTextFile(caminho);
-    // 25/11/2026: o menu (choice) é GERADO de scripts/frota/lojas.json (bloco
-    // LOJAS-OPCOES); sem os comentários do marcador, é byte a byte o de antes.
-    assertStringIncludes(
-      semComentarios(yaml),
-      "type: choice\n        default: loja\n        options:\n          - loja\n          - sandbox\n          - ikcous-publicada\n",
-    );
-    assertStringIncludes(yaml, "# LOJAS-OPCOES-INICIO");
+    // T46-07: `projeto` é `type: string` (sem `choice`/`options`, para escalar a
+    // 300+ lojas); a trava fail-closed contra alvo desconhecido é `lojas.cjs validar`.
+    const doc = parse(yaml);
+    const inputs = (doc.on ?? doc[true]).workflow_dispatch.inputs;
+    assertEquals(inputs.projeto.type, "string");
+    assertEquals(inputs.projeto.required, false);
+    assertEquals(inputs.projeto.default, "loja");
+    assert(!Object.hasOwn(inputs.projeto, "options"));
+    assert(!yaml.includes("LOJAS-OPCOES"));
+    assertStringIncludes(yaml, "scripts/frota/lojas.cjs validar");
+    const {
+      carregarLojas,
+      lojaDoProjeto,
+    } = require("../scripts/frota/lojas.cjs");
+    const cad = carregarLojas();
+    assertEquals(lojaDoProjeto("ikcous-publicada", cad)?.ref, REF_CAF);
+    assert(lojaDoProjeto("loja", cad));
+    assert(lojaDoProjeto("sandbox", cad));
     assert(/\n {6}expected_sha:\n/.test(yaml), "falta o input expected_sha");
     const inp = yaml.slice(yaml.indexOf("\n      expected_sha:"));
     assertStringIncludes(inp.slice(0, 400), "required: false");
@@ -278,8 +290,16 @@ Deno.test("conferir-banco-da-loja.yml: o job do ledger (que GRAVA em schema_migr
   // 06/10/2026: o apply de MIGRATION registra a versão no ledger DENTRO da mesma
   // transação (função `registroNoLedger`, um único INSERT, nunca job à parte nem
   // para rollback-manual — o comportamento está em tests/ci_ledger_do_apply_test.ts).
+  // Desde 01/12/2026 o corpo do apply mora em scripts/publicacao/
+  // aplicar-migrations.cjs: conta-se no workflow MAIS o script que ele chama.
+  const doScript = semComentarios(
+    await Deno.readTextFile(
+      join(RAIZ, "scripts/publicacao/aplicar-migrations.cjs"),
+    ),
+  );
   assertEquals(
-    (aplicar.match(/INSERT INTO supabase_migrations/gi) ?? []).length,
+    (`${aplicar}\n${doScript}`.match(/INSERT INTO supabase_migrations/gi) ?? [])
+      .length,
     1,
     "um único INSERT no ledger no aplicar-migrations",
   );

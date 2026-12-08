@@ -180,6 +180,7 @@ function configFicticia(extra: Record<string, unknown> = {}) {
   return {
     mailer_autoconfirm: false,
     external_email_enabled: true,
+    external_anonymous_users_enabled: false,
     disable_signup: false,
     smtp_host: "smtp.exemplo.com.br",
     smtp_port: "465",
@@ -194,6 +195,7 @@ function configFicticia(extra: Record<string, unknown> = {}) {
     hook_send_email_secrets: "v1,whsec_HOOK-FICTICIO",
     site_url: "https://site-ficticio.example",
     smtp_max_frequency: 61,
+    rate_limit_anonymous_users: 37,
     ...extra,
   };
 }
@@ -227,12 +229,21 @@ async function verificarWorkflow(yamlCru: string) {
   // entradas: projeto FECHADO e expected_sha exigido
   const entradas = gatilhos.workflow_dispatch.inputs;
   assertEquals(Object.keys(entradas).sort(), ["expected_sha", "projeto"]);
-  // 25/11/2026: o menu (choice) é GERADO de scripts/frota/lojas.json (bloco
-  // LOJAS-OPCOES-ASSINANTES), o mesmo de antes; o passo "Confere a loja no
-  // cadastro" recusa de novo a não assinante ANTES do segredo.
-  assertEquals(entradas.projeto.type, "choice", "projeto é escolha fechada");
-  assertEquals(entradas.projeto.options, assinantesDoCadastro());
+  // T46-07: `projeto` é `type: string` obrigatório (sem `choice`/`options`, para
+  // escalar a 300+ lojas); o passo "Confere a loja no cadastro" recusa
+  // desconhecida ou não assinante ANTES do segredo.
+  assertEquals(
+    entradas.projeto.type,
+    "string",
+    "projeto é string validado por lojas.cjs",
+  );
+  assert(!Object.hasOwn(entradas.projeto, "options"), "projeto sem options");
+  assert(!yaml.includes("LOJAS-OPCOES"), "sem bloco LOJAS-OPCOES");
   assertEquals(entradas.projeto.required, true);
+  assert(
+    assinantesDoCadastro().includes(entradas.projeto.default),
+    `default de projeto fora das assinantes: ${entradas.projeto.default}`,
+  );
   assertEquals(
     entradas.expected_sha.required,
     true,
@@ -452,6 +463,8 @@ async function verificarComportamento(mod) {
       "external_google_secret",
       "site_url",
       "smtp_max_frequency",
+      "rate_limit_anonymous_users",
+      "37",
       '"',
       "{",
     ]) {
@@ -461,6 +474,7 @@ async function verificarComportamento(mod) {
     for (const esperado of [
       "mailer_autoconfirm: false",
       "external_email_enabled: true",
+      "external_anonymous_users_enabled: false",
       "disable_signup: false",
       "smtp_host: smtp.exemplo.com.br",
       "smtp_port: 465",
@@ -475,7 +489,16 @@ async function verificarComportamento(mod) {
     }
     assertEquals(s.resumo.length, 1, "um resumo do run");
     assertStringIncludes(s.resumo[0], "| smtp_pass preenchido | sim |");
+    assertStringIncludes(
+      s.resumo[0],
+      "| external_anonymous_users_enabled | false |",
+    );
+    assertStringIncludes(
+      s.resumo[0],
+      "| **Login anônimo habilitado** | **NAO** |",
+    );
     assertStringIncludes(tudo, "Remetente próprio (SMTP): SIM");
+    assertStringIncludes(tudo, "Login anônimo habilitado: NAO");
   }
 
   // (b) a CAF usa o token da CAF e o ref da CAF (e só ele)
@@ -658,6 +681,8 @@ async function verificarComportamento(mod) {
     assertStringIncludes(s.tudo(), "Remetente próprio (SMTP): NAO");
     assertStringIncludes(s.tudo(), "smtp_pass preenchido: nao");
     assertStringIncludes(s.tudo(), "smtp_user preenchido: nao");
+    assertStringIncludes(s.tudo(), "external_anonymous_users_enabled: (vazio)");
+    assertStringIncludes(s.tudo(), "Login anônimo habilitado: DESCONHECIDO");
     assertStringIncludes(s.tudo(), "ATENCAO");
     assertEquals(s.mascaras.length, 0, "sem senha, sem máscara");
   }
@@ -694,6 +719,7 @@ async function verificarComportamento(mod) {
       smtp_port: `465${SEGREDO}`,
       rate_limit_email_sent: `30${SEGREDO}`,
       mailer_autoconfirm: `false${SEGREDO}`,
+      external_anonymous_users_enabled: `true${SEGREDO}\n::error::pwn`,
     });
     const f = fetchFalso([{ status: 200, corpo: JSON.stringify(hostil) }]);
     const s = saidaFalsa();
@@ -708,11 +734,81 @@ async function verificarComportamento(mod) {
     );
     const tudo = s.tudo();
     assert(!tudo.includes(SEGREDO), "segredo em campo hostil não vaza");
+    assertStringIncludes(
+      tudo,
+      "external_anonymous_users_enabled: (formato inesperado)",
+    );
+    assertStringIncludes(tudo, "Login anônimo habilitado: DESCONHECIDO");
     for (const linha of tudo.split("\n")) {
       assert(!linha.startsWith("::"), `linha começa como comando: ${linha}`);
     }
     assert(!tudo.includes("::"), "nenhum `::` vindo do corpo");
     assert(!tudo.includes("\r"), "sem retorno de carro");
+  }
+
+  // (l) interruptor de login anônimo (`external_anonymous_users_enabled`):
+  // true -> SIM, false -> NAO, ausente/null -> (vazio)/DESCONHECIDO,
+  // não-booleano/hostil -> (formato inesperado)/DESCONHECIDO; nada fora da lista vaza
+  for (const [rotulo, valor, esperadoCampo, esperadoVeredito] of [
+    ["habilitado (true)", true, "true", "SIM"],
+    ["desabilitado (false)", false, "false", "NAO"],
+    ["ausente (undefined)", undefined, "(vazio)", "DESCONHECIDO"],
+    ["nulo (null)", null, "(vazio)", "DESCONHECIDO"],
+    [
+      "string hostil truthy",
+      `true${SEGREDO}\n::error::pwn`,
+      "(formato inesperado)",
+      "DESCONHECIDO",
+    ],
+    ["numero truthy (1)", 1, "(formato inesperado)", "DESCONHECIDO"],
+  ] as const) {
+    const corpo = configFicticia({
+      external_anonymous_users_enabled: valor,
+      campo_anonimo_secreto: `ANON-${SEGREDO}`,
+    });
+    const f = fetchFalso([{ status: 200, corpo: JSON.stringify(corpo) }]);
+    const s = saidaFalsa();
+    assertEquals(
+      await mod.medir({
+        projeto: "savy",
+        env: { ...TRES_TOKENS },
+        fetchImpl: f.impl,
+        saida: s.saida,
+      }),
+      0,
+      rotulo,
+    );
+    const tudo = s.tudo();
+    assertStringIncludes(
+      tudo,
+      `external_anonymous_users_enabled: ${esperadoCampo}`,
+      rotulo,
+    );
+    assertStringIncludes(
+      tudo,
+      `Login anônimo habilitado: ${esperadoVeredito}`,
+      rotulo,
+    );
+    assertStringIncludes(
+      s.resumo[0],
+      `| external_anonymous_users_enabled | ${esperadoCampo} |`,
+      rotulo,
+    );
+    assertStringIncludes(
+      s.resumo[0],
+      `| **Login anônimo habilitado** | **${esperadoVeredito}** |`,
+      rotulo,
+    );
+    assert(!tudo.includes(SEGREDO), `${rotulo}: segredo não vaza`);
+    assert(
+      !tudo.includes("campo_anonimo_secreto"),
+      `${rotulo}: campo extra fora da lista não vaza`,
+    );
+    assert(
+      !tudo.includes("rate_limit_anonymous_users"),
+      `${rotulo}: rate_limit_anonymous_users fora da lista não vaza`,
+    );
+    assert(!tudo.includes("::"), `${rotulo}: sem comando de workflow`);
   }
 }
 
@@ -827,10 +923,18 @@ globalThis.fetch = async (url, init) => {
     );
     assert(!ok.err.includes("gredo"), "nem no stderr");
     assertStringIncludes(resto, "smtp_pass preenchido: sim");
+    assertStringIncludes(resto, "external_anonymous_users_enabled: false");
+    assertStringIncludes(resto, "Login anônimo habilitado: NAO");
     const md = Deno.readTextFileSync(resumo);
     assert(!md.includes("gredo"), "nem no resumo do run");
     assertStringIncludes(md, "| smtp_host | smtp.exemplo.com.br |");
-    assert(!md.includes("jwt_secret") && !md.includes("JWT-FICTICIO"));
+    assertStringIncludes(md, "| external_anonymous_users_enabled | false |");
+    assertStringIncludes(md, "| **Login anônimo habilitado** | **NAO** |");
+    assert(
+      !md.includes("jwt_secret") &&
+        !md.includes("JWT-FICTICIO") &&
+        !md.includes("rate_limit_anonymous_users"),
+    );
 
     // 401: PARA, sem corpo, sem resumo novo
     const antes = Deno.readTextFileSync(resumo);
@@ -980,6 +1084,26 @@ Deno.test({
         "return HOST.test(v) ? v : `preenchido ${INESPERADO}`;",
         "return v;",
       ),
+      "omitir external_anonymous_users_enabled da lista fechada": mutar(
+        real,
+        /\[\s*"external_anonymous_users_enabled",\s*textoBooleano\(c\.external_anonymous_users_enabled\),?\s*\],/,
+        "",
+      ),
+      "external_anonymous_users_enabled sem validação de booleano": mutar(
+        real,
+        "textoBooleano(c.external_anonymous_users_enabled)",
+        "String(c.external_anonymous_users_enabled)",
+      ),
+      "veredito de login anônimo usa truthiness frouxa": mutar(
+        real,
+        "c.external_anonymous_users_enabled === true",
+        "Boolean(c.external_anonymous_users_enabled)",
+      ),
+      "campo fora da lista (rate_limit_anonymous_users) entra na saída": mutar(
+        real,
+        /config = null; \/\/ daqui[^\n]*/,
+        'filtrado.campos.push(["rate_limit_anonymous_users", String(config.rate_limit_anonymous_users)]);',
+      ),
     };
     for (const [nome, mutante] of Object.entries(mutantes)) {
       await exigirVermelhoNoScript(nome, mutante);
@@ -998,11 +1122,20 @@ Deno.test({
         /\non:\n/,
         "\non:\n  pull_request_target:\n    branches: [main]\n",
       ),
-      "projeto em texto livre": mutar(real, /type: choice/, "type: string"),
-      "opção a mais no projeto (loja)": mutar(
+      "projeto volta a choice com options": mutar(
         real,
-        /(\n\s+- savy\n)/,
-        "$1          - loja\n",
+        /(projeto:[\s\S]*?)type: string/,
+        "$1type: choice\n        options:\n          - savy",
+      ),
+      "projeto opcional (required false)": mutar(
+        real,
+        /(projeto:[\s\S]*?required: )true/,
+        "$1false",
+      ),
+      "default legado no projeto (loja)": mutar(
+        real,
+        /(projeto:[\s\S]*?default: )savy/,
+        "$1loja",
       ),
       "sem o passo que confere a loja no cadastro": mutar(
         real,

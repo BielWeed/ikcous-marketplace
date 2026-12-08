@@ -11,6 +11,9 @@ const NOME_RELATORIO_DE_CATEGORIAS =
 // A 1620 sucede o corpo da 1409 (99 -> 409 -> 1620): o rollback da 1409 recusa com ela no ar.
 const NOME_CATEGORIAS_NO_CENTAVO =
   "20261620000000_a_soma_das_categorias_fecha_com_o_faturamento_no_centavo.sql";
+// A 1706 sucede o corpo da 1620 (99 -> 409 -> 1620 -> 1706): o rollback da 1620 recusa com ela no ar.
+const NOME_CATEGORIAS_FILTRA_PEDIDOS_ANTES =
+  "20261706000000_analise_por_categoria_filtra_pedidos_antes.sql";
 const hashVivo = `SELECT md5(replace(prosrc, chr(13), '')) AS h FROM pg_proc WHERE oid = to_regprocedure($1)`;
 
 /** Desfaz UMA sucessora pelo rollback-manual dela, só se o corpo dela estiver no ar. */
@@ -34,8 +37,9 @@ async function desfazerSeNoAr(c, nome) {
   return true;
 }
 
-/** No clone efêmero, desfaz a 1620 (se no ar) e a 1409 na transação aberta e confere o corpo da 99. */
+/** No clone efêmero, desfaz a 1706, a 1620 e a 1409 (se no ar) na transação aberta e confere o corpo da 99. */
 async function desfazerRelatorioDeCategoriasNaTransacao(c) {
+  await desfazerSeNoAr(c, NOME_CATEGORIAS_FILTRA_PEDIDOS_ANTES);
   await desfazerSeNoAr(c, NOME_CATEGORIAS_NO_CENTAVO);
   return desfazerSeNoAr(c, NOME_RELATORIO_DE_CATEGORIAS);
 }
@@ -43,5 +47,6 @@ async function desfazerRelatorioDeCategoriasNaTransacao(c) {
 module.exports = {
   NOME_RELATORIO_DE_CATEGORIAS,
   NOME_CATEGORIAS_NO_CENTAVO,
+  NOME_CATEGORIAS_FILTRA_PEDIDOS_ANTES,
   desfazerRelatorioDeCategoriasNaTransacao,
 };

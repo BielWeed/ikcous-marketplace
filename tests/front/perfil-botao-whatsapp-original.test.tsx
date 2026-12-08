@@ -1,10 +1,8 @@
 // @vitest-environment jsdom
 //
-// Pedido do dono (26/10/2026, print do Perfil): o botão "WhatsApp" do cartão de
-// "Pedidos em andamento" era um botão branco com contorno e só o texto. Tem de
-// ser o ORIGINAL do WhatsApp: verde oficial, glifo oficial à esquerda, rótulo,
-// alvo de toque de 48 px e foco visível — e continuar abrindo exatamente o mesmo
-// link (mesmo número, mesma mensagem, mesmo isolamento da aba nova).
+// No cartão de pedidos do Perfil, o atalho discreto usa só o glifo ORIGINAL
+// do WhatsApp e tem nome acessível, alvo de toque e foco. Continua abrindo
+// o mesmo link (mesmo número, mensagem e isolamento da aba nova).
 //
 // RENDER DE VERDADE da tela; só os hooks de dados e a lista de endereços são
 // dublês (mesmo molde de perfil-pedidos-em-andamento-falam-a-verdade).
@@ -130,50 +128,28 @@ describe("Perfil — o botão de WhatsApp do pedido é o original do WhatsApp", 
     });
   }
 
-  function botaoWhatsapp(): HTMLButtonElement | undefined {
-    // o do cartão do pedido: irmão de "Ver detalhes" (a linha "Adicionar
-    // WhatsApp" do perfil é um campo de dado, não um botão de contato)
-    return [...hospedeiro.querySelectorAll("button")].find(
-      (b) =>
-        b.textContent?.trim() === "WhatsApp" &&
-        [...(b.parentElement?.querySelectorAll("button") ?? [])].some((i) =>
-          i.textContent?.includes("Ver detalhes"),
-        ),
+  function botaoWhatsapp(): HTMLButtonElement | null {
+    return hospedeiro.querySelector(
+      'button[aria-label^="Falar pelo WhatsApp sobre o pedido #"]',
     );
   }
 
-  it("o glifo oficial exato, verde oficial, rótulo, alvo de 48 px e foco visível", async () => {
+  it("mostra só o glifo oficial, imediatamente antes de Ver detalhes", async () => {
     expect(CAMINHO_OFICIAL.length).toBeGreaterThan(100);
     await renderizar();
     const botao = botaoWhatsapp();
-    expect(botao).toBeDefined();
-
-    // glifo oficial, o MESMO traço do componente IconeWhatsapp (nunca desenho próprio)
+    expect(botao).not.toBeNull();
+    expect(botao?.textContent?.trim()).toBe("");
+    expect(botao?.nextElementSibling?.textContent?.trim()).toBe("Ver detalhes");
     const caminhos = [...(botao?.querySelectorAll("svg path") ?? [])].map((p) =>
       p.getAttribute("d"),
     );
     expect(caminhos).toEqual([CAMINHO_OFICIAL]);
-
-    // verde oficial #25D366 de fundo, texto escuro (contraste), sem o contorno branco antigo
-    const classes = botao?.className ?? "";
-    expect(classes).toContain("bg-[#25D366]");
-    expect(classes).toMatch(/text-\[#0B141A\]/i);
-    expect(classes).not.toContain("bg-background");
-    expect(classes).not.toContain("border-border");
-
-    // rótulo visível
-    expect(botao?.textContent?.trim()).toBe("WhatsApp");
-
-    // alvo de toque 48 px (h-12, como o irmão "Ver detalhes") e cantos da loja
-    expect(classes).toMatch(/(^|\s)h-12(\s|$)/);
-    expect(classes).toContain("rounded-2xl");
-
-    // foco visível com anel
-    expect(classes).toContain("focus-visible:ring-2");
-    expect(classes).toContain("focus-visible:ring-ring");
+    expect(botao?.classList.contains("size-11")).toBe(true);
+    expect(botao?.classList.contains("focus-visible:ring-2")).toBe(true);
   });
 
-  it("o nome do botão cita o pedido (vários cartões não repetem só 'WhatsApp') e contém o rótulo visível", async () => {
+  it("o nome acessível do botão cita o pedido e o WhatsApp", async () => {
     await renderizar();
     const nome = botaoWhatsapp()?.getAttribute("aria-label") ?? "";
     expect(nome).toContain("WhatsApp");
@@ -220,6 +196,6 @@ describe("Perfil — o botão de WhatsApp do pedido é o original do WhatsApp", 
   it("loja sem WhatsApp cadastrado: o botão continua sumindo", async () => {
     config.whatsappNumber = null;
     await renderizar();
-    expect(botaoWhatsapp()).toBeUndefined();
+    expect(botaoWhatsapp()).toBeNull();
   });
 });

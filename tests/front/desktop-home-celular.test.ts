@@ -26,9 +26,9 @@ const BASE: Record<string, string> = {
   "components/ui/custom/OfertasCompactasEsqueleto.tsx":
     "424bbbcd9c8224bb315140889fcb00c27f501b0c77de69d0aff924a4fb812be6",
   "components/ui/custom/OfertasLateral.tsx":
-    "8a9321ee57934b9de1f7ca0fa5d71ea7465130af27a08c936cb0f5101437b242",
+    "b701e70c400433d7c4d552709e1aa396c521cc60d47ec3afcfb16dcd90450d03",
   "components/ui/custom/OfertasLateralDuplo.tsx":
-    "3f2542d35e0c70b8f8d73d0528e248cd2f8a5881326398454ae8f2557390d4b3",
+    "252c9f0e995b8903eceabb3d941833ce88acb07598cbad5b40f1e270bf44351d",
   "components/ui/custom/OfertasLateralDuploEsqueleto.tsx":
     "5f08f1fc7875a54e49755b41e151ed875c14d036ae2908b533488edc55dd1cc8",
   "components/ui/custom/OfertasLateralEsqueleto.tsx":
@@ -43,7 +43,13 @@ const BASE: Record<string, string> = {
     // ("mx-3 mb-2 mt-3 sm:mx-4 lg:mx-0"); nenhuma classe antiga mudou.
     // 29/11/2026 (#2171): entrou só a reserva do banner do rodapé pendente
     // ("w-full py-4" + esqueleto "aspect-[2/1] ..."); nenhuma classe antiga mudou.
-    "dc35c493c183cb2b8f1798f062d137e06ae24ac04d97e6480a011c7ffe9d5c41",
+    // 02/12/2026: entrou só o botão "Falar com a loja no WhatsApp" da vitrine
+    // sem produto ("mx-auto mt-6 h-auto min-h-12 max-w-xs whitespace-normal
+    // py-2 not-italic"); as 106 classes antigas seguem iguais e na mesma ordem.
+    // 02/12/2026 (#2398): entrou só a faixa de lista incompleta
+    // ("mx-3 mb-2 mt-3 sm:mx-4 lg:mx-0") e a linha da ordem por preço
+    // ("mb-2 text-xs text-zinc-600"); nenhuma classe antiga mudou.
+    "ec2c823ceb99ab188c27eb01449b30aa7ce1e64b8798ed94522fc0c9a4ce5566",
 };
 
 for (const [arquivo, esperado] of Object.entries(BASE)) {

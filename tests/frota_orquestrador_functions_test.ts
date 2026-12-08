@@ -37,6 +37,7 @@ import {
   WORKFLOW_DAS_FUNCTIONS,
   comandoDeVolta,
   functionsDaRelease,
+  functionsNoAr,
   semVoltaAutomatica,
 } from "../scripts/frota/orquestrador/functions.mjs";
 import { atualizarBancoDaLoja } from "../scripts/frota/orquestrador/loja.mjs";
@@ -322,6 +323,13 @@ function mundo(opcoes = {}) {
       chamadas.push(pedido);
       const outra = opcoes.resposta?.(pedido.funcao);
       if (outra) return outra;
+      if (pedido.funcao === F2) {
+        return {
+          status: 401,
+          headers: new Map([["content-type", "application/json"]]),
+          corpo: JSON.stringify({ error: "Assinatura inválida." }),
+        };
+      }
       return {
         status: 400,
         headers: new Map([["content-type", "application/json"]]),
@@ -1621,4 +1629,162 @@ Deno.test("achado 3: a auth-send-email publicada numa loja SEM o SEND_EMAIL_HOOK
     }
     diario.fechar();
   }
+});
+
+// ====================================================================
+// T54-A: functionsNoAr paralelo (teto 4) + cache de arquivosEsperados
+// ====================================================================
+
+const esperarMs = (ms) => new Promise((r) => setTimeout(r, ms));
+
+Deno.test("T54-A functionsNoAr: baixa até 4 functions em paralelo respeitando teto, mantém ordem exata de nomes em porNome e nunca pula function inalterada", async () => {
+  const nomes = ["fn-1", "fn-2", "fn-3", "fn-4", "fn-5", "fn-6", "fn-7"];
+  const arquivos = {};
+  for (const n of nomes) {
+    arquivos[`supabase/functions/${n}/index.ts`] = `export const f = "${n}";\n`;
+  }
+  const atrasos = {
+    "fn-1": 60,
+    "fn-2": 35,
+    "fn-5": 5,
+    "fn-6": 15,
+    "fn-7": 20,
+  };
+  let emVoo = 0;
+  let maxEmVoo = 0;
+  const baixadas = [];
+
+  const deps = {
+    lerArquivoNoSha: (_sha, c) => arquivos[c] ?? null,
+    listarFuncoes: async () => [
+      { slug: "fn-1", verify_jwt: true },
+      { slug: "fn-2", verify_jwt: true },
+      // fn-3 ausente do ar
+      { slug: "fn-4", verify_jwt: false }, // verify_jwt divergente
+      { slug: "fn-5", verify_jwt: true },
+      { slug: "fn-6", verify_jwt: true },
+      { slug: "fn-7", verify_jwt: true },
+    ],
+    baixarFuncao: async (_ref, nome) => {
+      baixadas.push(nome);
+      emVoo++;
+      maxEmVoo = Math.max(maxEmVoo, emVoo);
+      try {
+        await esperarMs(atrasos[nome] ?? 10);
+        if (nome === "fn-2") throw new Error("timeout na rede fn-2");
+        const conteudo =
+          nome === "fn-5"
+            ? 'export const f = "drift";\n'
+            : arquivos[`supabase/functions/${nome}/index.ts`];
+        return [{ caminho: `supabase/functions/${nome}/index.ts`, conteudo }];
+      } finally {
+        emVoo--;
+      }
+    },
+  };
+
+  const res = await functionsNoAr({
+    ref: REF,
+    nomes,
+    sha: SHA,
+    verifyJwt: {},
+    deps,
+  });
+
+  assertEquals(res.lida, true);
+  assertEquals(
+    maxEmVoo,
+    4,
+    "deve rodar em paralelo (>1) respeitando exatamente o teto 4",
+  );
+  // Todas as 5 functions vivas com verify_jwt ok foram baixadas (nenhuma pulada)
+  assertEquals([...baixadas].sort(), ["fn-1", "fn-2", "fn-5", "fn-6", "fn-7"]);
+  // Ordem das chaves no Map é EXATAMENTE a ordem de `nomes`, mesmo fn-5 terminando antes de fn-1
+  assertEquals([...res.porNome.keys()], nomes);
+  assertEquals(res.porNome.get("fn-1"), { estado: "EM_DIA", detalhe: "" });
+  assertEquals(res.porNome.get("fn-2").estado, "NAO_LIDA");
+  assertStringIncludes(res.porNome.get("fn-2").detalhe, "timeout na rede fn-2");
+  assertEquals(res.porNome.get("fn-3"), {
+    estado: "AUSENTE",
+    detalhe: "não está no ar",
+  });
+  assertEquals(res.porNome.get("fn-4").estado, "VERIFY_JWT");
+  assertEquals(res.porNome.get("fn-5").estado, "CODIGO");
+  assertEquals(res.porNome.get("fn-6"), { estado: "EM_DIA", detalhe: "" });
+  assertEquals(res.porNome.get("fn-7"), { estado: "EM_DIA", detalhe: "" });
+
+  // Entrada vazia
+  const vazia = await functionsNoAr({
+    ref: REF,
+    nomes: [],
+    sha: SHA,
+    verifyJwt: {},
+    deps,
+  });
+  assertEquals(vazia.lida, true);
+  assertEquals(vazia.porNome.size, 0);
+});
+
+Deno.test("T54-A functionsNoAr: cacheia arquivosEsperados entre múltiplas lojas com o mesmo lerArquivoNoSha e isola 100% leitores distintos", async () => {
+  const baseArquivos = {
+    "supabase/functions/fn-1/index.ts":
+      'import { a } from "../_shared/a.ts";\nexport const f = a;\n',
+    "supabase/functions/_shared/a.ts": "export const a = 1;\n",
+  };
+  let leiturasA = 0;
+  const lerA = (_sha, c) => {
+    leiturasA++;
+    return baseArquivos[c] ?? null;
+  };
+  const montarDeps = (lerArquivoNoSha) => ({
+    lerArquivoNoSha,
+    listarFuncoes: async () => [{ slug: "fn-1", verify_jwt: true }],
+    baixarFuncao: async () => [
+      {
+        caminho: "supabase/functions/fn-1/index.ts",
+        conteudo: baseArquivos["supabase/functions/fn-1/index.ts"],
+      },
+      {
+        caminho: "supabase/functions/_shared/a.ts",
+        conteudo: baseArquivos["supabase/functions/_shared/a.ts"],
+      },
+    ],
+  });
+
+  const depsA = montarDeps(lerA);
+  for (const ref of [
+    "aaaaaaaaaaaaaaaaaaaa",
+    "bbbbbbbbbbbbbbbbbbbb",
+    "cccccccccccccccccccc",
+  ]) {
+    const r = await functionsNoAr({
+      ref,
+      nomes: ["fn-1"],
+      sha: SHA,
+      verifyJwt: {},
+      deps: depsA,
+    });
+    assertEquals(r.lida, true);
+    assertEquals(r.porNome.get("fn-1").estado, "EM_DIA");
+  }
+  // 2 arquivos (index.ts + _shared/a.ts) lidos 1 vez só para as 3 lojas!
+  assertEquals(leiturasA, 2);
+
+  // Leitor distinto no MESMO sha: totalmente isolado (lê de novo e detecta diferença)
+  let leiturasB = 0;
+  const lerB = (_sha, c) => {
+    leiturasB++;
+    if (c === "supabase/functions/_shared/a.ts")
+      return "export const a = 99;\n";
+    return baseArquivos[c] ?? null;
+  };
+  const rB = await functionsNoAr({
+    ref: "aaaaaaaaaaaaaaaaaaaa",
+    nomes: ["fn-1"],
+    sha: SHA,
+    verifyJwt: {},
+    deps: montarDeps(lerB),
+  });
+  assertEquals(leiturasB, 2);
+  assertEquals(rB.porNome.get("fn-1").estado, "CODIGO");
 });

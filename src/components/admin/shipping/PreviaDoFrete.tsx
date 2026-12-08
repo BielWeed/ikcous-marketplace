@@ -4,7 +4,11 @@ import {
   promessasDeFrete,
 } from "@/lib/estrategias-de-frete";
 import { modoDaEntregaNaCidade } from "@/lib/guarda-de-frete";
-import { cepCompleto, resumoDoAlcance } from "@/lib/loja-pronta";
+import {
+  AINDA_NAO_APARECE_PARA_AS_CLIENTES,
+  cepCompleto,
+  resumoDoAlcance,
+} from "@/lib/loja-pronta";
 import { reais } from "@/lib/status-da-entrega";
 import type { StoreConfig } from "@/types";
 import { House, type LucideIcon, Store, Truck } from "lucide-react";
@@ -66,6 +70,8 @@ export function PreviaDoFrete({
     { config, subtotal, temItemMarcado: false },
   );
   const diasLocais = config.localDeliveryDays ?? 1;
+  // Só o `false` exato (coluna presente e vazia); ausente vale confirmado.
+  const entregaAConfirmar = config.entregaConfirmada === false;
   // "Só retirada" não entrega na cidade, mas o servidor segue cotando a
   // transportadora para o CEP de fora: só some do "fora" quando não há uma
   // (cobertura só na cidade, ou nenhuma ligada).
@@ -94,6 +100,9 @@ export function PreviaDoFrete({
       aria-label="Como fica para o cliente"
       className="rounded-[20px] border border-admin-border bg-admin-surface p-4"
     >
+      <h2 data-quatro-so-desktop="" data-quatro-titulo-previa="">
+        Como fica para o cliente
+      </h2>
       {!cepCompleto(config.originCep) ? (
         <p className="text-[12.5px] text-zinc-400">
           A prévia aparece quando o CEP de onde você envia estiver cadastrado.
@@ -125,15 +134,26 @@ export function PreviaDoFrete({
               icone={House}
               nome="Entrega na sua região"
               detalhe={resumoDoAlcance(config.originCep, config.localCepRange)}
-              valor={local === 0 ? "Grátis" : `R$ ${reais(local)}`}
-              nota={
-                promessas.local.estrategia === "por_produto"
-                  ? "grátis se tiver produto marcado"
+              // Loja nova que ainda não tocou "Está certo": o servidor não
+              // oferece a entrega na cidade (20261655000000), então a prévia não
+              // mostra preço nem prazo como se valessem.
+              valor={
+                entregaAConfirmar
+                  ? "Ainda desligada"
                   : local === 0
-                    ? "entrega grátis"
-                    : diasLocais === 0
-                      ? "no mesmo dia"
-                      : `chega em ${diasLocais} ${diasLocais === 1 ? "dia" : "dias"}`
+                    ? "Grátis"
+                    : `R$ ${reais(local)}`
+              }
+              nota={
+                entregaAConfirmar
+                  ? AINDA_NAO_APARECE_PARA_AS_CLIENTES
+                  : promessas.local.estrategia === "por_produto"
+                    ? "grátis se tiver produto marcado"
+                    : local === 0
+                      ? "entrega grátis"
+                      : diasLocais === 0
+                        ? "no mesmo dia"
+                        : `chega em ${diasLocais} ${diasLocais === 1 ? "dia" : "dias"}`
               }
             />
           )}

@@ -181,7 +181,11 @@ describe("Conta (Tinta): toda classe vira regra no Tailwind do projeto", () => {
       fonte.indexOf("<Dialog open={isAvatarModalOpen}"),
     );
     const fichas = new Set<string>();
-    for (const m of tela.matchAll(/"([^"\n]*)"/g))
+    const telaSemGanchosDeEstilo = tela.replace(
+      /\bdata-perfil-peca="[^"]*"/g,
+      "",
+    );
+    for (const m of telaSemGanchosDeEstilo.matchAll(/"([^"\n]*)"/g))
       for (const t of m[1].split(/\s+/)) fichas.add(t);
     for (const m of tela.matchAll(/`([^`\n]*)`/g))
       for (const t of m[1].split(/\s+/)) fichas.add(t);

@@ -74,7 +74,7 @@ describe(".size-limit.cjs — o portão mede o que o servidor entrega", () => {
     expect(trechoCss).toContain("webpack: false");
   });
 
-  it("os tetos de JS são os fixados: cliente 718 kB, painel 638 kB", () => {
+  it("os tetos de JS são os fixados: cliente 743 kB, painel 654 kB", () => {
     // cliente 696 -> 700 em 21/11/2026 (1.5.230; o CI mediu 697,13 kB, 1,13 kB acima; regra do dono: o teto sobe).
     // Se algum PR precisar mexer num teto, que seja explícito AQUI: mudar o
     // número quebra este teste de propósito. cliente 652 -> 656 e painel 530 -> 534 em 12/11/2026 (1.5.173; a base ficou sem folga e cada PR novo reprovava; regra do dono: o teto sobe).
@@ -162,7 +162,17 @@ describe(".size-limit.cjs — o portão mede o que o servidor entrega", () => {
     // cliente 716 -> 717 em 30/11/2026 (trem-258, PR #2326: o CI mediu 716,05 kB com #2308, #2320, #2324 e #2323; regra do dono: o teto sobe);
     // cliente 716 -> 717 tambem pedido pelo lote-787 (PR #2327, no trem-259 junto com o trem-258: o CI do lote mediu 716,04 kB; nenhum codigo da vitrine mudou, o import do atalho de Pedidos na tela Avisos reagrupou os pedacos; regra do dono: o teto sobe);
     // cliente 717 -> 718 em 01/12/2026 (trem-259 sobre a 1.5.257; build local do trem mediu 716,95 kB, 50 B de folga, menos que o ruido maquina/CI; regra do dono: o teto sobe);
-    expect(entrada("cliente.map(")).toContain('limit: "718 kB"');
+    // cliente 719 -> 720 em 02/12/2026 (trem 1 mediu 718,72 kB, folga de 0,28 kB, menor que o ruido de hash dos chunks; regra do dono: o teto sobe);
+    // cliente 720 -> 721 em 02/12/2026 (#2398, vitrine avisa quando mostra so parte da loja; build local sobre trem 1 + #2441 + #2442 mediu 720,4 kB, painel 639,38 kB; 0,6 kB de folga; regra do dono: o teto sobe);
+    // cliente 721 -> 722 em 02/12/2026 (trem 5, #2398 + canais realtime que nao ficam surdos; build local mediu 721,06 kB, 58 B acima de 721 kB, painel 639,24 kB; 0,94 kB de folga; regra do dono: o teto sobe);
+    // cliente 722 -> 724 em 03/12/2026 (trem 8, blindagens de navegacao, produto, perfil e perguntas; build local mediu 722,68 kB, 679 B acima de 722 kB, painel 640,5 kB; ~1,32 kB de folga; regra do dono: o teto sobe);
+    // cliente 724 -> 726 em 03/12/2026 (Trem Front Hardening sobre app-major-upgrade-wmc8x2; build local mediu 724,05 kB, 47 B acima de 724 kB, painel 640,81 kB; ~1,95 kB de folga; regra do dono: o teto sobe);
+    // cliente 726 -> 728 em 03/12/2026 (trem 9 + escala 300, 14 pecas combinadas com #2452; build local mediu 725,78 kB, 0,22 kB abaixo de 726 kB, Math.ceil(725,78) + 2 = 728 kB; regra do dono: o teto sobe);
+    // cliente 728 -> 730 em 03/12/2026 (trem 11 combinado com trem 10 #2456 na base 62d24315; antes 726,03 kB, combinado 726,82 kB no build local fixture, so 1,18 kB abaixo de 728 kB; novo teto 730 kB deixa 3,18 kB de margem para o Linux CI; regra do dono: o teto sobe);
+    // cliente 730 -> 734 em 03/12/2026 (trem 16 sobre cc3adfd9c: T28-A, T29-A, T29-B, T34-A, T35-B, T40-A na vitrine; base pos-trem 14/15 ~729,1 kB, trem 16 mediu 730,59 kB no fixture local, +587 B acima de 730 kB; novo teto 734 kB deixa 3,41 kB de folga para ruido de brotli/hash no Linux CI e nota da 1.5.264; regra do dono: o teto sobe);
+    // 1.5.266: o redesign mediu 735,94 kB no fixture local; teto de 739 kB.
+    // PR #2152 atualizado com a base: 740,89 kB; teto de 743 kB com 2,11 kB de margem.
+    expect(entrada("cliente.map(")).toContain('limit: "743 kB"');
     // painel 542 -> 546 em 15/11/2026 (1.5.192; medido 542,08 kB no build local, 84 B acima do teto; regra do dono: o teto sobe);
     // painel 546 -> 550 em 18/11/2026 (1.5.209; medido 546,09 kB no build local, 87 B acima do teto; regra do dono: o teto sobe);
     // painel 550 -> 554 em 20/11/2026 (1.5.228; medido 550,27 kB no build local, 274 B acima do teto; regra do dono: o teto sobe);
@@ -182,7 +192,13 @@ describe(".size-limit.cjs — o portão mede o que o servidor entrega", () => {
     // painel 633 -> 634 em 30/11/2026 (versao 1.5.256; mediu 17 B acima so pela nota da lojista e a versao, folga de 0,23 kB deixada pelo #2310; regra do dono: o teto sobe);
     // painel 634 -> 635 no lote-798 (CRM deixado aberto; mediu 633,998 kB local);
     // painel 635 -> 638 em 01/12/2026 (trem-259 sobre a 1.5.257; build local do trem mediu 637,23 kB so pela soma de componentes aprovados; regra do dono: o teto sobe);
-    expect(entrada("painel.map(")).toContain('limit: "638 kB"');
+    // painel 638 -> 640 em 02/12/2026 (base medida em 638,08 kB no CI, 84 B acima; regra do dono: o teto sobe);
+    // painel 640 -> 641 em 02/12/2026 (trem 6: travas de concorrencia, rollback e fail-closed em 12 arquivos do painel nas pecas 1, 5 e 6; build local mediu 640,1 kB, 103 B acima de 640 kB; vitrine segue 722 kB; regra do dono: o teto sobe);
+    // painel 641 -> 644 em 03/12/2026 (trem 9 + escala 300, 14 pecas combinadas com #2452; build local antes mediu 642 kB e combinado mediu 642,22 kB, 1,22 kB acima de 641 kB; 1,78 kB de margem para hash/brotli no Linux CI; regra do dono: o teto sobe);
+    // painel 644 -> 647 em 03/12/2026 (trem 11 combinado com trem 10 #2456 na base 62d24315; antes 643,37 kB, combinado 643,73 kB no build local fixture, so 0,27 kB abaixo de 644 kB; novo teto 647 kB deixa 3,27 kB de margem para o Linux CI; regra do dono: o teto sobe);
+    // painel 647 -> 650 em 03/12/2026 (trem 13 combinado com #2187 e trem 12 #2459 na base 12e8b0da; antes 644,7 kB, pos-merge 646,69 kB no build local fixture, so 0,31 kB abaixo de 647 kB; vitrine em 728,37 kB segue em 730 kB; novo teto 650 kB deixa 3,31 kB de margem para o Linux CI; regra do dono: o teto sobe);
+    // painel 650 -> 654 em 03/12/2026 (trem 16 sobre cc3adfd9c: T33-A fatiamento de push + T38-Front-A PDV; base pos-trem 14/15 ~649,6 kB, trem 16 mediu 650,5 kB no fixture local, +505 B acima de 650 kB; novo teto 654 kB deixa 3,5 kB de folga para ruido de brotli/hash no Linux CI e nota da 1.5.264; regra do dono: o teto sobe);
+    expect(entrada("painel.map(")).toContain('limit: "654 kB"');
     expect(configTexto).not.toContain('limit: "800 kB"');
   });
 });

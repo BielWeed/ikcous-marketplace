@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import postcss from "postcss";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { classesDoCelular } from "./classes-do-celular";
@@ -19,8 +20,63 @@ function classeDepoisDoMarcador(marcador: string) {
 }
 
 describe("detalhe do pedido no computador — P10", () => {
+  it("mantém todos os estilos da ficha dentro do breakpoint de computador", () => {
+    const arquivo = "src/views/customer/pedido-detalhe-desktop.css";
+    const css = postcss.parse(readFileSync(arquivo, "utf8"), { from: arquivo });
+    const regras = css.nodes.filter((no) => no.type !== "comment");
+    expect(regras).toHaveLength(1);
+    expect(regras[0]).toMatchObject({
+      type: "atrule",
+      name: "media",
+      params: "(width >= 1024px)",
+    });
+    css.walkRules((regra) => {
+      for (const seletor of regra.selectors) {
+        expect(seletor).toMatch(/^\[data-pedido-detalhe(?:\b|-)/);
+      }
+    });
+  });
+
+  it("usa a cor de leitura forte sobre os fundos do andamento", () => {
+    const css = postcss.parse(
+      readFileSync("src/views/customer/pedido-detalhe-desktop.css", "utf8"),
+    );
+    const seletor = "[data-pedido-detalhe] [data-pedido-detalhe-status] p";
+    const cores: string[] = [];
+    css.walkRules((rule) => {
+      if (rule.selectors.includes(seletor)) {
+        rule.walkDecls("color", (decl) => {
+          cores.push(decl.value);
+        });
+      }
+    });
+    expect(cores).toEqual(["var(--detalhe-pedido-tinta)"]);
+  });
+
+  it("distribui as ações presentes em colunas sem exigir que todas existam", () => {
+    const css = postcss.parse(
+      readFileSync("src/views/customer/pedido-detalhe-desktop.css", "utf8"),
+    );
+    const acoes = '[data-pedido-detalhe] [data-pedido-detalhe-bloco="acoes"]';
+    const declaracoes = new Map<string, string>();
+    css.walkRules(acoes, (regra) => {
+      regra.walkDecls((declaracao) => {
+        declaracoes.set(declaracao.prop, declaracao.value);
+      });
+    });
+    expect(declaracoes.get("display")).toBe("grid");
+    expect(declaracoes.get("grid-template-columns")).toMatch(
+      /^repeat\(auto-fit,/,
+    );
+  });
+
   it("abre duas colunas internas sem duplicar o contêiner da casca", () => {
-    const classe = classeDepoisDoMarcador('<div className="mx-auto max-w-2xl');
+    const marcador = 'data-pedido-detalhe-grade=""';
+    expect(fonte).toContain(marcador);
+    const inicio = fonte.lastIndexOf("<div", fonte.indexOf(marcador));
+    const classe = classeDepoisDoMarcador(
+      fonte.slice(inicio, fonte.indexOf(marcador)),
+    );
     for (const token of [
       "lg:grid",
       "lg:grid-cols-2",
@@ -139,7 +195,7 @@ describe("detalhe do pedido no computador — P10", () => {
     }
   });
 
-  it("preserva a assinatura das 164 classes de celular, incluindo classes condicionais", () => {
+  it("preserva a assinatura das 165 classes de celular, incluindo classes condicionais", () => {
     const arvore = ts.createSourceFile(
       "OrderDetailsView.tsx",
       fonte,
@@ -164,7 +220,7 @@ describe("detalhe do pedido no computador — P10", () => {
       ts.forEachChild(no, visitar);
     }
     visitar(arvore);
-    expect(classes).toHaveLength(164);
+    expect(classes).toHaveLength(165);
     // + 1.5.218 (19/11/2026): saem 2 `line-clamp-2` (código livre e nome do item: texto
     // longo fica completo) e entra 1 parágrafo novo (orientação de devolução ou troca
     // para quem não entrou na conta). Total 162 -> 163; nenhuma outra classe antiga mudou.
@@ -177,8 +233,10 @@ describe("detalhe do pedido no computador — P10", () => {
     // "group flex flex-wrap items-center gap-x-3.5 gap-y-1"; na coluna `min-w-0` vira
     // `min-w-24`; o total ganha `ml-auto`; entra 1 className novo, "whitespace-nowrap",
     // no preço unitário. Total 163 -> 164; nenhuma outra classe antiga mudou.
+    // + linha do tempo do cartão de topo (02/12/2026): entra 1 className novo, "sr-only",
+    // com o estado de cada etapa para leitor de tela. Total 164 -> 165; nenhuma outra mudou.
     expect(
       createHash("sha256").update(JSON.stringify(classes)).digest("hex"),
-    ).toBe("7bde6e92a2699aa1b2b24ec55a6e93db581078014a55a3f4d54b569dba6a504e");
+    ).toBe("1b4b0605f058bad6f797660000ba94d3eef042755b17795a46aac6924e0b80fc");
   });
 });

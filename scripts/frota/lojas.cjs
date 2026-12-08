@@ -8,11 +8,11 @@
  *
  *  - os scripts de scripts/publicacao tiram refs, alvos e nomes de segredo daqui
  *    (`refsPorProjeto`, `alvosDasAssinantes`);
- *  - nos workflows, o menu `projeto` (choice) é GERADO deste cadastro por
- *    scripts/frota/lojas-nos-workflows.cjs (o GitHub recusa no disparo um valor
- *    fora do menu) e, de novo, um passo antes de qualquer segredo roda
- *    `node scripts/frota/lojas.cjs validar "$PROJETO"` — recusa com "loja
- *    desconhecida" ANTES de qualquer segredo ser lido (só o último passo vê segredo);
+ *  - nos workflows, o input `projeto` (`type: string`, sem `options:` para
+ *    escalar a 300+ lojas sem estourar o limite de `choice` do GitHub Actions)
+ *    passa por validação de formato no 1º passo e, antes de qualquer segredo,
+ *    por `node scripts/frota/lojas.cjs validar "$PROJETO"` — recusa com "loja
+ *    desconhecida" tudo que não está neste cadastro (só o último passo vê segredo);
  *  - o NOME do segredo de cada loja mora em `segredoDoToken`, validado por regex;
  *    um segredo por loja, salvo o da org central do Supabase
  *    (scripts/frota/org-central.json), que toda loja assinante da org divide.
@@ -61,6 +61,12 @@ const CAMPOS_DE_LOJA = Object.freeze([
   "segredoDoToken",
   "functionsNomeadas",
   "refDasFunctions",
+  // Loja que SAIU (decisão C3, 26/11/2026): a entrada fica no cadastro só para
+  // reservar o endereço dela, que nunca é reaproveitado (as clientes antigas
+  // ainda têm o link; nova-loja.mjs lê o JSON cru e recusa o slug e o ref). Aqui
+  // ela é validada como qualquer loja (falha fechada) e FICA DE FORA de `lojas`:
+  // nenhuma rodada de migration, publicação ou inventário a enxerga.
+  "aposentada",
 ]);
 const CAMPOS_LEGIVEIS_NO_CLI = Object.freeze([
   "classe",
@@ -114,6 +120,7 @@ function validarCadastro(bruto) {
   if (chaves.length === 0) throw erroDoCadastro("`lojas` está vazio");
 
   const lojas = {};
+  const aposentadas = [];
   const segredosVistos = new Map();
   const refsDeAssinantes = new Map();
   for (const projeto of chaves) {
@@ -128,6 +135,8 @@ function validarCadastro(bruto) {
       if (!CAMPOS_DE_LOJA.includes(campo))
         throw erroDoCadastro(`${projeto}: campo desconhecido ${campo}`);
     }
+    if (Object.hasOwn(l, "aposentada") && typeof l.aposentada !== "boolean")
+      throw erroDoCadastro(`${projeto}: aposentada precisa ser true ou false`);
     if (typeof l.ref !== "string" || !RE_REF.test(l.ref))
       throw erroDoCadastro(`${projeto}: ref precisa casar ${RE_REF}`);
     if (!CLASSES.includes(l.classe))
@@ -192,6 +201,13 @@ function validarCadastro(bruto) {
         `${projeto}: refDasFunctions precisa casar ${RE_REF}`,
       );
 
+    // Os checks acima valem para a aposentada também: o ref e o segredo dela
+    // continuam "ocupados" (um banco, uma loja), nenhuma loja nova os herda.
+    if (l.aposentada === true) {
+      aposentadas.push(projeto);
+      continue;
+    }
+
     lojas[projeto] = Object.freeze({
       projeto,
       ref: l.ref,
@@ -202,7 +218,10 @@ function validarCadastro(bruto) {
       refDasFunctions: l.refDasFunctions ?? l.ref,
     });
   }
-  return Object.freeze({ lojas: Object.freeze(lojas) });
+  return Object.freeze({
+    lojas: Object.freeze(lojas),
+    aposentadas: Object.freeze(aposentadas),
+  });
 }
 
 function carregarLojas(caminho = CAMINHO_LOJAS) {

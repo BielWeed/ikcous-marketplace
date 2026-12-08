@@ -1,26 +1,21 @@
 // @vitest-environment jsdom
 //
-// Peça 20, retomada (14/09/2026 à noite — pedido do dono vendo a tela na
-// 5177): o grupo "Mercado Pago" aberto despejava guia + prompt + formulário
-// de uma vez ("fica poluindo muito a tela"). O desenho novo abre o grupo
-// mostrando SÓ o resumo (status + máscaras), com guia e chaves em
-// expandidores próprios, ambos FECHADOS por padrão. O que ESTE arquivo
-// prova:
-//   C1  os dois expandidores nascem FECHADOS e o resumo está à vista —
-//       conteúdo de camada nenhuma está no DOM;
-//   C2  abrir/fechar funciona de verdade: conteúdo entra e SAI do DOM;
-//   C3  abrir uma camada não abre a outra (nada despejado de uma vez);
-//   C4  dentro da camada, copiar continua mandando o texto EXATO da
-//       constante de conteúdo.
-//
-// Mesmo padrão da casa: createRoot + act puros, dependências de fora
-// mockadas, dublê de edge, chaves FALSAS de mentira.
+// O resumo fica à vista. O guia reúne os campos, avisos e teste de
+// conexão em passos que preservam as chaves ainda não salvas.
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  abrirConfiguracaoMp,
+  avancarPassoMp,
+  botaoVisivelMp,
+  cabecalhoDaConfiguracaoMp,
+  voltarPassoMp,
+} from "./mercado-pago-fluxo";
 
 const writeText = vi.fn(async () => undefined);
 const PUBLICA_FALSA = "APP_USR-publica-falsa-de-teste";
+const URL_FICTICIA = "https://exemplo.supabase.co";
 
 const { invokeFalso, cenario } = vi.hoisted(() => ({
   invokeFalso: vi.fn(),
@@ -29,6 +24,10 @@ const { invokeFalso, cenario } = vi.hoisted(() => ({
 
 vi.mock("@/lib/supabase", () => ({
   supabase: { functions: { invoke: invokeFalso } },
+}));
+
+vi.mock("@/lib/env-valores", () => ({
+  lerSupabaseUrl: () => URL_FICTICIA,
 }));
 
 invokeFalso.mockImplementation(async (_nome: string, { body }: any) => {
@@ -63,29 +62,13 @@ const PROMPT_NA_TELA = montarPromptParaAgenteMp({
   urlDeNotificacoes: urlDeNotificacoesDoWebhook(lerSupabaseUrl()),
 });
 
-function expansorPorTexto(texto: string): HTMLButtonElement {
-  const cabecalho = [
-    ...document.body.querySelectorAll("button[aria-expanded]"),
-  ].find((b) => b.textContent?.includes(texto));
-  if (!cabecalho) throw new Error(`Expansor "${texto}" não está na tela.`);
-  return cabecalho as HTMLButtonElement;
-}
-
-async function clicar(botao: HTMLButtonElement) {
-  await act(async () => {
-    botao.click();
-  });
-  await act(async () => {
-    await new Promise((r) => setTimeout(r, 10));
-  });
-}
-
-describe("MercadoPagoSection — o grupo abre em camadas, enxuto", () => {
+describe("MercadoPagoSection — configuração em uma única seção", () => {
   let raiz: Root;
   let hospedeiro: HTMLDivElement;
 
   beforeEach(() => {
     vi.clearAllMocks();
+    cenario.salvo = {};
     hospedeiro = document.createElement("div");
     document.body.appendChild(hospedeiro);
     Object.defineProperty(navigator, "clipboard", {
@@ -112,81 +95,107 @@ describe("MercadoPagoSection — o grupo abre em camadas, enxuto", () => {
     });
   }
 
-  it("C1 — os dois expandidores nascem fechados; só o resumo está à vista", async () => {
+  it("C1 — para a loja que já recebe, o guia nasce fechado e o resumo fica à vista", async () => {
     cenario.salvo = {
       configurado: true,
       public_key: PUBLICA_FALSA,
       mascara_token: "••••7777",
-      mascara_webhook: null,
-      ultimo_teste: null,
+      mascara_webhook: "••••6666",
+      ultimo_teste: { conectado: true, quando: new Date().toISOString() },
+      pix_ligado: true,
+      public_key_na_loja: true,
+      faltando: [],
       atualizado_em: new Date().toISOString(),
     };
     await montar();
 
-    const guia = expansorPorTexto("Como pegar suas chaves");
-    const chaves = expansorPorTexto("Suas chaves");
-    expect(guia.getAttribute("aria-expanded")).toBe("false");
-    expect(chaves.getAttribute("aria-expanded")).toBe("false");
-
-    // conteúdo de camada nenhuma está no DOM
-    expect(document.querySelector("#mp-public-key")).toBeNull();
-    expect(document.querySelector("ol")).toBeNull();
-    expect(document.body.textContent).not.toContain(
-      "Abra o app do Mercado Pago",
+    expect(cabecalhoDaConfiguracaoMp().getAttribute("aria-expanded")).toBe(
+      "false",
     );
-
-    // o resumo sim: status + máscara, sem abrir nada
-    expect(document.body.textContent).toContain("Chaves salvas");
-    expect(document.body.textContent).toContain("••••7777");
+    const chavePublica = hospedeiro.querySelector("#mp-public-key")!;
+    expect(chavePublica.closest("[hidden]")).not.toBeNull();
+    const resumo = hospedeiro.querySelector("[data-resumo-do-teste]")!;
+    expect(resumo.closest("[hidden]")).toBeNull();
+    expect(resumo.textContent).toContain("Último teste");
+    expect(hospedeiro.textContent).toContain("Chave secreta ••••7777");
   });
 
-  it("C2 — abrir/fechar de verdade: o conteúdo entra e SAI do DOM", async () => {
+  it("C2 — recolher esconde os campos e reabrir conserva o mesmo passo", async () => {
     await montar();
+    const cabecalho = await abrirConfiguracaoMp();
+    await avancarPassoMp();
+    const senha = hospedeiro.querySelector("#mp-webhook-secret")!;
+    expect(senha.closest("[hidden]")).toBeNull();
 
-    await clicar(expansorPorTexto("Como pegar suas chaves"));
-    expect(
-      expansorPorTexto("Como pegar suas chaves").getAttribute("aria-expanded"),
-    ).toBe("true");
-    expect(document.querySelectorAll("ol li").length).toBe(5);
+    await act(async () => cabecalho.click());
+    expect(cabecalho.getAttribute("aria-expanded")).toBe("false");
+    expect(senha.closest("[hidden]")).not.toBeNull();
 
-    await clicar(expansorPorTexto("Como pegar suas chaves"));
-    expect(document.querySelector("ol")).toBeNull();
-
-    await clicar(expansorPorTexto("Suas chaves"));
-    expect(expansorPorTexto("Suas chaves").getAttribute("aria-expanded")).toBe(
-      "true",
-    );
-    expect(document.querySelector("#mp-public-key")).not.toBeNull();
-
-    await clicar(expansorPorTexto("Suas chaves"));
-    expect(document.querySelector("#mp-public-key")).toBeNull();
+    await act(async () => cabecalho.click());
+    expect(cabecalho.getAttribute("aria-expanded")).toBe("true");
+    expect(senha.closest("[hidden]")).toBeNull();
   });
 
-  it("C3 — abrir uma camada não despeja a outra", async () => {
+  it("C3 — mostra um passo por vez e preserva o rascunho ao voltar", async () => {
     await montar();
+    await abrirConfiguracaoMp();
+    const chavePublica =
+      hospedeiro.querySelector<HTMLInputElement>("#mp-public-key")!;
+    const token = hospedeiro.querySelector("#mp-access-token")!;
+    const senha = hospedeiro.querySelector("#mp-webhook-secret")!;
+    expect(chavePublica.closest("[hidden]")).toBeNull();
+    expect(token.closest("[hidden]")).toBeNull();
+    expect(senha.closest("[hidden]")).not.toBeNull();
+    expect(() => botaoVisivelMp("Copiar endereço")).toThrow();
+    expect(() => botaoVisivelMp("Salvar chaves")).toThrow();
 
-    await clicar(expansorPorTexto("Como pegar suas chaves"));
-    expect(document.querySelector("#mp-public-key")).toBeNull();
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )?.set;
+      setter?.call(chavePublica, PUBLICA_FALSA);
+      chavePublica.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await avancarPassoMp();
+    expect(chavePublica.closest("[hidden]")).not.toBeNull();
+    expect(senha.closest("[hidden]")).toBeNull();
+    const copiarEndereco = botaoVisivelMp("Copiar endereço");
+    await act(async () => copiarEndereco.click());
+    expect(writeText).toHaveBeenCalledWith(
+      `${URL_FICTICIA}/functions/v1/webhook-mercadopago`,
+    );
+    expect(senha.closest("[data-etapa-guia]")?.textContent).toContain(
+      "Endereço copiado.",
+    );
+    expect(() => botaoVisivelMp("Salvar chaves")).toThrow();
 
-    await clicar(expansorPorTexto("Suas chaves"));
-    // as duas ficam abertas só porque quem usa pediu as duas — uma não
-    // arrasta a outra
-    expect(
-      expansorPorTexto("Como pegar suas chaves").getAttribute("aria-expanded"),
-    ).toBe("true");
-    expect(document.querySelectorAll("ol li").length).toBe(5);
-    expect(document.querySelector("#mp-public-key")).not.toBeNull();
+    await avancarPassoMp();
+    expect(senha.closest("[hidden]")).not.toBeNull();
+    expect(() => botaoVisivelMp("Copiar endereço")).toThrow();
+    const salvar = botaoVisivelMp("Salvar chaves");
+    expect(salvar.closest("[data-etapa-guia]")?.textContent).toContain(
+      "Salve para testar",
+    );
+    expect(botaoVisivelMp("Testar conexão")).toBeTruthy();
+
+    await voltarPassoMp();
+    await voltarPassoMp();
+    expect(chavePublica.closest("[hidden]")).toBeNull();
+    expect(chavePublica.value).toBe(PUBLICA_FALSA);
   });
 
-  it("C4 — dentro da camada, copiar manda o texto exato da constante", async () => {
+  it("C4 — a ajuda do primeiro passo contém o prompt que a loja pode copiar", async () => {
     await montar();
-    await clicar(expansorPorTexto("Como pegar suas chaves"));
-
-    const copiar = [...document.body.querySelectorAll("button")].find((b) =>
-      b.textContent?.includes("Copiar prompt"),
-    );
-    if (!copiar) throw new Error('Botão "Copiar prompt" não está na tela.');
-    await clicar(copiar);
+    await abrirConfiguracaoMp();
+    const ajuda = [...hospedeiro.querySelectorAll("summary")].find((resumo) =>
+      resumo.textContent?.includes("Ajuda para achar as chaves"),
+    )!;
+    expect(ajuda.closest("details")?.open).toBe(false);
+    await act(async () => ajuda.click());
+    const detalhes = ajuda.closest("details")!;
+    expect(detalhes.open).toBe(true);
+    await act(async () => botaoVisivelMp("Copiar prompt", detalhes).click());
 
     expect(writeText).toHaveBeenCalledTimes(1);
     expect(writeText).toHaveBeenCalledWith(PROMPT_NA_TELA);

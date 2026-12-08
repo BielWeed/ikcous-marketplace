@@ -98,6 +98,9 @@ vi.mock("@/lib/supabase", () => ({
   },
 }));
 
+const CLIENTE_A = "00000000-0000-4000-8000-00000000000a";
+const CLIENTE_B = "00000000-0000-4000-8000-00000000000b";
+
 describe("Avisar clientes — o nome pertence ao destinatário atual", () => {
   let raiz: Root;
   let hospedeiro: HTMLDivElement;
@@ -109,7 +112,7 @@ describe("Avisar clientes — o nome pertence ao destinatário atual", () => {
     perfilA = adiada<Perfil>();
     perfilB = adiada<Perfil>();
     buscarPerfil.mockImplementation((id: string) =>
-      id === "cliente-a" ? perfilA.promessa : perfilB.promessa,
+      id === CLIENTE_A ? perfilA.promessa : perfilB.promessa,
     );
     avisos.mockResolvedValue({ error: null });
     buscarAlvos.mockResolvedValue({ data: [], error: null });
@@ -138,11 +141,11 @@ describe("Avisar clientes — o nome pertence ao destinatário atual", () => {
   }
 
   it("B responde antes de A: mantém B no cartão e envia somente para B", async () => {
-    await selecionar("cliente-a");
-    await selecionar("cliente-b");
+    await selecionar(CLIENTE_A);
+    await selecionar(CLIENTE_B);
     expect(buscarPerfil.mock.calls.map(([id]) => id)).toEqual([
-      "cliente-a",
-      "cliente-b",
+      CLIENTE_A,
+      CLIENTE_B,
     ]);
     await act(async () => {
       perfilB.resolver({ data: { full_name: "Cliente B" }, error: null });
@@ -163,19 +166,19 @@ describe("Avisar clientes — o nome pertence ao destinatário atual", () => {
     )!;
     expect(enviar.disabled).toBe(false);
     await act(async () => enviar.click());
-    expect(buscarAlvos).toHaveBeenCalledWith({ p_segment: "cliente-b" });
+    expect(buscarAlvos).toHaveBeenCalledWith({ p_segment: CLIENTE_B });
     expect(avisos).toHaveBeenCalledWith(
-      expect.objectContaining({ usuario_id: "cliente-b" }),
+      expect.objectContaining({ usuario_id: CLIENTE_B }),
     );
   });
 
   it("ao trocar A por B, não mantém o nome de A enquanto B carrega", async () => {
-    await selecionar("cliente-a");
+    await selecionar(CLIENTE_A);
     await act(async () => {
       perfilA.resolver({ data: { full_name: "Cliente A" }, error: null });
     });
     expect(hospedeiro.textContent).toContain("Cliente: Cliente A");
-    await selecionar("cliente-b");
+    await selecionar(CLIENTE_B);
     expect(hospedeiro.textContent).toContain("Cliente: Carregando...");
     expect(hospedeiro.textContent).not.toContain("Cliente: Cliente A");
     await act(async () => {
@@ -185,12 +188,12 @@ describe("Avisar clientes — o nome pertence ao destinatário atual", () => {
   });
 
   it("resposta do cliente anterior não reaparece depois de sair do modo individual", async () => {
-    await selecionar("cliente-a");
+    await selecionar(CLIENTE_A);
     await selecionar();
     await act(async () => {
       perfilA.resolver({ data: { full_name: "Cliente A" }, error: null });
     });
-    await selecionar("cliente-b");
+    await selecionar(CLIENTE_B);
     expect(hospedeiro.textContent).toContain("Cliente: Carregando...");
     expect(hospedeiro.textContent).not.toContain("Cliente: Cliente A");
   });

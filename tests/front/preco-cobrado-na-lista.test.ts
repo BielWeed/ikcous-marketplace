@@ -124,4 +124,40 @@ describe("precoCobradoNaLista", () => {
   it("milhar no formato que a lista já usava (ponto de milhar, sem espaço inquebrável)", () => {
     expect(precoCobradoNaLista({ price: 1234567.89 })).toBe("R$ 1.234.567,89");
   });
+
+  it("NaN em preço base ou override nunca devolve 'R$ NaN – R$ NaN'", () => {
+    expect(
+      precoCobradoNaLista({
+        price: Number.NaN,
+        variants: [tamanho("P", 79.9), tamanho("G")],
+      }),
+    ).toBe("R$ 79,90");
+    expect(
+      precoCobradoNaLista({
+        price: 69.9,
+        variants: [tamanho("P", Number.NaN), tamanho("G", 89.9)],
+      }),
+    ).toBe("R$ 69,90 – R$ 89,90");
+  });
+
+  it("override negativo ou infinito é ignorado e cai no preço base", () => {
+    expect(
+      precoCobradoNaLista({
+        price: 69.9,
+        variants: [tamanho("P", -5), tamanho("G", Number.POSITIVE_INFINITY)],
+      }),
+    ).toBe("R$ 69,90");
+  });
+
+  it.each([
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+    -10,
+  ])(
+    "sem nenhum preço finito >= 0 (price: %s), devolve 'R$ 0,00' seguro",
+    (price) => {
+      expect(precoCobradoNaLista({ price })).toBe("R$ 0,00");
+    },
+  );
 });

@@ -19,6 +19,7 @@ export type TipoDeAviso =
   | "cancelamento"
   | "pago_depois"
   | "devolucao"
+  | "desistencia"
   | "privacidade"
   | "recebimento"
   | "pergunta"
@@ -375,6 +376,7 @@ export interface EntradaDeAvisos {
    * `solicitada`). Opcional: ausente = a fonte não entrou nesta rodada.
    */
   devolucoesSolicitadas?: number;
+  desistenciasPorConferir?: number;
   /**
    * Pedidos que o cliente cancelou depois de pagar, na janela do sino (36 h) (ja
    * filtrados por `selecionarCancelamentosDoCliente`). Opcional: ausente = a
@@ -422,6 +424,7 @@ const ORDEM_DE_URGENCIA: TipoDeAviso[] = [
   // Dinheiro que entrou com o pedido ja cancelado: a cliente espera a devolucao.
   "pago_depois",
   "devolucao",
+  "desistencia",
   // Pedido de privacidade tem prazo legal (15 dias) correndo, como a devolucao.
   "privacidade",
   // Marcar o recebimento destrava a cliente que quer devolver: logo depois da
@@ -448,7 +451,7 @@ export function montarAvisos(entrada: EntradaDeAvisos): Aviso[] {
     avisos.push({
       id: `pedido:${pedido.id}`,
       tipo: "pedido",
-      titulo: `Pedido de ${pedido.customer_name || "cliente"} esperando você`,
+      titulo: `Pedido de ${(pedido.customer_name ?? "").trim() || "cliente"} esperando você`,
       detalhe: prazo
         ? `${formatarReais(pedido.total)} — aceite até ${prazo}`
         : formatarReais(pedido.total),
@@ -539,6 +542,22 @@ export function montarAvisos(entrada: EntradaDeAvisos): Aviso[] {
       detalhe: "Clientes pediram para devolver ou trocar produtos",
       quando: "",
       destino: { view: "admin-devolucoes", soSolicitadas: true },
+      contaNoCracha: true,
+    });
+  }
+
+  const desistencias = entrada.desistenciasPorConferir ?? 0;
+  if (desistencias > 0) {
+    avisos.push({
+      id: "desistencia:a-conferir",
+      tipo: "desistencia",
+      titulo:
+        desistencias === 1
+          ? "1 desistência por contato a conferir"
+          : `${desistencias} desistências por contato a conferir`,
+      detalhe: "Pedidos de desistência de quem comprou sem conta",
+      quando: "",
+      destino: { view: "admin-devolucoes" },
       contaNoCracha: true,
     });
   }

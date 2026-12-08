@@ -39,6 +39,9 @@ import type {
 import middleware from "../../middleware";
 import { NIVEL_EXIGIDO } from "../../src/hospedagem/nivel-exigido";
 
+/** O `setTimeout` de verdade, capturado ANTES de qualquer `vi.useFakeTimers()`. */
+const realSetTimeout = globalThis.setTimeout;
+
 const EXIGIDO: number = NIVEL_EXIGIDO;
 const REF = "abcdefghijklmnopqrst";
 const OUTRO_REF = "tsrqponmlkjihgfedcba";
@@ -257,6 +260,24 @@ async function aResposta(r: Response): Promise<string> {
   });
 }
 
+/** Espera em tempo REAL (o relógio falso, se ligado, fica parado): o trabalho
+ * de `Response`/stream que sobra além dos temporizadores falsos não é do relógio. */
+const esperaReal = (ms: number) =>
+  new Promise<void>((r) => realSetTimeout(r, ms));
+async function esperarAte(condicao: () => boolean, tentativas = 400) {
+  for (let i = 0; i < tentativas && !condicao(); i++) await esperaReal(5);
+}
+
+/** `fetch` que atrasa SÓ a RPC do nível por `ms` (no relógio falso) e depois
+ * responde pelo dublê. As outras leituras da loja não esperam. */
+function comRpcLenta(base: Dubles, ms: number): typeof fetch {
+  return (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).includes("/rpc/nivel_do_banco"))
+      await new Promise((r) => setTimeout(r, ms));
+    return base.fetchImpl(input, init);
+  }) as typeof fetch;
+}
+
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllEnvs();
@@ -381,7 +402,7 @@ describe("válvula LIGADA, banco em dia: a loja serve como sempre", () => {
     expect(init.signal).toBeInstanceOf(AbortSignal);
     const h = new Headers(init.headers);
     expect(h.get("apikey")).toBe(CHAVE);
-    expect(h.get("authorization")).toBe(`Bearer ${CHAVE}`);
+    expect(h.get("authorization")).toBeNull();
     expect(h.get("content-type")).toBe("application/json");
     const chamada = d.chamadas.find((c) =>
       c.caminho.endsWith("nivel_do_banco"),
@@ -702,15 +723,175 @@ describe("falha de leitura NUNCA fecha a loja: serve como hoje", () => {
     expect(d.rpcs()).toBe(1);
   });
 
+  it.each([
+    [
+      "1.000 ms: dentro do prazo, vale e o banco atrás FECHA a loja",
+      1_000,
+      503,
+    ],
+    ["1.499 ms: ainda dentro do prazo, fecha", 1_499, 503],
+    [
+      "1.600 ms: passou do prazo, a leitura é abandonada e a loja serve como hoje",
+      1_600,
+      200,
+    ],
+  ])(
+    "o prazo é de 1,5 s EM NÚMEROS: a RPC (banco atrás) que responde em %s",
+    async (_n, demoraMs, esperado) => {
+      vi.useFakeTimers();
+      const d = dubles(novoBanco({ rpc: NIVEL(EXIGIDO - 1) }));
+      let resposta: Response | undefined;
+      const promessa = atenderPorteiro(pedido(), LIGADA, {
+        fetchImpl: comRpcLenta(d, demoraMs),
+        cache: new Map(),
+      }).then((r) => {
+        resposta = r;
+        return r;
+      });
+      await vi.advanceTimersByTimeAsync(demoraMs);
+      await esperarAte(() => resposta !== undefined);
+      expect(resposta, "a resposta saiu").toBeDefined();
+      expect((await promessa).status).toBe(esperado);
+      expect(d.rpcs()).toBe(1);
+      if (esperado === 503)
+        expect((await promessa).headers.get("x-ikcous-porteiro")).toBe(
+          "em-atualizacao",
+        );
+    },
+  );
+
+  it("passado o prazo, o SINAL entregue à RPC é ABORTADO (nada fica pendurado na rede)", async () => {
+    vi.useFakeTimers();
+    const base = dubles(novoBanco());
+    let sinal: AbortSignal | undefined;
+    const espiao = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes("/rpc/nivel_do_banco")) {
+        sinal = init?.signal ?? undefined;
+        return new Promise<Response>(() => {
+          /* pendura, e ignora o sinal */
+        });
+      }
+      return base.fetchImpl(input, init);
+    }) as typeof fetch;
+    let resposta: Response | undefined;
+    const promessa = atenderPorteiro(pedido(), LIGADA, {
+      fetchImpl: espiao,
+      cache: new Map(),
+    }).then((r) => {
+      resposta = r;
+      return r;
+    });
+    await esperarAte(() => sinal !== undefined);
+    expect(sinal, "a RPC recebeu um sinal").toBeInstanceOf(AbortSignal);
+    await vi.advanceTimersByTimeAsync(1_499);
+    expect(sinal?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sinal?.aborted).toBe(true);
+    await esperarAte(() => resposta !== undefined);
+    expect((await promessa).status).toBe(200);
+  });
+
+  it("teto de 1 KiB na resposta da RPC: um número válido seguido de espaços que passam disso é ILEGÍVEL (a loja serve); até 1.024 bytes ainda é lido", async () => {
+    const NUMERO = String(EXIGIDO - 1); // 14 dígitos, banco 1 atrás: fecharia
+    expect(NUMERO).toHaveLength(14);
+    for (const [espacos, esperado] of [
+      [500, 503], // bem abaixo do teto: o número é lido
+      [1_010, 503], // 14 + 1.010 = 1.024 bytes: o teto é "passar de" 1.024
+      [1_011, 200], // 1.025 bytes: passou, ilegível, serve como hoje
+      [2_000, 200],
+    ] as const) {
+      const d = dubles(
+        novoBanco({ rpc: { corpo: `${NUMERO}${" ".repeat(espacos)}` } }),
+      );
+      const resp = await atenderPorteiro(pedido(), LIGADA, deps(d, maos()));
+      expect(resp.status, `${espacos} espaços`).toBe(esperado);
+    }
+  });
+
+  it("a leitura do contato (só quando fecha) é GET da coluna certa, linha 1, com a chave PÚBLICA, sem cookie, sem redirecionar e com sinal", async () => {
+    const d = dubles(novoBanco({ rpc: NIVEL(EXIGIDO - 1) }));
+    const lidas: Array<{ url: string; init: RequestInit }> = [];
+    const espiao = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes("select=whatsapp_number"))
+        lidas.push({ url: String(input), init: init ?? {} });
+      return d.fetchImpl(input, init);
+    }) as typeof fetch;
+    const resp = await atenderPorteiro(pedido(), LIGADA, {
+      fetchImpl: espiao,
+      cache: new Map(),
+    });
+    expect(resp.status).toBe(503);
+    expect(lidas).toHaveLength(1);
+    const { url, init } = lidas[0] as { url: string; init: RequestInit };
+    const u = new URL(url);
+    expect(u.origin).toBe(ORIGEM);
+    expect(u.pathname).toBe("/rest/v1/v_store_config");
+    expect(u.searchParams.get("select")).toBe("whatsapp_number");
+    expect(u.searchParams.get("id")).toBe("eq.1");
+    expect(u.searchParams.get("limit")).toBe("2");
+    expect(init.method ?? "GET").toBe("GET");
+    expect(init.redirect).toBe("error");
+    expect(init.credentials).toBe("omit");
+    expect(init.signal).toBeInstanceOf(AbortSignal);
+    const h = new Headers(init.headers);
+    expect(h.get("apikey")).toBe(CHAVE);
+    expect(h.get("authorization")).toBeNull();
+  });
+
+  it("com chave anon-jwt legada, tanto a RPC nivel_do_banco quanto a leitura do contato enviam Authorization Bearer", async () => {
+    const anonJwt = `eyJhbGciOiJIUzI1NiJ9.${Buffer.from(
+      JSON.stringify({ role: "anon" }),
+    ).toString("base64url")}.assinatura`;
+    const d = dubles(novoBanco({ rpc: NIVEL(EXIGIDO - 1) }));
+    const cabecalhosRpc: Headers[] = [];
+    const cabecalhosContato: Headers[] = [];
+    const espiao = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/rpc/nivel_do_banco"))
+        cabecalhosRpc.push(new Headers(init?.headers));
+      if (url.includes("select=whatsapp_number"))
+        cabecalhosContato.push(new Headers(init?.headers));
+      return d.fetchImpl(input, init);
+    }) as typeof fetch;
+    const resp = await atenderPorteiro(
+      pedido(),
+      {
+        VITE_SUPABASE_URL: ORIGEM,
+        VITE_SUPABASE_ANON_KEY: anonJwt,
+        IKCOUS_VALVULA_DE_NIVEL: REF,
+      },
+      { fetchImpl: espiao, cache: new Map() },
+    );
+    expect(resp.status).toBe(503);
+    expect(cabecalhosRpc).toHaveLength(1);
+    expect(cabecalhosRpc[0].get("apikey")).toBe(anonJwt);
+    expect(cabecalhosRpc[0].get("authorization")).toBe(`Bearer ${anonJwt}`);
+    expect(cabecalhosContato).toHaveLength(1);
+    expect(cabecalhosContato[0].get("apikey")).toBe(anonJwt);
+    expect(cabecalhosContato[0].get("authorization")).toBe(`Bearer ${anonJwt}`);
+  });
+
   it("a RPC corre EM PARALELO com as leituras da loja: não soma tempo a elas", async () => {
     // As duas leituras da loja levam 1 s; a RPC leva 1 s. Em paralelo a
     // resposta sai em ~1 s; em série sairia em ~2 s.
+    //
+    // ESTABILIDADE: o que sobra além dos temporizadores falsos é trabalho REAL
+    // (corpo de `Response`, etc.) de duração que o relógio falso não controla.
+    // Uma margem fixa de 10 ms falsos falhava em ~15% das execuções, e contar
+    // "cessões do laço" ainda falhava em ~1 de 600. Por isso a espera por esse
+    // trabalho é em TEMPO REAL (`esperaReal`), com teto folgado, e o relógio
+    // falso só anda os 1.000 ms que o teste quer provar.
+    const esperaReal = (ms: number) =>
+      new Promise<void>((r) => realSetTimeout(r, ms));
     vi.useFakeTimers();
     const base = dubles(novoBanco({ rpc: NIVEL(EXIGIDO) }));
+    let emVoo = 0;
     const lento = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      if (url.includes("/rest/v1/"))
+      if (url.includes("/rest/v1/")) {
+        emVoo++;
         await new Promise((r) => setTimeout(r, 1_000));
+      }
       return base.fetchImpl(input, init);
     }) as typeof fetch;
     let terminou = false;
@@ -721,9 +902,13 @@ describe("falha de leitura NUNCA fecha a loja: serve como hoje", () => {
       terminou = true;
       return r;
     });
+    // Relógio falso PARADO: as 3 leituras (identidade, configuração, RPC) têm
+    // de estar no ar JUNTAS. Em série, a RPC só começaria depois de 1 s.
+    for (let i = 0; i < 400 && emVoo < 3; i++) await esperaReal(5);
+    expect(emVoo).toBe(3);
     await vi.advanceTimersByTimeAsync(1_000);
     // O `/index.html` não passa por `/rest/v1/`: depois de 1 s tudo já leu.
-    await vi.advanceTimersByTimeAsync(10);
+    for (let i = 0; i < 400 && !terminou; i++) await esperaReal(5);
     expect(terminou).toBe(true);
     expect((await promessa).status).toBe(200);
   });
@@ -761,6 +946,30 @@ describe("a decisão 'em atualização' vale 60 s por host e não deixa a ficha 
     expect(d.rpcs()).toBe(2);
     expect(m.cacheEmAtualizacao.size).toBe(0);
     expect(m.cache.get(HOST)).toBeDefined();
+  });
+
+  it("o prazo é 60 s EM NÚMEROS: 59.999 ms ainda vale, 60.000 ms lê de novo (nenhuma constante do código no relógio)", async () => {
+    // Os testes acima andam o relógio com `CACHE_EM_ATUALIZACAO_MS`: qualquer
+    // valor da constante os satisfaz. Este usa literais, para que mudar o
+    // prazo (60 s -> 16 h, ou -> 1 s) seja visto.
+    expect(CACHE_EM_ATUALIZACAO_MS).toBe(60_000);
+    const m = maos();
+    const banco = novoBanco({ rpc: NIVEL(EXIGIDO - 1) });
+    const d = dubles(banco);
+    expect((await atenderPorteiro(pedido(), LIGADA, deps(d, m))).status).toBe(
+      503,
+    );
+    expect(d.rpcs()).toBe(1);
+    banco.rpc = NIVEL(EXIGIDO);
+    m.relogio += 59_999;
+    const dentro = await atenderPorteiro(pedido(), LIGADA, deps(d, m));
+    expect(dentro.status).toBe(503);
+    expect(dentro.headers.get("x-ikcous-porteiro")).toBe("em-atualizacao");
+    expect(d.rpcs()).toBe(1);
+    m.relogio += 1;
+    const fora = await atenderPorteiro(pedido(), LIGADA, deps(d, m));
+    expect(fora.status).toBe(200);
+    expect(d.rpcs()).toBe(2);
   });
 
   it("depois de voltar, a loja serve da ficha fresca sem perguntar à RPC de novo", async () => {
