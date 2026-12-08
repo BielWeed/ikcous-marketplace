@@ -820,8 +820,11 @@ node scripts/frota/nova-loja.mjs endereco --loja <slug> --caderneta adormecida:<
     pelo `endereco-livre`. Nada foi enviado à Vercel.
   - `o endereço ... é de outro projeto ou de outra conta da Vercel (domain_already_in_use)`: idem,
     escolha outro nome. Nada ficou no projeto.
-  - `a Vercel recusou reservar ... (<código>)`: a releitura confirma que nada ficou. Leve o código
-    ao programador.
+  - `a Vercel recusou reservar ... (HTTP 409)`: é o que a CLI 53 mostra no lugar do código quando
+    o endereço é de outro projeto ou conta (ou o nome não é permitido, ou o projeto está em
+    transferência). Escolha outro nome. Nada ficou no projeto.
+  - `a Vercel recusou reservar ... (<código>)` ou `(HTTP <número>)`: a releitura confirma que nada
+    ficou. Leve o código ou o número ao programador.
   - `o porteiro NÃO respondeu "loja adormecida" (503) com o ref desta loja ...` seguido de `A
     reserva de <slug>.vercel.app foi DESFEITA (a releitura confirma que o endereço saiu do
     projeto)`: o porteiro não confirmou a loja em preparo, e a reserva desta rodada foi tirada.
@@ -849,8 +852,9 @@ node scripts/frota/nova-loja.mjs endereco --loja <slug> --caderneta adormecida:<
     código legível`, `a resposta da reserva ... não diz o que houve`, `não consegui ler a
     caderneta`): rode o mesmo comando de novo. É seguro: ele lê antes.
 
-> ⚠ NÃO VERIFICADO EM LOJA REAL: nenhuma reserva foi feita na Vercel de verdade. Só o ensaio foi
-> rodado. Faltam medir: o que a CLI imprime num endereço de outra conta (ensaio M2 do plano), se
+> ⚠ NÃO VERIFICADO EM LOJA REAL: nenhuma reserva foi feita na Vercel de verdade. Na CLI 53.4.0 só
+> foi medida a leitura de um endereço que não está no projeto; os textos de recusa saem do código da
+> CLI. Faltam medir: o que a CLI imprime num endereço de outra conta (ensaio M2 do plano), se
 > a Vercel marca `<slug>.vercel.app` como verificado na hora (senão o primeiro resultado é
 > INCERTO `verified false`) e o que o porteiro responde num endereço recém-reservado.
 
