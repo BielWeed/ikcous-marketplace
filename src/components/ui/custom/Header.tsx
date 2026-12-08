@@ -404,10 +404,9 @@ export const Header = memo(function Header({
           )}
         >
           <IlhaDeAtualizacao />
-          {/* No celular o Sonner some e a cápsula é o único aviso: a fala mora
-              FORA do AnimatePresence, com o texto completo (a cápsula visível
-              só mostra 2 linhas). Some junto com a cápsula quando a ilha de
-              atualização assume. */}
+          {/* No celular o Sonner some e o cartão é o único aviso: a fala mora
+              FORA do AnimatePresence, para não depender da animação. Some junto
+              com o cartão quando a ilha de atualização assume. */}
           {!atualizacaoAtiva && (
             <span
               role="status"
