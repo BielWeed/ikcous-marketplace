@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useProducts } from "@/hooks/useProducts";
 import { FILTRO_POSTGREST_AVALIACAO_PARA_ATENDER } from "@/lib/avaliacoes-para-atender";
+import { contarDesistenciasDoPainel } from "@/lib/desistencias-do-painel";
 import { contagemDe, lerListaAdmin } from "@/lib/devolucao";
 import { statusDaEtiquetaCancelada } from "@/lib/elegibilidade-da-etiqueta";
 import { buscarPagosDepoisDoCancelamento } from "@/lib/pagos-depois-do-cancelamento";
@@ -555,13 +556,13 @@ async function buscarProdutosComEstoqueBaixo(
 }
 
 /**
- * Junta as nove fontes de aviso do lojista numa lista so (a quinta,
+ * Junta as dez fontes de aviso do lojista numa lista so (a quinta,
  * devolucao, entrou com o plano 2026-09-26; a sexta, cancelamento do cliente,
  * e a setima, pedido de privacidade, e a oitava, recebimento por marcar, em
  * 14/10/2026; a nona, pagamento que chegou depois do cancelamento, em
- * 29/11/2026).
+ * 29/11/2026; a decima, desistencias por contato).
  *
- * Falha parcial nao derruba a tela: as nove consultas correm em
+ * Falha parcial nao derruba a tela: as dez consultas correm em
  * `Promise.allSettled`, e a que cair entra em `fontesComFalha` enquanto as
  * outras seguem. Tela em branco por causa de uma consulta e pior que tela
  * incompleta e honesta.
@@ -596,6 +597,7 @@ export function useAvisosDoLojista(): AvisosDoLojista {
       rAvaliacoes,
       rProdutos,
       rDevolucoes,
+      rDesistencias,
       rCancelamentos,
       rPrivacidade,
       rRecebimentos,
@@ -614,6 +616,7 @@ export function useAvisosDoLojista(): AvisosDoLojista {
         >[0],
       ),
       comPrazoDaFonte(buscarDevolucoesSolicitadas()),
+      comPrazoDaFonte(contarDesistenciasDoPainel()),
       buscarCancelamentosDoCliente(),
       comPrazoDaFonte(buscarPedidosDePrivacidadeAbertos()),
       comPrazoDaFonte(buscarRecebimentosPorMarcar()),
@@ -639,6 +642,10 @@ export function useAvisosDoLojista(): AvisosDoLojista {
     const devolucoesSolicitadas =
       rDevolucoes.status === "fulfilled" ? rDevolucoes.value : 0;
     if (rDevolucoes.status === "rejected") falhas.push("devolucao");
+
+    const desistenciasPorConferir =
+      rDesistencias.status === "fulfilled" ? rDesistencias.value : 0;
+    if (rDesistencias.status === "rejected") falhas.push("desistencia");
 
     const cancelamentosDoCliente =
       rCancelamentos.status === "fulfilled"
@@ -703,6 +710,7 @@ export function useAvisosDoLojista(): AvisosDoLojista {
         avaliacoes,
         produtos,
         devolucoesSolicitadas,
+        desistenciasPorConferir,
         cancelamentosDoCliente,
         pedidosDePrivacidadeAbertos,
         recebimentosPorMarcar,

@@ -103,6 +103,9 @@ const {
   desfazerOrigemDaDevolucaoNaTransacao,
 } = require("./origem-da-devolucao-posterior.cjs");
 const {
+  DESISTENCIA_POR_CONTATO,
+} = require("./desistencia-por-contato-posterior.cjs");
+const {
   PRECO_HISTORICO,
 } = require("./o-preco-do-produto-deixa-historico-posterior.cjs");
 const {
@@ -491,6 +494,7 @@ const POSTERIORES_A_97 = [
   DEVOLUCAO_COM_ESTADO_VISTO,
   // 20261675000000: as três portas novas exigem o admin atual.
   ORIGEM_DA_DEVOLUCAO,
+  DESISTENCIA_POR_CONTATO,
 ];
 
 // As RPCs novas da 252 usam is_admin_atual. Seu rollback exige a 99 ainda no ar
@@ -1723,7 +1727,7 @@ PROVAS.push({
           cliente,
         );
       }
-      // A 20261675000000 e' a mais nova de todas e o preambulo abaixo (via desfazerReembolsoEmDuvidaNaTransacao) ja a
+      // A 20261675000000 ja sai no preambulo abaixo (via desfazerReembolsoEmDuvidaNaTransacao), que a
       // desfaz: rodar o rollback dela de novo acharia as funcoes ja apagadas. O helper dela confere se esta no ar.
       if (POSTERIORES_A_97[i] === ORIGEM_DA_DEVOLUCAO) {
         await desfazerOrigemDaDevolucaoNaTransacao(cliente);

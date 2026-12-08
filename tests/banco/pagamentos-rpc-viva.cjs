@@ -133,6 +133,9 @@ const {
   desfazerOrigemDaDevolucaoNaTransacao,
 } = require("./origem-da-devolucao-posterior.cjs");
 const {
+  DESISTENCIA_POR_CONTATO,
+} = require("./desistencia-por-contato-posterior.cjs");
+const {
   PRECO_HISTORICO,
 } = require("./o-preco-do-produto-deixa-historico-posterior.cjs");
 const {
@@ -1942,6 +1945,7 @@ const POSTERIORES_A_97 = [
   DEVOLUCAO_COM_ESTADO_VISTO,
   // 20261675000000: as três portas novas exigem o admin atual.
   ORIGEM_DA_DEVOLUCAO,
+  DESISTENCIA_POR_CONTATO,
 ];
 
 async function desfazerPosterioresNaTransacao(c) {

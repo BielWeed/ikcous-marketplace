@@ -1,3 +1,4 @@
+import { EntradaDaDesistencia } from "@/components/devolucao/EntradaDaDesistencia";
 import { BotaoWhatsapp } from "@/components/ui/custom/BotaoWhatsapp";
 import { useOrders } from "@/hooks/useOrders";
 import { copiarParaClipboard } from "@/lib/copiar-para-clipboard";
@@ -427,6 +428,12 @@ export function OrderSearch({
             </div>
           ) : (
             <div className="space-y-4">
+              {!somenteRastreio && step === "request" && (
+                <EntradaDaDesistencia
+                  origem="rastreio"
+                  whatsappDaLoja={whatsappDaLoja}
+                />
+              )}
               {step === "request" ? (
                 <form
                   data-pedidos-consulta-dados=""

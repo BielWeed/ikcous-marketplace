@@ -49,9 +49,10 @@ describe("identidade visual do acesso desktop da loja", () => {
     expect(hospedeiro.querySelector("[data-acesso-chamada]")?.textContent).toBe(
       "Do pedido à entrega.",
     );
-    const arte = hospedeiro.querySelector("svg[data-acesso-arte]");
+    const arte = hospedeiro.querySelector("img[data-acesso-arte]");
     expect(arte?.getAttribute("aria-hidden")).toBe("true");
-    expect(arte?.getAttribute("focusable")).toBe("false");
+    expect(arte?.getAttribute("alt")).toBe("");
+    expect(arte?.getAttribute("src")).toMatch(/\.svg(?:\?|$)/);
     expect(hospedeiro.querySelector("[data-acesso-ilustracao]")).toBeNull();
     expect(hospedeiro.querySelector("button, a, input")).toBeNull();
   });

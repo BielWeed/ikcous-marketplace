@@ -3906,6 +3906,15 @@ const ROL_DA_214 = [
   "solicitar_devolucao: uma so, assinatura e atributos conhecidos (plpgsql, SECURITY DEFINER, VOLATILE, search_path=public, retorno jsonb)",
   "solicitar_devolucao: EXECUTE authenticated, sem PUBLIC ou anon",
 ];
+// Migration 20261711000000. Mesmo catálogo fechado antes e depois.
+const ROL_DA_220 = [
+  "desistencias_por_contato: estrutura privada e RLS",
+  "desistencias_por_contato: dependencias no esquema",
+  "registrar_desistencia_por_contato: corpo, assinatura e privilegios",
+  "admin_desistencias_listar: corpo, assinatura e privilegios",
+  "admin_desistencia_marcar: corpo, assinatura e privilegios",
+];
+
 // Lote 217 (20261661000000, a loja que saiu pausa o pedido novo: motivo_da_loja_nao_aceitar_pedido ganha o ramo da cancelada com a pausa
 // ligada). A 217a e a 217b tem o MESMO rol de 5 linhas. Somente catalogo: nenhuma linha do cartao nem da pausa e lida e o motivo nao e
 // chamado. A 217a espera o corpo desta (md5); a 217b, o da 20261600000000 ou o desta (reaplicacao idempotente). As duas exigem a fechadura
@@ -4345,6 +4354,8 @@ const ROL_DA_263 = [
 ];
 
 const ROL_FECHADO_POR_CONSULTA = {
+  "220a-conferir-desistencia-por-contato": ROL_DA_220,
+  "220b-antes-desistencia-por-contato": ROL_DA_220,
   "234a-conferir-visitante-sem-confirmacao-vence-aplicado": ROL_DA_234,
   "234b-antes-visitante-sem-confirmacao-vence-base-vigente": ROL_DA_234,
   "235a-conferir-so-avalia-quem-recebeu-aplicado": ROL_DA_235,

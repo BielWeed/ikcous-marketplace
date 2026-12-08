@@ -56,16 +56,19 @@ vi.mock("@/contexts/StoreContext", () => ({
 vi.mock("@/lib/supabase", () => ({
   supabase: {
     from: vi.fn((tabela: string) => criarContagemBuilder(tabela)),
-    rpc: vi.fn((nome: string) =>
-      Promise.resolve(
+    rpc: vi.fn((nome: string) => {
+      if (nome === "admin_desistencias_listar") {
+        return Promise.resolve({ data: { total: 0, itens: [] }, error: null });
+      }
+      return Promise.resolve(
         nome === "admin_devolucoes_listar"
           ? {
               data: { total: 0, itens: [], contagem: { solicitada: 0 } },
               error: null,
             }
           : { data: { total_count: 0 }, error: null },
-      ),
-    ),
+      );
+    }),
     channel: vi.fn(() => {
       const canal: any = {};
       canal.on = vi.fn(() => canal);
@@ -86,6 +89,18 @@ vi.mock("@/hooks/useAnalytics", () => ({
 vi.mock("@/hooks/useLeaderElection", () => ({
   useLeaderElection: () => ({ isLeader: false }),
 }));
+
+vi.mock("@/hooks/useOnlineStatus", async (importOriginal) => {
+  const diagnostico = {
+    isOffline: false,
+    latency: 0,
+    quality: "excellent",
+  } as const;
+  return {
+    ...(await importOriginal<typeof import("@/hooks/useOnlineStatus")>()),
+    useConnectionDiagnostics: () => diagnostico,
+  };
+});
 
 vi.mock("@/hooks/useOrders", () => ({
   useOrders: () => ({ loadOrders: vi.fn() }),

@@ -321,6 +321,11 @@ const SUCESSORAS = [
     versao: "20261710000000",
     consulta: "263a-conferir-rpcs-paginadas-painel-escala-aplicado",
   },
+  // 20261711000000: a cliente sem conta pede desistência.
+  {
+    versao: "20261711000000",
+    consulta: "220a-conferir-desistencia-por-contato",
+  },
 ];
 const lerBruto = (n) =>
   Deno.readTextFileSync(new URL(`supabase/migrations/${n}`, DIR));

@@ -101,12 +101,14 @@ vi.mock("@/lib/supabase", () => ({
   supabase: {
     from: vi.fn((tabela: string) => criarBuilder(tabela)),
     rpc: vi.fn((nome: string) =>
-      nome === "admin_devolucoes_listar"
-        ? esperar("devolucoes", {
-            data: { total: 0, contagem: { solicitada: 0 }, itens: [] },
-            error: null,
-          })
-        : esperar("perguntas", { data: { total_count: 3 }, error: null }),
+      nome === "admin_desistencias_listar"
+        ? Promise.resolve({ data: { total: 0, itens: [] }, error: null })
+        : nome === "admin_devolucoes_listar"
+          ? esperar("devolucoes", {
+              data: { total: 0, contagem: { solicitada: 0 }, itens: [] },
+              error: null,
+            })
+          : esperar("perguntas", { data: { total_count: 3 }, error: null }),
     ),
   },
 }));

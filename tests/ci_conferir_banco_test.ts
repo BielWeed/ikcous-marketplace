@@ -18624,6 +18624,7 @@ Deno.test("194a/194b — registradas no menu do conferir-banco-da-loja, nos dois
     "262a-conferir-order-refunds-rls-initplan-aplicado",
     // 20261710000000: hardening e otimizacao das 4 RPCs paginadas e metricas do painel (a 263; T48-02/T48-03/T48-04).
     "263a-conferir-rpcs-paginadas-painel-escala-aplicado",
+    "220a-conferir-desistencia-por-contato",
   ];
   assertEquals(
     canais.provasDeObjetos

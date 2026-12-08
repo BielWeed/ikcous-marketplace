@@ -108,7 +108,9 @@ vi.mock("@/lib/supabase", () => ({
                 data: saldo(ledger.linhas.map((linha) => linhaJulgada(linha))),
                 error: null,
               })
-            : { data: { total_count: 0 }, error: null },
+            : nome === "admin_desistencias_listar"
+              ? { data: { total: 0, itens: [] }, error: null }
+              : { data: { total_count: 0 }, error: null },
       ),
     ),
   },

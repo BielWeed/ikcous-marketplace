@@ -13,7 +13,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const { rpc } = vi.hoisted(() => ({ rpc: vi.fn() }));
 
 vi.mock("@/lib/supabase", () => ({
-  supabase: { rpc, functions: { invoke: vi.fn() }, storage: { from: vi.fn() } },
+  supabase: {
+    // A fila de desistências não consome as respostas paginadas de devoluções.
+    rpc: (nome: string, ...args: unknown[]) =>
+      nome === "admin_desistencias_listar"
+        ? Promise.resolve({ data: { total: 0, itens: [] }, error: null })
+        : rpc(nome, ...args),
+    functions: { invoke: vi.fn() },
+    storage: { from: vi.fn() },
+  },
 }));
 vi.mock("sonner", () => ({
   toast: Object.assign(vi.fn(), {

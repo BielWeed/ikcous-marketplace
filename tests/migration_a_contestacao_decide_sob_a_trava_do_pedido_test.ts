@@ -797,6 +797,8 @@ Deno.test("rpc-ci: no job do dinheiro TODAS as provas rodam mesmo depois de uma 
     "tests/banco/o-frete-de-ida-so-sai-do-lucro-viva.cjs",
     // 20261663000000: a despesa nao entra no caixa fechado (a despesa e a baixa travam a sessao na leitura; corridas reais com o fechamento).
     "tests/banco/a-despesa-nao-entra-no-caixa-fechado-viva.cjs",
+    // 20261711000000: desistência por contato (vínculo, privacidade, limites e rollback).
+    "tests/banco/desistencia-por-contato-viva.cjs",
     // 20261665000000: reenvio preserva o codigo de consulta, o prazo e o limite de tentativas.
     "tests/banco/codigo-do-pedido-em-dois-celulares-viva.cjs",
     "tests/banco/a-resposta-nao-apaga-a-mais-nova-viva.cjs",

@@ -99,6 +99,42 @@ const MARCADORES_RETIRADA_PRONTA = [
 
 /** Marcadores que devem existir na função depois de aplicada. */
 const VERIFICACOES = {
+  "20261711000000_a_cliente_sem_conta_pede_desistencia.sql": [
+    {
+      funcao: "registrar_desistencia_por_contato",
+      esperado: [
+        { texto: "pg_advisory_xact_lock", vezes: 1 },
+        { texto: "interval '24 hours'", vezes: 1 },
+        { texto: "interval '72 hours'", vezes: 1 },
+        { texto: "o.user_id IS NULL AND o.canal = 'online'", vezes: 1 },
+        { texto: "AND v_numero IS NOT NULL", vezes: 1 },
+        { texto: "AND right(o.id::text, 6) = lower(v_numero)", vezes: 1 },
+        { texto: "ON CONFLICT (protocolo) DO NOTHING", vezes: 1 },
+        {
+          texto:
+            "jsonb_build_object('ok', true, 'protocolo', v_protocolo, 'recebida_em', v_agora)",
+          vezes: 1,
+        },
+      ],
+    },
+    {
+      funcao: "admin_desistencias_listar",
+      esperado: [
+        { texto: "public.is_admin_atual() IS DISTINCT FROM true", vezes: 1 },
+        { texto: "IF p_ler_itens THEN", vezes: 1 },
+      ],
+    },
+    {
+      funcao: "admin_desistencia_marcar",
+      esperado: [
+        { texto: "public.is_admin_atual() IS DISTINCT FROM true", vezes: 1 },
+        {
+          texto: "SET status = 'conferida', conferida_em = clock_timestamp()",
+          vezes: 1,
+        },
+      ],
+    },
+  ],
   // 20261660000000: o caixa de ontem aberto nao some do saldo. TRES funcoes; so a recusa do saldo inicial depois do dia do caixa aberto
   // (fin_conta_salvar), a recusa da sangria/suprimento para conta que so conta o saldo depois desse dia e a contrapartida lida FOR SHARE
   // (fin_caixa_movimentar_com_chave) e a trava da sessao antes de conferir se fechou (fin_lancamento_cancelar) mudam. As travas de admin

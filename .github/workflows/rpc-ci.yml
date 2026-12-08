@@ -405,6 +405,8 @@ on:
       - "scripts/publicacao/consultas/218b-antes-o-frete-de-ida-so-sai-do-lucro-quando-foi-devolvido-base-vigente.sql"
       - "scripts/publicacao/consultas/219a-conferir-a-despesa-nao-entra-no-caixa-fechado-aplicado.sql"
       - "scripts/publicacao/consultas/219b-antes-a-despesa-nao-entra-no-caixa-fechado-base-vigente.sql"
+      - "scripts/publicacao/consultas/220a-conferir-desistencia-por-contato.sql"
+      - "scripts/publicacao/consultas/220b-antes-desistencia-por-contato.sql"
       - "scripts/publicacao/consultas/221a-conferir-o-codigo-do-pedido-vale-nos-dois-celulares-aplicado.sql"
       - "scripts/publicacao/consultas/221b-antes-o-codigo-do-pedido-vale-nos-dois-celulares-base-vigente.sql"
       - "scripts/publicacao/consultas/223a-conferir-a-resposta-nao-apaga-a-mais-nova-aplicado.sql"
@@ -863,6 +865,8 @@ on:
       - "scripts/publicacao/consultas/218b-antes-o-frete-de-ida-so-sai-do-lucro-quando-foi-devolvido-base-vigente.sql"
       - "scripts/publicacao/consultas/219a-conferir-a-despesa-nao-entra-no-caixa-fechado-aplicado.sql"
       - "scripts/publicacao/consultas/219b-antes-a-despesa-nao-entra-no-caixa-fechado-base-vigente.sql"
+      - "scripts/publicacao/consultas/220a-conferir-desistencia-por-contato.sql"
+      - "scripts/publicacao/consultas/220b-antes-desistencia-por-contato.sql"
       - "scripts/publicacao/consultas/221a-conferir-o-codigo-do-pedido-vale-nos-dois-celulares-aplicado.sql"
       - "scripts/publicacao/consultas/221b-antes-o-codigo-do-pedido-vale-nos-dois-celulares-base-vigente.sql"
       - "scripts/publicacao/consultas/223a-conferir-a-resposta-nao-apaga-a-mais-nova-aplicado.sql"
@@ -1917,6 +1921,9 @@ jobs:
       - name: Prova viva da despesa que nao entra no caixa fechado (20261663000000)
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/a-despesa-nao-entra-no-caixa-fechado-viva.cjs
+      - name: Prova viva da desistência por contato (20261711000000)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/desistencia-por-contato-viva.cjs
       - name: Prova viva de reenvio do código de consulta de pedido (20261665000000)
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/codigo-do-pedido-em-dois-celulares-viva.cjs

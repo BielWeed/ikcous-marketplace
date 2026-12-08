@@ -290,8 +290,10 @@ module.exports = [
     // no fixture local (+587 B acima de 730 kB). Teto = 734 kB (folga de 3,41 kB para ruido de
     // brotli/hash no Linux CI e nota da 1.5.264). Nenhuma protecao cortada. Regra do dono: o teto sobe.
     // 06/12/2026 (redesenho da loja): 735,94 kB no build fixture, contra
-    // 732,43 kB na base. Mantém cerca de 3 kB para a variação de build.
-    limit: "739 kB",
+    // 732,43 kB na base. Teto de 739 kB.
+    // Após juntar a base ao PR #2152, o fixture mediu 740,89 kB Brotli.
+    // Teto de 743 kB (2,11 kB de margem); os outros limites ficam iguais.
+    limit: "743 kB",
     webpack: false,
     // Sem medida de TEMPO: o plugin `@size-limit/time` (que rodava o bundle em
     // Chrome headless e puxava o `extract-zip`) saiu das dependencias, entao

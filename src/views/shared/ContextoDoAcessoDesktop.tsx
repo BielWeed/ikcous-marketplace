@@ -5,6 +5,7 @@ import { primeiraLetra } from "@/lib/primeira-letra";
 import { Lock } from "lucide-react";
 import { useState } from "react";
 import "./acesso-desktop.css";
+import arteDoAcesso from "./arte-do-acesso.svg?no-inline";
 
 interface ContextoDoAcessoDesktopProps {
   readonly nome: string;
@@ -99,54 +100,16 @@ function ContextoDoClienteDesktop({
           Entre na sua conta e acompanhe suas compras em um só lugar.
         </p>
       </div>
-      {arteDoAcesso}
+      {/* Ilustração estática; não representa um pedido ou estado real. */}
+      <img
+        data-acesso-arte=""
+        aria-hidden="true"
+        alt=""
+        src={arteDoAcesso}
+        width={352}
+        height={232}
+        decoding="async"
+      />
     </div>
   );
 }
-
-// Ilustração decorativa local; não representa um pedido ou estado real.
-const arteDoAcesso = (
-  <svg
-    data-acesso-arte=""
-    aria-hidden="true"
-    focusable="false"
-    viewBox="0 0 352 232"
-    fill="none"
-  >
-    <circle cx="176" cy="113" r="108" stroke="#26483d" />
-    <circle cx="176" cy="113" r="90" fill="#17372d" stroke="#31564a" />
-    <path
-      d="M34 102C78 74 100 101 142 132S275 196 302 146C316 121 317 99 311 65"
-      stroke="#77aa97"
-      strokeWidth="1.6"
-      strokeLinecap="round"
-      strokeDasharray="4 7"
-    />
-    <circle cx="34" cy="102" r="7.5" stroke="#4d7c6c" />
-    <circle cx="34" cy="102" r="3.5" fill="#a7d4c1" />
-    <g stroke="#9cd3ba" strokeLinejoin="round">
-      <path d="M104 87l71 40v63l-71-40z" fill="#316451" />
-      <path d="m175 127 70-40v63l-70 40z" fill="#204b3f" />
-      <path d="m104 87 70-40 71 40-70 40z" fill="#5b957e" />
-    </g>
-    <path d="m131 72 15-9 71 40-15 9z" fill="#8ebba4" />
-    <path d="m202 112 15-9v24l-15 9z" fill="#608b77" />
-    <path d="m116 127 25 14v17l-25-14z" fill="#c7dfcf" />
-    <path d="m122 135 14 8m-14-4 10 6" stroke="#376553" />
-    <path d="m197 162 27-16m-27 21 19-11" stroke="#71ab93" />
-    <circle cx="311" cy="64" r="20" fill="#245045" stroke="#497667" />
-    <path
-      d="m304 64 5 5 9-10"
-      stroke="#c9efdc"
-      strokeWidth="2.3"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
-    <path
-      d="M60 48h.01M264 174h.01M265 118h.01"
-      stroke="#75a591"
-      strokeWidth="3"
-      strokeLinecap="round"
-    />
-  </svg>
-);
