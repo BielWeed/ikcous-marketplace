@@ -20,6 +20,11 @@
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  abrirConferenciaMp,
+  abrirConfiguracaoMp,
+  botaoVisivelMp,
+} from "./mercado-pago-fluxo";
 
 const TOKEN_FALSO = "token-falso-de-teste-0000";
 const PUBLICA_FALSA = "APP_USR-11111111-1111-4111-8111-111111111111";
@@ -143,15 +148,6 @@ async function clicar(el: HTMLElement) {
   await avancar(10);
 }
 
-async function abrirSuasChaves() {
-  const cabecalho = [
-    ...document.body.querySelectorAll("button[aria-expanded]"),
-  ].find((b) => b.textContent?.includes("Suas chaves"));
-  if (!cabecalho) throw new Error('Expansor "Suas chaves" não está na tela.');
-  if (cabecalho.getAttribute("aria-expanded") === "true") return;
-  await clicar(cabecalho as HTMLButtonElement);
-}
-
 // O que a seção avisa ao painel de Ajustes (estado do Pix que o servidor deu).
 const eco = vi.fn();
 
@@ -249,20 +245,23 @@ describe("MercadoPagoSection — rede pendurada", () => {
 
   it("SALVAR pendurado: solta o botão, não afirma nada sobre as chaves, relê o estado e mantém o que foi digitado", async () => {
     await montar();
-    await abrirSuasChaves();
-    digitar("mp-access-token", TOKEN_FALSO);
+    await abrirConfiguracaoMp();
+    await act(async () => {
+      digitar("mp-access-token", TOKEN_FALSO);
+    });
+    await abrirConferenciaMp();
     await avancar(10);
     rede.penduradas.add("salvar");
 
-    await clicar(botao("Salvar chaves"));
+    await clicar(botaoVisivelMp("Salvar chaves"));
     await avancar(ANTES_DO_PRAZO_MS);
     // Ainda esperando: botão travado.
-    expect(botao("Salvar chaves").disabled).toBe(true);
+    expect(botaoVisivelMp("Salvar chaves").disabled).toBe(true);
 
     const leiturasAntes = vezesQueChamou("ler");
     await avancar(DEPOIS_DO_PRAZO_MS);
 
-    expect(botao("Salvar chaves").disabled).toBe(false);
+    expect(botaoVisivelMp("Salvar chaves").disabled).toBe(false);
     expect(toastSuccess).not.toHaveBeenCalled();
     expect(toastError).toHaveBeenCalledTimes(1);
     expectFraseHonesta(ultimaFrase());
@@ -276,11 +275,14 @@ describe("MercadoPagoSection — rede pendurada", () => {
 
   it("SALVAR: a resposta de sucesso que chega DEPOIS do prazo não vira aviso de sucesso", async () => {
     await montar();
-    await abrirSuasChaves();
-    digitar("mp-access-token", TOKEN_FALSO);
+    await abrirConfiguracaoMp();
+    await act(async () => {
+      digitar("mp-access-token", TOKEN_FALSO);
+    });
+    await abrirConferenciaMp();
     await avancar(10);
     rede.penduradas.add("salvar");
-    await clicar(botao("Salvar chaves"));
+    await clicar(botaoVisivelMp("Salvar chaves"));
     await avancar(DEPOIS_DO_PRAZO_MS);
 
     await act(async () => {
@@ -298,17 +300,17 @@ describe("MercadoPagoSection — rede pendurada", () => {
 
   it("TESTAR CONEXÃO pendurado: solta o botão, manda conferir e relê o estado", async () => {
     await montar();
-    await abrirSuasChaves();
+    await abrirConferenciaMp();
     rede.penduradas.add("testar");
 
-    await clicar(botao("Testar conexão"));
+    await clicar(botaoVisivelMp("Testar conexão"));
     await avancar(ANTES_DO_PRAZO_MS);
-    expect(botao("Testar conexão").disabled).toBe(true);
+    expect(botaoVisivelMp("Testar conexão").disabled).toBe(true);
 
     const leiturasAntes = vezesQueChamou("ler");
     await avancar(DEPOIS_DO_PRAZO_MS);
 
-    expect(botao("Testar conexão").disabled).toBe(false);
+    expect(botaoVisivelMp("Testar conexão").disabled).toBe(false);
     expect(toastError).toHaveBeenCalledTimes(1);
     expectFraseHonesta(ultimaFrase());
     expect(vezesQueChamou("ler")).toBeGreaterThan(leiturasAntes);
@@ -413,14 +415,17 @@ describe("MercadoPagoSection — rede pendurada", () => {
 
   it("SALVAR estoura, a releitura pendura, SALVAR de novo desliga o Pix: a releitura velha não pinta 'ligado' de volta", async () => {
     await montar();
-    await abrirSuasChaves();
-    digitar("mp-access-token", TOKEN_FALSO);
+    await abrirConfiguracaoMp();
+    await act(async () => {
+      digitar("mp-access-token", TOKEN_FALSO);
+    });
+    await abrirConferenciaMp();
     await avancar(10);
     rede.penduradas.add("salvar");
-    await clicar(botao("Salvar chaves"));
+    await clicar(botaoVisivelMp("Salvar chaves"));
     rede.penduradas.add("ler");
     await avancar(DEPOIS_DO_PRAZO_MS);
-    expect(botao("Salvar chaves").disabled).toBe(false);
+    expect(botaoVisivelMp("Salvar chaves").disabled).toBe(false);
 
     // Segunda tentativa: a edge reprova a chave e DESLIGA o Pix.
     rede.penduradas.delete("salvar");
@@ -430,7 +435,7 @@ describe("MercadoPagoSection — rede pendurada", () => {
       pausado: false,
       faltando: ["teste"],
     });
-    await clicar(botao("Salvar chaves"));
+    await clicar(botaoVisivelMp("Salvar chaves"));
     expect(temBotao("Pausar")).toBe(false);
     eco.mockClear();
 
@@ -456,12 +461,15 @@ describe("MercadoPagoSection — rede pendurada", () => {
 
   it("caminho feliz: salvar que responde dentro do prazo continua dando o aviso de sucesso", async () => {
     await montar();
-    await abrirSuasChaves();
-    digitar("mp-access-token", TOKEN_FALSO);
+    await abrirConfiguracaoMp();
+    await act(async () => {
+      digitar("mp-access-token", TOKEN_FALSO);
+    });
+    await abrirConferenciaMp();
     await avancar(10);
     rede.respostas.set("salvar", { ...CONFIGURADO });
 
-    await clicar(botao("Salvar chaves"));
+    await clicar(botaoVisivelMp("Salvar chaves"));
     await avancar(50);
 
     expect(toastSuccess).toHaveBeenCalledTimes(1);

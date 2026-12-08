@@ -20,6 +20,7 @@ import { join } from "node:path";
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { abrirConferenciaMp, botaoVisivelMp } from "./mercado-pago-fluxo";
 
 const PUBLICA_FALSA = "APP_USR-publica-falsa-de-teste";
 
@@ -86,24 +87,6 @@ async function clique(elemento: HTMLElement) {
     elemento.click();
   });
   await assentar();
-}
-
-function botaoPorTexto(texto: string): HTMLButtonElement {
-  const botao = [...document.body.querySelectorAll("button")].find((b) =>
-    b.textContent?.includes(texto),
-  );
-  if (!botao) throw new Error(`Botão "${texto}" não está na tela.`);
-  return botao;
-}
-
-/** A camada "Suas chaves" nasce fechada: abre (nunca alterna) para achar o botão de testar. */
-async function abrirExpansor(texto: string) {
-  const cabecalho = [
-    ...document.body.querySelectorAll("button[aria-expanded]"),
-  ].find((b) => b.textContent?.includes(texto));
-  if (!cabecalho) throw new Error(`Expansor "${texto}" não está na tela.`);
-  if (cabecalho.getAttribute("aria-expanded") === "true") return;
-  await clique(cabecalho as HTMLButtonElement);
 }
 
 async function montarSecao(): Promise<Root> {
@@ -234,8 +217,8 @@ describe("MercadoPagoSection — chave de TESTE avisa a lojista", () => {
       pausado: false,
       aviso: AVISO_CHAVES_DE_TESTE,
     };
-    await abrirExpansor("Suas chaves");
-    await clique(botaoPorTexto("Testar conexão"));
+    await abrirConferenciaMp();
+    await clique(botaoVisivelMp("Testar conexão"));
 
     expect(resumoDoTeste().className).toContain("orange");
     expect(resumoDoTeste().className).not.toContain("emerald");
@@ -316,8 +299,8 @@ describe("MercadoPagoSection — chave de TESTE avisa a lojista", () => {
       modo_de_teste: true,
     };
     // (Em modo de teste declarado o PIX liga como sempre: sem falta nenhuma.)
-    await abrirExpansor("Suas chaves");
-    await clique(botaoPorTexto("Testar conexão"));
+    await abrirConferenciaMp();
+    await clique(botaoVisivelMp("Testar conexão"));
 
     const texto = resumoDoTeste().textContent ?? "";
     expect(texto).toContain(AVISO_CHAVE_DE_TESTE_EM_MODO_DE_TESTE);
@@ -336,8 +319,8 @@ describe("MercadoPagoSection — chave de TESTE avisa a lojista", () => {
       pausado: false,
       aviso: AVISO_CHAVES_DE_TESTE,
     };
-    await abrirExpansor("Suas chaves");
-    await clique(botaoPorTexto("Testar conexão"));
+    await abrirConferenciaMp();
+    await clique(botaoVisivelMp("Testar conexão"));
 
     const avisos = [
       ...document.body.querySelectorAll('[role="status"]'),
@@ -409,8 +392,8 @@ describe("MercadoPagoSection — chave de TESTE avisa a lojista", () => {
         pausado: false,
         aviso: `${AVISO_MODO_DE_TESTE_EM_PRODUCAO} ${complemento}`.trim(),
       };
-      await abrirExpansor("Suas chaves");
-      await clique(botaoPorTexto("Testar conexão"));
+      await abrirConferenciaMp();
+      await clique(botaoVisivelMp("Testar conexão"));
 
       expect(resumoDoTeste().textContent).toContain(
         AVISO_MODO_DE_TESTE_EM_PRODUCAO,
