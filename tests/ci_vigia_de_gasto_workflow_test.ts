@@ -10,12 +10,14 @@
  *  - gatilhos: SÓ `schedule` (diário) e `workflow_dispatch`; nenhum pull_request,
  *    nenhum pull_request_target, nenhum push. O job da coleta ainda recusa PR,
  *    fork e ramo que não seja o padrão;
- *  - permissões mínimas: nada no topo; `contents: read` + `actions: read` na
- *    coleta (nenhuma escrita); `issues: write` SÓ no job do aviso;
- *  - o segredo aparece UMA vez, no passo `coleta`, com o nome certo (o que o
- *    programa lê), nunca no checkout, na varredura, no upload nem no job do
- *    aviso; `persist-credentials: false` em todo checkout; nenhuma `${{ }}` dentro
- *    de um `run:`; ações presas por SHA;
+ *  - permissões mínimas: nada no topo; `contents: read` + `actions: read` +
+ *    `issues: read` na coleta (nenhuma escrita); `issues: write` SÓ no job do
+ *    aviso;
+ *  - os dois segredos (o token e a chave da cifra) aparecem UMA vez cada, no passo
+ *    `coleta`, com o nome que o programa lê, nunca no checkout, na leitura da
+ *    issue, na varredura, no upload nem no job do aviso; `persist-credentials:
+ *    false` em todo checkout; nenhuma `${{ }}` dentro de um `run:`; ações presas
+ *    por SHA;
  *  - a ordem: a varredura de segredo vem ANTES de qualquer upload, e o upload só
  *    roda se a varredura passou;
  *  - o passo do histórico (o bloco `run:` é EXTRAÍDO e rodado em bash com um `gh`
@@ -44,6 +46,10 @@ const coletar = await import(
   toFileUrl(join(RAIZ, "scripts/ci/vigia-de-gasto/coletar.mjs")).href
 );
 const SEGREDO = coletar.NOME_DO_SEGREDO;
+const cofre = await import(
+  toFileUrl(join(RAIZ, "scripts/ci/vigia-de-gasto/cofre.mjs")).href
+);
+const CHAVE = cofre.NOME_DA_CHAVE;
 const SEM_SANITIZAR = { sanitizeOps: false, sanitizeResources: false };
 const TEXTO = Deno.readTextFileSync(WORKFLOW);
 
@@ -79,9 +85,9 @@ function verificarWorkflow(texto: string): string[] {
   const avisarJob = doc?.jobs?.avisar ?? {};
   if (
     JSON.stringify(coletarJob.permissions) !==
-    JSON.stringify({ contents: "read", actions: "read" })
+    JSON.stringify({ contents: "read", actions: "read", issues: "read" })
   ) {
-    p.push("a coleta só pode ter contents: read e actions: read");
+    p.push("a coleta só pode ter contents, actions e issues, todos read");
   }
   if (
     JSON.stringify(avisarJob.permissions) !==
@@ -103,6 +109,10 @@ function verificarWorkflow(texto: string): string[] {
   if (!guardaDoAviso.includes("needs.coletar.result == 'failure'")) {
     p.push("o aviso também roda quando a coleta falha (vigia cego)");
   }
+  // o job que estoura o tempo termina como "cancelled", não como "failure"
+  if (!guardaDoAviso.includes("needs.coletar.result == 'cancelled'")) {
+    p.push("o aviso também roda quando a coleta é cancelada (tempo estourado)");
+  }
   if (!guardaDoAviso.includes("always()")) p.push("o aviso roda com always()");
   if (avisarJob.needs !== "coletar") p.push("o aviso depende da coleta");
   for (const [nome, job] of [
@@ -123,8 +133,10 @@ function verificarWorkflow(texto: string): string[] {
 
   // --- segredos ---
   const ocorrencias = texto.match(/secrets\s*[.[:]\s*[\w${]*/g) ?? [];
-  if (ocorrencias.length !== 1 || ocorrencias[0] !== `secrets.${SEGREDO}`) {
-    p.push(`só secrets.${SEGREDO}, uma vez: ${JSON.stringify(ocorrencias)}`);
+  if (ocorrencias.join() !== `secrets.${SEGREDO},secrets.${CHAVE}`) {
+    p.push(
+      `só o token e a chave, uma vez cada: ${JSON.stringify(ocorrencias)}`,
+    );
   }
   if (/^\s*environment\s*:/m.test(texto)) p.push("sem `environment`");
   const passos = (job) => job.steps ?? [];
@@ -142,12 +154,16 @@ function verificarWorkflow(texto: string): string[] {
         "o passo coleta tem de receber o segredo pelo nome que o programa lê",
       );
     }
+    if (coleta.env?.[CHAVE] !== `\${{ secrets.${CHAVE} }}`) {
+      p.push("o passo coleta tem de receber a chave da cifra pelo nome");
+    }
     if (
       Object.keys(coleta.env ?? {})
         .sort()
         .join() !==
       [
         SEGREDO,
+        CHAVE,
         "VIGIA_CICLO_DIA",
         "VIGIA_HISTORICO",
         "VIGIA_LIMITE_USD_POR_LOJA",
@@ -270,6 +286,27 @@ function verificarWorkflow(texto: string): string[] {
   );
   if (eventos.sort().join() !== "schedule,workflow_dispatch") {
     p.push("o histórico só aceita rodada agendada ou disparada à mão");
+  }
+
+  // --- a issue aberta (o último aviso, cifrado nela) é lida ANTES da coleta ---
+  const iAberta = passos(coletarJob).findIndex((s) => s.id === "aberta");
+  const aberta = passos(coletarJob)[iAberta];
+  const lerIssue = String(aberta?.run ?? "");
+  if (iAberta < 0 || iAberta > iColeta) {
+    p.push("a issue aberta é lida antes da coleta");
+  }
+  for (const trecho of [
+    "--label vigia-de-gasto",
+    "--state open",
+    "--limit 1",
+    "--json number,body,author,comments",
+    "vigia-issue-aberta/issue.json",
+  ]) {
+    if (!lerIssue.includes(trecho))
+      p.push(`a leitura da issue não tem ${trecho}`);
+  }
+  if (aberta?.env?.GH_TOKEN !== "${{ github.token }}") {
+    p.push("a leitura da issue usa o GITHUB_TOKEN do run");
   }
 
   // --- o job do aviso ---
@@ -592,6 +629,37 @@ Deno.test(
   },
 );
 
+// ---------- o bloco que lê a issue aberta, rodado de verdade ----------
+
+Deno.test(
+  "workflow: a issue aberta vira arquivo; se o gh falhar não há arquivo e o passo não falha",
+  SEM_SANITIZAR,
+  async () => {
+    for (const [gh, esperado] of [
+      [`#!/bin/bash\necho '[{"number":7}]'\n`, '[{"number":7}]\n'],
+      ["#!/bin/bash\nprintf '[{\"num'\nexit 7\n", null],
+    ] as Array<[string, string | null]>) {
+      const r = await rodarBloco(
+        `${blocoRun("aberta")}\nif [ -f vigia-issue-aberta/issue.json ]; then printf 'ARQUIVO:'; cat vigia-issue-aberta/issue.json; fi`,
+        { gh },
+      );
+      assertEquals(r.codigo, 0, r.saida);
+      if (esperado === null) assert(!r.saida.includes("ARQUIVO:"), r.saida);
+      else assertStringIncludes(r.saida, `ARQUIVO:${esperado}`);
+    }
+  },
+);
+
+Deno.test(
+  "workflow: a varredura deixa passar o estado cifrado de verdade",
+  SEM_SANITIZAR,
+  async () => {
+    const chave = cofre.lerChave({ [CHAVE]: btoa("k".repeat(32)) });
+    const estado = cofre.fecharEstado({ versao: 1, dias: {} }, chave);
+    assertEquals(await varrer({ "estado.json": estado }), 0);
+  },
+);
+
 // ---------- mutantes ----------
 
 const MUTANTES: Array<[string, (t: string) => string]> = [
@@ -630,11 +698,28 @@ const MUTANTES: Array<[string, (t: string) => string]> = [
   ],
   [
     "a coleta com escrita em issues",
+    (t) => t.replace("      issues: read\n", "      issues: write\n"),
+  ],
+  ["a coleta sem issues: read", (t) => t.replace("      issues: read\n", "")],
+  [
+    "a chave da cifra também no passo que lê a issue",
     (t) =>
       t.replace(
-        "      contents: read\n      actions: read\n",
-        "      contents: read\n      actions: read\n      issues: write\n",
+        "        id: aberta\n        env:\n",
+        `        id: aberta\n        env:\n          X: \${{ secrets.${CHAVE} }}\n`,
       ),
+  ],
+  [
+    "a coleta sem a chave da cifra",
+    (t) => t.replace(`secrets.${CHAVE}`, `vars.${CHAVE}`),
+  ],
+  [
+    "a leitura da issue pega também as fechadas",
+    (t) => t.replace("--state open", "--state all"),
+  ],
+  [
+    "o aviso não roda quando a coleta estoura o tempo",
+    (t) => t.replace(" || needs.coletar.result == 'cancelled'", ""),
   ],
   [
     "a coleta sem actions: read",
@@ -757,7 +842,7 @@ const MUTANTES: Array<[string, (t: string) => string]> = [
     "o aviso roda mesmo sem vermelho",
     (t) =>
       t.replace(
-        " && (needs.coletar.outputs.vermelho == 'true' || needs.coletar.result == 'failure')",
+        " && (needs.coletar.outputs.vermelho == 'true' || needs.coletar.result == 'failure' || needs.coletar.result == 'cancelled')",
         "",
       ),
   ],

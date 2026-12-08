@@ -90,6 +90,7 @@ describe("Header — cápsula de aviso acessível", () => {
     );
     expect(texto).toBeDefined();
     expect(texto!.className).not.toContain("truncate");
-    expect(texto!.className).toContain("line-clamp-2");
+    expect(texto!.className).toContain("whitespace-normal");
+    expect(texto!.className).not.toContain("line-clamp");
   });
 });

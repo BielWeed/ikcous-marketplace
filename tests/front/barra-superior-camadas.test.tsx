@@ -115,21 +115,22 @@ describe("BarraSuperiorCliente — camadas e ausencia de containing block", () =
     expect(barra.className.split(/\s+/)).not.toContain("z-[100]");
   });
 
-  it("no computador mantem z-[100] durante toast comum e sobe para z-[140] quando atualizacaoAtiva e true", () => {
+  it("acima de 640px o toast comum nao sobe a barra; a atualizacao sobe em qualquer largura", () => {
     largura = 1280;
     const barra = renderizarBarra();
     expect(barra.className.split(/\s+/)).toContain("z-[100]");
     expect(barra.className.split(/\s+/)).not.toContain("z-[140]");
     expect(barra.className.split(/\s+/)).not.toContain("lg:z-[100]");
 
+    // jsdom nao aplica media query: quem desce a barra a partir de 641px e a
+    // mesma consulta CSS que esconde o cartao do aviso no Header.
     act(() => dispararToast("t-desktop"));
-    expect(barra.className.split(/\s+/)).toContain("z-[100]");
-    expect(barra.className.split(/\s+/)).not.toContain("z-[140]");
+    expect(barra.className.split(/\s+/)).toContain("min-[641px]:z-[100]");
 
     act(() => definirEstadoDaAtualizacao({ fase: "instalando" }));
     expect(barra.className.split(/\s+/)).toContain("z-[140]");
     expect(barra.className.split(/\s+/)).not.toContain("z-[100]");
-    expect(barra.className.split(/\s+/)).not.toContain("lg:z-[100]");
+    expect(barra.className.split(/\s+/)).not.toContain("min-[641px]:z-[100]");
 
     act(() => {
       dispensarToastDoHeader();

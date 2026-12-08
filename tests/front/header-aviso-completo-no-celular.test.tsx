@@ -188,22 +188,21 @@ describe("Header — cápsula de aviso no celular", () => {
     const texto = [...cap!.querySelectorAll("span")].find((s) =>
       s.textContent?.includes(MENSAGEM),
     );
-    // Largura inteira em TODA a faixa de celular (até 640 px): o cartão longo
-    // não herda o `xs:max-w-[155px]` da pílula, que vencia entre 480 e 640 px.
-    expect(texto!.className).toContain("max-w-none");
-    expect(texto!.className).toContain("line-clamp-none");
-    expect(texto!.className).not.toMatch(/(^|\s)(xs|sm):max-w-/);
-    expect(texto!.className).not.toContain("max-w-[100px]");
-    // acima de 640 px volta à pílula de sempre
-    expect(texto!.className).toContain("min-[641px]:max-w-[220px]");
-    expect(texto!.className).toContain("min-[641px]:line-clamp-2");
-    // alvo legível: 12 px no celular, não 11 px
-    expect(texto!.className).toMatch(/(^|\s)text-xs(\s|$)/);
-    expect(texto!.className).not.toContain("text-[11px]");
-    // o cartão se pendura ABAIXO da barra: a altura do cabeçalho não muda
-    expect(cap!.className).toContain("max-[640px]:absolute");
-    expect(cap!.className).toContain("max-[640px]:rounded-2xl");
+    expect(texto!.className).not.toMatch(/line-clamp|truncate|max-w-/);
+    // alvo legível: 13 px, não os 11 px da pílula antiga
+    expect(texto!.className).toContain("text-[13px]");
+    // o cartão se pendura ABAIXO da barra: a altura do cabeçalho não muda,
+    // busca e sino continuam no lugar; acima de 640 px quem mostra é o Sonner
+    expect(cap!.className).toContain("absolute");
+    expect(cap!.className).toContain("top-[calc(100%+0.5rem)]");
+    expect(cap!.className).toContain("min-[641px]:hidden");
+    expect(
+      hospedeiro.querySelector('button[aria-label="Notificações"]'),
+    ).not.toBeNull();
   });
+
+  const falado = () =>
+    hospedeiro.querySelector('[role="status"].sr-only')?.textContent ?? "";
 
   it("a região falada leva mensagem E descrição", async () => {
     await montar();
@@ -215,16 +214,16 @@ describe("Header — cápsula de aviso no celular", () => {
     expect(regiao!.textContent).toContain(DESCRICAO);
   });
 
-  it("aviso curto e sem descrição continua a pílula compacta de sempre", async () => {
+  it("aviso curto também sai da barra: não espreme a busca nem tira o sino", async () => {
     await montar();
     avisar({ message: "Salvo", duration: 60_000 });
     const cap = await esperarBotao("Salvo");
     expect(cap).toBeDefined();
-    expect(cap!.className).not.toContain("max-[640px]:absolute");
-    const texto = [...cap!.querySelectorAll("span")].find(
-      (s) => s.textContent === "Salvo",
-    );
-    expect(texto!.className).toContain("line-clamp-2");
+    expect(cap!.className).toContain("top-[calc(100%+0.5rem)]");
+    expect(cap!.className).toContain("w-fit");
+    expect(
+      hospedeiro.querySelector('button[aria-label="Notificações"]'),
+    ).not.toBeNull();
   });
 
   it("a cápsula fica o tempo proporcional ao texto, não 2,6 s", async () => {
@@ -233,9 +232,9 @@ describe("Header — cápsula de aviso no celular", () => {
     const ms = duracaoDoAviso(MENSAGEM, DESCRICAO);
     avisar({ message: MENSAGEM, description: DESCRICAO, duration: ms });
     act(() => vi.advanceTimersByTime(2700));
-    expect(hospedeiro.textContent).toContain(DESCRICAO);
+    expect(falado()).toContain(DESCRICAO);
     act(() => vi.advanceTimersByTime(ms - 2700));
-    expect(hospedeiro.textContent).not.toContain(DESCRICAO);
+    expect(falado()).not.toContain(DESCRICAO);
   });
 
   it("duration Infinity não some na hora: fica até o toque", async () => {
@@ -247,9 +246,9 @@ describe("Header — cápsula de aviso no celular", () => {
       duration: Number.POSITIVE_INFINITY,
     });
     act(() => vi.advanceTimersByTime(60_000));
-    expect(hospedeiro.textContent).toContain(DESCRICAO);
+    expect(falado()).toContain(DESCRICAO);
     act(() => dispensarToastDoHeader());
-    expect(hospedeiro.textContent).not.toContain(DESCRICAO);
+    expect(falado()).not.toContain(DESCRICAO);
   });
 });
 

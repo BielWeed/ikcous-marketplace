@@ -11,12 +11,12 @@
  * Na tarefa T1 este arquivo trazia um ESQUELETO de coleta (uma cópia só de
  * teste); a coleta de verdade (T2, `coletar.mjs`) o substituiu, para o teste e o
  * programa não poderem divergir. Aqui se prova, em 300 projetos:
- *  - o culpado (o robô) é NOMEADO no aviso;
+ *  - o culpado (o robô) é achado, e o ref dele NÃO sai em público;
  *  - a lista de projetos de 3 páginas de 100 é lida inteira;
  *  - a janela de logs pedida nunca passa de 24 h (o limite do endpoint);
- *  - cada projeto recebe, por rodada, no máximo 1 pedido em cada endpoint (o
- *    limite oficial é de 30 por minuto por endpoint e projeto);
- *  - 429 e 401 de uma loja deixam o vigia CEGO e dizem qual loja e qual etapa;
+ *  - cada projeto recebe, por rodada, no máximo 1 pedido em cada endpoint (só o
+ *    429 é repetido);
+ *  - 429 e 401 de uma loja deixam o vigia CEGO e a mensagem diz só os códigos;
  *  - o token de teste nunca aparece em nenhuma saída.
  * Os casos finos da coleta (reposição de dia, estado, limitador, mutantes) estão
  * em tests/ci_vigia_de_gasto_coletar_test.ts.
@@ -33,6 +33,7 @@ import {
   assertStringIncludes,
 } from "https://deno.land/std@0.177.0/testing/asserts.ts";
 import {
+  CHAVE_FALSA,
   GB,
   SLUG,
   TOKEN_FALSO,
@@ -75,18 +76,33 @@ function historicoNormal() {
 
 /** Uma rodada de verdade contra o servidor, com 300 lojas e histórico normal. */
 async function rodada(s) {
+  // relógio falso: a espera do 429 só anda o ponteiro
+  let t = Date.parse("2026-12-15T09:23:00Z");
+  const agora = () => t;
+  const dormir = (ms) => {
+    t += ms;
+    return Promise.resolve();
+  };
   return await coletar.rodar({
-    env: { SUPABASE_ACCESS_TOKEN_VIGIA: TOKEN_FALSO },
+    env: {
+      SUPABASE_ACCESS_TOKEN_VIGIA: TOKEN_FALSO,
+      VIGIA_CHAVE_ESTADO: CHAVE_FALSA,
+    },
     hoje: HOJE,
     slug: SLUG,
     historico: historicoNormal(),
     base: s.base,
-    limitador: coletar.criarLimitador({ porMinuto: 1_000_000 }),
+    agora,
+    limitador: coletar.criarLimitador({
+      porMinuto: 1_000_000,
+      agora,
+      dormir,
+    }),
   });
 }
 
 Deno.test(
-  "servidor falso: o robô é nomeado entre 300 lojas e o dia fechado é lido em 3 páginas",
+  "servidor falso: o robô é achado entre 300 lojas (3 páginas) e o ref dele não sai em público",
   SEM_SANITIZAR,
   async () => {
     const s = await subirServidor({ refs: REFS, robo: ROBO });
@@ -108,8 +124,9 @@ Deno.test(
         "o culpado é o primeiro da lista",
       );
       assertEquals(pico.culpadas.length, 3);
-      assertStringIncludes(m.corpoDaIssue, `${ROBO} (40,0 GB)`);
-      assertStringIncludes(m.titulo, "saída de dados de ontem");
+      assert(!m.corpoDaIssue.includes(ROBO));
+      assert(!m.resumo.includes(ROBO));
+      assertEquals(m.titulo, "Supabase: o ritmo de gasto saiu do normal");
 
       // a lista de projetos veio em 3 páginas de 100
       assertEquals(
@@ -130,7 +147,7 @@ Deno.test(
       assertEquals(Math.max(...contagem.values()), 1);
       assertEquals(s.pedidos.length, 3 + 300 * 3);
       // concorrência limitada ao que a coleta promete
-      assert(s.maxSimultaneos() <= 8, `simultâneos: ${s.maxSimultaneos()}`);
+      assert(s.maxSimultaneos() <= 2, `simultâneos: ${s.maxSimultaneos()}`);
       // 300 lojas cabem folgado
       assert(Date.now() - inicio < 15_000, `demorou ${Date.now() - inicio} ms`);
     } finally {
@@ -158,7 +175,7 @@ Deno.test(
 );
 
 Deno.test(
-  "servidor falso: 429 e 401 de uma loja deixam o vigia cego e dizem qual loja e qual etapa",
+  "servidor falso: 429 e 401 de uma loja deixam o vigia cego; a mensagem diz só os códigos",
   SEM_SANITIZAR,
   async () => {
     const s = await subirServidor({
@@ -199,8 +216,10 @@ Deno.test(
       assertEquals(m.titulo, "Supabase: o vigia de gasto ficou cego");
       assertStringIncludes(
         m.corpoDaIssue,
-        "2 leituras falharam (HTTP 401: 1, HTTP 429: 1).",
+        "Houve leitura que falhou (HTTP 401, HTTP 429).",
       );
+      assert(!m.corpoDaIssue.includes(COM_401));
+      assert(!m.corpoDaIssue.includes(COM_429));
     } finally {
       await s.fechar();
     }

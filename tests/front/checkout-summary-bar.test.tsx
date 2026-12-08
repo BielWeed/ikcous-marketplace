@@ -701,7 +701,7 @@ describe("CheckoutView — gatilho do resumo no topo, painel e barra de baixo co
     expect(gatilho!.textContent).toContain("+2");
   });
 
-  it("achado 3 do bloqueante (12/09/2026): com a cápsula de aviso do sino ativa, o gatilho recolhe para só as miniaturas — texto sai do DOM, nome acessível migra para aria-label", async () => {
+  it("achado 3 do bloqueante (12/09/2026): com um aviso do topo na tela, o gatilho continua inteiro (o aviso fica abaixo da barra)", async () => {
     const { CheckoutView } = await import("@/views/customer/CheckoutView");
     const cart: CartItem[] = [
       {
@@ -734,7 +734,7 @@ describe("CheckoutView — gatilho do resumo no topo, painel e barra de baixo co
 
     // Mesmo evento global que o Header escuta para abrir a cápsula de
     // aviso do sino (src/utils/headerToast.ts) — duração curta (80ms) para
-    // não segurar o teste.
+    // não deixar relógio pendurado.
     await act(async () => {
       globalThis.dispatchEvent(
         new CustomEvent("header-toast-event", {
@@ -743,26 +743,8 @@ describe("CheckoutView — gatilho do resumo no topo, painel e barra de baixo co
       );
     });
 
-    // Miniatura continua visível (a foto não pode sumir), mas o texto "N
-    // itens"/"ver mais" tem que sair do DOM — não só ficar cortado.
     expect(gatilho!.querySelectorAll("img")).toHaveLength(1);
-    expect(gatilho!.textContent).not.toContain("ver mais");
-    expect(gatilho!.textContent).not.toContain("item");
-    // Nome acessível não pode desaparecer junto com o texto visível.
-    expect(gatilho!.getAttribute("aria-label")).toBe(
-      "2 itens, ver mais, toque para ver os detalhes do pedido",
-    );
-
-    // Depois que a cápsula do sino fecha sozinha (duração vencida), o
-    // gatilho tem que voltar ao normal — a compactação é temporária, presa
-    // ao aviso, não um estado que gruda. Espera de verdade (não
-    // `esperarAte`, feito para condição SÍNCRONA ao commit — aqui quem
-    // dispara a mudança é um `setTimeout` da própria app, já agendado
-    // ANTES deste `act`, e não uma reação síncrona a um evento disparado
-    // DENTRO dele).
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 150));
-    });
+    expect(gatilho!.textContent).toContain("2 itens");
     expect(gatilho!.textContent).toContain("ver mais");
     expect(gatilho!.getAttribute("aria-label")).toBeNull();
   });
