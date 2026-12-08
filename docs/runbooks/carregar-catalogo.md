@@ -14,6 +14,14 @@ Serve para **loja nova**: sem pedido nenhum e sem produto cadastrado fora desta 
 outro caso ele recusa. Ele só insere: não apaga, não troca preço e não sobrescreve nada do painel.
 IKCOUS e Savy são recusadas antes de qualquer conexão.
 
+**Loja já entregue** (a entrega por base terminou: reserva `ikcous_reserva_entrega` pronta): a
+lojista pode ter cadastrado produtos e até vendido antes da carga. Ali o carregador segue:
+
+- o que é dela no painel e o pedido aparecem em `Avisos` e não são tocados;
+- item da lista com o mesmo nome de um produto do painel (sem contar acento, maiúscula, espaço e
+  pontuação) **fica de fora**, listado na saída. Nome diferente para o mesmo produto o carregador não
+  percebe: confira os avisos antes de gravar.
+
 ## O que precisa estar pronto
 
 - A loja criada e instalada ([ligar loja nova](ligar-loja-nova.md)).
@@ -127,8 +135,9 @@ de produtos, o preço de pelo menos três deles contra a página aprovada, uma f
 | `continua DESLIGADO` depois de uma carga interrompida | Confirme que ninguém desligou o produto de propósito. Rode o ensaio e depois o `--gravar` com `--ligar-desligados 4,7` (os números dos cartões que devem ligar). |
 | `a lista (ou uma foto) mudou depois da aprovação` | Algo foi alterado na pasta. Refaça o passo 3 e peça nova aprovação. |
 | `na loja X, na lista Y` | Alguém editou o produto no painel. O carregador não sobrescreve: acerte um dos dois lados. |
-| `a loja já tem um produto fora deste lote` | Há cadastro feito à mão. O carregador não entra; o resto é pelo painel. |
-| `a loja já tem pedido` | Loja já vendendo: o resto é pelo painel. |
+| `a loja já tem um produto fora deste lote` (a resposta é `NÃO`) | Há cadastro feito à mão numa loja sem entrega concluída. O carregador não entra; o resto é pelo painel. |
+| `a loja já tem pedido` (a resposta é `NÃO`) | Loja já vendendo: o resto é pelo painel. |
+| `Ficam de FORA porque a lojista já tem no painel` | Loja entregue: esses itens ela já cadastrou. Se forem produtos diferentes com o mesmo nome, cadastre o da lista pelo painel. |
 | `a autorização ... caiu` ou `não tem refresh no cofre` | Rode o passo `autorizar` de [ligar loja nova](ligar-loja-nova.md). |
 
 Não rode duas gravações ao mesmo tempo na mesma loja.

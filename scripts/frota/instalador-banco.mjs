@@ -117,6 +117,7 @@ const {
 const {
   comandosDosPrivilegiosPadrao,
   SQL_CONFERIR_PRIVILEGIOS_PADRAO,
+  SQL_CONFERIR_PRIVILEGIOS_DO_POSTGRES,
 } = require("../ci/banco/privilegios-padrao.cjs");
 
 const PASTA_MIGRATIONS = path.resolve(
@@ -146,6 +147,8 @@ export const SQL_CONCLUIR =
   "UPDATE supabase_migrations.ikcous_instalacao SET concluida_em = now() WHERE id = 1 AND concluida_em IS NULL;";
 /** Leitura: `papel_dono` e `faltando` ('' = os privilégios padrão batem). */
 export const SQL_PRIVILEGIOS = SQL_CONFERIR_PRIVILEGIOS_PADRAO;
+/** A mesma leitura medindo o postgres, para quem lê com o papel só-leitura. */
+export const SQL_PRIVILEGIOS_DO_POSTGRES = SQL_CONFERIR_PRIVILEGIOS_DO_POSTGRES;
 
 const MARCAS = new Set(["ausente", "em_curso", "concluida"]);
 const LOJA_JA_INSTALADA =
@@ -886,8 +889,8 @@ export function clienteComRitmo(cliente, ritmo = {}) {
 
 /** Lê a conferência dos privilégios padrão (SÓ leitura). Resposta fora do
  * formato LANÇA: nunca vira "bate". */
-export async function lerPrivilegiosPadrao(cliente) {
-  const linhas = await cliente.consultar(SQL_PRIVILEGIOS);
+export async function lerPrivilegiosPadrao(cliente, sql = SQL_PRIVILEGIOS) {
+  const linhas = await cliente.consultar(sql);
   const l = Array.isArray(linhas) && linhas.length === 1 ? linhas[0] : null;
   if (
     !l ||

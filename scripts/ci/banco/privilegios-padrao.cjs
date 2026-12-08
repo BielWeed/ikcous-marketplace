@@ -57,8 +57,9 @@ function comandosDosPrivilegiosPadrao() {
  * tabela no PG17 arwdDxtm, em sequência rwU, em função X) — exatamente o que
  * os comandos acima concedem. Considera a entrada do schema public e a global
  * (defaclnamespace = 0), que somam. Papel inexistente ou public ausente = falta.
+ * `dono` é a expressão SQL do papel medido (só os dois literais abaixo).
  */
-const SQL_CONFERIR_PRIVILEGIOS_PADRAO = `SELECT current_user::text AS papel_dono,
+const sqlDaConferencia = (dono) => `SELECT ${dono}::text AS papel_dono,
        coalesce(string_agg(a.nome || ':' || a.papel, ', ' ORDER BY a.nome, a.papel) FILTER (WHERE NOT a.completo), '') AS faltando
   FROM (
     SELECT t.nome, p.papel,
@@ -75,11 +76,22 @@ const SQL_CONFERIR_PRIVILEGIOS_PADRAO = `SELECT current_user::text AS papel_dono
                AND g.grantee = to_regrole(p.papel)) AS completo
       FROM (VALUES ('tabelas', 'r', 'r'), ('sequencias', 'S', 's'), ('funcoes', 'f', 'f')) AS t(nome, tipo, tipo_acl)
      CROSS JOIN (VALUES ${PAPEIS_DE_FABRICA.map((p) => `('${p}')`).join(", ")}) AS p(papel)
-     CROSS JOIN (SELECT r.oid FROM pg_catalog.pg_roles r WHERE r.rolname = current_user) AS u
+     CROSS JOIN (SELECT r.oid FROM pg_catalog.pg_roles r WHERE r.rolname = ${dono}) AS u
   ) a;`;
+
+/** Quem RODA a consulta é o dono (instalador e banco do CI). */
+const SQL_CONFERIR_PRIVILEGIOS_PADRAO = sqlDaConferencia("current_user");
+
+/** A mesma conferência para quem lê com OUTRO papel (o só-leitura da
+ * Management API): mede o postgres, dono dos objetos da loja. O ::regrole
+ * erra se o papel não existir, em vez de responder que nada falta. */
+const SQL_CONFERIR_PRIVILEGIOS_DO_POSTGRES = sqlDaConferencia(
+  "'postgres'::regrole::text",
+);
 
 module.exports = {
   PAPEIS_DE_FABRICA,
   comandosDosPrivilegiosPadrao,
   SQL_CONFERIR_PRIVILEGIOS_PADRAO,
+  SQL_CONFERIR_PRIVILEGIOS_DO_POSTGRES,
 };

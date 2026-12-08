@@ -2,6 +2,9 @@
 // em ordem. Regras (plano 2026-12-08-carga-do-catalogo):
 //  - só com a assinatura aprovada, na loja do `ref` que está na lista, sem
 //    pedido e sem produto ou variação que não seja deste lote;
+//  - exceção, SÓ em loja entregue por base (`entreguePorBase`): a lojista já
+//    usa o painel, então pedido e produto dela (com a grade dele) viram aviso,
+//    e o item da lista com o nome de um produto dela fica de fora;
 //  - só INSERE o que não existe. Linha que existe e difere da lista para tudo
 //    e diz a diferença: nada é sobrescrito;
 //  - produto nasce desligado e liga depois de foto e grade. O que JÁ EXISTE
@@ -26,6 +29,8 @@ import type { Item, ListaConferida } from "./listaDoCatalogo.ts";
 export type Linha = Record<string, unknown>;
 
 export interface EstadoDaLoja {
+  /** a reserva de entrega desta loja está pronta (quem lê é o comando) */
+  entreguePorBase: boolean;
   temPedido: boolean;
   produtos: Linha[];
   variacoes: Linha[];
@@ -59,6 +64,8 @@ export interface Plano {
   avisos: string[];
   /** já estão na loja, desligados, e o plano não os toca */
   desligados: { numero: number; nome: string }[];
+  /** ficam de fora: a lojista já tem no painel um produto com este nome */
+  repetidos: { numero: number; nome: string; noPainel: string }[];
   conferida: ListaConferida;
 }
 
@@ -185,12 +192,12 @@ function linhasDasVariacoes(item: Item, ref: string): Linha[] {
   }));
 }
 
-/** Nada na loja que não seja deste lote. */
+/** O que há na loja e não é deste lote. */
 function conteudoAlheio(
   conferida: ListaConferida,
   ref: string,
   estado: EstadoDaLoja,
-): string[] {
+): { produtos: Linha[]; variacoes: Linha[] } {
   const produtos = new Set(
     conferida.itens.map((i) => idDoProduto(ref, i.numero)),
   );
@@ -199,24 +206,24 @@ function conteudoAlheio(
       i.variacoes.map((v) => idDaVariacao(ref, i.numero, v.nome, v.valor)),
     ),
   );
-  return [
-    ...estado.produtos
-      .filter((p) => !produtos.has(texto(p.id)))
-      .map(
-        (p) => `a loja já tem um produto fora deste lote: "${texto(p.nome)}"`,
-      ),
-    ...estado.variacoes
-      .filter((v) => !variacoes.has(texto(v.id)))
-      .map(
-        (v) =>
-          `a loja já tem uma variação fora deste lote: "${texto(v.name)} ${texto(v.value)}"`,
-      ),
-  ];
+  return {
+    produtos: estado.produtos.filter((p) => !produtos.has(texto(p.id))),
+    variacoes: estado.variacoes.filter((v) => !variacoes.has(texto(v.id))),
+  };
 }
 
-/** SKU e código de barras da lista que já são de outra linha no banco. */
+const foraDoLote = (p: Linha): string =>
+  `a loja já tem um produto fora deste lote: "${texto(p.nome)}"`;
+const variacaoForaDoLote = (v: Linha): string =>
+  `a loja já tem uma variação fora deste lote: "${texto(v.name)} ${texto(v.value)}"`;
+
+/** "É o mesmo produto": caixa, acento, espaço e pontuação não separam. */
+const chaveDoNome = (nome: string): string =>
+  slugDaCategoria(nome) || nome.trim().toLowerCase();
+
+/** SKU e código de barras do que vai entrar que já são de outra linha. */
 function codigosJaUsados(
-  conferida: ListaConferida,
+  itens: Item[],
   ref: string,
   estado: EstadoDaLoja,
 ): string[] {
@@ -252,7 +259,7 @@ function codigosJaUsados(
       problemas.push(`${rotulo} ${codigo} já é de outro item no banco da loja`);
     }
   };
-  for (const item of conferida.prontos) {
+  for (const item of itens) {
     const id = idDoProduto(ref, item.numero);
     conferir("o SKU", item.sku, id, skus);
     conferir("o código de barras", item.codigoBarras, id, barras);
@@ -292,6 +299,7 @@ export function planoDeCarga({
     operacoes: [],
     avisos,
     desligados: [],
+    repetidos: [],
     conferida,
   });
 
@@ -306,9 +314,56 @@ export function planoDeCarga({
       "a lista (ou uma foto) mudou depois da aprovação: a assinatura não é a aprovada",
     ]);
   }
+  const entregue = estado.entreguePorBase === true;
   if (estado.temPedido) {
-    return parar(["a loja já tem pedido: o carregador só entra em loja nova"]);
+    if (!entregue) {
+      return parar([
+        "a loja já tem pedido: o carregador só entra em loja nova",
+      ]);
+    }
+    avisos.push(
+      "a loja já tem pedido (loja entregue: a carga segue e não toca nele)",
+    );
   }
+
+  const produtos = new Map(estado.produtos.map((p) => [texto(p.id), p]));
+  const alheio = conteudoAlheio(conferida, ref, estado);
+  const recusasDoAlheio: string[] = [];
+  /** nome -> como está escrito no produto do painel (apagado não conta) */
+  const doPainel = new Map<string, string>();
+  if (entregue) {
+    for (const p of alheio.produtos) {
+      if (p.deleted_at) continue;
+      avisos.push(`${foraDoLote(p)} (fica como está)`);
+      doPainel.set(chaveDoNome(texto(p.nome)), texto(p.nome));
+    }
+    // a grade do produto do painel é dele; estranha num produto DO LOTE recusa
+    const alheios = new Set(alheio.produtos.map((p) => texto(p.id)));
+    recusasDoAlheio.push(
+      ...alheio.variacoes
+        .filter((v) => !alheios.has(texto(v.product_id)))
+        .map(variacaoForaDoLote),
+    );
+  } else {
+    recusasDoAlheio.push(
+      ...alheio.produtos.map(foraDoLote),
+      ...alheio.variacoes.map(variacaoForaDoLote),
+    );
+  }
+
+  // o do lote já ligado não fica "de fora" (nada nele muda); o apagado segue
+  // para a recusa de sempre
+  const repetidos: Plano["repetidos"] = conferida.prontos.flatMap((i) => {
+    const noPainel = doPainel.get(chaveDoNome(i.nome));
+    const doLote = produtos.get(idDoProduto(ref, i.numero));
+    return noPainel === undefined ||
+      doLote?.ativo === true ||
+      doLote?.deleted_at
+      ? []
+      : [{ numero: i.numero, nome: i.nome, noPainel }];
+  });
+  const deFora = new Set(repetidos.map((r) => r.numero));
+  const aCarregar = conferida.prontos.filter((i) => !deFora.has(i.numero));
 
   const prontos = new Set(conferida.prontos.map((i) => i.numero));
   const problemas = [
@@ -317,8 +372,8 @@ export function planoDeCarga({
       .map(
         (n) => `--ligar-desligados: o nº ${n} não é item pronto desta lista`,
       ),
-    ...conteudoAlheio(conferida, ref, estado),
-    ...codigosJaUsados(conferida, ref, estado),
+    ...recusasDoAlheio,
+    ...codigosJaUsados(aCarregar, ref, estado),
   ];
   const operacoes: Operacao[] = [];
   const desligados: Plano["desligados"] = [];
@@ -350,10 +405,9 @@ export function planoDeCarga({
     return nome;
   };
   const categoriaDe = new Map(
-    conferida.prontos.map((i) => [i.numero, nomeDaCategoria(i.categoria)]),
+    aCarregar.map((i) => [i.numero, nomeDaCategoria(i.categoria)]),
   );
 
-  const produtos = new Map(estado.produtos.map((p) => [texto(p.id), p]));
   const variacoes = new Map(estado.variacoes.map((v) => [texto(v.id), v]));
 
   for (const item of conferida.itens) {
@@ -368,6 +422,7 @@ export function planoDeCarga({
       }
       continue;
     }
+    if (deFora.has(item.numero)) continue;
 
     const imagens = fotosDoItem(item, ref, fotos);
     const linha = linhaDoProduto(
@@ -442,5 +497,5 @@ export function planoDeCarga({
 
   return problemas.length > 0
     ? parar(problemas)
-    : { problemas, operacoes, avisos, desligados, conferida };
+    : { problemas, operacoes, avisos, desligados, repetidos, conferida };
 }
