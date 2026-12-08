@@ -82,9 +82,9 @@ export function GuiaMercadoPagoEtapas({
                   Ative as credenciais se o painel pedir.
                 </li>
                 <li>
-                  Copie a <strong>chave pública (Public Key)</strong> e a{" "}
-                  <strong>chave secreta (Access Token)</strong>, uma de cada
-                  vez, e cole nos campos abaixo.
+                  Copie a <strong>chave pública</strong> e a{" "}
+                  <strong>chave secreta</strong>, uma de cada vez, e cole nos
+                  campos abaixo.
                 </li>
               </ol>
               {chaves}
@@ -99,8 +99,8 @@ export function GuiaMercadoPagoEtapas({
             <>
               <AbrirMercadoPago />
               <p>
-                Na mesma aplicação, abra{" "}
-                <strong>avisos de pagamento (Webhooks)</strong>, escolha{" "}
+                Na mesma aplicação, abra <strong>Notificações</strong> e entre
+                na configuração dos avisos de pagamento. Escolha{" "}
                 <strong>Produção</strong> e cole o endereço abaixo.
               </p>
               {endereco ? (
@@ -132,8 +132,8 @@ export function GuiaMercadoPagoEtapas({
               <p>
                 Marque <strong>Pagamentos</strong> e <strong>Pedidos</strong>,
                 se disponível, e salve no Mercado Pago. Copie a{" "}
-                <strong>senha dos avisos (Assinatura secreta)</strong> que
-                aparecer e cole abaixo.
+                <strong>senha gerada para validar os avisos</strong> e cole
+                abaixo.
               </p>
               {senhaDosAvisos}
             </>
