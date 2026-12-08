@@ -1,4 +1,12 @@
 {
+  "1.5.271": {
+    "titulo": "Convite de avisos de cara nova",
+    "novidades": [],
+    "correcoes": [],
+    "melhorias": [
+      "O cartão que convida a cliente a receber avisos ficou mais limpo e fácil de ler, com o nome e a cor da sua loja. No computador, ele aparece no canto da tela."
+    ]
+  },
   "1.5.270": {
     "titulo": "Quem comprou sem conta já pode pedir desistência",
     "novidades": [

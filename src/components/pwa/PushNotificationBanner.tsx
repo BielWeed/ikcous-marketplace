@@ -8,7 +8,7 @@ import {
 import { nomeDaLoja } from "@/lib/nome-da-loja";
 import { cn } from "@/lib/utils";
 import { AnimatePresence, motion } from "framer-motion";
-import { BellRing, Heart, X } from "lucide-react";
+import { BellRing, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 interface PushNotificationBannerProps {
@@ -36,7 +36,7 @@ export function PushNotificationBanner({
   const { config } = useStore();
   // Mesma regra das outras quatro telas (revisao 20260825-1015, achado 2):
   // string VAZIA tambem e "sem nome" — `??` devolveria "" e a frase
-  // sairia com buraco (" Novidades..."). `?.trim() ||` cai no fallback.
+  // sairia com buraco no lugar do nome. `?.trim() ||` cai no fallback.
   const appName = nomeDaLoja(config);
   const [isVisible, setIsVisible] = useState(false);
   const [isSubscribing, setIsSubscribing] = useState(false);
@@ -183,80 +183,66 @@ export function PushNotificationBanner({
         transition={{ type: "spring", stiffness: 380, damping: 28 }}
         className={cn(
           "fixed left-4 right-4 z-[999] mx-auto max-w-md",
+          // No computador o cartão fica no canto, sem tapar o meio da vitrine.
+          "lg:left-auto lg:right-6 lg:mx-0 lg:w-[376px]",
           "bottom-[calc(80px+var(--safe-area-bottom,0px))] lg:bottom-6",
           // No tablet, soma as duas bordas de 1 px da barra e deixa 16 px de folga.
           "md:bottom-[calc(var(--nav-height)+var(--safe-area-bottom,0px)+var(--customer-nav-offset)+2px+16px)]",
+          // "Sobre a loja" tem o botão do WhatsApp (52 px, a 24 do fundo) no
+          // computador: o cartão sobe para não cobri-lo.
+          currentView === "about-store" && "lg:bottom-24",
         )}
       >
-        <div className="relative overflow-hidden rounded-2xl border border-secondary/25 bg-zinc-950/95 p-4 shadow-2xl backdrop-blur-2xl text-white">
-          {/* Linha superior com brilho gradiente secondary */}
-          <div className="absolute inset-x-0 top-0 h-0.5 bg-gradient-to-r from-transparent via-secondary/70 to-transparent" />
-
-          {/* Botao de fechar (X) */}
+        {/* Só tokens do tema: a cor é a --primary de cada loja. O anel contorna
+            selo e botão de loja branca (claro) ou muito escura (escuro). */}
+        <div className="relative rounded-2xl border border-solid border-border bg-card p-4 text-card-foreground shadow-2xl">
           <button
+            type="button"
             onClick={handleDismiss}
-            className="absolute right-1 top-1 grid size-11 place-items-center rounded-full text-zinc-400 hover:bg-secondary/10 hover:text-secondary transition-colors"
+            className="absolute right-1 top-1 grid size-11 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             title="Fechar"
             aria-label="Fechar"
           >
             <X className="size-4" />
           </button>
 
-          <div className="flex items-start gap-3.5 pr-8">
-            {/* Icone de sino animado com tema secondary e glow */}
-            <div className="relative flex-shrink-0">
-              <div className="absolute inset-0 rounded-xl bg-secondary/20 blur-sm motion-safe:animate-ping" />
-              <div className="relative flex size-11 items-center justify-center rounded-xl border border-secondary/30 bg-secondary/10 text-secondary shadow-inner">
-                <BellRing className="size-5 motion-safe:animate-bounce" />
-              </div>
+          <div className="flex items-start gap-3">
+            <div className="flex size-11 flex-shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground ring-1 ring-black/10 dark:ring-white/25">
+              <BellRing className="size-5" aria-hidden="true" />
             </div>
 
-            {/* Conteudo do banner de notificacoes da loja */}
-            <div className="flex-1 space-y-1">
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <h4 className="text-xs font-black uppercase tracking-wider text-white">
-                  {appName} Novidades 🔔
-                </h4>
-              </div>
-              <p className="text-xs leading-snug text-zinc-300">
-                Fique por dentro de{" "}
-                <strong className="text-secondary font-semibold">
-                  promoções
-                </strong>
-                ,{" "}
-                <strong className="text-secondary font-semibold">
-                  novidades
-                </strong>{" "}
-                e{" "}
-                <strong className="text-secondary font-semibold">
-                  ofertas exclusivas
-                </strong>{" "}
-                direto no seu celular!
+            <div className="min-w-0 flex-1">
+              {/* pr-8: o nome longo não passa por baixo do X. */}
+              <p className="truncate pr-8 text-xs font-medium text-muted-foreground">
+                {appName}
+              </p>
+              <h4 className="mt-0.5 text-balance pr-8 text-base font-bold leading-tight">
+                Ofertas em primeira mão
+              </h4>
+              <p className="mt-1 text-[13px] leading-snug text-muted-foreground">
+                A gente avisa quando chegar promoção ou novidade.
               </p>
             </div>
           </div>
 
-          {/* Botoes de Acao: na largura toda do cartao (UI-191 G2b) -- dentro da
-              coluna do texto o "Quero Receber!" quebrava em duas linhas. */}
-          <div className="mt-3 flex items-center gap-2">
+          <div className="mt-4 flex items-center gap-2">
             <button
+              type="button"
               onClick={handleSubscribe}
               disabled={isSubscribing}
-              className="flex min-h-11 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-primary px-3.5 py-2 text-xs font-black uppercase tracking-wider text-primary-foreground shadow-lg shadow-black/25 hover:bg-primary/90 active:scale-95 transition-all disabled:opacity-50"
+              className="flex min-h-11 flex-1 items-center justify-center whitespace-nowrap rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground transition-all hover:bg-primary/90 active:scale-[0.98] disabled:opacity-50 ring-1 ring-black/10 dark:ring-white/25"
             >
               {isSubscribing ? (
-                <span className="animate-pulse">Ativando...</span>
+                <span className="motion-safe:animate-pulse">Ativando...</span>
               ) : (
-                <>
-                  <Heart className="size-3.5 fill-white/80" />
-                  Quero Receber!
-                </>
+                "Quero Receber!"
               )}
             </button>
 
             <button
+              type="button"
               onClick={handleDismiss}
-              className="min-h-11 whitespace-nowrap rounded-xl border border-solid border-white/10 bg-zinc-900 px-4 py-2 text-xs font-bold text-zinc-400 hover:bg-zinc-800 hover:text-white transition-colors"
+              className="min-h-11 whitespace-nowrap rounded-xl px-4 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             >
               Agora Não
             </button>
