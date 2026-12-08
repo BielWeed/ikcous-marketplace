@@ -469,6 +469,10 @@ export async function principal(argv, env, fabricas = {}) {
     portaStorage: fabricaPortaStorage = portaStorage,
     fetchImpl = globalThis.fetch,
     carregarNucleo: fabricaCarregarNucleo = carregarNucleo,
+    // Sobrescrever uma marca gravada NAO tem flag de linha de comando de
+    // proposito: so' quem importa `principal` e sabe conferir a loja o pede
+    // (scripts/frota/marca-da-base.mjs --trocar). So' vale com --alvo-novo.
+    trocarMarca = null,
   } = fabricas;
 
   const segredosDoAmbiente = [
@@ -513,6 +517,13 @@ export async function principal(argv, env, fabricas = {}) {
 
   const { DATABASE_URL, VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY } = env;
   const { alvoNovo } = argumentos;
+  if (
+    trocarMarca &&
+    (!alvoNovo || typeof trocarMarca.conferirAntesDeGravar !== "function")
+  ) {
+    console.error("trocar a marca so vale em alvo novo, com a conferencia");
+    return CODIGOS_DE_SAIDA.entrada;
+  }
   const chaveServico = alvoNovo ? env.SUPABASE_SERVICE_ROLE_KEY : undefined;
   if (
     alvoNovo &&
@@ -609,6 +620,26 @@ export async function principal(argv, env, fabricas = {}) {
       supabaseUrl: VITE_SUPABASE_URL,
       chavePublica: VITE_SUPABASE_ANON_KEY,
     };
+    if (trocarMarca) {
+      // A loja e' conferida de novo DEPOIS de ler a revisao e de subir as
+      // imagens, colado na escrita: o que mudar a identidade depois da leitura
+      // a revisao recusa (IDENTITY_CONFLICT).
+      const { gravar } = portas.banco;
+      portas.banco = {
+        ...portas.banco,
+        async gravar(...args) {
+          try {
+            await trocarMarca.conferirAntesDeGravar();
+          } catch {
+            throw new BootstrapError(
+              "ESTADO",
+              "a loja nao passou na conferencia antes de gravar; a marca no banco nao mudou",
+            );
+          }
+          return gravar(...args);
+        },
+      };
+    }
     let relatorio;
     if (argumentos.desfazer) {
       let removerPaths = [];
@@ -651,7 +682,9 @@ export async function principal(argv, env, fabricas = {}) {
       const desired = nucleo.montarIdentidade(kit, valores, VITE_SUPABASE_URL);
       if (alvoNovo) await portas.conferirDominio(alvoNovo.dominio);
       const atual = await portas.banco.ler();
-      const plano = nucleo.planejar(desired, atual, kit);
+      const plano = nucleo.planejar(desired, atual, kit, {
+        substituir: trocarMarca !== null,
+      });
       console.log(
         `plano: ${plano.acao}${plano.acao === "bootstrap" ? "" : ` — ${plano.motivo}`} (revisao atual ${atual.revision})`,
       );

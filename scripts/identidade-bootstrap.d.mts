@@ -16,6 +16,9 @@ export interface FabricasLancador {
   readonly portaStorage?: (workdir: string, nucleo: unknown) => PortaStorage;
   readonly fetchImpl?: typeof fetch;
   readonly carregarNucleo?: () => Promise<unknown>;
+  readonly trocarMarca?: {
+    readonly conferirAntesDeGravar: () => Promise<unknown>;
+  } | null;
 }
 
 export function principal(
