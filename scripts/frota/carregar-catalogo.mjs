@@ -8,6 +8,9 @@
  *   node scripts/frota/carregar-catalogo.mjs --lista <lista.json> --ref <ref>
  *   node scripts/frota/carregar-catalogo.mjs --lista <lista.json> --ref <ref> --assinatura <sha> --gravar
  *
+ * `--ligar-desligados` (no ensaio e no --gravar) completa e liga o produto da
+ * lista que já está na loja desligado; sem ele, esse produto não é tocado.
+ *
  * O padrão é o ENSAIO: lê a loja (SQL só de leitura) e mostra o que faria. Ele
  * não lê a chave de serviço e não escreve na loja.
  *
@@ -17,7 +20,8 @@
  *    central + api-keys), vive só na memória e nunca é impressa; nenhuma
  *    mensagem de erro leva chave ou corpo de resposta;
  *  - só INSERE em categorias, produtos e product_variants, só envia ao balde
- *    `products` e só altera `ativo` de produto deste lote que estava desligado;
+ *    `products` e só altera o `ativo` de produto deste lote: o inserido nesta
+ *    rodada e, com `--ligar-desligados`, o que já estava desligado;
  *  - o produto só liga depois de conferidas as fotos no balde e a grade;
  *  - para no primeiro erro e diz o que gravou; rodar de novo não duplica;
  *  - não roda nas lojas que já vendem.
@@ -61,7 +65,7 @@ const INCERTO = "INCERTO";
 const PRAZO_PADRAO_MS = 60_000;
 const RE_SHA256 = /^[0-9a-f]{64}$/;
 const USO =
-  "Uso: node scripts/frota/carregar-catalogo.mjs --lista <lista.json> --ref <20 letras da loja> [--revisao | --assinatura <sha> [--gravar]]";
+  "Uso: node scripts/frota/carregar-catalogo.mjs --lista <lista.json> --ref <20 letras da loja> [--revisao | --assinatura <sha> [--ligar-desligados] [--gravar]]";
 
 class ErroDaCarga extends Error {
   /** @param {string} mensagem texto SEM chave nem corpo de resposta */
@@ -76,12 +80,13 @@ class ErroDaCarga extends Error {
 
 export function lerArgumentos(argv) {
   const errado = (motivo) => new Error(`${motivo}\n${USO}`);
-  const pedido = { gravar: false, revisao: false };
+  const pedido = { gravar: false, revisao: false, ligarDesligados: false };
   const resto = [...argv];
   while (resto.length > 0) {
     const nome = resto.shift();
     if (nome === "--gravar") pedido.gravar = true;
     else if (nome === "--revisao") pedido.revisao = true;
+    else if (nome === "--ligar-desligados") pedido.ligarDesligados = true;
     else if (nome === "--lista") pedido.lista = resto.shift();
     else if (nome === "--ref") pedido.ref = resto.shift();
     else if (nome === "--assinatura") pedido.assinatura = resto.shift() ?? "";
@@ -590,6 +595,7 @@ async function executar(pedido, d, gravados, saida) {
     assinaturaAprovada: pedido.assinatura ?? lida.assinatura,
     ref: pedido.ref,
     estado,
+    ligarDesligados: pedido.ligarDesligados === true,
   });
   mostrarPendencias(plano.conferida, escrever);
   if (plano.avisos.length > 0) {
@@ -605,6 +611,15 @@ async function executar(pedido, d, gravados, saida) {
     throw new ErroDaCarga("nenhum item da lista está pronto para a loja.");
   }
   mostrarPlano(plano.operacoes, escrever);
+  for (const { numero, nome } of plano.desligados) {
+    escrever(
+      `  nº ${numero} ${nome} continua DESLIGADO; se foi uma carga interrompida, rode com --ligar-desligados`,
+    );
+  }
+  const restam =
+    plano.desligados.length > 0
+      ? ` ${plano.desligados.length} produto(s) continuam DESLIGADOS (listados acima).`
+      : "";
   exigirPrecos(plano.operacoes);
 
   // todas as fotos abrem antes da primeira escrita (no ensaio também)
@@ -617,13 +632,13 @@ async function executar(pedido, d, gravados, saida) {
   if (!pedido.gravar) {
     return {
       veredito: SIM,
-      mensagem: `ensaio: nada foi gravado. Para gravar, repita com --assinatura ${lida.assinatura} --gravar (a assinatura tem de ser a que a lojista aprovou).`,
+      mensagem: `ensaio: nada foi gravado. Para gravar, repita com --assinatura ${lida.assinatura}${pedido.ligarDesligados ? " --ligar-desligados" : ""} --gravar (a assinatura tem de ser a que a lojista aprovou).${restam}`,
     };
   }
   if (plano.operacoes.length === 0) {
     return {
       veredito: SIM,
-      mensagem: "nada a gravar: a loja já tem tudo o que está pronto na lista.",
+      mensagem: `nada a gravar: a loja já tem tudo o que está pronto na lista.${restam}`,
     };
   }
 
@@ -649,7 +664,7 @@ async function executar(pedido, d, gravados, saida) {
   const ligados = plano.operacoes.filter((o) => o.tipo === "ligar").length;
   return {
     veredito: SIM,
-    mensagem: `carga gravada: ${ligados} produto(s) na vitrine. Confira a loja em ${dominio}.`,
+    mensagem: `carga gravada: ${ligados} produto(s) ligados agora. Confira a loja em ${dominio}.${restam}`,
   };
 }
 
@@ -684,7 +699,7 @@ export async function carregarCatalogo(pedido, deps = {}) {
       e?.veredito === INCERTO || e?.codigo === ESTADO_DESCONHECIDO;
     const andamento =
       gravados.length > 0
-        ? ` JÁ GRAVADO antes de parar: ${gravados.join(", ")}. Rode o ensaio de novo para ver o que falta (repetir não duplica).`
+        ? ` JÁ GRAVADO antes de parar: ${gravados.join(", ")}. Rode o ensaio de novo para ver o que falta (repetir não duplica); produto que ficou desligado só liga com --ligar-desligados.`
         : "";
     return {
       veredito: incerto ? INCERTO : NAO,

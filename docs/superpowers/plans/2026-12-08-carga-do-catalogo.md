@@ -49,8 +49,10 @@ diante (ou da nº 1, se ficar pronto e provado no ensaio).
 11. Categoria: criada com as mesmas regras do painel (`src/hooks/useCategories.ts:403-419`: nomes
     reservados, nome sem letra, `slugDaCategoria`); o produto grava o nome EXATO da linha.
 12. Só INSERE o que não existe. Linha existente diferente da lista: para e mostra a diferença,
-    nunca sobrescreve. Única exceção: ligar produto do próprio lote que ficou desligado com a grade
-    já completa.
+    nunca sobrescreve. Produto que já existe DESLIGADO pode ter sido desligado pela lojista: o
+    ensaio e o `--gravar` o listam ("continua DESLIGADO") e não o tocam. Única exceção, a pedido
+    (`--ligar-desligados`): completar a grade e ligar produto do próprio lote. O produto novo da
+    mesma rodada liga normalmente, depois de foto e grade confirmadas.
 13. Id fixo por produto e nome de arquivo derivado do hash (no formato de
     `src/lib/piramide-da-foto-nomes.ts`): rodar de novo não duplica. O produto só liga depois de
     foto e grade confirmadas. Para no primeiro erro e diz o que gravou.

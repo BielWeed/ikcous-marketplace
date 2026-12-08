@@ -3,9 +3,10 @@
 //  - só com a assinatura aprovada, na loja do `ref` que está na lista, sem
 //    pedido e sem produto ou variação que não seja deste lote;
 //  - só INSERE o que não existe. Linha que existe e difere da lista para tudo
-//    e diz a diferença: nada é sobrescrito. A única mudança em linha existente
-//    é LIGAR produto do próprio lote que ficou desligado;
-//  - produto nasce desligado e liga depois de foto e grade;
+//    e diz a diferença: nada é sobrescrito;
+//  - produto nasce desligado e liga depois de foto e grade. O que JÁ EXISTE
+//    desligado pode ter sido desligado pela lojista: só é completado e ligado
+//    com `ligarDesligados`, a única mudança em linha existente;
 //  - id fixo por produto e nome de foto tirado do SHA-256: repetir não duplica.
 //
 // Com qualquer problema, nenhuma operação sai.
@@ -55,6 +56,8 @@ export interface Plano {
   problemas: string[];
   operacoes: Operacao[];
   avisos: string[];
+  /** já estão na loja, desligados, e o plano não os toca */
+  desligados: { numero: number; nome: string }[];
   conferida: ListaConferida;
 }
 
@@ -267,6 +270,7 @@ export function planoDeCarga({
   assinaturaAprovada,
   ref,
   estado,
+  ligarDesligados = false,
 }: {
   lista: unknown;
   /** caminho (como está na lista) -> SHA-256 do arquivo */
@@ -275,6 +279,8 @@ export function planoDeCarga({
   /** a loja onde se vai gravar (`--ref`) */
   ref: string;
   estado: EstadoDaLoja;
+  /** completar e ligar o que já existe desligado (`--ligar-desligados`) */
+  ligarDesligados?: boolean;
 }): Plano {
   const conferida = conferirLista(lista);
   const avisos = conferida.itens.flatMap((i) =>
@@ -284,6 +290,7 @@ export function planoDeCarga({
     problemas,
     operacoes: [],
     avisos,
+    desligados: [],
     conferida,
   });
 
@@ -307,6 +314,7 @@ export function planoDeCarga({
     ...codigosJaUsados(conferida, ref, estado),
   ];
   const operacoes: Operacao[] = [];
+  const desligados: Plano["desligados"] = [];
 
   // categorias: reaproveita pelo endereço; cria a que falta
   const categorias = new Map<string, string>();
@@ -384,6 +392,10 @@ export function planoDeCarga({
       operacoes.push({ tipo: "produto", numero: item.numero, linha });
     }
 
+    // desligado que já estava lá: sem o pedido, nem grade nem ligar
+    const intocado =
+      existente !== undefined && existente.ativo !== true && !ligarDesligados;
+
     for (const variacao of grade) {
       const atual = variacoes.get(texto(variacao.id));
       const nome = `${texto(variacao.name)} ${texto(variacao.value)}`;
@@ -397,7 +409,7 @@ export function planoDeCarga({
         problemas.push(
           `${quem} está ligado na loja sem a variação ${nome} (apagada no painel?)`,
         );
-      } else {
+      } else if (!intocado) {
         operacoes.push({
           tipo: "variacao",
           numero: item.numero,
@@ -406,7 +418,9 @@ export function planoDeCarga({
       }
     }
 
-    if (existente?.ativo !== true) {
+    if (intocado) {
+      desligados.push({ numero: item.numero, nome: item.nome });
+    } else if (existente?.ativo !== true) {
       operacoes.push({
         tipo: "ligar",
         numero: item.numero,
@@ -419,5 +433,5 @@ export function planoDeCarga({
 
   return problemas.length > 0
     ? parar(problemas)
-    : { problemas, operacoes, avisos, conferida };
+    : { problemas, operacoes, avisos, desligados, conferida };
 }

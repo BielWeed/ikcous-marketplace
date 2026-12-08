@@ -151,10 +151,31 @@ Deno.test("repetir com tudo gravado = zero operações", () => {
   assertEquals(r.operacoes, []);
 });
 
-Deno.test("carga interrompida: insere só o que falta e liga", () => {
-  const ops = planejar().operacoes;
+Deno.test("produto que já existe desligado não é ligado sem pedido", () => {
+  const estado = aplicar(planejar().operacoes);
+  estado.produtos[0].ativo = false; // a lojista desligou no painel
+  const sem = planejar(estado);
+  assertEquals(sem.problemas, []);
+  assertEquals(sem.operacoes, []);
+  assertEquals(sem.desligados, [{ numero: 1, nome: "Vestido Exemplo" }]);
+  const com = planejar(estado, { ligarDesligados: true });
+  assertEquals(tipos(com), ["ligar:1"]);
+  assertEquals(com.desligados, []);
+});
+
+Deno.test("desligado sem pedido fica intocado; o novo da rodada liga normalmente", () => {
   // parou depois do produto 1 (desligado), antes da grade
-  const semGrade = planejar(aplicar(ops, VAZIA(), 3));
+  const r = planejar(aplicar(planejar().operacoes, VAZIA(), 3));
+  assertEquals(r.problemas, []);
+  assertEquals(tipos(r), ["produto:2", "ligar:2"]);
+  assertEquals(r.desligados, [{ numero: 1, nome: "Vestido Exemplo" }]);
+});
+
+Deno.test("carga interrompida, com o pedido: insere só o que falta e liga", () => {
+  const ops = planejar().operacoes;
+  const com = { ligarDesligados: true };
+  // parou depois do produto 1 (desligado), antes da grade
+  const semGrade = planejar(aplicar(ops, VAZIA(), 3), com);
   assertEquals(semGrade.problemas, []);
   assertEquals(tipos(semGrade), [
     "variacao:1",
@@ -164,7 +185,7 @@ Deno.test("carga interrompida: insere só o que falta e liga", () => {
     "ligar:2",
   ]);
   // parou com a grade completa e o produto desligado
-  const soLigar = planejar(aplicar(ops, VAZIA(), 5));
+  const soLigar = planejar(aplicar(ops, VAZIA(), 5), com);
   assertEquals(tipos(soLigar), ["ligar:1", "produto:2", "ligar:2"]);
 });
 

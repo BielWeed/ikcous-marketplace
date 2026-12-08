@@ -97,7 +97,9 @@ Confira, nesta ordem:
 2. `FALTAM PREÇOS` e `Ficam de FORA desta carga`: esses itens **não** entram.
 3. `Avisos`: `FALTA peso` quer dizer que o frete vai ser calculado com 300 g e 15x15x15.
 4. A lista do que será feito, com os preços.
-5. A última linha começa com `SIM`.
+5. Linhas `continua DESLIGADO`: o produto já está na loja desligado e **não será tocado** (pode
+   ter sido a lojista que desligou). Ver abaixo, em "Quando para no meio".
+6. A última linha começa com `SIM`.
 
 ## 5. Gravar
 
@@ -119,6 +121,7 @@ de produtos, o preço de pelo menos três deles contra a página aprovada, uma f
 | Resposta | O que fazer |
 |---|---|
 | `INCERTO` (conexão caiu, loja respondeu erro) | Rode o ensaio de novo: ele mostra o que falta. Depois grave. Repetir não duplica. |
+| `continua DESLIGADO` depois de uma carga interrompida | Confirme que ninguém desligou o produto de propósito. Rode o ensaio e depois o `--gravar` com `--ligar-desligados`. |
 | `a lista (ou uma foto) mudou depois da aprovação` | Algo foi alterado na pasta. Refaça o passo 3 e peça nova aprovação. |
 | `na loja X, na lista Y` | Alguém editou o produto no painel. O carregador não sobrescreve: acerte um dos dois lados. |
 | `a loja já tem um produto fora deste lote` | Há cadastro feito à mão. O carregador não entra; o resto é pelo painel. |
@@ -129,7 +132,7 @@ Não rode duas gravações ao mesmo tempo na mesma loja.
 
 ## Desfazer
 
-O carregador não apaga nada. Para tirar um produto da vitrine, desligue-o no painel da loja.
-**Atenção:** se o `--gravar` rodar de novo na mesma loja, um produto desligado volta a ligar (ele o
-trata como carga interrompida). O ensaio avisa antes, na linha `vai LIGAR na vitrine`. Com o produto
-apagado no painel, o carregador passa a recusar aquela lista.
+O carregador não apaga nada. Para tirar um produto da vitrine, desligue-o no painel da loja: rodar
+o carregador de novo não o religa. **Só `--ligar-desligados` religa**, e ele vale para todos os
+desligados da lista de uma vez; o ensaio com a mesma opção mostra quais, nas linhas
+`vai LIGAR na vitrine`. Com o produto apagado no painel, o carregador passa a recusar aquela lista.

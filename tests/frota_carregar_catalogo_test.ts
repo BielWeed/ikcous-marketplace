@@ -428,8 +428,25 @@ Deno.test("para no primeiro erro, diz o que gravou; repetir termina sem duplicar
   assertStringIncludes(r.gravados.join(" | "), "produto nº 1");
   assertStringIncludes(r.mensagem, "produto nº 1");
   assertEquals(t.s.db.produtos[0].ativo, false, "sem grade não liga");
+  assertStringIncludes(r.mensagem, "--ligar-desligados");
 
-  const de_novo = await t.rodar({ gravar: true, assinatura: aprovada });
+  // sem o pedido: o que ficou desligado não é tocado; o resto entra e liga
+  t.s.chamadas.length = 0;
+  const sem = await t.rodar({ gravar: true, assinatura: aprovada });
+  assertEquals(sem.veredito, "SIM", sem.mensagem);
+  assertEquals(
+    t.s.db.produtos.map((p) => p.ativo),
+    [false, true],
+  );
+  assertEquals(t.s.db.product_variants.length, 0);
+  assert(!escritas(t.s).some((c) => c.url.includes(t.s.db.produtos[0].id)));
+  assertStringIncludes(sem.mensagem, "DESLIGADO");
+
+  const de_novo = await t.rodar({
+    gravar: true,
+    assinatura: aprovada,
+    ligarDesligados: true,
+  });
   assertEquals(de_novo.veredito, "SIM", de_novo.mensagem);
   assertEquals(t.s.db.produtos.length, 2);
   assertEquals(t.s.db.product_variants.length, 1);
@@ -440,6 +457,40 @@ Deno.test("para no primeiro erro, diz o que gravou; repetir termina sem duplicar
   assertEquals(terceira.veredito, "SIM");
   assertEquals(daLoja(t.s), []);
   assert(!pediuChave(t.s), "nada a gravar: nem lê a chave");
+});
+
+Deno.test("produto que a lojista desligou só volta com --ligar-desligados", async () => {
+  const t = await montar();
+  const aprovada = await t.assinatura();
+  await t.rodar({ gravar: true, assinatura: aprovada });
+  t.s.db.produtos[0].ativo = false;
+  const aviso =
+    "continua DESLIGADO; se foi uma carga interrompida, rode com --ligar-desligados";
+
+  for (const pedido of [{}, { gravar: true, assinatura: aprovada }]) {
+    t.s.chamadas.length = 0;
+    t.saida.length = 0;
+    const r = await t.rodar(pedido);
+    assertEquals(r.veredito, "SIM", r.mensagem);
+    assertStringIncludes(t.saida.join("\n"), `Vestido Exemplo ${aviso}`);
+    assertEquals(daLoja(t.s), []);
+    assert(!pediuChave(t.s));
+    assertEquals(t.s.db.produtos[0].ativo, false);
+  }
+
+  t.saida.length = 0;
+  const ensaio = await t.rodar({ ligarDesligados: true });
+  assertStringIncludes(t.saida.join("\n"), "vai LIGAR");
+  assertStringIncludes(ensaio.mensagem, "--ligar-desligados --gravar");
+  assertEquals(t.s.db.produtos[0].ativo, false);
+
+  const r = await t.rodar({
+    gravar: true,
+    assinatura: aprovada,
+    ligarDesligados: true,
+  });
+  assertEquals(r.veredito, "SIM", r.mensagem);
+  assertEquals(t.s.db.produtos[0].ativo, true);
 });
 
 Deno.test("não liga produto sem foto ou grade confirmadas", async () => {
@@ -563,7 +614,13 @@ Deno.test("argumentos: ensaio é o padrão e o desconhecido é recusado", () => 
     ref: REF,
     gravar: false,
     revisao: false,
+    ligarDesligados: false,
   });
+  assertEquals(
+    lerArgumentos(["--lista", "a.json", "--ref", REF, "--ligar-desligados"])
+      .ligarDesligados,
+    true,
+  );
   assertEquals(
     lerArgumentos([
       "--lista",
