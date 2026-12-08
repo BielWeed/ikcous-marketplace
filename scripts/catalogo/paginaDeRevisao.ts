@@ -1,6 +1,7 @@
 // A página que a lojista abre no celular para conferir o catálogo antes da
 // carga: um cartão por produto, com o número fixo (é por ele que ela pede
-// correção), a foto, o preço, de onde o preço saiu e o que falta.
+// correção), a foto, o preço, de onde o preço saiu, o peso, as medidas, o
+// código de barras e o que falta.
 //
 // Tudo o que vem da lista foi lido de PDF e foto: entra ESCAPADO. O que falta
 // aparece como "FALTA", nunca como zero. Um arquivo só, sem script e sem
@@ -36,6 +37,9 @@ const reais = (valor: number): string =>
     maximumFractionDigits: 2,
   })}`;
 
+/** o número como vai ser gravado, com vírgula */
+const numero = (valor: number): string => String(valor).replace(".", ",");
+
 const falta = (o_que: string): string =>
   `<strong class="falta">FALTA ${o_que}</strong>`;
 
@@ -63,9 +67,35 @@ function gradeDoCartao(item: Item): string {
         ? "mesmo preço do produto"
         : reais(v.preco);
     const estoque = v.estoque === null ? falta("ESTOQUE") : `${v.estoque} un.`;
-    return `<li>${escapar(`${v.nome} ${v.valor}`)}: ${preco} · ${estoque}</li>`;
+    const barras = v.codigoBarras
+      ? ` · código de barras ${escapar(v.codigoBarras)}`
+      : "";
+    return `<li>${escapar(`${v.nome} ${v.valor}`)}: ${preco} · ${estoque}${barras}</li>`;
   });
   return `<ul>${linhas.join("")}</ul>`;
+}
+
+/** Peso, medidas e código de barras; o que falta já sai nos avisos. */
+function embalagemDoCartao(item: Item): string {
+  const medidas = [
+    ["largura", item.larguraCm],
+    ["altura", item.alturaCm],
+    ["comprimento", item.comprimentoCm],
+  ] as const;
+  const informadas = medidas.flatMap(([nome, valor]) =>
+    valor === null ? [] : [`${nome} ${numero(valor)} cm`],
+  );
+  return [
+    item.pesoKg === null
+      ? ""
+      : linha("campo", `Peso: ${numero(item.pesoKg)} kg`),
+    informadas.length === 0
+      ? ""
+      : linha("campo", `Medidas: ${informadas.join(", ")}`),
+    item.codigoBarras === null
+      ? ""
+      : linha("campo", `Código de barras: ${escapar(item.codigoBarras)}`),
+  ].join("");
 }
 
 function cartao(item: Item, fotos: ReadonlyMap<string, string>): string {
@@ -103,6 +133,7 @@ function cartao(item: Item, fotos: ReadonlyMap<string, string>): string {
     partes.push(linha("campo", `Categoria: ${escapar(item.categoria)}`));
   }
   if (item.sku) partes.push(linha("campo", `Código: ${escapar(item.sku)}`));
+  partes.push(embalagemDoCartao(item));
   if (item.descricao) {
     partes.push(linha("descricao", escapar(item.descricao)));
   }

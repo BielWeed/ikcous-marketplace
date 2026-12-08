@@ -97,6 +97,8 @@ const CAMPOS_DA_VARIACAO = new Set([
 ]);
 /** Acima disto, peso (kg) ou medida (cm) é erro de digitação. */
 const TETO_DE_PESO_E_MEDIDA = 1000;
+/** o maior valor da coluna `integer` do banco */
+const TETO_DE_ESTOQUE = 2_147_483_647;
 
 type Objeto = Record<string, unknown>;
 
@@ -148,6 +150,12 @@ function lerTexto(v: unknown, campo: string, p: Problemas): string | null {
   return v.trim();
 }
 
+function cabeNoBanco(n: number, de: string, p: Problemas): number | null {
+  if (n <= TETO_DE_ESTOQUE) return n;
+  p.recusas.push(`estoque ${de} passa do máximo de ${TETO_DE_ESTOQUE}`);
+  return null;
+}
+
 function lerEstoque(v: unknown, de: string, p: Problemas): number | null {
   if (ausente(v)) {
     p.pendencias.push(`falta o estoque ${de}`);
@@ -158,7 +166,7 @@ function lerEstoque(v: unknown, de: string, p: Problemas): number | null {
     p.recusas.push(`estoque ${de} precisa ser um número inteiro, 0 ou mais`);
     return null;
   }
-  return n;
+  return cabeNoBanco(n, de, p);
 }
 
 function lerMedida(v: unknown, campo: string, p: Problemas): number | null {
@@ -359,7 +367,11 @@ function lerItem(o: Objeto, numero: number): Item & Problemas {
     // com grade, o estoque do produto é a soma das variações ligadas
     // (src/utils/estoque-das-variacoes.ts); aqui todas nascem ligadas
     estoque = variacoes.every((v) => v.estoque !== null)
-      ? variacoes.reduce((soma, v) => soma + (v.estoque ?? 0), 0)
+      ? cabeNoBanco(
+          variacoes.reduce((soma, v) => soma + (v.estoque ?? 0), 0),
+          "somado das variações",
+          p,
+        )
       : null;
     if (!ausente(o.estoque) && Number(o.estoque) !== estoque) {
       avisos.push(

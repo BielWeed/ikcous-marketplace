@@ -283,3 +283,21 @@ Deno.test("erro da lista inteira: nada fica pronto", () => {
   }
   assertEquals(conferirLista(lista(produto())).erros, []);
 });
+
+Deno.test("estoque acima do que o banco guarda (2147483647) é recusado", () => {
+  const grade = (...estoques) =>
+    estoques.map((estoque, i) => ({ nome: "T", valor: `v${i}`, estoque }));
+  // sem preço o item nem chega à TruthGate: a recusa tem de ser da conferência
+  for (const mais of [
+    { estoque: 2147483648 },
+    { estoque: "2147483648" },
+    { variacoes: grade(2147483648) },
+    { variacoes: grade(2147483647, 1) },
+  ]) {
+    const i = um({ preco: undefined, ...mais });
+    assertEquals(i.situacao, "recusado", JSON.stringify(mais));
+    assertStringIncludes(motivos(i), "2147483647");
+  }
+  const noLimite = um({ preco: undefined, estoque: 2147483647 });
+  assertEquals(noLimite.situacao, "pendente");
+});

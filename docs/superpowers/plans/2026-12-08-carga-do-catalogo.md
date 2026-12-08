@@ -30,7 +30,8 @@ diante (ou da nº 1, se ficar pronto e provado no ensaio).
    como TEXTO: número solto em JSON é recusado (`1.300` vira 1.3 sem aviso).
 2. Variação sem preço grava `null` (herda o do produto); preço presente exige > 0, com a mesma
    regra de ambiguidade e a mesma lista "faltam preços".
-3. Estoque ausente: pendente. `preco_original <= preço`, variação sem nome/valor, SKU ou código de
+3. Estoque ausente: pendente. Estoque (produto, variação ou soma) acima de 2147483647: recusado.
+   `preco_original <= preço`, variação sem nome/valor, SKU ou código de
    barras repetido: recusado. Reaproveitar `TruthGate.verifyProductAxiom` e `verifyVariantAxiom`.
 4. Estoque de produto com grade = soma das variações ligadas
    (`src/utils/estoque-das-variacoes.ts:44-48`); o número solto da lista é ignorado, com aviso.
@@ -51,8 +52,9 @@ diante (ou da nº 1, se ficar pronto e provado no ensaio).
 12. Só INSERE o que não existe. Linha existente diferente da lista: para e mostra a diferença,
     nunca sobrescreve. Produto que já existe DESLIGADO pode ter sido desligado pela lojista: o
     ensaio e o `--gravar` o listam ("continua DESLIGADO") e não o tocam. Única exceção, a pedido
-    (`--ligar-desligados`): completar a grade e ligar produto do próprio lote. O produto novo da
-    mesma rodada liga normalmente, depois de foto e grade confirmadas.
+    (`--ligar-desligados 4,7`, os números dos cartões): completar a grade e ligar só esses; sem
+    número, ou com número que não é item pronto da lista, recusa. O produto novo da mesma rodada
+    liga normalmente, depois de foto e grade confirmadas.
 13. Id fixo por produto e nome de arquivo derivado do hash (no formato de
     `src/lib/piramide-da-foto-nomes.ts`): rodar de novo não duplica. O produto só liga depois de
     foto e grade confirmadas. Para no primeiro erro e diz o que gravou.
@@ -65,7 +67,8 @@ diante (ou da nº 1, se ficar pronto e provado no ensaio).
 2. `scripts/catalogo/assinaturaDaLista.ts` + `tests/catalogo_assinatura_test.ts`: um centavo muda a
    assinatura; ordem das chaves não muda; foto trocada muda.
 3. `scripts/catalogo/paginaDeRevisao.ts` + `tests/catalogo_revisao_test.ts`: um cartão por produto
-   com número fixo, foto, fonte do preço, "FALTA" visível (nunca "R$ 0,00"), legível no celular.
+   com número fixo, foto, fonte do preço, peso, medidas e código de barras que serão gravados,
+   "FALTA" visível (nunca "R$ 0,00"), legível no celular.
    Todo texto vindo da lista é escapado no HTML.
 4. `scripts/catalogo/fotoDoProduto.mjs` + `tests/front/catalogo-foto.test.ts`
    (`// @vitest-environment node`): com `sharp`, girar pela orientação, apagar EXIF, JPEG até

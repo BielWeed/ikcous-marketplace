@@ -6,7 +6,8 @@
 //    e diz a diferença: nada é sobrescrito;
 //  - produto nasce desligado e liga depois de foto e grade. O que JÁ EXISTE
 //    desligado pode ter sido desligado pela lojista: só é completado e ligado
-//    com `ligarDesligados`, a única mudança em linha existente;
+//    se o número dele vier em `ligarDesligados`, a única mudança em linha
+//    existente;
 //  - id fixo por produto e nome de foto tirado do SHA-256: repetir não duplica.
 //
 // Com qualquer problema, nenhuma operação sai.
@@ -270,7 +271,7 @@ export function planoDeCarga({
   assinaturaAprovada,
   ref,
   estado,
-  ligarDesligados = false,
+  ligarDesligados = [],
 }: {
   lista: unknown;
   /** caminho (como está na lista) -> SHA-256 do arquivo */
@@ -279,8 +280,8 @@ export function planoDeCarga({
   /** a loja onde se vai gravar (`--ref`) */
   ref: string;
   estado: EstadoDaLoja;
-  /** completar e ligar o que já existe desligado (`--ligar-desligados`) */
-  ligarDesligados?: boolean;
+  /** números dos itens que, já na loja e desligados, são completados e ligados */
+  ligarDesligados?: readonly number[];
 }): Plano {
   const conferida = conferirLista(lista);
   const avisos = conferida.itens.flatMap((i) =>
@@ -309,7 +310,13 @@ export function planoDeCarga({
     return parar(["a loja já tem pedido: o carregador só entra em loja nova"]);
   }
 
+  const prontos = new Set(conferida.prontos.map((i) => i.numero));
   const problemas = [
+    ...ligarDesligados
+      .filter((n) => !prontos.has(n))
+      .map(
+        (n) => `--ligar-desligados: o nº ${n} não é item pronto desta lista`,
+      ),
     ...conteudoAlheio(conferida, ref, estado),
     ...codigosJaUsados(conferida, ref, estado),
   ];
@@ -394,7 +401,9 @@ export function planoDeCarga({
 
     // desligado que já estava lá: sem o pedido, nem grade nem ligar
     const intocado =
-      existente !== undefined && existente.ativo !== true && !ligarDesligados;
+      existente !== undefined &&
+      existente.ativo !== true &&
+      !ligarDesligados.includes(item.numero);
 
     for (const variacao of grade) {
       const atual = variacoes.get(texto(variacao.id));

@@ -154,3 +154,35 @@ Deno.test("erro da lista inteira aparece no alto", () => {
   const html = pagina([produto(), produto()]);
   assertStringIncludes(html, "número repetido: 1");
 });
+
+Deno.test("o cartão mostra o peso, as medidas e o código de barras que serão gravados", () => {
+  const [c, grade, sem] = cartoes(
+    pagina([
+      produto({ pesoKg: 5, codigoBarras: "789 000 000 001 7" }),
+      produto({
+        numero: 2,
+        pesoKg: 0.4,
+        variacoes: [
+          { nome: "Cor", valor: "Azul", estoque: 1, codigoBarras: "ABC-123" },
+        ],
+      }),
+      produto({
+        numero: 3,
+        pesoKg: undefined,
+        larguraCm: 12.5,
+        alturaCm: undefined,
+        comprimentoCm: undefined,
+      }),
+    ]),
+  );
+  assertStringIncludes(c, "Peso: 5 kg");
+  assertStringIncludes(
+    c,
+    "Medidas: largura 20 cm, altura 5 cm, comprimento 30 cm",
+  );
+  assertStringIncludes(c, "Código de barras: 7890000000017");
+  assertStringIncludes(grade, "Peso: 0,4 kg");
+  assertStringIncludes(grade, "código de barras ABC-123");
+  assertStringIncludes(sem, "Medidas: largura 12,5 cm</p>");
+  assert(!sem.includes("Peso:"), "peso ausente fica só no FALTA");
+});

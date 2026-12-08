@@ -445,7 +445,7 @@ Deno.test("para no primeiro erro, diz o que gravou; repetir termina sem duplicar
   const de_novo = await t.rodar({
     gravar: true,
     assinatura: aprovada,
-    ligarDesligados: true,
+    ligarDesligados: [1],
   });
   assertEquals(de_novo.veredito, "SIM", de_novo.mensagem);
   assertEquals(t.s.db.produtos.length, 2);
@@ -465,7 +465,7 @@ Deno.test("produto que a lojista desligou só volta com --ligar-desligados", asy
   await t.rodar({ gravar: true, assinatura: aprovada });
   t.s.db.produtos[0].ativo = false;
   const aviso =
-    "continua DESLIGADO; se foi uma carga interrompida, rode com --ligar-desligados";
+    "continua DESLIGADO; se foi uma carga interrompida, rode com --ligar-desligados 1";
 
   for (const pedido of [{}, { gravar: true, assinatura: aprovada }]) {
     t.s.chamadas.length = 0;
@@ -479,15 +479,15 @@ Deno.test("produto que a lojista desligou só volta com --ligar-desligados", asy
   }
 
   t.saida.length = 0;
-  const ensaio = await t.rodar({ ligarDesligados: true });
+  const ensaio = await t.rodar({ ligarDesligados: [1] });
   assertStringIncludes(t.saida.join("\n"), "vai LIGAR");
-  assertStringIncludes(ensaio.mensagem, "--ligar-desligados --gravar");
+  assertStringIncludes(ensaio.mensagem, "--ligar-desligados 1 --gravar");
   assertEquals(t.s.db.produtos[0].ativo, false);
 
   const r = await t.rodar({
     gravar: true,
     assinatura: aprovada,
-    ligarDesligados: true,
+    ligarDesligados: [1],
   });
   assertEquals(r.veredito, "SIM", r.mensagem);
   assertEquals(t.s.db.produtos[0].ativo, true);
@@ -614,12 +614,18 @@ Deno.test("argumentos: ensaio é o padrão e o desconhecido é recusado", () => 
     ref: REF,
     gravar: false,
     revisao: false,
-    ligarDesligados: false,
+    ligarDesligados: [],
   });
   assertEquals(
-    lerArgumentos(["--lista", "a.json", "--ref", REF, "--ligar-desligados"])
-      .ligarDesligados,
-    true,
+    lerArgumentos([
+      "--lista",
+      "a.json",
+      "--ref",
+      REF,
+      "--ligar-desligados",
+      "4,7",
+    ]).ligarDesligados,
+    [4, 7],
   );
   assertEquals(
     lerArgumentos([
@@ -642,7 +648,26 @@ Deno.test("argumentos: ensaio é o padrão e o desconhecido é recusado", () => 
     ["--lista", "a.json", "--ref", REF, "--assinatura", "abc"],
     ["--lista", "a.json", "--ref", REF, "--gravar", "--revisao"],
     ["--lista", "a.json", "--ref", REF, "--gravar"],
+    ["--lista", "a.json", "--ref", REF, "--ligar-desligados"],
+    ["--lista", "a.json", "--ref", REF, "--ligar-desligados", "--gravar"],
+    ["--lista", "a.json", "--ref", REF, "--ligar-desligados", "0"],
+    ["--lista", "a.json", "--ref", REF, "--ligar-desligados", "4,"],
+    ["--lista", "a.json", "--ref", REF, "--ligar-desligados", "todos"],
   ]) {
     assertThrows(() => lerArgumentos(ruim), Error, "Uso:", ruim.join(" "));
   }
+});
+
+Deno.test("número fora do lote no --ligar-desligados: nada é gravado", async () => {
+  const t = await montar();
+  const aprovada = await t.assinatura();
+  const r = await t.rodar({
+    gravar: true,
+    assinatura: aprovada,
+    ligarDesligados: [99],
+  });
+  assertEquals(r.veredito, "NÃO", r.mensagem);
+  assertStringIncludes(r.mensagem, "nº 99");
+  assertEquals(daLoja(t.s), []);
+  assert(!pediuChave(t.s));
 });

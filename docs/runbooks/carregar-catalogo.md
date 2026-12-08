@@ -81,6 +81,9 @@ node scripts\frota\carregar-catalogo.mjs --lista "$env:USERPROFILE\Documents\cat
 Não fala com a loja. Escreve `revisao.html` na pasta e mostra a **assinatura**, um código de 64
 letras e números que identifica esta versão da lista e das fotos.
 
+Cada cartão mostra também o peso, as medidas e o código de barras que serão gravados: peça que
+ela confira (peso errado muda o frete cobrado).
+
 Mande o arquivo à lojista. Ela responde pelo número do produto ("o 3 é 59,90"). A cada correção,
 rode o `--revisao` de novo (a assinatura muda) e mande a página nova. Guarde a assinatura da versão
 que ela aprovou.
@@ -121,7 +124,7 @@ de produtos, o preço de pelo menos três deles contra a página aprovada, uma f
 | Resposta | O que fazer |
 |---|---|
 | `INCERTO` (conexão caiu, loja respondeu erro) | Rode o ensaio de novo: ele mostra o que falta. Depois grave. Repetir não duplica. |
-| `continua DESLIGADO` depois de uma carga interrompida | Confirme que ninguém desligou o produto de propósito. Rode o ensaio e depois o `--gravar` com `--ligar-desligados`. |
+| `continua DESLIGADO` depois de uma carga interrompida | Confirme que ninguém desligou o produto de propósito. Rode o ensaio e depois o `--gravar` com `--ligar-desligados 4,7` (os números dos cartões que devem ligar). |
 | `a lista (ou uma foto) mudou depois da aprovação` | Algo foi alterado na pasta. Refaça o passo 3 e peça nova aprovação. |
 | `na loja X, na lista Y` | Alguém editou o produto no painel. O carregador não sobrescreve: acerte um dos dois lados. |
 | `a loja já tem um produto fora deste lote` | Há cadastro feito à mão. O carregador não entra; o resto é pelo painel. |
@@ -133,6 +136,6 @@ Não rode duas gravações ao mesmo tempo na mesma loja.
 ## Desfazer
 
 O carregador não apaga nada. Para tirar um produto da vitrine, desligue-o no painel da loja: rodar
-o carregador de novo não o religa. **Só `--ligar-desligados` religa**, e ele vale para todos os
-desligados da lista de uma vez; o ensaio com a mesma opção mostra quais, nas linhas
+o carregador de novo não o religa. **Só `--ligar-desligados` com o número do cartão religa**, e
+apenas os números escritos ali; o ensaio com a mesma opção mostra quais, nas linhas
 `vai LIGAR na vitrine`. Com o produto apagado no painel, o carregador passa a recusar aquela lista.

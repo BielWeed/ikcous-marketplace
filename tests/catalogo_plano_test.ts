@@ -158,7 +158,7 @@ Deno.test("produto que já existe desligado não é ligado sem pedido", () => {
   assertEquals(sem.problemas, []);
   assertEquals(sem.operacoes, []);
   assertEquals(sem.desligados, [{ numero: 1, nome: "Vestido Exemplo" }]);
-  const com = planejar(estado, { ligarDesligados: true });
+  const com = planejar(estado, { ligarDesligados: [1] });
   assertEquals(tipos(com), ["ligar:1"]);
   assertEquals(com.desligados, []);
 });
@@ -173,7 +173,7 @@ Deno.test("desligado sem pedido fica intocado; o novo da rodada liga normalmente
 
 Deno.test("carga interrompida, com o pedido: insere só o que falta e liga", () => {
   const ops = planejar().operacoes;
-  const com = { ligarDesligados: true };
+  const com = { ligarDesligados: [1] };
   // parou depois do produto 1 (desligado), antes da grade
   const semGrade = planejar(aplicar(ops, VAZIA(), 3), com);
   assertEquals(semGrade.problemas, []);
@@ -306,4 +306,18 @@ Deno.test("pendente fica de fora; se já estiver na loja, para", () => {
     ativo: true,
   });
   recusa(planejar(estado), "nº 3");
+});
+
+Deno.test("--ligar-desligados liga só os números pedidos", () => {
+  const estado = aplicar(planejar().operacoes);
+  for (const p of estado.produtos) p.ativo = false;
+  const r = planejar(estado, { ligarDesligados: [2] });
+  assertEquals(r.problemas, []);
+  assertEquals(tipos(r), ["ligar:2"]);
+  assertEquals(r.desligados, [{ numero: 1, nome: "Vestido Exemplo" }]);
+});
+
+Deno.test("número fora do lote (ou item pendente) recusa tudo", () => {
+  recusa(planejar(VAZIA(), { ligarDesligados: [9] }), "nº 9");
+  recusa(planejar(VAZIA(), { ligarDesligados: [1, 3] }), "nº 3");
 });
