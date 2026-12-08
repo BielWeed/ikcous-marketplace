@@ -52,9 +52,9 @@ const RE_DOMINIO =
 // domínio (que é público) e um sim/não de Gmail; nenhuma credencial é projetada.
 // A linha de store_config é a id=1 (a mesma que o porteiro lê, `id=eq.1`).
 // O nome é o do plano; a consulta também traz o domínio.
-const CONSULTA_GMAIL = `SELECT
-  (SELECT dominio_publico FROM public.store_config WHERE id = 1) AS dominio_publico,
-  EXISTS (
+/** "O Gmail da loja está cadastrado?" — a única cópia da condição: a usam a
+ * CONSULTA_GMAIL daqui e a do ativar-email-do-login.cjs. */
+const GMAIL_CADASTRADO_SQL = `EXISTS (
     SELECT 1 FROM public.app_settings
     WHERE key = 'email_da_loja'
       AND jsonb_typeof(value::jsonb) = 'object'
@@ -64,7 +64,10 @@ const CONSULTA_GMAIL = `SELECT
       AND length(btrim(value::jsonb ->> 'senha_cifrada')) > 0
       AND jsonb_typeof(value::jsonb -> 'iv') = 'string'
       AND length(btrim(value::jsonb ->> 'iv')) > 0
-  ) AS gmail_cadastrado`;
+  )`;
+const CONSULTA_GMAIL = `SELECT
+  (SELECT dominio_publico FROM public.store_config WHERE id = 1) AS dominio_publico,
+  ${GMAIL_CADASTRADO_SQL} AS gmail_cadastrado`;
 
 class Parada extends Error {}
 const parar = (mensagem) => {
@@ -83,6 +86,23 @@ const siteUrlDe = (dominio) => `https://${dominio}`;
 const padraoDaLista = (dominio) => `https://${dominio}/**`;
 const uriDoHook = (ref) =>
   `https://${ref}.supabase.co/functions/v1/auth-send-email`;
+
+// As conferências ANTES de ligar o Send Email Hook. Quem liga (o workflow,
+// ativar-email-do-login.cjs, e o `ligar-email` do nova-loja, pelo
+// login-da-loja-nova.mjs) chama estas pelo objeto do módulo; nenhum dos dois
+// tem a sua cópia.
+
+/** Os status de function que a API documenta; outro é leitura inesperada. */
+const STATUS_DE_FUNCAO = Object.freeze(["ACTIVE", "REMOVED", "THROTTLED"]);
+const funcaoDoGanchoAtiva = (f) => f?.status === "ACTIVE";
+/** O Auth chama com assinatura de webhook, não com login. */
+const funcaoSemVerificacaoDeLogin = (f) => f?.verify_jwt === false;
+/** Endereço esperado + formato do hash no Auth + secret presente na função
+ * (a igualdade dos segredos não se prova depois da preparação). */
+const ganchoPreparado = (config, uri, segredoPresente) =>
+  config.hook_send_email_uri === uri &&
+  formatoHash(config.hook_send_email_secrets) &&
+  segredoPresente;
 
 // isLocalhost do supabase/auth (url_validator.go), com o hostname do WHATWG URL
 // (IPv6 vem entre colchetes).
@@ -597,6 +617,11 @@ module.exports = {
   LIMITE_EMAIL_POR_HORA,
   RE_DOMINIO,
   CONSULTA_GMAIL,
+  GMAIL_CADASTRADO_SQL,
+  STATUS_DE_FUNCAO,
+  funcaoDoGanchoAtiva,
+  funcaoSemVerificacaoDeLogin,
+  ganchoPreparado,
   Parada,
   parar,
   dominioValido,
