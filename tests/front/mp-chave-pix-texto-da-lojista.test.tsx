@@ -18,6 +18,7 @@
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { abrirConferenciaMp, botaoVisivelMp } from "./mercado-pago-fluxo";
 
 const { invokeFalso, leitura } = vi.hoisted(() => ({
   invokeFalso: vi.fn(),
@@ -171,7 +172,7 @@ describe("T3 — o passo a passo da chave Pix, perto do 'Testar conexão'", () =
     });
   }
 
-  async function montarComChavesAbertas() {
+  async function montarNaConferencia() {
     const hospedeiro = document.createElement("div");
     document.body.appendChild(hospedeiro);
     raiz = createRoot(hospedeiro);
@@ -180,37 +181,26 @@ describe("T3 — o passo a passo da chave Pix, perto do 'Testar conexão'", () =
       montada.render(<MercadoPagoSection />);
     });
     await assentar();
-    const cabecalho = [
-      ...document.body.querySelectorAll("button[aria-expanded]"),
-    ].find((b) => b.textContent?.includes("Suas chaves"));
-    if (!cabecalho) throw new Error('Expansor "Suas chaves" não está na tela.');
-    if (cabecalho.getAttribute("aria-expanded") !== "true") {
-      await act(async () => {
-        (cabecalho as HTMLButtonElement).click();
-      });
-      await assentar();
-    }
+    await abrirConferenciaMp(hospedeiro);
   }
 
   const bloco = () =>
     document.body.querySelector(
       "[data-conferir-chave-pix]",
     ) as HTMLElement | null;
-  const botaoTestar = () =>
-    [...document.body.querySelectorAll("button")].find((b) =>
-      b.textContent?.includes("Testar conexão"),
-    ) as HTMLButtonElement;
+  const botaoTestar = () => botaoVisivelMp("Testar conexão");
 
-  it("o bloco aparece com as chaves abertas, DEPOIS do botão 'Testar conexão'", async () => {
-    await montarComChavesAbertas();
+  it("o bloco aparece na conferência, DEPOIS do botão 'Testar conexão'", async () => {
+    await montarNaConferencia();
     const b = bloco();
     expect(b).not.toBeNull();
+    expect(b!.closest("[hidden]")).toBeNull();
     const posicao = botaoTestar().compareDocumentPosition(b as Node);
     expect(posicao & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("diz que o teste não confere a chave Pix, que sem ela o Pix não é gerado, e dá os passos do app e do site, na ordem", async () => {
-    await montarComChavesAbertas();
+    await montarNaConferencia();
     const texto = (bloco()?.textContent ?? "").replace(/\s+/g, " ");
     expect(texto).toContain(CONFERIR_CHAVE_PIX.titulo);
     expect(texto).toMatch(/teste .*n[ãa]o (confere|sabe)/i);
@@ -236,21 +226,21 @@ describe("T3 — o passo a passo da chave Pix, perto do 'Testar conexão'", () =
   });
 
   it("fala a língua da loja: nenhum termo do glossário fora dos parênteses", async () => {
-    await montarComChavesAbertas();
+    await montarNaConferencia();
     const texto = (bloco()?.textContent ?? "").replace(/\([^()]*\)/g, "");
     expect(jargaoEm(texto)).toEqual([]);
     expect(texto).not.toMatch(/MP_|Supabase|\bflag\b|\bfrota\b|13253|API/i);
   });
 
   it("nenhum texto do bloco fica menor que 11px (mesma régua do painel)", async () => {
-    await montarComChavesAbertas();
+    await montarNaConferencia();
     for (const tamanho of [6, 7, 8, 9, 10]) {
       expect(bloco()?.innerHTML).not.toContain(`text-[${tamanho}`);
     }
   });
 
   it("o teste de conexão segue igual: o bloco é só texto (nenhuma chamada nova à edge) e o botão 'Testar conexão' continua lá", async () => {
-    await montarComChavesAbertas();
+    await montarNaConferencia();
     const chamadasDepoisDeMontar = invokeFalso.mock.calls.length;
     expect(botaoTestar()).toBeTruthy();
     expect(bloco()?.querySelectorAll("button, a, input").length).toBe(0);

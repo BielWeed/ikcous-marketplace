@@ -13,14 +13,20 @@
 //       Pagamentos, que abre a seção do Mercado Pago;
 //   S4  o bloco do Mercado Pago fica com Pausar/Retomar e a lista do que
 //       falta, sem repetir "Pix liberado";
-//   S5  "Como pegar suas chaves" e "Suas chaves" moram em "Avançado: chaves
-//       do Mercado Pago" — montado (escondido) e aberto sozinho quando falta
-//       alguma coisa;
+//   S5  "Configurar Mercado Pago" reúne chaves, avisos e teste de conexão.
+//       O guia fica montado, abre quando há pendência e mantém a ação de
+//       Pausar no resumo, à vista;
 //   S6  nenhuma chamada a `credenciais-mercado-pago` muda: o `ler` do mount
 //       segue sendo `{ acao: "ler" }`, e Pausar segue sendo `desligar_pix`.
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  abrirConferenciaMp,
+  avancarPassoMp,
+  botaoVisivelMp,
+  cabecalhoDaConfiguracaoMp,
+} from "./mercado-pago-fluxo";
 
 const PUBLICA_FALSA = "APP_USR-publica-falsa-de-teste";
 
@@ -345,55 +351,34 @@ describe("Ajustes v5 — resumo e explicação do PIX concordam, sem outros espe
   });
 });
 
-describe("MercadoPagoSection — as chaves em 'Avançado: chaves do Mercado Pago'", () => {
-  async function montarSecao() {
+describe("MercadoPagoSection — Configurar Mercado Pago", () => {
+  async function montarSecao(gatilho = 0) {
     const { MercadoPagoSection } = await import(
       "@/components/admin/settings/MercadoPagoSection"
     );
     await act(async () => {
-      raiz.render(<MercadoPagoSection />);
+      raiz.render(<MercadoPagoSection abrirChavesGatilho={gatilho} />);
     });
     await assentar();
   }
 
-  function camadaAberta(titulo: string): boolean {
-    const botao = [
-      ...hospedeiro.querySelectorAll("button[aria-expanded]"),
-    ].find((b) => b.textContent?.includes(titulo));
-    if (!botao) throw new Error(`Camada "${titulo}" ausente.`);
-    return botao.getAttribute("aria-expanded") === "true";
-  }
-
-  function avancado(): HTMLElement {
-    const secao = hospedeiro.querySelector(
-      'section[aria-label="Avançado: chaves do Mercado Pago"]',
-    );
-    if (!secao) throw new Error("Seção Avançado ausente.");
-    return secao as HTMLElement;
-  }
-
-  it("S5 — sem pendência: Avançado nasce fechado, mas montado, com o guia e as chaves dentro", async () => {
+  it("S5 — sem pendência, o guia fica montado e recolhido com Pausar à vista", async () => {
     cenario.salvo = { ...RECEBENDO };
     await montarSecao();
 
-    const secao = avancado();
-    const cabecalho = secao.querySelector(
-      ":scope > button[aria-expanded]",
-    ) as HTMLButtonElement;
+    const cabecalho = cabecalhoDaConfiguracaoMp(hospedeiro);
     expect(cabecalho.getAttribute("aria-expanded")).toBe("false");
-    const nomes = [...secao.querySelectorAll("button[aria-expanded]")].map(
-      (b) => b.textContent ?? "",
-    );
-    expect(nomes.some((n) => n.includes("Como pegar suas chaves"))).toBe(true);
-    expect(nomes.some((n) => n.includes("Suas chaves"))).toBe(true);
-    // O estado do recebimento (Pausar) fica FORA do Avançado, à vista.
-    const bloco = hospedeiro.querySelector("[data-estado-recebimento]");
-    expect(bloco).not.toBeNull();
+    const secao = cabecalho.closest("section")!;
+    expect(secao.querySelectorAll("button[aria-expanded]")).toHaveLength(1);
+    const campo = secao.querySelector("#mp-public-key")!;
+    expect(campo.closest("[hidden]")).not.toBeNull();
+    const bloco = hospedeiro.querySelector("[data-estado-recebimento]")!;
+    expect(bloco.closest("[hidden]")).toBeNull();
     expect(secao.contains(bloco)).toBe(false);
-    expect(botaoPorTexto("Pausar")).toBeDefined();
+    expect(botaoPorTexto("Pausar").closest("[hidden]")).toBeNull();
   });
 
-  it("S5 — com pendência (falta a senha dos avisos), Avançado abre sozinho e a lista do que falta fica à vista", async () => {
+  it("S5 — sem a senha dos avisos, o guia abre e a lista de pendências fica à vista", async () => {
     cenario.salvo = {
       ...RECEBENDO,
       pix_ligado: false,
@@ -402,62 +387,38 @@ describe("MercadoPagoSection — as chaves em 'Avançado: chaves do Mercado Pago
     };
     await montarSecao();
 
-    const cabecalho = avancado().querySelector(
-      ":scope > button[aria-expanded]",
-    ) as HTMLButtonElement;
+    const cabecalho = cabecalhoDaConfiguracaoMp(hospedeiro);
     expect(cabecalho.getAttribute("aria-expanded")).toBe("true");
-    const bloco = hospedeiro.querySelector(
-      "[data-estado-recebimento]",
-    ) as HTMLElement;
+    const bloco = hospedeiro.querySelector("[data-estado-recebimento]")!;
+    expect(bloco.closest("[hidden]")).toBeNull();
     expect(bloco.textContent).toContain("Falta para receber pelo app:");
     expect(bloco.textContent).toContain("colar a senha dos avisos");
-    // "Suas chaves" abre junto: o conserto (campos e Testar conexão) fica à
-    // mão, sem um clique a mais.
-    expect(camadaAberta("Suas chaves")).toBe(true);
-    expect(hospedeiro.querySelector("#mp-webhook-secret")).not.toBeNull();
-    const testar = [...avancado().querySelectorAll("button")].find((b) =>
-      b.textContent?.includes("Testar conexão"),
-    );
-    expect(testar, "Testar conexão fora do alcance").toBeDefined();
-    expect(testar!.closest("[hidden]")).toBeNull();
+
+    const senha = hospedeiro.querySelector("#mp-webhook-secret")!;
+    expect(senha.closest("[hidden]")).not.toBeNull();
+    await avancarPassoMp(hospedeiro);
+    expect(senha.closest("[hidden]")).toBeNull();
   });
 
-  it("S5 — tudo preenchido e desligado: Avançado e 'Suas chaves' abrem com o Testar conexão à mão", async () => {
+  it("S5 — tudo preenchido e desligado, o guia abre e o teste está na conferência", async () => {
     cenario.salvo = { ...RECEBENDO, pix_ligado: false };
     await montarSecao();
 
-    expect(
-      hospedeiro
-        .querySelector(
-          'section[aria-label="Avançado: chaves do Mercado Pago"] > button[aria-expanded]',
-        )
-        ?.getAttribute("aria-expanded"),
-    ).toBe("true");
-    expect(camadaAberta("Suas chaves")).toBe(true);
-    const testar = [...avancado().querySelectorAll("button")].find((b) =>
-      b.textContent?.includes("Testar conexão"),
-    );
-    expect(testar?.closest("[hidden]")).toBeNull();
+    const cabecalho = cabecalhoDaConfiguracaoMp(hospedeiro);
+    expect(cabecalho.getAttribute("aria-expanded")).toBe("true");
+    await abrirConferenciaMp(hospedeiro);
+    expect(botaoVisivelMp("Testar conexão", hospedeiro).disabled).toBe(false);
   });
 
-  it("S5 — o atalho 'Configurar credenciais' (gatilho) abre direto os campos, mesmo sem pendência", async () => {
+  it("S5 — o atalho 'Configurar credenciais' abre direto o passo das chaves", async () => {
     cenario.salvo = { ...RECEBENDO };
-    const { MercadoPagoSection } = await import(
-      "@/components/admin/settings/MercadoPagoSection"
-    );
-    await act(async () => {
-      raiz.render(<MercadoPagoSection abrirChavesGatilho={1} />);
-    });
-    await assentar();
+    await montarSecao(1);
 
-    expect(
-      avancado()
-        .querySelector(":scope > button[aria-expanded]")
-        ?.getAttribute("aria-expanded"),
-    ).toBe("true");
-    expect(camadaAberta("Suas chaves")).toBe(true);
-    const campo = hospedeiro.querySelector("#mp-public-key");
-    expect(campo).not.toBeNull();
-    expect(campo!.closest("[hidden]")).toBeNull();
+    const cabecalho = cabecalhoDaConfiguracaoMp(hospedeiro);
+    expect(cabecalho.getAttribute("aria-expanded")).toBe("true");
+    const campo = cabecalho
+      .closest("section")!
+      .querySelector("#mp-public-key")!;
+    expect(campo.closest("[hidden]")).toBeNull();
   });
 });

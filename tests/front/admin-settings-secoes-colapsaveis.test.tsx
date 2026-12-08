@@ -23,6 +23,11 @@
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  abrirConferenciaMp,
+  abrirConfiguracaoMp,
+  botaoVisivelMp,
+} from "./mercado-pago-fluxo";
 
 vi.mock("@/hooks/useAuth", () => ({
   useAuth: () => ({
@@ -217,23 +222,25 @@ describe("AdminSettingsView — seções colapsadas por padrão", () => {
     });
   }
 
-  // Painel simples (H5, 09/10/2026): as Transportadoras saíram de Ajustes
-  // (moram na tela de Frete — provas em frete-um-lugar-so.test.tsx). A trava
-  // "Salve antes de fechar" e a guarda onSetDirty continuam valendo para as
-  // seções de formulário que ficaram; estes testes passaram a mirar a do
-  // Mercado Pago. Abre a seção (lazy: espera o import assentar), a camada
-  // "Suas chaves" e devolve o cabeçalho da seção.
+  // Abre o Mercado Pago em Ajustes e espera o formulário lazy carregar.
   async function abrirChavesDoMercadoPago() {
+    const grupo = hospedeiro.querySelector<HTMLButtonElement>(
+      'button[data-cabecalho-grupo][aria-label="Pagamentos"]',
+    )!;
+    if (grupo.getAttribute("aria-expanded") === "false") {
+      await act(async () => grupo.click());
+    }
     const cabecalho = cabecalhoDaSecao("Mercado Pago")!;
     await act(async () => {
       cabecalho.click();
     });
-    const camadaDasChaves = () =>
-      [...hospedeiro.querySelectorAll("button[aria-expanded]")].find((b) =>
-        b.textContent?.includes("Suas chaves"),
-      ) as HTMLButtonElement | undefined;
+
     // A primeira importação do módulo lazy pode levar mais que um tick.
-    for (let i = 0; i < 50 && !camadaDasChaves(); i++) {
+    for (
+      let i = 0;
+      i < 50 && !hospedeiro.querySelector("#mp-public-key");
+      i++
+    ) {
       await act(async () => {
         await new Promise((r) => setTimeout(r, 10));
       });
@@ -241,12 +248,7 @@ describe("AdminSettingsView — seções colapsadas por padrão", () => {
     await act(async () => {
       await new Promise((r) => setTimeout(r, 10));
     });
-    // Abrir, não alternar: com pendência a camada já abre sozinha (H6).
-    if (camadaDasChaves()!.getAttribute("aria-expanded") !== "true") {
-      await act(async () => {
-        camadaDasChaves()!.click();
-      });
-    }
+    await abrirConfiguracaoMp(hospedeiro);
     return cabecalho;
   }
 
@@ -367,13 +369,14 @@ describe("AdminSettingsView — seções colapsadas por padrão", () => {
     await act(async () => {
       await new Promise((r) => setTimeout(r, 0));
     });
-    expect(hospedeiro.querySelector("#mp-public-key")).not.toBeNull();
+    expect(
+      hospedeiro.querySelector("#mp-public-key")!.closest("[hidden]"),
+    ).toBeNull();
     expect(cabecalho.getAttribute("aria-expanded")).toBe("true");
 
     // Salva as chaves…
-    const botaoSalvar = [...hospedeiro.querySelectorAll("button")].find((b) =>
-      b.textContent?.includes("Salvar chaves"),
-    ) as HTMLButtonElement;
+    await abrirConferenciaMp(hospedeiro);
+    const botaoSalvar = botaoVisivelMp("Salvar chaves", hospedeiro);
     expect(botaoSalvar).toBeDefined();
     await act(async () => {
       botaoSalvar.click();
@@ -423,9 +426,8 @@ describe("AdminSettingsView — seções colapsadas por padrão", () => {
     expect(onSetDirty).toHaveBeenLastCalledWith(true);
 
     // Salva: a guarda desliga.
-    const botaoSalvar = [...hospedeiro.querySelectorAll("button")].find((b) =>
-      b.textContent?.includes("Salvar chaves"),
-    ) as HTMLButtonElement;
+    await abrirConferenciaMp(hospedeiro);
+    const botaoSalvar = botaoVisivelMp("Salvar chaves", hospedeiro);
     await act(async () => {
       botaoSalvar.click();
       await new Promise((r) => setTimeout(r, 0));

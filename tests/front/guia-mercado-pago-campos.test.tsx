@@ -7,17 +7,18 @@ import { expect, it, vi } from "vitest";
 // @ts-expect-error flag interna do React, sem tipo público.
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
-it("direciona cada chave ao seu campo e mostra o que ainda falta", () => {
+it("mantém os campos e as ações dentro da etapa em que são usados", () => {
   const host = document.createElement("div");
   document.body.appendChild(host);
   const root = createRoot(host);
-  const irParaCampo = vi.fn();
   try {
     act(() =>
       root.render(
         <GuiaMercadoPagoEtapas
           endereco="https://exemplo.invalid/notificacoes"
-          irParaCampo={irParaCampo}
+          chaves={<input aria-label="Chave pública" />}
+          senhaDosAvisos={<input aria-label="Senha dos avisos" />}
+          conferencia={<button type="button">Salvar chaves</button>}
           progresso={{ publica: "salva", token: "rascunho", avisos: "falta" }}
         />,
       ),
@@ -31,22 +32,23 @@ it("direciona cada chave ao seu campo e mostra o que ainda falta", () => {
       expect(botao, texto).toBeDefined();
       act(() => botao!.click());
     };
-    clicar("Ir para a chave pública");
-    clicar("Ir para a chave secreta");
-    clicar("Continuar para Avisos");
-    clicar("Ir para a senha dos avisos");
-    expect(irParaCampo.mock.calls).toEqual([
-      ["publica"],
-      ["token"],
-      ["avisos"],
-    ]);
-    clicar("Continuar para Conferir");
-    const etapa = host.querySelector('[data-etapa-guia="2"]');
+    expect(
+      host.querySelector(
+        "[data-etapa-guia]:not([hidden]) [aria-label='Chave pública']",
+      ),
+    ).not.toBeNull();
+    clicar("Já fiz, próximo passo");
+    expect(
+      host.querySelector(
+        "[data-etapa-guia]:not([hidden]) [aria-label='Senha dos avisos']",
+      ),
+    ).not.toBeNull();
+    clicar("Já fiz, próximo passo");
+    const etapa = host.querySelector("[data-etapa-guia]:not([hidden])");
     expect(etapa?.textContent).toContain("Salva");
     expect(etapa?.textContent).toContain("Falta salvar");
     expect(etapa?.textContent).toContain("Falta preencher");
-    clicar("Preencher o que falta");
-    expect(irParaCampo).toHaveBeenLastCalledWith("avisos");
+    expect(etapa?.querySelector("button")?.textContent).toBe("Salvar chaves");
   } finally {
     act(() => root.unmount());
     host.remove();
@@ -68,12 +70,21 @@ it("seleciona o endereço se o navegador bloquear a cópia", async () => {
   });
   try {
     const endereco = "https://exemplo.invalid/webhook";
-    act(() => root.render(<GuiaMercadoPagoEtapas endereco={endereco} />));
+    act(() =>
+      root.render(
+        <GuiaMercadoPagoEtapas
+          endereco={endereco}
+          chaves={null}
+          senhaDosAvisos={null}
+          conferencia={null}
+        />,
+      ),
+    );
     const botao = (rotulo: string) =>
       [...host.querySelectorAll("button")].find(
         (el) => el.textContent?.trim() === rotulo,
       )!;
-    act(() => botao("Continuar para Avisos").click());
+    act(() => botao("Já fiz, próximo passo").click());
     await act(async () => botao("Copiar endereço").click());
     const campo = host.querySelector<HTMLInputElement>("input[readonly]")!;
     expect(writeText).toHaveBeenCalledWith(endereco);

@@ -21,6 +21,13 @@
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  abrirConferenciaMp,
+  abrirConfiguracaoMp,
+  avancarPassoMp,
+  botaoVisivelMp,
+  voltarPassoMp,
+} from "./mercado-pago-fluxo";
 
 const TOKEN_FALSO = "APP_USR-token-falso-de-teste-9999";
 const PUBLICA_FALSA = "APP_USR-11111111-1111-4111-8111-111111111111";
@@ -97,14 +104,6 @@ function digitar(id: string, valor: string) {
   el.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
-function botaoPorTexto(texto: string): HTMLButtonElement {
-  const botao = [...document.body.querySelectorAll("button")].find((b) =>
-    b.textContent?.includes(texto),
-  );
-  if (!botao) throw new Error(`Botão "${texto}" não está na tela.`);
-  return botao;
-}
-
 async function clique(botao: HTMLButtonElement) {
   await act(async () => {
     botao.click();
@@ -126,19 +125,6 @@ async function montarSecao(): Promise<Root> {
     await new Promise((r) => setTimeout(r, 10));
   });
   return raiz;
-}
-
-// Retomada 14/09: guia e formulário viraram expandidores que nascem
-// FECHADOS (pedido do dono — o grupo aberto poluía a tela). Todo teste que
-// toca campo ou botão do formulário abre a camada "Suas chaves" antes.
-async function abrirExpansor(texto: string) {
-  const cabecalho = [
-    ...document.body.querySelectorAll("button[aria-expanded]"),
-  ].find((b) => b.textContent?.includes(texto));
-  if (!cabecalho) throw new Error(`Expansor "${texto}" não está na tela.`);
-  // Abrir, não alternar: com pendência a camada já abre sozinha (H6).
-  if (cabecalho.getAttribute("aria-expanded") === "true") return;
-  await clique(cabecalho as HTMLButtonElement);
 }
 
 const CONFIGURADO = {
@@ -172,7 +158,7 @@ describe("MercadoPagoSection — salva e testa as chaves do lojista", () => {
       mascara_token: "••••4321",
     };
     raiz = await montarSecao();
-    await abrirExpansor("Suas chaves");
+    await abrirConfiguracaoMp();
 
     expect(document.body.textContent).toContain("••••4321");
     expect(document.body.textContent).not.toContain(TOKEN_FALSO);
@@ -191,11 +177,14 @@ describe("MercadoPagoSection — salva e testa as chaves do lojista", () => {
       mascara_token: null,
     };
     raiz = await montarSecao();
-    await abrirExpansor("Suas chaves");
+    await abrirConfiguracaoMp();
 
-    digitar("mp-public-key", PUBLICA_FALSA);
-    digitar("mp-access-token", TOKEN_FALSO);
-    await clique(botaoPorTexto("Salvar chaves"));
+    await act(async () => {
+      digitar("mp-public-key", PUBLICA_FALSA);
+      digitar("mp-access-token", TOKEN_FALSO);
+    });
+    await abrirConferenciaMp();
+    await clique(botaoVisivelMp("Salvar chaves"));
 
     const salvar = chamadas.find((c) => c.corpo.acao === "salvar");
     expect(salvar).toBeTruthy();
@@ -214,12 +203,13 @@ describe("MercadoPagoSection — salva e testa as chaves do lojista", () => {
   it("barra um token fictício no campo público antes de enviar", async () => {
     cenario.salvo = { ...CONFIGURADO };
     raiz = await montarSecao();
-    await abrirExpansor("Suas chaves");
+    await abrirConfiguracaoMp();
 
     await act(async () => {
       digitar("mp-public-key", TOKEN_FALSO);
     });
-    await clique(botaoPorTexto("Salvar chaves"));
+    await abrirConferenciaMp();
+    await clique(botaoVisivelMp("Salvar chaves"));
 
     expect(chamadas.some((c) => c.corpo.acao === "salvar")).toBe(false);
     expect(toastError).toHaveBeenCalledWith(
@@ -230,13 +220,22 @@ describe("MercadoPagoSection — salva e testa as chaves do lojista", () => {
   it("mostra que o teste não confere os avisos mesmo com senha salva", async () => {
     cenario.salvo = { ...CONFIGURADO, mascara_webhook: "••••7777" };
     raiz = await montarSecao();
-    await abrirExpansor("Suas chaves");
+    await abrirConfiguracaoMp();
+    await avancarPassoMp();
 
-    expect(document.body.textContent).toContain("salva: ••••7777");
-    expect(document.body.textContent).toContain(
+    const etapaDosAvisos = document
+      .getElementById("mp-webhook-secret")!
+      .closest("[data-etapa-guia]")!;
+    expect(etapaDosAvisos.closest("[hidden]")).toBeNull();
+    expect(etapaDosAvisos.textContent).toContain("salva: ••••7777");
+
+    await avancarPassoMp();
+    const conferencia =
+      botaoVisivelMp("Testar conexão").closest("[data-etapa-guia]")!;
+    expect(conferencia.textContent).toContain(
       "Testar conexão não confere os avisos",
     );
-    expect(document.body.textContent).toContain("notificação de teste");
+    expect(conferencia.textContent).toContain("notificação de teste");
   });
 
   it("S3 — testar conexão fala com a edge e mostra o recado de sucesso", async () => {
@@ -248,9 +247,9 @@ describe("MercadoPagoSection — salva e testa as chaves do lojista", () => {
       conta: "Loja Teste",
     };
     raiz = await montarSecao();
-    await abrirExpansor("Suas chaves");
+    await abrirConferenciaMp();
 
-    await clique(botaoPorTexto("Testar conexão"));
+    await clique(botaoVisivelMp("Testar conexão"));
 
     const testar = chamadas.find((c) => c.corpo.acao === "testar");
     expect(testar).toBeTruthy();
@@ -266,9 +265,9 @@ describe("MercadoPagoSection — salva e testa as chaves do lojista", () => {
         "O Mercado Pago recusou a chave: o Access Token está errado, expirou ou veio incompleto. Cole a chave de novo e salve.",
     };
     raiz = await montarSecao();
-    await abrirExpansor("Suas chaves");
+    await abrirConferenciaMp();
 
-    await clique(botaoPorTexto("Testar conexão"));
+    await clique(botaoVisivelMp("Testar conexão"));
 
     expect(document.body.textContent).toContain("recusou a chave");
     expect(document.body.textContent).not.toContain(TOKEN_FALSO);
@@ -277,18 +276,20 @@ describe("MercadoPagoSection — salva e testa as chaves do lojista", () => {
   it("S5 — com chave digitada e não salva, o teste fica bloqueado", async () => {
     cenario.salvo = { ...CONFIGURADO };
     raiz = await montarSecao();
-    await abrirExpansor("Suas chaves");
+    await abrirConferenciaMp();
 
-    const testarAntes = botaoPorTexto("Testar conexão");
+    const testarAntes = botaoVisivelMp("Testar conexão");
     expect(testarAntes.disabled).toBe(false);
 
-    digitar("mp-access-token", TOKEN_FALSO);
+    await voltarPassoMp();
+    await voltarPassoMp();
     await act(async () => {
-      await new Promise((r) => setTimeout(r, 10));
+      digitar("mp-access-token", TOKEN_FALSO);
     });
 
+    await abrirConferenciaMp();
     expect(document.body.textContent).toContain("Salve para testar");
-    expect(botaoPorTexto("Testar conexão").disabled).toBe(true);
+    expect(botaoVisivelMp("Testar conexão").disabled).toBe(true);
     // e nenhum teste saiu daqui
     expect(chamadas.some((c) => c.corpo.acao === "testar")).toBe(false);
   });

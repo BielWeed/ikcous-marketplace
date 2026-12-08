@@ -14,6 +14,12 @@
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  abrirConfiguracaoMp,
+  avancarPassoMp,
+  botaoVisivelMp,
+  voltarPassoMp,
+} from "./mercado-pago-fluxo";
 
 const writeText = vi.fn(async () => undefined);
 const { leitura } = vi.hoisted(() => ({ leitura: { valor: null as unknown } }));
@@ -56,28 +62,28 @@ const PROMPT_NA_TELA = montarPromptParaAgenteMp({
 // @ts-expect-error flag interna do React, sem tipo público.
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
-// Retomada 14/09: o guia virou expandidor que nasce FECHADO (pedido do
-// dono — o grupo aberto poluía a tela). As provas passam com a camada
-// "Como pegar suas chaves" aberta.
-async function abrirGuia() {
-  const cabecalho = [
-    ...document.body.querySelectorAll("button[aria-expanded]"),
-  ].find((b) => b.textContent?.includes("Como pegar suas chaves"));
-  if (!cabecalho) throw new Error('Expansor "Como pegar suas chaves" ausente.');
-  await act(async () => {
-    (cabecalho as HTMLButtonElement).click();
-  });
-  await act(async () => {
-    await new Promise((r) => setTimeout(r, 10));
-  });
+async function abrirAjuda() {
+  await abrirConfiguracaoMp();
+  const resumo = [...document.querySelectorAll("summary")].find(
+    (el) => el.textContent?.trim() === "Ajuda para achar as chaves",
+  );
+  if (!resumo || resumo.closest("[hidden]")) {
+    throw new Error("A ajuda do primeiro passo não está visível.");
+  }
+  await act(async () => resumo.click());
+  const detalhes = resumo.closest("details")!;
+  expect(detalhes.open).toBe(true);
+  return detalhes;
 }
 
-function botaoPorTexto(texto: string): HTMLButtonElement {
-  const botao = [...document.body.querySelectorAll("button")].find((b) =>
-    b.textContent?.includes(texto),
-  );
-  if (!botao) throw new Error(`Botão "${texto}" não está na tela.`);
-  return botao;
+async function abrirAvisos() {
+  await abrirConfiguracaoMp();
+  await avancarPassoMp();
+  const etapa = document
+    .getElementById("mp-webhook-secret")!
+    .closest("[data-etapa-guia]")!;
+  expect(etapa.closest("[hidden]")).toBeNull();
+  return etapa;
 }
 
 describe("MercadoPagoSection — o guia com o prompt pronto", () => {
@@ -112,16 +118,15 @@ describe("MercadoPagoSection — o guia com o prompt pronto", () => {
     await act(async () => {
       await new Promise((r) => setTimeout(r, 10));
     });
-    const chaves = botaoPorTexto("Suas chaves");
-    await act(async () => {
-      chaves.click();
-    });
+    const avisos = await abrirAvisos();
     // H6: a dica usa o nome da loja para a chave ("Senha dos avisos"), o
     // mesmo do rótulo do campo — não "assinatura".
-    expect(document.body.textContent).toContain(
+    expect(avisos.textContent).toContain(
       "Sem a senha dos avisos da sua loja, o pagamento pelo app não é liberado",
     );
-    expect(document.body.textContent).toContain(
+    await voltarPassoMp();
+    const ajuda = await abrirAjuda();
+    expect(ajuda.textContent).toContain(
       "a chave global do app não substitui a sua",
     );
   });
@@ -142,20 +147,17 @@ describe("MercadoPagoSection — o guia com o prompt pronto", () => {
     await act(async () => {
       await new Promise((r) => setTimeout(r, 10));
     });
-    await abrirGuia();
+    const ajuda = await abrirAjuda();
 
-    // Só o guia: o bloco da chave Pix (02/12/2026) tem a lista dele, à parte.
-    const itens = [...document.body.querySelectorAll("ol li")].filter(
-      (li) => !li.closest("[data-conferir-chave-pix]"),
-    );
+    const itens = ajuda.querySelectorAll("ol li");
     expect(itens.length).toBe(PASSOS_DO_GUIA.length);
     expect(itens.length).toBe(5);
     // o primeiro passo é abrir o app do MP; o último é voltar, colar e salvar
     // (o teste e a liberação são automáticos — 30/09/2026)
-    expect(document.body.textContent).toContain("Abra o app do Mercado Pago");
-    expect(document.body.textContent).toContain("cole as três chaves e salve");
+    expect(ajuda.textContent).toContain("Abra o app do Mercado Pago");
+    expect(ajuda.textContent).toContain("cole as três chaves e salve");
     // o prompt pronto é visível para quem vai copiar
-    expect(document.body.textContent).toContain(PROMPT_NA_TELA.slice(0, 40));
+    expect(ajuda.querySelector("pre")?.textContent).toBe(PROMPT_NA_TELA);
   });
 
   it("G3 — copiar manda o texto exato da constante e mostra 'Copiado!'", async () => {
@@ -166,9 +168,9 @@ describe("MercadoPagoSection — o guia com o prompt pronto", () => {
     await act(async () => {
       await new Promise((r) => setTimeout(r, 10));
     });
-    await abrirGuia();
+    const ajuda = await abrirAjuda();
 
-    const copiar = botaoPorTexto("Copiar prompt");
+    const copiar = botaoVisivelMp("Copiar prompt", ajuda);
     await act(async () => {
       copiar.click();
     });
@@ -178,7 +180,7 @@ describe("MercadoPagoSection — o guia com o prompt pronto", () => {
 
     expect(writeText).toHaveBeenCalledTimes(1);
     expect(writeText).toHaveBeenCalledWith(PROMPT_NA_TELA);
-    expect(botaoPorTexto("Copiado!")).toBeTruthy();
+    expect(botaoVisivelMp("Copiado!", ajuda)).toBeTruthy();
   });
 
   // A política atual do Pix exige a assinatura da própria loja. O guia
@@ -200,19 +202,12 @@ describe("MercadoPagoSection — o guia com o prompt pronto", () => {
     await act(async () => {
       await new Promise((r) => setTimeout(r, 10));
     });
-    await abrirGuia();
-    expect(document.body.textContent).toContain("Assinatura secreta");
-    const chaves = botaoPorTexto("Suas chaves");
-    // Abrir, não alternar: com pendência a camada já abre sozinha (H6).
-    if (chaves.getAttribute("aria-expanded") !== "true") {
-      await act(async () => {
-        chaves.click();
-      });
-    }
-    expect(document.body.textContent).toContain(
+    const avisos = await abrirAvisos();
+    expect(avisos.textContent).toContain("Assinatura secreta");
+    expect(avisos.textContent).toContain(
       "Senha dos avisos (Chave de notificações) — obrigatória para receber pelo app",
     );
-    expect(document.body.textContent).toContain(
+    expect(avisos.textContent).toContain(
       "Sem a senha dos avisos da sua loja, o pagamento pelo app não é liberado",
     );
   });
@@ -236,6 +231,7 @@ describe("MercadoPagoSection — o guia com o prompt pronto", () => {
       expect(p).toContain("credenciais de teste não me servem agora");
       expect(p).toContain("ativar credenciais de produção");
       expect(p).toContain("assinatura secreta");
+      expect(prompt).toContain("Configurar Mercado Pago");
       // como guiar: um passo por vez, linguagem simples, dúvidas no meio
       expect(p).toContain("um passo por vez");
       expect(p).toContain("palavra técnica");

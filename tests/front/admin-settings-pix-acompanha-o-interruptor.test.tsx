@@ -36,6 +36,7 @@
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { abrirConferenciaMp, botaoVisivelMp } from "./mercado-pago-fluxo";
 
 const PUBLICA_FALSA = "APP_USR-11111111-1111-4111-8111-111111111111";
 
@@ -257,15 +258,6 @@ describe("Ajustes — o painel do PIX acompanha o interruptor sem recarregar", (
     ).not.toBeNull();
   }
 
-  async function abrirAsChaves() {
-    const avancado = botaoPorTexto("Avançado: chaves do Mercado Pago");
-    if (avancado.getAttribute("aria-expanded") !== "true")
-      await clicar(avancado);
-    // Abrir, não alternar: com pendência a camada já abre sozinha (H6).
-    const chaves = botaoPorTexto("Suas chaves");
-    if (chaves.getAttribute("aria-expanded") !== "true") await clicar(chaves);
-  }
-
   function painelDePagamentos(): HTMLElement {
     const painel = hospedeiro.querySelector<HTMLElement>(
       'section[aria-label="Pagamentos"]',
@@ -349,8 +341,8 @@ describe("Ajustes — o painel do PIX acompanha o interruptor sem recarregar", (
     expect(termometro()).toContain("Desligado");
     expect(resumoDoPix()).toBe("Desligado");
 
-    await abrirAsChaves();
-    await clicar(botaoPorTexto("Salvar chaves"));
+    await abrirConferenciaMp(hospedeiro);
+    await clicar(botaoVisivelMp("Salvar chaves", hospedeiro));
 
     expect(chamadas.some((c) => c.corpo.acao === "salvar")).toBe(true);
     expect(termometro()).toContain("Funcionando");
@@ -414,8 +406,8 @@ describe("Ajustes — o painel do PIX acompanha o interruptor sem recarregar", (
     expect(termometro()).toContain("Funcionando");
     expect(resumoDoPix()).toBe("Funcionando");
 
-    await abrirAsChaves();
-    await clicar(botaoPorTexto("Salvar chaves"));
+    await abrirConferenciaMp(hospedeiro);
+    await clicar(botaoVisivelMp("Salvar chaves", hospedeiro));
 
     expect(chamadas.some((c) => c.corpo.acao === "salvar")).toBe(true);
     expect(termometro()).toContain("Desligado");

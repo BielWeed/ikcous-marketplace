@@ -1109,7 +1109,7 @@ export const TransportadorasSection = memo(function TransportadorasSection({
       ) {
         toast.error("J&T Express — Standard ainda não cotou com esta chave.", {
           description:
-            "Toque em Testar com J&T marcado. Se não cotar, desmarque J&T para salvar os demais serviços ou consulte a Frenet.",
+            "Toque em Testar serviços com J&T marcado. Se não cotar, desmarque J&T para salvar os demais serviços ou consulte a Frenet.",
         });
         return;
       }
@@ -1560,17 +1560,14 @@ function CartaoDoProvedor({
     temChave && ambienteMudou && !rascunho.tokenDigitado.trim();
   const faltaChaveDesteAmbiente =
     rascunhoDeOutroAmbiente || chaveSalvaDeOutroAmbiente;
+  const pedeEmail = PROVEDORES_COM_EMAIL_EM_CONSULTA.has(provider);
+  const faltaEmailParaTestar =
+    pedeEmail && !emailDeContatoValido(rascunho.emailDigitado);
   const emailComAviso =
-    PROVEDORES_COM_EMAIL_EM_CONSULTA.has(provider) &&
-    rascunho.emailDigitado.trim() !== "" &&
-    !emailDeContatoValido(rascunho.emailDigitado);
+    faltaEmailParaTestar && rascunho.emailDigitado.trim() !== "";
 
-  // Aberto/fechado nasce da pendência LIDA do servidor (ver `temPendencia`)
-  // e, depois disso, só o clique da lojista muda — `useState` com
-  // inicializador preguiçoso roda uma vez só, no primeiro render deste
-  // cartão (a seção só monta os cartões depois que a leitura inicial
-  // terminou, então `salvo` aqui já é o dado real, nunca placeholder).
   const [aberto, setAberto] = useState(false);
+  const [abertura, setAbertura] = useState(0);
   const abridorRef = useRef<HTMLButtonElement>(null);
   const focoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
@@ -1612,6 +1609,376 @@ function CartaoDoProvedor({
           : ligado
             ? `Ligada · ${pluralizar(quantidadeServicos, "serviço", "serviços")}`
             : "Chave salva · desligada";
+
+  const controlesDeAmbiente = (
+    <>
+      {PROVEDORES_COM_SANDBOX.has(provider) && (
+        // Tocar no texto também liga/desliga: o <label> envolve o Switch
+        // (só muda o rascunho `sandboxEscolhido`; grava no Salvar).
+        <label
+          htmlFor={idModoDeTeste}
+          className="flex min-h-11 cursor-pointer items-center justify-between gap-2"
+        >
+          <span className="text-xs text-zinc-400">Modo de teste</span>
+          <Switch
+            id={idModoDeTeste}
+            checked={sandboxAtual}
+            // Revisão Opus (achado 1, R3-8): a trava é só para LIGAR o
+            // sandbox — nunca para DESLIGAR. `ligado && sandboxAtual` (a
+            // loja está presa em sandbox porque a credencial já entrou
+            // assim, ou a regra mudou depois) precisa continuar clicável,
+            // senão a lojista fica presa: não dá para desligar o
+            // sandbox, e não dá para desligar a transportadora com o
+            // sandbox ligado (a edge também recusaria — acoes.ts §R3-8).
+            disabled={
+              (ligado && !sandboxAtual) ||
+              rascunho.testando ||
+              rascunho.salvando ||
+              rascunho.carregandoServicos
+            }
+            aria-label={`Modo de teste — ${nomeDoProvedor(provider)}`}
+            onCheckedChange={(checked) => onModoDeTesteMudou(checked)}
+            className={CHAVE_DO_PAINEL}
+          />
+        </label>
+      )}
+
+      {ligado && !sandboxAtual && PROVEDORES_COM_SANDBOX.has(provider) && (
+        <p className="text-[11px] leading-snug text-[hsl(var(--admin-text-soft))]">
+          Desligue esta transportadora antes de usar o modo de teste.
+        </p>
+      )}
+    </>
+  );
+
+  const credenciais = (
+    <>
+      {temChave && (
+        <p className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-300">
+          <KeyRound className="size-3.5 shrink-0" />
+          <span>
+            Chave salva. Por segurança ela não aparece aqui — para trocar, cole
+            a nova e salve.
+          </span>
+        </p>
+      )}
+      <label
+        htmlFor={`chave-${provider}`}
+        className="block text-sm font-semibold text-foreground"
+      >
+        Chave de acesso
+      </label>
+      <input
+        type="password"
+        // "off" é ignorado em campo de senha: o navegador oferecia a
+        // senha do painel para preencher a chave de frete.
+        autoComplete="new-password"
+        spellCheck={false}
+        value={rascunho.tokenDigitado}
+        disabled={rascunho.testando || rascunho.salvando}
+        onChange={(e) => onTokenMudou(e.target.value)}
+        placeholder={
+          temChave ? "Cole só se for trocar" : "Cole a chave de acesso"
+        }
+        id={`chave-${provider}`}
+        aria-label="Chave de acesso"
+        className="h-12 w-full rounded-lg border border-admin-border bg-zinc-950 px-3 font-mono text-xs text-white placeholder-[hsl(var(--admin-text-soft))] focus:border-admin-gold focus:outline-none"
+      />
+      {pedeEmail && (
+        <div className="space-y-1.5">
+          <label
+            htmlFor={`email-contato-${provider}`}
+            className="flex items-center gap-2 text-[11px] font-black uppercase tracking-[0.2em] text-zinc-400"
+          >
+            <Mail className="size-3.5 text-admin-gold" />
+            <span>E-mail de contato</span>
+          </label>
+          <p className="text-[11px] leading-snug text-zinc-400">
+            {provider === "melhor_envio"
+              ? "O Melhor Envio exige um e-mail de contato em cada consulta."
+              : "A SuperFrete exige um e-mail para falar com quem cuida desta integração se algo der errado nas cotações."}{" "}
+            Use um e-mail seu que você lê. Ele não aparece para as clientes.
+          </p>
+          <input
+            id={`email-contato-${provider}`}
+            type="email"
+            autoComplete="email"
+            inputMode="email"
+            maxLength={254}
+            value={rascunho.emailDigitado}
+            aria-invalid={emailComAviso}
+            disabled={rascunho.testando || rascunho.salvando}
+            onChange={(e) => onEmailMudou(e.target.value)}
+            placeholder="voce@sualoja.com.br"
+            className={`h-11 w-full rounded-lg border bg-zinc-950 px-3 text-xs text-white placeholder-[hsl(var(--admin-text-soft))] focus:outline-none ${
+              emailComAviso
+                ? "border-red-500/50 focus:border-red-400"
+                : "border-admin-border focus:border-admin-gold"
+            }`}
+          />
+          {emailComAviso && (
+            <p className="flex items-start gap-1.5 text-[11px] font-semibold leading-snug text-red-300">
+              <AlertCircle className="mt-px size-3.5 shrink-0" />
+              <span>{MENSAGEM_EMAIL_INVALIDO}</span>
+            </p>
+          )}
+          {provider === "melhor_envio" && !emailComAviso && (
+            <p className="text-[11px] leading-snug text-[hsl(var(--admin-text-soft))]">
+              Deixe em branco para manter o e-mail já salvo — ele só é
+              obrigatório para LIGAR o Melhor Envio na loja.
+            </p>
+          )}
+        </div>
+      )}
+    </>
+  );
+
+  const temChaveParaTestar =
+    !faltaChaveDesteAmbiente &&
+    (temChave || Boolean(rascunho.tokenDigitado.trim()));
+
+  const botaoTestar = (rotulo: string) => (
+    <button
+      type="button"
+      disabled={
+        MODO_PREVIA_GUIAS ||
+        rascunho.testando ||
+        rascunho.salvando ||
+        rascunho.carregandoServicos ||
+        !temChaveParaTestar
+      }
+      onClick={onTestar}
+      className="flex min-h-11 items-center gap-1.5 rounded-lg border border-solid border-admin-border-strong bg-admin-raised px-3 py-1.5 text-xs font-bold text-foreground hover:bg-admin-hover active:scale-95 disabled:opacity-40"
+    >
+      {rascunho.testando ? (
+        <RefreshCw className="size-3 animate-spin" />
+      ) : (
+        <RefreshCw aria-hidden="true" className="size-3" />
+      )}
+      <span>{rotulo}</span>
+    </button>
+  );
+
+  const resultadoDoTeste = rascunho.resultadoTeste && (
+    <div
+      role="status"
+      className={`flex flex-col gap-1.5 rounded-lg border p-2.5 text-xs ${
+        rascunho.resultadoTeste.sucesso
+          ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+          : "border-red-500/30 bg-red-500/10 text-red-300"
+      }`}
+    >
+      <div className="flex items-center gap-2">
+        {rascunho.resultadoTeste.sucesso ? (
+          <CheckCircle2 className="size-4 shrink-0" />
+        ) : (
+          <AlertCircle className="size-4 shrink-0" />
+        )}
+        <span>{rascunho.resultadoTeste.mensagem}</span>
+      </div>
+      {rascunho.resultadoTeste.servicosTestados &&
+        rascunho.resultadoTeste.servicosTestados.length > 0 && (
+          <ul className="ml-6 list-disc space-y-0.5 text-[11px] text-zinc-300">
+            {rascunho.resultadoTeste.servicosTestados.map((s) => {
+              // Painel simples (G6): a lojista lê o NOME do serviço
+              // ("PAC"), que vem de `list_services` (a API; sem tabela
+              // fixa aqui). Sem a lista carregada fica "Serviço 1" —
+              // nada de nome inventado. O código vai para o `title`.
+              const servicoDaLista = rascunho.servicosCarregados?.find(
+                (sc) => sc.codigo === s.codigo,
+              );
+              return (
+                <li key={s.codigo} title={`Código ${s.codigo}`}>
+                  {servicoDaLista
+                    ? nomeCompletoDoServico(servicoDaLista)
+                    : `Serviço ${s.codigo}`}
+                  :{" "}
+                  {s.ok
+                    ? "cotou certo"
+                    : s.motivo === "erro_do_servico"
+                      ? textoDoServicoQueNaoCotou(s.detalhe)
+                      : "não retornou"}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+    </div>
+  );
+
+  const cotacao = (
+    <>
+      <p>Faça uma cotação de frete para conferir a chave.</p>
+      {!temChaveParaTestar && (
+        <p className="guia-credenciais-aviso">
+          Volte ao primeiro passo para colar a chave do ambiente selecionado.
+        </p>
+      )}
+      {faltaEmailParaTestar && (
+        <p className="guia-credenciais-aviso">
+          Preencha um e-mail de contato válido no primeiro passo para testar a
+          cotação.
+        </p>
+      )}
+      <div>{botaoTestar("Testar")}</div>
+      {resultadoDoTeste}
+    </>
+  );
+
+  const servicos = (
+    <>
+      {/* Ajuste do dono (rodada 4, 23/09/2026): "zerar a declaração NÃO
+       * foi autorizado" — o controle "Sem seguro" saiu da interface por
+       * inteiro. Nenhum caminho da tela seleciona nem envia
+       * seguro:"sem_seguro" (ver salvarProvedor, corpo.seguro sempre
+       * "valor_dos_produtos"). O único resquício possível de
+       * "sem_seguro" é uma gravação feita POR FORA do painel — aqui só
+       * avisamos, sem deixar a lojista presa nisso. */}
+      {provider === "melhor_envio" && salvo?.seguro === "sem_seguro" && (
+        <p className="flex items-start gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-2 text-[11px] font-semibold leading-snug text-amber-300">
+          <AlertCircle className="mt-px size-3.5 shrink-0" />
+          <span>
+            Seguro desligado por fora do painel — ao salvar, volta para Com
+            seguro.
+          </span>
+        </p>
+      )}
+      <div id={`servicos-guia-${provider}`} className="space-y-1.5 pt-1">
+        <div className="flex items-center justify-between">
+          <span className="block text-[11px] font-black uppercase tracking-[0.2em] text-[hsl(var(--admin-text-soft))]">
+            Serviços que você oferece
+          </span>
+          <button
+            type="button"
+            onClick={onCarregarServicos}
+            disabled={
+              MODO_PREVIA_GUIAS ||
+              ambienteMudou ||
+              rascunhoDeOutroAmbiente ||
+              rascunho.carregandoServicos ||
+              rascunho.testando ||
+              (!temChave && !rascunho.tokenDigitado.trim())
+            }
+            className="flex min-h-11 items-center gap-1 px-2 text-[11px] font-bold text-admin-gold hover:underline disabled:opacity-40"
+          >
+            <RefreshCw
+              className={`size-3 ${rascunho.carregandoServicos ? "animate-spin" : ""}`}
+            />
+            <span>
+              {rascunho.servicosCarregados
+                ? "Atualizar lista"
+                : "Ver serviços da conta"}
+            </span>
+          </button>
+        </div>
+
+        {ambienteMudou && (
+          <p className="text-xs text-amber-300">
+            Salve a chave deste ambiente antes de consultar os serviços da
+            conta.
+          </p>
+        )}
+        {/* 23/09/2026, pedido do dono: a lista "Salvos nesta loja" (códigos
+         * crus antes de "Ver serviços da conta") saiu da tela. A seleção
+         * continua salva no servidor e aparece marcada ao abrir a lista. */}
+
+        {rascunho.erroServicos && (
+          <p className="text-[11px] text-red-300">
+            Não foi possível carregar os serviços agora. As caixas continuam com
+            a última seleção salva — nada foi apagado.
+          </p>
+        )}
+
+        {rascunho.servicosDoCatalogo && (
+          <p className="text-[11px] leading-snug text-[hsl(var(--admin-text-soft))]">
+            Lista de serviços da SuperFrete. O teste confirma quais cotam na sua
+            conta.
+          </p>
+        )}
+
+        {rascunho.servicosCarregados &&
+          rascunho.servicosCarregados.length === 0 && (
+            <p className="text-[11px] italic text-[hsl(var(--admin-text-soft))]">
+              Nenhum serviço encontrado nesta conta.
+            </p>
+          )}
+
+        {rascunho.servicosCarregados &&
+          rascunho.servicosCarregados.length > 0 && (
+            <div className="space-y-1">
+              {rascunho.servicosCarregados.map((servico) => {
+                const marcado =
+                  rascunho.servicosSelecionados?.has(servico.codigo) ?? false;
+                const exigeAgencia =
+                  provider === "melhor_envio" &&
+                  IDS_ME_QUE_EXIGEM_AGENCIA.has(servico.codigo);
+                return (
+                  <label
+                    key={servico.codigo}
+                    className="flex min-h-11 flex-col justify-center gap-0.5 rounded-lg border border-admin-border bg-zinc-900/40 px-2.5 py-1.5 text-xs"
+                  >
+                    <span className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={marcado}
+                        disabled={rascunho.testando || rascunho.salvando}
+                        onChange={() => onAlternarServico(servico.codigo)}
+                        className="size-5 accent-foreground"
+                      />
+                      <RotuloDoServico
+                        transportadora={servico.transportadora}
+                        servico={servico.servico}
+                      />
+                    </span>
+                    {servico.ausenteDaListaDaApi && (
+                      <span className="ml-7 text-[11px] font-semibold text-amber-300">
+                        A Frenet não listou este serviço para esta chave.
+                        Aparecer no app de etiquetas não garante a cotação no
+                        checkout: marque J&T, toque em Testar serviços e só
+                        salve se aparecer como cotou certo.
+                      </span>
+                    )}
+                    {exigeAgencia && (
+                      <span className="ml-7 flex items-start gap-1 text-[11px] font-semibold text-amber-300">
+                        <AlertCircle className="mt-px size-3 shrink-0" />
+                        {AVISO_ID_EXIGE_AGENCIA}
+                      </span>
+                    )}
+                  </label>
+                );
+              })}
+            </div>
+          )}
+      </div>
+      {Boolean(rascunho.servicosSelecionados?.size) && (
+        <div>{botaoTestar("Testar serviços")}</div>
+      )}
+      {resultadoDoTeste}
+      <div className="flex justify-end border-t border-admin-border pt-3">
+        <button
+          type="button"
+          disabled={
+            MODO_PREVIA_GUIAS ||
+            faltaChaveDesteAmbiente ||
+            rascunho.salvando ||
+            rascunho.testando
+          }
+          onClick={onSalvar}
+          className="flex min-h-[50px] w-full shrink-0 select-none items-center justify-center gap-1.5 rounded-lg border border-solid border-admin-border bg-zinc-900 px-3.5 py-2 text-[11px] font-black uppercase tracking-widest text-zinc-300 transition-all hover:border-admin-gold/30 hover:text-white active:scale-95 disabled:pointer-events-none disabled:opacity-40"
+        >
+          {rascunho.salvando ? (
+            <RefreshCw className="size-3 animate-spin text-admin-gold" />
+          ) : (
+            <Save className="size-3 text-admin-gold" />
+          )}
+          <span>
+            {rascunho.salvando ? "Salvando…" : "Salvar transportadora"}
+          </span>
+        </button>
+      </div>
+    </>
+  );
+
   return (
     <div>
       <div className="flex min-h-11 items-center gap-2">
@@ -1620,7 +1987,10 @@ function CartaoDoProvedor({
           ref={abridorRef}
           aria-expanded={aberto}
           aria-label={nomeDoProvedor(provider)}
-          onClick={() => setAberto(true)}
+          onClick={() => {
+            setAbertura((anterior) => anterior + 1);
+            setAberto(true);
+          }}
           className="flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-xl py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-admin-gold"
         >
           {logo ?? <LogoDoProvedor provider={provider} />}
@@ -1662,43 +2032,14 @@ function CartaoDoProvedor({
           className="min-w-0 space-y-3 disabled:opacity-50"
         >
           <p className="text-xs text-zinc-400">{resumo.estado}</p>
-          {PROVEDORES_COM_SANDBOX.has(provider) && (
-            // Tocar no texto também liga/desliga: o <label> envolve o Switch
-            // (só muda o rascunho `sandboxEscolhido`; grava no Salvar).
-            <label
-              htmlFor={idModoDeTeste}
-              className="flex min-h-11 cursor-pointer items-center justify-between gap-2"
-            >
-              <span className="text-xs text-zinc-400">Modo de teste</span>
-              <Switch
-                id={idModoDeTeste}
-                checked={sandboxAtual}
-                // Revisão Opus (achado 1, R3-8): a trava é só para LIGAR o
-                // sandbox — nunca para DESLIGAR. `ligado && sandboxAtual` (a
-                // loja está presa em sandbox porque a credencial já entrou
-                // assim, ou a regra mudou depois) precisa continuar clicável,
-                // senão a lojista fica presa: não dá para desligar o
-                // sandbox, e não dá para desligar a transportadora com o
-                // sandbox ligado (a edge também recusaria — acoes.ts §R3-8).
-                disabled={
-                  (ligado && !sandboxAtual) ||
-                  rascunho.testando ||
-                  rascunho.salvando ||
-                  rascunho.carregandoServicos
-                }
-                aria-label={`Modo de teste — ${nomeDoProvedor(provider)}`}
-                onCheckedChange={(checked) => onModoDeTesteMudou(checked)}
-                className={CHAVE_DO_PAINEL}
-              />
-            </label>
-          )}
-
-          {ligado && !sandboxAtual && PROVEDORES_COM_SANDBOX.has(provider) && (
-            <p className="text-[11px] leading-snug text-[hsl(var(--admin-text-soft))]">
-              Desligue esta transportadora antes de usar o modo de teste.
+          {faltaChaveDesteAmbiente && (
+            <p role="status" className="text-xs text-amber-300">
+              A chave {rascunhoDeOutroAmbiente ? "digitada" : "salva"} é de{" "}
+              {sandboxAtual ? "produção" : "teste"}. Cole uma chave de{" "}
+              {sandboxAtual ? "teste" : "produção"} ou volte ao ambiente
+              anterior.
             </p>
           )}
-
           {salvo?.precisa_salvar_de_novo && (
             <p className="flex items-start gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-2 text-[11px] font-semibold leading-snug text-amber-300">
               <AlertCircle className="mt-px size-3.5 shrink-0" />
@@ -1709,334 +2050,15 @@ function CartaoDoProvedor({
             </p>
           )}
 
-          {temChave && (
-            <p className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-300">
-              <KeyRound className="size-3.5 shrink-0" />
-              <span>
-                Chave salva. Por segurança ela não aparece aqui — para trocar,
-                cole a nova e salve.
-              </span>
-            </p>
-          )}
-
           <GuiaDaChaveDoProvedor
+            key={abertura}
             provider={provider}
             modoTeste={sandboxAtual}
-            progresso={{
-              temChaveSalva: temChave,
-              chaveDigitada: Boolean(rascunho.tokenDigitado.trim()),
-              chaveDeOutroAmbiente: faltaChaveDesteAmbiente,
-              emailPronto: Boolean(
-                emailDeContatoValido(rascunho.emailDigitado),
-              ),
-              cotacao: rascunho.resultadoTeste?.sucesso ?? null,
-            }}
+            controlesDeAmbiente={controlesDeAmbiente}
+            credenciais={credenciais}
+            cotacao={cotacao}
+            servicos={servicos}
           />
-
-          <label
-            htmlFor={`chave-${provider}`}
-            className="block text-sm font-semibold text-foreground"
-          >
-            Chave de acesso
-          </label>
-          {faltaChaveDesteAmbiente && (
-            <p role="status" className="text-xs text-amber-300">
-              A chave {rascunhoDeOutroAmbiente ? "digitada" : "salva"} é de{" "}
-              {sandboxAtual ? "produção" : "teste"}. Cole uma chave de{" "}
-              {sandboxAtual ? "teste" : "produção"} ou volte ao ambiente
-              anterior.
-            </p>
-          )}
-          <div className="flex gap-2">
-            <input
-              type="password"
-              // "off" é ignorado em campo de senha: o navegador oferecia a
-              // senha do painel para preencher a chave de frete.
-              autoComplete="new-password"
-              spellCheck={false}
-              value={rascunho.tokenDigitado}
-              disabled={rascunho.testando || rascunho.salvando}
-              onChange={(e) => onTokenMudou(e.target.value)}
-              placeholder={
-                temChave ? "Cole só se for trocar" : "Cole a chave de acesso"
-              }
-              id={`chave-${provider}`}
-              aria-label="Chave de acesso"
-              className="h-12 min-w-0 flex-1 rounded-lg border border-admin-border bg-zinc-950 px-3 font-mono text-xs text-white placeholder-[hsl(var(--admin-text-soft))] focus:border-admin-gold focus:outline-none"
-            />
-            <button
-              type="button"
-              disabled={
-                MODO_PREVIA_GUIAS ||
-                faltaChaveDesteAmbiente ||
-                rascunho.testando ||
-                rascunho.salvando ||
-                rascunho.carregandoServicos ||
-                (!rascunho.tokenDigitado.trim() && !temChave)
-              }
-              onClick={onTestar}
-              className="flex min-h-11 items-center gap-1.5 rounded-lg border border-solid border-admin-border-strong bg-admin-raised px-3 py-1.5 text-xs font-bold text-foreground hover:bg-admin-hover active:scale-95 disabled:opacity-40"
-            >
-              {rascunho.testando ? (
-                <RefreshCw className="size-3 animate-spin" />
-              ) : (
-                <RefreshCw aria-hidden="true" className="size-3" />
-              )}
-              <span>Testar</span>
-            </button>
-          </div>
-
-          {PROVEDORES_COM_EMAIL_EM_CONSULTA.has(provider) && (
-            <div className="space-y-1.5">
-              <label
-                htmlFor={`email-contato-${provider}`}
-                className="flex items-center gap-2 text-[11px] font-black uppercase tracking-[0.2em] text-zinc-400"
-              >
-                <Mail className="size-3.5 text-admin-gold" />
-                <span>E-mail de contato</span>
-              </label>
-              <p className="text-[11px] leading-snug text-zinc-400">
-                {provider === "melhor_envio"
-                  ? "O Melhor Envio exige um e-mail de contato em cada consulta."
-                  : "A SuperFrete exige um e-mail para falar com quem cuida desta integração se algo der errado nas cotações."}{" "}
-                Use um e-mail seu que você lê. Ele não aparece para as clientes.
-              </p>
-              <input
-                id={`email-contato-${provider}`}
-                type="email"
-                autoComplete="email"
-                inputMode="email"
-                maxLength={254}
-                value={rascunho.emailDigitado}
-                aria-invalid={emailComAviso}
-                disabled={rascunho.testando || rascunho.salvando}
-                onChange={(e) => onEmailMudou(e.target.value)}
-                placeholder="voce@sualoja.com.br"
-                className={`h-11 w-full rounded-lg border bg-zinc-950 px-3 text-xs text-white placeholder-[hsl(var(--admin-text-soft))] focus:outline-none ${
-                  emailComAviso
-                    ? "border-red-500/50 focus:border-red-400"
-                    : "border-admin-border focus:border-admin-gold"
-                }`}
-              />
-              {emailComAviso && (
-                <p className="flex items-start gap-1.5 text-[11px] font-semibold leading-snug text-red-300">
-                  <AlertCircle className="mt-px size-3.5 shrink-0" />
-                  <span>{MENSAGEM_EMAIL_INVALIDO}</span>
-                </p>
-              )}
-              {provider === "melhor_envio" && !emailComAviso && (
-                <p className="text-[11px] leading-snug text-[hsl(var(--admin-text-soft))]">
-                  Deixe em branco para manter o e-mail já salvo — ele só é
-                  obrigatório para LIGAR o Melhor Envio na loja.
-                </p>
-              )}
-              <p className="text-[11px] leading-snug text-zinc-400">
-                O teste faz uma cotação de verdade n
-                {provider === "melhor_envio" ? "o" : "a"}{" "}
-                {nomeDoProvedor(provider)} (nada é comprado) e só passa com uma
-                chave válida do ambiente escolhido.
-              </p>
-            </div>
-          )}
-
-          {/* Ajuste do dono (rodada 4, 23/09/2026): "zerar a declaração NÃO
-           * foi autorizado" — o controle "Sem seguro" saiu da interface por
-           * inteiro. Nenhum caminho da tela seleciona nem envia
-           * seguro:"sem_seguro" (ver salvarProvedor, corpo.seguro sempre
-           * "valor_dos_produtos"). O único resquício possível de
-           * "sem_seguro" é uma gravação feita POR FORA do painel — aqui só
-           * avisamos, sem deixar a lojista presa nisso. */}
-          {provider === "melhor_envio" && salvo?.seguro === "sem_seguro" && (
-            <p className="flex items-start gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-2 text-[11px] font-semibold leading-snug text-amber-300">
-              <AlertCircle className="mt-px size-3.5 shrink-0" />
-              <span>
-                Seguro desligado por fora do painel — ao salvar, volta para Com
-                seguro.
-              </span>
-            </p>
-          )}
-
-          {rascunho.resultadoTeste && (
-            <div
-              className={`flex flex-col gap-1.5 rounded-lg border p-2.5 text-xs ${
-                rascunho.resultadoTeste.sucesso
-                  ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-                  : "border-red-500/30 bg-red-500/10 text-red-300"
-              }`}
-            >
-              <div className="flex items-center gap-2">
-                {rascunho.resultadoTeste.sucesso ? (
-                  <CheckCircle2 className="size-4 shrink-0" />
-                ) : (
-                  <AlertCircle className="size-4 shrink-0" />
-                )}
-                <span>{rascunho.resultadoTeste.mensagem}</span>
-              </div>
-              {rascunho.resultadoTeste.servicosTestados &&
-                rascunho.resultadoTeste.servicosTestados.length > 0 && (
-                  <ul className="ml-6 list-disc space-y-0.5 text-[11px] text-zinc-300">
-                    {rascunho.resultadoTeste.servicosTestados.map((s) => {
-                      // Painel simples (G6): a lojista lê o NOME do serviço
-                      // ("PAC"), que vem de `list_services` (a API; sem tabela
-                      // fixa aqui). Sem a lista carregada fica "Serviço 1" —
-                      // nada de nome inventado. O código vai para o `title`.
-                      const servicoDaLista = rascunho.servicosCarregados?.find(
-                        (sc) => sc.codigo === s.codigo,
-                      );
-                      return (
-                        <li key={s.codigo} title={`Código ${s.codigo}`}>
-                          {servicoDaLista
-                            ? nomeCompletoDoServico(servicoDaLista)
-                            : `Serviço ${s.codigo}`}
-                          :{" "}
-                          {s.ok
-                            ? "cotou certo"
-                            : s.motivo === "erro_do_servico"
-                              ? textoDoServicoQueNaoCotou(s.detalhe)
-                              : "não retornou"}
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-            </div>
-          )}
-
-          <div
-            id={`servicos-guia-${provider}`}
-            tabIndex={-1}
-            className="space-y-1.5 pt-1"
-          >
-            <div className="flex items-center justify-between">
-              <span className="block text-[11px] font-black uppercase tracking-[0.2em] text-[hsl(var(--admin-text-soft))]">
-                Serviços que você oferece
-              </span>
-              <button
-                type="button"
-                onClick={onCarregarServicos}
-                disabled={
-                  MODO_PREVIA_GUIAS ||
-                  ambienteMudou ||
-                  rascunhoDeOutroAmbiente ||
-                  rascunho.carregandoServicos ||
-                  rascunho.testando ||
-                  (!temChave && !rascunho.tokenDigitado.trim())
-                }
-                className="flex min-h-11 items-center gap-1 px-2 text-[11px] font-bold text-admin-gold hover:underline disabled:opacity-40"
-              >
-                <RefreshCw
-                  className={`size-3 ${rascunho.carregandoServicos ? "animate-spin" : ""}`}
-                />
-                <span>
-                  {rascunho.servicosCarregados
-                    ? "Atualizar lista"
-                    : "Ver serviços da conta"}
-                </span>
-              </button>
-            </div>
-
-            {ambienteMudou && (
-              <p className="text-xs text-amber-300">
-                Salve a chave deste ambiente antes de consultar os serviços da
-                conta.
-              </p>
-            )}
-            {/* 23/09/2026, pedido do dono: a lista "Salvos nesta loja" (códigos
-             * crus antes de "Ver serviços da conta") saiu da tela. A seleção
-             * continua salva no servidor e aparece marcada ao abrir a lista. */}
-
-            {rascunho.erroServicos && (
-              <p className="text-[11px] text-red-300">
-                Não foi possível carregar os serviços agora. As caixas continuam
-                com a última seleção salva — nada foi apagado.
-              </p>
-            )}
-
-            {rascunho.servicosDoCatalogo && (
-              <p className="text-[11px] leading-snug text-[hsl(var(--admin-text-soft))]">
-                Lista de serviços da SuperFrete. O teste confirma quais cotam na
-                sua conta.
-              </p>
-            )}
-
-            {rascunho.servicosCarregados &&
-              rascunho.servicosCarregados.length === 0 && (
-                <p className="text-[11px] italic text-[hsl(var(--admin-text-soft))]">
-                  Nenhum serviço encontrado nesta conta.
-                </p>
-              )}
-
-            {rascunho.servicosCarregados &&
-              rascunho.servicosCarregados.length > 0 && (
-                <div className="space-y-1">
-                  {rascunho.servicosCarregados.map((servico) => {
-                    const marcado =
-                      rascunho.servicosSelecionados?.has(servico.codigo) ??
-                      false;
-                    const exigeAgencia =
-                      provider === "melhor_envio" &&
-                      IDS_ME_QUE_EXIGEM_AGENCIA.has(servico.codigo);
-                    return (
-                      <label
-                        key={servico.codigo}
-                        className="flex min-h-11 flex-col justify-center gap-0.5 rounded-lg border border-admin-border bg-zinc-900/40 px-2.5 py-1.5 text-xs"
-                      >
-                        <span className="flex items-center gap-2">
-                          <input
-                            type="checkbox"
-                            checked={marcado}
-                            disabled={rascunho.testando || rascunho.salvando}
-                            onChange={() => onAlternarServico(servico.codigo)}
-                            className="size-5 accent-foreground"
-                          />
-                          <RotuloDoServico
-                            transportadora={servico.transportadora}
-                            servico={servico.servico}
-                          />
-                        </span>
-                        {servico.ausenteDaListaDaApi && (
-                          <span className="ml-7 text-[11px] font-semibold text-amber-300">
-                            A Frenet não listou este serviço para esta chave.
-                            Aparecer no app de etiquetas não garante a cotação
-                            no checkout: marque J&T, toque em Testar e só salve
-                            se aparecer como cotou certo.
-                          </span>
-                        )}
-                        {exigeAgencia && (
-                          <span className="ml-7 flex items-start gap-1 text-[11px] font-semibold text-amber-300">
-                            <AlertCircle className="mt-px size-3 shrink-0" />
-                            {AVISO_ID_EXIGE_AGENCIA}
-                          </span>
-                        )}
-                      </label>
-                    );
-                  })}
-                </div>
-              )}
-          </div>
-
-          <div className="flex justify-end border-t border-admin-border pt-3">
-            <button
-              type="button"
-              disabled={
-                MODO_PREVIA_GUIAS ||
-                faltaChaveDesteAmbiente ||
-                rascunho.salvando ||
-                rascunho.testando
-              }
-              onClick={onSalvar}
-              className="flex min-h-[50px] w-full shrink-0 select-none items-center justify-center gap-1.5 rounded-lg border border-solid border-admin-border bg-zinc-900 px-3.5 py-2 text-[11px] font-black uppercase tracking-widest text-zinc-300 transition-all hover:border-admin-gold/30 hover:text-white active:scale-95 disabled:pointer-events-none disabled:opacity-40"
-            >
-              {rascunho.salvando ? (
-                <RefreshCw className="size-3 animate-spin text-admin-gold" />
-              ) : (
-                <Save className="size-3 text-admin-gold" />
-              )}
-              <span>
-                {rascunho.salvando ? "Salvando…" : "Salvar transportadora"}
-              </span>
-            </button>
-          </div>
         </fieldset>
       </FolhaDoPainel>
     </div>

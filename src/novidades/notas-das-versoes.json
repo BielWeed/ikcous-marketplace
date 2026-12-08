@@ -1,4 +1,12 @@
 {
+  "1.5.269": {
+    "titulo": "Configure pagamento e frete passo a passo",
+    "novidades": [],
+    "correcoes": [],
+    "melhorias": [
+      "Abra o site do Mercado Pago ou da transportadora pelo guia e volte para colar a chave no próprio passo. O painel mostra onde testar, escolher os serviços de frete e salvar."
+    ]
+  },
   "1.5.268": {
     "titulo": "Chaves de pagamento e frete mais fáceis de configurar",
     "novidades": [],
