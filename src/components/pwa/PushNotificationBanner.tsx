@@ -36,7 +36,7 @@ export function PushNotificationBanner({
   const { config } = useStore();
   // Mesma regra das outras quatro telas (revisao 20260825-1015, achado 2):
   // string VAZIA tambem e "sem nome" — `??` devolveria "" e a frase
-  // sairia com buraco (" Novidades..."). `?.trim() ||` cai no fallback.
+  // sairia com buraco no lugar do nome. `?.trim() ||` cai no fallback.
   const appName = nomeDaLoja(config);
   const [isVisible, setIsVisible] = useState(false);
   const [isSubscribing, setIsSubscribing] = useState(false);
@@ -188,10 +188,13 @@ export function PushNotificationBanner({
           "bottom-[calc(80px+var(--safe-area-bottom,0px))] lg:bottom-6",
           // No tablet, soma as duas bordas de 1 px da barra e deixa 16 px de folga.
           "md:bottom-[calc(var(--nav-height)+var(--safe-area-bottom,0px)+var(--customer-nav-offset)+2px+16px)]",
+          // "Sobre a loja" tem o botão do WhatsApp (52 px, a 24 do fundo) no
+          // computador: o cartão sobe para não cobri-lo.
+          currentView === "about-store" && "lg:bottom-24",
         )}
       >
-        {/* Só tokens do tema: a cor é a --primary de cada loja. No modo escuro
-            o anel claro contorna selo e botão de loja com cor escura. */}
+        {/* Só tokens do tema: a cor é a --primary de cada loja. O anel contorna
+            selo e botão de loja branca (claro) ou muito escura (escuro). */}
         <div className="relative rounded-2xl border border-solid border-border bg-card p-4 text-card-foreground shadow-2xl">
           <button
             type="button"
@@ -204,7 +207,7 @@ export function PushNotificationBanner({
           </button>
 
           <div className="flex items-start gap-3">
-            <div className="flex size-11 flex-shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground dark:ring-1 dark:ring-white/25">
+            <div className="flex size-11 flex-shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground ring-1 ring-black/10 dark:ring-white/25">
               <BellRing className="size-5" aria-hidden="true" />
             </div>
 
@@ -213,7 +216,7 @@ export function PushNotificationBanner({
               <p className="truncate pr-8 text-xs font-medium text-muted-foreground">
                 {appName}
               </p>
-              <h4 className="mt-0.5 text-base font-bold leading-tight">
+              <h4 className="mt-0.5 text-balance pr-8 text-base font-bold leading-tight">
                 Ofertas em primeira mão
               </h4>
               <p className="mt-1 text-[13px] leading-snug text-muted-foreground">
@@ -227,7 +230,7 @@ export function PushNotificationBanner({
               type="button"
               onClick={handleSubscribe}
               disabled={isSubscribing}
-              className="flex min-h-11 flex-1 items-center justify-center whitespace-nowrap rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground transition-all hover:bg-primary/90 active:scale-[0.98] disabled:opacity-50 dark:ring-1 dark:ring-white/25"
+              className="flex min-h-11 flex-1 items-center justify-center whitespace-nowrap rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground transition-all hover:bg-primary/90 active:scale-[0.98] disabled:opacity-50 ring-1 ring-black/10 dark:ring-white/25"
             >
               {isSubscribing ? (
                 <span className="motion-safe:animate-pulse">Ativando...</span>
