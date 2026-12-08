@@ -4,6 +4,8 @@
  * O comando que grava o catálogo na loja (scripts/frota/carregar-catalogo.mjs).
  * O que este arquivo trava:
  *  - ensaio é o padrão e não escreve nada (nem lê a chave de serviço);
+ *  - pedido e produto do painel só passam em loja com a reserva de entrega
+ *    pronta, e o item de mesmo nome não é duplicado;
  *  - gravar exige a assinatura aprovada; loja com pedido, loja que já existe
  *    (IKCOUS, Savy) ou lista de outra loja param antes de escrever;
  *  - a chave de serviço só vai no cabeçalho do pedido à própria loja: nunca na
@@ -83,6 +85,8 @@ function supabaseFalso(o = {}) {
     balde: new Set(),
     chamadas: [],
     temPedido: o.temPedido === true,
+    /** linhas de ikcous_reserva_entrega; null = a tabela não existe */
+    reserva: o.reserva ?? null,
     falhar: o.falhar ?? (() => null),
   };
   s.fetch = async (url, init = {}) => {
@@ -114,10 +118,18 @@ function supabaseFalso(o = {}) {
         ]);
       }
       if (u.pathname === `/v1/projects/${REF}/database/query`) {
+        const { query } = JSON.parse(corpo);
+        if (query.includes("FROM public.ikcous_reserva_entrega")) {
+          // tabela ausente: o Postgres recusa a consulta inteira
+          return s.reserva === null
+            ? resposta(400, { message: "relation does not exist" })
+            : resposta(201, structuredClone(s.reserva));
+        }
         return resposta(201, [
           {
             leitura_filtrada: o.leituraFiltrada === true,
             tem_pedido: s.temPedido,
+            tem_reserva: s.reserva !== null,
             nome_da_loja: "Loja de Mentira",
             dominio: "loja-de-mentira.exemplo.test",
             produtos: structuredClone(s.db.produtos),
@@ -670,4 +682,136 @@ Deno.test("número fora do lote no --ligar-desligados: nada é gravado", async (
   assertStringIncludes(r.mensagem, "nº 99");
   assertEquals(daLoja(t.s), []);
   assert(!pediuChave(t.s));
+});
+
+// ─── loja entregue por base: a lojista já usa o painel ──────────────────────
+
+const ENTREGUE = [{ ref: REF, pronta: true }];
+const DO_PAINEL = (nome = "Produto da casa") => ({
+  id: "11111111-1111-4111-8111-111111111111",
+  nome,
+  ativo: true,
+  deleted_at: null,
+});
+
+Deno.test("entregue por base: grava ao lado do que é do painel, avisando", async () => {
+  const t = await montar({ reserva: ENTREGUE, temPedido: true });
+  t.s.db.produtos.push(DO_PAINEL());
+  const ensaio = await t.rodar();
+  assertEquals(ensaio.veredito, "SIM", ensaio.mensagem);
+  assertStringIncludes(t.saida.join("\n"), "Produto da casa");
+  assertStringIncludes(t.saida.join("\n"), "pedido");
+  assertEquals(daLoja(t.s), []);
+  const consultas = t.s.chamadas.filter((c) =>
+    c.url.includes("database/query"),
+  );
+  assertEquals(consultas.length, 2);
+  for (const c of consultas) {
+    assertEquals(JSON.parse(c.corpo).read_only, true);
+    // o e-mail da lojista está na reserva e não é preciso
+    assert(!JSON.parse(c.corpo).query.includes("email"));
+  }
+
+  const r = await t.gravar();
+  assertEquals(r.veredito, "SIM", r.mensagem);
+  assertEquals(
+    t.s.db.produtos.map((p) => p.nome),
+    ["Produto da casa", "Vestido Exemplo", "Blusa Exemplo"],
+  );
+  assertEquals(t.s.db.produtos[0], DO_PAINEL(), "o do painel não é tocado");
+  assert(!escritas(t.s).some((c) => c.url.includes(DO_PAINEL().id)));
+  assert(!escritas(t.s).some((c) => c.url.includes("reserva_entrega")));
+});
+
+Deno.test("reserva que não prova a entrega: recusa como hoje", async () => {
+  for (const reserva of [
+    null,
+    [],
+    [{ ref: REF, pronta: false }],
+    [{ ref: REF, pronta: "true" }],
+    [{ ref: "outralojaaaaaaaaaaaa", pronta: true }],
+    [...ENTREGUE, ...ENTREGUE],
+  ]) {
+    for (const [temPedido, produtos, trecho] of [
+      [false, [DO_PAINEL()], "Produto da casa"],
+      [true, [], "pedido"],
+    ]) {
+      const t = await montar({ reserva, temPedido });
+      t.s.db.produtos.push(...produtos);
+      const ensaio = await t.rodar();
+      assertEquals(ensaio.veredito, "NÃO", ensaio.mensagem);
+      assertStringIncludes(ensaio.mensagem, trecho);
+      const r = await t.rodar({ gravar: true, assinatura: ensaio.assinatura });
+      assertEquals(r.veredito, "NÃO", r.mensagem);
+      assertStringIncludes(r.mensagem, trecho);
+      assertEquals(daLoja(t.s), []);
+      assert(!pediuChave(t.s));
+    }
+  }
+});
+
+Deno.test("reserva que não dá para ler: não grava", async () => {
+  const t = await montar({
+    reserva: ENTREGUE,
+    falhar: (c) =>
+      c.corpo.includes("FROM public.ikcous_reserva_entrega")
+        ? resposta(500, {})
+        : null,
+  });
+  const r = await t.rodar();
+  assert(r.veredito !== "SIM", r.mensagem);
+  assertStringIncludes(r.mensagem, "HTTP 500");
+  assertEquals(daLoja(t.s), []);
+  assert(!pediuChave(t.s));
+});
+
+Deno.test("entregue: item com o nome de um do painel não é duplicado", async () => {
+  const t = await montar({ reserva: ENTREGUE });
+  t.s.db.produtos.push(DO_PAINEL("BLUSA  exemplo"));
+  const r = await t.gravar();
+  assertEquals(r.veredito, "SIM", r.mensagem);
+  assertEquals(
+    t.s.db.produtos.map((p) => p.nome),
+    ["BLUSA  exemplo", "Vestido Exemplo"],
+  );
+  assertStringIncludes(r.mensagem, "de FORA");
+  t.saida.length = 0;
+  const ensaio = await t.rodar();
+  assertStringIncludes(t.saida.join("\n"), "nº 2 Blusa Exemplo");
+  assertStringIncludes(t.saida.join("\n"), "BLUSA  exemplo");
+  assertStringIncludes(ensaio.mensagem, "de FORA");
+});
+
+Deno.test("entregue: com tudo já no painel, não pede a chave", async () => {
+  const t = await montar({ reserva: ENTREGUE });
+  t.s.db.produtos.push(DO_PAINEL("Vestido Exemplo"), {
+    ...DO_PAINEL("Blusa Exemplo"),
+    id: "44444444-4444-4444-8444-444444444444",
+  });
+  const r = await t.gravar();
+  assertEquals(r.veredito, "SIM", r.mensagem);
+  assertStringIncludes(r.mensagem, "nada a gravar");
+  assertStringIncludes(r.mensagem, "de FORA");
+  assert(!t.saida.join("\n").includes("já está na loja"));
+  assertEquals(daLoja(t.s), []);
+  assert(!pediuChave(t.s));
+});
+
+Deno.test("IKCOUS e Savy recusam mesmo com reserva pronta", async () => {
+  for (const ref of ["cafkrminfnokvgjqtkle", "gnjsrucsmjkajijrakzr"]) {
+    // nem um lojas.json trocado as solta: os refs fixos continuam
+    const trocado = structuredClone(LOJAS);
+    for (const loja of Object.values(trocado.lojas)) {
+      loja.ref = "refqualqueraaaaaaaaa";
+    }
+    const t = await montar({
+      lista: { ...LISTA(), ref },
+      reserva: [{ ref, pronta: true }],
+      lojas: trocado,
+    });
+    const r = await t.rodar({ ref });
+    assertEquals(r.veredito, "NÃO", r.mensagem);
+    assertStringIncludes(r.mensagem, "já existe");
+    assertEquals(t.s.chamadas, []);
+  }
 });
