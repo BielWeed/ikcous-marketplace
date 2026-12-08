@@ -2664,6 +2664,9 @@ a prontidao daquela loja contra a release atual antes de imprimir a instrucao.
 
 ## Loja assinante nova (sem lista por release)
 
+> Loja da organizacao central segue o [ligar-loja-nova.md](ligar-loja-nova.md): o token da
+> organizacao nao tem a escrita que os workflows de login e de e-mail desta secao pedem.
+
 O inventario vem do cadastro oficial (aliases da Vercel + ficha `frota_lojas`), entao a loja nova
 entra na proxima publicacao sem ninguem editar lista. Se ela nao tiver canal de backend, o passo 2
 BLOQUEIA com o nome dela.
