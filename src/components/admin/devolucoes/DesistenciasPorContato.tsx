@@ -20,7 +20,14 @@ const comPrazo = <T,>(resposta: PromiseLike<T>) =>
     () => new Error(ERRO_DE_LEITURA),
   );
 
-export function DesistenciasPorContato({ inerte }: { inerte: boolean }) {
+export function DesistenciasPorContato({
+  inerte,
+  releitura = 0,
+}: {
+  inerte: boolean;
+  /** Sobe quando a lojista pede para atualizar a tela inteira. */
+  releitura?: number;
+}) {
   const idTitulo = useId();
   const titulo = useRef<HTMLHeadingElement>(null);
   const marcacaoEmCurso = useRef(false);
@@ -59,7 +66,7 @@ export function DesistenciasPorContato({ inerte }: { inerte: boolean }) {
     return () => {
       atual = false;
     };
-  }, [pagina, rodada]);
+  }, [pagina, rodada, releitura]);
 
   function atualizar() {
     setFalhaAoMarcar(false);
@@ -129,7 +136,10 @@ export function DesistenciasPorContato({ inerte }: { inerte: boolean }) {
       {!falha && !!leitura?.itens.length && (
         <ul className="mt-2 divide-y divide-admin-border">
           {leitura.itens.map((item) => (
-            <li key={item.id} className="space-y-2 break-words py-3">
+            <li
+              key={item.id}
+              className="space-y-2 py-3 [overflow-wrap:anywhere]"
+            >
               <p className="font-mono font-semibold">{item.protocolo}</p>
               <time
                 dateTime={item.recebida_em}

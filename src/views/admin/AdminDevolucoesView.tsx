@@ -153,6 +153,8 @@ export function AdminDevolucoesView({
     selectedDevolucaoId ?? null,
   );
   const [sujo, setSujo] = useState(false);
+  // O "Atualizar" do topo vale para a tela toda, inclusive as desistências.
+  const [releituraDasDesistencias, setReleituraDasDesistencias] = useState(0);
   // "Agora" por DIA de São Paulo: a idade do cartão ("hoje", "há 1 dia") só
   // muda de rótulo na virada do dia, e o render continua puro. O hook também
   // reconfere quando a tela volta a ficar ativa ou ao voltar o foco (a view
@@ -345,7 +347,10 @@ export function AdminDevolucoesView({
           acoes={
             <button
               type="button"
-              onClick={recarregar}
+              onClick={() => {
+                recarregar();
+                setReleituraDasDesistencias((n) => n + 1);
+              }}
               aria-label="Atualizar devoluções"
               className="flex size-11 items-center justify-center rounded-xl border border-solid border-admin-border bg-admin-surface text-zinc-400 transition-all hover:text-white active:scale-95"
               data-devolucoes-atualizar=""
@@ -368,7 +373,12 @@ export function AdminDevolucoesView({
         data-devolucoes-corpo=""
         className="space-y-4 px-4 pb-6 sm:px-6 lg:px-8"
       >
-        {active !== false && <DesistenciasPorContato inerte={janela} />}
+        {active !== false && (
+          <DesistenciasPorContato
+            inerte={janela}
+            releitura={releituraDasDesistencias}
+          />
+        )}
         <div data-devolucoes-controles="" className="space-y-4 lg:space-y-0">
           <div
             role="group"

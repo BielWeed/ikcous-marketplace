@@ -97,3 +97,30 @@ it("leva da contagem no sino à fila de desistências, sem incluir dados de clie
     },
   ]);
 });
+
+it("o Atualizar do topo de Devoluções relê também as desistências", async () => {
+  rpc.mockReset();
+  rpc.mockResolvedValue({ data: { itens: [], total: 0 }, error: null });
+  const leituras = () =>
+    rpc.mock.calls.filter(([nome]) => nome === "admin_desistencias_listar")
+      .length;
+  const host = document.createElement("div");
+  document.body.append(host);
+  const raiz = createRoot(host);
+  try {
+    await act(async () =>
+      raiz.render(<AdminDevolucoesView onNavigate={() => {}} />),
+    );
+    const antes = leituras();
+    expect(antes).toBeGreaterThan(0);
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>("[data-devolucoes-atualizar]")
+        ?.click(),
+    );
+    expect(leituras()).toBe(antes + 1);
+  } finally {
+    act(() => raiz.unmount());
+    host.remove();
+  }
+});
