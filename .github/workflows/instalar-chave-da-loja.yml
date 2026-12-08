@@ -169,6 +169,7 @@ jobs:
           # LOJAS-SEGREDOS-INICIO (gerado de scripts/frota/lojas.json por scripts/frota/lojas-nos-workflows.cjs --escrever; nao editar a mao)
           SUPABASE_ACCESS_TOKEN_IKCOUS: ${{ inputs.projeto == 'ikcous-publicada' && secrets.SUPABASE_ACCESS_TOKEN_IKCOUS || '' }}
           SUPABASE_ACCESS_TOKEN_SAVY: ${{ inputs.projeto == 'savy' && secrets.SUPABASE_ACCESS_TOKEN_SAVY || '' }}
+          SUPABASE_ACCESS_TOKEN_LOJAS: ${{ steps.loja.outputs.segredo == 'SUPABASE_ACCESS_TOKEN_LOJAS' && secrets.SUPABASE_ACCESS_TOKEN_LOJAS || '' }}
           # LOJAS-SEGREDOS-FIM
           PROJETO: ${{ inputs.projeto }}
           SUBSTITUIR: ${{ inputs.substituir }}

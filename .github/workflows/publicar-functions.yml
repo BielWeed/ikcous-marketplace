@@ -168,7 +168,7 @@ jobs:
         if: inputs.projeto != 'ikcous-publicada' && inputs.projeto != 'loja' && inputs.projeto != 'sandbox'
         env:
           # LOJAS-SEGREDO-UNICO-INICIO (gerado de scripts/frota/lojas.json por scripts/frota/lojas-nos-workflows.cjs --escrever; nao editar a mao)
-          SUPABASE_ACCESS_TOKEN: ${{ inputs.projeto == 'ikcous-publicada' && secrets.SUPABASE_ACCESS_TOKEN_IKCOUS || inputs.projeto == 'savy' && secrets.SUPABASE_ACCESS_TOKEN_SAVY || '' }}
+          SUPABASE_ACCESS_TOKEN: ${{ inputs.projeto == 'ikcous-publicada' && secrets.SUPABASE_ACCESS_TOKEN_IKCOUS || inputs.projeto == 'savy' && secrets.SUPABASE_ACCESS_TOKEN_SAVY || steps.alvo.outputs.segredo == 'SUPABASE_ACCESS_TOKEN_LOJAS' && secrets.SUPABASE_ACCESS_TOKEN_LOJAS || '' }}
           # LOJAS-SEGREDO-UNICO-FIM
           SEGREDO: ${{ steps.alvo.outputs.segredo }}
         run: bash scripts/publicacao/publicar-functions-da-loja.sh conferir-segredo
@@ -208,7 +208,7 @@ jobs:
         if: inputs.projeto != 'ikcous-publicada' && inputs.projeto != 'loja' && inputs.projeto != 'sandbox'
         env:
           # LOJAS-SEGREDO-UNICO-INICIO (idem)
-          SUPABASE_ACCESS_TOKEN: ${{ inputs.projeto == 'ikcous-publicada' && secrets.SUPABASE_ACCESS_TOKEN_IKCOUS || inputs.projeto == 'savy' && secrets.SUPABASE_ACCESS_TOKEN_SAVY || '' }}
+          SUPABASE_ACCESS_TOKEN: ${{ inputs.projeto == 'ikcous-publicada' && secrets.SUPABASE_ACCESS_TOKEN_IKCOUS || inputs.projeto == 'savy' && secrets.SUPABASE_ACCESS_TOKEN_SAVY || steps.alvo.outputs.segredo == 'SUPABASE_ACCESS_TOKEN_LOJAS' && secrets.SUPABASE_ACCESS_TOKEN_LOJAS || '' }}
           # LOJAS-SEGREDO-UNICO-FIM
           REF: ${{ steps.alvo.outputs.ref }}
         run: bash scripts/publicacao/publicar-functions-da-loja.sh no-ar-antes
@@ -238,7 +238,7 @@ jobs:
         if: inputs.projeto != 'ikcous-publicada' && inputs.projeto != 'loja' && inputs.projeto != 'sandbox' && steps.alvo.outputs.modo != 'listar'
         env:
           # LOJAS-SEGREDO-UNICO-INICIO (idem)
-          SUPABASE_ACCESS_TOKEN: ${{ inputs.projeto == 'ikcous-publicada' && secrets.SUPABASE_ACCESS_TOKEN_IKCOUS || inputs.projeto == 'savy' && secrets.SUPABASE_ACCESS_TOKEN_SAVY || '' }}
+          SUPABASE_ACCESS_TOKEN: ${{ inputs.projeto == 'ikcous-publicada' && secrets.SUPABASE_ACCESS_TOKEN_IKCOUS || inputs.projeto == 'savy' && secrets.SUPABASE_ACCESS_TOKEN_SAVY || steps.alvo.outputs.segredo == 'SUPABASE_ACCESS_TOKEN_LOJAS' && secrets.SUPABASE_ACCESS_TOKEN_LOJAS || '' }}
           # LOJAS-SEGREDO-UNICO-FIM
           PROJETO: ${{ inputs.projeto }}
         run: bash scripts/publicacao/publicar-functions-da-loja.sh prova
@@ -247,7 +247,7 @@ jobs:
         if: inputs.projeto != 'ikcous-publicada' && inputs.projeto != 'loja' && inputs.projeto != 'sandbox'
         env:
           # LOJAS-SEGREDO-UNICO-INICIO (idem)
-          SUPABASE_ACCESS_TOKEN: ${{ inputs.projeto == 'ikcous-publicada' && secrets.SUPABASE_ACCESS_TOKEN_IKCOUS || inputs.projeto == 'savy' && secrets.SUPABASE_ACCESS_TOKEN_SAVY || '' }}
+          SUPABASE_ACCESS_TOKEN: ${{ inputs.projeto == 'ikcous-publicada' && secrets.SUPABASE_ACCESS_TOKEN_IKCOUS || inputs.projeto == 'savy' && secrets.SUPABASE_ACCESS_TOKEN_SAVY || steps.alvo.outputs.segredo == 'SUPABASE_ACCESS_TOKEN_LOJAS' && secrets.SUPABASE_ACCESS_TOKEN_LOJAS || '' }}
           # LOJAS-SEGREDO-UNICO-FIM
           REF: ${{ steps.alvo.outputs.ref }}
           NOMES: ${{ steps.alvo.outputs.nomes }}
@@ -272,7 +272,7 @@ jobs:
         if: inputs.projeto != 'ikcous-publicada' && inputs.projeto != 'loja' && inputs.projeto != 'sandbox'
         env:
           # LOJAS-SEGREDO-UNICO-INICIO (idem)
-          SUPABASE_ACCESS_TOKEN: ${{ inputs.projeto == 'ikcous-publicada' && secrets.SUPABASE_ACCESS_TOKEN_IKCOUS || inputs.projeto == 'savy' && secrets.SUPABASE_ACCESS_TOKEN_SAVY || '' }}
+          SUPABASE_ACCESS_TOKEN: ${{ inputs.projeto == 'ikcous-publicada' && secrets.SUPABASE_ACCESS_TOKEN_IKCOUS || inputs.projeto == 'savy' && secrets.SUPABASE_ACCESS_TOKEN_SAVY || steps.alvo.outputs.segredo == 'SUPABASE_ACCESS_TOKEN_LOJAS' && secrets.SUPABASE_ACCESS_TOKEN_LOJAS || '' }}
           # LOJAS-SEGREDO-UNICO-FIM
           REF: ${{ steps.alvo.outputs.ref }}
         run: bash scripts/publicacao/publicar-functions-da-loja.sh publicado
