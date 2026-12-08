@@ -1586,6 +1586,83 @@ Deno.test("T54-A rodar + git real: distingue exit 0, exit 1 e exit 128 (bad obje
   }
 });
 
+// Windows: a linha de comando para em 32.767 caracteres (CreateProcessW). Em
+// 08/12/2026 a lista da prontidão (migrations + consultas de prova) passou
+// disso, o git nem abriu (ENAMETOOLONG) e a trava dizia que o topo era diferente.
+const CAMINHOS_LONGOS = Array.from(
+  { length: 409 },
+  (_, i) => `scripts/publicacao/consultas/${"x".repeat(60)}-${i}.sql`,
+);
+
+/** Dublê do git: guarda os caminhos de cada chamada e falha onde `falhar` mandar. */
+function gitEmLotes(falhar = () => null) {
+  const lotes = [];
+  const executar = (args) => {
+    assertEquals(args.slice(0, 5), ["diff", "--quiet", SHA, BASE, "--"]);
+    lotes.push(args.slice(5));
+    const erro = falhar(lotes.length);
+    return erro ? Promise.reject(erro) : Promise.resolve("");
+  };
+  return { lotes, executar };
+}
+
+const saiuCom = (codigoSaida) =>
+  Object.assign(new Error("git diff falhou"), { codigoSaida });
+
+Deno.test("arvoreIgual em lotes: 409 caminhos longos vão em lotes de até 100, todos, em ordem, uma vez só", async () => {
+  assert(CAMINHOS_LONGOS.join(" ").length > 32767);
+  const git = gitEmLotes();
+  const arvoreIgual = criarArvoreIgual(git.executar);
+  const concorrentes = await Promise.all([
+    arvoreIgual(SHA, BASE, CAMINHOS_LONGOS),
+    arvoreIgual(SHA, BASE, CAMINHOS_LONGOS),
+  ]);
+  assertEquals(concorrentes, [true, true]);
+  assertEquals(
+    git.lotes.map((l) => l.length),
+    [100, 100, 100, 100, 9],
+  );
+  assertEquals(git.lotes.flat(), CAMINHOS_LONGOS);
+  assertEquals(await arvoreIgual(SHA, BASE, CAMINHOS_LONGOS), true);
+  assertEquals(git.lotes.length, 5, "o true fica em cache");
+});
+
+Deno.test("arvoreIgual em lotes: exit 1 no 3º lote dá false, para ali e fica em cache", async () => {
+  const git = gitEmLotes((n) => (n === 3 ? saiuCom(1) : null));
+  const arvoreIgual = criarArvoreIgual(git.executar);
+  assertEquals(await arvoreIgual(SHA, BASE, CAMINHOS_LONGOS), false);
+  assertEquals(git.lotes.length, 3, "não chama os lotes seguintes");
+  assertEquals(await arvoreIgual(SHA, BASE, CAMINHOS_LONGOS), false);
+  assertEquals(git.lotes.length, 3, "o false determinístico não relê");
+});
+
+Deno.test("arvoreIgual em lotes: erro que não é exit 1 no 2º lote dá false e NÃO fica em cache", async () => {
+  const git = gitEmLotes((n) => (n === 2 ? saiuCom(128) : null));
+  const arvoreIgual = criarArvoreIgual(git.executar);
+  assertEquals(await arvoreIgual(SHA, BASE, CAMINHOS_LONGOS), false);
+  assertEquals(git.lotes.length, 2);
+  assertEquals(await arvoreIgual(SHA, BASE, CAMINHOS_LONGOS), true);
+  assertEquals(git.lotes.length, 7, "recomeça do 1º lote");
+  assertEquals(git.lotes.slice(2).flat(), CAMINHOS_LONGOS);
+});
+
+Deno.test('arvoreIgual em lotes: pathspec mágico (":...") não se divide, e lista vazia é uma chamada só', async () => {
+  const comExclude = [
+    ...CAMINHOS_LONGOS.slice(0, 150),
+    ":(exclude)supabase/migrations/x.sql",
+  ];
+  const magico = gitEmLotes();
+  assertEquals(
+    await criarArvoreIgual(magico.executar)(SHA, BASE, comExclude),
+    true,
+  );
+  assertEquals(magico.lotes, [comExclude]);
+
+  const vazia = gitEmLotes();
+  assertEquals(await criarArvoreIgual(vazia.executar)(SHA, BASE, []), true);
+  assertEquals(vazia.lotes, [[]]);
+});
+
 Deno.test("T54-A arquivosEsperados em cache: 10 lojas no mesmo SHA lêem cada function 1 vez só, com isolamento total entre leitores distintos e proteção contra mutação", async () => {
   const { d } = montar(10);
   const lerOriginal = d.lerArquivoNoSha;
