@@ -25,8 +25,8 @@ continua numa organização grátis própria e muda para a central por **transfe
 | A organização "IKCOUS Lojas" (antiga `gestaolojinha`), slug `vtwznprwuptaquiysenb` | existe, no plano **Pro** desde 01/12 |
 | O projeto da IKCOUS (ref `cafkrm…`, região us-west-2, máquina Nano) | **já está dentro dela**; não precisa de transferência |
 | O slug em [`scripts/frota/org-central.json`](../../scripts/frota/org-central.json) | **gravado** (passo 7 do plano) |
-| A autorização OAuth com escrita (`autorizar`) | **próximo, do dono** (passo 8 do plano) |
-| O token com escopo só na organização (`SUPABASE_ACCESS_TOKEN_LOJAS`) | **próximo, do dono** (passo 9 do plano); o segredo ainda não existe |
+| A autorização OAuth com escrita (`autorizar`) | **feita** em 08/12/2026 (cofre do PC, chave `org-ikcous-lojas`) |
+| O token com escopo só na organização (`SUPABASE_ACCESS_TOKEN_LOJAS`) | **gravado** no repositório em 08/12/2026 e provado só leitura; vence por volta de 08/03/2027 (avisar o dono em 21/02) |
 | A Savy | numa organização grátis própria; a transferência é a tarefa 19 do plano, de madrugada |
 
 **Sobre a máquina Nano (documentação do Supabase):** mudar a organização para o Pro não reinicia o
@@ -83,15 +83,14 @@ O slug não mudou com o nome: continua `vtwznprwuptaquiysenb`.
 5. **O slug da organização (eu) — feito em 01/12/2026.** O slug `vtwznprwuptaquiysenb` já está
    gravado em `scripts/frota/org-central.json` na base (passo 7 do plano), então o `criar-projeto` e
    o `medir-token-da-org.yml` da base já reconhecem a organização central.
-6. **A autorização (você, uma vez) — próximo passo, o 8 do plano.** O OAuth App tem de ter
+6. **A autorização (você, uma vez) — feita em 08/12/2026.** Para refazer: o OAuth App tem de ter
    **escrita** (o da prova anterior era só leitura). É o `autorizar` do
    [ligar-loja-nova.md](ligar-loja-nova.md#autorizar--a-autorização-da-organização-no-terminal-do-dono):
    duas rodadas no PowerShell e, no meio, marcar **só "IKCOUS Lojas"** na tela "Authorize IKCOUS".
    - **Deu certo se:** a segunda rodada diz `SIM` (`autorização da org recebida`).
    - **Se aparecer diferente:** se um passo de loja depois disser "a autorização tem de cobrir
      exatamente a organização", rode o `autorizar` de novo e escolha a organização certa.
-7. **O token dos workflows — próximo passo, o 9 do plano (você).** O segredo
-   `SUPABASE_ACCESS_TOKEN_LOJAS` ainda não existe. Receita na próxima seção.
+7. **O token dos workflows — feito em 08/12/2026.** Para renovar, a receita da próxima seção.
 
 ## O token dos workflows e a prova do escopo
 
@@ -101,32 +100,23 @@ Guardado como o segredo da organização, ele daria a todo workflow de toda loja
 bancos da IKCOUS e da Savy. O segredo só pode ficar se o `medir-token-da-org.yml` **provar** que
 ele enxerga uma organização só, a central.
 
-**Que token é esse:** o mais provável é um token com escopo de organização (o Supabase chama de
-"scoped personal access token", e ele começa com `sbp_fc`) ou o token do OAuth App. **Qual dos
-dois, com quais permissões e com qual validade sai do ensaio M3 do plano, ainda não feito.** Até o
-M3, pare antes do passo 1 abaixo e me chame: eu escrevo aqui as permissões certas.
+**Que token é esse:** um "scoped personal access token" (começa com `sbp_fc`), só da organização
+"IKCOUS Lojas". As permissões abaixo são as mínimas escolhidas em 08/12/2026; **a escrita ainda não
+foi exercitada** (a prova só lê). Se um passo responder 403, aumente só a permissão que ele citar.
 
 1. **No Chrome:** avatar (canto de cima à direita) → Account → Access Tokens → "Generate new
    token".
+   - Nome `frota-ikcous`, validade de 90 dias.
    - Escolha o acesso por organização: **só "IKCOUS Lojas"**.
-   - Permissões: as que eu deixar escritas aqui depois do M3.
-   - Validade: a mais longa oferecida.
+   - Somente leitura: Organizations, Projects, Project settings, Auth config, Edge function secrets.
+   - Leitura e escrita: Database, Edge Functions. O resto fica sem acesso.
    - Copie o token.
-2. **No PowerShell, na pasta do repositório:** o segredo mora no ambiente `cofre-das-lojas`, que
-   é o que o `frota.yml` lê, e esse ambiente precisa existir antes (criado em Settings →
-   Environments, com só a branch base autorizada; receita em
-   [producao-unica-fonte.md](producao-unica-fonte.md)). O `medir-token-da-org.yml` ainda lê o
-   segredo do repositório, então grave nos dois lugares (um comando por vez, e cada um pergunta o
-   valor):
-
-   ```powershell
-   gh secret set SUPABASE_ACCESS_TOKEN_LOJAS --env cofre-das-lojas --repo BielWeed/ikcous-marketplace
-   gh secret set SUPABASE_ACCESS_TOKEN_LOJAS --repo BielWeed/ikcous-marketplace
-   ```
-
-   - Vai aparecer: "Paste your secret". Cole e tecle Enter.
-   - **Deu certo se:** aparecer `✓ Set Actions secret` (para o ambiente, a mensagem cita
-     `cofre-das-lojas`), uma vez por comando.
+2. **No Chrome, no GitHub:** repositório → Settings → Secrets and variables → Actions → "New
+   repository secret", nome `SUPABASE_ACCESS_TOKEN_LOJAS`, cole e clique "Add secret". Os workflows
+   de cada loja e o `medir-token-da-org.yml` leem o segredo do **repositório**. O ambiente
+   `cofre-das-lojas` (lido só pelo `frota.yml`, que ainda não rodou) fica para quando a frota for
+   ligada.
+   - **Deu certo se:** o nome aparecer em "Repository secrets".
    - **Feche a aba do token sem salvar o valor em lugar nenhum.**
 3. **A prova (eu).** Rodo o workflow, só leitura:
 

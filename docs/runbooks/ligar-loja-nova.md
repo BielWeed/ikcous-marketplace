@@ -65,12 +65,10 @@ Nada disso o script faz por você. Os itens 1 a 3 são os passos **0c, 0d e 0e**
    Resultado: a chave `org-ikcous-lojas` no cofre do seu PC. Sem ela, **todo** passo de loja
    responde NÃO.
 3. **0e — o token por organização:** o segredo `SUPABASE_ACCESS_TOKEN_LOJAS` no GitHub, gerado em
-   Account > Access Tokens **só para a organização "IKCOUS Lojas"** e gravado com
-   `gh secret set SUPABASE_ACCESS_TOKEN_LOJAS --env cofre-das-lojas` (o ambiente `cofre-das-lojas`,
-   que o `frota.yml` lê, precisa existir antes; e o `medir-token-da-org.yml` ainda lê o segredo do
-   repositório, então a receita grava os dois), e o workflow `medir-token-da-org.yml` **verde**
-   ([receita](org-central-supabase.md#o-token-dos-workflows-e-a-prova-do-escopo)). As permissões
-   do token ainda saem do ensaio M3 do plano: **até o M3, não gere o token**. O `nova-loja` não
+   Account > Access Tokens **só para a organização "IKCOUS Lojas"** e gravado como segredo do
+   repositório, e o workflow `medir-token-da-org.yml` **verde**
+   ([receita](org-central-supabase.md#o-token-dos-workflows-e-a-prova-do-escopo)). Feito em
+   08/12/2026; vence por volta de 08/03/2027. O `nova-loja` não
    usa esse token (ele usa a autorização do 0d): o token é dos workflows do GitHub, ou seja, do
    cadastro da loja (passo 7), da release e do passo 16.
 4. **A CLI `vercel` logada** (para o `endereco-livre`, passo 1, e para o `endereco`): instalada global pelo npm (no Windows, o
@@ -142,7 +140,7 @@ lugar nenhum além da própria loja.
 | 0b | Agente | Gravar o slug da organização em `scripts/frota/org-central.json` (B2) | **feito em 01/12** (`vtwznprwuptaquiysenb`) |
 | 0c | Dono | O OAuth App de produção (a "chave de entrada" da IKCOUS no Supabase) | **próximo** (passo 8 do plano): com **escrita**, uma vez só |
 | 0d | Dono | `autorizar`: a autorização da organização inteira | comando pronto; roda junto com o 0c (passo 8 do plano) |
-| 0e | Dono e agente | O segredo dos workflows (`SUPABASE_ACCESS_TOKEN_LOJAS`) e a prova de que ele só enxerga a organização | **próximo** (passo 9 do plano): o token por organização é do dono; workflow pronto (`medir-token-da-org.yml`); permissões do token dependem do ensaio M3 |
+| 0e | Dono e agente | O segredo dos workflows (`SUPABASE_ACCESS_TOKEN_LOJAS`) e a prova de que ele só enxerga a organização | **feito** em 08/12/2026 (`medir-token-da-org.yml` verde); a escrita do token se prova no ensaio |
 | 1 | Agente | `endereco-livre`: olhar se `<slug>.vercel.app` está livre, **antes** do projeto (só olha, não reserva nada); a reserva é o passo `endereco`, que vem **depois** do `login` e da caderneta (ver abaixo) | **comando pronto**; precisa da CLI `vercel` logada |
 | 2 | Agente | `criar-projeto`: cria o projeto da loja na organização central | comando pronto |
 | 3 | Agente | `banco`: instala o banco inteiro | comando pronto |
@@ -699,8 +697,8 @@ O token que os workflows do GitHub usam (`SUPABASE_ACCESS_TOKEN_LOJAS`) e a prov
 enxerga a organização central: receita em
 [org-central-supabase.md](org-central-supabase.md#o-token-dos-workflows-e-a-prova-do-escopo).
 Nenhuma loja da organização entra no cadastro antes do `medir-token-da-org.yml` dar verde. O token
-é gerado **só para a organização "IKCOUS Lojas"** (nunca um token pessoal da conta inteira) e, até
-o ensaio M3 do plano, **as permissões dele ainda não estão decididas**: pare antes de gerá-lo.
+é gerado **só para a organização "IKCOUS Lojas"** (nunca um token pessoal da conta inteira), com as
+permissões mínimas da receita. Está gravado desde 08/12/2026.
 
 ---
 
