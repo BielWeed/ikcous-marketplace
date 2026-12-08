@@ -289,9 +289,19 @@ function bancoFalso({
     ficha,
     marcaDaFicha: marca,
     consultas: [],
-    responder(sql) {
+    responder(sql, { somenteLeitura = false } = {}) {
       b.consultas.push(sql);
-      if (sql === SQL_PRIVILEGIOS) {
+      if (sql.includes("pg_catalog.pg_default_acl")) {
+        // como no Postgres: `current_user` é quem PERGUNTA, e o papel do
+        // read_only não tem privilégio padrão nenhum
+        if (somenteLeitura && sql.includes("current_user")) {
+          return [
+            {
+              papel_dono: "supabase_read_only_user",
+              faltando: "funcoes:anon, sequencias:anon, tabelas:anon",
+            },
+          ];
+        }
         return [
           {
             papel_dono: "postgres",
@@ -593,7 +603,7 @@ function apiFalsa({
     ) {
       const { query } = JSON.parse(init.body);
       try {
-        return resposta(201, s.banco.responder(query));
+        return resposta(201, s.banco.responder(query, { somenteLeitura }));
       } catch (e) {
         if (e.http) return resposta(e.http, { message: "indisponível" });
         return resposta(400, {
@@ -4415,6 +4425,55 @@ Deno.test("conferir: leitura que cai é INCERTO no item (nunca SIM); sem projeto
   assertEquals(r2.veredito, "NÃO");
   assertEquals(porItem(r2).projeto, "NÃO");
   assertEquals(crua.api.chamadas.length, m);
+});
+
+Deno.test("conferir: os privilégios padrão são os do dono (postgres), mesmo perguntados pelo papel só-leitura — loja certa = banco SIM; faltando de verdade = NÃO", async () => {
+  const amb = await ateConferir();
+  const n = amb.api.chamadas.length;
+  const m = amb.api.banco.consultas.length;
+  const certa = await executarPasso(pedido("conferir"), amb.deps);
+  assertEquals(porItem(certa).banco, "SIM", itemDe(certa, "banco").detalhe);
+  const medidas = amb.api.banco.consultas
+    .slice(m)
+    .filter((q) => q.includes("pg_catalog.pg_default_acl"));
+  assertEquals(medidas.length, 1);
+  assertStringIncludes(medidas[0], "'postgres'");
+  assert(!medidas[0].includes("current_user"), medidas[0]);
+  assert(
+    consultasDesde(amb, n).every((c) => c.somenteLeitura === true),
+    "o conferir continua só leitura",
+  );
+  // o instalador (e o banco efêmero do CI) seguem medindo quem roda
+  assertStringIncludes(SQL_PRIVILEGIOS, "current_user");
+  // o postgres sem os privilégios continua reprovando
+  amb.api.banco.privilegios = false;
+  const errada = await executarPasso(pedido("conferir"), amb.deps);
+  assertEquals(porItem(errada).banco, "NÃO");
+  assertStringIncludes(itemDe(errada, "banco").detalhe, "tabelas:anon");
+});
+
+Deno.test("conferir: saude_da_loja() recusada por permissão (SQLSTATE 42501) = INCERTO dizendo que o papel de leitura não tem permissão; outra falha não diz isso", async () => {
+  const amb = await ateConferir();
+  const responder = amb.api.banco.responder;
+  let falha = { sqlstate: "42501" };
+  amb.api.banco.responder = (sql, opcoes) => {
+    if (sql === SQL_SAUDE)
+      throw Object.assign(new Error("permission denied"), falha);
+    return responder(sql, opcoes);
+  };
+  const r = await executarPasso(pedido("conferir"), amb.deps);
+  const rec = itemDe(r, "reconciliação");
+  assertEquals(rec.veredito, "INCERTO", rec.detalhe);
+  assertStringIncludes(rec.detalhe, "papel de leitura");
+  assertStringIncludes(rec.detalhe, "não tem permissão");
+  assertStringIncludes(rec.detalhe, "42501");
+  assert(r.veredito !== "SIM");
+
+  falha = { http: 503 };
+  const outra = await executarPasso(pedido("conferir"), amb.deps);
+  const rec2 = itemDe(outra, "reconciliação");
+  assertEquals(rec2.veredito, "INCERTO", rec2.detalhe);
+  assert(!rec2.detalhe.includes("papel de leitura"), rec2.detalhe);
 });
 
 // ─── trocar-dono (T1 do plano de fechar a loja nova): o SQL e a regra ──────

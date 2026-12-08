@@ -226,6 +226,7 @@ import {
   gitReal,
 } from "./functions-da-loja.mjs";
 import {
+  SQL_PRIVILEGIOS_DO_POSTGRES,
   arquivosDoCommit,
   arquivosDoRepo,
   clienteComRitmo,
@@ -4333,7 +4334,11 @@ async function conferirNaLoja(pedido, d, ref, org, item) {
         `a instalação não está concluída: ${String(plano.motivo ?? plano.acao).slice(0, 300)}`,
       );
     } else {
-      const priv = await lerPrivilegiosPadrao(cliente);
+      // medir o postgres: o current_user aqui é o papel do read_only
+      const priv = await lerPrivilegiosPadrao(
+        cliente,
+        SQL_PRIVILEGIOS_DO_POSTGRES,
+      );
       item(
         "banco",
         priv.faltando === "" ? SIM : NAO,
@@ -4468,7 +4473,9 @@ async function conferirNaLoja(pedido, d, ref, org, item) {
       item(
         "reconciliação",
         INCERTO,
-        `não consegui ler saude_da_loja(): ${porque(erro)}`,
+        erro instanceof ErroDaGestao && erro.sqlstate === "42501"
+          ? "não conferida: o papel de leitura que o conferir usa não tem permissão para executar saude_da_loja() (SQLSTATE 42501). Não diz se a reconciliação roda ou não."
+          : `não consegui ler saude_da_loja(): ${porque(erro)}`,
       );
     }
   }

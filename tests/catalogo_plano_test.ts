@@ -3,7 +3,8 @@
  * O plano de carga (scripts/catalogo/planoDeCarga.ts): lista aprovada + o que a
  * loja tem hoje -> o que inserir, em ordem. É a peça que decide o que vai para
  * o banco, então o que ela trava: só insere o que não existe, nunca
- * sobrescreve, não mistura com conteúdo alheio e repetir não duplica. Dados
+ * sobrescreve, não mistura com conteúdo alheio (fora da loja entregue por
+ * base, onde o do painel fica e não é duplicado) e repetir não duplica. Dados
  * inventados.
  */
 import {
@@ -320,4 +321,160 @@ Deno.test("--ligar-desligados liga só os números pedidos", () => {
 Deno.test("número fora do lote (ou item pendente) recusa tudo", () => {
   recusa(planejar(VAZIA(), { ligarDesligados: [9] }), "nº 9");
   recusa(planejar(VAZIA(), { ligarDesligados: [1, 3] }), "nº 3");
+});
+
+// ─── loja entregue por base: a lojista já usa o painel ──────────────────────
+
+const PAINEL = "11111111-1111-4111-8111-111111111111";
+const doPainel = (nome, mais = {}) => ({
+  id: PAINEL,
+  nome,
+  ativo: true,
+  deleted_at: null,
+  ...mais,
+});
+const ENTREGUE = (mais = {}) => ({
+  ...VAZIA(),
+  entreguePorBase: true,
+  ...mais,
+});
+const GRADE_DO_PAINEL = {
+  id: "22222222-2222-4222-8222-222222222222",
+  product_id: PAINEL,
+  name: "Tamanho",
+  value: "XG",
+  active: true,
+};
+
+Deno.test("entregue por base: produto do painel e pedido viram aviso", () => {
+  const r = planejar(
+    ENTREGUE({
+      temPedido: true,
+      produtos: [doPainel("Produto da casa")],
+      variacoes: [GRADE_DO_PAINEL],
+    }),
+  );
+  assertEquals(r.problemas, []);
+  assertEquals(r.operacoes, planejar().operacoes);
+  assertEquals(r.repetidos, []);
+  assertStringIncludes(r.avisos.join(" | "), "Produto da casa");
+  assertStringIncludes(r.avisos.join(" | "), "pedido");
+});
+
+Deno.test("sem a prova de entrega, produto do painel e pedido recusam", () => {
+  for (const entreguePorBase of [undefined, false, "true", 1]) {
+    const casa = { ...VAZIA(), entreguePorBase };
+    recusa(
+      planejar({ ...casa, produtos: [doPainel("Produto da casa")] }),
+      "Produto da casa",
+    );
+    recusa(planejar({ ...casa, temPedido: true }), "pedido");
+    recusa(
+      planejar({ ...casa, produtos: [doPainel("Vestido Exemplo")] }),
+      "Vestido Exemplo",
+    );
+  }
+});
+
+Deno.test("entregue: item com o nome de um produto do painel fica de fora", () => {
+  // acento, caixa, espaço e pontuação não fazem nome diferente; o SKU igual
+  // (a lojista copiou do mesmo catálogo) não trava o resto
+  const r = planejar(
+    ENTREGUE({
+      produtos: [doPainel("  VESTIDO -  Éxemplo ", { codigo: "VEST-1" })],
+    }),
+  );
+  assertEquals(r.problemas, []);
+  assertEquals(tipos(r), ["categoria:", "produto:2", "ligar:2"]);
+  assertEquals(r.repetidos, [
+    { numero: 1, nome: "Vestido Exemplo", noPainel: "  VESTIDO -  Éxemplo " },
+  ]);
+});
+
+Deno.test("entregue: item de fora não deixa categoria vazia para trás", () => {
+  const r = planejar(
+    ENTREGUE({
+      produtos: [
+        doPainel("vestido exemplo"),
+        doPainel("blusa exemplo", {
+          id: "44444444-4444-4444-8444-444444444444",
+        }),
+      ],
+    }),
+  );
+  assertEquals(r.problemas, []);
+  assertEquals(r.operacoes, []);
+  assertEquals(
+    r.repetidos.map((i) => i.numero),
+    [1, 2],
+  );
+});
+
+Deno.test("entregue: produto apagado no painel não segura o nome", () => {
+  const r = planejar(
+    ENTREGUE({
+      produtos: [
+        doPainel("Vestido Exemplo", { deleted_at: "2026-12-09T00:00:00Z" }),
+      ],
+    }),
+  );
+  assertEquals(r.problemas, []);
+  assertEquals(r.repetidos, []);
+  assertEquals(r.operacoes, planejar().operacoes);
+  assert(!r.avisos.join(" | ").includes("fora deste lote"));
+});
+
+Deno.test("entregue: o desligado do lote não liga por cima do nome repetido", () => {
+  const estado = aplicar(planejar().operacoes, ENTREGUE(), 3);
+  estado.produtos.push(doPainel("Vestido Exemplo"));
+  for (const mais of [{}, { ligarDesligados: [1] }]) {
+    const r = planejar(estado, mais);
+    assertEquals(r.problemas, []);
+    assertEquals(tipos(r), ["produto:2", "ligar:2"]);
+    assertEquals(
+      r.repetidos.map((i) => i.numero),
+      [1],
+    );
+    assertEquals(r.desligados, []);
+  }
+});
+
+Deno.test("entregue: repetir com tudo gravado continua sem operação", () => {
+  const estado = aplicar(planejar().operacoes, ENTREGUE());
+  estado.produtos.push(doPainel("Vestido Exemplo"));
+  const r = planejar(estado);
+  assertEquals(r.problemas, []);
+  assertEquals(r.operacoes, []);
+  assertEquals(r.repetidos, [], "o do lote já está ligado: nada fica de fora");
+});
+
+Deno.test("entregue: o resto das recusas continua valendo", () => {
+  // produto do lote apagado no painel, com ou sem outro do mesmo nome
+  for (const ativo of [true, false]) {
+    const apagado = aplicar(planejar().operacoes, ENTREGUE());
+    apagado.produtos[0].deleted_at = "2026-12-09T00:00:00Z";
+    apagado.produtos[0].ativo = ativo;
+    apagado.produtos.push(doPainel("Vestido Exemplo"));
+    recusa(planejar(apagado), "apagado");
+  }
+  // variação estranha num produto DO LOTE
+  const grade = aplicar(planejar().operacoes, ENTREGUE());
+  grade.variacoes.push({
+    ...GRADE_DO_PAINEL,
+    product_id: idDoProduto(REF, 1),
+  });
+  recusa(planejar(grade), "XG");
+  // SKU de um produto do painel com OUTRO nome
+  recusa(
+    planejar(
+      ENTREGUE({
+        produtos: [doPainel("Produto da casa", { codigo: "VEST-1" })],
+      }),
+    ),
+    "VEST-1",
+  );
+  // linha do lote editada no painel
+  const editada = aplicar(planejar().operacoes, ENTREGUE());
+  editada.produtos[0].preco_venda = 45;
+  recusa(planejar(editada), "preco_venda");
 });

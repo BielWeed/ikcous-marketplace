@@ -27,6 +27,11 @@
  *  - para no primeiro erro e diz o que gravou; rodar de novo não duplica;
  *  - não roda nas lojas que já vendem.
  *
+ * Loja entregue por base (a reserva `ikcous_reserva_entrega` deste projeto com
+ * `pronta`): a lojista já usa o painel, então pedido e produto dela viram aviso
+ * e o item da lista com o mesmo nome fica de fora. Sem essa prova, só loja
+ * vazia.
+ *
  * Saída: SIM (0), NÃO (1) ou INCERTO (2: o último pedido pode ter sido aplicado,
  * ou não deu para ler o que era preciso).
  */
@@ -219,10 +224,24 @@ function mostrarPendencias(conferida, escrever) {
   }
 }
 
-function mostrarPlano(operacoes, escrever) {
+function mostrarRepetidos(repetidos, escrever) {
+  if (repetidos.length === 0) return;
+  escrever(
+    "Ficam de FORA porque a lojista já tem no painel um produto com o mesmo nome:",
+  );
+  for (const { numero, nome, noPainel } of repetidos) {
+    escrever(`  nº ${numero} ${nome} (no painel: "${noPainel}")`);
+  }
+}
+
+function mostrarPlano(operacoes, deFora, escrever) {
   const reais = (v) => `R$ ${Number(v).toFixed(2).replace(".", ",")}`;
   if (operacoes.length === 0) {
-    escrever("Nada a gravar: o que está pronto na lista já está na loja.");
+    escrever(
+      deFora > 0
+        ? "Nada a gravar."
+        : "Nada a gravar: o que está pronto na lista já está na loja.",
+    );
     return;
   }
   escrever("O que a carga faz, em ordem:");
@@ -259,6 +278,7 @@ const SQL_ESTADO = `SELECT
     OR row_security_active('public.product_variants')
     OR row_security_active('public.categorias')) AS leitura_filtrada,
   EXISTS (SELECT 1 FROM public.marketplace_orders) AS tem_pedido,
+  to_regclass('public.ikcous_reserva_entrega') IS NOT NULL AS tem_reserva,
   (SELECT store_name FROM public.store_config WHERE id = 1) AS nome_da_loja,
   (SELECT dominio_publico FROM public.store_config WHERE id = 1) AS dominio,
   (SELECT COALESCE(jsonb_agg(to_jsonb(p)), '[]'::jsonb) FROM (
@@ -272,6 +292,22 @@ const SQL_ESTADO = `SELECT
     FROM public.product_variants) v) AS variacoes,
   (SELECT COALESCE(jsonb_agg(to_jsonb(c)), '[]'::jsonb) FROM (
     SELECT id, nome, slug, ativo FROM public.categorias) c) AS categorias;`;
+
+/** Só em projeto que tem a tabela: consultar a que não existe é erro. */
+const SQL_RESERVA = "SELECT ref, pronta FROM public.ikcous_reserva_entrega;";
+
+/** A entrega desta loja foi concluída? Uma linha, deste projeto e pronta. */
+async function entreguePorBase(gestao, ref) {
+  const linhas = await gestao.consultarBanco(ref, SQL_RESERVA, {
+    somenteLeitura: true,
+  });
+  return (
+    Array.isArray(linhas) &&
+    linhas.length === 1 &&
+    linhas[0]?.ref === ref &&
+    linhas[0].pronta === true
+  );
+}
 
 async function lerEstado(gestao, ref) {
   const linhas = await gestao.consultarBanco(ref, SQL_ESTADO, {
@@ -298,6 +334,8 @@ async function lerEstado(gestao, ref) {
     nome: String(l.nome_da_loja ?? "(sem nome)"),
     dominio: String(l.dominio ?? "(sem domínio)"),
     estado: {
+      entreguePorBase:
+        l.tem_reserva === true && (await entreguePorBase(gestao, ref)),
       temPedido: l.tem_pedido,
       produtos: l.produtos,
       variacoes: l.variacoes,
@@ -592,6 +630,9 @@ async function executar(pedido, d, gravados, saida) {
   });
   const { nome, dominio, estado } = await lerEstado(gestao, pedido.ref);
   escrever(`Loja: ${nome} (${dominio}), projeto ${pedido.ref}`);
+  if (estado.entreguePorBase) {
+    escrever("  (loja já entregue à lojista: o que é dela no painel fica)");
+  }
   escrever(`Assinatura desta lista: ${lida.assinatura}`);
   if (!pedido.assinatura) {
     escrever("  (sem --assinatura: ainda não conferida com a aprovada)");
@@ -618,16 +659,23 @@ async function executar(pedido, d, gravados, saida) {
   if (plano.conferida.prontos.length === 0) {
     throw new ErroDaCarga("nenhum item da lista está pronto para a loja.");
   }
-  mostrarPlano(plano.operacoes, escrever);
+  mostrarRepetidos(plano.repetidos, escrever);
+  const deFora = plano.repetidos.length;
+  mostrarPlano(plano.operacoes, deFora, escrever);
   for (const { numero, nome } of plano.desligados) {
     escrever(
       `  nº ${numero} ${nome} continua DESLIGADO; se foi uma carga interrompida, rode com --ligar-desligados ${numero}`,
     );
   }
-  const restam =
+  const restam = `${
     plano.desligados.length > 0
       ? ` ${plano.desligados.length} produto(s) continuam DESLIGADOS (listados acima).`
-      : "";
+      : ""
+  }${
+    deFora > 0
+      ? ` ${deFora} item(ns) ficaram de FORA por terem o nome de um produto do painel (listados acima).`
+      : ""
+  }`;
   exigirPrecos(plano.operacoes);
 
   // todas as fotos abrem antes da primeira escrita (no ensaio também)
@@ -646,7 +694,10 @@ async function executar(pedido, d, gravados, saida) {
   if (plano.operacoes.length === 0) {
     return {
       veredito: SIM,
-      mensagem: `nada a gravar: a loja já tem tudo o que está pronto na lista.${restam}`,
+      mensagem:
+        deFora > 0
+          ? `nada a gravar.${restam}`
+          : `nada a gravar: a loja já tem tudo o que está pronto na lista.${restam}`,
     };
   }
 

@@ -21,7 +21,16 @@
 //     seja qual for o tema da loja.
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 const estado = vi.hoisted(() => ({
   config: {
@@ -296,6 +305,37 @@ vi.mock("@/lib/supabase", () => {
 
 import App from "@/App";
 
+// O App não cancela no unmount os relógios da troca de tela (barra de carregar,
+// 120 ms; trava de segurança, 800 ms). Nos casos do painel eles sobravam ao fim
+// do arquivo e disparavam já sem jsdom: "window is not defined", erro não
+// tratado que reprova o CI com todos os testes verdes. Por isso o `setTimeout` é
+// falso no arquivo INTEIRO e cada caso descarta o que sobrou. A guarda anota o
+// que chega ao relógio DE VERDADE (um `spyOn` o `restoreMocks` desfaria).
+const prazosNoRelogioDeVerdade: number[] = [];
+const setTimeoutDeVerdade = globalThis.setTimeout;
+globalThis.setTimeout = ((fn: () => void, prazo = 0) => {
+  prazosNoRelogioDeVerdade.push(prazo);
+  return setTimeoutDeVerdade(fn, prazo);
+}) as typeof setTimeout;
+
+beforeAll(() => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+});
+
+afterAll(async () => {
+  // A tela do painel ainda está sendo importada: quando chega, o App termina a
+  // troca e agenda os 350 ms dela. Espera aqui, com jsdom e relógio falso de pé.
+  // (Esperar entre os casos, medido, faz os dois casos do painel falharem: eles
+  // medem o App antes de a tela chegar.)
+  await vi.dynamicImportSettled();
+  vi.clearAllTimers();
+  vi.useRealTimers();
+  globalThis.setTimeout = setTimeoutDeVerdade;
+  expect(
+    prazosNoRelogioDeVerdade.filter((p) => [120, 350, 800].includes(p)),
+  ).toEqual([]);
+});
+
 const flagDoReact = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
 flagDoReact.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -372,6 +412,7 @@ afterEach(async () => {
   globalThis.history.replaceState(null, "", "/");
   raizHtml.classList.remove("dark");
   delete raizHtml.dataset.themeMode;
+  vi.clearAllTimers();
 });
 
 /** Monta o App com o `themeMode` da loja indicado. */
