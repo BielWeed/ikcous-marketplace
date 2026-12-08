@@ -1,4 +1,12 @@
 {
+  "1.5.270": {
+    "titulo": "Quem comprou sem conta já pode pedir desistência",
+    "novidades": [
+      "No rastreio do pedido e em Sobre a loja há agora o botão para desistir da compra, e a cliente recebe um número de protocolo. No painel, o pedido chega em Devoluções, na fila de desistências por contato, para você conferir. Nada é cancelado nem estornado sozinho."
+    ],
+    "correcoes": [],
+    "melhorias": []
+  },
   "1.5.269": {
     "titulo": "Configure pagamento e frete passo a passo",
     "novidades": [],
