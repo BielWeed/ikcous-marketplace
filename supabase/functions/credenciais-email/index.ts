@@ -79,7 +79,7 @@ import {
   tentativasQueContam,
   validarUsuarioGmail,
 } from "../_shared/email-da-loja.ts";
-import { enviarEmail, ErroDeEnvio, verificarRemetente } from "../_shared/smtp.ts";
+import { enviarEmail, ErroDeEnvio, falhouAntesDoLogin, verificarRemetente } from "../_shared/smtp.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -91,16 +91,7 @@ const corsHeaders = {
 const TEMPO_DO_GOOGLE_MS = 25_000;
 /** A reconexão só vale se ainda houver tempo para completar o login. */
 const TEMPO_MINIMO_PARA_RECONECTAR_MS = 2_000;
-// DNS e abertura TCP falharam. Um reset ou timeout, por si só, pode ocorrer
-// depois do AUTH. Repeti-lo gastaria outro login sem respeitar a cota.
-const CODIGOS_ANTES_DO_LOGIN = new Set([
-  "EAI_AGAIN",
-  "ECONNREFUSED",
-  "EDNS",
-  "EHOSTUNREACH",
-  "ENETUNREACH",
-  "ENOTFOUND",
-]);
+// Um reset ou timeout, por si só, pode ocorrer depois do AUTH.
 const OUTROS_CODIGOS_DE_CONEXAO_SMTP = new Set([
   "ECONNECTION",
   "ETIMEDOUT",
@@ -483,7 +474,7 @@ export async function handler(
         } catch (erro) {
           const expirou = erro instanceof Error && erro.message === "tempo_esgotado";
           const codigo = erro instanceof ErroDeEnvio ? erro.codigo : null;
-          const antesDoLogin = codigo !== null && CODIGOS_ANTES_DO_LOGIN.has(codigo);
+          const antesDoLogin = falhouAntesDoLogin(codigo);
           const motivo: MotivoDaFalha = expirou || antesDoLogin
             ? "sem_conexao"
             : classificarFalhaDeEnvio(erro);

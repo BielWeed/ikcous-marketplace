@@ -3,7 +3,9 @@ import {
   assertEquals,
   assertRejects,
 } from "https://deno.land/std@0.177.0/testing/asserts.ts";
-import { enviarEmail, ErroDeEnvio, verificarRemetente } from "./smtp.ts";
+import { EventEmitter } from "node:events";
+import { classificarFalhaDeEnvio } from "./email-da-loja.ts";
+import { abrirSessaoSmtp, enviarEmail, ErroDeEnvio, verificarRemetente } from "./smtp.ts";
 
 /**
  * O que esta suite prova, e o que ela NAO prova.
@@ -36,6 +38,94 @@ const PAINEL = {
   reserva: null,
 };
 const MENSAGEM = { para: "cliente@exemplo.com", assunto: "x", html: "<p>x</p>" };
+
+Deno.test("prazo do SMTP: transporte individual e sessão entregam ao Nodemailer um socket já protegido", async () => {
+  for (const sessao of [false, true]) {
+    const socket = new EventEmitter();
+    let fechado = false;
+    let configuracaoTls: unknown;
+    let forneceuSocket = false;
+    const conexao = Object.assign(socket, {
+      destroy() {
+        fechado = true;
+        socket.emit("close");
+      },
+    });
+    const deps = {
+      prazoFinalMs: performance.now() + 1000,
+      conectarTls: (opcoes: unknown) => {
+        configuracaoTls = opcoes;
+        return conexao;
+      },
+      carregarNodemailer: () => Promise.resolve({
+        default: {
+          createTransport(config) {
+            const operar = () => new Promise((resolve, reject) => {
+              config.getSocket(config, (erro, resultado) => {
+                forneceuSocket = true;
+                if (erro) return reject(erro);
+                resolve(resultado);
+              });
+              socket.emit("connect");
+              assertEquals(forneceuSocket, false, "não entrega enquanto o TLS está pendente");
+              socket.emit("secureConnect");
+            }).then((resultado) => {
+              assertEquals(resultado, { connection: conexao, secured: true });
+            });
+            return { verify: operar, sendMail: operar, close() {} };
+          },
+        },
+      }),
+    };
+    if (sessao) {
+      const aberta = await abrirSessaoSmtp(PAINEL, deps);
+      try {
+        await aberta.enviar(MENSAGEM);
+      } finally {
+        aberta.fechar();
+      }
+    } else {
+      await verificarRemetente(PAINEL, deps);
+    }
+    assertEquals(configuracaoTls, {
+      host: "smtp.gmail.com",
+      port: 465,
+      servername: "smtp.gmail.com",
+      rejectUnauthorized: true,
+    });
+    assert(fechado);
+  }
+});
+
+Deno.test("prazo do SMTP: falha no handshake vira falha de conexão e não entrega o socket", async () => {
+  const socket = Object.assign(new EventEmitter(), { destroy() {} });
+  const erroTls = Object.assign(new Error("detalhe interno do certificado"), {
+    code: "ERR_SSL_WRONG_VERSION_NUMBER",
+  });
+  const erro = await assertRejects(() =>
+    verificarRemetente(PAINEL, {
+      prazoFinalMs: performance.now() + 1000,
+      conectarTls: () => socket,
+      carregarNodemailer: () => Promise.resolve({
+        default: {
+          createTransport(config) {
+            return {
+              verify: () => new Promise((_, reject) => {
+                config.getSocket(config, (falha, resultado) => {
+                  assertEquals(resultado, undefined);
+                  reject(falha);
+                });
+                socket.emit("error", erroTls);
+              }),
+            };
+          },
+        },
+      }),
+    })
+  );
+  assertEquals(classificarFalhaDeEnvio(erro), "sem_conexao");
+  assert(!erro.message.includes("detalhe interno"));
+});
 
 /** Dublê do nodemailer: devolve, a cada createTransport, um transporte que
  * falha conforme o roteiro (um item por tentativa de envio). */
