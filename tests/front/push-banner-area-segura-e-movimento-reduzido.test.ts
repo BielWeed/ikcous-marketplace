@@ -1,8 +1,8 @@
 // O convite de avisos (PushNotificationBanner):
 //   E1. `bottom-20` (80 px) deixava ~18 px dele sobre a barra de baixo em
 //       iPhone com area segura: a distancia agora soma `--safe-area-bottom`;
-//   E2. `animate-ping` e `animate-bounce` ignoravam "reduzir movimento":
-//       agora so rodam sob `motion-safe:`.
+//   E2. animacao ignorava "reduzir movimento": o que existir so roda sob
+//       `motion-safe:`.
 // jsdom nao ve CSS: o teste le o texto-fonte (a classe exata no JSX). O que so
 // o navegador prova (a folga real no iPhone) nao e provado aqui.
 import { readFileSync } from "node:fs";
@@ -21,9 +21,9 @@ describe("PushNotificationBanner: area segura e movimento reduzido", () => {
     expect(fonte).not.toMatch(/["\s]bottom-20["\s]/);
   });
 
-  it("E2: ping e bounce so rodam com movimento permitido", () => {
-    expect(fonte).toContain("motion-safe:animate-ping");
-    expect(fonte).toContain("motion-safe:animate-bounce");
-    expect(fonte).not.toMatch(/(^|[\s"])animate-(ping|bounce)/);
+  it("E2: nenhuma animacao roda com reduzir movimento ligado", () => {
+    // O sino parado e o desenho (redesenho de 12/2026); o que sobrar de
+    // `animate-*` no convite tem de estar sob `motion-safe:`.
+    expect(fonte).not.toMatch(/(^|[\s"])animate-/);
   });
 });

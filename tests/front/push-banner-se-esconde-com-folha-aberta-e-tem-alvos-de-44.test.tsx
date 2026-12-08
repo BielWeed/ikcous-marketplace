@@ -141,7 +141,7 @@ describe("PushNotificationBanner — folha aberta e alvos de toque", () => {
     expect(convite()).toBe(true);
   });
 
-  it("alvos de 44 px e letra de 12 px: X, 'Quero Receber!' e 'Agora Não'", async () => {
+  it("alvos de 44 px e letra de 14 px: X, 'Quero Receber!' e 'Agora Não'", async () => {
     await montarEEsperarConvite();
     const botao = (rotulo: string) =>
       Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find(
@@ -154,7 +154,7 @@ describe("PushNotificationBanner — folha aberta e alvos de toque", () => {
     for (const rotulo of ["Quero Receber!", "Agora Não"]) {
       const b = botao(rotulo);
       expect(b.className).toContain("min-h-11");
-      expect(b.className).toContain("text-xs");
+      expect(b.className).toContain("text-sm");
       expect(b.className).not.toMatch(/text-\[10px\]/);
     }
   });
