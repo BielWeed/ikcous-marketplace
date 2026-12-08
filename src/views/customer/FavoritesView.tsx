@@ -1,6 +1,11 @@
 import { GRADE_DE_PRODUTOS_NO_COMPUTADOR } from "@/components/desktop/medidas";
 import { FaixaDeCatalogoParcial } from "@/components/ui/custom/FaixaDeCatalogoParcial";
 import { ProductCard } from "@/components/ui/custom/ProductCard";
+import {
+  classeDaListaDaLoja,
+  protegerToqueFora,
+} from "@/components/ui/custom/lista-da-loja";
+import "@/components/ui/custom/lista-da-loja.css";
 import { useStore } from "@/contexts/StoreContext";
 import { useFavorites } from "@/hooks/useFavorites";
 import { usePrefetchOnHover } from "@/hooks/usePrefetchOnHover";
@@ -257,6 +262,9 @@ export const FavoritesView = React.memo(function FavoritesView({
   }, [comDesconto]);
 
   const [ordem, setOrdem] = useState("original");
+  // Fechar a lista da ordem num toque fora não pode apertar o que está embaixo.
+  // Escondida em outra aba, a tela não registra escuta global nenhuma.
+  useEffect(() => (isActive ? protegerToqueFora() : undefined), [isActive]);
   const [expandidas, setExpandidas] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -794,7 +802,7 @@ export const FavoritesView = React.memo(function FavoritesView({
             Com desconto{descontos > 0 ? ` ${descontos}` : ""}
           </button>
           <label
-            className="favorites-chip relative"
+            className={cn("favorites-chip relative", classeDaListaDaLoja())}
             aria-current={ordem !== "original" ? "true" : undefined}
           >
             <ArrowDownUp aria-hidden="true" className="size-4" />
@@ -805,10 +813,12 @@ export const FavoritesView = React.memo(function FavoritesView({
               value={ordem}
               onChange={(event) => setOrdem(event.target.value)}
             >
-              <option value="original">Ordem original</option>
-              <option value="menor">Menor preço</option>
-              <option value="maior">Maior preço</option>
-              <option value="nome">A–Z</option>
+              <optgroup label="Ordenar por">
+                <option value="original">Ordem original</option>
+                <option value="menor">Menor preço</option>
+                <option value="maior">Maior preço</option>
+                <option value="nome">A–Z</option>
+              </optgroup>
             </select>
           </label>
         </div>

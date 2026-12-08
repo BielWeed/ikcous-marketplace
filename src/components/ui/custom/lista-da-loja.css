@@ -1,0 +1,221 @@
+/* Listas de escolha da vitrine com o "customizable select", só com CSS: a ordem
+   dos favoritos e as parcelas/CPF que o Brick do Mercado Pago desenha no nosso
+   DOM. O select continua o mesmo (opções e valor); muda só o desenho. Quem
+   recebe a classe `.lista-da-loja` é decidido em lista-da-loja.ts; sem ela, ou
+   sem suporte no navegador, fica a lista nativa.
+
+   Travas do contrato (tests/front/lista-da-loja.test.tsx): `display` nunca
+   alcança elemento com `hidden`; o texto da parcela nunca é cortado; e a lista
+   aberta nunca depende de uma regra para ficar visível (opacity 0 só fechada ou
+   no ponto de partida). */
+@supports (appearance: base-select) {
+  /* `!important` porque o Brick declara `select.svelte-x.svelte-x` e
+     `.select-wrapper.svelte-x select.svelte-x` com `appearance: none`, mais
+     fortes que este seletor: sem ele as parcelas continuam nativas. */
+  .lista-da-loja select {
+    appearance: base-select !important;
+  }
+
+  /* Fechado, igual ao nativo: valor no meio da altura. O texto da parcela
+     quebra de linha se precisar; nunca é cortado. */
+  .lista-da-loja select:not([hidden]) {
+    display: flex;
+    align-items: center;
+    white-space: normal;
+  }
+
+  /* O Brick e o chip já têm a própria seta. */
+  .lista-da-loja select::picker-icon {
+    display: none;
+  }
+
+  /* A lista herda do select: sem fixar cor e texto aqui, o chip ativo dos
+     favoritos (letra clara) deixaria a lista branca no branco. */
+  .lista-da-loja select::picker(select) {
+    appearance: base-select;
+    box-sizing: border-box;
+    overflow-y: auto;
+    min-width: max(anchor-size(width), 240px);
+    max-height: min(360px, 60vh);
+    padding: 6px;
+    border: 1px solid hsl(var(--border));
+    border-radius: 16px;
+    background: hsl(var(--card));
+    box-shadow: 0 18px 48px rgb(24 24 27 / 18%);
+    color: hsl(var(--foreground));
+    font-family: inherit;
+    font-size: 15px;
+    font-weight: 500;
+    letter-spacing: normal;
+    line-height: 1.35;
+    text-align: start;
+    text-transform: none;
+    white-space: normal;
+    overscroll-behavior: contain;
+    transition: opacity 180ms ease, translate 180ms ease, display 180ms
+      allow-discrete, overlay 180ms allow-discrete;
+
+    /* Aninhado porque o Biome 1.9 não lê @starting-style em volta de regra. */
+    @starting-style {
+      opacity: 0;
+      translate: 0 -8px;
+    }
+  }
+
+  /* O ::backdrop não segura o toque: quem segura é `protegerToqueFora`
+     (lista-da-loja.ts). */
+  .lista-da-loja select::picker(select)::backdrop {
+    background: transparent;
+  }
+
+  .lista-da-loja select:not(:open)::picker(select) {
+    opacity: 0;
+    translate: 0 -8px;
+  }
+
+  /* O recuo alinha o título (rótulo do próprio navegador, sem seletor) com o
+     texto das opções; a margem negativa devolve as opções ao lugar. */
+  .lista-da-loja select optgroup {
+    padding-inline-start: 6px;
+    color: hsl(var(--muted-foreground));
+    font-size: 13px;
+    font-weight: 700;
+  }
+
+  .lista-da-loja select optgroup option {
+    margin-inline-start: -6px;
+  }
+
+  .lista-da-loja select option:not([hidden]) {
+    display: flex;
+  }
+
+  .lista-da-loja select option {
+    box-sizing: border-box;
+    min-height: 48px;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 14px;
+    border-radius: 12px;
+    background: transparent;
+    color: hsl(var(--foreground));
+    cursor: pointer;
+    font-size: 15px;
+    font-variant-numeric: tabular-nums;
+    font-weight: 500;
+    gap: 12px;
+    white-space: normal;
+  }
+
+  .lista-da-loja select option:enabled:hover,
+  .lista-da-loja select option:enabled:focus-visible {
+    background: hsl(var(--muted));
+  }
+
+  .lista-da-loja select option:focus-visible {
+    outline: 2px solid hsl(var(--foreground));
+    outline-offset: -2px;
+  }
+
+  .lista-da-loja select option:checked {
+    background: hsl(var(--muted));
+    font-weight: 700;
+  }
+
+  /* Anel vazio à direita; a escolhida vira disco com o visto. */
+  .lista-da-loja select option::checkmark {
+    box-sizing: border-box;
+    display: inline-grid;
+    width: 22px;
+    height: 22px;
+    flex: none;
+    border: 2px solid hsl(var(--border));
+    border-radius: 50%;
+    content: "" / "";
+    order: 1;
+    place-items: center;
+    visibility: visible;
+  }
+
+  .lista-da-loja select option:checked::checkmark {
+    border-color: hsl(var(--foreground));
+    background: hsl(var(--foreground));
+    color: hsl(var(--card));
+    content: "\2713" / "";
+    font-size: 13px;
+    line-height: 1;
+  }
+
+  .lista-da-loja select option:disabled {
+    color: hsl(var(--muted-foreground));
+    cursor: default;
+  }
+
+  .lista-da-loja select option:disabled::checkmark {
+    display: none;
+  }
+
+  /* O "Selecione uma opção" (desabilitado e primeiro) é o título da lista.
+     Outra opção desabilitada no meio fica só apagada, nunca com cara de título. */
+  .lista-da-loja select option:disabled:first-child {
+    background: transparent;
+    color: hsl(var(--foreground));
+    font-size: 17px;
+    font-weight: 700;
+  }
+
+  /* Celular: folha inferior. */
+  @media (width <= 639px) {
+    .lista-da-loja select::picker(select) {
+      position: fixed;
+      width: 100%;
+      min-width: 0;
+      max-width: 100%;
+      max-height: 75dvh;
+      padding: 8px 12px calc(16px + env(safe-area-inset-bottom));
+      border-width: 0;
+      border-radius: 24px 24px 0 0;
+      margin: 0;
+
+      /* Alcinha: `local` faz ela rolar junto e nunca cruzar o texto. */
+      background: linear-gradient(hsl(var(--border)), hsl(var(--border))) center
+        top 2px / 40px 4px no-repeat local, hsl(var(--card));
+      inset: auto 0 0;
+
+      /* biome-ignore lint/correctness/noUnknownProperty: posição por âncora, o Biome 1.9 não conhece */
+      position-area: none;
+
+      /* biome-ignore lint/correctness/noUnknownProperty: posição por âncora, o Biome 1.9 não conhece */
+      position-try-fallbacks: none;
+
+      @starting-style {
+        translate: 0 24px;
+      }
+    }
+
+    .lista-da-loja select:not(:open)::picker(select) {
+      translate: 0 24px;
+    }
+
+    .lista-da-loja select::picker(select)::backdrop {
+      background: rgb(9 9 11 / 45%);
+    }
+
+    .lista-da-loja select optgroup {
+      padding-top: 6px;
+      color: hsl(var(--foreground));
+      font-size: 17px;
+    }
+
+    .lista-da-loja select option {
+      min-height: 56px;
+      font-size: 16px;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .lista-da-loja select::picker(select) {
+      transition: none;
+    }
+  }
+}
