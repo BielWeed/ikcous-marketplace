@@ -256,7 +256,6 @@ import type {
   View,
 } from "@/types";
 import { haptic } from "@/utils/haptic";
-import { useToastDoHeader } from "@/utils/headerToast";
 import { zodResolver } from "@hookform/resolvers/zod";
 import confetti from "canvas-confetti";
 import {
@@ -1018,12 +1017,6 @@ interface GatilhoDoResumoDoPedidoProps {
   readonly disabled?: boolean;
   readonly onToggle: () => void;
   readonly triggerRef: React.Ref<HTMLButtonElement>;
-  // Achado 3 do bloqueante (12/09/2026): true enquanto a cápsula de aviso
-  // do sino está ativa no Header (mesmo evento global `header-toast-event`
-  // que o Header já escuta) — o Header encolhe o slot para caber só as
-  // miniaturas, e este componente precisa esconder o texto para não
-  // aparecer cortado no meio.
-  readonly compacto: boolean;
 }
 
 /**
@@ -1042,7 +1035,6 @@ function GatilhoDoResumoDoPedido({
   disabled = false,
   onToggle,
   triggerRef,
-  compacto,
 }: GatilhoDoResumoDoPedidoProps) {
   if (cart.length === 0) return null;
 
@@ -1068,12 +1060,6 @@ function GatilhoDoResumoDoPedido({
   const itensTexto =
     quantidadeTotal === 1 ? "1 item" : `${quantidadeTotal} itens`;
   const verMaisTexto = isOpen ? "ver menos" : "ver mais";
-  // Nome acessível completo — vira `aria-label` no modo compacto (achado 3
-  // do bloqueante), quando o texto visível some e só as miniaturas ficam.
-  // Sem isto o botão perderia o nome inteiro para leitor de tela, não só o
-  // visual.
-  const nomeAcessivelCompleto = `${itensTexto}, ${verMaisTexto}, toque para ver os detalhes do pedido`;
-
   return (
     <button
       type="button"
@@ -1085,7 +1071,6 @@ function GatilhoDoResumoDoPedido({
         onToggle();
       }}
       aria-expanded={isOpen}
-      aria-label={compacto ? nomeAcessivelCompleto : undefined}
       className={cn(
         "flex min-w-0 max-w-full items-center gap-1 rounded-full py-1 pl-1 pr-2 transition-colors hover:bg-zinc-50 active:scale-95",
         "lg:hidden",
@@ -1131,29 +1116,22 @@ function GatilhoDoResumoDoPedido({
           (empilhado), não lado a lado — cabe no orçamento de ≤140px do
           Header independente da largura da logo da loja (antes o espaço só
           "sobrava" porque a logo desta loja tem 32px; com uma logo de
-          100px, medido a 375px, o "ver mais" cortava no meio). No modo
-          `compacto` (cápsula de aviso do sino ativa) o texto some inteiro —
-          só as miniaturas ficam, como a busca já recolhe (`activeToast`) —
-          e o nome acessível completo migra para o `aria-label` acima. */}
-      {!compacto && (
-        <span className="flex min-w-0 shrink flex-col items-start justify-center gap-0 overflow-hidden leading-tight">
-          <span className="max-w-full truncate text-[10px] font-semibold text-zinc-700">
-            {itensTexto}
-          </span>
-          <span className="flex max-w-full items-center gap-0.5 text-[10px] font-bold text-zinc-500">
-            {verMaisTexto}
-            <ChevronDown
-              className={cn(
-                "size-2.5 shrink-0 transition-transform",
-                isOpen && "rotate-180",
-              )}
-            />
-          </span>
+          100px, medido a 375px, o "ver mais" cortava no meio). */}
+      <span className="flex min-w-0 shrink flex-col items-start justify-center gap-0 overflow-hidden leading-tight">
+        <span className="max-w-full truncate text-[10px] font-semibold text-zinc-700">
+          {itensTexto}
         </span>
-      )}
-      {!compacto && (
-        <span className="sr-only">, toque para ver os detalhes do pedido</span>
-      )}
+        <span className="flex max-w-full items-center gap-0.5 text-[10px] font-bold text-zinc-500">
+          {verMaisTexto}
+          <ChevronDown
+            className={cn(
+              "size-2.5 shrink-0 transition-transform",
+              isOpen && "rotate-180",
+            )}
+          />
+        </span>
+      </span>
+      <span className="sr-only">, toque para ver os detalhes do pedido</span>
     </button>
   );
 }
@@ -3645,11 +3623,6 @@ export function CheckoutViewDaConta({
   // `HEADER_CENTER_SLOT_ID` promete "sem o Header saber nada de carrinho,
   // frete ou total", e o inverso também vale: o CheckoutView não deveria
   // precisar de uma prop nova do Header só para isto).
-  // Lê o MESMO estado do Header (canal único em headerToast.ts): recolhe
-  // enquanto a cápsula está de pé e solta quando ela some — por tempo, por
-  // toque ou por `toast.dismiss` — mesmo nos avisos longos do celular.
-  const { ativo: avisoDoHeaderAtivo } = useToastDoHeader();
-
   // Solo-ninja: Reset scroll when internal views change (address form or success)
   useEffect(() => {
     if (isAddressModalOpen || showSuccess) {
@@ -8107,7 +8080,6 @@ export function CheckoutViewDaConta({
               }
             }}
             triggerRef={summaryPanelTriggerRef}
-            compacto={avisoDoHeaderAtivo}
           />,
           headerSlotEl,
         )}

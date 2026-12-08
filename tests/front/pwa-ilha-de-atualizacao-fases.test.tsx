@@ -84,12 +84,12 @@ describe("ilha da atualização — cada fase", () => {
   });
 
   it("o verde é só do 'pronto'; instalando, pendente e aguardando ficam neutros", () => {
-    expect(montar("concluida").classeDoIcone).toContain("text-emerald-300");
+    expect(montar("concluida").classeDoIcone).toContain("text-emerald-600");
     for (const fase of ["instalando", "pendente"] as const) {
       act(() => raiz.render(null));
       const { classeDoIcone } = montar(fase);
-      expect(classeDoIcone).toContain("text-zinc-200");
-      expect(classeDoIcone).not.toContain("text-emerald-300");
+      expect(classeDoIcone).toContain("text-muted-foreground");
+      expect(classeDoIcone).not.toContain("text-emerald-600");
     }
   });
 

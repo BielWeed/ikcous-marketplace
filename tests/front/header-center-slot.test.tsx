@@ -77,7 +77,7 @@ describe("Header — ponto de encaixe no centro quando não há busca", () => {
     expect(document.getElementById(HEADER_CENTER_SLOT_ID)).toBeNull();
   });
 
-  it("achado 3 do bloqueante (12/09/2026): o slot tem um orçamento PRÓPRIO (≤140px), que encolhe quando a cápsula de aviso do sino está ativa", async () => {
+  it("achado 3 do bloqueante (12/09/2026): o slot tem um orçamento PRÓPRIO (≤140px), que não muda quando um aviso aparece", async () => {
     // Sem um teto próprio, o espaço "disponível" dependia só da largura da
     // logo desta loja (32px) — outra loja com logo larga (o Header permite
     // até 100px, `max-w-[100px]` na logo) cortava o gatilho no meio, e a
@@ -98,10 +98,8 @@ describe("Header — ponto de encaixe no centro quando não há busca", () => {
     expect(slot!.className).toContain("max-w-[140px]");
     expect(slot!.className).not.toContain("max-w-[72px]");
 
-    // Mesmo evento global que abre a cápsula de aviso do sino
-    // (src/utils/headerToast.ts) — o slot precisa recolher para caber só
-    // as miniaturas que o CheckoutView porta ali (mesmo mecanismo que a
-    // busca já usa, `activeToast ? "max-w-[...]" : "max-w-lg"`).
+    // O aviso se pendura abaixo da barra (08/12/2026): o que o CheckoutView
+    // porta aqui não perde espaço enquanto ele está de pé.
     await act(async () => {
       globalThis.dispatchEvent(
         new CustomEvent("header-toast-event", {
@@ -110,7 +108,7 @@ describe("Header — ponto de encaixe no centro quando não há busca", () => {
       );
     });
 
-    expect(slot!.className).toContain("max-w-[72px]");
-    expect(slot!.className).not.toContain("max-w-[140px]");
+    expect(slot!.className).toContain("max-w-[140px]");
+    expect(slot!.className).not.toContain("max-w-[72px]");
   });
 });

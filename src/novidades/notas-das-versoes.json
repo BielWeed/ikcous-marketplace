@@ -1,4 +1,14 @@
 {
+  "1.5.272": {
+    "titulo": "Avisos do topo de cara nova",
+    "novidades": [],
+    "correcoes": [
+      "No tablet, o aviso não aparece mais em dobro nem por cima da busca."
+    ],
+    "melhorias": [
+      "Os avisos que aparecem no topo da loja e do painel ganharam um desenho novo, mais fácil de ler. Na loja, eles usam a sua cor e, no celular, a busca e o sino continuam no lugar."
+    ]
+  },
   "1.5.271": {
     "titulo": "Convite de avisos de cara nova",
     "novidades": [],

@@ -305,7 +305,10 @@ describe("BarraSuperiorCliente — o wrapper do header sobe a z-[140] com toast 
         );
       });
       expect(barra.className).toContain("z-[140]");
-      expect(barra.className).not.toContain("z-[100]");
+      // O único z-[100] permitido aqui é o de 641px para cima, onde não há
+      // cartão no cabeçalho para tocar.
+      expect(barra.className.split(/\s+/)).not.toContain("z-[100]");
+      expect(barra.className.split(/\s+/)).toContain("min-[641px]:z-[100]");
 
       // Transitório de verdade: expirada a janela (aqui 100 ms), a barra volta
       // ao degrau do chrome — o header não fica clicável sobre a folha.
