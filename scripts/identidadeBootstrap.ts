@@ -213,13 +213,17 @@ export function planejar(
   desired: LinhaIdentidade,
   atual: IdentidadeLida,
   kit: Kit,
+  // `substituir` nao vem de flag de linha de comando: so' quem importa o
+  // lancador e confere que a loja ainda e' uma base em branco o passa
+  // (scripts/frota/marca-da-base.mjs --trocar).
+  opcoes: { readonly substituir?: boolean } = {},
 ): Plano {
   if (canonico(atual.identity) === canonico(desired))
     return {
       acao: "nada",
       motivo: `identidade ja gravada (revisao ${atual.revision})`,
     };
-  if (!NULA(atual.identity))
+  if (!NULA(atual.identity) && opcoes.substituir !== true)
     return {
       acao: "recusa",
       motivo:

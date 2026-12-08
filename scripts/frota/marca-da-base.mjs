@@ -6,6 +6,7 @@
  *
  *   node scripts/frota/marca-da-base.mjs --loja <slug> --ref <ref> --kit <pasta>
  *   node scripts/frota/marca-da-base.mjs --loja <slug> --ref <ref> --kit <pasta> --aplicar
+ *   node scripts/frota/marca-da-base.mjs ... --trocar [--aplicar]
  *
  * O padrão é o ENSAIO: confere que a loja está em branco (SQL só de leitura) e
  * não pede a chave de serviço nem escreve na loja. Com `--aplicar` a chave vem
@@ -19,7 +20,17 @@
  *  - só serve para loja em branco: com qualquer conta de usuário ou dona, ou
  *    sem dar para provar que não há, para antes de pedir a chave;
  *  - a ficha tem de ter o domínio <slug>.vercel.app (o projeto é o da loja);
- *  - nunca sobrescreve uma marca (quem garante é o identidade-bootstrap).
+ *  - sem `--trocar`, nunca sobrescreve uma marca (quem garante é o
+ *    identidade-bootstrap);
+ *  - com `--trocar` (pôr a marca da lojista numa base antes da entrega, ou
+ *    voltar a neutra), só sobrescreve em base de entrega (a linha única de
+ *    `ikcous_reserva_entrega` deste ref e endereço) sem conta, sem pedido, em
+ *    manutenção e que nenhum pedido reservou; isso é conferido antes de ler a
+ *    chave e de novo logo antes de gravar. A gravação é uma só, comparada com
+ *    a marca lida: não há momento sem marca;
+ *  - com `--trocar`, não monta por cima de outra loja: o nome gravado tem de
+ *    ser o provisório, o mesmo do pacote, ou o pacote tem de ser o provisório
+ *    (limpeza). A gestão não olha a marca ao dizer que a base está livre.
  *
  * Saída: SIM (0), NÃO (1) ou INCERTO (2: a marca pode ter sido gravada, ou não
  * deu para ler o que era preciso).
@@ -55,8 +66,10 @@ const PRAZO_PADRAO_MS = 60_000;
 const RE_SLUG = /^[a-z0-9-]{1,63}$/;
 const RE_PUBLICAVEL = /^sb_publishable_[A-Za-z0-9_-]{8,200}$/;
 const RELATORIO = "relatorio-marca.json";
+/** O nome de uma base que não é de ninguém ("Loja" é o das primeiras). */
+const NOMES_PROVISORIOS = ["Sua loja", "Loja"];
 const USO =
-  "Uso: node scripts/frota/marca-da-base.mjs --loja <slug> --ref <20 letras da loja> --kit <pasta do kit-da-marca> [--aplicar]";
+  "Uso: node scripts/frota/marca-da-base.mjs --loja <slug> --ref <20 letras da loja> --kit <pasta do kit-da-marca> [--trocar] [--aplicar]";
 
 class ErroDaMarca extends Error {
   /** @param {string} mensagem texto SEM chave nem corpo de resposta */
@@ -89,6 +102,7 @@ export function lerArgumentos(argv) {
   while (resto.length > 0) {
     const nome = resto.shift();
     if (nome === "--aplicar") pedido.aplicar = true;
+    else if (nome === "--trocar") pedido.trocar = true;
     else if (nome === "--loja") pedido.loja = resto.shift();
     else if (nome === "--ref") pedido.ref = resto.shift();
     else if (nome === "--kit") pedido.kit = resto.shift();
@@ -163,6 +177,24 @@ function exigirKit(kit, slug, aplicar) {
   }
 }
 
+/** O nome que o pacote vai gravar (só o --trocar precisa dele). */
+function nomeDoKit(kit, slug) {
+  let nome;
+  try {
+    nome = JSON.parse(
+      readFileSync(path.join(kit, slug, "valores.json"), "utf8"),
+    )?.store_name;
+  } catch {
+    nome = undefined;
+  }
+  if (typeof nome !== "string" || nome.trim() === "") {
+    throw new ErroDaMarca(
+      `não consegui ler o nome da loja em ${slug}/valores.json: gere o pacote de novo. Nada foi feito.`,
+    );
+  }
+  return nome.trim();
+}
+
 // ─── a loja está em branco? (só leitura) ────────────────────────────────────
 
 /** UMA linha. `leitura_filtrada` verdadeiro = a segurança por linha vale para
@@ -203,6 +235,103 @@ async function exigirEmBranco(gestao, ref, dominio) {
   }
 }
 
+// ─── a base ainda não foi entregue? (só no --trocar, só leitura) ────────────
+
+/** UMA linha, como a de cima. */
+const SQL_DA_TROCA = `SELECT
+  row_security_active('public.marketplace_orders') AS leitura_filtrada,
+  EXISTS (SELECT 1 FROM public.marketplace_orders) AS tem_pedido,
+  (SELECT manutencao FROM public.store_config WHERE id = 1) AS manutencao,
+  (SELECT store_name FROM public.store_config WHERE id = 1) AS nome_atual,
+  to_regclass('public.ikcous_reserva_entrega') IS NOT NULL AS tem_reserva;`;
+
+/** Só em projeto que tem a tabela: consultar a que não existe é erro. */
+const SQL_RESERVA = `SELECT
+  row_security_active('public.ikcous_reserva_entrega') AS leitura_filtrada,
+  (SELECT COALESCE(jsonb_agg(jsonb_build_object('ref', ref, 'slug', slug,
+      'pronta', pronta, 'em_entrega', pedido_id IS NOT NULL)), '[]'::jsonb)
+    FROM public.ikcous_reserva_entrega) AS reservas;`;
+
+async function umaLinha(gestao, ref, sql) {
+  const linhas = await gestao.consultarBanco(ref, sql, {
+    somenteLeitura: true,
+  });
+  return Array.isArray(linhas) && linhas.length === 1 ? linhas[0] : null;
+}
+
+const semProva = () =>
+  new ErroDaMarca(
+    "não deu para provar que a base ainda não foi entregue (a leitura veio filtrada ou fora do formato); nada foi gravado.",
+    INCERTO,
+  );
+
+const paraATela = (nome) => nome.replace(/\p{Cc}/gu, " ");
+
+/** A marca gravada não é de outra loja que a que o pacote traz. */
+function exigirMarcaDestaLoja(atual, nova) {
+  if (
+    atual === "" ||
+    atual === nova ||
+    NOMES_PROVISORIOS.includes(atual) ||
+    NOMES_PROVISORIOS.includes(nova)
+  ) {
+    return;
+  }
+  throw new ErroDaMarca(
+    `esta base está montada com a marca de "${paraATela(atual)}" e o pacote é de "${paraATela(nova)}": não monte uma loja por cima de outra. Limpe a base antes (docs/runbooks/pedido-de-loja-nova.md, desistência) ou use outra. Nada foi gravado.`,
+  );
+}
+
+/** Devolve o nome gravado hoje na loja ("" = sem nome). */
+async function exigirBaseNaoEntregue(gestao, ref, slug) {
+  const l = await umaLinha(gestao, ref, SQL_DA_TROCA);
+  if (
+    l?.leitura_filtrada !== false ||
+    typeof l.tem_pedido !== "boolean" ||
+    typeof l.tem_reserva !== "boolean"
+  ) {
+    throw semProva();
+  }
+  if (l.tem_pedido) {
+    throw new ErroDaMarca(
+      "a loja já tem pedido: não é uma base em branco. Nada foi gravado.",
+    );
+  }
+  if (l.manutencao !== true) {
+    throw new ErroDaMarca(
+      "a loja não está em manutenção: a marca só se troca em base fora do ar. Nada foi gravado.",
+    );
+  }
+  const semReserva = () =>
+    new ErroDaMarca(
+      `este projeto não é uma base de entrega do endereço ${slug} (falta a linha única de ikcous_reserva_entrega com este ref e endereço): sem ela não dá para provar que a loja não foi entregue. Nada foi gravado.`,
+    );
+  if (!l.tem_reserva) throw semReserva();
+  const r = await umaLinha(gestao, ref, SQL_RESERVA);
+  if (r?.leitura_filtrada !== false || !Array.isArray(r.reservas)) {
+    throw semProva();
+  }
+  const [reserva] = r.reservas;
+  if (
+    r.reservas.length !== 1 ||
+    reserva?.ref !== ref ||
+    reserva.slug !== slug
+  ) {
+    throw semReserva();
+  }
+  if (reserva.pronta !== false) {
+    throw new ErroDaMarca(
+      "esta base já foi entregue: a marca se troca no painel da loja. Nada foi gravado.",
+    );
+  }
+  if (reserva.em_entrega !== false) {
+    throw new ErroDaMarca(
+      "a entrega desta base já começou (um pedido a reservou): espere terminar e troque a marca pelo painel. Nada foi gravado.",
+    );
+  }
+  return String(l.nome_atual ?? "").trim();
+}
+
 // ─── as chaves e o bootstrap ────────────────────────────────────────────────
 
 /** A publicável e a de serviço, da mesma lista. Só na memória. */
@@ -233,7 +362,7 @@ async function lerChaves(gestao, ref) {
 /** As saídas do identidade-bootstrap (CODIGOS_DE_SAIDA em
  * scripts/identidadeBootstrap.ts). Em 1 (inesperado, inclusive gravação sem
  * resposta) e 6 (prova falhou DEPOIS de gravar) a marca pode estar no banco. */
-function desfecho(codigo, slug) {
+function desfecho(codigo, slug, trocar) {
   if (codigo === 0) {
     return {
       veredito: SIM,
@@ -243,7 +372,9 @@ function desfecho(codigo, slug) {
   if (codigo === 1 || codigo === 6) {
     return {
       veredito: INCERTO,
-      mensagem: `o identidade-bootstrap parou sem confirmar (saída ${codigo}, motivo acima): a marca PODE ter sido gravada. Repetir não sobrescreve nada: se já gravou, ele responde que a marca já é essa.`,
+      mensagem: `o identidade-bootstrap parou sem confirmar (saída ${codigo}, motivo acima): a marca PODE ter sido gravada. ${
+        trocar ? "Repetir com o mesmo pacote" : "Repetir não sobrescreve nada"
+      }: se já gravou, ele responde que a marca já é essa.`,
     };
   }
   return {
@@ -262,6 +393,7 @@ async function executar(pedido, d, andamento) {
   const dominio = `${loja}.vercel.app`;
   exigirLojaNova(loja, ref, d.lojasBrutas);
   exigirKit(kit, loja, pedido.aplicar);
+  const nomeNovo = pedido.trocar ? nomeDoKit(kit, loja) : null;
 
   const acesso = criarAcessoOAuth({
     cofre: d.cofre,
@@ -276,13 +408,27 @@ async function executar(pedido, d, andamento) {
     fetch: d.fetch,
     prazoMs: d.prazoMs,
   });
-  await exigirEmBranco(gestao, ref, dominio);
+  /** No --trocar devolve o nome gravado hoje; sem ele, null. */
+  const conferirLoja = async () => {
+    await exigirEmBranco(gestao, ref, dominio);
+    if (!pedido.trocar) return null;
+    const atual = await exigirBaseNaoEntregue(gestao, ref, loja);
+    exigirMarcaDestaLoja(atual, nomeNovo);
+    return atual;
+  };
+  const nomeAtual = await conferirLoja();
   d.out(`Loja ${loja} (${dominio}), projeto ${ref}: em branco.`);
+  if (pedido.trocar) {
+    d.out(
+      `Base ainda não entregue, em manutenção e sem pedido. Nome gravado hoje: "${paraATela(nomeAtual) || "(sem nome)"}".`,
+    );
+  }
   if (!pedido.aplicar) {
     return {
       veredito: SIM,
-      mensagem:
-        "ensaio: nada foi gravado e a chave de serviço não foi lida. Para gravar, repita com --aplicar (uma marca que já esteja na loja só é conferida na gravação, que nunca sobrescreve).",
+      mensagem: pedido.trocar
+        ? "ensaio: nada foi gravado e a chave de serviço não foi lida. Para trocar a marca, repita com --trocar --aplicar."
+        : "ensaio: nada foi gravado e a chave de serviço não foi lida. Para gravar, repita com --aplicar (uma marca que já esteja na loja só é conferida na gravação, que nunca sobrescreve).",
     };
   }
 
@@ -308,10 +454,24 @@ async function executar(pedido, d, andamento) {
     VITE_SUPABASE_ANON_KEY: chaves.publica,
     SUPABASE_SERVICE_ROLE_KEY: chaves.servico,
   };
+  const trocarMarca = {
+    async conferirAntesDeGravar() {
+      try {
+        await conferirLoja();
+      } catch (e) {
+        d.out(textoSeguro(e));
+        throw e;
+      }
+    },
+  };
   andamento.gravando = true;
   return desfecho(
-    await d.bootstrap(argv, ambiente, { fetchImpl: d.fetch }),
+    await d.bootstrap(argv, ambiente, {
+      fetchImpl: d.fetch,
+      ...(pedido.trocar ? { trocarMarca } : {}),
+    }),
     loja,
+    pedido.trocar,
   );
 }
 
@@ -323,7 +483,8 @@ function textoSeguro(e) {
 }
 
 /**
- * @param {{ loja: string, ref: string, kit: string, aplicar?: boolean }} pedido
+ * @param {{ loja: string, ref: string, kit: string, aplicar?: boolean,
+ *   trocar?: boolean }} pedido
  * @returns {Promise<{ veredito: "SIM"|"NÃO"|"INCERTO", mensagem: string }>}
  */
 export async function marcaDaBase(pedido, deps = {}) {
