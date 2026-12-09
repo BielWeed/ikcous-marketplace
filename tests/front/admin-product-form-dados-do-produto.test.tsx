@@ -577,6 +577,44 @@ describe("AdminProductFormView — dados do produto", () => {
 
       expect(mocks.updateProduct.mock.calls[0]?.[1].price).toBe(80);
     });
+
+    it("campo que ela editou e o banco também mudou: o aviso do rascunho diz QUAL campo os dois aparelhos mudaram", async () => {
+      mocks.fetchProduct.mockResolvedValue(produtoDoBanco());
+      await montar("p-1");
+      await act(async () => {
+        digitar("product-sale-price", "9000");
+        await new Promise((r) => setTimeout(r, 300));
+      });
+      await esperar(1300);
+      await desmontar();
+
+      mocks.fetchProduct.mockResolvedValue(produtoDoBanco({ price: 150 }));
+      await montar("p-1");
+
+      const descricaoDoAviso = String(
+        (perguntaDoRascunho()?.[1] as { description?: string }).description,
+      );
+      expect(descricaoDoAviso).toContain(
+        "Você e outro aparelho mudaram: Preço de venda. Confira antes de salvar.",
+      );
+    });
+
+    it("controle: só o banco mudou o preço — avisa que o produto mudou, mas não fala em 'os dois aparelhos'", async () => {
+      mocks.fetchProduct.mockResolvedValue(produtoDoBanco());
+      await montar("p-1");
+      await mudarNome("Camiseta nova");
+      await esperar(1300);
+      await desmontar();
+
+      mocks.fetchProduct.mockResolvedValue(produtoDoBanco({ price: 150 }));
+      await montar("p-1");
+
+      const descricaoDoAviso = String(
+        (perguntaDoRascunho()?.[1] as { description?: string }).description,
+      );
+      expect(descricaoDoAviso).toMatch(/alterado depois/i);
+      expect(descricaoDoAviso).not.toContain("outro aparelho mudaram");
+    });
   });
 
   // ---------------------------------------------------------------------
