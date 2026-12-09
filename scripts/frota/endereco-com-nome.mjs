@@ -368,7 +368,8 @@ export function sqlDaCadernetaNova({ ref, slug, nome }) {
   exigirFormatos({ ref, slug, nome });
   return `BEGIN;
 INSERT INTO public.frota_enderecos_que_encaminham (host, loja_id, motivo)
-  VALUES ('${hostDe(nome)}', '${slug}', 'novo-em-preparo');
+  VALUES ('${hostDe(nome)}', '${slug}', 'novo-em-preparo')
+  ON CONFLICT (host) DO NOTHING;
 SELECT * FROM public.frota_trocar_dominio(
   p_id => '${slug}',
   p_ref => '${ref}',

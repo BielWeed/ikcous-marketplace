@@ -818,6 +818,9 @@ Deno.test("SQL da caderneta: usa a porta de troca, numa transação, só com for
   const sql = sqlDaCadernetaNova({ ref: REF, slug: SLUG, nome: NOME });
   assert(sql.startsWith("BEGIN;"));
   assertStringIncludes(sql, "'novo-em-preparo'");
+  // voltar a um nome já usado: a linha "antigo" dele continua lá. Sem isto o INSERT estoura a chave; se a linha for de OUTRA
+  // loja, a porta de troca recusa (SEM_PREPARO) e a transação inteira volta.
+  assertStringIncludes(sql, "ON CONFLICT (host) DO NOTHING;");
   assertStringIncludes(sql, "public.frota_trocar_dominio(");
   assertStringIncludes(sql, `p_de => '${NEUTRO}'`);
   assertStringIncludes(sql, `p_para => '${NOVO}'`);
