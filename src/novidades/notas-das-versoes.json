@@ -1,4 +1,17 @@
 {
+  "1.5.274": {
+    "titulo": "Pagamento e painel mais firmes",
+    "novidades": [],
+    "correcoes": [
+      "No cartão, se o login vencer no meio do pagamento ou o limite de tentativas for atingido, a tela explica o que aconteceu e oferece o Pix, sem dizer que há uma cobrança em dúvida.",
+      "Cancelar um pedido que já foi pago em outro aparelho não apaga mais o pedido pago.",
+      "Devolver o dinheiro de uma compra parcelada com juros não fica mais \"em andamento\" para sempre.",
+      "No painel, a ficha do pedido se atualiza sozinha quando o pedido é cancelado, e uma etiqueta cancelada não aparece mais como se estivesse valendo.",
+      "Restaurar um rascunho de produto não devolve mais o estoque antigo a um produto com todos os tamanhos desligados.",
+      "No login, o e-mail colado com espaços sobrando é aceito."
+    ],
+    "melhorias": []
+  },
   "1.5.273": {
     "titulo": "Listas de escolha de cara nova",
     "novidades": [],
