@@ -815,3 +815,53 @@ Deno.test("IKCOUS e Savy recusam mesmo com reserva pronta", async () => {
     assertEquals(t.s.chamadas, []);
   }
 });
+
+Deno.test("base em branco antes da entrega: preço de exemplo com estoque 0 entra e liga", async () => {
+  const lista = {
+    ref: REF,
+    produtos: [
+      {
+        numero: 1,
+        nome: "Bolsa Exemplo",
+        preco: "99,90",
+        fontePreco: "EXEMPLO",
+        estoque: 0,
+      },
+      {
+        numero: 2,
+        nome: "Tênis Exemplo",
+        preco: "99,90",
+        fontePreco: "EXEMPLO",
+        variacoes: [{ nome: "Tamanho", valor: "37", estoque: 0 }],
+      },
+    ],
+  };
+  // a reserva da base existe e ninguém a pegou: loja ainda não entregue
+  const t = await montar({ lista, reserva: [{ ref: REF, pronta: false }] });
+  const r = await t.gravar();
+  assertEquals(r.veredito, "SIM", r.mensagem);
+  assertEquals(
+    t.s.db.produtos.map((p) => [p.preco_venda, p.estoque, p.ativo]),
+    [
+      [99.9, 0, true],
+      [99.9, 0, true],
+    ],
+  );
+  assertEquals(
+    t.s.db.product_variants.map((v) => v.stock_increment),
+    [0],
+  );
+  // carregar não cria conta nem mexe nos ajustes: a base segue em branco e em
+  // manutenção, como o botão da entrega exige
+  for (const c of daLoja(t.s)) {
+    assert(
+      !/\/auth\/|store_config|profiles|dono_da_loja|\/rpc\//.test(c.url),
+      c.url,
+    );
+  }
+  assert(
+    t.s.chamadas
+      .filter((c) => c.url.includes("database/query"))
+      .every((c) => JSON.parse(c.corpo).read_only === true),
+  );
+});

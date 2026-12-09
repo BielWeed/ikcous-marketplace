@@ -48,7 +48,9 @@
   "enderecosDeReserva": [
     "ickous-marketplace.vercel.app",
     "savycollection.vercel.app",
-    "pequitech1.vercel.app"
+    "pequitech1.vercel.app",
+    "vitrine-m3p8.vercel.app",
+    "vitrine-r5t4.vercel.app"
   ],
   "reservaDaCaderneta": { "globalConfigId": null, "chave": "reserva_v1" },
   "_comentario": {

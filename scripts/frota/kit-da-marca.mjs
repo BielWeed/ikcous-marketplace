@@ -30,7 +30,7 @@ const OBRIGATORIAS = [
   "destaque",
 ];
 
-async function carregarNucleo() {
+export async function carregarNucleo() {
   const bundle = await esbuild.build({
     entryPoints: [path.join(raiz, "scripts", "kitDaMarca.ts")],
     bundle: true,

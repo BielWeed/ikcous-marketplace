@@ -1330,6 +1330,50 @@
         "credenciais-email",
         "auth-send-email"
       ]
+    },
+    "ovlycjaiopdpuahgsyjv": {
+      "nome": "vitrine-m3p8",
+      "migrations": "vitrine-m3p8",
+      "functions": "vitrine-m3p8",
+      "enderecoDeReserva": "vitrine-m3p8.vercel.app",
+      "projetosNoMesmoBanco": [],
+      "functionsPublicaveis": [
+        "criar-pagamento",
+        "webhook-mercadopago",
+        "reconciliar-pagamentos",
+        "estornar-pagamento",
+        "credenciais-mercado-pago",
+        "send-order-confirmation",
+        "calculate-shipping",
+        "notify-new-order",
+        "send-otp-email",
+        "melhor-envio-etiqueta",
+        "send-push",
+        "credenciais-email",
+        "auth-send-email"
+      ]
+    },
+    "grkcaeiruvpwfjnznbse": {
+      "nome": "vitrine-r5t4",
+      "migrations": "vitrine-r5t4",
+      "functions": "vitrine-r5t4",
+      "enderecoDeReserva": "vitrine-r5t4.vercel.app",
+      "projetosNoMesmoBanco": [],
+      "functionsPublicaveis": [
+        "criar-pagamento",
+        "webhook-mercadopago",
+        "reconciliar-pagamentos",
+        "estornar-pagamento",
+        "credenciais-mercado-pago",
+        "send-order-confirmation",
+        "calculate-shipping",
+        "notify-new-order",
+        "send-otp-email",
+        "melhor-envio-etiqueta",
+        "send-push",
+        "credenciais-email",
+        "auth-send-email"
+      ]
     }
   }
 }

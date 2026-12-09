@@ -22,6 +22,7 @@ import {
   principal,
   quotarComando,
 } from "../../scripts/identidade-bootstrap.mjs";
+import type { FabricasLancador } from "../../scripts/identidade-bootstrap.mjs";
 import {
   CODIGOS_DE_SAIDA,
   canonico,
@@ -311,7 +312,11 @@ function apiFalsa(
     throw new Error("alvo novo não usa a conexão ou o CLI legados");
   });
   const erros: string[] = [];
-  const rodarNovo = async (argv: string[], supabaseUrl = SUPABASE_URL) => {
+  const rodarNovo = async (
+    argv: string[],
+    supabaseUrl = SUPABASE_URL,
+    extras: Partial<FabricasLancador> = {},
+  ) => {
     const logs = vi.spyOn(console, "log").mockImplementation(() => {});
     const stderr = vi
       .spyOn(console, "error")
@@ -324,7 +329,7 @@ function apiFalsa(
           VITE_SUPABASE_ANON_KEY: chavePublica,
           SUPABASE_SERVICE_ROLE_KEY: CHAVE_SERVICO_FALSA,
         },
-        { fetchImpl, portaBanco: legado, portaStorage: legado },
+        { fetchImpl, portaBanco: legado, portaStorage: legado, ...extras },
       );
     } finally {
       logs.mockRestore();
@@ -939,5 +944,88 @@ describe("principal (lancador)", () => {
     // nem o do proprio --saida (que tambem carrega o nome de usuario do SO).
     expect(tudo).not.toContain(kitRoot);
     expect(tudo).not.toContain(dir);
+  });
+});
+
+describe("trocar a marca gravada: só por quem importa o lançador", () => {
+  const outraMarca: IdentidadeLida = {
+    revision: "7",
+    identity: { ...linhaNula.identity, store_name: "Loja" },
+  };
+  const gravou = (chamadas: string[]) => chamadas.includes("gravar");
+
+  it("na linha de comando não existe flag que sobrescreva", async () => {
+    const api = apiFalsa(DOMINIO_NOVO, outraMarca);
+    const argv = [...(await prepararAlvoNovo()), ...opcaoAplicar()];
+    expect(await api.rodarNovo(argv)).toBe(CODIGOS_DE_SAIDA.recusa);
+    for (const flag of ["--trocar", "--substituir"]) {
+      expect(await api.rodarNovo([...argv, flag])).toBe(
+        CODIGOS_DE_SAIDA.entrada,
+      );
+    }
+    expect(gravou(api.chamadas)).toBe(false);
+  });
+
+  it("grava por cima só depois de conferir de novo", async () => {
+    const api = apiFalsa(DOMINIO_NOVO, outraMarca);
+    const argv = [...(await prepararAlvoNovo()), ...opcaoAplicar()];
+    const conferirAntesDeGravar = vi.fn(async () => {
+      expect(gravou(api.chamadas)).toBe(false);
+    });
+    expect(
+      await api.rodarNovo(argv, SUPABASE_URL, {
+        trocarMarca: { conferirAntesDeGravar },
+      }),
+    ).toBe(CODIGOS_DE_SAIDA.ok);
+    expect(conferirAntesDeGravar).toHaveBeenCalledOnce();
+    expect(api.linha().identity.store_name).toBe(valoresBase.store_name);
+  });
+
+  it("conferência que falha antes de gravar: recusa e nada muda", async () => {
+    const api = apiFalsa(DOMINIO_NOVO, outraMarca);
+    const argv = [...(await prepararAlvoNovo()), ...opcaoAplicar()];
+    expect(
+      await api.rodarNovo(argv, SUPABASE_URL, {
+        trocarMarca: {
+          conferirAntesDeGravar: async () => {
+            throw new Error("a entrega começou");
+          },
+        },
+      }),
+    ).toBe(CODIGOS_DE_SAIDA.recusa);
+    expect(gravou(api.chamadas)).toBe(false);
+    expect(api.linha().identity.store_name).toBe("Loja");
+  });
+
+  it("não vale para as lojas que já vendem (--loja ikcous)", async () => {
+    await kitSintetico();
+    const f = portasFalsas(outraMarca);
+    const erro = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const exit = await principal(
+        [
+          "--kit",
+          path.join(dir, "kit"),
+          "--loja",
+          "ikcous",
+          "--valores",
+          await prepararValores(),
+          "--workdir-supabase",
+          dir,
+          ...opcaoAplicar(),
+        ],
+        envFalso(),
+        {
+          portaBanco: () => f.portas.banco,
+          portaStorage: () => f.portas.storage,
+          fetchImpl: f.portas.fetchImpl,
+          trocarMarca: { conferirAntesDeGravar: async () => {} },
+        },
+      );
+      expect(exit).toBe(CODIGOS_DE_SAIDA.entrada);
+    } finally {
+      erro.mockRestore();
+    }
+    expect(f.chamadas).toEqual([]);
   });
 });

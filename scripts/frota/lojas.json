@@ -34,6 +34,20 @@
       "apelido": "vitrine-k7m2",
       "segredoDoToken": "SUPABASE_ACCESS_TOKEN_LOJAS",
       "functionsNomeadas": true
+    },
+    "vitrine-m3p8": {
+      "ref": "ovlycjaiopdpuahgsyjv",
+      "classe": "assinante",
+      "apelido": "vitrine-m3p8",
+      "segredoDoToken": "SUPABASE_ACCESS_TOKEN_LOJAS",
+      "functionsNomeadas": true
+    },
+    "vitrine-r5t4": {
+      "ref": "grkcaeiruvpwfjnznbse",
+      "classe": "assinante",
+      "apelido": "vitrine-r5t4",
+      "segredoDoToken": "SUPABASE_ACCESS_TOKEN_LOJAS",
+      "functionsNomeadas": true
     }
   }
 }
