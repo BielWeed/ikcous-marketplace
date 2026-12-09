@@ -570,6 +570,11 @@ describe("EtiquetaDoPedidoCard", () => {
       },
     });
     await abrirCard();
+    // O banco já tem a etiqueta que a edge diz existir; a tela a relê depois.
+    pedidoState.data = pedido({
+      shipping_label_id: "lbl-existia",
+      shipping_label_url: "https://melhorenvio.com.br/imprimir/existia",
+    });
 
     await act(async () => {
       botao("Gerar etiqueta")?.click();

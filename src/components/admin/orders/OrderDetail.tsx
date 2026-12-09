@@ -1621,6 +1621,16 @@ function OrderLogisticsCard({
           className="h-11 rounded-xl border-admin-border bg-zinc-950 font-mono text-sm text-white focus:border-admin-gold/30 lg:max-w-lg"
           disabled={isSavingTracking}
         />
+        {/* Código que já está salvo (inclusive o de outro aparelho): ver antes
+            do 2º "Salvar" sem cancelar a edição e perder o que foi digitado. */}
+        {localTrackingCode && localTrackingCode !== trackingValue && (
+          <p
+            role="status"
+            className="break-all text-xs text-admin-gold lg:max-w-lg"
+          >
+            Salvo agora: {localTrackingCode}
+          </p>
+        )}
         <div className="flex justify-end gap-2 lg:max-w-lg">
           <Button
             size="sm"

@@ -608,9 +608,9 @@ export const EtiquetaDoPedidoCard = memo(function EtiquetaDoPedidoCard({
           ? "Este pedido já tinha etiqueta gerada — nada foi comprado de novo."
           : "Etiqueta gerada com sucesso!",
       );
-      if (!data.already) {
-        void fetchPedido({ silencioso: true });
-      }
+      // Sempre relê, também no `already`: a etiqueta pode ter sido cancelada
+      // no Melhor Envio sem nenhum evento ao vivo avisar esta tela.
+      void fetchPedido({ silencioso: true });
       if (data?.tracking_code) {
         onTrackingAtualizado?.(orderIdDoClique, String(data.tracking_code));
       }
