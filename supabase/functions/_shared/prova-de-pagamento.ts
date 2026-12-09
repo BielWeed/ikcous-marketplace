@@ -190,6 +190,28 @@ export function conferirValorDoPagamento(
 }
 
 /**
+ * A captura FINANCIADA da order, em centavos: crédito 2..12x cuja captura
+ * passa do principal e foi conferida pela MESMA régua da aprovação
+ * (`conferirValorDoPagamento`: juros até o teto, parcelas coerentes). `null`
+ * quando não há captura provada acima do principal (à vista, débito, PIX,
+ * sem juros, captura ilegível ou acima do teto) — nunca um palpite. Fonte
+ * única para o webhook (estorno integral externo) e para o executor de
+ * estorno do app (`estorno.ts`).
+ */
+export function capturaFinanciadaEmCentavos(
+  order: Record<string, unknown> | null | undefined,
+  totalRelido: unknown,
+): number | null {
+  if (!order || typeof order !== "object") return null;
+  const conferencia = conferirValorDoPagamento(extrairValorDaOrder(order), totalRelido, order);
+  if (!conferencia.provado || tipoDoPagamentoDaOrder(order) !== "credit_card" ||
+    (parcelasDaOrder(order) ?? 0) <= 1) return null;
+  const pago = comoNumero(valorCapturado(order));
+  if (pago === null || Math.round(pago * 100) <= Math.round(conferencia.total * 100)) return null;
+  return Math.round(pago * 100);
+}
+
+/**
  * Exceção estreita do estorno integral financiado: o ledger só comporta o
  * principal do pedido. Exige a mesma régua da aprovação e a captura inteira
  * já devolvida, nunca o status agregado da order. Um refund repetido não soma.
@@ -200,11 +222,8 @@ export function estornoIntegralComJurosComprovado(
   refunds: Array<Record<string, unknown>>,
   statusConcluido: "processed" | "approved",
 ): boolean {
-  const conferencia = conferirValorDoPagamento(extrairValorDaOrder(order), totalRelido, order);
-  if (!conferencia.provado || tipoDoPagamentoDaOrder(order) !== "credit_card" ||
-    (parcelasDaOrder(order) ?? 0) <= 1) return false;
-  const pago = comoNumero(valorCapturado(order));
-  if (pago === null || Math.round(pago * 100) <= Math.round(conferencia.total * 100)) return false;
+  const capturado = capturaFinanciadaEmCentavos(order, totalRelido);
+  if (capturado === null) return false;
   const porId = new Map<string, number>();
   for (const refund of refunds) {
     if (refund.status !== statusConcluido) continue;
@@ -216,7 +235,7 @@ export function estornoIntegralComJurosComprovado(
     porId.set(id, centavos);
   }
   const devolvido = Array.from(porId.values()).reduce((soma, valor) => soma + valor, 0);
-  return Number.isSafeInteger(devolvido) && devolvido >= Math.round(pago * 100);
+  return Number.isSafeInteger(devolvido) && devolvido >= capturado;
 }
 
 /**

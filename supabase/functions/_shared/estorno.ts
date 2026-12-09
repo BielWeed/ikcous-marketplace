@@ -36,6 +36,7 @@ import {
   idEhClassico,
   resumoSemDadoPessoal,
 } from "./mercadopago.ts";
+import { capturaFinanciadaEmCentavos } from "./prova-de-pagamento.ts";
 
 export type LinhaEstorno = {
   id: string;
@@ -445,6 +446,44 @@ function emCentavos(valor: number): number {
 }
 
 /**
+ * ESTORNO INTEGRAL DE CARTÃO PARCELADO COM JUROS (caça r0912, achado 1). O
+ * pedido grava o PRINCIPAL (`total` = 100,00) e o cartão capturou o valor
+ * FINANCIADO (111,23): a devolução total (POST sem `amount`) volta pela captura,
+ * e a exigência de igualdade com a linha (11123 === 10000) nunca fechava — a
+ * linha era dada como concluída antes de o MP terminar, ficava sem id ou presa
+ * em_processamento. Devolve a captura em centavos quando UM refund desse valor
+ * pode ser tomado como o da linha; `null` em qualquer outro caso (o contrato de
+ * antes, igualdade com a linha, segue valendo). Só vale quando TUDO fecha:
+ *   * a linha cobre o TOTAL do pedido e nada foi devolvido antes (o reembolso
+ *     integral; parcial nunca);
+ *   * `ordemComCaptura` (a order do GET autenticado, com o pagamento) prova a
+ *     captura financiada pela régua de juros da casa (`prova-de-pagamento.ts`:
+ *     crédito 2..12x, juros até o teto, parcelas coerentes); sem juros, à vista,
+ *     débito, PIX ou captura ilegível: `null`;
+ *   * a lista de reembolsos tem no máximo UM vivo (os mortos não contam): dois
+ *     refunds que somam a captura continuam sendo "devolvido por fora, em
+ *     parcelas" — nunca duas devoluções tomadas por uma.
+ * Quem usa só aceita refund de valor IGUAL à captura (nunca acima, nunca abaixo).
+ */
+function valorFinanciadoDaLinha(args: {
+  ordemComCaptura: Record<string, unknown> | null | undefined;
+  ordemComRefunds: Record<string, unknown>;
+  linha: LinhaEstorno;
+  pedido: PedidoParaEstorno;
+}): number | null {
+  const { ordemComCaptura, ordemComRefunds, linha, pedido } = args;
+  if (!ordemComCaptura) return null;
+  const centavosDoTotal = emCentavos(pedido.total);
+  if (emCentavos(linha.amount) !== centavosDoTotal || emCentavos(pedido.valor_estornado) !== 0) return null;
+  const captura = capturaFinanciadaEmCentavos(ordemComCaptura, pedido.total);
+  if (captura === null || captura <= centavosDoTotal) return null;
+  const vivos = refundsDaOrder(ordemComRefunds).filter(
+    (r) => !STATUS_REFUND_MORTO.has(String(r.status ?? "").trim().toLowerCase()),
+  );
+  return vivos.length <= 1 ? captura : null;
+}
+
+/**
  * Guarda de pré-condições, ANTES de chamar o MP. Tudo o que ela recusa nem
  * chega a gastar tentativa nem a expor a chave de idempotência — por isso o
  * resultado vira `recusado` na linha, não `falhou`.
@@ -719,19 +758,24 @@ function idComoString(valor: unknown): string {
 function respostaTemRefundDoValorDaLinha(
   c: Record<string, unknown>,
   linha: LinhaEstorno,
+  financiadoEmCentavos: number | null = null,
 ): boolean {
   const centavosDaLinha = emCentavos(linha.amount);
   return refundsDaOrder(c).some((r) => {
     const temId = (typeof r.id === "string" && r.id !== "") || typeof r.id === "number";
     const valor = Number(r.amount);
-    return temId && Number.isFinite(valor) && emCentavos(valor) === centavosDaLinha;
+    return temId && Number.isFinite(valor) &&
+      (emCentavos(valor) === centavosDaLinha || emCentavos(valor) === financiadoEmCentavos);
   });
 }
 
+// `financiadoEmCentavos` (r0912, ver `valorFinanciadoDaLinha`): além do valor da
+// linha, o refund pela captura financiada do pedido integral é o da linha.
 function refundDaLinhaNaResposta(
   c: Record<string, unknown>,
   linha: LinhaEstorno,
   idsJaReivindicados: string[] = [],
+  financiadoEmCentavos: number | null = null,
 ): Record<string, unknown> | null {
     const centavosDaLinha = emCentavos(linha.amount);
     const reivindicados = new Set(idsJaReivindicados);
@@ -742,7 +786,8 @@ function refundDaLinhaNaResposta(
     const doValorDaLinha = comId.filter((r) => {
         const valor = Number(r.amount);
         return Number.isFinite(valor) &&
-            emCentavos(valor) === centavosDaLinha;
+            (emCentavos(valor) === centavosDaLinha ||
+              emCentavos(valor) === financiadoEmCentavos);
     });
     const candidatos = doValorDaLinha.length > 0 ? doValorDaLinha : [];
     if (candidatos.length === 0) return null;
@@ -895,6 +940,8 @@ function interpretarOrders(
   corpo: unknown,
   linha: LinhaEstorno,
   idsJaReivindicados: string[] = [],
+  pedido?: PedidoParaEstorno,
+  ordemComCaptura?: Record<string, unknown> | null,
 ): ResultadoEstorno {
   if (status >= 300 && status < 400) {
     return {
@@ -974,8 +1021,15 @@ function interpretarOrders(
       // cron/webhook esclarece pela consulta, que já é terminais-estrita).
       // Sem candidato legível do valor da linha: contrato do E14 original —
       // concluido com id vazio, quem preenche é a consulta (GET).
-      const refundDaLinha = refundDaLinhaNaResposta(c, linha, idsJaReivindicados);
-      if (refundDaLinha === null && respostaTemRefundDoValorDaLinha(c, linha)) {
+      // r0912: pedido integral de cartão parcelado com juros — o MP devolve
+      // pela captura financiada; esse refund é o da linha (ver
+      // `valorFinanciadoDaLinha`). A resposta do POST não traz o pagamento: a
+      // captura vem da order do GET que o executor já fez antes do POST.
+      const financiado = pedido
+        ? valorFinanciadoDaLinha({ ordemComCaptura, ordemComRefunds: c, linha, pedido })
+        : null;
+      const refundDaLinha = refundDaLinhaNaResposta(c, linha, idsJaReivindicados, financiado);
+      if (refundDaLinha === null && respostaTemRefundDoValorDaLinha(c, linha, financiado)) {
         // B1: o refund do valor da linha está na resposta, mas já é de
         // OUTRA linha — a consulta (GET), que passa pelo índice único,
         // decide. Nunca "concluido sem id" aqui (ver a função acima).
@@ -1070,6 +1124,10 @@ export function interpretarResposta(
   // Lote A (A6): ids que OUTRAS linhas do pedido já têm — ver
   // `refundDaLinhaNaResposta`. Opcional: sem a lista, o contrato de antes.
   idsJaReivindicados: string[] = [],
+  // r0912: a order do GET autenticado (com o pagamento) feito antes do POST —
+  // de onde sai a captura do cartão parcelado com juros. Só a rota Orders usa;
+  // ausente = o contrato de antes (refund só do valor da linha).
+  ordemComCaptura: Record<string, unknown> | null = null,
 ): ResultadoEstorno {
   // Código NOMEADO tem prioridade sobre o status HTTP (mesma regra de
   // `interpretarOrders`), nas duas APIs: dinheiro em movimento continua
@@ -1092,7 +1150,7 @@ export function interpretarResposta(
   if (idEhClassico(pedido.gateway_payment_id)) {
     return interpretarPayments(status, corpo, linha);
   }
-  return interpretarOrders(status, corpo, linha, idsJaReivindicados);
+  return interpretarOrders(status, corpo, linha, idsJaReivindicados, pedido, ordemComCaptura);
 }
 
 /** Os códigos cujo veredito final depende de uma CONSULTA (GET). */
@@ -1200,13 +1258,19 @@ function refundQueCobreALinha(
   linha: LinhaEstorno,
   statusTerminal: string,
   idsJaReivindicados: string[],
+  // r0912 (`valorFinanciadoDaLinha`): a captura financiada do pedido integral
+  // também casa — exatamente ela, nunca acima nem abaixo.
+  financiadoEmCentavos: number | null = null,
 ): Record<string, unknown> | null {
   const centavosDaLinha = emCentavos(linha.amount);
   const reivindicados = new Set(idsJaReivindicados);
   const candidatos = refunds.filter((r) => {
     if (r.status !== statusTerminal) return false;
     const valor = Number(r.amount);
-    if (!Number.isFinite(valor) || emCentavos(valor) !== centavosDaLinha) {
+    if (
+      !Number.isFinite(valor) ||
+      (emCentavos(valor) !== centavosDaLinha && emCentavos(valor) !== financiadoEmCentavos)
+    ) {
       return false;
     }
     if (r.id === undefined || r.id === null) return false;
@@ -1472,11 +1536,22 @@ export function decidirConclusaoPelaConsulta(args: {
   const refundsProcessed = refundsDaOrder(corpo).filter(
     (r) => r.status === STATUS_REFUND_CONCLUIDO,
   );
+  // r0912: pedido integral de cartão parcelado com juros — o refund pela
+  // captura financiada (111,23) é o da linha de 100,00 (`valorFinanciadoDaLinha`).
+  // A soma bruta da guarda (b) abaixo já o cobre (111,23 >= 0 + 100,00); o
+  // ledger continua somando o principal (`valor: linha.amount`).
+  const financiado = valorFinanciadoDaLinha({
+    ordemComCaptura: corpo,
+    ordemComRefunds: corpo,
+    linha,
+    pedido,
+  });
   const candidato = refundQueCobreALinha(
     refundsProcessed,
     linha,
     STATUS_REFUND_CONCLUIDO,
     idsJaReivindicados,
+    financiado,
   );
   if (candidato === null) {
     // AC2-a (docstring acima): soma LIVRE dos refunds processed.
@@ -2161,6 +2236,10 @@ export async function executarEstorno(args: {
   }
 
   let transacaoDaOrder: string | null | undefined;
+  // A order do GET antes do POST (com o pagamento): é dela que sai a captura do
+  // cartão parcelado com juros (`valorFinanciadoDaLinha`), que a resposta do
+  // POST não traz. Sem ela (só o id da transação injetado), o contrato de antes.
+  let orderDaCaptura: Record<string, unknown> | null = null;
   if (!idEhClassico(pedido.gateway_payment_id)) {
     if (!args.consultarOrderDoEstorno && !args.consultarTransacaoDaOrder) {
       return {
@@ -2197,6 +2276,7 @@ export async function executarEstorno(args: {
     if (orderConsultada) {
       const bloqueio = conferirReembolsosDoMpAntesDoPost({ order: orderConsultada, linha, pedido });
       if (bloqueio) return bloqueio;
+      orderDaCaptura = orderConsultada;
     }
   }
 
@@ -2313,6 +2393,7 @@ export async function executarEstorno(args: {
     linha,
     pedidoRelido,
     args.idsJaReivindicados ?? [],
+    orderDaCaptura,
   );
 
   // O Retry-After mora no header da resposta, que o interpretar (puro) não
