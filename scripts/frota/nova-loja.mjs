@@ -995,7 +995,7 @@ const RE_HOST_DA_LOJA = /^[a-z][a-z0-9-]{0,61}[a-z0-9]\.vercel\.app$/;
  * "este endereço é de OUTRO projeto ou de OUTRA conta". O que a CLI imprime
  * de verdade num endereço alheio sai do ensaio M2; código fora daqui nunca
  * vira "escolha outro nome". */
-const CODIGOS_DE_ENDERECO_ALHEIO = new Set(["domain_already_in_use"]);
+export const CODIGOS_DE_ENDERECO_ALHEIO = new Set(["domain_already_in_use"]);
 /** O código da leitura de um domínio que não está no projeto (GET 404). */
 const CODIGO_FORA_DO_PROJETO = "not_found";
 /** A CLI 53 não imprime o JSON do erro: todo HTTP fora de 2xx sai com código 1,
@@ -1019,7 +1019,7 @@ const CONFERIR_QUEM_ADICIONOU = (slug, alvo) =>
   `Confira no painel da Vercel, no registro Activity do time (time ${alvo.escopo}, projeto ${alvo.id}), quem adicionou ${alvo.host} e quando. Se foi você, nesta loja (o registro de adição é seu): tire ${alvo.host} do projeto em Settings > Domains e repita node scripts/frota/nova-loja.mjs endereco --loja ${slug} --aplicar; a próxima rodada reserva de novo e confirma. Se não foi este operador nesta loja, escolha outro nome.`;
 
 /** O alvo na Vercel: { alvo } ou { r } (NÃO, nada rodou). */
-function alvoNaVercel(d, slug) {
+export function alvoNaVercel(d, slug) {
   let p;
   try {
     p = d.politica()?.projetoVercel;
@@ -1115,7 +1115,7 @@ function enderecoOcupadoNoCadastro(d, slug, e) {
 
 /** O JSON que a CLI imprimiu (sem as linhas <claude-code-hint> que ela
  * intercala); undefined se não for JSON. Nunca ecoa o texto. */
-function jsonDaCli(texto) {
+export function jsonDaCli(texto) {
   const limpo = String(texto ?? "")
     .split("\n")
     .filter((l) => !/^<claude-code-hint\b/.test(l))
@@ -1130,7 +1130,7 @@ function jsonDaCli(texto) {
 }
 
 /** O código de erro da Vercel na saída da CLI (stdout ou stderr), se legível. */
-function codigoDaVercel(s) {
+export function codigoDaVercel(s) {
   const j = jsonDaCli(s?.saida) ?? jsonDaCli(s?.erro);
   const c = j?.error?.code;
   return typeof c === "string" && RE_CODIGO_DA_VERCEL.test(c) ? c : null;
@@ -1150,7 +1150,7 @@ const erroEmTexto = (s) =>
     : [];
 
 /** O status 4xx de uma recusa em texto, ou null. Nunca ecoa o texto. */
-function statusDaRecusaEmTexto(s) {
+export function statusDaRecusaEmTexto(s) {
   const [primeira, ...resto] = erroEmTexto(s);
   const m = RE_RECUSA_EM_TEXTO.exec(primeira ?? "");
   return m && resto.every((l) => RE_LINHA_DE_LINK.test(l))
@@ -1167,7 +1167,7 @@ const argsDaLeitura = (a) => [
   "--scope",
   a.escopo,
 ];
-const argsDaReserva = (a) => [
+export const argsDaReserva = (a) => [
   "api",
   `/v10/projects/${a.id}/domains?teamId=${a.time}`,
   "-X",
@@ -1193,7 +1193,7 @@ const argsDoDesfazer = (a) => [
 ];
 
 /** Lê o domínio no projeto: { noProjeto, verificado } ou { ilegivel }. */
-async function lerEnderecoNoProjeto(d, a) {
+export async function lerEnderecoNoProjeto(d, a) {
   let s;
   try {
     s = await d.vercel(argsDaLeitura(a));
@@ -2365,6 +2365,21 @@ async function passoFicha(pedido, d) {
 /** O domínio da loja nova: o mesmo que o cadastro grava em frota_lojas
  * (cadastroGerado). Só o host, sem https://. */
 const dominioDaLoja = (slug) => `${slug}.vercel.app`;
+
+/** O endereço que a loja USA, para o conferir: o do canal dela no cadastro
+ * (o endereco-com-nome.mjs o troca pelo nome da lojista); sem canal desta loja
+ * legível, <slug>.vercel.app. */
+function dominioNoCadastro(d, slug, ref) {
+  try {
+    const canais = d.canaisBrutos()?.canais;
+    const c = Object.hasOwn(canais, ref) ? Reflect.get(canais, ref) : null;
+    const host = String(c?.enderecoDeReserva);
+    if (c?.nome === slug && RE_HOST_DA_LOJA.test(host)) return host;
+  } catch {
+    // cadastro ilegível: vale o endereço de nascença
+  }
+  return dominioDaLoja(slug);
+}
 
 /** Os scripts B, rodados à mão, mandam "rodar de novo SEM --aplicar" para ler
  * o estado. Pelo nova-loja isso não lê nada (sem --aplicar é ENSAIO, 0
@@ -4377,7 +4392,7 @@ async function conferirNaLoja(pedido, d, ref, org, item) {
           "a ficha id = 1 existe, mas sem a marca da migration 20261540000000: conferir quem a criou.",
         );
       else item("ficha", SIM, "store_config id = 1 com a marca da migration.");
-      const esperado = dominioDaLoja(pedido.slug);
+      const esperado = dominioNoCadastro(d, pedido.slug, ref);
       if (l.dominio_publico === esperado)
         item("dominio", SIM, `a ficha declara ${esperado}.`);
       else if (l.dominio_publico === null)
@@ -4510,10 +4525,11 @@ async function conferirNaLoja(pedido, d, ref, org, item) {
 
   // login: o B4 sem aplicar (só GET), no domínio da loja
   try {
+    const dominio = dominioNoCadastro(d, pedido.slug, ref);
     const r = await configurarLoginNovo({
       cliente: leitura,
       ref,
-      dominio: dominioDaLoja(pedido.slug),
+      dominio,
       aplicar: false,
     });
     const linhas = (Array.isArray(r?.linhas) ? r.linhas : []).map(String);
@@ -4522,7 +4538,7 @@ async function conferirNaLoja(pedido, d, ref, org, item) {
       "login",
       v,
       v === SIM
-        ? `endereços de https://${dominioDaLoja(pedido.slug)} e gancho de e-mail preparado conferidos.`
+        ? `endereços de https://${dominio} e gancho de e-mail preparado conferidos.`
         : resumoDoB4(linhas).slice(0, 600),
     );
   } catch (erro) {

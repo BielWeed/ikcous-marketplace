@@ -1313,7 +1313,7 @@
       "nome": "vitrine-k7m2",
       "migrations": "vitrine-k7m2",
       "functions": "vitrine-k7m2",
-      "enderecoDeReserva": "vitrine-k7m2.vercel.app",
+      "enderecoDeReserva": "pequitech1.vercel.app",
       "projetosNoMesmoBanco": [],
       "functionsPublicaveis": [
         "criar-pagamento",

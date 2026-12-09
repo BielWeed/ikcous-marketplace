@@ -74,9 +74,14 @@ export const lojasDePartida = (texto: string) =>
 export const canaisDePartida = (texto: string) =>
   semAsOutras(texto, "canais", CANAIS_DE_SEMPRE);
 
-/** A política com a lista de reserva só das quatro de sempre; o resto é a real. */
+/** A política com a lista de reserva só das quatro de sempre e sem os endereços
+ * neutros em manutenção (loja que trocou de nome não existe no ponto de
+ * partida); o resto é a real. */
 export const politicaDePartida = (politica: any) => ({
   ...politica,
+  enderecosEsperados: politica.enderecosEsperados.filter(
+    (e: any) => e.estado !== "manutencao",
+  ),
   enderecosDeReserva: politica.enderecosDeReserva.filter((d: string) =>
     RESERVAS_DE_SEMPRE.includes(d),
   ),
@@ -87,7 +92,11 @@ export function textoDaPoliticaDePartida(texto: string): string {
   const itens = politicaDePartida(JSON.parse(texto))
     .enderecosDeReserva.map((d: string) => `    "${d}"`)
     .join(`,${nl}`);
-  return texto.replace(
+  const semManutencao = texto.replace(
+    /,\r?\n {4}\{\r?\n {6}"dominio": "[^"]+",\r?\n {6}"estado": "manutencao"\r?\n {4}\}/g,
+    "",
+  );
+  return semManutencao.replace(
     /^ {2}"enderecosDeReserva": \[[^\]]*\]/m,
     `  "enderecosDeReserva": [${nl}${itens}${nl}  ]`,
   );
