@@ -944,6 +944,14 @@ export const RealtimeSyncEngine = {
                 deleteId,
               );
               productId = variant?.productId;
+              // Gaveta vazia (a carga inicial só grava "products"): a
+              // variação mora na lista do próprio produto.
+              if (!productId) {
+                const produtos = await vault.getAll<Product>("products");
+                productId = produtos.find((p) =>
+                  p.variants?.some((v) => v.id === deleteId),
+                )?.id;
+              }
             }
 
             await vault.deleteById(config.store, deleteId);

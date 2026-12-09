@@ -2207,8 +2207,6 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                 (v) => !identidadesDoRascunho.has(chaveDaIdentidade(v)),
               )
             : voltamDoBanco;
-          const gradeMudouPelaBase =
-            exclusoesDaLojista.length > 0 || voltamDoBanco.length > 0;
 
           // Only prompt if the draft actually contains modified data compared to DB (initialData)
           const draftFields = {
@@ -2217,11 +2215,10 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
             price: parsed.price ?? initialData.price,
             costPrice: parsed.costPrice ?? initialData.costPrice,
             originalPrice: parsed.originalPrice ?? initialData.originalPrice,
-            // O do banco de hoje; só se a grade mudou pela exclusão/variação
-            // nova é a soma do que FICA (o mesmo cálculo de excluir na tela).
-            stock: gradeMudouPelaBase
-              ? formComVariacoes(initialData, variacoesRestauradas).stock
-              : initialData.stock,
+            // A soma do que FICA ligado (o cálculo da tela); sem variação
+            // ligada nos dois lados, o do banco de hoje. Desligar a grade
+            // toda zera: o rascunho não pode gravar estoque sem variação.
+            stock: formComVariacoes(initialData, variacoesRestauradas).stock,
             estoqueMinimo: parsed.estoqueMinimo ?? initialData.estoqueMinimo,
             category: parsed.category ?? initialData.category,
             images: soFotosReais(parsed.images ?? initialData.images),
