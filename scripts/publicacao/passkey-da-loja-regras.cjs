@@ -601,8 +601,10 @@ function formatarDesfazer(antes) {
     webauthn_rp_display_name: sanitizarValorPasskey(
       estado.webauthn_rp_display_name,
     ),
-    webauthn_rp_origins: sanitizarValorPasskey(
-      origensParaApi(estado.webauthn_rp_origins),
+    // Sanitiza item por item ANTES do join: o corte de 160 caracteres vale para cada origem, nunca para o texto
+    // inteiro (varias origens somam mais que 160 e o desfazer colado de volta gravaria uma origem quebrada).
+    webauthn_rp_origins: origensParaApi(
+      estado.webauthn_rp_origins?.map((o) => limparTextoImpressao(o)) ?? null,
     ),
   });
   const linhas = Object.freeze([

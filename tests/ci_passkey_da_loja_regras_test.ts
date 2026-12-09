@@ -519,6 +519,24 @@ Deno.test("formatarDesfazer guarda somente os 4 campos, sem segredos, e neutrali
   assertEquals(d.payload.webauthn_rp_origins, `https://${DOMINIO_VERCEL}`);
 });
 
+Deno.test("formatarDesfazer não corta o texto de várias origens (o corte vale por origem, não pelo texto inteiro)", () => {
+  const origens = [
+    "https://loja-da-savy-modas-femininas.vercel.app",
+    "https://www.lojadasavymodasfemininas.com.br",
+    "https://m.lojadasavymodasfemininas.com.br",
+    "https://app.lojadasavymodasfemininas.com.br",
+  ];
+  const c = configBase({
+    passkey_enabled: true,
+    webauthn_rp_id: DOMINIO_VERCEL,
+    webauthn_rp_display_name: "Loja",
+    webauthn_rp_origins: origens.join(","),
+  });
+  const d = r.formatarDesfazer(c);
+  assert(origens.join(",").length > 160);
+  assertEquals(d.payload.webauthn_rp_origins, origens.join(","));
+});
+
 Deno.test("passkeyConfirmadoEmSettings exige exatamente booleano em passkeys_enabled", () => {
   assertEquals(
     r.passkeyConfirmadoEmSettings({ passkeys_enabled: true }, true),
