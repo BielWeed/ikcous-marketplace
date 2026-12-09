@@ -1313,7 +1313,7 @@
       "nome": "vitrine-m3p8",
       "migrations": "vitrine-m3p8",
       "functions": "vitrine-m3p8",
-      "enderecoDeReserva": "vitrine-m3p8.vercel.app",
+      "enderecoDeReserva": "teste-novo-oficial.vercel.app",
       "projetosNoMesmoBanco": [],
       "functionsPublicaveis": [
         "criar-pagamento",
