@@ -1,4 +1,12 @@
 {
+  "1.5.277": {
+    "titulo": "Pagamento por cartão mais firme",
+    "novidades": [],
+    "correcoes": [
+      "Se o Wi-Fi de um shopping ou aeroporto entregar o pagamento por cartão em branco, o botão Tentar de novo agora carrega o pagamento de verdade, sem precisar recarregar a página inteira."
+    ],
+    "melhorias": []
+  },
   "1.5.276": {
     "titulo": "Cupom, cancelamento e Pix mais firmes",
     "novidades": [],
