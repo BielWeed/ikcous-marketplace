@@ -5,7 +5,7 @@ import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 const REMOVIDOS =
-  /^(toJSONSchema|jsonSchema|zodToJsonSchema|webauthn|passkey|mfa|signInWithPasskey|registerPasskey|deletePasskey|listPasskeys|globalRegistry|registry|JSONSchemaGenerator|initializeContext|processSchema|process|extractDefs|finalize|handleUnrepresentable|createToJSONSchemaMethod|createStandardJSONSchemaMethod|allProcessors|(?:string|number|boolean|bigint|symbol|null|undefined|void|never|any|unknown|date|enum|literal|nan|templateLiteral|file|success|custom|function|transform|map|set|array|object|union|intersection|tuple|record|nullable|nonoptional|default|prefault|catch|pipe|readonly|promise|optional|lazy)Processor|webAuthnAbortService|createNewAbortSignal|cancelCeremony|WebAuthnApi|browserSupportsWebAuthn|createCredential|getCredential|deserializeCredentialCreationOptions|deserializeCredentialRequestOptions|serializeCredentialCreationResponse|serializeCredentialRequestResponse)$/i;
+  /^(toJSONSchema|jsonSchema|zodToJsonSchema|globalRegistry|registry|JSONSchemaGenerator|initializeContext|processSchema|process|extractDefs|finalize|handleUnrepresentable|createToJSONSchemaMethod|createStandardJSONSchemaMethod|allProcessors|(?:string|number|boolean|bigint|symbol|null|undefined|void|never|any|unknown|date|enum|literal|nan|templateLiteral|file|success|custom|function|transform|map|set|array|object|union|intersection|tuple|record|nullable|nonoptional|default|prefault|catch|pipe|readonly|promise|optional|lazy)Processor)$/i;
 
 function violacoes(codigo: string, nome = "exemplo.tsx"): string[] {
   const fonte = ts.createSourceFile(
@@ -90,20 +90,13 @@ describe("loja enxuta — nenhum consumidor pede caminhos retirados", () => {
     "z.core.createStandardJSONSchemaMethod(schema)",
     "z.core.allProcessors",
     "z.core.stringProcessor(schema)",
-    "supabase.auth.browserSupportsWebAuthn()",
-    "supabase.auth.createCredential({})",
-    "supabase.auth.webAuthnAbortService.cancelCeremony()",
     "z.registry()",
     "z.globalRegistry.add(s, {})",
     's.meta({ title: "campo" })',
     's.describe("campo")',
     "s.register(registro, {})",
     'import { process } from "zod/v4/core/to-json-schema"',
-    "supabase.auth.signInWithPasskey({})",
-    "supabase.auth.mfa.webauthn.register({})",
-    "const { signInWithPasskey: entrar } = supabase.auth",
-    'supabase.auth["signInWithPasskey"]({})',
-    'import { WebAuthnApi } from "@supabase/auth-js/dist/module/lib/webauthn"',
+    'import { GoTrueClient } from "@supabase/auth-js"',
   ])("a guarda reprova uso futuro: %s", (codigo) => {
     expect(violacoes(codigo).length).toBeGreaterThan(0);
   });

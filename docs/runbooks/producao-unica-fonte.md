@@ -3276,6 +3276,44 @@ nunca confirma.
   outra vez.
 - Testes: `tests/ci_login_da_loja_regras_test.ts` e `tests/ci_login_da_loja_test.ts`.
 
+## Passkey (digital/rosto) do login por loja
+
+`scripts/publicacao/ativar-passkey-do-login.cjs` (regras puras em
+`scripts/publicacao/passkey-da-loja-regras.cjs`) liga ou desliga o Passkey (WebAuthn) no Supabase
+Auth de UMA loja assinante cadastrada em `scripts/frota/lojas.json`:
+
+- **Modo `--dry-run` (padrao, somente leitura):** le `GET /v1/projects/{ref}/config/auth` e, por
+  consulta fixa `read_only`, `store_config.dominio_publico` e `store_config.store_name` (`id = 1`).
+  Imprime o que mudaria e os 4 campos anteriores (bloco `desfazer`, sem segredos), sem enviar
+  nenhum `PATCH`.
+- **Modo `--aplicar` (gravacao + pos-voo):** grava de forma idempotente e aditiva somente os 4
+  campos de passkey (`passkey_enabled`, `webauthn_rp_id`, `webauthn_rp_display_name`,
+  `webauthn_rp_origins` = `"https://<dominio_publico>"`, texto separado por virgula, como a Management API grava), rele `GET /config/auth` comparando o
+  snapshot completo em memoria (se qualquer outro campo do Auth mudar, PARA com "estado do passkey
+  DESCONHECIDO") e faz pos-voo em `GET https://<ref>.supabase.co/auth/v1/settings` com ate 6
+  tentativas espacadas conferindo `passkeys_enabled === true`. Se os 4 campos ja estiverem iguais,
+  nao envia `PATCH`.
+- **Travas de seguranca (falha fechada):** recusa se `store_config.dominio_publico` estiver vazio,
+  fora do formato (exigido host puro em minusculas, sem esquema, porta ou barra) ou for sufixo
+  publico puro (ex.: `vercel.app`, `com.br`); recusa se `mailer_autoconfirm !== false` (confirmacao
+  de e-mail desligada, mesma defesa contra tomada de conta do `ativar-google-do-login.cjs`); token
+  vem somente da variavel de ambiente da propria loja (nunca aceito por argumento de linha de
+  comando e nunca impresso).
+- **Modo `--desligar`:** com `--aplicar`, grava somente `{ passkey_enabled: false }` (nao apaga
+  `webauthn_rp_id`, `webauthn_rp_display_name` nem `webauthn_rp_origins`) e confirma
+  `passkeys_enabled === false` no pos-voo de `/auth/v1/settings`.
+- **Nota de contrato remoto:** os nomes/tipos exatos dos 4 campos na Management API (em especial se
+  `webauthn_rp_origins` e TEXTO separado por virgula, conforme a doc oficial; o script converte de/para lista) e `passkeys_enabled` em `/auth/v1/settings` devem ser
+  conferidos no primeiro `--dry-run` contra o projeto real; em caso de divergencia o script falha
+  fechado sem gravar.
+- **Como rodar (PowerShell, definindo o token da propria loja na sessao, nunca por argumento):**
+  - Ensaio: `node scripts/publicacao/ativar-passkey-do-login.cjs --projeto savy --dry-run`
+  - Ligar: `node scripts/publicacao/ativar-passkey-do-login.cjs --projeto savy --aplicar`
+  - Desligar: `node scripts/publicacao/ativar-passkey-do-login.cjs --projeto savy --desligar --aplicar`
+- **Como desfazer:** rode com `--desligar --aplicar` ou reaplique via `PATCH /config/auth` os 4
+  campos anteriores impressos no bloco `desfazer` antes da escrita.
+- Testes: `tests/ci_passkey_da_loja_regras_test.ts` e `tests/ci_ativar_passkey_do_login_test.ts`.
+
 ## Rollback integral da configuracao do repositorio
 
 - Ignore step: `commandForIgnoringBuildStep = null`.

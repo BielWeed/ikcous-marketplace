@@ -293,7 +293,13 @@ module.exports = [
     // 732,43 kB na base. Teto de 739 kB.
     // Após juntar a base ao PR #2152, o fixture mediu 740,89 kB Brotli.
     // Teto de 743 kB (2,11 kB de margem); os outros limites ficam iguais.
-    limit: "743 kB",
+    // 09/12/2026 (digital/rosto, front adormecido): 743 -> 750 kB. O build ja trocava o WebAuthn do
+    // auth-js por um stub (authSemWebAuthn); o passkey nativo do Supabase precisa dele de volta (+2,2 a
+    // 3,8 kB Brotli no vendor), mais passkey-login, os botoes na entrada e na conta e o pedaco lazy da
+    // secao Digital ou rosto (+~2,5 kB). O CI mediu 748,28 kB (base 740,89 kB: +7,4 kB); teto 750 kB com
+    // 1,72 kB de margem.
+    // Nenhum codigo cortado. Regra do dono: o teto sobe.
+    limit: "750 kB",
     webpack: false,
     // Sem medida de TEMPO: o plugin `@size-limit/time` (que rodava o bundle em
     // Chrome headless e puxava o `extract-zip`) saiu das dependencias, entao
