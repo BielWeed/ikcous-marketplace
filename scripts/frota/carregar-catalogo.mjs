@@ -124,7 +124,7 @@ export function lerArgumentos(argv) {
 // ─── antes de qualquer rede ─────────────────────────────────────────────────
 
 /** Recusa as lojas que já vendem; sem conseguir ler quais são, não segue. */
-function exigirLojaNova(ref, lojasBrutas) {
+export function exigirLojaNova(ref, lojasBrutas) {
   let lojas;
   try {
     lojas = lojasBrutas()?.lojas;
@@ -297,7 +297,7 @@ const SQL_ESTADO = `SELECT
 const SQL_RESERVA = "SELECT ref, pronta FROM public.ikcous_reserva_entrega;";
 
 /** A entrega desta loja foi concluída? Uma linha, deste projeto e pronta. */
-async function entreguePorBase(gestao, ref) {
+export async function entreguePorBase(gestao, ref) {
   const linhas = await gestao.consultarBanco(ref, SQL_RESERVA, {
     somenteLeitura: true,
   });

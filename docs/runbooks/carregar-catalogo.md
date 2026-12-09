@@ -22,6 +22,13 @@ lojista pode ter cadastrado produtos e até vendido antes da carga. Ali o carreg
   pontuação) **fica de fora**, listado na saída. Nome diferente para o mesmo produto o carregador não
   percebe: confira os avisos antes de gravar.
 
+**Antes da entrega** (base em branco de entrega pelo celular, sem conta e em manutenção): é a única
+exceção à regra de nunca inventar preço. Item sem preço no material entra com um preço de exemplo
+**e estoque 0**, com `"fontePreco": "EXEMPLO"`, aparece como "Esgotado" e vai na lista que a lojista
+recebe para conferir. Aqui não há aprovação dela antes de gravar. Passos em
+[pedido de loja nova](pedido-de-loja-nova.md#2-montar-antes-de-entregar). Loja já entregue **não**
+tem essa exceção.
+
 ## O que precisa estar pronto
 
 - A loja criada e instalada ([ligar loja nova](ligar-loja-nova.md)).
@@ -76,7 +83,7 @@ Regras de quem escreve a lista:
 - **Preço é texto** (`"49,90"`), nunca número. `"1.299"` é ambíguo: escreva `"1299"` ou
   `"1.299,00"`.
 - **Nunca inventar preço nem estoque.** O que não está nos arquivos fica de fora do campo, e o item
-  aparece como pendente.
+  aparece como pendente. Única exceção: montar a base antes da entrega (acima).
 - Variação sem `preco` usa o preço do produto.
 - `numero` é a identidade do item. Depois da primeira gravação, não renumere e não retire item.
 

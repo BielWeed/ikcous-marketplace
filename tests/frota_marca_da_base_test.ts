@@ -8,7 +8,10 @@
  *    de pedido nem nos argumentos entregues ao identidade-bootstrap;
  *  - IKCOUS, Savy e os alvos legados são recusados antes de qualquer rede;
  *  - o ensaio é o padrão: não pede a chave e não toca na loja;
- *  - loja com qualquer conta de usuário ou dona não recebe a marca.
+ *  - loja com qualquer conta de usuário ou dona não recebe a marca;
+ *  - o --trocar é o ÚNICO caminho que sobrescreve uma marca, e só em base de
+ *    entrega sem conta, sem pedido, em manutenção e ainda não entregue, o que é
+ *    conferido de novo logo antes de gravar.
  *
  * O identidade-bootstrap que roda é o VERDADEIRO. Nenhuma rede real: a gestão
  * e a loja são falsas, o cofre é de memória, os arquivos vão para uma pasta
@@ -69,7 +72,7 @@ const sha256Hex = async (bytes) =>
 
 /** Um kit como o do kit-da-marca, com imagens de mentira (só a assinatura
  * PNG): o leitor confere assinatura, sha, tamanho e as medidas DECLARADAS. */
-async function escreverKit(pasta, slug = SLUG) {
+async function escreverKit(pasta, slug = SLUG, nome = "Loja") {
   const objetos = {};
   const asset = async (nome, width, height, enfeite) => {
     const bytes = new Uint8Array([
@@ -120,7 +123,7 @@ async function escreverKit(pasta, slug = SLUG) {
   await Deno.writeTextFile(
     `${pasta}/${slug}/valores.json`,
     JSON.stringify({
-      store_name: "Loja",
+      store_name: nome,
       primary_color: "#18181B",
       secondary_color: "#FFFFFF",
       accent_color: "#A1A1AA",
@@ -144,6 +147,7 @@ function supabaseFalso(o = {}) {
     balde: new Map(),
     identidade: o.identidade ?? { ...IDENTIDADE_NULA },
     revisao: "0",
+    leiturasDaReserva: 0,
   };
   s.fetch = async (url, init = {}) => {
     const u = new URL(String(url));
@@ -180,6 +184,28 @@ function supabaseFalso(o = {}) {
         ]);
       }
       if (u.pathname === `/v1/projects/${REF}/database/query`) {
+        const { query } = JSON.parse(corpo);
+        // as duas leituras que só o --trocar faz
+        if (query.includes("FROM public.ikcous_reserva_entrega")) {
+          s.leiturasDaReserva += 1;
+          return resposta(201, [
+            {
+              leitura_filtrada: o.reservaFiltrada === true,
+              reservas: o.reservas?.(s.leiturasDaReserva) ?? [{ ...LIVRE }],
+            },
+          ]);
+        }
+        if (query.includes("tem_pedido")) {
+          return resposta(201, [
+            o.troca ?? {
+              leitura_filtrada: false,
+              tem_pedido: false,
+              manutencao: true,
+              nome_atual: s.identidade.store_name,
+              tem_reserva: true,
+            },
+          ]);
+        }
         return resposta(201, [
           o.linha ?? {
             leitura_filtrada: false,
@@ -226,7 +252,7 @@ function supabaseFalso(o = {}) {
 
 async function montar(o = {}) {
   const pasta = await Deno.makeTempDir();
-  if (!o.semKit) await escreverKit(pasta, o.slug);
+  if (!o.semKit) await escreverKit(pasta, o.slug, o.nome);
   const s = supabaseFalso(o);
   const cofre = criarCofreMemoria();
   await cofre.gravar(
@@ -569,6 +595,7 @@ teste("os argumentos: sem lugar para chave, e o erro não ecoa nada", () => {
     aplicar: false,
   });
   assertEquals(lerArgumentos([...bons, "--aplicar"]).aplicar, true);
+  assertEquals(lerArgumentos([...bons, "--trocar"]).trocar, true);
   for (const argv of [
     [...bons, SECRETA],
     [...bons, `--chave=${SECRETA}`],
@@ -581,5 +608,289 @@ teste("os argumentos: sem lugar para chave, e o erro não ecoa nada", () => {
   ]) {
     const erro = assertThrows(() => lerArgumentos(argv));
     assert(!erro.message.includes("CHAVE_SECRETA"), erro.message);
+  }
+});
+
+// ─── --trocar: pôr a marca da lojista numa base que já tem a neutra ──────────
+
+/** a linha de ikcous_reserva_entrega de uma base que ninguém pegou */
+const LIVRE = { ref: REF, slug: SLUG, pronta: false, em_entrega: false };
+/** a marca neutra já gravada na base */
+const NEUTRA = {
+  ...IDENTIDADE_NULA,
+  store_name: "Sua loja",
+  primary_color: "#18181B",
+  secondary_color: "#FFFFFF",
+  accent_color: "#A1A1AA",
+  logo_url: `https://${REF}.supabase.co/storage/v1/object/public/branding/v1/${"a".repeat(64)}/logo.png`,
+  branding_assets: { version: 1 },
+};
+const NOVA = "Ateliê Inventado";
+const comNeutra = (o = {}) =>
+  montar({ identidade: { ...NEUTRA }, nome: NOVA, ...o });
+const gravouMarca = (s) =>
+  s.chamadas.some((c) => c.url.includes("save_store_identity"));
+
+teste("--trocar no ensaio: mostra a marca de hoje e não grava", async () => {
+  const t = await comNeutra();
+  const r = await t.rodar({ trocar: true });
+  assertEquals(r.veredito, "SIM", r.mensagem);
+  assertStringIncludes(t.tela.join("\n"), 'Nome gravado hoje: "Sua loja"');
+  assertStringIncludes(r.mensagem, "--trocar --aplicar");
+  assert(!pediuChave(t.s));
+  assertEquals(daLoja(t.s), []);
+  assertEquals(t.argvs, []);
+  const consultas = t.s.chamadas.filter((c) =>
+    c.url.includes("database/query"),
+  );
+  assert(consultas.length > 1);
+  assert(consultas.every((c) => JSON.parse(c.corpo).read_only === true));
+});
+
+teste("--trocar aplica a marca nova sobre a que foi lida", async () => {
+  const t = await comNeutra();
+  const r = await t.rodar({ trocar: true, aplicar: true });
+  assertEquals(r.veredito, "SIM", `${r.mensagem}\n${t.tela.join("\n")}`);
+  assertEquals(t.s.identidade.store_name, NOVA);
+  // ícones do aplicativo e imagem do WhatsApp vão no mesmo pacote
+  for (const papel of ["icon_192", "icon_512", "maskable_512", "og"]) {
+    assert(t.s.identidade.branding_assets[papel], papel);
+  }
+  assertEquals(t.s.balde.size, 7);
+  const gravacao = t.s.chamadas.find((c) =>
+    c.url.includes("save_store_identity"),
+  );
+  const pedido = JSON.parse(gravacao.corpo);
+  // compara-e-troca: o banco recusa se a marca mudou depois da leitura
+  assertEquals(pedido.expected_identity, NEUTRA);
+  assertEquals(pedido.expected_revision, "0");
+  // a montagem não cria conta nem tira da manutenção: o botão recusaria
+  assert(!daLoja(t.s).some((c) => c.u.pathname.startsWith("/auth/")));
+  assert(!("manutencao" in pedido.desired_identity));
+  assert(
+    gravacoes(t.s).every(
+      (c) =>
+        c.u.pathname.startsWith("/storage/v1/object/branding/") ||
+        c.u.pathname.startsWith("/rest/v1/rpc/"),
+    ),
+  );
+  assert(
+    t.s.chamadas
+      .filter((c) => c.url.includes("database/query"))
+      .every((c) => JSON.parse(c.corpo).read_only === true),
+  );
+  // a base foi conferida de novo antes de gravar
+  assertEquals(t.s.leiturasDaReserva, 2);
+  const relatorio = JSON.parse(
+    await Deno.readTextFile(`${t.pasta}/relatorio-marca.json`),
+  );
+  assertEquals(relatorio.prova, "ok");
+  await semAChave(t);
+});
+
+teste("--trocar duas vezes: a segunda não grava", async () => {
+  const t = await comNeutra();
+  assertEquals(
+    (await t.rodar({ trocar: true, aplicar: true })).veredito,
+    "SIM",
+  );
+  await Deno.remove(`${t.pasta}/relatorio-marca.json`);
+  t.s.chamadas.length = 0;
+  const r = await t.rodar({ trocar: true, aplicar: true });
+  assertEquals(r.veredito, "SIM", r.mensagem);
+  assertEquals(gravacoes(t.s), []);
+});
+
+teste("sem --trocar a marca gravada continua intocável", async () => {
+  const t = await comNeutra();
+  const r = await t.rodar({ aplicar: true });
+  assertEquals(r.veredito, "NÃO", r.mensagem);
+  assertEquals(t.s.identidade.store_name, "Sua loja");
+  assertEquals(gravacoes(t.s), []);
+});
+
+const SEM_TROCA = {
+  leitura_filtrada: false,
+  tem_pedido: false,
+  manutencao: true,
+  nome_atual: "Sua loja",
+  tem_reserva: true,
+};
+const EM_BRANCO = {
+  leitura_filtrada: false,
+  contas: 0,
+  donos: 0,
+  dominio_publico: DOMINIO,
+};
+const reservas = (...linhas) => ({ reservas: () => structuredClone(linhas) });
+const RECUSAS = {
+  "tem conta": { linha: { ...EM_BRANCO, contas: 1 } },
+  "tem dona": { linha: { ...EM_BRANCO, donos: 1 } },
+  "domínio de outra loja": {
+    linha: { ...EM_BRANCO, dominio_publico: "outra.vercel.app" },
+  },
+  "tem pedido": { troca: { ...SEM_TROCA, tem_pedido: true } },
+  "fora de manutenção": { troca: { ...SEM_TROCA, manutencao: false } },
+  "manutenção sem valor": { troca: { ...SEM_TROCA, manutencao: null } },
+  "sem a tabela de reserva": { troca: { ...SEM_TROCA, tem_reserva: false } },
+  "reserva vazia": reservas(),
+  "duas reservas": reservas(LIVRE, LIVRE),
+  "reserva de outro projeto": reservas({ ...LIVRE, ref: "o".repeat(20) }),
+  "reserva de outro endereço": reservas({ ...LIVRE, slug: "outra-base" }),
+  "já entregue": reservas({ ...LIVRE, pronta: true, em_entrega: true }),
+  "pronta sem pedido": reservas({ ...LIVRE, pronta: true }),
+  "entrega já começou": reservas({ ...LIVRE, em_entrega: true }),
+  "pronta sem valor": reservas({ ...LIVRE, pronta: null }),
+};
+
+for (const [nome, o] of Object.entries(RECUSAS)) {
+  teste(`--trocar recusa sem ler a chave: ${nome}`, async () => {
+    for (const aplicar of [false, true]) {
+      const t = await comNeutra(o);
+      const r = await t.rodar({ trocar: true, aplicar });
+      assertEquals(r.veredito, "NÃO", r.mensagem);
+      assert(!pediuChave(t.s), "pediu a chave");
+      assertEquals(daLoja(t.s), []);
+      assertEquals(t.argvs, []);
+    }
+  });
+}
+
+teste("--trocar: leitura que não prova nada é INCERTO", async () => {
+  for (const o of [
+    { troca: { ...SEM_TROCA, leitura_filtrada: true } },
+    { troca: { ...SEM_TROCA, tem_pedido: null } },
+    { troca: {} },
+    { reservaFiltrada: true },
+    { reservas: () => "nada" },
+  ]) {
+    const t = await comNeutra(o);
+    const r = await t.rodar({ trocar: true, aplicar: true });
+    assertEquals(r.veredito, "INCERTO", `${JSON.stringify(o)} ${r.mensagem}`);
+    assert(!pediuChave(t.s));
+    assertEquals(daLoja(t.s), []);
+  }
+});
+
+teste("--trocar: IKCOUS, Savy e legado recusados antes da rede", async () => {
+  for (const pedido of [
+    { ref: REF_IKCOUS },
+    { ref: REF_SAVY },
+    { ref: REF_LEGADO },
+    { ref: "reffunctionslegadoaa" },
+    { loja: "ikcous" },
+    { loja: "savy" },
+    { loja: "sandbox" },
+  ]) {
+    const t = await comNeutra({ slug: pedido.loja });
+    const r = await t.rodar({ ...pedido, trocar: true, aplicar: true });
+    assertEquals(r.veredito, "NÃO", JSON.stringify(pedido));
+    assertEquals(t.s.chamadas, []);
+  }
+});
+
+teste("a entrega começa no meio da troca: não grava a marca", async () => {
+  const t = await comNeutra({
+    reservas: (leitura) => [{ ...LIVRE, em_entrega: leitura > 1 }],
+  });
+  const r = await t.rodar({ trocar: true, aplicar: true });
+  assertEquals(r.veredito, "NÃO", r.mensagem);
+  assert(!gravouMarca(t.s), "gravou numa base que já estava sendo entregue");
+  assertEquals(t.s.identidade.store_name, "Sua loja");
+  assertStringIncludes(t.tela.join("\n"), "já começou");
+  await semAChave(t);
+});
+
+teste("sem conseguir conferir de novo, não grava a marca", async () => {
+  let leituras = 0;
+  const t = await comNeutra({
+    falhar: (c) =>
+      c.corpo.includes("FROM public.ikcous_reserva_entrega") && ++leituras > 1
+        ? resposta(500, {})
+        : null,
+  });
+  const r = await t.rodar({ trocar: true, aplicar: true });
+  assert(r.veredito !== "SIM", r.mensagem);
+  assert(!gravouMarca(t.s));
+});
+
+teste("falha no envio das imagens: a marca antiga fica", async () => {
+  const t = await comNeutra({
+    falhar: (c) =>
+      c.metodo === "POST" && c.u.pathname.startsWith("/storage/v1/object/")
+        ? resposta(500, {})
+        : null,
+  });
+  const r = await t.rodar({ trocar: true, aplicar: true });
+  assertEquals(r.veredito, "NÃO", r.mensagem);
+  assert(!gravouMarca(t.s));
+  assertEquals(t.s.identidade, NEUTRA);
+});
+
+// ─── uma base montada para uma loja não recebe a marca de outra ──────────────
+
+const montadaPara = (nome, o = {}) =>
+  comNeutra({ identidade: { ...NEUTRA, store_name: nome }, ...o });
+
+teste("--trocar não monta por cima da marca de outra loja", async () => {
+  for (const aplicar of [false, true]) {
+    const t = await montadaPara("Brechó Anterior Inventado");
+    const r = await t.rodar({ trocar: true, aplicar });
+    assertEquals(r.veredito, "NÃO", r.mensagem);
+    assertStringIncludes(r.mensagem, '"Brechó Anterior Inventado"');
+    assertStringIncludes(r.mensagem, "desistência");
+    assert(!pediuChave(t.s), "pediu a chave");
+    assertEquals(daLoja(t.s), []);
+    assertEquals(t.argvs, []);
+  }
+});
+
+teste("--trocar: a mesma loja pode refazer a própria marca", async () => {
+  const t = await montadaPara(NOVA);
+  const r = await t.rodar({ trocar: true, aplicar: true });
+  assertEquals(r.veredito, "SIM", `${r.mensagem}\n${t.tela.join("\n")}`);
+  assert(gravouMarca(t.s));
+});
+
+teste(
+  "--trocar com o pacote neutro limpa a marca de quem desistiu",
+  async () => {
+    const t = await montadaPara(NOVA, { nome: "Sua loja" });
+    const r = await t.rodar({ trocar: true, aplicar: true });
+    assertEquals(r.veredito, "SIM", `${r.mensagem}\n${t.tela.join("\n")}`);
+    assertEquals(t.s.identidade.store_name, "Sua loja");
+  },
+);
+
+teste("--trocar: nome provisório antigo e base sem nome passam", async () => {
+  for (const nome of ["Loja", null]) {
+    const t = await montadaPara(nome);
+    const r = await t.rodar({ trocar: true });
+    assertEquals(r.veredito, "SIM", `${nome}: ${r.mensagem}`);
+  }
+});
+
+teste("outra montagem entra no meio da troca: não grava", async () => {
+  let leituras = 0;
+  const t = await comNeutra({
+    falhar: (c) =>
+      c.corpo.includes("tem_pedido") && ++leituras > 1
+        ? resposta(201, [{ ...SEM_TROCA, nome_atual: "Outra Inventada" }])
+        : null,
+  });
+  const r = await t.rodar({ trocar: true, aplicar: true });
+  assertEquals(r.veredito, "NÃO", r.mensagem);
+  assert(!gravouMarca(t.s));
+  assertStringIncludes(t.tela.join("\n"), '"Outra Inventada"');
+});
+
+teste("--trocar sem o nome no pacote: para antes da rede", async () => {
+  for (const valores of ["{}", '{"store_name":"   "}', "não é json"]) {
+    const t = await comNeutra();
+    await Deno.writeTextFile(`${t.pasta}/${SLUG}/valores.json`, valores);
+    const r = await t.rodar({ trocar: true, aplicar: true });
+    assertEquals(r.veredito, "NÃO", `${valores}: ${r.mensagem}`);
+    assertStringIncludes(r.mensagem, "valores.json");
+    assertEquals(t.s.chamadas, []);
   }
 });

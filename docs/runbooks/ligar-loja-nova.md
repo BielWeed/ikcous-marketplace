@@ -233,7 +233,8 @@ de acordar a loja. É a receita **6A** de
 
 **Atenção:** este comando só faz a **primeira** gravação. Depois dela, ele não sobrescreve nem
 desfaz; a troca é pelo painel (Ajustes > Minha loja), já com a lojista administradora. Por isso olhe
-as imagens antes de gravar.
+as imagens antes de gravar. A exceção é a base em branco ainda não entregue, que aceita `--trocar`
+([pedido de loja nova](pedido-de-loja-nova.md#2a-a-marca)).
 
 Tudo na **mesma janela** do Windows PowerShell 5.1, na raiz do repositório, do início ao fim, no
 PC do dono (é onde o cofre abre). Ninguém digita chave secreta.
@@ -302,9 +303,9 @@ arquivo, para variável da janela nem para o chat.
   conferências do passo 14.
 
 **Base em branco (entrega pelo celular):** a mesma receita, com o pacote gerado **sem** `--logo`
-(sai o símbolo neutro) e um nome e cores provisórios, por exemplo `--nome "Loja" --primaria
-"#18181B" --secundaria "#FFFFFF" --destaque "#A1A1AA"`. Tem de ser antes de existir qualquer conta
-na loja.
+(sai o símbolo neutro), o nome provisório e cores neutras: `--nome "Sua loja" --primaria
+"#18181B" --secundaria "#FFFFFF" --destaque "#A1A1AA"`. O nome tem de ser esse: é por ele que o
+`--trocar` sabe que a base não é de ninguém. Tem de ser antes de existir qualquer conta na loja.
 
 ### Acordar a loja (passo 13)
 

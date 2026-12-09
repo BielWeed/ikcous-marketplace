@@ -68,7 +68,7 @@ interface Desenho {
 type Desenhos = Readonly<Record<IdentityAssetRole, Desenho>>;
 
 // A cor entra no texto de um SVG: o formato e' conferido antes de qualquer uso.
-function cor(valor: string, flag: string): string {
+export function cor(valor: string, flag: string): string {
   if (!/^#[0-9a-fA-F]{6}$/.test(valor))
     throw new KitDaMarcaError(`cor invalida em ${flag}: use "#RRGGBB"`);
   return valor.toUpperCase();
@@ -139,7 +139,7 @@ async function desenhosNeutros(cores: Cores): Promise<Desenhos> {
   };
 }
 
-async function lerLogo(arquivo: string): Promise<Buffer> {
+export async function lerLogo(arquivo: string): Promise<Buffer> {
   const ilegivel = "nao consegui ler o logo: confira o caminho do arquivo";
   const info = await fs.stat(arquivo).catch(() => null);
   if (!info?.isFile()) throw new KitDaMarcaError(ilegivel);
@@ -162,7 +162,7 @@ async function lerLogo(arquivo: string): Promise<Buffer> {
 // Tudo que vem de fora e' REDESENHADO em PNG: o arquivo original (script de SVG,
 // localizacao no EXIF) nunca entra no pacote. O SVG vai como bytes, sem caminho
 // base, entao o librsvg nao busca arquivo nem rede (o teste prova).
-async function normalizarLogo(bytes: Buffer): Promise<Imagem> {
+export async function normalizarLogo(bytes: Buffer): Promise<Imagem> {
   const opcoes = { limitInputPixels: LIMITE_DE_PIXELS };
   try {
     const meta = await sharp(bytes, opcoes).metadata();
