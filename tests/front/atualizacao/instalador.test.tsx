@@ -736,6 +736,188 @@ describe("instalador no ponto de parada", () => {
     });
   });
 
+  // ─── SEM INTERNET: nem começa (o painel não vai no precache) ────────────────
+  // O novo service worker, ao assumir, apaga o cache de uso onde estavam os
+  // arquivos do painel já abertos; recarregar sem rede deixa a lojista na tela
+  // "sem internet" até a rede voltar. Offline é "agora não": nada instala, nada
+  // gasta tentativa — e a rede de volta reavalia o MESMO ponto de parada.
+
+  describe("sem internet (navigator.onLine === false)", () => {
+    let onLine: ReturnType<typeof vi.spyOn>;
+    const ficarOffline = () => onLine.mockReturnValue(false);
+    const voltarOnline = () => onLine.mockReturnValue(true);
+    async function redeVolta() {
+      voltarOnline();
+      await act(async () => {
+        window.dispatchEvent(new Event("online"));
+        await vi.advanceTimersByTimeAsync(JANELA_DE_CONSULTA_MS + 5);
+      });
+    }
+
+    beforeEach(() => {
+      onLine = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    });
+    afterEach(() => {
+      onLine.mockRestore();
+    });
+
+    it("offline numa troca de tela segura: NÃO instala, não gasta tentativa nem reserva, e segue 'aguardando'", async () => {
+      ficarOffline();
+      montar();
+      await navegarPara("favorites");
+      expect(instalar).not.toHaveBeenCalled();
+      expect(tentativasFeitas("1.5.32-sha.novo")).toBe(0);
+      expect(tentativasDaOrigem("1.31.0-sha.origem")).toBe(0);
+      expect(local.get(CHAVE_DA_RESERVA_DE_INSTALACAO)).toBeUndefined();
+      expect(obterEstadoDaAtualizacao().fase).toBe("aguardando");
+    });
+
+    it("offline com o app indo para segundo plano (o caso da lojista que minimiza): NÃO instala", async () => {
+      ficarOffline();
+      montar();
+      await act(async () => {
+        definirVisibilidade("hidden");
+        await vi.advanceTimersByTimeAsync(JANELA_DE_CONSULTA_MS + 5);
+      });
+      expect(instalar).not.toHaveBeenCalled();
+      expect(obterEstadoDaAtualizacao().fase).toBe("aguardando");
+    });
+
+    it("a rede volta com o app AINDA em segundo plano: tenta de novo, sozinho, e instala UMA vez", async () => {
+      ficarOffline();
+      montar();
+      await act(async () => {
+        definirVisibilidade("hidden");
+        await vi.advanceTimersByTimeAsync(JANELA_DE_CONSULTA_MS + 5);
+      });
+      expect(instalar).not.toHaveBeenCalled();
+
+      await redeVolta();
+      expect(instalar).toHaveBeenCalledTimes(1);
+      expect(tentativasFeitas("1.5.32-sha.novo")).toBe(1);
+      expect(obterEstadoDaAtualizacao().fase).toBe("instalando");
+    });
+
+    it("a atualização que chega com o app em segundo plano E offline espera a rede, não o próximo gesto", async () => {
+      visibilidade = "hidden";
+      ficarOffline();
+      montar();
+      await esperarJanela();
+      expect(instalar).not.toHaveBeenCalled();
+
+      await redeVolta();
+      expect(instalar).toHaveBeenCalledTimes(1);
+    });
+
+    it("a rede volta com a pessoa USANDO a tela: não recarrega por baixo dela (rede não é ponto de parada); a próxima troca instala", async () => {
+      ficarOffline();
+      montar();
+      await navegarPara("favorites");
+      expect(instalar).not.toHaveBeenCalled();
+
+      await redeVolta();
+      expect(instalar).not.toHaveBeenCalled();
+      expect(obterEstadoDaAtualizacao().fase).toBe("aguardando");
+
+      await navegarPara("home");
+      expect(instalar).toHaveBeenCalledTimes(1);
+    });
+
+    it("muitas paradas offline não esgotam o orçamento de 2 tentativas: quando a rede volta, ainda instala", async () => {
+      ficarOffline();
+      montar();
+      for (let i = 0; i < 6; i += 1) {
+        await navegarPara(i % 2 === 0 ? "favorites" : "home");
+      }
+      expect(instalar).not.toHaveBeenCalled();
+      expect(tentativasFeitas("1.5.32-sha.novo")).toBe(0);
+      voltarOnline();
+      await navegarPara("favorites");
+      expect(instalar).toHaveBeenCalledTimes(1);
+      expect(tentativasFeitas("1.5.32-sha.novo")).toBe(1);
+    });
+
+    it("CORRIDA: a rede cai DENTRO da janela de consulta às outras abas — não instala e não deixa reserva", async () => {
+      montar();
+      montar({ view: "favorites" }); // ponto de parada, ainda online: abre a consulta
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      ficarOffline();
+      await esperarJanela();
+      expect(instalar).not.toHaveBeenCalled();
+      expect(tentativasFeitas("1.5.32-sha.novo")).toBe(0);
+      expect(local.get(CHAVE_DA_RESERVA_DE_INSTALACAO)).toBeUndefined();
+      expect(obterEstadoDaAtualizacao().fase).toBe("aguardando");
+    });
+
+    it("modo só-recarregar (o SW já assumiu): offline também NÃO recarrega; a rede de volta em segundo plano recarrega", async () => {
+      ficarOffline();
+      montar({ modo: "so-recarregar" });
+      await navegarPara("favorites", { modo: "so-recarregar" });
+      await act(async () => {
+        definirVisibilidade("hidden");
+        await vi.advanceTimersByTimeAsync(JANELA_DE_CONSULTA_MS + 5);
+      });
+      expect(instalar).not.toHaveBeenCalled();
+
+      await redeVolta();
+      expect(instalar).toHaveBeenCalledTimes(1);
+    });
+
+    it("offline dentro da graça de inicialização: passada a graça, continua sem instalar", async () => {
+      ficarOffline();
+      montar({ gracaDeInicializacaoMs: 1000 });
+      montar({ view: "favorites", gracaDeInicializacaoMs: 1000 });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1000 + JANELA_DE_CONSULTA_MS + 5);
+      });
+      expect(instalar).not.toHaveBeenCalled();
+    });
+
+    it("o evento 'online' sem atualização esperando não instala nada", async () => {
+      visibilidade = "hidden";
+      montar({ ativo: false });
+      await redeVolta();
+      expect(instalar).not.toHaveBeenCalled();
+    });
+
+    it("o evento 'online' com a pessoa no checkout não instala (os vetos de compra vencem)", async () => {
+      visibilidade = "hidden";
+      ficarOffline();
+      montar({ view: "checkout" });
+      await redeVolta();
+      expect(instalar).not.toHaveBeenCalled();
+    });
+
+    it("desmontado, o ouvinte de 'online' sai: a rede voltando não instala nem lança", async () => {
+      const remover = vi.spyOn(window, "removeEventListener");
+      visibilidade = "hidden";
+      ficarOffline();
+      montar();
+      act(() => raiz.unmount());
+      expect(remover.mock.calls.some(([tipo]) => tipo === "online")).toBe(true);
+      raiz = createRoot(host);
+      await redeVolta();
+      expect(instalar).not.toHaveBeenCalled();
+      remover.mockRestore();
+    });
+
+    it("controle: ONLINE, tudo como antes — a troca de tela segura instala UMA vez", async () => {
+      montar();
+      await navegarPara("favorites");
+      expect(instalar).toHaveBeenCalledTimes(1);
+      expect(tentativasFeitas("1.5.32-sha.novo")).toBe(1);
+    });
+
+    it("controle: ambiente que não informa onLine (undefined) NÃO é tratado como offline", async () => {
+      onLine.mockReturnValue(undefined as unknown as boolean);
+      montar();
+      await navegarPara("favorites");
+      expect(instalar).toHaveBeenCalledTimes(1);
+    });
+  });
+
   // ─── execução VENCIDA não fala pela seguinte ────────────────────────────────
 
   describe("callback atrasado de uma execução vencida (cada tentativa tem identidade)", () => {

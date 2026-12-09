@@ -24,6 +24,14 @@
  *      pendente e o gate (modo "so-recarregar") a faz no próximo ponto de
  *      parada, mesmo que a execução que foi vetada ainda esteja "instalando".
  *
+ *   7. SEM INTERNET = "agora não": com `navigator.onLine === false` nada
+ *      começa (nos dois modos). O precache não leva o painel; o SW novo, ao
+ *      assumir, apaga o cache de uso onde o painel já aberto estava, e recarregar
+ *      sem rede deixa a lojista na tela "sem internet" até a rede voltar. Nada
+ *      gasta tentativa; a rede de volta (evento `online`) reavalia o ponto de
+ *      parada AO VIVO — não fabrica um. `onLine === true` com sinal ruim ainda
+ *      passa por aqui: é o limite do que o navegador sabe dizer.
+ *
  * O hook não sabe NADA do service worker nem do useUpdateCheck: recebe `instalar`
  * por parâmetro. Assim a regra inteira é testável sem o módulo virtual do PWA.
  */
@@ -142,6 +150,12 @@ function documentoEstaOculto(): boolean {
   return (
     typeof document !== "undefined" && document.visibilityState === "hidden"
   );
+}
+
+/** O navegador declara o aparelho sem rede. Só `false` conta: ambiente que não
+ * informa (`undefined`) não é offline — a mesma leitura de rede-para-purga.ts. */
+function semInternet(): boolean {
+  return typeof navigator !== "undefined" && navigator.onLine === false;
 }
 
 export function useInstaladorNoPontoDeParada(opcoes: OpcoesDoInstalador): void {
@@ -324,6 +338,9 @@ export function useInstaladorNoPontoDeParada(opcoes: OpcoesDoInstalador): void {
       // deixou a recarga pendente), e esperar os 15 s da execução anterior
       // engoliria justamente o ponto de parada que a pessoa acabou de dar.
       if (atual !== null && c.modo !== "so-recarregar") return;
+      // Sem internet: "agora não", antes de gastar tentativa, tomar reserva ou
+      // mexer na fase. O evento `online` volta a perguntar.
+      if (semInternet()) return;
 
       const restante = graca() - (Date.now() - montadoEm);
       if (restante > 0) {
@@ -356,6 +373,8 @@ export function useInstaladorNoPontoDeParada(opcoes: OpcoesDoInstalador): void {
           // Reavalia com o mundo de AGORA: nos 300 ms da consulta a pessoa pode
           // ter entrado no carrinho ou sujado o formulário.
           if (!decidir(true).livre) return;
+          // A rede também pode cair nesses 300 ms: antes de reservar e gastar.
+          if (semInternet()) return;
           if (agora.modo === "so-recarregar") {
             iniciar();
             return;
@@ -402,6 +421,12 @@ export function useInstaladorNoPontoDeParada(opcoes: OpcoesDoInstalador): void {
       coordenacao.anunciar();
     };
     document.addEventListener("visibilitychange", aoMudarVisibilidade);
+    // A rede voltou: reavalia o ponto de parada como ele está AGORA (documento
+    // oculto = ponto de parada vivo; pessoa usando a tela = nada acontece até a
+    // próxima parada). Sem isto, o app minimizado sem rede só tentaria de novo
+    // na próxima vez que fosse para segundo plano.
+    const aoVoltarARede = () => tentar("oculto");
+    window.addEventListener("online", aoVoltarARede);
     const desassinarOperacoes = assinarOperacoesSensiveis(() =>
       coordenacao.anunciar(),
     );
@@ -410,6 +435,7 @@ export function useInstaladorNoPontoDeParada(opcoes: OpcoesDoInstalador): void {
       cancelado = true;
       acoes.current = null;
       document.removeEventListener("visibilitychange", aoMudarVisibilidade);
+      window.removeEventListener("online", aoVoltarARede);
       desassinarOperacoes();
       if (atual) encerrar(atual);
       atual = null;
