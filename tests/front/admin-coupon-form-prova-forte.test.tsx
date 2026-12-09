@@ -121,7 +121,10 @@ describe("Cupom existente — trocar o tipo do desconto reabre a conferência do
   const MENSAGEM =
     "O desconto fixo precisa ter no máximo 2 casas depois da vírgula.";
 
-  it("percentual de 12,555% passado para R$ Fixo, sem mexer no número, NÃO é gravado como R$ 12,555", async () => {
+  // Antes o Salvar recusava aqui (o campo mostrava 12,56 mas o número guardado
+  // seguia 12.555 e nem redigitar 12,56 destravava). Agora a troca para R$ Fixo
+  // arredonda para centavos: ela vê 12,56 e é 12,56 que vai, nunca 12,555.
+  it("percentual de 12,555% passado para R$ Fixo, sem mexer no número, é gravado como R$ 12,56 e nunca como R$ 12,555", async () => {
     mockCoupons = [
       {
         id: "c1",
@@ -148,8 +151,12 @@ describe("Cupom existente — trocar o tipo do desconto reabre a conferência do
     });
     await salvar();
 
-    expect(toast.error).toHaveBeenCalledWith(MENSAGEM);
-    expect(updateCoupon).not.toHaveBeenCalled();
+    expect(toast.error).not.toHaveBeenCalledWith(MENSAGEM);
+    expect(updateCoupon).toHaveBeenCalledTimes(1);
+    expect(updateCoupon.mock.calls[0][1]).toMatchObject({
+      type: "fixed",
+      value: 12.56,
+    });
   });
 
   it("controle: o mesmo cupom percentual, sem trocar o tipo e sem mexer no valor, ainda salva outro campo", async () => {

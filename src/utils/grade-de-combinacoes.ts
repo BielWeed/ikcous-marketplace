@@ -282,7 +282,9 @@ export function skusDaGrade(
   return linhas.map((linha) => {
     const sufixos = linha.value
       .split(SEPARADOR_DE_ATRIBUTOS)
-      .map((valor) => sanitizarSku(valor).slice(0, 3))
+      // Por caractere inteiro, não por unidade UTF-16: um emoji ocupa 2 e o
+      // `slice` o partia ao meio (meia letra solta no SKU).
+      .map((valor) => Array.from(sanitizarSku(valor)).slice(0, 3).join(""))
       .filter((pedaco) => pedaco !== "");
     const sugerido = [baseLimpa, ...sufixos].join("-");
     let candidato = sugerido;

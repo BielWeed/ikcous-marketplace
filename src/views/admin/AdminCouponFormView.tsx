@@ -47,7 +47,7 @@ import {
   ehConsultaSemResposta,
   erroDeConsultaSemResposta,
 } from "@/lib/prazo-da-requisicao";
-import { cn, formatCurrency } from "@/lib/utils";
+import { arredondarParaCentavos, cn, formatCurrency } from "@/lib/utils";
 import type { ClienteDoCupom, Coupon, View } from "@/types";
 import { camposQueMudaram } from "@/utils/campos-mexidos-do-produto";
 import { haptic } from "@/utils/haptic";
@@ -167,9 +167,10 @@ function dinheiroParaEditar(valor: number | undefined): string {
 }
 
 // Só as bordas podem ter espaços. Não transforme "1 200,00" em outro número
-// removendo um caractere que a pessoa digitou no meio do dinheiro.
+// removendo um caractere que a pessoa digitou no meio do dinheiro. O prefixo
+// "R$ " (colado de um valor formatado) sai antes, como no EstornoCard.
 function dinheiroDoTexto(texto: string): number {
-  const limpo = texto.trim();
+  const limpo = texto.trim().replace(/^R\$\s*/i, "");
   return /\s/.test(limpo) ? Number.NaN : (parseValorBR(limpo) ?? Number.NaN);
 }
 
@@ -964,7 +965,16 @@ function FormularioDoCupom({
     if (isOffline || isSubmitting) return;
     limparErroDe("value");
     if (type !== formData.type) setTextoValorFixo(null);
-    setFormData({ ...formData, type });
+    // Para R$ Fixo o campo mostra o valor em centavos (12,56): grava o mesmo
+    // número, senão 12.555 do % ficava guardado e o Salvar recusava as casas.
+    const value =
+      type === "fixed" &&
+      formData.type !== "fixed" &&
+      typeof formData.value === "number" &&
+      Number.isFinite(formData.value)
+        ? arredondarParaCentavos(formData.value)
+        : formData.value;
+    setFormData({ ...formData, type, value });
   };
 
   const handleCancel = () => {
