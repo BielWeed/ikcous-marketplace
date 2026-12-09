@@ -2932,11 +2932,24 @@ const AppContent = () => {
       //      O dirty segue valendo para o Voltar sem camada no meio.
       //      Usamos o Ref para sempre ter a função mais recente sem
       //      re-registrar o listener.
+      // Quando o override COMEÇA uma navegação de verdade (`handleNavigate`
+      //      incrementa `preloadSeqRef`), o `syncWithUrl("popstate")` mais
+      //      abaixo não pode rodar: a URL do popstate ainda é a da tela atual
+      //      (ex.: a entrada `/checkout` que sobra sob a guarda
+      //      `checkout-enviando` da tela do Pix), ele cairia no ramo "mesmo
+      //      destino" e CANCELARIA essa navegação — a cliente ficava na
+      //      tela, com o registro da recarga já apagado pelo `handleNavigate`
+      //      (caça r0912, achado 1). Quando o override só fecha uma camada ou
+      //      é barrado (envio no ar), a sequência não muda e o caminho segue
+      //      como sempre.
+      let overrideComecouNavegacao = false;
       if (backOverrideRef.current) {
         console.log("[App] Intercepting popstate via backOverrideRef");
         isTransitioningRef.current = true;
         lastTransitionStartTimeRef.current = Date.now();
+        const seqAntesDoOverride = preloadSeqRef.current;
         backOverrideRef.current();
+        overrideComecouNavegacao = preloadSeqRef.current !== seqAntesDoOverride;
         // Fall through to syncWithUrl to handle any potential URL changes
       } else {
         if (bloquearSaidaDoFormularioRef.current) {
@@ -2996,8 +3009,8 @@ const AppContent = () => {
         navigationDirectionRef.current = "none";
       }
 
-      // 3. Sync state with current URL
-      syncWithUrl("popstate");
+      // 3. Sync state with current URL (a menos que o override já navegou)
+      if (!overrideComecouNavegacao) syncWithUrl("popstate");
 
       // Reset to forward for next transitions
       const resetTimerId = setTimeout(() => {
