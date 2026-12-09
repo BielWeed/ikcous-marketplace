@@ -407,17 +407,15 @@ describe("AuthContext — trocar a senha derruba as outras sessões", () => {
     supabase: { from: unknown },
     apagar: ReturnType<typeof vi.fn>,
   ) {
-    vi.mocked(supabase.from as never).mockReturnValue({
+    (supabase.from as unknown as ReturnType<typeof vi.fn>).mockReturnValue({
       delete: apagar,
     } as never);
   }
 
   function chamadasAoPush(supabase: { from: unknown }) {
-    return vi
-      .mocked(supabase.from as never)
-      .mock.calls.filter(
-        (chamada) => (chamada as unknown[])[0] === "push_subscriptions",
-      );
+    const chamadas = (supabase.from as unknown as ReturnType<typeof vi.fn>).mock
+      .calls as unknown[][];
+    return chamadas.filter((chamada) => chamada[0] === "push_subscriptions");
   }
 
   // O navegador deste aparelho: `getSubscription` devolve o que o teste manda.
@@ -616,9 +614,11 @@ describe("AuthContext — trocar a senha derruba as outras sessões", () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const { supabase, toast, updatePassword } =
       await trocarSenhaComPushNoBanco();
-    vi.mocked(supabase.from as never).mockImplementation((() => {
-      throw new Error("rede-do-banco");
-    }) as never);
+    (supabase.from as unknown as ReturnType<typeof vi.fn>).mockImplementation(
+      (() => {
+        throw new Error("rede-do-banco");
+      }) as never,
+    );
 
     let resultado = false;
     await act(async () => {
