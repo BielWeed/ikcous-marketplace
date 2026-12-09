@@ -15,6 +15,10 @@
       "dominio": "ickous-marketplace-gabriels-projects-5a19f6ee.vercel.app",
       "estado": "redirecionamento",
       "para": "ickous-marketplace.vercel.app"
+    },
+    {
+      "dominio": "vitrine-m3p8.vercel.app",
+      "estado": "manutencao"
     }
   ],
   "migrationsForaDaRelease": [
@@ -44,9 +48,10 @@
   "enderecosDeReserva": [
     "ickous-marketplace.vercel.app",
     "savycollection.vercel.app",
-    "vitrine-m3p8.vercel.app",
+    "teste-novo-oficial.vercel.app",
     "vitrine-r5t4.vercel.app",
-    "vitrine-q7d4.vercel.app"
+    "vitrine-q7d4.vercel.app",
+    "vitrine-w6n9.vercel.app"
   ],
   "reservaDaCaderneta": { "globalConfigId": null, "chave": "reserva_v1" },
   "_comentario": {
