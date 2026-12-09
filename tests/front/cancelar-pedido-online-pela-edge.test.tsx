@@ -105,6 +105,7 @@ type Atualiza = (
   notes?: string,
   silent?: boolean,
   statusEsperado?: OrderStatus,
+  opcoes?: { pagamentoEsperado?: string },
 ) => Promise<unknown>;
 
 async function montarSonda(
@@ -225,6 +226,7 @@ afterEach(() => {
 async function cancelar(
   atualizar: Atualiza,
   statusEsperado?: OrderStatus,
+  opcoes?: { pagamentoEsperado?: string },
 ): Promise<unknown> {
   let erro: unknown = null;
   await act(async () => {
@@ -234,6 +236,7 @@ async function cancelar(
       undefined,
       false,
       statusEsperado,
+      opcoes,
     ).then(
       () => null,
       (e: unknown) => e,
@@ -497,6 +500,79 @@ describe("r43-e — o painel e a cliente mandam a etapa que viam ao cancelar pel
         statusEsperado: "processing",
       },
     });
+  });
+
+  it("CLIENTE que passa o pagamento que a tela mostrava: o corpo leva `pagamentoEsperado` (a edge recusa se o webhook já gravou outro)", async () => {
+    invoke.mockResolvedValue({
+      data: { cancelamento: "cancelado" },
+      error: null,
+    });
+    const { atualizar } = await montarSonda(
+      pedidoOnline({ status: "pending", paymentStatus: "aguardando" }),
+    );
+
+    expect(
+      await cancelar(atualizar, undefined, { pagamentoEsperado: "aguardando" }),
+    ).toBeNull();
+
+    expect(invoke).toHaveBeenCalledWith("criar-pagamento", {
+      body: {
+        orderId: "pedido-1",
+        metodo: "cancelar",
+        pagamentoEsperado: "aguardando",
+      },
+    });
+  });
+
+  it("borda: `pagamentoEsperado` vazio não vai no corpo (chamada antiga segue como sempre)", async () => {
+    invoke.mockResolvedValue({
+      data: { cancelamento: "cancelado" },
+      error: null,
+    });
+    const { atualizar } = await montarSonda(
+      pedidoOnline({ status: "pending", paymentStatus: "aguardando" }),
+    );
+
+    expect(
+      await cancelar(atualizar, undefined, { pagamentoEsperado: "" }),
+    ).toBeNull();
+
+    expect(invoke).toHaveBeenCalledWith("criar-pagamento", {
+      body: { orderId: "pedido-1", metodo: "cancelar" },
+    });
+  });
+
+  it("CLIENTE viu 'aguardando' e o pedido já estava PAGO: a edge diz 'mudou', NADA é cancelado na tela e a frase sai uma vez", async () => {
+    const FRASE =
+      "O pagamento deste pedido mudou agora há pouco. Confira o pedido e tente de novo.";
+    invoke.mockResolvedValue({
+      data: {
+        cancelamento: "mudou",
+        mensagem: FRASE,
+        pedido: { status: "pending", paymentStatus: "pago" },
+      },
+      error: null,
+    });
+    const { ErroCancelamentoNaoConcluido } = await import("@/hooks/useOrders");
+    const { pegarOrders, atualizar } = await montarSonda(
+      pedidoOnline({ status: "pending", paymentStatus: "aguardando" }),
+    );
+
+    const erro = await cancelar(atualizar, undefined, {
+      pagamentoEsperado: "aguardando",
+    });
+
+    expect(erro).toBeInstanceOf(ErroCancelamentoNaoConcluido);
+    expect(
+      (erro as InstanceType<typeof ErroCancelamentoNaoConcluido>).desfecho,
+    ).toBe("mudou");
+    expect(toast.warning).toHaveBeenCalledTimes(1);
+    expect(toast.warning).toHaveBeenCalledWith(FRASE);
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(rpc).not.toHaveBeenCalled();
+    expect(pegarOrders().find((o) => o.id === "pedido-1")?.status).toBe(
+      "pending",
+    );
   });
 
   it("borda: CLIENTE sem etapa explícita (o checkout cancela assim) segue sem `statusEsperado`, mesmo com o pedido na memória", async () => {

@@ -829,6 +829,11 @@ export function OrderDetailsView({
         undefined,
         false,
         order.status,
+        // O pagamento que a tela exibia: pago no meio vira "mudou", nunca um
+        // cancelamento de pedido que a cliente não sabia que estava pago.
+        order.paymentStatus
+          ? { pagamentoEsperado: order.paymentStatus }
+          : undefined,
       );
       setOrder((prev) => (prev ? { ...prev, status: "cancelled" } : null));
     } catch (error) {

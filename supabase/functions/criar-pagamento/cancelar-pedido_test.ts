@@ -121,6 +121,7 @@ async function cancelar(opts: {
   erroLeitura?: unknown;
   respostaRpc?: { data?: unknown; error?: unknown };
   statusEsperado?: string | null;
+  pagamentoEsperado?: string | null;
 }) {
   const banco = bancoFalso(opts.linha, { erroLeitura: opts.erroLeitura, respostaRpc: opts.respostaRpc });
   let credenciaisPedidas = 0;
@@ -134,6 +135,7 @@ async function cancelar(opts: {
     authorization: montarToken(sub),
     json,
     ...(opts.statusEsperado !== undefined ? { statusEsperado: opts.statusEsperado } : {}),
+    ...(opts.pagamentoEsperado !== undefined ? { pagamentoEsperado: opts.pagamentoEsperado } : {}),
     obterCredenciais: () => {
       credenciaisPedidas += 1;
       return Promise.resolve(CREDENCIAIS);
@@ -622,6 +624,119 @@ Deno.test("etapa diferente também barra ANTES do Mercado Pago: pedido aguardand
   semEfeitoNoBanco(r);
 });
 
+// ─── A tela ainda mostrava "aguardando" de um pedido que JÁ foi pago ─────────
+//
+// O webhook grava `payment_status = 'pago'` (a etapa continua `pending`) e a
+// tela, com o tempo real caído ou a consulta de 10 s ainda por rodar, mostra o
+// QR. Sem `pagamentoEsperado` a edge tratava 'pago' como "desfecho gravado",
+// pulava o Mercado Pago e cancelava o pedido recém-pago (o estorno nasce
+// sozinho, mas a venda se perde e a cliente nem fica sabendo que pagou).
+// `pagamentoEsperado` é OPCIONAL: ausente = comportamento de sempre.
+
+Deno.test("tela mostrava 'aguardando' mas o pedido já está PAGO → mudou: ZERO MP, ZERO RPC, com o pedido relido", async () => {
+  const mp = mpFalso({});
+  const r = await cancelar({
+    linha: pedidoBase({ status: "pending", payment_status: "pago" }),
+    mp,
+    pagamentoEsperado: "aguardando",
+  });
+  assertEquals(r.status, 200);
+  assertEquals(r.corpo.cancelamento, "mudou");
+  assertEquals(r.corpo.pedido, { status: "pending", paymentStatus: "pago" });
+  assertEquals(r.corpo.mensagem, MENSAGENS_DO_CANCELAMENTO.mudou);
+  assertEquals(mp.chamadas, [], "nada no Mercado Pago");
+  assertEquals(r.credenciaisPedidas, 0, "nem as credenciais do MP foram pedidas");
+  semEfeitoNoBanco(r);
+});
+
+Deno.test("pagamentoEsperado barra qualquer mudança do pagamento (pago_apos_expirar, recusado) antes do MP e da RPC", async () => {
+  for (const gravado of ["pago_apos_expirar", "recusado", "estornado", "expirado"]) {
+    const mp = mpFalso({});
+    const r = await cancelar({
+      linha: pedidoBase({ payment_status: gravado, gateway_payment_id: null }),
+      mp,
+      pagamentoEsperado: "aguardando",
+    });
+    assertEquals(r.corpo.cancelamento, "mudou", gravado);
+    assertEquals(mp.chamadas, [], gravado);
+    semEfeitoNoBanco(r);
+  }
+});
+
+Deno.test("pagamentoEsperado igual ao gravado → cancela normalmente (a conferência não atrapalha o caminho feliz)", async () => {
+  const mp = mpFalso({
+    [`GET /v1/orders/${ORDER}`]: () => jsonResp(orderPix("action_required", "waiting_transfer")),
+    [`POST /v1/orders/${ORDER}/cancel`]: () => jsonResp(orderPix("canceled", "canceled")),
+  });
+  const r = await cancelar({ linha: pedidoBase(), mp, pagamentoEsperado: "aguardando" });
+  assertEquals(r.corpo.cancelamento, "cancelado");
+  assertEquals(r.banco.rpcs.length, 1);
+  assertEquals(r.banco.rpcs[0].args.p_pagamento_esperado, "aguardando");
+});
+
+Deno.test("cliente que VIU 'pago' e cancela pedido pago (regra do dono: permitido) → cancela, a conferência só pega o que mudou", async () => {
+  const r = await cancelar({
+    linha: pedidoBase({ payment_status: "pago", gateway_payment_id: null }),
+    pagamentoEsperado: "pago",
+  });
+  assertEquals(r.corpo.cancelamento, "cancelado");
+  assertEquals(r.banco.rpcs.length, 1);
+});
+
+Deno.test("SEM pagamentoEsperado (front antigo) → comportamento de sempre, mesmo com o pedido já pago", async () => {
+  const r = await cancelar({
+    linha: pedidoBase({ payment_status: "pago", gateway_payment_id: null }),
+  });
+  assertEquals(r.corpo.cancelamento, "cancelado");
+  assertEquals(r.banco.rpcs.length, 1);
+});
+
+for (const [rotulo, valor] of [["null", null], ["texto vazio", ""], ["número", 7], ["objeto", {}]] as const) {
+  Deno.test(`pagamentoEsperado inválido (${rotulo}) é tratado como AUSENTE → comportamento de sempre`, async () => {
+    const r = await cancelar({
+      linha: pedidoBase({ payment_status: "pago", gateway_payment_id: null }),
+      // @ts-ignore: de propósito, o corpo vem da rede
+      pagamentoEsperado: valor,
+    });
+    assertEquals(r.corpo.cancelamento, "cancelado");
+    assertEquals(r.banco.rpcs.length, 1);
+  });
+}
+
+Deno.test("pagamentoEsperado errado + quem não é dono nem admin → o MESMO 404: o pagamento do pedido alheio não vaza", async () => {
+  const mp = mpFalso({});
+  const r = await cancelar({
+    linha: pedidoBase({ payment_status: "pago" }),
+    mp,
+    sub: ESTRANHO,
+    adminAtual: null,
+    pagamentoEsperado: "aguardando",
+  });
+  assertEquals(r.status, 404);
+  assertEquals(r.corpo.pedido, undefined);
+  semEfeitoNoBanco(r);
+});
+
+Deno.test("pedido JÁ cancelado + pagamentoEsperado diferente → cancelado/jaEstava (o desfecho que a pessoa queria já existe)", async () => {
+  const r = await cancelar({
+    linha: pedidoBase({ status: "cancelled", payment_status: "pago" }),
+    pagamentoEsperado: "aguardando",
+  });
+  assertEquals(r.corpo.cancelamento, "cancelado");
+  assertEquals(r.corpo.jaEstava, true);
+  semEfeitoNoBanco(r);
+});
+
+Deno.test("pedido SEM cobrança online (payment_status NULL) + pagamentoEsperado 'aguardando' → mudou (NULL não é 'aguardando')", async () => {
+  const r = await cancelar({
+    linha: pedidoBase({ payment_status: null, gateway_payment_id: null }),
+    pagamentoEsperado: "aguardando",
+  });
+  assertEquals(r.corpo.cancelamento, "mudou");
+  assertEquals(r.corpo.pedido, { status: "pending", paymentStatus: null });
+  semEfeitoNoBanco(r);
+});
+
 // ─── A fiação no handler ─────────────────────────────────────────────────────
 
 Deno.test("handler: metodo 'cancelar' chega à ação nova (ADMIN pela conferência injetada) e não passa por podeCobrar", async () => {
@@ -664,6 +779,33 @@ Deno.test("handler: o statusEsperado do corpo chega à ação — etapa diferent
     return { status: resposta.status, corpo: await resposta.json(), banco: banco.registro };
   };
   const barrado = await chamar({ statusEsperado: "processing" });
+  assertEquals(barrado.status, 200);
+  assertEquals(barrado.corpo.cancelamento, "mudou");
+  assertEquals(barrado.banco.rpcs, []);
+  const antigo = await chamar({});
+  assertEquals(antigo.corpo.cancelamento, "cancelado");
+  assertEquals(antigo.banco.rpcs.length, 1);
+});
+
+Deno.test("handler: o pagamentoEsperado do corpo chega à ação — pedido já pago → mudou, ZERO RPC; sem o campo → cancela", async () => {
+  const chamar = async (extra: Record<string, unknown>) => {
+    const banco = bancoFalso(pedidoBase({ gateway_payment_id: null, payment_status: "pago" }));
+    const resposta = await handler(
+      new Request("http://localhost/criar-pagamento", {
+        method: "POST",
+        headers: { Authorization: montarToken(CLIENTE), "Content-Type": "application/json" },
+        body: JSON.stringify({ orderId: PEDIDO, metodo: "cancelar", ...extra }),
+      }),
+      {
+        supabase: banco.supabase,
+        fetchImpl: mpFalso({}).fetchImpl,
+        credenciaisMp: CREDENCIAIS,
+        verificarAdminAtual: () => Promise.resolve(null),
+      },
+    );
+    return { status: resposta.status, corpo: await resposta.json(), banco: banco.registro };
+  };
+  const barrado = await chamar({ pagamentoEsperado: "aguardando" });
   assertEquals(barrado.status, 200);
   assertEquals(barrado.corpo.cancelamento, "mudou");
   assertEquals(barrado.banco.rpcs, []);

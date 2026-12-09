@@ -127,6 +127,14 @@ export type ArgsCancelarPedido = {
    * gravada = "mudou", sem tocar no MP nem no banco.
    */
   statusEsperado?: string | null;
+  /**
+   * O `payment_status` que a TELA mostrava ('aguardando' no QR do PIX, o que a
+   * ficha do pedido exibe). OPCIONAL: ausente (front antigo, ou texto vazio) =
+   * comportamento de sempre. Presente e diferente do gravado (inclusive NULL) =
+   * "mudou", sem tocar no MP nem no banco: a cliente que viu "aguardando" de
+   * um pedido que o webhook acabou de marcar 'pago' não cancela sem saber.
+   */
+  pagamentoEsperado?: string | null;
   fetchImpl?: typeof fetch;
 };
 
@@ -193,6 +201,19 @@ export async function cancelarPedidoPelaEdge(args: ArgsCancelarPedido): Promise<
   if (statusEsperado !== null && pedido.status !== statusEsperado) {
     return responder("mudou", {
       mensagem: MENSAGENS_DO_CANCELAMENTO.mudouDeEtapa,
+      pedido: { status: pedido.status, paymentStatus: pedido.payment_status },
+    });
+  }
+
+  // Mesma conferência para o PAGAMENTO: o webhook grava `pago` sem mexer na
+  // etapa, então a conferência da etapa acima não vê o pedido recém-pago — e
+  // 'pago' abaixo vira "desfecho gravado" (pula o MP). A RPC compara com o que
+  // ESTA função leu, nunca com o que a tela mostrou; só este retrato pega.
+  const pagamentoEsperado = typeof args.pagamentoEsperado === "string" && args.pagamentoEsperado.length > 0
+    ? args.pagamentoEsperado
+    : null;
+  if (pagamentoEsperado !== null && pagamentoEsperado !== (pedido.payment_status ?? null)) {
+    return responder("mudou", {
       pedido: { status: pedido.status, paymentStatus: pedido.payment_status },
     });
   }

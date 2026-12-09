@@ -177,13 +177,15 @@ describe("OrderDetailsView — cancelar pedido pela caixa de confirmação da lo
 
     expect(updateOrderStatusMock).toHaveBeenCalledTimes(1);
     // Quinto argumento: a etapa que a tela mostrava no "sim" (ver o teste do
-    // pedido que a loja adiantou com a caixa aberta, mais abaixo).
+    // pedido que a loja adiantou com a caixa aberta, mais abaixo). Sexto: o
+    // pagamento que ela mostrava ("pago"): se mudou, a edge responde "mudou".
     expect(updateOrderStatusMock).toHaveBeenCalledWith(
       "pedido-cancelar",
       "cancelled",
       undefined,
       false,
       "pending",
+      { pagamentoEsperado: "pago" },
     );
     expect(caixa()).toBeNull();
     expect(confirmSpy).not.toHaveBeenCalled();
@@ -318,6 +320,7 @@ describe("OrderDetailsView — cancelar pedido pela caixa de confirmação da lo
       undefined,
       false,
       "processing",
+      { pagamentoEsperado: "pago" },
     );
   });
 

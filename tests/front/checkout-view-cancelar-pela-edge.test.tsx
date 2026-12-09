@@ -200,17 +200,31 @@ vi.mock("@/hooks/useOnlineStatus", () => ({
 // si falhando (rede caiu de novo bem no meio).
 let mockStatusAposCancelar: string | null = "cancelled";
 let mockErroLeituraStatus: { message: string } | null = null;
+// O `payment_status` que a mesma leitura devolve (a do cancelar e a da
+// verificação do pagamento usam este dublê) e quantas leituras do pedido saíram.
+let mockPagamentoNaLeitura: string | undefined;
+let leiturasDoPedido = 0;
 vi.mock("@/lib/supabase", () => ({
   supabase: {
     from: () => ({
       select: () => ({
         eq: () => ({
-          single: () =>
-            Promise.resolve(
+          single: () => {
+            leiturasDoPedido += 1;
+            return Promise.resolve(
               mockErroLeituraStatus
                 ? { data: null, error: mockErroLeituraStatus }
-                : { data: { status: mockStatusAposCancelar }, error: null },
-            ),
+                : {
+                    data: {
+                      status: mockStatusAposCancelar,
+                      ...(mockPagamentoNaLeitura
+                        ? { payment_status: mockPagamentoNaLeitura }
+                        : {}),
+                    },
+                    error: null,
+                  },
+            );
+          },
         }),
       }),
     }),
@@ -279,6 +293,8 @@ describe("CheckoutView — retomada: cancelar pela edge (S1) mostra o desfecho d
     mockIsOffline = false;
     mockStatusAposCancelar = "cancelled";
     mockErroLeituraStatus = null;
+    mockPagamentoNaLeitura = undefined;
+    leiturasDoPedido = 0;
     mockWhatsappNumber = undefined;
     mockCart = [
       {
@@ -388,7 +404,11 @@ describe("CheckoutView — retomada: cancelar pela edge (S1) mostra o desfecho d
     });
   }
 
-  async function cancelarNaTelaDeErro(erroDaEdge: unknown) {
+  async function cancelarNaTelaDeErro(
+    erroDaEdge: unknown,
+    // Roda com a caixa vermelha já na tela, antes do toque em "Cancelar".
+    aoAbrirACaixa?: () => void,
+  ) {
     const { CheckoutView } = await import("@/views/customer/CheckoutView");
     await chegarNaTelaDeAguardarPagamento(CheckoutView);
     updateOrderStatus.mockRejectedValueOnce(erroDaEdge);
@@ -400,6 +420,7 @@ describe("CheckoutView — retomada: cancelar pela edge (S1) mostra o desfecho d
         "terminal",
       );
     });
+    aoAbrirACaixa?.();
     const botaoCancelar = localizarBotaoPorTexto(
       hospedeiro,
       "Cancelar pedido e voltar ao carrinho",
@@ -410,12 +431,16 @@ describe("CheckoutView — retomada: cancelar pela edge (S1) mostra o desfecho d
       await esperarMicrotarefas();
       await esperarMicrotarefas();
     });
-    // silent=true: quem mostra o desfecho é a tela, num banner fixo.
+    // silent=true: quem mostra o desfecho é a tela, num banner fixo. A tela
+    // diz à edge o que ELA mostrava ("aguardando"): se o webhook já gravou
+    // `pago`, a edge responde "mudou" em vez de cancelar o pedido pago.
     expect(updateOrderStatus).toHaveBeenCalledWith(
       "ped-999",
       "cancelled",
       undefined,
       true,
+      undefined,
+      { pagamentoEsperado: "aguardando" },
     );
   }
 
@@ -470,6 +495,84 @@ describe("CheckoutView — retomada: cancelar pela edge (S1) mostra o desfecho d
         "Cancelar pedido e voltar ao carrinho",
       ),
     ).toBeDefined();
+  });
+
+  it("edge responde 'mudou' porque o pedido JÁ FOI PAGO: NÃO volta ao carrinho e a tela passa a mostrar o pagamento confirmado", async () => {
+    const { ErroCancelamentoNaoConcluido } = await import("@/hooks/useOrders");
+    // O webhook grava `pago` DEPOIS de a caixa vermelha abrir e ANTES do toque.
+    mockPagamentoNaLeitura = "aguardando";
+    await cancelarNaTelaDeErro(
+      new ErroCancelamentoNaoConcluido({
+        desfecho: "mudou",
+        mensagem:
+          "O pagamento deste pedido mudou agora há pouco. Confira o pedido e tente de novo.",
+        pedido: { status: "pending", paymentStatus: "pago" },
+      }),
+      () => {
+        mockPagamentoNaLeitura = "pago";
+      },
+    );
+    // A releitura imediata da vaga (não os 10 s do intervalo) é quem troca a tela.
+    await act(async () => {
+      await esperarMicrotarefas();
+      await esperarMicrotarefas();
+    });
+
+    expect(onNavigate).not.toHaveBeenCalledWith("cart");
+    expect(addToCart).not.toHaveBeenCalled();
+    expect(hospedeiro.textContent).toContain("Pagamento Confirmado!");
+  });
+
+  it("edge responde 'mudou' e o pagamento segue aguardando na releitura: a frase dela aparece, NÃO volta ao carrinho, e o botão continua", async () => {
+    const { ErroCancelamentoNaoConcluido } = await import("@/hooks/useOrders");
+    const mensagem =
+      "O pagamento deste pedido mudou agora há pouco. Confira o pedido e tente de novo.";
+    mockPagamentoNaLeitura = "aguardando";
+    await cancelarNaTelaDeErro(
+      new ErroCancelamentoNaoConcluido({ desfecho: "mudou", mensagem }),
+    );
+
+    expect(onNavigate).not.toHaveBeenCalledWith("cart");
+    expect(hospedeiro.textContent).toContain(mensagem);
+    expect(hospedeiro.textContent).not.toContain("Pagamento Confirmado!");
+    expect(
+      localizarBotaoPorTexto(
+        hospedeiro,
+        "Cancelar pedido e voltar ao carrinho",
+      ),
+    ).toBeDefined();
+  });
+
+  it("Pix com erro TERMINAL (409): lê o pedido na hora, e se o banco já tem 'pago' a caixa vermelha dá lugar ao pagamento confirmado", async () => {
+    const { CheckoutView } = await import("@/views/customer/CheckoutView");
+    await chegarNaTelaDeAguardarPagamento(CheckoutView);
+    mockStatusAposCancelar = "pending";
+    mockPagamentoNaLeitura = "pago";
+    const antes = leiturasDoPedido;
+    await act(async () => {
+      pagamentoOnlineOnErro[0](
+        "Este pagamento foi recusado e não pode ser tentado novamente.",
+        "terminal",
+      );
+      await esperarMicrotarefas();
+      await esperarMicrotarefas();
+    });
+
+    expect(leiturasDoPedido).toBe(antes + 1);
+    expect(hospedeiro.textContent).toContain("Pagamento Confirmado!");
+  });
+
+  it("erro RECUPERÁVEL do Pix não dispara leitura extra (só o terminal fecha a janela do 409)", async () => {
+    const { CheckoutView } = await import("@/views/customer/CheckoutView");
+    await chegarNaTelaDeAguardarPagamento(CheckoutView);
+    const antes = leiturasDoPedido;
+    await act(async () => {
+      pagamentoOnlineOnErro[0]("Sem conexão. Tente de novo.", "recuperavel");
+      await esperarMicrotarefas();
+      await esperarMicrotarefas();
+    });
+
+    expect(leiturasDoPedido).toBe(antes);
   });
 
   it("controle: edge cancelou (updateOrderStatus resolve e a releitura confirma) — volta ao carrinho com os itens, como sempre", async () => {

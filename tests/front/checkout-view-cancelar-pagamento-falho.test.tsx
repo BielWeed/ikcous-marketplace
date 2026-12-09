@@ -454,6 +454,8 @@ describe("CheckoutView — saída do pagamento online falho (CHECKOUT-070, #197)
       "cancelled",
       undefined,
       true,
+      undefined,
+      { pagamentoEsperado: "aguardando" },
     );
     // O item devolvido é o MESMO que estava no pedido no momento do submit —
     // não o carrinho (já vazio) lido de novo. Fixture com variantId,
