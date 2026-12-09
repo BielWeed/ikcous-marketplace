@@ -86,6 +86,8 @@ function CartaoInterno({
   aoReler,
 }: Readonly<{ aoFechar?: () => void; aoReler: () => void }>) {
   const { isAdmin } = useAuth();
+  // Quem mantém o religar e a troca de inscrição é a `GuardaDosAvisosDoAparelho`
+  // do AdminLayout: uma só instância, para não haver dois ouvintes.
   const {
     isSupported,
     permission,
@@ -93,7 +95,7 @@ function CartaoInterno({
     semConta,
     sondado,
     subscribe,
-  } = usePushNotifications();
+  } = usePushNotifications({ cuidaDoCicloDeVida: false });
   const { config } = useStore();
   const isOffline = useOnlineStatus();
   const nomeDoApp = nomeDaLoja(config);

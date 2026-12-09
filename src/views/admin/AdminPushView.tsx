@@ -600,8 +600,10 @@ export const AdminPushView = memo(function AdminPushView({
   };
 
   const { confirmar, dialogo } = useConfirmarAcao();
+  // O ciclo de vida (religar, inscrição trocada) é da `GuardaDosAvisosDoAparelho`
+  // do AdminLayout; esta tela só lê e liga com um toque.
   const { isSupported, permission, subscribe, subscription } =
-    usePushNotifications();
+    usePushNotifications({ cuidaDoCicloDeVida: false });
   const naoEstaLigado = !subscription || permission !== "granted";
   const precisaInstalarNoIos =
     naoEstaLigado && ehAparelhoDaApple() && !estaComoAppInstalado();

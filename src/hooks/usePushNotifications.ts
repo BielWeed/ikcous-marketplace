@@ -309,7 +309,16 @@ function suporteRealDePush(): boolean {
   );
 }
 
-export function usePushNotifications() {
+// `cuidaDoCicloDeVida` (padrão `true`) liga os dois efeitos que mantêm os avisos
+// vivos sem ninguém tocar em nada: o religar sozinho depois da limpeza do app e
+// a gravação da inscrição que o navegador trocou. Os dois precisam rodar em UMA
+// instância só por tela: dentro do painel quem cuida é `GuardaDosAvisosDoAparelho`
+// (montada no AdminLayout, em qualquer tela do painel), e o cartão do Início e a
+// tela de avisos passam `false` — senão haveriam dois ouvintes da mesma mensagem
+// do service worker gravando a mesma inscrição. Fora do painel o padrão vale.
+export function usePushNotifications({
+  cuidaDoCicloDeVida = true,
+}: { readonly cuidaDoCicloDeVida?: boolean } = {}) {
   const { user } = useAuth();
   const [subscription, setSubscription] = useState<PushSubscription | null>(
     null,
@@ -950,12 +959,21 @@ export function usePushNotifications() {
   // a vontade, e quem nunca aceitou, inscrita). Uma tentativa por conta por
   // carregamento do app.
   useEffect(() => {
+    if (!cuidaDoCicloDeVida) return;
     if (!userId || !isSupported || !sondado || subscription !== null) return;
     if (permission !== "granted") return;
     if (!avisosEstavamLigados(userId)) return;
     if (!reservarTentativaDeReligar(userId)) return;
     void inscrever(true);
-  }, [userId, isSupported, sondado, subscription, permission, inscrever]);
+  }, [
+    cuidaDoCicloDeVida,
+    userId,
+    isSupported,
+    sondado,
+    subscription,
+    permission,
+    inscrever,
+  ]);
 
   // O navegador trocou a inscrição sozinho (`pushsubscriptionchange`) e o
   // Service Worker, que não tem a sessão para gravar, chama as janelas abertas
@@ -965,6 +983,7 @@ export function usePushNotifications() {
   // mostrado. `subscribe` com a mesma chave devolve a inscrição que o SW já
   // criou, e o `upsert` por endpoint não duplica se mais de uma tela gravar.
   useEffect(() => {
+    if (!cuidaDoCicloDeVida) return;
     if (!userId || !isSupported) return;
     const container = navigator.serviceWorker;
     if (typeof container?.addEventListener !== "function") return;
@@ -979,7 +998,7 @@ export function usePushNotifications() {
     };
     container.addEventListener("message", aoReceber);
     return () => container.removeEventListener("message", aoReceber);
-  }, [userId, isSupported, inscrever]);
+  }, [cuidaDoCicloDeVida, userId, isSupported, inscrever]);
 
   // Devolve `true` quando o aparelho ficou sem inscrição (inclusive quando já
   // não havia, e quando o navegador cancelou mas o banco não confirmou: o

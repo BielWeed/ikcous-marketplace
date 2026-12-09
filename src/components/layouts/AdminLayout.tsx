@@ -1,3 +1,4 @@
+import { GuardaDosAvisosDoAparelho } from "@/components/admin/GuardaDosAvisosDoAparelho";
 import { EstadoDeOperacaoProvider } from "@/components/admin/PontoDeOperacao";
 import { useTemaDoPainelNaRaiz } from "@/components/admin/temaDoPainel";
 import {
@@ -1147,6 +1148,9 @@ export function AdminLayout({
         } as React.CSSProperties
       }
     >
+      {/* Sem tela: mantém os avisos de pedido novo vivos em qualquer aba do
+          painel (religar depois da limpeza do app, inscrição trocada). */}
+      <GuardaDosAvisosDoAparelho />
       {/* No computador, os mesmos destinos e estados ficam na lateral. */}
       <aside
         className="admin-barra-lateral z-50 hidden w-64 shrink-0 flex-col overflow-hidden border-r border-admin-border bg-admin-surface lg:flex"
