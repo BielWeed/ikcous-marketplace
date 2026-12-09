@@ -1,5 +1,6 @@
 import { branding } from "@/config/branding";
 import { useAuth } from "@/hooks/useAuth";
+import { emailDoCampo } from "@/lib/aparar-email-colado";
 import { MENSAGEM_ERRO_LOGIN_GENERICA_LOJISTA } from "@/lib/mensagens-auth";
 import { primeiraLetra } from "@/lib/primeira-letra";
 import type { View } from "@/types";
@@ -228,7 +229,7 @@ export function AdminLoginView({
                 name="email"
                 value={email}
                 onChange={(e) => {
-                  setEmail(e.target.value);
+                  setEmail(emailDoCampo(e));
                   camposEditados.current.email = true;
                   if (
                     !isLoading &&
