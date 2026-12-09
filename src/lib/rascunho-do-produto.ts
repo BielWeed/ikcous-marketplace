@@ -456,14 +456,18 @@ const semEstoque = ({
  * variação (o estoque não entra na conta: já vem sempre do banco). Rascunho sem
  * base (anterior a esta regra) volta inteiro, como sempre foi.
  * `bancoMudou` diz se algum campo não editado já era outro no banco.
+ * `camposEmConflito` lista o que ela editou E o banco também mudou desde a base
+ * (em outro valor que o dela): o rascunho segue ganhando, mas com aviso, para a
+ * mudança do outro aparelho não sumir sem ninguém saber. A ordem é a do
+ * formulário, com as variações por último.
  */
 export function rascunhoSobreOBancoDeHoje<R extends Record<string, any>>(
   rascunho: R,
   banco: Record<string, any>,
-): { campos: R; bancoMudou: boolean } {
+): { campos: R; bancoMudou: boolean; camposEmConflito: string[] } {
   const base = rascunho.baseDoRascunho;
   if (!base || typeof base !== "object") {
-    return { campos: rascunho, bancoMudou: false };
+    return { campos: rascunho, bancoMudou: false, camposEmConflito: [] };
   }
   // Mapas em vez de acesso por chave variável: a lista de campos é fixa.
   const doRascunho = new Map(Object.entries(rascunho));
@@ -471,6 +475,7 @@ export function rascunhoSobreOBancoDeHoje<R extends Record<string, any>>(
   const doBanco = new Map(Object.entries(banco));
   const campos = new Map(doRascunho);
   let bancoMudou = false;
+  const camposEmConflito: string[] = [];
   for (const campo of CAMPOS_DO_RASCUNHO) {
     if (
       !daBase.has(campo) ||
@@ -499,6 +504,16 @@ export function rascunhoSobreOBancoDeHoje<R extends Record<string, any>>(
           ),
         ]);
         bancoMudou = true;
+      } else if (
+        campo !== "images" &&
+        daBase.has(campo) &&
+        !igual(doBanco.get(campo), daBase.get(campo)) &&
+        !igual(doBanco.get(campo), doRascunho.get(campo))
+      ) {
+        // Ela editou e o outro aparelho também (e em outro valor): o dela
+        // fica, mas a mudança do banco não pode sumir sem aviso.
+        bancoMudou = true;
+        camposEmConflito.push(campo);
       }
       continue;
     }
@@ -528,11 +543,64 @@ export function rascunhoSobreOBancoDeHoje<R extends Record<string, any>>(
           bancoMudou = true;
           return [];
         }
-        if (!antes || !hoje || elaEditou) return [v];
+        if (!antes || !hoje || elaEditou) {
+          // Editada nos dois lados, em valores diferentes: a dela fica, com
+          // aviso (o estoque não entra: já vem sempre do banco).
+          if (
+            antes &&
+            hoje &&
+            elaEditou &&
+            !igual(semEstoque(hoje), semEstoque(antes)) &&
+            !igual(semEstoque(hoje), semEstoque(v)) &&
+            !camposEmConflito.includes("variants")
+          ) {
+            bancoMudou = true;
+            camposEmConflito.push("variants");
+          }
+          return [v];
+        }
         if (!igual(semEstoque(hoje), semEstoque(antes))) bancoMudou = true;
         return [hoje];
       }),
     );
   }
-  return { campos: Object.fromEntries(campos) as R, bancoMudou };
+  return {
+    campos: Object.fromEntries(campos) as R,
+    bancoMudou,
+    camposEmConflito,
+  };
+}
+
+// Os nomes que a lojista vê no formulário (ou o mais próximo dele).
+const ROTULOS_DOS_CAMPOS_DO_RASCUNHO: ReadonlyMap<string, string> = new Map([
+  ["name", "Nome"],
+  ["description", "Descrição"],
+  ["price", "Preço de venda"],
+  ["costPrice", "Preço de custo"],
+  ["originalPrice", "Preço de antes"],
+  ["estoqueMinimo", "Aviso de estoque mínimo"],
+  ["category", "Categoria"],
+  ["images", "Fotos"],
+  ["freeShipping", "Frete grátis"],
+  ["isBestseller", "Mais vendido"],
+  ["isActive", "Produto ativo"],
+  ["metaTitle", "Título para buscadores"],
+  ["metaDescription", "Descrição para buscadores"],
+  ["sku", "Código interno (SKU)"],
+  ["codigoBarras", "Código de barras"],
+  ["weightKg", "Peso (kg)"],
+  ["widthCm", "Largura (cm)"],
+  ["heightCm", "Altura (cm)"],
+  ["lengthCm", "Comprimento (cm)"],
+  ["variants", "Variações"],
+]);
+
+/**
+ * O recado dos campos que ela e outro aparelho mudaram (ver `camposEmConflito`
+ * de `rascunhoSobreOBancoDeHoje`). `null` quando não há conflito.
+ */
+export function avisoDeCamposEmConflito(campos: readonly string[]) {
+  if (campos.length === 0) return null;
+  const nomes = campos.map((c) => ROTULOS_DOS_CAMPOS_DO_RASCUNHO.get(c) ?? c);
+  return `Você e outro aparelho mudaram: ${nomes.join(", ")}. Confira antes de salvar.`;
 }

@@ -103,6 +103,7 @@ import {
   AVISO_PRODUTO_ALTERADO_DEPOIS,
   aoDescartarRascunhoDoProduto,
   apagarRascunhoDoProdutoPelaChave,
+  avisoDeCamposEmConflito,
   avisoDeVariacoesAlteradasEmOutroAparelho,
   chaveDoRascunhoDoProduto,
   comABaseDoCadastro,
@@ -2131,10 +2132,14 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
           // O que ela não editou fica como está no banco de hoje (ver
           // `rascunhoSobreOBancoDeHoje`): restaurar não desfaz o que outra
           // pessoa mudou depois.
-          const { campos: parsed, bancoMudou } = rascunhoSobreOBancoDeHoje(
-            comABaseDoCadastro(lido),
-            initialData,
-          );
+          const {
+            campos: parsed,
+            bancoMudou,
+            camposEmConflito,
+          } = rascunhoSobreOBancoDeHoje(comABaseDoCadastro(lido), initialData);
+          // O que ela e outro aparelho mudaram: o dela volta, e ela confere.
+          const avisoDosCamposEmConflito =
+            avisoDeCamposEmConflito(camposEmConflito);
 
           // ESTOQUE NÃO SE RESTAURA. O número de estoque (do produto e de cada
           // variação) que o rascunho guardou ficou velho no dia em que uma
@@ -2340,7 +2345,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                 bancoMudou || vieramDepoisDoRascunho.length > 0
                   ? ` ${AVISO_PRODUTO_ALTERADO_DEPOIS}`
                   : ""
-              }`,
+              }${avisoDosCamposEmConflito ? ` ${avisoDosCamposEmConflito}` : ""}`,
               action: { label: "Restaurar", onClick: restaurar },
               // O rascunho antigo NÃO fecha por gesto (`dismissible: false`,
               // abaixo), e no Sonner 2.0.8 o `cancel` comum sai sem chamar o

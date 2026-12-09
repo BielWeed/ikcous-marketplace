@@ -1,7 +1,10 @@
 // O rascunho de edição por cima do produto como está no banco HOJE: o campo
 // que a lojista não editou (igual à base do rascunho) vale o do banco; o que
 // ela editou volta. Rascunho sem base volta inteiro, como sempre foi.
-import { rascunhoSobreOBancoDeHoje } from "@/lib/rascunho-do-produto";
+import {
+  avisoDeCamposEmConflito,
+  rascunhoSobreOBancoDeHoje,
+} from "@/lib/rascunho-do-produto";
 import { describe, expect, it } from "vitest";
 
 const variacao = (id: string, valor: string, estoque = 1, ativa = true) => ({
@@ -255,5 +258,147 @@ describe("rascunhoSobreOBancoDeHoje", () => {
     const rascunho = { ...base, name: "Outro", baseDoRascunho: base };
 
     expect(rascunhoSobreOBancoDeHoje(rascunho, banco).bancoMudou).toBe(false);
+  });
+
+  describe("campo mexido nos DOIS aparelhos (conflito)", () => {
+    it("preço: base 100, rascunho 90, banco 150 — o rascunho ganha, mas avisa e lista o preço", () => {
+      const banco = { ...base, price: "150" };
+      const rascunho = { ...base, price: "90", baseDoRascunho: base };
+
+      const { campos, bancoMudou, camposEmConflito } =
+        rascunhoSobreOBancoDeHoje(rascunho, banco);
+
+      expect(campos.price).toBe("90");
+      expect(bancoMudou).toBe(true);
+      expect(camposEmConflito).toEqual(["price"]);
+    });
+
+    it("controle: só o rascunho mexeu no preço — volta como está, sem aviso", () => {
+      const rascunho = { ...base, price: "90", baseDoRascunho: base };
+
+      const { campos, bancoMudou, camposEmConflito } =
+        rascunhoSobreOBancoDeHoje(rascunho, base);
+
+      expect(campos.price).toBe("90");
+      expect(bancoMudou).toBe(false);
+      expect(camposEmConflito).toEqual([]);
+    });
+
+    it("controle: só o banco mexeu no preço — vale o do banco, avisa que mudou, sem conflito", () => {
+      const banco = { ...base, price: "150" };
+      const rascunho = { ...base, name: "Outro", baseDoRascunho: base };
+
+      const { campos, bancoMudou, camposEmConflito } =
+        rascunhoSobreOBancoDeHoje(rascunho, banco);
+
+      expect(campos.price).toBe("150");
+      expect(bancoMudou).toBe(true);
+      expect(camposEmConflito).toEqual([]);
+    });
+
+    it("controle: os dois aparelhos chegaram ao MESMO valor — não é conflito", () => {
+      const banco = { ...base, price: "90" };
+      const rascunho = { ...base, price: "90", baseDoRascunho: base };
+
+      const { bancoMudou, camposEmConflito } = rascunhoSobreOBancoDeHoje(
+        rascunho,
+        banco,
+      );
+
+      expect(bancoMudou).toBe(false);
+      expect(camposEmConflito).toEqual([]);
+    });
+
+    it("lista todos os campos em conflito, na ordem do formulário", () => {
+      const banco = { ...base, price: "150", name: "Camiseta do banco" };
+      const rascunho = {
+        ...base,
+        price: "90",
+        name: "Camiseta do rascunho",
+        baseDoRascunho: base,
+      };
+
+      const { camposEmConflito } = rascunhoSobreOBancoDeHoje(rascunho, banco);
+
+      expect(camposEmConflito).toEqual(["name", "price"]);
+    });
+
+    it("variação editada nos dois lados — a do rascunho fica, mas avisa e lista as variações", () => {
+      const editada = variacao("v1", "Rosa pink");
+      const banco = {
+        ...base,
+        variants: [variacao("v1", "Rosa choque"), variacao("v2", "Azul")],
+      };
+      const rascunho = {
+        ...base,
+        variants: [editada, variacao("v2", "Azul")],
+        baseDoRascunho: base,
+      };
+
+      const { campos, bancoMudou, camposEmConflito } =
+        rascunhoSobreOBancoDeHoje(rascunho, banco);
+
+      expect(campos.variants[0]).toEqual(editada);
+      expect(bancoMudou).toBe(true);
+      expect(camposEmConflito).toEqual(["variants"]);
+    });
+
+    it("controle: variação editada só no rascunho — sem conflito", () => {
+      const rascunho = {
+        ...base,
+        variants: [variacao("v1", "Rosa pink"), variacao("v2", "Azul")],
+        baseDoRascunho: base,
+      };
+
+      const { bancoMudou, camposEmConflito } = rascunhoSobreOBancoDeHoje(
+        rascunho,
+        base,
+      );
+
+      expect(bancoMudou).toBe(false);
+      expect(camposEmConflito).toEqual([]);
+    });
+
+    it("controle: o estoque da variação (que muda por venda) não conta como conflito", () => {
+      const banco = {
+        ...base,
+        variants: [variacao("v1", "Rosa", 0), variacao("v2", "Azul")],
+      };
+      const rascunho = {
+        ...base,
+        variants: [variacao("v1", "Rosa pink"), variacao("v2", "Azul")],
+        baseDoRascunho: base,
+      };
+
+      const { camposEmConflito } = rascunhoSobreOBancoDeHoje(rascunho, banco);
+
+      expect(camposEmConflito).toEqual([]);
+    });
+
+    it("rascunho sem base volta inteiro e sem conflito", () => {
+      const rascunho = { ...base, price: "90" };
+
+      const { camposEmConflito } = rascunhoSobreOBancoDeHoje(rascunho, {
+        ...base,
+        price: "150",
+      });
+
+      expect(camposEmConflito).toEqual([]);
+    });
+  });
+
+  describe("avisoDeCamposEmConflito", () => {
+    it("diz em português leigo quais campos mudaram nos dois aparelhos", () => {
+      expect(avisoDeCamposEmConflito(["price"])).toBe(
+        "Você e outro aparelho mudaram: Preço de venda. Confira antes de salvar.",
+      );
+      expect(avisoDeCamposEmConflito(["name", "price", "variants"])).toBe(
+        "Você e outro aparelho mudaram: Nome, Preço de venda, Variações. Confira antes de salvar.",
+      );
+    });
+
+    it("sem conflito não há aviso", () => {
+      expect(avisoDeCamposEmConflito([])).toBeNull();
+    });
   });
 });
