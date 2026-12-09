@@ -48,7 +48,7 @@ import {
   ROTULO_SEM_VALOR_A_PAGAR,
   momentoDoPagamentoNaMao,
   pedidoSemValorAPagar,
-  rotuloDaFormaDoPedido,
+  rotuloDaFormaDoPedidoParaALojista,
 } from "@/lib/forma-de-pagamento";
 import {
   fraseDeEsperaDoPedido,
@@ -213,7 +213,7 @@ const getNextStatus = (current: OrderStatus): OrderStatus | null => {
 const getPaymentMethodLabel = (order: Order) =>
   order.paymentMethod === "pix" && !pedidoSemValorAPagar(order)
     ? "PIX"
-    : rotuloDaFormaDoPedido(order);
+    : rotuloDaFormaDoPedidoParaALojista(order);
 
 // T3 (lote B, 12/09) — a frase-situação do dinheiro no cabeçalho da seção
 // Pagamento (emprestada da direção "Dinheiro primeiro"): a primeira dúvida

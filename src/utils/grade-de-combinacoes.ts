@@ -27,6 +27,7 @@
  * "Reativar" na linha (a grade nunca converte nada silenciosamente).
  */
 
+import { nomeTemConteudoVisivel } from "@/lib/nome-visivel";
 import {
   type IdentidadeDeVariante,
   SEPARADOR_DE_ATRIBUTOS,
@@ -117,7 +118,7 @@ export function gerarGrade(
   const nomesVistos = new Set<string>();
   for (const [indice, atributo] of atributos.entries()) {
     const nome = atributo.name.trim();
-    if (nome === "") {
+    if (!nomeTemConteudoVisivel(nome)) {
       return {
         linhas: [],
         erro: "O nome do atributo (ex: Cor, Tamanho) é obrigatório.",
@@ -149,7 +150,7 @@ export function gerarGrade(
     const valoresVistos = new Set<string>();
     for (const valorBruto of atributo.valores) {
       const valor = valorBruto.trim();
-      if (valor === "") continue;
+      if (!nomeTemConteudoVisivel(valor)) continue;
       if (
         valor.includes(SEPARADOR_DE_ATRIBUTOS) ||
         (indice < atributos.length - 1 &&
@@ -231,7 +232,8 @@ export function contarCombinacoesDaGrade(
   existentes: IdentidadeDeVariante[],
 ): { porAtributo: number[]; novas: number } {
   const valores = atributos.map(
-    (a) => new Set(a.valores.map(chaveMinuscula).filter((v) => v !== "")),
+    (a) =>
+      new Set(a.valores.map(chaveMinuscula).filter(nomeTemConteudoVisivel)),
   );
   const porAtributo = valores.map((v) => v.size);
   const total = porAtributo.reduce((produto, n) => produto * n, 1);

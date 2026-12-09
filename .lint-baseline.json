@@ -225,11 +225,12 @@
     "03/11/2026 — warnings de eslint de 302 para 300. Medido no CI do PR #1232: 'eslint warnings 300 / teto 302 / baixou -2'.",
     "29/11/2026 — warnings de eslint de 299 para 297 no trem-255. Medido com npm run lint:ratchet: 'eslint warnings 297 / teto 299 / baixou -2'.",
     "02/12/2026 — warnings de eslint de 297 para 296. Medido com npm run lint:ratchet na base 78affc6cc: 'eslint warnings 296 / teto 297 / baixou -1'; o CI dos PRs #2430 e #2431 mostrou o mesmo -1.",
-    "03/12/2026 — warnings de eslint de 296 para 295 no trem 7 (remocao de codigo morto da vitrine). Medido com npm run lint:ratchet em b6acb94b1: 'eslint warnings 295 / teto 296 / baixou -1'."
+    "03/12/2026 — warnings de eslint de 296 para 295 no trem 7 (remocao de codigo morto da vitrine). Medido com npm run lint:ratchet em b6acb94b1: 'eslint warnings 295 / teto 296 / baixou -1'.",
+    "09/12/2026 — warnings de eslint de 295 para 291 no lote F2 (parcelas no painel e variacao invisivel). Medido com npm run lint:ratchet: 'eslint warnings 291 / teto 295 / baixou -4'."
   ],
   "eslint": {
     "errors": 0,
-    "warnings": 295
+    "warnings": 291
   },
   "biome": {
     "errors": 13,

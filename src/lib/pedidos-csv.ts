@@ -7,7 +7,7 @@ import {
   type FormaDoPedido,
   ROTULO_SEM_VALOR_A_PAGAR,
   pedidoSemValorAPagar,
-  rotuloDaFormaDoPedido,
+  rotuloDaFormaDoPedidoParaALojista,
 } from "@/lib/forma-de-pagamento";
 import { rotuloDaVariacaoGuardada } from "@/lib/rotulo-da-variacao";
 import {
@@ -19,9 +19,12 @@ import type { Order as Pedido } from "@/types";
 /** A forma do pedido na lista e na planilha — o MESMO rótulo para as duas
  * (`rotuloDaFormaDoPedido`, achado D4 de 28/09). Recebe o pedido, e não só o
  * `paymentMethod`, porque "cartão" quer dizer coisa diferente no site e no
- * balcão. */
-export function rotuloDaFormaDePagamento(pedido: FormaDoPedido): string {
-  return rotuloDaFormaDoPedido(pedido);
+ * balcão. É o rótulo do painel: crédito em mais de uma parcela diz "em Nx"
+ * (`rotuloDaFormaDoPedidoParaALojista`), dentro da mesma coluna. */
+export function rotuloDaFormaDePagamento(
+  pedido: FormaDoPedido & { readonly parcelas?: number | null },
+): string {
+  return rotuloDaFormaDoPedidoParaALojista(pedido);
 }
 
 // Colunas novas entram NO FIM, nunca no meio: quem já tem planilha

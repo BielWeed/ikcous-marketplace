@@ -136,3 +136,30 @@ export function rotuloDaFormaDoPedido(pedido: FormaDoPedido): string {
       return "Outro";
   }
 }
+
+/**
+ * O rótulo do PAINEL da lojista: o de `rotuloDaFormaDoPedido` e, quando foi
+ * cartão de crédito pelo site em mais de uma parcela, " em Nx" no fim. A cliente
+ * lê "Parcelado em 3x no cartão" na tela dela; a lojista, que confere a venda
+ * com o extrato do Mercado Pago (3 parcelas), precisa ler o mesmo. Débito, PIX,
+ * crédito à vista, cartão da entrega e compra de R$ 0,00 ficam EXATAMENTE como
+ * em `rotuloDaFormaDoPedido`, que NÃO muda: ele também desenha a tela da cliente.
+ * `parcelas` ausente, 1, quebrado ou que não é número não vira "em Nx".
+ */
+export function rotuloDaFormaDoPedidoParaALojista(
+  pedido: FormaDoPedido & { readonly parcelas?: number | null },
+): string {
+  const rotulo = rotuloDaFormaDoPedido(pedido);
+  const { parcelas } = pedido;
+  if (
+    pedido.paymentMethod !== "online" ||
+    pedido.metodoOnline !== "credito" ||
+    pedidoSemValorAPagar(pedido) ||
+    typeof parcelas !== "number" ||
+    !Number.isInteger(parcelas) ||
+    parcelas <= 1
+  ) {
+    return rotulo;
+  }
+  return `${rotulo} em ${parcelas}x`;
+}
