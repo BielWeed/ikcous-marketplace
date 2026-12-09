@@ -2265,7 +2265,8 @@ export const AdminOrdersView = memo(function AdminOrdersView({
   const ultimoAvancoRef = useRef<Map<string, OrderStatus>>(new Map());
 
   // `silent` é código morto HOJE: o único chamador real é `OrderDetail`
-  // (`onStatusChange={handleStatusChange}` logo abaixo), e `OrderDetailProps.
+  // (`onStatusChange={pedirMudancaDeStatus}`, abaixo, que o chama com
+  // `silent` falso), e `OrderDetailProps.
   // onStatusChange` (OrderDetail.tsx) recebe a origem no 3º argumento, sem
   // `silent` — nenhum clique de verdade passa `true` aqui. Mantido mesmo
   // assim (não removido) porque `updateOrderStatus` do hook já aceita e usa
@@ -2286,6 +2287,12 @@ export const AdminOrdersView = memo(function AdminOrdersView({
     newStatus: OrderStatus,
     statusEsperado?: OrderStatus,
     silent = false,
+    // O pagamento que a ficha/cartão mostrava ao abrir a confirmação de
+    // CANCELAR (só ela o fotografa). Vai à edge junto com a etapa: o webhook
+    // pode ter gravado `pago` enquanto a tela velha dizia "aguardando", e sem
+    // esta conferência o cancelamento derrubava uma venda já paga e abria
+    // estorno. Ausente (sem foto, pedido sem pagamento) = como sempre.
+    pagamentoEsperado?: string,
   ) => {
     // Etapa que a ficha tinha quando o toque partiu: o resultado só é aplicado
     // se ela ainda está nela (ver o `setSelectedOrder` abaixo).
@@ -2328,8 +2335,14 @@ export const AdminOrdersView = memo(function AdminOrdersView({
         statusEsperado ??
           (selectedOrder?.id === orderId ? selectedOrder.status : undefined),
         // O "Status atualizado" do avanço sai daqui de baixo, que sabe se a
-        // cliente vai ser avisada.
-        { avancoConfirmadoPorQuemChamou: true },
+        // cliente vai ser avisada. `pagamentoEsperado` só segue no cancelamento
+        // (o hook só o usa quando o cancelamento vai pela edge).
+        {
+          avancoConfirmadoPorQuemChamou: true,
+          ...(newStatus === "cancelled" && pagamentoEsperado
+            ? { pagamentoEsperado }
+            : {}),
+        },
       );
       guardadoNaFila = resultado === "guardado-na-fila";
       if (typeof resultado === "object" && resultado !== null) {
@@ -2540,6 +2553,24 @@ export const AdminOrdersView = memo(function AdminOrdersView({
     );
   };
 
+  // A porta de entrada da ficha e dos cartões. O 4º argumento deles é o
+  // pagamento fotografado ao abrir a confirmação de cancelar; o 4º de
+  // `handleStatusChange` é o `silent` (sempre falso aqui, ver o comentário
+  // acima dela) — por isso a ponte, em vez de passar a função direto.
+  const pedirMudancaDeStatus = (
+    orderId: string,
+    newStatus: OrderStatus,
+    statusEsperado?: OrderStatus,
+    pagamentoEsperado?: string,
+  ) =>
+    handleStatusChange(
+      orderId,
+      newStatus,
+      statusEsperado,
+      false,
+      pagamentoEsperado,
+    );
+
   const handleWhatsApp = useCallback(
     (order: Order) => {
       if (isOffline) {
@@ -2679,7 +2710,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
           <OrderDetail
             active={active}
             order={selectedOrder}
-            onStatusChange={handleStatusChange}
+            onStatusChange={pedirMudancaDeStatus}
             isOffline={isOffline}
             onRegistrarPagamento={registrarPagamentoNaFicha}
             storeName={storeNameDaLoja}
@@ -3561,7 +3592,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
                       key={order.id}
                       order={order}
                       active={active !== false}
-                      onStatusChange={handleStatusChange}
+                      onStatusChange={pedirMudancaDeStatus}
                       onReceberAntesDeAvancar={registrarPagamentoRecebido}
                       consultarCaixa={consultarSituacaoDoCaixa}
                       onAnularVenda={anularVendaDaLista}
@@ -3596,7 +3627,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
                       key={order.id}
                       order={order}
                       active={active !== false}
-                      onStatusChange={handleStatusChange}
+                      onStatusChange={pedirMudancaDeStatus}
                       onReceberAntesDeAvancar={registrarPagamentoRecebido}
                       consultarCaixa={consultarSituacaoDoCaixa}
                       onAnularVenda={anularVendaDaLista}

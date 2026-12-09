@@ -579,10 +579,12 @@ it.each([
   await abrirAcoes();
   await clicar("Cancelar pedido");
   await clicar("Cancelar pedido");
+  // A nova janela fotografa a situação atual, pagamento incluído.
   expect(avancar).toHaveBeenCalledWith(
     order.id,
     "cancelled",
     mudanca.status ?? order.status,
+    "paymentStatus" in mudanca ? mudanca.paymentStatus : order.paymentStatus,
   );
 });
 
@@ -593,7 +595,12 @@ it("cancelamento não fecha por mudança que não afeta a pergunta", async () =>
   montar({ ...order, total: 19 });
   expect(document.querySelector('[role="dialog"]')).not.toBeNull();
   await clicar("Cancelar pedido");
-  expect(avancar).toHaveBeenCalledWith(order.id, "cancelled", "pending");
+  expect(avancar).toHaveBeenCalledWith(
+    order.id,
+    "cancelled",
+    "pending",
+    "aguardando",
+  );
 });
 
 it("confirmar cancelamento executa só depois do segundo clique", async () => {
@@ -602,7 +609,25 @@ it("confirmar cancelamento executa só depois do segundo clique", async () => {
   expect(avancar).not.toHaveBeenCalled();
   await clicar("Cancelar pedido");
   expect(avancar).toHaveBeenCalledTimes(1);
-  expect(avancar).toHaveBeenCalledWith("pedido-abc123", "cancelled", "pending");
+  expect(avancar).toHaveBeenCalledWith(
+    "pedido-abc123",
+    "cancelled",
+    "pending",
+    "aguardando",
+  );
+});
+
+it("borda: cancelar pedido SEM pagamento gravado não manda pagamento esperado (nada a conferir)", async () => {
+  montar(pedido({ paymentMethod: "cash", paymentStatus: null }));
+  await abrirAcoes();
+  await clicar("Cancelar pedido");
+  await clicar("Cancelar pedido");
+  expect(avancar).toHaveBeenCalledTimes(1);
+  expect(avancar.mock.calls[0]).toEqual([
+    "pedido-abc123",
+    "cancelled",
+    "pending",
+  ]);
 });
 
 it("pagamento fora do fluxo destaca a conferência na ficha", async () => {

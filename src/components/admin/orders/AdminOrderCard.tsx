@@ -93,6 +93,9 @@ interface AdminOrderCardProps {
     orderId: string,
     status: OrderStatus,
     statusEsperado?: OrderStatus,
+    /** Só no cancelamento: o `payment_status` que o cartão mostrava ao abrir
+     *  a confirmação. A edge recusa se o gravado já é outro (webhook). */
+    pagamentoEsperado?: string,
   ) => Promise<void>;
   /** A mesma gravação da ficha: deve rejeitar para impedir o avanço se falhar. */
   readonly onReceberAntesDeAvancar?: (
@@ -172,6 +175,8 @@ export const AdminOrderCard = memo(function AdminOrderCard({
   }>();
   const [cancelamentoFoto, setCancelamentoFoto] = useState<{
     status: OrderStatus;
+    /** O pagamento que o cartão mostrava ao abrir a janela (`null` = sem). */
+    pagamento: Order["paymentStatus"];
     chave: string;
   }>();
   const chaveDoTextoDeCancelar = JSON.stringify([
@@ -281,6 +286,7 @@ export const AdminOrderCard = memo(function AdminOrderCard({
     if (bloqueado || emVoo.current) return;
     setCancelamentoFoto({
       status: order.status,
+      pagamento: order.paymentStatus,
       chave: chaveDoTextoDeCancelar,
     });
     setPainel("cancelar");
@@ -294,13 +300,19 @@ export const AdminOrderCard = memo(function AdminOrderCard({
       toast.warning("O pedido mudou de situação. Confira antes de cancelar.");
       return;
     }
-    void executar("cancelled", false, cancelamentoFoto.status);
+    void executar(
+      "cancelled",
+      false,
+      cancelamentoFoto.status,
+      cancelamentoFoto.pagamento ?? undefined,
+    );
   }
 
   async function executar(
     status?: OrderStatus,
     receber = false,
     statusEsperado = order.status,
+    pagamentoEsperado?: string,
   ) {
     if (bloqueado || emVoo.current) return;
     if (status === "cancelled" && !podeCancelar) return;
@@ -317,7 +329,18 @@ export const AdminOrderCard = memo(function AdminOrderCard({
       } else if (receber) {
         await onRegistrarPagamento(order.id, true);
       }
-      if (status) await onStatusChange?.(order.id, status, statusEsperado);
+      if (status) {
+        // O 4º argumento só existe quando há pagamento fotografado (só o
+        // cancelamento o passa): o avanço segue com as três de sempre.
+        await (pagamentoEsperado
+          ? onStatusChange?.(
+              order.id,
+              status,
+              statusEsperado,
+              pagamentoEsperado,
+            )
+          : onStatusChange?.(order.id, status, statusEsperado));
+      }
     } catch {
       // O hook já traduziu e mostrou o erro. Não duplicar aviso.
     } finally {

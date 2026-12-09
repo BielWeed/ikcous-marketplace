@@ -668,10 +668,13 @@ describe("OrderDetail — mostra o pagamento e avisa antes de avançar pedido n�
       // do aviso ao cliente — e termina em pergunta
       expect(texto).toContain("O estoque volta");
       expect(texto.endsWith("?")).toBe(true);
+      // O pagamento que a ficha mostrava ("aguardando") segue junto: a edge
+      // recusa se o webhook já gravou outro.
       expect(onStatusChange).toHaveBeenCalledWith(
         "ped-teste",
         "cancelled",
         "pending",
+        "aguardando",
       );
     } finally {
       globalThis.confirm = confirmOriginal;

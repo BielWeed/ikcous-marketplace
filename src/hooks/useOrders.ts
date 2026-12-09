@@ -5377,9 +5377,11 @@ export function useOrders(
        *  chamou sabe se a cliente vai ser avisada e dá a confirmação certa
        *  (AdminOrdersView.handleStatusChange). Erro e fila offline seguem
        *  avisados aqui.
-       *  `pagamentoEsperado`: o `payment_status` que a tela do CLIENTE mostrava
-       *  ao cancelar pela edge. A edge responde "mudou" se o gravado já é outro
-       *  (o webhook marcou `pago` e a tela ainda mostrava "aguardando"). */
+       *  `pagamentoEsperado`: o `payment_status` que a tela (da CLIENTE ou da
+       *  lojista, fotografado ao abrir a confirmação) mostrava ao cancelar
+       *  pela edge. A edge responde "mudou" se o gravado já é outro (o webhook
+       *  marcou `pago` e a tela ainda mostrava "aguardando"). Só vale no
+       *  cancelamento pela edge; nos outros caminhos é ignorado. */
       opcoes: {
         avancoConfirmadoPorQuemChamou?: boolean;
         pagamentoEsperado?: string;
@@ -5536,6 +5538,31 @@ export function useOrders(
                 ? cachedAdminOrders.map(mostrarEtapaDoServidor)
                 : cachedAdminOrders;
               setOrders((prev) => prev.map(mostrarEtapaDoServidor));
+            }
+            // Mesma ideia para o PAGAMENTO: a edge só confere o pagamento
+            // quando a tela mandou o que ela mostrava. Respondeu "mudou" (o
+            // webhook gravou `pago` e o cartão ainda dizia "aguardando"), a
+            // tela passa a mostrar o gravado — sem isso o cartão velho
+            // continuaria oferecendo Cancelar e cada toque daria o mesmo
+            // aviso. Nunca marca cancelado.
+            const pagamentoDoServidor = resposta.pedido?.paymentStatus;
+            if (
+              resposta.desfecho === "mudou" &&
+              opcoes.pagamentoEsperado !== undefined &&
+              typeof pagamentoDoServidor === "string"
+            ) {
+              const mostrarPagamentoDoServidor = (o: Order): Order =>
+                o.id === orderId && o.paymentStatus !== pagamentoDoServidor
+                  ? {
+                      ...o,
+                      paymentStatus:
+                        pagamentoDoServidor as Order["paymentStatus"],
+                    }
+                  : o;
+              cachedAdminOrders = cachedAdminOrders
+                ? cachedAdminOrders.map(mostrarPagamentoDoServidor)
+                : cachedAdminOrders;
+              setOrders((prev) => prev.map(mostrarPagamentoDoServidor));
             }
             if (!silent) {
               if (resposta.desfecho === "recuperavel") {

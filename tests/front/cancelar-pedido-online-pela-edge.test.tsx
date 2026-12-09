@@ -677,6 +677,70 @@ describe("r43-e — o painel e a cliente mandam a etapa que viam ao cancelar pel
 
     expect(pegarOrders()[0]?.status).toBe("pending");
   });
+
+  it("ADMIN viu 'aguardando' e o webhook já gravou PAGO: o corpo leva `pagamentoEsperado`, a edge diz 'mudou', NADA é cancelado e a lista (o cartão) passa a mostrar PAGO", async () => {
+    const FRASE =
+      "O pagamento deste pedido mudou agora há pouco. Confira o pedido e tente de novo.";
+    invoke.mockResolvedValue({
+      data: {
+        cancelamento: "mudou",
+        mensagem: FRASE,
+        pedido: { status: "pending", paymentStatus: "pago" },
+      },
+      error: null,
+    });
+    const { ErroCancelamentoNaoConcluido } = await import("@/hooks/useOrders");
+    const { pegarOrders, atualizar } = await montarSonda(
+      pedidoOnline({ status: "pending", paymentStatus: "aguardando" }),
+      true,
+    );
+
+    const erro = await cancelar(atualizar, "pending", {
+      pagamentoEsperado: "aguardando",
+    });
+
+    expect(invoke).toHaveBeenCalledWith("criar-pagamento", {
+      body: {
+        orderId: "pedido-1",
+        metodo: "cancelar",
+        statusEsperado: "pending",
+        pagamentoEsperado: "aguardando",
+      },
+    });
+    expect(erro).toBeInstanceOf(ErroCancelamentoNaoConcluido);
+    expect(
+      (erro as InstanceType<typeof ErroCancelamentoNaoConcluido>).desfecho,
+    ).toBe("mudou");
+    expect(toast.warning).toHaveBeenCalledTimes(1);
+    expect(toast.warning).toHaveBeenCalledWith(FRASE);
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(rpc).not.toHaveBeenCalled();
+    const pedido = pegarOrders().find((o) => o.id === "pedido-1");
+    // Nunca cancelado; e o cartão deixa de mostrar o "aguardando" velho (sem
+    // isso o mesmo toque em Cancelar daria o mesmo aviso para sempre).
+    expect(pedido?.status).toBe("pending");
+    expect(pedido?.paymentStatus).toBe("pago");
+  });
+
+  it("controle: pedido NÃO online com `pagamentoEsperado` nas opções segue na RPC — o campo não chega à edge (que nem é chamada)", async () => {
+    const { atualizar } = await montarSonda(
+      pedidoOnline({ paymentMethod: "pix", paymentStatus: "pago" }),
+      true,
+    );
+
+    const erro = await cancelar(atualizar, "pending", {
+      pagamentoEsperado: "pago",
+    });
+
+    expect(erro).toBeNull();
+    expect(invoke).not.toHaveBeenCalled();
+    // O painel cancela pedido não online pela RPC do painel (o cliente usa a
+    // `update_order_status_atomic`).
+    expect(rpc).toHaveBeenCalledWith(
+      "cancelar_pedido_do_painel",
+      expect.objectContaining({ p_order_id: "pedido-1" }),
+    );
+  });
 });
 
 describe("S1 — sem rede, o cancelamento financeiro não entra na fila offline (nem do admin)", () => {
