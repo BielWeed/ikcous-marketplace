@@ -201,13 +201,15 @@ describe("AdminOrdersView — cancelar pedido online pela edge (S1)", () => {
 
     await clicarCancelar();
 
+    // O pagamento que a lojista VIA ao confirmar ("aguardando") vai junto com
+    // a etapa: a edge recusa ("mudou") se o webhook já gravou outro.
     expect(updateOrderStatus).toHaveBeenCalledWith(
       pedidoOnline.id,
       "cancelled",
       undefined,
       false,
       "pending",
-      { avancoConfirmadoPorQuemChamou: true },
+      { avancoConfirmadoPorQuemChamou: true, pagamentoEsperado: "aguardando" },
     );
     expect(contarRotulo("Pago")).toBeGreaterThan(pagosAntes);
     // Não cancelou: o botão de cancelar da ficha continua lá.
@@ -233,6 +235,97 @@ describe("AdminOrdersView — cancelar pedido online pela edge (S1)", () => {
     expect(contarRotulo("Pago")).toBe(pagosAntes);
     expect(botaoCancelarDaFicha()).toBeTruthy();
     expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("edge responde mudou por PAGAMENTO (webhook marcou pago): a ficha passa a mostrar PAGO, NÃO vira cancelada, um único aviso", async () => {
+    const { ErroCancelamentoNaoConcluido } = await import("@/hooks/useOrders");
+    updateOrderStatus.mockImplementation(async () => {
+      toast.warning("frase da edge: o pagamento mudou");
+      throw new ErroCancelamentoNaoConcluido({
+        desfecho: "mudou",
+        mensagem: "frase da edge: o pagamento mudou",
+        pedido: { status: "pending", paymentStatus: "pago" },
+      });
+    });
+    await renderizarComPedidoSelecionado();
+    const pagosAntes = contarRotulo("Pago");
+
+    await clicarCancelar();
+
+    expect(contarRotulo("Pago")).toBeGreaterThan(pagosAntes);
+    expect(botaoCancelarDaFicha()).toBeTruthy();
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(toast.warning).toHaveBeenCalledTimes(1);
+  });
+
+  it("borda: pedido online SEM pagamento gravado (null) — nada a conferir, o campo não vai", async () => {
+    mockOrders = [{ ...pedidoOnline, paymentStatus: null }];
+    updateOrderStatus.mockResolvedValue(undefined);
+    await renderizarComPedidoSelecionado();
+
+    await clicarCancelar();
+
+    expect(updateOrderStatus).toHaveBeenCalledTimes(1);
+    const opcoes = updateOrderStatus.mock.calls[0]?.[5] as Record<
+      string,
+      unknown
+    >;
+    expect(opcoes).toEqual({ avancoConfirmadoPorQuemChamou: true });
+    expect("pagamentoEsperado" in opcoes).toBe(false);
+  });
+
+  it("cartão da lista: o pagamento da foto tirada ao abrir a janela é o que vai; mudar depois NÃO cancela com o valor novo", async () => {
+    const { AdminOrdersView } = await import("@/views/admin/AdminOrdersView");
+    const renderizarLista = async () => {
+      await act(async () => {
+        raiz.render(<AdminOrdersView onNavigate={vi.fn()} active={true} />);
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+    };
+    const clicarBotaoDoCartao = async (texto: string) => {
+      const contexto =
+        document.querySelector('[role="dialog"]') ?? document.body;
+      const alvo = Array.from(contexto.querySelectorAll("button")).find(
+        (b) =>
+          b.textContent?.trim() === texto ||
+          b.getAttribute("aria-label") === texto,
+      );
+      expect(alvo, texto).toBeTruthy();
+      await act(async () => {
+        alvo!.click();
+        await Promise.resolve();
+      });
+    };
+    updateOrderStatus.mockResolvedValue(undefined);
+
+    // 1) Foto "aguardando" na abertura -> vai "aguardando".
+    await renderizarLista();
+    await clicarBotaoDoCartao("Cancelar pedido");
+    await clicarBotaoDoCartao("Cancelar pedido");
+    expect(updateOrderStatus).toHaveBeenCalledTimes(1);
+    expect(updateOrderStatus).toHaveBeenCalledWith(
+      pedidoOnline.id,
+      "cancelled",
+      undefined,
+      false,
+      "pending",
+      { avancoConfirmadoPorQuemChamou: true, pagamentoEsperado: "aguardando" },
+    );
+
+    // 2) A prop muda DEPOIS de a janela abrir (webhook marcou pago): a janela
+    //    fecha e nada é cancelado — em particular, nada sai com "pago".
+    updateOrderStatus.mockClear();
+    mockOrders = [{ ...pedidoOnline }];
+    await renderizarLista();
+    await clicarBotaoDoCartao("Cancelar pedido");
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    mockOrders = [{ ...pedidoOnline, paymentStatus: "pago" }];
+    await renderizarLista();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(updateOrderStatus).not.toHaveBeenCalled();
   });
 
   it("controle: edge cancelou (updateOrderStatus resolve) — a ficha vira cancelada e o botão de cancelar some", async () => {

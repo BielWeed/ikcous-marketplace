@@ -315,6 +315,9 @@ interface OrderDetailProps {
     orderId: string,
     status: OrderStatus,
     statusEsperado?: OrderStatus,
+    /** Só no cancelamento: o `payment_status` que a ficha mostrava ao abrir a
+     *  confirmação. A edge recusa se o gravado já é outro (webhook). */
+    pagamentoEsperado?: string,
   ) => Promise<void> | void;
   isOffline?: boolean;
   /**
@@ -2126,12 +2129,17 @@ export const OrderDetail = memo(function OrderDetail({
     orderId: string,
     nextStatus: OrderStatus,
     statusEsperado = order.status,
+    pagamentoEsperado?: string,
   ) => {
     if (operacaoEmVooRef.current.has(orderId)) return;
     operacaoEmVooRef.current.add(orderId);
     setAtualizandoStatusIds((prev) => adicionarId(prev, orderId));
     try {
-      await onStatusChange(orderId, nextStatus, statusEsperado);
+      // O 4º argumento só existe quando há pagamento fotografado (só o
+      // cancelamento o passa): o avanço segue com as três de sempre.
+      await (pagamentoEsperado
+        ? onStatusChange(orderId, nextStatus, statusEsperado, pagamentoEsperado)
+        : onStatusChange(orderId, nextStatus, statusEsperado));
     } catch {
       // parent component handles error
     } finally {
@@ -3085,6 +3093,9 @@ export const OrderDetail = memo(function OrderDetail({
     if (cancelamentoEmConfirmacaoRef.current) return;
     const foto = { chave: chaveDoTextoDeCancelar, avisado: false };
     const statusDaFoto = order.status;
+    // O pagamento que a ficha mostrava ao abrir a pergunta: vai junto com a
+    // etapa. Pago no meio (webhook com a ficha velha) vira "mudou" na edge.
+    const pagamentoDaFoto = order.paymentStatus ?? undefined;
     const texto = textoCancelamentoDoPainel({
       status: order.status,
       payment_status: order.paymentStatus,
@@ -3125,7 +3136,7 @@ export const OrderDetail = memo(function OrderDetail({
       }
       return;
     }
-    void handleStatusChange(id, "cancelled", statusDaFoto);
+    void handleStatusChange(id, "cancelled", statusDaFoto, pagamentoDaFoto);
   };
 
   // Laudo #2 (L-8): pedido pendente não expira nunca (decisão deliberada —

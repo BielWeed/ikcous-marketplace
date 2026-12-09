@@ -180,6 +180,7 @@ describe("Ficha do pedido — cancelar confere se o pedido mudou desde que a jan
       "ped-ficha",
       "cancelled",
       "processing",
+      "pago",
     );
     expect(aviso).not.toHaveBeenCalled();
   });
@@ -248,6 +249,7 @@ describe("Ficha do pedido — cancelar confere se o pedido mudou desde que a jan
       "ped-ficha",
       "cancelled",
       "processing",
+      "pago",
     );
   });
 
@@ -298,6 +300,7 @@ describe("Ficha do pedido — cancelar confere se o pedido mudou desde que a jan
       "ped-ficha",
       "cancelled",
       "shipping",
+      "pago",
     );
   });
 });
