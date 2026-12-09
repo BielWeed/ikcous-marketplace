@@ -247,17 +247,21 @@ describe("Ofertas Compactas", () => {
     [3, 165, 2],
     [6, 165, 3],
   ])(
-    "%i produtos: reserva mínima de 392 px, cartão de %i px e %i indicadores não interativos",
+    "%i produtos: reserva mínima de 412 px, cartão de %i px e %i indicadores não interativos",
     async (quantidade, largura, pontos) => {
       await montar(
         Array.from({ length: quantidade }, (_, i) => produto(String(i))),
       );
       expect(
         host.querySelector('[data-testid="ofertas-compactas"]')?.className,
-      ).toContain("min-h-[392px]");
+      ).toContain("min-h-[412px]");
       expect(cartoes()).toHaveLength(quantidade);
       for (const card of cartoes()) {
-        expect(card.className).toContain("min-h-[290px]");
+        // 1 oferta = cartão largo (290 px); a fileira estreita reserva 310 px
+        // (foto 136 + nome + linha do preço antigo 20 + preço + estoque 14 + botão 44).
+        expect(card.className).toContain(
+          quantidade === 1 ? "min-h-[290px]" : "min-h-[310px]",
+        );
         expect(card.style.width).toBe(`${largura}px`);
       }
       expect(host.querySelectorAll("[data-pagina-ofertas]")).toHaveLength(
@@ -310,13 +314,13 @@ describe("Ofertas Compactas", () => {
     ]);
     expect(cartoes()[0].textContent).toContain("50% OFF");
     // 09/12/2026: a etiqueta não fica mais sobre a foto (era uma pastilha
-    // branca); é uma pílula verde na linha de selos, depois do preço.
+    // branca); é uma pílula verde pequena na linha do preço antigo.
     const etiqueta = [...cartoes()[0].querySelectorAll("span")].find((el) =>
       el.textContent?.includes("50% OFF"),
     );
-    expect(etiqueta?.parentElement?.hasAttribute("data-selos-oferta")).toBe(
-      true,
-    );
+    expect(
+      etiqueta?.parentElement?.hasAttribute("data-linha-preco-antigo"),
+    ).toBe(true);
     expect(etiqueta?.className).toContain("bg-emerald-50");
     expect(
       cartoes()[0].querySelector("[data-foto-oferta]")?.textContent,
@@ -515,11 +519,11 @@ describe("Ofertas Compactas", () => {
     expect(opcoes.querySelector("[data-compra-oferta]")?.textContent).toBe(
       "Escolher opções",
     );
-    // Fundo colorido só nas pílulas dos selos (desconto/estoque, 09/12/2026);
-    // no resto do cartão continua proibido.
+    // Fundo colorido só na pílula do desconto (09/12/2026); o estoque é texto
+    // sem moldura. No resto do cartão continua proibido.
     const semPilulas = host.cloneNode(true) as HTMLElement;
-    for (const linha of semPilulas.querySelectorAll("[data-selos-oferta]"))
-      linha.remove();
+    for (const pilula of semPilulas.querySelectorAll("[data-selo-desconto]"))
+      pilula.remove();
     expect(semPilulas.innerHTML).not.toMatch(/bg-(emerald|green|red|rose)-/);
     expect(fim.querySelector("[data-preco-oferta]")?.className).toContain(
       "text-zinc-950",

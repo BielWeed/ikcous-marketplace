@@ -304,7 +304,7 @@ describe("classes dos cartoes no celular (congeladas)", () => {
     await montar(comoFaixa(OfertasCompactas));
     const cartao = host.querySelector<HTMLElement>("[data-oferta-compacta]");
     expect(cartao?.className).toBe(
-      "relative flex min-h-[290px] min-w-0 max-w-full rounded-[20px] border border-zinc-200 bg-white lg:!w-[calc((100%-30px)/4)] xl:!w-[calc((100%-40px)/5)] lg:max-w-[280px] flex-col shrink-0 max-[359px]:!w-[145px]",
+      "relative flex min-w-0 max-w-full rounded-[20px] border border-zinc-200 bg-white lg:!w-[calc((100%-30px)/4)] xl:!w-[calc((100%-40px)/5)] lg:max-w-[280px] min-h-[310px] flex-col shrink-0 max-[359px]:!w-[145px]",
     );
   });
 });

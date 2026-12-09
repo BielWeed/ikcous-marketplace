@@ -6,7 +6,7 @@ export function OfertasCompactasEsqueleto({
     <div
       data-testid={testId}
       data-vitrine-ofertas="compactas"
-      className="min-h-[392px] overflow-hidden py-4"
+      className="min-h-[412px] overflow-hidden py-4"
     >
       <div className="mb-5 flex min-h-6 items-center justify-between gap-3 px-5 lg:px-0">
         <span className="h-6 w-40 animate-pulse rounded bg-[#ECECEF]" />
@@ -17,7 +17,7 @@ export function OfertasCompactasEsqueleto({
           <div
             key={id}
             data-cartao-esqueleto
-            className="flex min-h-[290px] w-[165px] shrink-0 animate-pulse flex-col rounded-[20px] border border-zinc-200 bg-white max-[359px]:w-[145px] lg:w-[calc((100%-30px)/4)] lg:max-w-[280px] xl:w-[calc((100%-40px)/5)]"
+            className="flex min-h-[310px] w-[165px] shrink-0 animate-pulse flex-col rounded-[20px] border border-zinc-200 bg-white max-[359px]:w-[145px] lg:w-[calc((100%-30px)/4)] lg:max-w-[280px] xl:w-[calc((100%-40px)/5)]"
           >
             <div className="h-[136px] w-full shrink-0 rounded-t-[19px] bg-[#ECECEF] lg:aspect-[4/3] lg:h-auto" />
             <div className="flex flex-1 flex-col p-2.5">
@@ -25,8 +25,12 @@ export function OfertasCompactasEsqueleto({
                 <div className="h-3 w-full rounded bg-[#ECECEF]" />
                 <div className="h-3 w-2/3 rounded bg-[#ECECEF]" />
               </div>
-              <div className="h-3.5 w-16 rounded bg-[#ECECEF]" />
+              <div className="flex h-5 items-center justify-between gap-1.5">
+                <div className="h-3.5 w-16 rounded bg-[#ECECEF]" />
+                <div className="h-5 w-14 rounded-full bg-[#ECECEF]" />
+              </div>
               <div className="h-7 w-24 rounded bg-[#ECECEF]" />
+              <div className="h-3.5" />
               <div className="mt-2 min-h-11 w-full rounded-xl bg-[#ECECEF]" />
             </div>
           </div>
