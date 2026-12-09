@@ -1,4 +1,12 @@
 {
+  "1.5.280": {
+    "titulo": "Cartões da vitrine mais compactos",
+    "novidades": [],
+    "correcoes": [],
+    "melhorias": [
+      "Nas vitrines da Home, os cartões ficaram mais baixos: o desconto vai na mesma linha do preço antigo e o aviso de estoque virou um texto pequeno, sem moldura."
+    ]
+  },
   "1.5.279": {
     "titulo": "Vitrine e avaliações mais limpas",
     "novidades": [],
