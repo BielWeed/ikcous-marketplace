@@ -1893,87 +1893,90 @@ export const ProductView = React.memo(function ProductView({
                     </div>
                   ) : (
                     <>
-                      {/* Rating Distribution Chart */}
+                      {/* Resumo das avaliações: cartão claro e fino, em duas
+                          colunas (nota + estrelas | barras). Cores por token do
+                          tema; só as estrelas levam o dourado. O contêiner fala
+                          a nota e o total de uma vez (role="img"); as barras
+                          repetem os mesmos números e ficam mudas. */}
                       {temPublicadas && (
                         <div
                           data-produto-peca="resumo-avaliacoes"
-                          className="group relative mb-6 overflow-hidden rounded-3xl border border-zinc-800 bg-gradient-to-br from-zinc-900 via-zinc-950 to-black p-6 text-white shadow-xl"
+                          role="img"
+                          aria-label={`Nota ${notaComVirgula} de 5, baseada em ${reviewCount} ${
+                            reviewCount === 1 ? "avaliação" : "avaliações"
+                          }`}
+                          className="mb-6 flex items-center gap-6 rounded-2xl border border-border/70 bg-background px-5 py-4 text-foreground md:max-w-xl md:gap-8"
                         >
-                          {/* Subtle blur highlights */}
-                          <div className="absolute right-0 top-0 size-48 -translate-y-1/2 translate-x-1/2 rounded-full bg-amber-500/10 blur-[60px]" />
-
-                          <div className="relative z-10 flex flex-col items-center justify-between gap-6 md:flex-row md:gap-8">
-                            {/* Left Panel */}
-                            <div className="flex flex-col items-center text-center md:items-start md:text-left">
-                              <div className="flex items-baseline justify-center gap-1.5 md:justify-start">
-                                <span
-                                  data-produto-peca="nota"
-                                  className="bg-gradient-to-br from-white to-zinc-400 bg-clip-text text-5xl font-extrabold tracking-tighter text-transparent"
-                                >
-                                  {notaComVirgula}
-                                </span>
-                                <span className="text-xs font-bold uppercase tracking-wider text-zinc-400">
-                                  / 5
-                                </span>
-                              </div>
-                              <div className="mt-1.5">
-                                <StarRating
-                                  rating={averageRating}
-                                  size={14}
-                                  readonly
-                                />
-                              </div>
-                              <span className="mt-4 block text-xs font-bold uppercase tracking-widest text-zinc-400">
-                                Baseado em {reviewCount}{" "}
-                                {reviewCount === 1
-                                  ? "experiência"
-                                  : "experiências"}
-                              </span>
-                            </div>
-
-                            {/* Right Panel: Bars — com mais no banco e sem a
-                                contagem por estrela, não há barra honesta. */}
-                            {(!resumoDoBanco || porNotaDoBanco) && (
-                              <div
-                                data-produto-peca="barras-nota"
-                                className="w-full flex-1 space-y-2 md:border-l md:border-zinc-800 md:pl-6"
-                              >
-                                {[5, 4, 3, 2, 1].map((star) => {
-                                  const count = porNotaDoBanco
-                                    ? (porNotaDoBanco.at(star - 1) ?? 0)
-                                    : avaliacoesPublicadas.filter(
-                                        (r) => r.rating === star,
-                                      ).length;
-                                  const percentage =
-                                    reviewCount > 0
-                                      ? (count / reviewCount) * 100
-                                      : 0;
-                                  return (
-                                    <div
-                                      key={star}
-                                      className="group/row flex items-center gap-3.5"
-                                    >
-                                      <span className="w-3 text-xs font-bold text-zinc-400 transition-colors group-hover/row:text-white">
-                                        {star}
-                                      </span>
-                                      <div
-                                        data-produto-peca="trilho-nota"
-                                        className="h-1.5 flex-1 overflow-hidden rounded-full bg-zinc-800/60 p-px"
-                                      >
-                                        <div
-                                          className="h-full rounded-full bg-gradient-to-r from-amber-500 to-amber-300 shadow-[0_0_8px_rgba(245,158,11,0.2)] transition-all duration-700 ease-out"
-                                          style={{ width: `${percentage}%` }}
-                                        />
-                                      </div>
-                                      <span className="w-8 text-right text-xs font-bold text-zinc-400 transition-colors group-hover/row:text-zinc-300">
-                                        {count}
-                                      </span>
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            )}
+                          {/* Coluna da nota */}
+                          <div className="shrink-0">
+                            <span
+                              data-produto-peca="nota"
+                              className="block text-[44px] font-medium tabular-nums leading-none tracking-tight text-foreground"
+                            >
+                              {notaComVirgula}
+                            </span>
+                            <StarRating
+                              rating={averageRating}
+                              size={14}
+                              readonly
+                              className="mt-2 [&_.fill-yellow-400]:fill-[#D9A21B] [&_.text-yellow-400]:text-[#D9A21B]"
+                            />
+                            <span className="mt-1.5 block text-xs text-muted-foreground">
+                              {reviewCount}{" "}
+                              {reviewCount === 1 ? "avaliação" : "avaliações"}
+                            </span>
                           </div>
+
+                          {/* Coluna das barras — com mais no banco e sem a
+                              contagem por estrela, não há barra honesta. */}
+                          {(!resumoDoBanco || porNotaDoBanco) && (
+                            <div
+                              data-produto-peca="barras-nota"
+                              aria-hidden="true"
+                              className="min-w-0 flex-1 space-y-1.5"
+                            >
+                              {[5, 4, 3, 2, 1].map((star) => {
+                                const count = porNotaDoBanco
+                                  ? (porNotaDoBanco.at(star - 1) ?? 0)
+                                  : avaliacoesPublicadas.filter(
+                                      (r) => r.rating === star,
+                                    ).length;
+                                const percentage =
+                                  reviewCount > 0
+                                    ? (count / reviewCount) * 100
+                                    : 0;
+                                return (
+                                  <div
+                                    key={star}
+                                    className="group/row flex items-center gap-2.5"
+                                  >
+                                    <span className="w-2.5 text-xs tabular-nums text-muted-foreground">
+                                      {star}
+                                    </span>
+                                    <div
+                                      data-produto-peca="trilho-nota"
+                                      className="h-[3px] flex-1 overflow-hidden rounded-full bg-muted"
+                                    >
+                                      <div
+                                        className="h-full rounded-full bg-foreground transition-[width] duration-500 ease-out"
+                                        style={{ width: `${percentage}%` }}
+                                      />
+                                    </div>
+                                    <span
+                                      className={cn(
+                                        "w-7 text-right text-xs tabular-nums",
+                                        count > 0
+                                          ? "text-foreground/80"
+                                          : "text-muted-foreground",
+                                      )}
+                                    >
+                                      {count}
+                                    </span>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
                         </div>
                       )}
                       <div className="space-y-4">

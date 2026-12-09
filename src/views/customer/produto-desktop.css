@@ -252,44 +252,10 @@
     background: var(--produto-suave);
   }
 
-  [data-produto-desktop] [data-produto-peca="resumo-avaliacoes"] {
-    padding: 1rem;
-    border: 1px solid var(--produto-borda);
-    border-radius: 12px;
-    background: var(--produto-suave);
-    color: var(--produto-texto);
-    box-shadow: none;
-  }
-
-  [data-produto-desktop]
-    [data-produto-peca="resumo-avaliacoes"]
-    > :first-child {
-    display: none;
-  }
-
-  [data-produto-desktop] [data-produto-peca="resumo-avaliacoes"] span {
-    color: var(--produto-secundario);
-  }
-
-  [data-produto-desktop]
-    [data-produto-peca="resumo-avaliacoes"]
-    span[data-produto-peca="nota"] {
-    background: none;
-    color: var(--produto-texto);
-  }
-
-  [data-produto-desktop] [data-produto-peca="barras-nota"] {
-    border-color: var(--produto-borda);
-  }
-
-  [data-produto-desktop] [data-produto-peca="trilho-nota"] {
-    background: var(--produto-borda);
-  }
-
-  [data-produto-desktop] [data-produto-peca="trilho-nota"] > div {
-    background: #aa731a;
-    box-shadow: none;
-  }
+  /* O resumo das avaliações (resumo-avaliacoes, barras-nota, trilho-nota) não
+     tem mais regra aqui: o cartão já nasce claro, fino e por token do tema em
+     qualquer largura (ProductView) — o painel escuro que esta folha
+     "desescurecia" no desktop deixou de existir. */
 
   [data-produto-desktop] [data-produto-peca="perguntas"] {
     max-inline-size: none;

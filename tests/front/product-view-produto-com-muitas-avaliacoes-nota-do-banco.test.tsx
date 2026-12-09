@@ -185,7 +185,7 @@ describe("ProductView — produto com mais avaliações do que a lista trouxe", 
 
     const texto = hospedeiro.textContent ?? "";
     expect(texto).toContain("Avaliações (3000)");
-    expect(texto).toContain("Baseado em 3000 experiências");
+    expect(texto).toContain("3000 avaliações");
     expect(texto).toContain("3000 opiniões dos consumidores");
     expect(texto).toContain("3,7");
     expect(texto).not.toContain("5,0");
@@ -209,7 +209,7 @@ describe("ProductView — produto com mais avaliações do que a lista trouxe", 
 
     const texto = hospedeiro.textContent ?? "";
     expect(texto).toContain("Avaliações (2990)");
-    expect(texto).toContain("Baseado em 2990 experiências");
+    expect(texto).toContain("2990 avaliações");
     expect(texto).toContain("4,2");
     expect(texto).not.toContain("Avaliações (20)");
     expect(

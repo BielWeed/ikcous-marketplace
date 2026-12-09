@@ -153,7 +153,7 @@ describe("ProductView — avaliação em análise não entra na nota nem na cont
     const secao = textoDaSecao();
     expect(secao).toContain("4,0");
     expect(secao).not.toContain("4.0");
-    expect(secao).toContain("Baseado em 2 experiências");
+    expect(secao).toContain("2 avaliações");
     expect(secao).toContain("2 opiniões dos consumidores");
     expect(hospedeiro.textContent).toContain("Avaliações (2)");
     expect(hospedeiro.textContent).not.toContain("Avaliações (3)");
@@ -254,7 +254,9 @@ describe("ProductView — avaliação em análise não entra na nota nem na cont
     const secao = textoDaSecao();
     expect(secao).toContain("Avaliação em análise");
     expect(secao).not.toContain("Sem avaliações ainda");
-    expect(secao).not.toContain("Baseado em");
+    expect(
+      hospedeiro.querySelector('[data-produto-peca="resumo-avaliacoes"]'),
+    ).toBeNull();
     expect(secao).toContain("Em análise");
     expect(hospedeiro.textContent).not.toContain("Avaliações (0)");
     expect(hospedeiro.textContent).toContain("Avaliações");
