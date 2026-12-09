@@ -48,6 +48,13 @@
       "apelido": "vitrine-r5t4",
       "segredoDoToken": "SUPABASE_ACCESS_TOKEN_LOJAS",
       "functionsNomeadas": true
+    },
+    "vitrine-q7d4": {
+      "ref": "rgflvjyugmxbzzblmsmt",
+      "classe": "assinante",
+      "apelido": "vitrine-q7d4",
+      "segredoDoToken": "SUPABASE_ACCESS_TOKEN_LOJAS",
+      "functionsNomeadas": true
     }
   }
 }
