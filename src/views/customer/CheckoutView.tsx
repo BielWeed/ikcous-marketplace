@@ -6628,7 +6628,16 @@ export function CheckoutViewDaConta({
         // caminho de cancelamento neste front. `silent=true`: o toast de
         // 2500ms do useOrders someria antes do cliente ler; o erro fica no
         // banner fixo abaixo, como erroCancelamento.
-        await updateOrderStatus(orderId, "cancelled", undefined, true);
+        // A tela mostra "aguardando": se o webhook já gravou `pago`, a edge
+        // responde "mudou" e NÃO cancela o pedido pago.
+        await updateOrderStatus(
+          orderId,
+          "cancelled",
+          undefined,
+          true,
+          undefined,
+          { pagamentoEsperado: "aguardando" },
+        );
       } catch (erro) {
         // Não decide aqui: a RPC pode recusar com a MESMA mensagem P0001
         // por dois motivos opostos (pg_cron já cancelou vs. lojista
@@ -6682,6 +6691,13 @@ export function CheckoutViewDaConta({
         // "mudou" mantêm o botão.
         const naoConcluidoPelaEdge =
           erroRpc instanceof ErroCancelamentoNaoConcluido ? erroRpc : null;
+        // "mudou": o pagamento andou (o caso que dói é o `pago` que a tela
+        // ainda não sabia). Lê a vaga AGORA, sem esperar os 10 s: a tela
+        // troca o erro por "Pagamento confirmado" em vez de deixar a cliente
+        // sem saber que pagou.
+        if (naoConcluidoPelaEdge?.desfecho === "mudou") {
+          void lerAVagaAgoraRef.current?.(orderId);
+        }
         if (
           guardaBarrouComMensagemPropria ||
           naoConcluidoPelaEdge?.desfecho === "em_analise" ||
@@ -7592,6 +7608,11 @@ export function CheckoutViewDaConta({
               // Nunca desmarcado aqui, mesmo que ESTE erro em particular não
               // seja incerto.
               if (cartaoTalvezEmCurso) marcarCobrancaIncerta(orderId);
+              // Erro TERMINAL (409): o pedido pode ter sido pago no meio — a
+              // tela lê o pedido na hora, em vez de esperar o próximo ciclo.
+              if (categoria === "terminal") {
+                void lerAVagaAgoraRef.current?.(orderId);
+              }
               if (sinal === "pagamentoPausado")
                 marcarPagamentoPeloAppRecusado();
 

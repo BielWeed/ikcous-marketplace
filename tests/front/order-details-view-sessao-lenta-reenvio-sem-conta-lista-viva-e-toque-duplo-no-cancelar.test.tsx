@@ -288,6 +288,8 @@ describe("ficha do pedido — toque duplo em 'Cancelar pedido' na caixa", () => 
       undefined,
       false,
       "processing",
+      // paymentStatus null (sem cobrança online): nada a conferir.
+      undefined,
     );
   });
 });

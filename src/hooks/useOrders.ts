@@ -5376,8 +5376,14 @@ export function useOrders(
        *  cancelamento) fica sem o "Status atualizado com sucesso" daqui — quem
        *  chamou sabe se a cliente vai ser avisada e dá a confirmação certa
        *  (AdminOrdersView.handleStatusChange). Erro e fila offline seguem
-       *  avisados aqui. */
-      opcoes: { avancoConfirmadoPorQuemChamou?: boolean } = {},
+       *  avisados aqui.
+       *  `pagamentoEsperado`: o `payment_status` que a tela do CLIENTE mostrava
+       *  ao cancelar pela edge. A edge responde "mudou" se o gravado já é outro
+       *  (o webhook marcou `pago` e a tela ainda mostrava "aguardando"). */
+      opcoes: {
+        avancoConfirmadoPorQuemChamou?: boolean;
+        pagamentoEsperado?: string;
+      } = {},
     ) => {
       const confirmaOSucesso =
         !silent &&
@@ -5487,6 +5493,9 @@ export function useOrders(
                     metodo: "cancelar",
                     ...(etapaQueATelaViu
                       ? { statusEsperado: etapaQueATelaViu }
+                      : {}),
+                    ...(opcoes.pagamentoEsperado
+                      ? { pagamentoEsperado: opcoes.pagamentoEsperado }
                       : {}),
                   },
                 });

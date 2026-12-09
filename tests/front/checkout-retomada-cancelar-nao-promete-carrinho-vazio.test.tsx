@@ -244,6 +244,8 @@ describe("CheckoutView — retomar pagamento e cancelar: o botão não promete u
       "cancelled",
       undefined,
       true,
+      undefined,
+      { pagamentoEsperado: "aguardando" },
     );
     expect(addToCart).not.toHaveBeenCalled();
   });

@@ -246,6 +246,8 @@ describe("CheckoutView — releitura do cancelamento sem resposta", () => {
 
   it("releitura pendurada: ao esgotar o prazo avisa, libera o botão e não devolve itens nem navega", async () => {
     const botao = await chegarAoCancelamento();
+    // A leitura imediata do Pix (erro terminal) já saiu: só a do cancelar conta.
+    relerStatus.mockClear();
     relerStatus.mockReturnValueOnce(new Promise(() => {}));
     // Só a etapa sob teste usa relógio falso; a montagem segue o teste vizinho.
     vi.useFakeTimers();
@@ -256,6 +258,8 @@ describe("CheckoutView — releitura do cancelamento sem resposta", () => {
       "cancelled",
       undefined,
       true,
+      undefined,
+      { pagamentoEsperado: "aguardando" },
     );
     expect(consultarTabela).toHaveBeenCalledWith("marketplace_orders");
     expect(selecionarStatus).toHaveBeenCalledWith("status");
@@ -286,6 +290,8 @@ describe("CheckoutView — releitura do cancelamento sem resposta", () => {
 
   it("controle: releitura que confirma cancelled continua devolvendo os itens e levando ao carrinho", async () => {
     const botao = await chegarAoCancelamento();
+    // A leitura imediata do Pix (erro terminal) já saiu: só a do cancelar conta.
+    relerStatus.mockClear();
     await act(async () => {
       botao.click();
       await esperarMicrotarefas();
@@ -297,6 +303,8 @@ describe("CheckoutView — releitura do cancelamento sem resposta", () => {
       "cancelled",
       undefined,
       true,
+      undefined,
+      { pagamentoEsperado: "aguardando" },
     );
     expect(relerStatus).toHaveBeenCalledTimes(1);
     expect(addToCart).toHaveBeenCalledExactlyOnceWith(

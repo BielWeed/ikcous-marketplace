@@ -329,6 +329,8 @@ describe("CheckoutView — cancelamento em pagamento: desmonte, troca de conta e
 
   it("unmount durante releitura de status pendente: ao resolver cancelled não chama addToCart nem onNavigate", async () => {
     const botao = await chegarAoCancelamento();
+    // A leitura imediata do Pix (erro terminal) já saiu: só a do cancelar conta.
+    relerStatus.mockClear();
     let resolverReleitura!: (res: {
       data: { status: string };
       error: null;
@@ -402,6 +404,8 @@ describe("CheckoutView — cancelamento em pagamento: desmonte, troca de conta e
 
   it("queda de sessão na mesma instância (user-1 -> null) durante releitura: ao resolver cancelled não devolve itens nem navega", async () => {
     const botao = await chegarAoCancelamento(CheckoutViewDaContaComponente);
+    // A leitura imediata do Pix (erro terminal) já saiu: só a do cancelar conta.
+    relerStatus.mockClear();
     let resolverReleitura!: (res: {
       data: { status: string };
       error: null;

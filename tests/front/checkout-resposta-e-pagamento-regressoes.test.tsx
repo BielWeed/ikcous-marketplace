@@ -383,6 +383,8 @@ describe("CheckoutView — resposta atrasada, centavos e reserva por método", (
       "cancelled",
       undefined,
       true,
+      undefined,
+      { pagamentoEsperado: "aguardando" },
     );
     expect(restaurarNoCarrinho).not.toHaveBeenCalled();
     expect(mockCart[0].quantity).toBe(2);

@@ -46,6 +46,8 @@ const pedidoBase: Order = {
   cancelledAfterShipping: false,
 };
 
+// O pedido que a tela mostra (mutável: o teste de "sem cobrança online" troca).
+let pedidoDaTela: Order = pedidoBase;
 const updateOrderStatusMock = vi.fn();
 const fetchUserOrdersMock = vi.fn();
 
@@ -54,7 +56,7 @@ vi.mock("@/hooks/useOrders", async (importOriginal) => {
   return {
     ...real,
     useOrders: () => ({
-      orders: [pedidoBase],
+      orders: [pedidoDaTela],
       fetchUserOrders: fetchUserOrdersMock,
       updateOrderStatus: updateOrderStatusMock,
     }),
@@ -100,6 +102,7 @@ describe("OrderDetailsView — cancelar pedido online pela edge (S1)", () => {
 
   beforeEach(() => {
     ligarCaixaDeCancelamento();
+    pedidoDaTela = pedidoBase;
     updateOrderStatusMock.mockReset();
     fetchUserOrdersMock.mockReset();
     fetchUserOrdersMock.mockResolvedValue([pedidoBase]);
@@ -176,19 +179,40 @@ describe("OrderDetailsView — cancelar pedido online pela edge (S1)", () => {
       await clicarCancelar();
 
       // A cliente manda a etapa que a TELA dela mostrava ("pending"): se o
-      // pedido já andou em outro aparelho, a edge responde "mudou".
+      // pedido já andou em outro aparelho, a edge responde "mudou". E o
+      // pagamento que a tela mostrava ("aguardando"): se o webhook já gravou
+      // `pago`, a edge também responde "mudou" em vez de cancelar o pago.
       expect(updateOrderStatusMock).toHaveBeenCalledWith(
         "pedido-online",
         "cancelled",
         undefined,
         false,
         "pending",
+        { pagamentoEsperado: "aguardando" },
       );
       expect(fetchUserOrdersMock.mock.calls.length).toBe(leiturasAntes + 1);
       // Nada de "cancelado" pintado: o botão continua lá (pedido pending).
       expect(botaoCancelar()).toBeDefined();
     },
   );
+
+  it("pedido SEM cobrança online (paymentStatus null): não manda `pagamentoEsperado` — nada a conferir, como sempre", async () => {
+    pedidoDaTela = { ...pedidoBase, paymentStatus: null };
+    fetchUserOrdersMock.mockResolvedValue([pedidoDaTela]);
+    updateOrderStatusMock.mockResolvedValue(undefined);
+    await renderizar();
+
+    await clicarCancelar();
+
+    expect(updateOrderStatusMock).toHaveBeenCalledWith(
+      "pedido-online",
+      "cancelled",
+      undefined,
+      false,
+      "pending",
+      undefined,
+    );
+  });
 
   it.each(["em_analise", "recuperavel"] as const)(
     "edge responde %s: nada muda na tela e o pedido NÃO é relido",
