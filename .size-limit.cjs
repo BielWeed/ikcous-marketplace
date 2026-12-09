@@ -296,8 +296,8 @@ module.exports = [
     // 09/12/2026 (digital/rosto, front adormecido): 743 -> 750 kB. O build ja trocava o WebAuthn do
     // auth-js por um stub (authSemWebAuthn); o passkey nativo do Supabase precisa dele de volta (+2,2 a
     // 3,8 kB Brotli no vendor), mais passkey-login, os botoes na entrada e na conta e o pedaco lazy da
-    // secao Digital ou rosto (+~2,5 kB). Estimativa 4,4 a 6,9 kB; o build local nao rodou (node_modules
-    // emprestado sem @radix-ui/react-popover), entao o CI mede e o teto desce ao medido + 1 kB.
+    // secao Digital ou rosto (+~2,5 kB). O CI mediu 748,28 kB (base 740,89 kB: +7,4 kB); teto 750 kB com
+    // 1,72 kB de margem.
     // Nenhum codigo cortado. Regra do dono: o teto sobe.
     limit: "750 kB",
     webpack: false,
