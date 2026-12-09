@@ -181,6 +181,22 @@ describe("desenho Compacto - selo na linha do preço antigo, estoque em texto", 
     expect(classes(selo(cartao))).not.toContain("truncate");
   });
 
+  it("o 'De:' só fala ao leitor de tela: na tela o preço antigo não perde largura para ele", async () => {
+    const cartao = await montar(produto("a"));
+    const antigo = linhaAntiga(cartao)?.firstElementChild as HTMLElement;
+    const lido = antigo.querySelector(".sr-only") as HTMLElement;
+    expect(lido?.textContent).toBe("De: ");
+    // Tirado o trecho só-para-leitor, o que se vê é o preço, sem "De:".
+    const visivel = Array.from(antigo.childNodes)
+      .filter((n) => n !== lido)
+      .map((n) => n.textContent)
+      .join("");
+    expect(visivel).toMatch(/^R\$\s?[\d.,]+$/);
+    expect(visivel).not.toContain("De");
+    // E o leitor de tela continua ouvindo "De: R$ ..." inteiro.
+    expect(antigo.textContent).toMatch(/^De: R\$/);
+  });
+
   it("ordem: linha do preço antigo, preço, estoque, botão", async () => {
     const cartao = await montar(produto("a"));
     const antigo = linhaAntiga(cartao) as HTMLElement;

@@ -30,7 +30,7 @@ const BASE: Record<string, string> = {
   // pílulas; entram as das duas linhas de altura reservada); cartão 310 px
   // (era 290) e reserva da seção 412 px (era 392), no cartão e no esqueleto.
   "components/ui/custom/OfertasCompactas.tsx":
-    "555ef94ebda0f5063660f43f2b94993dbd2a3ef669511dfa3cec38fe9764e313",
+    "850d2fc7fb72e110428cd8372fe706e9ff5665bf0eca210cee14e32e6d7a0e47",
   "components/ui/custom/OfertasCompactasEsqueleto.tsx":
     "f9aa1bf8bba64eed53e435d082c0f954cc8bbe2143f1ecfb02116763b6fc587b",
   "components/ui/custom/OfertasLateral.tsx":

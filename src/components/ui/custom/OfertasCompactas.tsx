@@ -311,7 +311,14 @@ function CartaoOfertaCompacta({
           )}
         >
           <span className="min-w-0 truncate text-[11px] leading-[14px] text-zinc-500 line-through">
-            {precoAntigo ? `De: ${formatCurrency(precoAntigo)}` : null}
+            {precoAntigo ? (
+              <>
+                {/* O "De:" só fala ao leitor de tela: na tela ele roubava ~20 px e cortava
+                    preços de quatro dígitos ("R$ 1.299,00") ao lado do selo. */}
+                <span className="sr-only">De: </span>
+                {formatCurrency(precoAntigo)}
+              </>
+            ) : null}
           </span>
           {selo}
         </div>
