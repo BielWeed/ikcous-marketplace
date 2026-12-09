@@ -291,6 +291,58 @@ describe("AdminProductFormView — restaurar rascunho não devolve estoque vendi
     expect(remendoEnviado()).not.toHaveProperty("stock");
   });
 
+  describe("rascunho que desligou toda a grade", () => {
+    const grade = (ativa: boolean) => [
+      variacao("v-p", "P", 2, ativa),
+      variacao("v-m", "M", 3, ativa),
+    ];
+    const abrirComRascunhoDesligado = async (
+      noBanco: unknown[],
+      noRascunho: unknown[],
+      estoqueDoRascunho: string,
+    ) => {
+      fetchProduct.mockResolvedValue(produtoDoBanco(5, noBanco));
+      armazem.set(
+        CHAVE_EDICAO,
+        JSON.stringify(
+          rascunho({
+            name: "Camiseta de algodão",
+            stock: estoqueDoRascunho,
+            variants: noRascunho,
+            baseDoRascunho: rascunho({ stock: "5", variants: noBanco }),
+          }),
+        ),
+      );
+      await montar();
+      await restaurar();
+    };
+
+    it("desligar P e M zera o estoque ao restaurar: o banco não volta a vender sem tamanho", async () => {
+      await abrirComRascunhoDesligado(grade(true), grade(false), "0");
+
+      expect(campo("product-stock")?.value).toBe("0");
+      await salvar();
+
+      expect(remendoEnviado().stock).toBe(0);
+    });
+
+    it("controle: rascunho com variação ligada mantém a soma das ligadas", async () => {
+      const noRascunho = [
+        variacao("v-p", "P", 2),
+        variacao("v-m", "M", 3, false),
+      ];
+      await abrirComRascunhoDesligado(grade(true), noRascunho, "2");
+
+      expect(campo("product-stock")?.value).toBe("2");
+    });
+
+    it("controle: sem variação ligada de nenhum lado, fica o estoque do banco", async () => {
+      await abrirComRascunhoDesligado(grade(false), grade(false), "9");
+
+      expect(campo("product-stock")?.value).toBe("5");
+    });
+  });
+
   it("a primeira variação de um rascunho antigo não devolve a peça vendida", async () => {
     fetchProduct.mockResolvedValue(produtoDoBanco(4));
     armazem.set(
