@@ -1,4 +1,16 @@
 {
+  "1.5.276": {
+    "titulo": "Cupom, cancelamento e Pix mais firmes",
+    "novidades": [],
+    "correcoes": [
+      "No cupom, o valor digitado como \"R$ 50,00\" agora é aceito, e trocar de porcentagem para valor fixo arredonda para centavos.",
+      "Na grade de produto, o código (SKU) de uma combinação com emoji no nome não parte mais o emoji ao meio.",
+      "No painel, cancelar um pedido online confere se o pagamento mudou enquanto a tela estava aberta, para não cancelar um pedido que acabou de ser pago.",
+      "Na tela do Pix, o primeiro toque em Voltar leva para o início, e o botão de falar com a loja de um pedido Pix pago fala em pagamento por Pix.",
+      "Ao restaurar um rascunho de produto, o aviso agora diz quais campos foram mudados por você e por outro aparelho, para você conferir antes de salvar."
+    ],
+    "melhorias": []
+  },
   "1.5.275": {
     "titulo": "Atualização e avisos mais confiáveis",
     "novidades": [],
