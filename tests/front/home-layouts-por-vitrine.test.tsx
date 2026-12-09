@@ -451,7 +451,7 @@ describe("HomeView — memória por vitrine e alturas antes dos dados", () => {
       ).not.toBeNull();
       expect(
         host.querySelector('[data-testid="esqueleto-ofertas"]')?.className,
-      ).toContain("392px");
+      ).toContain("412px");
     },
   );
 

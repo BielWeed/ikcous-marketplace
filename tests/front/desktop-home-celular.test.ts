@@ -24,10 +24,15 @@ const BASE: Record<string, string> = {
   // 09/12/2026: pedido do dono -- "% OFF" e "Restam N" saem das pastilhas
   // brancas sobre a foto e viram duas pílulas numa linha própria depois do
   // preço (saem as 2 classes das pastilhas; entram a linha e o espaçador).
+  // 09/12/2026 (2): cartão ainda mais compacto, desenho aprovado pelo dono --
+  // o "% OFF" vira pílula pequena (20 px) na linha do preço antigo e o
+  // estoque vira texto pequeno sob o preço (saem as classes da linha de
+  // pílulas; entram as das duas linhas de altura reservada); cartão 310 px
+  // (era 290) e reserva da seção 412 px (era 392), no cartão e no esqueleto.
   "components/ui/custom/OfertasCompactas.tsx":
-    "87d4eeabe7ecaba0ed5913f3075bc21cfde96639742fae06097a331dc756c293",
+    "850d2fc7fb72e110428cd8372fe706e9ff5665bf0eca210cee14e32e6d7a0e47",
   "components/ui/custom/OfertasCompactasEsqueleto.tsx":
-    "424bbbcd9c8224bb315140889fcb00c27f501b0c77de69d0aff924a4fb812be6",
+    "f9aa1bf8bba64eed53e435d082c0f954cc8bbe2143f1ecfb02116763b6fc587b",
   "components/ui/custom/OfertasLateral.tsx":
     "b701e70c400433d7c4d552709e1aa396c521cc60d47ec3afcfb16dcd90450d03",
   "components/ui/custom/OfertasLateralDuplo.tsx":

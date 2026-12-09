@@ -749,7 +749,7 @@ describe("memória da última visita, comportamental: o DOM durante o load", () 
     expect(esqueletoDeBanner()).not.toBeNull();
   });
 
-  it("Compacto reserva 392 px mínimos já no primeiro desenho sem config, pela memória síncrona", async () => {
+  it("Compacto reserva 412 px mínimos já no primeiro desenho sem config, pela memória síncrona", async () => {
     configCarregada = false;
     semearMemoria({
       temBanner: false,
@@ -758,13 +758,13 @@ describe("memória da última visita, comportamental: o DOM durante o load", () 
       layoutOfertas: "compacto",
     });
     await montar([], true);
-    expect(esqueletoDeOfertas()?.className).toContain("min-h-[392px]");
+    expect(esqueletoDeOfertas()?.className).toContain("min-h-[412px]");
     expect(
       esqueletoDeOfertas()?.querySelectorAll("[data-cartao-esqueleto]"),
     ).toHaveLength(3);
     expect(
       esqueletoDeOfertas()?.querySelector("[data-cartao-esqueleto]")?.className,
-    ).toContain("min-h-[290px]");
+    ).toContain("min-h-[310px]");
     expect(
       JSON.parse(window.localStorage.getItem("ikcous_home_memoria")!)
         .layoutOfertas,
@@ -776,7 +776,7 @@ describe("memória da última visita, comportamental: o DOM durante o load", () 
     };
     configCarregada = true;
     await montar([], true);
-    expect(esqueletoDeOfertas()?.className).toContain("min-h-[392px]");
+    expect(esqueletoDeOfertas()?.className).toContain("min-h-[412px]");
   });
 
   it("Lateral reserva o mesmo espaço do cartão Lateral já no primeiro desenho (memória e config)", async () => {
@@ -819,13 +819,13 @@ describe("memória da última visita, comportamental: o DOM durante o load", () 
     expect(esqueletoDeOfertas()?.style.minHeight).not.toBe(
       `${ALTURA_SECAO_LATERAL}px`,
     );
-    expect(esqueletoDeOfertas()?.className).not.toContain("min-h-[392px]");
+    expect(esqueletoDeOfertas()?.className).not.toContain("min-h-[412px]");
   });
 
-  it("sem memória nem config mantém o Padrão; config Compacta reserva 392 px mínimos", async () => {
+  it("sem memória nem config mantém o Padrão; config Compacta reserva 412 px mínimos", async () => {
     configCarregada = false;
     await montar([], true);
-    expect(esqueletoDeOfertas()?.className).not.toContain("min-h-[392px]");
+    expect(esqueletoDeOfertas()?.className).not.toContain("min-h-[412px]");
     configDaLoja = {
       homeSections: [
         { id: "offers", title: "Ofertas", active: true, layout: "compacto" },
@@ -833,7 +833,7 @@ describe("memória da última visita, comportamental: o DOM durante o load", () 
     };
     configCarregada = true;
     await montar([], true);
-    expect(esqueletoDeOfertas()?.className).toContain("min-h-[392px]");
+    expect(esqueletoDeOfertas()?.className).toContain("min-h-[412px]");
   });
 
   it("a config resolvida vence a memória e grava o novo layout para a próxima visita", async () => {
@@ -849,7 +849,7 @@ describe("memória da última visita, comportamental: o DOM durante o load", () 
       ],
     };
     await montar([], true);
-    expect(esqueletoDeOfertas()?.className).not.toContain("min-h-[392px]");
+    expect(esqueletoDeOfertas()?.className).not.toContain("min-h-[412px]");
     await montar([criarProduto({ id: "p", originalPrice: 130 })], false);
     expect(
       JSON.parse(window.localStorage.getItem("ikcous_home_memoria")!)

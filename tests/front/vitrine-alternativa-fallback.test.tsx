@@ -28,7 +28,7 @@ afterEach(() => {
   host.remove();
 });
 it.each([
-  ["compacto", 1, 392],
+  ["compacto", 1, 412],
   ["lateral", 1, 226],
   ["lateral-duplo", 1, 206],
   ["lateral-duplo", 2, 318],
