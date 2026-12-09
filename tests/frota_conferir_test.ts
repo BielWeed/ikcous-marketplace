@@ -2428,11 +2428,20 @@ Deno.test("política: só política (sem lista de clientes por release) e com o 
   );
   // Os 4 enderecos de manutencao foram descontinuados (dono, 12/10/2026) e
   // saíram do projeto Vercel: a política não os declara mais, senão a
-  // conferência os sondaria, leria 404 e bloquearia a release.
-  assertEquals(
-    POLITICA_REAL.enderecosEsperados.filter((e) => e.estado === "manutencao"),
-    [],
+  // conferência os sondaria, leria 404 e bloquearia a release. "manutencao" só
+  // vale para o endereço NEUTRO de uma loja em branco que já ganhou o nome da
+  // lojista (o alias continua no projeto e responde 503 miss).
+  const canais = Object.values(
+    JSON.parse(
+      Deno.readTextFileSync(join(RAIZ, "scripts/frota/canais-de-backend.json")),
+    ).canais,
   );
+  for (const e of POLITICA_REAL.enderecosEsperados.filter(
+    (x) => x.estado === "manutencao",
+  )) {
+    const canal = canais.find((c) => `${c.nome}.vercel.app` === e.dominio);
+    assert(canal && canal.enderecoDeReserva !== e.dominio, e.dominio);
+  }
   assertEquals(
     POLITICA_REAL.enderecosEsperados.find(
       (e) => e.estado === "redirecionamento",
