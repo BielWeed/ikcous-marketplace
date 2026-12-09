@@ -47,6 +47,10 @@ const hashVivo = (assinatura) =>
 
 /** Desfaz a 20261683000000 na conexao aberta, se no ar; repetir e' no-op. Devolve true se desfez. */
 async function desfazerTrocaBaixaNaTransacao(cliente) {
+  // A 20261712000000 (os numeros do CRM e do painel fecham com a lista) sucede o analytics desta (get_admin_analytics_v2, corpo da 1683): sai ANTES (so se no ar).
+  await require("./os-numeros-do-crm-e-do-painel-fecham-com-a-lista-posterior.cjs").desfazerNumerosDoCrmNaTransacao(
+    cliente,
+  );
   // A 20261690000000 (o lucro tira o dinheiro do pedido cancelado) sucede o fin_dre desta migration: sai ANTES dela (so se no ar).
   await require("./o-lucro-tira-o-dinheiro-do-pedido-cancelado-posterior.cjs").desfazerLucroTiraOCanceladoNaTransacao(
     cliente,

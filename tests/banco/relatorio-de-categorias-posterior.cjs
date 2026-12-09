@@ -39,6 +39,10 @@ async function desfazerSeNoAr(c, nome) {
 
 /** No clone efêmero, desfaz a 1706, a 1620 e a 1409 (se no ar) na transação aberta e confere o corpo da 99. */
 async function desfazerRelatorioDeCategoriasNaTransacao(c) {
+  // A 20261712000000 (os numeros do CRM e do painel fecham com a lista) sucede o get_category_analytics da 1706: sai ANTES (so se no ar).
+  await require("./os-numeros-do-crm-e-do-painel-fecham-com-a-lista-posterior.cjs").desfazerNumerosDoCrmNaTransacao(
+    c,
+  );
   await desfazerSeNoAr(c, NOME_CATEGORIAS_FILTRA_PEDIDOS_ANTES);
   await desfazerSeNoAr(c, NOME_CATEGORIAS_NO_CENTAVO);
   return desfazerSeNoAr(c, NOME_RELATORIO_DE_CATEGORIAS);

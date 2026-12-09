@@ -1390,6 +1390,9 @@ jobs:
       - name: Prova viva do portao da analise por categoria filtra pedidos antes (consultas 258a e 258b)
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/analise-por-categoria-filtra-pedidos-antes-portao-viva.cjs
+      - name: Prova viva dos numeros do CRM e do painel fecham com a lista (20261712000000)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/os-numeros-do-crm-e-do-painel-fecham-com-a-lista-viva.cjs
       # Receita com custo usa preco efetivo por variante (251): cobertura, zero legitimo,
       # prejuizo, contrato historico, portoes oficiais, rollback e mutantes. CLONE proprio.
       - name: Prova viva do lucro do estoque (migration 20261251)

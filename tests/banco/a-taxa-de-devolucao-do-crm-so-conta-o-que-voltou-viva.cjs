@@ -822,6 +822,10 @@ async function aplicarMutante(c, nome) {
 async function rodar(c, nomeMutante) {
   await c.query("BEGIN");
   try {
+    // A 20261712000000 (os numeros do CRM e do painel fecham com a lista) sucede o crm_visao da 1691: sai antes (some no ROLLBACK).
+    await require("./os-numeros-do-crm-e-do-painel-fecham-com-a-lista-posterior.cjs").desfazerNumerosDoCrmNaTransacao(
+      c,
+    );
     const mutante = nomeMutante ? await aplicarMutante(c, nomeMutante) : null;
     await c.query(
       `INSERT INTO auth.users (id, email, raw_app_meta_data) VALUES

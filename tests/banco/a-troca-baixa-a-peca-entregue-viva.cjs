@@ -1161,6 +1161,10 @@ async function main() {
     await require("./o-lucro-tira-o-dinheiro-do-pedido-cancelado-posterior.cjs").desfazerLucroTiraOCanceladoNaTransacao(
       C,
     );
+    // A 20261712000000 (os numeros do CRM e do painel fecham com a lista) sucede o analytics desta: sai antes, no clone.
+    await require("./os-numeros-do-crm-e-do-painel-fecham-com-a-lista-posterior.cjs").desfazerNumerosDoCrmNaTransacao(
+      C,
+    );
     for (const { nome, corpo } of PROVAS) {
       try {
         await corpo();

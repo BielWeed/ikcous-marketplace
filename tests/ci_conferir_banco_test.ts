@@ -4040,6 +4040,12 @@ Deno.test("8a/8e — os md5 embutidos batem com o que as migrations 92..202 dest
           h: "03f22ccab2125d9618948f3a7b0dff51",
           versao: "20261691000000",
         },
+        // 09/12/2026: os numeros do CRM e do painel fecham com a lista: o pipeline tira o 'estornado' (cadeia 99 -> 27 -> 32 -> 1691 -> 1712).
+        {
+          fn: "crm_visao",
+          h: "7aaafe7aa1ebbba4ae80e7af2c0cfb76",
+          versao: "20261712000000",
+        },
         // 13/11/2026: o item que a lojista marcou "Não veio" pode ser devolvido de novo (20261399992000): a elegibilidade
         // e o detalhe da devolução ganham a sua sucessora (o solicitar_devolucao não é uma das 61).
         {
@@ -4246,6 +4252,12 @@ Deno.test("8a/8e — os md5 embutidos batem com o que as migrations 92..202 dest
           h: "9627425f2817d46914f5e74d1fdb0a4f",
           versao: "20261683000000",
         },
+        // 09/12/2026: o painel sai do reembolso manual integral, como o CRM (cadeia ... -> 1678 -> 1683 -> 1712).
+        {
+          fn: "get_admin_analytics_v2",
+          h: "81e6e0845cef1b706a005a2296babc25",
+          versao: "20261712000000",
+        },
         {
           fn: "get_admin_customers_paged",
           h: "d6c092c3e0d8069891af795147d65e9e",
@@ -4342,6 +4354,12 @@ Deno.test("8a/8e — os md5 embutidos batem com o que as migrations 92..202 dest
           fn: "get_category_analytics",
           h: "5dc6dc21398fa35958d1e663e7acbcf7",
           versao: "20261706000000",
+        },
+        // 09/12/2026: a analise por categoria sai do reembolso manual integral (99 -> 409 -> 1620 -> 1706 -> 1712).
+        {
+          fn: "get_category_analytics",
+          h: "4c0e86661d91df7a36d1c91c58eb96bd",
+          versao: "20261712000000",
         },
         // 01/12/2026 (lote 800): o aviso em massa nao conta a equipe da loja (as duas funcoes do push sucedem a 99; hash recalculado do arquivo).
         ...(await Promise.all(
@@ -17278,9 +17296,14 @@ Deno.test(`${NOME_44M} — no menu, UM SELECT so leitura de rol aberto, filtro e
       // A 44m mede o lucro histórico SEM rateio e com custo de HOJE. A 42 só trocou a fonte do custo;
       // a 45 acrescentou o rateio no diário E ranking. Prendemos a função INTEIRA da 45 à da 42,
       // retirando exatamente as duas fórmulas declaradas, antes de comparar a regra histórica à 44m.
+      // A 1712 (os numeros do CRM e do painel fecham com a lista) sucede o corpo da 1683 e SO acrescenta, nas tres consultas de totais
+      // (mes, mes anterior e total), o NOT EXISTS do reembolso manual integral que crm__vendas ja tem (20261412000000). Nao toca o
+      // grafico do lucro (daily_items), o ranking nem o bloco `painel`/`item` que a 44m mede: a regra historica segue comparada ao corpo da
+      // 251. A prova de que nenhuma outra linha mudou e' tests/migration_os_numeros_do_crm_e_do_painel_fecham_com_a_lista_test.ts
+      // (o corpo novo, com as trocas desfeitas, e' o da 1683 byte a byte).
       assertEquals(
         vigente,
-        "20261683000000_a_troca_baixa_do_estoque_a_peca_entregue.sql",
+        "20261712000000_os_numeros_do_crm_e_do_painel_fecham_com_a_lista.sql",
         "o painel mudou de corpo: refaca a regra da 44m contra o corpo novo",
       );
       // A 3997 (o ranking de lucro desconta a devolucao e o estorno) so troca a conta do lucro das vendas COM devolucao concluida ou

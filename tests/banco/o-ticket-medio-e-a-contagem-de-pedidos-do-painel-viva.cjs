@@ -210,8 +210,9 @@ const MUTANTES = [
   ],
   [
     "a conta conta o pedido sem pagamento (aguardando, estornado, sem forma)",
-    "INTO total_rev, total_ord\n    FROM public.marketplace_orders\n    WHERE status NOT IN ('cancelled', 'returned')\n    AND (payment_status IN ('pago', 'pago_apos_expirar', 'recebido_na_entrega'));",
-    "INTO total_rev, total_ord\n    FROM public.marketplace_orders\n    WHERE status NOT IN ('cancelled', 'returned');",
+    // A 20261712000000 acrescenta o NOT EXISTS do reembolso manual integral logo depois do filtro de pagamento: a ancora para nele.
+    "INTO total_rev, total_ord\n    FROM public.marketplace_orders\n    WHERE status NOT IN ('cancelled', 'returned')\n    AND (payment_status IN ('pago', 'pago_apos_expirar', 'recebido_na_entrega'))\n    AND NOT EXISTS (",
+    "INTO total_rev, total_ord\n    FROM public.marketplace_orders\n    WHERE status NOT IN ('cancelled', 'returned')\n    AND NOT EXISTS (",
   ],
   [
     "a conta conta o pedido cancelado",

@@ -130,7 +130,13 @@ Deno.test("1706: a 20261620000000 e a antecessora imediata; a 1706 so move pedid
     .filter((n) => /^\d{14}_.*\.sql$/.test(n))
     .filter((n) => lerMig(n).includes(MARCA))
     .sort();
-  assert.deepEqual(definem.slice(-2), [ANTERIOR, NOME]);
+  // Antecessora imediata da 1706 = a 1620. A 1706 deixou de ser a ultima: a 20261712000000 (os numeros do CRM e do painel) a sucede
+  // (so as posteriores a ela entram depois; o que vem antes continua [..., 1620, 1706]).
+  const iNome = definem.indexOf(NOME);
+  assert.deepEqual(definem.slice(iNome - 1, iNome + 1), [ANTERIOR, NOME]);
+  assert.deepEqual(definem.slice(iNome + 1), [
+    "20261712000000_os_numeros_do_crm_e_do_painel_fecham_com_a_lista.sql",
+  ]);
 
   const ant = extrairFuncao(lerMig(ANTERIOR));
   const nov = extrairFuncao(lerMig(NOME));
