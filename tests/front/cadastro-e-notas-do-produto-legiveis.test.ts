@@ -24,21 +24,35 @@ describe("dicas do cadastro e legendas das notas legíveis", () => {
     }
   });
 
+  // O resumo das avaliações é um cartão CLARO (09/12/2026; antes era um painel
+  // escuro e estas legendas usavam zinc-400). Sobre o branco, zinc-400 não
+  // passa de 2,6:1: as legendas usam o token do tema (muted-foreground ≈
+  // zinc-500) e nunca os cinzas claros.
   it.each([
-    ["escala", /<span className="([^"]*)">\s*\/ 5/],
-    ["base de experiências", /<span className="([^"]*)">\s*Baseado em/],
+    [
+      "total de avaliações",
+      /<span className="([^"]*)">\s*\{reviewCount\}\{" "\}/,
+    ],
     ["estrela", /<span className="([^"]*)">\s*\{star\}/],
-    ["contagem", /<span className="([^"]*)">\s*\{count\}/],
   ] as const)(
-    "%s usa zinc-400 e pelo menos text-xs no painel escuro",
+    "%s usa text-muted-foreground e pelo menos text-xs no cartão claro",
     (_, ancora) => {
       const achado = produto.match(ancora);
       expect(achado).not.toBeNull();
       const classes = achado![1].split(" ");
-      expect(classes).toContain("text-zinc-400");
+      expect(classes).toContain("text-muted-foreground");
       expect(classes).toContain("text-xs");
-      expect(classes).not.toContain("text-zinc-500");
-      expect(classes).not.toContain("text-zinc-600");
+      expect(classes).not.toContain("text-zinc-300");
+      expect(classes).not.toContain("text-zinc-400");
     },
   );
+
+  it("contagem por estrela nunca usa cinza claro: zero é text-muted-foreground, o resto é mais escuro", () => {
+    const achado = produto.match(
+      /"w-7 text-right text-xs tabular-nums",\s*count > 0\s*\? "([^"]*)"\s*: "([^"]*)"/,
+    );
+    expect(achado).not.toBeNull();
+    expect(achado![1]).toBe("text-foreground/80");
+    expect(achado![2]).toBe("text-muted-foreground");
+  });
 });

@@ -212,7 +212,9 @@ describe("ProductView — a nota da página arredonda como o catálogo (metade p
     await montar([]);
 
     expect(textoDaSecao()).toContain("Sem avaliações ainda");
-    expect(textoDaSecao()).not.toContain("Baseado em");
+    expect(
+      hospedeiro.querySelector('[data-produto-peca="resumo-avaliacoes"]'),
+    ).toBeNull();
     expect(notaNoJsonLd()).toBeUndefined();
   });
 });

@@ -21,8 +21,11 @@ const BASE: Record<string, string> = {
     "dae8611c08bb6eca49261c4f70c59d91acb13fb38d2db976d9f787dae8862c7f",
   // 27/11/2026: o preço do cartão ganha 1 className novo, "whitespace-nowrap" no
   // número (só quebra entre o "R$" e o número); nenhuma classe antiga mudou.
+  // 09/12/2026: pedido do dono -- "% OFF" e "Restam N" saem das pastilhas
+  // brancas sobre a foto e viram duas pílulas numa linha própria depois do
+  // preço (saem as 2 classes das pastilhas; entram a linha e o espaçador).
   "components/ui/custom/OfertasCompactas.tsx":
-    "e3175bf22d10f1f8df3dfee758d53471171a102b4960caaecdb9e599ffd618e1",
+    "87d4eeabe7ecaba0ed5913f3075bc21cfde96639742fae06097a331dc756c293",
   "components/ui/custom/OfertasCompactasEsqueleto.tsx":
     "424bbbcd9c8224bb315140889fcb00c27f501b0c77de69d0aff924a4fb812be6",
   "components/ui/custom/OfertasLateral.tsx":

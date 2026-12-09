@@ -194,7 +194,7 @@ describe("ProductView — título quebra palavra longa e avaliações vêm de 10
     await montar();
 
     expect(hospedeiro.textContent).toContain("Avaliações (25)");
-    expect(hospedeiro.textContent).toContain("Baseado em 25 experiências");
+    expect(hospedeiro.textContent).toContain("25 avaliações");
   });
 
   it("10 avaliações ou menos: sem botão", async () => {
