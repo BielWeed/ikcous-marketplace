@@ -22,7 +22,9 @@ WITH fn AS (
   SELECT 'controle: funcoes de public visiveis a este papel', 'sim',
     CASE WHEN (SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace) > 0 THEN 'sim' ELSE 'nao' END
   UNION ALL
-  SELECT 'crm_visao: corpo exato (md5)', '03f22ccab2125d9618948f3a7b0dff51', COALESCE((SELECT h FROM fn), 'AUSENTE')
+  SELECT 'crm_visao: corpo exato (md5)', '03f22ccab2125d9618948f3a7b0dff51',
+    -- A 20261712000000 ('estornado' fora do pipeline) sucede este corpo: normaliza ao esperado daqui.
+    COALESCE((SELECT CASE WHEN h = '7aaafe7aa1ebbba4ae80e7af2c0cfb76' THEN '03f22ccab2125d9618948f3a7b0dff51' ELSE h END FROM fn), 'AUSENTE')
   UNION ALL
   SELECT 'crm_visao: assinatura e atributos conhecidos (plpgsql, SECURITY DEFINER, STABLE, search_path=public, uma so)', 'sim',
     CASE WHEN (SELECT atributos FROM fn) THEN 'sim' ELSE 'nao' END

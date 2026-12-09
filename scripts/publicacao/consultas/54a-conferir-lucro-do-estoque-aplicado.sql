@@ -32,7 +32,7 @@ WITH fn AS (
          '060c9ab5b1505dc375b41e4436e9d3a8',
          -- A 20261399970000 (o ranking de lucro desconta a devolucao) sucede a 251 e so troca o lucro das vendas com devolucao ou estorno, e a 20261399994000 (o item "Nao veio" fica com a cliente) sucede a 3997:
          -- aceita os dois corpos EXATOS; normaliza ao esperado historico do rol.
-         COALESCE((SELECT CASE WHEN f.m IN ('060c9ab5b1505dc375b41e4436e9d3a8', '0ea0841208f326971e4f92241929e088', 'de8648a7783c12f1be7abd7986c8a2fc', '4f8fb94f6cb0018e10d0ef71541f1cbf', '1624212a7096b6f49a80370b30191a15', 'b6cb9b487fdc4b603ce9313b46184897', 'f15c05d4a4009eb7115e66880bfb97aa', '9627425f2817d46914f5e74d1fdb0a4f')
+         COALESCE((SELECT CASE WHEN f.m IN ('060c9ab5b1505dc375b41e4436e9d3a8', '0ea0841208f326971e4f92241929e088', 'de8648a7783c12f1be7abd7986c8a2fc', '4f8fb94f6cb0018e10d0ef71541f1cbf', '1624212a7096b6f49a80370b30191a15', 'b6cb9b487fdc4b603ce9313b46184897', 'f15c05d4a4009eb7115e66880bfb97aa', '9627425f2817d46914f5e74d1fdb0a4f', '81e6e0845cef1b706a005a2296babc25')
                                THEN '060c9ab5b1505dc375b41e4436e9d3a8' ELSE f.m END FROM fn f), 'AUSENTE')
   UNION ALL
   SELECT 'get_admin_analytics_v2: uma assinatura so e atributos de sempre (SECURITY DEFINER, search_path=public, plpgsql, VOLATILE, retorno json, um argumento)',

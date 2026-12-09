@@ -326,6 +326,12 @@ const SUCESSORAS = [
     versao: "20261711000000",
     consulta: "220a-conferir-desistencia-por-contato",
   },
+  // 20261712000000: os numeros do CRM e do painel fecham com a lista.
+  {
+    versao: "20261712000000",
+    consulta:
+      "264a-conferir-os-numeros-do-crm-e-do-painel-fecham-com-a-lista-aplicado",
+  },
 ];
 const lerBruto = (n) =>
   Deno.readTextFileSync(new URL(`supabase/migrations/${n}`, DIR));

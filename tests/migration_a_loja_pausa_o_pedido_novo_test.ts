@@ -657,6 +657,8 @@ Deno.test("196a/196b (rol fechado de 10 e 8), canais-de-backend, menu do conferi
     "263a-conferir-rpcs-paginadas-painel-escala-aplicado",
     // 20261711000000: a cliente sem conta pede desistência.
     "220a-conferir-desistencia-por-contato",
+    // 20261712000000: os numeros do CRM e do painel fecham com a lista.
+    "264a-conferir-os-numeros-do-crm-e-do-painel-fecham-com-a-lista-aplicado",
   ];
   const lotes = lerCanais().provasDeObjetos;
   assertEquals(

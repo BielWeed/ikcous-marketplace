@@ -70,6 +70,9 @@
 -- JA DECIDIDO PARA `get_admin_analytics_v2` (29/11/2026): a 20261683000000 (a troca baixa do estoque a peca entregue) o redefine
 -- depois da 1678, so somando a peca entregue na troca (custo, receita 0) e a troca com peca entregue no CTE devs, nas duas copias. A
 -- mesma linha aceita tambem o corpo dela (LF e CRLF).
+-- JA DECIDIDO PARA `get_admin_analytics_v2` (09/12/2026): a 20261712000000 (os numeros do CRM e do painel fecham com a lista) o redefine
+-- depois da 1683, so acrescentando o NOT EXISTS do reembolso manual integral nas tres consultas de totais (mes, mes anterior e total). A mesma
+-- linha aceita tambem o corpo dela (LF e CRLF).
 -- JA DECIDIDO PARA `get_admin_products_paged` (23/10/2026): a 20261381000000 (o ex-admin perde o acesso
 -- na hora no resto do painel) o redefine depois deste lote, so trocando a guarda. A linha
 -- `get_admin_products_paged: corpo e o da 20261213000000` aceita o corpo da 13 OU o da 81 (LF e CRLF;
@@ -179,7 +182,9 @@ WITH alvo(nome, assinatura) AS (
                                             '96eeff7efdcba576d733ec0621e2e31afb479d77c21987c8f5cc6d7b7dfd8503',
                                             '3a87224c342853fbd7f5cae5696ba2c51694aa286c66df6e254818c17eb1ca94',
                                             '5ab57401f49a9a691315c5d9e4b985dcf932efed534a03b3a1d3ef377943e5b3',
-                                            '7ec8d11f9a4e9a6eeff09bc5175e54a5a67611abaa982308761bd8aa98ea0da5')
+                                            '7ec8d11f9a4e9a6eeff09bc5175e54a5a67611abaa982308761bd8aa98ea0da5',
+                                            '03629f45517a5418f35dfa46aad5269dda410d5d54425cc8de6ffceb91de2e44',
+                                            '6129419867a2e45fc168b933f82893288fa1d03768217f39519a5e2ba0076dde')
                                THEN '297e4f2919cfdd3c2a3f66ebaa7109ced7e9602b435f67f07087a1da259558dc'
                                ELSE f.h END
                      FROM fn f WHERE f.nome = 'get_admin_analytics_v2'), 'AUSENTE')

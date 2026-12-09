@@ -314,9 +314,20 @@ Deno.test("198a/198b — rol fechado, um statement so de catalogo, md5 do pre-vo
     );
   assert(par1706, "o pre-voo da 20261706000000 nao cita (vigente, desta)");
   const desta1706 = par1706[2];
+  // A 20261712000000 (reembolso manual integral fora da conta) sucede o corpo da 1706: a 198a aceita tambem o dela.
+  const mig1712 = await Deno.readTextFile(
+    `${MIGRATIONS_DIR}/20261712000000_os_numeros_do_crm_e_do_painel_fecham_com_a_lista.sql`,
+  );
+  const par1712 =
+    /\('public\.get_category_analytics\([^)]*\)', '([0-9a-f]{32})', '([0-9a-f]{32})'\)/.exec(
+      mig1712,
+    );
+  assert(par1712, "o pre-voo da 20261712000000 nao cita (vigente, desta)");
+  assertEquals(par1712[1], desta1706);
+  const desta1712 = par1712[2];
   assertStringIncludes(
     sqlA,
-    `COALESCE(fn.h IN ('${desta}', '${desta1706}'), false)`,
+    `COALESCE(fn.h IN ('${desta}', '${desta1706}', '${desta1712}'), false)`,
   );
   assert(!sqlA.includes(vigente), "a 198a nao pode aceitar o corpo da 1409");
   assertStringIncludes(sqlB, `fn.h IN ('${vigente}', '${desta}')`);
@@ -10433,6 +10444,27 @@ Deno.test("17a/17b — os hashes são EXATAMENTE os dos corpos que os arquivos d
       .update(corpo1683.replace(/\n/g, "\r\n"))
       .digest("hex"),
   };
+  // A 20261712000000 (os numeros do CRM e do painel fecham com a lista) sucede a 1683 no analytics: a 17a a aceita tambem (LF e CRLF); a 17b nunca.
+  const texto1712 = (
+    await Deno.readTextFile(
+      `${MIGRATIONS_DIR}/20261712000000_os_numeros_do_crm_e_do_painel_fecham_com_a_lista.sql`,
+    )
+  ).replace(/\r/g, "");
+  const ini1712 = texto1712.lastIndexOf(
+    cabecalhoDepois17("get_admin_analytics_v2"),
+  );
+  assert(ini1712 >= 0);
+  const abre1712 = texto1712.indexOf("AS $$", ini1712) + 5;
+  const corpo1712 = texto1712.slice(
+    abre1712,
+    texto1712.indexOf("$$;", abre1712),
+  );
+  const shaSucessora1712 = {
+    lf: criarHash("sha256").update(corpo1712).digest("hex"),
+    crlf: criarHash("sha256")
+      .update(corpo1712.replace(/\n/g, "\r\n"))
+      .digest("hex"),
+  };
   const shaSucessora50 = {
     lf: criarHash("sha256").update(corpo50).digest("hex"),
     crlf: criarHash("sha256")
@@ -10573,6 +10605,8 @@ Deno.test("17a/17b — os hashes são EXATAMENTE os dos corpos que os arquivos d
                 shaSucessora1678.crlf,
                 shaSucessora1683.lf,
                 shaSucessora1683.crlf,
+                shaSucessora1712.lf,
+                shaSucessora1712.crlf,
                 shaSucessora81.lf,
                 shaSucessora81.crlf,
                 shaSucessora85.lf,
@@ -10646,6 +10680,8 @@ Deno.test("17a/17b — os hashes são EXATAMENTE os dos corpos que os arquivos d
                     shaSucessora1678.crlf,
                     shaSucessora1683.lf,
                     shaSucessora1683.crlf,
+                    shaSucessora1712.lf,
+                    shaSucessora1712.crlf,
                     x.lf,
                   ]
                 : lado === "depois" && f.nome === "get_admin_products_paged"
@@ -10708,6 +10744,8 @@ Deno.test("17a/17b — os hashes são EXATAMENTE os dos corpos que os arquivos d
               shaSucessora1678.crlf,
               shaSucessora1683.lf,
               shaSucessora1683.crlf,
+              shaSucessora1712.lf,
+              shaSucessora1712.crlf,
               shaSucessora81.lf,
               shaSucessora81.crlf,
               shaSucessora85.lf,
@@ -18648,6 +18686,8 @@ Deno.test("194a/194b — registradas no menu do conferir-banco-da-loja, nos dois
     // 20261710000000: hardening e otimizacao das 4 RPCs paginadas e metricas do painel (a 263; T48-02/T48-03/T48-04).
     "263a-conferir-rpcs-paginadas-painel-escala-aplicado",
     "220a-conferir-desistencia-por-contato",
+    // 20261712000000: os numeros do CRM e do painel fecham com a lista (a 264; crm__pedidos_nao_pagos, painel, categoria e crm_visao).
+    "264a-conferir-os-numeros-do-crm-e-do-painel-fecham-com-a-lista-aplicado",
   ];
   assertEquals(
     canais.provasDeObjetos
