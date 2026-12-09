@@ -464,7 +464,8 @@ Deno.test("modo --aplicar: aplica PATCH dos 4 campos, confere snapshot completo 
     passkey_enabled: true,
     webauthn_rp_id: "savy-modas.vercel.app",
     webauthn_rp_display_name: "Savy Modas",
-    webauthn_rp_origins: ["https://savy-modas.vercel.app"],
+    // a Management API recebe as origens como UM TEXTO separado por vírgula (doc oficial)
+    webauthn_rp_origins: "https://savy-modas.vercel.app",
   });
 
   const texto = c.tudoImpresso();
@@ -581,7 +582,7 @@ Deno.test("idempotência: se os 4 campos já estão iguais, --aplicar não envia
       passkey_enabled: true,
       webauthn_rp_id: "savy-modas.vercel.app",
       webauthn_rp_display_name: "Savy Modas",
-      webauthn_rp_origins: ["https://savy-modas.vercel.app"],
+      webauthn_rp_origins: "https://savy-modas.vercel.app",
     },
   });
   const codigo = await mod.executar({
@@ -609,7 +610,7 @@ Deno.test("modo --desligar --aplicar grava SOMENTE passkey_enabled=false, preser
       passkey_enabled: true,
       webauthn_rp_id: "savy-modas.vercel.app",
       webauthn_rp_display_name: "Savy Modas",
-      webauthn_rp_origins: ["https://savy-modas.vercel.app"],
+      webauthn_rp_origins: "https://savy-modas.vercel.app",
       mailer_autoconfirm: true,
     },
     settingsHandler: (tentativa) => ({
@@ -638,9 +639,10 @@ Deno.test("modo --desligar --aplicar grava SOMENTE passkey_enabled=false, preser
   assertEquals(patches[0].body, { passkey_enabled: false });
   assertEquals(c.getConfig().webauthn_rp_id, "savy-modas.vercel.app");
   assertEquals(c.getConfig().webauthn_rp_display_name, "Savy Modas");
-  assertEquals(c.getConfig().webauthn_rp_origins, [
+  assertEquals(
+    c.getConfig().webauthn_rp_origins,
     "https://savy-modas.vercel.app",
-  ]);
+  );
   assertStringIncludes(
     c.tudoImpresso(),
     "passkeys_enabled=false confirmado na tentativa 2/6",
@@ -653,7 +655,7 @@ Deno.test("modo --desligar sem --aplicar faz dry-run sem enviar PATCH", async ()
       passkey_enabled: true,
       webauthn_rp_id: "savy-modas.vercel.app",
       webauthn_rp_display_name: "Savy Modas",
-      webauthn_rp_origins: ["https://savy-modas.vercel.app"],
+      webauthn_rp_origins: "https://savy-modas.vercel.app",
     },
   });
   const codigo = await mod.executar({
@@ -688,8 +690,8 @@ Deno.test("recusa sem gravar: mailer_autoconfirm=true, dominio_publico ausente o
     ],
     ["store_name vazio", { nomeDaLoja: "   " }, "store_name está vazio"],
     [
-      "webauthn_rp_origins string CSV inesperada",
-      { config: { webauthn_rp_origins: "https://savy-modas.vercel.app" } },
+      "webauthn_rp_origins com tipo inesperado (número)",
+      { config: { webauthn_rp_origins: 42 } },
       "webauthn_rp_origins em formato inesperado",
     ],
   ]) {

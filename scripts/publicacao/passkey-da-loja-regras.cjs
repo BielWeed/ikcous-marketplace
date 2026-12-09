@@ -11,7 +11,7 @@
  *  - `passkey_enabled` (boolean | null)
  *  - `webauthn_rp_id` (string | null — domínio puro, em minúsculas)
  *  - `webauthn_rp_display_name` (string | null — nome da loja)
- *  - `webauthn_rp_origins` (string[] | null — lista de até 5 origens HTTPS;
+ *  - `webauthn_rp_origins` (na API: texto separado por vírgula | null; aqui a lista de até 5 origens HTTPS;
  *    ATENÇÃO: conferir no primeiro `--dry-run` real se a Management API devolve
  *    array JSON `string[]` ou string CSV como `uri_allow_list` no script do Google;
  *    se o tipo remoto divergir, `conferirConfigPasskey` falha fechado sem gravar)
@@ -331,16 +331,45 @@ function conferirConfigPasskey(config) {
       "webauthn_rp_display_name em formato inesperado na configuração de Auth",
     );
   }
+  // A Management API grava e devolve as origens como UM TEXTO separado por vírgula
+  // (https://supabase.com/docs/guides/auth/passkeys); lista de textos também é aceita na leitura.
   if (
     config.webauthn_rp_origins !== null &&
+    typeof config.webauthn_rp_origins !== "string" &&
     (!Array.isArray(config.webauthn_rp_origins) ||
       !config.webauthn_rp_origins.every((v) => typeof v === "string"))
   ) {
     parar(
-      "webauthn_rp_origins em formato inesperado na configuração de Auth (esperada lista de strings ou null)",
+      "webauthn_rp_origins em formato inesperado na configuração de Auth (esperado texto separado por vírgula ou null)",
     );
   }
   return config;
+}
+
+/**
+ * Origens como lista, venham como texto separado por vírgula (formato da API), lista de textos ou null.
+ * Texto vazio vira null (nenhuma origem gravada).
+ */
+function origensComoLista(valor) {
+  if (valor === null || valor === undefined) return null;
+  const itens = Array.isArray(valor) ? valor : String(valor).split(",");
+  const lista = itens.map((v) => String(v).trim()).filter((v) => v !== "");
+  return lista.length === 0 ? null : Object.freeze(lista);
+}
+
+/** Origens no formato que a Management API grava: um texto separado por vírgula (ou null). */
+function origensParaApi(lista) {
+  const l = origensComoLista(lista);
+  return l === null ? null : l.join(",");
+}
+
+/** Corpo do PATCH /config/auth: o plano guarda a lista; a API recebe o texto separado por vírgula. */
+function corpoDoPatchPasskey(patch) {
+  const corpo = { ...patch };
+  if (Object.hasOwn(corpo, "webauthn_rp_origins")) {
+    corpo.webauthn_rp_origins = origensParaApi(corpo.webauthn_rp_origins);
+  }
+  return corpo;
 }
 
 /**
@@ -353,9 +382,7 @@ function extrairEstadoPasskey(config) {
     passkey_enabled: config.passkey_enabled,
     webauthn_rp_id: config.webauthn_rp_id,
     webauthn_rp_display_name: config.webauthn_rp_display_name,
-    webauthn_rp_origins: Array.isArray(config.webauthn_rp_origins)
-      ? Object.freeze([...config.webauthn_rp_origins])
-      : null,
+    webauthn_rp_origins: origensComoLista(config.webauthn_rp_origins),
   });
 }
 
@@ -574,7 +601,9 @@ function formatarDesfazer(antes) {
     webauthn_rp_display_name: sanitizarValorPasskey(
       estado.webauthn_rp_display_name,
     ),
-    webauthn_rp_origins: sanitizarValorPasskey(estado.webauthn_rp_origins),
+    webauthn_rp_origins: sanitizarValorPasskey(
+      origensParaApi(estado.webauthn_rp_origins),
+    ),
   });
   const linhas = Object.freeze([
     "desfazer (valores anteriores dos 4 campos de passkey, sem segredos):",
@@ -615,6 +644,9 @@ module.exports = {
   validarOrigensPasskey,
   conferirConfigPasskey,
   extrairEstadoPasskey,
+  origensComoLista,
+  origensParaApi,
+  corpoDoPatchPasskey,
   conferirPatchPasskey,
   planejarPatchPasskey,
   limparTextoImpressao,

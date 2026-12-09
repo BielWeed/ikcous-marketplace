@@ -235,10 +235,17 @@ describe("passkey-login — aparelhos Apple ficam de fora na estreia", () => {
     expect(fetchFalso).not.toHaveBeenCalled();
   });
 
-  it("Android e Windows continuam ligando", async () => {
-    vi.spyOn(navigator, "userAgent", "get").mockReturnValue(
+  it.each([
+    [
+      "Windows",
       "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36",
-    );
+    ],
+    [
+      "Android",
+      "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36",
+    ],
+  ])("%s continua ligando", async (_nome, ua) => {
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue(ua);
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue({

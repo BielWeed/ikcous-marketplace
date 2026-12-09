@@ -3288,7 +3288,7 @@ Auth de UMA loja assinante cadastrada em `scripts/frota/lojas.json`:
   nenhum `PATCH`.
 - **Modo `--aplicar` (gravacao + pos-voo):** grava de forma idempotente e aditiva somente os 4
   campos de passkey (`passkey_enabled`, `webauthn_rp_id`, `webauthn_rp_display_name`,
-  `webauthn_rp_origins` = `["https://<dominio_publico>"]`), rele `GET /config/auth` comparando o
+  `webauthn_rp_origins` = `"https://<dominio_publico>"`, texto separado por virgula, como a Management API grava), rele `GET /config/auth` comparando o
   snapshot completo em memoria (se qualquer outro campo do Auth mudar, PARA com "estado do passkey
   DESCONHECIDO") e faz pos-voo em `GET https://<ref>.supabase.co/auth/v1/settings` com ate 6
   tentativas espacadas conferindo `passkeys_enabled === true`. Se os 4 campos ja estiverem iguais,
@@ -3303,7 +3303,7 @@ Auth de UMA loja assinante cadastrada em `scripts/frota/lojas.json`:
   `webauthn_rp_id`, `webauthn_rp_display_name` nem `webauthn_rp_origins`) e confirma
   `passkeys_enabled === false` no pos-voo de `/auth/v1/settings`.
 - **Nota de contrato remoto:** os nomes/tipos exatos dos 4 campos na Management API (em especial se
-  `webauthn_rp_origins` e array JSON) e `passkeys_enabled` em `/auth/v1/settings` devem ser
+  `webauthn_rp_origins` e TEXTO separado por virgula, conforme a doc oficial; o script converte de/para lista) e `passkeys_enabled` em `/auth/v1/settings` devem ser
   conferidos no primeiro `--dry-run` contra o projeto real; em caso de divergencia o script falha
   fechado sem gravar.
 - **Como rodar (PowerShell, definindo o token da propria loja na sessao, nunca por argumento):**

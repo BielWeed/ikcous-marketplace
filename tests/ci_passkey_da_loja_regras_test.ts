@@ -291,18 +291,56 @@ Deno.test("conferirConfigPasskey falha fechado se faltar qualquer um dos 4 campo
       ),
     "webauthn_rp_display_name",
   );
-  // Se a Management API devolver string CSV em vez de array, falha fechado!
-  pararCom(
-    () =>
-      r.conferirConfigPasskey(
-        configBase({ webauthn_rp_origins: `https://${DOMINIO_VERCEL}` }),
-      ),
-    "webauthn_rp_origins",
+  // A Management API usa TEXTO separado por vírgula (doc oficial): é o formato aceito na leitura.
+  r.conferirConfigPasskey(
+    configBase({ webauthn_rp_origins: `https://${DOMINIO_VERCEL}` }),
   );
+  // tipos que não são texto nem lista de textos falham fechado
   pararCom(
     () => r.conferirConfigPasskey(configBase({ webauthn_rp_origins: [42] })),
     "webauthn_rp_origins",
   );
+  pararCom(
+    () => r.conferirConfigPasskey(configBase({ webauthn_rp_origins: 42 })),
+    "webauthn_rp_origins",
+  );
+});
+
+Deno.test("origens: a API fala em texto separado por vírgula e o plano guarda lista, nos dois sentidos", () => {
+  assertEquals(r.origensComoLista(null), null);
+  assertEquals(r.origensComoLista(""), null);
+  assertEquals(r.origensComoLista("  "), null);
+  assertEquals(r.origensComoLista("https://a.com"), ["https://a.com"]);
+  assertEquals(r.origensComoLista("https://a.com, https://b.com ,,"), [
+    "https://a.com",
+    "https://b.com",
+  ]);
+  assertEquals(r.origensComoLista(["https://a.com"]), ["https://a.com"]);
+  assertEquals(r.origensParaApi(null), null);
+  assertEquals(
+    r.origensParaApi(["https://a.com", "https://b.com"]),
+    "https://a.com,https://b.com",
+  );
+  // o estado lido sempre vira lista, venha como texto ou como lista
+  assertEquals(
+    r.extrairEstadoPasskey(
+      configBase({ webauthn_rp_origins: "https://a.com,https://b.com" }),
+    ).webauthn_rp_origins,
+    ["https://a.com", "https://b.com"],
+  );
+  // o corpo do PATCH leva TEXTO; o plano em si não é alterado
+  const patch = {
+    passkey_enabled: true,
+    webauthn_rp_origins: ["https://a.com"],
+  };
+  assertEquals(r.corpoDoPatchPasskey(patch), {
+    passkey_enabled: true,
+    webauthn_rp_origins: "https://a.com",
+  });
+  assertEquals(patch.webauthn_rp_origins, ["https://a.com"]);
+  assertEquals(r.corpoDoPatchPasskey({ passkey_enabled: false }), {
+    passkey_enabled: false,
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -477,6 +515,8 @@ Deno.test("formatarDesfazer guarda somente os 4 campos, sem segredos, e neutrali
   assert(!texto.includes("Loja\nInjetada"));
   assertStringIncludes(texto, "payload PATCH /config/auth:");
   assertStringIncludes(texto, `https://${DOMINIO_VERCEL}`);
+  // colar o payload de volta na API: as origens vão como TEXTO, não como lista
+  assertEquals(d.payload.webauthn_rp_origins, `https://${DOMINIO_VERCEL}`);
 });
 
 Deno.test("passkeyConfirmadoEmSettings exige exatamente booleano em passkeys_enabled", () => {

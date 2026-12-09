@@ -529,12 +529,25 @@ async function executar({
       );
       try {
         conferirConfig(
-          await chamarGestao("/config/auth", "PATCH", plano.patch),
+          await chamarGestao(
+            "/config/auth",
+            "PATCH",
+            regras.corpoDoPatchPasskey(plano.patch),
+          ),
           saida,
         );
         const depois = await lerConfig();
         for (const [chave, valor] of Object.entries(plano.patch)) {
-          if (!isDeepStrictEqual(Reflect.get(depois, chave), valor)) {
+          const lido = Reflect.get(depois, chave);
+          const lidoComparavel =
+            chave === "webauthn_rp_origins"
+              ? regras.origensComoLista(lido)
+              : lido;
+          const esperado =
+            chave === "webauthn_rp_origins"
+              ? regras.origensComoLista(valor)
+              : valor;
+          if (!isDeepStrictEqual(lidoComparavel, esperado)) {
             parar("releitura não confirmou o PATCH");
           }
         }
