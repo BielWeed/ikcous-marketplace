@@ -1325,6 +1325,8 @@ function arvoreComLojaNova(json = jsonComLojaNova()) {
     "scripts/publicacao/instalar-chave-da-loja.cjs",
     "scripts/publicacao/ativar-email-do-login.cjs",
     "scripts/publicacao/ativar-google-do-login.cjs",
+    "scripts/publicacao/ativar-passkey-do-login.cjs",
+    "scripts/publicacao/passkey-da-loja-regras.cjs",
     "scripts/publicacao/login-da-loja.cjs",
     "scripts/publicacao/login-da-loja-regras.cjs",
     "scripts/publicacao/consultas/8f-conferir-201.sql",
@@ -1562,7 +1564,7 @@ const fetchQueNaoPodeSerChamado = () => {
 };
 
 Deno.test({
-  name: "loja nova só por dado (scripts): conferir-banco, medir-auth, instalar-chave, ativar-email, ativar-google e login-da-loja a aceitam pelo cadastro e recusam a ausente",
+  name: "loja nova só por dado (scripts): conferir-banco, medir-auth, instalar-chave, ativar-email, ativar-google, ativar-passkey e login-da-loja a aceitam pelo cadastro e recusam a ausente",
   ...SEM_SANITIZAR,
   fn: async () => {
     const raiz = arvoreComLojaNova();
@@ -1573,6 +1575,7 @@ Deno.test({
       const instalar = pub("instalar-chave-da-loja.cjs");
       const email = pub("ativar-email-do-login.cjs");
       const google = pub("ativar-google-do-login.cjs");
+      const passkey = pub("ativar-passkey-do-login.cjs");
       const login = pub("login-da-loja.cjs");
 
       // conferir-banco: o ref vem do cadastro
@@ -1723,10 +1726,11 @@ Deno.test({
       );
       assertStringIncludes(s5.tudo(), "projeto desconhecido");
 
-      // ativar-email / ativar-google: a loja nova passa da checagem de alvo e para NO TOKEN (o da loja nova); a ausente para no alvo
+      // ativar-email / ativar-google / ativar-passkey: a loja nova passa da checagem de alvo e para NO TOKEN (o da loja nova); a ausente para no alvo
       for (const [exec, nome] of [
         [email.executar, "email"],
         [google.executar, "google"],
+        [passkey.executar, "passkey"],
       ]) {
         const base = { acao: "medir", fetchImpl: fetchQueNaoPodeSerChamado };
         const envBase = {
