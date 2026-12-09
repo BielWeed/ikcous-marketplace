@@ -1374,6 +1374,28 @@
         "credenciais-email",
         "auth-send-email"
       ]
+    },
+    "gwzsapeexapggodmgpeg": {
+      "nome": "vitrine-w6n9",
+      "migrations": "vitrine-w6n9",
+      "functions": "vitrine-w6n9",
+      "enderecoDeReserva": "vitrine-w6n9.vercel.app",
+      "projetosNoMesmoBanco": [],
+      "functionsPublicaveis": [
+        "criar-pagamento",
+        "webhook-mercadopago",
+        "reconciliar-pagamentos",
+        "estornar-pagamento",
+        "credenciais-mercado-pago",
+        "send-order-confirmation",
+        "calculate-shipping",
+        "notify-new-order",
+        "send-otp-email",
+        "melhor-envio-etiqueta",
+        "send-push",
+        "credenciais-email",
+        "auth-send-email"
+      ]
     }
   }
 }
