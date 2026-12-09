@@ -28,13 +28,6 @@
       "segredoDoToken": "SUPABASE_ACCESS_TOKEN_SAVY",
       "functionsNomeadas": true
     },
-    "vitrine-k7m2": {
-      "ref": "qjkdjzxzpqzxcnljkwwu",
-      "classe": "assinante",
-      "apelido": "vitrine-k7m2",
-      "segredoDoToken": "SUPABASE_ACCESS_TOKEN_LOJAS",
-      "functionsNomeadas": true
-    },
     "vitrine-m3p8": {
       "ref": "ovlycjaiopdpuahgsyjv",
       "classe": "assinante",
@@ -46,6 +39,13 @@
       "ref": "grkcaeiruvpwfjnznbse",
       "classe": "assinante",
       "apelido": "vitrine-r5t4",
+      "segredoDoToken": "SUPABASE_ACCESS_TOKEN_LOJAS",
+      "functionsNomeadas": true
+    },
+    "vitrine-q7d4": {
+      "ref": "rgflvjyugmxbzzblmsmt",
+      "classe": "assinante",
+      "apelido": "vitrine-q7d4",
       "segredoDoToken": "SUPABASE_ACCESS_TOKEN_LOJAS",
       "functionsNomeadas": true
     }
