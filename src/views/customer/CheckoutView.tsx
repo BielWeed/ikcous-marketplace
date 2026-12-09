@@ -6764,11 +6764,19 @@ export function CheckoutViewDaConta({
   };
   // C4 (M1): o pedido vem por parâmetro — na retomada do cartão em dúvida o
   // `orderId` ainda não foi ligado (nada monta), e o pedido é o retomado.
-  const falarComALojaSobreCartao = (idDoPedido: string) => {
+  // Caça r0912 (achado 4): o texto segue o método do pedido — "ja_pago" é o
+  // desfecho do Pix, e a loja procurava a cobrança de cartão. A retomada em
+  // dúvida (sentinela) é sempre cartão: `metodo` assume "cartao" (o texto de
+  // sempre) quando quem chama não sabe o método.
+  const falarComALojaSobreCartao = (
+    idDoPedido: string,
+    metodo: MetodoOnline = "cartao",
+  ) => {
     if (!lojaTemWhatsappNoCheckout) return;
     let phone = numeroLimpoDoCheckout;
     if (phone.length === 11 || phone.length === 10) phone = `55${phone}`;
-    const mensagem = `Olá! Meu pedido #${numeroDoPedido(idDoPedido)} tem um pagamento de cartão pendente de confirmação. Podem me ajudar?`;
+    const doPagamento = metodo === "pix" ? "por Pix" : "de cartão";
+    const mensagem = `Olá! Meu pedido #${numeroDoPedido(idDoPedido)} tem um pagamento ${doPagamento} pendente de confirmação. Podem me ajudar?`;
     const url = `https://wa.me/${phone}?text=${encodeURIComponent(mensagem)}`;
     // Achado 2, rodada 5 (addendum): sem "noopener", a aba nova do wa.me
     // ganha `window.opener` apontando para esta tela — o destino (nem
@@ -6781,6 +6789,12 @@ export function CheckoutViewDaConta({
   };
   const handleFalarComALojaSobreCartao = () =>
     falarComALojaSobreCartao(orderId);
+  // Só a saída do cancelamento barrado (`ja_pago` da edge, em análise, guarda
+  // do banco): ali o pedido pode ser Pix, e o texto segue o método dele. Os
+  // outros botões "Falar com a loja" são da cobrança de CARTÃO em dúvida e
+  // ficam com o texto de cartão, mesmo que a tela já esteja em modo Pix.
+  const handleFalarComALojaSobreCancelamentoBarrado = () =>
+    falarComALojaSobreCartao(orderId, metodoDoPedido);
   // Loja sem CEP de origem: a conversa começa pelo motivo (o frete não sai pelo app).
   const falarComALojaSobreOFrete = () => {
     let phone = numeroLimpoDoCheckout;
@@ -7411,7 +7425,7 @@ export function CheckoutViewDaConta({
             ) : cancelamentoBloqueadoPelaGuardaDoCartao ? (
               lojaTemWhatsappNoCheckout ? (
                 <BotaoWhatsapp
-                  onClick={handleFalarComALojaSobreCartao}
+                  onClick={handleFalarComALojaSobreCancelamentoBarrado}
                   className="rounded-xl"
                 >
                   Falar com a loja

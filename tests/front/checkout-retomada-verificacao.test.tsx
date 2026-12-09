@@ -228,6 +228,12 @@ describe("CheckoutView — retomada com cartão em dúvida passa pela consulta",
     expect(decodeURIComponent(String(url))).toContain(
       `#${PEDIDO.slice(-6).toUpperCase()}`,
     );
+    // Controle da caça r0912 (achado 4): a retomada em dúvida é CARTÃO — o
+    // texto de cartão não muda, e a palavra Pix não aparece nele.
+    expect(decodeURIComponent(String(url))).toContain(
+      "pagamento de cartão pendente",
+    );
+    expect(decodeURIComponent(String(url))).not.toContain("Pix");
     expect(alvo).toBe("_blank");
     expect(recursos).toBe("noopener,noreferrer");
   });
