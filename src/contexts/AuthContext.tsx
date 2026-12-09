@@ -70,6 +70,7 @@ import {
   MENSAGEM_ERRO_LOGIN_GENERICA_LOJISTA,
 } from "@/lib/mensagens-auth";
 import { anotarSessaoQueCaiu } from "@/lib/pagamento-na-tela-quando-a-sessao-cai";
+import { mensagemDoErroDePasskey, passkeyAuthDe } from "@/lib/passkey-login";
 import { esquecerTodosOsPedidosPendentesDoCheckout } from "@/lib/pedido-pendente-do-checkout";
 import { limparPedidoSemResposta } from "@/lib/pedido-sem-resposta";
 import {
@@ -242,6 +243,8 @@ interface AuthContextType {
   loginComGoogle: () => Promise<boolean>;
   mensagemRetornoGoogle: string | null;
   restaurarDestinoGoogle: () => void;
+  entrarComPasskey: () => Promise<{ ok: boolean; mensagem?: string }>;
+  cadastrarPasskey: () => Promise<{ ok: boolean; mensagem?: string }>;
   login: (
     email: string,
     senha: string,
@@ -1735,6 +1738,63 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     return false;
   }, []);
 
+  const entrarComPasskey = useCallback(async (): Promise<{
+    ok: boolean;
+    mensagem?: string;
+  }> => {
+    try {
+      const authPasskey = passkeyAuthDe(supabase.auth);
+      if (typeof authPasskey.signInWithPasskey !== "function") {
+        return {
+          ok: false,
+          mensagem: mensagemDoErroDePasskey({
+            code: "webauthn_not_supported",
+          }),
+        };
+      }
+      const { error } = await authPasskey.signInWithPasskey();
+      if (error) {
+        return { ok: false, mensagem: mensagemDoErroDePasskey(error) };
+      }
+      // A sessão entra pelo onAuthStateChange já existente; nunca oferecer
+      // cadastrar passkey de novo após entrar por passkey.
+      return { ok: true };
+    } catch (erro) {
+      return { ok: false, mensagem: mensagemDoErroDePasskey(erro) };
+    }
+  }, []);
+
+  const cadastrarPasskey = useCallback(async (): Promise<{
+    ok: boolean;
+    mensagem?: string;
+  }> => {
+    if (!activeUserIdRef.current) {
+      return {
+        ok: false,
+        mensagem:
+          "Entre na sua conta antes de cadastrar a digital ou o rosto neste aparelho.",
+      };
+    }
+    try {
+      const authPasskey = passkeyAuthDe(supabase.auth);
+      if (typeof authPasskey.registerPasskey !== "function") {
+        return {
+          ok: false,
+          mensagem: mensagemDoErroDePasskey({
+            code: "webauthn_not_supported",
+          }),
+        };
+      }
+      const { error } = await authPasskey.registerPasskey();
+      if (error) {
+        return { ok: false, mensagem: mensagemDoErroDePasskey(error) };
+      }
+      return { ok: true };
+    } catch (erro) {
+      return { ok: false, mensagem: mensagemDoErroDePasskey(erro) };
+    }
+  }, []);
+
   const login = useCallback(
     async (
       email: string,
@@ -2299,6 +2359,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       loginComGoogle,
       restaurarDestinoGoogle,
       mensagemRetornoGoogle: retornoGoogle.mensagem,
+      entrarComPasskey,
+      cadastrarPasskey,
       session,
       user,
       profile,
@@ -2328,6 +2390,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       loginComGoogle,
       restaurarDestinoGoogle,
       retornoGoogle.mensagem,
+      entrarComPasskey,
+      cadastrarPasskey,
       session,
       user,
       profile,

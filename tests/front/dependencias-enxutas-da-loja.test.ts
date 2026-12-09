@@ -5,10 +5,7 @@ import path from "node:path";
 import ts from "typescript";
 import { type Plugin, build } from "vite";
 import { describe, expect, it, vi } from "vitest";
-import {
-  authSemWebAuthn,
-  zodSemJsonSchema,
-} from "../../scripts/dependenciasEnxutasDaLoja";
+import { zodSemJsonSchema } from "../../scripts/dependenciasEnxutasDaLoja";
 
 const versoes = vi.hoisted(() => new Map<string, string>());
 vi.mock("node:module", async (original) => {
@@ -42,7 +39,6 @@ function resolver(alvo: string): string {
 const alvos = [
   [zodSemJsonSchema, "zod/v4/core/to-json-schema.js"],
   [zodSemJsonSchema, "zod/v4/core/json-schema-processors.js"],
-  [authSemWebAuthn, "@supabase/auth-js/dist/module/lib/webauthn.js"],
 ] as const;
 
 function pluginsLigados(codigo: string): string[] {
@@ -80,22 +76,19 @@ function pluginsLigados(codigo: string): string[] {
   return plugins.initializer.elements.flatMap((item) =>
     ts.isCallExpression(item) &&
     ts.isIdentifier(item.expression) &&
-    ["zodSemJsonSchema", "authSemWebAuthn"].includes(item.expression.text)
+    item.expression.text === "zodSemJsonSchema"
       ? [item.expression.text]
       : [],
   );
 }
 
 describe("dependências enxutas da loja — substituição fechada", () => {
-  it.each([
-    ["zod", zodSemJsonSchema],
-    ["@supabase/auth-js", authSemWebAuthn],
-  ] as const)("reprova upgrade não revisado de %s", (pacote, criar) => {
-    versoes.set(`${pacote}/package.json`, "99.0.0");
+  it("reprova upgrade não revisado de zod", () => {
+    versoes.set("zod/package.json", "99.0.0");
     try {
-      expect(() => (criar() as unknown as Ganchos).buildStart()).toThrow(
-        /revisar.*99.0.0/,
-      );
+      expect(() =>
+        (zodSemJsonSchema() as unknown as Ganchos).buildStart(),
+      ).toThrow(/revisar.*99.0.0/);
     } finally {
       versoes.clear();
     }
@@ -124,61 +117,39 @@ describe("dependências enxutas da loja — substituição fechada", () => {
     );
   });
 
-  it.each([zodSemJsonSchema, authSemWebAuthn])(
-    "falha alto se a resolução não passar pelos módulos esperados",
-    (criar) => {
-      const plugin = criar() as unknown as Ganchos;
-      plugin.buildStart();
-      expect(() => plugin.generateBundle()).toThrow(/módulos não encontrados/);
-    },
-  );
+  it("falha alto se a resolução não passar pelos módulos esperados", () => {
+    const plugin = zodSemJsonSchema() as unknown as Ganchos;
+    plugin.buildStart();
+    expect(() => plugin.generateBundle()).toThrow(/módulos não encontrados/);
+  });
 
-  it("não substitui admin, cliente nem o parsing do zod", () => {
-    const auth = authSemWebAuthn() as unknown as Ganchos;
+  it("não substitui o parsing nem o registro do zod", () => {
     const zod = zodSemJsonSchema() as unknown as Ganchos;
-    expect(
-      auth.transform(
-        "",
-        resolver("@supabase/auth-js/dist/module/GoTrueAdminApi.js"),
-      ),
-    ).toBeNull();
-    expect(
-      auth.transform(
-        "",
-        resolver("@supabase/auth-js/dist/module/GoTrueClient.js"),
-      ),
-    ).toBeNull();
     expect(zod.transform("", resolver("zod/v4/core/parse.js"))).toBeNull();
     expect(zod.transform("", resolver("zod/v4/core/registries.js"))).toBeNull();
   });
 
   it("está ligado no build real", () => {
     const config = readFileSync("vite.config.ts", "utf8");
-    expect(pluginsLigados(config)).toEqual([
-      "zodSemJsonSchema",
-      "authSemWebAuthn",
-    ]);
+    expect(pluginsLigados(config)).toEqual(["zodSemJsonSchema"]);
   });
 
-  it.each(["zodSemJsonSchema", "authSemWebAuthn"])(
-    "comentar %s na lista real faz a guarda reprovar",
-    (nome) => {
-      const config = readFileSync("vite.config.ts", "utf8");
-      const chamada = `${nome}(),`;
-      expect(config.split(chamada)).toHaveLength(2);
-      const desligado = config.replace(chamada, `// ${chamada}`);
-      expect(pluginsLigados(desligado)).not.toContain(nome);
-    },
-  );
+  it("comentar zodSemJsonSchema na lista real faz a guarda reprovar", () => {
+    const config = readFileSync("vite.config.ts", "utf8");
+    const chamada = "zodSemJsonSchema(),";
+    expect(config.split(chamada)).toHaveLength(2);
+    const desligado = config.replace(chamada, `// ${chamada}`);
+    expect(pluginsLigados(desligado)).not.toContain("zodSemJsonSchema");
+  });
 
   it("ignora chamadas fora de plugins e a lista de preview", () => {
     expect(
       pluginsLigados(`
 export default defineConfig(async () => {
   // zodSemJsonSchema()
-  const texto = "authSemWebAuthn()";
+  const texto = "zodSemJsonSchema()";
   zodSemJsonSchema();
-  if (isPreview) return { plugins: [zodSemJsonSchema(), authSemWebAuthn()] };
+  if (isPreview) return { plugins: [zodSemJsonSchema()] };
   return { plugins: [] };
 });
 `),
@@ -228,86 +199,6 @@ async function compilar(codigo: string, plugins: Plugin[] = []) {
   );
   return { api: modulo.exports, codigo: chunk.code };
 }
-
-describe("auth-js enxuto — fluxos sem WebAuthn idênticos", () => {
-  it("preserva cadastro com e sem confirmação, senha, OTP, recuperação, sessão, refresh e logout REAL da API admin", async () => {
-    const entrada = `
-import { GoTrueClient } from "@supabase/auth-js";
-export async function fluxo() {
- const pedidos = [], eventos = [], resultados = [];
- const usuario = { id:"00000000-0000-4000-8000-000000000001", email:"cliente@example.test", aud:"authenticated", app_metadata:{}, user_metadata:{}, created_at:"2026-01-01T00:00:00Z" };
- const token = "e30." + btoa(JSON.stringify({exp:4102444800,sub:usuario.id})) + ".ficticio";
- const sessao = {access_token:token,refresh_token:"refresh-ficticio",token_type:"bearer",expires_in:3600,user:usuario};
- const fetch = async (url, opcoes = {}) => {
-  const u = new URL(url);
-  const corpo = opcoes.body ? JSON.parse(opcoes.body) : null;
-  pedidos.push({rota:u.pathname+u.search,metodo:opcoes.method,corpo});
-  let resposta = {};
-  let status = 200;
-  if (u.pathname.endsWith("/signup")) resposta = corpo.email.startsWith("confirmar") ? {user:usuario,session:null} : sessao;
-  if (u.pathname.endsWith("/token")) {
-   if (corpo.password === "errada") { status = 400; resposta = {code:"invalid_credentials",msg:"Invalid login credentials"}; }
-   else resposta = sessao;
-  }
-  if (u.pathname.endsWith("/verify")) {
-   if (corpo.token === "vencido") { status = 403; resposta = {code:"otp_expired",msg:"Token has expired"}; }
-   else resposta = sessao;
-  }
-  if (u.pathname.endsWith("/user")) resposta = usuario;
-  if (u.pathname.endsWith("/logout")) status = 204;
-  return new Response(status === 204 ? null : JSON.stringify(resposta), {status,headers:{"content-type":"application/json","x-supabase-api-version":"2024-01-01"}});
- };
- const auth = new GoTrueClient({url:"https://auth.example.test/auth/v1",headers:{apikey:"chave-publica-ficticia"},fetch,autoRefreshToken:false,persistSession:false,detectSessionInUrl:false});
- const capturar = (r) => resultados.push({usuario:r.data?.user?.id??null,sessao:!!r.data?.session,erro:r.error?{message:r.error.message,code:r.error.code,status:r.error.status}:null});
- await auth.initialize();
- const {data:{subscription}} = auth.onAuthStateChange((evento) => { if(evento !== "INITIAL_SESSION") eventos.push(evento); });
- capturar(await auth.signUp({email:"confirmar@example.test",password:"senha-ficticia",options:{data:{name:"Pessoa fictícia"}}}));
- capturar(await auth.signUp({email:usuario.email,password:"senha-ficticia"}));
- capturar(await auth.signInWithPassword({email:usuario.email,password:"errada"}));
- capturar(await auth.signInWithPassword({email:usuario.email,password:"senha-ficticia"}));
- capturar(await auth.resetPasswordForEmail(usuario.email, {redirectTo:"https://loja.example.test/recuperar"}));
- capturar(await auth.verifyOtp({email:usuario.email,token:"vencido",type:"recovery"}));
- capturar(await auth.verifyOtp({email:usuario.email,token:"123456",type:"signup"}));
- capturar(await auth.verifyOtp({email:usuario.email,token:"123456",type:"recovery"}));
- capturar(await auth.getSession());
- capturar(await auth.getUser());
- capturar(await auth.refreshSession());
- capturar(await auth.updateUser({password:"nova-senha-ficticia"}));
- capturar(await auth.signOut());
- capturar(await auth.getSession());
- subscription.unsubscribe();
- return {pedidos,eventos,resultados};
-}
-`;
-    const original = await compilar(entrada);
-    const enxuto = await compilar(entrada, [authSemWebAuthn()]);
-    const esperado = (await original.api.fluxo()) as {
-      pedidos: { rota: string }[];
-      eventos: string[];
-      resultados: { sessao: boolean; erro: unknown }[];
-    };
-    expect(await enxuto.api.fluxo()).toEqual(esperado);
-    expect(
-      esperado.pedidos.some((p) => p.rota.split("?")[0].endsWith("/logout")),
-    ).toBe(true);
-    expect(esperado.eventos).toContain("SIGNED_OUT");
-    expect(esperado.resultados[0].sessao).toBe(false);
-    expect(esperado.resultados[1].sessao).toBe(true);
-    expect(esperado.resultados[2].erro).toMatchObject({
-      code: "invalid_credentials",
-    });
-    expect(esperado.resultados[5].erro).toMatchObject({ code: "otp_expired" });
-    expect(
-      esperado.resultados
-        .filter((_, indice) => ![2, 5].includes(indice))
-        .every((r) => r.erro === null),
-    ).toBe(true);
-    expect(esperado.eventos).toContain("PASSWORD_RECOVERY");
-    expect(esperado.eventos).toContain("TOKEN_REFRESHED");
-    expect(esperado.resultados.at(-1)?.sessao).toBe(false);
-    expect(enxuto.codigo.length).toBeLessThan(original.codigo.length);
-  }, 30_000);
-});
 
 // Recorta a expressão REAL, via AST, sem copiar a regra nem exportar coisa
 // de teste no componente de produção. Renomear/remover o schema reprova alto.
@@ -378,26 +269,6 @@ export function propriedades() {
     );
     expect(enxuto).toContain(agregado);
   });
-});
-
-describe("passkey retirada — sem cerimônia nem rede", () => {
-  it("recusa a chamada sem chamar a rede, conservando o diagnóstico de suporte da biblioteca", async () => {
-    const entrada = `
-import { GoTrueClient } from "@supabase/auth-js";
-export async function entrar() {
- let chamadas = 0;
- const auth = new GoTrueClient({url:"https://auth.example.test",persistSession:false,autoRefreshToken:false,detectSessionInUrl:false,fetch:async()=>{chamadas++;throw new Error("Rede não deveria ser chamada");}});
- await auth.initialize();
- const {error} = await auth.signInWithPasskey({});
- return {mensagem:error?.message,chamadas};
-}
-`;
-    const enxuto = await compilar(entrada, [authSemWebAuthn()]);
-    expect(await enxuto.api.entrar()).toEqual({
-      mensagem: "Browser does not support WebAuthn",
-      chamadas: 0,
-    });
-  }, 30_000);
 });
 
 describe("zod enxuto — regras reais de formulários", () => {

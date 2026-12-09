@@ -218,37 +218,3 @@ export {
     },
   ]);
 }
-
-/**
- * Nenhuma chamada do app usa passkey ou MFA WebAuthn (guarda em tests/front).
- * GoTrueClient, GoTrueAdminApi (usada pelo logout), sessão, OTP, senha,
- * confirmação e recuperação não são substituídos.
- */
-export function authSemWebAuthn(): Plugin {
-  return substituirModulos("@supabase/auth-js", "2.117.2", [
-    {
-      caminho: "dist/module/lib/webauthn.js",
-      sha256:
-        "816b695280e032e881525ac7c0cc7de52936e7da12e2df25c4e6bf1179946d67",
-      codigo: `
-function indisponivel() {
-  throw new Error("WebAuthn/passkey não faz parte da loja; revisar a economia de auth-js antes de usar.");
-}
-export const webAuthnAbortService = {
-  createNewAbortSignal: indisponivel,
-  cancelCeremony: indisponivel
-};
-// O cliente constrói mfa.webauthn mesmo sem usar MFA.
-export class WebAuthnApi {}
-export const browserSupportsWebAuthn = () => false;
-export {
-  indisponivel as createCredential, indisponivel as getCredential,
-  indisponivel as deserializeCredentialCreationOptions,
-  indisponivel as deserializeCredentialRequestOptions,
-  indisponivel as serializeCredentialCreationResponse,
-  indisponivel as serializeCredentialRequestResponse
-};
-`,
-    },
-  ]);
-}

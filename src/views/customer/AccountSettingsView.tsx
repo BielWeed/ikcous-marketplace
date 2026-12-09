@@ -20,6 +20,7 @@ import {
 } from "@/lib/cpf-da-conta";
 import { descartarPendenteDaConta } from "@/lib/cpf-pendente-do-cadastro";
 import { nomeTemConteudoVisivel } from "@/lib/nome-visivel";
+import { passkeyLigadoNestaLoja } from "@/lib/passkey-login";
 import { supabase } from "@/lib/supabase";
 import {
   celularBrasileiroCompleto,
@@ -61,10 +62,23 @@ import {
   UploadCloud,
   User,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { toast } from "sonner";
 import "./perfil-desktop.css";
 import "./conta-desktop.css";
+
+const SecaoPasskey = lazy(() =>
+  import("@/components/account/SecaoPasskey").then((m) => ({
+    default: m.SecaoPasskey,
+  })),
+);
 
 // Linguagem "Tinta" (redesenho de 23/10/2026): cor só pelas variáveis do tema.
 const ROTULO_MONO =
@@ -148,6 +162,20 @@ export function AccountSettingsView() {
   } | null>(null);
   const cargaRef = useRef(0);
   const [updatingPassword, setUpdatingPassword] = useState(false);
+  const [passkeyLigado, setPasskeyLigado] = useState(false);
+  useEffect(() => {
+    if (!user) {
+      setPasskeyLigado(false);
+      return;
+    }
+    let ativa = true;
+    void passkeyLigadoNestaLoja().then((ligado) => {
+      if (ativa) setPasskeyLigado(ligado);
+    });
+    return () => {
+      ativa = false;
+    };
+  }, [user]);
   const atualizandoSenhaRef = useRef(false);
   const [activeTab, setActiveTab] = useState<"profile" | "security">("profile");
   // "Privacidade e meus dados" é uma seção desta tela (sem rota): trocar de
@@ -1653,6 +1681,12 @@ export function AccountSettingsView() {
                     />
                   </div>
                 </form>
+
+                {passkeyLigado && user && (
+                  <Suspense fallback={null}>
+                    <SecaoPasskey />
+                  </Suspense>
+                )}
               </motion.section>
             )}
 

@@ -16,6 +16,10 @@ import {
 } from "@/lib/mensagens-auth";
 import { nomeTemConteudoVisivel } from "@/lib/nome-visivel";
 import {
+  mensagemDoErroDePasskey,
+  passkeyLigadoNestaLoja,
+} from "@/lib/passkey-login";
+import {
   celularBrasileiroCompleto,
   mascaraTelefoneDoCadastro,
   mensagemDeWhatsappIncompleto,
@@ -31,6 +35,7 @@ import {
   ArrowRight,
   Eye,
   EyeOff,
+  Fingerprint,
   IdCard,
   Loader2,
   Lock,
@@ -187,6 +192,7 @@ export function AuthView({
     user,
     login,
     loginComGoogle,
+    entrarComPasskey,
     mensagemRetornoGoogle,
     restaurarDestinoGoogle,
     signUp,
@@ -255,6 +261,7 @@ export function AuthView({
     setPassword("");
     setConfirmaSenha("");
     setShowPassword(false);
+    setErroPasskey(null);
     setViewModeAtual(modo);
   }, []);
 
@@ -352,6 +359,40 @@ export function AuthView({
     setErroGoogle(
       "Não foi possível entrar com o Google. Você pode usar e-mail e senha ou tentar de novo.",
     );
+  };
+  const [passkeyLigado, setPasskeyLigado] = useState(false);
+  const [entrandoPasskey, setEntrandoPasskey] = useState(false);
+  const [erroPasskey, setErroPasskey] = useState<string | null>(null);
+  const passkeyEmCurso = useRef(false);
+  useEffect(() => {
+    let ativa = true;
+    void passkeyLigadoNestaLoja().then((ligado) => {
+      if (ativa) setPasskeyLigado(ligado);
+    });
+    return () => {
+      ativa = false;
+    };
+  }, []);
+  const handleEntrarComPasskey = async () => {
+    if (passkeyEmCurso.current || !entrarComPasskey) return;
+    passkeyEmCurso.current = true;
+    setEntrandoPasskey(true);
+    setErroPasskey(null);
+    try {
+      const resultado = await entrarComPasskey();
+      if (!telaMontada.current) return;
+      if (!resultado.ok) {
+        setErroPasskey(resultado.mensagem ?? mensagemDoErroDePasskey(null));
+      }
+      // Em sucesso, a sessão entra por onAuthStateChange e o efeito de `user`
+      // redireciona sem oferecer novo cadastro de passkey.
+    } catch (erro) {
+      if (!telaMontada.current) return;
+      setErroPasskey(mensagemDoErroDePasskey(erro));
+    } finally {
+      passkeyEmCurso.current = false;
+      if (telaMontada.current) setEntrandoPasskey(false);
+    }
   };
   const isLogin = viewMode === "login";
   // O aviso do link de recuperação vive na tela "Recuperar"; o do link de
@@ -525,6 +566,8 @@ export function AuthView({
           "customer",
         );
         if (success) {
+          // TODO: convite pós-login para cadastrar digital ou rosto neste
+          // aparelho quando entrou por senha/Google (entrega futura).
           toast.success("Acesso concedido. Bem-vindo!");
           restaurarDestinoGoogle?.();
           if (onSuccess) onSuccess();
@@ -1173,6 +1216,44 @@ export function AuthView({
                     “Abrir no navegador” (Chrome ou Safari) para entrar com o
                     Google. Ou entre com e-mail e senha.
                   </p>
+                )}
+                {viewMode === "login" && passkeyLigado && (
+                  <>
+                    <div className="mb-3">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={entrandoPasskey}
+                        onClick={handleEntrarComPasskey}
+                        data-acesso-passkey=""
+                        className="h-14 w-full gap-3 rounded-2xl border-solid border-zinc-300 bg-white font-bold text-zinc-900 focus-visible:ring-2 focus-visible:ring-zinc-900"
+                      >
+                        {entrandoPasskey ? (
+                          <Loader2
+                            aria-hidden="true"
+                            className="size-5 animate-spin"
+                          />
+                        ) : (
+                          <Fingerprint aria-hidden="true" className="size-5" />
+                        )}
+                        {entrandoPasskey
+                          ? "Verificando digital ou rosto…"
+                          : "Entrar com digital ou rosto"}
+                      </Button>
+                      {erroPasskey && (
+                        <p role="alert" className="mt-2 text-sm text-zinc-700">
+                          {erroPasskey}
+                        </p>
+                      )}
+                    </div>
+                    {!googleLigado && (
+                      <div className="my-4 flex items-center gap-3 text-sm text-zinc-500">
+                        <span className="h-px flex-1 bg-zinc-200" />
+                        ou
+                        <span className="h-px flex-1 bg-zinc-200" />
+                      </div>
+                    )}
+                  </>
                 )}
                 {googleLigado && (
                   <>
