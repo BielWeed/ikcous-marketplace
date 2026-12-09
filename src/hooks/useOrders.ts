@@ -6743,6 +6743,10 @@ export function useOrders(
         // MESMA regra estrita do `terminal`: só `true` booleano conta, falha
         // fechada em qualquer outra coisa (campo ausente, string "true").
         let cartaoEmAnalise = false;
+        // O 409 do teto de tentativas do cartão (`limiteDeTentativas: true`,
+        // mesmo `codigo` da forma desligada): é o que deixa a tela distinguir
+        // "muitas tentativas" de "cartão desligado". Só o `true` literal.
+        let limiteDeTentativas = false;
         let codigo: CodigoDoErroDePagamento | undefined;
         let verificacao: VerificacaoDoErroDePagamento | undefined;
         try {
@@ -6753,6 +6757,7 @@ export function useOrders(
           if (typeof corpo?.cartaoEmAnalise === "boolean") {
             cartaoEmAnalise = corpo.cartaoEmAnalise;
           }
+          limiteDeTentativas = corpo?.limiteDeTentativas === true;
           codigo = codigoDoErroDePagamento(corpo?.codigo);
           verificacao = verificacaoDoErroDePagamento(corpo?.verificacao);
         } catch {
@@ -6768,6 +6773,7 @@ export function useOrders(
         throw Object.assign(new Error(mensagem), {
           terminal,
           cartaoEmAnalise,
+          ...(limiteDeTentativas ? { limiteDeTentativas } : {}),
           ...(codigo ? { codigo } : {}),
           ...(verificacao ? { verificacao } : {}),
           ...(typeof httpStatus === "number" ? { httpStatus } : {}),

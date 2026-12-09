@@ -20,7 +20,11 @@ import { cn, formatCurrency } from "@/lib/utils";
 import { AlertCircle, Check, Clock, Copy, Loader2 } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { BotaoDoCartao, PainelDoCartao } from "./AvisoDoCartao";
-import { type CartaoEmCurso, PagamentoComCartao } from "./PagamentoComCartao";
+import {
+  type CartaoEmCurso,
+  MENSAGEM_LIMITE_DE_TENTATIVAS,
+  PagamentoComCartao,
+} from "./PagamentoComCartao";
 import type { PontoDePartidaDaVerificacao } from "./VerificacaoDoPagamento";
 
 // O carregador do SDK mora em módulo próprio desde o cartão (26/09/2026) —
@@ -80,7 +84,12 @@ export type SinalDeErroPagamento =
   | "cartaoEmAnalise"
   | "semCobranca"
   // A pausa não invalida cobranças emitidas: não oferece novo pagamento nem cancelamento.
-  | "pagamentoPausado";
+  | "pagamentoPausado"
+  // Sessão vencida (caça 09/12/2026): o gateway barrou o POST do cartão (401)
+  // ou a edge não soube de quem era o pedido — a chamada nem chegou a cobrar.
+  // NÃO é "sem sinal" (o pai marcaria a cobrança incerta) e NÃO é
+  // `semCobranca` (a frase manda entrar de novo, não pagar de outro jeito).
+  | "sessaoVencida";
 
 type CriarPagamento = (
   args: ArgsCriarPagamento,
@@ -548,10 +557,23 @@ export function PagamentoOnline({
         : { orderId, tipos: [...tipos, tipoRecusado] };
     });
   };
+  // Teto de tentativas do cartão NESTE pedido (409 `limiteDeTentativas`): tira
+  // crédito E débito juntos — o teto vale para o pedido, não para um tipo — e
+  // troca a frase do painel. Por pedido, como as recusas acima. O teto só nasce
+  // onde a edge decide CRIAR cobrança nova (nenhuma foi criada): o PIX que a
+  // cliente tocar daqui sai com `cartaoAindaVivo: false`.
+  const [pedidoNoLimite, setPedidoNoLimite] = useState<string | null>(null);
+  const noLimite = pedidoNoLimite === orderId;
   const configEfetiva: ConfigDoCartao | null = configDoCartao && {
     ...configDoCartao,
-    credito: configDoCartao.credito && !tiposRecusados.includes("credit_card"),
-    debito: configDoCartao.debito && !tiposRecusados.includes("debit_card"),
+    credito:
+      configDoCartao.credito &&
+      !noLimite &&
+      !tiposRecusados.includes("credit_card"),
+    debito:
+      configDoCartao.debito &&
+      !noLimite &&
+      !tiposRecusados.includes("debit_card"),
   };
   const pagarComPix = (cartaoAindaVivo: boolean) => {
     setTrocouParaPix(true);
@@ -593,6 +615,7 @@ export function PagamentoOnline({
           emailDoPagador={emailDoPagador}
           onErro={onErro}
           onFormaDesligada={avisarFormaDesligada}
+          onLimiteDeTentativas={() => setPedidoNoLimite(orderId)}
           onPagarComPix={pagarComPix}
           onCobrancaEmDuvida={onCobrancaEmDuvida}
           onCartaoEmCurso={onCartaoEmCurso}
@@ -617,7 +640,9 @@ export function PagamentoOnline({
     return (
       <div className="mx-auto w-full max-w-md space-y-3 rounded-2xl border border-zinc-100 bg-white p-4 text-center sm:p-6">
         <p className="text-sm text-zinc-700">
-          O pagamento com cartão não está disponível nesta loja agora.
+          {noLimite
+            ? MENSAGEM_LIMITE_DE_TENTATIVAS
+            : "O pagamento com cartão não está disponível nesta loja agora."}
         </p>
         {cobrancaIncerta ? (
           <>
@@ -640,7 +665,7 @@ export function PagamentoOnline({
         ) : (
           <button
             type="button"
-            onClick={() => pagarComPix(cartaoEsteveEmCena)}
+            onClick={() => pagarComPix(!noLimite && cartaoEsteveEmCena)}
             className="flex min-h-12 w-full items-center justify-center rounded-xl bg-zinc-900 px-4 py-3 text-sm font-bold text-white active:bg-zinc-700"
           >
             Pagar com PIX
