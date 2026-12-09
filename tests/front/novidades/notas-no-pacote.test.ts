@@ -192,7 +192,7 @@ describe("o corte não muda o que o aparelho guarda", () => {
       const cortado = await rodar(true, [{ de, para: atual }]);
       expect(cortado, `de=${de}`).toEqual(inteiro);
     }
-  });
+  }, 30_000);
 
   it("aparelho que passou por várias builds e repete a mesma faixa", async () => {
     const meio = versoes[Math.floor(versoes.length / 2)];

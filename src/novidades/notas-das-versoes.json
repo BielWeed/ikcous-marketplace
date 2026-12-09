@@ -1,4 +1,14 @@
 {
+  "1.5.275": {
+    "titulo": "Atualização e avisos mais confiáveis",
+    "novidades": [],
+    "correcoes": [
+      "Com o aparelho sem internet, o aplicativo não tenta mais se atualizar nem recarrega a tela no meio do que você está fazendo; ele espera a conexão voltar.",
+      "Ao trocar a senha, os avisos de pedido dos seus outros aparelhos deixam de chegar, junto com o login deles.",
+      "No painel, o aviso de pedido novo volta a funcionar em qualquer tela, não só na tela inicial."
+    ],
+    "melhorias": []
+  },
   "1.5.274": {
     "titulo": "Pagamento e painel mais firmes",
     "novidades": [],
