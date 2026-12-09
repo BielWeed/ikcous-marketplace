@@ -149,6 +149,24 @@ vi.mock("@/views/customer/CheckoutView", () => ({
         >
           Pagar agora
         </button>
+        {/* O que a tela real faz ao enviar o pedido: empilha a guarda
+            `checkout-enviando` (CheckoutView ~L3750) e, quando o envio
+            termina, SÓ solta a bandeira — a entrada fica no histórico. Depois
+            liga o "aguardando pagamento" (a tela do Pix). */}
+        <button
+          type="button"
+          data-testid="abrir-aguardando-pagamento-com-guarda"
+          onClick={() => {
+            globalThis.history.pushState(
+              { modal: "checkout-enviando" },
+              "",
+              globalThis.location.pathname,
+            );
+            setAguardandoPagamento(true);
+          }}
+        >
+          Pagar agora (com a guarda do envio)
+        </button>
       </div>
     );
   },
@@ -613,5 +631,48 @@ describe("checkout: a seta Voltar com o painel de resumo aberto só fecha o pain
     await esperarPainelFechado();
     expect(naTelaDeCheckout()).toBe(true);
     expect(estadoDoPainel()).toBe("fechado");
+  });
+
+  // Caça r0912 (achado 1): na tela do Pix a guarda `checkout-enviando` do envio
+  // sobra no histórico ([..., /checkout, /checkout{modal}]). O 1º Voltar cai na
+  // entrada /checkout: o override de "aguardando pagamento" mandava para a
+  // Início, mas o `popstate` seguia para `syncWithUrl`, que (URL ainda
+  // /checkout) via "mesmo destino" e CANCELAVA a navegação — a cliente ficava
+  // no Pix e o registro da recarga já tinha sido apagado.
+  it("🔴 Pix com a guarda do envio órfã: Voltar do aparelho (popstate) sai para a Início no 1º toque", async () => {
+    await abrir();
+    await clicar("abrir-aguardando-pagamento-com-guarda");
+    expect(globalThis.history.state).toEqual({ modal: "checkout-enviando" });
+
+    await act(async () => {
+      globalThis.history.back();
+    });
+
+    await esperarAte(() => {
+      // A Início já pode estar montada por baixo: o que prova a saída é o
+      // checkout SUMIR.
+      expect(
+        naTelaDeCheckout(),
+        "o Voltar do aparelho deixou a cliente no checkout",
+      ).toBe(false);
+      expect(container?.querySelector('[data-testid="home"]')).not.toBeNull();
+    });
+    expect(globalThis.location.pathname).toBe("/");
+  });
+
+  it("🔴 Pix com a guarda do envio órfã: a seta do topo também sai do checkout no 1º toque", async () => {
+    await abrir();
+    await clicar("abrir-aguardando-pagamento-com-guarda");
+    expect(globalThis.history.state).toEqual({ modal: "checkout-enviando" });
+
+    await clicar("seta-voltar");
+
+    await esperarAte(() => {
+      expect(naTelaDeCheckout(), "a seta deixou a cliente no checkout").toBe(
+        false,
+      );
+      expect(container?.querySelector('[data-testid="home"]')).not.toBeNull();
+    });
+    expect(globalThis.location.pathname).toBe("/");
   });
 });

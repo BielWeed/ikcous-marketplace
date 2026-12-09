@@ -478,6 +478,36 @@ describe("CheckoutView — retomada: cancelar pela edge (S1) mostra o desfecho d
     },
   );
 
+  // Caça r0912 (achado 4): o "Falar com a loja" que aparece depois do `ja_pago`
+  // montava SEMPRE "pagamento de cartão pendente", mesmo num pedido Pix — a
+  // loja lia "cartão" e ia procurar a cobrança no lugar errado.
+  it("edge responde ja_pago num pedido PIX: o WhatsApp da loja fala em Pix, nunca em cartão", async () => {
+    const abrir = vi.spyOn(globalThis, "open").mockReturnValue(null);
+    mockWhatsappNumber = "34999998888";
+    const { ErroCancelamentoNaoConcluido } = await import("@/hooks/useOrders");
+    await cancelarNaTelaDeErro(
+      new ErroCancelamentoNaoConcluido({
+        desfecho: "ja_pago",
+        mensagem:
+          "Este pedido acabou de ser pago e não foi cancelado. A confirmação do pagamento aparece em instantes.",
+      }),
+    );
+
+    const falar = localizarBotaoPorTexto(hospedeiro, "Falar com a loja");
+    expect(falar, "o botão 'Falar com a loja' não apareceu").toBeDefined();
+    await act(async () => {
+      falar!.click();
+    });
+
+    expect(abrir).toHaveBeenCalledTimes(1);
+    const [url] = abrir.mock.calls[0];
+    expect(String(url)).toContain("https://wa.me/5534999998888?text=");
+    const texto = decodeURIComponent(String(url));
+    expect(texto).toContain("#ED-999");
+    expect(texto).toContain("Pix");
+    expect(texto).not.toMatch(/cart[ãa]o/i);
+  });
+
   it("edge responde recuperável: a frase dela aparece, NÃO volta ao carrinho, e o botão de cancelar CONTINUA (tentar de novo é a saída)", async () => {
     const { ErroCancelamentoNaoConcluido } = await import("@/hooks/useOrders");
     const mensagem =
