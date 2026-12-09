@@ -1309,28 +1309,6 @@
         "auth-send-email"
       ]
     },
-    "qjkdjzxzpqzxcnljkwwu": {
-      "nome": "vitrine-k7m2",
-      "migrations": "vitrine-k7m2",
-      "functions": "vitrine-k7m2",
-      "enderecoDeReserva": "pequitech1.vercel.app",
-      "projetosNoMesmoBanco": [],
-      "functionsPublicaveis": [
-        "criar-pagamento",
-        "webhook-mercadopago",
-        "reconciliar-pagamentos",
-        "estornar-pagamento",
-        "credenciais-mercado-pago",
-        "send-order-confirmation",
-        "calculate-shipping",
-        "notify-new-order",
-        "send-otp-email",
-        "melhor-envio-etiqueta",
-        "send-push",
-        "credenciais-email",
-        "auth-send-email"
-      ]
-    },
     "ovlycjaiopdpuahgsyjv": {
       "nome": "vitrine-m3p8",
       "migrations": "vitrine-m3p8",
