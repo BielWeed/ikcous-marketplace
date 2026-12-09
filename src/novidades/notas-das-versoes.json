@@ -1,4 +1,13 @@
 {
+  "1.5.278": {
+    "titulo": "Parcelas e variações mais claras",
+    "novidades": [],
+    "correcoes": [
+      "No painel, o pedido pago no cartão mostra em quantas vezes foi parcelado (por exemplo, em 3x), na ficha do pedido, no recibo e na planilha.",
+      "Ao criar variações de um produto, um valor feito só de caractere invisível deixa de virar uma etiqueta em branco."
+    ],
+    "melhorias": []
+  },
   "1.5.277": {
     "titulo": "Pagamento por cartão mais firme",
     "novidades": [],
