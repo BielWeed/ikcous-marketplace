@@ -247,9 +247,14 @@ const erroDoLimite = () =>
 
 beforeAll(async () => {
   const promessa = carregarSdkMercadoPago();
+  // `load` só vale como "SDK chegou" com `MercadoPago` já construtor.
+  const global = globalThis as { MercadoPago?: unknown };
+  const anterior = global.MercadoPago;
+  global.MercadoPago = function MercadoPago() {};
   document
     .querySelector("script[data-mp-sdk]")
     ?.dispatchEvent(new Event("load"));
+  global.MercadoPago = anterior;
   await promessa;
 });
 

@@ -21,12 +21,19 @@ function tags(): HTMLScriptElement[] {
   );
 }
 
+// O SDK de verdade, ao rodar, deixa `MercadoPago` global antes do `load`.
+function definirMercadoPago(valor: unknown): void {
+  (globalThis as { MercadoPago?: unknown }).MercadoPago = valor;
+}
+
 beforeEach(() => {
   for (const tag of tags()) tag.remove();
+  definirMercadoPago(undefined);
 });
 
 afterEach(() => {
   for (const tag of tags()) tag.remove();
+  definirMercadoPago(undefined);
 });
 
 describe("carregarSdkMercadoPago — a tag", () => {
@@ -54,6 +61,7 @@ describe("carregarSdkMercadoPago — a tag", () => {
   it("resolve quando o script carrega e continua resolvida nas chamadas seguintes", async () => {
     const { carregarSdkMercadoPago } = await modulo();
     const promessa = carregarSdkMercadoPago();
+    definirMercadoPago(function MercadoPago() {});
     (tags()[0] as HTMLScriptElement).dispatchEvent(new Event("load"));
     await expect(promessa).resolves.toBeUndefined();
     await expect(carregarSdkMercadoPago()).resolves.toBeUndefined();
@@ -71,6 +79,7 @@ describe("carregarSdkMercadoPago — tag que já está na página", () => {
     expect(tags()).toEqual([existente]);
     // adotar não mexe no endereço da tag que já estava lá
     expect(existente.getAttribute("src")).toBeNull();
+    definirMercadoPago(function MercadoPago() {});
     existente.dispatchEvent(new Event("load"));
     await expect(promessa).resolves.toBeUndefined();
   });
@@ -97,6 +106,7 @@ describe("carregarSdkMercadoPago — falha e nova tentativa", () => {
     expect((nova[0] as HTMLScriptElement).src).toBe(
       "https://sdk.mercadopago.com/js/v2",
     );
+    definirMercadoPago(function MercadoPago() {});
     (nova[0] as HTMLScriptElement).dispatchEvent(new Event("load"));
     await expect(segunda).resolves.toBeUndefined();
   });
@@ -110,5 +120,93 @@ describe("carregarSdkMercadoPago — falha e nova tentativa", () => {
     existente.dispatchEvent(new Event("error"));
     await expect(promessa).rejects.toThrow();
     expect(existente.isConnected).toBe(false);
+  });
+});
+
+// Wi-Fi de portal cativo ou bloqueador de anúncio: o endereço do SDK responde
+// 200 com corpo vazio (ou uma página de login). O `<script>` dispara `load` —
+// não `error` — e `MercadoPago` nunca vira construtor. Tratar isso como
+// sucesso travava o "Tentar de novo" para sempre (nova chamada reaproveitava a
+// promessa "carregada" e o `new MercadoPago(...)` quebrava de novo).
+describe("carregarSdkMercadoPago — `load` sem o SDK de verdade", () => {
+  it("load SEM MercadoPago rejeita, REMOVE a tag e a nova tentativa baixa uma tag nova", async () => {
+    const { carregarSdkMercadoPago } = await modulo();
+    const primeira = carregarSdkMercadoPago();
+    const vazia = tags()[0] as HTMLScriptElement;
+    vazia.dispatchEvent(new Event("load"));
+    await expect(primeira).rejects.toThrow(
+      "Não foi possível carregar o pagamento.",
+    );
+    expect(vazia.isConnected).toBe(false);
+    expect(tags()).toHaveLength(0);
+
+    // A nova tentativa NÃO reaproveita a "carregada": tag nova, promessa nova.
+    const segunda = carregarSdkMercadoPago();
+    expect(segunda).not.toBe(primeira);
+    const nova = tags();
+    expect(nova).toHaveLength(1);
+    expect(nova[0]).not.toBe(vazia);
+    expect((nova[0] as HTMLScriptElement).src).toBe(
+      "https://sdk.mercadopago.com/js/v2",
+    );
+
+    // E, quando agora o SDK de verdade chega, a nova tentativa se recupera.
+    definirMercadoPago(function MercadoPago() {});
+    (nova[0] as HTMLScriptElement).dispatchEvent(new Event("load"));
+    await expect(segunda).resolves.toBeUndefined();
+  });
+
+  it("MercadoPago que existe mas não é construtor (stub de portal) também rejeita", async () => {
+    definirMercadoPago({});
+    const { carregarSdkMercadoPago } = await modulo();
+    const promessa = carregarSdkMercadoPago();
+    const tag = tags()[0] as HTMLScriptElement;
+    tag.dispatchEvent(new Event("load"));
+    await expect(promessa).rejects.toThrow(
+      "Não foi possível carregar o pagamento.",
+    );
+    expect(tag.isConnected).toBe(false);
+  });
+
+  it("tag adotada que carrega vazia também é removida e rejeita", async () => {
+    const existente = document.createElement("script");
+    existente.dataset.mpSdk = "1";
+    document.head.appendChild(existente);
+    const { carregarSdkMercadoPago } = await modulo();
+    const promessa = carregarSdkMercadoPago();
+    existente.dispatchEvent(new Event("load"));
+    await expect(promessa).rejects.toThrow();
+    expect(existente.isConnected).toBe(false);
+  });
+
+  it("com prazo informado, o load vazio rejeita SEM marcar tempo limite e libera nova tentativa", async () => {
+    const { carregarSdkMercadoPago } = await modulo();
+    const primeira = carregarSdkMercadoPago({ prazoMs: 10_000 });
+    const vazia = tags()[0] as HTMLScriptElement;
+    vazia.dispatchEvent(new Event("load"));
+    const erro = await primeira.then(
+      () => null,
+      (e: unknown) => e as Error & { tempoLimite?: boolean },
+    );
+    expect(erro).toBeInstanceOf(Error);
+    expect(erro?.tempoLimite).toBeUndefined();
+    expect(tags()).toHaveLength(0);
+
+    const segunda = carregarSdkMercadoPago({ prazoMs: 10_000 });
+    expect(segunda).not.toBe(primeira);
+    expect(tags()).toHaveLength(1);
+    definirMercadoPago(function MercadoPago() {});
+    (tags()[0] as HTMLScriptElement).dispatchEvent(new Event("load"));
+    await expect(segunda).resolves.toBeUndefined();
+  });
+
+  it("controle: load COM MercadoPago função resolve, e a segunda chamada reaproveita (sem tag nova)", async () => {
+    definirMercadoPago(function MercadoPago() {});
+    const { carregarSdkMercadoPago } = await modulo();
+    const primeira = carregarSdkMercadoPago();
+    (tags()[0] as HTMLScriptElement).dispatchEvent(new Event("load"));
+    await expect(primeira).resolves.toBeUndefined();
+    await expect(carregarSdkMercadoPago()).resolves.toBeUndefined();
+    expect(tags()).toHaveLength(1);
   });
 });

@@ -236,6 +236,13 @@ describe("PagamentoComCartao — 'Tentar de novo' após timeout do SDK", () => {
 });
 
 describe("carregarSdkMercadoPago — prazo opt-in, bordas e compatibilidade sem prazo", () => {
+  // O `load` só vale como "SDK chegou" quando `MercadoPago` já é construtor
+  // (load vazio de portal cativo é falha): estes testes simulam o SDK de verdade.
+  beforeEach(() => {
+    // @ts-expect-error stub do SDK
+    globalThis.MercadoPago = vi.fn(function MercadoPagoStub() {});
+  });
+
   it("chamadas sem prazo continuam sem timer (sem UnhandledPromiseRejection) e preservam p1 === p2", async () => {
     vi.useFakeTimers();
     const { carregarSdkMercadoPago } = await importarSdkLimpo();

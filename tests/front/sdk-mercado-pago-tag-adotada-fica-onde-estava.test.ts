@@ -28,6 +28,7 @@ beforeEach(() => {
 
 afterEach(() => {
   for (const tag of tags()) tag.remove();
+  (globalThis as { MercadoPago?: unknown }).MercadoPago = undefined;
 });
 
 describe("carregarSdkMercadoPago — tag adotada não é movida", () => {
@@ -43,6 +44,9 @@ describe("carregarSdkMercadoPago — tag adotada não é movida", () => {
     expect(existente.parentElement).toBe(document.body);
     expect(document.head.querySelector("script[data-mp-sdk]")).toBeNull();
 
+    // O SDK de verdade deixa `MercadoPago` global antes do `load`; `load` vazio é falha.
+    (globalThis as { MercadoPago?: unknown }).MercadoPago =
+      function MercadoPago() {};
     existente.dispatchEvent(new Event("load"));
     await expect(promessa).resolves.toBeUndefined();
     expect(existente.parentElement).toBe(document.body);

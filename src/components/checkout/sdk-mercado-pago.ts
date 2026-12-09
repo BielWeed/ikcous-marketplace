@@ -53,6 +53,18 @@ function obterPromessaDeCarregamento(): Promise<void> {
   let limparListeners = () => {};
   const tentativa = new Promise<void>((resolve, reject) => {
     const aoCarregar = () => {
+      // `load` não prova que o SDK chegou: Wi-Fi de portal cativo ou bloqueador
+      // de anúncio respondem 200 vazio (ou uma página de login) e o `<script>`
+      // dispara `load` do mesmo jeito, sem `MercadoPago`. Marcar isso como
+      // carregado trava o "Tentar de novo" para sempre — vira falha, igual ao
+      // `error`, para a próxima tentativa baixar o SDK de verdade.
+      if (
+        typeof (globalThis as { MercadoPago?: unknown }).MercadoPago !==
+        "function"
+      ) {
+        aoFalhar();
+        return;
+      }
       limparListeners();
       sdkCarregado = true;
       if (tagEmVoo?.tag === tag) tagEmVoo = null;
@@ -101,8 +113,10 @@ function obterPromessaDeCarregamento(): Promise<void> {
  * container.
  *
  * O sinal interno `sdkCarregado` só vira `true` no evento `load` real de uma
- * `<script>` (nunca por inspeção de `globalThis.MercadoPago`, que pode já
- * estar stubbado antes do evento em testes).
+ * `<script>` E com `globalThis.MercadoPago` já construtor: um `load` com
+ * resposta vazia (portal cativo, bloqueador) conta como falha, remove a tag e
+ * deixa a próxima chamada baixar de novo. A existência de `MercadoPago` sozinha
+ * nunca basta (pode estar stubbado antes do evento): sem `load`, não resolve.
  *
  * Mora num módulo próprio (26/09/2026) porque o cartão
  * (`PagamentoComCartao.tsx`) é quem monta o Brick hoje, e o
