@@ -2,7 +2,10 @@ import { LazyImage } from "@/components/LazyImage";
 import { BotaoDeFavorito } from "@/components/ui/custom/BotaoDeFavorito";
 import { usePrefetchOnHover } from "@/hooks/usePrefetchOnHover";
 import { useTelaDeComputador } from "@/hooks/useTelaDeComputador";
-import { CLASSE_PRECO_PROMOCIONAL_TEXTO_PEQUENO } from "@/lib/cor-do-preco-promocional";
+import {
+  CLASSE_PRECO_PROMOCIONAL_TEXTO_PEQUENO,
+  CLASSE_SELO_DESCONTO,
+} from "@/lib/cor-do-preco-promocional";
 import { cn, formatCurrency, reaisComEspacoComum } from "@/lib/utils";
 import type { Product } from "@/types";
 import useEmblaCarousel from "embla-carousel-react";
@@ -188,27 +191,37 @@ function CartaoOfertaCompacta({
     onQuickBuy,
   });
   const { prefetchView } = usePrefetchOnHover();
-  const desconto =
-    precoAntigo && discount > 0 ? (
-      <span
-        className={cn(
-          "text-[11px] font-bold leading-4",
-          CLASSE_PRECO_PROMOCIONAL_TEXTO_PEQUENO,
-        )}
-      >
-        {discount}% OFF
-      </span>
-    ) : null;
-  const estoque =
-    esgotado || product.stock <= 10 ? (
-      <span className="text-[11px] font-bold leading-4 text-red-800">
-        {esgotado
-          ? "Esgotado"
-          : product.stock === 1
-            ? "Resta 1!"
-            : `Restam ${product.stock}`}
-      </span>
-    ) : null;
+  // As regras de QUANDO cada selo existe (e o texto dele) valem para os dois
+  // desenhos; só o lugar muda. Cartão estreito: pílulas na linha própria do
+  // texto, depois do preço (a foto fica só com o coração). Cartão largo (uma
+  // oferta só, foto ao lado): texto corrido, como sempre foi.
+  const temDesconto = Boolean(precoAntigo) && discount > 0;
+  const temEstoque = esgotado || product.stock <= 10;
+  const textoDoDesconto = `${discount}% OFF`;
+  const textoDoEstoque = esgotado
+    ? "Esgotado"
+    : product.stock === 1
+      ? "Resta 1!"
+      : `Restam ${product.stock}`;
+  const desconto = temDesconto ? (
+    <span
+      className={cn(
+        "text-[11px] font-bold leading-4",
+        CLASSE_PRECO_PROMOCIONAL_TEXTO_PEQUENO,
+      )}
+    >
+      {textoDoDesconto}
+    </span>
+  ) : null;
+  const estoque = temEstoque ? (
+    <span className="text-[11px] font-bold leading-4 text-red-800">
+      {textoDoEstoque}
+    </span>
+  ) : null;
+  // 26 px de altura, 13 px em negrito. O cartão é sempre branco (não há modo
+  // escuro nele), então o par fundo-claro/texto-escuro segue legível lá.
+  const classeDaPilula =
+    "inline-flex h-[26px] shrink-0 select-none items-center whitespace-nowrap rounded-full border px-2.5 text-[13px] font-bold leading-none";
   const rotuloCompra = esgotado
     ? "Esgotado"
     : hasActiveVariant
@@ -261,21 +274,6 @@ function CartaoOfertaCompacta({
         {esgotado && (
           <div className="pointer-events-none absolute inset-0 bg-white/70" />
         )}
-        {!largo && (
-          <>
-            {/* Pastilha branca: o texto fica legivel sobre qualquer foto (clara ou escura). */}
-            {desconto && (
-              <div className="pointer-events-none absolute left-3 top-3 rounded-md bg-white px-1.5 py-0.5">
-                {desconto}
-              </div>
-            )}
-            {estoque && (
-              <div className="pointer-events-none absolute bottom-2 left-3 rounded-md bg-white px-1.5 py-0.5">
-                {estoque}
-              </div>
-            )}
-          </>
-        )}
         <BotaoDeFavorito
           nome={product.name}
           favorito={isFavorite}
@@ -327,6 +325,34 @@ function CartaoOfertaCompacta({
           </span>
         )}
         {largo && <div className="mt-2">{estoque}</div>}
+        {/* Sem selo nenhum, a linha não existe (nenhum espaço vazio). */}
+        {!largo && (temDesconto || temEstoque) && (
+          <div
+            data-selos-oferta
+            className="mt-1.5 flex flex-wrap items-center gap-2"
+          >
+            {temDesconto && (
+              <span className={cn(classeDaPilula, CLASSE_SELO_DESCONTO)}>
+                {textoDoDesconto}
+              </span>
+            )}
+            {temEstoque && (
+              <span
+                className={cn(
+                  classeDaPilula,
+                  esgotado
+                    ? "border-red-200 bg-red-50 text-red-800"
+                    : "border-amber-200 bg-amber-50 text-amber-800",
+                )}
+              >
+                {textoDoEstoque}
+              </span>
+            )}
+          </div>
+        )}
+        {/* O que sobra de altura (vizinho com selo, este sem) fica ENTRE os
+            selos e o botão: os botões da faixa continuam na mesma linha. */}
+        {!largo && <div aria-hidden="true" className="flex-1" />}
         <button
           type="button"
           onClick={handleAddToCartClick}
