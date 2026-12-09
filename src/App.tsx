@@ -2413,6 +2413,13 @@ const AppContent = () => {
   useEffect(() => {
     if (isPasswordRecovery) {
       console.log("[App] Recovery mode detected. Forcing AuthView.");
+      // O endereço também vai para /auth: a sincronização com a URL (efeito
+      // mais abaixo) lê o caminho e, fora de /auth, devolveria a vitrine —
+      // a pessoa que reabre o app em `/` com a troca de senha pela metade
+      // cairia logada, sem ter trocado a senha esquecida.
+      if (globalThis.location.pathname !== "/auth") {
+        globalThis.history.replaceState({ view: "auth" }, "", "/auth");
+      }
       setCurrentView("auth");
     }
   }, [isPasswordRecovery]);
