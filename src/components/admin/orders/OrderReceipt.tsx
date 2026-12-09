@@ -3,7 +3,10 @@ import {
   rotuloDoPagamento,
 } from "@/components/admin/orders/OrderStatusBadge";
 import { branding } from "@/config/branding";
-import { rotuloDaFormaDoPedido } from "@/lib/forma-de-pagamento";
+import {
+  rotuloDaFormaDoPedido,
+  rotuloDaFormaDoPedidoParaALojista,
+} from "@/lib/forma-de-pagamento";
 import { linhasDoEndereco } from "@/lib/linhas-do-endereco-do-pedido";
 import { nomeDaClienteNoPedido } from "@/lib/nome-da-cliente-no-balcao";
 import { numeroDoPedido } from "@/lib/numero-do-pedido";
@@ -264,7 +267,7 @@ export const OrderReceipt = memo(function OrderReceipt({
             </div>
           )}
           <p className="mt-2 text-xs">
-            Pagamento: {rotuloDaFormaDoPedido(order)}
+            Pagamento: {rotuloDaFormaDoPedidoParaALojista(order)}
           </p>
           <p className="text-xs">
             {situacaoNoPapel}

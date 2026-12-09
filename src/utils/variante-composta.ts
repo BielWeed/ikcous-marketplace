@@ -49,6 +49,7 @@ export interface IdentidadeDeVariante {
  * cliente: "Branca / PP"); dentro do campo, espaços das pontas são cortados
  * antes de juntar, para " PP" não virar parte do valor gravado.
  */
+import { nomeTemConteudoVisivel } from "@/lib/nome-visivel";
 import { SEPARADOR_DE_ATRIBUTOS, dobrar } from "./atributos-da-variacao";
 export {
   SEPARADOR_DE_ATRIBUTOS,
@@ -70,7 +71,8 @@ export function alinharPelaOrdemGravada(
   // Sobras de cliques em "+ Atributo" (nome e valor vazios) nunca entram na
   // identidade da linha: `juntarAtributos` também as ignora.
   const pares = paresDoFormulario.filter(
-    (par) => par.name.trim() !== "" || par.value.trim() !== "",
+    (par) =>
+      nomeTemConteudoVisivel(par.name) || nomeTemConteudoVisivel(par.value),
   );
   const gravados = (nomeGravado ?? "").split(SEPARADOR_DE_ATRIBUTOS);
   if (gravados.length < 2 || gravados.length !== pares.length) {
@@ -98,7 +100,10 @@ export function alinharPelaOrdemGravada(
 export function juntarAtributos(pares: ParDeAtributo[]): IdentidadeDeVariante {
   const validos = pares
     .map((par) => ({ name: par.name.trim(), value: par.value.trim() }))
-    .filter((par) => par.name !== "" && par.value !== "");
+    .filter(
+      (par) =>
+        nomeTemConteudoVisivel(par.name) && nomeTemConteudoVisivel(par.value),
+    );
   return {
     name: validos.map((par) => par.name).join(SEPARADOR_DE_ATRIBUTOS),
     value: validos.map((par) => par.value).join(SEPARADOR_DE_ATRIBUTOS),
@@ -122,7 +127,8 @@ export function juntarAtributos(pares: ParDeAtributo[]): IdentidadeDeVariante {
  */
 export function validarAtributos(pares: ParDeAtributo[]): string | null {
   const preenchidos = pares.filter(
-    (par) => par.name.trim() !== "" || par.value.trim() !== "",
+    (par) =>
+      nomeTemConteudoVisivel(par.name) || nomeTemConteudoVisivel(par.value),
   );
 
   if (preenchidos.length === 0) {
@@ -130,10 +136,10 @@ export function validarAtributos(pares: ParDeAtributo[]): string | null {
   }
 
   for (const par of preenchidos) {
-    if (par.name.trim() === "") {
+    if (!nomeTemConteudoVisivel(par.name)) {
       return "O nome do atributo (ex: Cor, Tamanho) é obrigatório.";
     }
-    if (par.value.trim() === "") {
+    if (!nomeTemConteudoVisivel(par.value)) {
       return "O valor do atributo (ex: Espacial Grey) é obrigatório.";
     }
   }
