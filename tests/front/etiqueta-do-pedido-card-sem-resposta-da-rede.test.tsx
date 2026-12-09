@@ -331,7 +331,12 @@ describe("EtiquetaDoPedidoCard com a rede pendurada", () => {
       expect(h.invokeMock).toHaveBeenCalledTimes(1);
 
       // O 2º clique deixa de ser barrado pela trava local; quem barra a compra
-      // dupla é o servidor (`already: true`).
+      // dupla é o servidor (`already: true`) — e o banco já tem a etiqueta, que
+      // a tela relê depois da resposta.
+      h.pedidoState.data = pedido({
+        shipping_label_id: "lbl-j",
+        shipping_label_url: "https://melhorenvio.example/imprimir/j",
+      });
       h.invokeMock.mockResolvedValueOnce({
         data: {
           success: true,

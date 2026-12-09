@@ -150,6 +150,9 @@ describe("rastreio salvo em outro aparelho", () => {
       );
       expect(campo().value).toBe("RASCUNHO");
       expect(campo().disabled).toBe(false);
+      // O código do outro aparelho aparece NO editor, sem precisar cancelar
+      // (cancelar apagaria o rascunho): o 2º "Salvar" não escreve no escuro.
+      expect(hospedeiro.textContent).toContain("Salvo agora: OUTRO-APARELHO");
       const cancelar = hospedeiro.querySelector<HTMLButtonElement>(
         '[aria-label="Cancelar edição do código"]',
       );
@@ -171,6 +174,12 @@ describe("rastreio salvo em outro aparelho", () => {
       expect(hospedeiro.querySelector("#tracking-input")).toBeNull();
     },
   );
+
+  it("sem código salvo antes, o editor não mostra 'Salvo agora'", async () => {
+    await abrir(null);
+    digitar("NOVO");
+    expect(hospedeiro.textContent).not.toContain("Salvo agora");
+  });
 
   it("salvar o mesmo código não é conflito", async () => {
     await abrir("IGUAL");

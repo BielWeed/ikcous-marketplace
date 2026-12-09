@@ -308,4 +308,50 @@ describe("AdminOrdersView — Recebi na ficha aberta por link", () => {
     );
     expect(document.body.textContent).not.toContain("PAGO");
   });
+
+  // Resposta lenta do "Recebi" (3G) com a ficha ja atualizada por uma versao
+  // MAIS NOVA do banco (outra lojista desfez o recebimento): a resposta velha
+  // nao pode sobrescrever a ficha mais nova.
+  async function respostaLentaDoRecebi(updatedAtDaFichaNova: string) {
+    let responder!: (dados: unknown) => void;
+    registrarPagamentoRecebido.mockReturnValue(
+      new Promise((resolve) => {
+        responder = resolve;
+      }),
+    );
+    await abrirPedido();
+    await marcarComoRecebido();
+    from.mockImplementation(() =>
+      builderPedidoUnico({
+        ...linhaCruaDoDeepLink(),
+        updated_at: updatedAtDaFichaNova,
+      }),
+    );
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+    });
+    await assentar();
+    await act(async () => {
+      responder({
+        payment_status: "recebido_na_entrega",
+        pagamento_recebido_em: "2026-11-10T15:00:00Z",
+        pagamento_recebido_por: "usuario-1",
+      });
+    });
+    await assentar();
+  }
+
+  it("resposta atrasada do 'Recebi' não sobrescreve a ficha que já ficou mais nova", async () => {
+    await respostaLentaDoRecebi(new Date(5000).toISOString());
+
+    expect(hospedeiro.textContent).not.toContain("Recebido em");
+    expect(botao("Marcar como recebido")).toBeTruthy();
+  });
+
+  it("controle: a ficha refeita com a MESMA versão do banco não impede a resposta do 'Recebi'", async () => {
+    await respostaLentaDoRecebi(new Date(0).toISOString());
+
+    expect(hospedeiro.textContent).toContain("Recebido em");
+    expect(botao("Marcar como recebido")).toBeUndefined();
+  });
 });

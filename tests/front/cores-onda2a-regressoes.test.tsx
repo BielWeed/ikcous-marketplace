@@ -283,7 +283,8 @@ describe("onda 2a — estados reais da etiqueta", () => {
       await montar();
       if (estado !== "emitida") {
         await clicar("Gerar etiqueta");
-        if (estado === "sucesso") {
+        if (estado === "sucesso" || estado === "already") {
+          // O banco já tem a etiqueta que a resposta da edge confirma.
           consulta.data = pedidoDaEtiqueta({
             shipping_label_id: "etiqueta-teste",
             shipping_label_url: "https://imprimir.teste/etiqueta",

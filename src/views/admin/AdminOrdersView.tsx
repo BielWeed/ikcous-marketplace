@@ -728,6 +728,8 @@ export const AdminOrdersView = memo(function AdminOrdersView({
   }, [viewMode]);
 
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
+  const fichaRef = useRef(selectedOrder);
+  fichaRef.current = selectedOrder;
   const [loadingDetail, setLoadingDetail] = useState(false);
   // B1 da 2a revisao: inferir erro de !selectedOrder mostrava a tela de
   // erro NO PRIMEIRO QUADRO de toda abertura de pedido (efeito passivo
@@ -970,9 +972,12 @@ export const AdminOrdersView = memo(function AdminOrdersView({
   // Falha lança e deixa a ficha como está.
   const registrarPagamentoNaFicha = useCallback(
     async (orderId: string, recebido: boolean) => {
+      // Versão da ficha quando o toque partiu: se chegou uma mais nova no
+      // meio (evento ao vivo, outro aparelho), a resposta lenta não a apaga.
+      const versaoDoToque = Date.parse(fichaRef.current?.updatedAt ?? "");
       const data = await registrarPagamentoRecebido(orderId, recebido);
       setSelectedOrder((prev) =>
-        prev?.id === orderId
+        prev?.id === orderId && !(Date.parse(prev.updatedAt) > versaoDoToque)
           ? {
               ...prev,
               // Desfazer: a RPC devolve `payment_status` NULO. Manter o valor
@@ -1138,6 +1143,10 @@ export const AdminOrdersView = memo(function AdminOrdersView({
   // isto o efeito, vendo o id já resolvido, voltaria sem refazê-la e a ficha
   // ficaria no retrato antigo. Com isto ele a refaz, também em silêncio.
   const revalidacaoNoArRef = useRef<string | null>(null);
+  // O pedido aberto estava em `orders` no passe anterior. Se a lista recarrega
+  // sem ele (cancelado em outro aparelho, empurrado para a pagina 2), a ficha
+  // o rebusca em silencio em vez de ficar congelada no retrato antigo.
+  const estavaNaListaRef = useRef(false);
   useEffect(() => {
     if (!active) return;
 
@@ -1146,7 +1155,10 @@ export const AdminOrdersView = memo(function AdminOrdersView({
       : null;
     const isIdChanged = lastSelectedOrderIdRef.current !== selectedOrderId;
     lastSelectedOrderIdRef.current = selectedOrderId;
-    if (isIdChanged) revalidacaoNoArRef.current = null;
+    if (isIdChanged) {
+      revalidacaoNoArRef.current = null;
+      estavaNaListaRef.current = false;
+    }
 
     const updateState = (order: Order | null) => {
       setSelectedOrder(order);
@@ -1187,6 +1199,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
 
     if (nextOrder) {
       revalidacaoNoArRef.current = null;
+      estavaNaListaRef.current = true;
       resolvedOrderIdRef.current = selectedOrderId;
       triggerUpdate(nextOrder);
       return;
@@ -1199,8 +1212,10 @@ export const AdminOrdersView = memo(function AdminOrdersView({
     // pedido — é exatamente isso que desmontava a ficha em edição.
     const revalidar =
       revalidacaoSilenciosaRef.current ||
-      revalidacaoNoArRef.current === selectedOrderId;
+      revalidacaoNoArRef.current === selectedOrderId ||
+      estavaNaListaRef.current;
     revalidacaoSilenciosaRef.current = false;
+    estavaNaListaRef.current = false;
     if (resolvedOrderIdRef.current === selectedOrderId && !revalidar) return;
 
     // Fetch from Supabase if not found locally (e.g., deep link or pagination)

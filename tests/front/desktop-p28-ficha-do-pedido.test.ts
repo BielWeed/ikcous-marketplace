@@ -213,6 +213,12 @@ const LITERAIS_DO_ATALHO_DA_ETIQUETA = new Set([
 // lista de 180, como o atalho da etiqueta acima.
 const LITERAIS_DO_ALVO_DE_TOQUE = new Set(["h-11"]);
 
+// r0912: "Salvo agora: X" no editor de rastreio (o código salvo em outro
+// aparelho aparece antes do 2º "Salvar"). Literal NOVO, fora da lista de 180.
+const LITERAIS_DO_RASTREIO_SALVO_AGORA = new Set([
+  "break-all text-xs text-admin-gold lg:max-w-lg",
+]);
+
 function conferirPreservacao(texto: string) {
   // Este parágrafo condicional é novo: não existia na lista de 180 literais.
   // A lista original continua protegida pelo mesmo hash, sem mudar a base.
@@ -225,7 +231,8 @@ function conferirPreservacao(texto: string) {
         literal !== "print:hidden" &&
         literal !== classeDoAvisoDeRastreio &&
         !LITERAIS_DO_ATALHO_DA_ETIQUETA.has(literal) &&
-        !LITERAIS_DO_ALVO_DE_TOQUE.has(literal),
+        !LITERAIS_DO_ALVO_DE_TOQUE.has(literal) &&
+        !LITERAIS_DO_RASTREIO_SALVO_AGORA.has(literal),
     )
     .map(classesDoCelular);
   expect(lista, "A quantidade de literais de className mudou").toHaveLength(
