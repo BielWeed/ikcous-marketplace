@@ -59,6 +59,7 @@ import {
   retomarDestinoGoogle,
 } from "@/lib/google-login";
 import {
+  apagarInscricoesDosOutrosAparelhos,
   cancelarInscricaoDaConta,
   soltarInscricaoDoAparelho,
 } from "@/lib/inscricao-de-push-da-conta";
@@ -211,7 +212,18 @@ function comPrazoDeAutenticacao<T>(
 // troca nem virar "erro" na tela — só fica registrada no console. Sem aviso
 // na tela de propósito: este arquivo não tem aviso de "feito, mas faltou uma parte"
 // para a troca de senha (só toast de sucesso ou de erro), e um erro aqui mentiria.
-async function encerrarOutrasSessoesDaConta(): Promise<void> {
+//
+// Depois da derrubada, apaga as inscrições de PUSH da conta que não são deste
+// aparelho (09/12/2026): Web Push não usa sessão, e o celular roubado com o app
+// fechado seguiria mostrando nome da cliente e valor de cada pedido novo no
+// bloqueio de tela. A ordem importa: com a sessão do ladrão ainda viva, o app
+// aberto nele religaria o aviso logo depois de apagado. Roda MESMO se a
+// derrubada falhou: o vazamento do push não depende dela, e o que falhou ali
+// (rede, prazo) já foi registrado. Mesmo contrato: nunca lança, nunca trava a
+// troca (prazo próprio). Efeito aceito: o PC do balcão perde o aviso até religar.
+async function encerrarOutrasSessoesDaConta(
+  idDaConta: string | null | undefined,
+): Promise<void> {
   try {
     const { error } = await comPrazoDeAutenticacao(
       supabase.auth.signOut({ scope: "others" }),
@@ -226,6 +238,17 @@ async function encerrarOutrasSessoesDaConta(): Promise<void> {
   } catch (err) {
     console.error(
       "[Auth] Senha trocada, mas não foi possível encerrar as outras sessões:",
+      err instanceof Error ? err.message : err,
+    );
+  }
+  try {
+    await comPrazoDeAutenticacao(
+      apagarInscricoesDosOutrosAparelhos(idDaConta),
+      "Apagar os avisos dos outros aparelhos sem resposta no prazo.",
+    );
+  } catch (err) {
+    console.warn(
+      "[Auth] Senha trocada, mas não foi possível apagar os avisos dos outros aparelhos:",
       err instanceof Error ? err.message : err,
     );
   }
@@ -2251,7 +2274,11 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       setIsPasswordRecovery(false);
       // Só aqui, com a troca CONFIRMADA: recusa ou prazo estourado acima já
       // retornaram (a senha pode não ter mudado, não há o que proteger).
-      await encerrarOutrasSessoesDaConta();
+      // A conta da RESPOSTA da troca é a que teve a senha trocada; a da sessão
+      // deste aparelho é o plano B. Sem nenhuma das duas, o push não é mexido.
+      await encerrarOutrasSessoesDaConta(
+        resposta.data?.user?.id ?? activeUserIdRef.current,
+      );
       return true;
     },
     [],

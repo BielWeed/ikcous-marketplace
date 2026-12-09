@@ -188,6 +188,84 @@ export async function cancelarInscricaoDaConta(
   }
 }
 
+type InscricaoDesteAparelho =
+  | { situacao: "inscrito"; endpoint: string }
+  | { situacao: "sem-inscricao" }
+  | { situacao: "desconhecida" };
+
+// Diferente de `registroDoNavegador` + `inscricaoDoRegistro` (que devolvem
+// `null` tanto para "não há" quanto para "falhou"), aqui os dois são separados:
+// quem apaga as linhas dos OUTROS aparelhos só pode tratar "não há inscrição"
+// como "apague todas" quando tem certeza de que não há. Navegador sem push,
+// sem service worker ou sem inscrição = "sem-inscricao"; qualquer exceção ao
+// perguntar = "desconhecida".
+async function inscricaoDesteAparelho(): Promise<InscricaoDesteAparelho> {
+  try {
+    if (!temPush()) return { situacao: "sem-inscricao" };
+    const container = navigator.serviceWorker;
+    if (typeof container.getRegistration !== "function") {
+      return { situacao: "sem-inscricao" };
+    }
+    const registro = await container.getRegistration();
+    if (!registro) return { situacao: "sem-inscricao" };
+    const inscricao = await registro.pushManager.getSubscription();
+    return inscricao
+      ? { situacao: "inscrito", endpoint: inscricao.endpoint }
+      : { situacao: "sem-inscricao" };
+  } catch {
+    return { situacao: "desconhecida" };
+  }
+}
+
+/**
+ * Apaga, no servidor, as inscrições de push da conta `userId` que NÃO são deste
+ * aparelho. Para depois de trocar a senha: derrubar a sessão do celular
+ * perdido não para o aviso dele (Web Push não usa sessão), e com o app fechado
+ * ele seguiria mostrando, no bloqueio de tela, o nome da cliente e o valor de
+ * cada pedido novo. Efeito aceito: o PC do balcão perde o aviso até religar.
+ *
+ * - A inscrição DESTE aparelho fica (`neq endpoint`). Se este aparelho não tem
+ *   inscrição, saem todas as da conta. Se não dá para saber (o navegador
+ *   falhou ao responder), NADA é apagado: não se destrói o que não se sabe.
+ * - `user_id` sempre no filtro, além da RLS: o admin enxerga as linhas de
+ *   qualquer conta, e um delete sem esse filtro limparia a frota inteira.
+ *   Sem `userId`, não faz nada.
+ *
+ * Nunca lança: a senha JÁ foi trocada, e falha de push não desfaz a troca.
+ */
+export async function apagarInscricoesDosOutrosAparelhos(
+  userId: string | null | undefined,
+): Promise<void> {
+  if (!userId) return;
+  try {
+    const desteAparelho = await inscricaoDesteAparelho();
+    if (desteAparelho.situacao === "desconhecida") {
+      console.warn(
+        "[push] Não foi possível saber a inscrição deste aparelho; as dos outros não foram apagadas.",
+      );
+      return;
+    }
+    let consulta = (supabase.from("push_subscriptions" as any) as any)
+      .delete()
+      .eq("user_id", userId);
+    if (desteAparelho.situacao === "inscrito") {
+      consulta = consulta.neq("endpoint", desteAparelho.endpoint);
+    }
+    const { error } = await consulta;
+    if (error) {
+      console.warn(
+        "[push] Não foi possível apagar as inscrições dos outros aparelhos:",
+        error.message ?? error,
+      );
+    }
+  } catch (erro) {
+    console.warn(
+      "[push] Não foi possível apagar as inscrições dos outros aparelhos:",
+      erro instanceof Error ? erro.message : erro,
+    );
+  }
+}
+
 export type DonoDaInscricao = "esta-conta" | "outra-conta" | "desconhecido";
 
 /**

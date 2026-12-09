@@ -123,6 +123,7 @@ describe("AuthContext — trocar a senha derruba as outras sessões", () => {
     hospedeiro.remove();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+    Reflect.deleteProperty(navigator, "serviceWorker");
   });
 
   async function montar(
@@ -366,5 +367,367 @@ describe("AuthContext — trocar a senha derruba as outras sessões", () => {
     for (const chamada of vi.mocked(supabase.auth.signOut).mock.calls) {
       expect(chamada).toEqual([{ scope: "others" }]);
     }
+  });
+
+  // ---------------------------------------------------------------------------
+  // PUSH dos outros aparelhos (09/12/2026). Web Push não usa sessão: derrubar
+  // a sessão do celular roubado NÃO para o aviso no bloqueio de tela (nome da
+  // cliente e valor de cada pedido novo). O que para é apagar a linha da conta
+  // em `push_subscriptions`. Apaga as da MESMA conta que não são deste aparelho.
+  // ---------------------------------------------------------------------------
+  const ENDPOINT_DESTE_APARELHO = "https://push.exemplo/este-aparelho";
+
+  type Filtro = readonly ["eq" | "neq", string, unknown];
+
+  // Dublê do `.delete().eq(...).neq(...)` do supabase: registra cada filtro,
+  // devolve `resultado` quando aguardado (como o builder de verdade, que é
+  // "thenable") e deixa ver a ordem em relação ao `signOut`.
+  function dublarApagarPush(resultado: unknown = { error: null }) {
+    const filtros: Filtro[] = [];
+    // Uma Promise de verdade com `eq`/`neq` pendurados: aguardável como o
+    // builder do supabase, e a cada chamada devolve a mesma cadeia.
+    const cadeia: Promise<unknown> & {
+      eq: (coluna: string, valor: unknown) => unknown;
+      neq: (coluna: string, valor: unknown) => unknown;
+    } = Object.assign(Promise.resolve(resultado), {
+      eq: (coluna: string, valor: unknown) => {
+        filtros.push(["eq", coluna, valor]);
+        return cadeia;
+      },
+      neq: (coluna: string, valor: unknown) => {
+        filtros.push(["neq", coluna, valor]);
+        return cadeia;
+      },
+    });
+    const apagar = vi.fn(() => cadeia);
+    return { apagar, filtros };
+  }
+
+  function ligarDubleDoBanco(
+    supabase: { from: unknown },
+    apagar: ReturnType<typeof vi.fn>,
+  ) {
+    (supabase.from as unknown as ReturnType<typeof vi.fn>).mockReturnValue({
+      delete: apagar,
+    } as never);
+  }
+
+  function chamadasAoPush(supabase: { from: unknown }) {
+    const chamadas = (supabase.from as unknown as ReturnType<typeof vi.fn>).mock
+      .calls as unknown[][];
+    return chamadas.filter((chamada) => chamada[0] === "push_subscriptions");
+  }
+
+  // O navegador deste aparelho: `getSubscription` devolve o que o teste manda.
+  function simularNavegadorComPush(
+    getSubscription: () => Promise<{ endpoint: string } | null>,
+  ) {
+    Object.defineProperty(navigator, "serviceWorker", {
+      configurable: true,
+      value: {
+        getRegistration: () =>
+          Promise.resolve({ pushManager: { getSubscription } }),
+      },
+    });
+    vi.stubGlobal("PushManager", class {});
+  }
+
+  const trocaConfirmadaDe = (id: string) =>
+    ({ data: { user: { id } }, error: null }) as never;
+
+  async function trocarSenhaComPushNoBanco(opcoes?: {
+    sessao?: boolean;
+    resposta?: never;
+    resultadoDoDelete?: unknown;
+    signOut?: "ok" | "erro" | "lanca";
+  }) {
+    const sessao =
+      opcoes?.sessao === false
+        ? null
+        : { access_token: "token-deste-aparelho", user: { id: "user-1" } };
+    const montado = await montar(sessao);
+    const { supabase } = montado;
+    vi.mocked(supabase.auth.updateUser).mockResolvedValue(
+      opcoes?.resposta ?? trocaConfirmadaDe("user-1"),
+    );
+    const modo = opcoes?.signOut ?? "ok";
+    if (modo === "ok") {
+      vi.mocked(supabase.auth.signOut).mockResolvedValue({
+        error: null,
+      } as never);
+    } else if (modo === "erro") {
+      vi.mocked(supabase.auth.signOut).mockResolvedValue({
+        error: { message: "rede caida", status: 500 },
+      } as never);
+    } else {
+      vi.mocked(supabase.auth.signOut).mockRejectedValue(new Error("sdk"));
+    }
+    const banco = dublarApagarPush(opcoes?.resultadoDoDelete);
+    ligarDubleDoBanco(supabase, banco.apagar);
+    return { ...montado, ...banco };
+  }
+
+  it("push: apaga as inscrições da MESMA conta que NÃO são deste aparelho (eq user_id, neq endpoint) e só depois da derrubada das sessões", async () => {
+    simularNavegadorComPush(() =>
+      Promise.resolve({ endpoint: ENDPOINT_DESTE_APARELHO }),
+    );
+    const { supabase, toast, updatePassword, apagar, filtros } =
+      await trocarSenhaComPushNoBanco();
+
+    let resultado = false;
+    await act(async () => {
+      resultado = await updatePassword("Nova Senha 1");
+    });
+
+    expect(resultado).toBe(true);
+    expect(chamadasAoPush(supabase)).toHaveLength(1);
+    expect(apagar).toHaveBeenCalledTimes(1);
+    expect(filtros).toEqual([
+      ["eq", "user_id", "user-1"],
+      ["neq", "endpoint", ENDPOINT_DESTE_APARELHO],
+    ]);
+    // O endpoint deste aparelho NUNCA entra como alvo do delete (só como neq).
+    expect(filtros).not.toContainEqual([
+      "eq",
+      "endpoint",
+      ENDPOINT_DESTE_APARELHO,
+    ]);
+    // Sessões primeiro: com a sessão do ladrão ainda viva, o app aberto nele
+    // religaria o aviso logo depois de apagado.
+    expect(
+      vi.mocked(supabase.auth.signOut).mock.invocationCallOrder[0],
+    ).toBeLessThan(vi.mocked(supabase.from).mock.invocationCallOrder[0]);
+    expect(toast.success).toHaveBeenCalledExactlyOnceWith(
+      "Senha atualizada com sucesso!",
+    );
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("push: este aparelho SEM inscrição no navegador — apaga todas as da conta (sem neq)", async () => {
+    simularNavegadorComPush(() => Promise.resolve(null));
+    const { updatePassword, filtros } = await trocarSenhaComPushNoBanco();
+
+    await act(async () => {
+      await updatePassword("Nova Senha 1");
+    });
+
+    expect(filtros).toEqual([["eq", "user_id", "user-1"]]);
+  });
+
+  it("push: navegador sem push (sem service worker) — apaga todas as da conta, sempre com o filtro de user_id", async () => {
+    // Sem `navigator.serviceWorker` (jsdom padrão): este aparelho não tem
+    // inscrição, nada a preservar.
+    const { updatePassword, filtros } = await trocarSenhaComPushNoBanco();
+
+    await act(async () => {
+      await updatePassword("Nova Senha 1");
+    });
+
+    expect(filtros).toEqual([["eq", "user_id", "user-1"]]);
+  });
+
+  it("push: não consegue saber qual é a inscrição deste aparelho (getSubscription falha) — NÃO apaga nada, e a troca vale", async () => {
+    simularNavegadorComPush(() => Promise.reject(new Error("navegador")));
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { supabase, toast, updatePassword } =
+      await trocarSenhaComPushNoBanco();
+
+    let resultado = false;
+    await act(async () => {
+      resultado = await updatePassword("Nova Senha 1");
+    });
+
+    expect(resultado).toBe(true);
+    // Apagar sem saber poderia apagar a inscrição DESTE aparelho: não se
+    // destrói o que não se sabe.
+    expect(chamadasAoPush(supabase)).toHaveLength(0);
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("push: a resposta da troca sem id — usa a conta da sessão deste aparelho", async () => {
+    simularNavegadorComPush(() =>
+      Promise.resolve({ endpoint: ENDPOINT_DESTE_APARELHO }),
+    );
+    const { updatePassword, filtros } = await trocarSenhaComPushNoBanco({
+      resposta: trocaConfirmada,
+    });
+
+    await act(async () => {
+      await updatePassword("Nova Senha 1");
+    });
+
+    expect(filtros).toEqual([
+      ["eq", "user_id", "user-1"],
+      ["neq", "endpoint", ENDPOINT_DESTE_APARELHO],
+    ]);
+  });
+
+  it("push: SEM saber de qual conta (resposta sem id e sem sessão) — não chama o banco (sem filtro de user_id um admin apagaria a frota inteira)", async () => {
+    const { supabase, toast, updatePassword } = await trocarSenhaComPushNoBanco(
+      { sessao: false, resposta: trocaConfirmada },
+    );
+
+    let resultado = false;
+    await act(async () => {
+      resultado = await updatePassword("Nova Senha 1");
+    });
+
+    expect(resultado).toBe(true);
+    expect(chamadasAoPush(supabase)).toHaveLength(0);
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("push: o banco devolve erro — a troca vale (true, sem toast de erro), o erro vai para o console e a senha não vaza", async () => {
+    simularNavegadorComPush(() =>
+      Promise.resolve({ endpoint: ENDPOINT_DESTE_APARELHO }),
+    );
+    const aviso = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { toast, updatePassword, apagar } = await trocarSenhaComPushNoBanco({
+      resultadoDoDelete: { error: { message: "rls negou", code: "42501" } },
+    });
+
+    let resultado = false;
+    await act(async () => {
+      resultado = await updatePassword("senha-secreta-nao-vaza-2");
+    });
+
+    expect(resultado).toBe(true);
+    expect(apagar).toHaveBeenCalledTimes(1);
+    expect(toast.success).toHaveBeenCalledExactlyOnceWith(
+      "Senha atualizada com sucesso!",
+    );
+    expect(toast.error).not.toHaveBeenCalled();
+    const registrado = [
+      ...aviso.mock.calls,
+      ...vi.mocked(console.error).mock.calls,
+    ]
+      .map((chamada) => chamada.map(String).join(" "))
+      .join("\n");
+    expect(registrado).toContain("rls negou");
+    expect(registrado).not.toContain("senha-secreta-nao-vaza-2");
+  });
+
+  it("push: o banco LANÇA exceção — a troca vale (true, sem toast de erro)", async () => {
+    simularNavegadorComPush(() =>
+      Promise.resolve({ endpoint: ENDPOINT_DESTE_APARELHO }),
+    );
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { supabase, toast, updatePassword } =
+      await trocarSenhaComPushNoBanco();
+    (supabase.from as unknown as ReturnType<typeof vi.fn>).mockImplementation(
+      (() => {
+        throw new Error("rede-do-banco");
+      }) as never,
+    );
+
+    let resultado = false;
+    await act(async () => {
+      resultado = await updatePassword("Nova Senha 1");
+    });
+
+    expect(resultado).toBe(true);
+    expect(toast.success).toHaveBeenCalledExactlyOnceWith(
+      "Senha atualizada com sucesso!",
+    );
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("push: o banco pendurado na rede — a tela não espera para sempre (true no prazo, sem toast de erro)", async () => {
+    simularNavegadorComPush(() =>
+      Promise.resolve({ endpoint: ENDPOINT_DESTE_APARELHO }),
+    );
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { toast, updatePassword, apagar } = await trocarSenhaComPushNoBanco({
+      resultadoDoDelete: new Promise(() => {}),
+    });
+    vi.useFakeTimers();
+
+    let resultado: boolean | undefined;
+    await act(async () => {
+      void updatePassword("Nova Senha 1").then((valor) => {
+        resultado = valor;
+      });
+      await vi.advanceTimersByTimeAsync(PRAZO_DA_AUTENTICACAO_MS);
+    });
+
+    expect(apagar).toHaveBeenCalledTimes(1);
+    expect(resultado).toBe(true);
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["devolve erro", "erro"],
+    ["lança exceção", "lanca"],
+  ] as const)(
+    "push: a derrubada das sessões %s — as inscrições da conta saem do mesmo jeito (o vazamento não depende da rede da derrubada)",
+    async (_nome, modo) => {
+      simularNavegadorComPush(() =>
+        Promise.resolve({ endpoint: ENDPOINT_DESTE_APARELHO }),
+      );
+      const { updatePassword, filtros } = await trocarSenhaComPushNoBanco({
+        signOut: modo,
+      });
+
+      let resultado = false;
+      await act(async () => {
+        resultado = await updatePassword("Nova Senha 1");
+      });
+
+      expect(resultado).toBe(true);
+      expect(filtros).toEqual([
+        ["eq", "user_id", "user-1"],
+        ["neq", "endpoint", ENDPOINT_DESTE_APARELHO],
+      ]);
+    },
+  );
+
+  it.each([
+    ["senha fraca", { code: "weak_password", message: "x", status: 422 }],
+    ["erro sem causa conhecida", { message: "x", status: 500 }],
+  ])(
+    "push: troca RECUSADA (%s) — não apaga inscrição nenhuma",
+    async (_nome, erro) => {
+      simularNavegadorComPush(() =>
+        Promise.resolve({ endpoint: ENDPOINT_DESTE_APARELHO }),
+      );
+      const { supabase, updatePassword, apagar } =
+        await trocarSenhaComPushNoBanco();
+      vi.mocked(supabase.auth.updateUser).mockResolvedValue({
+        data: { user: null },
+        error: erro,
+      } as never);
+
+      let resultado = true;
+      await act(async () => {
+        resultado = await updatePassword("senha-ficticia-1");
+      });
+
+      expect(resultado).toBe(false);
+      expect(apagar).not.toHaveBeenCalled();
+      expect(chamadasAoPush(supabase)).toHaveLength(0);
+    },
+  );
+
+  it("push: trocar duas vezes — cada troca apaga de novo só as de fora (idempotente: apagar o que já não existe não é erro)", async () => {
+    simularNavegadorComPush(() =>
+      Promise.resolve({ endpoint: ENDPOINT_DESTE_APARELHO }),
+    );
+    const { updatePassword, apagar, filtros } =
+      await trocarSenhaComPushNoBanco();
+
+    await act(async () => {
+      await updatePassword("senha-ficticia-1");
+    });
+    await act(async () => {
+      await updatePassword("senha-ficticia-2");
+    });
+
+    expect(apagar).toHaveBeenCalledTimes(2);
+    expect(filtros).toEqual([
+      ["eq", "user_id", "user-1"],
+      ["neq", "endpoint", ENDPOINT_DESTE_APARELHO],
+      ["eq", "user_id", "user-1"],
+      ["neq", "endpoint", ENDPOINT_DESTE_APARELHO],
+    ]);
   });
 });
