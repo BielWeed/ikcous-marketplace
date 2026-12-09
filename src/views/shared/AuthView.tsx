@@ -4,6 +4,10 @@ import { Input } from "@/components/ui/input";
 import { branding } from "@/config/branding";
 import { useStore } from "@/contexts/StoreContext";
 import { useAuth } from "@/hooks/useAuth";
+import {
+  ESPACOS_NO_INICIO_DO_EMAIL,
+  apararEmailColado,
+} from "@/lib/aparar-email-colado";
 import { cpfValido, formatarCpf } from "@/lib/cpf";
 import {
   googleLigadoNestaLoja,
@@ -69,16 +73,6 @@ function mensagemDaSenhaRecusada(senha: string): string {
 
 // A mesma regra de type="email" do HTML, com escapes para o pattern (modo v).
 const PADRAO_DO_EMAIL = String.raw`[a-zA-Z0-9.!#$%&'*+\/=?^_\x60\{\|\}~\-]+@[a-zA-Z0-9](?:[a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?)*`;
-
-// \s já inclui os espaços Unicode (como U+00A0); U+200B precisa ser explícito.
-const ESPACOS_NO_INICIO_DO_EMAIL = /^[\s\u{200B}]+/u;
-
-function apararEmailColado(valor: string): string {
-  // No fim, $1 conserva o último caractere do endereço antes dos espaços.
-  return valor
-    .replace(ESPACOS_NO_INICIO_DO_EMAIL, "")
-    .replace(/([^\s\u{200B}])[\s\u{200B}]+$/u, "$1");
-}
 
 const containerVariants: Variants = {
   hidden: { opacity: 0, y: 30 },

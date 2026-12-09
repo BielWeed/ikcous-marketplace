@@ -1,6 +1,7 @@
 import { EntradaDaDesistencia } from "@/components/devolucao/EntradaDaDesistencia";
 import { BotaoWhatsapp } from "@/components/ui/custom/BotaoWhatsapp";
 import { useOrders } from "@/hooks/useOrders";
+import { emailDoCampo } from "@/lib/aparar-email-colado";
 import { copiarParaClipboard } from "@/lib/copiar-para-clipboard";
 import { lojaTemWhatsapp } from "@/lib/loja-tem-whatsapp";
 import { gravarRetratoDoConvidado } from "@/lib/retrato-do-convidado";
@@ -517,7 +518,7 @@ export function OrderSearch({
                           autoComplete="email"
                           placeholder="SEU E-MAIL"
                           value={email}
-                          onChange={(e) => setEmail(e.target.value)}
+                          onChange={(e) => setEmail(emailDoCampo(e))}
                           className={campo}
                         />
                       </div>
