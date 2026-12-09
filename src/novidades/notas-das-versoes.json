@@ -1,4 +1,13 @@
 {
+  "1.5.279": {
+    "titulo": "Vitrine e avaliações mais limpas",
+    "novidades": [],
+    "correcoes": [],
+    "melhorias": [
+      "Nas vitrines da Home, o desconto e o aviso de estoque baixo saem de cima da foto e ficam numa linha abaixo do preço; na foto fica só o coração de favoritos.",
+      "Na página do produto, o resumo das avaliações ficou mais leve: um cartão branco com a nota em destaque, as estrelas e as barras finas."
+    ]
+  },
   "1.5.278": {
     "titulo": "Parcelas e variações mais claras",
     "novidades": [],
