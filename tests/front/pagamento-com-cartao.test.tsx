@@ -957,6 +957,48 @@ describe("PagamentoOnline em modo cartão (render de verdade)", () => {
     },
   );
 
+  it("a remontagem do Brick falha DEPOIS do aviso do teto de parcelas: a falha de carga substitui o aviso (botão 'Tentar de novo', sem esqueleto eterno)", async () => {
+    esquecerConfigDoCartao();
+    lerLinhaDoCartao.mockReset();
+    lerLinhaDoCartao.mockResolvedValueOnce({
+      data: { credito: true, debito: false, parcelas_max: 6 },
+      error: null,
+    });
+    await lerConfigDoCartao();
+    lerLinhaDoCartao.mockResolvedValueOnce({
+      data: { credito: true, debito: false, parcelas_max: 1 },
+      error: null,
+    });
+    criarPagamento.mockRejectedValue(
+      Object.assign(
+        new Error("Esse parcelamento não está disponível nesta loja."),
+        { codigo: "parcelas_acima_do_limite" },
+      ),
+    );
+    const { create } = instalarSdkFalso();
+    await renderCartao();
+    await act(async () => ultimaConfig(create).callbacks.onReady());
+    // O teto novo (1) manda remontar o Brick — e a remontagem falha.
+    create.mockRejectedValueOnce(new Error("sdk fora do ar"));
+
+    await enviarCartao(create);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(hospedeiro.textContent).toContain(
+      "Não foi possível carregar o formulário do cartão",
+    );
+    expect(hospedeiro.textContent).not.toContain(
+      "Carregando o formulário do cartão",
+    );
+    expect(
+      [...hospedeiro.querySelectorAll("button")].map((b) => b.textContent),
+    ).toContain("Tentar de novo");
+    esquecerConfigDoCartao();
+  });
+
   it("recusa definitiva por parcelas não relê o teto nem oferece corrigir as parcelas", async () => {
     lerLinhaDoCartao.mockReset();
     const mensagem = "Este pedido não aceita nova tentativa de pagamento.";

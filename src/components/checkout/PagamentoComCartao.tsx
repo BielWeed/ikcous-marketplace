@@ -18,6 +18,7 @@ import {
   tiposDeCartaoAceitos,
 } from "@/lib/config-do-cartao";
 import { numeroDoPedido } from "@/lib/numero-do-pedido";
+import { situacaoDaSessao } from "@/lib/situacao-da-sessao";
 import { arredondarParaCentavos, formatCurrency } from "@/lib/utils";
 import { Clock, Loader2, Shield } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
@@ -26,7 +27,7 @@ import type {
   CategoriaErroPagamento,
   SinalDeErroPagamento,
 } from "./PagamentoOnline";
-import { comTempoLimite } from "./PagamentoOnline";
+import { AVISO_PIX_SEM_SESSAO, comTempoLimite } from "./PagamentoOnline";
 import type { PontoDePartidaDaVerificacao } from "./VerificacaoDoPagamento";
 import {
   ESPERAS_DA_CONFIRMACAO_MS,
@@ -146,6 +147,11 @@ export type ResultadoDoCartao =
   // ESTA chamada enviou: a tela tira só ele, sem esconder o outro tipo que
   // ainda está ligado (ex.: só o débito desligado no meio do pagamento).
   | { readonly tipo: "forma-desligada"; readonly tipoRecusado: TipoDeCartao }
+  // Teto de tentativas do cartão (09/12/2026): o 409 `limiteDeTentativas`. Só
+  // nasce onde a edge decide CRIAR cobrança nova (cartão em análise, desafio,
+  // dúvida e aprovado respondem antes), então nenhuma cobrança nasceu: o pai
+  // tira o cartão do pedido e a pessoa escolhe o PIX, sem cobrança incerta.
+  | { readonly tipo: "limite-de-tentativas" }
   | { readonly tipo: "limite-de-parcelas" }
   // C5 (front B2, 02/10/2026): a resposta voltou SEM order confirmada e nada
   // prova que não houve cobrança. Nunca "em análise" (isso exige
@@ -168,6 +174,10 @@ const AVISO_LIMITE_DE_PARCELAS =
 const MENSAGEM_FORMA_DESLIGADA =
   "Esta forma de pagamento não está disponível nesta loja.";
 
+/** A frase da edge para o teto (`respostaTetoDoCartao`), com o motivo dito. */
+export const MENSAGEM_LIMITE_DE_TENTATIVAS =
+  "Muitas tentativas com cartão neste pedido. Para concluir, pague com PIX.";
+
 type EtapaDoCartao =
   | { readonly tipo: "formulario" }
   | { readonly tipo: "confirmando-desafio"; readonly paymentId: string | null }
@@ -180,6 +190,7 @@ type EtapaDoCartao =
       ResultadoDoCartao,
       | { tipo: "erro" }
       | { tipo: "forma-desligada" }
+      | { tipo: "limite-de-tentativas" }
       | { tipo: "limite-de-parcelas" }
       | { tipo: "em-duvida" }
       | { tipo: "dados-invalidos" }
@@ -779,6 +790,16 @@ export async function enviarPagamentoComCartao({
         pontoDePartida: { verificacao: "indisponivel" },
       };
     }
+    // O teto de tentativas usa o MESMO código da forma desligada: a marca
+    // `limiteDeTentativas` vem primeiro, e as mesmas prioridades valem.
+    if (
+      err?.codigo === CODIGO_FORMA_DESLIGADA &&
+      err?.limiteDeTentativas === true &&
+      err?.terminal !== true &&
+      err?.cartaoEmAnalise !== true
+    ) {
+      return { tipo: "limite-de-tentativas" };
+    }
     if (
       err?.codigo === CODIGO_FORMA_DESLIGADA &&
       err?.terminal !== true &&
@@ -804,6 +825,27 @@ export async function enviarPagamentoComCartao({
       ) {
         return { tipo: "limite-de-parcelas" };
       }
+    }
+    // Sessão vencida (caça 09/12/2026) — mesma régua do PIX (`dispararPagamentoPix`)
+    // e do cancelamento: 401 é o gateway (a edge nunca devolve 401), a função
+    // nem rodou; 404 terminal só com a leitura local CONFIRMANDO que não há
+    // sessão ("não sei" e sessão viva ficam como sempre foram). Nada foi
+    // cobrado por ESTA chamada, então o erro leva um sinal próprio: sem sinal,
+    // o pai marcaria a cobrança incerta. A incerteza de uma tentativa ANTERIOR
+    // não some: o marcador é por pedido e nunca se desmarca.
+    if (
+      err?.cartaoEmAnalise !== true &&
+      (err?.httpStatus === 401 ||
+        (err?.httpStatus === 404 &&
+          err?.terminal === true &&
+          (await situacaoDaSessao()) === "sem_sessao"))
+    ) {
+      return {
+        tipo: "erro",
+        mensagem: AVISO_PIX_SEM_SESSAO,
+        categoria: "recuperavel",
+        sinal: "sessaoVencida",
+      };
     }
     return {
       tipo: "erro",
@@ -1013,6 +1055,7 @@ export function PagamentoComCartao({
   emailDoPagador,
   onErro,
   onFormaDesligada,
+  onLimiteDeTentativas,
   onPagarComPix,
   onCobrancaEmDuvida,
   onCartaoEmCurso,
@@ -1037,6 +1080,9 @@ export function PagamentoComCartao({
     sinal?: SinalDeErroPagamento,
   ) => void;
   onFormaDesligada?: (tipoRecusado: TipoDeCartao) => void;
+  // Teto de tentativas do cartão neste pedido: o pai tira crédito e débito da
+  // oferta. Ausente: cai no erro conservador (como a forma desligada).
+  onLimiteDeTentativas?: () => void;
   // Achado 2, rodada 4 da revisão de risco pré-publicação (26/09/2026):
   // `cartaoAindaVivo` diz ao CheckoutView se a cobrança de cartão pode
   // AINDA existir no momento da troca — antes de qualquer erro do PIX
@@ -1104,6 +1150,7 @@ export function PagamentoComCartao({
   // não pode desmontar o Brick com o cliente no meio da digitação.
   const onErroRef = useRef(onErro);
   const onFormaDesligadaRef = useRef(onFormaDesligada);
+  const onLimiteDeTentativasRef = useRef(onLimiteDeTentativas);
   const onCobrancaEmDuvidaRef = useRef(onCobrancaEmDuvida);
   const onCartaoEmCursoRef = useRef(onCartaoEmCurso);
   const onCartaoNoArRef = useRef(onCartaoNoAr);
@@ -1113,6 +1160,7 @@ export function PagamentoComCartao({
   useEffect(() => {
     onErroRef.current = onErro;
     onFormaDesligadaRef.current = onFormaDesligada;
+    onLimiteDeTentativasRef.current = onLimiteDeTentativas;
     onCobrancaEmDuvidaRef.current = onCobrancaEmDuvida;
     onCartaoEmCursoRef.current = onCartaoEmCurso;
     onCartaoNoArRef.current = onCartaoNoAr;
@@ -1185,12 +1233,16 @@ export function PagamentoComCartao({
   useEffect(() => {
     if (!formularioAtivo) return;
     const configDoBrick: ConfigDoCartao = { credito, debito, parcelasMax };
+    // Deste Brick: nasce `false` a cada montagem (inclusive a remontagem do
+    // teto de parcelas) e só sobe em `onPronto`.
+    let esteBrickPronto = false;
     return montarBrickDeCartao({
       containerId: idDoContainer,
       valor,
       config: configDoBrick,
       emailDoPagador,
       onPronto: () => {
+        esteBrickPronto = true;
         setFormularioPronto(true);
         // Um Brick que ficou pronto depois do aviso de carga (voltou tarde):
         // o aviso deixou de ser verdade.
@@ -1215,9 +1267,12 @@ export function PagamentoComCartao({
         // Um aviso de recusa que já está na tela NÃO é trocado por este: o
         // Brick pode avisar `onError` crítico depois de um `onSubmit`
         // rejeitado (a doc do Mercado Pago não fixa a ordem), e a recusa é a
-        // verdade que a pessoa precisa ler.
+        // verdade que a pessoa precisa ler. Só vale com ESTE Brick já pronto:
+        // se ele nem chegou a montar (remontagem depois do "limite-da-loja"),
+        // o aviso antigo não tem Brick para acompanhar e o esqueleto ficaria
+        // para sempre, sem botão — aí a falha de carga o SUBSTITUI.
         setAviso((atual) =>
-          atual !== null && atual.tipo !== "carga-falhou"
+          atual !== null && atual.tipo !== "carga-falhou" && esteBrickPronto
             ? atual
             : { n, tipo: "carga-falhou", semEnvio: true },
         );
@@ -1252,6 +1307,15 @@ export function PagamentoComCartao({
             onErroRef.current(MENSAGEM_FORMA_DESLIGADA, "recuperavel");
           }
           throw new Error(MENSAGEM_FORMA_DESLIGADA);
+        }
+        if (resultado.tipo === "limite-de-tentativas") {
+          if (onLimiteDeTentativasRef.current) {
+            onLimiteDeTentativasRef.current();
+          } else {
+            onErroRef.current(MENSAGEM_LIMITE_DE_TENTATIVAS, "recuperavel");
+          }
+          // Relança para o Brick sair do "processando" (como a forma desligada).
+          throw new Error(MENSAGEM_LIMITE_DE_TENTATIVAS);
         }
         if (resultado.tipo === "em-duvida") {
           if (onCobrancaEmDuvidaRef.current) {
