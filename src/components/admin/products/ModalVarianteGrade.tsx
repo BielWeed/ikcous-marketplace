@@ -17,6 +17,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { nomeTemConteudoVisivel } from "@/lib/nome-visivel";
 import { cn } from "@/lib/utils";
 import type { ProductVariant } from "@/types";
 import { erroDoEstoqueDaVariacao } from "@/utils/estoque-da-variacao";
@@ -425,8 +426,9 @@ function ConteudoDaGrade({
   };
 
   const adicionarValorDigitado = (grupo: GrupoNoForm) => {
+    // Só espaço ou só caractere invisível (U+200B, U+2800, U+3164) não é valor.
+    if (!nomeTemConteudoVisivel(grupo.rascunho)) return;
     const valor = grupo.rascunho.trim();
-    if (valor === "") return;
     if (valor.includes(SEPARADOR_DE_ATRIBUTOS)) {
       toast.error(
         `O valor "${valor}" não pode conter " / " — ele é o separador entre atributos.`,
@@ -458,7 +460,7 @@ function ConteudoDaGrade({
     // NÃO converte o legado por conta própria.
     const nomesDosGrupos = grupos
       .map((g) => g.nome.trim())
-      .filter((nome) => nome !== "");
+      .filter((nome) => nomeTemConteudoVisivel(nome));
     if (grupoUnicoEmUso && nomesDosGrupos.length > 0) {
       const nomeDaGrade = nomesDosGrupos.join(SEPARADOR_DE_ATRIBUTOS);
       if (chaveMinuscula(nomeDaGrade) !== chaveMinuscula(grupoUnicoEmUso)) {
