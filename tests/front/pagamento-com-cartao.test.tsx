@@ -126,6 +126,9 @@ function ultimaConfig(create: ReturnType<typeof instalarSdkFalso>["create"]) {
 // e todos os testes abaixo já encontram o script "carregado".
 beforeAll(async () => {
   const promessa = carregarSdkMercadoPago();
+  // `load` só vale como "SDK chegou" com `MercadoPago` já construtor (o
+  // `afterEach` limpa; cada teste reinstala o seu dublê).
+  instalarSdkFalso();
   document
     .querySelector("script[data-mp-sdk]")
     ?.dispatchEvent(new Event("load"));
