@@ -189,6 +189,13 @@ Deno.test("20261659: os corpos de partida ainda sao os vigentes (1657, 1657, 642
         `${re}: a 1683 sucede a 1659`,
       );
     if (re.source.includes("get_admin_analytics_v2")) {
+      // A 20261712000000 (os numeros do CRM e do painel fecham com a lista) sucede a 1683 e so acrescenta o NOT EXISTS do reembolso manual
+      // integral nos totais; a regra da 1659 (o vale nao e dinheiro) e a da 1683 seguem as mesmas.
+      assertEquals(
+        f.pop(),
+        "20261712000000_os_numeros_do_crm_e_do_painel_fecham_com_a_lista.sql",
+        `${re}: a 1712 sucede a 1683`,
+      );
       assertEquals(
         f.pop(),
         "20261683000000_a_troca_baixa_do_estoque_a_peca_entregue.sql",

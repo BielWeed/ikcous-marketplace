@@ -648,10 +648,10 @@ describe("equivalência: o limiar do front é o MESMO literal gravado na migrati
     ).toEqual([]);
   });
 
-  // A 20261683000000 (a troca baixa do estoque a peca entregue) sucede a 1678: soma a peca entregue ao ranking e ao grafico.
-  it("a definição VIVA é a de maior carimbo — hoje, 20261683000000", () => {
+  // A 20261712000000 sucede a 20261683000000: so tira do painel o pedido devolvido a mao; o estoque e o limiar nao mudam.
+  it("a definição VIVA é a de maior carimbo — hoje, 20261712000000", () => {
     expect(CAMINHO_DA_VIVA).toContain(
-      "20261683000000_a_troca_baixa_do_estoque_a_peca_entregue.sql",
+      "20261712000000_os_numeros_do_crm_e_do_painel_fecham_com_a_lista.sql",
     );
   });
 

@@ -1741,6 +1741,25 @@ async function main() {
         "20261710000000_rpcs_paginadas_painel_escala.sql",
         "public.get_reviews_metrics(text,integer)",
       ],
+      // A 20261712000000 (os numeros do CRM e do painel fecham com a lista): UMA migration, quatro funcoes de leitura que ela SUCEDE
+      // (crm__pedidos_nao_pagos da 1183, crm_visao da 1691, get_admin_analytics_v2 da 1683, get_category_analytics da 1706). A 17a nao le
+      // nenhuma das quatro. O rollback dela devolve os quatro corpos de uma vez.
+      [
+        "20261712000000_os_numeros_do_crm_e_do_painel_fecham_com_a_lista.sql",
+        "public.crm__pedidos_nao_pagos(timestamp with time zone)",
+      ],
+      [
+        "20261712000000_os_numeros_do_crm_e_do_painel_fecham_com_a_lista.sql",
+        "public.crm_visao(date,date)",
+      ],
+      [
+        "20261712000000_os_numeros_do_crm_e_do_painel_fecham_com_a_lista.sql",
+        "public.get_admin_analytics_v2(integer)",
+      ],
+      [
+        "20261712000000_os_numeros_do_crm_e_do_painel_fecham_com_a_lista.sql",
+        "public.get_category_analytics(timestamp with time zone,timestamp with time zone)",
+      ],
     ],
     "as migrations posteriores ao lote 17 mudaram: reveja esta prova e a 17a",
   );

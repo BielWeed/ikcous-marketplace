@@ -17,10 +17,11 @@ WITH fn AS (
   SELECT 'get_category_analytics: corpo exato (md5)',
          'a332d6b7c4ab58425c60343883d873d6',
          -- A 20261706000000 (filtra pedidos antes de itens) sucede este corpo preservando
-         -- a invariante no centavo. Aceita os dois corpos EXATOS; normaliza ao esperado do rol.
-         CASE WHEN fn.h = '5dc6dc21398fa35958d1e663e7acbcf7' THEN 'a332d6b7c4ab58425c60343883d873d6'
+         -- a invariante no centavo, e a 20261712000000 (reembolso manual integral fora da conta) sucede aquela.
+         -- Aceita os tres corpos EXATOS; normaliza ao esperado do rol.
+         CASE WHEN fn.h IN ('5dc6dc21398fa35958d1e663e7acbcf7', '4c0e86661d91df7a36d1c91c58eb96bd') THEN 'a332d6b7c4ab58425c60343883d873d6'
               ELSE COALESCE(fn.h, 'AUSENTE') END,
-         COALESCE(fn.h IN ('a332d6b7c4ab58425c60343883d873d6', '5dc6dc21398fa35958d1e663e7acbcf7'), false)
+         COALESCE(fn.h IN ('a332d6b7c4ab58425c60343883d873d6', '5dc6dc21398fa35958d1e663e7acbcf7', '4c0e86661d91df7a36d1c91c58eb96bd'), false)
   FROM (VALUES (1)) AS controle(n) LEFT JOIN fn ON true
   UNION ALL
   SELECT 'get_category_analytics: assinatura e atributos conhecidos', 'sim',

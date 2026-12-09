@@ -71,6 +71,8 @@ const H_DESTA = md5(corpo(anaNovo));
 const H_1678 = "f15c05d4a4009eb7115e66880bfb97aa";
 // A 20261683000000 (a troca baixa a peca entregue) sucede a 1678 no analytics.
 const H_1683 = "9627425f2817d46914f5e74d1fdb0a4f";
+// A 20261712000000 (reembolso manual integral fora da conta) sucede a 1683 no analytics.
+const H_1712 = "81e6e0845cef1b706a005a2296babc25";
 const ASSIN = "public.get_admin_analytics_v2(integer)";
 
 // As trocas no corpo da 1659, cada [antes, depois] DUAS vezes (ranking e grafico do dia): o reembolso que nao saiu vale 0, o frete de ida
@@ -358,7 +360,7 @@ Deno.test("20261662: os md5 do pre-voo, do pos-voo, do rollback, das consultas e
         "scripts/publicacao/consultas/215a-conferir-a-peca-de-produto-excluido-fica-fora-e-o-vale-nao-e-dinheiro-aplicado.sql",
       ),
     ),
-    `CASE WHEN h IN ('${H_DESTA}', '${H_1678}', '${H_1683}') THEN '${H_1659}' ELSE h END`,
+    `CASE WHEN h IN ('${H_DESTA}', '${H_1678}', '${H_1683}', '${H_1712}') THEN '${H_1659}' ELSE h END`,
   );
   // A 17a (o estoque do painel) confere o analytics por sha256 (LF e CRLF) e aceita o corpo desta logo depois do da 1659.
   const sha = (s: string) => createHash("sha256").update(s).digest("hex");

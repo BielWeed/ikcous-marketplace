@@ -25,6 +25,10 @@ const hashVivo = `SELECT md5(replace(prosrc, chr(13), '')) AS h FROM pg_proc WHE
 
 /** Desfaz a 20261691000000 na transação aberta, se o crm_visao está no corpo dela; repetir é no-op. Devolve true se desfez. */
 async function desfazerTaxaSemCanceladoNaTransacao(c) {
+  // A 20261712000000 (os numeros do CRM e do painel fecham com a lista) sucede o crm_visao desta (corpo da 1691): sai ANTES (so se no ar).
+  await require("./os-numeros-do-crm-e-do-painel-fecham-com-a-lista-posterior.cjs").desfazerNumerosDoCrmNaTransacao(
+    c,
+  );
   const { assinatura, hashDesta, hashVigente } = TAXA_SEM_CANCELADO;
   if ((await c.query(hashVivo, [assinatura])).rows[0]?.h !== hashDesta)
     return false;

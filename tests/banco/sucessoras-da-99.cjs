@@ -266,6 +266,12 @@ const NOMES = [
   // get_admin_questions_paged (1381), get_admin_reviews_paged (1641) e get_reviews_metrics (1641) nao sao das 42,
   // mas entram porque o rollback-manual dela desfaz as quatro juntas e a conferencia "devolveu o corpo anterior" vale para todas.
   "20261710000000_rpcs_paginadas_painel_escala.sql",
+  // Os numeros do CRM e do painel fecham com a lista (09/12/2026): UMA migration, QUATRO funcoes (o rollback desfaz as quatro de uma vez).
+  // crm_visao sucede o corpo da 1691 (a CADEIA 99 -> 27 -> 32 -> 1691 -> 1712), get_admin_analytics_v2 o da 1683 (... -> 1678 -> 1683 -> 1712) e
+  // get_category_analytics o da 1706 (99 -> 409 -> 1620 -> 1706 -> 1712); crm__pedidos_nao_pagos nao e das 42 (corpo da 1183), mas entra
+  // porque o rollback-manual dela desfaz as quatro juntas e a conferencia "devolveu o corpo anterior" vale para todas. Os rollbacks da
+  // 1691, 1683 e 1706 recusam com o corpo novo no ar: a 1712 cai antes (e, na ordem inversa, primeiro).
+  "20261712000000_os_numeros_do_crm_e_do_painel_fecham_com_a_lista.sql",
 ];
 // Quantos pares (vigente, desta) o preflight de cada migration cita: UM, salvo as que redefinem mais de uma
 // função (a mesma migration vira uma entrada por função; o rollback-manual dela desfaz todas de uma vez).
@@ -315,6 +321,7 @@ const PARES_POR_MIGRATION = new Map([
     2,
   ],
   ["20261710000000_rpcs_paginadas_painel_escala.sql", 4],
+  ["20261712000000_os_numeros_do_crm_e_do_painel_fecham_com_a_lista.sql", 4],
 ]);
 
 const ler = (nome) => fs.readFileSync(path.join(DIR_MIGRATIONS, nome), "utf8");

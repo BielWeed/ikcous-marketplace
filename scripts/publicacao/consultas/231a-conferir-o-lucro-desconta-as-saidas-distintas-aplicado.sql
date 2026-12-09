@@ -33,8 +33,8 @@ SELECT item, esperado, vivo, ok
  CROSS JOIN LATERAL (VALUES
    ('controle: catalogo publico visivel', 'sim', CASE WHEN p.visivel THEN 'sim' ELSE 'nao' END, p.visivel),
    ('get_admin_analytics_v2: corpo esperado (md5)', 'f15c05d4a4009eb7115e66880bfb97aa',
-      COALESCE(CASE WHEN p.hash = '9627425f2817d46914f5e74d1fdb0a4f' THEN 'f15c05d4a4009eb7115e66880bfb97aa' ELSE p.hash END, 'AUSENTE'),
-      COALESCE(p.hash IN ('f15c05d4a4009eb7115e66880bfb97aa', '9627425f2817d46914f5e74d1fdb0a4f'), false)),
+      COALESCE(CASE WHEN p.hash IN ('9627425f2817d46914f5e74d1fdb0a4f', '81e6e0845cef1b706a005a2296babc25') THEN 'f15c05d4a4009eb7115e66880bfb97aa' ELSE p.hash END, 'AUSENTE'),
+      COALESCE(p.hash IN ('f15c05d4a4009eb7115e66880bfb97aa', '9627425f2817d46914f5e74d1fdb0a4f', '81e6e0845cef1b706a005a2296babc25'), false)),
    ('get_admin_analytics_v2: assinatura, atributos e EXECUTE de sempre', 'sim', CASE WHEN p.atributos THEN 'sim' ELSE 'nao' END, p.atributos),
    ('devolucoes.origem_saida: coluna text existente', 'sim', CASE WHEN p.origem THEN 'sim' ELSE 'nao' END, p.origem)
  ) AS v(item, esperado, vivo, ok)

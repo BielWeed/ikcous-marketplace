@@ -181,6 +181,11 @@ const SUCESSORAS_DA_99 = TODAS_AS_SUCESSORAS_DA_99.filter(
     // (a-taxa-de-devolucao-nao-conta-o-cancelado-posterior.cjs), e a cadeia de crm_visao aqui continua [27, 32].
     s.nome !==
       "20261691000000_a_taxa_de_devolucao_nao_conta_o_cancelado_antes_do_envio.sql" &&
+    // A 20261712000000 (os numeros do CRM e do painel fecham com a lista) sucede a 1691 em crm_visao, a 1683 em get_admin_analytics_v2 e a
+    // 1706 em get_category_analytics: tem a PROVA PROPRIA em tests/banco/os-numeros-do-crm-e-do-painel-fecham-com-a-lista-viva.cjs; `noEstado`
+    // a desfaz antes (o helper da 1691 chama os-numeros-do-crm-e-do-painel-fecham-com-a-lista-posterior.cjs primeiro).
+    s.nome !==
+      "20261712000000_os_numeros_do_crm_e_do_painel_fecham_com_a_lista.sql" &&
     // A 20261693000000 (o aviso em massa nao conta a equipe da loja) sucede a 99 em get_segmented_push_targets e get_segmented_push_count:
     // tem a PROVA PROPRIA (o-aviso-em-massa-so-chega-ao-segmento-escolhido-viva.cjs mede a 8e com ela no ar e desfeita); `noEstado` a
     // desfaz antes (o-aviso-em-massa-nao-conta-a-equipe-posterior.cjs).

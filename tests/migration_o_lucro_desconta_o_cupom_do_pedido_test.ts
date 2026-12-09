@@ -125,6 +125,8 @@ Deno.test("20261245 — a 42 era vigente; posteriores são lista fechada, e o re
     "20261678000000_o_lucro_desconta_as_saidas_distintas.sql",
     // 20261683000000: a troca com peca entregue entra no ranking (sucede a 1678; esta na cadeia de sucessoras-da-99.cjs).
     "20261683000000_a_troca_baixa_do_estoque_a_peca_entregue.sql",
+    // 20261712000000: o painel sai do reembolso manual integral, como o CRM (sucede a 1683; esta na cadeia de sucessoras-da-99.cjs).
+    "20261712000000_os_numeros_do_crm_e_do_painel_fecham_com_a_lista.sql",
   ]);
   const sucessoras = require("./banco/sucessoras-da-99.cjs");
   sucessoras.conferirLista();

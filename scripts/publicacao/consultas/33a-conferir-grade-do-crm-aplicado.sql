@@ -57,8 +57,9 @@ WITH fn AS (
   UNION ALL
   SELECT 'crm_visao: corpo e o da 20261232000000, com a ancora de agora (md5)',
          '0dfda3ea5129c6f8aabfcf0052fd2936',
-         -- A 20261691000000 (a taxa de devolucao nao conta o cancelado antes do envio) sucede este corpo: normaliza ao esperado daqui.
-         COALESCE((SELECT CASE WHEN f.m = '03f22ccab2125d9618948f3a7b0dff51' THEN '0dfda3ea5129c6f8aabfcf0052fd2936' ELSE f.m END FROM fn f), 'AUSENTE')
+         -- A 20261691000000 (a taxa de devolucao nao conta o cancelado antes do envio) e a 20261712000000 ('estornado' fora do pipeline)
+         -- sucedem este corpo: normaliza ao esperado daqui.
+         COALESCE((SELECT CASE WHEN f.m IN ('03f22ccab2125d9618948f3a7b0dff51', '7aaafe7aa1ebbba4ae80e7af2c0cfb76') THEN '0dfda3ea5129c6f8aabfcf0052fd2936' ELSE f.m END FROM fn f), 'AUSENTE')
   UNION ALL
   SELECT 'crm_visao: o corpo mede o periodo ate agora (LEAST da meia-noite de amanha com now())',
          'sim',

@@ -26,8 +26,9 @@ WITH fn AS (
   UNION ALL
   SELECT 'get_category_analytics: corpo exato (md5)',
          '5dc6dc21398fa35958d1e663e7acbcf7',
-         COALESCE(fn.h, 'AUSENTE'),
-         COALESCE(fn.h = '5dc6dc21398fa35958d1e663e7acbcf7', false)
+         -- A 20261712000000 (reembolso manual integral fora da conta) sucede este corpo: aceita os dois EXATOS; normaliza ao esperado do rol.
+         CASE WHEN fn.h = '4c0e86661d91df7a36d1c91c58eb96bd' THEN '5dc6dc21398fa35958d1e663e7acbcf7' ELSE COALESCE(fn.h, 'AUSENTE') END,
+         COALESCE(fn.h IN ('5dc6dc21398fa35958d1e663e7acbcf7', '4c0e86661d91df7a36d1c91c58eb96bd'), false)
   FROM (VALUES (1)) AS controle(n) LEFT JOIN fn ON true
   UNION ALL
   SELECT 'get_category_analytics: assinatura e atributos conhecidos', 'sim',

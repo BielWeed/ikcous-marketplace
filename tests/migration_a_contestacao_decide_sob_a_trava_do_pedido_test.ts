@@ -591,6 +591,8 @@ Deno.test("rpc-ci: no job do dinheiro TODAS as provas rodam mesmo depois de uma 
     "tests/banco/a-soma-das-categorias-fecha-no-centavo-portao-viva.cjs",
     // 20261706000000: o portao das consultas 258a/258b (analise por categoria filtra pedidos antes).
     "tests/banco/analise-por-categoria-filtra-pedidos-antes-portao-viva.cjs",
+    // 20261712000000: os numeros do CRM e do painel fecham com a lista (nao_pagos sem o 55, reembolso integral fora do painel e da categoria, 'estornado' fora do pipeline).
+    "tests/banco/os-numeros-do-crm-e-do-painel-fecham-com-a-lista-viva.cjs",
     // 20261251: lucro por variante e cobertura do custo do estoque.
     "tests/banco/lucro-do-estoque-viva.cjs",
     // 20261250: faturamento do estoque e compatibilidade dos portões ancestrais.

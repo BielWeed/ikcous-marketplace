@@ -4353,6 +4353,24 @@ const ROL_DA_263 = [
   "get_reviews_metrics: EXECUTE permitido para authenticated e service_role, sem PUBLIC ou anon",
 ];
 
+// Lote 264 (20261712000000, os numeros do CRM e do painel fecham com a lista: crm__pedidos_nao_pagos, get_admin_analytics_v2,
+// get_category_analytics e crm_visao). Somente catalogo; rol fechado de 13 linhas, o mesmo na 264a e na 264b.
+const ROL_DA_264 = [
+  "controle: funcoes de public visiveis a este papel",
+  "crm__pedidos_nao_pagos: corpo exato (md5)",
+  "get_admin_analytics_v2: corpo exato (md5)",
+  "get_category_analytics: corpo exato (md5)",
+  "crm_visao: corpo exato (md5)",
+  "crm__pedidos_nao_pagos: assinatura e atributos conhecidos",
+  "get_admin_analytics_v2: assinatura e atributos conhecidos",
+  "get_category_analytics: assinatura e atributos conhecidos",
+  "crm_visao: assinatura e atributos conhecidos",
+  "crm__pedidos_nao_pagos: EXECUTE conhecido (service_role sim, sem PUBLIC ou anon, authenticated como a migration deixa)",
+  "get_admin_analytics_v2: EXECUTE conhecido (service_role sim, sem PUBLIC ou anon, authenticated como a migration deixa)",
+  "get_category_analytics: EXECUTE conhecido (service_role sim, sem PUBLIC ou anon, authenticated como a migration deixa)",
+  "crm_visao: EXECUTE conhecido (service_role sim, sem PUBLIC ou anon, authenticated como a migration deixa)",
+];
+
 const ROL_FECHADO_POR_CONSULTA = {
   "220a-conferir-desistencia-por-contato": ROL_DA_220,
   "220b-antes-desistencia-por-contato": ROL_DA_220,
@@ -4442,6 +4460,10 @@ const ROL_FECHADO_POR_CONSULTA = {
   "262b-antes-order-refunds-rls-initplan-base-vigente": ROL_DA_262B,
   "263a-conferir-rpcs-paginadas-painel-escala-aplicado": ROL_DA_263,
   "263b-antes-rpcs-paginadas-painel-escala-base-vigente": ROL_DA_263,
+  "264a-conferir-os-numeros-do-crm-e-do-painel-fecham-com-a-lista-aplicado":
+    ROL_DA_264,
+  "264b-antes-os-numeros-do-crm-e-do-painel-fecham-com-a-lista-base-vigente":
+    ROL_DA_264,
   "230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado": ROL_DA_230,
   "230b-antes-o-estorno-concluido-avisa-a-cliente-base-vigente": ROL_DA_230,
   "232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado":

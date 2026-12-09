@@ -382,9 +382,12 @@ Deno.test("so a baseline, a 20261199000000, este par e a sucessora dele (a 20261
       SUCESSORA,
       // 20261691000000: sucede a 32 (a taxa de devolucao nao conta o cancelado antes do envio).
       "20261691000000_a_taxa_de_devolucao_nao_conta_o_cancelado_antes_do_envio.sql",
+      // 20261712000000: sucede a 1691 (os numeros do CRM e do painel fecham com a lista: 'estornado' fora do pipeline).
+      "20261712000000_os_numeros_do_crm_e_do_painel_fecham_com_a_lista.sql",
       `rollback-manual-${NOME}`,
       `rollback-manual-${SUCESSORA}`,
       "rollback-manual-20261691000000_a_taxa_de_devolucao_nao_conta_o_cancelado_antes_do_envio.sql",
+      "rollback-manual-20261712000000_os_numeros_do_crm_e_do_painel_fecham_com_a_lista.sql",
     ].sort(),
   );
 });

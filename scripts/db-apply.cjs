@@ -99,6 +99,51 @@ const MARCADORES_RETIRADA_PRONTA = [
 
 /** Marcadores que devem existir na função depois de aplicada. */
 const VERIFICACOES = {
+  // 20261712000000: os numeros do CRM e do painel fecham com a lista (quatro funcoes de leitura, cada uma = corpo vigente + a troca declarada).
+  "20261712000000_os_numeros_do_crm_e_do_painel_fecham_com_a_lista.sql": [
+    {
+      funcao: "crm__pedidos_nao_pagos",
+      esperado: [
+        {
+          texto:
+            "CASE WHEN t.wa_chave IS NOT NULL THEN 'wa:' || t.wa_chave END) AS chave_calc",
+          vezes: 1,
+        },
+      ],
+    },
+    {
+      funcao: "get_admin_analytics_v2",
+      esperado: [
+        {
+          texto:
+            "WHERE d.order_id = marketplace_orders.id AND d.status = 'concluida' AND d.reembolso_manual",
+          vezes: 3,
+        },
+        { texto: "HAVING sum(d.valor_reembolso) > 0", vezes: 3 },
+        { texto: "), 0) >= marketplace_orders.total::numeric", vezes: 3 },
+      ],
+    },
+    {
+      funcao: "get_category_analytics",
+      esperado: [
+        {
+          texto:
+            "WHERE d.order_id = o.id AND d.status = 'concluida' AND d.reembolso_manual",
+          vezes: 1,
+        },
+        { texto: "), 0) >= o.total::numeric", vezes: 1 },
+      ],
+    },
+    {
+      funcao: "crm_visao",
+      esperado: [
+        {
+          texto: "NOT IN ('aguardando', 'expirado', 'recusado', 'estornado')",
+          vezes: 1,
+        },
+      ],
+    },
+  ],
   "20261711000000_a_cliente_sem_conta_pede_desistencia.sql": [
     {
       funcao: "registrar_desistencia_por_contato",

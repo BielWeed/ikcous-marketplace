@@ -314,9 +314,20 @@ Deno.test("198a/198b — rol fechado, um statement so de catalogo, md5 do pre-vo
     );
   assert(par1706, "o pre-voo da 20261706000000 nao cita (vigente, desta)");
   const desta1706 = par1706[2];
+  // A 20261712000000 (reembolso manual integral fora da conta) sucede o corpo da 1706: a 198a aceita tambem o dela.
+  const mig1712 = await Deno.readTextFile(
+    `${MIGRATIONS_DIR}/20261712000000_os_numeros_do_crm_e_do_painel_fecham_com_a_lista.sql`,
+  );
+  const par1712 =
+    /\('public\.get_category_analytics\([^)]*\)', '([0-9a-f]{32})', '([0-9a-f]{32})'\)/.exec(
+      mig1712,
+    );
+  assert(par1712, "o pre-voo da 20261712000000 nao cita (vigente, desta)");
+  assertEquals(par1712[1], desta1706);
+  const desta1712 = par1712[2];
   assertStringIncludes(
     sqlA,
-    `COALESCE(fn.h IN ('${desta}', '${desta1706}'), false)`,
+    `COALESCE(fn.h IN ('${desta}', '${desta1706}', '${desta1712}'), false)`,
   );
   assert(!sqlA.includes(vigente), "a 198a nao pode aceitar o corpo da 1409");
   assertStringIncludes(sqlB, `fn.h IN ('${vigente}', '${desta}')`);
@@ -4040,6 +4051,12 @@ Deno.test("8a/8e — os md5 embutidos batem com o que as migrations 92..202 dest
           h: "03f22ccab2125d9618948f3a7b0dff51",
           versao: "20261691000000",
         },
+        // 09/12/2026: os numeros do CRM e do painel fecham com a lista: o pipeline tira o 'estornado' (cadeia 99 -> 27 -> 32 -> 1691 -> 1712).
+        {
+          fn: "crm_visao",
+          h: "7aaafe7aa1ebbba4ae80e7af2c0cfb76",
+          versao: "20261712000000",
+        },
         // 13/11/2026: o item que a lojista marcou "Não veio" pode ser devolvido de novo (20261399992000): a elegibilidade
         // e o detalhe da devolução ganham a sua sucessora (o solicitar_devolucao não é uma das 61).
         {
@@ -4246,6 +4263,12 @@ Deno.test("8a/8e — os md5 embutidos batem com o que as migrations 92..202 dest
           h: "9627425f2817d46914f5e74d1fdb0a4f",
           versao: "20261683000000",
         },
+        // 09/12/2026: o painel sai do reembolso manual integral, como o CRM (cadeia ... -> 1678 -> 1683 -> 1712).
+        {
+          fn: "get_admin_analytics_v2",
+          h: "81e6e0845cef1b706a005a2296babc25",
+          versao: "20261712000000",
+        },
         {
           fn: "get_admin_customers_paged",
           h: "d6c092c3e0d8069891af795147d65e9e",
@@ -4342,6 +4365,12 @@ Deno.test("8a/8e — os md5 embutidos batem com o que as migrations 92..202 dest
           fn: "get_category_analytics",
           h: "5dc6dc21398fa35958d1e663e7acbcf7",
           versao: "20261706000000",
+        },
+        // 09/12/2026: a analise por categoria sai do reembolso manual integral (99 -> 409 -> 1620 -> 1706 -> 1712).
+        {
+          fn: "get_category_analytics",
+          h: "4c0e86661d91df7a36d1c91c58eb96bd",
+          versao: "20261712000000",
         },
         // 01/12/2026 (lote 800): o aviso em massa nao conta a equipe da loja (as duas funcoes do push sucedem a 99; hash recalculado do arquivo).
         ...(await Promise.all(
@@ -10415,6 +10444,27 @@ Deno.test("17a/17b — os hashes são EXATAMENTE os dos corpos que os arquivos d
       .update(corpo1683.replace(/\n/g, "\r\n"))
       .digest("hex"),
   };
+  // A 20261712000000 (os numeros do CRM e do painel fecham com a lista) sucede a 1683 no analytics: a 17a a aceita tambem (LF e CRLF); a 17b nunca.
+  const texto1712 = (
+    await Deno.readTextFile(
+      `${MIGRATIONS_DIR}/20261712000000_os_numeros_do_crm_e_do_painel_fecham_com_a_lista.sql`,
+    )
+  ).replace(/\r/g, "");
+  const ini1712 = texto1712.lastIndexOf(
+    cabecalhoDepois17("get_admin_analytics_v2"),
+  );
+  assert(ini1712 >= 0);
+  const abre1712 = texto1712.indexOf("AS $$", ini1712) + 5;
+  const corpo1712 = texto1712.slice(
+    abre1712,
+    texto1712.indexOf("$$;", abre1712),
+  );
+  const shaSucessora1712 = {
+    lf: criarHash("sha256").update(corpo1712).digest("hex"),
+    crlf: criarHash("sha256")
+      .update(corpo1712.replace(/\n/g, "\r\n"))
+      .digest("hex"),
+  };
   const shaSucessora50 = {
     lf: criarHash("sha256").update(corpo50).digest("hex"),
     crlf: criarHash("sha256")
@@ -10555,6 +10605,8 @@ Deno.test("17a/17b — os hashes são EXATAMENTE os dos corpos que os arquivos d
                 shaSucessora1678.crlf,
                 shaSucessora1683.lf,
                 shaSucessora1683.crlf,
+                shaSucessora1712.lf,
+                shaSucessora1712.crlf,
                 shaSucessora81.lf,
                 shaSucessora81.crlf,
                 shaSucessora85.lf,
@@ -10628,6 +10680,8 @@ Deno.test("17a/17b — os hashes são EXATAMENTE os dos corpos que os arquivos d
                     shaSucessora1678.crlf,
                     shaSucessora1683.lf,
                     shaSucessora1683.crlf,
+                    shaSucessora1712.lf,
+                    shaSucessora1712.crlf,
                     x.lf,
                   ]
                 : lado === "depois" && f.nome === "get_admin_products_paged"
@@ -10690,6 +10744,8 @@ Deno.test("17a/17b — os hashes são EXATAMENTE os dos corpos que os arquivos d
               shaSucessora1678.crlf,
               shaSucessora1683.lf,
               shaSucessora1683.crlf,
+              shaSucessora1712.lf,
+              shaSucessora1712.crlf,
               shaSucessora81.lf,
               shaSucessora81.crlf,
               shaSucessora85.lf,
@@ -17278,9 +17334,14 @@ Deno.test(`${NOME_44M} — no menu, UM SELECT so leitura de rol aberto, filtro e
       // A 44m mede o lucro histórico SEM rateio e com custo de HOJE. A 42 só trocou a fonte do custo;
       // a 45 acrescentou o rateio no diário E ranking. Prendemos a função INTEIRA da 45 à da 42,
       // retirando exatamente as duas fórmulas declaradas, antes de comparar a regra histórica à 44m.
+      // A 1712 (os numeros do CRM e do painel fecham com a lista) sucede o corpo da 1683 e SO acrescenta, nas tres consultas de totais
+      // (mes, mes anterior e total), o NOT EXISTS do reembolso manual integral que crm__vendas ja tem (20261412000000). Nao toca o
+      // grafico do lucro (daily_items), o ranking nem o bloco `painel`/`item` que a 44m mede: a regra historica segue comparada ao corpo da
+      // 251. A prova de que nenhuma outra linha mudou e' tests/migration_os_numeros_do_crm_e_do_painel_fecham_com_a_lista_test.ts
+      // (o corpo novo, com as trocas desfeitas, e' o da 1683 byte a byte).
       assertEquals(
         vigente,
-        "20261683000000_a_troca_baixa_do_estoque_a_peca_entregue.sql",
+        "20261712000000_os_numeros_do_crm_e_do_painel_fecham_com_a_lista.sql",
         "o painel mudou de corpo: refaca a regra da 44m contra o corpo novo",
       );
       // A 3997 (o ranking de lucro desconta a devolucao e o estorno) so troca a conta do lucro das vendas COM devolucao concluida ou
@@ -18625,6 +18686,8 @@ Deno.test("194a/194b — registradas no menu do conferir-banco-da-loja, nos dois
     // 20261710000000: hardening e otimizacao das 4 RPCs paginadas e metricas do painel (a 263; T48-02/T48-03/T48-04).
     "263a-conferir-rpcs-paginadas-painel-escala-aplicado",
     "220a-conferir-desistencia-por-contato",
+    // 20261712000000: os numeros do CRM e do painel fecham com a lista (a 264; crm__pedidos_nao_pagos, painel, categoria e crm_visao).
+    "264a-conferir-os-numeros-do-crm-e-do-painel-fecham-com-a-lista-aplicado",
   ];
   assertEquals(
     canais.provasDeObjetos

@@ -2806,6 +2806,8 @@ export const CONSULTAS_DE_ROL_FECHADO = new Set([
   "262b-antes-order-refunds-rls-initplan-base-vigente",
   "263a-conferir-rpcs-paginadas-painel-escala-aplicado",
   "263b-antes-rpcs-paginadas-painel-escala-base-vigente",
+  "264a-conferir-os-numeros-do-crm-e-do-painel-fecham-com-a-lista-aplicado",
+  "264b-antes-os-numeros-do-crm-e-do-painel-fecham-com-a-lista-base-vigente",
 ]);
 
 /** Lê a linha VEREDITO-CONSULTA que scripts/publicacao/conferir-banco.cjs imprime. */
