@@ -6,8 +6,10 @@
 //      nunca `role="alert"`), mantém os cartões visíveis, bloqueia duplo clique e
 //      mantém a faixa montada durante a nova tentativa.
 //   2. Prop `isActive` (default `true`): quando `false`, não registra (e remove ao
-//      desativar) os listeners globais de `scroll`, `scrollend`, `touchstart`,
-//      `wheel`, `keydown` e `window.resize`, evitando reflow em aba oculta.
+//      desativar) os listeners globais de `protegerToqueFora` (`pointerdown`,
+//      `click`, `pointercancel`, `keydown` em captura no `document`), evitando
+//      interceptar toques em aba oculta. Sem barra de atalhos, também nunca
+//      registra listeners de rolagem ou resize.
 import type { Product } from "@/types";
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
@@ -131,12 +133,6 @@ describe("FavoritesView — catálogo parcial com favoritos e prop isActive", ()
       addEventListener() {},
       removeEventListener() {},
     }));
-    vi.stubGlobal("innerHeight", 1000);
-    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
-      cb(0);
-      return 1;
-    });
-    vi.stubGlobal("cancelAnimationFrame", () => {});
     container = document.createElement("div");
     document.body.appendChild(container);
     raiz = createRoot(container);
@@ -268,132 +264,103 @@ describe("FavoritesView — catálogo parcial com favoritos e prop isActive", ()
     });
   });
 
-  describe("prop isActive controla os listeners globais da barra de atalhos", () => {
-    const eventosGlobaisDoc = [
-      "scroll",
-      "scrollend",
-      "touchstart",
-      "wheel",
+  describe("prop isActive controla os listeners globais de protegerToqueFora", () => {
+    const eventosDeProtecao = [
+      "pointerdown",
+      "click",
+      "pointercancel",
       "keydown",
     ];
+    const eventosDeRolagem = ["scroll", "scrollend", "touchstart", "wheel"];
+    const emCaptura = (opcoes: unknown) =>
+      opcoes === true ||
+      (typeof opcoes === "object" &&
+        opcoes !== null &&
+        (opcoes as AddEventListenerOptions).capture === true);
 
-    it("com isActive=false não registra os 6 listeners globais e scroll/resize não chama getBoundingClientRect", async () => {
+    it("com isActive=false não registra listeners globais em document nem window", async () => {
       const docAdd = vi.spyOn(document, "addEventListener");
       const winAdd = vi.spyOn(window, "addEventListener");
 
       await montar(quatroCategorias, false);
 
+      const monitorados = [...eventosDeProtecao, ...eventosDeRolagem];
       const registradosDoc = docAdd.mock.calls
         .map(([tipo]) => tipo)
-        .filter((tipo) => eventosGlobaisDoc.includes(tipo));
+        .filter((tipo) => monitorados.includes(tipo));
       const registradosWin = winAdd.mock.calls
         .map(([tipo]) => tipo)
         .filter((tipo) => tipo === "resize");
       expect(registradosDoc).toEqual([]);
       expect(registradosWin).toEqual([]);
-
-      const espioes = [...container.querySelectorAll("section")].map((sec) => {
-        const fn = vi.fn(
-          () => ({ top: 100, bottom: 200, height: 100 }) as DOMRect,
-        );
-        sec.getBoundingClientRect = fn;
-        return fn;
-      });
-
-      act(() => {
-        document.dispatchEvent(new Event("scroll"));
-        window.dispatchEvent(new Event("resize"));
-      });
-      for (const fn of espioes) {
-        expect(fn).not.toHaveBeenCalled();
-      }
     });
 
-    it("alternar isActive true -> false remove todos os 6 listeners e para de medir; false -> true volta a ouvir", async () => {
+    it("alternar isActive true -> false remove os listeners de protegerToqueFora; false -> true volta a registrar", async () => {
+      const docAdd = vi.spyOn(document, "addEventListener");
       const docRemove = vi.spyOn(document, "removeEventListener");
-      const winRemove = vi.spyOn(window, "removeEventListener");
+      const winAdd = vi.spyOn(window, "addEventListener");
 
       await montar(quatroCategorias, true);
 
-      const secoes = [...container.querySelectorAll("section")];
-      const topos = [-400, 100, 700, 1000];
-      const espioes = secoes.map((sec, i) => {
-        const fn = vi.fn(
-          () =>
-            // eslint-disable-next-line security/detect-object-injection -- índice de lista fixa do teste
-            ({ top: topos[i], bottom: topos[i] + 100, height: 100 }) as DOMRect,
-        );
-        sec.getBoundingClientRect = fn;
-        return fn;
-      });
+      const registradosAtivo = docAdd.mock.calls
+        .filter(([, , opcoes]) => emCaptura(opcoes))
+        .map(([tipo]) => tipo);
+      expect(registradosAtivo).toEqual(
+        expect.arrayContaining(eventosDeProtecao),
+      );
+      expect(
+        docAdd.mock.calls
+          .map(([tipo]) => tipo)
+          .filter((tipo) => eventosDeRolagem.includes(tipo)),
+      ).toEqual([]);
+      expect(
+        winAdd.mock.calls
+          .map(([tipo]) => tipo)
+          .filter((tipo) => tipo === "resize"),
+      ).toEqual([]);
 
-      const ativo = () =>
-        [...container.querySelectorAll('nav[aria-label="Categorias"] button')]
-          .filter((b) => b.getAttribute("aria-current") === "true")
-          .map((b) => b.textContent);
-
-      // Controle positivo (ativa): scroll mede e troca para Papelaria.
-      act(() => {
-        document.dispatchEvent(new Event("scroll"));
-      });
-      expect(espioes[0]).toHaveBeenCalled();
-      expect(ativo()).toEqual(["Papelaria 1"]);
-
-      for (const fn of espioes) fn.mockClear();
       docRemove.mockClear();
-      winRemove.mockClear();
 
-      // Desativa a aba: todos os 6 listeners saem e scroll/resize não mede mais.
+      // Desativa a aba: todos os listeners de protegerToqueFora saem.
       await montar(quatroCategorias, false);
 
-      const removidosDoc = docRemove.mock.calls
-        .map(([tipo]) => tipo)
-        .filter((tipo) => eventosGlobaisDoc.includes(tipo));
-      const removidosWin = winRemove.mock.calls
-        .map(([tipo]) => tipo)
-        .filter((tipo) => tipo === "resize");
-      expect(removidosDoc).toEqual(expect.arrayContaining(eventosGlobaisDoc));
-      expect(removidosWin).toEqual(["resize"]);
+      const removidosInativo = docRemove.mock.calls
+        .filter(([, , opcoes]) => emCaptura(opcoes))
+        .map(([tipo]) => tipo);
+      expect(removidosInativo).toEqual(
+        expect.arrayContaining(eventosDeProtecao),
+      );
 
-      topos[0] = -800;
-      topos[1] = -400;
-      topos[2] = 100;
-      act(() => {
-        document.dispatchEvent(new Event("scroll"));
-        window.dispatchEvent(new Event("resize"));
-      });
-      for (const fn of espioes) {
-        expect(fn).not.toHaveBeenCalled();
-      }
-      expect(ativo()).toEqual(["Papelaria 1"]);
+      docAdd.mockClear();
 
-      // Reativa a aba: volta a ouvir scroll normalmente.
+      // Reativa a aba: volta a registrar os listeners de protegerToqueFora.
       await montar(quatroCategorias, true);
-      act(() => {
-        document.dispatchEvent(new Event("scroll"));
-      });
-      expect(espioes[0]).toHaveBeenCalled();
-      expect(ativo()).toEqual(["Roupas 1"]);
+
+      const registradosReativo = docAdd.mock.calls
+        .filter(([, , opcoes]) => emCaptura(opcoes))
+        .map(([tipo]) => tipo);
+      expect(registradosReativo).toEqual(
+        expect.arrayContaining(eventosDeProtecao),
+      );
     });
 
-    it("sem passar isActive (default true): scroll continua atualizando o atalho ativo", async () => {
+    it("sem passar isActive (default true): registra os listeners de protegerToqueFora e remove ao desmontar", async () => {
+      const docAdd = vi.spyOn(document, "addEventListener");
+      const docRemove = vi.spyOn(document, "removeEventListener");
+
       await montar(quatroCategorias);
-      const secoes = [...container.querySelectorAll("section")];
-      const topos = [-400, 100, 700, 1000];
-      secoes.forEach((sec, i) => {
-        sec.getBoundingClientRect = () =>
-          // eslint-disable-next-line security/detect-object-injection -- índice de lista fixa do teste
-          ({ top: topos[i], bottom: topos[i] + 100, height: 100 }) as DOMRect;
-      });
-      act(() => {
-        document.dispatchEvent(new Event("scroll"));
-      });
-      const ativo = [
-        ...container.querySelectorAll('nav[aria-label="Categorias"] button'),
-      ]
-        .filter((b) => b.getAttribute("aria-current") === "true")
-        .map((b) => b.textContent);
-      expect(ativo).toEqual(["Papelaria 1"]);
+
+      const registrados = docAdd.mock.calls
+        .filter(([, , opcoes]) => emCaptura(opcoes))
+        .map(([tipo]) => tipo);
+      expect(registrados).toEqual(expect.arrayContaining(eventosDeProtecao));
+
+      act(() => raiz.unmount());
+      const removidos = docRemove.mock.calls
+        .filter(([, , opcoes]) => emCaptura(opcoes))
+        .map(([tipo]) => tipo);
+      expect(removidos).toEqual(expect.arrayContaining(eventosDeProtecao));
+      raiz = createRoot(container);
     });
   });
 });

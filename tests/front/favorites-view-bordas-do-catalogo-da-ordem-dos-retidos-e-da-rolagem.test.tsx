@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 //
 // Buracos de prova da tela de Favoritos achados por MUTAÇÃO (plantar um defeito
-// de uma linha em `FavoritesView.tsx` e ver se algum teste cai). Nove defeitos
+// de uma linha em `FavoritesView.tsx` e ver se algum teste cai). Sete defeitos
 // sobreviviam a todos os testes vizinhos; cada teste abaixo derruba um deles:
 // - "Tentar de novo" do catálogo: enquanto a busca corre a tela volta ao
 //   esqueleto "Carregando favoritos" (sem isso a tela de erro ficava parada,
@@ -17,11 +17,7 @@
 // - o "Tentar agora" da lista COM favoritos também pede o aviso de falha;
 // - o carrinho: o toque do cartão entrega só o produto (o clique não vira
 //   quantidade) e a quantidade que o cartão não informa vale 1;
-// - quem pediu menos movimento (`prefers-reduced-motion`) rola SEM animação,
-//   quem não pediu rola suave;
-// - a tela de erro mostra o motivo que o contexto devolveu;
-// - rolagem de algo que NÃO contém a lista (a própria faixa de atalhos andando
-//   de lado) não muda o atalho ativo.
+// - a tela de erro mostra o motivo que o contexto devolveu.
 import type { Product } from "@/types";
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
@@ -136,11 +132,9 @@ const tresCategorias = [
   produto("c", "Camisa", 30, "Roupas"),
 ];
 
-describe("FavoritesView — bordas do catálogo, da ordem, dos retidos e da rolagem", () => {
+describe("FavoritesView — bordas do catálogo, da ordem e dos retidos", () => {
   let raiz: Root;
   let container: HTMLDivElement;
-  let reduzirMovimento = false;
-  const rolarAteaSecao = vi.fn();
 
   beforeAll(async () => {
     await import("@/views/customer/FavoritesView");
@@ -160,8 +154,6 @@ describe("FavoritesView — bordas do catálogo, da ordem, dos retidos e da rola
     loja.fetchProducts.mockResolvedValue(undefined);
     loja.retentarPendentes.mockResolvedValue(undefined);
     loja.limparIndisponiveis.mockResolvedValue(undefined);
-    reduzirMovimento = false;
-    rolarAteaSecao.mockReset();
     vi.stubGlobal(
       "ResizeObserver",
       class {
@@ -177,17 +169,11 @@ describe("FavoritesView — bordas do catálogo, da ordem, dos retidos e da rola
         disconnect() {}
       },
     );
-    vi.stubGlobal("matchMedia", (consulta: string) => ({
-      matches: consulta.includes("reduce") ? reduzirMovimento : false,
+    vi.stubGlobal("matchMedia", () => ({
+      matches: false,
       addEventListener() {},
       removeEventListener() {},
     }));
-    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
-      cb(0);
-      return 1;
-    });
-    vi.stubGlobal("cancelAnimationFrame", () => {});
-    Element.prototype.scrollIntoView = rolarAteaSecao;
     container = document.createElement("div");
     document.body.appendChild(container);
     raiz = createRoot(container);
@@ -197,8 +183,6 @@ describe("FavoritesView — bordas do catálogo, da ordem, dos retidos e da rola
     act(() => raiz.unmount());
     container.remove();
     vi.unstubAllGlobals();
-    // biome-ignore lint/performance/noDelete: o jsdom não traz o método; remover devolve o estado de antes.
-    delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
   });
 
   async function montar(
@@ -349,25 +333,6 @@ describe("FavoritesView — bordas do catálogo, da ordem, dos retidos e da rola
     );
   });
 
-  it.each([
-    [false, "smooth"],
-    [true, "auto"],
-  ] as const)(
-    "tocar num atalho de categoria: prefers-reduced-motion=%s rola com behavior '%s'",
-    async (reduzir, comportamento) => {
-      reduzirMovimento = reduzir;
-      await montar(tresCategorias);
-      await act(async () => {
-        botao("Roupas 1").click();
-      });
-      expect(rolarAteaSecao).toHaveBeenCalledTimes(1);
-      expect(rolarAteaSecao).toHaveBeenCalledWith({
-        behavior: comportamento,
-        block: "start",
-      });
-    },
-  );
-
   it("lista vazia com erro: a tela de erro mostra o motivo e o botão relê os favoritos", async () => {
     loja.erro = "Servidor fora do ar.";
     await montar([]);
@@ -378,39 +343,5 @@ describe("FavoritesView — bordas do catálogo, da ordem, dos retidos e da rola
       botao("Tentar de novo").click();
     });
     expect(loja.refresh).toHaveBeenCalledTimes(1);
-  });
-
-  it("rolar a faixa de atalhos (que não contém a lista) não muda o atalho ativo", async () => {
-    await montar(tresCategorias);
-    const ativo = () =>
-      [...container.querySelectorAll('nav[aria-label="Categorias"] button')]
-        .filter((b) => b.getAttribute("aria-current") === "true")
-        .map((b) => b.textContent);
-    expect(ativo()).toEqual(["Brinquedos 1"]);
-
-    // A seção "Roupas" passou da linha de 35% da tela: uma rolagem DA LISTA
-    // (janela) a tornaria ativa...
-    const secoes = [...container.querySelectorAll("section")];
-    const topos = new Map([
-      ["Brinquedos", -400],
-      ["Papelaria", -300],
-      ["Roupas", 100],
-    ]);
-    for (const sec of secoes) {
-      const top = topos.get(sec.dataset.secao ?? "") ?? 0;
-      sec.getBoundingClientRect = () =>
-        ({ top, bottom: top + 100, height: 100 }) as DOMRect;
-    }
-    const faixa = container.querySelector('nav[aria-label="Categorias"]')!;
-    await act(async () => {
-      faixa.dispatchEvent(new Event("scroll"));
-    });
-    // ...mas a rolagem foi da faixa de atalhos, e ela não diz nada sobre a lista.
-    expect(ativo()).toEqual(["Brinquedos 1"]);
-
-    await act(async () => {
-      document.dispatchEvent(new Event("scroll"));
-    });
-    expect(ativo()).toEqual(["Roupas 1"]);
   });
 });

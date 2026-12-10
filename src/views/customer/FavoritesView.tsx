@@ -41,8 +41,8 @@ interface FavoritesViewProps {
   onProductClick: (productId: string) => void;
   onNavigate: (view: View) => void;
   selectedProductId?: string;
-  /** Controla se a aba está visível: inativa desliga os listeners globais de
-   * rolagem/teclado/resize dos atalhos de categoria, evitando reflow em aba oculta. */
+  /** Controla se a aba está visível: inativa desliga a escuta global da
+   * lista de ordem (`protegerToqueFora`), evitando interceptar toques em outra aba. */
   isActive?: boolean;
   /** O carrinho do App (mesma função que a Home recebe). Sem ela os cards
    * ficam sem como adicionar: viram "Ver produto" em vez de fingir que
@@ -57,18 +57,7 @@ interface FavoritesViewProps {
 
 /** Quantos itens cada categoria mostra antes de "Ver todos". */
 const ITENS_POR_CATEGORIA = 3;
-/** Atalhos de categoria só valem a pena a partir de 3 categorias. */
-const CATEGORIAS_PARA_ATALHOS = 3;
 const SEM_CATEGORIA = "Outros";
-const TECLAS_DE_ROLAGEM = new Set([
-  "PageUp",
-  "PageDown",
-  "Home",
-  "End",
-  "ArrowUp",
-  "ArrowDown",
-  " ",
-]);
 
 const textoDeProdutos = (n: number) =>
   `${n} ${n === 1 ? "produto" : "produtos"}`;
@@ -268,8 +257,6 @@ export const FavoritesView = React.memo(function FavoritesView({
   const [expandidas, setExpandidas] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
-  const [categoriaAtiva, setCategoriaAtiva] = useState("");
-  const travarRef = useRef<(() => void) | null>(null);
 
   const { descontos, secoes, total } = useMemo(() => {
     const promocionais = new Set<string>();
@@ -311,154 +298,6 @@ export const FavoritesView = React.memo(function FavoritesView({
   }, [favorites, comDesconto, ordem]);
 
   const idDaSecao = (indice: number) => `${idBase}-secao-${indice}`;
-  const mostrarAtalhos = secoes.length >= CATEGORIAS_PARA_ATALHOS;
-  const chaveDasSecoes = secoes.map((secao) => secao.nome).join("\u0000");
-  const atalhoAtivo = secoes.some((secao) => secao.nome === categoriaAtiva)
-    ? categoriaAtiva
-    : (secoes[0]?.nome ?? "");
-
-  // O atalho ativo acompanha a seção que está na tela, nos DOIS sentidos da
-  // rolagem. Calculado por POSIÇÃO a cada rolagem (e não por "seção que
-  // entrou"): um observador de interseção só avisa de quem entra, e rolando
-  // para cima a seção de cima nunca "entra" de novo. Regra: ativa é a última
-  // seção cujo topo já passou de 35% da altura da tela; no fim da página, a
-  // última (seções curtas no fim nunca chegariam ao topo). A rolagem pode ser
-  // da janela ou de um contêiner: o `capture` pega as duas.
-  useEffect(() => {
-    if (!mostrarAtalhos || !isActive) return;
-    let quadro = 0;
-    let pendente = false;
-    const calcular = (alvo: EventTarget | null) => {
-      const secoesEl =
-        listaRef.current?.querySelectorAll<HTMLElement>("[data-secao]");
-      if (!secoesEl || secoesEl.length === 0) return;
-      // Rolagem de algo que não contém a lista (ex.: a faixa de atalhos
-      // andando de lado) não diz nada sobre a seção em vista.
-      if (alvo instanceof Element && !alvo.contains(listaRef.current)) return;
-      const rolado = alvo instanceof Element ? alvo : document.documentElement;
-      const noFim =
-        rolado.scrollHeight > rolado.clientHeight + 2 &&
-        rolado.scrollTop + rolado.clientHeight >= rolado.scrollHeight - 2;
-      let ativa = secoesEl[0];
-      if (noFim) {
-        ativa = secoesEl[secoesEl.length - 1];
-      } else {
-        const linha = window.innerHeight * 0.35;
-        for (const el of secoesEl) {
-          if (el.getBoundingClientRect().top <= linha) ativa = el;
-        }
-      }
-      const nome = ativa.dataset.secao;
-      if (nome) setCategoriaAtiva(nome);
-    };
-    // Toque num atalho: o chip tocado vale até a rolagem suave ACABAR. Sem
-    // isso o chip perderia o destaque no primeiro quadro (a posição ainda é a
-    // antiga), passaria por todas as seções do caminho e, numa seção curta
-    // perto do fim, a última tomaria o destaque. Quem solta a trava: o evento
-    // `scrollend` (quando o navegador tem), ~150ms sem rolagem (nem todo
-    // celular dispara `scrollend`), o teto de ~1s, ou o usuário pegando o
-    // comando (toque, roda do mouse, tecla de rolagem). Soltar NÃO recalcula:
-    // a próxima rolagem manual é que volta a mandar.
-    // O Chrome dispara um `scrollend` ESPÚRIO logo no começo da rolagem suave
-    // (medido: 1ms depois do primeiro `scroll`, ainda na posição inicial); por
-    // isso o `scrollend` só vale depois que a posição realmente andou.
-    let travado = false;
-    let posicaoInicial: number | null = null;
-    let andou = false;
-    let ocioso: ReturnType<typeof setTimeout> | undefined;
-    let teto: ReturnType<typeof setTimeout> | undefined;
-    const liberar = () => {
-      travado = false;
-      clearTimeout(ocioso);
-      clearTimeout(teto);
-    };
-    const esperarFimDaRolagem = (ms: number) => {
-      clearTimeout(ocioso);
-      ocioso = setTimeout(liberar, ms);
-    };
-    travarRef.current = () => {
-      travado = true;
-      posicaoInicial = null;
-      andou = false;
-      clearTimeout(teto);
-      teto = setTimeout(liberar, 1000);
-      // Se a página nem chegar a rolar (já estava lá), nenhum scroll virá.
-      esperarFimDaRolagem(300);
-    };
-    const aoRolar = (evento: Event) => {
-      if (travado) {
-        const posicao = (
-          evento.target instanceof Element
-            ? evento.target
-            : document.documentElement
-        ).scrollTop;
-        if (posicaoInicial === null) posicaoInicial = posicao;
-        else if (posicao !== posicaoInicial) andou = true;
-        esperarFimDaRolagem(150);
-        return;
-      }
-      agendar(evento);
-    };
-    const agendar = (evento: Event) => {
-      if (pendente) return;
-      pendente = true;
-      quadro = window.requestAnimationFrame(() => {
-        pendente = false;
-        // Um quadro agendado ANTES do toque não pode sobrescrevê-lo.
-        if (!travado) calcular(evento.target);
-      });
-    };
-    const aoFimDaRolagem = () => {
-      if (andou) liberar();
-    };
-    const aoAssumirComando = (evento: Event) => {
-      if (
-        evento.type === "keydown" &&
-        !TECLAS_DE_ROLAGEM.has((evento as KeyboardEvent).key)
-      ) {
-        return;
-      }
-      liberar();
-    };
-    const opcoes = { capture: true, passive: true } as const;
-    document.addEventListener("scroll", aoRolar, opcoes);
-    document.addEventListener("scrollend", aoFimDaRolagem, opcoes);
-    document.addEventListener("touchstart", aoAssumirComando, opcoes);
-    document.addEventListener("wheel", aoAssumirComando, opcoes);
-    document.addEventListener("keydown", aoAssumirComando, opcoes);
-    window.addEventListener("resize", aoRolar, { passive: true });
-    return () => {
-      document.removeEventListener("scroll", aoRolar, { capture: true });
-      document.removeEventListener("scrollend", aoFimDaRolagem, {
-        capture: true,
-      });
-      document.removeEventListener("touchstart", aoAssumirComando, {
-        capture: true,
-      });
-      document.removeEventListener("wheel", aoAssumirComando, {
-        capture: true,
-      });
-      document.removeEventListener("keydown", aoAssumirComando, {
-        capture: true,
-      });
-      window.removeEventListener("resize", aoRolar);
-      if (pendente) window.cancelAnimationFrame(quadro);
-      liberar();
-      travarRef.current = null;
-    };
-  }, [mostrarAtalhos, chaveDasSecoes, isActive]);
-
-  const irParaSecao = (nome: string, indice: number) => {
-    setCategoriaAtiva(nome);
-    travarRef.current?.();
-    const reduzir = window.matchMedia?.(
-      "(prefers-reduced-motion: reduce)",
-    ).matches;
-    document.getElementById(idDaSecao(indice))?.scrollIntoView?.({
-      behavior: reduzir ? "auto" : "smooth",
-      block: "start",
-    });
-  };
 
   const alternarSecao = (nome: string) => {
     setExpandidas((atual) => {
@@ -869,25 +708,6 @@ export const FavoritesView = React.memo(function FavoritesView({
         </div>
       )}
 
-      {mostrarAtalhos && (
-        <nav
-          aria-label="Categorias"
-          className="favorites-atalhos mx-4 mb-1 flex min-w-0 gap-2 overflow-x-auto pb-1 lg:mx-0"
-        >
-          {secoes.map((secao, indice) => (
-            <button
-              key={secao.nome}
-              type="button"
-              className="favorites-chip"
-              aria-current={atalhoAtivo === secao.nome ? "true" : undefined}
-              onClick={() => irParaSecao(secao.nome, indice)}
-            >
-              {secao.nome} {secao.itens.length}
-            </button>
-          ))}
-        </nav>
-      )}
-
       {total === 0 && (
         <div
           data-favoritos-painel="filtro"
@@ -926,10 +746,9 @@ export const FavoritesView = React.memo(function FavoritesView({
           return (
             <section
               key={secao.nome}
-              id={idDaSecao(indice)}
               data-secao={secao.nome}
               aria-labelledby={idTitulo}
-              className="scroll-mt-4 pt-5"
+              className="pt-5"
             >
               <div
                 data-favoritos-secao-titulo=""

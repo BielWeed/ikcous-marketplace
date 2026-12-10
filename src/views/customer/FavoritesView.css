@@ -1,7 +1,7 @@
 /* Somente a tela de Favoritos: a linha do produto é o ProductCard em layout "linha";
    o card em grade das outras telas não muda. */
 
-/* Chip compacto: "Com desconto", "Ordem", atalhos de categoria e "Ver todos".
+/* Chip compacto: "Com desconto", "Ordem" e "Ver todos".
    Alvo de toque de 44px; marca neutra (preto/branco), cor só com significado. */
 .favorites-chip {
   display: inline-flex;
@@ -39,14 +39,6 @@
   border-color: transparent;
   background: hsl(var(--muted));
   font-size: 14px;
-}
-
-.favorites-atalhos {
-  scrollbar-width: none;
-}
-
-.favorites-atalhos::-webkit-scrollbar {
-  display: none;
 }
 
 /* Botões genéricos da linha (nome, carrinho) não herdam estilo do coração:
@@ -104,25 +96,7 @@
     border-radius: 10px;
   }
 
-  [data-favoritos-view] .favorites-atalhos {
-    gap: 0.5rem;
-    padding: 0.25rem;
-    scrollbar-width: thin;
-  }
-
-  [data-favoritos-view] .favorites-atalhos::-webkit-scrollbar {
-    display: block;
-  }
-
-  [data-favoritos-view] .favorites-atalhos .favorites-chip {
-    max-inline-size: 22rem;
-    min-inline-size: 0;
-    padding-block: 0.375rem;
-    overflow-wrap: anywhere;
-    white-space: normal;
-  }
-
-  /* Avisos continuam no fluxo: não cobrem os atalhos nem os cartões.
+  /* Avisos continuam no fluxo: não cobrem os cartões.
      O de indisponíveis pode ter texto longo e quebrar antes do botão. */
   [data-favoritos-view] [data-favoritos-aviso] {
     display: flex;

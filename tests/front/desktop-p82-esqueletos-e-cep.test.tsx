@@ -204,13 +204,9 @@ describe("P82 A — esqueleto de Favoritos sem reserva de altura desconhecida", 
     ).toBe(true);
   });
 
-  it.each([
-    [1, false],
-    [2, false],
-    [3, true],
-  ] as const)(
-    "do carregamento para %i categoria(s), atalhos presentes: %s",
-    (quantidade, temAtalhos) => {
+  it.each([1, 2, 3])(
+    "do carregamento para %i categoria(s), sem barra de atalhos",
+    (quantidade) => {
       const lista = montarCarregando();
       expect(dePc(lista)).not.toContain("lg:mt-[116px]");
       const produtos = Array.from({ length: quantidade }, (_, indice) => ({
@@ -223,8 +219,8 @@ describe("P82 A — esqueleto de Favoritos sem reserva de altura desconhecida", 
         container.querySelector('[aria-label="Carregando favoritos"]'),
       ).toBeNull();
       expect(
-        container.querySelector('nav[aria-label="Categorias"]') !== null,
-      ).toBe(temAtalhos);
+        container.querySelector('nav[aria-label="Categorias"]'),
+      ).toBeNull();
       expect(container.querySelectorAll("section[data-secao]")).toHaveLength(
         quantidade,
       );
