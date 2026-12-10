@@ -596,3 +596,27 @@
     grid-column: 6;
   }
 }
+
+/* Celular (320-360 px e letra ampliada): a barra fixa da ficha do pedido
+   empilha quando "Cancelar" e "Avançar" não cabem lado a lado e libera a
+   altura fixa (`h-11`) para texto em várias linhas. Em 390 px a 100%
+   (106 + 8 + 168 <= 358 px) fica numa linha só com 44 px; >= 1024 px segue
+   regido pelo bloco acima. */
+@media (width < 1024px) {
+  [data-pedidos-acoes-ficha] > div {
+    flex-wrap: wrap;
+  }
+
+  [data-pedidos-acoes-ficha] button {
+    height: auto;
+    min-height: 2.75rem;
+    max-width: 100%;
+    padding-block: 0.5rem;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  [data-pedidos-acoes-ficha] button.flex-1 {
+    min-width: min(100%, 10.5rem);
+  }
+}

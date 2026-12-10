@@ -65,6 +65,7 @@ import {
   recusaDeDescontoMaiorQueSubtotal,
   recusaDeEstoqueDaVenda,
 } from "@/lib/erro-da-venda-presencial";
+import { destravarAudioDoLeitor } from "@/lib/feedback-do-leitor";
 import type { Leitura } from "@/lib/leitor/decodificador";
 import { NOME_DE_VENDA_SEM_CLIENTE } from "@/lib/nome-da-cliente-no-balcao";
 import {
@@ -1208,7 +1209,10 @@ export function AdminPdvView({
               tabIndex={modoDeProduto === "bipar" ? 0 : -1}
               aria-controls="leitor-do-balcao"
               onKeyDown={teclarNosModos}
-              onClick={() => setModoDeProduto("bipar")}
+              onClick={() => {
+                destravarAudioDoLeitor();
+                setModoDeProduto("bipar");
+              }}
             >
               <ScanBarcode aria-hidden="true" className="pdv-cyan size-5" />
               <span>Câmera</span>

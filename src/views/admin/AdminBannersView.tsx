@@ -109,7 +109,7 @@ import {
   rascunhoSobreOBannerDeHoje,
   situacaoDoRascunhoDoBanner,
 } from "@/lib/rascunho-do-banner";
-import { recusaDeFoto } from "@/lib/recusa-de-foto";
+import { ehHeic, prepararFoto, recusaDeFoto } from "@/lib/recusa-de-foto";
 import { distanciaCurta } from "@/lib/tempo-relativo";
 import {
   cn,
@@ -2339,10 +2339,22 @@ export const AdminBannersView = memo(function AdminBannersView({
   };
 
   const enviarArquivo = async (file: File, aoIniciar?: () => void) => {
-    const recusa = recusaDeFoto(file);
-    if (recusa) {
-      toast.error(recusa);
-      return;
+    let arquivoPronto = file;
+    if (ehHeic(file)) {
+      const geracaoAntesDoPreparo = geracaoDoEditor.current;
+      const preparada = await prepararFoto(file);
+      if (geracaoAntesDoPreparo !== geracaoDoEditor.current) return;
+      if (preparada.recusa !== null) {
+        toast.error(preparada.recusa);
+        return;
+      }
+      arquivoPronto = preparada.arquivo;
+    } else {
+      const recusa = recusaDeFoto(file);
+      if (recusa) {
+        toast.error(recusa);
+        return;
+      }
     }
     if (isOffline) {
       toast.error("Sem conexão com a internet", {
@@ -2371,7 +2383,7 @@ export const AdminBannersView = memo(function AdminBannersView({
     try {
       const url = await comPrazo(
         // Com as 3 cópias reduzidas (miniaturas da loja grátis).
-        uploadBannerImage(file, { piramide: gerarPiramide }),
+        uploadBannerImage(arquivoPronto, { piramide: gerarPiramide }),
         PRAZO_DO_ENVIO_MS,
         undefined,
         apagarEnvioTardio,

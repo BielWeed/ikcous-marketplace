@@ -29,7 +29,7 @@ export interface ConfirmacaoFinanceira {
   readonly sentido?: 1 | -1 | 0;
   readonly linhas?: readonly {
     readonly rotulo: string;
-    readonly texto: string;
+    readonly texto: ReactNode;
   }[];
   readonly nota?: string;
 }

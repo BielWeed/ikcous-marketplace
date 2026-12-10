@@ -53,6 +53,7 @@ import {
   criarRecuoDaFila,
   falhasPassageirasDaFila,
 } from "@/lib/recuo-da-fila-offline";
+import { converterHeicParaJpeg, ehHeic } from "@/lib/recusa-de-foto";
 import { redimensionarImagem } from "@/lib/redimensiona-imagem";
 import {
   criarReligadorDaFila,
@@ -3647,12 +3648,20 @@ export function useProducts({
 
         for (const file of files) {
           try {
+            let entrada = file;
+            if (ehHeic(file)) {
+              const convertida = await converterHeicParaJpeg(file);
+              if (!convertida) {
+                throw new Error("A imagem não abre neste aparelho.");
+              }
+              entrada = convertida;
+            }
             // Laudo 0109 (C2): o arquivo cru do celular (foto de 12 MP = vários
             // MB) ia inteiro ao bucket e era servido a quem escapar do pipeline
             // de render. Redimensiona ANTES do upload — e `redimensionarImagem`
             // é fail-open: na falha volta o próprio arquivo, o upload segue.
             const pronto = await arquivoJpegSemExif(
-              await redimensionarImagem(file),
+              await redimensionarImagem(entrada),
             );
             const fileExt = pronto.name.split(".").pop() ?? "";
             // Com `opcoes.piramide` (só o painel a entrega), as 3 cópias
