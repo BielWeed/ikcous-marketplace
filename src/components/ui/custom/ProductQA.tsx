@@ -194,7 +194,7 @@ export function ProductQA({
         setReplyText("");
         setEdicao(null);
       }
-      void getQuestionsByProduct(productId);
+      void getQuestionsByProduct(productId, { silencioso: true });
     } catch (erro) {
       console.error("[ProductQA] Falha ao enviar resposta:", erro);
     } finally {

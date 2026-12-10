@@ -175,7 +175,9 @@ describe("ProductQA — resposta da loja no teto", () => {
       },
       { onConflict: expect.any(Function) },
     );
-    expect(getQuestionsByProduct).toHaveBeenCalledExactlyOnceWith("prod-1");
+    expect(getQuestionsByProduct).toHaveBeenCalledExactlyOnceWith("prod-1", {
+      silencioso: true,
+    });
     expect(document.getElementById("qa-reply-q1")).toBeNull();
   });
 
@@ -189,7 +191,9 @@ describe("ProductQA — resposta da loja no teto", () => {
       botaoEnviarResposta().click();
     });
 
-    expect(getQuestionsByProduct).toHaveBeenCalledExactlyOnceWith("prod-1");
+    expect(getQuestionsByProduct).toHaveBeenCalledExactlyOnceWith("prod-1", {
+      silencioso: true,
+    });
     const area = document.getElementById("qa-reply-q1") as HTMLTextAreaElement;
     expect(area).not.toBeNull();
     expect(area.value).toBe("Resposta que não foi salva");
