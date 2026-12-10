@@ -18,6 +18,7 @@ import type {
   EstadoDaVenda,
   ItemDoCupom,
 } from "@/hooks/useVendaPresencial";
+import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
 import { guardarCodigoParaCadastro } from "@/lib/codigo-para-cadastro";
 import {
   MENSAGEM_DE_REDE_DA_VENDA,
@@ -233,6 +234,20 @@ export function CupomDaVenda({
     if (aoRetomarBusca) aoRetomarBusca();
     else document.getElementById("busca-manual-de-produto")?.focus();
   }, [escolha, confirmandoCancelamento, aoRetomarBusca]);
+
+  const perguntaLimparAberta =
+    Boolean(limparCupom) &&
+    temVendaParaCancelar &&
+    confirmandoCancelamento &&
+    !estado.enviando;
+  useVoltarFechaAFolha(
+    perguntaLimparAberta,
+    () => {
+      if (estado.etapa === "cupom") devolverFocoDaBuscaRef.current = true;
+      setConfirmandoCancelamento(false);
+    },
+    true,
+  );
 
   // Leitor de tela: o +/− só mudava um número na linha, sem fala, e o
   // "Remover" (quantidade 1) sumia levando o foco junto. O toque guarda o que

@@ -11,6 +11,7 @@
 
 import { Button } from "@/components/ui/button";
 import type { ResultadoDaAnulacao } from "@/hooks/useAnularVendaDoBalcao";
+import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
 import {
   FRASE_DO_ESTOQUE_NA_ANULACAO,
   FRASE_MOTIVO_OBRIGATORIO,
@@ -91,6 +92,24 @@ export function AnularVendaDoBalcao({
     return marcarOperacaoSensivel("anulacao-da-venda-do-balcao");
   }, [protegido]);
 
+  function fechar(): void {
+    devolverFoco.current = true;
+    setAberto(false);
+    setErro(null);
+  }
+
+  // Voltar do celular fecha só a pergunta "Anular venda" em vez de sair do
+  // recibo ou da ficha do pedido; com a anulação em voo, devolve `false` para
+  // manter o formulário aberto.
+  useVoltarFechaAFolha(
+    aberto && resultado === null,
+    () => {
+      if (emVoo.current) return false;
+      fechar();
+    },
+    true,
+  );
+
   if (resultado) {
     return (
       <p role="status" className="pdv-notice">
@@ -125,12 +144,6 @@ export function AnularVendaDoBalcao({
         Anular venda
       </Button>
     );
-  }
-
-  function fechar(): void {
-    devolverFoco.current = true;
-    setAberto(false);
-    setErro(null);
   }
 
   // Esc fecha a pergunta, menos com a anulação em andamento (ela segue).

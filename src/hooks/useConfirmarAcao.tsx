@@ -84,7 +84,11 @@ export function useConfirmarAcao(
 
   // Tela que some com a pergunta aberta: quem espera recebe "não".
   useEffect(() => () => resolverRef.current?.(false), []);
-  useVoltarFechaAFolha(aberta, () => responder(false));
+  // `antesDaGuarda: true`: em navegadores reais, o ouvinte do App roda antes
+  // dos locais; sem prioridade, tanto o Voltar físico quanto o `history.back()`
+  // disparado ao clicar em "Cancelar" caem no `backOverride` da tela por baixo
+  // (ex.: fechando o FechamentoDaVenda inteiro em vez de só o diálogo).
+  useVoltarFechaAFolha(aberta, () => responder(false), true);
 
   const dialogo = (
     <AlertDialog open={aberta} onOpenChange={(o) => !o && responder(false)}>
