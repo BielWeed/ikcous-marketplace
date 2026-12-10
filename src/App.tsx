@@ -691,6 +691,7 @@ const AppContent = () => {
     adminStatus,
     adminVerificacaoFalhou,
     loading: authLoading,
+    restaurarDestinoGoogle,
   } = useAuth();
   const {
     products,
@@ -1027,6 +1028,11 @@ const AppContent = () => {
   useLayoutEffect(() => {
     adminStatusRef.current = adminStatus;
   }, [adminStatus]);
+
+  const restaurarDestinoGoogleRef = useRef(restaurarDestinoGoogle);
+  useLayoutEffect(() => {
+    restaurarDestinoGoogleRef.current = restaurarDestinoGoogle;
+  }, [restaurarDestinoGoogle]);
 
   // Lido pelo Voltar do aparelho (syncWithUrl, "popstate"): uma retomada de
   // pagamento ainda ligada faz do checkout vazio uma tela com motivo de abrir.
@@ -1648,7 +1654,8 @@ const AppContent = () => {
           const entradaDoLogin = globalThis.history.state;
           const substituindoEntradaDeLogin =
             opts?.trocarEntradaDeLogin &&
-            ((fromView === "auth" &&
+            (((fromView === "auth" ||
+              /^\/auth\/?$/i.test(globalThis.location.pathname)) &&
               targetView !== "auth" &&
               entradaDoLogin?.view === "auth") ||
               (fromView === "admin-login" &&
@@ -1656,12 +1663,40 @@ const AppContent = () => {
                 (entradaDoLogin?.view === "admin-login" ||
                   /^\/admin-login\/?$/i.test(globalThis.location.pathname))));
           if (substituindoEntradaDeLogin) {
-            state.from = entradaDoLogin?.from;
-            if (entradaDoLogin?.from === targetView) {
-              if (entradaDoLogin?.haEntradaAntes) state.loginTrocado = true;
-              else state.from = undefined;
+            if (entradaDoLogin?.retornoGoogle === true) {
+              // Retorno do Google: a entrada atrás de /auth é fora da loja
+              // (accounts.google.com). Garante uma base da loja antes do
+              // destino (ou o Home Trap se o destino já for a vitrine) para
+              // que o Voltar do celular fique dentro da loja.
+              if (targetView === "home") {
+                state.from = undefined;
+                state.trap = true;
+                globalThis.history.replaceState(
+                  { view: "home", trap: true, isBase: true },
+                  "",
+                  path,
+                );
+                globalThis.history.pushState(state, "", path);
+              } else {
+                state.from = "home";
+                globalThis.history.replaceState(
+                  { view: "home" },
+                  "",
+                  caminhoDaHomeRef.current(),
+                );
+                globalThis.history.pushState(state, "", path);
+              }
+            } else {
+              state.from = entradaDoLogin?.from;
+              if (entradaDoLogin?.from === targetView) {
+                if (entradaDoLogin?.haEntradaAntes) state.loginTrocado = true;
+                else {
+                  state.from = undefined;
+                  state.loginTrocadoSemOrigem = true;
+                }
+              }
+              globalThis.history.replaceState(state, "", path);
             }
-            globalThis.history.replaceState(state, "", path);
           } else if (
             fromView === "profile" &&
             targetView === "auth" &&
@@ -2137,6 +2172,7 @@ const AppContent = () => {
       // idempotência própria é necessária: se a chamada #1 tiver sido engolida
       // (transição travada, guarda com ref defasado), `history.state` continua
       // sendo o do login e a chamada #2 refaz o trabalho sozinha.
+      restaurarDestinoGoogleRef.current?.();
       let estadoNoLogin = globalThis.history.state;
       const conta = userRef.current;
       const veioDoPainel =
@@ -2168,8 +2204,13 @@ const AppContent = () => {
         globalThis.history.replaceState(estadoNoLogin, "");
       }
 
-      const destino = destinoPosLogin(estadoNoLogin);
-      if (destino !== null) {
+      const destinoCalculado = destinoPosLogin(estadoNoLogin);
+      if (destinoCalculado !== null) {
+        const destino =
+          estadoNoLogin?.retornoGoogle === true &&
+          destinoCalculado.startsWith("admin")
+            ? "profile"
+            : destinoCalculado;
         // O `id` do perfil pedido segue no state do login (o gate grava
         // {view:"auth", id, requested}) e precisa ser lido AQUI, antes de
         // `handleNavigate` sobrescrever o state com o pushState do destino.
@@ -2463,7 +2504,10 @@ const AppContent = () => {
     // navegador, mais abaixo). O padrão é "efeito" de propósito — reproduz
     // o comportamento de antes de este parâmetro existir, para qualquer
     // chamada futura que não o informe.
-    const syncWithUrl = (origem: "popstate" | "efeito" = "efeito") => {
+    const syncWithUrl = (
+      origem: "popstate" | "efeito" = "efeito",
+      viaBackOverride = false,
+    ) => {
       saveCurrentScroll();
       let path = (
         globalThis.location.pathname.slice(1) || "home"
@@ -2626,13 +2670,67 @@ const AppContent = () => {
           redefinicaoEmCursoRef.current !== user.id &&
           (origem === "popstate" || !isTransitioningRef.current)
         ) {
-          targetView = "profile";
-          if (globalThis.location.pathname !== "/profile") {
-            globalThis.history.replaceState(
-              { view: "profile" },
-              "",
-              "/profile",
-            );
+          if (origem === "efeito") {
+            restaurarDestinoGoogleRef.current?.();
+          }
+          const estadoNoLogin =
+            origem === "efeito" ? globalThis.history.state : null;
+          const veioDoGoogle = estadoNoLogin?.retornoGoogle === true;
+          const destinoCalculado =
+            origem === "efeito"
+              ? (destinoPosLogin(estadoNoLogin) ?? "profile")
+              : "profile";
+          const destino =
+            veioDoGoogle && destinoCalculado.startsWith("admin")
+              ? "profile"
+              : destinoCalculado;
+          const idDoDestino =
+            origem === "efeito"
+              ? idDoDestinoPosLogin(destino, estadoNoLogin)
+              : undefined;
+          const pathDestino =
+            destino === "home"
+              ? caminhoDaHomeRef.current()
+              : VIEWS_COM_ID_NA_URL.has(destino) && idDoDestino
+                ? `/${destino}?id=${idDoDestino}`
+                : `/${destino}`;
+          targetView = destino;
+          if (
+            globalThis.location.pathname + globalThis.location.search !==
+              pathDestino ||
+            veioDoGoogle
+          ) {
+            if (veioDoGoogle && destino !== "home") {
+              globalThis.history.replaceState(
+                { view: "home" },
+                "",
+                caminhoDaHomeRef.current(),
+              );
+              globalThis.history.pushState(
+                idDoDestino === undefined
+                  ? { view: destino, from: "home" }
+                  : { view: destino, id: idDoDestino, from: "home" },
+                "",
+                pathDestino,
+              );
+            } else {
+              const novoEstado: Record<string, unknown> =
+                idDoDestino === undefined
+                  ? { view: destino }
+                  : { view: destino, id: idDoDestino };
+              if (origem === "efeito" && !veioDoGoogle && estadoNoLogin?.from) {
+                novoEstado.from = estadoNoLogin.from;
+                if (estadoNoLogin.from === destino) {
+                  if (estadoNoLogin.haEntradaAntes) {
+                    novoEstado.loginTrocado = true;
+                  } else {
+                    novoEstado.from = undefined;
+                    novoEstado.loginTrocadoSemOrigem = true;
+                  }
+                }
+              }
+              globalThis.history.replaceState(novoEstado, "", pathDestino);
+            }
           }
         }
 
@@ -2675,7 +2773,7 @@ const AppContent = () => {
         }
         const queryId = urlParams.get("id");
         const stateId = globalThis.history.state?.id;
-        const nextSelectedProductId =
+        let nextSelectedProductId =
           queryId ||
           stateId ||
           (targetView !== "product-detail" &&
@@ -2706,7 +2804,7 @@ const AppContent = () => {
             targetView === "favorites" ||
             targetView === "search") &&
           currentViewRef.current === "product-detail";
-        const finalSelectedProductId = isGoingBackToHomeFromProduct
+        let finalSelectedProductId = isGoingBackToHomeFromProduct
           ? null
           : nextSelectedProductId;
 
@@ -2726,21 +2824,75 @@ const AppContent = () => {
           currentViewRef.current === targetView &&
           selectedProductIdRef.current === finalSelectedProductId
         ) {
-          // Já estamos no mesmo destino. Evitar transições e renderizações redundantes.
-          estadoAtualDoHistoricoRef.current = limparEstadoDoHistorico(
-            globalThis.history.state,
-            targetView,
-            finalSelectedProductId,
-          );
-          if (origem === "popstate") {
+          const estadoAnterior = estadoAtualDoHistoricoRef.current;
+          const estadoNovo = globalThis.history.state;
+          const mesmaTelaDoLogin =
+            origem === "popstate" &&
+            !viaBackOverride &&
+            estadoAnterior?.view === targetView &&
+            (estadoAnterior?.id ?? null) === (finalSelectedProductId ?? null) &&
+            estadoNovo?.folhaDePolitica !== true &&
+            !estadoNovo?.modal;
+
+          // Voltar físico/gesto do celular sobre a cópia deixada pelo login:
+          // - Com entrada anterior da loja (`loginTrocado`): pula a cópia com
+          //   mais um `history.back()`, espelhando o `history.go(-2)` da seta.
+          // - Sem entrada anterior (link direto, `loginTrocadoSemOrigem`):
+          //   troca a cópia pela vitrine em vez de recuar para fora da loja.
+          if (
+            mesmaTelaDoLogin &&
+            estadoAnterior?.loginTrocado === true &&
+            estadoNovo?.loginTrocado !== true
+          ) {
+            estadoAtualDoHistoricoRef.current = limparEstadoDoHistorico(
+              estadoNovo,
+              targetView,
+              finalSelectedProductId,
+            );
             cancelarPreloadPendente({
               view: targetView,
               id: finalSelectedProductId ?? undefined,
             });
-          } else {
-            isTransitioningRef.current = false;
+            globalThis.history.back();
+            return;
           }
-          return;
+
+          if (
+            mesmaTelaDoLogin &&
+            estadoAnterior?.loginTrocadoSemOrigem === true &&
+            estadoNovo?.loginTrocadoSemOrigem !== true &&
+            targetView !== "home"
+          ) {
+            if (currentViewRef.current === "checkout") {
+              navegouAntesDaRecargaRef.current = true;
+              esquecerTodosOsPedidosPendentesDoCheckout();
+              esquecerReciboDeVisitanteDoCheckout();
+            }
+            targetView = "home";
+            nextSelectedProductId = null;
+            finalSelectedProductId = null;
+            globalThis.history.replaceState(
+              { view: "home" },
+              "",
+              caminhoDaHomeRef.current(),
+            );
+          } else {
+            // Já estamos no mesmo destino. Evitar transições e renderizações redundantes.
+            estadoAtualDoHistoricoRef.current = limparEstadoDoHistorico(
+              estadoNovo,
+              targetView,
+              finalSelectedProductId,
+            );
+            if (origem === "popstate") {
+              cancelarPreloadPendente({
+                view: targetView,
+                id: finalSelectedProductId ?? undefined,
+              });
+            } else {
+              isTransitioningRef.current = false;
+            }
+            return;
+          }
         }
 
         if (origem === "popstate") {
@@ -2960,6 +3112,7 @@ const AppContent = () => {
       //      é barrado (envio no ar), a sequência não muda e o caminho segue
       //      como sempre.
       let overrideComecouNavegacao = false;
+      const usouBackOverride = Boolean(backOverrideRef.current);
       if (backOverrideRef.current) {
         console.log("[App] Intercepting popstate via backOverrideRef");
         isTransitioningRef.current = true;
@@ -3027,7 +3180,7 @@ const AppContent = () => {
       }
 
       // 3. Sync state with current URL (a menos que o override já navegou)
-      if (!overrideComecouNavegacao) syncWithUrl("popstate");
+      if (!overrideComecouNavegacao) syncWithUrl("popstate", usouBackOverride);
 
       // Reset to forward for next transitions
       const resetTimerId = setTimeout(() => {
