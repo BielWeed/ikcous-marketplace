@@ -240,18 +240,6 @@ const RASCUNHO_BASE: RascunhoDoEndereco = {
 };
 
 describe("rascunho-do-endereco — isolamento, validade e resiliência", () => {
-  async function voltarNoCheckout() {
-    const ultima = onSetBackOverride.mock.calls.at(-1)?.[0] as
-      | (() => () => void)
-      | null
-      | undefined;
-    expect(typeof ultima).toBe("function");
-    await act(async () => {
-      ultima!()();
-    });
-    await drenar();
-  }
-
   beforeEach(() => {
     sessionStorage.clear();
     limparTodosOsRascunhosDoEndereco();
@@ -353,6 +341,45 @@ describe("rascunho-do-endereco — isolamento, validade e resiliência", () => {
     sessionStorage.setItem(chaveCorrompida, "{invalido");
     expect(lerRascunhoDoEndereco(sessionStorage, null, null)).toBeNull();
     expect(sessionStorage.getItem(chaveCorrompida)).toBeNull();
+  });
+
+  it("preserva base completa do rascunho e ignora base incompleta ou de tipo inválido", () => {
+    const baseCompleta = {
+      name: "Casa",
+      cep: "38500-000",
+      street: "Rua Tiradentes",
+      number: "10",
+      complement: "",
+      neighborhood: "Centro",
+      city: "Monte Carmelo",
+      state: "MG",
+      reference: "",
+      recipient_name: "Maria Silva",
+      is_default: true,
+    };
+    salvarRascunhoDoEndereco(sessionStorage, "conta-a", "end-1", {
+      ...RASCUNHO_BASE,
+      base: baseCompleta,
+    });
+    expect(
+      lerRascunhoDoEndereco(sessionStorage, "conta-a", "end-1")?.base,
+    ).toEqual(baseCompleta);
+
+    // Base truncada/adulterada no storage não vira base válida com campos vazios.
+    const chave = `${PREFIXO_DO_RASCUNHO_DO_ENDERECO}u:conta-a:e:end-1`;
+    sessionStorage.setItem(
+      chave,
+      JSON.stringify({
+        ...RASCUNHO_BASE,
+        conta: "conta-a",
+        enderecoId: "end-1",
+        salvoEm: Date.now(),
+        base: { number: "10", is_default: "sim" },
+      }),
+    );
+    expect(
+      lerRascunhoDoEndereco(sessionStorage, "conta-a", "end-1")?.base,
+    ).toBeUndefined();
   });
 
   it("nunca lança quando o armazenamento falha (SecurityError / QuotaExceededError)", () => {
@@ -659,6 +686,186 @@ describe("AddressForm — rascunho em sessionStorage no AddressFormView e no Che
     await abrirAddressFormView("end-1");
     expect(valor("number")).toBe("10");
     expect(valor("complement")).toBe("");
+  });
+
+  it("AddressFormView (edição): rascunho antigo não devolve número 10 por cima do 100 corrigido em outro aparelho", async () => {
+    await abrirAddressFormView("end-1");
+    await digitar("complement", "Fundos");
+    await clicar(botao("Cancelar"));
+
+    // Outro aparelho corrigiu o número de 10 para 100 antes de reabrir aqui.
+    const end1Atualizado: Address = { ...END_1, number: "100" };
+    estadoEnderecos.lista = [end1Atualizado, END_2];
+
+    desmontarERemontarRaiz();
+    await abrirAddressFormView("end-1");
+    expect(valor("number")).toBe("100");
+    expect(valor("complement")).toBe("Fundos");
+
+    updateAddress.mockResolvedValueOnce(true);
+    await enviarFormulario();
+    expect(updateAddress).toHaveBeenCalledTimes(1);
+    expect(updateAddress).toHaveBeenCalledWith(
+      "end-1",
+      { complement: "Fundos" },
+      expect.objectContaining({ original: end1Atualizado }),
+    );
+  });
+
+  it("AddressFormView (edição): rascunho antigo preserva a troca de principal feita em outro aparelho e mantém a escolha quando a cliente mexeu", async () => {
+    // 1) Cliente edita SÓ o complemento (não mexe no principal); outro aparelho
+    //    tira a marca de principal de end-1.
+    await abrirAddressFormView("end-1");
+    await digitar("complement", "Portão lateral");
+    await clicar(botao("Cancelar"));
+
+    const end1SemPrincipal: Address = { ...END_1, is_default: false };
+    estadoEnderecos.lista = [end1SemPrincipal, { ...END_2, is_default: true }];
+
+    desmontarERemontarRaiz();
+    await abrirAddressFormView("end-1");
+    expect(
+      document.getElementById("is_default")?.getAttribute("aria-checked"),
+    ).toBe("false");
+    expect(valor("complement")).toBe("Portão lateral");
+
+    updateAddress.mockResolvedValueOnce(true);
+    await enviarFormulario();
+    expect(updateAddress).toHaveBeenCalledTimes(1);
+    expect(updateAddress).toHaveBeenCalledWith(
+      "end-1",
+      { complement: "Portão lateral" },
+      expect.objectContaining({ original: end1SemPrincipal }),
+    );
+    expect(updateAddress.mock.calls[0][1]).not.toHaveProperty("is_default");
+
+    // 2) Cliente LIGA o principal de propósito em end-2; outro aparelho muda o
+    //    número de 500 para 900. Ao reabrir, o 900 prevalece e só is_default vai.
+    estadoEnderecos.lista = [END_1, END_2];
+    desmontarERemontarRaiz();
+    await abrirAddressFormView("end-2");
+    await clicar(document.getElementById("is_default"));
+    await clicar(botao("Cancelar"));
+
+    const end2Atualizado: Address = { ...END_2, number: "900" };
+    estadoEnderecos.lista = [END_1, end2Atualizado];
+
+    desmontarERemontarRaiz();
+    await abrirAddressFormView("end-2");
+    expect(valor("number")).toBe("900");
+    expect(
+      document.getElementById("is_default")?.getAttribute("aria-checked"),
+    ).toBe("true");
+
+    updateAddress.mockResolvedValueOnce(true);
+    await enviarFormulario();
+    expect(updateAddress).toHaveBeenCalledTimes(2);
+    expect(updateAddress).toHaveBeenLastCalledWith(
+      "end-2",
+      { is_default: true },
+      expect.objectContaining({ original: end2Atualizado }),
+    );
+  });
+
+  it("AddressFormView (edição): descarta rascunho de edição sem base guardada", async () => {
+    salvarRascunhoDoEndereco(sessionStorage, "conta-a", "end-1", {
+      ...RASCUNHO_BASE,
+      number: "10",
+      complement: "Velho sem base",
+    });
+    estadoEnderecos.lista = [
+      { ...END_1, number: "100", complement: "Atual" },
+      END_2,
+    ];
+
+    await abrirAddressFormView("end-1");
+    expect(valor("number")).toBe("100");
+    expect(valor("complement")).toBe("Atual");
+    expect(
+      lerRascunhoDoEndereco(sessionStorage, "conta-a", "end-1"),
+    ).toBeNull();
+  });
+
+  it("AddressFormView (edição): bloco do CEP na restauração acompanha o critério do ramo MESMO endereço", async () => {
+    // 1) Não mexeu no bloco do CEP: recebe o bloco inteiro novo do banco.
+    await abrirAddressFormView("end-1");
+    await digitar("complement", "Fundos");
+    await clicar(botao("Cancelar"));
+
+    const end1OutroCep: Address = {
+      ...END_1,
+      cep: "01310-100",
+      street: "Av. Paulista",
+      number: "500",
+      neighborhood: "Bela Vista",
+      city: "São Paulo",
+      state: "SP",
+    };
+    estadoEnderecos.lista = [end1OutroCep, END_2];
+
+    desmontarERemontarRaiz();
+    await abrirAddressFormView("end-1");
+    expect(valor("cep")).toBe("01310-100");
+    expect(
+      document.querySelector('[data-testid="cartao-do-endereco"]')?.textContent,
+    ).toContain("Av. Paulista");
+    expect(valor("number")).toBe("500");
+    expect(valor("complement")).toBe("Fundos");
+
+    updateAddress.mockResolvedValueOnce(true);
+    await enviarFormulario();
+    expect(updateAddress).toHaveBeenCalledWith(
+      "end-1",
+      { complement: "Fundos" },
+      expect.objectContaining({ original: end1OutroCep }),
+    );
+
+    // 2) Mexeu só na rua e outro aparelho trocou o CEP: o bloco do CEP do
+    //    rascunho fica inteiro (não mistura CEP/cidade novos com rua antiga) e
+    //    não puxa o número de outro imóvel.
+    estadoEnderecos.lista = [END_1, END_2];
+    desmontarERemontarRaiz();
+    await abrirAddressFormView("end-1");
+    await clicar(
+      document.querySelector<HTMLButtonElement>(
+        '[data-testid="cartao-do-endereco"] button',
+      ),
+    );
+    await digitar("street", "Rua Tiradentes, lado B");
+    await clicar(botao("Cancelar"));
+
+    estadoEnderecos.lista = [end1OutroCep, END_2];
+    desmontarERemontarRaiz();
+    await abrirAddressFormView("end-1");
+    expect(valor("cep")).toBe("38500-000");
+    expect(valor("street")).toBe("Rua Tiradentes, lado B");
+    expect(valor("neighborhood")).toBe("Centro");
+    expect(valor("city")).toBe("Monte Carmelo");
+    expect(valor("state")).toBe("MG");
+    expect(valor("number")).toBe("10");
+
+    // 3) Mesmo CEP no banco com número atualizado (10 -> 100): mantém a rua
+    //    editada (bloco do CEP) e adota o número 100 sem mandar número 10.
+    const end1MesmoCepNumero100: Address = { ...END_1, number: "100" };
+    estadoEnderecos.lista = [end1MesmoCepNumero100, END_2];
+    desmontarERemontarRaiz();
+    await abrirAddressFormView("end-1");
+    expect(valor("street")).toBe("Rua Tiradentes, lado B");
+    expect(valor("number")).toBe("100");
+
+    updateAddress.mockResolvedValueOnce(true);
+    await enviarFormulario();
+    expect(updateAddress).toHaveBeenLastCalledWith(
+      "end-1",
+      {
+        cep: "38500-000",
+        street: "Rua Tiradentes, lado B",
+        neighborhood: "Centro",
+        city: "Monte Carmelo",
+        state: "MG",
+      },
+      expect.objectContaining({ original: end1MesmoCepNumero100 }),
+    );
   });
 
   it("AddressFormView: isola rascunho entre conta A, conta B e convidado", async () => {

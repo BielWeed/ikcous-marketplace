@@ -37,7 +37,7 @@ const CAMPOS_EDITADOS_A_MAO: readonly CampoEditadoAMaoDoEndereco[] = [
   "state",
 ];
 
-export interface RascunhoDoEndereco {
+export interface BaseDoRascunhoDoEndereco {
   name: string;
   cep: string;
   street: string;
@@ -49,12 +49,20 @@ export interface RascunhoDoEndereco {
   reference: string;
   recipient_name: string;
   is_default: boolean;
+}
+
+export interface RascunhoDoEndereco extends BaseDoRascunhoDoEndereco {
   destinatarioEditado: boolean;
   apelidoOutro: boolean;
   camposAbertos: boolean;
   referenciaAberta: boolean;
   cepAssociado: string | null;
   camposEditadosAMao: CampoEditadoAMaoDoEndereco[];
+  /**
+   * Versão do endereço de onde a edição partiu (`valoresDoEndereco`). Ausente
+   * em cadastro novo; em edição, sem ela o formulário descarta o rascunho.
+   */
+  base?: BaseDoRascunhoDoEndereco | null;
 }
 
 interface Guardado extends RascunhoDoEndereco {
@@ -99,6 +107,41 @@ function lerCamposEditadosAMao(valor: unknown): CampoEditadoAMaoDoEndereco[] {
   return Array.from(vistos);
 }
 
+function lerBaseDoRascunho(valor: unknown): BaseDoRascunhoDoEndereco | null {
+  if (typeof valor !== "object" || valor === null || Array.isArray(valor)) {
+    return null;
+  }
+  const b = valor as Record<string, unknown>;
+  if (
+    typeof b.name !== "string" ||
+    typeof b.cep !== "string" ||
+    typeof b.street !== "string" ||
+    typeof b.number !== "string" ||
+    typeof b.complement !== "string" ||
+    typeof b.neighborhood !== "string" ||
+    typeof b.city !== "string" ||
+    typeof b.state !== "string" ||
+    typeof b.reference !== "string" ||
+    typeof b.recipient_name !== "string" ||
+    typeof b.is_default !== "boolean"
+  ) {
+    return null;
+  }
+  return {
+    name: b.name.slice(0, TETO_TEXTO),
+    cep: b.cep.slice(0, TETO_CEP),
+    street: b.street.slice(0, TETO_TEXTO),
+    number: b.number.slice(0, TETO_NUMERO),
+    complement: b.complement.slice(0, TETO_TEXTO),
+    neighborhood: b.neighborhood.slice(0, TETO_TEXTO),
+    city: b.city.slice(0, TETO_TEXTO),
+    state: b.state.slice(0, TETO_UF),
+    reference: b.reference.slice(0, TETO_TEXTO),
+    recipient_name: b.recipient_name.slice(0, TETO_TEXTO),
+    is_default: b.is_default,
+  };
+}
+
 export function salvarRascunhoDoEndereco(
   armazenamento: ArmazenamentoSimples,
   conta: string | null | undefined,
@@ -108,6 +151,7 @@ export function salvarRascunhoDoEndereco(
   const contaNorm = normalizarParte(conta);
   const alvoNorm = normalizarParte(enderecoId);
   try {
+    const base = lerBaseDoRascunho(rascunho.base);
     const guardado: Guardado = {
       conta: contaNorm,
       enderecoId: alvoNorm,
@@ -129,6 +173,7 @@ export function salvarRascunhoDoEndereco(
       referenciaAberta: Boolean(rascunho.referenciaAberta),
       cepAssociado: lerCepAssociado(rascunho.cepAssociado),
       camposEditadosAMao: lerCamposEditadosAMao(rascunho.camposEditadosAMao),
+      ...(base ? { base } : {}),
     };
     armazenamento.setItem(
       chaveDe(contaNorm, alvoNorm),
@@ -171,6 +216,7 @@ export function lerRascunhoDoEndereco(
       armazenamento.removeItem(chave);
       return null;
     }
+    const base = lerBaseDoRascunho(d.base);
     return {
       name: textoSeguro(d.name, TETO_TEXTO),
       cep: textoSeguro(d.cep, TETO_CEP),
@@ -189,6 +235,7 @@ export function lerRascunhoDoEndereco(
       referenciaAberta: d.referenciaAberta === true,
       cepAssociado: lerCepAssociado(d.cepAssociado),
       camposEditadosAMao: lerCamposEditadosAMao(d.camposEditadosAMao),
+      ...(base ? { base } : {}),
     };
   } catch {
     try {
