@@ -9,6 +9,7 @@ import {
 } from "@/lib/cpf-do-destinatario";
 import {
   type ElegibilidadeDaEtiqueta,
+  IDS_QUE_EXIGEM_AGENCIA_DE_COLETA,
   type PedidoParaEtiqueta,
   deveAvisarCancelamentoComEtiquetaPaga,
   elegibilidadeDaEtiqueta,
@@ -67,7 +68,53 @@ import { toast } from "sonner";
  */
 
 type CargaFase = "carregando" | "erro" | "vazio" | "ok";
-type CompraFase = "ocioso" | "confirmar" | "gerando";
+type CompraFase = "ocioso" | "consultando" | "confirmar" | "gerando";
+type ServicosFase =
+  | "ocioso"
+  | "carregando"
+  | "ok"
+  | "sem_chave"
+  | "vazio"
+  | "erro";
+
+interface ServicoMelhorEnvioOpcao {
+  codigo: string;
+  transportadora: string;
+  servico: string;
+}
+
+const CODIGO_SERVICO_ME_VALIDO = /^\d+$/;
+
+function rotuloDoServicoME(s: ServicoMelhorEnvioOpcao): string {
+  return s.transportadora ? `${s.transportadora} — ${s.servico}` : s.servico;
+}
+
+function filtrarServicosParaEtiqueta(
+  brutos: unknown,
+): ServicoMelhorEnvioOpcao[] {
+  if (!Array.isArray(brutos)) return [];
+  const vistos = new Set<string>();
+  const saida: ServicoMelhorEnvioOpcao[] = [];
+  for (const item of brutos) {
+    if (!item || typeof item !== "object") continue;
+    const { codigo, transportadora, servico } = item as Record<string, unknown>;
+    const id = typeof codigo === "string" ? codigo.trim() : "";
+    const nome = typeof servico === "string" ? servico.trim() : "";
+    const empresa =
+      typeof transportadora === "string" ? transportadora.trim() : "";
+    if (
+      !CODIGO_SERVICO_ME_VALIDO.test(id) ||
+      IDS_QUE_EXIGEM_AGENCIA_DE_COLETA.has(id) ||
+      !nome ||
+      vistos.has(id)
+    ) {
+      continue;
+    }
+    vistos.add(id);
+    saida.push({ codigo: id, transportadora: empresa, servico: nome });
+  }
+  return saida;
+}
 
 const MENSAGEM_COMPRA_DA_ETIQUETA_NAO_CONFIRMADA =
   "Não foi possível confirmar a compra da etiqueta. Confira o pedido antes de tentar de novo.";
@@ -224,6 +271,7 @@ async function mensagemDeErroInvocacao(
   mensagem: string;
   resgate: boolean;
   precisaCpf: boolean;
+  precisaEscolherServico: boolean;
   precoDaEtiqueta?: PrecoDaEtiqueta;
 }> {
   try {
@@ -243,6 +291,9 @@ async function mensagemDeErroInvocacao(
         // o pedido perdeu o CPF entre a leitura e o clique, ou é uma aba
         // velha): recarregar o pedido cai sozinho no estado `precisa_cpf`.
         precisaCpf: (corpo as { precisa_cpf?: unknown }).precisa_cpf === true,
+        precisaEscolherServico:
+          (corpo as { precisa_escolher_servico?: unknown })
+            .precisa_escolher_servico === true,
         precoDaEtiqueta: lerPrecoDaEtiqueta(corpo),
       };
     }
@@ -253,6 +304,7 @@ async function mensagemDeErroInvocacao(
     mensagem: mensagemAmigavelErroEdgeFunction(err as Error, opcoes),
     resgate: false,
     precisaCpf: false,
+    precisaEscolherServico: false,
   };
 }
 
@@ -284,6 +336,20 @@ export const EtiquetaDoPedidoCard = memo(function EtiquetaDoPedidoCard({
   } | null>(null);
   const cpfErroId = useId();
   const [cpfSalvando, setCpfSalvando] = useState(false);
+  // Seletor de serviço do Melhor Envio para pedido com `free-shipping-promo`
+  // (estado `escolher_servico`): carregado sob demanda via `calculate-shipping`
+  // só quando o pedido cai nesse estado — pedidos comuns nunca disparam isto.
+  const [servicosFase, setServicosFase] = useState<ServicosFase>("ocioso");
+  const [servicosDisponiveis, setServicosDisponiveis] = useState<
+    ServicoMelhorEnvioOpcao[]
+  >([]);
+  const [servicosDaLoja, setServicosDaLoja] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const [servicosErro, setServicosErro] = useState<string | null>(null);
+  const [servicoEscolhidoId, setServicoEscolhidoId] = useState("");
+  const selectServicoId = useId();
+  const geracaoServicosRef = useRef(0);
 
   // Teclado e leitor de tela: o botão "Gerar etiqueta" SAI da tela quando a
   // confirmação abre (e a confirmação sai quando se cancela), então o foco
@@ -432,6 +498,7 @@ export const EtiquetaDoPedidoCard = memo(function EtiquetaDoPedidoCard({
   // pedido novo por um instante.
   useEffect(() => {
     focoPendenteRef.current = null;
+    geracaoServicosRef.current += 1;
     setCompraFase("ocioso");
     setPrecoPendente(undefined);
     setMensagemResultado(null);
@@ -440,6 +507,11 @@ export const EtiquetaDoPedidoCard = memo(function EtiquetaDoPedidoCard({
     setCpfErro(null);
     setCpfSalvando(false);
     setConsultandoRastreio(false);
+    setServicosFase("ocioso");
+    setServicosDisponiveis([]);
+    setServicosDaLoja(new Set());
+    setServicosErro(null);
+    setServicoEscolhidoId("");
     fetchPedido();
   }, [fetchPedido]);
 
@@ -509,217 +581,404 @@ export const EtiquetaDoPedidoCard = memo(function EtiquetaDoPedidoCard({
   const elegibilidade: ElegibilidadeDaEtiqueta | null = pedido
     ? elegibilidadeDaEtiqueta(pedido)
     : null;
+  const precisaEscolherServico = elegibilidade?.estado === "escolher_servico";
+  const podeGerar =
+    elegibilidade?.estado === "disponivel" || precisaEscolherServico;
   const etiquetaCancelada = pedido?.situacao_da_compra === "cancelada";
   // A ficha pode saber do cancelamento antes da releitura do cartão.
   const pedidoCancelado =
     status === "cancelled" || pedido?.status === "cancelled";
 
-  const handleGerarEtiqueta = useCallback(async () => {
-    const orderIdDoClique = orderId;
-    if (isOffline || !pedido) return;
-    // Compra deste pedido ainda em voo (ex.: lojista saiu e voltou para a
-    // ficha no meio da geração): não invoca de novo e AVISA — o clique mudo
-    // deixava o lojista sem saber se algo aconteceu (ressalva da revisão).
-    if (geracaoDaEtiquetaEmVoo.has(orderIdDoClique)) {
-      toast.info(
-        "A compra da etiqueta deste pedido ainda está em andamento — aguarde alguns segundos e reabra o pedido.",
-      );
-      return;
-    }
-    geracaoDaEtiquetaEmVoo.add(orderIdDoClique);
-    setCompraFase("gerando");
-    setMensagemResultado(null);
-    haptic.medium();
-    // A chamada de compra, guardada fora do `try` para o `catch` do estouro
-    // poder ouvir a resposta TARDIA dela (só para reler, nunca para aplicar).
-    let invocacao: Promise<unknown> | undefined;
-    const fim = marcarOperacaoSensivel("compra-de-etiqueta");
-    const avisarCompraNaoConfirmada = () => {
-      const texto = MENSAGEM_COMPRA_DA_ETIQUETA_NAO_CONFIRMADA;
-      setMensagemResultado({ tipo: "sem_resposta", texto });
-      setCompraFase("confirmar");
-      haptic.error();
-      toast.warning(texto, { duration: 15_000 });
-      // A releitura não compra nem mantém a trava da tela se a rede pendurar.
-      void fetchPedido({ silencioso: true });
-    };
+  const carregarServicosMelhorEnvio = useCallback(async () => {
+    const orderIdDaCarga = orderId;
+    if (isOffline) return;
+    const minhaGeracao = ++geracaoServicosRef.current;
+    setServicosFase("carregando");
+    setServicosErro(null);
+    setServicoEscolhidoId("");
     try {
-      // PRAZO DA ESPERA DA TELA (não da compra): rede que conecta e não
-      // responde deixava "Gerando…" para sempre, com a trava do pedido presa.
-      const pedidoDeCompra = supabase.functions.invoke(
-        "melhor-envio-etiqueta",
-        {
-          body: {
-            action: "gerar_etiqueta",
-            orderId: orderIdDoClique,
-            ...(precoPendente && { aceitoAte: precoPendente.precoEtiqueta }),
-          },
-        },
+      const { data: cfgData, error: cfgError } = await aguardarComPrazo(
+        supabase.functions.invoke("calculate-shipping", {
+          body: { action: "ler_configuracao_frete" },
+        }),
+        PRAZO_DA_CONSULTA_DO_RASTREIO_MS,
+        () => erroDeConsultaSemResposta(),
       );
-      invocacao = pedidoDeCompra;
-      const { data, error } = await aguardarComPrazo(
-        pedidoDeCompra,
-        PRAZO_DA_COMPRA_DA_ETIQUETA_MS,
-        () =>
-          erroDeConsultaSemResposta(MENSAGEM_COMPRA_DA_ETIQUETA_SEM_RESPOSTA),
-      );
-      // A ficha pode ter trocado de pedido enquanto a compra estava em voo
-      // (5-20 s) — a resposta de A não pode aparecer sobre B, nem sucesso
-      // nem erro: nenhum `setState`, nenhum toast, nenhum callback daqui
-      // pra baixo.
-      if (orderIdAtualRef.current !== orderIdDoClique) return;
-      if (error) throw error;
-      const labelId = data?.label_id;
       if (
-        data?.success !== true ||
-        typeof labelId !== "string" ||
-        labelId.trim() === ""
+        geracaoServicosRef.current !== minhaGeracao ||
+        orderIdAtualRef.current !== orderIdDaCarga
       ) {
-        avisarCompraNaoConfirmada();
+        return;
+      }
+      if (cfgError || !cfgData?.success) {
+        const msg = cfgError
+          ? mensagemAmigavelErroEdgeFunction(cfgError as Error, {
+              mensagemGenerica:
+                "Não foi possível verificar a configuração do Melhor Envio. Tente de novo.",
+              mensagemSessaoOuPermissao: true,
+            })
+          : typeof cfgData?.error === "string" && cfgData.error
+            ? cfgData.error
+            : "Não foi possível verificar a configuração do Melhor Envio. Tente de novo.";
+        setServicosErro(msg);
+        setServicosFase("erro");
+        return;
+      }
+      const meConfig = cfgData.provedores?.melhor_envio as
+        | { tem_chave?: unknown; servicos?: unknown }
+        | undefined;
+      if (meConfig?.tem_chave !== true) {
+        setServicosDisponiveis([]);
+        setServicosDaLoja(new Set());
+        setServicosFase("sem_chave");
+        return;
+      }
+      const salvosDaLoja = new Set<string>(
+        Array.isArray(meConfig.servicos)
+          ? meConfig.servicos
+              .map((c: unknown) => (typeof c === "string" ? c.trim() : ""))
+              .filter((c) => CODIGO_SERVICO_ME_VALIDO.test(c))
+          : [],
+      );
+
+      const { data: listaData, error: listaError } = await aguardarComPrazo(
+        supabase.functions.invoke("calculate-shipping", {
+          body: { action: "list_services", provider: "melhor_envio" },
+        }),
+        PRAZO_DA_CONSULTA_DO_RASTREIO_MS,
+        () => erroDeConsultaSemResposta(),
+      );
+      if (
+        geracaoServicosRef.current !== minhaGeracao ||
+        orderIdAtualRef.current !== orderIdDaCarga
+      ) {
+        return;
+      }
+      if (
+        listaError ||
+        !listaData?.success ||
+        !Array.isArray(listaData.servicos)
+      ) {
+        const msg = listaError
+          ? mensagemAmigavelErroEdgeFunction(listaError as Error, {
+              mensagemGenerica:
+                "Não foi possível carregar os serviços do Melhor Envio. Tente de novo.",
+              mensagemSessaoOuPermissao: true,
+            })
+          : typeof listaData?.error === "string" && listaData.error
+            ? listaData.error
+            : "Não foi possível carregar os serviços do Melhor Envio. Tente de novo.";
+        setServicosErro(msg);
+        setServicosFase("erro");
         return;
       }
 
-      setPedido((prev) =>
-        prev
-          ? {
-              ...prev,
-              shipping_label_id: labelId,
-              shipping_label_url: data.label_url ?? prev.shipping_label_url,
-              tracking_code: data.tracking_code ?? prev.tracking_code,
-              situacao_da_compra:
-                data.already !== true
-                  ? "confirmada"
-                  : labelId === prev.shipping_label_id
-                    ? prev.situacao_da_compra
-                    : undefined,
-            }
-          : prev,
-      );
-      setMensagemResultado({
-        tipo: data?.already ? "already" : "sucesso",
-        texto: data?.already
-          ? "Este pedido já tinha etiqueta — nada foi comprado de novo."
-          : "Etiqueta gerada e vinculada ao pedido!",
-      });
-      setCompraFase("ocioso");
-      haptic.success();
-      toast.success(
-        data?.already
-          ? "Este pedido já tinha etiqueta gerada — nada foi comprado de novo."
-          : "Etiqueta gerada com sucesso!",
-      );
-      // Sempre relê, também no `already`: a etiqueta pode ter sido cancelada
-      // no Melhor Envio sem nenhum evento ao vivo avisar esta tela.
-      void fetchPedido({ silencioso: true });
-      if (data?.tracking_code) {
-        onTrackingAtualizado?.(orderIdDoClique, String(data.tracking_code));
+      const filtrados = filtrarServicosParaEtiqueta(listaData.servicos);
+      if (filtrados.length === 0) {
+        setServicosDisponiveis([]);
+        setServicosDaLoja(new Set());
+        setServicosFase("vazio");
+        return;
       }
+      setServicosDisponiveis(filtrados);
+      setServicosDaLoja(salvosDaLoja);
+      setServicosFase("ok");
     } catch (err) {
-      if (orderIdAtualRef.current !== orderIdDoClique) return;
-      // A conexão que CAI no meio (FunctionsFetchError: iPhone trocando de
-      // app) é tão incerta quanto o prazo: a edge pode ter comprado.
-      const estourou = ehConsultaSemResposta(err);
-      if (estourou || ehConexaoCaiuSemResposta(err)) {
-        // REGRA DE OURO DA COMPRA: estourou o prazo, a etiqueta PODE ter sido
-        // comprada (e o saldo gasto). A tela NÃO diz que deu certo nem que
-        // falhou. Solta o que era só da tela (a confirmação e a trava, no
-        // `finally`) e relê o pedido no servidor: se a etiqueta existe, o card
-        // cai em "emitida"/"conferindo"; se não, a lojista pode tentar de novo
-        // -- sem compra dupla, porque a edge reivindica o pedido
-        // (`shipping_label_id` NULL -> id, uma linha só vence) e a 2ª chamada
-        // devolve `already: true`.
-        // A resposta TARDIA da chamada abandonada nunca é aplicada (nem
-        // "gerada!", nem rastreio, nem erro): ela só dispara outra releitura,
-        // e quem mostra o estado é o servidor.
-        console.error("[EtiquetaDoPedido] Compra sem resposta:", err);
-        setMensagemResultado({
-          tipo: "sem_resposta",
-          texto: MENSAGEM_COMPRA_DA_ETIQUETA_SEM_RESPOSTA,
-        });
-        setCompraFase("ocioso");
-        haptic.error();
-        toast.warning(MENSAGEM_COMPRA_DA_ETIQUETA_SEM_RESPOSTA, {
-          duration: 15_000,
-        });
-        void fetchPedido({ silencioso: true });
-        // Só o estouro deixa uma chamada em voo; a que caiu já terminou.
-        if (estourou) {
-          const reler = () => {
-            if (orderIdAtualRef.current === orderIdDoClique) {
-              void fetchPedido({ silencioso: true });
-            }
-          };
-          void invocacao?.then(reler, reler);
-        }
+      if (
+        geracaoServicosRef.current !== minhaGeracao ||
+        orderIdAtualRef.current !== orderIdDaCarga
+      ) {
         return;
       }
-      // A invocação já terminou ao receber o erro HTTP, mas o corpo pode
-      // continuar pendurado. Não espere por ele além do prazo de leitura.
-      const falha = await aguardarComPrazo(
-        mensagemDeErroInvocacao(err, {
-          mensagemGenerica:
-            "Não foi possível falar com o servidor de etiquetas. Tente de novo.",
-        }),
-        PRAZO_DE_LER_O_CORPO_DO_ERRO_MS,
-        () => new Error("corpo do erro sem resposta"),
-      ).catch(() => null);
-      if (orderIdAtualRef.current !== orderIdDoClique) return;
-      if (!falha) {
-        avisarCompraNaoConfirmada();
-        return;
-      }
-      const {
-        mensagem: mensagemDoServidor,
-        resgate,
-        precisaCpf,
-        precoDaEtiqueta,
-      } = falha;
-      if (precoDaEtiqueta && !resgate && !precisaCpf) {
-        setPrecoPendente(precoDaEtiqueta);
-        focoPendenteRef.current = "cancelar";
-        setCompraFase("confirmar");
-        return;
-      }
-      console.error("[EtiquetaDoPedido] Erro na geração:", err);
-      // Recusa por status (pedido cancelado/entregue/devolvido depois que a
-      // tela leu o pedido): o servidor diz o status cru em inglês -- a
-      // lojista lê o mesmo motivo que o cartão mostraria com a tela em dia.
-      const motivoPorStatus = traducaoDaRecusaPorStatus(mensagemDoServidor);
-      const detalhe = motivoPorStatus ?? mensagemDoServidor;
-      setMensagemResultado({ tipo: "erro", texto: detalhe });
-      if (resgate || precisaCpf || motivoPorStatus) {
-        // A etiqueta já existe/está paga (ou o estado é indeterminado): a
-        // releitura do pedido traz o `shipping_label_id` de verdade e a UI
-        // cai em "emitida" sozinha — nunca reapresenta o botão de compra.
-        // `precisaCpf`: a edge recusou por falta/invalidez de CPF (tela
-        // desatualizada) — a releitura cai sozinha no estado `precisa_cpf`.
-        // `motivoPorStatus`: pedido que deixou de ser elegível -- a releitura
-        // cai em "indisponível" e o botão de compra some.
-        // `fetchPedido` aqui é o da MESMA renderização deste handler — ligado
-        // ao `orderIdDoClique` (a checagem acima já provou que ele ainda é o
-        // pedido atual); chamar sem essa checagem buscaria o pedido ERRADO
-        // se a ficha já tivesse trocado. A leitura tem prazo próprio: rede
-        // pendurada cai no erro com "Tentar de novo" e solta a trava abaixo.
-        await fetchPedido();
-        if (orderIdAtualRef.current !== orderIdDoClique) return;
-        setCompraFase("ocioso");
-      } else {
-        setCompraFase("confirmar");
-      }
-      haptic.error();
-      toast.error(detalhe);
-    } finally {
-      geracaoDaEtiquetaEmVoo.delete(orderIdDoClique);
-      fim();
+      console.error(
+        "[EtiquetaDoPedido] Erro ao carregar serviços do Melhor Envio:",
+        err,
+      );
+      setServicosErro(
+        ehConsultaSemResposta(err) || ehConexaoCaiuSemResposta(err)
+          ? "A rede não respondeu ao buscar os serviços do Melhor Envio. Tente de novo."
+          : mensagemAmigavelErroEdgeFunction(err as Error, {
+              mensagemGenerica:
+                "Não foi possível carregar os serviços do Melhor Envio. Tente de novo.",
+              mensagemSessaoOuPermissao: true,
+            }),
+      );
+      setServicosFase("erro");
     }
+  }, [orderId, isOffline]);
+
+  useEffect(() => {
+    if (
+      cargaFase !== "ok" ||
+      !precisaEscolherServico ||
+      isOffline ||
+      servicosFase !== "ocioso"
+    ) {
+      return;
+    }
+    void carregarServicosMelhorEnvio();
   }, [
+    cargaFase,
+    precisaEscolherServico,
     isOffline,
-    pedido,
-    orderId,
-    onTrackingAtualizado,
-    fetchPedido,
-    precoPendente,
+    servicosFase,
+    carregarServicosMelhorEnvio,
   ]);
+
+  const executarEtiqueta = useCallback(
+    async (modo: "consultar" | "comprar") => {
+      const orderIdDoClique = orderId;
+      if (isOffline || !pedido) return;
+      const modoConsulta = modo === "consultar";
+      const servicoIdDoClique = precisaEscolherServico
+        ? servicoEscolhidoId
+        : null;
+      if (precisaEscolherServico) {
+        if (
+          !servicoIdDoClique ||
+          !CODIGO_SERVICO_ME_VALIDO.test(servicoIdDoClique) ||
+          IDS_QUE_EXIGEM_AGENCIA_DE_COLETA.has(servicoIdDoClique)
+        ) {
+          return;
+        }
+        // No pedido sem serviço do checkout, comprar SÓ depois de o valor real
+        // ter voltado do servidor e a lojista ter confirmado o preço exato.
+        if (!modoConsulta && !precoPendente) return;
+      }
+      // Compra deste pedido ainda em voo (ex.: lojista saiu e voltou para a
+      // ficha no meio da geração): não invoca de novo e AVISA — o clique mudo
+      // deixava o lojista sem saber se algo aconteceu (ressalva da revisão).
+      if (geracaoDaEtiquetaEmVoo.has(orderIdDoClique)) {
+        toast.info(
+          "A compra da etiqueta deste pedido ainda está em andamento — aguarde alguns segundos e reabra o pedido.",
+        );
+        return;
+      }
+      geracaoDaEtiquetaEmVoo.add(orderIdDoClique);
+      setCompraFase(modoConsulta ? "consultando" : "gerando");
+      setMensagemResultado(null);
+      haptic.medium();
+      // A chamada de compra, guardada fora do `try` para o `catch` do estouro
+      // poder ouvir a resposta TARDIA dela (só para reler, nunca para aplicar).
+      let invocacao: Promise<unknown> | undefined;
+      const fim = marcarOperacaoSensivel("compra-de-etiqueta");
+      const avisarCompraNaoConfirmada = () => {
+        const texto = modoConsulta
+          ? "Não foi possível consultar o valor da etiqueta agora. Confira o pedido ou tente de novo."
+          : MENSAGEM_COMPRA_DA_ETIQUETA_NAO_CONFIRMADA;
+        setMensagemResultado({ tipo: "sem_resposta", texto });
+        setCompraFase(modoConsulta ? "ocioso" : "confirmar");
+        haptic.error();
+        toast.warning(texto, { duration: 15_000 });
+        // A releitura não compra nem mantém a trava da tela se a rede pendurar.
+        void fetchPedido({ silencioso: true });
+      };
+      try {
+        // PRAZO DA ESPERA DA TELA (não da compra): rede que conecta e não
+        // responde deixava "Gerando…" para sempre, com a trava do pedido presa.
+        // Na consulta de valor (`modoConsulta`), `aceitoAte: 0` garante que a
+        // edge devolva 409 `preco_acima_do_frete` com o preço real do Melhor
+        // Envio e remova o item do carrinho sem debitar saldo.
+        const corpo: Record<string, unknown> = {
+          action: "gerar_etiqueta",
+          orderId: orderIdDoClique,
+          ...(servicoIdDoClique ? { serviceId: servicoIdDoClique } : {}),
+          ...(modoConsulta
+            ? { aceitoAte: 0 }
+            : precoPendente
+              ? { aceitoAte: precoPendente.precoEtiqueta }
+              : {}),
+        };
+        const pedidoDeCompra = supabase.functions.invoke(
+          "melhor-envio-etiqueta",
+          { body: corpo },
+        );
+        invocacao = pedidoDeCompra;
+        const { data, error } = await aguardarComPrazo(
+          pedidoDeCompra,
+          PRAZO_DA_COMPRA_DA_ETIQUETA_MS,
+          () =>
+            erroDeConsultaSemResposta(MENSAGEM_COMPRA_DA_ETIQUETA_SEM_RESPOSTA),
+        );
+        // A ficha pode ter trocado de pedido enquanto a compra estava em voo
+        // (5-20 s) — a resposta de A não pode aparecer sobre B, nem sucesso
+        // nem erro: nenhum `setState`, nenhum toast, nenhum callback daqui
+        // pra baixo.
+        if (orderIdAtualRef.current !== orderIdDoClique) return;
+        if (error) throw error;
+        const labelId = data?.label_id;
+        if (
+          data?.success !== true ||
+          typeof labelId !== "string" ||
+          labelId.trim() === ""
+        ) {
+          avisarCompraNaoConfirmada();
+          return;
+        }
+
+        setPedido((prev) =>
+          prev
+            ? {
+                ...prev,
+                shipping_label_id: labelId,
+                shipping_label_url: data.label_url ?? prev.shipping_label_url,
+                tracking_code: data.tracking_code ?? prev.tracking_code,
+                situacao_da_compra:
+                  data.already !== true
+                    ? "confirmada"
+                    : labelId === prev.shipping_label_id
+                      ? prev.situacao_da_compra
+                      : undefined,
+              }
+            : prev,
+        );
+        setPrecoPendente(undefined);
+        setMensagemResultado({
+          tipo: data?.already ? "already" : "sucesso",
+          texto: data?.already
+            ? "Este pedido já tinha etiqueta — nada foi comprado de novo."
+            : "Etiqueta gerada e vinculada ao pedido!",
+        });
+        setCompraFase("ocioso");
+        haptic.success();
+        toast.success(
+          data?.already
+            ? "Este pedido já tinha etiqueta gerada — nada foi comprado de novo."
+            : "Etiqueta gerada com sucesso!",
+        );
+        // Sempre relê, também no `already`: a etiqueta pode ter sido cancelada
+        // no Melhor Envio sem nenhum evento ao vivo avisar esta tela.
+        void fetchPedido({ silencioso: true });
+        if (data?.tracking_code) {
+          onTrackingAtualizado?.(orderIdDoClique, String(data.tracking_code));
+        }
+      } catch (err) {
+        if (orderIdAtualRef.current !== orderIdDoClique) return;
+        // A conexão que CAI no meio (FunctionsFetchError: iPhone trocando de
+        // app) é tão incerta quanto o prazo: a edge pode ter comprado.
+        const estourou = ehConsultaSemResposta(err);
+        if (estourou || ehConexaoCaiuSemResposta(err)) {
+          // REGRA DE OURO DA COMPRA: estourou o prazo, a etiqueta PODE ter sido
+          // comprada (e o saldo gasto). A tela NÃO diz que deu certo nem que
+          // falhou. Solta o que era só da tela (a confirmação e a trava, no
+          // `finally`) e relê o pedido no servidor: se a etiqueta existe, o card
+          // cai em "emitida"/"conferindo"; se não, a lojista pode tentar de novo
+          // -- sem compra dupla, porque a edge reivindica o pedido
+          // (`shipping_label_id` NULL -> id, uma linha só vence) e a 2ª chamada
+          // devolve `already: true`.
+          // A resposta TARDIA da chamada abandonada nunca é aplicada (nem
+          // "gerada!", nem rastreio, nem erro): ela só dispara outra releitura,
+          // e quem mostra o estado é o servidor.
+          console.error("[EtiquetaDoPedido] Compra sem resposta:", err);
+          const avisoSemResposta = modoConsulta
+            ? "Sem resposta da rede ao consultar o valor da etiqueta. Confira sua conexão e tente de novo."
+            : MENSAGEM_COMPRA_DA_ETIQUETA_SEM_RESPOSTA;
+          setPrecoPendente(undefined);
+          setMensagemResultado({
+            tipo: "sem_resposta",
+            texto: avisoSemResposta,
+          });
+          setCompraFase("ocioso");
+          haptic.error();
+          toast.warning(avisoSemResposta, {
+            duration: 15_000,
+          });
+          void fetchPedido({ silencioso: true });
+          // Só o estouro deixa uma chamada em voo; a que caiu já terminou.
+          if (estourou) {
+            const reler = () => {
+              if (orderIdAtualRef.current === orderIdDoClique) {
+                void fetchPedido({ silencioso: true });
+              }
+            };
+            void invocacao?.then(reler, reler);
+          }
+          return;
+        }
+        // A invocação já terminou ao receber o erro HTTP, mas o corpo pode
+        // continuar pendurado. Não espere por ele além do prazo de leitura.
+        const falha = await aguardarComPrazo(
+          mensagemDeErroInvocacao(err, {
+            mensagemGenerica:
+              "Não foi possível falar com o servidor de etiquetas. Tente de novo.",
+          }),
+          PRAZO_DE_LER_O_CORPO_DO_ERRO_MS,
+          () => new Error("corpo do erro sem resposta"),
+        ).catch(() => null);
+        if (orderIdAtualRef.current !== orderIdDoClique) return;
+        if (!falha) {
+          avisarCompraNaoConfirmada();
+          return;
+        }
+        const {
+          mensagem: mensagemDoServidor,
+          resgate,
+          precisaCpf,
+          precisaEscolherServico: precisaEscolherServicoDaEdge,
+          precoDaEtiqueta,
+        } = falha;
+        if (precoDaEtiqueta && !resgate && !precisaCpf) {
+          setPrecoPendente(precoDaEtiqueta);
+          focoPendenteRef.current = "cancelar";
+          setCompraFase("confirmar");
+          return;
+        }
+        console.error("[EtiquetaDoPedido] Erro na geração:", err);
+        // Recusa por status (pedido cancelado/entregue/devolvido depois que a
+        // tela leu o pedido): o servidor diz o status cru em inglês -- a
+        // lojista lê o mesmo motivo que o cartão mostraria com a tela em dia.
+        const motivoPorStatus = traducaoDaRecusaPorStatus(mensagemDoServidor);
+        const detalhe = motivoPorStatus ?? mensagemDoServidor;
+        setMensagemResultado({ tipo: "erro", texto: detalhe });
+        if (resgate || precisaCpf || motivoPorStatus) {
+          // A etiqueta já existe/está paga (ou o estado é indeterminado): a
+          // releitura do pedido traz o `shipping_label_id` de verdade e a UI
+          // cai em "emitida" sozinha — nunca reapresenta o botão de compra.
+          // `precisaCpf`: a edge recusou por falta/invalidez de CPF (tela
+          // desatualizada) — a releitura cai sozinha no estado `precisa_cpf`.
+          // `motivoPorStatus`: pedido que deixou de ser elegível -- a releitura
+          // cai em "indisponível" e o botão de compra some.
+          // `fetchPedido` aqui é o da MESMA renderização deste handler — ligado
+          // ao `orderIdDoClique` (a checagem acima já provou que ele ainda é o
+          // pedido atual); chamar sem essa checagem buscaria o pedido ERRADO
+          // se a ficha já tivesse trocado. A leitura tem prazo próprio: rede
+          // pendurada cai no erro com "Tentar de novo" e solta a trava abaixo.
+          await fetchPedido();
+          if (orderIdAtualRef.current !== orderIdDoClique) return;
+          setPrecoPendente(undefined);
+          setCompraFase("ocioso");
+        } else if (modoConsulta || precisaEscolherServicoDaEdge) {
+          setPrecoPendente(undefined);
+          setCompraFase("ocioso");
+        } else {
+          setCompraFase("confirmar");
+        }
+        haptic.error();
+        toast.error(detalhe);
+      } finally {
+        geracaoDaEtiquetaEmVoo.delete(orderIdDoClique);
+        fim();
+      }
+    },
+    [
+      isOffline,
+      pedido,
+      orderId,
+      precisaEscolherServico,
+      servicoEscolhidoId,
+      onTrackingAtualizado,
+      fetchPedido,
+      precoPendente,
+    ],
+  );
+
+  const handleConsultarValorDaEtiqueta = useCallback(() => {
+    void executarEtiqueta("consultar");
+  }, [executarEtiqueta]);
+
+  const handleGerarEtiqueta = useCallback(() => {
+    void executarEtiqueta("comprar");
+  }, [executarEtiqueta]);
 
   const handleSalvarCpf = useCallback(async () => {
     const orderIdDoClique = orderId;
@@ -1000,13 +1259,15 @@ export const EtiquetaDoPedidoCard = memo(function EtiquetaDoPedidoCard({
     setCompraFase("ocioso");
   }, []);
 
-  // A ficha continua montada em outra aba, mas a confirmação não pode
-  // consumir o Voltar nem reabrir sozinha quando a pessoa voltar à ficha.
-  if (!active && compraFase === "confirmar") {
+  // A ficha continua montada em outra aba (ou o pedido deixou de poder gerar
+  // em outro aparelho), mas a confirmação não pode consumir o Voltar nem
+  // reabrir sozinha quando a pessoa voltar à ficha.
+  if ((!active || !podeGerar) && compraFase === "confirmar") {
     setCompraFase("ocioso");
+    setPrecoPendente(undefined);
   }
   useVoltarFechaAFolha(
-    active && compraFase === "confirmar",
+    active && podeGerar && compraFase === "confirmar",
     cancelarConfirmacao,
     true,
   );
@@ -1036,6 +1297,29 @@ export const EtiquetaDoPedidoCard = memo(function EtiquetaDoPedidoCard({
   const precoParaComprar = precoPendente
     ? formatCurrency(precoPendente.precoEtiqueta / 100)
     : null;
+
+  const servicosPrioritarios = servicosDisponiveis.filter((s) =>
+    servicosDaLoja.has(s.codigo),
+  );
+  const outrosServicos = servicosDisponiveis.filter(
+    (s) => !servicosDaLoja.has(s.codigo),
+  );
+  const servicoSelecionado = precisaEscolherServico
+    ? (servicosDisponiveis.find((s) => s.codigo === servicoEscolhidoId) ?? null)
+    : null;
+  const nomeDoServicoConfirmacao =
+    elegibilidade?.estado === "disponivel"
+      ? elegibilidade.servico
+      : servicoSelecionado
+        ? rotuloDoServicoME(servicoSelecionado)
+        : `Melhor Envio (serviço ${servicoEscolhidoId})`;
+  const mostrarConfirmacao =
+    (elegibilidade?.estado === "disponivel" &&
+      (compraFase === "confirmar" || compraFase === "gerando")) ||
+    (precisaEscolherServico &&
+      servicosFase === "ok" &&
+      Boolean(precoPendente) &&
+      (compraFase === "confirmar" || compraFase === "gerando"));
 
   return (
     <div id="etiqueta-do-pedido" className="space-y-3 px-4 py-3.5">
@@ -1104,16 +1388,15 @@ export const EtiquetaDoPedidoCard = memo(function EtiquetaDoPedidoCard({
             </p>
           )}
 
-          {mensagemResultado?.tipo === "sem_resposta" &&
-            elegibilidade.estado === "disponivel" && (
-              <p
-                data-testid="etiqueta-sem-resposta"
-                role="status"
-                className="rounded-xl border border-admin-border bg-admin-surface px-3 py-2 text-sm font-medium leading-snug text-amber-400 duration-200 animate-in fade-in"
-              >
-                {mensagemResultado.texto}
-              </p>
-            )}
+          {mensagemResultado?.tipo === "sem_resposta" && podeGerar && (
+            <p
+              data-testid="etiqueta-sem-resposta"
+              role="status"
+              className="rounded-xl border border-admin-border bg-admin-surface px-3 py-2 text-sm font-medium leading-snug text-amber-400 duration-200 animate-in fade-in"
+            >
+              {mensagemResultado.texto}
+            </p>
+          )}
 
           {elegibilidade.estado === "emitida" && etiquetaCancelada && (
             <div className="rounded-xl border border-admin-border bg-admin-surface p-3 duration-200 animate-in fade-in">
@@ -1292,6 +1575,195 @@ export const EtiquetaDoPedidoCard = memo(function EtiquetaDoPedidoCard({
             </div>
           )}
 
+          {elegibilidade.estado === "escolher_servico" && (
+            <>
+              {isOffline && servicosFase === "ocioso" && (
+                <p
+                  data-testid="servicos-offline"
+                  className="rounded-xl border border-admin-border bg-admin-surface px-3 py-2.5 text-xs leading-relaxed text-zinc-400"
+                >
+                  Sem conexão — reconecte para carregar os serviços do Melhor
+                  Envio e ver o valor da etiqueta.
+                </p>
+              )}
+
+              {servicosFase === "carregando" && (
+                <div
+                  data-testid="carregando-servicos-etiqueta"
+                  className="space-y-2 rounded-xl border border-admin-border bg-admin-surface p-3"
+                >
+                  <p className="text-xs text-zinc-400">
+                    Carregando serviços do Melhor Envio…
+                  </p>
+                  <Skeleton className="h-11 w-full rounded-xl bg-white/5" />
+                </div>
+              )}
+
+              {servicosFase === "sem_chave" && (
+                <p
+                  data-testid="etiqueta-sem-chave-me"
+                  className="rounded-xl border border-admin-border bg-admin-surface px-3 py-2.5 text-xs leading-relaxed text-zinc-400"
+                >
+                  Este pedido saiu com frete grátis e sem serviço escolhido no
+                  checkout. Conecte sua conta do Melhor Envio em Ajustes →
+                  Entrega e frete para escolher o serviço e gerar a etiqueta por
+                  aqui, ou gere no site da sua transportadora.
+                </p>
+              )}
+
+              {servicosFase === "vazio" && (
+                <div
+                  data-testid="etiqueta-sem-servicos-me"
+                  className="space-y-2 rounded-xl border border-admin-border bg-admin-surface p-3 text-xs leading-relaxed text-zinc-400"
+                >
+                  <p>
+                    Nenhum serviço do Melhor Envio disponível para etiqueta pelo
+                    app (transportadoras que exigem agência de coleta só saem no
+                    site do Melhor Envio).
+                  </p>
+                  <button
+                    type="button"
+                    disabled={isOffline}
+                    onClick={() => void carregarServicosMelhorEnvio()}
+                    className="font-semibold text-zinc-200 underline hover:no-underline disabled:opacity-40"
+                  >
+                    Tentar de novo
+                  </button>
+                </div>
+              )}
+
+              {servicosFase === "erro" && (
+                <div
+                  data-testid="erro-servicos-etiqueta"
+                  className="rounded-xl border border-admin-border bg-admin-surface p-3 text-center text-sm font-medium text-red-400"
+                >
+                  {servicosErro ??
+                    "Não foi possível carregar os serviços do Melhor Envio."}{" "}
+                  <button
+                    type="button"
+                    disabled={isOffline}
+                    onClick={() => void carregarServicosMelhorEnvio()}
+                    className="font-semibold underline hover:no-underline disabled:opacity-40"
+                  >
+                    Tentar de novo
+                  </button>
+                </div>
+              )}
+
+              {servicosFase === "ok" && (
+                <div
+                  data-testid="seletor-servico-etiqueta"
+                  className="space-y-2.5 rounded-xl border border-admin-border bg-admin-surface p-3 duration-200 animate-in fade-in"
+                >
+                  <p className="text-xs leading-relaxed text-zinc-300">
+                    Este pedido saiu com frete grátis e sem transportadora
+                    escolhida no checkout. Escolha o serviço do Melhor Envio
+                    para ver o valor da etiqueta antes de comprar.
+                  </p>
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor={selectServicoId}
+                      className="block text-xs text-zinc-300"
+                    >
+                      Serviço do Melhor Envio
+                    </label>
+                    <select
+                      id={selectServicoId}
+                      value={servicoEscolhidoId}
+                      disabled={
+                        compraFase === "consultando" ||
+                        compraFase === "gerando" ||
+                        isOffline
+                      }
+                      onChange={(e) => {
+                        focoPendenteRef.current = null;
+                        setServicoEscolhidoId(e.target.value);
+                        setPrecoPendente(undefined);
+                        setMensagemResultado(null);
+                        if (compraFase === "confirmar") {
+                          setCompraFase("ocioso");
+                        }
+                      }}
+                      className="h-11 w-full rounded-xl border border-admin-border bg-black/40 px-3 text-sm font-medium text-white outline-none focus:border-admin-gold/50 disabled:opacity-40"
+                    >
+                      <option value="" className="bg-zinc-900 text-white">
+                        Escolha um serviço…
+                      </option>
+                      {servicosPrioritarios.length > 0 &&
+                      outrosServicos.length > 0 ? (
+                        <>
+                          <optgroup
+                            label="Serviços usados na loja"
+                            className="bg-zinc-900 text-zinc-300"
+                          >
+                            {servicosPrioritarios.map((s) => (
+                              <option
+                                key={s.codigo}
+                                value={s.codigo}
+                                className="bg-zinc-900 text-white"
+                              >
+                                {rotuloDoServicoME(s)}
+                              </option>
+                            ))}
+                          </optgroup>
+                          <optgroup
+                            label="Outros serviços do Melhor Envio"
+                            className="bg-zinc-900 text-zinc-300"
+                          >
+                            {outrosServicos.map((s) => (
+                              <option
+                                key={s.codigo}
+                                value={s.codigo}
+                                className="bg-zinc-900 text-white"
+                              >
+                                {rotuloDoServicoME(s)}
+                              </option>
+                            ))}
+                          </optgroup>
+                        </>
+                      ) : (
+                        servicosDisponiveis.map((s) => (
+                          <option
+                            key={s.codigo}
+                            value={s.codigo}
+                            className="bg-zinc-900 text-white"
+                          >
+                            {rotuloDoServicoME(s)}
+                          </option>
+                        ))
+                      )}
+                    </select>
+                  </div>
+                  {(compraFase === "ocioso" ||
+                    compraFase === "consultando") && (
+                    <button
+                      ref={gerarBtnRef}
+                      type="button"
+                      onClick={handleConsultarValorDaEtiqueta}
+                      disabled={
+                        !servicoEscolhidoId ||
+                        compraFase === "consultando" ||
+                        isOffline
+                      }
+                      className="flex h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-foreground px-4 text-sm font-semibold text-background transition-all hover:opacity-90 active:scale-[0.98] disabled:pointer-events-none disabled:opacity-40"
+                    >
+                      {compraFase === "consultando" ? (
+                        <RefreshCw className="size-4 animate-spin" />
+                      ) : (
+                        <PackageCheck className="size-4" />
+                      )}
+                      <span>
+                        {compraFase === "consultando"
+                          ? "Consultando valor…"
+                          : "Ver valor da etiqueta"}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+
           {elegibilidade.estado === "disponivel" && compraFase === "ocioso" && (
             <button
               ref={gerarBtnRef}
@@ -1305,7 +1777,7 @@ export const EtiquetaDoPedidoCard = memo(function EtiquetaDoPedidoCard({
             </button>
           )}
 
-          {elegibilidade.estado === "disponivel" && compraFase !== "ocioso" && (
+          {mostrarConfirmacao && (
             <div
               role="alertdialog"
               aria-labelledby={tituloDaConfirmacaoId}
@@ -1317,12 +1789,14 @@ export const EtiquetaDoPedidoCard = memo(function EtiquetaDoPedidoCard({
                 <span>
                   <span id={tituloDaConfirmacaoId}>
                     {precoPendente
-                      ? `A etiqueta custa ${precoParaComprar}, e a cliente pagou ${formatCurrency(precoPendente.fretePago / 100)} de frete. Comprar mesmo assim?`
+                      ? precisaEscolherServico && precoPendente.fretePago === 0
+                        ? `A etiqueta custa ${precoParaComprar} e será paga com o saldo da SUA conta no Melhor Envio (este pedido teve frete grátis). Comprar mesmo assim?`
+                        : `A etiqueta custa ${precoParaComprar}, e a cliente pagou ${formatCurrency(precoPendente.fretePago / 100)} de frete. Comprar mesmo assim?`
                       : "A etiqueta é comprada com o saldo da SUA conta no Melhor Envio."}
                   </span>
                   <span id={detalhesDaConfirmacaoId} className="block">
                     <span className="mt-1 block font-normal text-zinc-300">
-                      Serviço: {elegibilidade.servico}
+                      Serviço: {nomeDoServicoConfirmacao}
                     </span>
                     {!precoPendente && (
                       <span className="mt-1 block font-normal text-zinc-300">
