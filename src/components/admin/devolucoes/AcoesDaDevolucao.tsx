@@ -177,6 +177,9 @@ function ConfirmacaoDaAcao({
   );
 }
 
+const lerHistoricoDoCaixa = () =>
+  supabase.rpc("fin_caixa_historico", { p_limite: 1 });
+
 /**
  * As ações do lojista para o status ATUAL da devolução — a lista vem de
  * `acoesDoLojista` (espelho da máquina de estados das RPCs). Montado com
@@ -186,11 +189,14 @@ export function AcoesDaDevolucao({
   ficha,
   detalhe,
   onSujoMudou,
+  onResolucaoMudou,
   esperaTamanho,
 }: Readonly<{
   ficha: FichaDaDevolucao;
   detalhe: DevolucaoDetalhe;
   onSujoMudou: (sujo: boolean) => void;
+  /** Resolução escolhida na conclusão (oculta frete de ida na ficha em vale/troca). */
+  onResolucaoMudou?: (resolucao: ResolucaoDevolucao | null) => void;
   /**
    * O item que voltou sem variação e espera a lojista escolher o tamanho
    * (20261642000000): a ficha sabe (lê as peças pendentes do pedido).
@@ -272,7 +278,9 @@ export function AcoesDaDevolucao({
   const nenhumaPecaVoltou = itensQueVoltaram.length === 0;
   // A solicitação só guarda frete se a cobertura do pedido for integral,
   // inclusive somando outras devoluções válidas. A inspeção confirma se todas
-  // as unidades desta solicitação voltaram ("Não veio" exclui a linha).
+  // as unidades desta solicitação voltaram ("Não veio" exclui a linha) — e,
+  // pela regra da casa (20261658000000), o frete de ida só volta com reembolso,
+  // nunca em vale-troca nem em troca.
   const todosOsItensVoltaram =
     detalhe.itens.length > 0 &&
     detalhe.itens.every((item) => {
@@ -280,7 +288,8 @@ export function AcoesDaDevolucao({
       return !!condicao && condicao !== "ausente";
     });
   const centavosFrete = paraCentavos(detalhe.valor_frete_ida);
-  const freteIncluido = todosOsItensVoltaram ? centavosFrete : 0;
+  const freteIncluido =
+    resolucao === "reembolso" && todosOsItensVoltaram ? centavosFrete : 0;
   const sugeridoCheio = centavosDosItens - centavosAusentes + freteIncluido;
   const saldoEmCentavos = disponivel === null ? null : paraCentavos(disponivel);
   const limitadoAoSaldo =
@@ -385,6 +394,13 @@ export function AcoesDaDevolucao({
     onSujoMudou(sujo);
   }, [sujo, onSujoMudou]);
   useEffect(() => () => onSujoMudou(false), [onSujoMudou]);
+  useEffect(() => {
+    if (!onResolucaoMudou) return;
+    onResolucaoMudou(
+      detalhe.status === "recebida" && modo === "concluir" ? resolucao : null,
+    );
+  }, [detalhe.status, modo, resolucao, onResolucaoMudou]);
+  useEffect(() => () => onResolucaoMudou?.(null), [onResolucaoMudou]);
 
   const aguardaConclusao = detalhe.status === "recebida";
   // Relê o saldo quando a ficha relê (objeto `detalhe` novo). Falha ou forma
@@ -412,8 +428,9 @@ export function AcoesDaDevolucao({
 
   if (acoes.length === 0) return null;
 
-  // O mesmo aviso no reembolso, no vale e na troca. No reembolso e no vale ele
-  // fala do valor sugerido (e do frete); na troca, da diferença de preço, que
+  // O mesmo aviso no reembolso, no vale e na troca. No reembolso ele fala do
+  // valor sugerido (e do frete de ida); no vale, só do valor sugerido (frete
+  // de ida só volta com reembolso); na troca, da diferença de preço, que
   // compara a peça entregue só com o que voltou (o frete não entra nela).
   const avisoDosItensForaDoValor = (naTroca: boolean) =>
     (itensAusentes.length > 0 || itensDanificados.length > 0) && (
@@ -427,7 +444,7 @@ export function AcoesDaDevolucao({
             <AlertTriangle className="mt-0.5 size-4 shrink-0" />
             <span>
               {`Você marcou ${itensAusentes.map((item) => nomeComVariacao(item, rotulosDasVariacoes, "Produto")).join(", ")} como "Não veio": ${naTroca ? "a diferença da troca" : "o valor sugerido"} já desconta ${formatarReais(centavosAusentes / 100)} ${itensAusentes.length > 1 ? "desses itens" : "desse item"}.`}
-              {!naTroca &&
+              {resolucao === "reembolso" &&
                 centavosFrete > 0 &&
                 " Frete não incluído: nem todos os itens voltaram."}
             </span>
@@ -1081,9 +1098,8 @@ export function AcoesDaDevolucao({
                   ))}
 
                 {/* Vale: sem campo (o app não emite o vale), mas com o número
-                  para o cupom — a MESMA conta do reembolso sugerido: desconta
-                  o "Não veio", soma o frete de ida só se tudo voltou e para no
-                  saldo do pedido. */}
+                  para o cupom — desconta o "Não veio", nunca soma o frete de
+                  ida (só volta com reembolso) e para no saldo do pedido. */}
                 {resolucao === "vale" && (
                   <div className="space-y-1.5">
                     <p
@@ -1096,9 +1112,6 @@ export function AcoesDaDevolucao({
                           {formatarReais(Number(valorPadrao))}
                         </span>
                       </span>
-                      {!limitadoAoSaldo &&
-                        freteIncluido > 0 &&
-                        ` (itens + frete de ida ${formatarReais(freteIncluido / 100)})`}
                       .
                       {limitadoAoSaldo &&
                         ` O valor sugerido é o que ainda pode ser devolvido deste pedido (${formatarReais(disponivel ?? 0)}).`}
@@ -1212,17 +1225,22 @@ export function AcoesDaDevolucao({
           </>
         )}
 
-        {conclusaoPorFora && conclusaoPorFora.valorReembolso !== null && (
-          <FolhaDaOrigemDoReembolso
-            valor={conclusaoPorFora.valorReembolso}
-            pedidoId={detalhe.order_id}
-            cliente={detalhe.pedido?.customer_name}
-            onFechar={() => setConclusaoPorFora(null)}
-            onEscolher={(origemSaida) =>
-              ficha.concluir({ ...conclusaoPorFora, origemSaida })
-            }
-          />
-        )}
+        <FolhaDaOrigemDoReembolso
+          aberta={
+            conclusaoPorFora !== null &&
+            conclusaoPorFora.valorReembolso !== null
+          }
+          valor={conclusaoPorFora?.valorReembolso ?? 0}
+          pedidoId={detalhe.order_id}
+          cliente={detalhe.pedido?.customer_name}
+          lerHistoricoDoCaixa={lerHistoricoDoCaixa}
+          onFechar={() => setConclusaoPorFora(null)}
+          onEscolher={(origemSaida) =>
+            conclusaoPorFora
+              ? ficha.concluir({ ...conclusaoPorFora, origemSaida })
+              : Promise.resolve()
+          }
+        />
 
         {erro && (
           <p

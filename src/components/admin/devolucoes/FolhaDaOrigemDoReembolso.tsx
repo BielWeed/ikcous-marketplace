@@ -2,9 +2,9 @@ import { Banknote, CreditCard, Landmark, Smartphone, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { FolhaDoPainel } from "@/components/admin/primitivos/FolhaDoPainel";
+import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
 import { formatarReais } from "@/lib/devolucao";
 import { numeroDoPedido } from "@/lib/numero-do-pedido";
-import { supabase } from "@/lib/supabase";
 import type { OrigemDaSaida } from "@/types/devolucao";
 
 const OPCOES = [
@@ -31,21 +31,28 @@ export function rotuloDaOrigemDoReembolso(origem: string | null) {
 
 /** Só registra o que a lojista já devolveu. Nunca aciona o Mercado Pago. */
 export function FolhaDaOrigemDoReembolso({
+  aberta = true,
   valor,
   pedidoId,
   cliente,
+  lerHistoricoDoCaixa,
   onFechar,
   onEscolher,
 }: Readonly<{
+  aberta?: boolean;
   valor: number;
   pedidoId: string;
   cliente?: string | null;
+  lerHistoricoDoCaixa?: () => PromiseLike<{ data: unknown; error: unknown }>;
   onFechar: () => void;
   onEscolher: (origem: OrigemDaSaida) => Promise<unknown>;
 }>) {
   const [usouCaixa, setUsouCaixa] = useState<boolean | null>(null);
   const [enviando, setEnviando] = useState(false);
   const enviandoRef = useRef(false);
+  const aberturaRef = useRef(0);
+  const lerHistoricoRef = useRef(lerHistoricoDoCaixa);
+  lerHistoricoRef.current = lerHistoricoDoCaixa;
   const [origemSemRede, setOrigemSemRede] = useState<OrigemDaSaida | null>(
     null,
   );
@@ -53,23 +60,28 @@ export function FolhaDaOrigemDoReembolso({
   // Basta a existência de uma sessão, aberta ou fechada. Falha não é
   // evidência de que a loja nunca usou caixa; mantém o rótulo padrão.
   useEffect(() => {
+    aberturaRef.current += 1;
+    enviandoRef.current = false;
+    setEnviando(false);
+    setOrigemSemRede(null);
+    setUsouCaixa(null);
+    const lerHistorico = lerHistoricoRef.current;
+    if (!aberta || !lerHistorico) return;
     let vale = true;
-    async function conferirCaixa() {
+    const conferirCaixa = async () => {
       try {
-        const { data, error } = await supabase.rpc("fin_caixa_historico", {
-          p_limite: 1,
-        });
+        const { data, error } = await lerHistorico();
         if (vale && !error && Array.isArray(data))
           setUsouCaixa(data.length > 0);
       } catch {
         // A consulta é só para o rótulo; nunca impede o registro.
       }
-    }
+    };
     void conferirCaixa();
     return () => {
       vale = false;
     };
-  }, []);
+  }, [aberta, pedidoId]);
 
   async function escolher(origem: OrigemDaSaida) {
     if (enviandoRef.current) return;
@@ -77,6 +89,7 @@ export function FolhaDaOrigemDoReembolso({
       setOrigemSemRede(origem);
       return;
     }
+    const abertura = aberturaRef.current;
     enviandoRef.current = true;
     setEnviando(true);
     setOrigemSemRede(null);
@@ -85,17 +98,27 @@ export function FolhaDaOrigemDoReembolso({
     } finally {
       // Os chamadores tratam recusas e respostas incertas e relêem a ficha.
       // A tentativa offline acima é a única que sabemos não ter sido enviada.
-      onFechar();
+      if (aberturaRef.current === abertura) {
+        enviandoRef.current = false;
+        setEnviando(false);
+        onFechar();
+      }
     }
   }
 
   function fecharSemGravar() {
-    if (!enviandoRef.current) onFechar();
+    if (enviandoRef.current) return false;
+    onFechar();
+    return true;
   }
+
+  // O Voltar do celular fecha só esta folha, antes do backOverride ou da
+  // guarda de alterações não salvas do pai (AdminDevolucoesView/App).
+  useVoltarFechaAFolha(aberta, fecharSemGravar, true);
 
   return (
     <FolhaDoPainel
-      aberta
+      aberta={aberta}
       variante="escolha"
       titulo="Como você devolveu o dinheiro?"
       descricao={`${formatarReais(valor)}${cliente ? ` para ${cliente}` : ""} — pedido #${numeroDoPedido(pedidoId)}`}

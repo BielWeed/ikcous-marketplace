@@ -112,9 +112,13 @@ interface EstornosDoPedido {
   /** Saída dos 7 dias da linha `refundId` (frase já conferida na tela). */
   registrarPorForaAposEspera: (refundId: string) => Promise<boolean>;
   registrarEstornoManual: (origemSaida?: OrigemDaSaida) => Promise<void>;
+  lerHistoricoDoCaixa?: () => PromiseLike<{ data: unknown; error: unknown }>;
   /** Uma ação (`solicitarEstorno` ou a saída dos 7 dias) está em voo. */
   enviando: boolean;
 }
+
+const lerHistoricoDoCaixa = () =>
+  supabase.rpc("fin_caixa_historico", { p_limite: 1 });
 
 const ESTADOS_EM_CURSO: readonly StatusEstorno[] = [
   "solicitado",
@@ -671,6 +675,7 @@ export function useEstornosDoPedido(
     solicitarEstorno,
     registrarPorForaAposEspera,
     registrarEstornoManual,
+    lerHistoricoDoCaixa,
     enviando: pedidosEnviando.has(orderId),
   };
 }
