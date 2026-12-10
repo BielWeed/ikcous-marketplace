@@ -550,17 +550,17 @@ function apagarDadosLocaisDaConta() {
 export const AuthProvider = ({ children }: { children: ReactNode }) => {
   // Antes de montar o roteador: a saída para o Google não preserva history.state.
   const [retornoGoogle] = useState(retomarDestinoGoogle);
+  const destinoGooglePendenteRef = useRef(retornoGoogle.estado);
   const restaurarDestinoGoogle = useCallback(() => {
     // O SDK implícito limpa o hash e perde history.state ANTES de SIGNED_IN.
-    // Usa o retrato validado do sessionStorage, só enquanto ainda estamos no login.
-    if (
-      retornoGoogle.estado &&
-      history.state == null &&
-      location.pathname === "/auth"
-    ) {
-      history.replaceState(retornoGoogle.estado, "");
+    // Usa o retrato validado do sessionStorage uma única vez, só no login.
+    const pendente = destinoGooglePendenteRef.current;
+    if (!pendente) return;
+    destinoGooglePendenteRef.current = null;
+    if (location.pathname === "/auth" && history.state == null) {
+      history.replaceState(pendente, "");
     }
-  }, [retornoGoogle.estado]);
+  }, []);
   // Synchronously recover session from localStorage to prevent screen flash/delay on boot
   const getCachedSession = () => {
     try {
@@ -1390,7 +1390,10 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       const previousUserId = activeUserIdRef.current;
       const currentUserId = session?.user?.id || null;
       activeUserIdRef.current = currentUserId;
-      if (event === "SIGNED_OUT") encerramentosDaSessaoRef.current++;
+      if (event === "SIGNED_OUT") {
+        encerramentosDaSessaoRef.current++;
+        destinoGooglePendenteRef.current = null;
+      }
       // Outra pessoa (ou ninguém) no lugar: a confirmação de admin era da
       // anterior. Quem voltar depois entra como primeiro login.
       if (previousUserId !== currentUserId) {
@@ -1581,6 +1584,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         setAdminStatus("not-admin");
         setAdminVerificacaoFalhou(false);
         if (event === "SIGNED_OUT") {
+          destinoGooglePendenteRef.current = null;
           clearLocalUserData();
         }
         if (isCriticalTransition) {
@@ -1941,6 +1945,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const logout = useCallback(async () => {
     // Apaga e invalida ANTES de esperar a rede, mesmo se signOut não emitir evento.
     encerramentosDaSessaoRef.current++;
+    destinoGooglePendenteRef.current = null;
     removerPendente();
     // A inscrição de push deste aparelho está no nome de quem sai. Só a
     // PRÓPRIA conta pode apagar a linha dela (RLS), então isto vem ANTES do
@@ -1992,6 +1997,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       // atualizar `activeUserIdRef.current = currentUserId` logo no início do
       // callback, para qualquer evento — SIGNED_OUT incluso; este é o único
       // caminho de saída que não a honrava.
+      destinoGooglePendenteRef.current = null;
       activeUserIdRef.current = null;
       setSession(null);
       setUser(null);
@@ -2002,6 +2008,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       clearLocalUserData();
       limparChavesDaSessaoDoSupabase();
     } else {
+      destinoGooglePendenteRef.current = null;
       activeUserIdRef.current = null;
       setSession(null);
       setUser(null);

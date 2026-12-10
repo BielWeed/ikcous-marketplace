@@ -619,10 +619,9 @@ describe("a entrada de login não sobrevive ao login (Voltar não cai no Perfil)
     expect(visitados).not.toContain("/auth");
     expect(visitados).not.toContain("/profile");
     expect(visitados).toContain("/cart");
-    // LIMITE CONHECIDO (só o Voltar do APARELHO; a seta do app pula): a cópia
-    // de /checkout que o login deixou logo atrás ainda gasta um toque sem
-    // efeito visível. Se alguém fechar isso, troque por ["/cart", ...].
-    expect(visitados.slice(0, 2)).toEqual(["/checkout", "/cart"]);
+    // O 1º Voltar do APARELHO agora também pula a cópia de /checkout deixada
+    // pelo login e cai direto no carrinho (sem gastar um toque morto).
+    expect(visitados.slice(0, 2)).toEqual(["/cart", "/"]);
   });
 
   it("aba Pedidos -> Entrar -> login: volta para Pedidos (d9) e a seta Voltar sai para a tela de antes", async () => {

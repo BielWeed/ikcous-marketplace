@@ -126,6 +126,7 @@ export interface RetornoGoogle {
     from?: string;
     requested?: string;
     id?: string;
+    retornoGoogle?: boolean;
   } | null;
 }
 
@@ -169,8 +170,9 @@ export function retomarDestinoGoogle(): RetornoGoogle {
           from: destino,
           requested: destino,
           id: idDoDestinoPosLogin(destino, pendente?.estado),
+          retornoGoogle: true,
         }
-      : { view: "auth" };
+      : { view: "auth", retornoGoogle: true };
   let mensagem: string | null = null;
   if (erro || descricao) {
     mensagem =
