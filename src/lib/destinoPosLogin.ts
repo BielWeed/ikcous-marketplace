@@ -202,8 +202,8 @@ export function idDoDestinoPosLogin(
  *
  * Ordem de precedência das regras (ver o teste de precedência abaixo):
  *   0. `state` é um objeto com um campo `view` que é STRING e diferente de
- *      "auth" — já saiu da tela de login (é o `pushState` do destino, não
- *      o do login). Devolve `null`. Só vale para `view` string: `state`
+ *      "auth" e "login" — já saiu da tela de login (é o `pushState` do destino,
+ *      não o do login). Devolve `null`. Só vale para `view` string: `state`
  *      nulo/undefined/lixo ou objeto sem `view` NÃO cai aqui — continua
  *      nas regras abaixo, terminando em "profile". Essa distinção importa
  *      de verdade: quem confirma cadastro pelo link do e-mail chega numa
@@ -229,7 +229,7 @@ export function destinoPosLogin(state: unknown): View | null {
   const registro = comoRegistro(state);
 
   const view = registro?.view;
-  if (typeof view === "string" && view !== "auth") {
+  if (typeof view === "string" && view !== "auth" && view !== "login") {
     return null;
   }
 

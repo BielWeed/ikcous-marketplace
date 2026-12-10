@@ -602,7 +602,11 @@ const getNavigationDirection = (
   if (from === "account-settings" && to === "profile") return "back";
   if (from === "user-profile" && to === "profile") return "back";
   if (from === "recently-viewed" && to === "profile") return "back";
-  if (from === "auth" && (to === "home" || to === "profile")) return "back";
+  if (
+    (from === "auth" || from === "login") &&
+    (to === "home" || to === "profile")
+  )
+    return "back";
   if (from === "admin" && to === "profile") return "back";
   if (from.startsWith("admin") && to === "profile") return "back";
 
@@ -1637,7 +1641,7 @@ const AppContent = () => {
           }
           // Só o login precisa saber se a tela de onde a pessoa saiu tem uma
           // entrada ANTES dela (ver a troca da entrada de login, abaixo).
-          if (targetView === "auth") {
+          if (targetView === "auth" || targetView === "login") {
             state.haEntradaAntes = Boolean(globalThis.history.state?.from);
           }
           // Depois do login a entrada /auth não pode ficar no histórico: o
@@ -1655,9 +1659,12 @@ const AppContent = () => {
           const substituindoEntradaDeLogin =
             opts?.trocarEntradaDeLogin &&
             (((fromView === "auth" ||
-              /^\/auth\/?$/i.test(globalThis.location.pathname)) &&
+              fromView === "login" ||
+              /^\/(?:auth|login)\/?$/i.test(globalThis.location.pathname)) &&
               targetView !== "auth" &&
-              entradaDoLogin?.view === "auth") ||
+              targetView !== "login" &&
+              (entradaDoLogin?.view === "auth" ||
+                entradaDoLogin?.view === "login")) ||
               (fromView === "admin-login" &&
                 targetView !== "admin-login" &&
                 (entradaDoLogin?.view === "admin-login" ||
@@ -2176,7 +2183,7 @@ const AppContent = () => {
       let estadoNoLogin = globalThis.history.state;
       const conta = userRef.current;
       const veioDoPainel =
-        globalThis.location.pathname === "/auth" &&
+        /^\/(?:auth|login)\/?$/i.test(globalThis.location.pathname) &&
         new URLSearchParams(globalThis.location.search).get("origem") ===
           "painel";
       if (!veioDoPainel || !conta) {
@@ -2476,7 +2483,13 @@ const AppContent = () => {
       // a pessoa que reabre o app em `/` com a troca de senha pela metade
       // cairia logada, sem ter trocado a senha esquecida.
       if (globalThis.location.pathname !== "/auth") {
-        globalThis.history.replaceState({ view: "auth" }, "", "/auth");
+        // Preserva query e hash (#access_token=...&type=recovery ou ?code=...)
+        // até o cliente de autenticação concluir o consumo do link.
+        globalThis.history.replaceState(
+          { view: "auth" },
+          "",
+          `/auth${globalThis.location.search}${globalThis.location.hash}`,
+        );
       }
       setCurrentView("auth");
     }
@@ -2662,7 +2675,7 @@ const AppContent = () => {
         // insatisfazível bem no caminho que ela existe para cobrir (apertar
         // Voltar do navegador até cair em `/auth` já logado).
         if (
-          targetView === "auth" &&
+          (targetView === "auth" || targetView === "login") &&
           !authLoading &&
           user &&
           !isPasswordRecovery &&
