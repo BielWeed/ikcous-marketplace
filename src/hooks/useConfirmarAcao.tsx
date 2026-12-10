@@ -51,9 +51,13 @@ export interface PedidoDeConfirmacao {
  * cai no body.
  */
 export function useConfirmarAcao(
-  opcoes: { readonly alvoDoFoco?: RefObject<HTMLElement | null> } = {},
+  opcoes: {
+    readonly alvoDoFoco?: RefObject<HTMLElement | null>;
+    /** Só para tela que tem o próprio Voltar por baixo (o Fechar venda). */
+    readonly antesDaGuarda?: boolean;
+  } = {},
 ) {
-  const { alvoDoFoco } = opcoes;
+  const { alvoDoFoco, antesDaGuarda = false } = opcoes;
   const [pedido, setPedido] = useState<PedidoDeConfirmacao | null>(null);
   const [aberta, setAberta] = useState(false);
   const resolverRef = useRef<((ok: boolean) => void) | null>(null);
@@ -84,11 +88,11 @@ export function useConfirmarAcao(
 
   // Tela que some com a pergunta aberta: quem espera recebe "não".
   useEffect(() => () => resolverRef.current?.(false), []);
-  // `antesDaGuarda: true`: em navegadores reais, o ouvinte do App roda antes
-  // dos locais; sem prioridade, tanto o Voltar físico quanto o `history.back()`
-  // disparado ao clicar em "Cancelar" caem no `backOverride` da tela por baixo
-  // (ex.: fechando o FechamentoDaVenda inteiro em vez de só o diálogo).
-  useVoltarFechaAFolha(aberta, () => responder(false), true);
+  // `antesDaGuarda`: no navegador real o ouvinte do App roda antes dos locais;
+  // sem prioridade, o Voltar (e o `history.back()` do "Cancelar") cairia no
+  // `backOverride` da tela por baixo. É opção de cada tela, não o padrão: ligado
+  // para todas, o Voltar parou de fechar o diálogo seguinte em Pedidos.
+  useVoltarFechaAFolha(aberta, () => responder(false), antesDaGuarda);
 
   const dialogo = (
     <AlertDialog open={aberta} onOpenChange={(o) => !o && responder(false)}>

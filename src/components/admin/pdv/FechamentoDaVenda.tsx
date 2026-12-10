@@ -251,7 +251,7 @@ export function FechamentoDaVenda({
   // resolve, e `limparCupom` apaga itens, cliente, pagamento, desconto e o
   // rascunho salvo, sem desfazer. Um toque acidental perdia a venda inteira:
   // pergunta antes, dizendo o que se perde. Voltar é o padrão.
-  const { confirmar, dialogo } = useConfirmarAcao();
+  const { confirmar, dialogo } = useConfirmarAcao({ antesDaGuarda: true });
   async function aoClicarComecarVendaNova(): Promise<void> {
     const confirmado = await confirmar({
       titulo: "Apagar a venda em andamento?",
