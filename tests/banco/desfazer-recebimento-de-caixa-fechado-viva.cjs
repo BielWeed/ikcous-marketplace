@@ -1116,11 +1116,25 @@ prova(
       "                     WHERE s.status = 'fechado'",
       [permiteOutrasFormasEOutraConta],
     );
+    // Tirar só o status = "fechado" não muda nada: sessão aberta tem fechado_em
+    // NULL e a janela já a exclui. O mutante que conta desfaz as duas defesas.
     await mutar(
       c,
-      "bloqueia também sessão aberta (tira status = 'fechado')",
-      "                       AND s.status = 'fechado'",
-      "                       AND s.status IN ('aberto', 'fechado')",
+      "bloqueia também sessão aberta (sem status e sem exigir fechamento)",
+      (fn) => {
+        const trocas = [
+          ["AND s.status = 'fechado'", "AND s.status IN ('aberto', 'fechado')"],
+          [
+            "AND v_recebido_em <= s.fechado_em",
+            "AND v_recebido_em <= COALESCE(s.fechado_em, 'infinity')",
+          ],
+        ];
+        return trocas.reduce((sql, [de, para]) => {
+          assert.equal(sql.split(de).length - 1, 1, `trecho 1x: ${de}`);
+          return sql.replace(de, () => para);
+        }, fn);
+      },
+      null,
       [permiteForaDaSessaoFechada],
     );
     await mutar(
