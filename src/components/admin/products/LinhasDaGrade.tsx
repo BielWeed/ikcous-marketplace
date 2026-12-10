@@ -61,6 +61,8 @@ interface LinhasDaGradeProps {
   ) => void;
   /** Incrementa ao aplicar para todas, sincronizando campos que seguem em foco no celular. */
   versaoDoAplicar?: number;
+  /** Incrementa só quando um preço é aplicado para todas (não limpa preço inválido ao aplicar só estoque). */
+  versaoDoAplicarPreco?: number;
 }
 
 export function LinhasDaGrade({
@@ -79,6 +81,7 @@ export function LinhasDaGrade({
   valorSeguradoPendente,
   onMudarLinha,
   versaoDoAplicar,
+  versaoDoAplicarPreco,
 }: LinhasDaGradeProps) {
   const precoDoProdutoEmReais =
     precoDoProduto === undefined
@@ -256,7 +259,7 @@ export function LinhasDaGrade({
               aria-label={`Preço de ${linha.value}`}
               value={linha.preco}
               onFlush={(val) => onMudarLinha(i, "preco", val)}
-              versaoExterna={versaoDoAplicar}
+              versaoExterna={versaoDoAplicarPreco ?? versaoDoAplicar}
               className="w-full rounded-2xl border border-admin-border bg-zinc-950 py-3 pl-7 pr-2 text-sm font-black transition-all focus:border-emerald-500/50 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
               placeholder="Auto"
             />
