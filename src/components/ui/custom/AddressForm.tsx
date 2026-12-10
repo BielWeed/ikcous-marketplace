@@ -318,6 +318,7 @@ function calcularCamposPreservados(
 
 interface RestauracaoDoRascunho {
   valores: BaseDoRascunhoDoEndereco;
+  originalDaEdicao?: Address;
   destinatarioEditado: boolean;
   apelidoOutro: boolean;
   camposAbertos: boolean;
@@ -395,6 +396,45 @@ function resolverRestauracaoDoRascunho(
   const cepMescladoLimpo = formatarCep(valoresMesclados.cep).limpo;
   const baseMap = new Map(Object.entries(rascunho.base));
   const novosMap = new Map(Object.entries(novosValores));
+  const sobrepostos = new Set<string>(
+    guardados.filter((c) => novosMap.get(c) !== baseMap.get(c)),
+  );
+  // Se algum campo mantido do rascunho (inclusive o bloco do CEP) também mudou
+  // no banco desde `rascunho.base`, o original da edição preserva a base nesses
+  // campos para o salvar acusar conflito em vez de desfazer o outro aparelho.
+  const originalDaEdicao: Address =
+    sobrepostos.size === 0
+      ? initialData
+      : {
+          ...initialData,
+          name: sobrepostos.has("name") ? rascunho.base.name : initialData.name,
+          cep: sobrepostos.has("cep") ? rascunho.base.cep : initialData.cep,
+          street: sobrepostos.has("street")
+            ? rascunho.base.street
+            : initialData.street,
+          number: sobrepostos.has("number")
+            ? rascunho.base.number
+            : initialData.number,
+          complement: sobrepostos.has("complement")
+            ? rascunho.base.complement
+            : initialData.complement,
+          neighborhood: sobrepostos.has("neighborhood")
+            ? rascunho.base.neighborhood
+            : initialData.neighborhood,
+          city: sobrepostos.has("city") ? rascunho.base.city : initialData.city,
+          state: sobrepostos.has("state")
+            ? rascunho.base.state
+            : initialData.state,
+          reference: sobrepostos.has("reference")
+            ? rascunho.base.reference
+            : initialData.reference,
+          recipient_name: sobrepostos.has("recipient_name")
+            ? rascunho.base.recipient_name
+            : initialData.recipient_name,
+          is_default: sobrepostos.has("is_default")
+            ? rascunho.base.is_default
+            : initialData.is_default,
+        };
   const blocoMudouNoServidor = BLOCO_DO_CEP.some(
     (c) => novosMap.get(c) !== baseMap.get(c),
   );
@@ -415,6 +455,7 @@ function resolverRestauracaoDoRascunho(
 
   return {
     valores: valoresMesclados,
+    originalDaEdicao,
     destinatarioEditado: rascunho.destinatarioEditado && destinatarioPreservado,
     apelidoOutro:
       rascunho.apelidoOutro &&
@@ -460,6 +501,58 @@ function valoresBaseParaComparacao(
     };
   }
   return valoresIniciaisParaNovo(rascunho, nomePadrao);
+}
+
+function baseParaSalvarRascunho(
+  baseAplicada: Address,
+  originalDaEdicao: Address | undefined,
+  valoresAtuais: AddressFormValues,
+): BaseDoRascunhoDoEndereco {
+  const aplicada = valoresDoEndereco(baseAplicada);
+  if (
+    !originalDaEdicao ||
+    originalDaEdicao === baseAplicada ||
+    originalDaEdicao.id !== baseAplicada.id
+  ) {
+    return aplicada;
+  }
+  const original = valoresDoEndereco(originalDaEdicao);
+  const blocoMudou =
+    valoresAtuais.cep !== aplicada.cep ||
+    valoresAtuais.street !== aplicada.street ||
+    valoresAtuais.neighborhood !== aplicada.neighborhood ||
+    valoresAtuais.city !== aplicada.city ||
+    valoresAtuais.state !== aplicada.state;
+  const mudouDeCep =
+    formatarCep(valoresAtuais.cep).limpo !== formatarCep(aplicada.cep).limpo;
+  return {
+    name: valoresAtuais.name !== aplicada.name ? original.name : aplicada.name,
+    cep: blocoMudou ? original.cep : aplicada.cep,
+    street: blocoMudou ? original.street : aplicada.street,
+    number:
+      mudouDeCep || valoresAtuais.number !== aplicada.number
+        ? original.number
+        : aplicada.number,
+    complement:
+      mudouDeCep || (valoresAtuais.complement ?? "") !== aplicada.complement
+        ? original.complement
+        : aplicada.complement,
+    neighborhood: blocoMudou ? original.neighborhood : aplicada.neighborhood,
+    city: blocoMudou ? original.city : aplicada.city,
+    state: blocoMudou ? original.state : aplicada.state,
+    reference:
+      (valoresAtuais.reference ?? "") !== aplicada.reference
+        ? original.reference
+        : aplicada.reference,
+    recipient_name:
+      valoresAtuais.recipient_name !== aplicada.recipient_name
+        ? original.recipient_name
+        : aplicada.recipient_name,
+    is_default:
+      valoresAtuais.is_default !== aplicada.is_default
+        ? original.is_default
+        : aplicada.is_default,
+  };
 }
 
 function valoresDoFormularioIguais(
@@ -625,6 +718,9 @@ export function AddressForm({
   const initialDataDaRestauracaoNoMountRef = useRef<Address | undefined>(
     restauracaoNoMount ? initialData : undefined,
   );
+  const originalDaRestauracaoNoMountRef = useRef<Address | undefined>(
+    restauracaoNoMount?.originalDaEdicao,
+  );
   const acabouDeResetarRef = useRef(restauracaoNoMount !== null);
   const valoresSalvosRef = useRef<AddressFormValues | null>(null);
   const destinatarioEditadoRef = useRef(
@@ -639,7 +735,9 @@ export function AddressForm({
   const initialDataAplicadoRef = useRef<Address | undefined>(undefined);
   // A releitura de fundo pode preencher campos intocados, mas não pode mudar
   // a versão em que um rascunho já começou a ser escrito.
-  const originalDaEdicaoRef = useRef<Address | undefined>(undefined);
+  const originalDaEdicaoRef = useRef<Address | undefined>(
+    restauracaoNoMount?.originalDaEdicao,
+  );
 
   // A quem os campos de endereço ATUALMENTE pertencem: o CEP do
   // `initialData` (edição), o CEP completo do rascunho inicial, ou o último
@@ -760,6 +858,7 @@ export function AddressForm({
 
   useEffect(() => {
     const aplicarRestauracao = (restauracao: RestauracaoDoRascunho) => {
+      originalDaEdicaoRef.current = restauracao.originalDaEdicao;
       destinatarioEditadoRef.current = restauracao.destinatarioEditado;
       cepAssociadoRef.current = restauracao.cepAssociado;
       cepDoPreenchimentoAMaoRef.current = null;
@@ -791,6 +890,8 @@ export function AddressForm({
       initialDataDaRestauracaoNoMountRef.current = restauracaoDaNovaConta
         ? initialData
         : undefined;
+      originalDaRestauracaoNoMountRef.current =
+        restauracaoDaNovaConta?.originalDaEdicao;
       hasInitializedRef.current = isLoaded;
       if (restauracaoDaNovaConta) {
         aplicarRestauracao(restauracaoDaNovaConta);
@@ -835,7 +936,8 @@ export function AddressForm({
       if (rascunhoRestauradoNaAberturaRef.current) {
         const baseDoMount = initialDataDaRestauracaoNoMountRef.current;
         initialDataAplicadoRef.current = baseDoMount;
-        originalDaEdicaoRef.current = baseDoMount;
+        originalDaEdicaoRef.current =
+          originalDaRestauracaoNoMountRef.current ?? baseDoMount;
         if (initialData === baseDoMount) {
           return;
         }
@@ -1129,7 +1231,15 @@ export function AddressForm({
       cepAssociado:
         cepDoPreenchimentoAMaoRef.current ?? cepAssociadoRef.current,
       camposEditadosAMao: Array.from(camposEditadosAMaoRef.current),
-      ...(base ? { base: valoresDoEndereco(base) } : {}),
+      ...(base
+        ? {
+            base: baseParaSalvarRascunho(
+              base,
+              originalDaEdicaoRef.current,
+              valoresAtuais,
+            ),
+          }
+        : {}),
     });
   }, [
     initialData,
