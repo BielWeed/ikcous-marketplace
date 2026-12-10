@@ -102,9 +102,9 @@ const PRAZO_DO_ROTULO_DA_VARIACAO_MS = 4_000;
 export interface AdminPdvViewProps {
   readonly onNavigate: (view: View, id?: string) => void;
   readonly active?: boolean;
-  /** O painel passa o mesmo conjunto de props a todas as telas; o balcão não
-   * o usa (venda em andamento não é "alteração não salva" — ver o comentário
-   * de `vendaEmAndamento`). */
+  /** O painel passa o mesmo conjunto de props a todas as telas; o balcão só
+   * liga `dirty` enquanto a venda está sendo enviada (`estado.enviando`), para
+   * evitar desmontar a tela com o registro em trânsito. */
   readonly onSetDirty?: (dirty: boolean) => void;
   readonly onSetBackOverride?: (fn: (() => void) | null) => void;
 }
@@ -112,6 +112,7 @@ export interface AdminPdvViewProps {
 export function AdminPdvView({
   onNavigate,
   active,
+  onSetDirty,
   onSetBackOverride,
 }: AdminPdvViewProps): ReactElement {
   // L10: o rascunho do caixa é do usuário que está nele (`:<uid>`).
@@ -180,8 +181,10 @@ export function AdminPdvView({
       clearTimeout(relogioDoEngolidorRef.current);
       engolidorDoReciboRef.current = null;
       if (!temEntradaDeHistoricoPendenteRef.current) {
+        const { folhaDePolitica: _folha, ...estadoAtual } = (window.history
+          .state ?? {}) as Record<string, unknown>;
         window.history.pushState(
-          { ...window.history.state, modal: "pdv" },
+          { ...estadoAtual, modal: "pdv" },
           "",
           window.location.pathname + window.location.search,
         );
@@ -257,6 +260,22 @@ export function AdminPdvView({
     if (camadaAberta) {
       efetuouFechamentoRef.current = false;
       onSetBackOverride(() => () => {
+        if (estado.enviando) {
+          toast.error("Aguarde: a venda está sendo registrada.");
+          // No Voltar físico do aparelho, o popstate já consumiu `{ modal: "pdv" }`
+          // antes de chamar o override: devolve a entrada para um novo Voltar
+          // continuar bloqueado enquanto o envio estiver em trânsito.
+          if (window.history.state?.modal !== "pdv") {
+            const { folhaDePolitica: _folha, ...estadoAtual } = (window.history
+              .state ?? {}) as Record<string, unknown>;
+            window.history.pushState(
+              { ...estadoAtual, modal: "pdv" },
+              "",
+              window.location.pathname + window.location.search,
+            );
+          }
+          return;
+        }
         if (efetuouFechamentoRef.current) return;
         efetuouFechamentoRef.current = true;
         if (etapaDaCamada === "escolha_de_variacao") {
@@ -274,7 +293,26 @@ export function AdminPdvView({
     return () => {
       onSetBackOverride(null);
     };
-  }, [camadaAberta, estado.etapa, onSetBackOverride, despachar]);
+  }, [
+    camadaAberta,
+    estado.etapa,
+    estado.enviando,
+    onSetBackOverride,
+    despachar,
+  ]);
+
+  // Enquanto o registro da venda está em trânsito (`estado.enviando`), sair da
+  // tela desmontaria o PDV antes da resposta do servidor (a venda gravaria no
+  // banco, o recibo sumiria e o rascunho reabriria com falso erro de rede). Só
+  // durante o envio o `dirty` do painel fica ligado para segurar abas, sino,
+  // menu e fechamento da aba; fora do envio, continua desligado.
+  useEffect(() => {
+    if (!estado.enviando) return;
+    onSetDirty?.(true);
+    return () => {
+      onSetDirty?.(false);
+    };
+  }, [estado.enviando, onSetDirty]);
 
   // Venda em andamento (cupom com peça, sem recibo) NÃO é "alteração não
   // salva": o cupom é gravado no aparelho (`useVendaPresencial`, inclusive ao
