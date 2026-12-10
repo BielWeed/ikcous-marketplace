@@ -44,6 +44,9 @@ interface PropsDoAnularVendaDoBalcao {
    * do balcão só monta esta peça depois de a lojista dizer que as peças da
    * venda gravada NÃO saíram da loja — ela já escolheu anular. */
   readonly abrirAoMontar?: boolean;
+  /** O Voltar do celular fecha só a pergunta. Só a tela Vender liga: na ficha e
+   * na lista de pedidos o formulário segue sem entrada própria no histórico. */
+  readonly voltarFechaAPergunta?: boolean;
   /** Chama a RPC; lança o erro CRU em caso de recusa (a tela traduz). */
   readonly aoAnular: (motivo: string) => Promise<ResultadoDaAnulacao>;
   readonly aoConcluir?: (resultado: ResultadoDaAnulacao) => void;
@@ -55,6 +58,7 @@ export function AnularVendaDoBalcao({
   clienteComConta = false,
   prazoEncerrado = false,
   abrirAoMontar = false,
+  voltarFechaAPergunta = false,
   aoAnular,
   aoConcluir,
 }: PropsDoAnularVendaDoBalcao): ReactElement | null {
@@ -99,10 +103,10 @@ export function AnularVendaDoBalcao({
   }
 
   // Voltar do celular fecha só a pergunta "Anular venda" em vez de sair do
-  // recibo ou da ficha do pedido; com a anulação em voo, devolve `false` para
-  // manter o formulário aberto.
+  // recibo; com a anulação em voo, devolve `false` para manter o formulário
+  // aberto.
   useVoltarFechaAFolha(
-    aberto && resultado === null,
+    voltarFechaAPergunta && aberto && resultado === null,
     () => {
       if (emVoo.current) return false;
       fechar();
