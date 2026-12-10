@@ -209,7 +209,9 @@ describe("GaleriaDoProduto — sem setas, miniaturas laterais e fundo borrado", 
 
     expect(botao1?.className).toContain("size-9");
     expect(botao1?.className).toContain("min-[360px]:size-10");
-    expect(botao1?.className).toContain("rounded-lg");
+    // rounded-lg neste tema vale 24px e virava bolinha; sem border-solid a borda nao pinta.
+    expect(botao1?.className).toContain("rounded-[10px]");
+    expect(botao1?.className).toContain("border-solid");
     expect(botao1?.className).toContain("border-2");
     expect(botao1?.className).toContain("after:-inset-1");
 
