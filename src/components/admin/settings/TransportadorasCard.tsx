@@ -1243,7 +1243,10 @@ export const TransportadorasSection = memo(function TransportadorasSection({
         if (!montadoRef.current) return;
         haptic.error();
         if (err instanceof Error && ehConsultaSemResposta(err)) {
-          toast.error("Sem resposta da rede.", { description: err.message });
+          toast.error("Sem resposta da rede.", {
+            description:
+              "Não recebemos a resposta do servidor. Confira se esta transportadora foi salva antes de tentar de novo.",
+          });
         } else {
           toast.error("Erro ao salvar a transportadora.", {
             description: mensagemAmigavelErroEdgeFunction(err as Error, {
