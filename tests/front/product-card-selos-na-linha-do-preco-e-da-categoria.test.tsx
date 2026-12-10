@@ -194,7 +194,9 @@ describe("ProductCard em grade — 'X% OFF' no preço anterior e 'EM ALTA' na ca
 
     const seloEmAlta = Array.from(
       linhaCategoria.querySelectorAll<HTMLElement>("span"),
-    ).find((el) => el.textContent?.trim() === "EM ALTA" && el.querySelector("svg"));
+    ).find(
+      (el) => el.textContent?.trim() === "EM ALTA" && el.querySelector("svg"),
+    );
     expect(seloEmAlta).toBeDefined();
     expect(seloEmAlta?.parentElement).toBe(linhaCategoria);
     expect(
@@ -314,23 +316,26 @@ describe("PhoneSimulator (modo 'card') — espelha o reposicionamento do cartão
       );
     });
 
-    const dialogo = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+    const dialogo =
+      document.body.querySelector<HTMLElement>('[role="dialog"]')!;
     const foto = Array.from(dialogo.querySelectorAll<HTMLElement>("div")).find(
       (el) => el.classList.contains("aspect-[4/5]"),
     );
     expect(foto).toBeDefined();
     expect(foto?.textContent).not.toMatch(/% OFF|EM ALTA/i);
 
-    const categoria = Array.from(dialogo.querySelectorAll<HTMLElement>("p")).find(
-      (p) => p.textContent?.trim() === "Acessórios Esportivos",
-    )!;
+    const categoria = Array.from(
+      dialogo.querySelectorAll<HTMLElement>("p"),
+    ).find((p) => p.textContent?.trim() === "Acessórios Esportivos")!;
     expect(classes(categoria)).toEqual(
       expect.arrayContaining(["min-w-0", "truncate"]),
     );
     const linhaCategoria = categoria.parentElement!;
     const seloEmAlta = Array.from(
       linhaCategoria.querySelectorAll<HTMLElement>("span"),
-    ).find((el) => el.textContent?.trim() === "EM ALTA" && el.querySelector("svg"));
+    ).find(
+      (el) => el.textContent?.trim() === "EM ALTA" && el.querySelector("svg"),
+    );
     expect(seloEmAlta).toBeDefined();
     expect(classes(seloEmAlta)).toEqual(
       expect.arrayContaining(["ml-auto", "leading-none", "shrink-0"]),

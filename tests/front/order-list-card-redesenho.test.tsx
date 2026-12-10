@@ -352,7 +352,9 @@ describe("OrderList — card do pedido redesenhado", () => {
       '[data-testid="order-status-panel"]',
     );
     expect(faixa?.classList.contains("border-t")).toBe(true);
-    const bloco = faixa?.querySelector('[data-testid="cancelled-order-notice"]');
+    const bloco = faixa?.querySelector(
+      '[data-testid="cancelled-order-notice"]',
+    );
     expect(bloco).not.toBeNull();
     expect(bloco?.classList.contains("rounded-[14px]")).toBe(true);
     expect(bloco?.classList.contains("bg-amber-50")).toBe(true);

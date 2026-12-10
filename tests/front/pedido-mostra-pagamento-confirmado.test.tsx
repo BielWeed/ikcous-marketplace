@@ -767,7 +767,9 @@ describe("OrderList — o card do cliente também mostra o selo de pagamento", (
       '[data-testid="cancelled-order-notice"]',
     );
     expect(bloco?.classList.contains("bg-muted")).toBe(true);
-    const titulo = bloco?.querySelector('[data-testid="cancelled-order-title"]');
+    const titulo = bloco?.querySelector(
+      '[data-testid="cancelled-order-title"]',
+    );
     expect(titulo?.textContent).toBe("Pedido cancelado");
     expect(titulo?.classList.contains("text-foreground")).toBe(true);
     const circulo = bloco?.querySelector("span.size-5");
