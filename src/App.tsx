@@ -3906,6 +3906,14 @@ const AppContent = () => {
       activeTabIdx = 2;
     else if (currentView === "profile") activeTabIdx = 3;
 
+    // A key troca junto com a tela (e com o id nas telas parametrizadas) para
+    // que navegar para outra tela secundária depois de um erro monte um limite
+    // limpo, sem ficar preso no erro anterior nem desmontar SearchView quando
+    // selectedProductId zera ao voltar de product-detail.
+    const chaveDaTelaSecundaria = VIEWS_COM_ID_NA_URL.has(currentView)
+      ? `${currentView}:${selectedProductId ?? ""}`
+      : currentView;
+
     return (
       <div className="relative flex size-full min-h-full flex-1 flex-col">
         {/* Main Tabs Container - Kept mounted in the DOM to preserve loaded states & scroll positions */}
@@ -4198,7 +4206,13 @@ const AppContent = () => {
                   currentView,
                 )}
               >
-                {renderCustomerSecondaryView()}
+                <LocalErrorBoundary
+                  key={chaveDaTelaSecundaria}
+                  variante="cliente"
+                  telaAtiva={!isMainTab}
+                >
+                  {renderCustomerSecondaryView()}
+                </LocalErrorBoundary>
               </PaginaDoComputador>
             </div>
           )
@@ -4216,7 +4230,13 @@ const AppContent = () => {
                   currentView,
                 )}
               >
-                {renderCustomerSecondaryView()}
+                <LocalErrorBoundary
+                  key={chaveDaTelaSecundaria}
+                  variante="cliente"
+                  telaAtiva={!isMainTab}
+                >
+                  {renderCustomerSecondaryView()}
+                </LocalErrorBoundary>
               </PaginaDoComputador>
             </SecondaryViewMotionShell>
           </React.Suspense>
