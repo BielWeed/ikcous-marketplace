@@ -1619,15 +1619,6 @@ function FormularioDoCupom({
                 >
                   Até 23:59 do dia escolhido, no horário de Brasília.
                 </p>
-                {avisarValidade && (
-                  <p
-                    id="coupon-valid-until-erro"
-                    role="alert"
-                    className="text-xs font-medium text-red-300"
-                  >
-                    {AVISO_VALIDADE_INCOMPLETA}
-                  </p>
-                )}
                 <button
                   type="button"
                   disabled={
@@ -1653,6 +1644,15 @@ function FormularioDoCupom({
                   <X aria-hidden="true" className="size-4 text-zinc-400" />
                   Limpar validade
                 </button>
+                {avisarValidade && (
+                  <p
+                    id="coupon-valid-until-erro"
+                    role="alert"
+                    className="text-xs font-medium text-red-300"
+                  >
+                    {AVISO_VALIDADE_INCOMPLETA}
+                  </p>
+                )}
               </section>
 
               {/* Quem pode usar (frente B). Banco sem a coluna: escondido. */}
