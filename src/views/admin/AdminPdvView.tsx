@@ -46,6 +46,7 @@ import { useAnularVendaDoBalcao } from "@/hooks/useAnularVendaDoBalcao";
 import { useAuth } from "@/hooks/useAuth";
 import {
   chaveDoItemDoCupom,
+  subtotalDaVenda,
   totalDaVenda,
   useVendaPresencial,
 } from "@/hooks/useVendaPresencial";
@@ -58,8 +59,10 @@ import type {
 } from "@/hooks/useVendaPresencial";
 import { marcarOperacaoSensivel } from "@/lib/atualizacao/operacao-sensivel";
 import {
+  type PrecoAtualDaVenda,
   fraseDaFalhaDoCodigo,
   precosDaVendaRecusada,
+  recusaDeDescontoMaiorQueSubtotal,
   recusaDeEstoqueDaVenda,
 } from "@/lib/erro-da-venda-presencial";
 import type { Leitura } from "@/lib/leitor/decodificador";
@@ -401,6 +404,7 @@ export function AdminPdvView({
   const [modoDeProduto, setModoDeProduto] = useState<
     "bipar" | "digitar" | "buscar"
   >("bipar");
+  const [versaoDaBusca, setVersaoDaBusca] = useState(0);
   const [devolverFocoDaBusca, setDevolverFocoDaBusca] = useState(false);
   useEffect(() => {
     if (!devolverFocoDaBusca || estado.etapa !== "cupom") return;
@@ -416,6 +420,7 @@ export function AdminPdvView({
   function limparCupom(): void {
     limparCupomDaVenda();
     setModoDeProduto("bipar");
+    setVersaoDaBusca((v) => v + 1);
   }
 
   async function buscarPorCodigo(codigo: string): Promise<RespostaDoCodigo> {
@@ -634,6 +639,128 @@ export function AdminPdvView({
       });
   }
 
+  function precoLidoValido(valor: unknown): number | null {
+    if (typeof valor === "number") {
+      return Number.isFinite(valor) && valor >= 0 ? valor : null;
+    }
+    if (typeof valor === "string" && valor.trim() !== "") {
+      const numero = Number(valor);
+      return Number.isFinite(numero) && numero >= 0 ? numero : null;
+    }
+    return null;
+  }
+
+  // Quando o desconto passa do subtotal no banco porque o preço de alguma peça
+  // baixou em outro aparelho, a RPC recusa com 22023 antes do PDV01 (sem
+  // devolver os novos preços). Relemos todas as peças do cupom e só atualizamos
+  // a tela se todas vierem com preço válido.
+  async function relerPrecosDoCupom(
+    chaveEnviada: string,
+    itensEnviados: readonly ItemDoCupom[],
+  ): Promise<number | null> {
+    if (itensEnviados.length === 0 || typeof supabase.from !== "function") {
+      return null;
+    }
+    const idsDosProdutos = [...new Set(itensEnviados.map((i) => i.productId))];
+    const idsDasVariacoes = [
+      ...new Set(
+        itensEnviados
+          .map((i) => i.variantId)
+          .filter((id): id is string => id !== null),
+      ),
+    ];
+    try {
+      const { data: produtos, error: erroProdutos } = await aguardarComPrazo(
+        Promise.resolve(
+          supabase
+            .from("produtos")
+            .select("id, preco_venda")
+            .in("id", idsDosProdutos)
+            .eq("ativo", true)
+            .is("deleted_at", null),
+        ),
+        PRAZO_DA_CONSULTA_DO_PAINEL_MS,
+        () => erroDeConsultaSemResposta(),
+      );
+      if (erroProdutos || !Array.isArray(produtos)) return null;
+
+      const precoPorProduto = new Map<string, number>();
+      for (const produto of produtos) {
+        const preco = precoLidoValido(produto.preco_venda);
+        if (typeof produto.id === "string" && preco !== null) {
+          precoPorProduto.set(produto.id, preco);
+        }
+      }
+
+      const variacoesPorId = new Map<
+        string,
+        { readonly productId: string; readonly priceOverride: unknown }
+      >();
+      if (idsDasVariacoes.length > 0) {
+        const { data: variacoes, error: erroVariacoes } =
+          await aguardarComPrazo(
+            Promise.resolve(
+              supabase
+                .from("product_variants")
+                .select("id, product_id, price_override")
+                .in("id", idsDasVariacoes)
+                .eq("active", true),
+            ),
+            PRAZO_DA_CONSULTA_DO_PAINEL_MS,
+            () => erroDeConsultaSemResposta(),
+          );
+        if (erroVariacoes || !Array.isArray(variacoes)) return null;
+        for (const variacao of variacoes) {
+          if (
+            typeof variacao.id === "string" &&
+            typeof variacao.product_id === "string"
+          ) {
+            variacoesPorId.set(variacao.id, {
+              productId: variacao.product_id,
+              priceOverride: variacao.price_override,
+            });
+          }
+        }
+      }
+
+      const precosAtualizados: PrecoAtualDaVenda[] = [];
+      const itensAtualizados: ItemDoCupom[] = [];
+      for (const item of itensEnviados) {
+        const precoDoProduto = precoPorProduto.get(item.productId);
+        if (precoDoProduto === undefined) return null;
+        let precoFinal = precoDoProduto;
+        if (item.variantId !== null) {
+          const variacao = variacoesPorId.get(item.variantId);
+          if (!variacao || variacao.productId !== item.productId) return null;
+          if (
+            variacao.priceOverride !== null &&
+            variacao.priceOverride !== undefined
+          ) {
+            const precoProprio = precoLidoValido(variacao.priceOverride);
+            if (precoProprio === null) return null;
+            precoFinal = precoProprio;
+          }
+        }
+        precosAtualizados.push({
+          product_id: item.productId,
+          variant_id: item.variantId,
+          price: precoFinal,
+        });
+        itensAtualizados.push({ ...item, preco: precoFinal });
+      }
+
+      if (chaveEnviada !== chaveDaVendaRef.current) return null;
+      despachar({
+        tipo: "precos_atualizados",
+        chaveDeIdempotencia: chaveEnviada,
+        itens: precosAtualizados,
+      });
+      return subtotalDaVenda(itensAtualizados);
+    } catch {
+      return null;
+    }
+  }
+
   // A linha inteira de `marketplace_orders` que `to_jsonb(o.*)` devolve
   // dentro de `order` (migration 20261162000000:498-515) — só os campos que
   // o recibo usa; o resto da linha (endereço…) não importa aqui. Os campos
@@ -802,6 +929,7 @@ export function AdminPdvView({
   // sobre isso).
   async function aoRegistrarVenda(): Promise<void> {
     const chaveEnviada = estado.chaveDeIdempotencia;
+    const itensEnviados = estado.itens;
     if (registrandoVendaRef.current === chaveEnviada) return;
     // SEMPRE por NOME (todo parâmetro a partir do terceiro tem DEFAULT na
     // RPC) e `p_itens` com EXATAMENTE as três chaves que a RPC lê
@@ -879,6 +1007,20 @@ export function AdminPdvView({
             itens: atualizacao.itens,
           });
         }
+        const codigoDoErro = (error as { code?: unknown }).code;
+        if (codigoDoErro === "PDV01" || codigoDoErro === "22023") {
+          setVersaoDaBusca((v) => v + 1);
+        }
+        let subtotalAtualizado: number | null = null;
+        if (
+          recusaDeDescontoMaiorQueSubtotal(error) &&
+          chaveEnviada === chaveDaVendaRef.current
+        ) {
+          subtotalAtualizado = await relerPrecosDoCupom(
+            chaveEnviada,
+            itensEnviados,
+          );
+        }
         // O nome na recusa não identifica produto e variação sem ambiguidade.
         // A releitura nunca altera as quantidades, só o teto de cada peça.
         if (
@@ -889,6 +1031,15 @@ export function AdminPdvView({
         }
         if (chaveEnviada !== chaveDaVendaRef.current) return;
         // A tradução continua só no fechamento.
+        if (subtotalAtualizado !== null) {
+          throw {
+            code: error.code,
+            message: error.message,
+            details: error.details,
+            hint: error.hint,
+            subtotalAtualizado,
+          };
+        }
         throw error;
       }
 
@@ -1143,6 +1294,7 @@ export function AdminPdvView({
             onNavigate={onNavigate}
             despachar={despachar}
             buscarProdutos={buscarProdutos}
+            versaoDeRecarga={versaoDaBusca}
             visivel={
               active === false
                 ? false

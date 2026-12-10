@@ -1150,6 +1150,10 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
         updatedAt?: string;
         // Preço próprio de variação mudado aqui E em outro aparelho.
         grade: PrecoDaGradeEmConflito[];
+        // Com grade: desabilita o botão de salvar até confirmar. Sem grade:
+        // o botão continua clicável (e handleSubmit bloqueia com aviso) para
+        // manter o contrato de recusa explícita no 2º toque sem confirmação.
+        travarBotao: boolean;
       })
     | null
   >(null);
@@ -1258,6 +1262,10 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
   // que combina os dois primeiros para o render e o `isValid`.
   const [codigoBarrasErroLocal, setCodigoBarrasErroLocal] = useState("");
   const [codigoBarrasErroRede, setCodigoBarrasErroRede] = useState("");
+  const donoDoErroDeRedeDoProdutoRef = useRef<{
+    variantId: string;
+    codigo: string;
+  } | null>(null);
   const [codigoBarrasAvisoRede, setCodigoBarrasAvisoRede] = useState("");
   // Código de barras da VARIANTE em edição no modal: só formato local +
   // duplicidade no catálogo (a duplicidade DENTRO da tela é uma conta do
@@ -2545,9 +2553,29 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
     // O código do produto mudou: o veredito de rede anterior (achado no
     // blur de ANTES) ficou velho. Só um blur novo decide de novo — ver
     // `conferirCodigoNoBanco`.
+    donoDoErroDeRedeDoProdutoRef.current = null;
     setCodigoBarrasErroRede("");
     setCodigoBarrasAvisoRede("");
   }, [formData.codigoBarras]);
+
+  useEffect(() => {
+    // Se o erro de rede do produto apontava para uma variação DESTE produto,
+    // excluir ou trocar o código dessa variação na mesma tela libera o erro
+    // sem apagar erros vindos de outros produtos.
+    const dono = donoDoErroDeRedeDoProdutoRef.current;
+    if (!dono) return;
+    const excluida = deletedVariantIds.includes(dono.variantId);
+    const varianteNaTela = formData.variants.find(
+      (v) => v.id === dono.variantId,
+    );
+    const liberouNaTela =
+      varianteNaTela !== undefined &&
+      normalizarCodigoBarras(varianteNaTela.codigoBarras || "") !== dono.codigo;
+    if (excluida || liberouNaTela) {
+      donoDoErroDeRedeDoProdutoRef.current = null;
+      setCodigoBarrasErroRede("");
+    }
+  }, [deletedVariantIds, formData.variants]);
 
   useEffect(() => {
     // Mesmo formato acima, para o código de barras da VARIANTE em edição no
@@ -2599,6 +2627,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
 
     setAviso("");
     if (!codigoNormalizado) {
+      if (alvo === "produto") donoDoErroDeRedeDoProdutoRef.current = null;
       setErroDeRede("");
       return "";
     }
@@ -2616,32 +2645,65 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
       const resposta = data as unknown as RespostaDoCodigo;
 
       if (!resposta.encontrado || !resposta.produto) {
+        if (alvo === "produto") donoDoErroDeRedeDoProdutoRef.current = null;
         setErroDeRede("");
         return "";
       }
 
-      // O próprio produto/variação conferido nunca conta como duplicado —
-      // mas só na direção certa: um código que já é o do PRODUTO não deixa
-      // de ser duplicado só porque estamos conferindo o campo da VARIAÇÃO
-      // (e vice-versa). Ver pdv-c5.json, decisão (c).
-      // A variação que ela acabou de apagar nesta tela ainda existe no banco
-      // até o salvar. No campo de uma VARIAÇÃO ela não conta como dona do código
-      // (o salvar a apaga antes de gravar as variações). No campo do PRODUTO
-      // conta: a função de salvar grava o produto ANTES de apagar variações, e o
-      // gatilho do banco recusa um código de produto que ainda é de variação.
+      // A variação apagada ou cujo código já mudou nesta tela (troca P ↔ M ou
+      // migração para o produto-pai) ainda carrega o valor antigo no banco até
+      // o salvar. `salvarProdutoComGrade` libera a variação antes de gravar o
+      // novo dono; se a variação veio de OUTRO aparelho (fora da tela e fora da
+      // fila de exclusão), continua bloqueando.
+      const noSalvar = prazoMs !== undefined;
+      const idDoProdutoAtual = productId ?? idDoProdutoNovoRef.current;
+      const idDaVariacaoDona = resposta.variante?.variant_id ?? "";
+      if (
+        resposta.origem === "variante" &&
+        idDaVariacaoDona !== "" &&
+        deletedVariantIds.includes(idDaVariacaoDona)
+      ) {
+        if (alvo === "produto") donoDoErroDeRedeDoProdutoRef.current = null;
+        setErroDeRede("");
+        return "";
+      }
+      if (
+        resposta.origem === "variante" &&
+        !!idDoProdutoAtual &&
+        resposta.produto.id === idDoProdutoAtual &&
+        idDaVariacaoDona !== ""
+      ) {
+        const donaNaTela = formData.variants.find(
+          (v) => v.id === idDaVariacaoDona,
+        );
+        if (donaNaTela) {
+          const liberouNaTela =
+            normalizarCodigoBarras(donaNaTela.codigoBarras || "") !==
+            codigoNormalizado;
+          // No blur do modal de variação, isenta a irmã que está na tela para
+          // permitir inverter P ↔ M (o efeito local segue travando o salvar
+          // enquanto os dois campos estiverem iguais). No salvar exige que a
+          // irmã já tenha soltado o código.
+          if (liberouNaTela || (alvo === "variacao" && !noSalvar)) {
+            if (alvo === "produto") donoDoErroDeRedeDoProdutoRef.current = null;
+            setErroDeRede("");
+            return "";
+          }
+        }
+      }
       if (
         alvo === "variacao" &&
-        resposta.origem === "variante" &&
-        deletedVariantIds.includes(resposta.variante?.variant_id ?? "")
+        resposta.origem === "produto" &&
+        !!idDoProdutoAtual &&
+        resposta.produto.id === idDoProdutoAtual &&
+        normalizarCodigoBarras(formData.codigoBarras) !== codigoNormalizado
       ) {
         setErroDeRede("");
         return "";
       }
 
       const idDoProprio =
-        alvo === "produto"
-          ? (productId ?? idDoProdutoNovoRef.current)
-          : idDaVariacao;
+        alvo === "produto" ? idDoProdutoAtual : idDaVariacao;
       const ehOProprio =
         alvo === "produto"
           ? resposta.origem === "produto" &&
@@ -2652,6 +2714,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
             resposta.variante?.variant_id === idDoProprio;
 
       if (ehOProprio) {
+        if (alvo === "produto") donoDoErroDeRedeDoProdutoRef.current = null;
         setErroDeRede("");
         return "";
       }
@@ -2659,6 +2722,15 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
       let mensagem = `Este código já está em ${resposta.produto.nome}`;
       if (resposta.origem === "variante" && resposta.variante) {
         mensagem += `, variação ${resposta.variante.nome}: ${resposta.variante.valor}`;
+      }
+      if (alvo === "produto") {
+        donoDoErroDeRedeDoProdutoRef.current =
+          resposta.origem === "variante" &&
+          !!idDoProdutoAtual &&
+          resposta.produto.id === idDoProdutoAtual &&
+          idDaVariacaoDona !== ""
+            ? { variantId: idDaVariacaoDona, codigo: codigoNormalizado }
+            : null;
       }
       setErroDeRede(mensagem);
       return mensagem;
@@ -4069,10 +4141,17 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
       aguardandoDescargaDoFormRef.current ||
       isSubmitting ||
       showSuccess ||
-      precisaRecarregar ||
-      conflitoDePrecosComGrade
+      precisaRecarregar
     )
       return;
+    if (conflitoDePrecosComGrade) {
+      if (!conflitoDePrecosComGrade.travarBotao) {
+        toast.error(
+          "Confira o preço atual acima e toque em Confirmar preço digitado antes de salvar.",
+        );
+      }
+      return;
+    }
     if (isOffline) {
       toast.error("Não é possível salvar alterações em modo offline.");
       return;
@@ -4351,9 +4430,26 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
       const productData = { ...dadosDoFormulario, variants: formData.variants };
 
       const fim = marcarOperacaoSensivel("salvar-produto");
+      let conferiaPreco = false;
       let conferiaPrecoComGrade = false;
       try {
         if (productId) {
+          const temSalvarEmTransacao =
+            typeof salvarProdutoComGrade === "function";
+          // Se a rede cair durante os `await`s anteriores (ex.: conferência de
+          // código de barras), abortamos limpo — nunca caímos no caminho legado
+          // sem transação, sem `trocasDeValorComoOpcaoNova` e sem `baseUpdatedAt`.
+          if (
+            temSalvarEmTransacao &&
+            typeof navigator !== "undefined" &&
+            !navigator.onLine
+          ) {
+            toast.error(
+              "Sem conexão: o produto não foi salvo. Suas alterações continuam nesta tela.",
+            );
+            setIsSubmitting(false);
+            return;
+          }
           // 1. Atualizar produto principal. O estoque só vai se a lojista mexeu
           // nele (ou nas variações que o compõem); senão fica o do banco.
           const mexeuNoEstoqueDoProduto = estoqueDoProdutoFoiMexido(
@@ -4416,7 +4512,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
           // o navegador online. Nesse caso, produto e grade ainda devem ser
           // gravados juntos, sem passar pelo caminho de requisições separadas.
           const salvarEmTransacao =
-            navigator.onLine &&
+            temSalvarEmTransacao &&
             (formData.variants.length > 0 || deletedVariantIds.length > 0);
           // Trocar o VALOR de uma opção gravada ("M" -> "GG") cria opção nova;
           // só a grafia segue na mesma linha (ver `troca-de-valor-da-variacao.ts`).
@@ -4456,10 +4552,11 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
           // a versão do produto a cada mudança de variação).
           const excluiuVariacao = deletedVariantIds.length > 0;
           const conferirPreco =
-            navigator.onLine &&
+            (temSalvarEmTransacao || navigator.onLine) &&
             (camposDoProduto.price !== undefined ||
               camposDoProduto.costPrice !== undefined ||
               camposDoProduto.originalPrice !== undefined);
+          conferiaPreco = conferirPreco;
           conferiaPrecoComGrade = salvarEmTransacao && conferirPreco;
           const conferencia =
             conferirPreco ||
@@ -4804,9 +4901,15 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
             initialData.variants,
             variants,
           );
-          // Na recuperação do estoque, pode usar a versão que recarregou o
-          // estoque se os três preços que a lojista viu ao abrir ainda valem.
-          // Uma recusa de preço por si só não revalida a edição.
+          // Na recuperação de uma versão nova no banco: se os três preços que a
+          // lojista viu ao abrir ainda valem (ex.: venda no app/balcão alterou
+          // só o estoque), avançamos a versão dos preços para ela conseguir
+          // salvar sem loop. Se algum preço mudou no banco, abrimos o quadro de
+          // comparação com "Confirmar preço digitado" antes de gravar por cima.
+          const precosDoProdutoIguais =
+            price === initialData.price &&
+            costPrice === initialData.costPrice &&
+            originalPrice === initialData.originalPrice;
           if (
             (conferiaPrecoComGrade && atual.updatedAt) ||
             precosDaGrade.length > 0
@@ -4817,15 +4920,24 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
               originalPrice,
               updatedAt: atual.updatedAt,
               grade: precosDaGrade,
+              travarBotao: true,
             });
+          } else if (!conferiaPrecoComGrade && precosDoProdutoIguais) {
+            versaoDosPrecosRef.current = atual.updatedAt;
           } else if (
             !conferiaPrecoComGrade &&
-            estoqueDoProdutoFoiMexido(formData, initialData) &&
-            price === initialData.price &&
-            costPrice === initialData.costPrice &&
-            originalPrice === initialData.originalPrice
+            conferiaPreco &&
+            atual.updatedAt &&
+            !precosDoProdutoIguais
           ) {
-            versaoDosPrecosRef.current = atual.updatedAt;
+            setConflitoDePrecosComGrade({
+              price,
+              costPrice,
+              originalPrice,
+              updatedAt: atual.updatedAt,
+              grade: [],
+              travarBotao: false,
+            });
           }
           // Troca o produto-base: o efeito do rascunho rodaria de novo e
           // ofereceria restaurar o que a lojista já tem na tela.
@@ -5106,7 +5218,9 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
     );
   const confirmarPrecosDoRascunho = () => {
     if (!conflitoDePrecosComGrade) return;
-    const { updatedAt, grade: _grade, ...precos } = conflitoDePrecosComGrade;
+    const { price, costPrice, originalPrice, updatedAt } =
+      conflitoDePrecosComGrade;
+    const precos = { price, costPrice, originalPrice };
     // Só confirma a versão mostrada. Outra escrita entre o aviso e Salvar
     // volta a ser recusada. Os preços não editados passam a mostrar os do banco.
     // Os da grade já estão na tela como ela digitou (ver `variacoesAposConflito`).
@@ -5133,7 +5247,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
     isSubmitting ||
     showSuccess ||
     precisaRecarregar ||
-    conflitoDePrecosComGrade !== null ||
+    conflitoDePrecosComGrade?.travarBotao === true ||
     isOffline ||
     motivoDoBloqueio !== null;
 
@@ -8147,7 +8261,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                 {linhaDoPrecoEmConflito(
                   "Preço de antes",
                   conflitoDePrecosComGrade.originalPrice,
-                  formData.originalPrice,
+                  isPromoActive ? formData.originalPrice : "",
                   mexeuNoPrecoDeAntes(),
                 )}
                 {conflitoDePrecosComGrade.grade.map(({ id, atual }) => {
