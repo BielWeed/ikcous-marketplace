@@ -4371,6 +4371,25 @@ const ROL_DA_264 = [
   "crm_visao: EXECUTE conhecido (service_role sim, sem PUBLIC ou anon, authenticated como a migration deixa)",
 ];
 
+// Lote 265 (20261713000000, desfazer recebimento em dinheiro de caixa fechado recusa: registrar_pagamento_recebido).
+// Somente catalogo; rol fechado de 6 linhas em cada consulta (265a depois, 265b antes).
+const ROL_DA_265A = [
+  "controle: funcoes de public visiveis a este papel",
+  "registrar_pagamento_recebido: corpo e o da 20261713000000, com a recusa de caixa fechado (md5)",
+  "registrar_pagamento_recebido: uma assinatura so e atributos de sempre (SECURITY DEFINER, search_path=public, plpgsql, VOLATILE, retorno jsonb, dois argumentos)",
+  "registrar_pagamento_recebido: EXECUTE so de authenticated e service_role (PUBLIC e anon nao)",
+  "registrar_pagamento_recebido: recusa 22023 de dinheiro em caixa fechado (conta da gaveta e janela inclusiva) esta no corpo",
+  "registrar_pagamento_recebido: trava a sessao aberta (FOR SHARE) e checa caixa fechado depois de devolucoes e antes do UPDATE que desfaz",
+];
+const ROL_DA_265B = [
+  "controle: funcoes de public visiveis a este papel",
+  "registrar_pagamento_recebido: corpo e o vigente da 20261243000000, sem a recusa de caixa fechado (md5)",
+  "registrar_pagamento_recebido: uma assinatura so e atributos de sempre (SECURITY DEFINER, search_path=public, plpgsql, VOLATILE, retorno jsonb, dois argumentos)",
+  "registrar_pagamento_recebido: EXECUTE so de authenticated e service_role (PUBLIC e anon nao)",
+  "is_admin() e is_admin_atual() existem (o corpo as chama)",
+  "as 18 colunas que o corpo le ou grava existem (pedidos, historico de pagamento, devolucoes e sessoes de caixa)",
+];
+
 const ROL_FECHADO_POR_CONSULTA = {
   "220a-conferir-desistencia-por-contato": ROL_DA_220,
   "220b-antes-desistencia-por-contato": ROL_DA_220,
@@ -4464,6 +4483,8 @@ const ROL_FECHADO_POR_CONSULTA = {
     ROL_DA_264,
   "264b-antes-os-numeros-do-crm-e-do-painel-fecham-com-a-lista-base-vigente":
     ROL_DA_264,
+  "265a-conferir-desfazer-recebimento-de-caixa-fechado-aplicado": ROL_DA_265A,
+  "265b-antes-desfazer-recebimento-de-caixa-fechado-base-vigente": ROL_DA_265B,
   "230a-conferir-o-estorno-concluido-avisa-a-cliente-aplicado": ROL_DA_230,
   "230b-antes-o-estorno-concluido-avisa-a-cliente-base-vigente": ROL_DA_230,
   "232a-conferir-o-estorno-vinculado-fica-no-mes-da-saida-aplicado":
@@ -5677,6 +5698,8 @@ module.exports = {
   ROL_DA_185,
   ROL_DA_188A,
   ROL_DA_188B,
+  ROL_DA_265A,
+  ROL_DA_265B,
   ROL_FECHADO_POR_CONSULTA,
   estruturaDoRolFechado,
   FAIXAS_DO_LEDGER_POR_LOJA_EXPLICITA,

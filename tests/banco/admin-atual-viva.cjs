@@ -570,6 +570,10 @@ async function desfazerPosterioresNaTransacao(cliente) {
   await require("./a-loja-que-saiu-pausa-posterior.cjs").desfazerASaidaNaTransacao(
     cliente,
   );
+  // A 20261713000000 sucede registrar_pagamento_recebido da 20261243000000 (DESFAZER_RECEBIMENTO, no laco abaixo): sai ANTES do laco.
+  await require("./desfazer-recebimento-de-caixa-fechado-posterior.cjs").desfazerDesfazerRecebimentoDeCaixaFechadoNaTransacao(
+    cliente,
+  );
   for (const { nome, noAr } of POSTERIORES_A_97) {
     const caminho = path.join(
       __dirname,

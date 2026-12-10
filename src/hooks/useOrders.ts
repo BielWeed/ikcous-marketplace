@@ -6338,16 +6338,26 @@ export function useOrders(
           relerPedidosAposSemResposta();
           throw err;
         }
+        // A recusa de negócio da RPC `registrar_pagamento_recebido` pode vir
+        // como P0001 (devolução viva, pedido cancelado/online) ou 22023
+        // (dinheiro de sessão de caixa já fechada — migration 20261713000000).
+        // `mensagemAmigavelErroAtualizacaoStatus` só repassa P0001, então sem
+        // este ramo a frase do caixa fechado seria engolida pela frase genérica.
+        const descricao =
+          err?.code === "22023" &&
+          typeof err?.message === "string" &&
+          err.message.trim() !== ""
+            ? err.message.trim()
+            : mensagemAmigavelErroAtualizacaoStatus(
+                err,
+                FRASE_DE_NOVA_TENTATIVA,
+              );
         toast.error(
           recebido
             ? "Não foi possível registrar o pagamento recebido."
             : "Não foi possível desfazer o recebimento.",
           {
-            // Mesma regra do aviso do retorno do produto, acima.
-            description: mensagemAmigavelErroAtualizacaoStatus(
-              err,
-              FRASE_DE_NOVA_TENTATIVA,
-            ),
+            description: descricao,
           },
         );
         throw err;

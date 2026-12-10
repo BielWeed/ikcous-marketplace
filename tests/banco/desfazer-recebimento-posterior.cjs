@@ -30,6 +30,10 @@ const DESFAZER_RECEBIMENTO = Object.freeze({
 
 /** Desfaz a 20261243000000 na transação aberta do cliente, se ela estiver no ar. Devolve true se desfez. */
 async function desfazerDesfazerRecebimentoNaTransacao(cliente) {
+  // A 20261713000000 sucede o corpo de registrar_pagamento_recebido desta: sai ANTES (o rollback da 20261243 recusa com ela no ar).
+  await require("./desfazer-recebimento-de-caixa-fechado-posterior.cjs").desfazerDesfazerRecebimentoDeCaixaFechadoNaTransacao(
+    cliente,
+  );
   const r = await cliente.query(DESFAZER_RECEBIMENTO.noAr);
   if (!r.rows[0] || r.rows[0].sim !== true) return false;
   const sql = fs.readFileSync(

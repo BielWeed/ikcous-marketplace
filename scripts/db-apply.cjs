@@ -99,6 +99,42 @@ const MARCADORES_RETIRADA_PRONTA = [
 
 /** Marcadores que devem existir na função depois de aplicada. */
 const VERIFICACOES = {
+  // 20261713000000: desfazer recebimento em dinheiro de caixa fechado recusa (22023). UMA funcao (registrar_pagamento_recebido,
+  // corpo da 20261243000000 + trava FOR SHARE na sessao aberta + recusa 22023 se pagamento_recebido_em cai em sessao fechada da
+  // conta da gaveta). O corpo exato (md5), os atributos e a ACL sao da consulta 265a; o comportamento, da prova viva.
+  "20261713000000_desfazer_recebimento_de_caixa_fechado_recusa.sql": [
+    {
+      funcao: "registrar_pagamento_recebido",
+      esperado: [
+        {
+          texto:
+            "IF v_payment_method = 'cash' AND v_recebido_em IS NOT NULL THEN",
+          vezes: 1,
+        },
+        {
+          texto:
+            "WHERE s.conta_id = 'f1000000-0000-4000-8000-000000000001'::uuid\n                    AND s.status = 'aberto'\n                    AND v_recebido_em >= s.aberto_em\n                  FOR SHARE OF s;",
+          vezes: 1,
+        },
+        {
+          texto:
+            "WHERE s.conta_id = 'f1000000-0000-4000-8000-000000000001'::uuid\n                       AND s.status = 'fechado'\n                       AND v_recebido_em >= s.aberto_em\n                       AND v_recebido_em <= s.fechado_em",
+          vezes: 1,
+        },
+        {
+          texto:
+            "RAISE EXCEPTION 'Este recebimento em dinheiro já entrou em um caixa fechado e não pode ser desfeito. Para acertar o valor, registre uma devolução ou um lançamento de ajuste no Financeiro.'\n                        USING ERRCODE = '22023';",
+          vezes: 1,
+        },
+        {
+          texto: "AND d.status NOT IN ('recusada', 'cancelada', 'reprovada')",
+          vezes: 1,
+        },
+        { texto: "IF NOT public.is_admin_atual() THEN", vezes: 1 },
+        { texto: "WHERE id = p_order_id\n     FOR UPDATE;", vezes: 1 },
+      ],
+    },
+  ],
   // 20261712000000: os numeros do CRM e do painel fecham com a lista (quatro funcoes de leitura, cada uma = corpo vigente + a troca declarada).
   "20261712000000_os_numeros_do_crm_e_do_painel_fecham_com_a_lista.sql": [
     {

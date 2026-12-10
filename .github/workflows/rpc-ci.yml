@@ -3024,6 +3024,10 @@ jobs:
       - name: Prova viva do portao do desfazer recebimento (consultas 46a e 46b)
         if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
         run: node tests/banco/rodar-isolado.cjs tests/banco/desfazer-recebimento-portao-viva.cjs
+      # Desfazer recebimento em dinheiro de caixa ja fechado recusa (migration 20261713, dinheiro): sem quebra fantasma. BLOQUEANTE. CLONE proprio.
+      - name: Prova viva do desfazer recebimento de caixa fechado (migration 20261713)
+        if: ${{ !cancelled() && steps.aplica.outcome == 'success' }}
+        run: node tests/banco/rodar-isolado.cjs tests/banco/desfazer-recebimento-de-caixa-fechado-viva.cjs
       # A loja escolhe como entrega na cidade dela e em quantos dias (migration 20261244, 15/10/2026; DINHEIRO e DADO DE CLIENTE:
       # as duas portas de compra v23/v24 e a upsert_store_config trocam de corpo). A matriz das duas compras x convidado/logado x
       # CEP local/fora x tres modos, a equivalencia com o padrao, a trigger do So retiro, as duas chaves da upsert, o pre-voo, o

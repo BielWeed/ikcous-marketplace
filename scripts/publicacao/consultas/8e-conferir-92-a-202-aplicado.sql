@@ -266,6 +266,7 @@ WITH corpos AS (
     ('registrar_estorno_externo_do_mp', '8c63b7c4cf53b737b7abd9bd5e39f602', '20261675000000'),
     ('registrar_estorno_manual', '1f31f65a725c789fe55185c8081b6a0b', '20261686000000'),
     ('registrar_pagamento_recebido', '88270bb1e228c90be73acca03a3cee4e', '20261243000000'),
+    ('registrar_pagamento_recebido', '88d1d64e41c646549b541683008c7439', '20261713000000'),
     ('upsert_store_config', '391e8e1064400df5aea579f3472b203c', '20261244000000'),
     ('fin_lancamento_salvar', '1356dbfc037a9202ef163ba598854891', '20261246000000'),
     ('fin_lancamento_salvar', '3e31817ce1d13bb091ce2d0871cbd718', '20261654000000'),

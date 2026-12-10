@@ -242,6 +242,52 @@ describe("registrarPagamentoRecebido — limpa o cache do useAnalytics, senao a 
       { description: erro.message },
     );
   });
+
+  it("recusa 22023 do banco (ex.: dinheiro em caixa fechado) mostra a frase inteira do servidor no aviso de desfazer", async () => {
+    const { toast } = await import("sonner");
+    const { clearAnalyticsCache } = await import("@/hooks/useAnalytics");
+    vi.mocked(toast.error).mockClear();
+    const frase =
+      "Este recebimento em dinheiro já entrou em um caixa fechado e não pode ser desfeito. Para acertar o valor, registre uma devolução ou um lançamento de ajuste no Financeiro.";
+    rpc.mockResolvedValue({
+      data: null,
+      error: Object.assign(new Error(frase), { code: "22023" }),
+    });
+    const { registrarPagamentoRecebido } = await montarSondaAdmin(raiz);
+
+    await act(async () => {
+      await expect(
+        registrarPagamentoRecebido("pedido-1", false),
+      ).rejects.toThrow();
+    });
+
+    expect(toast.error).toHaveBeenCalledWith(
+      "Não foi possível desfazer o recebimento.",
+      { description: frase },
+    );
+    expect(clearAnalyticsCache).not.toHaveBeenCalled();
+  });
+
+  it("recusa 22023 sem texto util cai na frase padrao de nova tentativa", async () => {
+    const { toast } = await import("sonner");
+    vi.mocked(toast.error).mockClear();
+    rpc.mockResolvedValue({
+      data: null,
+      error: { code: "22023", message: "   " },
+    });
+    const { registrarPagamentoRecebido } = await montarSondaAdmin(raiz);
+
+    await act(async () => {
+      await expect(
+        registrarPagamentoRecebido("pedido-1", false),
+      ).rejects.toBeDefined();
+    });
+
+    expect(toast.error).toHaveBeenCalledWith(
+      "Não foi possível desfazer o recebimento.",
+      { description: "Tente novamente em instantes." },
+    );
+  });
 });
 
 // ---------------------------------------------------------------------
