@@ -185,7 +185,7 @@ describe("K-D · Minha loja e painel recolhível: letra >= 11px e tokens (estát
   it("(g) Salvar de Minha loja: min-h-11, 11px e tokens no lugar de hex", () => {
     const { tag } = aberturaQueEnvolve(
       lerFonte(SOBRE),
-      "onClick={() => void salvarTudo()}",
+      "void salvarTudo();",
       "button",
     );
     expect(tag).toMatch(/\bmin-h-11\b/);

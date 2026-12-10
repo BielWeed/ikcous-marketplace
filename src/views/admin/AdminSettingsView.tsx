@@ -981,16 +981,18 @@ export const AdminSettingsView = memo(function AdminSettingsView({
   // deixar o subtítulo de "Entrega e frete" contando a leitura velha. Só a
   // leitura da vez em curso escreve (`vivo`): uma resposta atrasada de uma
   // ida anterior não sobrescreve a nova.
-  // O cartão pelo app relê na MESMA volta à aba (outro aparelho pode ter
-  // ligado ou desligado crédito/débito): só na transição inativa → ativa, já
-  // que ao montar o próprio bloco do cartão faz a primeira leitura.
+  // Cartão e PIX pelo app relêem na MESMA volta à aba (outro aparelho pode ter
+  // ligado ou desligado): só na transição inativa → ativa, já que ao montar os
+  // próprios blocos fazem a primeira leitura.
   const activeAnterior = useRef(active);
   useEffect(() => {
     const voltouAAba = activeAnterior.current === false;
     activeAnterior.current = active;
     if (active === false) return;
-    if (voltouAAba) relerCartao();
-    void relerPagamentoPeloAppNoPainel();
+    if (voltouAAba) {
+      relerCartao();
+      void relerPagamentoPeloAppNoPainel();
+    }
     let vivo = true;
     buscarConfiguracaoDeFrete().then((resultado) => {
       if (!vivo) return;
