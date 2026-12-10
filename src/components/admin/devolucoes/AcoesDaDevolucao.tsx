@@ -1235,11 +1235,16 @@ export function AcoesDaDevolucao({
           cliente={detalhe.pedido?.customer_name}
           lerHistoricoDoCaixa={lerHistoricoDoCaixa}
           onFechar={() => setConclusaoPorFora(null)}
-          onEscolher={(origemSaida) =>
-            conclusaoPorFora
-              ? ficha.concluir({ ...conclusaoPorFora, origemSaida })
-              : Promise.resolve()
-          }
+          // Fecha a folha ANTES de gravar: concluir muda a situação da devolução,
+          // que recria este painel (a `key` na ficha), e uma folha desmontada
+          // aberta deixa a entrada dela sobrando no histórico do celular.
+          onEscolher={(origemSaida) => {
+            const dados = conclusaoPorFora;
+            setConclusaoPorFora(null);
+            return dados
+              ? ficha.concluir({ ...dados, origemSaida })
+              : Promise.resolve();
+          }}
         />
 
         {erro && (

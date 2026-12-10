@@ -312,9 +312,9 @@ describe("FolhaDaOrigemDoReembolso — o Voltar do celular fecha só a folha", (
     const botaoNova = botao("Nova, sem uso", hospedeiro);
     await clicar(botaoNova);
     expect(sujoDoApp).toBe(true);
-    expect(botao("Nova, sem uso", hospedeiro)?.getAttribute("aria-pressed")).toBe(
-      "true",
-    );
+    expect(
+      botao("Nova, sem uso", hospedeiro)?.getAttribute("aria-pressed"),
+    ).toBe("true");
 
     await clicar(botao("Concluir devolução", hospedeiro));
     expect(folhaOrigem()).toBeDefined();
@@ -329,9 +329,9 @@ describe("FolhaDaOrigemDoReembolso — o Voltar do celular fecha só a folha", (
       hospedeiro.querySelector('[data-testid="detalhe-devolucao"]'),
     ).not.toBeNull();
     // O que a lojista já marcou continua preservado.
-    expect(botao("Nova, sem uso", hospedeiro)?.getAttribute("aria-pressed")).toBe(
-      "true",
-    );
+    expect(
+      botao("Nova, sem uso", hospedeiro)?.getAttribute("aria-pressed"),
+    ).toBe("true");
     expect(globalThis.history.state?.folhaDePolitica).not.toBe(true);
   });
 
@@ -372,7 +372,11 @@ describe("FolhaDaOrigemDoReembolso — o Voltar do celular fecha só a folha", (
 
     // O Voltar seguinte já é da ficha (backOverride).
     await apertarVoltar();
-    expect(onNavigate).toHaveBeenCalledWith("admin-devolucoes", undefined, true);
+    expect(onNavigate).toHaveBeenCalledWith(
+      "admin-devolucoes",
+      undefined,
+      true,
+    );
   });
 
   it("fechar por 'Cancelar' devolve a entrada do histórico (o Voltar seguinte fecha a ficha direto)", async () => {
@@ -409,7 +413,49 @@ describe("FolhaDaOrigemDoReembolso — o Voltar do celular fecha só a folha", (
 
     // Sem entrada sobrando: um único Voltar já aciona o backOverride da ficha.
     await apertarVoltar();
-    expect(onNavigate).toHaveBeenCalledWith("admin-devolucoes", undefined, true);
+    expect(onNavigate).toHaveBeenCalledWith(
+      "admin-devolucoes",
+      undefined,
+      true,
+    );
+  });
+
+  it("concluir pela ficha (a devolução muda de situação) não deixa entrada no histórico", async () => {
+    const { AdminDevolucoesView } = await import(
+      "@/views/admin/AdminDevolucoesView"
+    );
+    await act(async () => {
+      raiz.render(
+        <AdminDevolucoesView
+          onNavigate={onNavigate}
+          active
+          selectedDevolucaoId="dev-1"
+          onSetDirty={definirSujo}
+          onSetBackOverride={definirBackOverride}
+        />,
+      );
+    });
+    await drenar();
+
+    await clicar(botao("Concluir", hospedeiro));
+    await clicar(botao("Nova, sem uso", hospedeiro));
+    await clicar(botao("Concluir devolução", hospedeiro));
+    respostas.set("devolucao_detalhe", {
+      ...DETALHE_RECEBIDA_FORA_DO_APP,
+      status: "concluida",
+      resolucao_final: "reembolso",
+      valor_reembolso: 100,
+      reembolso_manual: true,
+      concluida_em: "2026-12-03T10:00:00Z",
+    });
+    await clicar(botao("PIX ou transferência da conta da loja", folhaOrigem()));
+    await act(async () => {
+      await esperar(150);
+    });
+
+    expect(botao("Concluir devolução", hospedeiro)).toBeUndefined();
+    expect(folhaOrigem()).toBeUndefined();
+    expect(globalThis.history.state?.folhaDePolitica).not.toBe(true);
   });
 
   it("enquanto grava, Voltar não fecha a folha e mantém a entrada no histórico", async () => {
