@@ -1646,17 +1646,34 @@ const AppContent = () => {
           // fora do histórico (seta morta, ou saída da loja): ali o destino
           // fica sem `from` e a seta cai no ramo absoluto.
           const entradaDoLogin = globalThis.history.state;
-          if (
+          const substituindoEntradaDeLogin =
             opts?.trocarEntradaDeLogin &&
-            fromView === "auth" &&
-            targetView !== "auth" &&
-            entradaDoLogin?.view === "auth"
-          ) {
-            state.from = entradaDoLogin.from;
-            if (entradaDoLogin.from === targetView) {
-              if (entradaDoLogin.haEntradaAntes) state.loginTrocado = true;
+            ((fromView === "auth" &&
+              targetView !== "auth" &&
+              entradaDoLogin?.view === "auth") ||
+              (fromView === "admin-login" &&
+                targetView !== "admin-login" &&
+                (entradaDoLogin?.view === "admin-login" ||
+                  /^\/admin-login\/?$/i.test(globalThis.location.pathname))));
+          if (substituindoEntradaDeLogin) {
+            state.from = entradaDoLogin?.from;
+            if (entradaDoLogin?.from === targetView) {
+              if (entradaDoLogin?.haEntradaAntes) state.loginTrocado = true;
               else state.from = undefined;
             }
+            globalThis.history.replaceState(state, "", path);
+          } else if (
+            fromView === "profile" &&
+            targetView === "auth" &&
+            !isAuthL &&
+            !usr &&
+            /^\/profile\/?$/i.test(globalThis.location.pathname)
+          ) {
+            // Saindo do Perfil sem sessão (ex.: Encerrar sessão): a entrada
+            // `/profile` não pode ficar atrás de `/auth`, senão o Voltar do
+            // navegador recua para `/profile`, a guarda reescreve para `/auth`
+            // e o gesto fica engolido sem efeito.
+            state.from = undefined;
             globalThis.history.replaceState(state, "", path);
           } else if (
             fromView === "cart" &&
@@ -2177,7 +2194,7 @@ const AppContent = () => {
   }, [user, authLoading, adminStatus, handleAuthSuccess]);
 
   const handleAdminLoginSuccess = useCallback(() => {
-    handleNavigate("admin");
+    handleNavigate("admin", undefined, false, { trocarEntradaDeLogin: true });
   }, [handleNavigate]);
 
   const handleAdminUserDetailBack = useCallback(() => {

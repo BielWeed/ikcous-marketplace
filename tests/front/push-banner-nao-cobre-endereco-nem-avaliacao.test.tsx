@@ -93,14 +93,16 @@ describe("PushNotificationBanner — telas com barra de ação no rodapé", () =
     });
   }
 
-  it.each(["address-form", "order-details", "notifications"])(
-    "em %s a caixa não nasce nem depois do delay",
-    (tela) => {
-      montar(tela);
-      avancar(2600);
-      expect(container.textContent).not.toContain("Quero Receber!");
-    },
-  );
+  it.each([
+    "address-form",
+    "account-settings",
+    "order-details",
+    "notifications",
+  ])("em %s a caixa não nasce nem depois do delay", (tela) => {
+    montar(tela);
+    avancar(2600);
+    expect(container.textContent).not.toContain("Quero Receber!");
+  });
 
   it("quem estava na vitrine com a caixa aberta e ABRE o formulário de endereço: a caixa sai", () => {
     montar("home");
@@ -108,6 +110,15 @@ describe("PushNotificationBanner — telas com barra de ação no rodapé", () =
     expect(container.textContent).toContain("Quero Receber!");
 
     montar("address-form");
+    expect(container.textContent).not.toContain("Quero Receber!");
+  });
+
+  it("quem estava na vitrine com a caixa aberta e ABRE Segurança e conta (account-settings): a caixa sai", () => {
+    montar("home");
+    avancar(2600);
+    expect(container.textContent).toContain("Quero Receber!");
+
+    montar("account-settings");
     expect(container.textContent).not.toContain("Quero Receber!");
   });
 
