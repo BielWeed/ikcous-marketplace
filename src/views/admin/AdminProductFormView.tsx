@@ -2886,6 +2886,15 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
     if (isPromoActive && formData.originalPrice && Number.isNaN(orig)) {
       setOriginalPriceError("Use um preço válido, como 1.250,00.");
     } else if (isPromoActive && formData.originalPrice && !Number.isNaN(orig)) {
+      // Na loja (`precoDeVitrine`), uma variação à venda mais barata que o
+      // preço base pode ter promoção válida mesmo quando "De" <= preço base.
+      const vitrineAtual = precoDeVitrine({
+        price,
+        originalPrice: orig,
+        variants: formData.variants,
+      });
+      const menorPreco =
+        price > 0 ? Math.min(price, vitrineAtual.preco) : price;
       if (
         acimaDoTetoDePreco(orig) &&
         valorNovoOuMexido(formData.originalPrice, initialData.originalPrice)
@@ -2893,7 +2902,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
         setOriginalPriceError(
           mensagemDePrecoAcimaDoTeto('O preço de antes ("De")'),
         );
-      } else if (orig <= price) {
+      } else if (orig <= menorPreco) {
         setOriginalPriceError(
           'Preço de antes ("De") deve ser maior que o preço de venda.',
         );
@@ -2906,6 +2915,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
   }, [
     formData.originalPrice,
     formData.price,
+    formData.variants,
     initialData.originalPrice,
     isPromoActive,
     valorNovoOuMexido,
@@ -7381,7 +7391,8 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                           </span>
                           {vitrine.desconto > 0 && (
                             <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-bold text-emerald-300">
-                              -{vitrine.desconto}%
+                              {vitrine.aPartirDe ? "até " : ""}-
+                              {vitrine.desconto}%
                             </span>
                           )}
                         </div>
@@ -7427,8 +7438,38 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                       <p className="break-words text-base font-bold">
                         {formData.name}
                       </p>
-                      <p className="text-2xl font-bold tabular-nums">
-                        {formatCurrency(priceVal)}
+                      <p className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-2xl font-bold tabular-nums">
+                        {vitrine.aPartirDe && (
+                          <span className="text-xs font-medium text-zinc-400">
+                            A partir de
+                          </span>
+                        )}
+                        <span
+                          className={
+                            isPromoActive &&
+                            priceVal > 0 &&
+                            vitrine.precoOriginal !== null
+                              ? CLASSE_PRECO_PROMOCIONAL_FUNDO_ESCURO
+                              : undefined
+                          }
+                        >
+                          {formatCurrency(vitrine.preco)}
+                        </span>
+                        {isPromoActive &&
+                          priceVal > 0 &&
+                          vitrine.precoOriginal !== null && (
+                            <>
+                              <span className="text-sm font-normal text-zinc-500 line-through">
+                                {formatCurrency(vitrine.precoOriginal)}
+                              </span>
+                              {vitrine.desconto > 0 && (
+                                <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-bold text-emerald-300">
+                                  {vitrine.aPartirDe ? "até " : ""}
+                                  {vitrine.desconto}% OFF
+                                </span>
+                              )}
+                            </>
+                          )}
                       </p>
                       <p className="text-xs text-zinc-400">
                         {formData.variants.length}{" "}

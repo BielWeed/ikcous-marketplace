@@ -1536,6 +1536,7 @@ export const ProductView = React.memo(function ProductView({
                       CLASSE_SELO_DESCONTO,
                     )}
                   >
+                    {vitrine?.aPartirDe ? "até " : ""}
                     {discount}% OFF
                   </span>
                 )}

@@ -926,6 +926,7 @@ export const ProductCard = memo(function ProductCard({
                       aria-hidden="true"
                       className="size-1.5 shrink-0 rounded-full bg-emerald-600"
                     />
+                    {aPartirDe ? "até " : ""}
                     {discount}% OFF
                   </span>
                 )}
@@ -1234,6 +1235,7 @@ export const ProductCard = memo(function ProductCard({
                           CLASSE_SELO_DESCONTO,
                         )}
                       >
+                        {aPartirDe ? "até " : ""}
                         {discount}% OFF
                       </span>
                     )}

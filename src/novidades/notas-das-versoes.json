@@ -1,4 +1,15 @@
 {
+  "1.5.294": {
+    "titulo": "Preço certo antes de cobrar",
+    "novidades": [],
+    "correcoes": [
+      "No balcão, o preço é conferido ao retomar uma venda e ao fechar, antes de cobrar.",
+      "O botão Comprar das ofertas confere preço e estoque antes de abrir o pagamento.",
+      "Em produto com preços por opção, o desconto passa a dizer até, e o preço De da opção mais barata é aceito.",
+      "Quando a sessão vence ou é encerrada, os dados da conta saem do aparelho."
+    ],
+    "melhorias": []
+  },
   "1.5.293": {
     "titulo": "Compartilhar e devolução",
     "novidades": [],

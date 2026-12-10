@@ -453,9 +453,28 @@ export function AdminPdvView({
   // venda em que o código foi lido. Cancelar a venda gira a chave, e a
   // resposta atrasada não pode colocar a peça da venda cancelada na nova.
   const chaveDaVendaRef = useRef(estado.chaveDeIdempotencia);
+  const itensRef = useRef(estado.itens);
+  const enviandoRef = useRef(estado.enviando);
+  const reciboAbertoRef = useRef(estado.recibo !== null);
+  const montadoRef = useRef(true);
+  const rodadaDePrecosRef = useRef(0);
   useEffect(() => {
     chaveDaVendaRef.current = estado.chaveDeIdempotencia;
-  }, [estado.chaveDeIdempotencia]);
+    itensRef.current = estado.itens;
+    enviandoRef.current = estado.enviando;
+    reciboAbertoRef.current = estado.recibo !== null;
+  }, [
+    estado.chaveDeIdempotencia,
+    estado.itens,
+    estado.enviando,
+    estado.recibo,
+  ]);
+  useEffect(() => {
+    montadoRef.current = true;
+    return () => {
+      montadoRef.current = false;
+    };
+  }, []);
 
   // Trava síncrona de envio de venda (acoplada à chave da venda em voo):
   // impede dois disparos simultâneos de `registrar_venda_presencial` no mesmo
@@ -651,17 +670,63 @@ export function AdminPdvView({
     return null;
   }
 
-  // Quando o desconto passa do subtotal no banco porque o preço de alguma peça
-  // baixou em outro aparelho, a RPC recusa com 22023 antes do PDV01 (sem
-  // devolver os novos preços). Relemos todas as peças do cupom e só atualizamos
-  // a tela se todas vierem com preço válido.
+  function formatarReaisDoBalcao(valor: number): string {
+    return `R$ ${valor.toLocaleString("pt-BR", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })}`;
+  }
+
+  function fraseDePrecosAtualizados(
+    mudancas: readonly {
+      readonly nome: string;
+      readonly variacao: string | null;
+      readonly antes: number;
+      readonly depois: number;
+    }[],
+  ): string {
+    const rotulo = (m: {
+      readonly nome: string;
+      readonly variacao: string | null;
+    }) => (m.variacao ? `${m.nome} (${m.variacao})` : m.nome);
+    if (mudancas.length === 1) {
+      const m = mudancas[0];
+      return `Preço atualizado: ${rotulo(m)} passou de ${formatarReaisDoBalcao(m.antes)} para ${formatarReaisDoBalcao(m.depois)}.`;
+    }
+    const primeiras = mudancas
+      .slice(0, 2)
+      .map(
+        (m) =>
+          `${rotulo(m)} (${formatarReaisDoBalcao(m.antes)} → ${formatarReaisDoBalcao(m.depois)})`,
+      )
+      .join(", ");
+    const extras = mudancas.length - 2;
+    return extras > 0
+      ? `Preços atualizados: ${primeiras} e mais ${extras}.`
+      : `Preços atualizados: ${primeiras}.`;
+  }
+
+  // Relê o preço atual de todas as peças do cupom no catálogo: chamada tanto
+  // preventivamente (ao continuar rascunho antigo e ao entrar no fechamento,
+  // antes de a lojista cobrar) quanto após a recusa 22023 de desconto maior
+  // que o subtotal. Sem rede ou se alguma peça faltar, devolve `null` sem
+  // travar a venda.
   async function relerPrecosDoCupom(
     chaveEnviada: string,
     itensEnviados: readonly ItemDoCupom[],
+    opcoes?: { readonly avisarMudancas?: boolean },
   ): Promise<number | null> {
-    if (itensEnviados.length === 0 || typeof supabase.from !== "function") {
+    const preventivo = opcoes?.avisarMudancas === true;
+    if (
+      itensEnviados.length === 0 ||
+      typeof supabase.from !== "function" ||
+      (preventivo &&
+        typeof navigator !== "undefined" &&
+        navigator.onLine === false)
+    ) {
       return null;
     }
+    const rodada = ++rodadaDePrecosRef.current;
     const idsDosProdutos = [...new Set(itensEnviados.map((i) => i.productId))];
     const idsDasVariacoes = [
       ...new Set(
@@ -750,17 +815,103 @@ export function AdminPdvView({
         itensAtualizados.push({ ...item, preco: precoFinal });
       }
 
-      if (chaveEnviada !== chaveDaVendaRef.current) return null;
-      despachar({
-        tipo: "precos_atualizados",
-        chaveDeIdempotencia: chaveEnviada,
-        itens: precosAtualizados,
-      });
+      if (
+        !montadoRef.current ||
+        chaveEnviada !== chaveDaVendaRef.current ||
+        reciboAbertoRef.current
+      ) {
+        return null;
+      }
+      if (
+        preventivo &&
+        (rodada !== rodadaDePrecosRef.current ||
+          enviandoRef.current ||
+          registrandoVendaRef.current === chaveEnviada)
+      ) {
+        return null;
+      }
+      const precosPorChave = new Map(
+        precosAtualizados.map((p) => [
+          chaveDoItemDoCupom(p.product_id, p.variant_id),
+          p.price,
+        ]),
+      );
+      if (
+        preventivo &&
+        !itensRef.current.every((i) => precosPorChave.has(i.chave))
+      ) {
+        return null;
+      }
+      const itensDeReferencia = preventivo ? itensRef.current : itensEnviados;
+      const mudancas = itensDeReferencia
+        .map((item) => {
+          const novo = precosPorChave.get(item.chave);
+          if (novo === undefined) return null;
+          if (Math.round(item.preco * 100) === Math.round(novo * 100)) {
+            return null;
+          }
+          return {
+            nome: item.nome,
+            variacao: item.variacao,
+            antes: item.preco,
+            depois: novo,
+          };
+        })
+        .filter(
+          (
+            m,
+          ): m is {
+            readonly nome: string;
+            readonly variacao: string | null;
+            readonly antes: number;
+            readonly depois: number;
+          } => m !== null,
+        );
+      if (!preventivo || mudancas.length > 0) {
+        despachar({
+          tipo: "precos_atualizados",
+          chaveDeIdempotencia: chaveEnviada,
+          itens: precosAtualizados,
+        });
+      }
+      if (preventivo && mudancas.length > 0) {
+        setVersaoDaBusca((v) => v + 1);
+        toast.warning?.(fraseDePrecosAtualizados(mudancas), {
+          id: "pdv-precos-atualizados",
+          duration: 10_000,
+        });
+      }
       return subtotalDaVenda(itensAtualizados);
     } catch {
       return null;
     }
   }
+
+  function aoContinuarVendaAntiga(): void {
+    continuarVendaAntiga();
+    void relerPrecosDoCupom(chaveDaVendaRef.current, itensRef.current, {
+      avisarMudancas: true,
+    });
+  }
+
+  // Ao entrar no fechamento (por clique ou restaurando rascunho recente já
+  // nele), relê os preços antes de a lojista cobrar; se falhar ou estiver sem
+  // internet, não trava a venda.
+  useEffect(() => {
+    if (
+      estado.etapa !== "fechamento" ||
+      active === false ||
+      enviandoRef.current ||
+      reciboAbertoRef.current ||
+      itensRef.current.length === 0
+    ) {
+      return;
+    }
+    void relerPrecosDoCupom(chaveDaVendaRef.current, itensRef.current, {
+      avisarMudancas: true,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- dispara só na entrada da etapa ou troca de venda, não a cada toque dentro do fechamento.
+  }, [estado.etapa, estado.chaveDeIdempotencia, active]);
 
   // A linha inteira de `marketplace_orders` que `to_jsonb(o.*)` devolve
   // dentro de `order` (migration 20261162000000:498-515) — só os campos que
@@ -1186,7 +1337,7 @@ export function AdminPdvView({
         <AvisoDeVendaAntiga
           salvoEm={rascunhoAntigo.salvoEm}
           lidoEm={rascunhoAntigo.lidoEm}
-          aoContinuar={continuarVendaAntiga}
+          aoContinuar={aoContinuarVendaAntiga}
           aoDescartar={limparCupom}
         />
       )}

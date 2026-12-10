@@ -217,7 +217,7 @@ describe("AdminPdvView — preço cai em outro aparelho com desconto aplicado", 
     invokeMock.mockReset();
     invokeMock.mockResolvedValue({ data: { ok: true }, error: null });
     registrarImplRef.atual = null;
-    produtosNoBancoRef.atual = [{ id: "prod-100", preco_venda: 50 }];
+    produtosNoBancoRef.atual = [{ id: "prod-100", preco_venda: 100 }];
     variacoesNoBancoRef.atual = [];
     falhaNaReleituraRef.atual = false;
 
@@ -337,6 +337,9 @@ describe("AdminPdvView — preço cai em outro aparelho com desconto aplicado", 
     await abrirComDesconto(PECA_CEM_REAIS.codigo);
     expect(hospedeiro.textContent).toContain("Até R$ 100,00");
 
+    // Preço cai em outro aparelho DEPOIS que a lojista já abriu o fechamento com desconto.
+    produtosNoBancoRef.atual = [{ id: "prod-100", preco_venda: 50 }];
+
     await act(async () => {
       localizarBotao(hospedeiro, "Registrar venda")!.click();
     });
@@ -377,7 +380,7 @@ describe("AdminPdvView — preço cai em outro aparelho com desconto aplicado", 
   it("respeita preço próprio zero (brinde) da variação na releitura e não cai no preço-base do produto", async () => {
     produtosNoBancoRef.atual = [{ id: "prod-var", preco_venda: 120 }];
     variacoesNoBancoRef.atual = [
-      { id: "var-m", product_id: "prod-var", price_override: 0 },
+      { id: "var-m", product_id: "prod-var", price_override: 100 },
     ];
     registrarImplRef.atual = async () => ({
       data: null,
@@ -385,6 +388,10 @@ describe("AdminPdvView — preço cai em outro aparelho com desconto aplicado", 
     });
 
     await abrirComDesconto(PECA_COM_VARIACAO.codigo);
+    // Variação passa a brinde (0) em outro aparelho depois do fechamento aberto.
+    variacoesNoBancoRef.atual = [
+      { id: "var-m", product_id: "prod-var", price_override: 0 },
+    ];
     await act(async () => {
       localizarBotao(hospedeiro, "Registrar venda")!.click();
     });

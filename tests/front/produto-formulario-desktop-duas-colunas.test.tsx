@@ -436,7 +436,11 @@ const CLASSES_CELULAR_DO_BLOCO_BASE = [
   "size-6",
   "min-w-0 space-y-1",
   "break-words text-base font-bold",
-  "text-2xl font-bold tabular-nums",
+  // 1.5.294: o resumo mostra o preço da promoção por opção como a loja.
+  "flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-2xl font-bold tabular-nums",
+  "text-xs font-medium text-zinc-400",
+  "text-sm font-normal text-zinc-500 line-through",
+  "rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-bold text-emerald-300",
   "text-xs text-zinc-400",
   "produto-rotulo-secao col-span-2 -mb-1 mt-3",
   "col-span-2",
@@ -596,7 +600,7 @@ const CLASSES_CELULAR_DO_BLOCO_BASE = [
 // depois de conferir que ele reproduz o bee74195… da base (LOTE-768): só
 // mudaram "ml-1 text-xs text-zinc-400" → "ml-1" e o "px-1" novo da barra.
 const SHA256_CLASSES_CELULAR_BASE =
-  "e7075e1ae72455ddb5de63c01ceda02add1f3948512d5b27028a28b9e765c46f";
+  "b12a0129904754ee227ebea0380dd776aeea1520e9974639f53de1b89fae707a";
 const TOKENS_LG_DA_BASE = [
   "lg:grid-cols-12",
   "lg:col-span-8",
