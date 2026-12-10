@@ -86,13 +86,16 @@ export function ClienteDaVenda({
   // Cliente avulso é montado de DOIS campos que chegam por flushes
   // separados do `LocalBufferedInput` — o estado local combina os dois
   // antes de despachar `cliente_definido`, senão o segundo flush apagaria o
-  // primeiro campo.
-  const [nomeAvulso, setNomeAvulso] = useState(
-    cliente.tipo === "avulso" ? cliente.nome : "",
-  );
-  const [whatsappAvulso, setWhatsappAvulso] = useState(
-    cliente.tipo === "avulso" ? cliente.whatsapp : "",
-  );
+  // primeiro campo. As refs sincronizadas e `nomeDigitado` acompanham a
+  // digitação viva (antes dos 200 ms e sem `blur`, como no iPhone) para o
+  // botão habilitar na hora e não perder o WhatsApp ao confirmar rápido.
+  const nomeInicial = cliente.tipo === "avulso" ? cliente.nome : "";
+  const whatsappInicial = cliente.tipo === "avulso" ? cliente.whatsapp : "";
+  const [nomeAvulso, setNomeAvulso] = useState(nomeInicial);
+  const [whatsappAvulso, setWhatsappAvulso] = useState(whatsappInicial);
+  const [nomeDigitado, setNomeDigitado] = useState(nomeInicial);
+  const nomeAvulsoRef = useRef(nomeInicial);
+  const whatsappAvulsoRef = useRef(whatsappInicial);
 
   const rodadaRef = useRef(0);
   // O termo (já aparado) cuja busca está na tela ou a caminho. `null` = nenhuma
@@ -195,6 +198,7 @@ export function ClienteDaVenda({
     whatsappAvulso.trim() !== "" &&
     linkWhatsappDoClienteDoBalcao(whatsappAvulso, { jaNacional: true }) ===
       null;
+  const faltaNomeAvulso = nomeDigitado.trim() === "";
   const rotuloSemCliente =
     cliente.tipo === "sem_cliente" ? "Sem cliente" : "Tirar cliente";
 
@@ -357,7 +361,11 @@ export function ClienteDaVenda({
               type="button"
               variant="outline"
               className="pdv-secondary pdv-client-action"
-              onClick={() => setModo("lista")}
+              onClick={() => {
+                setNomeAvulso(nomeAvulsoRef.current);
+                setWhatsappAvulso(whatsappAvulsoRef.current);
+                setModo("lista");
+              }}
             >
               <ChevronLeft
                 aria-hidden="true"
@@ -388,14 +396,20 @@ export function ClienteDaVenda({
             </h3>
             <div className="pdv-stack">
               <label htmlFor="nome-do-cliente-avulso" className="pdv-muted">
-                Nome
+                Nome (obrigatório)
               </label>
               <LocalBufferedInput
                 id="nome-do-cliente-avulso"
                 value={nomeAvulso}
+                onValorVivo={(valor) => {
+                  nomeAvulsoRef.current = valor;
+                  setNomeDigitado(valor);
+                }}
                 onFlush={(valor) => {
+                  nomeAvulsoRef.current = valor;
                   setNomeAvulso(valor);
-                  atualizarAvulso(valor, whatsappAvulso);
+                  setNomeDigitado(valor);
+                  atualizarAvulso(valor, whatsappAvulsoRef.current);
                 }}
                 delay={200}
                 className="pdv-field"
@@ -411,9 +425,13 @@ export function ClienteDaVenda({
                 mask="phone"
                 preservarExcessoTelefone
                 ignorarTeclaExtraTelefone
+                onValorVivo={(valor) => {
+                  whatsappAvulsoRef.current = valor;
+                }}
                 onFlush={(valor) => {
+                  whatsappAvulsoRef.current = valor;
                   setWhatsappAvulso(valor);
-                  atualizarAvulso(nomeAvulso, valor);
+                  atualizarAvulso(nomeAvulsoRef.current, valor);
                 }}
                 delay={200}
                 className="pdv-field"
@@ -439,18 +457,31 @@ export function ClienteDaVenda({
                   "Número inválido: não abre conversa no WhatsApp. A venda segue sem gravar esse número."}
               </p>
             </div>
-            <Button
-              type="button"
-              variant="outline"
-              disabled={nomeAvulso.trim() === ""}
-              className="pdv-secondary pdv-confirm"
-              onClick={() => {
-                atualizarAvulso(nomeAvulso, whatsappAvulso);
-                despachar({ tipo: "etapa_pedida", etapa: "cupom" });
-              }}
-            >
-              Confirmar cliente avulso
-            </Button>
+            <div className="pdv-stack">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={faltaNomeAvulso}
+                aria-describedby={
+                  faltaNomeAvulso ? "ajuda-confirmar-cliente-avulso" : undefined
+                }
+                className="pdv-secondary pdv-confirm"
+                onClick={() => {
+                  atualizarAvulso(
+                    nomeAvulsoRef.current,
+                    whatsappAvulsoRef.current,
+                  );
+                  despachar({ tipo: "etapa_pedida", etapa: "cupom" });
+                }}
+              >
+                Confirmar cliente avulso
+              </Button>
+              {faltaNomeAvulso && (
+                <p id="ajuda-confirmar-cliente-avulso" className="pdv-muted">
+                  Informe o nome do cliente para confirmar.
+                </p>
+              )}
+            </div>
           </div>
         </div>
       )}

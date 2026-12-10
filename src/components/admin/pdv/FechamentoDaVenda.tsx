@@ -183,9 +183,11 @@ export function FechamentoDaVenda({
     conferido.total === total;
   // Com uma falha que NÃO convida a tentar de novo (23505: chave já
   // queimada; 42501: sem permissão), reenviar o MESMO clique só repete a
-  // mesma recusa — o botão fica desabilitado e a saída passa a ser
-  // "Começar uma venda nova" (chave nova) ou entrar de novo na conta.
+  // mesma recusa — o botão fica desabilitado e a saída passa a ser corrigir
+  // na venda, "Começar uma venda nova" (chave nova) ou entrar de novo na conta.
   const podeTentarDeNovo = falhaDoEnvio?.podeTentarDeNovo ?? true;
+  const corrigirNaVenda =
+    !podeTentarDeNovo && Boolean(estado.erro?.includes("Volte à venda"));
   const faltaConferir = pedeConferencia && !conferiu;
 
   // TROCO NA TELA (decisão do sócio, 12/11/2026): com Dinheiro, a lojista pode
@@ -249,7 +251,7 @@ export function FechamentoDaVenda({
   // resolve, e `limparCupom` apaga itens, cliente, pagamento, desconto e o
   // rascunho salvo, sem desfazer. Um toque acidental perdia a venda inteira:
   // pergunta antes, dizendo o que se perde. Voltar é o padrão.
-  const { confirmar, dialogo } = useConfirmarAcao();
+  const { confirmar, dialogo } = useConfirmarAcao({ antesDaGuarda: true });
   async function aoClicarComecarVendaNova(): Promise<void> {
     const confirmado = await confirmar({
       titulo: "Apagar a venda em andamento?",
@@ -344,15 +346,33 @@ export function FechamentoDaVenda({
             </div>
           )}
           {falhaDoEnvio && !falhaDoEnvio.podeTentarDeNovo && (
-            <Button
-              type="button"
-              variant="outline"
-              onClick={aoClicarComecarVendaNova}
-              className="pdv-secondary"
-            >
-              <ShoppingCart aria-hidden="true" className="pdv-purple size-5" />
-              Começar uma venda nova
-            </Button>
+            <div className="pdv-stack">
+              {corrigirNaVenda && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() =>
+                    despachar({ tipo: "etapa_pedida", etapa: "cupom" })
+                  }
+                  className="pdv-secondary"
+                >
+                  <ChevronLeft aria-hidden="true" className="pdv-blue size-5" />
+                  Voltar à venda para corrigir
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant="outline"
+                onClick={aoClicarComecarVendaNova}
+                className="pdv-secondary"
+              >
+                <ShoppingCart
+                  aria-hidden="true"
+                  className="pdv-purple size-5"
+                />
+                Começar uma venda nova
+              </Button>
+            </div>
           )}
           {dialogo}
           {isOffline && (
@@ -576,6 +596,7 @@ export function FechamentoDaVenda({
                 <input
                   id="conferi-o-pagamento"
                   type="checkbox"
+                  disabled={estado.enviando}
                   checked={conferiu}
                   aria-describedby="conferi-o-pagamento-ajuda"
                   onChange={(e) =>
@@ -632,6 +653,23 @@ export function FechamentoDaVenda({
                   </span>
                 </p>
               )}
+              {!isOffline &&
+                validacao.ok &&
+                !faltaConferir &&
+                !estado.enviando &&
+                !podeTentarDeNovo && (
+                  <p className="pdv-muted flex items-center gap-2">
+                    <AlertTriangle
+                      aria-hidden="true"
+                      className="pdv-orange size-4 shrink-0"
+                    />
+                    {falhaDoEnvio?.precisaEntrarDeNovo
+                      ? "Saia e entre de novo na conta para registrar."
+                      : corrigirNaVenda
+                        ? "Volte à venda para corrigir o aviso acima."
+                        : "Não dá para registrar esta tentativa de novo. Veja o aviso acima."}
+                  </p>
+                )}
               {!desabilitado && !faltaReceber && (
                 <p className="pdv-green flex items-center gap-2">
                   <Check aria-hidden="true" className="size-4 shrink-0" />

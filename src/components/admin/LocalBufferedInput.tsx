@@ -25,6 +25,8 @@ interface LocalBufferedInputProps
   > {
   readonly value: string | number;
   readonly onFlush: (val: string) => void;
+  /** Avisa a cada digitação com o valor já normalizado pela máscara, sem esperar `delay`. */
+  readonly onValorVivo?: (val: string) => void;
   readonly useShadcn?: boolean;
   readonly delay?: number;
   readonly validate?: (val: string) => string | null;
@@ -242,6 +244,7 @@ const decimalToCurrencyDisplay = (val: string, permiteNegativo = false) => {
 export const LocalBufferedInput = memo(function LocalBufferedInput({
   value,
   onFlush,
+  onValorVivo,
   useShadcn = false,
   delay = 200,
   className,
@@ -429,6 +432,7 @@ export const LocalBufferedInput = memo(function LocalBufferedInput({
     }
 
     setLocalVal(val);
+    onValorVivo?.(rawVal);
     setError(validate?.(rawVal) ?? null);
 
     if (timerRef.current) {

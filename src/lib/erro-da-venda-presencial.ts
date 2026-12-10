@@ -277,6 +277,28 @@ export function mensagemDaFalhaDaVenda(
         precisaEntrarDeNovo: false,
       };
     }
+    if (daCasa === "Cliente não encontrado.") {
+      return {
+        mensagem:
+          "Cliente não encontrado. Volte à venda, troque ou tire o cliente e registre de novo.",
+        podeTentarDeNovo: false,
+        precisaEntrarDeNovo: false,
+      };
+    }
+    const variacao = daCasa?.match(
+      /^Escolha uma variação para o produto (.+)\.$/,
+    );
+    if (variacao) {
+      const qual =
+        variacao[1] === "selecionado"
+          ? "Um produto desta venda agora tem variações."
+          : `O produto "${variacao[1]}" agora tem variações.`;
+      return {
+        mensagem: `${qual} Volte à venda, tire esse item, adicione de novo escolhendo a variação e registre de novo.`,
+        podeTentarDeNovo: false,
+        precisaEntrarDeNovo: false,
+      };
+    }
     return {
       mensagem: daCasa ?? "Não foi possível registrar a venda.",
       podeTentarDeNovo: daCasa?.includes("Estoque insuficiente") ?? false,

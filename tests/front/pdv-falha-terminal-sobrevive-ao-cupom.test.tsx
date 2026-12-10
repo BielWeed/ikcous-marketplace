@@ -249,7 +249,7 @@ describe("T38-01 — falha terminal sobrevive à troca de etapa e CupomDaVenda m
     ).toContain("Saia e entre de novo na conta.");
   });
 
-  it("voltar ao cupom ENQUANTO enviando=true e falhar com 42501 depois: CupomDaVenda exibe alerta e voltar ao fechamento mantém trava e aviso", async () => {
+  it("enquanto enviando=true, a seta segue voltando ao cupom travado; ao falhar com 42501, voltar ao cupom exibe alerta e retornar ao fechamento mantém trava e aviso", async () => {
     let responder!: (r: { data: unknown; error: unknown }) => void;
     tentativasRef.fila = [
       () =>
@@ -259,22 +259,25 @@ describe("T38-01 — falha terminal sobrevive à troca de etapa e CupomDaVenda m
     ];
     await abrirNoFechamento();
 
-    // Inicia envio e volta ao cupom enquanto ainda está em voo.
+    // Inicia envio: "Voltar à venda" só volta ao cupom travado, sem sair do PDV.
     await act(async () => {
       botao(hospedeiro, "Registrar venda")!.click();
     });
     await avancar();
-    await act(async () => {
-      botaoPorAria(hospedeiro, "Voltar à venda")!.click();
-    });
-    await avancar();
+    expect(botaoPorAria(hospedeiro, "Voltar à venda")!.disabled).toBe(false);
 
-    // A resposta 42501 chega com FechamentoDaVenda desmontado.
+    // A resposta 42501 chega: a falha terminal se mantém.
     await act(async () => {
       responder({
         data: null,
         error: { code: "42501", message: "Acesso negado" },
       });
+    });
+    await avancar();
+
+    expect(botaoPorAria(hospedeiro, "Voltar à venda")!.disabled).toBe(false);
+    await act(async () => {
+      botaoPorAria(hospedeiro, "Voltar à venda")!.click();
     });
     await avancar();
 
@@ -297,6 +300,29 @@ describe("T38-01 — falha terminal sobrevive à troca de etapa e CupomDaVenda m
       hospedeiro.querySelector('.pdv-checkout-body [role="alert"]')
         ?.textContent,
     ).toContain("Saia e entre de novo na conta.");
+
+    // E na máquina, se a resposta 42501 chegar na etapa "cupom", falhaDoEnvio
+    // e o aviso continuam preservados e exibidos no CupomDaVenda.
+    const noCupomEnviando = reducerDaVenda(
+      {
+        ...estadoInicialDaVenda(() => "chave-42501-cupom"),
+        etapa: "cupom",
+        itens: [ITEM],
+        pagamento: "cash",
+        enviando: true,
+      },
+      {
+        tipo: "envio_falhou",
+        mensagem: "Acesso negado",
+        efeito: "mantem",
+        podeTentarDeNovo: false,
+        precisaEntrarDeNovo: true,
+      },
+    );
+    expect(noCupomEnviando.falhaDoEnvio).toEqual({
+      podeTentarDeNovo: false,
+      precisaEntrarDeNovo: true,
+    });
   });
 
   it("CupomDaVenda destaca alerta quando talvezGravada === true (dúvida da rede)", async () => {

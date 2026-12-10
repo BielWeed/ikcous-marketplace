@@ -11,6 +11,7 @@
 
 import { Button } from "@/components/ui/button";
 import type { ResultadoDaAnulacao } from "@/hooks/useAnularVendaDoBalcao";
+import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
 import {
   FRASE_DO_ESTOQUE_NA_ANULACAO,
   FRASE_MOTIVO_OBRIGATORIO,
@@ -43,6 +44,9 @@ interface PropsDoAnularVendaDoBalcao {
    * do balcão só monta esta peça depois de a lojista dizer que as peças da
    * venda gravada NÃO saíram da loja — ela já escolheu anular. */
   readonly abrirAoMontar?: boolean;
+  /** O Voltar do celular fecha só a pergunta. Só a tela Vender liga: na ficha e
+   * na lista de pedidos o formulário segue sem entrada própria no histórico. */
+  readonly voltarFechaAPergunta?: boolean;
   /** Chama a RPC; lança o erro CRU em caso de recusa (a tela traduz). */
   readonly aoAnular: (motivo: string) => Promise<ResultadoDaAnulacao>;
   readonly aoConcluir?: (resultado: ResultadoDaAnulacao) => void;
@@ -54,6 +58,7 @@ export function AnularVendaDoBalcao({
   clienteComConta = false,
   prazoEncerrado = false,
   abrirAoMontar = false,
+  voltarFechaAPergunta = false,
   aoAnular,
   aoConcluir,
 }: PropsDoAnularVendaDoBalcao): ReactElement | null {
@@ -91,6 +96,24 @@ export function AnularVendaDoBalcao({
     return marcarOperacaoSensivel("anulacao-da-venda-do-balcao");
   }, [protegido]);
 
+  function fechar(): void {
+    devolverFoco.current = true;
+    setAberto(false);
+    setErro(null);
+  }
+
+  // Voltar do celular fecha só a pergunta "Anular venda" em vez de sair do
+  // recibo; com a anulação em voo, devolve `false` para manter o formulário
+  // aberto.
+  useVoltarFechaAFolha(
+    voltarFechaAPergunta && aberto && resultado === null,
+    () => {
+      if (emVoo.current) return false;
+      fechar();
+    },
+    true,
+  );
+
   if (resultado) {
     return (
       <p role="status" className="pdv-notice">
@@ -125,12 +148,6 @@ export function AnularVendaDoBalcao({
         Anular venda
       </Button>
     );
-  }
-
-  function fechar(): void {
-    devolverFoco.current = true;
-    setAberto(false);
-    setErro(null);
   }
 
   // Esc fecha a pergunta, menos com a anulação em andamento (ela segue).

@@ -45,6 +45,7 @@ import {
   AddressForm,
   type AlteracoesDoEndereco,
   type DadosDoFormularioDeEndereco,
+  type EnderecoInicialDoRascunho,
 } from "@/components/ui/custom/AddressForm";
 import { AddressList } from "@/components/ui/custom/AddressList";
 import { AvisoDePedidoAguardandoPagamentoDaConta } from "@/components/ui/custom/AvisoDePedidoAguardandoPagamentoDaConta";
@@ -403,6 +404,70 @@ const CAMPOS_DO_ENDERECO_DO_CEP: readonly CampoDoEnderecoDoCep[] = [
   "city",
   "state",
 ];
+const CAMPOS_DE_ENDERECO_DO_VISITANTE: ReadonlySet<string> = new Set([
+  "cep",
+  "street",
+  "number",
+  "neighborhood",
+  "city",
+  "state",
+  "complement",
+]);
+
+function rascunhoTemEnderecoDoVisitante(r: RascunhoDoCheckout): boolean {
+  return (
+    r.enderecoDoVisitante === true ||
+    (r.contaDosDados === null &&
+      (nomeTemConteudoVisivel(r.numero) ||
+        nomeTemConteudoVisivel(r.complemento)))
+  );
+}
+
+function extrairRascunhoDeEndereco(
+  valores: Pick<
+    CheckoutFormValues,
+    | "cep"
+    | "street"
+    | "number"
+    | "neighborhood"
+    | "city"
+    | "state"
+    | "complement"
+  >,
+  { incluirCep = true }: { incluirCep?: boolean } = {},
+): EnderecoInicialDoRascunho | undefined {
+  const limpar = (valor?: string) =>
+    valor && nomeTemConteudoVisivel(valor) ? valor.trim() : "";
+  const cepDigitos = incluirCep ? soDigitos(valores.cep ?? "").slice(0, 8) : "";
+  const cep = cepDigitos ? formatarCep(cepDigitos).formatado : "";
+  const street = limpar(valores.street);
+  const number = limpar(valores.number);
+  const neighborhood = limpar(valores.neighborhood);
+  const city = limpar(valores.city);
+  const stateLimpo = limpar(valores.state);
+  const state = stateLimpo ? normalizarUf(stateLimpo) : "";
+  const complement = limpar(valores.complement);
+  if (
+    !cep &&
+    !street &&
+    !number &&
+    !neighborhood &&
+    !city &&
+    !state &&
+    !complement
+  ) {
+    return undefined;
+  }
+  return {
+    cep,
+    street,
+    number,
+    neighborhood,
+    city,
+    state,
+    complement,
+  };
+}
 
 // Ordem de tabulação do formulário. Usada para levar o foco ao PRIMEIRO campo
 // com erro quando o pedido é recusado por preenchimento (laudo de
@@ -1768,9 +1833,22 @@ export function CheckoutViewDaConta({
   // WhatsApp", mais abaixo, e semeado pelo init quando a conta já é conhecida.
   const donoDosDadosRef = useRef<string | null | undefined>(undefined);
   const dadosDoVisitanteAlteradosEmRef = useRef<number | undefined>(undefined);
+  // Só reaproveita no cadastro "Novo endereço" o endereço que a própria
+  // visitante digitou neste aparelho — nunca CEP residual do localStorage nem
+  // dados de outra conta.
+  const enderecoDigitadoPeloVisitanteRef = useRef(false);
+  const [temEnderecoDoVisitante, setTemEnderecoDoVisitante] = useState(false);
+  const [cepDoVisitantePresente, setCepDoVisitantePresente] = useState(true);
   const marcarEdicaoDoVisitante = () => {
     if (donoDosDadosRef.current === null) {
       dadosDoVisitanteAlteradosEmRef.current = Date.now();
+    }
+  };
+  const marcarEnderecoDoVisitante = () => {
+    if (donoDosDadosRef.current === null) {
+      enderecoDigitadoPeloVisitanteRef.current = true;
+      setTemEnderecoDoVisitante(true);
+      setCepDoVisitantePresente(true);
     }
   };
   const editarTroco = (valor: string | null) => {
@@ -1848,6 +1926,11 @@ export function CheckoutViewDaConta({
           const rascunhoVale =
             !adiarRascunho &&
             dadosDoRascunhoValemPara(donoDosDados, contaDeAgora);
+          if (rascunhoVale && rascunhoTemEnderecoDoVisitante(rascunho)) {
+            enderecoDigitadoPeloVisitanteRef.current = true;
+            setTemEnderecoDoVisitante(true);
+            setCepDoVisitantePresente(Boolean(rascunho.cep));
+          }
           if (rascunho.trocoPara !== undefined) {
             trocoPendenteDoRascunhoRef.current = {
               valor: rascunho.trocoPara,
@@ -3149,6 +3232,7 @@ export function CheckoutViewDaConta({
   const bairroAtual = form.watch("neighborhood");
   const cidadeAtual = form.watch("city");
   const estadoAtual = normalizarUf(form.watch("state") ?? "");
+  const complementoAtual = form.watch("complement");
   const faltaNome = !nomeAtual?.trim();
   const faltaWhatsapp = !celularBrasileiroCompleto(whatsappAtual);
   // RETIRADA NA LOJA (12/11/2026): com a retirada marcada, o CEP completo é
@@ -3483,6 +3567,9 @@ export function CheckoutViewDaConta({
           donoDosDadosRef.current === null
             ? dadosDoVisitanteAlteradosEmRef.current
             : undefined,
+        ...(enderecoDigitadoPeloVisitanteRef.current
+          ? { enderecoDoVisitante: true }
+          : {}),
         nome: valores.name ?? "",
         whatsapp: valores.whatsapp ?? "",
         cep: valores.cep ?? "",
@@ -3525,6 +3612,11 @@ export function CheckoutViewDaConta({
         donoDosDadosRef.current === null
       ) {
         dadosDoVisitanteAlteradosEmRef.current = Date.now();
+        if (CAMPOS_DE_ENDERECO_DO_VISITANTE.has(name)) {
+          enderecoDigitadoPeloVisitanteRef.current = true;
+          setTemEnderecoDoVisitante(true);
+          setCepDoVisitantePresente(true);
+        }
       }
       anteriores = { ...atuais };
       gravarRascunho(atuais);
@@ -3542,6 +3634,9 @@ export function CheckoutViewDaConta({
         donoDosDadosRef.current === null
           ? dadosDoVisitanteAlteradosEmRef.current
           : undefined,
+      ...(enderecoDigitadoPeloVisitanteRef.current
+        ? { enderecoDoVisitante: true }
+        : {}),
       nome: form.getValues("name") ?? "",
       whatsapp: form.getValues("whatsapp") ?? "",
       cep: form.getValues("cep") ?? "",
@@ -4375,16 +4470,46 @@ export function CheckoutViewDaConta({
     if (typeof dono === "string" && dono !== agora) {
       dadosDoVisitanteAlteradosEmRef.current = undefined;
       dadosPendentesDoRascunhoRef.current = null;
+      enderecoDigitadoPeloVisitanteRef.current = false;
+      setTemEnderecoDoVisitante(false);
+      setCepDoVisitantePresente(true);
+      cepAssociadoRef.current = null;
+      camposEditadosAMaoRef.current.clear();
       camposMexidosPelaClienteRef.current.clear();
       perfilVistoRef.current = { name: "", whatsapp: "" };
       form.setValue("name", "");
       form.setValue("whatsapp", "");
+      form.setValue("cep", "");
+      form.setValue("street", "");
+      form.setValue("number", "");
+      form.setValue("neighborhood", "");
+      form.setValue("city", "");
+      form.setValue("state", "");
+      form.setValue("complement", "");
     }
     donoDosDadosRef.current = agora;
+    // Ao entrar numa conta (com ou sem remontar), assume a posse do rascunho
+    // de visitante no armazenamento para que outra conta nunca possa lê-lo.
+    if (typeof agora === "string") {
+      const armazenamento = sessionStorageSeguro();
+      const rascunhoSalvo = lerRascunhoDoCheckout(armazenamento);
+      if (rascunhoSalvo && rascunhoSalvo.contaDosDados === null) {
+        salvarRascunhoDoCheckout(armazenamento, {
+          ...rascunhoSalvo,
+          contaDosDados: agora,
+          dadosDoVisitanteAlteradosEm: undefined,
+        });
+      }
+    }
     const pendente = dadosPendentesDoRascunhoRef.current;
     dadosPendentesDoRascunhoRef.current = null;
     if (pendente && dadosDoRascunhoValemPara(pendente.dono, agora)) {
       const r = pendente.rascunho;
+      if (rascunhoTemEnderecoDoVisitante(r)) {
+        enderecoDigitadoPeloVisitanteRef.current = true;
+        setTemEnderecoDoVisitante(true);
+        setCepDoVisitantePresente(Boolean(r.cep));
+      }
       const mexida = camposMexidosPelaClienteRef.current;
       if (r.nome && !mexida.has("name")) form.setValue("name", r.nome);
       if (r.whatsapp && !mexida.has("whatsapp")) {
@@ -5240,21 +5365,30 @@ export function CheckoutViewDaConta({
     lojaSePreparando ||
     !!avisoDeTroco ||
     totalZero.bloqueiaFinalizar;
+  const faltaEnderecoDaConta =
+    entregaSemEnderecoDaConta &&
+    !addressesLoading &&
+    (enderecosLidosDaConta === user?.id || enderecosNaoCarregaram);
   // Com a identificação recolhida, o botão cinza precisa apontar o campo
   // pendente na própria barra, sem afrouxar a validação do pedido.
-  const pendenciaDeIdentificacao = !isValid
-    ? faltaNome
-      ? "Informe seu nome para finalizar"
-      : faltaWhatsapp
-        ? "Informe seu WhatsApp para finalizar"
-        : faltaCpf
-          ? "Informe o CPF de quem recebe para finalizar"
-          : resumoSoComCep && !enderecoConvidadoCompleto
-            ? ehRetirada
-              ? "Informe o CEP para finalizar"
-              : "Complete o endereço de entrega para finalizar"
-            : "Confira seus dados e entrega para finalizar"
-    : null;
+  const pendenciaDeIdentificacao =
+    !isValid || faltaEnderecoDaConta
+      ? faltaNome
+        ? "Informe seu nome para finalizar"
+        : faltaWhatsapp
+          ? "Informe seu WhatsApp para finalizar"
+          : faltaCpf
+            ? "Informe o CPF de quem recebe para finalizar"
+            : faltaEnderecoDaConta
+              ? enderecosNaoCarregaram
+                ? "Não carregamos seus endereços para finalizar"
+                : "Cadastre um endereço de entrega para finalizar"
+              : resumoSoComCep && !enderecoConvidadoCompleto
+                ? ehRetirada
+                  ? "Informe o CEP para finalizar"
+                  : "Complete o endereço de entrega para finalizar"
+                : "Confira seus dados e entrega para finalizar"
+      : null;
 
   // CUPOM NÃO MUDA COM O PEDIDO SAINDO (caça 4, C4): o pedido leva o desconto
   // do instante do toque em "Finalizar"; aplicar ou tirar cupom depois só
@@ -5471,6 +5605,38 @@ export function CheckoutViewDaConta({
         ...data,
         is_default: data.is_default ?? false,
       });
+      if (result && enderecoDigitadoPeloVisitanteRef.current) {
+        enderecoDigitadoPeloVisitanteRef.current = false;
+        setTemEnderecoDoVisitante(false);
+        setCepDoVisitantePresente(true);
+        cepAssociadoRef.current = null;
+        form.setValue("street", "");
+        form.setValue("number", "");
+        form.setValue("neighborhood", "");
+        form.setValue("city", "");
+        form.setValue("state", "");
+        form.setValue("complement", "");
+        const armazenamento = sessionStorageSeguro();
+        const rascunhoAtual = lerRascunhoDoCheckout(armazenamento);
+        if (rascunhoAtual) {
+          const atualizado: RascunhoDoCheckout = {
+            ...rascunhoAtual,
+            cep: "",
+            rua: "",
+            numero: "",
+            bairro: "",
+            cidade: "",
+            estado: "",
+            complemento: "",
+            enderecoDoVisitante: undefined,
+          };
+          if (rascunhoTemConteudo(atualizado)) {
+            salvarRascunhoDoCheckout(armazenamento, atualizado);
+          } else {
+            limparRascunhoDoCheckout(armazenamento);
+          }
+        }
+      }
     }
 
     // O endereço já ficou gravado (a lista o mostra), mas quem apertou Voltar
@@ -7704,6 +7870,21 @@ export function CheckoutViewDaConta({
   }
 
   if (isAddressModalOpen) {
+    const rascunhoDeEnderecoParaNovo =
+      editingAddressId === null && temEnderecoDoVisitante
+        ? extrairRascunhoDeEndereco(
+            {
+              cep: cepDigitadoNoFormulario,
+              street: ruaAtual,
+              number: numeroAtual,
+              neighborhood: bairroAtual,
+              city: cidadeAtual,
+              state: estadoAtual,
+              complement: complementoAtual,
+            },
+            { incluirCep: cepDoVisitantePresente },
+          )
+        : undefined;
     return (
       <AddressSelectionView
         editingAddressId={editingAddressId}
@@ -7713,6 +7894,7 @@ export function CheckoutViewDaConta({
         nomeDaConta={
           perfilDaConta?.full_name || user?.user_metadata?.name || ""
         }
+        rascunhoInicial={rascunhoDeEnderecoParaNovo}
       />
     );
   }
@@ -8705,8 +8887,10 @@ export function CheckoutViewDaConta({
                             }
                             // Este campo chama setValue diretamente em vez
                             // de passar pelo onChange do register.
-                            if (limpo !== cepAnterior)
+                            if (limpo !== cepAnterior) {
                               marcarEdicaoDoVisitante();
+                              marcarEnderecoDoVisitante();
+                            }
                             form.setValue("cep", formatado, {
                               shouldValidate: true,
                             });
@@ -9071,7 +9255,37 @@ export function CheckoutViewDaConta({
                         onChange={(e) => {
                           // Mesma máscara e mesmo "último CEP" do campo da
                           // visitante; sem a busca de rua (aqui não há rua).
-                          const { formatado } = formatarCep(e.target.value);
+                          const { limpo: digitos, formatado } = formatarCep(
+                            e.target.value,
+                          );
+                          const limpo = digitos.slice(0, 8);
+                          const cepAnterior = soDigitos(
+                            form.getValues("cep") ?? "",
+                          );
+                          if (
+                            cepAssociadoRef.current === null &&
+                            cepAnterior.length === 8
+                          ) {
+                            cepAssociadoRef.current = cepAnterior;
+                          }
+                          if (
+                            enderecoDigitadoPeloVisitanteRef.current &&
+                            (limpo === "" ||
+                              (limpo.length === 8 &&
+                                cepAssociadoRef.current !== null &&
+                                cepAssociadoRef.current !== limpo))
+                          ) {
+                            enderecoDigitadoPeloVisitanteRef.current = false;
+                            setTemEnderecoDoVisitante(false);
+                            setCepDoVisitantePresente(true);
+                            cepAssociadoRef.current = null;
+                            form.setValue("street", "");
+                            form.setValue("number", "");
+                            form.setValue("neighborhood", "");
+                            form.setValue("city", "");
+                            form.setValue("state", "");
+                            form.setValue("complement", "");
+                          }
                           form.setValue("cep", formatado, {
                             shouldValidate: true,
                           });
@@ -10122,12 +10336,16 @@ export function CheckoutViewDaConta({
                                 ? "checkout-tel"
                                 : faltaCpf
                                   ? "checkout-cpf"
-                                  : !user
-                                    ? idDoPrimeiroCampoDeEnderecoQueFalta()
-                                    : resumoSoComCep &&
-                                        !enderecoConvidadoCompleto
-                                      ? "checkout-cep-conta"
-                                      : null;
+                                  : faltaEnderecoDaConta
+                                    ? enderecosNaoCarregaram
+                                      ? null
+                                      : "checkout-novo-endereco"
+                                    : !user
+                                      ? idDoPrimeiroCampoDeEnderecoQueFalta()
+                                      : resumoSoComCep &&
+                                          !enderecoConvidadoCompleto
+                                        ? "checkout-cep-conta"
+                                        : null;
                             if (campoPendente)
                               document.getElementById(campoPendente)?.focus();
                             else
@@ -11010,6 +11228,8 @@ interface AddressSelectionViewProps {
   onCancel: () => void;
   /** Nome da conta: já vem em "Quem vai receber" do endereço novo. */
   nomeDaConta?: string;
+  /** Endereço digitado como visitante nesta aba, só para cadastro novo. */
+  rascunhoInicial?: EnderecoInicialDoRascunho;
 }
 
 function AddressSelectionView({
@@ -11018,6 +11238,7 @@ function AddressSelectionView({
   onNewAddressSubmit,
   onCancel,
   nomeDaConta,
+  rascunhoInicial,
 }: Readonly<AddressSelectionViewProps>) {
   const enderecoEmEdicao = editingAddressId
     ? addresses.find((a) => a.id === editingAddressId)
@@ -11059,6 +11280,7 @@ function AddressSelectionView({
           ) : (
             <AddressForm
               initialData={enderecoEmEdicao}
+              rascunhoInicial={editingAddressId ? undefined : rascunhoInicial}
               onSubmit={onNewAddressSubmit}
               onCancel={onCancel}
               nomeDaConta={nomeDaConta}
