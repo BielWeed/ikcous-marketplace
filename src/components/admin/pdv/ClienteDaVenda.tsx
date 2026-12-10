@@ -265,6 +265,9 @@ export function ClienteDaVenda({
                 {rotuloSemCliente}
               </Button>
             </div>
+            {cliente.tipo !== "sem_cliente" && (
+              <p className="pdv-muted">Nesta venda: {cliente.nome}</p>
+            )}
           </div>
 
           <div className="pdv-client-list">

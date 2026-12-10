@@ -325,7 +325,8 @@ export function CupomDaVenda({
     else if (escolha) despachar({ tipo: "variacao_cancelada" });
   }
 
-  // No computador a camada de cliente fica ao lado do cupom: nada some.
+  // Só abaixo de 1280 px a lista ocupa a tela toda; no computador o resumo e
+  // a barra de fechar continuam à vista.
   const telaDesktop = useMediaQuery("(min-width: 1280px)");
   const ocultarNaEtapaCliente = estado.etapa === "cliente" && !telaDesktop;
   const talvezTenhaEntrado =

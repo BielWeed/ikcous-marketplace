@@ -315,6 +315,18 @@ describe("ClienteDaVenda: buracos de mutação", () => {
       ]);
     });
 
+    it("com cliente na venda, a lista diz de quem é, mesmo ele fora da lista", async () => {
+      await montar();
+      expect(texto()).not.toContain("Nesta venda:");
+      await montar({
+        tipo: "cadastrado",
+        userId: "u-antigo",
+        nome: "Caio Prova",
+        whatsapp: null,
+      });
+      expect(texto()).toContain("Nesta venda: Caio Prova");
+    });
+
     it("'Voltar à venda' só volta ao cupom: não mexe no cliente", async () => {
       await montar({ tipo: "sem_cliente" });
       await clicar("Voltar à venda");
