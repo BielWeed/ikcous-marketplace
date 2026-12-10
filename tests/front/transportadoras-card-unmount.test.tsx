@@ -45,6 +45,12 @@ vi.mock("@/components/admin/primitivos/FolhaDoPainel", () => ({
     ) : null,
 }));
 
+// Este arquivo testa o unmount com fake timers (`vi.getTimerCount() === 0` no
+// timer de foco): o comportamento real do Voltar da folha tem suíte própria.
+vi.mock("@/hooks/useVoltarFechaAFolha", () => ({
+  useVoltarFechaAFolha: () => () => {},
+}));
+
 vi.mock("@/lib/supabase", () => ({
   supabase: {
     from: () => ({
