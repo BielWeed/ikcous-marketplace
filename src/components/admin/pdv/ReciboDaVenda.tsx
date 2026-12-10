@@ -582,6 +582,7 @@ export function ReciboDaVenda({
         )}
       {aoAnular && mostrarAnular && (!anulada || anulacaoDesteRecibo) && (
         <AnularVendaDoBalcao
+          voltarFechaAPergunta
           key={recibo.orderId}
           abrirAoMontar={
             bloqueadoPorDivergencia && respostaDasPecas === "nao_sairam"
