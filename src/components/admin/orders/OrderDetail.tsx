@@ -358,6 +358,11 @@ interface OrderDetailProps {
    */
   onRascunhoPendente?: (pendente: boolean) => void;
   /**
+   * Chamado quando um estorno manual (ou saída total dos 7 dias) marca o pedido
+   * inteiro como `estornado` pelo cartão de devolução da ficha.
+   */
+  onEstornado?: (orderId: string) => void;
+  /**
    * Avisa a tela de cima quando o código de rastreio do pedido foi salvo (ou
    * relido do servidor), para manter o pedido no pai em dia antes do envio da
    * mensagem no WhatsApp. Opcional para testes que montam `<OrderDetail>` direto.
@@ -1946,6 +1951,7 @@ export const OrderDetail = memo(function OrderDetail({
   storeName,
   onAbrirDevolucoes,
   onRascunhoPendente,
+  onEstornado,
   onTrackingSaved,
 }: Readonly<OrderDetailProps>) {
   const [localTrackingCode, setLocalTrackingCode] = useState(
@@ -3038,12 +3044,15 @@ export const OrderDetail = memo(function OrderDetail({
   // (pago? em rota?), na mesma régua do cancelamento pelo cliente.
   // Depois do "sim" o "Cancelar pedido" fica desligado e some com o pedido
   // cancelado: o foco vai ao título da ficha, não ao body.
+  // `antesDaGuarda: true`: com rascunho aberto na ficha, fechar esta
+  // confirmação (pelo Voltar do celular ou pelos botões) não pode disparar
+  // o "Descartar o que você digitou?" da ficha por baixo.
   const tituloDaFichaRef = useRef<HTMLHeadingElement>(null);
   const {
     confirmar,
     dialogo,
     fechar: fecharConfirmacao,
-  } = useConfirmarAcao({ alvoDoFoco: tituloDaFichaRef });
+  } = useConfirmarAcao({ alvoDoFoco: tituloDaFichaRef, antesDaGuarda: true });
   // Abrir a ficha pela lista tira da tela o botão que tinha o foco: sem
   // destino, quem usa teclado ou leitor de tela recomeçava do topo da página.
   // Só age com o foco perdido no <body> (nunca rouba de quem está em outro
@@ -3320,6 +3329,7 @@ export const OrderDetail = memo(function OrderDetail({
               key={`estorno-${order.id}`}
               order={order}
               isOffline={isOffline}
+              onEstornado={onEstornado}
             />
           )}
 

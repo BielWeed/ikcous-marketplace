@@ -84,6 +84,7 @@ import {
   tipoDoAvisoDoPedido,
 } from "@/lib/aviso-de-pedido-atualizado";
 import { avisarOClienteDoStatus } from "@/lib/aviso-de-status-ao-cliente";
+import { derivarCancelledAfterShipping } from "@/lib/cancelamento-apos-envio";
 import { formatarInteiro } from "@/lib/crm";
 import { carimboLocalParaNomeDeArquivo } from "@/lib/data-local-csv";
 import { mensagemDeErroDeSessaoDoPainel } from "@/lib/erro-de-sessao-do-painel";
@@ -573,6 +574,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
     buscarPedidosDoFiltroParaExportar,
     updateOrderStatus,
     atualizarRastreioLocal,
+    marcarPedidoEstornadoLocal,
     confirmarRetornoDoProduto,
     registrarPagamentoRecebido,
     totalOrders,
@@ -1780,15 +1782,23 @@ export const AdminOrdersView = memo(function AdminOrdersView({
           ) {
             console.error("Estorno manual recusado pelo servidor:", error);
             toast.error(error.message);
-            void fetchPedidosCancelados().catch(() => {});
+            void fetchPedidosCancelados(true).catch(() => {});
+            pedirRecargaDosNumeros();
             return;
           }
           throw error;
         }
+        setSelectedOrder((prev) =>
+          prev?.id === pedidoId
+            ? { ...prev, paymentStatus: "estornado" }
+            : prev,
+        );
+        marcarPedidoEstornadoLocal?.(pedidoId);
         toast.success(
           "Estorno registrado. Se o pedido ainda aparecer em “Devolver agora”, atualize a lista.",
         );
-        void fetchPedidosCancelados().catch(() => {});
+        void fetchPedidosCancelados(true).catch(() => {});
+        pedirRecargaDosNumeros();
       } catch (e) {
         console.error("Erro ao registrar estorno manual:", e);
         if (ehConsultaSemResposta(e) || ehConexaoCaiuSemResposta(e)) {
@@ -1797,7 +1807,8 @@ export const AdminOrdersView = memo(function AdminOrdersView({
           // relida SEM esperar (a releitura também pode pendurar e o botão
           // tem de soltar já); a resposta tardia é descartada, nunca vira aviso.
           toast.error(MENSAGEM_ACAO_DO_PEDIDO_SEM_RESPOSTA);
-          void fetchPedidosCancelados().catch(() => {});
+          void fetchPedidosCancelados(true).catch(() => {});
+          pedirRecargaDosNumeros();
         } else {
           toast.error(
             mensagemDeErroDeSessaoDoPainel(e)
@@ -1817,6 +1828,25 @@ export const AdminOrdersView = memo(function AdminOrdersView({
   const abrirDevolucoes = useCallback(
     (id?: string) => onNavigate("admin-devolucoes", id),
     [onNavigate],
+  );
+
+  // Quando o estorno manual (ou a saída total dos 7 dias) é confirmado pela
+  // ficha (`EstornoCard`), reflete `estornado` imediatamente na ficha, na
+  // lista, nos alertas de cancelados (furando o cache de 5 s) e nos contadores.
+  const aoEstornarNaFicha = useCallback(
+    (orderId: string) => {
+      setSelectedOrder((prev) =>
+        prev?.id === orderId ? { ...prev, paymentStatus: "estornado" } : prev,
+      );
+      marcarPedidoEstornadoLocal?.(orderId);
+      void fetchPedidosCancelados(true).catch(() => {});
+      pedirRecargaDosNumeros();
+    },
+    [
+      marcarPedidoEstornadoLocal,
+      fetchPedidosCancelados,
+      pedirRecargaDosNumeros,
+    ],
   );
 
   /**
@@ -1998,6 +2028,12 @@ export const AdminOrdersView = memo(function AdminOrdersView({
       } else if (payload.eventType === "UPDATE") {
         const updatedId = payload.new?.id;
         const newStatus = payload.new?.status as OrderStatus;
+        if (updatedId && newStatus === "cancelled") {
+          ultimoAvancoRef.current.set(updatedId, "cancelled");
+          if (typeof toast.dismiss === "function") {
+            toast.dismiss(`status-do-pedido-${updatedId}`);
+          }
+        }
         // Ficha de deep link aberta para ESTE pedido: revalida em silêncio
         // (ver revalidacaoDaFicha, acima).
         if (
@@ -2465,9 +2501,26 @@ export const AdminOrdersView = memo(function AdminOrdersView({
       // cancelou; ou o eco deste mesmo toque), e a resposta antiga a desfaria.
       setSelectedOrder((prev) =>
         prev?.id === orderId && prev.status === etapaDePartida
-          ? { ...prev, status: newStatus }
+          ? {
+              ...prev,
+              status: newStatus,
+              cancelledAfterShipping: derivarCancelledAfterShipping(
+                prev.status,
+                newStatus,
+                prev.cancelledAfterShipping,
+                {
+                  retiradaNaLoja: prev.retiradaNaLoja,
+                  isAdmin: true,
+                  canal: prev.canal,
+                },
+              ),
+            }
           : prev,
       );
+
+      if (newStatus === "cancelled" && typeof toast.dismiss === "function") {
+        toast.dismiss(`status-do-pedido-${orderId}`);
+      }
 
       // Coalescida com o eco de tempo real desta mesma ação: uma recarga só.
       pedirRecargaDosNumeros();
@@ -2500,13 +2553,34 @@ export const AdminOrdersView = memo(function AdminOrdersView({
       // contra o segundo aviso: admin-orders-status-erro-cru-nao-duplica-
       // toast.test.tsx). Continua relançando o erro, como antes.
       if (err instanceof ErroPedidoMudou) {
+        if (err.statusVerdadeiro === "cancelled") {
+          ultimoAvancoRef.current.set(orderId, "cancelled");
+          if (typeof toast.dismiss === "function") {
+            toast.dismiss(`status-do-pedido-${orderId}`);
+          }
+        }
         // Só se a ficha ainda está na etapa de onde o toque partiu: o status
         // do erro é o da releitura, e durante ela pode ter chegado versão mais
         // nova (outro aparelho avançou, finalizou ou cancelou) — aplicá-lo
         // faria a ficha regredir. Mesma regra do caminho de sucesso acima.
         setSelectedOrder((prev) =>
           prev?.id === orderId && prev.status === etapaDePartida
-            ? { ...prev, status: err.statusVerdadeiro }
+            ? {
+                ...prev,
+                status: err.statusVerdadeiro,
+                cancelledAfterShipping: derivarCancelledAfterShipping(
+                  prev.status,
+                  err.statusVerdadeiro,
+                  prev.cancelledAfterShipping,
+                  {
+                    retiradaNaLoja: prev.retiradaNaLoja,
+                    // Não sabemos quem cancelou (outro admin ou a cliente):
+                    // na dúvida sobre dinheiro, preserva a trava de retorno.
+                    isAdmin: false,
+                    canal: prev.canal,
+                  },
+                ),
+              }
             : prev,
         );
         throw err;
@@ -2517,12 +2591,34 @@ export const AdminOrdersView = memo(function AdminOrdersView({
       // toast extra. Nunca marca cancelado: isso só vem da resposta da edge.
       if (err instanceof ErroCancelamentoNaoConcluido && err.pedido) {
         const relido = err.pedido;
+        const statusRelido =
+          typeof relido.status === "string"
+            ? (relido.status as OrderStatus)
+            : undefined;
+        if (statusRelido === "cancelled") {
+          ultimoAvancoRef.current.set(orderId, "cancelled");
+          if (typeof toast.dismiss === "function") {
+            toast.dismiss(`status-do-pedido-${orderId}`);
+          }
+        }
         setSelectedOrder((prev) =>
           prev?.id === orderId
             ? {
                 ...prev,
-                ...(typeof relido.status === "string"
-                  ? { status: relido.status as OrderStatus }
+                ...(statusRelido
+                  ? {
+                      status: statusRelido,
+                      cancelledAfterShipping: derivarCancelledAfterShipping(
+                        prev.status,
+                        statusRelido,
+                        prev.cancelledAfterShipping,
+                        {
+                          retiradaNaLoja: prev.retiradaNaLoja,
+                          isAdmin: false,
+                          canal: prev.canal,
+                        },
+                      ),
+                    }
                   : {}),
                 ...(typeof relido.paymentStatus === "string"
                   ? {
@@ -2610,6 +2706,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
     // WhatsApp, e a confirmação diz isso.
     if (!alvo.userId) {
       if (ehAvanco) {
+        ultimoAvancoRef.current.set(orderId, newStatus);
         semAvisoAutomatico(
           "A cliente não recebe aviso automático",
           "A cliente não recebe aviso automático deste pedido.",
@@ -2710,10 +2807,45 @@ export const AdminOrdersView = memo(function AdminOrdersView({
   );
   useEffect(() => {
     whatsappDaEtapaRef.current = (pedido, status) => {
-      const maisNovo =
-        orders.find((o) => o.id === pedido.id) ??
-        (selectedOrder?.id === pedido.id ? selectedOrder : pedido);
-      handleWhatsApp({ ...aplicarRastreioSalvo(maisNovo), status });
+      const naLista = orders.find((o) => o.id === pedido.id);
+      const naFicha =
+        selectedOrder?.id === pedido.id ? selectedOrder : undefined;
+      const nosCancelados = pedidosCancelados.find((o) => o.id === pedido.id);
+      const maisNovo = naLista ?? naFicha ?? nosCancelados ?? pedido;
+      const ultimoGravado = ultimoAvancoRef.current.get(pedido.id);
+
+      // O clique pode chegar segundos depois, quando o pedido já foi cancelado
+      // ou avançou de novo (nesta tela, em outro aparelho ou pela cliente):
+      // nunca sobrescreve a situação mais nova com a etapa antiga do toast.
+      const statusAtual: OrderStatus =
+        naLista?.status === "cancelled" ||
+        naFicha?.status === "cancelled" ||
+        nosCancelados?.status === "cancelled" ||
+        ultimoGravado === "cancelled"
+          ? "cancelled"
+          : naFicha &&
+              naFicha.status !== pedido.status &&
+              naFicha.status !== status
+            ? naFicha.status
+            : naLista &&
+                naLista.status !== pedido.status &&
+                naLista.status !== status
+              ? naLista.status
+              : ultimoGravado && ultimoGravado !== status
+                ? ultimoGravado
+                : status;
+
+      if (statusAtual === "cancelled") {
+        toast.info(
+          "Este pedido foi cancelado. Abra o pedido para conferir antes de avisar a cliente.",
+        );
+        return;
+      }
+
+      handleWhatsApp({
+        ...aplicarRastreioSalvo(maisNovo),
+        status: statusAtual,
+      });
     };
   });
 
@@ -2825,6 +2957,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
             storeName={storeNameDaLoja}
             onAbrirDevolucoes={abrirDevolucoes}
             onRascunhoPendente={aoMudarRascunhoDaFicha}
+            onEstornado={aoEstornarNaFicha}
             onTrackingSaved={aoSalvarRastreioNaFicha}
           />
         </div>
