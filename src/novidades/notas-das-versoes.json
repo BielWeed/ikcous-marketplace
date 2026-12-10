@@ -1,4 +1,12 @@
 {
+  "1.5.292": {
+    "titulo": "Letra grande, iPhone e caixa",
+    "novidades": [],
+    "correcoes": [
+      "Em celular pequeno ou com letra aumentada, os botões de salvar, avançar e o total do pedido não ficam mais cortados."
+    ],
+    "melhorias": []
+  },
   "1.5.291": {
     "titulo": "Contador e internet fraca",
     "novidades": [],
