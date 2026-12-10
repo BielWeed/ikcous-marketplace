@@ -4,11 +4,20 @@ import { Switch } from "@/components/ui/switch";
 import { useStore } from "@/contexts/StoreContext";
 import type { ConfrontoDaEdicaoDoEndereco } from "@/hooks/useAddresses";
 import { formatarCep, useBuscaCep } from "@/hooks/useBuscaCep";
+import { sessionStorageSeguro } from "@/lib/armazenamento-seguro";
 import { nomeTemConteudoVisivel } from "@/lib/nome-visivel";
 import {
   type PassosDoEndereco,
   passosDoEndereco,
 } from "@/lib/passos-do-endereco";
+import {
+  type BaseDoRascunhoDoEndereco,
+  type CampoEditadoAMaoDoEndereco,
+  type RascunhoDoEndereco,
+  lerRascunhoDoEndereco,
+  limparRascunhoDoEndereco,
+  salvarRascunhoDoEndereco,
+} from "@/lib/rascunho-do-endereco";
 import { textoSemControlesDeDirecao } from "@/lib/texto-sem-controles-de-direcao";
 import {
   normalizarUf,
@@ -100,7 +109,7 @@ const BLOCO_DO_CEP: readonly string[] = [
 
 // O endereço salvo, no formato do formulário (a única tradução, usada em toda
 // aplicação do endereço ao formulário).
-function valoresDoEndereco(a: Address): AddressFormValues {
+function valoresDoEndereco(a: Address): BaseDoRascunhoDoEndereco {
   return {
     name: a.name || "",
     cep: a.cep || "",
@@ -184,6 +193,16 @@ export interface EnderecoInicialDoRascunho {
 interface AddressFormProps {
   initialData?: Address;
   /**
+   * Identidade da conta para isolar o rascunho em `sessionStorage` por
+   * conta/convidado. Omitido ou `null` identifica visitante/convidado.
+   */
+  usuarioId?: string | null;
+  /**
+   * Id do endereço sendo editado (quando `initialData` ainda está carregando,
+   * mantém a chave correta sem misturar com "novo").
+   */
+  enderecoId?: string | null;
+  /**
    * Pré-preenchimento apenas para endereço NOVO (ignorado quando `initialData`
    * está presente — nunca aciona o fluxo de edição).
    */
@@ -192,7 +211,7 @@ interface AddressFormProps {
     address: DadosDoFormularioDeEndereco,
     alteracoes?: AlteracoesDoEndereco,
     confronto?: ConfrontoDaEdicaoDoEndereco,
-  ) => Promise<void>;
+  ) => Promise<unknown>;
   onCancel: () => void;
   /**
    * Nome da conta de quem está comprando: já vem em "Quem vai receber" num
@@ -240,6 +259,352 @@ function valoresIniciaisParaNovo(
     recipient_name: nomePadrao,
     is_default: false,
   };
+}
+
+function valoresDoRascunho(
+  rascunho: RascunhoDoEndereco,
+): BaseDoRascunhoDoEndereco {
+  return {
+    name: rascunho.name,
+    cep: rascunho.cep,
+    street: rascunho.street,
+    number: rascunho.number,
+    complement: rascunho.complement,
+    neighborhood: rascunho.neighborhood,
+    city: rascunho.city,
+    state: rascunho.state,
+    reference: rascunho.reference,
+    recipient_name: rascunho.recipient_name,
+    is_default: rascunho.is_default,
+  };
+}
+
+function calcularCamposPreservados(
+  antesValores: BaseDoRascunhoDoEndereco,
+  agoraValores: BaseDoRascunhoDoEndereco,
+  novosValores: BaseDoRascunhoDoEndereco,
+  destinatarioEditado: boolean,
+): {
+  guardados: (keyof BaseDoRascunhoDoEndereco)[];
+  blocoMexido: boolean;
+  mudouCepDoServidor: boolean;
+} {
+  const antes = new Map(Object.entries(antesValores));
+  const agora = new Map(Object.entries(agoraValores));
+  const campos = Object.keys(
+    novosValores,
+  ) as (keyof BaseDoRascunhoDoEndereco)[];
+  // Mexido = difere da base (digitação OU busca de CEP). O bloco do CEP é um
+  // só: mexeu em qualquer campo dele (até só a UF), o bloco inteiro é dela,
+  // mesmo se a busca trouxe o mesmo texto de antes. Fora do bloco vale a regra
+  // por campo, inclusive para o principal.
+  const blocoMexido = BLOCO_DO_CEP.some((c) => agora.get(c) !== antes.get(c));
+  const mudouCepDaBase =
+    formatarCep(agoraValores.cep).limpo !== formatarCep(antesValores.cep).limpo;
+  const mudouCepDoServidor =
+    formatarCep(agoraValores.cep).limpo !== formatarCep(novosValores.cep).limpo;
+  const blocoDeOutroCep = blocoMexido && (mudouCepDaBase || mudouCepDoServidor);
+  const guardados = campos.filter((c) => {
+    if (c === "recipient_name" && !destinatarioEditado) return false;
+    if (BLOCO_DO_CEP.includes(c)) return blocoMexido;
+    // Não ressuscita número/complemento de outro imóvel após a troca.
+    if (blocoDeOutroCep && (c === "number" || c === "complement")) {
+      return true;
+    }
+    return agora.get(c) !== antes.get(c);
+  });
+  return { guardados, blocoMexido, mudouCepDoServidor };
+}
+
+interface RestauracaoDoRascunho {
+  valores: BaseDoRascunhoDoEndereco;
+  originalDaEdicao?: Address;
+  destinatarioEditado: boolean;
+  apelidoOutro: boolean;
+  camposAbertos: boolean;
+  referenciaAberta: boolean;
+  cepAssociado: string | null;
+  camposEditadosAMao: CampoEditadoAMaoDoEndereco[];
+}
+
+function resolverRestauracaoDoRascunho(
+  rascunho: RascunhoDoEndereco,
+  initialData: Address | undefined,
+  nomePadrao: string,
+): RestauracaoDoRascunho | null {
+  const agoraValores = valoresDoRascunho(rascunho);
+  if (!initialData) {
+    const cepLimpo = formatarCep(rascunho.cep).limpo;
+    return {
+      valores: {
+        ...agoraValores,
+        recipient_name:
+          rascunho.recipient_name ||
+          (!rascunho.destinatarioEditado ? nomePadrao : ""),
+      },
+      destinatarioEditado: rascunho.destinatarioEditado,
+      apelidoOutro: rascunho.apelidoOutro,
+      camposAbertos: rascunho.camposAbertos,
+      referenciaAberta: rascunho.referenciaAberta || !!rascunho.reference,
+      cepAssociado:
+        rascunho.cepAssociado ?? (cepLimpo.length === 8 ? cepLimpo : null),
+      camposEditadosAMao: rascunho.camposEditadosAMao,
+    };
+  }
+
+  // Sem a versão base de onde o rascunho partiu não dá para separar o que a
+  // cliente editou do que já envelheceu no banco: descarta o rascunho.
+  if (!rascunho.base) return null;
+
+  const novosValores = valoresDoEndereco(initialData);
+  const { guardados, blocoMexido } = calcularCamposPreservados(
+    rascunho.base,
+    agoraValores,
+    novosValores,
+    rascunho.destinatarioEditado,
+  );
+  const preservados = new Set<string>(guardados);
+  const destinatarioPreservado = preservados.has("recipient_name");
+  const valoresMesclados: BaseDoRascunhoDoEndereco = {
+    name: preservados.has("name") ? agoraValores.name : novosValores.name,
+    cep: preservados.has("cep") ? agoraValores.cep : novosValores.cep,
+    street: preservados.has("street")
+      ? agoraValores.street
+      : novosValores.street,
+    number: preservados.has("number")
+      ? agoraValores.number
+      : novosValores.number,
+    complement: preservados.has("complement")
+      ? agoraValores.complement
+      : novosValores.complement,
+    neighborhood: preservados.has("neighborhood")
+      ? agoraValores.neighborhood
+      : novosValores.neighborhood,
+    city: preservados.has("city") ? agoraValores.city : novosValores.city,
+    state: preservados.has("state") ? agoraValores.state : novosValores.state,
+    reference: preservados.has("reference")
+      ? agoraValores.reference
+      : novosValores.reference,
+    recipient_name: destinatarioPreservado
+      ? agoraValores.recipient_name
+      : novosValores.recipient_name || nomePadrao,
+    is_default: preservados.has("is_default")
+      ? agoraValores.is_default
+      : novosValores.is_default,
+  };
+
+  const cepMescladoLimpo = formatarCep(valoresMesclados.cep).limpo;
+  const baseMap = new Map(Object.entries(rascunho.base));
+  const novosMap = new Map(Object.entries(novosValores));
+  const sobrepostos = new Set<string>(
+    guardados.filter((c) => novosMap.get(c) !== baseMap.get(c)),
+  );
+  // Se algum campo mantido do rascunho (inclusive o bloco do CEP) também mudou
+  // no banco desde `rascunho.base`, o original da edição preserva a base nesses
+  // campos para o salvar acusar conflito em vez de desfazer o outro aparelho.
+  const originalDaEdicao: Address =
+    sobrepostos.size === 0
+      ? initialData
+      : {
+          ...initialData,
+          name: sobrepostos.has("name") ? rascunho.base.name : initialData.name,
+          cep: sobrepostos.has("cep") ? rascunho.base.cep : initialData.cep,
+          street: sobrepostos.has("street")
+            ? rascunho.base.street
+            : initialData.street,
+          number: sobrepostos.has("number")
+            ? rascunho.base.number
+            : initialData.number,
+          complement: sobrepostos.has("complement")
+            ? rascunho.base.complement
+            : initialData.complement,
+          neighborhood: sobrepostos.has("neighborhood")
+            ? rascunho.base.neighborhood
+            : initialData.neighborhood,
+          city: sobrepostos.has("city") ? rascunho.base.city : initialData.city,
+          state: sobrepostos.has("state")
+            ? rascunho.base.state
+            : initialData.state,
+          reference: sobrepostos.has("reference")
+            ? rascunho.base.reference
+            : initialData.reference,
+          recipient_name: sobrepostos.has("recipient_name")
+            ? rascunho.base.recipient_name
+            : initialData.recipient_name,
+          is_default: sobrepostos.has("is_default")
+            ? rascunho.base.is_default
+            : initialData.is_default,
+        };
+  const blocoMudouNoServidor = BLOCO_DO_CEP.some(
+    (c) => novosMap.get(c) !== baseMap.get(c),
+  );
+  const cepAssociado = blocoMexido
+    ? (rascunho.cepAssociado ??
+      (cepMescladoLimpo.length === 8 ? cepMescladoLimpo : null))
+    : cepMescladoLimpo.length === 8
+      ? cepMescladoLimpo
+      : null;
+  const camposEditadosAMao = blocoMexido ? rascunho.camposEditadosAMao : [];
+  const camposAbertos =
+    blocoMexido || !blocoMudouNoServidor ? rascunho.camposAbertos : false;
+  const abriuReferencia = rascunho.referenciaAberta && !rascunho.base.reference;
+  const referenciaAberta =
+    abriuReferencia ||
+    !!valoresMesclados.reference ||
+    (rascunho.referenciaAberta && preservados.has("reference"));
+
+  return {
+    valores: valoresMesclados,
+    originalDaEdicao,
+    destinatarioEditado: rascunho.destinatarioEditado && destinatarioPreservado,
+    apelidoOutro:
+      rascunho.apelidoOutro &&
+      (preservados.has("name") || novosValores.name === rascunho.base.name),
+    camposAbertos,
+    referenciaAberta,
+    cepAssociado,
+    camposEditadosAMao,
+  };
+}
+
+function lerRestauracaoDoRascunho(
+  conta: string | null,
+  alvo: string | null,
+  initialData: Address | undefined,
+  nomePadrao: string,
+): RestauracaoDoRascunho | null {
+  const armazenamento = sessionStorageSeguro();
+  const rascunho = lerRascunhoDoEndereco(armazenamento, conta, alvo);
+  if (!rascunho) return null;
+  const restauracao = resolverRestauracaoDoRascunho(
+    rascunho,
+    initialData,
+    nomePadrao,
+  );
+  if (!restauracao) {
+    limparRascunhoDoEndereco(armazenamento, conta, alvo);
+    return null;
+  }
+  return restauracao;
+}
+
+function valoresBaseParaComparacao(
+  base: Address | undefined,
+  rascunho: EnderecoInicialDoRascunho | undefined,
+  nomePadrao: string,
+): AddressFormValues {
+  if (base) {
+    return {
+      ...valoresDoEndereco(base),
+      name: base.name || APELIDO_CASA,
+      recipient_name: base.recipient_name || nomePadrao,
+    };
+  }
+  return valoresIniciaisParaNovo(rascunho, nomePadrao);
+}
+
+function baseParaSalvarRascunho(
+  baseAplicada: Address,
+  originalDaEdicao: Address | undefined,
+  valoresAtuais: AddressFormValues,
+): BaseDoRascunhoDoEndereco {
+  const aplicada = valoresDoEndereco(baseAplicada);
+  if (
+    !originalDaEdicao ||
+    originalDaEdicao === baseAplicada ||
+    originalDaEdicao.id !== baseAplicada.id
+  ) {
+    return aplicada;
+  }
+  const original = valoresDoEndereco(originalDaEdicao);
+  const blocoMudou =
+    valoresAtuais.cep !== aplicada.cep ||
+    valoresAtuais.street !== aplicada.street ||
+    valoresAtuais.neighborhood !== aplicada.neighborhood ||
+    valoresAtuais.city !== aplicada.city ||
+    valoresAtuais.state !== aplicada.state;
+  const mudouDeCep =
+    formatarCep(valoresAtuais.cep).limpo !== formatarCep(aplicada.cep).limpo;
+  return {
+    name: valoresAtuais.name !== aplicada.name ? original.name : aplicada.name,
+    cep: blocoMudou ? original.cep : aplicada.cep,
+    street: blocoMudou ? original.street : aplicada.street,
+    number:
+      mudouDeCep || valoresAtuais.number !== aplicada.number
+        ? original.number
+        : aplicada.number,
+    complement:
+      mudouDeCep || (valoresAtuais.complement ?? "") !== aplicada.complement
+        ? original.complement
+        : aplicada.complement,
+    neighborhood: blocoMudou ? original.neighborhood : aplicada.neighborhood,
+    city: blocoMudou ? original.city : aplicada.city,
+    state: blocoMudou ? original.state : aplicada.state,
+    reference:
+      (valoresAtuais.reference ?? "") !== aplicada.reference
+        ? original.reference
+        : aplicada.reference,
+    recipient_name:
+      valoresAtuais.recipient_name !== aplicada.recipient_name
+        ? original.recipient_name
+        : aplicada.recipient_name,
+    is_default:
+      valoresAtuais.is_default !== aplicada.is_default
+        ? original.is_default
+        : aplicada.is_default,
+  };
+}
+
+function valoresDoFormularioIguais(
+  a: AddressFormValues,
+  b: AddressFormValues,
+): boolean {
+  return (
+    a.name === b.name &&
+    a.cep === b.cep &&
+    a.street === b.street &&
+    a.number === b.number &&
+    (a.complement ?? "") === (b.complement ?? "") &&
+    a.neighborhood === b.neighborhood &&
+    a.city === b.city &&
+    a.state === b.state &&
+    (a.reference ?? "") === (b.reference ?? "") &&
+    a.recipient_name === b.recipient_name &&
+    a.is_default === b.is_default
+  );
+}
+
+function temMudancaParaRascunho(
+  valores: AddressFormValues,
+  baseValores: AddressFormValues,
+  destinatarioEditado: boolean,
+  destinatarioBase: string,
+  apelidoOutro: boolean,
+  referenciaAberta: boolean,
+  referenciaBaseAberta: boolean,
+  base: Address | undefined,
+): boolean {
+  if (apelidoOutro) return true;
+  if (referenciaAberta && !referenciaBaseAberta) return true;
+  const nomeMudou = base
+    ? valores.name !== (base.name || "") &&
+      !(base.name === "" && valores.name === APELIDO_CASA)
+    : valores.name !== baseValores.name;
+  if (
+    nomeMudou ||
+    valores.cep !== baseValores.cep ||
+    valores.street !== baseValores.street ||
+    valores.number !== baseValores.number ||
+    (valores.complement ?? "") !== (baseValores.complement ?? "") ||
+    valores.neighborhood !== baseValores.neighborhood ||
+    valores.city !== baseValores.city ||
+    valores.state !== baseValores.state ||
+    (valores.reference ?? "") !== (baseValores.reference ?? "") ||
+    valores.is_default !== baseValores.is_default
+  ) {
+    return true;
+  }
+  return destinatarioEditado && valores.recipient_name !== destinatarioBase;
 }
 
 function escolhaDoApelido(
@@ -297,6 +662,8 @@ function juntarComE(itens: string[]): string {
 
 export function AddressForm({
   initialData,
+  usuarioId,
+  enderecoId,
   rascunhoInicial,
   onSubmit,
   onCancel,
@@ -313,22 +680,52 @@ export function AddressForm({
   const salvandoRef = useRef(false);
 
   const nomePadrao = nomeDaConta?.trim() ?? "";
+  const contaDoRascunho = usuarioId ?? null;
+  const alvoDoRascunho = initialData?.id ?? enderecoId ?? null;
   const rascunhoParaNovo = initialData ? undefined : rascunhoInicial;
   const rascunhoInicialRef = useRef(rascunhoParaNovo);
+  // Lê uma única vez na montagem (sem tocar refs durante o render). Se
+  // `enderecoId` veio sem `initialData` (carga tardia), espera `initialData`
+  // chegar para não restaurar edição sem a base real do servidor.
+  const [restauracaoNoMount] = useState<RestauracaoDoRascunho | null>(() =>
+    !initialData && enderecoId
+      ? null
+      : lerRestauracaoDoRascunho(
+          contaDoRascunho,
+          alvoDoRascunho,
+          initialData,
+          nomePadrao,
+        ),
+  );
 
   const form = useForm<AddressFormValues>({
     resolver: zodResolver(addressSchema),
-    defaultValues: initialData
-      ? {
-          ...valoresDoEndereco(initialData),
-          name: initialData.name || APELIDO_CASA,
-          recipient_name: initialData.recipient_name || nomePadrao,
-        }
-      : valoresIniciaisParaNovo(rascunhoParaNovo, nomePadrao),
+    defaultValues: restauracaoNoMount
+      ? restauracaoNoMount.valores
+      : initialData
+        ? {
+            ...valoresDoEndereco(initialData),
+            name: initialData.name || APELIDO_CASA,
+            recipient_name: initialData.recipient_name || nomePadrao,
+          }
+        : valoresIniciaisParaNovo(rascunhoParaNovo, nomePadrao),
   });
 
   const hasInitializedRef = useRef(false);
-  const destinatarioEditadoRef = useRef(false);
+  const contaAplicadaRef = useRef<string | null>(contaDoRascunho);
+  const rascunhoRestauradoNaAberturaRef = useRef(restauracaoNoMount !== null);
+  const tentouRestaurarNaAberturaRef = useRef(!(!initialData && enderecoId));
+  const initialDataDaRestauracaoNoMountRef = useRef<Address | undefined>(
+    restauracaoNoMount ? initialData : undefined,
+  );
+  const originalDaRestauracaoNoMountRef = useRef<Address | undefined>(
+    restauracaoNoMount?.originalDaEdicao,
+  );
+  const acabouDeResetarRef = useRef(restauracaoNoMount !== null);
+  const valoresSalvosRef = useRef<AddressFormValues | null>(null);
+  const destinatarioEditadoRef = useRef(
+    restauracaoNoMount?.destinatarioEditado ?? false,
+  );
   // Guarda o endereço já aplicado ao formulário. A EDIÇÃO pode chegar
   // DEPOIS do mount: sem cache local de endereços, o fetch do pai ainda
   // corria quando isLoaded subiu, o reset único travou os campos vazios e o
@@ -338,7 +735,9 @@ export function AddressForm({
   const initialDataAplicadoRef = useRef<Address | undefined>(undefined);
   // A releitura de fundo pode preencher campos intocados, mas não pode mudar
   // a versão em que um rascunho já começou a ser escrito.
-  const originalDaEdicaoRef = useRef<Address | undefined>(undefined);
+  const originalDaEdicaoRef = useRef<Address | undefined>(
+    restauracaoNoMount?.originalDaEdicao,
+  );
 
   // A quem os campos de endereço ATUALMENTE pertencem: o CEP do
   // `initialData` (edição), o CEP completo do rascunho inicial, ou o último
@@ -349,11 +748,13 @@ export function AddressForm({
     ? formatarCep(rascunhoParaNovo.cep).limpo
     : "";
   const cepAssociadoRef = useRef<string | null>(
-    initialData?.cep
-      ? formatarCep(initialData.cep).limpo
-      : cepLimpoDoRascunhoInicial.length === 8
-        ? cepLimpoDoRascunhoInicial
-        : null,
+    restauracaoNoMount
+      ? restauracaoNoMount.cepAssociado
+      : initialData?.cep
+        ? formatarCep(initialData.cep).limpo
+        : cepLimpoDoRascunhoInicial.length === 8
+          ? cepLimpoDoRascunhoInicial
+          : null,
   );
   // CEP da busca que está em voo agora, gravado pelo `onChange` do campo
   // ANTES de chamar `buscarCep` — é com ele que o callback abaixo sabe qual
@@ -374,10 +775,12 @@ export function AddressForm({
   // escrever por cima do que ela corrigiu (o checkout de convidado faz igual).
   // Esvazia quando o CEP muda de verdade: o que ela digitou valia para o CEP anterior.
   const camposEditadosAMaoRef = useRef(
-    new Set<"street" | "neighborhood" | "city" | "state">(),
+    new Set<CampoEditadoAMaoDoEndereco>(
+      restauracaoNoMount?.camposEditadosAMao ?? [],
+    ),
   );
   const escreverCampoDoCep = (
-    campo: "street" | "neighborhood" | "city" | "state",
+    campo: CampoEditadoAMaoDoEndereco,
     valor: string,
   ) => {
     if (
@@ -391,16 +794,22 @@ export function AddressForm({
 
   // Escolha "Outro" do apelido, travada: a pessoa que escolheu Outro e digita
   // "Casa" no campo não pode ver a escolha pular sozinha para o botão Casa.
-  const [apelidoOutro, setApelidoOutro] = useState(false);
+  const [apelidoOutro, setApelidoOutro] = useState(
+    restauracaoNoMount?.apelidoOutro ?? false,
+  );
   // Os campos de rua/bairro/cidade/UF ficam abertos (e abertos ficam enquanto
   // a pessoa os preenche): sem a trava, completar o último campo faltante
   // trocava os campos pelo cartão no meio da digitação.
-  const [camposAbertos, setCamposAbertos] = useState(false);
+  const [camposAbertos, setCamposAbertos] = useState(
+    restauracaoNoMount?.camposAbertos ?? false,
+  );
   // O selo "Achado pelo CEP" só vale se o CEP trouxe rua E bairro: num CEP de
   // cidade inteira a rua é da própria pessoa, e o selo mentiria.
   const [cepTrouxeRuaEBairro, setCepTrouxeRuaEBairro] = useState(false);
   const [referenciaAberta, setReferenciaAberta] = useState(
-    !!initialData?.reference,
+    restauracaoNoMount
+      ? restauracaoNoMount.referenciaAberta
+      : !!initialData?.reference,
   );
   const focarReferenciaAoAbrirRef = useRef(false);
 
@@ -448,45 +857,155 @@ export function AddressForm({
   );
 
   useEffect(() => {
-    if (isLoaded && !hasInitializedRef.current) {
-      hasInitializedRef.current = true;
+    const aplicarRestauracao = (restauracao: RestauracaoDoRascunho) => {
+      originalDaEdicaoRef.current = restauracao.originalDaEdicao;
+      destinatarioEditadoRef.current = restauracao.destinatarioEditado;
+      cepAssociadoRef.current = restauracao.cepAssociado;
+      cepDoPreenchimentoAMaoRef.current = null;
+      cepEmBuscaRef.current = "";
+      camposEditadosAMaoRef.current = new Set(restauracao.camposEditadosAMao);
+      setApelidoOutro(restauracao.apelidoOutro);
+      setCamposAbertos(restauracao.camposAbertos);
+      setReferenciaAberta(restauracao.referenciaAberta);
+      acabouDeResetarRef.current = true;
+      form.reset(restauracao.valores);
+    };
+
+    if (contaAplicadaRef.current !== contaDoRascunho) {
+      contaAplicadaRef.current = contaDoRascunho;
+      valoresSalvosRef.current = null;
       initialDataAplicadoRef.current = initialData;
       originalDaEdicaoRef.current = initialData;
-      const rascunho = initialData ? undefined : rascunhoInicialRef.current;
-      const cepLimpoDoRascunho = rascunho?.cep
-        ? formatarCep(rascunho.cep).limpo
-        : "";
+      tentouRestaurarNaAberturaRef.current = !(!initialData && enderecoId);
+      const restauracaoDaNovaConta =
+        !initialData && enderecoId
+          ? null
+          : lerRestauracaoDoRascunho(
+              contaDoRascunho,
+              alvoDoRascunho,
+              initialData,
+              nomePadrao,
+            );
+      rascunhoRestauradoNaAberturaRef.current = restauracaoDaNovaConta !== null;
+      initialDataDaRestauracaoNoMountRef.current = restauracaoDaNovaConta
+        ? initialData
+        : undefined;
+      originalDaRestauracaoNoMountRef.current =
+        restauracaoDaNovaConta?.originalDaEdicao;
+      hasInitializedRef.current = isLoaded;
+      if (restauracaoDaNovaConta) {
+        aplicarRestauracao(restauracaoDaNovaConta);
+        return;
+      }
       if (initialData) {
+        destinatarioEditadoRef.current = false;
         cepAssociadoRef.current = initialData.cep
           ? formatarCep(initialData.cep).limpo
           : null;
         cepDoPreenchimentoAMaoRef.current = null;
+        cepEmBuscaRef.current = "";
+        camposEditadosAMaoRef.current.clear();
+        setCamposAbertos(false);
+        setReferenciaAberta(!!initialData.reference);
+        setApelidoOutro(false);
+        acabouDeResetarRef.current = true;
         form.reset(valoresDoEndereco(initialData));
       } else {
-        if (!cepEmBuscaRef.current) {
-          cepAssociadoRef.current =
-            cepLimpoDoRascunho.length === 8 ? cepLimpoDoRascunho : null;
-        }
+        const rascunho = rascunhoInicialRef.current;
+        const cepLimpo = rascunho?.cep ? formatarCep(rascunho.cep).limpo : "";
+        destinatarioEditadoRef.current = false;
+        cepAssociadoRef.current = cepLimpo.length === 8 ? cepLimpo : null;
         cepDoPreenchimentoAMaoRef.current = null;
-        // A cobertura de entrega da loja decide para onde ela entrega,
-        // nunca onde o cliente mora — por isso o `isNational` que existia
-        // aqui saiu dos três campos de endereço do cliente.
-        // `keepDirtyValues`: a pessoa pode ter começado a digitar antes de
-        // isLoaded subir (rede lenta, sem cache da loja) — o reset só dá o
-        // padrão ao que ela ainda não tocou.
-        form.reset(valoresIniciaisParaNovo(rascunho, nomePadrao), {
-          keepDirtyValues: true,
-        });
+        cepEmBuscaRef.current = "";
+        camposEditadosAMaoRef.current.clear();
+        setCamposAbertos(false);
+        setReferenciaAberta(false);
+        setApelidoOutro(false);
+        acabouDeResetarRef.current = true;
+        form.reset(valoresIniciaisParaNovo(rascunho, nomePadrao));
       }
       return;
+    }
+
+    if (isLoaded && !hasInitializedRef.current) {
+      hasInitializedRef.current = true;
+      // Rascunho restaurado na montagem já preencheu os campos contra a versão
+      // que estava no mount; se `initialData` não mudou desde então, não reseta.
+      // Se chegou versão mais nova (ou outro endereço) antes de `isLoaded`
+      // subir, segue para os ramos abaixo reconciliar sem perder o rascunho.
+      if (rascunhoRestauradoNaAberturaRef.current) {
+        const baseDoMount = initialDataDaRestauracaoNoMountRef.current;
+        initialDataAplicadoRef.current = baseDoMount;
+        originalDaEdicaoRef.current =
+          originalDaRestauracaoNoMountRef.current ?? baseDoMount;
+        if (initialData === baseDoMount) {
+          return;
+        }
+      } else {
+        initialDataAplicadoRef.current = initialData;
+        originalDaEdicaoRef.current = initialData;
+        if (initialData && !tentouRestaurarNaAberturaRef.current) {
+          tentouRestaurarNaAberturaRef.current = true;
+          const restauracao = lerRestauracaoDoRascunho(
+            contaDoRascunho,
+            initialData.id,
+            initialData,
+            nomePadrao,
+          );
+          if (restauracao) {
+            aplicarRestauracao(restauracao);
+            return;
+          }
+        }
+        const rascunho = initialData ? undefined : rascunhoInicialRef.current;
+        const cepLimpoDoRascunho = rascunho?.cep
+          ? formatarCep(rascunho.cep).limpo
+          : "";
+        if (initialData) {
+          cepAssociadoRef.current = initialData.cep
+            ? formatarCep(initialData.cep).limpo
+            : null;
+          cepDoPreenchimentoAMaoRef.current = null;
+          acabouDeResetarRef.current = true;
+          form.reset(valoresDoEndereco(initialData));
+        } else {
+          if (!cepEmBuscaRef.current) {
+            cepAssociadoRef.current =
+              cepLimpoDoRascunho.length === 8 ? cepLimpoDoRascunho : null;
+          }
+          cepDoPreenchimentoAMaoRef.current = null;
+          // A cobertura de entrega da loja decide para onde ela entrega,
+          // nunca onde o cliente mora — por isso o `isNational` que existia
+          // aqui saiu dos três campos de endereço do cliente.
+          // `keepDirtyValues`: a pessoa pode ter começado a digitar antes de
+          // isLoaded subir (rede lenta, sem cache da loja) — o reset só dá o
+          // padrão ao que ela ainda não tocou.
+          acabouDeResetarRef.current = true;
+          form.reset(valoresIniciaisParaNovo(rascunho, nomePadrao), {
+            keepDirtyValues: true,
+          });
+        }
+        return;
+      }
     }
     if (
       hasInitializedRef.current &&
       initialData &&
       initialData.id !== initialDataAplicadoRef.current?.id
     ) {
+      valoresSalvosRef.current = null;
       initialDataAplicadoRef.current = initialData;
       originalDaEdicaoRef.current = initialData;
+      const restauracaoDoEndereco = lerRestauracaoDoRascunho(
+        contaDoRascunho,
+        initialData.id,
+        initialData,
+        nomePadrao,
+      );
+      if (restauracaoDoEndereco) {
+        aplicarRestauracao(restauracaoDoEndereco);
+        return;
+      }
       destinatarioEditadoRef.current = false;
       cepAssociadoRef.current = initialData.cep
         ? formatarCep(initialData.cep).limpo
@@ -494,9 +1013,43 @@ export function AddressForm({
       cepDoPreenchimentoAMaoRef.current = null;
       cepEmBuscaRef.current = "";
       camposEditadosAMaoRef.current.clear();
+      setCamposAbertos(false);
       setReferenciaAberta(!!initialData.reference);
       setApelidoOutro(false);
+      acabouDeResetarRef.current = true;
       form.reset(valoresDoEndereco(initialData));
+      return;
+    }
+    if (
+      hasInitializedRef.current &&
+      !initialData &&
+      initialDataAplicadoRef.current
+    ) {
+      valoresSalvosRef.current = null;
+      initialDataAplicadoRef.current = undefined;
+      originalDaEdicaoRef.current = undefined;
+      const restauracaoDeNovo = lerRestauracaoDoRascunho(
+        contaDoRascunho,
+        null,
+        undefined,
+        nomePadrao,
+      );
+      if (restauracaoDeNovo) {
+        aplicarRestauracao(restauracaoDeNovo);
+        return;
+      }
+      const rascunho = rascunhoInicialRef.current;
+      const cepLimpo = rascunho?.cep ? formatarCep(rascunho.cep).limpo : "";
+      destinatarioEditadoRef.current = false;
+      cepAssociadoRef.current = cepLimpo.length === 8 ? cepLimpo : null;
+      cepDoPreenchimentoAMaoRef.current = null;
+      cepEmBuscaRef.current = "";
+      camposEditadosAMaoRef.current.clear();
+      setCamposAbertos(false);
+      setReferenciaAberta(false);
+      setApelidoOutro(false);
+      acabouDeResetarRef.current = true;
+      form.reset(valoresIniciaisParaNovo(rascunho, nomePadrao));
       return;
     }
     // MESMO endereço, conteúdo NOVO (outro aparelho corrigiu e a releitura
@@ -510,31 +1063,25 @@ export function AddressForm({
       aplicado &&
       initialData.id === aplicado.id
     ) {
-      const antes = new Map(Object.entries(valoresDoEndereco(aplicado)));
-      const novos = valoresDoEndereco(initialData);
-      const campos = Object.keys(novos);
-      if (Object.entries(novos).every(([c, v]) => antes.get(c) === v)) return;
-      const agora = new Map(Object.entries(form.getValues()));
-      // Mexido = difere do que foi aplicado (digitação OU busca de CEP). O
-      // bloco do CEP é um só: mexeu em qualquer campo dele (até só a UF), o
-      // bloco inteiro é dela, mesmo se a busca trouxe o mesmo texto de antes.
-      // Fora do bloco vale a regra por campo, inclusive para o principal.
-      const blocoMexido = BLOCO_DO_CEP.some(
-        (c) => agora.get(c) !== antes.get(c),
-      );
-      const mudouCepDoServidor =
-        formatarCep(form.getValues("cep")).limpo !==
-        formatarCep(novos.cep).limpo;
-      const blocoDeOutroCep = blocoMexido && mudouCepDoServidor;
-      const guardados = campos.filter((c) => {
-        if (c === "recipient_name" && !destinatarioEditadoRef.current)
-          return false;
-        if (BLOCO_DO_CEP.includes(c)) return blocoMexido;
-        // Não ressuscita número/complemento de outro imóvel após a troca.
-        if (blocoDeOutroCep && (c === "number" || c === "complement"))
-          return true;
-        return agora.get(c) !== antes.get(c);
-      });
+      const antesValores = valoresDoEndereco(aplicado);
+      const novosValores = valoresDoEndereco(initialData);
+      const antes = new Map(Object.entries(antesValores));
+      if (Object.entries(novosValores).every(([c, v]) => antes.get(c) === v))
+        return;
+      const agoraBruto = form.getValues();
+      const agoraValores: BaseDoRascunhoDoEndereco = {
+        ...agoraBruto,
+        complement: agoraBruto.complement ?? "",
+        reference: agoraBruto.reference ?? "",
+      };
+      const agora = new Map(Object.entries(agoraValores));
+      const { guardados, blocoMexido, mudouCepDoServidor } =
+        calcularCamposPreservados(
+          antesValores,
+          agoraValores,
+          novosValores,
+          destinatarioEditadoRef.current,
+        );
       initialDataAplicadoRef.current = initialData;
       if (guardados.length === 0) originalDaEdicaoRef.current = initialData;
       if (!blocoMexido) {
@@ -548,17 +1095,26 @@ export function AddressForm({
           : null;
       }
       if (initialData.reference) setReferenciaAberta(true);
-      form.reset(novos);
-      if (!destinatarioEditadoRef.current && !novos.recipient_name) {
+      acabouDeResetarRef.current = true;
+      form.reset(novosValores);
+      if (!destinatarioEditadoRef.current && !novosValores.recipient_name) {
         form.setValue("recipient_name", nomePadrao);
       }
       for (const c of guardados) {
-        form.setValue(c as keyof AddressFormValues, agora.get(c) as never, {
+        form.setValue(c, agora.get(c) as never, {
           shouldDirty: true,
         });
       }
     }
-  }, [isLoaded, initialData, form, nomePadrao]);
+  }, [
+    isLoaded,
+    initialData,
+    form,
+    nomePadrao,
+    contaDoRascunho,
+    alvoDoRascunho,
+    enderecoId,
+  ]);
 
   // O nome da conta pode chegar DEPOIS do mount (perfil ainda carregando):
   // só preenche se "Quem vai receber" ainda estiver vazio — nunca por cima do
@@ -581,8 +1137,10 @@ export function AddressForm({
     uf,
     apelido,
     numero,
+    complementoAtual,
     referencia,
     recebedor,
+    principalAtual,
   ] = form.watch([
     "cep",
     "street",
@@ -591,8 +1149,118 @@ export function AddressForm({
     "state",
     "name",
     "number",
+    "complement",
     "reference",
     "recipient_name",
+    "is_default",
+  ]);
+
+  // Guarda o rascunho em sessionStorage (por conta/convidado e por endereço)
+  // sempre que o conteúdo difere da base limpa; voltar ao estado inicial limpa.
+  useEffect(() => {
+    if (acabouDeResetarRef.current) {
+      acabouDeResetarRef.current = false;
+      return;
+    }
+    if (!initialData && enderecoId) return;
+
+    const valoresAtuais: AddressFormValues = {
+      name: apelido,
+      cep: cepAtual,
+      street: rua,
+      number: numero,
+      complement: complementoAtual ?? "",
+      neighborhood: bairro,
+      city: cidade,
+      state: uf,
+      reference: referencia ?? "",
+      recipient_name: recebedor,
+      is_default: principalAtual,
+    };
+
+    if (valoresSalvosRef.current) {
+      if (valoresDoFormularioIguais(valoresAtuais, valoresSalvosRef.current)) {
+        return;
+      }
+      valoresSalvosRef.current = null;
+    }
+
+    const aplicado = initialDataAplicadoRef.current;
+    const base = aplicado?.id === initialData?.id ? aplicado : initialData;
+    const rascunhoBase = base ? undefined : rascunhoInicialRef.current;
+    const valoresBase = valoresBaseParaComparacao(
+      base,
+      rascunhoBase,
+      nomePadrao,
+    );
+    const destinatarioBase = base ? base.recipient_name || "" : nomePadrao;
+    const referenciaBaseAberta = !!base?.reference;
+    const alvo = base?.id ?? alvoDoRascunho;
+    const armazenamento = sessionStorageSeguro();
+    if (
+      !temMudancaParaRascunho(
+        valoresAtuais,
+        valoresBase,
+        destinatarioEditadoRef.current,
+        destinatarioBase,
+        apelidoOutro,
+        referenciaAberta,
+        referenciaBaseAberta,
+        base,
+      )
+    ) {
+      limparRascunhoDoEndereco(armazenamento, contaDoRascunho, alvo);
+      return;
+    }
+    salvarRascunhoDoEndereco(armazenamento, contaDoRascunho, alvo, {
+      name: valoresAtuais.name,
+      cep: valoresAtuais.cep,
+      street: valoresAtuais.street,
+      number: valoresAtuais.number,
+      complement: valoresAtuais.complement ?? "",
+      neighborhood: valoresAtuais.neighborhood,
+      city: valoresAtuais.city,
+      state: valoresAtuais.state,
+      reference: valoresAtuais.reference ?? "",
+      recipient_name: valoresAtuais.recipient_name,
+      is_default: valoresAtuais.is_default,
+      destinatarioEditado: destinatarioEditadoRef.current,
+      apelidoOutro,
+      camposAbertos,
+      referenciaAberta,
+      cepAssociado:
+        cepDoPreenchimentoAMaoRef.current ?? cepAssociadoRef.current,
+      camposEditadosAMao: Array.from(camposEditadosAMaoRef.current),
+      ...(base
+        ? {
+            base: baseParaSalvarRascunho(
+              base,
+              originalDaEdicaoRef.current,
+              valoresAtuais,
+            ),
+          }
+        : {}),
+    });
+  }, [
+    initialData,
+    enderecoId,
+    nomePadrao,
+    contaDoRascunho,
+    alvoDoRascunho,
+    cepAtual,
+    rua,
+    bairro,
+    cidade,
+    uf,
+    apelido,
+    numero,
+    complementoAtual,
+    referencia,
+    recebedor,
+    principalAtual,
+    apelidoOutro,
+    camposAbertos,
+    referenciaAberta,
   ]);
   const [editandoUf, setEditandoUf] = useState(false);
   const erros = editandoUf
@@ -712,37 +1380,47 @@ export function AddressForm({
         reference: nomeTemConteudoVisivel(referencia) ? referencia.trim() : "",
         recipient_name: textoSemControlesDeDirecao(values.recipient_name),
       };
-      if (base) {
-        await onSubmit(
-          cleanData,
-          soOQueMudou(
-            values,
-            valoresDoEndereco(base),
+      const contaEnvio = contaDoRascunho;
+      const alvoEnvio = base?.id ?? alvoDoRascunho;
+      const resultado = base
+        ? await onSubmit(
             cleanData,
-            destinatarioEditadoRef.current,
-          ),
-          {
-            original:
-              originalDaEdicaoRef.current?.id === base.id
-                ? originalDaEdicaoRef.current
-                : base,
-            aoConflitar: (atual) => {
-              if (initialDataAplicadoRef.current?.id !== atual.id) return;
-              initialDataAplicadoRef.current = atual;
-              originalDaEdicaoRef.current = atual;
-              destinatarioEditadoRef.current = false;
-              cepAssociadoRef.current = formatarCep(atual.cep).limpo;
-              cepDoPreenchimentoAMaoRef.current = null;
-              cepEmBuscaRef.current = "";
-              camposEditadosAMaoRef.current.clear();
-              setReferenciaAberta(!!atual.reference);
-              setApelidoOutro(false);
-              form.reset(valoresDoEndereco(atual));
+            soOQueMudou(
+              values,
+              valoresDoEndereco(base),
+              cleanData,
+              destinatarioEditadoRef.current,
+            ),
+            {
+              original:
+                originalDaEdicaoRef.current?.id === base.id
+                  ? originalDaEdicaoRef.current
+                  : base,
+              aoConflitar: (atual) => {
+                if (initialDataAplicadoRef.current?.id !== atual.id) return;
+                initialDataAplicadoRef.current = atual;
+                originalDaEdicaoRef.current = atual;
+                destinatarioEditadoRef.current = false;
+                cepAssociadoRef.current = formatarCep(atual.cep).limpo;
+                cepDoPreenchimentoAMaoRef.current = null;
+                cepEmBuscaRef.current = "";
+                camposEditadosAMaoRef.current.clear();
+                setCamposAbertos(false);
+                setReferenciaAberta(!!atual.reference);
+                setApelidoOutro(false);
+                limparRascunhoDoEndereco(
+                  sessionStorageSeguro(),
+                  contaEnvio,
+                  atual.id,
+                );
+                form.reset(valoresDoEndereco(atual));
+              },
             },
-          },
-        );
-      } else {
-        await onSubmit(cleanData);
+          )
+        : await onSubmit(cleanData);
+      if (resultado !== false) {
+        valoresSalvosRef.current = { ...values };
+        limparRascunhoDoEndereco(sessionStorageSeguro(), contaEnvio, alvoEnvio);
       }
     } catch (error) {
       console.error("Submit error:", error);

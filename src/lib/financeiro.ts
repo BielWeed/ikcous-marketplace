@@ -1219,6 +1219,10 @@ export interface DiaDoExtrato {
  * reconstruir para trás por cima disso inventa saldo (até negativo). Dia
  * `< marco` fica com `saldoAoFim: null`; o dia do marco conta. Sem `marco`
  * (omitido ou `null`) nada é cortado, como em `serieDoFluxoDeCaixa`.
+ *
+ * `hoje`: dia atual da loja (`YYYY-MM-DD`). Dias FUTUROS (`dia > hoje`,
+ * previstos) ainda não aconteceram e nunca mostram saldo ao fim do dia
+ * (`saldoAoFim: null`, sem mexer no saldo corrente ancorado em hoje).
  */
 export function agruparExtratoPorDia(
   linhas: readonly LinhaDoExtrato[],
@@ -1226,10 +1230,12 @@ export function agruparExtratoPorDia(
     contaFiltrada?: string | null;
     saldoAtual?: number | null;
     marco?: DataIso | null;
+    hoje?: DataIso | null;
   } = {},
 ): DiaDoExtrato[] {
   const contaFiltrada = opcoes.contaFiltrada ?? null;
   const marco = opcoes.marco ?? null;
+  const hoje = opcoes.hoje ?? null;
   const porDia = new Map<DataIso, LinhaDoExtrato[]>();
   for (const linha of linhas) {
     const doDia = porDia.get(linha.data);
@@ -1253,6 +1259,7 @@ export function agruparExtratoPorDia(
       else saidas -= efeito;
     }
     const resultado = entradas - saidas;
+    const futuro = hoje !== null && dia > hoje;
     grupos.push({
       dia,
       linhas: doDia,
@@ -1260,11 +1267,11 @@ export function agruparExtratoPorDia(
       entradas: deCentavos(entradas),
       saidas: deCentavos(saidas),
       saldoAoFim:
-        saldoCorrente === null || (marco !== null && dia < marco)
+        saldoCorrente === null || futuro || (marco !== null && dia < marco)
           ? null
           : deCentavos(saldoCorrente),
     });
-    if (saldoCorrente !== null) saldoCorrente -= resultado;
+    if (saldoCorrente !== null && !futuro) saldoCorrente -= resultado;
   }
   return grupos;
 }

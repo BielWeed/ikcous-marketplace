@@ -85,8 +85,9 @@ function construirEncadeamentoDeUpdate(patch: Record<string, unknown>) {
   const encadeamento: {
     eq: (coluna: string, valor: unknown) => typeof encadeamento;
     in: (coluna: string, valores: string[]) => typeof encadeamento;
+    select: (colunas?: string) => typeof encadeamento;
     then?: (
-      resolve: (v: { error: null }) => void,
+      resolve: (v: { data: { id: string }[]; error: null }) => void,
       reject?: (e: unknown) => void,
     ) => Promise<void>;
   } = {
@@ -96,6 +97,9 @@ function construirEncadeamentoDeUpdate(patch: Record<string, unknown>) {
     },
     in(_coluna: string, valores: string[]) {
       idsPermitidos = valores;
+      return encadeamento;
+    },
+    select() {
       return encadeamento;
     },
   };
@@ -108,6 +112,7 @@ function construirEncadeamentoDeUpdate(patch: Record<string, unknown>) {
     // Espelha notificacoes_update_policy: só a dona da linha (aqui, sem
     // is_admin) tem o UPDATE aplicado — igual ao banco real, uma linha
     // que a policy barra NÃO gera erro, só fica de fora.
+    const afetadas: { id: string }[] = [];
     for (const linha of tabela.linhas) {
       const passaFiltros = filtros.every(
         ([coluna, valor]) => valorDaColuna(linha, coluna) === valor,
@@ -116,8 +121,12 @@ function construirEncadeamentoDeUpdate(patch: Record<string, unknown>) {
       if (idsPermitidos !== null && !idsPermitidos.includes(linha.id)) continue;
       if (linha.usuario_id !== USUARIA.id) continue;
       Object.assign(linha, patch);
+      afetadas.push({ id: linha.id });
     }
-    return Promise.resolve({ error: null }).then(resolve, reject);
+    return Promise.resolve({ data: afetadas, error: null }).then(
+      resolve,
+      reject,
+    );
   };
   return encadeamento;
 }
@@ -126,8 +135,9 @@ function construirEncadeamentoDeDelete() {
   const filtros: [string, unknown][] = [];
   const encadeamento: {
     eq: (coluna: string, valor: unknown) => typeof encadeamento;
+    select: (colunas?: string) => typeof encadeamento;
     then?: (
-      resolve: (v: { error: null }) => void,
+      resolve: (v: { data: { id: string }[]; error: null }) => void,
       reject?: (e: unknown) => void,
     ) => Promise<void>;
   } = {
@@ -135,18 +145,27 @@ function construirEncadeamentoDeDelete() {
       filtros.push([coluna, valor]);
       return encadeamento;
     },
+    select() {
+      return encadeamento;
+    },
   };
   // biome-ignore lint/suspicious/noThenProperty: mock do query builder thenable do Supabase, ver construirEncadeamentoDeUpdate
   encadeamento.then = (resolve, reject) => {
     // Espelha notificacoes_delete_policy: mesma exigência de dono.
+    const afetadas: { id: string }[] = [];
     tabela.linhas = tabela.linhas.filter((linha) => {
       const passaFiltros = filtros.every(
         ([coluna, valor]) => valorDaColuna(linha, coluna) === valor,
       );
       if (!passaFiltros) return true;
-      return linha.usuario_id !== USUARIA.id;
+      if (linha.usuario_id !== USUARIA.id) return true;
+      afetadas.push({ id: linha.id });
+      return false;
     });
-    return Promise.resolve({ error: null }).then(resolve, reject);
+    return Promise.resolve({ data: afetadas, error: null }).then(
+      resolve,
+      reject,
+    );
   };
   return encadeamento;
 }
@@ -216,6 +235,12 @@ vi.mock("@/lib/supabase", () => ({
       on: () => ({ subscribe: () => ({}) }),
     }),
     removeChannel: () => {},
+    auth: {
+      getSession: async () => ({
+        data: { session: { user: usuarioLogado } },
+        error: null,
+      }),
+    },
   },
 }));
 

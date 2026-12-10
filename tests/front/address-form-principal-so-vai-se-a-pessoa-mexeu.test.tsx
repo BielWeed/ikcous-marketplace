@@ -97,6 +97,7 @@ describe("AddressForm — `is_default` só vai quando a escolha final mudou", ()
       raiz.unmount();
     });
     hospedeiro.remove();
+    sessionStorage.clear();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });

@@ -327,7 +327,9 @@ describe("Este mês e Dinheiro nas contas", () => {
         .find((b) => (b.getAttribute("aria-label") ?? "").startsWith(inicio))
         ?.querySelector("strong");
     expect(valor("Saldo")?.className).toContain("text-white");
-    expect(valor("A receber")?.className).toContain("text-emerald-400");
+    expect(valor("Contas lançadas a receber")?.className).toContain(
+      "text-emerald-400",
+    );
     expect(valor("A pagar")?.className).toContain("text-red-400");
     expect(texto(tela)).toContain("2 vencidas");
     montar(

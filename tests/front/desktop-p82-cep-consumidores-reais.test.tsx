@@ -273,6 +273,14 @@ describe("P82 — contrato do CEP nos consumidores reais", () => {
         },
       }).outputText;
       const modulos = new Map<string, unknown>([
+        [
+          "@/lib/armazenamento-seguro",
+          await import("@/lib/armazenamento-seguro"),
+        ],
+        [
+          "@/lib/rascunho-do-endereco",
+          await import("@/lib/rascunho-do-endereco"),
+        ],
         ["react", await import("react")],
         ["react/jsx-runtime", await import("react/jsx-runtime")],
         ["framer-motion", await import("framer-motion")],

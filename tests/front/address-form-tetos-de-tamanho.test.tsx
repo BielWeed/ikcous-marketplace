@@ -93,6 +93,7 @@ describe("AddressForm — tetos de tamanho dos campos", () => {
   afterEach(() => {
     act(() => raiz.unmount());
     hospedeiro.remove();
+    sessionStorage.clear();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });

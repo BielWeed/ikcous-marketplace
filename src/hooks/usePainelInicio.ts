@@ -94,12 +94,16 @@ function diaDaLeitura(retrato: RetratoDoPainel): string {
 }
 
 /**
- * Fresco = lido há menos de 30 s E no DIA de hoje de São Paulo. Os números do
- * painel são "de hoje": um retrato de ontem não vale nem com 1 s de idade.
+ * Fresco = sem erro, lido há menos de 30 s E no DIA de hoje de São Paulo. Os
+ * números do painel são "de hoje": um retrato de ontem não vale nem com 1 s de
+ * idade, e um retrato com erro nunca bloqueia nova tentativa quando a rede volta.
  */
 function retratoFresco(retrato: RetratoDoPainel | null): boolean {
   return (
     retrato !== null &&
+    retrato.erroPainel === null &&
+    retrato.erroAssinatura === null &&
+    retrato.releituraFalhou !== true &&
     retrato.geracao === geracaoDoPainel &&
     Date.now() - retrato.lidoEm < FRESCOR_MS &&
     diaDaLeitura(retrato) === hojeEmSaoPaulo()

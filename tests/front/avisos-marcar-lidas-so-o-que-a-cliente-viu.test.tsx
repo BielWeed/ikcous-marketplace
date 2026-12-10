@@ -67,8 +67,9 @@ function construirUpdate(patch: Record<string, unknown>) {
       coluna: string,
       valor: Record<string, unknown>,
     ) => typeof encadeamento;
+    select: (colunas?: string) => typeof encadeamento;
     then?: (
-      resolve: (v: { error: unknown }) => void,
+      resolve: (v: { data: { id: string }[] | null; error: unknown }) => void,
       reject?: (e: unknown) => void,
     ) => Promise<void>;
   } = {
@@ -84,6 +85,9 @@ function construirUpdate(patch: Record<string, unknown>) {
       filtros.push([`${coluna} contains`, valor]);
       return encadeamento;
     },
+    select() {
+      return encadeamento;
+    },
   };
   // biome-ignore lint/suspicious/noThenProperty: mock do query builder thenable do Supabase
   encadeamento.then = (resolve, reject) => {
@@ -93,8 +97,9 @@ function construirUpdate(patch: Record<string, unknown>) {
     return espera
       .then(() => {
         if (banco.falharNoUpdateNumero === numero) {
-          return { error: { message: "falhou" } };
+          return { data: null, error: { message: "falhou" } };
         }
+        const afetadas: { id: string }[] = [];
         for (const linha of linhasDoBanco()) {
           const passa = filtros.every(([coluna, valor]) => {
             if (coluna === "usuario_id") return linha.usuario_id === valor;
@@ -111,9 +116,12 @@ function construirUpdate(patch: Record<string, unknown>) {
             }
             return false;
           });
-          if (passa) Object.assign(linha, patch);
+          if (passa) {
+            Object.assign(linha, patch);
+            afetadas.push({ id: linha.id });
+          }
         }
-        return { error: null };
+        return { data: afetadas, error: null };
       })
       .then(resolve, reject);
   };
@@ -161,6 +169,12 @@ vi.mock("@/lib/supabase", () => ({
     }),
     channel: () => ({ on: () => ({ subscribe: () => ({}) }) }),
     removeChannel: () => {},
+    auth: {
+      getSession: async () => ({
+        data: { session: { user: USUARIA } },
+        error: null,
+      }),
+    },
   },
 }));
 

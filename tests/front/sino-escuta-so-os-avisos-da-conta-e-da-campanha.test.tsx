@@ -72,6 +72,12 @@ vi.mock("@/lib/supabase", () => ({
       return canal;
     },
     removeChannel: vi.fn(),
+    auth: {
+      getSession: async () => ({
+        data: { session: { user: { id: "cliente-1" } } },
+        error: null,
+      }),
+    },
   },
 }));
 

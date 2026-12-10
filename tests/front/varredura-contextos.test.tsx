@@ -85,6 +85,12 @@ vi.mock("@/lib/supabase", () => ({
       subscribe: () => ({}),
     }),
     removeChannel: () => Promise.resolve(),
+    auth: {
+      getSession: async () => ({
+        data: { session: usuarioDaVez ? { user: usuarioDaVez } : null },
+        error: null,
+      }),
+    },
   },
 }));
 
@@ -143,7 +149,7 @@ afterEach(() => {
 
 async function flush() {
   await act(async () => {
-    for (let i = 0; i < 6; i++) await Promise.resolve();
+    for (let i = 0; i < 12; i++) await Promise.resolve();
   });
 }
 

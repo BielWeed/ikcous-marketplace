@@ -93,6 +93,7 @@ describe("AddressForm — novo endereço sobrevive ao isLoaded subir", () => {
       raiz.unmount();
     });
     hospedeiro.remove();
+    sessionStorage.clear();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });

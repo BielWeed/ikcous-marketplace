@@ -70,6 +70,7 @@ describe("AddressForm — UF sempre em MAIÚSCULAS", () => {
   afterEach(() => {
     act(() => raiz.unmount());
     hospedeiro.remove();
+    sessionStorage.clear();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });

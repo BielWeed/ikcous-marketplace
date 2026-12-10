@@ -107,6 +107,7 @@ describe("AddressFormView — nome da conta e salvar", () => {
       raiz.unmount();
     });
     hospedeiro.remove();
+    sessionStorage.clear();
     vi.unstubAllGlobals();
   });
 

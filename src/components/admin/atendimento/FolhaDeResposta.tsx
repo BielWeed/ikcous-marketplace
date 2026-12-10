@@ -15,6 +15,10 @@ import { useAlturaDoTeclado } from "@/hooks/useAlturaDoTeclado";
 import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
 import { nomeTemConteudoVisivel } from "@/lib/nome-visivel";
 import { pluralizar } from "@/lib/pluralizar";
+import {
+  TETO_DA_RESPOSTA_DA_LOJA,
+  avisoDoTetoDaRespostaDaLoja,
+} from "@/lib/teto-da-resposta-da-loja";
 import { cn } from "@/lib/utils";
 import { Loader2, Send, X } from "lucide-react";
 import { useEffect } from "react";
@@ -114,6 +118,9 @@ export function FolhaDeResposta({
 
   const comTeclado = teclado > 0;
   const legenda = [cliente, produto].filter(Boolean).join(" · ");
+  const passouDoTeto = resposta.length > TETO_DA_RESPOSTA_DA_LOJA;
+  const pertoDoTeto =
+    resposta.length >= Math.ceil(TETO_DA_RESPOSTA_DA_LOJA * 0.9);
 
   return (
     <Sheet
@@ -180,14 +187,29 @@ export function FolhaDeResposta({
                 >
                   Sua resposta
                 </label>
-                <span className="text-sm tabular-nums text-zinc-300">
-                  {pluralizar(resposta.length, "caractere", "caracteres")}
+                <span
+                  id="merchant-answer-counter"
+                  aria-live="polite"
+                  className={cn(
+                    "text-sm tabular-nums text-zinc-300",
+                    pertoDoTeto && "text-red-400",
+                  )}
+                >
+                  {pluralizar(resposta.length, "caractere", "caracteres")} (máx.{" "}
+                  {TETO_DA_RESPOSTA_DA_LOJA})
                 </span>
               </div>
               <textarea
                 id="merchant-answer"
                 name="answer"
                 autoComplete="off"
+                maxLength={TETO_DA_RESPOSTA_DA_LOJA}
+                aria-invalid={passouDoTeto || undefined}
+                aria-describedby={
+                  passouDoTeto
+                    ? "merchant-answer-limit merchant-answer-counter"
+                    : "merchant-answer-counter"
+                }
                 value={resposta}
                 onChange={(e) => aoMudarResposta(e.target.value)}
                 disabled={semConexao || enviando}
@@ -198,6 +220,15 @@ export function FolhaDeResposta({
                 }
                 className="h-36 w-full resize-none rounded-2xl border border-solid border-admin-border-strong bg-admin-bg p-3.5 text-base text-white placeholder:text-zinc-400 focus:outline-none focus-visible:outline focus-visible:outline-2 disabled:opacity-40"
               />
+              {passouDoTeto && (
+                <p
+                  id="merchant-answer-limit"
+                  role="alert"
+                  className="text-sm font-medium text-red-400"
+                >
+                  {avisoDoTetoDaRespostaDaLoja}. Encurte o texto para publicar.
+                </p>
+              )}
               <p className="flex items-center gap-2 text-sm text-zinc-300">
                 <Send aria-hidden="true" className="size-4 shrink-0" />
                 Avisa a cliente no app
@@ -224,7 +255,10 @@ export function FolhaDeResposta({
               type="button"
               onClick={aoPublicar}
               disabled={
-                enviando || !nomeTemConteudoVisivel(resposta) || semConexao
+                enviando ||
+                !nomeTemConteudoVisivel(resposta) ||
+                passouDoTeto ||
+                semConexao
               }
               className={cn(BOTAO_NEUTRO, "min-h-12 flex-[2]")}
             >

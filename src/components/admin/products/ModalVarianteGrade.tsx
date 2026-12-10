@@ -6,7 +6,10 @@ import {
   SeletorDeAtributo,
   tipoDoNome,
 } from "@/components/admin/products/SeletorDeAtributo";
-import { RascunhosBufferizados } from "@/components/admin/rascunhos-bufferizados";
+import {
+  RascunhosBufferizados,
+  useRascunhosBufferizados,
+} from "@/components/admin/rascunhos-bufferizados";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -25,6 +28,7 @@ import {
   type AtributoDaGrade,
   MAX_ATRIBUTOS_DA_GRADE,
   MAX_LINHAS_DA_GRADE,
+  chaveDaIdentidade,
   contarCombinacoesDaGrade,
   gerarGrade,
   primeiroSkuEmColisao,
@@ -45,10 +49,10 @@ import { Layers } from "lucide-react";
 import {
   type KeyboardEvent,
   type Ref,
-  useCallback,
   useEffect,
   useId,
   useImperativeHandle,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -140,6 +144,10 @@ interface GrupoNoForm {
   /** Valores digitados nesta abertura (novos ou usados), para os chips. */
   adicionados: string[];
   rascunho: string;
+  /** Texto atual do campo antes do buffer de 200 ms, para o aviso e toque rápido em "+". */
+  rascunhoVivo: string;
+  /** Incrementa ao adicionar/limpar, esvaziando o campo mesmo com foco no celular. */
+  versaoDoRascunho: number;
   /** Nasceu do atalho "+ Outro": abre com o campo do nome aberto. */
   outro: boolean;
 }
@@ -154,6 +162,8 @@ const grupoNovo = (nome = "", outro = false): GrupoNoForm => {
     selecionados: [],
     adicionados: [],
     rascunho: "",
+    rascunhoVivo: "",
+    versaoDoRascunho: 0,
     outro,
   };
 };
@@ -192,6 +202,13 @@ const EXEMPLO_DO_ATALHO = new Map<string, string>([
 
 const chaveMinuscula = (texto: string): string =>
   texto.trim().toLocaleLowerCase();
+
+function mensagemDeTextoPendente(textos: readonly string[]): string {
+  if (textos.length === 1) {
+    return `Falta incluir "${textos[0]}": toque em "+" ou aperte Enter.`;
+  }
+  return `Falta incluir o texto digitado (${textos.map((t) => `"${t}"`).join(", ")}): toque em "+" ou aperte Enter.`;
+}
 
 /** Os nomes de atributo que abrem o passo 1: os da grade do produto quando
  *  ele já tem uma ("completar grade"), o grupo legado quando tem um só, ou
@@ -246,21 +263,19 @@ const estoqueDaLinha = (bruto: string): number =>
   Number.parseInt(bruto.trim(), 10) || 0;
 
 export function ModalVarianteGrade(props: ModalVarianteGradeProps) {
-  const camposPendentes = useRef(new Set<string>());
-  const [temRascunhoPendente, setTemRascunhoPendente] = useState(false);
-  const informarRascunho = useCallback((campo: string, pendente: boolean) => {
-    const campos = camposPendentes.current;
-    const havia = campos.size > 0;
-    if (pendente) campos.add(campo);
-    else campos.delete(campo);
-    if (havia !== campos.size > 0) {
-      setTemRascunhoPendente(campos.size > 0);
-    }
-  }, []);
+  const {
+    registro: informarRascunho,
+    temRascunhoPendente,
+    descarregarRascunhos,
+  } = useRascunhosBufferizados();
 
   return (
     <RascunhosBufferizados.Provider value={informarRascunho}>
-      <ConteudoDaGrade {...props} temRascunhoPendente={temRascunhoPendente} />
+      <ConteudoDaGrade
+        {...props}
+        temRascunhoPendente={temRascunhoPendente}
+        descarregarRascunhos={descarregarRascunhos}
+      />
     </RascunhosBufferizados.Provider>
   );
 }
@@ -270,6 +285,7 @@ function ConteudoDaGrade({
   onFechar,
   solicitarFechamentoRef,
   temRascunhoPendente,
+  descarregarRascunhos,
   onTemAlgoParaPerder,
   variantesExistentes,
   sugestoesDeAtributo,
@@ -278,13 +294,22 @@ function ConteudoDaGrade({
   skuBaseSugerida = "",
   precoDoProduto,
   onEfetivar,
-}: ModalVarianteGradeProps & { temRascunhoPendente: boolean }) {
+}: ModalVarianteGradeProps & {
+  temRascunhoPendente: boolean;
+  descarregarRascunhos: () => boolean;
+}) {
   const [passo, setPasso] = useState<1 | 2>(1);
   const [grupos, setGrupos] = useState<GrupoNoForm[]>([grupoNovo()]);
   const [linhas, setLinhas] = useState<LinhaNoPasso2[]>([]);
   const [aplicarEstoque, setAplicarEstoque] = useState("");
   const [aplicarPreco, setAplicarPreco] = useState("");
+  const [versaoDoAplicar, setVersaoDoAplicar] = useState(0);
+  const [versaoDoAplicarPreco, setVersaoDoAplicarPreco] = useState(0);
   const [skuBase, setSkuBase] = useState("");
+  const [acaoAposDescarga, setAcaoAposDescarga] = useState<
+    null | "aplicar" | "efetivar" | "gerar" | "voltar"
+  >(null);
+  const aguardandoDescargaRef = useRef(false);
   // Depois que o formulário aceitou as linhas, um segundo clique em "Efetivar"
   // (duplo clique, ou o que chega durante a animação de saída do modal) não
   // pode entregar o mesmo lote de novo.
@@ -304,7 +329,8 @@ function ConteudoDaGrade({
         g.nome.trim() !== g.nomeSemDigitacao.trim() ||
         g.selecionados.length > 0 ||
         g.adicionados.length > 0 ||
-        g.rascunho.trim() !== "",
+        g.rascunho.trim() !== "" ||
+        g.rascunhoVivo.trim() !== "",
     );
 
   useEffect(() => {
@@ -396,9 +422,13 @@ function ConteudoDaGrade({
       setLinhas([]);
       setAplicarEstoque("");
       setAplicarPreco("");
+      setVersaoDoAplicar(0);
+      setVersaoDoAplicarPreco(0);
       setSkuBase(skuBaseSugerida);
       jaEfetivouRef.current = false;
     }
+    aguardandoDescargaRef.current = false;
+    setAcaoAposDescarga(null);
     // Abrindo ou fechando, nunca sobra a pergunta do Esc pendurada.
     setConfirmandoDescarte(false);
     // O estado inicial lê as variantes NO MOMENTO de abrir; mudanças depois
@@ -425,34 +455,54 @@ function ConteudoDaGrade({
     });
   };
 
-  const adicionarValorDigitado = (grupo: GrupoNoForm) => {
+  const adicionarValorDigitado = (
+    chaveDoGrupo: string,
+    textoAtual?: string,
+  ) => {
+    const grupo = grupos.find((g) => g.chave === chaveDoGrupo);
+    if (!grupo) return;
+    const bruto = textoAtual ?? grupo.rascunhoVivo ?? grupo.rascunho;
     // Só espaço ou só caractere invisível (U+200B, U+2800, U+3164) não é valor.
-    if (!nomeTemConteudoVisivel(grupo.rascunho)) return;
-    const valor = grupo.rascunho.trim();
+    if (!nomeTemConteudoVisivel(bruto)) return;
+    const valor = bruto.trim();
     if (valor.includes(SEPARADOR_DE_ATRIBUTOS)) {
       toast.error(
         `O valor "${valor}" não pode conter " / " — ele é o separador entre atributos.`,
       );
       return;
     }
-    const jaTemChip = valoresDoGrupo(grupo, variantesExistentes).some(
-      (chip) => chaveMinuscula(chip.valor) === chaveMinuscula(valor),
+    setGrupos((prev) =>
+      prev.map((atual) => {
+        if (atual.chave !== chaveDoGrupo) return atual;
+        const jaTemChip = valoresDoGrupo(atual, variantesExistentes).some(
+          (chip) => chaveMinuscula(chip.valor) === chaveMinuscula(valor),
+        );
+        return {
+          ...atual,
+          rascunho: "",
+          rascunhoVivo: "",
+          versaoDoRascunho: atual.versaoDoRascunho + 1,
+          adicionados: jaTemChip
+            ? atual.adicionados
+            : [...atual.adicionados, valor],
+          // Digitar valor que já existe em chip simplesmente o seleciona.
+          selecionados: atual.selecionados.some(
+            (s) => chaveMinuscula(s) === chaveMinuscula(valor),
+          )
+            ? atual.selecionados
+            : [...atual.selecionados, valor],
+        };
+      }),
     );
-    atualizarGrupo(grupo.chave, {
-      rascunho: "",
-      adicionados: jaTemChip
-        ? grupo.adicionados
-        : [...grupo.adicionados, valor],
-      // Digitar valor que já existe em chip simplesmente o seleciona.
-      selecionados: grupo.selecionados.some(
-        (s) => chaveMinuscula(s) === chaveMinuscula(valor),
-      )
-        ? grupo.selecionados
-        : [...grupo.selecionados, valor],
-    });
   };
 
   const gerar = () => {
+    if (aguardandoDescargaRef.current) return;
+    if (descarregarRascunhos()) {
+      aguardandoDescargaRef.current = true;
+      setAcaoAposDescarga("gerar");
+      return;
+    }
     // Trava de um grupo, falha cedo e ANTES de exigir valores: o diagnóstico
     // é sobre os NOMES dos atributos — misturar um atributo novo no produto
     // legado viraria o segundo grupo que mente no estoque, no carrinho e no
@@ -492,21 +542,58 @@ function ConteudoDaGrade({
       toast.info("Essas combinações já existem — nada a criar.");
       return;
     }
-    setLinhas(
-      resultado.linhas.map((linha) => ({
-        name: linha.name,
-        value: linha.value,
-        estoque: "0",
-        preco: "",
-      })),
-    );
+    if (Number.isNaN(Number(aplicarPreco))) {
+      setAplicarPreco("");
+    }
+    setLinhas((anteriores) => {
+      const preservadas = new Map(
+        anteriores.map((linha) => [chaveDaIdentidade(linha), linha]),
+      );
+      return resultado.linhas.map((linha) => {
+        const anterior = preservadas.get(chaveDaIdentidade(linha));
+        return anterior
+          ? {
+              ...anterior,
+              name: linha.name,
+              value: linha.value,
+              preco: Number.isNaN(Number(anterior.preco)) ? "" : anterior.preco,
+            }
+          : {
+              name: linha.name,
+              value: linha.value,
+              estoque: "0",
+              preco: "",
+            };
+      });
+    });
     setPasso(2);
   };
 
+  const voltarAoPasso1 = () => {
+    if (aguardandoDescargaRef.current) return;
+    if (descarregarRascunhos()) {
+      aguardandoDescargaRef.current = true;
+      setAcaoAposDescarga("voltar");
+      return;
+    }
+    setPasso(1);
+  };
+
   const aplicarParaTodas = () => {
+    if (aguardandoDescargaRef.current) return;
+    if (descarregarRascunhos()) {
+      aguardandoDescargaRef.current = true;
+      setAcaoAposDescarga("aplicar");
+      return;
+    }
     const erroDoEstoque = erroDoEstoqueDaVariacao(aplicarEstoque);
     if (erroDoEstoque) {
       toast.error(erroDoEstoque);
+      return;
+    }
+    if (Number.isNaN(Number(aplicarPreco))) {
+      toast.error("Use um preço válido, como 12,50.");
+      document.getElementById("grade-aplicar-preco")?.focus();
       return;
     }
     const estoqueAplicado = aplicarEstoque.trim();
@@ -533,6 +620,10 @@ function ConteudoDaGrade({
     // digitar de novo nos campos.
     setAplicarEstoque("");
     setAplicarPreco("");
+    setVersaoDoAplicar((v) => v + 1);
+    if (precoAplicado !== "") {
+      setVersaoDoAplicarPreco((v) => v + 1);
+    }
     toast.info(
       `Aplicado para ${linhas.length === 1 ? "a 1 linha" : `as ${linhas.length} linhas`} — ajuste aí embaixo só a que precisar.`,
     );
@@ -564,7 +655,12 @@ function ConteudoDaGrade({
     preencherComSegurado(linhas, aplicarEstoque, aplicarPreco);
 
   const efetivar = () => {
-    if (jaEfetivouRef.current) return;
+    if (jaEfetivouRef.current || aguardandoDescargaRef.current) return;
+    if (descarregarRascunhos()) {
+      aguardandoDescargaRef.current = true;
+      setAcaoAposDescarga("efetivar");
+      return;
+    }
     // O estoque segurado em "Aplicar para todas" também preenche linhas ao
     // salvar: inválido avisa aqui, antes de qualquer linha nascer.
     // O campo "Aplicar para todas" vem primeiro: se o erro está nele, o aviso
@@ -576,6 +672,29 @@ function ConteudoDaGrade({
         description:
           'O erro está no campo de estoque de "Aplicar para todas". Corrija ou apague esse valor.',
       });
+      return;
+    }
+    if (Number.isNaN(Number(aplicarPreco))) {
+      toast.error("Use um preço válido, como 12,50.", {
+        description:
+          'O erro está no campo de preço de "Aplicar para todas". Corrija ou apague esse valor.',
+      });
+      document.getElementById("grade-aplicar-preco")?.focus();
+      return;
+    }
+    const indicePrecoInvalido = linhas.findIndex((linha) =>
+      Number.isNaN(Number(linha.preco)),
+    );
+    if (indicePrecoInvalido !== -1) {
+      const linhaInvalida = linhas.at(indicePrecoInvalido);
+      toast.error(
+        linhaInvalida
+          ? `Use um preço válido em "${linhaInvalida.value}", como 12,50.`
+          : "Use um preço válido, como 12,50.",
+      );
+      document
+        .getElementById(`grade-linha-preco-${indicePrecoInvalido}`)
+        ?.focus();
       return;
     }
     const erroDoEstoque = linhasEfetivas
@@ -628,6 +747,40 @@ function ConteudoDaGrade({
     if (aceitou) jaEfetivouRef.current = true;
   };
 
+  const acoesAposDescargaRef = useRef({
+    aplicar: () => {},
+    efetivar: () => {},
+    gerar: () => {},
+    voltar: () => {},
+  });
+  useLayoutEffect(() => {
+    acoesAposDescargaRef.current = {
+      aplicar: aplicarParaTodas,
+      efetivar,
+      gerar,
+      voltar: voltarAoPasso1,
+    };
+  });
+  useEffect(() => {
+    if (!acaoAposDescarga) return;
+    aguardandoDescargaRef.current = false;
+    setAcaoAposDescarga(null);
+    switch (acaoAposDescarga) {
+      case "aplicar":
+        acoesAposDescargaRef.current.aplicar();
+        break;
+      case "efetivar":
+        acoesAposDescargaRef.current.efetivar();
+        break;
+      case "gerar":
+        acoesAposDescargaRef.current.gerar();
+        break;
+      case "voltar":
+        acoesAposDescargaRef.current.voltar();
+        break;
+    }
+  }, [acaoAposDescarga]);
+
   // A sugestão do passo 2: só um preço de produto que já vale (maior que zero).
   // "Sem preço" é a MESMA conta da regra (`resolverPrecoDaGrade`): campo vazio.
   // Um "0,00" digitado não é vazio — a grade não escreve por cima dele.
@@ -644,6 +797,13 @@ function ConteudoDaGrade({
   );
   const varios = grupos.length > 1;
   const faltaEscolher = porAtributo.some((n) => n === 0);
+  const textosPendentes = grupos
+    .map((g) => g.rascunhoVivo.trim())
+    .filter((texto) => nomeTemConteudoVisivel(texto));
+  const faltaEscolherSemTexto = grupos.some(
+    (g) =>
+      g.selecionados.length === 0 && !nomeTemConteudoVisivel(g.rascunhoVivo),
+  );
   const idResumoDaGrade = useId();
   // Dois cartões com o mesmo nome (ex.: "Cor" e um "Outro" digitado "cor"): o
   // gerador recusa, então o resumo não promete número nenhum.
@@ -814,18 +974,36 @@ function ConteudoDaGrade({
                       onAlternar={(valor) => alternarValor(grupo, valor)}
                       rascunho={grupo.rascunho}
                       onRascunho={(rascunho) =>
-                        atualizarGrupo(grupo.chave, { rascunho })
+                        atualizarGrupo(grupo.chave, {
+                          rascunho,
+                          rascunhoVivo: rascunho,
+                        })
                       }
-                      onAdicionar={() => adicionarValorDigitado(grupo)}
+                      onRascunhoVivo={(rascunhoVivo) =>
+                        atualizarGrupo(grupo.chave, { rascunhoVivo })
+                      }
+                      versaoDoRascunho={grupo.versaoDoRascunho}
+                      onAdicionar={(valorAtual) =>
+                        adicionarValorDigitado(grupo.chave, valorAtual)
+                      }
                       onDefinir={(selecionados) =>
                         atualizarGrupo(grupo.chave, { selecionados })
                       }
                       onLimpar={() =>
-                        atualizarGrupo(grupo.chave, {
-                          selecionados: [],
-                          adicionados: [],
-                          rascunho: "",
-                        })
+                        setGrupos((prev) =>
+                          prev.map((g) =>
+                            g.chave === grupo.chave
+                              ? {
+                                  ...g,
+                                  selecionados: [],
+                                  adicionados: [],
+                                  rascunho: "",
+                                  rascunhoVivo: "",
+                                  versaoDoRascunho: g.versaoDoRascunho + 1,
+                                }
+                              : g,
+                          ),
+                        )
                       }
                       aoRemover={
                         grupos.length > 1
@@ -903,9 +1081,26 @@ function ConteudoDaGrade({
                       {`Dois atributos se chamam "${grupoRepetido?.nome.trim() ?? ""}". Troque ou tire um deles.`}
                     </p>
                   ) : faltaEscolher ? (
-                    <p className="text-base text-zinc-300">
-                      Escolha pelo menos uma opção em cada atributo.
-                    </p>
+                    <>
+                      {textosPendentes.length > 0 ? (
+                        <p
+                          role="status"
+                          data-testid="aviso-texto-pendente-da-grade"
+                          className="text-base text-amber-300"
+                        >
+                          {mensagemDeTextoPendente(textosPendentes)}
+                        </p>
+                      ) : (
+                        <p className="text-base text-zinc-300">
+                          Escolha pelo menos uma opção em cada atributo.
+                        </p>
+                      )}
+                      {faltaEscolherSemTexto && textosPendentes.length > 0 && (
+                        <p className="text-sm text-zinc-300">
+                          Escolha pelo menos uma opção em cada atributo.
+                        </p>
+                      )}
+                    </>
                   ) : (
                     <>
                       {varios && (
@@ -926,6 +1121,15 @@ function ConteudoDaGrade({
                           : `${contagemComSubstantivo(porAtributo.at(0) ?? 0, grupos.at(0)?.nome ?? "")} `}
                         = {novas} {palavraDoTotal(novas)}
                       </p>
+                      {textosPendentes.length > 0 && (
+                        <p
+                          role="status"
+                          data-testid="aviso-texto-pendente-da-grade"
+                          className="text-sm font-medium text-amber-300"
+                        >
+                          {mensagemDeTextoPendente(textosPendentes)}
+                        </p>
+                      )}
                       {todasJaExistem && (
                         <p className="text-sm text-zinc-300">
                           Essas combinações já existem — nada a criar.
@@ -966,6 +1170,8 @@ function ConteudoDaGrade({
                   onAplicarParaTodas={aplicarParaTodas}
                   valorSeguradoPendente={valorSeguradoPendente}
                   onMudarLinha={mudarLinha}
+                  versaoDoAplicar={versaoDoAplicar}
+                  versaoDoAplicarPreco={versaoDoAplicarPreco}
                 />
               )}
             </div>
@@ -986,7 +1192,7 @@ function ConteudoDaGrade({
               {passo === 2 ? (
                 <button
                   type="button"
-                  onClick={() => setPasso(1)}
+                  onClick={voltarAoPasso1}
                   className="min-h-14 flex-1 rounded-2xl border border-solid border-admin-border bg-admin-raised p-3 text-sm font-bold text-white"
                 >
                   ← Voltar
@@ -1005,7 +1211,11 @@ function ConteudoDaGrade({
                   type="button"
                   onClick={gerar}
                   disabled={faltaEscolher || todasJaExistem}
-                  aria-describedby={faltaEscolher ? idResumoDaGrade : undefined}
+                  aria-describedby={
+                    faltaEscolher || textosPendentes.length > 0
+                      ? idResumoDaGrade
+                      : undefined
+                  }
                   className="min-h-14 flex-[2] rounded-2xl bg-gradient-to-b from-[#f8d658] to-[#e3ac16] p-3 text-sm font-bold text-[#211a07] disabled:opacity-50"
                 >
                   {rotuloDoGerar}

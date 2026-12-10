@@ -7,14 +7,20 @@ type ResultadoConsulta = {
   data: Record<string, unknown>[] | null;
   error: { message: string } | null;
 };
-type ResultadoMutacao = { error: { message: string } | null };
+type ResultadoMutacao = {
+  data?: { id: string }[] | null;
+  error: { message: string } | null;
+};
 
 const rede = vi.hoisted(() => ({
   user: { id: "cliente-a" },
   respostas: new Map<string, ResultadoConsulta>(),
   campanhas: [] as Record<string, unknown>[],
   consulta: null as Promise<ResultadoConsulta> | null,
-  mutacao: Promise.resolve({ error: null }) as Promise<ResultadoMutacao>,
+  mutacao: Promise.resolve({
+    data: [{ id: "ok" }],
+    error: null,
+  }) as Promise<ResultadoMutacao>,
   updates: 0,
   buscasDosProprios: 0,
 }));
@@ -57,7 +63,8 @@ vi.mock("@/lib/supabase", () => ({
       const mutacao = {
         in: () => mutacao,
         eq: () => mutacao,
-        contains: () => rede.mutacao,
+        contains: () => mutacao,
+        select: () => rede.mutacao,
       };
       return {
         select: () => consulta,
@@ -149,7 +156,7 @@ describe("notificações — marcar o pedido de A não trava a lista de B", () =
     ]);
     rede.campanhas = [aviso("campanha", null)];
     rede.consulta = null;
-    rede.mutacao = Promise.resolve({ error: null });
+    rede.mutacao = Promise.resolve({ data: [{ id: "ok" }], error: null });
     rede.updates = 0;
     rede.buscasDosProprios = 0;
     espelho.atual = null;
@@ -192,7 +199,7 @@ describe("notificações — marcar o pedido de A não trava a lista de B", () =
     // A termina enquanto B ainda espera o banco. Sem a guarda de dona da
     // operação, invalidarConsultasEmVoo descarta justamente essa resposta de B.
     await act(async () => {
-      bancoDeA.resolver({ error: null });
+      bancoDeA.resolver({ data: [{ id: "aviso-a" }], error: null });
       await acao;
     });
     await act(async () => {

@@ -149,6 +149,14 @@ const extrairProductIdDoPayload = (payload: unknown): string | undefined => {
   return undefined;
 };
 
+const extrairIdExcluidoDoPayload = (payload: unknown): string | undefined => {
+  if (typeof payload !== "object" || payload === null) return undefined;
+  const registro = payload as { old?: { id?: unknown } };
+  return typeof registro.old?.id === "string" && registro.old.id
+    ? registro.old.id
+    : undefined;
+};
+
 const invalidarResumoDasLinhas = (linhas: unknown) => {
   if (!Array.isArray(linhas) || linhas.length === 0) {
     invalidarResumoDoBanco();
@@ -319,6 +327,13 @@ export function useReviews() {
   const [carregandoMaisAvaliacoes, setCarregandoMaisAvaliacoes] =
     useState(false);
   const latestProductIdRef = useRef<string | null>(null);
+  const produtoRespondidoRef = useRef<{
+    productId: string;
+    geracao: number;
+  } | null>(null);
+  const leituraVisivelEmVooRef = useRef(false);
+  const reviewsDoProdutoRef = useRef<Review[]>([]);
+  const resumoDoProdutoRef = useRef<ResumoDasAvaliacoes | null>(null);
   const rodadaAdminRef = useRef(0);
   const consultaDoProdutoRef = useRef(0);
   const usuarioAtualRef = useRef(user?.id);
@@ -329,6 +344,10 @@ export function useReviews() {
     usuarioAtualRef.current = user?.id;
     consultaDoProdutoRef.current++;
     latestProductIdRef.current = null;
+    produtoRespondidoRef.current = null;
+    leituraVisivelEmVooRef.current = false;
+    reviewsDoProdutoRef.current = [];
+    resumoDoProdutoRef.current = null;
     setReviews([]);
     setVotosUteis(new Set());
     setAdminReviews([]);
@@ -355,19 +374,31 @@ export function useReviews() {
       if (usuarioAtualRef.current !== user?.id) return;
       const tokenDoCache = Symbol();
       ultimaConsultaDoCachePorProduto.set(productId, tokenDoCache);
-      if (latestProductIdRef.current !== productId) {
+      const mudouDeProduto = latestProductIdRef.current !== productId;
+      if (mudouDeProduto) {
         setVotosUteis(new Set());
         limiteDaListaRef.current = AVALIACOES_POR_LEITURA;
         carregandoMaisRef.current = null;
         setCarregandoMaisAvaliacoes(false);
+        produtoRespondidoRef.current = null;
+        setProdutoRespondido(null);
+        leituraVisivelEmVooRef.current = false;
       }
       latestProductIdRef.current = productId;
       const limite = limiteDaListaRef.current;
       const consulta = ++consultaDoProdutoRef.current;
-      setErroDaListagemProduto(null);
+      if (!opcoes?.silencioso) {
+        leituraVisivelEmVooRef.current = true;
+      }
+      if (!opcoes?.silencioso || mudouDeProduto) {
+        setErroDaListagemProduto(null);
+      }
       // Geração do cache ao COMEÇAR: se uma limpeza (Sair, troca de conta)
       // acontecer enquanto a resposta viaja, ela não pode regravar a lista.
       const geracao = geracaoAtualDoCache();
+      const jaLidoComSucesso =
+        produtoRespondidoRef.current?.productId === productId &&
+        produtoRespondidoRef.current.geracao === geracao;
       const atual = () =>
         consulta === consultaDoProdutoRef.current &&
         geracao === geracaoAtualDoCache() &&
@@ -376,17 +407,21 @@ export function useReviews() {
       // 1. SWR Cache Sync
       const cached = getReviewsCache(productId);
       if (cached) {
+        const resumoDoCache =
+          lerResumoDoBanco(productId)?.resumo ??
+          (cached.length >= AVALIACOES_POR_LEITURA
+            ? { productId, temMais: true, porNota: null }
+            : null);
+        reviewsDoProdutoRef.current = cached;
+        resumoDoProdutoRef.current = resumoDoCache;
         setReviews(cached);
         // Lista guardada cheia, sem resumo conhecido: pode haver mais no
         // banco. Até a rede responder, a tela usa os números do catálogo.
-        setResumoDasAvaliacoes(
-          lerResumoDoBanco(productId)?.resumo ??
-            (cached.length >= AVALIACOES_POR_LEITURA
-              ? { productId, temMais: true, porNota: null }
-              : null),
-        );
+        setResumoDasAvaliacoes(resumoDoCache);
         setLoading(false);
-      } else {
+      } else if (!jaLidoComSucesso && (!opcoes?.silencioso || mudouDeProduto)) {
+        reviewsDoProdutoRef.current = [];
+        resumoDoProdutoRef.current = null;
         setReviews([]); // Clear previous product reviews if not cached
         setResumoDasAvaliacoes(null);
         setLoading(true);
@@ -516,6 +551,10 @@ export function useReviews() {
           );
 
         if (latestProductIdRef.current === productId) {
+          reviewsDoProdutoRef.current = formattedReviews;
+          resumoDoProdutoRef.current = resumo;
+          produtoRespondidoRef.current = { productId, geracao };
+          leituraVisivelEmVooRef.current = false;
           setReviews(formattedReviews);
           setResumoDasAvaliacoes(resumo);
           setErroDaListagemProduto(null);
@@ -576,11 +615,18 @@ export function useReviews() {
       } catch (error: any) {
         if (!atual()) return;
         console.error("Error fetching reviews:", error);
-        // Com a lista guardada na tela, a releitura que falha não a troca por
-        // erro (mesmo critério das Perguntas): só vale o erro sem nada a mostrar.
-        if (!cached?.length && !opcoes?.silencioso) {
+        const leituraVisivelEmVoo = leituraVisivelEmVooRef.current;
+        leituraVisivelEmVooRef.current = false;
+        // Com lista guardada ou já lida com sucesso (inclusive vazia), a
+        // releitura que falha não a troca por erro: só vale o erro sem nada
+        // confirmado na tela.
+        const temListaConfirmada = Boolean(cached?.length) || jaLidoComSucesso;
+        if (
+          !temListaConfirmada &&
+          (!opcoes?.silencioso || leituraVisivelEmVoo)
+        ) {
           setErroDaListagemProduto("Não foi possível carregar as avaliações.");
-          toast.error("Erro ao carregar avaliações.");
+          if (!opcoes?.silencioso) toast.error("Erro ao carregar avaliações.");
         }
         if (opcoes?.mensagemDaFalha) toast.error(opcoes.mensagemDaFalha);
       } finally {
@@ -823,6 +869,7 @@ export function useReviews() {
                 ? { ...review, helpful: data.helpful ?? 0 }
                 : review,
             );
+            reviewsDoProdutoRef.current = updated;
             updateReviewsCacheSeMesmaGeracao(productId, updated, geracao);
             return updated;
           });
@@ -1323,6 +1370,47 @@ export function useReviews() {
     [user?.id, isAdmin],
   );
 
+  const removerAvaliacaoDaListaDoProduto = useCallback(
+    (productId: string | undefined, id: unknown): boolean => {
+      if (
+        !productId ||
+        latestProductIdRef.current !== productId ||
+        typeof id !== "string"
+      )
+        return false;
+      const geracao = geracaoAtualDoCache();
+      const estavaNaLista = reviewsDoProdutoRef.current.some(
+        (r) => r.id === id,
+      );
+      if (estavaNaLista) {
+        const filtrada = reviewsDoProdutoRef.current.filter((r) => r.id !== id);
+        reviewsDoProdutoRef.current = filtrada;
+        updateReviewsCacheSeMesmaGeracao(productId, filtrada, geracao);
+        invalidarResumoDoBanco(productId);
+      }
+      setReviews((atuais) => {
+        if (
+          latestProductIdRef.current !== productId ||
+          geracao !== geracaoAtualDoCache()
+        )
+          return atuais;
+        if (!atuais.some((r) => r.id === id)) return atuais;
+        const filtrada = atuais.filter((r) => r.id !== id);
+        reviewsDoProdutoRef.current = filtrada;
+        updateReviewsCacheSeMesmaGeracao(productId, filtrada, geracao);
+        return filtrada;
+      });
+      setVotosUteis((atuais) => {
+        if (!atuais.has(id)) return atuais;
+        const proximo = new Set(atuais);
+        proximo.delete(id);
+        return proximo;
+      });
+      return estavaNaLista;
+    },
+    [],
+  );
+
   const subscribeToReviews = useCallback(
     (
       onChange?: () => void,
@@ -1341,7 +1429,7 @@ export function useReviews() {
             return onChange();
           }
           if (productId) {
-            return getReviewsByProduct(productId);
+            return getReviewsByProduct(productId, { silencioso: true });
           }
           return getAllReviews(0, 20, { silent: true });
         });
@@ -1431,25 +1519,31 @@ export function useReviews() {
         if (onChange) {
           onChange();
         } else if (productId) {
-          getReviewsByProduct(productId);
+          getReviewsByProduct(productId, { silencioso: true });
         } else {
           getAllReviews(0, 20, { silent: true });
         }
       };
 
       const throttleEvento = criarThrottleLeadingTrailing<
-        [unknown, string | undefined]
+        [unknown, string | undefined, boolean]
       >(
-        (payload, alvoInvalidacao) => {
+        (payload, alvoInvalidacao, repassarNoBc) => {
           if (encerrado) return;
           invalidarResumoDoBanco(alvoInvalidacao);
-          bc?.postMessage({ type: "reviews_change", productId, payload });
+          if (repassarNoBc) {
+            bc?.postMessage({ type: "reviews_change", productId, payload });
+          }
           notificarMudanca();
         },
         undefined,
-        ([, alvoAtual], [proxPayload, proxAlvo]) => [
-          proxPayload,
+        (
+          [payloadAtual, alvoAtual, repassarAtual],
+          [proxPayload, proxAlvo, proxRepassar],
+        ) => [
+          proxRepassar ? proxPayload : payloadAtual,
           alvoAtual === proxAlvo ? alvoAtual : undefined,
+          repassarAtual || proxRepassar,
         ],
       );
       const throttleSeguidora = criarThrottleLeadingTrailing<
@@ -1486,11 +1580,62 @@ export function useReviews() {
                   "[Realtime-Reviews] Review change:",
                   payload.eventType,
                 );
+                if (payload.eventType === "DELETE") {
+                  // No produto, o ouvinte sem filtro abaixo cuida da exclusão.
+                  if (productId) return;
+                  const avaliacaoExcluidaId =
+                    extrairIdExcluidoDoPayload(payload);
+                  const alvo = extrairProductIdDoPayload(payload);
+                  invalidarResumoDoBanco(alvo);
+                  if (avaliacaoExcluidaId) {
+                    bc?.postMessage({
+                      type: "reviews_change",
+                      avaliacaoExcluidaId,
+                    });
+                  }
+                  throttleEvento.disparar(payload, alvo, !avaliacaoExcluidaId);
+                  return;
+                }
                 const alvo = productId ?? extrairProductIdDoPayload(payload);
                 invalidarResumoDoBanco(alvo);
-                throttleEvento.disparar(payload, alvo);
+                throttleEvento.disparar(payload, alvo, true);
               },
             );
+
+            if (productId) {
+              // Com replica identity default, o DELETE traz só a PK. O filtro
+              // por produto acima não identifica a linha: confira o id na lista
+              // local.
+              novoCanal.on(
+                "postgres_changes",
+                { event: "DELETE", schema: "public", table: "reviews" },
+                (payload: { eventType?: string; old?: { id?: unknown } }) => {
+                  if (encerrado) return;
+                  if (payload.eventType && payload.eventType !== "DELETE")
+                    return;
+                  const avaliacaoExcluidaId =
+                    extrairIdExcluidoDoPayload(payload);
+                  if (!avaliacaoExcluidaId) return;
+                  const removeu = removerAvaliacaoDaListaDoProduto(
+                    productId,
+                    avaliacaoExcluidaId,
+                  );
+                  if (
+                    removeu &&
+                    resumoDoProdutoRef.current?.productId === productId &&
+                    resumoDoProdutoRef.current.temMais
+                  ) {
+                    throttleEvento.disparar(payload, productId, false);
+                  }
+                  // Sem etiqueta de produto: a aba seguidora pode estar em
+                  // outro produto ou no painel.
+                  bc?.postMessage({
+                    type: "reviews_change",
+                    avaliacaoExcluidaId,
+                  });
+                },
+              );
+            }
 
             // Só o socket cai e volta (a rede segue): a avaliação que entrou no
             // intervalo não chega por evento. Voltando de uma queda, relê UMA vez
@@ -1545,6 +1690,24 @@ export function useReviews() {
         if (bc) {
           listener = (event: MessageEvent) => {
             if (event.data?.type !== "reviews_change") return;
+            if (
+              productId &&
+              typeof event.data?.avaliacaoExcluidaId === "string" &&
+              event.data.avaliacaoExcluidaId
+            ) {
+              const removeu = removerAvaliacaoDaListaDoProduto(
+                productId,
+                event.data.avaliacaoExcluidaId,
+              );
+              if (
+                removeu &&
+                resumoDoProdutoRef.current?.productId === productId &&
+                resumoDoProdutoRef.current.temMais
+              ) {
+                throttleSeguidora.disparar(productId);
+              }
+              return;
+            }
             const produtoDoAviso =
               typeof event.data?.productId === "string"
                 ? event.data.productId
@@ -1582,7 +1745,14 @@ export function useReviews() {
         }
       };
     },
-    [temSessao, isLeader, isAdmin, getReviewsByProduct, getAllReviews],
+    [
+      temSessao,
+      isLeader,
+      isAdmin,
+      getReviewsByProduct,
+      getAllReviews,
+      removerAvaliacaoDaListaDoProduto,
+    ],
   );
 
   return {

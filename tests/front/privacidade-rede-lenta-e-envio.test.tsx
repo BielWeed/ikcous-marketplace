@@ -87,7 +87,7 @@ describe("Privacidade: rede lenta e formulário de e-mail", () => {
     expect(botao("Corrigir meu e-mail")).toBeDefined();
   });
   it.each(["excluir_conta", "corrigir_email"] as const)(
-    "%s: envio pendurado libera Voltar, avisa a incerteza e relê o pedido gravado",
+    "%s: envio pendurado libera Voltar, avisa a incerteza e fecha ao confirmar o pedido gravado",
     async (tipo) => {
       single.mockReturnValue(new Promise(() => {}));
       await montar();
@@ -108,18 +108,12 @@ describe("Privacidade: rede lenta e formulário de e-mail", () => {
           email.dispatchEvent(new Event("input", { bubbles: true }));
         });
       }
-      order.mockResolvedValue({
-        data: [
-          {
-            id: "pedido-gravado",
-            user_id: "conta-inventada",
-            tipo,
-            situacao: "aberto",
-            criado_em: "2026-11-07T12:00:00Z",
-          },
-        ],
-        error: null,
-      });
+      let concluirReleitura!: (valor: unknown) => void;
+      order.mockReturnValueOnce(
+        new Promise((resolve) => {
+          concluirReleitura = resolve;
+        }),
+      );
       await act(async () =>
         botao(
           tipo === "excluir_conta" ? "Sim, pedir exclusão" : "Enviar pedido",
@@ -133,8 +127,22 @@ describe("Privacidade: rede lenta e formulário de e-mail", () => {
       );
       expect(document.body.textContent).not.toContain("não foi enviado");
       expect(order).toHaveBeenCalledTimes(2);
-      await act(async () => botao("Voltar").click());
+      await act(async () =>
+        concluirReleitura({
+          data: [
+            {
+              id: "pedido-gravado",
+              user_id: "conta-inventada",
+              tipo,
+              situacao: "aberto",
+              criado_em: "2026-11-07T12:00:00Z",
+            },
+          ],
+          error: null,
+        }),
+      );
       expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+      expect(host.querySelector('[role="alert"]')).toBeNull();
       expect(host.textContent).toContain("Pedido enviado em");
       expect(
         botao(

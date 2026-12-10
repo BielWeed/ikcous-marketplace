@@ -1,4 +1,17 @@
 {
+  "1.5.288": {
+    "titulo": "Endereço, senha, avisos e painel",
+    "novidades": [],
+    "correcoes": [
+      "O endereço que a cliente está digitando não se perde ao voltar, e não passa por cima do que mudou em outro aparelho.",
+      "Recuperar a senha nunca troca a de outra conta, e o link continua valendo com a internet fraca.",
+      "Com a internet fraca, o sino não esconde avisos de pedido nem finge que marcou como lido, e as avaliações não viram erro.",
+      "Perguntas não somem na releitura, avaliação excluída sai da ficha na hora e a grade de variações aceita preço com vírgula.",
+      "Cadastrando produto, o Voltar do celular fecha só a janela aberta, e recortar a foto pergunta antes de descartar.",
+      "No painel, uma leitura que falha não aparece mais como zero, e o saldo não inclui dias futuros."
+    ],
+    "melhorias": []
+  },
   "1.5.287": {
     "titulo": "Pagamento, devolução, entrega e cupons",
     "novidades": [],

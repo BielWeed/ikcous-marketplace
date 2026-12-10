@@ -13,7 +13,10 @@ const rede = vi.hoisted(() => ({
   respostas: new Map<string, ResultadoConsulta>(),
   campanhas: [] as Record<string, unknown>[],
   consulta: null as Promise<ResultadoConsulta> | null,
-  mutacao: Promise.resolve({ error: null }),
+  mutacao: Promise.resolve({
+    data: [{ id: "ok" }],
+    error: null,
+  }) as Promise<{ data?: { id: string }[] | null; error: null }>,
 }));
 
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: rede.user }) }));
@@ -53,6 +56,7 @@ vi.mock("@/lib/supabase", () => ({
       const mutacao = Object.assign(rede.mutacao, {
         eq: () => mutacao,
         in: () => mutacao,
+        select: () => mutacao,
       });
       return {
         select: () => consulta,
@@ -161,7 +165,7 @@ describe("notificações — troca direta de conta não mistura dados", () => {
     ]);
     rede.campanhas = [aviso("campanha", null)];
     rede.consulta = null;
-    rede.mutacao = Promise.resolve({ error: null });
+    rede.mutacao = Promise.resolve({ data: [{ id: "ok" }], error: null });
     espelho.atual = null;
     host = document.createElement("div");
     document.body.appendChild(host);
@@ -234,7 +238,7 @@ describe("notificações — troca direta de conta não mistura dados", () => {
   });
 
   it("a resposta atrasada de marcar todas em A não marca nem a campanha compartilhada de B", async () => {
-    const updateDeA = pendente<{ error: null }>();
+    const updateDeA = pendente<{ data: { id: string }[]; error: null }>();
     rede.mutacao = updateDeA.promessa;
     let acao: Promise<void> | undefined;
     await act(async () => {
@@ -248,7 +252,7 @@ describe("notificações — troca direta de conta não mistura dados", () => {
     expect(espelho.atual!.unreadCount).toBe(2);
 
     await act(async () => {
-      updateDeA.resolver({ error: null });
+      updateDeA.resolver({ data: [{ id: "aviso-a" }], error: null });
       await acao;
     });
 

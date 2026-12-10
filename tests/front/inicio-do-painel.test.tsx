@@ -254,15 +254,20 @@ describe("Início do painel", () => {
       "Vendas pagas no mês",
       "Lucro estimado",
       "Saldo em contas",
-      "A receber",
+      "Contas lançadas a receber",
     ]) {
       expect(pagina).toContain(rotulo);
     }
     expect(pagina).toContain("R$ 4.321,09");
     expect(pagina).toContain("R$ 8.765,43");
     expect(pagina).toContain("R$ 1.200,50");
-    const receber = hospedeiro.querySelector('[aria-label^="A receber —"]');
+    const receber = hospedeiro.querySelector(
+      '[aria-label^="Contas lançadas a receber —"]',
+    );
     expect(texto(receber)).toContain("Vencidas + próximos 7 dias");
+    expect(texto(receber)).toContain(
+      "Pagamentos de pedidos ainda não registrados como recebidos ficam em Pedidos.",
+    );
     // Hoje: receita, divisão app × balcão e a variação vs. semana passada.
     expect(pagina).toContain("R$ 350,00");
     expect(pagina).toContain("App");

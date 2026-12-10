@@ -99,6 +99,7 @@ describe("AddressForm — edição manda só o que a pessoa mudou", () => {
       raiz.unmount();
     });
     hospedeiro.remove();
+    sessionStorage.clear();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });

@@ -75,7 +75,11 @@ const local = criarArmazenamentoSeguro(
   () => globalThis.localStorage,
   memoriaDoLocal,
 );
-const sessao = criarArmazenamentoSeguro(() => globalThis.sessionStorage);
+const memoriaDaSessao = new Map<string, string>();
+const sessao = criarArmazenamentoSeguro(
+  () => globalThis.sessionStorage,
+  memoriaDaSessao,
+);
 
 /** `localStorage`, ou uma cópia em memória quando o navegador o recusa. */
 export function localStorageSeguro(): ArmazenamentoSimples {
@@ -92,4 +96,11 @@ export function esquecerDaMemoriaDoLocal(casa: (chave: string) => boolean) {
 /** `sessionStorage`, ou uma cópia em memória quando o navegador o recusa. */
 export function sessionStorageSeguro(): ArmazenamentoSimples {
   return sessao;
+}
+
+/** Esquece da cópia em memória do `sessionStorage` as chaves que `casa` aceita. */
+export function esquecerDaMemoriaDaSessao(casa: (chave: string) => boolean) {
+  for (const chave of memoriaDaSessao.keys()) {
+    if (casa(chave)) memoriaDaSessao.delete(chave);
+  }
 }

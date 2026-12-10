@@ -229,6 +229,7 @@ export function useQuestions(produtoDaTela?: string) {
         silencioso?: boolean;
         mensagemDaFalha?: string;
         tentativaManual?: boolean;
+        marcarErroNaFalha?: boolean;
       },
     ) => {
       const contexto = abrirListaDoProduto(productId, !opcoes?.silencioso);
@@ -530,10 +531,19 @@ export function useQuestions(produtoDaTela?: string) {
           // Paginação já tem seu próprio aviso.
           if (opcoes?.mensagemDaFalha) toast.error(opcoes.mensagemDaFalha);
           else
-            alterarListaDoProduto(contexto, (anterior) => ({
-              ...anterior,
-              listaLidaComSucesso: false,
-            }));
+            alterarListaDoProduto(contexto, (anterior) =>
+              // Releitura silenciosa (tempo real ou após responder) com a lista
+              // já carregada mantém o que está na tela quando a rede falha.
+              opcoes?.silencioso &&
+              !opcoes.tentativaManual &&
+              !opcoes.marcarErroNaFalha &&
+              anterior.listaLidaComSucesso === true
+                ? anterior
+                : {
+                    ...anterior,
+                    listaLidaComSucesso: false,
+                  },
+            );
         }
       } finally {
         // A recarga do mesmo produto também cancela a consulta anterior.
@@ -671,6 +681,7 @@ export function useQuestions(produtoDaTela?: string) {
           if (!productQuestionsAbortControllerRef.current)
             void getQuestionsByProduct(question.productId, {
               silencioso: true,
+              marcarErroNaFalha: true,
             });
         }
         return data;
@@ -700,6 +711,7 @@ export function useQuestions(produtoDaTela?: string) {
           )
             await getQuestionsByProduct(question.productId, {
               silencioso: true,
+              marcarErroNaFalha: true,
             });
           const confirmada = getQuestionsCache(
             question.productId,
@@ -1193,9 +1205,15 @@ export function useQuestions(produtoDaTela?: string) {
             return onChange();
           }
           if (productId) {
-            return getQuestionsByProduct(productId);
+            return getQuestionsByProduct(productId, { silencioso: true });
           }
-          return getAllQuestions();
+          return getAllQuestions(
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            true,
+          );
         });
       }
 
@@ -1221,7 +1239,13 @@ export function useQuestions(produtoDaTela?: string) {
             if (onChange) {
               onChange();
             } else {
-              getAllQuestions();
+              void getAllQuestions(
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                true,
+              );
             }
           };
           const throttleReler = criarThrottleLeadingTrailing(reler);
@@ -1267,9 +1291,15 @@ export function useQuestions(produtoDaTela?: string) {
         if (onChange) {
           onChange();
         } else if (productId) {
-          getQuestionsByProduct(productId);
+          void getQuestionsByProduct(productId, { silencioso: true });
         } else {
-          getAllQuestions();
+          void getAllQuestions(
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            true,
+          );
         }
       };
 

@@ -41,6 +41,7 @@ export function DinheiroNasContas({
   const contas: readonly {
     titulo: string;
     detalhe: string;
+    ressalva?: string;
     vencidas?: string;
     valor: number | null | undefined;
     icone: typeof Wallet;
@@ -63,9 +64,11 @@ export function DinheiroNasContas({
             : VALOR_INICIO,
     },
     {
-      titulo: "A receber",
+      titulo: "Contas lançadas a receber",
       alvo: "previstos-entrada",
       detalhe: "Vencidas + próximos 7 dias",
+      ressalva:
+        "Pagamentos de pedidos ainda não registrados como recebidos ficam em Pedidos.",
       valor: painel?.aReceber7d,
       icone: ArrowDownToLine,
       tomDoIcone: "positivo",
@@ -110,7 +113,7 @@ export function DinheiroNasContas({
                   : onNavigate("admin-financeiro")
               }
               className={cn(LINHA_INICIO, "flex-wrap hover:bg-white/[0.02]")}
-              aria-label={`${conta.titulo} — ${formatarMoeda(conta.valor)}. ${conta.detalhe}${conta.vencidas ? `, ${conta.vencidas}` : ""}. Abrir Financeiro`}
+              aria-label={`${conta.titulo} — ${formatarMoeda(conta.valor)}. ${conta.detalhe}${conta.vencidas ? `, ${conta.vencidas}` : ""}.${conta.ressalva ? ` ${conta.ressalva}` : ""} Abrir Financeiro`}
             >
               <TileDoInicio icone={conta.icone} tom={conta.tomDoIcone} />
               <span className="min-w-28 flex-1">
@@ -120,6 +123,11 @@ export function DinheiroNasContas({
                 <span className="mt-0.5 block text-sm text-zinc-400">
                   {conta.detalhe}
                 </span>
+                {conta.ressalva ? (
+                  <span className="mt-0.5 block text-xs leading-snug text-zinc-400">
+                    {conta.ressalva}
+                  </span>
+                ) : null}
                 {conta.vencidas ? (
                   <span
                     className={cn(
