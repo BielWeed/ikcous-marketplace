@@ -1,4 +1,18 @@
 {
+  "1.5.289": {
+    "titulo": "Configuração da loja e vitrine",
+    "novidades": [],
+    "correcoes": [
+      "Pix ligado ou pausado em outro aparelho já aparece certo no painel e destrava o cartão.",
+      "O texto da política de trocas não se perde com internet fraca, e salvar nome e logo não fica repetindo.",
+      "Nas categorias, o Voltar do celular pergunta antes de jogar fora um nome não salvo.",
+      "No banner com IA, a foto recusada não apaga o que você escreveu.",
+      "Produto escondido não continua aparecendo para quem abre um link antigo.",
+      "No iPhone, a busca não cobre mais o campo, e tocar em Início volta ao topo.",
+      "Compartilhar não anuncia preço de produto esgotado e diz \"a partir de\" quando o preço varia."
+    ],
+    "melhorias": []
+  },
   "1.5.288": {
     "titulo": "Endereço, senha, avisos e painel",
     "novidades": [],
