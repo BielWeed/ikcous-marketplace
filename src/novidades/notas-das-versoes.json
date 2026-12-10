@@ -1,4 +1,14 @@
 {
+  "1.5.286": {
+    "titulo": "Venda no balcão e endereço na compra",
+    "novidades": [],
+    "correcoes": [
+      "Na tela Vender, o Voltar do celular fecha só a pergunta aberta, e a venda não se perde se você tocar para sair enquanto ela está sendo registrada.",
+      "Na venda para cliente avulso, a tela diz o que falta preencher e guarda o WhatsApp digitado rápido; quando o registro é recusado, ela diz o que fazer.",
+      "Quem digitou o endereço antes de entrar na conta não precisa digitar de novo, e o botão Finalizar Pedido explica quando falta o endereço."
+    ],
+    "melhorias": []
+  },
   "1.5.285": {
     "titulo": "Entrar com o Google e depois da compra",
     "novidades": [],
