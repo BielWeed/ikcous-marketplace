@@ -193,7 +193,10 @@ export function AdminPdvView({
     } else if (temEntradaDeHistoricoPendenteRef.current) {
       temEntradaDeHistoricoPendenteRef.current = false;
       if (window.history.state?.modal === "pdv") {
-        if (estado.etapa === "recibo" && !onSetBackOverride) {
+        // Com a venda em envio, a seta volta ao cupom travado com o aviso de
+        // "alterações não salvas" ligado: a devolução precisa do mesmo desvio.
+        const devolveComDirty = estado.etapa === "recibo" || estado.enviando;
+        if (devolveComDirty && !onSetBackOverride) {
           // Sem quem consuma o Voltar (o App sempre passa), não há como
           // engolir o popstate: só limpa a marca, sem navegar.
           window.history.replaceState(
@@ -201,7 +204,7 @@ export function AdminPdvView({
             "",
             window.location.pathname + window.location.search,
           );
-        } else if (estado.etapa === "recibo" && onSetBackOverride) {
+        } else if (devolveComDirty && onSetBackOverride) {
           // VENDA REGISTRADA: a entrada tem de ser CONSUMIDA de verdade. O
           // `replaceState({})` que havia aqui só apagava a marca e deixava a
           // entrada no histórico: cada venda somava uma, e o Voltar do celular
@@ -238,7 +241,7 @@ export function AdminPdvView({
         }
       }
     }
-  }, [camadaAberta, estado.etapa, onSetBackOverride]);
+  }, [camadaAberta, estado.etapa, estado.enviando, onSetBackOverride]);
 
   // Registra o fechamento da camada como override do Voltar do celular. O
   // botão Voltar do AdminLayout (AdminArea.tsx: `onBack={backOverride ||
