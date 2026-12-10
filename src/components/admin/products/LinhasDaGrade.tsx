@@ -59,6 +59,8 @@ interface LinhasDaGradeProps {
     campo: "estoque" | "preco",
     valor: string,
   ) => void;
+  /** Incrementa ao aplicar para todas, sincronizando campos que seguem em foco no celular. */
+  versaoDoAplicar?: number;
 }
 
 export function LinhasDaGrade({
@@ -76,6 +78,7 @@ export function LinhasDaGrade({
   onAplicarParaTodas,
   valorSeguradoPendente,
   onMudarLinha,
+  versaoDoAplicar,
 }: LinhasDaGradeProps) {
   const precoDoProdutoEmReais =
     precoDoProduto === undefined
@@ -99,6 +102,7 @@ export function LinhasDaGrade({
             aria-label="Estoque para todas as linhas"
             value={aplicarEstoque}
             onFlush={onAplicarEstoque}
+            versaoExterna={versaoDoAplicar}
             className="w-full rounded-2xl border border-admin-border bg-zinc-950 px-4 py-3.5 text-sm font-black transition-all focus:border-emerald-500/50 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
             placeholder="estoque"
           />
@@ -110,10 +114,13 @@ export function LinhasDaGrade({
               id="grade-aplicar-preco"
               name="grade-aplicar-preco"
               mask="currency"
+              decimalNaDigitacao
+              inputMode="decimal"
               zeroVazio
               aria-label="Preço para todas as linhas"
               value={aplicarPreco}
               onFlush={onAplicarPreco}
+              versaoExterna={versaoDoAplicar}
               className="w-full rounded-2xl border border-admin-border bg-zinc-950 py-3.5 pl-10 pr-4 text-sm font-black transition-all focus:border-emerald-500/50 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
               placeholder={precoDoProdutoEmReais ?? "preço"}
             />
@@ -232,6 +239,7 @@ export function LinhasDaGrade({
             aria-label={`Estoque de ${linha.value}`}
             value={linha.estoque}
             onFlush={(val) => onMudarLinha(i, "estoque", val)}
+            versaoExterna={versaoDoAplicar}
             className="w-full rounded-2xl border border-admin-border bg-zinc-950 px-2 py-3 text-sm font-bold transition-all focus:border-emerald-500/50 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
           />
           <div className="relative flex items-center">
@@ -242,10 +250,13 @@ export function LinhasDaGrade({
               id={`grade-linha-preco-${i}`}
               name={`grade-linha-preco-${i}`}
               mask="currency"
+              decimalNaDigitacao
+              inputMode="decimal"
               zeroVazio
               aria-label={`Preço de ${linha.value}`}
               value={linha.preco}
               onFlush={(val) => onMudarLinha(i, "preco", val)}
+              versaoExterna={versaoDoAplicar}
               className="w-full rounded-2xl border border-admin-border bg-zinc-950 py-3 pl-7 pr-2 text-sm font-black transition-all focus:border-emerald-500/50 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
               placeholder="Auto"
             />

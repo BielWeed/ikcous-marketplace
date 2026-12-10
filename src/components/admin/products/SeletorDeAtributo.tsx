@@ -17,7 +17,13 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { type KeyboardEvent, type ReactNode, useState } from "react";
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 
 /**
  * Escolher em vez de digitar: o lojista toca o que muda no produto (Tamanho,
@@ -267,7 +273,11 @@ interface Multiplo extends Comum {
   onAlternar: (valor: string) => void;
   rascunho: string;
   onRascunho: (texto: string) => void;
-  onAdicionar: () => void;
+  /** Texto ainda em digitação (antes do buffer de 200 ms), para o aviso de valor pendente. */
+  onRascunhoVivo?: (texto: string) => void;
+  /** Incrementa quando o pai limpa o campo (Enter / "+") mantendo o foco no celular. */
+  versaoDoRascunho?: number;
+  onAdicionar: (valorAtual?: string) => void;
   /** O tipo mudou de verdade: o que estava escolhido era do atributo antigo. */
   onLimpar: () => void;
   /** Troca a lista inteira de escolhidos de uma vez. É o que "Marcar todos" e
@@ -428,6 +438,13 @@ export function SeletorDeAtributo(props: SeletorDeAtributoProps) {
   // "Cor" no campo livre não pode fazer o campo sumir debaixo dos dedos).
   const [outroAberto, setOutroAberto] = useState(props.iniciarEmOutro ?? false);
   const tipo = outroAberto ? "Outro" : tipoDoNome(nome);
+  const rascunhoDoModo = props.modo === "multiplo" ? props.rascunho : "";
+  const versaoDoRascunho =
+    props.modo === "multiplo" ? props.versaoDoRascunho : undefined;
+  const valorDigitadoRef = useRef(rascunhoDoModo);
+  useEffect(() => {
+    valorDigitadoRef.current = rascunhoDoModo;
+  }, [rascunhoDoModo, versaoDoRascunho]);
 
   const selecionadosDoModo =
     props.modo === "unico"
@@ -999,13 +1016,24 @@ export function SeletorDeAtributo(props: SeletorDeAtributoProps) {
             aria-label={`Novo valor do atributo ${numero}`}
             value={props.rascunho}
             onFlush={props.onRascunho}
+            onValorVivo={(texto) => {
+              valorDigitadoRef.current = texto;
+              props.onRascunhoVivo?.(texto);
+            }}
+            versaoExterna={props.versaoDoRascunho}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                props.onAdicionar(e.currentTarget.value);
+              }
+            }}
             className={CAMPO}
             placeholder={PLACEHOLDER[tipo ?? "Outro"]}
           />
           <button
             type="button"
             aria-label={`Adicionar valor do atributo ${numero}`}
-            onClick={props.onAdicionar}
+            onClick={() => props.onAdicionar(valorDigitadoRef.current)}
             className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-solid border-emerald-500/20 bg-emerald-500/10 text-emerald-500 transition-all hover:bg-emerald-500 hover:text-emerald-950 active:scale-95"
           >
             <Plus className="size-4" />
