@@ -1359,6 +1359,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
     setSessaoDoRecorte(null);
     setDestinoDoRecorte(null);
   }, []);
+  const solicitarFechamentoDoRecorte = useRef<(() => boolean) | null>(null);
   const [isUploadingAdjusted, setIsUploadingAdjusted] = useState(false);
   const [isUploadingImages, setIsUploadingImages] = useState(false);
   const cancelarEnvioRef = useRef<(() => void) | null>(null);
@@ -1514,6 +1515,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
 
   const [showPhotoGuide, setShowPhotoGuide] = useState(false);
   const [expandedHelp, setExpandedHelp] = useState<Record<string, boolean>>({});
+  const algumGuiaExpandido = Object.values(expandedHelp).some(Boolean);
 
   // Voltar do celular com leitor, prévia, recorte, ajuda ou uma janela do
   // formulário (variação, grade, categoria) aberto fecha SÓ a camada (mesmo
@@ -1525,6 +1527,8 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
     isPreviewOpen ||
     isAdjusterOpen ||
     showHelpModal ||
+    showPhotoGuide ||
+    algumGuiaExpandido ||
     showVariantForm ||
     showGradeForm ||
     showCategoryForm ||
@@ -1621,7 +1625,9 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
             reporEntrada();
             return;
           }
-          fecharRecorte();
+          const solicitar = solicitarFechamentoDoRecorte.current;
+          if (!solicitar) fecharRecorte();
+          else if (solicitar()) reporEntrada();
         } else if (isPreviewOpen) setIsPreviewOpen(false);
         else if (showVariantForm) {
           if (solicitarFechamentoDaVariacao.current()) reporEntrada();
@@ -1635,6 +1641,8 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
           else if (solicitar()) reporEntrada();
         } else if (gerenciandoCategorias) setGerenciandoCategorias(false);
         else if (escolhendoCategoria) setEscolhendoCategoria(false);
+        else if (showPhotoGuide) setShowPhotoGuide(false);
+        else if (algumGuiaExpandido) setExpandedHelp({});
         else setShowHelpModal(false);
       });
       return;
@@ -1677,6 +1685,8 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
     showCategoryForm,
     gerenciandoCategorias,
     escolhendoCategoria,
+    showPhotoGuide,
+    algumGuiaExpandido,
     onSetBackOverride,
     soltarEngolidor,
   ]);
@@ -4685,12 +4695,19 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
             const chaveDoNovo = chaveDoRascunhoDoProduto(userId);
             if (chaveDoNovo) apagarRascunhoDoProdutoPelaChave(chaveDoNovo);
             const grade = criado.variantesNaoSalvas;
-            const abrirEdicao = () =>
+            let edicaoAberta = false;
+            const abrirEdicao = () => {
+              if (edicaoAberta) return;
+              edicaoAberta = true;
               onNavigate("admin-product-form", criado.id, true);
+            };
             limparRascunhosDoForm();
             setIsSubmitting(false);
             onSetDirty?.(false);
             if (criado.ativacaoNaoConfirmada) {
+              const podeAbrirEdicao = () =>
+                montadoRef.current &&
+                idDaContaViva() === contaQueComecouOSalvar;
               toast.error(
                 criado.ativacaoNaoConfirmada.semResposta
                   ? "As variações foram salvas, mas a rede não confirmou se o produto foi ativado."
@@ -4702,15 +4719,12 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                   action: {
                     label: "Tentar de novo",
                     onClick: () => {
-                      if (
-                        montadoRef.current &&
-                        idDaContaViva() === contaQueComecouOSalvar
-                      )
-                        abrirEdicao();
+                      if (podeAbrirEdicao()) abrirEdicao();
                     },
                   },
                 },
               );
+              if (podeAbrirEdicao()) abrirEdicao();
               return;
             }
             // Sem resposta da rede o hook já avisou para conferir a grade.
@@ -8087,6 +8101,8 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
             imageUrl={adjustingImgUrl}
             onConfirm={handleAdjustConfirm}
             isSubmitting={isUploadingAdjusted}
+            perguntarAntesDeDescartar
+            solicitarFechamentoRef={solicitarFechamentoDoRecorte}
           />
         )}
       </AnimatePresence>
