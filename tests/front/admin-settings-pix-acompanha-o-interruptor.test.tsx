@@ -303,7 +303,7 @@ describe("Ajustes — o painel do PIX acompanha o interruptor sem recarregar", (
       chamadas
         .filter((c) => c.nome === "credenciais-mercado-pago")
         .map((c) => c.corpo),
-    ).toEqual([{ acao: "ler" }]);
+    ).toEqual([{ acao: "ler" }, { acao: "ler" }]); // ao entrar e ao abrir
   });
 
   it("P0b — abrir a seção com o PIX ligado mas a Public Key ausente da ficha NÃO acende o painel (achado BLOQUEIA da revisão)", async () => {

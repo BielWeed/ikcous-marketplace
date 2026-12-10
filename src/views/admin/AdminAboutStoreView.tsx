@@ -59,6 +59,17 @@ export interface EditorDeMinhaLoja {
   readonly alterado: boolean;
   readonly salvar: () => Promise<boolean>;
 }
+export type SituacaoDaMarca =
+  | "pronta"
+  | "enviando"
+  | "conferindo"
+  | "pendente"
+  | "conflito";
+
+function campoHabilitado(el: HTMLElement): boolean {
+  if ("disabled" in el && (el as HTMLInputElement).disabled) return false;
+  return !el.closest("fieldset:disabled");
+}
 type ChaveDeSalvamento =
   | "marca"
   | "endereco"
@@ -224,19 +235,26 @@ export const AdminAboutStoreView = memo(function AdminAboutStoreView({
   const [errosDeSalvar, setErrosDeSalvar] = useState<
     Partial<Record<ChaveDeSalvamento, string>>
   >({});
-  useEffect(() => {
-    if (salvandoTudo || !devolverFoco.current || !active) return;
-    devolverFoco.current = false;
-    // Só depois do commit que reabilita o fieldset: focus() não alcança
-    // campo desabilitado, inclusive na validação de blocos mais adiante na fila.
-    const campoComErro =
-      formulario.current?.querySelector<HTMLElement>('[aria-invalid="true"]') ??
-      (errosDeSalvar.contato
-        ? formulario.current?.querySelector<HTMLElement>("#settings-whatsapp")
-        : null);
-    (campoComErro ?? botaoSalvar.current)?.focus();
-  }, [salvandoTudo, active, errosDeSalvar]);
   const [identidadePendente, setIdentidadePendente] = useState(false);
+  const [situacaoDaMarca, setSituacaoDaMarca] =
+    useState<SituacaoDaMarca>("pronta");
+  const situacaoAnteriorDaMarca = useRef<SituacaoDaMarca>("pronta");
+  useEffect(() => {
+    const anterior = situacaoAnteriorDaMarca.current;
+    situacaoAnteriorDaMarca.current = situacaoDaMarca;
+    if (
+      situacaoDaMarca === "enviando" ||
+      situacaoDaMarca === "conferindo" ||
+      (situacaoDaMarca === "pronta" &&
+        (anterior === "pendente" || anterior === "conflito"))
+    ) {
+      setErrosDeSalvar((anteriores) => {
+        if (!anteriores.marca) return anteriores;
+        const { marca: _marca, ...proximo } = anteriores;
+        return proximo;
+      });
+    }
+  }, [situacaoDaMarca]);
   const [horarioPendente, setHorarioPendente] = useState(false);
   const [contatoPendente, setContatoPendente] = useState(false);
   const [empresaPendente, setEmpresaPendente] = useState(false);
@@ -332,6 +350,7 @@ export const AdminAboutStoreView = memo(function AdminAboutStoreView({
       setDescricao(baselineDescricao);
       setMudancaEndereco(null);
       setEnderecoRascunhoPendente(false);
+      setSituacaoDaMarca("pronta");
       setErrosDeSalvar({});
       setGeracaoDaConta((g) => g + 1);
     }
@@ -356,8 +375,18 @@ export const AdminAboutStoreView = memo(function AdminAboutStoreView({
       ? ""
       : config.storeAddress?.trim() || config.originCep?.trim() || local);
 
+  const marcaEnviando = situacaoDaMarca === "enviando";
+  const marcaConferindo = situacaoDaMarca === "conferindo";
+  const marcaOcupada = marcaEnviando || marcaConferindo;
+  const marcaPrecisaResolver =
+    situacaoDaMarca === "pendente" || situacaoDaMarca === "conflito";
+
   const blocos = [
-    { chave: "marca", rotulo: "Marca", alterado: identidadePendente },
+    {
+      chave: "marca",
+      rotulo: "Marca",
+      alterado: identidadePendente && !marcaOcupada && !marcaPrecisaResolver,
+    },
     {
       chave: "endereco",
       rotulo: "Endereço e descrição",
@@ -379,6 +408,7 @@ export const AdminAboutStoreView = memo(function AdminAboutStoreView({
       // trava, mas a alteração pendente continua contada e gravaria (a
       // identidade legal vai com os três campos) por cima dos dados reais.
       configFalhou ||
+      marcaOcupada ||
       !alterados.length
     )
       return;
@@ -560,6 +590,62 @@ export const AdminAboutStoreView = memo(function AdminAboutStoreView({
     },
     [noComputador],
   );
+  const focarRecuperacaoDaMarca = useCallback(() => {
+    const caixa = formulario.current?.querySelector<HTMLElement>(
+      "[data-identidade-recuperacao]",
+    );
+    if (!caixa) {
+      irAoBloco("marca");
+      return;
+    }
+    setSecaoVisivel("marca");
+    caixa.scrollIntoView?.({
+      block: "center",
+      behavior: noComputador ? "instant" : "auto",
+    });
+    const acao =
+      caixa.querySelector<HTMLButtonElement>(
+        "[data-identidade-recuperacao-acao]:not(:disabled)",
+      ) ?? caixa.querySelector<HTMLButtonElement>("button:not(:disabled)");
+    (acao ?? caixa).focus({ preventScroll: true });
+  }, [irAoBloco, noComputador]);
+  useEffect(() => {
+    if (salvandoTudo || !devolverFoco.current || !active) return;
+    devolverFoco.current = false;
+    // Só depois do commit que reabilita o fieldset: focus() não alcança
+    // campo desabilitado, inclusive na validação de blocos mais adiante na fila.
+    const campoComErro =
+      [
+        ...(formulario.current?.querySelectorAll<HTMLElement>(
+          '[aria-invalid="true"]',
+        ) ?? []),
+      ].find(campoHabilitado) ??
+      (errosDeSalvar.contato
+        ? formulario.current?.querySelector<HTMLElement>("#settings-whatsapp")
+        : null);
+    if (campoComErro) {
+      campoComErro.scrollIntoView?.({
+        block: "center",
+        behavior: noComputador ? "instant" : "auto",
+      });
+      campoComErro.focus({ preventScroll: true });
+      return;
+    }
+    if (
+      errosDeSalvar.marca &&
+      formulario.current?.querySelector("[data-identidade-recuperacao]")
+    ) {
+      focarRecuperacaoDaMarca();
+      return;
+    }
+    botaoSalvar.current?.focus();
+  }, [
+    salvandoTudo,
+    active,
+    errosDeSalvar,
+    focarRecuperacaoDaMarca,
+    noComputador,
+  ]);
   useEffect(() => {
     if (secaoInicial === "contato" && active) irAoBloco("contato");
   }, [secaoInicial, active, irAoBloco]);
@@ -598,6 +684,62 @@ export const AdminAboutStoreView = memo(function AdminAboutStoreView({
       avisoDeFrete = `${taxa}Confira o alcance da entrega em Revisar frete.`;
     }
   }
+
+  const soResolverMarca =
+    !salvandoTudo &&
+    !marcaOcupada &&
+    alterados.length === 0 &&
+    marcaPrecisaResolver;
+  const statusDaBarra = salvandoTudo
+    ? "Salvando…"
+    : marcaEnviando
+      ? "Enviando imagem da marca…"
+      : marcaConferindo
+        ? "Conferindo marca…"
+        : alterados.length
+          ? `${alterados.length} ${alterados.length === 1 ? "alteração" : "alterações"} para salvar`
+          : situacaoDaMarca === "pendente"
+            ? "Marca aguarda confirmação"
+            : situacaoDaMarca === "conflito"
+              ? "Conflito na marca"
+              : remocaoBloqueada
+                ? "Endereço mantido para retirada"
+                : "Tudo salvo";
+  const detalheDaBarra = marcaOcupada
+    ? ["Marca", ...alterados.map((bloco) => bloco.rotulo)].join(" · ")
+    : alterados.length > 0
+      ? [
+          ...alterados.map((bloco) => bloco.rotulo),
+          ...(situacaoDaMarca === "pendente"
+            ? ["Marca aguarda confirmação"]
+            : situacaoDaMarca === "conflito"
+              ? ["Conflito na marca"]
+              : []),
+        ].join(" · ")
+      : marcaPrecisaResolver
+        ? "Resolva no bloco 1 antes de salvar"
+        : null;
+  const textoDoBotao = salvandoTudo
+    ? "Salvando…"
+    : marcaEnviando
+      ? "Enviando imagem…"
+      : marcaConferindo
+        ? "Conferindo marca…"
+        : alterados.length
+          ? "Salvar alterações"
+          : situacaoDaMarca === "pendente"
+            ? "Conferir marca"
+            : situacaoDaMarca === "conflito"
+              ? "Resolver conflito da marca"
+              : "Nada para salvar";
+  const botaoDesabilitado = soResolverMarca
+    ? !active || configFalhou
+    : !isLoaded ||
+      configFalhou ||
+      isOffline ||
+      salvandoTudo ||
+      marcaOcupada ||
+      !alterados.length;
 
   return (
     <div
@@ -747,6 +889,7 @@ export const AdminAboutStoreView = memo(function AdminAboutStoreView({
                   active={active}
                   onRegistrarSalvamento={registrarMarca}
                   onDirtyChange={setIdentidadePendente}
+                  onSituacaoChange={setSituacaoDaMarca}
                   onNavigate={onNavigate}
                 />
               </Suspense>
@@ -910,48 +1053,41 @@ export const AdminAboutStoreView = memo(function AdminAboutStoreView({
           >
             <span
               className={
-                alterados.length || remocaoBloqueada
+                alterados.length ||
+                marcaOcupada ||
+                marcaPrecisaResolver ||
+                remocaoBloqueada
                   ? "font-bold text-zinc-200"
                   : "font-bold text-emerald-500"
               }
             >
-              {salvandoTudo
-                ? "Salvando…"
-                : alterados.length
-                  ? `${alterados.length} ${alterados.length === 1 ? "alteração" : "alterações"} para salvar`
-                  : remocaoBloqueada
-                    ? "Endereço mantido para retirada"
-                    : "Tudo salvo"}
+              {statusDaBarra}
             </span>
-            {alterados.length > 0 && (
-              <span className="text-zinc-400">
-                {alterados.map((bloco) => bloco.rotulo).join(" · ")}
-              </span>
+            {detalheDaBarra && (
+              <span className="text-zinc-400">{detalheDaBarra}</span>
             )}
           </div>
           <button
             ref={botaoSalvar}
             type="button"
-            onClick={() => void salvarTudo()}
-            aria-disabled={
-              !isLoaded ||
-              configFalhou ||
-              isOffline ||
-              salvandoTudo ||
-              !alterados.length
-            }
+            onClick={() => {
+              if (soResolverMarca) {
+                if (active && !configFalhou) focarRecuperacaoDaMarca();
+                return;
+              }
+              void salvarTudo();
+            }}
+            aria-disabled={botaoDesabilitado}
             className="admin-barra-principal flex min-h-11 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-sm font-bold text-background transition-colors hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
-            {salvandoTudo ? (
+            {salvandoTudo || marcaOcupada ? (
               <RefreshCw aria-hidden="true" className="size-4 animate-spin" />
             ) : alterados.length > 0 ? (
               <Save aria-hidden="true" className="size-4" />
+            ) : marcaPrecisaResolver ? (
+              <AlertTriangle aria-hidden="true" className="size-4" />
             ) : null}
-            {salvandoTudo
-              ? "Salvando…"
-              : alterados.length
-                ? "Salvar alterações"
-                : "Nada para salvar"}
+            {textoDoBotao}
           </button>
         </div>
       </AcaoDaBarra>

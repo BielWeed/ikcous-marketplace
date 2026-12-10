@@ -280,7 +280,18 @@ describe("AdminProductsView — resposta antiga não muda a página de outra cat
     });
     expect(campo.value).toBe("Nome não salvo");
 
+    // Com nome digitado e não salvo, o Voltar pergunta antes de jogar fora.
     await voltar();
+    expect(globalThis.location.pathname).toBe("/admin-products");
+    expect(gaveta()).toBeDefined();
+    await clicar(
+      [...document.querySelectorAll("button")].find(
+        (botao) => botao.textContent?.trim() === "Descartar",
+      ),
+    );
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 60));
+    });
     expect(globalThis.location.pathname).toBe("/admin-products");
     expect(gaveta()).toBeUndefined();
     await voltar();

@@ -156,6 +156,8 @@ interface ProductViewProps {
   ) => unknown;
   onQuickBuy?: (product: Product, variantId?: string) => void;
   onNavigate?: (view: View, id?: string) => void;
+  /** True quando o produto já veio de consulta individual na rede (não do cache local). */
+  jaConferidoNaRede?: boolean;
 }
 
 export const ProductView = React.memo(function ProductView({
@@ -167,6 +169,7 @@ export const ProductView = React.memo(function ProductView({
   onAddToCartProduct,
   onQuickBuy,
   onNavigate,
+  jaConferidoNaRede,
 }: ProductViewProps) {
   const isReady = useDeferredRender(220);
   const [quantity, setQuantity] = useState(1);
@@ -237,6 +240,7 @@ export const ProductView = React.memo(function ProductView({
     loadingProducts,
     catalogoErro,
     catalogoDaRedeAplicado,
+    produtoReleituraErro,
     relerProduto,
   } = useStore();
   const {
@@ -513,6 +517,54 @@ export const ProductView = React.memo(function ProductView({
       }),
     [relerProduto, product.id, recarregarRecomendacoes],
   );
+
+  // Cliente recorrente que abre o link do produto vindo do cache offline
+  // (DataVault) enquanto o catálogo inteiro ainda baixa ou falhou: confere na
+  // hora só este produto na rede, tirando item pausado/excluído em centenas de
+  // ms sem esperar todas as páginas do catálogo.
+  const fichaMontadaRef = useRef(true);
+  useEffect(() => {
+    fichaMontadaRef.current = true;
+    return () => {
+      fichaMontadaRef.current = false;
+    };
+  }, []);
+  const [conferindoProduto, setConferindoProduto] = useState(false);
+  const conferindoProdutoRef = useRef(false);
+  const jaConferiuNaMontagemRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (catalogoDaRedeAplicado !== false || jaConferidoNaRede) return;
+    if (typeof relerProduto !== "function") return;
+    if (jaConferiuNaMontagemRef.current === product.id) return;
+    jaConferiuNaMontagemRef.current = product.id;
+    void Promise.resolve(relerProduto(product.id)).catch(() => {});
+  }, [catalogoDaRedeAplicado, jaConferidoNaRede, product.id, relerProduto]);
+
+  const conferenciaDoProdutoFalhou = produtoReleituraErro === product.id;
+  useEffect(() => {
+    if (!conferenciaDoProdutoFalhou || typeof relerProduto !== "function")
+      return;
+    const aoVoltarARede = () => {
+      void Promise.resolve(relerProduto(product.id)).catch(() => {});
+    };
+    window.addEventListener("online", aoVoltarARede);
+    return () => window.removeEventListener("online", aoVoltarARede);
+  }, [conferenciaDoProdutoFalhou, product.id, relerProduto]);
+
+  const tentarConferirProdutoDeNovo = useCallback(async () => {
+    if (conferindoProdutoRef.current || typeof relerProduto !== "function")
+      return;
+    conferindoProdutoRef.current = true;
+    setConferindoProduto(true);
+    try {
+      await relerProduto(product.id);
+    } catch {
+      // StoreContext já sinaliza a falha via `produtoReleituraErro`.
+    } finally {
+      conferindoProdutoRef.current = false;
+      if (fichaMontadaRef.current) setConferindoProduto(false);
+    }
+  }, [product.id, relerProduto]);
 
   useEffect(() => {
     setRecsVisible(false);
@@ -1124,6 +1176,8 @@ export const ProductView = React.memo(function ProductView({
         nome: product.name,
         preco: reais(precoExibido),
         link: urlDoProduto,
+        aPartirDe: Boolean(vitrine?.aPartirDe),
+        esgotado: isOutOfStock,
       });
       const shareData = {
         title: product.name,
@@ -1412,6 +1466,29 @@ export const ProductView = React.memo(function ProductView({
                   rows={3}
                   className="w-full resize-none break-all rounded-lg border border-zinc-200 bg-white p-2 font-mono text-sm text-zinc-900"
                 />
+              </div>
+            )}
+
+            {conferenciaDoProdutoFalhou && (
+              <div
+                role="status"
+                data-produto-peca="aviso-desatualizado"
+                className="mb-3 flex items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 text-[13px] leading-5 text-amber-800 dark:text-amber-300"
+              >
+                <p className="py-2">
+                  Não conseguimos conferir este produto agora. Preço e
+                  disponibilidade podem estar desatualizados.
+                </p>
+                <button
+                  type="button"
+                  disabled={conferindoProduto}
+                  onClick={() => {
+                    void tentarConferirProdutoDeNovo();
+                  }}
+                  className="min-h-11 shrink-0 rounded-xl px-2 font-bold underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  {conferindoProduto ? "Conferindo…" : "Tentar de novo"}
+                </button>
               </div>
             )}
 

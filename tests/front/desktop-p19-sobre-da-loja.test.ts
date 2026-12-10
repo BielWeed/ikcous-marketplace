@@ -69,6 +69,8 @@ const CLASSES_DO_CELULAR_NA_BASE = [
   "admin-barra-principal flex min-h-11 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-sm font-bold text-background transition-colors hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
   "size-4 animate-spin",
   "size-4",
+  // Ícone de alerta do botão Salvar (marca pendente): adição intencional.
+  "size-4",
 ];
 
 function elementos(texto: string) {

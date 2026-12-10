@@ -109,6 +109,13 @@ interface StoreContextType {
   /** Só fica true após aplicar uma resposta da rede nesta montagem, nunca do cofre. */
   catalogoDaRedeAplicado: boolean;
   /**
+   * `id` do produto cuja última releitura pontual (`relerProduto`) falhou por
+   * rede/servidor, ou `null` quando a conferência deu certo ou ainda não
+   * falhou. Limpa no próximo sucesso da releitura, na chegada do catálogo da
+   * rede ou em evento ao vivo daquele produto. Campo ACRESCENTADO e opcional.
+   */
+  produtoReleituraErro?: string | null;
+  /**
    * `true` enquanto `products` é só a PRIMEIRA página do catálogo: 1ª visita
    * (nada na tela) de loja com mais de uma página. A vitrine mostra a página
    * logo, e o resto continua baixando. Enquanto baixa, `loadingProducts`
@@ -792,6 +799,9 @@ export function StoreProvider({
   const [loadingProducts, setLoadingProducts] = useState(true);
   const [catalogoErro, setCatalogoErro] = useState(false);
   const [catalogoDaRedeAplicado, setCatalogoDaRedeAplicado] = useState(false);
+  const [produtoReleituraErro, setProdutoReleituraErro] = useState<
+    string | null
+  >(null);
   // Ver `catalogoParcial` em StoreContextType. O ref acompanha o estado para
   // quem decide fora do render (nova tentativa automática, leitura do cofre).
   const [catalogoParcial, setCatalogoParcial] = useState(false);
@@ -1659,6 +1669,7 @@ export function StoreProvider({
         timerDoCatalogoRef.current = null;
       }
       setCatalogoErro(false);
+      setProdutoReleituraErro(null);
 
       const mapped = comOQueOTempoRealTocou(
         (data as any[]).map((item: any) => mapProductFromDB(item)),
@@ -1785,6 +1796,7 @@ export function StoreProvider({
         (eventosAoVivoPorProdutoRef.current.get(id) ?? 0) !==
           eventosDoProdutoNaPartida ||
         eventosAoVivoSemProdutoRef.current !== eventosSemProdutoNaPartida;
+      let redeConfirmada = false;
       try {
         // A MESMA fonte do catálogo: a lojista vê os pausados (fonte do
         // painel, sem os excluídos); a cliente, só os à venda.
@@ -1805,6 +1817,10 @@ export function StoreProvider({
         );
         // Falha não é "o produto sumiu": a tela fica com o que tem.
         if (error) throw error;
+        redeConfirmada = true;
+        if (montadoRef.current) {
+          setProdutoReleituraErro((atual) => (atual === id ? null : atual));
+        }
         if (consultaNaPartida !== consultaDoCatalogoRef.current) return;
         if (tempoRealPassouNaFrente()) return;
         const relido = data ? mapProductFromDB(data) : null;
@@ -1839,6 +1855,14 @@ export function StoreProvider({
         else await vault.deleteById("products", id);
       } catch (err) {
         console.warn("[StoreContext] produto não relido:", err);
+        if (
+          !redeConfirmada &&
+          montadoRef.current &&
+          consultaNaPartida === consultaDoCatalogoRef.current &&
+          !tempoRealPassouNaFrente()
+        ) {
+          setProdutoReleituraErro(id);
+        }
       }
     },
     [usaFontePainel],
@@ -2274,6 +2298,9 @@ export function StoreProvider({
 
         if (event.eventType === "DELETE" && eventoId) {
           produtosTocadosNaConsultaRef.current?.set(eventoId, null);
+          setProdutoReleituraErro((atual) =>
+            atual === eventoId ? null : atual,
+          );
           setProducts(
             (prev) =>
               mesclarProdutoNaLista(prev, {
@@ -2291,6 +2318,9 @@ export function StoreProvider({
           const atualizado = await vault.getById<Product>("products", eventoId);
           if (atualizado) {
             produtosTocadosNaConsultaRef.current?.set(eventoId, atualizado);
+            setProdutoReleituraErro((atual) =>
+              atual === eventoId ? null : atual,
+            );
             setProducts(
               (prev) =>
                 mesclarProdutoNaLista(prev, {
@@ -2313,6 +2343,7 @@ export function StoreProvider({
           paginasJaLidasRef.current = null;
           setCatalogoParcial(false);
         }
+        setProdutoReleituraErro(null);
         setProducts(freshProducts);
       } catch (err) {
         // Leitura do cofre falhou -- manter o que já está na tela é
@@ -2381,6 +2412,7 @@ export function StoreProvider({
       loadingProducts,
       catalogoErro,
       catalogoDaRedeAplicado,
+      produtoReleituraErro,
       catalogoParcial,
       configIndisponivel,
       updateConfig,
@@ -2397,6 +2429,7 @@ export function StoreProvider({
       loadingProducts,
       catalogoErro,
       catalogoDaRedeAplicado,
+      produtoReleituraErro,
       catalogoParcial,
       configIndisponivel,
       updateConfig,

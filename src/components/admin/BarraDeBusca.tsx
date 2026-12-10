@@ -51,8 +51,9 @@ interface BarraDeBuscaProps {
   readonly onAbrirFiltros?: () => void;
   readonly onLimpar?: () => void;
   readonly onGerenciarCategorias?: () => void;
-  /** Presente enquanto o gerenciador aberto a partir dos Filtros pode fechar. */
-  readonly onFecharCategorias?: () => void;
+  /** Presente enquanto o gerenciador aberto a partir dos Filtros pode fechar.
+   * Devolve `false` quando a folha continuou aberta (pergunta de descarte ou gravação em voo). */
+  readonly onFecharCategorias?: () => unknown;
   readonly children?: ReactNode;
 }
 
@@ -148,10 +149,14 @@ export function BarraDeBusca({
   const [aberta, setAberta] = useState(false);
   // Filtros → Categorias troca o conteúdo da camada, não a entrada. Assim, o
   // back() assíncrono de fechar Filtros não pode consumir a entrada da gaveta.
-  useVoltarFechaAFolha(aberta || !!onFecharCategorias, () => {
-    if (onFecharCategorias) onFecharCategorias();
-    else setAberta(false);
-  });
+  useVoltarFechaAFolha(
+    aberta || !!onFecharCategorias,
+    () => {
+      if (onFecharCategorias) return onFecharCategorias();
+      setAberta(false);
+    },
+    true,
+  );
   const botaoFiltros = useRef<HTMLButtonElement>(null);
   const faixaDeOpcoes = useRef<HTMLDivElement>(null);
   const escolhida = opcoes.find((opcao) => opcao.selecionada)?.valor;

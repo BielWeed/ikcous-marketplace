@@ -167,6 +167,16 @@ function TabWrapper({
   );
 }
 
+// Abas principais da cliente rolam dentro do <TabWrapper>
+// (`.active-scroll-container`), enquanto `<main>` recebe `overflow-y-hidden`.
+const ABAS_PRINCIPAIS_CLIENTE: readonly View[] = [
+  "home",
+  "favorites",
+  "cart",
+  "orders",
+  "profile",
+];
+
 // Nome falado da tela principal ao trocar de tela (região de aviso do App).
 // As outras telas ficam sem nome: o aviso fica vazio.
 const NOME_DA_TELA = new Map<string, string>([
@@ -727,9 +737,7 @@ const AppContent = () => {
   const [, setVisualBottomOffset] = useState(0);
   const [isKeyboardOpen, setIsKeyboardOpen] = useState(false);
 
-  const isMainTab = ["home", "favorites", "cart", "orders", "profile"].includes(
-    currentView,
-  );
+  const isMainTab = ABAS_PRINCIPAIS_CLIENTE.includes(currentView);
   const [transitionScroll, setTransitionScroll] = useState({
     oldScroll: 0,
     newScroll: 0,
@@ -1317,9 +1325,11 @@ const AppContent = () => {
         selectedProductIdRef.current === (id || null)
       ) {
         cancelarPreloadPendente({ view, id });
-        const scrollContainer = view.startsWith("admin")
-          ? document.querySelector(".active-scroll-container")
-          : mainRef.current;
+        const scrollContainer =
+          view.startsWith("admin") || ABAS_PRINCIPAIS_CLIENTE.includes(view)
+            ? (document.querySelector(".active-scroll-container") ??
+              mainRef.current)
+            : mainRef.current;
         if (scrollContainer) {
           scrollContainer.scrollTo({ top: 0, behavior: "smooth" });
         }
@@ -1444,9 +1454,12 @@ const AppContent = () => {
       // Handle click on same active tab/view (Scroll to Top)
       if (!isReallyDifferent) {
         cancelarPreloadPendente({ view: targetView, id });
-        const scrollContainer = targetView.startsWith("admin")
-          ? document.querySelector(".active-scroll-container")
-          : mainRef.current;
+        const scrollContainer =
+          targetView.startsWith("admin") ||
+          ABAS_PRINCIPAIS_CLIENTE.includes(targetView)
+            ? (document.querySelector(".active-scroll-container") ??
+              mainRef.current)
+            : mainRef.current;
         if (scrollContainer) {
           scrollContainer.scrollTo({ top: 0, behavior: "smooth" });
         }
@@ -3625,6 +3638,7 @@ const AppContent = () => {
               // anterior atravessam para a tela do novo.
               key: `product-detail-${product.id}`,
               product: product,
+              jaConferidoNaRede: !getProductById(products, product.id),
               // Pelos ids guardados, como o toque decide: `favorites` só tem o
               // que o catálogo já trouxe, e o produto lido sozinho ficaria vazio.
               isFavorite: isFavorite(product.id),

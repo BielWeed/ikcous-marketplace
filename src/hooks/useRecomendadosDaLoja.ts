@@ -4,6 +4,7 @@ import {
 } from "@/components/admin/settings/TransportadorasCard";
 import { useEmailDaLoja } from "@/hooks/useEmailDaLoja";
 import { type FatoDoEmail, fatoDoEmail } from "@/lib/passos-recomendados";
+import { relerPagamentoPeloAppNoPainel } from "@/lib/reler-pagamento-pelo-app";
 import { useEffect, useRef, useState } from "react";
 
 /**
@@ -35,6 +36,7 @@ export function useRecomendadosDaLoja(active?: boolean): RecomendadosLidos {
   // O e-mail já se lê sozinho ao montar; a transportadora ainda não leu nunca.
   const ultimaDoEmail = useRef(0);
   const ultimaDoFrete = useRef(0);
+  const ultimaDoPix = useRef(0);
   // Só a leitura mais recente escreve: resposta atrasada de uma ida anterior
   // não sobrescreve a nova (mesmo cuidado de AdminSettingsView).
   const leituraDaVez = useRef(0);
@@ -61,6 +63,10 @@ export function useRecomendadosDaLoja(active?: boolean): RecomendadosLidos {
         );
       });
     };
+    const lerPix = () => {
+      ultimaDoPix.current = Date.now();
+      void relerPagamentoPeloAppNoPainel();
+    };
 
     const aoSalvarEmail = () => {
       if (visivel) lerEmail();
@@ -82,6 +88,7 @@ export function useRecomendadosDaLoja(active?: boolean): RecomendadosLidos {
         lerEmail();
       if (agora - ultimaDoFrete.current >= INTERVALO_ENTRE_LEITURAS_MS)
         lerFrete();
+      if (agora - ultimaDoPix.current >= INTERVALO_ENTRE_LEITURAS_MS) lerPix();
     }
 
     return () => {
