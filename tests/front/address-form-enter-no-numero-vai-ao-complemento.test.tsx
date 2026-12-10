@@ -109,6 +109,7 @@ describe("AddressForm — Enter no campo Número", () => {
   afterEach(() => {
     act(() => raiz.unmount());
     hospedeiro.remove();
+    sessionStorage.clear();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });

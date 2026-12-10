@@ -122,6 +122,7 @@ describe("AddressFormView — grava só o que a cliente mudou", () => {
       raiz.unmount();
     });
     hospedeiro.remove();
+    sessionStorage.clear();
     vi.unstubAllGlobals();
   });
 

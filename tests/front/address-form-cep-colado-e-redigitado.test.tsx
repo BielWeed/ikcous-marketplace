@@ -152,6 +152,7 @@ describe("AddressForm — CEP colado com máscara e CEP redigitado", () => {
       raiz.unmount();
     });
     hospedeiro.remove();
+    sessionStorage.clear();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });

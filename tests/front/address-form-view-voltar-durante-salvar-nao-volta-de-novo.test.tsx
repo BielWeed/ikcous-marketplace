@@ -137,6 +137,7 @@ describe("AddressFormView — Voltar do aparelho durante o Salvar", () => {
       raiz.unmount();
     });
     hospedeiro.remove();
+    sessionStorage.clear();
     vi.unstubAllGlobals();
   });
 

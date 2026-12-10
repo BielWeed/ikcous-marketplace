@@ -129,6 +129,7 @@ describe("AddressForm — cidade e UF editadas à mão sobrevivem à re-busca do
   afterEach(() => {
     act(() => raiz.unmount());
     hospedeiro.remove();
+    sessionStorage.clear();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });

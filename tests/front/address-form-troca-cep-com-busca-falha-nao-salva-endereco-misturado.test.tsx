@@ -91,6 +91,7 @@ describe("AddressForm — trocar o CEP com a busca fora do ar não salva endere�
       raiz.unmount();
     });
     hospedeiro.remove();
+    sessionStorage.clear();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });

@@ -80,6 +80,7 @@ describe("AddressForm — rua manual pertence ao CEP para o qual foi digitada", 
       raiz.unmount();
     });
     hospedeiro.remove();
+    sessionStorage.clear();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
