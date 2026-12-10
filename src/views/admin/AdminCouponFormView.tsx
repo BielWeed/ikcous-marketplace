@@ -29,6 +29,7 @@ import { NOMES_DO_PAINEL } from "@/config/nomes-do-painel";
 import { useStore } from "@/contexts/StoreContext";
 import { useCoupons } from "@/hooks/useCoupons";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
+import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
 import { codigoDoCupomParaSalvar } from "@/lib/codigo-do-cupom";
 import {
   AVISO_CUPOM_PODE_COBRIR_A_COMPRA,
@@ -174,6 +175,33 @@ function dinheiroDoTexto(texto: string): number {
   return /\s/.test(limpo) ? Number.NaN : (parseValorBR(limpo) ?? Number.NaN);
 }
 
+// Só número monetário com 3+ casas depois da vírgula (ou notação científica no
+// número cru): texto com "e" ("sem", "zero", "10 reais") segue para a mensagem
+// de valor inválido; "1e2"/"1e-3" viram NaN no parseValorBR e também são
+// recusados lá.
+function dinheiroComMaisDeDuasCasas(
+  textoDigitado: string | null,
+  numero: number,
+): boolean {
+  if (textoDigitado === null) {
+    if (!Number.isFinite(numero)) return false;
+    const texto = String(numero);
+    return texto.includes("e") || (texto.split(".")[1] ?? "").length > 2;
+  }
+  const limpo = textoDigitado.trim().replace(/^R\$\s*/i, "");
+  const partes = limpo.split(",");
+  if (partes.length !== 2) return false;
+  const [inteira = "", decimal = ""] = partes;
+  if (!/^\d{3,}$/.test(decimal)) return false;
+  if (/^\d+$/.test(inteira)) return true;
+  const grupos = inteira.split(".");
+  return (
+    grupos.length > 1 &&
+    /^\d{1,3}$/.test(grupos[0] ?? "") &&
+    grupos.slice(1).every((g) => /^\d{3}$/.test(g))
+  );
+}
+
 function ErroDoCampo({
   id,
   mensagem,
@@ -264,6 +292,11 @@ function FormularioDoCupom({
   const limiteDigitadoRef = useRef<string | null>(null);
   // Validade que já passou: pergunta antes de salvar (como o editor de banner).
   const [confirmarVencido, setConfirmarVencido] = useState(false);
+  useVoltarFechaAFolha(
+    confirmarVencido,
+    () => setConfirmarVencido(false),
+    true,
+  );
   const vencidoConfirmadoRef = useRef(false);
   const salvandoRef = useRef(false);
   // Texto do campo de data enquanto a data digitada ainda está incompleta.
@@ -273,6 +306,12 @@ function FormularioDoCupom({
   // salvar, para não piscar enquanto ela ainda digita o ano.
   const campoValidadeRef = useRef<HTMLInputElement>(null);
   const [avisarValidade, setAvisarValidade] = useState(false);
+  // Espelha `validity.badInput` para habilitar "Limpar validade" sem ler o ref
+  // no render; `limpezaValidade` remonta o `<input type="date">` ao limpar para
+  // apagar o texto parcial mantido pelo navegador quando `value` já era "".
+  const [validadeIncompletaNoCampo, setValidadeIncompletaNoCampo] =
+    useState(false);
+  const [limpezaValidade, setLimpezaValidade] = useState(0);
   // Vale o que o campo diz NA HORA: o navegador deixa o value vazio (com
   // `badInput`) em 31/02 ou em dia e mês sem ano, e nem sempre dispara evento.
   const validadeDigitadaNaoEntendida = () =>
@@ -583,13 +622,10 @@ function FormularioDoCupom({
       const lido = lidoAoAbrirRef.current ?? initialData;
       const valorIntocado =
         isEditing && value === lido.value && formData.type === lido.type;
-      const textoDoValor = (textoValorFixo ?? String(value)).trim();
       if (
         formData.type === "fixed" &&
         !valorIntocado &&
-        (textoDoValor.includes("e") ||
-          (textoDoValor.split(textoValorFixo === null ? "." : ",")[1] ?? "")
-            .length > 2)
+        dinheiroComMaisDeDuasCasas(textoValorFixo, value)
       ) {
         recusarCampo(
           "value",
@@ -617,12 +653,9 @@ function FormularioDoCupom({
       // mínimo ela não mexeu não é barrado por isso.
       const minimoIntocado =
         isEditing && minPurchase === (lido.minPurchase ?? 0);
-      const textoDoMinimo = (textoMinimo ?? String(minPurchase)).trim();
       if (
         !minimoIntocado &&
-        (textoDoMinimo.includes("e") ||
-          (textoDoMinimo.split(textoMinimo === null ? "." : ",")[1] ?? "")
-            .length > 2)
+        dinheiroComMaisDeDuasCasas(textoMinimo, minPurchase)
       ) {
         recusarCampo(
           "minPurchase",
@@ -681,6 +714,9 @@ function FormularioDoCupom({
       // salvar assim gravava o cupom SEM validade, ou mantinha a antiga, com
       // aviso de sucesso. Barra aqui; apagar o campo de propósito segue valendo.
       if (validadeDigitadaNaoEntendida()) {
+        setValidadeIncompletaNoCampo(
+          campoValidadeRef.current?.validity?.badInput === true,
+        );
         setAvisarValidade(true);
         toast.error(AVISO_VALIDADE_INCOMPLETA);
         campoValidadeRef.current?.focus();
@@ -1323,6 +1359,7 @@ function FormularioDoCupom({
                       // edição: preserve o número original (inclusive legado).
                       if (
                         !percentual &&
+                        Number.isFinite(formData.value) &&
                         val === dinheiroParaEditar(formData.value)
                       )
                         return;
@@ -1496,6 +1533,7 @@ function FormularioDoCupom({
                     className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-sky-300"
                   />
                   <Input
+                    key={limpezaValidade}
                     id="coupon-valid-until"
                     name="validUntil"
                     type="date"
@@ -1512,15 +1550,39 @@ function FormularioDoCupom({
                         : "coupon-valid-until-dica"
                     }
                     disabled={isOffline || isSubmitting}
-                    onBlur={() =>
-                      setAvisarValidade(validadeDigitadaNaoEntendida())
+                    onInput={(e) => {
+                      const incompleta =
+                        e.currentTarget.validity?.badInput === true;
+                      setValidadeIncompletaNoCampo(incompleta);
+                      if (
+                        !incompleta &&
+                        !e.currentTarget.value &&
+                        rascunhoValidade === null
+                      ) {
+                        setAvisarValidade(false);
+                      }
+                    }}
+                    onKeyUp={(e) =>
+                      setValidadeIncompletaNoCampo(
+                        e.currentTarget.validity?.badInput === true,
+                      )
                     }
+                    onBlur={() => {
+                      const incompleta =
+                        campoValidadeRef.current?.validity?.badInput === true;
+                      setValidadeIncompletaNoCampo(incompleta);
+                      setAvisarValidade(
+                        rascunhoValidade !== null || incompleta,
+                      );
+                    }}
                     onChange={(e) => {
                       if (!e.target.value) {
+                        const incompleta = e.target.validity?.badInput === true;
+                        setValidadeIncompletaNoCampo(incompleta);
                         setRascunhoValidade(null);
                         // Vazio com `badInput` = data incompleta, não "sem
                         // validade": o aviso continua se já estava na tela.
-                        if (!e.target.validity?.badInput) {
+                        if (!incompleta) {
                           setAvisarValidade(false);
                         }
                         setFormData({ ...formData, validUntil: undefined });
@@ -1530,6 +1592,7 @@ function FormularioDoCupom({
                         e.target.value,
                       );
                       if (validade) {
+                        setValidadeIncompletaNoCampo(false);
                         setRascunhoValidade(null);
                         setAvisarValidade(false);
                         setFormData({
@@ -1542,6 +1605,9 @@ function FormularioDoCupom({
                       // dígito) ainda não é data. Guarda o texto para o campo
                       // não ser esvaziado no meio da digitação; a validade só
                       // é gravada quando a data fica válida.
+                      setValidadeIncompletaNoCampo(
+                        e.target.validity?.badInput === true,
+                      );
                       setRascunhoValidade(e.target.value);
                     }}
                     className={`${CAMPO} pl-10`}
@@ -1564,8 +1630,20 @@ function FormularioDoCupom({
                 )}
                 <button
                   type="button"
-                  disabled={isOffline || isSubmitting || !formData.validUntil}
+                  disabled={
+                    isOffline ||
+                    isSubmitting ||
+                    (!formData.validUntil &&
+                      rascunhoValidade === null &&
+                      !validadeIncompletaNoCampo &&
+                      !avisarValidade)
+                  }
                   onClick={() => {
+                    if (campoValidadeRef.current) {
+                      campoValidadeRef.current.value = "";
+                    }
+                    setLimpezaValidade((n) => n + 1);
+                    setValidadeIncompletaNoCampo(false);
                     setRascunhoValidade(null);
                     setAvisarValidade(false);
                     setFormData({ ...formData, validUntil: undefined });

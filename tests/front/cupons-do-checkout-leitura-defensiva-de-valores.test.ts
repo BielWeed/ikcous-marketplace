@@ -30,7 +30,7 @@ const linha = (extra: Record<string, unknown> = {}) => ({
 describe("cupons do checkout — linha incoerente da RPC", () => {
   it("mínimo, falta e desconto negativos viram zero; 'aplica' só vale com true de verdade", () => {
     const [negativos] = lerCuponsDoCheckout([
-      linha({ minimo: -50, falta: -30, desconto: -5 }),
+      linha({ minimo: -50, falta: -30, desconto: -5, aplica: false }),
     ]);
     expect(negativos.minimo).toBe(0);
     expect(negativos.falta).toBe(0);
