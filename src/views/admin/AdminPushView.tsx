@@ -2908,7 +2908,7 @@ export const AdminPushView = memo(function AdminPushView({
                         isOffline || religandoAvisos || desligandoAvisos
                       }
                       aria-busy={religandoAvisos}
-                      className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-solid border-admin-border bg-white/5 min-h-12 px-3 py-2 text-xs font-bold uppercase tracking-wider text-zinc-300 hover:bg-white/10 motion-safe:active:scale-95 disabled:cursor-not-allowed disabled:opacity-60"
+                      className="flex min-h-12 w-full items-center justify-center gap-1.5 rounded-lg border border-solid border-admin-border bg-white/5 px-3 py-2 text-xs font-bold uppercase tracking-wider text-zinc-300 hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-60 motion-safe:active:scale-95"
                     >
                       <RefreshCw
                         className={`size-3 text-zinc-300 ${religandoAvisos ? "motion-safe:animate-spin" : ""}`}
@@ -2924,7 +2924,7 @@ export const AdminPushView = memo(function AdminPushView({
                         isOffline || religandoAvisos || desligandoAvisos
                       }
                       aria-busy={desligandoAvisos}
-                      className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-solid border-admin-border bg-white/5 min-h-12 px-3 py-2 text-xs font-bold uppercase tracking-wider text-zinc-300 hover:bg-white/10 motion-safe:active:scale-95 disabled:cursor-not-allowed disabled:opacity-60"
+                      className="flex min-h-12 w-full items-center justify-center gap-1.5 rounded-lg border border-solid border-admin-border bg-white/5 px-3 py-2 text-xs font-bold uppercase tracking-wider text-zinc-300 hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-60 motion-safe:active:scale-95"
                     >
                       <BellOff className="size-3 text-zinc-300" />
                       {desligandoAvisos
