@@ -250,6 +250,10 @@ const MSG_CODIGO_BARRAS_FORMATO_INVALIDO =
   "Só letras, números e hífen, de 4 a 64 caracteres.";
 const MSG_CODIGO_BARRAS_DUPLICADO_NA_TELA =
   "Este código já está em outra variação deste produto.";
+const MSG_VARIACOES_CODIGO_BARRAS_DUPLICADO =
+  "Duas variações deste produto estão com o mesmo código de barras. Troque ou limpe uma delas antes de salvar.";
+const MSG_VARIACOES_SKU_DUPLICADO =
+  "Duas variações deste produto estão com o mesmo código interno (SKU). Troque ou limpe um deles antes de salvar.";
 
 /** O campo "Preço diferente nesta variação" está com um valor, e esse valor é
  * zero ("0,00", "0.00", "0"). Vazio NÃO conta: vazio é "use o preço do
@@ -2517,37 +2521,57 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
   }, [formData.sku]);
 
   useEffect(() => {
-    // C5.2: formato do código de barras do PRODUTO e duplicidade DENTRO da
-    // tela (o próprio código contra o de cada variação, e as variações
-    // entre si) — sem rede. A duplicidade contra o CATÁLOGO inteiro mora em
-    // `conferirCodigoNoBanco` (chamada no blur), que escreve em
-    // `codigoBarrasErroRede`, um estado À PARTE: se estivesse aqui,
-    // qualquer mudança em `formData.variants` (editar o estoque de uma
-    // variação, por exemplo) apagaria sozinha o aviso "já está em outro
-    // produto" que o blur tinha acabado de achar.
+    // C5.2: formato do código de barras do PRODUTO e duplicidade dele contra
+    // as variações na tela — sem rede. A duplicidade ENTRE variações é
+    // calculada à parte (`variacaoComCodigoBarrasDuplicado`) para não mostrar
+    // erro no campo do produto-pai enquanto a lojista inverte códigos entre
+    // duas variações (ex.: P ↔ M). A duplicidade contra o CATÁLOGO inteiro mora
+    // em `conferirCodigoNoBanco` (chamada no blur), que escreve em
+    // `codigoBarrasErroRede`, um estado À PARTE: se estivesse aqui, qualquer
+    // mudança em `formData.variants` (editar o estoque de uma variação, por
+    // exemplo) apagaria sozinha o aviso "já está em outro produto" que o blur
+    // tinha acabado de achar.
     const normalizado = normalizarCodigoBarras(formData.codigoBarras);
     if (normalizado && !REGEX_CODIGO_BARRAS.test(normalizado)) {
       setCodigoBarrasErroLocal(MSG_CODIGO_BARRAS_FORMATO_INVALIDO);
       return;
     }
+    const duplicadoComProduto =
+      !!normalizado &&
+      formData.variants.some(
+        (variante) =>
+          normalizarCodigoBarras(variante.codigoBarras || "") === normalizado,
+      );
+    setCodigoBarrasErroLocal(
+      duplicadoComProduto ? MSG_CODIGO_BARRAS_DUPLICADO_NA_TELA : "",
+    );
+  }, [formData.codigoBarras, formData.variants]);
+
+  const variacaoComCodigoBarrasDuplicado = useMemo(() => {
     const vistos = new Set<string>();
-    if (normalizado) vistos.add(normalizado);
-    let duplicadoNaTela = false;
     for (const variante of formData.variants) {
       const codigoVariante = normalizarCodigoBarras(
         variante.codigoBarras || "",
       );
       if (!codigoVariante) continue;
-      if (vistos.has(codigoVariante)) {
-        duplicadoNaTela = true;
-        break;
-      }
+      if (vistos.has(codigoVariante)) return true;
       vistos.add(codigoVariante);
     }
-    setCodigoBarrasErroLocal(
-      duplicadoNaTela ? MSG_CODIGO_BARRAS_DUPLICADO_NA_TELA : "",
-    );
-  }, [formData.codigoBarras, formData.variants]);
+    return false;
+  }, [formData.variants]);
+
+  const variacaoComSkuDuplicado = useMemo(() => {
+    const vistos = new Set<string>();
+    for (const variante of formData.variants) {
+      const skuVariante = variante.sku
+        ? variante.sku.trim().toUpperCase().replace(/\s+/g, "-")
+        : "";
+      if (!skuVariante) continue;
+      if (vistos.has(skuVariante)) return true;
+      vistos.add(skuVariante);
+    }
+    return false;
+  }, [formData.variants]);
 
   useEffect(() => {
     // O código do produto mudou: o veredito de rede anterior (achado no
@@ -2702,8 +2726,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
         return "";
       }
 
-      const idDoProprio =
-        alvo === "produto" ? idDoProdutoAtual : idDaVariacao;
+      const idDoProprio = alvo === "produto" ? idDoProdutoAtual : idDaVariacao;
       const ehOProprio =
         alvo === "produto"
           ? resposta.origem === "produto" &&
@@ -3680,13 +3703,14 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
 
     // O SKU da variação é único na loja inteira (product_variants_sku_key):
     // dois iguais NESTE produto são recusados pelo banco na hora de gravar,
-    // sem dizer qual. Aqui a lojista lê qual é, antes de perder o cadastro.
-    // Compara do jeito que será gravado (`sanitizedVarSku` já é maiúsculo e
-    // sem espaço; os já salvos passam pela mesma conta no envio).
-    if (sanitizedVarSku) {
+    // sem dizer qual. Ao criar variação nova, recusa na hora antes de entrar
+    // na lista. Ao EDITAR uma variação existente, permite o estado temporário
+    // para possibilitar inverter SKU entre variações (ex.: P ↔ M); o botão de
+    // salvar do produto fica bloqueado (`variacaoComSkuDuplicado`) até a outra
+    // variação soltar o código.
+    if (sanitizedVarSku && !editingVariant) {
       const dona = formData.variants.find(
         (v) =>
-          v.id !== editingVariant?.id &&
           !!v.sku &&
           v.sku.trim().toUpperCase().replace(/\s+/g, "-") === sanitizedVarSku,
       );
@@ -3703,14 +3727,14 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
       }
     }
 
-    // O mesmo código de barras em duas variações: a repetida sai na hora, com o
-    // nome de quem já tem o código. Sem isto ela entrava na lista (ainda não
-    // está no banco) e o erro só aparecia no campo do PRODUTO, longe da causa.
-    // Compara como será gravado (sem espaços), igual ao SKU acima.
-    if (sanitizedVarCodigoBarras) {
+    // O mesmo código de barras em duas variações: ao criar variação nova,
+    // recusa na hora com o nome de quem já tem o código. Ao EDITAR uma
+    // variação existente, permite o estado temporário para possibilitar
+    // inverter códigos entre variações (ex.: P ↔ M); o botão de salvar do
+    // produto fica bloqueado (`variacaoComCodigoBarrasDuplicado`) até resolver.
+    if (sanitizedVarCodigoBarras && !editingVariant) {
       const donaDoCodigo = formData.variants.find(
         (v) =>
-          v.id !== editingVariant?.id &&
           !!v.codigoBarras &&
           normalizarCodigoBarras(v.codigoBarras) === sanitizedVarCodigoBarras,
       );
@@ -4205,6 +4229,14 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
     const campoComErro = idDoPrimeiroCampoComErro();
     if (campoComErro) {
       mostrarEFocarCampo(campoComErro);
+      return;
+    }
+    if (variacaoComCodigoBarrasDuplicado) {
+      toast.error(MSG_VARIACOES_CODIGO_BARRAS_DUPLICADO);
+      return;
+    }
+    if (variacaoComSkuDuplicado) {
+      toast.error(MSG_VARIACOES_SKU_DUPLICADO);
       return;
     }
     // A categoria escolhida pode ter sido renomeada ou apagada em OUTRO aparelho
@@ -5147,6 +5179,8 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
     Number(formData.stock) >= 0 &&
     !skuError &&
     !codigoBarrasError &&
+    !variacaoComCodigoBarrasDuplicado &&
+    !variacaoComSkuDuplicado &&
     !priceError &&
     (!costError || costError.startsWith("Aviso")) &&
     !originalPriceError &&
@@ -5163,6 +5197,8 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
   const temErroNoCampo = !!(
     skuError ||
     codigoBarrasError ||
+    variacaoComCodigoBarrasDuplicado ||
+    variacaoComSkuDuplicado ||
     priceError ||
     (costError && !costError.startsWith("Aviso")) ||
     originalPriceError ||
@@ -7577,6 +7613,22 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                           </AdminHelpModal>
                         )}
                       </AnimatePresence>
+
+                      {(variacaoComCodigoBarrasDuplicado ||
+                        variacaoComSkuDuplicado) && (
+                        <div className="space-y-1 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4">
+                          {variacaoComCodigoBarrasDuplicado && (
+                            <p className="text-xs font-medium leading-relaxed text-amber-300">
+                              {MSG_VARIACOES_CODIGO_BARRAS_DUPLICADO}
+                            </p>
+                          )}
+                          {variacaoComSkuDuplicado && (
+                            <p className="text-xs font-medium leading-relaxed text-amber-300">
+                              {MSG_VARIACOES_SKU_DUPLICADO}
+                            </p>
+                          )}
+                        </div>
+                      )}
 
                       <div className="space-y-3">
                         {formData.variants.length === 0 ? (

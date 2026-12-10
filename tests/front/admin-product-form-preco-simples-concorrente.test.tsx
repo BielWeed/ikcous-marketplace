@@ -193,7 +193,7 @@ beforeEach(() => {
     descricao: "Branca 300ml",
     preco_venda: 50,
     custo: 20,
-    preco_original: 70,
+    preco_original: 150,
     estoque: 10,
     categoria: "Geral",
     ativo: true,
@@ -263,7 +263,9 @@ describe("produto sem variações — conflito de preço e venda concorrente", (
     expect(banco.gravacoes).toBe(0);
     expect(host.textContent).not.toContain("Alterações prontas para salvar");
     const alerta = host.querySelector('[role="alert"]')?.textContent ?? "";
-    expect(alerta).toMatch(/Preço de venda.*Atual:.*120,00.*Digitado:.*105,00/s);
+    expect(alerta).toMatch(
+      /Preço de venda.*Atual:.*120,00.*Digitado:.*105,00/s,
+    );
 
     // Sem confirmar, clicar em Salvar novamente continua barrando a gravação.
     await salvar();
