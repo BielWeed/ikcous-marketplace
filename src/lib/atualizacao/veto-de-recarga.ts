@@ -23,16 +23,23 @@ import { decidirMomentoSeguro } from "./momento-seguro";
 import { marcarRecargaPendente } from "./recarga-pendente";
 
 let avaliador: (() => boolean) | null = null;
+let avaliadorDeTrabalhoNaoSalvo: (() => boolean) | null = null;
 
 /** Registra (ou, com `null`, remove) quem responde ao vivo se o momento é
  * seguro. Um por vez: o instalador montado. Devolve a função que desfaz SÓ o
  * que este registro fez (se outro avaliador entrou depois, ela não o remove). */
 export function definirAvaliadorDeMomentoSeguro(
   novo: (() => boolean) | null,
+  trabalhoNaoSalvo?: (() => boolean) | null,
 ): () => void {
   avaliador = novo;
+  avaliadorDeTrabalhoNaoSalvo =
+    novo === null ? null : (trabalhoNaoSalvo ?? null);
   return () => {
-    if (avaliador === novo) avaliador = null;
+    if (avaliador === novo) {
+      avaliador = null;
+      avaliadorDeTrabalhoNaoSalvo = null;
+    }
   };
 }
 
@@ -55,6 +62,18 @@ export function momentoSeguroAgora(): boolean {
     return avaliador();
   } catch {
     return false;
+  }
+}
+
+/** `true` = há trabalho não salvo registrado pelo instalador (ex.: formulário
+ * sujo no painel). Sem avaliador registrado: `false`; avaliador com defeito
+ * vale como `true` (na dúvida, não se recarrega por cima do trabalho). */
+export function haTrabalhoNaoSalvoAgora(): boolean {
+  if (avaliadorDeTrabalhoNaoSalvo === null) return false;
+  try {
+    return avaliadorDeTrabalhoNaoSalvo();
+  } catch {
+    return true;
   }
 }
 
