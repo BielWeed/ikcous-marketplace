@@ -127,7 +127,9 @@ vi.mock("@/components/ui/custom/ShippingCalculator", async () => {
       useEffect(() => {
         onStatusChange?.(estado.statusDoFrete);
       }, [onStatusChange]);
-      return <div data-testid="calculadora">{estado.mensagemDaCalculadora}</div>;
+      return (
+        <div data-testid="calculadora">{estado.mensagemDaCalculadora}</div>
+      );
     },
   };
 });

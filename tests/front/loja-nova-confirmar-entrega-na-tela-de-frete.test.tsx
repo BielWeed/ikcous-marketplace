@@ -370,7 +370,7 @@ describe("AdminShippingView: confirmar entrega na própria tela em loja nova", (
     );
   });
 
-  it("salvar SÓ mototáxi em loja nova grava o mototáxi e confirma a entrega junto", async () => {
+  it("salvar SÓ mototáxi em loja nova não liga a entrega sem a lojista pedir", async () => {
     await montar();
 
     const painelLocal = hospedeiro.querySelector<HTMLButtonElement>(
@@ -393,13 +393,10 @@ describe("AdminShippingView: confirmar entrega na própria tela em loja nova", (
       p_whatsapp: "5531987654321",
       p_nome: null,
     });
-    expect(updateConfig).toHaveBeenCalledExactlyOnceWith(
-      { entregaConfirmada: true },
-      { silentSuccess: true },
-    );
+    expect(updateConfig).not.toHaveBeenCalled();
   });
 
-  it("salvar SÓ transportadoras em loja nova confirma a entrega junto com os provedores", async () => {
+  it("salvar SÓ transportadoras em loja nova não liga a entrega na cidade", async () => {
     estado.config = configLojaNova({ shippingCoverage: "national" });
     await montar();
 
@@ -419,10 +416,7 @@ describe("AdminShippingView: confirmar entrega na própria tela em loja nova", (
       await esperarMicrotarefas();
     });
 
-    expect(updateConfig).toHaveBeenCalledExactlyOnceWith(
-      { entregaConfirmada: true },
-      { silentSuccess: true },
-    );
+    expect(updateConfig).not.toHaveBeenCalled();
     expect(invoke).toHaveBeenCalledWith("calculate-shipping", {
       body: {
         action: "save_active_providers",

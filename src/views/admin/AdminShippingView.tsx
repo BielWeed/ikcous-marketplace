@@ -984,7 +984,7 @@ export const AdminShippingView = memo(function AdminShippingView({
   );
 
   // ── Salvar — LOCAL e NACIONAL na MESMA ação (pedido do dono, 23/09) ───
-  const handleSave = async () => {
+  const handleSave = async (confirmouAEntrega?: unknown) => {
     if (isOffline) {
       toast.error("Sem conexão com a internet", {
         description: "Você precisa estar online para salvar as configurações.",
@@ -1182,10 +1182,12 @@ export const AdminShippingView = memo(function AdminShippingView({
     const gravaRegras =
       regrasMudaram && Object.keys(regrasParaGravar).length > 0;
     const confirmacaoEntrega = confirmacaoAoSalvarAEntrega(config);
-    // Loja nova (`entregaConfirmada === false`): confirmar a entrega pelo botão
-    // "Confirmar entrega", ou ao salvar regras, mototáxi ou transportadoras.
-    // Fora de `gravaRegras`, só confirma com a entrega local apta (CEP válido,
-    // modo com entrega local, faixa válida e sem erro nas regras).
+    // Loja nova (`entregaConfirmada === false`): a entrega só liga ao salvar as
+    // regras (como antes) ou por toque nos botões "Confirmar". Salvar só o
+    // mototáxi ou as transportadoras não liga nada que a lojista não pediu.
+    // Fora de `gravaRegras`, exige a entrega local apta (CEP válido, modo com
+    // entrega local, faixa válida e sem erro nas regras).
+    const tocouEmConfirmar = confirmouAEntrega === true || !isFormDirty;
     const entregaProntaParaConfirmar =
       !regrasMudaram &&
       !faltaCep &&
@@ -1199,7 +1201,7 @@ export const AdminShippingView = memo(function AdminShippingView({
       formData.localDeliveryFee >= 0;
     const confirmarEntregaNoSalvar =
       confirmacaoEntrega.entregaConfirmada === true &&
-      (gravaRegras || entregaProntaParaConfirmar);
+      (gravaRegras || (tocouEmConfirmar && entregaProntaParaConfirmar));
     const payloadConfig: Partial<StoreConfig> = {
       ...(gravaRegras ? regrasParaGravar : {}),
       ...(confirmarEntregaNoSalvar ? confirmacaoEntrega : {}),
@@ -1769,7 +1771,7 @@ export const AdminShippingView = memo(function AdminShippingView({
                             agendarScrollParaElemento("painel-frete-local");
                           }
                         : () => {
-                            void handleSave();
+                            void handleSave(true);
                           }
                     }
                     acaoAdicional={

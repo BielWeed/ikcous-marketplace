@@ -103,19 +103,21 @@ export function statusDaEntrega({
             tom: "atencao",
           }
         : {
-          rotulo: "Na sua cidade",
-          valor:
-            localFee > 0
-              ? `R$ ${reais(localFee)} por entrega`
-              : "Grátis na cidade",
-          // A abrangência REAL, nunca o nome da cidade: com o alcance vazio a
-          // entrega própria vale só para os CEPs que começam com os 5 números
-          // do CEP da loja (um pedaço de bairro), e "em Uberlândia/MG" prometia
-          // a cidade inteira.
-          detalhe: `Entrega própria em ${resumoDoAlcance(config.originCep, config.localCepRange)}`,
-          // Texto escrito sem número nenhum: o servidor não entrega para ninguém.
-          tom: alcanceSemNumeros(config.localCepRange) ? "atencao" : "positivo",
-        };
+            rotulo: "Na sua cidade",
+            valor:
+              localFee > 0
+                ? `R$ ${reais(localFee)} por entrega`
+                : "Grátis na cidade",
+            // A abrangência REAL, nunca o nome da cidade: com o alcance vazio a
+            // entrega própria vale só para os CEPs que começam com os 5 números
+            // do CEP da loja (um pedaço de bairro), e "em Uberlândia/MG" prometia
+            // a cidade inteira.
+            detalhe: `Entrega própria em ${resumoDoAlcance(config.originCep, config.localCepRange)}`,
+            // Texto escrito sem número nenhum: o servidor não entrega para ninguém.
+            tom: alcanceSemNumeros(config.localCepRange)
+              ? "atencao"
+              : "positivo",
+          };
 
   const resumoNacional =
     config != null ? resumoDaEstrategiaNacional(config) : "desligado";
