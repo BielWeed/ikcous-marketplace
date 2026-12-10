@@ -57,6 +57,9 @@ export function lerCuponsDoCheckout(dados: unknown): CupomDisponivel[] {
       !Number.isNaN(new Date(l.valido_ate).getTime())
         ? l.valido_ate
         : null;
+    // Cupom que "aplica" mas desconta zero seria um cartão tocável que o
+    // clique recusa ("não dá desconto"): não é oferecido.
+    if (l.aplica === true && desconto <= 0) continue;
     vistos.add(codigo.toUpperCase());
     cupons.push({
       codigo,

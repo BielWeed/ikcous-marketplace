@@ -75,6 +75,11 @@ describe("AdminCouponFormView — validade digitada e não entendida barra o sal
   const campoData = () =>
     hospedeiro.querySelector("#coupon-valid-until") as HTMLInputElement;
 
+  const botaoLimpar = () =>
+    Array.from(hospedeiro.querySelectorAll("button")).find((b) =>
+      (b.textContent ?? "").includes("Limpar validade"),
+    ) as HTMLButtonElement;
+
   async function digitar(campo: HTMLInputElement, valor: string) {
     await act(async () => {
       campo.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
@@ -242,5 +247,76 @@ describe("AdminCouponFormView — validade digitada e não entendida barra o sal
     expect(toast.error).not.toHaveBeenCalledWith(AVISO);
     expect(document.body.textContent).toContain("Essa data já passou");
     expect(updateCoupon).not.toHaveBeenCalled();
+  });
+
+  it("Limpar validade habilita com ano de 2 dígitos em rascunho, limpa o campo e libera o salvar", async () => {
+    await abrirTela();
+    await preencherCupomNovo();
+    expect(botaoLimpar().disabled).toBe(true);
+
+    await digitar(campoData(), "0027-12-31");
+    expect(botaoLimpar().disabled).toBe(false);
+
+    await act(async () => {
+      botaoLimpar().click();
+    });
+    expect(campoData().value).toBe("");
+    expect(botaoLimpar().disabled).toBe(true);
+    expect(hospedeiro.querySelector("#coupon-valid-until-erro")).toBeNull();
+
+    await salvar();
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(addCoupon).toHaveBeenCalledTimes(1);
+    expect(addCoupon.mock.calls[0][0].validUntil).toBeUndefined();
+  });
+
+  it("Limpar validade habilita com validity.badInput, limpa o texto parcial do input e libera o salvar", async () => {
+    await abrirTela();
+    await preencherCupomNovo();
+    const inputAntes = campoData();
+    navegadorDizDataIncompleta(true);
+    await act(async () => {
+      inputAntes.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(botaoLimpar().disabled).toBe(false);
+
+    await act(async () => {
+      botaoLimpar().click();
+    });
+    expect(campoData()).not.toBe(inputAntes);
+    expect(campoData().value).toBe("");
+    expect(campoData().validity.badInput).toBe(false);
+    expect(botaoLimpar().disabled).toBe(true);
+    expect(hospedeiro.querySelector("#coupon-valid-until-erro")).toBeNull();
+
+    await salvar();
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(addCoupon).toHaveBeenCalledTimes(1);
+    expect(addCoupon.mock.calls[0][0].validUntil).toBeUndefined();
+  });
+
+  it("Limpar validade também habilita após o salvar barrar badInput silencioso e destrava o salvar", async () => {
+    await abrirTela();
+    await preencherCupomNovo();
+    const inputAntes = campoData();
+    navegadorDizDataIncompleta(true);
+    await salvar();
+    expect(addCoupon).not.toHaveBeenCalled();
+    expect(botaoLimpar().disabled).toBe(false);
+
+    toast.error.mockClear();
+    await act(async () => {
+      botaoLimpar().click();
+    });
+    expect(campoData()).not.toBe(inputAntes);
+    expect(campoData().value).toBe("");
+    expect(campoData().validity.badInput).toBe(false);
+    expect(botaoLimpar().disabled).toBe(true);
+    expect(hospedeiro.querySelector("#coupon-valid-until-erro")).toBeNull();
+
+    await salvar();
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(addCoupon).toHaveBeenCalledTimes(1);
+    expect(addCoupon.mock.calls[0][0].validUntil).toBeUndefined();
   });
 });

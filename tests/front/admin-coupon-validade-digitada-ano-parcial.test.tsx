@@ -74,13 +74,14 @@ describe("AdminCouponFormView — validade digitada com o teclado", () => {
     ) as HTMLButtonElement;
 
   it.each(["0002-11-03", "0020-11-03"])(
-    "ano ainda incompleto (%s) não apaga o que foi digitado, nem grava a validade",
+    "ano ainda incompleto (%s) não apaga o que foi digitado e habilita 'Limpar validade'",
     async (parcial) => {
       await digitarData(parcial);
 
       expect(campoData().value).toBe(parcial);
-      // Nada foi gravado: "Limpar validade" só habilita com validade de fato.
-      expect(botaoLimpar().disabled).toBe(true);
+      // Com rascunho incompleto o salvar fica bloqueado: "Limpar validade"
+      // precisa habilitar para a pessoa conseguir desistir da data.
+      expect(botaoLimpar().disabled).toBe(false);
     },
   );
 
