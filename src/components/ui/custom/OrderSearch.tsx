@@ -194,9 +194,9 @@ export function OrderSearch({
     );
   };
 
-  // Quem comprou SEM conta não tem e-mail gravado no pedido (a compra da
-  // convidada nunca o coleta), então o rastreio abaixo nunca o acha — o aviso
-  // diz isso antes de ela digitar e leva ao que funciona: a loja. Mesmo
+  // Quem comprou SEM conta só consegue rastrear aqui se deixou o e-mail
+  // depois da compra (ConviteDoComprovante, migration 20261656000000). Sem
+  // e-mail salvo, o aviso leva ao que funciona: falar com a loja. Mesmo
   // mecanismo de CheckoutView/SuccessView (wa.me com DDI 55, sem opener).
   const handleFalarComALoja = () => {
     if (!lojaAtendePorWhatsapp) return;
@@ -429,7 +429,7 @@ export function OrderSearch({
             </div>
           ) : (
             <div className="space-y-4">
-              {!somenteRastreio && step === "request" && (
+              {step === "request" && (
                 <EntradaDaDesistencia
                   origem="rastreio"
                   whatsappDaLoja={whatsappDaLoja}
@@ -459,11 +459,12 @@ export function OrderSearch({
                       Comprou sem criar conta?
                     </p>
                     <p className="text-sm leading-relaxed text-muted-foreground">
-                      Este rastreio só encontra pedidos feitos com e-mail. Se
-                      você comprou sem conta, fale com a loja e informe o
-                      identificador do pedido (aparece ao finalizar a compra).
-                      Use o contato da loja que você já tem. Pedidos feitos sem
-                      e-mail não aparecem aqui, seja para entrega ou retirada.
+                      Se você deixou seu e-mail depois da compra, use os campos
+                      abaixo para receber o código e acompanhar o pedido. Se não
+                      deixou e-mail, fale com a loja e informe o identificador
+                      do pedido (aparece ao finalizar a compra). Use o contato
+                      da loja que você já tem. Pedidos sem e-mail salvo não
+                      aparecem aqui, seja para entrega ou retirada.
                       {lojaAtendePorWhatsapp
                         ? " Fale com a loja pelo WhatsApp."
                         : null}
