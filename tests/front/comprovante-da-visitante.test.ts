@@ -150,8 +150,9 @@ describe("pedirComprovanteDaVisitante", () => {
           }),
         "teto_diario",
       ],
-      // 502 sem_remetente: o invoke esconde o corpo no erro; a tela não manda
-      // "tentar de novo" para a loja sem e-mail configurado.
+      // 502 sem_remetente: o invoke esconde o corpo no erro; devolve o motivo
+      // próprio para a tela avisar que a loja não configurou e-mail e não
+      // oferecer "Tentar enviar de novo".
       [
         () =>
           Promise.resolve({
@@ -163,7 +164,7 @@ describe("pedirComprovanteDaVisitante", () => {
               },
             },
           }),
-        "envio_falhou",
+        "sem_remetente",
       ],
       [
         () =>
@@ -251,14 +252,14 @@ describe("reenviarComprovanteDaVisitante", () => {
     expect(repetido.rpc).not.toHaveBeenCalled();
   });
 
-  it("em teto_diario, erro HTTP (inclusive sem_remetente), erro de rede ou timeout devolve guardado_sem_envio sem chamar a RPC", async () => {
+  it("em teto_diario, sem_remetente, erro HTTP sem motivo, erro de rede ou timeout devolve guardado_sem_envio sem chamar a RPC", async () => {
     const { reenviarComprovanteDaVisitante } = await import(
       "@/lib/comprovante-da-visitante"
     );
     const casos: Array<
       [
         () => Promise<{ data: unknown; error: unknown }>,
-        "teto_diario" | "envio_falhou",
+        "teto_diario" | "sem_remetente" | "envio_falhou",
       ]
     > = [
       [
@@ -280,7 +281,7 @@ describe("reenviarComprovanteDaVisitante", () => {
               },
             },
           }),
-        "envio_falhou",
+        "sem_remetente",
       ],
       [
         () =>

@@ -6887,6 +6887,10 @@ export function useOrders(
       // em minutos não resolve o teto, que pode durar até 24 horas.
       const NAO_ENVIOU =
         "Não conseguimos enviar seu código agora. Tente de novo mais tarde, sem pressa: um pedido feito sem conta tem só 2 envios por dia, e uma falha como esta pode ter gastado um deles. Se já usou os envios de hoje, o limite do dia pode levar até 24 horas para liberar: fale com a loja.";
+      // A edge devolve `sem_remetente` ANTES de chamar a RPC (sem gravar
+      // código nem gastar cota): não acusa limite de 2 envios nem 24 horas.
+      const LOJA_SEM_EMAIL =
+        "A loja ainda não configurou o envio de e-mails, então não dá para enviar o código agora. Fale com a loja e informe o número do pedido.";
       // Mensagem única para "pedido não existe", "e-mail não bate" e
       // "fragmento curto demais": distinguir os três diria a quem está
       // adivinhando qual metade ele já acertou (AUTH-010, #118).
@@ -6913,27 +6917,35 @@ export function useOrders(
         );
 
         // `invoke` transforma status >= 400 em `error`. A função devolve 502
-        // quando a loja falhou (envio ou remetente ausente) — daí o erro sem
-        // corpo cair no mesmo aviso de "não conseguimos enviar". O motivo está
-        // no corpo do 502; só `envio_falhou` deixou código gravado.
+        // quando a loja falhou (`envio_falhou`) ou ainda não configurou e-mail
+        // (`sem_remetente`). Lemos o corpo antes do aviso: `sem_remetente` não
+        // grava código nem gasta cota, e só `envio_falhou` deixou código
+        // gravado.
         if (error && !data) {
           console.error("Error generating OTP:", error);
-          toast.error(NAO_ENVIOU);
           // O corpo também pode ficar pendurado na rede (cabeçalhos chegaram,
           // corpo não): `.catch` não trata promessa pendente, e sem prazo o
           // botão ficava em "Gerando Código..." para sempre. Estourou = corpo
-          // desconhecido (`null`): o aviso já saiu e nenhuma falha é lembrada.
+          // desconhecido (`null`): cai no aviso genérico e nenhuma falha é
+          // lembrada.
           let corpo: { motivo?: unknown } | null = null;
-          try {
-            corpo = await aguardarComPrazo(
-              (error as any).context?.json?.(),
-              PRAZO_DE_LER_O_CORPO_DO_ERRO_MS,
-              () => new Error("corpo do erro sem resposta"),
-            );
-          } catch {
-            corpo = null;
+          if (typeof (error as any).context?.json === "function") {
+            try {
+              corpo = await aguardarComPrazo(
+                (error as any).context.json(),
+                PRAZO_DE_LER_O_CORPO_DO_ERRO_MS,
+                () => new Error("corpo do erro sem resposta"),
+              );
+            } catch {
+              corpo = null;
+            }
+          }
+          if (corpo?.motivo === "sem_remetente") {
+            toast.error(LOJA_SEM_EMAIL);
+            return false;
           }
           if (corpo?.motivo === "envio_falhou") falhas.set(chave, Date.now());
+          toast.error(NAO_ENVIOU);
           return false;
         }
 
@@ -6956,11 +6968,13 @@ export function useOrders(
           return false;
         }
 
-        if (
-          data?.motivo === "envio_falhou" ||
-          data?.motivo === "sem_remetente"
-        ) {
-          if (data.motivo === "envio_falhou") falhas.set(chave, Date.now());
+        if (data?.motivo === "sem_remetente") {
+          toast.error(LOJA_SEM_EMAIL);
+          return false;
+        }
+
+        if (data?.motivo === "envio_falhou") {
+          falhas.set(chave, Date.now());
           toast.error(NAO_ENVIOU);
           return false;
         }

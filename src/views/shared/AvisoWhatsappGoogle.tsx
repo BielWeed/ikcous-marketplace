@@ -5,7 +5,7 @@ import {
   mascaraTelefoneDoCadastro,
   mensagemDeWhatsappIncompleto,
 } from "@/lib/telefone-br";
-import { useRef, useState } from "react";
+import { useRef, useState, useSyncExternalStore } from "react";
 
 interface Props {
   user: { id: string; identities?: { provider: string }[] } | null;
@@ -30,6 +30,81 @@ function jaDispensou(id: string): boolean {
   }
 }
 
+const caminhoNoServidor = () => "";
+const caminhoAtual = () =>
+  typeof location === "undefined" ? "" : location.pathname;
+const ehRotaDoCheckout = (caminho: string) =>
+  caminho.replace(/\/+$/, "").toLowerCase() === "/checkout";
+
+const ouvintesDeRota = new Set<() => void>();
+let desinstalarObservadorDeRota: (() => void) | null = null;
+
+function notificarMudancaDeRota() {
+  for (const ouvinte of ouvintesDeRota) ouvinte();
+}
+
+function instalarObservadorDeRota() {
+  if (typeof window === "undefined" || desinstalarObservadorDeRota) return;
+  const historico = window.history;
+  const pushProprio = Object.prototype.hasOwnProperty.call(
+    historico,
+    "pushState",
+  );
+  const replaceProprio = Object.prototype.hasOwnProperty.call(
+    historico,
+    "replaceState",
+  );
+  const pushOriginal = historico.pushState;
+  const replaceOriginal = historico.replaceState;
+
+  const envolver = (original: History["pushState"]): History["pushState"] =>
+    function (this: History, ...args) {
+      const antes = caminhoAtual();
+      original.apply(this, args);
+      if (caminhoAtual() !== antes) notificarMudancaDeRota();
+    };
+
+  const pushEnvolvido = envolver(pushOriginal);
+  const replaceEnvolvido = envolver(replaceOriginal);
+
+  try {
+    historico.pushState = pushEnvolvido;
+    historico.replaceState = replaceEnvolvido;
+  } catch {
+    /* segue ouvindo popstate se history for somente leitura */
+  }
+
+  window.addEventListener("popstate", notificarMudancaDeRota);
+
+  desinstalarObservadorDeRota = () => {
+    window.removeEventListener("popstate", notificarMudancaDeRota);
+    try {
+      if (historico.pushState === pushEnvolvido) {
+        if (pushProprio) historico.pushState = pushOriginal;
+        else Reflect.deleteProperty(historico, "pushState");
+      }
+      if (historico.replaceState === replaceEnvolvido) {
+        if (replaceProprio) historico.replaceState = replaceOriginal;
+        else Reflect.deleteProperty(historico, "replaceState");
+      }
+    } catch {
+      /* ignora se history ficou somente leitura */
+    }
+    desinstalarObservadorDeRota = null;
+  };
+}
+
+function assinarCaminho(ouvinte: () => void): () => void {
+  ouvintesDeRota.add(ouvinte);
+  instalarObservadorDeRota();
+  return () => {
+    ouvintesDeRota.delete(ouvinte);
+    if (ouvintesDeRota.size === 0) desinstalarObservadorDeRota?.();
+  };
+}
+
+const assinaturaInativa = () => () => {};
+
 /** Montado com key=user.id: campo e resposta pendente nunca atravessam contas. */
 export function AvisoWhatsappGoogle({
   user,
@@ -45,19 +120,24 @@ export function AvisoWhatsappGoogle({
   const [erro, setErro] = useState<string | null>(null);
   const [salvando, setSalvando] = useState(false);
   const emCurso = useRef(false);
-  if (
-    !habilitado ||
-    checkout ||
-    !user ||
-    !profile ||
-    profile.id !== user.id ||
-    profile.role !== "customer" ||
-    profile.whatsapp?.trim() ||
-    !user.identities?.some((identidade) => identidade.provider === "google") ||
-    dispensado ||
-    location.pathname === "/checkout"
-  )
-    return null;
+  const elegivel =
+    habilitado &&
+    !checkout &&
+    !!user &&
+    !!profile &&
+    profile.id === user.id &&
+    profile.role === "customer" &&
+    !profile.whatsapp?.trim() &&
+    !!user.identities?.some((identidade) => identidade.provider === "google") &&
+    !dispensado;
+  // Mora no AuthProvider (acima do roteador AppContent): escuta a rota para
+  // sumir assim que a cliente avança ao checkout, só enquanto o aviso vale.
+  const caminho = useSyncExternalStore(
+    elegivel ? assinarCaminho : assinaturaInativa,
+    caminhoAtual,
+    caminhoNoServidor,
+  );
+  if (!elegivel || !user || ehRotaDoCheckout(caminho)) return null;
 
   const dispensar = () => {
     dispensadosNaPagina.add(user.id);
@@ -102,7 +182,7 @@ export function AvisoWhatsappGoogle({
   return (
     <section
       aria-labelledby="aviso-whatsapp-google-titulo"
-      className="fixed inset-x-4 bottom-20 z-50 mx-auto max-w-md space-y-3 rounded-3xl border border-zinc-200 bg-white p-5 text-zinc-900 shadow-xl"
+      className="fixed inset-x-4 bottom-[var(--customer-pb,80px)] z-[125] mx-auto max-w-md space-y-3 rounded-3xl border border-zinc-200 bg-white p-5 text-zinc-900 shadow-xl"
     >
       <h2 id="aviso-whatsapp-google-titulo" className="text-base font-bold">
         Seu WhatsApp, para a loja avisar do pedido

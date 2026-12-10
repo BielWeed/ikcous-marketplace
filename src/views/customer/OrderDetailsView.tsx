@@ -1,6 +1,7 @@
 import { paymentStatusKey } from "@/components/admin/orders/OrderStatusBadge";
 import "./pedido-detalhe-desktop.css";
 import { DevolucaoDoPedidoCard } from "@/components/devolucao/DevolucaoDoPedidoCard";
+import { EntradaDaDesistencia } from "@/components/devolucao/EntradaDaDesistencia";
 import { SolicitarDevolucaoSheet } from "@/components/devolucao/SolicitarDevolucaoSheet";
 import {
   AlertDialog,
@@ -2724,11 +2725,17 @@ export function OrderDetailsView({
             )}
 
           {!contaDona && !authLoading && order.status !== "cancelled" && (
-            <p className="border-b border-zinc-100 px-5 py-3.5 text-sm text-zinc-600 last:border-b-0">
-              {order.status === "delivered"
-                ? "Para devolução ou troca, fale com a loja informando o número do pedido."
-                : "Para cancelar, fale com a loja informando o número do pedido."}
-            </p>
+            <>
+              <p className="border-b border-zinc-100 px-5 py-3.5 text-sm text-zinc-600 last:border-b-0">
+                {order.status === "delivered"
+                  ? "Para devolução ou troca, fale com a loja informando o número do pedido."
+                  : "Para cancelar, fale com a loja informando o número do pedido."}
+              </p>
+              <EntradaDaDesistencia
+                origem="pedido"
+                whatsappDaLoja={config.whatsappNumber}
+              />
+            </>
           )}
           {/* Devolução ou troca (CDC art. 49 e Decreto 7.962/2013: o cliente
               desiste pelo MESMO canal da compra). A linha só existe quando o

@@ -48,7 +48,11 @@ export type DesfechoDoComprovanteDaVisitante =
   | {
       readonly etapa: "guardado_sem_envio";
       readonly email: string;
-      readonly motivo: "teto_diario" | "envio_falhou" | "sem_resposta";
+      readonly motivo:
+        | "teto_diario"
+        | "sem_remetente"
+        | "envio_falhou"
+        | "sem_resposta";
     }
   /** O e-mail NÃO ficou no pedido. */
   | {
@@ -141,7 +145,9 @@ async function enviarComprovanteParaVisitante(
     etapa: "guardado_sem_envio",
     email,
     motivo:
-      motivo === "teto_diario" || motivo === "sem_resposta"
+      motivo === "teto_diario" ||
+      motivo === "sem_remetente" ||
+      motivo === "sem_resposta"
         ? motivo
         : "envio_falhou",
   };

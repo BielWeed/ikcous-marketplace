@@ -1,23 +1,13 @@
 // @vitest-environment jsdom
 /**
- * OrderSearch — quem comprou SEM conta não pode ficar preso num formulário
- * que nunca acha o pedido dela.
+ * OrderSearch — quem comprou SEM conta sabe exatamente quando consegue
+ * rastrear aqui e quando precisa falar com a loja.
  *
- * O encadeamento, medido no código de 14/10/2026:
- *   1. a compra da convidada grava `customer_data = {whatsapp, address, ...}`
- *      e NUNCA e-mail (create_marketplace_order_v24 não tem `p_customer_email`;
- *      o formulário da convidada não pede e-mail);
- *   2. "Rastrear sem Conta" pede código por `generate_order_otp_v2`, que só
- *      casa quando `customer_data->>'email'` (ou o e-mail da conta) é igual ao
- *      digitado;
- *   3. logo, para o pedido de convidada o resultado é sempre "Não encontramos
- *      um pedido com esse e-mail, WhatsApp e ID juntos" — mesmo com TODOS os
- *      dados certos. Ela conclui que o pedido sumiu.
- *
- * A saída honesta (sem abrir leitura pública nova): a aba diz isso ANTES de
- * ela digitar e entrega o que funciona de verdade — falar com a loja pelo
- * WhatsApp com o identificador do pedido (o mesmo caminho já usado na tela
- * "Pedido recebido!"). Sem WhatsApp na loja: instrução, nunca botão morto.
+ * Desde a migration 20261656000000 (ConviteDoComprovante), a convidada pode
+ * deixar seu e-mail logo depois da compra e acompanhar o pedido por aqui.
+ * Já quem não deixou e-mail não consegue usar o rastreio (nem para entrega nem
+ * para retirada) e precisa falar com a loja com o identificador do pedido.
+ * Sem WhatsApp na loja: instrução, nunca botão morto.
  */
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
@@ -115,16 +105,22 @@ describe("OrderSearch — aviso para quem comprou sem conta", () => {
     expect(recursos).toBe("noopener,noreferrer");
   });
 
-  it("explica antes dos campos que pedido sem e-mail deve ser consultado pelo WhatsApp", async () => {
+  it("explica antes dos campos que quem deixou e-mail rastreia aqui e que pedido sem e-mail salvo deve ser consultado pelo WhatsApp", async () => {
     await abrirRastrearSemConta("34999998888");
 
     const aviso = [...host.querySelectorAll("p")].find((p) =>
       p.textContent?.includes(
-        "Pedidos feitos sem e-mail não aparecem aqui, seja para entrega ou retirada. Fale com a loja pelo WhatsApp.",
+        "Pedidos sem e-mail salvo não aparecem aqui, seja para entrega ou retirada. Fale com a loja pelo WhatsApp.",
       ),
     );
     const email = host.querySelector('input[type="email"]');
     expect(aviso).toBeDefined();
+    expect(aviso?.textContent).toContain(
+      "Se você deixou seu e-mail depois da compra, use os campos abaixo para receber o código e acompanhar o pedido.",
+    );
+    expect(aviso?.textContent).not.toContain(
+      "Se você comprou sem conta, fale com a loja",
+    );
     expect(email).not.toBeNull();
     expect(
       aviso!.compareDocumentPosition(email!) & Node.DOCUMENT_POSITION_FOLLOWING,
@@ -225,7 +221,13 @@ describe("OrderSearch — aviso para quem comprou sem conta", () => {
     expect(botaoPorTexto(host, "Copiar número")).toBeUndefined();
     expect(host.textContent).not.toContain("WhatsApp da loja:");
     expect(host.textContent).toContain(
-      "Pedidos feitos sem e-mail não aparecem aqui, seja para entrega ou retirada.",
+      "Se você deixou seu e-mail depois da compra, use os campos abaixo para receber o código e acompanhar o pedido.",
+    );
+    expect(host.textContent).toContain(
+      "Pedidos sem e-mail salvo não aparecem aqui, seja para entrega ou retirada.",
+    );
+    expect(host.textContent).not.toContain(
+      "Se você comprou sem conta, fale com a loja",
     );
     expect(host.textContent).not.toContain("Fale com a loja pelo WhatsApp.");
   });

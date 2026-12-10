@@ -159,17 +159,37 @@ describe("generateOrderOtp — o retorno segue o envio, não a validação", () 
     );
   });
 
-  it("loja sem remetente configurado: também é falha de envio, não culpa de quem compra", async () => {
-    invoke.mockResolvedValue({
-      data: { ok: false, motivo: "sem_remetente" },
-      error: null,
-    });
-    const gerar = await pegarGenerateOrderOtp();
-
-    expect(await gerar("a@b.c", "34999999999", "abcdef")).toBe(false);
-    expect(String(toastError.mock.calls[0][0])).toContain(
-      "Não conseguimos enviar",
-    );
+  it("loja sem remetente configurado (200 ou 502 real): diz que a loja não configurou e-mail, sem acusar limite de 2 envios nem 24 horas", async () => {
+    const respostas = [
+      { data: { ok: false, motivo: "sem_remetente" }, error: null },
+      {
+        data: null,
+        error: Object.assign(new Error("Edge Function returned a non-2xx"), {
+          context: {
+            json: async () => ({ ok: false, motivo: "sem_remetente" }),
+          },
+        }),
+      },
+    ];
+    const consoleErro = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const gerar = await pegarGenerateOrderOtp();
+      for (const resposta of respostas) {
+        toastError.mockClear();
+        invoke.mockResolvedValueOnce(resposta);
+        expect(await gerar("a@b.c", "34999999999", "abcdef")).toBe(false);
+        expect(toastError).toHaveBeenCalledTimes(1);
+        const mensagem = String(toastError.mock.calls[0][0]);
+        expect(mensagem).toContain(
+          "A loja ainda não configurou o envio de e-mails",
+        );
+        expect(mensagem).not.toContain("2 envios");
+        expect(mensagem).not.toContain("24 horas");
+        expect(mensagem).not.toContain("limite");
+      }
+    } finally {
+      consoleErro.mockRestore();
+    }
   });
 
   it("dados não conferem: mensagem única, sem dizer qual metade errou", async () => {
