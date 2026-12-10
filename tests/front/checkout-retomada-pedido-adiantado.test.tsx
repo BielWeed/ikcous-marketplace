@@ -239,20 +239,23 @@ describe("CheckoutView — retomada de pedido adiantado pela loja", () => {
         expires_at: PRAZO_FUTURO,
       },
     ],
-  ])("%s: recusa com 'Este pedido não está aguardando pagamento' sem montar pagamento", async (_rotulo, parcial) => {
-    await retomar({
-      total: 149.9,
-      metodo_online: "pix",
-      gateway_payment_id: "123456789",
-      ...parcial,
-    });
+  ])(
+    "%s: recusa com 'Este pedido não está aguardando pagamento' sem montar pagamento",
+    async (_rotulo, parcial) => {
+      await retomar({
+        total: 149.9,
+        metodo_online: "pix",
+        gateway_payment_id: "123456789",
+        ...parcial,
+      });
 
-    expect(hospedeiro.textContent).toContain(
-      "Este pedido não está aguardando pagamento",
-    );
-    expect(montagensDoPagamento).toBe(0);
-    expect(propsDoPagamento).toBeNull();
-  });
+      expect(hospedeiro.textContent).toContain(
+        "Este pedido não está aguardando pagamento",
+      );
+      expect(montagensDoPagamento).toBe(0);
+      expect(propsDoPagamento).toBeNull();
+    },
+  );
 
   it("processing + cartão com id real na vaga (L2): consulta 'verificar' sem abrir formulário de cartão", async () => {
     criarPagamento.mockResolvedValue({

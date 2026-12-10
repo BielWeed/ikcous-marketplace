@@ -96,10 +96,7 @@ function detalheComFrete(
     recebida_em: "2026-11-30T12:00:00Z",
     concluida_em: null,
     encerrada_em: null,
-    itens: [
-      item("a", "Camiseta azul", 1, 50),
-      item("b", "Calça preta", 1, 50),
-    ],
+    itens: [item("a", "Camiseta azul", 1, 50), item("b", "Calça preta", 1, 50)],
     eventos: [],
     pedido: {
       id: "ord-frete-1",
@@ -198,9 +195,8 @@ describe("Devolução no painel — vale-troca e troca nunca somam o frete de id
     await clicar(condicaoDe("Calça preta", "Nova, sem uso"));
 
     // Controle positivo: reembolso continua somando o frete de ida (100 + 20).
-    const campoValor = hospedeiro.querySelector<HTMLInputElement>(
-      "#devolucao-valor",
-    );
+    const campoValor =
+      hospedeiro.querySelector<HTMLInputElement>("#devolucao-valor");
     expect(campoValor?.value).toBe("120,00");
     expect(normalizar(hospedeiro.textContent)).toContain(
       "+ frete de ida R$ 20,00",
