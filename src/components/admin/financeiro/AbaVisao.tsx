@@ -367,6 +367,8 @@ export function AbaVisao({
   hoje,
   versao,
   contas,
+  erroContas = null,
+  aoTentarContas,
   caixa,
   abrirFolha,
   irParaAba,
@@ -377,6 +379,8 @@ export function AbaVisao({
   readonly hoje: DataIso;
   readonly versao: number;
   readonly contas: readonly ContaFinanceira[];
+  readonly erroContas?: string | null;
+  readonly aoTentarContas?: () => void;
   /** A MESMA leitura do caixa que a aba Caixa e o ponto da aba usam (uma só por tela). */
   readonly caixa: ReturnType<typeof useCaixaAtual>;
   readonly abrirFolha: AbrirFolha;
@@ -438,6 +442,12 @@ export function AbaVisao({
         <EstadoDeErro
           mensagem={resumo.erro}
           aoTentarDeNovo={resumo.recarregar}
+        />
+      ) : null}
+      {erroContas ? (
+        <EstadoDeErro
+          mensagem={`Não foi possível atualizar a lista de contas. ${erroContas}`}
+          aoTentarDeNovo={aoTentarContas}
         />
       ) : null}
 
