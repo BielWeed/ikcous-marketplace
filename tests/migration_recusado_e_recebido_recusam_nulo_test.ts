@@ -174,11 +174,18 @@ Deno.test("nenhuma migration POSTERIOR redefine as duas funções (esta não res
   // recusa do NULL continua lá (conferida logo abaixo também no arquivo dela).
   const NOME_1243 =
     "20261243000000_desfazer_recebimento_recusa_com_devolucao.sql";
+  // A 20261713000000 (desfazer recebimento em dinheiro de caixa fechado recusa) redefine a função
+  // DEPOIS da 1243, de propósito: é o corpo da 1243 byte a byte + UM bloco no ramo de desfazer
+  // (provado em tests/migration_desfazer_recebimento_de_caixa_fechado_recusa_test.ts), então a
+  // recusa do NULL continua lá (conferida logo abaixo também no arquivo dela).
+  const NOME_1713 =
+    "20261713000000_desfazer_recebimento_de_caixa_fechado_recusa.sql";
   assertEquals(definem("registrar_pagamento_recebido"), [
     NOME_1020,
     NOME,
     NOME_1197,
     NOME_1243,
+    NOME_1713,
   ]);
   const recusaDoNulo =
     "    IF p_recebido IS NULL THEN\n" +
@@ -188,6 +195,7 @@ Deno.test("nenhuma migration POSTERIOR redefine as duas funções (esta não res
   assertStringIncludes(migration, recusaDoNulo);
   assertStringIncludes(ler(NOME_1197), recusaDoNulo);
   assertStringIncludes(ler(NOME_1243), recusaDoNulo);
+  assertStringIncludes(ler(NOME_1713), recusaDoNulo);
 });
 
 // --- A1: confirmar_pagamento ------------------------------------------------

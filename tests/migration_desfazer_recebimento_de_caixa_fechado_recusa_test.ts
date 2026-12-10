@@ -192,12 +192,13 @@ Deno.test("1713: consultas 265a/265b, rol fechado, workflow, canais, 46a, 8e e c
   const cA = ler(`scripts/publicacao/consultas/${A265}.sql`);
   const cB = ler(`scripts/publicacao/consultas/${B265}.sql`);
 
+  const rolPorConsulta = new Map(Object.entries(CONF.ROL_FECHADO_POR_CONSULTA));
   for (const [nome, sql, rol] of [
     [A265, cA, CONF.ROL_DA_265A],
     [B265, cB, CONF.ROL_DA_265B],
   ] as const) {
     assert.equal(CONF.contarStatements(sql), 1, nome);
-    assert.equal(CONF.ROL_FECHADO_POR_CONSULTA[nome], rol, nome);
+    assert.equal(rolPorConsulta.get(nome), rol, nome);
     assert.ok(CONSULTAS_DE_ROL_FECHADO.has(nome), nome);
     assert.equal(rol.length, 6, nome);
     for (const item of rol) {

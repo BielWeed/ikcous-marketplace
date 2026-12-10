@@ -4467,6 +4467,12 @@ Deno.test("8a/8e — os md5 embutidos batem com o que as migrations 92..202 dest
           h: "88270bb1e228c90be73acca03a3cee4e",
           versao: "20261243000000",
         },
+        // 10/12/2026: desfazer o recebimento recusa dinheiro de caixa fechado (sucede o da 1243).
+        {
+          fn: "registrar_pagamento_recebido",
+          h: "88d1d64e41c646549b541683008c7439",
+          versao: "20261713000000",
+        },
         // 14/10/2026: a venda repetida do balcão (trava pela chave de idempotência).
         {
           fn: "registrar_venda_presencial",
@@ -18688,6 +18694,8 @@ Deno.test("194a/194b — registradas no menu do conferir-banco-da-loja, nos dois
     "220a-conferir-desistencia-por-contato",
     // 20261712000000: os numeros do CRM e do painel fecham com a lista (a 264; crm__pedidos_nao_pagos, painel, categoria e crm_visao).
     "264a-conferir-os-numeros-do-crm-e-do-painel-fecham-com-a-lista-aplicado",
+    // 20261713000000: desfazer o recebimento recusa dinheiro de caixa fechado (a 265).
+    "265a-conferir-desfazer-recebimento-de-caixa-fechado-aplicado",
   ];
   assertEquals(
     canais.provasDeObjetos

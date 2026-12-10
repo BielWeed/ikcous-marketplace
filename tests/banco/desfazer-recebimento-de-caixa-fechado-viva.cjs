@@ -324,7 +324,7 @@ async function esperarEspera(monitor, pid, ms = 15000) {
 async function checarConsulta(c, nome, sql, positivaEsperada) {
   assert.equal(CONF.contarStatements(sql), 1, `${nome}: 1 statement`);
   const rows = (await c.query(sql)).rows;
-  const rol = CONF.ROL_FECHADO_POR_CONSULTA[nome];
+  const rol = new Map(Object.entries(CONF.ROL_FECHADO_POR_CONSULTA)).get(nome);
   assert.ok(rol, `${nome}: rol fechado ausente em conferir-banco.cjs`);
   assert.equal(
     CONF.estruturaDoRolFechado(rows, rol),

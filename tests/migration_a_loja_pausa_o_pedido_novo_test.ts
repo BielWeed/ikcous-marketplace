@@ -659,6 +659,8 @@ Deno.test("196a/196b (rol fechado de 10 e 8), canais-de-backend, menu do conferi
     "220a-conferir-desistencia-por-contato",
     // 20261712000000: os numeros do CRM e do painel fecham com a lista.
     "264a-conferir-os-numeros-do-crm-e-do-painel-fecham-com-a-lista-aplicado",
+    // 20261713000000: desfazer recebimento em dinheiro de caixa fechado recusa.
+    "265a-conferir-desfazer-recebimento-de-caixa-fechado-aplicado",
   ];
   const lotes = lerCanais().provasDeObjetos;
   assertEquals(
