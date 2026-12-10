@@ -2098,22 +2098,36 @@ function contarInseridosNoVoo(
  * Deriva o novo valor de `cancelledAfterShipping` para o UPDATE OTIMISTA de
  * `updateOrderStatus` (achado da Task 5 do plano de cancelamento-com-
  * estorno, 26/08/2026) — espelha, do lado do cliente e SEM esperar a
- * resposta do servidor, a regra gravada pela migration `20260970000000` em
+ * resposta do servidor, a regra gravada pela migration `20261405600000` em
  * `update_order_status_atomic`: só vira `true` quando o pedido está sendo
- * cancelado agora e o status ANTERIOR (antes desta chamada) era `shipping`.
- * Cancelar a partir de `pending`/`processing` mantém `false` — o produto
- * nunca saiu, não há nada para "esperar voltar". Fora do caminho de
- * cancelamento, o valor atual é preservado tal como está (o campo é
- * histórico e nunca volta a `false` sozinho, ver comentário da coluna na
- * migration).
+ * cancelado agora a partir de `shipping` (exceto retirada na loja cancelada
+ * pelo admin, em que a peça nunca saiu da loja) ou a partir de `delivered`
+ * fora do balcão (`canal !== "presencial"`). Cancelar a partir de
+ * `pending`/`processing` mantém `false` — o produto nunca saiu, não há nada
+ * para "esperar voltar". Fora do caminho de cancelamento, o valor atual é
+ * preservado tal como está (o campo é histórico e nunca volta a `false`
+ * sozinho, ver comentário da coluna na migration).
  */
 export function derivarCancelledAfterShipping(
   statusAnterior: OrderStatus,
   novoStatus: OrderStatus,
   valorAtual: boolean,
+  opcoes?: {
+    retiradaNaLoja?: boolean;
+    isAdmin?: boolean;
+    canal?: Order["canal"];
+  },
 ): boolean {
-  if (novoStatus === "cancelled" && statusAnterior === "shipping") {
-    return true;
+  if (novoStatus === "cancelled") {
+    if (
+      statusAnterior === "shipping" &&
+      !(opcoes?.retiradaNaLoja && opcoes?.isAdmin)
+    ) {
+      return true;
+    }
+    if (statusAnterior === "delivered" && opcoes?.canal !== "presencial") {
+      return true;
+    }
   }
   return valorAtual;
 }
@@ -5590,6 +5604,11 @@ export function useOrders(
                     o.status,
                     "cancelled",
                     o.cancelledAfterShipping,
+                    {
+                      retiradaNaLoja: o.retiradaNaLoja,
+                      isAdmin,
+                      canal: o.canal,
+                    },
                   ),
                 }
               : o;
@@ -5827,6 +5846,11 @@ export function useOrders(
                     o.status,
                     status,
                     o.cancelledAfterShipping,
+                    {
+                      retiradaNaLoja: o.retiradaNaLoja,
+                      isAdmin,
+                      canal: o.canal,
+                    },
                   );
                 return updatedOrder;
               }
@@ -5844,6 +5868,11 @@ export function useOrders(
                   o.status,
                   status,
                   o.cancelledAfterShipping,
+                  {
+                    retiradaNaLoja: o.retiradaNaLoja,
+                    isAdmin,
+                    canal: o.canal,
+                  },
                 );
               return updatedOrder;
             }
@@ -7218,6 +7247,21 @@ export function useOrders(
     };
   }, []);
 
+  const atualizarRastreioLocal = useCallback(
+    (orderId: string, trackingCode: string) => {
+      const codigo = trackingCode || undefined;
+      const aplicar = (o: Order): Order =>
+        o.id === orderId && (o.trackingCode || undefined) !== codigo
+          ? { ...o, trackingCode: codigo }
+          : o;
+      cachedAdminOrders = cachedAdminOrders
+        ? cachedAdminOrders.map(aplicar)
+        : cachedAdminOrders;
+      setOrders((prev) => prev.map(aplicar));
+    },
+    [],
+  );
+
   return {
     orders,
     loading,
@@ -7242,6 +7286,7 @@ export function useOrders(
     buscarPedidosDoFiltroParaExportar,
     fetchOrders, // Legacy alias
     updateOrderStatus,
+    atualizarRastreioLocal,
     confirmarRetornoDoProduto,
     registrarPagamentoRecebido,
     // Painel de mercadoria/estorno (Task 5, BLOQUEIA 1 da revisão de

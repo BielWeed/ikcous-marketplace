@@ -42,6 +42,8 @@ let configDaLoja: {
   freeShippingMin: number;
   formasPagamentoEntrega: ("pix" | "card" | "cash")[];
   pagamentoNaEntregaLiberado?: boolean;
+  entregaLocalLiberada?: boolean;
+  shippingCoverage?: string;
 } = {
   shippingFee: 10,
   freeShippingMin: 0,
@@ -215,6 +217,29 @@ describe("CartView — o convidado só lê promessa que vale", () => {
     expect(texto).not.toContain("Entre para finalizar");
     expect(texto).not.toContain("o pagamento é feito pelo app");
     expect(texto).not.toContain("Ver o pedido antes de entrar");
+    expect(texto).not.toContain("Comprar como Convidado");
+    expect(texto).not.toContain("Continuar como Convidado");
+    expect(texto).not.toContain("ou se preferir");
+    expect(texto).toContain("Entrar na conta");
+  });
+
+  it("loja só na cidade com entrega local pendente: também não convida a 'Comprar como Convidado'", async () => {
+    configDaLoja = {
+      shippingFee: 10,
+      freeShippingMin: 0,
+      formasPagamentoEntrega: ["pix", "card", "cash"],
+      pagamentoNaEntregaLiberado: true,
+      entregaLocalLiberada: false,
+      shippingCoverage: "local",
+    };
+    const texto = await renderizarCarrinho();
+
+    expect(texto).toContain(
+      "Esta loja ainda está se preparando para receber pedidos pelo site.",
+    );
+    expect(texto).not.toContain("Comprar como Convidado");
+    expect(texto).not.toContain("Continuar como Convidado");
+    expect(texto).toContain("Entrar na conta");
   });
 
   it("CONTROLE — a mesma loja nova com o pagamento pelo app ligado: continua dizendo que é preciso entrar na conta", async () => {

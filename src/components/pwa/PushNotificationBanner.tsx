@@ -82,15 +82,17 @@ export function PushNotificationBanner({
     }
 
     // 2-quater. NEM nas telas com barra de ação no rodapé: o formulário de
-    // endereço (Salvar endereço, a 64px do fundo) e o detalhe do pedido
-    // (Publicar Avaliação, na folha da avaliação). A caixa, a 80px do fundo,
-    // cobria esses botões e o toque caía nela.
+    // endereço (Salvar endereço, a 64px do fundo), segurança e conta
+    // (Atualizar Senha / Salvar alterações, sticky bottom-docked-navigation) e
+    // o detalhe do pedido (Publicar Avaliação, na folha da avaliação). A caixa,
+    // a 80px do fundo, cobria esses botões e o toque caía nela.
     //
     // 2-quinquies. NEM na tela do sino (notifications): ela já traz o cartão
     // "Avisos desligados" com o botão Ligar avisos; o convite flutuante por
     // cima dela repetia o mesmo pedido e cobria a lista.
     if (
       currentView === "address-form" ||
+      currentView === "account-settings" ||
       currentView === "order-details" ||
       currentView === "notifications"
     ) {

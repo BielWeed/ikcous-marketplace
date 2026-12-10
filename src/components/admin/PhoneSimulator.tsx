@@ -354,7 +354,7 @@ export const PhoneSimulator = memo(function PhoneSimulator({
                             "min-w-0 truncate text-[8px] font-bold uppercase tracking-widest text-zinc-500",
                             seloDeFrete &&
                               (formData.isBestseller
-                                ? "flex-1"
+                                ? "grow basis-[calc(100%-4rem)]"
                                 : "max-w-[65%]"),
                           )}
                         >

@@ -113,6 +113,8 @@ describe("AuthContext — cadastro e nova senha: cada sinal do erro, sozinho", (
   beforeEach(() => {
     vi.resetAllMocks();
     vi.stubGlobal("localStorage", criarLocalStorageFake());
+    vi.stubGlobal("sessionStorage", criarLocalStorageFake());
+    window.history.replaceState(null, "", "/");
     vi.spyOn(console, "error").mockImplementation(() => {});
     hospedeiro = document.createElement("div");
     document.body.appendChild(hospedeiro);
@@ -124,6 +126,7 @@ describe("AuthContext — cadastro e nova senha: cada sinal do erro, sozinho", (
       raiz.unmount();
     });
     hospedeiro.remove();
+    window.history.replaceState(null, "", "/");
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
@@ -361,6 +364,7 @@ describe("AuthContext — cadastro e nova senha: cada sinal do erro, sozinho", (
 
   describe("nova senha (updatePassword)", () => {
     it("link já usado ou vencido (AuthSessionMissingError): diz que o link expirou", async () => {
+      window.history.replaceState(null, "", "/auth?type=recovery");
       const { supabase, toast, updatePassword } = await montar();
       vi.mocked(supabase.auth.updateUser).mockResolvedValue({
         data: { user: null },

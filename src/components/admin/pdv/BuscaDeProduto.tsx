@@ -8,6 +8,7 @@ import { cn } from "@/lib/utils";
 import type { View } from "@/types";
 import { ChevronDown, PackagePlus, Plus, Search } from "lucide-react";
 import {
+  type PointerEvent,
   type ReactElement,
   useCallback,
   useEffect,
@@ -61,6 +62,14 @@ interface PropsDaBuscaDeProduto {
   readonly visivel: boolean;
   readonly agora?: () => number;
   readonly onNavigate?: (view: View) => void;
+}
+
+function ehPonteiroGrosso(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(pointer: coarse)").matches
+  );
 }
 
 function reais(valor: number): string {
@@ -250,13 +259,47 @@ export function BuscaDeProduto({
   const [produtoExpandidoId, setProdutoExpandidoId] = useState<string | null>(
     null,
   );
+  // Diferencia toque em telas híbridas (notebook com touch onde pointer é fine)
+  // de clique com mouse ou ativação por teclado/leitor físico.
+  const ultimoPonteiroToqueRef = useRef(false);
+
+  function registrarPonteiro(evento: PointerEvent<HTMLButtonElement>): void {
+    ultimoPonteiroToqueRef.current = evento.pointerType === "touch";
+  }
+
+  function limparPonteiroToque(): void {
+    ultimoPonteiroToqueRef.current = false;
+  }
+
+  // No mouse/teclado (ponteiro fino) o foco volta ao campo para digitar o
+  // próximo produto ou bipar. No toque/ponteiro grosso, focar o campo abre o
+  // teclado do celular sozinho; mantemos o foco no próprio botão tocado para
+  // não cair em `<body>` (leitor de tela) nem abrir teclado.
+  function focarDepoisDeAdicionar(botao: HTMLButtonElement): void {
+    const porToque = ultimoPonteiroToqueRef.current;
+    ultimoPonteiroToqueRef.current = false;
+    if (porToque || ehPonteiroGrosso()) {
+      if (
+        document.activeElement !== botao &&
+        botao.isConnected &&
+        !botao.disabled
+      ) {
+        botao.focus({ preventScroll: true });
+      }
+      return;
+    }
+    document.getElementById("busca-manual-de-produto")?.focus();
+  }
 
   // Produto sem variação ativa entra direto no cupom pelo mesmo caminho de
   // guardas do bipe (soma de quantidade, teto de estoque). Produto COM
   // variações ativas não tem uma "combinação" única a escolher sozinho — o
   // clique só abre/fecha a lista de variações logo abaixo (ver o `.map` de
   // `ativas` no JSX), e quem entra no cupom é a variação, não o produto.
-  function aoClicarLinhaDeProduto(produto: ProdutoEncontradoNaBusca): void {
+  function aoClicarLinhaDeProduto(
+    produto: ProdutoEncontradoNaBusca,
+    botao: HTMLButtonElement,
+  ): void {
     const ativas = produto.product_variants.filter((v) => v.active);
     if (ativas.length === 0) {
       despachar({
@@ -267,9 +310,10 @@ export function BuscaDeProduto({
         ),
         em: agora(),
       });
-      document.getElementById("busca-manual-de-produto")?.focus();
+      focarDepoisDeAdicionar(botao);
       return;
     }
+    ultimoPonteiroToqueRef.current = false;
     setProdutoExpandidoId((atual) =>
       atual === produto.id ? null : produto.id,
     );
@@ -278,6 +322,7 @@ export function BuscaDeProduto({
   function aoEscolherVarianteDaBusca(
     produto: ProdutoEncontradoNaBusca,
     variante: VarianteEncontradaNaBusca,
+    botao: HTMLButtonElement,
   ): void {
     despachar({
       tipo: "item_adicionado_manualmente",
@@ -288,7 +333,7 @@ export function BuscaDeProduto({
       ),
       em: agora(),
     });
-    document.getElementById("busca-manual-de-produto")?.focus();
+    focarDepoisDeAdicionar(botao);
   }
 
   return (
@@ -388,7 +433,11 @@ export function BuscaDeProduto({
                 <li key={produto.id}>
                   <button
                     type="button"
-                    onClick={() => aoClicarLinhaDeProduto(produto)}
+                    onPointerDown={registrarPonteiro}
+                    onKeyDown={limparPonteiroToque}
+                    onClick={(evento) =>
+                      aoClicarLinhaDeProduto(produto, evento.currentTarget)
+                    }
                     className="pdv-result"
                     aria-expanded={ativas.length > 0 ? expandido : undefined}
                   >
@@ -454,8 +503,14 @@ export function BuscaDeProduto({
                           key={variante.id}
                           type="button"
                           disabled={variante.stock_increment <= 0}
-                          onClick={() =>
-                            aoEscolherVarianteDaBusca(produto, variante)
+                          onPointerDown={registrarPonteiro}
+                          onKeyDown={limparPonteiroToque}
+                          onClick={(evento) =>
+                            aoEscolherVarianteDaBusca(
+                              produto,
+                              variante,
+                              evento.currentTarget,
+                            )
                           }
                           className="pdv-result"
                         >

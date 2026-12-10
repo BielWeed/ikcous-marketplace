@@ -317,6 +317,41 @@ describe("AdminAboutStoreView — salvar endereço/descrição sem apagar os out
     },
   );
 
+  it("aviso de frete após salvar endereço com entrega ainda não confirmada: não promete taxa-base", async () => {
+    configAtual = {
+      ...BASE_CONFIG,
+      localDeliveryEnabled: true,
+      localDeliveryFee: 18.75,
+      entregaConfirmada: false,
+    };
+    updateConfigMock.mockImplementation(async (updates) => {
+      configAtual = { ...configAtual, ...updates };
+      return true;
+    });
+    instalarCepDeSaoPaulo();
+    const navegar = vi.fn();
+    await renderizarTela(navegar);
+
+    await digitarNoEndereco("endereco-cep", "01310100");
+    await digitarNoEndereco("endereco-numero", "1578");
+    await clicarSalvar();
+
+    const botaoFrete = Array.from(hospedeiro.querySelectorAll("button")).find(
+      (botao) => botao.textContent === "Revisar frete",
+    );
+    expect(botaoFrete).toBeDefined();
+    const texto = botaoFrete?.parentElement
+      ?.querySelector("p")
+      ?.textContent?.replace(/\s+/g, " ");
+    expect(texto).not.toContain("Entrega local: taxa-base");
+    expect(texto).not.toContain("18,75");
+    expect(texto).toContain(
+      "A entrega na sua cidade ainda não aparece para as clientes.",
+    );
+    await act(async () => botaoFrete?.click());
+    expect(navegar).toHaveBeenCalledWith("admin-shipping");
+  });
+
   it("mantém a mesma região viva vazia até salvar o endereço", async () => {
     configAtual = {
       ...BASE_CONFIG,

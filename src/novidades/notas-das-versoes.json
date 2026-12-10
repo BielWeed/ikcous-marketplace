@@ -1,4 +1,16 @@
 {
+  "1.5.282": {
+    "titulo": "Primeiros dias da loja e tela de vender",
+    "novidades": [],
+    "correcoes": [
+      "Na tela Vender do celular, adicionar um produto não abre mais o teclado sozinho e os itens da venda não ficam mais cortados.",
+      "No painel, o aviso de recebimento ganhou o botão Voltar, a lista de pedidos se atualiza depois da primeira venda e o rastreio salvo vai na mensagem do WhatsApp.",
+      "Retirada pronta cancelada pelo painel já libera a devolução do dinheiro.",
+      "Em loja nova, o painel e o carrinho avisam com clareza enquanto a loja ainda está se preparando.",
+      "No celular, trocar a senha provisória, recuperar a senha e usar o botão Voltar na entrada do painel funciona melhor."
+    ],
+    "melhorias": []
+  },
   "1.5.281": {
     "titulo": "Fotos do produto e telas mais limpas",
     "novidades": [],

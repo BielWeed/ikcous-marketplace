@@ -33,7 +33,10 @@ import { useAuth } from "@/hooks/useAuth";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
 import { usePainelInicio } from "@/hooks/usePainelInicio";
 import { usePrefetchOnHover } from "@/hooks/usePrefetchOnHover";
-import { useRecomendadosDaLoja } from "@/hooks/useRecomendadosDaLoja";
+import {
+  type RecomendadosLidos,
+  useRecomendadosDaLoja,
+} from "@/hooks/useRecomendadosDaLoja";
 import { useScrollRestoration } from "@/hooks/useScrollRestoration";
 import { pedirPedidosSemFiltroAntigo } from "@/lib/atalho-do-inicio-para-pedidos";
 import { formasPagamentoNaEntregaValidas } from "@/lib/formas-de-pagamento-na-entrega";
@@ -72,14 +75,14 @@ function SecaoLojaProntaEEstoqueBaixo({
   onNavigate,
   onTentarDeNovo,
   somenteBoasVindas,
-  active,
+  recomendadosLidos,
 }: Readonly<{
   estoqueBaixo: number | null;
   estoqueCarregando: boolean;
   onNavigate: (view: View, id?: string) => void;
   onTentarDeNovo: () => void;
   somenteBoasVindas?: boolean;
-  active?: boolean;
+  recomendadosLidos?: RecomendadosLidos;
 }>) {
   const {
     config,
@@ -144,20 +147,22 @@ function SecaoLojaProntaEEstoqueBaixo({
     />
   );
 
-  // Boas-vindas só mostra o próximo passo dos seis: nada de ler e-mail nem
-  // transportadora para uma tela que não os usa.
+  // Boas-vindas só mostra o próximo passo dos seis: os recomendados (e-mail e
+  // transportadora) não entram neste cartão.
   if (somenteBoasVindas) return cartao();
+  const recomendados = recomendadosLidos
+    ? pendentesRecomendados({
+        email: recomendadosLidos.email,
+        pixOk: ligado && chaveOk,
+        pagamentoPeloAppLigado: ligado,
+        nomesLigados: recomendadosLidos.nomesLigados,
+        config,
+        configCarregando,
+      })
+    : undefined;
   return (
     <>
-      <ComRecomendados
-        active={active}
-        config={config}
-        configCarregando={configCarregando}
-        ligado={ligado}
-        chaveOk={chaveOk}
-      >
-        {cartao}
-      </ComRecomendados>
+      {cartao(recomendados)}
       {configFalhou || produtosFalharam ? (
         <section aria-label="Leitura da loja" className="py-3">
           <FalhaDoInicio onTentarDeNovo={tentarLerDeNovo}>
@@ -171,40 +176,6 @@ function SecaoLojaProntaEEstoqueBaixo({
         </section>
       ) : null}
     </>
-  );
-}
-
-/**
- * Lê o e-mail e as transportadoras (hook próprio, só no cartão completo) e
- * entrega ao cartão os passos recomendados que ainda faltam.
- */
-function ComRecomendados({
-  active,
-  config,
-  configCarregando,
-  ligado,
-  chaveOk,
-  children,
-}: Readonly<{
-  active?: boolean;
-  config: ReturnType<typeof useStore>["config"];
-  configCarregando: boolean;
-  ligado: boolean;
-  chaveOk: boolean;
-  children: (
-    recomendados: ReturnType<typeof pendentesRecomendados>,
-  ) => React.ReactNode;
-}>) {
-  const lidos = useRecomendadosDaLoja(active);
-  return children(
-    pendentesRecomendados({
-      email: lidos.email,
-      pixOk: ligado && chaveOk,
-      pagamentoPeloAppLigado: ligado,
-      nomesLigados: lidos.nomesLigados,
-      config,
-      configCarregando,
-    }),
   );
 }
 
@@ -307,6 +278,11 @@ export const AdminDashboardView = memo(function AdminDashboardView({
     atualizar,
   } = usePainelInicio(ativo);
   const [mostrarAjuda, setMostrarAjuda] = useState(false);
+  const recomendadosLidos = useRecomendadosDaLoja(active);
+  const transportadoraLigada =
+    recomendadosLidos.nomesLigados === null
+      ? null
+      : recomendadosLidos.nomesLigados.length > 0;
 
   // Toda saída do Início passa por aqui. Quem toca num atalho para Pedidos
   // ("Ver pedidos em aberto", a linha do Para fazer) quer ver os pedidos em
@@ -426,7 +402,9 @@ export const AdminDashboardView = memo(function AdminDashboardView({
         {/* 20261655000000: a loja nova que ainda não tem como receber pedido
             nenhum diz isso no topo; o que destrava está na Loja pronta. */}
         <LocalErrorBoundary>
-          <FaixaLojaNaoAceitaPedidos />
+          <FaixaLojaNaoAceitaPedidos
+            transportadoraLigada={transportadoraLigada}
+          />
         </LocalErrorBoundary>
         {erro && !carregando ? (
           <div
@@ -590,7 +568,7 @@ export const AdminDashboardView = memo(function AdminDashboardView({
                       estoqueCarregando={semNumeros}
                       onNavigate={irPara}
                       onTentarDeNovo={() => void atualizar()}
-                      active={active}
+                      recomendadosLidos={recomendadosLidos}
                     />
                   </LocalErrorBoundary>
                 </div>

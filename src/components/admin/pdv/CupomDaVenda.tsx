@@ -42,7 +42,13 @@ import {
   UserRound,
   XCircle,
 } from "lucide-react";
-import { type ReactElement, useEffect, useRef, useState } from "react";
+import {
+  type PointerEvent,
+  type ReactElement,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import "./pdv.css";
 
 const AVISO_DE_RECUPERACAO_DO_RECIBO =
@@ -70,20 +76,69 @@ export interface PropsDoCupomDaVenda {
   readonly aoRetomarBusca?: () => void;
 }
 
-/** Cupom esvaziou pelo "Remover": o foco vai a quem põe produto na venda,
- * no modo que já está aberto (busca, código digitado ou a aba da câmera) —
- * sem trocar de modo nem desligar a câmera. */
-function focarEntradaDeProduto(): void {
-  for (const id of ["busca-manual-de-produto", "codigo-de-barras-manual"]) {
-    const campo = document.getElementById(id);
-    if (campo && !campo.closest("[hidden]")) {
-      campo.focus();
-      return;
+function ehPonteiroGrosso(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(pointer: coarse)").matches
+  );
+}
+
+/** Cupom esvaziou pelo "Remover": no ponteiro fino (mouse/teclado), o foco vai
+ * a quem põe produto na venda no modo aberto (busca, código digitado ou aba).
+ * No toque/ponteiro grosso, evita focar campo de texto (que abriria o teclado
+ * do celular sozinho) e ancora na aba ativa ou na própria seção do cupom para
+ * não deixar o foco cair em `<body>`. */
+function focarEntradaDeProduto(
+  evitarCampoDeTexto: boolean,
+  fallback: HTMLElement | null,
+): void {
+  if (!evitarCampoDeTexto) {
+    for (const id of ["busca-manual-de-produto", "codigo-de-barras-manual"]) {
+      const campo = document.getElementById(id);
+      if (campo && !campo.closest("[hidden]")) {
+        campo.focus();
+        return;
+      }
     }
   }
-  document
-    .querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
-    ?.focus();
+  const abaAtiva = document.querySelector<HTMLElement>(
+    '[role="tab"][aria-selected="true"]',
+  );
+  if (abaAtiva) {
+    abaAtiva.focus({ preventScroll: true });
+    return;
+  }
+  fallback?.focus({ preventScroll: true });
+}
+
+/** Rola SOMENTE a lista de itens (`<ul>`) até o item recém-adicionado ficar
+ * inteiro à vista — sem `scrollIntoView` (que rola a página/ancestrais) e sem
+ * roubar o foco. */
+function rolarListaAteDestacado(lista: HTMLUListElement): void {
+  const alvo = lista.querySelector<HTMLElement>('[data-destacado="true"]');
+  if (!alvo) return;
+  const alturaVisivel = lista.clientHeight;
+  if (alturaVisivel <= 0) return;
+
+  const retLista = lista.getBoundingClientRect();
+  const retAlvo = alvo.getBoundingClientRect();
+  const usaRetangulo = retLista.height > 0 && retAlvo.height > 0;
+  const topo = usaRetangulo
+    ? retAlvo.top - retLista.top - lista.clientTop + lista.scrollTop
+    : alvo.offsetTop;
+  const alturaAlvo = usaRetangulo ? retAlvo.height : alvo.offsetHeight;
+  if (alturaAlvo <= 0) return;
+
+  const fundo = topo + alturaAlvo;
+  const visivelInicio = lista.scrollTop;
+  const visivelFim = visivelInicio + alturaVisivel;
+
+  if (topo < visivelInicio) {
+    lista.scrollTop = Math.max(0, topo);
+  } else if (fundo > visivelFim) {
+    lista.scrollTop = Math.max(0, Math.min(topo, fundo - alturaVisivel));
+  }
 }
 
 function reais(valor: number): string {
@@ -191,12 +246,28 @@ export function CupomDaVenda({
   function anunciar(texto: string) {
     setAnuncio((atual) => ({ texto, vez: atual.vez + 1 }));
   }
+  const cupomRef = useRef<HTMLElement>(null);
   const listaRef = useRef<HTMLUListElement>(null);
+  const ultimoPonteiroToqueRef = useRef(false);
+  const ultimaEntradaRoladaRef = useRef<EstadoDaVenda["ultimaEntrada"]>(null);
+  useEffect(() => {
+    if (estado.etapa !== "cupom") return;
+    if (!estado.ultimaEntrada) {
+      ultimaEntradaRoladaRef.current = null;
+      return;
+    }
+    if (ultimaEntradaRoladaRef.current === estado.ultimaEntrada) return;
+    ultimaEntradaRoladaRef.current = estado.ultimaEntrada;
+    const lista = listaRef.current;
+    if (lista) rolarListaAteDestacado(lista);
+  }, [estado.etapa, estado.ultimaEntrada]);
+
   const mudancaDeQuantidadeRef = useRef<{
     readonly chave: string;
     readonly nome: string;
     readonly quantidadeAntes: number;
     readonly posicao: number;
+    readonly evitarCampoDeTexto: boolean;
   } | null>(null);
   useEffect(() => {
     const mudanca = mudancaDeQuantidadeRef.current;
@@ -214,22 +285,33 @@ export function CupomDaVenda({
     const linhas = listaRef.current?.children;
     const vizinho =
       linhas && linhas.length > 0
-        ? linhas[Math.min(mudanca.posicao, linhas.length - 1)]
+        ? linhas.item(Math.min(mudanca.posicao, linhas.length - 1))
         : null;
     if (vizinho instanceof HTMLElement) vizinho.focus();
-    else focarEntradaDeProduto();
+    else focarEntradaDeProduto(mudanca.evitarCampoDeTexto, cupomRef.current);
   }, [estado.itens]);
+
+  function registrarPonteiro(evento: PointerEvent<HTMLButtonElement>): void {
+    ultimoPonteiroToqueRef.current = evento.pointerType === "touch";
+  }
+
+  function limparPonteiroToque(): void {
+    ultimoPonteiroToqueRef.current = false;
+  }
 
   function mudarQuantidade(
     item: ItemDoCupom,
     posicao: number,
     acao: AcaoDaVenda,
   ) {
+    const porToque = ultimoPonteiroToqueRef.current;
+    ultimoPonteiroToqueRef.current = false;
     mudancaDeQuantidadeRef.current = {
       chave: item.chave,
       nome: item.nome,
       quantidadeAntes: item.quantidade,
       posicao,
+      evitarCampoDeTexto: porToque || ehPonteiroGrosso(),
     };
     despachar(acao);
   }
@@ -414,6 +496,8 @@ export function CupomDaVenda({
 
       {estado.etapa !== "fechamento" && (
         <section
+          ref={cupomRef}
+          tabIndex={-1}
           className="pdv-cupom pdv-stack"
           aria-label="Itens da venda"
           data-resumo={estado.etapa === "cliente"}
@@ -526,6 +610,8 @@ export function CupomDaVenda({
                               : `Diminuir quantidade de ${item.nome}`
                           }
                           disabled={estado.enviando}
+                          onPointerDown={registrarPonteiro}
+                          onKeyDown={limparPonteiroToque}
                           onClick={() =>
                             mudarQuantidade(
                               item,

@@ -1,4 +1,5 @@
 import {
+  fatosDoPedidoPossivel,
   formasNaEntregaOferecidas,
   liberacoesDaLinha,
   linkDoPedidoPeloWhatsapp,
@@ -140,6 +141,89 @@ describe("lojaAindaNaoRecebePedido", () => {
     ).toBe(false);
     expect(
       lojaAindaNaoRecebePedido({ ...base, entregaLocalLiberada: false }),
+    ).toBe(false);
+  });
+
+  it("pagamento pelo app ligado sem entrega local, sem retirada, sem promoção e provado sem transportadora: não recebe", () => {
+    expect(
+      lojaAindaNaoRecebePedido({
+        ...base,
+        pagamentoPeloApp: true,
+        pagamentoNaEntregaLiberado: false,
+        entregaLocalLiberada: false,
+        retiradaLigada: false,
+        soEntregaNaCidade: false,
+        transportadoraLigada: false,
+        freteGratisPorProdutoNacional: false,
+      }),
+    ).toBe(true);
+  });
+
+  it("CONTROLE: com transportadora ligada, ou desconhecida (vitrine), ou com frete grátis nacional por produto: recebe", () => {
+    const semEntregaLocal = {
+      ...base,
+      pagamentoPeloApp: true,
+      pagamentoNaEntregaLiberado: false,
+      entregaLocalLiberada: false,
+      retiradaLigada: false,
+      soEntregaNaCidade: false,
+    };
+    expect(
+      lojaAindaNaoRecebePedido({
+        ...semEntregaLocal,
+        transportadoraLigada: true,
+      }),
+    ).toBe(false);
+    expect(
+      lojaAindaNaoRecebePedido({
+        ...semEntregaLocal,
+        transportadoraLigada: null,
+      }),
+    ).toBe(false);
+    expect(lojaAindaNaoRecebePedido(semEntregaLocal)).toBe(false);
+    expect(
+      lojaAindaNaoRecebePedido({
+        ...semEntregaLocal,
+        transportadoraLigada: false,
+        freteGratisPorProdutoNacional: true,
+      }),
+    ).toBe(false);
+  });
+
+  it("fatosDoPedidoPossivel: só libera por promoção nacional quando a estratégia nacional é por_produto (ou espelho legado sem a coluna nova)", () => {
+    const baseConfig = {
+      entregaLocalLiberada: false,
+      pagamentoNaEntregaLiberado: false,
+      shippingCoverage: "national",
+    };
+    expect(
+      lojaAindaNaoRecebePedido(
+        fatosDoPedidoPossivel(
+          {
+            ...baseConfig,
+            nationalShippingStrategy: "desligado",
+            freeShippingMin: -1,
+          },
+          true,
+          { transportadoraLigada: false },
+        ),
+      ),
+    ).toBe(true);
+    expect(
+      lojaAindaNaoRecebePedido(
+        fatosDoPedidoPossivel(
+          { ...baseConfig, nationalShippingStrategy: "por_produto" },
+          true,
+          { transportadoraLigada: false },
+        ),
+      ),
+    ).toBe(false);
+    expect(
+      lojaAindaNaoRecebePedido(
+        fatosDoPedidoPossivel({ ...baseConfig, freeShippingMin: -1 }, true, {
+          transportadoraLigada: false,
+        }),
+      ),
     ).toBe(false);
   });
 });

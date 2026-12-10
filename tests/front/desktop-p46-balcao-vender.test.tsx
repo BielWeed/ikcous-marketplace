@@ -76,7 +76,9 @@ const CAMINHO_CSS = "src/components/admin/pdv/pdv.css";
 // no mesmo dia, outra vez DE CELULAR: total do rodapé, aviso de limpar a venda
 // (`tests/e2e/jornada-balcao-textos-no-celular.spec.ts`).
 const ASSINATURA_DO_CSS_ORIGINAL =
-  "e7ce3e128c8261649db0f20d922ef26c960fcdc7bccb9cfc359e1f77b857e426";
+  // 10/12/2026: celular na busca (venda atual mostra um item inteiro; item nao
+  // encolhe). Pedido do dono, com foto da tela espremida.
+  "4444b3525aec2eb4a47b8ecebdce3ed730acd7daece4bb00ce379708a08e6ad9";
 const PARAMS_DO_BLOCO = "(min-width: 1280px)";
 const RAIZ = '.pdv[data-etapa="cupom"]';
 

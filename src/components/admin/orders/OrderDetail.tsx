@@ -357,6 +357,12 @@ interface OrderDetailProps {
    * motivo das outras: testes montam `<OrderDetail>` sem ela.
    */
   onRascunhoPendente?: (pendente: boolean) => void;
+  /**
+   * Avisa a tela de cima quando o código de rastreio do pedido foi salvo (ou
+   * relido do servidor), para manter o pedido no pai em dia antes do envio da
+   * mensagem no WhatsApp. Opcional para testes que montam `<OrderDetail>` direto.
+   */
+  onTrackingSaved?: (orderId: string, trackingCode: string) => void;
 }
 
 const globalSkuCache: Record<string, string> = {};
@@ -1940,6 +1946,7 @@ export const OrderDetail = memo(function OrderDetail({
   storeName,
   onAbrirDevolucoes,
   onRascunhoPendente,
+  onTrackingSaved,
 }: Readonly<OrderDetailProps>) {
   const [localTrackingCode, setLocalTrackingCode] = useState(
     order.trackingCode || "",
@@ -2810,6 +2817,7 @@ export const OrderDetail = memo(function OrderDetail({
           if (!atual.error && atual.data) {
             const salvo = atual.data.tracking_code ?? "";
             setLocalTrackingCode(salvo);
+            onTrackingSaved?.(pedidoId, salvo);
             if (salvo !== localTrackingCode) {
               mensagem =
                 "O código de rastreio mudou em outro aparelho. O que você digitou foi mantido. Confira antes de salvar de novo.";
@@ -2823,6 +2831,7 @@ export const OrderDetail = memo(function OrderDetail({
       }
       setLocalTrackingCode(codigo);
       setIsEditingTracking(false);
+      onTrackingSaved?.(pedidoId, codigo);
       toast.success("Código de rastreio salvo!");
     } catch (err) {
       if (!vigente()) return;
@@ -2847,7 +2856,9 @@ export const OrderDetail = memo(function OrderDetail({
               () => erroDeConsultaSemResposta(),
             );
             if (vigente() && data) {
-              setLocalTrackingCode(data.tracking_code ?? "");
+              const salvo = data.tracking_code ?? "";
+              setLocalTrackingCode(salvo);
+              onTrackingSaved?.(pedidoId, salvo);
             }
           } catch {
             // Releitura em silêncio: a frase acima já mandou conferir.
@@ -3400,6 +3411,7 @@ export const OrderDetail = memo(function OrderDetail({
                 codigoDeForaRetidoRef.current = null;
                 setLocalTrackingCode(codigo);
                 setTrackingValue(codigo);
+                onTrackingSaved?.(orderIdDaResposta, codigo);
               }}
             />
           )}
@@ -3466,10 +3478,9 @@ export const OrderDetail = memo(function OrderDetail({
         <AlertDialogContent
           className="max-w-md rounded-3xl border border-admin-border bg-zinc-950"
           onOpenAutoFocus={(event) => {
-            // O Radix foca o `AlertDialogCancel` ao abrir; a pergunta
-            // "Recebeu?" não tem um, e o foco ficava atrás do véu. Vai para a
-            // própria janela (título e texto lidos), nunca para "Recebi" ou
-            // "Finalizar": um Enter distraído não grava dinheiro nem status.
+            // Na pergunta "Recebeu?", o foco vai para a própria janela (título
+            // e texto lidos), nunca para um botão: um Enter distraído não
+            // grava dinheiro nem status.
             if (pendingAdvance?.motivo !== "recebimento") return;
             event.preventDefault();
             (event.currentTarget as HTMLElement | null)?.focus();
@@ -3510,7 +3521,10 @@ export const OrderDetail = memo(function OrderDetail({
                   consultarCaixa={consultarSituacaoDoCaixa}
                 />
               )}
-              <AlertDialogFooter className="mt-4 gap-2">
+              <AlertDialogFooter className="mt-4 gap-2 sm:flex-wrap">
+                <AlertDialogCancel className="min-h-11 rounded-xl border border-solid border-admin-border bg-white/5 px-4 py-2 text-xs font-bold text-zinc-400 hover:bg-white/10 hover:text-white">
+                  Voltar
+                </AlertDialogCancel>
                 <AlertDialogAction
                   onClick={confirmPendingAdvance}
                   className="min-h-11 rounded-xl border border-solid border-admin-border bg-white/5 px-4 py-2 text-xs font-bold text-zinc-400 hover:bg-white/10 hover:text-white"

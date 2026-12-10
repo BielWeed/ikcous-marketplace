@@ -587,11 +587,16 @@ export const AdminAboutStoreView = memo(function AdminAboutStoreView({
     active && enderecoSalvo && !configFalhou && modoDeEntrega !== "so_retiro";
   let avisoDeFrete = "";
   if (mostrarAvisoDeFrete) {
-    const taxa =
-      typeof taxaLocal === "number" && Number.isFinite(taxaLocal)
-        ? `Entrega local: taxa-base de ${formatCurrency(taxaLocal)}. `
-        : "";
-    avisoDeFrete = `${taxa}Confira o alcance da entrega em Revisar frete.`;
+    if (config.entregaConfirmada === false) {
+      avisoDeFrete =
+        "A entrega na sua cidade ainda não aparece para as clientes. Confirme ou ajuste em Revisar frete.";
+    } else {
+      const taxa =
+        typeof taxaLocal === "number" && Number.isFinite(taxaLocal)
+          ? `Entrega local: taxa-base de ${formatCurrency(taxaLocal)}. `
+          : "";
+      avisoDeFrete = `${taxa}Confira o alcance da entrega em Revisar frete.`;
+    }
   }
 
   return (

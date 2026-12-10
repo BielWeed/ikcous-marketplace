@@ -8,9 +8,13 @@ import { type ComponentType, useId, useState } from "react";
 type EstadoDaLeitura = "ok" | "carregando" | "falhou";
 type NivelDoPagamento = "ok" | "alerta" | "off" | "carregando" | "falhou";
 
-interface StatusPagamentoPixProps {
+interface StatusPagamentoBaseProps {
   readonly ligado: boolean;
   readonly chaveOk: boolean;
+}
+
+interface StatusPagamentoPixProps extends StatusPagamentoBaseProps {
+  readonly pagamentoConfirmado?: boolean | null;
 }
 
 // Map (não Record indexado por variável): o eslint-security acusa
@@ -32,6 +36,17 @@ const DIAGNOSTICO_DO_PIX = new Map<NivelDoPagamento, string>([
   [
     "off",
     "O cliente paga na entrega. Para receber por PIX no app, cadastre as chaves em Pagamentos › Mercado Pago.",
+  ],
+]);
+
+const DIAGNOSTICO_DO_PIX_SEM_CONFIRMAR_NA_ENTREGA = new Map<
+  NivelDoPagamento,
+  string
+>([
+  ...DIAGNOSTICO_DO_PIX,
+  [
+    "off",
+    "O pagamento na entrega ainda não foi confirmado. Confirme no Início ou cadastre as chaves em Pagamentos › Mercado Pago para receber por PIX no app.",
   ],
 ]);
 
@@ -73,6 +88,7 @@ const NIVEL_ACESO = new Map<NivelDoPagamento, number>([
 export function StatusPagamentoPix({
   ligado,
   chaveOk,
+  pagamentoConfirmado,
 }: StatusPagamentoPixProps) {
   return (
     <StatusPagamento
@@ -80,7 +96,11 @@ export function StatusPagamentoPix({
       icone={IconePix}
       ligado={ligado}
       chaveOk={chaveOk}
-      diagnosticos={DIAGNOSTICO_DO_PIX}
+      diagnosticos={
+        pagamentoConfirmado === false
+          ? DIAGNOSTICO_DO_PIX_SEM_CONFIRMAR_NA_ENTREGA
+          : DIAGNOSTICO_DO_PIX
+      }
     />
   );
 }
@@ -89,7 +109,7 @@ export function StatusPagamentoCartao({
   ligado,
   chaveOk,
   estado,
-}: StatusPagamentoPixProps & { readonly estado: EstadoDaLeitura }) {
+}: StatusPagamentoBaseProps & { readonly estado: EstadoDaLeitura }) {
   return (
     <StatusPagamento
       nome="Cartão pelo app"
@@ -109,7 +129,7 @@ function StatusPagamento({
   chaveOk,
   estado = "ok",
   diagnosticos,
-}: StatusPagamentoPixProps & {
+}: StatusPagamentoBaseProps & {
   readonly nome: string;
   readonly icone: ComponentType<{ className?: string }>;
   readonly estado?: EstadoDaLeitura;

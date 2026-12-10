@@ -91,6 +91,7 @@ import {
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
   AlertCircle,
+  BellOff,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -104,6 +105,7 @@ import {
   MousePointer2,
   Pencil,
   Percent,
+  RefreshCw,
   Send,
   Settings,
   Shield,
@@ -552,6 +554,8 @@ export const AdminPushView = memo(function AdminPushView({
   const envioEmAndamento = useRef(false);
   const ligandoAvisosRef = useRef(false);
   const [ligandoAvisos, setLigandoAvisos] = useState(false);
+  const [religandoAvisos, setReligandoAvisos] = useState(false);
+  const [desligandoAvisos, setDesligandoAvisos] = useState(false);
   const [continuacao, setContinuacao] = useState<ContinuacaoDePush | null>(
     null,
   );
@@ -602,13 +606,14 @@ export const AdminPushView = memo(function AdminPushView({
   const { confirmar, dialogo } = useConfirmarAcao();
   // O ciclo de vida (religar, inscrição trocada) é da `GuardaDosAvisosDoAparelho`
   // do AdminLayout; esta tela só lê e liga com um toque.
-  const { isSupported, permission, subscribe, subscription } =
+  const { isSupported, permission, subscribe, unsubscribe, subscription } =
     usePushNotifications({ cuidaDoCicloDeVida: false });
   const naoEstaLigado = !subscription || permission !== "granted";
   const precisaInstalarNoIos =
     naoEstaLigado && ehAparelhoDaApple() && !estaComoAppInstalado();
   const precisaLigarAvisos =
     !precisaInstalarNoIos && isSupported && naoEstaLigado;
+  const podeGerenciarAvisosLigados = isSupported && !naoEstaLigado;
   const { recordAction } = useVOR();
   const [segment, setSegment] = useState(() => destinatarioValido ?? "all");
   // O quinto contador (achado do revisor sobre a correção do quarto, em
@@ -1122,6 +1127,56 @@ export const AdminPushView = memo(function AdminPushView({
     } finally {
       ligandoAvisosRef.current = false;
       setLigandoAvisos(false);
+    }
+  };
+
+  const handleReligarAvisos = async () => {
+    if (ligandoAvisosRef.current) return;
+    if (isOffline) {
+      toast.error("Você está offline", {
+        description:
+          "Não é possível religar os avisos neste aparelho sem conexão.",
+      });
+      return;
+    }
+    ligandoAvisosRef.current = true;
+    setReligandoAvisos(true);
+    try {
+      if (typeof unsubscribe === "function") {
+        const desligou = await unsubscribe();
+        if (!desligou) return;
+      }
+      const nova = await subscribe();
+      if (!nova) return;
+      fetchSubscribers();
+    } catch {
+      // Error handled in hook
+    } finally {
+      ligandoAvisosRef.current = false;
+      setReligandoAvisos(false);
+    }
+  };
+
+  const handleDesligarAvisos = async () => {
+    if (ligandoAvisosRef.current || typeof unsubscribe !== "function") return;
+    if (isOffline) {
+      toast.error("Você está offline", {
+        description:
+          "Não é possível desligar os avisos neste aparelho sem conexão.",
+      });
+      return;
+    }
+    ligandoAvisosRef.current = true;
+    setDesligandoAvisos(true);
+    try {
+      const desligou = await unsubscribe();
+      if (!desligou) return;
+      fetchSubscribers();
+    } catch {
+      // Error handled in hook
+    } finally {
+      ligandoAvisosRef.current = false;
+      setDesligandoAvisos(false);
     }
   };
 
@@ -2676,7 +2731,8 @@ export const AdminPushView = memo(function AdminPushView({
             quando o botão de teste aparece — nunca um "Ajustes" vazio. */}
         {(MOSTRAR_AVISOS_DE_COMPRAS ||
           precisaLigarAvisos ||
-          precisaInstalarNoIos) && (
+          precisaInstalarNoIos ||
+          podeGerenciarAvisosLigados) && (
           <SecaoColapsavel
             titulo="Ajustes"
             descricao={
@@ -2832,6 +2888,51 @@ export const AdminPushView = memo(function AdminPushView({
                       : "Ligar avisos neste aparelho"}
                   </button>
                 ))
+              )}
+              {podeGerenciarAvisosLigados && (
+                <div className="space-y-2 rounded-xl border border-admin-border bg-zinc-900/40 p-3">
+                  <div>
+                    <p className="text-xs font-bold text-white">
+                      Avisos ligados neste aparelho
+                    </p>
+                    <p className="mt-1 text-xs leading-relaxed text-zinc-200">
+                      Se os avisos não estiverem chegando neste aparelho,
+                      religue ou desligue para criar uma inscrição nova.
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleReligarAvisos()}
+                      disabled={
+                        isOffline || religandoAvisos || desligandoAvisos
+                      }
+                      aria-busy={religandoAvisos}
+                      className="flex min-h-12 w-full items-center justify-center gap-1.5 rounded-lg border border-solid border-admin-border bg-white/5 px-3 py-2 text-xs font-bold uppercase tracking-wider text-zinc-300 hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-60 motion-safe:active:scale-95"
+                    >
+                      <RefreshCw
+                        className={`size-3 text-zinc-300 ${religandoAvisos ? "motion-safe:animate-spin" : ""}`}
+                      />
+                      {religandoAvisos
+                        ? "Religando..."
+                        : "Religar avisos neste aparelho"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleDesligarAvisos()}
+                      disabled={
+                        isOffline || religandoAvisos || desligandoAvisos
+                      }
+                      aria-busy={desligandoAvisos}
+                      className="flex min-h-12 w-full items-center justify-center gap-1.5 rounded-lg border border-solid border-admin-border bg-white/5 px-3 py-2 text-xs font-bold uppercase tracking-wider text-zinc-300 hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-60 motion-safe:active:scale-95"
+                    >
+                      <BellOff className="size-3 text-zinc-300" />
+                      {desligandoAvisos
+                        ? "Desligando..."
+                        : "Desligar avisos neste aparelho"}
+                    </button>
+                  </div>
+                </div>
               )}
             </div>
           </SecaoColapsavel>

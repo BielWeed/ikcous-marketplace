@@ -570,6 +570,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
     loadOrders,
     buscarPedidosDoFiltroParaExportar,
     updateOrderStatus,
+    atualizarRastreioLocal,
     confirmarRetornoDoProduto,
     registrarPagamentoRecebido,
     totalOrders,
@@ -1147,6 +1148,54 @@ export const AdminOrdersView = memo(function AdminOrdersView({
   // sem ele (cancelado em outro aparelho, empurrado para a pagina 2), a ficha
   // o rebusca em silencio em vez de ficar congelada no retrato antigo.
   const estavaNaListaRef = useRef(false);
+  const ordersAtualRef = useRef(orders);
+  ordersAtualRef.current = orders;
+  // Código de rastreio salvo na ficha (usado quando o pedido está fora da
+  // lista carregada ou quando o hook da lista ainda não refletiu a escrita).
+  const rastreioSalvoNaFichaRef = useRef<
+    Map<string, { codigo: string; baseDaLista: string | undefined }>
+  >(new Map());
+  const aplicarRastreioSalvo = useCallback((pedido: Order): Order => {
+    const salvo = rastreioSalvoNaFichaRef.current.get(pedido.id);
+    if (!salvo) return pedido;
+    const atual = pedido.trackingCode || undefined;
+    const codigo = salvo.codigo || undefined;
+    if (atual !== salvo.baseDaLista && atual !== codigo) {
+      rastreioSalvoNaFichaRef.current.delete(pedido.id);
+      return pedido;
+    }
+    return atual === codigo ? pedido : { ...pedido, trackingCode: codigo };
+  }, []);
+  const aoSalvarRastreioNaFicha = useCallback(
+    (orderId: string, trackingCode: string) => {
+      const codigo = trackingCode || undefined;
+      const naLista = ordersAtualRef.current.find((o) => o.id === orderId);
+      const atualizouLista = typeof atualizarRastreioLocal === "function";
+      if (atualizouLista) {
+        atualizarRastreioLocal(orderId, trackingCode);
+      }
+      if (atualizouLista && naLista) {
+        rastreioSalvoNaFichaRef.current.delete(orderId);
+      } else {
+        const anterior = rastreioSalvoNaFichaRef.current.get(orderId);
+        const baseDaLista = anterior
+          ? anterior.baseDaLista
+          : (naLista?.trackingCode ??
+              (fichaRef.current?.id === orderId
+                ? fichaRef.current.trackingCode
+                : undefined)) ||
+            undefined;
+        rastreioSalvoNaFichaRef.current.set(orderId, {
+          codigo: trackingCode,
+          baseDaLista,
+        });
+      }
+      setSelectedOrder((prev) =>
+        prev?.id === orderId ? { ...prev, trackingCode: codigo } : prev,
+      );
+    },
+    [atualizarRastreioLocal],
+  );
   useEffect(() => {
     if (!active) return;
 
@@ -1201,7 +1250,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
       revalidacaoNoArRef.current = null;
       estavaNaListaRef.current = true;
       resolvedOrderIdRef.current = selectedOrderId;
-      triggerUpdate(nextOrder);
+      triggerUpdate(aplicarRastreioSalvo(nextOrder));
       return;
     }
 
@@ -1250,6 +1299,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
         if (data && isCurrent) {
           const mapped = mapOrderFromDB(data as any);
           resolvedOrderIdRef.current = selectedOrderId;
+          rastreioSalvoNaFichaRef.current.delete(selectedOrderId);
           triggerUpdate(mapped);
         }
       } catch (err) {
@@ -1283,7 +1333,13 @@ export const AdminOrdersView = memo(function AdminOrdersView({
     return () => {
       isCurrent = false;
     };
-  }, [selectedOrderId, orders, active, revalidacaoDaFicha]);
+  }, [
+    selectedOrderId,
+    orders,
+    active,
+    revalidacaoDaFicha,
+    aplicarRastreioSalvo,
+  ]);
 
   // Ficha de deep link (pedido fora de `orders`): o evento ao vivo é a única
   // atualização dela, e ele se perde com a rede fora ou a aba em segundo plano.
@@ -1834,6 +1890,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
       loadAllData(currentPage);
       // Eventos perdidos enquanto estava sem conexão: confere o topo de novo.
       pedirRecargaDosNumeros();
+      setTotalAbsolutoNaLoja((atual) => (atual === 0 ? null : atual));
     }
     wasOfflineRef.current = isOffline;
   }, [isOffline, active, currentPage, loadAllData, pedirRecargaDosNumeros]);
@@ -1842,6 +1899,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
     aoReconciliarRef.current = () => {
       pedirRecargaDosNumeros();
       revalidarFichaDeLink();
+      setTotalAbsolutoNaLoja((atual) => (atual === 0 ? null : atual));
     };
   }, [pedirRecargaDosNumeros, revalidarFichaDeLink]);
 
@@ -2249,6 +2307,43 @@ export const AdminOrdersView = memo(function AdminOrdersView({
       setTotalAbsolutoNaLoja(null);
     }
   }, [listaTemPedidos, totalAbsolutoNaLoja]);
+  // Aba inativa não recebe eventos ao vivo: solta o 0 para remedir quando a
+  // aba voltar a ficar ativa (ex.: primeira venda feita no balcão).
+  const remedicaoPorTopoRef = useRef(0);
+  useEffect(() => {
+    if (!active && totalAbsolutoNaLoja === 0) {
+      remedicaoPorTopoRef.current = 0;
+      setTotalAbsolutoNaLoja(null);
+    }
+  }, [active, totalAbsolutoNaLoja]);
+  // Contadores do topo mostrando algum pedido também desmentem o 0 quando a
+  // venda não caiu no filtro atual nem disparou evento ao vivo. A assinatura
+  // evita remedir em laço caso a contagem absoluta continue 0.
+  const totalConhecidoNoTopo = [
+    paraPreparar,
+    aguardandoPagamento,
+    aCaminho,
+    abertosComPagamentoAConferir,
+    finalizados,
+    pagoECancelado,
+  ].reduce<number>(
+    (soma, n) => soma + (typeof n === "number" && n > 0 ? n : 0),
+    0,
+  );
+  useEffect(() => {
+    if (totalConhecidoNoTopo === 0) {
+      remedicaoPorTopoRef.current = 0;
+      return;
+    }
+    if (
+      active &&
+      totalAbsolutoNaLoja === 0 &&
+      remedicaoPorTopoRef.current !== totalConhecidoNoTopo
+    ) {
+      remedicaoPorTopoRef.current = totalConhecidoNoTopo;
+      setTotalAbsolutoNaLoja(null);
+    }
+  }, [active, totalConhecidoNoTopo, totalAbsolutoNaLoja]);
 
   // Abre a conversa com a mensagem da etapa NOVA a partir da confirmação do
   // avanço (ver `handleStatusChange`). O toque pode vir segundos depois:
@@ -2616,7 +2711,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
       const maisNovo =
         orders.find((o) => o.id === pedido.id) ??
         (selectedOrder?.id === pedido.id ? selectedOrder : pedido);
-      handleWhatsApp({ ...maisNovo, status });
+      handleWhatsApp({ ...aplicarRastreioSalvo(maisNovo), status });
     };
   });
 
@@ -2716,6 +2811,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
             storeName={storeNameDaLoja}
             onAbrirDevolucoes={abrirDevolucoes}
             onRascunhoPendente={aoMudarRascunhoDaFicha}
+            onTrackingSaved={aoSalvarRastreioNaFicha}
           />
         </div>
         {regiaoDoAvisoDoStatus}

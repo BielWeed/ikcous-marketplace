@@ -1762,7 +1762,8 @@ export const ProductView = React.memo(function ProductView({
                   não mostra: ela não entrega em casa, só aceita retirada. */}
                   {config.storeCity &&
                     config.shippingCoverage === "local" &&
-                    entregaPropriaLigada(config.localDeliveryEnabled) && (
+                    entregaPropriaLigada(config.localDeliveryEnabled) &&
+                    config.entregaLocalLiberada !== false && (
                       <div
                         data-produto-peca="beneficio"
                         className="flex items-center gap-3 text-sm text-gray-700"

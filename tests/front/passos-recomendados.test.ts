@@ -84,6 +84,37 @@ describe("passos recomendados — pagamento pelo app", () => {
     expect(p?.explicacaoPendente).toContain("só podem pagar na entrega");
   });
 
+  it("pagamento na entrega ainda não confirmado (false): não afirma que clientes podem pagar na entrega", () => {
+    const p = passo("pagamentoApp", {
+      pixOk: false,
+      pagamentoPeloAppLigado: false,
+      nomesLigados: [],
+      config: {
+        shippingCoverage: "national",
+        localDeliveryEnabled: true,
+        pagamentoConfirmado: false,
+      },
+    });
+    expect(p?.explicacaoPendente).not.toContain("só podem pagar na entrega");
+    expect(p?.explicacaoPendente).toContain(
+      "ainda não conseguem pagar pelo site",
+    );
+  });
+
+  it("CONTROLE: pagamento na entrega confirmado (true) mantém o texto de pagar na entrega", () => {
+    const p = passo("pagamentoApp", {
+      pixOk: false,
+      pagamentoPeloAppLigado: false,
+      nomesLigados: [],
+      config: {
+        shippingCoverage: "national",
+        localDeliveryEnabled: true,
+        pagamentoConfirmado: true,
+      },
+    });
+    expect(p?.explicacaoPendente).toContain("só podem pagar na entrega");
+  });
+
   it("config ainda carregando: carregando (a flag vem da config)", () => {
     expect(
       passo("pagamentoApp", { pixOk: false, configCarregando: true })?.estado,

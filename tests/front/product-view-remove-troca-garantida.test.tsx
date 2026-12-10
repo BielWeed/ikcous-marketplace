@@ -69,6 +69,7 @@ const { mockConfig } = vi.hoisted(() => ({
     // Ausente = entrega própria ligada (config antiga); o caso "Só retirada"
     // grava `false`.
     localDeliveryEnabled: undefined as boolean | undefined,
+    entregaLocalLiberada: undefined as boolean | undefined,
   },
 }));
 
@@ -104,6 +105,7 @@ describe("ProductView — remove a promessa de troca que o app nao cumpre", () =
   beforeEach(() => {
     mockConfig.shippingCoverage = "local";
     mockConfig.localDeliveryEnabled = undefined;
+    mockConfig.entregaLocalLiberada = undefined;
     getReviewsByProduct.mockClear();
     subscribeToReviews.mockClear();
     vi.stubGlobal("IntersectionObserver", IntersectionObserverStub);
@@ -210,6 +212,49 @@ describe("ProductView — remove a promessa de troca que o app nao cumpre", () =
     // continuam mostrando.
     mockConfig.shippingCoverage = "local";
     mockConfig.localDeliveryEnabled = true;
+    const { ProductView } = await import("@/views/customer/ProductView");
+
+    await act(async () => {
+      raiz.render(
+        <ProductView
+          product={produto}
+          isFavorite={false}
+          onToggleFavorite={() => {}}
+          onAddToCart={() => {}}
+          onBack={() => {}}
+        />,
+      );
+    });
+
+    expect(hospedeiro.textContent).toContain("Entrega em Sao Paulo, SP");
+  });
+
+  it("entrega local ainda não confirmada (entregaLocalLiberada=false): não promete 'Entrega em <cidade>'", async () => {
+    mockConfig.shippingCoverage = "local";
+    mockConfig.localDeliveryEnabled = true;
+    mockConfig.entregaLocalLiberada = false;
+    const { ProductView } = await import("@/views/customer/ProductView");
+
+    await act(async () => {
+      raiz.render(
+        <ProductView
+          product={produto}
+          isFavorite={false}
+          onToggleFavorite={() => {}}
+          onAddToCart={() => {}}
+          onBack={() => {}}
+        />,
+      );
+    });
+
+    expect(hospedeiro.textContent).not.toContain("Entrega em");
+    expect(hospedeiro.textContent).toContain("Produto em estoque");
+  });
+
+  it("CONTROLE: entrega local confirmada (entregaLocalLiberada=true) mostra 'Entrega em <cidade>'", async () => {
+    mockConfig.shippingCoverage = "local";
+    mockConfig.localDeliveryEnabled = true;
+    mockConfig.entregaLocalLiberada = true;
     const { ProductView } = await import("@/views/customer/ProductView");
 
     await act(async () => {

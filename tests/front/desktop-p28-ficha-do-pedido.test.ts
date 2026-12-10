@@ -106,8 +106,12 @@ const fonte = readFileSync(caminho, "utf8");
 //   continuam 188. O mesmo método reproduz o
 //   hash anterior no arquivo da base.
 //   Hash anterior: 5ff18abd77f052818c4b29c58400a299348b3c820ab8ae18408d1fccc908eb1f.
+// + 10/12/2026 (1º pedido pelo celular): a pergunta "Recebeu?" ganhou o botão
+//   "Voltar" (AlertDialogCancel, mesmas classes do botão ao lado) e o rodapé
+//   dela ganhou `sm:flex-wrap`. 188 → 189 literais; nada mais mudou na ficha.
+//   Hash anterior: 7224f8ea007ac043119be491952a819c8e7bb14f224339d2ceff6a0a115d76b9.
 const HASH_DAS_CLASSES_MOVEIS =
-  "7224f8ea007ac043119be491952a819c8e7bb14f224339d2ceff6a0a115d76b9";
+  "8cdd09448730a92e14e8e86076f2016149e102145d3fcdde0932ee56147e1527";
 const CLASSES_DAS_CAIXAS_NA_BASE = [
   "mx-auto w-full max-w-[600px] space-y-4 px-4 pt-5 md:px-6 md:pt-6",
   "space-y-2",
@@ -236,7 +240,7 @@ function conferirPreservacao(texto: string) {
     )
     .map(classesDoCelular);
   expect(lista, "A quantidade de literais de className mudou").toHaveLength(
-    188,
+    189,
   );
   expect(
     createHash("sha256").update(JSON.stringify(lista)).digest("hex"),
@@ -494,7 +498,7 @@ describe("P28 — Ficha do pedido no computador", () => {
     ).not.toThrow();
   });
 
-  it("preserva os 188 literais móveis, incluindo as caixas principais", () => {
+  it("preserva os 189 literais móveis, incluindo as caixas principais", () => {
     conferirPreservacao(fonte);
     expect(() =>
       conferirPreservacao(

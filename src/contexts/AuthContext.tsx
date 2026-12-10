@@ -108,6 +108,7 @@ import {
   createContext,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -672,6 +673,10 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     }
     return false;
   });
+  const isPasswordRecoveryRef = useRef(isPasswordRecovery);
+  useLayoutEffect(() => {
+    isPasswordRecoveryRef.current = isPasswordRecovery;
+  }, [isPasswordRecovery]);
 
   const contaDaRecuperacaoRef = useRef<string | null>(
     cachedSession?.user.id ?? null,
@@ -2096,10 +2101,19 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           window.location.origin + window.location.pathname,
         );
         retorno.searchParams.set("type", "recovery");
+        const destinoSolicitado = (
+          window.history.state as { requested?: unknown } | null
+        )?.requested;
+        const veioDeRotaDoPainel =
+          typeof destinoSolicitado === "string" &&
+          (destinoSolicitado === "admin" ||
+            (destinoSolicitado.startsWith("admin-") &&
+              destinoSolicitado !== "admin-login"));
         const pedidoDoPainel =
           retorno.pathname === "/auth" &&
-          new URLSearchParams(window.location.search).get("origem") ===
-            "painel";
+          (new URLSearchParams(window.location.search).get("origem") ===
+            "painel" ||
+            veioDeRotaDoPainel);
         if (pedidoDoPainel) {
           retorno.searchParams.set("origem", "painel");
         }
@@ -2244,9 +2258,14 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         console.error("[Auth] Erro ao atualizar senha:", error.message);
         let message = "Não foi possível atualizar sua senha. Tente novamente.";
         if (error.name === "AuthSessionMissingError") {
-          message = "Este link expirou ou já foi usado. Peça um novo link.";
-          setIsPasswordRecovery(false);
-          setErroDoLinkNoEndereco("recuperacao");
+          if (isPasswordRecoveryRef.current) {
+            message = "Este link expirou ou já foi usado. Peça um novo link.";
+            setIsPasswordRecovery(false);
+            setErroDoLinkNoEndereco("recuperacao");
+          } else {
+            message =
+              "Sua sessão expirou. Faça login novamente para trocar a senha.";
+          }
         } else if (error.code === "same_password") {
           message = "A nova senha precisa ser diferente da senha atual.";
         } else if (error.code === "weak_password") {
@@ -2270,15 +2289,18 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         toast.error(message);
         return false;
       }
-      toast.success("Senha atualizada com sucesso!");
-      setIsPasswordRecovery(false);
       // Só aqui, com a troca CONFIRMADA: recusa ou prazo estourado acima já
       // retornaram (a senha pode não ter mudado, não há o que proteger).
       // A conta da RESPOSTA da troca é a que teve a senha trocada; a da sessão
       // deste aparelho é o plano B. Sem nenhuma das duas, o push não é mexido.
+      // A limpeza roda ANTES de anunciar sucesso e encerrar o modo de
+      // recuperação: assim o toast não some enquanto o botão ainda gira em
+      // rede lenta, e o AuthView não navega nem desmonta antes do retorno.
       await encerrarOutrasSessoesDaConta(
         resposta.data?.user?.id ?? activeUserIdRef.current,
       );
+      setIsPasswordRecovery(false);
+      toast.success("Senha atualizada com sucesso!");
       return true;
     },
     [],

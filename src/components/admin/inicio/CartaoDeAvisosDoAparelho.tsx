@@ -95,6 +95,7 @@ function CartaoInterno({
     semConta,
     sondado,
     subscribe,
+    unsubscribe,
   } = usePushNotifications({ cuidaDoCicloDeVida: false });
   const { config } = useStore();
   const isOffline = useOnlineStatus();
@@ -105,6 +106,8 @@ function CartaoInterno({
   );
   const [ligando, setLigando] = useState(false);
   const [erroDeLigar, setErroDeLigar] = useState<string | null>(null);
+  const [religando, setReligando] = useState(false);
+  const [erroDeReligar, setErroDeReligar] = useState<string | null>(null);
   // A inscrição que ESTE cartão acabou de criar. Com ela o cartão fica na tela
   // para oferecer o teste, em vez de sumir no mesmo instante em que o hook
   // passa a enxergar o aparelho como inscrito.
@@ -117,7 +120,7 @@ function CartaoInterno({
   // Trava de toque duplo: o estado só muda no render seguinte, e dois toques
   // no mesmo instante leem o mesmo `false` — com o hook, o segundo toque
   // pediria a permissão e gravaria a inscrição duas vezes.
-  const emVoo = useRef({ ligar: false, teste: false });
+  const emVoo = useRef({ ligar: false, teste: false, religar: false });
 
   // O botão "Ligar" some quando dá certo: sem isto o foco do teclado e do
   // leitor de tela cairia no corpo da página.
@@ -135,7 +138,7 @@ function CartaoInterno({
       // estado. Reler agora reconstruiria o cartão e jogaria fora o "Avisos
       // ligados / Mandar teste" que está para aparecer (e a trava de toque
       // duplo). Quem está ligando já vai atualizar a permissão sozinho.
-      if (emVoo.current.ligar) return;
+      if (emVoo.current.ligar || emVoo.current.religar) return;
       if (typeof Notification === "undefined") return;
       if (Notification.permission !== permission) aoReler();
     };
@@ -186,14 +189,62 @@ function CartaoInterno({
     }
   };
 
+  const religar = async () => {
+    if (emVoo.current.religar || emVoo.current.teste) return;
+    if (isOffline) {
+      setErroDeReligar("Sem internet agora. Conecte-se e toque de novo.");
+      return;
+    }
+    emVoo.current.religar = true;
+    setReligando(true);
+    setErroDeReligar(null);
+    try {
+      if (typeof unsubscribe === "function") {
+        const desligou = await unsubscribe();
+        if (!desligou) {
+          setErroDeReligar(
+            "Não foi possível religar os avisos agora. Tente de novo em instantes.",
+          );
+          return;
+        }
+      }
+      const nova = await subscribe();
+      if (nova) {
+        setInscricaoNova(nova);
+        setTeste("ocioso");
+      } else {
+        setInscricaoNova(null);
+        setTeste("ocioso");
+        setErroDeLigar("Não foi possível ligar os avisos agora.");
+      }
+    } catch (erro) {
+      const traduzida =
+        erro instanceof Error &&
+        erro.name === "PushSubscribeError" &&
+        erro.message.trim() !== "";
+      setInscricaoNova(null);
+      setTeste("ocioso");
+      setErroDeLigar(
+        traduzida
+          ? (erro as Error).message
+          : "Os avisos não foram ligados. Tente de novo em instantes.",
+      );
+    } finally {
+      emVoo.current.religar = false;
+      setReligando(false);
+    }
+  };
+
   const mandarTeste = async () => {
     const alvo = inscricaoNova ?? subscription;
-    if (!alvo || emVoo.current.teste) return;
+    if (!alvo || emVoo.current.teste || emVoo.current.religar) return;
     if (isOffline) {
+      setErroDeReligar(null);
       setTeste("sem-rede");
       return;
     }
     emVoo.current.teste = true;
+    setErroDeReligar(null);
     setTeste("enviando");
     try {
       const { endpoint, keys } = alvo.toJSON();
@@ -265,11 +316,22 @@ function CartaoInterno({
             ref={botaoDeTesteRef}
             type="button"
             onClick={() => void mandarTeste()}
-            disabled={teste === "enviando"}
+            disabled={teste === "enviando" || religando}
             className={BOTAO_PRIMARIO}
           >
             {teste === "enviando" ? "Enviando..." : "Mandar um aviso de teste"}
           </button>
+          {teste === "falhou" ? (
+            <button
+              type="button"
+              onClick={() => void religar()}
+              disabled={religando}
+              aria-busy={religando}
+              className={BOTAO_SECUNDARIO}
+            >
+              {religando ? "Religando..." : "Ligar os avisos outra vez"}
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={() => {
@@ -288,7 +350,11 @@ function CartaoInterno({
             estão ligadas.
           </p>
         ) : null}
-        {teste === "falhou" ? (
+        {erroDeReligar ? (
+          <p role="alert" className="mt-3 text-xs text-red-400">
+            {erroDeReligar}
+          </p>
+        ) : teste === "falhou" ? (
           <p role="alert" className="mt-3 text-xs text-red-400">
             O aviso de teste não foi enviado. Os avisos podem não estar chegando
             neste aparelho: toque em Mandar um aviso de teste de novo ou ligue
