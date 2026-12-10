@@ -1,4 +1,14 @@
 {
+  "1.5.285": {
+    "titulo": "Entrar com o Google e depois da compra",
+    "novidades": [],
+    "correcoes": [
+      "Ao entrar com o Google no meio da compra, você volta para onde estava, e o Voltar não tira mais você da loja.",
+      "O cartão que pede o WhatsApp não cobre mais o botão de finalizar a compra, e produto esgotado não mostra mais a escolha de quantidade.",
+      "Quem comprou sem conta agora tem o pedido de desistência na ficha do pedido, e as mensagens do rastreio e do comprovante ficaram certas em loja que ainda não envia e-mail."
+    ],
+    "melhorias": []
+  },
   "1.5.284": {
     "titulo": "Fechar o pedido sem travar",
     "novidades": [],
