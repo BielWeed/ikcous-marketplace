@@ -4,6 +4,7 @@ import { estaComoAppInstalado } from "@/lib/avisos-do-aparelho";
 import {
   avisosEstavamLigados,
   esquecerAvisosLigados,
+  liberarTentativaDeReligar,
   marcarAvisosLigados,
   reservarTentativaDeReligar,
 } from "@/lib/avisos-ligados-do-aparelho";
@@ -212,6 +213,29 @@ const DURACAO_DO_AVISO_DE_DESLIGAR_MS = 8000;
 // `subscribe()` pendurado depois de a permissão já ter sido gasta.
 const PRAZO_DO_SERVICE_WORKER_MS = 10_000;
 const PRAZO_DA_GRAVACAO_MS = 20_000;
+// Tempo mínimo entre duas reconferências no servidor disparadas só pelo foco
+// (evita consulta a cada alternância rápida; a volta da internet ou uma
+// conferência que ficou "desconhecida" revalidam na hora).
+const INTERVALO_RECONFERENCIA_NO_FOCO_MS = 60_000;
+// Tempo mínimo entre retentativas silenciosas disparadas só pelo foco depois
+// de uma falha transitória (o evento "online" retenta na hora).
+const INTERVALO_RETENTATIVA_NO_FOCO_MS = 30_000;
+
+const ORIGENS_NAO_RECUPERAVEIS_NO_RELIGAR = new Set<PushSubscribeErrorOrigin>([
+  "sem_conta",
+  "permissao_negada",
+  "permissao_pendente",
+  "permissao_do_aparelho",
+  "limite_de_aparelhos",
+  "loja_sem_avisos",
+]);
+
+function falhaDeReligarRecuperavel(error: unknown): boolean {
+  if (error instanceof PushSubscribeError) {
+    return !ORIGENS_NAO_RECUPERAVEIS_NO_RELIGAR.has(error.origin);
+  }
+  return true;
+}
 
 // Avisa as OUTRAS telas que usam este hook que o aparelho ligou ou desligou os
 // avisos (cada tela tem o próprio estado): elas relêem a inscrição do navegador.
@@ -353,10 +377,28 @@ export function usePushNotifications({
     endpoint: string;
     userId: string;
   } | null>(null);
+  const endpointAtualRef = useRef<string | null>(null);
+  useEffect(() => {
+    endpointAtualRef.current = subscription?.endpoint ?? null;
+  }, [subscription]);
+  // Controle de revalidação no servidor e retentativa de religar quando a rede
+  // ou o foco voltam (achado 1: nunca ficar silenciosamente mudo após falha de
+  // rede ou linha removida do banco).
+  const ultimaConferenciaConfirmadaRef = useRef(0);
+  const conferenciaPendenteRef = useRef(false);
+  const falhaRecuperavelNoReligarRef = useRef(false);
+  const ultimaTentativaDeReligarRef = useRef(0);
+  const [tentativaDeReligar, setTentativaDeReligar] = useState(0);
+  const [religarFalhou, setReligarFalhou] = useState(false);
 
   useEffect(() => {
     geracaoDaInscricao.current += 1;
     inscricaoCriadaAqui.current = null;
+    ultimaConferenciaConfirmadaRef.current = 0;
+    conferenciaPendenteRef.current = false;
+    falhaRecuperavelNoReligarRef.current = false;
+    ultimaTentativaDeReligarRef.current = 0;
+    setReligarFalhou(false);
     // Desmontou no meio da sonda (StrictMode remonta, rota troca): as
     // promessas de `ready`/`getSubscription` continuam vivas e os
     // `setState` delas cairiam num componente que já não existe.
@@ -472,7 +514,7 @@ export function usePushNotifications({
     if (!isSupported) return;
     let desmontado = false;
     let ultimaLeitura = 0;
-    const reler = async () => {
+    const reler = async (motivo: "foco" | "online" | "outra-tela") => {
       if (mexendoNaInscricao > 0) return;
       const leitura = ++ultimaLeitura;
       const escrita = versaoDeEscrita;
@@ -489,11 +531,41 @@ export function usePushNotifications({
         ) {
           return;
         }
-        // Mesma inscrição: devolve o MESMO objeto, para não refazer a
-        // verificação de dono (efeito abaixo) nem renderizar à toa.
+        // Mesma inscrição: devolve o MESMO objeto, para não renderizar à toa.
+        // Quando volta a internet ou o foco (após o intervalo ou depois de uma
+        // conferência que ficou "desconhecida"), revalida se a linha segue no
+        // servidor mesmo que o endpoint local seja o mesmo.
+        const mesmaInscricao =
+          sub !== null && sub.endpoint === endpointAtualRef.current;
         setSubscription((atual) =>
           atual?.endpoint === sub?.endpoint ? atual : sub,
         );
+        if (sub !== null) {
+          setReligarFalhou(false);
+          if (
+            mesmaInscricao &&
+            (motivo === "online" ||
+              (motivo === "foco" &&
+                (conferenciaPendenteRef.current ||
+                  Date.now() - ultimaConferenciaConfirmadaRef.current >=
+                    INTERVALO_RECONFERENCIA_NO_FOCO_MS)))
+          ) {
+            setRefazerConferencia((n) => n + 1);
+          }
+        } else if (
+          cuidaDoCicloDeVida &&
+          userId &&
+          falhaRecuperavelNoReligarRef.current &&
+          avisosEstavamLigados(userId) &&
+          (motivo === "online" ||
+            (motivo === "foco" &&
+              Date.now() - ultimaTentativaDeReligarRef.current >=
+                INTERVALO_RETENTATIVA_NO_FOCO_MS))
+        ) {
+          falhaRecuperavelNoReligarRef.current = false;
+          liberarTentativaDeReligar(userId);
+          setTentativaDeReligar((n) => n + 1);
+        }
         if (typeof Notification !== "undefined") {
           setPermission((atual) =>
             atual === Notification.permission ? atual : Notification.permission,
@@ -505,22 +577,27 @@ export function usePushNotifications({
     };
     const aoVoltar = () => {
       if (document.visibilityState === "hidden") return;
-      void reler();
+      void reler("foco");
+    };
+    const aoVoltarAInternet = () => {
+      void reler("online");
     };
     const aoMudarEmOutraTela = (evento: Event) => {
       if ((evento as CustomEvent<unknown>).detail === quemSou.current) return;
-      void reler();
+      void reler("outra-tela");
     };
     window.addEventListener(EVENTO_INSCRICAO_MUDOU, aoMudarEmOutraTela);
     document.addEventListener("visibilitychange", aoVoltar);
     window.addEventListener("focus", aoVoltar);
+    window.addEventListener("online", aoVoltarAInternet);
     return () => {
       desmontado = true;
       window.removeEventListener(EVENTO_INSCRICAO_MUDOU, aoMudarEmOutraTela);
       document.removeEventListener("visibilitychange", aoVoltar);
       window.removeEventListener("focus", aoVoltar);
+      window.removeEventListener("online", aoVoltarAInternet);
     };
-  }, [isSupported]);
+  }, [isSupported, userId, cuidaDoCicloDeVida]);
 
   // A inscrição do NAVEGADOR pode ser de OUTRA conta: quem estava logado antes
   // a gravou no nome dele e o navegador a mantém depois do Sair (celular da
@@ -565,6 +642,11 @@ export function usePushNotifications({
       criada.endpoint === subscription.endpoint &&
       criada.userId === userId
     ) {
+      // Dispensa só a leitura imediata após criar; depois do intervalo de
+      // reconferência, voltar ao foco ou à rede passa a conferir no servidor.
+      inscricaoCriadaAqui.current = null;
+      ultimaConferenciaConfirmadaRef.current = Date.now();
+      conferenciaPendenteRef.current = false;
       return;
     }
 
@@ -602,7 +684,14 @@ export function usePushNotifications({
         desligamentosDoAparelho === desligamentosNoInicio &&
         !retiradoEmOutraAba
       ) {
+        ultimaConferenciaConfirmadaRef.current = Date.now();
+        conferenciaPendenteRef.current = false;
+        setReligarFalhou(false);
+        liberarTentativaDeReligar(userId);
         marcarAvisosLigados(userId);
+      }
+      if (!cancelado && dono === "desconhecido") {
+        conferenciaPendenteRef.current = true;
       }
       if (cancelado || dono !== "outra-conta") return;
       // Um ligar/desligar começou (e talvez já acabou) depois da consulta:
@@ -622,7 +711,11 @@ export function usePushNotifications({
           erro,
         );
       }
-      if (!cancelado) setSubscription(null);
+      if (!cancelado) {
+        conferenciaPendenteRef.current = false;
+        setSubscription(null);
+        avisarQueAInscricaoMudou(quemSou.current);
+      }
     };
     void verificar();
     return () => {
@@ -704,6 +797,16 @@ export function usePushNotifications({
             "sem_conta",
             new Error("Sem sessão de usuário para a inscrição"),
           );
+        }
+
+        // Religar sozinho só com a sessão confirmada no SERVIDOR: a senha
+        // trocada em outro aparelho derruba a sessão, mas o token já emitido
+        // aqui ainda gravaria a inscrição por até 1 h (celular roubado).
+        if (silencioso) {
+          const { data, error } = await supabase.auth.getUser();
+          if (error || data.user?.id !== user.id) {
+            throw error ?? new Error("Sessão não confirmada pelo servidor");
+          }
         }
 
         // Silencioso: a permissão já é "granted" (conferida lá em cima) e nada
@@ -916,6 +1019,11 @@ export function usePushNotifications({
           endpoint: newSubscription.endpoint,
           userId: user.id,
         };
+        ultimaConferenciaConfirmadaRef.current = Date.now();
+        conferenciaPendenteRef.current = false;
+        falhaRecuperavelNoReligarRef.current = false;
+        setReligarFalhou(false);
+        liberarTentativaDeReligar(user.id);
         setSubscription(newSubscription);
         inscreveu = true;
         // A inscrição está viva E gravada: daqui em diante, se uma limpeza do app
@@ -925,9 +1033,19 @@ export function usePushNotifications({
         return newSubscription;
       } catch (error: any) {
         console.error("Error subscribing to push:", error);
-        // Religar sozinho falhou: fica no console e a próxima carga tenta de
-        // novo. Aviso na tela e erro lançado são para quem tocou.
-        if (silencioso) return;
+        // Religar sozinho falhou: sem toast e sem lançar, mas marca o estado
+        // para a faixa do painel avisar e retentar quando a rede ou o foco
+        // voltarem (sem repetir a cada troca de tela).
+        if (silencioso) {
+          if (!desligouNoMeio() && !desmontandoRef.current) {
+            ultimaTentativaDeReligarRef.current = Date.now();
+            if (falhaDeReligarRecuperavel(error)) {
+              falhaRecuperavelNoReligarRef.current = true;
+            }
+            setReligarFalhou(true);
+          }
+          return;
+        }
         const mensagem = mensagemPorOrigem(error);
         if (ehInstrucaoDePermissao(error)) {
           toast.error(mensagem, {
@@ -959,6 +1077,7 @@ export function usePushNotifications({
   // a vontade, e quem nunca aceitou, inscrita). Uma tentativa por conta por
   // carregamento do app.
   useEffect(() => {
+    if (tentativaDeReligar < 0) return;
     if (!cuidaDoCicloDeVida) return;
     if (!userId || !isSupported || !sondado || subscription !== null) return;
     if (permission !== "granted") return;
@@ -973,6 +1092,7 @@ export function usePushNotifications({
     subscription,
     permission,
     inscrever,
+    tentativaDeReligar,
   ]);
 
   // O navegador trocou a inscrição sozinho (`pushsubscriptionchange`) e o
@@ -1011,7 +1131,13 @@ export function usePushNotifications({
     // telas deixaram no ar e esquece o marcador, antes de qualquer espera ou
     // falha, para nenhuma limpeza do app religar o que a pessoa desligou.
     desligamentosDoAparelho += 1;
-    if (userId) esquecerAvisosLigados(userId);
+    falhaRecuperavelNoReligarRef.current = false;
+    conferenciaPendenteRef.current = false;
+    setReligarFalhou(false);
+    if (userId) {
+      esquecerAvisosLigados(userId);
+      liberarTentativaDeReligar(userId);
+    }
     if (!subscription) return true;
 
     comecarAMexerNaInscricao();
@@ -1071,6 +1197,8 @@ export function usePushNotifications({
     isSupported,
     permission,
     sondado,
+    religarFalhou,
+    avisosEsperados: Boolean(userId && avisosEstavamLigados(userId)),
     // Visitante que não entrou na conta: é a MESMA checagem (`!user`) que faz
     // o subscribe() recusar com a origem "sem_conta". Exposta para o banner
     // não convidar quem não consegue aceitar.

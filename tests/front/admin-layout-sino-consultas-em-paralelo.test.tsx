@@ -2,12 +2,13 @@
 //
 // O sino do painel fazia SEIS consultas em fila (pedidos, perguntas,
 // avaliações, devoluções, privacidade, recebimentos). O teste agora mede
-// também o pagamento que chegou depois do cancelamento e a fila de desistências.
+// também o pagamento que chegou depois do cancelamento, a fila de desistências
+// e os cancelamentos pela cliente na entrega já saída.
 // No 3G, cada ida e volta esperava a anterior e o sino levava segundos para
 // ficar certo. Elas são independentes, então saem juntas — e uma que falha
 // não pode apagar nem zerar a contagem das outras.
 //
-// Cada consulta falsa demora 100 ms (relógio falso): em fila seriam 800 ms;
+// Cada consulta falsa demora 100 ms (relógio falso): em fila seriam 900 ms;
 // em paralelo, ~100 ms.
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
@@ -182,21 +183,22 @@ describe("AdminLayout — o sino consulta as fontes em paralelo", () => {
       b.textContent?.includes("Pedidos"),
     )?.textContent ?? "";
 
-  it("as oito consultas simuladas saem juntas, sem esperar uma pela outra", async () => {
+  it("as nove consultas simuladas saem juntas, sem esperar uma pela outra", async () => {
     await montar();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
     });
-    expect(iniciadas).toHaveLength(8);
+    expect(iniciadas).toHaveLength(9);
     expect(iniciadas).toContain(RPC_DESISTENCIAS);
+    expect(iniciadas).toContain("marketplace_order_history");
   });
 
-  it("o sino fica pronto em ~1 atraso, não em 8", async () => {
+  it("o sino fica pronto em ~1 atraso, não em 9", async () => {
     await montar();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(ATRASO_MS + 50);
     });
-    expect(respondidas).toHaveLength(8);
+    expect(respondidas).toHaveLength(9);
     expect(textoDePedidos()).toContain(`Pedidos${PEDIDOS_PARA_PREPARAR}`);
   });
 
@@ -206,7 +208,7 @@ describe("AdminLayout — o sino consulta as fontes em paralelo", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(ATRASO_MS + 50);
     });
-    expect(respondidas).toHaveLength(8);
+    expect(respondidas).toHaveLength(9);
     expect(textoDePedidos()).toContain(`Pedidos${PEDIDOS_PARA_PREPARAR}`);
   });
 

@@ -2777,12 +2777,24 @@ export const AdminOrdersView = memo(function AdminOrdersView({
               ? "Este pedido não existe ou o link está incompleto"
               : "Verifique a conexão e tente novamente"}
           </p>
-          <button
-            onClick={() => onNavigate("admin-orders")}
-            className="mt-4 rounded-lg border border-solid border-admin-border bg-white/5 px-4 py-2 text-[11px] font-black uppercase tracking-widest text-white transition-colors hover:border-amber-500/30 hover:bg-amber-500/10"
-          >
-            Voltar aos pedidos
-          </button>
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+            {!detailNaoExiste && (
+              <button
+                type="button"
+                onClick={() => setRevalidacaoDaFicha((n) => n + 1)}
+                className="min-h-11 rounded-lg bg-amber-500 px-4 py-2 text-[11px] font-black uppercase tracking-widest text-zinc-950 transition-colors hover:bg-amber-400"
+              >
+                Tentar de novo
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onNavigate("admin-orders")}
+              className="min-h-11 rounded-lg border border-solid border-admin-border bg-white/5 px-4 py-2 text-[11px] font-black uppercase tracking-widest text-white transition-colors hover:border-amber-500/30 hover:bg-amber-500/10"
+            >
+              Voltar aos pedidos
+            </button>
+          </div>
         </div>
         {dialogo}
       </div>

@@ -760,7 +760,11 @@ export const AdminNotificationsView = memo(function AdminNotificationsView({
         <Bloco
           nome="cancelados"
           titulo="Pedidos cancelados"
-          legenda={`${cancelados.length} ${cancelados.length === 1 ? "aviso" : "avisos"} · não separe nem envie · não conta no sino`}
+          legenda={
+            cancelados.some((aviso) => aviso.contaNoCracha)
+              ? `${cancelados.length} ${cancelados.length === 1 ? "aviso" : "avisos"} · não separe nem envie`
+              : `${cancelados.length} ${cancelados.length === 1 ? "aviso" : "avisos"} · não separe nem envie · não conta no sino`
+          }
           avisos={cancelados}
           onNavigate={onNavigate}
         />

@@ -37,7 +37,11 @@ const { upsert, apagar, dono, toast, usuario } = vi.hoisted(() => ({
 }));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: usuario }) }));
 vi.mock("@/lib/supabase", () => ({
-  supabase: { from: () => ({ upsert, delete: () => ({ eq: apagar }) }) },
+  supabase: {
+    // O religar sozinho confere a sessão no servidor antes de gravar.
+    auth: { getUser: async () => ({ data: { user: usuario }, error: null }) },
+    from: () => ({ upsert, delete: () => ({ eq: apagar }) }),
+  },
 }));
 vi.mock("@/lib/inscricao-de-push-da-conta", () => ({
   dequemEAInscricao: dono,

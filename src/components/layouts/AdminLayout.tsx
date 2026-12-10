@@ -25,6 +25,7 @@ import {
 } from "@/hooks/useViewTransition";
 import { pedirPedidosSemFiltroAntigo } from "@/lib/atalho-do-inicio-para-pedidos";
 import { FILTRO_POSTGREST_AVALIACAO_PARA_ATENDER } from "@/lib/avaliacoes-para-atender";
+import { contarCancelamentosNaEntregaPendentes } from "@/lib/cancelamentos-do-cliente";
 import { contarDesistenciasDoPainel } from "@/lib/desistencias-do-painel";
 import { contagemDe, lerListaAdmin } from "@/lib/devolucao";
 import { marcarEscapeSintetico } from "@/lib/escape-sintetico";
@@ -260,6 +261,10 @@ export function AdminLayout({
   // Pedido cancelado cujo pagamento chegou depois (`pago_apos_expirar`): há
   // dinheiro a devolver, e a varredura que cancelou não deixa histórico.
   const [pagosDepoisDoCancelamentoCount, setPagosDepoisDoCancelamentoCount] =
+    React.useState(0);
+  // Cancelamento pela cliente de pedido pagar na entrega já saído: o estoque
+  // fica preso até a lojista confirmar "O produto voltou".
+  const [cancelamentosNaEntregaCount, setCancelamentosNaEntregaCount] =
     React.useState(0);
   // Defeito medido em 25/08/2026: quando uma das consultas abaixo
   // falhava, a contagem dela ficava parada em 0 e o sino apagava — a mesma
@@ -497,6 +502,21 @@ export function AdminLayout({
               anotarContagem("pagos_depois", pagosDepoisCount);
             }
           },
+
+          // Cancelamento pela cliente de pedido pagar na entrega já saído: a
+          // MESMA regra da lista (`@/lib/cancelamentos-do-cliente`). Some ao
+          // confirmar "O produto voltou".
+          async () => {
+            const cancelamentosNaEntrega =
+              await contarCancelamentosNaEntregaPendentes();
+            if (podeGravar()) {
+              setCancelamentosNaEntregaCount(cancelamentosNaEntrega);
+              anotarContagem(
+                "cancelamentos_na_entrega",
+                cancelamentosNaEntrega,
+              );
+            }
+          },
         ];
 
         // Prazo por consulta: rede "pendurada" conecta e nao responde, e sem
@@ -557,14 +577,10 @@ export function AdminLayout({
       }
     };
 
-    // LIMITACAO CONHECIDA, de proposito: nao ha canal de tempo real para
-    // `reviews`, `devolucoes` nem `pedidos_de_privacidade` (os pedidos de
-    // privacidade dos clientes). Essas contagens são lidas na busca
-    // inicial e nas revalidacoes de `visibilitychange` — uma pendência que
-    // chegue com o painel aberto so acende a bolinha na proxima vez que a
-    // aba voltar ao foco. Assinar mais uma tabela mexe
-    // no ciclo de vida dos canais, que e' onde moram os defeitos de
-    // concorrencia deste arquivo; o atraso ate o proximo foco custa menos.
+    // `reviews` e `devolucoes` compartilham o mesmo canal já existente
+    // (`CANAL_PERGUNTAS_DO_SINO`), sem abrir canal novo por tela e fechando ao
+    // esconder/sair. O que não emite em tempo real também é revalidado no foco
+    // e na visibilidade.
     const subscribe = () => {
       if (ordersChannel || questionsChannel) return; // already subscribed
       const geracao = ++geracaoDaAssinatura;
@@ -633,6 +649,11 @@ export function AdminLayout({
             "postgres_changes",
             { event: "*", schema: "public", table: "answers" },
             aoChegarPulsoDoTempoReal,
+          )
+          .on(
+            "postgres_changes",
+            { event: "*", schema: "public", table: "reviews" },
+            aoChegarPulsoDoTempoReal,
           );
         canalPerguntas.subscribe(
           aoMudarOStatusDoCanal("Questions", aoReconectar),
@@ -671,8 +692,10 @@ export function AdminLayout({
       }
     };
 
+    let ultimoVisivelEm = 0;
     const handleVisibility = () => {
       if (document.visibilityState === "visible") {
+        ultimoVisivelEm = Date.now();
         fetchInitialCounts();
         subscribe();
       } else {
@@ -706,8 +729,20 @@ export function AdminLayout({
     const aoVoltarAInternet = () => {
       if (document.visibilityState === "visible") pedirConferenciaDeAvisos();
     };
+    // Alternar entre janelas no computador/tablet dispara `focus` sem trocar
+    // `visibilityState`: revalida o sino (devoluções, avaliações etc.), sem
+    // duplicar o `visibilitychange` que acabou de disparar na volta ao app.
+    const aoFocar = () => {
+      if (
+        document.visibilityState === "visible" &&
+        Date.now() - ultimoVisivelEm >= 250
+      ) {
+        pedirConferenciaDeAvisos();
+      }
+    };
 
     document.addEventListener("visibilitychange", handleVisibility);
+    window.addEventListener("focus", aoFocar);
     window.addEventListener("online", aoVoltarAInternet);
     // A lojista salvou outro prazo de devolução: o corte do sino muda.
     window.addEventListener("admin:recontar-avisos", pedirConferenciaDeAvisos);
@@ -715,6 +750,7 @@ export function AdminLayout({
     return () => {
       isMounted = false;
       document.removeEventListener("visibilitychange", handleVisibility);
+      window.removeEventListener("focus", aoFocar);
       window.removeEventListener("online", aoVoltarAInternet);
       window.removeEventListener(
         "admin:recontar-avisos",
@@ -925,7 +961,8 @@ export function AdminLayout({
     desistenciasCount > 0 ||
     privacidadeAbertosCount > 0 ||
     recebimentosPorMarcarCount > 0 ||
-    pagosDepoisDoCancelamentoCount > 0;
+    pagosDepoisDoCancelamentoCount > 0 ||
+    cancelamentosNaEntregaCount > 0;
 
   // A bolinha é `aria-hidden`: sem isto o leitor de tela ouve "Notificações"
   // igual com pedido esperando e com nada. Só avisos CONFIRMADOS entram no
@@ -1148,9 +1185,6 @@ export function AdminLayout({
         } as React.CSSProperties
       }
     >
-      {/* Sem tela: mantém os avisos de pedido novo vivos em qualquer aba do
-          painel (religar depois da limpeza do app, inscrição trocada). */}
-      <GuardaDosAvisosDoAparelho />
       {/* No computador, os mesmos destinos e estados ficam na lateral. */}
       <aside
         className="admin-barra-lateral z-50 hidden w-64 shrink-0 flex-col overflow-hidden border-r border-admin-border bg-admin-surface lg:flex"
@@ -1478,6 +1512,9 @@ export function AdminLayout({
             </button>
           </div>
         )}
+        {/* Mantém os avisos de pedido novo vivos em qualquer aba do painel e
+            mostra uma faixa discreta se o aparelho ficar mudo após falha. */}
+        <GuardaDosAvisosDoAparelho currentView={currentView} />
 
         {/* Main Content Area */}
         <main
