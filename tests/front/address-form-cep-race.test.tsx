@@ -107,6 +107,7 @@ describe("AddressForm — corrida na busca de CEP", () => {
       raiz.unmount();
     });
     hospedeiro.remove();
+    sessionStorage.clear();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
     // Repõe o objeto INTEIRO, não só o campo que os casos de hoje mexem: se

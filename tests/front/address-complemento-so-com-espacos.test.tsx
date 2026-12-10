@@ -87,6 +87,7 @@ describe("AddressForm — complemento e referência só com espaços", () => {
   afterEach(() => {
     act(() => raiz.unmount());
     hospedeiro.remove();
+    sessionStorage.clear();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });

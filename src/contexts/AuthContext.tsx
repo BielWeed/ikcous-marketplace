@@ -64,6 +64,7 @@ import {
   soltarInscricaoDoAparelho,
 } from "@/lib/inscricao-de-push-da-conta";
 import { limparTodosOsRascunhosDaDevolucao } from "@/lib/limpar-rascunhos-da-devolucao";
+import { limparTodosOsRascunhosDoEndereco } from "@/lib/limpar-rascunhos-do-endereco";
 import {
   type LoginAudience,
   MENSAGEM_CREDENCIAIS_CLIENTE,
@@ -458,6 +459,8 @@ function clearLocalUserData() {
   limparRascunhoDoCheckout(sessionStorageSeguro());
   // O rascunho do pedido de devolução (texto da cliente) idem. Nunca lança.
   limparTodosOsRascunhosDaDevolucao();
+  // O rascunho do formulário de endereço (por conta/convidado e endereço) idem. Nunca lança.
+  limparTodosOsRascunhosDoEndereco();
   limparPedidoSemResposta();
   // As chaves anti-repetição de lançamentos do Financeiro que ficaram "pode
   // ter sido salvo" (tentativasEmAberto.ts) ficam DE PROPÓSITO: levam o dono
@@ -1452,6 +1455,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         void soltarInscricaoDoAparelho();
         // E o "Agora não" do cartão de avisos era da conta anterior.
         esquecerAdiamentoDosAvisos();
+        // Rascunho de endereço em sessionStorage era da conta anterior.
+        limparTodosOsRascunhosDoEndereco();
         // Por último, e só aqui (outra PESSOA, nunca a mesma conta renovando
         // o token): o que a anterior deixou no `localStorage` — o CEP do
         // checkout, os pedidos e endereços guardados, o carrinho — é dela. É a

@@ -112,6 +112,7 @@ describe("AddressFormView — barra de passos e 'Novo endereço · N de 3'", () 
       raiz.unmount();
     });
     hospedeiro.remove();
+    sessionStorage.clear();
     vi.unstubAllGlobals();
   });
 

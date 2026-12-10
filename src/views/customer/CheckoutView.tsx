@@ -213,6 +213,7 @@ import {
   rascunhoTemConteudo,
   salvarRascunhoDoCheckout,
 } from "@/lib/rascunho-do-checkout";
+import { limparRascunhoDoEndereco } from "@/lib/rascunho-do-endereco";
 import {
   esquecerReciboDoCheckout,
   guardarReciboDoCheckout,
@@ -5605,22 +5606,31 @@ export function CheckoutViewDaConta({
     data: DadosDoFormularioDeEndereco,
     alteracoes?: AlteracoesDoEndereco,
     confronto?: ConfrontoDaEdicaoDoEndereco,
-  ): Promise<void> => {
+  ): Promise<boolean> => {
     // A janela em que a cliente tocou em Salvar. O salvamento espera a rede
     // por até 15 s e o Voltar do aparelho fecha a janela nesse meio-tempo (só
     // o botão Cancelar é travado). Se ela já fechou — ou foi fechada e aberta
     // de novo — a resposta não é mais desta janela (r57-c).
     const minhaJanela = janelaDoEnderecoRef.current;
+    const contaNoEnvio = user?.id ?? null;
+    const alvoNoEnvio = editingAddressId;
     let result;
+    let salvou = false;
     if (editingAddressId) {
-      if (!confronto) return;
+      if (!confronto) return false;
       // Só o que a cliente mudou (a tela pode estar velha).
       const success = await updateAddress(
         editingAddressId,
         alteracoes ?? data,
         confronto,
       );
+      salvou = Boolean(success);
       if (success) {
+        limparRascunhoDoEndereco(
+          sessionStorageSeguro(),
+          contaNoEnvio,
+          alvoNoEnvio,
+        );
         result = addresses.find((a) => a.id === editingAddressId);
       }
     } else {
@@ -5629,6 +5639,10 @@ export function CheckoutViewDaConta({
         ...data,
         is_default: data.is_default ?? false,
       });
+      salvou = Boolean(result);
+      if (result) {
+        limparRascunhoDoEndereco(sessionStorageSeguro(), contaNoEnvio, null);
+      }
       if (result && enderecoDigitadoPeloVisitanteRef.current) {
         enderecoDigitadoPeloVisitanteRef.current = false;
         setTemEnderecoDoVisitante(false);
@@ -5668,7 +5682,7 @@ export function CheckoutViewDaConta({
     // gastando a entrada da página, não a da janela) nem de trocar o endereço
     // de entrega — e o frete junto — por conta própria.
     if (minhaJanela === null || janelaDoEnderecoRef.current !== minhaJanela) {
-      return;
+      return salvou;
     }
 
     if (result) {
@@ -5679,6 +5693,7 @@ export function CheckoutViewDaConta({
       // Auto-scroll back to summary section if needed
       globalThis.scrollTo({ top: 0, behavior: "smooth" });
     }
+    return salvou;
   };
 
   const handleEditAddress = (address: Address) => {
@@ -7919,6 +7934,7 @@ export function CheckoutViewDaConta({
           perfilDaConta?.full_name || user?.user_metadata?.name || ""
         }
         rascunhoInicial={rascunhoDeEnderecoParaNovo}
+        usuarioId={user?.id ?? null}
       />
     );
   }
@@ -11248,12 +11264,14 @@ interface AddressSelectionViewProps {
     data: DadosDoFormularioDeEndereco,
     alteracoes?: AlteracoesDoEndereco,
     confronto?: ConfrontoDaEdicaoDoEndereco,
-  ) => Promise<void>;
+  ) => Promise<boolean | void>;
   onCancel: () => void;
   /** Nome da conta: já vem em "Quem vai receber" do endereço novo. */
   nomeDaConta?: string;
   /** Endereço digitado como visitante nesta aba, só para cadastro novo. */
   rascunhoInicial?: EnderecoInicialDoRascunho;
+  /** Identidade da conta para isolar o rascunho em sessionStorage. */
+  usuarioId?: string | null;
 }
 
 function AddressSelectionView({
@@ -11263,6 +11281,7 @@ function AddressSelectionView({
   onCancel,
   nomeDaConta,
   rascunhoInicial,
+  usuarioId,
 }: Readonly<AddressSelectionViewProps>) {
   const enderecoEmEdicao = editingAddressId
     ? addresses.find((a) => a.id === editingAddressId)
@@ -11303,7 +11322,10 @@ function AddressSelectionView({
             </>
           ) : (
             <AddressForm
+              key={editingAddressId ?? "novo"}
               initialData={enderecoEmEdicao}
+              usuarioId={usuarioId ?? null}
+              enderecoId={editingAddressId}
               rascunhoInicial={editingAddressId ? undefined : rascunhoInicial}
               onSubmit={onNewAddressSubmit}
               onCancel={onCancel}

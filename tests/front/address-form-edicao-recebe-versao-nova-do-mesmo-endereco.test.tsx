@@ -95,6 +95,7 @@ describe("AddressForm — versão nova do MESMO endereço chega com o formulári
       raiz.unmount();
     });
     hospedeiro.remove();
+    sessionStorage.clear();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });

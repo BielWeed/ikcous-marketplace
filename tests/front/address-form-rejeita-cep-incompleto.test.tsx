@@ -88,6 +88,7 @@ describe("AddressForm — CEP de 7 dígitos é recusado", () => {
       raiz.unmount();
     });
     hospedeiro.remove();
+    sessionStorage.clear();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });

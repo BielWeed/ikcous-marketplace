@@ -80,6 +80,7 @@ describe("AddressForm — campos obrigatórios só com espaços", () => {
   afterEach(() => {
     act(() => raiz.unmount());
     hospedeiro.remove();
+    sessionStorage.clear();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
