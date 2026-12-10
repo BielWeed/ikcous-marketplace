@@ -152,7 +152,7 @@ describe("ProductCard — anuncia o preço de vitrine", () => {
     });
   }
 
-  it("a linha de preço do card não quebra: cada linha de preço é nowrap e os selos descem para a própria faixa", async () => {
+  it("o preço atual é nowrap e o selo '% OFF' divide a linha do preço anterior (flex-wrap)", async () => {
     await renderizar(produto({ isBestseller: true }));
     const preco = Array.from(hospedeiro.querySelectorAll("span")).find((s) =>
       s.textContent?.includes("50,00"),
@@ -161,11 +161,14 @@ describe("ProductCard — anuncia o preço de vitrine", () => {
     const selo = Array.from(hospedeiro.querySelectorAll("span")).find((s) =>
       /% OFF/.test(s.textContent ?? ""),
     )!;
-    // O selo NÃO é irmão do bloco de preço na mesma linha: mora numa faixa
-    // própria (que quebra de forma controlada) dentro da coluna.
-    const faixa = selo.parentElement!;
-    expect(faixa.className).toContain("flex-wrap");
-    expect(faixa.contains(preco)).toBe(false);
+    // O selo divide a linha do preço anterior (`flex-wrap`, permitindo descer
+    // em largura extrema) e não divide linha com o preço atual.
+    const linhaDoAnterior = selo.parentElement!;
+    expect(linhaDoAnterior.hasAttribute("data-vitrine-preco-anterior")).toBe(
+      true,
+    );
+    expect(linhaDoAnterior.className).toContain("flex-wrap");
+    expect(linhaDoAnterior.contains(preco)).toBe(false);
   });
 });
 

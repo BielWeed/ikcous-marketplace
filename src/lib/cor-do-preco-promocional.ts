@@ -25,11 +25,11 @@ export const CLASSE_PRECO_PROMOCIONAL_FUNDO_ESCURO = "text-emerald-400";
 // pequeno em negrito sobre `bg-emerald-50` mede o mesmo 5,5:1 do
 // `text-emerald-700` no branco, o fundo é quase branco).
 //
-// SEM variante de fundo escuro: os selos de desconto do PhoneSimulator (os
-// dois modos, cartão e página) flutuam como cartão claro com
-// `backdrop-blur` POR CIMA da foto do produto -- nunca sobre a tira sólida
-// `bg-zinc-950` do modo "cartão" (só o PREÇO mora ali, ver
-// CLASSE_PRECO_PROMOCIONAL_FUNDO_ESCURO acima). Não existe, portanto, selo
-// de desconto sobre fundo realmente escuro nesta tela.
+// SEM variante de fundo escuro: o selo sempre carrega o próprio fundo claro
+// (`bg-emerald-50`) com texto escuro (`text-emerald-700`), então mantém o
+// mesmo contraste AA tanto no cartão da loja quanto na prévia do
+// PhoneSimulator (nos dois modos, cartão e página). Só o PREÇO atual usa
+// CLASSE_PRECO_PROMOCIONAL_FUNDO_ESCURO sobre a tira `bg-zinc-950` do modo
+// "cartão".
 export const CLASSE_SELO_DESCONTO =
   "border-emerald-200 bg-emerald-50 text-emerald-700";

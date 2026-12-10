@@ -287,11 +287,13 @@ export const PhoneSimulator = memo(function PhoneSimulator({
                       </div>
                     )}
 
-                    {/* Floating Badges */}
-                    <div className="absolute left-3 top-3 flex max-w-[calc(100%-48px)] flex-wrap items-center gap-1.5">
-                      {/* Stock Badge */}
-                      {Number.parseInt(formData.stock) > 0 ? (
-                        Number.parseInt(formData.stock) <= 3 && (
+                    {/* Floating Badges — só estoque baixo/esgotado sobre a foto;
+                    "% OFF" e "EM ALTA" moram nas linhas do preço anterior e da
+                    categoria, espelhando o ProductCard de grade. */}
+                    {!(Number.parseInt(formData.stock) > 3) && (
+                      <div className="absolute left-3 top-3 flex max-w-[calc(100%-48px)] flex-wrap items-center gap-1.5">
+                        {/* Stock Badge */}
+                        {Number.parseInt(formData.stock) > 0 ? (
                           <div className="flex shrink-0 select-none items-center gap-1 whitespace-nowrap rounded-full border border-amber-200/60 bg-amber-50/90 px-1.5 py-0.5 text-[8px] font-extrabold uppercase tracking-wider text-amber-700 shadow-sm backdrop-blur-md">
                             <span className="relative flex size-1 shrink-0">
                               <span className="absolute inline-flex size-full animate-ping rounded-full bg-amber-400 opacity-75" />
@@ -303,43 +305,45 @@ export const PhoneSimulator = memo(function PhoneSimulator({
                               )}
                             </span>
                           </div>
-                        )
-                      ) : (
-                        <div className="flex shrink-0 select-none items-center gap-1 whitespace-nowrap rounded-full border border-zinc-200/60 bg-zinc-100/90 px-1.5 py-0.5 text-[8px] font-extrabold uppercase tracking-wider text-zinc-500 shadow-sm backdrop-blur-md">
-                          <span className="size-1 shrink-0 rounded-full bg-zinc-400" />
-                          <span>Esgotado</span>
-                        </div>
-                      )}
-
-                      {/* Promotion Discount Badge */}
-                      {precoDoCartao.desconto > 0 && (
-                        <div
-                          className={cn(
-                            "shrink-0 select-none whitespace-nowrap rounded-full border px-1.5 py-0.5 text-[8px] font-extrabold uppercase tracking-wider shadow-sm backdrop-blur-md",
-                            CLASSE_SELO_DESCONTO,
-                          )}
-                        >
-                          {precoDoCartao.desconto}% OFF
-                        </div>
-                      )}
-
-                      {/* Bestseller (HOT) Badge */}
-                      {formData.isBestseller && (
-                        <div className="flex shrink-0 select-none items-center gap-1 whitespace-nowrap rounded-full border border-admin-border bg-zinc-900/95 px-1.5 py-0.5 text-[8px] font-extrabold uppercase tracking-wider text-white shadow-sm backdrop-blur-md">
-                          <Flame className="size-2 fill-orange-400 text-orange-400" />
-                          <span>EM ALTA</span>
-                        </div>
-                      )}
-                    </div>
+                        ) : (
+                          <div className="flex shrink-0 select-none items-center gap-1 whitespace-nowrap rounded-full border border-zinc-200/60 bg-zinc-100/90 px-1.5 py-0.5 text-[8px] font-extrabold uppercase tracking-wider text-zinc-500 shadow-sm backdrop-blur-md">
+                            <span className="size-1 shrink-0 rounded-full bg-zinc-400" />
+                            <span>Esgotado</span>
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   {/* Content */}
                   <div className="flex flex-1 flex-col gap-1.5 border-t border-admin-border bg-zinc-950 p-3.5">
                     <div className="space-y-0.5">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <p className="max-w-[65%] truncate text-[8px] font-bold uppercase tracking-widest text-zinc-500">
+                      <div
+                        className={cn(
+                          "flex min-w-0 items-center gap-1.5",
+                          seloDeFrete && "flex-wrap",
+                        )}
+                      >
+                        <p
+                          className={cn(
+                            "min-w-0 truncate text-[8px] font-bold uppercase tracking-widest text-zinc-500",
+                            seloDeFrete &&
+                              (formData.isBestseller
+                                ? "flex-1"
+                                : "max-w-[65%]"),
+                          )}
+                        >
                           {formData.category || "Categoria"}
                         </p>
+                        {formData.isBestseller && (
+                          <span className="ml-auto flex shrink-0 select-none items-center gap-0.5 whitespace-nowrap rounded border border-admin-border bg-zinc-900/95 px-1 text-[8px] font-extrabold uppercase leading-none tracking-wider text-white">
+                            <Flame
+                              aria-hidden="true"
+                              className="size-2 shrink-0 fill-orange-400 text-orange-400"
+                            />
+                            <span>EM ALTA</span>
+                          </span>
+                        )}
                         {seloDeFrete && (
                           <div className="flex shrink-0 items-center gap-1 rounded-md border border-emerald-50/20 bg-emerald-50/10 px-1.5 py-0.5 text-[7px] font-black text-emerald-400">
                             <Truck className="size-2 shrink-0" />
@@ -355,12 +359,12 @@ export const PhoneSimulator = memo(function PhoneSimulator({
 
                     {/* Price */}
                     <div className="mt-auto flex items-end pt-1">
-                      <div className="flex w-full flex-col">
+                      <div className="flex w-full min-w-0 flex-col">
                         {precoDoCartao.precoOriginal !== null ? (
-                          <div className="flex flex-col">
-                            <span className="text-[8px] font-bold uppercase leading-none tracking-wider text-zinc-500">
-                              De:{" "}
-                              <span className="line-through">
+                          <div className="flex min-w-0 flex-col">
+                            <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[8px] font-bold uppercase leading-none tracking-wider text-zinc-500">
+                              <span className="sr-only">De: </span>
+                              <span className="whitespace-nowrap line-through">
                                 R${" "}
                                 {precoDoCartao.precoOriginal.toLocaleString(
                                   "pt-BR",
@@ -370,7 +374,17 @@ export const PhoneSimulator = memo(function PhoneSimulator({
                                   },
                                 )}
                               </span>
-                            </span>
+                              {precoDoCartao.desconto > 0 && (
+                                <span
+                                  className={cn(
+                                    "shrink-0 select-none whitespace-nowrap rounded border px-1 py-0.5 text-[8px] font-extrabold uppercase leading-none tracking-wider",
+                                    CLASSE_SELO_DESCONTO,
+                                  )}
+                                >
+                                  {precoDoCartao.desconto}% OFF
+                                </span>
+                              )}
+                            </div>
                             <span
                               className={cn(
                                 "mt-1 text-xs font-black leading-none tracking-tight",

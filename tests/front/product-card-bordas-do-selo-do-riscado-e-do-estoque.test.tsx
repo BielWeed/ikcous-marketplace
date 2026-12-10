@@ -162,11 +162,11 @@ describe("ProductCard - bordas do selo, do riscado e do estoque", () => {
     });
   }
 
-  // 27/11/2026: no cartão estreito da busca (320 px, fonte em 130%) o
-  // "De: R$ 12.999,90" ficava numa linha só e o último dígito sumia sob o
-  // `overflow-hidden` do cartão. Agora a linha quebra entre "De:" e o valor, e
-  // o valor continua inteiro.
-  it("desenho 'card': o 'De:' quebra antes do valor, nunca dentro dele", async () => {
+  // No cartão em grade (~145 px de conteúdo), o rótulo "De:" fica só para
+  // leitor de tela (sr-only), o valor riscado nunca quebra no meio
+  // (`whitespace-nowrap`) e o selo "% OFF" fica na mesma linha (`flex-wrap`,
+  // podendo descer em largura extrema).
+  it("desenho 'card': 'De:' é sr-only, valor riscado é nowrap e '% OFF' divide a linha", async () => {
     await renderizar(
       produto({ price: 9999.9, originalPrice: 12999.9 }),
       "card",
@@ -174,9 +174,15 @@ describe("ProductCard - bordas do selo, do riscado e do estoque", () => {
     const riscado = hospedeiro.querySelector<HTMLElement>(".line-through")!;
     expect(riscado.textContent).toBe(formatCurrency(12999.9));
     expect(riscado.classList.contains("whitespace-nowrap")).toBe(true);
-    const linhaDoDe = riscado.parentElement!;
-    expect(linhaDoDe.textContent?.startsWith("De:")).toBe(true);
-    expect(linhaDoDe.classList.contains("whitespace-nowrap")).toBe(false);
+    const linhaDoAnterior = riscado.parentElement!;
+    expect(linhaDoAnterior.hasAttribute("data-vitrine-preco-anterior")).toBe(
+      true,
+    );
+    const rotuloDe = linhaDoAnterior.querySelector(".sr-only");
+    expect(rotuloDe?.textContent).toBe("De: ");
+    expect(linhaDoAnterior.classList.contains("flex-wrap")).toBe(true);
+    expect(linhaDoAnterior.classList.contains("whitespace-nowrap")).toBe(false);
+    expect(linhaDoAnterior.textContent).toContain("23% OFF");
   });
 
   describe("aviso de estoque - desenho 'card' (grade)", () => {
@@ -243,13 +249,13 @@ describe("ProductCard - bordas do selo, do riscado e do estoque", () => {
     });
   });
 
-  describe("desenho 'card' - faixa de selos", () => {
+  describe("desenho 'card' - sem faixa de selos vazia", () => {
     const faixasVazias = () =>
       Array.from(hospedeiro.querySelectorAll("div.flex-wrap")).filter(
         (faixa) => (faixa.textContent ?? "").trim() === "",
       );
 
-    it("sem desconto e sem 'Em alta': não deixa uma faixa de selos vazia (ela abre um vão no card)", async () => {
+    it("sem desconto e sem 'Em alta': não deixa nenhuma faixa flex-wrap vazia", async () => {
       await renderizar(produto({ price: 80, originalPrice: 80 }), "card");
       expect(faixasVazias()).toHaveLength(0);
     });
