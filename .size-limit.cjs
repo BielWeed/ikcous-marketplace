@@ -305,7 +305,9 @@ module.exports = [
     // 10/12/2026 (1.5.286: venda no balcao no celular + endereco da visitante no checkout):
     // 752 -> 755 kB. O CI mediu 752,24 kB (235 B acima de 752); teto 755 kB com 2,76 kB de margem.
     // Nenhum codigo cortado. Regra do dono: o teto sobe.
-    limit: "755 kB",
+    // 10/12/2026 (1.5.288: rascunho do endereco, recuperar senha, sino em rede fraca): 755 -> 759 kB.
+    // Fixture local 756,82 kB (+1,82 kB acima de 755); teto 759 kB com 2,18 kB de margem. Regra do dono: o teto sobe.
+    limit: "759 kB",
     webpack: false,
     // Sem medida de TEMPO: o plugin `@size-limit/time` (que rodava o bundle em
     // Chrome headless e puxava o `extract-zip`) saiu das dependencias, entao
@@ -548,7 +550,9 @@ module.exports = [
     // A base pos-trem 14/15 ja estava sem folga (~649,6 kB); o trem 16 mediu 650,5 kB no fixture local
     // (+505 B acima de 650 kB). Teto = 654 kB (folga de 3,5 kB para ruido de brotli/hash no Linux CI e
     // nota da 1.5.264). Nenhuma protecao cortada. Regra do dono: o teto sobe.
-    limit: "654 kB",
+    // 10/12/2026 (1.5.288: numeros do painel, produto no celular, perguntas): 654 -> 658 kB.
+    // Fixture local 655,15 kB (+1,15 kB acima de 654); teto 658 kB com 2,85 kB de margem. Regra do dono: o teto sobe.
+    limit: "658 kB",
     webpack: false,
   },
   { path: `${output}/assets/*.css`, limit: "100 kB", webpack: false },
