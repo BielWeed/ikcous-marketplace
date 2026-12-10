@@ -651,6 +651,40 @@ export function mesclarFilaOfflineAposPassada(
     });
 }
 
+/**
+ * Persiste no storage o progresso de UM pedido já decidido enquanto a trava da
+ * passada ainda está ativa. Se um pedido seguinte demorar e cruzar o teto de
+ * `PRAZO_DA_TRAVA_DA_FILA_MS`, os anteriores já gravados no servidor não ficam
+ * abandonados com `statusEsperado` antigo (o que virava falso descarte ou falso
+ * pedido de reconfirmação de cancelamento na passada seguinte).
+ */
+function persistirProgressoParcialDoPedido(
+  chaveDaFila: string,
+  orderId: string,
+  timestamp: number,
+  statusGravado?: string,
+): void {
+  try {
+    const bruto = localStorage.getItem(chaveDaFila);
+    if (bruto === null) return;
+    const filaFresca = JSON.parse(bruto);
+    if (!Array.isArray(filaFresca)) return;
+    const final = mesclarFilaOfflineAposPassada(
+      filaFresca,
+      new Map([[orderId, timestamp]]),
+      [],
+      statusGravado ? new Map([[orderId, statusGravado]]) : undefined,
+    );
+    if (final.length > 0) {
+      localStorage.setItem(chaveDaFila, JSON.stringify(final));
+    } else {
+      localStorage.removeItem(chaveDaFila);
+    }
+  } catch {
+    // Melhor esforço: a persistência final trata erros de armazenamento.
+  }
+}
+
 // L10 — a passada em voo é POR USUÁRIO (mesmo padrão de `checkInFlight` no
 // AuthContext): a passada do admin A em voo nunca é "compartilhada" com o
 // admin B, que ficaria sem a sua. Quem chega com outro usuário espera a
@@ -955,6 +989,9 @@ async function processarFilaOfflineDePedidos(
         cancelamentosSemEtapa++;
         descartesTerminais++;
         processados.set(orderId, timestamp);
+        if (indice < queue.length - 1 && passadaAindaAtiva()) {
+          persistirProgressoParcialDoPedido(chaveDaFila, orderId, timestamp);
+        }
         continue;
       }
       if (conferirEtapa) {
@@ -999,6 +1036,13 @@ async function processarFilaOfflineDePedidos(
             descartesTerminais++;
             if (status === "cancelled") cancelamentosSemEtapa++;
             processados.set(orderId, timestamp);
+            if (indice < queue.length - 1 && passadaAindaAtiva()) {
+              persistirProgressoParcialDoPedido(
+                chaveDaFila,
+                orderId,
+                timestamp,
+              );
+            }
             continue;
           }
           // Fila legada: ainda rele o banco, mas a gravacao tambem confere esta foto.
@@ -1077,6 +1121,14 @@ async function processarFilaOfflineDePedidos(
         syncedAny = true;
         processados.set(orderId, timestamp);
         statusEnviados.set(orderId, status);
+        if (indice < queue.length - 1 && passadaAindaAtiva()) {
+          persistirProgressoParcialDoPedido(
+            chaveDaFila,
+            orderId,
+            timestamp,
+            status,
+          );
+        }
         // Gravado: a cliente recebe o MESMO aviso que a ficha manda ao gravar
         // com rede (`AdminOrdersView.handleStatusChange`), com as mesmas
         // regras de quando NÃO avisar — mudança silenciosa e pedido sem conta
@@ -1118,6 +1170,9 @@ async function processarFilaOfflineDePedidos(
           }
           descartesTerminais++;
           processados.set(orderId, timestamp);
+          if (indice < queue.length - 1 && passadaAindaAtiva()) {
+            persistirProgressoParcialDoPedido(chaveDaFila, orderId, timestamp);
+          }
           continue;
         }
         console.error(
@@ -1132,6 +1187,7 @@ async function processarFilaOfflineDePedidos(
     }
 
     if (expirou || !passadaAindaAtiva()) {
+      if (syncedAny) clearAnalyticsCache();
       if (!controleDaTrava.substituida() && navigator.onLine) {
         falhasPassageirasDaFila.add(chaveDaFila);
       }

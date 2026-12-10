@@ -356,6 +356,7 @@ export function textoDaContagem(segundos: number): string {
 export interface FalhaDaChamada {
   /** O `fetch` nem chegou a ter resposta HTTP (rede, ou função sem CORS por não existir). */
   readonly semResposta?: boolean;
+  readonly tempoEsgotado?: boolean;
   readonly offline?: boolean;
   readonly status?: number;
   readonly motivo?: unknown;
@@ -385,6 +386,26 @@ export function traduzirFalha(
     mensagem: MENSAGEM_INDISPONIVEL,
     indisponivel: true,
   };
+  if (falha.tempoEsgotado) {
+    if (acao === "salvar") {
+      return nao(
+        "Sem resposta da rede. Não dá para saber se o Gmail foi salvo. Recarregue a página para conferir antes de tentar de novo.",
+      );
+    }
+    if (acao === "remover") {
+      return nao(
+        "Sem resposta da rede. Não dá para saber se o Gmail foi removido. Recarregue a página para conferir antes de tentar de novo.",
+      );
+    }
+    if (acao === "testar") {
+      return nao(
+        "Sem resposta da rede. Não dá para saber se o e-mail de teste saiu. Confira a pasta Enviados e o Spam do Gmail da loja antes de tentar de novo.",
+      );
+    }
+    return nao(
+      "A conexão está lenta e não foi possível ler o e-mail da loja. Confira a internet e tente de novo.",
+    );
+  }
   if (falha.semResposta) {
     return nao(falha.offline ? MENSAGEM_SEM_INTERNET : MENSAGEM_SEM_RESPOSTA);
   }
