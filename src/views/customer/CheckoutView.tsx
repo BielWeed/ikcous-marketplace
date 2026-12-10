@@ -8,7 +8,10 @@ import {
   QuadradinhoDoIcone,
 } from "@/components/checkout/CartoesDeResumo";
 import { ConviteDoComprovante } from "@/components/checkout/ConviteDoComprovante";
-import { CuponsDoCheckout } from "@/components/checkout/CuponsDoCheckout";
+import {
+  AvisoDeCupomNaBarra,
+  CuponsDoCheckout,
+} from "@/components/checkout/CuponsDoCheckout";
 import type { CartaoEmCurso } from "@/components/checkout/PagamentoComCartao";
 import {
   AVISO_PIX_SEM_SESSAO,
@@ -69,6 +72,7 @@ import {
   type ConfrontoDaEdicaoDoEndereco,
   useAddresses,
 } from "@/hooks/useAddresses";
+import { useAlturaDoTeclado } from "@/hooks/useAlturaDoTeclado";
 import { useAuth } from "@/hooks/useAuth";
 import { formatarCep, useBuscaCep } from "@/hooks/useBuscaCep";
 import { useCart } from "@/hooks/useCart";
@@ -1288,6 +1292,16 @@ export function CheckoutViewDaConta({
   // Só o destino do portal muda: lista, valores, avisos e Finalizar continuam
   // sendo os mesmos nós e o mesmo handler. O formulário/Brick não se move.
   const telaDeComputador = useTelaDeComputador();
+  const tecladoAberto = useAlturaDoTeclado().altura > 0;
+  const [conferenciaDoCupomFalhou, setConferenciaDoCupomFalhou] =
+    useState(false);
+  const [tentativaDeConferenciaDoCupom, setTentativaDeConferenciaDoCupom] =
+    useState(0);
+  const [cupomRemovidoAuto, setCupomRemovidoAuto] = useState<{
+    readonly codigo: string;
+    readonly porMinimo: boolean;
+    readonly versao: number;
+  } | null>(null);
   const [colunaDoResumo, setColunaDoResumo] = useState<HTMLElement | null>(
     null,
   );
@@ -2021,6 +2035,8 @@ export function CheckoutViewDaConta({
     if (antes === undefined || antes === null || antes === agora) return;
     cupomPendenteDoRascunhoRef.current = null;
     cupomConferidoRef.current = null;
+    setConferenciaDoCupomFalhou(false);
+    setCupomRemovidoAuto(null);
     setAppliedCoupon(null);
     setCouponError("");
     atualizarTroco(null);
@@ -3451,7 +3467,10 @@ export function CheckoutViewDaConta({
   // O pedido já foi gravado com o desconto que valeu; não há o que conferir.
   const compraConcluida = showSuccess || aguardandoPagamento || orderId !== "";
   useEffect(() => {
-    if (!codigoDoCupom || compraConcluida) return;
+    if (!codigoDoCupom || compraConcluida) {
+      setConferenciaDoCupomFalhou(false);
+      return;
+    }
     // A conta que PEDIU esta conferência: resposta que chega com outra conta
     // na tela é descartada, e o dono carimbado é quem de fato validou.
     const contaQueConferiu = contaRef.current;
@@ -3462,8 +3481,10 @@ export function CheckoutViewDaConta({
       conferido.subtotal === subtotal &&
       conferido.conta === contaQueConferiu
     ) {
+      setConferenciaDoCupomFalhou(false);
       return;
     }
+    setConferenciaDoCupomFalhou(false);
     let vivo = true;
     (async () => {
       try {
@@ -3473,10 +3494,15 @@ export function CheckoutViewDaConta({
           // Sem resposta o desconto real é desconhecido: o Finalizar segue
           // travado (`cupomEmConferencia`) e a cliente precisa saber por quê.
           // Offline não avisa: a volta da rede repete a conferência sozinha.
-          if (!isOffline) setCouponError(AVISO_CUPOM_SEM_CONFERENCIA);
+          if (!isOffline) {
+            setConferenciaDoCupomFalhou(true);
+            setCouponError(AVISO_CUPOM_SEM_CONFERENCIA);
+          }
           return;
         }
         if (resultado.valid) {
+          setConferenciaDoCupomFalhou(false);
+          setCupomRemovidoAuto(null);
           setCouponError((atual) =>
             atual === AVISO_CUPOM_SEM_CONFERENCIA ? "" : atual,
           );
@@ -3494,10 +3520,19 @@ export function CheckoutViewDaConta({
             conta: contaQueConferiu,
           });
         } else {
+          setConferenciaDoCupomFalhou(false);
           cupomConferidoRef.current = null;
           setAppliedCoupon(null);
           esquecerCupomDoRascunho();
-          setCouponError(resultado.message || "Cupom inválido");
+          const motivo = resultado.message || "Cupom inválido";
+          const mensagem = `O cupom ${codigoDoCupom} foi removido: ${motivo}`;
+          setCouponError(mensagem);
+          setCupomRemovidoAuto((anterior) => ({
+            codigo: codigoDoCupom,
+            porMinimo: /m[ií]nimo|faltam/i.test(motivo),
+            versao: (anterior?.versao ?? 0) + 1,
+          }));
+          toast.info?.(mensagem);
         }
       } catch {
         // Defesa: o validateCoupon não lança; se um dia lançar, mantém.
@@ -3513,6 +3548,7 @@ export function CheckoutViewDaConta({
     isOffline,
     contaDoCheckout,
     compraConcluida,
+    tentativaDeConferenciaDoCupom,
   ]);
   // `contaDoCheckout` nos deps: convidado que entra na conta com o cupom na
   // tela revalida para a conta nova.
@@ -3529,6 +3565,8 @@ export function CheckoutViewDaConta({
   useEffect(() => {
     if (!cuponsDesligados || !cupomGuardado) return;
     setCupomTiradoPelaLoja(cupomGuardado.code);
+    setConferenciaDoCupomFalhou(false);
+    setCupomRemovidoAuto(null);
     setAppliedCoupon(null);
     setCouponError("");
     const rascunho = lerRascunhoDoCheckout(sessionStorageSeguro());
@@ -5430,10 +5468,28 @@ export function CheckoutViewDaConta({
     // chegar, é descartada, e a trava solta — senão o cupom tirado de propósito
     // (ou o outro, que ela tocou antes de tirar) se aplicaria sozinho.
     aplicacaoDoCupomEmVooRef.current = null;
+    setConferenciaDoCupomFalhou(false);
+    setCupomRemovidoAuto(null);
     setAplicandoCupom(null);
     setAppliedCoupon(null);
     esquecerCupomDoRascunho();
     setCouponError("");
+  };
+
+  const tentarConferirCupomDeNovo = () => {
+    if (envioEmCurso() || !cupomEmConferencia) return;
+    setConferenciaDoCupomFalhou(false);
+    setCouponError((atual) =>
+      atual === AVISO_CUPOM_SEM_CONFERENCIA ? "" : atual,
+    );
+    setTentativaDeConferenciaDoCupom((n) => n + 1);
+  };
+
+  const rolarParaCupons = () => {
+    document.getElementById("titulo-cupons")?.scrollIntoView?.({
+      behavior: "smooth",
+      block: "center",
+    });
   };
 
   /**
@@ -5527,6 +5583,8 @@ export function CheckoutViewDaConta({
     cupomPendenteDoRascunhoRef.current = null;
     const minhaAplicacao = {};
     aplicacaoDoCupomEmVooRef.current = minhaAplicacao;
+    setConferenciaDoCupomFalhou(false);
+    setCupomRemovidoAuto(null);
     setCouponError("");
     setAplicandoCupom(code);
     // A conta que PEDIU a validação: se outra entrar enquanto a resposta não
@@ -9474,6 +9532,15 @@ export function CheckoutViewDaConta({
               onTentarDeNovo={cuponsDoCheckout.tentarDeNovo}
               appliedCoupon={appliedCoupon}
               conferindo={cupomEmConferencia}
+              conferenciaFalhou={conferenciaDoCupomFalhou}
+              onTentarConferirDeNovo={tentarConferirCupomDeNovo}
+              codigoSugerido={cupomRemovidoAuto?.codigo}
+              versaoCodigoSugerido={cupomRemovidoAuto?.versao}
+              mostrarVoltarAoCarrinho={Boolean(cupomRemovidoAuto?.porMinimo)}
+              onVoltarAoCarrinho={() => {
+                haptic.light();
+                onNavigate("cart");
+              }}
               couponError={couponError}
               aplicando={aplicandoCupom}
               emEnvio={isSubmitting}
@@ -10137,7 +10204,7 @@ export function CheckoutViewDaConta({
             </div>
 
             <AnimatePresence>
-              {isPresent && isReady && (
+              {isPresent && isReady && (telaDeComputador || !tecladoAberto) && (
                 // POSICIONAMENTO NO DIV DE FORA, ANIMAÇÃO NO motion.div DE
                 // DENTRO — é como o carrinho (CartFooterSummary) e os favoritos
                 // (FavoritesView) fazem, e a separação não é estética: o
@@ -10540,6 +10607,20 @@ export function CheckoutViewDaConta({
                         <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
                         Sem conexão — aguarde a internet voltar para continuar.
                       </p>
+                    )}
+                    {!isOffline && !isSubmitting && !lojaSePreparando && (
+                      <AvisoDeCupomNaBarra
+                        bloqueadoPorCupom={
+                          Boolean(aplicandoCupom) || cupomEmConferencia
+                        }
+                        conferenciaFalhou={conferenciaDoCupomFalhou}
+                        cupomRemovido={cupomRemovidoAuto}
+                        onIrParaCupons={rolarParaCupons}
+                        onVoltarAoCarrinho={() => {
+                          haptic.light();
+                          onNavigate("cart");
+                        }}
+                      />
                     )}
                     {mostrarAvisoDeConta && (
                       // Motivo visível da regra do convidado (decisão do
