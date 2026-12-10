@@ -863,6 +863,7 @@ function VerificarPix({
     let confirmado = false;
     let sessaoVencida = false;
     let conexaoCaiu = false;
+    let encerrado = false;
     try {
       const resposta = await comTempoLimite(
         criarPagamento({ orderId, metodo: "verificar" }),
@@ -879,21 +880,40 @@ function VerificarPix({
         confirmado = resultado === true;
       }
     } catch (erro) {
+      const erroObj = erro as {
+        httpStatus?: unknown;
+        conexaoCaiu?: unknown;
+        terminal?: unknown;
+      } | null;
       // A edge pode recusar a sessão antes de chegar à releitura do pedido.
-      sessaoVencida =
-        (erro as { httpStatus?: unknown } | null)?.httpStatus === 401;
+      sessaoVencida = erroObj?.httpStatus === 401;
       // A rede falhou sem resposta. O pedido PODE ter chegado ao servidor (o
       // iPhone trocando de app no meio do envio; 546/504 do gateway sem CORS),
       // mas aqui a chamada é só LEITURA — verificar não cobra nada —, então não
       // gastar a tentativa é seguro. Esta marca NÃO autoriza "repetir sem
       // risco" num fluxo que grava (criar Pix/cartão): lá a resposta perdida
       // pode já ter cobrado.
-      conexaoCaiu =
-        (erro as { conexaoCaiu?: unknown } | null)?.conexaoCaiu === true;
+      conexaoCaiu = erroObj?.conexaoCaiu === true;
+      // 409 com `terminal: true` (pedido expirado ou cancelado na edge): relê o
+      // banco na hora para a tela mostrar o estado real, sem gastar tentativa
+      // nem exibir "Ainda não confirmado".
+      encerrado = erroObj?.httpStatus === 409 && erroObj?.terminal === true;
       // Outros erros são incerteza, nunca recusa nem nova cobrança.
     }
+    if (encerrado && montadoRef.current) {
+      try {
+        const resultado = await comTempoLimite(
+          Promise.resolve(relerPagamento()),
+          PRAZO_DA_CONSULTA_DO_CHECKOUT_MS,
+        );
+        sessaoVencida = resultado === "sessao_vencida";
+      } catch {
+        // A releitura antecipa o estado real do banco; se falhar ou estourar o
+        // prazo, o polling segue e o botão não fica travado.
+      }
+    }
     verificacoesPixEmVoo.delete(tentativaId);
-    const gasta = !sessaoVencida && !conexaoCaiu;
+    const gasta = !sessaoVencida && !conexaoCaiu && !encerrado;
     if (gasta) tentativasDeVerificarPix.set(tentativaId, tentativa);
     if (!montadoRef.current) return;
     if (gasta) {

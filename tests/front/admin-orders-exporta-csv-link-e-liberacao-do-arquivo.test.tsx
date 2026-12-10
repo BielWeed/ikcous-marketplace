@@ -166,7 +166,7 @@ describe("CSV de pedidos: link escondido e liberação do arquivo", () => {
         const [funcao, atraso] = args;
         if (
           capturarLiberacoes &&
-          atraso === 1000 &&
+          atraso === 60_000 &&
           typeof funcao === "function"
         ) {
           liberacoes.push(funcao as () => void);
@@ -241,7 +241,7 @@ describe("CSV de pedidos: link escondido e liberação do arquivo", () => {
     expect(tiposDosArquivos).toContain("text/csv;charset=utf-8;");
   });
 
-  it("o endereço do arquivo não é liberado na hora: só quando o respiro de 1 s acaba", async () => {
+  it("o endereço do arquivo não é liberado na hora: só depois de 60 s (o iPhone pergunta antes de baixar)", async () => {
     await montarTela();
     await act(async () => {
       botao().click();

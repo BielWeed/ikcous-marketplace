@@ -2219,7 +2219,7 @@ export const AdminOrdersView = memo(function AdminOrdersView({
       } finally {
         link.remove();
         // Aguarda o navegador iniciar o download antes de liberar o endereço.
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        setTimeout(() => URL.revokeObjectURL(url), 60_000);
       }
     } catch (erro) {
       if (controle.signal.aborted) return;

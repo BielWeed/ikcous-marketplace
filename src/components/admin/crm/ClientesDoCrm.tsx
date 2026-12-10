@@ -251,6 +251,7 @@ function GradeDeSegmentos({
     <CartaoDoCrm
       id="crm-segmentos"
       titulo="Grupos de clientes"
+      descricao="Os valores dos grupos de quem já comprou somam os últimos 24 meses."
       acao={
         <button
           type="button"
@@ -817,8 +818,10 @@ export function ClientesDoCrm({
             <ExplicacaoDoRelatorio titulo="Clientes da loja">
               Quem já comprou (app e balcão), quem pediu e não pagou e quem
               criou conta sem comprar — com WhatsApp e ficha a um toque. A lista
-              e os grupos olham a história da loja. A busca e o grupo filtram a
-              lista; o período das outras abas não muda estes números.
+              mostra o total de toda a história da loja; nos grupos de quem já
+              comprou, os valores somam só os últimos 24 meses. A busca e o
+              grupo filtram a lista; o período das outras abas não muda estes
+              números.
             </ExplicacaoDoRelatorio>
           ),
         }}

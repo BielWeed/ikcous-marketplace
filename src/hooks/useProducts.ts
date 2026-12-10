@@ -402,6 +402,7 @@ async function aplicarEdicaoSobreAVersaoAtual(
     baseCampos?: Record<string, unknown>;
   },
   estaAtiva: () => boolean = () => true,
+  tempoRestanteMs: () => number = () => PRAZO_DA_TRAVA_DA_FILA_MS,
 ): Promise<DesfechoDaVersaoQueMudou> {
   for (
     let tentativa = 0;
@@ -409,6 +410,13 @@ async function aplicarEdicaoSobreAVersaoAtual(
     tentativa++
   ) {
     if (!estaAtiva()) return { tipo: "corrida" };
+    if (
+      tentativa > 0 &&
+      tempoRestanteMs() <
+        PRAZO_DE_LER_O_PRODUTO_MS + PRAZO_DE_GRAVAR_O_PRODUTO_MS
+    ) {
+      return { tipo: "corrida" };
+    }
     // A LEITURA sai da view do admin, não de `produtos`: `authenticated` não lê
     // a coluna `custo` da tabela (migrations 20261070 e 20261160), então
     // `select *` ali dá 42501 -- que `erroDoBancoEhPermanente` tomaria por "sem
@@ -506,15 +514,72 @@ function descartarEdicaoEmConflito(chaveDaFila: string, idDoProduto: string) {
     const restante = bruta.filter(
       (i: any) => !(i?.id === idDoProduto && i.conflito),
     );
+    toast.dismiss(idDoAvisoDoConflitoDaEdicao(idDoProduto));
+    if (restante.length === bruta.length) return;
     if (restante.length > 0) {
       localStorage.setItem(chaveDaFila, JSON.stringify(restante));
     } else {
       localStorage.removeItem(chaveDaFila);
     }
-    toast.dismiss(idDoAvisoDoConflitoDaEdicao(idDoProduto));
     toast.info("Edição offline descartada.");
   } catch (err) {
     console.error("[Offline Sync] Não consegui descartar a edição:", err);
+  }
+}
+
+/**
+ * Persiste no storage o progresso de UM item já decidido enquanto a trava da
+ * passada ainda está ativa. Se um item seguinte demorar e cruzar o teto de
+ * `PRAZO_DA_TRAVA_DA_FILA_MS`, os itens anteriores já gravados no servidor não
+ * ficam abandonados na fila com `baseUpdatedAt` antiga (o que gerava falso
+ * "NÃO foi aplicada" na passada seguinte, especialmente em `stock`/`sold`).
+ */
+function persistirProgressoParcialDoProduto(
+  chaveDaFila: string,
+  item: { id: string; timestamp?: unknown },
+  desfecho:
+    | { tipo: "removido"; novaVersao?: unknown }
+    | { tipo: "conflito"; itemMarcado: Record<string, unknown> },
+): void {
+  try {
+    const bruto = localStorage.getItem(chaveDaFila);
+    if (bruto === null) return;
+    const filaFresca = JSON.parse(bruto);
+    if (!Array.isArray(filaFresca)) return;
+    const timestampProcessado = Number(item.timestamp) || 0;
+    let mudou = false;
+    const proxima: unknown[] = [];
+    for (const atual of filaFresca) {
+      if (atual?.id !== item.id) {
+        proxima.push(atual);
+        continue;
+      }
+      const timestampAtual = Number(atual.timestamp) || 0;
+      if (timestampAtual > timestampProcessado) {
+        if (
+          desfecho.tipo === "removido" &&
+          typeof desfecho.novaVersao === "string"
+        ) {
+          proxima.push({ ...atual, baseUpdatedAt: desfecho.novaVersao });
+          mudou = true;
+        } else {
+          proxima.push(atual);
+        }
+        continue;
+      }
+      mudou = true;
+      if (desfecho.tipo === "conflito") {
+        proxima.push(desfecho.itemMarcado);
+      }
+    }
+    if (!mudou) return;
+    if (proxima.length > 0) {
+      localStorage.setItem(chaveDaFila, JSON.stringify(proxima));
+    } else {
+      localStorage.removeItem(chaveDaFila);
+    }
+  } catch {
+    // Melhor esforço: a persistência final trata erros de armazenamento.
   }
 }
 
@@ -666,6 +731,11 @@ async function sincronizarFilaDoUsuario(
           err,
         );
         discarded.push(id);
+        if (indice < queue.length - 1 && estaAtiva()) {
+          persistirProgressoParcialDoProduto(chaveDaFila, item, {
+            tipo: "removido",
+          });
+        }
         continue;
       }
 
@@ -704,6 +774,11 @@ async function sincronizarFilaDoUsuario(
           toast.warning(
             `A edição offline do produto ${nomeDoProduto} não foi aplicada: não foi possível confirmar a versão original. Confira o produto e edite novamente.`,
           );
+          if (indice < queue.length - 1 && estaAtiva()) {
+            persistirProgressoParcialDoProduto(chaveDaFila, item, {
+              tipo: "removido",
+            });
+          }
           continue;
         }
 
@@ -783,6 +858,7 @@ async function sincronizarFilaDoUsuario(
           const desfecho = await aplicarEdicaoSobreAVersaoAtual(
             item,
             estaAtiva,
+            controleDaTrava.tempoRestanteMs,
           );
           if (!estaAtiva()) {
             expirou = true;
@@ -793,18 +869,30 @@ async function sincronizarFilaDoUsuario(
             toast.warning(
               `O produto ${nomeDoProduto} foi excluído em outro lugar; sua edição offline não foi aplicada.`,
             );
+            if (indice < queue.length - 1 && estaAtiva()) {
+              persistirProgressoParcialDoProduto(chaveDaFila, item, {
+                tipo: "removido",
+              });
+            }
             continue;
           }
           if (desfecho.tipo === "conflito") {
             conflitos += 1;
-            emConflito.push({
+            const itemMarcado = {
               ...item,
               conflito: {
                 campos: desfecho.campos,
                 motivo: desfecho.motivo,
                 desde: Date.now(),
               },
-            });
+            };
+            emConflito.push(itemMarcado);
+            if (indice < queue.length - 1 && estaAtiva()) {
+              persistirProgressoParcialDoProduto(chaveDaFila, item, {
+                tipo: "conflito",
+                itemMarcado,
+              });
+            }
             avisarConflitoDaEdicao(
               chaveDaFila,
               nomeDoProduto,
@@ -830,6 +918,12 @@ async function sincronizarFilaDoUsuario(
           versoesAposSincronizar.set(id, novaVersao);
           versoesDestaPassada.set(id, novaVersao);
         }
+        if (indice < queue.length - 1 && estaAtiva()) {
+          persistirProgressoParcialDoProduto(chaveDaFila, item, {
+            tipo: "removido",
+            novaVersao,
+          });
+        }
       } catch (err) {
         if (!estaAtiva()) {
           expirou = true;
@@ -845,6 +939,11 @@ async function sincronizarFilaDoUsuario(
           toast.warning(
             `A edição offline do produto ${item.productName || updates?.name || id} foi descartada: o servidor a recusou e tentar de novo não resolve (${motivoDaRecusaDoBanco(err)}). Confira o produto e edite novamente.`,
           );
+          if (indice < queue.length - 1 && estaAtiva()) {
+            persistirProgressoParcialDoProduto(chaveDaFila, item, {
+              tipo: "removido",
+            });
+          }
           continue;
         }
         remainingQueue.push(item);
@@ -852,6 +951,7 @@ async function sincronizarFilaDoUsuario(
     }
 
     if (expirou || !estaAtiva()) {
+      if (syncedCount > 0) clearAnalyticsCache();
       if (!controleDaTrava.substituida() && navigator.onLine) {
         falhasPassageirasDaFila.add(chaveDaFila);
       }
@@ -2170,7 +2270,7 @@ export function useProducts({
         sync.then((synced) => {
           religador.aoFimDaPassada(paradasPelaRede.has(chaveDaFila));
           recuo.aoFimDaPassada(falhasPassageirasDaFila.has(chaveDaFila));
-          if (synced) {
+          if (synced || versoesAposSincronizar.size > 0) {
             const versoes = new Map(versoesAposSincronizar);
             versoesAposSincronizar.clear();
             if (

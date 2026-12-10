@@ -14,6 +14,10 @@
 import { carimboLocalParaNomeDeArquivo } from "@/lib/data-local-csv";
 import { ehDataIso, paraCentavos } from "@/lib/financeiro";
 import type { LancamentoDaGuia } from "@/lib/fiscal/caderno";
+import {
+  type CancelamentoDoCsv,
+  ORIGENS_DE_SAIDA_DO_PEDIDO,
+} from "@/lib/fiscal/cancelamentos-do-contador";
 import { escaparCampo } from "@/lib/pedidos-csv";
 import type { LinhaDoExtrato } from "@/types/financeiro";
 
@@ -31,7 +35,9 @@ export type LancamentoDoCsv = LancamentoDaGuia & {
 type LinhaDoExtratoDoCsv = Pick<
   LinhaDoExtrato,
   "origem" | "tipo" | "status" | "valor" | "data" | "descricao"
->;
+> & {
+  readonly pedidoId?: string | null;
+};
 
 export interface EntradaDoCsvDoContador {
   readonly modo: ModoDoCsv;
@@ -41,6 +47,14 @@ export interface EntradaDoCsvDoContador {
   readonly extrato: readonly LinhaDoExtratoDoCsv[];
   /** Só os lançamentos da categoria de impostos, como na entrada do caderno. */
   readonly guias: readonly LancamentoDoCsv[];
+  /**
+   * Pedidos pagos e cancelados elegíveis (como no CTE `cancelados` da `fin_dre`,
+   * migration 20261690000000), inclusive os cancelados em períodos anteriores:
+   * os do período entram na data do cancelamento (descontando saídas anteriores
+   * a ela), e os de qualquer período impedem que estornos ou devoluções
+   * posteriores ao cancelamento sejam descontados de novo.
+   */
+  readonly cancelamentos?: readonly CancelamentoDoCsv[];
   readonly agora?: Date;
 }
 
@@ -53,6 +67,7 @@ const CABECALHO = "Tipo;Data;Competência;Vencimento;Valor (R$);Descrição";
 
 const ROTULO_RECEITA = "Receita do dia";
 const ROTULO_DEVOLUCAO = "Devolução ou estorno";
+const ROTULO_CANCELAMENTO = "Pedido cancelado";
 const ROTULO_GUIA = "Guia";
 const ROTULO_PAGO = "Pago";
 
@@ -62,11 +77,6 @@ const ORIGENS_DE_VENDA: ReadonlySet<string> = new Set([
   "venda_online",
   "venda_balcao",
   "venda_entrega",
-]);
-const ORIGENS_DE_DEVOLUCAO: ReadonlySet<string> = new Set([
-  "estorno",
-  "estorno_externo",
-  "devolucao",
 ]);
 
 const REFERENCIA_MENSAL = /^(\d{4})-(0[1-9]|1[0-2])$/;
@@ -147,7 +157,11 @@ function celulas(
  *
  * O que entra:
  *  - receita por dia: só venda REALIZADA (entrada, origem de venda), somada por dia;
- *  - devoluções e estornos: cada um realizado, com a descrição do extrato;
+ *  - devoluções e estornos: cada um realizado, exceto saídas na data do cancelamento
+ *    ou depois de um pedido já abatido em "Pedido cancelado" (mesma regra da `fin_dre`,
+ *    migration 20261690000000);
+ *  - pedidos cancelados: cada pedido pago e cancelado elegível no período, na data do
+ *    cancelamento, já descontando devoluções/estornos realizados antes dela;
  *  - guias: as lançadas na categoria de impostos, pelo MÊS da competência (mesma regra do
  *    `montarCaderno`: só previsto e realizado, data malformada fora);
  *  - pagos: as guias já baixadas, com a data do pagamento.
@@ -158,29 +172,100 @@ export function montarCsvDoContador(
   const { inicio, fim } = periodoDaReferencia(entrada.modo, entrada.referencia);
   const dentro = (dia: string) => dia >= inicio && dia <= fim;
 
+  const canceladosPorPedido = new Map<
+    string,
+    {
+      readonly data: string;
+      readonly valor: number;
+      readonly saidasAnteriores: number;
+      readonly descricao: string;
+    }
+  >();
+  for (const item of entrada.cancelamentos ?? []) {
+    const id = item.pedidoId.trim();
+    if (id === "" || !diaValido(item.data) || !Number.isFinite(item.valor)) {
+      continue;
+    }
+    const chave = id.toLowerCase();
+    if (canceladosPorPedido.has(chave)) continue;
+    const anterior =
+      item.saidasAnteriores !== undefined &&
+      Number.isFinite(item.saidasAnteriores) &&
+      item.saidasAnteriores > 0
+        ? item.saidasAnteriores
+        : 0;
+    canceladosPorPedido.set(chave, {
+      data: item.data.slice(0, 10),
+      valor: item.valor,
+      saidasAnteriores: anterior,
+      descricao: item.descricao,
+    });
+  }
+
   const receitaPorDia = new Map<string, number>();
   const devolucoes: { data: string; centavos: number; descricao: string }[] =
     [];
+  const saidasNoPeriodoAntesDoCancelamento = new Map<string, number>();
   for (const linha of entrada.extrato) {
     if (linha.status !== "realizado") continue;
     if (!Number.isFinite(linha.valor) || !diaValido(linha.data)) continue;
-    if (!dentro(linha.data)) continue;
+    const diaLinha = linha.data.slice(0, 10);
+    if (!dentro(diaLinha)) continue;
     const centavos = Math.abs(paraCentavos(linha.valor));
     if (linha.tipo === "entrada" && ORIGENS_DE_VENDA.has(linha.origem)) {
       receitaPorDia.set(
-        linha.data,
-        (receitaPorDia.get(linha.data) ?? 0) + centavos,
+        diaLinha,
+        (receitaPorDia.get(diaLinha) ?? 0) + centavos,
       );
     } else if (
       linha.tipo === "saida" &&
-      ORIGENS_DE_DEVOLUCAO.has(linha.origem)
+      ORIGENS_DE_SAIDA_DO_PEDIDO.has(linha.origem)
     ) {
+      const chavePedido =
+        typeof linha.pedidoId === "string" && linha.pedidoId.trim() !== ""
+          ? linha.pedidoId.trim().toLowerCase()
+          : null;
+      const cancelado = chavePedido
+        ? canceladosPorPedido.get(chavePedido)
+        : undefined;
+      if (cancelado && diaLinha >= cancelado.data) {
+        // Já descontado (ou a descontar) na data do cancelamento: não duplica.
+        continue;
+      }
+      if (cancelado && chavePedido) {
+        saidasNoPeriodoAntesDoCancelamento.set(
+          chavePedido,
+          (saidasNoPeriodoAntesDoCancelamento.get(chavePedido) ?? 0) + centavos,
+        );
+      }
       devolucoes.push({
-        data: linha.data,
+        data: diaLinha,
         centavos,
         descricao: linha.descricao,
       });
     }
+  }
+
+  const cancelamentosNoPeriodo: {
+    data: string;
+    centavos: number;
+    descricao: string;
+  }[] = [];
+  for (const [chave, cancelado] of canceladosPorPedido) {
+    if (!dentro(cancelado.data)) continue;
+    const totalCentavos = Math.max(0, paraCentavos(cancelado.valor));
+    const antesDoPeriodo = paraCentavos(cancelado.saidasAnteriores);
+    const noPeriodoAntes = saidasNoPeriodoAntesDoCancelamento.get(chave) ?? 0;
+    const liquidoCentavos = Math.max(
+      0,
+      totalCentavos - antesDoPeriodo - noPeriodoAntes,
+    );
+    if (liquidoCentavos <= 0) continue;
+    cancelamentosNoPeriodo.push({
+      data: cancelado.data,
+      centavos: liquidoCentavos,
+      descricao: cancelado.descricao,
+    });
   }
 
   // A guia entra pelo MÊS da competência (a competência da guia é o dia 1).
@@ -197,6 +282,7 @@ export function montarCsvDoContador(
   if (
     receitaPorDia.size === 0 &&
     devolucoes.length === 0 &&
+    cancelamentosNoPeriodo.length === 0 &&
     guias.length === 0
   ) {
     return null;
@@ -224,6 +310,18 @@ export function montarCsvDoContador(
         "",
         d.centavos,
         d.descricao,
+      ),
+    );
+  }
+  for (const c of porData(cancelamentosNoPeriodo, (x) => x.data)) {
+    linhas.push(
+      celulas(
+        ROTULO_CANCELAMENTO,
+        dataBr(c.data),
+        "",
+        "",
+        c.centavos,
+        c.descricao,
       ),
     );
   }

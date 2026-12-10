@@ -1412,7 +1412,12 @@ export function CheckoutViewDaConta({
     onRealtimeEvent: (payload: any) => {
       if (payload?.eventType !== "UPDATE") return;
       const pedidoAtualizado = payload.new;
-      if (!pedidoAtualizado || pedidoAtualizado.id !== orderId) return;
+      if (
+        !pedidoAtualizado ||
+        !pedidoAcompanhado ||
+        pedidoAtualizado.id !== pedidoAcompanhado
+      )
+        return;
       if (
         pedidoAtualizado.status === "cancelled" &&
         pedidoAtualizado.payment_status === "pago"
@@ -1443,7 +1448,7 @@ export function CheckoutViewDaConta({
           pedidoAtualizado.payment_status === "expirado" &&
           statusPagamentoPix === null
         ) {
-          setPedidoMortoNoServidorId(orderId);
+          setPedidoMortoNoServidorId(pedidoAcompanhado);
         }
         if (
           pedidoAtualizado.gateway_payment_id === null &&
@@ -2702,8 +2707,15 @@ export function CheckoutViewDaConta({
     readonly pedidoId: string;
     readonly userId: string;
     readonly valor: number;
-    readonly foraDoPrazo: boolean;
+    readonly tipo: "confirmado" | "fora-do-prazo" | "pedido-cancelado";
     readonly parcelamento: ParcelamentoConfirmado;
+  } | null>(null);
+  // Recarga sobre pedido expirado (ou cancelado aguardando) de pagamento online:
+  // mantém o acompanhamento ligado para pegar `pago_apos_expirar` sem montar
+  // `<PagamentoOnline>` (evitando POST à edge em pedido já encerrado).
+  const [pedidoMortoNaRecarga, setPedidoMortoNaRecarga] = useState<{
+    readonly pedidoId: string;
+    readonly eraPix: boolean;
   } | null>(null);
   const retomadaJaPaga =
     confirmacaoDaRecarga !== null &&
@@ -2823,30 +2835,46 @@ export function CheckoutViewDaConta({
           falhar();
           return;
         }
-        if (retomadaDaRecarga) {
-          const {
-            user_id: dono,
-            payment_status: pagamento,
-            status: situacao,
-          } = data as {
-            user_id?: unknown;
-            payment_status?: unknown;
-            status?: unknown;
-          };
-          // O dono é conferido na LINHA, não só pela RLS: a política de
-          // leitura deixa o admin ver pedido alheio. Sem sessão, sem dono.
-          // Pedido de entrega tem `payment_status` NULL (ou
-          // `recebido_na_entrega`) — nunca passou por pagamento online.
-          if (
-            typeof dono !== "string" ||
-            dono !== idDoUsuarioDaRetomada ||
-            typeof pagamento !== "string" ||
-            pagamento === "recebido_na_entrega"
-          ) {
-            descartarCalado();
-            return;
-          }
-          if (pagamento === "pago" && situacao !== "cancelled") {
+        const linhaRetomada = data as {
+          user_id?: unknown;
+          payment_status?: unknown;
+          status?: unknown;
+        };
+        const dono =
+          typeof linhaRetomada.user_id === "string"
+            ? linhaRetomada.user_id
+            : null;
+        const pagamento = linhaRetomada.payment_status;
+        const situacao = linhaRetomada.status;
+        // O dono é conferido na LINHA, não só pela RLS: a política de leitura
+        // deixa o admin ver pedido alheio. Sem sessão, sem dono. Pedido de
+        // entrega tem `payment_status` NULL (ou `recebido_na_entrega`) — nunca
+        // passou por pagamento online.
+        const ehDoProprioDono =
+          dono !== null &&
+          idDoUsuarioDaRetomada !== undefined &&
+          dono === idDoUsuarioDaRetomada;
+        const ehPagamentoOnline =
+          typeof pagamento === "string" && pagamento !== "recebido_na_entrega";
+        if (retomadaDaRecarga && (!ehDoProprioDono || !ehPagamentoOnline)) {
+          descartarCalado();
+          return;
+        }
+        // Em qualquer retomada do próprio dono (não só na recarga): pedido já
+        // pago, pago fora do prazo ou cancelado com pagamento recebido abre a
+        // tela específica dele — nunca o texto genérico de "não está
+        // aguardando" (que induziria a pagar de novo) e nunca dados de outra
+        // conta.
+        if (dono !== null && dono === idDoUsuarioDaRetomada) {
+          const tipoDeDesfechoPago =
+            pagamento === "pago" && situacao === "cancelled"
+              ? ("pedido-cancelado" as const)
+              : pagamento === "pago"
+                ? ("confirmado" as const)
+                : pagamento === "pago_apos_expirar"
+                  ? ("fora-do-prazo" as const)
+                  : null;
+          if (tipoDeDesfechoPago !== null) {
             respondeu = true;
             clearTimeout(relogio);
             setFalhaDaRetomada(null);
@@ -2854,32 +2882,42 @@ export function CheckoutViewDaConta({
               pedidoId: pedidoRetomado,
               userId: dono,
               valor: Number((data as { total: unknown }).total ?? 0),
-              foraDoPrazo: false,
+              tipo: tipoDeDesfechoPago,
               parcelamento: parcelamentoDoCreditoPago(data),
             });
             fecharAJanela();
             return;
           }
-          // Pagou DEPOIS do prazo (r55-d): o dinheiro já saiu da conta da
-          // cliente e a loja decide o que fazer. A recarga mostra o aviso de
-          // "pagamento recebido, a loja vai te contatar" — o mesmo que a tela
-          // mostra quando vê a virada ao vivo —, não o texto genérico de
-          // "não está aguardando pagamento", que a levaria a pagar de novo.
-          // Só depois da conferência do dono (acima) e sem montar nada.
-          if (pagamento === "pago_apos_expirar") {
-            respondeu = true;
-            clearTimeout(relogio);
-            setFalhaDaRetomada(null);
-            setConfirmacaoDaRecarga({
-              pedidoId: pedidoRetomado,
-              userId: dono,
-              valor: Number((data as { total: unknown }).total ?? 0),
-              foraDoPrazo: true,
-              parcelamento: parcelamentoDoCreditoPago(data),
-            });
-            fecharAJanela();
-            return;
-          }
+        }
+        // Recarga sobre pedido expirado (ou cancelado aguardando) de pagamento
+        // online do próprio dono: mantém o acompanhamento (polling + tempo
+        // real) ligado para pegar `pago_apos_expirar`, como já acontece sem
+        // recarga, sem montar PagamentoOnline nem gerar nova cobrança.
+        if (
+          retomadaDaRecarga &&
+          (pagamento === "expirado" ||
+            (pagamento === "aguardando" && situacao === "cancelled"))
+        ) {
+          const metodoDaRecarga = (data as { metodo_online?: unknown })
+            .metodo_online;
+          respondeu = true;
+          clearTimeout(relogio);
+          setFalhaDaRetomada(null);
+          fecharAJanela();
+          setValorDoPedido(Number((data as { total: unknown }).total ?? 0));
+          setMetodoDoPedido(
+            metodoDaRecarga === "credito" || metodoDaRecarga === "debito"
+              ? "cartao"
+              : "pix",
+          );
+          setPedidoMortoNoServidorId(pedidoRetomado);
+          setPedidoMortoNaRecarga({
+            pedidoId: pedidoRetomado,
+            eraPix: metodoDaRecarga === "pix",
+          });
+          setOrderId(pedidoRetomado);
+          setAguardandoPagamento(true);
+          return;
         }
         respondeu = true;
         clearTimeout(relogio);
@@ -3013,6 +3051,15 @@ export function CheckoutViewDaConta({
   const [retomadaSemPagamentoPendente, setRetomadaSemPagamentoPendente] =
     useState(false);
   const [retomadaEscolhendoForma, setRetomadaEscolhendoForma] = useState(false);
+  // Pedido sob acompanhamento ativo (polling + tempo real): cobre tanto a tela
+  // de pagamento quanto a escolha da forma (`retomadaEscolhendoForma`), para
+  // que um desfecho final substitua a tela imediatamente em qualquer um deles.
+  const pedidoAcompanhado =
+    aguardandoPagamento && orderId !== ""
+      ? orderId
+      : retomadaEscolhendoForma && retomarPedidoId
+        ? retomarPedidoId
+        : "";
   // C4 (M1): a consulta do cartão em dúvida provou que a vaga não está mais
   // em dúvida (vazia, cartão morto, ou PIX). A retomada vai para a ESCOLHA da
   // forma — nunca monta pagamento sozinha (nenhuma cobrança sem toque); o
@@ -3101,7 +3148,7 @@ export function CheckoutViewDaConta({
   // saída do checkout (App) e com o logout, como todo registro.
   const pagoForaDoPrazoNaTela =
     statusPagamentoPix === "fora-do-prazo" ||
-    (retomadaJaPaga && confirmacaoDaRecarga?.foraDoPrazo === true);
+    (retomadaJaPaga && confirmacaoDaRecarga?.tipo === "fora-do-prazo");
   const pedidoSaiuDePendente =
     !pagoForaDoPrazoNaTela &&
     (statusPagamentoPix !== null ||
@@ -3135,15 +3182,27 @@ export function CheckoutViewDaConta({
   // Se a confirmação chegou antes do cancelamento, ela já pode ter deixado
   // um recibo. Apaga só o deste pedido e desta conta, sem consultar de novo.
   useEffect(() => {
+    const pedidoCanceladoAposPagamento =
+      statusPagamentoPix === "pedido-cancelado"
+        ? pedidoAcompanhado
+        : retomadaJaPaga && confirmacaoDaRecarga?.tipo === "pedido-cancelado"
+          ? confirmacaoDaRecarga.pedidoId
+          : "";
     if (
-      statusPagamentoPix === "pedido-cancelado" &&
-      orderId &&
+      pedidoCanceladoAposPagamento &&
       idDoUsuarioDaRetomada &&
-      lerReciboDoCheckout(idDoUsuarioDaRetomada) === orderId
+      lerReciboDoCheckout(idDoUsuarioDaRetomada) ===
+        pedidoCanceladoAposPagamento
     ) {
       esquecerReciboDoCheckout();
     }
-  }, [statusPagamentoPix, orderId, idDoUsuarioDaRetomada]);
+  }, [
+    statusPagamentoPix,
+    pedidoAcompanhado,
+    retomadaJaPaga,
+    confirmacaoDaRecarga,
+    idDoUsuarioDaRetomada,
+  ]);
   // Mesmo motivo do valorDoPedido: onClearCart() zera `cart` duas linhas
   // abaixo, e cancelar o pagamento precisa devolver estes itens depois. Um
   // ref (não estado) porque nada aqui precisa re-renderizar a tela.
@@ -4794,8 +4853,7 @@ export function CheckoutViewDaConta({
   // evita gastar uma consulta por 10s sabendo de antemão que ela nunca pode
   // confirmar nada, e documenta a decisão em vez de depender do RLS calado.
   useEffect(() => {
-    if (!aguardandoPagamento || !orderId || statusPagamentoPix || !user?.id)
-      return;
+    if (!pedidoAcompanhado || statusPagamentoPix || !user?.id) return;
 
     let parado = false;
     // Conta ticks do INTERVALO, não invocações de verificarPagamento — a
@@ -4849,7 +4907,7 @@ export function CheckoutViewDaConta({
           .select(
             "payment_status, expires_at, gateway_payment_id, status, metodo_online, parcelas",
           )
-          .eq("id", orderId);
+          .eq("id", pedidoAcompanhado);
         const comSinal =
           typeof consulta.abortSignal === "function"
             ? consulta.abortSignal(controle.signal)
@@ -4877,7 +4935,7 @@ export function CheckoutViewDaConta({
         if (parado || controle.signal.aborted) return;
         if (status === 401 || ehRecusaDeTokenDoPostgrest(error?.code)) {
           if (leitura === leiturasDaVagaRef.current) {
-            setPedidoComSessaoRecusada(orderId);
+            setPedidoComSessaoRecusada(pedidoAcompanhado);
           }
           return "sessao_vencida" as const;
         }
@@ -4913,7 +4971,7 @@ export function CheckoutViewDaConta({
           data.payment_status === "expirado" ||
           (data.payment_status === "aguardando" && data.status === "cancelled")
         ) {
-          setPedidoMortoNoServidorId(orderId);
+          setPedidoMortoNoServidorId(pedidoAcompanhado);
         }
 
         // C6 (P1, achado B1): a tentativa de cartão terminou sem pagamento.
@@ -4939,7 +4997,7 @@ export function CheckoutViewDaConta({
         const cartao = cartaoEmCursoRef.current;
         if (
           cartao !== null &&
-          cartao.orderId === orderId &&
+          cartao.orderId === pedidoAcompanhado &&
           leitura > cartao.desdeLeitura &&
           data.payment_status === "aguardando" &&
           data.status === "pending" &&
@@ -4982,9 +5040,9 @@ export function CheckoutViewDaConta({
         // continua: um `pago_apos_expirar` tardio ainda troca a tela (acima).
         const tentativaProvada =
           (cartao !== null &&
-            cartao.orderId === orderId &&
+            cartao.orderId === pedidoAcompanhado &&
             leitura > cartao.desdeLeitura) ||
-          cartaoEncerradoRef.current?.orderId === orderId;
+          cartaoEncerradoRef.current?.orderId === pedidoAcompanhado;
         const expirou = data.payment_status === "expirado";
         const cancelado =
           data.payment_status === "aguardando" && data.status === "cancelled";
@@ -4992,7 +5050,7 @@ export function CheckoutViewDaConta({
           tentativaProvada &&
           data.gateway_payment_id === null &&
           (expirou || cancelado) &&
-          pedidoComCobrancaIncertaRef.current !== orderId
+          pedidoComCobrancaIncertaRef.current !== pedidoAcompanhado
         ) {
           setErroPagamento((atual) =>
             // O terminal que já está na tela GANHA (revisão financeira do
@@ -5105,7 +5163,7 @@ export function CheckoutViewDaConta({
     // O realtime e a verificação manual do Pix pedem a mesma leitura
     // avulsa, sem contar como tick do intervalo.
     const lerAgora = (pedidoEsperado?: string) =>
-      pedidoEsperado === undefined || pedidoEsperado === orderId
+      pedidoEsperado === undefined || pedidoEsperado === pedidoAcompanhado
         ? verificarPagamento("imediata")
         : undefined;
     lerAVagaAgoraRef.current = lerAgora;
@@ -5121,7 +5179,7 @@ export function CheckoutViewDaConta({
         document.removeEventListener("visibilitychange", aoVoltarAFicarVisivel);
       }
     };
-  }, [aguardandoPagamento, orderId, statusPagamentoPix, user?.id]);
+  }, [pedidoAcompanhado, statusPagamentoPix, user?.id]);
 
   if (authLoading) {
     trocoVivoRef.current = null;
@@ -7198,18 +7256,20 @@ export function CheckoutViewDaConta({
     );
   }
 
-  if (retomadaJaPaga && confirmacaoDaRecarga?.foraDoPrazo) {
-    return (
-      <PagamentoForaDoPrazoView
-        orderId={confirmacaoDaRecarga.pedidoId}
-        valor={confirmacaoDaRecarga.valor}
-        parcelamento={confirmacaoDaRecarga.parcelamento}
-        onNavigate={onNavigate}
-      />
-    );
-  }
-
   if (retomadaJaPaga && confirmacaoDaRecarga) {
+    if (confirmacaoDaRecarga.tipo === "pedido-cancelado") {
+      return <PedidoCanceladoAposPagamentoView onNavigate={onNavigate} />;
+    }
+    if (confirmacaoDaRecarga.tipo === "fora-do-prazo") {
+      return (
+        <PagamentoForaDoPrazoView
+          orderId={confirmacaoDaRecarga.pedidoId}
+          valor={confirmacaoDaRecarga.valor}
+          parcelamento={confirmacaoDaRecarga.parcelamento}
+          onNavigate={onNavigate}
+        />
+      );
+    }
     return (
       <PagamentoConfirmadoView
         orderId={confirmacaoDaRecarga.pedidoId}
@@ -7239,6 +7299,58 @@ export function CheckoutViewDaConta({
         </Button>
       </div>
     );
+  }
+
+  // Estados finais detectados pelo acompanhamento (polling / tempo real) têm
+  // precedência sobre `retomadaEscolhendoForma` ("Como você quer pagar este
+  // pedido?") e sobre a tela de pagamento — evitando oferecer nova cobrança
+  // quando o pedido já foi pago, recebido fora do prazo, cancelado ou encerrado.
+  if (pedidoAcompanhado && statusPagamentoPix !== null) {
+    if (statusPagamentoPix === "pedido-cancelado") {
+      return <PedidoCanceladoAposPagamentoView onNavigate={onNavigate} />;
+    }
+
+    // CHECKOUT-090: pagamento confirmado — troca o QR (e o aviso de reserva
+    // de 30 minutos, que é justamente a frase que faz o cliente achar que
+    // falhou) pela confirmação. Ramos separados, ANTES do JSX do QR: os três
+    // (QR, confirmado, fora do prazo) nunca podem coexistir na tela.
+    if (statusPagamentoPix === "confirmado") {
+      return (
+        <PagamentoConfirmadoView
+          orderId={pedidoAcompanhado}
+          valor={valorDoPedido}
+          parcelamento={parcelamentoConfirmado}
+          previsaoDeEntrega={previsaoDeEntrega}
+          onNavigate={onNavigate}
+        />
+      );
+    }
+
+    if (statusPagamentoPix === "nao-concluido") {
+      return (
+        <AvisoDePixEncerrado
+          orderId={pedidoAcompanhado}
+          pagamentoNaoConcluido
+          onVerMeusPedidos={() => onNavigate("orders")}
+          onVoltarAoCarrinho={
+            itensDoPedidoParaRestaurarRef.current.length > 0
+              ? voltarAoCarrinhoComItensDoPedido
+              : undefined
+          }
+        />
+      );
+    }
+
+    if (statusPagamentoPix === "fora-do-prazo") {
+      return (
+        <PagamentoForaDoPrazoView
+          orderId={pedidoAcompanhado}
+          valor={valorDoPedido}
+          parcelamento={parcelamentoConfirmado}
+          onNavigate={onNavigate}
+        />
+      );
+    }
   }
 
   if (retomadaEscolhendoForma) {
@@ -7310,71 +7422,6 @@ export function CheckoutViewDaConta({
   }
 
   if (aguardandoPagamento && orderId) {
-    if (statusPagamentoPix === "pedido-cancelado") {
-      return (
-        <div className="pb-customer mx-auto w-full max-w-md space-y-4 px-3.5 pt-4 text-center">
-          <TituloQueRecebeOFoco
-            nivel={2}
-            className="text-lg font-bold text-zinc-900"
-          >
-            Pedido cancelado
-          </TituloQueRecebeOFoco>
-          <p className="text-sm text-zinc-600">
-            {PAGAMENTO_RECEBIDO_PEDIDO_CANCELADO} Veja os detalhes em Meus
-            pedidos.
-          </p>
-          <Button
-            onClick={() => onNavigate("orders")}
-            className="w-full rounded-xl bg-zinc-900 text-white hover:bg-zinc-900/90"
-          >
-            Ver meus pedidos
-          </Button>
-        </div>
-      );
-    }
-
-    // CHECKOUT-090: pagamento confirmado — troca o QR (e o aviso de reserva
-    // de 30 minutos, que é justamente a frase que faz o cliente achar que
-    // falhou) pela confirmação. Ramos separados, ANTES do JSX do QR: os três
-    // (QR, confirmado, fora do prazo) nunca podem coexistir na tela.
-    if (statusPagamentoPix === "confirmado") {
-      return (
-        <PagamentoConfirmadoView
-          orderId={orderId}
-          valor={valorDoPedido}
-          parcelamento={parcelamentoConfirmado}
-          previsaoDeEntrega={previsaoDeEntrega}
-          onNavigate={onNavigate}
-        />
-      );
-    }
-
-    if (statusPagamentoPix === "nao-concluido") {
-      return (
-        <AvisoDePixEncerrado
-          orderId={orderId}
-          pagamentoNaoConcluido
-          onVerMeusPedidos={() => onNavigate("orders")}
-          onVoltarAoCarrinho={
-            itensDoPedidoParaRestaurarRef.current.length > 0
-              ? voltarAoCarrinhoComItensDoPedido
-              : undefined
-          }
-        />
-      );
-    }
-
-    if (statusPagamentoPix === "fora-do-prazo") {
-      return (
-        <PagamentoForaDoPrazoView
-          orderId={orderId}
-          valor={valorDoPedido}
-          parcelamento={parcelamentoConfirmado}
-          onNavigate={onNavigate}
-        />
-      );
-    }
-
     // C5 (front B2, 02/10/2026): cobrança de cartão em DÚVIDA nesta sessão —
     // nenhuma order confirmada chegou à tela, então nada de "em análise pelo
     // banco", e nada de "Tentar de novo" (o Brick pediria o cartão de novo:
@@ -7416,6 +7463,10 @@ export function CheckoutViewDaConta({
     // "não concluído", acima; este cobre o vencido/cancelado, e a caixa de
     // baixo (aviso do PIX ou "não concluído" do cartão) fala por si.
     const pedidoMortoNaTela = pedidoMortoNoServidorId === orderId;
+    const mortoNaRecarga =
+      pedidoMortoNaRecarga !== null && pedidoMortoNaRecarga.pedidoId === orderId
+        ? pedidoMortoNaRecarga
+        : null;
     return (
       // Mesma coluna do formulário (`mx-auto max-w-md`): sem ela, o cliente
       // saía de uma tela de 448px de largura e caía numa que esticava o texto
@@ -7460,7 +7511,35 @@ export function CheckoutViewDaConta({
             pode ser cancelado. Se você já pagou, fale com a loja.
           </p>
         )}
-        {erroPagamento?.cartaoEmAnalise ? (
+        {mortoNaRecarga ? (
+          mortoNaRecarga.eraPix ? (
+            <AvisoDePixEncerrado
+              orderId={orderId}
+              onVerMeusPedidos={() => onNavigate("orders")}
+            />
+          ) : (
+            <section
+              aria-label="Pedido encerrado"
+              className="mx-auto w-full max-w-md space-y-4 rounded-2xl border border-zinc-100 bg-white p-4 sm:p-6"
+            >
+              <h1 className="text-lg font-bold text-foreground">
+                Este pedido não está aguardando pagamento
+              </h1>
+              <p role="alert" className="text-sm text-amber-800">
+                O prazo para pagar acabou ou este pedido foi cancelado. Já
+                pagou? Não faça outro pedido. Confira em Meus pedidos se o
+                pagamento foi confirmado.
+              </p>
+              <Button
+                type="button"
+                onClick={() => onNavigate("orders")}
+                className="min-h-12 w-full rounded-xl bg-zinc-900 font-bold text-white hover:bg-zinc-800 active:bg-zinc-700"
+              >
+                Ver meus pedidos
+              </Button>
+            </section>
+          )
+        ) : erroPagamento?.cartaoEmAnalise ? (
           // B3 da revisão de risco pré-publicação (26/09/2026, reforçado na
           // rodada 2): NUNCA "Cancelar pedido" nem "Pagar com PIX" aqui — o
           // cartão pode ter sido cobrado ou ainda ser aprovado pelo banco, e
@@ -11144,6 +11223,30 @@ function ValorDoPagamentoConfirmado({
         </p>
       )}
     </>
+  );
+}
+
+function PedidoCanceladoAposPagamentoView({
+  onNavigate,
+}: Readonly<{ onNavigate: (view: View, productId?: string) => void }>) {
+  return (
+    <div className="pb-customer mx-auto w-full max-w-md space-y-4 px-3.5 pt-4 text-center">
+      <TituloQueRecebeOFoco
+        nivel={2}
+        className="text-lg font-bold text-zinc-900"
+      >
+        Pedido cancelado
+      </TituloQueRecebeOFoco>
+      <p className="text-sm text-zinc-600">
+        {PAGAMENTO_RECEBIDO_PEDIDO_CANCELADO} Veja os detalhes em Meus pedidos.
+      </p>
+      <Button
+        onClick={() => onNavigate("orders")}
+        className="w-full rounded-xl bg-zinc-900 text-white hover:bg-zinc-900/90"
+      >
+        Ver meus pedidos
+      </Button>
+    </div>
   );
 }
 

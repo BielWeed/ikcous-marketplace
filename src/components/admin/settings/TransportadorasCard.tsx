@@ -139,9 +139,9 @@ const IDS_ME_QUE_EXIGEM_AGENCIA: ReadonlySet<string> = new Set([
 const AVISO_ID_EXIGE_AGENCIA =
   "Vende no checkout, mas a etiqueta tem de ser feita no site do Melhor Envio.";
 
-// Mesmo prazo da geração de etiquetas: ligar pode consultar serviços
-// externos. Só encerra a espera da tela, não a gravação no servidor.
-const PRAZO_DE_SALVAR_TRANSPORTADORAS_MS = 30_000;
+// Mesmo prazo da geração de etiquetas: ligar/testar/salvar pode consultar
+// serviços externos. Só encerra a espera da tela, não a gravação no servidor.
+export const PRAZO_DE_SALVAR_TRANSPORTADORAS_MS = 30_000;
 
 // Caça 27/11: `save_active_providers` recusa com este motivo quando a lista
 // que o aparelho VIU (`ligadosVistos`) já não é a do banco — outro aparelho
@@ -981,7 +981,14 @@ export const TransportadorasSection = memo(function TransportadorasSection({
               ...(servicos ? { servicos } : {}),
             };
 
-        const { data, error } = await chamarEdgeDeFrete(corpo);
+        const { data, error } = await aguardarComPrazo(
+          chamarEdgeDeFrete(corpo),
+          PRAZO_DE_SALVAR_TRANSPORTADORAS_MS,
+          () =>
+            erroDeConsultaSemResposta(
+              "Não houve resposta do servidor ao testar. Confira sua conexão e tente de novo.",
+            ),
+        );
         if (!montadoRef.current) return;
         if (error) throw error;
         if (data?.motivo === "ambiente_alterado") {
@@ -1013,18 +1020,26 @@ export const TransportadorasSection = memo(function TransportadorasSection({
       } catch (err) {
         console.error("[TransportadorasCard] Erro ao testar:", err);
         if (!montadoRef.current) return;
+        const semResposta = err instanceof Error && ehConsultaSemResposta(err);
+        const mensagem = semResposta
+          ? err.message
+          : mensagemAmigavelErroEdgeFunction(err as Error, {
+              mensagemGenerica:
+                "Não deu para falar com o servidor agora. Tente de novo em instantes.",
+              mensagemSessaoOuPermissao: true,
+            });
         atualizarRascunho(provider, {
           testando: false,
           resultadoTeste: {
             sucesso: false,
-            mensagem: mensagemAmigavelErroEdgeFunction(err as Error, {
-              mensagemGenerica:
-                "Não deu para falar com o servidor agora. Tente de novo em instantes.",
-              mensagemSessaoOuPermissao: true,
-            }),
+            mensagem,
           },
         });
-        toast.error("Erro ao testar credenciais");
+        if (semResposta) {
+          toast.error("Sem resposta da rede.", { description: mensagem });
+        } else {
+          toast.error("Erro ao testar credenciais");
+        }
       } finally {
         provedoresEmOperacaoRef.current.delete(provider);
       }
@@ -1141,7 +1156,14 @@ export const TransportadorasSection = memo(function TransportadorasSection({
           corpo.servicos = Array.from(r.servicosSelecionados);
         }
 
-        const { data, error } = await chamarEdgeDeFrete(corpo);
+        const { data, error } = await aguardarComPrazo(
+          chamarEdgeDeFrete(corpo),
+          PRAZO_DE_SALVAR_TRANSPORTADORAS_MS,
+          () =>
+            erroDeConsultaSemResposta(
+              "Não recebemos a resposta do servidor. Confira se esta transportadora foi salva antes de tentar de novo.",
+            ),
+        );
         if (error) throw error;
         if (!data?.success) {
           if (!montadoRef.current) return;
@@ -1201,20 +1223,39 @@ export const TransportadorasSection = memo(function TransportadorasSection({
         // Só o rascunho DESTE provedor volta limpo (ANOTADO, ver
         // `carregar`) — os demais cards mantêm o que a lojista ainda
         // estava digitando.
-        await carregar(provider);
+        const recarregou = await carregar(provider);
         if (!montadoRef.current) return;
+        if (!recarregou) {
+          // A gravação foi confirmada, mas a releitura falhou: destrava o
+          // botão e limpa o rascunho já salvo (sem tocar nos outros cards).
+          atualizarRascunho(provider, {
+            salvando: false,
+            tokenDigitado: "",
+            tokenDigitadoEmTeste: undefined,
+            sandboxEscolhido: undefined,
+            seguroEscolhido: undefined,
+            servicosMexeu: false,
+          });
+        }
         haptic.success();
       } catch (err) {
         console.error("[TransportadorasCard] Erro ao salvar:", err);
         if (!montadoRef.current) return;
         haptic.error();
-        toast.error("Erro ao salvar a transportadora.", {
-          description: mensagemAmigavelErroEdgeFunction(err as Error, {
-            mensagemGenerica:
-              "Não foi possível falar com o servidor. Tente de novo em instantes.",
-            mensagemSessaoOuPermissao: true,
-          }),
-        });
+        if (err instanceof Error && ehConsultaSemResposta(err)) {
+          toast.error("Sem resposta da rede.", {
+            description:
+              "Não recebemos a resposta do servidor. Confira se esta transportadora foi salva antes de tentar de novo.",
+          });
+        } else {
+          toast.error("Erro ao salvar a transportadora.", {
+            description: mensagemAmigavelErroEdgeFunction(err as Error, {
+              mensagemGenerica:
+                "Não foi possível falar com o servidor. Tente de novo em instantes.",
+              mensagemSessaoOuPermissao: true,
+            }),
+          });
+        }
         atualizarRascunho(provider, { salvando: false });
       } finally {
         provedoresEmOperacaoRef.current.delete(provider);

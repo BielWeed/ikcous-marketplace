@@ -213,6 +213,9 @@ const DURACAO_DO_AVISO_DE_DESLIGAR_MS = 8000;
 // `subscribe()` pendurado depois de a permissão já ter sido gasta.
 const PRAZO_DO_SERVICE_WORKER_MS = 10_000;
 const PRAZO_DA_GRAVACAO_MS = 20_000;
+// Limpeza/desfazer da inscrição no navegador (rollback após falha ou inscrição
+// alheia): nunca pode segurar `mexendoNaInscricao` nem o botão em 4G pendurado.
+const PRAZO_DA_DESINSCRICAO_DE_LIMPEZA_MS = 10_000;
 // Tempo mínimo entre duas reconferências no servidor disparadas só pelo foco
 // (evita consulta a cada alternância rápida; a volta da internet ou uma
 // conferência que ficou "desconhecida" revalidam na hora).
@@ -704,7 +707,10 @@ export function usePushNotifications({
       }
       geracaoDaInscricao.current += 1;
       try {
-        await subscription.unsubscribe();
+        await comPrazo(
+          Promise.resolve(subscription.unsubscribe()),
+          PRAZO_DA_DESINSCRICAO_DE_LIMPEZA_MS,
+        );
       } catch (erro) {
         console.warn(
           "[push] Não foi possível soltar a inscrição alheia:",
@@ -746,6 +752,7 @@ export function usePushNotifications({
         (desligamentosDoAparelho !== desligamentosNoInicio ||
           (user !== null && !avisosEstavamLigados(user.id)));
       comecarAMexerNaInscricao();
+      const escritaDestaChamada = versaoDeEscrita;
       let inscreveu = false;
       let prazoEsgotado = false;
 
@@ -803,7 +810,10 @@ export function usePushNotifications({
         // trocada em outro aparelho derruba a sessão, mas o token já emitido
         // aqui ainda gravaria a inscrição por até 1 h (celular roubado).
         if (silencioso) {
-          const { data, error } = await supabase.auth.getUser();
+          const { data, error } = await comPrazo(
+            Promise.resolve(supabase.auth.getUser()),
+            PRAZO_DA_GRAVACAO_MS,
+          );
           if (error || data.user?.id !== user.id) {
             throw error ?? new Error("Sessão não confirmada pelo servidor");
           }
@@ -871,8 +881,10 @@ export function usePushNotifications({
         // em vez da família real ("banco"/"navegador") do que vier a seguir.
         let inscricaoJaExistiaAntesDestaChamada = true;
         try {
-          const inscricaoExistente =
-            await registration.pushManager.getSubscription();
+          const inscricaoExistente = await comPrazo(
+            Promise.resolve(registration.pushManager.getSubscription()),
+            PRAZO_DO_SERVICE_WORKER_MS,
+          );
           inscricaoJaExistiaAntesDestaChamada = inscricaoExistente !== null;
         } catch {
           inscricaoJaExistiaAntesDestaChamada = true;
@@ -891,11 +903,45 @@ export function usePushNotifications({
 
         let newSubscription: PushSubscription;
         try {
-          newSubscription = await registration.pushManager.subscribe({
-            userVisibleOnly: true,
-            applicationServerKey: outputArray,
-          });
+          newSubscription = await comPrazo(
+            Promise.resolve(
+              registration.pushManager.subscribe({
+                userVisibleOnly: true,
+                applicationServerKey: outputArray,
+              }),
+            ),
+            PRAZO_DA_GRAVACAO_MS,
+            () => {
+              prazoEsgotado = true;
+            },
+            (tardia) => {
+              // Chegou depois do prazo sem ser gravada no banco: desfaz só o
+              // que esta tentativa criou e somente se nenhuma outra escrita
+              // assumiu o aparelho depois.
+              if (
+                !inscricaoJaExistiaAntesDestaChamada &&
+                versaoDeEscrita === escritaDestaChamada
+              ) {
+                void comPrazo(
+                  Promise.resolve(tardia.unsubscribe()),
+                  PRAZO_DA_DESINSCRICAO_DE_LIMPEZA_MS,
+                )
+                  .catch((unsubscribeError) => {
+                    console.error(
+                      "Falha ao desfazer inscrição tardia do navegador:",
+                      unsubscribeError,
+                    );
+                  })
+                  .finally(() => {
+                    avisarQueAInscricaoMudou(Symbol("limpar inscrição tardia"));
+                  });
+              }
+            },
+          );
         } catch (subscribeError) {
+          if (subscribeError instanceof PrazoEsgotado) {
+            prazoEsgotado = true;
+          }
           // Causa heterogênea (MDN: NotAllowedError, AbortError,
           // NotSupportedError… cada engine com o seu texto) — família
           // "navegador", frase genérica e honesta, não uma prescrição que só
@@ -915,7 +961,10 @@ export function usePushNotifications({
         const desfazerInscricaoNova = async () => {
           if (inscricaoJaExistiaAntesDestaChamada) return;
           try {
-            await newSubscription.unsubscribe();
+            await comPrazo(
+              Promise.resolve(newSubscription.unsubscribe()),
+              PRAZO_DA_DESINSCRICAO_DE_LIMPEZA_MS,
+            );
           } catch (unsubscribeError) {
             console.error(
               "Falha ao desfazer inscrição antiga do navegador:",
@@ -998,7 +1047,10 @@ export function usePushNotifications({
           if (!inscricaoJaExistiaAntesDestaChamada) {
             geracaoDaInscricao.current += 1;
             try {
-              await newSubscription.unsubscribe();
+              await comPrazo(
+                Promise.resolve(newSubscription.unsubscribe()),
+                PRAZO_DA_DESINSCRICAO_DE_LIMPEZA_MS,
+              );
             } catch (unsubscribeError) {
               console.error(
                 "Falha ao desfazer inscrição do navegador após erro no banco:",
@@ -1141,10 +1193,23 @@ export function usePushNotifications({
     if (!subscription) return true;
 
     comecarAMexerNaInscricao();
+    const escritaDestaChamada = versaoDeEscrita;
     let saiuDoNavegador = false;
     let confirmouNoBanco = false;
+    let prazoNoNavegador = false;
     try {
-      await subscription.unsubscribe();
+      await comPrazo(
+        Promise.resolve(subscription.unsubscribe()),
+        PRAZO_DA_GRAVACAO_MS,
+        () => {
+          prazoNoNavegador = true;
+        },
+        () => {
+          if (versaoDeEscrita === escritaDestaChamada) {
+            avisarQueAInscricaoMudou(Symbol("reler após desligar tardio"));
+          }
+        },
+      );
       saiuDoNavegador = true;
 
       // Remove from Supabase
@@ -1179,14 +1244,22 @@ export function usePushNotifications({
         );
         return true;
       }
-      toast.error("Erro ao cancelar inscrição");
+      if (error instanceof PrazoEsgotado) {
+        toast.error(
+          "Sem resposta da rede ao desligar os avisos. Confira se eles ainda estão ligados antes de tentar de novo.",
+          { duration: DURACAO_DO_AVISO_DE_DESLIGAR_MS },
+        );
+      } else {
+        toast.error("Erro ao cancelar inscrição");
+      }
       return false;
     } finally {
       // Origem nova quando o navegador já cancelou e o banco não confirmou
-      // (erro ou prazo esgotado): a atualização às outras telas NÃO exclui a
-      // própria, que também relê o navegador.
+      // (erro ou prazo esgotado), ou quando o próprio cancelamento no navegador
+      // estourou o prazo: a atualização às outras telas NÃO exclui a própria,
+      // que também relê o navegador.
       terminarDeMexerNaInscricao(
-        saiuDoNavegador,
+        saiuDoNavegador || prazoNoNavegador,
         confirmouNoBanco ? quemSou.current : Symbol("reler após desligar"),
       );
     }

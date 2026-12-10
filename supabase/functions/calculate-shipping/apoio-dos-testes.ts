@@ -160,6 +160,7 @@ export function bancoFalso(opts: {
     produtos?: any[]
     falhaAoLerProdutos?: boolean
     variantes?: any[]
+    falhaAoLerVariantes?: boolean
     cache?: Array<{ options: unknown }>
     enderecoDaLoja?: string | null
     /**
@@ -284,7 +285,10 @@ export function bancoFalso(opts: {
                 if (opts.falhaAoLerProdutos) return { data: null, error: { code: "57014" } }
                 return { data: opts.produtos ?? [PRODUTO_P1], error: null }
             }
-            if (tabela === "product_variants") return { data: opts.variantes ?? [], error: null }
+            if (tabela === "product_variants") {
+                if (opts.falhaAoLerVariantes) return { data: null, error: { code: "57014" } }
+                return { data: opts.variantes ?? [], error: null }
+            }
             if (tabela === "store_shipping_credentials") {
                 if (operacao === "upsert") {
                     const linhas = Array.isArray(carga) ? carga : [carga]

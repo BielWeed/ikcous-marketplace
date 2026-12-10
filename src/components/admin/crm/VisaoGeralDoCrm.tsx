@@ -296,6 +296,11 @@ export function VisaoGeralDoCrm({
             <TileDeKpi
               relatorio
               rotulo={card.label}
+              subrotulo={
+                card.label === "Receita em risco"
+                  ? "Últimos 24 meses"
+                  : undefined
+              }
               valor={String(card.value)}
               valorCompacto={card.compactValue}
               icone={card.icon}
@@ -310,9 +315,11 @@ export function VisaoGeralDoCrm({
                   "Total já comprado por cliente (média)",
                 ].includes(card.label) ? (
                   <ExplicacaoDoRelatorio titulo={card.label}>
-                    {card.label === "Taxa de recompra"
-                      ? "A taxa de recompra considera quem já comprou desde o início da loja e não muda quando você troca o período. O percentual da receita de quem volta acompanha o período escolhido."
-                      : EXPLICACAO_HISTORICA}
+                    {card.label === "Receita em risco"
+                      ? "Soma quanto os clientes dos grupos Podem não voltar e Bons clientes sumindo compraram nos últimos 24 meses — não muda quando você troca o período."
+                      : card.label === "Taxa de recompra"
+                        ? "A taxa de recompra considera quem já comprou desde o início da loja e não muda quando você troca o período. O percentual da receita de quem volta acompanha o período escolhido."
+                        : EXPLICACAO_HISTORICA}
                   </ExplicacaoDoRelatorio>
                 ) : undefined
               }
@@ -323,8 +330,8 @@ export function VisaoGeralDoCrm({
       {temBonsClientesSumindo && !lojaSemVenda && (
         <div className="flex flex-wrap items-center justify-between gap-x-3 rounded-xl border border-amber-500/20 bg-amber-500/10 px-3 text-xs text-amber-300">
           <p className="py-2">
-            A receita em risco soma dois grupos: Podem não voltar e Bons
-            clientes sumindo
+            A receita em risco soma os últimos 24 meses de dois grupos: Podem
+            não voltar e Bons clientes sumindo
           </p>
           <button
             type="button"

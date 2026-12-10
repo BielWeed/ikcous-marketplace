@@ -133,6 +133,26 @@ vi.mock("@/lib/supabase", () => {
         filtros.push((l) => valorDe(l, coluna) !== valor);
         return construtor;
       },
+      in(coluna: string, valores: readonly unknown[]) {
+        registrar("in", [coluna, valores]);
+        filtros.push((l) => valores.includes(valorDe(l, coluna)));
+        return construtor;
+      },
+      gt(coluna: string, valor: number) {
+        registrar("gt", [coluna, valor]);
+        filtros.push((l) => Number(valorDe(l, coluna)) > valor);
+        return construtor;
+      },
+      not(coluna: string, operador: string, valor: unknown) {
+        registrar("not", [coluna, operador, valor]);
+        if (operador === "is" && valor === null) {
+          filtros.push(
+            (l) =>
+              valorDe(l, coluna) !== null && valorDe(l, coluna) !== undefined,
+          );
+        }
+        return construtor;
+      },
       gte(coluna: string, valor: string) {
         registrar("gte", [coluna, valor]);
         filtros.push((l) => String(valorDe(l, coluna)) >= valor);

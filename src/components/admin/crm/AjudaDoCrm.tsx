@@ -28,8 +28,9 @@ export function AjudaDoCrm({
           visão só: escolha o período no topo (Hoje, 7, 30 ou 90 dias, Mês ou
           Ano) e os números do período passam a contar aquele intervalo,
           comparados com o intervalo anterior. A lista de clientes e o histórico
-          completo olham a vida inteira da loja. Só entra dinheiro que entrou de
-          verdade.
+          completo olham a vida inteira da loja; os valores dos grupos de
+          clientes e a receita em risco somam os últimos 24 meses. Só entra
+          dinheiro que entrou de verdade.
         </p>
 
         <div className="space-y-3">
@@ -41,20 +42,22 @@ export function AjudaDoCrm({
               <strong className="text-white">Visão geral:</strong> receita,
               pedidos, valor médio por venda, clientes, recompra, total já
               comprado por cliente (quanto um cliente já gastou, em média),
-              receita em risco e taxa de devolução — e, abaixo, o histórico
-              completo da loja. A primeira compra válida é a primeira compra
-              paga de cada cliente identificado, sem contar compras canceladas
-              ou devolvidas.
+              receita em risco (últimos 24 meses) e taxa de devolução — e,
+              abaixo, o histórico completo da loja. A primeira compra válida é a
+              primeira compra paga de cada cliente identificado, sem contar
+              compras canceladas ou devolvidas.
             </li>
             <li>
               <strong className="text-white">Clientes:</strong> a lista mostra
               todo mundo — quem já comprou, separado em grupos (pela última
-              compra, pela frequência e pelo quanto gastou) — Melhores clientes,
-              Fiéis, Podem não voltar, Parados há muito tempo e outros —, quem
-              fez pedido e não pagou ("Pediu e não pagou") e quem se cadastrou e
-              ainda não comprou ("Cadastrado, nunca comprou"). Toque num grupo
-              para filtrar a lista; o botão de WhatsApp abre a conversa com um
-              texto pronto para aquele grupo.
+              compra, pela frequência e pelo quanto gastou nos últimos 24 meses)
+              — Melhores clientes, Fiéis, Podem não voltar, Parados há muito
+              tempo e outros —, quem fez pedido e não pagou ("Pediu e não
+              pagou") e quem se cadastrou e ainda não comprou ("Cadastrado,
+              nunca comprou"). A lista mostra o total de toda a história de cada
+              cliente; os valores exibidos nos grupos somam só os últimos 24
+              meses. Toque num grupo para filtrar a lista; o botão de WhatsApp
+              abre a conversa com um texto pronto para aquele grupo.
             </li>
             <li>
               <strong className="text-white">Canais:</strong> app × loja física

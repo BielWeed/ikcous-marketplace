@@ -3,6 +3,7 @@ import {
   esquecerTodosOsAvisosLigados,
 } from "@/lib/avisos-ligados-do-aparelho";
 import { supabase } from "@/lib/supabase";
+import { comPrazo } from "@/utils/com-prazo";
 
 // A inscrição de notificação push nasce no NAVEGADOR (um endpoint por
 // navegador/aparelho) e é gravada em `push_subscriptions` com o `user_id` de
@@ -277,18 +278,26 @@ export type DonoDaInscricao = "esta-conta" | "outra-conta" | "desconhecido";
  * a consulta iria como anônima, voltaria vazia, e uma inscrição boa seria
  * destruída. Na dúvida, "desconhecido" (não se destrói o que não se sabe).
  */
+const PRAZO_CONFERENCIA_DE_DONO_MS = 20_000;
+
 export async function dequemEAInscricao(
   endpoint: string,
   userId: string,
 ): Promise<DonoDaInscricao> {
   try {
-    const { data: sessao } = await supabase.auth.getSession();
+    const { data: sessao } = await comPrazo(
+      Promise.resolve(supabase.auth.getSession()),
+      PRAZO_CONFERENCIA_DE_DONO_MS,
+    );
     if (sessao?.session?.user?.id !== userId) return "desconhecido";
-    const { data, error } = await (
-      supabase.from("push_subscriptions" as any) as any
-    )
-      .select("user_id")
-      .eq("endpoint", endpoint);
+    const { data, error } = await comPrazo(
+      Promise.resolve(
+        (supabase.from("push_subscriptions" as any) as any)
+          .select("user_id")
+          .eq("endpoint", endpoint),
+      ),
+      PRAZO_CONFERENCIA_DE_DONO_MS,
+    );
     if (error || !Array.isArray(data)) return "desconhecido";
     return data.some((linha: { user_id?: unknown }) => linha.user_id === userId)
       ? "esta-conta"

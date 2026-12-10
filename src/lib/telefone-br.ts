@@ -18,13 +18,17 @@
  * Só na colagem, "0" + 2 dígitos de operadora + DDD + número ("014 34
  * 99999-1234", sobram 12 ou 13 dígitos) também perde a operadora. "00" é
  * discagem internacional: só os zeros saem ("0055 34…" cai no 55 do país).
+ * O mesmo vale para o "0" de tronco escrito DEPOIS do código do país
+ * ("+55 (011) 99999-8888", "+55 034 …", "0055 011 …"): sai o 55 e sai o 0,
+ * para o campo nunca exibir "(01) 19999-98888" nem salvar 12 dígitos.
  */
 export function limparTelefoneBrasileiro(
   valor: string | null | undefined,
   opcoes: { colagem?: boolean } = {},
 ): string {
   const colagem = opcoes.colagem ?? true;
-  let digitos = (valor || "").replace(/\D/g, "");
+  const texto = (valor || "").trim();
+  let digitos = texto.replace(/\D/g, "");
   if (digitos.startsWith("0")) {
     const comOperadora = !digitos.startsWith("00");
     digitos = digitos.replace(/^0+/, "");
@@ -37,12 +41,14 @@ export function limparTelefoneBrasileiro(
       digitos = digitos.slice(2);
     }
   }
-  if (
-    digitos.startsWith("55") &&
-    ((valor || "").trim().startsWith("+55") ||
-      (colagem && (digitos.length === 12 || digitos.length === 13)))
-  ) {
-    return digitos.slice(2);
+  const paisExplicito = texto.startsWith("+55");
+  const paisNaColagem =
+    colagem &&
+    (digitos.length === 12 ||
+      digitos.length === 13 ||
+      (digitos.length === 14 && digitos[2] === "0" && digitos[3] !== "0"));
+  if (digitos.startsWith("55") && (paisExplicito || paisNaColagem)) {
+    return digitos.slice(2).replace(/^0+/, "");
   }
   return digitos;
 }

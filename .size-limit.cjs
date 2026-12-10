@@ -556,7 +556,8 @@ module.exports = [
     // Fixture local 655,15 kB (+1,15 kB acima de 654); teto 658 kB com 2,85 kB de margem. Regra do dono: o teto sobe.
     // 10/12/2026 (1.5.290): 658 -> 662 kB.
     // Fixture local 659,67 kB; teto 662 kB com 2,33 kB de margem. Regra do dono: o teto sobe.
-    limit: "662 kB",
+    // 10/12/2026 (1.5.291): 662 -> 665 kB (fixture 662,15 kB). Regra do dono: o teto sobe.
+    limit: "665 kB",
     webpack: false,
   },
   { path: `${output}/assets/*.css`, limit: "100 kB", webpack: false },
