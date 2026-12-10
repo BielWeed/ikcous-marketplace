@@ -302,7 +302,10 @@ module.exports = [
     // 09/12/2026 (lote F2: parcelas "em Nx" no painel + variacao sem caractere invisivel): 750 -> 752 kB.
     // Fixture local: 750,17 kB contra 748,23 kB na base 19c173371 (+1,94 kB), 169 B acima de 750.
     // Teto 752 kB com 1,83 kB de margem; painel, CSS e leitor ficam iguais. Regra do dono: o teto sobe.
-    limit: "752 kB",
+    // 10/12/2026 (1.5.286: venda no balcao no celular + endereco da visitante no checkout):
+    // 752 -> 755 kB. O CI mediu 752,24 kB (235 B acima de 752); teto 755 kB com 2,76 kB de margem.
+    // Nenhum codigo cortado. Regra do dono: o teto sobe.
+    limit: "755 kB",
     webpack: false,
     // Sem medida de TEMPO: o plugin `@size-limit/time` (que rodava o bundle em
     // Chrome headless e puxava o `extract-zip`) saiu das dependencias, entao
