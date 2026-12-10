@@ -34,6 +34,7 @@ import {
   ehGravacaoIncerta,
   erroDeConsultaSemResposta,
 } from "@/lib/prazo-da-requisicao";
+import { converterHeicParaJpeg, ehHeic } from "@/lib/recusa-de-foto";
 import { redimensionarImagem } from "@/lib/redimensiona-imagem";
 import { supabase } from "@/lib/supabase";
 import type { Banner } from "@/types";
@@ -863,15 +864,30 @@ export function useBanners(adminMode = false) {
       );
     }
     try {
+      const veioDeHeic = ehHeic(file);
+      let entrada = file;
+      if (veioDeHeic) {
+        const convertida = await converterHeicParaJpeg(file);
+        if (!convertida) {
+          const ilegivel = new Error("A imagem não abre neste aparelho.");
+          ilegivel.name = "FotoIlegivel";
+          throw ilegivel;
+        }
+        entrada = convertida;
+      }
       // A loja IKCOUS não tem redimensionamento no servidor (imageUrl.ts):
       // a foto crua do celular (vários MB) iria inteira a toda cliente na
       // tela inicial. Reduz ANTES do envio, como a foto de produto — o
       // utilitário é fail-open (falha ou formato intocável = o original).
-      const redimensionada = await redimensionarImagem(file);
+      const redimensionada = await redimensionarImagem(entrada);
       // Reduzida de verdade = a imagem abriu. Se voltou o mesmo arquivo, nada
       // provou isso (o redimensionamento falha em silêncio): confere aqui, em
       // vez de publicar um banner quebrado como "enviado com sucesso".
-      if (redimensionada === file && !(await imagemAbre(file))) {
+      if (
+        !veioDeHeic &&
+        redimensionada === entrada &&
+        !(await imagemAbre(entrada))
+      ) {
         const ilegivel = new Error("A imagem não abre neste aparelho.");
         ilegivel.name = "FotoIlegivel";
         throw ilegivel;

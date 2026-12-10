@@ -242,11 +242,11 @@ describe("FechamentoDaVenda — reconferência do caixa ao registrar em dinheiro
     expect(aoRegistrarVenda).toHaveBeenCalledTimes(1);
   });
 
-  it("releitura devolve situacao 'erro': não trava e registra a venda", async () => {
+  it("releitura devolve 'nunca_aberto': não trava e registra a venda", async () => {
     const consultar = vi
       .fn<() => Promise<SituacaoDoCaixa>>()
       .mockResolvedValueOnce("aberto")
-      .mockResolvedValueOnce("erro");
+      .mockResolvedValueOnce("nunca_aberto");
     const aoRegistrarVenda = vi.fn().mockResolvedValue(undefined);
 
     await montar(consultar, aoRegistrarVenda);

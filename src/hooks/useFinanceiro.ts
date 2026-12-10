@@ -426,7 +426,7 @@ export async function conferirCaixaDepoisDoReplay(sessaoId: string): Promise<{
  */
 export async function lerCaixaAtualAgora(): Promise<CaixaAtual | null> {
   const { data, error } = await aguardarComPrazo(
-    supabase.rpc("fin_caixa_atual"),
+    Promise.resolve(supabase.rpc("fin_caixa_atual")),
     PRAZO_DA_CONSULTA_DO_PAINEL_MS,
     erroDeConsultaSemResposta,
   );
@@ -441,7 +441,7 @@ export async function lerCaixaAtualAgora(): Promise<CaixaAtual | null> {
  */
 export async function lerSaldoDoCaixaAgora(): Promise<number | null> {
   const { data, error } = await aguardarComPrazo(
-    supabase.rpc("fin_contas_listar"),
+    Promise.resolve(supabase.rpc("fin_contas_listar")),
     PRAZO_DA_CONSULTA_DO_PAINEL_MS,
     erroDeConsultaSemResposta,
   );

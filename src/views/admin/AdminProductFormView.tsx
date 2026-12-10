@@ -86,6 +86,7 @@ import {
   produtoTemFreteGratisPrometido,
   promessasDeFrete,
 } from "@/lib/estrategias-de-frete";
+import { destravarAudioDoLeitor } from "@/lib/feedback-do-leitor";
 import { soFotosReais } from "@/lib/foto-do-produto";
 import { gerarPiramide } from "@/lib/gerar-piramide";
 import {
@@ -119,7 +120,13 @@ import {
   variacoesDoRascunhoComEstoqueDoBanco,
   variacoesExcluidasNoRascunho,
 } from "@/lib/rascunho-do-produto";
-import { comTipoDaExtensao, recusaDeFoto } from "@/lib/recusa-de-foto";
+import {
+  comTipoDaExtensao,
+  converterHeicParaJpeg,
+  ehHeic,
+  prepararFoto,
+  recusaDeFoto,
+} from "@/lib/recusa-de-foto";
 import { ehAnimada } from "@/lib/redimensiona-imagem";
 import { rotuloDaVariacao } from "@/lib/rotulo-da-variacao";
 import { textoVariacoesNaoExcluidas } from "@/lib/texto-variacoes-nao-excluidas";
@@ -409,6 +416,14 @@ export const compressProductImage = async (
   maxHeight = 1200,
   quality = 0.85,
 ): Promise<File> => {
+  if (ehHeic(file)) {
+    const convertida = await converterHeicParaJpeg(file, {
+      ladoMaximo: Math.max(maxWidth, maxHeight),
+      qualidade: quality,
+    });
+    if (!convertida) throw new FotoIlegivel();
+    return convertida;
+  }
   // O canvas só guarda o primeiro quadro; animação sobe como veio.
   if (
     file.type === "image/gif" ||
@@ -1291,6 +1306,9 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
     leitorAberto !== null,
   );
   function abrirLeitor(alvo: "produto" | "variacao", botao: HTMLButtonElement) {
+    // No iPhone (Safari/PWA), o áudio precisa nascer dentro do toque que abre
+    // o leitor, antes de o chunk sob demanda montar.
+    destravarAudioDoLeitor();
     // Nem todo navegador foca um botão clicado; o hook restaura o foco daqui.
     botao.focus({ preventScroll: true });
     setLeitorAberto(alvo);
@@ -3092,31 +3110,39 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
     async (arquivos: File[]) => {
       if (arquivos.length === 0 || envioDeFotosEmAndamentoRef.current) return;
 
-      // O tamanho conta por foto ORIGINAL; o total não, porque cada uma é
-      // reduzida antes de subir. A quantidade entra até o máximo de fotos da galeria.
-      // Sem tipo declarado, o tipo sai da extensão: senão a foto sobe crua.
-      const files = arquivos
-        .filter((file) => {
-          const recusa = recusaDeFoto(file);
-          if (recusa) toast.error(recusa);
-          return !recusa;
-        })
-        .map(comTipoDaExtensao);
-      const vagas = Math.max(
-        0,
-        MAXIMO_DE_FOTOS_DO_PRODUTO - formData.images.length,
-      );
-      if (files.length === 0) return;
-      if (vagas === 0) {
-        toast.error(
-          `Limite de imagens atingido: o produto já tem ${MAXIMO_DE_FOTOS_DO_PRODUTO} fotos. Remova uma para adicionar outra.`,
-        );
-        return;
-      }
-
       envioDeFotosEmAndamentoRef.current = true;
       let fim: (() => void) | undefined;
       try {
+        // O tamanho conta por foto ORIGINAL; o total não, porque cada uma é
+        // reduzida antes de subir. A quantidade entra até o máximo de fotos da galeria.
+        // Sem tipo declarado, o tipo sai da extensão: senão a foto sobe crua.
+        // HEIC/HEIF (iPhone) tenta decodificar e virar JPEG no aparelho; se não
+        // abrir (Android), mantém a recusa amigável e nunca envia HEIC cru.
+        const files: File[] = [];
+        for (const file of arquivos) {
+          if (ehHeic(file)) {
+            const preparada = await prepararFoto(file);
+            if (!montadoRef.current) return;
+            if (preparada.recusa !== null) toast.error(preparada.recusa);
+            else files.push(preparada.arquivo);
+            continue;
+          }
+          const recusa = recusaDeFoto(file);
+          if (recusa) toast.error(recusa);
+          else files.push(comTipoDaExtensao(file));
+        }
+        const vagas = Math.max(
+          0,
+          MAXIMO_DE_FOTOS_DO_PRODUTO - formData.images.length,
+        );
+        if (files.length === 0) return;
+        if (vagas === 0) {
+          toast.error(
+            `Limite de imagens atingido: o produto já tem ${MAXIMO_DE_FOTOS_DO_PRODUTO} fotos. Remova uma para adicionar outra.`,
+          );
+          return;
+        }
+
         setIsUploadingImages(true);
         setImageUploadStep("compressing");
         setProgressoDoEnvio({ atual: 1, total: files.length });
