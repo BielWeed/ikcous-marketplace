@@ -245,14 +245,18 @@ export function LojaProntaEEstoqueBaixo({
         <p className="text-base leading-relaxed text-zinc-400">
           Complete sua loja. Próximo passo: {proximo.rotuloPendente}.
         </p>
-        <button
-          type="button"
-          onClick={() => abrirPasso(proximo)}
-          className={BOTAO_INICIO}
-        >
-          <Icone className="size-5 shrink-0" aria-hidden="true" />
-          {proximo.rotuloPendente}
-        </button>
+        {proximo.aConfirmar ? (
+          confirmacaoDoPasso(proximo)
+        ) : (
+          <button
+            type="button"
+            onClick={() => abrirPasso(proximo)}
+            className={BOTAO_INICIO}
+          >
+            <Icone className="size-5 shrink-0" aria-hidden="true" />
+            {proximo.rotuloPendente}
+          </button>
+        )}
       </section>
     );
   }

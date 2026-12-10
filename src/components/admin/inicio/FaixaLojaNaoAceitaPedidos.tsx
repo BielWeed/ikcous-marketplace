@@ -27,8 +27,9 @@ export function textoDaFaixaLojaNaoAceitaPedidos(
     readonly originCep?: string | null;
   },
   pagamentoPeloApp: boolean,
+  opcoes?: Parameters<typeof fatosDoPedidoPossivel>[2],
 ): string | null {
-  const fatos = fatosDoPedidoPossivel(config, pagamentoPeloApp);
+  const fatos = fatosDoPedidoPossivel(config, pagamentoPeloApp, opcoes);
   if (!lojaAindaNaoRecebePedido(fatos)) return null;
   const faltaPagamento = lojaAindaNaoRecebePedido({
     ...fatos,
@@ -61,11 +62,15 @@ export function textoDaFaixaLojaNaoAceitaPedidos(
  * carrinho, `lojaAindaNaoRecebePedido`). O texto diz o que falta e onde
  * (`textoDaFaixaLojaNaoAceitaPedidos`). Config ainda carregando não afirma nada.
  */
-export function FaixaLojaNaoAceitaPedidos() {
+export function FaixaLojaNaoAceitaPedidos({
+  transportadoraLigada,
+}: Readonly<{ transportadoraLigada?: boolean | null }> = {}) {
   const { config, isLoaded } = useStore();
   const pagamentoPeloApp = usePagamentoPeloApp();
   const texto = isLoaded
-    ? textoDaFaixaLojaNaoAceitaPedidos(config, pagamentoPeloApp)
+    ? textoDaFaixaLojaNaoAceitaPedidos(config, pagamentoPeloApp, {
+        transportadoraLigada,
+      })
     : null;
   if (texto === null) return null;
   return (

@@ -81,21 +81,39 @@ export interface FatosDoPedidoPossivel {
   readonly retiradaLigada: boolean;
   /** Cobertura "só na cidade": não há transportadora. */
   readonly soEntregaNaCidade: boolean;
+  /**
+   * Transportadora com cotação ligada: `false` = provado sem nenhuma (só o
+   * painel consegue ler as credenciais via `ler_configuracao_frete`); ausente
+   * ou `null` = desconhecido (vitrine ou leitura pendente — não chuta, para
+   * nunca acusar nem travar uma loja que entrega).
+   */
+  readonly transportadoraLigada?: boolean | null;
+  /**
+   * Estratégia nacional "frete grátis por produto" (`free-shipping-promo`):
+   * `calculate-shipping` entrega essa opção mesmo sem transportadora conectada.
+   */
+  readonly freteGratisPorProdutoNacional?: boolean;
 }
 
 /**
  * A loja ainda não consegue receber pedido NENHUM pelo site: (a) não tem como
  * pagar (sem pagamento pelo app e com o pagamento na entrega pendente), ou (b)
  * não tem como entregar por causa da pendência (entrega na cidade pendente, sem
- * retirada e sem transportadora possível — transportadora só com pagamento pelo
- * app e cobertura além da cidade). Só afirma o que se prova daqui: transportadora
- * "possível" pode ainda não ter conta conectada, e aí quem avisa é o frete.
+ * retirada e sem envio nacional possível — envio nacional só com pagamento pelo
+ * app, cobertura além da cidade, e ou transportadora ligada/não provada ausente
+ * ou promoção nacional de frete grátis por produto). Só afirma o que se prova:
+ * na vitrine `transportadoraLigada` fica ausente (credenciais são só do servidor
+ * e `shipping_provider` é espelho melhor-esforço), então lá o frete é quem avisa.
  */
 export function lojaAindaNaoRecebePedido(f: FatosDoPedidoPossivel): boolean {
   const semComoPagar = !f.pagamentoPeloApp && !f.pagamentoNaEntregaLiberado;
-  const transportadoraPossivel = f.pagamentoPeloApp && !f.soEntregaNaCidade;
+  const envioNacionalPossivel =
+    f.pagamentoPeloApp &&
+    !f.soEntregaNaCidade &&
+    (f.transportadoraLigada !== false ||
+      f.freteGratisPorProdutoNacional === true);
   const semComoEntregar =
-    !f.entregaLocalLiberada && !f.retiradaLigada && !transportadoraPossivel;
+    !f.entregaLocalLiberada && !f.retiradaLigada && !envioNacionalPossivel;
   return semComoPagar || semComoEntregar;
 }
 
@@ -107,9 +125,20 @@ export function fatosDoPedidoPossivel(
     readonly enabledShippingMethods?: readonly string[] | null;
     readonly storeAddress?: string | null;
     readonly shippingCoverage?: string | null;
+    readonly nationalShippingStrategy?: string | null;
+    readonly freeShippingMin?: number | null;
   },
   pagamentoPeloApp: boolean,
+  opcoes?: {
+    readonly transportadoraLigada?: boolean | null;
+  },
 ): FatosDoPedidoPossivel {
+  const estrategiaNacional = config.nationalShippingStrategy;
+  const freteGratisPorProdutoNacional =
+    estrategiaNacional === "por_produto" ||
+    (estrategiaNacional == null &&
+      typeof config.freeShippingMin === "number" &&
+      config.freeShippingMin < 0);
   return {
     pagamentoPeloApp,
     pagamentoNaEntregaLiberado: config.pagamentoNaEntregaLiberado !== false,
@@ -118,6 +147,10 @@ export function fatosDoPedidoPossivel(
       (config.enabledShippingMethods ?? []).includes("store-pickup") &&
       (config.storeAddress ?? "").trim() !== "",
     soEntregaNaCidade: config.shippingCoverage === "local",
+    freteGratisPorProdutoNacional,
+    ...(opcoes?.transportadoraLigada !== undefined && {
+      transportadoraLigada: opcoes.transportadoraLigada,
+    }),
   };
 }
 

@@ -273,5 +273,38 @@ describe("CheckoutView — loja nova sem nenhuma forma de pagamento confirmada",
     expect(texto).toContain("Dinheiro na Entrega");
     expect(texto).not.toContain(FRASE);
     expect(texto).not.toContain(AVISO_DE_LOGIN);
+    expect(
+      document.querySelector(
+        '[data-testid="checkout-barra-loja-se-preparando"]',
+      ),
+    ).toBeNull();
+    expect(
+      document.querySelector('[data-testid="checkout-pendencia-identificacao"]')
+        ?.textContent,
+    ).toContain("Informe seu nome");
+  });
+
+  it("rodapé do checkout com loja em preparo: não manda preencher nome/WhatsApp e mostra o aviso perto do botão travado", async () => {
+    await montar();
+
+    const botao = botaoPorTexto("Finalizar Pedido");
+    expect(botao?.disabled).toBe(true);
+    expect(
+      document.querySelector(
+        '[data-testid="checkout-pendencia-identificacao"]',
+      ),
+    ).toBeNull();
+    const rodape = botao?.parentElement?.parentElement?.textContent ?? "";
+    expect(rodape).not.toContain("Informe seu nome");
+    expect(rodape).not.toContain("Informe seu WhatsApp");
+
+    const avisoNoRodape = document.querySelector(
+      '[data-testid="checkout-barra-loja-se-preparando"]',
+    );
+    expect(avisoNoRodape?.textContent).toContain(FRASE);
+    // Perto do botão travado: mesmo contêiner imediato do rodapé.
+    expect(botao?.parentElement?.parentElement?.contains(avisoNoRodape)).toBe(
+      true,
+    );
   });
 });

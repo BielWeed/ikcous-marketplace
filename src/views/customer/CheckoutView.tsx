@@ -48,7 +48,10 @@ import {
 } from "@/components/ui/custom/AddressForm";
 import { AddressList } from "@/components/ui/custom/AddressList";
 import { AvisoDePedidoAguardandoPagamentoDaConta } from "@/components/ui/custom/AvisoDePedidoAguardandoPagamentoDaConta";
-import { AvisoLojaSePreparando } from "@/components/ui/custom/AvisoLojaSePreparando";
+import {
+  AvisoLojaSePreparando,
+  FRASE_LOJA_SE_PREPARANDO_PARA_PEDIDOS,
+} from "@/components/ui/custom/AvisoLojaSePreparando";
 import { BotaoWhatsapp } from "@/components/ui/custom/BotaoWhatsapp";
 import { CarrinhoSalvoNaoLido } from "@/components/ui/custom/CarrinhoSalvoNaoLido";
 import { HEADER_CENTER_SLOT_ID } from "@/components/ui/custom/Header";
@@ -10056,6 +10059,16 @@ export function CheckoutViewDaConta({
                         {fraseDaBuscaDoCep}
                       </p>
                     )}
+                    {lojaSePreparando && (
+                      <p
+                        role="status"
+                        data-testid="checkout-barra-loja-se-preparando"
+                        className="mx-auto mt-1.5 flex max-w-md items-start gap-1.5 text-[11px] font-bold text-amber-800"
+                      >
+                        <AlertCircle className="mt-0.5 size-3.5 shrink-0 text-amber-600" />
+                        {FRASE_LOJA_SE_PREPARANDO_PARA_PEDIDOS}
+                      </p>
+                    )}
                     {/* Com destino, independe do estado do frete (22/10/2026):
                         antes sumia durante a cotação e aparecia depois — mais
                         um salto da barra. SEM destino continua escondida, como
@@ -10065,6 +10078,7 @@ export function CheckoutViewDaConta({
                       !isOffline &&
                       !pagamentoIncompativel &&
                       !isSubmitting &&
+                      !lojaSePreparando &&
                       pendenciaDeIdentificacao && (
                         <button
                           type="button"

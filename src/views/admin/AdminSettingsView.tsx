@@ -1359,6 +1359,7 @@ export const AdminSettingsView = memo(function AdminSettingsView({
                       <StatusPagamentoPix
                         ligado={pixLigado}
                         chaveOk={pixChaveOk}
+                        pagamentoConfirmado={config.pagamentoConfirmado}
                       />
                       <StatusPagamentoCartao
                         ligado={pixLigado && cartaoLigado}

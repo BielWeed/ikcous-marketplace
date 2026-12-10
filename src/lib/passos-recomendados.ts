@@ -80,6 +80,7 @@ export interface FatosDosRecomendados {
     readonly shippingCoverage?: string | null;
     readonly localDeliveryEnabled?: boolean | null;
     readonly enabledShippingMethods?: readonly string[] | null;
+    readonly pagamentoConfirmado?: boolean | null;
   };
   readonly configCarregando: boolean;
 }
@@ -138,7 +139,9 @@ export function passosRecomendados(
     destinoId: "pagamentos",
     explicacaoPendente: avisarTransportadoraSemPagamento
       ? "Quem precisa de envio por transportadora não consegue finalizar a compra. Ligue o pagamento pelo app."
-      : "Sem ele, seus clientes só podem pagar na entrega",
+      : fatos.config.pagamentoConfirmado === false
+        ? "Sem ele e sem confirmar o pagamento na entrega, seus clientes ainda não conseguem pagar pelo site."
+        : "Sem ele, seus clientes só podem pagar na entrega",
   });
 
   if (fatos.nomesLigados !== null && lojaVendeParaFora(fatos.config)) {

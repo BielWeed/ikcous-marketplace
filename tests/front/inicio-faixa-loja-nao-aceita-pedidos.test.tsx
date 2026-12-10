@@ -42,9 +42,11 @@ const CONFIRME_OS_DOIS =
 let hospedeiro: HTMLDivElement;
 let raiz: Root;
 
-async function montar() {
+async function montar(transportadoraLigada?: boolean | null) {
   await act(async () => {
-    raiz.render(<FaixaLojaNaoAceitaPedidos />);
+    raiz.render(
+      <FaixaLojaNaoAceitaPedidos transportadoraLigada={transportadoraLigada} />,
+    );
   });
 }
 
@@ -151,6 +153,42 @@ describe("Início — faixa da loja que ainda não aceita pedidos", () => {
       pagamentoNaEntregaLiberado: false,
     };
     await montar();
+    expect(hospedeiro.textContent).toBe("");
+  });
+
+  it("pagamento pelo app ligado mas provado sem transportadora (sem entrega local, retirada nem promoção): a faixa avisa", async () => {
+    duble.pagamentoPeloApp = true;
+    duble.config = {
+      originCep: "38500-000",
+      entregaLocalLiberada: false,
+      pagamentoNaEntregaLiberado: false,
+      shippingCoverage: "national",
+      nationalShippingStrategy: "desligado",
+    };
+    await montar(false);
+    expect(hospedeiro.textContent).toBe(`${ABERTURA} ${CONFIRME_A_ENTREGA}`);
+  });
+
+  it("CONTROLE: pagamento pelo app ligado com transportadora ligada, ou com frete grátis nacional por produto: sem faixa", async () => {
+    duble.pagamentoPeloApp = true;
+    duble.config = {
+      originCep: "38500-000",
+      entregaLocalLiberada: false,
+      pagamentoNaEntregaLiberado: false,
+      shippingCoverage: "national",
+      nationalShippingStrategy: "desligado",
+    };
+    await montar(true);
+    expect(hospedeiro.textContent).toBe("");
+
+    duble.config = {
+      originCep: "38500-000",
+      entregaLocalLiberada: false,
+      pagamentoNaEntregaLiberado: false,
+      shippingCoverage: "national",
+      nationalShippingStrategy: "por_produto",
+    };
+    await montar(false);
     expect(hospedeiro.textContent).toBe("");
   });
 });

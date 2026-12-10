@@ -238,4 +238,73 @@ describe("Loja pronta — confirmar o que veio de fábrica", () => {
     });
     expect(hospedeiro.textContent).not.toContain("Enquanto você não confirmar");
   });
+
+  it("boas-vindas (somenteBoasVindas): entrega a confirmar mostra 'Está certo' e 'Mudar' no próprio cartão do topo", async () => {
+    const onNavigate = vi.fn<OnNavigate>();
+    const onConfirmar = vi.fn<OnConfirmar>().mockResolvedValue(true);
+    await montar({
+      somenteBoasVindas: true,
+      config: {
+        ...CONFIG,
+        entregaConfirmada: false,
+        localDeliveryFee: 12.5,
+        localDeliveryDays: 2,
+      },
+      onNavigate,
+      onConfirmar,
+    });
+    expect(hospedeiro.textContent).toContain("Próximo passo da sua loja");
+    expect(hospedeiro.textContent).toContain(
+      "Entrega na sua cidade: R$ 12,50, em 2 dias.",
+    );
+    expect(hospedeiro.textContent).toContain(
+      "Enquanto você não confirmar, a entrega na cidade não aparece para as clientes.",
+    );
+    const [estaCerto] = botoes("Está certo");
+    const [mudar] = botoes("Mudar");
+    expect(estaCerto).toBeTruthy();
+    expect(mudar).toBeTruthy();
+    await clicar(estaCerto);
+    expect(onConfirmar).toHaveBeenCalledExactlyOnceWith("entrega");
+    await clicar(mudar);
+    expect(onNavigate).toHaveBeenCalledExactlyOnceWith("admin-shipping");
+  });
+
+  it("boas-vindas (somenteBoasVindas): pagamento a confirmar mostra 'Está certo' e 'Mudar' no cartão do topo", async () => {
+    const onNavigate = vi.fn<OnNavigate>();
+    const onConfirmar = vi.fn<OnConfirmar>().mockResolvedValue(true);
+    await montar({
+      somenteBoasVindas: true,
+      config: { ...CONFIG, pagamentoConfirmado: false },
+      formasNaEntrega: ["pix", "cash"],
+      onNavigate,
+      onConfirmar,
+    });
+    expect(hospedeiro.textContent).toContain(
+      "Na entrega você aceita: Pix e dinheiro.",
+    );
+    await clicar(botoes("Está certo")[0]);
+    expect(onConfirmar).toHaveBeenCalledExactlyOnceWith("recebe");
+    await clicar(botoes("Mudar")[0]);
+    expect(onNavigate).toHaveBeenCalledExactlyOnceWith(
+      "admin-settings",
+      "pagamentos",
+    );
+  });
+
+  it("boas-vindas (somenteBoasVindas) CONTROLE: passo comum mantém o botão único sem 'Está certo'", async () => {
+    const onNavigate = vi.fn<OnNavigate>();
+    await montar({
+      somenteBoasVindas: true,
+      produtos: [],
+      onNavigate,
+      onConfirmar: vi.fn<OnConfirmar>(),
+    });
+    expect(botoes("Está certo")).toHaveLength(0);
+    expect(botoes("Mudar")).toHaveLength(0);
+    const [ir] = botoes("Cadastrar um produto ativo");
+    expect(ir).toBeTruthy();
+    await clicar(ir);
+    expect(onNavigate).toHaveBeenCalledExactlyOnceWith("admin-products");
+  });
 });

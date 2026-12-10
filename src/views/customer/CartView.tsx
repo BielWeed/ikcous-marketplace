@@ -24,7 +24,11 @@ import {
   ehRetiradaNaLoja,
   pagamentoIncompativelComFrete,
 } from "@/lib/guarda-de-frete";
-import { formasNaEntregaOferecidas } from "@/lib/loja-se-preparando";
+import {
+  fatosDoPedidoPossivel,
+  formasNaEntregaOferecidas,
+  lojaAindaNaoRecebePedido,
+} from "@/lib/loja-se-preparando";
 import { nomeTemConteudoVisivel } from "@/lib/nome-visivel";
 import { usePagamentoPeloAppNaSessao } from "@/lib/pagamento-pelo-app-na-sessao";
 import { precoVendido } from "@/lib/preco-vendido";
@@ -319,6 +323,9 @@ function ConteudoDoCarrinho({
   // a loja nova nasce sem ele e sem forma na entrega (lote 746) — entrar na
   // conta não abre forma nenhuma, e o aviso do topo já diz o que acontece.
   const pedeContaParaPagarPeloApp = soPeloApp && onlineLigado;
+  const lojaSePreparando = lojaAindaNaoRecebePedido(
+    fatosDoPedidoPossivel(config, onlineLigado),
+  );
   const { getFreeShippingEligibleProducts } = useProducts();
   const {
     cart: ctxCart,
@@ -1800,27 +1807,29 @@ function ConteudoDoCarrinho({
                             </div>
                           </div>
 
-                          <div className="flex gap-3">
-                            <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-background">
-                              <Sparkles className="size-4 text-foreground/70" />
+                          {!lojaSePreparando && (
+                            <div className="flex gap-3">
+                              <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-background">
+                                <Sparkles className="size-4 text-foreground/70" />
+                              </div>
+                              <div className="min-w-0">
+                                <p className="text-[13px] font-semibold text-foreground">
+                                  {pedeContaParaPagarPeloApp
+                                    ? "Entre para finalizar"
+                                    : "Comprar como Convidado"}
+                                </p>
+                                <p className="mt-0.5 text-[13px] leading-snug text-muted-foreground">
+                                  {/* Só promete o que vale (caça 11-D #3): loja
+                                      sem forma na entrega só fecha pelo app, e
+                                      isso exige conta; fora da cidade também.
+                                      O checkout avisa os dois antes do envio. */}
+                                  {pedeContaParaPagarPeloApp
+                                    ? "Nesta loja o pagamento é feito pelo app, por isso é preciso entrar na sua conta para finalizar."
+                                    : "Você pode comprar como visitante em muitos casos; se precisar de conta, avisamos antes de finalizar."}
+                                </p>
+                              </div>
                             </div>
-                            <div className="min-w-0">
-                              <p className="text-[13px] font-semibold text-foreground">
-                                {pedeContaParaPagarPeloApp
-                                  ? "Entre para finalizar"
-                                  : "Comprar como Convidado"}
-                              </p>
-                              <p className="mt-0.5 text-[13px] leading-snug text-muted-foreground">
-                                {/* Só promete o que vale (caça 11-D #3): loja
-                                    sem forma na entrega só fecha pelo app, e
-                                    isso exige conta; fora da cidade também.
-                                    O checkout avisa os dois antes do envio. */}
-                                {pedeContaParaPagarPeloApp
-                                  ? "Nesta loja o pagamento é feito pelo app, por isso é preciso entrar na sua conta para finalizar."
-                                  : "Você pode comprar como visitante em muitos casos; se precisar de conta, avisamos antes de finalizar."}
-                              </p>
-                            </div>
-                          </div>
+                          )}
                         </div>
 
                         {/* Button Actions */}
@@ -1839,25 +1848,29 @@ function ConteudoDoCarrinho({
                             <ArrowRight className="size-5" />
                           </button>
 
-                          <div className="flex items-center justify-center gap-3">
-                            <div className="h-px flex-1 bg-border" />
-                            <span className="text-[13px] text-muted-foreground">
-                              ou se preferir
-                            </span>
-                            <div className="h-px flex-1 bg-border" />
-                          </div>
+                          {!lojaSePreparando && (
+                            <>
+                              <div className="flex items-center justify-center gap-3">
+                                <div className="h-px flex-1 bg-border" />
+                                <span className="text-[13px] text-muted-foreground">
+                                  ou se preferir
+                                </span>
+                                <div className="h-px flex-1 bg-border" />
+                              </div>
 
-                          <button
-                            onClick={() => {
-                              haptic.light();
-                              irAoCheckout();
-                            }}
-                            className="h-[52px] w-full rounded-2xl border border-solid border-border bg-background text-[15px] font-semibold text-foreground transition-colors hover:bg-muted active:scale-[0.98]"
-                          >
-                            {pedeContaParaPagarPeloApp
-                              ? "Ver o pedido antes de entrar"
-                              : "Continuar como Convidado"}
-                          </button>
+                              <button
+                                onClick={() => {
+                                  haptic.light();
+                                  irAoCheckout();
+                                }}
+                                className="h-[52px] w-full rounded-2xl border border-solid border-border bg-background text-[15px] font-semibold text-foreground transition-colors hover:bg-muted active:scale-[0.98]"
+                              >
+                                {pedeContaParaPagarPeloApp
+                                  ? "Ver o pedido antes de entrar"
+                                  : "Continuar como Convidado"}
+                              </button>
+                            </>
+                          )}
                         </div>
                       </div>
                     )}
