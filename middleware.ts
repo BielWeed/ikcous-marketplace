@@ -35,7 +35,7 @@ import {
 import {
   esgotadoNaPrevia,
   montarConsultaDeVariacoes,
-  precoDaPrevia,
+  precoComFaixaDaPrevia,
 } from "./src/hospedagem/precoDaPrevia";
 import { VARY_DA_PREVIA, ehRoboDaPrevia } from "./src/hospedagem/roboDaPrevia";
 import type {
@@ -46,6 +46,7 @@ import {
   CAMINHO_DA_SONDA,
   atenderSonda,
 } from "./src/hospedagem/sondaDoCandidato";
+import { soFotosReais } from "./src/lib/foto-do-produto";
 import { resumoParaPrevia } from "./src/lib/resumo-para-previa";
 
 // O `matcher` PRECISA ser um array-LITERAL bem aqui — a Vercel/Next lê
@@ -674,17 +675,20 @@ export default async function middleware(
           // preço na prévia (decisão do dono, 11/09/2026).
           // O número é o preço de VITRINE (menor preço das opções à venda);
           // sem variações utilizáveis é o `preco_venda` base.
-          const precoNumerico = precoDaPrevia(
+          const { preco: precoNumerico, aPartirDe } = precoComFaixaDaPrevia(
             Number(product.preco_venda),
             variacoes,
           );
           const price =
             Number.isFinite(precoNumerico) && precoNumerico > 0
               ? escaparHtml(
-                  `R$ ${precoNumerico.toLocaleString("pt-BR", {
-                    minimumFractionDigits: 2,
-                    maximumFractionDigits: 2,
-                  })}`,
+                  `${aPartirDe ? "a partir de " : ""}R$ ${precoNumerico.toLocaleString(
+                    "pt-BR",
+                    {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    },
+                  )}`,
                 )
               : "";
           // O que vai depois do nome no og:title: "Esgotado" quando a página
@@ -697,14 +701,12 @@ export default async function middleware(
           // `imagem_urls` é o DEFAULT `[]` da coluna com frequência — um
           // array vazio é truthy e não pode apagar `imagem_url` (decisão do
           // dono, 11/09/2026). Ordem: cada item de `imagem_urls`, DEPOIS
-          // `imagem_url`.
+          // `imagem_url`. Marcadores `placehold.co` são filtrados igual no front.
           const rawImages = [
             ...(Array.isArray(product.imagem_urls) ? product.imagem_urls : []),
             product.imagem_url,
           ];
-          const images = rawImages.filter(
-            (img: any) => typeof img === "string" && img.trim() !== "",
-          );
+          const images = soFotosReais(rawImages);
           // Só o fallback (a arte de compartilhamento da identidade, vinda
           // de `ficha.identidade.localUrls.og` — Storage da PRÓPRIA loja,
           // nunca mais um `${publicUrl}/og-image.png` do build assado) tem

@@ -208,9 +208,10 @@ describe("ProductView — compartilhar leva o preço da variação escolhida", (
     expect(texto).not.toContain("80,00");
   });
 
-  it("sem escolher nada: continua o preço do produto (borda)", async () => {
+  it("sem escolher nada e com variações de preços diferentes: anuncia 'a partir de R$ 80,00'", async () => {
     await montar();
     const texto = await compartilhar();
-    expect(texto).toContain("por R$ 80,00");
+    expect(texto).toContain("Camisa Compartilhavel a partir de R$ 80,00");
+    expect(texto).not.toContain("90,00");
   });
 });

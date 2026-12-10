@@ -31,7 +31,7 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 // Lista LITERAL do celular (sem prefixo de breakpoint nem de variante).
 const CARTAO_NO_CELULAR =
-  "fixed inset-x-0 top-[calc(var(--header-height)+6px)] z-[100] mx-auto max-h-[72vh] w-[calc(100vw-24px)] max-w-lg overflow-y-auto rounded-[28px] border border-zinc-200/90 bg-white p-4 shadow-[0_30px_70px_-15px_rgba(0,0,0,0.35)] duration-200 animate-in fade-in slide-in-from-top-2";
+  "fixed inset-x-0 top-[calc(var(--header-height)+var(--safe-area-top)+6px)] z-[100] mx-auto max-h-[72vh] w-[calc(100vw-24px)] max-w-lg overflow-y-auto rounded-[28px] border border-zinc-200/90 bg-white p-4 shadow-[0_30px_70px_-15px_rgba(0,0,0,0.35)] duration-200 animate-in fade-in slide-in-from-top-2";
 const CONTEINER_NO_CELULAR = "relative z-[90] w-full overflow-hidden";
 
 const CARTAO_NO_COMPUTADOR = [
