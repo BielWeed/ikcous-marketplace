@@ -102,7 +102,7 @@ describe("Meus pedidos — cancelado e estornado: a frase segue a forma de pagam
     host.remove();
   });
 
-  // Devolve a frase do pedido cancelado (o parágrafo abaixo do selo).
+  // Devolve a frase do pedido cancelado (o parágrafo abaixo do título).
   async function frase(
     extra: Partial<Order>,
     avisos: Notification[] | null,
@@ -123,7 +123,7 @@ describe("Meus pedidos — cancelado e estornado: a frase segue a forma de pagam
       );
     });
     const p = host.querySelector(
-      '[data-testid="order-status-panel"] p.text-\\[15px\\]',
+      '[data-testid="order-status-panel"] p[data-testid="cancelled-order-phrase"]',
     );
     expect(p).not.toBeNull();
     return p?.textContent ?? "";

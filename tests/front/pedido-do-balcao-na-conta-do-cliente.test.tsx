@@ -244,14 +244,26 @@ describe("pedido do balcão na conta da cliente", () => {
 
     it("balcão anulado e estornado: não diz que o dinheiro foi devolvido", async () => {
       const texto = await lista(doBalcao(estornado));
-      esperarSelo("Venda anulada");
+      expect(
+        hospedeiro.querySelector('[data-testid="cancelled-order-title"]')
+          ?.textContent,
+      ).toBe("Pedido cancelado · Venda anulada");
+      expect(
+        hospedeiro.querySelector('[data-testid="customer-payment-badge"]'),
+      ).toBeNull();
       expect(texto).toContain("combinada com a loja");
       expect(texto).not.toContain("foi devolvido");
     });
 
     it("online cancelado e estornado (controle): a frase do estornado online", async () => {
       const texto = await lista({ ...pedidoBase, ...estornado });
-      esperarSelo("Pagamento estornado");
+      expect(
+        hospedeiro.querySelector('[data-testid="cancelled-order-title"]')
+          ?.textContent,
+      ).toBe("Pedido cancelado · Pagamento estornado");
+      expect(
+        hospedeiro.querySelector('[data-testid="customer-payment-badge"]'),
+      ).toBeNull();
       // O pedido-base é PIX: desde o #2324 a lista não fala em contestação no
       // cartão para PIX (PIX não tem chargeback de cartão).
       expect(texto).toContain(

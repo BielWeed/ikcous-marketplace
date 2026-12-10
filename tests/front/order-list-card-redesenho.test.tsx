@@ -241,11 +241,7 @@ describe("OrderList — card do pedido redesenhado", () => {
         '[data-testid="order-status-panel"]',
       );
       expect(painel?.textContent).toContain(frase);
-      expect(
-        painel?.classList.contains(
-          paymentStatus ? "min-h-[110px]" : "min-h-[78px]",
-        ),
-      ).toBe(true);
+      expect(painel?.classList.contains("min-h-[78px]")).toBe(true);
       expect(
         painel?.querySelector('[class*="truncate"], [class*="line-clamp"]'),
       ).toBeNull();
@@ -342,7 +338,7 @@ describe("OrderList — card do pedido redesenhado", () => {
     expect(hospedeiro.textContent).toContain("Pedido");
   });
 
-  it("cancelado: faixa neutra, ponto vermelho e o aviso 'não pague' dentro dele", async () => {
+  it("cancelado aguardando pagamento: UM bloco âmbar com alerta, título 'não pague' e a frase", async () => {
     await renderizar({
       ...pedidoBase,
       status: "cancelled",
@@ -356,14 +352,24 @@ describe("OrderList — card do pedido redesenhado", () => {
       '[data-testid="order-status-panel"]',
     );
     expect(faixa?.classList.contains("border-t")).toBe(true);
-    // O ponto vermelho (cor só com significado) faz o papel do ícone antigo.
-    expect(faixa?.querySelector("span.bg-red-600")).not.toBeNull();
-    expect(faixa?.textContent).toContain(
-      "Se o pagamento ainda estiver aberto no seu banco, não pague.",
-    );
-    expect(faixa?.textContent).toContain("Este pedido foi cancelado");
-    const selo = faixa?.querySelector('[data-testid="customer-payment-badge"]');
-    expect(selo?.textContent).toContain("Cancelado — não pague");
+    const bloco = faixa?.querySelector('[data-testid="cancelled-order-notice"]');
+    expect(bloco).not.toBeNull();
+    expect(bloco?.classList.contains("rounded-[14px]")).toBe(true);
+    expect(bloco?.classList.contains("bg-amber-50")).toBe(true);
+    expect(bloco?.classList.contains("dark:bg-amber-950/40")).toBe(true);
+    expect(bloco?.querySelector("span.size-5 svg.text-white")).not.toBeNull();
+    expect(
+      bloco?.querySelector('[data-testid="cancelled-order-title"]')
+        ?.textContent,
+    ).toBe("Pedido cancelado — não pague");
+    expect(
+      bloco?.querySelector('[data-testid="cancelled-order-phrase"]')
+        ?.textContent,
+    ).toBe("Se o pagamento ainda estiver aberto no seu banco, não pague.");
+    expect(faixa?.textContent).not.toContain("Este pedido foi cancelado");
+    expect(
+      faixa?.querySelector('[data-testid="customer-payment-badge"]'),
+    ).toBeNull();
   });
 
   // O toque no card inteiro vem do `after:` do botão esticado sobre o card

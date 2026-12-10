@@ -481,7 +481,7 @@ describe("OrderList — o card do cliente também mostra o selo de pagamento", (
   // `linhasDevolucao` (ele nem monta o hook) — não tem como saber se a
   // devolução é automática ou depende da loja, então virou NEUTRO ("Pago —
   // cancelado") para `pago`+cancelado em QUALQUER estado de envio.
-  it("status 'cancelled' + pago + NÃO enviado: o card mostra o rótulo NEUTRO 'Pago — cancelado'", async () => {
+  it("status 'cancelled' + pago + NÃO enviado: o card mostra o título unificado 'Pedido cancelado · Pago', sem prometer devolução", async () => {
     const { OrderList } = await import("@/components/ui/custom/OrderList");
     const order: Order = {
       ...pedidoComPagamento("pago"),
@@ -492,18 +492,24 @@ describe("OrderList — o card do cliente também mostra o selo de pagamento", (
       raiz.render(<OrderList orders={[order]} onNavigate={() => {}} />);
     });
 
-    expect(hospedeiro.textContent).toContain("Pago — cancelado");
+    expect(
+      hospedeiro.querySelector('[data-testid="cancelled-order-title"]')
+        ?.textContent,
+    ).toBe("Pedido cancelado · Pago");
+    expect(
+      hospedeiro.querySelector('[data-testid="customer-payment-badge"]'),
+    ).toBeNull();
     expect(hospedeiro.textContent).not.toContain("Pagamento confirmado");
     expect(hospedeiro.textContent).not.toContain("Pago — pedido cancelado");
     expect(hospedeiro.textContent).not.toContain("Pago — fale com a loja");
     expect(hospedeiro.textContent).not.toContain("Pago — devolução automática");
   });
 
-  // Mesmo rótulo, agora ENVIADO (`cancelledAfterShipping: true`) — a
-  // invariante desta rodada é que o selo NÃO MUDA com o estado de envio
-  // (quem muda com ele é a descrição do card em `OrderDetailsView`, que lê
-  // `linhasDevolucao`, não este componente).
-  it("status 'cancelled' + pago + ENVIADO: o card mostra o MESMO rótulo neutro 'Pago — cancelado'", async () => {
+  // Mesmo título, agora ENVIADO (`cancelledAfterShipping: true`) — a
+  // invariante desta rodada é que o aviso da lista NÃO MUDA com o estado de
+  // envio (quem muda com ele é a descrição do card em `OrderDetailsView`, que
+  // lê `linhasDevolucao`, não este componente).
+  it("status 'cancelled' + pago + ENVIADO: o card mostra o MESMO título 'Pedido cancelado · Pago'", async () => {
     const { OrderList } = await import("@/components/ui/custom/OrderList");
     const order: Order = {
       ...pedidoComPagamento("pago"),
@@ -515,7 +521,10 @@ describe("OrderList — o card do cliente também mostra o selo de pagamento", (
       raiz.render(<OrderList orders={[order]} onNavigate={() => {}} />);
     });
 
-    expect(hospedeiro.textContent).toContain("Pago — cancelado");
+    expect(
+      hospedeiro.querySelector('[data-testid="cancelled-order-title"]')
+        ?.textContent,
+    ).toBe("Pedido cancelado · Pago");
     expect(hospedeiro.textContent).not.toContain("Pago — fale com a loja");
     expect(hospedeiro.textContent).not.toContain("Pago — devolução automática");
   });
@@ -539,7 +548,7 @@ describe("OrderList — o card do cliente também mostra o selo de pagamento", (
   // cancelado com pagamento ainda em aberto. Sem a correção, o card mostrava
   // "CANCELADO" e, logo abaixo, o pill âmbar "AGUARDANDO PAGAMENTO" — a tela
   // convidava a pagar um pedido morto.
-  it("status 'cancelled' + aguardando: o card mostra 'Cancelado — não pague', e NÃO 'Aguardando pagamento'", async () => {
+  it("status 'cancelled' + aguardando: o card mostra 'Pedido cancelado — não pague', e NÃO 'Aguardando pagamento'", async () => {
     const { OrderList } = await import("@/components/ui/custom/OrderList");
     const order: Order = {
       ...pedidoComPagamento("aguardando"),
@@ -550,7 +559,13 @@ describe("OrderList — o card do cliente também mostra o selo de pagamento", (
       raiz.render(<OrderList orders={[order]} onNavigate={() => {}} />);
     });
 
-    expect(hospedeiro.textContent).toContain("Cancelado — não pague");
+    expect(
+      hospedeiro.querySelector('[data-testid="cancelled-order-title"]')
+        ?.textContent,
+    ).toBe("Pedido cancelado — não pague");
+    expect(
+      hospedeiro.querySelector('[data-testid="customer-payment-badge"]'),
+    ).toBeNull();
     expect(hospedeiro.textContent).not.toContain("Aguardando pagamento");
   });
 
@@ -733,11 +748,8 @@ describe("OrderList — o card do cliente também mostra o selo de pagamento", (
     expect(elementoForaDoSelo(".text-emerald-600")).toBeNull();
   });
 
-  it("pill de status 'cancelled': usa text-rose-700 (contraste AA), não mais text-rose-600 — mesmo com o selo de pagamento também em rose-700 ao lado", async () => {
+  it("bloco do status 'cancelled' + recusado: usa bg-muted, círculo vermelho e título text-foreground (contraste AA), sem selo repetido", async () => {
     const { OrderList } = await import("@/components/ui/custom/OrderList");
-    // paymentStatus 'recusado' faz o CustomerPaymentBadge renderizar com tom
-    // 'recusado' (text-rose-700) — a mesma classe do pill trocado. Colisão
-    // real, igual ao teste acima.
     const order: Order = {
       ...pedidoComPagamento("recusado"),
       status: "cancelled",
@@ -747,19 +759,21 @@ describe("OrderList — o card do cliente também mostra o selo de pagamento", (
       raiz.render(<OrderList orders={[order]} onNavigate={() => {}} />);
     });
 
-    const selo = hospedeiro.querySelector(
-      '[data-testid="customer-payment-badge"]',
-    );
-    expect(selo).not.toBeNull();
-    expect(selo?.querySelector(".text-rose-700")).not.toBeNull();
+    expect(
+      hospedeiro.querySelector('[data-testid="customer-payment-badge"]'),
+    ).toBeNull();
 
-    // Redesenho Tinta: o título do cancelado é vermelho (red-600 = 4,83 sobre
-    // branco, AA) e vem com o ponto da mesma cor; no escuro vira red-400.
-    const tituloVermelho = elementoForaDoSelo(".text-red-600");
-    expect(tituloVermelho?.textContent).toBe("Este pedido foi cancelado");
-    expect(tituloVermelho?.className).toContain("dark:text-red-400");
-    expect(elementoForaDoSelo(".bg-red-600")).not.toBeNull();
-    // Guarda contra um portador NOVO de "-600" rosa fora do selo (hoje: zero).
+    const bloco = hospedeiro.querySelector(
+      '[data-testid="cancelled-order-notice"]',
+    );
+    expect(bloco?.classList.contains("bg-muted")).toBe(true);
+    const titulo = bloco?.querySelector('[data-testid="cancelled-order-title"]');
+    expect(titulo?.textContent).toBe("Pedido cancelado");
+    expect(titulo?.classList.contains("text-foreground")).toBe(true);
+    const circulo = bloco?.querySelector("span.size-5");
+    expect(circulo?.className).toContain("bg-red-600");
+    expect(circulo?.className).toContain("dark:bg-red-500");
+    expect(circulo?.querySelector("svg.text-white")).not.toBeNull();
     expect(elementoForaDoSelo(".text-rose-600")).toBeNull();
   });
 

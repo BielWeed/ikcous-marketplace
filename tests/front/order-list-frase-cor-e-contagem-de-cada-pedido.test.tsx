@@ -94,7 +94,7 @@ describe("OrderList — o cartão de cada pedido", () => {
       ["processing", "Preparando seu envio"],
       ["shipping", "A caminho do seu endereço"],
       ["delivered", "Pedido entregue"],
-      ["cancelled", "Este pedido foi cancelado"],
+      ["cancelled", "Pedido cancelado"],
     ])("%s diz '%s'", async (status, frase) => {
       await renderizar([com({ status })]);
       expect(textoDoPainel()).toContain(frase);
@@ -114,7 +114,7 @@ describe("OrderList — o cartão de cada pedido", () => {
     );
 
     await renderizar([com({ status: "cancelled" })]);
-    expect(textoDoPainel()).toContain("Este pedido foi cancelado");
+    expect(textoDoPainel()).toContain("Pedido cancelado");
     expect(textoDoPainel()).not.toContain("a loja não confirmou a tempo");
 
     await renderizar([
@@ -130,7 +130,7 @@ describe("OrderList — o cartão de cada pedido", () => {
       ["shipping", "Venha retirar na loja"],
       ["delivered", "Pedido retirado na loja"],
       ["pending", "A loja já recebeu seu pedido"],
-      ["cancelled", "Este pedido foi cancelado"],
+      ["cancelled", "Pedido cancelado"],
     ])("%s diz '%s'", async (status, frase) => {
       await renderizar([com({ status, retiradaNaLoja: true })]);
       expect(textoDoPainel()).toContain(frase);
@@ -238,7 +238,6 @@ describe("OrderList — o cartão de cada pedido", () => {
   describe("a cor do ponto — só com significado", () => {
     it.each([
       ["delivered", {}, "bg-emerald-600"],
-      ["cancelled", {}, "bg-red-600"],
       ["shipping", { retiradaNaLoja: true }, "bg-emerald-600"],
       ["shipping", {}, "bg-foreground"],
       ["processing", {}, "bg-foreground"],
@@ -247,6 +246,13 @@ describe("OrderList — o cartão de cada pedido", () => {
     ])("%s %j usa %s", async (status, extra, classe) => {
       await renderizar([com({ status, ...extra })]);
       expect(ponto()?.className).toContain(classe);
+    });
+
+    it("cancelled troca o ponto antigo pelo círculo de 20px vermelho no bloco de aviso", async () => {
+      await renderizar([com({ status: "cancelled" })]);
+      expect(ponto()).toBeNull();
+      const circulo = painel()?.querySelector("span.size-5");
+      expect(circulo?.className).toContain("bg-red-600");
     });
   });
 
@@ -318,7 +324,9 @@ describe("OrderList — o cartão de cada pedido", () => {
 
   describe("pedido cancelado — o que a frase diz de cada situação do pagamento", () => {
     const fraseDoCancelado = () => {
-      const p = painel()?.querySelector("p.text-\\[15px\\]");
+      const p = painel()?.querySelector(
+        'p[data-testid="cancelled-order-phrase"]',
+      );
       return p?.textContent ?? "";
     };
 

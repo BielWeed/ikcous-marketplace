@@ -1,4 +1,7 @@
-import { CustomerPaymentBadge } from "@/components/ui/custom/CustomerPaymentBadge";
+import {
+  CustomerPaymentBadge,
+  customerPaymentStatusEntry,
+} from "@/components/ui/custom/CustomerPaymentBadge";
 import { PedidoQueNaoApareceAqui } from "@/components/ui/custom/PedidoQueNaoApareceAqui";
 import { useLojaInformouADevolucao } from "@/hooks/useLojaInformouADevolucao";
 import { avisoDeCartaoNoPedidoVencido } from "@/lib/aviso-de-cartao-no-pedido-vencido";
@@ -23,12 +26,15 @@ import { cn } from "@/lib/utils";
 import type { Order, OrderStatus, View } from "@/types";
 import { motion } from "framer-motion";
 import {
+  AlertTriangle,
   Check,
   Copy,
+  DollarSign,
   Package,
   ShieldCheck,
   Truck,
   WifiOff,
+  X,
 } from "lucide-react";
 import { type ReactNode, memo, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -62,7 +68,7 @@ const statusConfig: Record<OrderStatus, { desc: string }> = {
   processing: { desc: "Preparando seu envio" },
   shipping: { desc: "A caminho do seu endereço" },
   delivered: { desc: "Pedido entregue" },
-  cancelled: { desc: "Este pedido foi cancelado" },
+  cancelled: { desc: "Pedido cancelado" },
 };
 
 // Retirada na loja: nada é enviado nem entregue, a cliente busca.
@@ -216,24 +222,129 @@ function fraseDoCancelado(
   }
 }
 
+type TomDoCancelado = "nao_pague" | "dinheiro" | "neutro";
+
+const ESTILO_CANCELADO_NEUTRO = {
+  bloco: "bg-muted",
+  circulo: "bg-red-600 dark:bg-red-500",
+  titulo: "text-foreground",
+} as const;
+
+const estilosDoCancelado = new Map<
+  TomDoCancelado,
+  { bloco: string; circulo: string; titulo: string }
+>([
+  [
+    "nao_pague",
+    {
+      bloco: "bg-amber-50 dark:bg-amber-950/40",
+      circulo: "bg-amber-700 dark:bg-amber-600",
+      titulo: "text-amber-900 dark:text-amber-200",
+    },
+  ],
+  [
+    "dinheiro",
+    {
+      bloco: "bg-sky-50 dark:bg-sky-950/40",
+      circulo: "bg-sky-700 dark:bg-sky-600",
+      titulo: "text-sky-900 dark:text-sky-200",
+    },
+  ],
+  ["neutro", ESTILO_CANCELADO_NEUTRO],
+]);
+
+const SUFIXO_CANCELADO = " — cancelado";
+
+function rotuloSemRepetirCancelado(label: string): string {
+  return label.endsWith(SUFIXO_CANCELADO)
+    ? label.slice(0, -SUFIXO_CANCELADO.length)
+    : label;
+}
+
+function cabecalhoDoCancelado(
+  order: Order,
+  noBalcao: boolean,
+): { tom: TomDoCancelado; titulo: string } {
+  const entry = customerPaymentStatusEntry(
+    order.paymentStatus,
+    order.status,
+    noBalcao,
+  );
+  if (entry?.tone === "atencao" && entry.label === "Cancelado — não pague") {
+    return { tom: "nao_pague", titulo: "Pedido cancelado — não pague" };
+  }
+  if (
+    entry &&
+    (entry.tone === "atencao" ||
+      entry.tone === "neutro" ||
+      entry.tone === "confirmado")
+  ) {
+    return {
+      tom: "dinheiro",
+      titulo: `Pedido cancelado · ${rotuloSemRepetirCancelado(entry.label)}`,
+    };
+  }
+  return {
+    tom: "neutro",
+    titulo: canceladoPorFaltaDeConfirmacao(order)
+      ? "Cancelado: a loja não confirmou a tempo"
+      : "Pedido cancelado",
+  };
+}
+
 // Componente só para poder ler o sino por pedido (hook não roda dentro do
 // `map`): o aviso do "Já estornei" vem da lista que o sino JÁ carregou, sem
 // consulta nova; fora do provedor do sino a resposta é `false`.
-function FraseDoCancelado({
+function AvisoDoCancelado({
   order,
   noBalcao,
 }: Readonly<{ order: Order; noBalcao: boolean }>) {
   const lojaInformouDevolucao = useLojaInformouADevolucao(order.id);
+  const { tom, titulo } = cabecalhoDoCancelado(order, noBalcao);
+  const estilo = estilosDoCancelado.get(tom) ?? ESTILO_CANCELADO_NEUTRO;
+  const Icone =
+    tom === "nao_pague" ? AlertTriangle : tom === "dinheiro" ? DollarSign : X;
+  const frase = fraseDoCancelado(
+    order.paymentStatus,
+    order.metodoOnline,
+    noBalcao,
+    ePixOnline(order),
+    lojaInformouDevolucao,
+  );
+
   return (
-    <p className="mt-2 min-h-7 text-[15px] leading-5 text-muted-foreground">
-      {fraseDoCancelado(
-        order.paymentStatus,
-        order.metodoOnline,
-        noBalcao,
-        ePixOnline(order),
-        lojaInformouDevolucao,
+    <div
+      data-testid="cancelled-order-notice"
+      data-cancelado-tom={tom}
+      className={cn(
+        "flex items-start gap-2.5 rounded-[14px] p-3",
+        estilo.bloco,
       )}
-    </p>
+    >
+      <span
+        aria-hidden="true"
+        className={cn(
+          "flex size-5 shrink-0 items-center justify-center rounded-full",
+          estilo.circulo,
+        )}
+      >
+        <Icone className="size-3 text-white" />
+      </span>
+      <div className="min-w-0 flex-1">
+        <p
+          data-testid="cancelled-order-title"
+          className={cn("text-[15px] font-semibold leading-5", estilo.titulo)}
+        >
+          {titulo}
+        </p>
+        <p
+          data-testid="cancelled-order-phrase"
+          className="mt-1 text-[13px] leading-4 text-foreground/80"
+        >
+          {frase}
+        </p>
+      </div>
+    </div>
   );
 }
 
@@ -591,9 +702,8 @@ export const OrderList = memo(function OrderList({
         const codigoDeRastreio = normalizarCodigoDeRastreio(
           order.trackingCode ?? "",
         );
-        const desc = canceladoPorFaltaDeConfirmacao(order)
-          ? "Cancelado: a loja não confirmou a tempo"
-          : noBalcao && order.status === "delivered"
+        const desc =
+          noBalcao && order.status === "delivered"
             ? "Compra na loja"
             : ((order.retiradaNaLoja === true
                 ? frasesDaRetirada.get(order.status)
@@ -609,20 +719,15 @@ export const OrderList = memo(function OrderList({
         );
         const total = order?.total || 0;
         const date = order?.createdAt ? new Date(order.createdAt) : new Date();
-        // Cor só com significado: vermelho = cancelado, verde = entregue ou
-        // pronto para retirar; o resto é tinta.
+        // Cor só com significado: verde = entregue ou pronto para retirar;
+        // o resto é tinta (cancelado usa o bloco próprio AvisoDoCancelado).
         const tom =
-          order.status === "cancelled"
+          order.status === "delivered" || retirada
             ? {
-                ponto: "bg-red-600 dark:bg-red-400",
-                texto: "text-red-600 dark:text-red-400",
+                ponto: "bg-emerald-600 dark:bg-emerald-400",
+                texto: "text-emerald-700 dark:text-emerald-400",
               }
-            : order.status === "delivered" || retirada
-              ? {
-                  ponto: "bg-emerald-600 dark:bg-emerald-400",
-                  texto: "text-emerald-700 dark:text-emerald-400",
-                }
-              : { ponto: "bg-foreground", texto: "text-foreground" };
+            : { ponto: "bg-foreground", texto: "text-foreground" };
 
         return (
           <motion.div
@@ -707,9 +812,9 @@ export const OrderList = memo(function OrderList({
                 </div>
               </div>
 
-              {/* Meio: onde o pedido está — uma frase, a trilha das etapas e
-                  o selo de pagamento (que carrega os avisos de "não pague",
-                  expirado e recusado, e por isso fica sempre visível aqui). */}
+              {/* Meio: onde o pedido está — no cancelado, UM bloco reúne
+                  título, aviso de pagamento e frase; nos demais, a frase, a
+                  trilha das etapas e o selo de pagamento. */}
               <div
                 data-testid="order-status-panel"
                 data-pedidos-situacao=""
@@ -722,41 +827,48 @@ export const OrderList = memo(function OrderList({
                   order.status === "delivered"
                     ? "min-h-[74px]"
                     : order.status === "cancelled"
-                      ? order.paymentStatus
-                        ? "min-h-[110px]"
-                        : "min-h-[78px]"
+                      ? "min-h-[78px]"
                       : order.paymentStatus
                         ? "min-h-[136px]"
                         : "min-h-[104px]",
                 )}
               >
-                <div className="flex min-w-0 items-center gap-2">
-                  <span
-                    aria-hidden="true"
-                    className={cn("size-2.5 shrink-0 rounded-full", tom.ponto)}
-                  />
-                  <span
-                    className={cn(
-                      "text-base font-semibold leading-6",
-                      tom.texto,
-                    )}
-                  >
-                    {desc}
-                  </span>
-                </div>
-                <CustomerPaymentBadge
-                  paymentStatus={order.paymentStatus}
-                  orderStatus={order.status}
-                  noBalcao={noBalcao}
-                  variant="perfil"
-                  className="mt-2"
-                />
+                {order.status === "cancelled" ? (
+                  <AvisoDoCancelado order={order} noBalcao={noBalcao} />
+                ) : (
+                  <>
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          "size-2.5 shrink-0 rounded-full",
+                          tom.ponto,
+                        )}
+                      />
+                      <span
+                        className={cn(
+                          "text-base font-semibold leading-6",
+                          tom.texto,
+                        )}
+                      >
+                        {desc}
+                      </span>
+                    </div>
+                    <CustomerPaymentBadge
+                      paymentStatus={order.paymentStatus}
+                      orderStatus={order.status}
+                      noBalcao={noBalcao}
+                      variant="perfil"
+                      className="mt-2"
+                    />
 
-                {!noBalcao && (
-                  <OrderStatusTrail
-                    status={order.status}
-                    retiradaNaLoja={order.retiradaNaLoja}
-                  />
+                    {!noBalcao && (
+                      <OrderStatusTrail
+                        status={order.status}
+                        retiradaNaLoja={order.retiradaNaLoja}
+                      />
+                    )}
+                  </>
                 )}
 
                 {/* Código válido nunca é cortado; substitui a próxima etapa,
@@ -786,9 +898,6 @@ export const OrderList = memo(function OrderList({
                     }
                   </p>
                 ) : null}
-                {order.status === "cancelled" && (
-                  <FraseDoCancelado order={order} noBalcao={noBalcao} />
-                )}
               </div>
 
               {acoes?.retomarPagamento && (
