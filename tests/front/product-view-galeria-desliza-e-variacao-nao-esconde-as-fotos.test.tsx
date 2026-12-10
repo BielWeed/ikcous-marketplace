@@ -264,8 +264,9 @@ describe("ProductView — a galeria desliza e a variação não esconde as fotos
     expect(scrollTo).not.toHaveBeenCalled();
   });
 
-  it("bolinha, seta e miniatura levam a faixa até a foto", async () => {
+  it("miniaturas laterais levam a faixa até a foto e não há setas", async () => {
     await montar();
+    expect(setas()).toHaveLength(0);
 
     await tocar(bolinhas()[2]);
     expect(scrollTo).toHaveBeenLastCalledWith(
@@ -273,8 +274,7 @@ describe("ProductView — a galeria desliza e a variação não esconde as fotos
     );
     expect(fotoAtiva()).toBe(3);
 
-    // Seta "Próxima" na última foto volta à primeira (circular, como era).
-    await tocar(hospedeiro.querySelector("button[aria-label='Próxima foto']"));
+    await tocar(bolinhas()[0]);
     expect(fotoAtiva()).toBe(1);
     expect(scrollTo).toHaveBeenLastCalledWith(
       expect.objectContaining({ left: 0 }),
@@ -310,10 +310,10 @@ describe("ProductView — a galeria desliza e a variação não esconde as fotos
     expect(fotoAtiva()).toBe(2);
   });
 
-  it("escolher variação com foto leva a faixa até a foto e NÃO esconde setas, bolinhas nem fotos", async () => {
+  it("escolher variação com foto leva a faixa até a foto e NÃO esconde miniaturas nem fotos", async () => {
     await montar();
     expect(bolinhas()).toHaveLength(3);
-    expect(setas()).toHaveLength(2);
+    expect(setas()).toHaveLength(0);
 
     await tocar(opcao("Verde"));
 
@@ -321,9 +321,9 @@ describe("ProductView — a galeria desliza e a variação não esconde as fotos
       expect.objectContaining({ left: LARGURA * 2 }),
     );
     expect(fotoAtiva()).toBe(3);
-    // Nada sumiu: é o defeito medido (antes: 0 bolinhas, 0 setas, 1 foto).
+    // Nada sumiu: é o defeito medido (antes: 0 controles, 1 foto).
     expect(bolinhas()).toHaveLength(3);
-    expect(setas()).toHaveLength(2);
+    expect(setas()).toHaveLength(0);
     expect(hospedeiro.querySelectorAll("img.main-product-image")).toHaveLength(
       3,
     );
@@ -354,7 +354,7 @@ describe("ProductView — a galeria desliza e a variação não esconde as fotos
 
     expect(opcao("Azul").getAttribute("aria-pressed")).toBe("false");
     expect(bolinhas()).toHaveLength(3);
-    expect(setas()).toHaveLength(2);
+    expect(setas()).toHaveLength(0);
   });
 
   it("foto da variação que o produto não tem entra no fim da faixa e sai ao desmarcar", async () => {

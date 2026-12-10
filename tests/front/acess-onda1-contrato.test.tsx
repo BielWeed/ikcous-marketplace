@@ -126,11 +126,11 @@ describe("achado 1 — checkout: erro de preenchimento marcado e anunciado", () 
 });
 
 describe("achado 2 — página de produto e cupom: botões de ícone com nome", () => {
-  it("galeria do produto: setas e bolinhas nomeadas, bolinha atual marcada", () => {
+  it("galeria do produto: sem setas, miniaturas nomeadas e atual marcada", () => {
     // A galeria mora em GaleriaDoProduto (saiu do ProductView).
     const src = fonte(GALERIA_DO_PRODUTO);
-    expect(src).toContain('aria-label="Foto anterior"');
-    expect(src).toContain('aria-label="Próxima foto"');
+    expect(src).not.toContain('aria-label="Foto anterior"');
+    expect(src).not.toContain('aria-label="Próxima foto"');
     expect(src).toContain("aria-label={`Foto ${posicao + 1} de");
     expect(src).toMatch(/aria-current=\{\s*posicao === indice/);
   });

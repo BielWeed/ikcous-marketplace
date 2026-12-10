@@ -87,18 +87,16 @@ function mudarLargura(nova: number) {
   });
 }
 
-/** Leva a galeria até a foto `n` (1 = primeira) pelas setas, como a cliente. */
+/** Leva a galeria até a foto `n` (1 = primeira) pela miniatura, como a cliente. */
 async function irParaFoto(n: number) {
-  const proxima = hospedeiro.querySelector<HTMLElement>(
-    "button[aria-label='Próxima foto']",
+  const miniatura = hospedeiro.querySelector<HTMLElement>(
+    `button[aria-label='Foto ${n} de ${FOTOS.length}']`,
   );
-  for (let i = 1; i < n; i++) {
-    await act(async () => {
-      proxima?.click();
-    });
-    // O navegador termina o deslize: scroll no destino.
-    rolarPara(i * largura);
-  }
+  await act(async () => {
+    miniatura?.click();
+  });
+  // O navegador termina o deslize: scroll no destino.
+  rolarPara((n - 1) * largura);
   expect(fotoAtiva()).toBe(n);
 }
 

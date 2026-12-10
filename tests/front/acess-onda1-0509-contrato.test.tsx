@@ -164,22 +164,17 @@ describe("M3 — anel de foco reposto nos 11 pontos que apagavam", () => {
 });
 
 describe("M4 — alvos de toque ampliados sem mudar o visual", () => {
-  it("bolinhas da galeria (4px) ganham 24px de ALTURA sem roubar a vizinha", () => {
+  it("miniaturas laterais da galeria garantem alvo de toque >= 40px sem invadir a vizinha e sem setas", () => {
     const src = fonte(GALERIA_DO_PRODUTO);
-    // Inset vertical de 10px: 4+20 = 24px de altura (mínimo WCAG).
-    expect(src).toContain("after:-inset-y-2.5");
-    // Inset horizontal de 3px (grafia canônica do linter, sem warning
-    // novo): as bolinhas ficam a 6px uma da outra (gap-1.5) — mais que
-    // isso e a área da seguinte cobre a anterior.
-    expect(src).toContain("after:inset-x-[-3px]");
-    // O inset quadrado de 10px fazia a bolinha seguinte roubar o toque
-    // (regressão medida no preview do PR #437 — laudo Opus 07/09, C1).
+    // 36px abaixo de 360px (size-9) e 40px em 360px+ (min-[360px]:size-10);
+    // `after:-inset-1` amplia a área de padding (32+8 = 40px / 36+8 = 44px)
+    // saindo só 2px além da borda de 2px, sem encostar na vizinha (gap-1.5).
+    expect(src).toContain("size-9");
+    expect(src).toContain("min-[360px]:size-10");
+    expect(src).toContain("after:-inset-1");
     expect(src).not.toContain("after:-inset-2.5");
-  });
-
-  it("setas da galeria (32px) ganham área de 44px", () => {
-    const src = fonte(GALERIA_DO_PRODUTO);
-    expect(src).toContain("after:-inset-1.5");
+    expect(src).not.toContain('aria-label="Foto anterior"');
+    expect(src).not.toContain('aria-label="Próxima foto"');
   });
 
   it("X de limpar a busca (20px) ganha área sem invadir o campo", () => {

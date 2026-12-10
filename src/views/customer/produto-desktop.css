@@ -41,27 +41,6 @@
     box-shadow: none;
   }
 
-  [data-produto-desktop]
-    [data-produto-peca="foto"]
-    :is(button[aria-label="Foto anterior"], button[aria-label="Próxima foto"]) {
-    inline-size: 44px;
-    block-size: 44px;
-    border: 1px solid var(--produto-borda);
-    border-radius: 12px;
-    background: var(--produto-papel);
-    color: var(--produto-texto);
-    box-shadow: none;
-  }
-
-  [data-produto-desktop]
-    [data-produto-peca="foto"]
-    :is(
-      button[aria-label="Foto anterior"],
-      button[aria-label="Próxima foto"]
-    ):hover {
-    background-color: var(--produto-suave);
-  }
-
   [data-produto-desktop] [data-produto-peca="acoes-foto"] > button {
     border-radius: 12px;
   }

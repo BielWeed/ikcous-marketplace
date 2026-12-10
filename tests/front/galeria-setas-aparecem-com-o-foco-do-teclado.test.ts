@@ -1,8 +1,6 @@
-// Contrato de classe da galeria de fotos do produto. Em tela com mouse e menor
-// que 1024 px as setas ficam com opacidade 0 e só aparecem no hover do mouse.
-// Quem chega nelas pelo teclado (Tab) recebia foco num botão invisível, sem ver
-// onde estava. O contêiner das setas tem de aparecer também quando algo dentro
-// da galeria recebe foco, como já faz o card de produto da vitrine.
+// Contrato de teclado da galeria de fotos do produto. As setas foram removidas
+// (não há mais botão invisível dependente de hover); quem navega pelo teclado
+// alcança a faixa rolável e as miniaturas com anel de foco visível.
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -10,26 +8,22 @@ import { describe, expect, it } from "vitest";
 const fonte = (arquivo: string) =>
   readFileSync(resolve(process.cwd(), arquivo), "utf8");
 
-function classesDoContainerDasSetas(codigo: string): string {
-  const inicio = codigo.indexOf("Navigation Arrows");
-  expect(inicio).toBeGreaterThan(-1);
-  const trecho = codigo.slice(inicio);
-  const fim = trecho.indexOf("</div>");
-  return trecho.slice(0, fim);
-}
-
-describe("GaleriaDoProduto — setas visíveis para quem navega por teclado", () => {
+describe("GaleriaDoProduto — navegação por teclado sem setas invisíveis", () => {
   const galeria = fonte("src/components/ui/custom/GaleriaDoProduto.tsx");
 
-  it("o contêiner das setas aparece com o foco de dentro dele", () => {
-    const classes = classesDoContainerDasSetas(galeria);
-    expect(classes).toContain("hover-hover:group-focus-within:opacity-100");
+  it("não há mais setas escondidas por hover na galeria", () => {
+    expect(galeria).not.toContain('aria-label="Foto anterior"');
+    expect(galeria).not.toContain('aria-label="Próxima foto"');
+    expect(galeria).not.toContain("hover-hover:opacity-0");
   });
 
-  it("controle: o hover do mouse continua revelando as setas", () => {
-    const classes = classesDoContainerDasSetas(galeria);
-    expect(classes).toContain("hover-hover:group-hover:opacity-100");
-    expect(classes).toContain("lg:!opacity-100");
+  it("as miniaturas laterais e a faixa mostram foco visível de teclado", () => {
+    expect(galeria).toContain(
+      "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-legivel focus-visible:ring-offset-1",
+    );
+    expect(galeria).toContain(
+      "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary",
+    );
   });
 
   it("controle: o contêiner externo da galeria continua sendo o `group`", () => {
