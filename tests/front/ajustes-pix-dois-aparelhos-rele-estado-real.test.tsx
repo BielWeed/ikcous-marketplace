@@ -234,6 +234,19 @@ const switchPorLabel = (label: string) =>
   );
 
 describe("Formas de pagamento e Início: estado real do PIX entre dois aparelhos", () => {
+  it("primeira visita com as seções fechadas: o subtítulo segue o servidor, não a ficha da abertura", async () => {
+    estado.bootLigado = true;
+    estado.bootChave = "APP_USR-chave-de-teste";
+    estado.respostaMp = { pix_ligado: false, public_key_na_loja: true };
+
+    await montarAjustes(true);
+
+    const subtitulo = host.querySelector(
+      "#grupo-de-ajustes-pagamentos [data-grupo-subtitulo]",
+    )?.textContent;
+    expect(subtitulo).toBe("Na entrega");
+  });
+
   it("outro aparelho ativou o PIX: sem abrir Mercado Pago, libera Crédito/Débito e permite desligar a última forma na entrega", async () => {
     // Boot com loja nova (pagamento_online = false, sem chave), mas o servidor
     // já tem PIX ligado e chave pública publicada pelo outro aparelho.
