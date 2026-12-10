@@ -261,8 +261,10 @@ describe("AdminOrdersView + useOrders — cancelar pedido de pagar na entrega pe
 
     const titulos = sucessos().map(([titulo]) => titulo);
     expect(titulos).toEqual(["Pedido cancelado."]);
+    // O botão de WhatsApp só vem na própria confirmação do cancelamento.
     const comWhatsapp = [...sucessos(), ...avisos()].filter(
-      ([, opcoes]) => opcoes?.action !== undefined,
+      ([titulo, opcoes]) =>
+        titulo !== "Pedido cancelado." && opcoes?.action !== undefined,
     );
     expect(comWhatsapp).toHaveLength(0);
   });

@@ -6,6 +6,10 @@
 // `status-do-pedido-${orderId}`; e tocar no botão "WhatsApp" do toast nunca
 // envia a etapa abandonada (avisa se foi cancelado; usa o status mais novo se
 // o pedido avançou para outra etapa).
+import {
+  esquecerAcaoPropriaDoPedido,
+  marcarAcaoPropriaDoPedido,
+} from "@/lib/acao-propria-do-painel";
 import { rotuloDoStatusParaACliente } from "@/lib/mensagem-do-status-no-whatsapp";
 import type { Order } from "@/types";
 import { act } from "react";
@@ -267,6 +271,19 @@ describe("Achado 4 — botão WhatsApp do toast de avanço respeita cancelamento
     expect(toast.dismiss).toHaveBeenCalledWith(
       `status-do-pedido-${pedidoBase.id}`,
     );
+
+    // O eco em tempo real do próprio cancelamento não apaga a confirmação.
+    // (o hook de verdade marca a ação; aqui ele é dublê)
+    marcarAcaoPropriaDoPedido(pedidoBase.id, "cancelled");
+    vi.mocked(toast.dismiss).mockClear();
+    await act(async () => {
+      realtimeRef.handler?.({
+        eventType: "UPDATE",
+        new: { id: pedidoBase.id, status: "cancelled" },
+      });
+    });
+    expect(toast.dismiss).not.toHaveBeenCalled();
+    esquecerAcaoPropriaDoPedido(pedidoBase.id);
 
     // Mesmo que o clique do toast antigo dispare, não abre WhatsApp com "A caminho".
     act(() => {

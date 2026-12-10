@@ -206,6 +206,7 @@ describe("AdminOrdersView — cancelar o que já estava cancelado ainda avisa a 
       "cancelled",
       expect.objectContaining({ userId: "cliente-com-conta" }),
       "2026-11-27T12:34:56Z",
+      expect.any(Function),
     );
   });
 
@@ -224,6 +225,7 @@ describe("AdminOrdersView — cancelar o que já estava cancelado ainda avisa a 
       "cancelled",
       expect.objectContaining({ userId: "cliente-com-conta" }),
       null,
+      expect.any(Function),
     );
   });
 
@@ -241,6 +243,7 @@ describe("AdminOrdersView — cancelar o que já estava cancelado ainda avisa a 
       "cancelled",
       expect.objectContaining({ userId: "cliente-com-conta" }),
       "2026-11-27T12:34:56Z",
+      expect.any(Function),
     );
   });
 });

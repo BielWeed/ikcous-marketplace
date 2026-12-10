@@ -179,6 +179,7 @@ function fraseDoCancelado(
   noBalcao = false,
   pagoNoPix = false,
   lojaInformouDevolucao = false,
+  consultaSemFormaCompleta = false,
 ) {
   switch (paymentStatus) {
     case "expirado":
@@ -213,7 +214,12 @@ function fraseDoCancelado(
       if (lojaInformouDevolucao) {
         return "A loja informou que devolveu o seu dinheiro. Toque para ver os detalhes.";
       }
-      if (pagoNoPix) {
+      if (
+        pagoNoPix ||
+        (consultaSemFormaCompleta &&
+          metodoOnline !== "credito" &&
+          metodoOnline !== "debito")
+      ) {
         return "Pagamento estornado. Toque para ver os detalhes.";
       }
       return "Pagamento estornado ou contestado no cartão. Toque para ver os detalhes.";
@@ -298,7 +304,12 @@ function cabecalhoDoCancelado(
 function AvisoDoCancelado({
   order,
   noBalcao,
-}: Readonly<{ order: Order; noBalcao: boolean }>) {
+  consultaSemFormaCompleta = false,
+}: Readonly<{
+  order: Order;
+  noBalcao: boolean;
+  consultaSemFormaCompleta?: boolean;
+}>) {
   const lojaInformouDevolucao = useLojaInformouADevolucao(order.id);
   const { tom, titulo } = cabecalhoDoCancelado(order, noBalcao);
   const estilo = estilosDoCancelado.get(tom) ?? ESTILO_CANCELADO_NEUTRO;
@@ -310,6 +321,7 @@ function AvisoDoCancelado({
     noBalcao,
     ePixOnline(order),
     lojaInformouDevolucao,
+    consultaSemFormaCompleta,
   );
 
   return (
@@ -451,6 +463,8 @@ interface OrderListProps {
   isLoadingOrders?: boolean;
   onNavigate: (view: View, id?: string) => void;
   isGuest?: boolean;
+  /** Lista vinda da consulta por código (sem `metodo_online` no retrato). */
+  consultaPorCodigo?: boolean;
   compact?: boolean;
   guestMessage?: string;
   emptyTitle?: string;
@@ -491,6 +505,7 @@ export const OrderList = memo(function OrderList({
   isLoadingOrders,
   onNavigate,
   isGuest,
+  consultaPorCodigo,
   compact,
   guestMessage,
   emptyTitle,
@@ -834,7 +849,13 @@ export const OrderList = memo(function OrderList({
                 )}
               >
                 {order.status === "cancelled" ? (
-                  <AvisoDoCancelado order={order} noBalcao={noBalcao} />
+                  <AvisoDoCancelado
+                    order={order}
+                    noBalcao={noBalcao}
+                    consultaSemFormaCompleta={Boolean(
+                      isGuest || consultaPorCodigo,
+                    )}
+                  />
                 ) : (
                   <>
                     <div className="flex min-w-0 items-center gap-2">

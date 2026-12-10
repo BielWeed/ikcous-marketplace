@@ -5399,9 +5399,7 @@ export function useOrders(
         pagamentoEsperado?: string;
       } = {},
     ) => {
-      const confirmaOSucesso =
-        !silent &&
-        !(status !== "cancelled" && opcoes.avancoConfirmadoPorQuemChamou);
+      const confirmaOSucesso = !silent && !opcoes.avancoConfirmadoPorQuemChamou;
       const originalOrder = orders.find((pedido) => pedido.id === orderId);
       // O retrato do pedido NO INSTANTE em que a atualização otimista o muda
       // (um para a lista na tela, outro para o cache do módulo, que pode estar
@@ -5616,11 +5614,13 @@ export function useOrders(
           setOrders((prev) => prev.map(aplicarCancelamento));
           clearAnalyticsCache();
           if (!silent) {
-            toast.success(
-              resposta.jaEstava
-                ? "Este pedido já estava cancelado."
-                : "Pedido cancelado.",
-            );
+            if (confirmaOSucesso) {
+              toast.success(
+                resposta.jaEstava
+                  ? "Este pedido já estava cancelado."
+                  : "Pedido cancelado.",
+              );
+            }
             if (resposta.aviso) toast.warning(resposta.aviso);
           }
           if (isAdmin) {

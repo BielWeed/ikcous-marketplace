@@ -137,7 +137,11 @@ export function ConsultaSemContaNaConta({
               Consultar de novo
             </button>
           </div>
-          <OrderList orders={achados.pedidos} onNavigate={onNavigate} />
+          <OrderList
+            orders={achados.pedidos}
+            onNavigate={onNavigate}
+            consultaPorCodigo
+          />
         </>
       ) : (
         <OrderSearch
