@@ -114,13 +114,18 @@ const formatPhone = (
   preservarExcesso = false,
   ignorarTeclaExtra = false,
 ) => {
-  // Não retire o +55 de um número longo demais: o restante poderia parecer
-  // outro telefone com código de país e acabar aceito pelo validador.
-  if (preservarExcesso && val.trimStart().startsWith("+55")) {
-    const digitos = val.replace(/\D/g, "");
-    if (digitos.length > 13) return digitos;
-  }
   const digitos = digitosDoTelefoneDoCampo(val, anterior);
+  // Não retire o +55 de um número longo demais: o restante poderia parecer
+  // outro telefone com código de país e acabar aceito pelo validador. O zero
+  // de tronco após +55 ("+55 (011) 99999-8888", 14 dígitos crus → 11 nacionais)
+  // não conta como excesso.
+  if (
+    preservarExcesso &&
+    val.trimStart().startsWith("+55") &&
+    digitos.length > 11
+  ) {
+    return val.replace(/\D/g, "");
+  }
   // Só para a tecla extra: o DDD 55 não pode virar código de país. A
   // colagem mantém o excedente para o validador, sem cortar dígitos.
   const clean =
