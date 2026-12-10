@@ -400,6 +400,14 @@ describe("PDV — Voltar do celular fecha só as confirmações abertas", () => 
     expect(hospedeiro.querySelector('[aria-label="Nova venda"]')).toBeNull();
     expect(hospedeiro.textContent).toContain("Manter a venda");
     expect(navegacoesDoApp).toEqual([]);
+
+    // 3) "Sim, nova venda" não deixa entrada sobrando no histórico.
+    await clicar("Nova venda");
+    await clicar("Sim, nova venda");
+    await act(async () => {
+      await esperar(80);
+    });
+    expect(globalThis.history.state?.folhaDePolitica).toBeUndefined();
   });
 
   it("no Cupom, Voltar com 'Limpar a tela da venda?' aberto fecha só a confirmação e mantém o cupom", async () => {

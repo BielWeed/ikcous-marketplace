@@ -42,6 +42,7 @@ import {
   UserRound,
 } from "lucide-react";
 import { type ReactElement, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import "./pdv.css";
 
 export interface PropsDoReciboDaVenda {
@@ -672,7 +673,10 @@ export function ReciboDaVenda({
               type="button"
               className="pdv-danger border-solid"
               onClick={() => {
-                setConfirmandoNovaVenda(false);
+                // `flushSync`: a pergunta fecha (e devolve a entrada do
+                // Voltar) ANTES de o recibo sair da tela. No mesmo desenho,
+                // sobrava uma entrada e o primeiro Voltar não fazia nada.
+                flushSync(() => setConfirmandoNovaVenda(false));
                 limparCupom();
               }}
             >
