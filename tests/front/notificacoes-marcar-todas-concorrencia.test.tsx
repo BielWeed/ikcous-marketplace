@@ -13,7 +13,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const estado = vi.hoisted(() => ({
   user: { id: "cliente-a" } as { id: string } | null,
   updates: [] as string[],
-  updateGates: new Map<string, Promise<{ error: null }>>(),
+  updateGates: new Map<
+    string,
+    Promise<{ data: { id: string }[]; error: null }>
+  >(),
 }));
 
 const toastMock = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn() }));
@@ -81,14 +84,16 @@ vi.mock("@/lib/supabase", () => ({
             if (col === "usuario_id") dono = String(val);
             return chain;
           },
+          select: () => chain,
           // biome-ignore lint/suspicious/noThenProperty: mock do query builder Supabase
           then: (
-            resolve: (v: { error: null }) => void,
+            resolve: (v: { data: { id: string }[]; error: null }) => void,
             reject?: (e: unknown) => void,
           ) => {
             estado.updates.push(dono);
             const p =
-              estado.updateGates.get(dono) ?? Promise.resolve({ error: null });
+              estado.updateGates.get(dono) ??
+              Promise.resolve({ data: [{ id: `aviso-${dono}` }], error: null });
             return p.then(resolve, reject);
           },
         };
@@ -154,7 +159,7 @@ describe("Notificacoes — trava sincrona em NotificationsView e por conta em No
       "@/views/customer/NotificationsView"
     );
 
-    const gateA = deferred<{ error: null }>();
+    const gateA = deferred<{ data: { id: string }[]; error: null }>();
     estado.updateGates.set("cliente-a", gateA.promessa);
 
     await act(async () => {
@@ -181,7 +186,7 @@ describe("Notificacoes — trava sincrona em NotificationsView e por conta em No
     expect(estado.updates).toEqual(["cliente-a"]);
 
     await act(async () => {
-      gateA.resolver({ error: null });
+      gateA.resolver({ data: [{ id: "aviso-cliente-a" }], error: null });
     });
   });
 
@@ -216,7 +221,7 @@ describe("Notificacoes — trava sincrona em NotificationsView e por conta em No
       await new Promise((r) => setTimeout(r, 20));
     });
 
-    const gateA = deferred<{ error: null }>();
+    const gateA = deferred<{ data: { id: string }[]; error: null }>();
     estado.updateGates.set("cliente-a", gateA.promessa);
 
     let p1!: Promise<void>;
@@ -240,7 +245,7 @@ describe("Notificacoes — trava sincrona em NotificationsView e por conta em No
     expect(estado.updates).toEqual(["cliente-a", "cliente-b"]);
 
     await act(async () => {
-      gateA.resolver({ error: null });
+      gateA.resolver({ data: [{ id: "aviso-cliente-a" }], error: null });
       await p1;
       await p2;
     });

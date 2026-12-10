@@ -92,19 +92,25 @@ function fabricarFrom() {
       }),
     }),
     update: () => ({
-      eq: () =>
-        Object.assign(Promise.resolve(respostaComErro), {
-          eq: () => Promise.resolve(respostaComErro),
+      eq: () => ({
+        select: () => Promise.resolve(respostaComErro),
+        eq: () => ({
+          select: () => Promise.resolve(respostaComErro),
         }),
-      // `markAllAsRead` filtra por ids: `.in().eq().eq()`.
+      }),
+      // `markAllAsRead` filtra por ids: `.in().eq().eq().select()`.
       in: () => ({
         eq: () => ({
-          eq: () => Promise.resolve(respostaComErro),
+          eq: () => ({
+            select: () => Promise.resolve(respostaComErro),
+          }),
         }),
       }),
     }),
     delete: () => ({
-      eq: () => Promise.resolve(respostaComErro),
+      eq: () => ({
+        select: () => Promise.resolve(respostaComErro),
+      }),
     }),
   };
 }

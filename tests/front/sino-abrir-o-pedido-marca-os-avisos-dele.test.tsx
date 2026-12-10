@@ -70,8 +70,9 @@ function construirUpdate(patch: Record<string, unknown>) {
       coluna: string,
       valor: Record<string, unknown>,
     ) => typeof encadeamento;
+    select: (colunas?: string) => typeof encadeamento;
     then?: (
-      resolve: (v: { error: unknown }) => void,
+      resolve: (v: { data: { id: string }[] | null; error: unknown }) => void,
       reject?: (e: unknown) => void,
     ) => Promise<void>;
   } = {
@@ -88,16 +89,20 @@ function construirUpdate(patch: Record<string, unknown>) {
       contido = valor;
       return encadeamento;
     },
+    select() {
+      return encadeamento;
+    },
   };
   // biome-ignore lint/suspicious/noThenProperty: mock do query builder thenable do Supabase
   encadeamento.then = (resolve, reject) => {
     banco.updates.push({ patch, filtros: [...filtros] });
     if (banco.falharUpdate) {
-      return Promise.resolve({ error: { message: "falhou" } }).then(
-        resolve,
-        reject,
-      );
+      return Promise.resolve({
+        data: null,
+        error: { message: "falhou" },
+      }).then(resolve, reject);
     }
+    const afetadas: { id: string }[] = [];
     for (const linha of linhasDoBanco()) {
       const passa = filtros.every(([coluna, valor]) => {
         if (coluna === "usuario_id") return linha.usuario_id === valor;
@@ -112,9 +117,15 @@ function construirUpdate(patch: Record<string, unknown>) {
         }
         return false;
       });
-      if (passa) Object.assign(linha, patch);
+      if (passa) {
+        Object.assign(linha, patch);
+        afetadas.push({ id: linha.id });
+      }
     }
-    return Promise.resolve({ error: null }).then(resolve, reject);
+    return Promise.resolve({ data: afetadas, error: null }).then(
+      resolve,
+      reject,
+    );
   };
   return encadeamento;
 }
@@ -148,6 +159,12 @@ vi.mock("@/lib/supabase", () => ({
     }),
     channel: () => ({ on: () => ({ subscribe: () => ({}) }) }),
     removeChannel: () => {},
+    auth: {
+      getSession: async () => ({
+        data: { session: usuarioLogado ? { user: usuarioLogado } : null },
+        error: null,
+      }),
+    },
   },
 }));
 

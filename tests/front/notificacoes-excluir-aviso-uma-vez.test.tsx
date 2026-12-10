@@ -29,7 +29,10 @@ function aviso(id: string, usuario_id: string | null) {
   };
 }
 
-type RespostaDaExclusao = { error: { message: string } | null };
+type RespostaDaExclusao = {
+  data?: { id: string }[] | null;
+  error: { message: string } | null;
+};
 const excluirNoBanco = vi.fn<(id: string) => Promise<RespostaDaExclusao>>();
 
 vi.mock("@/lib/supabase", () => ({
@@ -51,7 +54,9 @@ vi.mock("@/lib/supabase", () => ({
           is: () => consulta([aviso("Campanha de teste", null)]),
         }),
         delete: () => ({
-          eq: (_campo: string, id: string) => excluirNoBanco(id),
+          eq: (_campo: string, id: string) => ({
+            select: () => excluirNoBanco(id),
+          }),
         }),
       };
     },
@@ -110,7 +115,7 @@ describe("excluir um aviso pelo sino", () => {
   });
 
   afterEach(async () => {
-    await act(async () => responder({ error: null }));
+    await act(async () => responder({ data: [{ id: "ok" }], error: null }));
     act(() => raiz.unmount());
     host.remove();
     localStorage.clear();
@@ -129,7 +134,7 @@ describe("excluir um aviso pelo sino", () => {
       ["Pedido enviado"],
     ]);
 
-    await act(async () => responder({ error: null }));
+    await act(async () => responder({ data: [{ id: "ok" }], error: null }));
     expect(centro.notifications.map((n) => n.id)).toEqual([
       "Campanha de teste",
     ]);
@@ -148,7 +153,10 @@ describe("excluir um aviso pelo sino", () => {
     expect(primeiro.disabled).toBe(false);
     expect(primeiro.getAttribute("aria-busy")).not.toBe("true");
 
-    excluirNoBanco.mockResolvedValueOnce({ error: null });
+    excluirNoBanco.mockResolvedValueOnce({
+      data: [{ id: "Pedido confirmado" }],
+      error: null,
+    });
     await act(async () => primeiro.click());
     expect(excluirNoBanco).toHaveBeenCalledTimes(2);
     expect(centro.notifications.map((n) => n.id)).not.toContain(

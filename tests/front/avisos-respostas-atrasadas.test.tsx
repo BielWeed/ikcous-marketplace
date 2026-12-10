@@ -11,7 +11,7 @@ const rede = vi.hoisted(() => ({
     data: Record<string, unknown>[];
     error: null;
   }> | null,
-  mutacao: Promise.resolve({ error: null }),
+  mutacao: Promise.resolve({ data: [{ id: "ok" }], error: null }),
 }));
 // A consulta pendente do teste vale uma vez só: a consulta de reconciliação
 // que a ação dispara depois lê o estado do "servidor" (`rede.linhas`).
@@ -44,12 +44,19 @@ vi.mock("@/lib/supabase", () => ({
       const mutacao = Object.assign(rede.mutacao, {
         eq: () => mutacao,
         in: () => mutacao,
+        select: () => mutacao,
       });
       return {
         select: () => consulta,
         update: () => mutacao,
         delete: () => mutacao,
       };
+    },
+    auth: {
+      getSession: async () => ({
+        data: { session: { user: rede.user } },
+        error: null,
+      }),
     },
   },
 }));
@@ -105,7 +112,7 @@ describe("avisos — respostas atrasadas respeitam as ações da cliente", () =>
     rede.linhas = [aviso("antigo")];
     rede.campanhas = [];
     rede.consulta = null;
-    rede.mutacao = Promise.resolve({ error: null });
+    rede.mutacao = Promise.resolve({ data: [{ id: "ok" }], error: null });
     host = document.createElement("div");
     document.body.appendChild(host);
     raiz = createRoot(host);
@@ -125,7 +132,7 @@ describe("avisos — respostas atrasadas respeitam as ações da cliente", () =>
   });
 
   it("Marcar todas preserva o aviso próprio e a campanha que chegam durante o UPDATE", async () => {
-    const update = pendente<{ error: null }>();
+    const update = pendente<{ data: { id: string }[]; error: null }>();
     rede.mutacao = update.promessa;
     let acao: Promise<void> | undefined;
     await act(async () => {
@@ -137,7 +144,7 @@ describe("avisos — respostas atrasadas respeitam as ações da cliente", () =>
       await espelho.atual!.refresh();
     });
     await act(async () => {
-      update.resolver({ error: null });
+      update.resolver({ data: [{ id: "antigo" }], error: null });
       await acao;
     });
     expect(
@@ -160,7 +167,7 @@ describe("avisos — respostas atrasadas respeitam as ações da cliente", () =>
         await espelho.atual!.refresh();
       });
       expect(espelho.atual!.unreadCount).toBe(2);
-      const update = pendente<{ error: null }>();
+      const update = pendente<{ data: { id: string }[]; error: null }>();
       rede.mutacao = update.promessa;
       let acao: Promise<void> | undefined;
       await act(async () => {
@@ -174,7 +181,7 @@ describe("avisos — respostas atrasadas respeitam as ações da cliente", () =>
 
       rede.linhas = [{ ...aviso("antigo"), lida: true }];
       await act(async () => {
-        update.resolver({ error: null });
+        update.resolver({ data: [{ id: "antigo" }], error: null });
       });
       expect(espelho.atual!.unreadCount).toBe(0);
       await act(async () => {
@@ -237,7 +244,7 @@ describe("avisos — respostas atrasadas respeitam as ações da cliente", () =>
   );
 
   it("uma consulta que começa durante a gravação não faz sumir o aviso novo que só ela trazia", async () => {
-    const update = pendente<{ error: null }>();
+    const update = pendente<{ data: { id: string }[]; error: null }>();
     rede.mutacao = update.promessa;
     let acao: Promise<void> | undefined;
     await act(async () => {
@@ -255,7 +262,7 @@ describe("avisos — respostas atrasadas respeitam as ações da cliente", () =>
     // O servidor gravou a leitura e já tem o aviso novo.
     rede.linhas = [{ ...aviso("antigo"), lida: true }, aviso("novo")];
     await act(async () => {
-      update.resolver({ error: null });
+      update.resolver({ data: [{ id: "antigo" }], error: null });
       await acao;
     });
     await act(async () => {
