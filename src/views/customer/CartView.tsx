@@ -997,6 +997,8 @@ function ConteudoDoCarrinho({
   // somava o frete (ou o "GRÁTIS") da quantidade antiga ao subtotal novo.
   const [statusDoFrete, setStatusDoFrete] = useState<StatusDaCotacao>("ocioso");
   const freteEmCotacao = cart.length > 0 && statusDoFrete === "cotando";
+  const freteIndisponivelNoCep =
+    statusDoFrete === "erro" || statusDoFrete === "vazio";
 
   const {
     progressPercent,
@@ -1711,6 +1713,7 @@ function ConteudoDoCarrinho({
                       cart.length > 0 &&
                       !freteIndefinido &&
                       !freteEmCotacao &&
+                      !freteIndisponivelNoCep &&
                       // Só retirada e sem transportadora: a meta salva antes
                       // não vale para entrega nenhuma (a retirada já é grátis).
                       !semMetaDeFreteGratis(config) &&
@@ -1764,6 +1767,7 @@ function ConteudoDoCarrinho({
                         na loja não fala de frete grátis. */}
                     {cart.length > 0 &&
                       (!user || freteIndefinido) &&
+                      !freteIndisponivelNoCep &&
                       !ehRetiradaNaLoja(selectedShippingOption?.id) && (
                         <AvisoDeFreteGratis cartTotal={cartTotal} />
                       )}
@@ -1951,7 +1955,8 @@ function ConteudoDoCarrinho({
 
                       {amountToFree > 0 &&
                         !retiradaEscolhida &&
-                        !freteIndefinido && (
+                        !freteIndefinido &&
+                        !freteIndisponivelNoCep && (
                           <p className="flex items-start gap-2 rounded-[14px] border border-border p-3 text-[13px] leading-snug text-foreground">
                             <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-amber-500" />
                             <span>

@@ -26,7 +26,10 @@ const seletorPrevia = '[aria-label="Como fica para o cliente"]';
 const seletorAvisos = '[aria-label="Antes de vender"]';
 // Literais extraídos de git show 84a35d769:src/views/admin/AdminShippingView.tsx.
 // Sem executar git no teste: o checkout raso do CI não contém essa base.
+// Depois da base: o botão "Confirmar entrega" (ícone) e os botões do aviso
+// lado a lado.
 const classesDaBase = [
+  "size-3.5",
   "size-3.5",
   "size-3.5",
   "size-3.5 animate-spin",
@@ -91,7 +94,8 @@ const classesDaBase = [
   "flex items-start gap-2 text-[13px] font-bold",
   "size-[18px] shrink-0",
   "mt-1 text-[12.5px]",
-  "mt-2 min-h-11 rounded-lg border border-solid border-amber-500/30 px-3 text-xs font-bold",
+  "mt-2 flex flex-wrap gap-2",
+  "min-h-11 rounded-lg border border-solid border-amber-500/30 px-3 text-xs font-bold disabled:pointer-events-none disabled:opacity-50",
 ];
 
 function classesLiterais(texto: string): string[] {
@@ -254,7 +258,7 @@ describe("P18 — Frete no computador sem mudar o celular", () => {
   }
 
   it("preserva cada literal de classes do celular da base", () => {
-    expect(classesLiterais(fonte)).toHaveLength(63);
+    expect(classesLiterais(fonte)).toHaveLength(65);
     expect(classesLiterais(fonte)).toEqual(classesDaBase);
   });
 
