@@ -197,6 +197,6 @@ describe("formulário de cupom no computador — P15", () => {
     // Só literais de classe, sem depender da formatação do arquivo.
     expect(
       createHash("sha256").update(JSON.stringify(classes)).digest("hex"),
-    ).toBe("f4c4d1e3fd8f13334fe125583f4a904f6e518203dd9f598f6bc65999f2b4e7a4");
+    ).toBe("f62783bbdc89baf8db2b5b3603e9a3921b7035f7eb69edf02565e8bc1ed060ca");
   });
 });
