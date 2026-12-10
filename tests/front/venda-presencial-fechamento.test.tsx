@@ -1220,10 +1220,6 @@ describe("AdminPdvView — fechamento de verdade (C3.4)", () => {
   it("caso 11 — cliente CADASTRADO: o WhatsApp do perfil vai para a RPC e o recibo liga 'Enviar por WhatsApp'", async () => {
     armarRegistroQueEcoaOCliente();
     await biparEAbrirCliente();
-    await act(async () => {
-      localizarBotaoPorTexto(hospedeiro, "Buscar cliente")!.click();
-    });
-    await avancar();
     await digitarNoCampo("busca-de-cliente-do-balcao", "maria");
     // A linha da lista mostra o TELEFONE (e não o e-mail) quando existe.
     expect(
@@ -1425,9 +1421,6 @@ describe("AdminPdvView — fechamento de verdade (C3.4)", () => {
     await act(async () => {
       localizarBotaoPorTexto(hospedeiro, "Sem cliente")!.click();
     });
-    await act(async () => {
-      localizarBotaoPorTexto(hospedeiro, "Confirmar sem cliente")!.click();
-    });
     await avancar();
     await pagarEmDinheiroERegistrar();
 
@@ -1466,10 +1459,6 @@ describe("AdminPdvView — fechamento de verdade (C3.4)", () => {
     });
     armarRegistroQueEcoaOCliente();
     await biparEAbrirCliente();
-    await act(async () => {
-      localizarBotaoPorTexto(hospedeiro, "Buscar cliente")!.click();
-    });
-    await avancar();
     await digitarNoCampo("busca-de-cliente-do-balcao", "ana");
     await act(async () => {
       localizarBotaoPorTexto(hospedeiro, "Ana Sem Zap")!.click();

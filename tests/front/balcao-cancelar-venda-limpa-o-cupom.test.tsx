@@ -139,6 +139,9 @@ describe("Balcão — cancelar a venda limpa o cupom inteiro", () => {
       if (nome === "buscar_por_codigo_barras") {
         return { data: PRODUTO_SIMPLES, error: null };
       }
+      if (nome === "buscar_clientes_do_balcao") {
+        return { data: { data: [], total_count: 0 }, error: null };
+      }
       if (nome === "registrar_venda_presencial") {
         return registrarImplRef.atual!(params);
       }

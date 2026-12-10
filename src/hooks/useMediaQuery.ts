@@ -4,7 +4,8 @@ export function useMediaQuery(query: string) {
   const [matches, setMatches] = useState(false);
 
   useEffect(() => {
-    if (globalThis.window === undefined) return;
+    // Sem `matchMedia` (jsdom, navegador antigo) a resposta fica `false`.
+    if (typeof globalThis.window?.matchMedia !== "function") return;
 
     const mediaQuery = globalThis.window.matchMedia(query);
     setMatches(mediaQuery.matches);

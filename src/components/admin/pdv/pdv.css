@@ -1134,6 +1134,74 @@
   font-size: 18px;
   font-weight: 750;
 }
+/* Camada de cliente: compacta e voltada à lista direta no celular. */
+.pdv-layer.pdv-client-layer {
+  flex: 1 1 0;
+  gap: 10px;
+}
+.pdv-client-layer .pdv-layer-heading h2 {
+  font-size: 20px;
+}
+.pdv-client-layer .pdv-layer-heading button[data-slot] {
+  width: 44px;
+  min-height: 44px;
+  padding: 4px;
+}
+.pdv-client-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.pdv-client-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.pdv-client-search {
+  position: relative;
+  min-width: 0;
+}
+.pdv-client-search-icon {
+  position: absolute;
+  top: 50%;
+  left: 14px;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+.pdv-client-search-input {
+  min-height: 44px;
+  padding: 10px 14px 10px 38px;
+}
+.pdv-client-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.pdv-client-action[data-slot] {
+  min-height: 44px;
+  padding: 8px 10px;
+  font-size: 13px;
+}
+.pdv-client-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.pdv-client-list ul {
+  gap: 8px;
+}
+.pdv-client-list .pdv-result {
+  min-height: 52px;
+  padding: 8px 10px;
+  border-radius: 16px;
+}
+.pdv-client-list .pdv-result[aria-current="true"] {
+  border-color: hsl(var(--admin-text, 240 10% 96.1%));
+  background: hsl(var(--admin-raised));
+}
 @media (min-width: 1280px) {
   /* Vender no computador (etapa "cupom"): de 1280 px para cima sobrava 300 a
      600 px de vazio e a lojista rolava a página para ver itens, busca e total.

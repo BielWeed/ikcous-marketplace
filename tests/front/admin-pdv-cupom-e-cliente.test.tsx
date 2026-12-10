@@ -211,7 +211,7 @@ describe("AdminPdvView — CupomDaVenda e ClienteDaVenda (C3.2)", () => {
       if (nome === "buscar_clientes_do_balcao") {
         const termo = (params.p_search as string).toLowerCase();
         if (termo.includes("silva")) {
-          // Nome comum: o banco acha 143, a página 0 traz só as 8 mais novas.
+          // Nome comum: o banco acha 143, a página traz só 8 no dublê.
           const oito = Array.from({ length: 8 }, (_, i) => ({
             ...CLIENTE_ENCONTRADO,
             id: `silva-${i}`,
@@ -219,8 +219,9 @@ describe("AdminPdvView — CupomDaVenda e ClienteDaVenda (C3.2)", () => {
           }));
           return { data: { data: oito, total_count: 143 }, error: null };
         }
-        const linhas = termo.includes("maria") ? [CLIENTE_ENCONTRADO] : [];
-        return { data: { data: linhas }, error: null };
+        const linhas =
+          termo === "" || termo.includes("maria") ? [CLIENTE_ENCONTRADO] : [];
+        return { data: { data: linhas, total_count: linhas.length }, error: null };
       }
       if (nome === "get_admin_products_paged") {
         return { data: { data: [], total_count: 0 }, error: null };
@@ -420,7 +421,7 @@ describe("AdminPdvView — CupomDaVenda e ClienteDaVenda (C3.2)", () => {
     expect(botaoFechar.className).toContain("text-white");
   });
 
-  it("caso 6 — busca de cliente lista e escolher preenche o cliente", async () => {
+  it("caso 6 — abrir Cliente já carrega a lista sem digitar, filtra, volta à lista ao apagar e escolher vincula", async () => {
     await montar();
 
     const botaoCliente = localizarBotaoPorTexto(
@@ -432,28 +433,67 @@ describe("AdminPdvView — CupomDaVenda e ClienteDaVenda (C3.2)", () => {
     });
     await avancar();
 
-    const botaoBuscar = localizarBotaoPorTexto(hospedeiro, "Buscar cliente")!;
-    await act(async () => {
-      botaoBuscar.click();
+    // Lista carregada ao abrir sem digitar (termo "", até 50).
+    expect(rpcMock).toHaveBeenCalledWith("buscar_clientes_do_balcao", {
+      p_search: "",
+      p_limite: 50,
     });
-    await avancar();
+    expect(hospedeiro.textContent).toContain("Maria Cliente");
 
+    // Digitando filtra; apagando o campo volta a lista completa.
     await act(async () => {
-      digitarInput("busca-de-cliente-do-balcao", "maria");
+      digitarInput("busca-de-cliente-do-balcao", "inexistente");
     });
     await avancar(300);
+    expect(hospedeiro.textContent).toContain("Nenhum cliente encontrado");
 
+    await act(async () => {
+      digitarInput("busca-de-cliente-do-balcao", "");
+    });
+    await avancar(300);
     expect(hospedeiro.textContent).toContain("Maria Cliente");
-    const botaoResultado = localizarBotaoPorTexto(hospedeiro, "Maria Cliente")!;
 
+    const botaoResultado = localizarBotaoPorTexto(hospedeiro, "Maria Cliente")!;
     await act(async () => {
       botaoResultado.click();
     });
     await avancar();
 
-    // Escolher volta para o cupom (picker) e o botão de cliente reflete a
-    // escolha.
+    // Escolher volta para o cupom e o botão de cliente reflete a escolha.
     expect(hospedeiro.textContent).toContain("Cliente: Maria Cliente");
+  });
+
+  it("caso 6a — 'Sem cliente' / 'Tirar cliente' funciona com um toque e sem cartão de confirmação", async () => {
+    await montar();
+    await abrirCliente();
+
+    expect(hospedeiro.textContent).not.toContain("Continuar sem identificar?");
+    await act(async () => {
+      localizarBotaoPorTexto(hospedeiro, "Sem cliente")!.click();
+    });
+    await avancar();
+    expect(hospedeiro.textContent).toContain("Cliente (opcional)");
+
+    // Vincula uma cliente e depois desvincula em um toque ("Tirar cliente").
+    await abrirCliente();
+    await act(async () => {
+      localizarBotaoPorTexto(hospedeiro, "Maria Cliente")!.click();
+    });
+    await avancar();
+    expect(hospedeiro.textContent).toContain("Cliente: Maria Cliente");
+
+    await abrirCliente();
+    expect(
+      localizarBotaoPorTexto(hospedeiro, "Maria Cliente")?.getAttribute(
+        "aria-current",
+      ),
+    ).toBe("true");
+    await act(async () => {
+      localizarBotaoPorTexto(hospedeiro, "Tirar cliente")!.click();
+    });
+    await avancar();
+    expect(hospedeiro.textContent).not.toContain("Cliente: Maria Cliente");
+    expect(hospedeiro.textContent).toContain("Cliente (opcional)");
   });
 
   it("caso 6b — nome comum: a busca lê o total do banco e a tela diz 'Mostrando 8 de 143'", async () => {
@@ -461,10 +501,6 @@ describe("AdminPdvView — CupomDaVenda e ClienteDaVenda (C3.2)", () => {
 
     await act(async () => {
       localizarBotaoPorTexto(hospedeiro, "Cliente (opcional)")!.click();
-    });
-    await avancar();
-    await act(async () => {
-      localizarBotaoPorTexto(hospedeiro, "Buscar cliente")!.click();
     });
     await avancar();
     await act(async () => {
@@ -615,10 +651,6 @@ describe("AdminPdvView — CupomDaVenda e ClienteDaVenda (C3.2)", () => {
   it("caso 8b — mexer na aba de avulso NÃO derruba um cliente CADASTRADO já escolhido", async () => {
     await montar();
     await abrirCliente();
-    await act(async () => {
-      localizarBotaoPorTexto(hospedeiro, "Buscar cliente")!.click();
-    });
-    await avancar();
     await act(async () => {
       digitarInput("busca-de-cliente-do-balcao", "maria");
     });

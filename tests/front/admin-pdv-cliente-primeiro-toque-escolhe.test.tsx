@@ -32,6 +32,7 @@ const MARIA: LinhaDeClienteEncontrado = {
 beforeEach(async () => {
   vi.useFakeTimers();
   vi.resetAllMocks();
+  buscar.mockResolvedValue({ clientes: [MARIA], total: 1 });
   vi.spyOn(console, "error").mockImplementation(() => {});
   hospedeiro = document.createElement("div");
   document.body.appendChild(hospedeiro);
@@ -45,11 +46,9 @@ beforeEach(async () => {
       />,
     );
   });
-  await act(async () => {
-    Array.from(hospedeiro.querySelectorAll("button"))
-      .find((b) => b.textContent?.includes("Buscar cliente"))!
-      .click();
-  });
+  // A lista inicial (termo "") carrega sozinha ao abrir.
+  expect(buscar).toHaveBeenCalledWith("");
+  buscar.mockClear();
 });
 afterEach(() => {
   act(() => raiz.unmount());
@@ -87,6 +86,33 @@ function botaoDaMaria(): HTMLButtonElement | undefined {
     b.textContent?.includes("Maria Souza"),
   );
 }
+
+it("tocar na pessoa da lista inicial vincula no primeiro toque mesmo ao sair do campo vazio", async () => {
+  // Se sair do campo vazio refizesse a busca de "", esta promessa presa
+  // limparia a lista e o primeiro toque morreria.
+  buscar.mockReturnValueOnce(new Promise(() => {}));
+
+  expect(botaoDaMaria()).toBeDefined();
+  await act(async () => {
+    campo().dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+  });
+  await tirarOFoco();
+  expect(botaoDaMaria()).toBeDefined();
+
+  await act(async () => {
+    botaoDaMaria()!.click();
+  });
+  expect(despachar).toHaveBeenCalledWith({
+    tipo: "cliente_definido",
+    cliente: {
+      tipo: "cadastrado",
+      userId: "u-maria",
+      nome: "Maria Souza",
+      whatsapp: "11999990000",
+    },
+  });
+  expect(buscar).not.toHaveBeenCalled();
+});
 
 it("tocar na pessoa depois de a lista aparecer vincula no primeiro toque", async () => {
   buscar.mockResolvedValueOnce({ clientes: [MARIA], total: 1 });
@@ -136,12 +162,15 @@ it("busca que falhou pode ser refeita com o mesmo termo", async () => {
   expect(botaoDaMaria()).toBeDefined();
 });
 
-it("apagar até menos de 2 letras e digitar o mesmo termo de novo busca de novo", async () => {
-  buscar.mockResolvedValue({ clientes: [MARIA], total: 1 });
+it("apagar o campo volta à lista completa e digitar o mesmo termo de novo busca de novo", async () => {
+  buscar.mockResolvedValueOnce({ clientes: [MARIA], total: 1 });
+  buscar.mockResolvedValueOnce({ clientes: [], total: 0 });
+  buscar.mockResolvedValueOnce({ clientes: [MARIA], total: 1 });
   await digitarEEsperar("maria");
-  await digitarEEsperar("m");
+  await digitarEEsperar("");
+  expect(buscar).toHaveBeenNthCalledWith(2, "");
   expect(botaoDaMaria()).toBeUndefined();
   await digitarEEsperar("maria");
-  expect(buscar).toHaveBeenCalledTimes(2);
+  expect(buscar).toHaveBeenCalledTimes(3);
   expect(botaoDaMaria()).toBeDefined();
 });

@@ -109,15 +109,13 @@ describe("balcão — a busca de cliente pela porta leve", () => {
     await avancar();
     await act(async () => botao(hospedeiro, "Cliente (opcional)").click());
     await avancar();
-    await act(async () => botao(hospedeiro, "Buscar cliente").click());
-    await avancar();
     await act(async () => {
       digitarInput("busca-de-cliente-do-balcao", termo);
     });
     await avancar(300);
   }
 
-  it("chama SÓ buscar_clientes_do_balcao, com o termo preparado e 8 linhas, e mostra o que ela devolve", async () => {
+  it("chama SÓ buscar_clientes_do_balcao, com lista inicial e termo preparado em até 50 linhas", async () => {
     rpcMock.mockImplementation(async (nome: string) => {
       if (nome === "buscar_clientes_do_balcao") {
         return { data: { data: [MARIA], total_count: 1 }, error: null };
@@ -131,8 +129,15 @@ describe("balcão — a busca de cliente pela porta leve", () => {
       [
         "buscar_clientes_do_balcao",
         {
+          p_search: "",
+          p_limite: 50,
+        },
+      ],
+      [
+        "buscar_clientes_do_balcao",
+        {
           p_search: prepararTextoDeBuscaDoPainel("  maria_50%  "),
-          p_limite: 8,
+          p_limite: 50,
         },
       ],
     ]);
@@ -179,7 +184,7 @@ describe("balcão — a busca de cliente pela porta leve", () => {
 
     await buscarCliente("maria");
 
-    expect(chamadasDe("buscar_clientes_do_balcao")).toHaveLength(1);
+    expect(chamadasDe("buscar_clientes_do_balcao")).toHaveLength(2);
     expect(chamadasDe("get_admin_customers_paged")).toEqual([]);
     expect(hospedeiro.textContent).toContain("Não foi possível buscar");
     expect(hospedeiro.textContent).not.toContain("Maria Cliente");

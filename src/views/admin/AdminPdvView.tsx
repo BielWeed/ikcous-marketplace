@@ -470,7 +470,7 @@ export function AdminPdvView({
       Promise.resolve(
         supabase.rpc("buscar_clientes_do_balcao", {
           p_search: prepararTextoDeBuscaDoPainel(termo),
-          p_limite: 8,
+          p_limite: 50,
         }),
       ),
       PRAZO_DA_CONSULTA_DO_PAINEL_MS,
@@ -480,7 +480,7 @@ export function AdminPdvView({
     if (error) throw error;
     const clientes = ((data as any)?.data ?? []) as LinhaDeClienteEncontrado[];
     // `total_count` é quantas contas o termo acha no banco inteiro, não só
-    // nas 8 desta página — é o que deixa a tela avisar que há mais.
+    // nas 50 desta página — é o que deixa a tela avisar que há mais.
     const total = Number((data as any)?.total_count);
     return {
       clientes,

@@ -14,6 +14,7 @@ let hospedeiro: HTMLDivElement;
 const buscar = vi.fn();
 beforeEach(async () => {
   vi.resetAllMocks();
+  buscar.mockResolvedValue({ clientes: [], total: 0 });
   vi.spyOn(console, "error").mockImplementation(() => {});
   hospedeiro = document.createElement("div");
   document.body.appendChild(hospedeiro);
@@ -27,11 +28,7 @@ beforeEach(async () => {
       />,
     );
   });
-  await act(async () => {
-    Array.from(hospedeiro.querySelectorAll("button"))
-      .find((b) => b.textContent?.includes("Buscar cliente"))!
-      .click();
-  });
+  buscar.mockClear();
 });
 afterEach(() => {
   act(() => raiz.unmount());
@@ -54,7 +51,7 @@ async function digitar(valor: string) {
 }
 
 it.each(["", "a"])(
-  "apagar a busca para '%s' invalida a resposta pendente",
+  "trocar ou apagar a busca para '%s' invalida a resposta pendente",
   async (termo) => {
     let resolver!: (r: PaginaDeClientesEncontrados) => void;
     buscar.mockReturnValueOnce(
@@ -62,9 +59,11 @@ it.each(["", "a"])(
         resolver = resolve;
       }),
     );
+    buscar.mockResolvedValueOnce({ clientes: [], total: 0 });
     await digitar("ab");
     expect(buscar).toHaveBeenCalledWith("ab");
     await digitar(termo);
+    expect(buscar).toHaveBeenLastCalledWith(termo);
     expect(hospedeiro.textContent).not.toContain("Buscando…");
     await act(async () => {
       resolver({
@@ -79,12 +78,12 @@ it.each(["", "a"])(
   },
 );
 
-it("erro da busca mostra aviso e uma nova tentativa limpa o aviso", async () => {
+it("erro da busca mostra aviso com 'Tentar de novo' e uma nova tentativa limpa o aviso", async () => {
   buscar.mockRejectedValueOnce(new Error("rede"));
   await digitar("ab");
-  expect(hospedeiro.querySelector('[role="alert"]')?.textContent).toBe(
-    "Não foi possível buscar. Tente de novo.",
-  );
+  const alerta = hospedeiro.querySelector('[role="alert"]');
+  expect(alerta?.textContent).toContain("Não foi possível buscar");
+  expect(alerta?.textContent).toContain("Tentar de novo");
   buscar.mockResolvedValueOnce({
     clientes: [
       { id: "2", full_name: "Cliente atual", email: null, phone: null },
