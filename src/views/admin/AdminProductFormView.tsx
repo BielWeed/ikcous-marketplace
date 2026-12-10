@@ -253,7 +253,7 @@ const MSG_CODIGO_BARRAS_DUPLICADO_NA_TELA =
 const MSG_VARIACOES_CODIGO_BARRAS_DUPLICADO =
   "Duas variações deste produto estão com o mesmo código de barras. Troque ou limpe uma delas antes de salvar.";
 const MSG_VARIACOES_SKU_DUPLICADO =
-  "Duas variações deste produto estão com o mesmo código interno (SKU). Troque ou limpe um deles antes de salvar.";
+  "Duas variações deste produto estão com o mesmo código interno. Troque ou limpe um deles antes de salvar.";
 
 /** O campo "Preço diferente nesta variação" está com um valor, e esse valor é
  * zero ("0,00", "0.00", "0"). Vazio NÃO conta: vazio é "use o preço do
