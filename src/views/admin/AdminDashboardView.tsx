@@ -147,8 +147,8 @@ function SecaoLojaProntaEEstoqueBaixo({
     />
   );
 
-  // Boas-vindas só mostra o próximo passo dos seis: nada de ler e-mail nem
-  // transportadora para uma tela que não os usa.
+  // Boas-vindas só mostra o próximo passo dos seis: os recomendados (e-mail e
+  // transportadora) não entram neste cartão.
   if (somenteBoasVindas) return cartao();
   const recomendados = recomendadosLidos
     ? pendentesRecomendados({

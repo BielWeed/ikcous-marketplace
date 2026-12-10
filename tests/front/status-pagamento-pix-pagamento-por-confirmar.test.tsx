@@ -100,9 +100,7 @@ describe("StatusPagamentoPix — não diz 'paga na entrega' antes da confirmaç�
     });
     const texto = await abrirTermometroPix();
     expect(texto).not.toContain("O cliente paga na entrega.");
-    expect(texto).toContain(
-      "O pagamento na entrega ainda não foi confirmado.",
-    );
+    expect(texto).toContain("O pagamento na entrega ainda não foi confirmado.");
   });
 
   it.each([
@@ -111,18 +109,19 @@ describe("StatusPagamentoPix — não diz 'paga na entrega' antes da confirmaç�
   ] as const)(
     "CONTROLE (%s): mantém 'O cliente paga na entrega.'",
     async (_caso, confirmado) => {
-    await act(async () => {
-      root.render(
-        <StatusPagamentoPix
-          ligado={false}
-          chaveOk={false}
-          pagamentoConfirmado={confirmado}
-        />,
-      );
-    });
-    const texto = await abrirTermometroPix();
-    expect(texto).toContain("O cliente paga na entrega.");
-  });
+      await act(async () => {
+        root.render(
+          <StatusPagamentoPix
+            ligado={false}
+            chaveOk={false}
+            pagamentoConfirmado={confirmado}
+          />,
+        );
+      });
+      const texto = await abrirTermometroPix();
+      expect(texto).toContain("O cliente paga na entrega.");
+    },
+  );
 
   it("AdminSettingsView passa pagamentoConfirmado ao StatusPagamentoPix", async () => {
     estado.pagamentoConfirmado = false;
@@ -137,8 +136,6 @@ describe("StatusPagamentoPix — não diz 'paga na entrega' antes da confirmaç�
 
     const texto = await abrirTermometroPix();
     expect(texto).not.toContain("O cliente paga na entrega.");
-    expect(texto).toContain(
-      "O pagamento na entrega ainda não foi confirmado.",
-    );
+    expect(texto).toContain("O pagamento na entrega ainda não foi confirmado.");
   });
 });
