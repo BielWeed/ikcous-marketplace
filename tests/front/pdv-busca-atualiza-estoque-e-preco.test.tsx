@@ -61,7 +61,10 @@ function produtoComVariacao(estoqueM: number, preco = 100) {
 }
 
 function pagina(produtos: unknown[]) {
-  return { data: { data: produtos, total_count: produtos.length }, error: null };
+  return {
+    data: { data: produtos, total_count: produtos.length },
+    error: null,
+  };
 }
 
 describe("BuscaDeProduto no balcão — revalidação de estoque e preço", () => {
@@ -234,9 +237,7 @@ describe("BuscaDeProduto no balcão — revalidação de estoque e preço", () =
             message: "O valor da venda mudou.",
             details: JSON.stringify({
               total: 80,
-              itens: [
-                { product_id: "prod-1", variant_id: null, price: 80 },
-              ],
+              itens: [{ product_id: "prod-1", variant_id: null, price: 80 }],
             }),
           },
         };

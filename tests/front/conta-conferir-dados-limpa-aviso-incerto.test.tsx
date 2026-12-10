@@ -121,7 +121,9 @@ describe("AccountSettingsView — Conferir dados de novo limpa aviso incerto e d
     await act(async () => {
       document
         .getElementById("form-perfil")
-        ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+        ?.dispatchEvent(
+          new Event("submit", { bubbles: true, cancelable: true }),
+        );
     });
     await act(async () => {
       await vi.advanceTimersByTimeAsync(20_001);

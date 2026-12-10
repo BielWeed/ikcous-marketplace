@@ -1534,8 +1534,7 @@ function prepararVariantesParaTrocaDeUnicos(
 
   const limpezas: Array<any> = [];
   const jaNaLimpeza = new Set<string>();
-  for (let indice = 0; indice < dbVariants.length; indice++) {
-    const item = dbVariants[indice];
+  for (const [indice, item] of dbVariants.entries()) {
     if (typeof item.id !== "string" || !item.id || jaNaLimpeza.has(item.id)) {
       continue;
     }
@@ -1545,8 +1544,7 @@ function prepararVariantesParaTrocaDeUnicos(
 
     let skuEmDisputa = false;
     let codigoEmDisputa = false;
-    for (let j = 0; j < dbVariants.length; j++) {
-      const outro = dbVariants[j];
+    for (const [j, outro] of dbVariants.entries()) {
       if (outro.id === item.id) continue;
       // Se `item` já limpa o campo e vem antes de quem vai assumi-lo (ex.:
       // `trocasDeValorComoOpcaoNova`), não precisa duplicar a passagem.
@@ -1562,8 +1560,10 @@ function prepararVariantesParaTrocaDeUnicos(
     if (!skuEmDisputa && !codigoEmDisputa) continue;
 
     jaNaLimpeza.add(item.id);
-    const semEstoque: Record<string, unknown> = { ...item };
-    delete semEstoque.stock_increment;
+    const {
+      stock_increment: _incremento,
+      ...semEstoque
+    }: Record<string, unknown> = item;
     limpezas.push({
       ...semEstoque,
       sku: null,
@@ -2924,8 +2924,7 @@ export function useProducts({
             : undefined;
         const dbUpdatesPrimeiraEtapa = doadoraDoCodigoDoPai
           ? (() => {
-              const copia = { ...dbUpdates };
-              delete copia.codigo_barras;
+              const { codigo_barras: _codigo, ...copia } = dbUpdates;
               return copia;
             })()
           : dbUpdates;
@@ -2947,7 +2946,8 @@ export function useProducts({
               }),
             ) as Promise<{ data: any; error: any }>,
             PRAZO_DE_GRAVAR_O_PRODUTO_MS,
-            () => erroDeConsultaSemResposta(MENSAGEM_PRODUTO_EDICAO_SEM_RESPOSTA),
+            () =>
+              erroDeConsultaSemResposta(MENSAGEM_PRODUTO_EDICAO_SEM_RESPOSTA),
           );
 
         // O tipo da RPC chega junto com a migration na integração do backend.
@@ -3011,10 +3011,7 @@ export function useProducts({
                   { produtoAtual },
                 );
               }
-              if (
-                produtoAtual &&
-                typeof respostaCodigo.error === "object"
-              ) {
+              if (produtoAtual && typeof respostaCodigo.error === "object") {
                 throw Object.assign(respostaCodigo.error, { produtoAtual });
               }
               throw respostaCodigo.error;

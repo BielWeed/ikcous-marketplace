@@ -241,7 +241,7 @@ describe("produto sem variações — conflito de preço e venda concorrente", (
       // 2ª tentativa usa T2 (sem loop!) e grava o novo preço preservando o estoque 9.
       await salvar();
       expect(banco.gravacoes).toBe(1);
-      expect(banco.produto[coluna]).toBe(valorEsperado);
+      expect(Reflect.get(banco.produto, coluna)).toBe(valorEsperado);
       expect(banco.produto.estoque).toBe(9);
       expect(banco.filtros[1]).toContainEqual([
         "ultima_atualizacao",

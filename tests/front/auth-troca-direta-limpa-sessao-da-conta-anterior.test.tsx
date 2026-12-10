@@ -84,6 +84,7 @@ const PEDIDO_CONSULTADO: Order = {
   total: 50,
   paymentMethod: "pix",
   status: "processing",
+  cancelledAfterShipping: false,
   createdAt: new Date().toISOString(),
   updatedAt: new Date().toISOString(),
 };

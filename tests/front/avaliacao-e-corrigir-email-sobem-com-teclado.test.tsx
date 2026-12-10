@@ -205,7 +205,9 @@ describe("Folha de avaliação e diálogo Corrigir meu e-mail — teclado no cel
     const rolar = vi.fn();
     campoComentario!.scrollIntoView = rolar;
     await act(async () => {
-      campoComentario?.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+      campoComentario?.dispatchEvent(
+        new FocusEvent("focusin", { bubbles: true }),
+      );
       vi.advanceTimersByTime(150);
     });
     expect(rolar).toHaveBeenCalledWith({ block: "nearest" });
@@ -276,9 +278,7 @@ describe("Folha de avaliação e diálogo Corrigir meu e-mail — teclado no cel
           });
         }
         if (
-          regra.selector.includes(
-            '[data-pedido-detalhe-dialogo="avaliacao"]',
-          )
+          regra.selector.includes('[data-pedido-detalhe-dialogo="avaliacao"]')
         ) {
           regra.walkDecls("max-height", (d) => {
             maxHeightAvaliacao = d.value;

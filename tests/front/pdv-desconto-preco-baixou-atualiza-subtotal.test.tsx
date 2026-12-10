@@ -244,12 +244,11 @@ describe("AdminPdvView — preço cai em outro aparelho com desconto aplicado", 
             ? { data: null, error: { message: "falha de rede" } }
             : { data: linhas, error: null },
         );
-        const encadeavel: any = {
+        const encadeavel: any = Object.assign(promessa, {
           in: () => encadeavel,
           eq: () => encadeavel,
           is: () => encadeavel,
-          then: promessa.then.bind(promessa),
-        };
+        });
         return encadeavel;
       };
       return {
@@ -347,7 +346,9 @@ describe("AdminPdvView — preço cai em outro aparelho com desconto aplicado", 
       "O valor dos itens mudou: o subtotal agora é R$ 50,00. Ajuste o desconto e registre de novo.",
     );
     expect(hospedeiro.textContent).toContain("Até R$ 50,00");
-    expect(localizarBotao(hospedeiro, "Começar uma venda nova")).toBeUndefined();
+    expect(
+      localizarBotao(hospedeiro, "Começar uma venda nova"),
+    ).toBeUndefined();
     // Enquanto o desconto continuar em R$ 60,00 (> R$ 50,00), o botão fica travado.
     expect(localizarBotao(hospedeiro, "Registrar venda")!.disabled).toBe(true);
 
@@ -393,7 +394,9 @@ describe("AdminPdvView — preço cai em outro aparelho com desconto aplicado", 
       "O valor dos itens mudou: o subtotal agora é R$ 0,00. Ajuste o desconto e registre de novo.",
     );
     expect(hospedeiro.textContent).toContain("Até R$ 0,00");
-    expect(localizarBotao(hospedeiro, "Começar uma venda nova")).toBeUndefined();
+    expect(
+      localizarBotao(hospedeiro, "Começar uma venda nova"),
+    ).toBeUndefined();
   });
 
   it("quando a releitura de preços falha, avisa para conferir sem oferecer apagar a venda", async () => {
@@ -412,6 +415,8 @@ describe("AdminPdvView — preço cai em outro aparelho com desconto aplicado", 
     expect(hospedeiro.textContent).toContain(
       "O desconto ficou maior que o subtotal atual da venda. Confira os preços, ajuste o desconto e registre de novo.",
     );
-    expect(localizarBotao(hospedeiro, "Começar uma venda nova")).toBeUndefined();
+    expect(
+      localizarBotao(hospedeiro, "Começar uma venda nova"),
+    ).toBeUndefined();
   });
 });

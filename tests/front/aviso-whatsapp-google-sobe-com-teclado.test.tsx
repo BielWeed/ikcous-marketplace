@@ -43,8 +43,15 @@ describe("AvisoWhatsappGoogle — sobe acima do teclado no celular", () => {
     await act(async () => {
       raiz.render(
         <AvisoWhatsappGoogle
-          user={{ id: "conta-google-teclado", identities: [{ provider: "google" }] }}
-          profile={{ id: "conta-google-teclado", role: "customer", whatsapp: null }}
+          user={{
+            id: "conta-google-teclado",
+            identities: [{ provider: "google" }],
+          }}
+          profile={{
+            id: "conta-google-teclado",
+            role: "customer",
+            whatsapp: null,
+          }}
           habilitado
           updateProfile={vi.fn().mockResolvedValue(true)}
         />,

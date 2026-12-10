@@ -16,9 +16,7 @@ export const PREFIXO_DO_RASCUNHO_DA_DEVOLUCAO = "ikcous:rascunho-da-devolucao:";
  * `sessionStorage` de verdade (o próprio acesso pode lançar SecurityError, por
  * isso fica dentro do `try`); nunca lança.
  */
-export function limparTodosOsRascunhosDaDevolucao(
-  excetoConta?: string,
-): void {
+export function limparTodosOsRascunhosDaDevolucao(excetoConta?: string): void {
   try {
     const armazem = globalThis.sessionStorage;
     if (!armazem) return;

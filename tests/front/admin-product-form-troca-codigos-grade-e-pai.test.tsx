@@ -159,7 +159,10 @@ vi.mock("@/lib/supabase", () => ({
       let variacoesTmp = structuredClone(banco.variacoes);
 
       // Passo 1 da RPC: UPDATE produtos (antes de DELETE em product_variants!)
-      if (parametros.p_produto && Object.keys(parametros.p_produto).length > 0) {
+      if (
+        parametros.p_produto &&
+        Object.keys(parametros.p_produto).length > 0
+      ) {
         const novoCodigo = parametros.p_produto.codigo_barras;
         if (
           typeof novoCodigo === "string" &&
@@ -283,7 +286,7 @@ vi.mock("@/lib/supabase", () => ({
             in: async (coluna: string, valores: string[]) => ({
               data: structuredClone(
                 [...banco.variacoes, ...banco.outrasVariacoes]
-                  .filter((v) => valores.includes(v[coluna]))
+                  .filter((v) => valores.includes(Reflect.get(v, coluna)))
                   .map((v) => ({
                     ...v,
                     produtos: {

@@ -1704,7 +1704,8 @@ body.admin-modal-open .active-scroll-container {
   :root:not(:has(nav[aria-label="Navegação principal"]))
     .bottom-docked-navigation {
     bottom: calc(
-      var(--safe-area-bottom, 0px) + var(--visual-bottom-offset, 0px)
+      var(--safe-area-bottom, 0px) +
+      var(--visual-bottom-offset, 0px)
     );
   }
 
