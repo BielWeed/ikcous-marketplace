@@ -120,7 +120,12 @@ const produtoDoBanco = {
 const esperar = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** `inputType` imita o navegador de verdade (digitar = insertText, Backspace = deleteContentBackward). */
-async function digitarCampo(id: string, valor: string, inputType?: string) {
+async function digitarCampo(
+  id: string,
+  valor: string,
+  inputType?: string,
+  data?: string,
+) {
   const el = document.getElementById(id) as
     | HTMLInputElement
     | HTMLTextAreaElement;
@@ -134,7 +139,11 @@ async function digitarCampo(id: string, valor: string, inputType?: string) {
     el.dispatchEvent(
       inputType === undefined
         ? new Event("input", { bubbles: true })
-        : new InputEvent("input", { bubbles: true, inputType }),
+        : new InputEvent("input", {
+            bubbles: true,
+            inputType,
+            ...(data === undefined ? {} : { data }),
+          }),
     );
     await esperar(300);
   });
@@ -229,9 +238,9 @@ describe("AdminProductFormView — custo R$ 0,00 (brinde) vale", () => {
   it("produto sem custo: digitar 000 também manda costPrice 0", async () => {
     fetchProduct.mockResolvedValue({ ...produtoDoBanco, costPrice: null });
     await montar("prod-1");
-    await digitarCampo("product-cost-price", "0", "insertText");
-    await digitarCampo("product-cost-price", "0,000", "insertText");
-    await digitarCampo("product-cost-price", "0,0000", "insertText");
+    await digitarCampo("product-cost-price", "0", "insertText", "0");
+    await digitarCampo("product-cost-price", "0,000", "insertText", "0");
+    await digitarCampo("product-cost-price", "0,0000", "insertText", "0");
     expect(campoDeCusto().value).toBe("0,00");
     await salvarEdicao();
     expect(updateProduct).toHaveBeenCalledTimes(1);

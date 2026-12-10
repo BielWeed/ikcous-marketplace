@@ -30,7 +30,10 @@ import {
 } from "@/components/admin/products/ProgressoDoProduto";
 import { SecaoDoProduto } from "@/components/admin/products/SecaoDoProduto";
 import { useTopoCompacto } from "@/components/admin/products/useTopoCompacto";
-import { RascunhosBufferizados } from "@/components/admin/rascunhos-bufferizados";
+import {
+  RascunhosBufferizados,
+  useRascunhosBufferizados,
+} from "@/components/admin/rascunhos-bufferizados";
 import { AcaoDaBarra } from "@/components/layouts/AcaoDaBarra";
 import { ImagemComFallback } from "@/components/ui/custom/ImagemComFallback";
 import "@/components/admin/products/formulario-produto.css";
@@ -1071,36 +1074,30 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
   const [precisaRecarregar, setPrecisaRecarregar] = useState(false);
   const [draftChecked, setDraftChecked] = useState(false);
   const [falhouAoGuardarRascunho, setFalhouAoGuardarRascunho] = useState(false);
-  const camposPendentesDoFormRef = useRef(new Set<string>());
-  const [temRascunhoDoForm, setTemRascunhoDoForm] = useState(false);
-  const informarRascunhoDoForm = useCallback(
-    (campo: string, pendente: boolean) => {
-      const campos = camposPendentesDoFormRef.current;
-      const havia = campos.size > 0;
-      if (pendente) campos.add(campo);
-      else campos.delete(campo);
-      const agora = campos.size > 0;
-      if (havia !== agora) setTemRascunhoDoForm(agora);
-    },
-    [],
-  );
+  const {
+    registro: informarRascunhoDoForm,
+    temRascunhoPendente: temRascunhoDoForm,
+    descarregarRascunhos: descarregarRascunhosDoForm,
+    limparRascunhos: limparRascunhosDoForm,
+  } = useRascunhosBufferizados();
+  const [acaoDoFormAposDescarga, setAcaoDoFormAposDescarga] = useState<
+    null | "validando" | "enviar"
+  >(null);
+  const aguardandoDescargaDoFormRef = useRef(false);
   const [showVariantForm, setShowVariantForm] = useState(false);
   const [perguntandoDescarteDaVariacao, setPerguntandoDescarteDaVariacao] =
     useState(false);
   const solicitarFechamentoDaVariacao = useRef<() => boolean>(() => false);
-  const camposPendentesDaVariacao = useRef(new Set<string>());
-  const [temRascunhoDaVariacao, setTemRascunhoDaVariacao] = useState(false);
-  const informarRascunhoDaVariacao = useCallback(
-    (campo: string, pendente: boolean) => {
-      const campos = camposPendentesDaVariacao.current;
-      const havia = campos.size > 0;
-      if (pendente) campos.add(campo);
-      else campos.delete(campo);
-      const agora = campos.size > 0;
-      if (havia !== agora) setTemRascunhoDaVariacao(agora);
-    },
-    [],
-  );
+  const {
+    registro: informarRascunhoDaVariacao,
+    temRascunhoPendente: temRascunhoDaVariacao,
+    descarregarRascunhos: descarregarRascunhosDaVariacao,
+    limparRascunhos: limparRascunhosDaVariacao,
+  } = useRascunhosBufferizados();
+  const [acaoDaVariacaoAposDescarga, setAcaoDaVariacaoAposDescarga] = useState<
+    null | "validando" | "salvar"
+  >(null);
+  const aguardandoDescargaDaVariacaoRef = useRef(false);
   const salvandoVariacaoRef = useRef(false);
   // Grade de combinações: o modal de lote ao lado do unitário.
   const [showGradeForm, setShowGradeForm] = useState(false);
@@ -1535,15 +1532,16 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
     escolhendoCategoria;
   // Veredito e aviso do código de barras são da checagem desta abertura.
   const cancelarVariacao = useCallback(() => {
-    camposPendentesDaVariacao.current.clear();
-    setTemRascunhoDaVariacao(false);
+    limparRascunhosDaVariacao();
+    aguardandoDescargaDaVariacaoRef.current = false;
+    setAcaoDaVariacaoAposDescarga(null);
     setPerguntandoDescarteDaVariacao(false);
     setVariantCodigoBarrasError("");
     setVariantCodigoBarrasAvisoRede("");
     setLeitorAberto(null);
     setShowVariantForm(false);
     setEditingVariant(null);
-  }, []);
+  }, [limparRascunhosDaVariacao]);
   // Conta cada abrir/fechar da janela de variação. O "Religar" do aviso de
   // opção guardada vive 10 s: só fecha a janela se ela ainda é a MESMA que o
   // mostrou — nesse meio-tempo a lojista pode ter aberto outra variação, e
@@ -1953,9 +1951,10 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
   };
 
   useEffect(() => {
-    camposPendentesDoFormRef.current.clear();
-    setTemRascunhoDoForm(false);
-  }, [productId]);
+    limparRascunhosDoForm();
+    aguardandoDescargaDoFormRef.current = false;
+    setAcaoDoFormAposDescarga(null);
+  }, [productId, limparRascunhosDoForm]);
 
   useEffect(() => {
     if (productId) {
@@ -2422,8 +2421,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
       showVariantForm ? assinaturaDaVariacao(variantFormData) : null,
     );
     if (!showVariantForm) {
-      camposPendentesDaVariacao.current.clear();
-      setTemRascunhoDaVariacao(false);
+      limparRascunhosDaVariacao();
     }
     // Só a abertura/fechamento da janela tira a foto: o que se digita depois
     // é justamente o que se compara com ela.
@@ -2439,7 +2437,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
       setPerguntandoDescarteDaVariacao(false);
       return true;
     }
-    if (variacaoMexida || camposPendentesDaVariacao.current.size > 0) {
+    if (variacaoMexida || temRascunhoDaVariacao) {
       setPerguntandoDescarteDaVariacao(true);
       return true;
     }
@@ -2720,7 +2718,9 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
     // Validar Preço de Custo
     const price = Number.parseFloat(formData.price) || 0;
     const cost = Number.parseFloat(formData.costPrice);
-    if (formData.costPrice && !Number.isNaN(cost)) {
+    if (formData.costPrice && Number.isNaN(cost)) {
+      setCostError("Use um preço válido, como 1.250,00.");
+    } else if (formData.costPrice && !Number.isNaN(cost)) {
       if (cost < 0) {
         setCostError("Preço de custo não pode ser negativo.");
       } else if (
@@ -2749,7 +2749,9 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
     // Validar Preço Original (De:)
     const price = Number.parseFloat(formData.price) || 0;
     const orig = Number.parseFloat(formData.originalPrice);
-    if (isPromoActive && formData.originalPrice && !Number.isNaN(orig)) {
+    if (isPromoActive && formData.originalPrice && Number.isNaN(orig)) {
+      setOriginalPriceError("Use um preço válido, como 1.250,00.");
+    } else if (isPromoActive && formData.originalPrice && !Number.isNaN(orig)) {
       if (
         acimaDoTetoDePreco(orig) &&
         valorNovoOuMexido(formData.originalPrice, initialData.originalPrice)
@@ -3396,7 +3398,13 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
     );
 
   const handleVariantSubmit = () => {
-    if (salvandoVariacaoRef.current) return;
+    if (salvandoVariacaoRef.current || aguardandoDescargaDaVariacaoRef.current)
+      return;
+    if (descarregarRascunhosDaVariacao()) {
+      aguardandoDescargaDaVariacaoRef.current = true;
+      setAcaoDaVariacaoAposDescarga("validando");
+      return;
+    }
     const erroDosPares = validarAtributos(variantFormData.pares);
     if (erroDosPares) {
       toast.error(erroDosPares);
@@ -3723,6 +3731,29 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
     gravarVariacao();
   };
 
+  const handleVariantSubmitRef = useRef<() => void>(() => {});
+  useLayoutEffect(() => {
+    handleVariantSubmitRef.current = handleVariantSubmit;
+  });
+  useEffect(() => {
+    if (!showVariantForm) {
+      aguardandoDescargaDaVariacaoRef.current = false;
+      if (acaoDaVariacaoAposDescarga !== null) {
+        setAcaoDaVariacaoAposDescarga(null);
+      }
+      return;
+    }
+    if (acaoDaVariacaoAposDescarga === "validando") {
+      setAcaoDaVariacaoAposDescarga("salvar");
+      return;
+    }
+    if (acaoDaVariacaoAposDescarga === "salvar") {
+      aguardandoDescargaDaVariacaoRef.current = false;
+      setAcaoDaVariacaoAposDescarga(null);
+      handleVariantSubmitRef.current();
+    }
+  }, [acaoDaVariacaoAposDescarga, showVariantForm]);
+
   const handleDeleteVariant = useCallback((vId: string) => {
     setVariantToDelete(vId);
   }, []);
@@ -4014,6 +4045,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
     // clique nessa janela reentrava e criava um produto duplicado.
     if (
       salvandoProdutoRef.current ||
+      aguardandoDescargaDoFormRef.current ||
       isSubmitting ||
       showSuccess ||
       precisaRecarregar ||
@@ -4022,6 +4054,11 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
       return;
     if (isOffline) {
       toast.error("Não é possível salvar alterações em modo offline.");
+      return;
+    }
+    if (descarregarRascunhosDoForm()) {
+      aguardandoDescargaDoFormRef.current = true;
+      setAcaoDoFormAposDescarga("validando");
       return;
     }
     if (!camposObrigatorios.name) {
@@ -4650,8 +4687,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
             const grade = criado.variantesNaoSalvas;
             const abrirEdicao = () =>
               onNavigate("admin-product-form", criado.id, true);
-            camposPendentesDoFormRef.current.clear();
-            setTemRascunhoDoForm(false);
+            limparRascunhosDoForm();
             setIsSubmitting(false);
             onSetDirty?.(false);
             if (criado.ativacaoNaoConfirmada) {
@@ -4704,8 +4740,7 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
         // isDirty=false e não regravar a chave que a linha abaixo acabou de
         // remover — sem isto, o timer pendente na última edição publica o
         // rascunho de volta ~1s depois.
-        camposPendentesDoFormRef.current.clear();
-        setTemRascunhoDoForm(false);
+        limparRascunhosDoForm();
         setInitialData(formData);
         const chaveParaApagar = chaveDoRascunhoDoProduto(userId, productId);
         if (chaveParaApagar) apagarRascunhoDoProdutoPelaChave(chaveParaApagar);
@@ -5076,6 +5111,31 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
     conflitoDePrecosComGrade !== null ||
     isOffline ||
     motivoDoBloqueio !== null;
+
+  const acaoDoFormAposDescargaRef = useRef<() => void>(() => {});
+  useLayoutEffect(() => {
+    acaoDoFormAposDescargaRef.current = () => {
+      if (motivoDoBloqueio !== null) {
+        if (!isImageUploading) {
+          const id = idDoCampoDoBloqueio();
+          if (id) mostrarEFocarCampo(id);
+        }
+        return;
+      }
+      void handleSubmit();
+    };
+  });
+  useEffect(() => {
+    if (acaoDoFormAposDescarga === "validando") {
+      setAcaoDoFormAposDescarga("enviar");
+      return;
+    }
+    if (acaoDoFormAposDescarga === "enviar") {
+      aguardandoDescargaDoFormRef.current = false;
+      setAcaoDoFormAposDescarga(null);
+      acaoDoFormAposDescargaRef.current();
+    }
+  }, [acaoDoFormAposDescarga]);
 
   // B3 da 2a revisao: produto pediu para editar mas nao carregou —
   // formulario vazio editavel e armadilha (save destrutivo). Erro na tela.
@@ -7059,6 +7119,8 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                           }
                           name="originalPrice"
                           mask="currency"
+                          decimalNaDigitacao
+                          inputMode="decimal"
                           value={formData.originalPrice}
                           onFlush={(val) =>
                             setFormData((prev) => ({
@@ -7519,6 +7581,8 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
                               }
                               name="costPrice"
                               mask="currency"
+                              decimalNaDigitacao
+                              inputMode="decimal"
                               zeroVazio
                               zeroDigitadoVale
                               value={formData.costPrice}
@@ -8182,6 +8246,20 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
               className="min-w-0"
               onClick={() => {
                 if (!botaoDeSalvarDesligado || isImageUploading) return;
+                if (
+                  !salvandoProdutoRef.current &&
+                  !aguardandoDescargaDoFormRef.current &&
+                  !isSubmitting &&
+                  !showSuccess &&
+                  !precisaRecarregar &&
+                  !conflitoDePrecosComGrade &&
+                  !isOffline &&
+                  descarregarRascunhosDoForm()
+                ) {
+                  aguardandoDescargaDoFormRef.current = true;
+                  setAcaoDoFormAposDescarga("validando");
+                  return;
+                }
                 const id = idDoCampoDoBloqueio();
                 if (id) mostrarEFocarCampo(id);
               }}
