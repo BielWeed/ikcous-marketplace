@@ -1341,7 +1341,7 @@
       "nome": "vitrine-r5t4",
       "migrations": "vitrine-r5t4",
       "functions": "vitrine-r5t4",
-      "enderecoDeReserva": "vitrine-r5t4.vercel.app",
+      "enderecoDeReserva": "ensaio-completo.vercel.app",
       "projetosNoMesmoBanco": [],
       "functionsPublicaveis": [
         "criar-pagamento",

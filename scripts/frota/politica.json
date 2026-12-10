@@ -19,6 +19,10 @@
     {
       "dominio": "vitrine-m3p8.vercel.app",
       "estado": "manutencao"
+    },
+    {
+      "dominio": "vitrine-r5t4.vercel.app",
+      "estado": "manutencao"
     }
   ],
   "migrationsForaDaRelease": [
@@ -49,7 +53,7 @@
     "ickous-marketplace.vercel.app",
     "savycollection.vercel.app",
     "teste-novo-oficial.vercel.app",
-    "vitrine-r5t4.vercel.app",
+    "ensaio-completo.vercel.app",
     "vitrine-q7d4.vercel.app",
     "vitrine-w6n9.vercel.app"
   ],
