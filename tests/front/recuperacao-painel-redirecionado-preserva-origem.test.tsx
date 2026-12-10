@@ -101,11 +101,6 @@ const LOJA_SEM_ENVIO = {
   message: "email address not authorized",
 };
 
-const FALHA_ENVIO_DA_LOJA = {
-  status: 500,
-  message: "Error sending recovery email",
-};
-
 describe("resetPassword — redirecionamento do painel (/admin*) preserva origem=painel", () => {
   let raiz: Root;
   let hospedeiro: HTMLDivElement;
