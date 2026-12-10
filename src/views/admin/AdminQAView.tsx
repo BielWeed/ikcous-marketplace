@@ -158,7 +158,7 @@ export const AdminQAView = memo(function AdminQAView({
   const questionsLengthRef = useRef(questions.length);
   const wasOfflineRef = useRef(isOffline);
   const onQuestionEventRef = useRef<() => void>(() => {});
-  const recarregarListaAtual = useRef<() => void>(() => {});
+  const recarregarListaAtual = useRef<(silencioso?: boolean) => void>(() => {});
 
   const pageSize = 10;
 
@@ -287,12 +287,12 @@ export const AdminQAView = memo(function AdminQAView({
   );
 
   useLayoutEffect(() => {
-    recarregarListaAtual.current = () => {
+    recarregarListaAtual.current = (silencioso = true) => {
       if (isTyping) {
         recargaAdiada.current = consultaDaTela;
         return;
       }
-      void loadQuestions(page, true);
+      void loadQuestions(page, silencioso);
     };
 
     if (!isTyping && recargaAdiada.current) {
@@ -604,6 +604,9 @@ export const AdminQAView = memo(function AdminQAView({
       });
       return;
     }
+    // Página que esvazia relê com o esqueleto: silenciosa, mostraria "Fila limpa"
+    // com perguntas ainda pendentes.
+    const sobraNaPagina = questions.length > 1;
     // `deleteQuestion`: true confirma, false falha, null é ausente/sem acesso.
     // Sem checar, "Pergunta excluída" em
     // verde aparecia mesmo quando o apagamento falhava (rede, permissão,
@@ -615,7 +618,7 @@ export const AdminQAView = memo(function AdminQAView({
       focoPendente.current = () => tituloListaRef.current;
       setConfirmDeleteId(null);
       setRefreshTrigger((prev) => prev + 1);
-      recarregarListaAtual.current();
+      recarregarListaAtual.current(sobraNaPagina);
       return;
     }
 
@@ -635,7 +638,7 @@ export const AdminQAView = memo(function AdminQAView({
     toast.success("Pergunta excluída");
     setConfirmDeleteId(null);
     setRefreshTrigger((prev) => prev + 1);
-    recarregarListaAtual.current();
+    recarregarListaAtual.current(sobraNaPagina);
   };
 
   const totalPages = Math.ceil(totalQuestions / pageSize);
