@@ -78,7 +78,7 @@ export function montarMensagemDeCompartilhar(
       // seria trocado de novo pela etapa seguinte.
       modelo.replace(
         dados.aPartirDe
-          ? /\bpor\s+(?:apenas\s+)?\[preco\]|\[(nome|preco|link)\]/gi
+          ? /\bpor\s+apenas\s+\[preco\]|\bpor\s+\[preco\]|\[(nome|preco|link)\]/gi
           : /\[(nome|preco|link)\]/gi,
         (_marcador, qual: string | undefined) => {
           if (!qual) return `a partir de ${dados.preco}`;
