@@ -318,7 +318,8 @@ async function esperarEspera(monitor, pid, ms = 15000) {
     if (r.rows[0]?.wait_event_type === "Lock") return;
     await new Promise((res) => setTimeout(res, 50));
   }
-  throw new Error(`a conexão ${pid} não ficou parada numa trava (Lock)`);
+  // AssertionError, não Error: no mutante sem a trava é ESTA a falha esperada.
+  assert.fail(`a conexão ${pid} não ficou parada numa trava (Lock)`);
 }
 
 async function checarConsulta(c, nome, sql, positivaEsperada) {
@@ -461,7 +462,7 @@ async function recusaDentroDoCaixaFechado(c) {
 
     const calcAntes = await calculoCaixa(c, s);
     assert.equal(
-      num(calcAntes.vendas),
+      num(calcAntes.vendas_dinheiro),
       90,
       "as 3 vendas entram em fin__caixa_calculo",
     );
@@ -554,11 +555,11 @@ async function permiteForaDaSessaoFechada(c) {
       [sAberta],
     );
     const idAberta = await vender(c, { pagamento: "cash" });
-    assert.equal(num((await calculoCaixa(c, sAberta)).vendas), 30);
+    assert.equal(num((await calculoCaixa(c, sAberta)).vendas_dinheiro), 30);
     r = await registrar(c, "admin", idAberta, false);
     assert.ok(r.ok, `sessão aberta devia permitir desfazer: ${r.message}`);
     assert.equal(r.rows[0].r.payment_status, null);
-    assert.equal(num((await calculoCaixa(c, sAberta)).vendas), 0);
+    assert.equal(num((await calculoCaixa(c, sAberta)).vendas_dinheiro), 0);
 
     // Re-marcar recebido na sessão aberta continua funcionando
     r = await registrar(c, "admin", idAberta, true);
