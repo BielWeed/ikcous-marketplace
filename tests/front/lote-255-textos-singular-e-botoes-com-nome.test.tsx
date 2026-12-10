@@ -75,8 +75,8 @@ describe("FolhaDeOpcoes — limite de estoque concorda com o número", () => {
   });
 });
 
-describe("PhoneSimulator — setas da galeria têm nome", () => {
-  it("anterior e próxima foto aparecem pelo nome", async () => {
+describe("PhoneSimulator — miniaturas da galeria têm nome", () => {
+  it("cada foto aparece pelo nome, sem setas", async () => {
     const { PhoneSimulator } = await import(
       "@/components/admin/PhoneSimulator"
     );
@@ -111,11 +111,15 @@ describe("PhoneSimulator — setas da galeria têm nome", () => {
         />,
       );
     });
+    // A galeria não tem mais setas (10/12/2026): quem troca a foto são as miniaturas.
+    expect(
+      document.body.querySelector('[aria-label="Foto 1 de 2"]'),
+    ).not.toBeNull();
+    expect(
+      document.body.querySelector('[aria-label="Foto 2 de 2"]'),
+    ).not.toBeNull();
     expect(
       document.body.querySelector('[aria-label="Foto anterior"]'),
-    ).not.toBeNull();
-    expect(
-      document.body.querySelector('[aria-label="Próxima foto"]'),
-    ).not.toBeNull();
+    ).toBeNull();
   });
 });
