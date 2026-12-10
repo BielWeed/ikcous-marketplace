@@ -205,7 +205,7 @@ describe("passkey — rede pendurada tem prazo e resposta tardia não bagunça a
 
     await passar(1);
     expect(resultado).not.toBe(PENDENTE);
-    const r = resultado as { ok: boolean; mensagem?: string };
+    const r = resultado as unknown as { ok: boolean; mensagem?: string };
     expect(r.ok).toBe(false);
     expect(r.mensagem).toMatch(/conexão está lenta/i);
 
@@ -213,7 +213,7 @@ describe("passkey — rede pendurada tem prazo e resposta tardia não bagunça a
     await act(async () => {
       resolverTardio({ data: { session: {} }, error: null });
     });
-    expect((resultado as { ok: boolean }).ok).toBe(false);
+    expect((resultado as unknown as { ok: boolean }).ok).toBe(false);
   });
 
   it("cadastrarPasskey aguarda 120 s (não corta em 20 s), orienta conferir a lista e não aceita troca de conta no meio", async () => {
@@ -239,7 +239,7 @@ describe("passkey — rede pendurada tem prazo e resposta tardia não bagunça a
 
     await passar(1);
     expect(resultado).not.toBe(PENDENTE);
-    const r = resultado as { ok: boolean; mensagem?: string };
+    const r = resultado as unknown as { ok: boolean; mensagem?: string };
     expect(r.ok).toBe(false);
     expect(r.mensagem).toMatch(/conexão está lenta/i);
     expect(r.mensagem).toMatch(/lista de aparelhos/i);
