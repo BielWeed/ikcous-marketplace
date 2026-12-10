@@ -1,4 +1,13 @@
 {
+  "1.5.284": {
+    "titulo": "Fechar o pedido sem travar",
+    "novidades": [],
+    "correcoes": [
+      "Em loja que ainda está se preparando, o botão Finalizar compra do carrinho fica desligado e explica o motivo, em vez de levar a um pedido que não podia ser enviado.",
+      "Se o envio do pedido falhar, o Voltar do celular volta para o carrinho no primeiro toque."
+    ],
+    "melhorias": []
+  },
   "1.5.283": {
     "titulo": "Escolher o cliente na venda",
     "novidades": [],

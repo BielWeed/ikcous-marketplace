@@ -3738,8 +3738,11 @@ export function CheckoutViewDaConta({
   // que o 1º pedido gastou mudava a compra e o 2º nascia sem desconto. Mesmo
   // mecanismo do modal de endereço: uma entrada de guarda no histórico faz o
   // Voltar cair no override abaixo em vez de sair da página. O teto de 30 s do
-  // envio (`aguardarComPrazo`) garante que a guarda se solta; a entrada que
-  // sobra no histórico depois de uma falha só custa um toque a mais no Voltar.
+  // envio (`aguardarComPrazo`) garante que a guarda se solta; quando o envio
+  // falha e a tela volta ao formulário sem outro modal/override ativo, a
+  // entrada de guarda é retirada com `history.back()` (como no painel de
+  // resumo), preservando o `state.from` anterior para a seta Voltar e evitando
+  // empilhar entradas órfãs a cada erro.
   //
   // Cartão no ar (caça "voltar do navegador", 27/11/2026): a mesma guarda.
   // Sem ela o Voltar cairia na entrada ANTES do checkout (o carrinho), e a
@@ -3750,31 +3753,55 @@ export function CheckoutViewDaConta({
   // topo quando o envio começa com o painel ainda aberto, sem empilhar lixo
   // extra nem disparar `history.back()` assíncrono contra o override do envio.
   const envioOuCartaoNoAr = isSubmitting || cartaoNoAr || isCancelandoPedido;
+  const reciboEmAberto = reciboPendente !== null && cart.length > 0;
   useEffect(() => {
-    if (envioOuCartaoNoAr && !hasPushedEnvioState.current) {
-      if (
-        hasPushedSummaryPanelState.current &&
-        !fechamentoDoResumoNoHistoricoPendenteRef.current &&
-        globalThis.history.state?.modal === "checkout-summary"
-      ) {
-        globalThis.history.replaceState(
-          { modal: "checkout-enviando" },
-          "",
-          globalThis.location.pathname,
-        );
-        hasPushedSummaryPanelState.current = false;
-      } else {
-        globalThis.history.pushState(
-          { modal: "checkout-enviando" },
-          "",
-          globalThis.location.pathname,
-        );
+    if (envioOuCartaoNoAr) {
+      if (!hasPushedEnvioState.current) {
+        if (
+          hasPushedSummaryPanelState.current &&
+          !fechamentoDoResumoNoHistoricoPendenteRef.current &&
+          globalThis.history.state?.modal === "checkout-summary"
+        ) {
+          globalThis.history.replaceState(
+            { modal: "checkout-enviando" },
+            "",
+            globalThis.location.pathname,
+          );
+          hasPushedSummaryPanelState.current = false;
+        } else {
+          globalThis.history.pushState(
+            { modal: "checkout-enviando" },
+            "",
+            globalThis.location.pathname,
+          );
+        }
+        hasPushedEnvioState.current = true;
       }
-      hasPushedEnvioState.current = true;
-    } else if (!envioOuCartaoNoAr) {
-      hasPushedEnvioState.current = false;
+      return;
     }
-  }, [envioOuCartaoNoAr]);
+
+    if (hasPushedEnvioState.current) {
+      hasPushedEnvioState.current = false;
+      if (
+        globalThis.history.state?.modal === "checkout-enviando" &&
+        !globalThis.history.state?.folhaDePolitica &&
+        !isAddressModalOpen &&
+        !painelDeResumoAberto &&
+        !showSuccess &&
+        !aguardandoPagamento &&
+        !reciboEmAberto
+      ) {
+        globalThis.history.back();
+      }
+    }
+  }, [
+    envioOuCartaoNoAr,
+    isAddressModalOpen,
+    painelDeResumoAberto,
+    showSuccess,
+    aguardandoPagamento,
+    reciboEmAberto,
+  ]);
 
   // Mesmo mecanismo acima, para o painel de resumo do pedido — sem isto o
   // voltar do Android sairia da tela de checkout (apagando o que o cliente
