@@ -1337,28 +1337,6 @@
         "auth-send-email"
       ]
     },
-    "grkcaeiruvpwfjnznbse": {
-      "nome": "vitrine-r5t4",
-      "migrations": "vitrine-r5t4",
-      "functions": "vitrine-r5t4",
-      "enderecoDeReserva": "ensaio-completo.vercel.app",
-      "projetosNoMesmoBanco": [],
-      "functionsPublicaveis": [
-        "criar-pagamento",
-        "webhook-mercadopago",
-        "reconciliar-pagamentos",
-        "estornar-pagamento",
-        "credenciais-mercado-pago",
-        "send-order-confirmation",
-        "calculate-shipping",
-        "notify-new-order",
-        "send-otp-email",
-        "melhor-envio-etiqueta",
-        "send-push",
-        "credenciais-email",
-        "auth-send-email"
-      ]
-    },
     "rgflvjyugmxbzzblmsmt": {
       "nome": "vitrine-q7d4",
       "migrations": "vitrine-q7d4",
@@ -1386,6 +1364,28 @@
       "migrations": "vitrine-w6n9",
       "functions": "vitrine-w6n9",
       "enderecoDeReserva": "vitrine-w6n9.vercel.app",
+      "projetosNoMesmoBanco": [],
+      "functionsPublicaveis": [
+        "criar-pagamento",
+        "webhook-mercadopago",
+        "reconciliar-pagamentos",
+        "estornar-pagamento",
+        "credenciais-mercado-pago",
+        "send-order-confirmation",
+        "calculate-shipping",
+        "notify-new-order",
+        "send-otp-email",
+        "melhor-envio-etiqueta",
+        "send-push",
+        "credenciais-email",
+        "auth-send-email"
+      ]
+    },
+    "gridzalffblapyiwshbg": {
+      "nome": "vitrine-h2v5",
+      "migrations": "vitrine-h2v5",
+      "functions": "vitrine-h2v5",
+      "enderecoDeReserva": "vitrine-h2v5.vercel.app",
       "projetosNoMesmoBanco": [],
       "functionsPublicaveis": [
         "criar-pagamento",
