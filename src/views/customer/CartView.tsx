@@ -25,6 +25,7 @@ import {
   pagamentoIncompativelComFrete,
 } from "@/lib/guarda-de-frete";
 import {
+  FRASE_LOJA_SE_PREPARANDO_PARA_PEDIDOS,
   fatosDoPedidoPossivel,
   formasNaEntregaOferecidas,
   lojaAindaNaoRecebePedido,
@@ -312,7 +313,7 @@ function ConteudoDoCarrinho({
 }: CartViewProps & {
   onAddToCart?: (product: Product, quantity?: number) => void;
 }) {
-  const { config } = useStore();
+  const { config, isLoaded: configDaLojaCarregada } = useStore();
   const onlineLigado = usePagamentoPeloAppNaSessao();
   // 20261655000000: a loja nova que ainda não confirmou o pagamento na entrega
   // não o oferece (a lista vem vazia, como a da loja que só vende pelo app).
@@ -323,9 +324,11 @@ function ConteudoDoCarrinho({
   // a loja nova nasce sem ele e sem forma na entrega (lote 746) — entrar na
   // conta não abre forma nenhuma, e o aviso do topo já diz o que acontece.
   const pedeContaParaPagarPeloApp = soPeloApp && onlineLigado;
-  const lojaSePreparando = lojaAindaNaoRecebePedido(
-    fatosDoPedidoPossivel(config, onlineLigado),
-  );
+  // Enquanto a configuração da loja ainda carrega (`isLoaded === false`), não
+  // trava a finalização: numa loja normal o botão não pode piscar desabilitado.
+  const lojaSePreparando =
+    configDaLojaCarregada !== false &&
+    lojaAindaNaoRecebePedido(fatosDoPedidoPossivel(config, onlineLigado));
   const { getFreeShippingEligibleProducts } = useProducts();
   const {
     cart: ctxCart,
@@ -401,6 +404,7 @@ function ConteudoDoCarrinho({
   const computador = useTelaDeComputador();
   const pedidosSemAbas = computador && activeTab === "orders";
   const idTituloDaTela = useId();
+  const idAvisoLojaSePreparando = useId();
 
   // Remoção pela lixeira: espera 300 ms pela animação de saída. O Map guarda
   // os metadados da entrada para permitir cancelar (unmount, troca de conta,
@@ -485,13 +489,19 @@ function ConteudoDoCarrinho({
     }
   }, [isActive, activeTab, usuarioId, concluirRemocoesPendentes]);
   useEffect(() => {
+    if (!lojaSePreparando) return;
+    releituraIdRef.current += 1;
+    indoAoCheckoutRef.current = false;
+    setEstadoDaReleitura("ociosa");
+  }, [lojaSePreparando]);
+  useEffect(() => {
     if (estadoDaReleitura !== "terminou") return;
     setEstadoDaReleitura("ociosa");
     indoAoCheckoutRef.current = false;
     // A promessa pode resolver antes de o React aplicar a remoção dos itens.
     // Decide com o carrinho atualizado, sem arrastar quem já saiu desta tela
     // ou trocou de aba.
-    if (!isActive || activeTab !== "cart") return;
+    if (!isActive || activeTab !== "cart" || lojaSePreparando) return;
     const removidas = concluirRemocoesPendentes();
     const sobrouItem = cart.some(
       (item) =>
@@ -505,12 +515,13 @@ function ConteudoDoCarrinho({
     estadoDaReleitura,
     isActive,
     activeTab,
+    lojaSePreparando,
     cart,
     onNavigate,
     concluirRemocoesPendentes,
   ]);
   const irAoCheckout = () => {
-    if (indoAoCheckoutRef.current) return;
+    if (lojaSePreparando || indoAoCheckoutRef.current) return;
     const removidas = concluirRemocoesPendentes();
     if (removidas.size > 0) {
       const sobrouItem = cart.some(
@@ -1479,7 +1490,7 @@ function ConteudoDoCarrinho({
                   >
                     {/* 20261655000000: a loja nova que ainda não tem como
                         receber pedido nenhum avisa no TOPO, antes do checkout. */}
-                    <AvisoLojaSePreparando cart={cart} />
+                    {lojaSePreparando && <AvisoLojaSePreparando cart={cart} />}
                     <CartItemsList
                       cart={cart}
                       removingId={removingId}
@@ -1986,15 +1997,29 @@ function ConteudoDoCarrinho({
                     </div>
 
                     <button
+                      type="button"
+                      disabled={lojaSePreparando}
+                      aria-describedby={
+                        lojaSePreparando ? idAvisoLojaSePreparando : undefined
+                      }
                       onClick={() => {
+                        if (lojaSePreparando) return;
                         haptic.medium();
                         irAoCheckout();
                       }}
-                      className="flex h-[52px] w-full items-center justify-center gap-3 rounded-2xl bg-foreground text-[15px] font-semibold text-background transition-colors hover:bg-foreground/90 active:scale-[0.98]"
+                      className="flex h-[52px] w-full items-center justify-center gap-3 rounded-2xl bg-foreground text-[15px] font-semibold text-background transition-colors hover:bg-foreground/90 active:scale-[0.98] lg:disabled:cursor-not-allowed lg:disabled:opacity-60"
                     >
                       Finalizar Compra
                       <ArrowRight className="size-5" />
                     </button>
+                    {lojaSePreparando && (
+                      <p
+                        id={idAvisoLojaSePreparando}
+                        className="lg:text-[13px] lg:leading-snug lg:text-muted-foreground"
+                      >
+                        {FRASE_LOJA_SE_PREPARANDO_PARA_PEDIDOS}
+                      </p>
+                    )}
 
                     {/*
                       SÓ ENTRA AQUI O QUE A LOJA CUMPRE.
@@ -2382,7 +2407,10 @@ function ConteudoDoCarrinho({
               shipping={shipping}
               retiradaNaLoja={retiradaEscolhida}
               total={total}
-              conferindoCarrinho={estadoDaReleitura !== "ociosa"}
+              conferindoCarrinho={
+                !lojaSePreparando && estadoDaReleitura !== "ociosa"
+              }
+              lojaSePreparando={lojaSePreparando}
               onNavigate={(view) =>
                 view === "checkout" ? irAoCheckout() : onNavigate(view)
               }

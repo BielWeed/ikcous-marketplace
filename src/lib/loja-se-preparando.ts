@@ -19,6 +19,9 @@ import { removerSurrogatesOrfaos } from "@/lib/whatsapp-do-cliente";
 // Ausente nos dois (banco antes da migration) = liberado: a tela nova num banco
 // velho não trava nada.
 
+export const FRASE_LOJA_SE_PREPARANDO_PARA_PEDIDOS =
+  "Esta loja ainda está se preparando para receber pedidos pelo site.";
+
 export interface LiberacoesDaLoja {
   readonly entregaLocalLiberada?: boolean;
   readonly pagamentoNaEntregaLiberado?: boolean;
