@@ -1160,6 +1160,9 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
   const { chave: folhaDeCategoriaMontada, abertura: aberturaDaCategoria } =
     useConteudoAteASaida(showCategoryForm ? "aberta" : null);
   const [gerenciandoCategorias, setGerenciandoCategorias] = useState(false);
+  const solicitarFechamentoDoGerenciadorDeCategorias = useRef<
+    (() => boolean) | null
+  >(null);
   // A folha "Categoria" (o campo a controla; o formulário só precisa saber se
   // está aberta, para o Voltar do celular fechá-la).
   const [escolhendoCategoria, setEscolhendoCategoria] = useState(false);
@@ -1639,8 +1642,12 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
           const solicitar = solicitarFechamentoDaCategoria.current;
           if (!solicitar) setShowCategoryForm(false);
           else if (solicitar()) reporEntrada();
-        } else if (gerenciandoCategorias) setGerenciandoCategorias(false);
-        else if (escolhendoCategoria) setEscolhendoCategoria(false);
+        } else if (gerenciandoCategorias) {
+          const solicitar =
+            solicitarFechamentoDoGerenciadorDeCategorias.current;
+          if (!solicitar) setGerenciandoCategorias(false);
+          else if (solicitar()) reporEntrada();
+        } else if (escolhendoCategoria) setEscolhendoCategoria(false);
         else if (showPhotoGuide) setShowPhotoGuide(false);
         else if (algumGuiaExpandido) setExpandedHelp({});
         else setShowHelpModal(false);
@@ -2465,6 +2472,9 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
   const [gradeMexida, setGradeMexida] = useState(false);
   // Nome/ícone em digitação na folha "Nova categoria" (ainda não criada).
   const [categoriaMexida, setCategoriaMexida] = useState(false);
+  // Renomeação digitada ou gravação em andamento em "Gerenciar categorias".
+  const [gerenciadorDeCategoriasMexido, setGerenciadorDeCategoriasMexido] =
+    useState(false);
 
   const formularioSujo =
     isProductFormDirty(formData, initialData) ||
@@ -2472,7 +2482,8 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
     variacaoMexida ||
     temRascunhoDaVariacao ||
     gradeMexida ||
-    categoriaMexida;
+    categoriaMexida ||
+    gerenciadorDeCategoriasMexido;
 
   // Prevent leaving with unsaved changes
   useEffect(() => {
@@ -5425,6 +5436,11 @@ const FormularioDoProduto = React.memo(function FormularioDoProduto({
           <Suspense fallback={null}>
             <GerenciarCategorias
               aberta
+              voltarGerenciadoPeloPai
+              solicitarFechamentoRef={
+                solicitarFechamentoDoGerenciadorDeCategorias
+              }
+              onTemAlgoParaPerder={setGerenciadorDeCategoriasMexido}
               onFechar={() => setGerenciandoCategorias(false)}
             />
           </Suspense>

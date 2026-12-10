@@ -9,7 +9,7 @@ import {
   ROTULOS_DOS_OBJETIVOS,
   gerarPromptDeBanner,
 } from "@/lib/prompt-de-banner";
-import { ehImagem } from "@/lib/recusa-de-foto";
+import { ehHeic, ehImagem, recusaDeFoto } from "@/lib/recusa-de-foto";
 import { Copy, Upload } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 
@@ -32,7 +32,7 @@ export function CriarBannerComIa({
   const [produto, definirProduto] = useState(produtoInicial);
   const [estilo, definirEstilo] = useState<"escuro" | "claro">("escuro");
   const [copiando, definirCopiando] = useState(false);
-  const [erroDaImagem, definirErroDaImagem] = useState(false);
+  const [erroDaImagem, definirErroDaImagem] = useState<string | null>(null);
   const [aviso, definirAviso] = useState({ texto: "", mensagem: "" });
   const caixaDeTexto = useRef<HTMLTextAreaElement>(null);
   const entradaDeImagem = useRef<HTMLInputElement>(null);
@@ -194,9 +194,17 @@ export function CriarBannerComIa({
             const arquivo = evento.target.files?.[0];
             evento.target.value = "";
             if (!arquivo) return;
-            const imagem = ehImagem(arquivo);
-            definirErroDaImagem(!imagem);
-            if (imagem) aoEscolherImagem(arquivo);
+            const recusa = recusaDeFoto(arquivo);
+            if (recusa) {
+              definirErroDaImagem(
+                !ehImagem(arquivo) && !ehHeic(arquivo)
+                  ? "Escolha um arquivo de imagem (JPG, PNG ou WebP)."
+                  : recusa,
+              );
+              return;
+            }
+            definirErroDaImagem(null);
+            aoEscolherImagem(arquivo);
           }}
         />
         <Button
@@ -209,7 +217,7 @@ export function CriarBannerComIa({
         </Button>
         {erroDaImagem && (
           <p role="alert" className="text-sm text-zinc-300">
-            Escolha um arquivo de imagem (JPG, PNG ou WebP).
+            {erroDaImagem}
           </p>
         )}
       </section>

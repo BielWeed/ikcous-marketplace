@@ -279,8 +279,12 @@ export function PoliticaDeDevolucaoSection({
   const [salva, setSalva] = useState<PoliticaDevolucao | null>(null);
   const [form, setForm] = useState<FormDaPolitica | null>(null);
   const [erroDeLeitura, setErroDeLeitura] = useState(false);
+  const [recarregando, setRecarregando] = useState(false);
+  const [edicaoAguardandoReleitura, setEdicaoAguardandoReleitura] =
+    useState(false);
   const [salvando, setSalvando] = useState(false);
   const salvandoRef = useRef(false);
+  const leituraGeracaoRef = useRef(0);
   // "Mesmo endereço da loja": só apresentação. Marcada = `endereco_devolucao`
   // vazio, que já era "usa o endereço da loja". A entrega na loja exige endereço.
   const [mesmoEndereco, setMesmoEndereco] = useState(true);
@@ -324,7 +328,9 @@ export function PoliticaDeDevolucaoSection({
   // cima da política nova (`reaplicarNaPolitica`). As outras releituras
   // (abrir a tela, "Tentar de novo", resposta estranha depois de gravar)
   // mostram o banco como está, como antes.
-  // Liga só no caminho da recusa LST01; `carregar` o consome (e desliga) ao começar.
+  // Liga só no caminho da recusa LST01; `carregar` só o consome (e desliga)
+  // quando a releitura realmente consegue trazer a política nova — se a rede
+  // cair no meio, "Tentar de novo" continua reaplicando a edição dela.
   const reaplicarNaLeituraRef = useRef(false);
   const aplicarSemPerderAEdicao = useCallback(
     (reaplicarAEdicao: boolean, p: PoliticaDevolucao) => {
@@ -353,17 +359,17 @@ export function PoliticaDeDevolucaoSection({
     { readonly de: string; readonly para: string }[] | null
   >(null);
 
-  const carregar = useCallback(async () => {
-    const reaplicarAEdicao = reaplicarNaLeituraRef.current;
-    reaplicarNaLeituraRef.current = false;
+  const carregar = useCallback(async (): Promise<boolean> => {
+    const minhaGeracao = ++leituraGeracaoRef.current;
     setErroDeLeitura(false);
+    setRecarregando(true);
     renomeadasNaLeituraRef.current = [];
     try {
       // Rede que conecta e não responde: sem prazo a tela ficava em "Carregando
       // política…" para sempre, sem o "Tentar de novo". Estourou: cai no `catch`
       // abaixo, que mostra o erro com o botão. Só encerra a ESPERA da tela: a
-      // leitura abandonada que chegar tarde é descartada pelo próprio prazo,
-      // então não sobrescreve a tela de uma nova tentativa.
+      // leitura abandonada que chegar tarde é descartada pelo próprio prazo e
+      // pela geração, então não sobrescreve a tela de uma nova tentativa.
       const { data, error } = await aguardarComPrazo(
         Promise.resolve(
           supabase
@@ -375,18 +381,25 @@ export function PoliticaDeDevolucaoSection({
         PRAZO_DA_CONSULTA_DO_PAINEL_MS,
         () => erroDeConsultaSemResposta(),
       );
+      if (!ativoRef.current || minhaGeracao !== leituraGeracaoRef.current) {
+        return false;
+      }
       const durante = renomeadasNaLeituraRef.current ?? [];
       renomeadasNaLeituraRef.current = null;
-      if (!ativoRef.current) return;
       if (error) {
         setErroDeLeitura(true);
-        return;
+        setRecarregando(false);
+        return false;
       }
       const lida = data ? lerPolitica(data) : PADRAO;
       if (!lida) {
         setErroDeLeitura(true);
-        return;
+        setRecarregando(false);
+        return false;
       }
+      const reaplicarAEdicao = reaplicarNaLeituraRef.current;
+      reaplicarNaLeituraRef.current = false;
+      setEdicaoAguardandoReleitura(false);
       aplicarSemPerderAEdicao(reaplicarAEdicao, {
         ...lida,
         categorias_sem_troca: durante.reduce(
@@ -394,9 +407,17 @@ export function PoliticaDeDevolucaoSection({
           lida.categorias_sem_troca,
         ),
       });
+      setRecarregando(false);
+      return true;
     } catch {
-      renomeadasNaLeituraRef.current = null;
-      if (ativoRef.current) setErroDeLeitura(true);
+      if (minhaGeracao === leituraGeracaoRef.current) {
+        renomeadasNaLeituraRef.current = null;
+        if (ativoRef.current) {
+          setErroDeLeitura(true);
+          setRecarregando(false);
+        }
+      }
+      return false;
     }
   }, [aplicarSemPerderAEdicao]);
 
@@ -482,9 +503,21 @@ export function PoliticaDeDevolucaoSection({
         <p className="text-xs font-bold text-red-300">
           Não consegui carregar a política de devolução.
         </p>
+        {edicaoAguardandoReleitura && (
+          <p className="text-xs text-zinc-300">
+            O que você mudou continua guardado e voltará assim que carregar.
+          </p>
+        )}
         <button
           type="button"
-          onClick={() => void carregar()}
+          onClick={() => {
+            const recuperandoConflito = reaplicarNaLeituraRef.current;
+            void carregar().then((releu) => {
+              if (recuperandoConflito && releu && ativoRef.current) {
+                toast.error(AVISO_DA_POLITICA_MUDOU);
+              }
+            });
+          }}
           className="min-h-11 rounded-xl border border-solid border-admin-border bg-white/5 px-4 text-[11px] font-bold text-zinc-200"
         >
           Tentar de novo
@@ -493,7 +526,7 @@ export function PoliticaDeDevolucaoSection({
     );
   }
 
-  if (!form) {
+  if (!form || (recarregando && !salvando)) {
     return (
       <p className="flex items-center gap-2 text-xs text-zinc-400">
         <Loader2 className="size-4 animate-spin" />
@@ -623,11 +656,19 @@ export function PoliticaDeDevolucaoSection({
       );
       if (ehListaQueMudou(error)) {
         // Nada gravou. Relê e reaplica a edição dela por cima da política
-        // nova: o que ela mudou continua na tela, para revisar e salvar.
+        // nova: o que ela mudou continua na tela, para revisar e salvar. Se a
+        // releitura falhar na rede fraca, a intenção de reaplicar continua
+        // guardada para o "Tentar de novo".
         haptic.error();
         reaplicarNaLeituraRef.current = true;
-        await carregar();
-        toast.error(AVISO_DA_POLITICA_MUDOU);
+        setEdicaoAguardandoReleitura(true);
+        const releu = await carregar();
+        if (!ativoRef.current) return;
+        toast.error(
+          releu
+            ? AVISO_DA_POLITICA_MUDOU
+            : "A política de trocas foi mudada em outro aparelho, mas não consegui buscar a versão nova agora. Toque em Tentar de novo — o que você mudou continua guardado.",
+        );
         return;
       }
       if (error) {

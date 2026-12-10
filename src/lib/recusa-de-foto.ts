@@ -1,5 +1,5 @@
 /** HEIC/HEIF (iPhone/Samsung): o navegador não abre, então não dá para reduzir. */
-const ehHeic = (f: File) =>
+export const ehHeic = (f: File) =>
   /^image\/hei[cf]/i.test(f.type) || /\.hei[cf]$/i.test(f.name);
 
 /**

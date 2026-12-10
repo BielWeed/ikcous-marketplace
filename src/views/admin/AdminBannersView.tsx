@@ -2338,7 +2338,7 @@ export const AdminBannersView = memo(function AdminBannersView({
     await enviarArquivo(file);
   };
 
-  const enviarArquivo = async (file: File) => {
+  const enviarArquivo = async (file: File, aoIniciar?: () => void) => {
     const recusa = recusaDeFoto(file);
     if (recusa) {
       toast.error(recusa);
@@ -2359,6 +2359,8 @@ export const AdminBannersView = memo(function AdminBannersView({
       );
       return;
     }
+
+    aoIniciar?.();
 
     const geracaoDoUpload = geracaoDoEditor.current;
     const campo = campoDeImagem;
@@ -3316,8 +3318,7 @@ export const AdminBannersView = memo(function AdminBannersView({
                   produtoInicial={selectedProduct?.name}
                   aoTerAlgoParaPerder={informarTelaDaIa}
                   aoEscolherImagem={(file) => {
-                    setTela("editor");
-                    enviarArquivo(file);
+                    void enviarArquivo(file, () => setTela("editor"));
                   }}
                 />
               ) : (

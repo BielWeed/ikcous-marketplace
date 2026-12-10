@@ -1,3 +1,4 @@
+import { ehEscapeSintetico } from "@/lib/escape-sintetico";
 import { cn } from "@/lib/utils";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { HelpCircle, type LucideIcon, X } from "lucide-react";
@@ -29,6 +30,9 @@ export function FolhaDoPainel({
   rodape,
   descricao,
   variante = "padrao",
+  fecharDesabilitado = false,
+  ignorarEscapeSintetico = false,
+  sobreposicao,
   className,
   children,
 }: {
@@ -40,6 +44,12 @@ export function FolhaDoPainel({
   readonly rodape?: ReactNode;
   readonly descricao?: ReactNode;
   readonly variante?: "padrao" | "escolha";
+  /** Bloqueia fechar pelo X, Esc ou toque fora (ex.: gravação em andamento). */
+  readonly fecharDesabilitado?: boolean;
+  /** Ignora o Escape sintético disparado pelo AdminLayout em transições. */
+  readonly ignorarEscapeSintetico?: boolean;
+  /** Camada interna acima da folha (ex.: pergunta de descarte); o fundo vira `inert`. */
+  readonly sobreposicao?: ReactNode;
   readonly className?: string;
   readonly children: ReactNode;
 }) {
@@ -62,7 +72,7 @@ export function FolhaDoPainel({
     <DialogPrimitive.Root
       open={aberta}
       onOpenChange={(abrir) => {
-        if (!abrir) onFechar();
+        if (!abrir && !fecharDesabilitado) onFechar();
       }}
     >
       <DialogPrimitive.Portal>
@@ -76,6 +86,20 @@ export function FolhaDoPainel({
           )}
         />
         <DialogPrimitive.Content
+          onEscapeKeyDown={(evento) => {
+            if (
+              fecharDesabilitado ||
+              (ignorarEscapeSintetico && ehEscapeSintetico(evento))
+            ) {
+              evento.preventDefault();
+            }
+          }}
+          onPointerDownOutside={(evento) => {
+            if (fecharDesabilitado) evento.preventDefault();
+          }}
+          onInteractOutside={(evento) => {
+            if (fecharDesabilitado) evento.preventDefault();
+          }}
           onOpenAutoFocus={(evento) => {
             origemRef.current =
               document.activeElement instanceof HTMLElement
@@ -109,20 +133,25 @@ export function FolhaDoPainel({
               <DialogPrimitive.Title
                 ref={tituloRef}
                 tabIndex={-1}
+                inert={!!sobreposicao}
                 className="text-xl font-bold leading-[26px] text-white outline-none"
               >
                 {titulo}
               </DialogPrimitive.Title>
             </>
           ) : (
-            <div className="mb-4 flex shrink-0 items-center justify-between gap-3 border-b border-admin-border pb-4">
+            <div
+              inert={!!sobreposicao}
+              className="mb-4 flex shrink-0 items-center justify-between gap-3 border-b border-admin-border pb-4"
+            >
               <DialogPrimitive.Title className="flex min-w-0 items-center gap-2 text-sm font-black uppercase tracking-[0.2em] text-admin-gold">
                 <Icone aria-hidden="true" className="size-5 shrink-0" />
                 <span className="min-w-0">{titulo}</span>
               </DialogPrimitive.Title>
               <DialogPrimitive.Close
                 aria-label="Fechar"
-                className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-solid border-admin-border-strong bg-admin-raised text-zinc-400 transition-colors hover:bg-admin-hover hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-admin-gold"
+                disabled={fecharDesabilitado}
+                className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-solid border-admin-border-strong bg-admin-raised text-zinc-400 transition-colors hover:bg-admin-hover hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-admin-gold disabled:pointer-events-none disabled:opacity-40"
               >
                 <X aria-hidden="true" className="size-5" />
               </DialogPrimitive.Close>
@@ -130,6 +159,7 @@ export function FolhaDoPainel({
           )}
 
           <div
+            inert={!!sobreposicao}
             className={cn(
               "custom-scrollbar flex-1 overflow-y-auto text-zinc-300",
               escolha ? "mt-2 space-y-4" : "space-y-6 pb-6 pr-1 text-sm",
@@ -144,10 +174,14 @@ export function FolhaDoPainel({
           </div>
 
           {rodape != null && (
-            <div className="flex shrink-0 justify-end border-t border-admin-border pt-4">
+            <div
+              inert={!!sobreposicao}
+              className="flex shrink-0 justify-end border-t border-admin-border pt-4"
+            >
               {rodape}
             </div>
           )}
+          {sobreposicao}
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>
     </DialogPrimitive.Root>

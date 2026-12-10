@@ -76,12 +76,17 @@ import { chavePublicaMercadoPago } from "@/config/configuracaoDaLoja";
 import { NOMES_DO_PAINEL, type TelaDoPainel } from "@/config/nomes-do-painel";
 import { useStore } from "@/contexts/StoreContext";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
+import { useRevalidarAoVoltar } from "@/hooks/useRevalidarAoVoltar";
 import { transportadoraVendeForaDaCidade } from "@/lib/aviso-transportadora-sem-pagamento";
-import { pagamentoOnlineLigado } from "@/lib/flags";
 import { formasPagamentoNaEntregaValidas } from "@/lib/formas-de-pagamento-na-entrega";
 import { AINDA_NAO_APARECE_PARA_AS_CLIENTES } from "@/lib/loja-pronta";
-import { publicarPagamentoPeloApp } from "@/lib/pagamento-pelo-app-no-painel";
+import {
+  publicarPagamentoPeloApp,
+  useChaveDoPixPeloApp,
+  usePagamentoPeloApp,
+} from "@/lib/pagamento-pelo-app-no-painel";
 import { pixConfiguradoNoBuild } from "@/lib/pix-configurado-no-build";
+import { relerPagamentoPeloAppNoPainel } from "@/lib/reler-pagamento-pelo-app";
 import { supabase } from "@/lib/supabase";
 import { cn } from "@/lib/utils";
 import { lazyRetentavel } from "@/utils/lazyRetentavel";
@@ -857,6 +862,10 @@ export const AdminSettingsView = memo(function AdminSettingsView({
     () => setRelerCartaoGatilho((n) => n + 1),
     [],
   );
+  const relerRecebimentos = useCallback(() => {
+    relerCartao();
+    void relerPagamentoPeloAppNoPainel();
+  }, [relerCartao]);
 
   // Espelha a soma das pendências para o App (onSetDirty = setIsAdminDirty):
   // é o que liga as guardas de beforeunload, diálogo de navegação e popstate
@@ -916,14 +925,13 @@ export const AdminSettingsView = memo(function AdminSettingsView({
   // vitrine reflete em até 1 minuto". Estado LOCAL da sessão de
   // propósito: a ficha global (configuracaoDaLoja) não se reescreve em
   // memória, e a vitrine segue com o atraso do cache do porteiro.
-  const [pixLigado, setPixLigado] = useState(() => pagamentoOnlineLigado());
-  // Também estado local: `ligar_pix` só devolve ligado com a Public Key
-  // publicada na ficha junto (edge, mp-8), então o eco de "ligado" também
-  // acende a chave — senão o painel trocaria "Desligado" por um alarme
-  // vermelho falso até o próximo reload (ressalva da revisão de mp-9).
-  const [pixChaveOk, setPixChaveOk] = useState(() =>
-    pixConfiguradoNoBuild(chavePublicaMercadoPago() ?? undefined),
-  );
+  const pixLigado = usePagamentoPeloApp();
+  // Também acompanha o eco compartilhado: `ler` traz `public_key_na_loja` do
+  // servidor e `ligar_pix` só devolve ligado com a Public Key publicada junto
+  // (edge, mp-8), evitando alarme vermelho falso até o próximo reload.
+  const chaveDoEco = useChaveDoPixPeloApp();
+  const pixChaveOk =
+    chaveDoEco ?? pixConfiguradoNoBuild(chavePublicaMercadoPago() ?? undefined);
   const nivelDoPix: NivelDoPix = !pixLigado
     ? "off"
     : pixChaveOk
@@ -982,6 +990,7 @@ export const AdminSettingsView = memo(function AdminSettingsView({
     activeAnterior.current = active;
     if (active === false) return;
     if (voltouAAba) relerCartao();
+    void relerPagamentoPeloAppNoPainel();
     let vivo = true;
     buscarConfiguracaoDeFrete().then((resultado) => {
       if (!vivo) return;
@@ -992,6 +1001,7 @@ export const AdminSettingsView = memo(function AdminSettingsView({
       vivo = false;
     };
   }, [active, relerCartao]);
+  useRevalidarAoVoltar(active !== false, relerRecebimentos, () => !isOffline);
 
   // Transportadoras com cotação REAL ligada, só com o que esta tela JÁ leu
   // (nenhuma chamada nova): ligada, com chave salva e — quando o provedor
@@ -1193,7 +1203,7 @@ export const AdminSettingsView = memo(function AdminSettingsView({
                   {estadoDoCartao === "falhou" && (
                     <button
                       type="button"
-                      onClick={relerCartao}
+                      onClick={relerRecebimentos}
                       disabled={formasPagamentoPendente}
                       className="ajustes-secundario min-h-11"
                     >
@@ -1374,7 +1384,7 @@ export const AdminSettingsView = memo(function AdminSettingsView({
                   pagamento pelo app. Nascida FECHADA como as demais. */}
                       <SecaoColapsavel
                         titulo="Formas de pagamento"
-                        aoAbrir={relerCartao}
+                        aoAbrir={relerRecebimentos}
                         abrirGatilho={abrirPagamentosGatilho}
                         subtitulo={
                           config.pagamentoConfirmado === false
@@ -1423,12 +1433,11 @@ export const AdminSettingsView = memo(function AdminSettingsView({
                               abrirChavesGatilho={abrirChavesGatilho}
                               transportadoraVende={transportadoraVende}
                               onPixAlternado={(ligado, chaveNaLoja) => {
-                                setPixLigado(ligado);
-                                // A tela de Frete é OUTRA aba (as duas ficam montadas):
-                                // o mesmo eco do servidor vai para ela, que o usa para
-                                // avisar da transportadora sem aviso falso.
-                                // O Início lê o mesmo eco, inclusive o da chave pública:
-                                // a mesma regra do `setPixChaveOk` logo abaixo.
+                                // A tela de Frete, Ajustes e Início assinam o
+                                // mesmo eco compartilhado (`pagamento-pelo-app-no-painel`):
+                                // `chaveNaLoja` só vem preenchido no eco do `ler`
+                                // (mp-10); em `ligar_pix`/`salvar` (mp-8), a edge
+                                // só acende com a chave publicada junto.
                                 publicarPagamentoPeloApp(
                                   ligado,
                                   chaveNaLoja !== undefined
@@ -1437,23 +1446,6 @@ export const AdminSettingsView = memo(function AdminSettingsView({
                                       ? true
                                       : undefined,
                                 );
-                                // `chaveNaLoja` só vem preenchido no eco do `ler`
-                                // (mp-10): é o único dos quatro que NÃO garante chave
-                                // publicada quando `ligado` é `true` — `ler` devolve o
-                                // retrato cru da ficha (`pagamento_online`), que pode
-                                // estar ligada com a Public Key ausente (teste X6).
-                                // Com o dado do servidor em mãos, usamos ELE; sem ele
-                                // (eco de `ligar_pix`/`salvar`, que a edge só acende
-                                // com a chave publicada JUNTO — mp-8), a inferência
-                                // antiga continua válida: ligado -> chave OK. Sem esta
-                                // distinção o painel acendia "Funcionando" com o PIX
-                                // quebrado assim que o lojista abria esta seção
-                                // (achado BLOQUEIA da revisão de mp-10).
-                                if (chaveNaLoja !== undefined) {
-                                  setPixChaveOk(chaveNaLoja);
-                                } else if (ligado) {
-                                  setPixChaveOk(true);
-                                }
                               }}
                             />
                           </Suspense>

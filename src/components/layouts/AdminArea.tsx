@@ -506,6 +506,7 @@ export function AdminArea({
                       active: currentView === "admin-products",
                       // `onNavigate("admin-products", "sem-custo")`: o id é a visão.
                       visaoInicial: selectedProductId,
+                      onSetDirty: setDirtyPara("admin-products"),
                     }}
                   />
                 </DeferredTabContent>
@@ -615,6 +616,7 @@ export function AdminArea({
                       // Igual ao ramo com View Transitions: sem isto o cartão
                       // "estoque baixo" abria a lista inteira, sem filtro.
                       visaoInicial: selectedProductId,
+                      onSetDirty: setDirtyPara("admin-products"),
                     }}
                   />
                 </DeferredTabContent>

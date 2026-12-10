@@ -25,7 +25,17 @@ import { useSyncExternalStore } from "react";
  */
 let eco: boolean | null = null;
 let ecoDaChave: boolean | null = null;
+let geracao = 0;
 const ouvintes = new Set<() => void>();
+
+function aplicarEco(ligado: boolean, chaveOk?: boolean): void {
+  if (eco === ligado && (chaveOk === undefined || ecoDaChave === chaveOk)) {
+    return;
+  }
+  eco = ligado;
+  if (chaveOk !== undefined) ecoDaChave = chaveOk;
+  for (const ouvinte of ouvintes) ouvinte();
+}
 
 export function pagamentoPeloAppAgora(): boolean {
   return eco ?? pagamentoOnlineLigado();
@@ -40,16 +50,29 @@ export function publicarPagamentoPeloApp(
   ligado: boolean,
   chaveOk?: boolean,
 ): void {
-  if (eco === ligado && (chaveOk === undefined || ecoDaChave === chaveOk)) {
-    return;
-  }
-  eco = ligado;
-  if (chaveOk !== undefined) ecoDaChave = chaveOk;
-  for (const ouvinte of ouvintes) ouvinte();
+  geracao += 1;
+  aplicarEco(ligado, chaveOk);
+}
+
+/**
+ * Abre uma releitura do servidor. A função devolvida só aplica a resposta se
+ * nada mais novo (publicação ou outra releitura) tiver acontecido no meio.
+ * A leitura em si mora em `reler-pagamento-pelo-app.ts`: este módulo fica sem
+ * banco, para as regras puras que o importam rodarem sem `.env`.
+ */
+export function iniciarReleituraDoPagamentoPeloApp(): (
+  ligado: boolean,
+  chaveOk?: boolean,
+) => void {
+  const minhaGeracao = ++geracao;
+  return (ligado, chaveOk) => {
+    if (minhaGeracao === geracao) aplicarEco(ligado, chaveOk);
+  };
 }
 
 /** Só para teste: volta a palavra ao retrato do boot. */
 export function esquecerEcoDoPagamentoPeloApp(): void {
+  geracao += 1;
   eco = null;
   ecoDaChave = null;
   for (const ouvinte of ouvintes) ouvinte();
