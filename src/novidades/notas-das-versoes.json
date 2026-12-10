@@ -1,4 +1,14 @@
 {
+  "1.5.293": {
+    "titulo": "Compartilhar e devolução",
+    "novidades": [],
+    "correcoes": [
+      "Compartilhar um produto com uma opção esgotada escolhida não faz mais o produto inteiro parecer esgotado.",
+      "Os modelos de mensagem não saem mais com palavras repetidas quando o produto tem preços diferentes.",
+      "O código de postagem da devolução aparece inteiro no celular."
+    ],
+    "melhorias": []
+  },
   "1.5.292": {
     "titulo": "Letra grande, iPhone e caixa",
     "novidades": [],

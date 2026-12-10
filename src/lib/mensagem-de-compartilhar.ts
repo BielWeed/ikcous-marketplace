@@ -76,20 +76,31 @@ export function montarMensagemDeCompartilhar(
     ? // Uma passada só, com FUNÇÃO: string no lugar do valor faria "$&"/"$1"
       // do nome virarem padrão de substituição, e o nome com "[preco]"
       // seria trocado de novo pela etapa seguinte.
-      modelo.replace(
-        dados.aPartirDe
-          ? /\bpor\s+apenas\s+\[preco\]|\bpor\s+\[preco\]|\[(nome|preco|link)\]/gi
-          : /\[(nome|preco|link)\]/gi,
-        (_marcador, qual: string | undefined) => {
-          if (!qual) return `a partir de ${dados.preco}`;
-          const tipo = qual.toLowerCase();
-          if (tipo === "nome") return dados.nome;
-          if (tipo === "preco") {
-            return dados.aPartirDe ? `a partir de ${dados.preco}` : dados.preco;
-          }
-          return dados.link;
-        },
-      )
+      dados.aPartirDe
+      ? modelo.replace(
+          /\ba\s+partir\s+de\s+\[preco\]|\b(baixou|caiu)\s+para\s+\[preco\]|\b(?:por\s+apenas|por|para|de)\s+\[preco\]|\[(nome|preco|link)\]/gi,
+          (
+            _marcador,
+            verbo: string | undefined,
+            qual: string | undefined,
+          ) => {
+            if (verbo) return `${verbo}: a partir de ${dados.preco}`;
+            if (!qual) return `a partir de ${dados.preco}`;
+            const tipo = qual.toLowerCase();
+            if (tipo === "nome") return dados.nome;
+            if (tipo === "preco") return `a partir de ${dados.preco}`;
+            return dados.link;
+          },
+        )
+      : modelo.replace(
+          /\[(nome|preco|link)\]/gi,
+          (_marcador, qual: string) => {
+            const tipo = qual.toLowerCase();
+            if (tipo === "nome") return dados.nome;
+            if (tipo === "preco") return dados.preco;
+            return dados.link;
+          },
+        )
     : `${apararFimDoPrefixo(modelo)} ${dados.nome} ${dados.aPartirDe ? "a partir de" : "por"} ${dados.preco}`.trimStart();
   return {
     texto,

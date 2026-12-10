@@ -60,6 +60,7 @@ import { limparTelefoneBrasileiro } from "@/lib/telefone-br";
 import { textoEstoqueBaixo, textoSoRestam } from "@/lib/texto-estoque-baixo";
 import { textoSemControlesDeDirecao } from "@/lib/texto-sem-controles-de-direcao";
 import { cn, reaisComEspacoComum as reais } from "@/lib/utils";
+import { produtoDisponivel } from "@/lib/vitrine";
 import type { Product, ProductVariant, View } from "@/types";
 import { dividirEmAtributos } from "@/utils/atributos-da-variacao";
 import { triggerFlyingCartAnimation } from "@/utils/cartAnimation";
@@ -1167,17 +1168,24 @@ export const ProductView = React.memo(function ProductView({
       setLinkParaCopiar(null);
       // O texto de compartilhar vem dos presets de Minha loja (mensagem pronta
       // com [nome], [preco] e [link]); a regra de montagem é a MESMA da prévia
-      // que a lojista aprova (`montarMensagemDeCompartilhar`).
+      // que a lojista aprova (`montarMensagemDeCompartilhar`). Preço segue a
+      // escolha na página; só a opção esgotada não pode fazer o produto inteiro
+      // parecer esgotado (o link abre sem opção escolhida).
+      const soAEscolhaEsgotou =
+        isOutOfStock && !produtoPausado && produtoDisponivel(product);
+      const vitrineDoLink = soAEscolhaEsgotou
+        ? precoDeVitrine(product)
+        : vitrine;
       const {
         texto: textoDoShare,
         temLink: temMarcadorDeLink,
         completa: textoParaCopiar,
       } = montarMensagemDeCompartilhar(config.shareText, {
         nome: product.name,
-        preco: reais(precoExibido),
+        preco: reais(vitrineDoLink?.preco ?? precoExibido),
         link: urlDoProduto,
-        aPartirDe: Boolean(vitrine?.aPartirDe),
-        esgotado: isOutOfStock,
+        aPartirDe: Boolean(vitrineDoLink?.aPartirDe),
+        esgotado: isOutOfStock && !soAEscolhaEsgotou,
       });
       const shareData = {
         title: product.name,

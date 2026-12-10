@@ -153,12 +153,12 @@ describe("ProductView — compartilhar leva o preço da variação escolhida", (
     vi.unstubAllGlobals();
   });
 
-  async function montar() {
+  async function montar(dados: Product = produto) {
     const { ProductView } = await import("@/views/customer/ProductView");
     await act(async () => {
       raiz.render(
         <ProductView
-          product={produto}
+          product={dados}
           isFavorite={false}
           onToggleFavorite={() => {}}
           onAddToCart={() => {}}
@@ -212,6 +212,18 @@ describe("ProductView — compartilhar leva o preço da variação escolhida", (
     await montar();
     const texto = await compartilhar();
     expect(texto).toContain("Camisa Compartilhavel a partir de R$ 80,00");
+    expect(texto).not.toContain("90,00");
+  });
+
+  it("variação escolhida esgota enquanto outra segue disponível: compartilhar ainda anuncia o produto disponível", async () => {
+    await montar();
+    await escolherG();
+    await montar({
+      ...produto,
+      variants: [variantes[0], { ...variantes[1], stockIncrement: 0 }],
+    });
+    const texto = await compartilhar();
+    expect(texto).toContain("Camisa Compartilhavel por R$ 80,00");
     expect(texto).not.toContain("90,00");
   });
 });

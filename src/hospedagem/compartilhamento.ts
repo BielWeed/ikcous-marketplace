@@ -9,7 +9,11 @@ import type {
   HospedagemConfig,
   MotivoOg,
 } from "./contrato";
-import { montarConsultaDeVariacoes, precoDaPrevia } from "./precoDaPrevia";
+import {
+  esgotadoNaPrevia,
+  montarConsultaDeVariacoes,
+  precoComFaixaDaPrevia,
+} from "./precoDaPrevia";
 import { VARY_DA_PREVIA, ehRoboDaPrevia } from "./roboDaPrevia";
 
 export const PRAZO_MS = 2500;
@@ -17,7 +21,7 @@ export const CORPO_MAXIMO = 64 * 1024;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CAMINHOS_DE_PRODUTO = new Set(["/product-detail", "/product-detail/"]);
-const COLUNAS = "id,nome,descricao,preco_venda,imagem_url,imagem_urls";
+const COLUNAS = "id,nome,descricao,preco_venda,estoque,imagem_url,imagem_urls";
 
 type ConexaoComBanco = Extract<ConexaoDaHospedagem, { kind: "database" }>;
 
@@ -25,6 +29,7 @@ export interface ProdutoPublico {
   readonly nome?: unknown;
   readonly descricao?: unknown;
   readonly preco_venda?: unknown;
+  readonly estoque?: unknown;
   readonly imagem_url?: unknown;
   readonly imagem_urls?: unknown;
 }
@@ -200,19 +205,28 @@ export function montarHtml(
   // prévia (decisão do dono, 11/09/2026).
   // O número é o preço de VITRINE (menor preço das opções à venda), o mesmo do
   // card e da página; sem variações utilizáveis é o `preco_venda` base.
-  const precoNumerico =
-    typeof produto.preco_venda === "number"
-      ? precoDaPrevia(produto.preco_venda, variacoes)
-      : Number.NaN;
+  const { preco: precoNumerico, aPartirDe } = precoComFaixaDaPrevia(
+    typeof produto.preco_venda === "number" ? produto.preco_venda : Number.NaN,
+    variacoes,
+  );
   const preco =
     Number.isFinite(precoNumerico) && precoNumerico > 0
       ? escaparHtml(
-          `R$ ${precoNumerico.toLocaleString("pt-BR", {
-            minimumFractionDigits: 2,
-            maximumFractionDigits: 2,
-          })}`,
+          `${aPartirDe ? "a partir de " : ""}R$ ${precoNumerico.toLocaleString(
+            "pt-BR",
+            {
+              minimumFractionDigits: 2,
+              maximumFractionDigits: 2,
+            },
+          )}`,
         )
       : "";
+  // O que vai depois do nome no og:title: "Esgotado" quando a página do
+  // produto mostra esse selo (a mesma conta de estoque do middleware), senão o
+  // preço; sem nenhum dos dois, nada — e sem espaço sobrando antes da barra.
+  const destaque = esgotadoNaPrevia(produto.estoque, variacoes)
+    ? "Esgotado"
+    : preco;
   // `imagem_urls` é o DEFAULT `[]` da coluna com frequência — um array vazio
   // não pode apagar `imagem_url` (decisão do dono, 11/09/2026). Ordem: cada
   // item de `imagem_urls`, DEPOIS `imagem_url`.
@@ -244,7 +258,7 @@ export function montarHtml(
     '<meta charset="UTF-8">',
     `<title>${nome} | ${loja}</title>`,
     `<meta name="description" content="${descricao}">`,
-    `<meta property="og:title" content="${nome} ${preco ? `- ${preco}` : ""} | ${loja}">`,
+    `<meta property="og:title" content="${nome}${destaque ? ` - ${destaque}` : ""} | ${loja}">`,
     `<meta property="og:description" content="${descricao}">`,
     '<meta property="og:type" content="product">',
     `<meta property="og:url" content="${url}">`,

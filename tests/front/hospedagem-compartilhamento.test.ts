@@ -75,7 +75,11 @@ function fetchComProduto(lista: unknown, init?: ResponseInit) {
   const chamadas: { url: string; init: RequestInit | undefined }[] = [];
   const impl = vi.fn(
     async (url: string | URL | Request, chamadaInit?: RequestInit) => {
-      chamadas.push({ url: String(url), init: chamadaInit });
+      const alvo = String(url);
+      chamadas.push({ url: alvo, init: chamadaInit });
+      if (alvo.includes("/rest/v1/product_variants")) {
+        return new Response("[]", { status: 200, ...init });
+      }
       return new Response(JSON.stringify(lista), { status: 200, ...init });
     },
   );
@@ -94,12 +98,12 @@ describe("funções puras", () => {
   });
   it("consulta explícita: colunas fechadas, id codificado, limit=1", () => {
     expect(montarConsulta(ORIGEM, ID)).toBe(
-      `${ORIGEM}/rest/v1/vw_produtos_public?id=eq.${ID}&select=id,nome,descricao,preco_venda,imagem_url,imagem_urls&limit=1`,
+      `${ORIGEM}/rest/v1/vw_produtos_public?id=eq.${ID}&select=id,nome,descricao,preco_venda,estoque,imagem_url,imagem_urls&limit=1`,
     );
     // id com caractere especial de query (&, =, ,) tem de ir CODIFICADO: sem
     // isto, "1&limit=0,2" injetaria parâmetros extra na consulta ao PostgREST.
     expect(montarConsulta(ORIGEM, "1&limit=0,2")).toBe(
-      `${ORIGEM}/rest/v1/vw_produtos_public?id=eq.1%26limit%3D0%2C2&select=id,nome,descricao,preco_venda,imagem_url,imagem_urls&limit=1`,
+      `${ORIGEM}/rest/v1/vw_produtos_public?id=eq.1%26limit%3D0%2C2&select=id,nome,descricao,preco_venda,estoque,imagem_url,imagem_urls&limit=1`,
     );
   });
   it("imagem só https em host permitido ou na própria loja", () => {
@@ -401,7 +405,7 @@ describe("worker", () => {
     );
   });
 
-  it("preco_venda 0 não aparece no og:title", async () => {
+  it("preco_venda 0 não aparece no og:title e não deixa espaço duplo", async () => {
     const { env } = ambiente();
     const { impl } = fetchComProduto([{ ...produto, preco_venda: 0 }]);
     const r = await criarWorker(config(), { fetchImpl: impl }).fetch(
@@ -412,7 +416,7 @@ describe("worker", () => {
     );
     const html = await r.text();
     expect(html).toContain(
-      '<meta property="og:title" content="Tênis &quot;Aero&quot; &lt;novo&gt;  | Loja &amp; Cia">',
+      '<meta property="og:title" content="Tênis &quot;Aero&quot; &lt;novo&gt; | Loja &amp; Cia">',
     );
     expect(html).not.toContain("R$");
   });
@@ -566,6 +570,7 @@ describe("worker", () => {
     function fetchPorRota(
       respostaDasVariacoes: () => Response | Promise<Response>,
       baseDoProduto = 50,
+      estoqueDoProduto?: unknown,
     ) {
       const chamadas: string[] = [];
       const impl = vi.fn(async (url: string | URL | Request) => {
@@ -574,7 +579,15 @@ describe("worker", () => {
         if (alvo.includes("/rest/v1/product_variants"))
           return respostaDasVariacoes();
         return new Response(
-          JSON.stringify([{ ...produto, preco_venda: baseDoProduto }]),
+          JSON.stringify([
+            {
+              ...produto,
+              preco_venda: baseDoProduto,
+              ...(estoqueDoProduto !== undefined
+                ? { estoque: estoqueDoProduto }
+                : {}),
+            },
+          ]),
           { status: 200 },
         );
       });
@@ -595,7 +608,7 @@ describe("worker", () => {
       )?.[1];
     }
 
-    it("base 50, P a 40 e G a 90, as duas com estoque -> R$ 40,00 (o que o card e a página mostram)", async () => {
+    it("base 50, P a 40 e G a 90, as duas com estoque -> 'a partir de R$ 40,00' (igual middleware)", async () => {
       const { impl, chamadas } = fetchPorRota(
         () =>
           new Response(
@@ -607,7 +620,7 @@ describe("worker", () => {
           ),
       );
       expect(await ogTitle(impl as unknown as typeof fetch)).toBe(
-        "Tênis &quot;Aero&quot; &lt;novo&gt; - R$ 40,00 | Loja &amp; Cia",
+        "Tênis &quot;Aero&quot; &lt;novo&gt; - a partir de R$ 40,00 | Loja &amp; Cia",
       );
       // A leitura das variações é a MESMA da página: só as 4 colunas que a
       // regra de preço usa, filtradas pelo produto.
@@ -618,6 +631,56 @@ describe("worker", () => {
             `${ORIGEM}/rest/v1/product_variants?product_id=eq.${ID}&select=name,active,stock_increment,price_override`,
         ),
       ).toBe(true);
+    });
+
+    it("produto sem variações com estoque 0: og:title anuncia 'Esgotado' em vez do preço", async () => {
+      const { impl } = fetchPorRota(
+        () => new Response("[]", { status: 200 }),
+        50,
+        0,
+      );
+      expect(await ogTitle(impl as unknown as typeof fetch)).toBe(
+        "Tênis &quot;Aero&quot; &lt;novo&gt; - Esgotado | Loja &amp; Cia",
+      );
+    });
+
+    it("grade legada com Cor em estoque e Tamanho zerado: og:title anuncia 'Esgotado'", async () => {
+      const { impl } = fetchPorRota(
+        () =>
+          new Response(
+            JSON.stringify([
+              {
+                name: "Cor",
+                active: true,
+                stock_increment: 5,
+                price_override: null,
+              },
+              {
+                name: "Tamanho",
+                active: true,
+                stock_increment: 0,
+                price_override: null,
+              },
+            ]),
+            { status: 200 },
+          ),
+        50,
+        5,
+      );
+      expect(await ogTitle(impl as unknown as typeof fetch)).toBe(
+        "Tênis &quot;Aero&quot; &lt;novo&gt; - Esgotado | Loja &amp; Cia",
+      );
+    });
+
+    it("consulta de variações falhou com estoque 0: não afirma Esgotado sem prova (igual middleware)", async () => {
+      const { impl } = fetchPorRota(
+        () => new Response('{"code":"42501"}', { status: 401 }),
+        50,
+        0,
+      );
+      expect(await ogTitle(impl as unknown as typeof fetch)).toBe(
+        "Tênis &quot;Aero&quot; &lt;novo&gt; - R$ 50,00 | Loja &amp; Cia",
+      );
     });
 
     it("variação sem estoque não puxa o preço: G a 90 com estoque e P a 40 esgotada -> R$ 90,00", async () => {

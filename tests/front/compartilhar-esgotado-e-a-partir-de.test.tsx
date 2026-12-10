@@ -10,6 +10,7 @@ import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { PRESETS } from "@/components/admin/minha-loja/modelos-de-mensagem";
 import { montarMensagemDeCompartilhar } from "@/lib/mensagem-de-compartilhar";
 import type { Product } from "@/types";
 
@@ -182,6 +183,64 @@ describe("montarMensagemDeCompartilhar — esgotado e 'a partir de'", () => {
     );
     expect(res.texto).toBe(
       `Confira Kit $& por [preco] a partir de R$ 49,90 ${LINK}`,
+    );
+  });
+
+  it("aPartirDe em todos os modelos oficiais de Minha loja: português correto, sem 'para/de/por a partir de'", () => {
+    for (const preset of PRESETS) {
+      const res = montarMensagemDeCompartilhar(preset.text, {
+        nome: "Vestido Midi",
+        preco: "R$ 49,90",
+        link: LINK,
+        aPartirDe: true,
+      });
+      expect(res.texto, preset.name).toContain("a partir de R$ 49,90");
+      expect(res.texto, preset.name).not.toMatch(
+        /\b(por|para|de)\s+a\s+partir\s+de\b/i,
+      );
+      expect(res.texto, preset.name).not.toMatch(
+        /\ba\s+partir\s+de\s+a\s+partir\s+de\b/i,
+      );
+      expect(res.texto, preset.name).not.toMatch(/\[(nome|preco|link)\]/i);
+    }
+
+    const precoBaixou = PRESETS.find((p) => p.name === "Preço Baixou");
+    expect(precoBaixou).toBeDefined();
+    expect(
+      montarMensagemDeCompartilhar(precoBaixou!.text, {
+        nome: "Vestido Midi",
+        preco: "R$ 49,90",
+        link: LINK,
+        aPartirDe: true,
+      }).texto,
+    ).toBe(
+      `🚨 CORRE! O preço do Vestido Midi baixou: a partir de R$ 49,90. Clique no link e aproveite antes que suba de novo: ${LINK}`,
+    );
+
+    const economia = PRESETS.find((p) => p.name === "Economia Garantida");
+    expect(economia).toBeDefined();
+    expect(
+      montarMensagemDeCompartilhar(economia!.text, {
+        nome: "Vestido Midi",
+        preco: "R$ 49,90",
+        link: LINK,
+        aPartirDe: true,
+      }).texto,
+    ).toBe(
+      `💰 Economize de verdade! Vestido Midi com preço imbatível a partir de R$ 49,90 só hoje: ${LINK}`,
+    );
+
+    const ultimaChance = PRESETS.find((p) => p.name === "Última Chance");
+    expect(ultimaChance).toBeDefined();
+    expect(
+      montarMensagemDeCompartilhar(ultimaChance!.text, {
+        nome: "Vestido Midi",
+        preco: "R$ 49,90",
+        link: LINK,
+        aPartirDe: true,
+      }).texto,
+    ).toBe(
+      `⏰ Última chance de garantir o Vestido Midi pelo preço promocional a partir de R$ 49,90. Clique agora: ${LINK}`,
     );
   });
 });
