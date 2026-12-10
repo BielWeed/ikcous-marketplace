@@ -6,6 +6,7 @@
       "O arquivo para o contador passa a mostrar os pedidos pagos que foram cancelados, sem contar o valor como venda.",
       "Com internet fraca, o que foi feito sem conexão em produtos e pedidos é enviado sem travar a fila.",
       "Transportadoras e E-mail da loja não ficam mais presos em carregando quando a rede some.",
+      "No pagamento, a cliente que volta ao app vê na hora se o pedido foi pago, cancelado ou se o prazo acabou.",
       "No iPhone, o arquivo exportado de pedidos e do contador dá tempo de confirmar o download."
     ],
     "melhorias": []

@@ -557,15 +557,13 @@ describe("CheckoutView — o pagamento pendente sobrevive à recarga da página"
     expect(lerPedidoPendenteDoCheckout(USUARIO.id)).toBeNull();
   });
 
-  it("cancelado/expirado entre a saída e a volta: o aviso honesto da retomada, registro limpo, nada cobra", async () => {
+  it("cancelado/expirado entre a saída e a volta: o aviso de código que não vale mais, registro limpo, nada cobra", async () => {
     linhaDoPedido({ payment_status: "expirado", status: "cancelled" });
     guardarPedidoPendenteDoCheckout(USUARIO.id, PEDIDO);
 
     await recarregar();
 
-    expect(hospedeiro.textContent).toContain(
-      "Este pedido não está aguardando pagamento",
-    );
+    expect(hospedeiro.textContent).toContain("Este código não vale mais.");
     expect(criarPagamento).not.toHaveBeenCalled();
     expect(lerPedidoPendenteDoCheckout(USUARIO.id)).toBeNull();
   });
@@ -575,7 +573,7 @@ describe("CheckoutView — o pagamento pendente sobrevive à recarga da página"
   // cancelou o pedido: "Pagamento Confirmado!" prometeria uma separação que
   // não vai acontecer (a mesma promessa falsa que o polling já recusa em
   // checkout-pedido-cancelado-depois-de-pago-nao-promete-separacao).
-  it("pago, mas o pedido está CANCELADO: a recarga não promete separação — mostra que o pedido não aguarda pagamento, nada cobra", async () => {
+  it("pago, mas o pedido está CANCELADO: a recarga não promete separação — diz que o pagamento foi recebido, nada cobra", async () => {
     linhaDoPedido({ payment_status: "pago", status: "cancelled" });
     guardarPedidoPendenteDoCheckout(USUARIO.id, PEDIDO);
 
@@ -583,7 +581,7 @@ describe("CheckoutView — o pagamento pendente sobrevive à recarga da página"
 
     expect(hospedeiro.textContent).not.toContain("Pagamento Confirmado!");
     expect(hospedeiro.textContent).toContain(
-      "Este pedido não está aguardando pagamento",
+      "Este pedido foi cancelado, mas o seu pagamento foi recebido.",
     );
     expect(hospedeiro.textContent).not.toContain(FINALIZE);
     expect(criarPagamento).not.toHaveBeenCalled();
@@ -979,15 +977,13 @@ describe("CheckoutView — o pagamento pendente sobrevive à recarga da página"
     expect(lerPedidoPendenteDoCheckout(USUARIO.id)).toBeNull();
   });
 
-  it("CONTROLE: recarga com 'expirado' (sem pagamento) segue com o texto genérico, sem o aviso de pagamento recebido", async () => {
+  it("CONTROLE: recarga com 'expirado' (sem pagamento) mostra o código encerrado, sem o aviso de pagamento recebido", async () => {
     linhaDoPedido({ payment_status: "expirado", status: "cancelled" });
     guardarPedidoPendenteDoCheckout(USUARIO.id, PEDIDO);
 
     await recarregar();
 
-    expect(hospedeiro.textContent).toContain(
-      "Este pedido não está aguardando pagamento",
-    );
+    expect(hospedeiro.textContent).toContain("Este código não vale mais.");
     expect(hospedeiro.textContent).not.toContain("Pagamento Recebido");
     expect(hospedeiro.textContent).not.toContain(AVISO_DA_LOJA_VAI_CONTATAR);
   });
