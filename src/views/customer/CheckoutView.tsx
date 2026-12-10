@@ -196,6 +196,10 @@ import {
   limparPedidoSemResposta,
 } from "@/lib/pedido-sem-resposta";
 import {
+  podeRetomarPagamento,
+  statusPodeRetomarPagamento,
+} from "@/lib/pode-retomar-pagamento";
+import {
   PRAZO_DA_CONSULTA_DO_CHECKOUT_MS,
   aguardarComPrazo,
   erroDeConsultaSemResposta,
@@ -256,6 +260,7 @@ import type {
   CartItem,
   Customer,
   PaymentMethod,
+  PaymentStatus,
   ShippingOption,
   View,
 } from "@/types";
@@ -2776,7 +2781,7 @@ export function CheckoutViewDaConta({
     supabase
       .from("marketplace_orders")
       .select(
-        "total, metodo_online, gateway_payment_id, payment_status, status, user_id, parcelas",
+        "total, metodo_online, gateway_payment_id, payment_status, status, user_id, parcelas, expires_at",
       )
       .eq("id", retomarPedidoId)
       .maybeSingle()
@@ -2884,24 +2889,15 @@ export function CheckoutViewDaConta({
           setRetomadaBloqueadaPorSentinela(true);
           return;
         }
-        // Pedido que já não espera pagamento (pago, cancelado, expirado — a
-        // lista de pedidos pode estar desatualizada): nada monta, nada chama
-        // a edge. Só valores CONHECIDOS bloqueiam; campo ausente segue para a
-        // edge, que recusa o que não é cobrável.
-        const { status, payment_status: statusPagamento } = data as {
+        const {
+          status,
+          payment_status: statusPagamento,
+          expires_at: expiraEm,
+        } = data as {
           status?: unknown;
           payment_status?: unknown;
+          expires_at?: unknown;
         };
-        if (
-          (typeof status === "string" && status !== "pending") ||
-          (typeof statusPagamento === "string" &&
-            statusPagamento !== "aguardando" &&
-            statusPagamento !== "recusado")
-        ) {
-          setRetomadaSemPagamentoPendente(true);
-          return;
-        }
-        setValorDoPedido(Number((data as { total: unknown }).total ?? 0));
         const metodo = (data as { metodo_online?: unknown }).metodo_online;
         // Lacuna L2 (02/10/2026): reload no meio do 3DS (ou do "em análise")
         // com o id REAL da order de cartão na vaga. Antes, a retomada abria o
@@ -2916,9 +2912,10 @@ export function CheckoutViewDaConta({
         // do prazo (C6), "em análise" só com order, e a escolha da forma
         // quando a consulta prova a vaga morta/livre.
         //
-        // Só `aguardando` + `pending` (o domínio do `verificar`; fora dele a
-        // edge responde 409 terminal e a retomada de hoje já trata). Vaga
-        // VAZIA continua abrindo o formulário (nada a consultar).
+        // Só `aguardando` + status cobrável (o domínio de
+        // `motivoParaNaoVerificar` — fica antes do corte por `expires_at` de
+        // `podeRetomarPagamento` porque o `verificar` vale por até 24 h após
+        // o prazo). Vaga VAZIA continua abrindo o formulário.
         //
         // PORTÃO DE PUBLICAÇÃO: só em loja cujo `criar-pagamento` já aceita
         // `verificar` (C2 no ar, medido loja a loja). Sem o C2 a consulta volta
@@ -2929,11 +2926,38 @@ export function CheckoutViewDaConta({
           typeof gateway === "string" &&
           gateway !== "" &&
           statusPagamento === "aguardando" &&
-          status === "pending"
+          typeof status === "string" &&
+          statusPodeRetomarPagamento(status)
         ) {
+          setValorDoPedido(Number((data as { total: unknown }).total ?? 0));
           setRetomadaBloqueadaPorSentinela(true);
           return;
         }
+        // Pedido que já não espera pagamento (pago, cancelado, expirado,
+        // estornado ou adiantado com prazo vencido — a lista de pedidos pode
+        // estar desatualizada): usa a mesma regra única `podeRetomarPagamento`;
+        // nada monta, nada chama a edge. Só valores CONHECIDOS bloqueiam;
+        // campo ausente (undefined) segue para a edge, que recusa o que não é
+        // cobrável.
+        const statusConhecido = typeof status === "string" ? status : "pending";
+        const pagamentoConhecido: PaymentStatus | null =
+          statusPagamento === undefined
+            ? "aguardando"
+            : typeof statusPagamento === "string"
+              ? (statusPagamento as PaymentStatus)
+              : null;
+        if (
+          !podeRetomarPagamento({
+            status: statusConhecido,
+            paymentStatus: pagamentoConhecido,
+            logado: true,
+            expiraEm: typeof expiraEm === "string" ? expiraEm : null,
+          })
+        ) {
+          setRetomadaSemPagamentoPendente(true);
+          return;
+        }
+        setValorDoPedido(Number((data as { total: unknown }).total ?? 0));
         if (metodo === "credito" || metodo === "debito") {
           setMetodoDoPedido("cartao");
         } else if (metodo !== "pix") {
