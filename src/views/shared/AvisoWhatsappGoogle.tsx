@@ -1,11 +1,17 @@
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useAlturaDoTeclado } from "@/hooks/useAlturaDoTeclado";
 import {
   celularBrasileiroCompleto,
   mascaraTelefoneDoCadastro,
   mensagemDeWhatsappIncompleto,
 } from "@/lib/telefone-br";
-import { useRef, useState, useSyncExternalStore } from "react";
+import {
+  type CSSProperties,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 
 interface Props {
   user: { id: string; identities?: { provider: string }[] } | null;
@@ -180,8 +186,49 @@ export function AvisoWhatsappGoogle({
     }
   };
   return (
+    <CartaoAvisoWhatsappGoogle
+      telefone={telefone}
+      erro={erro}
+      salvando={salvando}
+      aoAlterarTelefone={(valor) => {
+        setTelefone(mascaraTelefoneDoCadastro(valor, telefone));
+        setErro(null);
+      }}
+      aoSalvar={salvar}
+      aoDispensar={dispensar}
+    />
+  );
+}
+
+function CartaoAvisoWhatsappGoogle({
+  telefone,
+  erro,
+  salvando,
+  aoAlterarTelefone,
+  aoSalvar,
+  aoDispensar,
+}: {
+  readonly telefone: string;
+  readonly erro: string | null;
+  readonly salvando: boolean;
+  readonly aoAlterarTelefone: (valor: string) => void;
+  readonly aoSalvar: () => void;
+  readonly aoDispensar: () => void;
+}) {
+  const { altura: alturaDoTeclado, alturaVisivel } = useAlturaDoTeclado();
+  const estiloDoTeclado: CSSProperties | undefined =
+    alturaDoTeclado > 0
+      ? {
+          bottom: `calc(${alturaDoTeclado}px + 1rem)`,
+          maxHeight: `calc(${alturaVisivel}px - 2rem)`,
+          overflowY: "auto",
+        }
+      : undefined;
+
+  return (
     <section
       aria-labelledby="aviso-whatsapp-google-titulo"
+      style={estiloDoTeclado}
       className="fixed inset-x-4 bottom-[var(--customer-pb,80px)] z-[125] mx-auto max-w-md space-y-3 rounded-3xl border border-zinc-200 bg-white p-5 text-zinc-900 shadow-xl"
     >
       <h2 id="aviso-whatsapp-google-titulo" className="text-base font-bold">
@@ -198,10 +245,7 @@ export function AvisoWhatsappGoogle({
         value={telefone}
         aria-describedby={erro ? "google-whatsapp-erro" : undefined}
         aria-invalid={!!erro}
-        onChange={(evento) => {
-          setTelefone(mascaraTelefoneDoCadastro(evento.target.value, telefone));
-          setErro(null);
-        }}
+        onChange={(evento) => aoAlterarTelefone(evento.target.value)}
         className="h-12"
       />
       {erro && (
@@ -217,7 +261,7 @@ export function AvisoWhatsappGoogle({
         <Button
           type="button"
           disabled={salvando}
-          onClick={salvar}
+          onClick={aoSalvar}
           className="h-12 flex-1"
         >
           {salvando ? "Salvando…" : "Salvar"}
@@ -225,7 +269,7 @@ export function AvisoWhatsappGoogle({
         <Button
           type="button"
           variant="outline"
-          onClick={dispensar}
+          onClick={aoDispensar}
           className="h-12 flex-1"
         >
           Agora não

@@ -143,8 +143,16 @@ function soOQueMudou(
   return Object.fromEntries(
     Object.entries(limpos).filter(([c]) => {
       if (c === "is_default") return true;
-      // O nome sugerido pela conta não é uma edição do endereço salvo.
-      if (c === "recipient_name" && !destinatarioEditado) return false;
+      // Se o endereço salvo já tem destinatário e a pessoa não tocou nele,
+      // não reenvia. Se o endereço salvo está sem destinatário, grava o nome
+      // que aparece na tela.
+      if (
+        c === "recipient_name" &&
+        !destinatarioEditado &&
+        base.recipient_name.trim() !== ""
+      ) {
+        return false;
+      }
       if (BLOCO_DO_CEP.includes(c)) return mexeuNoBloco;
       // O imóvel do CEP novo pode ter o mesmo número, ou não ter complemento.
       // Mesmo assim, os dois valores confirmados precisam ser gravados.

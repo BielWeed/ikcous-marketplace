@@ -1692,6 +1692,42 @@ body.admin-modal-open .active-scroll-container {
   }
 }
 
+/* Teclado aberto no celular/tablet (< 1024px):
+   1. Sem a navegação inferior no DOM (o App desmonta o BottomNav com o teclado
+      aberto), barras em .bottom-docked-navigation descem até o teclado sem
+      deixar o vão de 64px (ou 104px no tablet).
+   2. A folha de avaliação do pedido sobe acima do teclado pelas variáveis de
+      useFolhaSobeComOTeclado, sem tocar no computador nem com teclado fechado.
+   3. O diálogo "Corrigir meu e-mail" posiciona-se acima do teclado e cabe na
+      área visível. */
+@media (max-width: 1023.98px) {
+  :root:not(:has(nav[aria-label="Navegação principal"]))
+    .bottom-docked-navigation {
+    bottom: calc(
+      var(--safe-area-bottom, 0px) + var(--visual-bottom-offset, 0px)
+    );
+  }
+
+  [data-pedido-detalhe-envoltorio="avaliacao"] {
+    bottom: max(var(--folha-acima-da-barra), var(--teclado-da-folha, 0px));
+  }
+
+  [data-pedido-detalhe-envoltorio="avaliacao"]
+    [data-pedido-detalhe-dialogo="avaliacao"] {
+    max-height: min(
+      calc(100dvh - var(--folha-acima-da-barra) - 72px),
+      var(--altura-da-folha, 100dvh)
+    );
+  }
+
+  [data-dialogo-corrigir-email][data-teclado-aberto="true"] {
+    top: auto;
+    bottom: calc(var(--teclado-da-folha, 0px) + 0.5rem);
+    transform: translateX(-50%);
+    max-height: min(85dvh, var(--altura-da-folha, 85dvh));
+  }
+}
+
 /* iPhone: o Safari amplia a página inteira quando o cliente toca num campo de
    texto com letra menor que 16px (checkout, busca, cupom, rastrear pedido,
    login). Como `html` e `body` têm `overflow: hidden`, a página ampliada não

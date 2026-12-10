@@ -16,6 +16,7 @@ import {
   fraseDecisaoDaLoja,
   frasePedidoEnviado,
 } from "@/config/textos-de-privacidade";
+import { useFolhaSobeComOTeclado } from "@/hooks/useFolhaSobeComOTeclado";
 import { usePedidosDePrivacidade } from "@/hooks/usePedidosDePrivacidade";
 import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
 import { marcarOperacaoSensivel } from "@/lib/atualizacao/operacao-sensivel";
@@ -211,6 +212,9 @@ export function PrivacidadeEMeusDados({
   const [erroDoEmail, setErroDoEmail] = useState<string | null>(null);
   const [falha, setFalha] = useState<string | null>(null);
   const campoDoEmail = useRef<HTMLInputElement>(null);
+  const estiloDoTecladoDoEmail = useFolhaSobeComOTeclado(
+    "data-dialogo-corrigir-email",
+  );
   // Trava síncrona contra duplo clique / duplo submit no mesmo tick (antes do
   // re-render de `ocupada`), sem alterar o contrato de `usePedidosDePrivacidade`.
   const confirmandoRef = useRef(false);
@@ -533,6 +537,9 @@ export function PrivacidadeEMeusDados({
         }}
       >
         <AlertDialogContent
+          data-dialogo-corrigir-email=""
+          data-teclado-aberto={estiloDoTecladoDoEmail ? "true" : undefined}
+          style={estiloDoTecladoDoEmail}
           overlayClassName="z-[130]"
           className="z-[130] max-h-[85dvh] overflow-y-auto"
         >

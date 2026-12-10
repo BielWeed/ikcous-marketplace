@@ -21,6 +21,7 @@ import { useStore } from "@/contexts/StoreContext";
 import { useAuth } from "@/hooks/useAuth";
 import { useDevolucaoCliente } from "@/hooks/useDevolucaoCliente";
 import { useDevolucaoDoPedidoCliente } from "@/hooks/useDevolucaoDoPedidoCliente";
+import { useFolhaSobeComOTeclado } from "@/hooks/useFolhaSobeComOTeclado";
 import { useLojaInformouADevolucao } from "@/hooks/useLojaInformouADevolucao";
 import { useMarcarAvisosDoPedidoComoLidos } from "@/hooks/useMarcarAvisosDoPedidoComoLidos";
 import {
@@ -717,6 +718,9 @@ export function OrderDetailsView({
   // seguia percorrendo o fundo apesar do aria-modal. A folha agora se
   // autofoca ao montar e prende o Tab enquanto está aberta.
   const avaliacaoFolhaRef = useRef<HTMLDivElement | null>(null);
+  const estiloDoTecladoDaAvaliacao = useFolhaSobeComOTeclado(
+    'data-pedido-detalhe-dialogo="avaliacao"',
+  );
   useEffect(() => {
     if (!reviewingItem) return;
     avaliacaoFolhaRef.current?.focus();
@@ -2873,7 +2877,11 @@ export function OrderDetailsView({
           // botão Publicar avaliação sumia atrás dela. Ficar acima da barra,
           // e não por cima, mantém o aviso de descarte (AlertDialog, z-50)
           // na frente da folha.
-          <div className="fixed inset-x-0 bottom-[var(--folha-acima-da-barra)] top-0 z-50 flex items-end justify-center bg-black/60 backdrop-blur-sm duration-300 animate-in fade-in lg:bottom-0 lg:z-[130] lg:items-center">
+          <div
+            data-pedido-detalhe-envoltorio="avaliacao"
+            style={estiloDoTecladoDaAvaliacao}
+            className="fixed inset-x-0 bottom-[var(--folha-acima-da-barra)] top-0 z-50 flex items-end justify-center bg-black/60 backdrop-blur-sm duration-300 animate-in fade-in lg:bottom-0 lg:z-[130] lg:items-center"
+          >
             <div
               className="fixed inset-0"
               onClick={fecharAvaliacaoPerguntando}
