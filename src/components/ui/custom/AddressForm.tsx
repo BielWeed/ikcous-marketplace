@@ -166,8 +166,28 @@ export type DadosDoFormularioDeEndereco = Omit<
  */
 export type AlteracoesDoEndereco = Partial<DadosDoFormularioDeEndereco>;
 
+/**
+ * Campos de endereço vindos do rascunho de visitante para pré-preencher um
+ * CADASTRO NOVO. Separado de `initialData` (que é edição de um `Address` já
+ * salvo no banco, com diff/conflito e aviso de edição).
+ */
+export interface EnderecoInicialDoRascunho {
+  cep?: string;
+  street?: string;
+  number?: string;
+  complement?: string;
+  neighborhood?: string;
+  city?: string;
+  state?: string;
+}
+
 interface AddressFormProps {
   initialData?: Address;
+  /**
+   * Pré-preenchimento apenas para endereço NOVO (ignorado quando `initialData`
+   * está presente — nunca aciona o fluxo de edição).
+   */
+  rascunhoInicial?: EnderecoInicialDoRascunho;
   onSubmit: (
     address: DadosDoFormularioDeEndereco,
     alteracoes?: AlteracoesDoEndereco,
@@ -200,6 +220,27 @@ interface AddressFormProps {
 const APELIDO_CASA = "Casa";
 const APELIDO_TRABALHO = "Trabalho";
 type EscolhaDeApelido = "Casa" | "Trabalho" | "Outro";
+
+function valoresIniciaisParaNovo(
+  rascunho: EnderecoInicialDoRascunho | undefined,
+  nomePadrao: string,
+): AddressFormValues {
+  const cep = rascunho?.cep ? formatarCep(rascunho.cep).formatado : "";
+  const state = rascunho?.state ? normalizarUf(rascunho.state) : "";
+  return {
+    name: APELIDO_CASA,
+    cep,
+    street: rascunho?.street || "",
+    number: rascunho?.number || "",
+    complement: rascunho?.complement || "",
+    neighborhood: rascunho?.neighborhood || "",
+    city: rascunho?.city || "",
+    state,
+    reference: "",
+    recipient_name: nomePadrao,
+    is_default: false,
+  };
+}
 
 function escolhaDoApelido(
   nome: string,
@@ -256,6 +297,7 @@ function juntarComE(itens: string[]): string {
 
 export function AddressForm({
   initialData,
+  rascunhoInicial,
   onSubmit,
   onCancel,
   nomeDaConta,
@@ -271,22 +313,18 @@ export function AddressForm({
   const salvandoRef = useRef(false);
 
   const nomePadrao = nomeDaConta?.trim() ?? "";
+  const rascunhoParaNovo = initialData ? undefined : rascunhoInicial;
+  const rascunhoInicialRef = useRef(rascunhoParaNovo);
 
   const form = useForm<AddressFormValues>({
     resolver: zodResolver(addressSchema),
-    defaultValues: {
-      name: initialData?.name || APELIDO_CASA,
-      cep: initialData?.cep || "",
-      street: initialData?.street || "",
-      number: initialData?.number || "",
-      complement: initialData?.complement || "",
-      neighborhood: initialData?.neighborhood || "",
-      city: initialData?.city || "",
-      state: initialData?.state || "",
-      reference: initialData?.reference || "",
-      recipient_name: initialData?.recipient_name || nomePadrao,
-      is_default: !!initialData?.is_default,
-    },
+    defaultValues: initialData
+      ? {
+          ...valoresDoEndereco(initialData),
+          name: initialData.name || APELIDO_CASA,
+          recipient_name: initialData.recipient_name || nomePadrao,
+        }
+      : valoresIniciaisParaNovo(rascunhoParaNovo, nomePadrao),
   });
 
   const hasInitializedRef = useRef(false);
@@ -303,11 +341,19 @@ export function AddressForm({
   const originalDaEdicaoRef = useRef<Address | undefined>(undefined);
 
   // A quem os campos de endereço ATUALMENTE pertencem: o CEP do
-  // `initialData` (edição) ou o último CEP cuja busca foi aplicada — mesmo
-  // em cadastro novo, depois da primeira busca bem-sucedida. Antes disso,
-  // o preenchimento à mão pode ser a única origem conhecida dos valores.
+  // `initialData` (edição), o CEP completo do rascunho inicial, ou o último
+  // CEP cuja busca foi aplicada — mesmo em cadastro novo, depois da primeira
+  // busca bem-sucedida. Antes disso, o preenchimento à mão pode ser a única
+  // origem conhecida dos valores.
+  const cepLimpoDoRascunhoInicial = rascunhoParaNovo?.cep
+    ? formatarCep(rascunhoParaNovo.cep).limpo
+    : "";
   const cepAssociadoRef = useRef<string | null>(
-    initialData?.cep ? formatarCep(initialData.cep).limpo : null,
+    initialData?.cep
+      ? formatarCep(initialData.cep).limpo
+      : cepLimpoDoRascunhoInicial.length === 8
+        ? cepLimpoDoRascunhoInicial
+        : null,
   );
   // CEP da busca que está em voo agora, gravado pelo `onChange` do campo
   // ANTES de chamar `buscarCep` — é com ele que o callback abaixo sabe qual
@@ -406,35 +452,31 @@ export function AddressForm({
       hasInitializedRef.current = true;
       initialDataAplicadoRef.current = initialData;
       originalDaEdicaoRef.current = initialData;
-      cepAssociadoRef.current = initialData?.cep
-        ? formatarCep(initialData.cep).limpo
-        : null;
-      cepDoPreenchimentoAMaoRef.current = null;
+      const rascunho = initialData ? undefined : rascunhoInicialRef.current;
+      const cepLimpoDoRascunho = rascunho?.cep
+        ? formatarCep(rascunho.cep).limpo
+        : "";
       if (initialData) {
+        cepAssociadoRef.current = initialData.cep
+          ? formatarCep(initialData.cep).limpo
+          : null;
+        cepDoPreenchimentoAMaoRef.current = null;
         form.reset(valoresDoEndereco(initialData));
       } else {
+        if (!cepEmBuscaRef.current) {
+          cepAssociadoRef.current =
+            cepLimpoDoRascunho.length === 8 ? cepLimpoDoRascunho : null;
+        }
+        cepDoPreenchimentoAMaoRef.current = null;
         // A cobertura de entrega da loja decide para onde ela entrega,
         // nunca onde o cliente mora — por isso o `isNational` que existia
         // aqui saiu dos três campos de endereço do cliente.
         // `keepDirtyValues`: a pessoa pode ter começado a digitar antes de
         // isLoaded subir (rede lenta, sem cache da loja) — o reset só dá o
         // padrão ao que ela ainda não tocou.
-        form.reset(
-          {
-            name: APELIDO_CASA,
-            cep: "",
-            street: "",
-            number: "",
-            complement: "",
-            neighborhood: "",
-            city: "",
-            state: "",
-            reference: "",
-            recipient_name: nomePadrao,
-            is_default: false,
-          },
-          { keepDirtyValues: true },
-        );
+        form.reset(valoresIniciaisParaNovo(rascunho, nomePadrao), {
+          keepDirtyValues: true,
+        });
       }
       return;
     }

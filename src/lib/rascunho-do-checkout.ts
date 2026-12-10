@@ -69,6 +69,12 @@ export interface RascunhoDoCheckout {
   contaDosDados?: string | null;
   /** Epoch em ms da última edição pessoal feita pelo visitante na tela. */
   dadosDoVisitanteAlteradosEm?: number;
+  /**
+   * `true` quando a própria visitante digitou/editou o endereço neste aparelho.
+   * Só nesse caso o cadastro "Novo endereço" pós-login pré-preenche os campos
+   * (nunca por CEP residual do `localStorage` nem por dados de outra conta).
+   */
+  enderecoDoVisitante?: boolean;
 }
 
 /**
@@ -151,6 +157,7 @@ function higienizar(cru: unknown): RascunhoDoCheckout | null {
         : d.contaDosDados === null
           ? null
           : undefined,
+    ...(d.enderecoDoVisitante === true ? { enderecoDoVisitante: true } : {}),
   };
 }
 
