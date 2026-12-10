@@ -6,7 +6,7 @@ import {
   CircleCheck,
   Info,
 } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import {
   LocalBufferedInput,
@@ -25,7 +25,9 @@ import {
   ehCaixaJaAberto,
   ehDivergenciaDoCaixa,
   fechamentoFoiDeAgora,
+  formatarBRL,
   mensagemDeErroFinanceiro,
+  paraCentavos,
   parseValorBR,
 } from "@/lib/financeiro";
 import { classeDoTexto } from "@/lib/tons-de-estado";
@@ -127,6 +129,7 @@ function useEnvio(
 /** "Abrir caixa": o dinheiro CONTADO na gaveta vira o valor de abertura. */
 export function AbrirCaixaFolha({
   contas,
+  lerSaldoDoCaixa,
   aoReconciliar,
   aoMudarEnviando,
   aoFechar,
@@ -134,6 +137,7 @@ export function AbrirCaixaFolha({
   aoMudarSujo,
 }: {
   readonly contas: readonly ContaFinanceira[];
+  readonly lerSaldoDoCaixa?: () => Promise<number | null>;
   readonly aoReconciliar: (mensagem: string) => Promise<void>;
   readonly aoMudarEnviando?: (enviando: boolean) => void;
   readonly aoFechar: () => void;
@@ -143,9 +147,24 @@ export function AbrirCaixaFolha({
   const confirmarVisualmente = useConfirmacaoFinanceira();
   const contaDoCaixa = contas.find((c) => c.id === CONTA_CAIXA_DA_LOJA);
   const nomeDaConta = contaDoCaixa?.nome ?? "Caixa da loja";
-  const saldoDoSistema = contaDoCaixa?.saldo ?? null;
+  const [saldoRelido, setSaldoRelido] = useState<number | null | undefined>(
+    undefined,
+  );
+  const [avisoDeMudanca, setAvisoDeMudanca] = useState<{
+    readonly anterior: number | null;
+    readonly novo: number;
+  } | null>(null);
+  const saldoDoSistema =
+    saldoRelido !== undefined ? saldoRelido : (contaDoCaixa?.saldo ?? null);
   const [valor, setValor] = useState("");
   const [tentou, setTentou] = useState(false);
+  const montadoRef = useRef(true);
+  useEffect(() => {
+    montadoRef.current = true;
+    return () => {
+      montadoRef.current = false;
+    };
+  }, []);
   const { enviando, erro, enviar } = useEnvio(
     aoMudarEnviando,
     async (falha) => {
@@ -181,10 +200,78 @@ export function AbrirCaixaFolha({
     setTentou(true);
     if (numero === null || numero < 0 || numero > VALOR_MAXIMO) return;
     void enviar(async () => {
+      setAvisoDeMudanca(null);
+      let saldoConferido = saldoDoSistema;
+      if (lerSaldoDoCaixa) {
+        try {
+          const saldoAgora = await lerSaldoDoCaixa();
+          if (!montadoRef.current) return;
+          if (saldoAgora !== null) {
+            const mudou =
+              saldoDoSistema === null
+                ? paraCentavos(saldoAgora) !== paraCentavos(numero)
+                : paraCentavos(saldoAgora) !== paraCentavos(saldoDoSistema);
+            if (mudou) {
+              setAvisoDeMudanca({
+                anterior: saldoDoSistema,
+                novo: saldoAgora,
+              });
+              setSaldoRelido(saldoAgora);
+              return;
+            }
+            saldoConferido = saldoAgora;
+          }
+        } catch {
+          // Sem internet ou falha na consulta: mantém o comportamento atual
+          // para não travar a abertura do caixa.
+        }
+      }
       await abrirCaixa({
         valorAbertura: numero,
         contaId: CONTA_CAIXA_DA_LOJA,
       });
+      const diferencaFinal =
+        saldoConferido !== null
+          ? diferencaDoFechamento(saldoConferido, numero)
+          : null;
+      if (
+        saldoConferido !== null &&
+        diferencaFinal &&
+        diferencaFinal.situacao !== "bateu"
+      ) {
+        const valorDiferenca = Math.abs(diferencaFinal.diferenca);
+        const faltou = diferencaFinal.situacao === "quebra";
+        confirmarVisualmente({
+          titulo: "Caixa aberto com diferença.",
+          descricao: nomeDaConta,
+          valor: numero,
+          rotuloValor: "Troco inicial",
+          linhas: [
+            {
+              rotulo: "O sistema tinha na gaveta",
+              texto: <Dinheiro valor={saldoConferido} />,
+            },
+            {
+              rotulo: "Diferença lançada na abertura",
+              texto: (
+                <>
+                  {faltou ? "Falta de " : "Sobra de "}
+                  <Dinheiro valor={valorDiferenca} />
+                </>
+              ),
+            },
+          ],
+          nota: faltou
+            ? "A falta foi lançada automaticamente no sistema (como quebra de caixa se o caixa já foi fechado antes)."
+            : "A sobra foi lançada automaticamente como entrada fora do lucro.",
+        });
+        aoSalvar(
+          faltou
+            ? `Caixa aberto com falta de ${formatarBRL(valorDiferenca)}.`
+            : `Caixa aberto com sobra de ${formatarBRL(valorDiferenca)}.`,
+        );
+        return;
+      }
       confirmarVisualmente({
         titulo: "Caixa aberto.",
         descricao: nomeDaConta,
@@ -244,6 +331,38 @@ export function AbrirCaixaFolha({
         <p className="text-xs text-zinc-400">
           Conta: <strong className="text-zinc-300">{nomeDaConta}</strong>
         </p>
+        {avisoDeMudanca !== null ? (
+          <p
+            role="alert"
+            className={cn(
+              "flex items-start gap-2 rounded-xl border border-amber-400/30 bg-amber-500/10 p-3 text-xs",
+              classeDoTexto("atencao"),
+            )}
+          >
+            <AlertTriangle
+              aria-hidden="true"
+              className="mt-0.5 size-4 shrink-0"
+            />
+            <span>
+              {avisoDeMudanca.anterior !== null ? (
+                <>
+                  O valor que o sistema tem na gaveta mudou de{" "}
+                  <Dinheiro valor={avisoDeMudanca.anterior} /> para{" "}
+                  <Dinheiro valor={avisoDeMudanca.novo} /> enquanto esta tela
+                  estava aberta. Confira o novo valor e toque em Abrir caixa de
+                  novo para confirmar.
+                </>
+              ) : (
+                <>
+                  O sistema tem <Dinheiro valor={avisoDeMudanca.novo} /> na
+                  gaveta agora — diferente do valor informado. Confira a
+                  diferença abaixo e toque em Abrir caixa de novo para
+                  confirmar.
+                </>
+              )}
+            </span>
+          </p>
+        ) : null}
         {saldoDoSistema !== null ? (
           <dl className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
             <dt className="text-zinc-400">O sistema tem na gaveta</dt>
@@ -624,6 +743,7 @@ function semConfirmarQuando(
  * fechou agora) e a tela relê o caixa, para aparecer o que está aberto hoje.
  */
 export function FecharCaixaFolha({
+  lerCaixaAtual,
   aoReconciliar,
   aoMudarEnviando,
   autorId,
@@ -632,6 +752,7 @@ export function FecharCaixaFolha({
   aoFechado,
   aoMudarSujo,
 }: {
+  readonly lerCaixaAtual?: () => Promise<CaixaAtual | null>;
   readonly aoReconciliar: (mensagem: string) => Promise<void>;
   readonly aoMudarEnviando: (enviando: boolean) => void;
   /** Conta de quem fecha: o pedido lembrado entre aberturas da folha é dela. */
@@ -649,9 +770,21 @@ export function FecharCaixaFolha({
   const [valor, setValor] = useState("");
   const [observacao, setObservacao] = useState("");
   const [tentou, setTentou] = useState(false);
+  const [esperadoAtual, setEsperadoAtual] = useState(caixa.esperado);
+  const [avisoDeMudanca, setAvisoDeMudanca] = useState<{
+    readonly anterior: number;
+    readonly novo: number;
+  } | null>(null);
   const [resultado, setResultado] = useState<ResultadoDoFechamento | null>(
     null,
   );
+  const montadoRef = useRef(true);
+  useEffect(() => {
+    montadoRef.current = true;
+    return () => {
+      montadoRef.current = false;
+    };
+  }, []);
   // Esta folha já mandou um fechamento (a resposta pode ter se perdido): só
   // então um `replay` pode ser a repetição legítima do pedido dela. Fechar a
   // folha e abrir de novo não apaga isso: o pedido fica lembrado na aba
@@ -679,13 +812,35 @@ export function FecharCaixaFolha({
         : undefined;
   const previa =
     contado !== null && contado >= 0
-      ? diferencaDoFechamento(caixa.esperado, contado)
+      ? diferencaDoFechamento(esperadoAtual, contado)
       : null;
 
   function confirmar() {
     setTentou(true);
     if (contado === null || contado < 0 || contado > VALOR_MAXIMO) return;
     void enviar(async () => {
+      setAvisoDeMudanca(null);
+      if (lerCaixaAtual) {
+        try {
+          const caixaAgora = await lerCaixaAtual();
+          if (!montadoRef.current) return;
+          if (
+            caixaAgora &&
+            caixaAgora.id === caixa.id &&
+            paraCentavos(caixaAgora.esperado) !== paraCentavos(esperadoAtual)
+          ) {
+            setAvisoDeMudanca({
+              anterior: esperadoAtual,
+              novo: caixaAgora.esperado,
+            });
+            setEsperadoAtual(caixaAgora.esperado);
+            return;
+          }
+        } catch {
+          // Sem internet ou falha na consulta: mantém o comportamento atual
+          // para não travar o fechamento do caixa.
+        }
+      }
       const estaFolhaJaPediu =
         jaPediu.current ||
         pediuEsteFechamentoHaPouco(autorId, caixa.id, contado);
@@ -888,8 +1043,29 @@ export function FecharCaixaFolha({
           O servidor confirma os valores ao fechar. A prévia pode mudar durante
           a contagem.
         </p>
+        {avisoDeMudanca !== null ? (
+          <p
+            role="alert"
+            className={cn(
+              "flex items-start gap-2 rounded-xl border border-amber-400/30 bg-amber-500/10 p-3 text-xs",
+              classeDoTexto("atencao"),
+            )}
+          >
+            <AlertTriangle
+              aria-hidden="true"
+              className="mt-0.5 size-4 shrink-0"
+            />
+            <span>
+              O esperado na gaveta mudou de{" "}
+              <Dinheiro valor={avisoDeMudanca.anterior} /> para{" "}
+              <Dinheiro valor={avisoDeMudanca.novo} /> enquanto esta tela estava
+              aberta. Confira o novo valor e a diferença abaixo e toque em
+              Fechar caixa de novo para confirmar.
+            </span>
+          </p>
+        ) : null}
         <ComparativoDoFechamento
-          esperado={caixa.esperado}
+          esperado={esperadoAtual}
           contado={previa ? (contado ?? 0) : null}
           diferenca={previa?.diferenca ?? null}
           situacao={previa?.situacao ?? null}

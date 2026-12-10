@@ -3,7 +3,8 @@
     "titulo": "Letra grande, iPhone e caixa",
     "novidades": [],
     "correcoes": [
-      "Em celular pequeno ou com letra aumentada, os botões de salvar, avançar e o total do pedido não ficam mais cortados."
+      "Em celular pequeno ou com letra aumentada, os botões de salvar, avançar e o total do pedido não ficam mais cortados.",
+      "Com dois celulares, o caixa é conferido de novo antes de abrir, fechar ou registrar uma venda em dinheiro."
     ],
     "melhorias": []
   },

@@ -106,6 +106,9 @@ const classesDoFechamento = [
   "pdv-compact-help",
   "pdv-muted flex items-center gap-2",
   "pdv-orange size-4 shrink-0",
+  // Aviso novo: o caixa fechou em outro aparelho na hora de registrar.
+  "pdv-muted flex items-center gap-2",
+  "pdv-orange size-4 shrink-0",
   "pdv-green flex items-center gap-2",
   "size-4 shrink-0",
   "pdv-total pdv-muted pdv-checkout-breakdown",

@@ -48,22 +48,23 @@ import {
 } from "@/lib/prazo-da-requisicao";
 import { supabase } from "@/lib/supabase";
 import type { Json } from "@/types/database.types";
-import type {
-  CaixaAtual,
-  CategoriaFinanceira,
-  ContaFinanceira,
-  DataIso,
-  DreFinanceira,
-  FechamentoDeCaixa,
-  IntervaloDeDatas,
-  LancamentoPrevisto,
-  LinhaDoExtrato,
-  PayloadDaCategoria,
-  PayloadDaConta,
-  PayloadDoLancamento,
-  ResultadoDoMovimentoDeCaixa,
-  ResumoFinanceiro,
-  SessaoDeCaixa,
+import {
+  CONTA_CAIXA_DA_LOJA,
+  type CaixaAtual,
+  type CategoriaFinanceira,
+  type ContaFinanceira,
+  type DataIso,
+  type DreFinanceira,
+  type FechamentoDeCaixa,
+  type IntervaloDeDatas,
+  type LancamentoPrevisto,
+  type LinhaDoExtrato,
+  type PayloadDaCategoria,
+  type PayloadDaConta,
+  type PayloadDoLancamento,
+  type ResultadoDoMovimentoDeCaixa,
+  type ResumoFinanceiro,
+  type SessaoDeCaixa,
 } from "@/types/financeiro";
 
 // ---------------------------------------------------------------------------
@@ -417,6 +418,38 @@ export async function conferirCaixaDepoisDoReplay(sessaoId: string): Promise<{
       parseCaixaHistorico(historico.data).find((s) => s.id === sessaoId)
         ?.fechadoEm ?? null,
   };
+}
+
+/**
+ * Relê o caixa aberto AGORA (só leitura, com prazo). Usada ao confirmar o
+ * fechamento para conferir se o esperado mudou em outro aparelho.
+ */
+export async function lerCaixaAtualAgora(): Promise<CaixaAtual | null> {
+  const { data, error } = await aguardarComPrazo(
+    supabase.rpc("fin_caixa_atual"),
+    PRAZO_DA_CONSULTA_DO_PAINEL_MS,
+    erroDeConsultaSemResposta,
+  );
+  if (error) throw error;
+  return parseCaixaAtual(data);
+}
+
+/**
+ * Relê o saldo atual da conta "Caixa da loja" AGORA (só leitura, com prazo).
+ * Usada ao confirmar a abertura para conferir se o saldo do sistema mudou em
+ * outro aparelho antes de gravar.
+ */
+export async function lerSaldoDoCaixaAgora(): Promise<number | null> {
+  const { data, error } = await aguardarComPrazo(
+    supabase.rpc("fin_contas_listar"),
+    PRAZO_DA_CONSULTA_DO_PAINEL_MS,
+    erroDeConsultaSemResposta,
+  );
+  if (error) throw error;
+  return (
+    parseContas(data).find((conta) => conta.id === CONTA_CAIXA_DA_LOJA)
+      ?.saldo ?? null
+  );
 }
 
 // ---------------------------------------------------------------------------
