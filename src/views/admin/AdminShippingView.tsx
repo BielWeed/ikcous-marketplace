@@ -49,10 +49,12 @@ import {
   retiradaLigadaNaLista,
 } from "@/lib/guarda-de-frete";
 import {
+  ENQUANTO_NAO_CONFIRMAR_A_ENTREGA,
   alcanceAoMudarOCepDaLoja,
   cepCompleto,
   confirmacaoAoSalvarAEntrega,
   resumoDoAlcance,
+  textoDaEntregaAConfirmar,
 } from "@/lib/loja-pronta";
 import { usePagamentoPeloApp } from "@/lib/pagamento-pelo-app-no-painel";
 import { ehConsultaSemResposta } from "@/lib/prazo-da-requisicao";
@@ -943,8 +945,46 @@ export const AdminShippingView = memo(function AdminShippingView({
     agendarScrollParaElemento("painel-frete-gratis");
   }, [agendarScrollParaElemento]);
 
+  const configDaPrevia = config
+    ? {
+        ...config,
+        freeShippingMin: valorDoPreset(formData.preset, formData.acimaDe),
+        shippingCoverage: formData.shippingCoverage,
+        // NaN (texto que não é dinheiro) não vai para a prévia.
+        localDeliveryFee: Number.isNaN(formData.localDeliveryFee)
+          ? config.localDeliveryFee
+          : formData.localDeliveryFee,
+        localDeliveryDays: diasDoTexto(formData.diasDaEntrega),
+        localDeliveryEnabled: formData.modo !== "so_retiro",
+        localCepRange: formData.localCepRange,
+        enabledShippingMethods: listaComRetirada(
+          config.enabledShippingMethods,
+          formData.modo !== "entrego",
+        ),
+        nationalShippingStrategy: formDataNacional.estrategia,
+        nationalShippingMin: formDataNacional.minimo,
+        nationalDiscountType: formDataNacional.tipoDesconto,
+        nationalDiscountValue: formDataNacional.valorDesconto,
+        nationalBenefitScope: formDataNacional.alcance,
+      }
+    : null;
+
+  const {
+    faltaCep,
+    entregaPorConfirmar,
+    faltaTransportadora,
+    faltaEndereco,
+    faltaAlcance,
+    confirmarTransportadoras,
+    pendencias,
+  } = situacaoDaEntrega(
+    configDaPrevia,
+    credsErro || !credsLidas ? null : nomesLigados,
+    avisarTransportadoraSemPagamento,
+  );
+
   // ── Salvar — LOCAL e NACIONAL na MESMA ação (pedido do dono, 23/09) ───
-  const handleSave = async () => {
+  const handleSave = async (confirmouAEntrega?: unknown) => {
     if (isOffline) {
       toast.error("Sem conexão com a internet", {
         description: "Você precisa estar online para salvar as configurações.",
@@ -1141,6 +1181,40 @@ export const AdminShippingView = memo(function AdminShippingView({
     // causa de uma mudança que veio de fora): não há o que gravar.
     const gravaRegras =
       regrasMudaram && Object.keys(regrasParaGravar).length > 0;
+    const confirmacaoEntrega = confirmacaoAoSalvarAEntrega(config);
+    // Loja nova (`entregaConfirmada === false`): a entrega só liga ao salvar as
+    // regras (como antes) ou por toque nos botões "Confirmar". Salvar só o
+    // mototáxi ou as transportadoras não liga nada que a lojista não pediu.
+    // Fora de `gravaRegras`, exige a entrega local apta (CEP válido, modo com
+    // entrega local, faixa válida e sem erro nas regras).
+    const tocouEmConfirmar = confirmouAEntrega === true || !isFormDirty;
+    const entregaProntaParaConfirmar =
+      !regrasMudaram &&
+      !faltaCep &&
+      formData.modo !== "so_retiro" &&
+      !faltaAlcance &&
+      !erroLocal &&
+      !erroNacional &&
+      !retiradaSemEndereco &&
+      !soRetiroSemCep &&
+      !Number.isNaN(formData.localDeliveryFee) &&
+      formData.localDeliveryFee >= 0;
+    const confirmarEntregaNoSalvar =
+      confirmacaoEntrega.entregaConfirmada === true &&
+      (gravaRegras || (tocouEmConfirmar && entregaProntaParaConfirmar));
+    const payloadConfig: Partial<StoreConfig> = {
+      ...(gravaRegras ? regrasParaGravar : {}),
+      ...(confirmarEntregaNoSalvar ? confirmacaoEntrega : {}),
+    };
+    const gravaConfig = Object.keys(payloadConfig).length > 0;
+    if (
+      !gravaConfig &&
+      !mototaxiPendente &&
+      !acaoTransportadoras?.mudou &&
+      !regrasMudaram
+    ) {
+      return;
+    }
 
     // Valida só a faixa que este Salvar gravaria, não uma faixa antiga que
     // ficou intocada enquanto a lojista ajustava outra regra.
@@ -1214,18 +1288,12 @@ export const AdminShippingView = memo(function AdminShippingView({
         };
         setEdicaoMototaxi({ base: salvo, contato: salvo });
       }
-      // Loja pronta (20261652000000): salvar o Frete também é o "Está certo"
-      // da entrega — vai no MESMO pedido, só quando a loja nova ainda não
-      // confirmou. Fora do `regrasParaGravar`: não é regra de frete.
-      const salvou = !gravaRegras
+      // Loja pronta (20261652000000): salvar o Frete ou confirmar a entrega
+      // grava `entregaConfirmada: true` no mesmo pedido, só quando a loja nova
+      // ainda não confirmou. Fora do `regrasParaGravar`: não é regra de frete.
+      const salvou = !gravaConfig
         ? true
-        : await updateConfig(
-            {
-              ...regrasParaGravar,
-              ...confirmacaoAoSalvarAEntrega(config),
-            },
-            { silentSuccess: true },
-          );
+        : await updateConfig(payloadConfig, { silentSuccess: true });
       if (!montadoRef.current) return;
       if (!salvou) {
         haptic.error();
@@ -1233,7 +1301,9 @@ export const AdminShippingView = memo(function AdminShippingView({
         if (mototaxiSalvoNestaRodada)
           avisarSalvamentoParcial(
             ["o contato do mototáxi"],
-            "não deu para confirmar as regras de frete",
+            gravaRegras
+              ? "não deu para confirmar as regras de frete"
+              : "não deu para confirmar a entrega na cidade",
           );
         return;
       }
@@ -1349,6 +1419,8 @@ export const AdminShippingView = memo(function AdminShippingView({
           if (mototaxiSalvoNestaRodada)
             partesSalvas.push("o contato do mototáxi");
           if (gravaRegras) partesSalvas.push("as regras");
+          else if (confirmarEntregaNoSalvar)
+            partesSalvas.push("a entrega na cidade");
           if (partesSalvas.length)
             avisarSalvamentoParcial(partesSalvas, "as transportadoras não");
           else
@@ -1377,7 +1449,13 @@ export const AdminShippingView = memo(function AdminShippingView({
             "A tela está diferente do que a loja tem hoje. Saia do Frete e entre de novo para ver o que está valendo.",
         });
       else if (mototaxiSalvoNestaRodada)
-        toast.success("Contato do mototáxi salvo");
+        toast.success(
+          confirmarEntregaNoSalvar
+            ? "Contato do mototáxi salvo e entrega ligada!"
+            : "Contato do mototáxi salvo",
+        );
+      else if (confirmarEntregaNoSalvar)
+        toast.success("Entrega na cidade confirmada e ligada!");
     } catch (err) {
       console.error("[AdminShippingView] Error saving configs:", err);
       if (!montadoRef.current) return;
@@ -1395,19 +1473,24 @@ export const AdminShippingView = memo(function AdminShippingView({
     }
   };
 
-  // ── Botão Salvar do cabeçalho — 4 estados (pedido do dono, 23/09) ─────
-  const estadoSalvar: "limpo" | "pendente" | "salvando" | "erro" = isSaving
-    ? "salvando"
-    : falhaAoSalvar && isFormDirty
-      ? "erro"
-      : isFormDirty
-        ? "pendente"
-        : "limpo";
+  // ── Botão Salvar do cabeçalho — 4 estados + confirmação da loja nova ──
+  const confirmarEntregaDisponivel = entregaPorConfirmar && !faltaAlcance;
+  const temAcaoNoTopo = isFormDirty || confirmarEntregaDisponivel;
+  const estadoSalvar: "limpo" | "confirmar" | "pendente" | "salvando" | "erro" =
+    isSaving
+      ? "salvando"
+      : falhaAoSalvar && temAcaoNoTopo && isFormDirty
+        ? "erro"
+        : isFormDirty
+          ? "pendente"
+          : confirmarEntregaDisponivel
+            ? "confirmar"
+            : "limpo";
   const podeClicarSalvar =
     !isSaving &&
     !isOffline &&
     !configFalhou &&
-    isFormDirty &&
+    temAcaoNoTopo &&
     !erroMototaxi &&
     (soMototaxiPendente ||
       (!erroLocal && !erroNacional && !retiradaSemEndereco && !soRetiroSemCep));
@@ -1415,9 +1498,10 @@ export const AdminShippingView = memo(function AdminShippingView({
   // Por que o Salvar está cinza quando o erro mora em "Na sua região" — painel
   // que fecha com erro dentro. A mesma ordem de `podeClicarSalvar`: o mototáxi
   // sempre trava; retirada sem endereço e só-retirada sem CEP só travam quando
-  // há outra mudança junto (o mototáxi sozinho salva). Sem mudança pendente o
-  // botão já diz "Salvo" e o aviso "Antes de vender" cobre a falta.
-  const motivoSalvarTravado = !isFormDirty
+  // há outra mudança junto (o mototáxi sozinho salva). Sem mudança pendente nem
+  // confirmação pendente o botão já diz "Salvo" e o aviso "Antes de vender"
+  // cobre a falta.
+  const motivoSalvarTravado = !temAcaoNoTopo
     ? null
     : erroMototaxi
       ? 'Falta corrigir o WhatsApp do mototáxi em "Na sua região" para salvar.'
@@ -1442,6 +1526,14 @@ export const AdminShippingView = memo(function AdminShippingView({
         estilo:
           "border border-solid border-admin-border bg-transparent text-[hsl(var(--admin-text-soft))]",
         rotulo: "Salvo",
+        icone: <Check className="size-3.5" />,
+      },
+    ],
+    [
+      "confirmar",
+      {
+        estilo: "bg-foreground text-background shadow-lg hover:opacity-90",
+        rotulo: "Confirmar entrega",
         icone: <Check className="size-3.5" />,
       },
     ],
@@ -1491,42 +1583,6 @@ export const AdminShippingView = memo(function AdminShippingView({
     </div>
   );
 
-  const configDaPrevia = config
-    ? {
-        ...config,
-        freeShippingMin: valorDoPreset(formData.preset, formData.acimaDe),
-        shippingCoverage: formData.shippingCoverage,
-        // NaN (texto que não é dinheiro) não vai para a prévia.
-        localDeliveryFee: Number.isNaN(formData.localDeliveryFee)
-          ? config.localDeliveryFee
-          : formData.localDeliveryFee,
-        localDeliveryDays: diasDoTexto(formData.diasDaEntrega),
-        localDeliveryEnabled: formData.modo !== "so_retiro",
-        localCepRange: formData.localCepRange,
-        enabledShippingMethods: listaComRetirada(
-          config.enabledShippingMethods,
-          formData.modo !== "entrego",
-        ),
-        nationalShippingStrategy: formDataNacional.estrategia,
-        nationalShippingMin: formDataNacional.minimo,
-        nationalDiscountType: formDataNacional.tipoDesconto,
-        nationalDiscountValue: formDataNacional.valorDesconto,
-        nationalBenefitScope: formDataNacional.alcance,
-      }
-    : null;
-
-  const {
-    faltaCep,
-    faltaTransportadora,
-    faltaEndereco,
-    faltaAlcance,
-    confirmarTransportadoras,
-    pendencias,
-  } = situacaoDaEntrega(
-    configDaPrevia,
-    credsErro || !credsLidas ? null : nomesLigados,
-    avisarTransportadoraSemPagamento,
-  );
   const selo = isOffline
     ? "Sem internet"
     : confirmarTransportadoras
@@ -1690,6 +1746,47 @@ export const AdminShippingView = memo(function AdminShippingView({
                       onNavigate
                         ? () => onNavigate("admin-about-store")
                         : undefined
+                    }
+                  />
+                )}
+                {entregaPorConfirmar && (
+                  <AvisoDaEntrega
+                    titulo="Falta confirmar a entrega na sua região"
+                    detalhe={`${textoDaEntregaAConfirmar(configDaPrevia ?? {})} Alcance atual: ${resumoDoAlcance(configDaPrevia?.originCep, configDaPrevia?.localCepRange)}. ${ENQUANTO_NAO_CONFIRMAR_A_ENTREGA}`}
+                    botao={
+                      faltaAlcance
+                        ? "Ver Na sua região"
+                        : isSaving
+                          ? "Confirmando…"
+                          : "Confirmar e ligar entrega"
+                    }
+                    desabilitado={!faltaAlcance && !podeClicarSalvar}
+                    onClick={
+                      faltaAlcance
+                        ? () => {
+                            setPainelAberto((prev) => ({
+                              ...prev,
+                              local: true,
+                            }));
+                            agendarScrollParaElemento("painel-frete-local");
+                          }
+                        : () => {
+                            void handleSave(true);
+                          }
+                    }
+                    acaoAdicional={
+                      faltaAlcance
+                        ? undefined
+                        : {
+                            botao: "Ver Na sua região",
+                            onClick: () => {
+                              setPainelAberto((prev) => ({
+                                ...prev,
+                                local: true,
+                              }));
+                              agendarScrollParaElemento("painel-frete-local");
+                            },
+                          }
                     }
                   />
                 )}
@@ -2164,17 +2261,20 @@ function AvisoDaEntrega({
   titulo,
   detalhe,
   botao,
+  desabilitado = false,
   onClick,
   acaoAdicional,
 }: {
   readonly titulo: string;
   readonly detalhe: string;
   readonly botao: string;
+  readonly desabilitado?: boolean;
   readonly onClick?: () => void;
   readonly acaoAdicional?: { botao: string; onClick: () => void };
 }) {
-  const acoes = [{ botao, onClick }];
-  if (acaoAdicional) acoes.push(acaoAdicional);
+  const acoes = [{ botao, onClick, desabilitado }];
+  if (acaoAdicional) acoes.push({ ...acaoAdicional, desabilitado: false });
+  const acoesVisiveis = acoes.filter((acao) => acao.onClick);
   return (
     <div
       role="status"
@@ -2186,18 +2286,20 @@ function AvisoDaEntrega({
         {titulo}
       </p>
       <p className="mt-1 text-[12.5px]">{detalhe}</p>
-      {acoes.map(
-        ({ botao, onClick }) =>
-          onClick && (
+      {acoesVisiveis.length > 0 && (
+        <div className="mt-2 flex flex-wrap gap-2">
+          {acoesVisiveis.map(({ botao: rotulo, onClick, desabilitado }) => (
             <button
-              key={botao}
+              key={rotulo}
               type="button"
+              disabled={desabilitado}
               onClick={onClick}
-              className="mt-2 min-h-11 rounded-lg border border-solid border-amber-500/30 px-3 text-xs font-bold"
+              className="min-h-11 rounded-lg border border-solid border-amber-500/30 px-3 text-xs font-bold disabled:pointer-events-none disabled:opacity-50"
             >
-              {botao}
+              {rotulo}
             </button>
-          ),
+          ))}
+        </div>
       )}
     </div>
   );

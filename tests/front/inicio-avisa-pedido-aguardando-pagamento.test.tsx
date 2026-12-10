@@ -29,6 +29,7 @@ import {
   vi,
 } from "vitest";
 
+import { STATUS_QUE_PODEM_RETOMAR_PAGAMENTO } from "@/lib/pode-retomar-pagamento";
 import { formatCurrency } from "@/lib/utils";
 
 // @ts-expect-error flag interna do React, sem tipo público.
@@ -216,7 +217,7 @@ describe("Início avisa do pedido aguardando pagamento", () => {
     expect(botao(/Ver todos/)).toBeUndefined();
   });
 
-  it("lê do banco só os pedidos pendentes DESTA conta", async () => {
+  it("lê do banco só os pedidos cobráveis DESTA conta", async () => {
     bancoDevolve([linha()]);
     await montarAviso();
 
@@ -225,8 +226,15 @@ describe("Início avisa do pedido aguardando pagamento", () => {
     const eqs = consulta?.chamadas
       .filter(([m]) => m === "eq")
       .map(([, args]) => args);
+    const ins = consulta?.chamadas
+      .filter(([m]) => m === "in")
+      .map(([, args]) => args);
     expect(eqs).toContainEqual(["user_id", "conta-1"]);
-    expect(eqs).toContainEqual(["status", "pending"]);
+    expect(ins).toContainEqual([
+      "status",
+      [...STATUS_QUE_PODEM_RETOMAR_PAGAMENTO],
+    ]);
+    expect(ins).toContainEqual(["payment_status", ["aguardando", "recusado"]]);
   });
 
   it.each([

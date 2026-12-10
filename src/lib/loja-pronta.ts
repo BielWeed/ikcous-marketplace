@@ -341,6 +341,15 @@ export const ENQUANTO_NAO_CONFIRMAR_O_PAGAMENTO =
 export const AINDA_NAO_APARECE_PARA_AS_CLIENTES =
   'Ainda não aparece para as clientes. Toque em "Está certo" no Início para ligar.';
 
+/**
+ * A frase da prévia de "Entrega e frete" enquanto a entrega na cidade ainda não
+ * foi confirmada (`entregaConfirmada === false`): nunca manda tocar em "Está
+ * certo" no Início (esse botão não existe quando o CEP é de rua e o alcance
+ * está vazio) — a confirmação mora na própria tela de Entrega e frete.
+ */
+export const ENTREGA_AINDA_NAO_APARECE_PARA_AS_CLIENTES =
+  "Ainda não aparece para as clientes. Confirme a entrega nesta tela para ligar.";
+
 /** Só o que os seis passos leem da config da loja. */
 export interface ConfigDosSeisPassos {
   readonly storeName?: string | null;
@@ -404,6 +413,12 @@ export interface EntradaDosSeisPassos {
   readonly entregaAlcanceCurto?: boolean;
   /** Os 5 primeiros números do CEP da loja — o que a explicação do passo cita. */
   readonly entregaPrefixo?: string | null;
+  /**
+   * Loja nova com a entrega na cidade ainda desligada (`entregaConfirmada ===
+   * false`) — muda a explicação do alcance curto para não afirmar que a loja
+   * já entrega hoje.
+   */
+  readonly entregaNaoConfirmada?: boolean;
   /**
    * Existe produto ativo, mas todos estão esgotados — o passo "produto" fica
    * pendente por falta de ESTOQUE, não de cadastro. Só muda o texto dele;
@@ -562,6 +577,7 @@ export function entradaDosSeisPassos(
     entregaAlcanceCurto:
       fatos.entrega === "pendente" && entregaComAlcanceCurto(config),
     entregaPrefixo: prefixoDoCepDaLoja(config.originCep),
+    ...(config.entregaConfirmada === false && { entregaNaoConfirmada: true }),
     estados: {
       marca: daConfig(
         textoPreenchido(config.storeName) && textoPreenchido(config.logoUrl),
@@ -601,6 +617,7 @@ export function seisPassosDaLojaPronta(
     pixOk,
     entregaAlcanceCurto = false,
     entregaPrefixo = null,
+    entregaNaoConfirmada = false,
     produtoSemEstoque = false,
     produtosOcultos = 0,
     recebeAConfirmar,
@@ -672,9 +689,13 @@ export function seisPassosDaLojaPronta(
         enquantoNaoConfirmar: ENQUANTO_NAO_CONFIRMAR_A_ENTREGA,
       }),
       ...(entregaAlcanceCurto && {
-        explicacaoPendente: entregaPrefixo
-          ? `Hoje você entrega só em CEPs que começam com ${entregaPrefixo}`
-          : "Hoje você entrega só perto da loja",
+        explicacaoPendente: entregaNaoConfirmada
+          ? entregaPrefixo
+            ? `A entrega na cidade ainda está desligada e alcançaria só CEPs que começam com ${entregaPrefixo}. Confirme em Entrega e frete.`
+            : "A entrega na cidade ainda está desligada e alcançaria só perto da loja. Confirme em Entrega e frete."
+          : entregaPrefixo
+            ? `Hoje você entrega só em CEPs que começam com ${entregaPrefixo}`
+            : "Hoje você entrega só perto da loja",
       }),
       estado: estados.entrega,
       destino: "admin-shipping",

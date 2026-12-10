@@ -39,7 +39,7 @@ import {
 } from "@/lib/pecas-sem-tamanho";
 import { cn } from "@/lib/utils";
 import { linkWhatsappDoCliente } from "@/lib/whatsapp-do-cliente";
-import type { ItemDevolvido } from "@/types/devolucao";
+import type { ItemDevolvido, ResolucaoDevolucao } from "@/types/devolucao";
 
 import {
   AcoesDaDevolucao,
@@ -124,6 +124,19 @@ export function DetalheDaDevolucao({
   const ficha = useDevolucaoAdmin(id, onMudou);
   const { detalhe, fotos, carregando, erro } = ficha;
   const aoSujar = useCallback((s: boolean) => onSujoMudou(s), [onSujoMudou]);
+  const [resolucaoEmConclusao, setResolucaoEmConclusao] = useState<{
+    id: string;
+    valor: ResolucaoDevolucao;
+  } | null>(null);
+  const detalheId = detalhe?.id ?? null;
+  const aoMudarResolucao = useCallback(
+    (valor: ResolucaoDevolucao | null) => {
+      setResolucaoEmConclusao(
+        valor && detalheId ? { id: detalheId, valor } : null,
+      );
+    },
+    [detalheId],
+  );
   // Qual cor/tamanho cada linha devolvida é (duas linhas do mesmo produto não
   // podem aparecer idênticas): o item só guarda o id da variação.
   const itensDaFicha = detalhe?.itens;
@@ -247,6 +260,7 @@ export function DetalheDaDevolucao({
               ficha={ficha}
               detalhe={detalhe}
               onSujoMudou={aoSujar}
+              onResolucaoMudou={aoMudarResolucao}
               esperaTamanho={esperaTamanho}
             />
 
@@ -403,13 +417,18 @@ export function DetalheDaDevolucao({
                     {formatarReais(detalhe.valor_itens)}
                   </span>
                 </Linha>
-                {detalhe.valor_frete_ida > 0 && (
-                  <Linha rotulo="Frete de ida">
-                    <span className="tabular-nums">
-                      {formatarReais(detalhe.valor_frete_ida)}
-                    </span>
-                  </Linha>
-                )}
+                {(detalhe.resolucao_final ??
+                  (resolucaoEmConclusao?.id === detalhe.id
+                    ? resolucaoEmConclusao.valor
+                    : null) ??
+                  detalhe.resolucao_desejada) === "reembolso" &&
+                  detalhe.valor_frete_ida > 0 && (
+                    <Linha rotulo="Frete de ida">
+                      <span className="tabular-nums">
+                        {formatarReais(detalhe.valor_frete_ida)}
+                      </span>
+                    </Linha>
+                  )}
                 {detalhe.valor_reembolso !== null && (
                   <Linha rotulo="Reembolso">
                     <span className="tabular-nums text-admin-gold">

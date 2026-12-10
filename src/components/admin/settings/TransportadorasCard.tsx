@@ -8,6 +8,7 @@ import {
 import { Chave } from "@/components/admin/shipping/primitivas-direcao-d";
 import { LogoDaTransportadora } from "@/components/shipping/MarcaDoFrete";
 import { Switch } from "@/components/ui/switch";
+import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
 import { logoDoAgregador, marcaDoFrete } from "@/lib/marca-do-frete";
 import { mensagemAmigavelErroEdgeFunction } from "@/lib/mensagens-erro";
 import { pluralizar } from "@/lib/pluralizar";
@@ -1570,6 +1571,20 @@ function CartaoDoProvedor({
   const [abertura, setAbertura] = useState(0);
   const abridorRef = useRef<HTMLButtonElement>(null);
   const focoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const fecharFolha = useCallback(() => {
+    setAberto(false);
+    if (focoTimerRef.current !== null) {
+      clearTimeout(focoTimerRef.current);
+    }
+    focoTimerRef.current = setTimeout(() => {
+      focoTimerRef.current = null;
+      abridorRef.current?.focus();
+    }, 0);
+  }, []);
+  // O Voltar do celular fecha só a folha do provedor, antes da guarda de saída
+  // do painel (com rascunho digitado a tela fica dirty e a guarda ofereceria
+  // descartar a tela toda).
+  useVoltarFechaAFolha(aberto, fecharFolha, true);
   useEffect(() => {
     return () => {
       if (focoTimerRef.current !== null) {
@@ -2014,16 +2029,7 @@ function CartaoDoProvedor({
       </div>
       <FolhaDoPainel
         aberta={aberto}
-        onFechar={() => {
-          setAberto(false);
-          if (focoTimerRef.current !== null) {
-            clearTimeout(focoTimerRef.current);
-          }
-          focoTimerRef.current = setTimeout(() => {
-            focoTimerRef.current = null;
-            abridorRef.current?.focus();
-          }, 0);
-        }}
+        onFechar={fecharFolha}
         titulo={nomeDoProvedor(provider)}
         icone={Truck}
       >

@@ -30,6 +30,7 @@ import { useDiaDeSaoPaulo } from "@/hooks/useDiaDeSaoPaulo";
 import { useFocoAposExcluir } from "@/hooks/useFocoAposExcluir";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
 import { useScrollRestoration } from "@/hooks/useScrollRestoration";
+import { useVoltarFechaAFolha } from "@/hooks/useVoltarFechaAFolha";
 import { copiarParaClipboard } from "@/lib/copiar-para-clipboard";
 import {
   AVISO_CUPOM_PODE_COBRIR_A_COMPRA,
@@ -188,6 +189,11 @@ export const AdminCouponsView = memo(function AdminCouponsView({
     }
   };
   const [showHelpModal, setShowHelpModal] = useState(false);
+  useVoltarFechaAFolha(
+    active && showHelpModal,
+    () => setShowHelpModal(false),
+    true,
+  );
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const copiadoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const montadoRef = useRef(true);
@@ -202,6 +208,11 @@ export const AdminCouponsView = memo(function AdminCouponsView({
     };
   }, []);
   const [couponToDelete, setCouponToDelete] = useState<string | null>(null);
+  useVoltarFechaAFolha(
+    active && couponToDelete !== null,
+    () => setCouponToDelete(null),
+    true,
+  );
   const exclusoesEmVooRef = useRef(new Set<string>());
   const [exclusoesEmVoo, setExclusoesEmVoo] = useState<Set<string>>(
     () => new Set(),

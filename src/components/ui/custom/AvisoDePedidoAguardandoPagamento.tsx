@@ -1,5 +1,8 @@
 import { numeroDoPedido } from "@/lib/numero-do-pedido";
-import { podeRetomarPagamento } from "@/lib/pode-retomar-pagamento";
+import {
+  STATUS_QUE_PODEM_RETOMAR_PAGAMENTO,
+  podeRetomarPagamento,
+} from "@/lib/pode-retomar-pagamento";
 import { supabase } from "@/lib/supabase";
 import { cn, formatCurrency } from "@/lib/utils";
 import type { PaymentStatus, View } from "@/types";
@@ -16,15 +19,15 @@ import { useEffect, useMemo, useState } from "react";
  * este aviso ela via o carrinho vazio e nada mais: refazia o pedido, ou
  * comprava de novo o que já tinha pago.
  *
- * Lido DO BANCO, nunca da aba: os pedidos pendentes da própria conta (a RLS
- * já limita a `auth.uid() = user_id`). Quem decide se o pedido ainda espera
- * pagamento é EXCLUSIVAMENTE o servidor, pela MESMA regra do botão "Retomar
- * pagamento" do detalhe e do Perfil (`podeRetomarPagamento`: `status = 'pending'`
- * e `payment_status` aguardando/recusado). O relógio do aparelho NUNCA esconde
- * este aviso (caça 02/12/2026, L6-19): celular adiantado via `Date.now() >=
- * expires_at` e escondia o único atalho com o Pix ainda valendo no servidor;
- * a expiração é feita pelo servidor (`pg_cron`), e o aviso some assim que o
- * banco vira e a tela relê.
+ * Lido DO BANCO, nunca da aba: os pedidos aguardando pagamento da própria
+ * conta (a RLS já limita a `auth.uid() = user_id`), pela MESMA regra única
+ * (`podeRetomarPagamento`) do detalhe, do Perfil e da retomada do checkout.
+ * Em `pending`, o relógio do aparelho NUNCA esconde este aviso (caça
+ * 02/12/2026, L6-19): quem expira `pending` é o servidor (`pg_cron`). Quando
+ * a lojista adianta o pedido (`processing`, `shipping`, `delivered`) antes do
+ * pagamento, o `pg_cron` não expira mais a reserva sozinho, então a regra
+ * única confere `expires_at` para oferecer o atalho só enquanto o servidor
+ * ainda aceita cobrar.
  *
  * Relê ao voltar para a aba (a cliente pagou no banco e voltou: o aviso some)
  * e quando a rede volta. Falha de leitura não fala nada: o que já estava na
@@ -32,10 +35,10 @@ import { useEffect, useMemo, useState } from "react";
  * rede volta.
  */
 
-// Só o que o aviso mostra e a regra lê. Pedido online pendente vive no máximo
-// a reserva (30 min, 40 com o desafio do cartão): os 20 mais recentes da conta
-// que ainda estão `pending` sempre o incluem.
-const COLUNAS = "id, total, status, payment_status, created_at";
+// Só o que o aviso mostra e a regra lê. Pedido online aguardando pagamento
+// vive no máximo a reserva (30 min, 40 com o desafio do cartão): os 20 mais
+// recentes da conta que ainda estão cobráveis sempre o incluem.
+const COLUNAS = "id, total, status, payment_status, expires_at, created_at";
 const LIMITE_DE_PEDIDOS_PENDENTES = 20;
 // Rede ruim: depois de uma leitura que falha, tenta de novo em 3 s, 8 s e 20 s
 // e para — o evento `online` e a volta à aba recomeçam a contagem.
@@ -54,7 +57,8 @@ async function lerPedidosAguardandoPagamento(
     .from("marketplace_orders")
     .select(COLUNAS)
     .eq("user_id", userId)
-    .eq("status", "pending")
+    .in("status", [...STATUS_QUE_PODEM_RETOMAR_PAGAMENTO])
+    .in("payment_status", ["aguardando", "recusado"])
     .order("created_at", { ascending: false })
     .order("id", { ascending: false })
     .limit(LIMITE_DE_PEDIDOS_PENDENTES)
@@ -66,6 +70,7 @@ async function lerPedidosAguardandoPagamento(
         status: linha.status,
         paymentStatus: linha.payment_status as PaymentStatus | null,
         logado: true,
+        expiraEm: linha.expires_at,
       }),
     )
     .map((linha) => ({

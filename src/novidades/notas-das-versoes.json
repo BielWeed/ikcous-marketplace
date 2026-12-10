@@ -1,4 +1,16 @@
 {
+  "1.5.287": {
+    "titulo": "Pagamento, devolução, entrega e cupons",
+    "novidades": [],
+    "correcoes": [
+      "O Pix que ainda não foi pago continua disponível para a cliente mesmo quando você adianta o pedido.",
+      "Pedido com frete grátis por produto agora gera etiqueta: você escolhe o serviço de envio e confirma o preço antes de comprar.",
+      "Na devolução, o vale não leva mais o frete de ida, o estorno pergunta de onde saiu o dinheiro e o Voltar do celular fecha só a janela aberta.",
+      "Loja nova confirma a entrega na própria tela de frete, e o carrinho não comemora frete grátis para um CEP que não é atendido.",
+      "Nos cupons, dá para limpar uma validade pela metade, o Voltar fecha só o aviso aberto e cupom de R$ 0,00 não é mais oferecido."
+    ],
+    "melhorias": []
+  },
   "1.5.286": {
     "titulo": "Venda no balcão e endereço na compra",
     "novidades": [],

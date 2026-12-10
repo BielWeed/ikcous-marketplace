@@ -498,7 +498,8 @@ describe("AcoesDaDevolucao — valor sugerido e itens que não voltaram", () => 
   // Vale-troca: não há campo (o app não emite o vale), mas a lojista precisa
   // de um número para criar o cupom. Antes o único número era "Itens R$ X",
   // que contava o item marcado "Não veio"; agora o vale mostra o valor
-  // sugerido com a MESMA conta do reembolso e o mesmo aviso.
+  // sugerido descontando o "Não veio", sem somar o frete de ida (que só volta
+  // no reembolso, 20261658000000).
   const valeSugerido = () =>
     hospedeiro.querySelector('[data-testid="valor-sugerido-do-vale"]')
       ?.textContent ?? "";
@@ -519,7 +520,7 @@ describe("AcoesDaDevolucao — valor sugerido e itens que não voltaram", () => 
     expect(texto).toContain("100,00");
   });
 
-  it("vale com tudo voltando: o sugerido é o cheio, com o frete de ida quando a solicitação o guarda, e sem aviso", async () => {
+  it("vale com tudo voltando: o sugerido soma só os itens (nunca o frete de ida), e sem aviso de frete", async () => {
     await abrirConclusao(
       detalheDe(
         {
@@ -537,17 +538,16 @@ describe("AcoesDaDevolucao — valor sugerido e itens que não voltaram", () => 
     await clicar(condicaoDe("Calça preta", "Nova, sem uso"));
     await clicar(botao("Vale-troca"));
 
-    expect(valeSugerido()).toContain("120,00");
-    expect(valeSugerido()).toContain("frete de ida");
+    expect(valeSugerido()).toContain("100,00");
+    expect(valeSugerido()).not.toContain("120,00");
+    expect(valeSugerido()).not.toContain("frete de ida");
     expect(aviso()).toBeNull();
 
-    // Um item não veio: sai o item e sai o frete, como no reembolso.
+    // Um item não veio: sai o item, sem falar de frete (vale nunca soma frete).
     await clicar(condicaoDe("Calça preta", "Não veio"));
     expect(valeSugerido()).toContain("50,00");
     expect(valeSugerido()).not.toContain("frete de ida");
-    expect(aviso()?.textContent).toContain(
-      "Frete não incluído: nem todos os itens voltaram.",
-    );
+    expect(aviso()?.textContent).not.toContain("Frete não incluído");
   });
 
   it("vale: o saldo do pedido limita o sugerido, como no reembolso", async () => {

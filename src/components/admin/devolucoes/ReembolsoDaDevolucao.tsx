@@ -37,6 +37,8 @@ import { FolhaDaOrigemDoReembolso } from "./FolhaDaOrigemDoReembolso";
 
 const ERRO = "Não foi possível concluir agora. Tente de novo.";
 const MUDOU = "A devolução mudou. Os dados foram atualizados.";
+const lerHistoricoDoCaixa = () =>
+  supabase.rpc("fin_caixa_historico", { p_limite: 1 });
 
 // Prazos da ESPERA da tela (a gravação pode chegar ao servidor depois). Rede
 // "pendurada" conecta e não responde: sem prazo, "Tentar de novo" e "Já devolvi
@@ -411,19 +413,21 @@ export function ReembolsoDaDevolucao({
           {BOTAO_POR_FORA_APOS_ESPERA}
         </button>
       )}
-      {podeRepetir &&
-        linhaAtual.id === refund_id &&
-        escolhaPara === linhaAtual.id && (
-          <FolhaDaOrigemDoReembolso
-            valor={linhaAtual.amount}
-            pedidoId={order_id}
-            cliente={detalhe.pedido?.customer_name}
-            onFechar={() => {
-              if (montadoRef.current) setEscolhaPara(null);
-            }}
-            onEscolher={porFora}
-          />
-        )}
+      <FolhaDaOrigemDoReembolso
+        aberta={
+          podeRepetir &&
+          linhaAtual.id === refund_id &&
+          escolhaPara === linhaAtual.id
+        }
+        valor={linhaAtual.amount}
+        pedidoId={order_id}
+        cliente={detalhe.pedido?.customer_name}
+        lerHistoricoDoCaixa={lerHistoricoDoCaixa}
+        onFechar={() => {
+          if (montadoRef.current) setEscolhaPara(null);
+        }}
+        onEscolher={porFora}
+      />
     </section>
   );
 }

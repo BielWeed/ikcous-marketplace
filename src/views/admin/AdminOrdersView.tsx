@@ -180,6 +180,8 @@ import { toast } from "sonner";
 import "./pedidos-desktop.css";
 
 const CSV_SEM_TAMANHO_E_COR = "CSV_SEM_TAMANHO_E_COR";
+const lerHistoricoDoCaixa = () =>
+  supabase.rpc("fin_caixa_historico", { p_limite: 1 });
 
 function adicionarId(
   atual: ReadonlySet<string>,
@@ -3900,20 +3902,20 @@ export const AdminOrdersView = memo(function AdminOrdersView({
         </div>
       </AdminHelpModal>
       {dialogo}
-      {estornoPorRegistrar && (
-        <FolhaDaOrigemDoReembolso
-          key={estornoPorRegistrar.id}
-          valor={estornoPorRegistrar.valor}
-          pedidoId={estornoPorRegistrar.id}
-          cliente={estornoPorRegistrar.cliente}
-          onFechar={() =>
-            setEstornoPorRegistrar((atual) =>
-              atual?.id === estornoPorRegistrar.id ? null : atual,
-            )
-          }
-          onEscolher={gravarEstornoComOrigem}
-        />
-      )}
+      <FolhaDaOrigemDoReembolso
+        aberta={estornoPorRegistrar !== null}
+        valor={estornoPorRegistrar?.valor ?? 0}
+        pedidoId={estornoPorRegistrar?.id ?? ""}
+        cliente={estornoPorRegistrar?.cliente}
+        lerHistoricoDoCaixa={lerHistoricoDoCaixa}
+        onFechar={() => {
+          const idAtual = estornoPorRegistrar?.id;
+          setEstornoPorRegistrar((atual) =>
+            atual?.id === idAtual ? null : atual,
+          );
+        }}
+        onEscolher={gravarEstornoComOrigem}
+      />
     </div>
   );
 });

@@ -38,6 +38,7 @@ export type ConfigDaEntrega = Pick<
   | "storeAddress"
   | "localDeliveryEnabled"
   | "enabledShippingMethods"
+  | "entregaConfirmada"
 > &
   ConfigDeFreteNacional;
 
@@ -94,20 +95,29 @@ export function statusDaEntrega({
             : "falta confirmar o endereço da loja em Minha loja",
           tom: temEndereco ? "positivo" : "atencao",
         }
-      : {
-          rotulo: "Na sua cidade",
-          valor:
-            localFee > 0
-              ? `R$ ${reais(localFee)} por entrega`
-              : "Grátis na cidade",
-          // A abrangência REAL, nunca o nome da cidade: com o alcance vazio a
-          // entrega própria vale só para os CEPs que começam com os 5 números
-          // do CEP da loja (um pedaço de bairro), e "em Uberlândia/MG" prometia
-          // a cidade inteira.
-          detalhe: `Entrega própria em ${resumoDoAlcance(config.originCep, config.localCepRange)}`,
-          // Texto escrito sem número nenhum: o servidor não entrega para ninguém.
-          tom: alcanceSemNumeros(config.localCepRange) ? "atencao" : "positivo",
-        };
+      : config.entregaConfirmada === false
+        ? {
+            rotulo: "Na sua cidade",
+            valor: "Ainda desligada",
+            detalhe: "Confirme a entrega na cidade para valer na loja",
+            tom: "atencao",
+          }
+        : {
+            rotulo: "Na sua cidade",
+            valor:
+              localFee > 0
+                ? `R$ ${reais(localFee)} por entrega`
+                : "Grátis na cidade",
+            // A abrangência REAL, nunca o nome da cidade: com o alcance vazio a
+            // entrega própria vale só para os CEPs que começam com os 5 números
+            // do CEP da loja (um pedaço de bairro), e "em Uberlândia/MG" prometia
+            // a cidade inteira.
+            detalhe: `Entrega própria em ${resumoDoAlcance(config.originCep, config.localCepRange)}`,
+            // Texto escrito sem número nenhum: o servidor não entrega para ninguém.
+            tom: alcanceSemNumeros(config.localCepRange)
+              ? "atencao"
+              : "positivo",
+          };
 
   const resumoNacional =
     config != null ? resumoDaEstrategiaNacional(config) : "desligado";
@@ -209,27 +219,29 @@ export function situacaoDaEntrega(
   semPagamento: boolean,
 ) {
   const faltaCep = !cepCompleto(config?.originCep);
+  const modo = modoDaEntregaNaCidade(config);
+  const entregaPorConfirmar =
+    !faltaCep && modo !== "so_retiro" && config?.entregaConfirmada === false;
   // "Só retiro": quem é de fora retira na loja, então transportadora não falta.
-  const fora =
-    config?.shippingCoverage !== "local" &&
-    modoDaEntregaNaCidade(config) !== "so_retiro";
+  const fora = config?.shippingCoverage !== "local" && modo !== "so_retiro";
   const confirmarTransportadoras = fora && nomesLigados === null;
   const faltaTransportadora =
     fora && nomesLigados !== null && nomesLigados.length === 0;
   const faltaEndereco =
-    modoDaEntregaNaCidade(config) !== "entrego" &&
-    !(config?.storeAddress ?? "").trim();
+    modo !== "entrego" && !(config?.storeAddress ?? "").trim();
   const faltaAlcance =
     config?.localDeliveryEnabled !== false &&
     alcanceSemNumeros(config?.localCepRange);
   const pendencias =
     Number(faltaCep) +
+    Number(entregaPorConfirmar) +
     Number(faltaTransportadora) +
     Number(semPagamento) +
     Number(faltaEndereco) +
     Number(faltaAlcance);
   return {
     faltaCep,
+    entregaPorConfirmar,
     faltaTransportadora,
     faltaEndereco,
     faltaAlcance,

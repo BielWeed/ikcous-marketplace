@@ -938,6 +938,7 @@ export function ProfileView({
                       status: order.status,
                       paymentStatus: order.paymentStatus,
                       logado: !!user,
+                      expiraEm: order.expiraEm,
                     }) ? (
                       <Button
                         onClick={() => onRetomarPagamento(order.id)}

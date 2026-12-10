@@ -7,7 +7,8 @@
 //
 // Agora a ficha oferece "Já estornei os R$ 60,00 que faltam" SÓ quando a única dúvida do pedido é o por fora
 // já registrado (o saldo da ficha é um número conhecido): a pergunta confirma o SALDO do servidor, nunca o
-// total do pedido, e o "sim" usa o registro de sempre (registrarEstornoManual -> registrar_estorno_manual).
+// total do pedido, e o "sim" abre a folha "Como você devolveu o dinheiro?" (FolhaDaOrigemDoReembolso) antes
+// de gravar — o mesmo fluxo de AdminOrdersView — para registrar a origem certa no Financeiro.
 // Linha que ainda pode ter saído (em dúvida), devolução em andamento ou pedido sem por fora: nada muda.
 //
 // Pedido já estornado: a conta fechou. O servidor recusa nova devolução de pedido estornado, então o cartão
@@ -111,6 +112,9 @@ function hookDuasPartes(extra: Record<string, unknown> = {}) {
     solicitarEstorno: solicitarEstornoMock,
     registrarPorForaAposEspera: vi.fn().mockResolvedValue(true),
     registrarEstornoManual: registrarEstornoManualMock,
+    lerHistoricoDoCaixa: vi
+      .fn()
+      .mockResolvedValue({ data: [{ id: "sessao-1" }], error: null }),
     enviando: false,
     ...extra,
   };
@@ -155,6 +159,15 @@ const botao = (alvo: string) =>
     normalizar(b.textContent).includes(alvo),
   );
 
+const folhaOrigem = () =>
+  Array.from(document.querySelectorAll('[role="dialog"]')).find((el) =>
+    normalizar(el.textContent).includes("Como você devolveu o dinheiro?"),
+  );
+const botaoDaFolha = (alvo: string) =>
+  Array.from(folhaOrigem()?.querySelectorAll("button") ?? []).find((b) =>
+    normalizar(b.textContent).includes(alvo),
+  );
+
 async function tocar(b: HTMLButtonElement | undefined) {
   await act(async () => {
     b?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
@@ -173,7 +186,7 @@ describe("EstornoCard — o pedido devolvido em duas partes ganha o 'Já estorne
     expect(botao("Devolver R$ 60,00")).toBeDefined();
   });
 
-  it("a pergunta confirma o SALDO da ficha (R$ 60,00), nunca o total; o sim registra pelo caminho de sempre", async () => {
+  it("a pergunta confirma o SALDO da ficha (R$ 60,00), abre a folha da origem sem gravar antes e envia a origem escolhida", async () => {
     useEstornosDoPedidoMock.mockReturnValue(hookDuasPartes());
     const confirmMock = vi.fn().mockReturnValue(true);
     vi.stubGlobal("confirm", confirmMock);
@@ -186,17 +199,61 @@ describe("EstornoCard — o pedido devolvido em duas partes ganha o 'Já estorne
     expect(pergunta).toContain("R$ 40,00");
     expect(pergunta).toContain("Maria Teste");
     expect(pergunta).not.toContain("R$ 100,00");
+
+    // Antes de escolher de onde saiu o dinheiro, nada é gravado.
+    expect(registrarEstornoManualMock).not.toHaveBeenCalled();
+    expect(folhaOrigem()).toBeDefined();
+    expect(normalizar(folhaOrigem()?.textContent ?? null)).toContain(
+      "R$ 60,00 para Maria Teste",
+    );
+
+    await tocar(botaoDaFolha("PIX ou transferência da conta da loja"));
     expect(registrarEstornoManualMock).toHaveBeenCalledTimes(1);
-    expect(registrarEstornoManualMock).toHaveBeenCalledWith();
+    expect(registrarEstornoManualMock).toHaveBeenCalledWith("banco_pix");
     expect(solicitarEstornoMock).not.toHaveBeenCalled();
     expect(toastMock.success).toHaveBeenCalledTimes(1);
+    expect(folhaOrigem()).toBeUndefined();
   });
 
-  it("o não da pergunta não registra nada", async () => {
+  it.each([
+    ["Dinheiro do caixa (gaveta)", "gaveta"],
+    ["PIX ou transferência da conta da loja", "banco_pix"],
+    ["Estorno na maquininha", "maquininha"],
+    ["Pelo Mercado Pago (no site ou app dele)", "mp_painel"],
+  ] as const)(
+    "escolher '%s' na folha registra com origem '%s'",
+    async (rotulo, origem) => {
+      useEstornosDoPedidoMock.mockReturnValue(hookDuasPartes());
+      vi.stubGlobal("confirm", vi.fn().mockReturnValue(true));
+      await montar();
+      await tocar(botao("Já estornei os R$ 60,00 que faltam"));
+      await tocar(botaoDaFolha(rotulo));
+
+      expect(registrarEstornoManualMock).toHaveBeenCalledExactlyOnceWith(
+        origem,
+      );
+    },
+  );
+
+  it("cancelar a folha da origem fecha sem gravar e solta o botão", async () => {
+    useEstornosDoPedidoMock.mockReturnValue(hookDuasPartes());
+    vi.stubGlobal("confirm", vi.fn().mockReturnValue(true));
+    await montar();
+    await tocar(botao("Já estornei os R$ 60,00 que faltam"));
+    expect(folhaOrigem()).toBeDefined();
+
+    await tocar(botaoDaFolha("Cancelar"));
+    expect(folhaOrigem()).toBeUndefined();
+    expect(registrarEstornoManualMock).not.toHaveBeenCalled();
+    expect(botao("Já estornei os R$ 60,00 que faltam")?.disabled).toBe(false);
+  });
+
+  it("o não da pergunta não abre a folha nem registra nada", async () => {
     useEstornosDoPedidoMock.mockReturnValue(hookDuasPartes());
     vi.stubGlobal("confirm", vi.fn().mockReturnValue(false));
     await montar();
     await tocar(botao("Já estornei os R$ 60,00 que faltam"));
+    expect(folhaOrigem()).toBeUndefined();
     expect(registrarEstornoManualMock).not.toHaveBeenCalled();
   });
 
@@ -210,12 +267,14 @@ describe("EstornoCard — o pedido devolvido em duas partes ganha o 'Já estorne
     });
     await montar();
     await tocar(botao("Já estornei os R$ 60,00 que faltam"));
+    await tocar(botaoDaFolha("Dinheiro do caixa (gaveta)"));
     expect(toastMock.error).toHaveBeenCalledTimes(1);
     expect(String(toastMock.error.mock.calls[0][0])).toContain(
       "não tem mais nada a devolver",
     );
     expect(recarregarMock).toHaveBeenCalled();
     expect(toastMock.success).not.toHaveBeenCalled();
+    expect(folhaOrigem()).toBeUndefined();
   });
 
   it("sem resposta da rede: não diz que falhou nem que registrou; manda conferir e relê", async () => {
@@ -227,10 +286,12 @@ describe("EstornoCard — o pedido devolvido em duas partes ganha o 'Já estorne
     registrarEstornoManualMock.mockRejectedValue(erroDeConsultaSemResposta());
     await montar();
     await tocar(botao("Já estornei os R$ 60,00 que faltam"));
+    await tocar(botaoDaFolha("Estorno na maquininha"));
     expect(toastMock.error).toHaveBeenCalledTimes(1);
     const aviso = String(toastMock.error.mock.calls[0][0]);
     expect(aviso).toContain("Não dá para saber");
     expect(recarregarMock).toHaveBeenCalled();
+    expect(folhaOrigem()).toBeUndefined();
   });
 
   it.each([
@@ -323,6 +384,7 @@ describe("EstornoCard — o pedido devolvido em duas partes ganha o 'Já estorne
     );
     await montar();
     await tocar(botao("Já estornei os R$ 60,00 que faltam"));
+    await tocar(botaoDaFolha("PIX ou transferência da conta da loja"));
     const durante = botao("Registrando");
     expect(durante).toBeDefined();
     expect(durante?.disabled).toBe(true);
@@ -331,6 +393,8 @@ describe("EstornoCard — o pedido devolvido em duas partes ganha o 'Já estorne
     await act(async () => {
       terminar();
       await Promise.resolve();
+      await Promise.resolve();
     });
+    expect(folhaOrigem()).toBeUndefined();
   });
 });
