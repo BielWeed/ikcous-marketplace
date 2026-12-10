@@ -832,6 +832,8 @@ export function AdminFinanceiroView({
                     hoje={hoje}
                     versao={versao}
                     contas={listaDeContas}
+                    erroContas={contas.erro}
+                    aoTentarContas={contas.recarregar}
                     caixa={caixa}
                     abrirFolha={abrirFolha}
                     irParaAba={setAba}
@@ -848,6 +850,8 @@ export function AdminFinanceiroView({
                     hoje={hoje}
                     versao={versao}
                     contas={listaDeContas}
+                    erroContas={contas.erro}
+                    aoTentarContas={contas.recarregar}
                     rotuloDoPeriodo={rotulo}
                     abrirFolha={abrirFolha}
                     aoNovoLancamento={() => novoLancamento()}

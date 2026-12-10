@@ -187,11 +187,12 @@ function CabecalhoDoDia({
               className="whitespace-nowrap font-semibold text-zinc-200"
             />
           </span>
-        ) : comSaldoPorDia ? (
+        ) : comSaldoPorDia && grupo.dia <= hoje ? (
           // Dia ANTES do saldo inicial da conta: o saldo de hoje nunca somou
           // esse dinheiro, então não existe número honesto — traço, nunca
-          // R$ 0,00 nem valor reconstruído. O traço não é valor: não depende
-          // de "Ocultar" e não revela tamanho nenhum.
+          // R$ 0,00 nem valor reconstruído. Dias futuros (previstos) ficam sem
+          // saldo algum. O traço não é valor: não depende de "Ocultar" e não
+          // revela tamanho nenhum.
           <span className="whitespace-nowrap">
             Saldo{" "}
             <span aria-hidden="true" className="font-semibold text-zinc-400">
@@ -216,6 +217,8 @@ export function AbaExtrato({
   hoje,
   versao,
   contas,
+  erroContas = null,
+  aoTentarContas,
   rotuloDoPeriodo,
   abrirFolha,
   aoNovoLancamento,
@@ -225,6 +228,8 @@ export function AbaExtrato({
   readonly hoje: DataIso;
   readonly versao: number;
   readonly contas: readonly ContaFinanceira[];
+  readonly erroContas?: string | null;
+  readonly aoTentarContas?: () => void;
   readonly rotuloDoPeriodo: string;
   readonly abrirFolha: AbrirFolha;
   readonly aoNovoLancamento: () => void;
@@ -240,8 +245,11 @@ export function AbaExtrato({
   const extrato = useExtratoFinanceiro(intervalo, contaFiltrada, ativo, versao);
 
   const conta = contas.find((c) => c.id === contaFiltrada) ?? null;
+  const contasComErro = Boolean(erroContas);
   const saldoAtual =
-    conta && intervalo && intervalo.fim >= hoje ? conta.saldo : null;
+    !contasComErro && conta && intervalo && intervalo.fim >= hoje
+      ? conta.saldo
+      : null;
 
   // O saldo de hoje só soma movimento a partir de `saldoInicialEm`; antes
   // dessa data o dia não tem saldo reconstruível (achado financeiro-2).
@@ -254,9 +262,10 @@ export function AbaExtrato({
             contaFiltrada,
             saldoAtual,
             marco,
+            hoje,
           })
         : [],
-    [extrato.dados, contaFiltrada, saldoAtual, marco],
+    [extrato.dados, contaFiltrada, saldoAtual, marco, hoje],
   );
 
   const visiveis = useMemo(
@@ -300,10 +309,14 @@ export function AbaExtrato({
     quantidade - desenhados.reduce((soma, g) => soma + g.linhas.length, 0);
   const houveEntrada = paraCentavos(totais.entradas) > 0;
   const houveSaida = paraCentavos(totais.saidas) > 0;
+  const erroSemDados =
+    extrato.erro && (!extrato.dados || extrato.dados.length === 0)
+      ? extrato.erro
+      : null;
 
   return (
     <div className="flex min-w-0 flex-col gap-4 lg:gap-5">
-      {extrato.erro && !extrato.dados ? null : !extrato.dados ? (
+      {erroSemDados ? null : !extrato.dados ? (
         <EsqueletoDoTopo />
       ) : (
         <section
@@ -344,7 +357,7 @@ export function AbaExtrato({
               />
             </ParDoTopo>
           </dl>
-          {conta && saldoAtual === null ? (
+          {conta && saldoAtual === null && !contasComErro ? (
             <p className="text-xs leading-relaxed text-zinc-400">
               O saldo por dia aparece quando o período chega até hoje.
             </p>
@@ -373,92 +386,112 @@ export function AbaExtrato({
         />
       </div>
 
-      {extrato.erro && !extrato.dados ? (
+      {erroContas ? (
         <EstadoDeErro
-          mensagem={extrato.erro}
+          mensagem={
+            conta
+              ? `Não foi possível atualizar as contas; o saldo por dia foi escondido para não mostrar um valor antigo. ${erroContas}`
+              : `Não foi possível atualizar as contas; o saldo por dia fica escondido até a lista carregar de novo. ${erroContas}`
+          }
+          aoTentarDeNovo={aoTentarContas}
+        />
+      ) : null}
+
+      {erroSemDados ? (
+        <EstadoDeErro
+          mensagem={erroSemDados}
           aoTentarDeNovo={extrato.recarregar}
         />
       ) : !extrato.dados ? (
         <EsqueletoDeLista linhas={6} />
-      ) : quantidade === 0 ? (
-        <EstadoVazio
-          icone={ReceiptText}
-          titulo={
-            extrato.dados.length === 0
-              ? "Nenhum lançamento no período"
-              : "Nada com esse filtro"
-          }
-          texto={
-            extrato.dados.length === 0
-              ? "Vendas pagas aparecem aqui sozinhas. Aluguel, fornecedor e outras contas você lança à mão."
-              : "Mude Conta ou Mostrar acima. Vendas pagas aparecem aqui sozinhas; outras contas você lança à mão."
-          }
-          acao={
-            <button
-              type="button"
-              onClick={aoNovoLancamento}
-              className={CLASSE_BOTAO_SECUNDARIO}
-            >
-              <Plus aria-hidden="true" className="size-4" />
-              Novo lançamento
-            </button>
-          }
-        />
       ) : (
         <>
           {extrato.erro ? (
             <EstadoDeErro
-              mensagem={extrato.erro}
+              mensagem={`Dados anteriores: a atualização não foi concluída. ${extrato.erro}`}
               aoTentarDeNovo={extrato.recarregar}
             />
           ) : null}
-          <div
-            role="group"
-            aria-label={`${quantidade} ${quantidade === 1 ? "lançamento" : "lançamentos"}`}
-            className="flex flex-col gap-3"
-          >
-            {desenhados.map(({ grupo, linhas }) => (
-              <section
-                key={grupo.dia}
-                aria-label={formatarDiaPorExtenso(grupo.dia)}
-                className={cn(CLASSE_CARTAO_DA_LISTA, "px-4 pb-1 lg:px-6")}
-              >
-                <CabecalhoDoDia
-                  grupo={grupo}
-                  hoje={hoje}
-                  comSaldoPorDia={saldoAtual !== null}
-                  comFiltroDeTipo={filtro !== "todos"}
-                />
-                <ul className="flex flex-col">
-                  {linhas.map((linha) => (
-                    <LinhaDoExtratoItem
-                      key={linha.id}
-                      linha={linha}
-                      contaFiltrada={contaFiltrada}
-                      aoAbrir={(l) => abrirFolha({ tipo: "detalhe", linha: l })}
-                    />
-                  ))}
-                </ul>
-              </section>
-            ))}
-          </div>
-          {faltam > 0 ? (
-            <button
-              type="button"
-              onClick={() =>
-                setAmpliado({ visao, limite: limite + TAMANHO_DO_BLOCO })
+          {quantidade === 0 ? (
+            <EstadoVazio
+              icone={ReceiptText}
+              titulo={
+                extrato.dados.length === 0
+                  ? "Nenhum lançamento no período"
+                  : "Nada com esse filtro"
               }
-              className={CLASSE_BOTAO_SECUNDARIO}
-            >
-              Ver mais ({faltam}{" "}
-              {faltam === 1 ? "lançamento restante" : "lançamentos restantes"})
-            </button>
-          ) : null}
-          {filtro !== "todos" ? (
-            <p className="text-xs leading-relaxed text-zinc-400">
-              Os totais e o total do dia não mudam ao filtrar Mostrar.
-            </p>
-          ) : null}
+              texto={
+                extrato.dados.length === 0
+                  ? "Vendas pagas aparecem aqui sozinhas. Aluguel, fornecedor e outras contas você lança à mão."
+                  : "Mude Conta ou Mostrar acima. Vendas pagas aparecem aqui sozinhas; outras contas você lança à mão."
+              }
+              acao={
+                <button
+                  type="button"
+                  onClick={aoNovoLancamento}
+                  className={CLASSE_BOTAO_SECUNDARIO}
+                >
+                  <Plus aria-hidden="true" className="size-4" />
+                  Novo lançamento
+                </button>
+              }
+            />
+          ) : (
+            <>
+              <div
+                role="group"
+                aria-label={`${quantidade} ${quantidade === 1 ? "lançamento" : "lançamentos"}`}
+                className="flex flex-col gap-3"
+              >
+                {desenhados.map(({ grupo, linhas }) => (
+                  <section
+                    key={grupo.dia}
+                    aria-label={formatarDiaPorExtenso(grupo.dia)}
+                    className={cn(CLASSE_CARTAO_DA_LISTA, "px-4 pb-1 lg:px-6")}
+                  >
+                    <CabecalhoDoDia
+                      grupo={grupo}
+                      hoje={hoje}
+                      comSaldoPorDia={saldoAtual !== null}
+                      comFiltroDeTipo={filtro !== "todos"}
+                    />
+                    <ul className="flex flex-col">
+                      {linhas.map((linha) => (
+                        <LinhaDoExtratoItem
+                          key={linha.id}
+                          linha={linha}
+                          contaFiltrada={contaFiltrada}
+                          aoAbrir={(l) =>
+                            abrirFolha({ tipo: "detalhe", linha: l })
+                          }
+                        />
+                      ))}
+                    </ul>
+                  </section>
+                ))}
+              </div>
+              {faltam > 0 ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setAmpliado({ visao, limite: limite + TAMANHO_DO_BLOCO })
+                  }
+                  className={CLASSE_BOTAO_SECUNDARIO}
+                >
+                  Ver mais ({faltam}{" "}
+                  {faltam === 1
+                    ? "lançamento restante"
+                    : "lançamentos restantes"}
+                  )
+                </button>
+              ) : null}
+              {filtro !== "todos" ? (
+                <p className="text-xs leading-relaxed text-zinc-400">
+                  Os totais e o total do dia não mudam ao filtrar Mostrar.
+                </p>
+              ) : null}
+            </>
+          )}
         </>
       )}
     </div>
