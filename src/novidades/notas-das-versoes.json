@@ -1,4 +1,12 @@
 {
+  "1.5.283": {
+    "titulo": "Escolher o cliente na venda",
+    "novidades": [],
+    "correcoes": [
+      "Na venda de balcão, tocar em Cliente já mostra a lista de clientes para escolher, sem a pergunta de confirmação."
+    ],
+    "melhorias": []
+  },
   "1.5.282": {
     "titulo": "Primeiros dias da loja e tela de vender",
     "novidades": [],

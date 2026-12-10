@@ -21,6 +21,7 @@ const FRASE = "Nenhum cliente encontrado";
 
 beforeEach(async () => {
   vi.resetAllMocks();
+  buscar.mockResolvedValue({ clientes: [], total: 0 });
   vi.spyOn(console, "error").mockImplementation(() => {});
   hospedeiro = document.createElement("div");
   document.body.appendChild(hospedeiro);
@@ -33,11 +34,6 @@ beforeEach(async () => {
         buscarClientes={buscar}
       />,
     );
-  });
-  await act(async () => {
-    Array.from(hospedeiro.querySelectorAll("button"))
-      .find((b) => b.textContent?.includes("Buscar cliente"))!
-      .click();
   });
 });
 afterEach(() => {
@@ -60,6 +56,12 @@ async function digitar(valor: string) {
   });
 }
 
+it("loja sem clientes cadastrados mostra texto próprio da lista vazia ao abrir", () => {
+  expect(buscar).toHaveBeenCalledWith("");
+  expect(hospedeiro.textContent).toContain("Nenhum cliente cadastrado ainda");
+  expect(hospedeiro.textContent).not.toContain(FRASE);
+});
+
 it("busca que volta vazia mostra 'Nenhum cliente encontrado' e aponta o cliente avulso", async () => {
   buscar.mockResolvedValueOnce({ clientes: [], total: 0 });
   await digitar("Zuleica");
@@ -75,17 +77,20 @@ it("não aparece enquanto a busca está esperando a resposta", async () => {
   expect(hospedeiro.textContent).not.toContain(FRASE);
 });
 
-it("não aparece quando a busca deu erro", async () => {
+it("não aparece quando a busca deu erro e oferece 'Tentar de novo'", async () => {
   buscar.mockRejectedValueOnce(new Error("rede"));
   await digitar("Zuleica");
   expect(hospedeiro.textContent).toContain("Não foi possível buscar");
+  expect(hospedeiro.textContent).toContain("Tentar de novo");
   expect(hospedeiro.textContent).not.toContain(FRASE);
 });
 
-it("não aparece com menos de 2 letras", async () => {
+it("com 1 letra já filtra direto e mostra 'Nenhum cliente encontrado' quando não há resultado", async () => {
+  buscar.mockClear();
+  buscar.mockResolvedValueOnce({ clientes: [], total: 0 });
   await digitar("z");
-  expect(buscar).not.toHaveBeenCalled();
-  expect(hospedeiro.textContent).not.toContain(FRASE);
+  expect(buscar).toHaveBeenCalledWith("z");
+  expect(hospedeiro.textContent).toContain(FRASE);
 });
 
 it("some quando a busca seguinte acha alguém", async () => {
@@ -111,10 +116,18 @@ it("a resposta vazia de uma rodada velha não mostra a frase por engano", async 
       resolver = resolve;
     }),
   );
+  const achada: LinhaDeClienteEncontrado = {
+    id: "1",
+    full_name: "Maria",
+    email: null,
+    phone: "11999999999",
+  };
+  buscar.mockResolvedValueOnce({ clientes: [achada], total: 1 });
   await digitar("Zu");
   await digitar("");
   await act(async () => {
     resolver({ clientes: [], total: 0 });
   });
   expect(hospedeiro.textContent).not.toContain(FRASE);
+  expect(hospedeiro.textContent).toContain("Maria");
 });

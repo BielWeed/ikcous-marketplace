@@ -770,12 +770,9 @@ describe("T38-01 — falha terminal sobrevive à troca de etapa e CupomDaVenda m
       botao(hospedeiro, "Cliente: Maria")!.click();
     });
     await avancar();
+    // Venda com cliente: o botão diz "Tirar cliente" e vale com um toque.
     await act(async () => {
-      botao(hospedeiro, "Sem cliente")!.click();
-    });
-    await avancar();
-    await act(async () => {
-      botao(hospedeiro, "Confirmar sem cliente")!.click();
+      botao(hospedeiro, "Tirar cliente")!.click();
     });
     await avancar();
     await act(async () => {

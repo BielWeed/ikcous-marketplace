@@ -31,6 +31,7 @@ function marias(quantas: number): LinhaDeClienteEncontrado[] {
 
 beforeEach(async () => {
   vi.resetAllMocks();
+  buscar.mockResolvedValue({ clientes: [], total: 0 });
   vi.spyOn(console, "error").mockImplementation(() => {});
   hospedeiro = document.createElement("div");
   document.body.appendChild(hospedeiro);
@@ -44,11 +45,7 @@ beforeEach(async () => {
       />,
     );
   });
-  await act(async () => {
-    Array.from(hospedeiro.querySelectorAll("button"))
-      .find((b) => b.textContent?.includes("Buscar cliente"))!
-      .click();
-  });
+  buscar.mockClear();
 });
 afterEach(() => {
   act(() => raiz.unmount());

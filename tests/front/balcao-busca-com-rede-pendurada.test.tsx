@@ -154,10 +154,6 @@ describe("Balcão — buscas com a rede pendurada", () => {
       botao(hospedeiro, "Cliente (opcional)")!.click();
     });
     await avancar();
-    await act(async () => {
-      botao(hospedeiro, "Buscar cliente")!.click();
-    });
-    await avancar();
   }
 
   async function digitar(id: string, termo: string): Promise<void> {
@@ -280,6 +276,34 @@ describe("Balcão — buscas com a rede pendurada", () => {
   });
 
   describe("cliente", () => {
+    it("a lista inicial que não responde: depois do prazo sai de 'Buscando…', avisa e 'Tentar de novo' refaz a consulta", async () => {
+      await abrirBuscaDeCliente();
+      expect(buscando()).toBe(true);
+
+      await avancar(PRAZO_MS);
+
+      expect(buscando()).toBe(false);
+      expect(hospedeiro.textContent).toContain("Não foi possível buscar");
+      expect(botao(hospedeiro, "Tentar de novo")).toBeTruthy();
+
+      await act(async () => {
+        botao(hospedeiro, "Tentar de novo")!.click();
+      });
+      await avancar();
+      expect(chamadas("buscar_clientes_do_balcao")).toBe(2);
+      await resolver(1, {
+        data: {
+          data: [
+            { id: "c1", full_name: "Maria Lista", email: null, phone: null },
+          ],
+          total_count: 1,
+        },
+        error: null,
+      });
+      expect(buscando()).toBe(false);
+      expect(hospedeiro.textContent).toContain("Maria Lista");
+    });
+
     it("a busca que não responde: depois do prazo sai de 'Buscando…' e avisa que não foi possível", async () => {
       await abrirBuscaDeCliente();
       await digitar("busca-de-cliente-do-balcao", "maria");
@@ -301,13 +325,13 @@ describe("Balcão — buscas com a rede pendurada", () => {
       });
       await digitar("busca-de-cliente-do-balcao", "maria");
       await avancar(PRAZO_MS);
-      expect(chamadas("buscar_clientes_do_balcao")).toBe(1);
+      expect(chamadas("buscar_clientes_do_balcao")).toBe(2);
 
       await act(async () => {
         campo.blur();
       });
       await avancar();
-      expect(chamadas("buscar_clientes_do_balcao")).toBe(2);
+      expect(chamadas("buscar_clientes_do_balcao")).toBe(3);
     });
 
     it("a resposta que chega DEPOIS do prazo é descartada", async () => {
@@ -316,7 +340,7 @@ describe("Balcão — buscas com a rede pendurada", () => {
       await avancar(PRAZO_MS);
       expect(hospedeiro.textContent).toContain("Não foi possível buscar");
 
-      await resolver(0, {
+      await resolver(1, {
         data: {
           data: [
             { id: "c1", full_name: "Maria Tardia", email: null, phone: null },
