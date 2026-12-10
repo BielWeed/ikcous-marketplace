@@ -560,7 +560,7 @@ export const ProductView = React.memo(function ProductView({
     getReviewsByProduct(product.id);
 
     const unsubscribe = subscribeToReviews(() => {
-      getReviewsByProduct(product.id);
+      getReviewsByProduct(product.id, { silencioso: true });
     }, product.id);
 
     return () => {
