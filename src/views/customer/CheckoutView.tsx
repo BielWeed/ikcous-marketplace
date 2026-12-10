@@ -11240,7 +11240,7 @@ interface AddressSelectionViewProps {
     data: DadosDoFormularioDeEndereco,
     alteracoes?: AlteracoesDoEndereco,
     confronto?: ConfrontoDaEdicaoDoEndereco,
-  ) => Promise<boolean | void>;
+  ) => Promise<unknown>;
   onCancel: () => void;
   /** Nome da conta: já vem em "Quem vai receber" do endereço novo. */
   nomeDaConta?: string;
