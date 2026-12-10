@@ -510,7 +510,7 @@ export function GaleriaDoProduto({
                 aria-label={`Foto ${posicao + 1} de ${total}`}
                 aria-current={posicao === indice ? "true" : undefined}
                 className={cn(
-                  "relative size-9 shrink-0 rounded-lg border-2 bg-zinc-50 shadow-sm transition-colors",
+                  "relative size-9 shrink-0 rounded-[10px] border-2 border-solid bg-zinc-50 shadow-sm transition-colors",
                   "min-[360px]:size-10",
                   "after:absolute after:-inset-1 after:content-['']",
                   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-legivel focus-visible:ring-offset-1",
@@ -519,7 +519,7 @@ export function GaleriaDoProduto({
                     : "border-white",
                 )}
               >
-                <span className="block size-full overflow-hidden rounded-md">
+                <span className="block size-full overflow-hidden rounded-[8px]">
                   <Miniatura
                     foto={foto}
                     posicao={posicao}
