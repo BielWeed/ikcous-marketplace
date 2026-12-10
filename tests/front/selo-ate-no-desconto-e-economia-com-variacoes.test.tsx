@@ -149,7 +149,10 @@ const produto = (id: string, ajustes: Partial<Product> = {}): Product => ({
 });
 
 const textoLimpo = (el: Element | null) =>
-  (el?.textContent ?? "").replace(/\u00a0/g, " ").replace(/\s+/g, " ").trim();
+  (el?.textContent ?? "")
+    .replace(/\u00a0/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
 
 describe("selo de desconto e economia dizem 'até' quando aPartirDe é true", () => {
   let host: HTMLDivElement;
@@ -277,10 +280,10 @@ describe("selo de desconto e economia dizem 'até' quando aPartirDe é true", ()
 
       const cartoes = Array.from(host.querySelectorAll<HTMLElement>(seletor));
       const seloFaixa = cartoes
-        .find((c) => c.dataset[chaveDataset] === "faixa")
+        .find((c) => Reflect.get(c.dataset, chaveDataset) === "faixa")
         ?.querySelector("[data-selo-desconto]");
       const seloUnico = cartoes
-        .find((c) => c.dataset[chaveDataset] === "unico")
+        .find((c) => Reflect.get(c.dataset, chaveDataset) === "unico")
         ?.querySelector("[data-selo-desconto]");
       expect(textoLimpo(seloFaixa ?? null)).toBe("até 50% OFF");
       expect(textoLimpo(seloUnico ?? null)).toBe("50% OFF");
@@ -292,10 +295,7 @@ describe("selo de desconto e economia dizem 'até' quando aPartirDe é true", ()
       const faixa = produto("card-faixa", {
         price: 80,
         originalPrice: 100,
-        variants: [
-          opcao("card-faixa", "P"),
-          opcao("card-faixa", "G", 90),
-        ],
+        variants: [opcao("card-faixa", "P"), opcao("card-faixa", "G", 90)],
       });
       await act(async () => {
         root.render(
@@ -360,10 +360,7 @@ describe("selo de desconto e economia dizem 'até' quando aPartirDe é true", ()
       const faixa = produto("view-faixa", {
         price: 50,
         originalPrice: 70,
-        variants: [
-          opcao("view-faixa", "P", 50),
-          opcao("view-faixa", "G", 60),
-        ],
+        variants: [opcao("view-faixa", "P", 50), opcao("view-faixa", "G", 60)],
       });
       await act(async () => {
         root.render(
