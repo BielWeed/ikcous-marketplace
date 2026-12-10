@@ -29,17 +29,27 @@ type Linhas = Parameters<typeof ExportarParaContador>[0] extends {
 const AGORA = new Date("2026-10-15T15:00:00Z");
 const CONTA = "conta-fixture";
 
-const banco = vi.hoisted(() => ({ rpc: vi.fn(), range: vi.fn() }));
+const banco = vi.hoisted(() => ({
+  rpc: vi.fn(),
+  range: vi.fn(),
+  cancelados: vi.fn(),
+}));
 
 vi.mock("@/lib/supabase", () => {
-  const consulta = {
-    select: () => consulta,
-    eq: () => consulta,
-    neq: () => consulta,
-    gte: () => consulta,
-    lte: () => consulta,
-    order: () => consulta,
-    range: banco.range,
+  const criarConsulta = (rangeFn: typeof banco.range) => {
+    const consulta = {
+      select: () => consulta,
+      eq: () => consulta,
+      neq: () => consulta,
+      in: () => consulta,
+      gt: () => consulta,
+      not: () => consulta,
+      gte: () => consulta,
+      lte: () => consulta,
+      order: () => consulta,
+      range: rangeFn,
+    };
+    return consulta;
   };
   return {
     supabase: {
@@ -50,7 +60,10 @@ vi.mock("@/lib/supabase", () => {
         }),
       },
       rpc: banco.rpc,
-      from: () => consulta,
+      from: (tabela: string) =>
+        criarConsulta(
+          tabela === "fin_lancamentos" ? banco.range : banco.cancelados,
+        ),
     },
   };
 });
@@ -102,6 +115,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   banco.rpc.mockReset();
   banco.range.mockReset();
+  banco.cancelados.mockReset();
 });
 
 async function montar(
@@ -288,7 +302,7 @@ describe("ExportarParaContador", () => {
     expect(botao(/Exportar mês/).getAttribute("aria-busy")).toBeNull();
   });
 
-  it.each(["extrato", "guias"])(
+  it.each(["extrato", "guias", "cancelamentos"])(
     "sem resposta de %s, sai de Gerando no prazo e permite baixar ao tentar de novo",
     async (origem) => {
       const semResposta = new Promise<never>(() => {});
@@ -297,7 +311,13 @@ describe("ExportarParaContador", () => {
         error: null,
       });
       banco.range.mockResolvedValue({ data: [], count: 0, error: null });
-      const leitura = origem === "extrato" ? banco.rpc : banco.range;
+      banco.cancelados.mockResolvedValue({ data: [], count: 0, error: null });
+      const leitura =
+        origem === "extrato"
+          ? banco.rpc
+          : origem === "guias"
+            ? banco.range
+            : banco.cancelados;
       leitura.mockReturnValueOnce(semResposta);
       await montar((periodo) => lerLinhasParaOContador(periodo, CONTA));
 
@@ -344,7 +364,7 @@ describe("ExportarParaContador", () => {
       await clicar(botao(/Exportar mês/));
       expect(cliquesNoLink).toHaveLength(1);
       await act(async () => {
-        vi.advanceTimersByTime(1000);
+        vi.advanceTimersByTime(60_000);
       });
       expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:fake");
     } finally {
