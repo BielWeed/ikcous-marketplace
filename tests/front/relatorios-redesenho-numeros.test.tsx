@@ -197,6 +197,10 @@ it("Visão conserva os oito números e as três variações da renderização an
           const novos = rodape.match(/: (\d+)$/)?.[1];
           return [r, [novos, total]];
         }
+        if (r === "Receita em risco") {
+          // O "24" de "Últimos 24 meses" é a janela na legenda, não o valor.
+          return [r, numeros(texto(cartao)).filter((n) => n !== "24")];
+        }
         return [r, numeros(texto(cartao)).filter((n) => n !== "30")];
       }),
     ),

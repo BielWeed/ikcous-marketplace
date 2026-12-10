@@ -7,6 +7,7 @@
       "Com internet fraca, o que foi feito sem conexão em produtos e pedidos é enviado sem travar a fila.",
       "Transportadoras e E-mail da loja não ficam mais presos em carregando quando a rede some.",
       "No pagamento, a cliente que volta ao app vê na hora se o pedido foi pago, cancelado ou se o prazo acabou.",
+      "Na aba Clientes, os grupos e a receita em risco agora avisam que contam os últimos 24 meses.",
       "No iPhone, o arquivo exportado de pedidos e do contador dá tempo de confirmar o download."
     ],
     "melhorias": []
