@@ -468,6 +468,11 @@ const CLASSES_CELULAR_DO_BLOCO_BASE = [
   "flex items-start gap-2.5",
   "mt-1.5 size-1.5 shrink-0 rounded-full bg-emerald-500",
   "text-zinc-350",
+  // 1.5.290: aviso novo de código repetido entre variações (elemento novo; o
+  // resto do bloco segue congelado).
+  "space-y-1 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4",
+  "text-xs font-medium leading-relaxed text-amber-300",
+  "text-xs font-medium leading-relaxed text-amber-300",
   "space-y-3",
   "rounded-[20px] border border-admin-border bg-admin-surface p-5 text-center",
   "text-sm font-bold text-zinc-300",
@@ -591,7 +596,7 @@ const CLASSES_CELULAR_DO_BLOCO_BASE = [
 // depois de conferir que ele reproduz o bee74195… da base (LOTE-768): só
 // mudaram "ml-1 text-xs text-zinc-400" → "ml-1" e o "px-1" novo da barra.
 const SHA256_CLASSES_CELULAR_BASE =
-  "06ab5f5af6e41369ed029b721a6a18120b9f327211ebd50a608e512603d71f82";
+  "e7075e1ae72455ddb5de63c01ceda02add1f3948512d5b27028a28b9e765c46f";
 const TOKENS_LG_DA_BASE = [
   "lg:grid-cols-12",
   "lg:col-span-8",

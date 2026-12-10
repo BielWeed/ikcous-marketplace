@@ -291,8 +291,13 @@ describe("form de cupom — A4: a decisão é do couponId da rota", () => {
     await digitarCodigo("NATAL");
     await digitarValor("15");
 
+    expect(acharBotao("Salvar Cupom")?.disabled).toBe(true);
     await act(async () => {
-      acharBotao("Salvar Cupom")?.click();
+      container
+        ?.querySelector("#coupon-code")
+        ?.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+        );
     });
 
     expect(addCoupon).not.toHaveBeenCalled();
@@ -309,8 +314,13 @@ describe("form de cupom — A4: a decisão é do couponId da rota", () => {
     await digitarCodigo("NATAL");
     await digitarValor("15");
 
+    expect(acharBotao("Salvar Cupom")?.disabled).toBe(true);
     await act(async () => {
-      acharBotao("Salvar Cupom")?.click();
+      container
+        ?.querySelector("#coupon-code")
+        ?.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+        );
     });
 
     expect(addCoupon).not.toHaveBeenCalled();

@@ -1,4 +1,21 @@
 {
+  "1.5.290": {
+    "titulo": "Pedidos, avisos e celular",
+    "novidades": [
+      "No painel, cancelar um pedido ou informar o código de rastreio oferece avisar a cliente pelo WhatsApp."
+    ],
+    "correcoes": [
+      "O aviso de pedido novo e de cancelamento no celular da lojista volta a ligar sozinho quando se perde.",
+      "Cancelamento, estorno e avisos do painel funcionam em dia cheio de pedidos.",
+      "Preço e estoque de produto e da venda no balcão não se perdem quando mudam em outro aparelho.",
+      "Cupom no celular: nada cobre o teclado, o cupom que cai é avisado pelo nome e não salva pela metade.",
+      "Atualizar o app não apaga o que está sendo preenchido no painel nem o item recém-posto no carrinho."
+    ],
+    "melhorias": [
+      "Na conta da cliente, a barra de salvar e as folhas sobem junto com o teclado do celular.",
+      "Trocar de conta no mesmo aparelho não mistura os dados guardados."
+    ]
+  },
   "1.5.289": {
     "titulo": "Configuração da loja e vitrine",
     "novidades": [],

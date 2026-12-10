@@ -91,15 +91,22 @@ export function esquecerPedidoPendenteDoCheckout(userId: string): void {
   }
 }
 
-/** Apaga o registro de QUALQUER usuário desta aba (logout, carga fora do checkout). */
-export function esquecerTodosOsPedidosPendentesDoCheckout(): void {
+/** Apaga o registro de QUALQUER usuário desta aba (logout, carga fora do checkout, troca direta de conta). */
+export function esquecerTodosOsPedidosPendentesDoCheckout(
+  excetoUserId?: string,
+): void {
   try {
     const store = armazem();
     if (!store) return;
+    const chavePreservada = excetoUserId
+      ? chaveDoPedidoPendenteDoCheckout(excetoUserId)
+      : null;
     // De trás para a frente: o índice se desloca ao remover.
     for (let i = store.length - 1; i >= 0; i--) {
       const chave = store.key(i);
-      if (chave?.startsWith(PREFIXO_DA_CHAVE)) store.removeItem(chave);
+      if (chave?.startsWith(PREFIXO_DA_CHAVE) && chave !== chavePreservada) {
+        store.removeItem(chave);
+      }
     }
   } catch {
     // Idem.

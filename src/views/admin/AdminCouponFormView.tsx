@@ -9,7 +9,10 @@ import {
   SECUNDARIO,
   Selo,
 } from "@/components/admin/coupons/apresentacao";
-import { RascunhosBufferizados } from "@/components/admin/rascunhos-bufferizados";
+import {
+  RascunhosBufferizados,
+  useRascunhosBufferizados,
+} from "@/components/admin/rascunhos-bufferizados";
 import { AcaoDaBarra } from "@/components/layouts/AcaoDaBarra";
 import {
   AlertDialog,
@@ -69,14 +72,7 @@ import {
   Wallet,
   X,
 } from "lucide-react";
-import {
-  memo,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import "@/components/admin/coupons/cupons-desktop.css";
 
@@ -267,14 +263,12 @@ function FormularioDoCupom({
       montadoRef.current = false;
     };
   }, []);
-  const camposPendentesRef = useRef(new Set<string>());
-  const [temRascunhoPendente, setTemRascunhoPendente] = useState(false);
-  const informarRascunho = useCallback((campo: string, pendente: boolean) => {
-    const campos = camposPendentesRef.current;
-    if (pendente) campos.add(campo);
-    else campos.delete(campo);
-    setTemRascunhoPendente(campos.size > 0);
-  }, []);
+  const {
+    registro: registroDeRascunho,
+    temRascunhoPendente,
+    descarregarRascunhos,
+    limparRascunhos,
+  } = useRascunhosBufferizados();
   const onSetDirtyRef = useRef(onSetDirty);
   useLayoutEffect(() => {
     onSetDirtyRef.current = onSetDirty;
@@ -289,6 +283,9 @@ function FormularioDoCupom({
   const [textoValorFixo, setTextoValorFixo] = useState<string | null>(null);
   const [textoMinimo, setTextoMinimo] = useState<string | null>(null);
   const [textoLimite, setTextoLimite] = useState<string | null>(null);
+  const codigoDigitadoRef = useRef<string | null>(null);
+  const valorDigitadoRef = useRef<string | null>(null);
+  const minimoDigitadoRef = useRef<string | null>(null);
   const limiteDigitadoRef = useRef<string | null>(null);
   // Validade que já passou: pergunta antes de salvar (como o editor de banner).
   const [confirmarVencido, setConfirmarVencido] = useState(false);
@@ -518,6 +515,7 @@ function FormularioDoCupom({
     const bytes = new Uint32Array(8);
     crypto.getRandomValues(bytes);
     const codigo = Array.from(bytes, (b) => letras[b % letras.length]).join("");
+    codigoDigitadoRef.current = null;
     setFormData((prev) => ({ ...prev, code: codigo }));
   }
 
@@ -559,10 +557,11 @@ function FormularioDoCupom({
       }
 
       // Nova tentativa: a recusa anterior sai; se esta também falhar, entra a nova.
+      descarregarRascunhos();
       setErroDeCampo(null);
 
       const cleanCode = codigoDoCupomParaSalvar(
-        formData.code,
+        codigoDigitadoRef.current ?? formData.code,
         initialData.code,
       );
       if (!cleanCode) {
@@ -599,8 +598,30 @@ function FormularioDoCupom({
         }
       }
 
-      const value = formData.value ?? 0;
-      const minPurchase = formData.minPurchase ?? 0;
+      const percentual = formData.type === "percentage";
+      const valorVivo = valorDigitadoRef.current;
+      const textoValorEfetivo =
+        !percentual && valorVivo !== null ? valorVivo : textoValorFixo;
+      const value =
+        valorVivo !== null
+          ? percentual
+            ? Number(valorVivo)
+            : Number.isFinite(formData.value) &&
+                valorVivo === dinheiroParaEditar(formData.value)
+              ? (formData.value ?? 0)
+              : dinheiroDoTexto(valorVivo)
+          : (formData.value ?? 0);
+      const minimoVivo = minimoDigitadoRef.current;
+      const textoMinimoEfetivo = minimoVivo !== null ? minimoVivo : textoMinimo;
+      const minPurchase =
+        minimoVivo !== null
+          ? Number.isFinite(formData.minPurchase) &&
+            minimoVivo === dinheiroParaEditar(formData.minPurchase)
+            ? (formData.minPurchase ?? 0)
+            : minimoVivo.trim() === ""
+              ? 0
+              : dinheiroDoTexto(minimoVivo)
+          : (formData.minPurchase ?? 0);
 
       if (value <= 0) {
         recusarCampo("value", "O valor do desconto deve ser maior que zero.");
@@ -625,7 +646,7 @@ function FormularioDoCupom({
       if (
         formData.type === "fixed" &&
         !valorIntocado &&
-        dinheiroComMaisDeDuasCasas(textoValorFixo, value)
+        dinheiroComMaisDeDuasCasas(textoValorEfetivo, value)
       ) {
         recusarCampo(
           "value",
@@ -655,7 +676,7 @@ function FormularioDoCupom({
         isEditing && minPurchase === (lido.minPurchase ?? 0);
       if (
         !minimoIntocado &&
-        dinheiroComMaisDeDuasCasas(textoMinimo, minPurchase)
+        dinheiroComMaisDeDuasCasas(textoMinimoEfetivo, minPurchase)
       ) {
         recusarCampo(
           "minPurchase",
@@ -748,7 +769,7 @@ function FormularioDoCupom({
       // formulário inteiro desfazia isso e a tela dizia "Cupom atualizado".
       // Cupom novo manda tudo.
       const remendoAtual = remendoDoCupom(
-        { ...formData, usageLimit },
+        { ...formData, value, minPurchase, usageLimit },
         cleanCode,
       );
       const { validUntil: validadeMexida, ...mexidos } = couponId
@@ -774,6 +795,8 @@ function FormularioDoCupom({
           }
         : {
             ...semAlcance,
+            value,
+            minPurchase,
             usageLimit,
             code: cleanCode,
             ...(alcanceMudou ? { alcance } : {}),
@@ -813,8 +836,7 @@ function FormularioDoCupom({
             clientesParaSalvar === undefined &&
             Object.keys(dataToSubmit).length === 0
           ) {
-            camposPendentesRef.current.clear();
-            setTemRascunhoPendente(false);
+            limparRascunhos();
             onSetDirtyRef.current?.(false);
             onNavigate("admin-coupons");
             return;
@@ -916,6 +938,7 @@ function FormularioDoCupom({
                 }));
                 setFormData((anterior) => ({ ...anterior, ...descontoAtual }));
                 setTextoValorFixo(null);
+                valorDigitadoRef.current = null;
                 recusarCampo(
                   "value",
                   "Este cupom foi alterado em outro aparelho. Nada foi salvo. Mostramos o desconto atual; confira os valores e salve de novo.",
@@ -977,8 +1000,7 @@ function FormularioDoCupom({
         // Saiu da tela durante o salvar: o cupom foi salvo (o hook já avisou),
         // mas a navegação e o aviso de "não salvo" agora são de outra tela.
         if (!montadoRef.current) return;
-        camposPendentesRef.current.clear();
-        setTemRascunhoPendente(false);
+        limparRascunhos();
         onSetDirtyRef.current?.(false); // Reset dirty state before navigating
         onNavigate("admin-coupons");
       } catch (error) {
@@ -1000,16 +1022,25 @@ function FormularioDoCupom({
   const escolherTipo = (type: Coupon["type"]) => {
     if (isOffline || isSubmitting) return;
     limparErroDe("value");
-    if (type !== formData.type) setTextoValorFixo(null);
+    const valorAtual =
+      valorDigitadoRef.current !== null
+        ? formData.type === "percentage"
+          ? Number(valorDigitadoRef.current)
+          : dinheiroDoTexto(valorDigitadoRef.current)
+        : formData.value;
+    if (type !== formData.type) {
+      setTextoValorFixo(null);
+      valorDigitadoRef.current = null;
+    }
     // Para R$ Fixo o campo mostra o valor em centavos (12,56): grava o mesmo
     // número, senão 12.555 do % ficava guardado e o Salvar recusava as casas.
     const value =
       type === "fixed" &&
       formData.type !== "fixed" &&
-      typeof formData.value === "number" &&
-      Number.isFinite(formData.value)
-        ? arredondarParaCentavos(formData.value)
-        : formData.value;
+      typeof valorAtual === "number" &&
+      Number.isFinite(valorAtual)
+        ? arredondarParaCentavos(valorAtual)
+        : valorAtual;
     setFormData({ ...formData, type, value });
   };
 
@@ -1033,7 +1064,7 @@ function FormularioDoCupom({
   const previaEstaAtiva = rotuloDaPrevia === "Ativo";
 
   return (
-    <RascunhosBufferizados.Provider value={informarRascunho}>
+    <RascunhosBufferizados.Provider value={registroDeRascunho}>
       <div className="pb-admin relative min-h-screen bg-admin-bg font-sans text-zinc-400 lg:pb-12">
         <div className="sticky top-0 z-20 bg-admin-bg/95 px-5 py-4 backdrop-blur-xl">
           <div className="cupons-largura mx-auto flex max-w-xl flex-wrap items-center justify-between gap-3 lg:max-w-none [&_h1]:text-2xl [&_h1]:font-bold [&_h1]:normal-case [&_h1]:tracking-tight">
@@ -1050,7 +1081,23 @@ function FormularioDoCupom({
             </button>
           </div>
         </div>
-        <div className="cupons-largura cupom-formulario mx-auto max-w-xl space-y-7 px-5 py-4 lg:max-w-none">
+        {/* Enter / "Concluir" do teclado salva a partir dos campos do cupom,
+            nunca da busca de cliente. Sem <form>: dentro dele as chaves do
+            Radix criam um input escondido a mais. */}
+        <div
+          role="presentation"
+          onKeyDown={(e) => {
+            if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+            const alvo = e.target as HTMLInputElement;
+            if (alvo.tagName !== "INPUT") return;
+            if (alvo.type !== "text" && alvo.type !== "number") return;
+            e.preventDefault();
+            // Sem o cupom carregado, o handleSubmit explica o motivo.
+            if (isOffline || isSubmitting) return;
+            void handleSubmit();
+          }}
+          className="cupons-largura cupom-formulario mx-auto max-w-xl space-y-7 px-5 py-4 lg:max-w-none"
+        >
           {isOffline && (
             <div
               role="status"
@@ -1211,6 +1258,9 @@ function FormularioDoCupom({
                       name="code"
                       autoComplete="off"
                       value={formData.code || ""}
+                      onValorVivo={(val) => {
+                        codigoDigitadoRef.current = val;
+                      }}
                       onInput={() => limparErroDe("code")}
                       {...ariaDoErro("code")}
                       onFlush={(val) =>
@@ -1351,6 +1401,9 @@ function FormularioDoCupom({
                         ? formData.value || ""
                         : (textoValorFixo ?? dinheiroParaEditar(formData.value))
                     }
+                    onValorVivo={(val) => {
+                      valorDigitadoRef.current = val;
+                    }}
                     onInput={() => limparErroDe("value")}
                     {...ariaDoErro("value")}
                     onFlush={(val) => {
@@ -1409,6 +1462,9 @@ function FormularioDoCupom({
                       value={
                         textoMinimo ?? dinheiroParaEditar(formData.minPurchase)
                       }
+                      onValorVivo={(val) => {
+                        minimoDigitadoRef.current = val;
+                      }}
                       onInput={() => limparErroDe("minPurchase")}
                       {...ariaDoErro("minPurchase")}
                       onFlush={(val) => {
@@ -1701,10 +1757,13 @@ function FormularioDoCupom({
               )}
             </div>
           </div>
-          <AcaoDaBarra aria-label="Ações do cupom">
+          <AcaoDaBarra aria-label="Ações do cupom" exibirComTeclado>
             <Button
+              type="button"
               onClick={handleSubmit}
-              disabled={isOffline || isSubmitting}
+              disabled={
+                isOffline || isSubmitting || (isEditing && !editingCoupon)
+              }
               className={`${PRIMARIO} admin-barra-principal h-auto w-full lg:ml-auto lg:w-72`}
             >
               <Save aria-hidden="true" className="size-5" />

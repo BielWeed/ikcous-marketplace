@@ -41,6 +41,10 @@ vi.mock("sonner", () => ({
 }));
 vi.mock("@/lib/supabase", () => ({
   supabase: {
+    // O religar sozinho confere a sessão no servidor antes de gravar.
+    auth: {
+      getUser: async () => ({ data: { user: usuarioAtual }, error: null }),
+    },
     from: (tabela: string) => {
       if (tabela === "push_subscriptions") {
         return {

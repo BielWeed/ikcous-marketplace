@@ -25,6 +25,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { branding } from "@/config/branding";
 import { useAgoraDoPainel } from "@/hooks/useAgoraDoPainel";
 import { useAnularVendaDoBalcao } from "@/hooks/useAnularVendaDoBalcao";
 import { useCanceladoSozinhoDoPedido } from "@/hooks/useCanceladoSozinhoDoPedido";
@@ -61,8 +62,11 @@ import {
   linkDeRastreioDeCodigoValido,
   normalizarCodigoDeRastreio,
 } from "@/lib/link-de-rastreio";
+import {
+  mensagemDoStatusNoWhatsapp,
+  rotuloDoStatusParaACliente,
+} from "@/lib/mensagem-do-status-no-whatsapp";
 import { nomeDaClienteNoPedido } from "@/lib/nome-da-cliente-no-balcao";
-import { nomeOuReserva } from "@/lib/nome-visivel";
 import { numeroDoPedido } from "@/lib/numero-do-pedido";
 import {
   MENSAGEM_ACAO_DO_PEDIDO_SEM_RESPOSTA,
@@ -358,11 +362,21 @@ interface OrderDetailProps {
    */
   onRascunhoPendente?: (pendente: boolean) => void;
   /**
+   * Chamado quando um estorno manual (ou saída total dos 7 dias) marca o pedido
+   * inteiro como `estornado` pelo cartão de devolução da ficha.
+   */
+  onEstornado?: (orderId: string) => void;
+  /**
    * Avisa a tela de cima quando o código de rastreio do pedido foi salvo (ou
    * relido do servidor), para manter o pedido no pai em dia antes do envio da
    * mensagem no WhatsApp. Opcional para testes que montam `<OrderDetail>` direto.
    */
   onTrackingSaved?: (orderId: string, trackingCode: string) => void;
+  /**
+   * Abre o WhatsApp do pedido usando a mensagem do status atual (e o horário
+   * de atendimento da loja). Opcional para testes que montam `<OrderDetail>` direto.
+   */
+  onWhatsApp?: (order: Order) => void;
 }
 
 const globalSkuCache: Record<string, string> = {};
@@ -1946,7 +1960,9 @@ export const OrderDetail = memo(function OrderDetail({
   storeName,
   onAbrirDevolucoes,
   onRascunhoPendente,
+  onEstornado,
   onTrackingSaved,
+  onWhatsApp,
 }: Readonly<OrderDetailProps>) {
   const [localTrackingCode, setLocalTrackingCode] = useState(
     order.trackingCode || "",
@@ -2736,6 +2752,34 @@ export const OrderDetail = memo(function OrderDetail({
     }, 2000);
   };
 
+  // Laudo 0109 (A-7): número sem DDD+numero não abre conversa válida.
+  // Sem link, o toque não abre janela nenhuma — e o botão nem renderiza
+  // (ver OrderDeliveryCard abaixo).
+  const whatsappUrl = linkWhatsappDoCliente(order.customer?.whatsapp);
+
+  const abrirWhatsappDoPedido = (codigoDeRastreio = localTrackingCode) => {
+    const rastreio = codigoDeRastreio || undefined;
+    if (onWhatsApp) {
+      onWhatsApp({ ...order, trackingCode: rastreio });
+      return;
+    }
+    if (isOffline || !whatsappUrl) return;
+    const message = mensagemDoStatusNoWhatsapp({
+      nomeDoCliente: nomeDaClienteNoPedido(order),
+      numeroDoPedido: numeroDoPedido(order.id),
+      rotuloDoStatus: rotuloDoStatusParaACliente(
+        order.status,
+        order.retiradaNaLoja,
+      ),
+      nomeDaLoja: storeName || branding.appName,
+      status: order.status,
+      retiradaNaLoja: order.retiradaNaLoja,
+      codigoDeRastreio: rastreio,
+      enderecoDeRetirada: order.enderecoDeRetirada,
+    });
+    abrirWhatsapp(`${whatsappUrl}?text=${encodeURIComponent(message)}`);
+  };
+
   const handleSaveTracking = async () => {
     const emVoo = salvamentoRastreioEmVooRef.current;
     if (
@@ -2832,7 +2876,22 @@ export const OrderDetail = memo(function OrderDetail({
       setLocalTrackingCode(codigo);
       setIsEditingTracking(false);
       onTrackingSaved?.(pedidoId, codigo);
-      toast.success("Código de rastreio salvo!");
+      if (
+        order.status === "shipping" &&
+        !order.retiradaNaLoja &&
+        Boolean(whatsappUrl) &&
+        Boolean(linkDeRastreioDeCodigoValido(codigo))
+      ) {
+        toast.success("Código de rastreio salvo!", {
+          action: {
+            label: "WhatsApp",
+            onClick: () => abrirWhatsappDoPedido(codigo),
+          },
+          duration: 8000,
+        });
+      } else {
+        toast.success("Código de rastreio salvo!");
+      }
     } catch (err) {
       if (!vigente()) return;
       console.error("Error saving tracking code:", err);
@@ -3028,22 +3087,20 @@ export const OrderDetail = memo(function OrderDetail({
     }
   };
 
-  // Laudo 0109 (A-7): número sem DDD+numero não abre conversa válida.
-  // Sem link, o toque não abre janela nenhuma — e o botão nem renderiza
-  // (ver OrderCustomerCard abaixo).
-  const whatsappUrl = linkWhatsappDoCliente(order.customer?.whatsapp);
-
   // Laudo #2 (L-1): cancelar pedido deixa de ser UM clique sem guarda — a
   // ação mais destrutiva do painel pede confirmação com texto por caso
   // (pago? em rota?), na mesma régua do cancelamento pelo cliente.
   // Depois do "sim" o "Cancelar pedido" fica desligado e some com o pedido
   // cancelado: o foco vai ao título da ficha, não ao body.
+  // `antesDaGuarda: true`: com rascunho aberto na ficha, fechar esta
+  // confirmação (pelo Voltar do celular ou pelos botões) não pode disparar
+  // o "Descartar o que você digitou?" da ficha por baixo.
   const tituloDaFichaRef = useRef<HTMLHeadingElement>(null);
   const {
     confirmar,
     dialogo,
     fechar: fecharConfirmacao,
-  } = useConfirmarAcao({ alvoDoFoco: tituloDaFichaRef });
+  } = useConfirmarAcao({ alvoDoFoco: tituloDaFichaRef, antesDaGuarda: true });
   // Abrir a ficha pela lista tira da tela o botão que tinha o foco: sem
   // destino, quem usa teclado ou leitor de tela recomeçava do topo da página.
   // Só age com o foco perdido no <body> (nunca rouba de quem está em outro
@@ -3203,9 +3260,7 @@ export const OrderDetail = memo(function OrderDetail({
   };
 
   const handleWhatsAppDirect = () => {
-    if (!whatsappUrl) return;
-    const message = `Olá ${nomeOuReserva(nomeDaClienteNoPedido(order), "Cliente")}! Entramos em contato sobre o seu pedido #${numeroDoPedido(order.id)}.`;
-    abrirWhatsapp(`${whatsappUrl}?text=${encodeURIComponent(message)}`);
+    abrirWhatsappDoPedido(localTrackingCode);
   };
 
   // pb-[calc(7rem+safe-area)]: com a ação no topo (sticky, pedido do dono
@@ -3320,6 +3375,7 @@ export const OrderDetail = memo(function OrderDetail({
               key={`estorno-${order.id}`}
               order={order}
               isOffline={isOffline}
+              onEstornado={onEstornado}
             />
           )}
 

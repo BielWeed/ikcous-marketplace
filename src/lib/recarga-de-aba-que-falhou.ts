@@ -28,6 +28,7 @@
  *     abrir o app, sem prometer rede.
  */
 import { haOperacaoSensivel } from "@/lib/atualizacao/operacao-sensivel";
+import { haTrabalhoNaoSalvoAgora } from "@/lib/atualizacao/veto-de-recarga";
 import { gravaMotivoDeRecarga } from "@/lib/motivo-de-recarga";
 import {
   recuperarPorCicloDoSW,
@@ -106,24 +107,28 @@ export async function tentarDeNovoAbaQueNaoBaixou(
   const temRede = await verificarRedeDeVerdade();
   if (signal?.aborted) return "pagina-ficou";
   if (!temRede) return "sem-rede";
-  // Operação sensível em voo (envio de pedido/pagamento, gravação, upload)
-  // não pode ser interrompida pela recarga — nem consome a guarda de laço.
-  if (haOperacaoSensivel()) return "pagina-ficou";
+  const impedidoAgora = () => haOperacaoSensivel() || haTrabalhoNaoSalvoAgora();
+  // Operação sensível em voo (envio de pedido/pagamento, gravação, upload) ou
+  // formulário sujo no painel não podem ser interrompidos pela recarga — nem
+  // consomem a guarda de laço.
+  if (impedidoAgora()) return "pagina-ficou";
   if (!reservarRecargaDeAbaQueFalhou()) return "esgotado";
   // A própria aba falhou ao montar e a cliente pediu explicitamente "Tentar de
   // novo": ignora o veto passivo de tela (TELAS_DE_COMPRA / PIX pendente), mas
-  // preserva 100% `haOperacaoSensivel()`.
+  // preserva `haOperacaoSensivel()` e trabalho não salvo (`adminDirty`).
   const assumiu = await recuperarPorCicloDoSW(signal, {
     ignorarVetoDeTela: true,
+    respeitarTrabalhoNaoSalvo: true,
   });
   if (signal?.aborted) return "pagina-ficou";
   if (!assumiu) {
-    // Se uma operação sensível começou durante o ciclo do SW, não recarrega e
-    // destrava o botão imediatamente (sem esperar PRAZO_DA_PAGINA_SAIR_MS).
-    if (haOperacaoSensivel()) return "pagina-ficou";
+    // Se uma operação sensível ou trabalho sujo começou durante o ciclo do SW,
+    // não recarrega e destrava o botão imediatamente (sem esperar
+    // PRAZO_DA_PAGINA_SAIR_MS).
+    if (impedidoAgora()) return "pagina-ficou";
     gravaMotivoDeRecarga("recuperacao-erro-modulo");
     window.location.reload();
-  } else if (haOperacaoSensivel()) {
+  } else if (impedidoAgora()) {
     return "pagina-ficou";
   }
   await new Promise<void>((resolve) =>

@@ -4,7 +4,7 @@ import {
 } from "@/lib/codigo-do-cupom";
 import { formatCurrency } from "@/lib/utils";
 import { Check, Tag, X } from "lucide-react";
-import { memo, useState } from "react";
+import { memo, useEffect, useState } from "react";
 
 interface CouponInputProps {
   /** `alternativo`: o mesmo código sem acento e sem espaço, para tentar se o
@@ -15,6 +15,12 @@ interface CouponInputProps {
   error?: string;
   /** O cupom aplicado ainda aguarda a resposta da conferência. */
   conferindo?: boolean;
+  /** A conferência do cupom aplicado falhou por rede (para de dizer "Conferindo…"). */
+  conferenciaFalhou?: boolean;
+  /** Código pré-preenchido no campo (ex.: cupom removido na revalidação). */
+  codigoSugerido?: string;
+  /** Incrementa quando o mesmo código sugerido precisa voltar ao campo. */
+  versaoCodigoSugerido?: number;
   /** Uma validação está em voo — o botão trava (toque duplo não valida duas vezes). */
   aplicando?: boolean;
   /** O pedido está saindo: aplicar e remover ficam apagados (diferente de
@@ -30,12 +36,21 @@ export const CouponInput = memo(function CouponInput({
   appliedCoupon,
   error,
   conferindo = false,
+  conferenciaFalhou = false,
+  codigoSugerido,
+  versaoCodigoSugerido,
   aplicando = false,
   travado = false,
   destaque,
 }: CouponInputProps) {
-  const [code, setCode] = useState("");
+  const [code, setCode] = useState(codigoSugerido ?? "");
   const [isFocused, setIsFocused] = useState(false);
+
+  useEffect(() => {
+    if (codigoSugerido) {
+      setCode(codigoSugerido);
+    }
+  }, [codigoSugerido, versaoCodigoSugerido]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -89,12 +104,20 @@ export const CouponInput = memo(function CouponInput({
             {appliedCoupon.code}{" "}
             <span className="font-medium text-emerald-700">aplicado</span>
           </p>
-          <p className="text-xs font-semibold text-emerald-700">
+          <p
+            className={
+              conferenciaFalhou
+                ? "text-xs font-semibold text-amber-800"
+                : "text-xs font-semibold text-emerald-700"
+            }
+          >
             {conferindo
               ? "Conferindo o desconto…"
-              : appliedCoupon.discount > 0
-                ? `Você economiza ${formatCurrency(appliedCoupon.discount)}`
-                : "Cupom aplicado"}
+              : conferenciaFalhou
+                ? "Desconto não conferido"
+                : appliedCoupon.discount > 0
+                  ? `Você economiza ${formatCurrency(appliedCoupon.discount)}`
+                  : "Cupom aplicado"}
           </p>
           {/* Laudo de acessibilidade 03/09, achado 2: o botão diz o que faz.
               Frente B: o X virou a palavra "Remover" (alvo de 44px). */}

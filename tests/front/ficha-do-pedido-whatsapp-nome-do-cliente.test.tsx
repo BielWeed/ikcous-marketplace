@@ -102,7 +102,7 @@ describe("ficha do pedido: WhatsApp usa o nome do cliente tratado", () => {
     ["com espaços sobrando no meio", "  Maria   Silva ", "Olá Maria Silva!"],
   ])("nome %s", async (_descricao, nome, abertura) => {
     const texto = await mensagemAoTocar(nome);
-    expect(texto.startsWith(`${abertura} Entramos em contato`)).toBe(true);
+    expect(texto.startsWith(`${abertura}\n\nSeu pedido`)).toBe(true);
   });
 
   // Cliente cadastrada sem nome no perfil compra no balcão: o banco grava
@@ -113,7 +113,7 @@ describe("ficha do pedido: WhatsApp usa o nome do cliente tratado", () => {
       canal: "presencial",
       userId: "cliente-sem-nome",
     });
-    expect(texto).toMatch(/^Olá Cliente! Entramos em contato/);
+    expect(texto).toMatch(/^Olá Cliente!\n\nSeu pedido/);
     expect(texto).not.toContain("Venda no balcão");
   });
 });

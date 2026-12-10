@@ -41,6 +41,7 @@
 import { haOperacaoSensivel } from "@/lib/atualizacao/operacao-sensivel";
 import { marcarRecargaPendente } from "@/lib/atualizacao/recarga-pendente";
 import {
+  haTrabalhoNaoSalvoAgora,
   momentoSeguroAgora,
   recarregarSeSeguro,
 } from "@/lib/atualizacao/veto-de-recarga";
@@ -120,20 +121,33 @@ export interface OpcoesDeVetoDeRecuperacao {
    * Usado apenas quando a tela já morreu (GlobalErrorBoundary) ou no clique
    * explícito em "Tentar de novo" de uma aba que falhou ao montar. */
   ignorarVetoDeTela?: boolean;
+  /** Quando `true` junto de `ignorarVetoDeTela`, preserva o veto de trabalho
+   * não salvo (`adminDirty`), evitando que "Tentar de novo" de uma aba que
+   * falhou recarregue por cima de formulário sujo em outra tela do painel. */
+  respeitarTrabalhoNaoSalvo?: boolean;
 }
 
-function momentoPermiteRecuperacao(ignorarVetoDeTela?: boolean): boolean {
-  return ignorarVetoDeTela ? !haOperacaoSensivel() : momentoSeguroAgora();
+function momentoPermiteRecuperacao(
+  opcoes?: OpcoesDeVetoDeRecuperacao,
+): boolean {
+  if (!opcoes?.ignorarVetoDeTela) {
+    return momentoSeguroAgora();
+  }
+  if (haOperacaoSensivel()) return false;
+  if (opcoes.respeitarTrabalhoNaoSalvo && haTrabalhoNaoSalvoAgora()) {
+    return false;
+  }
+  return true;
 }
 
 function executarRecargaComVeto(
   recarregar: () => void,
-  ignorarVetoDeTela?: boolean,
+  opcoes?: OpcoesDeVetoDeRecuperacao,
 ): boolean {
-  if (!ignorarVetoDeTela) {
+  if (!opcoes?.ignorarVetoDeTela) {
     return recarregarSeSeguro(recarregar);
   }
-  if (!haOperacaoSensivel()) {
+  if (momentoPermiteRecuperacao(opcoes)) {
     recarregar();
     return true;
   }
@@ -366,6 +380,7 @@ export async function assumirServiceWorkerNovoERecarregar(opcoes: {
   prazoMs: number;
   signal?: AbortSignal;
   ignorarVetoDeTela?: boolean;
+  respeitarTrabalhoNaoSalvo?: boolean;
 }): Promise<boolean> {
   if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) {
     return false;
@@ -380,7 +395,7 @@ export async function assumirServiceWorkerNovoERecarregar(opcoes: {
   if (
     opcoes.signal?.aborted ||
     !esperando ||
-    !momentoPermiteRecuperacao(opcoes.ignorarVetoDeTela)
+    !momentoPermiteRecuperacao(opcoes)
   )
     return false;
 
@@ -410,7 +425,7 @@ export async function assumirServiceWorkerNovoERecarregar(opcoes: {
       executarRecargaComVeto(() => {
         gravaMotivoDeRecarga(opcoes.motivo);
         window.location.reload();
-      }, opcoes.ignorarVetoDeTela);
+      }, opcoes);
       // Mesmo vetada, a recarga já tem dono: o gate. Sem desregistro de reserva.
       encerrar(true);
     };
@@ -509,12 +524,11 @@ export async function recuperarPorCicloDoSW(
   signal?: AbortSignal,
   opcoes?: OpcoesDeVetoDeRecuperacao,
 ): Promise<boolean> {
-  const ignorarVetoDeTela = opcoes?.ignorarVetoDeTela;
   if (
     typeof navigator === "undefined" ||
     !("serviceWorker" in navigator) ||
     signal?.aborted ||
-    !momentoPermiteRecuperacao(ignorarVetoDeTela)
+    !momentoPermiteRecuperacao(opcoes)
   ) {
     return false;
   }
@@ -524,11 +538,7 @@ export async function recuperarPorCicloDoSW(
   } catch {
     return false;
   }
-  if (
-    !registro ||
-    signal?.aborted ||
-    !momentoPermiteRecuperacao(ignorarVetoDeTela)
-  ) {
+  if (!registro || signal?.aborted || !momentoPermiteRecuperacao(opcoes)) {
     return false;
   }
   if (!registro.waiting) {
@@ -574,7 +584,7 @@ export async function recuperarPorCicloDoSW(
     if (
       !registro.waiting &&
       !signal?.aborted &&
-      momentoPermiteRecuperacao(ignorarVetoDeTela)
+      momentoPermiteRecuperacao(opcoes)
     ) {
       const instalando = registro.installing;
       if (
@@ -588,14 +598,15 @@ export async function recuperarPorCicloDoSW(
       }
     }
   }
-  if (signal?.aborted || !momentoPermiteRecuperacao(ignorarVetoDeTela)) {
+  if (signal?.aborted || !momentoPermiteRecuperacao(opcoes)) {
     return false;
   }
   return assumirServiceWorkerNovoERecarregar({
     motivo: "recuperacao-erro-modulo",
     prazoMs: PRAZO_CICLO_DO_SW_MS,
     signal,
-    ignorarVetoDeTela,
+    ignorarVetoDeTela: opcoes?.ignorarVetoDeTela,
+    respeitarTrabalhoNaoSalvo: opcoes?.respeitarTrabalhoNaoSalvo,
   });
 }
 
@@ -804,22 +815,18 @@ export async function executarRecuperacaoChunk(
     return "recusado";
   }
 
-  const ignorarVetoDeTela = opcoes?.ignorarVetoDeTela;
-
   if (decisao.acao === "ciclo-sw") {
     // Degraus 1+2: o ciclo natural primeiro — no caso clássico pós-deploy
     // (aba antiga pedindo chunk velho já deletado) o reload seco sozinho faz
     // LAÇO: o SW velho re-serva o HTML velho do cache e o mesmo chunk 404
     // volta. Quem cura é o SW novo assumindo.
-    const assumiu = await recuperarPorCicloDoSW(undefined, {
-      ignorarVetoDeTela,
-    });
+    const assumiu = await recuperarPorCicloDoSW(undefined, opcoes);
     if (assumiu) return "recarregou";
     // Degrau 1 na terra: sem SW para assumir, um reload seco, uma vez.
     return executarRecargaComVeto(() => {
       gravaMotivoDeRecarga("recuperacao-erro-modulo");
       window.location.reload();
-    }, ignorarVetoDeTela)
+    }, opcoes)
       ? "recarregou"
       : "recusado";
   }
@@ -828,13 +835,13 @@ export async function executarRecuperacaoChunk(
   if (!(await verificarRedeDeVerdade())) {
     return "sem-rede-verificada";
   }
-  if (!momentoPermiteRecuperacao(ignorarVetoDeTela)) return "recusado";
+  if (!momentoPermiteRecuperacao(opcoes)) return "recusado";
   await derrubarServiceWorkers();
   await apagarCachesDoApp();
   return executarRecargaComVeto(() => {
     gravaMotivoDeRecarga("recuperacao-erro-modulo");
     navegarPreservandoEndereco();
-  }, ignorarVetoDeTela)
+  }, opcoes)
     ? "purgou"
     : "recusado";
 }

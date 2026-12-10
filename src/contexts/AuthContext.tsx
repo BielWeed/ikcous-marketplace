@@ -80,8 +80,14 @@ import {
   ehConsultaSemResposta,
   erroDeConsultaSemResposta,
 } from "@/lib/prazo-da-requisicao";
-import { limparRascunhoDoCheckout } from "@/lib/rascunho-do-checkout";
-import { esquecerReciboDoCheckout } from "@/lib/recibo-do-checkout";
+import {
+  lerRascunhoDoCheckout,
+  limparRascunhoDoCheckout,
+} from "@/lib/rascunho-do-checkout";
+import {
+  esquecerReciboDoCheckout,
+  lerReciboDoCheckout,
+} from "@/lib/recibo-do-checkout";
 import {
   esquecerRecuperacao,
   garantirRecuperacao,
@@ -923,20 +929,52 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     [limparTemporizadorDeValidacaoDoLink],
   );
 
-  const limparDadosDaContaAnterior = useCallback((contaAnteriorId: string) => {
-    setProfile(null);
-    limparCachesDeAdmin();
-    esquecerCofreDeQuemSaiu(ehLojistaPelaMarcaDoAparelho(contaAnteriorId));
-    esquecerAvaliacoesGuardadas();
-    pedirAoSwPurgarArquivosPrivados();
-    void soltarInscricaoDoAparelho();
-    esquecerAdiamentoDosAvisos();
-    // Rascunho de endereço em sessionStorage era da conta anterior.
-    limparTodosOsRascunhosDoEndereco();
-    // Por último: vem depois de `ehLojistaPelaMarcaDoAparelho` (acima), que lê
-    // a marca da anterior que esta limpeza apaga.
-    esquecerDadosLocaisDaConta();
-  }, []);
+  const limparDadosDaContaAnterior = useCallback(
+    (contaAnteriorId: string, contaNovaId?: string) => {
+      setProfile(null);
+      // Cadastro pendente (CPF): apaga o da conta anterior (ou de outra conta),
+      // preservando um eventual pendente da conta que acabou de entrar para
+      // `retomarCpfPendente` gravar em seguida.
+      const pendente = lerPendente();
+      if (pendente && pendente.userId !== contaNovaId) {
+        removerPendente();
+      }
+      limparCachesDeAdmin();
+      esquecerCofreDeQuemSaiu(ehLojistaPelaMarcaDoAparelho(contaAnteriorId));
+      esquecerAvaliacoesGuardadas();
+      pedirAoSwPurgarArquivosPrivados();
+      void soltarInscricaoDoAparelho();
+      esquecerAdiamentoDosAvisos();
+      // Pedido pendente, recibo e rascunhos da conta anterior (em sessionStorage)
+      // não podem ficar para a conta que está entrando, sem apagar o que já for
+      // da conta nova.
+      esquecerTodosOsPedidosPendentesDoCheckout(contaNovaId);
+      if (!contaNovaId || lerReciboDoCheckout(contaNovaId) === null) {
+        esquecerReciboDoCheckout();
+      }
+      const sessaoArmazem = sessionStorageSeguro();
+      const rascunhoCheckout = lerRascunhoDoCheckout(sessaoArmazem);
+      if (
+        !contaNovaId ||
+        !rascunhoCheckout ||
+        rascunhoCheckout.contaDosDados !== contaNovaId ||
+        (rascunhoCheckout.contaDoCupom !== null &&
+          rascunhoCheckout.contaDoCupom !== undefined &&
+          rascunhoCheckout.contaDoCupom !== contaNovaId)
+      ) {
+        limparRascunhoDoCheckout(sessaoArmazem);
+      }
+      limparTodosOsRascunhosDaDevolucao(contaNovaId);
+      // Rascunho de endereço em sessionStorage era da conta anterior.
+      limparTodosOsRascunhosDoEndereco();
+      limparPedidoSemResposta();
+      esquecerRastreioDeConvidado();
+      // Por último: vem depois de `ehLojistaPelaMarcaDoAparelho` (acima), que lê
+      // a marca da anterior que esta limpeza apaga.
+      esquecerDadosLocaisDaConta();
+    },
+    [],
+  );
 
   useEffect(() => {
     if (estadoDaRecuperacao !== "validando" || !aguardandoLinkRef.current) {
@@ -1417,9 +1455,10 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
                   ) {
                     adminConfirmadoRef.current = null;
                     setAdminVerificacaoFalhou(false);
-                    esquecerRastreioDeConvidado();
-                    limparPedidoSemResposta();
-                    limparDadosDaContaAnterior(contaCacheAnterior);
+                    limparDadosDaContaAnterior(
+                      contaCacheAnterior,
+                      sessaoTardia.user.id,
+                    );
                   }
                 } else {
                   if (tardia?.error) {
@@ -1587,9 +1626,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
             if (contaCacheAnterior && contaCacheAnterior !== initSes.user.id) {
               adminConfirmadoRef.current = null;
               setAdminVerificacaoFalhou(false);
-              esquecerRastreioDeConvidado();
-              limparPedidoSemResposta();
-              limparDadosDaContaAnterior(contaCacheAnterior);
+              limparDadosDaContaAnterior(contaCacheAnterior, initSes.user.id);
             }
           } else {
             if (sessionRes.error) {
@@ -1862,7 +1899,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       if (previousUserId && currentUserId && previousUserId !== currentUserId) {
         // `user` vira a nova conta já neste evento; o perfil e dados locais da
         // anterior saem junto para que a conta nova nunca herde nada dela.
-        limparDadosDaContaAnterior(previousUserId);
+        limparDadosDaContaAnterior(previousUserId, currentUserId);
       }
 
       // Only set loading screen for explicit critical transitions (login/logout).

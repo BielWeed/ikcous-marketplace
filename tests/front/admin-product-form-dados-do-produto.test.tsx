@@ -733,7 +733,7 @@ describe("AdminProductFormView — dados do produto", () => {
 
     it("a variação que ela acabou de apagar não barra o salvar", async () => {
       // Sem conexão do navegador o salvar usa o caminho de duas etapas.
-      vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+      vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
       mocks.fetchProduct.mockResolvedValue(
         produtoDoBanco({
           stock: 3,
@@ -780,12 +780,14 @@ describe("AdminProductFormView — dados do produto", () => {
       expect(erros.some((t) => t.includes("Este código já está em"))).toBe(
         false,
       );
-      expect(mocks.deleteVariants).toHaveBeenCalledWith(["v-x"]);
-      expect(mocks.upsertVariants).toHaveBeenCalledTimes(1);
+      expect(mocks.salvarProdutoComGrade).toHaveBeenCalledTimes(1);
+      expect(mocks.salvarProdutoComGrade.mock.calls[0]?.[2].apagar).toEqual([
+        "v-x",
+      ]);
     });
 
-    it("o código do PRODUTO igual ao de uma variação apagada NESTE salvar segue barrado (o banco ainda vê a variação quando grava o produto)", async () => {
-      vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    it("o código do PRODUTO igual ao de uma variação apagada NESTE salvar é aceito (o banco ainda vê a variação quando grava o produto)", async () => {
+      vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
       mocks.fetchProduct.mockResolvedValue(
         produtoDoBanco({
           stock: 3,
@@ -827,15 +829,16 @@ describe("AdminProductFormView — dados do produto", () => {
 
       const erros = vi.mocked(toast.error).mock.calls.map((c) => String(c[0]));
       expect(erros.some((t) => t.includes("Este código já está em"))).toBe(
-        true,
+        false,
       );
+      expect(mocks.salvarProdutoComGrade).toHaveBeenCalledTimes(1);
       // Nada foi gravado: nem o produto, nem a exclusão da variação.
       expect(mocks.updateProduct).not.toHaveBeenCalled();
       expect(mocks.deleteVariants).not.toHaveBeenCalled();
     });
 
-    it("controle: o mesmo código em OUTRA variação que continua existindo segue barrado", async () => {
-      vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    it("o código que sai de uma variação e vai para outra no mesmo salvar é aceito", async () => {
+      vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
       mocks.fetchProduct.mockResolvedValue(
         produtoDoBanco({
           stock: 5,
@@ -873,9 +876,9 @@ describe("AdminProductFormView — dados do produto", () => {
 
       const erros = vi.mocked(toast.error).mock.calls.map((c) => String(c[0]));
       expect(erros.some((t) => t.includes("Este código já está em"))).toBe(
-        true,
+        false,
       );
-      expect(mocks.upsertVariants).not.toHaveBeenCalled();
+      expect(mocks.salvarProdutoComGrade).toHaveBeenCalledTimes(1);
     });
   });
 });

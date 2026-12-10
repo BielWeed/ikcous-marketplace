@@ -1323,20 +1323,24 @@ function traduzirRecusaConhecida(error: unknown): string | null {
  * Na RPC, `idsQueSaem` isenta também as irmãs apagadas na mesma transação;
  * uma exclusão recusada ainda será protegida pelo índice único do banco.
  */
-async function conferirSkusDasVariacoes(
+async function inspecionarSkusDasVariacoes(
   variantes: ReadonlyArray<{ id?: string | null; sku?: string | null }>,
   ignorarProdutoId?: string,
   idsQueSaem: readonly string[] = [],
-): Promise<string | null> {
+): Promise<{ recusa: string | null; donosLocais: Map<string, string> }> {
+  const donosLocais = new Map<string, string>();
   const skus = variantes
     .map((v) => (typeof v.sku === "string" ? v.sku.trim() : ""))
     .filter((sku) => sku !== "");
-  if (skus.length === 0) return null;
+  if (skus.length === 0) return { recusa: null, donosLocais };
 
   const jaVistos = new Set<string>();
   for (const sku of skus) {
     if (jaVistos.has(sku)) {
-      return `O SKU "${sku}" está em mais de uma variação deste produto. Use um SKU diferente em cada variação.`;
+      return {
+        recusa: `O SKU "${sku}" está em mais de uma variação deste produto. Use um SKU diferente em cada variação.`,
+        donosLocais,
+      };
     }
     jaVistos.add(sku);
   }
@@ -1366,6 +1370,17 @@ async function conferirSkusDasVariacoes(
         ),
     );
     const idsApagados = new Set(idsQueSaem);
+    for (const l of (data ?? []) as any[]) {
+      if (
+        ignorarProdutoId !== undefined &&
+        l.product_id === ignorarProdutoId &&
+        idsRegravados.has(l.id) &&
+        typeof l.sku === "string" &&
+        l.sku.trim() !== ""
+      ) {
+        donosLocais.set(l.id, l.sku.trim());
+      }
+    }
     const linha = ((data ?? []) as any[]).find(
       (l) =>
         !(
@@ -1374,22 +1389,44 @@ async function conferirSkusDasVariacoes(
           (idsRegravados.has(l.id) || idsApagados.has(l.id))
         ),
     );
-    if (!linha) return null;
+    if (!linha) return { recusa: null, donosLocais };
 
     const dono = Array.isArray(linha.produtos)
       ? linha.produtos[0]
       : linha.produtos;
     if (dono?.deleted_at) {
-      return `O SKU "${linha.sku}" já foi usado em "${dono.nome}", um produto que foi excluído — o SKU continua reservado. Use outro SKU.`;
+      return {
+        recusa: `O SKU "${linha.sku}" já foi usado em "${dono.nome}", um produto que foi excluído — o SKU continua reservado. Use outro SKU.`,
+        donosLocais,
+      };
     }
     if (dono?.nome) {
-      return `O SKU "${linha.sku}" já está na variação do produto "${dono.nome}". Cada variação precisa de um SKU diferente.`;
+      return {
+        recusa: `O SKU "${linha.sku}" já está na variação do produto "${dono.nome}". Cada variação precisa de um SKU diferente.`,
+        donosLocais,
+      };
     }
-    return `O SKU "${linha.sku}" já está em outra variação da loja. Cada variação precisa de um SKU diferente.`;
+    return {
+      recusa: `O SKU "${linha.sku}" já está em outra variação da loja. Cada variação precisa de um SKU diferente.`,
+      donosLocais,
+    };
   } catch (err) {
     console.warn("[useProducts] Não consegui conferir os SKUs agora:", err);
-    return null;
+    return { recusa: null, donosLocais };
   }
+}
+
+async function conferirSkusDasVariacoes(
+  variantes: ReadonlyArray<{ id?: string | null; sku?: string | null }>,
+  ignorarProdutoId?: string,
+  idsQueSaem: readonly string[] = [],
+): Promise<string | null> {
+  const { recusa } = await inspecionarSkusDasVariacoes(
+    variantes,
+    ignorarProdutoId,
+    idsQueSaem,
+  );
+  return recusa;
 }
 
 // O produto como a conferência do TruthGate o enxerga ao EDITAR: o gravado com
@@ -1462,6 +1499,78 @@ function variacoesParaBanco(variants: Array<any>, productId?: string) {
     if (v.id && !v.id.startsWith("temp-")) item.id = v.id;
     return item;
   });
+}
+
+/**
+ * `salvar_produto_com_grade` atualiza `product_variants` linha a linha, e os
+ * índices únicos de `sku` e `codigo_barras` não são deferidos. Quando duas
+ * variações da mesma grade invertem ou reaproveitam `sku` ou `codigo_barras`,
+ * prepender uma passagem sem `stock_increment` limpando esses dois campos só
+ * das linhas existentes em disputa libera ambos os índices na mesma transação
+ * atômica — e mantém o payload idêntico quando não há troca nem reuso.
+ */
+function prepararVariantesParaTrocaDeUnicos(
+  dbVariants: Array<any>,
+  variantesAntes: ReadonlyArray<{
+    id: string;
+    sku?: string | null;
+    codigoBarras?: string | null;
+  }>,
+  donosLocaisDeSku: ReadonlyMap<string, string>,
+): Array<any> {
+  const skuAntigoPorId = new Map<string, string>();
+  const codigoAntigoPorId = new Map<string, string>();
+  for (const antiga of variantesAntes) {
+    const sku = typeof antiga.sku === "string" ? antiga.sku.trim() : "";
+    if (sku) skuAntigoPorId.set(antiga.id, sku);
+    const codigo =
+      typeof antiga.codigoBarras === "string" ? antiga.codigoBarras.trim() : "";
+    if (codigo) codigoAntigoPorId.set(antiga.id, codigo);
+  }
+  for (const [idDaVariacao, sku] of donosLocaisDeSku) {
+    const limpo = sku.trim();
+    if (limpo) skuAntigoPorId.set(idDaVariacao, limpo);
+  }
+
+  const limpezas: Array<any> = [];
+  const jaNaLimpeza = new Set<string>();
+  for (const [indice, item] of dbVariants.entries()) {
+    if (typeof item.id !== "string" || !item.id || jaNaLimpeza.has(item.id)) {
+      continue;
+    }
+    const skuAntigo = skuAntigoPorId.get(item.id);
+    const codigoAntigo = codigoAntigoPorId.get(item.id);
+    if (!skuAntigo && !codigoAntigo) continue;
+
+    let skuEmDisputa = false;
+    let codigoEmDisputa = false;
+    for (const [j, outro] of dbVariants.entries()) {
+      if (outro.id === item.id) continue;
+      // Se `item` já limpa o campo e vem antes de quem vai assumi-lo (ex.:
+      // `trocasDeValorComoOpcaoNova`), não precisa duplicar a passagem.
+      if (skuAntigo && outro.sku === skuAntigo) {
+        if (item.sku !== null || j < indice) skuEmDisputa = true;
+      }
+      if (codigoAntigo && outro.codigo_barras === codigoAntigo) {
+        if (item.codigo_barras !== null || j < indice) {
+          codigoEmDisputa = true;
+        }
+      }
+    }
+    if (!skuEmDisputa && !codigoEmDisputa) continue;
+
+    jaNaLimpeza.add(item.id);
+    const {
+      stock_increment: _incremento,
+      ...semEstoque
+    }: Record<string, unknown> = item;
+    limpezas.push({
+      ...semEstoque,
+      sku: null,
+      codigo_barras: null,
+    });
+  }
+  return limpezas.length > 0 ? [...limpezas, ...dbVariants] : dbVariants;
 }
 
 export function useProducts({
@@ -2718,6 +2827,12 @@ export function useProducts({
         toast.error("Permissão negada");
         return;
       }
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        toast.error(
+          "Sem conexão: o produto não foi salvo. Suas alterações continuam nesta tela.",
+        );
+        return;
+      }
       const geracaoAdmin = lerGeracaoDosCachesDeAdmin();
 
       let gradeGravada = false;
@@ -2731,11 +2846,8 @@ export function useProducts({
             costPrice: mesclado.costPrice,
           });
         }
-        const recusaDeSku = await conferirSkusDasVariacoes(
-          variantes,
-          id,
-          apagar,
-        );
+        const { recusa: recusaDeSku, donosLocais: donosLocaisDeSku } =
+          await inspecionarSkusDasVariacoes(variantes, id, apagar);
         if (recusaDeSku) throw new RecusaDoCadastroDeProduto(recusaDeSku);
 
         const gravaPreco =
@@ -2775,24 +2887,80 @@ export function useProducts({
             : null;
         if (imagensDasApagadas?.error) throw imagensDasApagadas.error;
 
+        const dbUpdates = atualizacoesDoProdutoParaBanco(updates);
+        const dbVariants = variacoesParaBanco(variantes);
+        const variantesParaRpc = prepararVariantesParaTrocaDeUnicos(
+          dbVariants,
+          atual?.variants ?? [],
+          donosLocaisDeSku,
+        );
+        // Na RPC, `UPDATE produtos` roda antes de `DELETE`/`UPDATE` em
+        // `product_variants`. Se o produto-pai está assumindo o código de barras
+        // de uma variação excluída ou alterada neste mesmo salvar, liberamos a
+        // variação primeiro e aplicamos `codigo_barras` no pai em seguida (com
+        // a nova versão devolvida pela 1ª etapa).
+        const codigoNovoDoPai =
+          typeof dbUpdates.codigo_barras === "string"
+            ? dbUpdates.codigo_barras.trim()
+            : "";
+        const doadoraDoCodigoDoPai =
+          codigoNovoDoPai !== "" &&
+          !dbVariants.some((v) => v.codigo_barras === codigoNovoDoPai)
+            ? (atual?.variants ?? []).find((v) => {
+                const codigoAntigo =
+                  typeof v.codigoBarras === "string"
+                    ? v.codigoBarras.trim()
+                    : "";
+                if (codigoAntigo !== codigoNovoDoPai) return false;
+                return (
+                  apagar.includes(v.id) ||
+                  dbVariants.some(
+                    (item) =>
+                      item.id === v.id &&
+                      item.codigo_barras !== codigoNovoDoPai,
+                  )
+                );
+              })
+            : undefined;
+        const dbUpdatesPrimeiraEtapa = doadoraDoCodigoDoPai
+          ? (() => {
+              const { codigo_barras: _codigo, ...copia } = dbUpdates;
+              return copia;
+            })()
+          : dbUpdates;
+
+        const chamarRpcGrade = (
+          base: string | null,
+          produtoPatch: Record<string, unknown>,
+          variantesLote: Array<any>,
+          apagarLote: string[],
+        ) =>
+          aguardarComPrazo(
+            Promise.resolve(
+              (supabase.rpc as any)("salvar_produto_com_grade", {
+                p_produto_id: id,
+                p_base_atualizado_em: base,
+                p_produto: produtoPatch,
+                p_variantes: variantesLote,
+                p_apagar: apagarLote,
+              }),
+            ) as Promise<{ data: any; error: any }>,
+            PRAZO_DE_GRAVAR_O_PRODUTO_MS,
+            () =>
+              erroDeConsultaSemResposta(MENSAGEM_PRODUTO_EDICAO_SEM_RESPOSTA),
+          );
+
         // O tipo da RPC chega junto com a migration na integração do backend.
         // Com prazo: a RPC pendurada deixava o botão em "Salvando…" para
         // sempre. Estourou: não se sabe se a transação comitou. Repetir é
         // seguro — a RPC confere a versão-base (PRD01): se a primeira gravou,
         // a segunda recusa e a tela recarrega o produto em vez de repetir as
         // variações novas.
-        const { data, error } = await aguardarComPrazo(
-          Promise.resolve(
-            (supabase.rpc as any)("salvar_produto_com_grade", {
-              p_produto_id: id,
-              p_base_atualizado_em: baseUpdatedAt ?? null,
-              p_produto: atualizacoesDoProdutoParaBanco(updates),
-              p_variantes: variacoesParaBanco(variantes),
-              p_apagar: apagar,
-            }),
-          ) as Promise<{ data: any; error: any }>,
-          PRAZO_DE_GRAVAR_O_PRODUTO_MS,
-          () => erroDeConsultaSemResposta(MENSAGEM_PRODUTO_EDICAO_SEM_RESPOSTA),
+        const { data, error } = await chamarRpcGrade(
+          baseUpdatedAt ?? null,
+          dbUpdatesPrimeiraEtapa,
+          variantesParaRpc,
+          apagar,
         );
         if (error?.code === "PRD01") {
           const produtoAtual = await fetchProduct(id).catch(() => null);
@@ -2806,13 +2974,57 @@ export function useProducts({
           );
         }
         if (error) throw error;
-        gradeGravada = true;
 
-        const resultado = data as {
+        let resultado = data as {
           ultima_atualizacao: string;
           apagadas: string[];
           recusadas: string[];
         };
+        if (doadoraDoCodigoDoPai) {
+          const doadoraRecusada =
+            apagar.includes(doadoraDoCodigoDoPai.id) &&
+            resultado.recusadas.includes(doadoraDoCodigoDoPai.id);
+          if (!doadoraRecusada) {
+            const houveVariacaoNova = dbVariants.some((v) => !v.id);
+            let respostaCodigo: { data: any; error: any };
+            try {
+              respostaCodigo = await chamarRpcGrade(
+                resultado.ultima_atualizacao ?? null,
+                { codigo_barras: dbUpdates.codigo_barras },
+                [],
+                [],
+              );
+            } catch (erroEtapaCodigo) {
+              if (houveVariacaoNova) gradeGravada = true;
+              throw erroEtapaCodigo;
+            }
+            if (respostaCodigo.error) {
+              const produtoAtual = await fetchProduct(id).catch(() => null);
+              if (houveVariacaoNova && !produtoAtual) gradeGravada = true;
+              if (respostaCodigo.error.code === "PRD01") {
+                throw Object.assign(
+                  new RecusaDoCadastroDeProduto(
+                    gravaPreco && produtoAtual?.updatedAt
+                      ? "O produto mudou enquanto você editava. Confira os valores antes de salvar de novo."
+                      : "O produto mudou enquanto você editava. Recarregue a página e confira antes de salvar de novo.",
+                  ),
+                  { produtoAtual },
+                );
+              }
+              if (produtoAtual && typeof respostaCodigo.error === "object") {
+                throw Object.assign(respostaCodigo.error, { produtoAtual });
+              }
+              throw respostaCodigo.error;
+            }
+            if (respostaCodigo.data?.ultima_atualizacao) {
+              resultado = {
+                ...resultado,
+                ultima_atualizacao: respostaCodigo.data.ultima_atualizacao,
+              };
+            }
+          }
+        }
+        gradeGravada = true;
         // As cópias de backup das fotos removidas (uma de cada vez) começam
         // já, junto com a releitura abaixo, e entram no prazo do "que sobra":
         // a gravação JÁ deu certo e elas não seguram o botão.
@@ -3720,6 +3932,16 @@ export function useProducts({
         toast.error("Permissão negada");
         return false;
       }
+      if (
+        semFilaOffline &&
+        typeof navigator !== "undefined" &&
+        !navigator.onLine
+      ) {
+        toast.error(
+          "Sem conexão: o produto não foi salvo. Suas alterações continuam nesta tela.",
+        );
+        return false;
+      }
       try {
         const { data: variants } = (await supabase
           .from("product_variants")
@@ -3775,13 +3997,23 @@ export function useProducts({
         throw err;
       }
     },
-    [isAdmin, refreshContext, backupStorageFile],
+    [isAdmin, refreshContext, backupStorageFile, semFilaOffline],
   );
 
   const upsertVariants = useCallback(
     async (productId: string, variants: Array<any>) => {
       if (!isAdmin) {
         toast.error("Permissão negada");
+        return false;
+      }
+      if (
+        semFilaOffline &&
+        typeof navigator !== "undefined" &&
+        !navigator.onLine
+      ) {
+        toast.error(
+          "Sem conexão: o produto não foi salvo. Suas alterações continuam nesta tela.",
+        );
         return false;
       }
       try {
@@ -3863,7 +4095,7 @@ export function useProducts({
         throw err;
       }
     },
-    [isAdmin, products, refreshContext],
+    [isAdmin, products, refreshContext, semFilaOffline],
   );
 
   return {

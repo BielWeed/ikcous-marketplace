@@ -16,14 +16,20 @@ export const PREFIXO_DO_RASCUNHO_DA_DEVOLUCAO = "ikcous:rascunho-da-devolucao:";
  * `sessionStorage` de verdade (o próprio acesso pode lançar SecurityError, por
  * isso fica dentro do `try`); nunca lança.
  */
-export function limparTodosOsRascunhosDaDevolucao(): void {
+export function limparTodosOsRascunhosDaDevolucao(excetoConta?: string): void {
   try {
     const armazem = globalThis.sessionStorage;
     if (!armazem) return;
+    const prefixoPreservado = excetoConta
+      ? `${PREFIXO_DO_RASCUNHO_DA_DEVOLUCAO}${excetoConta}:`
+      : null;
     // De trás para a frente: o índice se desloca ao remover.
     for (let i = armazem.length - 1; i >= 0; i--) {
       const chave = armazem.key(i);
-      if (chave?.startsWith(PREFIXO_DO_RASCUNHO_DA_DEVOLUCAO)) {
+      if (
+        chave?.startsWith(PREFIXO_DO_RASCUNHO_DA_DEVOLUCAO) &&
+        (!prefixoPreservado || !chave.startsWith(prefixoPreservado))
+      ) {
         armazem.removeItem(chave);
       }
     }

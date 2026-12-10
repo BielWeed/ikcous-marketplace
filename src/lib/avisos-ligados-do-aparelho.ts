@@ -78,3 +78,11 @@ export function reservarTentativaDeReligar(userId: string): boolean {
   jaTentouNestaCarga.add(userId);
   return true;
 }
+
+/**
+ * Libera a trava desta carga quando a rede/foco volta após falha transitória
+ * ou quando uma inscrição já confirmada cai depois na mesma sessão longa.
+ */
+export function liberarTentativaDeReligar(userId: string): void {
+  jaTentouNestaCarga.delete(userId);
+}

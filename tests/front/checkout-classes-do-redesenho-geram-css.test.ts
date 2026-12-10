@@ -177,6 +177,7 @@ const NAO_E_CLASSE = new Set([
   "checkout-valores-do-pedido",
   "cabecalho-dados-e-entrega",
   "checkout-valor-para-troco",
+  "checkout-aviso-cupom-barra",
   "calculate-shipping",
   "sem-destino",
   "cupom-aplicado",

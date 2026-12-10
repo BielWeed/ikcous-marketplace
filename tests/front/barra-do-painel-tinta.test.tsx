@@ -42,6 +42,7 @@ vi.mock("@/lib/supabase", () => {
     builder.or = vi.fn(() => builder);
     builder.is = vi.fn(() => builder);
     builder.gte = vi.fn(() => builder);
+    builder.not = vi.fn(() => builder);
     // A contagem de recebimentos relê só os pedidos de total 0 (brindes): sem
     // nenhum, o total contado vale como veio.
     builder.order = vi.fn(() => builder);

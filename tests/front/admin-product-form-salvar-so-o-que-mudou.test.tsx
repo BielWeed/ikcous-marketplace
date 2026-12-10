@@ -31,11 +31,13 @@ const updateProduct = vi.fn();
 const salvarProdutoComGrade = vi.fn();
 const upsertVariants = vi.fn();
 const deleteVariants = vi.fn();
+// Ligado só no teste do caminho antigo (sem a gravação única).
+let semGravacaoUnica = false;
 vi.mock("@/hooks/useProducts", () => ({
   useProducts: () => ({
     addProduct,
     updateProduct,
-    salvarProdutoComGrade,
+    salvarProdutoComGrade: semGravacaoUnica ? undefined : salvarProdutoComGrade,
     upsertVariants,
     deleteVariants,
     uploadProductImages: vi.fn().mockResolvedValue([]),
@@ -136,6 +138,7 @@ describe("AdminProductFormView — editar manda só o que a lojista mudou", () =
 
   beforeEach(() => {
     vi.clearAllMocks();
+    semGravacaoUnica = false;
     salvarProdutoComGrade.mockResolvedValue({
       produto: undefined,
       recusadas: [],
@@ -429,6 +432,7 @@ describe("AdminProductFormView — editar manda só o que a lojista mudou", () =
   it("se um salvar anterior gravou o produto e terminou pela metade, o seguinte manda tudo de novo", async () => {
     // Caminho antigo (sem a gravação única): produto e grade em requisições
     // separadas. O produto grava, a grade falha.
+    semGravacaoUnica = true;
     vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
     upsertVariants.mockRejectedValueOnce(new Error("rede caiu na grade"));
     await montarProduto([variacao("v1", "Rosa", 3)]);

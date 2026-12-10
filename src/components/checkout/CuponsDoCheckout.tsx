@@ -13,6 +13,7 @@ import {
 } from "@/lib/cupons-do-checkout";
 import { cn } from "@/lib/utils";
 import {
+  AlertCircle,
   ChevronDown,
   RotateCw,
   Sparkles,
@@ -203,6 +204,17 @@ export interface CuponsDoCheckoutProps {
   readonly couponError: string;
   /** O cupom aplicado ainda não foi conferido para a compra atual. */
   readonly conferindo?: boolean;
+  /** A conferência do cupom aplicado falhou por rede. */
+  readonly conferenciaFalhou?: boolean;
+  /** Retenta conferir o cupom aplicado sem exigir remover e redigitar. */
+  readonly onTentarConferirDeNovo?: () => void;
+  /** Código pré-preenchido no campo quando um cupom caiu na revalidação. */
+  readonly codigoSugerido?: string;
+  /** Incrementa quando o mesmo código sugerido precisa voltar ao campo. */
+  readonly versaoCodigoSugerido?: number;
+  /** Mostra atalho para voltar ao carrinho quando o cupom caiu por mínimo. */
+  readonly mostrarVoltarAoCarrinho?: boolean;
+  readonly onVoltarAoCarrinho?: () => void;
   /** Código em validação agora (toque em "Aplicar"), ou null. */
   readonly aplicando: string | null;
   /** O pedido está sendo enviado: o desconto já foi para o servidor, então
@@ -219,6 +231,12 @@ export const CuponsDoCheckout = memo(function CuponsDoCheckout({
   appliedCoupon,
   couponError,
   conferindo = false,
+  conferenciaFalhou = false,
+  onTentarConferirDeNovo,
+  codigoSugerido,
+  versaoCodigoSugerido,
+  mostrarVoltarAoCarrinho = false,
+  onVoltarAoCarrinho,
   aplicando,
   emEnvio = false,
   onApply,
@@ -332,7 +350,8 @@ export const CuponsDoCheckout = memo(function CuponsDoCheckout({
             onApply={aplicar}
             onRemove={remover}
             appliedCoupon={appliedCoupon}
-            conferindo={conferindo}
+            conferindo={conferindo && !conferenciaFalhou}
+            conferenciaFalhou={conferenciaFalhou}
             travado={emEnvio}
             destaque={
               cupomAplicadoDaLista
@@ -348,6 +367,18 @@ export const CuponsDoCheckout = memo(function CuponsDoCheckout({
           <p role="alert" className="text-xs font-medium text-red-700">
             {couponError}
           </p>
+        )}
+
+        {appliedCoupon && conferenciaFalhou && onTentarConferirDeNovo && (
+          <button
+            type="button"
+            disabled={emEnvio}
+            onClick={onTentarConferirDeNovo}
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-solid border-zinc-300 bg-zinc-50 px-3 text-sm font-semibold text-zinc-900 hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            <RotateCw aria-hidden="true" className="size-3.5" />
+            Tentar conferir de novo
+          </button>
         )}
 
         {carregandoPelaPrimeiraVez && (
@@ -452,9 +483,23 @@ export const CuponsDoCheckout = memo(function CuponsDoCheckout({
                 onRemove={remover}
                 appliedCoupon={null}
                 error={couponError}
+                codigoSugerido={codigoSugerido}
+                versaoCodigoSugerido={versaoCodigoSugerido}
                 aplicando={aplicando !== null}
                 travado={emEnvio}
               />
+              {erroPendente &&
+                mostrarVoltarAoCarrinho &&
+                onVoltarAoCarrinho && (
+                  <button
+                    type="button"
+                    disabled={emEnvio}
+                    onClick={onVoltarAoCarrinho}
+                    className="mt-2 inline-flex min-h-11 items-center rounded-lg border border-solid border-zinc-300 bg-zinc-50 px-3 text-sm font-semibold text-zinc-900 hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    Voltar ao carrinho
+                  </button>
+                )}
             </div>
           </div>
         )}
@@ -468,4 +513,75 @@ export const CuponsDoCheckout = memo(function CuponsDoCheckout({
       </div>
     </section>
   );
+});
+
+export interface AvisoDeCupomNaBarraProps {
+  readonly bloqueadoPorCupom: boolean;
+  readonly conferenciaFalhou: boolean;
+  readonly cupomRemovido?: {
+    readonly codigo: string;
+    readonly porMinimo: boolean;
+  } | null;
+  readonly onIrParaCupons: () => void;
+  readonly onVoltarAoCarrinho?: () => void;
+}
+
+/** Aviso da barra fixa do checkout sobre conferência em andamento, falha de
+ *  conferência ou cupom removido automaticamente na revalidação. */
+export const AvisoDeCupomNaBarra = memo(function AvisoDeCupomNaBarra({
+  bloqueadoPorCupom,
+  conferenciaFalhou,
+  cupomRemovido = null,
+  onIrParaCupons,
+  onVoltarAoCarrinho,
+}: AvisoDeCupomNaBarraProps) {
+  if (bloqueadoPorCupom) {
+    return (
+      <button
+        type="button"
+        data-testid="checkout-aviso-cupom-barra"
+        onClick={onIrParaCupons}
+        className={cn(
+          "mx-auto mt-1.5 flex max-w-md items-center gap-1.5 text-left text-[11px] font-bold underline underline-offset-2",
+          conferenciaFalhou ? "text-red-700" : "text-zinc-700",
+        )}
+      >
+        <AlertCircle aria-hidden="true" className="size-3.5 shrink-0" />
+        {conferenciaFalhou
+          ? "Não foi possível conferir o desconto do cupom — toque para tentar de novo ou remover"
+          : "Conferindo o desconto do cupom…"}
+      </button>
+    );
+  }
+  if (cupomRemovido) {
+    return (
+      <div
+        role="status"
+        data-testid="checkout-aviso-cupom-barra"
+        className="mx-auto mt-1.5 flex max-w-md flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-900"
+      >
+        <button
+          type="button"
+          onClick={onIrParaCupons}
+          className="flex min-w-0 flex-1 items-center gap-1.5 text-left underline underline-offset-2"
+        >
+          <AlertCircle
+            aria-hidden="true"
+            className="size-3.5 shrink-0 text-amber-700"
+          />
+          <span>Cupom {cupomRemovido.codigo} removido — total atualizado</span>
+        </button>
+        {cupomRemovido.porMinimo && onVoltarAoCarrinho && (
+          <button
+            type="button"
+            onClick={onVoltarAoCarrinho}
+            className="inline-flex min-h-11 shrink-0 items-center rounded-lg border border-solid border-amber-300 bg-white px-3 text-xs font-bold text-amber-950 hover:bg-amber-100"
+          >
+            Voltar ao carrinho
+          </button>
+        )}
+      </div>
+    );
+  }
+  return null;
 });

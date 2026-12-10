@@ -107,6 +107,20 @@ export function recusaDeEstoqueDaVenda(erro: unknown): boolean {
   );
 }
 
+const FRASE_DESCONTO_MAIOR_QUE_SUBTOTAL =
+  "O desconto não pode ser maior que o subtotal da venda.";
+
+/** A RPC valida `desconto > subtotal` antes de `PDV01`: se a tela já bloqueia
+ * desconto acima do subtotal local, esta recusa indica que o preço de algum
+ * item baixou no servidor. */
+export function recusaDeDescontoMaiorQueSubtotal(erro: unknown): boolean {
+  return (
+    codigoDoErro(erro) === "22023" &&
+    fraseEscritaPelaCasa("22023", mensagemDoErro(erro)) ===
+      FRASE_DESCONTO_MAIOR_QUE_SUBTOTAL
+  );
+}
+
 /** Preços da mesma conferência que recusou o total, não de uma busca posterior. */
 export interface PrecoAtualDaVenda {
   readonly product_id: string;
@@ -296,6 +310,34 @@ export function mensagemDaFalhaDaVenda(
       return {
         mensagem: `${qual} Volte à venda, tire esse item, adicione de novo escolhendo a variação e registre de novo.`,
         podeTentarDeNovo: false,
+        precisaEntrarDeNovo: false,
+      };
+    }
+    if (daCasa === FRASE_DESCONTO_MAIOR_QUE_SUBTOTAL) {
+      const subtotalAtualizado =
+        erro &&
+        typeof erro === "object" &&
+        "subtotalAtualizado" in erro &&
+        typeof (erro as { subtotalAtualizado: unknown }).subtotalAtualizado ===
+          "number" &&
+        Number.isFinite(
+          (erro as { subtotalAtualizado: number }).subtotalAtualizado,
+        ) &&
+        (erro as { subtotalAtualizado: number }).subtotalAtualizado >= 0
+          ? (erro as { subtotalAtualizado: number }).subtotalAtualizado
+          : null;
+      return {
+        mensagem:
+          subtotalAtualizado !== null
+            ? `O valor dos itens mudou: o subtotal agora é R$ ${subtotalAtualizado.toLocaleString(
+                "pt-BR",
+                {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2,
+                },
+              )}. Ajuste o desconto e registre de novo.`
+            : "O desconto ficou maior que o subtotal atual da venda. Confira os preços, ajuste o desconto e registre de novo.",
+        podeTentarDeNovo: true,
         precisaEntrarDeNovo: false,
       };
     }

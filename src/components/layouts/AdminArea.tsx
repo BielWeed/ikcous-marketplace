@@ -435,7 +435,7 @@ export function AdminArea({
       index={4}
       activeIndex={activeTabIdx}
     >
-      <LocalErrorBoundary>
+      <LocalErrorBoundary telaAtiva={currentView === "admin-settings"}>
         <DeferredTabContent active={currentView === "admin-settings"}>
           <PreloadedOrLazy
             key={descarteDaTela.get("admin-settings") ?? 0}
@@ -473,7 +473,11 @@ export function AdminArea({
               index={0}
               activeIndex={activeTabIdx}
             >
-              <LocalErrorBoundary>
+              <LocalErrorBoundary
+                telaAtiva={
+                  currentView === "admin-dashboard" || currentView === "admin"
+                }
+              >
                 <DeferredTabContent
                   active={
                     currentView === "admin-dashboard" || currentView === "admin"
@@ -497,7 +501,7 @@ export function AdminArea({
               index={2}
               activeIndex={activeTabIdx}
             >
-              <LocalErrorBoundary>
+              <LocalErrorBoundary telaAtiva={currentView === "admin-products"}>
                 <DeferredTabContent active={currentView === "admin-products"}>
                   <PreloadedOrLazy
                     component={AdminProducts}
@@ -518,7 +522,7 @@ export function AdminArea({
               index={1}
               activeIndex={activeTabIdx}
             >
-              <LocalErrorBoundary>
+              <LocalErrorBoundary telaAtiva={currentView === "admin-orders"}>
                 <DeferredTabContent active={currentView === "admin-orders"}>
                   <PreloadedOrLazy
                     component={AdminOrders}
@@ -539,7 +543,7 @@ export function AdminArea({
               index={3}
               activeIndex={activeTabIdx}
             >
-              <LocalErrorBoundary>
+              <LocalErrorBoundary telaAtiva={currentView === "admin-customers"}>
                 <DeferredTabContent active={currentView === "admin-customers"}>
                   <PreloadedOrLazy
                     component={AdminCustomers}
@@ -582,7 +586,11 @@ export function AdminArea({
               index={0}
               activeIndex={activeTabIdx}
             >
-              <LocalErrorBoundary>
+              <LocalErrorBoundary
+                telaAtiva={
+                  currentView === "admin-dashboard" || currentView === "admin"
+                }
+              >
                 <DeferredTabContent
                   active={
                     currentView === "admin-dashboard" || currentView === "admin"
@@ -606,7 +614,7 @@ export function AdminArea({
               index={2}
               activeIndex={activeTabIdx}
             >
-              <LocalErrorBoundary>
+              <LocalErrorBoundary telaAtiva={currentView === "admin-products"}>
                 <DeferredTabContent active={currentView === "admin-products"}>
                   <PreloadedOrLazy
                     component={AdminProducts}
@@ -628,7 +636,7 @@ export function AdminArea({
               index={1}
               activeIndex={activeTabIdx}
             >
-              <LocalErrorBoundary>
+              <LocalErrorBoundary telaAtiva={currentView === "admin-orders"}>
                 <DeferredTabContent active={currentView === "admin-orders"}>
                   <PreloadedOrLazy
                     component={AdminOrders}
@@ -649,7 +657,7 @@ export function AdminArea({
               index={3}
               activeIndex={activeTabIdx}
             >
-              <LocalErrorBoundary>
+              <LocalErrorBoundary telaAtiva={currentView === "admin-customers"}>
                 <DeferredTabContent active={currentView === "admin-customers"}>
                   <PreloadedOrLazy
                     component={AdminCustomers}
@@ -676,7 +684,10 @@ export function AdminArea({
                 : "hidden",
             )}
           >
-            <LocalErrorBoundary key="admin-crm">
+            <LocalErrorBoundary
+              key="admin-crm"
+              telaAtiva={currentView === "admin-crm"}
+            >
               <PreloadedOrLazy
                 component={AdminCrm}
                 props={{ onNavigate, active: currentView === "admin-crm" }}

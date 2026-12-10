@@ -15,6 +15,7 @@ import {
   horaGravadaNoBanco,
 } from "@/lib/aviso-de-status-ao-cliente";
 import { criarCanalDeAbas } from "@/lib/canal-de-abas";
+import { derivarCancelledAfterShipping } from "@/lib/cancelamento-apos-envio";
 import { mensagemDeErroDeSessaoDoPainel } from "@/lib/erro-de-sessao-do-painel";
 import {
   CHAVE_BASE_DA_FILA_DE_PEDIDOS,
@@ -2036,11 +2037,14 @@ function anexarPaginaDePedidosDoCliente(
 // Uma leitura iniciada antes do realtime não pode apagar a versão mais nova.
 // Só preserva ausentes que chegaram durante o voo: outra página/filtro ainda
 // precisa substituir os pedidos que já estavam na lista antes da consulta.
+// Na recarga silenciosa, também segura no fim da página os cartões com janela
+// de ação aberta (`pedidosSeguros`), como `handleRealtimeInsert` já faz.
 function mesclarPedidosDaConsulta(
   atuais: Order[],
   resposta: Order[],
   idsNoInicio: Set<string>,
   limiteDaPagina?: number,
+  pedidosSeguros?: ReadonlySet<string>,
 ): Order[] {
   const porId = new Map(atuais.map((pedido) => [pedido.id, pedido]));
   const idsDaResposta = new Set(resposta.map((pedido) => pedido.id));
@@ -2059,10 +2063,28 @@ function mesclarPedidosDaConsulta(
   if (chegaramNoVoo.length > 0) {
     mudou = true;
     mesclados.unshift(...chegaramNoVoo);
-    // Mesmo corte do INSERT do realtime: a página 1 não passa de `pageSize`.
-    // O que sai do fim é o primeiro da página 2 (o total já soma o novo).
+    // Mesmo corte do INSERT do realtime: a página 1 não passa de `pageSize`,
+    // exceto cartões com janela de ação aberta agora.
     if (limiteDaPagina !== undefined && mesclados.length > limiteDaPagina) {
+      const cortadosSeguros = pedidosSeguros?.size
+        ? mesclados
+            .slice(limiteDaPagina)
+            .filter((pedido) => pedidosSeguros.has(pedido.id))
+        : [];
       mesclados.length = limiteDaPagina;
+      if (cortadosSeguros.length > 0) {
+        mesclados.push(...cortadosSeguros);
+      }
+    }
+  }
+  if (pedidosSeguros?.size) {
+    const idsPresentes = new Set(mesclados.map((pedido) => pedido.id));
+    const segurosEmpurrados = atuais.filter(
+      (pedido) => pedidosSeguros.has(pedido.id) && !idsPresentes.has(pedido.id),
+    );
+    if (segurosEmpurrados.length > 0) {
+      mudou = true;
+      mesclados.push(...segurosEmpurrados);
     }
   }
   // Nada a preservar: devolve a MESMA lista da resposta (o cache de módulo e o
@@ -2094,43 +2116,7 @@ function contarInseridosNoVoo(
   return contados;
 }
 
-/**
- * Deriva o novo valor de `cancelledAfterShipping` para o UPDATE OTIMISTA de
- * `updateOrderStatus` (achado da Task 5 do plano de cancelamento-com-
- * estorno, 26/08/2026) — espelha, do lado do cliente e SEM esperar a
- * resposta do servidor, a regra gravada pela migration `20261405600000` em
- * `update_order_status_atomic`: só vira `true` quando o pedido está sendo
- * cancelado agora a partir de `shipping` (exceto retirada na loja cancelada
- * pelo admin, em que a peça nunca saiu da loja) ou a partir de `delivered`
- * fora do balcão (`canal !== "presencial"`). Cancelar a partir de
- * `pending`/`processing` mantém `false` — o produto nunca saiu, não há nada
- * para "esperar voltar". Fora do caminho de cancelamento, o valor atual é
- * preservado tal como está (o campo é histórico e nunca volta a `false`
- * sozinho, ver comentário da coluna na migration).
- */
-export function derivarCancelledAfterShipping(
-  statusAnterior: OrderStatus,
-  novoStatus: OrderStatus,
-  valorAtual: boolean,
-  opcoes?: {
-    retiradaNaLoja?: boolean;
-    isAdmin?: boolean;
-    canal?: Order["canal"];
-  },
-): boolean {
-  if (novoStatus === "cancelled") {
-    if (
-      statusAnterior === "shipping" &&
-      !(opcoes?.retiradaNaLoja && opcoes?.isAdmin)
-    ) {
-      return true;
-    }
-    if (statusAnterior === "delivered" && opcoes?.canal !== "presencial") {
-      return true;
-    }
-  }
-  return valorAtual;
-}
+export { derivarCancelledAfterShipping };
 
 /** O que o pedido tinha no instante em que a atualização otimista o mudou. */
 type RetratoAntesDoOtimista = Pick<
@@ -3472,11 +3458,18 @@ export function useOrders(
           // Só a página 1 recebe pedido novo do realtime (e só ela é cortada).
           const limiteDaPagina =
             page === 0 && pageSize > 0 ? pageSize : undefined;
+          // Recarga silenciosa (INSERT em página 2+, UPDATE de outro pedido,
+          // reconexão ou volta da aba): mantém na página o cartão cuja janela
+          // de ação está aberta agora, para o diálogo não desmontar no meio.
+          const pedidosSeguros = silent
+            ? pedidosQueNaoSaemDaPaginaRef.current?.()
+            : undefined;
           const mappedOrders = mesclarPedidosDaConsulta(
             ordersRef.current,
             respostaMapeada,
             idsNoInicio,
             limiteDaPagina,
+            pedidosSeguros,
           );
           setOrders((atual) =>
             mesclarPedidosDaConsulta(
@@ -3484,6 +3477,7 @@ export function useOrders(
               mappedOrders,
               idsNoInicio,
               limiteDaPagina,
+              pedidosSeguros,
             ),
           );
           setTotalOrders(totalCount);
@@ -3908,225 +3902,229 @@ export function useOrders(
   // esconde justamente o que ele já sabe que existe.
   const varreduraSemJanelaRef = useRef(false);
 
-  const fetchPedidosCancelados = useCallback(async (): Promise<Order[]> => {
-    if (!enabled) return [];
+  const fetchPedidosCancelados = useCallback(
+    async (forcar = false): Promise<Order[]> => {
+      if (!enabled) return [];
+      if (forcar) gatilhoCanceladosSeqRef.current += 1;
 
-    const executarBusca = async (): Promise<Order[]> => {
-      if (cancelledOrdersAbortControllerRef.current) {
-        cancelledOrdersAbortControllerRef.current.abort();
-      }
-      const controller = new AbortController();
-      cancelledOrdersAbortControllerRef.current = controller;
-      const signal = controller.signal;
+      const executarBusca = async (): Promise<Order[]> => {
+        if (cancelledOrdersAbortControllerRef.current) {
+          cancelledOrdersAbortControllerRef.current.abort();
+        }
+        const controller = new AbortController();
+        cancelledOrdersAbortControllerRef.current = controller;
+        const signal = controller.signal;
 
-      // O gatilho que este voo passa a cobrir é o que valia quando ELE
-      // começou (gravado pelo chamador, abaixo, ANTES de chamar isto) —
-      // não o de agora: um gatilho que só chegou depois de a RPC já ter
-      // saído não está coberto por esta resposta, mesmo que ela só volte
-      // depois dele.
-      const gatilhoNoInicio = buscaCanceladosVooIniciadoNoGatilhoRef.current;
-      const PAGE_SIZE = 200;
-      // Teto de segurança contra loop sem fim se `total_count` vier
-      // inconsistente — não contra loja real: 25 * 200 = 5000 pedidos
-      // cancelados.
-      const MAX_PAGES = 25;
+        // O gatilho que este voo passa a cobrir é o que valia quando ELE
+        // começou (gravado pelo chamador, abaixo, ANTES de chamar isto) —
+        // não o de agora: um gatilho que só chegou depois de a RPC já ter
+        // saído não está coberto por esta resposta, mesmo que ela só volte
+        // depois dele.
+        const gatilhoNoInicio = buscaCanceladosVooIniciadoNoGatilhoRef.current;
+        const PAGE_SIZE = 200;
+        // Teto de segurança contra loop sem fim se `total_count` vier
+        // inconsistente — não contra loja real: 25 * 200 = 5000 pedidos
+        // cancelados.
+        const MAX_PAGES = 25;
 
-      setCarregandoPedidosCancelados(true);
-      try {
-        let page = 0;
-        const acumulado: Order[] = [];
-        // A RPC pagina por POSIÇÃO: um cancelamento entre duas páginas empurra
-        // a lista e o último de uma volta no começo da seguinte. Id já visto
-        // não entra de novo (o painel somava o pedido e o dinheiro em dobro).
-        const idsVistos = new Set<string>();
-        let totalCount = 0;
-        let foraDaJanela = 0;
-        let paginaIncompleta = false;
-        do {
-          const response = await supabase
-            .rpc("get_admin_orders_cancelados_recentes", {
-              // pedidos-4: a janela é sobre a data do CANCELAMENTO (o
-              // servidor resolve pela última linha 'cancelled' do histórico
-              // de status — 20261164000000). p_dias null EXPLÍCITO desliga
-              // a janela: omitir o argumento recairia no DEFAULT 90 do
-              // banco, e o "buscar também os antigos" viraria no-op.
-              p_dias: varreduraSemJanelaRef.current
-                ? null
-                : JANELA_PEDIDOS_CANCELADOS_DIAS,
-              p_page: page,
-              p_page_size: PAGE_SIZE,
-            })
-            .abortSignal(signal);
+        setCarregandoPedidosCancelados(true);
+        try {
+          let page = 0;
+          const acumulado: Order[] = [];
+          // A RPC pagina por POSIÇÃO: um cancelamento entre duas páginas empurra
+          // a lista e o último de uma volta no começo da seguinte. Id já visto
+          // não entra de novo (o painel somava o pedido e o dinheiro em dobro).
+          const idsVistos = new Set<string>();
+          let totalCount = 0;
+          let foraDaJanela = 0;
+          let paginaIncompleta = false;
+          do {
+            const response = await supabase
+              .rpc("get_admin_orders_cancelados_recentes", {
+                // pedidos-4: a janela é sobre a data do CANCELAMENTO (o
+                // servidor resolve pela última linha 'cancelled' do histórico
+                // de status — 20261164000000). p_dias null EXPLÍCITO desliga
+                // a janela: omitir o argumento recairia no DEFAULT 90 do
+                // banco, e o "buscar também os antigos" viraria no-op.
+                p_dias: varreduraSemJanelaRef.current
+                  ? null
+                  : JANELA_PEDIDOS_CANCELADOS_DIAS,
+                p_page: page,
+                p_page_size: PAGE_SIZE,
+              })
+              .abortSignal(signal);
 
-          const { data, error } = response;
-          if (error) throw error;
+            const { data, error } = response;
+            if (error) throw error;
 
-          // Returns jsonb: { data, total_count, fora_da_janela }.
-          const payload = (data ?? {}) as {
-            data?: any[];
-            total_count?: number | string;
-            fora_da_janela?: number | string;
-          };
-          const orderData = payload.data || [];
-          totalCount = Number(payload.total_count) || 0;
-          foraDaJanela = Number(payload.fora_da_janela) || 0;
-          let novos = 0;
-          for (const item of orderData) {
-            const pedido = mapOrderFromDB(item);
-            if (idsVistos.has(pedido.id)) continue;
-            idsVistos.add(pedido.id);
-            acumulado.push(pedido);
-            novos += 1;
+            // Returns jsonb: { data, total_count, fora_da_janela }.
+            const payload = (data ?? {}) as {
+              data?: any[];
+              total_count?: number | string;
+              fora_da_janela?: number | string;
+            };
+            const orderData = payload.data || [];
+            totalCount = Number(payload.total_count) || 0;
+            foraDaJanela = Number(payload.fora_da_janela) || 0;
+            let novos = 0;
+            for (const item of orderData) {
+              const pedido = mapOrderFromDB(item);
+              if (idsVistos.has(pedido.id)) continue;
+              idsVistos.add(pedido.id);
+              acumulado.push(pedido);
+              novos += 1;
+            }
+            // Página CHEIA sem nenhum pedido novo é resposta que não anda:
+            // seguir só pediria cópias até o teto. Vira erro (o painel avisa
+            // que a lista pode estar incompleta) e nada desta leitura é gravado.
+            if (orderData.length >= PAGE_SIZE && novos === 0) {
+              throw new Error("Página de cancelados sem pedido novo.");
+            }
+            // Página que não vem cheia é o fim dos dados: pedir a próxima só
+            // devolveria vazio até o teto.
+            paginaIncompleta = orderData.length < PAGE_SIZE;
+            page += 1;
+          } while (
+            !paginaIncompleta &&
+            acumulado.length < totalCount &&
+            page < MAX_PAGES
+          );
+
+          setPedidosCancelados(acumulado);
+          // Achado D: o teto de páginas pode encerrar o laço antes de cobrir
+          // `totalCount` — sem esta linha a lista truncada era gravada como se
+          // fosse a íntegra, e a tela não tinha como diferenciar as duas.
+          setPedidosCanceladosIncompleto(acumulado.length !== totalCount);
+          // pedidos-4: a honestidade do recorte — quem ficou fora da janela é
+          // contado pelo servidor ('fora_da_janela') e exposto na tela; com
+          // p_dias null o próprio servidor devolve 0.
+          setCanceladosForaDaJanela(foraDaJanela);
+          // Só grava quando a busca de verdade terminou (sucesso, completa ou
+          // truncada) — é o que faz a janela anti-redundância, acima, servir
+          // cache só de um resultado que existiu de verdade.
+          ultimaBuscaCanceladosConcluidaEmRef.current = Date.now();
+          ultimaBuscaCanceladosCobriuAteGatilhoRef.current = gatilhoNoInicio;
+          return acumulado;
+        } catch (err: any) {
+          if (
+            err?.name === "AbortError" ||
+            err?.message === "Fetch is aborted" ||
+            err?.message?.includes("aborted")
+          ) {
+            return [];
           }
-          // Página CHEIA sem nenhum pedido novo é resposta que não anda:
-          // seguir só pediria cópias até o teto. Vira erro (o painel avisa
-          // que a lista pode estar incompleta) e nada desta leitura é gravado.
-          if (orderData.length >= PAGE_SIZE && novos === 0) {
-            throw new Error("Página de cancelados sem pedido novo.");
-          }
-          // Página que não vem cheia é o fim dos dados: pedir a próxima só
-          // devolveria vazio até o teto.
-          paginaIncompleta = orderData.length < PAGE_SIZE;
-          page += 1;
-        } while (
-          !paginaIncompleta &&
-          acumulado.length < totalCount &&
-          page < MAX_PAGES
-        );
-
-        setPedidosCancelados(acumulado);
-        // Achado D: o teto de páginas pode encerrar o laço antes de cobrir
-        // `totalCount` — sem esta linha a lista truncada era gravada como se
-        // fosse a íntegra, e a tela não tinha como diferenciar as duas.
-        setPedidosCanceladosIncompleto(acumulado.length !== totalCount);
-        // pedidos-4: a honestidade do recorte — quem ficou fora da janela é
-        // contado pelo servidor ('fora_da_janela') e exposto na tela; com
-        // p_dias null o próprio servidor devolve 0.
-        setCanceladosForaDaJanela(foraDaJanela);
-        // Só grava quando a busca de verdade terminou (sucesso, completa ou
-        // truncada) — é o que faz a janela anti-redundância, acima, servir
-        // cache só de um resultado que existiu de verdade.
-        ultimaBuscaCanceladosConcluidaEmRef.current = Date.now();
-        ultimaBuscaCanceladosCobriuAteGatilhoRef.current = gatilhoNoInicio;
-        return acumulado;
-      } catch (err: any) {
-        if (
-          err?.name === "AbortError" ||
-          err?.message === "Fetch is aborted" ||
-          err?.message?.includes("aborted")
-        ) {
+          // SEM toast e sem propagar: esta falha NÃO pode derrubar a lista
+          // principal de pedidos, que é o trabalho do dia da lojista (BLOQUEIA
+          // 1 da revisão de 26/08/2026). O painel de mercadoria/estorno
+          // simplesmente fica sem dado até a próxima tentativa — mas passa a
+          // avisar que o que tem (ou a falta) pode não ser a realidade
+          // (achado B).
+          console.error("Error loading cancelled orders panel:", err);
+          setPedidosCanceladosIncompleto(true);
           return [];
+        } finally {
+          // ANOTADO da revisão de 26/08/2026 (rodada 4) — revisitado na
+          // rodada de correção de 15/09/2026 (achado 5): com a trava de "voo
+          // sujo" abaixo, nenhuma segunda chamada chega a rodar
+          // `executarBusca` enquanto esta está em voo (ela cai no ramo de
+          // encadeamento e só invoca `executarBusca` de novo DEPOIS desta
+          // assentar) — então este `finally`, na prática, nunca mais compete
+          // com uma chamada nova pelo mesmo `setCarregandoPedidosCancelados`.
+          // Continua correto (idempotente); só deixou de ser necessário.
+          setCarregandoPedidosCancelados(false);
         }
-        // SEM toast e sem propagar: esta falha NÃO pode derrubar a lista
-        // principal de pedidos, que é o trabalho do dia da lojista (BLOQUEIA
-        // 1 da revisão de 26/08/2026). O painel de mercadoria/estorno
-        // simplesmente fica sem dado até a próxima tentativa — mas passa a
-        // avisar que o que tem (ou a falta) pode não ser a realidade
-        // (achado B).
-        console.error("Error loading cancelled orders panel:", err);
-        setPedidosCanceladosIncompleto(true);
-        return [];
-      } finally {
-        // ANOTADO da revisão de 26/08/2026 (rodada 4) — revisitado na
-        // rodada de correção de 15/09/2026 (achado 5): com a trava de "voo
-        // sujo" abaixo, nenhuma segunda chamada chega a rodar
-        // `executarBusca` enquanto esta está em voo (ela cai no ramo de
-        // encadeamento e só invoca `executarBusca` de novo DEPOIS desta
-        // assentar) — então este `finally`, na prática, nunca mais compete
-        // com uma chamada nova pelo mesmo `setCarregandoPedidosCancelados`.
-        // Continua correto (idempotente); só deixou de ser necessário.
-        setCarregandoPedidosCancelados(false);
-      }
-    };
+      };
 
-    // Agenda (no máximo uma vez por janela) a releitura que fecha o achado
-    // 1: se uma escrita que este hook não enxerga aconteceu ENQUANTO a
-    // janela suprimia, esta é a única chance de o painel se corrigir
-    // sozinho — sem esperar outro gatilho independente (trocar de aba, um
-    // novo cancelamento).
-    const agendarReleituraDeArrasto = () => {
-      if (releituraDeArrastoAgendadaRef.current) return;
-      const restante = Math.max(
-        0,
-        JANELA_ANTI_REDUNDANCIA_MS -
-          (Date.now() - ultimaBuscaCanceladosConcluidaEmRef.current),
-      );
-      releituraDeArrastoAgendadaRef.current = setTimeout(() => {
-        releituraDeArrastoAgendadaRef.current = null;
-        // A aba de cancelados pode ter sido desativada enquanto o arrasto
-        // esperava: sem esta guarda o timeout furava o `if (!enabled)` da
-        // entrada de fetchPedidosCancelados (ressalva da revisão).
-        if (!enabledRef.current) return;
-        // Gatilho "agora": ao expirar a janela, a próxima leitura tem que
-        // valer por qualquer coisa que tenha acontecido nesse meio-tempo,
-        // vista pelo hook ou não.
-        dispararOuEncadearBuscaCancelados(
-          gatilhoCanceladosSeqRef.current,
-        ).catch(() => {});
-      }, restante);
-    };
+      // Agenda (no máximo uma vez por janela) a releitura que fecha o achado
+      // 1: se uma escrita que este hook não enxerga aconteceu ENQUANTO a
+      // janela suprimia, esta é a única chance de o painel se corrigir
+      // sozinho — sem esperar outro gatilho independente (trocar de aba, um
+      // novo cancelamento).
+      const agendarReleituraDeArrasto = () => {
+        if (releituraDeArrastoAgendadaRef.current) return;
+        const restante = Math.max(
+          0,
+          JANELA_ANTI_REDUNDANCIA_MS -
+            (Date.now() - ultimaBuscaCanceladosConcluidaEmRef.current),
+        );
+        releituraDeArrastoAgendadaRef.current = setTimeout(() => {
+          releituraDeArrastoAgendadaRef.current = null;
+          // A aba de cancelados pode ter sido desativada enquanto o arrasto
+          // esperava: sem esta guarda o timeout furava o `if (!enabled)` da
+          // entrada de fetchPedidosCancelados (ressalva da revisão).
+          if (!enabledRef.current) return;
+          // Gatilho "agora": ao expirar a janela, a próxima leitura tem que
+          // valer por qualquer coisa que tenha acontecido nesse meio-tempo,
+          // vista pelo hook ou não.
+          dispararOuEncadearBuscaCancelados(
+            gatilhoCanceladosSeqRef.current,
+          ).catch(() => {});
+        }, restante);
+      };
 
-    const dispararOuEncadearBuscaCancelados = (
-      meuGatilho: number,
-    ): Promise<Order[]> => {
-      if (buscaCanceladosEmVooRef.current) {
-        if (meuGatilho <= buscaCanceladosVooIniciadoNoGatilhoRef.current) {
-          // O voo em andamento já nasceu sabendo deste gatilho (o par
-          // cancelamento-local + eco cai aqui: os dois carregam o MESMO
-          // gatilho) — reaproveita, sem pagar RPC de novo.
-          return buscaCanceladosEmVooRef.current;
+      const dispararOuEncadearBuscaCancelados = (
+        meuGatilho: number,
+      ): Promise<Order[]> => {
+        if (buscaCanceladosEmVooRef.current) {
+          if (meuGatilho <= buscaCanceladosVooIniciadoNoGatilhoRef.current) {
+            // O voo em andamento já nasceu sabendo deste gatilho (o par
+            // cancelamento-local + eco cai aqui: os dois carregam o MESMO
+            // gatilho) — reaproveita, sem pagar RPC de novo.
+            return buscaCanceladosEmVooRef.current;
+          }
+          // Voo sujo: um gatilho mais novo que o início deste voo chegou
+          // enquanto ele ainda não voltou — a resposta dele vai ser um
+          // retrato de ANTES deste gatilho. Espera o voo atual assentar e
+          // dispara EXATAMENTE MAIS UMA varredura (nunca uma fila),
+          // resolvendo com o resultado DELA.
+          return buscaCanceladosEmVooRef.current
+            .catch(() => {})
+            .then(() => {
+              // Ressalva 'b' da revisão: o componente pode ter desmontado
+              // ENQUANTO o voo atual ainda estava em voo — religar aqui
+              // criaria um AbortController novo e uma requisição que
+              // ninguém mais espera. Devolve o último resultado conhecido
+              // em vez de encadear mais uma volta.
+              if (desmontadoRef.current) return pedidosCanceladosRef.current;
+              return dispararOuEncadearBuscaCancelados(meuGatilho);
+            });
         }
-        // Voo sujo: um gatilho mais novo que o início deste voo chegou
-        // enquanto ele ainda não voltou — a resposta dele vai ser um
-        // retrato de ANTES deste gatilho. Espera o voo atual assentar e
-        // dispara EXATAMENTE MAIS UMA varredura (nunca uma fila),
-        // resolvendo com o resultado DELA.
-        return buscaCanceladosEmVooRef.current
-          .catch(() => {})
-          .then(() => {
-            // Ressalva 'b' da revisão: o componente pode ter desmontado
-            // ENQUANTO o voo atual ainda estava em voo — religar aqui
-            // criaria um AbortController novo e uma requisição que
-            // ninguém mais espera. Devolve o último resultado conhecido
-            // em vez de encadear mais uma volta.
-            if (desmontadoRef.current) return pedidosCanceladosRef.current;
-            return dispararOuEncadearBuscaCancelados(meuGatilho);
-          });
-      }
 
-      const dentroDaJanela =
-        meuGatilho <= ultimaBuscaCanceladosCobriuAteGatilhoRef.current &&
-        Date.now() - ultimaBuscaCanceladosConcluidaEmRef.current <
-          JANELA_ANTI_REDUNDANCIA_MS;
-      if (dentroDaJanela) {
-        agendarReleituraDeArrasto();
-        return Promise.resolve(pedidosCanceladosRef.current);
-      }
-
-      // Um voo REAL começando torna a releitura de arrasto redundante: ela
-      // existe para cobrir a janela em que nada mais leu; agora algo leu.
-      if (releituraDeArrastoAgendadaRef.current) {
-        clearTimeout(releituraDeArrastoAgendadaRef.current);
-        releituraDeArrastoAgendadaRef.current = null;
-      }
-      buscaCanceladosVooIniciadoNoGatilhoRef.current =
-        gatilhoCanceladosSeqRef.current;
-      const promessa = executarBusca();
-      buscaCanceladosEmVooRef.current = promessa;
-      promessa.finally(() => {
-        // SÓ limpa se ninguém trocou a referência enquanto isto estava em
-        // voo — proteção redundante (não há await entre criar e atribuir
-        // `promessa` acima), mas barata e evita apagar a promessa de uma
-        // chamada mais nova por engano.
-        if (buscaCanceladosEmVooRef.current === promessa) {
-          buscaCanceladosEmVooRef.current = null;
+        const dentroDaJanela =
+          meuGatilho <= ultimaBuscaCanceladosCobriuAteGatilhoRef.current &&
+          Date.now() - ultimaBuscaCanceladosConcluidaEmRef.current <
+            JANELA_ANTI_REDUNDANCIA_MS;
+        if (dentroDaJanela) {
+          agendarReleituraDeArrasto();
+          return Promise.resolve(pedidosCanceladosRef.current);
         }
-      });
-      return promessa;
-    };
 
-    return dispararOuEncadearBuscaCancelados(gatilhoCanceladosSeqRef.current);
-  }, [enabled]);
+        // Um voo REAL começando torna a releitura de arrasto redundante: ela
+        // existe para cobrir a janela em que nada mais leu; agora algo leu.
+        if (releituraDeArrastoAgendadaRef.current) {
+          clearTimeout(releituraDeArrastoAgendadaRef.current);
+          releituraDeArrastoAgendadaRef.current = null;
+        }
+        buscaCanceladosVooIniciadoNoGatilhoRef.current =
+          gatilhoCanceladosSeqRef.current;
+        const promessa = executarBusca();
+        buscaCanceladosEmVooRef.current = promessa;
+        promessa.finally(() => {
+          // SÓ limpa se ninguém trocou a referência enquanto isto estava em
+          // voo — proteção redundante (não há await entre criar e atribuir
+          // `promessa` acima), mas barata e evita apagar a promessa de uma
+          // chamada mais nova por engano.
+          if (buscaCanceladosEmVooRef.current === promessa) {
+            buscaCanceladosEmVooRef.current = null;
+          }
+        });
+        return promessa;
+      };
+
+      return dispararOuEncadearBuscaCancelados(gatilhoCanceladosSeqRef.current);
+    },
+    [enabled],
+  );
 
   /**
    * pedidos-4: o "buscar também os antigos" do dropdown de alertas
@@ -5401,9 +5399,7 @@ export function useOrders(
         pagamentoEsperado?: string;
       } = {},
     ) => {
-      const confirmaOSucesso =
-        !silent &&
-        !(status !== "cancelled" && opcoes.avancoConfirmadoPorQuemChamou);
+      const confirmaOSucesso = !silent && !opcoes.avancoConfirmadoPorQuemChamou;
       const originalOrder = orders.find((pedido) => pedido.id === orderId);
       // O retrato do pedido NO INSTANTE em que a atualização otimista o muda
       // (um para a lista na tela, outro para o cache do módulo, que pode estar
@@ -5618,11 +5614,13 @@ export function useOrders(
           setOrders((prev) => prev.map(aplicarCancelamento));
           clearAnalyticsCache();
           if (!silent) {
-            toast.success(
-              resposta.jaEstava
-                ? "Este pedido já estava cancelado."
-                : "Pedido cancelado.",
-            );
+            if (confirmaOSucesso) {
+              toast.success(
+                resposta.jaEstava
+                  ? "Este pedido já estava cancelado."
+                  : "Pedido cancelado.",
+              );
+            }
             if (resposta.aviso) toast.warning(resposta.aviso);
           }
           if (isAdmin) {
@@ -7276,6 +7274,20 @@ export function useOrders(
     [],
   );
 
+  const marcarPedidoEstornadoLocal = useCallback((orderId: string) => {
+    const aplicar = (o: Order): Order =>
+      o.id === orderId && o.paymentStatus !== "estornado"
+        ? { ...o, paymentStatus: "estornado" }
+        : o;
+    cachedAdminOrders = cachedAdminOrders
+      ? cachedAdminOrders.map(aplicar)
+      : cachedAdminOrders;
+    setOrders((prev) => prev.map(aplicar));
+    setPedidosCancelados((prev) => prev.map(aplicar));
+    gatilhoCanceladosSeqRef.current += 1;
+    clearAnalyticsCache();
+  }, []);
+
   return {
     orders,
     loading,
@@ -7301,6 +7313,7 @@ export function useOrders(
     fetchOrders, // Legacy alias
     updateOrderStatus,
     atualizarRastreioLocal,
+    marcarPedidoEstornadoLocal,
     confirmarRetornoDoProduto,
     registrarPagamentoRecebido,
     // Painel de mercadoria/estorno (Task 5, BLOQUEIA 1 da revisão de
