@@ -1839,20 +1839,21 @@ export function OrderDetailsView({
           )}
         </div>
 
-        {/* Frente 10 (29/09/2026): a porta de volta ao pagamento. Somente
-            pedido `pending` com pagamento `aguardando` (ou `recusado` —
-            cobrança morta: a edge cria outra com segurança quando a vaga
-            está livre; revisão da frente 10) e usuário logado (P6:
-            convidado não paga online) — pago/expirado/cancelado não têm o
-            que retomar (o texto do status já orienta o cliente nesses
-            casos). O servidor é quem decide o que é seguro: reconsulta e
-            devolve o MESMO QR se a cobrança vive, cria outra com chave nova
-            se a anterior morreu, e 409 terminal se o pedido não é mais
-            cobrável — nunca cobrança duplicada. */}
+        {/* Frente 10 (29/09/2026): a porta de volta ao pagamento, governada
+            pela regra única `podeRetomarPagamento` (usuário logado — P6;
+            `pending` com `aguardando`/`recusado`, ou pedido adiantado para
+            `processing`/`shipping`/`delivered` com `aguardando` dentro do
+            prazo `expiraEm`, como o servidor aceita em `podeCobrar`).
+            Pago/expirado/estornado/cancelado não têm o que retomar. O servidor
+            é quem decide o que é seguro: reconsulta e devolve o MESMO QR se a
+            cobrança vive, cria outra com chave nova se a anterior morreu, e
+            409 terminal se o pedido não é mais cobrável — nunca cobrança
+            duplicada. */}
         {podeRetomarPagamento({
           status: order.status,
           paymentStatus: order.paymentStatus,
           logado: !!contaDona,
+          expiraEm: order.expiraEm,
         }) &&
           onRetomarPagamento && (
             <button
