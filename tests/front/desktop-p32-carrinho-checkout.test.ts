@@ -226,7 +226,8 @@ describe("P32: alinhamento e resumo alcançável no computador", () => {
         // Só o literal sr-only mudou de posição; as classes visíveis são idênticas.
         // 03/12/2026 (Trem 15): exibe FaixaDeCatalogoParcial ("mx-4 mb-3 lg:mx-0")
         // quando o catálogo vem parcial com erro; nenhuma classe existente mudou.
-        "a4b7c9172b41528614b9b0761e2aecf832191cc0945313baf192d657da55f5d7",
+        // 10/12/2026: saiu a barra de atalhos de categoria (pedido do dono).
+        "ba339b4b9785f6f236791387b1ce9b5856b24c77cbf9aef292721f4a78a73709",
       ],
       [
         caminhos.busca,

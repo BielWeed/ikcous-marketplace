@@ -234,6 +234,12 @@ const ESTORNADO_RESOLVIDO: CustomerPaymentEntry = {
   tone: "neutro",
 };
 
+// A anulação no balcão não devolve dinheiro pelo app.
+const VENDA_ANULADA_BALCAO: CustomerPaymentEntry = {
+  ...ESTORNADO_RESOLVIDO,
+  label: "Venda anulada",
+};
+
 /**
  * Traduz `payment_status` (e, quando o pedido morreu com o dinheiro dentro,
  * também `status`) para o texto que o comprador vê. `null` para
@@ -250,6 +256,7 @@ const ESTORNADO_RESOLVIDO: CustomerPaymentEntry = {
 export function customerPaymentStatusEntry(
   paymentStatus: PaymentStatus | null | undefined,
   orderStatus?: OrderStatus | null,
+  noBalcao = false,
 ): CustomerPaymentEntry | null {
   const key = paymentStatusKey(paymentStatus);
   if (key === "sem_cobranca") return null;
@@ -260,8 +267,11 @@ export function customerPaymentStatusEntry(
   if (
     key === "estornado" &&
     (orderStatus === "cancelled" || orderStatus === "delivered")
-  )
-    return ESTORNADO_RESOLVIDO;
+  ) {
+    return noBalcao && orderStatus === "cancelled"
+      ? VENDA_ANULADA_BALCAO
+      : ESTORNADO_RESOLVIDO;
+  }
   if (key === "aguardando" && orderStatus === "cancelled")
     return AGUARDANDO_MAS_CANCELADO;
   // `Map.get` não é indexação dinâmica para o eslint, e o Record acima é
@@ -293,11 +303,11 @@ export const CustomerPaymentBadge = memo(function CustomerPaymentBadge({
   className,
   variant,
 }: Readonly<CustomerPaymentBadgeProps>) {
-  // A anulação no balcão não devolve dinheiro pelo app.
-  const entry =
-    noBalcao && orderStatus === "cancelled" && paymentStatus === "estornado"
-      ? { ...ESTORNADO_RESOLVIDO, label: "Venda anulada" }
-      : customerPaymentStatusEntry(paymentStatus, orderStatus);
+  const entry = customerPaymentStatusEntry(
+    paymentStatus,
+    orderStatus,
+    noBalcao,
+  );
   if (!entry) return null;
   const styles = toneStyles[entry.tone];
   const Icon =

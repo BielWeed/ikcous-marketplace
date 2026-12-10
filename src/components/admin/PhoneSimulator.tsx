@@ -12,6 +12,7 @@ import {
   promessasDeFrete,
 } from "@/lib/estrategias-de-frete";
 import { entregaPropriaLigada } from "@/lib/guarda-de-frete";
+import { imagemRedimensionada, usarImagemOriginal } from "@/lib/imageUrl";
 import { percentualDeDesconto } from "@/lib/percentual-de-desconto";
 import { precoDeVitrine } from "@/lib/preco-de-vitrine";
 import { textoEstoqueBaixo } from "@/lib/texto-estoque-baixo";
@@ -21,8 +22,6 @@ import { motion } from "framer-motion";
 import {
   ArrowLeft,
   Check,
-  ChevronLeft,
-  ChevronRight,
   Flame,
   Heart,
   Image as ImageIcon,
@@ -86,6 +85,10 @@ export const PhoneSimulator = memo(function PhoneSimulator({
   const [failedImages, setFailedImages] = React.useState<
     Record<string, boolean>
   >({});
+  const [failedBgImages, setFailedBgImages] = React.useState<
+    ReadonlySet<string>
+  >(() => new Set());
+  const colunaMiniaturasRef = React.useRef<HTMLDivElement>(null);
 
   const selectedVariant = React.useMemo(() => {
     // Find the first active variant matching selected values
@@ -142,6 +145,28 @@ export const PhoneSimulator = memo(function PhoneSimulator({
   const handleImageError = React.useCallback((imgUrl: string) => {
     setFailedImages((prev) => ({ ...prev, [imgUrl]: true }));
   }, []);
+
+  const indiceAtivo =
+    previewImgIndex < validImages.length ? previewImgIndex : 0;
+  const fotoAtual = validImages.at(indiceAtivo) ?? validImages[0];
+
+  React.useEffect(() => {
+    const coluna = colunaMiniaturasRef.current;
+    if (!coluna || coluna.scrollHeight <= coluna.clientHeight) return;
+    const ativa = coluna.children.item(indiceAtivo) as HTMLElement | null;
+    if (!ativa) return;
+    const margem = 2;
+    const topoDaAtiva = ativa.offsetTop - margem;
+    const fundoDaAtiva = ativa.offsetTop + ativa.offsetHeight + margem;
+    let destino: number | null = null;
+    if (topoDaAtiva < coluna.scrollTop) {
+      destino = Math.max(0, topoDaAtiva);
+    } else if (fundoDaAtiva > coluna.scrollTop + coluna.clientHeight) {
+      destino = fundoDaAtiva - coluna.clientHeight;
+    }
+    if (destino === null) return;
+    coluna.scrollTo?.({ top: destino, behavior: "smooth" });
+  }, [indiceAtivo, validImages.length]);
 
   // Lock body scroll when simulator is open
   React.useEffect(() => {
@@ -287,11 +312,13 @@ export const PhoneSimulator = memo(function PhoneSimulator({
                       </div>
                     )}
 
-                    {/* Floating Badges */}
-                    <div className="absolute left-3 top-3 flex max-w-[calc(100%-48px)] flex-wrap items-center gap-1.5">
-                      {/* Stock Badge */}
-                      {Number.parseInt(formData.stock) > 0 ? (
-                        Number.parseInt(formData.stock) <= 3 && (
+                    {/* Floating Badges — só estoque baixo/esgotado sobre a foto;
+                    "% OFF" e "EM ALTA" moram nas linhas do preço anterior e da
+                    categoria, espelhando o ProductCard de grade. */}
+                    {!(Number.parseInt(formData.stock) > 3) && (
+                      <div className="absolute left-3 top-3 flex max-w-[calc(100%-48px)] flex-wrap items-center gap-1.5">
+                        {/* Stock Badge */}
+                        {Number.parseInt(formData.stock) > 0 ? (
                           <div className="flex shrink-0 select-none items-center gap-1 whitespace-nowrap rounded-full border border-amber-200/60 bg-amber-50/90 px-1.5 py-0.5 text-[8px] font-extrabold uppercase tracking-wider text-amber-700 shadow-sm backdrop-blur-md">
                             <span className="relative flex size-1 shrink-0">
                               <span className="absolute inline-flex size-full animate-ping rounded-full bg-amber-400 opacity-75" />
@@ -303,43 +330,45 @@ export const PhoneSimulator = memo(function PhoneSimulator({
                               )}
                             </span>
                           </div>
-                        )
-                      ) : (
-                        <div className="flex shrink-0 select-none items-center gap-1 whitespace-nowrap rounded-full border border-zinc-200/60 bg-zinc-100/90 px-1.5 py-0.5 text-[8px] font-extrabold uppercase tracking-wider text-zinc-500 shadow-sm backdrop-blur-md">
-                          <span className="size-1 shrink-0 rounded-full bg-zinc-400" />
-                          <span>Esgotado</span>
-                        </div>
-                      )}
-
-                      {/* Promotion Discount Badge */}
-                      {precoDoCartao.desconto > 0 && (
-                        <div
-                          className={cn(
-                            "shrink-0 select-none whitespace-nowrap rounded-full border px-1.5 py-0.5 text-[8px] font-extrabold uppercase tracking-wider shadow-sm backdrop-blur-md",
-                            CLASSE_SELO_DESCONTO,
-                          )}
-                        >
-                          {precoDoCartao.desconto}% OFF
-                        </div>
-                      )}
-
-                      {/* Bestseller (HOT) Badge */}
-                      {formData.isBestseller && (
-                        <div className="flex shrink-0 select-none items-center gap-1 whitespace-nowrap rounded-full border border-admin-border bg-zinc-900/95 px-1.5 py-0.5 text-[8px] font-extrabold uppercase tracking-wider text-white shadow-sm backdrop-blur-md">
-                          <Flame className="size-2 fill-orange-400 text-orange-400" />
-                          <span>EM ALTA</span>
-                        </div>
-                      )}
-                    </div>
+                        ) : (
+                          <div className="flex shrink-0 select-none items-center gap-1 whitespace-nowrap rounded-full border border-zinc-200/60 bg-zinc-100/90 px-1.5 py-0.5 text-[8px] font-extrabold uppercase tracking-wider text-zinc-500 shadow-sm backdrop-blur-md">
+                            <span className="size-1 shrink-0 rounded-full bg-zinc-400" />
+                            <span>Esgotado</span>
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   {/* Content */}
                   <div className="flex flex-1 flex-col gap-1.5 border-t border-admin-border bg-zinc-950 p-3.5">
                     <div className="space-y-0.5">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <p className="max-w-[65%] truncate text-[8px] font-bold uppercase tracking-widest text-zinc-500">
+                      <div
+                        className={cn(
+                          "flex min-w-0 items-center gap-1.5",
+                          seloDeFrete && "flex-wrap",
+                        )}
+                      >
+                        <p
+                          className={cn(
+                            "min-w-0 truncate text-[8px] font-bold uppercase tracking-widest text-zinc-500",
+                            seloDeFrete &&
+                              (formData.isBestseller
+                                ? "flex-1"
+                                : "max-w-[65%]"),
+                          )}
+                        >
                           {formData.category || "Categoria"}
                         </p>
+                        {formData.isBestseller && (
+                          <span className="ml-auto flex shrink-0 select-none items-center gap-0.5 whitespace-nowrap rounded border border-admin-border bg-zinc-900/95 px-1 text-[8px] font-extrabold uppercase leading-none tracking-wider text-white">
+                            <Flame
+                              aria-hidden="true"
+                              className="size-2 shrink-0 fill-orange-400 text-orange-400"
+                            />
+                            <span>EM ALTA</span>
+                          </span>
+                        )}
                         {seloDeFrete && (
                           <div className="flex shrink-0 items-center gap-1 rounded-md border border-emerald-50/20 bg-emerald-50/10 px-1.5 py-0.5 text-[7px] font-black text-emerald-400">
                             <Truck className="size-2 shrink-0" />
@@ -355,12 +384,12 @@ export const PhoneSimulator = memo(function PhoneSimulator({
 
                     {/* Price */}
                     <div className="mt-auto flex items-end pt-1">
-                      <div className="flex w-full flex-col">
+                      <div className="flex w-full min-w-0 flex-col">
                         {precoDoCartao.precoOriginal !== null ? (
-                          <div className="flex flex-col">
-                            <span className="text-[8px] font-bold uppercase leading-none tracking-wider text-zinc-500">
-                              De:{" "}
-                              <span className="line-through">
+                          <div className="flex min-w-0 flex-col">
+                            <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[8px] font-bold uppercase leading-none tracking-wider text-zinc-500">
+                              <span className="sr-only">De: </span>
+                              <span className="whitespace-nowrap line-through">
                                 R${" "}
                                 {precoDoCartao.precoOriginal.toLocaleString(
                                   "pt-BR",
@@ -370,7 +399,17 @@ export const PhoneSimulator = memo(function PhoneSimulator({
                                   },
                                 )}
                               </span>
-                            </span>
+                              {precoDoCartao.desconto > 0 && (
+                                <span
+                                  className={cn(
+                                    "shrink-0 select-none whitespace-nowrap rounded border px-1 py-0.5 text-[8px] font-extrabold uppercase leading-none tracking-wider",
+                                    CLASSE_SELO_DESCONTO,
+                                  )}
+                                >
+                                  {precoDoCartao.desconto}% OFF
+                                </span>
+                              )}
+                            </div>
                             <span
                               className={cn(
                                 "mt-1 text-xs font-black leading-none tracking-tight",
@@ -404,19 +443,48 @@ export const PhoneSimulator = memo(function PhoneSimulator({
               ) : (
                 <div className="scrollbar-none relative flex h-[520px] w-[280px] flex-col overflow-y-auto rounded-[2rem] border border-zinc-200 bg-white text-left text-zinc-950 shadow-2xl [&::-webkit-scrollbar]:hidden">
                   {/* Simulated Phone Header Gallery */}
-                  <div className="relative aspect-square shrink-0 bg-[#F8F9FA]">
-                    <div className="flex size-full items-center justify-center overflow-hidden">
-                      {validImages.length > 0 ? (
-                        <img
-                          src={validImages[previewImgIndex] || validImages[0]}
-                          alt={formData.name || "Prévia da foto do produto"}
-                          className="h-full w-auto max-w-full object-contain"
-                          onError={() =>
-                            handleImageError(
-                              validImages[previewImgIndex] || validImages[0],
-                            )
-                          }
-                        />
+                  <div className="relative aspect-square shrink-0 overflow-hidden bg-[#F8F9FA]">
+                    <div className="relative isolate flex size-full items-center justify-center overflow-hidden">
+                      {fotoAtual ? (
+                        <>
+                          <img
+                            src={fotoAtual}
+                            alt={formData.name || "Prévia da foto do produto"}
+                            className="relative z-[1] h-full w-auto max-w-full object-contain"
+                            onError={() => handleImageError(fotoAtual)}
+                          />
+                          {!failedBgImages.has(fotoAtual) && (
+                            <img
+                              key={`fundo-${fotoAtual}`}
+                              src={imagemRedimensionada(fotoAtual, {
+                                width: 200,
+                                quality: 80,
+                              })}
+                              alt=""
+                              aria-hidden="true"
+                              draggable={false}
+                              loading={indiceAtivo === 0 ? "eager" : "lazy"}
+                              decoding="async"
+                              onError={(event) => {
+                                if (
+                                  usarImagemOriginal(
+                                    event.currentTarget,
+                                    fotoAtual,
+                                  )
+                                ) {
+                                  return;
+                                }
+                                setFailedBgImages((prev) => {
+                                  if (prev.has(fotoAtual)) return prev;
+                                  const next = new Set(prev);
+                                  next.add(fotoAtual);
+                                  return next;
+                                });
+                              }}
+                              className="pointer-events-none absolute inset-0 z-0 size-full scale-110 select-none object-cover opacity-60 blur-2xl"
+                            />
+                          )}
+                        </>
                       ) : (
                         <div className="flex size-full flex-col items-center justify-center gap-1 bg-zinc-50 text-zinc-400">
                           <ImageIcon className="size-6 opacity-30" />
@@ -428,10 +496,10 @@ export const PhoneSimulator = memo(function PhoneSimulator({
                     </div>
 
                     {/* Header overlay actions */}
-                    <div className="absolute left-4 top-4 flex size-7 items-center justify-center rounded-full bg-white/85 text-zinc-700 shadow-sm backdrop-blur-md">
+                    <div className="absolute left-4 top-4 z-10 flex size-7 items-center justify-center rounded-full bg-white/85 text-zinc-700 shadow-sm backdrop-blur-md">
                       <ArrowLeft className="size-4" />
                     </div>
-                    <div className="absolute right-4 top-4 flex gap-2">
+                    <div className="absolute right-4 top-4 z-10 flex gap-2">
                       <div className="flex size-7 items-center justify-center rounded-full bg-white/85 text-zinc-700 shadow-sm backdrop-blur-md">
                         <Heart className="size-4 text-zinc-400" />
                       </div>
@@ -440,53 +508,52 @@ export const PhoneSimulator = memo(function PhoneSimulator({
                       </div>
                     </div>
 
-                    {/* Gallery Navigation */}
+                    {/* Coluna de miniaturas na lateral esquerda (espelho da galeria real) */}
                     {validImages.length > 1 && (
-                      <>
-                        <button
-                          type="button"
-                          aria-label="Foto anterior"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setPreviewImgIndex(
-                              (prev) =>
-                                (prev - 1 + validImages.length) %
-                                validImages.length,
-                            );
-                          }}
-                          className="absolute left-2 top-1/2 flex size-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-white/85 text-zinc-700 shadow-sm transition-all hover:bg-white"
-                        >
-                          <ChevronLeft className="size-4" />
-                        </button>
-                        <button
-                          type="button"
-                          aria-label="Próxima foto"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setPreviewImgIndex(
-                              (prev) => (prev + 1) % validImages.length,
-                            );
-                          }}
-                          className="absolute right-2 top-1/2 flex size-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-white/85 text-zinc-700 shadow-sm transition-all hover:bg-white"
-                        >
-                          <ChevronRight className="size-4" />
-                        </button>
-
-                        {/* Image indicators */}
-                        <div className="absolute bottom-3 left-1/2 flex -translate-x-1/2 gap-1 rounded-full bg-black/10 px-2.5 py-1 backdrop-blur-md">
-                          {validImages.map((_, idx) => (
-                            <div
-                              key={idx}
-                              className={cn(
-                                "h-1 rounded-full transition-all duration-300",
-                                idx === previewImgIndex
-                                  ? "bg-white w-4"
-                                  : "bg-white/40 w-1",
-                              )}
-                            />
-                          ))}
-                        </div>
-                      </>
+                      <div
+                        ref={colunaMiniaturasRef}
+                        className="scrollbar-hide absolute left-2 top-1/2 z-10 flex max-h-[calc(100%-96px)] -translate-y-1/2 flex-col gap-1.5 overflow-y-auto overscroll-y-contain p-0.5"
+                      >
+                        {validImages.map((img, idx) => (
+                          <button
+                            key={`${img}-${idx}`}
+                            type="button"
+                            aria-label={`Foto ${idx + 1} de ${validImages.length}`}
+                            aria-current={
+                              idx === indiceAtivo ? "true" : undefined
+                            }
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setPreviewImgIndex(idx);
+                            }}
+                            className={cn(
+                              "relative size-8 shrink-0 cursor-pointer rounded-lg border-2 bg-zinc-50 shadow-sm transition-colors",
+                              "after:absolute after:-inset-1 after:content-['']",
+                              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-legivel focus-visible:ring-offset-1",
+                              idx === indiceAtivo
+                                ? "border-primary-legivel"
+                                : "border-white",
+                            )}
+                          >
+                            <span className="block size-full overflow-hidden rounded-md">
+                              <img
+                                src={imagemRedimensionada(img, {
+                                  width: 200,
+                                  quality: 80,
+                                })}
+                                alt=""
+                                draggable={false}
+                                loading="lazy"
+                                decoding="async"
+                                onError={(event) => {
+                                  usarImagemOriginal(event.currentTarget, img);
+                                }}
+                                className="size-full object-cover"
+                              />
+                            </span>
+                          </button>
+                        ))}
+                      </div>
                     )}
                   </div>
 

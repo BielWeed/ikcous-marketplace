@@ -1,4 +1,15 @@
 {
+  "1.5.281": {
+    "titulo": "Fotos do produto e telas mais limpas",
+    "novidades": [],
+    "correcoes": [],
+    "melhorias": [
+      "Na página do produto, as setinhas das fotos saíram: no celular as miniaturas ficam na lateral, e o espaço em volta da foto usa a própria imagem, desfocada.",
+      "No cartão do produto, o percentual de desconto fica na linha do preço antigo e o “em alta” na linha da categoria.",
+      "No histórico, o pedido cancelado mostra um único aviso, mais claro.",
+      "A tela de Favoritos ficou mais limpa, sem a barra de atalhos de categorias."
+    ]
+  },
   "1.5.280": {
     "titulo": "Cartões da vitrine mais compactos",
     "novidades": [],

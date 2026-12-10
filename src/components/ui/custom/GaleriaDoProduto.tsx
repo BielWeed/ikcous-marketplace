@@ -9,7 +9,6 @@ import {
   usarImagemOriginal,
 } from "@/lib/imageUrl";
 import { cn } from "@/lib/utils";
-import { ChevronLeft, ChevronRight } from "lucide-react";
 import {
   type CSSProperties,
   type ReactNode,
@@ -39,6 +38,7 @@ function comVariacao(esperaMs: number): number {
 function useFotoQueTentaDeNovo(foto: string) {
   const [ciclo, setCiclo] = useState(0);
   const [desistiu, setDesistiu] = useState(false);
+  const [aguardandoRetentativa, setAguardandoRetentativa] = useState(false);
   const automaticasRef = useRef(0);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const limparTimer = useCallback(() => {
@@ -53,13 +53,16 @@ function useFotoQueTentaDeNovo(foto: string) {
     if (usarImagemOriginal(imagem, comMarcaDeTentativa(foto, ciclo))) return;
     const espera = ESPERAS_DE_NOVA_TENTATIVA_MS.at(automaticasRef.current);
     if (espera === undefined) {
+      setAguardandoRetentativa(false);
       setDesistiu(true);
       return;
     }
+    setAguardandoRetentativa(true);
     if (timerRef.current) return;
     automaticasRef.current += 1;
     timerRef.current = setTimeout(() => {
       timerRef.current = null;
+      setAguardandoRetentativa(false);
       setCiclo((c) => c + 1);
     }, comVariacao(espera));
   };
@@ -69,11 +72,12 @@ function useFotoQueTentaDeNovo(foto: string) {
   const tentarDeNovo = useCallback(() => {
     limparTimer();
     automaticasRef.current = 0;
+    setAguardandoRetentativa(false);
     setDesistiu(false);
     setCiclo((c) => c + 1);
   }, [limparTimer]);
 
-  return { ciclo, desistiu, aoFalhar, tentarDeNovo };
+  return { ciclo, desistiu, aguardandoRetentativa, aoFalhar, tentarDeNovo };
 }
 
 interface FotoDaFaixaProps {
@@ -93,9 +97,12 @@ function FotoDaFaixa({
   comTransicao,
   aoTentarDeNovo,
 }: FotoDaFaixaProps) {
-  const { ciclo, desistiu, aoFalhar, tentarDeNovo } =
+  const { ciclo, desistiu, aguardandoRetentativa, aoFalhar, tentarDeNovo } =
     useFotoQueTentaDeNovo(foto);
   const [cicloCarregado, setCicloCarregado] = useState<number | null>(null);
+  const [fundoFalhouNoCiclo, setFundoFalhouNoCiclo] = useState<number | null>(
+    null,
+  );
   if (!foto || ehMarcadorDeFoto(foto)) {
     return (
       <div
@@ -109,6 +116,8 @@ function FotoDaFaixa({
       </div>
     );
   }
+  const mostrarFundo =
+    !desistiu && !aguardandoRetentativa && fundoFalhouNoCiclo !== ciclo;
   return (
     <>
       {!desistiu && (
@@ -131,7 +140,7 @@ function FotoDaFaixa({
             setCicloCarregado(null);
             aoFalhar(event.currentTarget);
           }}
-          className="main-product-image h-full w-auto max-w-full select-none object-contain"
+          className="main-product-image relative z-[1] h-full w-auto max-w-full select-none object-contain"
           // Só a primeira foto é pedida já; as outras esperam a faixa
           // chegar perto delas.
           loading={posicao === 0 ? "eager" : "lazy"}
@@ -143,6 +152,37 @@ function FotoDaFaixa({
               opacity: cicloCarregado === ciclo ? undefined : 0,
             } as CSSProperties
           }
+        />
+      )}
+      {/* Cópia decorativa borrada da própria foto (200px, mesma das miniaturas):
+          preenche a moldura atrás da imagem inteira sem cortá-la. Fica depois
+          no DOM (atrás via z-0) para manter a foto principal como primeira
+          <img>; some quando a foto falha e desaparece em silêncio se ela mesma
+          falhar. */}
+      {mostrarFundo && (
+        <img
+          key={`fundo-${ciclo}`}
+          src={comMarcaDeTentativa(
+            imagemRedimensionada(foto, { width: 200, quality: 80 }),
+            ciclo,
+          )}
+          alt=""
+          aria-hidden="true"
+          draggable={false}
+          onError={(event) => {
+            if (
+              usarImagemOriginal(
+                event.currentTarget,
+                comMarcaDeTentativa(foto, ciclo),
+              )
+            ) {
+              return;
+            }
+            setFundoFalhouNoCiclo(ciclo);
+          }}
+          loading={posicao === 0 ? "eager" : "lazy"}
+          decoding="async"
+          className="pointer-events-none absolute inset-0 z-0 size-full scale-110 select-none object-cover opacity-60 blur-2xl"
         />
       )}
       {/* Falha definitiva (as novas tentativas automáticas acabaram): aviso
@@ -169,15 +209,17 @@ function FotoDaFaixa({
   );
 }
 
-/** A miniatura do computador: tenta de novo sozinha (o aviso fica na foto grande). */
+/** Miniatura reutilizada na lateral (celular) e embaixo (computador): tenta de novo sozinha. */
 function Miniatura({
   foto,
   posicao,
   registrarRetentativa,
+  classeDaImagem,
 }: {
   foto: string;
   posicao: number;
   registrarRetentativa: (posicao: number, retentar: () => void) => () => void;
+  classeDaImagem: string;
 }) {
   const { ciclo, desistiu, aoFalhar, tentarDeNovo } =
     useFotoQueTentaDeNovo(foto);
@@ -190,7 +232,7 @@ function Miniatura({
           }
         }}
         aria-hidden="true"
-        className="flex size-full items-center justify-center bg-zinc-100 text-[10px] text-zinc-600"
+        className="flex size-full items-center justify-center bg-zinc-100 text-center text-[10px] leading-tight text-zinc-600"
       >
         Sem foto
       </span>
@@ -204,10 +246,11 @@ function Miniatura({
         ciclo,
       )}
       alt=""
+      draggable={false}
       onError={(event) => aoFalhar(event.currentTarget)}
       loading="lazy"
       decoding="async"
-      className="lg:size-full lg:object-contain"
+      className={classeDaImagem}
     />
   );
 }
@@ -223,17 +266,14 @@ interface GaleriaDoProdutoProps {
   acoes?: ReactNode;
 }
 
-const sombraDoBotao =
-  "pointer-events-auto relative flex size-8 items-center justify-center rounded-full bg-white/80 shadow-premium backdrop-blur-md transition-all after:absolute after:-inset-1.5 after:content-[''] hover:bg-white active:scale-95";
-
 /**
  * Galeria de fotos da página do produto.
  *
  * As fotos ficam lado a lado numa faixa que rola na horizontal com ENCAIXE
  * (CSS scroll-snap): no celular a cliente passa as fotos com o dedo, e quem
  * resolve o gesto, a inércia e o encaixe é o próprio navegador -- sem
- * biblioteca e sem tratar toque na mão. Setas e bolinhas (e miniaturas, no
- * computador) continuam existindo e andam a faixa até a foto pedida.
+ * biblioteca e sem tratar toque na mão. Miniaturas na lateral esquerda (abaixo
+ * de 1024px) e embaixo (no computador) andam a faixa até a foto pedida.
  *
  * A foto em primeiro plano é a que está encaixada na faixa; `indice` e a
  * posição de rolagem se mantêm iguais nos dois sentidos (ver `destinoRef`).
@@ -246,24 +286,32 @@ export function GaleriaDoProduto({
   acoes,
 }: GaleriaDoProdutoProps) {
   const computador = useTelaDeComputador();
-  // Só miniaturas que desistiram oferecem uma retentativa. A retirada do
-  // aviso também remove a ação, inclusive quando a miniatura é desmontada.
-  const retentativasDasMiniaturas = useRef(new Map<number, () => void>());
-  const registrarRetentativaDaMiniatura = (
-    posicao: number,
-    retentar: () => void,
-  ) => {
-    const retentativas = retentativasDasMiniaturas.current;
-    retentativas.set(posicao, retentar);
-    return () => {
-      retentativas.delete(posicao);
-    };
-  };
+  // Só miniaturas que desistiram oferecem uma retentativa. Um conjunto por
+  // posição permite registrar tanto a miniatura lateral quanto a do computador
+  // sem uma apagar a outra; a retirada do aviso remove a própria ação.
+  const retentativasDasMiniaturas = useRef(new Map<number, Set<() => void>>());
+  const registrarRetentativaDaMiniatura = useCallback(
+    (posicao: number, retentar: () => void) => {
+      const mapa = retentativasDasMiniaturas.current;
+      let conjunto = mapa.get(posicao);
+      if (!conjunto) {
+        conjunto = new Set();
+        mapa.set(posicao, conjunto);
+      }
+      conjunto.add(retentar);
+      return () => {
+        conjunto.delete(retentar);
+        if (conjunto.size === 0) mapa.delete(posicao);
+      };
+    },
+    [],
+  );
   const faixaRef = useRef<HTMLDivElement>(null);
-  // Foto que uma rolagem INICIADA POR NÓS (seta, bolinha, miniatura, escolha
-  // de variação) ainda está alcançando. Enquanto existe, os eventos de
-  // rolagem do caminho são ignorados -- sem isso a bolinha ativa piscaria
-  // por todas as fotos do meio e o efeito de baixo refaria o pedido.
+  const colunaMiniaturasRef = useRef<HTMLDivElement>(null);
+  // Foto que uma rolagem INICIADA POR NÓS (miniatura, escolha de variação)
+  // ainda está alcançando. Enquanto existe, os eventos de rolagem do caminho
+  // são ignorados -- sem isso a miniatura ativa piscaria por todas as fotos do
+  // meio e o efeito de baixo refaria o pedido.
   const destinoRef = useRef<number | null>(null);
   // Foto que a cliente está vendo, para o observador de largura (abaixo) não
   // depender do índice do render em que foi criado.
@@ -274,11 +322,11 @@ export function GaleriaDoProduto({
   const larguraRef = useRef(0);
   const total = fotos.length;
 
-  // `indice` mudou por fora (seta, bolinha, miniatura, variação): leva a
-  // faixa até lá. Se a faixa já está ali (o gesto da cliente foi quem mudou
-  // o índice), não faz nada. Com um destino NOSSO ainda pendente a faixa pode
-  // "estar" na foto pedida só porque o deslize anterior mal começou (Próxima e
-  // logo Anterior): aí o pedido novo segue e cancela o antigo.
+  // `indice` mudou por fora (miniatura, variação): leva a faixa até lá. Se a
+  // faixa já está ali (o gesto da cliente foi quem mudou o índice), não faz
+  // nada. Com um destino NOSSO ainda pendente a faixa pode "estar" na foto
+  // pedida só porque o deslize anterior mal começou: aí o pedido novo segue e
+  // cancela o antigo.
   useEffect(() => {
     indiceRef.current = indice;
     const faixa = faixaRef.current;
@@ -294,6 +342,32 @@ export function GaleriaDoProduto({
       behavior: semMovimento ? "auto" : "smooth",
     });
   }, [indice]);
+
+  // Quando há muitas fotos e a coluna lateral rola na vertical, mantém a
+  // miniatura atual visível dentro da própria coluna (sem rolar a página).
+  useEffect(() => {
+    const coluna = colunaMiniaturasRef.current;
+    if (!coluna || coluna.scrollHeight <= coluna.clientHeight) return;
+    const ativa = coluna.children.item(indice) as HTMLElement | null;
+    if (!ativa) return;
+    const margem = 2;
+    const topoDaAtiva = ativa.offsetTop - margem;
+    const fundoDaAtiva = ativa.offsetTop + ativa.offsetHeight + margem;
+    let destino: number | null = null;
+    if (topoDaAtiva < coluna.scrollTop) {
+      destino = Math.max(0, topoDaAtiva);
+    } else if (fundoDaAtiva > coluna.scrollTop + coluna.clientHeight) {
+      destino = fundoDaAtiva - coluna.clientHeight;
+    }
+    if (destino === null) return;
+    const semMovimento = globalThis.matchMedia?.(
+      "(prefers-reduced-motion: reduce)",
+    )?.matches;
+    coluna.scrollTo?.({
+      top: destino,
+      behavior: semMovimento ? "auto" : "smooth",
+    });
+  }, [indice, total]);
 
   // O navegador avisa quando a rolagem assenta: libera o filtro acima mesmo
   // que a rolagem tenha parado antes do destino (ex.: foto removida).
@@ -350,8 +424,6 @@ export function GaleriaDoProduto({
     destinoRef.current = null;
   };
 
-  const proxima = () => onMudarIndice((indice + 1) % total);
-  const anterior = () => onMudarIndice((indice - 1 + total) % total);
   const varias = total > 1;
 
   return (
@@ -392,16 +464,22 @@ export function GaleriaDoProduto({
               role={varias ? "group" : undefined}
               aria-roledescription={varias ? "foto" : undefined}
               aria-label={varias ? `${posicao + 1} de ${total}` : undefined}
-              // `relative` + `isolate`: o aviso de nova tentativa cobre só ESTA
-              // foto, e o `z-10` dele não vaza para as setas e bolinhas.
-              className="relative isolate flex size-full shrink-0 basis-full snap-center snap-always items-center justify-center"
+              // `relative` + `isolate` + `overflow-hidden`: o fundo borrado e o
+              // aviso de nova tentativa ficam presos a ESTA foto, e o `z-10` do
+              // aviso não vaza para as miniaturas nem ações da moldura.
+              className="relative isolate flex size-full shrink-0 basis-full snap-center snap-always items-center justify-center overflow-hidden"
             >
               <FotoDaFaixa
                 foto={foto}
                 nome={nome}
                 posicao={posicao}
                 aoTentarDeNovo={() => {
-                  retentativasDasMiniaturas.current.get(posicao)?.();
+                  const retentativas =
+                    retentativasDasMiniaturas.current.get(posicao);
+                  if (!retentativas) return;
+                  for (const retentar of [...retentativas]) {
+                    retentar();
+                  }
                 }}
                 comTransicao={
                   isViewTransitionSupported && posicao === 0 && indice === 0
@@ -411,49 +489,17 @@ export function GaleriaDoProduto({
           ))}
         </div>
 
-        {/* Navigation Arrows */}
+        {/* Coluna de miniaturas na lateral esquerda (abaixo de 1024px): fica
+            dentro da moldura sem mexer na altura da galeria. O `::after` com
+            `-inset-1` amplia o alvo de toque sobre a área de padding (32+8 =
+            40px abaixo de 360px, 36+8 = 44px em 360px+) saindo só 2px além da
+            borda de 2px, sem invadir a vizinha (gap-1.5 = 6px). */}
         {varias && (
           <div
+            ref={colunaMiniaturasRef}
+            // `p-1`: o anel de foco ocupa 3px e o `overflow` o cortava.
             className={cn(
-              "pointer-events-none absolute inset-0 flex items-center justify-between px-4 opacity-100 transition-opacity duration-300 hover-hover:opacity-0 hover-hover:group-hover:opacity-100 hover-hover:group-focus-within:opacity-100",
-              "lg:!opacity-100",
-            )}
-          >
-            <button
-              type="button"
-              onClick={anterior}
-              // Laudo de acessibilidade 03/09, achado 2: botões de ícone sem
-              // nome nenhum para o leitor de tela.
-              aria-label="Foto anterior"
-              // Laudo 05/09, M4: `after:-inset-1.5` amplia o alvo de toque
-              // de 32px para 44px (recomendado mobile) sem mudar o visual.
-              className={cn(
-                sombraDoBotao,
-                // Setas maiores no desktop: no leitor de 27" o alvo de
-                // 32px flutuava pequeno demais dentro da foto quadrada.
-                "lg:size-10",
-              )}
-            >
-              <ChevronLeft className="size-4" />
-            </button>
-            <button
-              type="button"
-              onClick={proxima}
-              aria-label="Próxima foto"
-              className={cn(sombraDoBotao, "lg:size-10")}
-            >
-              <ChevronRight className="size-4" />
-            </button>
-          </div>
-        )}
-
-        {/* Indicador de posição: bolinhas. A pílula é ESCURA translúcida: a
-            versão de vidro branco sumia sobre foto de fundo claro (e a
-            maioria das fotos de produto tem fundo branco). */}
-        {varias && (
-          <div
-            className={cn(
-              "absolute bottom-4 left-1/2 flex -translate-x-1/2 gap-1.5 rounded-full border border-white/20 bg-zinc-900/45 px-3 py-1.5 shadow-lg backdrop-blur-xl",
+              "scrollbar-hide absolute left-2 top-1/2 z-10 flex max-h-[calc(100%-16px)] -translate-y-1/2 flex-col gap-1.5 overflow-y-auto overscroll-y-contain p-1",
               "lg:hidden",
             )}
           >
@@ -462,26 +508,27 @@ export function GaleriaDoProduto({
                 key={`${foto}-${posicao}`}
                 type="button"
                 onClick={() => onMudarIndice(posicao)}
-                // Laudo de acessibilidade 03/09, achado 2: as bolinhas eram
-                // "botão, botão, botão" — agora dizem qual foto abrem e qual
-                // é a atual (`aria-current`).
                 aria-label={`Foto ${posicao + 1} de ${total}`}
                 aria-current={posicao === indice ? "true" : undefined}
-                // Laudo 05/09, M4: bolinha de 4px (h-1) era alvo de toque
-                // abaixo do mínimo WCAG de 24px — pseudo-elemento invisível
-                // amplia a área SEM mudar o visual. Laudo Opus 07/09 (C1):
-                // o inset é 10px só na VERTICAL (4+20 = 24px); na horizontal
-                // fica em 3px porque as bolinhas ficam a 6px uma da outra
-                // (gap-1.5) — o inset quadrado de 10px fazia a área da
-                // bolinha seguinte cobrir a anterior e ROUBAR o toque
-                // (regressão medida no preview do PR #437). Alvo de 24px de
-                // LARGURA exige aumentar o gap — decisão visual do dono.
-                className={`relative h-1 rounded-full transition-all duration-500 after:absolute after:-inset-y-2.5 after:inset-x-[-3px] after:content-[''] ${
+                className={cn(
+                  "relative size-9 shrink-0 rounded-[10px] border-2 border-solid bg-zinc-50 shadow-sm transition-colors",
+                  "min-[360px]:size-10",
+                  "after:absolute after:-inset-1 after:content-['']",
+                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-legivel focus-visible:ring-offset-1",
                   posicao === indice
-                    ? "w-6 bg-white"
-                    : "w-1.5 bg-white/50 hover:bg-white/70"
-                }`}
-              />
+                    ? "border-primary-legivel"
+                    : "border-white",
+                )}
+              >
+                <span className="block size-full overflow-hidden rounded-[8px]">
+                  <Miniatura
+                    foto={foto}
+                    posicao={posicao}
+                    registrarRetentativa={registrarRetentativaDaMiniatura}
+                    classeDaImagem="size-full object-cover"
+                  />
+                </span>
+              </button>
             ))}
           </div>
         )}
@@ -521,6 +568,7 @@ export function GaleriaDoProduto({
                 foto={foto}
                 posicao={posicao}
                 registrarRetentativa={registrarRetentativaDaMiniatura}
+                classeDaImagem="lg:size-full lg:object-contain"
               />
             </button>
           ))}

@@ -1,14 +1,13 @@
 // @vitest-environment jsdom
 //
 // Limites da galeria de fotos da página do produto que nenhum teste vigiava
-// (caça por mutação, 24/11): a cliente chega na ÚLTIMA foto e toca "Próxima"
-// (dá a volta para a primeira, e o inverso na primeira); a rolagem do
-// navegador passa das pontas (bounce do iPhone, scrollLeft negativo ou além da
-// última foto) e NÃO pode virar escolha; o deslize pedido por seta/bolinha
-// passa pelas fotos do meio sem a bolinha piscar; o navegador avisa que a
-// rolagem assentou (`scrollend`) ou a cliente pega a faixa (dedo, roda do
-// mouse, teclado) e o destino antigo deixa de valer; e a faixa escondida
-// (largura 0) não recebe pedido de rolagem que ficaria preso.
+// (caça por mutação, 24/11): sem setas, a navegação por clique acontece pelas
+// miniaturas laterais; a rolagem do navegador passa das pontas (bounce do
+// iPhone, scrollLeft negativo ou além da última foto) e NÃO pode virar escolha;
+// o deslize pedido por miniatura passa pelas fotos do meio sem a ativa piscar;
+// o navegador avisa que a rolagem assentou (`scrollend`) ou a cliente pega a
+// faixa (dedo, roda do mouse, teclado) e o destino antigo deixa de valer; e a
+// faixa escondida (largura 0) não recebe pedido de rolagem que ficaria preso.
 import { GaleriaDoProduto } from "@/components/ui/custom/GaleriaDoProduto";
 import { act, useState } from "react";
 import { type Root, createRoot } from "react-dom/client";
@@ -129,13 +128,19 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("GaleriaDoProduto — as setas dão a volta", () => {
-  it("Próxima na última foto volta para a primeira, e a faixa é levada para o começo", async () => {
+describe("GaleriaDoProduto — sem setas, navegação pelas miniaturas laterais", () => {
+  it("não renderiza setas de navegação", () => {
+    montar();
+    expect(seta("Foto anterior")).toBeNull();
+    expect(seta("Próxima foto")).toBeNull();
+  });
+
+  it("tocar na primeira miniatura a partir da última leva a faixa para o começo", async () => {
     montar({ inicial: 3 });
     expect(fotoAtiva()).toBe(4);
     scrollTo.mockClear();
 
-    await tocar(seta("Próxima foto"));
+    await tocar(bolinhas()[0]);
 
     expect(aoMudar).toHaveBeenLastCalledWith(0);
     expect(fotoAtiva()).toBe(1);
@@ -144,11 +149,11 @@ describe("GaleriaDoProduto — as setas dão a volta", () => {
     );
   });
 
-  it("Anterior na primeira foto vai para a última, e a faixa é levada para o fim", async () => {
+  it("tocar na última miniatura a partir da primeira leva a faixa para o fim", async () => {
     montar();
     expect(fotoAtiva()).toBe(1);
 
-    await tocar(seta("Foto anterior"));
+    await tocar(bolinhas()[3]);
 
     expect(aoMudar).toHaveBeenLastCalledWith(3);
     expect(fotoAtiva()).toBe(4);
@@ -157,12 +162,12 @@ describe("GaleriaDoProduto — as setas dão a volta", () => {
     );
   });
 
-  it("no meio da faixa as setas andam uma foto de cada vez", async () => {
+  it("tocar nas miniaturas navega na ordem escolhida", async () => {
     montar({ inicial: 1 });
-    await tocar(seta("Próxima foto"));
+    await tocar(bolinhas()[2]);
     expect(fotoAtiva()).toBe(3);
-    await tocar(seta("Foto anterior"));
-    await tocar(seta("Foto anterior"));
+    await tocar(bolinhas()[1]);
+    await tocar(bolinhas()[0]);
     expect(fotoAtiva()).toBe(1);
     expect(aoMudar.mock.calls.map(([n]) => n)).toEqual([2, 1, 0]);
   });
@@ -299,7 +304,7 @@ describe("GaleriaDoProduto — faixa escondida e movimento reduzido", () => {
 
   it("deslize suave por padrão", async () => {
     montar();
-    await tocar(seta("Próxima foto"));
+    await tocar(bolinhas()[1]);
     expect(scrollTo).toHaveBeenLastCalledWith({
       left: LARGURA,
       behavior: "smooth",
@@ -320,7 +325,7 @@ describe("GaleriaDoProduto — faixa escondida e movimento reduzido", () => {
         }) as unknown as MediaQueryList,
     );
     montar();
-    await tocar(seta("Próxima foto"));
+    await tocar(bolinhas()[1]);
     expect(scrollTo).toHaveBeenLastCalledWith({
       left: LARGURA,
       behavior: "auto",

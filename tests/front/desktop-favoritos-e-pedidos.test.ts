@@ -46,7 +46,9 @@ describe("Favoritos e pedidos no computador", () => {
       // Só o literal sr-only mudou de posição; as classes visíveis são idênticas.
       // 03/12/2026 (Trem 15): exibe FaixaDeCatalogoParcial ("mx-4 mb-3 lg:mx-0")
       // quando o catálogo vem parcial com erro; nenhuma classe existente mudou.
-      "a4b7c9172b41528614b9b0761e2aecf832191cc0945313baf192d657da55f5d7",
+      // 10/12/2026: saiu a barra de atalhos de categoria (pedido do dono);
+      // os literais dela deixaram a árvore.
+      "ba339b4b9785f6f236791387b1ce9b5856b24c77cbf9aef292721f4a78a73709",
     );
     // 27/11/2026 (3): o carrinho vazio ganha o aviso do pedido aguardando
     // pagamento ("mx-4 mt-4 min-[380px]:mx-5 md:mx-auto md:w-full
@@ -77,7 +79,9 @@ describe("Favoritos e pedidos no computador", () => {
     // 1.5.267: no cartão de pedido do Perfil, as ações podem ocupar a
     // largura da linha e o rótulo pode quebrar em telas de até 639 px.
     expect(classes(arquivos.pedidos)).toBe(
-      "33d92d8f4a99a7d733dcdf088104e230cf26b8b2052915c14daa92ef72130c38",
+      // 10/12/2026: o pedido cancelado vira um bloco só (AvisoDoCancelado), no
+      // lugar de ponto + frase + selo (pedido do dono).
+      "d0dbb95c1e5b07880ccaf938bbe626b993ed51fe995a50d85c1ddfe2774dcce1",
     );
     // 1.5.218: aviso novo junto ao campo do código ("text-sm text-destructive") e a
     // borda de erro só quando inválido ("aria-invalid:border-destructive"); nenhuma

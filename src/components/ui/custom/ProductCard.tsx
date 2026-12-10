@@ -1066,10 +1066,35 @@ export const ProductCard = memo(function ProductCard({
 
             {/* Meta: categoria, nome, avaliação/estoque */}
             <div data-vitrine-meta="" className="space-y-0.5 p-2.5 pb-1">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <p className="max-w-[80%] truncate text-[11px] font-bold uppercase tracking-widest text-slate-600">
+              <div
+                className={cn(
+                  "flex min-w-0 items-center gap-1.5",
+                  fraseDoSelo && "flex-wrap",
+                )}
+              >
+                <p
+                  className={cn(
+                    "min-w-0 truncate text-[11px] font-bold uppercase tracking-widest text-slate-600",
+                    // `basis` reserva a linha para a categoria: só o "EM ALTA"
+                    // (até 5rem) cabe ao lado; o selo de frete desce. Com base
+                    // 0, os dois selos subiam e a categoria virava 1-2 letras.
+                    fraseDoSelo &&
+                      (product.isBestseller
+                        ? "grow basis-[calc(100%-5rem)]"
+                        : "max-w-[80%]"),
+                  )}
+                >
                   {product.category}
                 </p>
+                {product.isBestseller && (
+                  <span className="ml-auto flex shrink-0 select-none items-center gap-0.5 whitespace-nowrap rounded border border-amber-100 bg-amber-50 px-1 text-[10px] font-black uppercase leading-none tracking-wider text-amber-700">
+                    <Flame
+                      aria-hidden="true"
+                      className="size-2.5 shrink-0 fill-orange-500/20 text-orange-500"
+                    />
+                    <span>EM ALTA</span>
+                  </span>
+                )}
                 {/* ProductCard-520: o selo só pode afirmar o que a loja
                 realmente dá -- `product.freeShipping` sozinho não basta
                 mais, porque só vale dentro do preset "por_produto" (ou em
@@ -1176,11 +1201,12 @@ export const ProductCard = memo(function ProductCard({
           >
             {/* Os preços atuais têm o mesmo peso. Sem o preço antigo e o
                 desconto, centraliza o valor no espaço livre sem deslocar o
-                botão. Selos continuam numa faixa própria. */}
+                botão; o selo "% OFF" divide a linha do preço anterior (sem
+                faixa própria de selos embaixo do preço). */}
             <div
               className={cn(
-                "flex w-full min-w-0 flex-col gap-1.5 pt-1",
-                promocional ? "mt-auto" : "flex-1 justify-center pb-3",
+                "flex w-full min-w-0 flex-col pt-1",
+                promocional ? "mt-auto" : "flex-1 justify-center",
               )}
             >
               <div className="flex min-w-0 flex-col [container-type:inline-size]">
@@ -1188,19 +1214,30 @@ export const ProductCard = memo(function ProductCard({
                 priceOverride da escolha (mesma semântica da página do
                 produto: `??` preserva override zero); sem escolha, o menor
                 preço das opções à venda (`precoDeVitrine`). */}
-                {/* Quebra entre "De:" e o valor, nunca dentro dele (27/11/2026):
-                no cartão estreito (320 px, fonte em 130%) o "De: R$ 12.999,90"
-                numa linha só perdia o último dígito sob o `overflow-hidden`. */}
+                {/* Sem "De:" visível (só sr-only) para o valor riscado e o selo
+                "X% OFF" caberem juntos no cartão estreito (~145 px). O valor
+                nunca quebra no meio (`whitespace-nowrap`); em largura extrema o
+                selo pode descer (`flex-wrap`). */}
                 {precoOriginalMostrado !== null && (
-                  <span
+                  <div
                     data-vitrine-preco-anterior=""
-                    className="text-[11px] font-bold uppercase leading-none tracking-wider text-slate-600"
+                    className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] font-bold uppercase leading-none tracking-wider text-slate-600"
                   >
-                    De:{" "}
+                    <span className="sr-only">De: </span>
                     <span className="whitespace-nowrap line-through">
                       {formatCurrency(precoOriginalMostrado)}
                     </span>
-                  </span>
+                    {discount > 0 && (
+                      <span
+                        className={cn(
+                          "shrink-0 select-none whitespace-nowrap rounded border px-1 py-0.5 text-[10px] font-black uppercase leading-none tracking-wider",
+                          CLASSE_SELO_DESCONTO,
+                        )}
+                      >
+                        {discount}% OFF
+                      </span>
+                    )}
+                  </div>
                 )}
                 {aPartirDe && (
                   <span
@@ -1226,28 +1263,6 @@ export const ProductCard = memo(function ProductCard({
                   {formatCurrency(precoMostrado)}
                 </span>
               </div>
-
-              {/* Selos */}
-              {(discount > 0 || product.isBestseller) && (
-                <div className="flex min-w-0 flex-wrap items-center gap-1">
-                  {discount > 0 && (
-                    <span
-                      className={cn(
-                        "shrink-0 select-none whitespace-nowrap rounded border px-1.5 py-0.5 text-[10px] font-black uppercase tracking-wider",
-                        CLASSE_SELO_DESCONTO,
-                      )}
-                    >
-                      {discount}% OFF
-                    </span>
-                  )}
-                  {product.isBestseller && (
-                    <span className="flex shrink-0 select-none items-center gap-0.5 whitespace-nowrap rounded border border-amber-100 bg-amber-50 px-1.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-amber-700">
-                      <Flame className="size-2.5 shrink-0 fill-orange-500/20 text-orange-500" />
-                      <span>EM ALTA</span>
-                    </span>
-                  )}
-                </div>
-              )}
             </div>
 
             {/* Action Button: com variação, o rótulo é SEMPRE "Escolher opções"

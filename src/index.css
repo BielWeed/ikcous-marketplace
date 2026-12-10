@@ -1019,26 +1019,26 @@ html.dark::view-transition {
    no celular lento medido); assim o navegador só calcula os que estão perto da
    tela. `auto` guarda a altura REAL depois do primeiro desenho; a estimativa só
    vale para card nunca desenhado (abaixo, ainda não visto). Estimativa medida:
-   altura = 1,25 x largura do card (foto 4:5) + ~160px do texto, pela largura
-   das colunas de cada faixa.
+   altura = 1,25 x largura do card (foto 4:5) + ~140px do texto (sem faixa
+   separada de selos embaixo do preço), pela largura das colunas de cada faixa.
    Só onde o card NÃO sobe nem ganha sombra no hover: a contenção de pintura do
    `content-visibility` cortaria o card no limite do invólucro. É o complemento
    exato do `hoverOnlyWhenSupported` do tailwind.config.js. */
 @media not all and (hover: hover) and (pointer: fine) {
   .vitrine-cartao {
     content-visibility: auto;
-    contain-intrinsic-size: auto calc(62.5vw + 133px);
+    contain-intrinsic-size: auto calc(62.5vw + 113px);
   }
 
   @media (min-width: 640px) {
     .vitrine-cartao {
-      contain-intrinsic-size: auto calc(62.5vw + 126px);
+      contain-intrinsic-size: auto calc(62.5vw + 106px);
     }
   }
 
   @media (min-width: 768px) {
     .vitrine-cartao {
-      contain-intrinsic-size: auto calc(41.667vw + 132px);
+      contain-intrinsic-size: auto calc(41.667vw + 112px);
     }
   }
 
@@ -1046,7 +1046,7 @@ html.dark::view-transition {
      reserva inferior do computador (guarda P26). */
   @media (width >= 1024px) {
     .vitrine-cartao {
-      contain-intrinsic-size: auto 450px;
+      contain-intrinsic-size: auto 430px;
     }
   }
 

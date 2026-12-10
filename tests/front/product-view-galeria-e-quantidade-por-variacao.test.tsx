@@ -192,11 +192,11 @@ describe("ProductView — galeria e quantidade acompanham a variação", () => {
         ],
       });
 
-    it("sem variação escolhida: setas e bolinhas das 3 fotos aparecem (não muda)", async () => {
+    it("sem variação escolhida: miniaturas das 3 fotos aparecem e não há setas", async () => {
       await montar(produtoComCorComFoto());
 
-      expect(botaoPorRotulo(hospedeiro, "Próxima foto")).not.toBeNull();
-      expect(botaoPorRotulo(hospedeiro, "Foto anterior")).not.toBeNull();
+      expect(botaoPorRotulo(hospedeiro, "Próxima foto")).toBeNull();
+      expect(botaoPorRotulo(hospedeiro, "Foto anterior")).toBeNull();
       expect(botaoPorRotulo(hospedeiro, "Foto 3 de 3")).not.toBeNull();
       expect(fotoPrincipalMostra(hospedeiro, "foto-a.jpg")).toBe(true);
     });
@@ -208,21 +208,21 @@ describe("ProductView — galeria e quantidade acompanham a variação", () => {
 
       // A foto da cor aparece...
       expect(fotoPrincipalMostra(hospedeiro, "so-da-cor-azul.jpg")).toBe(true);
-      // ...e os controles para ver as outras fotos NÃO somem.
-      expect(botaoPorRotulo(hospedeiro, "Próxima foto")).not.toBeNull();
-      expect(botaoPorRotulo(hospedeiro, "Foto anterior")).not.toBeNull();
+      // ...e as miniaturas para ver as outras fotos NÃO somem (sem setas).
+      expect(botaoPorRotulo(hospedeiro, "Próxima foto")).toBeNull();
+      expect(botaoPorRotulo(hospedeiro, "Foto anterior")).toBeNull();
       // A foto da cor entra no fim da faixa (o produto não a tem): 4 fotos.
       expect(botaoPorRotulo(hospedeiro, "Foto 2 de 4")).not.toBeNull();
     });
 
-    it("com a cor escolhida, a pessoa chega às outras fotos pelas bolinhas e pelas setas, sem desfazer a cor", async () => {
+    it("com a cor escolhida, a pessoa chega às outras fotos pelas miniaturas, sem desfazer a cor", async () => {
       await montar(produtoComCorComFoto());
       await tocar(botaoDaOpcao(hospedeiro, "Azul"));
 
       await tocar(botaoPorRotulo(hospedeiro, "Foto 2 de 4"));
       expect(fotoPrincipalMostra(hospedeiro, "foto-b.jpg")).toBe(true);
 
-      await tocar(botaoPorRotulo(hospedeiro, "Próxima foto"));
+      await tocar(botaoPorRotulo(hospedeiro, "Foto 3 de 4"));
       expect(fotoPrincipalMostra(hospedeiro, "foto-c.jpg")).toBe(true);
 
       // A cor continua escolhida (nada foi desfeito).
@@ -286,7 +286,7 @@ describe("ProductView — galeria e quantidade acompanham a variação", () => {
         expect(acesos("Foto ")).toEqual(["Foto 3 de 4"]);
       });
 
-      it("anterior na primeira foto abre a ultima e desloca a faixa", async () => {
+      it("tocar na última miniatura abre a última foto e desloca a faixa", async () => {
         const deslocar = vi.fn();
         vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(
           320,
@@ -304,7 +304,7 @@ describe("ProductView — galeria e quantidade acompanham a variação", () => {
           expect(acesos("Foto ")).toEqual(["Foto 1 de 4"]);
           deslocar.mockClear();
 
-          await tocar(botaoPorRotulo(hospedeiro, "Foto anterior"));
+          await tocar(botaoPorRotulo(hospedeiro, "Foto 4 de 4"));
 
           expect(acesos("Foto ")).toEqual(["Foto 4 de 4"]);
           expect(deslocar).toHaveBeenCalledWith({
@@ -325,20 +325,19 @@ describe("ProductView — galeria e quantidade acompanham a variação", () => {
         }
       });
 
-      it("navegar a partir da foto da variação segue a ordem da galeria", async () => {
+      it("navegar a partir da foto da variação pelas miniaturas segue a ordem da galeria", async () => {
         await montar(produtoComQuatroFotos());
         await tocar(botaoDaOpcao(hospedeiro, "Verde"));
 
-        await tocar(botaoPorRotulo(hospedeiro, "Próxima foto"));
+        await tocar(botaoPorRotulo(hospedeiro, "Foto 4 de 4"));
         expect(acesos("Foto ")).toEqual(["Foto 4 de 4"]);
 
-        await tocar(botaoPorRotulo(hospedeiro, "Foto anterior"));
-        await tocar(botaoPorRotulo(hospedeiro, "Foto anterior"));
+        await tocar(botaoPorRotulo(hospedeiro, "Foto 2 de 4"));
         expect(acesos("Foto ")).toEqual(["Foto 2 de 4"]);
         expect(fotoPrincipalMostra(hospedeiro, "foto-b.jpg")).toBe(true);
       });
 
-      it("foto da variação FORA da galeria: entra como a última foto, acende a bolinha dela e 'Próxima' volta para a 1ª", async () => {
+      it("foto da variação FORA da galeria: entra como a última foto, acende a miniatura dela e permite voltar às outras", async () => {
         await montar(produtoComQuatroFotos());
 
         await tocar(botaoDaOpcao(hospedeiro, "Azul"));
@@ -348,17 +347,17 @@ describe("ProductView — galeria e quantidade acompanham a variação", () => {
         // A faixa passa a ter 5 fotos (4 do produto + a da cor).
         expect(acesos("Foto ")).toEqual(["Foto 5 de 5"]);
 
-        await tocar(botaoPorRotulo(hospedeiro, "Próxima foto"));
+        await tocar(botaoPorRotulo(hospedeiro, "Foto 1 de 5"));
         expect(acesos("Foto ")).toEqual(["Foto 1 de 5"]);
 
-        // Volta a destacar a foto da Azul (passando por outra variação) e usa
-        // "Anterior": segue a ordem da faixa, a partir da foto da Azul.
+        // Volta a destacar a foto da Azul (passando por outra variação) e escolhe
+        // a 4ª foto pela miniatura: segue a ordem da faixa.
         await tocar(botaoDaOpcao(hospedeiro, "Verde"));
         await tocar(botaoDaOpcao(hospedeiro, "Azul"));
         expect(fotoPrincipalMostra(hospedeiro, "fora-da-galeria.jpg")).toBe(
           true,
         );
-        await tocar(botaoPorRotulo(hospedeiro, "Foto anterior"));
+        await tocar(botaoPorRotulo(hospedeiro, "Foto 4 de 5"));
         expect(acesos("Foto ")).toEqual(["Foto 4 de 5"]);
       });
 

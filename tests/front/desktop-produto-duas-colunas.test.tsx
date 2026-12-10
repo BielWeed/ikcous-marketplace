@@ -195,7 +195,7 @@ describe("F3 — produto no computador e celular preservado", () => {
     expect(classesDoCelular(compra.className)).toBe("");
   });
 
-  it("F3.2 limita a galeria, mantém as setas visíveis e oculta só os pontos no desktop", async () => {
+  it("F3.2 limita a galeria, remove as setas e oculta a coluna lateral no desktop", async () => {
     await montar();
     const foto = elemento(".main-product-image");
     // foto > encaixe da foto > faixa que rola > caixa da galeria.
@@ -219,11 +219,8 @@ describe("F3 — produto no computador e celular preservado", () => {
         "button[aria-label='Foto 1 de 2']",
       ).parentElement!.classList.contains("lg:hidden"),
     ).toBe(true);
-    expect(
-      elemento(
-        "button[aria-label='Foto anterior']",
-      ).parentElement!.classList.contains("lg:!opacity-100"),
-    ).toBe(true);
+    expect(host.querySelector("button[aria-label='Foto anterior']")).toBeNull();
+    expect(host.querySelector("button[aria-label='Próxima foto']")).toBeNull();
   });
 
   it.each([false, true])(

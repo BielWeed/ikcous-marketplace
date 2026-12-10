@@ -143,10 +143,10 @@ describe("GaleriaDoProduto — uma foto só", () => {
 });
 
 describe("GaleriaDoProduto — duas fotos já são galeria", () => {
-  it("setas, duas bolinhas, aviso falado e faixa nomeada", () => {
+  it("sem setas, duas miniaturas laterais, aviso falado e faixa nomeada", () => {
     montar({ fotos: FOTOS.slice(0, 2) });
-    expect(q("button[aria-label='Foto anterior']")).not.toBeNull();
-    expect(q("button[aria-label='Próxima foto']")).not.toBeNull();
+    expect(q("button[aria-label='Foto anterior']")).toBeNull();
+    expect(q("button[aria-label='Próxima foto']")).toBeNull();
     expect(bolinhas()).toHaveLength(2);
     const aviso = q("[aria-live='polite']");
     expect(aviso?.textContent).toBe("Foto 1 de 2");
@@ -199,7 +199,7 @@ describe("GaleriaDoProduto — duas fotos já são galeria", () => {
     expect(miniaturas()[1]?.hasAttribute("aria-current")).toBe(false);
   });
 
-  it("no celular não há miniaturas", () => {
+  it("no celular não há miniaturas de baixo (só a coluna lateral)", () => {
     montar();
     expect(miniaturas()).toHaveLength(0);
     expect(q("[aria-label='Fotos do produto']")).toBeNull();

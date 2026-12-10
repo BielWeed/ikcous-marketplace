@@ -239,7 +239,7 @@ describe("GaleriaDoProduto — foto que falha tenta de novo", () => {
   });
 });
 
-describe("GaleriaDoProduto — tocar noutra seta durante o deslize", () => {
+describe("GaleriaDoProduto — tocar noutra miniatura durante o deslize", () => {
   let scrollTo: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
@@ -264,20 +264,17 @@ describe("GaleriaDoProduto — tocar noutra seta durante o deslize", () => {
     delete (HTMLElement.prototype as { scrollTo?: unknown }).scrollTo;
   });
 
-  const seta = (nome: "Foto anterior" | "Próxima foto") =>
-    hospedeiro.querySelector(`button[aria-label='${nome}']`);
-
-  it("Próxima e logo Anterior, com a faixa ainda perto de 0: a faixa volta para a foto 1", async () => {
-    await tocar(seta("Próxima foto"));
+  it("Foto 2 e logo Foto 1, com a faixa ainda perto de 0: a faixa volta para a foto 1", async () => {
+    await tocar(bolinhas()[1]);
     expect(fotoAtiva()).toBe(2);
     expect(scrollTo).toHaveBeenLastCalledWith(
       expect.objectContaining({ left: LARGURA }),
     );
 
-    await tocar(seta("Foto anterior"));
+    await tocar(bolinhas()[0]);
     expect(fotoAtiva()).toBe(1);
     // Sem o conserto, o pedido para a foto 2 seguia valendo e a faixa
-    // terminava na foto 2 com a bolinha na 1.
+    // terminava na foto 2 com a miniatura ativa na 1.
     expect(scrollTo).toHaveBeenLastCalledWith(
       expect.objectContaining({ left: 0 }),
     );
