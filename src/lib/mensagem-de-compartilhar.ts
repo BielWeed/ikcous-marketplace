@@ -79,11 +79,7 @@ export function montarMensagemDeCompartilhar(
       dados.aPartirDe
       ? modelo.replace(
           /\ba\s+partir\s+de\s+\[preco\]|\b(baixou|caiu)\s+para\s+\[preco\]|\b(?:por\s+apenas|por|para|de)\s+\[preco\]|\[(nome|preco|link)\]/gi,
-          (
-            _marcador,
-            verbo: string | undefined,
-            qual: string | undefined,
-          ) => {
+          (_marcador, verbo: string | undefined, qual: string | undefined) => {
             if (verbo) return `${verbo}: a partir de ${dados.preco}`;
             if (!qual) return `a partir de ${dados.preco}`;
             const tipo = qual.toLowerCase();
@@ -92,15 +88,12 @@ export function montarMensagemDeCompartilhar(
             return dados.link;
           },
         )
-      : modelo.replace(
-          /\[(nome|preco|link)\]/gi,
-          (_marcador, qual: string) => {
-            const tipo = qual.toLowerCase();
-            if (tipo === "nome") return dados.nome;
-            if (tipo === "preco") return dados.preco;
-            return dados.link;
-          },
-        )
+      : modelo.replace(/\[(nome|preco|link)\]/gi, (_marcador, qual: string) => {
+          const tipo = qual.toLowerCase();
+          if (tipo === "nome") return dados.nome;
+          if (tipo === "preco") return dados.preco;
+          return dados.link;
+        })
     : `${apararFimDoPrefixo(modelo)} ${dados.nome} ${dados.aPartirDe ? "a partir de" : "por"} ${dados.preco}`.trimStart();
   return {
     texto,

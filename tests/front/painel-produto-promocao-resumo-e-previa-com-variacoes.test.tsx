@@ -23,7 +23,9 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/lib/supabase", () => ({
   supabase: {
-    rpc: vi.fn().mockResolvedValue({ data: { encontrado: false }, error: null }),
+    rpc: vi
+      .fn()
+      .mockResolvedValue({ data: { encontrado: false }, error: null }),
   },
 }));
 
@@ -116,7 +118,10 @@ const variacao = (
 });
 
 const texto = (el: Element | null) =>
-  (el?.textContent ?? "").replace(/\u00a0/g, " ").replace(/\s+/g, " ").trim();
+  (el?.textContent ?? "")
+    .replace(/\u00a0/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
 
 const esperar = (ms: number) => new Promise((r) => setTimeout(r, ms));
 

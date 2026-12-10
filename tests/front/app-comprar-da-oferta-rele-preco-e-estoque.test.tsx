@@ -35,22 +35,24 @@ const carrinho = vi.hoisted(() => {
         ouvintes.delete(ouvinte);
       };
     },
-    addToCart: vi.fn((product: { id: string; stock: number; price?: number }) => {
-      if (product.stock <= 0) return 0;
-      const atual = linhas.find((item) => item.product.id === product.id);
-      if (atual) {
-        if (atual.quantity >= product.stock) return 0;
-        linhas = linhas.map((item) =>
-          item.product.id === product.id
-            ? { ...item, quantity: item.quantity + 1 }
-            : item,
-        );
-      } else {
-        linhas = [...linhas, { product, quantity: 1 }];
-      }
-      for (const ouvinte of ouvintes) ouvinte();
-      return 1;
-    }),
+    addToCart: vi.fn(
+      (product: { id: string; stock: number; price?: number }) => {
+        if (product.stock <= 0) return 0;
+        const atual = linhas.find((item) => item.product.id === product.id);
+        if (atual) {
+          if (atual.quantity >= product.stock) return 0;
+          linhas = linhas.map((item) =>
+            item.product.id === product.id
+              ? { ...item, quantity: item.quantity + 1 }
+              : item,
+          );
+        } else {
+          linhas = [...linhas, { product, quantity: 1 }];
+        }
+        for (const ouvinte of ouvintes) ouvinte();
+        return 1;
+      },
+    ),
     renovarCarrinhoPeloCatalogo: vi.fn<() => Promise<void>>(),
   };
 });
