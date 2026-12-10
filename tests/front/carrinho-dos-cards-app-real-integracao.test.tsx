@@ -416,7 +416,7 @@ vi.mock("@/lib/supabase", () => {
                   : [],
               error: null,
             }),
-          in: () => consulta,
+          in: () => pedidos,
         };
         return pedidos;
       },

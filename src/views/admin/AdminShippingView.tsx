@@ -1479,7 +1479,7 @@ export const AdminShippingView = memo(function AdminShippingView({
   const estadoSalvar: "limpo" | "confirmar" | "pendente" | "salvando" | "erro" =
     isSaving
       ? "salvando"
-      : falhaAoSalvar && temAcaoNoTopo
+      : falhaAoSalvar && temAcaoNoTopo && isFormDirty
         ? "erro"
         : isFormDirty
           ? "pendente"
