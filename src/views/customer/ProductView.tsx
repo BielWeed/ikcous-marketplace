@@ -744,36 +744,48 @@ export const ProductView = React.memo(function ProductView({
   };
   const estoqueDaEscolha = (escolha: Record<string, string>): number => {
     if (Object.keys(variantGroups).length === 0) return product.stock;
-    let fileirasDaEscolha: typeof fileiras;
+    const escolhidos = new Map(Object.entries(escolha));
     if (legadoIndependente) {
-      const escolhidas = variantesDaEscolha(escolha);
-      if (escolhidas.length > 0) {
-        return Math.min(...escolhidas.map((v) => v.stockIncrement || 0));
-      }
-      fileirasDaEscolha =
+      const fileirasDaEscolha =
         escolha === selectedVariants
           ? fileiras
           : fileirasDeVariacao(product.variants, escolha).fileiras;
-    } else {
-      const resolvido =
-        escolha === selectedVariants
-          ? { fileiras, variante }
-          : fileirasDeVariacao(product.variants, escolha);
-      if (resolvido.variante) {
-        return resolvido.variante.stockIncrement || 0;
-      }
-      fileirasDaEscolha = resolvido.fileiras;
+      if (fileirasDaEscolha.length === 0) return product.stock;
+      // Grupos independentes (ex.: Cor e Tamanho em linhas separadas): a
+      // cliente precisa de 1 unidade de cada grupo, então o limite real é o
+      // menor entre o valor escolhido (ou o maior disponível do grupo). Se um
+      // grupo zerou, o limite é 0 — nunca a soma das outras variantes.
+      return Math.min(
+        ...fileirasDaEscolha.map((f) => {
+          const valor = escolhidos.get(f.nome);
+          if (valor !== undefined) {
+            return f.valores.find((v) => v.valor === valor)?.estoque ?? 0;
+          }
+          return f.valores.reduce((maior, v) => Math.max(maior, v.estoque), 0);
+        }),
+      );
+    }
+    const resolvido =
+      escolha === selectedVariants
+        ? { fileiras, variante }
+        : fileirasDeVariacao(product.variants, escolha);
+    if (resolvido.variante) {
+      return resolvido.variante.stockIncrement || 0;
     }
     // Escolha PARCIAL (só o tamanho, sem a cor): cada valor marcado já traz o
-    // estoque das combinações que ainda cabem; vale o menor deles. Só sem
-    // nenhuma marcação vale o total do produto.
-    const escolhidos = new Map(Object.entries(escolha));
-    const marcados = fileirasDaEscolha.flatMap((f) =>
+    // estoque das combinações que ainda cabem; vale o menor deles. Sem
+    // nenhuma marcação vale a soma da primeira fileira (ou o total do produto
+    // quando não há fileira ativa).
+    const marcados = resolvido.fileiras.flatMap((f) =>
       f.valores
         .filter((v) => v.valor === escolhidos.get(f.nome))
         .map((v) => v.estoque),
     );
-    return marcados.length > 0 ? Math.min(...marcados) : product.stock;
+    if (marcados.length > 0) return Math.min(...marcados);
+    const primeiraFileira = resolvido.fileiras.at(0);
+    return primeiraFileira
+      ? primeiraFileira.valores.reduce((soma, v) => soma + v.estoque, 0)
+      : product.stock;
   };
   const currentStock = estoqueDaEscolha(selectedVariants);
 
@@ -967,6 +979,11 @@ export const ProductView = React.memo(function ProductView({
   const produtoPausado = product.isActive === false;
   const indisponivel = variacaoIndisponivel || produtoPausado;
   const isOutOfStock = currentStock <= 0 || indisponivel || grupoSemEstoque;
+  // Só esconde o atalho da barra fixa quando não há nenhuma variação comprável
+  // (pausado ou grupo inteiro zerado). Se só a opção escolhida sumiu, a barra
+  // continua deixando abrir a folha para trocar para outra opção em estoque.
+  const podeEscolherNaBarra =
+    fileiras.length > 0 && !produtoPausado && !grupoSemEstoque;
   const discount = originalExibido
     ? percentualDeDesconto(originalExibido, precoExibido)
     : 0;
@@ -2168,12 +2185,14 @@ export const ProductView = React.memo(function ProductView({
             aviso={avisoDaEscolha}
             naFicha
           />
-          <QuantitySelector
-            quantity={quantity}
-            maxQuantity={currentStock}
-            onChange={setQuantity}
-            size="pill"
-          />
+          {!isOutOfStock && (
+            <QuantitySelector
+              quantity={quantity}
+              maxQuantity={currentStock}
+              onChange={setQuantity}
+              size="pill"
+            />
+          )}
           <button
             type="button"
             disabled={isOutOfStock}
@@ -2254,7 +2273,7 @@ export const ProductView = React.memo(function ProductView({
                       </p>
                     </div>
                   </div>
-                  {fileiras.length > 0 && (
+                  {podeEscolherNaBarra && (
                     <div className="min-w-0 flex-[1_1_3.25rem] text-center">
                       <button
                         ref={escolhaDaBarraRef}
