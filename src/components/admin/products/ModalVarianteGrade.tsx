@@ -304,6 +304,7 @@ function ConteudoDaGrade({
   const [aplicarEstoque, setAplicarEstoque] = useState("");
   const [aplicarPreco, setAplicarPreco] = useState("");
   const [versaoDoAplicar, setVersaoDoAplicar] = useState(0);
+  const [versaoDoAplicarPreco, setVersaoDoAplicarPreco] = useState(0);
   const [skuBase, setSkuBase] = useState("");
   const [acaoAposDescarga, setAcaoAposDescarga] = useState<
     null | "aplicar" | "efetivar" | "gerar" | "voltar"
@@ -422,6 +423,7 @@ function ConteudoDaGrade({
       setAplicarEstoque("");
       setAplicarPreco("");
       setVersaoDoAplicar(0);
+      setVersaoDoAplicarPreco(0);
       setSkuBase(skuBaseSugerida);
       jaEfetivouRef.current = false;
     }
@@ -540,6 +542,9 @@ function ConteudoDaGrade({
       toast.info("Essas combinações já existem — nada a criar.");
       return;
     }
+    if (Number.isNaN(Number(aplicarPreco))) {
+      setAplicarPreco("");
+    }
     setLinhas((anteriores) => {
       const preservadas = new Map(
         anteriores.map((linha) => [chaveDaIdentidade(linha), linha]),
@@ -551,6 +556,7 @@ function ConteudoDaGrade({
               ...anterior,
               name: linha.name,
               value: linha.value,
+              preco: Number.isNaN(Number(anterior.preco)) ? "" : anterior.preco,
             }
           : {
               name: linha.name,
@@ -587,6 +593,7 @@ function ConteudoDaGrade({
     }
     if (Number.isNaN(Number(aplicarPreco))) {
       toast.error("Use um preço válido, como 12,50.");
+      document.getElementById("grade-aplicar-preco")?.focus();
       return;
     }
     const estoqueAplicado = aplicarEstoque.trim();
@@ -614,6 +621,9 @@ function ConteudoDaGrade({
     setAplicarEstoque("");
     setAplicarPreco("");
     setVersaoDoAplicar((v) => v + 1);
+    if (precoAplicado !== "") {
+      setVersaoDoAplicarPreco((v) => v + 1);
+    }
     toast.info(
       `Aplicado para ${linhas.length === 1 ? "a 1 linha" : `as ${linhas.length} linhas`} — ajuste aí embaixo só a que precisar.`,
     );
@@ -664,11 +674,27 @@ function ConteudoDaGrade({
       });
       return;
     }
-    if (
-      Number.isNaN(Number(aplicarPreco)) ||
-      linhas.some((linha) => Number.isNaN(Number(linha.preco)))
-    ) {
-      toast.error("Use um preço válido, como 12,50.");
+    if (Number.isNaN(Number(aplicarPreco))) {
+      toast.error("Use um preço válido, como 12,50.", {
+        description:
+          'O erro está no campo de preço de "Aplicar para todas". Corrija ou apague esse valor.',
+      });
+      document.getElementById("grade-aplicar-preco")?.focus();
+      return;
+    }
+    const indicePrecoInvalido = linhas.findIndex((linha) =>
+      Number.isNaN(Number(linha.preco)),
+    );
+    if (indicePrecoInvalido !== -1) {
+      const linhaInvalida = linhas.at(indicePrecoInvalido);
+      toast.error(
+        linhaInvalida
+          ? `Use um preço válido em "${linhaInvalida.value}", como 12,50.`
+          : "Use um preço válido, como 12,50.",
+      );
+      document
+        .getElementById(`grade-linha-preco-${indicePrecoInvalido}`)
+        ?.focus();
       return;
     }
     const erroDoEstoque = linhasEfetivas
@@ -1145,6 +1171,7 @@ function ConteudoDaGrade({
                   valorSeguradoPendente={valorSeguradoPendente}
                   onMudarLinha={mudarLinha}
                   versaoDoAplicar={versaoDoAplicar}
+                  versaoDoAplicarPreco={versaoDoAplicarPreco}
                 />
               )}
             </div>
