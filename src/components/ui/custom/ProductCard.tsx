@@ -1075,8 +1075,13 @@ export const ProductCard = memo(function ProductCard({
                 <p
                   className={cn(
                     "min-w-0 truncate text-[11px] font-bold uppercase tracking-widest text-slate-600",
+                    // `basis` reserva a linha para a categoria: só o "EM ALTA"
+                    // (até 5rem) cabe ao lado; o selo de frete desce. Com base
+                    // 0, os dois selos subiam e a categoria virava 1-2 letras.
                     fraseDoSelo &&
-                      (product.isBestseller ? "flex-1" : "max-w-[80%]"),
+                      (product.isBestseller
+                        ? "grow basis-[calc(100%-5rem)]"
+                        : "max-w-[80%]"),
                   )}
                 >
                   {product.category}

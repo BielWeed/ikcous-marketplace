@@ -497,8 +497,9 @@ export function GaleriaDoProduto({
         {varias && (
           <div
             ref={colunaMiniaturasRef}
+            // `p-1`: o anel de foco ocupa 3px e o `overflow` o cortava.
             className={cn(
-              "scrollbar-hide absolute left-2 top-1/2 z-10 flex max-h-[calc(100%-16px)] -translate-y-1/2 flex-col gap-1.5 overflow-y-auto overscroll-y-contain p-0.5",
+              "scrollbar-hide absolute left-2 top-1/2 z-10 flex max-h-[calc(100%-16px)] -translate-y-1/2 flex-col gap-1.5 overflow-y-auto overscroll-y-contain p-1",
               "lg:hidden",
             )}
           >
