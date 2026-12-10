@@ -176,6 +176,11 @@ function enderecoEhDoPainel(caminho: string): boolean {
 // exceção segue exatamente o caminho que já tinha.
 const PRAZO_DA_AUTENTICACAO_MS = 15_000;
 
+// PRAZO DA CERIMÔNIA DE PASSKEY (entrar e cadastrar): abre a janela nativa de
+// digital/rosto do aparelho, que a pessoa pode demorar para responder — por
+// isso 120 s (nunca 15 s / 20 s). Se a rede pendurar no meio, solta a tela.
+const PRAZO_DA_CERIMONIA_DE_PASSKEY_MS = 120_000;
+
 // PRAZO DE LEITURA DO PERFIL E VERIFICAÇÃO DA CONTA NO BOOT (T53-05):
 // `getSession`/`get_my_complete_profile` em `fetchProfile()` e `getUser()` na
 // verificação em segundo plano do boot (normal e sessão tardia). Rede
@@ -197,6 +202,10 @@ const MENSAGEM_NOVA_SENHA_SEM_RESPOSTA =
   "A conexão está lenta e a troca de senha não foi confirmada. Ela pode ter sido feita: tente entrar com a senha nova antes de repetir.";
 const MENSAGEM_VALIDACAO_LINK_SEM_RESPOSTA =
   "A conexão está lenta e não foi possível validar o link agora. Tente novamente.";
+const MENSAGEM_PASSKEY_ENTRAR_SEM_RESPOSTA =
+  "A conexão está lenta e a entrada com digital ou rosto não foi confirmada. Tente de novo em instantes.";
+const MENSAGEM_PASSKEY_CADASTRAR_SEM_RESPOSTA =
+  "A conexão está lenta e o cadastro não foi confirmado. Confira a lista de aparelhos antes de tentar de novo.";
 
 interface DadosDoLinkDeRecuperacao {
   ativo: boolean;
@@ -349,8 +358,9 @@ const MENSAGEM_LINK_DE_RECUPERACAO_NAO_ENVIADO =
 function comPrazoDeAutenticacao<T>(
   requisicao: Promise<T>,
   mensagemSemResposta: string,
+  prazoMs: number = PRAZO_DA_AUTENTICACAO_MS,
 ): Promise<T> {
-  return aguardarComPrazo(requisicao, PRAZO_DA_AUTENTICACAO_MS, () =>
+  return aguardarComPrazo(requisicao, prazoMs, () =>
     erroDeConsultaSemResposta(mensagemSemResposta),
   );
 }
@@ -2237,7 +2247,11 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           }),
         };
       }
-      const { error } = await authPasskey.signInWithPasskey();
+      const { error } = await comPrazoDeAutenticacao(
+        Promise.resolve(authPasskey.signInWithPasskey()),
+        MENSAGEM_PASSKEY_ENTRAR_SEM_RESPOSTA,
+        PRAZO_DA_CERIMONIA_DE_PASSKEY_MS,
+      );
       if (error) {
         return { ok: false, mensagem: mensagemDoErroDePasskey(error) };
       }
@@ -2245,6 +2259,10 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       // cadastrar passkey de novo após entrar por passkey.
       return { ok: true };
     } catch (erro) {
+      if (ehConsultaSemResposta(erro)) {
+        console.error("[Auth] Entrada com passkey sem resposta no prazo.");
+        return { ok: false, mensagem: MENSAGEM_PASSKEY_ENTRAR_SEM_RESPOSTA };
+      }
       return { ok: false, mensagem: mensagemDoErroDePasskey(erro) };
     }
   }, []);
@@ -2253,7 +2271,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     ok: boolean;
     mensagem?: string;
   }> => {
-    if (!activeUserIdRef.current) {
+    const contaNoInicio = activeUserIdRef.current;
+    if (!contaNoInicio) {
       return {
         ok: false,
         mensagem:
@@ -2270,12 +2289,30 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           }),
         };
       }
-      const { error } = await authPasskey.registerPasskey();
+      const { error } = await comPrazoDeAutenticacao(
+        Promise.resolve(authPasskey.registerPasskey()),
+        MENSAGEM_PASSKEY_CADASTRAR_SEM_RESPOSTA,
+        PRAZO_DA_CERIMONIA_DE_PASSKEY_MS,
+      );
+      if (activeUserIdRef.current !== contaNoInicio) {
+        return {
+          ok: false,
+          mensagem:
+            "A conta ativa mudou durante o cadastro. Confira sua conta antes de tentar de novo.",
+        };
+      }
       if (error) {
         return { ok: false, mensagem: mensagemDoErroDePasskey(error) };
       }
       return { ok: true };
     } catch (erro) {
+      if (ehConsultaSemResposta(erro)) {
+        console.error("[Auth] Cadastro de passkey sem resposta no prazo.");
+        return {
+          ok: false,
+          mensagem: MENSAGEM_PASSKEY_CADASTRAR_SEM_RESPOSTA,
+        };
+      }
       return { ok: false, mensagem: mensagemDoErroDePasskey(erro) };
     }
   }, []);

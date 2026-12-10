@@ -11,6 +11,7 @@
       "Telefone colado com +55 e zero na frente do código de área agora fica certo.",
       "Na compra, quando uma transportadora falha, aparece o aviso e o botão para tentar de novo.",
       "Sem internet, uma tela que não abre não derruba mais a loja inteira: dá para voltar e continuar.",
+      "Com internet ruim, os botões de digital/rosto e de avisos não ficam mais presos carregando.",
       "No iPhone, o arquivo exportado de pedidos e do contador dá tempo de confirmar o download."
     ],
     "melhorias": []

@@ -377,19 +377,20 @@ export function AuthView({
   }, []);
   const handleEntrarComPasskey = async () => {
     if (passkeyEmCurso.current || !entrarComPasskey) return;
+    const fluxoEnviado = fluxoDaTela.current;
     passkeyEmCurso.current = true;
     setEntrandoPasskey(true);
     setErroPasskey(null);
     try {
       const resultado = await entrarComPasskey();
-      if (!telaMontada.current) return;
+      if (!telaMontada.current || fluxoDaTela.current !== fluxoEnviado) return;
       if (!resultado.ok) {
         setErroPasskey(resultado.mensagem ?? mensagemDoErroDePasskey(null));
       }
       // Em sucesso, a sessão entra por onAuthStateChange e o efeito de `user`
       // redireciona sem oferecer novo cadastro de passkey.
     } catch (erro) {
-      if (!telaMontada.current) return;
+      if (!telaMontada.current || fluxoDaTela.current !== fluxoEnviado) return;
       setErroPasskey(mensagemDoErroDePasskey(erro));
     } finally {
       passkeyEmCurso.current = false;
