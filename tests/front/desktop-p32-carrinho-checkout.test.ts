@@ -218,7 +218,9 @@ describe("P32: alinhamento e resumo alcançável no computador", () => {
         // UM paragrafo (`mt-2 text-sm font-medium leading-relaxed text-zinc-500`), so para
         // quem compra sem conta: 1 literal novo, nenhuma classe antiga mudou (a mesma regra
         // aplicada ao arquivo sem esse paragrafo devolve fba0a762…).
-        "dadd9bf4d5684a1025de65327fc26eba88ae2286ab8144d4aa7ca46a9f19e2a3",
+        // 10/12/2026 (loja nova): entrou a frase "loja se preparando" na barra de
+        // finalizar (paragrafo e icone), so acrescimo; nenhuma classe antiga mudou.
+        "f96e9f0d6eea5a087ef611351d508a7f4902e5c66a31394815a3b020627dc9f2",
       ],
       [
         caminhos.favoritos,
