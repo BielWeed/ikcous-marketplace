@@ -394,7 +394,6 @@ export function FechamentoDaVenda({
               <Button
                 type="button"
                 variant="outline"
-                disabled={estado.enviando}
                 className="pdv-secondary size-11 shrink-0"
                 aria-label="Voltar à venda"
                 onClick={() =>

@@ -3,7 +3,7 @@
 // Achado 2: sair da tela Vender durante "Registrando…" desmontava o PDV com a
 // venda em trânsito (o banco gravava, o recibo sumia e o cupom reabria com
 // dúvida falsa de rede). Agora, enquanto `estado.enviando === true`, a tela
-// liga `onSetDirty(true)`, trava "Voltar à venda" e `#conferi-o-pagamento`, e
+// liga `onSetDirty(true)`, trava `#conferi-o-pagamento` (a seta "Voltar à venda" segue: só volta ao cupom travado), e
 // segura o `backOverride` (devolvendo `{ modal: "pdv" }` no Voltar físico).
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
@@ -185,7 +185,7 @@ describe("AdminPdvView — impede sair da tela durante 'Registrando…'", () => 
     await avancar();
   }
 
-  it("liga dirty, desabilita Voltar à venda e conferência, e segura o Voltar até o recibo chegar", async () => {
+  it("liga dirty, trava a conferência, e segura o Voltar até o recibo chegar", async () => {
     let responder!: (r: { data: unknown; error: unknown }) => void;
     registrarImplRef.atual = () =>
       new Promise((resolve) => {
@@ -212,7 +212,7 @@ describe("AdminPdvView — impede sair da tela durante 'Registrando…'", () => 
 
     // Durante o envio: dirty ligado, botões travados e backOverride bloqueado.
     expect(onSetDirty).toHaveBeenCalledWith(true);
-    expect(botaoPorAria(hospedeiro, "Voltar à venda")!.disabled).toBe(true);
+    expect(botaoPorAria(hospedeiro, "Voltar à venda")!.disabled).toBe(false);
     expect(
       (document.getElementById("conferi-o-pagamento") as HTMLInputElement)
         .disabled,

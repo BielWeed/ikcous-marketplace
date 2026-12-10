@@ -155,6 +155,8 @@ const NAO_E_CLASSE = new Set([
   "checkout-name",
   "checkout-tel",
   "checkout-cpf",
+  // id do botão "+ Novo" do endereço (foco da barra e volta do formulário)
+  "checkout-novo-endereco",
   // prefixo do id do botão "Editar endereço" (o id do endereço vem depois)
   "checkout-editar-endereco-",
   // id da opção de frete grátis por produto (a edge a devolve), não classe

@@ -249,7 +249,7 @@ describe("T38-01 — falha terminal sobrevive à troca de etapa e CupomDaVenda m
     ).toContain("Saia e entre de novo na conta.");
   });
 
-  it("enquanto enviando=true, Voltar à venda fica travado; ao falhar com 42501, voltar ao cupom exibe alerta e retornar ao fechamento mantém trava e aviso", async () => {
+  it("enquanto enviando=true, a seta segue voltando ao cupom travado; ao falhar com 42501, voltar ao cupom exibe alerta e retornar ao fechamento mantém trava e aviso", async () => {
     let responder!: (r: { data: unknown; error: unknown }) => void;
     tentativasRef.fila = [
       () =>
@@ -259,14 +259,14 @@ describe("T38-01 — falha terminal sobrevive à troca de etapa e CupomDaVenda m
     ];
     await abrirNoFechamento();
 
-    // Inicia envio: "Voltar à venda" fica desabilitado até o servidor responder.
+    // Inicia envio: "Voltar à venda" só volta ao cupom travado, sem sair do PDV.
     await act(async () => {
       botao(hospedeiro, "Registrar venda")!.click();
     });
     await avancar();
-    expect(botaoPorAria(hospedeiro, "Voltar à venda")!.disabled).toBe(true);
+    expect(botaoPorAria(hospedeiro, "Voltar à venda")!.disabled).toBe(false);
 
-    // A resposta 42501 chega: destrava "Voltar à venda" e mantém a falha terminal.
+    // A resposta 42501 chega: a falha terminal se mantém.
     await act(async () => {
       responder({
         data: null,
