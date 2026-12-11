@@ -252,8 +252,9 @@ export function SolicitarDevolucaoSheet(props: SolicitarDevolucaoSheetProps) {
   const focoAnteriorRef = useRef<HTMLElement | null>(null);
   // O teclado do celular se SOBREPÕE à página: a folha sobe acima dele e cabe
   // na área visível, para o "Continuar" do rodapé não ficar escondido. Vai por
-  // variável CSS lida só nas classes do celular: a janela centrada (`sm:`) não
-  // muda, e um `bottom` inline venceria o `sm:bottom-auto`.
+  // variável CSS lida só nas classes do celular. Com teclado aberto o modo
+  // centralizado `sm:` é adiado para `lg:` — senão, no celular deitado
+  // (>= 640px), `sm:bottom-auto` e `sm:max-h-[85dvh]` anulavam a subida.
   const { altura: teclado, alturaVisivel } = useAlturaDoTeclado();
   // Ao focar a caixa de texto, traz ela à vista dentro do corpo que rola (o
   // teclado leva um tempo para abrir: o segundo efeito refaz a rolagem).
@@ -366,8 +367,9 @@ export function SolicitarDevolucaoSheet(props: SolicitarDevolucaoSheetProps) {
         }
         className={cn(
           "bottom-[var(--teclado-da-folha,0px)] mx-auto flex max-h-[min(92dvh,var(--altura-da-folha,92dvh))] flex-col gap-0 rounded-t-3xl bg-background p-0 text-foreground",
-          "sm:inset-x-auto sm:bottom-auto sm:left-1/2 sm:top-1/2 sm:max-h-[85dvh] sm:w-full sm:max-w-lg sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-3xl sm:border",
-          "sm:data-[state=closed]:slide-out-to-left-1/2 sm:data-[state=open]:slide-in-from-left-1/2",
+          teclado === 0
+            ? "sm:inset-x-auto sm:bottom-auto sm:left-1/2 sm:top-1/2 sm:max-h-[85dvh] sm:w-full sm:max-w-lg sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-3xl sm:border sm:data-[state=closed]:slide-out-to-left-1/2 sm:data-[state=open]:slide-in-from-left-1/2"
+            : "lg:inset-x-auto lg:bottom-auto lg:left-1/2 lg:top-1/2 lg:max-h-[85dvh] lg:w-full lg:max-w-lg lg:-translate-x-1/2 lg:-translate-y-1/2 lg:rounded-3xl lg:border lg:data-[state=closed]:slide-out-to-left-1/2 lg:data-[state=open]:slide-in-from-left-1/2",
         )}
       >
         {/* `contents`: não muda o layout; `inert` tira o fluxo do toque, do

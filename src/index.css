@@ -1729,6 +1729,46 @@ body.admin-modal-open .active-scroll-container {
   }
 }
 
+/* Tela baixa abaixo do computador (< 1024 px e altura <= 500 px, celular
+   deitado):
+   1. A barra fixa inferior do checkout ganha teto de altura e rolagem própria
+      para não engolir a tela nem esconder o botão Finalizar.
+   2. Na FolhaFinanceira, cabeçalho e rodapé compactam e rolam junto com o
+      corpo para o botão Salvar continuar alcançável.
+   Em pé (> 500 px) e no computador (>= 1024 px) nada muda. */
+@media (width < 1024px) and (height <= 500px) {
+  [data-checkout-barra-inferior] {
+    max-height: 50dvh;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+  }
+
+  [data-folha-financeira] [data-folha-financeira-fluxo] {
+    overflow-y: auto;
+  }
+
+  [data-folha-financeira] [data-folha-financeira-alca] {
+    height: 1.25rem;
+  }
+
+  [data-folha-financeira] [data-slot="sheet-header"] {
+    padding-bottom: 0.75rem;
+  }
+
+  [data-folha-financeira] [data-folha-financeira-corpo] {
+    flex: none;
+    overflow-y: visible;
+  }
+
+  [data-folha-financeira] [data-slot="sheet-footer"] {
+    padding-top: 0.75rem;
+  }
+
+  [data-folha-financeira] [data-folha-financeira-dica] {
+    display: none;
+  }
+}
+
 /* Celular (320-360 px e letra ampliada): em "Meus pedidos" (OrderList sem
    `acoes`), o topo do cartão pode quebrar para duas linhas — foto e título
    ocupam a linha de cima sem encolher a 0 px e o bloco do total desce
