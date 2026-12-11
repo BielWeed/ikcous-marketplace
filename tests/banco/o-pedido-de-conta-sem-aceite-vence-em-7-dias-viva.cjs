@@ -706,22 +706,26 @@ async function casos(c) {
     );
 
     // ---- A DATA REAL: um pedido de conta criado 1 s antes do corte REAL nunca vence (qualquer que seja o relogio de hoje).
-    const antesDoCorteReal = await pedido(c, {
-      userId: await novaConta(c),
-      criado: "2026-12-03T17:59:59.000Z",
+    // Dentro de um savepoint desfeito: esse pedido tem 03/12 17:59:59 e, depois de 10/12 18:00 UTC, ficaria no banco como
+    // "conta pendente com mais de 7 dias" e o pre-voo de dado (B3) abaixo contaria 2 pedidos em vez de 1 (CI de 11/12/2026).
+    await desfazendo(c, async () => {
+      const antesDoCorteReal = await pedido(c, {
+        userId: await novaConta(c),
+        criado: "2026-12-03T17:59:59.000Z",
+      });
+      await c.query("SELECT public.expirar_pedidos_vencidos()");
+      await confere(
+        c,
+        "conta criada 1 s antes do corte REAL nunca vence",
+        antesDoCorteReal,
+        INTACTO,
+      );
+      assert.equal(
+        await cancelarPelaRotina(c, antesDoCorteReal),
+        null,
+        "reconferencia com o corte REAL",
+      );
     });
-    await c.query("SELECT public.expirar_pedidos_vencidos()");
-    await confere(
-      c,
-      "conta criada 1 s antes do corte REAL nunca vence",
-      antesDoCorteReal,
-      INTACTO,
-    );
-    assert.equal(
-      await cancelarPelaRotina(c, antesDoCorteReal),
-      null,
-      "reconferencia com o corte REAL",
-    );
     console.log("PASSOU data real: a conta de 03/12 17:59:59 UTC nunca vence.");
 
     // ---- ROLLBACK, REAPLICAR, PRE-VOO (tudo desfeito no savepoint).
