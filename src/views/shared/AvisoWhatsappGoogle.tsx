@@ -1,6 +1,7 @@
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useAlturaDoTeclado } from "@/hooks/useAlturaDoTeclado";
+import { useHaCamadaAberta } from "@/hooks/useHaCamadaAberta";
 import {
   celularBrasileiroCompleto,
   mascaraTelefoneDoCadastro,
@@ -8,6 +9,7 @@ import {
 } from "@/lib/telefone-br";
 import {
   type CSSProperties,
+  useEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -39,8 +41,43 @@ function jaDispensou(id: string): boolean {
 const caminhoNoServidor = () => "";
 const caminhoAtual = () =>
   typeof location === "undefined" ? "" : location.pathname;
-const ehRotaDoCheckout = (caminho: string) =>
-  caminho.replace(/\/+$/, "").toLowerCase() === "/checkout";
+const ROTAS_OCULTAS = new Set([
+  "/checkout",
+  "/cart",
+  "/product-detail",
+  "/about-store",
+  "/address-form",
+  "/account-settings",
+  "/order-details",
+]);
+const ehRotaOculta = (caminho: string) =>
+  ROTAS_OCULTAS.has(caminho.replace(/\/+$/, "").toLowerCase());
+
+const ouvintesDeVisibilidade = new Set<() => void>();
+let avisosVisiveis = 0;
+
+function notificarVisibilidadeDoAviso() {
+  for (const ouvinte of ouvintesDeVisibilidade) ouvinte();
+}
+
+function assinarVisibilidadeDoAviso(ouvinte: () => void): () => void {
+  ouvintesDeVisibilidade.add(ouvinte);
+  return () => {
+    ouvintesDeVisibilidade.delete(ouvinte);
+  };
+}
+
+const avisoVisivelAgora = () => avisosVisiveis > 0;
+const avisoVisivelNoServidor = () => false;
+
+/** Informa se o pedido de WhatsApp (login com Google) está na tela agora. */
+export function useAvisoWhatsappGoogleVisivel(): boolean {
+  return useSyncExternalStore(
+    assinarVisibilidadeDoAviso,
+    avisoVisivelAgora,
+    avisoVisivelNoServidor,
+  );
+}
 
 const ouvintesDeRota = new Set<() => void>();
 let desinstalarObservadorDeRota: (() => void) | null = null;
@@ -137,13 +174,28 @@ export function AvisoWhatsappGoogle({
     !!user.identities?.some((identidade) => identidade.provider === "google") &&
     !dispensado;
   // Mora no AuthProvider (acima do roteador AppContent): escuta a rota para
-  // sumir assim que a cliente avança ao checkout, só enquanto o aviso vale.
+  // sumir em telas com barra de ação fixa ou compra em andamento, só enquanto
+  // o aviso vale.
   const caminho = useSyncExternalStore(
     elegivel ? assinarCaminho : assinaturaInativa,
     caminhoAtual,
     caminhoNoServidor,
   );
-  if (!elegivel || !user || ehRotaDoCheckout(caminho)) return null;
+  const haCamadaAberta = useHaCamadaAberta();
+  const visivel =
+    elegivel && !!user && !ehRotaOculta(caminho) && !haCamadaAberta;
+
+  useEffect(() => {
+    if (!visivel) return;
+    avisosVisiveis += 1;
+    notificarVisibilidadeDoAviso();
+    return () => {
+      avisosVisiveis = Math.max(0, avisosVisiveis - 1);
+      notificarVisibilidadeDoAviso();
+    };
+  }, [visivel]);
+
+  if (!visivel || !user) return null;
 
   const dispensar = () => {
     dispensadosNaPagina.add(user.id);

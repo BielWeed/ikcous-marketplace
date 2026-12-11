@@ -129,14 +129,14 @@ describe("PushNotificationBanner + hook real — o convite some quando o service
     });
   }
 
-  it("ready nunca assenta: o convite aparece aos 3 s e SOME quando o prazo de 10 s estoura", async () => {
+  it("ready nunca assenta: o convite não aparece enquanto a sonda espera nem depois do prazo de 10 s", async () => {
     await montar();
 
-    // Premissa: enquanto a sonda ainda espera, o convite aparece.
+    // Enquanto a sonda não termina (`sondado === false`), o convite espera.
     await avancar(3_000);
-    expect(container.textContent).toContain("Quero Receber!");
+    expect(container.textContent).not.toContain("Quero Receber!");
 
-    // O prazo da sonda estoura: sem suporte provado, sem convite.
+    // O prazo da sonda estoura: sem suporte provado, continua sem convite.
     await avancar(8_000);
     expect(container.textContent).not.toContain("Quero Receber!");
   });
@@ -148,8 +148,9 @@ describe("PushNotificationBanner + hook real — o convite some quando o service
       resolverPronto({
         pushManager: { getSubscription: vi.fn().mockResolvedValue(null) },
       });
-      await vi.advanceTimersByTimeAsync(3_000);
     });
+    // A sonda termina primeiro; só então corre o prazo do convite.
+    await avancar(3_000);
     expect(container.textContent).toContain("Quero Receber!");
 
     // Passa dos 10 s: o prazo já foi cancelado pelo `ready` que assentou.

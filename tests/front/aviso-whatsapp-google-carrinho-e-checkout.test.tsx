@@ -28,7 +28,7 @@ describe("AvisoWhatsappGoogle — posicionamento no carrinho e saída no checkou
     vi.resetModules();
     localStorage.clear();
     salvar.mockReset();
-    history.replaceState(null, "", "/cart");
+    history.replaceState(null, "", "/");
     host = document.createElement("div");
     document.body.append(host);
     root = createRoot(host);
@@ -130,11 +130,16 @@ describe("AvisoWhatsappGoogle — posicionamento no carrinho e saída no checkou
     expect(css).toContain("var(--customer-footer-height, 0px)");
   });
 
-  it("desaparece ao avançar de /cart para /checkout por pushState e reaparece ao voltar", async () => {
+  it("desaparece ao avançar da home para /checkout ou /cart por pushState e reaparece ao voltar", async () => {
     await montar();
     expect(host.textContent).toContain(
       "Seu WhatsApp, para a loja avisar do pedido",
     );
+
+    await act(async () => {
+      history.pushState({ view: "cart" }, "", "/cart");
+    });
+    expect(host.textContent).toBe("");
 
     await act(async () => {
       history.pushState({ view: "checkout" }, "", "/checkout");
@@ -142,7 +147,7 @@ describe("AvisoWhatsappGoogle — posicionamento no carrinho e saída no checkou
     expect(host.textContent).toBe("");
 
     await act(async () => {
-      history.pushState({ view: "cart" }, "", "/cart");
+      history.pushState({ view: "home" }, "", "/");
     });
     expect(host.textContent).toContain(
       "Seu WhatsApp, para a loja avisar do pedido",
@@ -159,7 +164,7 @@ describe("AvisoWhatsappGoogle — posicionamento no carrinho e saída no checkou
     expect(host.textContent).toBe("");
 
     await act(async () => {
-      history.replaceState(null, "", "/cart");
+      history.replaceState(null, "", "/");
     });
     expect(host.querySelector("section")).not.toBeNull();
 
@@ -170,7 +175,7 @@ describe("AvisoWhatsappGoogle — posicionamento no carrinho e saída no checkou
     expect(host.textContent).toBe("");
 
     await act(async () => {
-      History.prototype.replaceState.call(history, null, "", "/cart");
+      History.prototype.replaceState.call(history, null, "", "/");
       window.dispatchEvent(new PopStateEvent("popstate"));
     });
     expect(host.querySelector("section")).not.toBeNull();
