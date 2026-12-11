@@ -245,7 +245,16 @@ describe("AdminPdvView — peça gravada que a tela não tem mais (achado 6)", (
       error: null,
     });
 
-    await registrar();
+    await act(async () => {
+      raiz.render(<AdminPdvView onNavigate={vi.fn()} />);
+    });
+    await avancar();
+    // O fechamento relê os preços antes de cobrar; o que se prova aqui é o recibo.
+    fromMock.mockClear();
+    await act(async () => {
+      localizarBotaoPorTexto(hospedeiro, "Registrar venda")!.click();
+    });
+    await avancar();
 
     expect(fromMock).not.toHaveBeenCalled();
     expect(hospedeiro.textContent).toContain("Compra na loja");

@@ -656,6 +656,137 @@ function esquecerDadosLocaisDaConta() {
   }
 }
 
+// Marca da última conta com sessão neste aparelho (prefixo `ikcous_` já
+// sobrevive à purga de versão em localStoragePurgeWhitelist.ts). Gravada ao
+// hidratar/entrar numa conta e removida em `apagarDadosLocaisDaConta()`:
+// permite provar no boot seguinte que havia uma conta mesmo quando o
+// GoTrueClient já apagou `sb-*-auth-token` antes de `AuthProvider` montar.
+const CHAVE_CONTA_DO_APARELHO = "ikcous_conta_ativa_aparelho";
+
+function lerContaDoAparelho(): string | null {
+  const uid = localStorageSeguro().getItem(CHAVE_CONTA_DO_APARELHO);
+  return uid && uid.length > 0 ? uid : null;
+}
+
+function registrarContaNoAparelho(userId: string): void {
+  if (!userId) return;
+  localStorageSeguro().setItem(CHAVE_CONTA_DO_APARELHO, userId);
+}
+
+// Chaves que só existem depois de uma conta autenticada passar pelo aparelho
+// (visitante que nunca entrou não grava nenhuma delas; `apagarDadosLocaisDaConta`
+// apaga todas). Cobre também aparelhos que já tinham conta antes de
+// `CHAVE_CONTA_DO_APARELHO` existir.
+function haResiduoDeContaNoAparelho(): boolean {
+  if (lerContaDoAparelho() !== null) return true;
+  if (typeof window === "undefined") return false;
+  try {
+    if (
+      localStorage.getItem("marketplace_cart_confirmado_v1") !== null ||
+      localStorage.getItem("marketplace_cart_account_tombstones_v1") !== null
+    ) {
+      return true;
+    }
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (
+        key?.startsWith("ikcous_is_admin_") ||
+        key?.startsWith("ikcous_orders_cache_") ||
+        key?.startsWith("ikcous_addresses_cache_")
+      ) {
+        return true;
+      }
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+function lerSessaoDoArmazenamento(): {
+  sessao: Session | null;
+  legivel: boolean;
+} {
+  if (typeof window === "undefined") {
+    return { sessao: null, legivel: false };
+  }
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key?.includes("-auth-token") && !key.includes("-code-verifier")) {
+        const item = localStorage.getItem(key);
+        if (!item) continue;
+        try {
+          const parsed = JSON.parse(item);
+          const sessao = parsed?.currentSession || parsed;
+          if (sessao?.access_token && sessao.user) {
+            return { sessao: sessao as Session, legivel: true };
+          }
+        } catch {
+          // Ignora entrada malformada e continua procurando.
+        }
+      }
+    }
+    return { sessao: null, legivel: true };
+  } catch (e) {
+    console.error("[Auth] Error reading cached session:", e);
+    return { sessao: null, legivel: false };
+  }
+}
+
+function ehErroTransitorioDeSessao(erro: unknown): boolean {
+  if (!erro) return false;
+  if (ehConsultaSemResposta(erro) || isAuthRetryableFetchError(erro)) {
+    return true;
+  }
+  if (typeof erro === "object") {
+    const registro = erro as { status?: unknown; name?: unknown };
+    if (registro.name === "AuthRetryableFetchError") return true;
+    if (
+      typeof registro.status === "number" &&
+      (registro.status === 0 ||
+        registro.status === 408 ||
+        registro.status === 429 ||
+        registro.status >= 500)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function ehRecusaDefinitivaDeSessao(erro: unknown): boolean {
+  if (!erro || ehErroTransitorioDeSessao(erro)) return false;
+  if (typeof erro !== "object") return false;
+  const registro = erro as {
+    status?: unknown;
+    code?: unknown;
+    message?: unknown;
+  };
+  if (
+    typeof registro.status === "number" &&
+    (registro.status === 400 ||
+      registro.status === 401 ||
+      registro.status === 403)
+  ) {
+    return true;
+  }
+  if (
+    typeof registro.code === "string" &&
+    /^(refresh_token_(not_found|already_used)|invalid_grant|session_(not_found|expired)|bad_jwt|user_(not_found|banned))$/.test(
+      registro.code,
+    )
+  ) {
+    return true;
+  }
+  return (
+    typeof registro.message === "string" &&
+    /invalid refresh token|refresh token not found|invalid_grant|invalid token|not found/i.test(
+      registro.message,
+    )
+  );
+}
+
 function apagarDadosLocaisDaConta() {
   if (typeof window === "undefined") return;
   // O CEP é PII (o checkout o pré-preenche) e é gravado pelo armazenamento
@@ -663,6 +794,7 @@ function apagarDadosLocaisDaConta() {
   // `localStorage.removeItem` cru não alcança. Vem ANTES dos acessos crus
   // abaixo, que lançam com o armazenamento bloqueado e abortariam a limpeza.
   localStorageSeguro().removeItem("ikcous_last_shipping_cep");
+  localStorageSeguro().removeItem(CHAVE_CONTA_DO_APARELHO);
   // L10 — as FILAS offline (`orders_`/`products_offline_updates_queue:<uid>`)
   // e os RASCUNHOS do admin (`admin_banner_form_draft:<uid>`,
   // `admin_pdv_venda_draft:<uid>`, `ikcous_product_form_draft…:<uid>`) são
@@ -735,32 +867,10 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       history.replaceState(pendente, "");
     }
   }, []);
-  // Synchronously recover session from localStorage to prevent screen flash/delay on boot
-  const getCachedSession = () => {
-    try {
-      if (typeof window === "undefined") return null;
-      for (let i = 0; i < localStorage.length; i++) {
-        const key = localStorage.key(i);
-        if (key?.includes("-auth-token")) {
-          const item = localStorage.getItem(key);
-          if (item) {
-            const parsed = JSON.parse(item);
-            const session = parsed.currentSession || parsed;
-            if (session?.access_token && session.user) {
-              return session;
-            }
-          }
-        }
-      }
-    } catch (e) {
-      console.error("[Auth] Error reading cached session:", e);
-    }
-    return null;
-  };
-
   const [bootRecuperacao] = useState(() => {
     const link = lerLinkDeRecuperacaoDaUrl();
-    const cache = getCachedSession();
+    // Synchronously recover session from localStorage to prevent screen flash/delay on boot
+    const cache = lerSessaoDoArmazenamento().sessao;
     const recuperacaoRetomada =
       !link.ativo &&
       typeof window !== "undefined" &&
@@ -1047,6 +1157,17 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const activeUserIdRef = useRef<string | null>(
     sessaoInicial?.user?.id || null,
   );
+  // Conta lida do cache síncrono no boot, ainda sujeita à confirmação/remoção
+  // pelo GoTrueClient (zerada ao confirmar sessão, sair ou limpar no boot).
+  const contaDoCacheNoBootRef = useRef<string | null>(
+    sessaoInicial?.user?.id ?? null,
+  );
+  // Falha transitória no boot (rede/offline/429/exceção): impede um
+  // `INITIAL_SESSION` sem sessão logo depois de apagar dados locais.
+  const erroTransitorioNoBootRef = useRef(false);
+  // Garante que a limpeza de sessão ausente no boot rode no máximo uma vez
+  // mesmo quando `getSession()` e `INITIAL_SESSION(null)` chegam em sequência.
+  const limpezaDoBootConcluidaRef = useRef(false);
   const contaAindaTemAcessoAdmin = useCallback(
     (id: string) =>
       activeUserIdRef.current === id && adminConfirmadoRef.current === id,
@@ -1392,6 +1513,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         return;
       }
 
+      limpezaDoBootConcluidaRef.current = true;
+      contaDoCacheNoBootRef.current = null;
       activeUserIdRef.current = null;
       adminConfirmadoRef.current = null;
       contaDaRecuperacaoRef.current = null;
@@ -1410,6 +1533,60 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         clearLocalUserData();
         limparChavesDaSessaoDoSupabase();
       }
+    };
+
+    // Prova dupla antes de limpar no boot quando `getSession()` / `INITIAL_SESSION`
+    // resolvem SEM sessão (sem `SIGNED_OUT`):
+    // 1) havia de fato uma conta neste aparelho (sessão em cache no mount ou
+    //    marca/resíduo exclusivo de conta — nunca visitante que só montou sacola);
+    // 2) a sessão foi recusada definitivamente pelo servidor (400/401/403 ≠ 429)
+    //    OU o SDK removeu o token do storage (offline/rede/429 mantêm a chave
+    //    `sb-*-auth-token` intacta no armazenamento para renovar depois).
+    const deveLimparSessaoAusenteNoBoot = (erro: unknown): boolean => {
+      if (
+        limpezaDoBootConcluidaRef.current ||
+        erroTransitorioNoBootRef.current
+      ) {
+        return false;
+      }
+      const haviaConta =
+        contaDoCacheNoBootRef.current !== null ||
+        activeUserIdRef.current !== null ||
+        haResiduoDeContaNoAparelho();
+      if (!haviaConta) return false;
+      if (erro) {
+        return ehRecusaDefinitivaDeSessao(erro);
+      }
+      const { sessao, legivel } = lerSessaoDoArmazenamento();
+      return legivel && sessao === null;
+    };
+
+    const limparSessaoAusenteNoBoot = () => {
+      if (limpezaDoBootConcluidaRef.current) return;
+      // Nunca derruba outra conta (ou sessão recém-confirmada) que tenha entrado
+      // concorrentemente enquanto o boot resolvia.
+      if (
+        activeUserIdRef.current !== null &&
+        activeUserIdRef.current !== contaDoCacheNoBootRef.current
+      ) {
+        return;
+      }
+      limpezaDoBootConcluidaRef.current = true;
+      contaDoCacheNoBootRef.current = null;
+      destinoGooglePendenteRef.current = null;
+      activeUserIdRef.current = null;
+      adminConfirmadoRef.current = null;
+      contaDaRecuperacaoRef.current = null;
+      setSession(null);
+      setUser(null);
+      setProfile(null);
+      setAdminStatus("not-admin");
+      setAdminVerificacaoFalhou(false);
+      definirModoRecuperacao(false);
+      setLoading(false);
+      encerramentosDaSessaoRef.current++;
+      clearLocalUserData();
+      limparChavesDaSessaoDoSupabase();
     };
 
     // Immediate session resolution with internal timeout guard
@@ -1492,8 +1669,30 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
                   return;
                 }
               }
-              if (!sessaoTardia?.user) return;
+              if (!sessaoTardia?.user) {
+                if (tardia?.error && ehErroTransitorioDeSessao(tardia.error)) {
+                  erroTransitorioNoBootRef.current = true;
+                  return;
+                }
+                if (deveLimparSessaoAusenteNoBoot(tardia?.error)) {
+                  limparSessaoAusenteNoBoot();
+                }
+                return;
+              }
               if (activeUserIdRef.current) return;
+              const contaAnteriorNoAparelho = lerContaDoAparelho();
+              if (
+                contaAnteriorNoAparelho &&
+                contaAnteriorNoAparelho !== sessaoTardia.user.id
+              ) {
+                limparDadosDaContaAnterior(
+                  contaAnteriorNoAparelho,
+                  sessaoTardia.user.id,
+                );
+              }
+              contaDoCacheNoBootRef.current = null;
+              erroTransitorioNoBootRef.current = false;
+              registrarContaNoAparelho(sessaoTardia.user.id);
               console.log(
                 "[Auth] Applying late session (arrived after boot timeout).",
               );
@@ -1604,6 +1803,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
               })();
             })
             .catch((erroTardio) => {
+              erroTransitorioNoBootRef.current = true;
               if (!aguardandoLinkRef.current) return;
               if (ehErroTransitorioDeRecuperacao(erroTardio)) {
                 marcarErroDeRedeNaRecuperacao();
@@ -1665,6 +1865,19 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
         if (initSes) {
           isVerifying.current = true;
+          const contaAnteriorNoAparelho = lerContaDoAparelho();
+          if (
+            contaAnteriorNoAparelho &&
+            contaAnteriorNoAparelho !== initSes.user.id
+          ) {
+            limparDadosDaContaAnterior(
+              contaAnteriorNoAparelho,
+              initSes.user.id,
+            );
+          }
+          contaDoCacheNoBootRef.current = null;
+          erroTransitorioNoBootRef.current = false;
+          registrarContaNoAparelho(initSes.user.id);
 
           // Immediately hydrate session state to avoid UI loading hangs
           setSession(initSes);
@@ -1789,18 +2002,22 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
               isFirstMount.current = false;
             }
           })();
-        } else if (!activeUserIdRef.current) {
-          setSession(null);
-          setUser(null);
-          activeUserIdRef.current = null;
-          setAdminStatus("not-admin");
-          setLoading(false);
-          isFirstMount.current = false;
         } else {
+          if (sessionRes.error && ehErroTransitorioDeSessao(sessionRes.error)) {
+            erroTransitorioNoBootRef.current = true;
+          } else if (deveLimparSessaoAusenteNoBoot(sessionRes.error)) {
+            limparSessaoAusenteNoBoot();
+          } else if (!activeUserIdRef.current) {
+            setSession(null);
+            setUser(null);
+            activeUserIdRef.current = null;
+            setAdminStatus("not-admin");
+          }
           setLoading(false);
           isFirstMount.current = false;
         }
       } catch (err) {
+        erroTransitorioNoBootRef.current = true;
         console.error("[Auth] initAuth error:", err);
         if (aguardandoLinkRef.current) {
           if (ehErroTransitorioDeRecuperacao(err)) {
@@ -1855,11 +2072,30 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         return;
       }
 
+      if (event === "INITIAL_SESSION" && !session) {
+        if (deveLimparSessaoAusenteNoBoot(null)) {
+          limparSessaoAusenteNoBoot();
+          return;
+        }
+        // Offline / falha transitória com sessão guardada no aparelho: mantém
+        // a sessão em cache intacta (inclusive `activeUserIdRef`, `profile` e
+        // `adminStatus`) até a renovação ou resposta definitiva.
+        if (activeUserIdRef.current !== null) {
+          return;
+        }
+      }
+
+      const currentUserId = session?.user?.id || null;
       const previousUserId =
         activeUserIdRef.current ?? contaCacheAnteriorDaRecuperacao;
-      const currentUserId = session?.user?.id || null;
       activeUserIdRef.current = currentUserId;
+      if (currentUserId) {
+        erroTransitorioNoBootRef.current = false;
+        contaDoCacheNoBootRef.current = null;
+      }
       if (event === "SIGNED_OUT") {
+        contaDoCacheNoBootRef.current = null;
+        erroTransitorioNoBootRef.current = false;
         encerramentosDaSessaoRef.current++;
         destinoGooglePendenteRef.current = null;
       }
@@ -1906,10 +2142,18 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         limparPedidoSemResposta();
       }
 
-      if (previousUserId && currentUserId && previousUserId !== currentUserId) {
+      const contaAnteriorParaLimpar = previousUserId ?? lerContaDoAparelho();
+      if (
+        contaAnteriorParaLimpar &&
+        currentUserId &&
+        contaAnteriorParaLimpar !== currentUserId
+      ) {
         // `user` vira a nova conta já neste evento; o perfil e dados locais da
         // anterior saem junto para que a conta nova nunca herde nada dela.
-        limparDadosDaContaAnterior(previousUserId, currentUserId);
+        limparDadosDaContaAnterior(contaAnteriorParaLimpar, currentUserId);
+      }
+      if (currentUserId) {
+        registrarContaNoAparelho(currentUserId);
       }
 
       // Only set loading screen for explicit critical transitions (login/logout).
@@ -2435,6 +2679,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const logout = useCallback(async () => {
     // Apaga e invalida ANTES de esperar a rede, mesmo se signOut não emitir evento.
     encerramentosDaSessaoRef.current++;
+    contaDoCacheNoBootRef.current = null;
+    erroTransitorioNoBootRef.current = false;
     destinoGooglePendenteRef.current = null;
     removerPendente();
     // A inscrição de push deste aparelho está no nome de quem sai. Só a
@@ -3049,6 +3295,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           limparDadosDaContaAnterior(contaCacheAnterior);
         }
         activeUserIdRef.current = sessaoValidada.user.id;
+        contaDoCacheNoBootRef.current = null;
+        erroTransitorioNoBootRef.current = false;
+        registrarContaNoAparelho(sessaoValidada.user.id);
         setSession(sessaoValidada);
         setUser(sessaoValidada.user);
         setAdminStatus("unknown");

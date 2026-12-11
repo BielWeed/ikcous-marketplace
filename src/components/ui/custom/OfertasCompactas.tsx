@@ -200,7 +200,7 @@ function CartaoOfertaCompacta({
   // do preço antigo; o estoque segue como texto corrido, como sempre foi.
   const temDesconto = Boolean(precoAntigo) && discount > 0;
   const temEstoque = esgotado || product.stock <= 10;
-  const textoDoDesconto = `${discount}% OFF`;
+  const textoDoDesconto = `${aPartirDe ? "até " : ""}${discount}% OFF`;
   const textoDoEstoque = esgotado
     ? "Esgotado"
     : product.stock === 1
@@ -347,7 +347,8 @@ function CartaoOfertaCompacta({
               CLASSE_PRECO_PROMOCIONAL_TEXTO_PEQUENO,
             )}
           >
-            Economize {formatCurrency(savings)}
+            Economize {aPartirDe ? "até " : ""}
+            {formatCurrency(savings)}
           </span>
         )}
         {largo && <div className="mt-2">{estoque}</div>}

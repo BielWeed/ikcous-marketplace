@@ -309,7 +309,9 @@ module.exports = [
     // Fixture local 756,82 kB (+1,82 kB acima de 755); teto 759 kB com 2,18 kB de margem. Regra do dono: o teto sobe.
     // 10/12/2026 (1.5.290: pedidos, avisos, produtos, cupom e conta): 759 -> 763 kB.
     // Fixture local 760,38 kB; teto 763 kB com 2,62 kB de margem. Regra do dono: o teto sobe.
-    limit: "763 kB",
+    // 10/12/2026 (1.5.294: preco conferido antes de cobrar e sessao vencida): 763 -> 766 kB.
+    // Fixture local 763,49 kB; teto 766 kB com 2,51 kB de margem. Regra do dono: o teto sobe.
+    limit: "766 kB",
     webpack: false,
     // Sem medida de TEMPO: o plugin `@size-limit/time` (que rodava o bundle em
     // Chrome headless e puxava o `extract-zip`) saiu das dependencias, entao

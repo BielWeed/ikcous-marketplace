@@ -18,7 +18,10 @@ import { aoIniciarAposAtualizacao } from "@/components/pwa/ao-iniciar-apos-atual
 import { applyThemeColor, branding } from "@/config/branding";
 import { sessionStorageSeguro } from "@/lib/armazenamento-seguro";
 import { instalarConsumidorDoAtalhoDoIcone } from "@/lib/atalho-do-icone";
-import { esquecerChaveDoPedidoDe } from "@/lib/chave-do-pedido";
+import {
+  esquecerChaveDoPedidoDe,
+  haChaveDoPedidoVigente,
+} from "@/lib/chave-do-pedido";
 import {
   destinoPosLogin,
   idDeEndereco,
@@ -94,6 +97,7 @@ import { useCacheWarmer } from "@/hooks/useCacheWarmer";
 import { useDeferredRender } from "@/hooks/useDeferredRender";
 import { useDescartarCodigoParaCadastro } from "@/hooks/useDescartarCodigoParaCadastro";
 import { useFavorites } from "@/hooks/useFavorites";
+import { useIrAoCarrinhoRelido } from "@/hooks/useIrAoCarrinhoRelido";
 import { useNetworkAdaptive } from "@/hooks/useNetworkAdaptive";
 import { usePredictiveNavigation } from "@/hooks/usePredictiveNavigation";
 import { usePrefetchOnHover } from "@/hooks/usePrefetchOnHover";
@@ -683,18 +687,24 @@ const AppBadgeSynchronizer = React.memo(function AppBadgeSynchronizer() {
   return null;
 });
 
-// Entrega o carrinho ATUAL a quem só precisa LER no toque (handleQuickBuy),
-// sem inscrever o AppContent inteiro nas mudanças do carrinho -- o mesmo
-// motivo do AppBadgeSynchronizer acima.
+// Entrega o carrinho ATUAL e a releitura de catálogo a quem só precisa LER no
+// toque (handleQuickBuy), sem inscrever o AppContent inteiro nas mudanças do
+// carrinho -- o mesmo motivo do AppBadgeSynchronizer acima.
 const CarrinhoAtual = React.memo(function CarrinhoAtual({
   aoMudar,
+  aoRegistrarReleitura,
 }: {
   readonly aoMudar: (cart: readonly CartItem[]) => void;
+  readonly aoRegistrarReleitura: (ir: (depois: () => void) => void) => void;
 }) {
   const { cart } = useCartState();
+  const irAoCarrinhoRelido = useIrAoCarrinhoRelido();
   useEffect(() => {
     aoMudar(cart);
   }, [aoMudar, cart]);
+  useEffect(() => {
+    aoRegistrarReleitura(irAoCarrinhoRelido);
+  }, [aoRegistrarReleitura, irAoCarrinhoRelido]);
   return null;
 });
 
@@ -719,9 +729,26 @@ const AppContent = () => {
   const carrinhoAtualRef = useRef<readonly CartItem[]>([]);
   // Esvaziar o carrinho de novo não desfaz o início de outra compra.
   const carrinhoJaTeveItensRef = useRef(false);
+  const irAoCarrinhoRelidoRef = useRef<((ir: () => void) => void) | null>(null);
+  const comprandoRapidoRef = useRef(false);
+  const teveItensNaCompraRapidaRef = useRef(false);
+  const rodadaDeCompraRapidaRef = useRef(0);
+  const compraRapidaConsumidaRef = useRef(0);
+  const [compraRapidaPronta, setCompraRapidaPronta] = useState(0);
+  const guardarIrAoCarrinhoRelido = useCallback(
+    (ir: (depois: () => void) => void) => {
+      irAoCarrinhoRelidoRef.current = ir;
+    },
+    [],
+  );
   const guardarCarrinhoAtual = useCallback((cart: readonly CartItem[]) => {
     carrinhoAtualRef.current = cart;
-    if (cart?.length) carrinhoJaTeveItensRef.current = true;
+    if (cart?.length) {
+      carrinhoJaTeveItensRef.current = true;
+      if (comprandoRapidoRef.current) {
+        teveItensNaCompraRapidaRef.current = true;
+      }
+    }
   }, []);
   const {
     favorites,
@@ -3516,8 +3543,65 @@ const AppContent = () => {
     [addToCart],
   );
 
+  const userIdParaCompraRapidaRef = useRef<string | null>(null);
+  useEffect(() => {
+    userIdParaCompraRapidaRef.current = user?.id ?? null;
+  }, [user?.id]);
+
+  // Se a cliente sair da tela (ou abrir outro produto) enquanto a releitura do
+  // "Comprar" está em curso, cancela o pulo para não arrastá-la ao checkout.
+  useEffect(() => {
+    if (!comprandoRapidoRef.current) return;
+    rodadaDeCompraRapidaRef.current += 1;
+    comprandoRapidoRef.current = false;
+    teveItensNaCompraRapidaRef.current = false;
+  }, [currentView, selectedProductId]);
+
+  // Decide ir ao checkout no commit SEGUINTE ao fim da releitura, depois que
+  // `CarrinhoAtual` já refletiu o carrinho atualizado em `carrinhoAtualRef`.
+  useEffect(() => {
+    if (
+      compraRapidaPronta === 0 ||
+      compraRapidaPronta === compraRapidaConsumidaRef.current
+    ) {
+      return;
+    }
+    compraRapidaConsumidaRef.current = compraRapidaPronta;
+    const estavaEmCurso = comprandoRapidoRef.current;
+    const teveItens = teveItensNaCompraRapidaRef.current;
+    comprandoRapidoRef.current = false;
+    teveItensNaCompraRapidaRef.current = false;
+    if (!estavaEmCurso) return;
+    // Se a releitura removeu tudo (item pausado ou esgotado), não abre um
+    // checkout vazio — o CartContext já avisou a cliente.
+    if (teveItens && carrinhoAtualRef.current.length === 0) return;
+    void handleNavigate("checkout");
+  }, [compraRapidaPronta, handleNavigate]);
+
+  const irAoCheckoutDepoisDeReler = useCallback(() => {
+    // Pedido em curso: não relê para não girar a chave do pedido (mesma regra
+    // do botão Finalizar compra em CartView.tsx).
+    if (haChaveDoPedidoVigente(userIdParaCompraRapidaRef.current)) {
+      void handleNavigate("checkout");
+      return;
+    }
+    const reler = irAoCarrinhoRelidoRef.current;
+    if (!reler) {
+      void handleNavigate("checkout");
+      return;
+    }
+    comprandoRapidoRef.current = true;
+    teveItensNaCompraRapidaRef.current = carrinhoAtualRef.current.length > 0;
+    const minhaRodada = ++rodadaDeCompraRapidaRef.current;
+    reler(() => {
+      if (rodadaDeCompraRapidaRef.current !== minhaRodada) return;
+      setCompraRapidaPronta((n) => n + 1);
+    });
+  }, [handleNavigate]);
+
   const handleQuickBuy = useCallback(
     (product: Product, variantId?: string) => {
+      if (comprandoRapidoRef.current) return;
       // Caça 30 (06/11): com a última unidade JÁ no carrinho o addToCart
       // recusa a segunda e avisa "1 unidade em estoque" em vermelho, e o
       // checkout abria com o aviso por cima. Linha que já está no limite do
@@ -3540,7 +3624,7 @@ const AppContent = () => {
           carrinho.filter((item) => chaveDoItem(item) !== chave),
         );
         if (linha.quantity >= cabe) {
-          handleNavigate("checkout");
+          irAoCheckoutDepoisDeReler();
           return;
         }
       }
@@ -3548,10 +3632,10 @@ const AppContent = () => {
       // Esgotado de verdade (nada entrou e a linha não está no carrinho): fica
       // na vitrine com o aviso do addToCart, em vez de abrir um checkout vazio.
       if (entrou <= 0 && !linha) return;
-      handleNavigate("checkout");
       if (entrou > 0) haptic.success();
+      irAoCheckoutDepoisDeReler();
     },
-    [addToCart, handleNavigate],
+    [addToCart, irAoCheckoutDepoisDeReler],
   );
 
   const renderCustomerSecondaryView = () => {
@@ -4289,7 +4373,10 @@ const AppContent = () => {
         {NOME_DA_TELA.get(currentView) ?? ""}
       </div>
       <AppBadgeSynchronizer />
-      <CarrinhoAtual aoMudar={guardarCarrinhoAtual} />
+      <CarrinhoAtual
+        aoMudar={guardarCarrinhoAtual}
+        aoRegistrarReleitura={guardarIrAoCarrinhoRelido}
+      />
       {/* Barra de rota SOB DEMANDA: o Suspense só monta depois que a
           primeira navegação pedir a barra (barraDeRotaJaPedida), para não
           pedir o chunk das animações no boot por conta própria (F1). Depois

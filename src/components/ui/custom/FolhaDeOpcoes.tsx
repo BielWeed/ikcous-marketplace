@@ -195,7 +195,7 @@ export function CorpoDaFolhaDeOpcoes({
                 </span>
                 {desconto > 0 && (
                   <span className="rounded bg-emerald-50 px-1 text-[11px] font-bold text-emerald-700">
-                    -{desconto}%
+                    {aPartirDe ? "até " : ""}-{desconto}%
                   </span>
                 )}
               </>
