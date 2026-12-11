@@ -1102,6 +1102,17 @@ async function main() {
     if (!existe.rows[0].f) {
       falhar("FALHOU", `${FN} não existe: as migrations não foram aplicadas.`);
     }
+    // A 20261713000000 sucede o corpo de registrar_pagamento_recebido desta migration: esta prova
+    // mede a 20261243000000 (inclusive concorrência com duas conexões e COMMIT no clone descartável),
+    // então desfaz a 20261713000000 antes.
+    await emTx(
+      c,
+      () =>
+        require("./desfazer-recebimento-de-caixa-fechado-posterior.cjs").desfazerDesfazerRecebimentoDeCaixaFechadoNaTransacao(
+          c,
+        ),
+      { commit: true },
+    );
     for (const { nome, corpo } of PROVAS) {
       const t0 = Date.now();
       try {

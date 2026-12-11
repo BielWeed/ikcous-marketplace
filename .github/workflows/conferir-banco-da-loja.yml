@@ -550,6 +550,8 @@ on:
           - 263b-antes-rpcs-paginadas-painel-escala-base-vigente
           - 264a-conferir-os-numeros-do-crm-e-do-painel-fecham-com-a-lista-aplicado
           - 264b-antes-os-numeros-do-crm-e-do-painel-fecham-com-a-lista-base-vigente
+          - 265a-conferir-desfazer-recebimento-de-caixa-fechado-aplicado
+          - 265b-antes-desfazer-recebimento-de-caixa-fechado-base-vigente
           - backups
       projeto:
         description: "Chave da loja em scripts/frota/lojas.json (ex.: loja, sandbox, ikcous-publicada, savy); todas as lojas assinantes exigem expected_sha; chave desconhecida e recusada antes de qualquer segredo"

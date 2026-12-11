@@ -332,6 +332,11 @@ const SUCESSORAS = [
     consulta:
       "264a-conferir-os-numeros-do-crm-e-do-painel-fecham-com-a-lista-aplicado",
   },
+  // 20261713000000: desfazer recebimento em dinheiro de caixa fechado recusa.
+  {
+    versao: "20261713000000",
+    consulta: "265a-conferir-desfazer-recebimento-de-caixa-fechado-aplicado",
+  },
 ];
 const lerBruto = (n) =>
   Deno.readTextFileSync(new URL(`supabase/migrations/${n}`, DIR));

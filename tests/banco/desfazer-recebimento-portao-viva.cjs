@@ -196,7 +196,12 @@ const hashVivo = async (c) =>
     )
   ).rows[0]?.h;
 const DEPOIS = async (c) => {
-  // O clone sai das migrations aplicadas do zero: a 20261243 está no ar.
+  // A 20261713000000 sucede o corpo de registrar_pagamento_recebido da 20261243000000: esta prova
+  // mede 46a/46b sobre o corpo da 20261243000000, então desfaz a sucessora dentro da transação.
+  await require("./desfazer-recebimento-de-caixa-fechado-posterior.cjs").desfazerDesfazerRecebimentoDeCaixaFechadoNaTransacao(
+    c,
+  );
+  // O clone sai das migrations aplicadas do zero: sem a sucessora, a 20261243 está no ar.
   assert.equal(
     await hashVivo(c),
     HASH_NOVO,

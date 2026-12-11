@@ -55,9 +55,11 @@ WITH fn AS (
          CASE WHEN (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
                      WHERE n.nspname = 'public') > 0 THEN '>0' ELSE '0' END
   UNION ALL
+  -- A sucessora 20261713000000 (desfazer recebimento de caixa fechado recusa) tambem conta: ela mantem a recusa da devolucao
+  -- viva inteira e acrescenta a recusa de dinheiro em sessao de caixa fechada (a 265a confere qual).
   SELECT 'registrar_pagamento_recebido: corpo e o da 20261243000000, com a recusa da devolucao viva (md5)',
          '88270bb1e228c90be73acca03a3cee4e',
-         COALESCE((SELECT f.m FROM fn f), 'AUSENTE')
+         COALESCE((SELECT CASE WHEN f.m = '88d1d64e41c646549b541683008c7439' THEN '88270bb1e228c90be73acca03a3cee4e' ELSE f.m END FROM fn f), 'AUSENTE')
   UNION ALL
   SELECT 'registrar_pagamento_recebido: uma assinatura so e atributos de sempre (SECURITY DEFINER, search_path=public, plpgsql, VOLATILE, retorno jsonb, dois argumentos)',
          'atributos de sempre',

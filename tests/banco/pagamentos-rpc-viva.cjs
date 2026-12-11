@@ -2001,6 +2001,10 @@ async function desfazerPosterioresNaTransacao(c) {
   await require("./o-caixa-pertence-ao-dia-posterior.cjs").desfazerCaixaDoDiaDaAberturaNaTransacao(
     c,
   );
+  // A 20261713000000 sucede registrar_pagamento_recebido da 20261243000000 (DESFAZER_RECEBIMENTO, no laco abaixo): sai ANTES do laco.
+  await require("./desfazer-recebimento-de-caixa-fechado-posterior.cjs").desfazerDesfazerRecebimentoDeCaixaFechadoNaTransacao(
+    c,
+  );
   for (const { nome, noAr } of POSTERIORES_A_97) {
     const caminho = path.join(
       __dirname,
